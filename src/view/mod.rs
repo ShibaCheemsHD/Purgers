@@ -105,7 +105,7 @@ impl Plugin for ViewPlugin {
     }
 }
 
-const SKY: Color = Color::srgb(0.80, 0.72, 0.62);
+const SKY: Color = Color::srgb(0.50, 0.60, 0.68);
 
 #[derive(Component)]
 pub struct Cam;
@@ -119,7 +119,7 @@ fn setup(
     let m = Mats {
         solid: mats.add(StandardMaterial { perceptual_roughness: 0.88, reflectance: 0.25, ..default() }),
         // il colore dei cubetti moltiplica questa luce: oltre 1 il bagliore si espande
-        glow: mats.add(StandardMaterial { base_color: Color::linear_rgb(3.6, 3.6, 3.6), unlit: true, ..default() }),
+        glow: mats.add(StandardMaterial { base_color: Color::linear_rgb(2.1, 2.1, 2.1), unlit: true, ..default() }),
     };
     let cam = cmd
         .spawn((
@@ -129,7 +129,7 @@ fn setup(
             Projection::from(PerspectiveProjection { fov: 1.25, near: 0.05, ..default() }),
             Tonemapping::AcesFitted,
             Bloom { intensity: 0.16, ..Bloom::NATURAL },
-            DistanceFog { color: SKY, falloff: FogFalloff::Linear { start: 22.0, end: 75.0 }, ..default() },
+            DistanceFog { color: SKY, falloff: FogFalloff::Linear { start: 18.0, end: 65.0 }, ..default() },
             Transform::from_xyz(0.0, 2.0, 11.0),
         ))
         .id();
@@ -160,9 +160,9 @@ fn setup(
             let (sx, sy) = (x / 16, y / 16);
             let h = |a: u32, b: u32, s| crate::sim::voxel::hash3(IVec3::new(a as i32, b as i32, 0), s);
             let edge = x % 16 == 0 || y % 16 == 0;
-            let v = 0.52 + 0.09 * h(sx, sy, 1) + 0.05 * (h(x, y, 2) - 0.5) - if edge { 0.13 } else { 0.0 };
+            let v = 0.36 + 0.08 * h(sx, sy, 1) + 0.05 * (h(x, y, 2) - 0.5) - if edge { 0.13 } else { 0.0 };
             let v = if h(x / 2, y / 2, 5) > 0.985 { v - 0.1 } else { v };
-            px.extend([(v * 255.0) as u8, (v * 0.965 * 255.0) as u8, (v * 0.90 * 255.0) as u8, 255]);
+            px.extend([(v * 0.94 * 255.0) as u8, (v * 0.98 * 255.0) as u8, (v * 1.06 * 255.0) as u8, 255]);
         }
     }
     let mut img = Image::new(
@@ -172,11 +172,32 @@ fn setup(
         TextureFormat::Rgba8UnormSrgb,
         default(),
     );
+    // copie rimpicciolite, altrimenti da lontano il pavimento sfarfalla
+    let mut level = img.data.clone().unwrap();
+    let (mut w, mut levels) = (n as usize, 1);
+    while w > 1 {
+        let h = w / 2;
+        let mut next = Vec::with_capacity(h * h * 4);
+        for y in 0..h {
+            for x in 0..h {
+                for c in 0..4 {
+                    let at = |dx: usize, dy: usize| level[((y * 2 + dy) * w + x * 2 + dx) * 4 + c] as u32;
+                    next.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8);
+                }
+            }
+        }
+        img.data.as_mut().unwrap().extend(&next);
+        level = next;
+        w = h;
+        levels += 1;
+    }
+    img.texture_descriptor.mip_level_count = levels;
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
         mag_filter: ImageFilterMode::Nearest,
         min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
         ..default()
     });
     let size = 240.0;
@@ -300,9 +321,9 @@ fn camera(
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
-    let shoulder = eye + rot * vec3(0.62, 0.22, 0.0) * (1.0 - t);
+    let shoulder = eye + rot * vec3(0.98, 0.24, 0.0) * (1.0 - t);
     let back = rot * Vec3::Z;
-    let mut dist = 3.1 * (1.0 - t);
+    let mut dist = 2.9 * (1.0 - t);
     for w in &view.sim.walls {
         if let Some(h) = raycast_world(&w.body.grid, &w.body.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
@@ -322,7 +343,7 @@ fn camera(
     );
     *cam.0 = look.cam.with_rotation(rot * shake);
     if let Projection::Perspective(q) = cam.1.as_mut() {
-        q.fov = 1.12 - 0.30 * t + look.fov_kick * 0.6;
+        q.fov = 0.98 - 0.28 * t + look.fov_kick * 0.6;
     }
 }
 

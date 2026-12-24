@@ -101,7 +101,7 @@ fn limb(l: Limb) -> Grid {
         }),
         Limb::Halo => grid(vec3(-0.27, -0.03, -0.27), vec3(0.27, 0.03, 0.27), &|p| {
             let r = vec2(p.x, p.z).length();
-            if r > 0.19 && r < 0.25 && p.y > -0.01 { mat::HALO } else { 0 }
+            if r > 0.17 && r < 0.225 && p.y.abs() < 0.024 { mat::HALO } else { 0 }
         }),
         Limb::ArmL | Limb::ArmR => grid(vec3(-0.14, -0.60, -0.14), vec3(0.14, 0.14, 0.14), &|p| {
             if p.y > -0.12 {
@@ -166,7 +166,7 @@ fn limb(l: Limb) -> Grid {
 const LIMBS: [(Limb, Vec3); 11] = [
     (Limb::Body, vec3(0.0, 0.98, 0.0)),
     (Limb::Head, vec3(0.0, 0.54, 0.0)),
-    (Limb::Halo, vec3(0.0, 1.06, 0.10)),
+    (Limb::Halo, vec3(0.0, 0.96, 0.17)),
     (Limb::ArmL, vec3(-0.36, 0.42, 0.0)),
     (Limb::ArmR, vec3(0.36, 0.42, 0.0)),
     (Limb::LegL, vec3(-0.13, 0.90, 0.0)),
@@ -218,7 +218,14 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
 }
 
 pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>, mats: &Mats) {
-    let e = cmd.spawn((ViewGun, Transform::from_xyz(0.16, -0.17, -0.42), Visibility::Hidden, ChildOf(cam))).id();
+    let e = cmd
+        .spawn((
+            ViewGun,
+            Transform::from_xyz(0.19, -0.21, -0.62).with_scale(Vec3::splat(0.6)),
+            Visibility::Hidden,
+            ChildOf(cam),
+        ))
+        .id();
     attach(cmd, e, &gun(), meshes, mats, false);
 }
 
@@ -260,7 +267,7 @@ pub fn animate(
             Limb::Head => Quat::from_euler(EulerRot::YXZ, 0.12, look.pitch * 0.7 + 0.1, 0.0),
             Limb::Halo => {
                 t.translation.y += (time.elapsed_secs() * 1.7).sin() * 0.015;
-                Quat::from_euler(EulerRot::YXZ, time.elapsed_secs() * 0.5, 0.28, 0.0)
+                Quat::from_rotation_x(1.05) * Quat::from_rotation_y(time.elapsed_secs() * 0.4)
             }
             Limb::ArmR => {
                 t.translation.z += kick * 0.05;
@@ -274,14 +281,14 @@ pub fn animate(
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
                 let open = 0.35 + air * 0.9 + w * 0.12 + (time.elapsed_secs() * 1.3).sin() * 0.03;
-                Quat::from_euler(EulerRot::YXZ, side * (0.75 - open * 0.6), 0.10, side * (open * 0.55 - 0.30))
+                Quat::from_euler(EulerRot::YXZ, side * (0.95 - open * 0.6), 0.10, side * (open * 0.55 - 0.42))
             }
         };
     }
     for (mut t, mut v) in &mut guns {
         *v = if first { Visibility::Inherited } else { Visibility::Hidden };
         let bob = vec3((*phase * 0.5).sin() * 0.006, phase.sin().abs() * -0.006, 0.0) * w;
-        t.translation = vec3(0.15, -0.17, -0.42 + kick * 0.05) + bob;
+        t.translation = vec3(0.19, -0.21, -0.62 + kick * 0.06) + bob;
         t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, 0.02 + kick * 0.06, 0.0);
     }
 }

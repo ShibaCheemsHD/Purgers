@@ -66,13 +66,13 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
     .with_child((Slot::State, Text::new(""), font(&semi, 20.0), TextColor(bone), shadow));
     cmd.spawn(abs(&|n| {
         n.width = percent(100);
-        n.bottom = percent(15);
+        n.top = px(52);
         n.justify_content = JustifyContent::Center;
     }))
     .with_child((
         Slot::Reaction,
         Text::new(""),
-        font(&bold, 27.0),
+        font(&bold, 26.0),
         TextColor(Color::NONE),
         TextLayout::justify(Justify::Center),
         shadow,
@@ -96,8 +96,8 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         TextColor(bone),
         shadow,
         abs(&|n| {
-            n.left = px(24);
-            n.top = px(56);
+            n.right = px(16);
+            n.top = px(110);
         }),
     ));
     cmd.spawn((

@@ -111,7 +111,7 @@ impl Spray<'_, '_, '_> {
 /// Punto della bocca dell'arma disegnata, che può differire di poco da quella simulata.
 fn muzzle(look: &Look, sim: &Sim, player: usize) -> Vec3 {
     if look.aim_t > 0.72 {
-        look.cam.translation + look.cam.rotation * vec3(0.15, -0.14, -1.0)
+        look.cam.translation + look.cam.rotation * vec3(0.19, -0.19, -1.1)
     } else {
         Sim::muzzle(&sim.players[player])
     }

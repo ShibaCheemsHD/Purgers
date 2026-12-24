@@ -24,12 +24,12 @@ pub fn from_args() -> Option<Script> {
     let name = a.get(i + 1)?.clone();
     let dir = a.get(i + 2).cloned().unwrap_or(".".into());
     let shots: Vec<u32> = match name.as_str() {
-        "vista" => vec![20, 60],
+        "vista" => vec![32, 60],
         "gamba" => vec![52, 75, 110, 200, 330],
         "carica" => vec![70, 92, 110, 140, 260],
         "braccio" => vec![50, 62, 80, 110],
         "testa" => vec![70, 100, 160, 320],
-        "nucleo" => vec![100, 215, 230, 330],
+        "nucleo" => vec![100, 300, 345, 480],
         "muro" => vec![60, 130, 190, 330],
         "sfonda" => vec![70, 118, 130, 190],
         _ => vec![30],
@@ -71,7 +71,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     let (mut target, mut fire, mut slug, mut aim) = (chest, false, false, false);
     match s.name.as_str() {
         "vista" => {
-            aim = f > 35;
+            aim = f > 38;
             slug = aim;
         }
         "gamba" => {

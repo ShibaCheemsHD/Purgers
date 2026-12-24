@@ -217,8 +217,8 @@ impl World {
             demon: Demon::new(vec3(0.0, 0.0, -4.0), std::f32::consts::PI, mode, &mut ids),
             players: (0..players)
                 .map(|i| Player {
-                    pos: vec3(i as f32 * 1.5, 0.0, 8.0),
-                    prev: vec3(i as f32 * 1.5, 0.0, 8.0),
+                    pos: vec3(i as f32 * 1.5, 0.0, 5.0),
+                    prev: vec3(i as f32 * 1.5, 0.0, 5.0),
                     vel: Vec3::ZERO,
                     yaw: 0.0,
                     pitch: 0.0,
