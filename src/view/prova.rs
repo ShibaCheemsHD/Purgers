@@ -1,0 +1,158 @@
+//! Prove automatiche con immagini: `purgers --prova gamba cartella`.
+//! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
+use super::{Look, View};
+use crate::sim::demon::Mode;
+use crate::sim::model::P;
+use crate::sim::{Input, World as Sim};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
+use bevy::time::TimeUpdateStrategy;
+use std::time::Duration;
+
+#[derive(Resource)]
+pub struct Script {
+    name: String,
+    dir: String,
+    frame: u32,
+    shots: Vec<u32>,
+    end: u32,
+}
+
+pub fn from_args() -> Option<Script> {
+    let a: Vec<String> = std::env::args().collect();
+    let i = a.iter().position(|x| x == "--prova")?;
+    let name = a.get(i + 1)?.clone();
+    let dir = a.get(i + 2).cloned().unwrap_or(".".into());
+    let shots: Vec<u32> = match name.as_str() {
+        "vista" => vec![20, 60],
+        "gamba" => vec![52, 75, 110, 200, 330],
+        "carica" => vec![70, 92, 110, 140, 260],
+        "braccio" => vec![50, 62, 80, 110],
+        "testa" => vec![70, 100, 160, 320],
+        "nucleo" => vec![100, 215, 230, 330],
+        "muro" => vec![60, 130, 190, 330],
+        "sfonda" => vec![70, 118, 130, 190],
+        _ => vec![30],
+    };
+    let end = shots.last().unwrap() + 8;
+    Some(Script { name, dir, frame: 0, shots, end })
+}
+
+pub fn plugin(app: &mut App) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+        .add_systems(Startup, |s: Res<Script>, mut v: ResMut<View>, mut l: ResMut<Look>| {
+            l.grabbed = true;
+            l.help = s.name == "vista";
+            let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
+                v.demon.mode = Mode::Fight;
+                v.demon.pos = from;
+                v.players[0].pos = to;
+                v.players[0].prev = to;
+            };
+            match s.name.as_str() {
+                "carica" => charge(&mut v.sim, vec3(-3.0, 0.0, -13.0), vec3(-3.0, 0.0, 9.0)),
+                "sfonda" => charge(&mut v.sim, vec3(9.3, 0.0, -9.0), vec3(8.6, 0.0, 8.0)),
+                "muro" => charge(&mut v.sim, vec3(-20.0, 0.0, -20.0), vec3(6.5, 0.0, 8.5)),
+                _ => {}
+            }
+            if s.name == "muro" {
+                v.sim.demon.mode = Mode::Dummy;
+            }
+        })
+        .add_systems(PreUpdate, drive)
+        .add_systems(Last, capture);
+}
+
+fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
+    s.frame += 1;
+    let f = s.frame;
+    let part = |sim: &Sim, p: P, o: Vec3| sim.demon.parts[p as usize].as_ref().map(|q| q.body.pose.transform_point(o));
+    let chest = part(&v.sim, P::Torso, vec3(0.0, 0.45, 0.0)).unwrap_or(v.sim.demon.waist());
+    let (mut target, mut fire, mut slug, mut aim) = (chest, false, false, false);
+    match s.name.as_str() {
+        "vista" => {
+            aim = f > 35;
+            slug = aim;
+        }
+        "gamba" => {
+            if let Some(p) = part(&v.sim, P::ShinL, vec3(0.0, -0.22, 0.0)) {
+                if v.sim.demon.works(P::ShinL) {
+                    target = p;
+                    fire = f > 30;
+                }
+            }
+        }
+        "carica" => {
+            if f == 2 {
+                let p = v.sim.players[0].pos;
+                v.sim.demon.order_charge(p);
+            }
+            slug = true;
+            if let Some(p) = part(&v.sim, P::ShinR, vec3(0.0, -0.1, 0.0)) {
+                if v.sim.demon.works(P::ShinR) {
+                    target = p;
+                    fire = f > 84;
+                }
+            }
+        }
+        "braccio" => {
+            slug = true;
+            if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)) {
+                if v.sim.demon.works(P::ForeR) {
+                    target = p;
+                    fire = f > 40;
+                }
+            }
+        }
+        "testa" => {
+            aim = f < 260;
+            if let Some(p) = part(&v.sim, P::Head, vec3(0.05, 0.14, -0.2)) {
+                target = p;
+                fire = f > 25;
+                slug = f > 60;
+            }
+        }
+        "nucleo" => {
+            fire = f > 25 && v.sim.demon.alive;
+            slug = f > 70;
+            if let Some(p) = part(&v.sim, P::Torso, vec3(0.0, 0.52, -0.08)) {
+                target = p;
+            }
+        }
+        "muro" => {
+            let k = ((f as f32 - 30.0) / 150.0).clamp(0.0, 1.0);
+            target = vec3(4.2 + 8.4 * k, 0.45, 0.2);
+            fire = f > 30 && f < 190;
+            slug = true;
+            if fire {
+                v.sim.players[0].cd = v.sim.players[0].cd.min(0.08);
+            }
+            if f >= 190 {
+                target = vec3(7.5, 1.4, 0.0);
+            }
+        }
+        "sfonda" => {
+            if f == 2 {
+                v.sim.demon.order_charge(vec3(9.3, 0.0, 8.0));
+            }
+        }
+        _ => {}
+    }
+    let o = l.cam.translation;
+    let d = (target - o).normalize_or(Vec3::NEG_Z);
+    l.yaw = (-d.x).atan2(-d.z);
+    l.pitch = d.y.asin();
+    l.recoil = 0.0;
+    l.slug = slug;
+    l.cmd = Input { aim, fire, ..default() };
+}
+
+fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, mut exit: MessageWriter<AppExit>) {
+    if s.shots.contains(&s.frame) {
+        let path = format!("{}/{}-{:03}.png", s.dir, s.name, s.frame);
+        cmd.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    }
+    if s.frame > s.end && busy.is_empty() {
+        exit.write(AppExit::Success);
+    }
+}

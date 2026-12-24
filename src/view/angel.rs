@@ -1,0 +1,287 @@
+//! L'angelo della compagnia di pulizie: modello a cubetti e movimento procedurale.
+use super::{Look, Mats, View, mesh};
+use crate::sim::World as Sim;
+use crate::sim::voxel::{Grid, hash3, mat};
+use bevy::light::NotShadowCaster;
+use bevy::prelude::*;
+
+const V: f32 = 0.045;
+
+#[derive(Component)]
+pub struct Angel(usize);
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Limb {
+    Body,
+    Head,
+    Halo,
+    ArmL,
+    ArmR,
+    LegL,
+    LegR,
+    ShinL,
+    ShinR,
+    WingL,
+    WingR,
+}
+/// Arma vista in prima persona.
+#[derive(Component)]
+pub struct ViewGun;
+
+fn boxed(p: Vec3, c: Vec3, h: Vec3) -> bool {
+    ((p - c).abs() - h).max_element() < 0.0
+}
+
+fn gun() -> Grid {
+    Grid::build(vec3(-0.12, -0.2, -0.75), vec3(0.12, 0.17, 0.33), 0.03, |p, _| {
+        let r = vec2(p.x, p.y - 0.02).length();
+        if p.z < -0.62 && vec2(p.x.abs(), (p.y - 0.02).abs()).max_element() < 0.085 {
+            return if vec2(p.x.abs(), (p.y - 0.02).abs()).max_element() < 0.045 {
+                if p.z < -0.66 { 0 } else { mat::VISOR }
+            } else {
+                mat::STEEL
+            };
+        }
+        if p.z < -0.2 && r < 0.055 {
+            return if (p.z * 11.0).rem_euclid(1.0) < 0.3 { mat::STRIPE } else { mat::STEEL };
+        }
+        if boxed(p, vec3(0.0, 0.0, 0.0), vec3(0.075, 0.09, 0.24)) {
+            return if p.y > 0.05 { mat::ARMOR } else { mat::SUIT };
+        }
+        // serbatoio d'ottone sopra
+        if vec2(p.x, p.y - 0.10).length() < 0.065 && p.z.abs() < 0.17 {
+            return if p.z.abs() > 0.13 { mat::STEEL } else { mat::STRIPE };
+        }
+        if boxed(p, vec3(0.0, -0.13, 0.12), vec3(0.035, 0.07, 0.045))
+            || boxed(p, vec3(0.0, -0.09, -0.24), vec3(0.03, 0.05, 0.03))
+        {
+            return mat::LEATHER;
+        }
+        if boxed(p, vec3(0.0, -0.02, 0.27), vec3(0.045, 0.075, 0.05)) {
+            return mat::LEATHER;
+        }
+        0
+    })
+}
+
+fn limb(l: Limb) -> Grid {
+    let grid = |a: Vec3, b: Vec3, f: &dyn Fn(Vec3) -> u8| Grid::build(a, b, V, |p, _| f(p));
+    match l {
+        Limb::Body => grid(vec3(-0.30, -0.14, -0.21), vec3(0.30, 0.56, 0.33), &|p| {
+            // zaino-serbatoio
+            if p.z > 0.12 && vec2(p.x.abs() - 0.11, p.z - 0.21).length() < 0.10 && p.y > 0.08 && p.y < 0.52 {
+                return if (p.y * 6.0).rem_euclid(1.0) < 0.2 { mat::STEEL } else { mat::STRIPE };
+            }
+            let w = if p.y > 0.2 { 0.27 } else { 0.19 };
+            if !boxed(p, vec3(0.0, 0.2, 0.0), vec3(w, 0.34, 0.15)) {
+                return 0;
+            }
+            if p.y < 0.0 && p.y > -0.08 {
+                return mat::LEATHER;
+            }
+            if p.y > 0.22 && p.z < -0.08 {
+                let s = (p.x.abs() - (p.y - 0.22) * 0.6).abs();
+                return if s < 0.035 { mat::STRIPE } else { mat::ARMOR };
+            }
+            mat::SUIT
+        }),
+        Limb::Head => grid(vec3(-0.18, 0.0, -0.18), vec3(0.18, 0.36, 0.18), &|p| {
+            if (p - vec3(0.0, 0.16, 0.0)).length() > 0.18 {
+                return 0;
+            }
+            if p.z < -0.09 && (p.y - 0.17).abs() < 0.025 && p.x.abs() < 0.12 {
+                return mat::VISOR;
+            }
+            if p.y < 0.07 {
+                mat::DARK
+            } else if p.x.abs() < 0.03 {
+                mat::ARMOR
+            } else {
+                mat::SUIT
+            }
+        }),
+        Limb::Halo => grid(vec3(-0.27, -0.03, -0.27), vec3(0.27, 0.03, 0.27), &|p| {
+            let r = vec2(p.x, p.z).length();
+            if r > 0.19 && r < 0.25 && p.y > -0.01 { mat::HALO } else { 0 }
+        }),
+        Limb::ArmL | Limb::ArmR => grid(vec3(-0.14, -0.60, -0.14), vec3(0.14, 0.14, 0.14), &|p| {
+            if p.y > -0.12 {
+                return if p.length() < 0.15 { mat::ARMOR } else { 0 };
+            }
+            if vec2(p.x, p.z).length() > 0.09 {
+                return 0;
+            }
+            if p.y > -0.18 {
+                mat::STRIPE
+            } else if p.y > -0.34 {
+                mat::SUIT
+            } else {
+                mat::LEATHER
+            }
+        }),
+        Limb::LegL | Limb::LegR => grid(vec3(-0.12, -0.45, -0.14), vec3(0.12, 0.05, 0.12), &|p| {
+            if p.y < -0.34 && boxed(p, vec3(0.0, -0.4, -0.08), vec3(0.08, 0.07, 0.05)) {
+                return mat::ARMOR;
+            }
+            if vec2(p.x, p.z).length() < 0.115 { mat::SUIT } else { 0 }
+        }),
+        Limb::ShinL | Limb::ShinR => grid(vec3(-0.12, -0.46, -0.21), vec3(0.12, 0.04, 0.12), &|p| {
+            if p.y < -0.34 {
+                return if boxed(p, vec3(0.0, -0.40, -0.04), vec3(0.105, 0.07, 0.16)) { mat::LEATHER } else { 0 };
+            }
+            if vec2(p.x, p.z).length() > 0.10 {
+                0
+            } else if p.y < -0.18 {
+                mat::LEATHER
+            } else {
+                mat::SUIT
+            }
+        }),
+        Limb::WingL | Limb::WingR => {
+            let s = if l == Limb::WingL { -1.0 } else { 1.0 };
+            let (a, b) = if s < 0.0 { (-0.9, 0.0) } else { (0.0, 0.9) };
+            grid(vec3(a, -1.0, -0.045), vec3(b, 0.36, 0.045), &|p| {
+                // lame d'acciaio: penne lunghe e distinte
+                let x = p.x * s;
+                let top = 0.30 - (x - 0.45).powi(2) * 0.9;
+                let feather = (x / 0.13).floor();
+                let len = 0.35 + feather * 0.12 - (feather - 4.0).max(0.0) * 0.32;
+                if p.y > top || p.y < top - len || x < 0.03 {
+                    return 0;
+                }
+                if (x / 0.13).fract() > 0.72 && p.y < top - 0.14 {
+                    return 0;
+                }
+                if p.y > top - 0.12 {
+                    mat::ARMOR
+                } else if hash3((p / 0.09).floor().as_ivec3(), 4) < 0.15 {
+                    mat::DARK
+                } else {
+                    mat::STEEL
+                }
+            })
+        }
+    }
+}
+
+const LIMBS: [(Limb, Vec3); 11] = [
+    (Limb::Body, vec3(0.0, 0.98, 0.0)),
+    (Limb::Head, vec3(0.0, 0.54, 0.0)),
+    (Limb::Halo, vec3(0.0, 1.06, 0.10)),
+    (Limb::ArmL, vec3(-0.36, 0.42, 0.0)),
+    (Limb::ArmR, vec3(0.36, 0.42, 0.0)),
+    (Limb::LegL, vec3(-0.13, 0.90, 0.0)),
+    (Limb::LegR, vec3(0.13, 0.90, 0.0)),
+    (Limb::ShinL, vec3(0.0, -0.43, 0.0)),
+    (Limb::ShinR, vec3(0.0, -0.43, 0.0)),
+    (Limb::WingL, vec3(-0.08, 0.42, 0.30)),
+    (Limb::WingR, vec3(0.08, 0.42, 0.30)),
+];
+
+fn attach(cmd: &mut Commands, e: Entity, g: &Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
+    let (a, b) = mesh::build(g);
+    for (m, mt) in [(a, &mats.solid), (b, &mats.glow)] {
+        if let Some(m) = m {
+            let c = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mt.clone()), ChildOf(e))).id();
+            if !shadow {
+                cmd.entity(c).insert(NotShadowCaster);
+            }
+        }
+    }
+}
+
+pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats: &Mats) {
+    let root = cmd.spawn((Angel(player), Transform::default(), Visibility::default())).id();
+    let mut at = std::collections::HashMap::new();
+    for (l, p) in LIMBS {
+        let parent = match l {
+            Limb::Body | Limb::LegL | Limb::LegR => root,
+            Limb::ShinL => at[&(Limb::LegL as u8)],
+            Limb::ShinR => at[&(Limb::LegR as u8)],
+            _ => at[&(Limb::Body as u8)],
+        };
+        let e = cmd.spawn((l, Transform::from_translation(p), Visibility::default(), ChildOf(parent))).id();
+        attach(cmd, e, &limb(l), meshes, mats, true);
+        at.insert(l as u8, e);
+        if l == Limb::ArmR {
+            // l'arma è in mano: il braccio è puntato in avanti, quindi la giro di 90 gradi
+            let g = cmd
+                .spawn((
+                    Transform::from_xyz(-0.04, -0.52, -0.06)
+                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                    Visibility::default(),
+                    ChildOf(e),
+                ))
+                .id();
+            attach(cmd, g, &gun(), meshes, mats, true);
+        }
+    }
+}
+
+pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>, mats: &Mats) {
+    let e = cmd.spawn((ViewGun, Transform::from_xyz(0.16, -0.17, -0.42), Visibility::Hidden, ChildOf(cam))).id();
+    attach(cmd, e, &gun(), meshes, mats, false);
+}
+
+pub fn animate(
+    view: Res<View>,
+    look: Res<Look>,
+    time: Res<Time>,
+    mut roots: Query<(&Angel, &mut Transform, &mut Visibility), Without<Limb>>,
+    mut limbs: Query<(&Limb, &mut Transform)>,
+    mut guns: Query<(&mut Transform, &mut Visibility), (With<ViewGun>, Without<Limb>, Without<Angel>)>,
+    mut phase: Local<f32>,
+) {
+    let sim: &Sim = &view.sim;
+    let first = look.aim_t > 0.72;
+    for (a, mut t, mut v) in &mut roots {
+        let Some(p) = sim.players.get(a.0) else { continue };
+        t.translation = p.prev.lerp(p.pos, view.alpha);
+        t.rotation = Quat::from_rotation_y(look.yaw);
+        *v = if first { Visibility::Hidden } else { Visibility::Inherited };
+    }
+    // Finché c'è un solo giocatore gli arti seguono quello.
+    let Some(p) = sim.players.first() else { return };
+    let vel = Quat::from_rotation_y(-look.yaw) * vec3(p.vel.x, 0.0, p.vel.z);
+    let sp = vel.length();
+    *phase += time.delta_secs() * (2.0 + sp * 1.7);
+    let w = (sp / 5.0).min(1.3);
+    let s = phase.sin() * w;
+    let dirz = if vel.z > 0.5 { -1.0 } else { 1.0 };
+    let kick = (1.0 - p.since_shot * 7.0).max(0.0) * if p.slug { 2.2 } else { 1.0 };
+    let air = !p.grounded as u8 as f32;
+    for (l, mut t) in &mut limbs {
+        let base = LIMBS.iter().find(|x| x.0 == *l).unwrap().1;
+        t.translation = base;
+        t.rotation = match l {
+            Limb::Body => {
+                t.translation.y += (phase.cos() * w).abs() * 0.04;
+                Quat::from_euler(EulerRot::YXZ, -0.12, -0.08 - 0.10 * w * dirz + kick * 0.06, -vel.x * 0.02)
+            }
+            Limb::Head => Quat::from_euler(EulerRot::YXZ, 0.12, look.pitch * 0.7 + 0.1, 0.0),
+            Limb::Halo => {
+                t.translation.y += (time.elapsed_secs() * 1.7).sin() * 0.015;
+                Quat::from_euler(EulerRot::YXZ, time.elapsed_secs() * 0.5, 0.28, 0.0)
+            }
+            Limb::ArmR => {
+                t.translation.z += kick * 0.05;
+                Quat::from_euler(EulerRot::YXZ, 0.10, 1.57 + look.pitch + kick * 0.12, 0.0)
+            }
+            Limb::ArmL => Quat::from_euler(EulerRot::YXZ, -0.62, 1.38 + look.pitch, 0.0),
+            Limb::LegL => Quat::from_euler(EulerRot::XYZ, s * 0.75 * dirz + air * 0.5, 0.0, vel.x * -0.03),
+            Limb::LegR => Quat::from_euler(EulerRot::XYZ, -s * 0.75 * dirz - air * 0.2, 0.0, vel.x * -0.03),
+            Limb::ShinL => Quat::from_rotation_x(-(phase.cos() * w).max(0.0) * 1.1 - 0.12 - air * 0.8),
+            Limb::ShinR => Quat::from_rotation_x((phase.cos() * w).min(0.0) * 1.1 - 0.12 - air * 0.5),
+            Limb::WingL | Limb::WingR => {
+                let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
+                let open = 0.35 + air * 0.9 + w * 0.12 + (time.elapsed_secs() * 1.3).sin() * 0.03;
+                Quat::from_euler(EulerRot::YXZ, side * (0.75 - open * 0.6), 0.10, side * (open * 0.55 - 0.30))
+            }
+        };
+    }
+    for (mut t, mut v) in &mut guns {
+        *v = if first { Visibility::Inherited } else { Visibility::Hidden };
+        let bob = vec3((*phase * 0.5).sin() * 0.006, phase.sin().abs() * -0.006, 0.0) * w;
+        t.translation = vec3(0.15, -0.17, -0.42 + kick * 0.05) + bob;
+        t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, 0.02 + kick * 0.06, 0.0);
+    }
+}
