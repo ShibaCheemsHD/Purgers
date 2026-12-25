@@ -72,6 +72,21 @@ fn cells(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(b - a, id);
 }
 
+// Smussa in piani netti, come intagliato: quante facce lo dice k.
+fn facet(n: vec3<f32>, k: f32) -> vec3<f32> { return normalize(round(n * k)); }
+fn vivid(c: vec3<f32>, k: f32) -> vec3<f32> { return max(mix(vec3<f32>(lum(c)), c, k), vec3<f32>(0.0)); }
+// Ciò che la lacca riflette: orizzonte acceso, taglio nero, pannelli di luce in alto.
+fn studio(r: vec3<f32>) -> vec3<f32> {
+    let e = r.y;
+    var c = mix(vec3<f32>(2.0, 1.15, 0.30), vec3<f32>(0.42, 0.16, 0.030), smoothstep(0.03, 0.30, e));
+    c = mix(c, vec3<f32>(0.012, 0.008, 0.010), smoothstep(0.30, 0.34, e));
+    let a = atan2(r.z, r.x) / 6.2831853 * 5.0;
+    let pane = smoothstep(0.10, 0.12, fract(a)) * (1.0 - smoothstep(0.60, 0.62, fract(a))) * smoothstep(0.46, 0.48, e) * (1.0 - smoothstep(0.80, 0.82, e));
+    c += vec3<f32>(3.4, 3.3, 3.0) * pane;
+    let low = mix(vec3<f32>(0.10, 0.045, 0.02), vec3<f32>(0.006, 0.005, 0.008), smoothstep(0.0, -0.5, e));
+    return mix(low, c, smoothstep(-0.015, 0.0, e));
+}
+
 struct Tex {
     // spinta della normale, nello spazio del pezzo
     push: vec3<f32>,
@@ -124,10 +139,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let m = mesh_functions::get_world_from_local(in.instance_index);
     let scale2 = dot(m[0].xyz, m[0].xyz);
     let back = transpose(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz));
-    let p = back * (in.world_position.xyz - m[3].xyz) / scale2;
+    var p = back * (in.world_position.xyz - m[3].xyz) / scale2;
     let n = normalize(back * normalize(in.world_normal));
+    let look = i32(mood.dial.x + 0.5);
     let dx = dpdx(p);
     let dy = dpdy(p);
+    let fluid = p;
+    if (look == 7) {
+        // un pixel di trama ogni 4 cm, attaccato all'oggetto
+        p = (floor((p - n * 0.006 + 0.0137) * 25.0) + 0.5) / 25.0;
+        pbr.world_position = m * vec4<f32>(p + n * dot(fluid - p, n), 1.0);
+    }
     var w = pow(abs(n), vec3<f32>(5.0));
     w /= w.x + w.y + w.z;
 
@@ -155,7 +177,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else {
             tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
         }
-        if (near > 0.01 && ids[k] != GROUND && d.x != 8.0) {
+        if (near > 0.01 && look < 5 && ids[k] != GROUND && d.x != 8.0) {
             let f = d.y * 3.3;
             let fine = sample(p.zxy * f, dx.zxy * f, dy.zxy * f, w.zxy, i32(d.x));
             tex[k].push += fine.push.yzx * 0.55 * near;
@@ -240,6 +262,45 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c *= mix(1.0, 0.42, wet);
                 ro = mix(ro, 0.16, wet);
                 t.push *= mix(1.0, 0.16, wet);
+            } else if (look == 5) {
+                // vernice colata a chiazze: opaca o a specchio
+                let q = world.xz;
+                let pool = smoothstep(0.49, 0.50, noise(q * 0.30 + 3.0) * 0.7 + noise(q * 1.1) * 0.3);
+                c = r.color.rgb * mix(1.0, 0.5, pool) * mix(0.75, 1.0, smoothstep(0.50, 0.52, big));
+                // polvere d'oro soffiata sulla lacca ancora fresca
+                let cloud = noise(q * 0.45 + 60.0) * 0.65 + noise(q * 1.7 + 9.0) * 0.35;
+                let many = smoothstep(0.52, 0.85, cloud);
+                var g = vec2<f32>(0.0);
+                var fleck = 0.0;
+                for (var j = 0; j < 2; j++) {
+                    // due misure di scaglia, ognuna un ritaglio storto girato a caso
+                    let u = q * (9.0 + 11.0 * f32(j)) + f32(j) * 31.0;
+                    let id = floor(u);
+                    let turn = hash(id + 5.0) * 6.283;
+                    let o = fract(u) - 0.35 - 0.3 * vec2<f32>(hash(id), hash(id + 9.0));
+                    let v = vec2<f32>(o.x * cos(turn) + o.y * sin(turn), o.y * cos(turn) - o.x * sin(turn));
+                    let shape = max(abs(v.x) * (1.0 + hash(id + 13.0)), abs(v.y + v.x * 0.6)) - 0.06 - 0.20 * hash(id + 21.0);
+                    let on = step(shape, 0.0) * step(1.0 - 0.75 * many, hash(id + 3.0));
+                    if (on > fleck) { fleck = on; g = id; }
+                }
+                fleck *= 1.0 - smoothstep(22.0, 40.0, distance(world, view.world_position));
+                c = mix(c, vec3<f32>(0.80, 0.42, 0.08) * (0.5 + hash(g + 7.0)), fleck);
+                ro = mix(0.90, 0.10, pool);
+                t.push *= 1.0 - pool;
+            } else if (look == 6) {
+                // sporco che non si vedeva: schizzi, strisciate, impronte di chi ha pulito male
+                let q = world.xz;
+                let blot = noise(q * 0.55 + 7.0) * 0.6 + noise(q * 1.9) * 0.3 + noise(q * 6.0) * 0.1;
+                let stain = smoothstep(0.60, 0.66, blot);
+                let ring = stain * (1.0 - 0.75 * smoothstep(0.66, 0.74, blot));
+                let g = floor(q * 5.0);
+                let drop = 1.0 - smoothstep(0.10, 0.16 + 0.1 * hash(g + 5.0), distance(fract(q * 5.0), vec2<f32>(0.3 + 0.4 * hash(g), 0.3 + 0.4 * hash(g + 9.0))));
+                let spray = drop * step(0.80, hash(g + 3.0) * 0.6 + blot * 0.75);
+                let wipe = smoothstep(0.62, 0.70, noise(vec2<f32>(q.x * 0.7 + q.y * 0.5, q.y * 6.0 - q.x * 7.0))) * smoothstep(0.52, 0.60, noise(q * 0.35 + 20.0));
+                let which = noise(q * 0.12 + 50.0);
+                let paint = mix(vec3<f32>(0.10, 0.75, 0.32), vec3<f32>(1.0, 0.22, 0.03), smoothstep(0.45, 0.55, which));
+                c = r.color.rgb * (0.6 + 0.8 * t.tint) + paint * (ring * 0.55 + spray * 0.8 + wipe * 0.16);
+                ro = 0.25;
             } else if (mood.dial.x == 3.0) {
                 // terreno a campitura, con poche pennellate secche
                 let q = world.xz;
@@ -287,7 +348,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // la spinta agisce solo lungo la superficie
     push -= n * dot(push, n);
-    let bent = normalize(n + push);
+    var bent = normalize(n + push);
+    if (look == 5) { bent = normalize(facet(n + push * 0.10, 3.2) + n * 0.25 + push * 0.22); }
+    if (look == 6) { bent = normalize(n + push * 0.7); }
+    if (look == 7) { bent = normalize(facet(n, 2.3) + push * 0.45); }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
     pbr.material.base_color = vec4<f32>(color, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
@@ -298,6 +362,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.specular_occlusion = open * open;
 
     var out: FragmentOutput;
+    if (look >= 5) {
+        // qui serve solo quanta luce arriva: il colore lo mette lo stile
+        pbr.material.base_color = vec4<f32>(0.5, 0.5, 0.5, 1.0);
+        pbr.material.metallic = 0.0;
+        pbr.material.perceptual_roughness = 1.0;
+    }
     let real = apply_pbr_lighting(pbr);
     var c = real.rgb;
     if (mood.dial.x == 1.0 || mood.dial.x == 3.0) {
@@ -317,6 +387,47 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let grey = real.rgb / max(lum(real.rgb), 0.0001);
         let own = base / max(lum(base), 0.0001);
         c *= mix(vec3<f32>(1.0), clamp(grey / own, vec3<f32>(0.35), vec3<f32>(2.2)), 0.35);
+    }
+    if (look >= 5) {
+        let eye = normalize(view.world_position - in.world_position.xyz);
+        let side = max(dot(pbr.N, eye), 0.0);
+        let gloss = 1.0 - smoothstep(0.12, 0.95, rough);
+        let got = lum(real.rgb) * 2.0;
+        let hue = real.rgb / max(lum(real.rgb), 0.0001);
+        if (look == 5) {
+            // LACCA: tre toni tagliati netti, ombra blu, poi la vernice sopra
+            let base = vivid(color, 1.35);
+            let x = log2(max(got, 0.004));
+            let e = max(fwidth(x), 0.04);
+            let t1 = smoothstep(-1.5 - e, -1.5 + e, x);
+            let t2 = smoothstep(0.35 - e, 0.35 + e, x);
+            let dark = vivid(base, 1.2) * vec3<f32>(0.13, 0.10, 0.15) + vec3<f32>(0.004, 0.003, 0.006);
+            c = mix(dark, base * mix(vec3<f32>(1.0), hue, 0.45) * 0.62, t1);
+            c = mix(c, base * mix(vec3<f32>(1.0), hue, 0.35) * 1.45 + 0.02, t2);
+            let shiny = facet(n + push * 0.05, 3.2) * 0.75 + n * 0.5 + push * 0.10;
+            let r = reflect(-eye, normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * shiny));
+            let f = 0.06 + 0.94 * pow(1.0 - side, 4.0);
+            let env = studio(r);
+            c += env * mix(vec3<f32>(1.0), base * 2.5, metal) * mix(0.03, 1.0, gloss) * (f + 0.20 + 0.5 * metal) * mix(0.35, 1.0, t1) * open * (1.0 - step(19.5, f32(ids.x)) * step(f32(ids.x), 20.5));
+        } else if (look == 6) {
+            // LUCE NERA: la lampada non si vede, si vede ciò che accende
+            let fire = pow(clamp(cavity * 1.15, 0.0, 1.0), 2.2);
+            let uv = got / (1.0 + got * 0.35);
+            c = vivid(color, 1.25) * uv * mix(0.35, 1.9, fire) * mix(1.0, 1.35, 1.0 - side);
+            // velo viola della lampada stessa, più forte di taglio e sul lucido
+            c += vec3<f32>(0.045, 0.040, 0.36) * uv * (0.10 + 0.9 * pow(1.0 - side, 2.0) * mix(0.4, 1.0, gloss));
+            let r = reflect(-eye, pbr.N);
+            c += vec3<f32>(0.42, 0.25, 1.4) * smoothstep(0.80, 0.86, r.y) * gloss * uv * 0.8;
+        } else {
+            // TURNO SPORCO: luce a gradini, spezzata pixel per pixel
+            let key = p * 25.0;
+            let grit = hash(key.xy + floor(key.z) * 17.0);
+            let x = log2(max(got, 0.01)) * 1.25 + (grit - 0.5) * 0.45;
+            let steps = exp2(floor(x + 0.5) / 1.25);
+            c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (0.90 + 0.2 * hash(key.zx + floor(key.y) * 31.0));
+            let r = reflect(-eye, pbr.N);
+            c += hue * step(0.82, r.y) * gloss * steps * 0.35;
+        }
     }
     c += glow * 900.0 * view.exposure;
     out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));

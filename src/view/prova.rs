@@ -25,7 +25,7 @@ pub struct Script {
 pub fn style() -> super::style::Style {
     let a: Vec<String> = std::env::args().collect();
     let n = a.iter().position(|x| x == "--stile").and_then(|i| a.get(i + 1)?.parse().ok());
-    super::style::Style(n.unwrap_or(4).min(super::style::NAMES.len() - 1))
+    super::style::Style(n.unwrap_or(5).min(super::style::NAMES.len() - 1))
 }
 
 /// Finestra; `--righe n` la rimpicciolisce per immagini di controllo più veloci.
@@ -33,13 +33,6 @@ pub fn size() -> WindowResolution {
     let a: Vec<String> = std::env::args().collect();
     let n: u32 = a.iter().position(|x| x == "--righe").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(900);
     WindowResolution::new(n * 16 / 9, n)
-}
-
-/// Effetto chiesto con `--effetto n`.
-pub fn effect() -> super::effect::Effect {
-    let a: Vec<String> = std::env::args().collect();
-    let n = a.iter().position(|x| x == "--effetto").and_then(|i| a.get(i + 1)?.parse().ok());
-    super::effect::Effect::new(n.unwrap_or(2))
 }
 
 pub fn from_args() -> Option<Script> {
@@ -64,7 +57,7 @@ pub fn from_args() -> Option<Script> {
         "campo" => vec![40, 46],
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
-        "effetti" => vec![3, 15, 22, 28],
+        "effetti" => vec![4, 9, 21],
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
@@ -271,7 +264,11 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 target = e.center();
                 fire = f > 4 && f < 17;
             }
-            if f == 19 {
+            if (5..12).contains(&f) {
+                // da vicino, basso, sui nemici
+                l.fixed = Some((Transform::from_xyz(-3.0, 1.15, 5.2).looking_at(vec3(-3.4, 0.55, 0.0), Vec3::Y), 0.75));
+            }
+            if f == 17 {
                 let mut out = Out::default();
                 v.sim.blast(vec3(-3.4, 0.5, 1.6), &mut out);
                 v.sim.ev.append(&mut out.ev);

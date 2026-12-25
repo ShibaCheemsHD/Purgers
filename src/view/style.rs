@@ -22,8 +22,10 @@ pub struct Finish {
     low: Vec4,
     high: Vec4,
     dial: Vec4,
-    pub fx: Vec4,
-    pub waves: [Vec4; 12],
+    wet: Vec4,
+    eye: Vec4,
+    clip_from_world: Mat4,
+    world_from_clip: Mat4,
 }
 impl FullscreenMaterial for Finish {
     fn fragment_shader() -> ShaderRef {
@@ -37,8 +39,18 @@ impl FullscreenMaterial for Finish {
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Style(pub usize);
-pub const NAMES: [&str; 5] =
-    ["COM'ERA", "CREAZIONE A METÀ", "TURNO DI NOTTE", "INCHIOSTRO", "CANTIERE DELLA CREAZIONE"];
+pub const NAMES: [&str; 8] = [
+    "COM'ERA",
+    "CREAZIONE A METÀ",
+    "TURNO DI NOTTE",
+    "INCHIOSTRO",
+    "CANTIERE DELLA CREAZIONE",
+    "LACCA E ORO",
+    "LUCE NERA",
+    "TURNO SPORCO",
+];
+/// Quelli tra cui passa V; gli altri restano per confronto da riga di comando.
+const ROUND: [usize; 4] = [5, 6, 7, 0];
 
 /// Luce principale e controluce.
 #[derive(Component)]
@@ -54,6 +66,14 @@ pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
     let p = &view.sim.players[0];
     // un palmo davanti e sopra la testa, così illumina anche le ali
     t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 2.45, 0.0);
+}
+
+/// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
+    let (cam, t, mut f) = cam.into_inner();
+    f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
+    f.world_from_clip = f.clip_from_world.inverse();
+    f.eye = t.translation.extend(0.0);
 }
 
 struct Set {
@@ -147,6 +167,59 @@ fn set(k: usize) -> Set {
                 ..default()
             },
         },
+        5 => Set {
+            sun: (15_000.0, [1.0, 0.90, 0.78], vec3(8.0, 7.0, 5.0)),
+            rim: (7_000.0, [1.0, 0.62, 0.25], vec3(-5.0, 4.0, -9.0)),
+            air: ([[0.20, 0.24, 0.40], [0.20, 0.16, 0.24], [0.14, 0.08, 0.10]], 500.0),
+            haze: [0.70, 0.34, 0.065],
+            glare: [0.9, 0.5, 0.12],
+            density: 0.010,
+            bloom: 0.10,
+            mood: Mood { dial: vec4(5.0, 0.25, 0.0, 0.0), ..default() },
+            finish: Finish {
+                ink: vec4(0.001, 0.001, 0.004, 1.0),
+                low: vec4(1.0, 1.0, 1.0, 1.05),
+                high: vec4(1.0, 1.0, 1.0, 1.10),
+                dial: vec4(5.0, 0.15, 0.0, 5.0),
+                wet: vec4(1.0, 0.022, 1.0, 1.0),
+                ..default()
+            },
+        },
+        6 => Set {
+            sun: (1_800.0, [1.0; 3], vec3(-6.0, 9.0, -4.0)),
+            rim: (900.0, [1.0; 3], vec3(9.0, 3.5, -8.0)),
+            air: ([[0.10, 0.10, 0.10], [0.08, 0.08, 0.08], [0.05, 0.05, 0.05]], 500.0),
+            haze: [0.0030, 0.0035, 0.018],
+            glare: [0.003, 0.0035, 0.018],
+            density: 0.018,
+            bloom: 0.24,
+            mood: Mood { dial: vec4(6.0, 1.0, 0.0, 0.0), ..default() },
+            finish: Finish {
+                ink: vec4(0.030, 0.045, 0.42, 0.85),
+                low: vec4(1.0, 1.0, 1.0, 1.10),
+                high: vec4(1.0, 1.0, 1.0, 1.10),
+                dial: vec4(2.0, 0.25, 0.0, 6.0),
+                wet: vec4(0.9, 0.022, 0.8, 0.0),
+                ..default()
+            },
+        },
+        7 => Set {
+            sun: (1_500.0, [0.62, 0.85, 0.80], vec3(-6.0, 9.0, -4.0)),
+            rim: (900.0, [0.50, 0.80, 0.72], vec3(9.0, 3.5, -8.0)),
+            air: ([[0.14, 0.20, 0.18], [0.12, 0.15, 0.13], [0.07, 0.07, 0.05]], 700.0),
+            haze: [0.050, 0.066, 0.056],
+            glare: [0.09, 0.08, 0.05],
+            density: 0.042,
+            bloom: 0.16,
+            mood: Mood { dial: vec4(7.0, 1.3, 0.0, 0.0), ..default() },
+            finish: Finish {
+                ink: vec4(0.004, 0.006, 0.005, 0.75),
+                low: vec4(0.95, 1.05, 0.95, 1.15),
+                high: vec4(1.06, 1.02, 0.86, 0.95),
+                dial: vec4(2.6, 0.45, 0.22, 7.0),
+                ..default()
+            },
+        },
         _ => Set {
             sun: (13_000.0, [1.0, 0.86, 0.70], vec3(10.0, 7.0, 5.0)),
             rim: (3_500.0, [0.55, 0.70, 1.0], vec3(-8.0, 5.0, -7.0)),
@@ -218,6 +291,56 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (3, mat::ARMOR) => (0xf0ead6, 0x3a3440),
         (3, mat::STRIPE) => (0xf07a14, 0x5a1c08),
         (3, mat::GLUE) => (0xe89a10, 0x5a2408),
+        // lacca: colori da carrozzeria su nero blu
+        (5, GROUND) => (0x1a1216, 0x080506),
+        (5, ROCK) => (0x2a1c1c, 0x0a0606),
+        (5, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x1a6a50, 0x04201c),
+        (5, mat::CONCRETE) => (0xc8b48c, 0x3a2418),
+        (5, mat::PLATE | mat::BONE) => (0xf6e6bc, 0x7a2410),
+        (5, mat::TAR) => (0x1a1030, 0x06030c),
+        (5, mat::FLESH) => (0xe41008, 0x480004),
+        (5, mat::MUSCLE | mat::MUSCLE_Z) => (0xec180a, 0x520006),
+        (5, mat::SINEW) => (0xffa27a, 0xa01830),
+        (5, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a2a10, 0x280806),
+        (5, mat::EARTH) => (0xd89a20, 0x6a2c06),
+        (5, mat::IRON | mat::STEEL) => (0x3a4048, 0x0a0a0e),
+        (5, mat::SUIT) => (0x0c7284, 0x04202c),
+        (5, mat::ARMOR) => (0xf4ecd8, 0x50402c),
+        (5, mat::STRIPE) => (0xffc010, 0x803008),
+        (5, mat::GLUE) => (0xffb010, 0x803008),
+        // luce nera: spento ciò che è pulito, acceso ciò che è vivo o sporco
+        (6, GROUND) => (0x0c0a1c, 0x04030a),
+        (6, ROCK) => (0x141028, 0x05040c),
+        (6, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x1c1838, 0x080614),
+        (6, mat::CONCRETE) => (0x24224a, 0x0a0818),
+        (6, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x2a1a3c, 0x0a0614),
+        (6, mat::EARTH) => (0x2e1e44, 0x0c0818),
+        (6, mat::IRON | mat::STEEL) => (0x2a2c58, 0x080814),
+        (6, mat::GLASS) => (0x28e0a0, 0x0a5040),
+        (6, mat::TAR) => (0x120c20, 0x040308),
+        (6, mat::PLATE | mat::BONE) => (0x9ae8ff, 0x1c3a90),
+        (6, mat::FLESH) => (0xff2448, 0x500018),
+        (6, mat::MUSCLE | mat::MUSCLE_Z) => (0xff3014, 0x600020),
+        (6, mat::SINEW) => (0xffb020, 0xa02010),
+        (6, mat::SUIT) => (0x241c50, 0x080614),
+        (6, mat::ARMOR) => (0x6a78e0, 0x181848),
+        (6, mat::STRIPE) => (0xc8ff20, 0x306010),
+        (6, mat::LEATHER) => (0x1a1230, 0x06040c),
+        (6, mat::GLUE) => (0x60ff40, 0x105010),
+        // turno sporco: vernici da magazzino, ruggine, un solo rosso
+        (7, GROUND) => (0x5a5a48, 0x24261c),
+        (7, ROCK) => (0x5e6052, 0x22241c),
+        (7, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x7a5a48, 0x2a1c18),
+        (7, mat::CONCRETE) => (0x84887a, 0x303428),
+        (7, mat::PLATE | mat::BONE) => (0xd8c898, 0x5a4020),
+        (7, mat::FLESH) => (0xb01c18, 0x38080a),
+        (7, mat::MUSCLE | mat::MUSCLE_Z) => (0xb4241a, 0x3c080a),
+        (7, mat::SINEW) => (0xd09a70, 0x6a2c20),
+        (7, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a6234, 0x342010),
+        (7, mat::IRON | mat::STEEL) => (0x7c8a86, 0x4a2a18),
+        (7, mat::SUIT) => (0xd05a0c, 0x4a1c06),
+        (7, mat::ARMOR) => (0xc0bca4, 0x444030),
+        (7, mat::STRIPE) => (0xe0c818, 0x4a3c08),
         _ => return None,
     })
 }
@@ -244,7 +367,7 @@ pub fn setup(
 
     // di notte la tua aureola è la tua lampada
     cmd.spawn((
-        Only(&[2, 4]),
+        Only(&[2, 4, 6, 7]),
         Halo,
         Visibility::Hidden,
         PointLight { color: Color::srgb(1.0, 0.80, 0.52), intensity: 420_000.0, range: 13.0, ..default() },
@@ -253,13 +376,16 @@ pub fn setup(
     // fari da cantiere: aureole accese appese in aria
     let ring = meshes.add(Torus { minor_radius: 0.10, major_radius: 1.5 });
     let cone = meshes.add(cone());
-    for (at, to, c, power) in [
+    let lamps = [
         (vec3(-5.0, 9.5, -7.5), vec3(-3.2, 0.0, 1.0), [1.0, 0.62, 0.26], 34.0e6),
         (vec3(6.0, 10.5, -8.0), vec3(2.6, 0.0, 0.6), [1.0, 0.70, 0.34], 34.0e6),
         (vec3(-15.0, 11.0, -15.0), vec3(-12.0, 0.0, -8.0), [0.45, 0.95, 1.0], 26.0e6),
         (vec3(16.0, 11.0, -4.0), vec3(11.0, 0.0, 2.0), [0.45, 0.95, 1.0], 22.0e6),
         (vec3(-2.0, 11.0, 17.0), vec3(-1.0, 0.0, 11.0), [1.0, 0.62, 0.26], 26.0e6),
-    ] {
+    ];
+    // gli stessi fari, con la lampada ultravioletta
+    let dark = lamps.map(|(at, to, _, power)| (at, to, [0.30, 0.10, 1.0], power * 1.6));
+    for (n, (at, to, c, power)) in lamps.into_iter().chain(dark).enumerate() {
         let turn = Transform::from_translation(at).looking_at(to, Vec3::X);
         let hot = plain.add(StandardMaterial {
             base_color: Color::linear_rgb(c[0] * 26.0, c[1] * 26.0, c[2] * 26.0),
@@ -268,7 +394,7 @@ pub fn setup(
         });
         let root = cmd
             .spawn((
-                Only(&[2, 4]),
+                Only(if n < 5 { &[2, 4, 7] } else { &[6] }),
                 Visibility::Hidden,
                 turn,
                 SpotLight {
@@ -278,7 +404,7 @@ pub fn setup(
                     radius: 0.6,
                     inner_angle: 0.36,
                     outer_angle: 0.52,
-                    shadow_maps_enabled: c[0] == 1.0,
+                    shadow_maps_enabled: [0, 1, 4].contains(&(n % 5)),
                     ..default()
                 },
             ))
@@ -356,7 +482,7 @@ fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, plain: 
         let d = Quat::from_rotation_y(-f32::to_radians(dir)) * Vec3::NEG_Z;
         let root = cmd
             .spawn((
-                Only(&[4]),
+                Only(&[4, 5, 6, 7]),
                 Visibility::Hidden,
                 Transform::from_translation(d * far).with_rotation(Quat::from_rotation_y(turn)),
             ))
@@ -477,7 +603,8 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
 /// V passa allo stile dopo.
 pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>) {
     if look.grabbed && keys.just_pressed(KeyCode::KeyV) {
-        style.0 = (style.0 + 1) % NAMES.len();
+        let at = ROUND.iter().position(|s| *s == style.0).map_or(0, |i| i + 1);
+        style.0 = ROUND[at % ROUND.len()];
     }
 }
 
@@ -502,7 +629,7 @@ pub fn wear(
     fog.falloff = FogFalloff::ExponentialSquared { density: s.density };
     glow.intensity = s.bloom;
     *air = airs.0[style.0].clone();
-    *finish = Finish { fx: finish.fx, waves: finish.waves, ..s.finish };
+    *finish = s.finish;
     for (l, mut d, mut t) in &mut lamps {
         let (lux, c, from) = if l.0 == 0 { s.sun } else { s.rim };
         d.illuminance = lux;

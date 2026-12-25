@@ -1,7 +1,6 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
 mod audio;
-mod effect;
 mod fx;
 mod hud;
 mod mesh;
@@ -102,7 +101,6 @@ impl Plugin for ViewPlugin {
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
         .insert_resource(prova::style())
-        .insert_resource(prova::effect())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
         // ombre abbastanza fini per la risoluzione piena
         .insert_resource(DirectionalLightShadowMap { size: 4096 })
@@ -144,7 +142,7 @@ impl Plugin for ViewPlugin {
                 style::wear,
                 camera,
                 style::halo,
-                effect::update,
+                style::lens,
                 sync,
                 rite::update,
                 angel::animate,

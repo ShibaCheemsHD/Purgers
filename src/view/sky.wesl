@@ -290,6 +290,69 @@ fn ink(d: vec3<f32>, sun: vec3<f32>, a: f32) -> vec3<f32> {
     return c;
 }
 
+// Una sola aureola enorme appesa dietro i ponteggi: l'insegna del cantiere.
+fn sign(d: vec3<f32>) -> f32 {
+    let heart = normalize(vec3<f32>(-0.10, 0.30, -0.95));
+    let to = acos(clamp(dot(d, heart), -1.0, 1.0));
+    return abs(to - 0.27);
+}
+fn bars(d: vec3<f32>, a: f32, k: f32) -> f32 {
+    let n = 15.0 - 5.0 * k;
+    let u = a / PI * n + 3.7 * k;
+    let id = hash(vec2<f32>(floor(u), 40.0 + k));
+    let x = fract(u);
+    let inside = step(0.10, x) * step(x, 0.90) * step(d.y, 0.05 + (0.20 + 0.16 * k) * id * id) * step(0.0, d.y);
+    return frame(u, d.y, 5.0 - k, 34.0 - 10.0 * k) * inside;
+}
+fn lacquer(d: vec3<f32>, a: f32) -> vec3<f32> {
+    let up = max(d.y, 0.0);
+    // foglia d'oro a quadri, stesa a mano: ogni foglio prende la luce a modo suo
+    let q = vec2<f32>(a * 7.0, asin(clamp(d.y, -1.0, 1.0)) * 7.0);
+    let bent = q + (vec2<f32>(noise(q * 1.3), noise(q * 1.3 + 9.0)) - 0.5) * 0.10;
+    let leaf = floor(bent);
+    let rim = min(min(fract(bent.x), 1.0 - fract(bent.x)), min(fract(bent.y), 1.0 - fract(bent.y)));
+    let crease = noise(vec2<f32>(q.x * 9.0 + q.y * 3.0, q.y * 2.0 + hash(leaf) * 40.0));
+    var gold = mix(vec3<f32>(0.62, 0.24, 0.035), vec3<f32>(1.25, 0.66, 0.13), hash(leaf + 3.0) * 0.55 + crease * 0.45);
+    gold *= mix(1.35, 1.0, smoothstep(0.02, 0.05, rim));
+    // dove il foglio si è strappato si vede la lacca sotto
+    let worn = fbm(q * 0.55 + 3.0) * 0.6 + fbm(q * 3.0) * 0.25 + up * 0.62 - 0.12 * hash(leaf + 11.0);
+    let under = mix(vec3<f32>(0.22, 0.012, 0.010), vec3<f32>(0.008, 0.005, 0.008), smoothstep(0.62, 0.72, worn));
+    var c = mix(gold, under, smoothstep(0.555, 0.570, worn));
+    c = mix(vec3<f32>(1.30, 0.70, 0.15), c, smoothstep(0.0, 0.05, up));
+    let s = sign(d);
+    c = mix(c, vec3<f32>(6.5, 5.6, 4.0), 1.0 - smoothstep(0.016, 0.018, s));
+    c = mix(c, vec3<f32>(0.002, 0.002, 0.008), max(bars(d, a, 0.0) * 0.75, bars(d, a, 1.0)));
+    return c;
+}
+fn blacklight(d: vec3<f32>, a: f32) -> vec3<f32> {
+    let up = max(d.y, 0.0);
+    var c = mix(sky.haze.rgb, vec3<f32>(0.001, 0.0012, 0.006), 1.0 - exp(-up * 5.0));
+    // schizzi fluorescenti sulla volta: nessuno l'ha mai pulita
+    let q = d.xz / (1.0 + up) * 2.6;
+    let blot = fbm(q * 2.3 + 5.0);
+    let ring = smoothstep(0.60, 0.63, blot) * (1.0 - 0.8 * smoothstep(0.63, 0.70, blot));
+    let g = floor(q * 16.0);
+    let r = distance(fract(q * 16.0), vec2<f32>(0.3 + 0.4 * hash(g), 0.3 + 0.4 * hash(g + 9.0)));
+    let drop = (1.0 - smoothstep(0.05, 0.05 + 0.13 * hash(g + 4.0), r)) * step(0.78, hash(g + 2.0) * 0.6 + blot * 0.7);
+    let tone = mix(vec3<f32>(0.05, 0.40, 0.20), vec3<f32>(0.60, 0.10, 0.02), smoothstep(0.45, 0.55, fbm(q * 0.7 + 30.0)));
+    c += tone * (ring * 0.22 + drop * 0.7) * smoothstep(0.05, 0.3, up);
+    let s = sign(d);
+    c += vec3<f32>(0.62, 0.55, 2.4) * (1.0 - smoothstep(0.010, 0.014, s)) * 2.2 + vec3<f32>(0.012, 0.012, 0.10) * exp(-s * 9.0);
+    c = mix(c, vec3<f32>(0.002, 0.001, 0.008), max(bars(d, a, 0.0) * 0.7, bars(d, a, 1.0)));
+    return c;
+}
+fn smog(d: vec3<f32>, a: f32) -> vec3<f32> {
+    let up = max(d.y, 0.0);
+    // cielo a quadri grossi, come una trama povera stirata troppo
+    let q = floor(vec2<f32>(a * 40.0, asin(clamp(d.y, -1.0, 1.0)) * 40.0));
+    let step5 = floor((exp(-up * 3.2) + (hash(q) - 0.5) * 0.14 + 0.25 * (noise(q * 0.09) - 0.5)) * 7.0) / 7.0;
+    var c = mix(vec3<f32>(0.006, 0.010, 0.010), sky.haze.rgb, clamp(step5, 0.0, 1.0));
+    let e = floor(vec2<f32>(a * 200.0, d.y * 200.0)) / 200.0;
+    let s = sign(normalize(vec3<f32>(cos(e.x) * sqrt(1.0 - e.y * e.y), e.y, sin(e.x) * sqrt(1.0 - e.y * e.y))));
+    c += vec3<f32>(1.0, 0.62, 0.22) * (step(s, 0.012) * 2.4 + 0.10 * exp(-s * 8.0));
+    return mix(c, sky.haze.rgb * 0.4, max(bars(d, a, 0.0) * 0.4, bars(d, a, 1.0) * 0.7));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view_bindings::view.world_position);
@@ -303,6 +366,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     else if (kind == 2) { c = night(d, a); }
     else if (kind == 3) { c = ink(d, sun, a); }
     else if (kind == 4) { c = site(d, a); }
+    else if (kind == 5) { c = lacquer(d, a); }
+    else if (kind == 6) { c = blacklight(d, a); }
+    else if (kind == 7) { c = smog(d, a); }
     else { c = dusk(d, sun, s, up, a); }
     return vec4<f32>(c, 802.0);
 }
