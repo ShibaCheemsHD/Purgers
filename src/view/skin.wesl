@@ -441,7 +441,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let flat_n = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * normalize(facet(n, 2.3) + n * 0.6));
                 let seen = (view.view_from_world * vec4<f32>(flat_n, 0.0)).xyz;
                 let turned = dot(seen.xy, vec2<f32>(0.62, -0.785)) + (grit - 0.5) * 0.06 + clamp(-0.05 * x, -0.12, 0.12);
-                c *= mix(1.0, 0.05, step(1.0 - mood.shade.x * (1.0 - 0.7 * swell), turned));
+                let full = 1.0 - mood.shade.x * (1.0 - 0.7 * swell);
+                var ink = step(full, turned);
+                if (mood.shade.y > 0.0) {
+                    // prima del nero pieno, tratteggio: righe che seguono la forma e si assottigliano verso la luce
+                    let across = normalize(cross(facet(n, 2.3) + n * 0.6, vec3<f32>(0.42, 0.86, 0.29)) + 0.0001);
+                    let away = distance(in.world_position.xyz, view.world_position);
+                    let level = log2(max(away, 0.4) * 0.0095);
+                    let gap = exp2(floor(level));
+                    let along = fluid.xy + fluid.z * 0.7;
+                    let bow = (noise(along * 3.0) - 0.5) * 0.7;
+                    let u = dot(fluid, across) / gap + bow;
+                    let row = floor(u);
+                    // allontanandosi una riga su due si assottiglia fino a sparire
+                    let odd = select(1.0, 1.0 - fract(level), abs(row) % 2.0 > 0.5);
+                    let luck = hash(vec2<f32>(row, 7.0));
+                    let load = smoothstep(full - 0.62, full, turned + (luck - 0.5) * 0.34 + (noise(along * 2.3 + 31.0) - 0.5) * 0.75 - 0.08);
+                    let width = load * (0.55 + 0.35 * noise(along * 22.0 + luck * 9.0)) * odd;
+                    ink = max(ink, step(abs(fract(u) - 0.5) * 2.0, width) * step(0.06, width) * (1.0 - swell));
+                }
+                c *= mix(1.0, 0.05, ink);
                 // la pelle tesa della pustola luccica
                 c += vec3<f32>(1.6, 1.4, 0.9) * swell * step(0.955, dot(normalize(vec3<f32>(-0.45, 0.60, 0.66)), normalize((view.view_from_world * vec4<f32>(normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * n), 0.0)).xyz)));
             }

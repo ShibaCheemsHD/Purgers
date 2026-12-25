@@ -31,7 +31,7 @@ pub fn style() -> super::style::Style {
 pub fn pen() -> super::style::Pen {
     let a: Vec<String> = std::env::args().collect();
     let n = a.iter().position(|x| x == "--tratto").and_then(|i| a.get(i + 1)?.parse().ok());
-    super::style::Pen(n.unwrap_or(1).min(super::style::PENS.len() - 1))
+    super::style::Pen(n.unwrap_or(0).min(super::style::PENS.len() - 1))
 }
 
 /// Finestra; `--righe n` la rimpicciolisce per immagini di controllo più veloci.

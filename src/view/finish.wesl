@@ -13,7 +13,8 @@ struct Finish {
     // x quanto riflette il terreno, y onde, z quanto è bagnato, w 1 = pozze come nella pelle
     wet: vec4<f32>,
     eye: vec4<f32>,
-    // tratto a pennino, in pixel a 900 righe: x lato in ombra, y lato in luce; 0 = contorno uguale ovunque
+    // tratto a pennino, in pixel a 900 righe: x lato in ombra, y lato in luce; 0 = contorno uguale ovunque;
+    // z quanto si sente la mano. In eye.w il numero del ridisegno
     pen: vec4<f32>,
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
@@ -99,28 +100,64 @@ fn mirror(uv: vec2<f32>, d: f32) -> vec4<f32> {
 // Verso l'ombra sullo schermo: in basso a destra, sempre lo stesso come in una tavola a fumetti.
 const HEAVY: vec2<f32> = vec2<f32>(0.62, 0.785);
 // Quanto inchiostro cade qui. Il nero è la sagoma di chi sta davanti, ingrossata da un disco spostato verso l'ombra:
-// così il tratto passa da sottile a grosso senza scalini.
-fn nib(uv: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f32> {
+// così il tratto passa da sottile a grosso senza scalini. `pen.z` è quanto si sente la mano: il tratto trema,
+// preme e si alleggerisce, a volte si stacca, e il pennello mezzo asciutto lascia righe scoperte.
+fn nib(uv0: vec2<f32>, size: vec2<f32>, d0: f32) -> vec2<f32> {
     let unit = size.y / 900.0;
     let px = vec2<f32>(1.0) / size;
+    let hand = fin.pen.z;
     // chi c'è davanti qui attorno?
-    let wide = 1.6 * unit;
-    var front = d;
+    let wide = (1.6 + 0.6 * hand) * unit;
+    var front = d0;
+    var back = d0;
     for (var k = 0; k < 17; k++) {
         let t = f32(k) * 0.7854;
         let o = HEAVY * (fin.pen.x - fin.pen.y) * 0.5 + vec2<f32>(cos(t), sin(t)) * (fin.pen.x + fin.pen.y) * 0.5 * (1.0 - 0.5 * f32(k / 8));
-        let a = far(uv - o * wide * px);
-        if (a > 0.0) { front = min(front, a); }
+        let a = far(uv0 - o * wide * px);
+        if (a > 0.0) {
+            front = min(front, a);
+            back = max(back, a);
+        }
     }
-    if (front > d * 0.97) { return vec2<f32>(0.0, d); }
+    // lontano da ogni bordo si esce subito: è la maggior parte dell'immagine
+    if (front > d0 * 0.97 && (hand <= 0.0 || back < d0 * 1.10)) { return vec2<f32>(0.0, d0); }
+    var uv = uv0;
+    var d = d0;
+    var press = 1.0;
+    var feather = 1.0;
+    var lift = 1.0;
+    var dry = 0.0;
+    if (hand > 0.0) {
+        // la mano segue le cose nel mondo, non lo schermo: se si gira la telecamera il tratto non scivola
+        let clip = fin.world_from_clip * vec4<f32>(uv0.x * 2.0 - 1.0, 1.0 - uv0.y * 2.0, 0.5, 1.0);
+        let at = fin.eye.xyz + normalize(clip.xyz / clip.w - fin.eye.xyz) * front;
+        let q = vec2<f32>(at.x + at.z * 0.71, at.y + at.z * 0.43) / exp2(floor(log2(max(front, 0.5) * 0.10)));
+        // ridisegnato poche volte al secondo, come un'animazione a mano
+        let redo = fin.eye.w * vec2<f32>(17.3, 9.1);
+        let shake = (vec2<f32>(soft(q * 1.7), soft(q * 1.7 + 40.0)) - 0.5) * 5.0
+            + (vec2<f32>(soft(q * 5.0 + redo), soft(q * 5.0 + redo + 70.0)) - 0.5) * 2.2;
+        uv += shake * hand * unit * px * clamp(6.0 / front, 0.35, 1.0);
+        d = far(uv);
+        if (d < 0.0) { return vec2<f32>(0.0, d0); }
+        press = mix(1.0, 0.35 + 1.45 * soft(q * 1.15 + 9.0), hand);
+        lift = smoothstep(0.24, 0.34, soft(q * 1.5 + 50.0));
+        // setole: righe lunghe nel verso della pennellata
+        let s = uv0 * size / unit + redo * 31.0;
+        let hair = vec2<f32>(dot(s, vec2<f32>(HEAVY.y, -HEAVY.x)) / 2.3, dot(s, HEAVY) / 17.0);
+        // solo a tratti: dove il pennello è carico il bordo è netto
+        let worn = smoothstep(0.42, 0.72, soft(q * 1.9 + 120.0));
+        feather = 1.0 + (soft(hair) * 0.6 + soft(hair * vec2<f32>(0.37, 0.6) + 33.0) * 0.4 - 0.5) * mix(0.10, 0.85, worn) * hand;
+        dry = smoothstep(0.66, 0.80, soft(hair * vec2<f32>(0.8, 0.55) + 90.0)) * worn * hand;
+    }
     // più è lontano, più la penna è fine
     let thick = clamp(8.0 / front, 0.28, 1.6) * unit;
-    let light = max(fin.pen.y * thick, 0.9 * unit);
-    let heavy = max(fin.pen.x * thick, light);
+    let light = max(fin.pen.y * thick * mix(1.0, press, 0.6), 0.9 * unit);
+    let heavy = max(fin.pen.x * thick * press * feather, light);
     let mid = HEAVY * (heavy - light) * 0.5;
     let round = (heavy + light) * 0.5;
     var out = 0.0;
     var rim = 0.0;
+    var core = 0.0;
     for (var k = 0; k < 16; k++) {
         let t = f32(k) * 0.3927;
         let u = vec2<f32>(cos(t), sin(t));
@@ -133,7 +170,10 @@ fn nib(uv: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f32> {
         let solid = body > 0.0 && body < limit;
         let a = far(uv - u * light * px);
         let in2 = far(uv - u * light * 2.4 * px);
-        if (a > 0.0 && a < limit && in2 > 0.0 && in2 < limit) { rim = 1.0; }
+        if (a > 0.0 && a < limit) {
+            core = 1.0;
+            if (in2 > 0.0 && in2 < limit) { rim = 1.0; }
+        }
         if (!solid) { continue; }
         let b = far(uv - (mid + u * (round + 0.4 * unit)) * px);
         let c = far(uv - (mid + u * (round - 0.4 * unit)) * px);
@@ -141,7 +181,9 @@ fn nib(uv: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f32> {
         if (b > 0.0 && b < limit) { out = max(out, 0.5); }
         if ((c > 0.0 && c < limit) || (e > 0.0 && e < limit)) { out = 1.0; }
     }
-    return vec2<f32>(max(out, rim), front);
+    // il pennello si asciuga lontano dal bordo, mai a filo della forma
+    out *= 1.0 - dry * (1.0 - core);
+    return vec2<f32>(max(out, rim * lift), front);
 }
 
 @fragment

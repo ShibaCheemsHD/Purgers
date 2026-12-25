@@ -70,11 +70,11 @@ pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
+pub fn lens(time: Res<Time>, cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
-    f.eye = t.translation.extend(0.0);
+    f.eye = t.translation.extend((time.elapsed_secs() * REDRAW).floor() % 64.0);
 }
 
 struct Set {
@@ -601,15 +601,13 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     }
 }
 
-/// Forza del tratto: larghezza in ombra e in luce, neri pieni sui corpi.
+/// Tratto: larghezza in ombra e in luce, neri sui corpi, quanto si sente la mano.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Pen(pub usize);
-pub const PENS: [(&str, f32, f32, f32); 4] = [
-    ("LEGGERO", 5.0, 1.0, 0.28),
-    ("MEDIO", 9.0, 1.1, 0.42),
-    ("FORTE", 14.0, 1.3, 0.56),
-    ("UGUALE OVUNQUE", 0.0, 0.0, 0.0),
-];
+pub const PENS: [(&str, f32, f32, f32, f32); 3] =
+    [("A MANO", 10.0, 1.3, 0.42, 1.0), ("A MANO, CARICO", 14.0, 1.6, 0.55, 1.5), ("PULITO", 9.0, 1.1, 0.42, 0.0)];
+/// Quante volte al secondo il tratto si ridisegna.
+const REDRAW: f32 = 6.0;
 
 /// V passa allo stile dopo.
 pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>, mut pen: ResMut<Pen>) {
@@ -638,9 +636,9 @@ pub fn wear(
     }
     let mut s = set(style.0);
     if style.0 == 7 {
-        let (_, dark, light, fill) = PENS[pen.0];
-        s.finish.pen = vec4(dark, light, 0.0, 0.0);
-        s.mood.shade.x = fill;
+        let (_, dark, light, fill, hand) = PENS[pen.0];
+        s.finish.pen = vec4(dark, light, hand, 0.0);
+        (s.mood.shade.x, s.mood.shade.y) = (fill, hand);
     }
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let (mut fog, mut glow, mut air, mut finish) = cam.into_inner();

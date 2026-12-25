@@ -667,7 +667,8 @@ fn portale_genera_col_tetto_e_si_chiude() {
         while w.portals[0].alive && n < 100 {
             let a = if knot { 1.0 } else { 0.5 } * std::f32::consts::TAU / 5.0;
             let j = |k: u32| (voxel::hash3(IVec3::splat(n), k) - 0.5) * if knot { 0.14 } else { 0.40 };
-            let at = w.portals[0].mid() + vec3(a.sin() * 1.12 + j(1), a.cos() * 1.22 + j(2), 2.0);
+            let to = if knot { swarm::knot(a) } else { w.portals[0].mid() + vec3(a.sin() * 1.12, a.cos() * 1.22, 0.0) };
+            let at = to + vec3(j(1), j(2), 2.0);
             if let (t, Target::Portal(0), ..) = w.raycast(at, Vec3::NEG_Z, 4.0) {
                 let mut out = Out::default();
                 w.portals[0].damage(at + Vec3::NEG_Z * t, Vec3::NEG_Z, shot, &mut out);

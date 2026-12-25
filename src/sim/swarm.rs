@@ -95,7 +95,7 @@ const SLICES: usize = 20;
 /// Sotto questa parte di uno spicchio l'anello è rotto.
 pub const BREAK: f32 = 0.58;
 /// Quanta parte di una pustola può andare persa prima che scoppi.
-const KNOT: f32 = 0.60;
+const KNOT: f32 = 0.42;
 const MID: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 const WIDE: f32 = 1.12;
 const TALL: f32 = 1.22;
@@ -105,6 +105,10 @@ pub const HOLE_AT: Vec3 = MID;
 
 fn on_ring(a: f32) -> Vec3 {
     MID + vec3(a.sin() * WIDE, a.cos() * TALL, 0.0)
+}
+/// Centro di una pustola: appena fuori dall'anello, così si vede e si colpisce.
+pub(super) fn knot(a: f32) -> Vec3 {
+    on_ring(a) + vec3(a.sin(), a.cos(), 0.0) * 0.15
 }
 fn slice(p: Vec3) -> usize {
     let a = ((p.x) / WIDE).atan2((p.y - MID.y) / TALL);
@@ -167,7 +171,7 @@ fn ring(p: Vec3) -> (u8, f32) {
     // un nucleo per ogni punta della stella
     for k in 0..5 {
         let b = k as f32 * TAU / 5.0;
-        out = fester(out, mat::HEART, boil(p, on_ring(b) + vec3(b.sin(), b.cos(), 0.0) * 0.04, 0.145, 40 + k as u32));
+        out = fester(out, mat::HEART, boil(p, knot(b), 0.165, 40 + k as u32));
     }
     out
 }
