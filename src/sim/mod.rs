@@ -14,7 +14,7 @@ mod tests;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use demon::{Demon, Mode};
-use flayed::Flayed;
+use flayed::{Flayed, SIZE};
 use matter::Break;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
@@ -487,7 +487,7 @@ impl World {
                 let l = d.length();
                 // chi è a terra si scavalca, tra chi è in piedi ci si spintona
                 let mixed = a.down() != b.down();
-                let (gap, k) = if mixed { (1.15, 0.02) } else { (1.5, 0.12) };
+                let (gap, k) = if mixed { (1.15 * SIZE, 0.02) } else { (1.5 * SIZE, 0.12) };
                 if l > gap {
                     continue;
                 }
@@ -495,7 +495,7 @@ impl World {
                 if mixed {
                     // gli passa sopra, o ci inciampa
                     let (x, n) = if b.down() { (&mut *a, n) } else { (&mut *b, -n) };
-                    x.over = (x.over + 4.0 * DT).min(0.34);
+                    x.over = (x.over + 4.0 * DT).min(0.34 * SIZE);
                     if x.vel.dot(n) > 2.6 && self.rng.f() < 0.05 {
                         x.trip(&mut self.rng, out);
                     }
@@ -510,7 +510,9 @@ impl World {
         self.kills += fallen.len();
         self.pack.retain(|f| f.alive);
         for f in &mut self.pack {
-            if fallen.iter().any(|p| p.distance(f.pos) < 1.9 && f.vel.dot(*p - f.pos) > 1.0) && self.rng.f() < 0.5 {
+            if fallen.iter().any(|p| p.distance(f.pos) < 1.9 * SIZE && f.vel.dot(*p - f.pos) > 1.0)
+                && self.rng.f() < 0.5
+            {
                 f.trip(&mut self.rng, out);
             }
         }
@@ -799,11 +801,12 @@ impl World {
                 }
             }
         }
+        let near = 0.35 + 0.40 * SIZE;
         for f in &self.pack {
             let c = f.center();
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
-            if d.length() < 0.75 && p.pos.y < c.y + 0.2 {
-                p.pos += d.normalize_or(Vec3::Z) * (0.75 - d.length()) * 0.5;
+            if d.length() < near && p.pos.y < c.y + 0.2 {
+                p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
             }
         }
         p.pos = p.pos.clamp(vec3(-ARENA, 0.0, -ARENA), vec3(ARENA, 20.0, ARENA));

@@ -631,7 +631,7 @@ fn shoot_bit(w: &mut World, b: Bit, off: Vec3, shot: &Shot, n: usize) {
     let Some(f) = w.pack.first() else { return };
     let Some(part) = f.part(b) else { return };
     let j = |k: u32| (voxel::hash3(IVec3::splat(n as i32), k) - 0.5) * 0.12;
-    let at = part.pose.transform_point(off) + vec3(j(1), j(2), 0.0);
+    let at = part.pose.transform_point(off * super::flayed::SIZE) + vec3(j(1), j(2), 0.0);
     let dir = (at - (w.players[0].pos + Vec3::Y * 1.5)).normalize();
     let o = at - dir * 1.2;
     if let Some((t, hit, ..)) = f.raycast(o, dir, 3.0) {
