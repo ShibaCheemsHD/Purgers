@@ -320,7 +320,7 @@ impl World {
             }
             done.push(f.id);
             let l = flat(c - pos).length();
-            let y = high(l).clamp(pos.y + 0.12, c.y + 0.16);
+            let y = high(l).min(c.y + 0.16).max(c.y - 1.2);
             let side = flat(c - pos).normalize_or(across).cross(Vec3::Y);
             let mut any = false;
             for s in [0.0, -0.36, 0.36] {
@@ -349,7 +349,7 @@ impl World {
             let to = h.center();
             let side = flat(to - pos).normalize_or(across).cross(Vec3::Y);
             for s in [-0.5, 0.0, 0.5] {
-                let to = vec3(to.x, high(flat(to - pos).length()).clamp(0.3, to.y + 0.8), to.z) + side * s;
+                let to = vec3(to.x, high(flat(to - pos).length()).min(to.y + 0.8).max(to.y - 1.2), to.z) + side * s;
                 let d = (to - o).normalize_or(across);
                 if let Some((t, b, _, m)) = self.hoard[k].raycast(o, d, REACH + 0.6) {
                     let at = o + d * t;

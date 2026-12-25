@@ -5,7 +5,6 @@ use crate::sim::voxel::{is_stone, mat};
 use crate::sim::{Arm, Ev, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use std::collections::HashMap;
 
 const MAX_BITS: usize = 1400;
 /// Le fiamme sono trasparenti e si coprono a vicenda: troppe insieme pesano sulla scheda video.
@@ -42,7 +41,8 @@ pub struct Flash {
 /// Qualche scheggia diversa per ogni materiale, e lo sbuffo della polvere.
 #[derive(Resource)]
 pub struct BitAssets {
-    shards: HashMap<u8, [Handle<Mesh>; 3]>,
+    /// Una terna per ogni riga della tabella dei materiali, così una materia nuova non resta mai senza.
+    shards: Vec<[Handle<Mesh>; 3]>,
     card: Handle<Mesh>,
     /// Sempre più trasparente: lo sbuffo passa da uno all'altro.
     puffs: [Handle<Plain>; 6],
@@ -61,12 +61,12 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mats: Res<Mats>,
 ) {
-    let mut shards = HashMap::new();
-    for m in (1..20u8).chain(mat::EARTH..=mat::VEIN) {
+    let shards = (0..skin::ROWS as u8).map(|m| {
         // la malta e i mattoni si sbriciolano in sasso qualunque
         let look = if is_stone(m) { skin::ROCK } else { m };
-        shards.insert(m, [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3))));
-    }
+        [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3)))
+    });
+    let shards = shards.collect();
     let puff = images.add(skin::puff());
     cmd.insert_resource(BitAssets {
         shards,
@@ -137,7 +137,7 @@ impl Spray<'_, '_, '_> {
     }
     fn bit(&mut self, at: Vec3, m: u8, vel: Vec3, size: f32, life: f32) {
         let spin = self.s() * 14.0;
-        let mesh = self.a.shards[&m][(self.r() * 2.99) as usize].clone();
+        let mesh = self.a.shards[m as usize][(self.r() * 2.99) as usize].clone();
         self.cmd.spawn((
             Bit { vel, spin, size, life, age: 0.0, dust: false, flame: false, steam: false },
             Mesh3d(mesh),

@@ -33,6 +33,7 @@ cargo run --release                                        # sul proprio sistema
 cargo build --release --target x86_64-pc-windows-gnu       # Windows, da Linux con mingw-w64
 cargo test                                                 # prove della simulazione
 cargo run -- --prova nido cartella                       # copione automatico che salva immagini
+cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 
 Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Chakra Petch (licenza OFL, in `assets/OFL.txt`).

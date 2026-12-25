@@ -34,6 +34,12 @@ pub fn pen() -> super::style::Pen {
     super::style::Pen(n.unwrap_or(0).min(super::style::PENS.len() - 1))
 }
 
+/// Nido da cui parte la scena `partita`, `--nido n`.
+fn nest() -> usize {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--nido").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+}
+
 /// Finestra; `--righe n` la rimpicciolisce per immagini di controllo più veloci.
 pub fn size() -> WindowResolution {
     let a: Vec<String> = std::env::args().collect();
@@ -78,6 +84,8 @@ pub fn from_args() -> Option<Script> {
         "nido" => vec![20, 30, 150, 305, 325, 345, 380, 470],
         // due inquadrature per ogni nido, poi la cripta dentro
         "nidi" => vec![20, 26, 32, 38, 44, 50, 56, 62, 68, 74],
+        // una partita vera e lunga: serve a scoprire i crash, le immagini sono un di più
+        "partita" => vec![400, 800, 1300, 1700],
         "armi" => vec![20, 30, 40, 50, 60, 70],
         // falciata, leva, colpo d'ala
         "raschia" => vec![30, 33, 36, 40, 74, 80, 86, 126, 130, 136],
@@ -108,6 +116,7 @@ pub fn plugin(app: &mut App) {
                     | "corazza"
                     | "nido"
                     | "nidi"
+                    | "partita"
                     | "gioco"
             ) {
                 v.sim = Sim::new(1);
@@ -243,6 +252,24 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
     let (mut heavy, mut dash, mut reload) = (false, false, false);
     match s.name.as_str() {
+        "partita" => {
+            // due nidi di fila, ripartendo da capo in mezzo come col tasto 8
+            let k = (nest() + (f / 900) as usize) % crate::sim::NESTS.len();
+            if f % 900 == 1 {
+                v.sim = Sim::range(Mode::Fight, 1);
+                let (at, _) = v.sim.doorstep(k);
+                (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+            }
+            if f % 900 == 400 {
+                let p = v.sim.players[0].pos;
+                v.sim.spawn_hoarder(p + Vec3::X * 6.0, 0.0, Mode::Fight);
+                v.sim.spawn_swarm(8, Mode::Fight);
+            }
+            let inp = crate::sim::bot::play(&v.sim, k, f, 1 + k as i32);
+            (l.yaw, l.pitch, l.arm, l.cmd) = (inp.yaw, inp.pitch, inp.arm, inp);
+            l.jump |= inp.jump;
+            return;
+        }
         "nido" => {
             let n = crate::sim::NEST;
             let look = |o: Vec3, to: Vec3, fov: f32| {

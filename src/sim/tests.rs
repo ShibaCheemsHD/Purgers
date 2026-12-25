@@ -15,8 +15,11 @@ fn check(w: &World) {
         assert!(b.pose.is_finite(), "posa non valida");
         // i pezzi di un portale che si compone sono ancora sotto terra
         let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
-        let low = w.soil.at(b.pose.transform_point(b.grid.centroid()));
-        assert!(b.pose.translation.y > low - 2.5 || rising, "pezzo caduto nel vuoto: {:?}", b.pose.translation);
+        // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
+        // Contro una parete ripida pochi centimetri di lato sono metri di dislivello, da cui la soglia larga.
+        let c = b.pose.transform_point(b.grid.centroid());
+        let low = w.soil.at(c);
+        assert!(c.y > low - 2.5 || rising || b.grid.count == 0, "pezzo caduto nel vuoto: {c}, terreno {low}");
         assert_eq!(b.grid.count, b.grid.solid().count());
     }
 }
@@ -1441,3 +1444,38 @@ fn nido_scavato_si_purifica() {
     assert!(n.pure.is_some() && n.filth.left() == 0.0);
     assert!(w.props.iter().all(|p| Some(p.body.id) != n.vault), "la volta si è disfatta");
 }
+
+/// Una partita finta davanti a ogni nido: corre, salta, scatta e spara con tutto, senza mai rompersi.
+fn play(k: usize, seed: i32, secs: f32) {
+    let mut w = World::range(Mode::Fight, 1);
+    let (at, _) = w.doorstep(k);
+    w.players[0].pos = at;
+    let mut worst = 0.0f32;
+    for t in 0..(secs / DT) as u32 {
+        let p = w.players[0].pos;
+        let inp = bot::play(&w, k, t, seed);
+        if t == 1200 {
+            w.spawn_hoarder(p + Vec3::X * 6.0, 0.0, Mode::Fight);
+            w.spawn_swarm(8, Mode::Fight);
+        }
+        let clock = std::time::Instant::now();
+        w.step(&[inp]);
+        worst = worst.max(clock.elapsed().as_secs_f32() * 1e3);
+        w.ev.clear();
+        if t % 30 == 0 {
+            check(&w);
+        }
+    }
+    let n = &w.nests[k];
+    println!("NIDO partita {:?} {seed}: sacche {}, sporco {:.2}, pulito {:?}, pezzi {}, abbattuti {}, passo peggiore {worst:.0} ms", n.kind, n.alive(), n.filth.left(), n.pure.is_some(), w.chunks.len(), w.kills);
+}
+#[test]
+fn partita_ossario() { play(0, 1, 60.0) }
+#[test]
+fn partita_cripta() { play(1, 1, 60.0) }
+#[test]
+fn partita_guglia() { play(2, 1, 60.0) }
+#[test]
+fn partita_tana() { play(3, 1, 60.0) }
+#[test]
+fn partita_covo() { play(4, 1, 60.0) }

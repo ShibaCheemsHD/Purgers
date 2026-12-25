@@ -17,7 +17,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-const ROWS: usize = 40;
+pub const ROWS: usize = 40;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
