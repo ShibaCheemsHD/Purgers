@@ -1,5 +1,5 @@
 //! Gli stili del gioco: tavolozza, luce, cielo, passata finale e scenografia, cambiabili dal vivo con V.
-use super::skin::{Beam, Mood, Skin, Sky};
+use super::skin::{Beam, Mood, Plain, Skin, Sky, veil};
 use super::{Cam, Look, Mats, View, mesh};
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
@@ -354,7 +354,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut beams: ResMut<Assets<Beam>>,
-    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut plain: ResMut<Assets<Plain>>,
     mats: Res<Mats>,
 ) {
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
@@ -388,11 +388,11 @@ pub fn setup(
     let dark = lamps.map(|(at, to, _, power)| (at, to, [0.30, 0.10, 1.0], power * 1.6));
     for (n, (at, to, c, power)) in lamps.into_iter().chain(dark).enumerate() {
         let turn = Transform::from_translation(at).looking_at(to, Vec3::X);
-        let hot = plain.add(StandardMaterial {
+        let hot = plain.add(veil(StandardMaterial {
             base_color: Color::linear_rgb(c[0] * 26.0, c[1] * 26.0, c[2] * 26.0),
             unlit: true,
             ..default()
-        });
+        }));
         let root = cmd
             .spawn((
                 Only(if n < 5 { &[2, 4, 7] } else { &[6] }),

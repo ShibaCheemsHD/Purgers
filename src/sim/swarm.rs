@@ -6,7 +6,7 @@
 use super::demon::Mode;
 use super::flayed::{Flayed, flat, meat, strands};
 use super::flea::{Flea, Goal};
-use super::model::{VOX, add, blend, cap, horn};
+use super::model::{VOX, add, blend, boil, cap, fester, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{ARENA, Body, DT, Ev, Group, Out, Shot, Snd, WallProbe, World};
 use bevy::math::{IVec3, Quat, Vec3, vec2, vec3};
@@ -94,6 +94,8 @@ pub struct Piece {
 const SLICES: usize = 20;
 /// Sotto questa parte di uno spicchio l'anello è rotto.
 pub const BREAK: f32 = 0.58;
+/// Cubetti che una pustola del portale può perdere prima di scoppiare.
+const KNOT: f32 = 174.0;
 const MID: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 const WIDE: f32 = 1.12;
 const TALL: f32 = 1.22;
@@ -165,7 +167,7 @@ fn ring(p: Vec3) -> (u8, f32) {
     // un nucleo per ogni punta della stella
     for k in 0..5 {
         let b = k as f32 * TAU / 5.0;
-        out = add(out, mat::HEART, p.distance(on_ring(b)) - 0.185);
+        out = fester(out, mat::HEART, boil(p, on_ring(b) + vec3(b.sin(), b.cos(), 0.0) * 0.06, 0.25, 40 + k as u32));
     }
     out
 }
@@ -173,7 +175,7 @@ fn ring(p: Vec3) -> (u8, f32) {
 fn shape() -> &'static (Grid, Census) {
     static MODEL: OnceLock<(Grid, Census)> = OnceLock::new();
     MODEL.get_or_init(|| {
-        let mut g = Grid::sculpt(vec3(-1.72, -0.24, -0.44), vec3(1.72, 3.0, 0.44), VOX, ring);
+        let mut g = Grid::sculpt(vec3(-1.72, -0.24, -0.48), vec3(1.72, 3.2, 0.48), VOX, ring);
         g.tidy();
         let w = census(&g);
         (g, w)
@@ -474,7 +476,10 @@ impl Portal {
     /// I nuclei tengono insieme l'anello: romperne uno è la via più corta.
     pub fn weakest(&self) -> f32 {
         let now = census(&self.body.grid);
-        (0..now.len()).map(|k| now[k] as f32 / self.whole[k].max(1) as f32).fold(1.0, f32::min)
+        let left = |k: usize| now[k] as f32 / self.whole[k].max(1) as f32;
+        // una pustola cede prima della carne: il danno che regge è a cubetti, non in proporzione
+        let knot = |k: usize| 1.0 - (self.whole[k] - now[k].min(self.whole[k])) as f32 / KNOT * (1.0 - BREAK);
+        (0..SLICES).map(left).chain((SLICES..now.len()).map(knot)).fold(1.0, f32::min)
     }
 
     pub fn damage(&mut self, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {

@@ -65,6 +65,8 @@ pub fn from_args() -> Option<Script> {
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
+        // i punti deboli da vicino: scorticato, rigattiere, portale
+        "pustole" => vec![6, 9, 12],
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
@@ -139,6 +141,13 @@ pub fn plugin(app: &mut App) {
                         (0..230).for_each(|_| v.sim.step(&[Input::default()]));
                     }
                 }
+                "pustole" => {
+                    v.sim.players[0].pos = vec3(-10.0, 0.0, 12.0);
+                    v.sim.open_portal(vec3(-10.0, 0.0, 1.0), std::f32::consts::PI);
+                    (0..230).for_each(|_| v.sim.step(&[Input::default()]));
+                    v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy);
+                    v.sim.spawn_hoarder(vec3(5.0, 0.0, 1.0), 0.4, Mode::Dummy);
+                }
                 "rigattiere" => v.sim.spawn_hoarder(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
                 "raccolta" | "corazza" => {
                     v.sim.pack.clear();
@@ -184,6 +193,7 @@ pub fn plugin(app: &mut App) {
                     "stile"
                         | "giro"
                         | "quadro"
+                        | "pustole"
                         | "effetti"
                         | "angelo"
                         | "cede"
@@ -445,6 +455,14 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 _ => vec3(0.5, 2.4, 1.6),
             };
             l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.7));
+        }
+        "pustole" => {
+            let (o, to) = match f {
+                ..=6 => (vec3(0.25, 0.62, 3.1), vec3(0.0, 0.62, 1.0)),
+                7..=9 => (vec3(4.4, 2.5, 4.3), vec3(5.0, 0.95, 1.2)),
+                _ => (vec3(-9.2, 1.5, 5.6), vec3(-10.0, 1.55, 1.0)),
+            };
+            l.fixed = Some((Transform::from_translation(o).looking_at(to, Vec3::Y), 0.80));
         }
         "scorticato" => {
             let c = vec3(0.0, 0.62, 1.0);

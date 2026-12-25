@@ -7,7 +7,7 @@
 use super::demon::{Mode, wrap};
 use super::flayed::{along, bend, damp, flat, meat, rows, strands};
 use super::matter::{self, Break};
-use super::model::{self, add, blend, cap, ell, horn};
+use super::model::{self, add, blend, boil, cap, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{ARENA, BLAST, Body, DT, Ev, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
@@ -26,6 +26,8 @@ const STRIDE: f32 = 1.7;
 /// Dove il ventre si attacca al petto, e la coda al ventre.
 const WAIST: Vec3 = Vec3::new(0.0, -0.04, 0.38);
 const RUMP: Vec3 = Vec3::new(0.0, -0.10, 0.82);
+/// Cubetti che la ghiandola può perdere prima di scoppiare.
+const KNOT: usize = 103;
 const GLAND: Vec3 = Vec3::new(0.0, 0.50, 0.42);
 
 /// Con così pochi pezzi addosso si sente nudo e scappa.
@@ -201,11 +203,8 @@ fn belly(p: Vec3) -> (u8, f32) {
     }
     let r = vec2(vec2(p.x - GLAND.x, p.z - GLAND.z).length() - 0.205, (p.y - GLAND.y + 0.01) * 0.8).length() - 0.055;
     out = add(out, mat::SINEW, r);
-    let bulb = ell(p, GLAND, vec3(0.185, 0.165, 0.185));
-    if bulb < 0.0 {
-        out.0 = mat::HEART;
-    }
-    out.1 = out.1.min(bulb);
+    let bulb = boil(p, GLAND + Vec3::Y * 0.03, 0.22, 60);
+    out = fester(out, mat::HEART, bulb);
     for (a, l) in [(vec3(0.44, 0.34, 0.12), 0.15), (vec3(0.46, 0.33, 0.70), 0.14)] {
         out = hook(out, q, a, l);
     }
@@ -690,7 +689,7 @@ impl Hoarder {
             self.lose_arm(k, vel, rng, out);
         }
         if let Some(b) = &self.bits[1] {
-            if b.body.grid.count_of(|m, _| m == mat::HEART) * 100 < self.heart0 * 72 {
+            if b.body.grid.count_of(|m, _| m == mat::HEART) + KNOT < self.heart0 {
                 self.say(out, "Ghiandola spaccata: la colla non tiene più niente");
                 self.die(true, rng, out);
                 return;

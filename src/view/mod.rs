@@ -22,7 +22,7 @@ use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShad
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
-use skin::{Skin, Sky};
+use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
 
@@ -50,7 +50,7 @@ struct Shown {
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<StandardMaterial>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -97,6 +97,7 @@ impl Plugin for ViewPlugin {
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
             MaterialPlugin::<Sky>::default(),
+            MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
@@ -164,7 +165,7 @@ fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut skins: ResMut<Assets<Skin>>,
-    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut plain: ResMut<Assets<Plain>>,
     mut skies: ResMut<Assets<Sky>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -177,7 +178,7 @@ fn setup(
         cull_mode: None,
         ..default()
     };
-    let m = Mats(skins.add(skin::material(&mut images)), plain.add(glass));
+    let m = Mats(skins.add(skin::material(&mut images)), plain.add(veil(glass)));
     let cam = cmd
         .spawn((
             Cam,

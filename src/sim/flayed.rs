@@ -7,7 +7,7 @@
 //! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
 use super::demon::{Mode, wrap};
-use super::model::{self, add, blend, both, bx, cap, ell, horn};
+use super::model::{self, add, blend, boil, both, bx, cap, ell, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
 use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
@@ -157,12 +157,13 @@ fn body(p: Vec3) -> (u8, f32) {
         let x = k as f32 * 0.052;
         let z = -0.665 + x * x * 1.9;
         let y = 0.045 - x * x * 1.2;
-        let long = 0.12 + 0.07 * h(3) + if k.abs() == 2 { 0.05 } else { 0.0 };
+        // davanti alla pustola i denti sono spuntati: il punto debole si deve vedere
+        let long = (0.12 + 0.07 * h(3) + if k.abs() == 2 { 0.05 } else { 0.0 }) * if k.abs() < 3 { 0.4 } else { 1.0 };
         let tip = vec3(x + h(4) * 0.04, y - long, z - 0.02 + h(5) * 0.04);
         out = add(out, mat::BONE, horn(p, vec3(x, y + 0.03, z + 0.03), vec3(x, y - long * 0.4, z - 0.035), tip, 0.027));
     }
     // nucleo in fondo alla gola, tenuto da filamenti
-    let core = p.distance(vec3(0.0, -0.045, -0.41)) - 0.115;
+    let core = boil(p, vec3(0.0, -0.05, -0.60), 0.165, 25);
     out = add(out, mat::HEART, core);
     for (x, y) in [(0.17, 0.06), (-0.18, 0.03), (0.13, -0.13), (-0.12, -0.12)] {
         out = add(
@@ -667,7 +668,7 @@ impl Flayed {
         }
         if let Some(b) = &self.bits[0] {
             let core = b.body.grid.count_of(|m, _| m == mat::HEART);
-            if core * 100 < self.core0 * 78 {
+            if core * 100 < self.core0 * 64 {
                 self.say(out, "Nucleo spaccato: scoppia mentre ancora corre");
                 self.die(true, rng, out);
                 return;

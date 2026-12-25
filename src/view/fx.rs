@@ -1,5 +1,5 @@
 //! Schegge, scie dei colpi, lampi, scossoni.
-use super::skin::{self, Skin};
+use super::skin::{self, Plain, Skin, veil};
 use super::{Look, Mats, View, mesh};
 use crate::sim::voxel::{is_stone, mat};
 use crate::sim::{Ev, World as Sim};
@@ -44,10 +44,10 @@ pub struct BitAssets {
     shards: HashMap<u8, [Handle<Mesh>; 3]>,
     card: Handle<Mesh>,
     /// Sempre più trasparente: lo sbuffo passa da uno all'altro.
-    puffs: [Handle<StandardMaterial>; 6],
+    puffs: [Handle<Plain>; 6],
     /// Fiamma, dal giallo al rosso scuro.
-    flames: [Handle<StandardMaterial>; 6],
-    spark: Handle<StandardMaterial>,
+    flames: [Handle<Plain>; 6],
+    spark: Handle<Plain>,
     streak: Handle<Mesh>,
     skin: Handle<Skin>,
 }
@@ -55,7 +55,7 @@ pub struct BitAssets {
 pub fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut plain: ResMut<Assets<Plain>>,
     mut images: ResMut<Assets<Image>>,
     mats: Res<Mats>,
 ) {
@@ -70,7 +70,7 @@ pub fn setup(
         shards,
         card: meshes.add(Rectangle::new(1.0, 1.0)),
         puffs: std::array::from_fn(|k| {
-            plain.add(StandardMaterial {
+            plain.add(veil(StandardMaterial {
                 base_color: Color::srgba(0.60, 0.52, 0.44, 0.45 * (1.0 - k as f32 / 6.0)),
                 base_color_texture: Some(puff.clone()),
                 alpha_mode: AlphaMode::Blend,
@@ -79,11 +79,11 @@ pub fn setup(
                 double_sided: true,
                 cull_mode: None,
                 ..default()
-            })
+            }))
         }),
         flames: std::array::from_fn(|k| {
             let t = k as f32 / 6.0;
-            plain.add(StandardMaterial {
+            plain.add(veil(StandardMaterial {
                 base_color: Color::linear_rgba(
                     7.0 * (1.0 - t * 0.75),
                     3.0 * (1.0 - t).powi(2) + 0.12,
@@ -96,9 +96,13 @@ pub fn setup(
                 double_sided: true,
                 cull_mode: None,
                 ..default()
-            })
+            }))
         }),
-        spark: plain.add(StandardMaterial { base_color: Color::linear_rgb(14.0, 8.0, 2.6), unlit: true, ..default() }),
+        spark: plain.add(veil(StandardMaterial {
+            base_color: Color::linear_rgb(14.0, 8.0, 2.6),
+            unlit: true,
+            ..default()
+        })),
         streak: meshes.add(Cuboid::from_length(1.0)),
         skin: mats.0.clone(),
     });
@@ -253,12 +257,12 @@ pub fn spawn(
             }
             Ev::Severed(p) => look.shake_at(*p, 0.35),
             Ev::Burst(p) => {
-                spray.flash(*p, Color::srgb(1.0, 0.18, 0.5), 700_000.0, 0.3);
+                spray.flash(*p, Color::srgb(1.0, 0.80, 0.20), 700_000.0, 0.3);
                 look.shake_at(*p, 0.6);
             }
             Ev::Died(p, burst) => {
                 if *burst {
-                    spray.flash(*p, Color::srgb(1.0, 0.18, 0.5), 1_800_000.0, 0.45);
+                    spray.flash(*p, Color::srgb(1.0, 0.80, 0.20), 1_800_000.0, 0.45);
                     for _ in 0..70 {
                         let v = spray.s().normalize_or(Vec3::Y) * (3.0 + spray.r() * 7.0) + Vec3::Y * 2.0;
                         let life = 1.5 + spray.r() * 2.0;
@@ -337,7 +341,7 @@ pub fn update(
     look: Res<Look>,
     assets: Res<BitAssets>,
     mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
-    mut puffs: Query<&mut MeshMaterial3d<StandardMaterial>, With<Bit>>,
+    mut puffs: Query<&mut MeshMaterial3d<Plain>, With<Bit>>,
     mut flashes: Query<(Entity, &mut Flash, Option<&mut PointLight>)>,
     mut sparks: Query<(&Drift, &mut Transform), Without<Bit>>,
 ) {

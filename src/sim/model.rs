@@ -179,6 +179,30 @@ fn layers(p: Vec3, d: f32, plate: f32, bone: f32, seed: u32) -> (u8, f32) {
     };
     (m, f)
 }
+/// Grappolo di pustole: una grande e tante piccole gonfie attorno. È l'aspetto di ogni punto debole.
+pub(super) fn boil(p: Vec3, c: Vec3, r: f32, seed: u32) -> f32 {
+    let far = p.distance(c);
+    if far > r * 1.7 {
+        return far - r * 1.35;
+    }
+    let mut d = far - r * 0.74;
+    for k in 0..9 {
+        let h = |s| hash3(IVec3::new(k, 11, 0), seed + s);
+        let y = 1.0 - (k as f32 + 0.5) / 4.5;
+        let a = k as f32 * 2.4 + h(1) * 0.9;
+        let flat = (1.0 - y * y).sqrt();
+        let at = c + vec3(a.cos() * flat, y, a.sin() * flat) * r * 0.74;
+        d = blend(d, p.distance(at) - r * (0.32 + 0.24 * h(2)), r * 0.03);
+    }
+    d
+}
+/// Mette una pustola nella carne: attorno la pelle diventa rossa e infiammata.
+pub(super) fn fester(mut to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
+    if d < 0.06 && matches!(to.0, mat::SINEW | mat::MUSCLE | mat::MUSCLE_Z | mat::GLUE) {
+        to.0 = mat::FLESH;
+    }
+    add(to, m, d)
+}
 /// Aggiunge una forma sopra quello che c'è.
 pub(super) fn add(to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
     (if d < 0.0 { m } else { to.0 }, to.1.min(d))
@@ -210,7 +234,11 @@ pub fn build_part(part: P) -> Grid {
                 let spine = cap(p, vec3(0.0, -0.1, 0.12), vec3(0.0, 0.9, 0.14), 0.09, 0.09);
                 let ribs = if core < 0.29 && (p.y * 8.0).rem_euclid(1.0) < 0.5 { -1.0 } else { 1.0 };
                 let front = (p.y - 0.26).min((0.12 - p.z).max(p.x.abs() - 0.45));
-                let mut out = add(layers(p, d, front, spine.min(ribs), seed), mat::CORE, core - 0.17);
+                let mut out = add(
+                    layers(p, d, front, spine.min(ribs), seed),
+                    mat::CORE,
+                    boil(p, vec3(0.0, 0.52, -0.08), 0.17, 3),
+                );
                 // sacche sulla spalla sinistra, come nel disegno
                 for (c, r) in [
                     (vec3(-0.34, 0.98, 0.34), 0.17),
@@ -218,7 +246,7 @@ pub fn build_part(part: P) -> Grid {
                     (vec3(-0.22, 0.82, 0.50), 0.16),
                     (vec3(-0.50, 0.84, 0.36), 0.12),
                 ] {
-                    out = add(out, mat::SAC, p.distance(c) - r);
+                    out = add(out, mat::SAC, boil(p, c, r * 0.95, (r * 1000.0) as u32));
                 }
                 out
             }

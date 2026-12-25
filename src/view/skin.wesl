@@ -197,6 +197,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var rough = 0.0;
     var metal = 0.0;
     var cavity = 0.0;
+    var swell = 0.0;
     for (var k = 0; k < 3; k++) {
         if (share[k] <= 0.0) { continue; }
         let r = table[ids[k]];
@@ -329,9 +330,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
             c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
         }
+        let pus = ids[k] == 5u || ids[k] == 35u || ids[k] == 7u;
+        if (pus) {
+            swell += share[k];
+            // pustola: rosso infiammato alla base, giallo sul gonfio, testa quasi bianca
+            let head = clamp((0.60 - occl) * 3.0, 0.0, 1.0);
+            c = mix(vec3<f32>(0.34, 0.018, 0.008), r.color.rgb * (0.8 + 0.4 * t.tint), smoothstep(0.12, 0.50, head));
+            c = mix(c, vec3<f32>(1.0, 0.80, 0.22), smoothstep(0.80, 1.0, head));
+        }
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);
-        c = mix(c, r.dirt.rgb, deep * 0.85);
+        c = mix(c, r.dirt.rgb, deep * select(0.85, 0.35, pus));
         let edge = clamp((0.44 - occl) * 7.0, 0.0, 1.0) * smoothstep(0.35, 0.65, t.height + (0.44 - occl));
         c = mix(c, r.color.rgb * 1.45 + 0.03, edge * r.detail.w);
         ro = mix(ro, ro * 0.8, edge * r.detail.w);
@@ -351,7 +360,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var bent = normalize(n + push);
     if (look == 5) { bent = normalize(facet(n + push * 0.10, 3.2) + n * 0.25 + push * 0.22); }
     if (look == 6) { bent = normalize(n + push * 0.7); }
-    if (look == 7) { bent = normalize(facet(n, 2.3) + push * 0.45); }
+    if (look == 7) { bent = normalize(mix(facet(n, 2.3) + push * 0.45, n, swell)); }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
     pbr.material.base_color = vec4<f32>(color, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
@@ -432,7 +441,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let flat_n = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * normalize(facet(n, 2.3) + n * 0.6));
                 let seen = (view.view_from_world * vec4<f32>(flat_n, 0.0)).xyz;
                 let turned = dot(seen.xy, vec2<f32>(0.62, -0.785)) + (grit - 0.5) * 0.06 + clamp(-0.05 * x, -0.12, 0.12);
-                c *= mix(1.0, 0.05, step(1.0 - mood.shade.x, turned));
+                c *= mix(1.0, 0.05, step(1.0 - mood.shade.x * (1.0 - 0.7 * swell), turned));
+                // la pelle tesa della pustola luccica
+                c += vec3<f32>(1.6, 1.4, 0.9) * swell * step(0.955, dot(normalize(vec3<f32>(-0.45, 0.60, 0.66)), normalize((view.view_from_world * vec4<f32>(normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * n), 0.0)).xyz)));
             }
         }
     }

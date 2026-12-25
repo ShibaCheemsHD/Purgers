@@ -1,5 +1,6 @@
 //! Il pentacolo inciso a terra e la membrana dentro il portale. La simulazione dice quanto, qui si vede come.
 use super::View;
+use super::skin::{Plain, veil};
 use crate::sim::swarm::{HOLE, HOLE_AT, STAR, point};
 use crate::sim::voxel::hash3;
 use bevy::asset::RenderAssetUsages;
@@ -19,7 +20,7 @@ const LINE: f32 = STAR * 1.902;
 struct Drawn {
     root: Entity,
     light: Entity,
-    hot: Handle<StandardMaterial>,
+    hot: Handle<Plain>,
     lines: [Entity; 5],
     arcs: Vec<Entity>,
 }
@@ -28,7 +29,7 @@ struct Skinned {
     light: Entity,
     /// Onda d'urto che corre a terra.
     wave: Entity,
-    hot: Handle<StandardMaterial>,
+    hot: Handle<Plain>,
     spin: f32,
 }
 #[derive(Resource)]
@@ -37,7 +38,7 @@ pub struct RiteAssets {
     arc: Handle<Mesh>,
     disc: Handle<Mesh>,
     wave: Handle<Mesh>,
-    burnt: Handle<StandardMaterial>,
+    burnt: Handle<Plain>,
     swirl: [Handle<StandardMaterial>; 2],
 }
 #[derive(Default)]
@@ -114,11 +115,13 @@ fn swirl(thin: bool) -> Image {
 pub fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut plain: ResMut<Assets<Plain>>,
+    mut solid: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let mut skin = |thin: bool| {
-        plain.add(StandardMaterial {
+        // qui il tratto non deve passare: dietro il vortice non si vede niente
+        solid.add(StandardMaterial {
             base_color: if thin { Color::linear_rgba(5.0, 4.0, 5.0, 0.8) } else { Color::linear_rgb(3.2, 2.6, 3.2) },
             base_color_texture: Some(images.add(swirl(thin))),
             unlit: true,
@@ -139,16 +142,16 @@ pub fn setup(
         arc: meshes.add(groove(5, 0.040, 4, arc)),
         disc: meshes.add(Circle::new(1.0).mesh().resolution(48)),
         wave: meshes.add(Annulus::new(0.86, 1.0).mesh().resolution(72)),
-        burnt: plain.add(StandardMaterial {
+        burnt: plain.add(veil(StandardMaterial {
             base_color: Color::linear_rgb(0.012, 0.004, 0.005),
             perceptual_roughness: 0.55,
             ..default()
-        }),
+        })),
         swirl,
     });
 }
 
-fn draw(cmd: &mut Commands, a: &RiteAssets, hot: Handle<StandardMaterial>, at: Vec3, yaw: f32) -> Drawn {
+fn draw(cmd: &mut Commands, a: &RiteAssets, hot: Handle<Plain>, at: Vec3, yaw: f32) -> Drawn {
     let light = cmd
         .spawn((
             PointLight { color: Color::srgb(1.0, 0.15, 0.55), intensity: 0.0, range: 9.0, ..default() },
@@ -183,7 +186,7 @@ pub fn update(
     time: Res<Time>,
     a: Res<RiteAssets>,
     mut shown: Local<Shown>,
-    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut plain: ResMut<Assets<Plain>>,
     mut tr: Query<(&mut Transform, &mut Visibility)>,
     mut lights: Query<&mut PointLight>,
 ) {
@@ -193,13 +196,13 @@ pub fn update(
     for m in sim.marks() {
         alive.push(m.id);
         let d = shown.marks.entry(m.id).or_insert_with(|| {
-            let hot = plain.add(StandardMaterial { unlit: true, base_color: Color::BLACK, ..default() });
+            let hot = plain.add(veil(StandardMaterial { unlit: true, base_color: Color::BLACK, ..default() }));
             draw(&mut cmd, &a, hot, m.at, m.yaw)
         });
         let beat = 0.82 + 0.18 * (t * 5.0).sin() * (t * 7.3).sin();
         if let Some(mut h) = plain.get_mut(&d.hot) {
             let g = m.glow.clamp(0.0, 1.8) * beat;
-            h.base_color = Color::linear_rgb(0.02 + 7.0 * g, 0.004 + 0.35 * g, 0.012 + 2.6 * g);
+            h.base.base_color = Color::linear_rgb(0.02 + 7.0 * g, 0.004 + 0.35 * g, 0.012 + 2.6 * g);
         }
         if let Ok(mut l) = lights.get_mut(d.light) {
             l.intensity = 420_000.0 * m.glow.clamp(0.0, 1.8) * m.cut * beat;
@@ -237,13 +240,13 @@ pub fn update(
             };
             let discs = [disc(0), disc(1)];
             let glow = PointLight { color: Color::srgb(1.0, 0.18, 0.55), intensity: 0.0, range: 8.0, ..default() };
-            let hot = plain.add(StandardMaterial {
+            let hot = plain.add(veil(StandardMaterial {
                 unlit: true,
                 double_sided: true,
                 cull_mode: None,
                 alpha_mode: AlphaMode::Add,
                 ..default()
-            });
+            }));
             let look = (Mesh3d(a.wave.clone()), MeshMaterial3d(hot.clone()), NotShadowCaster);
             let flat = Transform::from_translation(p.mark.at + Vec3::Y * 0.05)
                 .with_rotation(Quat::from_rotation_x(-PI / 2.0))
@@ -260,7 +263,7 @@ pub fn update(
             q.scale = Vec3::splat(0.6 + 9.0 * (1.0 - (-2.6 * p.wave).exp()));
         }
         if let Some(mut h) = plain.get_mut(&s.hot).filter(|_| fade > 0.01) {
-            h.base_color = Color::linear_rgb(3.4 * fade, 0.35 * fade, 1.5 * fade);
+            h.base.base_color = Color::linear_rgb(3.4 * fade, 0.35 * fade, 1.5 * fade);
         }
         let pose = p.body.pose;
         for (k, e) in s.discs.iter().enumerate() {
