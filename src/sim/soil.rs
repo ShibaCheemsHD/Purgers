@@ -9,7 +9,7 @@ use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
 pub const GRAIN: f32 = 0.25;
-pub const HALF: f32 = 96.0;
+pub const HALF: f32 = 144.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
 /// Pendenza (metri di salita per metro) oltre la quale non ci si sta in piedi.
 pub const STEEP: f32 = 1.15;

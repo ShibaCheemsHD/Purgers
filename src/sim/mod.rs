@@ -4,6 +4,7 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
 pub mod bot;
+pub mod depot;
 pub mod flayed;
 pub mod flea;
 pub mod hoarder;
@@ -15,6 +16,7 @@ pub mod nest;
 pub mod path;
 pub mod plan;
 pub mod prop;
+pub mod shift;
 pub mod soil;
 pub mod swarm;
 pub mod voxel;
@@ -42,7 +44,8 @@ use voxel::{Grid, mat};
 
 pub const DT: f32 = 1.0 / 60.0;
 const MAX_CHUNKS: usize = 150;
-const ARENA: f32 = 91.0;
+/// Fin dove si può camminare, dal centro.
+pub const ARENA: f32 = soil::HALF - 5.0;
 /// I nidi del campo prova: che nido è, dove sta, da che parte guarda l'ingresso.
 pub const NESTS: [(Kind, Vec3, Vec3); 3] = [
     (Kind::Womb, Vec3::new(0.0, 0.0, -60.0), Vec3::Z),
@@ -126,6 +129,8 @@ pub enum Snd {
     Steam,
     /// Zona purificata.
     Bell,
+    /// Il montacarichi: motore e catene.
+    Winch,
 }
 
 /// Cosa è successo in questo passo: particelle, suoni, scritte.
@@ -178,6 +183,8 @@ pub enum Ev {
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
     Purified(Vec3),
+    /// Chi gioca arriva dal cielo e tocca terra.
+    Landed(Vec3),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -329,6 +336,8 @@ pub struct Input {
     pub reload: bool,
     /// Colpo d'ala.
     pub dash: bool,
+    /// Tasto per usare ciò che si ha davanti.
+    pub hand: bool,
     pub arm: Arm,
     /// Raggio di mira: parte dalla telecamera di chi gioca.
     pub ray_o: Vec3,
@@ -347,6 +356,8 @@ pub struct Player {
     pub hp: f32,
     pub since_hurt: f32,
     pub grounded: bool,
+    /// Sta scendendo dal deposito: toccando terra fa un cratere.
+    pub drop: bool,
     /// Secondi da quando ha perso il terreno, e per cui vale ancora un salto o un colpo chiesto un attimo prima.
     pub air: f32,
     want_jump: f32,
@@ -395,6 +406,10 @@ pub struct World {
     pub rite: Option<Rite>,
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
+    /// Il turno in corso; niente nel deposito e nel campo prova.
+    pub shift: Option<shift::Shift>,
+    /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
+    pub fence: Option<Vec3>,
     pub soil: Soil,
     pub paths: path::Paths,
     /// Meta del giocatore automatico: le strade portano anche lì.
@@ -435,6 +450,12 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
     grid.home += c;
 }
 
+/// Ogni mondo numera i suoi pezzi da un punto diverso: passando da uno all'altro la grafica non li confonde.
+fn block() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    (NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 4000) << 20
+}
+
 impl World {
     pub fn new(players: usize) -> World {
         let mut phys = PhysicsWorld::new();
@@ -454,6 +475,7 @@ impl World {
                     hp: 100.0,
                     since_hurt: 99.0,
                     grounded: true,
+                    drop: false,
                     air: 0.0,
                     want_jump: 0.0,
                     want_fire: 0.0,
@@ -471,6 +493,8 @@ impl World {
             rite: None,
             portals: vec![],
             nests: vec![],
+            shift: None,
+            fence: None,
             soil: Soil::default(),
             paths: Default::default(),
             beacon: None,
@@ -482,7 +506,7 @@ impl World {
             links: vec![],
             rng: Rng::new(7),
             time: 0.0,
-            ids: 0,
+            ids: block(),
             phys,
             ev: vec![],
         };
@@ -498,9 +522,7 @@ impl World {
     /// Campo prova: un blocco per ogni materia davanti, dietro le strutture miste.
     pub fn range(mode: Mode, players: usize) -> World {
         let mut w = World::new(players);
-        for p in std::mem::take(&mut w.props) {
-            w.phys.remove_collider(p.collider.unwrap());
-        }
+        w.clear();
         for (k, m) in prop::SAMPLES.into_iter().enumerate() {
             let (edge, g) = prop::sample(m);
             w.add(vec3(-9.3 + k as f32 * 2.4 - edge, 0.0, -2.5 - edge), 0.0, g);
@@ -542,14 +564,14 @@ impl World {
             self.floor.push(self.phys.insert_collider(c, None));
         };
         if self.soil.flat() {
-            put(ColliderBuilder::cuboid(120.0, 1.0, 120.0).translation(vec3(0.0, -1.0, 0.0)));
+            put(ColliderBuilder::cuboid(soil::HALF, 1.0, soil::HALF).translation(vec3(0.0, -1.0, 0.0)));
             return;
         }
         put(self.soil.collider());
         // attorno alla zona coi dislivelli resta piatto
         let (h, w) = (soil::HALF, 12.0);
         for s in [-1.0, 1.0] {
-            put(ColliderBuilder::cuboid(w, 1.0, 120.0).translation(vec3(s * (h + w), -1.0, 0.0)));
+            put(ColliderBuilder::cuboid(w, 1.0, h + 2.0 * w).translation(vec3(s * (h + w), -1.0, 0.0)));
             put(ColliderBuilder::cuboid(h, 1.0, w).translation(vec3(0.0, -1.0, s * (h + w))));
         }
     }
@@ -597,15 +619,19 @@ impl World {
 
     /// Ferite inferte a un giocatore nell'ultimo passo.
     fn wound(&mut self, who: usize, out: &mut Out) {
+        let least = if self.shift.is_some() { 0.0 } else { 1.0 };
         for (push, dmg) in std::mem::take(&mut out.hurt) {
             let p = &mut self.players[who];
+            if p.hp <= 0.0 || p.drop {
+                continue;
+            }
             p.vel += push;
             // i morsetti scuotono ma non tolgono i piedi da terra: se no sotto uno sciame non si comanda più niente
             if push.length() > 1.5 {
                 p.grounded = false;
                 p.pos.y += 0.05;
             }
-            p.hp = (p.hp - dmg).max(1.0); // nel banco di prova non si muore
+            p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
             p.since_hurt = 0.0;
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
@@ -692,6 +718,10 @@ impl World {
         }
         let mut out = Out::default();
         for (i, inp) in inputs.iter().enumerate().take(self.players.len()) {
+            if self.players[i].hp <= 0.0 || self.shift.as_ref().is_some_and(|s| s.riding()) {
+                self.players[i].prev = self.players[i].pos;
+                continue;
+            }
             self.move_player(i, inp, &mut out);
             self.fire(i, inp, &mut out);
         }
@@ -702,6 +732,7 @@ impl World {
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
         self.run_nests(&mut out);
+        self.run_shift(inputs, &mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -963,7 +994,8 @@ impl World {
                 p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.6;
             }
         }
-        p.pos = p.pos.clamp(vec3(-ARENA, -20.0, -ARENA), vec3(ARENA, 20.0, ARENA));
+        let wide = self.fence.unwrap_or(vec3(ARENA, 0.0, ARENA));
+        p.pos = p.pos.clamp(vec3(-wide.x, -20.0, -wide.z), vec3(wide.x, 80.0, wide.z));
         // il terreno: ci sta attaccato in discesa, e dove è troppo ripido scivola giù
         let was = p.grounded;
         p.grounded = !rising && ground;

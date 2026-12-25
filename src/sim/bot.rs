@@ -42,6 +42,7 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
         heavy: blade && h(12, 60) < 0.4,
         reload: h(10, 1) < 0.004,
         dash: h(9, 1) < 0.01,
+        hand: false,
         arm,
         ray_o: eye,
         ray_d,

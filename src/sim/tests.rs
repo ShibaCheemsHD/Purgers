@@ -1626,3 +1626,137 @@ fn campo_intero_si_costruisce_in_fretta() {
         println!("CAMPO costruzione {k}: {:.1} s, {} strutture", t.elapsed().as_secs_f32(), w.props.len());
     }
 }
+
+// ---------------------------------------------------------------------- turno
+
+mod turno {
+    use super::super::shift::{End, GOAL, Phase, SPARES, WAIT, Zone};
+    use super::super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn zone(seed: u32) -> World {
+        World::shift(Zone::roll(seed), 1, &AtomicBool::new(false)).unwrap()
+    }
+    fn idle(w: &mut World, n: usize) {
+        (0..n).for_each(|_| w.step(&[Input::default()]));
+        w.ev.clear();
+    }
+    fn quiet(w: &mut World) {
+        w.pack.clear();
+        w.fleas.clear();
+        w.hoard.clear();
+    }
+
+    #[test]
+    fn le_zone_sono_sparse_e_diverse() {
+        let all: Vec<Zone> = (0..60).map(Zone::roll).collect();
+        for z in &all {
+            assert!(z.nests.len() == 4 && z.nests.len() > GOAL && z.land.distance(z.lift) > 120.0, "{z:?}");
+            for (i, a) in z.nests.iter().enumerate() {
+                for p in [z.land, z.lift].into_iter().chain(z.yards.iter().map(|y| y.0)) {
+                    assert!(a.kind.plan().turn(a.dir).inside(p - a.at).0 < -8.0, "seme {} nido {i}", z.seed);
+                }
+                let edge = ARENA - a.at.abs().max_element();
+                assert!(edge > 10.0);
+            }
+        }
+        // stesso seme stessa zona, seme diverso zona diversa
+        assert_eq!(format!("{:?}", Zone::roll(5)), format!("{:?}", all[5]));
+        for w in all.windows(2) {
+            assert!(w[0].nests[0].at.distance(w[1].nests[0].at) > 1.0 || w[0].lift.distance(w[1].lift) > 1.0);
+        }
+    }
+
+    #[test]
+    fn si_scende_e_si_riparte() {
+        let t = std::time::Instant::now();
+        let mut w = zone(3);
+        println!("zona costruita in {:.1} s, {} strutture", t.elapsed().as_secs_f32(), w.props.len());
+        idle(&mut w, 240);
+        assert!(!w.players[0].drop && w.players[0].grounded, "non è atterrato: {:?}", w.players[0].pos);
+        assert!(w.players[0].hp == 100.0);
+        // le strutture reggono da sole
+        idle(&mut w, 300);
+        let fallen = w.props.iter().filter(|p| p.strain > 0.0).count();
+        assert_eq!(fallen, 0);
+        let lift = w.shift.as_ref().unwrap().zone.lift;
+        // da lontano non si chiama
+        w.step(&[Input { hand: true, ..Default::default() }]);
+        assert_eq!(w.shift.as_ref().unwrap().phase, Phase::Work);
+        w.players[0].pos = w.soil.on(vec3(lift.x, 0.0, lift.y));
+        w.step(&[Input { hand: true, ..Default::default() }]);
+        assert!(matches!(w.shift.as_ref().unwrap().phase, Phase::Called(_)));
+        let mut most = 0;
+        for _ in 0..(WAIT / DT) as usize + 5 {
+            idle(&mut w, 1);
+            most = most.max(w.pack.len() + w.fleas.len());
+            w.players[0].hp = 100.0;
+            w.players[0].pos = w.soil.on(vec3(lift.x, 0.0, lift.y));
+        }
+        assert!(most > 3, "nessuno disturba l'attesa");
+        for _ in 0..500 {
+            idle(&mut w, 1);
+            if !w.shift.as_ref().unwrap().riding() {
+                w.players[0].hp = 100.0;
+                w.players[0].pos = w.soil.on(vec3(lift.x, 0.0, lift.y));
+            }
+        }
+        assert_eq!(w.shift.as_ref().unwrap().phase, Phase::Done(End::Left));
+        assert!(w.players[0].pos.y > 20.0);
+    }
+
+    #[test]
+    fn finiti_i_ricambi_il_turno_finisce() {
+        let mut w = zone(8);
+        idle(&mut w, 200);
+        for k in 0..=SPARES {
+            quiet(&mut w);
+            assert_eq!(w.shift.as_ref().unwrap().spares, SPARES - k);
+            w.players[0].hp = 0.0;
+            idle(&mut w, 420);
+        }
+        assert_eq!(w.shift.as_ref().unwrap().phase, Phase::Done(End::Lost));
+    }
+
+    #[test]
+    fn nel_deposito_si_cammina_e_ci_si_butta() {
+        let mut w = World::depot(1);
+        idle(&mut w, 60);
+        for (k, p) in w.props.iter().enumerate() {
+            let c = p.check();
+            assert!(c.loose.is_empty() && c.crushed.is_empty(), "cade {k}: {} {}", c.loose.len(), c.crushed.len());
+        }
+        // camminando si urta il bordo della botola, saltando ci si finisce dentro
+        for _ in 0..240 {
+            w.step(&[Input { mv: Vec2::new(-0.08, 1.0), ..Default::default() }]);
+        }
+        assert!(!w.leapt(), "ci è caduto camminando: {:?}", w.players[0].pos);
+        for k in 0..120 {
+            w.step(&[Input { mv: Vec2::new(0.0, 1.0), jump: k == 5, ..Default::default() }]);
+            if w.leapt() {
+                return;
+            }
+        }
+        panic!("non riesce a buttarsi: {:?}", w.players[0].pos);
+    }
+
+    /// Una zona intera giocata dal giocatore automatico: niente crash, e il passo resta sotto controllo.
+    #[test]
+    fn una_zona_regge() {
+        let mut w = zone(11);
+        let (mut worst, mut sum, n) = (0.0f32, 0.0f32, 3600);
+        for t in 0..n {
+            let inp = bot::play(&mut w, 1 + (t / 1800) as usize, t, 3);
+            let s = std::time::Instant::now();
+            w.step(&[inp]);
+            let ms = s.elapsed().as_secs_f32() * 1e3;
+            if ms > 40.0 {
+                println!("passo {t}: {ms:.0} ms");
+            }
+            (worst, sum) = (worst.max(ms), sum + ms);
+            w.ev.clear();
+        }
+        println!("passo medio {:.2} ms, peggiore {worst:.1} ms, {} strutture", sum / n as f32, w.props.len());
+        assert!(w.players[0].pos.is_finite());
+    }
+}
