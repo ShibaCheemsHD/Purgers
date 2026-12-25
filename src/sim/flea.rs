@@ -595,6 +595,7 @@ impl Flea {
                             Goal::Strike => self.aim(player, false, rng),
                             Goal::Stake(p) if flat(p - self.pos).length() < 0.30 => {
                                 self.pos = vec3(p.x, 0.0, p.z);
+                                self.vel = Vec3::ZERO; // si pianta qui, non dove scivolava
                                 self.y_v = 5.3;
                                 self.set(Act::Spring);
                                 out.ev.push(Ev::Sound(Snd::Whoosh, self.pos, 0.5));

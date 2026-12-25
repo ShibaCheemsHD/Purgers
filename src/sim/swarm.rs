@@ -52,7 +52,7 @@ pub struct Mark {
 pub struct Rite {
     pub mark: Mark,
     /// Chi occupa le cinque punte e il centro.
-    seats: [Option<u32>; NEED],
+    pub(super) seats: [Option<u32>; NEED],
     t: f32,
     pub broken: bool,
 }

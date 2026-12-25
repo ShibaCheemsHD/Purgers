@@ -50,7 +50,7 @@ pub fn from_args() -> Option<Script> {
         "branco" => (60..200).step_by(10).collect(),
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
-        "rito" => (120..980).step_by(60).collect(),
+        "rito" => vec![130, 240, 300, 360, 400],
         "portale" => vec![60, 90, 130, 200, 320, 460, 500, 510, 520, 560],
         _ => vec![30],
     };

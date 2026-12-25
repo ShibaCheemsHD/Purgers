@@ -896,6 +896,14 @@ fn rito_apre_il_portale() {
     let start = wait(&mut w, 20.0, |w| w.rite.as_ref().is_some_and(|r| r.mark.cut > 0.0));
     assert_eq!(w.fleas.iter().filter(|f| f.held()).count(), NEED);
     let low = w.fleas.iter().filter(|f| f.held()).map(|f| f.center().y).fold(9.0, f32::min);
+    // ognuna sta davvero sulla sua punta della stella
+    let (mark, seats) = w.rite.as_ref().map(|r| (r.mark, r.seats)).unwrap();
+    for (k, id) in seats.iter().enumerate() {
+        let f = w.fleas.iter().find(|f| Some(f.id) == *id).unwrap();
+        let seat = if k < 5 { swarm::point(mark.at, mark.yaw, k) } else { mark.at };
+        let off = f.pos.distance(seat);
+        assert!(off < 0.1, "la pulce {k} è a {off:.2} m dalla sua punta");
+    }
     let draw = wait(&mut w, 10.0, |w| !w.portals.is_empty());
     println!("RITO: impalate dopo {start:.1} s, stella incisa in {draw:.1} s, corpi a {low:.2} m");
     assert!(start < 14.0 && (3.0..6.0).contains(&draw) && (0.9..1.4).contains(&low));
