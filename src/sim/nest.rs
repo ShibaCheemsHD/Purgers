@@ -191,9 +191,8 @@ impl Filth {
     }
 }
 
-/// Un'arteria: dal telaio fino al cuore del nido. Si affloscia quando il telaio cade.
+/// Un'arteria: dal telaio con lo stesso numero fino al cuore del nido. Si affloscia quando il telaio cade.
 pub struct Cord {
-    pub loom: usize,
     /// Tratti: da, a, nelle coordinate del mondo viste dall'alto.
     pub path: Vec<Vec2>,
 }
@@ -272,6 +271,13 @@ impl Site<'_> {
         let i = self.put(p, foot, yaw, g);
         self.w.props[i].low = true;
     }
+    /// Lì il terreno è abbastanza piano da posarci qualcosa? Sulle pareti resterebbe appeso.
+    fn level(&self, q: Vec2) -> bool {
+        [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].iter().all(|d| {
+            let p = self.at + vec3(q.x + d.x * 0.45, 0.0, q.y + d.y * 0.45);
+            self.w.soil.slope(p).length() < 0.65
+        })
+    }
     fn free(&self, q: Vec2, r: f32) -> bool {
         self.taken.iter().all(|(c, w)| c.distance(q) > w + r)
     }
@@ -322,7 +328,7 @@ impl Site<'_> {
     fn fill_room(&mut self, k: usize) {
         let r = self.plan.rooms[k];
         let doors = self.plan.doors(k);
-        let n = (TAU * r.r / 2.0) as usize;
+        let n = (TAU * r.r / 1.45) as usize;
         for i in 0..n {
             let id = k * 40 + i;
             let a = (i as f32 + 0.35 * self.h(id, 3)) * TAU / n as f32;
@@ -332,14 +338,18 @@ impl Site<'_> {
             }
             let u = Vec2::from_angle(a);
             // il muro non è un cerchio: lo cerco
-            let edge = (0..12).map(|j| r.r + 0.9 - 0.2 * j as f32).find(|l| self.plan.inside(r.at + u * *l).0 > 0.35);
-            let q = r.at + u * edge.unwrap_or(r.r - 0.6);
+            let edge = (0..18).map(|j| r.r + 0.9 - 0.2 * j as f32).find(|l| {
+                let q = r.at + u * *l;
+                self.plan.inside(q).0 > 0.35 && self.level(q)
+            });
+            let Some(edge) = edge else { continue };
+            let q = r.at + u * edge;
             if self.free(q, 0.7) && (r.deep > 0.0 || self.h(id, 5) < 0.55) {
                 self.dress(q, -u, r.deep, id);
             }
         }
         // in mezzo: roba bassa, che non chiude la strada
-        for i in 0..(r.r * 1.1) as usize {
+        for i in 0..(r.r * 1.6) as usize {
             let id = 400 + k * 40 + i;
             let a = i as f32 * 2.4 + self.h(id, 1);
             let q = r.at + Vec2::from_angle(a) * r.r * (0.32 + 0.36 * self.h(id, 2));
@@ -376,7 +386,12 @@ impl Site<'_> {
             }
             for u in [0.36, 0.68] {
                 let p = self.on(a + d * long * u);
-                let i = self.put(p, lair::VEIL_MID, yaw + 0.2 * (u - 0.5), lair::veil((k + (u * 10.0) as usize) as u32 % 3));
+                let i = self.put(
+                    p,
+                    lair::VEIL_MID,
+                    yaw + 0.2 * (u - 0.5),
+                    lair::veil((k + (u * 10.0) as usize) as u32 % 3),
+                );
                 self.w.props[i].soft = true;
             }
         }
@@ -390,7 +405,8 @@ impl Site<'_> {
                 let s = side * e;
                 if !w.lid && here > 0.9 {
                     // zanne sui due orli, che si chiudono sopra la trincea
-                    let q = c + s * (w.wide * 0.5 + 1.15 + 0.3 * self.h(id, 7));
+                    let far = |j: usize| c + s * (w.wide * 0.5 + 1.15 + 0.3 * self.h(id, 7) + 0.25 * j as f32);
+                    let Some(q) = (0..10).map(far).find(|q| self.level(*q)) else { continue };
                     let tall = 1.6 + 0.36 * here + 0.5 * self.h(id, 8);
                     if self.plan.inside(q).0 < -0.3 && self.free(q, 0.4) {
                         self.fang(q, -s, (tall * 4.0).round() / 4.0, (id as f32 + e) as u32);
@@ -398,8 +414,9 @@ impl Site<'_> {
                 }
                 // ai piedi delle pareti, un lato sì e uno no: in mezzo si deve passare
                 if here > 1.2 && (i % 2 == 0) == (e > 0.0) {
-                    let q = c + s * (w.wide * 0.5 - 0.35);
-                    if self.free(q, 0.6) {
+                    let near = |j: usize| c + s * (w.wide * 0.5 - 0.35 - 0.15 * j as f32);
+                    let q = (0..6).map(near).find(|q| self.level(*q)).unwrap_or(c);
+                    if q != c && self.free(q, 0.6) {
                         let p = self.on(q);
                         let v = self.h(id, 9);
                         if v < 0.45 && self.free(q, 1.3) {
@@ -467,7 +484,13 @@ impl World {
     pub fn lone_loom(&mut self, at: Vec3, dir: Vec3, size: f32) {
         let yard = Room { at: Vec2::ZERO, r: 5.0, deep: 0.0, lid: None };
         let face = vec2(dir.x, dir.z);
-        let plan = Plan { rooms: vec![yard], ways: vec![], looms: vec![], free: vec![(Vec2::ZERO, face, size)], hills: vec![] };
+        let plan = Plan {
+            rooms: vec![yard],
+            ways: vec![],
+            looms: vec![],
+            free: vec![(Vec2::ZERO, face, size)],
+            hills: vec![],
+        };
         self.build_nest(Kind::Womb, plan, at, face);
     }
     fn build_nest(&mut self, kind: Kind, plan: Plan, at: Vec3, face: Vec2) {
@@ -534,7 +557,7 @@ impl World {
                 path.push(mid + plan.rooms[r].at + off);
             }
             path.extend(plan.home(r).into_iter().map(|p| mid + p + off * 0.8));
-            Cord { loom: k, path }
+            Cord { path }
         });
         let cords = cords.collect();
         let lamps = plan.rooms.iter().enumerate().map(|(k, r)| {
@@ -574,7 +597,8 @@ impl World {
     /// Dove mettersi per vedere il nido `k` da fuori, e il verso opposto a dove sta.
     pub fn doorstep(&self, k: usize) -> (Vec3, Vec3) {
         let n = &self.nests[k];
-        let gate = n.plan.ways.iter().find_map(|w| if let End::Out(p) = w.to { Some((p, n.plan.span(w))) } else { None });
+        let gate =
+            n.plan.ways.iter().find_map(|w| if let End::Out(p) = w.to { Some((p, n.plan.span(w))) } else { None });
         let (p, (a, b, _)) = gate.unwrap();
         let d = (b - a).normalize();
         let q = p + d * 5.0;
@@ -723,7 +747,8 @@ impl World {
         }
         let (g, pose) = (&p.body.grid, p.body.pose);
         let step = (g.count / 26).max(1);
-        let cells: Vec<_> = g.solid().step_by(step).map(|i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
+        let cells: Vec<_> =
+            g.solid().step_by(step).map(|i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
         if !cells.is_empty() {
             out.ev.push(Ev::Voxels { cells, size: 0.08, dir: Vec3::Y, force: 3.0 });
         }

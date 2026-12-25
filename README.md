@@ -1,6 +1,6 @@
 # Purgers
 
-Banco di prova: nemici che si scavano e perdono pezzi, strutture che crollano, tre armi e cinque nidi da assaltare e purificare.
+Banco di prova: nemici che si scavano e perdono pezzi, strutture che crollano, tre armi e tre grandi nidi da assaltare e purificare.
 
 ## Comandi
 
@@ -12,7 +12,7 @@ Banco di prova: nemici che si scavano e perdono pezzi, strutture che crollano, t
 | Mouse sinistro | spara, o falcia col Raschiatoio |
 | Mouse destro | mira in prima persona; col Raschiatoio si tiene e si rilascia per fare leva |
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
-| 8 | ricomincia davanti al prossimo nido (ossario, cripta, guglia, tana, covo) |
+| 8 | ricomincia davanti al prossimo nido (grembo, ossario, cripta) |
 | 4 / 5 / 6 / 7 | nemici fermi / branco / sciame / rigattiere |
 | F1 / F2 / F5 | tutti fermi / tutti all'attacco / ricomincia |
 | V / B | stile grafico / tratto |
@@ -21,7 +21,7 @@ Banco di prova: nemici che si scavano e perdono pezzi, strutture che crollano, t
 ## Com'è fatto
 
 - `src/sim`: il gioco vero, a passo fisso, senza grafica. Riceve `Input` per ogni giocatore e produce eventi. È separato apposta per il futuro co-op.
-  - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `tests.rs` prove
+  - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `tests.rs` prove
 - `src/view`: disegno, telecamera, particelle, suoni, scritte. Legge la simulazione e basta.
 
 Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.

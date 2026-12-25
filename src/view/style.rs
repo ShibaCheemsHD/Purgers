@@ -1,6 +1,7 @@
 //! Gli stili del gioco: tavolozza, luce, cielo, passata finale e scenografia, cambiabili dal vivo con V.
 use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, veil};
 use super::{Cam, Look, Mats, View, mesh};
+use crate::sim::World as Sim;
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
 use bevy::core_pipeline::tonemapping::tonemapping;
@@ -357,6 +358,7 @@ pub fn setup(
     mut plain: ResMut<Assets<Plain>>,
     mats: Res<Mats>,
     mut inks: ResMut<Assets<Ink>>,
+    view: Res<View>,
 ) {
     cmd.insert_resource(Nib(inks.add(Ink::default())));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
@@ -366,7 +368,7 @@ pub fn setup(
     });
     cmd.insert_resource(Airs(airs.collect()));
     ruins(&mut cmd, &mut meshes, &mats);
-    scaffolds(&mut cmd, &mut meshes, &mats);
+    scaffolds(&mut cmd, &mut meshes, &mats, &view.sim);
 
     // di notte la tua aureola è la tua lampada
     cmd.spawn((
@@ -379,15 +381,24 @@ pub fn setup(
     // fari da cantiere: aureole accese appese in aria
     let ring = meshes.add(Torus { minor_radius: 0.10, major_radius: 1.5 });
     let cone = meshes.add(cone());
-    let lamps = [
+    let mut lamps = vec![
         (vec3(-5.0, 9.5, -7.5), vec3(-3.2, 0.0, 1.0), [1.0, 0.62, 0.26], 34.0e6),
         (vec3(6.0, 10.5, -8.0), vec3(2.6, 0.0, 0.6), [1.0, 0.70, 0.34], 34.0e6),
         (vec3(-15.0, 11.0, -15.0), vec3(-12.0, 0.0, -8.0), [0.45, 0.95, 1.0], 26.0e6),
         (vec3(16.0, 11.0, -4.0), vec3(11.0, 0.0, 2.0), [0.45, 0.95, 1.0], 22.0e6),
         (vec3(-2.0, 11.0, 17.0), vec3(-1.0, 0.0, 11.0), [1.0, 0.62, 0.26], 26.0e6),
     ];
+    // uno puntato sull'ingresso di ogni nido, uno di traverso sopra ciò che sporge da terra
+    for (k, n) in view.sim.nests.iter().enumerate() {
+        let (p, d) = view.sim.doorstep(k);
+        let side = d.cross(Vec3::Y);
+        lamps.push((p + d * 3.0 + side * 5.0 + Vec3::Y * 9.5, p - d * 6.0, [1.0, 0.62, 0.26], 34.0e6));
+        let far = n.at + side * 15.0 - d * 9.0;
+        lamps.push((far.with_y(12.5), n.at.with_y(1.0) - side * 2.0, [0.45, 0.95, 1.0], 30.0e6));
+    }
+    let count = lamps.len();
     // gli stessi fari, con la lampada ultravioletta
-    let dark = lamps.map(|(at, to, _, power)| (at, to, [0.30, 0.10, 1.0], power * 1.6));
+    let dark = lamps.clone().into_iter().map(|(at, to, _, power)| (at, to, [0.30, 0.10, 1.0], power * 1.6));
     for (n, (at, to, c, power)) in lamps.into_iter().chain(dark).enumerate() {
         let turn = Transform::from_translation(at).looking_at(to, Vec3::X);
         let hot = plain.add(veil(StandardMaterial {
@@ -397,7 +408,7 @@ pub fn setup(
         }));
         let root = cmd
             .spawn((
-                Only(if n < 5 { &[2, 4, 7] } else { &[6] }),
+                Only(if n < count { &[2, 4, 7] } else { &[6] }),
                 Visibility::Hidden,
                 turn,
                 SpotLight {
@@ -407,7 +418,7 @@ pub fn setup(
                     radius: 0.6,
                     inner_angle: 0.36,
                     outer_angle: 0.52,
-                    shadow_maps_enabled: [0, 1, 4].contains(&(n % 5)),
+                    shadow_maps_enabled: [0, 1, 4].contains(&(n % count)),
                     ..default()
                 },
             ))
@@ -420,7 +431,7 @@ pub fn setup(
 }
 
 /// Ponteggi alti fino al buio attorno al cantiere, con le lampade ai piani. Solo sfondo.
-fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
+fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, sim: &Sim) {
     // un piano: 3 campate da 2,6 m, alto 2,8, profondo 1,8
     let (bay, tall, deep, bays) = (2.6f32, 2.8f32, 1.8f32, 3);
     let floor = |seed: u32| {
@@ -483,6 +494,10 @@ fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     .enumerate()
     {
         let d = Quat::from_rotation_y(-f32::to_radians(dir)) * Vec3::NEG_Z;
+        // dove adesso c'è un nido non ci si costruisce
+        if sim.nests.iter().any(|n| n.inside(d * far) > -9.0) {
+            continue;
+        }
         let root = cmd
             .spawn((
                 Only(&[4, 5, 6, 7]),

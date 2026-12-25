@@ -1,9 +1,9 @@
 //! Il terreno: una quota per ogni punto. Piatto quasi ovunque, scavato o rialzato dove servono buche e colline.
 //!
 //! Chi cammina, i raggi, lo sporco e la fisica leggono tutti la stessa quota.
+use super::WallProbe;
 use super::prop::Prop;
 use super::voxel::hash3;
-use super::WallProbe;
 use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
@@ -17,9 +17,18 @@ pub const STEEP: f32 = 1.15;
 /// Uno scavo: una stanza rotonda o un corridoio che ne unisce due. Più scavi vicini diventano un nido solo.
 #[derive(Clone, Copy, Debug)]
 pub enum Dig {
-    Room { at: Vec2, r: f32, deep: f32 },
+    Room {
+        at: Vec2,
+        r: f32,
+        deep: f32,
+    },
     /// Da `a` a `b`, profondo `deep` ai due capi. Con zero a un capo è una rampa che esce.
-    Way { a: Vec2, b: Vec2, deep: (f32, f32), wide: f32 },
+    Way {
+        a: Vec2,
+        b: Vec2,
+        deep: (f32, f32),
+        wide: f32,
+    },
 }
 
 fn soft(x: f32) -> f32 {

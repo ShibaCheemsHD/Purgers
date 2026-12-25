@@ -8,9 +8,9 @@ pub mod flayed;
 pub mod flea;
 pub mod hoarder;
 pub mod lair;
+pub mod loom;
 pub mod matter;
 pub mod model;
-pub mod loom;
 pub mod nest;
 pub mod path;
 pub mod plan;
@@ -1162,10 +1162,7 @@ impl World {
                 player: i,
                 to: at,
                 heavy,
-                hit: matches!(
-                    target,
-                    Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
-                ),
+                hit: matches!(target, Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)),
             });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {

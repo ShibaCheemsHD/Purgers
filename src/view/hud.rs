@@ -48,7 +48,9 @@ CTRL colpo d'ala: scatti dove vai, da fermo sali
      destro tenuto e rilasciato scardina
 MOUSE DESTRO mira in prima persona
 
-8  prossimo NIDO (sono 5): rompi le sacche, poi pulisci
+8  prossimo NIDO (sono 3): abbatti i telai, poi pulisci
+     bucane la carne e chi si forma muore,
+     spezza un osso e il telaio crolla
 7  rigattiere   6  sciame   5  branco
 4  uno scorticato e una pulce fermi
 F1  tutti fermi   F2  tutti all'attacco
@@ -237,13 +239,13 @@ pub fn update(
                     t.0 = match (n.pure.is_some(), n.alive()) {
                         (true, _) => format!("{name}  purificato"),
                         (_, 0) => format!(
-                            "{name}  sacche distrutte, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
+                            "{name}  telai abbattuti, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
                             n.filth.left() * 100.0,
                             ENOUGH * 100.0
                         ),
                         (_, k) => format!(
-                            "{name}  sacche vive {k} di {}, sporco al {:.0}%",
-                            n.sacs.len(),
+                            "{name}  telai in piedi {k} di {}, sporco al {:.0}%",
+                            n.looms.len(),
                             n.filth.left() * 100.0
                         ),
                     };

@@ -548,7 +548,11 @@ pub fn bay(seed: u32) -> Grid {
                 let wave = strands(a, r.y * 2.0, 7.0);
                 let root = ell(r, Vec3::ZERO, vec3(0.95, 0.75, 0.80)) - 0.05 * wave;
                 if root < 0.0 && out.1 > 0.0 {
-                    out.0 = if r.y < 0.22 + 0.09 * (a * 4.0).sin() { mat::FILTH } else { meat(root, -wave, 0.04, mat::MUSCLE) };
+                    out.0 = if r.y < 0.22 + 0.09 * (a * 4.0).sin() {
+                        mat::FILTH
+                    } else {
+                        meat(root, -wave, 0.04, mat::MUSCLE)
+                    };
                 }
                 out.1 = out.1.min(root);
             }
@@ -559,7 +563,8 @@ pub fn bay(seed: u32) -> Grid {
             let tip = vec3(0.12 * (h(20) - 0.5), 1.25 + 0.2 * h(21), 0.45);
             out = add(out, mat::BONE, horn(v, Vec3::Y * 0.1, vec3(0.0, 0.7, 0.05), tip, 0.24));
             for e in [-1.0, 1.0] {
-                out = add(out, mat::BONE, horn(v, Vec3::ZERO, vec3(e * 0.5, 0.3, 0.0), vec3(e * 0.95, 0.35, 0.2), 0.18));
+                out =
+                    add(out, mat::BONE, horn(v, Vec3::ZERO, vec3(e * 0.5, 0.3, 0.0), vec3(e * 0.95, 0.35, 0.2), 0.18));
             }
             let cord = vec2(v.x, v.y + 0.12).length() - 0.17 - 0.02 * (v.z * 14.0).sin();
             if out.1 > 0.0 {
@@ -619,7 +624,8 @@ pub fn skull() -> Grid {
             let foot = ell(m, vec3(2.35, 0.0, -0.4), vec3(1.15, 0.85, 1.9)) - 0.05 * wave;
             let foot = foot.max(-arch * 1.3);
             if foot < 0.0 && out.1 > 0.0 {
-                out.0 = if q.y < 0.25 + 0.1 * (a * 7.0).sin() { mat::FILTH } else { meat(foot, -wave, 0.05, mat::MUSCLE) };
+                out.0 =
+                    if q.y < 0.25 + 0.1 * (a * 7.0).sin() { mat::FILTH } else { meat(foot, -wave, 0.05, mat::MUSCLE) };
             }
             out.1 = out.1.min(foot);
             let gum = ell(m, vec3(1.60, 3.05, 0.45), vec3(0.62, 0.52, 0.55));
@@ -697,7 +703,13 @@ pub fn veil(seed: u32) -> Grid {
                 let w = vec2(0.15 * (1.0 - 0.75 * u) + 0.03 * (q.y * 11.0 + n).sin(), 0.055);
                 let s = ((vec2(q.x, q.z) - c) / w).length();
                 let d = ((s - 1.0) * w.y).max(low - q.y).max(q.y - hi);
-                let m = if h(5) < 0.3 { mat::VEIN } else if h(6) < 0.4 { mat::SINEW } else { mat::FLESH };
+                let m = if h(5) < 0.3 {
+                    mat::VEIN
+                } else if h(6) < 0.4 {
+                    mat::SINEW
+                } else {
+                    mat::FLESH
+                };
                 if out.1 > 0.0 {
                     out = add(out, m, d);
                 }
@@ -727,7 +739,8 @@ pub fn heap(seed: u32) -> Grid {
         sound(Grid::sculpt(Vec3::ZERO, vec3(2.8, 1.25, 2.8), prop::VOX * 0.75, |p| {
             let q = p - HEAP_MID;
             let a = q.z.atan2(q.x);
-            let bed = ell(q, Vec3::ZERO, vec3(1.15 + 0.12 * (a * 4.0).sin(), 0.42, 1.15)) - 0.05 * lump(vec2(q.x, q.z) * 4.0, 75);
+            let bed = ell(q, Vec3::ZERO, vec3(1.15 + 0.12 * (a * 4.0).sin(), 0.42, 1.15))
+                - 0.05 * lump(vec2(q.x, q.z) * 4.0, 75);
             let mut out = add((mat::AIR, 9.0), mat::FILTH, bed);
             for (a, b, w) in &bones {
                 // teste nodose ai due capi
@@ -739,7 +752,11 @@ pub fn heap(seed: u32) -> Grid {
             for e in [-1.0f32, 1.0] {
                 let c = q - vec3(e * 0.42, 0.52, 0.30 * e);
                 let c = Quat::from_rotation_y(e * 1.1 + seed as f32) * c;
-                let mut d = blend(ell(c, Vec3::ZERO, vec3(0.20, 0.19, 0.22)), ell(c, vec3(0.0, -0.06, 0.24), vec3(0.11, 0.10, 0.20)), 0.06);
+                let mut d = blend(
+                    ell(c, Vec3::ZERO, vec3(0.20, 0.19, 0.22)),
+                    ell(c, vec3(0.0, -0.06, 0.24), vec3(0.11, 0.10, 0.20)),
+                    0.06,
+                );
                 let s = vec3(c.x.abs(), c.y, c.z);
                 d = d.max(-ell(s, vec3(0.115, 0.02, 0.16), vec3(0.065, 0.06, 0.09)));
                 out = add(out, mat::BONE, d);
@@ -816,7 +833,13 @@ pub fn stalks(seed: u32) -> Grid {
                 let wave = (t * 40.0).sin();
                 let m = if t > 0.86 { mat::SINEW } else { meat(d, wave, 0.08, mat::MUSCLE) };
                 out = add(out, m, d);
-                let nail = horn(q, tip - Vec3::Y * 0.06, tip + vec3(0.0, 0.14, 0.0) - w * 0.02, tip + Vec3::Y * 0.32 - w * 0.12, 0.075);
+                let nail = horn(
+                    q,
+                    tip - Vec3::Y * 0.06,
+                    tip + vec3(0.0, 0.14, 0.0) - w * 0.02,
+                    tip + Vec3::Y * 0.32 - w * 0.12,
+                    0.075,
+                );
                 out = add(out, mat::BONE, nail);
             }
             let (r, a) = (vec2(q.x, q.z).length(), q.z.atan2(q.x));

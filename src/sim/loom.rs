@@ -73,11 +73,13 @@ fn frame(p: Vec3, stout: bool) -> (u8, f32) {
         out = add(out, mat::BONE, d + ring);
         // la punta oltre l'incrocio
         let a = vec3(e * 0.12, 2.68, 0.07 * e);
-        out = add(out, mat::BONE, horn(p, a, a + vec3(-e * 0.34, 0.16, 0.0), a + vec3(-e * 0.44, 0.50, 0.05 * e), 0.10));
+        out =
+            add(out, mat::BONE, horn(p, a, a + vec3(-e * 0.34, 0.16, 0.0), a + vec3(-e * 0.44, 0.50, 0.05 * e), 0.10));
         for (k, (x, y)) in [(1.47, 0.80), (1.52, 1.45), (1.22, 2.10)].into_iter().enumerate() {
             let a = vec3(e * x, y, 0.0);
             let l = 0.30 - 0.05 * k as f32;
-            out = add(out, mat::BONE, horn(p, a, a + vec3(e * l * 0.8, 0.02, 0.0), a + vec3(e * l, l * 0.9, 0.0), 0.085));
+            out =
+                add(out, mat::BONE, horn(p, a, a + vec3(e * l * 0.8, 0.02, 0.0), a + vec3(e * l, l * 0.9, 0.0), 0.085));
         }
         // radice di carne
         let q = p - vec3(e * 1.24, 0.0, 0.0);
@@ -112,7 +114,7 @@ fn brood(p: Vec3, fleas: bool, ripe: bool) -> (u8, f32) {
         // due, una per lato, a testa in su
         let e = q.x.signum();
         let lean = Quat::from_rotation_z(-0.25 * e);
-        let c = lean * (q - vec3(e * 0.46, 0.05, 0.04));
+        let c = lean * (q - vec3(e * 0.46, 0.05, 0.17));
         let k = 2.15;
         let (m, d) = flea::body(vec3(c.x, c.z, -c.y) / k);
         let mut out = (m, d * k);
@@ -124,8 +126,10 @@ fn brood(p: Vec3, fleas: bool, ripe: bool) -> (u8, f32) {
         }
         return out;
     }
+    // sporge dalla parte in cui uscirà
+    let q = q - Vec3::Z * 0.17;
     let k = 1.02;
-    let (m, d) = flayed::body(vec3(q.x, q.z - 0.05, -(q.y + 0.02)) / k);
+    let (m, d) = flayed::body(vec3(q.x, q.z, -(q.y + 0.02)) / k);
     let mut out = (m, d * k);
     for e in [-1.0f32, 1.0] {
         let bone = if ripe { mat::BONE } else { mat::SINEW };
@@ -136,7 +140,11 @@ fn brood(p: Vec3, fleas: bool, ripe: bool) -> (u8, f32) {
         for (y, l) in [(-0.10, 0.52), (-0.40, 0.44)] {
             let knee = vec3(e * (0.42 + l * 0.72), y + 0.10, 0.10);
             out = add(out, mat::MUSCLE, cap(q, vec3(e * 0.28, y, 0.02), knee, 0.085, 0.05));
-            out = add(out, bone, horn(q, knee, knee + vec3(e * 0.06, -0.28, 0.05), vec3(e * 0.40, y - 0.62, 0.10), 0.055));
+            out = add(
+                out,
+                bone,
+                horn(q, knee, knee + vec3(e * 0.06, -0.28, 0.05), vec3(e * 0.40, y - 0.62, 0.10), 0.055),
+            );
         }
     }
     out
@@ -173,7 +181,7 @@ fn shape(p: Vec3, step: Weave, fleas: bool) -> (u8, f32) {
     match step {
         Weave::Torn => {
             // il buco è la sagoma di chi è uscito, con gli orli sfilacciati
-            let side = brood(vec3(p.x, p.y, MID.z + 0.05), fleas, true).1;
+            let side = brood(vec3(p.x, p.y, MID.z + 0.17), fleas, true).1;
             d = d.max(-(side - 0.07 - 0.10 * (wild - 0.4) - 0.05 * warp));
         }
         // la carne lo fascia: prima un gonfiore, poi si vede tutto
@@ -191,7 +199,10 @@ fn shape(p: Vec3, step: Weave, fleas: bool) -> (u8, f32) {
         Weave::Swell => 0.025,
         _ => 0.0,
     };
-    let m = if vein < lit && rr < 0.95 {
+    // la sagoma è tutta di carne scura: si deve riconoscere sulla tela chiara
+    let m = if step == Weave::Shape && guest.1 < 0.05 {
+        if guest.1 < 0.0 && guest.0 == mat::SINEW { mat::SINEW } else { mat::MUSCLE }
+    } else if vein < lit && rr < 0.95 && guest.1 > 0.05 {
         mat::VEIN
     } else if step == Weave::Ripe && guest.1 < 0.012 && guest.0 != mat::AIR {
         guest.0
@@ -304,14 +315,21 @@ impl Loom {
     pub fn new(prop: u32, at: Vec3, out: Vec3, size: f32, k: usize) -> Loom {
         // addormentati a metà del lavoro, ognuno a un punto diverso
         let weave = STEPS[[3, 1, 2, 0][k % 4]];
-        Loom { prop, at, out, size, alive: true, awake: false, weave, next: 0.5 + 0.7 * (k % 5) as f32, rev: 0, sent: 0 }
+        Loom {
+            prop,
+            at,
+            out,
+            size,
+            alive: true,
+            awake: false,
+            weave,
+            next: 0.5 + 0.7 * (k % 5) as f32,
+            rev: 0,
+            sent: 0,
+        }
     }
     pub fn center(&self) -> Vec3 {
         self.at + Vec3::Y * MID.y * self.size
-    }
-    /// Quanto è vicino a partorire, 0..1.
-    pub fn heat(&self) -> f32 {
-        if !self.alive { 0.0 } else { self.weave as usize as f32 / 4.0 }
     }
 }
 
@@ -527,9 +545,4 @@ impl World {
 /// Angolo attorno a y per guardare verso `dir`: la faccia davanti di un telaio è +z.
 pub fn facing(dir: Vec3) -> f32 {
     dir.x.atan2(dir.z)
-}
-
-#[cfg(test)]
-pub fn bones(size: f32) -> usize {
-    cast(size).bone.iter().filter(|b| **b).count()
 }

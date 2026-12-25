@@ -131,7 +131,7 @@ impl Plugin for ViewPlugin {
             warm: samples()
                 .into_iter()
                 .chain(
-                    crate::sim::lair::samples()
+                    crate::sim::loom::samples()
                         .into_iter()
                         .zip(60..)
                         .map(|(g, k)| Body::new(u32::MAX - k, g, Pose::from_translation(Vec3::Y * -20.0))),
@@ -269,9 +269,9 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
             mesh::build(&g, false).map(|m| meshes.add(m))
         })
         .collect();
-    for i in 0..150 {
+    for i in 0..700 {
         let h = |s| hash3(IVec3::new(i, 7, 0), s);
-        let at = soil.on(vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 70.0);
+        let at = soil.on(vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 180.0);
         // niente sassi appesi alle pareti delle buche
         if soil.slope(at).length() > 0.7 {
             continue;
@@ -470,15 +470,20 @@ fn camera(
     }
 }
 
+/// Oltre questi metri la nebbia ha già coperto tutto.
+const SIGHT: f32 = 58.0;
+
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(
     mut cmd: Commands,
     mut view: ResMut<View>,
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut tr: Query<&mut Transform, Without<Cam>>,
+    mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
+    look: Res<Look>,
 ) {
     let view = &mut *view;
+    let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     for b in view.sim.bodies().chain(&warm) {
@@ -489,8 +494,13 @@ fn sync(
             .shown
             .entry(b.id)
             .or_insert_with(|| Shown { root: cmd.spawn((t, Visibility::default())).id(), parts: default() });
-        if let Ok(mut q) = tr.get_mut(s.root) {
+        if let Ok((mut q, mut seen)) = tr.get_mut(s.root) {
             *q = t;
+            // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
+            let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+            let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
+            seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let time = view.sim.time;

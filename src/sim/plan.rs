@@ -237,7 +237,8 @@ impl Plan {
             } else {
                 vec![hole(70.0 + 50.0 * k as f32, 0.30, 0.6)]
             };
-            let lid = Lid { long: 0.0, wide: r.r * 1.08 + 1.3, deep: r.deep, posts: ring.collect(), holes, seed: k as u32 };
+            let lid =
+                Lid { long: 0.0, wide: r.r * 1.08 + 1.3, deep: r.deep, posts: ring.collect(), holes, seed: k as u32 };
             out.push((r.at, 0.0, lid));
         }
         for (k, w) in self.ways.iter().enumerate().filter(|w| w.1.lid) {
@@ -281,7 +282,13 @@ impl Plan {
         while let Some(i) = todo.pop_front() {
             for w in &self.ways {
                 let End::In(j) = w.to else { continue };
-                let next = if w.from == i { j } else if j == i { w.from } else { continue };
+                let next = if w.from == i {
+                    j
+                } else if j == i {
+                    w.from
+                } else {
+                    continue;
+                };
                 if next != 0 && from[next].is_none() {
                     from[next] = Some((i, w));
                     todo.push_back(next);

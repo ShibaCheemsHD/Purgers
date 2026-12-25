@@ -1153,13 +1153,13 @@ fn nidi_interi_reggono() {
             if !c.loose.is_empty() || !c.crushed.is_empty() {
                 wrong = true;
                 println!(
-                "NIDO {kind:?} pezzo {k}: sciolti {} schiacciati {} {:?} di {} {:?}",
-                c.loose.len(),
-                c.crushed.len(),
-                c.lean,
-                g.count,
-                (g.dims, c.loose.iter().chain(&c.crushed).next().map(|i| g.cell_of(*i)))
-            );
+                    "NIDO {kind:?} pezzo {k}: sciolti {} schiacciati {} {:?} di {} {:?}",
+                    c.loose.len(),
+                    c.crushed.len(),
+                    c.lean,
+                    g.count,
+                    (g.dims, c.loose.iter().chain(&c.crushed).next().map(|i| g.cell_of(*i)))
+                );
             }
         }
         let t = std::time::Instant::now();
@@ -1197,12 +1197,7 @@ fn nidi_ogni_telaio_si_raggiunge() {
 /// Chi insegue trova la strada dentro e fuori, tra stanze diverse.
 #[test]
 fn nidi_inseguono_tra_le_stanze() {
-    for (kind, from, to) in [
-        (Kind::Womb, 2, 5),
-        (Kind::Womb, 6, 3),
-        (Kind::Crypt, 1, 2),
-        (Kind::Ossuary, 1, 2),
-    ] {
+    for (kind, from, to) in [(Kind::Womb, 2, 5), (Kind::Womb, 6, 3), (Kind::Crypt, 1, 2), (Kind::Ossuary, 1, 2)] {
         let mut w = nest(kind);
         w.nests[0].looms.iter_mut().for_each(|l| l.alive = false);
         let at = |w: &World, k: usize| {
@@ -1228,7 +1223,10 @@ fn nidi_inseguono_tra_le_stanze() {
                 println!("  scorticato in {q}, mancano {:?}, punta {}", w.paths.left(q, 0), w.paths.way(q, b, 0));
                 for p in &w.props {
                     if let Some(h) = p.probe(q, 1.1, 0.2, 1.3) {
-                        println!("    tocca {:?} low {} a {} {:?}", p.body.grid.dims, p.low, p.body.pose.translation, h);
+                        println!(
+                            "    tocca {:?} low {} a {} {:?}",
+                            p.body.grid.dims, p.low, p.body.pose.translation, h
+                        );
                     }
                 }
             }
@@ -1291,7 +1289,11 @@ fn telaio_bucato_non_partorisce() {
             n += shoot(&mut w, arm, c) as usize;
             t += 1;
         }
-        println!("TELAIO {arm:?}: chi si forma muore con {n} colpi in {:.1} s, vivo {}", t as f32 * DT, w.nests[0].looms[0].alive);
+        println!(
+            "TELAIO {arm:?}: chi si forma muore con {n} colpi in {:.1} s, vivo {}",
+            t as f32 * DT,
+            w.nests[0].looms[0].alive
+        );
         assert!(w.pack.is_empty() && w.nests[0].looms[0].alive && (1..=most).contains(&n), "{arm:?} {n}");
         // il telaio è vivo ma deve ricominciare
         run(&mut w, 8.0);
@@ -1460,16 +1462,32 @@ fn play(k: usize, seed: i32, secs: f32) {
         }
     }
     let n = &w.nests[k];
-    println!("NIDO partita {:?} {seed}: telai {}, sporco {:.2}, pulito {:?}, pezzi {}, abbattuti {}, passo peggiore {worst:.0} ms", n.kind, n.alive(), n.filth.left(), n.pure.is_some(), w.chunks.len(), w.kills);
+    println!(
+        "NIDO partita {:?} {seed}: telai {}, sporco {:.2}, pulito {:?}, pezzi {}, abbattuti {}, passo peggiore {worst:.0} ms",
+        n.kind,
+        n.alive(),
+        n.filth.left(),
+        n.pure.is_some(),
+        w.chunks.len(),
+        w.kills
+    );
 }
 #[test]
-fn partita_grembo() { play(0, 1, 60.0) }
+fn partita_grembo() {
+    play(0, 1, 60.0)
+}
 #[test]
-fn partita_grembo_da_un_altro_lato() { play(0, 4, 60.0) }
+fn partita_grembo_da_un_altro_lato() {
+    play(0, 4, 60.0)
+}
 #[test]
-fn partita_ossario() { play(1, 1, 60.0) }
+fn partita_ossario() {
+    play(1, 1, 60.0)
+}
 #[test]
-fn partita_cripta() { play(2, 1, 60.0) }
+fn partita_cripta() {
+    play(2, 1, 60.0)
+}
 
 /// Uno scorticato fermo a due passi, e una falciata: `side` è il verso della lama.
 #[test]
@@ -1532,7 +1550,10 @@ fn reazioni_i_colpi_rallentano_ma_non_fermano() {
             far = far.max((body - f.center()).length());
             bent = bent.max(f.numb);
         }
-        println!("PASSO colpi {hits}: arrivato a z {:.1}, corpo scartato {far:.2}, intorpidito {bent:.2}", w.pack[0].pos.z);
+        println!(
+            "PASSO colpi {hits}: arrivato a z {:.1}, corpo scartato {far:.2}, intorpidito {bent:.2}",
+            w.pack[0].pos.z
+        );
         (w.pack[0].pos.z + 14.0, far)
     };
     let ((free, _), (hit, far)) = (gap(false), gap(true));

@@ -1,7 +1,8 @@
-//! Lo sporco steso attorno al nido, la luce malata delle sacche, e quella pulita che arriva dopo.
+//! Lo sporco steso nei nidi, le arterie dei telai, la luce malata delle stanze, e quella pulita che arriva dopo.
 use super::skin::Beam;
 use super::{Mats, View, mesh, style};
-use crate::sim::nest::{CELL, Filth, Nest, TILE};
+use crate::sim::loom::Weave;
+use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{hash3, mat};
 use crate::sim::{NESTS, World as Sim};
@@ -11,10 +12,17 @@ use bevy::prelude::*;
 /// Punti lungo il lato di una casella, e riquadri rifatti al massimo in un fotogramma.
 const FINE: usize = 3;
 const BUDGET: usize = 10;
+/// Luci accese insieme: vanno alle stanze e ai telai più vicini a chi guarda.
+const LAMPS: usize = 26;
+/// Da qui una luce comincia a spegnersi con la distanza, e qui è spenta: ci pensa la nebbia.
+const DIM: (f32, f32) = (42.0, 60.0);
+/// Mezza larghezza di un'arteria.
+const CORD: f32 = 0.42;
 
-/// Luce e colonna di un nido, col suo numero.
+/// Una delle luci, non legata a niente.
 #[derive(Component)]
-pub struct Sick(usize, bool);
+pub struct Sick;
+/// La colonna di luce di un nido, col suo numero.
 #[derive(Component)]
 pub struct Column(usize);
 #[derive(Component)]
@@ -26,17 +34,18 @@ pub struct Drawn {
     /// Passo della simulazione: se torna indietro, il mondo è nuovo.
     tick: u64,
     tiles: Vec<Vec<(u32, Option<Entity>)>>,
+    /// Quali arterie passano per ogni riquadro, e quali telai erano vivi.
+    cords: Vec<Vec<Vec<u8>>>,
+    alive: Vec<Vec<bool>>,
     next: usize,
 }
 
 pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: ResMut<Assets<Beam>>) {
     let tube = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(40).without_caps());
+    for _ in 0..LAMPS {
+        cmd.spawn((Sick, PointLight { intensity: 0.0, range: 1.0, ..default() }, Transform::default()));
+    }
     for k in 0..NESTS.len() {
-        // la seconda sta sulla bocca dei nidi scavati, così l'ingresso si vede da fuori
-        for mouth in [false, true] {
-            let light = PointLight { intensity: 0.0, range: 30.0, ..default() };
-            cmd.spawn((Sick(k, mouth), light, Transform::default()));
-        }
         cmd.spawn((
             Column(k),
             Mesh3d(tube.clone()),
@@ -55,16 +64,24 @@ pub fn floor(
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
     old: Query<Entity, With<Floor>>,
-    mut drawn: Local<Option<(bool, usize)>>,
+    mut drawn: Local<Option<(bool, usize, usize)>>,
 ) {
     let soil = &view.sim.soil;
-    let now = Some((soil.flat(), soil.pits.len()));
+    // purificato un nido, la carne sulle sue pareti sparisce sotto la luce
+    let foul: Vec<&Nest> = view.sim.nests.iter().filter(|n| n.pure.is_none_or(|t| t < 2.0)).collect();
+    let now = Some((soil.flat(), soil.rev, foul.len()));
     if *drawn == now {
         return;
     }
     *drawn = now;
     old.iter().for_each(|e| cmd.entity(e).despawn());
-    let m = meshes.add(mesh::ground(300.0, soil));
+    let m = meshes.add(mesh::ground(300.0, soil, |p| {
+        // chiazze che si allungano in verticale, più fitte in basso
+        let near = foul.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
+        let q = vec2(p.x + p.z * 0.6, p.z - p.x * 0.6);
+        let v = noise(q * 0.55, 31) * 0.65 + noise(q * 1.7 + p.y * 0.5, 32) * 0.35 - 0.05 * p.y;
+        ((near + 2.6) / 1.2).clamp(0.0, 1.0) * ((v - 0.47) * 7.0).clamp(0.0, 1.0)
+    }));
     cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.0.clone()), style::Bare));
 }
 
@@ -76,38 +93,86 @@ fn noise(p: Vec2, s: u32) -> f32 {
     h(0.0, 0.0).lerp(h(1.0, 0.0), f.x).lerp(h(0.0, 1.0).lerp(h(1.0, 1.0), f.x), f.y)
 }
 
+/// Quanto `q` (nel mondo, dall'alto) sta dentro una delle arterie: 1 sull'asse, 0 fuori.
+fn cord(n: &Nest, mine: &[u8], q: Vec2) -> f32 {
+    // serpeggiano, e ogni tanto si gonfiano
+    let bent = q + (vec2(noise(q * 0.7, 21), noise(q * 0.7, 22)) - 0.5) * 1.5;
+    let near = mine.iter().flat_map(|&k| n.cords[k as usize].path.windows(2)).map(|w| {
+        let d = w[1] - w[0];
+        let t = ((bent - w[0]).dot(d) / d.length_squared().max(1e-3)).clamp(0.0, 1.0);
+        bent.distance(w[0] + d * t)
+    });
+    let fat = CORD * (0.75 + 0.5 * noise(q * 1.1, 23));
+    (1.0 - near.fold(9.0, f32::min) / fat).max(0.0)
+}
+
 /// Un punto della superficie: dov'è, quanto è vena, quanto è incavato.
-fn skin(n: &Filth, soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32) {
+fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32) {
+    let n = &nest.filth;
     // le caselle sfumano tra loro
     let c = q / CELL - 0.5;
     let (i, f) = (c.floor(), c - c.floor());
     let f = f * f * (3.0 - 2.0 * f);
     let g = |x: f32, y: f32| n.cell((i.x + x) as i32, (i.y + y) as i32);
     let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
+    let tube = if mine.is_empty() { 0.0 } else { cord(nest, mine, q + vec2(n.at.x, n.at.z)) };
+    if v <= 0.0 && tube <= 0.0 {
+        return (soil.on(n.at + vec3(q.x, 0.0, q.y)) - Vec3::Y * 0.03, 0.0, 0.5, -0.03);
+    }
     // bolle e colate
     let lump = noise(q * 1.6, 3) * 0.6 + noise(q * 4.1, 4) * 0.4;
     let ridge = |p: Vec2, s: u32| 1.0 - (noise(p, s) - 0.5).abs() * 2.0;
     let bent = q + vec2(noise(q * 1.3, 7), noise(q * 1.3, 8)) * 0.9;
     let vein = ((ridge(bent * 0.75, 5) - 0.90) / 0.09).clamp(0.0, 1.0) * ((v - 0.35) * 3.0).clamp(0.0, 1.0);
-    let h = v * (0.07 + 0.26 * lump) - 0.030 - vein * 0.025;
+    // sulle pareti ne sale appena un orlo
+    let steep = soil.slope(n.at + vec3(q.x, 0.0, q.y)).length();
+    let v = v * (1.0 - (steep - 0.9) / 0.9).clamp(0.0, 1.0);
+    let mut h = v * (0.07 + 0.26 * lump) - 0.030 - vein * 0.025;
+    // l'arteria sta sopra a tutto, tonda
+    let round = tube * tube * (3.0 - 2.0 * tube);
+    h += round * (0.24 + 0.05 * lump);
     let at = soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h.max(-0.05);
-    (at, vein * 0.9, 0.30 + 0.35 * lump, h)
+    (at, (vein * 0.9).max(((tube - 0.12) * 2.4).clamp(0.0, 0.95)), 0.30 + 0.35 * lump + 0.2 * round, h)
 }
 
-fn tile(n: &Filth, soil: &Soil, k: usize) -> Option<Mesh> {
-    let step = CELL / FINE as f32;
-    let from = vec2((k % n.tiles) as f32, (k / n.tiles) as f32) * TILE as f32 * CELL;
-    mesh::sheet(TILE * FINE, [mat::FILTH, mat::VEIN], |x, z| skin(n, soil, from + vec2(x as f32, z as f32) * step))
-}
-
-/// Dove sta la luce malata di un nido, quanto arriva lontano e quanto è forte.
-fn glow(n: &Nest) -> (Vec3, f32, f32) {
-    if n.under() {
-        // sotto la volta, vicino a tutto: ne basta molta meno
-        (n.at + Vec3::Y * 2.3, 17.0, 1.1)
-    } else {
-        (n.at + Vec3::Y * (2.6 + n.reach * 0.5), 30.0, 4.0 * (n.reach / 6.6).powi(2))
+fn tile(nest: &Nest, mine: &[u8], soil: &Soil, k: usize) -> Option<Mesh> {
+    let n = &nest.filth;
+    let (x, z) = ((k % n.tiles * TILE) as i32, (k / n.tiles * TILE) as i32);
+    let t = TILE as i32;
+    if mine.is_empty() && (-2..t + 2).all(|j| (-2..t + 2).all(|i| n.cell(x + i, z + j) <= 0.0)) {
+        return None;
     }
+    let step = CELL / FINE as f32;
+    let from = vec2(x as f32, z as f32) * CELL;
+    mesh::sheet(TILE * FINE, [mat::FILTH, mat::VEIN], |x, z| {
+        skin(nest, mine, soil, from + vec2(x as f32, z as f32) * step)
+    })
+}
+
+/// Le arterie che toccano ogni riquadro.
+fn cords(nest: &Nest) -> Vec<Vec<u8>> {
+    let n = &nest.filth;
+    let side = TILE as f32 * CELL;
+    let mut out = vec![vec![]; n.revs.len()];
+    for (k, c) in nest.cords.iter().enumerate() {
+        for w in c.path.windows(2) {
+            let steps = (w[0].distance(w[1]) / 0.5).ceil().max(1.0);
+            for i in 0..=steps as usize {
+                let p = w[0].lerp(w[1], i as f32 / steps) - vec2(n.at.x, n.at.z);
+                for (dx, dz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let q = ((p + vec2(dx, dz) * 1.2) / side).floor();
+                    let ok = |v: f32| v >= 0.0 && v < n.tiles as f32;
+                    if ok(q.x) && ok(q.y) {
+                        let t: &mut Vec<u8> = &mut out[q.x as usize + q.y as usize * n.tiles];
+                        if !t.contains(&(k as u8)) {
+                            t.push(k as u8);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Ridisegna i riquadri di sporco cambiati, pochi per volta.
@@ -117,22 +182,62 @@ fn dirt(cmd: &mut Commands, sim: &Sim, mats: &Mats, meshes: &mut Assets<Mesh>, d
     if all.is_empty() {
         return;
     }
+    let live = |i: usize, all: &[u8]| -> Vec<u8> {
+        all.iter().copied().filter(|&c| sim.nests[i].looms[c as usize].alive).collect()
+    };
     let first = drawn.tiles.is_empty();
     if first {
-        drawn.tiles = sim.nests.iter().map(|n| vec![(0, None); n.filth.revs.len()]).collect();
+        drawn.cords = sim.nests.iter().map(cords).collect();
+        drawn.alive = sim.nests.iter().map(|n| n.looms.iter().map(|l| l.alive).collect()).collect();
         drawn.next = 0;
+        // tutto insieme, prima che si cominci a giocare
+        let (all, cords, live) = (&all, &drawn.cords, &live);
+        let made: Vec<Option<Mesh>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = all
+                .chunks(all.len().div_ceil(8))
+                .map(|part| {
+                    s.spawn(move || {
+                        let one = |&(i, k): &(usize, usize)| tile(&sim.nests[i], &live(i, &cords[i][k]), &sim.soil, k);
+                        part.iter().map(one).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        drawn.tiles = sim.nests.iter().map(|n| vec![(0, None); n.filth.revs.len()]).collect();
+        for (&(i, k), m) in all.iter().zip(made) {
+            let e = m.map(|m| {
+                let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
+                cmd.spawn((skin, style::Bare, NotShadowCaster, Transform::default())).id()
+            });
+            drawn.tiles[i][k] = (sim.nests[i].filth.revs[k], e);
+        }
+        return;
     }
-    let mut left = if first { all.len() } else { BUDGET };
+    // caduto un telaio, la sua arteria si affloscia
+    for (i, n) in sim.nests.iter().enumerate() {
+        for (c, l) in n.looms.iter().enumerate() {
+            if drawn.alive[i][c] != l.alive {
+                drawn.alive[i][c] = l.alive;
+                for k in 0..drawn.cords[i].len() {
+                    if drawn.cords[i][k].contains(&(c as u8)) {
+                        drawn.tiles[i][k].0 = u32::MAX;
+                    }
+                }
+            }
+        }
+    }
+    let mut left = BUDGET;
     for _ in 0..all.len() {
         let (i, k) = all[drawn.next % all.len()];
-        let n = &sim.nests[i].filth;
-        let old = drawn.tiles[i][k];
-        if old.0 != n.revs[k] {
+        let n = &sim.nests[i];
+        let (old, rev) = (drawn.tiles[i][k], n.filth.revs[k]);
+        if old.0 != rev {
             if left == 0 {
                 break;
             }
             left -= 1;
-            let e = match (tile(n, &sim.soil, k), old.1) {
+            let e = match (tile(n, &live(i, &drawn.cords[i][k]), &sim.soil, k), old.1) {
                 (Some(m), Some(e)) => {
                     cmd.entity(e).insert(Mesh3d(meshes.add(m)));
                     Some(e)
@@ -147,10 +252,41 @@ fn dirt(cmd: &mut Commands, sim: &Sim, mats: &Mats, meshes: &mut Assets<Mesh>, d
                 }
                 (None, None) => None,
             };
-            drawn.tiles[i][k] = (n.revs[k], e);
+            drawn.tiles[i][k] = (rev, e);
         }
         drawn.next = (drawn.next + 1) % all.len();
     }
+}
+
+/// Le luci che servono ora: dove, quanto lontano, quanto forte, di che colore.
+fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
+    let mut out = vec![];
+    for n in &sim.nests {
+        for (k, l) in n.lamps.iter().enumerate() {
+            let (power, color) = match n.pure {
+                None => {
+                    // respira, e si spegne telaio dopo telaio
+                    let live =
+                        l.looms.iter().filter(|&&i| n.looms[i].alive).count() as f32 / l.looms.len().max(1) as f32;
+                    let beat = 0.8 + 0.2 * (t * 2.1 + k as f32 * 1.7).sin();
+                    ((0.35 + 0.65 * live) * l.power * beat, Color::srgb(1.0, 0.38, 0.40))
+                }
+                Some(p) => {
+                    let (rise, fade) = shine(p);
+                    (l.power * (0.7 + 1.8 * rise * fade), Color::srgb(1.0, 0.84, 0.55))
+                }
+            };
+            out.push((l.at, l.far, power, color));
+        }
+        // chi sta per partorire si accende: è l'avviso
+        for l in n.looms.iter().filter(|l| l.awake && l.weave >= Weave::Shape) {
+            let ripe = l.weave == Weave::Ripe;
+            let beat = if ripe { 0.6 + 0.4 * (t * 15.0).sin() } else { 0.25 };
+            let at = l.center() + l.out * 0.9 * l.size;
+            out.push((at, 7.0, 0.16 * beat * l.size, Color::srgb(1.0, 0.45, 0.22)));
+        }
+    }
+    out
 }
 
 #[allow(clippy::type_complexity)]
@@ -161,7 +297,7 @@ pub fn update(
     time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut drawn: Local<Drawn>,
-    mut lights: Query<(&Sick, &mut Transform, &mut PointLight), Without<Column>>,
+    mut lamps: Query<(&mut Transform, &mut PointLight), (With<Sick>, Without<Column>)>,
     mut columns: Query<(&Column, &mut Transform, &mut Visibility)>,
 ) {
     let sim = &view.sim;
@@ -176,37 +312,25 @@ pub fn update(
     drawn.tick = tick;
     dirt(&mut cmd, sim, &mats, &mut meshes, &mut drawn);
 
-    let t = time.elapsed_secs();
-    for (s, mut at, mut light) in &mut lights {
-        let Some(n) = sim.nests.get(s.0).filter(|n| !s.1 || n.under()) else {
+    let eye = sim.players[0].pos;
+    let mut want = lights(sim, time.elapsed_secs());
+    want.retain(|l| l.0.distance(eye) < DIM.1);
+    want.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));
+    let mut want = want.into_iter();
+    for (mut at, mut light) in &mut lamps {
+        let Some((p, far, power, color)) = want.next() else {
             light.intensity = 0.0;
             continue;
         };
-        let (mut p, mut far, mut power) = glow(n);
-        if let Some(q) = sim.soil.pits.iter().find(|q| s.1 && q.at.with_y(n.at.y) == n.at) {
-            (p, far, power) = (q.at + q.dir * (q.r + 3.2) + Vec3::Y * 0.4, 16.0, 0.8);
-        }
-        (at.translation, light.range) = (p, far);
-        match n.pure {
-            None => {
-                // respira, e si spegne sacca dopo sacca
-                let live = n.alive() as f32 / n.sacs.len() as f32;
-                light.color = Color::srgb(1.0, 0.38, 0.40);
-                let beat = 0.8 + 0.2 * (t * 2.1 + s.0 as f32).sin();
-                light.intensity = (0.35 + 0.65 * live) * power * 1e6 * beat;
-            }
-            Some(p) => {
-                let (rise, fade) = shine(p);
-                light.color = Color::srgb(1.0, 0.84, 0.55);
-                light.intensity = (1.5 + 3.5 * rise * fade) * 1e6 * if n.under() { 0.4 } else { 1.0 };
-            }
-        }
+        let dim = 1.0 - ((p.distance(eye) - DIM.0) / (DIM.1 - DIM.0)).clamp(0.0, 1.0);
+        (at.translation, light.range, light.color) = (p, far, color);
+        light.intensity = power * dim * 1e6;
     }
     for (c, mut at, mut seen) in &mut columns {
         let up = sim.nests.get(c.0).and_then(|n| Some((n, shine(n.pure?)))).filter(|(_, s)| s.1 > 0.0);
         *seen = if up.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if let Some((n, (rise, fade))) = up {
-            let r = (0.4 + n.reach * 0.6 * rise) * fade.powf(0.6) + 0.02;
+            let r = (0.4 + (3.0 + n.reach * 0.2) * rise) * fade.powf(0.6) + 0.02;
             *at = Transform::from_translation(n.at + Vec3::Y * 20.0).with_scale(vec3(r, 40.0, r));
         }
     }

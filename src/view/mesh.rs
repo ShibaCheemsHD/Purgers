@@ -824,8 +824,8 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
 }
 
 /// Il terreno: rilievo e sabbia li fa lo shader. Dove è piatto basta un riquadro, dove ci sono buche e colline
-/// segue la stessa griglia della simulazione; le pareti ripide sono di roccia.
-pub fn ground(size: f32, soil: &Soil) -> Mesh {
+/// segue la stessa griglia della simulazione; le pareti ripide sono di roccia, e dove dice `raw` di carne viva.
+pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32) -> Mesh {
     let mut b = Buf::default();
     let far = size * 0.5;
     let mut quad = |x0: f32, z0: f32, x1: f32, z1: f32| {
@@ -861,7 +861,8 @@ pub fn ground(size: f32, soil: &Soil) -> Mesh {
         for k in 0..(N + 1) * (N + 1) {
             let p = soil.on(vec3(x + (k % (N + 1)) as f32 * GRAIN, 0.0, z + (k / (N + 1)) as f32 * GRAIN));
             let wall = ((soil.slope(p).length() - 0.75) / 0.9).clamp(0.0, 1.0);
-            b.vertex(p, soil.normal(p), [GROUND, ROCK, 0], [wall, 0.0], 0.5, 0.0);
+            let flesh = if wall > 0.0 { raw(p) * wall } else { 0.0 };
+            b.vertex(p, soil.normal(p), [GROUND, ROCK, mat::MUSCLE], [wall * (1.0 - flesh), flesh], 0.5, 0.0);
         }
         for k in 0..N * N {
             let i = first + (k % N + k / N * (N + 1)) as u32;

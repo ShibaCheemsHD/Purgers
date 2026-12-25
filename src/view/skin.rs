@@ -1,4 +1,5 @@
 //! Materiali: un solo materiale di Bevy, con tabella dei colori e trame calcolate all'avvio.
+use super::dent::Dents;
 use crate::sim::voxel::mat;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::MeshVertexBufferLayoutRef;
@@ -11,7 +12,6 @@ use bevy::render::render_resource::{
     AsBindGroup, ColorWrites, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     TextureDimension, TextureFormat,
 };
-use super::dent::Dents;
 use bevy::shader::ShaderRef;
 use std::f32::consts::TAU;
 
