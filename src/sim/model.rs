@@ -13,6 +13,10 @@ pub fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
 }
 /// Tubo curvo da `a` a `c` passando vicino a `b`. Restituisce anche a che punto è, 0..1.
 pub fn tube(p: Vec3, a: Vec3, b: Vec3, c: Vec3, ra: f32, rb: f32) -> (f32, f32) {
+    let far = around(p, a, b, c) - ra.max(rb);
+    if far > AWAY {
+        return (far, 0.5);
+    }
     const N: usize = 9;
     let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
     let mut best = (f32::MAX, 0.0);
@@ -30,6 +34,13 @@ pub fn tube(p: Vec3, a: Vec3, b: Vec3, c: Vec3, ra: f32, rb: f32) -> (f32, f32) 
     }
     best
 }
+/// Distanza dalla scatola che contiene una curva: non più della distanza vera, e costa quasi niente.
+fn around(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f32 {
+    (p - p.clamp(a.min(b).min(c), a.max(b).max(c))).length()
+}
+/// Oltre questa distanza basta sapere che si è lontani: nessun raccordo arriva fin lì.
+const AWAY: f32 = 0.7;
+
 /// Unione morbida: le due forme si raccordano su una larghezza `k`.
 pub fn blend(a: f32, b: f32, k: f32) -> f32 {
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
@@ -47,6 +58,10 @@ pub fn both(a: f32, b: f32) -> f32 {
 
 /// Corno ricurvo da `a` a `c` passando vicino a `b`: base larga, anelli di crescita, punta aguzza.
 pub fn horn(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
+    let far = around(p, a, b, c) - r - 0.009;
+    if far > AWAY {
+        return far;
+    }
     let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
     let (mut best, mut t) = (f32::MAX, 0.0);
     for k in 0..=12 {

@@ -389,7 +389,7 @@ pub fn setup(
         (vec3(-2.0, 11.0, 17.0), vec3(-1.0, 0.0, 11.0), [1.0, 0.62, 0.26], 26.0e6),
     ];
     // uno puntato sull'ingresso di ogni nido, uno di traverso sopra ciò che sporge da terra
-    for (k, n) in view.sim.nests.iter().enumerate() {
+    for (k, n) in view.sim.nests.iter().enumerate().filter(|n| !n.1.plan.ways.is_empty()) {
         let (p, d) = view.sim.doorstep(k);
         let side = d.cross(Vec3::Y);
         lamps.push((p + d * 3.0 + side * 5.0 + Vec3::Y * 9.5, p - d * 6.0, [1.0, 0.62, 0.26], 34.0e6));

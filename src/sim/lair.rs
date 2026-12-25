@@ -26,13 +26,13 @@ fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
 /// Scolpisce in parallelo le forme, così il campo prova nasce prima.
 pub fn warm(lids: Vec<Lid>) {
     let jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![
-        Box::new(|| _ = super::loom::samples()),
         Box::new(|| _ = skull()),
+        Box::new(|| _ = super::loom::samples()),
+        Box::new(|| (0..3).for_each(|k| _ = bay(k))),
         Box::new(|| _ = spire()),
         Box::new(|| _ = mound()),
         Box::new(|| _ = maw()),
         Box::new(|| _ = wreck()),
-        Box::new(|| (0..3).for_each(|k| _ = bay(k))),
         Box::new(|| (0..5).for_each(|k| _ = spine(k))),
         Box::new(|| (0..5).for_each(|k| _ = eggs(k))),
         Box::new(|| (0..3).for_each(|k| _ = heap(k))),
@@ -47,10 +47,11 @@ pub fn warm(lids: Vec<Lid>) {
             s.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if let Some(l) = lids.get(k) {
-                        roof(l);
-                    } else if let Some(j) = jobs.get(k - lids.len()) {
+                    // prima le forme più lente
+                    if let Some(j) = jobs.get(k) {
                         j();
+                    } else if let Some(l) = lids.get(k - jobs.len()) {
+                        roof(l);
                     } else {
                         break;
                     }

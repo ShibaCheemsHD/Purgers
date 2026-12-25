@@ -257,7 +257,7 @@ impl Grid {
                             if i % flat == 0 && c.z % RES == 0 {
                                 for (k, e) in far.iter_mut().enumerate() {
                                     let c = IVec3::new(k as i32 % g.dims.x, k as i32 / g.dims.x, c.z / RES);
-                                    *e = g.get(c) == 0 && f(min + (c.as_vec3() + 0.5) * size).1 > size * 4.0;
+                                    *e = g.get(c) == 0 && f(min + (c.as_vec3() + 0.5) * size).1 > size * 2.5;
                                 }
                             }
                             if far[(c.x / RES + c.y / RES * g.dims.x) as usize] {

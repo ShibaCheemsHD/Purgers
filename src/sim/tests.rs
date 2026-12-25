@@ -1584,3 +1584,13 @@ fn reazioni_il_rigattiere_si_deforma_e_non_si_sposta() {
     assert!(c > 0.06 && t > 0.012 && t < c, "l'onda parte dal petto e arriva in coda");
     assert!(w.hoard[0].pool < 1.0, "il danno è subito");
 }
+
+/// Quanto si aspetta all'avvio, e quanto ogni volta che si ricomincia.
+#[test]
+fn campo_intero_si_costruisce_in_fretta() {
+    for k in 0..2 {
+        let t = std::time::Instant::now();
+        let w = World::range(Mode::Dummy, 1);
+        println!("CAMPO costruzione {k}: {:.1} s, {} strutture", t.elapsed().as_secs_f32(), w.props.len());
+    }
+}
