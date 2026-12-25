@@ -15,9 +15,11 @@ use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use demon::{Demon, Mode};
 use matter::Break;
 use prop::Prop;
+use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::prelude::{
-    ActiveCollisionTypes, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle, InteractionGroups,
-    InteractionTestMode, PhysicsWorld, Pose, RigidBodyBuilder, RigidBodyHandle, SharedShape, SphericalJointBuilder,
+    ActiveCollisionTypes, Capsule, Collider, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle,
+    InteractionGroups, InteractionTestMode, PhysicsWorld, Pose, QueryFilter, RigidBodyBuilder, RigidBodyHandle,
+    SharedShape, SphericalJointBuilder,
 };
 use std::f32::consts::FRAC_PI_2;
 use voxel::{Grid, mat};
@@ -25,6 +27,10 @@ use voxel::{Grid, mat};
 pub const DT: f32 = 1.0 / 60.0;
 const MAX_CHUNKS: usize = 150;
 const ARENA: f32 = 30.0;
+/// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
+const LIGHT: f32 = 14.0;
+/// Gradino che si sale camminando.
+const STEP: f32 = 0.42;
 
 const G_STATIC: Mask = Mask::GROUP_1;
 const G_DEBRIS: Mask = Mask::GROUP_2;
@@ -672,10 +678,19 @@ impl World {
             p.grounded = false;
         }
         p.vel.y -= 16.0 * DT;
-        p.pos += p.vel * DT;
-        // niente attraverso il muro o il demone
-        if let Some((push, _)) = self.props.probe(p.pos, 0.34, 0.3, 1.7) {
-            p.pos += push;
+        let (from, want, rising) = (p.pos, p.vel * DT, p.vel.y > 0.0);
+        let (moved, ground) = self.walk(from, want, rising);
+        let p = &mut self.players[i];
+        p.pos += moved;
+        // contro un ostacolo la velocità si perde, non si accumula
+        let got = moved / DT;
+        for a in [0, 2] {
+            if got[a].abs() < p.vel[a].abs() * 0.5 {
+                p.vel[a] = got[a];
+            }
+        }
+        if rising && moved.y < want.y * 0.5 {
+            p.vel.y = 0.0;
         }
         if self.demon.alive {
             let low = self.demon.y < 0.9;
@@ -691,10 +706,80 @@ impl World {
             }
         }
         p.pos = p.pos.clamp(vec3(-ARENA, 0.0, -ARENA), vec3(ARENA, 20.0, ARENA));
-        p.grounded = p.pos.y <= 0.0;
+        p.grounded = !rising && ground || p.pos.y <= 0.0;
         if p.grounded {
             p.vel.y = p.vel.y.max(0.0);
         }
+    }
+
+    /// Muove chi gioca tra strutture e macerie: ci sbatte, ci sale, scavalca i gradini bassi, e sposta ciò che può.
+    /// Restituisce lo spostamento vero e se ha qualcosa sotto i piedi.
+    fn walk(&mut self, from: Vec3, want: Vec3, rising: bool) -> (Vec3, bool) {
+        let shape = Capsule::new(Vec3::Y * -0.53, Vec3::Y * 0.53, 0.32);
+        let mid = Vec3::Y * 0.85;
+        // qui solo terreno e pezzi caduti; le strutture in piedi si guardano sotto, cubetto per cubetto: costa molto meno
+        let heavy = |_: ColliderHandle, c: &Collider| match c.parent() {
+            Some(_) => c.mass() >= LIGHT,
+            None => c.shape().as_voxels().is_none(),
+        };
+        let filter = QueryFilter::default().groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS)).predicate(&heavy);
+        let q = self.phys.query_pipeline_with_filter(filter);
+        let legs = KinematicCharacterController {
+            offset: CharacterLength::Absolute(0.02),
+            autostep: Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(STEP),
+                min_width: CharacterLength::Absolute(0.12),
+                include_dynamic_bodies: true,
+            }),
+            max_slope_climb_angle: 0.9,
+            min_slope_slide_angle: 1.0,
+            snap_to_ground: (!rising).then_some(CharacterLength::Absolute(0.25)),
+            ..Default::default()
+        };
+        // prima esce da ciò che gli è finito addosso, poi cammina
+        let out = legs.move_shape(DT, &q, &shape, &Pose::from_translation(from + mid), Vec3::ZERO, |_| {});
+        let at = from + out.translation;
+        let mut hits = vec![];
+        let go = legs.move_shape(DT, &q, &shape, &Pose::from_translation(at + mid), want, |c| {
+            hits.push(c.handle);
+        });
+        for h in hits {
+            let Some(rb) = self.phys.colliders[h].parent() else { continue };
+            let b = &mut self.phys.bodies[rb];
+            let d = b.center_of_mass() - at;
+            let push = vec3(want.x, 0.0, want.z) / DT;
+            // solo ciò che sta davanti, non ciò su cui cammina
+            if d.y > 0.2 && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
+                b.apply_impulse(push * b.mass().min(45.0) * 0.12, true);
+            }
+        }
+        for c in &self.chunks {
+            let b = &mut self.phys.bodies[c.rb];
+            let d = b.center_of_mass() - at;
+            let push = vec3(want.x, 0.0, want.z) / DT;
+            if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
+                b.apply_impulse((push * 0.25 + Vec3::Y * 0.3) * b.mass(), true);
+            }
+        }
+        let mut to = at + go.translation;
+        let mut grounded = go.grounded;
+        if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
+            to += push;
+        }
+        let below = if rising { 0.0 } else { -0.25 };
+        let floor = self.props.iter().filter_map(|w| w.floor(to, 0.24, below, STEP + 0.02)).max_by(f32::total_cmp);
+        if let Some(y) = floor.filter(|y| !rising || *y > to.y) {
+            // sale in fretta ma non di scatto; in discesa resta attaccato
+            to.y = if y > to.y {
+                y.min(to.y + 0.09)
+            } else if want.y / DT > -2.0 {
+                y
+            } else {
+                to.y.max(y)
+            };
+            grounded |= to.y <= y + 0.01;
+        }
+        (to - from, grounded)
     }
 
     /// Bocca dell'arma, uguale per tutti i giocatori.
@@ -742,15 +827,15 @@ impl World {
         p.since_shot = 0.0;
         let muzzle = Self::muzzle(p);
         let eye = p.pos + Vec3::Y * 1.62;
-        out.ev.push(Ev::Sound(
-            match inp.arm {
+        // il soffio della fiamma dura più di un colpo: ne basta uno ogni tanto
+        if inp.arm != Arm::Flame || self.tick % 15 < 3 {
+            let snd = match inp.arm {
                 Arm::Burst => Snd::Shot,
                 Arm::Flame => Snd::Flame,
                 _ => Snd::Slug,
-            },
-            muzzle,
-            1.0,
-        ));
+            };
+            out.ev.push(Ev::Sound(snd, muzzle, 1.0));
+        }
         self.demon.hear(self.players[i].pos);
 
         // Prima dove guarda il mirino, poi dalla bocca dell'arma verso quel punto:
@@ -787,7 +872,9 @@ impl World {
         match target {
             Target::Demon(p) => {
                 let snd = if m == voxel::mat::PLATE || m == voxel::mat::BONE { Snd::Plate } else { Snd::Flesh };
-                out.ev.push(Ev::Sound(snd, at, 1.0));
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(snd, at, 1.0));
+                }
                 self.demon.damage(p, at, dir, shot, &mut self.rng, out);
             }
             Target::Prop(w) => {
@@ -971,6 +1058,8 @@ impl World {
     fn live(&mut self, out: &mut Out) {
         self.tick += 1;
         let t = self.tick;
+        // chi brucia, e dove ha le fiamme
+        let mut hot: Vec<(u32, Vec<Vec3>)> = vec![];
         for w in 0..self.props.len() {
             let prop = &mut self.props[w];
             let pose = prop.body.pose;
@@ -996,21 +1085,15 @@ impl World {
             }
             let prop = &mut self.props[w];
             if prop.body.grid.burning() && t % 6 == 0 {
-                let (flames, _) = prop.body.grid.burn(DT * 6.0);
+                let id = prop.body.id;
+                let (flames, _) = prop.body.grid.burn(DT * 6.0, 1.0);
                 let flames: Vec<Vec3> = flames.iter().map(|p| pose.transform_point(*p)).collect();
                 if t % 36 == 0 {
                     out.ev.push(Ev::Sound(Snd::Flame, flames.first().copied().unwrap_or(mid), 0.5));
                     self.settle(w, mid, out);
                     self.wake(mid);
                 }
-                // il fuoco passa ai pezzi vicini
-                for f in flames.iter().take(3) {
-                    for c in &mut self.chunks {
-                        let p = c.body.pose.inverse_transform_point(*f + Vec3::Y * 0.1);
-                        c.body.grid.warm(p, 0.25, 0.25);
-                    }
-                }
-                out.ev.push(Ev::Fire(flames));
+                hot.push((id, flames));
             }
             let prop = &mut self.props[w];
             if prop.strain > 0.0 {
@@ -1045,16 +1128,11 @@ impl World {
             let mut spent = vec![];
             for (k, c) in self.chunks.iter_mut().enumerate() {
                 if c.body.grid.burning() {
-                    let (flames, _) = c.body.grid.burn(DT * 6.0);
+                    let (flames, _) =
+                        c.body.grid.burn(DT * 6.0, if matter::of(c.main).kind == Break::Pulp { 0.35 } else { 1.0 });
                     let pose = c.body.pose;
                     let flames: Vec<Vec3> = flames.iter().take(3).map(|p| pose.transform_point(*p)).collect();
-                    for prop in &mut self.props {
-                        for f in &flames {
-                            let p = prop.body.pose.inverse_transform_point(*f + Vec3::Y * 0.1);
-                            prop.body.grid.warm(p, 0.25, 0.25);
-                        }
-                    }
-                    out.ev.push(Ev::Fire(flames));
+                    hot.push((c.body.id, flames));
                     if c.body.grid.count < min_cells(c.body.grid.size, Break::Splinter) {
                         spent.push(k);
                     }
@@ -1062,6 +1140,31 @@ impl World {
             }
             for k in spent.into_iter().rev() {
                 self.remove_chunk(k);
+            }
+            if self.demon.alive {
+                let flames = self.demon.blaze(DT * 6.0, &mut self.rng, out);
+                if !flames.is_empty() {
+                    if t % 24 == 0 {
+                        out.ev.push(Ev::Sound(Snd::Flame, flames[0], 0.6));
+                    }
+                    hot.push((0, flames));
+                }
+            }
+            for (id, flames) in hot {
+                self.kindle(id, &flames);
+                out.ev.push(Ev::Fire(flames));
+            }
+        }
+    }
+
+    /// Il fuoco di `id` (0 = il demone) scalda ciò che sta vicino alle sue fiamme.
+    fn kindle(&mut self, id: u32, flames: &[Vec3]) {
+        let props = self.props.iter_mut().map(|p| &mut p.body);
+        let chunks = self.chunks.iter_mut().map(|c| &mut c.body);
+        let demon = self.demon.parts.iter_mut().flatten().map(|p| &mut p.body).filter(|_| id != 0);
+        for b in props.chain(chunks).chain(demon).filter(|b| b.id != id) {
+            for f in flames.iter().take(3) {
+                b.grid.warm(b.pose.inverse_transform_point(*f + Vec3::Y * 0.1), 0.25, 0.25);
             }
         }
     }

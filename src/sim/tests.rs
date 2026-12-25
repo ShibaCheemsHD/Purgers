@@ -464,3 +464,150 @@ fn la_tettoia_brucia_e_crolla() {
     println!("passo medio peggiore {worst:.2} ms");
     assert!(left(&w) < 0.6);
 }
+
+/// Il fuoco ferisce il demone: brucia la pelle, cuoce la corazza, lo fa dimenare, e alla fine si spegne.
+#[test]
+fn il_demone_brucia() {
+    let mut w = World::new(Mode::Dummy, 1);
+    w.props.clear();
+    let n = |w: &World| w.demon.parts.iter().flatten().map(|p| p.body.grid.count).sum::<usize>();
+    let has =
+        |w: &World, k: u8| w.demon.parts.iter().flatten().map(|p| p.body.grid.count_of(|m, _| m == k)).sum::<usize>();
+    let start = n(&w);
+    run(&mut w, 0.3);
+    let mut panic = false;
+    for s in 0..30 {
+        if s < 6 && w.demon.alive {
+            for _ in 0..10 {
+                let c = w.demon.waist() + Vec3::Y * 0.5;
+                let d = (c - (c + vec3(0.6, 0.0, 5.0))).normalize();
+                if let Some((t, p, ..)) = w.demon.raycast(c - d * 5.0, d, 9.0) {
+                    let mut out = Out::default();
+                    w.demon.damage(p, c - d * (5.0 - t), d, &FLAME, &mut w.rng, &mut out);
+                    w.absorb(&mut out);
+                }
+                run(&mut w, 0.05);
+                panic |= w.demon.status().contains("FIAMME");
+            }
+        } else {
+            run(&mut w, 0.5);
+        }
+        panic |= w.demon.status().contains("FIAMME");
+        if s % 3 == 2 {
+            println!(
+                "ROGO {:.1} s: resta {:.2}, brace {}, cotta {}, pezzi {}, {} | {}",
+                (s + 1) as f32 * 0.5,
+                n(&w) as f32 / start as f32,
+                has(&w, mat::EMBER),
+                has(&w, mat::SCORCH),
+                w.chunks.len(),
+                w.demon.status(),
+                w.demon.last
+            );
+        }
+    }
+    assert!(panic, "non reagisce alle fiamme");
+    assert!(!w.demon.alive || n(&w) < start * 95 / 100, "il fuoco non toglie niente");
+}
+
+fn empty() -> World {
+    let mut w = solo(prop::container());
+    let p = w.props.pop().unwrap();
+    w.phys.remove_collider(p.collider.unwrap());
+    w
+}
+/// Un blocco solo, staccato e lasciato cadere in `at`: maceria vera, non struttura.
+fn rubble(w: &mut World, size: Vec3, m: u8, at: Vec3) {
+    let g = Grid::build(Vec3::ZERO, size, 0.08, |_, _| m);
+    w.spawn_chunk(g, Pose::from_translation(at), Vec3::ZERO, Vec3::ZERO, 2);
+}
+fn walk(w: &mut World, secs: f32, mv: Vec2, jump: bool) {
+    for k in 0..(secs / DT) as usize {
+        w.step(&[Input { mv, jump: jump && k == 0, ..idle() }]);
+        check(w);
+    }
+}
+
+#[test]
+fn le_macerie_fermano_chi_cammina() {
+    let mut w = empty();
+    // una lastra alta un metro davanti a chi gioca
+    rubble(&mut w, vec3(3.2, 1.04, 0.96), mat::CONCRETE, vec3(-1.6, 0.0, 0.0));
+    run(&mut w, 1.0);
+    w.players[0].pos = vec3(0.0, 0.0, 4.0);
+    walk(&mut w, 2.0, Vec2::Y, false);
+    let p = w.players[0].pos;
+    println!("fermo contro la lastra a z {:.2}, y {:.2}", p.z, p.y);
+    assert!(p.z > 1.1 && p.y < 0.1, "l'ha attraversata: {p}");
+    // con un salto ci sale sopra e ci resta
+    walk(&mut w, 0.55, Vec2::Y, true);
+    walk(&mut w, 1.0, Vec2::ZERO, false);
+    let p = w.players[0].pos;
+    println!("in piedi sulla lastra a y {:.2}, z {:.2}", p.y, p.z);
+    assert!((0.9..1.2).contains(&p.y) && w.players[0].grounded, "non ci sta sopra: {p}");
+    // da lassù può saltare di nuovo
+    walk(&mut w, 0.2, Vec2::ZERO, true);
+    assert!(w.players[0].pos.y > 1.5);
+}
+
+#[test]
+fn gradini_bassi_e_pezzi_leggeri_non_bloccano() {
+    let mut w = empty();
+    rubble(&mut w, vec3(3.2, 0.32, 1.6), mat::CONCRETE, vec3(-1.6, 0.0, 0.0));
+    rubble(&mut w, vec3(0.24, 0.24, 0.24), mat::WOOD, vec3(-0.12, 0.0, 3.0));
+    run(&mut w, 1.0);
+    w.players[0].pos = vec3(0.0, 0.0, 4.5);
+    walk(&mut w, 0.75, Vec2::Y, false);
+    let mut top = 0.0f32;
+    for _ in 0..60 {
+        walk(&mut w, DT * 1.5, Vec2::Y, false);
+        top = top.max(w.players[0].pos.y);
+    }
+    let p = w.players[0].pos;
+    println!("scavalcato: y massima {top:.2}, arrivato a z {:.2}", p.z);
+    assert!(p.z < -0.5 && (0.25..0.5).contains(&top), "{p} {top}");
+}
+
+#[test]
+fn le_strutture_in_piedi_reggono_chi_ci_sale() {
+    let mut w = solo(Grid::build(Vec3::ZERO, vec3(3.2, 1.04, 3.2), 0.08, |_, _| mat::CONCRETE));
+    w.players[0].pos = vec3(1.6, 2.0, 1.6);
+    run(&mut w, 1.5);
+    let y = w.players[0].pos.y;
+    assert!((1.0..1.15).contains(&y), "altezza {y}");
+    // e il fianco lo ferma
+    w.players[0].pos = vec3(1.6, 0.0, 6.0);
+    walk(&mut w, 1.5, Vec2::Y, false);
+    assert!(w.players[0].pos.z > 3.4, "{}", w.players[0].pos);
+}
+
+/// Un crollo addosso sposta chi gioca, non lo lascia incastrato dentro.
+#[test]
+fn un_crollo_addosso_non_incastra() {
+    let mut w = empty();
+    w.players[0].pos = vec3(0.0, 0.0, 0.0);
+    rubble(&mut w, vec3(1.6, 0.48, 1.6), mat::CONCRETE, vec3(-0.8, 3.0, -0.6));
+    run(&mut w, 2.5);
+    let from = w.players[0].pos;
+    walk(&mut w, 1.5, Vec2::Y, false);
+    let p = w.players[0].pos;
+    println!("sotto il crollo: {from} poi {p}");
+    assert!(p.distance(from) > 1.0, "incastrato: {from} {p}");
+}
+
+/// Camminare contro muri e rovine deve costare poco.
+#[test]
+fn camminare_costa_poco() {
+    let mut w = World::range(Mode::Dummy, 1);
+    for (name, x, z) in [("aperto", 0.0, 6.0), ("campioni", 1.0, -1.0), ("tettoia", -8.5, -7.6), ("muro", 1.0, -15.0)] {
+        w.players[0].pos = vec3(x, 0.0, z);
+        let (t, mut worst) = (std::time::Instant::now(), 0.0f32);
+        for _ in 0..60 {
+            let t = std::time::Instant::now();
+            w.step(&[Input { mv: Vec2::Y, ..idle() }]);
+            worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("PASSI {name}: medio {:.2} ms, peggiore {worst:.2}", t.elapsed().as_secs_f32() * 1000.0 / 60.0);
+        println!("   arrivato a {}", w.players[0].pos);
+    }
+}

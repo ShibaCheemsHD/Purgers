@@ -40,7 +40,9 @@ pub fn from_args() -> Option<Script> {
         "angelo" => vec![60, 66, 72, 78],
         "campo" => vec![40, 46],
         "rotture" => vec![50, 100, 108, 114, 150],
-        "crolli" => vec![60, 130, 220],
+        "crolli" => vec![60, 130, 220, 226],
+        "sabbia" => vec![60, 100],
+        "rogo" => vec![70, 130, 200],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -53,7 +55,7 @@ pub fn plugin(app: &mut App) {
             l.grabbed = true;
             l.help = s.name == "vista";
             // le prove sul demone hanno il loro mondo, senza campo prova
-            if !matches!(s.name.as_str(), "campo" | "rotture" | "crolli") {
+            if !matches!(s.name.as_str(), "campo" | "rotture" | "crolli" | "sabbia") {
                 v.sim = Sim::new(Mode::Dummy, 1);
             }
             let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
@@ -75,7 +77,10 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if matches!(s.name.as_str(), "stile" | "giro" | "angelo" | "cede" | "rotture" | "crolli") {
+                if matches!(
+                    s.name.as_str(),
+                    "stile" | "giro" | "angelo" | "cede" | "rotture" | "crolli" | "rogo" | "sabbia"
+                ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
             },
@@ -160,6 +165,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
         }
         "crolli" => {
             l.fixed = Some((Transform::from_xyz(-0.8, 3.6, 0.2).looking_at(vec3(0.0, 1.0, -10.0), Vec3::Y), 1.25));
+            if f > 220 {
+                l.fixed = Some((Transform::from_xyz(4.6, 1.7, -5.2).looking_at(vec3(4.4, 0.4, -9.0), Vec3::Y), 0.9));
+            }
             let s = &mut v.sim;
             if f > 10 && f < 50 && f % 3 == 0 {
                 s.strike(8, vec3(-8.0, 2.4, -8.15), Vec3::NEG_Z, &FLAME);
@@ -187,6 +195,29 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 target = p;
                 fire = f > 30 && !v.sim.demon.hanging(P::UpArmR);
             }
+        }
+        "sabbia" => {
+            // cassa sfondata e campione scavato, due secondi dopo
+            l.fixed = Some((Transform::from_xyz(4.6, 1.7, -5.2).looking_at(vec3(4.4, 0.4, -9.0), Vec3::Y), 0.9));
+            if f == 2 {
+                for x in [4.0, 4.4, 4.8] {
+                    v.sim.strike(11, vec3(x, 0.5, -8.9), Vec3::NEG_Z, &SLUG);
+                }
+                for _ in 0..180 {
+                    v.sim.step(&[Input::default()]);
+                }
+            }
+        }
+        "rogo" => {
+            // tre secondi di fuoco addosso, poi si guarda cosa succede
+            let d = &v.sim.demon;
+            let (c, r) = (d.pos + Vec3::Y * 1.3, Quat::from_rotation_y(d.yaw));
+            l.fixed = Some((Transform::from_translation(c + r * vec3(1.8, 0.6, -5.0)).looking_at(c, Vec3::Y), 0.8));
+            if f == 2 {
+                v.sim.players[0].pos = v.sim.demon.pos + vec3(0.8, 0.0, 6.0);
+            }
+            arm = Arm::Flame;
+            fire = f > 20 && f < 200;
         }
         "testa" => {
             aim = f < 260;

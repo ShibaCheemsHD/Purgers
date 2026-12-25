@@ -8,6 +8,10 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 const MAX_BITS: usize = 1400;
+/// Le fiamme sono trasparenti e si coprono a vicenda: troppe insieme pesano sulla scheda video.
+const MAX_FLAMES: usize = 110;
+/// Luci accese insieme dal fuoco.
+const MAX_GLOWS: usize = 3;
 
 #[derive(Component)]
 pub struct Bit {
@@ -20,6 +24,9 @@ pub struct Bit {
     dust: bool,
     flame: bool,
 }
+/// Luce del fuoco.
+#[derive(Component)]
+pub struct Glow;
 /// Scintilla che vola dritta finché dura.
 #[derive(Component)]
 pub struct Drift(Vec3);
@@ -53,7 +60,7 @@ pub fn setup(
     mats: Res<Mats>,
 ) {
     let mut shards = HashMap::new();
-    for m in (1..20u8).chain(mat::EARTH..=mat::EMBER) {
+    for m in (1..20u8).chain(mat::EARTH..=mat::SCORCH) {
         // la malta e i mattoni si sbriciolano in sasso qualunque
         let look = if is_stone(m) { skin::ROCK } else { m };
         shards.insert(m, [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3))));
@@ -164,6 +171,15 @@ impl Spray<'_, '_, '_> {
             ));
         }
     }
+    /// Luce del fuoco: corta e senza ombre, tremola perché ne nasce sempre un'altra.
+    fn glow(&mut self, at: Vec3, power: f32) {
+        self.cmd.spawn((
+            Glow,
+            Flash { life: 0.0, max: 0.35, power },
+            PointLight { color: Color::srgb(1.0, 0.5, 0.18), intensity: power, range: 7.0, ..default() },
+            Transform::from_translation(at),
+        ));
+    }
     fn flash(&mut self, at: Vec3, color: Color, power: f32, max: f32) {
         self.cmd.spawn((
             Flash { life: 0.0, max, power },
@@ -187,10 +203,13 @@ pub fn spawn(
     view: Res<View>,
     assets: Res<BitAssets>,
     mut look: ResMut<Look>,
-    bits: Query<(Entity, &Bit)>,
+    bits: Query<&Bit>,
+    glows: Query<(), With<Glow>>,
     mut seed: Local<u32>,
 ) {
     let mut count = bits.iter().len();
+    let mut flames = bits.iter().filter(|b| b.flame).count();
+    let mut lit = glows.iter().len();
     let mut spray = Spray { cmd: &mut cmd, a: &assets, seed: &mut seed };
     for e in &view.pending {
         match e {
@@ -265,21 +284,17 @@ pub fn spawn(
             Ev::Hurt => look.shake(0.9),
             Ev::Fire(at) => {
                 for p in at {
-                    if count < MAX_BITS {
-                        count += 1;
+                    if flames < MAX_FLAMES {
+                        flames += 1;
                         let v = spray.s() * 0.25 + Vec3::Y * (0.9 + spray.r());
                         let (size, life) = (0.22 + spray.r() * 0.22, 0.45 + spray.r() * 0.4);
                         let at = *p + spray.s() * 0.05;
                         spray.flame(at, v, size, life);
                     }
                 }
-                if let Some(p) = at.first().filter(|_| spray.r() < 0.5) {
-                    spray.flash(
-                        *p + Vec3::Y * 0.4,
-                        Color::srgb(1.0, 0.5, 0.18),
-                        60_000.0 + 12_000.0 * at.len() as f32,
-                        0.35,
-                    );
+                if let Some(p) = at.first().filter(|_| lit < MAX_GLOWS) {
+                    lit += 1;
+                    spray.glow(*p + Vec3::Y * 0.4, 30_000.0 + 3_000.0 * at.len() as f32);
                     spray.dust(*p + Vec3::Y * 0.8, 1, 0.4, 2.5);
                 }
             }
@@ -288,13 +303,16 @@ pub fn spawn(
                 let from = muzzle(&look, &view.sim, *player);
                 let d = *to - from;
                 let life = 0.35;
-                for k in 0..2 {
-                    let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.5;
-                    let size = 0.45 + 0.35 * spray.r();
-                    spray.flame(from + v * (k as f32 * 0.02), v * 1.7, size, life);
+                // tanti sbuffi piccoli alla bocca che si allargano: un getto, non delle palle
+                for k in 0..5 {
+                    let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.45;
+                    let size = 0.26 + 0.26 * spray.r();
+                    let ahead = (k as f32 + spray.r()) * 0.010;
+                    spray.flame(from + v * ahead, v * 1.7, size, life);
                 }
-                if spray.r() < 0.3 {
-                    spray.flash(from + d * 0.6, Color::srgb(1.0, 0.5, 0.18), 130_000.0, 0.12);
+                if lit < MAX_GLOWS {
+                    lit += 1;
+                    spray.glow(from + d * 0.6, 60_000.0);
                 }
             }
             Ev::Blast(p) => {

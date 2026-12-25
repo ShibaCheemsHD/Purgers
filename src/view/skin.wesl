@@ -1,6 +1,7 @@
 // Superfici realistiche: tre materiali al massimo per punto, con trame proiettate dai tre lati
 // nello spazio del pezzo, così restano ferme mentre il pezzo si muove.
 import bevy_pbr::render::{
+    mesh_view_bindings::view,
     forward_io::{VertexOutput, FragmentOutput},
     mesh_functions,
     pbr_fragment::pbr_input_from_standard_material,
@@ -101,6 +102,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var share = vec3<f32>(1.0 - in.uv.x - in.uv.y, in.uv.x, in.uv.y);
     let occl = in.color.a;
 
+    // da vicino si aggiunge una grana più fine; le rotture hanno in più la loro
+    let near = 1.0 - smoothstep(7.0, 16.0, distance(in.world_position.xyz, view.world_position));
+    let torn = in.uv_b.x;
+    var crack: Tex;
+    if (torn > 0.02) { crack = sample(p * 2.1 + 0.37, dx * 2.1, dy * 2.1, w, 2); }
+
     var tex: array<Tex, 3>;
     for (var k = 0; k < 3; k++) {
         if (share[k] < 0.01) { share[k] = 0.0; continue; }
@@ -114,6 +121,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             tex[k].push = tex[k].push.xzy;
         } else {
             tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
+        }
+        if (near > 0.01 && ids[k] != GROUND) {
+            let f = d.y * 3.3;
+            let fine = sample(p.zxy * f, dx.zxy * f, dy.zxy * f, w.zxy, i32(d.x));
+            tex[k].push += fine.push.yzx * 0.55 * near;
+            tex[k].height += (fine.height - 0.5) * 0.45 * near;
+            tex[k].tint += (fine.tint - 0.5) * 0.30 * near;
         }
         // il confine tra due materiali segue il rilievo invece della griglia
         share[k] = share[k] + (tex[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
@@ -169,6 +183,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
             }
         }
+        // frattura fresca: più chiara e ruvida nelle materie dure, solo più mossa in quelle molli
+        let hard = select(1.0, 0.0, r.detail.x == 1.0 || r.detail.x == 6.0);
+        t.push += crack.push * torn * mix(0.5, 1.7, hard);
+        c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
+        ro = mix(ro, 0.95, torn * hard * 0.6);
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);
         c = mix(c, r.dirt.rgb, deep * 0.85);

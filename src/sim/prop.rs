@@ -82,6 +82,25 @@ impl Prop {
         (n > 0).then(|| (self.body.pose.rotation * push.normalize_or(Vec3::Z) * deep, n))
     }
 
+    /// Quanto è alto ciò su cui poggiano i piedi, tra `lo` e `hi` sopra `pos` (coordinate del mondo).
+    pub fn floor(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<f32> {
+        let g = &self.body.grid;
+        let p = self.body.pose.inverse_transform_point(pos) - g.origin;
+        let (a, b) = (((p - r) / g.size).floor().as_ivec3(), ((p + r) / g.size).ceil().as_ivec3());
+        let (y0, y1) = (((p.y + lo) / g.size).floor() as i32, ((p.y + hi) / g.size).floor() as i32);
+        let mut top = None;
+        for x in a.x.max(0)..b.x.min(g.dims.x) {
+            for z in a.z.max(0)..b.z.min(g.dims.z) {
+                let c = (IVec3::new(x, 0, z).as_vec3() + 0.5) * g.size;
+                if vec3(p.x - c.x, 0.0, p.z - c.z).length() < r {
+                    let high = (y0.max(0)..y1.min(g.dims.y)).rev().find(|&y| g.get(IVec3::new(x, y, z)) != 0);
+                    top = top.max(high);
+                }
+            }
+        }
+        top.map(|y| pos.y - p.y + (y + 1) as f32 * g.size)
+    }
+
     pub fn check(&self) -> Check {
         let (mut crushed, lean) = self.tipping();
         crushed.extend(self.crushed());

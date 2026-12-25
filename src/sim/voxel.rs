@@ -34,7 +34,8 @@ pub mod mat {
     pub const GLASS: u8 = 27;
     pub const IRON: u8 = 28;
     pub const COAL: u8 = 29;
-    pub const EMBER: u8 = 30; // legno che sta bruciando
+    pub const EMBER: u8 = 30; // qualcosa che sta bruciando
+    pub const SCORCH: u8 = 31; // corazza cotta: fragile
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -110,6 +111,8 @@ pub struct Grid {
     pub count: usize,
     /// Cambia a ogni modifica: la grafica ricostruisce la mesh solo se serve.
     pub rev: u32,
+    /// Come `rev`, ma per braci e cenere: cambiano di continuo e possono aspettare.
+    pub soot: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -139,6 +142,7 @@ impl Grid {
             fire: vec![],
             count: 0,
             rev: 1,
+            soot: 0,
         };
         for i in 0..n {
             let c = g.cell_of(i);
@@ -184,6 +188,21 @@ impl Grid {
     /// Spostamento della superficie dove il metallo è ammaccato, in cubetti.
     pub fn bent(&self, c: IVec3) -> Vec3 {
         if self.dent.is_empty() { Vec3::ZERO } else { self.idx(c).map_or(Vec3::ZERO, |i| self.dent[i]) }
+    }
+    /// Cubetti diversi da `old`, che deve avere la stessa misura.
+    pub fn changes(&self, old: &Grid) -> Vec<usize> {
+        let dents = self.dent.len() == old.dent.len();
+        (0..self.cells.len())
+            .filter(|&i| {
+                self.cells[i] != old.cells[i]
+                    || self.wear[i] != old.wear[i]
+                    || if dents { !self.dent.is_empty() && self.dent[i] != old.dent[i] } else { self.cells[i] != 0 }
+            })
+            .collect()
+    }
+    /// Quanti cubetti stanno bruciando.
+    pub fn embers(&self) -> usize {
+        self.fire.len()
     }
     pub fn burning(&self) -> bool {
         !self.fire.is_empty()
@@ -490,7 +509,7 @@ impl Grid {
     fn scald(&mut self, c: IVec3, q: f32) {
         let Some(i) = self.idx(c) else { return };
         let mt = self.matter(i);
-        if self.cells[i] == 0 || mt.burn == 0.0 {
+        if self.cells[i] == 0 || mt.ignite == 0.0 {
             return;
         }
         if self.heat.is_empty() {
@@ -498,14 +517,19 @@ impl Grid {
         }
         self.heat[i] += q;
         if self.heat[i] >= mt.ignite {
+            self.soot += 1;
+            if mt.burn == 0.0 {
+                self.cells[i] = mat::SCORCH;
+                return;
+            }
             self.cells[i] = mat::EMBER;
             self.fire.push((i, mt.burn * (0.6 + 0.8 * hash3(c, 31))));
-            self.rev += 1;
         }
     }
     /// Fa avanzare il fuoco: si propaga, soprattutto in su, e lascia carbone o niente.
     /// Restituisce dove far vedere le fiamme e se si è consumato qualcosa.
-    pub fn burn(&mut self, dt: f32) -> (Vec<Vec3>, bool) {
+    /// `spread`: quanto in fretta passa ai cubetti vicini.
+    pub fn burn(&mut self, dt: f32, spread: f32) -> (Vec<Vec3>, bool) {
         let mut flames = vec![];
         let mut eaten = false;
         let every = self.fire.len() / 10 + 1;
@@ -516,21 +540,22 @@ impl Grid {
             let c = self.cell_of(i);
             for d in DIRS {
                 let rate = [0.2, 0.55, 2.0][(d.y + 1) as usize];
-                self.scald(c + d, rate * dt);
+                self.scald(c + d, rate * spread * dt);
             }
-            if (k + self.rev as usize) % every == 0 {
+            if (k + self.soot as usize) % every == 0 {
                 flames.push(self.center(c));
             }
             if t > dt {
                 self.fire.push((i, t - dt));
             } else {
                 eaten = true;
-                self.rev += 1;
+                self.soot += 1;
                 if hash3(c, 33) < 0.35 {
                     self.cells[i] = mat::COAL;
                     self.wear[i] = 0.4;
                 } else {
                     self.remove(i);
+                    self.rev -= 1;
                 }
             }
         }
@@ -589,12 +614,16 @@ impl Grid {
             fire: vec![],
             count: 0,
             rev: 1,
+            soot: 0,
         };
         for j in 0..n {
             // il vuoto attorno tiene la sua sfumatura; ciò che resta di là dal taglio no
             let c = lo + g.cell_of(j);
             if self.get(c) == 0 {
                 g.dens[j] = self.density(c).min(0.46);
+                g.wear[j] = self.idx(c).map_or(0.0, |i| self.wear[i]);
+            } else {
+                g.wear[j] = 1.5; // di là dal taglio
             }
         }
         for &i in cells {

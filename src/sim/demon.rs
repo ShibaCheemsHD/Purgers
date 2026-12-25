@@ -62,6 +62,9 @@ fn slices(g: &Grid) -> Vec<usize> {
     v
 }
 
+/// Il corpo è umido: il fuoco ci cammina più piano che sul legno.
+const SPREAD: f32 = 0.22;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     Idle,
@@ -96,6 +99,8 @@ pub enum Act {
     Headless {
         charging: bool,
     },
+    /// In fiamme: corre alla cieca e mena le braccia.
+    Ablaze,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -145,6 +150,8 @@ pub struct Demon {
     pub eyes: [bool; 2],
     noise: Vec3,
     pub rage: f32,
+    /// Secondi prima che le fiamme lo facciano dimenare di nuovo.
+    panic: f32,
     pub alive: bool,
     core0: usize,
     sacs0: usize,
@@ -233,6 +240,7 @@ impl Demon {
             eyes: [true; 2],
             noise: pos,
             rage: 0.0,
+            panic: 0.0,
             alive: true,
             sacs: true,
             last: String::new(),
@@ -339,6 +347,9 @@ impl Demon {
             let Some(q) = &mut self.parts[p as usize] else { continue };
             let local = q.body.pose.inverse_transform_point(c);
             let d = q.body.pose.rotation.inverse() * dir;
+            if shot.heat > 0.0 {
+                q.body.grid.warm(local, shot.radius * 3.0, shot.heat);
+            }
             let removed = q.body.grid.strike(local, d, shot.radius, shot.power, shot.pierce);
             if removed.is_empty() {
                 continue;
@@ -413,7 +424,7 @@ impl Demon {
                     self.set(Act::Stagger { dir: flat(dir) });
                 }
             }
-            Act::Idle | Act::Stalk | Act::Windup | Act::Swipe { .. } | Act::Clutch { .. }
+            Act::Idle | Act::Stalk | Act::Windup | Act::Swipe { .. } | Act::Clutch { .. } | Act::Ablaze
                 if self.stagger > 8.0 && !self.prone() =>
             {
                 self.stagger = 3.0;
@@ -428,6 +439,53 @@ impl Demon {
             }
             _ => {}
         }
+    }
+
+    /// Fa avanzare il fuoco sul corpo. Restituisce dove far vedere le fiamme.
+    pub fn blaze(&mut self, dt: f32, rng: &mut Rng, out: &mut Out) -> Vec<Vec3> {
+        let (mut flames, mut eaten, mut hot) = (vec![], false, 0);
+        for q in self.parts.iter_mut().flatten().filter(|q| q.body.grid.burning()) {
+            hot += q.body.grid.embers();
+            let (at, gone) = q.body.grid.burn(dt, SPREAD);
+            let pose = q.body.pose;
+            flames.extend(at.iter().take(4).map(|p| pose.transform_point(*p)));
+            if gone {
+                q.support = q.body.grid.extremes();
+                eaten = true;
+            }
+        }
+        if !self.alive || flames.is_empty() {
+            return flames;
+        }
+        let was = self.act;
+        self.rage = self.rage.max(1.0);
+        if hot > 120 && self.panic <= 0.0 {
+            self.panic = 6.0;
+            out.ev.push(Ev::Sound(Snd::Roar, self.pos, 1.0));
+            let free = matches!(
+                self.act,
+                Act::Idle | Act::Stalk | Act::Windup | Act::Swipe { .. } | Act::Stagger { .. } | Act::Clutch { .. }
+            );
+            if self.prone() {
+                self.say(out, "In fiamme a terra: si contorce mentre brucia");
+                self.tilt_v += vec2(3.0, 5.0 * rng.s());
+            } else if free && self.gait() == Gait::Biped {
+                self.say(out, "Prende fuoco: corre alla cieca menando le braccia");
+                self.set(Act::Ablaze);
+            } else {
+                self.say(out, "Prende fuoco: le fiamme gli mangiano la pelle");
+            }
+        }
+        if eaten {
+            let ctx = Ctx { was, speed: flat(self.vel).length(), dir: Vec3::NEG_Y, heavy: false };
+            for p in self.structure(Vec3::NEG_Y, 0.5, rng, out) {
+                self.on_lost(p, &ctx, rng, out);
+            }
+            if self.alive {
+                self.check_organs(&ctx, rng, out);
+            }
+        }
+        flames
     }
 
     fn recoil(&mut self, part: P, at: Vec3, push: Vec3, gain: f32) {
@@ -922,6 +980,7 @@ impl Demon {
         }
         self.t += dt;
         self.cool -= dt;
+        self.panic -= dt;
         self.stagger = (self.stagger - 1.8 * dt).max(0.0);
 
         let blind = self.blind();
@@ -1064,6 +1123,14 @@ impl Demon {
                     if fight && gait == Gait::Biped && dist > 4.0 {
                         self.set(Act::Windup);
                     }
+                }
+            }
+            Act::Ablaze => {
+                want = self.forward() * 4.6;
+                self.yaw_v += ((self.t * 3.1).sin() * 13.0 + rng.s() * 9.0) * dt;
+                if self.t > 2.6 {
+                    self.cool = 0.0;
+                    self.set(Act::Stalk);
                 }
             }
             Act::Headless { charging } => {
@@ -1442,6 +1509,15 @@ impl Demon {
                     tilt += vec2(0.28, hand * 0.22);
                 }
             }
+            Act::Ablaze => {
+                tilt += vec2((t * 9.0).sin() * 0.16, (t * 6.3).cos() * 0.20);
+                r[i(P::Head)] = vec3(-0.5 + (t * 8.0).sin() * 0.3, (t * 11.0).sin() * 0.6, 0.0);
+                for s in [-1.0, 1.0] {
+                    let (up, fo) = arm(s);
+                    r[up] = vec3(1.5 + (t * 12.0 + s * 1.4).sin(), 0.0, s * (0.7 + 0.5 * (t * 9.0 + s).cos()));
+                    r[fo].x = 0.9 + (t * 14.0 + s).sin() * 0.6;
+                }
+            }
             Act::Headless { charging } => {
                 if !charging {
                     tilt = vec2(0.15 + (t * 2.7).sin() * 0.25, (t * 3.7).cos() * 0.25);
@@ -1473,6 +1549,7 @@ impl Demon {
             Act::Rise => "si rialza",
             Act::Clutch { .. } => "si copre la ferita",
             Act::Headless { .. } => "senza testa",
+            Act::Ablaze => "IN FIAMME",
         };
         let g = match self.gait() {
             Gait::Biped => "su due gambe",

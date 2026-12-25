@@ -30,12 +30,12 @@ pub struct View {
     /// Frazione tra l'ultimo passo e il prossimo.
     pub alpha: f32,
     shown: HashMap<u32, Shown>,
+    shapes: HashMap<u32, mesh::Shape>,
 }
 struct Shown {
     root: Entity,
-    rev: u32,
-    /// Parte opaca e vetro.
-    parts: [Option<Entity>; 2],
+    /// Superfici per blocco e tipo: opaca o vetro.
+    parts: HashMap<(usize, bool), Entity>,
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici.
@@ -85,7 +85,13 @@ impl Plugin for ViewPlugin {
             // ombre abbastanza fini per la risoluzione piena
             .insert_resource(DirectionalLightShadowMap { size: 4096 })
             .insert_resource(ClearColor(Color::BLACK))
-            .insert_resource(View { sim: Sim::range(Mode::Dummy, 1), pending: vec![], alpha: 0.0, shown: default() })
+            .insert_resource(View {
+                sim: Sim::range(Mode::Dummy, 1),
+                pending: vec![],
+                alpha: 0.0,
+                shown: default(),
+                shapes: default(),
+            })
             .insert_resource(Look {
                 yaw: 0.0,
                 pitch: 0.0,
@@ -334,8 +340,9 @@ fn camera(
     let shoulder = eye + rot * vec3(0.98, 0.24, 0.0) * (1.0 - t);
     let back = rot * Vec3::Z;
     let mut dist = 2.9 * (1.0 - t);
-    for w in &view.sim.props {
-        if let Some(h) = raycast_world(&w.body.grid, &w.body.pose, shoulder, back, dist + 0.25) {
+    let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
+    for w in view.sim.props.iter().map(|p| &p.body).chain(big) {
+        if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
         }
     }
@@ -375,42 +382,41 @@ fn sync(
         alive.push(b.id);
         let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
-        let s = view.shown.entry(b.id).or_insert_with(|| Shown {
-            root: cmd.spawn((t, Visibility::default())).id(),
-            rev: 0,
-            parts: [None; 2],
-        });
+        let s = view
+            .shown
+            .entry(b.id)
+            .or_insert_with(|| Shown { root: cmd.spawn((t, Visibility::default())).id(), parts: default() });
         if let Ok(mut q) = tr.get_mut(s.root) {
             *q = t;
         }
-        if s.rev != b.grid.rev {
-            s.rev = b.grid.rev;
-            for (k, slot) in s.parts.iter_mut().enumerate() {
-                match (mesh::build(&b.grid, k == 1), *slot) {
-                    (Some(m), Some(e)) => {
-                        cmd.entity(e).insert(Mesh3d(meshes.add(m)));
-                    }
-                    (Some(m), None) => {
-                        let at = Transform::from_translation(-b.grid.home);
-                        let mut e = cmd.spawn((Mesh3d(meshes.add(m)), at, ChildOf(s.root)));
-                        if k == 1 {
-                            e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
-                        } else {
-                            e.insert(MeshMaterial3d(mats.0.clone()));
-                        }
-                        *slot = Some(e.id());
-                    }
-                    (None, e) => {
-                        if let Some(e) = e {
-                            cmd.entity(e).despawn();
-                        }
-                        *slot = None;
-                    }
+    }
+    let time = view.sim.time;
+    for f in mesh::refresh(view.sim.bodies(), &mut view.shapes, time) {
+        let s = view.shown.get_mut(&f.id).unwrap();
+        let key = (f.block, f.glass);
+        match (f.mesh, s.parts.get(&key)) {
+            (Some(m), Some(e)) => {
+                cmd.entity(*e).insert(Mesh3d(meshes.add(m)));
+            }
+            (Some(m), None) => {
+                let at = Transform::from_translation(-view.shapes[&f.id].home());
+                let mut e = cmd.spawn((Mesh3d(meshes.add(m)), at, ChildOf(s.root)));
+                if f.glass {
+                    e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
+                } else {
+                    e.insert(MeshMaterial3d(mats.0.clone()));
+                }
+                s.parts.insert(key, e.id());
+            }
+            (None, _) => {
+                if let Some(e) = s.parts.remove(&key) {
+                    cmd.entity(e).despawn();
                 }
             }
         }
     }
     alive.sort_unstable();
+    view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
     view.shown.retain(|id, s| {
         let keep = alive.binary_search(id).is_ok();
         if !keep {

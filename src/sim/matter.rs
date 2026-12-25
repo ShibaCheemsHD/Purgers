@@ -42,9 +42,9 @@ pub struct Matter {
     pub block: f32,
     /// Urto (salto di velocità, m/s) che la spezza cadendo.
     pub jolt: f32,
-    /// Secondi di fiamma per cubetto; 0 = non brucia.
+    /// Secondi di fiamma per cubetto; 0 = non prende fuoco.
     pub burn: f32,
-    /// Calore che serve ad accenderla.
+    /// Calore che serve ad accenderla, o a cuocerla se non prende fuoco; 0 = il calore non le fa niente.
     pub ignite: f32,
 }
 
@@ -56,10 +56,10 @@ pub fn of(m: u8) -> Matter {
         Matter { name, kind, hard, tough, density, span, load, block, jolt, burn, ignite }
     };
     match m {
-        mat::PLATE =>                    r("placca d'osso",    Chunk,    1.0,  1.5,   1700.0, 1.5,  60e3,     0.30, 7.0,  0.0, 0.0),
-        mat::BONE =>                     r("osso",             Chunk,    0.9,  1.7,   1700.0, 1.5,  60e3,     0.24, 5.5,  0.0, 0.0),
-        mat::TAR =>                      r("pelle nera",       Pulp,     0.3,  0.75,  1100.0, 0.9,  9e3,      0.50, 99.0, 7.0, 3.0),
-        mat::FLESH =>                    r("carne",            Pulp,     0.2,  0.6,   1050.0, 0.9,  9e3,      0.50, 99.0, 7.0, 4.0),
+        mat::PLATE =>                    r("placca d'osso",    Chunk,    1.0,  1.5,   1700.0, 1.5,  60e3,     0.30, 7.0,  0.0, 1.3),
+        mat::BONE =>                     r("osso",             Chunk,    0.9,  1.7,   1700.0, 1.5,  60e3,     0.24, 5.5,  0.0, 2.0),
+        mat::TAR =>                      r("pelle nera",       Pulp,     0.3,  0.75,  1100.0, 0.9,  9e3,      0.50, 99.0, 4.0, 1.0),
+        mat::FLESH =>                    r("carne",            Pulp,     0.2,  0.6,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.6),
         mat::MAW =>                      r("fauci",            Pulp,     0.2,  0.75,  1050.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
         mat::CORE =>                     r("nucleo",           Pulp,     0.8,  3.0,   1500.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
         mat::EYE | mat::SAC =>           r("organo",           Pulp,     0.1,  0.35,  1000.0, 0.5,  4e3,      0.50, 99.0, 0.0, 0.0),
@@ -72,7 +72,8 @@ pub fn of(m: u8) -> Matter {
         mat::GLASS =>                    r("vetro",            Shatter,  0.4,  0.30,  2500.0, 1.4,  14e3,     0.20, 1.6,  0.0, 0.0),
         mat::IRON =>                     r("ferro",            Bend,     3.0,  2.2,   2600.0, 5.0,  40e3,     9.0,  99.0, 0.0, 0.0),
         mat::COAL =>                     r("carbone",          Crumble,  0.1,  0.15,  400.0,  0.5,  3e3,      0.20, 2.0,  0.0, 0.0),
-        mat::EMBER =>                    r("legno in fiamme",  Splinter, 0.3,  0.4,   500.0,  1.3,  15e3,     0.24, 5.0,  0.0, 0.0),
+        mat::EMBER =>                    r("brace"          ,  Splinter, 0.3,  0.4,   500.0,  1.3,  15e3,     0.24, 5.0,  0.0, 0.0),
+        mat::SCORCH =>                   r("corazza cotta",    Chunk,    0.4,  0.7,   1500.0, 1.0,  30e3,     0.18, 4.0,  0.0, 0.0),
         _ =>                             r("altro",            Pulp,     0.3,  0.6,   1000.0, 1.0,  20e3,     0.50, 99.0, 0.0, 0.0),
     }
 }
