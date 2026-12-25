@@ -33,6 +33,7 @@ pub fn from_args() -> Option<Script> {
         "muro" => vec![60, 130, 190, 330],
         "sfonda" => vec![70, 118, 130, 190],
         "stile" => vec![60, 66, 72, 78, 200, 206],
+        "cede" => (40..260).step_by(10).collect(),
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         "angelo" => vec![60, 66, 72, 78],
@@ -66,7 +67,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if matches!(s.name.as_str(), "stile" | "giro" | "angelo") {
+                if matches!(s.name.as_str(), "stile" | "giro" | "angelo" | "cede") {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
             },
@@ -114,6 +115,16 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                     target = p;
                     fire = f > 40;
                 }
+            }
+        }
+        "cede" => {
+            // raffica sulla spalla finché penzola, poi nessuno spara più
+            let d = &v.sim.demon;
+            let (c, r) = (d.pos + Vec3::Y * 1.45, Quat::from_rotation_y(d.yaw));
+            l.fixed = Some((Transform::from_translation(c + r * vec3(1.6, 0.5, -4.4)).looking_at(c, Vec3::Y), 0.7));
+            if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)) {
+                target = p;
+                fire = f > 30 && !v.sim.demon.hanging(P::UpArmR);
             }
         }
         "testa" => {

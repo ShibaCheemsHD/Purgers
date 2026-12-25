@@ -6,7 +6,7 @@
 use super::model::{P, PARTS, build_part};
 use super::voxel::{Grid, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
-use bevy::math::{EulerRot, Quat, Vec2, Vec3, vec2, vec3};
+use bevy::math::{EulerRot, IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
 
@@ -24,7 +24,26 @@ pub struct Part {
     /// Mano o piede: senza, l'arto è un moncone che non serve più a niente.
     tip0: usize,
     stump: bool,
+    /// Tiene per poco: penzola senza forza per questi secondi, poi si stacca.
+    loose: Option<f32>,
+    /// L'articolazione ha ceduto: al prossimo controllo la parte cade.
+    give: bool,
 }
+
+/// Quanto deve restare, nel punto più debole, perché la parte regga (1 = intera).
+fn limit(p: P) -> f32 {
+    match p {
+        P::Torso => 0.0,
+        P::Pelvis => 0.38,
+        P::Head => 0.50,
+        P::UpArmL | P::UpArmR => 0.52,
+        P::ForeL | P::ForeR => 0.56,
+        P::ThighL | P::ThighR => 0.44,
+        P::ShinL | P::ShinR => 0.48,
+    }
+}
+/// Secondi in cui penzola prima di staccarsi.
+const HANG: f32 = 0.8;
 
 fn tip(p: P, g: &Grid) -> usize {
     let y = match p {
@@ -181,6 +200,8 @@ impl Demon {
                 slices0: slices(&grid),
                 tip0: tip(p, &grid),
                 stump: false,
+                loose: None,
+                give: false,
                 body: Body::new(*ids, grid, Pose::identity()),
             })
         });
@@ -233,10 +254,16 @@ impl Demon {
         self.parts[p as usize].as_ref().is_some_and(|q| !q.stump)
     }
     fn hand(&self, side: f32) -> bool {
-        self.works(if side < 0.0 { P::ForeL } else { P::ForeR })
+        let (up, fore) = if side < 0.0 { (P::UpArmL, P::ForeL) } else { (P::UpArmR, P::ForeR) };
+        self.works(fore) && !self.hanging(fore) && !self.hanging(up)
     }
     fn leg(&self, side: f32) -> bool {
-        self.works(if side < 0.0 { P::ShinL } else { P::ShinR })
+        let (thigh, shin) = if side < 0.0 { (P::ThighL, P::ShinL) } else { (P::ThighR, P::ShinR) };
+        self.works(shin) && !self.hanging(shin) && !self.hanging(thigh)
+    }
+    /// Attaccata per poco: non ubbidisce più.
+    pub fn hanging(&self, p: P) -> bool {
+        self.parts[p as usize].as_ref().is_some_and(|q| q.loose.is_some())
     }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
@@ -335,6 +362,11 @@ impl Demon {
         self.kb += flat(dir) * shot.force * 0.35 / mass * if charging { 0.35 } else { 1.0 };
         if charging && part.is_leg() {
             self.vel *= 1.0 - 0.05 * f;
+        }
+
+        // chi già penzola cede prima se lo si colpisce ancora
+        if let Some(t) = self.parts[part as usize].as_mut().and_then(|q| q.loose.as_mut()) {
+            *t -= 0.12;
         }
 
         // 3. Cosa si è staccato, poi le reazioni.
@@ -437,9 +469,9 @@ impl Demon {
     fn structure(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) -> Vec<P> {
         let mut lost = Vec::new();
         for p in PARTS {
-            if p.is_arm() || p.is_leg() {
-                self.snap_thin(p, dir, force, out);
-            }
+            self.weaken(p, dir, force, out);
+        }
+        for p in PARTS {
             let Some(part) = &self.parts[p as usize] else { continue };
             let g = &part.body.grid;
             let comps = g.components();
@@ -465,7 +497,8 @@ impl Demon {
                     continue;
                 }
                 let held = main.map_or(0, |m| near(&comps[m], c.joint(), c.joint_radius()));
-                if held * 4 < *n0 {
+                let give = self.parts[*c as usize].as_ref().is_some_and(|q| q.give);
+                if give || held * 4 < *n0 {
                     let carrier = (0..comps.len())
                         .filter(|i| Some(*i) != main)
                         .map(|i| (near(&comps[i], c.joint(), c.joint_radius()), i))
@@ -530,26 +563,86 @@ impl Demon {
         lost
     }
 
-    /// Dove di un arto resta meno di metà della sezione, il poco che tiene cede.
-    fn snap_thin(&mut self, p: P, dir: Vec3, force: f32, out: &mut Out) {
-        let Some(part) = &mut self.parts[p as usize] else { return };
-        let now = slices(&part.body.grid);
-        let n = now.len();
-        for y in 1..n.saturating_sub(1) {
-            let (a, b) = (now[y], part.slices0[y]);
-            let below: usize = now[..y].iter().sum();
-            if a == 0 || a * 100 >= b * if p.is_arm() { 52 } else { 42 } || below < 90 {
-                continue;
+    /// Quanto tiene una parte, 0..1, e dove è più debole: una fetta dell'arto o (None) l'articolazione.
+    /// Conta anche quanto è consumata nel complesso: un arto crivellato cede prima.
+    pub fn hold(&self, p: P) -> Option<(f32, Option<usize>)> {
+        let part = self.parts[p as usize].as_ref()?;
+        let parent = self.parts[p.parent()? as usize].as_ref()?;
+        let near = |g: &Grid, c: Vec3| g.count_of(|_, q| q.distance(c) < p.joint_radius()) as f32;
+        let socket = parent.sockets0.iter().find(|s| s.0 == p).map_or(1, |s| s.1).max(1) as f32;
+        let mut worst = (near(&part.body.grid, Vec3::ZERO) / part.anchor0.max(1) as f32)
+            .min(near(&parent.body.grid, p.joint()) / socket);
+        let mut row = None;
+        if p.is_arm() || p.is_leg() {
+            let now = slices(&part.body.grid);
+            let mut below = 0;
+            for y in 1..now.len().saturating_sub(1) {
+                below += now[y - 1];
+                let k = now[y] as f32 / part.slices0[y].max(1) as f32;
+                // sopra l'articolazione la fetta non porta peso
+                let bears = part.body.grid.center(IVec3::new(0, y as i32, 0)).y < 0.0;
+                if bears && now[y] > 0 && below >= 90 && k < worst {
+                    (worst, row) = (k, Some(y));
+                }
             }
-            let g = &mut part.body.grid;
-            let cells: Vec<usize> = g.solid().filter(|&i| g.cell_of(i).y == y as i32).collect();
-            let pose = part.body.pose;
-            let gone = cells.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
-            out.ev.push(Ev::Voxels { cells: gone, size: g.size, dir, force });
-            for i in cells {
-                g.remove(i);
+        }
+        let spent = 1.0 - part.body.grid.count as f32 / part.n0 as f32;
+        Some((worst - if p == P::Head { 2.6 } else { 1.3 } * spent, row))
+    }
+
+    /// Una parte rimasta attaccata per troppo poco cede da sola: prima penzola, poi si stacca.
+    /// Un colpo pesante la strappa subito.
+    fn weaken(&mut self, p: P, dir: Vec3, force: f32, out: &mut Out) {
+        let Some((hold, row)) = self.hold(p) else { return };
+        let Some(part) = self.parts[p as usize].as_mut().filter(|_| hold < limit(p)) else { return };
+        if force <= 3.0 && p != P::Pelvis {
+            match part.loose {
+                None => {
+                    part.loose = Some(HANG);
+                    out.ev.push(Ev::Sound(Snd::Crack, part.body.pose.translation, 0.6));
+                    return;
+                }
+                Some(t) if t > 0.0 => return,
+                _ => {}
             }
+        }
+        part.loose = None;
+        // vicino all'articolazione si stacca intera, più giù si spezza lì
+        let low = |y: &usize| part.body.grid.center(IVec3::new(0, *y as i32, 0)).y < -p.joint_radius();
+        let Some(y) = row.filter(low) else {
+            part.give = true;
             return;
+        };
+        let g = &mut part.body.grid;
+        let cells: Vec<usize> = g.solid().filter(|&i| g.cell_of(i).y == y as i32).collect();
+        let pose = part.body.pose;
+        let gone = cells.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
+        out.ev.push(Ev::Voxels { cells: gone, size: g.size, dir, force });
+        for i in cells {
+            g.remove(i);
+        }
+    }
+
+    /// Fa scorrere il tempo delle parti che penzolano; quando scade si staccano e il demone reagisce.
+    fn hang(&mut self, dt: f32, rng: &mut Rng, out: &mut Out) {
+        let mut due = false;
+        for p in PARTS {
+            let Some(part) = &mut self.parts[p as usize] else { continue };
+            let Some(t) = &mut part.loose else { continue };
+            // gocciola dallo strappo
+            if (*t / 0.1).floor() != ((*t - dt) / 0.1).floor() {
+                let at = part.body.pose.translation + vec3(rng.s(), rng.s(), rng.s()) * 0.08;
+                let cells = vec![(at, mat::FLESH), (at + Vec3::Y * 0.04, mat::FLESH)];
+                out.ev.push(Ev::Voxels { cells, size: part.body.grid.size, dir: Vec3::NEG_Y, force: 0.4 });
+            }
+            *t -= dt;
+            due |= *t <= 0.0;
+        }
+        if due {
+            let ctx = Ctx { was: self.act, speed: flat(self.vel).length(), dir: Vec3::NEG_Y, heavy: false };
+            for p in self.structure(Vec3::NEG_Y, 0.5, rng, out) {
+                self.on_lost(p, &ctx, rng, out);
+            }
         }
     }
 
@@ -822,6 +915,10 @@ impl Demon {
         for p in self.parts.iter_mut().flatten() {
             p.body.prev = p.body.pose;
         }
+        self.hang(dt, rng, out);
+        if !self.alive {
+            return;
+        }
         self.t += dt;
         self.cool -= dt;
         self.stagger = (self.stagger - 1.8 * dt).max(0.0);
@@ -1016,8 +1113,12 @@ impl Demon {
         self.tilt += self.tilt_v * dt;
         for p in PARTS {
             if let Some(q) = &mut self.parts[p as usize] {
-                let c = 1.5 * tg.k.sqrt();
-                q.rv += ((tg.rot[p as usize] - q.rot) * tg.k - q.rv * c) * dt;
+                // chi penzola non ha più muscoli: pende in giù e dondola
+                let (goal, k, soft) = match q.loose {
+                    Some(_) => (vec3(-self.tilt.x * 0.8, 0.0, p.side() * 0.25), 30.0, 0.35),
+                    None => (tg.rot[p as usize], tg.k, 1.5),
+                };
+                q.rv += ((goal - q.rot) * k - q.rv * soft * k.sqrt()) * dt;
                 q.rot += q.rv * dt;
             }
         }

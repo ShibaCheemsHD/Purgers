@@ -1,5 +1,5 @@
 use super::demon::{Act, Gait, Mode};
-use super::model::P;
+use super::model::{P, PARTS as P_ALL};
 use super::*;
 
 fn idle() -> Input {
@@ -255,6 +255,33 @@ fn combattimento_lungo_non_si_rompe() {
         }
     }
     println!("passo peggiore {worst:.1} ms, {:#?}", labels(&w));
+}
+
+/// Una parte non va scavata fino all'ultimo cubetto: quando tiene poco penzola e poi cade da sola.
+#[test]
+fn arto_indebolito_penzola_poi_cade_da_solo() {
+    let zero = Vec3::ZERO;
+    for (p, tip, off) in [
+        (P::UpArmL, P::ForeL, zero),
+        (P::UpArmR, P::ForeR, vec3(0.0, -0.35, 0.0)),
+        (P::ForeR, P::ForeR, zero),
+        (P::ThighL, P::ShinL, zero),
+        (P::ShinR, P::ShinR, SHIN),
+        (P::Head, P::Head, vec3(0.0, -0.05, 0.0)),
+    ] {
+        let mut w = world(Mode::Dummy);
+        run(&mut w, 0.3);
+        let n = shoot(&mut w, p, off, &BURST, 90, |w| P_ALL.iter().any(|q| w.demon.hanging(*q)));
+        let who = P_ALL.into_iter().find(|q| w.demon.hanging(*q));
+        let left = who.and_then(|q| w.demon.parts[q as usize].as_ref().map(|q| q.body.grid.count * 100 / q.n0));
+        println!("CEDE miro {} -> {:?} dopo {n} colpi, resta il {left:?}% dei cubetti", p.name(), who.map(P::name));
+        assert!(who.is_some() && left.unwrap() > 40 && w.demon.works(tip), "{p:?}");
+        // da qui in poi nessuno spara più
+        run(&mut w, 1.0);
+        println!("     {:?}", labels(&w).last());
+        assert!(!P_ALL.iter().any(|q| w.demon.hanging(*q)));
+        assert!(w.demon.parts.iter().flatten().count() < 11 || !w.demon.works(tip), "{p:?} non è caduto");
+    }
 }
 
 /// Quanti colpi servono, parte per parte: è la tabella da guardare quando si bilancia l'arma.
