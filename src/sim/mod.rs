@@ -166,6 +166,13 @@ pub enum Ev {
         player: usize,
         power: f32,
     },
+    /// La carne di `body` rientra in `at` verso `dir`, e l'onda si allarga; `deep` in metri.
+    Dent {
+        body: u32,
+        at: Vec3,
+        dir: Vec3,
+        deep: f32,
+    },
     /// La lama ha preso qualcosa.
     Cut(Vec3),
     /// Colpo d'ala, da dove parte.
@@ -192,6 +199,22 @@ pub const SLUG: Shot = Shot { radius: 0.22, wide: 0.30, power: 2.6, force: 6.0, 
 pub const FLAME: Shot =
     Shot { radius: 0.12, wide: 0.10, power: 0.12, force: 0.2, pierce: 0.35, crack: 0.0, heat: 0.45 };
 pub const BLAST: Shot = Shot { radius: 0.45, wide: 0.62, power: 4.5, force: 12.0, pierce: 2.2, crack: 1.35, heat: 0.6 };
+/// Quanto rientra la carne sotto un colpo, in metri.
+pub fn dent(force: f32) -> f32 {
+    0.034 * force.powf(0.62)
+}
+/// Una molla che scatta con un colpo e torna a zero.
+#[derive(Clone, Copy, Default)]
+pub struct Give {
+    pub at: Vec3,
+    pub vel: Vec3,
+}
+impl Give {
+    pub fn run(&mut self, stiff: f32, brake: f32, most: f32, dt: f32) {
+        self.vel += (-self.at * stiff - self.vel * brake) * dt;
+        self.at = (self.at + self.vel * dt).clamp_length_max(most);
+    }
+}
 /// Un nemico pesante che passa attraverso qualcosa.
 const RAM: Shot = Shot { radius: 0.95, wide: 0.95, power: 6.0, force: 8.0, pierce: 2.6, crack: 1.3, heat: 0.0 };
 
@@ -629,6 +652,8 @@ impl World {
                         x.trip(&mut self.rng, out);
                     }
                 }
+                // chi è scaraventato si porta dietro il compagno
+                Flayed::knock_on(a, b, n);
                 let push = n * (gap - l) * k;
                 a.pos -= push;
                 b.pos += push;
@@ -1181,10 +1206,21 @@ impl World {
                 if shot.heat == 0.0 {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
                 }
+                if let Some(b) = self.portals[i].bodies().min_by(|a, b| {
+                    let d = |b: &Body| b.pose.transform_point(b.grid.centroid()).distance(at);
+                    d(a).total_cmp(&d(b))
+                }) {
+                    out.ev.push(Ev::Dent { body: b.id, at, dir, deep: dent(shot.force) });
+                }
                 self.portals[i].damage(at, dir, shot, out);
             }
             Target::Prop(w) => {
                 self.ring(m, at, dir.reflect(n), shot, out);
+                // la carne tesa di un telaio rientra e ondeggia
+                if shot.heat == 0.0 && matter::of(m).kind == Break::Pulp {
+                    let body = self.props[w].body.id;
+                    out.ev.push(Ev::Dent { body, at, dir, deep: dent(shot.force) * 1.4 });
+                }
                 self.hit_prop(w, at + dir * 0.03, dir, shot, out);
             }
             Target::Chunk(c) => {

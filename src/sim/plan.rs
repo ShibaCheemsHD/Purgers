@@ -311,7 +311,7 @@ impl Plan {
     /// Angoli da lasciare liberi lungo il muro della stanza `k`: dove si aprono le gallerie, con mezza apertura.
     pub fn doors(&self, k: usize) -> Vec<(f32, f32)> {
         let r = &self.rooms[k];
-        let open = |to: Vec2, w: f32| ((to - r.at).to_angle().rem_euclid(TAU), (w * 0.5 + 1.0) / r.r);
+        let open = |to: Vec2, w: f32| ((to - r.at).to_angle().rem_euclid(TAU), (w * 0.5 + 1.5) / r.r);
         self.ways
             .iter()
             .filter_map(|w| {

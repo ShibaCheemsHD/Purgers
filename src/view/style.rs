@@ -618,7 +618,7 @@ pub struct Line(Entity);
 #[derive(Component)]
 pub struct Bare;
 #[derive(Resource)]
-pub struct Nib(Handle<Ink>);
+pub struct Nib(pub Handle<Ink>);
 
 /// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
 #[allow(clippy::type_complexity)]
@@ -675,7 +675,7 @@ pub fn wear(
         let (_, dark, light, fill) = PENS[pen.0];
         s.mood.shade.x = fill;
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, 0.0) };
+            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, 0.0), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

@@ -7,7 +7,7 @@
 //! Sono di tre tipi (`Kind`). Le piante stanno in `plan.rs`, le forme in `lair.rs`, i telai in `loom.rs`.
 use super::flayed::flat;
 use super::loom::{self, Loom};
-use super::plan::{End, Plan};
+use super::plan::{End, Plan, Room};
 use super::soil::{Soil, lump};
 use super::voxel::{Grid, hash3, mat};
 use super::{DT, Ev, Out, Snd, World, lair};
@@ -372,7 +372,7 @@ impl Site<'_> {
             for (q, turn) in [(a + d * 0.9, PI), (b - d * 0.9, 0.0)] {
                 let p = self.on(q);
                 self.put(p, lair::MAW_MID, yaw + turn, lair::maw());
-                self.taken.push((q, 1.6));
+                self.taken.push((q, 2.0));
             }
             for u in [0.36, 0.68] {
                 let p = self.on(a + d * long * u);
@@ -402,7 +402,7 @@ impl Site<'_> {
                     if self.free(q, 0.6) {
                         let p = self.on(q);
                         let v = self.h(id, 9);
-                        if v < 0.45 {
+                        if v < 0.45 && self.free(q, 1.3) {
                             self.put(p, lair::PODS_MID, loom::facing(vec3(-s.x, 0.0, -s.y)), lair::pods(id as u32 % 4));
                         } else if v < 0.8 {
                             self.low(q, lair::EGGS_MID, v * 30.0, lair::eggs(id as u32 % 5));
@@ -460,9 +460,19 @@ impl Site<'_> {
 impl World {
     /// Costruisce un nido col centro in `at` e l'ingresso principale verso `dir`.
     pub fn spawn_nest(&mut self, kind: Kind, at: Vec3, dir: Vec3) {
-        let mid = vec2(at.x, at.z);
         let face = vec2(dir.x, dir.z);
-        let plan = kind.plan().turn(face);
+        self.build_nest(kind, kind.plan().turn(face), at, face);
+    }
+    /// Un telaio solo su uno spiazzo, per guardarlo e provarlo.
+    pub fn lone_loom(&mut self, at: Vec3, dir: Vec3, size: f32) {
+        let yard = Room { at: Vec2::ZERO, r: 5.0, deep: 0.0, lid: None };
+        let face = vec2(dir.x, dir.z);
+        let plan = Plan { rooms: vec![yard], ways: vec![], looms: vec![], free: vec![(Vec2::ZERO, face, size)], hills: vec![] };
+        self.build_nest(Kind::Womb, plan, at, face);
+    }
+    fn build_nest(&mut self, kind: Kind, plan: Plan, at: Vec3, face: Vec2) {
+        let mid = vec2(at.x, at.z);
+        let bare = plan.ways.is_empty();
         plan.hills.iter().for_each(|h| self.soil.raise(mid + h.0, h.1, h.2));
         let digs = plan.digs(mid);
         if !digs.is_empty() {
@@ -495,7 +505,7 @@ impl World {
         plan.all_looms().into_iter().for_each(|l| s.loom(l));
         if kind == Kind::Ossuary {
             s.carcass(face);
-        } else {
+        } else if !bare {
             let p = s.on(plan.rooms[0].at);
             s.put(p, lair::MOUND_MID, 0.4, lair::mound());
             s.taken.push((plan.rooms[0].at, 1.8));
@@ -503,12 +513,12 @@ impl World {
         // le strade restano libere: i capi delle gallerie e l'asse che attraversa ogni stanza
         for w in plan.ways.iter() {
             let (a, b, _) = plan.span(w);
-            s.taken.push((a - (b - a).normalize() * 1.2, 1.2));
+            s.taken.push((a - (b - a).normalize() * 1.3, 2.0));
             if let End::In(_) = w.to {
-                s.taken.push((b + (b - a).normalize() * 1.2, 1.2));
+                s.taken.push((b + (b - a).normalize() * 1.3, 2.0));
             }
         }
-        (0..plan.rooms.len()).for_each(|k| s.fill_room(k));
+        (0..if bare { 0 } else { plan.rooms.len() }).for_each(|k| s.fill_room(k));
         if kind != Kind::Ossuary {
             (0..plan.ways.len()).for_each(|k| s.fill_way(k));
         }

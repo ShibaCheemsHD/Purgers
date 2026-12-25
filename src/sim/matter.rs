@@ -57,17 +57,19 @@ pub fn of(m: u8) -> Matter {
     };
     match m {
         mat::PLATE =>                    r("placca d'osso",    Chunk,    1.0,  1.5,   1700.0, 1.5,  60e3,     0.30, 7.0,  0.0, 1.3),
-        mat::BONE =>                     r("osso",             Chunk,    0.9,  1.7,   1700.0, 1.5,  60e3,     0.24, 5.5,  0.0, 2.0),
+        // sporge molto: gli archi stanno su finché reggono i due piedi, poi li ribalta il peso
+        mat::BONE =>                     r("osso",             Chunk,    0.9,  1.7,   1700.0, 5.5,  60e3,     0.24, 5.5,  0.0, 2.0),
         mat::TAR =>                      r("pelle nera",       Pulp,     0.3,  0.75,  1100.0, 0.9,  9e3,      0.50, 99.0, 4.0, 1.0),
         mat::FLESH =>                    r("carne",            Pulp,     0.2,  0.6,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.6),
         mat::MUSCLE | mat::MUSCLE_Z =>   r("muscolo vivo",     Pulp,     0.2,  0.8,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.5),
-        mat::SINEW =>                    r("tendine",          Pulp,     0.4,  1.0,   1100.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.8),
+        // lavora in trazione: teso tra due appoggi attraversa anche qualche metro
+        mat::SINEW =>                    r("tendine",          Pulp,     0.4,  1.0,   1100.0, 4.0,  9e3,      0.50, 99.0, 5.0, 1.8),
         mat::MAW =>                      r("fauci",            Pulp,     0.2,  0.75,  1050.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
         mat::HEART =>                    r("nucleo",           Pulp,     0.3,  1.3,   1300.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
         mat::FILTH =>                    r("sporco",           Pulp,     0.2,  0.7,   1100.0, 0.5,  4e3,      0.50, 99.0, 6.0, 0.8),
         mat::VEIN =>                     r("vena",             Pulp,     0.2,  0.7,   1100.0, 0.5,  4e3,      0.50, 99.0, 6.0, 0.8),
         // poroso e leggero, ma sporge più della pietra: è ciò che tiene su le volte
-        mat::CRUST =>                    r("crosta",           Chunk,    0.4,  0.22,  700.0,  4.0,  90e3,     0.48, 4.5,  0.0, 0.0),
+        mat::CRUST =>                    r("crosta",           Chunk,    0.4,  0.22,  700.0,  6.0,  90e3,     0.48, 4.5,  0.0, 0.0),
         mat::GLUE =>                     r("colla",            Pulp,     0.2,  0.7,   1100.0, 0.5,  4e3,      0.50, 99.0, 6.0, 0.8),
         mat::EYE =>                      r("organo",           Pulp,     0.1,  0.35,  1000.0, 0.5,  4e3,      0.50, 99.0, 0.0, 0.0),
         mat::STONE | mat::STONE_B =>     r("mattone",          Chunk,    1.0,  1.0,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),

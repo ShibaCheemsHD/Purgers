@@ -356,6 +356,15 @@ pub struct Flayed {
     pub yaw: f32,
     pub vel: Vec3,
     kb: Vec3,
+    /// Il corpo scartato dal colpo mentre le zampe restano piantate.
+    sway: super::Give,
+    /// Torsione attorno alla verticale, con la sua velocità.
+    twist: Vec2,
+    /// Quanto i colpi gli tolgono il passo, 0..1.
+    pub numb: f32,
+    /// Botte incassate da poco: oltre `POISE` si piega sulle zampe.
+    poise: f32,
+    since_reel: f32,
     pub y: f32,
     y_v: f32,
     /// x rollio (positivo = alza il fianco destro), y beccheggio (positivo = alza il davanti).
@@ -421,6 +430,11 @@ impl Flayed {
             yaw,
             vel: Vec3::ZERO,
             kb: Vec3::ZERO,
+            sway: super::Give::default(),
+            twist: Vec2::ZERO,
+            numb: 0.0,
+            poise: 0.0,
+            since_reel: 9.0,
             y: TALL,
             y_v: 0.0,
             tilt: Vec2::ZERO,
@@ -530,6 +544,9 @@ impl Flayed {
         if !self.alive {
             return;
         }
+        if let Some(p) = self.bits[bit.id()].as_ref().filter(|_| shot.heat == 0.0) {
+            out.ev.push(Ev::Dent { body: p.body.id, at, dir, deep: super::dent(shot.force) });
+        }
         // il cratere segue la grandezza del corpo: più piccolo non vuol dire più fragile
         let radius = shot.radius * SIZE;
         let c = at + dir * radius * 0.45;
@@ -557,11 +574,8 @@ impl Flayed {
         }
         self.pool -= shot.force * 0.020;
 
-        // contraccolpo: si storce tutto, ma le zampe continuano
+        self.recoil(at, dir, shot.force, out);
         let f = shot.force.powf(0.6);
-        let t = Quat::from_rotation_y(-self.yaw) * (at - self.center()).cross(dir * f);
-        self.tilt_v += vec2(t.z, t.x) * 2.6;
-        self.kb += flat(dir) * shot.force * 0.42;
         if let Bit::Up(k) | Bit::Low(k) = bit {
             // la zampa scarta
             self.feet[k].at += flat(dir) * 0.10 * SIZE * f;
@@ -573,6 +587,69 @@ impl Flayed {
         if self.alive && shot.force > 3.0 && self.act != Act::Idle && matches!(self.act, Act::Leap { .. }) {
             self.say(out, "Preso in volo: si capovolge");
             self.toss(dir * 3.0 + Vec3::Y * 1.5, rng, out);
+        }
+    }
+
+    /// Contraccolpo: il corpo scarta e si torce attorno al punto colpito, le zampe restano piantate e perde passo.
+    /// Rallenta ma non si ferma: solo tante botte di fila lo piegano, e non più spesso di ogni `REEL` secondi.
+    fn recoil(&mut self, at: Vec3, dir: Vec3, force: f32, out: &mut Out) {
+        let f = force.powf(0.6);
+        let arm = (at - self.center()).cross(dir * f);
+        let t = Quat::from_rotation_y(-self.yaw) * arm;
+        self.tilt_v += vec2(t.z, t.x) * 3.6;
+        self.twist.y += arm.y * 13.0;
+        self.sway.vel += dir * f * 2.6;
+        // una raffica continua lo respinge solo fino a un certo punto
+        let push = flat(dir) * force * 0.42;
+        let had = self.kb.dot(flat(dir).normalize_or_zero());
+        self.kb += push * (1.0 - had / 2.2).clamp(if force > 5.0 { 0.6 } else { 0.0 }, 1.0);
+        self.numb = (self.numb + 0.12 * f).min(0.5);
+        self.poise += force;
+        if self.poise > POISE && self.since_reel > REEL {
+            self.reel(0.16, "Troppi colpi insieme: si piega sulle zampe", out);
+        }
+    }
+
+    /// Perde l'attacco che stava preparando e si piega per un attimo.
+    fn reel(&mut self, secs: f32, why: &str, out: &mut Out) {
+        if !matches!(self.act, Act::Run | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
+            return;
+        }
+        (self.poise, self.since_reel) = (0.0, 0.0);
+        self.cool = self.cool.max(0.45);
+        self.say(out, why);
+        out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.6));
+        self.set(Act::Fall(secs));
+    }
+
+    /// Una lama larga lo prende in pieno: il corpo intero va dalla parte della sventolata, e gira con lei.
+    pub fn swat(&mut self, at: Vec3, v: Vec3, out: &mut Out) {
+        let n = flat(v).normalize_or_zero();
+        self.kb = flat(self.kb) * 0.3 + flat(v);
+        self.vel *= 0.2;
+        self.sway.vel += n * 3.4 + Vec3::Y * 1.2;
+        self.twist.y += (at - self.center()).cross(n).y.clamp(-0.5, 0.5) * 16.0;
+        // si inclina dalla parte in cui vola
+        let t = Quat::from_rotation_y(-self.yaw) * Vec3::Y.cross(n);
+        self.tilt_v += vec2(t.z, t.x) * 6.5;
+        self.numb = 0.5;
+        if let Act::Leap { .. } = self.act {
+            self.vel = flat(v) * 0.5;
+        }
+        self.reel(0.24, "La lama lo sposta di peso: attacco perso", out);
+    }
+
+    /// Chi vola addosso a un compagno gli passa parte della spinta. `n` va da `a` a `b`.
+    pub fn knock_on(a: &mut Flayed, b: &mut Flayed, n: Vec3) {
+        let hit = (a.kb - b.kb).dot(n);
+        if hit < 2.8 {
+            return;
+        }
+        for (f, v) in [(a, n * hit * -0.45), (b, n * hit * 0.55)] {
+            f.kb += v;
+            f.sway.vel += v * 0.5;
+            f.tilt_v.x += (Quat::from_rotation_y(-f.yaw) * v).x * -0.9;
+            f.numb = f.numb.max(0.35);
         }
     }
 
@@ -883,6 +960,12 @@ impl Flayed {
         self.t += dt;
         self.cool -= dt;
         self.since_trip += dt;
+        self.since_reel += dt;
+        self.poise = (self.poise - 7.0 * dt).max(0.0);
+        self.numb = (self.numb - 1.1 * dt).max(0.0);
+        self.sway.run(150.0, 13.0, 0.34 * SIZE, dt);
+        self.twist.y += (-self.twist.x * 120.0 - self.twist.y * 12.0) * dt;
+        self.twist.x = (self.twist.x + self.twist.y * dt).clamp(-0.7, 0.7);
         self.detour.1 -= dt;
         let time = self.t + self.seed;
 
@@ -1012,6 +1095,8 @@ impl Flayed {
             pace = 0.0;
         }
 
+        pace *= 1.0 - self.numb;
+
         // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
         let mut dir = to.normalize_or(fwd);
         if dist > 2.5 {
@@ -1045,6 +1130,22 @@ impl Flayed {
         if let Some((push, solid)) = walls.probe(self.pos, 0.55 * SIZE, 0.12, 1.1 * SIZE) {
             self.pos += push;
             let n = flat(push).normalize_or_zero();
+            // scaraventato contro qualcosa: la botta la paga lui
+            let slam = -self.kb.dot(n);
+            if slam > 0.0 && solid > 0 {
+                self.kb += n * slam;
+                if slam > 3.0 {
+                    let at = self.center() - n * 0.5 * SIZE;
+                    self.pool -= 0.03 * slam;
+                    self.sway.vel -= n * slam * 0.5;
+                    out.ev.push(Ev::Sound(Snd::Thud, at, 0.9));
+                    out.ev.push(Ev::Thud(at, slam * 0.6));
+                    self.shed(n, 1.0, rng, out);
+                    if !self.alive {
+                        return;
+                    }
+                }
+            }
             let into = -self.vel.dot(n);
             if into > 0.0 {
                 if self.airborne() && into > 3.0 {
@@ -1055,7 +1156,7 @@ impl Flayed {
                 if self.detour.1 <= 0.0 && into > 0.5 && solid > 0 {
                     // dal lato verso cui già tendeva
                     let s = (Quat::from_rotation_y(PI * 0.5) * n).dot(dir);
-                    self.detour = (if s > 0.0 { 1.0 } else { -1.0 }, 0.7 + 0.5 * rng.f());
+                    self.detour = (if s > 0.0 { -1.0 } else { 1.0 }, 0.7 + 0.5 * rng.f());
                     if n.cross(dir).y.abs() < 0.2 {
                         self.detour.0 = (self.seed * 3.1).sin().signum();
                     }
@@ -1221,14 +1322,15 @@ impl Flayed {
     }
 
     fn spin(&self) -> Quat {
-        Quat::from_rotation_y(self.yaw)
+        Quat::from_rotation_y(self.yaw + self.twist.x)
             * Quat::from_rotation_z(self.tilt.x + self.roll)
             * Quat::from_rotation_x(self.tilt.y)
     }
 
     /// Mette ogni pezzo al suo posto.
     fn place(&mut self) {
-        let root = Pose::from_parts(self.center(), self.spin());
+        let sway = self.sway.at.with_y(self.sway.at.y.max(-0.10));
+        let root = Pose::from_parts(self.center() + sway, self.spin());
         let mut set = |b: Bit, p: Pose| {
             if let Some(q) = &mut self.bits[b.id()] {
                 q.body.pose = p;
@@ -1255,6 +1357,9 @@ fn crawl(t: f32) -> f32 {
     if u < 0.55 { 0.15 } else { 2.0 * ((u - 0.55) / 0.45 * PI).sin() }
 }
 
+/// Spinta sommata in poco tempo che lo piega, e ogni quanto può succedere: la Carne non si ferma.
+const POISE: f32 = 8.5;
+const REEL: f32 = 1.6;
 /// Quanta vita costa ogni cubetto perso, dal corpo e dalle zampe.
 const WEAR_BODY: f32 = 0.0011;
 const WEAR_LIMB: f32 = 0.0004;

@@ -82,7 +82,7 @@ impl Paths {
         let Some(c) = cell(mid).filter(|_| !p.low && !p.soft && g.count > 0) else { return vec![] };
         let all = (-n..=n).flat_map(|z| (-n..=n).filter_map(move |x| beside(c, (x, z))));
         // conta solo ciò che sbarra la strada a chi cammina, non le volte sopra la testa
-        let hits = |i: &usize| p.probe(center(*i).with_y(self.high[*i]), 0.36, 0.35, 1.1).is_some_and(|h| h.1 > 3);
+        let hits = |i: &usize| p.probe(center(*i).with_y(self.high[*i]), 0.52, 0.35, 1.1).is_some_and(|h| h.1 > 3);
         all.filter(hits).map(|i| i as u32).collect()
     }
     /// Una struttura per volta: chi è cambiato, chi è nuovo, chi non c'è più.

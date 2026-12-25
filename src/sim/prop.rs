@@ -247,7 +247,8 @@ impl Prop {
         let mut label = vec![u32::MAX; g.cells.len()];
         let mut parts: Vec<Vec<usize>> = vec![];
         let mut carried: Vec<f32> = vec![];
-        let mut out = vec![];
+        let mut below: Vec<Vec<usize>> = vec![];
+        let mut weak = vec![];
         let mut prev = 0;
         let mut rows = vec![vec![]; g.dims.y as usize];
         g.solid().for_each(|i| rows[g.cell_of(i).y as usize].push(i));
@@ -285,6 +286,7 @@ impl Prop {
                 for u in &under {
                     carried[*u] += (carried[p] + own) / under.len() as f32;
                 }
+                below.push(under);
             }
             for p in first..parts.len() {
                 let bears = parts[p].iter().map(|&i| g.matter(i).load).sum::<f32>() * g.size * g.size;
@@ -294,11 +296,16 @@ impl Prop {
                     // il terreno si prende il peso
                     carried[p] = 0.0;
                 } else if carried[p] > bears && !sand {
-                    out.extend(&parts[p]);
+                    weak.push(p);
                 }
             }
         }
-        out
+        // ciò che pende non schiaccia niente: se regge lo dice `loose`
+        let mut firm = vec![false; parts.len()];
+        for p in (0..parts.len()).rev() {
+            firm[p] = p >= prev || below[p].iter().any(|&u| firm[u]);
+        }
+        weak.into_iter().filter(|&p| firm[p]).flat_map(|p| parts[p].iter().copied()).collect()
     }
 
     /// I pezzi in cui si divide ciò che cade: le materie tenaci restano intere e si spezzano a terra.

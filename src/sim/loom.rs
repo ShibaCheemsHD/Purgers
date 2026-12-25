@@ -5,6 +5,7 @@
 //! spezza una delle due ossa lo fa crollare, e lì non nasce più niente.
 use super::flayed::{Flayed, flat, meat, strands};
 use super::model::{add, blend, both, cap, ell, horn, tube};
+use super::prop::Prop;
 use super::soil::lump;
 use super::voxel::{DIRS, Grid, hash3, mat};
 use super::{DT, Ev, Mode, Out, Snd, World, flayed, flea};
@@ -23,7 +24,7 @@ const PACE: [f32; 5] = [2.6, 2.2, 2.0, 2.0, 1.1];
 /// Quanto dura lo strappo se chi si formava è stato ucciso.
 const SORE: f32 = 8.0;
 /// Parte della sagoma da portare via per ucciderla.
-const FATAL: f32 = 0.10;
+const FATAL: f32 = 0.07;
 /// Da quanto vicino un telaio si mette a tessere, e quanto lontano smette.
 const HEAR: f32 = 17.0;
 const FORGET: f32 = 30.0;
@@ -54,18 +55,20 @@ const MID: Vec3 = Vec3::new(0.0, 1.32, 0.0);
 const WEB: Vec2 = Vec2::new(1.36, 1.40);
 
 /// Il fianco di un osso, a sinistra o a destra: distanza e punto lungo l'osso.
-fn post(p: Vec3, e: f32) -> (f32, f32) {
+fn post(p: Vec3, e: f32, stout: bool) -> (f32, f32) {
     let x = |v: f32| e * v;
     // uno passa davanti all'altro, in cima si incrociano
     let z = 0.07 * e;
-    tube(p, vec3(x(1.22), -0.05, 0.0), vec3(x(1.98), 1.75, 0.0), vec3(x(-0.10), 2.74, z), 0.175, 0.105)
+    // i telai piccoli hanno ossa tozze: in scala sarebbero stecchi
+    let r = if stout { 0.30 } else { 0.25 };
+    tube(p, vec3(x(1.22), -0.05, 0.0), vec3(x(1.98), 1.75, 0.0), vec3(x(-0.10), 2.74, z), r, r * 0.64)
 }
 
 /// Le ossa: due zanne storte che si incrociano in cima, legate da tendini, con speroni in fuori.
-fn frame(p: Vec3) -> (u8, f32) {
+fn frame(p: Vec3, stout: bool) -> (u8, f32) {
     let mut out = (mat::AIR, 9.0);
     for e in [-1.0f32, 1.0] {
-        let (d, t) = post(p, e);
+        let (d, t) = post(p, e, stout);
         let ring = 0.012 * ((t * 38.0).sin() * 0.5 + 0.5);
         out = add(out, mat::BONE, d + ring);
         // la punta oltre l'incrocio
@@ -140,7 +143,7 @@ fn brood(p: Vec3, fleas: bool, ripe: bool) -> (u8, f32) {
 }
 
 fn shape(p: Vec3, step: Weave, fleas: bool) -> (u8, f32) {
-    let bones = frame(p);
+    let bones = frame(p, fleas);
     let q = p - MID;
     let e = vec2(q.x, q.y) / WEB;
     let (rr, a) = (e.length(), e.y.atan2(e.x));
@@ -162,7 +165,7 @@ fn shape(p: Vec3, step: Weave, fleas: bool) -> (u8, f32) {
     let sag = 0.10 * (1.0 - rr * rr).max(0.0);
     let thick = 0.050 + 0.016 * warp + 0.010 * weft + swell * (1.0 - (rr / 0.85).powi(2)).max(0.0).sqrt();
     let mut d = (q.z - sag).abs() - thick;
-    d = d.max((rr - 1.04) * 1.1);
+    d = d.max((rr - 1.10) * 1.1);
     // vicino alle ossa restano solo i fili
     let gaps = (0.80 + 0.10 * wild - rr) * 0.9;
     d = d.max((-gaps).min((-0.15 - warp) * 0.10));
@@ -179,6 +182,8 @@ fn shape(p: Vec3, step: Weave, fleas: bool) -> (u8, f32) {
         Weave::Ripe => d = blend(d, guest.1, 0.05),
         Weave::Knit => {}
     }
+    // non tocca terra: il peso sta tutto sulle ossa
+    d = d.max(0.36 + 0.14 * wild - p.y);
     let vein = (lump(vec2(q.x, q.y) * 2.3, 62) - 0.5).abs();
     let lit = match step {
         Weave::Ripe => 0.075,
@@ -190,7 +195,7 @@ fn shape(p: Vec3, step: Weave, fleas: bool) -> (u8, f32) {
         mat::VEIN
     } else if step == Weave::Ripe && guest.1 < 0.012 && guest.0 != mat::AIR {
         guest.0
-    } else if warp > 0.55 || rr > 0.86 {
+    } else if warp > 0.55 || weft > 0.80 || rr > 0.86 {
         mat::SINEW
     } else if d < -0.09 {
         mat::FLESH
@@ -214,45 +219,48 @@ struct Cast {
     body: Vec<Vec<usize>>,
 }
 
-fn casts() -> &'static [Cast; 2] {
-    static DONE: OnceLock<[Cast; 2]> = OnceLock::new();
-    DONE.get_or_init(|| {
-        std::thread::scope(|s| {
-            [false, true]
-                .map(|fleas| {
-                    s.spawn(move || {
-                        let jobs = STEPS.map(|w| {
-                            s.spawn(move || {
-                                let mut g = Grid::sculpt(LOW, HIGH, 0.08, |p| shape(p, w, fleas));
-                                g.tidy();
-                                g
-                            })
-                        });
-                        let steps = jobs.map(|j| j.join().unwrap()).to_vec();
-                        let g = &steps[0];
-                        let mut bone = vec![false; g.cells.len()];
-                        for (i, b) in bone.iter_mut().enumerate() {
-                            let p = g.center(g.cell_of(i));
-                            *b = steps.iter().any(|g| g.cells[i] != 0) && frame(p).1 < 0.0;
-                        }
-                        let near = |g: &Grid, i: usize| brood(g.center(g.cell_of(i)), fleas, true).1 < 0.03;
-                        let body = steps.iter().map(|g| g.solid().filter(|&i| !bone[i] && near(g, i)).collect());
-                        let body = body.collect();
-                        Cast { steps, bone, body }
-                    })
-                })
-                .map(|j| j.join().unwrap())
+fn model(w: Weave, fleas: bool) -> Grid {
+    let mut g = Grid::sculpt(LOW, HIGH, 0.08, |p| shape(p, w, fleas));
+    g.tidy();
+    g
+}
+fn size_up(shapes: &[Grid], size: f32, fleas: bool) -> Cast {
+    let steps: Vec<Grid> = shapes
+        .iter()
+        .map(|g| {
+            // via i brandelli che già da intero non starebbero su
+            let mut p = Prop::new(0, Vec3::ZERO, 0.0, g.scaled(size));
+            for i in p.check().loose {
+                p.body.grid.cells[i] = 0;
+                p.body.grid.count -= 1;
+            }
+            p.body.grid
         })
-    })
+        .collect();
+    let g = &steps[0];
+    let at = |i: usize| g.center(g.cell_of(i)) / size;
+    let bone: Vec<bool> =
+        (0..g.cells.len()).map(|i| steps.iter().any(|g| g.cells[i] != 0) && frame(at(i), fleas).1 < 0.0).collect();
+    let body = steps.iter().map(|g| g.solid().filter(|&i| !bone[i] && brood(at(i), fleas, true).1 < 0.03).collect());
+    let body = body.collect();
+    Cast { steps, bone, body }
 }
 
 /// Una copia per taglia: 0 piccola, 1 normale, 2 grande.
-fn sized() -> &'static [Vec<Grid>; 3] {
-    static DONE: OnceLock<[Vec<Grid>; 3]> = OnceLock::new();
+fn casts() -> &'static [Cast; 3] {
+    static DONE: OnceLock<[Cast; 3]> = OnceLock::new();
     DONE.get_or_init(|| {
-        let c = casts();
-        let of = |k: usize, s: f32| c[k].steps.iter().map(|g| g.scaled(s)).collect();
-        [of(1, SMALL), of(0, PLAIN), of(0, GREAT)]
+        let shapes = std::thread::scope(|s| {
+            [false, true]
+                .map(|fleas| STEPS.map(|w| s.spawn(move || model(w, fleas))))
+                .map(|jobs| jobs.map(|j| j.join().unwrap()))
+        });
+        let [big, tiny] = &shapes;
+        std::thread::scope(|s| {
+            [(tiny, SMALL, true), (big, PLAIN, false), (big, GREAT, false)]
+                .map(|(g, size, fleas)| s.spawn(move || size_up(g, size, fleas)))
+                .map(|j| j.join().unwrap())
+        })
     })
 }
 fn rank(size: f32) -> usize {
@@ -265,14 +273,14 @@ fn rank(size: f32) -> usize {
     }
 }
 fn cast(size: f32) -> &'static Cast {
-    &casts()[(rank(size) == 0) as usize]
+    &casts()[rank(size)]
 }
 pub fn grid(size: f32, w: Weave) -> Grid {
-    sized()[rank(size)][w as usize].clone()
+    cast(size).steps[w as usize].clone()
 }
 /// Un esemplare per ogni forma, così la grafica ne prepara la superficie all'avvio.
 pub fn samples() -> Vec<Grid> {
-    sized().iter().flatten().cloned().collect()
+    casts().iter().flat_map(|c| &c.steps).cloned().collect()
 }
 
 pub struct Loom {
@@ -313,7 +321,7 @@ fn stands(g: &Grid, bone: &[bool], size: f32) -> bool {
     [-1.0f32, 1.0].into_iter().all(|e| {
         let mine = |i: usize| {
             let p = g.center(g.cell_of(i)) / size;
-            g.cells[i] == mat::BONE && bone[i] && (post(p, e).0 < 0.10)
+            g.cells[i] == mat::BONE && bone[i] && post(p, e, size < 0.9).0 < 0.10
         };
         let mut seen = vec![false; g.cells.len()];
         let mut todo: Vec<usize> = g.solid().filter(|&i| high(i) < FOOT && mine(i)).collect();
@@ -408,7 +416,7 @@ impl World {
     fn weave(&mut self, n: usize, k: usize, w: usize, to: Weave) {
         let l = &mut self.nests[n].looms[k];
         let g = &mut self.props[w].body.grid;
-        g.recast(&sized()[rank(l.size)][to as usize], &cast(l.size).bone);
+        g.recast(&cast(l.size).steps[to as usize], &cast(l.size).bone);
         l.weave = to;
         l.next = PACE[to as usize] * (0.85 + 0.3 * self.rng.f()) * if l.size > 1.2 { 1.25 } else { 1.0 };
         l.rev = g.rev;
@@ -489,7 +497,7 @@ impl World {
                 continue; // i monconi restano piantati
             }
             let e = (p.x > 0.0) as usize;
-            let bone = post(p, p.x.signum()).0 < 0.06;
+            let bone = post(p, p.x.signum(), size < 0.9).0 < 0.06;
             parts[match (bone, p.y > 1.7) {
                 (true, high) => e + 2 * high as usize,
                 (false, high) => 4 + e + 2 * high as usize,

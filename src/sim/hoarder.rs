@@ -372,6 +372,8 @@ pub struct Hoarder {
     y_v: f32,
     tilt: Vec2,
     tilt_v: Vec2,
+    /// Petto, ventre e coda scartano ognuno per conto suo, e ognuno si tira dietro il vicino.
+    give: [super::Give; 3],
     phase: f32,
     pub act: Act,
     pub t: f32,
@@ -420,6 +422,7 @@ impl Hoarder {
             y_v: 0.0,
             tilt: Vec2::ZERO,
             tilt_v: Vec2::ZERO,
+            give: [super::Give::default(); 3],
             phase: rng.f(),
             act: Act::Idle,
             t: 0.0,
@@ -519,11 +522,25 @@ impl Hoarder {
             return;
         }
         let f = shot.force.powf(0.6);
-        // più è carico meno si sposta
-        let light = 1.0 - 0.75 * self.load() as f32 / SPOTS as f32;
+        // più è carico meno si muove; di posto non si sposta mai: la botta la assorbe la carne
+        let light = 1.0 - 0.6 * self.load() as f32 / SPOTS as f32;
         let t = Quat::from_rotation_y(-self.yaw) * (at - self.center()).cross(dir * f);
         self.tilt_v += vec2(t.z, t.x) * 0.9 * light;
-        self.kb += flat(dir) * shot.force * 0.16 * light;
+        let on = match hit {
+            Hit::Flesh(b) => b,
+            Hit::Slab(k) => spot(k).on,
+        };
+        let k = match on {
+            Bit::Belly => 1,
+            Bit::Tail => 2,
+            _ => 0,
+        };
+        self.give[k].vel += dir * f * 1.1 * light;
+        // sotto la corazza l'onda arriva smorzata
+        let soft = if matches!(hit, Hit::Flesh(_)) { 1.7 } else { 0.8 };
+        if let Some(b) = self.part(on).filter(|_| shot.heat == 0.0) {
+            out.ev.push(Ev::Dent { body: b.id, at, dir, deep: super::dent(shot.force) * soft });
+        }
         match hit {
             Hit::Slab(k) => self.chip(k, at, dir, shot, rng, out),
             Hit::Flesh(b) => self.wound(b, at, dir, shot, rng, out),
@@ -1089,11 +1106,17 @@ impl Hoarder {
                         self.set(Act::Slam { hit: false, wall: true });
                     } else if self.detour.1 <= 0.0 {
                         let s = (Quat::from_rotation_y(PI * 0.5) * n).dot(dir);
-                        self.detour = (if s > 0.0 { 1.0 } else { -1.0 }, 0.8 + 0.5 * rng.f());
+                        self.detour = (if s > 0.0 { -1.0 } else { 1.0 }, 0.8 + 0.5 * rng.f());
                     }
                 }
             }
         }
+        // l'onda passa da un segmento all'altro
+        let was = self.give.map(|g| g.at);
+        for (a, b) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
+            self.give[a].vel += (was[b] - was[a]) * 90.0 * dt;
+        }
+        self.give.iter_mut().for_each(|g| g.run(130.0, 7.5, 0.26, dt));
         self.settle(dt, full, out);
         self.walk(dt, player, out);
         for s in self.slabs.iter_mut().flatten() {
@@ -1233,7 +1256,8 @@ impl Hoarder {
     }
 
     fn place(&mut self) {
-        let chest = Pose::from_parts(self.center(), self.spin());
+        let give = self.give.map(|g| g.at.with_y(g.at.y.max(-0.08)));
+        let chest = Pose::from_parts(self.center() + give[0], self.spin());
         // ventre e coda si appoggiano a terra e ondeggiano come una lumaca
         let step = self.phase * TAU * 2.0;
         let go = (flat(self.vel).length() / 2.0).min(1.0);
@@ -1242,9 +1266,9 @@ impl Hoarder {
             let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(dip) * Quat::from_rotation_z(roll);
             Pose::from_parts(a, q)
         };
-        let waist = chest.transform_point(WAIST);
+        let waist = chest.transform_point(WAIST) + (give[1] - give[0]) * 0.8;
         let belly = link(waist, self.trail[0], 0.42, 0.54 + 0.05 * (step - 1.3).sin() * go, self.tilt.x * 0.5);
-        let rump = belly.transform_point(RUMP);
+        let rump = belly.transform_point(RUMP) + (give[2] - give[1]) * 0.8;
         let tail = link(rump, self.trail[1], 0.55, 0.34 + 0.05 * (step - 2.6).sin() * go, 0.0);
         let mut set = |b: Bit, p: Pose| {
             if let Some(q) = &mut self.bits[b.id()] {

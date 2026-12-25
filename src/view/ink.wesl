@@ -14,6 +14,39 @@ struct Nib {
     pen: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> nib: Nib;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> dents: Dents;
+
+// ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
+struct Dents {
+    count: vec4<f32>,
+    at: array<vec4<f32>, 12>,
+    dir: array<vec4<f32>, 12>,
+}
+// 1 carne, 0 pietra e metallo; l'osso segue appena, perché ci sta piantato dentro
+fn soft(m: f32) -> f32 {
+    let k = u32(m + 0.5);
+    if (k == 1u || k == 4u) { return 0.35; }
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u));
+}
+// Quanto si sposta il punto p, sommando tutte le botte recenti.
+fn give(p: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var k = 0; k < i32(dents.count.x); k++) {
+        let at = dents.at[k];
+        let deep = dents.dir[k].w;
+        let d = distance(p, at.xyz);
+        let wide = 0.10 + deep * 1.7;
+        if (d > wide * 5.0) { continue; }
+        let t = at.w;
+        // rientra subito, poi rimbalza in fuori e si spegne
+        let hole = exp(-d * d / (wide * wide)) * exp(-7.0 * t) * cos(t * 24.0) * smoothstep(-0.01, 0.02, t);
+        // l'onda parte dal bordo e si allarga
+        let run = d - t * 2.6;
+        let ring = sin(run * 5.0 / wide) * exp(-run * run / (wide * wide * 1.4)) * exp(-5.0 * t) * smoothstep(0.0, wide, d) * 0.55;
+        sum += deep * (dents.dir[k].xyz * hole + normalize(p - at.xyz + vec3<f32>(0.0001)) * ring);
+    }
+    return sum;
+}
 
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -57,7 +90,8 @@ const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
 fn vertex(packed: Vertex) -> Out {
     let v = decompress_vertex(packed, packed.instance_index);
     let m = mesh_functions::get_world_from_local(packed.instance_index);
-    let world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
+    var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
+    if (dents.count.x > 0.0) { world += vec4<f32>(give(world.xyz) * soft(v.color.r), 0.0); }
     let shape = open(v.uv_b.y);
     let n = mesh_functions::mesh_normal_local_to_world(shape.xyz, packed.instance_index);
     let seen = normalize(direction_world_to_view(n));

@@ -19,6 +19,8 @@ const LEAK: f32 = 0.22;
 pub const PUNCH: Shot = Shot { radius: 0.27, wide: 0.36, power: 4.6, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio, e la leva.
 pub const BLADE: Shot = Shot { radius: 0.17, wide: 0.24, power: 1.8, force: 3.2, pierce: 1.4, crack: 0.5, heat: 0.0 };
+/// Quanto forte la lama sposta uno scorticato, in metri al secondo: circa un metro e mezzo.
+const SHOVE: f32 = 8.5;
 pub const PRY: Shot = Shot { radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, heat: 0.0 };
 
 /// Raschiata: quanto dura, quando la lama taglia, fin dove arriva, mezzo arco.
@@ -303,13 +305,15 @@ impl World {
         let across = dir_of((lo + hi) * 0.5 + if lo + hi > 0.0 { 0.0 } else { 0.001 });
         let sweep = across.cross(Vec3::Y) * -p.kit.swing.as_ref().map_or(1.0, |s| s.side);
         let push = (across * 0.7 + sweep * 0.7).normalize();
+        // chi viene preso va dalla parte in cui gira la lama
+        let fling = (across * 0.35 + sweep * 0.94).normalize();
 
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];
             if passes(f.center(), 0.2) && f.center().y < pos.y + 2.4 && !done.contains(&f.id) {
                 done.push(f.id);
                 out.ev.push(Ev::Cut(f.center()));
-                f.die(push, 4.0, &mut self.rng, out);
+                f.cleave(fling * 5.5, &mut self.rng, out);
             }
         }
         for k in 0..self.pack.len() {
@@ -322,6 +326,7 @@ impl World {
             let l = flat(c - pos).length();
             let y = high(l).min(c.y + 0.16).max(c.y - 1.2);
             let side = flat(c - pos).normalize_or(across).cross(Vec3::Y);
+            self.pack[k].swat(vec3(c.x, y, c.z) - across * 0.4, fling * SHOVE, out);
             let mut any = false;
             for s in [0.0, -0.36, 0.36] {
                 let to = vec3(c.x, y, c.z) + side * s;
@@ -336,7 +341,7 @@ impl World {
                     // la botta è una sola: i lati della lama tagliano e basta
                     let edge = if any { Shot { force: 0.6, ..BLADE } } else { BLADE };
                     any = true;
-                    f.damage(b, at, push, &edge, &mut self.rng, out);
+                    f.damage(b, at, fling, &edge, &mut self.rng, out);
                 }
             }
         }
@@ -355,7 +360,7 @@ impl World {
                     let at = o + d * t;
                     out.ev.push(Ev::Cut(at));
                     out.ev.push(Ev::Sound(super::knock(m, false), at, 0.8));
-                    self.hoard[k].damage(b, at, push, &BLADE, &mut self.rng, out);
+                    self.hoard[k].damage(b, at, fling, &BLADE, &mut self.rng, out);
                 }
             }
         }

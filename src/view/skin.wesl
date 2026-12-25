@@ -2,7 +2,8 @@
 // nello spazio del pezzo, così restano ferme mentre il pezzo si muove.
 import bevy_pbr::render::{
     mesh_view_bindings::view,
-    forward_io::{VertexOutput, FragmentOutput},
+    forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex},
+    view_transformations::position_world_to_clip,
     mesh_functions,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -26,6 +27,39 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> dents: Dents;
+
+// ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
+struct Dents {
+    count: vec4<f32>,
+    at: array<vec4<f32>, 12>,
+    dir: array<vec4<f32>, 12>,
+}
+// 1 carne, 0 pietra e metallo; l'osso segue appena, perché ci sta piantato dentro
+fn soft(m: f32) -> f32 {
+    let k = u32(m + 0.5);
+    if (k == 1u || k == 4u) { return 0.35; }
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u));
+}
+// Quanto si sposta il punto p, sommando tutte le botte recenti.
+fn give(p: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var k = 0; k < i32(dents.count.x); k++) {
+        let at = dents.at[k];
+        let deep = dents.dir[k].w;
+        let d = distance(p, at.xyz);
+        let wide = 0.10 + deep * 1.7;
+        if (d > wide * 5.0) { continue; }
+        let t = at.w;
+        // rientra subito, poi rimbalza in fuori e si spegne
+        let hole = exp(-d * d / (wide * wide)) * exp(-7.0 * t) * cos(t * 24.0) * smoothstep(-0.01, 0.02, t);
+        // l'onda parte dal bordo e si allarga
+        let run = d - t * 2.6;
+        let ring = sin(run * 5.0 / wide) * exp(-run * run / (wide * wide * 1.4)) * exp(-5.0 * t) * smoothstep(0.0, wide, d) * 0.55;
+        sum += deep * (dents.dir[k].xyz * hole + normalize(p - at.xyz + vec3<f32>(0.0001)) * ring);
+    }
+    return sum;
+}
 
 const STONE: u32 = 9u;
 const GROUND: u32 = 20u;
@@ -129,6 +163,38 @@ fn brick(p: vec2<f32>) -> vec3<f32> {
     let col = floor(x);
     let e = min(min(x - col, col + 1.0 - x) * 0.8, min(q.y / 0.4 - row, row + 1.0 - q.y / 0.4) * 0.4);
     return vec3<f32>(smoothstep(0.006, 0.040, e), col, row);
+}
+
+@vertex
+fn vertex(packed: Vertex) -> VertexOutput {
+    let v = decompress_vertex(packed, packed.instance_index);
+    let m = mesh_functions::get_world_from_local(packed.instance_index);
+    var out: VertexOutput;
+    var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
+    var n = mesh_functions::mesh_normal_local_to_world(v.normal, packed.instance_index);
+    if (dents.count.x > 0.0) {
+        let much = soft(v.color.r);
+        if (much > 0.0) {
+            // la luce deve vedere l'onda: la normale si rifà da due punti vicini
+            let a = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.8)));
+            let b = cross(n, a);
+            let g = give(world.xyz) * much;
+            let e = 0.02;
+            let ta = a * e + give(world.xyz + a * e) * much - g;
+            let tb = b * e + give(world.xyz + b * e) * much - g;
+            let c = cross(ta, tb);
+            n = normalize(c * sign(dot(c, n)) + n * 1e-6);
+            world += vec4<f32>(g, 0.0);
+        }
+    }
+    out.world_position = world;
+    out.world_normal = n;
+    out.position = position_world_to_clip(world.xyz);
+    out.uv = v.uv;
+    out.uv_b = v.uv_b;
+    out.color = v.color;
+    out.instance_index = packed.instance_index;
+    return out;
 }
 
 @fragment
