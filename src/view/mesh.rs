@@ -4,12 +4,13 @@
 use super::skin::GROUND;
 use crate::sim::Body;
 use crate::sim::matter::{Break, of};
-use crate::sim::voxel::{Grid, is_stone, mat};
+use crate::sim::voxel::{Form, Grid, RES, is_stone, mat};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::tasks::{ComputeTaskPool, TaskPool};
+use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, TaskPool, futures::check_ready};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Quanto la forma delle cose lavorate segue i cubetti: 0 = curva continua, 1 = tagli netti a 45 e 90 gradi.
 const CUT: f32 = 0.55;
@@ -17,9 +18,13 @@ const CUT: f32 = 0.55;
 const EDGE: f32 = 0.4;
 /// Passate che distendono la superficie; la sabbia ne prende una in più.
 const RELAX: usize = 4;
+/// Quanto la sabbia può sbordare dai suoi cubetti prima di sparire nel terreno.
+const SKIRT: i32 = 4;
+/// Margine delle ombre attorno a un blocco.
+const SHADE: i32 = SKIRT + 3;
 /// Cubetti attorno a un blocco che possono cambiarne la superficie; la sabbia sfumata ne guarda qualcuno in più.
 fn reach(g: &Grid) -> i32 {
-    RELAX as i32 + if g.cells.contains(&mat::EARTH) { 7 } else { 4 }
+    RELAX as i32 + if g.cells.contains(&mat::EARTH) { 4 + SKIRT } else { 4 }
 }
 /// Lato, in cubetti, dei blocchi rifatti uno per uno.
 pub const BLOCK: i32 = 20;
@@ -74,7 +79,9 @@ pub fn blocks(g: &Grid) -> Vec<(IVec3, IVec3)> {
 /// Quali blocchi sono cambiati rispetto a prima.
 pub fn stale(g: &Grid, old: &Grid) -> Vec<bool> {
     let list = blocks(g);
-    if g.dims != old.dims {
+    // con la sabbia i punti fitti valgono per tutto il pezzo
+    let dune = g.cells.contains(&mat::EARTH) && broken(g, IVec3::ZERO, g.dims) != broken(old, IVec3::ZERO, g.dims);
+    if g.dims != old.dims || dune {
         return vec![true; list.len()];
     }
     let mut out = vec![false; list.len()];
@@ -105,13 +112,53 @@ pub fn stale(g: &Grid, old: &Grid) -> Vec<bool> {
 /// Attorno al blocco si calcola un margine, così i blocchi vicini combaciano senza giunture.
 /// Il vetro si vede attraverso, quindi ha una mesh a parte (`glass`).
 pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
+    let fine = match &g.form {
+        None => false,
+        Some((f, _)) if !f.boxy() => true,
+        // i blocchi squadrati e intatti sono già esatti: i punti fitti servono dove c'è una rottura
+        Some(_) if g.cells.contains(&mat::EARTH) => broken(g, IVec3::ZERO, g.dims),
+        Some(_) => broken(g, lo - reach(g), hi + reach(g)),
+    };
+    surface(g, glass, lo, hi, if fine { RES } else { 1 })
+}
+
+/// C'è qualcosa di rotto o incrinato tra `lo` e `hi`? La sabbia non conta, si muove da sola.
+fn broken(g: &Grid, lo: IVec3, hi: IVec3) -> bool {
+    let Some((form, start)) = &g.form else { return false };
+    let (lo, hi) = (lo.max(IVec3::ZERO), hi.min(g.dims));
+    (lo.z..hi.z).any(|z| {
+        (lo.y..hi.y).any(|y| {
+            (lo.x..hi.x).any(|x| {
+                let c = IVec3::new(x, y, z);
+                g.hurt(c) > 0.02 && !matches!(form.cell(c + *start), 0 | mat::EARTH)
+            })
+        })
+    })
+}
+
+/// `s` = punti lungo il lato di un cubetto.
+fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> {
+    let form = g.form.as_ref().filter(|_| s > 1);
     let reach = reach(g);
+    let sand = !glass && g.cells.contains(&mat::EARTH);
+    let first = IVec3::from_array([0, 1, 2].map(|a| match lo[a] {
+        0 => -if sand { SKIRT * s } else { 1 },
+        l => l * s,
+    }));
+    let last = IVec3::from_array([0, 1, 2].map(|a| hi[a] * s + if sand && hi[a] == g.dims[a] { SKIRT * s } else { 0 }));
+    let (lo, hi) = (lo * s, hi * s);
+    let reach = if s > 1 && sand { reach + SKIRT * s } else { reach };
     let base = lo - reach;
     let n = hi - lo + 2 * reach;
     let at = |c: IVec3| (c.x + n.x * (c.y + n.y * c.z)) as usize;
     let mut dens = vec![0.0f32; (n.x * n.y * n.z) as usize];
     let (from, to) = (base.max(IVec3::ZERO), (base + n).min(g.dims));
     let mut any = false;
+    let mut skin = vec![0u8; if s > 1 { dens.len() } else { 0 }];
+    if let Some((form, start)) = form {
+        any = carved(g, form, *start, glass, base, n, &mut dens, &mut skin);
+    }
+    let (from, to) = if form.is_some() { (IVec3::ZERO, IVec3::ZERO) } else { (from, to) };
     for z in from.z..to.z {
         for y in from.y..to.y {
             for x in from.x..to.x {
@@ -129,30 +176,43 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
     if !any {
         return None;
     }
-    if !glass && g.cells.contains(&mat::EARTH) {
+    if sand && s == 1 {
         heap(g, base, n, &mut dens);
+    } else if sand {
+        // il mucchio è morbido: basta sfumarlo dai cubetti
+        let lo = base.div_euclid(IVec3::splat(s)) - 7;
+        let m = (base + n).div_euclid(IVec3::splat(s)) + 8 - lo;
+        let mut soft = vec![0.0; (m.x * m.y * m.z) as usize];
+        heap(g, lo, m, &mut soft);
+        for (i, v) in dens.iter_mut().enumerate() {
+            let i = i as i32;
+            let c = base + IVec3::new(i % n.x, i / n.x % n.y, i / (n.x * n.y));
+            let q = (c.as_vec3() + 0.5) / s as f32 - 0.5 - lo.as_vec3();
+            let w = mix(q, |c| soft[(c.x + m.x * (c.y + m.y * c.z)) as usize]);
+            *v = v.max(w);
+        }
     }
-    let d = |c: IVec3| dens[at(c)];
+    let full: Vec<u8> = dens.iter().map(|v| (*v > 0.5) as u8).collect();
 
+    let near: [usize; 8] = std::array::from_fn(|k| at(corner(k)));
     let mut ids = vec![u32::MAX; dens.len()];
     let mut verts: Vec<Vert> = vec![];
     for z in 0..n.z - 1 {
         for y in 0..n.y - 1 {
             for x in 0..n.x - 1 {
                 let b = IVec3::new(x, y, z);
-                let v: [f32; 8] = std::array::from_fn(|k| d(b + corner(k)));
-                let inside = v.iter().filter(|v| **v > 0.5).count();
+                let i = at(b);
+                let inside: u8 = near.iter().map(|k| full[i + k]).sum();
                 if inside == 0 || inside == 8 {
                     continue;
                 }
-                ids[at(b)] = verts.len() as u32;
-                verts.push(vert(g, b + base, &v, inside));
+                ids[i] = verts.len() as u32;
+                verts.push(vert(g, b + base, s, &near.map(|k| dens[i + k]), inside as usize));
             }
         }
     }
 
     // una faccia per ogni coppia di vicini divisi dal bordo; `mine` se tocca a questo blocco
-    let first = IVec3::from_array([0, 1, 2].map(|a| if lo[a] == 0 { -1 } else { lo[a] }));
     let mut quads: Vec<[u32; 4]> = vec![];
     let mut mine: Vec<bool> = vec![];
     let mut own = false;
@@ -160,20 +220,24 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         for y in 1..n.y - 1 {
             for x in 1..n.x - 1 {
                 let c = IVec3::new(x, y, z);
-                let here = d(c) > 0.5;
+                let i = at(c);
+                let here = full[i];
+                if [near[1], near[2], near[4]].iter().all(|k| full[i + k] == here) {
+                    continue;
+                }
                 for (a, u, w) in
                     [(IVec3::X, IVec3::Y, IVec3::Z), (IVec3::Y, IVec3::Z, IVec3::X), (IVec3::Z, IVec3::X, IVec3::Y)]
                 {
-                    if here == (d(c + a) > 0.5) {
+                    if here == full[at(c + a)] {
                         continue;
                     }
                     let q = [c - u - w, c - w, c, c - u].map(|q| ids[at(q)]);
                     if q.contains(&u32::MAX) {
                         continue;
                     }
-                    quads.push(if here { q } else { [q[0], q[3], q[2], q[1]] });
+                    quads.push(if here == 1 { q } else { [q[0], q[3], q[2], q[1]] });
                     let c = c + base;
-                    mine.push(c.cmpge(first).all() && c.cmplt(hi).all());
+                    mine.push(c.cmpge(first).all() && c.cmplt(last).all());
                     own |= mine[mine.len() - 1];
                 }
             }
@@ -192,25 +256,37 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         })
         .collect();
     let fan = Fan::new(&quads, verts.len());
+    let unit = |v: &[Vec3]| -> Vec<Vec3> { v.iter().map(|v| v.normalize_or_zero()).collect() };
+    let side = unit(&flat);
+    // servono solo le facce attorno a quelle di questo blocco
+    let mut used = vec![false; verts.len()];
+    quads.iter().zip(&mine).filter(|x| *x.1).for_each(|x| x.0.iter().for_each(|k| used[*k as usize] = true));
     let crease: Vec<f32> =
         quads.iter().map(|q| q.iter().map(|&k| verts[k as usize].crease).sum::<f32>() / 4.0).collect();
     // ogni faccia si allinea alle vicine che guardano quasi dove guarda lei: spariscono i gradini, restano gli spigoli
     let even: Vec<Vec3> = (0..quads.len())
         .map(|f| {
+            if !quads[f].iter().any(|k| used[*k as usize]) {
+                return Vec3::ZERO;
+            }
             let mut sum = Vec3::ZERO;
             for k in quads[f] {
-                sum += fan.blend(k, f, &flat, &crease);
+                sum += fan.blend(k, f, &flat, &side, &crease);
             }
             sum.normalize_or(flat[f].normalize_or(Vec3::Y)) * flat[f].length()
         })
         .collect();
 
+    let side = unit(&even);
     let mut paint: Vec<Option<Paint>> = verts.iter().map(|_| None).collect();
+    let span = hi.div_euclid(IVec3::splat(s)) - lo.div_euclid(IVec3::splat(s)) + 2 * SHADE;
+    let mut shade = vec![f32::NAN; (span.x * span.y * span.z) as usize];
+    let corner0 = lo.div_euclid(IVec3::splat(s)) - SHADE;
     let mut b = Buf::default();
     for (f, q) in quads.iter().enumerate().filter(|(f, _)| mine[*f]) {
-        let nor = q.map(|k| fan.blend(k, f, &even, &crease).normalize_or(Vec3::Y));
+        let nor = q.map(|k| fan.blend(k, f, &even, &side, &crease).normalize_or(Vec3::Y));
         let v = q.map(|k| &verts[k as usize]);
-        let s = b.pos.len() as u32;
+        let s0 = b.pos.len() as u32;
         if glass {
             for (v, n) in v.iter().zip(nor) {
                 b.pane(v.pos + g.home, n);
@@ -220,8 +296,24 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
                 let c = verts[*k as usize].cell;
                 paint[*k as usize].get_or_insert_with(|| Paint {
                     // tra i granelli non ci sono incavi: le ombre le fa la forma del mucchio
-                    occl: if verts[*k as usize].sand { 0.5 } else { occlusion(g, c + 1) },
-                    mats: blend(g, c),
+                    occl: if verts[*k as usize].sand {
+                        0.5
+                    } else {
+                        if s == 1 {
+                            occlusion(g, c + 1)
+                        } else {
+                            // sfumo tra gli angoli dei cubetti, se no si vedrebbero a chiazze
+                            mix((c + 1).as_vec3() / s as f32, |q| {
+                                let k = q - corner0;
+                                let v = &mut shade[(k.x + span.x * (k.y + span.y * k.z)) as usize];
+                                if v.is_nan() {
+                                    *v = occlusion(g, q);
+                                }
+                                *v
+                            })
+                        }
+                    },
+                    mats: if s > 1 { fine(g, c, &skin, base, n) } else { blend(g, c) },
                 });
             }
             let coat = q.map(|k| paint[k as usize].as_ref().unwrap());
@@ -235,12 +327,145 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         // taglio il quadrato lungo la diagonale più corta: meno denti di sega
         let p = v.map(|v| v.pos);
         if p[0].distance_squared(p[2]) <= p[1].distance_squared(p[3]) {
-            b.idx.extend([s, s + 1, s + 2, s, s + 2, s + 3]);
+            b.idx.extend([s0, s0 + 1, s0 + 2, s0, s0 + 2, s0 + 3]);
         } else {
-            b.idx.extend([s + 1, s + 2, s + 3, s + 1, s + 3, s]);
+            b.idx.extend([s0 + 1, s0 + 2, s0 + 3, s0 + 1, s0 + 3, s0]);
         }
     }
     b.mesh()
+}
+
+/// Media di `f` tra gli otto punti attorno a `q`.
+fn mix(q: Vec3, mut f: impl FnMut(IVec3) -> f32) -> f32 {
+    let b = q.floor();
+    let t = q - b;
+    let b = b.as_ivec3();
+    let mut sum = 0.0;
+    for k in 0..8 {
+        let o = corner(k);
+        let w = Vec3::select(o.cmpeq(IVec3::ONE), t, 1.0 - t);
+        let w = w.x * w.y * w.z;
+        if w > 0.0 {
+            sum += w * f(b + o);
+        }
+    }
+    sum
+}
+
+/// Come si rompe la materia `m`: di quanto si sposta il taglio in `p` (cubetti del pezzo intero).
+fn grain(m: u8, p: Vec3) -> Vec3 {
+    let long = match m {
+        mat::WOOD => Vec3::Y,
+        mat::WOOD_X => Vec3::X,
+        mat::WOOD_Z => Vec3::Z,
+        _ => {
+            // spacca a scaglie: chi sta nella stessa scaglia si sposta insieme
+            if !(is_stone(m) || matches!(m, mat::PLATE | mat::BONE | mat::CONCRETE | mat::SCORCH)) {
+                return Vec3::ZERO;
+            }
+            let v = |s: u32| mix(p * 0.7, |c| crate::sim::voxel::hash3(c, s)) - 0.5;
+            return vec3(v(31), v(32), v(33)) * 0.8;
+        }
+    };
+    // il legno si strappa a schegge: ogni fibra finisce a un'altezza sua
+    let q = (p * RES as f32).floor() * (1.0 - long);
+    long * (crate::sim::voxel::hash3(q.as_ivec3(), 34) - 0.5) * 3.0
+}
+
+/// Riempie `dens` con la forma vera, tolto ciò che è rotto. Dove il pezzo è intatto la superficie è quella esatta;
+/// dove è rotto comanda il danno dei cubetti, tagliato secondo la materia. Dice se c'è qualcosa.
+fn carved(
+    g: &Grid,
+    form: &Form,
+    start: IVec3,
+    glass: bool,
+    base: IVec3,
+    n: IVec3,
+    dens: &mut [f32],
+    skin: &mut [u8],
+) -> bool {
+    let own = |m: u8| !matches!(m, 0 | mat::EARTH) && (m == mat::GLASS) == glass;
+    let s = IVec3::splat(RES);
+    // quanto resta di ogni cubetto: 1 = intatto
+    const PAD: i32 = 4;
+    let lo = base.div_euclid(s) - PAD;
+    let m = (base + n).div_euclid(s) + PAD + 1 - lo;
+    let step = [1, m.x, m.x * m.y].map(|k| k as usize);
+    let cell = |i: usize| {
+        let i = i as i32;
+        lo + IVec3::new(i % m.x, i / m.x % m.y, i / (m.x * m.y))
+    };
+    let mut left: Vec<f32> = (0..(m.x * m.y * m.z) as usize)
+        .map(|i| {
+            let c = cell(i);
+            match (own(g.get(c)), own(form.cell(c + start))) {
+                (_, false) => f32::NAN,
+                (false, _) => 0.0,
+                _ => 1.0 - 0.5 * g.hurt(c).min(1.0),
+            }
+        })
+        .collect();
+    if !left.iter().any(|v| *v > 0.0) {
+        return false;
+    }
+    // il vuoto originale prende il valore di chi gli sta accanto, così non rosicchia i bordi intatti
+    let sides = |i: usize| step.into_iter().flat_map(move |d| [i.wrapping_sub(d), i + d]);
+    for _ in 0..3 {
+        let old = left.clone();
+        for i in 0..left.len() {
+            if old[i].is_nan() {
+                let (mut sum, mut k) = (0.0, 0.0);
+                for v in sides(i).filter_map(|j| old.get(j)).filter(|v| !v.is_nan()) {
+                    sum += v;
+                    k += 1.0;
+                }
+                if k > 0.0 {
+                    left[i] = sum / k;
+                }
+            }
+        }
+    }
+    left.iter_mut().filter(|v| v.is_nan()).for_each(|v| *v = 1.0);
+    // lontano dai danni non c'è niente da calcolare
+    let mut near: Vec<bool> = left.iter().map(|v| *v < 1.0).collect();
+    for _ in 0..3 {
+        let old = near.clone();
+        for i in 0..near.len() {
+            near[i] |= sides(i).any(|j| old.get(j) == Some(&true));
+        }
+    }
+    let id = |c: IVec3| (c.x + m.x * (c.y + m.y * c.z)) as usize;
+    let mut i = 0;
+    for z in 0..n.z {
+        for y in 0..n.y {
+            for x in 0..n.x {
+                let c = base + IVec3::new(x, y, z);
+                let (d, k) = form.at(c + start * RES);
+                let whole = if d > 0.0 && !own(k) { 0.0 } else { d * 0.25 + 0.5 };
+                if whole > 0.0 {
+                    let b = c.div_euclid(s);
+                    // bruciato o caduto: qui comanda il cubetto
+                    let now = g.get(b);
+                    skin[i] = match if now == form.cell(b + start) { k } else { now } {
+                        m if is_stone(m) => mat::STONE,
+                        m => m,
+                    };
+                    // fuori non c'è niente da togliere
+                    dens[i] = if whole > 0.5 && near[id(b - lo)] {
+                        let q = (c.as_vec3() + 0.5) / RES as f32;
+                        let cut =
+                            grain(form.cell(b + start), q + start.as_vec3()).clamp(Vec3::splat(-1.5), Vec3::splat(1.5));
+                        // una scheggia deve sembrare spessa, non di carta
+                        whole.min(mix(q - 0.5 + cut - lo.as_vec3(), |c| left[id(c)]) + 0.08)
+                    } else {
+                        whole
+                    };
+                }
+                i += 1;
+            }
+        }
+    }
+    true
 }
 
 /// Il vuoto `c` confina con qualcosa di lavorato.
@@ -261,26 +486,34 @@ fn heap(g: &Grid, base: IVec3, n: IVec3, dens: &mut [f32]) {
             (g.get(c) != 0 || c.y < 0) as i32 as f32
         })
         .collect();
-    let mut near: Vec<f32> = (0..dens.len()).map(|i| (g.get(cell(i)) == mat::EARTH) as i32 as f32).collect();
-    for step in [1, n.x, n.x * n.y].map(|s| s as usize) {
-        for v in [&mut full, &mut near] {
-            for _ in 0..3 {
-                let old = v.clone();
-                for i in step..old.len() - step {
-                    v[i] = 0.25 * old[i - step] + 0.5 * old[i] + 0.25 * old[i + step];
-                }
+    let steps = [1, n.x, n.x * n.y].map(|s| s as usize);
+    for step in steps {
+        for _ in 0..3 {
+            let old = full.clone();
+            for i in step..old.len() - step {
+                full[i] = 0.25 * old[i - step] + 0.5 * old[i] + 0.25 * old[i + step];
             }
         }
     }
+    // la sabbia sborda solo dove non c'è una parete di mezzo
+    let mut near: Vec<bool> = (0..dens.len()).map(|i| g.get(cell(i)) == mat::EARTH).collect();
+    for _ in 0..=SKIRT {
+        let old = near.clone();
+        for i in 0..near.len() {
+            near[i] |=
+                g.get(cell(i)) == 0 && steps.iter().any(|s| old.get(i + s) == Some(&true) || i >= *s && old[i - s]);
+        }
+    }
     for i in 0..dens.len() {
-        let m = g.get(cell(i));
-        if m == mat::EARTH || m == 0 && near[i] > 0.05 && cell(i).y >= 0 {
-            dens[i] = full[i];
+        // appena più bassa del vero: lontano dal mucchio passa sotto il terreno, e il bordo è dove lo incontra
+        if near[i] {
+            dens[i] = full[i] - 0.05;
         }
     }
 }
 
-fn vert(g: &Grid, cell: IVec3, v: &[f32; 8], inside: usize) -> Vert {
+/// `cell` è in punti: `s` per ogni cubetto.
+fn vert(g: &Grid, cell: IVec3, s: i32, v: &[f32; 8], inside: usize) -> Vert {
     let (mut sum, mut hits) = (Vec3::ZERO, 0.0);
     // media per asse: su una scatola cade esattamente sullo spigolo
     let (mut axis, mut each) = (Vec3::ZERO, Vec3::ZERO);
@@ -296,7 +529,10 @@ fn vert(g: &Grid, cell: IVec3, v: &[f32; 8], inside: usize) -> Vert {
     }
     let mean = sum / hits;
     let edge = Vec3::from_array([0, 1, 2].map(|a| if each[a] > 0.0 { axis[a] / each[a] } else { mean[a] }));
-    let around: [IVec3; 8] = std::array::from_fn(|k| cell + corner(k));
+    let around: [IVec3; 8] = std::array::from_fn(|k| (cell + corner(k)).div_euclid(IVec3::splat(s)));
+    if let Some((form, start)) = g.form.as_ref().filter(|_| s > 1) {
+        return exact(g, form, *start, cell, mean, edge, &around);
+    }
     let whole = around.iter().all(|c| crisp(g, *c));
     let solid = around.iter().any(|c| made(g.get(*c)));
     let sand = around.iter().any(|c| g.get(*c) == mat::EARTH);
@@ -317,6 +553,33 @@ fn vert(g: &Grid, cell: IVec3, v: &[f32; 8], inside: usize) -> Vert {
         crease,
         torn,
     }
+}
+
+/// Vertice sulla forma vera: dove il pezzo è intatto resta fermo.
+fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec3, around: &[IVec3; 8]) -> Vert {
+    let torn = around.iter().map(|c| (g.hurt(*c) * 3.0).min(1.0)).sum::<f32>() / 8.0;
+    let sand = around.iter().any(|c| g.get(*c) == mat::EARTH);
+    let hard = around.iter().enumerate().any(|(k, c)| {
+        let m = form.at(cell + corner(k) + start * RES).1;
+        g.get(*c) != 0 && (made(m) || matches!(m, mat::PLATE | mat::BONE))
+    });
+    let whole = torn < 0.02 && !sand;
+    let (soft, crease) = match (whole, hard) {
+        (true, true) => (0.0, if form.boxy() { 0.80 } else { 0.70 }),
+        (true, false) => (0.0, 0.10),
+        (_, true) => (0.35, 0.45),
+        _ => (0.55, if sand { -0.3 } else { 0.10 }),
+    };
+    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / RES as f32;
+    // l'ammaccatura sfuma da un cubetto all'altro
+    let bend = if around.iter().any(|c| g.bent(*c) != Vec3::ZERO) {
+        let part = |f: &dyn Fn(IVec3) -> f32| mix(at - 0.5, f);
+        let full = part(&|c| (g.get(c) != 0) as u8 as f32).max(0.05);
+        Vec3::from_array([0, 1, 2].map(|a| part(&|c| g.bent(c)[a]))) / full
+    } else {
+        Vec3::ZERO
+    };
+    Vert { pos: g.origin + (at + bend) * g.size, cell, soft, sand, crease, torn }
 }
 
 /// Distende la superficie. Le passate pari spingono in fuori quanto le dispari tirano in dentro: le punte non si ritirano.
@@ -368,13 +631,13 @@ impl Fan {
         Fan { start, faces }
     }
     /// Verso medio delle facce attorno a `k` che non formano uno spigolo con la faccia `f`.
-    fn blend(&self, k: u32, f: usize, nor: &[Vec3], crease: &[f32]) -> Vec3 {
-        let me = nor[f].normalize_or_zero();
+    fn blend(&self, k: u32, f: usize, nor: &[Vec3], unit: &[Vec3], crease: &[f32]) -> Vec3 {
+        let me = unit[f];
         let around = &self.faces[self.start[k as usize] as usize..self.start[k as usize + 1] as usize];
         let mut sum = Vec3::ZERO;
         for &j in around {
             let n = nor[j as usize];
-            let c = n.normalize_or_zero().dot(me);
+            let c = unit[j as usize].dot(me);
             let lim = (crease[f] + crease[j as usize]) * 0.5;
             // pesa meno chi è vicino al limite: niente scatti tra un punto e il prossimo
             sum += n * ((c - lim) / (0.25 * (1.0 - lim))).clamp(0.0, 1.0);
@@ -398,6 +661,41 @@ fn occlusion(g: &Grid, q: IVec3) -> f32 {
     near + (far - 0.5).max(0.0) * 0.6 + hurt * 0.14
 }
 
+/// Come `blend`, ma sui punti della forma vera (`skin`): il confine tra placca e pelle è netto.
+fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4] {
+    // exp(-1.1 d²) per distanze di mezzo punto e di uno e mezzo
+    const W: [f32; 4] = [0.0842, 0.7596, 0.7596, 0.0842];
+    let mut out = [(0u8, 0.0f32); 4];
+    let mut add = |m: u8, w: f32| {
+        if w > 0.0
+            && let Some(s) = out.iter_mut().find(|s| s.0 == m || s.0 == 0)
+        {
+            *s = (m, s.1 + w);
+        }
+    };
+    let c = b - base - 1;
+    for z in 0..4 {
+        for y in 0..4 {
+            let row = (c.x + n.x * (c.y + y + n.y * (c.z + z))) as usize;
+            for x in 0..4 {
+                let m = skin[row + x as usize];
+                if m == 0 {
+                    continue;
+                }
+                let w = W[x as usize] * W[y as usize] * W[z as usize];
+                let blood = if matches!(m, mat::PLATE | mat::TAR | mat::BONE) {
+                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(IVec3::splat(RES))).min(0.75)
+                } else {
+                    0.0
+                };
+                add(m, w * (1.0 - blood));
+                add(mat::FLESH, w * blood);
+            }
+        }
+    }
+    if out[0].0 == 0 { blend(g, b.div_euclid(IVec3::splat(RES))) } else { out }
+}
+
 /// I quattro materiali più presenti attorno a un vertice; `b` è il primo degli otto cubetti.
 fn blend(g: &Grid, b: IVec3) -> [(u8, f32); 4] {
     let mut out = [(0u8, 0.0f32); 4];
@@ -419,6 +717,9 @@ fn blend(g: &Grid, b: IVec3) -> [(u8, f32); 4] {
                 *s = (m, s.1 + w);
             }
         }
+    }
+    if out[0].0 == 0 && g.cells.contains(&mat::EARTH) {
+        out[0] = (mat::EARTH, 1.0);
     }
     out
 }
@@ -534,7 +835,13 @@ impl Buf {
 
 /// Com'era un pezzo l'ultima volta che ne ho fatto la superficie.
 pub struct Shape {
-    grid: Grid,
+    grid: Arc<Grid>,
+    /// Blocchi ancora da rifare.
+    wait: Vec<bool>,
+    /// Quante volte ogni blocco è stato rifatto: un risultato in ritardo non copre uno più nuovo.
+    turn: Vec<u32>,
+    /// Blocchi in lavorazione in sottofondo.
+    busy: Vec<(usize, u32, Task<Vec<Fresh>>)>,
     /// Quando.
     time: f32,
 }
@@ -551,35 +858,74 @@ pub struct Fresh {
     pub mesh: Option<Mesh>,
 }
 
-/// Rifà solo i blocchi cambiati, tutti insieme su più processori.
+/// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
+const PACE: usize = 3;
+
+/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
 pub fn refresh<'a>(bodies: impl Iterator<Item = &'a Body>, seen: &mut HashMap<u32, Shape>, time: f32) -> Vec<Fresh> {
+    let mut out = vec![];
     let mut jobs = vec![];
     for b in bodies {
         let g = &b.grid;
-        let old = seen.get(&b.id);
-        if let Some(o) = old {
-            // braci e cenere possono aspettare qualche fotogramma, i colpi no
-            let slow = g.soot != o.grid.soot && (time - o.time).abs() > 0.12;
-            if g.rev == o.grid.rev && !slow {
+        let list = blocks(g);
+        let fresh = seen.get(&b.id).is_none_or(|o| o.grid.dims != g.dims);
+        let o = seen.entry(b.id).or_insert_with(|| Shape {
+            grid: Arc::new(g.clone()),
+            wait: vec![],
+            turn: vec![],
+            busy: vec![],
+            time,
+        });
+        if fresh {
+            o.busy.clear();
+        }
+        let turn = &o.turn;
+        o.busy.retain_mut(|(k, t, task)| match check_ready(task) {
+            Some(done) => {
+                if turn[*k] == *t {
+                    out.extend(done);
+                }
+                false
+            }
+            None => true,
+        });
+        // anche dove il vetro è finito: la sua vecchia superficie va tolta
+        let panes = g.form.as_ref().is_some_and(|(f, _)| f.has(mat::GLASS));
+        if fresh {
+            o.wait = vec![true; list.len()];
+            o.turn = vec![0; list.len()];
+        } else if g.rev != o.grid.rev || g.soot != o.grid.soot && (time - o.time).abs() > 0.12 {
+            o.wait.iter_mut().zip(stale(g, &o.grid)).for_each(|(w, s)| *w |= s);
+            (o.grid, o.time) = (Arc::new(g.clone()), time);
+        }
+        let kinds = if panes { 2 } else { 1 };
+        for (k, (lo, hi)) in list.into_iter().enumerate() {
+            if !o.wait[k] {
                 continue;
             }
-        }
-        let stale = old.map(|o| stale(g, &o.grid));
-        for (k, (lo, hi)) in blocks(g).into_iter().enumerate() {
-            if stale.as_ref().is_none_or(|s| s[k]) {
-                jobs.push((b.id, k, false, g, lo, hi));
-                if g.cells.contains(&mat::GLASS) || old.is_some_and(|o| o.grid.cells.contains(&mat::GLASS)) {
-                    jobs.push((b.id, k, true, g, lo, hi));
+            let id = b.id;
+            let make = move |g: &Grid, glass| Fresh { id, block: k, glass, mesh: region(g, glass, lo, hi) };
+            if !fresh {
+                if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
+                    continue;
                 }
+                let g = o.grid.clone();
+                let task = async move { (0..kinds).map(|n| make(&g, n == 1)).collect() };
+                let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task);
+                o.busy.push((k, o.turn[k] + 1, task));
+            } else {
+                jobs.extend((0..kinds).map(|n| (g, make, n == 1)));
             }
+            o.wait[k] = false;
+            o.turn[k] += 1;
         }
-        seen.insert(b.id, Shape { grid: g.clone(), time });
     }
-    ComputeTaskPool::get_or_init(TaskPool::default).scope(|s| {
-        for (id, block, glass, g, lo, hi) in jobs {
-            s.spawn(async move { Fresh { id, block, glass, mesh: region(g, glass, lo, hi) } });
+    out.extend(ComputeTaskPool::get_or_init(TaskPool::default).scope(|s| {
+        for (g, make, glass) in jobs {
+            s.spawn(async move { make(g, glass) });
         }
-    })
+    }));
+    out
 }
 
 #[cfg(test)]
@@ -596,7 +942,7 @@ mod tests {
             let m = build(&g, false).unwrap();
             for v in m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap() {
                 let c = ((Vec3::from(*v) - g.origin) / g.size).floor().as_ivec3();
-                assert!(block(-1, 1).any(|o| g.get(c + o) != 0), "vertice nel vuoto");
+                assert!(block(-1, 1).any(|o| g.get(c + o) != 0), "vertice nel vuoto: {v:?}, {c}");
             }
         }
     }
@@ -613,11 +959,13 @@ mod tests {
                 .map(|(p, n)| std::array::from_fn(|k| if k < 3 { p[k] * 2e3 } else { n[k - 3] * 50.0 }.round() as i32))
                 .collect()
         };
-        for mut g in [crate::sim::prop::shed(), crate::sim::prop::sandbox()] {
+        for mut g in [crate::sim::prop::shed(), crate::sim::prop::sandbox(), build_part(PARTS[0])] {
             g.carve(vec3(1.6, 1.7, 1.6), 0.4, 3.0);
             g.carve(vec3(1.6, 0.5, 2.6), 0.4, 3.0);
-            let mut whole = points(build(&g, false));
-            let mut parts: Vec<_> = blocks(&g).into_iter().flat_map(|(a, b)| points(region(&g, false, a, b))).collect();
+            g.carve(vec3(0.2, 0.6, -0.4), 0.25, 3.0);
+            let mut whole = points(surface(&g, false, IVec3::ZERO, g.dims, RES));
+            let mut parts: Vec<_> =
+                blocks(&g).into_iter().flat_map(|(a, b)| points(surface(&g, false, a, b, RES))).collect();
             assert!(blocks(&g).len() > 4);
             whole.sort_unstable();
             parts.sort_unstable();

@@ -188,7 +188,12 @@ impl Demon {
     pub fn new(pos: Vec3, yaw: f32, mode: Mode, ids: &mut u32) -> Demon {
         // Le griglie sono sempre uguali: le costruisco una volta sola.
         static MODEL: std::sync::OnceLock<Vec<Grid>> = std::sync::OnceLock::new();
-        let model = MODEL.get_or_init(|| PARTS.iter().map(|p| build_part(*p)).collect());
+        let model = MODEL.get_or_init(|| {
+            std::thread::scope(|s| {
+                let jobs: Vec<_> = PARTS.iter().map(|p| s.spawn(|| build_part(*p))).collect();
+                jobs.into_iter().map(|j| j.join().unwrap()).collect()
+            })
+        });
         let parts = PARTS.map(|p| {
             let grid = model[p as usize].clone();
             *ids += 1;

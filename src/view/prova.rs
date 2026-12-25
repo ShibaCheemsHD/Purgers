@@ -33,7 +33,7 @@ pub fn from_args() -> Option<Script> {
         "nucleo" => vec![100, 300, 345, 480],
         "muro" => vec![60, 130, 190, 330],
         "sfonda" => vec![70, 118, 130, 190],
-        "stile" => vec![60, 66, 72, 78, 200, 206],
+        "stile" => vec![48, 60, 66, 72, 78, 200, 206],
         "cede" => (40..260).step_by(10).collect(),
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
@@ -255,6 +255,11 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             let d = &v.sim.demon;
             let (c, r) = (d.pos + Vec3::Y * 1.45, Quat::from_rotation_y(d.yaw));
             match f {
+                ..=48 => {
+                    // la spalla con i corni, da vicino
+                    let to = d.pos + r * vec3(-1.0, 2.15, 0.0);
+                    l.fixed = look(to + r * vec3(-1.2, 0.35, -2.2), to, 0.62);
+                }
                 52..=60 => l.fixed = look(c + r * vec3(-3.4, 0.9, -5.2), c, 0.62),
                 61..=66 => l.fixed = look(c + r * vec3(0.0, 0.0, -6.0), c, 0.62),
                 67..=72 => l.fixed = look(c + r * vec3(-6.0, 0.0, 0.0), c, 0.62),

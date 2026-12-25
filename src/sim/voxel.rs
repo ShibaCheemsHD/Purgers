@@ -2,6 +2,7 @@
 use super::matter::{self, Break, Matter};
 use bevy::math::{IVec3, Vec3};
 use rapier3d::prelude::Pose;
+use std::sync::Arc;
 
 /// Materiali. 0 = vuoto.
 pub mod mat {
@@ -88,6 +89,48 @@ fn voronoi(p: Vec3, seed: u32) -> IVec3 {
     best.1
 }
 
+/// Quanti punti della forma vera ci sono lungo il lato di un cubetto.
+pub const RES: i32 = 2;
+
+/// La forma vera di un pezzo, più fine dei cubetti: i cubetti dicono cosa è rotto, questa com'era fatto.
+pub struct Form {
+    dims: IVec3,
+    /// Distanza dalla superficie, in punti: positiva dentro, tra -2 e 2. Vuota se il pezzo è fatto di blocchi squadrati.
+    dist: Vec<f32>,
+    mats: Vec<u8>,
+    /// I cubetti com'erano da interi.
+    cells: Vec<u8>,
+}
+impl Form {
+    /// Fatto di blocchi squadrati: la forma vera sono i cubetti stessi.
+    pub fn boxy(&self) -> bool {
+        self.dist.is_empty()
+    }
+    pub fn has(&self, m: u8) -> bool {
+        self.cells.contains(&m)
+    }
+    /// `c` in punti, dall'angolo del pezzo intero.
+    pub fn at(&self, c: IVec3) -> (f32, u8) {
+        if c.cmplt(IVec3::ZERO).any() || c.cmpge(self.dims).any() {
+            return (-2.0, 0);
+        }
+        if self.boxy() {
+            let m = self.cell(c / RES);
+            return (if m == 0 { -0.5 } else { 0.5 }, m);
+        }
+        let i = (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize;
+        (self.dist[i], self.mats[i])
+    }
+    /// Il cubetto `c` quando il pezzo era intero.
+    pub fn cell(&self, c: IVec3) -> u8 {
+        let d = self.dims / RES;
+        if c.cmplt(IVec3::ZERO).any() || c.cmpge(d).any() {
+            return 0;
+        }
+        self.cells[(c.x + d.x * (c.y + d.y * c.z)) as usize]
+    }
+}
+
 #[derive(Clone)]
 pub struct Grid {
     pub dims: IVec3,
@@ -108,6 +151,8 @@ pub struct Grid {
     heat: Vec<f32>,
     /// Cubetti che bruciano e secondi che restano loro.
     fire: Vec<(usize, f32)>,
+    /// Forma vera, se c'è, e dove comincia questo pezzo dentro di lei (in cubetti).
+    pub form: Option<(Arc<Form>, IVec3)>,
     pub count: usize,
     /// Cambia a ogni modifica: la grafica ricostruisce la mesh solo se serve.
     pub rev: u32,
@@ -140,6 +185,7 @@ impl Grid {
             dent: vec![],
             heat: vec![],
             fire: vec![],
+            form: None,
             count: 0,
             rev: 1,
             soot: 0,
@@ -169,6 +215,47 @@ impl Grid {
             };
             g.dens[i] = if solid { v.max(0.54) } else { v.min(0.46) };
         }
+        g.form = Some((
+            Arc::new(Form { dims: g.dims * RES, dist: vec![], mats: vec![], cells: g.cells.clone() }),
+            IVec3::ZERO,
+        ));
+        g
+    }
+
+    /// Come `build`, ma `f` dà anche la distanza dalla superficie (negativa dentro): la forma vera resta con il pezzo.
+    pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32)) -> Grid {
+        let mut g = Grid::build(min, max, size, |p, _| f(p).0);
+        let dims = g.dims * RES;
+        let step = size / RES as f32;
+        let n = (dims.x * dims.y * dims.z) as usize;
+        let (mut dist, mut mats) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for i in 0..n {
+            let (m, d) = f(min + (cell_at(dims, i).as_vec3() + 0.5) * step);
+            dist.push((-d / step).clamp(-2.0, 2.0));
+            mats.push(m);
+        }
+        // le punte più sottili di un cubetto non passano per nessun centro, ma si devono poter colpire
+        for i in 0..g.cells.len() {
+            if g.cells[i] == 0 {
+                let c = g.cell_of(i) * RES;
+                let mut tips = (0..RES.pow(3)).map(|k| {
+                    let q = c + cell_at(IVec3::splat(RES), k as usize);
+                    mats[(q.x + dims.x * (q.y + dims.y * q.z)) as usize]
+                });
+                if tips.any(|m| m == mat::BONE) {
+                    g.cells[i] = mat::BONE;
+                    g.count += 1;
+                }
+            }
+        }
+        // le scaglie lontane da ogni cubetto si vedrebbero senza poterle colpire
+        for i in 0..n {
+            let c = cell_at(dims, i) / RES;
+            if mats[i] != 0 && (0..27).all(|k| g.get(c + cell_at(IVec3::splat(3), k) - 1) == 0) {
+                (dist[i], mats[i]) = (-2.0, 0);
+            }
+        }
+        g.form = Some((Arc::new(Form { dims, dist, mats, cells: g.cells.clone() }), IVec3::ZERO));
         g
     }
 
@@ -606,6 +693,7 @@ impl Grid {
             size: self.size,
             origin: self.origin + lo.as_vec3() * self.size,
             home: self.home,
+            form: self.form.as_ref().map(|(f, at)| (f.clone(), *at + lo)),
             cells: vec![0; n],
             dens: vec![0.0; n],
             wear: vec![0.0; n],
