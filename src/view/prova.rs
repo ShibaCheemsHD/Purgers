@@ -52,8 +52,9 @@ pub fn from_args() -> Option<Script> {
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
         "portale" => {
-            [60, 80, 100, 120, 140, 160, 178, 186, 200, 262].into_iter().chain((340..450).step_by(8)).collect()
+            vec![60, 80, 100, 120, 140, 160, 178, 186, 200, 262]
         }
+        "scoppio" => vec![34, 60, 74, 88, 98, 108, 112, 116, 120, 126, 132, 140],
         "palo" => (70..150).step_by(7).collect(),
         "rigattiere" => vec![48, 54, 60, 66, 72, 78],
         "raccolta" => (40..300).step_by(10).collect(),
@@ -103,9 +104,12 @@ pub fn plugin(app: &mut App) {
                         v.sim.calm = 0.0;
                     }
                 }
-                "portale" => {
+                "portale" | "scoppio" => {
                     v.sim.players[0].pos = vec3(-10.0, 0.0, 9.0);
                     v.sim.open_portal(vec3(-10.0, 0.0, 1.0), std::f32::consts::PI);
+                    if s.name == "scoppio" {
+                        (0..230).for_each(|_| v.sim.step(&[Input::default()]));
+                    }
                 }
                 "rigattiere" => v.sim.spawn_hoarder(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
                 "raccolta" | "corazza" => {
@@ -156,6 +160,7 @@ pub fn plugin(app: &mut App) {
                         | "rito"
                         | "palo"
                         | "portale"
+                        | "scoppio"
                         | "rigattiere"
                         | "raccolta"
                         | "corazza"
@@ -448,15 +453,15 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 l.fixed = Some((Transform::from_translation(m.at + o).looking_at(m.at + Vec3::Y * 0.7, Vec3::Y), 0.95));
             }
         }
-        "portale" => {
+        "portale" | "scoppio" => {
             let p = v.sim.players[0].pos;
             let to = vec3(-10.0, 1.2, 1.0);
-            let o = if f < 330 { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
+            let o = if s.name == "portale" { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
             l.fixed = Some((Transform::from_translation(p + o + Vec3::Y).looking_at(to, Vec3::Y), 0.95));
             if let Some(q) = v.sim.portals.first() {
                 target = q.mid();
             }
-            if f == 336 || f == 340 {
+            if s.name == "scoppio" && (f == 30 || f == 33) {
                 let mut out = Out::default();
                 v.sim.blast(vec3(-10.7, 2.3, 1.3), &mut out);
                 v.sim.ev.append(&mut out.ev);

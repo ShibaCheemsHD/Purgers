@@ -275,7 +275,7 @@ fn fore(p: Vec3) -> (u8, f32) {
     out
 }
 
-fn shapes() -> &'static [Grid; 5] {
+pub(super) fn shapes() -> &'static [Grid; 5] {
     static MODEL: OnceLock<[Grid; 5]> = OnceLock::new();
     MODEL.get_or_init(|| {
         let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 5] = [

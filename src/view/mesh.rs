@@ -1086,7 +1086,9 @@ mod tests {
             let m = blocks(g).into_iter().filter_map(|(lo, hi)| region(g, false, lo, hi));
             m.map(|m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3).sum()
         };
-        println!("TRIANGOLI portale {}, i suoi pezzi {}", tris(&warm[0]), warm[1..].iter().map(tris).sum::<usize>());
+        println!("TRIANGOLI portale {}, i suoi pezzi {}", tris(&warm[0]), warm[1..11].iter().map(tris).sum::<usize>());
+        w.spawn_hoarder(Vec3::ZERO, 0.0, crate::sim::demon::Mode::Dummy);
+        println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI demone {}", w.demon.parts.iter().flatten().map(|p| tris(&p.body)).sum::<usize>());
