@@ -4,15 +4,17 @@ mod audio;
 mod fx;
 mod hud;
 mod mesh;
+mod nest;
 pub mod prova;
 mod rite;
 mod skin;
 mod style;
+mod tools;
 
 use crate::sim::Mode;
 use crate::sim::swarm::samples;
 use crate::sim::voxel::{Grid, hash3, raycast_world};
-use crate::sim::{Arm, Body, DT, Ev, Input, World as Sim};
+use crate::sim::{Arm, Body, DT, Ev, Input, NEST, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
@@ -22,6 +24,7 @@ use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShad
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
+use rapier3d::prelude::Pose;
 use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
@@ -70,6 +73,8 @@ pub struct Look {
     recoil: f32,
     trauma: f32,
     jump: bool,
+    dash: bool,
+    reload: bool,
     /// Clic arrivato tra un passo e l'altro.
     fire: bool,
     cmd: Input,
@@ -119,13 +124,16 @@ impl Plugin for ViewPlugin {
             shapes: default(),
             twins: default(),
             known: default(),
-            warm: samples(),
+            warm: samples()
+                .into_iter()
+                .chain([Body::new(u32::MAX - 60, crate::sim::nest::sample(), Pose::from_translation(Vec3::Y * -20.0))])
+                .collect(),
         })
         .insert_resource(Look {
             yaw: 0.0,
             pitch: 0.0,
             aim_t: 0.0,
-            arm: Arm::Burst,
+            arm: Arm::Boiler,
             help: true,
             mode: Mode::Dummy,
             grabbed: false,
@@ -134,11 +142,16 @@ impl Plugin for ViewPlugin {
             recoil: 0.0,
             trauma: 0.0,
             jump: false,
+            dash: false,
+            reload: false,
             fire: false,
             cmd: Input::default(),
             fov_kick: 0.0,
         })
-        .add_systems(Startup, (setup, style::setup, fx::setup, rite::setup, audio::setup, hud::setup).chain())
+        .add_systems(
+            Startup,
+            (setup, style::setup, fx::setup, rite::setup, nest::setup, tools::setup, audio::setup, hud::setup).chain(),
+        )
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
         .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
@@ -151,8 +164,8 @@ impl Plugin for ViewPlugin {
                 style::halo,
                 style::lens,
                 sync,
-                rite::update,
-                angel::animate,
+                (rite::update, nest::update).chain(),
+                (angel::animate, tools::trail).chain(),
                 fx::spawn,
                 fx::update,
                 style::outline,
@@ -290,19 +303,25 @@ fn controls(
     look.yaw -= motion.delta.x * sens;
     look.pitch = (look.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
     if keys.just_pressed(KeyCode::KeyQ) || wheel.delta.y.abs() > 0.1 {
-        let step = if wheel.delta.y < -0.1 { 3 } else { 1 };
-        look.arm = Arm::ALL[(look.arm as usize + step) % 4];
+        let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
+        let now = Arm::KIT.iter().position(|a| *a == look.arm).unwrap_or(0);
+        look.arm = Arm::KIT[(now + step) % 3];
+    }
+    for (k, arm) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3].into_iter().zip(Arm::KIT) {
+        if keys.just_pressed(k) {
+            look.arm = arm;
+        }
     }
     if keys.just_pressed(KeyCode::KeyH) {
         look.help = !look.help;
     }
-    if keys.just_pressed(KeyCode::Digit1) {
+    if keys.just_pressed(KeyCode::F1) {
         look.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Dummy);
         view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Dummy);
     }
-    if keys.just_pressed(KeyCode::Digit2) {
+    if keys.just_pressed(KeyCode::F2) {
         look.mode = Mode::Fight;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Fight);
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Fight);
@@ -328,17 +347,31 @@ fn controls(
         let at = p + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -9.0);
         view.sim.spawn_hoarder(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Fight);
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    if keys.just_pressed(KeyCode::F5) {
         view.sim = Sim::range(look.mode, 1);
         (look.yaw, look.pitch) = (0.0, 0.0);
+    }
+    if keys.just_pressed(KeyCode::Digit8) {
+        // da capo, già davanti al nido e appena fuori dalla sua portata
+        view.sim = Sim::range(look.mode, 1);
+        let p = &mut view.sim.players[0];
+        p.pos = NEST + Vec3::X * 17.0;
+        (p.prev, p.yaw) = (p.pos, PI / 2.0);
+        (look.yaw, look.pitch) = (PI / 2.0, 0.0);
     }
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
     look.jump |= keys.just_pressed(KeyCode::Space);
     look.fire |= mouse.just_pressed(MouseButton::Left) && was;
+    look.dash |= keys.just_pressed(KeyCode::ControlLeft);
+    look.reload |= keys.just_pressed(KeyCode::KeyR);
+    // col Raschiatoio il tasto destro non mira: carica la leva
+    let right = mouse.pressed(MouseButton::Right);
+    let blade = look.arm == Arm::Scraper;
     look.cmd = Input {
         mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
         sprint: keys.pressed(KeyCode::ShiftLeft),
-        aim: mouse.pressed(MouseButton::Right),
+        aim: right && !blade,
+        heavy: right && blade,
         // il clic che cattura il mouse non spara
         fire: mouse.pressed(MouseButton::Left) && was,
         ..default()
@@ -350,13 +383,15 @@ fn step(mut view: ResMut<View>, mut look: ResMut<Look>) {
         yaw: look.yaw,
         pitch: look.pitch + look.recoil,
         jump: look.jump,
+        dash: look.dash || look.cmd.dash,
+        reload: look.reload || look.cmd.reload,
         fire: look.fire || look.cmd.fire,
         arm: look.arm,
         ray_o: look.cam.translation,
         ray_d: Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0) * Vec3::NEG_Z,
         ..look.cmd
     };
-    (look.jump, look.fire) = (false, false);
+    (look.jump, look.fire, look.dash, look.reload) = (false, false, false, false);
     view.sim.step(&[inp]);
     let mut ev = std::mem::take(&mut view.sim.ev);
     view.pending.append(&mut ev);

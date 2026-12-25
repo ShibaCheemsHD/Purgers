@@ -22,7 +22,7 @@ struct Mood {
     // lo stesso dove è in luce; w quanto resta della luce vera
     lit: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 37>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 39>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;

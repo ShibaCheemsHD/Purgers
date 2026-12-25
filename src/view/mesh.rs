@@ -831,6 +831,38 @@ pub fn ground(size: f32) -> Mesh {
     b.mesh().unwrap()
 }
 
+/// Lenzuolo steso a terra: `n` passi per lato. `at` dà punto, quanto conta la seconda materia e quanto è incavato;
+/// dove sta tutto sotto terra non si disegna.
+pub fn sheet(n: usize, mats: [u8; 2], at: impl Fn(i32, i32) -> (Vec3, f32, f32)) -> Option<Mesh> {
+    let mut b = Buf::default();
+    let w = n as i32 + 3;
+    // un giro in più attorno, così le normali combaciano col riquadro accanto
+    let all: Vec<_> = (0..w * w).map(|i| at(i % w - 1, i / w - 1)).collect();
+    let get = |x: i32, z: i32| &all[(x + 1 + (z + 1) * w) as usize];
+    let m = n as i32;
+    let mut ids = vec![u32::MAX; ((m + 1) * (m + 1)) as usize];
+    for z in 0..m {
+        for x in 0..m {
+            let q = [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)];
+            if q.iter().all(|c| get(c.0, c.1).0.y <= 0.0) {
+                continue;
+            }
+            let v = q.map(|(x, z)| {
+                let id = &mut ids[(x + z * (m + 1)) as usize];
+                if *id == u32::MAX {
+                    let (p, vein, occl) = *get(x, z);
+                    let nor = (get(x, z + 1).0 - get(x, z - 1).0).cross(get(x + 1, z).0 - get(x - 1, z).0);
+                    *id = b.pos.len() as u32;
+                    b.vertex(p, nor.normalize_or(Vec3::Y), [mats[0], mats[1], 0], [vein, 0.0], occl, 0.0);
+                }
+                *id
+            });
+            b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| v[i]));
+        }
+    }
+    b.mesh()
+}
+
 /// Aste squadrate tra due punti, con materia e mezzo spessore: scenografia leggera, senza cubetti.
 pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
     let mut b = Buf::default();

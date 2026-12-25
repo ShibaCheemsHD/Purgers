@@ -25,10 +25,10 @@ const EARS: f32 = 14.0;
 const SACS: usize = 4;
 const OUT: f32 = 3.7;
 /// Secondi tra un'uscita e l'altra dalla stessa sacca.
-const EVERY: f32 = 8.0;
+const EVERY: f32 = 6.0;
 /// Vivi oltre i quali il nido aspetta. Le pulci restano sotto le sei: da solo non arriva a un rito.
 const MAX_FLEAS: usize = 5;
-const MAX_FLAYED: usize = 4;
+const MAX_FLAYED: usize = 7;
 const VOX: f32 = 0.05;
 
 /// Lo strato di sporco sul terreno.
@@ -173,7 +173,7 @@ impl Nest {
 fn sac(p: Vec3) -> (u8, f32) {
     let a = p.z.atan2(p.x);
     let c = vec3(0.0, 0.60, 0.0);
-    let wave = strands(a * 1.0 + p.y * 1.2, p.y * 1.5, 7.0);
+    let wave = strands(a + 0.5 * p.y + 0.25 * (p.y * 7.0 + a * 2.0).sin(), p.y * 2.3, 9.0);
     let fold = 0.028 * (a * 5.0 + p.y * 3.0).sin();
     let belly = ell(p, c, vec3(0.50, 0.58, 0.50)) - fold - wave * 0.014;
     let neck = cap(p, vec3(0.0, 1.0, 0.0), vec3(0.05, 1.28, 0.03), 0.22, 0.13);
@@ -186,7 +186,14 @@ fn sac(p: Vec3) -> (u8, f32) {
         d = blend(d, p.distance(at) - 0.12 - 0.06 * h(3), 0.09);
     }
     // è un guscio: dentro è vuota, foderata di sporco
-    let skin = if d < -0.09 { mat::FILTH } else { meat(d, -wave, 0.18, mat::MUSCLE) };
+    // lo sporco le sale addosso dal basso, e le vene lo portano su
+    let climb = 0.34 + 0.10 * (a * 3.0).sin() + 0.07 * (a * 7.0 + 1.0).sin();
+    let vein = (a * 3.0 + p.y * 2.0 + 0.8 * (p.y * 6.0).sin()).sin().abs() < 0.13 && p.y < 1.05;
+    let skin = match meat(d, -wave, 0.035, mat::MUSCLE) {
+        _ if d < -0.09 || p.y < climb => mat::FILTH,
+        _ if vein => mat::VEIN,
+        m => m,
+    };
     d = d.max(-0.15 - d);
     let mut out = (if d < 0.0 { skin } else { mat::AIR }, d);
     // tendini che la ancorano
@@ -248,9 +255,16 @@ fn mound() -> Grid {
         let q = p - mid;
         let (r, a) = (vec2(q.x, q.z).length(), q.z.atan2(q.x));
         let c = vec3(a.cos() * 0.86, 0.12, a.sin() * 0.86);
-        let wave = strands(a * 2.0, r * 4.0, 5.0);
+        let wave = strands(a * 2.0 + 0.3 * (r * 9.0).sin(), r * 4.0, 5.0);
         let d = ((q - c) / vec3(1.0, 1.25, 1.0)).length() - 0.40 - 0.05 * (a * 5.0).sin() - wave * 0.02;
-        let mut out = (if d < 0.0 { meat(d, -wave, 0.2, mat::MUSCLE) } else { mat::AIR }, d);
+        let mut out = (
+            if d < 0.0 {
+                if q.y < 0.22 + 0.08 * (a * 4.0).sin() { mat::FILTH } else { meat(d, -wave, 0.03, mat::MUSCLE) }
+            } else {
+                mat::AIR
+            },
+            d,
+        );
         let n = (a / TAU * 13.0).round() * TAU / 13.0;
         let w = vec3(n.cos(), 0.0, n.sin());
         let base = w * 0.72 + Vec3::Y * 0.46;
@@ -331,6 +345,14 @@ impl World {
         let step = (gone.len() / 14).max(1);
         let cells = gone.iter().step_by(step).map(|p| (*p + Vec3::Y * 0.08, mat::FILTH)).collect();
         out.ev.push(Ev::Voxels { cells, size: 0.06, dir, force });
+    }
+
+    /// Per le prove automatiche: un colpo a una sacca, e una passata di pulizia.
+    pub fn strike_sac(&mut self, k: usize, at: Vec3, out: &mut Out) {
+        self.hit_sac(k, at, Vec3::NEG_X, &super::SLUG, out);
+    }
+    pub fn wash(&mut self, at: Vec3, r: f32, out: &mut Out) {
+        self.scour(at, r, Vec3::Y, 3.0, |_| 2.0, out);
     }
 
     /// Quanto è spesso lo sporco sotto un punto, 0..1.
@@ -485,6 +507,7 @@ impl World {
                 n.filth.change(n.at, 15.0, |_| -1.0);
             }
             if was < 0.5 && *t >= 0.5 {
+                let old = self.chunks.len();
                 for id in &n.ribs {
                     let Some(w) = self.props.iter().position(|p| p.body.id == *id) else { continue };
                     let g = &mut self.props[w].body.grid;
@@ -492,6 +515,13 @@ impl World {
                     feet.into_iter().for_each(|i| _ = g.remove(i));
                     let at = self.props[w].body.pose.translation;
                     self.settle(w, at, out);
+                }
+                // cadono in fuori, ognuna dal suo lato
+                for c in self.chunks.iter().skip(old) {
+                    let b = &mut self.phys.bodies[c.rb];
+                    let away = flat(b.center_of_mass() - n.at).normalize_or(Vec3::X);
+                    b.set_angvel(Vec3::Y.cross(away) * 2.2, true);
+                    b.set_linvel(away * 1.5 + Vec3::Y * 0.8, true);
                 }
                 self.wake(n.at);
             }

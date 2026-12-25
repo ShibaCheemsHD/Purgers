@@ -350,7 +350,7 @@ pub struct World {
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub props: Vec<Prop>,
-    tick: u32,
+    pub tick: u32,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
     pub rng: Rng,
@@ -1008,6 +1008,8 @@ impl World {
         let q = p.kit.press;
         let shot = &if inp.arm == Arm::Boiler { arms::steam(q) } else { *inp.arm.shot() };
         let heavy = matches!(inp.arm, Arm::Slug | Arm::Blast | Arm::Punch);
+        // con la pressione la Caldaia si fa sentire di più
+        let loud = if inp.arm == Arm::Boiler { 0.9 + 0.5 * q } else { 1.0 };
         p.cd = inp.arm.pause();
         p.since_shot = 0.0;
         p.kit.spend(inp.arm);
@@ -1020,7 +1022,7 @@ impl World {
                 Arm::Flame => Snd::Flame,
                 _ => Snd::Slug,
             };
-            out.ev.push(Ev::Sound(snd, muzzle, 1.0));
+            out.ev.push(Ev::Sound(snd, muzzle, loud));
         }
 
         // Prima dove guarda il mirino, poi dalla bocca dell'arma verso quel punto:

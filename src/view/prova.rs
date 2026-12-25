@@ -74,6 +74,13 @@ pub fn from_args() -> Option<Script> {
         "palo" => (70..150).step_by(7).collect(),
         "rigattiere" => vec![48, 54, 60, 66, 72, 78],
         "raccolta" => (40..300).step_by(10).collect(),
+        // il nido: da fuori, da vicino, sotto attacco, ultima sacca, purificazione
+        "nido" => vec![20, 30, 150, 305, 325, 345, 380, 470],
+        "armi" => vec![20, 30, 40, 50, 60, 70],
+        // falciata, leva, colpo d'ala
+        "raschia" => vec![30, 33, 36, 40, 74, 80, 86, 126, 130, 136],
+        "caldaia" => vec![100, 204, 214, 222, 234, 264],
+        "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
         _ => vec![30],
     };
@@ -89,7 +96,16 @@ pub fn plugin(app: &mut App) {
             // le prove su un nemico hanno il loro mondo, senza campo prova
             if !matches!(
                 s.name.as_str(),
-                "campo" | "quadro" | "effetti" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza"
+                "campo"
+                    | "quadro"
+                    | "effetti"
+                    | "rotture"
+                    | "crolli"
+                    | "sabbia"
+                    | "raccolta"
+                    | "corazza"
+                    | "nido"
+                    | "gioco"
             ) {
                 v.sim = Sim::new(1);
             }
@@ -152,6 +168,22 @@ pub fn plugin(app: &mut App) {
                     v.sim.spawn_flea(vec3(-0.3, 0.0, 2.7), std::f32::consts::PI, Mode::Dummy);
                     v.sim.spawn_flea(vec3(-3.6, 0.0, 3.0), std::f32::consts::PI + 0.6, Mode::Dummy);
                 }
+                "raschia" => {
+                    for (x, z) in [(-1.0, 3.3), (-0.2, 2.9), (0.7, 3.1)] {
+                        v.sim.spawn_flea(vec3(x, 0.0, z), std::f32::consts::PI, Mode::Dummy);
+                    }
+                    v.sim.spawn_flayed(vec3(0.1, 0.0, 2.6), std::f32::consts::PI, Mode::Dummy);
+                }
+                "caldaia" => {
+                    for x in [-1.6, 0.2, 1.9] {
+                        v.sim.spawn_flayed(vec3(x, 0.0, -1.5), std::f32::consts::PI, Mode::Dummy);
+                    }
+                }
+                "nido" | "gioco" => {
+                    v.sim.pack.clear();
+                    v.sim.fleas.clear();
+                    v.sim.players[0].pos = crate::sim::NEST + vec3(12.0, 0.0, 4.0);
+                }
                 "branco" => {
                     v.sim.players[0].pos = vec3(-6.0, 0.0, 9.0);
                     v.sim.spawn_pack(7, Mode::Fight);
@@ -185,12 +217,15 @@ pub fn plugin(app: &mut App) {
                         | "rigattiere"
                         | "raccolta"
                         | "corazza"
+                        | "nido"
+                        | "armi"
+                        | "raschia"
                 ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
             },
         )
-        .add_systems(PreUpdate, drive)
+        .add_systems(PreUpdate, (drive, spare).chain())
         .add_systems(Last, capture);
 }
 
@@ -198,10 +233,79 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     s.frame += 1;
     let f = s.frame;
     let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
+    let (mut heavy, mut dash, mut reload) = (false, false, false);
     match s.name.as_str() {
+        "nido" => {
+            let n = crate::sim::NEST;
+            let look = |o: Vec3, to: Vec3, fov: f32| {
+                Some((Transform::from_translation(n + o).looking_at(n + to, Vec3::Y), fov))
+            };
+            l.fixed = match f {
+                ..=20 => look(vec3(11.5, 3.0, 6.5), vec3(0.0, 0.9, 0.0), 0.95),
+                21..=30 => look(vec3(6.6, 1.3, 3.4), vec3(2.0, 0.6, 1.2), 0.85),
+                31..=150 => look(vec3(9.0, 2.2, 7.0), vec3(1.5, 0.7, 1.0), 0.95),
+                _ => look(vec3(11.0, 3.6, 7.5), vec3(0.0, 0.8, 0.0), 0.95),
+            };
+            arm = Arm::Boiler;
+            let mut out = Out::default();
+            // in fretta: sacche rotte, sporco raschiato
+            if let Some(c) = v.sim.nest.as_ref().map(|n| [0, 1, 2, 3].map(|k| n.sacs[k].center())) {
+                target = c[0];
+                for k in 0..4 {
+                    if (200 + k as u32 * 25..224 + k as u32 * 25).contains(&f) {
+                        v.sim.strike_sac(k, c[k] + Vec3::X * 0.4, &mut out);
+                    }
+                }
+            }
+            if f == 310 {
+                v.sim.wash(n + vec3(1.0, 0.0, 1.0), 7.6, &mut out);
+            }
+            v.sim.ev.append(&mut out.ev);
+        }
+        "gioco" => {
+            arm = Arm::Boiler;
+            fire = f > 60;
+            let p = v.sim.players[0].pos;
+            let near = v.sim.pack.iter().map(|f| f.center()).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
+            let sac = v.sim.nest.as_ref().and_then(|n| n.sacs.iter().find(|s| s.alive)).map(|s| s.center());
+            target = near.or(sac).unwrap_or(crate::sim::NEST);
+            if (155..=212).contains(&f) {
+                arm = Arm::Punch;
+            } else if f > 212 {
+                (arm, aim) = (Arm::Boiler, f > 250);
+            }
+        }
+        "armi" => {
+            arm = Arm::KIT[((f.max(1) - 1) / 10 % 3) as usize];
+            // prima di fianco, poi dalle spalle; ogni arma due volte
+            let c = v.sim.players[0].pos + Vec3::Y * 1.25;
+            let o = if f <= 40 { vec3(-1.9, 0.35, -1.7) } else { vec3(1.5, 0.5, 1.6) };
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(c + Vec3::Z * -0.6, Vec3::Y), 0.80));
+        }
+        "raschia" => {
+            arm = Arm::Scraper;
+            let c = v.sim.players[0].pos + Vec3::Y;
+            l.fixed = Some((
+                Transform::from_translation(c + vec3(2.6, 1.1, 1.6)).looking_at(c - Vec3::Z * 0.8, Vec3::Y),
+                0.95,
+            ));
+            target = vec3(0.1, 0.7, 2.6);
+            fire = (24..26).contains(&f);
+            heavy = (44..75).contains(&f);
+            dash = f == 124;
+        }
+        "caldaia" => {
+            arm = Arm::Boiler;
+            fire = (30..205).contains(&f);
+            target = vec3(-1.6 + ((f / 40) % 3) as f32 * 1.8, 0.8, -1.5);
+            reload = f == 208;
+            if f > 255 {
+                (arm, fire) = (Arm::Punch, f == 262);
+            }
+        }
         "vista" => {
             aim = f > 38;
-            arm = if aim { Arm::Slug } else { Arm::Burst };
+            arm = if aim { Arm::Punch } else { Arm::Boiler };
         }
         "quadro" => {
             // le stesse quattro inquadrature per ogni stile
@@ -462,7 +566,15 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     l.pitch = d.y.asin();
     l.recoil = 0.0;
     l.arm = arm;
-    l.cmd = Input { aim, fire, ..default() };
+    l.cmd = Input { aim, fire, heavy, dash, reload, ..default() };
+}
+
+/// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
+fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
+    let near = s.frame < 5 || s.shots.iter().any(|k| (s.frame..s.frame + 6).contains(k));
+    if cam.is_active != near {
+        cam.is_active = near;
+    }
 }
 
 fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, mut exit: MessageWriter<AppExit>) {

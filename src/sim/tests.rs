@@ -1006,7 +1006,7 @@ fn caldaia_sale_di_pressione_e_sfiata() {
 /// Quanti colpi, o raschiate, servono a ogni arma per abbattere uno scorticato fermo.
 #[test]
 fn quanto_regge_uno_scorticato() {
-    for (arm, far, range) in [(Arm::Boiler, 5.0, 10..30), (Arm::Punch, 5.0, 3..9), (Arm::Scraper, 1.7, 3..8)] {
+    for (arm, far, range) in [(Arm::Boiler, 5.0, 6..14), (Arm::Punch, 5.0, 2..4), (Arm::Scraper, 1.7, 3..8)] {
         let (mut w, inp) = armed(arm);
         w.spawn_flayed(vec3(0.0, 0.0, -far), std::f32::consts::PI, Mode::Dummy);
         let (mut n, mut t) = (0, 0);
@@ -1150,14 +1150,14 @@ fn nido_regge_e_si_sveglia_da_vicino() {
         w.pack.len(),
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
-    assert!((1..=5).contains(&w.fleas.len()) && (1..=4).contains(&w.pack.len()));
+    assert!((1..=5).contains(&w.fleas.len()) && (1..=7).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 
 #[test]
 fn nido_si_assalta_e_si_purifica() {
     // quanto regge una sacca
-    for (arm, range) in [(Arm::Boiler, 14..60), (Arm::Punch, 4..20), (Arm::Scraper, 3..14)] {
+    for (arm, range) in [(Arm::Boiler, 8..30), (Arm::Punch, 2..12), (Arm::Scraper, 3..14)] {
         let mut w = nest();
         let c = w.nest.as_ref().unwrap().sacs[0].center();
         let from = if arm == Arm::Scraper { 1.7 } else { 5.0 };

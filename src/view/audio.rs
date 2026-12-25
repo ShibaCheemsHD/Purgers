@@ -52,7 +52,7 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
     let mut n = Noise(seed.wrapping_mul(7919) + 13, 0.0, 0.0);
     let var = 0.9 + 0.2 * (seed as f32 * 0.37).fract();
     let len = match s {
-        Snd::Shot => 0.20,
+        Snd::Shot => 0.28,
         Snd::Slug => 0.75,
         Snd::Plate => 0.16,
         Snd::Flesh => 0.18,
@@ -70,6 +70,8 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
         Snd::Wood => 0.28,
         Snd::Metal => 0.6,
         Snd::Flame => 0.45,
+        Snd::Steam => 1.1,
+        Snd::Bell => 3.2,
     };
     let count = (len * RATE as f32) as usize;
     let mut ph = 0.0_f32;
@@ -84,7 +86,11 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
             (ph * TAU).sin()
         };
         let v = match s {
-            Snd::Shot => tone(420.0, 90.0, 38.0) * decay(24.0) * 0.8 + n.low(0.55) * decay(32.0) * 1.6,
+            Snd::Shot => {
+                // sotto lo schiocco c'è la botta del pistone
+                let thump = (t * 62.0 * var * TAU).sin() * decay(15.0) * 1.3;
+                thump + tone(420.0, 90.0, 38.0) * decay(24.0) * 0.8 + n.low(0.5) * decay(26.0) * 1.7
+            }
             Snd::Slug => {
                 tone(190.0, 34.0, 13.0) * decay(6.0) * 1.5 + n.low(0.35) * decay(9.0) * 1.8 + n.white() * decay(70.0)
             }
@@ -136,6 +142,25 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
                 let ring = [310.0, 742.0, 1190.0, 1873.0].iter().map(|f| (t * f * var * TAU).sin()).sum::<f32>();
                 ring * 0.3 * decay(7.0) + n.low(0.8) * decay(50.0) * 1.5
             }
+            Snd::Steam => {
+                // colpo secco, poi un soffio che si spegne
+                let hiss = n.white() * 0.5 + n.low(0.7) * 1.2;
+                hiss * ((-t * 3.2).exp() * (t * 60.0).min(1.0)) + n.low(0.08) * decay(14.0) * 4.0
+            }
+            Snd::Bell => {
+                // rintocco pieno: le parziali alte muoiono prima
+                [
+                    (98.0, 1.0, 0.9),
+                    (196.0, 0.8, 1.2),
+                    (235.0, 0.6, 1.5),
+                    (294.0, 0.5, 1.9),
+                    (392.0, 0.5, 2.4),
+                    (784.0, 0.25, 4.5),
+                ]
+                .iter()
+                .map(|(f, a, k): &(f32, f32, f32)| (t * f * TAU).sin() * a * (-t * k).exp())
+                .sum::<f32>()
+            }
             Snd::Flame => n.low(0.16 + 0.05 * (t * 40.0).sin()) * (u * 3.14).sin() * 2.6 + n.white() * 0.10 * (1.0 - u),
             Snd::Crumble => {
                 let grit = if n.white() > 0.985 - 0.02 * (1.0 - u) { 1.4 } else { 0.0 };
@@ -148,7 +173,7 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
     out
 }
 
-const ALL: [Snd; 18] = [
+const ALL: [Snd; 20] = [
     Snd::Shot,
     Snd::Slug,
     Snd::Plate,
@@ -167,6 +192,8 @@ const ALL: [Snd; 18] = [
     Snd::Wood,
     Snd::Metal,
     Snd::Flame,
+    Snd::Steam,
+    Snd::Bell,
 ];
 
 pub fn setup(mut cmd: Commands, mut src: ResMut<Assets<AudioSource>>) {
@@ -179,7 +206,7 @@ pub fn setup(mut cmd: Commands, mut src: ResMut<Assets<AudioSource>>) {
 }
 
 pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>, mut n: Local<usize>) {
-    let mut played = [0u8; 18];
+    let mut played = [0u8; 20];
     for e in &view.pending {
         let Ev::Sound(s, at, vol) = e else { continue };
         let k = &mut played[*s as usize];
@@ -188,7 +215,8 @@ pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>
             continue; // non più di due uguali nello stesso istante
         }
         let base = match s {
-            Snd::Shot => 0.30,
+            Snd::Shot => 0.42,
+            Snd::Steam | Snd::Bell => 0.8,
             Snd::Flame => 0.22,
             Snd::Slug | Snd::Boom => 0.85,
             Snd::Crack | Snd::Crumble | Snd::Roar => 0.75,

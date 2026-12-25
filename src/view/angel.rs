@@ -1,5 +1,7 @@
 //! L'angelo della compagnia di pulizie: modello a cubetti e movimento procedurale.
+use super::tools::{self, Held};
 use super::{Look, Mats, View, mesh};
+use crate::sim::arms::{REFILL, RELOAD};
 use crate::sim::voxel::{Grid, mat};
 use crate::sim::{Arm, World as Sim};
 use bevy::light::NotShadowCaster;
@@ -29,38 +31,6 @@ pub struct ViewGun;
 
 fn boxed(p: Vec3, c: Vec3, h: Vec3) -> bool {
     ((p - c).abs() - h).max_element() < 0.0
-}
-
-fn gun() -> Grid {
-    Grid::build(vec3(-0.12, -0.2, -0.75), vec3(0.12, 0.17, 0.33), 0.03, |p, _| {
-        let r = vec2(p.x, p.y - 0.02).length();
-        if p.z < -0.62 && vec2(p.x.abs(), (p.y - 0.02).abs()).max_element() < 0.085 {
-            return if vec2(p.x.abs(), (p.y - 0.02).abs()).max_element() < 0.045 {
-                if p.z < -0.66 { 0 } else { mat::VISOR }
-            } else {
-                mat::STEEL
-            };
-        }
-        if p.z < -0.2 && r < 0.055 {
-            return if (p.z * 11.0).rem_euclid(1.0) < 0.3 { mat::STRIPE } else { mat::STEEL };
-        }
-        if boxed(p, vec3(0.0, 0.0, 0.0), vec3(0.075, 0.09, 0.24)) {
-            return if p.y > 0.05 { mat::ARMOR } else { mat::SUIT };
-        }
-        // serbatoio d'ottone sopra
-        if vec2(p.x, p.y - 0.10).length() < 0.065 && p.z.abs() < 0.17 {
-            return if p.z.abs() > 0.13 { mat::STEEL } else { mat::STRIPE };
-        }
-        if boxed(p, vec3(0.0, -0.13, 0.12), vec3(0.035, 0.07, 0.045))
-            || boxed(p, vec3(0.0, -0.09, -0.24), vec3(0.03, 0.05, 0.03))
-        {
-            return mat::LEATHER;
-        }
-        if boxed(p, vec3(0.0, -0.02, 0.27), vec3(0.045, 0.075, 0.05)) {
-            return mat::LEATHER;
-        }
-        0
-    })
 }
 
 fn limb(l: Limb) -> Grid {
@@ -232,7 +202,10 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
                     ChildOf(e),
                 ))
                 .id();
-            attach(cmd, g, gun(), meshes, mats, true);
+            for arm in Arm::KIT {
+                let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
+                attach(cmd, h, tools::model(arm), meshes, mats, true);
+            }
         }
     }
 }
@@ -246,7 +219,11 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
             ChildOf(cam),
         ))
         .id();
-    attach(cmd, e, gun(), meshes, mats, false);
+    // in prima persona si mira soltanto: il Raschiatoio non serve
+    for arm in [Arm::Boiler, Arm::Punch] {
+        let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
+        attach(cmd, h, tools::model(arm), meshes, mats, false);
+    }
 }
 
 pub fn animate(
@@ -256,6 +233,7 @@ pub fn animate(
     mut roots: Query<(&Angel, &mut Transform, &mut Visibility), Without<Limb>>,
     mut limbs: Query<(&Limb, &mut Transform)>,
     mut guns: Query<(&mut Transform, &mut Visibility), (With<ViewGun>, Without<Limb>, Without<Angel>)>,
+    mut held: Query<(&Held, &mut Visibility), (Without<ViewGun>, Without<Angel>)>,
     mut phase: Local<f32>,
     mut pose: Local<Vec2>,
 ) {
@@ -277,7 +255,23 @@ pub fn animate(
     let s = phase.sin() * w;
     // avanti o indietro: le gambe cambiano verso passando dal centro
     let dirz = (-pose.y * 1.5 + 1.0).clamp(-1.0, 1.0);
-    let kick = (1.0 - p.since_shot * 7.0).max(0.0) * if matches!(p.arm, Arm::Slug | Arm::Blast) { 2.2 } else { 1.0 };
+    let k = &p.kit;
+    let blade = look.arm == Arm::Scraper;
+    let kick = match look.arm {
+        Arm::Scraper => 0.0,
+        Arm::Boiler => (1.0 - p.since_shot * 8.0).max(0.0) * (1.0 + k.press),
+        _ => (1.0 - p.since_shot * 4.0).max(0.0).powi(2) * 2.4,
+    };
+    // ricaricare porta l'arma in alto e di lato, poi di nuovo in linea
+    let full = if look.arm == Arm::Boiler { REFILL } else { RELOAD };
+    let load = ((k.reload / full).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+    let (turn, lift, back, twist) =
+        if blade { tools::stance(k, look.pitch) } else { (0.10, 1.57 + look.pitch, 0.0, 0.0) };
+    // colpo d'ala: si spalancano, poi sbattono giù
+    let beat = (1.0 - k.since_wing / 0.45).clamp(0.0, 1.0);
+    for (h, mut v) in &mut held {
+        *v = if h.0 == look.arm { Visibility::Inherited } else { Visibility::Hidden };
+    }
     // in aria e a terra si passa in un attimo, non di scatto: basta uno spigolo per perdere il terreno un istante
     let up = if p.air > 0.09 { 1.0 } else { 0.0 };
     *pose = vec2(pose.x + (up - pose.x) * ease(12.0), pose.y + (vel.z - pose.y) * ease(10.0));
@@ -288,33 +282,46 @@ pub fn animate(
         t.rotation = match l {
             Limb::Body => {
                 t.translation.y += (phase.cos() * w).abs() * 0.04;
-                Quat::from_euler(EulerRot::YXZ, -0.12, -0.08 - 0.10 * w * dirz + kick * 0.06, -vel.x * 0.02)
+                Quat::from_euler(
+                    EulerRot::YXZ,
+                    twist - 0.12,
+                    -0.08 - 0.10 * w * dirz + kick * 0.05 - beat * 0.25,
+                    -vel.x * 0.02,
+                )
             }
-            Limb::Head => Quat::from_euler(EulerRot::YXZ, 0.12, look.pitch * 0.7 + 0.1, 0.0),
+            Limb::Head => Quat::from_euler(EulerRot::YXZ, 0.12 - twist, look.pitch * 0.7 + 0.1, 0.0),
             Limb::Halo => {
                 t.translation.y += (time.elapsed_secs() * 1.7).sin() * 0.015;
                 Quat::from_rotation_x(1.05) * Quat::from_rotation_y(time.elapsed_secs() * 0.4)
             }
             Limb::ArmR => {
-                t.translation.z += kick * 0.05;
-                Quat::from_euler(EulerRot::YXZ, 0.10, 1.57 + look.pitch + kick * 0.12, 0.0)
+                t.translation.z += kick.min(1.6) * 0.04 + back * 0.5;
+                Quat::from_euler(EulerRot::YXZ, turn - load * 0.35, lift + kick * 0.10 + load * 0.45, 0.0)
             }
-            Limb::ArmL => Quat::from_euler(EulerRot::YXZ, -0.62, 1.38 + look.pitch, 0.0),
+            Limb::ArmL if blade => Quat::from_euler(EulerRot::YXZ, turn * 0.8 - 0.55, lift * 0.95 - 0.1, 0.0),
+            Limb::ArmL => Quat::from_euler(EulerRot::YXZ, -0.62 + load * 0.3, 1.38 + look.pitch - load * 0.5, 0.0),
             Limb::LegL => Quat::from_euler(EulerRot::XYZ, s * 0.75 * dirz + air * 0.5, 0.0, vel.x * -0.03),
             Limb::LegR => Quat::from_euler(EulerRot::XYZ, -s * 0.75 * dirz - air * 0.2, 0.0, vel.x * -0.03),
             Limb::ShinL => Quat::from_rotation_x(-(phase.cos() * w).max(0.0) * 1.1 - 0.12 - air * 0.8),
             Limb::ShinR => Quat::from_rotation_x((phase.cos() * w).min(0.0) * 1.1 - 0.12 - air * 0.5),
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
-                let open = 0.35 + air * 0.9 + w * 0.12 + (time.elapsed_secs() * 1.3).sin() * 0.03;
-                Quat::from_euler(EulerRot::YXZ, side * (0.95 - open * 0.6), 0.10, side * (open * 0.55 - 0.42))
+                let open = 0.35 + air * 0.9 + w * 0.12 + beat * 1.3 + (time.elapsed_secs() * 1.3).sin() * 0.03;
+                Quat::from_euler(
+                    EulerRot::YXZ,
+                    // ripiegate all'indietro, di taglio per chi guarda da dietro: non coprono l'arma
+                    -side * (1.62 - open * 0.60).max(0.0),
+                    0.10,
+                    side * (open * 0.55 - 0.42 - (beat * 9.0).sin() * 0.5 * beat),
+                )
             }
         };
     }
     for (mut t, mut v) in &mut guns {
         *v = if first { Visibility::Inherited } else { Visibility::Hidden };
         let bob = vec3((*phase * 0.5).sin() * 0.006, phase.sin().abs() * -0.006, 0.0) * w;
-        t.translation = vec3(0.19, -0.21, -0.62 + kick * 0.06) + bob;
-        t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, 0.02 + kick * 0.06, 0.0);
+        t.translation = vec3(0.21, -0.27, -0.66 + kick * 0.05) + bob;
+        t.translation.y -= load * 0.10;
+        t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, 0.02 + kick * 0.05 + load * 0.5, load * 0.3);
     }
 }

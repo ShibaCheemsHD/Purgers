@@ -16,7 +16,7 @@ pub const RELOAD: f32 = 1.25;
 const PUMP: f32 = 0.028;
 const LEAK: f32 = 0.22;
 
-pub const PUNCH: Shot = Shot { radius: 0.19, wide: 0.26, power: 2.6, force: 5.0, pierce: 2.6, crack: 0.65, heat: 0.0 };
+pub const PUNCH: Shot = Shot { radius: 0.27, wide: 0.36, power: 4.6, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio, e la leva.
 pub const BLADE: Shot = Shot { radius: 0.17, wide: 0.24, power: 1.8, force: 3.2, pierce: 1.4, crack: 0.5, heat: 0.0 };
 pub const PRY: Shot = Shot { radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, heat: 0.0 };
@@ -98,13 +98,13 @@ impl Kit {
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
-/// Il colpo della Caldaia secondo la pressione.
+/// Il colpo della Caldaia secondo la pressione. In rosso spinge oltre 3: chi muore così scoppia.
 pub fn steam(q: f32) -> Shot {
     Shot {
-        radius: mix(0.11, 0.15, q),
-        wide: mix(0.15, 0.22, q),
-        power: mix(1.3, 2.1, q),
-        force: mix(1.0, 1.8, q),
+        radius: mix(0.14, 0.18, q),
+        wide: mix(0.18, 0.27, q),
+        power: mix(2.0, 3.2, q),
+        force: mix(1.6, 3.6, q),
         pierce: mix(1.0, 2.0, q),
         crack: mix(0.34, 0.60, q),
         ..BURST

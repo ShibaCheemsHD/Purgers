@@ -1,6 +1,8 @@
 //! Scritte a schermo: stato dei nemici, ultima reazione, mirino, comandi.
 use super::{Look, View};
 use crate::sim::Mode;
+use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, TANK};
+use crate::sim::nest::ENOUGH;
 use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Target, matter};
 use bevy::prelude::*;
@@ -20,8 +22,14 @@ pub enum Slot {
 pub struct Cross(u8);
 #[derive(Component)]
 pub struct Veil;
-#[derive(Component)]
-pub struct Hp;
+/// Barre che si riempiono.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Gauge {
+    Hp,
+    Wing,
+    /// Pressione della Caldaia, carica della leva, ricarica.
+    Arm,
+}
 
 #[derive(Resource)]
 pub struct Fade {
@@ -31,17 +39,21 @@ pub struct Fade {
 }
 
 const HELP: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
-MOUSE SINISTRO spara   MOUSE DESTRO mira in prima persona
-Q o ROTELLA cambia arma:
-raffica, colpo pieno, fuoco, esplosivo
+CTRL colpo d'ala: scatti dove vai, da fermo sali
 
-7  arriva un RIGATTIERE: nudo, si fa la corazza da solo
-6  arriva uno SCIAME di otto pulci
-5  arriva un BRANCO di scorticati
-4  uno scorticato e una pulce fermi, da studiare
-1  tutti fermi   2  tutti all'attacco
-R  ricomincia da capo
-V  cambia stile grafico   B  cambia tratto
+1  CALDAIA: più spari più la pressione sale
+     R ricarica e sfiata il vapore in avanti
+2  PUNZONE: il colpo passa da parte a parte
+3  RASCHIATOIO: sinistro falcia,
+     destro tenuto e rilasciato scardina
+MOUSE DESTRO mira in prima persona
+
+8  vai al NIDO: rompi le sacche, poi pulisci
+7  rigattiere   6  sciame   5  branco
+4  uno scorticato e una pulce fermi
+F1  tutti fermi   F2  tutti all'attacco
+F5  ricomincia da capo
+V  stile grafico   B  tratto
 H  nascondi questi comandi   ESC  libera il mouse";
 
 pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
@@ -70,10 +82,17 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         n.top = px(18);
         n.justify_content = JustifyContent::Center;
     }))
-    .with_child((Slot::State, Text::new(""), font(&semi, 20.0), TextColor(bone), shadow));
+    .with_child((
+        Slot::State,
+        Text::new(""),
+        font(&semi, 20.0),
+        TextColor(bone),
+        TextLayout::justify(Justify::Center),
+        shadow,
+    ));
     cmd.spawn(abs(&|n| {
         n.width = percent(100);
-        n.top = px(52);
+        n.top = px(132);
         n.justify_content = JustifyContent::Center;
     }))
     .with_child((
@@ -93,7 +112,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         shadow,
         abs(&|n| {
             n.right = px(28);
-            n.bottom = px(24);
+            n.bottom = px(42);
         }),
     ));
     cmd.spawn(abs(&|n| {
@@ -130,21 +149,31 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         n.justify_content = JustifyContent::Center;
     }))
     .with_child((Slot::Pause, Text::new(""), font(&bold, 34.0), TextColor(bone), shadow));
-    // vita
-    cmd.spawn((
-        abs(&|n| {
-            n.left = px(28);
-            n.bottom = px(28);
-            n.width = px(240);
-            n.height = px(12);
-        }),
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
-    ))
-    .with_child((
-        Hp,
-        Node { width: percent(100), height: percent(100), ..default() },
-        BackgroundColor(Color::srgb(1.0, 0.72, 0.22)),
-    ));
+    // vita, colpo d'ala, e a destra l'arma
+    for (g, bottom, tall, color) in [
+        (Gauge::Hp, 28.0, 12.0, Color::srgb(1.0, 0.72, 0.22)),
+        (Gauge::Wing, 46.0, 5.0, Color::srgb(0.75, 0.90, 1.0)),
+        (Gauge::Arm, 28.0, 8.0, Color::srgb(1.0, 0.45, 0.10)),
+    ] {
+        cmd.spawn((
+            abs(&|n| {
+                if g == Gauge::Arm {
+                    n.right = px(28);
+                } else {
+                    n.left = px(28);
+                }
+                n.bottom = px(bottom);
+                n.width = px(240);
+                n.height = px(tall);
+            }),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+        ))
+        .with_child((
+            g,
+            Node { width: percent(100), height: percent(100), ..default() },
+            BackgroundColor(color),
+        ));
+    }
     // mirino: quattro tacche e un punto
     for k in 0..5u8 {
         cmd.spawn((
@@ -167,9 +196,9 @@ pub fn update(
     pen: Res<super::style::Pen>,
     mut fade: ResMut<Fade>,
     mut texts: Query<(&Slot, &mut Text, &mut TextColor)>,
-    mut cross: Query<(&Cross, &mut Node, &mut BackgroundColor), (Without<Veil>, Without<Hp>)>,
+    mut cross: Query<(&Cross, &mut Node, &mut BackgroundColor), (Without<Veil>, Without<Gauge>)>,
     mut veil: Single<&mut BackgroundColor, With<Veil>>,
-    mut hp: Single<&mut Node, With<Hp>>,
+    mut gauges: Query<(&Gauge, &mut Node, &mut BackgroundColor), Without<Veil>>,
     mut fps: Local<(f32, u32, u32)>,
 ) {
     let dt = time.delta_secs();
@@ -181,6 +210,7 @@ pub fn update(
         match e {
             Ev::Label(s) => line = Some(s.clone()),
             Ev::Tracer { hit: true, .. } => fade.hit = 0.12,
+            Ev::Cut(_) => fade.hit = 0.12,
             Ev::Severed(_) | Ev::Died(..) => fade.sever = 0.35,
             _ => {}
         }
@@ -200,6 +230,21 @@ pub fn update(
         match s {
             Slot::State => {
                 t.0 = if look.mode == Mode::Dummy { "NEMICI FERMI" } else { "NEMICI ALL'ATTACCO" }.into();
+                if let Some(n) = sim.nest.as_ref().filter(|n| n.awake || n.pure.is_some()) {
+                    t.0 = match (n.pure.is_some(), n.alive()) {
+                        (true, _) => "NIDO  purificato".into(),
+                        (_, 0) => format!(
+                            "NIDO  sacche distrutte, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
+                            n.filth.left() * 100.0,
+                            ENOUGH * 100.0
+                        ),
+                        (_, k) => format!(
+                            "NIDO  sacche vive {k} di {}, sporco al {:.0}%",
+                            n.sacs.len(),
+                            n.filth.left() * 100.0
+                        ),
+                    };
+                }
                 if !sim.pack.is_empty() || sim.kills > 0 {
                     t.0 += &format!("\nSCORTICATI  {} vivi, {} abbattuti", sim.pack.len(), sim.kills);
                 }
@@ -229,13 +274,16 @@ pub fn update(
                 c.0 = Color::srgba(1.0, 0.80, 0.42, fade.reaction.clamp(0.0, 1.0));
             }
             Slot::Weapon => {
+                let k = &p.kit;
+                let busy = k.reload > 0.0;
                 t.0 = match look.arm {
-                    Arm::Burst => "RAFFICA",
-                    Arm::Slug => "COLPO PIENO",
-                    Arm::Flame => "FUOCO",
-                    Arm::Blast => "ESPLOSIVO",
+                    Arm::Boiler if busy => "CALDAIA   sfiata".into(),
+                    Arm::Boiler => format!("CALDAIA   {} / {TANK}", k.tank),
+                    Arm::Punch if busy => "PUNZONE   ricarica".into(),
+                    Arm::Punch => format!("PUNZONE   {} / {DRUM}", k.drum),
+                    Arm::Scraper => "RASCHIATOIO".into(),
+                    a => format!("{a:?}"),
                 }
-                .into()
             }
             Slot::Matter => {
                 let (_, target, _, m) = sim.raycast(look.cam.translation, *look.cam.forward(), 60.0);
@@ -258,7 +306,7 @@ pub fn update(
     }
     let ready = 1.0 - (p.cd / look.arm.pause()).clamp(0.0, 1.0);
     let gap = if p.aim { 4.0 } else { 9.0 }
-        + if matches!(look.arm, Arm::Slug | Arm::Blast) { (1.0 - ready) * 16.0 } else { p.cd.max(0.0) * 40.0 };
+        + if matches!(look.arm, Arm::Punch) { (1.0 - ready) * 16.0 } else { p.cd.max(0.0) * 40.0 };
     let hit = fade.hit > 0.0;
     let sever = fade.sever > 0.0;
     for (k, mut n, mut c) in &mut cross {
@@ -282,7 +330,25 @@ pub fn update(
         };
     }
     veil.0 = Color::srgba(0.7, 0.0, 0.05, (0.45 - p.since_hurt).max(0.0) * 0.8);
-    hp.width = percent(p.hp);
+    let k = &p.kit;
+    for (g, mut n, mut c) in &mut gauges {
+        n.width = percent(match g {
+            Gauge::Hp => p.hp,
+            Gauge::Wing => k.wing * 100.0,
+            Gauge::Arm => {
+                let (v, color) = match look.arm {
+                    Arm::Boiler if k.reload > 0.0 => (1.0 - k.reload / REFILL, Color::srgb(0.8, 0.8, 0.75)),
+                    // dall'ottone al rosso
+                    Arm::Boiler => (k.press, Color::srgb(1.0, 0.70 - 0.60 * k.press, 0.25 - 0.20 * k.press)),
+                    Arm::Punch if k.reload > 0.0 => (1.0 - k.reload / RELOAD, Color::srgb(0.8, 0.8, 0.75)),
+                    Arm::Punch => (k.drum as f32 / DRUM as f32, Color::srgb(0.8, 0.8, 0.75)),
+                    _ => ((k.charge / CHARGE).min(1.0), Color::srgb(0.75, 0.90, 1.0)),
+                };
+                c.0 = color;
+                v * 100.0
+            }
+        });
+    }
 }
 
 /// Materia sotto il mirino e che effetto le fa l'arma in mano.

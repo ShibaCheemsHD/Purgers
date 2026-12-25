@@ -659,6 +659,8 @@ impl Flayed {
         if self.pool <= 0.0 || self.bits[0].is_none() {
             // il modo di morire dipende dal colpo che lo finisce: uno pesante lo apre in due
             let burst = force > 3.0;
+            // il corpo prende tutta la spinta che da vivo reggeva sulle zampe
+            self.kb += flat(dir) * force.min(9.0) * 0.8;
             let how = if burst { "il colpo pesante lo apre" } else { "le zampe cedono tutte insieme" };
             self.say(out, &format!("Corpo consumato: {how}"));
             self.die(burst, rng, out);
