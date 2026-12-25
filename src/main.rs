@@ -13,7 +13,7 @@ fn main() {
     let window = Window {
         title: "Purgers - prova smembramento".into(),
         present_mode: PresentMode::AutoVsync,
-        resolution: if script.is_some() { WindowResolution::new(1120, 630) } else { WindowResolution::new(1600, 900) },
+        resolution: if script.is_some() { WindowResolution::new(1600, 900) } else { WindowResolution::new(1600, 900) },
         mode: WindowMode::Windowed,
         ..default()
     };

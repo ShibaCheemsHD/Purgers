@@ -197,8 +197,8 @@ const LIMBS: [(Limb, Vec3); 11] = [
     (Limb::LegR, vec3(0.13, 0.90, 0.0)),
     (Limb::ShinL, vec3(0.0, -0.43, 0.0)),
     (Limb::ShinR, vec3(0.0, -0.43, 0.0)),
-    (Limb::WingL, vec3(-0.08, 0.42, 0.30)),
-    (Limb::WingR, vec3(0.08, 0.42, 0.30)),
+    (Limb::WingL, vec3(-0.19, 0.42, 0.33)),
+    (Limb::WingR, vec3(0.19, 0.42, 0.33)),
 ];
 
 /// Pezzo del corpo o dell'arma, da ridisegnare se cambia lo stile.

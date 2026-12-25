@@ -14,7 +14,7 @@ use crate::sim::{DT, Ev, Input, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
-use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
+use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 pub use mesh::Style;
@@ -81,6 +81,8 @@ impl Plugin for ViewPlugin {
         app.add_plugins(MaterialPlugin::<Paint>::default())
             .insert_resource(Style::from_env())
             .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
+            // ombre abbastanza fini per la risoluzione piena
+            .insert_resource(DirectionalLightShadowMap { size: 4096 })
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(View { sim: Sim::new(Mode::Dummy, 1), pending: vec![], alpha: 0.0, shown: default() })
             .insert_resource(Look {
@@ -108,6 +110,7 @@ impl Plugin for ViewPlugin {
                     screen::resize,
                     camera,
                     sync,
+                    apply_style,
                     angel::restyle,
                     angel::animate,
                     fx::spawn,
@@ -161,6 +164,23 @@ fn setup(
     cmd.insert_resource(m);
 }
 
+/// Quello che cambia con lo stile, oltre alle forme: ombreggiatura e bordi.
+fn apply_style(
+    mut cmd: Commands,
+    style: Res<Style>,
+    mats: Res<Mats>,
+    mut paints: ResMut<Assets<Paint>>,
+    cam: Single<Entity, With<Cam>>,
+) {
+    if style.is_changed() {
+        if let Some(mut p) = paints.get_mut(&mats.0) {
+            p.data.mode.x = style.blend();
+        }
+        // i pixel grossi vogliono bordi netti, le superfici fuse bordi lisci
+        cmd.entity(*cam).insert(if *style == Style::Layers { Msaa::Off } else { Msaa::Sample4 });
+    }
+}
+
 /// Sassi sparsi, solo scenografia: niente urti.
 fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     let shapes: Vec<_> = (0..6u32)
@@ -170,7 +190,7 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
                 let bump = hash3((p / 0.12).floor().as_ivec3(), k) * 0.3;
                 if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { mat::STONE_B } else { 0 }
             });
-            mesh::build(&g, Style::Solid).map(|m| meshes.add(m))
+            mesh::build(&g, Style::Smooth).map(|m| meshes.add(m))
         })
         .collect();
     for i in 0..150 {

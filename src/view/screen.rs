@@ -1,12 +1,11 @@
-//! Schermo a pixel grossi: il mondo si disegna in un'immagine piccola, ingrandita senza filtro.
+//! Il mondo si disegna in un'immagine a parte, più piccola della finestra se lo stile vuole pixel visibili,
+//! e ingrandita senza filtro.
 //! L'interfaccia resta a risoluzione piena.
+use super::Style;
 use bevy::camera::RenderTarget;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
-
-/// Altezza voluta dell'immagine piccola; quella vera dipende dalla finestra, perché ogni pixel resti intero.
-const LINES: f32 = 236.0;
 
 #[derive(Resource)]
 pub struct Screen {
@@ -20,14 +19,14 @@ impl Screen {
 #[derive(Component)]
 pub struct Canvas;
 
-/// Dimensioni dell'immagine piccola e lato di un suo pixel, in pixel veri.
-fn fit(w: UVec2) -> (UVec2, u32) {
-    let px = (w.y as f32 / LINES).round().max(1.0) as u32;
+/// Dimensioni dell'immagine e lato di un suo pixel in pixel veri, sempre intero.
+fn fit(w: UVec2, style: Style) -> (UVec2, u32) {
+    let px = (w.y as f32 / style.lines()).round().max(1.0) as u32;
     (w.max(UVec2::ONE).map(|v| v.div_ceil(px)), px)
 }
 
-pub fn setup(mut cmd: Commands, mut images: ResMut<Assets<Image>>, win: Single<&Window>) {
-    let (size, _) = fit(win.physical_size());
+pub fn setup(mut cmd: Commands, mut images: ResMut<Assets<Image>>, win: Single<&Window>, style: Res<Style>) {
+    let (size, _) = fit(win.physical_size(), *style);
     let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Bgra8UnormSrgb, None);
     img.sampler = ImageSampler::nearest();
     let image = images.add(img);
@@ -40,13 +39,14 @@ pub fn resize(
     screen: Res<Screen>,
     mut images: ResMut<Assets<Image>>,
     win: Single<&Window>,
+    style: Res<Style>,
     mut canvas: Single<(&mut Sprite, &mut Transform), With<Canvas>>,
 ) {
     let full = win.physical_size();
     if full.x == 0 || full.y == 0 {
         return; // finestra ridotta a icona
     }
-    let (size, px) = fit(full);
+    let (size, px) = fit(full, *style);
     if images.get(&screen.image).is_some_and(|i| i.size() != size)
         && let Some(mut i) = images.get_mut(&screen.image)
     {

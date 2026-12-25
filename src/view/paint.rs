@@ -51,6 +51,8 @@ pub struct PaintData {
     ramps: [Vec4; ROWS * 6],
     sky: [Vec4; 4],
     pub flash: Vec4,
+    /// x: grado di fusione, 0 pixel e 1 superficie unica.
+    pub mode: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -67,7 +69,7 @@ impl Paint {
                 ramps[r * 6 + i] = lin(c);
             }
         }
-        Paint { data: PaintData { ramps, sky: SKY.map(lin), flash: Vec4::ZERO } }
+        Paint { data: PaintData { ramps, sky: SKY.map(lin), flash: Vec4::ZERO, mode: Vec4::ZERO } }
     }
 }
 

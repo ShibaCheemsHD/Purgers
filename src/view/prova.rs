@@ -174,7 +174,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
         "giro" => {
             let c = v.sim.demon.pos + Vec3::Y * 1.3;
             let dist = [5.0, 9.0, 15.0][((f.max(45) - 45) / 30).min(2) as usize];
-            let r = Quat::from_rotation_y(v.sim.demon.yaw + 0.5 + f as f32 * 0.4f32.to_radians());
+            let r = Quat::from_rotation_y(v.sim.demon.yaw - 1.2 + f as f32 * 0.4f32.to_radians());
             l.fixed = Some((Transform::from_translation(c + r * vec3(0.0, 0.6, -dist)).looking_at(c, Vec3::Y), 0.98));
         }
         "angelo" => {
