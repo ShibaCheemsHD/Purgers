@@ -13,12 +13,15 @@ struct Row {
     glow: vec4<f32>,
     detail: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 22>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 
 const STONE: u32 = 9u;
 const GROUND: u32 = 20u;
+const WOOD_X: u32 = 25u;
+const WOOD_Z: u32 = 26u;
+const EMBER: u32 = 30u;
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(100000));
@@ -102,7 +105,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     for (var k = 0; k < 3; k++) {
         if (share[k] < 0.01) { share[k] = 0.0; continue; }
         let d = table[ids[k]].detail;
-        tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
+        // la vena del legno segue il verso della trave
+        if (ids[k] == WOOD_X) {
+            tex[k] = sample(p.yxz * d.y, dx.yxz * d.y, dy.yxz * d.y, w.yxz, i32(d.x));
+            tex[k].push = tex[k].push.yxz;
+        } else if (ids[k] == WOOD_Z) {
+            tex[k] = sample(p.xzy * d.y, dx.xzy * d.y, dy.xzy * d.y, w.xzy, i32(d.x));
+            tex[k].push = tex[k].push.xzy;
+        } else {
+            tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
+        }
         // il confine tra due materiali segue il rilievo invece della griglia
         share[k] = share[k] + (tex[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
     }

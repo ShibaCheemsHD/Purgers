@@ -66,6 +66,10 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
         Snd::Splat => 0.6,
         Snd::Boom => 1.6,
         Snd::Crumble => 1.3,
+        Snd::Glass => 0.55,
+        Snd::Wood => 0.28,
+        Snd::Metal => 0.6,
+        Snd::Flame => 0.45,
     };
     let count = (len * RATE as f32) as usize;
     let mut ph = 0.0_f32;
@@ -115,6 +119,24 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
             Snd::Boom => {
                 tone(150.0, 26.0, 6.0) * decay(2.9) * 1.6 + n.low(0.09) * decay(3.4) * 5.0 + n.white() * decay(45.0)
             }
+            Snd::Glass => {
+                // tanti tintinnii acuti che si spargono
+                let ring = [2100.0, 3150.0, 4400.0, 5200.0]
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| {
+                        let s = t - k as f32 * 0.045 * var;
+                        if s > 0.0 { (s * f * var * TAU).sin() * (-s * 16.0).exp() } else { 0.0 }
+                    })
+                    .sum::<f32>();
+                ring * 0.35 + n.white() * decay(30.0) * 0.9
+            }
+            Snd::Wood => tone(420.0, 170.0, 40.0) * decay(26.0) * 0.9 + n.low(0.6) * decay(38.0) * 1.8,
+            Snd::Metal => {
+                let ring = [310.0, 742.0, 1190.0, 1873.0].iter().map(|f| (t * f * var * TAU).sin()).sum::<f32>();
+                ring * 0.3 * decay(7.0) + n.low(0.8) * decay(50.0) * 1.5
+            }
+            Snd::Flame => n.low(0.16 + 0.05 * (t * 40.0).sin()) * (u * 3.14).sin() * 2.6 + n.white() * 0.10 * (1.0 - u),
             Snd::Crumble => {
                 let grit = if n.white() > 0.985 - 0.02 * (1.0 - u) { 1.4 } else { 0.0 };
                 n.low(0.11) * 3.4 * decay(2.6) * (1.0 + 0.7 * n.low(0.01) * 9.0) + grit * n.white() * decay(2.5)
@@ -126,7 +148,7 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
     out
 }
 
-const ALL: [Snd; 14] = [
+const ALL: [Snd; 18] = [
     Snd::Shot,
     Snd::Slug,
     Snd::Plate,
@@ -141,6 +163,10 @@ const ALL: [Snd; 14] = [
     Snd::Splat,
     Snd::Boom,
     Snd::Crumble,
+    Snd::Glass,
+    Snd::Wood,
+    Snd::Metal,
+    Snd::Flame,
 ];
 
 pub fn setup(mut cmd: Commands, mut src: ResMut<Assets<AudioSource>>) {
@@ -153,7 +179,7 @@ pub fn setup(mut cmd: Commands, mut src: ResMut<Assets<AudioSource>>) {
 }
 
 pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>, mut n: Local<usize>) {
-    let mut played = [0u8; 14];
+    let mut played = [0u8; 18];
     for e in &view.pending {
         let Ev::Sound(s, at, vol) = e else { continue };
         let k = &mut played[*s as usize];
@@ -163,6 +189,7 @@ pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>
         }
         let base = match s {
             Snd::Shot => 0.30,
+            Snd::Flame => 0.22,
             Snd::Slug | Snd::Boom => 0.85,
             Snd::Crack | Snd::Crumble | Snd::Roar => 0.75,
             _ => 0.5,

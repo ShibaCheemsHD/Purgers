@@ -9,12 +9,12 @@ mod skin;
 
 use crate::sim::demon::Mode;
 use crate::sim::voxel::{Grid, hash3, raycast_world};
-use crate::sim::{DT, Ev, Input, World as Sim};
+use crate::sim::{Arm, DT, Ev, Input, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
-use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster};
+use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
@@ -34,12 +34,13 @@ pub struct View {
 struct Shown {
     root: Entity,
     rev: u32,
-    part: Option<Entity>,
+    /// Parte opaca e vetro.
+    parts: [Option<Entity>; 2],
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>);
+pub struct Mats(pub Handle<Skin>, pub Handle<StandardMaterial>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -48,7 +49,7 @@ pub struct Look {
     pub pitch: f32,
     /// 0 = terza persona, 1 = prima persona.
     pub aim_t: f32,
-    pub slug: bool,
+    pub arm: Arm,
     pub help: bool,
     pub grabbed: bool,
     pub cam: Transform,
@@ -84,12 +85,12 @@ impl Plugin for ViewPlugin {
             // ombre abbastanza fini per la risoluzione piena
             .insert_resource(DirectionalLightShadowMap { size: 4096 })
             .insert_resource(ClearColor(Color::BLACK))
-            .insert_resource(View { sim: Sim::new(Mode::Dummy, 1), pending: vec![], alpha: 0.0, shown: default() })
+            .insert_resource(View { sim: Sim::range(Mode::Dummy, 1), pending: vec![], alpha: 0.0, shown: default() })
             .insert_resource(Look {
                 yaw: 0.0,
                 pitch: 0.0,
                 aim_t: 0.0,
-                slug: false,
+                arm: Arm::Burst,
                 help: true,
                 grabbed: false,
                 cam: Transform::from_xyz(0.7, 1.9, 11.0),
@@ -118,10 +119,20 @@ fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut skins: ResMut<Assets<Skin>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
     mut skies: ResMut<Assets<Sky>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let m = Mats(skins.add(skin::material(&mut images)));
+    let glass = StandardMaterial {
+        base_color: Color::srgba(0.62, 0.80, 0.76, 0.30),
+        perceptual_roughness: 0.06,
+        reflectance: 0.9,
+        alpha_mode: AlphaMode::Blend,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    };
+    let m = Mats(skins.add(skin::material(&mut images)), plain.add(glass));
     // la foschia ha il colore dell'orizzonte in sky.wesl
     let haze = Color::linear_rgb(0.27, 0.24, 0.22);
     let cam = cmd
@@ -130,6 +141,7 @@ fn setup(
             Camera3d::default(),
             Hdr,
             Msaa::Sample4,
+            ShadowFilteringMethod::Gaussian,
             Projection::from(PerspectiveProjection { fov: 1.25, near: 0.05, ..default() }),
             Tonemapping::AcesFitted,
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
@@ -154,6 +166,9 @@ fn setup(
             illuminance: 13_000.0,
             color: Color::srgb(1.0, 0.86, 0.70),
             shadow_maps_enabled: true,
+            // le facce piatte si facevano ombra da sole
+            shadow_depth_bias: 0.06,
+            shadow_normal_bias: 2.6,
             ..default()
         },
         CascadeShadowConfigBuilder {
@@ -192,7 +207,7 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
                 let bump = hash3((p / 0.12).floor().as_ivec3(), k) * 0.3;
                 if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { skin::ROCK } else { 0 }
             });
-            mesh::build(&g).map(|m| meshes.add(m))
+            mesh::build(&g, false).map(|m| meshes.add(m))
         })
         .collect();
     for i in 0..150 {
@@ -240,7 +255,8 @@ fn controls(
     look.yaw -= motion.delta.x * sens;
     look.pitch = (look.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
     if keys.just_pressed(KeyCode::KeyQ) || wheel.delta.y.abs() > 0.1 {
-        look.slug = !look.slug;
+        let step = if wheel.delta.y < -0.1 { 3 } else { 1 };
+        look.arm = Arm::ALL[(look.arm as usize + step) % 4];
     }
     if keys.just_pressed(KeyCode::KeyH) {
         look.help = !look.help;
@@ -263,7 +279,7 @@ fn controls(
         view.sim.respawn_demon(mode);
     }
     if keys.just_pressed(KeyCode::KeyR) {
-        view.sim = Sim::new(mode, 1);
+        view.sim = Sim::range(mode, 1);
         (look.yaw, look.pitch) = (0.0, 0.0);
     }
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
@@ -283,7 +299,7 @@ fn step(mut view: ResMut<View>, mut look: ResMut<Look>) {
         yaw: look.yaw,
         pitch: look.pitch + look.recoil,
         jump: look.jump,
-        slug: look.slug,
+        arm: look.arm,
         ray_o: look.cam.translation,
         ray_d: Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0) * Vec3::NEG_Z,
         ..look.cmd
@@ -318,7 +334,7 @@ fn camera(
     let shoulder = eye + rot * vec3(0.98, 0.24, 0.0) * (1.0 - t);
     let back = rot * Vec3::Z;
     let mut dist = 2.9 * (1.0 - t);
-    for w in &view.sim.walls {
+    for w in &view.sim.props {
         if let Some(h) = raycast_world(&w.body.grid, &w.body.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
         }
@@ -362,33 +378,34 @@ fn sync(
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
             rev: 0,
-            part: None,
+            parts: [None; 2],
         });
         if let Ok(mut q) = tr.get_mut(s.root) {
             *q = t;
         }
         if s.rev != b.grid.rev {
             s.rev = b.grid.rev;
-            match (mesh::build(&b.grid), s.part) {
-                (Some(m), Some(e)) => {
-                    cmd.entity(e).insert(Mesh3d(meshes.add(m)));
-                }
-                (Some(m), None) => {
-                    let e = cmd
-                        .spawn((
-                            Mesh3d(meshes.add(m)),
-                            MeshMaterial3d(mats.0.clone()),
-                            Transform::from_translation(-b.grid.home),
-                            ChildOf(s.root),
-                        ))
-                        .id();
-                    s.part = Some(e);
-                }
-                (None, e) => {
-                    if let Some(e) = e {
-                        cmd.entity(e).despawn();
+            for (k, slot) in s.parts.iter_mut().enumerate() {
+                match (mesh::build(&b.grid, k == 1), *slot) {
+                    (Some(m), Some(e)) => {
+                        cmd.entity(e).insert(Mesh3d(meshes.add(m)));
                     }
-                    s.part = None;
+                    (Some(m), None) => {
+                        let at = Transform::from_translation(-b.grid.home);
+                        let mut e = cmd.spawn((Mesh3d(meshes.add(m)), at, ChildOf(s.root)));
+                        if k == 1 {
+                            e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
+                        } else {
+                            e.insert(MeshMaterial3d(mats.0.clone()));
+                        }
+                        *slot = Some(e.id());
+                    }
+                    (None, e) => {
+                        if let Some(e) = e {
+                            cmd.entity(e).despawn();
+                        }
+                        *slot = None;
+                    }
                 }
             }
         }

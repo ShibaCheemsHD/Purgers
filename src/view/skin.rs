@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-const ROWS: usize = 22;
+const ROWS: usize = 32;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -47,7 +47,8 @@ const METAL: f32 = 3.0;
 const CLOTH: f32 = 4.0;
 const SAND: f32 = 5.0;
 const HIDE: f32 = 6.0;
-const LAYERS: u32 = 7;
+const TIMBER: f32 = 7.0;
+const LAYERS: u32 = 8;
 
 fn row(m: u8) -> Row {
     // colore, sporco, ruvidezza, metallo, luce, trama, ripetizioni, rilievo, bordi consumati
@@ -68,6 +69,13 @@ fn row(m: u8) -> Row {
         mat::STEEL => (0x8d9296, 0x26211d, 0.33, 0.95, 0.0, METAL, 2.4, 0.9, 0.5),
         mat::HALO => (0xffb060, 0xc07020, 0.4, 0.0, 6.0, METAL, 2.0, 0.2, 0.0),
         mat::VISOR => (0xff9a40, 0x702808, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
+        mat::EARTH => (0x9c7f58, 0x5a4630, 0.96, 0.0, 0.0, SAND, 1.3, 0.8, 0.0),
+        mat::CONCRETE => (0x8b8d8c, 0x3a3a38, 0.90, 0.0, 0.0, ROCK_TEX, 1.7, 0.9, 0.3),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => (0x766049, 0x2a1c12, 0.78, 0.0, 0.0, TIMBER, 1.5, 1.2, 0.35),
+        mat::GLASS => (0xb8d4cc, 0x6f8f88, 0.08, 0.0, 0.0, METAL, 1.0, 0.1, 0.4),
+        mat::IRON => (0x9aa0a6, 0x5a4030, 0.40, 0.60, 0.0, METAL, 0.8, 0.5, 0.5),
+        mat::COAL => (0x141210, 0x050404, 0.95, 0.0, 0.0, ROCK_TEX, 3.0, 1.4, 0.0),
+        mat::EMBER => (0x1c1410, 0x080504, 0.90, 0.0, 5.0, FLESH, 2.6, 1.0, 0.0),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
@@ -79,6 +87,7 @@ fn row(m: u8) -> Row {
     let hue = match m {
         mat::CORE | mat::SAC => vec3(1.0, 0.08, 0.42),
         mat::EYE => vec3(1.0, 0.13, 0.02),
+        mat::EMBER => vec3(1.0, 0.24, 0.03),
         _ => lin(c),
     };
     Row {
@@ -220,6 +229,17 @@ fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
             let stone = 1.0 - step(0.04, 0.26, cells(p, 11, 121).0 + noise(p, IVec2::splat(6), 125) * 0.62);
             let f = fbm(p, 6, 6, 123);
             (0.42 * f + 0.16 * ripple + 0.42 * stone, 0.6 * fbm(p, 3, 6, 124) + 0.4 * noise(p, IVec2::splat(200), 126))
+        }
+        // legno: vena lungo y, nodi, fessure
+        7 => {
+            let q = wave(140, 0.05);
+            let vein = noise(q, IVec2::new(46, 3), 141) * 0.6 + noise(q, IVec2::new(110, 6), 142) * 0.4;
+            let split = step(0.86, 0.97, noise(wave(143, 0.03), IVec2::new(34, 2), 144));
+            let knot = 1.0 - step(0.05, 0.22, cells(p, 3, 146).0);
+            (
+                0.75 * vein + 0.25 * (1.0 - split) - 0.2 * knot * vein,
+                0.75 * vein + 0.25 * fbm(p, 3, 4, 147) - 0.35 * knot,
+            )
         }
         // cuoio e pelle: squame irregolari con solchi
         _ => {

@@ -1,7 +1,7 @@
 //! Scritte a schermo: stato del demone, ultima reazione, mirino, comandi.
 use super::{Look, View};
-use crate::sim::Ev;
 use crate::sim::demon::Mode;
+use crate::sim::{Arm, Ev, Target, matter};
 use bevy::prelude::*;
 
 #[derive(Component, PartialEq, Clone, Copy)]
@@ -9,6 +9,8 @@ pub enum Slot {
     State,
     Reaction,
     Weapon,
+    /// Cosa c'è sotto il mirino.
+    Matter,
     Help,
     Fps,
     Pause,
@@ -29,7 +31,8 @@ pub struct Fade {
 
 const HELP: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
 MOUSE SINISTRO spara   MOUSE DESTRO mira in prima persona
-Q o ROTELLA cambia colpo
+Q o ROTELLA cambia arma:
+raffica, colpo pieno, fuoco, esplosivo
 
 1  il demone sta fermo
 2  il demone combatte
@@ -89,6 +92,12 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
             n.bottom = px(24);
         }),
     ));
+    cmd.spawn(abs(&|n| {
+        n.width = percent(100);
+        n.bottom = px(24);
+        n.justify_content = JustifyContent::Center;
+    }))
+    .with_child((Slot::Matter, Text::new(""), font(&semi, 18.0), TextColor(bone), shadow));
     cmd.spawn((
         Slot::Help,
         Text::new(HELP),
@@ -193,14 +202,30 @@ pub fn update(
                 }
                 c.0 = Color::srgba(1.0, 0.80, 0.42, fade.reaction.clamp(0.0, 1.0));
             }
-            Slot::Weapon => t.0 = if look.slug { "COLPO PIENO" } else { "RAFFICA" }.into(),
+            Slot::Weapon => {
+                t.0 = match look.arm {
+                    Arm::Burst => "RAFFICA",
+                    Arm::Slug => "COLPO PIENO",
+                    Arm::Flame => "FUOCO",
+                    Arm::Blast => "ESPLOSIVO",
+                }
+                .into()
+            }
+            Slot::Matter => {
+                let (_, target, _, m) = sim.raycast(look.cam.translation, *look.cam.forward(), 60.0);
+                t.0 = match target {
+                    Target::Nothing | Target::Ground => String::new(),
+                    _ => describe(m, look.arm),
+                }
+            }
             Slot::Help => t.0 = if look.help { HELP } else { "H  comandi" }.into(),
             Slot::Fps => t.0 = format!("{} fps", fps.2),
             Slot::Pause => t.0 = if look.grabbed { "" } else { "CLICCA PER GIOCARE" }.into(),
         }
     }
-    let ready = 1.0 - (p.cd / 0.85).clamp(0.0, 1.0);
-    let gap = if p.aim { 4.0 } else { 9.0 } + if look.slug { (1.0 - ready) * 16.0 } else { p.cd.max(0.0) * 40.0 };
+    let ready = 1.0 - (p.cd / look.arm.pause()).clamp(0.0, 1.0);
+    let gap = if p.aim { 4.0 } else { 9.0 }
+        + if matches!(look.arm, Arm::Slug | Arm::Blast) { (1.0 - ready) * 16.0 } else { p.cd.max(0.0) * 40.0 };
     let hit = fade.hit > 0.0;
     let sever = fade.sever > 0.0;
     for (k, mut n, mut c) in &mut cross {
@@ -225,4 +250,19 @@ pub fn update(
     }
     veil.0 = Color::srgba(0.7, 0.0, 0.05, (0.45 - p.since_hurt).max(0.0) * 0.8);
     hp.width = percent(p.hp);
+}
+
+/// Materia sotto il mirino e che effetto le fa l'arma in mano.
+fn describe(m: u8, arm: Arm) -> String {
+    let mt = matter::of(m);
+    let how = if arm == Arm::Flame {
+        if mt.burn > 0.0 { "brucia" } else { "non brucia" }
+    } else {
+        match matter::bite(arm.shot().pierce, mt.hard) {
+            b if b >= 1.0 => "entra",
+            b if b > 0.2 => "entra a fatica",
+            _ => "la scalfisce appena",
+        }
+    };
+    format!("{}   durezza {:.1}   {how}", mt.name.to_uppercase(), mt.hard).replace('.', ",")
 }

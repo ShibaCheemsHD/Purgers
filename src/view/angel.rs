@@ -1,7 +1,7 @@
 //! L'angelo della compagnia di pulizie: modello a cubetti e movimento procedurale.
 use super::{Look, Mats, View, mesh};
-use crate::sim::World as Sim;
 use crate::sim::voxel::{Grid, mat};
+use crate::sim::{Arm, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -202,7 +202,7 @@ const LIMBS: [(Limb, Vec3); 11] = [
 ];
 
 fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
-    let Some(m) = mesh::build(&g) else { return };
+    let Some(m) = mesh::build(&g, false) else { return };
     let c = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e))).id();
     if !shadow {
         cmd.entity(c).insert(NotShadowCaster);
@@ -274,7 +274,7 @@ pub fn animate(
     let w = (sp / 5.0).min(1.3);
     let s = phase.sin() * w;
     let dirz = if vel.z > 0.5 { -1.0 } else { 1.0 };
-    let kick = (1.0 - p.since_shot * 7.0).max(0.0) * if p.slug { 2.2 } else { 1.0 };
+    let kick = (1.0 - p.since_shot * 7.0).max(0.0) * if matches!(p.arm, Arm::Slug | Arm::Blast) { 2.2 } else { 1.0 };
     let air = !p.grounded as u8 as f32;
     for (l, mut t) in &mut limbs {
         let base = LIMBS.iter().find(|x| x.0 == *l).unwrap().1;

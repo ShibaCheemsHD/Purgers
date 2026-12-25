@@ -338,7 +338,8 @@ impl Demon {
         for p in PARTS {
             let Some(q) = &mut self.parts[p as usize] else { continue };
             let local = q.body.pose.inverse_transform_point(c);
-            let removed = q.body.grid.carve(local, shot.radius, shot.power);
+            let d = q.body.pose.rotation.inverse() * dir;
+            let removed = q.body.grid.strike(local, d, shot.radius, shot.power, shot.pierce);
             if removed.is_empty() {
                 continue;
             }

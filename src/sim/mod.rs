@@ -3,21 +3,24 @@
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod demon;
+pub mod matter;
 pub mod model;
+pub mod prop;
 pub mod voxel;
-pub mod wall;
 
 #[cfg(test)]
 mod tests;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use demon::{Demon, Mode};
+use matter::Break;
+use prop::Prop;
 use rapier3d::prelude::{
     ActiveCollisionTypes, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle, InteractionGroups,
     InteractionTestMode, PhysicsWorld, Pose, RigidBodyBuilder, RigidBodyHandle, SharedShape, SphericalJointBuilder,
 };
-use voxel::Grid;
-use wall::Wall;
+use std::f32::consts::FRAC_PI_2;
+use voxel::{Grid, mat};
 
 pub const DT: f32 = 1.0 / 60.0;
 const MAX_CHUNKS: usize = 150;
@@ -32,8 +35,13 @@ fn groups(a: Mask, b: Mask) -> InteractionGroups {
 }
 
 /// Sotto questa misura un pezzo è solo polvere.
-fn min_cells(size: f32) -> usize {
-    ((0.0045 / size.powi(3)) as usize).max(8)
+fn min_cells(size: f32, kind: Break) -> usize {
+    let vol = match kind {
+        Break::Shatter => 0.0008,
+        Break::Splinter | Break::Bend => 0.0015,
+        _ => 0.0045,
+    };
+    ((vol / size.powi(3)) as usize).max(if vol < 0.002 { 3 } else { 8 })
 }
 
 pub struct Rng(u64);
@@ -82,12 +90,26 @@ pub enum Snd {
     Splat,
     Boom,
     Crumble,
+    Glass,
+    Wood,
+    Metal,
+    Flame,
 }
 
 /// Cosa è successo in questo passo: particelle, suoni, scritte.
 pub enum Ev {
-    Voxels { cells: Vec<(Vec3, u8)>, size: f32, dir: Vec3, force: f32 },
-    Tracer { player: usize, to: Vec3, heavy: bool, hit: bool },
+    Voxels {
+        cells: Vec<(Vec3, u8)>,
+        size: f32,
+        dir: Vec3,
+        force: f32,
+    },
+    Tracer {
+        player: usize,
+        to: Vec3,
+        heavy: bool,
+        hit: bool,
+    },
     Sound(Snd, Vec3, f32),
     Label(String),
     Severed(Vec3),
@@ -97,15 +119,67 @@ pub enum Ev {
     Thud(Vec3, f32),
     Step(Vec3, f32),
     Hurt,
+    /// Fiamme che escono da questi punti.
+    Fire(Vec<Vec3>),
+    /// Il colpo rimbalza: scintille verso `dir`.
+    Sparks(Vec3, Vec3),
+    /// Lingua di fuoco dell'arma.
+    Jet {
+        player: usize,
+        to: Vec3,
+    },
+    Blast(Vec3),
 }
 
 pub struct Shot {
+    /// Cratere sui corpi e, più largo, sulle strutture.
     pub radius: f32,
+    pub wide: f32,
     pub power: f32,
+    /// Spinta.
     pub force: f32,
+    /// Fino a che durezza entra: vedi `matter::Matter::hard`.
+    pub pierce: f32,
+    /// Fin dove arrivano le crepe.
+    pub crack: f32,
+    pub heat: f32,
 }
-pub const BURST: Shot = Shot { radius: 0.11, power: 1.3, force: 1.0 };
-pub const SLUG: Shot = Shot { radius: 0.22, power: 2.4, force: 6.0 };
+pub const BURST: Shot = Shot { radius: 0.11, wide: 0.14, power: 1.3, force: 1.0, pierce: 1.0, crack: 0.34, heat: 0.0 };
+pub const SLUG: Shot = Shot { radius: 0.22, wide: 0.30, power: 2.6, force: 6.0, pierce: 2.5, crack: 0.80, heat: 0.0 };
+pub const FLAME: Shot =
+    Shot { radius: 0.12, wide: 0.10, power: 0.12, force: 0.2, pierce: 0.35, crack: 0.0, heat: 0.45 };
+pub const BLAST: Shot = Shot { radius: 0.45, wide: 0.62, power: 4.5, force: 12.0, pierce: 2.2, crack: 1.35, heat: 0.6 };
+/// Il demone che carica attraverso qualcosa.
+const RAM: Shot = Shot { radius: 0.95, wide: 0.95, power: 6.0, force: 8.0, pierce: 2.6, crack: 1.3, heat: 0.0 };
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Arm {
+    #[default]
+    Burst,
+    Slug,
+    Flame,
+    Blast,
+}
+impl Arm {
+    pub const ALL: [Arm; 4] = [Arm::Burst, Arm::Slug, Arm::Flame, Arm::Blast];
+    pub fn shot(self) -> &'static Shot {
+        match self {
+            Arm::Burst => &BURST,
+            Arm::Slug => &SLUG,
+            Arm::Flame => &FLAME,
+            Arm::Blast => &BLAST,
+        }
+    }
+    /// Secondi tra un colpo e l'altro.
+    pub fn pause(self) -> f32 {
+        match self {
+            Arm::Burst => 0.105,
+            Arm::Slug => 0.85,
+            Arm::Flame => 0.05,
+            Arm::Blast => 1.3,
+        }
+    }
+}
 
 /// Pezzi che passano alla fisica, uniti da articolazioni (a, b, punto in a, punto in b).
 pub struct Group {
@@ -128,7 +202,7 @@ pub struct Out {
 pub trait WallProbe {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)>;
 }
-impl WallProbe for Vec<Wall> {
+impl WallProbe for Vec<Prop> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         self.iter().filter_map(|w| w.probe(pos, r, lo, hi)).max_by_key(|h| h.1)
     }
@@ -138,7 +212,8 @@ pub struct Chunk {
     pub body: Body,
     rb: RigidBodyHandle,
     vel: Vec3,
-    stone: bool,
+    /// Materia più presente: decide suono, attrito e come si spezza.
+    main: u8,
     splits: u8,
     age: f32,
 }
@@ -156,7 +231,7 @@ pub struct Input {
     pub sprint: bool,
     pub aim: bool,
     pub fire: bool,
-    pub slug: bool,
+    pub arm: Arm,
     /// Raggio di mira: parte dalla telecamera di chi gioca.
     pub ray_o: Vec3,
     pub ray_d: Vec3,
@@ -169,7 +244,7 @@ pub struct Player {
     pub yaw: f32,
     pub pitch: f32,
     pub aim: bool,
-    pub slug: bool,
+    pub arm: Arm,
     pub cd: f32,
     pub hp: f32,
     pub since_hurt: f32,
@@ -181,7 +256,7 @@ pub struct Player {
 pub enum Target {
     Nothing,
     Demon(model::P),
-    Wall(usize),
+    Prop(usize),
     Chunk(usize),
     Ground,
 }
@@ -190,7 +265,10 @@ pub struct World {
     pub phys: PhysicsWorld,
     pub players: Vec<Player>,
     pub demon: Demon,
-    pub walls: Vec<Wall>,
+    /// Dove nasce il demone, e verso dove guarda.
+    home: (Vec3, f32),
+    pub props: Vec<Prop>,
+    tick: u32,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
     proxies: Vec<(model::P, RigidBodyHandle, ColliderHandle)>,
@@ -198,6 +276,20 @@ pub struct World {
     pub time: f32,
     ids: u32,
     pub ev: Vec<Ev>,
+}
+
+/// Che suono fa una materia: colpita, o quando cade a terra.
+fn knock(m: u8, fall: bool) -> Snd {
+    match matter::of(m).kind {
+        Break::Shatter => Snd::Glass,
+        Break::Splinter => Snd::Wood,
+        Break::Bend => Snd::Metal,
+        Break::Pulp => Snd::Flesh,
+        Break::Crumble => Snd::Thud,
+        Break::Chunk if m == mat::PLATE || m == mat::BONE => Snd::Plate,
+        Break::Chunk if fall => Snd::Crumble,
+        Break::Chunk => Snd::Stone,
+    }
 }
 
 impl World {
@@ -213,8 +305,10 @@ impl World {
             None,
         );
         let mut ids = 0;
+        let home = (vec3(0.0, 0.0, -4.0), std::f32::consts::PI);
         let mut w = World {
-            demon: Demon::new(vec3(0.0, 0.0, -4.0), std::f32::consts::PI, mode, &mut ids),
+            home,
+            demon: Demon::new(home.0, home.1, mode, &mut ids),
             players: (0..players)
                 .map(|i| Player {
                     pos: vec3(i as f32 * 1.5, 0.0, 5.0),
@@ -223,7 +317,7 @@ impl World {
                     yaw: 0.0,
                     pitch: 0.0,
                     aim: false,
-                    slug: false,
+                    arm: Arm::Burst,
                     cd: 0.0,
                     hp: 100.0,
                     since_hurt: 99.0,
@@ -231,7 +325,8 @@ impl World {
                     since_shot: 99.0,
                 })
                 .collect(),
-            walls: vec![],
+            props: vec![],
+            tick: 0,
             chunks: vec![],
             links: vec![],
             proxies: vec![],
@@ -242,8 +337,46 @@ impl World {
             ev: vec![],
         };
         // porta e finestra: (x0, x1, y0, y1)
-        w.add_wall(vec3(4.0, 0.0, 0.0), 0.0, 8.8, 3.6, &[(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)], 3);
-        w.add_wall(vec3(12.4, 0.0, 0.0), std::f32::consts::FRAC_PI_2, 5.0, 3.2, &[(1.6, 2.8, 1.1, 2.1)], 8);
+        let holes = [(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)];
+        w.add(vec3(4.0, 0.0, 0.0), 0.0, prop::brick_wall(8.8, 3.6, &holes, 3));
+        w.add(vec3(12.4, 0.0, 0.0), FRAC_PI_2, prop::brick_wall(5.0, 3.2, &[(1.6, 2.8, 1.1, 2.1)], 8));
+        w.solidify();
+        w
+    }
+
+    /// Campo prova: un blocco per ogni materia davanti, dietro le strutture miste, il demone di lato.
+    pub fn range(mode: Mode, players: usize) -> World {
+        let mut w = World::new(mode, players);
+        for p in std::mem::take(&mut w.props) {
+            w.phys.remove_collider(p.collider.unwrap());
+        }
+        w.home = (vec3(-14.5, 0.0, -9.0), std::f32::consts::PI + 0.6);
+        w.respawn_demon(mode);
+        for (k, m) in prop::SAMPLES.into_iter().enumerate() {
+            let (edge, g) = prop::sample(m);
+            w.add(vec3(-9.3 + k as f32 * 2.4 - edge, 0.0, -2.5 - edge), 0.0, g);
+        }
+        for (x, z, g) in [
+            (-10.2, -10.5, prop::shed()),
+            (-5.4, -10.5, prop::portal()),
+            (0.0, -10.2, prop::greenhouse()),
+            (2.6, -11.6, prop::sandbox()),
+            (7.6, -11.6, prop::tower()),
+            (12.2, -9.6, prop::container()),
+        ] {
+            w.add(vec3(x, 0.0, z), 0.0, g);
+        }
+        w.add(
+            vec3(-4.0, 0.0, -16.0),
+            0.0,
+            prop::brick_wall(8.8, 3.6, &[(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)], 3),
+        );
+        w
+    }
+
+    /// Sagome fisiche del demone e primo aggiornamento degli urti.
+    fn solidify(&mut self) {
+        let w = self;
         // sagome che spostano le macerie quando il demone ci passa
         for (p, r) in [(model::P::Torso, 0.55), (model::P::ForeL, 0.26), (model::P::ForeR, 0.26)] {
             let (rb, col) = w.phys.insert(
@@ -253,24 +386,24 @@ impl World {
             w.proxies.push((p, rb, col));
         }
         w.phys.detect_collisions(&(), &());
-        w
     }
 
-    fn add_wall(&mut self, at: Vec3, yaw: f32, len: f32, h: f32, holes: &[(f32, f32, f32, f32)], seed: u32) {
+    pub fn add(&mut self, at: Vec3, yaw: f32, grid: Grid) -> usize {
         self.ids += 1;
-        let mut wall = Wall::new(self.ids, at, yaw, len, h, holes, seed);
-        let g = &wall.body.grid;
+        let mut prop = Prop::new(self.ids, at, yaw, grid);
+        let g = &prop.body.grid;
         let cells: Vec<IVec3> = g.solid().map(|i| g.cell_of(i)).collect();
         let col = ColliderBuilder::voxels(Vec3::splat(g.size), &cells)
-            .position(wall.body.pose)
+            .position(prop.body.pose)
             .friction(0.8)
             .collision_groups(groups(G_STATIC, G_DEBRIS));
-        wall.collider = Some(self.phys.insert_collider(col, None));
-        self.walls.push(wall);
+        prop.collider = Some(self.phys.insert_collider(col, None));
+        self.props.push(prop);
+        self.props.len() - 1
     }
 
     pub fn respawn_demon(&mut self, mode: Mode) {
-        self.demon = Demon::new(vec3(0.0, 0.0, -4.0), std::f32::consts::PI, mode, &mut self.ids);
+        self.demon = Demon::new(self.home.0, self.home.1, mode, &mut self.ids);
     }
 
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
@@ -279,7 +412,7 @@ impl World {
             .iter()
             .flatten()
             .map(|p| &p.body)
-            .chain(self.walls.iter().map(|w| &w.body))
+            .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
 
@@ -302,7 +435,7 @@ impl World {
             .min_by(|a, b| self.players[*a].pos.distance(dp).total_cmp(&self.players[*b].pos.distance(dp)))
             .unwrap_or(0);
         let target = self.players[near].pos;
-        self.demon.update(DT, target, &self.walls, &mut self.rng, &mut out);
+        self.demon.update(DT, target, &self.props, &mut self.rng, &mut out);
         self.demon.pos = self.demon.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
         for (push, dmg) in std::mem::take(&mut out.hurt) {
             let p = &mut self.players[near];
@@ -315,10 +448,11 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
         }
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
-            for w in 0..self.walls.len() {
-                self.hit_wall(w, at, dir, 0.95, 6.0, speed * 1.1, &mut out);
+            for w in 0..self.props.len() {
+                self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
             }
         }
+        self.live(&mut out);
         self.absorb(&mut out);
 
         // fisica dei pezzi staccati
@@ -344,7 +478,6 @@ impl World {
     /// Porta nella fisica i gruppi di pezzi prodotti da danni e crolli.
     fn absorb(&mut self, out: &mut Out) {
         for g in std::mem::take(&mut out.groups) {
-            let stone = g.items.iter().all(|(g, _)| g.solid().take(1).any(|i| voxel::is_stone(g.cells[i])));
             let center = g.items.first().map_or(Vec3::ZERO, |(g, p)| p.transform_point(g.centroid()));
             let offs: Vec<Vec3> = g.items.iter().map(|(g, _)| g.centroid()).collect();
             let ids: Vec<u32> = g
@@ -353,7 +486,7 @@ impl World {
                 .map(|(grid, pose)| {
                     let c = pose.transform_point(grid.centroid());
                     let v = g.vel + g.ang.cross(c - center);
-                    self.spawn_chunk(grid, pose, v, g.ang, stone, 0)
+                    self.spawn_chunk(grid, pose, v, g.ang, 0)
                 })
                 .collect();
             for (a, b, la, lb) in g.links {
@@ -372,7 +505,9 @@ impl World {
         }
     }
 
-    fn collider(grid: &Grid, stone: bool) -> ColliderBuilder {
+    fn collider(grid: &Grid) -> ColliderBuilder {
+        let vol: f32 = 8.0 * grid.boxes().iter().map(|(_, h)| (*h * 0.94).element_product()).sum::<f32>();
+        let slick = matches!(grid.matter_of_main().kind, Break::Shatter | Break::Bend);
         let parts = grid
             .boxes()
             .into_iter()
@@ -382,15 +517,17 @@ impl World {
             })
             .collect();
         ColliderBuilder::compound(parts)
-            .density(if stone { 1800.0 } else { 900.0 })
-            .friction(if stone { 0.8 } else { 0.7 })
+            .density(grid.mass() / vol.max(1e-5))
+            .friction(if slick { 0.45 } else { 0.8 })
             .restitution(0.08)
             .collision_groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS | G_BODY))
             .active_collision_types(ActiveCollisionTypes::default())
     }
 
     /// Il pezzo nuovo ha l'origine nel suo baricentro: ruota attorno a sé e non a un punto lontano.
-    fn spawn_chunk(&mut self, mut grid: Grid, mut pose: Pose, vel: Vec3, ang: Vec3, stone: bool, splits: u8) -> u32 {
+    fn spawn_chunk(&mut self, mut grid: Grid, mut pose: Pose, vel: Vec3, ang: Vec3, splits: u8) -> u32 {
+        let main = grid.main();
+        let hard = !matches!(matter::of(main).kind, Break::Pulp);
         let c = grid.centroid();
         pose.translation = pose.transform_point(c);
         grid.origin -= c;
@@ -398,14 +535,14 @@ impl World {
         let mut rb = RigidBodyBuilder::dynamic()
             .pose(pose)
             .linear_damping(0.08)
-            .angular_damping(if stone { 0.3 } else { 1.2 })
+            .angular_damping(if hard { 0.3 } else { 1.2 })
             .build();
         rb.set_angvel(ang, true);
-        let (rb, _) = self.phys.insert(rb, Self::collider(&grid, stone));
+        let (rb, _) = self.phys.insert(rb, Self::collider(&grid));
         // la velocità vale per il baricentro, non per l'origine del pezzo
         self.phys.bodies[rb].set_linvel(vel, true);
         self.ids += 1;
-        self.chunks.push(Chunk { body: Body::new(self.ids, grid, pose), rb, vel, stone, splits, age: 0.0 });
+        self.chunks.push(Chunk { body: Body::new(self.ids, grid, pose), rb, vel, main, splits, age: 0.0 });
         self.ids
     }
 
@@ -443,10 +580,12 @@ impl World {
                 let at = b.center_of_mass();
                 let vol = (c.body.grid.count as f32 / 900.0).min(1.0) * (jerk / 8.0).min(1.0);
                 if vol > 0.08 {
-                    out.ev.push(Ev::Sound(if c.stone { Snd::Crumble } else { Snd::Flesh }, at, vol));
-                    out.ev.push(Ev::Dust(at, jerk * 0.5));
+                    out.ev.push(Ev::Sound(knock(c.main, true), at, vol));
+                    if !matches!(matter::of(c.main).kind, Break::Bend | Break::Shatter) {
+                        out.ev.push(Ev::Dust(at, jerk * 0.5));
+                    }
                 }
-                if c.stone && c.splits < 2 && c.body.grid.count > 260 && jerk > 3.6 {
+                if c.splits < 2 && jerk > matter::of(c.main).jolt {
                     breaking.push(k);
                 }
             }
@@ -458,14 +597,14 @@ impl World {
             let ang = self.phys.bodies[c.rb].angvel();
             let mut grid = c.body.grid.clone();
             let all: Vec<usize> = grid.solid().collect();
-            let pieces = grid.shatter(&all, 0.42, self.ids);
+            let pieces = grid.fracture(&all, true);
             if pieces.len() < 2 {
                 continue;
             }
             self.remove_chunk(k);
             let com = pose.transform_point(grid.centroid());
             for cells in pieces {
-                self.piece(&mut grid, &cells, pose, true, splits, out, |c, r| {
+                self.piece(&mut grid, &cells, pose, splits, out, |c, r| {
                     vel * 0.5 + ang.cross(c - com) + (c - com) * 0.8 + vec3(r.s(), r.f(), r.s()) * 0.5
                 });
             }
@@ -479,7 +618,6 @@ impl World {
         grid: &mut Grid,
         cells: &[usize],
         pose: Pose,
-        stone: bool,
         splits: u8,
         out: &mut Out,
         vel: impl Fn(Vec3, &mut Rng) -> Vec3,
@@ -487,7 +625,7 @@ impl World {
         let sub = grid.extract(cells);
         let c = pose.transform_point(sub.centroid());
         let v = vel(c, &mut self.rng);
-        if sub.count < min_cells(sub.size) {
+        if sub.count < min_cells(sub.size, sub.matter_of_main().kind) {
             out.ev.push(Ev::Voxels {
                 cells: sub.solid().map(|i| (pose.transform_point(sub.center(sub.cell_of(i))), sub.cells[i])).collect(),
                 size: sub.size,
@@ -496,7 +634,7 @@ impl World {
             });
         } else {
             let ang = vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 0.8;
-            self.spawn_chunk(sub, pose, v, ang, stone, splits);
+            self.spawn_chunk(sub, pose, v, ang, splits);
         }
     }
 
@@ -508,7 +646,7 @@ impl World {
         p.yaw = inp.yaw;
         p.pitch = inp.pitch;
         p.aim = inp.aim;
-        p.slug = inp.slug;
+        p.arm = inp.arm;
         p.cd -= DT;
         p.since_hurt += DT;
         p.since_shot += DT;
@@ -536,7 +674,7 @@ impl World {
         p.vel.y -= 16.0 * DT;
         p.pos += p.vel * DT;
         // niente attraverso il muro o il demone
-        if let Some((push, _)) = self.walls.probe(p.pos, 0.34, 0.3, 1.7) {
+        if let Some((push, _)) = self.props.probe(p.pos, 0.34, 0.3, 1.7) {
             p.pos += push;
         }
         if self.demon.alive {
@@ -584,8 +722,8 @@ impl World {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
             }
         };
-        for (i, w) in self.walls.iter().enumerate() {
-            test(&w.body, Target::Wall(i));
+        for (i, w) in self.props.iter().enumerate() {
+            test(&w.body, Target::Prop(i));
         }
         for (i, c) in self.chunks.iter().enumerate() {
             test(&c.body, Target::Chunk(i));
@@ -598,22 +736,30 @@ impl World {
         if !inp.fire || p.cd > 0.0 {
             return;
         }
-        let (shot, cd) = if inp.slug { (&SLUG, 0.85) } else { (&BURST, 0.105) };
-        p.cd = cd;
+        let shot = inp.arm.shot();
+        let heavy = matches!(inp.arm, Arm::Slug | Arm::Blast);
+        p.cd = inp.arm.pause();
         p.since_shot = 0.0;
         let muzzle = Self::muzzle(p);
         let eye = p.pos + Vec3::Y * 1.62;
-        out.ev.push(Ev::Sound(if inp.slug { Snd::Slug } else { Snd::Shot }, muzzle, 1.0));
+        out.ev.push(Ev::Sound(
+            match inp.arm {
+                Arm::Burst => Snd::Shot,
+                Arm::Flame => Snd::Flame,
+                _ => Snd::Slug,
+            },
+            muzzle,
+            1.0,
+        ));
         self.demon.hear(self.players[i].pos);
 
         // Prima dove guarda il mirino, poi dalla bocca dell'arma verso quel punto:
         // così non si spara attraverso uno spigolo che copre solo l'arma.
-        let spread = if inp.aim {
-            0.002
-        } else if inp.slug {
-            0.004
-        } else {
-            0.011
+        let spread = match inp.arm {
+            Arm::Flame => 0.05,
+            _ if inp.aim => 0.002,
+            Arm::Burst => 0.011,
+            _ => 0.004,
         };
         let r = &mut self.rng;
         let d = (inp.ray_d + vec3(r.s(), r.s(), r.s()) * spread).normalize_or(Vec3::NEG_Z);
@@ -622,25 +768,39 @@ impl World {
         let aim_at = inp.ray_o + d * (skip + t);
         let dir = (aim_at - muzzle).normalize_or(d);
         let (t, target, n, m) = self.raycast(muzzle, dir, aim_at.distance(muzzle) + 0.5);
-        let at = muzzle + dir * t;
-        out.ev.push(Ev::Tracer { player: i, to: at, heavy: inp.slug, hit: matches!(target, Target::Demon(_)) });
+        let mut at = muzzle + dir * t;
+        if inp.arm == Arm::Flame {
+            // la fiamma arriva solo fin qui
+            let far = t > 8.0;
+            at = muzzle + dir * t.min(8.0);
+            out.ev.push(Ev::Jet { player: i, to: at });
+            if far {
+                return;
+            }
+        } else {
+            out.ev.push(Ev::Tracer { player: i, to: at, heavy, hit: matches!(target, Target::Demon(_)) });
+        }
+        if inp.arm == Arm::Blast && target != Target::Nothing {
+            self.blast(at - dir * 0.05, out);
+            return;
+        }
         match target {
             Target::Demon(p) => {
                 let snd = if m == voxel::mat::PLATE || m == voxel::mat::BONE { Snd::Plate } else { Snd::Flesh };
                 out.ev.push(Ev::Sound(snd, at, 1.0));
                 self.demon.damage(p, at, dir, shot, &mut self.rng, out);
             }
-            Target::Wall(w) => {
-                out.ev.push(Ev::Sound(Snd::Stone, at, 0.8));
-                let r = if inp.slug { 0.42 } else { 0.16 };
-                self.hit_wall(w, at + dir * 0.08, dir, r, shot.power * 1.3, shot.force * 0.5, out);
+            Target::Prop(w) => {
+                self.ring(m, at, dir.reflect(n), shot, out);
+                self.hit_prop(w, at + dir * 0.03, dir, shot, out);
             }
             Target::Chunk(c) => {
-                out.ev.push(Ev::Sound(if self.chunks[c].stone { Snd::Stone } else { Snd::Flesh }, at, 0.8));
+                self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
             }
+            Target::Ground if inp.arm == Arm::Flame => {}
             Target::Ground => out.ev.push(Ev::Voxels {
-                cells: (0..if inp.slug { 14 } else { 4 }).map(|_| (at + n * 0.05, voxel::mat::MORTAR)).collect(),
+                cells: (0..if heavy { 14 } else { 4 }).map(|_| (at + n * 0.05, voxel::mat::MORTAR)).collect(),
                 size: 0.05,
                 dir: dir.reflect(n),
                 force: shot.force * 0.6,
@@ -649,42 +809,144 @@ impl World {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn hit_wall(&mut self, w: usize, at: Vec3, dir: Vec3, radius: f32, power: f32, speed: f32, out: &mut Out) {
-        let wall = &mut self.walls[w];
-        let pose = wall.body.pose;
-        let gone = wall.body.grid.carve(pose.inverse_transform_point(at), radius, power);
-        if gone.is_empty() {
+    /// Suono della materia colpita, e scintille se il colpo non entra.
+    fn ring(&mut self, m: u8, at: Vec3, away: Vec3, shot: &Shot, out: &mut Out) {
+        if shot.heat > 0.0 {
             return;
         }
-        let size = wall.body.grid.size;
+        out.ev.push(Ev::Sound(knock(m, false), at, 0.8));
+        let mt = matter::of(m);
+        if mt.kind == Break::Bend || mt.hard >= 1.0 && matter::bite(shot.pierce, mt.hard) < 0.5 {
+            out.ev.push(Ev::Sparks(at, away));
+        }
+    }
+
+    /// Esplosione: tutto ciò che è vicino prende il colpo nel verso opposto al centro.
+    pub fn blast(&mut self, at: Vec3, out: &mut Out) {
+        out.ev.push(Ev::Blast(at));
+        out.ev.push(Ev::Sound(Snd::Boom, at, 1.0));
+        for w in 0..self.props.len() {
+            let b = &self.props[w].body;
+            let p = b.pose.inverse_transform_point(at);
+            let far = b.grid.origin + b.grid.dims.as_vec3() * b.grid.size;
+            let near = p.clamp(b.grid.origin, far);
+            if near.distance(p) < BLAST.crack {
+                let mid = b.pose.transform_point((b.grid.origin + far) * 0.5);
+                let dir = vec3(mid.x - at.x, 0.4, mid.z - at.z).normalize_or(Vec3::Y);
+                self.hit_prop(w, at, dir, &BLAST, out);
+            }
+        }
+        let ids: Vec<u32> = self.chunks.iter().map(|c| c.body.id).collect();
+        for id in ids {
+            let Some(k) = self.chunk(id) else { continue };
+            let c = self.chunks[k].body.pose.translation;
+            let d = c.distance(at);
+            if d < 0.8 {
+                self.hit_chunk(k, at, (c - at).normalize_or(Vec3::Y), &BLAST, out);
+            } else if d < 5.0 {
+                let b = &mut self.phys.bodies[self.chunks[k].rb];
+                b.apply_impulse(((c - at) / d + Vec3::Y * 0.6) * b.mass() * 9.0 / (1.0 + d), true);
+            }
+        }
+        // il demone: colpisce la parte più vicina al centro
+        if self.demon.alive {
+            let dir = (self.demon.waist() + Vec3::Y * 0.3 - at).normalize_or(Vec3::Y);
+            if let Some((_, p, ..)) = self.demon.raycast(at - dir * 0.3, dir, 1.8) {
+                self.demon.damage(p, at, dir, &BLAST, &mut self.rng, out);
+            }
+        }
+        for p in &mut self.players {
+            let d = p.pos + Vec3::Y - at;
+            if d.length() < 3.0 {
+                p.vel += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
+                p.grounded = false;
+                p.since_hurt = 0.0;
+                out.ev.push(Ev::Hurt);
+            }
+        }
+    }
+
+    /// Un colpo solo su una struttura, da test e prove automatiche.
+    pub fn strike(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot) {
+        let mut out = Out::default();
+        self.hit_prop(w, at, dir, shot, &mut out);
+        self.absorb(&mut out);
+        self.ev.append(&mut out.ev);
+    }
+
+    fn hit_prop(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+        let prop = &mut self.props[w];
+        let pose = prop.body.pose;
+        let (p, d) = (pose.inverse_transform_point(at), pose.rotation.inverse() * dir * shot.force);
+        let g = &mut prop.body.grid;
+        if shot.heat > 0.0 {
+            g.warm(p, shot.wide * 3.0, shot.heat);
+        }
+        let gone = g.strike(p, d, shot.wide, shot.power, shot.pierce);
+        let blocks = if shot.crack > 0.0 { g.cracks(p, shot.crack, shot.power, shot.pierce) } else { vec![] };
+        g.loosen(p, shot.wide * 3.0);
+        prop.flowing = true;
+        if gone.is_empty() && blocks.is_empty() {
+            return;
+        }
+        let size = g.size;
         out.ev.push(Ev::Voxels {
             cells: gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect(),
             size,
             dir,
-            force: speed.max(1.0),
+            force: shot.force.max(1.0),
         });
-        let fall = wall.unsupported();
-        if !fall.is_empty() {
-            let pieces = wall.body.grid.shatter(&fall, 0.85, 40 + w as u32);
-            if fall.len() > 400 {
+        let reach = shot.crack * 1.5 + 0.4;
+        self.drop(w, blocks, out, |c, r| {
+            let near = (1.0 - c.distance(at) / reach).max(0.1);
+            dir * shot.force * 0.6 * near + vec3(r.s(), r.f(), r.s()) * 0.5
+        });
+        self.settle(w, at, out);
+        self.wake(at);
+    }
+
+    /// Pezzi di una struttura che passano alla fisica.
+    fn drop(&mut self, w: usize, pieces: Vec<Vec<usize>>, out: &mut Out, vel: impl Fn(Vec3, &mut Rng) -> Vec3) {
+        if pieces.is_empty() {
+            return;
+        }
+        let pose = self.props[w].body.pose;
+        let none = Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0);
+        let mut grid = std::mem::replace(&mut self.props[w].body.grid, none);
+        for cells in pieces {
+            self.piece(&mut grid, &cells, pose, 0, out, &vel);
+        }
+        self.props[w].body.grid = grid;
+    }
+
+    /// Fa cadere ciò che non arriva più a terra e aggiorna la sagoma fisica.
+    fn settle(&mut self, w: usize, at: Vec3, out: &mut Out) {
+        let prop = &mut self.props[w];
+        let check = prop.check();
+        let (lean, base) = (std::mem::replace(&mut prop.lean, check.lean), prop.body.pose.translation.y);
+        if check.crushed.is_empty() {
+            prop.strain = 0.0;
+        } else if prop.strain == 0.0 {
+            prop.strain = 1e-3;
+        }
+        if !check.loose.is_empty() {
+            let pieces = prop.pieces(&check.loose);
+            if check.loose.len() as f32 * prop.body.grid.size.powi(3) > 0.2 {
                 out.ev.push(Ev::Sound(Snd::Crumble, at, 1.0));
                 out.ev.push(Ev::Dust(at, 8.0));
             }
-            let mut grid =
-                std::mem::replace(&mut self.walls[w].body.grid, Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0));
-            for cells in pieces {
-                self.piece(&mut grid, &cells, pose, true, 0, out, |c, r| {
-                    let near = (1.0 - c.distance(at) / (radius * 2.5 + 0.5)).max(0.0);
-                    dir * speed * near + vec3(r.s(), 0.0, r.s()) * 0.35
-                });
-            }
-            self.walls[w].body.grid = grid;
+            // chi si ribalta parte di lato, tanto più veloce quanto più è in alto
+            self.drop(w, pieces, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + lean * (c.y - base) * 0.8);
+            self.props[w].flowing = true;
         }
-        // il muro fisico segue quello visibile
-        let wall = &self.walls[w];
-        let g = &wall.body.grid;
-        if let Some(v) = wall.collider.and_then(|c| self.phys.colliders[c].shape_mut().as_voxels_mut()) {
+        self.sync_shape(w);
+    }
+
+    /// La sagoma fisica segue quella visibile.
+    fn sync_shape(&mut self, w: usize) {
+        let prop = &self.props[w];
+        let g = &prop.body.grid;
+        if let Some(v) = prop.collider.and_then(|c| self.phys.colliders[c].shape_mut().as_voxels_mut()) {
             let stale: Vec<IVec3> = v
                 .voxels()
                 .filter(|x| !x.state.is_empty() && g.get(x.grid_coords) == 0)
@@ -694,7 +956,10 @@ impl World {
                 v.set_voxel(c, false);
             }
         }
-        // sveglia ciò che ci era appoggiato
+    }
+
+    /// Sveglia ciò che stava appoggiato lì vicino.
+    fn wake(&mut self, at: Vec3) {
         for c in &self.chunks {
             if c.body.pose.translation.distance(at) < 12.0 {
                 self.phys.bodies[c.rb].wake_up(true);
@@ -702,11 +967,121 @@ impl World {
         }
     }
 
+    /// Ciò che va avanti da solo: sabbia che scorre, fuoco, strutture che scricchiolano.
+    fn live(&mut self, out: &mut Out) {
+        self.tick += 1;
+        let t = self.tick;
+        for w in 0..self.props.len() {
+            let prop = &mut self.props[w];
+            let pose = prop.body.pose;
+            let mid = pose.transform_point(prop.body.grid.dims.as_vec3() * prop.body.grid.size * 0.5);
+            if prop.flowing && t % 3 == 0 {
+                let moves = prop.body.grid.flow();
+                prop.flowing = !moves.is_empty();
+                if let Some(v) = prop.collider.and_then(|c| self.phys.colliders[c].shape_mut().as_voxels_mut()) {
+                    for (from, to) in &moves {
+                        v.set_voxel(*from, false);
+                        v.set_voxel(*to, true);
+                    }
+                }
+                if moves.len() > 12 && t % 12 == 0 {
+                    let g = &prop.body.grid;
+                    let at = pose.transform_point(g.center(moves[t as usize % moves.len()].1));
+                    out.ev.push(Ev::Dust(at, 2.0));
+                    out.ev.push(Ev::Sound(Snd::Whoosh, at, 0.25));
+                }
+                if !prop.flowing || t % 30 == 0 {
+                    self.settle(w, mid, out);
+                }
+            }
+            let prop = &mut self.props[w];
+            if prop.body.grid.burning() && t % 6 == 0 {
+                let (flames, _) = prop.body.grid.burn(DT * 6.0);
+                let flames: Vec<Vec3> = flames.iter().map(|p| pose.transform_point(*p)).collect();
+                if t % 36 == 0 {
+                    out.ev.push(Ev::Sound(Snd::Flame, flames.first().copied().unwrap_or(mid), 0.5));
+                    self.settle(w, mid, out);
+                    self.wake(mid);
+                }
+                // il fuoco passa ai pezzi vicini
+                for f in flames.iter().take(3) {
+                    for c in &mut self.chunks {
+                        let p = c.body.pose.inverse_transform_point(*f + Vec3::Y * 0.1);
+                        c.body.grid.warm(p, 0.25, 0.25);
+                    }
+                }
+                out.ev.push(Ev::Fire(flames));
+            }
+            let prop = &mut self.props[w];
+            if prop.strain > 0.0 {
+                if t % 10 == 0 {
+                    // avviso: polvere e scricchiolii dalla sezione che sta per cedere
+                    let c = prop.check().crushed;
+                    if let Some(&i) = c.get(t as usize % c.len().max(1)) {
+                        let g = &prop.body.grid;
+                        let at = pose.transform_point(g.center(g.cell_of(i)));
+                        out.ev.push(Ev::Sound(Snd::Crack, at, 0.5));
+                        out.ev.push(Ev::Dust(at, 3.0));
+                    }
+                }
+                prop.strain += DT;
+                if prop.strain > prop::CREAK {
+                    prop.strain = 0.0;
+                    let crushed = prop.check().crushed;
+                    let g = &mut prop.body.grid;
+                    let mut cells = vec![];
+                    for i in crushed {
+                        cells.push((pose.transform_point(g.center(g.cell_of(i))), g.remove(i)));
+                    }
+                    let at = cells.first().map_or(mid, |c| c.0);
+                    let size = g.size;
+                    out.ev.push(Ev::Voxels { cells, size, dir: Vec3::Y, force: 2.0 });
+                    self.settle(w, at, out);
+                    self.wake(at);
+                }
+            }
+        }
+        if t % 6 == 0 {
+            let mut spent = vec![];
+            for (k, c) in self.chunks.iter_mut().enumerate() {
+                if c.body.grid.burning() {
+                    let (flames, _) = c.body.grid.burn(DT * 6.0);
+                    let pose = c.body.pose;
+                    let flames: Vec<Vec3> = flames.iter().take(3).map(|p| pose.transform_point(*p)).collect();
+                    for prop in &mut self.props {
+                        for f in &flames {
+                            let p = prop.body.pose.inverse_transform_point(*f + Vec3::Y * 0.1);
+                            prop.body.grid.warm(p, 0.25, 0.25);
+                        }
+                    }
+                    out.ev.push(Ev::Fire(flames));
+                    if c.body.grid.count < min_cells(c.body.grid.size, Break::Splinter) {
+                        spent.push(k);
+                    }
+                }
+            }
+            for k in spent.into_iter().rev() {
+                self.remove_chunk(k);
+            }
+        }
+    }
+
     fn hit_chunk(&mut self, k: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
         let c = &mut self.chunks[k];
-        let (pose, id, stone, splits) = (c.body.pose, c.body.id, c.stone, c.splits);
+        let (pose, id, splits) = (c.body.pose, c.body.id, c.splits);
+        let kind = matter::of(c.main).kind;
         let local = pose.inverse_transform_point(at + dir * shot.radius * 0.4);
-        let gone = c.body.grid.carve(local, shot.radius, shot.power);
+        if shot.heat > 0.0 {
+            c.body.grid.warm(local, shot.radius * 3.0, shot.heat);
+        }
+        let d = pose.rotation.inverse() * dir * shot.force;
+        let gone = c.body.grid.strike(local, d, shot.radius, shot.power, shot.pierce);
+        // i cadaveri si scavano soltanto; il resto si spacca
+        let blocks = if kind == Break::Pulp || self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == id)) {
+            vec![]
+        } else {
+            c.body.grid.cracks(local, shot.crack * 0.7, shot.power, shot.pierce)
+        };
         let size = c.body.grid.size;
         out.ev.push(Ev::Voxels {
             cells: gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect(),
@@ -717,11 +1092,20 @@ impl World {
         let b = &mut self.phys.bodies[c.rb];
         let push = shot.force * (18.0 + b.mass() * 0.25).min(90.0);
         b.apply_impulse_at_point(dir * push + Vec3::Y * push * 0.25, at, true);
-        if gone.is_empty() {
+        if gone.is_empty() && blocks.is_empty() {
             return;
         }
         let vel = b.linvel();
-        if c.body.grid.count < min_cells(size) {
+        let mut grid = c.body.grid.clone();
+        if blocks.len() > 1 || blocks.first().is_some_and(|b| b.len() < grid.count) {
+            for cells in &blocks {
+                self.piece(&mut grid, cells, pose, splits, out, |_, r| vel + dir * 2.0 + vec3(r.s(), r.f(), r.s()));
+            }
+        }
+        let k = self.chunk(id).unwrap();
+        let c = &mut self.chunks[k];
+        c.body.grid = grid;
+        if c.body.grid.count < min_cells(size, kind) {
             let g = &c.body.grid;
             let cells = g.solid().map(|i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
             out.ev.push(Ev::Voxels { cells, size, dir, force: shot.force });
@@ -762,7 +1146,7 @@ impl World {
         for (i, cells) in comps.iter().enumerate().skip(1) {
             let n = self.chunks.len();
             let off = cells.iter().map(|&i| grid.center(grid.cell_of(i))).sum::<Vec3>() / cells.len() as f32;
-            self.piece(&mut grid, cells, pose, stone, splits, out, |_, r| vel + dir * 1.5 + vec3(r.s(), r.f(), r.s()));
+            self.piece(&mut grid, cells, pose, splits, out, |_, r| vel + dir * 1.5 + vec3(r.s(), r.f(), r.s()));
             if self.chunks.len() > n {
                 let new = self.chunks[n].body.id;
                 for (b, anchor, other) in &moved {
@@ -773,7 +1157,7 @@ impl World {
             }
         }
         let c = &mut self.chunks[k];
-        self.phys.insert_collider(Self::collider(&grid, stone), Some(c.rb));
+        self.phys.insert_collider(Self::collider(&grid), Some(c.rb));
         c.body.grid = grid;
     }
 }

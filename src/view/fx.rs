@@ -18,6 +18,7 @@ pub struct Bit {
     age: f32,
     /// La polvere sale e si allarga, le schegge cadono e rimbalzano.
     dust: bool,
+    flame: bool,
 }
 /// Scintilla che vola dritta finché dura.
 #[derive(Component)]
@@ -37,6 +38,8 @@ pub struct BitAssets {
     card: Handle<Mesh>,
     /// Sempre più trasparente: lo sbuffo passa da uno all'altro.
     puffs: [Handle<StandardMaterial>; 6],
+    /// Fiamma, dal giallo al rosso scuro.
+    flames: [Handle<StandardMaterial>; 6],
     spark: Handle<StandardMaterial>,
     streak: Handle<Mesh>,
     skin: Handle<Skin>,
@@ -50,7 +53,7 @@ pub fn setup(
     mats: Res<Mats>,
 ) {
     let mut shards = HashMap::new();
-    for m in 1..20u8 {
+    for m in (1..20u8).chain(mat::EARTH..=mat::EMBER) {
         // la malta e i mattoni si sbriciolano in sasso qualunque
         let look = if is_stone(m) { skin::ROCK } else { m };
         shards.insert(m, [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3))));
@@ -66,6 +69,23 @@ pub fn setup(
                 alpha_mode: AlphaMode::Blend,
                 perceptual_roughness: 1.0,
                 reflectance: 0.0,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        }),
+        flames: std::array::from_fn(|k| {
+            let t = k as f32 / 6.0;
+            plain.add(StandardMaterial {
+                base_color: Color::linear_rgba(
+                    7.0 * (1.0 - t * 0.75),
+                    3.0 * (1.0 - t).powi(2) + 0.12,
+                    0.5 * (1.0 - t).powi(4),
+                    0.75 * (1.0 - t * 0.8),
+                ),
+                base_color_texture: Some(puff.clone()),
+                alpha_mode: AlphaMode::Add,
+                unlit: true,
                 double_sided: true,
                 cull_mode: None,
                 ..default()
@@ -94,7 +114,7 @@ impl Spray<'_, '_, '_> {
         let spin = self.s() * 14.0;
         let mesh = self.a.shards[&m][(self.r() * 2.99) as usize].clone();
         self.cmd.spawn((
-            Bit { vel, spin, size, life, age: 0.0, dust: false },
+            Bit { vel, spin, size, life, age: 0.0, dust: false, flame: false },
             Mesh3d(mesh),
             MeshMaterial3d(self.a.skin.clone()),
             NotShadowCaster,
@@ -110,11 +130,37 @@ impl Spray<'_, '_, '_> {
             let p = (at + self.s() * 0.25).max(vec3(-999.0, 0.12, -999.0));
             let turn = self.r() * 6.28;
             self.cmd.spawn((
-                Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true },
+                Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true, flame: false },
                 Mesh3d(self.a.card.clone()),
                 MeshMaterial3d(self.a.puffs[0].clone()),
                 NotShadowCaster,
                 Transform::from_translation(p).with_scale(Vec3::ZERO),
+            ));
+        }
+    }
+    fn flame(&mut self, at: Vec3, vel: Vec3, size: f32, life: f32) {
+        let turn = self.r() * 6.28;
+        self.cmd.spawn((
+            Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true, flame: true },
+            Mesh3d(self.a.card.clone()),
+            MeshMaterial3d(self.a.flames[0].clone()),
+            NotShadowCaster,
+            Transform::from_translation(at).with_scale(Vec3::ZERO),
+        ));
+    }
+    /// Scintille: strisce sottili nel verso in cui volano.
+    fn sparks(&mut self, from: Vec3, dir: Vec3, n: usize, speed: f32, wild: f32) {
+        for _ in 0..n {
+            let vel = dir * (speed * 0.4 + self.r() * speed * 0.7) + self.s() * wild;
+            let size = 0.006 + self.r() * 0.006;
+            let life = 0.08 + self.r() * 0.10;
+            self.cmd.spawn((
+                Flash { life: 0.0, max: life, power: 0.0 },
+                Drift(vel),
+                Mesh3d(self.a.streak.clone()),
+                MeshMaterial3d(self.a.spark.clone()),
+                NotShadowCaster,
+                Transform::from_translation(from).looking_to(vel, Vec3::Y).with_scale(vec3(size, size, size * 14.0)),
             ));
         }
     }
@@ -180,24 +226,7 @@ pub fn spawn(
                         .with_scale(vec3(w, w, len)),
                 ));
                 spray.flash(from, Color::srgb(1.0, 0.72, 0.38), if *heavy { 420_000.0 } else { 130_000.0 }, 0.07);
-                for _ in 0..if *heavy { 9 } else { 3 } {
-                    // scintille: strisce sottili nel verso in cui volano
-                    let vel = d / len * (4.0 + spray.r() * 7.0) + spray.s() * 1.8;
-                    let size = 0.006 + spray.r() * 0.006;
-                    let life = 0.08 + spray.r() * 0.10;
-                    spray.cmd.spawn((
-                        Flash { life: 0.0, max: life, power: 0.0 },
-                        Drift(vel),
-                        Mesh3d(spray.a.streak.clone()),
-                        MeshMaterial3d(spray.a.spark.clone()),
-                        NotShadowCaster,
-                        Transform::from_translation(from).looking_to(vel, Vec3::Y).with_scale(vec3(
-                            size,
-                            size,
-                            size * 14.0,
-                        )),
-                    ));
-                }
+                spray.sparks(from, d / len, if *heavy { 9 } else { 3 }, 10.0, 1.8);
                 if *heavy && *hit {
                     spray.flash(*to - d / len * 0.3, Color::srgb(1.0, 0.55, 0.35), 160_000.0, 0.10);
                 }
@@ -234,6 +263,51 @@ pub fn spawn(
                 look.shake_at(*p, v * 0.022);
             }
             Ev::Hurt => look.shake(0.9),
+            Ev::Fire(at) => {
+                for p in at {
+                    if count < MAX_BITS {
+                        count += 1;
+                        let v = spray.s() * 0.25 + Vec3::Y * (0.9 + spray.r());
+                        let (size, life) = (0.22 + spray.r() * 0.22, 0.45 + spray.r() * 0.4);
+                        let at = *p + spray.s() * 0.05;
+                        spray.flame(at, v, size, life);
+                    }
+                }
+                if let Some(p) = at.first().filter(|_| spray.r() < 0.5) {
+                    spray.flash(
+                        *p + Vec3::Y * 0.4,
+                        Color::srgb(1.0, 0.5, 0.18),
+                        60_000.0 + 12_000.0 * at.len() as f32,
+                        0.35,
+                    );
+                    spray.dust(*p + Vec3::Y * 0.8, 1, 0.4, 2.5);
+                }
+            }
+            Ev::Sparks(p, away) => spray.sparks(*p, *away, 9, 8.0, 3.0),
+            Ev::Jet { player, to } => {
+                let from = muzzle(&look, &view.sim, *player);
+                let d = *to - from;
+                let life = 0.35;
+                for k in 0..2 {
+                    let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.5;
+                    let size = 0.45 + 0.35 * spray.r();
+                    spray.flame(from + v * (k as f32 * 0.02), v * 1.7, size, life);
+                }
+                if spray.r() < 0.3 {
+                    spray.flash(from + d * 0.6, Color::srgb(1.0, 0.5, 0.18), 130_000.0, 0.12);
+                }
+            }
+            Ev::Blast(p) => {
+                spray.flash(*p + Vec3::Y * 0.3, Color::srgb(1.0, 0.62, 0.28), 2_600_000.0, 0.28);
+                for _ in 0..16 {
+                    let v = spray.s().normalize_or(Vec3::Y) * (2.0 + 4.0 * spray.r()) + Vec3::Y * 1.2;
+                    let (size, life) = (0.8 + 0.8 * spray.r(), 0.3 + 0.35 * spray.r());
+                    spray.flame(*p, v, size, life);
+                }
+                spray.sparks(*p, Vec3::Y, 24, 6.0, 9.0);
+                spray.dust(*p, 30, 3.4, 0.8);
+                look.shake_at(*p, 1.1);
+            }
             Ev::Sound(..) | Ev::Label(_) => {}
         }
     }
@@ -263,7 +337,8 @@ pub fn update(
             t.scale = Vec3::splat(b.size * (0.5 + 1.3 * k.sqrt()));
             t.rotation = look.cam.rotation * Quat::from_rotation_z(b.spin.z + k * 0.6);
             if let Ok(mut m) = puffs.get_mut(e) {
-                let want = &assets.puffs[(k * 6.0) as usize % 6];
+                let set = if b.flame { &assets.flames } else { &assets.puffs };
+                let want = &set[(k * 6.0) as usize % 6];
                 if m.0 != *want {
                     m.0 = want.clone();
                 }

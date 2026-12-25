@@ -1,4 +1,5 @@
 //! Griglie di cubetti: scavo, raggi, pezzi che si staccano. Nessuna dipendenza dalla grafica.
+use super::matter::{self, Break, Matter};
 use bevy::math::{IVec3, Vec3};
 use rapier3d::prelude::Pose;
 
@@ -24,19 +25,27 @@ pub mod mat {
     pub const HALO: u8 = 17;
     pub const VISOR: u8 = 18;
     pub const DARK: u8 = 19;
+    // 20 e 21 sono terreno e sassi, solo grafica
+    pub const EARTH: u8 = 22; // sabbia: scorre
+    pub const CONCRETE: u8 = 23;
+    pub const WOOD: u8 = 24; // vena verticale
+    pub const WOOD_X: u8 = 25; // vena lungo x
+    pub const WOOD_Z: u8 = 26; // vena lungo z
+    pub const GLASS: u8 = 27;
+    pub const IRON: u8 = 28;
+    pub const COAL: u8 = 29;
+    pub const EMBER: u8 = 30; // legno che sta bruciando
 }
 
-/// Quanto danno assorbe un cubetto prima di staccarsi.
-fn hardness(m: u8) -> f32 {
+/// Deformazione, in metri, oltre la quale il metallo si strappa.
+const TEAR: f32 = 0.16;
+
+/// Verso della vena del legno.
+fn grain(m: u8) -> Vec3 {
     match m {
-        mat::PLATE => 1.5,
-        mat::BONE => 1.7,
-        mat::TAR | mat::MAW => 0.75,
-        mat::STONE | mat::STONE_B => 1.0,
-        mat::MORTAR => 0.7,
-        mat::EYE | mat::SAC => 0.35,
-        mat::CORE => 3.0,
-        _ => 0.6,
+        mat::WOOD_X => Vec3::X,
+        mat::WOOD_Z => Vec3::Z,
+        _ => Vec3::Y,
     }
 }
 
@@ -58,6 +67,26 @@ pub fn hash3(p: IVec3, seed: u32) -> f32 {
     h as f32 / u32::MAX as f32
 }
 
+fn cell_at(dims: IVec3, i: usize) -> IVec3 {
+    let i = i as i32;
+    IVec3::new(i % dims.x, (i / dims.x) % dims.y, i / (dims.x * dims.y))
+}
+
+/// Cella irregolare che contiene il punto.
+fn voronoi(p: Vec3, seed: u32) -> IVec3 {
+    let b = p.floor().as_ivec3();
+    let mut best = (f32::MAX, b);
+    for k in 0..27 {
+        let q = b + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1);
+        let j = Vec3::new(hash3(q, seed), hash3(q, seed + 1), hash3(q, seed + 2));
+        let d = p.distance_squared(q.as_vec3() + j);
+        if d < best.0 {
+            best = (d, q);
+        }
+    }
+    best.1
+}
+
 #[derive(Clone)]
 pub struct Grid {
     pub dims: IVec3,
@@ -72,6 +101,12 @@ pub struct Grid {
     dens: Vec<f32>,
     /// Danno accumulato, 0..1 della durezza.
     pub wear: Vec<f32>,
+    /// Ammaccature, in cubetti. Vuoto finché niente si piega.
+    dent: Vec<Vec3>,
+    /// Calore accumulato. Vuoto finché niente si scalda.
+    heat: Vec<f32>,
+    /// Cubetti che bruciano e secondi che restano loro.
+    fire: Vec<(usize, f32)>,
     pub count: usize,
     /// Cambia a ogni modifica: la grafica ricostruisce la mesh solo se serve.
     pub rev: u32,
@@ -99,6 +134,9 @@ impl Grid {
             cells: vec![0; n],
             dens: vec![0.0; n],
             wear: vec![0.0; n],
+            dent: vec![],
+            heat: vec![],
+            fire: vec![],
             count: 0,
             rev: 1,
         };
@@ -143,9 +181,31 @@ impl Grid {
     pub fn hurt(&self, c: IVec3) -> f32 {
         self.idx(c).map_or(0.0, |i| self.wear[i])
     }
+    /// Spostamento della superficie dove il metallo è ammaccato, in cubetti.
+    pub fn bent(&self, c: IVec3) -> Vec3 {
+        if self.dent.is_empty() { Vec3::ZERO } else { self.idx(c).map_or(Vec3::ZERO, |i| self.dent[i]) }
+    }
+    pub fn burning(&self) -> bool {
+        !self.fire.is_empty()
+    }
+    pub fn matter(&self, i: usize) -> Matter {
+        matter::of(self.cells[i])
+    }
+    /// La materia più presente.
+    pub fn main(&self) -> u8 {
+        let mut n = [0usize; 256];
+        self.solid().for_each(|i| n[self.cells[i] as usize] += 1);
+        (1..256).max_by_key(|&m| n[m]).unwrap() as u8
+    }
+    pub fn matter_of_main(&self) -> Matter {
+        matter::of(self.main())
+    }
+    /// Peso in kg.
+    pub fn mass(&self) -> f32 {
+        self.solid().map(|i| self.matter(i).density).sum::<f32>() * self.size.powi(3)
+    }
     pub fn cell_of(&self, i: usize) -> IVec3 {
-        let i = i as i32;
-        IVec3::new(i % self.dims.x, (i / self.dims.x) % self.dims.y, i / (self.dims.x * self.dims.y))
+        cell_at(self.dims, i)
     }
     pub fn get(&self, c: IVec3) -> u8 {
         self.idx(c).map_or(0, |i| self.cells[i])
@@ -221,10 +281,16 @@ impl Grid {
         }
     }
 
-    /// Scava una sfera. Restituisce i cubetti saltati (posizione locale, materiale).
+    /// Scava una sfera, qualunque sia la durezza. Restituisce i cubetti saltati (posizione locale, materia).
     pub fn carve(&mut self, center: Vec3, radius: f32, power: f32) -> Vec<(Vec3, u8)> {
-        let lo = ((center - radius - self.origin) / self.size).floor().as_ivec3().max(IVec3::ZERO);
-        let hi = ((center + radius - self.origin) / self.size).ceil().as_ivec3().min(self.dims);
+        self.strike(center, Vec3::ZERO, radius, power, 99.0)
+    }
+
+    /// Un colpo, in coordinate locali; `push` è la spinta. Ogni materia lo prende a modo suo: vedi `matter::Break`.
+    pub fn strike(&mut self, center: Vec3, push: Vec3, radius: f32, power: f32, pierce: f32) -> Vec<(Vec3, u8)> {
+        let reach = radius * 2.6;
+        let lo = ((center - reach - self.origin) / self.size).floor().as_ivec3().max(IVec3::ZERO);
+        let hi = ((center + reach - self.origin) / self.size).ceil().as_ivec3().min(self.dims);
         let mut out = Vec::new();
         for z in lo.z..hi.z {
             for y in lo.y..hi.y {
@@ -235,13 +301,37 @@ impl Grid {
                     if m == 0 {
                         continue;
                     }
+                    let mt = matter::of(m);
                     let p = self.center(c);
-                    let k = p.distance(center) / radius + (hash3(c, 7) - 0.5) * 0.35;
-                    if k >= 1.0 {
-                        continue;
+                    let d = p - center;
+                    let far = match mt.kind {
+                        Break::Splinter => {
+                            // lungo la vena il danno corre, di traverso si ferma
+                            let g = grain(m);
+                            let along = d.dot(g);
+                            ((d - g * along) * 1.25 + g * along * 0.42).length()
+                        }
+                        Break::Shatter => d.length() * 0.7,
+                        _ => d.length(),
+                    };
+                    let mut gone = false;
+                    if mt.kind == Break::Bend && push != Vec3::ZERO {
+                        let k = d.length() / (radius * 1.7);
+                        if k < 1.0 {
+                            if self.dent.is_empty() {
+                                self.dent = vec![Vec3::ZERO; self.cells.len()];
+                            }
+                            // spinta larga e morbida: la lamiera si imbarca attorno al punto colpito
+                            self.dent[i] += push * (0.006 * power / self.size) * (1.0 - k * k).powi(2);
+                            gone = self.dent[i].length() * self.size > TEAR * (0.85 + 0.3 * hash3(c, 9));
+                        }
                     }
-                    self.wear[i] += power * (1.0 - k * k) / hardness(m);
-                    if self.wear[i] >= 1.0 {
+                    let k = far / radius + (hash3(c, 7) - 0.5) * 0.35;
+                    if k < 1.0 {
+                        self.wear[i] += power * (1.0 - k * k) * matter::bite(pierce, mt.hard) / mt.tough;
+                        gone |= self.wear[i] >= 1.0;
+                    }
+                    if gone {
                         self.remove(i);
                         out.push((p, m));
                     }
@@ -250,6 +340,201 @@ impl Grid {
         }
         self.rev += 1;
         out
+    }
+
+    /// Crepe attorno a un colpo: indeboliscono i blocchi vicini e restituiscono quelli che si staccano interi.
+    /// I confini dei blocchi sono sempre gli stessi, quindi i colpi si sommano.
+    pub fn cracks(&mut self, center: Vec3, reach: f32, power: f32, pierce: f32) -> Vec<Vec<usize>> {
+        let wide = reach * 2.2 + 0.4;
+        let lo = ((center - wide - self.origin) / self.size).floor().as_ivec3().max(IVec3::ZERO);
+        let hi = ((center + wide - self.origin) / self.size).ceil().as_ivec3().min(self.dims);
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for z in lo.z..hi.z {
+            for y in lo.y..hi.y {
+                for x in lo.x..hi.x {
+                    let i = self.idx(IVec3::new(x, y, z)).unwrap();
+                    if self.cells[i] != 0
+                        && matches!(self.matter(i).kind, Break::Chunk | Break::Shatter | Break::Splinter)
+                    {
+                        map.entry(self.block(i, true)).or_default().push(i);
+                    }
+                }
+            }
+        }
+        let mut out = vec![];
+        for cells in map.into_values() {
+            let mt = self.matter(cells[0]);
+            let n = cells.len() as f32;
+            let mid = cells.iter().map(|&i| self.center(self.cell_of(i))).sum::<Vec3>() / n;
+            // il vetro si crepa molto più lontano
+            let far = reach
+                * match mt.kind {
+                    Break::Shatter => 2.2,
+                    Break::Splinter => 0.75,
+                    _ => 1.0,
+                };
+            let fall = 1.0 - mid.distance(center) / far;
+            if fall <= 0.0 {
+                continue;
+            }
+            let hurt = 0.35 * power * fall * matter::bite(pierce, mt.hard) / mt.tough;
+            let mut sum = 0.0;
+            for &i in &cells {
+                self.wear[i] = (self.wear[i] + hurt).min(0.95).max(self.wear[i]);
+                sum += self.wear[i];
+            }
+            if sum / n > 0.6 {
+                out.push(cells);
+            }
+        }
+        self.rev += 1;
+        out
+    }
+
+    /// A quale blocco appartiene un cubetto quando la materia si spacca. `fine` = i mattoni uno per uno.
+    fn block(&self, i: usize, fine: bool) -> [i32; 4] {
+        let (m, c) = (self.cells[i], self.cell_of(i));
+        if fine && is_stone(m) {
+            let row = c.y.div_euclid(5);
+            return [(c.x + (row & 1) * 5).div_euclid(10), row, c.z.div_euclid(12), 1];
+        }
+        let mt = matter::of(m);
+        let mut p = self.center(c) + self.home;
+        if mt.kind == Break::Splinter {
+            // schegge lunghe cinque volte la larghezza
+            let g = grain(m);
+            p -= g * p.dot(g) * 0.8;
+        }
+        let b = voronoi(p / mt.block, 77);
+        [b.x, b.y, b.z, 2 + mt.kind as i32]
+    }
+
+    /// Spacca i cubetti indicati secondo la loro materia.
+    pub fn fracture(&self, cells: &[usize], fine: bool) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for &i in cells {
+            map.entry(self.block(i, fine)).or_default().push(i);
+        }
+        map.into_values().collect()
+    }
+
+    // ------------------------------------------------------------- scorrere
+
+    /// La sabbia scende di un cubetto. Restituisce gli spostamenti (da, a): vuoto quando si è fermata.
+    pub fn flow(&mut self) -> Vec<(IVec3, IVec3)> {
+        let mut out = vec![];
+        for y in 1..self.dims.y {
+            for z in 0..self.dims.z {
+                for x in 0..self.dims.x {
+                    let c = IVec3::new(x, y, z);
+                    let i = self.idx(c).unwrap();
+                    if self.cells[i] != mat::EARTH {
+                        continue;
+                    }
+                    let free = |c: IVec3| self.idx(c).is_some_and(|i| self.cells[i] == 0);
+                    let down = c - IVec3::Y;
+                    let to = if free(down) {
+                        Some(down)
+                    } else if self.wear[i] > 0.05 {
+                        // smossa: frana di lato se il pendio è troppo ripido
+                        let turn = (hash3(c, self.rev) * 4.0) as usize;
+                        let side = [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z];
+                        (0..4)
+                            .map(|k| side[(k + turn) % 4])
+                            .find_map(|s| (free(c + s) && free(down + s)).then_some(down + s))
+                    } else {
+                        None
+                    };
+                    if let Some(t) = to {
+                        let j = self.idx(t).unwrap();
+                        self.cells.swap(i, j);
+                        (self.dens[i], self.dens[j]) = (0.0, 1.0);
+                        (self.wear[i], self.wear[j]) = (0.0, 0.1);
+                        out.push((c, t));
+                    }
+                }
+            }
+        }
+        self.rev += !out.is_empty() as u32;
+        out
+    }
+    /// Smuove la sabbia attorno a un punto: da lì in poi può franare.
+    pub fn loosen(&mut self, center: Vec3, radius: f32) {
+        for i in 0..self.cells.len() {
+            if self.cells[i] == mat::EARTH && self.center(self.cell_of(i)).distance(center) < radius {
+                self.wear[i] = self.wear[i].max(0.1);
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- fuoco
+
+    /// Scalda attorno a un punto. Vero se qualcosa ha preso fuoco.
+    pub fn warm(&mut self, center: Vec3, radius: f32, heat: f32) -> bool {
+        let before = self.fire.len();
+        let lo = ((center - radius - self.origin) / self.size).floor().as_ivec3().max(IVec3::ZERO);
+        let hi = ((center + radius - self.origin) / self.size).ceil().as_ivec3().min(self.dims);
+        for z in lo.z..hi.z {
+            for y in lo.y..hi.y {
+                for x in lo.x..hi.x {
+                    let c = IVec3::new(x, y, z);
+                    let k = 1.0 - self.center(c).distance(center) / radius;
+                    if k > 0.0 {
+                        self.scald(c, heat * k);
+                    }
+                }
+            }
+        }
+        self.fire.len() > before
+    }
+    fn scald(&mut self, c: IVec3, q: f32) {
+        let Some(i) = self.idx(c) else { return };
+        let mt = self.matter(i);
+        if self.cells[i] == 0 || mt.burn == 0.0 {
+            return;
+        }
+        if self.heat.is_empty() {
+            self.heat = vec![0.0; self.cells.len()];
+        }
+        self.heat[i] += q;
+        if self.heat[i] >= mt.ignite {
+            self.cells[i] = mat::EMBER;
+            self.fire.push((i, mt.burn * (0.6 + 0.8 * hash3(c, 31))));
+            self.rev += 1;
+        }
+    }
+    /// Fa avanzare il fuoco: si propaga, soprattutto in su, e lascia carbone o niente.
+    /// Restituisce dove far vedere le fiamme e se si è consumato qualcosa.
+    pub fn burn(&mut self, dt: f32) -> (Vec<Vec3>, bool) {
+        let mut flames = vec![];
+        let mut eaten = false;
+        let every = self.fire.len() / 10 + 1;
+        for (k, (i, t)) in std::mem::take(&mut self.fire).into_iter().enumerate() {
+            if self.cells[i] != mat::EMBER {
+                continue; // un colpo l'ha già tolto
+            }
+            let c = self.cell_of(i);
+            for d in DIRS {
+                let rate = [0.2, 0.55, 2.0][(d.y + 1) as usize];
+                self.scald(c + d, rate * dt);
+            }
+            if (k + self.rev as usize) % every == 0 {
+                flames.push(self.center(c));
+            }
+            if t > dt {
+                self.fire.push((i, t - dt));
+            } else {
+                eaten = true;
+                self.rev += 1;
+                if hash3(c, 33) < 0.35 {
+                    self.cells[i] = mat::COAL;
+                    self.wear[i] = 0.4;
+                } else {
+                    self.remove(i);
+                }
+            }
+        }
+        (flames, eaten)
     }
 
     /// Gruppi di cubetti attaccati per una faccia, dal più grande.
@@ -299,6 +584,9 @@ impl Grid {
             cells: vec![0; n],
             dens: vec![0.0; n],
             wear: vec![0.0; n],
+            dent: vec![],
+            heat: vec![],
+            fire: vec![],
             count: 0,
             rev: 1,
         };
@@ -313,34 +601,23 @@ impl Grid {
             let j = g.idx(self.cell_of(i) - lo).unwrap();
             g.dens[j] = self.dens[i];
             g.wear[j] = self.wear[i];
+            if !self.dent.is_empty() {
+                g.dent.resize(n, Vec3::ZERO);
+                g.dent[j] = self.dent[i];
+            }
+            if !self.heat.is_empty() {
+                g.heat.resize(n, 0.0);
+                g.heat[j] = self.heat[i];
+            }
             g.cells[j] = self.remove(i);
             g.count += 1;
         }
+        // il fuoco segue il pezzo
+        self.fire.retain(|&(i, t)| {
+            let j = g.idx(cell_at(self.dims, i) - lo).filter(|&j| g.cells[j] == mat::EMBER && self.cells[i] == 0);
+            j.map(|j| g.fire.push((j, t))).is_none()
+        });
         g
-    }
-
-    /// Divide i cubetti indicati in blocchi irregolari di circa `block` metri.
-    pub fn shatter(&self, cells: &[usize], block: f32, seed: u32) -> Vec<Vec<usize>> {
-        let mut map: std::collections::BTreeMap<[i32; 3], Vec<usize>> = Default::default();
-        for &i in cells {
-            let p = self.center(self.cell_of(i)) / block;
-            let b = p.floor().as_ivec3();
-            let mut best = (f32::MAX, b);
-            for dz in -1..=1 {
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let q = b + IVec3::new(dx, dy, dz);
-                        let j = Vec3::new(hash3(q, seed), hash3(q, seed + 1), hash3(q, seed + 2));
-                        let d = p.distance_squared(q.as_vec3() + j);
-                        if d < best.0 {
-                            best = (d, q);
-                        }
-                    }
-                }
-            }
-            map.entry(best.1.to_array()).or_default().push(i);
-        }
-        map.into_values().collect()
     }
 
     /// Pochi parallelepipedi che approssimano la forma, per la fisica.

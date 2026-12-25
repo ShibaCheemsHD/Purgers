@@ -3,7 +3,8 @@
 use super::{Look, View};
 use crate::sim::demon::Mode;
 use crate::sim::model::P;
-use crate::sim::{Input, World as Sim};
+use crate::sim::voxel::hash3;
+use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
@@ -37,6 +38,9 @@ pub fn from_args() -> Option<Script> {
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         "angelo" => vec![60, 66, 72, 78],
+        "campo" => vec![40, 46],
+        "rotture" => vec![50, 100, 108, 114, 150],
+        "crolli" => vec![60, 130, 220],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -48,6 +52,10 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, |s: Res<Script>, mut v: ResMut<View>, mut l: ResMut<Look>| {
             l.grabbed = true;
             l.help = s.name == "vista";
+            // le prove sul demone hanno il loro mondo, senza campo prova
+            if !matches!(s.name.as_str(), "campo" | "rotture" | "crolli") {
+                v.sim = Sim::new(Mode::Dummy, 1);
+            }
             let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
                 v.demon.mode = Mode::Fight;
                 v.demon.pos = from;
@@ -67,7 +75,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if matches!(s.name.as_str(), "stile" | "giro" | "angelo" | "cede") {
+                if matches!(s.name.as_str(), "stile" | "giro" | "angelo" | "cede" | "rotture" | "crolli") {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
             },
@@ -81,11 +89,11 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     let f = s.frame;
     let part = |sim: &Sim, p: P, o: Vec3| sim.demon.parts[p as usize].as_ref().map(|q| q.body.pose.transform_point(o));
     let chest = part(&v.sim, P::Torso, vec3(0.0, 0.45, 0.0)).unwrap_or(v.sim.demon.waist());
-    let (mut target, mut fire, mut slug, mut aim) = (chest, false, false, false);
+    let (mut target, mut fire, mut arm, mut aim) = (chest, false, Arm::Burst, false);
     match s.name.as_str() {
         "vista" => {
             aim = f > 38;
-            slug = aim;
+            arm = if aim { Arm::Slug } else { Arm::Burst };
         }
         "gamba" => {
             if let Some(p) = part(&v.sim, P::ShinL, vec3(0.0, -0.22, 0.0)) {
@@ -100,7 +108,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 let p = v.sim.players[0].pos;
                 v.sim.demon.order_charge(p);
             }
-            slug = true;
+            arm = Arm::Slug;
             if let Some(p) = part(&v.sim, P::ShinR, vec3(0.0, -0.1, 0.0)) {
                 if v.sim.demon.works(P::ShinR) {
                     target = p;
@@ -109,12 +117,65 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             }
         }
         "braccio" => {
-            slug = true;
+            arm = Arm::Slug;
             if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)) {
                 if v.sim.demon.works(P::ForeR) {
                     target = p;
                     fire = f > 40;
                 }
+            }
+        }
+        "campo" => {
+            l.fixed = Some(if f < 43 {
+                (Transform::from_xyz(-0.9, 2.3, 7.2).looking_at(vec3(-0.9, 0.6, -2.5), Vec3::Y), 0.98)
+            } else {
+                (Transform::from_xyz(0.5, 4.2, 1.5).looking_at(vec3(1.2, 1.0, -10.5), Vec3::Y), 1.05)
+            });
+        }
+        "rotture" => {
+            // stesso trattamento per tutti: raffica in basso a sinistra, colpo pieno in alto a destra, poi esplosivo
+            l.fixed = Some((Transform::from_xyz(-0.9, 2.3, 5.4).looking_at(vec3(-0.9, 0.5, -2.5), Vec3::Y), 1.05));
+            if (102..=108).contains(&f) {
+                l.fixed = Some((Transform::from_xyz(-4.6, 1.5, 0.6).looking_at(vec3(-4.6, 0.6, -2.3), Vec3::Y), 1.0));
+            } else if (109..=114).contains(&f) {
+                l.fixed = Some((Transform::from_xyz(2.2, 1.5, 0.6).looking_at(vec3(2.6, 0.6, -2.3), Vec3::Y), 1.0));
+            }
+            for k in 0..8 {
+                let at = |x: f32, y: f32| vec3(-9.3 + k as f32 * 2.4 + x, y, -2.06);
+                let thin = matches!(k, 4 | 5);
+                let back = if thin { Vec3::Z * -0.4 } else { Vec3::ZERO };
+                let j = hash3(IVec3::new(f as i32, k, 0), 3) - 0.5;
+                if f > 20 && f <= 60 && f % 5 == 0 {
+                    v.sim.strike(k as usize, at(0.34 + j * 0.14, 0.4 - j * 0.1) + back, Vec3::NEG_Z, &BURST);
+                }
+                if f == 80 {
+                    v.sim.strike(k as usize, at(0.9, 0.8) + back, Vec3::NEG_Z, &SLUG);
+                }
+                if f == 130 {
+                    let mut out = Out::default();
+                    v.sim.blast(at(0.64, 0.4) + back + Vec3::Z * 0.1, &mut out);
+                    v.sim.ev.append(&mut out.ev);
+                }
+            }
+        }
+        "crolli" => {
+            l.fixed = Some((Transform::from_xyz(-0.8, 3.6, 0.2).looking_at(vec3(0.0, 1.0, -10.0), Vec3::Y), 1.25));
+            let s = &mut v.sim;
+            if f > 10 && f < 50 && f % 3 == 0 {
+                s.strike(8, vec3(-8.0, 2.4, -8.15), Vec3::NEG_Z, &FLAME);
+            }
+            if (90..100).contains(&f) && f % 3 == 0 {
+                let y = 0.6 + (f - 90) as f32 * 0.05;
+                for x in [8.95, 10.2] {
+                    s.strike(12, vec3(x, y, -8.95), Vec3::NEG_Z, &SLUG);
+                }
+                s.strike(11, vec3(4.2 + (f as f32 - 93.0) * 0.18, 0.5, -8.9), Vec3::NEG_Z, &SLUG);
+                s.strike(9, vec3(-5.0 + (f % 2) as f32 * 0.05, y + 0.3, -8.7), Vec3::NEG_Z, &SLUG);
+                s.strike(9, vec3(-1.8, y + 0.3, -8.7), Vec3::NEG_Z, &SLUG);
+            }
+            if f == 95 {
+                s.strike(10, vec3(0.7, 1.5, -8.62), Vec3::NEG_Z, &SLUG);
+                s.strike(13, vec3(13.2, 0.8, -8.36), Vec3::NEG_Z, &SLUG);
             }
         }
         "cede" => {
@@ -132,12 +193,12 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             if let Some(p) = part(&v.sim, P::Head, vec3(0.05, 0.14, -0.2)) {
                 target = p;
                 fire = f > 25;
-                slug = f > 60;
+                arm = if f > 60 { Arm::Slug } else { Arm::Burst };
             }
         }
         "nucleo" => {
             fire = f > 25 && v.sim.demon.alive;
-            slug = f > 70;
+            arm = if f > 70 { Arm::Slug } else { Arm::Burst };
             if let Some(p) = part(&v.sim, P::Torso, vec3(0.0, 0.52, -0.08)) {
                 target = p;
             }
@@ -146,7 +207,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             let k = ((f as f32 - 30.0) / 150.0).clamp(0.0, 1.0);
             target = vec3(4.2 + 8.4 * k, 0.45, 0.2);
             fire = f > 30 && f < 190;
-            slug = true;
+            arm = Arm::Slug;
             if fire {
                 v.sim.players[0].cd = v.sim.players[0].cd.min(0.08);
             }
@@ -156,7 +217,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
         }
         "stile" => {
             // braccio e fianco colpiti, poi primo piano
-            slug = true;
+            arm = Arm::Slug;
             l.fixed = None;
             let look =
                 |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
@@ -210,7 +271,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     l.yaw = (-d.x).atan2(-d.z);
     l.pitch = d.y.asin();
     l.recoil = 0.0;
-    l.slug = slug;
+    l.arm = arm;
     l.cmd = Input { aim, fire, ..default() };
 }
 

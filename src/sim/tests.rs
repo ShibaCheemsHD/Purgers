@@ -191,17 +191,21 @@ fn stordito_dai_colpi_pesanti() {
 #[test]
 fn muro_regge_poi_crolla() {
     let mut w = world(Mode::Dummy);
-    assert!(w.walls.iter_mut().all(|x| x.unsupported().is_empty()), "il muro intero deve reggere");
+    assert!(
+        w.props.iter().all(|x| x.check().loose.is_empty() && x.check().crushed.is_empty()),
+        "il muro intero deve reggere"
+    );
     run(&mut w, 1.0);
     assert!(w.chunks.is_empty());
     let mut out = Out::default();
     // sega la base da un capo all'altro
     for k in 0..24 {
         let at = vec3(4.1 + k as f32 * 0.38, 0.5, 0.2);
-        w.hit_wall(0, at, Vec3::NEG_Z, 0.42, 4.0, 3.0, &mut out);
+        w.hit_prop(0, at, Vec3::NEG_Z, &Shot { wide: 0.42, power: 4.0, ..SLUG }, &mut out);
     }
     w.absorb(&mut out);
-    let left = w.walls[0].body.grid.count as f32 / w.walls[0].n0 as f32;
+    run(&mut w, 1.0);
+    let left = w.props[0].body.grid.count as f32 / w.props[0].n0 as f32;
     println!("muro rimasto {:.0}%, blocchi {}", left * 100.0, w.chunks.len());
     assert!(left < 0.3 && w.chunks.len() > 6);
     let t = std::time::Instant::now();
@@ -223,7 +227,7 @@ fn carica_nel_muro_lo_sfonda() {
     w.demon.order_charge(w.players[0].pos);
     run(&mut w, 3.0);
     println!("{:?}", labels(&w));
-    assert!(w.walls[0].body.grid.count < w.walls[0].n0);
+    assert!(w.props[0].body.grid.count < w.props[0].n0);
     assert!(labels(&w).iter().any(|l| l.contains("muro")));
 }
 
@@ -241,7 +245,7 @@ fn combattimento_lungo_non_si_rompe() {
             yaw: (-d.x).atan2(-d.z),
             pitch: d.y.asin(),
             fire: true,
-            slug: i / 200 % 2 == 0,
+            arm: Arm::ALL[i / 200 % 4],
             ray_o: eye,
             ray_d: d,
             ..Default::default()
@@ -314,4 +318,149 @@ fn bilanciamento() {
         }
     }
     assert!(bad.is_empty(), "fuori scala: {bad:?}");
+}
+
+// ------------------------------------------------------------------ materie
+
+/// Mondo con una sola struttura e il demone lontano.
+fn solo(g: Grid) -> World {
+    let mut w = World::range(Mode::Dummy, 1);
+    for p in std::mem::take(&mut w.props) {
+        w.phys.remove_collider(p.collider.unwrap());
+    }
+    w.demon.pos = vec3(-25.0, 0.0, -25.0);
+    w.add(Vec3::ZERO, 0.0, g);
+    w
+}
+fn hit(w: &mut World, at: Vec3, dir: Vec3, shot: &Shot) {
+    w.strike(0, at, dir, shot);
+}
+fn left(w: &World) -> f32 {
+    w.props[0].body.grid.count as f32 / w.props[0].n0 as f32
+}
+
+#[test]
+fn il_campo_regge_da_solo() {
+    let mut w = World::range(Mode::Dummy, 1);
+    for (k, p) in w.props.iter().enumerate() {
+        let c = p.check();
+        assert!(c.loose.is_empty() && c.crushed.is_empty(), "struttura {k}: {} {}", c.loose.len(), c.crushed.len());
+    }
+    let n: Vec<usize> = w.props.iter().map(|p| p.body.grid.count).collect();
+    run(&mut w, 2.0);
+    assert!(w.chunks.is_empty());
+    assert_eq!(n, w.props.iter().map(|p| p.body.grid.count).collect::<Vec<_>>());
+}
+
+/// La tabella da guardare quando si ritocca una materia: quanto resta del campione dopo ogni arma.
+#[test]
+fn ogni_materia_si_rompe_a_modo_suo() {
+    let mut t = std::collections::HashMap::new();
+    for m in prop::SAMPLES {
+        let mut row = vec![];
+        for (shot, n) in [(&BURST, 12), (&SLUG, 2), (&BLAST, 1), (&FLAME, 40)] {
+            let (edge, g) = prop::sample(m);
+            let mut w = solo(g);
+            let front = w.props[0].body.grid.dims.z as f32 * w.props[0].body.grid.size - edge;
+            for k in 0..n {
+                let j = |s| (voxel::hash3(IVec3::splat(k), s) - 0.5) * 0.2;
+                hit(&mut w, vec3(edge + 0.64 + j(1), 0.7 + j(2), front - 0.03), Vec3::NEG_Z, shot);
+                run(&mut w, 0.1);
+            }
+            let big = w.chunks.len();
+            run(&mut w, if shot.heat > 0.4 { 6.0 } else { 1.5 });
+            row.push((left(&w) * 100.0, big));
+        }
+        println!(
+            "MATERIA {:<10} raffica {:?}  pieno {:?}  esplosivo {:?}  fuoco {:?}",
+            matter::of(m).name,
+            row[0],
+            row[1],
+            row[2],
+            row[3]
+        );
+        t.insert(m, row);
+    }
+    let r = |m: u8, k: usize| t[&m][k];
+    assert!(r(mat::IRON, 0).0 > 97.0, "la raffica non deve bucare il ferro");
+    assert!(r(mat::CONCRETE, 0).0 > r(mat::STONE, 0).0, "il cemento regge più del mattone");
+    assert!(r(mat::GLASS, 1).0 < 60.0 && r(mat::GLASS, 1).1 > 5, "il vetro va in frantumi");
+    assert!(r(mat::STONE, 1).1 > 0, "dal mattone saltano blocchi");
+    assert!(r(mat::EARTH, 1).1 == 0, "la sabbia non fa blocchi");
+    assert!(r(mat::WOOD, 3).0 < 85.0, "il legno brucia");
+    for m in [mat::STONE, mat::CONCRETE, mat::GLASS, mat::IRON] {
+        assert!(r(m, 3).0 > 90.0, "{} non brucia", matter::of(m).name);
+    }
+}
+
+#[test]
+fn rotte_le_assi_la_sabbia_esce() {
+    let mut w = solo(prop::sandbox());
+    let out = |w: &World| w.props[0].body.grid.count_of(|m, p| m == mat::EARTH && p.z > 2.8);
+    assert_eq!(out(&w), 0);
+    for x in [1.7, 2.3, 2.9] {
+        hit(&mut w, vec3(x, 0.6, 2.68), Vec3::NEG_Z, &SLUG);
+        run(&mut w, 0.5);
+    }
+    run(&mut w, 3.0);
+    println!("sabbia uscita: {}", out(&w));
+    assert!(out(&w) > 60 && !w.props[0].flowing);
+}
+
+/// Il ferro dentro la soletta la tiene su: lo stesso portale senza ferri non sta in piedi.
+#[test]
+fn il_ferro_armato_conta() {
+    let mut g = prop::portal();
+    assert!(solo(g.clone()).props[0].check().loose.is_empty());
+    g.cells.iter_mut().filter(|m| **m == mat::IRON).for_each(|m| *m = mat::CONCRETE);
+    assert!(!solo(g).props[0].check().loose.is_empty());
+}
+
+#[test]
+fn la_torre_crolla_senza_due_gambe() {
+    let mut w = solo(prop::tower());
+    let cut = |w: &mut World, x: f32| {
+        for k in 0..3 {
+            hit(w, vec3(x, 0.8 + 0.1 * k as f32, 2.64), Vec3::NEG_Z, &SLUG);
+        }
+    };
+    cut(&mut w, 1.36);
+    run(&mut w, 1.5);
+    assert!(left(&w) > 0.9, "con tre gambe deve reggere: {}", left(&w));
+    cut(&mut w, 2.64);
+    let t = std::time::Instant::now();
+    run(&mut w, 4.0);
+    println!(
+        "torre: resta {:.2}, pezzi {}, passo {:.2} ms",
+        left(&w),
+        w.chunks.len(),
+        t.elapsed().as_secs_f32() * 1000.0 / 240.0
+    );
+    assert!(!w.chunks.is_empty());
+    let g = &w.props[0].body.grid;
+    assert!(g.count_of(|m, p| m == mat::IRON && p.y > 2.5) == 0, "il serbatoio è ancora in aria");
+}
+
+#[test]
+fn la_tettoia_brucia_e_crolla() {
+    let mut w = solo(prop::shed());
+    for _ in 0..12 {
+        hit(&mut w, vec3(1.6, 2.4, 2.35), Vec3::NEG_Z, &FLAME);
+    }
+    assert!(w.props[0].body.grid.burning());
+    let mut worst = 0.0f32;
+    for s in 0..6 {
+        let t = std::time::Instant::now();
+        run(&mut w, 10.0);
+        worst = worst.max(t.elapsed().as_secs_f32() * 1000.0 / 600.0);
+        println!(
+            "fuoco {} s: resta {:.2}, pezzi {}, brace {}",
+            (s + 1) * 10,
+            left(&w),
+            w.chunks.len(),
+            w.props[0].body.grid.count_of(|m, _| m == mat::EMBER)
+        );
+    }
+    println!("passo medio peggiore {worst:.2} ms");
+    assert!(left(&w) < 0.6);
 }

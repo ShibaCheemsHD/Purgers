@@ -1,0 +1,83 @@
+//! Le materie: quanto sono dure, quanto pesano, come si rompono, se bruciano.
+//!
+//! Tutto il gioco legge da questa tabella: armi, crolli, fuoco, demoni. Aggiungere una materia vuol dire
+//! aggiungere una riga qui e una riga di aspetto in `view/skin.rs`.
+//!
+//! Due numeri diversi, apposta: `hard` dice se il colpo riesce a entrare, `tough` quanto lavoro serve a
+//! staccare un pezzo. Il vetro è duro ma fragile, la carne è tenera ma ne assorbe tanta.
+use super::voxel::mat;
+
+/// Modo di rompersi.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Break {
+    /// Si scava in crateri e basta: carne, pelle, organi.
+    Pulp,
+    /// Si sbriciola e scorre giù finché non trova appoggio.
+    Crumble,
+    /// Le crepe staccano blocchi interi.
+    Chunk,
+    /// Cede lungo la vena, in schegge lunghe.
+    Splinter,
+    /// Si ammacca; si strappa solo dove è già molto deformato.
+    Bend,
+    /// Le crepe corrono lontano dal colpo.
+    Shatter,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Matter {
+    pub name: &'static str,
+    pub kind: Break,
+    /// Durezza: un colpo con meno penetrazione di così scalfisce appena.
+    pub hard: f32,
+    /// Danno che un cubetto assorbe prima di staccarsi.
+    pub tough: f32,
+    /// kg al metro cubo. Il ferro è lamiera e profilato, non pieno.
+    pub density: f32,
+    /// Quanto può sporgere senza niente sotto, in metri.
+    pub span: f32,
+    /// Peso che regge, in kg per metro quadro di sezione.
+    pub load: f32,
+    /// Lato dei blocchi in cui si spacca, in metri.
+    pub block: f32,
+    /// Urto (salto di velocità, m/s) che la spezza cadendo.
+    pub jolt: f32,
+    /// Secondi di fiamma per cubetto; 0 = non brucia.
+    pub burn: f32,
+    /// Calore che serve ad accenderla.
+    pub ignite: f32,
+}
+
+#[rustfmt::skip]
+pub fn of(m: u8) -> Matter {
+    use Break::*;
+    //                                     nome                kind      hard  tough  density span  load      block jolt  burn ignite
+    let r = |name, kind, hard, tough, density, span, load, block, jolt, burn, ignite| {
+        Matter { name, kind, hard, tough, density, span, load, block, jolt, burn, ignite }
+    };
+    match m {
+        mat::PLATE =>                    r("placca d'osso",    Chunk,    1.0,  1.5,   1700.0, 1.5,  60e3,     0.30, 7.0,  0.0, 0.0),
+        mat::BONE =>                     r("osso",             Chunk,    0.9,  1.7,   1700.0, 1.5,  60e3,     0.24, 5.5,  0.0, 0.0),
+        mat::TAR =>                      r("pelle nera",       Pulp,     0.3,  0.75,  1100.0, 0.9,  9e3,      0.50, 99.0, 7.0, 3.0),
+        mat::FLESH =>                    r("carne",            Pulp,     0.2,  0.6,   1050.0, 0.9,  9e3,      0.50, 99.0, 7.0, 4.0),
+        mat::MAW =>                      r("fauci",            Pulp,     0.2,  0.75,  1050.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
+        mat::CORE =>                     r("nucleo",           Pulp,     0.8,  3.0,   1500.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
+        mat::EYE | mat::SAC =>           r("organo",           Pulp,     0.1,  0.35,  1000.0, 0.5,  4e3,      0.50, 99.0, 0.0, 0.0),
+        mat::STONE | mat::STONE_B =>     r("mattone",          Chunk,    1.0,  1.0,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),
+        mat::MORTAR =>                   r("malta",            Chunk,    0.6,  0.7,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),
+        mat::EARTH =>                    r("sabbia",           Crumble,  0.2,  0.3,   1600.0, 0.1,  20e3,     0.30, 1.5,  0.0, 0.0),
+        mat::CONCRETE =>                 r("cemento",          Chunk,    1.5,  1.9,   2400.0, 1.3,  90e3,     0.34, 6.0,  0.0, 0.0),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z =>
+                                         r("legno",            Splinter, 0.6,  1.1,   600.0,  2.6,  44e3,     0.24, 8.0,  5.0, 1.0),
+        mat::GLASS =>                    r("vetro",            Shatter,  0.4,  0.30,  2500.0, 1.4,  14e3,     0.20, 1.6,  0.0, 0.0),
+        mat::IRON =>                     r("ferro",            Bend,     3.0,  2.2,   2600.0, 5.0,  40e3,     9.0,  99.0, 0.0, 0.0),
+        mat::COAL =>                     r("carbone",          Crumble,  0.1,  0.15,  400.0,  0.5,  3e3,      0.20, 2.0,  0.0, 0.0),
+        mat::EMBER =>                    r("legno in fiamme",  Splinter, 0.3,  0.4,   500.0,  1.3,  15e3,     0.24, 5.0,  0.0, 0.0),
+        _ =>                             r("altro",            Pulp,     0.3,  0.6,   1000.0, 1.0,  20e3,     0.50, 99.0, 0.0, 0.0),
+    }
+}
+
+/// Quanta parte del colpo entra: tutta se penetra, quasi niente se la materia è più dura.
+pub fn bite(pierce: f32, hard: f32) -> f32 {
+    if pierce >= hard { 1.0 } else { (pierce / hard).powi(3) }
+}

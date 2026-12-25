@@ -1,0 +1,475 @@
+//! Strutture ferme, di una o più materie: reggono il proprio peso finché possono.
+//!
+//! Due domande a ogni danno. Appoggio: ogni cubetto deve arrivare a terra senza sporgere più di quanto
+//! la sua materia consenta. Carico: ogni sezione deve reggere il peso che ha sopra. Chi non arriva a terra
+//! cade subito; chi è sovraccarico scricchiola per un attimo e poi cede.
+use super::Body;
+use super::matter::{self, Break};
+use super::voxel::{DIRS, Grid, hash3, mat};
+use bevy::math::{IVec3, Vec3, vec3};
+use rapier3d::prelude::{ColliderHandle, Pose};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+pub const VOX: f32 = 0.08;
+/// Secondi di scricchiolio prima che una sezione sovraccarica ceda.
+pub const CREAK: f32 = 0.6;
+
+pub struct Prop {
+    pub body: Body,
+    pub collider: Option<ColliderHandle>,
+    #[cfg(test)]
+    pub n0: usize,
+    /// Da quanto una sezione è sovraccarica, 0..CREAK.
+    pub strain: f32,
+    /// Da che parte si sta ribaltando.
+    pub lean: Vec3,
+    /// C'è sabbia che scorre.
+    pub flowing: bool,
+}
+
+/// Esito del controllo di stabilità.
+#[derive(Default)]
+pub struct Check {
+    /// Cubetti senza più appoggio.
+    pub loose: Vec<usize>,
+    /// Cubetti delle sezioni che cedono: troppo peso, o peso tutto da una parte.
+    pub crushed: Vec<usize>,
+    /// Verso cui la struttura si ribalta, se si ribalta.
+    pub lean: Vec3,
+}
+
+impl Prop {
+    pub fn new(id: u32, at: Vec3, yaw: f32, grid: Grid) -> Prop {
+        #[cfg(test)]
+        let n0 = grid.count;
+        let body = Body::new(id, grid, Pose::new(at, Vec3::Y * yaw));
+        Prop {
+            #[cfg(test)]
+            n0,
+            body,
+            collider: None,
+            strain: 0.0,
+            lean: Vec3::ZERO,
+            flowing: false,
+        }
+    }
+
+    /// Quanto e verso dove spingere un cilindro fuori dalla struttura, e quanti cubetti tocca.
+    pub fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
+        let g = &self.body.grid;
+        let p = self.body.pose.inverse_transform_point(pos);
+        let a = ((p - g.origin - r) / g.size).floor().as_ivec3();
+        let b = ((p - g.origin + r) / g.size).ceil().as_ivec3();
+        let (y0, y1) = (((p.y + lo) / g.size) as i32, ((p.y + hi) / g.size) as i32);
+        let (mut n, mut deep, mut push) = (0, 0.0_f32, Vec3::ZERO);
+        for x in a.x.max(0)..b.x.min(g.dims.x) {
+            for z in a.z.max(0)..b.z.min(g.dims.z) {
+                let c = g.center(IVec3::new(x, 0, z));
+                let d = vec3(p.x - c.x, 0.0, p.z - c.z);
+                let dist = d.length();
+                if dist > r {
+                    continue;
+                }
+                let col = (y0.max(0)..y1.min(g.dims.y)).filter(|&y| g.get(IVec3::new(x, y, z)) != 0).count();
+                if col > 0 {
+                    n += col;
+                    push += d.normalize_or(Vec3::Z) * (r - dist);
+                    deep = deep.max(r - dist);
+                }
+            }
+        }
+        (n > 0).then(|| (self.body.pose.rotation * push.normalize_or(Vec3::Z) * deep, n))
+    }
+
+    pub fn check(&self) -> Check {
+        let (mut crushed, lean) = self.tipping();
+        crushed.extend(self.crushed());
+        crushed.sort_unstable();
+        crushed.dedup();
+        Check { loose: self.loose(), crushed, lean }
+    }
+
+    /// Appoggio che si propaga da terra: salire è gratis, sporgere costa secondo la materia.
+    /// Il ferro dentro il cemento lo fa sporgere di più, senza regole apposta.
+    fn loose(&self) -> Vec<usize> {
+        let g = &self.body.grid;
+        let mut cost = vec![u32::MAX; g.cells.len()];
+        let mut heap = BinaryHeap::new();
+        for i in g.solid().filter(|&i| g.cell_of(i).y == 0) {
+            cost[i] = 0;
+            heap.push(Reverse((0, i)));
+        }
+        const FULL: u32 = 10_000;
+        let step: Vec<u32> = (0..=255).map(|m| (g.size / matter::of(m).span * FULL as f32) as u32).collect();
+        while let Some(Reverse((k, i))) = heap.pop() {
+            if k > cost[i] {
+                continue;
+            }
+            let c = g.cell_of(i);
+            for d in DIRS {
+                let Some(j) = g.idx(c + d).filter(|&j| g.cells[j] != 0) else { continue };
+                // tra due materie conta la più debole
+                let w = if d.y == 1 { 0 } else { step[g.cells[i] as usize].max(step[g.cells[j] as usize]) };
+                if k + w < cost[j] && k + w <= FULL {
+                    cost[j] = k + w;
+                    heap.push(Reverse((k + w, j)));
+                }
+            }
+        }
+        // la sabbia non cade a blocchi: scorre
+        g.solid().filter(|&i| cost[i] == u32::MAX && g.cells[i] != mat::EARTH).collect()
+    }
+
+    /// Equilibrio: a ogni altezza il baricentro di ciò che sta sopra deve cadere dentro l'appoggio.
+    fn tipping(&self) -> (Vec<usize>, Vec3) {
+        let g = &self.body.grid;
+        // la sabbia che posa a terra si regge da sola: non pesa sulla struttura
+        let mut skip: Vec<bool> = g.cells.iter().map(|&m| m == 0).collect();
+        for x in 0..g.dims.x {
+            for z in 0..g.dims.z {
+                for i in (0..g.dims.y).map_while(|y| g.idx(IVec3::new(x, y, z)).filter(|&i| g.cells[i] == mat::EARTH)) {
+                    skip[i] = true;
+                }
+            }
+        }
+        #[derive(Clone, Copy)]
+        struct Row {
+            mass: f32,
+            moment: Vec3,
+            lo: Vec3,
+            hi: Vec3,
+        }
+        for s in 0..g.cells.len() {
+            if std::mem::replace(&mut skip[s], true) {
+                continue;
+            }
+            let (mut comp, mut k) = (vec![s], 0);
+            while k < comp.len() {
+                let c = g.cell_of(comp[k]);
+                k += 1;
+                for d in DIRS {
+                    if let Some(j) = g.idx(c + d).filter(|&j| !skip[j]) {
+                        skip[j] = true;
+                        comp.push(j);
+                    }
+                }
+            }
+            let empty = Row { mass: 0.0, moment: Vec3::ZERO, lo: Vec3::MAX, hi: Vec3::MIN };
+            let mut rows = vec![empty; g.dims.y as usize];
+            for &i in &comp {
+                let (p, r) = (g.center(g.cell_of(i)), &mut rows[g.cell_of(i).y as usize]);
+                let m = g.matter(i).density;
+                r.mass += m;
+                r.moment += p * m;
+                if g.cells[i] != mat::EARTH {
+                    (r.lo, r.hi) = (r.lo.min(p), r.hi.max(p));
+                }
+            }
+            let (mut mass, mut moment) = (0.0, Vec3::ZERO);
+            for y in (0..rows.len()).rev() {
+                let r = rows[y];
+                if mass > 0.0 && r.lo.x <= r.hi.x {
+                    let mid = moment / mass;
+                    let out = mid - mid.clamp(r.lo - g.size, r.hi + g.size);
+                    let out = vec3(out.x, 0.0, out.z);
+                    if out.length() > 0.02 {
+                        let cells = comp.iter().copied().filter(|&i| g.cell_of(i).y == y as i32).collect();
+                        return (cells, self.body.pose.rotation * out.normalize());
+                    }
+                }
+                mass += r.mass;
+                moment += r.moment;
+            }
+        }
+        (vec![], Vec3::ZERO)
+    }
+
+    /// Strato per strato, dall'alto: ogni sezione passa il suo peso a quelle che tocca sotto.
+    fn crushed(&self) -> Vec<usize> {
+        let g = &self.body.grid;
+        let mut label = vec![u32::MAX; g.cells.len()];
+        let mut parts: Vec<Vec<usize>> = vec![];
+        let mut carried: Vec<f32> = vec![];
+        let mut out = vec![];
+        let mut prev = 0;
+        for y in (0..g.dims.y).rev() {
+            let first = parts.len();
+            for z in 0..g.dims.z {
+                for x in 0..g.dims.x {
+                    let i = g.idx(IVec3::new(x, y, z)).unwrap();
+                    if g.cells[i] == 0 || label[i] != u32::MAX {
+                        continue;
+                    }
+                    let id = parts.len() as u32;
+                    label[i] = id;
+                    let (mut part, mut k) = (vec![i], 0);
+                    while k < part.len() {
+                        let c = g.cell_of(part[k]);
+                        k += 1;
+                        for d in DIRS.iter().filter(|d| d.y == 0) {
+                            if let Some(j) = g.idx(c + *d).filter(|&j| g.cells[j] != 0 && label[j] == u32::MAX) {
+                                label[j] = id;
+                                part.push(j);
+                            }
+                        }
+                    }
+                    parts.push(part);
+                    carried.push(0.0);
+                }
+            }
+            // il peso di sopra scende dove c'è contatto
+            for p in std::mem::replace(&mut prev, first)..first {
+                let under: Vec<usize> = parts[p]
+                    .iter()
+                    .filter_map(|&i| g.idx(g.cell_of(i) - IVec3::Y))
+                    .filter(|&j| g.cells[j] != 0)
+                    .map(|j| label[j] as usize)
+                    .collect();
+                let own = parts[p].iter().map(|&i| g.matter(i).density).sum::<f32>() * g.size.powi(3);
+                for u in &under {
+                    carried[*u] += (carried[p] + own) / under.len() as f32;
+                }
+            }
+            for p in first..parts.len() {
+                let bears = parts[p].iter().map(|&i| g.matter(i).load).sum::<f32>() * g.size * g.size;
+                let sand = g.cells[parts[p][0]] == mat::EARTH;
+                if carried[p] > bears && !sand {
+                    out.extend(&parts[p]);
+                }
+            }
+        }
+        out
+    }
+
+    /// I pezzi in cui si divide ciò che cade: le materie tenaci restano intere e si spezzano a terra.
+    pub fn pieces(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+        let g = &self.body.grid;
+        let mut inside = vec![false; g.cells.len()];
+        cells.iter().for_each(|&i| inside[i] = true);
+        let mut out = vec![];
+        for &s in cells {
+            if !std::mem::take(&mut inside[s]) {
+                continue;
+            }
+            let (mut comp, mut k) = (vec![s], 0);
+            while k < comp.len() {
+                let c = g.cell_of(comp[k]);
+                k += 1;
+                for d in DIRS {
+                    if let Some(j) = g.idx(c + d).filter(|&j| inside[j]) {
+                        inside[j] = false;
+                        comp.push(j);
+                    }
+                }
+            }
+            let frail =
+                comp.iter().filter(|&&i| matches!(g.matter(i).kind, Break::Shatter) || g.matter(i).jolt < 4.0).count();
+            if frail * 2 > comp.len() { out.extend(g.fracture(&comp, false)) } else { out.push(comp) }
+        }
+        out
+    }
+}
+
+// ------------------------------------------------------------------ costruzioni
+
+/// Vero se `p` sta nella scatola.
+fn within(p: Vec3, lo: Vec3, hi: Vec3) -> bool {
+    p.cmpgt(lo).all() && p.cmplt(hi).all()
+}
+
+/// Muro di mattoni in rovina lungo x. `holes` = (x0, x1, y0, y1).
+pub fn brick_wall(len: f32, height: f32, holes: &[(f32, f32, f32, f32)], seed: u32) -> Grid {
+    Grid::build(Vec3::ZERO, vec3(len, height, 0.40), VOX, |p, c| {
+        // cima rotta
+        let ragged = height
+            - 0.15
+            - 0.75 * (hash3(IVec3::new(c.x / 6, 0, 0), seed)).powi(2)
+            - 0.9 * ((p.x / len - 0.9).max(0.0) * 10.0);
+        if p.y > ragged || holes.iter().any(|(x0, x1, y0, y1)| p.x > *x0 && p.x < *x1 && p.y > *y0 && p.y < *y1) {
+            return mat::AIR;
+        }
+        brick(c, seed)
+    })
+}
+fn brick(c: IVec3, seed: u32) -> u8 {
+    let row = c.y / 5;
+    let x = c.x + (row % 2) * 5;
+    if c.y % 5 == 4 || x % 10 == 9 {
+        mat::MORTAR
+    } else if hash3(IVec3::new(x / 10, row, 3), seed) < 0.35 {
+        mat::STONE_B
+    } else {
+        mat::STONE
+    }
+}
+
+pub const SAMPLES: [u8; 8] =
+    [mat::EARTH, mat::STONE, mat::CONCRETE, mat::WOOD, mat::GLASS, mat::IRON, mat::BONE, mat::FLESH];
+
+/// Blocco campione di una materia sola, 1,28 x 1,2 m. Il primo numero è il margine vuoto attorno.
+pub fn sample(m: u8) -> (f32, Grid) {
+    let (size, thick) = match m {
+        mat::GLASS => (0.04, 0.04),
+        mat::IRON => (0.04, 0.08),
+        _ => (VOX, 0.48),
+    };
+    // la sabbia ha bisogno di spazio per spargersi
+    let edge = if m == mat::EARTH { 0.96 } else { 0.0 };
+    let dims = vec3(1.28 + 2.0 * edge, 1.2, thick + 2.0 * edge);
+    let g = Grid::build(Vec3::ZERO, dims, size, |p, c| {
+        if !within(p, vec3(edge, -1.0, edge), vec3(edge + 1.28, 9.0, edge + thick)) {
+            return mat::AIR;
+        }
+        match m {
+            mat::STONE => brick(c, 4),
+            // armatura: tondini di ferro ogni 32 cm
+            mat::CONCRETE if c.z == 3 && (c.x % 4 == 2 || c.y % 5 == 2) => mat::IRON,
+            _ => m,
+        }
+    });
+    (edge, g)
+}
+
+/// Tettoia di legno: quattro pali, travi, assi. Brucia.
+pub fn shed() -> Grid {
+    let d = vec3(3.2, 2.56, 2.4);
+    Grid::build(Vec3::ZERO, d, VOX, |p, c| {
+        let side = |v: f32, max: f32| v < 0.16 || v > max - 0.16;
+        if p.y > 2.48 {
+            return if c.z % 4 == 3 && hash3(IVec3::new(c.x / 5, 0, c.z / 4), 2) < 0.6 {
+                mat::AIR
+            } else {
+                mat::WOOD_X
+            };
+        }
+        if p.y > 2.32 {
+            return if side(p.z, d.z) {
+                mat::WOOD_X
+            } else if side(p.x, d.x) || (p.x - d.x * 0.5).abs() < 0.08 {
+                mat::WOOD_Z
+            } else {
+                mat::AIR
+            };
+        }
+        if side(p.x, d.x) && side(p.z, d.z) {
+            return mat::WOOD;
+        }
+        // parete di fondo ad assi verticali, mezza rotta
+        let plank = hash3(IVec3::new(c.x / 3, 0, 0), 6);
+        if p.z < 0.08 && c.x % 3 != 2 && p.y < 2.3 * (0.35 + plank) { mat::WOOD } else { mat::AIR }
+    })
+}
+
+/// Portale di cemento armato: quattro pilastri e una soletta con i ferri dentro.
+pub fn portal() -> Grid {
+    let d = vec3(4.0, 2.72, 1.92);
+    Grid::build(Vec3::ZERO, d, VOX, |p, c| {
+        if p.y > 2.4 {
+            return if c.y == 31 && (c.x % 4 == 1 || c.z % 4 == 1) { mat::IRON } else { mat::CONCRETE };
+        }
+        // posizione dentro il pilastro, 32 cm di lato
+        let near = |v: f32, max: f32| if v < 0.56 { v - 0.24 } else { v - (max - 0.56) };
+        let (x, z) = ((near(p.x, d.x) / VOX).floor() as i32, (near(p.z, d.z) / VOX).floor() as i32);
+        if !(0..4).contains(&x) || !(0..4).contains(&z) {
+            mat::AIR
+        } else if (x == 1 || x == 2) && (z == 1 || z == 2) && (x + z) % 2 == 1 {
+            mat::IRON
+        } else {
+            mat::CONCRETE
+        }
+    })
+}
+
+/// Serra: telaio di ferro e lastre di vetro.
+pub fn greenhouse() -> Grid {
+    let d = vec3(2.64, 2.24, 1.6);
+    Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
+        let face = c.x == 1 || c.x == 64 || c.z == 1 || c.z == 38 || c.y == 54;
+        // il telaio segue gli spigoli e i montanti, il vetro riempie; davanti c'è la porta
+        let shell = [c.x < 2 || c.x > 63, c.y > 53, c.z < 2 || c.z > 37];
+        let bar = [c.x % 32 < 2, c.y % 27 < 2, c.z % 19 < 2];
+        let frame = (0..3).any(|a| shell[a] && (0..3).any(|b| b != a && (bar[b] || shell[b])));
+        if frame {
+            mat::IRON
+        } else if face && !(c.z > 36 && p.x > 1.36 && p.y < 1.08) {
+            mat::GLASS
+        } else {
+            mat::AIR
+        }
+    })
+}
+
+/// Cassone di assi pieno di sabbia: rotte le assi, la sabbia esce.
+pub fn sandbox() -> Grid {
+    let (a, b) = (vec3(1.28, -1.0, 1.28), vec3(3.36, 1.28, 2.72));
+    let mut g = Grid::build(Vec3::ZERO, vec3(4.64, 1.36, 4.0), VOX, |p, _| {
+        if !within(p, a, b) {
+            return mat::AIR;
+        }
+        let q = (p - a).min(b - p);
+        if q.x < 0.16 && q.z < 0.16 {
+            mat::WOOD
+        } else if q.z < 0.08 {
+            mat::WOOD_X
+        } else if q.x < 0.08 {
+            mat::WOOD_Z
+        } else if p.y < 1.14 {
+            mat::EARTH
+        } else {
+            mat::AIR
+        }
+    });
+    g.loosen(Vec3::ZERO, 99.0);
+    g
+}
+
+/// Serbatoio di ferro pieno di sabbia su quattro gambe di legno.
+pub fn tower() -> Grid {
+    let e = 1.28;
+    let mut g = Grid::build(Vec3::ZERO, vec3(1.44 + 2.0 * e, 3.84, 1.44 + 2.0 * e), VOX, |p, c| {
+        let p = p - vec3(e, 0.0, e);
+        if p.x < 0.0 || p.x > 1.44 || p.z < 0.0 || p.z > 1.44 {
+            return mat::AIR;
+        }
+        let q = vec3(p.x.min(1.44 - p.x), 0.0, p.z.min(1.44 - p.z));
+        if p.y > 2.4 {
+            let wall = q.x < 0.08 || q.z < 0.08 || c.y == 30 || c.y == 47;
+            return if wall {
+                mat::IRON
+            } else if p.y < 3.5 {
+                mat::EARTH
+            } else {
+                mat::AIR
+            };
+        }
+        if q.x < 0.24 && q.z < 0.24 {
+            return mat::WOOD;
+        }
+        // traverse
+        if (14..16).contains(&c.y) || c.y > 27 {
+            if q.z < 0.08 {
+                return mat::WOOD_X;
+            }
+            if q.x < 0.08 {
+                return mat::WOOD_Z;
+            }
+        }
+        mat::AIR
+    });
+    g.loosen(Vec3::ZERO, 99.0);
+    g
+}
+
+/// Cassa di lamiera vuota.
+pub fn container() -> Grid {
+    let d = vec3(2.08, 1.52, 1.28);
+    Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
+        let q = p.min(d - p);
+        // lamiera grecata sui lati lunghi
+        let wave = if c.x % 6 < 3 { 0.04 } else { 0.0 };
+        let skin = q.y < 0.04 || q.x < 0.04 || (q.z > wave && q.z < wave + 0.04);
+        let edge = (q.x < 0.08) as u8 + (q.y < 0.08) as u8 + (q.z < 0.08) as u8 >= 2;
+        if skin || edge { mat::IRON } else { mat::AIR }
+    })
+}
