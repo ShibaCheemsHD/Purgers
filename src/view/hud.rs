@@ -2,7 +2,7 @@
 use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, TANK};
-use crate::sim::nest::ENOUGH;
+use crate::sim::nest::{ENOUGH, Nest};
 use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Target, matter};
 use bevy::prelude::*;
@@ -48,7 +48,7 @@ CTRL colpo d'ala: scatti dove vai, da fermo sali
      destro tenuto e rilasciato scardina
 MOUSE DESTRO mira in prima persona
 
-8  vai al NIDO: rompi le sacche, poi pulisci
+8  prossimo NIDO (sono 5): rompi le sacche, poi pulisci
 7  rigattiere   6  sciame   5  branco
 4  uno scorticato e una pulce fermi
 F1  tutti fermi   F2  tutti all'attacco
@@ -226,20 +226,23 @@ pub fn update(
     }
     let sim = &view.sim;
     let p = &sim.players[0];
+    // il nido più vicino tra quelli svegli
+    let off = |n: &Nest| n.at.distance(p.pos) - n.reach;
     for (s, mut t, mut c) in &mut texts {
         match s {
             Slot::State => {
                 t.0 = if look.mode == Mode::Dummy { "NEMICI FERMI" } else { "NEMICI ALL'ATTACCO" }.into();
-                if let Some(n) = sim.nest.as_ref().filter(|n| n.awake || n.pure.is_some()) {
+                if let Some(n) = sim.nests.iter().filter(|n| n.awake).min_by(|a, b| off(a).total_cmp(&off(b))) {
+                    let name = n.kind.name();
                     t.0 = match (n.pure.is_some(), n.alive()) {
-                        (true, _) => "NIDO  purificato".into(),
+                        (true, _) => format!("{name}  purificato"),
                         (_, 0) => format!(
-                            "NIDO  sacche distrutte, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
+                            "{name}  sacche distrutte, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
                             n.filth.left() * 100.0,
                             ENOUGH * 100.0
                         ),
                         (_, k) => format!(
-                            "NIDO  sacche vive {k} di {}, sporco al {:.0}%",
+                            "{name}  sacche vive {k} di {}, sporco al {:.0}%",
                             n.sacs.len(),
                             n.filth.left() * 100.0
                         ),

@@ -42,6 +42,7 @@ pub mod mat {
     pub const GLUE: u8 = 36; // colla del rigattiere
     pub const FILTH: u8 = 37; // sporco dei nidi
     pub const VEIN: u8 = 38; // crepe accese dentro lo sporco
+    pub const CRUST: u8 = 39; // volta dei nidi scavati
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -231,16 +232,52 @@ impl Grid {
     }
 
     /// Come `build`, ma `f` dà anche la distanza dalla superficie (negativa dentro): la forma vera resta con il pezzo.
-    pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32)) -> Grid {
+    pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
         let mut g = Grid::build(min, max, size, |p, _| f(p).0);
         let dims = g.dims * RES;
         let step = size / RES as f32;
         let n = (dims.x * dims.y * dims.z) as usize;
         let (mut dist, mut mats) = (Vec::with_capacity(n), Vec::with_capacity(n));
-        for i in 0..n {
-            let (m, d) = f(min + (cell_at(dims, i).as_vec3() + 0.5) * step);
-            dist.push((-d / step).clamp(-2.0, 2.0));
-            mats.push(m);
+        // a strati su più processori; un cubetto vuoto e lontano da tutto non si guarda da vicino
+        let flat = (dims.x * dims.y) as usize;
+        let work = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        let tall = (dims.z as usize).div_ceil(work).next_multiple_of(RES as usize);
+        let parts: Vec<(Vec<f32>, Vec<u8>)> = std::thread::scope(|s| {
+            let (g, f) = (&g, &f);
+            let jobs: Vec<_> = (0..n)
+                .step_by((tall * flat).max(1))
+                .map(|from| {
+                    s.spawn(move || {
+                        let cells = (g.dims.x * g.dims.y) as usize;
+                        let mut far = vec![false; cells];
+                        let to = (from + tall * flat).min(n);
+                        let (mut dist, mut mats) = (Vec::with_capacity(to - from), Vec::with_capacity(to - from));
+                        for i in from..to {
+                            let c = cell_at(dims, i);
+                            if i % flat == 0 && c.z % RES == 0 {
+                                for (k, e) in far.iter_mut().enumerate() {
+                                    let c = IVec3::new(k as i32 % g.dims.x, k as i32 / g.dims.x, c.z / RES);
+                                    *e = g.get(c) == 0 && f(min + (c.as_vec3() + 0.5) * size).1 > size * 4.0;
+                                }
+                            }
+                            if far[(c.x / RES + c.y / RES * g.dims.x) as usize] {
+                                dist.push(-2.0);
+                                mats.push(0);
+                                continue;
+                            }
+                            let (m, d) = f(min + (c.as_vec3() + 0.5) * step);
+                            dist.push((-d / step).clamp(-2.0, 2.0));
+                            mats.push(m);
+                        }
+                        (dist, mats)
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        for (d, m) in parts {
+            dist.extend(d);
+            mats.extend(m);
         }
         // le punte più sottili di un cubetto non passano per nessun centro, ma si devono poter colpire
         for i in 0..g.cells.len() {
@@ -558,6 +595,9 @@ impl Grid {
     /// La sabbia scende di un cubetto. Restituisce gli spostamenti (da, a): vuoto quando si è fermata.
     pub fn flow(&mut self) -> Vec<(IVec3, IVec3)> {
         let mut out = vec![];
+        if !self.cells.contains(&mat::EARTH) {
+            return out;
+        }
         for y in 1..self.dims.y {
             for z in 0..self.dims.z {
                 for x in 0..self.dims.x {

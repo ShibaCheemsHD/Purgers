@@ -6,10 +6,12 @@ pub mod arms;
 pub mod flayed;
 pub mod flea;
 pub mod hoarder;
+pub mod lair;
 pub mod matter;
 pub mod model;
 pub mod nest;
 pub mod prop;
+pub mod soil;
 pub mod swarm;
 pub mod voxel;
 
@@ -21,6 +23,7 @@ use flayed::{Flayed, SIZE};
 use flea::Flea;
 use hoarder::Hoarder;
 use matter::Break;
+pub use nest::Kind;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::prelude::{
@@ -28,6 +31,7 @@ use rapier3d::prelude::{
     InteractionGroups, InteractionTestMode, PhysicsWorld, Pose, QueryFilter, RigidBodyBuilder, RigidBodyHandle,
     SharedShape, SphericalJointBuilder,
 };
+use soil::{Firm, Land, Soil};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use swarm::{Portal, Rite};
 use voxel::{Grid, mat};
@@ -37,6 +41,14 @@ const MAX_CHUNKS: usize = 150;
 const ARENA: f32 = 30.0;
 /// Dove sta il nido nel campo prova.
 pub const NEST: Vec3 = Vec3::new(0.5, 0.0, -21.5);
+/// I nidi del campo prova: che nido è, dove sta, da che parte guarda la rampa.
+pub const NESTS: [(Kind, Vec3, Vec3); 5] = [
+    (Kind::Ossuary, NEST, Vec3::X),
+    (Kind::Crypt, Vec3::new(17.5, 0.0, 18.5), Vec3::NEG_X),
+    (Kind::Spire, Vec3::new(-17.0, 0.0, 17.0), Vec3::X),
+    (Kind::Burrow, Vec3::new(24.0, 0.0, -12.0), Vec3::Z),
+    (Kind::Den, Vec3::new(-20.5, 0.0, -5.0), Vec3::X),
+];
 /// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
 const LIGHT: f32 = 14.0;
 /// Gradino che si sale camminando.
@@ -245,6 +257,20 @@ pub struct Out {
 
 pub trait WallProbe {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)>;
+    /// Quota del terreno sotto un punto.
+    fn ground(&self, _p: Vec3) -> f32 {
+        0.0
+    }
+}
+
+/// Tiene la base di un corpo sul terreno. Se il terreno manca di colpo il corpo resta in aria e scende.
+fn follow(base: &mut f32, y: &mut f32, ground: f32, dt: f32) {
+    let was = *base;
+    *base += (ground - was).clamp(-9.0 * dt, 9.0 * dt);
+    // chi è in volo non sale e scende col terreno che ha sotto
+    if *y > 1.0 {
+        *y = (*y - (*base - was)).max(1.0);
+    }
 }
 impl WallProbe for Vec<Prop> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
@@ -326,7 +352,8 @@ pub enum Target {
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
-    Sac(usize),
+    /// Nido e sacca.
+    Sac(usize, usize),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -346,7 +373,10 @@ pub struct World {
     pub junked: usize,
     pub rite: Option<Rite>,
     pub portals: Vec<Portal>,
-    pub nest: Option<nest::Nest>,
+    pub nests: Vec<nest::Nest>,
+    pub soil: Soil,
+    /// Le lastre del terreno nella fisica.
+    floor: Vec<ColliderHandle>,
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub props: Vec<Prop>,
@@ -386,13 +416,6 @@ impl World {
         let mut phys = PhysicsWorld::new();
         phys.gravity = vec3(0.0, -13.0, 0.0);
         phys.integration_parameters.dt = DT;
-        phys.insert_collider(
-            ColliderBuilder::cuboid(80.0, 1.0, 80.0)
-                .translation(vec3(0.0, -1.0, 0.0))
-                .friction(0.9)
-                .collision_groups(groups(G_STATIC, G_DEBRIS)),
-            None,
-        );
         let mut w = World {
             players: (0..players)
                 .map(|i| Player {
@@ -423,7 +446,9 @@ impl World {
             junked: 0,
             rite: None,
             portals: vec![],
-            nest: None,
+            nests: vec![],
+            soil: Soil::default(),
+            floor: vec![],
             calm: swarm::CALM,
             props: vec![],
             tick: 0,
@@ -435,6 +460,7 @@ impl World {
             phys,
             ev: vec![],
         };
+        w.lay();
         // porta e finestra: (x0, x1, y0, y1)
         let holes = [(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)];
         w.add(vec3(4.0, 0.0, 0.0), 0.0, prop::brick_wall(8.8, 3.6, &holes, 3));
@@ -470,8 +496,35 @@ impl World {
             0.0,
             prop::brick_wall(8.8, 3.6, &[(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)], 3),
         );
-        w.spawn_nest(NEST);
+        let pits: Vec<_> = NESTS.iter().filter_map(|n| Some((n.0.pit(n.1, n.2)?, n.0 == Kind::Crypt))).collect();
+        lair::warm(&pits);
+        for (kind, at, dir) in NESTS {
+            w.spawn_nest(kind, at, dir);
+        }
+        w.lay();
         w
+    }
+
+    /// Mette nella fisica il terreno com'è ora.
+    fn lay(&mut self) {
+        for c in std::mem::take(&mut self.floor) {
+            self.phys.remove_collider(c);
+        }
+        let mut put = |c: ColliderBuilder| {
+            let c = c.friction(0.9).collision_groups(groups(G_STATIC, G_DEBRIS));
+            self.floor.push(self.phys.insert_collider(c, None));
+        };
+        if self.soil.flat() {
+            put(ColliderBuilder::cuboid(80.0, 1.0, 80.0).translation(vec3(0.0, -1.0, 0.0)));
+            return;
+        }
+        put(self.soil.collider());
+        // attorno alla zona coi dislivelli resta piatto
+        let (h, w) = (soil::HALF, 40.0 - soil::HALF * 0.5);
+        for s in [-1.0, 1.0] {
+            put(ColliderBuilder::cuboid(w, 1.0, 80.0).translation(vec3(s * (h + w), -1.0, 0.0)));
+            put(ColliderBuilder::cuboid(h, 1.0, w).translation(vec3(0.0, -1.0, s * (h + w))));
+        }
     }
 
     pub fn add(&mut self, at: Vec3, yaw: f32, grid: Grid) -> usize {
@@ -484,13 +537,14 @@ impl World {
             .friction(0.8)
             .collision_groups(groups(G_STATIC, G_DEBRIS));
         prop.collider = Some(self.phys.insert_collider(col, None));
+        prop.root(|p| self.soil.at(p), self.soil.flat());
         self.props.push(prop);
         self.props.len() - 1
     }
 
     /// Uno scorticato in più.
     pub fn spawn_flayed(&mut self, at: Vec3, yaw: f32, mode: Mode) {
-        self.pack.push(Flayed::new(at, yaw, mode, &mut self.ids, &mut self.rng));
+        self.pack.push(Flayed::new(self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng));
     }
     /// Un branco che arriva da lontano, davanti a chi gioca.
     pub fn spawn_pack(&mut self, n: usize, mode: Mode) {
@@ -501,7 +555,7 @@ impl World {
             let (row, col) = ((i / 3) as f32, (i % 3) as f32 - 1.0);
             let j = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.4;
             let mut at = c + front * (vec3(col * 2.1 + row * 0.7, 0.0, -13.0 - row * 2.2) + j);
-            at = vec3(at.x, 0.0, at.z).clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            at = self.soil.on(vec3(at.x, 0.0, at.z).clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA)));
             // mai dentro una struttura
             for _ in 0..12 {
                 match self.props.probe(at, 0.8, 0.1, 1.2) {
@@ -542,7 +596,8 @@ impl World {
             let who = self.nearest(self.pack[i].pos);
             let target = self.players[who].pos;
             let f = &mut self.pack[i];
-            f.update(DT, target, &self.props, &mut self.rng, out);
+            let target = self.soil.route(f.pos, target);
+            f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             self.wound(who, out);
         }
@@ -595,7 +650,7 @@ impl World {
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
-            .chain(self.nest.iter().flat_map(|n| n.sacs.iter().filter(|s| s.alive).map(|s| &s.body)))
+            .chain(self.nests.iter().flat_map(|n| n.sacs.iter().filter(|s| s.alive).map(|s| &s.body)))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -616,7 +671,7 @@ impl World {
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
-        self.run_nest(&mut out);
+        self.run_nests(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -723,6 +778,19 @@ impl World {
     }
 
     fn settle_chunks(&mut self, out: &mut Out) {
+        // uno scoppio forte può cacciare un pezzo sotto il terreno, che è una pelle senza spessore: lo riporto su
+        if !self.soil.flat() {
+            for c in &self.chunks {
+                let b = &mut self.phys.bodies[c.rb];
+                let p = b.center_of_mass();
+                let y = self.soil.at(p);
+                if p.y < y - 0.15 {
+                    let at = b.translation() + Vec3::Y * (y + 0.15 - p.y);
+                    b.set_translation(at, true);
+                    b.set_linvel(b.linvel() * vec3(0.5, 0.0, 0.5), true);
+                }
+            }
+        }
         let mut breaking = Vec::new();
         for (k, c) in self.chunks.iter_mut().enumerate() {
             let b = &self.phys.bodies[c.rb];
@@ -861,12 +929,22 @@ impl World {
         }
         for (c, r) in self.hoard.iter().flat_map(|h| h.girth()) {
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
-            if d.length() < r && p.pos.y < 1.3 {
+            if d.length() < r && p.pos.y < c.y + 1.3 {
                 p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.6;
             }
         }
-        p.pos = p.pos.clamp(vec3(-ARENA, 0.0, -ARENA), vec3(ARENA, 20.0, ARENA));
-        p.grounded = !rising && ground || p.pos.y <= 0.0;
+        p.pos = p.pos.clamp(vec3(-ARENA, -20.0, -ARENA), vec3(ARENA, 20.0, ARENA));
+        // il terreno: ci sta attaccato in discesa, e dove è troppo ripido scivola giù
+        let was = p.grounded;
+        p.grounded = !rising && ground;
+        let y = self.soil.at(p.pos);
+        if let Some(s) = self.soil.slip(p.pos).filter(|_| p.pos.y < y + 0.05) {
+            p.pos += s;
+            p.pos.y = p.pos.y.max(self.soil.at(p.pos));
+        } else if p.pos.y <= y || was && !rising && !p.grounded && p.pos.y < y + 0.30 {
+            p.pos.y = y;
+            p.grounded = true;
+        }
         if p.grounded {
             p.vel.y = p.vel.y.max(0.0);
         }
@@ -924,6 +1002,10 @@ impl World {
         }
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
+        // la testa contro un soffitto
+        if rising && self.props.iter().any(|w| w.probe(to, 0.22, 1.72, 1.88).is_some()) {
+            to.y = to.y.min(at.y);
+        }
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
             to += push;
         }
@@ -952,11 +1034,8 @@ impl World {
 
     pub fn raycast(&self, o: Vec3, d: Vec3, max: f32) -> (f32, Target, Vec3, u8) {
         let mut best = (max, Target::Nothing, -d, 0);
-        if d.y < -1e-4 {
-            let t = -o.y / d.y;
-            if t > 0.0 && t < max {
-                best = (t, Target::Ground, Vec3::Y, voxel::mat::MORTAR);
-            }
+        if let Some(t) = self.soil.raycast(o, d, max) {
+            best = (t, Target::Ground, self.soil.normal(o + d * t), voxel::mat::MORTAR);
         }
         for (i, f) in self.pack.iter().enumerate() {
             if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
@@ -973,8 +1052,8 @@ impl World {
                 best = (t, Target::Hoarder(i, b), n, m);
             }
         }
-        if let Some((t, i, n, m)) = self.ray_sacs(o, d, best.0) {
-            best = (t, Target::Sac(i), n, m);
+        if let Some((t, (i, k), n, m)) = self.ray_sacs(o, d, best.0) {
+            best = (t, Target::Sac(i, k), n, m);
         }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
@@ -1058,7 +1137,7 @@ impl World {
                 heavy,
                 hit: matches!(
                     target,
-                    Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_) | Target::Sac(_)
+                    Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_) | Target::Sac(..)
                 ),
             });
         }
@@ -1110,11 +1189,11 @@ impl World {
                 self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
             }
-            Target::Sac(k) => {
+            Target::Sac(i, k) => {
                 if shot.heat == 0.0 {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
                 }
-                self.hit_sac(k, at, dir, shot, out);
+                self.hit_sac((i, k), at, dir, shot, out);
             }
             Target::Ground if shot.heat > 0.0 => {}
             Target::Ground if self.dirt(at) > 0.0 => {
@@ -1191,8 +1270,8 @@ impl World {
         }
         self.blast_swarm(at, &BLAST, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
-        let sacs: Vec<_> = self.nest.iter().flat_map(|n| n.sacs.iter().map(|s| s.center())).enumerate().collect();
-        for (k, c) in sacs.into_iter().filter(|s| s.1.distance(at) < 1.8) {
+        let sacs: Vec<_> = self.all_sacs().map(|(k, s)| (k, s.center(), s.size)).collect();
+        for (k, c, _) in sacs.into_iter().filter(|s| s.1.distance(at) < 1.2 + 0.6 * s.2) {
             let d = (c - at).normalize_or(Vec3::Y);
             self.hit_sac(k, c - d * 0.45, d, &BLAST, out);
         }

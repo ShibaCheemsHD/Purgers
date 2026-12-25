@@ -472,7 +472,7 @@ impl Flayed {
         self.bits[b.id()].as_ref().map(|p| &p.body)
     }
     pub fn center(&self) -> Vec3 {
-        vec3(self.pos.x, self.y, self.pos.z)
+        self.pos + Vec3::Y * self.y
     }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
@@ -951,7 +951,7 @@ impl Flayed {
                     self.tilt_v.y -= 3.5;
                     let at = self.center() + fwd * 1.2 * SIZE;
                     out.ev.push(Ev::Thud(vec3(at.x, 0.0, at.z), 2.5));
-                    if dist < reach + 0.25 && fwd.dot(to / dist.max(0.01)) > 0.4 && player.y < 1.2 {
+                    if dist < reach + 0.25 && fwd.dot(to / dist.max(0.01)) > 0.4 && player.y - self.pos.y < 1.2 {
                         let k = blades[0].max(blades[1]);
                         let both = if blade == 0.0 && blades[0] > 0.0 && blades[1] > 0.0 { 1.4 } else { 1.0 };
                         out.hurt.push((fwd * 3.0 + Vec3::Y * 1.5, (5.0 + 8.0 * k) * both));
@@ -967,7 +967,7 @@ impl Flayed {
                 gape = 0.9;
                 turn = 0.5;
                 grip = 0.0;
-                if !hit && self.t > 0.25 && dist < 1.3 && (player.y - self.y).abs() < 1.6 {
+                if !hit && self.t > 0.25 && dist < 1.3 && (player.y - self.pos.y - self.y).abs() < 1.6 {
                     self.act = Act::Leap { hit: true };
                     out.hurt.push((flat(self.vel).normalize_or(fwd) * 5.0 + Vec3::Y * 2.0, 14.0));
                     self.vel *= 0.3;
@@ -1042,7 +1042,7 @@ impl Flayed {
         self.pos += (self.vel + self.kb) * dt;
 
         // muri: ci scivola lungo; se è fermo contro, gira al largo
-        if let Some((push, _)) = walls.probe(self.pos, 0.55 * SIZE, 0.12, 1.1 * SIZE) {
+        if let Some((push, solid)) = walls.probe(self.pos, 0.55 * SIZE, 0.12, 1.1 * SIZE) {
             self.pos += push;
             let n = flat(push).normalize_or_zero();
             let into = -self.vel.dot(n);
@@ -1051,7 +1051,8 @@ impl Flayed {
                     out.ev.push(Ev::Sound(Snd::Thud, self.pos, 0.8));
                 }
                 self.vel += n * into;
-                if self.detour.1 <= 0.0 && into > 0.5 {
+                // un pendio lo fa solo scivolare: ci si struscia senza cambiare strada
+                if self.detour.1 <= 0.0 && into > 0.5 && solid > 0 {
                     // dal lato verso cui già tendeva
                     let s = (Quat::from_rotation_y(PI * 0.5) * n).dot(dir);
                     self.detour = (if s > 0.0 { 1.0 } else { -1.0 }, 0.7 + 0.5 * rng.f());
@@ -1062,8 +1063,10 @@ impl Flayed {
             }
         }
 
+        let soil = walls.ground(self.pos);
+        super::follow(&mut self.pos.y, &mut self.y, soil, dt);
         self.settle(dt, rng, out);
-        self.walk(dt, out);
+        self.walk(dt, walls, out);
         // mandibola a molla: sobbalza coi passi e coi colpi
         self.gape_v += ((gape - self.gape) * 160.0 - self.gape_v * 11.0) * dt;
         self.gape = (self.gape + self.gape_v * dt).clamp(-0.05, 1.1);
@@ -1143,7 +1146,7 @@ impl Flayed {
     }
 
     /// Le zampe: ognuna sta piantata mentre il corpo ci passa sopra, poi scatta avanti.
-    fn walk(&mut self, dt: f32, out: &mut Out) {
+    fn walk(&mut self, dt: f32, walls: &dyn WallProbe, out: &mut Out) {
         let speed = flat(self.vel).length();
         let off = (0..6).any(|k| self.leg(k) > 0.0 && self.feet[k].at.distance(self.rest(k)) > 0.20 * SIZE);
         let rate = if speed > 0.4 { (speed / STRIDE).max(1.3) } else { 2.2 * off as i32 as f32 };
@@ -1164,7 +1167,7 @@ impl Flayed {
                 Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < 0.30 => {
                     let far = self.pos
                         + (self.forward() * 1.62 + Quat::from_rotation_y(self.yaw) * Vec3::X * s * 0.16) * SIZE;
-                    Some((vec3(far.x, 0.02, far.z), 42.0))
+                    Some((vec3(far.x, walls.ground(far) + 0.02, far.z), 42.0))
                 }
                 Act::Leap { .. } => {
                     let p = if is_blade(k) {
@@ -1204,7 +1207,7 @@ impl Flayed {
                 let e = 1.0 - (1.0 - u).powi(3);
                 let lift = if is_blade(k) { 0.34 } else { 0.24 } * SIZE;
                 foot.at = foot.from.lerp(rest + lead, e);
-                foot.at.y = foot.from.y * (1.0 - e) + (u * PI).sin() * lift;
+                foot.at.y = foot.from.y + (walls.ground(foot.at) - foot.from.y) * e + (u * PI).sin() * lift;
             } else {
                 if foot.up {
                     foot.up = false;
@@ -1212,7 +1215,7 @@ impl Flayed {
                         out.ev.push(Ev::Step(foot.at, 0.35));
                     }
                 }
-                foot.at.y += (-SINK - foot.at.y) * damp(30.0, dt);
+                foot.at.y += (walls.ground(foot.at) - SINK - foot.at.y) * damp(30.0, dt);
             }
         }
     }

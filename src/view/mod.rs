@@ -12,9 +12,10 @@ mod style;
 mod tools;
 
 use crate::sim::Mode;
+use crate::sim::soil::Soil;
 use crate::sim::swarm::samples;
 use crate::sim::voxel::{Grid, hash3, raycast_world};
-use crate::sim::{Arm, Body, DT, Ev, Input, NEST, World as Sim};
+use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
@@ -67,6 +68,8 @@ pub struct Look {
     /// Nemici fermi o all'attacco: vale anche dopo aver ricominciato.
     pub mode: Mode,
     pub grabbed: bool,
+    /// Prossimo nido davanti a cui ricominciare col tasto 8.
+    pub tour: usize,
     pub cam: Transform,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
@@ -126,7 +129,12 @@ impl Plugin for ViewPlugin {
             known: default(),
             warm: samples()
                 .into_iter()
-                .chain([Body::new(u32::MAX - 60, crate::sim::nest::sample(), Pose::from_translation(Vec3::Y * -20.0))])
+                .chain(
+                    crate::sim::lair::samples()
+                        .into_iter()
+                        .zip(60..)
+                        .map(|(g, k)| Body::new(u32::MAX - k, g, Pose::from_translation(Vec3::Y * -20.0))),
+                )
                 .collect(),
         })
         .insert_resource(Look {
@@ -137,6 +145,7 @@ impl Plugin for ViewPlugin {
             help: true,
             mode: Mode::Dummy,
             grabbed: false,
+            tour: 0,
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
             fixed: None,
             recoil: 0.0,
@@ -164,7 +173,7 @@ impl Plugin for ViewPlugin {
                 style::halo,
                 style::lens,
                 sync,
-                (rite::update, nest::update).chain(),
+                (rite::update, nest::floor, nest::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 fx::spawn,
                 fx::update,
@@ -187,6 +196,7 @@ fn setup(
     mut plain: ResMut<Assets<Plain>>,
     mut skies: ResMut<Assets<Sky>>,
     mut images: ResMut<Assets<Image>>,
+    view: Res<View>,
 ) {
     let glass = StandardMaterial {
         base_color: Color::srgba(0.62, 0.80, 0.76, 0.30),
@@ -236,18 +246,17 @@ fn setup(
     cmd.spawn((style::Lamp(1), DirectionalLight::default()));
     angel::spawn(&mut cmd, 0, &mut meshes, &m);
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
-    cmd.spawn((Mesh3d(meshes.add(mesh::ground(300.0))), MeshMaterial3d(m.0.clone()), style::Bare));
     cmd.spawn((
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
         MeshMaterial3d(skies.add(Sky { haze: Vec4::ZERO })),
         NotShadowCaster,
     ));
-    rocks(&mut cmd, &mut meshes, &m);
+    rocks(&mut cmd, &mut meshes, &m, &view.sim.soil);
     cmd.insert_resource(m);
 }
 
 /// Sassi sparsi, solo scenografia: niente urti.
-fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
+fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil) {
     let shapes: Vec<_> = (0..6u32)
         .map(|k| {
             let r = 0.10 + 0.05 * k as f32;
@@ -260,7 +269,11 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
         .collect();
     for i in 0..150 {
         let h = |s| hash3(IVec3::new(i, 7, 0), s);
-        let at = vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 70.0;
+        let at = soil.on(vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 70.0);
+        // niente sassi appesi alle pareti delle buche
+        if soil.slope(at).length() > 0.7 {
+            continue;
+        }
         // molti piccoli, pochi grandi
         let Some(m) = &shapes[(h(3) * h(3) * 6.0) as usize] else { continue };
         cmd.spawn((
@@ -352,12 +365,15 @@ fn controls(
         (look.yaw, look.pitch) = (0.0, 0.0);
     }
     if keys.just_pressed(KeyCode::Digit8) {
-        // da capo, già davanti al nido e appena fuori dalla sua portata
+        // da capo, davanti al prossimo nido e appena fuori dalla sua portata
         view.sim = Sim::range(look.mode, 1);
+        let k = look.tour % NESTS.len();
+        look.tour += 1;
+        let (at, dir) = view.sim.doorstep(k);
         let p = &mut view.sim.players[0];
-        p.pos = NEST + Vec3::X * 17.0;
-        (p.prev, p.yaw) = (p.pos, PI / 2.0);
-        (look.yaw, look.pitch) = (PI / 2.0, 0.0);
+        (p.pos, p.yaw) = (at, dir.x.atan2(dir.z));
+        p.prev = p.pos;
+        (look.yaw, look.pitch) = (p.yaw, 0.0);
     }
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
     look.jump |= keys.just_pressed(KeyCode::Space);
@@ -427,8 +443,11 @@ fn camera(
             dist = dist.min((h.t - 0.25).max(0.2));
         }
     }
+    if let Some(t) = view.sim.soil.raycast(shoulder, back, dist + 0.25) {
+        dist = dist.min((t - 0.25).max(0.2));
+    }
     let mut at = shoulder + back * dist;
-    at.y = at.y.max(0.15);
+    at.y = at.y.max(view.sim.soil.at(at) + 0.15);
     // lo sguardo vero, senza scossoni: da qui parte il raggio di mira
     look.cam = Transform::from_translation(at).with_rotation(rot);
     let s = look.trauma * look.trauma;

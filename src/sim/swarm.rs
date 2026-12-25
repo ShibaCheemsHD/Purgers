@@ -8,7 +8,7 @@ use super::flayed::{Flayed, flat, meat, strands};
 use super::flea::{Flea, Goal};
 use super::model::{VOX, add, blend, boil, cap, fester, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, Body, DT, Ev, Group, Out, Shot, Snd, WallProbe, World};
+use super::{ARENA, Body, DT, Ev, Group, Land, Out, Shot, Snd, WallProbe, World};
 use bevy::math::{IVec3, Quat, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
@@ -590,7 +590,7 @@ impl Portal {
 
 impl World {
     pub fn spawn_flea(&mut self, at: Vec3, yaw: f32, mode: Mode) -> usize {
-        let mut f = Flea::new(at, yaw, mode, &mut self.ids, &mut self.rng);
+        let mut f = Flea::new(self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng);
         let d = at - self.players[self.nearest(at)].pos;
         f.slot = d.x.atan2(d.z);
         self.fleas.push(f);
@@ -625,7 +625,12 @@ impl World {
             let who = self.nearest(self.fleas[i].pos);
             let target = self.players[who].pos;
             let f = &mut self.fleas[i];
-            f.update(DT, target, &self.props, &mut self.rng, out);
+            // tra dentro e fuori di una buca si passa dalla rampa
+            let way = self.soil.route(f.pos, target);
+            if way != target && !matches!(f.goal, Goal::Stake(_)) {
+                f.goal = Goal::Ring(way);
+            }
+            f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             self.wound(who, out);
         }
@@ -710,6 +715,7 @@ impl World {
             let edge = ARENA - STAR - 0.5;
             let clear = at.x.abs() < edge
                 && at.z.abs() < edge
+                && self.soil.even(at, STAR + 0.6)
                 && self.props.probe(at, STAR + 0.4, 0.05, 2.5).is_none()
                 && self.portals.iter().all(|q| q.mark.at.distance(at) > 7.0);
             let far = at.distance(mid);

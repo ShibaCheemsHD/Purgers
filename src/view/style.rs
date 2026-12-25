@@ -331,6 +331,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (7, GROUND) => (0x5a5a48, 0x24261c),
         (7, ROCK) => (0x5e6052, 0x22241c),
         (7, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x7a5a48, 0x2a1c18),
+        (7, mat::CRUST) => (0x6e5148, 0x20120f),
         (7, mat::CONCRETE) => (0x84887a, 0x303428),
         (7, mat::PLATE | mat::BONE) => (0xd8c898, 0x5a4020),
         (7, mat::FLESH) => (0xb01c18, 0x38080a),

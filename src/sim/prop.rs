@@ -26,6 +26,10 @@ pub struct Prop {
     pub lean: Vec3,
     /// C'è sabbia che scorre.
     pub flowing: bool,
+    /// Cubetti piantati nel terreno più in alto della base: il bordo di una volta sopra una buca.
+    roots: Vec<usize>,
+    /// Roba bassa del nido: chi ci è nato la scavalca invece di girarci attorno.
+    pub low: bool,
 }
 
 /// Esito del controllo di stabilità.
@@ -52,7 +56,21 @@ impl Prop {
             strain: 0.0,
             lean: Vec3::ZERO,
             flowing: false,
+            roots: vec![],
+            low: false,
         }
+    }
+    /// Segna i cubetti che stanno sotto la quota del terreno: reggono quanto quelli della base.
+    pub fn root(&mut self, ground: impl Fn(Vec3) -> f32, flat: bool) {
+        if flat {
+            return;
+        }
+        let (g, pose) = (&self.body.grid, self.body.pose);
+        let deep = |i: usize| {
+            let p = pose.transform_point(g.center(g.cell_of(i)));
+            p.y < ground(p)
+        };
+        self.roots = g.solid().filter(|&i| g.cell_of(i).y > 0 && deep(i)).collect();
     }
 
     /// Quanto e verso dove spingere un cilindro fuori dalla struttura, e quanti cubetti tocca.
@@ -115,7 +133,8 @@ impl Prop {
         let g = &self.body.grid;
         let mut cost = vec![u32::MAX; g.cells.len()];
         let mut heap = BinaryHeap::new();
-        for i in g.solid().filter(|&i| g.cell_of(i).y == 0) {
+        let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);
+        for i in g.solid().filter(|&i| g.cell_of(i).y == 0).chain(roots) {
             cost[i] = 0;
             heap.push(Reverse((0, i)));
         }
@@ -145,13 +164,16 @@ impl Prop {
         let g = &self.body.grid;
         // la sabbia che posa a terra si regge da sola: non pesa sulla struttura
         let mut skip: Vec<bool> = g.cells.iter().map(|&m| m == 0).collect();
-        for x in 0..g.dims.x {
+        let sandy = g.cells.contains(&mat::EARTH);
+        for x in 0..if sandy { g.dims.x } else { 0 } {
             for z in 0..g.dims.z {
                 for i in (0..g.dims.y).map_while(|y| g.idx(IVec3::new(x, y, z)).filter(|&i| g.cells[i] == mat::EARTH)) {
                     skip[i] = true;
                 }
             }
         }
+        let mut held = vec![false; if self.roots.is_empty() { 0 } else { g.cells.len() }];
+        self.roots.iter().for_each(|&i| held[i] = true);
         #[derive(Clone, Copy)]
         struct Row {
             mass: f32,
@@ -173,6 +195,10 @@ impl Prop {
                         comp.push(j);
                     }
                 }
+            }
+            // chi è piantato di lato nel terreno non si ribalta
+            if !held.is_empty() && comp.iter().any(|&i| held[i]) {
+                continue;
             }
             let empty = Row { mass: 0.0, moment: Vec3::ZERO, lo: Vec3::MAX, hi: Vec3::MIN };
             let mut rows = vec![empty; g.dims.y as usize];
@@ -207,35 +233,36 @@ impl Prop {
     /// Strato per strato, dall'alto: ogni sezione passa il suo peso a quelle che tocca sotto.
     fn crushed(&self) -> Vec<usize> {
         let g = &self.body.grid;
+        let mut held = vec![false; if self.roots.is_empty() { 0 } else { g.cells.len() }];
+        self.roots.iter().for_each(|&i| held[i] = true);
         let mut label = vec![u32::MAX; g.cells.len()];
         let mut parts: Vec<Vec<usize>> = vec![];
         let mut carried: Vec<f32> = vec![];
         let mut out = vec![];
         let mut prev = 0;
+        let mut rows = vec![vec![]; g.dims.y as usize];
+        g.solid().for_each(|i| rows[g.cell_of(i).y as usize].push(i));
         for y in (0..g.dims.y).rev() {
             let first = parts.len();
-            for z in 0..g.dims.z {
-                for x in 0..g.dims.x {
-                    let i = g.idx(IVec3::new(x, y, z)).unwrap();
-                    if g.cells[i] == 0 || label[i] != u32::MAX {
-                        continue;
-                    }
-                    let id = parts.len() as u32;
-                    label[i] = id;
-                    let (mut part, mut k) = (vec![i], 0);
-                    while k < part.len() {
-                        let c = g.cell_of(part[k]);
-                        k += 1;
-                        for d in DIRS.iter().filter(|d| d.y == 0) {
-                            if let Some(j) = g.idx(c + *d).filter(|&j| g.cells[j] != 0 && label[j] == u32::MAX) {
-                                label[j] = id;
-                                part.push(j);
-                            }
+            for &i in &rows[y as usize] {
+                if label[i] != u32::MAX {
+                    continue;
+                }
+                let id = parts.len() as u32;
+                label[i] = id;
+                let (mut part, mut k) = (vec![i], 0);
+                while k < part.len() {
+                    let c = g.cell_of(part[k]);
+                    k += 1;
+                    for d in DIRS.iter().filter(|d| d.y == 0) {
+                        if let Some(j) = g.idx(c + *d).filter(|&j| g.cells[j] != 0 && label[j] == u32::MAX) {
+                            label[j] = id;
+                            part.push(j);
                         }
                     }
-                    parts.push(part);
-                    carried.push(0.0);
                 }
+                parts.push(part);
+                carried.push(0.0);
             }
             // il peso di sopra scende dove c'è contatto
             for p in std::mem::replace(&mut prev, first)..first {
@@ -253,7 +280,11 @@ impl Prop {
             for p in first..parts.len() {
                 let bears = parts[p].iter().map(|&i| g.matter(i).load).sum::<f32>() * g.size * g.size;
                 let sand = g.cells[parts[p][0]] == mat::EARTH;
-                if carried[p] > bears && !sand {
+                let sunk = !held.is_empty() && parts[p].iter().any(|&i| held[i]);
+                if sunk {
+                    // il terreno si prende il peso
+                    carried[p] = 0.0;
+                } else if carried[p] > bears && !sand {
                     out.extend(&parts[p]);
                 }
             }

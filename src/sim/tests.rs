@@ -15,7 +15,8 @@ fn check(w: &World) {
         assert!(b.pose.is_finite(), "posa non valida");
         // i pezzi di un portale che si compone sono ancora sotto terra
         let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
-        assert!(b.pose.translation.y > -2.5 || rising, "pezzo caduto nel vuoto: {:?}", b.pose.translation);
+        let low = w.soil.at(b.pose.transform_point(b.grid.centroid()));
+        assert!(b.pose.translation.y > low - 2.5 || rising, "pezzo caduto nel vuoto: {:?}", b.pose.translation);
         assert_eq!(b.grid.count, b.grid.solid().count());
     }
 }
@@ -61,7 +62,7 @@ fn muro_regge_poi_crolla() {
 
 /// Mondo con una sola struttura.
 fn solo(g: Grid) -> World {
-    let mut w = World::range(Mode::Dummy, 1);
+    let mut w = World::new(1);
     for p in std::mem::take(&mut w.props) {
         w.phys.remove_collider(p.collider.unwrap());
     }
@@ -1119,7 +1120,7 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
 
 fn nest() -> World {
     let mut w = arena(0);
-    w.spawn_nest(Vec3::ZERO);
+    w.spawn_nest(Kind::Ossuary, Vec3::ZERO, Vec3::X);
     w.phys.detect_collisions(&(), &());
     w.players[0].pos = vec3(0.0, 0.0, 22.0);
     w
@@ -1140,7 +1141,7 @@ fn nido_regge_e_si_sveglia_da_vicino() {
     }
     run(&mut w, 3.0);
     assert!(w.chunks.is_empty() && w.fleas.is_empty() && w.pack.is_empty());
-    assert!(!w.nest.as_ref().unwrap().awake);
+    assert!(!w.nests[0].awake);
     w.players[0].pos = vec3(0.0, 0.0, 12.0);
     let t = std::time::Instant::now();
     run(&mut w, 40.0);
@@ -1159,12 +1160,12 @@ fn nido_si_assalta_e_si_purifica() {
     // quanto regge una sacca
     for (arm, range) in [(Arm::Boiler, 8..30), (Arm::Punch, 2..12), (Arm::Scraper, 3..14)] {
         let mut w = nest();
-        let c = w.nest.as_ref().unwrap().sacs[0].center();
+        let c = w.nests[0].sacs[0].center();
         let from = if arm == Arm::Scraper { 1.7 } else { 5.0 };
         let out = vec3(c.x, 0.0, c.z).normalize();
         w.players[0].pos = out * (vec3(c.x, 0.0, c.z).length() + from);
         let (mut n, mut t) = (0, 0);
-        while w.nest.as_ref().unwrap().sacs[0].alive && t < 1800 {
+        while w.nests[0].sacs[0].alive && t < 1800 {
             (w.fleas, w.pack) = (vec![], vec![]);
             let was = w.players[0].since_shot;
             let o = w.players[0].pos + Vec3::Y * 1.62;
@@ -1181,27 +1182,27 @@ fn nido_si_assalta_e_si_purifica() {
     // con le sacche vive lo sporco torna, e pulire non basta
     let mut out = Out::default();
     w.scour(Vec3::ZERO, 20.0, Vec3::Y, 1.0, |_| 2.0, &mut out);
-    assert!(w.nest.as_ref().unwrap().filth.left() == 0.0);
+    assert!(w.nests[0].filth.left() == 0.0);
     run(&mut w, 12.0);
-    let n = w.nest.as_ref().unwrap();
+    let n = &w.nests[0];
     println!("NIDO sporco ricresciuto in 12 s: {:.0}%", n.filth.left() * 100.0);
     assert!(n.pure.is_none() && n.filth.left() > 0.05);
     // rotte tutte, si cammina raschiando finché la zona si libera
     for k in 0..4 {
         for _ in 0..40 {
-            let c = w.nest.as_ref().unwrap().sacs[k].center();
-            w.hit_sac(k, c + Vec3::X * 0.4, Vec3::NEG_X, &SLUG, &mut out);
+            let c = w.nests[0].sacs[k].center();
+            w.hit_sac((0, k), c + Vec3::X * 0.4, Vec3::NEG_X, &SLUG, &mut out);
         }
-        assert!(!w.nest.as_ref().unwrap().sacs[k].alive);
+        assert!(!w.nests[0].sacs[k].alive);
     }
     w.absorb(&mut out);
-    let was = w.nest.as_ref().unwrap().filth.left();
+    let was = w.nests[0].filth.left();
     run(&mut w, 3.0);
-    assert!(w.nest.as_ref().unwrap().filth.left() <= was, "senza sacche non ricresce");
+    assert!(w.nests[0].filth.left() <= was, "senza sacche non ricresce");
     let mut n = nest();
-    n.nest.as_mut().unwrap().sacs.iter_mut().for_each(|s| s.alive = false);
+    n.nests[0].sacs.iter_mut().for_each(|s| s.alive = false);
     let mut t = 0.0f32;
-    while n.nest.as_ref().unwrap().pure.is_none() && t < 120.0 {
+    while n.nests[0].pure.is_none() && t < 120.0 {
         // spirale verso il centro, raschiando di continuo
         let r = (7.5 - t * 0.17).max(0.5);
         let a = t * 4.2 / r.max(1.5);
@@ -1217,7 +1218,226 @@ fn nido_si_assalta_e_si_purifica() {
     println!("NIDO purificato in {t:.0} s di raschiatoio");
     assert!(t < 60.0);
     run(&mut n, 3.0);
-    assert!(n.nest.as_ref().unwrap().filth.left() == 0.0);
+    assert!(n.nests[0].filth.left() == 0.0);
     println!("NIDO alla fine {} pezzi d'osso a terra", n.chunks.len());
     assert!(n.chunks.len() >= 6, "le costole crollano");
+}
+
+fn lair(kind: Kind) -> World {
+    let mut w = arena(0);
+    w.spawn_nest(kind, Vec3::ZERO, Vec3::X);
+    w.phys.detect_collisions(&(), &());
+    w.players[0].pos = vec3(28.0, 0.0, 0.0);
+    w
+}
+const KINDS: [Kind; 5] = [Kind::Den, Kind::Ossuary, Kind::Spire, Kind::Burrow, Kind::Crypt];
+
+#[test]
+fn nidi_di_ogni_tipo_reggono() {
+    for kind in KINDS {
+        let t = std::time::Instant::now();
+        let mut w = lair(kind);
+        let made = t.elapsed().as_secs_f32();
+        for (k, p) in w.props.iter().enumerate() {
+            let t = std::time::Instant::now();
+            let c = p.check();
+            let g = &p.body.grid;
+            if g.cells.len() > 100_000 {
+                println!("NIDO {kind:?} controllo {:.1} ms, {} cubetti", t.elapsed().as_secs_f32() * 1e3, g.count);
+            }
+            assert!(
+                c.loose.is_empty() && c.crushed.is_empty(),
+                "NIDO {kind:?} pezzo {k}: sciolti {} schiacciati {} {:?} di {} {:?}",
+                c.loose.len(),
+                c.crushed.len(),
+                c.lean,
+                g.count,
+                (g.dims, c.loose.iter().chain(&c.crushed).next().map(|i| g.cell_of(*i)))
+            );
+        }
+        run(&mut w, 2.0);
+        assert!(w.chunks.is_empty() && !w.nests[0].awake, "{kind:?}");
+        let n = &w.nests[0];
+        assert!(n.sacs.iter().all(|s| s.alive), "{kind:?} sacca caduta da sola");
+        println!("NIDO {kind:?}: {} sacche, {} strutture, fatto in {made:.2} s", n.sacs.len(), w.props.len());
+    }
+}
+
+#[test]
+fn nido_tempi() {
+    let t = std::time::Instant::now();
+    let mut lap = t;
+    let mut say = |s: &str| {
+        println!("NIDO tempo {s} {:.2}", lap.elapsed().as_secs_f32());
+        lap = std::time::Instant::now();
+    };
+    lair::samples();
+    say("sacche");
+    lair::rib(3.0, 1);
+    say("costola");
+    lair::spine(1);
+    say("vertebre");
+    lair::eggs(1);
+    say("uova");
+    lair::wreck();
+    say("relitto");
+    lair::mound();
+    say("cumulo");
+    lair::spire();
+    say("guglia");
+    for k in [Kind::Burrow, Kind::Crypt] {
+        lair::vault(&k.pit(Vec3::ZERO, Vec3::X).unwrap(), k == Kind::Crypt);
+        say("volta");
+    }
+}
+/// Dentro e fuori dai nidi scavati: chi gioca scende e risale la rampa, chi insegue pure.
+#[test]
+fn nido_sotterraneo_si_entra_e_si_esce() {
+    for kind in [Kind::Burrow, Kind::Crypt] {
+        let mut w = lair(kind);
+        let pit = w.soil.pits[0];
+        w.nests[0].sacs.iter_mut().for_each(|s| s.alive = false);
+        w.players[0].pos = pit.mouth() + Vec3::X * 2.0;
+        // verso il centro è -x: con yaw di un quarto di giro in avanti
+        let go = Input { mv: Vec2::Y, yaw: std::f32::consts::FRAC_PI_2, ..idle() };
+        let (mut t, mut off) = (0, 0);
+        while w.players[0].pos.x > pit.r * 0.5 && t < 600 {
+            w.step(&[go]);
+            off += !w.players[0].grounded as usize;
+            t += 1;
+        }
+        let p = w.players[0].pos;
+        println!("NIDO {kind:?} scende in {:.1} s a quota {:.1}, staccato da terra {off} passi", t as f32 * DT, p.y);
+        assert!(t < 600 && (p.y + pit.deep).abs() < 0.5 && off < 6);
+        // uno scorticato e una pulce, partiti dalla parte opposta fuori, lo raggiungono passando dalla rampa
+        w.spawn_flayed(vec3(-pit.r - 4.0, 0.0, 1.0), 0.0, Mode::Fight);
+        w.spawn_flea(vec3(-pit.r - 4.0, 0.0, -2.0), 0.0, Mode::Fight);
+        let (mut a, mut b, mut t) = (false, false, 0);
+        while !(a && b) && t < 2400 {
+            w.players[0].hp = 100.0;
+            w.step(&[idle()]);
+            let p = w.players[0].pos;
+            a |= w.pack.iter().any(|f| f.pos.distance(p) < 2.5);
+            b |= w.fleas.iter().any(|f| f.pos.distance(p) < 3.5);
+            t += 1;
+        }
+        let at = (w.pack[0].pos, w.fleas[0].pos);
+        println!("NIDO {kind:?} inseguito dentro in {:.1} s {a} {b} {at:?}", t as f32 * DT);
+        assert!(a && b, "{at:?}");
+        // e risale
+        w.pack.clear();
+        w.fleas.clear();
+        let back = Input { mv: Vec2::NEG_Y, sprint: true, ..go };
+        let mut t = 0;
+        while w.players[0].pos.y < -0.1 && t < 900 {
+            w.players[0].pos.z *= 0.98;
+            w.step(&[back]);
+            t += 1;
+        }
+        println!("NIDO {kind:?} risale in {:.1} s", t as f32 * DT);
+        assert!(t < 900, "{:?}", w.players[0].pos);
+        // chi era dentro lo insegue fuori
+        w.spawn_flayed(pit.at - Vec3::X * 1.5, 0.0, Mode::Fight);
+        w.players[0].pos = pit.mouth() + Vec3::X * 6.0;
+        let mut t = 0;
+        while w.pack[0].pos.distance(w.players[0].pos) > 2.5 && t < 1500 {
+            w.step(&[idle()]);
+            t += 1;
+        }
+        println!("NIDO {kind:?} inseguito fuori in {:.1} s", t as f32 * DT);
+        assert!(t < 1500, "NIDO {:?}", w.pack[0].pos);
+    }
+}
+
+/// La volta si sfonda dall'alto e chi gioca cade dentro; senza colonne crolla; le sacche appese cadono.
+#[test]
+fn nido_la_volta_si_sfonda() {
+    let mut w = lair(Kind::Crypt);
+    let pit = w.soil.pits[0];
+    let hung = w.nests[0].sacs.iter().filter(|s| s.hangs()).count();
+    let v = w.props.iter().position(|p| Some(p.body.id) == w.nests[0].vault).unwrap();
+    w.players[0].pos = vec3(1.5, 2.4, 1.0);
+    run(&mut w, 1.0);
+    let y = w.players[0].pos.y;
+    assert!(y > 0.5, "sulla volta si cammina: {y}");
+    // si spara ai propri piedi, disegnando un cerchio
+    for arm in [Arm::Boiler, Arm::Punch] {
+        let mut w = lair(Kind::Crypt);
+        w.nests[0].awake = true;
+        w.nests[0].sacs.iter_mut().for_each(|s| s.next = 999.0);
+        w.players[0].pos = vec3(1.5, 2.4, 1.0);
+        run(&mut w, 0.6);
+        let mut t = 0;
+        while w.players[0].pos.y > -1.0 && t < 1200 {
+            let p = w.players[0].pos;
+            let a = t as f32 * 0.09;
+            let at = p + vec3(a.cos(), 0.0, a.sin()) * (0.35 + 0.3 * (a * 0.7).sin()) - Vec3::Y * 0.2;
+            w.step(&[look(Input { arm, fire: true, ray_o: p + Vec3::Y * 1.62, ..idle() }, at)]);
+            t += 1;
+        }
+        println!("NIDO volta sfondata a piedi con {arm:?} in {:.1} s", t as f32 * DT);
+        assert!(t < 900, "NIDO {:?}", w.players[0].pos);
+    }
+    let mut out = Out::default();
+    // via le colonne
+    let was = w.props[v].body.grid.count;
+    let pose = w.props[v].body.pose;
+    let g = &mut w.props[v].body.grid;
+    let low: Vec<usize> = g.solid().filter(|&i| pose.transform_point(g.center(g.cell_of(i))).y < -2.2).collect();
+    low.into_iter().for_each(|i| _ = g.remove(i));
+    w.settle(v, pit.at, &mut out);
+    w.absorb(&mut out);
+    let t = std::time::Instant::now();
+    run(&mut w, 4.0);
+    let left = w.props[v].body.grid.count as f32 / was as f32;
+    let live = w.nests[0].sacs.iter().filter(|s| s.hangs() && s.alive).count();
+    println!(
+        "NIDO senza colonne resta il {:.0}% della volta, {} macerie, appese {hung} poi {live}, passo {:.2} ms",
+        left * 100.0,
+        w.chunks.len(),
+        t.elapsed().as_secs_f32() * 1000.0 / 240.0
+    );
+    assert!(left < 0.7 && live < hung);
+}
+
+#[test]
+fn nido_la_guglia_cade_con_le_sacche() {
+    let mut w = lair(Kind::Spire);
+    let id = w.nests[0].ribs[0];
+    let v = w.props.iter().position(|p| p.body.id == id).unwrap();
+    let hung = w.nests[0].sacs.iter().filter(|s| s.hangs()).count();
+    // tagliata alla base a colpi di Punzone
+    let mut n = 0;
+    while w.props[v].body.grid.count > 6000 && n < 200 {
+        let a = n as f32 * 0.7;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        let b = &w.props[v].body;
+        let o = d * 3.0 + Vec3::Y * 1.4;
+        let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, -d, 6.0) else { break };
+        w.strike(v, o - d * (h.t + 0.03), -d, Arm::Punch.shot());
+        n += 1;
+    }
+    run(&mut w, 4.0);
+    let live = w.nests[0].sacs.iter().filter(|s| s.hangs() && s.alive).count();
+    println!("NIDO guglia giù dopo {n} colpi di Punzone; appese {hung} poi {live}");
+    assert!(live < 2 && n < 200);
+}
+
+#[test]
+fn nido_scavato_si_purifica() {
+    let mut w = lair(Kind::Crypt);
+    w.players[0].pos = vec3(1.0, -4.6, 0.0);
+    w.nests[0].sacs.iter_mut().for_each(|s| s.alive = false);
+    let mut out = Out::default();
+    // pulire sopra la volta non serve a niente
+    let was = w.nests[0].filth.left();
+    w.wash(Vec3::Y * 1.4, 3.0, &mut out);
+    assert_eq!(was, w.nests[0].filth.left());
+    let at = w.nests[0].at;
+    w.wash(at, 9.0, &mut out);
+    run(&mut w, 4.0);
+    let n = &w.nests[0];
+    println!("NIDO cripta purificata, restano {} strutture e {} macerie", w.props.len(), w.chunks.len());
+    assert!(n.pure.is_some() && n.filth.left() == 0.0);
+    assert!(w.props.iter().all(|p| Some(p.body.id) != n.vault), "la volta si è disfatta");
 }

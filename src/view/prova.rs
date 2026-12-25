@@ -76,6 +76,8 @@ pub fn from_args() -> Option<Script> {
         "raccolta" => (40..300).step_by(10).collect(),
         // il nido: da fuori, da vicino, sotto attacco, ultima sacca, purificazione
         "nido" => vec![20, 30, 150, 305, 325, 345, 380, 470],
+        // due inquadrature per ogni nido, poi la cripta dentro
+        "nidi" => vec![20, 26, 32, 38, 44, 50, 56, 62, 68, 74],
         "armi" => vec![20, 30, 40, 50, 60, 70],
         // falciata, leva, colpo d'ala
         "raschia" => vec![30, 33, 36, 40, 74, 80, 86, 126, 130, 136],
@@ -105,6 +107,7 @@ pub fn plugin(app: &mut App) {
                     | "raccolta"
                     | "corazza"
                     | "nido"
+                    | "nidi"
                     | "gioco"
             ) {
                 v.sim = Sim::new(1);
@@ -179,6 +182,10 @@ pub fn plugin(app: &mut App) {
                         v.sim.spawn_flayed(vec3(x, 0.0, -1.5), std::f32::consts::PI, Mode::Dummy);
                     }
                 }
+                "nidi" => {
+                    v.sim.pack.clear();
+                    v.sim.fleas.clear();
+                }
                 "nido" | "gioco" => {
                     v.sim.pack.clear();
                     v.sim.fleas.clear();
@@ -218,6 +225,7 @@ pub fn plugin(app: &mut App) {
                         | "raccolta"
                         | "corazza"
                         | "nido"
+                        | "nidi"
                         | "armi"
                         | "raschia"
                 ) {
@@ -249,11 +257,11 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             arm = Arm::Boiler;
             let mut out = Out::default();
             // in fretta: sacche rotte, sporco raschiato
-            if let Some(c) = v.sim.nest.as_ref().map(|n| [0, 1, 2, 3].map(|k| n.sacs[k].center())) {
+            if let Some(c) = v.sim.nests.first().map(|n| [0, 1, 2, 3].map(|k| n.sacs[k].center())) {
                 target = c[0];
                 for k in 0..4 {
                     if (200 + k as u32 * 25..224 + k as u32 * 25).contains(&f) {
-                        v.sim.strike_sac(k, c[k] + Vec3::X * 0.4, &mut out);
+                        v.sim.strike_sac((0, k), c[k] + Vec3::X * 0.4, &mut out);
                     }
                 }
             }
@@ -262,12 +270,29 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             }
             v.sim.ev.append(&mut out.ev);
         }
+        "nidi" => {
+            let at = |k: usize| v.sim.nests[k].at;
+            let shots = [
+                (at(4), vec3(6.0, 2.0, 3.6), vec3(0.0, 0.6, 0.0)),
+                (at(4), vec3(3.0, 1.2, -2.6), vec3(0.0, 0.5, 0.0)),
+                (at(2), vec3(9.0, 2.6, 5.0), vec3(0.0, 2.4, 0.0)),
+                (at(2), vec3(3.4, 1.5, -3.6), vec3(0.0, 2.6, 0.0)),
+                (at(3), vec3(2.0, 6.6, 19.0), vec3(0.0, 3.0, 4.0)),
+                (at(3), vec3(0.3, 1.8, 6.6), vec3(0.0, 1.0, 0.0)),
+                (at(1), vec3(-21.0, 8.6, 6.0), vec3(-4.0, 4.0, 0.0)),
+                (at(1), vec3(-14.0, 4.6, 0.7), vec3(-4.0, 1.6, 0.0)),
+                (at(1), vec3(-6.4, 1.9, 0.8), vec3(0.0, 1.4, 0.0)),
+                (at(1), vec3(3.2, 1.8, -4.4), vec3(-1.5, 1.6, 1.0)),
+            ];
+            let (c, o, to) = shots[(f.saturating_sub(15) / 6).min(9) as usize];
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(c + to, Vec3::Y), 1.0));
+        }
         "gioco" => {
             arm = Arm::Boiler;
             fire = f > 60;
             let p = v.sim.players[0].pos;
             let near = v.sim.pack.iter().map(|f| f.center()).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
-            let sac = v.sim.nest.as_ref().and_then(|n| n.sacs.iter().find(|s| s.alive)).map(|s| s.center());
+            let sac = v.sim.nests.first().and_then(|n| n.sacs.iter().find(|s| s.alive)).map(|s| s.center());
             target = near.or(sac).unwrap_or(crate::sim::NEST);
             if (155..=212).contains(&f) {
                 arm = Arm::Punch;

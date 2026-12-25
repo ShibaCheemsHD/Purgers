@@ -8,7 +8,7 @@ use super::flayed::{along, bend, damp, flat, meat, rows, strands};
 use super::matter::{self, Break};
 use super::model::{self, add, blend, boil, cap, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, BLAST, Body, DT, Ev, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
+use super::{ARENA, BLAST, Body, DT, Ev, Firm, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
 use super::{Mode, wrap};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
@@ -1478,7 +1478,7 @@ impl World {
                 }
                 h.chase = if h.loot.is_some() { 0.5 } else { 0.35 };
             }
-            h.update(DT, target, &self.props, &mut self.rng, out);
+            h.update(DT, target, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             self.wound(who, out);
             if let (true, Some((l, at)), Act::Reach(arm)) = (h.grab, h.loot, h.act) {

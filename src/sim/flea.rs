@@ -266,7 +266,7 @@ impl Flea {
         self.bits[b.id()].as_ref()
     }
     pub fn center(&self) -> Vec3 {
-        vec3(self.pos.x, self.y + self.high + 0.05, self.pos.z)
+        self.pos + Vec3::Y * (self.y + self.high + 0.05)
     }
     pub fn has_leg(&self, k: usize) -> bool {
         self.bits[Bit::Shin(k).id()].is_some()
@@ -288,7 +288,7 @@ impl Flea {
         self.t = 0.0;
     }
     fn stand(&self, k: usize) -> Vec3 {
-        vec3(self.pos.x, self.y, self.pos.z) + Quat::from_rotation_y(self.yaw) * rest(k)
+        self.pos + Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * rest(k)
     }
 
     // ------------------------------------------------------------------ danni
@@ -541,7 +541,7 @@ impl Flea {
                             }
                             Goal::Strike => self.aim(player, false, rng),
                             Goal::Stake(p) if flat(p - self.pos).length() < 0.30 => {
-                                self.pos = vec3(p.x, 0.0, p.z);
+                                self.pos = vec3(p.x, self.pos.y, p.z);
                                 self.vel = Vec3::ZERO; // si pianta qui, non dove scivolava
                                 self.y_v = 5.3;
                                 self.set(Act::Spring);
@@ -576,7 +576,7 @@ impl Flea {
             }
             Act::Hop { bite } => {
                 tilt.0 = (self.y_v * 0.13).clamp(-0.6, 0.6);
-                if bite && to.length() < 0.55 && self.y < player.y + 1.7 && self.y + 0.5 > player.y {
+                if bite && to.length() < 0.55 && (-0.5..1.7).contains(&(self.pos.y + self.y - player.y)) {
                     self.act = Act::Hop { bite: false };
                     out.hurt.push((flat(self.vel) * 0.25, 3.0));
                 }
@@ -641,6 +641,8 @@ impl Flea {
             let n = flat(push).normalize_or_zero();
             self.vel -= n * self.vel.dot(n).min(0.0);
         }
+        let soil = walls.ground(self.pos);
+        super::follow(&mut self.pos.y, &mut self.y, soil, dt);
         if !matches!(self.act, Act::Tumble(_)) {
             self.pitch += (tilt.0 - self.pitch) * damp(16.0, dt);
         }
@@ -653,7 +655,7 @@ impl Flea {
     /// Piedi: piantati a terra, stesi all'indietro nello slancio, raccolti davanti per l'atterraggio.
     fn walk(&mut self, dt: f32, time: f32) {
         let q = self.turn();
-        let root = vec3(self.pos.x, self.y + self.high, self.pos.z);
+        let root = self.pos + Vec3::Y * (self.y + self.high);
         for k in 0..2 {
             let s = side(k);
             let w = time * 15.0 + k as f32 * 2.2;
@@ -682,7 +684,7 @@ impl Flea {
 
     fn place(&mut self) {
         let q = self.turn();
-        let root = Pose::from_parts(vec3(self.pos.x, self.y + self.high, self.pos.z), q);
+        let root = Pose::from_parts(self.pos + Vec3::Y * (self.y + self.high), q);
         // il palo resta dritto anche se il corpo si contorce
         let level = Quat::from_rotation_y(self.yaw);
         let mut set = |b: Bit, p: Pose| {

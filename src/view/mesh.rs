@@ -1,9 +1,10 @@
 //! Dalla griglia nascosta alla superficie che si vede.
 //! Metodo "surface nets": un vertice per ogni gruppo di otto cubetti attraversato dal bordo. Poi la forma si
 //! distende e la luce scorre continua da una faccia all'altra; si interrompe solo sugli spigoli veri.
-use super::skin::GROUND;
+use super::skin::{GROUND, ROCK};
 use crate::sim::Body;
 use crate::sim::matter::{Break, of};
+use crate::sim::soil::{GRAIN, HALF, Soil};
 use crate::sim::voxel::{Form, Grid, RES, is_stone, mat};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -820,20 +821,58 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
     b.mesh().unwrap()
 }
 
-/// Il terreno: rilievo e sabbia li fa lo shader.
-pub fn ground(size: f32) -> Mesh {
+/// Il terreno: rilievo e sabbia li fa lo shader. Dove è piatto basta un riquadro, dove ci sono buche e colline
+/// segue la stessa griglia della simulazione; le pareti ripide sono di roccia.
+pub fn ground(size: f32, soil: &Soil) -> Mesh {
     let mut b = Buf::default();
-    let h = size * 0.5;
-    for (x, z) in [(-h, -h), (-h, h), (h, h), (h, -h)] {
-        b.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
+    let far = size * 0.5;
+    let mut quad = |x0: f32, z0: f32, x1: f32, z1: f32| {
+        let k = b.pos.len() as u32;
+        for (x, z) in [(x0, z0), (x0, z1), (x1, z1), (x1, z0)] {
+            b.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
+        }
+        b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| k + i));
+    };
+    if soil.flat() {
+        quad(-far, -far, far, far);
+        return b.mesh().unwrap();
     }
-    b.idx.extend([0, 1, 2, 0, 2, 3]);
+    quad(-far, -far, far, -HALF);
+    quad(-far, HALF, far, far);
+    quad(-far, -HALF, -HALF, HALF);
+    quad(HALF, -HALF, far, HALF);
+    const N: usize = 16;
+    let side = N as f32 * GRAIN;
+    let tiles = (HALF * 2.0 / side) as usize;
+    let mut rough = vec![];
+    for t in 0..tiles * tiles {
+        let (x, z) = ((t % tiles) as f32 * side - HALF, (t / tiles) as f32 * side - HALF);
+        let at = |i: usize, k: usize| soil.on(vec3(x + i as f32 * GRAIN, 0.0, z + k as f32 * GRAIN));
+        if (0..(N + 1) * (N + 1)).all(|k| at(k % (N + 1), k / (N + 1)).y.abs() < 1e-4) {
+            quad(x, z, x + side, z + side);
+        } else {
+            rough.push((x, z));
+        }
+    }
+    for (x, z) in rough {
+        let first = b.pos.len() as u32;
+        for k in 0..(N + 1) * (N + 1) {
+            let p = soil.on(vec3(x + (k % (N + 1)) as f32 * GRAIN, 0.0, z + (k / (N + 1)) as f32 * GRAIN));
+            let wall = ((soil.slope(p).length() - 0.75) / 0.9).clamp(0.0, 1.0);
+            b.vertex(p, soil.normal(p), [GROUND, ROCK, 0], [wall, 0.0], 0.5, 0.0);
+        }
+        for k in 0..N * N {
+            let i = first + (k % N + k / N * (N + 1)) as u32;
+            let w = N as u32 + 1;
+            b.idx.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
+        }
+    }
     b.mesh().unwrap()
 }
 
 /// Lenzuolo steso a terra: `n` passi per lato. `at` dà punto, quanto conta la seconda materia e quanto è incavato;
-/// dove sta tutto sotto terra non si disegna.
-pub fn sheet(n: usize, mats: [u8; 2], at: impl Fn(i32, i32) -> (Vec3, f32, f32)) -> Option<Mesh> {
+/// l'ultimo numero è l'altezza sul terreno, e dove sta tutto sotto non si disegna.
+pub fn sheet(n: usize, mats: [u8; 2], at: impl Fn(i32, i32) -> (Vec3, f32, f32, f32)) -> Option<Mesh> {
     let mut b = Buf::default();
     let w = n as i32 + 3;
     // un giro in più attorno, così le normali combaciano col riquadro accanto
@@ -844,13 +883,13 @@ pub fn sheet(n: usize, mats: [u8; 2], at: impl Fn(i32, i32) -> (Vec3, f32, f32))
     for z in 0..m {
         for x in 0..m {
             let q = [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)];
-            if q.iter().all(|c| get(c.0, c.1).0.y <= 0.0) {
+            if q.iter().all(|c| get(c.0, c.1).3 <= 0.0) {
                 continue;
             }
             let v = q.map(|(x, z)| {
                 let id = &mut ids[(x + z * (m + 1)) as usize];
                 if *id == u32::MAX {
-                    let (p, vein, occl) = *get(x, z);
+                    let (p, vein, occl, _) = *get(x, z);
                     let nor = (get(x, z + 1).0 - get(x, z - 1).0).cross(get(x + 1, z).0 - get(x - 1, z).0);
                     *id = b.pos.len() as u32;
                     b.vertex(p, nor.normalize_or(Vec3::Y), [mats[0], mats[1], 0], [vein, 0.0], occl, 0.0);

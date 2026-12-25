@@ -152,7 +152,7 @@ impl Spray<'_, '_, '_> {
             let mut vel = self.s() * speed;
             vel.y = vel.y.abs() * up;
             let (size, life) = (0.35 + self.r() * 0.55, 0.7 + self.r() * 1.3);
-            let p = (at + self.s() * 0.25).max(vec3(-999.0, 0.12, -999.0));
+            let p = (at + self.s() * 0.25).max(vec3(-999.0, at.y.min(0.12), -999.0));
             let turn = self.r() * 6.28;
             self.cmd.spawn((
                 Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true, flame: false, steam: false },
@@ -412,6 +412,7 @@ pub fn update(
     mut cmd: Commands,
     time: Res<Time>,
     look: Res<Look>,
+    view: Res<View>,
     assets: Res<BitAssets>,
     mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
     mut puffs: Query<&mut MeshMaterial3d<Plain>, With<Bit>>,
@@ -445,7 +446,7 @@ pub fn update(
         } else {
             b.vel.y -= 13.0 * dt;
             t.translation += b.vel * dt;
-            let floor = b.size * 0.3;
+            let floor = view.sim.soil.at(t.translation) + b.size * 0.3;
             if t.translation.y < floor {
                 t.translation.y = floor;
                 b.vel = vec3(b.vel.x * 0.55, -b.vel.y * 0.32, b.vel.z * 0.55);
