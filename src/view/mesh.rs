@@ -1068,4 +1068,27 @@ mod tests {
             w.ev.clear();
         }
     }
+
+    /// Quanto costa preparare all'avvio ciò che poi compare di colpo.
+    #[test]
+    fn costo_del_portale() {
+        let t = std::time::Instant::now();
+        let warm = crate::sim::swarm::samples();
+        let shape = t.elapsed().as_secs_f32();
+        let n = refresh(warm.iter(), &mut default(), &mut default(), 0.0).len();
+        println!("PORTALE: forma {shape:.2} s, superfici {:.2} s, blocchi {n}", t.elapsed().as_secs_f32() - shape);
+        assert!(n > 10);
+        // triangoli da disegnare per ogni nemico intero
+        let mut w = crate::sim::World::range(crate::sim::demon::Mode::Dummy, 1);
+        w.spawn_swarm(1, crate::sim::demon::Mode::Dummy);
+        let tris = |b: &Body| -> usize {
+            let g = &b.grid;
+            let m = blocks(g).into_iter().filter_map(|(lo, hi)| region(g, false, lo, hi));
+            m.map(|m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3).sum()
+        };
+        println!("TRIANGOLI portale {}, spillo {}", tris(&warm[0]), tris(&warm[1]));
+        println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
+        println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
+        println!("TRIANGOLI demone {}", w.demon.parts.iter().flatten().map(|p| tris(&p.body)).sum::<usize>());
+    }
 }

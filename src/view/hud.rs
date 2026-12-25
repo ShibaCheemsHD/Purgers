@@ -1,6 +1,7 @@
 //! Scritte a schermo: stato del demone, ultima reazione, mirino, comandi.
 use super::{Look, View};
 use crate::sim::demon::Mode;
+use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Target, matter};
 use bevy::prelude::*;
 
@@ -34,8 +35,9 @@ MOUSE SINISTRO spara   MOUSE DESTRO mira in prima persona
 Q o ROTELLA cambia arma:
 raffica, colpo pieno, fuoco, esplosivo
 
+6  arriva uno SCIAME di otto pulci
 5  arriva un BRANCO di scorticati
-4  uno scorticato fermo, da studiare
+4  uno scorticato e una pulce fermi, da studiare
 1  tutti fermi   2  tutti all'attacco
 3  il demone grosso carica
 N  nuovo demone   R  ricomincia da capo
@@ -198,6 +200,17 @@ pub fn update(
                 t.0 = format!("DEMONE [{m}]  {}", sim.demon.status());
                 if !sim.pack.is_empty() || sim.kills > 0 {
                     t.0 += &format!("\nSCORTICATI  {} vivi, {} abbattuti", sim.pack.len(), sim.kills);
+                }
+                if !sim.fleas.is_empty() || sim.squashed > 0 {
+                    t.0 += &format!("\nPULCI  {} vive, {} schiacciate", sim.fleas.len(), sim.squashed);
+                }
+                if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
+                    t.0 += &format!("\nPENTACOLO  {:.0}%", r.mark.cut * 100.0);
+                }
+                for p in sim.portals.iter().filter(|p| p.alive) {
+                    // 100 = anello intatto, 0 = si chiude
+                    let hold = ((p.weakest() - BREAK) / (1.0 - BREAK)).max(0.0);
+                    t.0 += &format!("\nPORTALE  anello al {:.0}%", hold * 100.0);
                 }
             }
             Slot::Reaction => {

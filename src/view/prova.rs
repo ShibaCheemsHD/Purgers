@@ -48,6 +48,10 @@ pub fn from_args() -> Option<Script> {
         "corsa" => (60..150).step_by(6).collect(),
         "moncone" => (70..220).step_by(10).collect(),
         "branco" => (60..200).step_by(10).collect(),
+        "pulce" => vec![48, 54, 60, 66, 72],
+        "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
+        "rito" => (120..980).step_by(60).collect(),
+        "portale" => vec![60, 90, 130, 200, 320, 460, 500, 510, 520, 560],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -85,6 +89,18 @@ pub fn plugin(app: &mut App) {
                     v.sim.players[0].pos = vec3(-9.0, 0.0, 9.0);
                     v.sim.spawn_flayed(vec3(-9.0, 0.0, -8.0), std::f32::consts::PI, Mode::Fight);
                 }
+                "pulce" => _ = v.sim.spawn_flea(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
+                "sciame" | "rito" => {
+                    v.sim.players[0].pos = vec3(-10.0, 0.0, 9.0);
+                    v.sim.spawn_swarm(if s.name == "rito" { 9 } else { 8 }, Mode::Fight);
+                    if s.name == "rito" {
+                        v.sim.calm = 0.0;
+                    }
+                }
+                "portale" => {
+                    v.sim.players[0].pos = vec3(-10.0, 0.0, 9.0);
+                    v.sim.open_portal(vec3(-10.0, 0.0, 1.0), std::f32::consts::PI);
+                }
                 "branco" => {
                     v.sim.players[0].pos = vec3(-6.0, 0.0, 9.0);
                     v.sim.spawn_pack(7, Mode::Fight);
@@ -112,6 +128,10 @@ pub fn plugin(app: &mut App) {
                         | "corsa"
                         | "branco"
                         | "moncone"
+                        | "pulce"
+                        | "sciame"
+                        | "rito"
+                        | "portale"
                 ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -364,6 +384,45 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 target = e.center();
                 fire = f > 40;
                 arm = if f % 80 < 40 { Arm::Slug } else { Arm::Burst };
+            }
+        }
+        "pulce" => {
+            let c = vec3(0.0, 0.34, 1.0);
+            let (o, to, fov) = match f {
+                ..=48 => (vec3(-0.75, 0.30, 0.95), c, 0.72),
+                49..=54 => (vec3(0.0, 0.02, 1.2), c, 0.72),
+                55..=60 => (vec3(1.2, 0.05, 0.0), c, 0.72),
+                61..=66 => (vec3(0.7, 0.55, -0.9), c, 0.72),
+                _ => (vec3(-2.2, 0.9, 3.6), c + Vec3::Y * 0.5, 0.72),
+            };
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(to, Vec3::Y), fov));
+        }
+        "sciame" => {
+            let p = v.sim.players[0].pos;
+            let o = vec3(-3.2, 3.4, 5.0);
+            l.fixed = Some((Transform::from_translation(p + o).looking_at(p + vec3(0.0, 0.3, -1.0), Vec3::Y), 0.95));
+            if let Some(e) = v.sim.fleas.iter().min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p))) {
+                target = e.center();
+                fire = f > 300;
+            }
+        }
+        "rito" => {
+            if let Some(m) = v.sim.marks().next() {
+                let p = v.sim.players[0].pos;
+                let side = (p - m.at).normalize_or(Vec3::Z);
+                let o = side * 5.2 + side.cross(Vec3::Y) * 1.6 + Vec3::Y * 2.7;
+                l.fixed = Some((Transform::from_translation(m.at + o).looking_at(m.at + Vec3::Y * 0.7, Vec3::Y), 0.95));
+            }
+        }
+        "portale" => {
+            let p = v.sim.players[0].pos;
+            let to = vec3(-10.0, 1.2, 1.0);
+            let o = if f < 460 { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
+            l.fixed = Some((Transform::from_translation(p + o + Vec3::Y).looking_at(to, Vec3::Y), 0.95));
+            if let Some(q) = v.sim.portals.first() {
+                target = q.mid() + vec3(-0.66, 0.99, 0.0);
+                fire = f > 470;
+                arm = Arm::Slug;
             }
         }
         "sfonda" => {

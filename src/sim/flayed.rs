@@ -102,11 +102,11 @@ impl Bit {
 // ---------------------------------------------------------------------- forma
 
 /// Fasci di muscolo: solchi lungo la fibra. `a` gira attorno all'asse, `l` è la distanza lungo la fibra.
-fn strands(a: f32, l: f32, n: f32) -> f32 {
+pub(super) fn strands(a: f32, l: f32, n: f32) -> f32 {
     (a * n + (l * 5.0).sin() * 0.9).sin()
 }
 /// Materia della carne scoperta: muscolo, che diventa tendine chiaro dove `pull` si avvicina a 1.
-fn meat(d: f32, wave: f32, pull: f32, muscle: u8) -> u8 {
+pub(super) fn meat(d: f32, wave: f32, pull: f32, muscle: u8) -> u8 {
     if d < -0.07 {
         mat::FLESH
     } else if wave * 0.5 + 0.5 < pull {
@@ -393,20 +393,20 @@ pub struct Flayed {
     since_trip: f32,
 }
 
-fn damp(k: f32, dt: f32) -> f32 {
+pub(super) fn damp(k: f32, dt: f32) -> f32 {
     1.0 - (-k * dt).exp()
 }
-fn flat(v: Vec3) -> Vec3 {
+pub(super) fn flat(v: Vec3) -> Vec3 {
     vec3(v.x, 0.0, v.z)
 }
 /// Rotazione di un pezzo di zampa: -y lungo `down`, x verso `out`.
-fn along(down: Vec3, out: Vec3) -> Quat {
+pub(super) fn along(down: Vec3, out: Vec3) -> Quat {
     let y = -down;
     let x = (out - y * out.dot(y)).normalize_or(y.any_orthonormal_vector());
     Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)))
 }
 /// Ginocchio e punta di una zampa di due pezzi che vuole arrivare a `foot`.
-fn bend(hip: Vec3, foot: Vec3, a: f32, b: f32, pole: Vec3) -> (Vec3, Vec3) {
+pub(super) fn bend(hip: Vec3, foot: Vec3, a: f32, b: f32, pole: Vec3) -> (Vec3, Vec3) {
     let d = foot - hip;
     let dir = d.normalize_or(Vec3::NEG_Y);
     let l = d.length().clamp((a - b).abs() + 0.03 * SIZE, a + b - 0.01 * SIZE);
@@ -463,6 +463,14 @@ impl Flayed {
             b.body.prev = b.body.pose;
         }
         f
+    }
+
+    /// Scagliato fuori da un portale, con le zampe raccolte.
+    pub fn burst_out(&mut self, y: f32, vel: Vec3) {
+        (self.y, self.y_v, self.vel) = (y, vel.y, flat(vel));
+        self.set(Act::Leap { hit: false });
+        self.place();
+        self.bodies_mut().for_each(|b| b.prev = b.pose);
     }
 
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {

@@ -15,7 +15,9 @@ fn run(w: &mut World, secs: f32) {
 fn check(w: &World) {
     for b in w.bodies() {
         assert!(b.pose.is_finite(), "posa non valida");
-        assert!(b.pose.translation.y > -2.5, "pezzo caduto nel vuoto: {:?}", b.pose.translation);
+        // un portale che sta salendo è ancora sotto terra
+        let rising = w.portals.iter().any(|p| p.grow < 1.0 && p.body.id == b.id);
+        assert!(b.pose.translation.y > -2.5 || rising, "pezzo caduto nel vuoto: {:?}", b.pose.translation);
         assert_eq!(b.grid.count, b.grid.solid().count());
     }
     assert!(w.demon.y.is_finite() && w.demon.y > -0.1 && w.demon.y < 4.0, "altezza {}", w.demon.y);
@@ -620,6 +622,7 @@ use super::flayed::{Act as Do, Bit};
 fn arena(n: usize) -> World {
     let mut w = empty();
     w.pack.clear();
+    w.fleas.clear();
     w.players[0].pos = vec3(0.0, 0.0, 8.0);
     for k in 0..n {
         w.spawn_flayed(vec3((k % 4) as f32 * 1.6, 0.0, -6.0 - (k / 4) as f32 * 1.8), std::f32::consts::PI, Mode::Fight);
@@ -797,4 +800,191 @@ fn branco_lungo_non_si_rompe() {
     }
     seen.iter().for_each(|x| println!("  {} x{}", x.0, x.1));
     assert!(w.kills > 2);
+}
+
+// ------------------------------------------------------------------ pulci, rito, portale
+
+use super::flea::Bit as Tiny;
+use super::swarm::{MAX_FLAYED, MAX_FLEAS, NEED};
+
+/// `n` pulci su terreno vuoto, a undici metri da chi gioca.
+fn swarm(n: usize) -> World {
+    let mut w = arena(0);
+    w.demon.pos = vec3(25.0, 0.0, -25.0);
+    w.spawn_swarm(n, Mode::Fight);
+    w
+}
+/// Un colpo solo in un punto preciso di una pulce.
+fn prick(w: &mut World, i: usize, b: Tiny, off: Vec3, shot: &Shot) {
+    let at = w.fleas[i].part(b).unwrap().pose.transform_point(off);
+    let mut out = Out::default();
+    w.fleas[i].damage(b, at, Vec3::NEG_Z, shot, &mut Rng::new(5), &mut out);
+    w.absorb(&mut out);
+}
+fn wait(w: &mut World, max: f32, done: impl Fn(&World) -> bool) -> f32 {
+    let mut t = 0.0;
+    while !done(w) && t < max {
+        run(w, DT * 1.01);
+        t += DT;
+    }
+    t
+}
+
+#[test]
+fn pulci_circondano_e_mordono() {
+    let mut w = swarm(10);
+    w.fleas.iter().for_each(|f| assert!(f.bodies().all(|b| b.grid.components().len() == 1), "frammenti sciolti"));
+    println!("cubetti della pulce: {:?}", w.fleas[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
+    let (mut gap_sum, mut near) = (0.0, 0.0);
+    for k in 0..12 * 60 {
+        w.calm = 9.0; // niente rito
+        w.step(&[idle()]);
+        check(&w);
+        if k >= 5 * 60 {
+            let p = w.players[0].pos;
+            let mut a: Vec<f32> = w.fleas.iter().map(|f| (f.pos.x - p.x).atan2(f.pos.z - p.z)).collect();
+            a.sort_by(f32::total_cmp);
+            let last = a[0] + std::f32::consts::TAU - a[a.len() - 1];
+            gap_sum += a.windows(2).map(|w| w[1] - w[0]).fold(last, f32::max) / 420.0;
+            near += w.fleas.iter().map(|f| f.pos.distance(p)).sum::<f32>() / a.len() as f32 / 420.0;
+        }
+    }
+    println!(
+        "SCIAME: varco medio {:.0} gradi, distanza media {near:.1}, vita {:.0}",
+        gap_sum.to_degrees(),
+        w.players[0].hp
+    );
+    assert!(gap_sum.to_degrees() < 110.0, "non lo circondano");
+    assert!((1.2..4.0).contains(&near));
+    assert!(w.players[0].hp < 90.0);
+}
+
+#[test]
+fn pulce_un_colpo_e_muore_ma_senza_zampe_avanza() {
+    for (name, shot) in [("raffica", &BURST), ("pieno", &SLUG)] {
+        let mut w = swarm(1);
+        run(&mut w, 0.4);
+        prick(&mut w, 0, Tiny::Body, Vec3::ZERO, shot);
+        run(&mut w, 0.1);
+        assert!(w.fleas.is_empty(), "{name}: ancora viva");
+        println!("pulce, {name}: {} pezzi a terra", w.chunks.len());
+        assert_eq!(w.squashed, 1);
+    }
+    let mut w = swarm(1);
+    for (legs, least) in [(1, 1.2), (0, 0.25)] {
+        prick(&mut w, 0, Tiny::Shin(legs), vec3(0.0, -0.2, 0.0), &BURST);
+        assert_eq!(w.fleas[0].legs(), legs);
+        w.players[0].pos.z = 28.0;
+        run(&mut w, 1.5);
+        let z = w.fleas[0].pos.z;
+        run(&mut w, 3.0);
+        println!("pulce con {legs} zampe: {:.1} m/s", (w.fleas[0].pos.z - z) / 3.0);
+        assert!((w.fleas[0].pos.z - z) / 3.0 > least);
+    }
+    // il fuoco la accende e la cuoce in poco tempo
+    let mut w = swarm(1);
+    prick(&mut w, 0, Tiny::Body, Vec3::ZERO, &FLAME);
+    assert!(w.fleas[0].burning);
+    let t = wait(&mut w, 6.0, |w| w.fleas.is_empty());
+    println!("pulce in fiamme: {t:.1} s");
+    assert!((0.8..3.0).contains(&t));
+}
+
+#[test]
+fn rito_apre_il_portale() {
+    let mut w = swarm(8);
+    let start = wait(&mut w, 20.0, |w| w.rite.as_ref().is_some_and(|r| r.mark.cut > 0.0));
+    assert_eq!(w.fleas.iter().filter(|f| f.held()).count(), NEED);
+    let low = w.fleas.iter().filter(|f| f.held()).map(|f| f.center().y).fold(9.0, f32::min);
+    let draw = wait(&mut w, 10.0, |w| !w.portals.is_empty());
+    println!("RITO: impalate dopo {start:.1} s, stella incisa in {draw:.1} s, corpi a {low:.2} m");
+    assert!(start < 14.0 && (3.0..6.0).contains(&draw) && (0.9..1.4).contains(&low));
+    run(&mut w, 1.5);
+    assert!(w.fleas.iter().all(|f| !f.held()), "restano impalate");
+}
+
+#[test]
+fn rito_si_spezza_sotto_le_sei() {
+    let mut w = swarm(8);
+    wait(&mut w, 20.0, |w| w.rite.as_ref().is_some_and(|r| r.mark.cut > 0.2));
+    for left in [7, 6, 5] {
+        let i = w.fleas.iter().position(|f| f.held()).unwrap();
+        // una cade col corpo, una perché le si spezza lo spillo
+        if left == 6 {
+            prick(&mut w, i, Tiny::Pin, vec3(0.0, -0.8, 0.0), &BURST);
+            run(&mut w, 0.1);
+            assert!(!w.fleas[i].held());
+        }
+        prick(&mut w, i, Tiny::Body, Vec3::ZERO, &BURST);
+        run(&mut w, 0.1);
+        assert_eq!(w.fleas.len(), left);
+        let r = w.rite.as_ref().unwrap();
+        assert_eq!(r.broken, left < NEED, "con {left}");
+        if left == 7 {
+            // un'altra prende il posto e si riparte
+            let was = r.mark.cut;
+            let t = wait(&mut w, 8.0, |w| w.rite.as_ref().is_none_or(|r| r.mark.cut > was));
+            println!("sostituita in {t:.1} s");
+            assert!(w.rite.is_some() && t < 7.0);
+        }
+    }
+    run(&mut w, 6.0);
+    assert!(w.portals.is_empty() && w.rite.is_none());
+    assert!(w.fleas.iter().all(|f| !f.held()));
+}
+
+#[test]
+fn portale_genera_col_tetto_e_si_chiude() {
+    let mut w = swarm(0);
+    w.open_portal(vec3(0.0, 0.0, 0.0), std::f32::consts::PI);
+    let g = &w.portals[0].body.grid;
+    println!("cubetti del portale: {} in {:?}, pezzi {}", g.count, g.dims, g.components().len());
+    let (mut sum, mut worst) = (0.0, 0.0f32);
+    for _ in 0..60 * 60 {
+        w.calm = 9.0;
+        let t = std::time::Instant::now();
+        w.step(&[idle()]);
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        (sum, worst) = (sum + ms / 3600.0, worst.max(ms));
+        assert!(w.fleas.len() <= MAX_FLEAS && w.pack.len() <= MAX_FLAYED);
+    }
+    check(&w);
+    println!(
+        "PORTALE 60 s: {} pulci, {} scorticati, passo {sum:.2} ms (picco {worst:.1})",
+        w.fleas.len(),
+        w.pack.len()
+    );
+    assert!(w.fleas.len() == MAX_FLEAS && w.pack.len() == MAX_FLAYED);
+    // uccisi tutti, ricomincia: è senza fine
+    (w.fleas, w.pack) = (vec![], vec![]);
+    run(&mut w, 9.0);
+    assert!(w.fleas.len() + w.pack.len() >= 2);
+    for (name, shot, knot, range) in [
+        ("raffica sul nucleo", &BURST, true, 6..30),
+        ("raffica sulla carne", &BURST, false, 12..80),
+        ("pieno sul nucleo", &SLUG, true, 2..8),
+    ] {
+        let mut w = swarm(0);
+        w.open_portal(Vec3::ZERO, 0.0);
+        run(&mut w, 1.5);
+        let mut n = 0;
+        while w.portals[0].alive && n < 100 {
+            let a = if knot { 1.0 } else { 0.5 } * std::f32::consts::TAU / 5.0;
+            let j = |k: u32| (voxel::hash3(IVec3::splat(n), k) - 0.5) * if knot { 0.14 } else { 0.40 };
+            let at = w.portals[0].mid() + vec3(a.sin() * 1.12 + j(1), a.cos() * 1.22 + j(2), 2.0);
+            if let (t, Target::Portal(0), ..) = w.raycast(at, Vec3::NEG_Z, 4.0) {
+                let mut out = Out::default();
+                w.portals[0].damage(at + Vec3::NEG_Z * t, Vec3::NEG_Z, shot, &mut out);
+                w.absorb(&mut out);
+            }
+            n += 1;
+        }
+        println!("PORTALE {name}: chiuso con {n} colpi, {} pezzi", w.chunks.len());
+        assert!(range.contains(&n), "{name}: {n}");
+        run(&mut w, 3.0);
+        assert!(w.portals.is_empty());
+        let left = w.fleas.len() + w.pack.len();
+        run(&mut w, 6.0);
+        assert_eq!(left, w.fleas.len() + w.pack.len(), "genera ancora");
+    }
 }

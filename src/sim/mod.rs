@@ -4,9 +4,11 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod demon;
 pub mod flayed;
+pub mod flea;
 pub mod matter;
 pub mod model;
 pub mod prop;
+pub mod swarm;
 pub mod voxel;
 
 #[cfg(test)]
@@ -15,6 +17,7 @@ mod tests;
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use demon::{Demon, Mode};
 use flayed::{Flayed, SIZE};
+use flea::Flea;
 use matter::Break;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
@@ -24,6 +27,7 @@ use rapier3d::prelude::{
     SharedShape, SphericalJointBuilder,
 };
 use std::f32::consts::FRAC_PI_2;
+use swarm::{Portal, Rite};
 use voxel::{Grid, mat};
 
 pub const DT: f32 = 1.0 / 60.0;
@@ -265,6 +269,8 @@ pub enum Target {
     Nothing,
     Demon(model::P),
     Flayed(usize, flayed::Bit),
+    Flea(usize, flea::Bit),
+    Portal(usize),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -277,6 +283,13 @@ pub struct World {
     /// Branco di scorticati, solo i vivi.
     pub pack: Vec<Flayed>,
     pub kills: usize,
+    /// Sciame di pulci, solo le vive.
+    pub fleas: Vec<Flea>,
+    pub squashed: usize,
+    pub rite: Option<Rite>,
+    pub portals: Vec<Portal>,
+    /// Secondi prima del prossimo rito.
+    pub calm: f32,
     /// Dove nasce il demone, e verso dove guarda.
     home: (Vec3, f32),
     pub props: Vec<Prop>,
@@ -339,6 +352,11 @@ impl World {
                 .collect(),
             pack: vec![],
             kills: 0,
+            fleas: vec![],
+            squashed: 0,
+            rite: None,
+            portals: vec![],
+            calm: swarm::CALM,
             props: vec![],
             tick: 0,
             chunks: vec![],
@@ -381,6 +399,7 @@ impl World {
             w.add(vec3(x, 0.0, z), 0.0, g);
         }
         w.spawn_flayed(vec3(4.6, 0.0, 0.4), std::f32::consts::PI + 0.5, mode);
+        w.spawn_flea(vec3(2.9, 0.0, 1.4), std::f32::consts::PI + 0.3, mode);
         w.add(
             vec3(-4.0, 0.0, -16.0),
             0.0,
@@ -525,6 +544,8 @@ impl World {
             .flatten()
             .map(|p| &p.body)
             .chain(self.pack.iter().flat_map(|f| f.bodies()))
+            .chain(self.fleas.iter().flat_map(|f| f.bodies()))
+            .chain(self.portals.iter().filter(|p| p.alive).map(|p| &p.body))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -549,6 +570,7 @@ impl World {
         self.demon.pos = self.demon.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
         self.wound(near, &mut out);
         self.run_pack(&mut out);
+        self.run_swarm(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -911,11 +933,19 @@ impl World {
                 best = (t, Target::Flayed(i, b), n, m);
             }
         }
+        for (i, f) in self.fleas.iter().enumerate() {
+            if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
+                best = (t, Target::Flea(i, b), n, m);
+            }
+        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
             }
         };
+        for (i, p) in self.portals.iter().enumerate().filter(|p| p.1.alive) {
+            test(&p.body, Target::Portal(i));
+        }
         for (i, w) in self.props.iter().enumerate() {
             test(&w.body, Target::Prop(i));
         }
@@ -976,7 +1006,7 @@ impl World {
                 player: i,
                 to: at,
                 heavy,
-                hit: matches!(target, Target::Demon(_) | Target::Flayed(..)),
+                hit: matches!(target, Target::Demon(_) | Target::Flayed(..) | Target::Flea(..) | Target::Portal(_)),
             });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {
@@ -996,6 +1026,18 @@ impl World {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
                 }
                 self.pack[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Flea(i, b) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 0.8));
+                }
+                self.fleas[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Portal(i) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
+                }
+                self.portals[i].damage(at, dir, shot, out);
             }
             Target::Prop(w) => {
                 self.ring(m, at, dir.reflect(n), shot, out);
@@ -1076,6 +1118,7 @@ impl World {
             let k = 1.0 - l / 3.4;
             f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 6.0 * k) + Vec3::Y * (3.0 + 4.5 * k), &mut self.rng, out);
         }
+        self.blast_swarm(at, &BLAST, out);
         for p in &mut self.players {
             let d = p.pos + Vec3::Y - at;
             if d.length() < 3.0 {
@@ -1290,6 +1333,7 @@ impl World {
                     hot.push((f.id, flames));
                 }
             }
+            hot.append(&mut self.blaze_swarm(out));
             for (id, flames) in hot {
                 self.kindle(id, &flames);
                 out.ev.push(Ev::Fire(flames));

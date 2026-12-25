@@ -5,11 +5,13 @@ mod fx;
 mod hud;
 mod mesh;
 pub mod prova;
+mod rite;
 mod skin;
 
 use crate::sim::demon::Mode;
+use crate::sim::swarm::samples;
 use crate::sim::voxel::{Grid, hash3, raycast_world};
-use crate::sim::{Arm, DT, Ev, Input, World as Sim};
+use crate::sim::{Arm, Body, DT, Ev, Input, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -35,6 +37,8 @@ pub struct View {
     /// Superfici dei pezzi intatti, per stampo e blocco.
     twins: HashMap<(usize, usize), Handle<Mesh>>,
     known: HashSet<usize>,
+    /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
+    warm: Vec<Body>,
 }
 struct Shown {
     root: Entity,
@@ -97,6 +101,7 @@ impl Plugin for ViewPlugin {
                 shapes: default(),
                 twins: default(),
                 known: default(),
+                warm: samples(),
             })
             .insert_resource(Look {
                 yaw: 0.0,
@@ -113,13 +118,13 @@ impl Plugin for ViewPlugin {
                 cmd: Input::default(),
                 fov_kick: 0.0,
             })
-            .add_systems(Startup, (setup, fx::setup, audio::setup, hud::setup).chain())
+            .add_systems(Startup, (setup, fx::setup, rite::setup, audio::setup, hud::setup).chain())
             .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
             .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
             .add_systems(FixedUpdate, step)
             .add_systems(
                 Update,
-                (camera, sync, angel::animate, fx::spawn, fx::update, audio::play, hud::update).chain(),
+                (camera, sync, rite::update, angel::animate, fx::spawn, fx::update, audio::play, hud::update).chain(),
             );
     }
 }
@@ -276,10 +281,12 @@ fn controls(
     if keys.just_pressed(KeyCode::Digit1) {
         view.sim.demon.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
+        view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Dummy);
     }
     if keys.just_pressed(KeyCode::Digit2) {
         view.sim.demon.mode = Mode::Fight;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Fight);
+        view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Fight);
     }
     let mode = view.sim.demon.mode;
     if keys.just_pressed(KeyCode::Digit3) {
@@ -293,10 +300,16 @@ fn controls(
         let p = &view.sim.players[0];
         let at = p.pos + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -6.0);
         view.sim.spawn_flayed(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Dummy);
+        let at = at + Quat::from_rotation_y(look.yaw) * vec3(-1.9, 0.0, 1.6);
+        view.sim.spawn_flea(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Dummy);
     }
     if keys.just_pressed(KeyCode::Digit5) {
         view.sim.players[0].yaw = look.yaw;
         view.sim.spawn_pack(6, Mode::Fight);
+    }
+    if keys.just_pressed(KeyCode::Digit6) {
+        view.sim.players[0].yaw = look.yaw;
+        view.sim.spawn_swarm(8, Mode::Fight);
     }
     if keys.just_pressed(KeyCode::KeyN) {
         view.sim.respawn_demon(mode);
@@ -395,7 +408,8 @@ fn sync(
 ) {
     let view = &mut *view;
     let mut alive = Vec::new();
-    for b in view.sim.bodies() {
+    let warm = std::mem::take(&mut view.warm);
+    for b in view.sim.bodies().chain(&warm) {
         alive.push(b.id);
         let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
@@ -408,7 +422,7 @@ fn sync(
         }
     }
     let time = view.sim.time;
-    for f in mesh::refresh(view.sim.bodies(), &mut view.shapes, &mut view.known, time) {
+    for f in mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time) {
         let s = view.shown.get_mut(&f.id).unwrap();
         let key = (f.block, f.glass);
         let mesh = match (f.mesh, f.twin) {
