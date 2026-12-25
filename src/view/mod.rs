@@ -9,12 +9,12 @@ pub mod prova;
 mod screen;
 
 use crate::sim::demon::Mode;
-use crate::sim::voxel::raycast_world;
+use crate::sim::voxel::{Grid, hash3, mat, raycast_world};
 use crate::sim::{DT, Ev, Input, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
-use bevy::light::CascadeShadowConfigBuilder;
+use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 pub use mesh::Style;
@@ -81,11 +81,7 @@ impl Plugin for ViewPlugin {
         app.add_plugins(MaterialPlugin::<Paint>::default())
             .insert_resource(Style::from_env())
             .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
-            .insert_resource(ClearColor(Color::srgb_u8(
-                (paint::SKY >> 16) as u8,
-                (paint::SKY >> 8) as u8,
-                paint::SKY as u8,
-            )))
+            .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(View { sim: Sim::new(Mode::Dummy, 1), pending: vec![], alpha: 0.0, shown: default() })
             .insert_resource(Look {
                 yaw: 0.0,
@@ -160,7 +156,34 @@ fn setup(
     angel::spawn(&mut cmd, 0, &mut meshes, &m, *style);
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m, *style);
     cmd.spawn((Mesh3d(meshes.add(mesh::ground(240.0))), MeshMaterial3d(m.0.clone())));
+    cmd.spawn((Mesh3d(meshes.add(mesh::sky())), MeshMaterial3d(m.0.clone()), NotShadowCaster));
+    rocks(&mut cmd, &mut meshes, &m);
     cmd.insert_resource(m);
+}
+
+/// Sassi sparsi, solo scenografia: niente urti.
+fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
+    let shapes: Vec<_> = (0..6u32)
+        .map(|k| {
+            let r = 0.10 + 0.05 * k as f32;
+            let g = Grid::build(vec3(-r, -0.04, -r), vec3(r, r, r), 0.04, |p, _| {
+                let bump = hash3((p / 0.12).floor().as_ivec3(), k) * 0.3;
+                if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { mat::STONE_B } else { 0 }
+            });
+            mesh::build(&g, Style::Solid).map(|m| meshes.add(m))
+        })
+        .collect();
+    for i in 0..150 {
+        let h = |s| hash3(IVec3::new(i, 7, 0), s);
+        let at = vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 70.0;
+        // molti piccoli, pochi grandi
+        let Some(m) = &shapes[(h(3) * h(3) * 6.0) as usize] else { continue };
+        cmd.spawn((
+            Mesh3d(m.clone()),
+            MeshMaterial3d(mats.0.clone()),
+            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * 6.28)),
+        ));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

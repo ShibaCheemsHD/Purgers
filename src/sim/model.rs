@@ -153,8 +153,8 @@ pub fn build_part(part: P) -> Grid {
     let (lo, hi): (Vec3, Vec3) = match part {
         P::Torso => (vec3(-0.84, -0.12, -0.54), vec3(0.84, 1.2, 0.72)),
         P::Pelvis => (vec3(-0.54, -0.42, -0.36), vec3(0.54, 0.18, 0.36)),
-        P::Head => (vec3(-0.30, -0.24, -0.54), vec3(0.30, 0.54, 0.24)),
-        P::UpArmL | P::UpArmR => (vec3(-0.36, -0.78, -0.36), vec3(0.36, 0.36, 0.36)),
+        P::Head => (vec3(-0.48, -0.24, -0.54), vec3(0.48, 0.84, 0.24)),
+        P::UpArmL | P::UpArmR => (vec3(-0.60, -0.78, -0.36), vec3(0.60, 0.60, 0.36)),
         P::ForeL | P::ForeR => (vec3(-0.36, -1.02, -0.42), vec3(0.36, 0.24, 0.42)),
         P::ThighL | P::ThighR => (vec3(-0.30, -0.72, -0.30), vec3(0.30, 0.24, 0.30)),
         P::ShinL | P::ShinR => (vec3(-0.24, -0.66, -0.42), vec3(0.24, 0.18, 0.24)),
@@ -204,6 +204,18 @@ pub fn build_part(part: P) -> Grid {
                     0.18,
                     0.2,
                 ));
+                // corna: escono di lato e salgono in avanti
+                let q = vec3(p.x.abs(), p.y, p.z);
+                let horn = cap(q, vec3(0.16, 0.36, -0.10), vec3(0.36, 0.50, -0.14), 0.09, 0.065).min(cap(
+                    q,
+                    vec3(0.36, 0.50, -0.14),
+                    vec3(0.38, 0.80, -0.32),
+                    0.065,
+                    0.02,
+                ));
+                if horn < 0.0 && d > -0.04 {
+                    return mat::BONE;
+                }
                 // occhi: quattro, due per lato della bocca verticale
                 for (c, r) in [(vec3(0.15, 0.24, -0.42), 0.075), (vec3(0.20, 0.08, -0.38), 0.055)] {
                     if vec3(p.x.abs(), p.y, p.z).distance(c) < r && d < 0.03 {
@@ -232,6 +244,16 @@ pub fn build_part(part: P) -> Grid {
                     0.23,
                     0.20,
                 ));
+                // tre spuntoni sulla spalla
+                for (a, b) in [
+                    (vec3(0.20, 0.20, 0.0), vec3(0.42, 0.54, 0.02)),
+                    (vec3(0.26, 0.08, -0.12), vec3(0.54, 0.26, -0.18)),
+                    (vec3(0.26, 0.06, 0.14), vec3(0.52, 0.22, 0.22)),
+                ] {
+                    if d > -0.04 && cap(p, a, b, 0.075, 0.02) < 0.0 {
+                        return mat::BONE;
+                    }
+                }
                 let bone = cap(p, vec3(0.0, 0.1, 0.0), vec3(0.0, -0.7, 0.0), 0.075, 0.075);
                 layers(p, d, p.y > -0.28 && p.x > -0.12, bone, seed)
             }

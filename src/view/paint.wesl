@@ -8,7 +8,8 @@ import bevy_pbr::render::{
 
 struct Paint {
     ramps: array<vec4<f32>, 144>,
-    sky: vec4<f32>,
+    // dal basso all'alto
+    sky: array<vec4<f32>, 4>,
     // xyz posizione del lampo, w raggio
     flash: vec4<f32>,
 }
@@ -29,32 +30,66 @@ fn noise(p: vec2<f32>) -> f32 {
     return mix(a, b, f.y);
 }
 
+// Un cratere: orlo in luce da una parte e in ombra dall'altra, fondo più chiaro.
+fn crater(p: vec2<f32>, cell: f32, seed: f32, sun: vec2<f32>) -> f32 {
+    let id = floor(p / cell);
+    if (hash(id + seed) < 0.45) { return 0.0; }
+    let r = cell * (0.09 + 0.14 * hash(id + seed + 3.0));
+    let ctr = (id + 0.3 + 0.4 * vec2<f32>(hash(id + seed + 5.0), hash(id + seed + 9.0))) * cell;
+    let d = p - ctr;
+    let l = length(d) / r * (1.0 + 0.16 * (noise(p * 2.6 / cell * 4.0) - 0.5));
+    if (l > 1.25) { return 0.0; }
+    let side = dot(d / max(length(d), 0.001), sun);
+    if (l > 1.0) { return select(-0.5, 0.9, side > -0.1); }
+    if (l > 0.66) { return select(0.9, -1.9, side > 0.05) * select(0.6, 1.0, abs(side) > 0.35); }
+    return 0.45;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    var row = in.color.r;
-    var level = in.color.g;
-    let kind = in.color.b;
     let p = in.world_position.xyz;
-    let dist = distance(p, view_bindings::view.world_position);
+    let eye = view_bindings::view.world_position;
+    let dist = distance(p, eye);
     let n = normalize(in.world_normal);
+    let sun = view_bindings::lights.directional_lights[0].direction_to_light;
+    let size = in.color.a;
+    let b = vec2<u32>(in.position.xy) % 4u;
+    var bayer = array<f32, 16>(0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+    let dither = (bayer[b.y * 4u + b.x] + 0.5) / 16.0;
 
-    if (kind > 1.5) {
-        // terreno: granelli grandi quanto un pixel dello schermo, anche lontano
-        let cell = 0.045 * exp2(max(0.0, floor(log2(max(dist, 0.1) / 9.0))));
-        let c = floor(p.xz / cell) * cell;
-        let big = noise(c * 0.35) * 0.6 + noise(c * 1.3 + 7.0) * 0.4;
+    if (size < -0.5) {
+        // cielo a fasce, sfumate col retino
+        let up = (p.y - eye.y) / dist;
+        let k = clamp(sqrt(max(up, 0.0)) * 3.6 - 0.35, 0.0, 3.0);
+        return vec4<f32>(paint.sky[u32(min(floor(k + 0.25 + dither * 0.5), 3.0))].rgb, 1.0);
+    }
+
+    // lato di un pixel dello schermo, in metri, a questa distanza
+    let px = 2.0 * dist / (view_bindings::view.clip_from_view[1][1] * view_bindings::view.viewport.w);
+    let row = in.color.r;
+    var level = in.color.g;
+    let ground = size == 0.0;
+
+    if (ground) {
+        // terreno: granelli grandi quanto un pixel dello schermo, a gradini, anche lontano
+        let cell = 0.03 * exp2(max(0.0, ceil(log2(px * 1.5 / 0.03))));
+        let c = (floor(p.xz / cell) + 0.5) * cell;
         let g = hash(c / cell);
-        level = 3.1 + (big - 0.5) * 1.7 + (g - 0.5) * 1.1;
-        // sassi: chiari verso il sole, scuri dall'altra parte
-        let sc = 0.55;
-        let id = floor(c / sc);
-        let ctr = (id + 0.25 + 0.5 * vec2<f32>(hash(id + 31.0), hash(id + 77.0))) * sc;
-        let r = 0.03 + 0.12 * pow(hash(id + 5.0), 3.0);
-        let d = c - ctr;
-        if (hash(id + 11.0) > 0.45) {
-            if (length(d) < r) { level = select(1.6, 4.6, d.x + d.y > 0.0) + (g - 0.5); }
-            else if (length(d + vec2<f32>(0.06, 0.07)) < r) { level = 0.9; }
-        }
+        let near = clamp(1.4 - dist / 26.0, 0.0, 1.0);
+        level = 3.5 + (noise(c * 0.45) - 0.5) * 1.1;
+        // striature oblique, come spazzate dal vento
+        level += (noise(vec2<f32>(c.x * 1.1 + c.y * 0.8, (c.y - c.x) * 5.0)) - 0.5) * 1.0 * near;
+        if (g < 0.07) { level -= near; } else if (g > 0.95) { level += near; }
+        let s2 = normalize(sun.xz);
+        level += crater(c, 9.0, 0.0, s2) + crater(c + 40.0, 2.7, 50.0, s2) * near;
+        level = clamp(level, 1.6, 4.9);
+    } else {
+        // dettaglio fine solo finché un cubetto copre abbastanza schermo
+        // (nello stesso canale: decine = smusso delle placche, che resiste più a lungo; unità = grana e strati)
+        let edge = round(in.color.b / 10.0);
+        let cover = size / px;
+        level += (in.color.b - edge * 10.0) * clamp(cover - 0.75, 0.0, 1.0);
+        level += edge * clamp(cover * 1.6 - 0.5, 0.0, 1.0);
     }
 
     if (level < 8.0) {
@@ -63,15 +98,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             view_bindings::view.view_from_world[1].z,
             view_bindings::view.view_from_world[2].z,
             view_bindings::view.view_from_world[3].z), in.world_position);
-        let sun = view_bindings::lights.directional_lights[0].direction_to_light;
         // il punto si sposta fuori dalla superficie: le fette non devono farsi ombra tra loro
-        let lift = vec4<f32>((n * 1.5 + sun) * in.color.a, 0.0);
+        let lift = vec4<f32>((n * 1.5 + sun) * size, 0.0);
         let shade = fetch_directional_shadow(0u, in.world_position + lift, n, view_z, in.position.xy);
         let ndl = dot(n, sun);
-        if (kind < 1.5) {
-            level += select(-1.2, 0.8, ndl > 0.12) + select(0.0, 0.8, ndl > 0.74) - select(0.0, 0.7, n.y < -0.35);
+        if (!ground) {
+            // tre piani netti: in luce piena, di taglio, in ombra
+            var light = select(-1.1, 0.3, ndl > 0.05) + select(0.0, 0.9, ndl > 0.55) + select(0.0, 0.5, n.y > 0.8);
+            if (shade < 0.5) { light = min(light, -1.1); }
+            if (n.y < -0.4) { light -= 0.5; }
+            // l'ombra non mangia il disegno: resta almeno il secondo tono
+            level = max(level + light, min(level, 1.0));
+        } else if (shade < 0.5) {
+            level -= 2.0;
         }
-        if (shade < 0.5 && ndl > 0.0) { level -= select(1.5, 1.35, kind > 1.5); }
         let f = distance(p, paint.flash.xyz);
         if (f < paint.flash.w) { level += select(1.0, 2.0, f < paint.flash.w * 0.5); }
     } else {
@@ -81,10 +121,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var col = paint.ramps[u32(row + 0.5) * 6u + l].rgb;
 
     // foschia a gradini, con retino
-    let b = vec2<u32>(in.position.xy) % 4u;
-    var bayer = array<f32, 16>(0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
-    let haze = clamp((dist - 16.0) / 38.0, 0.0, 1.0) * 5.0;
-    let step = floor(haze + (bayer[b.y * 4u + b.x] + 0.5) / 16.0) / 5.0;
-    col = mix(col, paint.sky.rgb, step);
+    let haze = clamp((dist - 20.0) / 45.0, 0.0, 1.0) * 5.0;
+    col = mix(col, paint.sky[0].rgb, min(floor(haze + dither) / 5.0, 1.0));
     return vec4<f32>(col, 1.0);
 }

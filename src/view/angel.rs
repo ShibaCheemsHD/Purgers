@@ -1,11 +1,11 @@
 //! L'angelo della compagnia di pulizie: modello a cubetti e movimento procedurale.
 use super::{Look, Mats, Style, View, mesh};
 use crate::sim::World as Sim;
-use crate::sim::voxel::{Grid, hash3, mat};
+use crate::sim::voxel::{Grid, mat};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-const V: f32 = 0.045;
+const V: f32 = 0.032;
 
 #[derive(Component)]
 pub struct Angel(usize);
@@ -64,7 +64,8 @@ fn gun() -> Grid {
 }
 
 fn limb(l: Limb) -> Grid {
-    let grid = |a: Vec3, b: Vec3, f: &dyn Fn(Vec3) -> u8| Grid::build(a, b, V, |p, _| f(p));
+    let v = if l == Limb::Halo { 0.024 } else { V };
+    let grid = |a: Vec3, b: Vec3, f: &dyn Fn(Vec3) -> u8| Grid::build(a, b, v, |p, _| f(p));
     match l {
         Limb::Body => grid(vec3(-0.30, -0.14, -0.21), vec3(0.30, 0.56, 0.33), &|p| {
             // zaino-serbatoio
@@ -101,7 +102,11 @@ fn limb(l: Limb) -> Grid {
         }),
         Limb::Halo => grid(vec3(-0.27, -0.03, -0.27), vec3(0.27, 0.03, 0.27), &|p| {
             let r = vec2(p.x, p.z).length();
-            if r > 0.17 && r < 0.225 && p.y.abs() < 0.024 { mat::HALO } else { 0 }
+            if r < 0.18 || r > 0.23 || p.y.abs() > 0.024 {
+                return 0;
+            }
+            // quattro attacchi d'acciaio: è una lampada da lavoro
+            if p.x.abs().min(p.z.abs()) < 0.03 { mat::STEEL } else { mat::HALO }
         }),
         Limb::ArmL | Limb::ArmR => grid(vec3(-0.14, -0.60, -0.14), vec3(0.14, 0.14, 0.14), &|p| {
             if p.y > -0.12 {
@@ -122,13 +127,26 @@ fn limb(l: Limb) -> Grid {
             if p.y < -0.34 && boxed(p, vec3(0.0, -0.4, -0.08), vec3(0.08, 0.07, 0.05)) {
                 return mat::ARMOR;
             }
-            if vec2(p.x, p.z).length() < 0.115 { mat::SUIT } else { 0 }
+            let r = 0.112 + p.y * 0.05;
+            if vec2(p.x, p.z).length() > r {
+                0
+            } else if p.x.abs() > r * 0.8 && p.y < -0.06 {
+                mat::STRIPE
+            } else if (p.y + 0.20).abs() < 0.02 {
+                mat::LEATHER
+            } else {
+                mat::SUIT
+            }
         }),
         Limb::ShinL | Limb::ShinR => grid(vec3(-0.12, -0.46, -0.21), vec3(0.12, 0.04, 0.12), &|p| {
             if p.y < -0.34 {
                 return if boxed(p, vec3(0.0, -0.40, -0.04), vec3(0.105, 0.07, 0.16)) { mat::LEATHER } else { 0 };
             }
-            if vec2(p.x, p.z).length() > 0.10 {
+            // parastinchi davanti, stivale largo in alto
+            if p.z < -0.06 && p.y < -0.04 && p.y > -0.32 && boxed(p, vec3(0.0, -0.18, -0.09), vec3(0.06, 0.14, 0.035)) {
+                return mat::ARMOR;
+            }
+            if vec2(p.x, p.z).length() > if (p.y + 0.21).abs() < 0.035 { 0.112 } else { 0.092 } {
                 0
             } else if p.y < -0.18 {
                 mat::LEATHER
@@ -140,21 +158,27 @@ fn limb(l: Limb) -> Grid {
             let s = if l == Limb::WingL { -1.0 } else { 1.0 };
             let (a, b) = if s < 0.0 { (-0.9, 0.0) } else { (0.0, 0.9) };
             grid(vec3(a, -1.0, -0.045), vec3(b, 0.36, 0.045), &|p| {
-                // lame d'acciaio: penne lunghe e distinte
+                // tre file di penne sovrapposte: corte e chiare in alto, lame lunghe d'acciaio sotto
                 let x = p.x * s;
                 let top = 0.30 - (x - 0.45).powi(2) * 0.9;
-                let feather = (x / 0.13).floor();
-                let len = 0.35 + feather * 0.12 - (feather - 4.0).max(0.0) * 0.32;
-                if p.y > top || p.y < top - len || x < 0.03 {
+                if x < 0.03 || p.y > top {
                     return 0;
                 }
-                if (x / 0.13).fract() > 0.72 && p.y < top - 0.14 {
-                    return 0;
+                let rows = [(0.11, 0.17, 0.015, mat::ARMOR), (0.13, 0.34, 0.0, mat::STEEL)];
+                for (w, len, z, m) in rows {
+                    let u = (x / w).fract() - 0.5;
+                    // punta arrotondata
+                    if p.y > top - len + u * u * w * 2.2 && p.z.abs() < 0.03 + z {
+                        return m;
+                    }
                 }
-                if p.y > top - 0.12 {
+                let w = 0.15;
+                let (k, u) = ((x / w).floor(), (x / w).fract() - 0.5);
+                let len = 0.52 + k * 0.13 - (k - 3.0).max(0.0) * 0.30;
+                if p.z.abs() > 0.02 || u.abs() > 0.40 || p.y < top - len + u.abs() * 0.16 {
+                    0
+                } else if p.y < top - len + 0.09 {
                     mat::ARMOR
-                } else if hash3((p / 0.09).floor().as_ivec3(), 4) < 0.15 {
-                    mat::DARK
                 } else {
                     mat::STEEL
                 }

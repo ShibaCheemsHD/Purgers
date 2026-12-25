@@ -11,7 +11,7 @@ pub enum Style {
     Slices2,
     /// Fette su tutti e tre gli assi.
     Slices3,
-    /// Fette su tre assi, col terzo un tono più scuro: chiude i buchi e lascia leggere gli strati.
+    /// Fette su tre assi, con quelle orizzontali più in luce: niente buchi e strati leggibili.
     Layers,
     /// Cubetti pieni.
     Solid,
@@ -58,43 +58,58 @@ fn smooth(p: Vec3, seed: u32) -> f32 {
     v
 }
 
-/// Il pennello: riga della tavolozza e tono di un cubetto.
-fn brush(g: &Grid, c: IVec3, i: usize, open: i32) -> (u8, f32) {
+/// Il pennello: riga della tavolozza, tono di fondo e dettaglio fine di un cubetto
+/// (unità: grana e strati; decine: smusso).
+/// Il dettaglio sta a parte perché lo shader lo spegne quando un cubetto diventa più piccolo di un pixel:
+/// altrimenti da lontano sfarfalla.
+fn brush(g: &Grid, c: IVec3, i: usize, open: i32) -> (u8, f32, f32) {
     let m = g.cells[i];
     let q = c.as_vec3();
-    let blotch = smooth(q / 5.0, 3) - 0.5;
+    let blotch = smooth(q / 6.0, 3) - 0.5;
     let grain = hash3(c, 21);
-    let mut level = 2.5 + blotch * 1.3;
-    level += if grain < 0.08 {
+    if glows(m) {
+        // luce propria: +10 dice allo shader di ignorare sole e ombre
+        let base = if m == mat::EYE { 2.8 } else { 3.5 };
+        return (m, 10.0 + (base + blotch * 2.4).clamp(1.5, 5.0), if grain < 0.12 { -1.0 } else { 0.0 });
+    }
+    let mut level = 2.5 + blotch * 0.8 - 1.6 * g.wear[i].min(1.0);
+    let mut fine = if grain < 0.05 {
         -1.0
-    } else if grain > 0.93 {
+    } else if grain > 0.965 {
         1.0
     } else {
         0.0
     };
-    // spigoli consumati e chiari, incavi scuri
-    level += if open >= 15 {
-        0.7
-    } else if open <= 6 {
-        -1.0
-    } else {
-        0.0
-    };
-    level -= 1.6 * g.wear[i].min(1.0);
-    let stain = smooth(q / 6.0 + 40.0, 9);
+    // smusso: ogni placca, mattone o pannello ha il bordo alto in luce e quello basso in ombra
+    if !matches!(m, mat::TAR | mat::FLESH | mat::MORTAR | mat::DARK | mat::MAW) {
+        let other = |d: IVec3| {
+            let n = g.get(c + d);
+            n != m && !(n == 0 && open >= 17 && d.y < 0)
+        };
+        if other(IVec3::Y) {
+            fine += 10.0;
+        } else if other(-IVec3::Y) {
+            fine -= 10.0;
+        }
+    }
+    if open <= 6 {
+        level -= 0.8;
+    } else if open >= 16 {
+        level += 0.5;
+    }
+    // gli strati: una riga scura ogni tre fette, come nella pila di disegni del video
+    if g.size < 0.05 && c.y.rem_euclid(3) == 0 {
+        fine -= 1.0;
+    }
+    let stain = smooth(q / 7.0 + 40.0, 9);
     let row = match m {
-        mat::PLATE if stain > 0.74 => OCHRE,
-        mat::PLATE if stain < 0.2 && grain < 0.5 => RUST,
-        mat::STEEL if stain > 0.72 => RUST,
-        mat::STONE if stain > 0.74 && grain > 0.4 => OCHRE,
-        mat::TAR if grain > 0.985 => mat::FLESH,
+        mat::PLATE if stain > 0.76 => OCHRE,
+        mat::PLATE if stain < 0.17 => RUST,
+        mat::STONE if stain > 0.78 => OCHRE,
+        mat::TAR if grain > 0.99 => mat::FLESH,
         _ => m,
     };
-    if glows(m) {
-        // luce propria: +10 dice allo shader di ignorare sole e ombre
-        return (m, 10.0 + (3.4 + blotch * 2.2 + (grain - 0.5) * 1.4).clamp(1.2, 5.0));
-    }
-    (row, level)
+    (row, level, fine)
 }
 
 fn exposed(g: &Grid, c: IVec3) -> bool {
@@ -129,8 +144,8 @@ pub fn build(g: &Grid, style: Style) -> Option<Mesh> {
             }
         }
         let n = n.normalize_or(Vec3::Y).to_array();
-        let (row, level) = brush(g, c, i, open);
-        let col = [row as f32, level, 0.0, g.size];
+        let (row, level, fine) = brush(g, c, i, open);
+        let col = [row as f32, level, fine, g.size];
         let mid = g.center(c);
         if style == Style::Solid {
             for d in DIRS {
@@ -139,11 +154,13 @@ pub fn build(g: &Grid, style: Style) -> Option<Mesh> {
                 }
             }
         } else {
-            b.quad(mid, IVec3::Y, g.size, n, col);
+            // le fette orizzontali prendono più luce: di sbieco si leggono come gradini
+            let top = if style == Style::Layers { [col[0], level + 0.5, fine, g.size] } else { col };
+            b.quad(mid, IVec3::Y, g.size, n, top);
             b.quad(mid, IVec3::X, g.size, n, col);
             match style {
                 Style::Slices3 => b.quad(mid, IVec3::Z, g.size, n, col),
-                Style::Layers => b.quad(mid, IVec3::Z, g.size, n, [col[0], level - 1.0, 0.0, g.size]),
+                Style::Layers => b.quad(mid, IVec3::Z, g.size, n, col),
                 _ => {}
             }
         }
@@ -163,7 +180,16 @@ pub fn bit(m: u8, level: f32) -> Mesh {
 /// Il terreno: il disegno lo fa lo shader.
 pub fn ground(size: f32) -> Mesh {
     let mut b = Buf::default();
-    b.quad(Vec3::ZERO, IVec3::Y, size, [0.0, 1.0, 0.0], [super::paint::GROUND as f32, 2.0, 2.0, 0.0]);
+    b.quad(Vec3::ZERO, IVec3::Y, size, [0.0, 1.0, 0.0], [super::paint::GROUND as f32, 2.0, 0.0, 0.0]);
+    b.mesh().unwrap()
+}
+
+/// Il cielo: una scatola enorme, colorata dallo shader secondo la direzione dello sguardo.
+pub fn sky() -> Mesh {
+    let mut b = Buf::default();
+    for d in DIRS {
+        b.quad(d.as_vec3() * 400.0, d.abs(), 800.0, [0.0, 1.0, 0.0], [0.0, 0.0, 0.0, -1.0]);
+    }
     b.mesh().unwrap()
 }
 

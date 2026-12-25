@@ -32,13 +32,14 @@ fn ramp(m: u8) -> [u32; 6] {
         mat::HALO => [0x7a3a10, 0xb8641a, 0xf09a20, 0xffc83c, 0xffe97a, 0xfffbd0],
         mat::VISOR => [0x7a2408, 0xc04a10, 0xf88420, 0xffb840, 0xffe080, 0xfffbe0],
         OCHRE => [0x2c1520, 0x59301f, 0x8f5622, 0xc28432, 0xe6b452, 0xffe08c],
-        GROUND => [0x38344a, 0x5c5663, 0x837b78, 0xa59c8d, 0xbdb4a2, 0xd9d1bc],
+        GROUND => [0x3a3547, 0x5e5661, 0x857b75, 0xaba190, 0xbdb39f, 0xdcd3bd],
         RUST => [0x24101c, 0x48202a, 0x743832, 0xa2583c, 0xc98352, 0xeab87c],
         _ => [0x0a0a12, 0x15161f, 0x242631, 0x383b46, 0x545862, 0x7a7e84],
     }
 }
 
-pub const SKY: u32 = 0x5d7390;
+/// Fasce del cielo, dall'orizzonte in su.
+pub const SKY: [u32; 4] = [0xb9ad9c, 0x8f96a3, 0x64788f, 0x47597a];
 
 fn lin(hex: u32) -> Vec4 {
     let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
@@ -48,7 +49,7 @@ fn lin(hex: u32) -> Vec4 {
 #[derive(ShaderType, Clone, Debug)]
 pub struct PaintData {
     ramps: [Vec4; ROWS * 6],
-    sky: Vec4,
+    sky: [Vec4; 4],
     pub flash: Vec4,
 }
 
@@ -66,7 +67,7 @@ impl Paint {
                 ramps[r * 6 + i] = lin(c);
             }
         }
-        Paint { data: PaintData { ramps, sky: lin(SKY), flash: Vec4::ZERO } }
+        Paint { data: PaintData { ramps, sky: SKY.map(lin), flash: Vec4::ZERO } }
     }
 }
 

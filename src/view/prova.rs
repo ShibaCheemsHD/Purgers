@@ -33,6 +33,9 @@ pub fn from_args() -> Option<Script> {
         "muro" => vec![60, 130, 190, 330],
         "sfonda" => vec![70, 118, 130, 190],
         "stile" => vec![60, 66, 72, 78, 200, 206],
+        // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
+        "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
+        "angelo" => vec![60, 66, 72, 78],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -63,7 +66,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if s.name == "stile" {
+                if matches!(s.name.as_str(), "stile" | "giro" | "angelo") {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
             },
@@ -167,6 +170,22 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 target = chest + r * vec3(0.15, 0.0, 0.0);
                 fire = true;
             }
+        }
+        "giro" => {
+            let c = v.sim.demon.pos + Vec3::Y * 1.3;
+            let dist = [5.0, 9.0, 15.0][((f.max(45) - 45) / 30).min(2) as usize];
+            let r = Quat::from_rotation_y(v.sim.demon.yaw + 0.5 + f as f32 * 0.4f32.to_radians());
+            l.fixed = Some((Transform::from_translation(c + r * vec3(0.0, 0.6, -dist)).looking_at(c, Vec3::Y), 0.98));
+        }
+        "angelo" => {
+            let c = v.sim.players[0].pos + Vec3::Y * 1.05;
+            let o = match f {
+                ..=60 => vec3(0.9, 0.5, 2.6),
+                61..=66 => vec3(-1.4, 0.3, -2.4),
+                67..=72 => vec3(2.8, 0.2, 0.0),
+                _ => vec3(0.5, 2.4, 1.6),
+            };
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.7));
         }
         "sfonda" => {
             if f == 2 {
