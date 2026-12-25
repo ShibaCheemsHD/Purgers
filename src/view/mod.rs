@@ -19,7 +19,8 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use skin::{Skin, Sky};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::f32::consts::PI;
 
 /// La simulazione più ciò che serve a mostrarla.
 #[derive(Resource)]
@@ -31,6 +32,9 @@ pub struct View {
     pub alpha: f32,
     shown: HashMap<u32, Shown>,
     shapes: HashMap<u32, mesh::Shape>,
+    /// Superfici dei pezzi intatti, per stampo e blocco.
+    twins: HashMap<(usize, usize), Handle<Mesh>>,
+    known: HashSet<usize>,
 }
 struct Shown {
     root: Entity,
@@ -91,6 +95,8 @@ impl Plugin for ViewPlugin {
                 alpha: 0.0,
                 shown: default(),
                 shapes: default(),
+                twins: default(),
+                known: default(),
             })
             .insert_resource(Look {
                 yaw: 0.0,
@@ -269,9 +275,11 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::Digit1) {
         view.sim.demon.mode = Mode::Dummy;
+        view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
     }
     if keys.just_pressed(KeyCode::Digit2) {
         view.sim.demon.mode = Mode::Fight;
+        view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Fight);
     }
     let mode = view.sim.demon.mode;
     if keys.just_pressed(KeyCode::Digit3) {
@@ -280,6 +288,15 @@ fn controls(
         }
         let p = view.sim.players[0].pos;
         view.sim.demon.order_charge(p);
+    }
+    if keys.just_pressed(KeyCode::Digit4) {
+        let p = &view.sim.players[0];
+        let at = p.pos + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -6.0);
+        view.sim.spawn_flayed(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Dummy);
+    }
+    if keys.just_pressed(KeyCode::Digit5) {
+        view.sim.players[0].yaw = look.yaw;
+        view.sim.spawn_pack(6, Mode::Fight);
     }
     if keys.just_pressed(KeyCode::KeyN) {
         view.sim.respawn_demon(mode);
@@ -391,16 +408,27 @@ fn sync(
         }
     }
     let time = view.sim.time;
-    for f in mesh::refresh(view.sim.bodies(), &mut view.shapes, time) {
+    for f in mesh::refresh(view.sim.bodies(), &mut view.shapes, &mut view.known, time) {
         let s = view.shown.get_mut(&f.id).unwrap();
         let key = (f.block, f.glass);
-        match (f.mesh, s.parts.get(&key)) {
+        let mesh = match (f.mesh, f.twin) {
+            (Some(m), twin) => {
+                let m = meshes.add(m);
+                if let Some(t) = twin {
+                    view.twins.insert((t, f.block), m.clone());
+                }
+                Some(m)
+            }
+            (None, Some(t)) if f.copy => view.twins.get(&(t, f.block)).cloned(),
+            _ => None,
+        };
+        match (mesh, s.parts.get(&key)) {
             (Some(m), Some(e)) => {
-                cmd.entity(*e).insert(Mesh3d(meshes.add(m)));
+                cmd.entity(*e).insert(Mesh3d(m));
             }
             (Some(m), None) => {
                 let at = Transform::from_translation(-view.shapes[&f.id].home());
-                let mut e = cmd.spawn((Mesh3d(meshes.add(m)), at, ChildOf(s.root)));
+                let mut e = cmd.spawn((Mesh3d(m), at, ChildOf(s.root)));
                 if f.glass {
                     e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
                 } else {

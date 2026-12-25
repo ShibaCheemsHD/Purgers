@@ -34,9 +34,10 @@ MOUSE SINISTRO spara   MOUSE DESTRO mira in prima persona
 Q o ROTELLA cambia arma:
 raffica, colpo pieno, fuoco, esplosivo
 
-1  il demone sta fermo
-2  il demone combatte
-3  fallo caricare adesso
+5  arriva un BRANCO di scorticati
+4  uno scorticato fermo, da studiare
+1  tutti fermi   2  tutti all'attacco
+3  il demone grosso carica
 N  nuovo demone   R  ricomincia da capo
 H  nascondi questi comandi   ESC  libera il mouse";
 
@@ -195,6 +196,9 @@ pub fn update(
             Slot::State => {
                 let m = if sim.demon.mode == Mode::Dummy { "FERMO" } else { "COMBATTE" };
                 t.0 = format!("DEMONE [{m}]  {}", sim.demon.status());
+                if !sim.pack.is_empty() || sim.kills > 0 {
+                    t.0 += &format!("\nSCORTICATI  {} vivi, {} abbattuti", sim.pack.len(), sim.kills);
+                }
             }
             Slot::Reaction => {
                 if let Some(l) = &line {

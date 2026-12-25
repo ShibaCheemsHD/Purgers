@@ -37,6 +37,10 @@ pub mod mat {
     pub const COAL: u8 = 29;
     pub const EMBER: u8 = 30; // qualcosa che sta bruciando
     pub const SCORCH: u8 = 31; // corazza cotta: fragile
+    pub const MUSCLE: u8 = 32; // muscolo scoperto, fibra lungo y
+    pub const MUSCLE_Z: u8 = 33; // muscolo scoperto, fibra lungo z
+    pub const SINEW: u8 = 34; // tendini
+    pub const HEART: u8 = 35; // nucleo scoperto dei nemici comuni
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -153,6 +157,8 @@ pub struct Grid {
     fire: Vec<(usize, f32)>,
     /// Forma vera, se c'è, e dove comincia questo pezzo dentro di lei (in cubetti).
     pub form: Option<(Arc<Form>, IVec3)>,
+    /// Uscito dallo stampo e mai toccato: la sua superficie è uguale a quella dei suoi gemelli.
+    mint: bool,
     pub count: usize,
     /// Cambia a ogni modifica: la grafica ricostruisce la mesh solo se serve.
     pub rev: u32,
@@ -186,6 +192,7 @@ impl Grid {
             heat: vec![],
             fire: vec![],
             form: None,
+            mint: false,
             count: 0,
             rev: 1,
             soot: 0,
@@ -256,7 +263,21 @@ impl Grid {
             }
         }
         g.form = Some((Arc::new(Form { dims, dist, mats, cells: g.cells.clone() }), IVec3::ZERO));
+        g.mint = true;
         g
+    }
+
+    /// Toglie dallo stampo i frammenti che non toccano il pezzo più grande.
+    pub fn tidy(&mut self) {
+        for i in self.components().into_iter().skip(1).flatten() {
+            self.remove(i);
+        }
+        self.rev = 1;
+    }
+    /// Da quale stampo esce, se è ancora identico all'originale.
+    pub fn twin(&self) -> Option<usize> {
+        let (f, _) = self.form.as_ref()?;
+        (self.mint && self.rev == 1 && self.soot == 0).then_some(Arc::as_ptr(f) as usize)
     }
 
     /// Pienezza con i danni: sopra 0.5 è dentro. L'usura è continua, quindi i crateri non sono a gradini.
@@ -700,6 +721,7 @@ impl Grid {
             dent: vec![],
             heat: vec![],
             fire: vec![],
+            mint: false,
             count: 0,
             rev: 1,
             soot: 0,

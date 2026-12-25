@@ -611,3 +611,190 @@ fn camminare_costa_poco() {
         println!("   arrivato a {}", w.players[0].pos);
     }
 }
+
+// ------------------------------------------------------------------ scorticato
+
+use super::flayed::{Act as Do, Bit};
+
+/// Uno scorticato solo su terreno vuoto, a 14 metri da chi gioca.
+fn arena(n: usize) -> World {
+    let mut w = empty();
+    w.pack.clear();
+    w.players[0].pos = vec3(0.0, 0.0, 8.0);
+    for k in 0..n {
+        w.spawn_flayed(vec3((k % 4) as f32 * 1.6, 0.0, -6.0 - (k / 4) as f32 * 1.8), std::f32::consts::PI, Mode::Fight);
+    }
+    w
+}
+/// Spara verso un punto del pezzo `b`, da chi gioca.
+fn shoot_bit(w: &mut World, b: Bit, off: Vec3, shot: &Shot, n: usize) {
+    let Some(f) = w.pack.first() else { return };
+    let Some(part) = f.part(b) else { return };
+    let j = |k: u32| (voxel::hash3(IVec3::splat(n as i32), k) - 0.5) * 0.12;
+    let at = part.pose.transform_point(off) + vec3(j(1), j(2), 0.0);
+    let dir = (at - (w.players[0].pos + Vec3::Y * 1.5)).normalize();
+    let o = at - dir * 1.2;
+    if let Some((t, hit, ..)) = f.raycast(o, dir, 3.0) {
+        let mut out = Out::default();
+        let mut rng = Rng::new(n as u64 + 11);
+        w.pack[0].damage(hit, o + dir * t, dir, shot, &mut rng, &mut out);
+        w.absorb(&mut out);
+        w.ev.append(&mut out.ev);
+    }
+}
+
+#[test]
+fn scorticato_corre_e_colpisce() {
+    let mut w = arena(1);
+    assert!(w.pack[0].bodies().all(|b| b.grid.components().len() == 1), "modello con frammenti sciolti");
+    println!("cubetti dello scorticato: {:?}", w.pack[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
+    let mut t = 0.0;
+    while w.pack[0].pos.distance(w.players[0].pos) > 2.2 && t < 9.0 {
+        run(&mut w, 0.1);
+        t += 0.1;
+    }
+    println!("scorticato: 14 m in {t:.1} s");
+    assert!(t < 4.5);
+    run(&mut w, 2.0);
+    assert!(w.players[0].hp < 100.0, "non colpisce mai");
+    assert!(w.chunks.is_empty(), "perde pezzi da solo");
+}
+
+#[test]
+fn scorticato_non_si_ferma_sotto_i_colpi() {
+    for (name, shot, gap, bit, off) in [
+        ("raffica corpo", &BURST, 6, Bit::Body, vec3(0.1, 0.12, -0.3)),
+        ("raffica bocca", &BURST, 6, Bit::Body, vec3(0.0, -0.05, -0.4)),
+        ("pieno corpo", &SLUG, 51, Bit::Body, vec3(0.1, 0.12, -0.3)),
+        ("pieno bocca", &SLUG, 51, Bit::Body, vec3(0.0, -0.05, -0.4)),
+        ("fuoco", &FLAME, 3, Bit::Body, vec3(0.0, 0.1, -0.3)),
+    ] {
+        let mut w = arena(1);
+        run(&mut w, 0.7);
+        let (mut n, mut path, mut steps) = (0, 0.0, 0);
+        while !w.pack.is_empty() && steps < 1200 {
+            if steps % gap == 0 {
+                shoot_bit(&mut w, bit, off, shot, n);
+                n += 1;
+            }
+            let was = w.pack.first().map(|f| f.pos);
+            w.step(&[idle()]);
+            check(&w);
+            // chi gioca arretra: così si misura solo la corsa
+            w.players[0].pos.z = 25.0;
+            if let (Some(a), Some(f)) = (was, w.pack.first()) {
+                path += f.pos.z - a.z;
+            }
+            steps += 1;
+        }
+        let secs = steps as f32 * DT;
+        println!("CARNE {name}: {n} colpi, {secs:.1} s, avanza a {:.1} m/s | {:?}", path / secs, labels(&w).last());
+        assert!(w.pack.is_empty(), "{name}: non muore mai");
+        assert!(path / secs > 1.5 || secs < 0.5, "{name}: si è fermato");
+    }
+}
+
+#[test]
+fn scorticato_osso_rotto_cade_e_riparte() {
+    let mut w = arena(1);
+    run(&mut w, 0.6);
+    let mut n = 0;
+    while w.pack[0].leg(3) > 0.9 && n < 40 {
+        shoot_bit(&mut w, Bit::Low(3), vec3(0.03, -0.45, 0.0), &BURST, n);
+        n += 1;
+        run(&mut w, 0.1);
+        w.players[0].pos.z = 25.0;
+    }
+    println!("osso spezzato con {n} colpi, resta {:.2}: {:?}", w.pack[0].leg(3), w.pack[0].last);
+    assert!((2..14).contains(&n));
+    assert!(matches!(w.pack[0].act, Do::Fall(_) | Do::Rise));
+    run(&mut w, 1.2);
+    let z = w.pack[0].pos.z;
+    w.players[0].pos.z = 28.0;
+    run(&mut w, 1.0);
+    println!("zoppo: {:.1} m/s", w.pack[0].pos.z - z);
+    assert!((1.5..4.0).contains(&(w.pack[0].pos.z - z)));
+}
+
+#[test]
+fn scorticato_senza_zampe_si_trascina() {
+    let mut w = arena(1);
+    for k in 0..6 {
+        for n in 0..30 {
+            if w.pack[0].leg(k) > 0.0 {
+                shoot_bit(&mut w, Bit::Low(k), vec3(0.0, -0.10, 0.0), &SLUG, n);
+                w.pack[0].pool = 1.0;
+            }
+        }
+        assert_eq!(w.pack[0].leg(k), 0.0, "zampa {k} non si stacca");
+    }
+    run(&mut w, 1.5);
+    let z = w.pack[0].pos.z;
+    w.players[0].pos.z = 20.0;
+    run(&mut w, 3.0);
+    println!("senza zampe: {:.2} m/s, alto {:.2}, {:?}", (w.pack[0].pos.z - z) / 3.0, w.pack[0].y, w.pack[0].last);
+    assert!(w.pack[0].pos.z - z > 0.6 && w.pack[0].y < 0.45);
+}
+
+#[test]
+fn scorticato_vola_e_si_rigira() {
+    let mut w = arena(3);
+    run(&mut w, 0.5);
+    let at = w.pack[0].pos + vec3(-2.2, 0.2, 1.0);
+    let mut out = Out::default();
+    w.blast(at, &mut out);
+    w.absorb(&mut out);
+    w.ev.append(&mut out.ev);
+    let mut top: f32 = 0.0;
+    for _ in 0..200 {
+        run(&mut w, DT * 1.01);
+        top = w.pack.iter().fold(top, |m, f| m.max(f.y));
+    }
+    println!("esplosione: vola fino a {top:.1}, {:?}", labels(&w));
+    assert!(top > 1.2);
+    assert!(w.pack.iter().all(|f| matches!(f.act, Do::Run | Do::Raise(_) | Do::Stab { .. } | Do::Leap { .. })));
+}
+
+#[test]
+fn branco_lungo_non_si_rompe() {
+    let mut w = World::range(Mode::Dummy, 1);
+    w.spawn_pack(12, Mode::Fight);
+    let (mut worst, mut sum) = (0.0f32, 0.0);
+    let steps = 900;
+    for n in 0..steps {
+        let mut inp = idle();
+        if let Some(f) = w.pack.iter().min_by(|a, b| a.pos.z.total_cmp(&b.pos.z).reverse()) {
+            let p = w.players[0].pos + Vec3::Y * 1.62;
+            inp.ray_o = p;
+            inp.ray_d = (f.center() - p).normalize();
+            inp.yaw = (-inp.ray_d.x).atan2(-inp.ray_d.z);
+            inp.fire = true;
+            inp.arm = [Arm::Burst, Arm::Slug, Arm::Flame, Arm::Blast][n / 150 % 4];
+        }
+        let t = std::time::Instant::now();
+        w.step(&[inp]);
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        (worst, sum) = (worst.max(ms), sum + ms);
+        check(&w);
+        for f in &w.pack {
+            assert!(f.y > 0.1 && f.y < 6.0, "altezza {}", f.y);
+        }
+    }
+    println!(
+        "BRANCO di 12: medio {:.2} ms, peggiore {worst:.1}, abbattuti {}, pezzi {}",
+        sum / steps as f32,
+        w.kills,
+        w.chunks.len()
+    );
+    let mut l = labels(&w);
+    l.sort();
+    let mut seen: Vec<(String, usize)> = vec![];
+    for s in l {
+        match seen.last_mut() {
+            Some(x) if x.0 == s => x.1 += 1,
+            _ => seen.push((s, 1)),
+        }
+    }
+    seen.iter().for_each(|x| println!("  {} x{}", x.0, x.1));
+    assert!(w.kills > 2);
+}

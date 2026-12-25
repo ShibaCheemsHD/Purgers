@@ -14,7 +14,7 @@ struct Row {
     glow: vec4<f32>,
     detail: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 36>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 
@@ -23,6 +23,7 @@ const GROUND: u32 = 20u;
 const WOOD_X: u32 = 25u;
 const WOOD_Z: u32 = 26u;
 const EMBER: u32 = 30u;
+const MUSCLE_Z: u32 = 33u;
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(100000));
@@ -116,13 +117,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (ids[k] == WOOD_X) {
             tex[k] = sample(p.yxz * d.y, dx.yxz * d.y, dy.yxz * d.y, w.yxz, i32(d.x));
             tex[k].push = tex[k].push.yxz;
-        } else if (ids[k] == WOOD_Z) {
+        } else if (ids[k] == WOOD_Z || ids[k] == MUSCLE_Z) {
             tex[k] = sample(p.xzy * d.y, dx.xzy * d.y, dy.xzy * d.y, w.xzy, i32(d.x));
             tex[k].push = tex[k].push.xzy;
         } else {
             tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
         }
-        if (near > 0.01 && ids[k] != GROUND) {
+        if (near > 0.01 && ids[k] != GROUND && d.x != 8.0) {
             let f = d.y * 3.3;
             let fine = sample(p.zxy * f, dx.zxy * f, dy.zxy * f, w.zxy, i32(d.x));
             tex[k].push += fine.push.yzx * 0.55 * near;
@@ -184,7 +185,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         // frattura fresca: più chiara e ruvida nelle materie dure, solo più mossa in quelle molli
-        let hard = select(1.0, 0.0, r.detail.x == 1.0 || r.detail.x == 6.0);
+        let hard = select(1.0, 0.0, r.detail.x == 1.0 || r.detail.x == 6.0 || r.detail.x == 8.0);
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);

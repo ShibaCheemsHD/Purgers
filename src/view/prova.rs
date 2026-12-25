@@ -2,6 +2,7 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::{Look, View};
 use crate::sim::demon::Mode;
+use crate::sim::flayed::Bit;
 use crate::sim::model::P;
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
@@ -43,6 +44,10 @@ pub fn from_args() -> Option<Script> {
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
         "rogo" => vec![70, 130, 200],
+        "scorticato" => vec![48, 54, 60, 66, 72],
+        "corsa" => (60..150).step_by(6).collect(),
+        "moncone" => (70..220).step_by(10).collect(),
+        "branco" => (60..200).step_by(10).collect(),
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -70,6 +75,22 @@ pub fn plugin(app: &mut App) {
                 "muro" => charge(&mut v.sim, vec3(-20.0, 0.0, -20.0), vec3(6.5, 0.0, 8.5)),
                 _ => {}
             }
+            match s.name.as_str() {
+                "scorticato" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
+                "corsa" => {
+                    v.sim.players[0].pos = vec3(-2.0, 0.0, 14.0);
+                    v.sim.spawn_flayed(vec3(-9.0, 0.0, -8.0), std::f32::consts::PI, Mode::Fight);
+                }
+                "moncone" => {
+                    v.sim.players[0].pos = vec3(-9.0, 0.0, 9.0);
+                    v.sim.spawn_flayed(vec3(-9.0, 0.0, -8.0), std::f32::consts::PI, Mode::Fight);
+                }
+                "branco" => {
+                    v.sim.players[0].pos = vec3(-6.0, 0.0, 9.0);
+                    v.sim.spawn_pack(7, Mode::Fight);
+                }
+                _ => {}
+            }
             if s.name == "muro" {
                 v.sim.demon.mode = Mode::Dummy;
             }
@@ -79,7 +100,18 @@ pub fn plugin(app: &mut App) {
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
                 if matches!(
                     s.name.as_str(),
-                    "stile" | "giro" | "angelo" | "cede" | "rotture" | "crolli" | "rogo" | "sabbia"
+                    "stile"
+                        | "giro"
+                        | "angelo"
+                        | "cede"
+                        | "rotture"
+                        | "crolli"
+                        | "rogo"
+                        | "sabbia"
+                        | "scorticato"
+                        | "corsa"
+                        | "branco"
+                        | "moncone"
                 ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -294,6 +326,45 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 _ => vec3(0.5, 2.4, 1.6),
             };
             l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.7));
+        }
+        "scorticato" => {
+            let c = vec3(0.0, 0.62, 1.0);
+            let (o, to, fov) = match f {
+                ..=48 => (vec3(-2.0, 0.75, 2.7), c, 0.72),
+                49..=54 => (vec3(0.0, 0.10, 3.2), c, 0.72),
+                55..=60 => (vec3(3.3, 0.25, 0.0), c, 0.72),
+                61..=66 => (vec3(1.0, 2.9, -1.6), c, 0.72),
+                _ => (vec3(0.35, 0.12, 1.55), c + vec3(0.0, -0.02, 0.4), 0.72),
+            };
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(to, Vec3::Y), fov));
+        }
+        "corsa" => {
+            if let Some(e) = v.sim.pack.first() {
+                let c = e.pos + Vec3::Y * 0.6;
+                l.fixed = Some((Transform::from_translation(c + vec3(3.2, 0.7, 1.6)).looking_at(c, Vec3::Y), 0.8));
+            }
+        }
+        "moncone" => {
+            if let Some(e) = v.sim.pack.first() {
+                let c = e.pos + Vec3::Y * 0.5;
+                l.fixed = Some((Transform::from_translation(c + vec3(-2.6, 0.6, 2.2)).looking_at(c, Vec3::Y), 0.8));
+                if let Some(b) = e.part(Bit::Low(0)).filter(|_| e.leg(0) > 0.9) {
+                    target = b.pose.transform_point(vec3(0.0, -0.35, 0.0));
+                    fire = f > 40;
+                }
+            }
+        }
+        "branco" => {
+            let p = v.sim.players[0].pos;
+            l.fixed = Some((
+                Transform::from_translation(p + vec3(-2.6, 1.5, 3.0)).looking_at(p + vec3(1.6, 0.4, -4.0), Vec3::Y),
+                0.95,
+            ));
+            if let Some(e) = v.sim.pack.iter().min_by(|a, b| a.pos.z.total_cmp(&b.pos.z).reverse()) {
+                target = e.center();
+                fire = f > 40;
+                arm = if f % 80 < 40 { Arm::Slug } else { Arm::Burst };
+            }
         }
         "sfonda" => {
             if f == 2 {

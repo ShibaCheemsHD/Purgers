@@ -9,7 +9,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, TaskPool, futures::check_ready};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Quanto la forma delle cose lavorate segue i cubetti: 0 = curva continua, 1 = tagli netti a 45 e 90 gradi.
@@ -856,14 +856,23 @@ pub struct Fresh {
     pub block: usize,
     pub glass: bool,
     pub mesh: Option<Mesh>,
+    /// Pezzo mai toccato: lo stampo da cui esce. Senza mesh, vale quella già fatta per un gemello.
+    pub twin: Option<usize>,
+    pub copy: bool,
 }
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
 
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
-pub fn refresh<'a>(bodies: impl Iterator<Item = &'a Body>, seen: &mut HashMap<u32, Shape>, time: f32) -> Vec<Fresh> {
+pub fn refresh<'a>(
+    bodies: impl Iterator<Item = &'a Body>,
+    seen: &mut HashMap<u32, Shape>,
+    known: &mut HashSet<usize>,
+    time: f32,
+) -> Vec<Fresh> {
     let mut out = vec![];
+    let mut copies = vec![];
     let mut jobs = vec![];
     for b in bodies {
         let g = &b.grid;
@@ -899,12 +908,27 @@ pub fn refresh<'a>(bodies: impl Iterator<Item = &'a Body>, seen: &mut HashMap<u3
             (o.grid, o.time) = (Arc::new(g.clone()), time);
         }
         let kinds = if panes { 2 } else { 1 };
+        // i gemelli intatti condividono la superficie: un branco intero costa come uno solo
+        let twin = g.twin().filter(|_| fresh);
+        if twin.is_some_and(|t| !known.insert(t)) {
+            o.wait.fill(false);
+            copies.extend((0..list.len()).map(|k| Fresh {
+                id: b.id,
+                block: k,
+                glass: false,
+                mesh: None,
+                twin,
+                copy: true,
+            }));
+            continue;
+        }
         for (k, (lo, hi)) in list.into_iter().enumerate() {
             if !o.wait[k] {
                 continue;
             }
             let id = b.id;
-            let make = move |g: &Grid, glass| Fresh { id, block: k, glass, mesh: region(g, glass, lo, hi) };
+            let make =
+                move |g: &Grid, glass| Fresh { id, block: k, glass, mesh: region(g, glass, lo, hi), twin, copy: false };
             if !fresh {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
                     continue;
@@ -925,6 +949,7 @@ pub fn refresh<'a>(bodies: impl Iterator<Item = &'a Body>, seen: &mut HashMap<u3
             s.spawn(async move { make(g, glass) });
         }
     }));
+    out.extend(copies);
     out
 }
 
@@ -1017,6 +1042,7 @@ mod tests {
         use crate::sim::{FLAME, World, demon::Mode};
         let mut w = World::range(Mode::Dummy, 1);
         let mut seen: HashMap<u32, Shape> = default();
+        let mut known = default();
         for s in 0..5 {
             let (mut sim, mut worst, mut draw, mut peak, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0);
             for f in 0..120 {
@@ -1027,7 +1053,7 @@ mod tests {
                 w.step(&[crate::sim::Input::default()]);
                 let a = t.elapsed().as_secs_f32() * 1000.0;
                 let t = std::time::Instant::now();
-                n += refresh(w.bodies(), &mut seen, w.time).len() * ((s, f) != (0, 0)) as usize;
+                n += refresh(w.bodies(), &mut seen, &mut known, w.time).len() * ((s, f) != (0, 0)) as usize;
                 let b = t.elapsed().as_secs_f32() * 1000.0;
                 (sim, worst, draw, peak) = (sim + a, worst.max(a), draw + b, peak.max(b));
             }

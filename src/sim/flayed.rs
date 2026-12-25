@@ -1,0 +1,1212 @@
+//! Lo scorticato a spuntoni: il nemico comune della Carne.
+//!
+//! Un corpo basso di muscolo vivo che cammina sulle proprie ossa, uscite dalla carne come stampelle.
+//! La regola della specie: non smette mai di avanzare. Si ferma solo quando il corpo è consumato (`pool`)
+//! o quando si spacca il nucleo dentro lo squarcio. Tutto il resto lo rallenta, lo storce, lo fa cadere.
+//!
+//! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
+//! e l'andatura zoppa nasce da lì, non da un'animazione.
+use super::demon::{Mode, wrap};
+use super::model::{VOX, add, blend, both, bx, cap, ell, horn};
+use super::voxel::{Grid, hash3, mat};
+use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
+use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use rapier3d::prelude::Pose;
+use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
+
+/// Altezza del corpo da terra quando sta bene.
+const TALL: f32 = 0.74;
+/// Passo di corsa, m/s. Chi gioca cammina a 5 e corre a 7,6.
+const PACE: f32 = 4.7;
+/// Metri coperti in un ciclo completo di zampe.
+const STRIDE: f32 = 1.25;
+/// Quanto le punte entrano nel terreno.
+const SINK: f32 = 0.05;
+const JAW: Vec3 = Vec3::new(0.0, -0.09, -0.20);
+
+/// Una zampa: dove si attacca, dove appoggia a riposo, quanto sono lunghi i due pezzi.
+struct Limb {
+    hip: Vec3,
+    rest: Vec3,
+    up: f32,
+    low: f32,
+    /// Quale metà del ciclo passa in aria.
+    beat: f32,
+}
+/// Zampe in ordine: lame davanti, poi in mezzo, poi dietro; pari = sinistra, dispari = destra.
+fn limb(k: usize) -> Limb {
+    let s = side(k);
+    let (hip, rest, up, low) = match k / 2 {
+        0 => (vec3(0.34, 0.08, -0.30), vec3(0.62, 0.0, -1.02), 0.56, 1.22),
+        1 => (vec3(0.38, -0.02, 0.08), vec3(1.00, 0.0, 0.16), 0.40, 0.90),
+        _ => (vec3(0.28, 0.0, 0.42), vec3(0.78, 0.0, 0.86), 0.40, 0.90),
+    };
+    let flip = vec3(s, 1.0, 1.0);
+    Limb { hip: hip * flip, rest: rest * flip, up, low, beat: ((k / 2 + k % 2) % 2) as f32 * 0.5 }
+}
+fn side(k: usize) -> f32 {
+    if k % 2 == 0 { -1.0 } else { 1.0 }
+}
+fn is_blade(k: usize) -> bool {
+    k < 2
+}
+
+/// Pezzo del corpo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bit {
+    Body,
+    Jaw,
+    /// Parte alta di una zampa: muscolo attorno all'osso.
+    Up(usize),
+    /// Osso nudo su cui cammina.
+    Low(usize),
+}
+const BITS: [Bit; 14] = [
+    Bit::Body,
+    Bit::Jaw,
+    Bit::Up(0),
+    Bit::Up(1),
+    Bit::Up(2),
+    Bit::Up(3),
+    Bit::Up(4),
+    Bit::Up(5),
+    Bit::Low(0),
+    Bit::Low(1),
+    Bit::Low(2),
+    Bit::Low(3),
+    Bit::Low(4),
+    Bit::Low(5),
+];
+impl Bit {
+    fn id(self) -> usize {
+        match self {
+            Bit::Body => 0,
+            Bit::Jaw => 1,
+            Bit::Up(k) => 2 + k,
+            Bit::Low(k) => 8 + k,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- forma
+
+/// Fasci di muscolo: solchi lungo la fibra. `a` gira attorno all'asse, `l` è la distanza lungo la fibra.
+fn strands(a: f32, l: f32, n: f32) -> f32 {
+    (a * n + (l * 5.0).sin() * 0.9).sin()
+}
+/// Materia della carne scoperta: muscolo, che diventa tendine chiaro dove `pull` si avvicina a 1.
+fn meat(d: f32, wave: f32, pull: f32, muscle: u8) -> u8 {
+    if d < -0.07 {
+        mat::FLESH
+    } else if wave * 0.5 + 0.5 < pull {
+        mat::SINEW
+    } else {
+        muscle
+    }
+}
+
+fn body(p: Vec3) -> (u8, f32) {
+    let q = vec3(p.x.abs(), p.y, p.z);
+    // massa bassa e larga: spalle gonfie, vita stretta, anche
+    let trunk = ell(p, vec3(0.0, 0.03, -0.10), vec3(0.37, 0.235, 0.50));
+    let shoulder = ell(q, vec3(0.27, 0.10, -0.28), vec3(0.20, 0.19, 0.27));
+    let hip = ell(q, vec3(0.20, 0.03, 0.36), vec3(0.17, 0.15, 0.25));
+    let neck = ell(p, vec3(0.0, 0.10, -0.46), vec3(0.28, 0.15, 0.24));
+    let mut d = blend(blend(trunk, shoulder, 0.05), hip, 0.07);
+    d = blend(d, neck, 0.05);
+    let wave = strands((p.y - 0.02).atan2(p.x), p.z, 13.0);
+    d -= wave * 0.013;
+    // fianchi scavati tra una costola e l'altra
+    let flank = ell(q, vec3(0.40, -0.06, 0.08), vec3(0.16, 0.13, 0.24));
+    d = -blend(-d, flank, 0.04);
+    // i fasci finiscono in tendini verso le anche; davanti niente, se no sembrano lineamenti
+    let pull = ((p.z - 0.20) * 1.7).clamp(0.0, 0.62) * (0.6 + 0.4 * (p.x * 9.0 + 1.0).sin());
+    let mut out = (if d < 0.0 { meat(d, -wave, pull, mat::MUSCLE_Z) } else { mat::AIR }, d);
+    // costole che escono dai fianchi
+    for k in 0..5 {
+        let z = -0.10 + 0.085 * k as f32;
+        let lean = z + (0.10 - p.y) * 0.25;
+        let (rx, ry) = (0.375 - 0.022 * k as f32, 0.225 - 0.012 * k as f32);
+        let ring = (vec2(p.x / rx, (p.y - 0.0) / ry).length() - 1.0) * ry;
+        let rib = vec2(ring, p.z - lean).length() - 0.021 + (p.y - 0.10).max(0.0) * 0.5;
+        out = add(out, mat::BONE, rib);
+    }
+    // squarcio: una spaccatura larga sul davanti, senza muso
+    let gash = ell(p, vec3(0.0, -0.075, -0.56), vec3(0.265, 0.125, 0.36));
+    if gash < 0.035 && out.1 < 0.0 {
+        out.0 = mat::MAW;
+    }
+    out.1 = both(out.1, -gash);
+    if out.1 >= 0.0 {
+        out.0 = mat::AIR;
+    }
+    // denti di sopra: storti, di lunghezza diversa
+    for k in -4i32..=4 {
+        let h = |s| hash3(IVec3::new(k, 1, 0), s) - 0.5;
+        let x = k as f32 * 0.052;
+        let z = -0.665 + x * x * 1.9;
+        let y = 0.045 - x * x * 1.2;
+        let long = 0.12 + 0.07 * h(3) + if k.abs() == 2 { 0.05 } else { 0.0 };
+        let tip = vec3(x + h(4) * 0.04, y - long, z - 0.02 + h(5) * 0.04);
+        out = add(out, mat::BONE, horn(p, vec3(x, y + 0.03, z + 0.03), vec3(x, y - long * 0.4, z - 0.035), tip, 0.027));
+    }
+    // nucleo in fondo alla gola, tenuto da filamenti
+    let core = p.distance(vec3(0.0, -0.045, -0.41)) - 0.115;
+    out = add(out, mat::HEART, core);
+    for (x, y) in [(0.17, 0.06), (-0.18, 0.03), (0.13, -0.13), (-0.12, -0.12)] {
+        out = add(
+            out,
+            mat::SINEW,
+            cap(p, vec3(x * 0.4, -0.045 + y * 0.4, -0.42), vec3(x * 1.1, y - 0.05, -0.34), 0.02, 0.028),
+        );
+    }
+    // spuntoni lungo la schiena: vertebre che hanno bucato la pelle
+    for k in 0..7 {
+        let t = k as f32 / 6.0;
+        let z = -0.42 + 0.92 * t;
+        let long = 0.30 - 0.22 * (t - 0.30).abs() - 0.10 * t;
+        let y = 0.235 - 1.0 * (t - 0.28).powi(2) * 0.36;
+        let x = if k % 2 == 0 { 0.03 } else { -0.03 };
+        let (a, b) = (vec3(x * 0.5, y - 0.05, z), vec3(x, y + long * 0.55, z + 0.02));
+        out = add(out, mat::BONE, horn(p, a, b, vec3(x * 2.0, y + long, z + 0.16), 0.052));
+    }
+    // due punte minori per spalla
+    for (a, c, r) in [
+        (vec3(0.33, 0.20, -0.34), vec3(0.52, 0.40, -0.24), 0.038),
+        (vec3(0.38, 0.15, -0.16), vec3(0.58, 0.27, -0.02), 0.032),
+    ] {
+        out = add(out, mat::BONE, horn(q, a, a.lerp(c, 0.5) + Vec3::Y * 0.05, c, r));
+    }
+    out
+}
+
+/// Mandibola: ferro di cavallo di muscolo con i denti in su. Cerniera nell'origine.
+fn jaw(p: Vec3) -> (u8, f32) {
+    let q = vec3(p.x.abs(), p.y, p.z);
+    let arm = cap(q, vec3(0.235, -0.01, 0.0), vec3(0.195, -0.055, -0.30), 0.062, 0.052);
+    let front = cap(q, vec3(0.195, -0.055, -0.30), vec3(0.0, -0.075, -0.455), 0.052, 0.058);
+    let floor = bx(p, vec3(0.0, -0.085, -0.20), vec3(0.19, 0.028, 0.22), 0.02);
+    let wave = strands(p.x * 6.0, p.z, 5.0);
+    let d = blend(blend(arm, front, 0.03), floor, 0.05) - wave * 0.008;
+    let mut out = (if d < 0.0 { meat(d, -wave, 0.12, mat::MUSCLE_Z) } else { mat::AIR }, d);
+    for k in -4i32..=4 {
+        let h = |s| hash3(IVec3::new(k, 2, 0), s) - 0.5;
+        let x = k as f32 * 0.054 + 0.012;
+        let z = -0.475 + x * x * 2.6;
+        let long = 0.13 + 0.06 * h(6) + if k.abs() == 3 { 0.05 } else { 0.0 };
+        let tip = vec3(x + h(7) * 0.04, long - 0.05, z - 0.03 + h(8) * 0.03);
+        out = add(out, mat::BONE, horn(p, vec3(x, -0.06, z + 0.02), vec3(x, 0.0, z - 0.045), tip, 0.027));
+    }
+    out
+}
+
+/// Parte alta: muscolo attorno all'osso, che spunta al gomito. Va da 0 a -l lungo y; x = verso l'esterno.
+fn upper(p: Vec3, l: f32, r: f32) -> (u8, f32) {
+    let t = (-p.y / l).clamp(0.0, 1.0);
+    let bulge = r * (0.62 + 0.55 * (t * PI).sin().powf(0.8) - 0.30 * t);
+    let d = cap(p, Vec3::ZERO, vec3(0.0, -l * 0.94, 0.0), bulge, bulge);
+    let wave = strands(p.z.atan2(p.x), p.y * 1.4, 6.0);
+    let d = d - wave * 0.011;
+    let bone = cap(p, vec3(0.0, 0.0, 0.0), vec3(0.0, -l, 0.0), 0.030, 0.034);
+    // il muscolo si raccoglie in tendine verso il gomito
+    let pull = ((t - 0.52) * 2.4).clamp(0.0, 0.9).max((0.10 - t) * 5.0);
+    let m = if bone < 0.0 { mat::BONE } else { meat(d, -wave, pull, mat::MUSCLE) };
+    let mut out = (if d < 0.0 { m } else { mat::AIR }, d);
+    // gomito nudo e sperone
+    out = add(out, mat::BONE, p.distance(vec3(0.0, -l, 0.0)) - r * 0.62);
+    let (a, c) = (vec3(0.01, -l + 0.03, 0.0), vec3(r * 1.5, -l - r * 2.1, 0.0));
+    out = add(out, mat::BONE, horn(p, a, vec3(r * 1.0, -l - r * 0.5, 0.0), c, r * 0.48));
+    out
+}
+
+/// Lama: osso piatto a falce, tagliente dentro, con spuntoni sul dorso. Punta in (0, -l, 0).
+fn blade(p: Vec3, l: f32) -> (u8, f32) {
+    let t = (-p.y / l).clamp(0.0, 1.0);
+    // dorso curvo verso l'esterno
+    let mid = 0.115 * (t * PI).sin() * (1.0 - 0.25 * t);
+    let wide = (0.050 + 0.055 * (t * PI * 0.9).sin()) * (1.0 - t.powi(6)) + 0.010;
+    let thick = 0.040 * (1.0 - 0.55 * t) + 0.006;
+    let e = vec2(p.x - mid, p.z);
+    // losanga: due facce piane che si incontrano sul filo
+    let k = 1.0 / (1.0 / (wide * wide) + 1.0 / (thick * thick)).sqrt();
+    let edge = ((e.x / wide).abs() + (e.y / thick).abs() - 1.0) * k;
+    let d = edge.max(p.y).max(-p.y - l);
+    let mut out = (if d < 0.0 { mat::BONE } else { mat::AIR }, d);
+    out = add(out, mat::BONE, p.length() - 0.066);
+    // la carne risale ancora un po' lungo l'osso
+    let wave = strands(p.z.atan2(p.x), p.y, 5.0);
+    let cuff = cap(p, vec3(0.0, -0.02, 0.0), vec3(0.055, -0.24, 0.0), 0.060, 0.030) - wave * 0.008;
+    if out.1 > -0.012 && cuff < 0.0 {
+        out.0 = meat(cuff.max(-0.05), -wave, (-p.y * 4.5).clamp(0.2, 0.9), mat::MUSCLE);
+    }
+    out.1 = out.1.min(cuff);
+    for (t, s) in [(0.24, 0.15), (0.38, 0.13), (0.52, 0.10)] {
+        let x = 0.115 * (t * PI).sin() * (1.0 - 0.25 * t) + 0.05;
+        let a = vec3(x, -l * t, 0.0);
+        out = add(out, mat::BONE, horn(p, a, a + vec3(s * 0.6, 0.02, 0.0), a + vec3(s, s * 0.75, 0.0), 0.030));
+    }
+    out
+}
+
+/// Stampella: una punta d'osso appena curva. Punta in (0, -l, 0).
+fn spike(p: Vec3, l: f32) -> (u8, f32) {
+    let d = horn(p, Vec3::ZERO, vec3(0.10, -l * 0.5, 0.0), vec3(0.0, -l, 0.0), 0.058);
+    let mut out = (if d < 0.0 { mat::BONE } else { mat::AIR }, d);
+    out = add(out, mat::BONE, p.length() - 0.056);
+    let wave = strands(p.z.atan2(p.x), p.y, 5.0);
+    let cuff = cap(p, vec3(0.0, -0.02, 0.0), vec3(0.03, -0.17, 0.0), 0.052, 0.034) - wave * 0.007;
+    if out.1 > -0.012 && cuff < 0.0 {
+        out.0 = meat(cuff.max(-0.05), -wave, (-p.y * 6.0).clamp(0.2, 0.9), mat::MUSCLE);
+    }
+    out.1 = out.1.min(cuff);
+    let a = vec3(0.045, -l * 0.34, 0.0);
+    add(out, mat::BONE, horn(p, a, a + vec3(0.05, 0.01, 0.0), a + vec3(0.10, 0.07, 0.0), 0.024))
+}
+
+/// Le sei forme diverse; destra e sinistra sono la stessa, girata.
+fn shapes() -> &'static [Grid; 6] {
+    static MODEL: OnceLock<[Grid; 6]> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 6] = [
+            (vec3(-0.64, -0.32, -0.80), vec3(0.64, 0.64, 0.76), body),
+            (vec3(-0.36, -0.20, -0.60), vec3(0.36, 0.20, 0.12), jaw),
+            (vec3(-0.16, -0.84, -0.16), vec3(0.24, 0.16, 0.16), |p| upper(p, limb(0).up, 0.105)),
+            (vec3(-0.16, -0.64, -0.16), vec3(0.20, 0.12, 0.16), |p| upper(p, limb(2).up, 0.082)),
+            (vec3(-0.12, -1.28, -0.12), vec3(0.36, 0.12, 0.12), |p| blade(p, limb(0).low)),
+            (vec3(-0.12, -0.96, -0.12), vec3(0.20, 0.12, 0.12), |p| spike(p, limb(2).low)),
+        ];
+        std::thread::scope(|s| {
+            jobs.map(|(lo, hi, f)| s.spawn(move || Grid::sculpt(lo, hi, VOX, f))).map(|j| {
+                let mut g = j.join().unwrap();
+                g.tidy();
+                g
+            })
+        })
+    })
+}
+fn shape(b: Bit) -> &'static Grid {
+    let k = match b {
+        Bit::Body => 0,
+        Bit::Jaw => 1,
+        Bit::Up(k) => 2 + !is_blade(k) as usize,
+        Bit::Low(k) => 4 + !is_blade(k) as usize,
+    };
+    &shapes()[k]
+}
+
+// ---------------------------------------------------------------------- stato
+
+struct Piece {
+    body: Body,
+    /// Cubetti per fetta lungo la zampa, da intera.
+    rows0: Vec<usize>,
+}
+fn rows(g: &Grid) -> Vec<usize> {
+    let mut v = vec![0; g.dims.y as usize];
+    g.solid().for_each(|i| v[g.cell_of(i).y as usize] += 1);
+    v
+}
+
+#[derive(Clone, Copy, Default)]
+struct Foot {
+    at: Vec3,
+    from: Vec3,
+    up: bool,
+    /// Quanto osso resta sotto il ginocchio, in metri. 0 = zampa persa.
+    left: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    /// Fermo, solo in modalità bersaglio.
+    Idle,
+    Run,
+    /// Alza le lame (0 = tutte e due) prima di piantarle.
+    Raise(f32),
+    Stab {
+        blade: f32,
+        hit: bool,
+    },
+    Leap {
+        hit: bool,
+    },
+    Fall(f32),
+    Rise,
+    /// Per aria, gira su sé stesso.
+    Toss(f32),
+    /// Sulla schiena: le zampe annaspano finché non si rigira.
+    Flipped,
+}
+
+pub struct Flayed {
+    pub id: u32,
+    bits: [Option<Piece>; 14],
+    feet: [Foot; 6],
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub vel: Vec3,
+    kb: Vec3,
+    pub y: f32,
+    y_v: f32,
+    /// x rollio (positivo = alza il fianco destro), y beccheggio (positivo = alza il davanti).
+    tilt: Vec2,
+    tilt_v: Vec2,
+    /// Giro completo attorno all'asse lungo, quando vola o è sulla schiena.
+    roll: f32,
+    gape: f32,
+    gape_v: f32,
+    pub act: Act,
+    pub t: f32,
+    phase: f32,
+    cool: f32,
+    /// Aggiramento di un ostacolo: verso e secondi.
+    detour: (f32, f32),
+    pub mode: Mode,
+    /// Quanto corpo resta da consumare, 1..0.
+    pub pool: f32,
+    core0: usize,
+    pub alive: bool,
+    pub burning: bool,
+    seed: f32,
+    pub last: String,
+    /// Ostacolo basso sotto le zampe: un compagno caduto.
+    pub over: f32,
+    since_trip: f32,
+}
+
+fn damp(k: f32, dt: f32) -> f32 {
+    1.0 - (-k * dt).exp()
+}
+fn flat(v: Vec3) -> Vec3 {
+    vec3(v.x, 0.0, v.z)
+}
+/// Rotazione di un pezzo di zampa: -y lungo `down`, x verso `out`.
+fn along(down: Vec3, out: Vec3) -> Quat {
+    let y = -down;
+    let x = (out - y * out.dot(y)).normalize_or(y.any_orthonormal_vector());
+    Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)))
+}
+/// Ginocchio e punta di una zampa di due pezzi che vuole arrivare a `foot`.
+fn bend(hip: Vec3, foot: Vec3, a: f32, b: f32, pole: Vec3) -> (Vec3, Vec3) {
+    let d = foot - hip;
+    let dir = d.normalize_or(Vec3::NEG_Y);
+    let l = d.length().clamp((a - b).abs() + 0.03, a + b - 0.01);
+    let x = (a * a - b * b + l * l) / (2.0 * l);
+    let h = (a * a - x * x).max(0.0).sqrt();
+    let up = (pole - dir * pole.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+    (hip + dir * x + up * h, hip + dir * l)
+}
+
+impl Flayed {
+    pub fn new(pos: Vec3, yaw: f32, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Flayed {
+        let bits = BITS.map(|b| {
+            *ids += 1;
+            let grid = shape(b).clone();
+            Some(Piece { rows0: rows(&grid), body: Body::new(*ids, grid, Pose::identity()) })
+        });
+        let mut f = Flayed {
+            id: bits[0].as_ref().unwrap().body.id,
+            core0: shape(Bit::Body).count_of(|m, _| m == mat::HEART),
+            bits,
+            feet: Default::default(),
+            pos,
+            yaw,
+            vel: Vec3::ZERO,
+            kb: Vec3::ZERO,
+            y: TALL,
+            y_v: 0.0,
+            tilt: Vec2::ZERO,
+            tilt_v: Vec2::ZERO,
+            roll: 0.0,
+            gape: 0.2,
+            gape_v: 0.0,
+            act: Act::Idle,
+            t: 0.0,
+            phase: rng.f(),
+            cool: 0.6 + rng.f(),
+            detour: (1.0, 0.0),
+            mode,
+            pool: 1.0,
+            alive: true,
+            burning: false,
+            seed: rng.f() * 50.0,
+            last: String::new(),
+            over: 0.0,
+            since_trip: 9.0,
+        };
+        for k in 0..6 {
+            f.feet[k].left = limb(k).low;
+            let at = f.rest(k);
+            (f.feet[k].at, f.feet[k].from) = (at, at);
+        }
+        f.place();
+        for b in f.bits.iter_mut().flatten() {
+            b.body.prev = b.body.pose;
+        }
+        f
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
+        self.bits.iter().flatten().map(|b| &b.body)
+    }
+    pub fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Body> {
+        self.bits.iter_mut().flatten().map(|b| &mut b.body)
+    }
+    pub fn part(&self, b: Bit) -> Option<&Body> {
+        self.bits[b.id()].as_ref().map(|p| &p.body)
+    }
+    pub fn center(&self) -> Vec3 {
+        vec3(self.pos.x, self.y, self.pos.z)
+    }
+    pub fn forward(&self) -> Vec3 {
+        vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
+    }
+    /// Quanto è buona una zampa: 1 intera, 0 persa.
+    pub fn leg(&self, k: usize) -> f32 {
+        let q = self.feet[k].left / limb(k).low;
+        if q < 0.25 { 0.0 } else { q }
+    }
+    fn legs(&self) -> f32 {
+        (0..6).map(|k| self.leg(k)).sum::<f32>() / 6.0
+    }
+    pub fn down(&self) -> bool {
+        matches!(self.act, Act::Fall(_) | Act::Flipped)
+    }
+    fn airborne(&self) -> bool {
+        matches!(self.act, Act::Leap { .. } | Act::Toss(_))
+    }
+    fn set(&mut self, a: Act) {
+        self.act = a;
+        self.t = 0.0;
+    }
+    fn say(&mut self, out: &mut Out, s: &str) {
+        self.last = s.to_string();
+        out.ev.push(Ev::Label(s.to_string()));
+    }
+    /// Dove vorrebbe appoggiare la zampa `k`.
+    fn rest(&self, k: usize) -> Vec3 {
+        let l = limb(k);
+        let near = 0.45 + 0.55 * self.leg(k);
+        let hip = vec3(l.hip.x, 0.0, l.hip.z);
+        self.pos + Quat::from_rotation_y(self.yaw) * (hip + (l.rest - hip) * near)
+    }
+
+    // ------------------------------------------------------------------ danni
+
+    pub fn raycast(&self, o: Vec3, d: Vec3, max: f32) -> Option<(f32, Bit, Vec3, u8)> {
+        // lontano dal corpo non c'è niente da guardare
+        let c = self.center() - o;
+        if (c - d * c.dot(d).max(0.0)).length() > 2.2 {
+            return None;
+        }
+        let mut best: Option<(f32, Bit, Vec3, u8)> = None;
+        for b in BITS {
+            let Some(p) = &self.bits[b.id()] else { continue };
+            let lim = best.map_or(max, |b| b.0);
+            if let Some(h) = super::voxel::raycast_world(&p.body.grid, &p.body.pose, o, d, lim) {
+                best = Some((h.t, b, p.body.pose.rotation * h.normal, p.body.grid.get(h.cell)));
+            }
+        }
+        best
+    }
+
+    pub fn damage(&mut self, bit: Bit, at: Vec3, dir: Vec3, shot: &Shot, rng: &mut Rng, out: &mut Out) {
+        if !self.alive {
+            return;
+        }
+        let c = at + dir * shot.radius * 0.45;
+        for b in BITS {
+            let Some(p) = &mut self.bits[b.id()] else { continue };
+            let pose = p.body.pose;
+            let local = pose.inverse_transform_point(c);
+            let d = pose.rotation.inverse() * dir;
+            if shot.heat > 0.0 {
+                p.body.grid.warm(local, shot.radius * 3.0, shot.heat);
+            }
+            // le ossa su cui cammina sono dense: servono più colpi di quanti ne farebbe pensare lo spessore
+            let power = shot.power * if matches!(b, Bit::Low(_)) { 0.6 } else { 1.0 };
+            let gone = p.body.grid.strike(local, d, shot.radius, power, shot.pierce);
+            if gone.is_empty() {
+                continue;
+            }
+            self.pool -= gone.len() as f32 * if b == Bit::Body { WEAR_BODY } else { WEAR_LIMB };
+            out.ev.push(Ev::Voxels {
+                cells: gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect(),
+                size: VOX,
+                dir,
+                force: shot.force,
+            });
+        }
+        self.pool -= shot.force * 0.020;
+
+        // contraccolpo: si storce tutto, ma le zampe continuano
+        let f = shot.force.powf(0.6);
+        let t = Quat::from_rotation_y(-self.yaw) * (at - self.center()).cross(dir * f);
+        self.tilt_v += vec2(t.z, t.x) * 2.6;
+        self.kb += flat(dir) * shot.force * 0.42;
+        if let Bit::Up(k) | Bit::Low(k) = bit {
+            // la zampa scarta
+            self.feet[k].at += flat(dir) * 0.10 * f;
+        }
+        if bit == Bit::Jaw {
+            self.gape_v += 6.0 * f;
+        }
+        self.shed(dir, shot.force, rng, out);
+        if self.alive && shot.force > 3.0 && self.act != Act::Idle && matches!(self.act, Act::Leap { .. }) {
+            self.say(out, "Preso in volo: si capovolge");
+            self.toss(dir * 3.0 + Vec3::Y * 1.5, rng, out);
+        }
+    }
+
+    /// Cosa si è staccato, e come reagisce.
+    fn shed(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        let vel = self.vel * 0.7 + self.kb + dir * (1.0 + force * 0.6) + Vec3::Y * (1.4 + force * 0.3);
+        let mut lost: Vec<Bit> = vec![];
+        for b in BITS {
+            let Some(p) = &mut self.bits[b.id()] else { continue };
+            if p.body.grid.rev == 1 {
+                continue;
+            }
+            let g = &mut p.body.grid;
+            // una fetta assottigliata cede, e porta via tutto ciò che sta sotto
+            if matches!(b, Bit::Low(_) | Bit::Up(_)) {
+                let now = rows(g);
+                for y in 1..now.len() - 1 {
+                    if now[y] > 0 && now[y] * 100 < p.rows0[y] * 45 {
+                        let cells: Vec<usize> = g.solid().filter(|&i| g.cell_of(i).y == y as i32).collect();
+                        let pose = p.body.pose;
+                        let gone = cells.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i]));
+                        out.ev.push(Ev::Voxels { cells: gone.collect(), size: VOX, dir, force });
+                        cells.into_iter().for_each(|i| _ = g.remove(i));
+                    }
+                }
+            }
+            let near = |cs: &[usize]| cs.iter().filter(|&&i| g.center(g.cell_of(i)).length() < 0.15).count();
+            let comps = g.components();
+            let main = match b {
+                Bit::Body => (!comps.is_empty()).then_some(0),
+                _ => (0..comps.len()).map(|i| (near(&comps[i]), i)).max().filter(|(n, _)| *n >= 8).map(|(_, i)| i),
+            };
+            let pose = p.body.pose;
+            for (i, cells) in comps.iter().enumerate() {
+                if Some(i) == main {
+                    continue;
+                }
+                if cells.len() < 14 {
+                    let gone = cells.iter().map(|&k| (pose.transform_point(g.center(g.cell_of(k))), g.cells[k]));
+                    out.ev.push(Ev::Voxels { cells: gone.collect(), size: VOX, dir, force });
+                    cells.iter().for_each(|&k| _ = g.remove(k));
+                } else {
+                    let ang = vec3(rng.s(), rng.s(), rng.s()) * (5.0 + force);
+                    out.groups.push(Group { items: vec![(g.extract(cells), pose)], links: vec![], vel, ang });
+                }
+            }
+            if main.is_none() {
+                self.bits[b.id()] = None;
+                lost.push(b);
+            }
+        }
+        // chi resta senza attacco segue
+        for k in 0..6 {
+            let hip = limb(k).hip;
+            let held = self.bits[0].as_ref().map_or(0, |b| b.body.grid.count_of(|_, p| p.distance(hip) < 0.15));
+            let held0 = shape(Bit::Body).count_of(|_, p| p.distance(hip) < 0.15);
+            let torn = held * 100 < held0 * 35;
+            if self.bits[Bit::Up(k).id()].is_none() || torn {
+                let mut g = Group { items: vec![], links: vec![], vel, ang: vec3(rng.s(), rng.s(), rng.s()) * 6.0 };
+                self.take_leg(k, None, &mut g);
+                if !g.items.is_empty() {
+                    lost.push(Bit::Up(k));
+                    out.groups.push(g);
+                }
+            }
+        }
+        // quanto osso resta sotto ogni ginocchio
+        let mut broken = vec![];
+        for k in 0..6 {
+            let now = self.bits[Bit::Low(k).id()].as_ref().map_or(0.0, |p| {
+                let g = &p.body.grid;
+                let y = g.solid().map(|i| g.cell_of(i).y).min().unwrap_or(0);
+                -(g.origin.y + y as f32 * VOX)
+            });
+            let now = now.clamp(0.0, limb(k).low);
+            if now < self.feet[k].left - 0.10 {
+                broken.push((k, now));
+            }
+            self.feet[k].left = self.feet[k].left.min(now);
+        }
+        if let Some(b) = &self.bits[0] {
+            let core = b.body.grid.count_of(|m, _| m == mat::HEART);
+            if core * 100 < self.core0 * 78 {
+                self.say(out, "Nucleo spaccato: scoppia mentre ancora corre");
+                self.die(true, rng, out);
+                return;
+            }
+        }
+        for (k, _) in &broken {
+            self.pool -= if is_blade(*k) { 0.09 } else { 0.06 };
+        }
+        if self.pool <= 0.0 || self.bits[0].is_none() {
+            self.say(out, "Corpo consumato: le zampe cedono tutte insieme");
+            self.die(false, rng, out);
+            return;
+        }
+        if lost.contains(&Bit::Jaw) {
+            out.ev.push(Ev::Severed(self.center()));
+            self.say(out, "Mandibola strappata: il nucleo resta scoperto");
+        }
+        for (k, now) in broken {
+            self.on_break(k, now, dir, rng, out);
+        }
+    }
+
+    fn on_break(&mut self, k: usize, now: f32, dir: Vec3, rng: &mut Rng, out: &mut Out) {
+        let s = side(k);
+        out.ev.push(Ev::Severed(self.center()));
+        out.ev.push(Ev::Sound(Snd::Crack, self.feet[k].at, 1.0));
+        let stump = now > limb(k).low * 0.25;
+        let legs = (0..6).filter(|k| self.leg(*k) > 0.0).count();
+        let same = (0..6).filter(|j| side(*j) == s && self.leg(*j) > 0.0).count();
+        let blades = (0..2).filter(|k| self.leg(*k) > 0.0).count();
+        let msg = match (is_blade(k), stump) {
+            _ if legs == 0 => "Senza più ossa: si trascina di pancia, a scatti di muscolo",
+            _ if same == 0 => "Un fianco senza zampe: striscia girando su sé stesso",
+            (true, true) => "Lama spezzata: ora infilza col moncone",
+            (true, false) if blades == 0 => "Tutte e due le lame perse: si butta a morsi",
+            (true, false) => "Lama persa: attacca con quella rimasta",
+            (false, true) => "Osso spezzato: crolla, si rialza sul moncone e zoppica",
+            (false, false) => "Zampa persa: crolla e riparte su quelle rimaste",
+        };
+        self.say(out, msg);
+        // la corsa finisce per terra dal lato che non regge più
+        let speed = flat(self.vel).length();
+        self.tilt_v += vec2(-s * 5.0, if k / 2 == 2 { 1.5 } else { -4.0 }) * (0.5 + speed * 0.15);
+        self.yaw += -s * 0.15 * (0.5 + rng.f());
+        self.kb += flat(dir) * 0.6;
+        match self.act {
+            Act::Toss(_) | Act::Flipped | Act::Leap { .. } => {}
+            Act::Fall(d) => self.act = Act::Fall((d + 0.15).min(1.1)),
+            _ => self.set(Act::Fall(0.42 + 0.05 * speed)),
+        }
+    }
+
+    /// Inciampa in qualcosa davanti a sé.
+    pub fn trip(&mut self, rng: &mut Rng, out: &mut Out) {
+        if self.since_trip < 2.0 || !matches!(self.act, Act::Run | Act::Raise(_)) {
+            return;
+        }
+        self.since_trip = 0.0;
+        if rng.f() < 0.35 {
+            self.say(out, "Inciampa sul compagno e gli vola sopra");
+            let f = self.vel * 0.8;
+            self.toss(f + Vec3::Y * 3.4, rng, out);
+        } else {
+            self.say(out, "Inciampa sul compagno caduto");
+            self.tilt_v += vec2(rng.s() * 5.0, -7.0);
+            self.set(Act::Fall(0.45 + 0.3 * rng.f()));
+        }
+    }
+
+    /// Lanciato in aria da un'esplosione o da un inciampo.
+    pub fn toss(&mut self, v: Vec3, rng: &mut Rng, out: &mut Out) {
+        if !self.alive {
+            return;
+        }
+        self.vel = flat(v);
+        self.kb = Vec3::ZERO;
+        self.y_v = v.y.max(1.5);
+        let spin = (3.5 + 3.0 * rng.f()) * if rng.f() < 0.5 { -1.0 } else { 1.0 };
+        self.set(Act::Toss(spin));
+        out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.6));
+    }
+
+    /// Fuoco sul corpo. Restituisce dove far vedere le fiamme.
+    pub fn blaze(&mut self, dt: f32, rng: &mut Rng, out: &mut Out) -> Vec<Vec3> {
+        let (mut flames, mut eaten, mut hot) = (vec![], false, 0);
+        for b in BITS {
+            let Some(p) = &mut self.bits[b.id()] else { continue };
+            if !p.body.grid.burning() {
+                continue;
+            }
+            hot += p.body.grid.embers();
+            let was = p.body.grid.count;
+            let (at, gone) = p.body.grid.burn(dt, 0.30);
+            self.pool -= (was - p.body.grid.count) as f32 * WEAR_BODY;
+            let pose = p.body.pose;
+            flames.extend(at.iter().take(2).map(|p| pose.transform_point(*p)));
+            eaten |= gone;
+        }
+        if hot > 60 && !self.burning {
+            self.burning = true;
+            self.say(out, "In fiamme: non si ferma, corre più forte");
+            out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.7));
+        }
+        self.burning &= hot > 0;
+        if self.burning {
+            self.pool -= dt * 0.12;
+        }
+        if eaten || self.pool <= 0.0 {
+            self.shed(Vec3::NEG_Y, 0.5, rng, out);
+        }
+        flames
+    }
+
+    fn take_leg(&mut self, k: usize, root: Option<usize>, g: &mut Group) {
+        let l = limb(k);
+        let up = self.bits[Bit::Up(k).id()].take().map(|p| {
+            g.items.push((p.body.grid, p.body.pose));
+            let me = g.items.len() - 1;
+            if let Some(r) = root {
+                g.links.push((r, me, l.hip, Vec3::ZERO));
+            }
+            me
+        });
+        if let Some(p) = self.bits[Bit::Low(k).id()].take() {
+            g.items.push((p.body.grid, p.body.pose));
+            if let Some(u) = up {
+                g.links.push((u, g.items.len() - 1, vec3(0.0, -l.up, 0.0), Vec3::ZERO));
+            }
+        }
+    }
+
+    /// Il corpo passa alla fisica con lo slancio che aveva. `burst`: si apre dal nucleo.
+    fn die(&mut self, burst: bool, rng: &mut Rng, out: &mut Out) {
+        self.alive = false;
+        let c = self.center();
+        out.ev.push(Ev::Died(c, burst));
+        out.ev.push(Ev::Sound(if burst { Snd::Splat } else { Snd::Groan }, c, 1.0));
+        let v = self.vel + self.kb;
+        let side = Quat::from_rotation_y(self.yaw) * Vec3::X;
+        // il davanti si pianta e il resto gli rotola sopra
+        let ang = side * -flat(v).length() * 0.9 + Vec3::Y * rng.s() * 2.0;
+        let mut g = Group { items: vec![], links: vec![], vel: v + Vec3::Y * 1.2, ang };
+        let Some(mut b) = self.bits[0].take() else { return };
+        if burst {
+            let pose = b.body.pose;
+            let gone = b.body.grid.carve(vec3(0.0, 0.0, -0.36), 0.36, 3.0);
+            out.ev.push(Ev::Burst(c));
+            out.ev.push(Ev::Voxels {
+                cells: gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect(),
+                size: VOX,
+                dir: Vec3::Y,
+                force: 7.0,
+            });
+            // il corpo può essersi aperto in più pezzi
+            for cells in b.body.grid.components() {
+                if cells.len() > 40 {
+                    let d = vec3(rng.s(), 0.8 + rng.f(), rng.s()) * 2.4;
+                    let ang = vec3(rng.s(), rng.s(), rng.s()) * 7.0;
+                    let items = vec![(b.body.grid.extract(&cells), pose)];
+                    out.groups.push(Group { items, links: vec![], vel: v + d, ang });
+                }
+            }
+            for k in 0..6 {
+                let mut g = Group { items: vec![], links: vec![], vel: Vec3::ZERO, ang: Vec3::ZERO };
+                self.take_leg(k, None, &mut g);
+                let l = limb(k);
+                let away = Quat::from_rotation_y(self.yaw) * vec3(l.hip.x, 0.0, l.hip.z).normalize_or(Vec3::X);
+                g.vel = v + away * (2.5 + 2.5 * rng.f()) + Vec3::Y * (2.0 + 2.5 * rng.f());
+                g.ang = vec3(rng.s(), rng.s(), rng.s()) * 9.0;
+                if !g.items.is_empty() {
+                    out.groups.push(g);
+                }
+            }
+            if let Some(j) = self.bits[1].take() {
+                let vel = v + self.forward() * 3.0 + Vec3::Y * 3.0;
+                let ang = side * 9.0;
+                out.groups.push(Group { items: vec![(j.body.grid, j.body.pose)], links: vec![], vel, ang });
+            }
+            return;
+        }
+        g.items.push((b.body.grid, b.body.pose));
+        if let Some(j) = self.bits[1].take() {
+            g.items.push((j.body.grid, j.body.pose));
+            g.links.push((0, 1, JAW, Vec3::ZERO));
+        }
+        for k in 0..6 {
+            self.take_leg(k, Some(0), &mut g);
+        }
+        out.groups.push(g);
+    }
+
+    // ------------------------------------------------------ mente e movimento
+
+    /// `player`: posizione di chi insegue. Le ferite che gli fa finiscono in `out.hurt`.
+    pub fn update(&mut self, dt: f32, player: Vec3, walls: &dyn WallProbe, rng: &mut Rng, out: &mut Out) {
+        if !self.alive {
+            return;
+        }
+        self.bodies_mut().for_each(|b| b.prev = b.pose);
+        self.t += dt;
+        self.cool -= dt;
+        self.since_trip += dt;
+        self.detour.1 -= dt;
+        let time = self.t + self.seed;
+
+        let to = flat(player - self.pos);
+        let dist = to.length();
+        let legs = self.legs();
+        let fwd = self.forward();
+        let blades = [self.leg(0), self.leg(1)];
+        let reach = 1.35 + 0.55 * blades[0].max(blades[1]);
+        // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
+        let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
+        let mut pace = (0.55 + PACE * legs.powf(1.4) * 0.76f32.powi(lame)) * if self.burning { 1.25 } else { 1.0 };
+        let mut turn = 3.2 + 3.0 * legs;
+        let mut grip = 7.0;
+        let mut gape = 0.28 + 0.10 * (time * 9.0).sin() * (self.mode == Mode::Fight) as i32 as f32;
+
+        match self.act {
+            Act::Idle => {
+                pace = 0.0;
+                gape = 0.16 + 0.10 * (time * 1.7).sin().max(0.0);
+                if self.mode == Mode::Fight {
+                    self.set(Act::Run);
+                    out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.5));
+                }
+            }
+            Act::Run => {
+                if self.mode == Mode::Dummy {
+                    self.set(Act::Idle);
+                } else if dist < reach && self.cool <= 0.0 {
+                    let one = blades[0] > 0.0 && blades[1] > 0.0 && rng.f() < 0.55;
+                    let s = match (blades[0] > 0.0, blades[1] > 0.0) {
+                        (true, true) if one => rng.s().signum(),
+                        (true, false) => -1.0,
+                        (false, true) => 1.0,
+                        _ => 0.0,
+                    };
+                    self.set(Act::Raise(s));
+                } else if (3.2..5.6).contains(&dist)
+                    && legs > 0.8
+                    && self.cool <= 0.0
+                    && fwd.dot(to / dist) > 0.92
+                    && rng.f() < 1.6 * dt
+                {
+                    self.set(Act::Leap { hit: false });
+                    self.y_v = 4.4;
+                    self.vel = to / dist * (dist / 0.62).min(8.0);
+                    out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
+                }
+            }
+            Act::Raise(b) => {
+                // continua a venire avanti anche mentre carica il colpo
+                pace *= 0.35;
+                gape = 0.85;
+                self.tilt_v.y += 9.0 * dt;
+                if self.t > if b == 0.0 { 0.36 } else { 0.24 } {
+                    self.set(Act::Stab { blade: b, hit: false });
+                    out.ev.push(Ev::Sound(Snd::Whoosh, self.center(), 0.7));
+                }
+            }
+            Act::Stab { blade, hit } => {
+                pace *= if self.t < 0.12 { 1.2 } else { 0.15 };
+                turn *= 0.4;
+                gape = if self.t < 0.10 { 0.9 } else { 0.05 };
+                if !hit && self.t > 0.08 {
+                    self.act = Act::Stab { blade, hit: true };
+                    self.tilt_v.y -= 3.5;
+                    let at = self.center() + fwd * 1.2;
+                    out.ev.push(Ev::Thud(vec3(at.x, 0.0, at.z), 2.5));
+                    if dist < reach + 0.25 && fwd.dot(to / dist.max(0.01)) > 0.4 && player.y < 1.2 {
+                        let k = blades[0].max(blades[1]);
+                        let both = if blade == 0.0 && blades[0] > 0.0 && blades[1] > 0.0 { 1.4 } else { 1.0 };
+                        out.hurt.push((fwd * 3.0 + Vec3::Y * 1.5, (5.0 + 8.0 * k) * both));
+                        out.ev.push(Ev::Sound(Snd::Flesh, player + Vec3::Y, 1.0));
+                    }
+                }
+                if self.t > 0.42 {
+                    self.cool = 0.35 + 0.5 * rng.f();
+                    self.set(Act::Run);
+                }
+            }
+            Act::Leap { hit } => {
+                gape = 0.9;
+                turn = 0.5;
+                grip = 0.0;
+                if !hit && self.t > 0.25 && dist < 1.3 && (player.y - self.y).abs() < 1.6 {
+                    self.act = Act::Leap { hit: true };
+                    out.hurt.push((flat(self.vel).normalize_or(fwd) * 5.0 + Vec3::Y * 2.0, 14.0));
+                    self.vel *= 0.3;
+                }
+            }
+            Act::Fall(d) => {
+                // scivola per inerzia raspando con ciò che gli resta
+                pace *= 0.12;
+                grip = 2.6;
+                turn = 0.6;
+                gape = 0.7;
+                if self.t > d {
+                    self.set(Act::Rise);
+                }
+            }
+            Act::Rise => {
+                pace *= 0.45;
+                if self.t > 0.28 {
+                    self.set(if self.mode == Mode::Fight { Act::Run } else { Act::Idle });
+                }
+            }
+            Act::Toss(spin) => {
+                grip = 0.0;
+                turn = 0.0;
+                gape = 0.8;
+                self.roll += spin * dt;
+            }
+            Act::Flipped => {
+                pace = 0.0;
+                grip = 3.0;
+                turn = 0.0;
+                gape = 0.4 + 0.4 * (time * 14.0).sin();
+                self.roll += (wrap(PI - self.roll) + 0.25 * (time * 11.0).sin()) * damp(9.0, dt);
+                if self.t > 0.95 {
+                    // colpo di reni
+                    self.y_v = 3.2;
+                    self.set(Act::Rise);
+                }
+            }
+        }
+        if self.mode == Mode::Dummy {
+            pace = 0.0;
+        }
+
+        // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
+        let mut dir = to.normalize_or(fwd);
+        if dist > 2.5 {
+            let a = ((self.seed * 7.3).sin() * 0.5 + (time * 0.9).sin() * 0.25) * (dist / 9.0).min(1.0);
+            dir = Quat::from_rotation_y(a) * dir;
+        }
+        if self.detour.1 > 0.0 {
+            dir = Quat::from_rotation_y(self.detour.0 * 1.25) * dir;
+        }
+        let mut lean = 0.0;
+        if self.mode == Mode::Fight {
+            // senza zampe da un lato, le altre lo fanno girare
+            let (l, r) = [0, 1].map(|s| (0..3).map(|k| self.leg(k * 2 + s)).sum::<f32>() / 3.0).into();
+            if legs > 0.0 && !self.airborne() {
+                lean = (r - l) * (time * 5.0).sin().max(0.0) * 2.2;
+            }
+            let err = wrap((-dir.x).atan2(-dir.z) - self.yaw);
+            self.yaw = wrap(self.yaw + (err.clamp(-1.0, 1.0) * turn + lean) * dt);
+        }
+        let fwd = self.forward();
+        // spinta a scatti: un colpo per ogni appoggio
+        let beat = if legs > 0.0 { 0.70 + 0.60 * (self.phase * TAU * 2.0).sin().abs() } else { crawl(time) };
+        let straight = fwd.dot(dir).clamp(0.25, 1.0);
+        let near = if dist < 1.0 { 0.0 } else { 1.0 };
+        let want = fwd * pace * beat * straight * near;
+        self.vel += (want - self.vel) * damp(grip, dt);
+        self.kb *= 1.0 - damp(6.0, dt);
+        self.pos += (self.vel + self.kb) * dt;
+
+        // muri: ci scivola lungo; se è fermo contro, gira al largo
+        if let Some((push, _)) = walls.probe(self.pos, 0.55, 0.12, 1.1) {
+            self.pos += push;
+            let n = flat(push).normalize_or_zero();
+            let into = -self.vel.dot(n);
+            if into > 0.0 {
+                if self.airborne() && into > 3.0 {
+                    out.ev.push(Ev::Sound(Snd::Thud, self.pos, 0.8));
+                }
+                self.vel += n * into;
+                if self.detour.1 <= 0.0 && into > 0.5 {
+                    // dal lato verso cui già tendeva
+                    let s = (Quat::from_rotation_y(PI * 0.5) * n).dot(dir);
+                    self.detour = (if s > 0.0 { 1.0 } else { -1.0 }, 0.7 + 0.5 * rng.f());
+                    if n.cross(dir).y.abs() < 0.2 {
+                        self.detour.0 = (self.seed * 3.1).sin().signum();
+                    }
+                }
+            }
+        }
+
+        self.settle(dt, rng, out);
+        self.walk(dt, out);
+        // mandibola a molla: sobbalza coi passi e coi colpi
+        self.gape_v += ((gape - self.gape) * 160.0 - self.gape_v * 11.0) * dt;
+        self.gape = (self.gape + self.gape_v * dt).clamp(-0.05, 1.1);
+        self.place();
+    }
+
+    /// Altezza e inclinazione: le decide l'osso che resta sotto ogni angolo.
+    fn settle(&mut self, dt: f32, rng: &mut Rng, out: &mut Out) {
+        let q: [f32; 6] = std::array::from_fn(|k| self.leg(k));
+        let (l, r) = ((q[0] + q[2] + q[4]) / 3.0, (q[1] + q[3] + q[5]) / 3.0);
+        let (front, back) = ((q[0] + q[1]) * 0.5, (q[2] + q[3] + q[4] + q[5]) * 0.25);
+        let mut tilt = vec2((r - l) * 0.55, (front - back) * 0.38);
+        let mean = (l + r) * 0.5;
+        let mut high = 0.30 + (TALL - 0.30) * mean.powf(1.3);
+        let speed = flat(self.vel).length();
+        let step = self.phase * TAU;
+        tilt += vec2(step.sin() * 0.06, (step * 2.0).sin() * 0.045) * (speed / 3.0).min(1.3);
+        high += (step * 2.0).cos().abs() * 0.05 * (speed / 3.0).min(1.0);
+        let mut k = 130.0;
+        match self.act {
+            Act::Fall(_) => {
+                high = 0.26;
+                tilt = vec2(tilt.x * 1.2, -0.10);
+                k = 70.0;
+            }
+            Act::Rise => k = 90.0,
+            Act::Raise(b) => {
+                tilt += vec2(-b * 0.12, if front > 0.0 { 0.42 } else { 0.25 });
+                high += 0.08;
+            }
+            Act::Stab { .. } if self.t < 0.2 => {
+                tilt.y -= 0.24;
+                high -= 0.10;
+            }
+            Act::Leap { .. } => tilt = vec2(0.0, (self.y_v * 0.09).clamp(-0.3, 0.35)),
+            Act::Idle => high += 0.012 * ((self.t + self.seed) * 2.1).sin(),
+            _ => {}
+        }
+        self.tilt_v += ((tilt - self.tilt) * k - self.tilt_v * 13.0) * dt;
+        self.tilt += self.tilt_v * dt;
+        self.tilt = self.tilt.clamp(Vec2::splat(-0.75), Vec2::splat(0.75));
+        // la pancia non entra nel terreno
+        high = high.max(0.24 + self.tilt.x.abs() * 0.22 + self.tilt.y.abs() * 0.28) + self.over;
+
+        if self.airborne() || self.y_v > 0.0 {
+            self.y_v -= 13.0 * dt;
+            self.y += self.y_v * dt;
+            let floor = if matches!(self.act, Act::Toss(_)) { 0.34 } else { high * 0.8 };
+            if self.y <= floor && self.y_v < 0.0 {
+                let hard = -self.y_v;
+                self.y = floor;
+                self.y_v = 0.0;
+                out.ev.push(Ev::Thud(self.pos, hard));
+                out.ev.push(Ev::Sound(Snd::Thud, self.pos, (hard / 6.0).min(1.0)));
+                match self.act {
+                    Act::Toss(_) if wrap(self.roll).abs() > 1.4 => {
+                        self.say(out, "Atterra sulla schiena: annaspa e si rigira");
+                        self.set(Act::Flipped);
+                    }
+                    Act::Toss(_) => self.set(Act::Fall(0.35 + 0.2 * rng.f())),
+                    Act::Leap { .. } => {
+                        self.cool = 0.8 + rng.f();
+                        self.set(Act::Run);
+                    }
+                    _ => {}
+                }
+            }
+        } else if self.act == Act::Flipped {
+            self.y += (0.30 - self.y) * damp(14.0, dt);
+        } else {
+            let k = if high < self.y { 15.0 } else { 11.0 };
+            self.y += (high - self.y) * damp(k, dt);
+        }
+        if !matches!(self.act, Act::Toss(_) | Act::Flipped) {
+            self.roll = wrap(self.roll) * (1.0 - damp(11.0, dt));
+        }
+    }
+
+    /// Le zampe: ognuna sta piantata mentre il corpo ci passa sopra, poi scatta avanti.
+    fn walk(&mut self, dt: f32, out: &mut Out) {
+        let speed = flat(self.vel).length();
+        let off = (0..6).any(|k| self.leg(k) > 0.0 && self.feet[k].at.distance(self.rest(k)) > 0.20);
+        let rate = if speed > 0.4 { (speed / STRIDE).max(1.3) } else { 2.2 * off as i32 as f32 };
+        self.phase = (self.phase + rate * dt).fract();
+        let time = self.t + self.seed * 3.0;
+        let root = Pose::from_parts(self.center(), self.spin());
+        let lead = self.vel * (0.25 / rate.max(1.3));
+        for k in 0..6 {
+            let l = limb(k);
+            let rest = self.rest(k);
+            let s = side(k);
+            let f = k as f32;
+            // zampe che non camminano: colpo, volo, sulla schiena
+            let free = match self.act {
+                Act::Raise(b) if is_blade(k) && (b == 0.0 || b == s) => {
+                    Some((root.transform_point(vec3(s * 0.50, 0.62, -0.95)), 16.0))
+                }
+                Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < 0.30 => {
+                    let far = self.pos + self.forward() * 1.62 + Quat::from_rotation_y(self.yaw) * Vec3::X * s * 0.16;
+                    Some((vec3(far.x, 0.02, far.z), 42.0))
+                }
+                Act::Leap { .. } => {
+                    let p =
+                        if is_blade(k) { vec3(s * 0.42, 0.18, -1.45) } else { l.rest + vec3(-s * 0.25, -0.38, 0.45) };
+                    Some((root.transform_point(p), 14.0))
+                }
+                Act::Toss(_) | Act::Flipped => {
+                    let w = time * 17.0 + f * 1.9;
+                    let p =
+                        vec3(l.rest.x, -0.55, l.rest.z) + vec3(w.sin() * 0.16, (w * 1.3).cos() * 0.22, w.cos() * 0.22);
+                    Some((root.transform_point(p), 18.0))
+                }
+                Act::Fall(_) => {
+                    // raspa il terreno per rimettersi su
+                    let w = time * 13.0 + f * 2.1;
+                    let p = rest + Quat::from_rotation_y(self.yaw) * vec3(s * 0.12, 0.0, w.sin() * 0.22);
+                    Some((p + Vec3::Y * w.cos().max(0.0) * 0.22, 14.0))
+                }
+                _ => None,
+            };
+            let u = (self.phase - l.beat).rem_euclid(1.0) * 2.0;
+            let foot = &mut self.feet[k];
+            if let Some((p, pull)) = free {
+                foot.at += (p - foot.at) * damp(pull, dt);
+                foot.up = true;
+                foot.from = foot.at;
+                continue;
+            }
+            if u < 1.0 && rate > 0.0 {
+                if !foot.up {
+                    foot.up = true;
+                    foot.from = foot.at;
+                }
+                // scatto: quasi tutto il movimento nella prima metà
+                let e = 1.0 - (1.0 - u).powi(3);
+                let lift = if is_blade(k) { 0.34 } else { 0.24 };
+                foot.at = foot.from.lerp(rest + lead, e);
+                foot.at.y = foot.from.y * (1.0 - e) + (u * PI).sin() * lift;
+            } else {
+                if foot.up {
+                    foot.up = false;
+                    if speed > 1.0 && is_blade(k) && foot.left > 0.3 {
+                        out.ev.push(Ev::Step(foot.at, 0.35));
+                    }
+                }
+                foot.at.y += (-SINK - foot.at.y) * damp(30.0, dt);
+            }
+        }
+    }
+
+    fn spin(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+            * Quat::from_rotation_z(self.tilt.x + self.roll)
+            * Quat::from_rotation_x(self.tilt.y)
+    }
+
+    /// Mette ogni pezzo al suo posto.
+    fn place(&mut self) {
+        let root = Pose::from_parts(self.center(), self.spin());
+        let mut set = |b: Bit, p: Pose| {
+            if let Some(q) = &mut self.bits[b.id()] {
+                q.body.pose = p;
+            }
+        };
+        set(Bit::Body, root);
+        set(Bit::Jaw, Pose::from_parts(root.transform_point(JAW), root.rotation * Quat::from_rotation_x(-self.gape)));
+        for k in 0..6 {
+            let l = limb(k);
+            let hip = root.transform_point(l.hip);
+            let low = self.feet[k].left.max(0.12);
+            let pole = root.rotation * vec3(side(k) * 0.75, 1.0, if k / 2 == 2 { 0.35 } else { 0.0 });
+            let (knee, tip) = bend(hip, self.feet[k].at, l.up, low, pole);
+            let out = root.rotation * vec3(side(k), 0.6, 0.0);
+            set(Bit::Up(k), Pose::from_parts(hip, along((knee - hip).normalize_or(Vec3::NEG_Y), out)));
+            set(Bit::Low(k), Pose::from_parts(knee, along((tip - knee).normalize_or(Vec3::NEG_Y), out)));
+        }
+    }
+}
+
+/// Strisciata di pancia: si raccoglie, poi scatta.
+fn crawl(t: f32) -> f32 {
+    let u = (t * 1.6).fract();
+    if u < 0.55 { 0.15 } else { 2.0 * ((u - 0.55) / 0.45 * PI).sin() }
+}
+
+/// Quanta vita costa ogni cubetto perso, dal corpo e dalle zampe.
+const WEAR_BODY: f32 = 0.0011;
+const WEAR_LIMB: f32 = 0.0004;

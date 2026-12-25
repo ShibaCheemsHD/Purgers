@@ -88,19 +88,19 @@ impl P {
     }
 }
 
-fn ell(p: Vec3, c: Vec3, r: Vec3) -> f32 {
+pub(super) fn ell(p: Vec3, c: Vec3, r: Vec3) -> f32 {
     ((p - c) / r).length() * r.min_element() - r.min_element()
 }
-fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
+pub(super) fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
     let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
     p.distance(a.lerp(b, t)) - (ra + (rb - ra) * t)
 }
 /// Unione morbida: le due forme si raccordano su una larghezza `k`.
-fn blend(a: f32, b: f32, k: f32) -> f32 {
+pub(super) fn blend(a: f32, b: f32, k: f32) -> f32 {
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
     b + (a - b) * h - k * h * (1.0 - h)
 }
-fn bx(p: Vec3, c: Vec3, h: Vec3, r: f32) -> f32 {
+pub(super) fn bx(p: Vec3, c: Vec3, h: Vec3, r: f32) -> f32 {
     let q = (p - c).abs() - h + r;
     q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - r
 }
@@ -128,12 +128,12 @@ fn seam(p: Vec3, cell: f32, seed: u32) -> f32 {
 }
 
 /// Taglio: resta ciò che sta in entrambe le forme, con lo spigolo appena smussato.
-fn both(a: f32, b: f32) -> f32 {
+pub(super) fn both(a: f32, b: f32) -> f32 {
     -blend(-a, -b, 0.012)
 }
 
 /// Corno ricurvo da `a` a `c` passando vicino a `b`: base larga, anelli di crescita, punta aguzza.
-fn horn(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
+pub(super) fn horn(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
     let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
     let (mut best, mut t) = (f32::MAX, 0.0);
     for k in 0..=12 {
@@ -180,7 +180,7 @@ fn layers(p: Vec3, d: f32, plate: f32, bone: f32, seed: u32) -> (u8, f32) {
     (m, f)
 }
 /// Aggiunge una forma sopra quello che c'è.
-fn add(to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
+pub(super) fn add(to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
     (if d < 0.0 { m } else { to.0 }, to.1.min(d))
 }
 

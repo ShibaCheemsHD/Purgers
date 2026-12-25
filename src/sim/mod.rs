@@ -3,6 +3,7 @@
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod demon;
+pub mod flayed;
 pub mod matter;
 pub mod model;
 pub mod prop;
@@ -13,6 +14,7 @@ mod tests;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use demon::{Demon, Mode};
+use flayed::Flayed;
 use matter::Break;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
@@ -262,6 +264,7 @@ pub struct Player {
 pub enum Target {
     Nothing,
     Demon(model::P),
+    Flayed(usize, flayed::Bit),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -271,6 +274,9 @@ pub struct World {
     pub phys: PhysicsWorld,
     pub players: Vec<Player>,
     pub demon: Demon,
+    /// Branco di scorticati, solo i vivi.
+    pub pack: Vec<Flayed>,
+    pub kills: usize,
     /// Dove nasce il demone, e verso dove guarda.
     home: (Vec3, f32),
     pub props: Vec<Prop>,
@@ -331,6 +337,8 @@ impl World {
                     since_shot: 99.0,
                 })
                 .collect(),
+            pack: vec![],
+            kills: 0,
             props: vec![],
             tick: 0,
             chunks: vec![],
@@ -372,6 +380,7 @@ impl World {
         ] {
             w.add(vec3(x, 0.0, z), 0.0, g);
         }
+        w.spawn_flayed(vec3(4.6, 0.0, 0.4), std::f32::consts::PI + 0.5, mode);
         w.add(
             vec3(-4.0, 0.0, -16.0),
             0.0,
@@ -412,12 +421,108 @@ impl World {
         self.demon = Demon::new(self.home.0, self.home.1, mode, &mut self.ids);
     }
 
+    /// Uno scorticato in più.
+    pub fn spawn_flayed(&mut self, at: Vec3, yaw: f32, mode: Mode) {
+        self.pack.push(Flayed::new(at, yaw, mode, &mut self.ids, &mut self.rng));
+    }
+    /// Un branco che arriva da lontano, davanti a chi gioca.
+    pub fn spawn_pack(&mut self, n: usize, mode: Mode) {
+        let p = &self.players[0];
+        let front = bevy::math::Quat::from_rotation_y(p.yaw);
+        let c = p.pos;
+        for i in 0..n {
+            let (row, col) = ((i / 3) as f32, (i % 3) as f32 - 1.0);
+            let j = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.4;
+            let mut at = c + front * (vec3(col * 2.1 + row * 0.7, 0.0, -13.0 - row * 2.2) + j);
+            at = vec3(at.x, 0.0, at.z).clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            // mai dentro una struttura
+            for _ in 0..12 {
+                match self.props.probe(at, 0.8, 0.1, 1.2) {
+                    Some((push, _)) => at += push + front * vec3(0.0, 0.0, 0.5),
+                    None => break,
+                }
+            }
+            let d = c - at;
+            self.spawn_flayed(at, (-d.x).atan2(-d.z), mode);
+        }
+    }
+
+    /// Ferite inferte a un giocatore nell'ultimo passo.
+    fn wound(&mut self, who: usize, out: &mut Out) {
+        for (push, dmg) in std::mem::take(&mut out.hurt) {
+            let p = &mut self.players[who];
+            p.vel += push;
+            p.grounded = false;
+            p.pos.y += 0.05;
+            p.hp = (p.hp - dmg).max(1.0); // nel banco di prova non si muore
+            p.since_hurt = 0.0;
+            out.ev.push(Ev::Hurt);
+            out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
+        }
+    }
+
+    fn nearest(&self, at: Vec3) -> usize {
+        let d = |i: &usize| self.players[*i].pos.distance(at);
+        (0..self.players.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0)
+    }
+
+    /// Il branco: ognuno va per conto suo, ma si spingono e inciampano uno sull'altro.
+    fn run_pack(&mut self, out: &mut Out) {
+        for i in 0..self.pack.len() {
+            let who = self.nearest(self.pack[i].pos);
+            let target = self.players[who].pos;
+            let f = &mut self.pack[i];
+            f.update(DT, target, &self.props, &mut self.rng, out);
+            f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            self.wound(who, out);
+        }
+        for f in &mut self.pack {
+            f.over = (f.over - 1.5 * DT).max(0.0);
+        }
+        for i in 0..self.pack.len() {
+            let (a, b) = self.pack.split_at_mut(i + 1);
+            let a = &mut a[i];
+            for b in b {
+                let d = vec3(b.pos.x - a.pos.x, 0.0, b.pos.z - a.pos.z);
+                let l = d.length();
+                // chi è a terra si scavalca, tra chi è in piedi ci si spintona
+                let mixed = a.down() != b.down();
+                let (gap, k) = if mixed { (1.15, 0.02) } else { (1.5, 0.12) };
+                if l > gap {
+                    continue;
+                }
+                let n = d.normalize_or(Vec3::X);
+                if mixed {
+                    // gli passa sopra, o ci inciampa
+                    let (x, n) = if b.down() { (&mut *a, n) } else { (&mut *b, -n) };
+                    x.over = (x.over + 4.0 * DT).min(0.34);
+                    if x.vel.dot(n) > 2.6 && self.rng.f() < 0.05 {
+                        x.trip(&mut self.rng, out);
+                    }
+                }
+                let push = n * (gap - l) * k;
+                a.pos -= push;
+                b.pos += push;
+            }
+        }
+        // i morti sono già passati alla fisica: chi segue può inciamparci
+        let fallen: Vec<Vec3> = self.pack.iter().filter(|f| !f.alive).map(|f| f.pos).collect();
+        self.kills += fallen.len();
+        self.pack.retain(|f| f.alive);
+        for f in &mut self.pack {
+            if fallen.iter().any(|p| p.distance(f.pos) < 1.9 && f.vel.dot(*p - f.pos) > 1.0) && self.rng.f() < 0.5 {
+                f.trip(&mut self.rng, out);
+            }
+        }
+    }
+
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.demon
             .parts
             .iter()
             .flatten()
             .map(|p| &p.body)
+            .chain(self.pack.iter().flat_map(|f| f.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -436,23 +541,12 @@ impl World {
         }
 
         // il demone punta il giocatore più vicino
-        let dp = self.demon.pos;
-        let near = (0..self.players.len())
-            .min_by(|a, b| self.players[*a].pos.distance(dp).total_cmp(&self.players[*b].pos.distance(dp)))
-            .unwrap_or(0);
+        let near = self.nearest(self.demon.pos);
         let target = self.players[near].pos;
         self.demon.update(DT, target, &self.props, &mut self.rng, &mut out);
         self.demon.pos = self.demon.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
-        for (push, dmg) in std::mem::take(&mut out.hurt) {
-            let p = &mut self.players[near];
-            p.vel += push;
-            p.grounded = false;
-            p.pos.y += 0.05;
-            p.hp = (p.hp - dmg).max(1.0); // nel banco di prova non si muore
-            p.since_hurt = 0.0;
-            out.ev.push(Ev::Hurt);
-            out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
-        }
+        self.wound(near, &mut out);
+        self.run_pack(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -546,7 +640,7 @@ impl World {
         rb.set_angvel(ang, true);
         let (rb, _) = self.phys.insert(rb, Self::collider(&grid));
         // la velocità vale per il baricentro, non per l'origine del pezzo
-        self.phys.bodies[rb].set_linvel(vel, true);
+        self.phys.bodies[rb].set_linvel(vel.clamp_length_max(24.0), true);
         self.ids += 1;
         self.chunks.push(Chunk { body: Body::new(self.ids, grid, pose), rb, vel, main, splits, age: 0.0 });
         self.ids
@@ -705,6 +799,13 @@ impl World {
                 }
             }
         }
+        for f in &self.pack {
+            let c = f.center();
+            let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
+            if d.length() < 0.75 && p.pos.y < c.y + 0.2 {
+                p.pos += d.normalize_or(Vec3::Z) * (0.75 - d.length()) * 0.5;
+            }
+        }
         p.pos = p.pos.clamp(vec3(-ARENA, 0.0, -ARENA), vec3(ARENA, 20.0, ARENA));
         p.grounded = !rising && ground || p.pos.y <= 0.0;
         if p.grounded {
@@ -802,6 +903,11 @@ impl World {
                 best = (t, Target::Demon(p), n, m);
             }
         }
+        for (i, f) in self.pack.iter().enumerate() {
+            if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
+                best = (t, Target::Flayed(i, b), n, m);
+            }
+        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
@@ -863,7 +969,12 @@ impl World {
                 return;
             }
         } else {
-            out.ev.push(Ev::Tracer { player: i, to: at, heavy, hit: matches!(target, Target::Demon(_)) });
+            out.ev.push(Ev::Tracer {
+                player: i,
+                to: at,
+                heavy,
+                hit: matches!(target, Target::Demon(_) | Target::Flayed(..)),
+            });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {
             self.blast(at - dir * 0.05, out);
@@ -876,6 +987,12 @@ impl World {
                     out.ev.push(Ev::Sound(snd, at, 1.0));
                 }
                 self.demon.damage(p, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Flayed(i, b) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
+                }
+                self.pack[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Prop(w) => {
                 self.ring(m, at, dir.reflect(n), shot, out);
@@ -941,6 +1058,20 @@ impl World {
             if let Some((_, p, ..)) = self.demon.raycast(at - dir * 0.3, dir, 1.8) {
                 self.demon.damage(p, at, dir, &BLAST, &mut self.rng, out);
             }
+        }
+        // il branco: chi è vicino si apre, chi è un po' più in là vola
+        for f in &mut self.pack {
+            let d = f.center() - at;
+            let l = d.length();
+            if l > 3.4 {
+                continue;
+            }
+            let dir = d.normalize_or(Vec3::Y);
+            if let Some((t, b, ..)) = f.raycast(at - dir * 0.4, dir, 1.7) {
+                f.damage(b, at + dir * (t - 0.4), dir, &BLAST, &mut self.rng, out);
+            }
+            let k = 1.0 - l / 3.4;
+            f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 6.0 * k) + Vec3::Y * (3.0 + 4.5 * k), &mut self.rng, out);
         }
         for p in &mut self.players {
             let d = p.pos + Vec3::Y - at;
@@ -1150,6 +1281,12 @@ impl World {
                     hot.push((0, flames));
                 }
             }
+            for f in &mut self.pack {
+                let flames = f.blaze(DT * 6.0, &mut self.rng, out);
+                if !flames.is_empty() {
+                    hot.push((f.id, flames));
+                }
+            }
             for (id, flames) in hot {
                 self.kindle(id, &flames);
                 out.ev.push(Ev::Fire(flames));
@@ -1162,7 +1299,8 @@ impl World {
         let props = self.props.iter_mut().map(|p| &mut p.body);
         let chunks = self.chunks.iter_mut().map(|c| &mut c.body);
         let demon = self.demon.parts.iter_mut().flatten().map(|p| &mut p.body).filter(|_| id != 0);
-        for b in props.chain(chunks).chain(demon).filter(|b| b.id != id) {
+        let pack = self.pack.iter_mut().filter(|f| f.id != id).flat_map(|f| f.bodies_mut());
+        for b in props.chain(chunks).chain(demon).chain(pack).filter(|b| b.id != id) {
             for f in flames.iter().take(3) {
                 b.grid.warm(b.pose.inverse_transform_point(*f + Vec3::Y * 0.1), 0.25, 0.25);
             }
