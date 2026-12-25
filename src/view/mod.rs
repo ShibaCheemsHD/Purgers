@@ -4,20 +4,21 @@ mod audio;
 mod fx;
 mod hud;
 mod mesh;
+mod paint;
 pub mod prova;
+mod screen;
 
 use crate::sim::demon::Mode;
 use crate::sim::voxel::raycast_world;
 use crate::sim::{DT, Ev, Input, World as Sim};
-use bevy::camera::Hdr;
+use bevy::asset::embedded_asset;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::CascadeShadowConfigBuilder;
-use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorGrabMode, CursorOptions};
+pub use mesh::Style;
+use paint::Paint;
 use std::collections::HashMap;
 
 /// La simulazione più ciò che serve a mostrarla.
@@ -33,14 +34,12 @@ pub struct View {
 struct Shown {
     root: Entity,
     rev: u32,
-    parts: [Option<Entity>; 2],
+    part: Option<Entity>,
 }
 
+/// Un materiale solo per tutto: i colori stanno nei vertici.
 #[derive(Resource)]
-pub struct Mats {
-    pub solid: Handle<StandardMaterial>,
-    pub glow: Handle<StandardMaterial>,
-}
+pub struct Mats(pub Handle<Paint>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -53,6 +52,8 @@ pub struct Look {
     pub help: bool,
     pub grabbed: bool,
     pub cam: Transform,
+    /// Inquadratura imposta dalle prove automatiche.
+    fixed: Option<(Transform, f32)>,
     recoil: f32,
     trauma: f32,
     jump: bool,
@@ -76,9 +77,15 @@ impl Look {
 pub struct ViewPlugin;
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
-            .insert_resource(ClearColor(SKY))
-            .insert_resource(GlobalAmbientLight { color: Color::srgb(0.72, 0.80, 1.0), brightness: 650.0, ..default() })
+        embedded_asset!(app, "paint.wesl");
+        app.add_plugins(MaterialPlugin::<Paint>::default())
+            .insert_resource(Style::from_env())
+            .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
+            .insert_resource(ClearColor(Color::srgb_u8(
+                (paint::SKY >> 16) as u8,
+                (paint::SKY >> 8) as u8,
+                paint::SKY as u8,
+            )))
             .insert_resource(View { sim: Sim::new(Mode::Dummy, 1), pending: vec![], alpha: 0.0, shown: default() })
             .insert_resource(Look {
                 yaw: 0.0,
@@ -88,24 +95,34 @@ impl Plugin for ViewPlugin {
                 help: true,
                 grabbed: false,
                 cam: Transform::from_xyz(0.7, 1.9, 11.0),
+                fixed: None,
                 recoil: 0.0,
                 trauma: 0.0,
                 jump: false,
                 cmd: Input::default(),
                 fov_kick: 0.0,
             })
-            .add_systems(Startup, (setup, fx::setup, audio::setup, hud::setup))
+            .add_systems(Startup, (screen::setup, setup, fx::setup, audio::setup, hud::setup).chain())
             .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
             .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
             .add_systems(FixedUpdate, step)
             .add_systems(
                 Update,
-                (camera, sync, angel::animate, fx::spawn, fx::update, audio::play, hud::update).chain(),
+                (
+                    screen::resize,
+                    camera,
+                    sync,
+                    angel::restyle,
+                    angel::animate,
+                    fx::spawn,
+                    fx::update,
+                    audio::play,
+                    hud::update,
+                )
+                    .chain(),
             );
     }
 }
-
-const SKY: Color = Color::srgb(0.50, 0.60, 0.68);
 
 #[derive(Component)]
 pub struct Cam;
@@ -113,105 +130,36 @@ pub struct Cam;
 fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
+    mut mats: ResMut<Assets<Paint>>,
+    screen: Res<screen::Screen>,
+    style: Res<Style>,
 ) {
-    let m = Mats {
-        solid: mats.add(StandardMaterial { perceptual_roughness: 0.88, reflectance: 0.25, ..default() }),
-        // il colore dei cubetti moltiplica questa luce: oltre 1 il bagliore si espande
-        glow: mats.add(StandardMaterial { base_color: Color::linear_rgb(2.1, 2.1, 2.1), unlit: true, ..default() }),
-    };
+    let m = Mats(mats.add(Paint::new()));
     let cam = cmd
         .spawn((
             Cam,
             Camera3d::default(),
-            Hdr,
+            screen.camera(),
+            Msaa::Off,
             Projection::from(PerspectiveProjection { fov: 1.25, near: 0.05, ..default() }),
-            Tonemapping::AcesFitted,
-            Bloom { intensity: 0.16, ..Bloom::NATURAL },
-            DistanceFog { color: SKY, falloff: FogFalloff::Linear { start: 18.0, end: 65.0 }, ..default() },
+            Tonemapping::None,
             Transform::from_xyz(0.0, 2.0, 11.0),
         ))
         .id();
     cmd.spawn((
-        DirectionalLight {
-            illuminance: 11_000.0,
-            color: Color::srgb(1.0, 0.90, 0.74),
-            shadow_maps_enabled: true,
-            ..default()
-        },
+        DirectionalLight { shadow_maps_enabled: true, ..default() },
         CascadeShadowConfigBuilder {
             num_cascades: 3,
-            first_cascade_far_bound: 7.0,
+            first_cascade_far_bound: 9.0,
             maximum_distance: 45.0,
             ..default()
         }
         .build(),
         Transform::from_xyz(7.0, 11.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    angel::spawn(&mut cmd, 0, &mut meshes, &m);
-    angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
-
-    // pavimento a lastre, un pixel ogni 6 cm come i cubetti
-    let n = 128u32;
-    let mut px = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (sx, sy) = (x / 16, y / 16);
-            let h = |a: u32, b: u32, s| crate::sim::voxel::hash3(IVec3::new(a as i32, b as i32, 0), s);
-            let edge = x % 16 == 0 || y % 16 == 0;
-            let v = 0.36 + 0.08 * h(sx, sy, 1) + 0.05 * (h(x, y, 2) - 0.5) - if edge { 0.13 } else { 0.0 };
-            let v = if h(x / 2, y / 2, 5) > 0.985 { v - 0.1 } else { v };
-            px.extend([(v * 0.94 * 255.0) as u8, (v * 0.98 * 255.0) as u8, (v * 1.06 * 255.0) as u8, 255]);
-        }
-    }
-    let mut img = Image::new(
-        Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        px,
-        TextureFormat::Rgba8UnormSrgb,
-        default(),
-    );
-    // copie rimpicciolite, altrimenti da lontano il pavimento sfarfalla
-    let mut level = img.data.clone().unwrap();
-    let (mut w, mut levels) = (n as usize, 1);
-    while w > 1 {
-        let h = w / 2;
-        let mut next = Vec::with_capacity(h * h * 4);
-        for y in 0..h {
-            for x in 0..h {
-                for c in 0..4 {
-                    let at = |dx: usize, dy: usize| level[((y * 2 + dy) * w + x * 2 + dx) * 4 + c] as u32;
-                    next.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8);
-                }
-            }
-        }
-        img.data.as_mut().unwrap().extend(&next);
-        level = next;
-        w = h;
-        levels += 1;
-    }
-    img.texture_descriptor.mip_level_count = levels;
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Nearest,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    let size = 240.0;
-    let rep = size / (n as f32 * 0.06);
-    cmd.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(size, size))),
-        MeshMaterial3d(mats.add(StandardMaterial {
-            base_color_texture: Some(images.add(img)),
-            perceptual_roughness: 0.95,
-            reflectance: 0.15,
-            uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(rep)),
-            ..default()
-        })),
-    ));
+    angel::spawn(&mut cmd, 0, &mut meshes, &m, *style);
+    angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m, *style);
+    cmd.spawn((Mesh3d(meshes.add(mesh::ground(240.0))), MeshMaterial3d(m.0.clone())));
     cmd.insert_resource(m);
 }
 
@@ -225,6 +173,7 @@ fn controls(
     mut look: ResMut<Look>,
     mut view: ResMut<View>,
     script: Option<Res<prova::Script>>,
+    mut style: ResMut<Style>,
 ) {
     if script.is_some() {
         return; // comandi scritti dalla prova automatica
@@ -251,6 +200,10 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::KeyH) {
         look.help = !look.help;
+    }
+    if keys.just_pressed(KeyCode::KeyV) {
+        *style = style.next();
+        view.pending.push(Ev::Label(format!("Stile: {}", style.name())));
     }
     if keys.just_pressed(KeyCode::Digit1) {
         view.sim.demon.mode = Mode::Dummy;
@@ -306,8 +259,9 @@ fn camera(
     fixed: Res<Time<Fixed>>,
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
-    mut cam: Single<(&mut Transform, &mut Projection), With<Cam>>,
+    cam: Single<(&mut Transform, &mut Projection), With<Cam>>,
 ) {
+    let mut cam = cam.into_inner();
     let dt = time.delta_secs();
     view.alpha = fixed.overstep_fraction();
     let want = look.cmd.aim as i32 as f32;
@@ -344,6 +298,10 @@ fn camera(
     *cam.0 = look.cam.with_rotation(rot * shake);
     if let Projection::Perspective(q) = cam.1.as_mut() {
         q.fov = 0.98 - 0.28 * t + look.fov_kick * 0.6;
+        if let Some((t, fov)) = look.fixed {
+            *cam.0 = t;
+            q.fov = fov;
+        }
     }
 }
 
@@ -352,6 +310,7 @@ fn sync(
     mut cmd: Commands,
     mut view: ResMut<View>,
     mats: Res<Mats>,
+    style: Res<Style>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut tr: Query<&mut Transform, Without<Cam>>,
 ) {
@@ -364,29 +323,26 @@ fn sync(
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
             rev: 0,
-            parts: [None; 2],
+            part: None,
         });
         if let Ok(mut q) = tr.get_mut(s.root) {
             *q = t;
         }
-        if s.rev != b.grid.rev {
+        if s.rev != b.grid.rev || style.is_changed() {
             s.rev = b.grid.rev;
-            let (a, g) = mesh::build(&b.grid);
-            for (k, m) in [a, g].into_iter().enumerate() {
-                match (m, s.parts[k]) {
-                    (Some(m), Some(e)) => {
-                        cmd.entity(e).insert(Mesh3d(meshes.add(m)));
-                    }
-                    (Some(m), None) => {
-                        let mat = if k == 0 { &mats.solid } else { &mats.glow };
-                        let e = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), ChildOf(s.root))).id();
-                        s.parts[k] = Some(e);
-                    }
-                    (None, Some(e)) => {
+            match (mesh::build(&b.grid, *style), s.part) {
+                (Some(m), Some(e)) => {
+                    cmd.entity(e).insert(Mesh3d(meshes.add(m)));
+                }
+                (Some(m), None) => {
+                    let e = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(s.root))).id();
+                    s.part = Some(e);
+                }
+                (None, e) => {
+                    if let Some(e) = e {
                         cmd.entity(e).despawn();
-                        s.parts[k] = None;
                     }
-                    (None, None) => {}
+                    s.part = None;
                 }
             }
         }

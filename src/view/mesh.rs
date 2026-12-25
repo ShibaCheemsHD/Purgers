@@ -1,84 +1,170 @@
-//! Da griglia di cubetti a mesh: solo le facce visibili, con ombra negli angoli.
+//! Da griglia di cubetti a mesh dipinta, in tre costruzioni diverse.
+use super::paint::{OCHRE, RUST};
 use crate::sim::voxel::{DIRS, Grid, glows, hash3, mat};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-pub fn color(m: u8) -> [f32; 3] {
-    match m {
-        mat::PLATE => [0.80, 0.73, 0.60],
-        mat::TAR => [0.15, 0.12, 0.14],
-        mat::FLESH => [0.50, 0.06, 0.17],
-        mat::BONE => [0.95, 0.90, 0.78],
-        mat::CORE => [1.0, 0.16, 0.72],
-        mat::EYE => [1.0, 0.22, 0.60],
-        mat::SAC => [0.98, 0.20, 0.86],
-        mat::MAW => [0.24, 0.02, 0.08],
-        mat::STONE => [0.60, 0.57, 0.52],
-        mat::STONE_B => [0.50, 0.48, 0.46],
-        mat::MORTAR => [0.38, 0.36, 0.33],
-        mat::SUIT => [0.10, 0.28, 0.35],
-        mat::ARMOR => [0.84, 0.80, 0.71],
-        mat::STRIPE => [0.96, 0.48, 0.10],
-        mat::LEATHER => [0.34, 0.23, 0.14],
-        mat::STEEL => [0.52, 0.54, 0.56],
-        mat::HALO => [1.0, 0.72, 0.22],
-        mat::VISOR => [1.0, 0.62, 0.18],
-        _ => [0.12, 0.12, 0.13],
+#[derive(Resource, Clone, Copy, PartialEq, Debug)]
+pub enum Style {
+    /// Fette piatte su due assi: orizzontali come nel video, più quelle perpendicolari a X.
+    Slices2,
+    /// Fette su tutti e tre gli assi.
+    Slices3,
+    /// Fette su tre assi, col terzo un tono più scuro: chiude i buchi e lascia leggere gli strati.
+    Layers,
+    /// Cubetti pieni.
+    Solid,
+}
+impl Style {
+    /// `PURGERS_STILE` = a2, a3 oppure b; altrimenti strati in vista.
+    pub fn from_env() -> Style {
+        match std::env::var("PURGERS_STILE").as_deref() {
+            Ok("a2") => Style::Slices2,
+            Ok("a3") => Style::Slices3,
+            Ok("b") => Style::Solid,
+            _ => Style::Layers,
+        }
+    }
+    pub fn next(self) -> Style {
+        match self {
+            Style::Slices3 => Style::Layers,
+            Style::Layers => Style::Solid,
+            Style::Solid => Style::Slices2,
+            Style::Slices2 => Style::Slices3,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Slices2 => "fette su due assi",
+            Style::Slices3 => "fette su tre assi",
+            Style::Layers => "fette su tre assi, strati in vista",
+            Style::Solid => "cubetti pieni",
+        }
     }
 }
 
-/// (mesh illuminata, mesh che brilla)
-pub fn build(g: &Grid) -> (Option<Mesh>, Option<Mesh>) {
-    let mut out = [Buf::default(), Buf::default()];
+fn smooth(p: Vec3, seed: u32) -> f32 {
+    let b = p.floor();
+    let f = p - b;
+    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
+    let b = b.as_ivec3();
+    let mut v = 0.0;
+    for k in 0..8 {
+        let o = IVec3::new(k & 1, k >> 1 & 1, k >> 2);
+        let w = (Vec3::ONE - f) * (IVec3::ONE - o).as_vec3() + f * o.as_vec3();
+        v += hash3(b + o, seed) * w.x * w.y * w.z;
+    }
+    v
+}
+
+/// Il pennello: riga della tavolozza e tono di un cubetto.
+fn brush(g: &Grid, c: IVec3, i: usize, open: i32) -> (u8, f32) {
+    let m = g.cells[i];
+    let q = c.as_vec3();
+    let blotch = smooth(q / 5.0, 3) - 0.5;
+    let grain = hash3(c, 21);
+    let mut level = 2.5 + blotch * 1.3;
+    level += if grain < 0.08 {
+        -1.0
+    } else if grain > 0.93 {
+        1.0
+    } else {
+        0.0
+    };
+    // spigoli consumati e chiari, incavi scuri
+    level += if open >= 15 {
+        0.7
+    } else if open <= 6 {
+        -1.0
+    } else {
+        0.0
+    };
+    level -= 1.6 * g.wear[i].min(1.0);
+    let stain = smooth(q / 6.0 + 40.0, 9);
+    let row = match m {
+        mat::PLATE if stain > 0.74 => OCHRE,
+        mat::PLATE if stain < 0.2 && grain < 0.5 => RUST,
+        mat::STEEL if stain > 0.72 => RUST,
+        mat::STONE if stain > 0.74 && grain > 0.4 => OCHRE,
+        mat::TAR if grain > 0.985 => mat::FLESH,
+        _ => m,
+    };
+    if glows(m) {
+        // luce propria: +10 dice allo shader di ignorare sole e ombre
+        return (m, 10.0 + (3.4 + blotch * 2.2 + (grain - 0.5) * 1.4).clamp(1.2, 5.0));
+    }
+    (row, level)
+}
+
+fn exposed(g: &Grid, c: IVec3) -> bool {
+    DIRS.iter().any(|d| g.get(c + *d) == 0)
+}
+
+pub fn build(g: &Grid, style: Style) -> Option<Mesh> {
+    // sulle grandi pareti piatte le fette diventano una grata: i muri restano pieni
+    let style = if style == Style::Layers && g.size > 0.05 { Style::Solid } else { style };
+    let mut b = Buf::default();
+    let r = if g.size < 0.05 { 2 } else { 1 };
     for i in g.solid() {
         let c = g.cell_of(i);
-        let m = g.cells[i];
-        let base = color(m);
-        // variazione per cubetto, più scura dove è già stato colpito
-        let v = 0.86 + 0.24 * hash3(c, 21);
-        let v = v * (1.0 - 0.45 * g.wear[i].min(1.0));
-        let lin = Color::srgb(base[0] * v, base[1] * v, base[2] * v).to_linear();
-        let glow = glows(m);
-        let buf = &mut out[glow as usize];
-        for d in DIRS {
-            if g.get(c + d) != 0 {
-                continue;
+        // quanto è esposto il cubetto e verso dove: una normale sola per tutto il cubetto,
+        // così ogni cubetto è un pixel di un colore solo e non un cubo illuminato
+        let mut open = 0;
+        let mut n = Vec3::ZERO;
+        let face = exposed(g, c);
+        // le fette mostrano anche lo strato sotto la pelle, i cubetti no
+        if !face && (style == Style::Solid || !DIRS.iter().any(|d| exposed(g, c + *d))) {
+            continue;
+        }
+        for z in -r..=r {
+            for y in -r..=r {
+                for x in -r..=r {
+                    let o = IVec3::new(x, y, z);
+                    if g.get(c + o) == 0 {
+                        n += o.as_vec3().normalize_or_zero();
+                        open += (o.abs().max_element() == 1) as i32;
+                    }
+                }
             }
-            let ax = if d.x != 0 {
-                0
-            } else if d.y != 0 {
-                1
-            } else {
-                2
-            };
-            let (mut u, mut w) = (IVec3::ZERO, IVec3::ZERO);
-            u[(ax + 1) % 3] = 1;
-            w[(ax + 2) % 3] = 1;
-            if d[ax] < 0 {
-                std::mem::swap(&mut u, &mut w);
+        }
+        let n = n.normalize_or(Vec3::Y).to_array();
+        let (row, level) = brush(g, c, i, open);
+        let col = [row as f32, level, 0.0, g.size];
+        let mid = g.center(c);
+        if style == Style::Solid {
+            for d in DIRS {
+                if g.get(c + d) == 0 {
+                    b.quad(mid + d.as_vec3() * g.size * 0.5, d.abs(), g.size, n, col);
+                }
             }
-            let front = c + d;
-            let corner = g.origin + (c + d.max(IVec3::ZERO)).as_vec3() * g.size;
-            let start = buf.pos.len() as u32;
-            let mut ao = [0.0; 4];
-            for (k, (a, b)) in [(0, 0), (1, 0), (1, 1), (0, 1)].into_iter().enumerate() {
-                let (su, sw) = (u * (a * 2 - 1), w * (b * 2 - 1));
-                let s1 = g.get(front + su) != 0;
-                let s2 = g.get(front + sw) != 0;
-                let cr = g.get(front + su + sw) != 0;
-                let n = if s1 && s2 { 3 } else { s1 as i32 + s2 as i32 + cr as i32 };
-                ao[k] = if glow { 1.0 } else { [1.0, 0.74, 0.55, 0.40][n as usize] };
-                buf.pos.push((corner + (u * a + w * b).as_vec3() * g.size).to_array());
-                buf.nor.push(d.as_vec3().to_array());
-                buf.col.push([lin.red * ao[k], lin.green * ao[k], lin.blue * ao[k], 1.0]);
+        } else {
+            b.quad(mid, IVec3::Y, g.size, n, col);
+            b.quad(mid, IVec3::X, g.size, n, col);
+            match style {
+                Style::Slices3 => b.quad(mid, IVec3::Z, g.size, n, col),
+                Style::Layers => b.quad(mid, IVec3::Z, g.size, n, [col[0], level - 1.0, 0.0, g.size]),
+                _ => {}
             }
-            let q = if ao[0] + ao[2] >= ao[1] + ao[3] { [0, 1, 2, 0, 2, 3] } else { [1, 2, 3, 1, 3, 0] };
-            buf.idx.extend(q.map(|k| start + k));
         }
     }
-    let [a, b] = out;
-    (a.mesh(), b.mesh())
+    b.mesh()
+}
+
+/// Un cubetto sciolto, per schegge e scie.
+pub fn bit(m: u8, level: f32) -> Mesh {
+    let mut b = Buf::default();
+    for d in DIRS {
+        b.quad(d.as_vec3() * 0.5, d.abs(), 1.0, d.as_vec3().to_array(), [m as f32, level, 0.0, 0.04]);
+    }
+    b.mesh().unwrap()
+}
+
+/// Il terreno: il disegno lo fa lo shader.
+pub fn ground(size: f32) -> Mesh {
+    let mut b = Buf::default();
+    b.quad(Vec3::ZERO, IVec3::Y, size, [0.0, 1.0, 0.0], [super::paint::GROUND as f32, 2.0, 2.0, 0.0]);
+    b.mesh().unwrap()
 }
 
 #[derive(Default)]
@@ -89,6 +175,23 @@ struct Buf {
     idx: Vec<u32>,
 }
 impl Buf {
+    fn quad(&mut self, mid: Vec3, axis: IVec3, size: f32, n: [f32; 3], col: [f32; 4]) {
+        let h = size * 0.5;
+        let (u, v) = if axis.x != 0 {
+            (Vec3::Y, Vec3::Z)
+        } else if axis.y != 0 {
+            (Vec3::Z, Vec3::X)
+        } else {
+            (Vec3::X, Vec3::Y)
+        };
+        let s = self.pos.len() as u32;
+        for (a, b) in [(-h, -h), (h, -h), (h, h), (-h, h)] {
+            self.pos.push((mid + u * a + v * b).to_array());
+            self.nor.push(n);
+            self.col.push(col);
+        }
+        self.idx.extend([s, s + 1, s + 2, s, s + 2, s + 3]);
+    }
     fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)

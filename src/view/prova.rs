@@ -32,6 +32,7 @@ pub fn from_args() -> Option<Script> {
         "nucleo" => vec![100, 300, 345, 480],
         "muro" => vec![60, 130, 190, 330],
         "sfonda" => vec![70, 118, 130, 190],
+        "stile" => vec![60, 66, 72, 78, 200, 206],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -59,6 +60,14 @@ pub fn plugin(app: &mut App) {
                 v.sim.demon.mode = Mode::Dummy;
             }
         })
+        .add_systems(
+            PostStartup,
+            |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
+                if s.name == "stile" {
+                    ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
+                }
+            },
+        )
         .add_systems(PreUpdate, drive)
         .add_systems(Last, capture);
 }
@@ -129,6 +138,34 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             }
             if f >= 190 {
                 target = vec3(7.5, 1.4, 0.0);
+            }
+        }
+        "stile" => {
+            // braccio e fianco colpiti, poi primo piano
+            slug = true;
+            l.fixed = None;
+            let look =
+                |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
+            let d = &v.sim.demon;
+            let (c, r) = (d.pos + Vec3::Y * 1.45, Quat::from_rotation_y(d.yaw));
+            match f {
+                52..=60 => l.fixed = look(c + r * vec3(-3.4, 0.9, -5.2), c, 0.62),
+                61..=66 => l.fixed = look(c + r * vec3(0.0, 0.0, -6.0), c, 0.62),
+                67..=72 => l.fixed = look(c + r * vec3(-6.0, 0.0, 0.0), c, 0.62),
+                73..=78 => l.fixed = look(c + r * vec3(-0.4, 5.6, -2.6), c, 0.62),
+                194..=200 => l.fixed = look(c + r * vec3(1.5, 0.5, -2.6), c + Vec3::Y * 0.3, 0.75),
+                201.. => l.fixed = look(c + r * vec3(3.4, 0.9, -5.2), c, 0.62),
+                _ => {}
+            }
+            if f > 80 && f < 120 {
+                if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)).filter(|_| v.sim.demon.works(P::ForeR))
+                {
+                    target = p;
+                    fire = true;
+                }
+            } else if f >= 120 && f < 150 {
+                target = chest + r * vec3(0.15, 0.0, 0.0);
+                fire = true;
             }
         }
         "sfonda" => {

@@ -10,6 +10,7 @@ Banco di prova: un demone a cubetti che si scava, perde pezzi e reagisce in modo
 | Mouse sinistro | spara |
 | Mouse destro | mira in prima persona |
 | Q o rotella | raffica / colpo pieno |
+| V | cambia stile grafico (strati, cubetti, fette) |
 | 1 / 2 | il demone sta fermo / combatte |
 | 3 | fallo caricare adesso |
 | N / R | nuovo demone / ricomincia da capo |
