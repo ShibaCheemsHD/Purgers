@@ -1194,6 +1194,38 @@ fn nidi_ogni_telaio_si_raggiunge() {
     }
 }
 
+/// Un nido regge ed è percorribile comunque sia girato, anche di sbieco e lontano dal centro.
+fn girato(kind: Kind) {
+    for (deg, x, z) in [(37.0f32, 20.0, -25.0), (90.0, -30.0, 14.0), (161.0, 0.0, 30.0), (245.0, 28.0, 21.0)] {
+        let a = deg.to_radians();
+        let mut w = arena(0);
+        w.players[0].pos = vec3(88.0, 0.0, 88.0);
+        let t = std::time::Instant::now();
+        w.spawn_nest(kind, vec3(x, 0.0, z), vec3(a.cos(), 0.0, a.sin()));
+        let made = t.elapsed().as_secs_f32();
+        w.phys.detect_collisions(&(), &());
+        let bad = w.props.iter().map(|p| p.check()).filter(|c| !c.loose.is_empty() || !c.crushed.is_empty()).count();
+        let door = w.doorstep(0).0;
+        w.paths.update([door].into_iter(), &w.props, 0);
+        let far = |l: &super::loom::Loom| w.paths.left(l.at + l.out * 1.6 * l.size, 0);
+        let lost: Vec<_> = w.nests[0].looms.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 110.0)).collect();
+        println!("GIRATO {kind:?} {deg}: {bad} instabili, irraggiungibili {lost:?}, fatto in {made:.1} s");
+        assert!(bad == 0 && lost.is_empty(), "{kind:?} {deg}");
+    }
+}
+#[test]
+fn girato_grembo() {
+    girato(Kind::Womb);
+}
+#[test]
+fn girato_ossario() {
+    girato(Kind::Ossuary);
+}
+#[test]
+fn girato_cripta() {
+    girato(Kind::Crypt);
+}
+
 /// Chi insegue trova la strada dentro e fuori, tra stanze diverse.
 #[test]
 fn nidi_inseguono_tra_le_stanze() {

@@ -43,6 +43,8 @@ pub struct Plan {
     pub free: Vec<(Vec2, Vec2, f32)>,
     /// Collinette: dove, quanto larghe, quanto alte.
     pub hills: Vec<(Vec2, f32, f32)>,
+    /// Di quanto è girata rispetto a com'è disegnata: serve a ciò che sta dentro le volte.
+    pub spin: f32,
 }
 
 fn room(x: f32, y: f32, r: f32, deep: f32) -> Room {
@@ -104,6 +106,7 @@ impl Kind {
                 ],
                 free: vec![],
                 hills: vec![],
+                spin: 0.0,
             },
             // la carcassa di una bestia: cranio, navata di costole, due spiazzi con le guglie, la coda
             Kind::Ossuary => Plan {
@@ -140,6 +143,7 @@ impl Kind {
                     (vec2(11.0, -13.5), 4.6, 1.8),
                     (vec2(12.0, 15.0), 4.0, 1.3),
                 ],
+                spin: 0.0,
             },
             // una caverna sola molto grande, con due stanze di lato
             Kind::Crypt => Plan {
@@ -167,6 +171,7 @@ impl Kind {
                 ],
                 free: vec![],
                 hills: vec![],
+                spin: 0.0,
             },
         }
     }
@@ -181,6 +186,7 @@ impl Plan {
     pub fn turn(mut self, dir: Vec2) -> Plan {
         let q = Vec2::from_angle(dir.to_angle() - FRAC_PI_2);
         let by = q.to_angle().to_degrees();
+        self.spin += q.to_angle();
         self.rooms.iter_mut().for_each(|r| r.at = q.rotate(r.at));
         for w in &mut self.ways {
             if let End::Out(p) = &mut w.to {
@@ -239,7 +245,7 @@ impl Plan {
             };
             let lid =
                 Lid { long: 0.0, wide: r.r * 1.08 + 1.3, deep: r.deep, posts: ring.collect(), holes, seed: k as u32 };
-            out.push((r.at, 0.0, lid));
+            out.push((r.at, -self.spin, lid));
         }
         for (k, w) in self.ways.iter().enumerate().filter(|w| w.1.lid) {
             let (a, b, _) = self.span(w);

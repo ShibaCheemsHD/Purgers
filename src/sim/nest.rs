@@ -490,6 +490,7 @@ impl World {
             looms: vec![],
             free: vec![(Vec2::ZERO, face, size)],
             hills: vec![],
+            spin: 0.0,
         };
         self.build_nest(Kind::Womb, plan, at, face);
     }
@@ -523,7 +524,7 @@ impl World {
             }
             s.w.sync_shape(i);
             vaults.push(s.w.props[i].body.id);
-            lid.posts.iter().for_each(|c| s.taken.push((q + *c, 1.2)));
+            lid.posts.iter().for_each(|c| s.taken.push((q + Vec2::from_angle(-yaw).rotate(*c), 1.2)));
         }
         plan.all_looms().into_iter().for_each(|l| s.loom(l));
         if kind == Kind::Ossuary {
