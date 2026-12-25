@@ -1,7 +1,8 @@
 //! Gli stili del gioco: tavolozza, luce, cielo, passata finale e scenografia, cambiabili dal vivo con V.
+use super::opts::Opts;
+use super::scene::Scene;
 use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, veil};
 use super::{Cam, Look, Mats, View, mesh};
-use crate::sim::World as Sim;
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
 use bevy::core_pipeline::tonemapping::tonemapping;
@@ -354,11 +355,8 @@ pub fn setup(
     mut cmd: Commands,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut beams: ResMut<Assets<Beam>>,
-    mut plain: ResMut<Assets<Plain>>,
     mats: Res<Mats>,
     mut inks: ResMut<Assets<Ink>>,
-    view: Res<View>,
 ) {
     cmd.insert_resource(Nib(inks.add(Ink::default())));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
@@ -368,7 +366,14 @@ pub fn setup(
     });
     cmd.insert_resource(Airs(airs.collect()));
     ruins(&mut cmd, &mut meshes, &mats);
-    scaffolds(&mut cmd, &mut meshes, &mats, &view.sim);
+    let bulb = [(vec3(0.0, -0.12, 0.0), vec3(0.0, 0.12, 0.0), Vec2::splat(0.10), mat::HALO)];
+    cmd.insert_resource(Kit {
+        ring: meshes.add(Torus { minor_radius: 0.10, major_radius: 1.5 }),
+        cone: meshes.add(cone()),
+        // stesso materiale di tutto il resto, così anche le lampadine portano la distanza e il tratto non le macchia
+        bulb: meshes.add(mesh::poles(&bulb)),
+        floors: [1, 2, 3].map(|s| meshes.add(mesh::poles(&storey(s)))),
+    });
 
     // di notte la tua aureola è la tua lampada
     cmd.spawn((
@@ -378,143 +383,141 @@ pub fn setup(
         PointLight { color: Color::srgb(1.0, 0.80, 0.52), intensity: 420_000.0, range: 13.0, ..default() },
         Transform::default(),
     ));
-    // fari da cantiere: aureole accese appese in aria
-    let ring = meshes.add(Torus { minor_radius: 0.10, major_radius: 1.5 });
-    let cone = meshes.add(cone());
-    let mut lamps = vec![
-        (vec3(-5.0, 9.5, -7.5), vec3(-3.2, 0.0, 1.0), [1.0, 0.62, 0.26], 34.0e6),
-        (vec3(6.0, 10.5, -8.0), vec3(2.6, 0.0, 0.6), [1.0, 0.70, 0.34], 34.0e6),
-        (vec3(-15.0, 11.0, -15.0), vec3(-12.0, 0.0, -8.0), [0.45, 0.95, 1.0], 26.0e6),
-        (vec3(16.0, 11.0, -4.0), vec3(11.0, 0.0, 2.0), [0.45, 0.95, 1.0], 22.0e6),
-        (vec3(-2.0, 11.0, 17.0), vec3(-1.0, 0.0, 11.0), [1.0, 0.62, 0.26], 26.0e6),
-    ];
-    // uno puntato sull'ingresso di ogni nido, uno di traverso sopra ciò che sporge da terra
-    for (k, n) in view.sim.nests.iter().enumerate().filter(|n| !n.1.plan.ways.is_empty()) {
-        let (p, d) = view.sim.doorstep(k);
-        let side = d.cross(Vec3::Y);
-        lamps.push((p + d * 3.0 + side * 5.0 + Vec3::Y * 9.5, p - d * 6.0, [1.0, 0.62, 0.26], 34.0e6));
-        let far = n.at + side * 15.0 - d * 9.0;
-        lamps.push((far.with_y(12.5), n.at.with_y(1.0) - side * 2.0, [0.45, 0.95, 1.0], 30.0e6));
-    }
-    let count = lamps.len();
-    // gli stessi fari, con la lampada ultravioletta
-    let dark = lamps.clone().into_iter().map(|(at, to, _, power)| (at, to, [0.30, 0.10, 1.0], power * 1.6));
-    for (n, (at, to, c, power)) in lamps.into_iter().chain(dark).enumerate() {
-        let turn = Transform::from_translation(at).looking_at(to, Vec3::X);
+}
+
+/// Colori dei fari: caldo e freddo.
+pub const WARM: [f32; 3] = [1.0, 0.62, 0.26];
+pub const COLD: [f32; 3] = [0.45, 0.95, 1.0];
+
+/// Pezzi di scenografia usati in ogni mondo.
+#[derive(Resource)]
+pub struct Kit {
+    ring: Handle<Mesh>,
+    cone: Handle<Mesh>,
+    bulb: Handle<Mesh>,
+    floors: [Handle<Mesh>; 3],
+}
+
+/// Un faro da cantiere: da dove, verso dove, colore, forza, e se fa ombra.
+#[derive(Clone, Copy)]
+pub struct Beacon {
+    pub at: Vec3,
+    pub to: Vec3,
+    pub color: [f32; 3],
+    pub power: f32,
+    pub shade: bool,
+}
+/// I fari sono aureole accese appese in aria. Ognuno ha un gemello con la lampada ultravioletta.
+pub fn beacon(cmd: &mut Commands, kit: &Kit, plain: &mut Assets<Plain>, beams: &mut Assets<Beam>, b: Beacon) {
+    let turn = Transform::from_translation(b.at).looking_at(b.to, Vec3::X);
+    let kinds: [(&'static [usize], [f32; 3], f32); 2] = [(&[2, 4, 7], b.color, 1.0), (&[6], [0.30, 0.10, 1.0], 1.6)];
+    for (only, c, more) in kinds {
         let hot = plain.add(veil(StandardMaterial {
             base_color: Color::linear_rgb(c[0] * 26.0, c[1] * 26.0, c[2] * 26.0),
             unlit: true,
             ..default()
         }));
-        let root = cmd
-            .spawn((
-                Only(if n < count { &[2, 4, 7] } else { &[6] }),
-                Visibility::Hidden,
-                turn,
-                SpotLight {
-                    color: Color::linear_rgb(c[0], c[1], c[2]),
-                    intensity: power,
-                    range: 32.0,
-                    radius: 0.6,
-                    inner_angle: 0.36,
-                    outer_angle: 0.52,
-                    shadow_maps_enabled: [0, 1, 4].contains(&(n % count)),
-                    ..default()
-                },
-            ))
-            .id();
+        let light = SpotLight {
+            color: Color::linear_rgb(c[0], c[1], c[2]),
+            intensity: b.power * more,
+            range: 32.0,
+            radius: 0.6,
+            inner_angle: 0.36,
+            outer_angle: 0.52,
+            ..default()
+        };
+        let root = cmd.spawn((Scene, Only(only), Near(70.0), Visibility::Hidden, turn, light)).id();
+        if b.shade {
+            cmd.entity(root).insert(Shady);
+        }
         let flat = Transform::from_rotation(Quat::from_rotation_x(TAU / 4.0));
-        cmd.spawn((Mesh3d(ring.clone()), MeshMaterial3d(hot), NotShadowCaster, flat, ChildOf(root)));
+        cmd.spawn((Mesh3d(kit.ring.clone()), MeshMaterial3d(hot), NotShadowCaster, flat, ChildOf(root)));
         let glow = beams.add(Beam { color: vec4(c[0], c[1], c[2], 0.0) * 0.24 });
-        cmd.spawn((Mesh3d(cone.clone()), MeshMaterial3d(glow), NotShadowCaster, ChildOf(root)));
+        cmd.spawn((Mesh3d(kit.cone.clone()), MeshMaterial3d(glow), NotShadowCaster, ChildOf(root)));
     }
 }
 
-/// Ponteggi alti fino al buio attorno al cantiere, con le lampade ai piani. Solo sfondo.
-fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, sim: &Sim) {
-    // un piano: 3 campate da 2,6 m, alto 2,8, profondo 1,8
-    let (bay, tall, deep, bays) = (2.6f32, 2.8f32, 1.8f32, 3);
-    let floor = |seed: u32| {
-        let h = |a: i32, b: i32| hash3(IVec3::new(a, b, 9), seed);
-        let mut list = vec![];
-        let tube = Vec2::splat(0.045);
-        for z in [0.0, deep] {
-            for i in 0..=bays {
-                let x = (i as f32 - bays as f32 * 0.5) * bay;
-                list.push((vec3(x, 0.0, z), vec3(x, tall, z), tube, mat::IRON));
-                list.push((vec3(x, tall, 0.0), vec3(x, tall, deep), tube, mat::IRON));
-            }
-            let half = bays as f32 * 0.5 * bay;
-            for y in [tall, tall * 0.62, tall * 0.36] {
-                list.push((vec3(-half - 0.25, y, z), vec3(half + 0.25, y, z), tube * 0.8, mat::IRON));
-            }
+/// Si vede solo da vicino: oltre questi metri c'è la nebbia.
+#[derive(Component)]
+pub struct Near(pub f32);
+/// Faro che fa ombra, se le opzioni lo permettono.
+#[derive(Component)]
+pub struct Shady;
+
+/// Accende e spegne la scenografia secondo lo stile e la distanza.
+pub fn show(
+    style: Res<Style>,
+    opts: Res<Opts>,
+    look: Res<Look>,
+    mut only: Query<(&Only, Option<&Near>, &Transform, &mut Visibility)>,
+    mut spots: Query<(&mut SpotLight, &Transform), With<Shady>>,
+) {
+    let eye = look.eye();
+    for (o, near, t, mut v) in &mut only {
+        let on = o.0.contains(&style.0) && near.is_none_or(|n| t.translation.distance(eye) < n.0);
+        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    for (mut s, t) in &mut spots {
+        // un'ombra costa come ridisegnare la scena: solo i fari che si hanno davvero intorno
+        let on = opts.shades() && t.translation.distance(eye) < 38.0;
+        if s.shadow_maps_enabled != on {
+            s.shadow_maps_enabled = on;
         }
-        for i in 0..bays {
+    }
+}
+
+/// Un piano di ponteggio: 3 campate da 2,6 m, alto 2,8, profondo 1,8.
+const TALL: f32 = 2.8;
+fn storey(seed: u32) -> Vec<(Vec3, Vec3, Vec2, u8)> {
+    let (bay, tall, deep, bays) = (2.6f32, TALL, 1.8f32, 3);
+    let h = |a: i32, b: i32| hash3(IVec3::new(a, b, 9), seed);
+    let mut list = vec![];
+    let tube = Vec2::splat(0.045);
+    for z in [0.0, deep] {
+        for i in 0..=bays {
             let x = (i as f32 - bays as f32 * 0.5) * bay;
-            let (a, b) = if h(i, 1) < 0.5 { (0.0, tall) } else { (tall, 0.0) };
-            list.push((vec3(x, a, 0.0), vec3(x + bay, b, 0.0), tube * 0.8, mat::IRON));
-            // assi posate a mano: qualcuna manca, qualcuna sporge
-            for k in 0..5 {
-                if h(i, k + 20) < 0.16 {
-                    continue;
-                }
-                let (z, out) = (0.2 + k as f32 * 0.35, 0.35 * h(i, k + 40));
-                let y = tall + 0.07;
-                list.push((
-                    vec3(x - out, y, z),
-                    vec3(x + bay + 0.3 * h(i, k + 60), y, z + 0.05 * (h(i, k + 80) - 0.5)),
-                    vec2(0.15, 0.025),
-                    mat::WOOD_X,
-                ));
-            }
+            list.push((vec3(x, 0.0, z), vec3(x, tall, z), tube, mat::IRON));
+            list.push((vec3(x, tall, 0.0), vec3(x, tall, deep), tube, mat::IRON));
         }
-        list
-    };
-    let kinds = [1u32, 2, 3].map(|s| meshes.add(mesh::poles(&floor(s))));
-    // stesso materiale di tutto il resto, così anche le lampadine portano la distanza e il tratto non le macchia
-    let bulb = meshes.add(mesh::poles(&[(vec3(0.0, -0.12, 0.0), vec3(0.0, 0.12, 0.0), Vec2::splat(0.10), mat::HALO)]));
-    // direzione in gradi, distanza, piani, giro
-    for (n, (dir, far, floors, turn)) in [
-        (-31.0f32, 33.0f32, 9, 0.25f32),
-        (-17.0, 38.0, 5, -0.1),
-        (9.0, 40.0, 11, 0.1),
-        (21.0, 34.0, 6, -0.35),
-        (39.0, 36.0, 10, -0.6),
-        (-58.0, 34.0, 7, 0.9),
-        (-84.0, 36.0, 10, 1.5),
-        (64.0, 38.0, 5, -1.0),
-        (92.0, 35.0, 9, -1.6),
-        (122.0, 38.0, 7, -2.1),
-        (152.0, 34.0, 10, -2.7),
-        (180.0, 38.0, 6, 3.1),
-        (-146.0, 35.0, 9, 2.6),
-        (-114.0, 38.0, 6, 2.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let d = Quat::from_rotation_y(-f32::to_radians(dir)) * Vec3::NEG_Z;
-        // dove adesso c'è un nido non ci si costruisce
-        if sim.nests.iter().any(|n| n.inside(d * far) > -9.0) {
-            continue;
+        let half = bays as f32 * 0.5 * bay;
+        for y in [tall, tall * 0.62, tall * 0.36] {
+            list.push((vec3(-half - 0.25, y, z), vec3(half + 0.25, y, z), tube * 0.8, mat::IRON));
         }
-        let root = cmd
-            .spawn((
-                Only(&[4, 5, 6, 7]),
-                Visibility::Hidden,
-                Transform::from_translation(d * far).with_rotation(Quat::from_rotation_y(turn)),
-            ))
-            .id();
-        for f in 0..floors {
-            let h = |s| hash3(IVec3::new(n as i32, f, 3), s);
-            let at = Transform::from_xyz(0.0, f as f32 * tall, 0.0);
-            let look = (Mesh3d(kinds[(h(1) * 2.99) as usize].clone()), MeshMaterial3d(mats.0.clone()));
-            cmd.spawn((look, NotShadowCaster, at, ChildOf(root)));
-            if h(2) < 0.55 {
-                let at = vec3((h(3) - 0.5) * 6.5, (f as f32 + 0.80) * tall, 0.1);
-                let look = (Mesh3d(bulb.clone()), MeshMaterial3d(mats.0.clone()));
-                cmd.spawn((look, NotShadowCaster, Transform::from_translation(at), ChildOf(root)));
+    }
+    for i in 0..bays {
+        let x = (i as f32 - bays as f32 * 0.5) * bay;
+        let (a, b) = if h(i, 1) < 0.5 { (0.0, tall) } else { (tall, 0.0) };
+        list.push((vec3(x, a, 0.0), vec3(x + bay, b, 0.0), tube * 0.8, mat::IRON));
+        // assi posate a mano: qualcuna manca, qualcuna sporge
+        for k in 0..5 {
+            if h(i, k + 20) < 0.16 {
+                continue;
             }
+            let (z, out) = (0.2 + k as f32 * 0.35, 0.35 * h(i, k + 40));
+            let y = tall + 0.07;
+            list.push((
+                vec3(x - out, y, z),
+                vec3(x + bay + 0.3 * h(i, k + 60), y, z + 0.05 * (h(i, k + 80) - 0.5)),
+                vec2(0.15, 0.025),
+                mat::WOOD_X,
+            ));
+        }
+    }
+    list
+}
+/// Un ponteggio alto fino al buio, con le lampade ai piani. Solo sfondo.
+pub fn scaffold(cmd: &mut Commands, kit: &Kit, mats: &Mats, at: Vec3, turn: f32, floors: i32, seed: i32) {
+    let stand = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(turn));
+    let root = cmd.spawn((Scene, Only(&[4, 5, 6, 7]), Near(75.0), Visibility::Hidden, stand)).id();
+    for f in 0..floors {
+        let h = |s| hash3(IVec3::new(seed, f, 3), s);
+        let at = Transform::from_xyz(0.0, f as f32 * TALL, 0.0);
+        let look = (Mesh3d(kit.floors[(h(1) * 2.99) as usize].clone()), MeshMaterial3d(mats.0.clone()));
+        cmd.spawn((look, NotShadowCaster, at, ChildOf(root)));
+        if h(2) < 0.55 {
+            let at = vec3((h(3) - 0.5) * 6.5, (f as f32 + 0.80) * TALL, 0.1);
+            let look = (Mesh3d(kit.bulb.clone()), MeshMaterial3d(mats.0.clone()));
+            cmd.spawn((look, NotShadowCaster, Transform::from_translation(at), ChildOf(root)));
         }
     }
 }
@@ -680,7 +683,6 @@ pub fn wear(
     mut skies: ResMut<Assets<Sky>>,
     cam: Single<(&mut DistanceFog, &mut Bloom, &mut EnvironmentMapLight, &mut Finish), With<Cam>>,
     mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
-    mut only: Query<(&Only, &mut Visibility)>,
 ) {
     if !style.is_changed() && !pen.is_changed() {
         return;
@@ -714,8 +716,5 @@ pub fn wear(
     }
     for (_, sky) in skies.iter_mut() {
         sky.haze = Vec3::from(s.haze).extend(style.0 as f32);
-    }
-    for (o, mut v) in &mut only {
-        *v = if o.0.contains(&style.0) { Visibility::Inherited } else { Visibility::Hidden };
     }
 }

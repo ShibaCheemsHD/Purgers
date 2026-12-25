@@ -1,11 +1,11 @@
 //! Lo sporco steso nei nidi, le arterie dei telai, la luce malata delle stanze, e quella pulita che arriva dopo.
 use super::skin::Beam;
 use super::{Mats, View, mesh, style};
+use crate::sim::World as Sim;
 use crate::sim::loom::Weave;
 use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{hash3, mat};
-use crate::sim::{NESTS, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -16,6 +16,8 @@ const BUDGET: usize = 10;
 const LAMPS: usize = 26;
 /// Da qui una luce comincia a spegnersi con la distanza, e qui è spenta: ci pensa la nebbia.
 const DIM: (f32, f32) = (42.0, 60.0);
+/// Colonne di luce pronte: più dei nidi di qualunque mondo.
+const COLUMNS: usize = 8;
 /// Mezza larghezza di un'arteria.
 const CORD: f32 = 0.42;
 
@@ -31,8 +33,8 @@ pub struct Floor;
 /// Ciò che è disegnato ora: per ogni nido, revisione e oggetto di ogni riquadro.
 #[derive(Default)]
 pub struct Drawn {
-    /// Passo della simulazione: se torna indietro, il mondo è nuovo.
-    tick: u64,
+    /// Di quale mondo.
+    epoch: u32,
     tiles: Vec<Vec<(u32, Option<Entity>)>>,
     /// Quali arterie passano per ogni riquadro, e quali telai erano vivi.
     cords: Vec<Vec<Vec<u8>>>,
@@ -45,7 +47,7 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: Res
     for _ in 0..LAMPS {
         cmd.spawn((Sick, PointLight { intensity: 0.0, range: 1.0, ..default() }, Transform::default()));
     }
-    for k in 0..NESTS.len() {
+    for k in 0..COLUMNS {
         cmd.spawn((
             Column(k),
             Mesh3d(tube.clone()),
@@ -57,32 +59,42 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: Res
     }
 }
 
-/// Il terreno disegnato segue quello della simulazione: cambia solo quando cambia il mondo.
-pub fn floor(
-    mut cmd: Commands,
-    view: Res<View>,
-    mats: Res<Mats>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    old: Query<Entity, With<Floor>>,
-    mut drawn: Local<Option<(bool, usize, usize)>>,
-) {
-    let soil = &view.sim.soil;
-    // purificato un nido, la carne sulle sue pareti sparisce sotto la luce
-    let foul: Vec<&Nest> = view.sim.nests.iter().filter(|n| n.pure.is_none_or(|t| t < 2.0)).collect();
-    let now = Some((soil.flat(), soil.rev, foul.len()));
-    if *drawn == now {
-        return;
-    }
-    *drawn = now;
-    old.iter().for_each(|e| cmd.entity(e).despawn());
-    let m = meshes.add(mesh::ground(300.0, soil, |p| {
+/// Nidi ancora sporchi: purificato un nido, la carne sulle sue pareti sparisce sotto la luce.
+fn foul(sim: &Sim) -> Vec<&Nest> {
+    sim.nests.iter().filter(|n| n.pure.is_none_or(|t| t < 2.0)).collect()
+}
+/// Superficie di tutto il terreno.
+pub fn ground(sim: &Sim) -> Mesh {
+    let foul = foul(sim);
+    mesh::ground(440.0, &sim.soil, |p| {
         // chiazze che si allungano in verticale, più fitte in basso
         let near = foul.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
         let q = vec2(p.x + p.z * 0.6, p.z - p.x * 0.6);
         let v = noise(q * 0.55, 31) * 0.65 + noise(q * 1.7 + p.y * 0.5, 32) * 0.35 - 0.05 * p.y;
         ((near + 2.6) / 1.2).clamp(0.0, 1.0) * ((v - 0.47) * 7.0).clamp(0.0, 1.0)
-    }));
-    cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.0.clone()), style::Bare));
+    })
+}
+/// Il terreno disegnato segue quello della simulazione: cambia solo quando cambia il mondo.
+pub fn floor(
+    mut cmd: Commands,
+    mut view: ResMut<View>,
+    mats: Res<Mats>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    old: Query<Entity, With<Floor>>,
+    mut drawn: Local<Option<(u32, usize, usize)>>,
+) {
+    let now = Some((view.epoch, view.sim.soil.rev, foul(&view.sim).len()));
+    if *drawn == now {
+        return;
+    }
+    *drawn = now;
+    old.iter().for_each(|e| cmd.entity(e).despawn());
+    // il deposito è sospeso nel vuoto
+    if view.sim.fence.is_some() {
+        return;
+    }
+    let m = view.ground.take().unwrap_or_else(|| ground(&view.sim));
+    cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare));
 }
 
 /// Rumore liscio, 0..1.
@@ -175,35 +187,57 @@ fn cords(nest: &Nest) -> Vec<Vec<u8>> {
     out
 }
 
+/// Ogni riquadro di sporco di ogni nido.
+fn squares(sim: &Sim) -> Vec<(usize, usize)> {
+    sim.nests.iter().enumerate().flat_map(|(i, n)| (0..n.filth.revs.len()).map(move |k| (i, k))).collect()
+}
+/// Le arterie dei telai ancora in piedi.
+fn live(n: &Nest, all: &[u8]) -> Vec<u8> {
+    all.iter().copied().filter(|&c| n.looms[c as usize].alive).collect()
+}
+/// Tutti i riquadri insieme, prima che si cominci a giocare.
+pub fn tiles(sim: &Sim) -> Vec<Option<Mesh>> {
+    let all = squares(sim);
+    if all.is_empty() {
+        return vec![];
+    }
+    let cords: Vec<_> = sim.nests.iter().map(cords).collect();
+    let cords = &cords;
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = all
+            .chunks(all.len().div_ceil(8))
+            .map(|part| {
+                s.spawn(move || {
+                    let one = |&(i, k): &(usize, usize)| {
+                        let n = &sim.nests[i];
+                        tile(n, &live(n, &cords[i][k]), &sim.soil, k)
+                    };
+                    part.iter().map(one).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    })
+}
+
 /// Ridisegna i riquadri di sporco cambiati, pochi per volta.
-fn dirt(cmd: &mut Commands, sim: &Sim, mats: &Mats, meshes: &mut Assets<Mesh>, drawn: &mut Drawn) {
-    let all: Vec<(usize, usize)> =
-        sim.nests.iter().enumerate().flat_map(|(i, n)| (0..n.filth.revs.len()).map(move |k| (i, k))).collect();
+fn dirt(
+    cmd: &mut Commands,
+    sim: &Sim,
+    baked: Option<Vec<Option<Mesh>>>,
+    mats: &Mats,
+    meshes: &mut Assets<Mesh>,
+    drawn: &mut Drawn,
+) {
+    let all = squares(sim);
     if all.is_empty() {
         return;
     }
-    let live = |i: usize, all: &[u8]| -> Vec<u8> {
-        all.iter().copied().filter(|&c| sim.nests[i].looms[c as usize].alive).collect()
-    };
-    let first = drawn.tiles.is_empty();
-    if first {
+    if drawn.tiles.is_empty() {
         drawn.cords = sim.nests.iter().map(cords).collect();
         drawn.alive = sim.nests.iter().map(|n| n.looms.iter().map(|l| l.alive).collect()).collect();
         drawn.next = 0;
-        // tutto insieme, prima che si cominci a giocare
-        let (all, cords, live) = (&all, &drawn.cords, &live);
-        let made: Vec<Option<Mesh>> = std::thread::scope(|s| {
-            let jobs: Vec<_> = all
-                .chunks(all.len().div_ceil(8))
-                .map(|part| {
-                    s.spawn(move || {
-                        let one = |&(i, k): &(usize, usize)| tile(&sim.nests[i], &live(i, &cords[i][k]), &sim.soil, k);
-                        part.iter().map(one).collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
-        });
+        let made = baked.unwrap_or_else(|| tiles(sim));
         drawn.tiles = sim.nests.iter().map(|n| vec![(0, None); n.filth.revs.len()]).collect();
         for (&(i, k), m) in all.iter().zip(made) {
             let e = m.map(|m| {
@@ -237,7 +271,7 @@ fn dirt(cmd: &mut Commands, sim: &Sim, mats: &Mats, meshes: &mut Assets<Mesh>, d
                 break;
             }
             left -= 1;
-            let e = match (tile(n, &live(i, &drawn.cords[i][k]), &sim.soil, k), old.1) {
+            let e = match (tile(n, &live(n, &drawn.cords[i][k]), &sim.soil, k), old.1) {
                 (Some(m), Some(e)) => {
                     cmd.entity(e).insert(Mesh3d(meshes.add(m)));
                     Some(e)
@@ -292,7 +326,7 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
 #[allow(clippy::type_complexity)]
 pub fn update(
     mut cmd: Commands,
-    view: Res<View>,
+    mut view: ResMut<View>,
     mats: Res<Mats>,
     time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -300,17 +334,13 @@ pub fn update(
     mut lamps: Query<(&mut Transform, &mut PointLight), (With<Sick>, Without<Column>)>,
     mut columns: Query<(&Column, &mut Transform, &mut Visibility)>,
 ) {
-    let sim = &view.sim;
-    let tick = sim.tick as u64;
-    if tick < drawn.tick || sim.nests.len() != drawn.tiles.len() {
-        for (_, e) in drawn.tiles.drain(..).flatten() {
-            if let Some(e) = e {
-                cmd.entity(e).despawn();
-            }
-        }
+    if view.epoch != drawn.epoch {
+        drawn.tiles.drain(..).flatten().filter_map(|t| t.1).for_each(|e| cmd.entity(e).despawn());
+        drawn.epoch = view.epoch;
     }
-    drawn.tick = tick;
-    dirt(&mut cmd, sim, &mats, &mut meshes, &mut drawn);
+    let baked = view.dirt.take();
+    let sim = &view.sim;
+    dirt(&mut cmd, sim, baked, &mats, &mut meshes, &mut drawn);
 
     let eye = sim.players[0].pos;
     let mut want = lights(sim, time.elapsed_secs());

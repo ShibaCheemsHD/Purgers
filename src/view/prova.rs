@@ -1,5 +1,6 @@
 //! Prove automatiche con immagini: `purgers --prova gamba cartella`.
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
+use super::flow::{Flow, Stage};
 use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
@@ -19,6 +20,19 @@ pub struct Script {
     frame: u32,
     shots: Vec<u32>,
     end: u32,
+}
+
+/// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
+const GAME: [&str; 7] = ["giri", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
+fn scene() -> Option<String> {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
+}
+pub fn running() -> bool {
+    scene().is_some()
+}
+pub fn old() -> bool {
+    scene().is_some_and(|s| !GAME.contains(&s.as_str()))
 }
 
 /// Stile chiesto con `--stile n`, per le prove; altrimenti il primo nuovo.
@@ -114,6 +128,17 @@ pub fn from_args() -> Option<Script> {
         "caldaia" => vec![100, 204, 214, 222, 234, 264],
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
+        // il menu, le opzioni, la pausa nel deposito
+        "menu" => vec![40, 70, 160],
+        // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
+        "deposito" => vec![90, 120, 150, 180, 210, 240, 270],
+        // la caduta, il cielo della zona, il cratere, e la zona dall'alto
+        "lancio" => vec![70, 100, 140, 235, 275, 320, 350, 380],
+        // una partita vera col bot, nido dopo nido
+        "turno" => vec![420, 600, 800, 1400, 2300, 3200],
+        "estrazione" => vec![270, 330, 700, 900],
+        "rapporto" => vec![300],
+        "giri" => vec![1_000_000],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -124,7 +149,10 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
         .add_systems(Startup, |s: Res<Script>, mut v: ResMut<View>, mut l: ResMut<Look>| {
             l.grabbed = true;
-            l.help = s.name == "vista";
+            l.help = matches!(s.name.as_str(), "vista" | "deposito");
+            if GAME.contains(&s.name.as_str()) {
+                return;
+            }
             // le prove su un nemico hanno il loro mondo, senza campo prova
             if !matches!(
                 s.name.as_str(),
@@ -141,7 +169,8 @@ pub fn plugin(app: &mut App) {
                     | "partita"
                     | "gioco"
             ) {
-                v.sim = Sim::new(1);
+                v.enter(Sim::new(1));
+                v.warm = super::warm();
             }
             match s.name.as_str() {
                 "scorticato" | "giro" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
@@ -279,7 +308,10 @@ pub fn plugin(app: &mut App) {
                 }
             },
         )
-        .add_systems(PreUpdate, (drive, spare).chain())
+        .add_systems(
+            PreUpdate,
+            (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
+        )
         .add_systems(Last, capture);
 }
 
@@ -289,9 +321,190 @@ fn place(sim: &Sim, n: usize, k: usize) -> Vec3 {
     vec3(p.x, 0.0, p.y)
 }
 
-fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
+/// Copioni che passano dal menu al deposito alla zona.
+fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
+    use super::flow::Sheet;
+    let still = |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
+    l.cmd = Input::default();
+    if name == "menu" {
+        match f {
+            42 => flow.open(Sheet::Options),
+            72 => {
+                flow.sheet = Sheet::None;
+                flow.glide = true;
+                flow.go(Stage::Depot);
+            }
+            158 => flow.open(Sheet::Pause),
+            _ => {}
+        }
+        return;
+    }
+    if f == 1 {
+        flow.sheet = Sheet::None;
+        flow.go(Stage::Depot);
+    }
+    if name == "deposito" {
+        l.yaw = 0.0;
+        l.pitch = -0.08;
+        let put = |v: &mut View, p: Vec3| {
+            let w = &mut v.sim.players[0];
+            (w.pos, w.prev) = (p, p);
+        };
+        match f {
+            91 => put(v, vec3(-4.6, 0.0, 4.0)),
+            92..=120 => (l.yaw, l.pitch) = (0.0, -0.42),
+            121 => put(v, vec3(-7.9, 0.0, -2.2)),
+            122..=150 => l.yaw = 1.45,
+            151 => put(v, vec3(7.2, 0.0, -2.2)),
+            152..=180 => l.yaw = -1.45,
+            181 => put(v, vec3(7.4, 0.0, 4.4)),
+            182..=210 => l.yaw = -1.5,
+            211 => l.fixed = still(vec3(-4.4, 2.5, 3.6), vec3(-4.6, 0.9, 1.5), 0.75),
+            225 => {
+                put(v, vec3(-4.6, 0.0, 3.6));
+                l.hand = true;
+            }
+            241.. => l.fixed = still(vec3(17.0, 9.0, 19.0), vec3(0.0, 0.5, -1.0), 0.95),
+            _ => {}
+        }
+        return;
+    }
+    // dritti nella botola
+    if f == 20 {
+        let w = &mut v.sim.players[0];
+        (w.pos, w.prev) = (crate::sim::depot::HATCH, crate::sim::depot::HATCH);
+    }
+    if flow.stage != Stage::Shift {
+        return;
+    }
+    let zone = flow.zone.clone();
+    let on = |v: &View, p: Vec2| v.sim.soil.on(vec3(p.x, 0.0, p.y));
+    match name {
+        "lancio" => {
+            let to = zone.lift - zone.land;
+            l.yaw = (-to.x).atan2(-to.y);
+            l.pitch = if v.sim.players[0].drop { -0.75 } else { -0.05 };
+            let c = on(v, zone.nests[0].at);
+            match f {
+                300..=320 => l.fixed = still(c + vec3(34.0, 26.0, 34.0), c, 1.0),
+                321..=350 => {
+                    let c = on(v, zone.yards[1].0);
+                    l.fixed = still(c + vec3(13.0, 5.0, 13.0), c + Vec3::Y * 1.5, 1.0);
+                }
+                351.. => {
+                    let c = on(v, zone.lift);
+                    l.fixed = still(c + vec3(9.0, 2.6, 10.0), c + Vec3::Y * 2.0, 1.0);
+                }
+                _ => {}
+            }
+        }
+        "turno" => {
+            // una cosa alla volta: il nido più vicino ancora sporco, partendo dalla sua soglia
+            if v.sim.players[0].drop {
+                return;
+            }
+            let k = ((f / 900) as usize).min(3);
+            if f % 900 == 300 {
+                let (at, _) = v.sim.doorstep(k);
+                (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+            }
+            let inp = crate::sim::bot::play(&mut v.sim, k, f, 1 + k as i32);
+            (l.yaw, l.pitch, l.arm, l.cmd) = (inp.yaw, inp.pitch, inp.arm, inp);
+            l.jump |= inp.jump;
+        }
+        _ => {
+            use crate::sim::shift::{End, Phase};
+            let c = on(v, zone.lift);
+            let w = &mut v.sim.players[0];
+            w.hp = 100.0;
+            if f == 260 {
+                (w.pos, w.prev, w.drop, w.vel) = (c + Vec3::X * 3.4, c + Vec3::X * 3.4, false, Vec3::ZERO);
+            }
+            let to = c - w.pos;
+            (l.yaw, l.pitch) = ((-to.x).atan2(-to.z), 0.05);
+            let s = v.sim.shift.as_mut().unwrap();
+            if name == "rapporto" && f == 270 {
+                s.phase = Phase::Done(End::Left);
+            }
+            if f == 275 {
+                l.hand = true;
+            }
+            if let Phase::Called(t) = &mut s.phase
+                && f > 340
+            {
+                *t = t.min(3.2);
+            }
+            // in salita col montacarichi appena è a terra
+            if matches!(s.phase, Phase::Here(_)) {
+                l.cmd.mv = vec2(0.0, if to.length() > 0.5 { 1.0 } else { 0.0 });
+            }
+        }
+    }
+}
+
+/// Due turni di fila e il campo prova, usando i tasti e i menu veri e la costruzione in sottofondo vera.
+#[allow(clippy::too_many_arguments)]
+fn rounds(
+    s: Res<Script>,
+    mut v: ResMut<View>,
+    mut l: ResMut<Look>,
+    mut flow: ResMut<Flow>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut exit: MessageWriter<AppExit>,
+    mut was: Local<Option<(Stage, super::flow::Sheet)>>,
+    mut count: Local<u32>,
+    mut since: Local<u32>,
+    clock: Res<Time<Real>>,
+) {
+    use super::flow::Sheet;
+    use crate::sim::depot;
+    use crate::sim::shift::{End, Phase};
+    if s.name != "giri" {
+        return;
+    }
+    flow.block = false;
+    l.cmd = Input::default();
+    keys.release_all();
+    let now = (flow.stage, flow.sheet);
+    if *was != Some(now) {
+        *count += (now == (Stage::Depot, Sheet::None)) as u32;
+        println!("{:.1} s: {now:?}, zona {}", clock.elapsed_secs(), flow.zone.seed);
+        (*was, *since) = (Some(now), s.frame);
+    }
+    let put = |v: &mut View, p: Vec3| (v.sim.players[0].pos, v.sim.players[0].prev) = (p, p);
+    // un tasto ogni tanto, come farebbe una persona
+    let beat = s.frame % 12;
+    match now {
+        (Stage::Menu, _) if beat == 0 => keys.press(KeyCode::Enter),
+        // la prima volta ci si butta subito, la seconda con la zona già in costruzione
+        (Stage::Depot, _) if *count <= 2 && flow.t > *count as f32 * 2.0 => put(&mut v, depot::HATCH),
+        (Stage::Depot, _) if *count == 3 && flow.t > 0.5 => {
+            put(&mut v, depot::stop(depot::Stop::Range) - Vec3::X * 1.5);
+            l.hand = flow.t > 0.7;
+        }
+        (Stage::Shift, Sheet::None) if flow.t > 4.0 && *count == 1 => keys.press(KeyCode::Escape),
+        (Stage::Shift, Sheet::Pause) => match s.frame - *since {
+            12 | 24 => keys.press(KeyCode::ArrowDown),
+            36 => keys.press(KeyCode::Enter),
+            _ => {}
+        },
+        (Stage::Shift, Sheet::None) if flow.t > 4.0 => v.sim.shift.as_mut().unwrap().phase = Phase::Done(End::Lost),
+        (Stage::Over, _) if beat == 0 => keys.press(KeyCode::Enter),
+        (Stage::Range, _) if flow.t > 3.0 => _ = exit.write(AppExit::Success),
+        _ => {}
+    }
+}
+
+fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut flow: ResMut<Flow>) {
     s.frame += 1;
     let f = s.frame;
+    if s.name == "giri" {
+        return;
+    }
+    if GAME.contains(&s.name.as_str()) {
+        play(&s.name, f, &mut v, &mut l, &mut flow);
+        return;
+    }
     let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
     let (mut heavy, mut dash, mut reload) = (false, false, false);
     match s.name.as_str() {
@@ -299,7 +512,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             // due nidi di fila, ripartendo da capo in mezzo come col tasto 8
             let k = (nest() + (f / 900) as usize) % crate::sim::NESTS.len();
             if f % 900 == 1 {
-                v.sim = Sim::range(Mode::Fight, 1);
+                v.enter(Sim::range(Mode::Fight, 1));
                 let (at, _) = v.sim.doorstep(k);
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
             }

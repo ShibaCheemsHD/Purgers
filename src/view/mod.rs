@@ -2,21 +2,25 @@
 mod angel;
 mod audio;
 mod dent;
+mod flow;
 mod fx;
 mod hud;
+mod load;
 mod mesh;
 mod nest;
+mod opts;
 pub mod prova;
 mod rite;
+mod scene;
 mod skin;
 mod style;
 mod tools;
 
 use crate::sim::Mode;
-use crate::sim::soil::Soil;
+use crate::sim::depot;
 use crate::sim::swarm::samples;
-use crate::sim::voxel::{Grid, hash3, raycast_world};
-use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, World as Sim};
+use crate::sim::voxel::raycast_world;
+use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
@@ -25,7 +29,9 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions};
+use bevy::tasks::{ComputeTaskPool, TaskPool};
+use flow::{Flow, Stage};
+use opts::Opts;
 use rapier3d::prelude::Pose;
 use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
@@ -39,6 +45,8 @@ pub struct View {
     pub pending: Vec<Ev>,
     /// Frazione tra l'ultimo passo e il prossimo.
     pub alpha: f32,
+    /// Cambia a ogni mondo nuovo: chi disegna sa che deve ripartire da capo.
+    pub epoch: u32,
     shown: HashMap<u32, Shown>,
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
@@ -46,6 +54,16 @@ pub struct View {
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
+    /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
+    fresh: Vec<mesh::Fresh>,
+    ground: Option<Mesh>,
+    dirt: Option<Vec<Option<Mesh>>>,
+}
+/// Nemici e telai pronti in anticipo: la prima volta costa cara.
+fn warm() -> Vec<Body> {
+    let looms = crate::sim::loom::samples().into_iter().zip(60..);
+    let far = Pose::from_translation(Vec3::Y * -20.0);
+    samples().into_iter().chain(looms.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 struct Shown {
     root: Entity,
@@ -81,6 +99,9 @@ pub struct Look {
     reload: bool,
     /// Clic arrivato tra un passo e l'altro.
     fire: bool,
+    hand: bool,
+    /// Il clic o il tasto appena usati in un menu non valgono nel gioco finché non si lasciano.
+    hush: bool,
     cmd: Input,
     fov_kick: f32,
 }
@@ -121,23 +142,21 @@ impl Plugin for ViewPlugin {
         .insert_resource(DirectionalLightShadowMap { size: 4096 })
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(View {
-            sim: Sim::range(Mode::Dummy, 1),
+            sim: if prova::old() { Sim::range(Mode::Dummy, 1) } else { Sim::depot(1) },
             pending: vec![],
             alpha: 0.0,
+            epoch: 0,
             shown: default(),
             shapes: default(),
             twins: default(),
             known: default(),
-            warm: samples()
-                .into_iter()
-                .chain(
-                    crate::sim::loom::samples()
-                        .into_iter()
-                        .zip(60..)
-                        .map(|(g, k)| Body::new(u32::MAX - k, g, Pose::from_translation(Vec3::Y * -20.0))),
-                )
-                .collect(),
+            warm: if prova::old() { warm() } else { vec![] },
+            fresh: vec![],
+            ground: None,
+            dirt: None,
         })
+        .insert_resource(Flow::new(prova::running(), prova::old()))
+        .insert_resource(if prova::running() { Opts::default() } else { Opts::load() })
         .insert_resource(Look {
             yaw: 0.0,
             pitch: 0.0,
@@ -155,33 +174,44 @@ impl Plugin for ViewPlugin {
             dash: false,
             reload: false,
             fire: false,
+            hand: false,
+            hush: false,
             cmd: Input::default(),
             fov_kick: 0.0,
         })
         .add_systems(
             Startup,
-            (setup, style::setup, fx::setup, rite::setup, nest::setup, tools::setup, audio::setup, hud::setup).chain(),
+            (
+                setup,
+                style::setup,
+                fx::setup,
+                rite::setup,
+                nest::setup,
+                tools::setup,
+                audio::setup,
+                hud::setup,
+                flow::setup,
+            )
+                .chain(),
         )
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
+        .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
             Update,
             (
-                style::switch,
-                style::wear,
+                (opts::apply, style::switch, style::wear, scene::dress, scene::mini).chain(),
+                plunge,
                 camera,
-                style::halo,
-                style::lens,
+                (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
                 (rite::update, nest::floor, nest::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                fx::spawn,
-                fx::update,
+                (fx::sweep, fx::spawn, fx::update).chain(),
                 style::outline,
                 audio::play,
-                hud::update,
+                (hud::update, hud::plates, hud::marks, flow::draw).chain(),
             )
                 .chain(),
         );
@@ -198,7 +228,6 @@ fn setup(
     mut plain: ResMut<Assets<Plain>>,
     mut skies: ResMut<Assets<Sky>>,
     mut images: ResMut<Assets<Image>>,
-    view: Res<View>,
 ) {
     let glass = StandardMaterial {
         base_color: Color::srgba(0.62, 0.80, 0.76, 0.30),
@@ -253,37 +282,7 @@ fn setup(
         MeshMaterial3d(skies.add(Sky { haze: Vec4::ZERO })),
         NotShadowCaster,
     ));
-    rocks(&mut cmd, &mut meshes, &m, &view.sim.soil);
     cmd.insert_resource(m);
-}
-
-/// Sassi sparsi, solo scenografia: niente urti.
-fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil) {
-    let shapes: Vec<_> = (0..6u32)
-        .map(|k| {
-            let r = 0.10 + 0.05 * k as f32;
-            let g = Grid::build(vec3(-r, -0.06, -r), vec3(r, r, r), 0.03, |p, _| {
-                let bump = hash3((p / 0.12).floor().as_ivec3(), k) * 0.3;
-                if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { skin::ROCK } else { 0 }
-            });
-            mesh::build(&g, false).map(|m| meshes.add(m))
-        })
-        .collect();
-    for i in 0..700 {
-        let h = |s| hash3(IVec3::new(i, 7, 0), s);
-        let at = soil.on(vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 180.0);
-        // niente sassi appesi alle pareti delle buche
-        if soil.slope(at).length() > 0.7 {
-            continue;
-        }
-        // molti piccoli, pochi grandi
-        let Some(m) = &shapes[(h(3) * h(3) * 6.0) as usize] else { continue };
-        cmd.spawn((
-            Mesh3d(m.clone()),
-            MeshMaterial3d(mats.0.clone()),
-            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * 6.28)),
-        ));
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -292,29 +291,17 @@ fn controls(
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     wheel: Res<AccumulatedMouseScroll>,
-    mut cursor: Single<(&Window, &mut CursorOptions)>,
+    flow: Res<Flow>,
+    opts: Res<Opts>,
     mut look: ResMut<Look>,
     mut view: ResMut<View>,
     script: Option<Res<prova::Script>>,
 ) {
-    if script.is_some() {
-        return; // comandi scritti dalla prova automatica
+    if script.is_some() || !flow.live() {
+        return; // comandi scritti dalla prova automatica, o presi dal menu
     }
-    let was = look.grabbed;
-    if keys.just_pressed(KeyCode::Escape) || !cursor.0.focused {
-        look.grabbed = false;
-    } else if mouse.just_pressed(MouseButton::Left) {
-        look.grabbed = true;
-    }
-    if look.grabbed != was {
-        cursor.1.visible = !look.grabbed;
-        cursor.1.grab_mode = if look.grabbed { CursorGrabMode::Locked } else { CursorGrabMode::None };
-    }
-    if !look.grabbed {
-        look.cmd = Input::default();
-        return;
-    }
-    let sens = 0.0021 * (1.0 - 0.45 * look.aim_t);
+    look.hush &= mouse.pressed(MouseButton::Left) || keys.any_pressed([KeyCode::Space, KeyCode::Enter]);
+    let sens = 0.0021 * opts.mouse() * (1.0 - 0.45 * look.aim_t);
     look.yaw -= motion.delta.x * sens;
     look.pitch = (look.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
     if keys.just_pressed(KeyCode::KeyQ) || wheel.delta.y.abs() > 0.1 {
@@ -330,6 +317,32 @@ fn controls(
     if keys.just_pressed(KeyCode::KeyH) {
         look.help = !look.help;
     }
+    if flow.stage == Stage::Range {
+        drill(&keys, &mut look, &mut view);
+    }
+    let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
+    // nel deposito non si spara
+    let armed = flow.stage != Stage::Depot;
+    look.jump |= keys.just_pressed(KeyCode::Space) && !look.hush;
+    look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
+    look.hand |= keys.just_pressed(KeyCode::KeyE);
+    look.dash |= keys.just_pressed(KeyCode::ControlLeft);
+    look.reload |= keys.just_pressed(KeyCode::KeyR);
+    // col Raschiatoio il tasto destro non mira: carica la leva
+    let right = mouse.pressed(MouseButton::Right) && armed;
+    let blade = look.arm == Arm::Scraper;
+    look.cmd = Input {
+        mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
+        sprint: keys.pressed(KeyCode::ShiftLeft),
+        aim: right && !blade,
+        heavy: right && blade,
+        fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
+        ..default()
+    };
+}
+
+/// I tasti del campo prova: far comparire nemici, fermarli, ricominciare.
+fn drill(keys: &ButtonInput<KeyCode>, look: &mut Look, view: &mut View) {
     if keys.just_pressed(KeyCode::F1) {
         look.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
@@ -363,12 +376,12 @@ fn controls(
         view.sim.spawn_hoarder(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Fight);
     }
     if keys.just_pressed(KeyCode::F5) {
-        view.sim = Sim::range(look.mode, 1);
+        view.enter(Sim::range(look.mode, 1));
         (look.yaw, look.pitch) = (0.0, 0.0);
     }
     if keys.just_pressed(KeyCode::Digit8) {
         // da capo, davanti al prossimo nido e appena fuori dalla sua portata
-        view.sim = Sim::range(look.mode, 1);
+        view.enter(Sim::range(look.mode, 1));
         let k = look.tour % NESTS.len();
         look.tour += 1;
         let (at, dir) = view.sim.doorstep(k);
@@ -377,26 +390,12 @@ fn controls(
         p.prev = p.pos;
         (look.yaw, look.pitch) = (p.yaw, 0.0);
     }
-    let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
-    look.jump |= keys.just_pressed(KeyCode::Space);
-    look.fire |= mouse.just_pressed(MouseButton::Left) && was;
-    look.dash |= keys.just_pressed(KeyCode::ControlLeft);
-    look.reload |= keys.just_pressed(KeyCode::KeyR);
-    // col Raschiatoio il tasto destro non mira: carica la leva
-    let right = mouse.pressed(MouseButton::Right);
-    let blade = look.arm == Arm::Scraper;
-    look.cmd = Input {
-        mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
-        sprint: keys.pressed(KeyCode::ShiftLeft),
-        aim: right && !blade,
-        heavy: right && blade,
-        // il clic che cattura il mouse non spara
-        fire: mouse.pressed(MouseButton::Left) && was,
-        ..default()
-    };
 }
 
-fn step(mut view: ResMut<View>, mut look: ResMut<Look>) {
+fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
+    if flow.halted() || flow.stage == Stage::Drop {
+        return;
+    }
     let inp = Input {
         yaw: look.yaw,
         pitch: look.pitch + look.recoil,
@@ -404,19 +403,42 @@ fn step(mut view: ResMut<View>, mut look: ResMut<Look>) {
         dash: look.dash || look.cmd.dash,
         reload: look.reload || look.cmd.reload,
         fire: look.fire || look.cmd.fire,
+        hand: look.hand && flow.stage == Stage::Shift,
         arm: look.arm,
         ray_o: look.cam.translation,
         ray_d: Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0) * Vec3::NEG_Z,
         ..look.cmd
     };
     (look.jump, look.fire, look.dash, look.reload) = (false, false, false, false);
+    // nel deposito la mano la usa il giro del gioco
+    look.hand &= flow.stage == Stage::Depot;
     view.sim.step(&[inp]);
     let mut ev = std::mem::take(&mut view.sim.ev);
     view.pending.append(&mut ev);
 }
 
+/// La caduta dentro la botola: qui il mondo è fermo e si muove solo chi cade, finché la zona non è pronta.
+fn plunge(time: Res<Time>, flow: Res<Flow>, mut view: ResMut<View>, mut wind: Local<f32>) {
+    if flow.stage != Stage::Drop || flow.range {
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    let view = &mut *view;
+    let p = &mut view.sim.players[0];
+    p.vel.y = (p.vel.y - 26.0 * dt).max(-34.0);
+    p.pos = (p.pos + p.vel.with_x(0.0).with_z(0.0) * dt).lerp(depot::HATCH.with_y(p.pos.y), 1.0 - (-4.0 * dt).exp());
+    (p.prev, p.air, p.grounded) = (p.pos, 1.0, false);
+    *wind -= dt;
+    if *wind < 0.0 {
+        *wind = 0.28;
+        view.pending.push(Ev::Sound(Snd::Whoosh, p.pos, 0.9));
+    }
+}
+
 fn camera(
     time: Res<Time>,
+    flow: Res<Flow>,
+    opts: Res<Opts>,
     fixed: Res<Time<Fixed>>,
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
@@ -424,7 +446,9 @@ fn camera(
 ) {
     let mut cam = cam.into_inner();
     let dt = time.delta_secs();
-    view.alpha = fixed.overstep_fraction();
+    if !flow.halted() {
+        view.alpha = fixed.overstep_fraction();
+    }
     let want = look.cmd.aim as i32 as f32;
     let speed = dt / 0.16;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
@@ -449,10 +473,31 @@ fn camera(
         dist = dist.min((t - 0.25).max(0.2));
     }
     let mut at = shoulder + back * dist;
-    at.y = at.y.max(view.sim.soil.at(at) + 0.15);
+    let drop = flow.stage == Stage::Drop;
+    if !drop {
+        at.y = at.y.max(view.sim.soil.at(at) + 0.15);
+    }
     // lo sguardo vero, senza scossoni: da qui parte il raggio di mira
     look.cam = Transform::from_translation(at).with_rotation(rot);
-    let s = look.trauma * look.trauma;
+    // le inquadrature che non decide chi gioca, e il passaggio da una all'altra
+    let ease = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));
+    let mix = |a: Transform, b: Transform, k: f32| {
+        Transform::from_translation(a.translation.lerp(b.translation, k)).with_rotation(a.rotation.slerp(b.rotation, k))
+    };
+    let menu = scene::vista(time.elapsed_secs());
+    if flow.stage == Stage::Menu {
+        look.cam = menu;
+    } else if flow.stage == Stage::Depot && flow.glide {
+        look.cam = mix(menu, look.cam, ease(flow.t / 1.1));
+    } else if drop && !flow.range {
+        // dall'alto, girando piano: sotto si vedono scorrere gli anelli
+        let turn = Quat::from_rotation_y(look.yaw + flow.t * 0.35);
+        let up = eye + turn * vec3(0.0, 3.6, 1.7);
+        let down = Transform::from_translation(up).looking_at(eye - Vec3::Y * 1.2, turn * Vec3::NEG_Z);
+        look.cam = mix(look.cam, down, ease(flow.t / 0.7));
+    }
+    let rot = look.cam.rotation;
+    let s = look.trauma * look.trauma * opts.shake();
     let c = time.elapsed_secs() * 31.0;
     let shake = Quat::from_euler(
         EulerRot::YXZ,
@@ -462,7 +507,8 @@ fn camera(
     );
     *cam.0 = look.cam.with_rotation(rot * shake);
     if let Projection::Perspective(q) = cam.1.as_mut() {
-        q.fov = 0.98 - 0.28 * t + look.fov_kick * 0.6;
+        let calm = matches!(flow.stage, Stage::Menu);
+        q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };
         if let Some((t, fov)) = look.fixed {
             *cam.0 = t;
             q.fov = fov;
@@ -504,8 +550,11 @@ fn sync(
         }
     }
     let time = view.sim.time;
-    for f in mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time) {
-        let s = view.shown.get_mut(&f.id).unwrap();
+    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+    // prima ciò che è stato preparato in sottofondo
+    let mut fresh = std::mem::take(&mut view.fresh);
+    fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    for f in fresh {
         let key = (f.block, f.glass);
         let mesh = match (f.mesh, f.twin) {
             (Some(m), twin) => {
@@ -518,6 +567,8 @@ fn sync(
             (None, Some(t)) if f.copy => view.twins.get(&(t, f.block)).cloned(),
             _ => None,
         };
+        // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
+        let Some(s) = view.shown.get_mut(&f.id) else { continue };
         match (mesh, s.parts.get(&key)) {
             (Some(m), Some(e)) => {
                 cmd.entity(*e).insert(Mesh3d(m));

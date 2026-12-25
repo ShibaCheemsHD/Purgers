@@ -399,8 +399,15 @@ impl World {
             s.next = if siege { 9.0 } else { 35.0 + 25.0 * self.rng.f() };
             // dentro un nido ci pensano già i telai
             let busy = self.nests.iter().any(|n| n.pure.is_none() && n.inside(here) > -3.0);
-            if self.alive() < most && !busy && let Some(at) = self.offstage() {
-                if self.rng.f() < 0.5 { self.party(at, 3, 0) } else { self.party(at, 1, 6) }
+            if self.alive() < most
+                && !busy
+                && let Some(at) = self.offstage()
+            {
+                if self.rng.f() < 0.5 {
+                    self.party(at, 3, 0)
+                } else {
+                    self.party(at, 1, 6)
+                }
                 if siege {
                     out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
                 }

@@ -1,8 +1,11 @@
 //! Scritte a schermo: stato dei nemici, ultima reazione, mirino, comandi.
-use super::{Look, View};
+use super::flow::{Flow, Stage};
+use super::{Cam, Look, View};
 use crate::sim::Mode;
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, TANK};
-use crate::sim::nest::{ENOUGH, Nest};
+use crate::sim::depot::Stop;
+use crate::sim::nest::{ENOUGH, Kind, Nest};
+use crate::sim::shift::{GOAL, Phase, REACH, STAY};
 use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Target, matter};
 use bevy::prelude::*;
@@ -16,7 +19,26 @@ pub enum Slot {
     Matter,
     Help,
     Fps,
-    Pause,
+    /// Dove si è e cosa c'è da fare.
+    Goal,
+    /// Cosa si può fare qui.
+    Prompt,
+}
+/// In quali fasi si vede.
+#[derive(Component)]
+pub struct When(&'static [Stage]);
+const FIGHT: &[Stage] = &[Stage::Shift, Stage::Range];
+const DRILL: &[Stage] = &[Stage::Range];
+const LIVE: &[Stage] = &[Stage::Depot, Stage::Shift, Stage::Range];
+const FALL: &[Stage] = &[Stage::Depot, Stage::Drop, Stage::Shift, Stage::Range];
+/// Segnale sopra un nido o sul montacarichi: numero, e se è la scritta.
+#[derive(Component)]
+pub struct Mark(usize);
+const MARKS: usize = 5;
+#[derive(Resource)]
+pub struct Fonts {
+    pub bold: Handle<Font>,
+    pub semi: Handle<Font>,
 }
 #[derive(Component)]
 pub struct Cross(u8);
@@ -56,11 +78,26 @@ MOUSE DESTRO mira in prima persona
 F1  tutti fermi   F2  tutti all'attacco
 F5  ricomincia da capo
 V  stile grafico   B  tratto
-H  nascondi questi comandi   ESC  libera il mouse";
+H  nascondi questi comandi   ESC  pausa";
+const HELP_DEPOT: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
+CTRL colpo d'ala   E  usa
+H  nascondi   ESC  menu";
+const HELP_SHIFT: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
+CTRL colpo d'ala   E  chiama il montacarichi
+
+1 CALDAIA   2 PUNZONE   3 RASCHIATOIO
+R ricarica   MOUSE DESTRO mira o scardina
+
+NIDI: abbatti i telai, poi pulisci lo sporco
+     bucane la carne e chi si forma muore,
+     spezza un osso e il telaio crolla
+
+H  nascondi   ESC  pausa";
 
 pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
     let bold = fonts.add(Font::from_bytes(include_bytes!("../../assets/ChakraPetch-Bold.ttf").to_vec()));
     let semi = fonts.add(Font::from_bytes(include_bytes!("../../assets/ChakraPetch-SemiBold.ttf").to_vec()));
+    cmd.insert_resource(Fonts { bold: bold.clone(), semi: semi.clone() });
     cmd.insert_resource(Fade { reaction: 0.0, hit: 0.0, sever: 0.0 });
     let bone = Color::srgb(0.95, 0.91, 0.82);
     let font = |f: &Handle<Font>, s: f32| TextFont { font: f.clone().into(), font_size: FontSize::Px(s), ..default() };
@@ -72,6 +109,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
     };
     // ferita: bordo rosso
     cmd.spawn((
+        When(FIGHT),
         Veil,
         abs(&|n| {
             n.width = percent(100);
@@ -79,11 +117,14 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         }),
         BackgroundColor(Color::srgba(0.7, 0.0, 0.05, 0.0)),
     ));
-    cmd.spawn(abs(&|n| {
-        n.width = percent(100);
-        n.top = px(18);
-        n.justify_content = JustifyContent::Center;
-    }))
+    cmd.spawn((
+        When(FIGHT),
+        abs(&|n| {
+            n.width = percent(100);
+            n.top = px(82);
+            n.justify_content = JustifyContent::Center;
+        }),
+    ))
     .with_child((
         Slot::State,
         Text::new(""),
@@ -92,11 +133,14 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         TextLayout::justify(Justify::Center),
         shadow,
     ));
-    cmd.spawn(abs(&|n| {
-        n.width = percent(100);
-        n.top = px(132);
-        n.justify_content = JustifyContent::Center;
-    }))
+    cmd.spawn((
+        When(FIGHT),
+        abs(&|n| {
+            n.width = percent(100);
+            n.top = px(160);
+            n.justify_content = JustifyContent::Center;
+        }),
+    ))
     .with_child((
         Slot::Reaction,
         Text::new(""),
@@ -107,6 +151,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         Node { max_width: percent(80), ..default() },
     ));
     cmd.spawn((
+        When(FIGHT),
         Slot::Weapon,
         Text::new(""),
         font(&bold, 24.0),
@@ -117,13 +162,17 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
             n.bottom = px(42);
         }),
     ));
-    cmd.spawn(abs(&|n| {
-        n.width = percent(100);
-        n.bottom = px(24);
-        n.justify_content = JustifyContent::Center;
-    }))
+    cmd.spawn((
+        When(DRILL),
+        abs(&|n| {
+            n.width = percent(100);
+            n.bottom = px(24);
+            n.justify_content = JustifyContent::Center;
+        }),
+    ))
     .with_child((Slot::Matter, Text::new(""), font(&semi, 18.0), TextColor(bone), shadow));
     cmd.spawn((
+        When(LIVE),
         Slot::Help,
         Text::new(HELP),
         font(&semi, 16.0),
@@ -135,6 +184,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         }),
     ));
     cmd.spawn((
+        When(LIVE),
         Slot::Fps,
         Text::new(""),
         font(&semi, 14.0),
@@ -145,12 +195,44 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
             n.top = px(12);
         }),
     ));
-    cmd.spawn(abs(&|n| {
-        n.width = percent(100);
-        n.top = percent(40);
-        n.justify_content = JustifyContent::Center;
-    }))
-    .with_child((Slot::Pause, Text::new(""), font(&bold, 34.0), TextColor(bone), shadow));
+    for (slot, when, high, f, size) in [(Slot::Goal, FALL, true, &bold, 24.0), (Slot::Prompt, LIVE, false, &semi, 22.0)]
+    {
+        cmd.spawn((
+            When(when),
+            GlobalZIndex(30),
+            abs(&|n| {
+                n.width = percent(100);
+                n.justify_content = JustifyContent::Center;
+                if high {
+                    n.top = px(16);
+                } else {
+                    n.bottom = percent(9);
+                }
+            }),
+        ))
+        .with_child((
+            slot,
+            Text::new(""),
+            BackgroundColor(Color::NONE),
+            Node { padding: UiRect::axes(px(14), px(6)), ..default() },
+            font(f, size),
+            TextColor(bone),
+            TextLayout::justify(Justify::Center),
+            shadow,
+        ));
+    }
+    for k in 0..MARKS {
+        cmd.spawn((
+            Mark(k),
+            Visibility::Hidden,
+            Text::new(""),
+            font(&semi, 16.0),
+            TextColor(bone),
+            TextLayout::justify(Justify::Center),
+            shadow,
+            abs(&|n| n.width = px(170)),
+        ));
+    }
     // vita, colpo d'ala, e a destra l'arma
     for (g, bottom, tall, color) in [
         (Gauge::Hp, 28.0, 12.0, Color::srgb(1.0, 0.72, 0.22)),
@@ -158,6 +240,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         (Gauge::Arm, 28.0, 8.0, Color::srgb(1.0, 0.45, 0.10)),
     ] {
         cmd.spawn((
+            When(FIGHT),
             abs(&|n| {
                 if g == Gauge::Arm {
                     n.right = px(28);
@@ -179,6 +262,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
     // mirino: quattro tacche e un punto
     for k in 0..5u8 {
         cmd.spawn((
+            When(FIGHT),
             Cross(k),
             abs(&|n| {
                 n.left = percent(50);
@@ -193,6 +277,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
 pub fn update(
     view: Res<View>,
     look: Res<Look>,
+    flow: Res<Flow>,
     time: Res<Time>,
     style: Res<super::style::Style>,
     pen: Res<super::style::Pen>,
@@ -202,7 +287,13 @@ pub fn update(
     mut veil: Single<&mut BackgroundColor, With<Veil>>,
     mut gauges: Query<(&Gauge, &mut Node, &mut BackgroundColor), Without<Veil>>,
     mut fps: Local<(f32, u32, u32)>,
+    mut when: Query<(&When, &mut Visibility)>,
 ) {
+    for (w, mut v) in &mut when {
+        let on = w.0.contains(&flow.stage) && (flow.live() || flow.stage == Stage::Drop);
+        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    let drill = flow.stage == Stage::Range;
     let dt = time.delta_secs();
     fade.reaction -= dt;
     fade.hit -= dt;
@@ -233,8 +324,18 @@ pub fn update(
     for (s, mut t, mut c) in &mut texts {
         match s {
             Slot::State => {
-                t.0 = if look.mode == Mode::Dummy { "NEMICI FERMI" } else { "NEMICI ALL'ATTACCO" }.into();
-                if let Some(n) = sim.nests.iter().filter(|n| n.awake).min_by(|a, b| off(a).total_cmp(&off(b))) {
+                t.0 = match look.mode {
+                    _ if !drill => "",
+                    Mode::Dummy => "NEMICI FERMI",
+                    _ => "NEMICI ALL'ATTACCO",
+                }
+                .into();
+                if let Some(n) = sim
+                    .nests
+                    .iter()
+                    .filter(|n| n.awake && (drill || off(n) < 12.0))
+                    .min_by(|a, b| off(a).total_cmp(&off(b)))
+                {
                     let name = n.kind.name();
                     t.0 = match (n.pure.is_some(), n.alive()) {
                         (true, _) => format!("{name}  purificato"),
@@ -250,17 +351,17 @@ pub fn update(
                         ),
                     };
                 }
-                if !sim.pack.is_empty() || sim.kills > 0 {
+                if drill && (!sim.pack.is_empty() || sim.kills > 0) {
                     t.0 += &format!("\nSCORTICATI  {} vivi, {} abbattuti", sim.pack.len(), sim.kills);
                 }
-                if !sim.fleas.is_empty() || sim.squashed > 0 {
+                if drill && (!sim.fleas.is_empty() || sim.squashed > 0) {
                     t.0 += &format!("\nPULCI  {} vive, {} schiacciate", sim.fleas.len(), sim.squashed);
                 }
-                for h in &sim.hoard {
+                for h in sim.hoard.iter().filter(|h| drill || h.pos.distance(p.pos) < 25.0) {
                     let how = if h.load() == 0 { "nudo".into() } else { format!("{} pezzi di corazza", h.load()) };
                     t.0 += &format!("\nRIGATTIERE  {how}, carne al {:.0}%", h.pool.max(0.0) * 100.0);
                 }
-                if sim.junked > 0 {
+                if drill && sim.junked > 0 {
                     t.0 += &format!("\nRIGATTIERI ABBATTUTI  {}", sim.junked);
                 }
                 if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
@@ -297,7 +398,15 @@ pub fn update(
                     _ => describe(m, look.arm),
                 }
             }
-            Slot::Help => t.0 = if look.help { HELP } else { "H  comandi" }.into(),
+            Slot::Help => {
+                t.0 = match flow.stage {
+                    _ if !look.help => "H  comandi",
+                    Stage::Depot => HELP_DEPOT,
+                    Stage::Shift => HELP_SHIFT,
+                    _ => HELP,
+                }
+                .into()
+            }
             Slot::Fps => {
                 t.0 = format!(
                     "{} fps\nV stile: {}\nB tratto: {}",
@@ -306,7 +415,14 @@ pub fn update(
                     super::style::PENS[pen.0].0
                 )
             }
-            Slot::Pause => t.0 = if look.grabbed { "" } else { "CLICCA PER GIOCARE" }.into(),
+            Slot::Goal => {
+                // nel campo prova parla la riga di stato
+                (t.0, c.0) = (goal(&view, &flow), Color::srgb(0.95, 0.91, 0.82));
+                if flow.stage == Stage::Drop && flow.range {
+                    c.0 = Color::srgb(0.12, 0.10, 0.08);
+                }
+            }
+            Slot::Prompt => t.0 = prompt(&view, &flow),
         }
     }
     let ready = 1.0 - (p.cd / look.arm.pause()).clamp(0.0, 1.0);
@@ -353,6 +469,135 @@ pub fn update(
                 v * 100.0
             }
         });
+    }
+}
+
+/// Dietro le scritte lunghe un velo scuro: sul pavimento chiaro non si leggevano.
+pub fn plates(mut texts: Query<(&Slot, &Text, &mut BackgroundColor), Changed<Text>>) {
+    for (s, t, mut c) in &mut texts {
+        let on = *s == Slot::Prompt && !t.0.is_empty();
+        c.0 = if on { Color::srgba(0.0, 0.0, 0.0, 0.55) } else { Color::NONE };
+    }
+}
+
+/// La riga in alto: dove si è e cosa manca.
+fn goal(view: &View, flow: &Flow) -> String {
+    let sim = &view.sim;
+    match (flow.stage, &sim.shift) {
+        (Stage::Depot, _) => format!("{}\nsalta nella botola per cominciare il turno", flow.title()),
+        (Stage::Drop, _) if flow.range => "\n\n\nPreparo il campo prova".into(),
+        (Stage::Drop, _) if flow.t > 4.0 => format!("{}\nla zona si sta ancora formando", flow.title()),
+        (Stage::Drop, _) => flow.title(),
+        (Stage::Shift, Some(s)) => {
+            let pure = sim.cleansed();
+            let far = vec2(sim.players[0].pos.x, sim.players[0].pos.z).distance(s.zone.lift);
+            let spares = match s.spares {
+                0 => "nessun ricambio".into(),
+                1 => "1 ricambio".into(),
+                n => format!("{n} ricambi"),
+            };
+            let lift = match s.phase {
+                Phase::Called(t) if far > STAY => format!("   montacarichi FERMO a {t:.0} s: torna alla piazzola"),
+                Phase::Called(t) => format!("   montacarichi tra {t:.0} s"),
+                Phase::Here(_) => "   montacarichi a terra: sali".into(),
+                Phase::Rise(_) => "   si torna su".into(),
+                _ if pure >= GOAL => "   puoi andartene, o pulire anche gli altri".into(),
+                _ => String::new(),
+            };
+            let lift = lift.trim_start();
+            format!("NIDI PURIFICATI {pure} / {GOAL}   {spares}\n{lift}")
+        }
+        _ => String::new(),
+    }
+}
+/// Cosa si può fare qui.
+fn prompt(view: &View, flow: &Flow) -> String {
+    let sim = &view.sim;
+    match (flow.stage, &sim.shift) {
+        (Stage::Depot, _) => match sim.stop() {
+            Some(Stop::Map) => {
+                let z = &flow.zone;
+                let n = |k: Kind, one: &str, many: &str| match z.count(k) {
+                    1 => format!("1 {one}"),
+                    n => format!("{n} {many}"),
+                };
+                format!(
+                    "{}:  {}, {}, {}\nE  un'altra zona",
+                    flow.title(),
+                    n(Kind::Womb, "grembo", "grembi"),
+                    n(Kind::Ossuary, "ossario", "ossari"),
+                    n(Kind::Crypt, "cripta", "cripte")
+                )
+            }
+            Some(Stop::Rack) => "CALDAIA, PUNZONE, RASCHIATOIO\nper ora un'arma sola per ogni posto".into(),
+            Some(Stop::Altar) => "BANCO DEI MIRACOLI\nancora coperto".into(),
+            Some(Stop::Range) => "E  entra nel campo prova".into(),
+            None => String::new(),
+        },
+        (Stage::Shift, Some(s)) => {
+            let far = vec2(sim.players[0].pos.x, sim.players[0].pos.z).distance(s.zone.lift);
+            match s.phase {
+                Phase::Work if far < REACH && s.down.is_none() => {
+                    let left = GOAL.saturating_sub(sim.cleansed());
+                    let warn = if left > 0 { "\nil turno non è finito: varrà come interrotto" } else { "" };
+                    format!("E  chiama il montacarichi{warn}")
+                }
+                _ => String::new(),
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// Le indicazioni verso i nidi e il montacarichi: sopra il posto se si vede, sul bordo dello schermo se no.
+pub fn marks(
+    view: Res<View>,
+    flow: Res<Flow>,
+    cam: Single<(&Camera, &Transform), With<Cam>>,
+    mut marks: Query<(&Mark, &mut Text, &mut TextColor, &mut Node, &mut Visibility)>,
+) {
+    let sim = &view.sim;
+    let (cam, at) = *cam;
+    let size = cam.logical_viewport_size().unwrap_or(vec2(1600.0, 900.0));
+    let shift = sim.shift.as_ref().filter(|s| flow.stage == Stage::Shift && flow.live() && !s.riding());
+    // dentro un nido si guarda il nido
+    let deep = sim.nests.iter().any(|n| n.pure.is_none() && n.inside(sim.players[0].pos) > 0.0);
+    let mut taken: Vec<Vec2> = vec![];
+    for (m, mut t, mut c, mut n, mut v) in &mut marks {
+        let calm = shift.is_some_and(|s| s.phase == Phase::Work);
+        let spot = shift.filter(|_| !(deep && calm)).and_then(|s| {
+            if m.0 == MARKS - 1 {
+                let p = sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y));
+                return Some((p + Vec3::Y * 3.4, "MONTACARICHI", Color::srgb(0.55, 0.95, 1.0), 5.0));
+            }
+            let n = sim.nests.get(m.0)?;
+            let color = if n.pure.is_some() { Color::srgb(0.72, 0.70, 0.62) } else { Color::srgb(1.0, 0.52, 0.40) };
+            Some((n.at + Vec3::Y * 5.0, n.kind.name(), color, n.reach))
+        });
+        let me = sim.players[0].pos;
+        let spot = spot.map(|s| (s, (s.0 - me).with_y(0.0).length())).filter(|(s, far)| *far > s.3);
+        v.set_if_neq(if spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        let Some(((p, name, color, _), far)) = spot else { continue };
+        let pure = m.0 < MARKS - 1 && sim.nests[m.0].pure.is_some();
+        t.0 = if pure { format!("{name}\npurificato") } else { format!("{name}\n{far:.0} m") };
+        c.0 = color;
+        // nello spazio della telecamera: a destra, in alto, davanti
+        let q = at.rotation.inverse() * (p - at.translation);
+        let tan = cam.clip_from_view().y_axis.y.recip();
+        let half = size * 0.5;
+        let edge = half - vec2(110.0, 170.0);
+        let mut s = vec2(q.x, -q.y) / (-q.z).abs().max(0.1) / tan * half.y;
+        if q.z > 0.0 {
+            // alle spalle: sempre sul bordo, dal lato verso cui conviene girarsi
+            s = vec2(if q.x < 0.0 { -edge.x } else { edge.x }, s.y.clamp(-60.0, 60.0));
+        }
+        let mut s = half + s.clamp(-edge, edge);
+        // due scritte non stanno mai una sull'altra
+        while let Some(o) = taken.iter().find(|o| (o.x - s.x).abs() < 120.0 && (o.y - s.y).abs() < 40.0) {
+            s.y = o.y + 41.0;
+        }
+        taken.push(s);
+        (n.left, n.top) = (px(s.x - 85.0), px(s.y - 20.0));
     }
 }
 

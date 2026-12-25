@@ -243,7 +243,8 @@ pub fn animate(
         let Some(p) = sim.players.get(a.0) else { continue };
         t.translation = p.prev.lerp(p.pos, view.alpha);
         t.rotation = Quat::from_rotation_y(look.yaw);
-        *v = if first { Visibility::Hidden } else { Visibility::Inherited };
+        // a pezzi non c'è più niente da vedere, finché non arriva il ricambio
+        *v = if first || p.hp <= 0.0 { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
@@ -318,7 +319,7 @@ pub fn animate(
         };
     }
     for (mut t, mut v) in &mut guns {
-        *v = if first { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if first && p.hp > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
         let bob = vec3((*phase * 0.5).sin() * 0.006, phase.sin().abs() * -0.006, 0.0) * w;
         t.translation = vec3(0.21, -0.27, -0.66 + kick * 0.05) + bob;
         t.translation.y -= load * 0.10;

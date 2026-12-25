@@ -16,9 +16,11 @@ fn check(w: &World) {
         // i pezzi di un portale che si compone sono ancora sotto terra
         let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
-        // Contro una parete ripida pochi centimetri di lato sono metri di dislivello, da cui la soglia larga.
+        // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
+        // entro mezzo metro.
         let c = b.pose.transform_point(b.grid.centroid());
-        let low = w.soil.at(c);
+        let around = (0..8).map(|k| k as f32 * 0.785).map(|a| vec3(a.cos(), 0.0, a.sin()) * 0.5);
+        let low = around.chain([Vec3::ZERO]).map(|o| w.soil.at(c + o)).fold(f32::MAX, f32::min);
         assert!(c.y > low - 2.5 || rising || b.grid.count == 0, "pezzo caduto nel vuoto: {c}, terreno {low}");
         assert_eq!(b.grid.count, b.grid.solid().count());
     }
@@ -1208,7 +1210,8 @@ fn girato(kind: Kind) {
         let door = w.doorstep(0).0;
         w.paths.update([door].into_iter(), &w.props, 0);
         let far = |l: &super::loom::Loom| w.paths.left(l.at + l.out * 1.6 * l.size, 0);
-        let lost: Vec<_> = w.nests[0].looms.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 110.0)).collect();
+        let lost: Vec<_> =
+            w.nests[0].looms.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 110.0)).collect();
         println!("GIRATO {kind:?} {deg}: {bad} instabili, irraggiungibili {lost:?}, fatto in {made:.1} s");
         assert!(bad == 0 && lost.is_empty(), "{kind:?} {deg}");
     }

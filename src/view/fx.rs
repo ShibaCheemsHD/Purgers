@@ -405,8 +405,32 @@ pub fn spawn(
                 spray.dust(*p, 40, 6.0, 0.25);
                 look.shake_at(*p, 0.8);
             }
+            Ev::Landed(p) => {
+                spray.flash(*p + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_000_000.0, 0.4);
+                for k in 0..26 {
+                    // un anello di polvere che corre via raso terra
+                    let a = k as f32 / 26.0 * std::f32::consts::TAU;
+                    let v = vec3(a.cos(), 0.12, a.sin()) * (9.0 + 5.0 * spray.r());
+                    let (size, life) = (1.0 + 0.9 * spray.r(), 1.2 + 0.8 * spray.r());
+                    spray.steam(*p + v * 0.08 + Vec3::Y * 0.2, v, size, life);
+                }
+                spray.sparks(*p, Vec3::Y, 30, 8.0, 8.0);
+                look.shake(1.0);
+            }
             Ev::Sound(..) | Ev::Label(_) => {}
         }
+    }
+}
+
+/// Un mondo nuovo non eredita le schegge di quello vecchio.
+pub fn sweep(
+    mut cmd: Commands,
+    view: Res<View>,
+    old: Query<Entity, Or<(With<Bit>, With<Flash>)>>,
+    mut epoch: Local<u32>,
+) {
+    if std::mem::replace(&mut *epoch, view.epoch) != view.epoch {
+        old.iter().for_each(|e| cmd.entity(e).despawn());
     }
 }
 

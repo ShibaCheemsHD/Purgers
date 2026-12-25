@@ -9,7 +9,7 @@ use crate::sim::voxel::{Form, Grid, RES, is_stone, mat};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, TaskPool, futures::check_ready};
+use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, futures::check_ready};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -924,7 +924,8 @@ pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
                     let out = n.normalize() + (u * x).normalize() + (v * y).normalize();
                     b.torn.last_mut().unwrap()[1] = pack(out.normalize(), SPLINTER);
                 }
-                b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+                // la terna along, side, up è sinistrorsa
+                b.idx.extend([0, 2, 1, 0, 3, 2].map(|i| first + i));
             }
         }
     }
@@ -1009,6 +1010,7 @@ pub fn refresh<'a>(
     seen: &mut HashMap<u32, Shape>,
     known: &mut HashSet<usize>,
     time: f32,
+    pool: &TaskPool,
 ) -> Vec<Fresh> {
     let mut out = vec![];
     let mut copies = vec![];
@@ -1083,7 +1085,7 @@ pub fn refresh<'a>(
             o.turn[k] += 1;
         }
     }
-    out.extend(ComputeTaskPool::get_or_init(TaskPool::default).scope(|s| {
+    out.extend(pool.scope(|s| {
         for (g, make, glass) in jobs {
             s.spawn(async move { make(g, glass) });
         }
@@ -1195,7 +1197,8 @@ mod tests {
                 w.step(&[crate::sim::Input::default()]);
                 let a = t.elapsed().as_secs_f32() * 1000.0;
                 let t = std::time::Instant::now();
-                n += refresh(w.bodies(), &mut seen, &mut known, w.time).len() * ((s, f) != (0, 0)) as usize;
+                n += refresh(w.bodies(), &mut seen, &mut known, w.time, &TaskPool::new()).len()
+                    * ((s, f) != (0, 0)) as usize;
                 let b = t.elapsed().as_secs_f32() * 1000.0;
                 (sim, worst, draw, peak) = (sim + a, worst.max(a), draw + b, peak.max(b));
             }
@@ -1217,7 +1220,7 @@ mod tests {
         let t = std::time::Instant::now();
         let warm = crate::sim::swarm::samples();
         let shape = t.elapsed().as_secs_f32();
-        let n = refresh(warm.iter(), &mut default(), &mut default(), 0.0).len();
+        let n = refresh(warm.iter(), &mut default(), &mut default(), 0.0, &TaskPool::new()).len();
         println!("PORTALE: forma {shape:.2} s, superfici {:.2} s, blocchi {n}", t.elapsed().as_secs_f32() - shape);
         assert!(n > 10);
         // triangoli da disegnare per ogni nemico intero

@@ -1,4 +1,5 @@
 //! Suoni generati dal codice, segnaposto: nessun file esterno e nessuna licenza da gestire.
+use super::opts::Opts;
 use super::{Look, View};
 use crate::sim::{Ev, Snd};
 use bevy::audio::Volume;
@@ -72,6 +73,7 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
         Snd::Flame => 0.45,
         Snd::Steam => 1.1,
         Snd::Bell => 3.2,
+        Snd::Winch => 4.0,
     };
     let count = (len * RATE as f32) as usize;
     let mut ph = 0.0_f32;
@@ -161,6 +163,12 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
                 .map(|(f, a, k): &(f32, f32, f32)| (t * f * TAU).sin() * a * (-t * k).exp())
                 .sum::<f32>()
             }
+            Snd::Winch => {
+                // argano: motore basso, e i denti che scattano sempre più radi
+                let click = (-((t * (11.0 - 5.0 * u)).fract()) * 16.0).exp();
+                let motor = ((t * 46.0 * TAU).sin() * 2.5).tanh() * 0.5 + (t * 92.6 * TAU).sin() * 0.2;
+                (motor + click * (n.low(0.7) * 1.5 + (t * 640.0 * TAU).sin() * 0.35)) * (1.0 - u).sqrt()
+            }
             Snd::Flame => n.low(0.16 + 0.05 * (t * 40.0).sin()) * (u * 3.14).sin() * 2.6 + n.white() * 0.10 * (1.0 - u),
             Snd::Crumble => {
                 let grit = if n.white() > 0.985 - 0.02 * (1.0 - u) { 1.4 } else { 0.0 };
@@ -173,7 +181,7 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
     out
 }
 
-const ALL: [Snd; 20] = [
+const ALL: [Snd; 21] = [
     Snd::Shot,
     Snd::Slug,
     Snd::Plate,
@@ -194,6 +202,7 @@ const ALL: [Snd; 20] = [
     Snd::Flame,
     Snd::Steam,
     Snd::Bell,
+    Snd::Winch,
 ];
 
 pub fn setup(mut cmd: Commands, mut src: ResMut<Assets<AudioSource>>) {
@@ -205,8 +214,15 @@ pub fn setup(mut cmd: Commands, mut src: ResMut<Assets<AudioSource>>) {
     cmd.insert_resource(Bank(bank));
 }
 
-pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>, mut n: Local<usize>) {
-    let mut played = [0u8; 20];
+pub fn play(
+    mut cmd: Commands,
+    view: Res<View>,
+    look: Res<Look>,
+    opts: Res<Opts>,
+    bank: Res<Bank>,
+    mut n: Local<usize>,
+) {
+    let mut played = [0u8; ALL.len()];
     for e in &view.pending {
         let Ev::Sound(s, at, vol) = e else { continue };
         let k = &mut played[*s as usize];
@@ -216,7 +232,7 @@ pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>
         }
         let base = match s {
             Snd::Shot => 0.42,
-            Snd::Steam | Snd::Bell => 0.8,
+            Snd::Steam | Snd::Bell | Snd::Winch => 0.8,
             Snd::Flame => 0.22,
             Snd::Slug | Snd::Boom => 0.85,
             Snd::Crack | Snd::Crumble | Snd::Roar => 0.75,
@@ -228,7 +244,7 @@ pub fn play(mut cmd: Commands, view: Res<View>, look: Res<Look>, bank: Res<Bank>
         cmd.spawn((
             AudioPlayer::new(list[*n % list.len()].clone()),
             PlaybackSettings {
-                volume: Volume::Linear(base * vol * far),
+                volume: Volume::Linear(base * vol * far * opts.volume()),
                 speed: 0.94 + 0.03 * (*n % 5) as f32,
                 ..PlaybackSettings::DESPAWN
             },

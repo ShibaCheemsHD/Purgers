@@ -44,10 +44,17 @@ fn curb() -> Grid {
     Grid::sculpt(vec3(-r, 0.0, -r), vec3(r, CURB + 0.05, r), 0.08, |p| {
         let l = vec2(p.x, p.z).length();
         let a = p.z.atan2(p.x);
-        let ring = model::bx(vec3(l, p.y, 0.0), vec3(HATCH_R + 0.18, CURB * 0.5, 0.0), vec3(0.15, CURB * 0.5, 1.0), 0.03);
+        let ring =
+            model::bx(vec3(l, p.y, 0.0), vec3(HATCH_R + 0.18, CURB * 0.5, 0.0), vec3(0.15, CURB * 0.5, 1.0), 0.03);
         // strisce di pericolo inclinate
         let band = ((a / TAU * 36.0 + p.y * 1.4).rem_euclid(2.0)) < 1.0;
-        let m = if p.y > CURB - 0.1 { mat::STEEL } else if band { mat::STRIPE } else { mat::DARK };
+        let m = if p.y > CURB - 0.1 {
+            mat::STEEL
+        } else if band {
+            mat::STRIPE
+        } else {
+            mat::DARK
+        };
         (if ring < 0.0 { m } else { 0 }, ring)
     })
 }
@@ -59,7 +66,12 @@ fn table() -> Grid {
         let flat = vec3(l, p.y, 0.0);
         let top = model::bx(flat, vec3(0.0, high - 0.05, 0.0), vec3(r, 0.05, 1.0), 0.01);
         let rim = model::bx(flat, vec3(r, high, 0.0), vec3(0.06, 0.10, 1.0), 0.02);
-        let leg = model::bx(flat, vec3(0.0, high * 0.5, 0.0), vec3(0.36 + 0.22 * (0.4 - p.y).max(0.0), high * 0.5, 1.0), 0.02);
+        let leg = model::bx(
+            flat,
+            vec3(0.0, high * 0.5, 0.0),
+            vec3(0.36 + 0.22 * (0.4 - p.y).max(0.0), high * 0.5, 1.0),
+            0.02,
+        );
         let foot = model::bx(flat, vec3(0.0, 0.05, 0.0), vec3(0.75, 0.05, 1.0), 0.02);
         let out = model::add((0, 9.0), mat::IRON, top);
         let out = model::add(out, mat::STEEL, leg.min(foot));
@@ -116,7 +128,8 @@ fn lockers(n: usize) -> Grid {
         let q = vec3(p.x - (k + 0.5) * wide, p.y, p.z);
         let body = model::bx(q, vec3(0.0, 1.0, 0.30), vec3(0.29, 1.0, 0.24), 0.02);
         let door = model::bx(q, vec3(0.0, 1.02, 0.56), vec3(0.255, 0.92, 0.025), 0.01);
-        let slot = model::bx(q, vec3(0.0, 1.0, 0.6), vec3(0.14, 9.0, 0.05), 0.0).max(((p.y - 1.62).abs() - 0.12).max((p.y * 25.0).sin() * 0.02));
+        let slot = model::bx(q, vec3(0.0, 1.0, 0.6), vec3(0.14, 9.0, 0.05), 0.0)
+            .max(((p.y - 1.62).abs() - 0.12).max((p.y * 25.0).sin() * 0.02));
         let grip = model::bx(q, vec3(0.17, 1.05, 0.61), vec3(0.02, 0.10, 0.03), 0.01);
         let paint = if (k as usize) % 3 == 1 { mat::SUIT } else { mat::IRON };
         let out = model::add((0, 9.0), mat::IRON, body);
@@ -132,7 +145,13 @@ fn crate_(s: f32) -> Grid {
         let edge = q.abs();
         let near = [edge.x, edge.y, edge.z].iter().filter(|v| **v > h - 0.10).count();
         let gap = ((p.y / 0.2).fract() - 0.5).abs() > 0.44;
-        let inset = if near >= 2 { 0.0 } else if gap { 0.06 } else { 0.035 };
+        let inset = if near >= 2 {
+            0.0
+        } else if gap {
+            0.06
+        } else {
+            0.035
+        };
         let d = model::bx(q, Vec3::ZERO, Vec3::splat(h - inset), 0.01);
         (if d < 0.0 { if near >= 2 { mat::STEEL } else { mat::WOOD_X } } else { 0 }, d)
     })
