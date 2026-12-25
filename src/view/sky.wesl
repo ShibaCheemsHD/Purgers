@@ -26,7 +26,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = max(dot(d, sun), 0.0);
     let up = max(d.y, 0.0);
     // l'orizzonte ha lo stesso colore della foschia
-    let low = mix(vec3<f32>(0.30, 0.24, 0.20), vec3<f32>(0.95, 0.58, 0.30), pow(s, 5.0));
+    let low = mix(vec3<f32>(0.27, 0.24, 0.22), vec3<f32>(0.95, 0.58, 0.30), pow(s, 5.0));
     var c = mix(low, vec3<f32>(0.075, 0.105, 0.15), 1.0 - exp(-up * 3.6));
 
     let q = d.xz / (up + 0.12);

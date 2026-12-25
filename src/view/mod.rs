@@ -123,7 +123,7 @@ fn setup(
 ) {
     let m = Mats(skins.add(skin::material(&mut images)));
     // la foschia ha il colore dell'orizzonte in sky.wesl
-    let haze = Color::linear_rgb(0.30, 0.24, 0.20);
+    let haze = Color::linear_rgb(0.27, 0.24, 0.22);
     let cam = cmd
         .spawn((
             Cam,
@@ -137,12 +137,12 @@ fn setup(
                 color: haze,
                 directional_light_color: Color::linear_rgb(0.75, 0.42, 0.20),
                 directional_light_exponent: 7.0,
-                falloff: FogFalloff::ExponentialSquared { density: 0.017 },
+                falloff: FogFalloff::ExponentialSquared { density: 0.021 },
             },
             EnvironmentMapLight::hemispherical_gradient(
                 &mut images,
-                Color::linear_rgb(0.34, 0.44, 0.60),
-                Color::linear_rgb(0.62, 0.47, 0.36),
+                Color::linear_rgb(0.36, 0.46, 0.62),
+                Color::linear_rgb(0.50, 0.44, 0.40),
                 Color::linear_rgb(0.16, 0.13, 0.11),
             )
             .with_intensity(900.0),
@@ -152,7 +152,7 @@ fn setup(
     cmd.spawn((
         DirectionalLight {
             illuminance: 13_000.0,
-            color: Color::srgb(1.0, 0.80, 0.58),
+            color: Color::srgb(1.0, 0.86, 0.70),
             shadow_maps_enabled: true,
             ..default()
         },

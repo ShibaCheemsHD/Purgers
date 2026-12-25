@@ -175,7 +175,7 @@ fn limb(l: Limb) -> Grid {
                 let w = 0.15;
                 let (k, u) = ((x / w).floor(), (x / w).fract() - 0.5);
                 let len = 0.52 + k * 0.13 - (k - 3.0).max(0.0) * 0.30;
-                if p.z.abs() > 0.02 || u.abs() > 0.40 || p.y < top - len + u.abs() * 0.16 {
+                if p.z.abs() > 0.02 || u.abs() > 0.44 || p.y < top - len + u * u * 0.55 {
                     0
                 } else if p.y < top - len + 0.09 {
                     mat::ARMOR

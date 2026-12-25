@@ -143,11 +143,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (ids[k] == GROUND) {
             // macchie larghe e dune basse, per non vedere la ripetizione
             let big = noise(p.xz * 0.13) * 0.6 + noise(p.xz * 0.47 + 9.0) * 0.4;
-            let far = sample(p * 0.09, dx * 0.09, dy * 0.09, w, i32(r.detail.x));
+            let far = sample(p * 0.07, dx * 0.07, dy * 0.07, w, 2);
             c *= mix(vec3<f32>(0.62, 0.60, 0.60), vec3<f32>(1.22, 1.14, 1.02), big) * (0.75 + 0.5 * far.tint);
-            t.push = t.push * 0.75 + far.push * 1.1;
+            t.push = t.push * 0.75 + far.push * 0.8;
         }
 
+        if (ids[k] != STONE && ids[k] != GROUND) {
+            // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
+            c *= 0.72 + 0.5 * noise(p.xy * 6.0 + p.z * 5.0);
+        }
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);
         c = mix(c, r.dirt.rgb, deep * 0.85);
@@ -157,7 +161,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         me *= 1.0 - deep * 0.7;
 
         color += c * share[k];
-        glow += r.glow.rgb * (0.12 + 1.5 * pow(t.height, 3.0)) * share[k];
+        // la carne luminosa pulsa nelle vene, gli occhi e le lampade bruciano pieni
+        glow += r.glow.rgb * select(0.7, 0.08 + 1.8 * pow(t.height, 3.0), r.detail.x == 1.0) * share[k];
         push += t.push * r.detail.z * share[k];
         rough += ro * share[k];
         metal += me * share[k];

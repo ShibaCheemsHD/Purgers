@@ -95,6 +95,11 @@ fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
     let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
     p.distance(a.lerp(b, t)) - (ra + (rb - ra) * t)
 }
+/// Unione morbida: le due forme si raccordano su una larghezza `k`.
+fn blend(a: f32, b: f32, k: f32) -> f32 {
+    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+    b + (a - b) * h - k * h * (1.0 - h)
+}
 fn bx(p: Vec3, c: Vec3, h: Vec3, r: f32) -> f32 {
     let q = (p - c).abs() - h + r;
     q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - r
@@ -177,7 +182,7 @@ pub fn build_part(part: P) -> Grid {
                 let chest = ell(p, vec3(0.0, 0.56, 0.0), vec3(0.74, 0.48, 0.46));
                 let belly = ell(p, vec3(0.0, 0.14, 0.0), vec3(0.46, 0.38, 0.32));
                 let hump = ell(p, vec3(0.0, 0.76, 0.22), vec3(0.54, 0.34, 0.34));
-                let d = chest.min(belly).min(hump);
+                let d = blend(blend(chest, belly, 0.10), hump, 0.08);
                 let core = p.distance(vec3(0.0, 0.52, -0.08));
                 if core < 0.17 {
                     return mat::CORE;
@@ -197,15 +202,14 @@ pub fn build_part(part: P) -> Grid {
                 layers(p, d, p.y < -0.02, bone, seed)
             }
             P::Head => {
-                let d = ell(p, vec3(0.0, 0.16, -0.18), vec3(0.27, 0.34, 0.31)).min(cap(
-                    p,
-                    vec3(0.0, -0.18, 0.06),
-                    vec3(0.0, 0.1, -0.1),
-                    0.18,
-                    0.2,
-                ));
-                // corna: escono di lato e salgono in avanti
+                // teschio lungo: calotta, arcata sopra gli occhi, zigomi, mandibola, collo
                 let q = vec3(p.x.abs(), p.y, p.z);
+                let d = ell(p, vec3(0.0, 0.22, -0.14), vec3(0.23, 0.27, 0.32));
+                let d = blend(d, cap(q, vec3(0.0, 0.25, -0.43), vec3(0.20, 0.31, -0.28), 0.06, 0.05), 0.05);
+                let d = blend(d, cap(q, vec3(0.14, 0.06, -0.40), vec3(0.22, 0.12, -0.12), 0.055, 0.05), 0.05);
+                let d = blend(d, bx(p, vec3(0.0, -0.06, -0.30), vec3(0.13 + p.y * 0.12, 0.13, 0.16), 0.05), 0.06);
+                let d = blend(d, cap(p, vec3(0.0, -0.18, 0.06), vec3(0.0, 0.1, -0.08), 0.17, 0.18), 0.06);
+                // corna: escono di lato e salgono in avanti
                 let horn = cap(q, vec3(0.16, 0.36, -0.10), vec3(0.36, 0.50, -0.14), 0.09, 0.065).min(cap(
                     q,
                     vec3(0.36, 0.50, -0.14),
@@ -217,13 +221,13 @@ pub fn build_part(part: P) -> Grid {
                     return mat::BONE;
                 }
                 // occhi: quattro, due per lato della bocca verticale
-                for (c, r) in [(vec3(0.15, 0.24, -0.42), 0.075), (vec3(0.20, 0.08, -0.38), 0.055)] {
-                    if vec3(p.x.abs(), p.y, p.z).distance(c) < r && d < 0.03 {
+                for (c, r) in [(vec3(0.11, 0.17, -0.41), 0.062), (vec3(0.19, 0.19, -0.33), 0.050)] {
+                    if q.distance(c) < r && d < 0.03 {
                         return mat::EYE;
                     }
                 }
                 // bocca verticale
-                if p.x.abs() < 0.06 && p.z < -0.28 && (p.y - 0.10).abs() < 0.25 {
+                if p.x.abs() < 0.05 && p.z < -0.26 && (p.y + 0.02).abs() < 0.16 {
                     let tooth = p.x.abs() > 0.02 && ((p.y * 9.0).rem_euclid(1.0) < 0.45);
                     if d < -0.08 {
                         return mat::MAW;
@@ -241,9 +245,10 @@ pub fn build_part(part: P) -> Grid {
                     p,
                     Vec3::ZERO,
                     vec3(0.03, -0.66, 0.0),
-                    0.23,
                     0.20,
+                    0.17,
                 ));
+                let d = blend(d, ell(p, vec3(0.03, -0.36, -0.05), vec3(0.20, 0.22, 0.20)), 0.05);
                 // tre spuntoni sulla spalla
                 for (a, b) in [
                     (vec3(0.20, 0.20, 0.0), vec3(0.42, 0.54, 0.02)),
@@ -260,7 +265,7 @@ pub fn build_part(part: P) -> Grid {
             P::ForeL | P::ForeR => {
                 let arm = cap(p, Vec3::ZERO, vec3(0.0, -0.58, 0.0), 0.20, 0.26);
                 let fist = bx(p, vec3(0.0, -0.78, -0.02), vec3(0.28, 0.22, 0.30), 0.10);
-                let mut d = arm.min(fist);
+                let mut d = blend(arm, fist, 0.05);
                 // dita: tre solchi sul davanti del pugno
                 if p.y < -0.62 && p.z < -0.18 && ((p.x + 0.09).abs() < 0.03 || (p.x - 0.09).abs() < 0.03) {
                     d += 0.12;
@@ -269,14 +274,17 @@ pub fn build_part(part: P) -> Grid {
                 layers(p, d, p.y < -0.10 && (p.z < 0.16 || p.x > 0.0), bone, seed)
             }
             P::ThighL | P::ThighR => {
-                let d = cap(p, vec3(0.0, 0.0, 0.0), vec3(0.0, -0.56, 0.0), 0.25, 0.19);
+                let d = cap(p, vec3(0.0, 0.0, 0.0), vec3(0.0, -0.56, 0.0), 0.23, 0.16);
+                let d = blend(d, ell(p, vec3(0.03, -0.20, -0.06), vec3(0.22, 0.26, 0.20)), 0.05);
                 let bone = cap(p, vec3(0.0, 0.1, 0.0), vec3(0.0, -0.66, 0.0), 0.075, 0.075);
                 layers(p, d, p.y < 0.04 && p.z < 0.10, bone, seed)
             }
             P::ShinL | P::ShinR => {
                 let foot = bx(p, vec3(0.0, -0.56, -0.10), vec3(0.19, 0.10, 0.28), 0.05);
                 let knee = p.distance(vec3(0.0, 0.0, -0.08)) - 0.17;
-                let d = cap(p, Vec3::ZERO, vec3(0.0, -0.5, 0.0), 0.17, 0.14).min(foot).min(knee);
+                let calf = ell(p, vec3(0.0, -0.20, 0.05), vec3(0.15, 0.20, 0.14));
+                let d = cap(p, Vec3::ZERO, vec3(0.0, -0.5, 0.0), 0.16, 0.12);
+                let d = blend(blend(d, foot, 0.06), knee.min(calf), 0.04);
                 let bone = cap(p, vec3(0.0, 0.1, 0.0), vec3(0.0, -0.55, 0.0), 0.065, 0.065);
                 layers(p, d, p.z < -0.02 && p.y > -0.38, bone, seed)
             }

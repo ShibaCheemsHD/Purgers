@@ -1,7 +1,7 @@
 //! Dalla griglia nascosta alla superficie che si vede: liscia, con gli spigoli vivi dove servono.
 //! Metodo "surface nets": un vertice per ogni gruppo di otto cubetti attraversato dal bordo.
 use super::skin::GROUND;
-use crate::sim::voxel::{Grid, is_stone};
+use crate::sim::voxel::{Grid, is_stone, mat};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -139,15 +139,22 @@ fn occlusion(g: &Grid, q: IVec3) -> f32 {
 fn blend(g: &Grid, b: IVec3) -> [(u8, f32); 4] {
     let mut out = [(0u8, 0.0f32); 4];
     for o in block(-1, 2) {
-        let m = match g.get(b + o) {
+        let c = b + o;
+        let m = match g.get(c) {
             0 => continue,
             // mattoni e malta li disegna lo shader
-            m if is_stone(m) => crate::sim::voxel::mat::STONE,
+            m if is_stone(m) => mat::STONE,
             m => m,
         };
         let w = (-1.1 * (o.as_vec3() - 0.5).length_squared()).exp();
-        if let Some(s) = out.iter_mut().find(|s| s.0 == m || s.0 == 0) {
-            *s = (m, s.1 + w);
+        // attorno alle ferite la corazza è sporca di sangue
+        let blood = if matches!(m, mat::PLATE | mat::TAR | mat::BONE) { g.hurt(c).min(0.75) } else { 0.0 };
+        for (m, w) in [(m, w * (1.0 - blood)), (mat::FLESH, w * blood)] {
+            if w > 0.0
+                && let Some(s) = out.iter_mut().find(|s| s.0 == m || s.0 == 0)
+            {
+                *s = (m, s.1 + w);
+            }
         }
     }
     out

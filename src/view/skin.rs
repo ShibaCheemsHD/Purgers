@@ -52,24 +52,24 @@ const LAYERS: u32 = 7;
 fn row(m: u8) -> Row {
     // colore, sporco, ruvidezza, metallo, luce, trama, ripetizioni, rilievo, bordi consumati
     let (c, d, rough, metal, glow, tex, rep, bump, edge) = match m {
-        mat::PLATE => (0xb8a888, 0x3a2a20, 0.58, 0.0, 0.0, BONE, 1.7, 1.0, 0.55),
-        mat::BONE => (0xd2c4a4, 0x5a3c2a, 0.42, 0.0, 0.0, BONE, 3.0, 0.7, 0.4),
+        mat::PLATE => (0x8c8272, 0x1f1813, 0.55, 0.0, 0.0, BONE, 1.9, 1.5, 0.55),
+        mat::BONE => (0xb3a68a, 0x3a261a, 0.40, 0.0, 0.0, BONE, 3.0, 0.7, 0.4),
         mat::TAR => (0x1b171c, 0x060507, 0.34, 0.0, 0.0, HIDE, 2.6, 1.3, 0.0),
-        mat::FLESH => (0x7c1a1c, 0x24060a, 0.26, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
+        mat::FLESH => (0x6a1214, 0x1c0406, 0.20, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
         mat::CORE => (0x5a0a34, 0x16020c, 0.22, 0.0, 9.0, FLESH, 3.0, 1.2, 0.0),
         mat::SAC => (0x6a1c44, 0x22081a, 0.20, 0.0, 1.6, FLESH, 2.2, 0.9, 0.0),
-        mat::EYE => (0x4a0808, 0x100202, 0.10, 0.0, 7.0, FLESH, 5.0, 0.3, 0.0),
-        mat::STONE | mat::STONE_B | mat::MORTAR => (0x7d766b, 0x2c2925, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
+        mat::EYE => (0x3a0404, 0x200202, 0.08, 0.0, 9.0, METAL, 1.0, 0.1, 0.0),
+        mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
         mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.8, 0.5),
         mat::STRIPE => (0xa8501a, 0x2a1408, 0.46, 0.15, 0.0, METAL, 2.2, 0.8, 0.6),
         mat::LEATHER => (0x4a2e1c, 0x140b06, 0.62, 0.0, 0.0, HIDE, 5.0, 0.6, 0.3),
         mat::STEEL => (0x8d9296, 0x26211d, 0.33, 0.95, 0.0, METAL, 2.4, 0.9, 0.5),
-        mat::HALO => (0xffc070, 0xc07020, 0.4, 0.0, 14.0, METAL, 2.0, 0.2, 0.0),
+        mat::HALO => (0xffb060, 0xc07020, 0.4, 0.0, 6.0, METAL, 2.0, 0.2, 0.0),
         mat::VISOR => (0xff9a40, 0x702808, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
-        GROUND => (0x7a6f60, 0x3e362f, 0.95, 0.0, 0.0, SAND, 0.55, 1.3, 0.0),
+        GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
     };
     let lin = |hex: u32| {
@@ -216,7 +216,8 @@ fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
         5 => {
             let q = wave(120, 0.10);
             let ripple = ((q.y * 9.0 + q.x * 2.0) * TAU).sin() * 0.5 + 0.5;
-            let stone = 1.0 - step(0.10, 0.34, cells(p, 13, 121).0 + noise(p, IVec2::splat(6), 125) * 0.30);
+            // pochi ciottoli di misura diversa, non un tappeto regolare
+            let stone = 1.0 - step(0.04, 0.26, cells(p, 11, 121).0 + noise(p, IVec2::splat(6), 125) * 0.62);
             let f = fbm(p, 6, 6, 123);
             (0.42 * f + 0.16 * ripple + 0.42 * stone, 0.6 * fbm(p, 3, 6, 124) + 0.4 * noise(p, IVec2::splat(200), 126))
         }

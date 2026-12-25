@@ -40,10 +40,6 @@ fn hardness(m: u8) -> f32 {
     }
 }
 
-pub fn glows(m: u8) -> bool {
-    matches!(m, mat::CORE | mat::EYE | mat::SAC | mat::HALO | mat::VISOR)
-}
-
 pub fn is_stone(m: u8) -> bool {
     matches!(m, mat::STONE | mat::STONE_B | mat::MORTAR)
 }
@@ -142,6 +138,10 @@ impl Grid {
     pub fn idx(&self, c: IVec3) -> Option<usize> {
         (c.cmpge(IVec3::ZERO).all() && c.cmplt(self.dims).all())
             .then(|| (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize)
+    }
+    /// Danno accumulato da un cubetto ancora attaccato.
+    pub fn hurt(&self, c: IVec3) -> f32 {
+        self.idx(c).map_or(0.0, |i| self.wear[i])
     }
     pub fn cell_of(&self, i: usize) -> IVec3 {
         let i = i as i32;
