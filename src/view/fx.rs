@@ -241,6 +241,8 @@ pub fn spawn(
     let mut spray = Spray { cmd: &mut cmd, a: &assets, seed: &mut seed };
     for e in &view.pending {
         match e {
+            // la superficie la muove `dent.rs`
+            Ev::Dent { .. } => {}
             Ev::Voxels { cells, size, dir, force } => {
                 let cap = if *force > 3.0 { 90 } else { 26 };
                 let step = (cells.len() / cap).max(1);

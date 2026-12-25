@@ -410,6 +410,23 @@ impl Flea {
     }
 
     /// `force` alta: si disfa del tutto. Bassa: il corpo resta intero attorno al buco.
+    /// Tagliata in due di netto: i pezzi volano dalla parte della lama.
+    pub fn cleave(&mut self, v: Vec3, rng: &mut Rng, out: &mut Out) {
+        if let Some(b) = self.bits[0].as_mut().filter(|_| self.alive) {
+            let (pose, dir) = (b.pose, v.normalize_or(Vec3::X));
+            let up = pose.rotation.inverse() * (Vec3::Y + dir * rng.s() * 0.5).normalize();
+            let c = b.grid.centroid();
+            let g = &mut b.grid;
+            let cut: Vec<usize> =
+                g.solid().filter(|&i| (g.center(g.cell_of(i)) - c).dot(up).abs() < VOX * 0.95).collect();
+            let cells = cut.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
+            out.ev.push(Ev::Voxels { cells, size: VOX * 1.4, dir, force: 4.0 });
+            cut.into_iter().for_each(|i| _ = g.remove(i));
+        }
+        self.vel = v / 0.6;
+        self.die(v.normalize_or(Vec3::X), 2.0, rng, out);
+    }
+
     pub fn die(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
         if !self.alive {
             return;

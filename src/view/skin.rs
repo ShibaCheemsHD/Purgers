@@ -11,6 +11,7 @@ use bevy::render::render_resource::{
     AsBindGroup, ColorWrites, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     TextureDimension, TextureFormat,
 };
+use super::dent::Dents;
 use bevy::shader::ShaderRef;
 use std::f32::consts::TAU;
 
@@ -41,6 +42,8 @@ pub struct Surface {
     grain: Handle<Image>,
     #[uniform(103)]
     pub mood: Mood,
+    #[uniform(104)]
+    pub dents: Dents,
 }
 /// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
@@ -57,6 +60,9 @@ impl Surface {
     }
 }
 impl MaterialExtension for Surface {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://purgers/view/skin.wesl".into()
+    }
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/skin.wesl".into()
     }
@@ -136,6 +142,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             table: std::array::from_fn(|m| row(m as u8, 0)),
             grain: images.add(textures()),
             mood: default(),
+            dents: default(),
         },
     }
 }
@@ -161,6 +168,8 @@ pub struct Ink {
     /// Pixel a 900 righe sul lato in ombra e su quello in luce; quanto varia la pressione.
     #[uniform(0)]
     pub pen: Vec4,
+    #[uniform(1)]
+    pub dents: Dents,
 }
 impl Material for Ink {
     fn vertex_shader() -> ShaderRef {

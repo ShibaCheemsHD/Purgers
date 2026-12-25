@@ -86,6 +86,8 @@ pub fn from_args() -> Option<Script> {
         "nidi" => vec![20, 26, 32, 38, 44, 50, 56, 62, 68, 74],
         // una partita vera e lunga: serve a scoprire i crash, le immagini sono un di più
         "partita" => vec![400, 800, 1300, 1700],
+        // le reazioni: raffica e lama sullo scorticato, lama sulla pulce, Punzone sul rigattiere
+        "reazioni" => vec![30, 34, 37, 40, 44, 92, 96, 100, 106, 160, 163, 166, 170, 176],
         "armi" => vec![20, 30, 40, 50, 60, 70],
         // falciata, leva, colpo d'ala
         "raschia" => vec![30, 33, 36, 40, 74, 80, 86, 126, 130, 136],
@@ -186,6 +188,11 @@ pub fn plugin(app: &mut App) {
                     }
                     v.sim.spawn_flayed(vec3(0.1, 0.0, 2.6), std::f32::consts::PI, Mode::Dummy);
                 }
+                "reazioni" => {
+                    v.sim.players[0].pos = vec3(0.0, 0.0, 6.0);
+                    v.sim.spawn_flayed(vec3(0.0, 0.0, 3.9), std::f32::consts::PI, Mode::Dummy);
+                    v.sim.spawn_hoarder(vec3(9.0, 0.0, 3.0), std::f32::consts::PI, Mode::Dummy);
+                }
                 "caldaia" => {
                     for x in [-1.6, 0.2, 1.9] {
                         v.sim.spawn_flayed(vec3(x, 0.0, -1.5), std::f32::consts::PI, Mode::Dummy);
@@ -237,6 +244,7 @@ pub fn plugin(app: &mut App) {
                         | "nidi"
                         | "armi"
                         | "raschia"
+                        | "reazioni"
                 ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -345,6 +353,36 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             fire = (24..26).contains(&f);
             heavy = (44..75).contains(&f);
             dash = f == 124;
+        }
+        "reazioni" => {
+            use crate::sim::{arms, hoarder};
+            let mut out = Out::default();
+            let c = vec3(0.0, 0.7, 3.9);
+            let view = |c: Vec3, o: Vec3| Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.75));
+            l.fixed = view(c, vec3(-2.6, 0.9, 1.9));
+            target = c;
+            arm = Arm::Scraper;
+            if f == 31 {
+                let s = &mut v.sim;
+                let at = s.pack[0].center() + vec3(0.18, 0.05, 0.35);
+                let d = vec3(-0.25, -0.1, -1.0).normalize();
+                s.pack[0].damage(Bit::Body, at, d, &arms::steam(0.6), &mut s.rng, &mut out);
+            }
+            if f > 60 {
+                l.fixed = view(c + Vec3::Y * 0.2, vec3(1.0, 2.6, 4.6));
+            }
+            fire = (86..88).contains(&f);
+            if f > 120 {
+                let c = vec3(9.0, 1.1, 3.0);
+                l.fixed = view(c, vec3(2.7, 0.5, 3.3));
+                if f == 161 {
+                    let s = &mut v.sim;
+                    let at = c + vec3(0.25, 0.0, 0.55);
+                    let hit = hoarder::Hit::Flesh(hoarder::Bit::Chest);
+                    s.hoard[0].damage(hit, at, vec3(-0.5, 0.0, -1.0).normalize(), &arms::PUNCH, &mut s.rng, &mut out);
+                }
+            }
+            v.sim.ev.append(&mut out.ev);
         }
         "caldaia" => {
             arm = Arm::Boiler;

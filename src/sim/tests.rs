@@ -1018,7 +1018,13 @@ fn quanto_regge_uno_scorticato() {
             let was = w.players[0].since_shot;
             let c = w.pack[0].center();
             w.step(&[Input { fire: true, ..look(inp, c) }]);
-            n += (w.players[0].since_shot < was) as usize;
+            if w.players[0].since_shot < was {
+                n += 1;
+                // i colpi lo spostano: qui si misura quanto regge, quindi torna al suo posto
+                if let Some(f) = w.pack.first_mut() {
+                    f.pos = vec3(0.0, 0.0, -far);
+                }
+            }
             t += 1;
         }
         println!("SCORTICATO {arm:?}: {n} colpi in {:.1} s", t as f32 * DT);
@@ -1479,3 +1485,96 @@ fn partita_guglia() { play(2, 1, 60.0) }
 fn partita_tana() { play(3, 1, 60.0) }
 #[test]
 fn partita_covo() { play(4, 1, 60.0) }
+
+/// Uno scorticato fermo a due passi, e una falciata: `side` è il verso della lama.
+#[test]
+fn reazioni_la_lama_sposta_di_lato() {
+    for turns in 0..2 {
+        let (mut w, inp) = armed(Arm::Scraper);
+        let p = w.players[0].pos;
+        let inp = look(inp, p + vec3(0.0, 0.7, -2.0));
+        // la lama va una volta di qua e una di là: per il secondo verso ne spreca una a vuoto
+        for _ in 0..turns {
+            steps(&mut w, Input { fire: true, ..inp }, 1);
+            steps(&mut w, inp, 40);
+        }
+        w.spawn_flayed(p + vec3(0.0, 0.0, -2.0), PI, Mode::Dummy);
+        let at = w.pack[0].pos;
+        steps(&mut w, Input { fire: true, ..inp }, 1);
+        let side = w.players[0].kit.swing.as_ref().unwrap().side;
+        steps(&mut w, inp, 70);
+        let d = w.pack.first().expect("una falciata sola non lo uccide").pos - at;
+        println!("LAMA verso {side}: spostato di {d}");
+        assert!(-side * d.x > 0.8 && -side * d.x < 2.4, "deve andare dalla parte della lama: {d}");
+    }
+}
+#[test]
+fn reazioni_la_pulce_vola_in_due_dalla_parte_della_lama() {
+    let (mut w, inp) = armed(Arm::Scraper);
+    let p = w.players[0].pos;
+    w.spawn_flea(p + vec3(0.0, 0.0, -1.8), PI, Mode::Dummy);
+    let inp = look(inp, p + vec3(0.0, 0.3, -1.8));
+    steps(&mut w, Input { fire: true, ..inp }, 1);
+    let side = w.players[0].kit.swing.as_ref().unwrap().side;
+    steps(&mut w, inp, 30);
+    assert!(w.fleas.is_empty(), "un colpo solo");
+    let x: Vec<f32> = w.chunks.iter().map(|c| c.body.pose.transform_point(c.body.grid.centroid()).x - p.x).collect();
+    println!("PULCE verso {side}: pezzi a {x:?}");
+    assert!(x.len() >= 2, "deve restare qualcosa che vola");
+    assert!(-side * x.iter().sum::<f32>() / x.len() as f32 > 0.8, "i pezzi vanno con la lama");
+}
+
+/// Sotto la Caldaia rallenta e arretra un po', ma continua a venire avanti: la Carne non si ferma.
+#[test]
+fn reazioni_i_colpi_rallentano_ma_non_fermano() {
+    let gap = |hits: bool| {
+        let mut w = World::new(1);
+        w.spawn_flayed(vec3(0.0, 0.0, -14.0), PI, Mode::Fight);
+        w.players[0].pos = vec3(0.0, 0.0, 6.0);
+        let (mut out, mut bent, mut far) = (Out::default(), 0.0f32, 0.0f32);
+        for t in 0..150 {
+            w.step(&[idle()]);
+            if hits && t % 7 == 0 {
+                let f = &mut w.pack[0];
+                let at = f.center() + vec3(0.25, 0.1, 0.3);
+                // solo la spinta, senza consumarlo
+                let soft = Shot { power: 0.0, radius: 0.01, force: 2.0, ..BURST };
+                f.damage(flayed::Bit::Body, at, Vec3::NEG_Z, &soft, &mut w.rng, &mut out);
+                f.pool = 1.0;
+            }
+            let f = &w.pack[0];
+            let body = f.part(flayed::Bit::Body).unwrap().pose.translation;
+            far = far.max((body - f.center()).length());
+            bent = bent.max(f.numb);
+        }
+        println!("PASSO colpi {hits}: arrivato a z {:.1}, corpo scartato {far:.2}, intorpidito {bent:.2}", w.pack[0].pos.z);
+        (w.pack[0].pos.z + 14.0, far)
+    };
+    let ((free, _), (hit, far)) = (gap(false), gap(true));
+    assert!(hit < free * 0.75, "i colpi devono togliergli passo: {hit} contro {free}");
+    assert!(hit > free * 0.12, "ma continua a venire: {hit} contro {free}");
+    assert!(far > 0.05, "il corpo deve scartare");
+}
+
+#[test]
+fn reazioni_il_rigattiere_si_deforma_e_non_si_sposta() {
+    let mut w = World::new(1);
+    w.spawn_hoarder(vec3(0.0, 0.0, -5.0), PI, Mode::Dummy);
+    run(&mut w, 0.5);
+    let rest = |w: &World, b| w.hoard[0].part(b).unwrap().pose.translation;
+    use hoarder::Bit;
+    let (at, chest, tail) = (w.hoard[0].pos, rest(&w, Bit::Chest), rest(&w, Bit::Tail));
+    let mut out = Out::default();
+    let (mut c, mut t) = (0.0f32, 0.0f32);
+    let hit = hoarder::Hit::Flesh(Bit::Chest);
+    w.hoard[0].damage(hit, chest + Vec3::Z * 0.4, Vec3::X, &arms::PUNCH, &mut w.rng, &mut out);
+    for _ in 0..40 {
+        w.step(&[idle()]);
+        c = c.max(rest(&w, Bit::Chest).distance(chest));
+        t = t.max(rest(&w, Bit::Tail).distance(tail));
+    }
+    println!("RIGATTIERE petto {c:.3}, coda {t:.3}, pool {:.3}", w.hoard[0].pool);
+    assert!(w.hoard[0].pos.distance(at) < 0.05, "non si sposta");
+    assert!(c > 0.06 && t > 0.012 && t < c, "l'onda parte dal petto e arriva in coda");
+    assert!(w.hoard[0].pool < 1.0, "il danno è subito");
+}

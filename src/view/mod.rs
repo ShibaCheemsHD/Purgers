@@ -1,6 +1,7 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
 mod audio;
+mod dent;
 mod fx;
 mod hud;
 mod mesh;
@@ -173,6 +174,7 @@ impl Plugin for ViewPlugin {
                 style::halo,
                 style::lens,
                 sync,
+                dent::update,
                 (rite::update, nest::floor, nest::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 fx::spawn,
