@@ -8,7 +8,7 @@ use bevy::pbr::{
 };
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, ColorWrites, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    AsBindGroup, ColorWrites, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     TextureDimension, TextureFormat,
 };
 use bevy::shader::ShaderRef;
@@ -147,6 +147,33 @@ pub struct Sky {
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/sky.wesl".into()
+    }
+}
+
+/// Tratto nero attorno a ogni oggetto.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
+pub struct Ink {
+    #[uniform(0)]
+    pub ink: Vec4,
+    /// Pixel a 900 righe sul lato in ombra e su quello in luce; quanto varia la pressione.
+    #[uniform(0)]
+    pub pen: Vec4,
+}
+impl Material for Ink {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://purgers/view/ink.wesl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/ink.wesl".into()
+    }
+    fn specialize(
+        _: &MaterialPipeline,
+        desc: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        desc.primitive.cull_mode = Some(Face::Front);
+        Ok(())
     }
 }
 

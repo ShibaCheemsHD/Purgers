@@ -1,0 +1,87 @@
+// Il tratto nero: una seconda pelle di ogni oggetto, gonfiata di pochi pixel e vista solo da dietro.
+// Nasce dalla forma vera, quindi è continua e ferma sul pezzo; lo spessore è quello di un pennino.
+import bevy_pbr::render::{
+    mesh_functions,
+    mesh_view_bindings::{view, fog},
+    forward_io::{Vertex, decompress_vertex},
+    view_transformations::{position_world_to_clip, direction_world_to_view},
+};
+
+struct Nib {
+    // rgb inchiostro
+    ink: vec4<f32>,
+    // in pixel a 900 righe: x lato in ombra, y lato in luce; z quanto varia la pressione della mano
+    pen: vec4<f32>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> nib: Nib;
+
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) away: f32,
+}
+
+fn hash(p: vec3<f32>) -> f32 {
+    let q = vec3<u32>(vec3<i32>(p) + vec3<i32>(4096));
+    var h = (q.x * 374761393u) ^ (q.y * 668265263u) ^ (q.z * 2147483647u);
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 65535u) / 65535.0;
+}
+fn noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = smoothstep(vec3<f32>(0.0), vec3<f32>(1.0), p - i);
+    let a = mix(hash(i), hash(i + vec3<f32>(1.0, 0.0, 0.0)), f.x);
+    let b = mix(hash(i + vec3<f32>(0.0, 1.0, 0.0)), hash(i + vec3<f32>(1.0, 1.0, 0.0)), f.x);
+    let c = mix(hash(i + vec3<f32>(0.0, 0.0, 1.0)), hash(i + vec3<f32>(1.0, 0.0, 1.0)), f.x);
+    let d = mix(hash(i + vec3<f32>(0.0, 1.0, 1.0)), hash(i + vec3<f32>(1.0, 1.0, 1.0)), f.x);
+    return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+}
+// Il verso medio delle facce attorno al vertice, chiuso in un numero da `mesh.rs`: sugli spigoli il guscio non si apre.
+fn open(code: f32) -> vec3<f32> {
+    let e = vec2<f32>(floor(code / 4096.0), code % 4096.0) / 4095.0 * 2.0 - 1.0;
+    var n = vec3<f32>(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) {
+        let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), n.xy >= vec2<f32>(0.0));
+        n = vec3<f32>((1.0 - abs(n.yx)) * s, n.z);
+    }
+    return normalize(n);
+}
+
+// Verso l'ombra sullo schermo: in basso a destra, sempre lo stesso come in una tavola a fumetti.
+const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
+
+@vertex
+fn vertex(packed: Vertex) -> Out {
+    let v = decompress_vertex(packed, packed.instance_index);
+    let m = mesh_functions::get_world_from_local(packed.instance_index);
+    let world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
+    let n = mesh_functions::mesh_normal_local_to_world(open(v.uv_b.y), packed.instance_index);
+    let seen = normalize(direction_world_to_view(n));
+    let away = distance(world.xyz, view.world_position);
+    var at = position_world_to_clip(world.xyz);
+
+    // come in un font: pieno da un lato, filo dall'altro, e in mezzo si passa senza scalini
+    let out = seen.xy / max(length(seen.xy), 0.25);
+    let turn = smoothstep(-0.25, 0.95, dot(out, HEAVY));
+    // la mano preme e si alleggerisce lungo il segno, in tratti lunghi
+    let press = mix(1.0, 0.45 + 1.1 * noise(v.position * 2.6 + m[0].xyz * 0.01), nib.pen.z);
+    // sulle punte si assottiglia, negli incavi si carica
+    let tip = smoothstep(0.04, 0.40, v.color.a) * (1.0 + 0.5 * smoothstep(0.55, 0.80, v.color.a));
+    let hurt = 1.0 - 0.60 * v.uv_b.x;
+    let near = clamp(7.0 / away, 0.22, 1.7);
+    let wide = mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * tip * hurt * near;
+    let unit = 2.0 / 900.0;
+    at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
+    at.y += out.y * wide * unit * at.w;
+    // un passo indietro: le piccole gobbe della superficie non si riempiono di righe
+    at.z *= at.w / (at.w + 0.035 + 0.004 * away);
+    return Out(at, away);
+}
+
+@fragment
+fn fragment(in: Out) -> @location(0) vec4<f32> {
+    // nella nebbia l'inchiostro sbiadisce con ciò che contorna
+    let x = in.away * fog.be.x;
+    let c = mix(fog.base_color.rgb, nib.ink.rgb, exp(-x * x));
+    return vec4<f32>(c, 2.0 + in.away);
+}

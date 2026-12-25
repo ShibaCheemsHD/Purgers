@@ -282,6 +282,11 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
     let span = hi.div_euclid(IVec3::splat(s)) - lo.div_euclid(IVec3::splat(s)) + 2 * SHADE;
     let mut shade = vec![f32::NAN; (span.x * span.y * span.z) as usize];
     let corner0 = lo.div_euclid(IVec3::splat(s)) - SHADE;
+    // il tratto nero gonfia la forma da qui: un verso solo per vertice, anche sugli spigoli
+    let hull = |k: u32| {
+        let around = &fan.faces[fan.start[k as usize] as usize..fan.start[k as usize + 1] as usize];
+        pack(around.iter().map(|&j| side[j as usize]).sum::<Vec3>().normalize_or(Vec3::Y))
+    };
     let mut b = Buf::default();
     for (f, q) in quads.iter().enumerate().filter(|(f, _)| mine[*f]) {
         let nor = q.map(|k| fan.blend(k, f, &even, &side, &crease).normalize_or(Vec3::Y));
@@ -322,6 +327,7 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
                 let w = ids.map(|m| coat[k].mats.iter().find(|x| x.0 == m).map_or(0.0, |x| x.1));
                 let sum = (w[0] + w[1] + w[2]).max(1e-4);
                 b.vertex(v[k].pos + g.home, nor[k], ids, [w[1] / sum, w[2] / sum], coat[k].occl, v[k].torn);
+                b.torn.last_mut().unwrap()[1] = hull(q[k]);
             }
         }
         // taglio il quadrato lungo la diagonale più corta: meno denti di sega
@@ -333,6 +339,18 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
         }
     }
     b.mesh()
+}
+
+/// Un verso chiuso in un numero solo, da riaprire in `ink.wesl`: ottaedro spianato, 12 bit per lato.
+fn pack(n: Vec3) -> f32 {
+    let p = n / (n.x.abs() + n.y.abs() + n.z.abs());
+    let e = if p.z < 0.0 {
+        vec2((1.0 - p.y.abs()) * p.x.signum(), (1.0 - p.x.abs()) * p.y.signum())
+    } else {
+        vec2(p.x, p.y)
+    };
+    let e = ((e * 0.5 + 0.5) * 4095.0).round();
+    e.x * 4096.0 + e.y
 }
 
 /// Media di `f` tra gli otto punti attorno a `q`.
@@ -775,6 +793,7 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
             // granelli e brandelli sono tondi, i sassi smussati, schegge e lastre hanno facce
             let n = n.lerp((v / shape).normalize_or(n), round).normalize_or(n);
             b.vertex(v, n, [m, 0, 0], [0.0; 2], 0.45, 1.0);
+            b.torn.last_mut().unwrap()[1] = pack((v / shape).normalize_or(n));
         }
         b.idx.extend([s, s + 1, s + 2]);
     }
@@ -806,7 +825,10 @@ pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
                 let (n, u, v) = (ax[k] * s, ax[(k + 1) % 3] * s, ax[(k + 2) % 3]);
                 let first = b.pos.len() as u32;
                 for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                    b.vertex(mid + n + u * x + v * y, n.normalize(), [m, 0, 0], [0.0; 2], 0.5, 0.0);
+                    let at = n + u * x + v * y;
+                    b.vertex(mid + at, n.normalize(), [m, 0, 0], [0.0; 2], 0.5, 0.0);
+                    let out = n.normalize() + (u * x).normalize() + (v * y).normalize();
+                    b.torn.last_mut().unwrap()[1] = pack(out.normalize());
                 }
                 b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
             }
@@ -823,7 +845,7 @@ struct Buf {
     col: Vec<[f32; 4]>,
     /// Peso del secondo e del terzo materiale.
     uv: Vec<[f32; 2]>,
-    /// x quanto è rotto.
+    /// x quanto è rotto, y verso in cui si gonfia il tratto nero.
     torn: Vec<[f32; 2]>,
     idx: Vec<u32>,
 }
@@ -841,7 +863,7 @@ impl Buf {
         self.nor.push(n.to_array());
         self.col.push([m[0] as f32, m[1] as f32, m[2] as f32, occl]);
         self.uv.push(w);
-        self.torn.push([torn, 0.0]);
+        self.torn.push([torn, pack(n)]);
     }
     fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {

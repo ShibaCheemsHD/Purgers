@@ -96,11 +96,13 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
         embedded_asset!(app, "finish.wesl");
+        embedded_asset!(app, "ink.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
             MaterialPlugin::<Sky>::default(),
             MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
+            MaterialPlugin::<skin::Ink>::default(),
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
         .insert_resource(prova::style())
@@ -153,6 +155,7 @@ impl Plugin for ViewPlugin {
                 angel::animate,
                 fx::spawn,
                 fx::update,
+                style::outline,
                 audio::play,
                 hud::update,
             )
@@ -220,7 +223,7 @@ fn setup(
     cmd.spawn((style::Lamp(1), DirectionalLight::default()));
     angel::spawn(&mut cmd, 0, &mut meshes, &m);
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
-    cmd.spawn((Mesh3d(meshes.add(mesh::ground(300.0))), MeshMaterial3d(m.0.clone())));
+    cmd.spawn((Mesh3d(meshes.add(mesh::ground(300.0))), MeshMaterial3d(m.0.clone()), style::Bare));
     cmd.spawn((
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
         MeshMaterial3d(skies.add(Sky { haze: Vec4::ZERO })),

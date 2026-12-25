@@ -438,29 +438,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             c += hue * step(0.82, r.y) * gloss * steps * 0.35;
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // nero pieno sulle facce girate verso l'ombra, dalla stessa parte del tratto grosso
-                let flat_n = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * normalize(facet(n, 2.3) + n * 0.6));
+                let flat_n = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * normalize(facet(n, 2.3) * 0.5 + n));
                 let seen = (view.view_from_world * vec4<f32>(flat_n, 0.0)).xyz;
-                let turned = dot(seen.xy, vec2<f32>(0.62, -0.785)) + (grit - 0.5) * 0.06 + clamp(-0.05 * x, -0.12, 0.12);
+                let turned = dot(seen.xy, vec2<f32>(0.62, -0.785)) + (noise((fluid.xy + fluid.z * 0.7) * 4.0) - 0.5) * 0.16 + clamp(-0.04 * log2(max(got, 0.01)), -0.10, 0.10);
                 let full = 1.0 - mood.shade.x * (1.0 - 0.7 * swell);
-                var ink = step(full, turned);
-                if (mood.shade.y > 0.0) {
-                    // prima del nero pieno, tratteggio: righe che seguono la forma e si assottigliano verso la luce
-                    let across = normalize(cross(facet(n, 2.3) + n * 0.6, vec3<f32>(0.42, 0.86, 0.29)) + 0.0001);
-                    let away = distance(in.world_position.xyz, view.world_position);
-                    let level = log2(max(away, 0.4) * 0.0095);
-                    let gap = exp2(floor(level));
-                    let along = fluid.xy + fluid.z * 0.7;
-                    let bow = (noise(along * 3.0) - 0.5) * 0.7;
-                    let u = dot(fluid, across) / gap + bow;
-                    let row = floor(u);
-                    // allontanandosi una riga su due si assottiglia fino a sparire
-                    let odd = select(1.0, 1.0 - fract(level), abs(row) % 2.0 > 0.5);
-                    let luck = hash(vec2<f32>(row, 7.0));
-                    let load = smoothstep(full - 0.62, full, turned + (luck - 0.5) * 0.34 + (noise(along * 2.3 + 31.0) - 0.5) * 0.75 - 0.08);
-                    let width = load * (0.55 + 0.35 * noise(along * 22.0 + luck * 9.0)) * odd;
-                    ink = max(ink, step(abs(fract(u) - 0.5) * 2.0, width) * step(0.06, width) * (1.0 - swell));
-                }
-                c *= mix(1.0, 0.05, ink);
+                let e = max(fwidth(turned), 0.004);
+                var ink = smoothstep(full - e, full + e, turned);
+                // sul confine col nero, tratteggio: fette parallele dell'oggetto, come in un'incisione,
+                // che girano attorno alla forma e si assottigliano verso la luce
+                let away = distance(in.world_position.xyz, view.world_position);
+                let slant = select(vec3<f32>(0.48, 0.80, 0.36), vec3<f32>(-0.80, 0.36, 0.48), abs(dot(n, vec3<f32>(0.48, 0.80, 0.36))) > 0.80);
+                let level = log2(max(away, 0.4) * 0.011);
+                let u = dot(fluid, slant) / exp2(floor(level));
+                // allontanandosi una riga su due si assottiglia fino a sparire
+                let thin = select(1.0, 1.0 - fract(level), abs(floor(u)) % 2.0 > 0.5);
+                // mai sul profilo, dove farebbe i dentini contro lo sfondo
+                let front = smoothstep(0.25, 0.60, dot(n, normalize(view.world_position - in.world_position.xyz)));
+                let load = smoothstep(full - 0.42, full, turned) * front;
+                let wide = load * 0.72 * thin;
+                let soft_u = max(fwidth(u), 0.0001) * 1.4;
+                let line = 1.0 - smoothstep(wide - soft_u, wide + soft_u, abs(fract(u) - 0.5) * 2.0);
+                ink = max(ink, mood.shade.y * line * smoothstep(0.05, 0.22, wide) * (1.0 - swell) * (1.0 - smoothstep(0.35, 0.8, soft_u)));
+                // vicino al profilo in ombra il nero arriva fino al tratto, senza un filo chiaro in mezzo
+                let edge = dot(n, normalize(view.world_position - in.world_position.xyz));
+                ink = max(ink, (1.0 - smoothstep(0.14, 0.26, edge)) * smoothstep(0.05, 0.25, dot(seen.xy, vec2<f32>(0.62, -0.785))));
+                // muri e blocchi restano leggibili: su una parete intera il nero pieno cancella il materiale
+                let built = (ids.x >= 9u && ids.x <= 11u) || (ids.x >= 21u && ids.x <= 28u);
+                c *= mix(1.0, select(0.05, 0.30, built), ink);
                 // la pelle tesa della pustola luccica
                 c += vec3<f32>(1.6, 1.4, 0.9) * swell * step(0.955, dot(normalize(vec3<f32>(-0.45, 0.60, 0.66)), normalize((view.view_from_world * vec4<f32>(normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * n), 0.0)).xyz)));
             }

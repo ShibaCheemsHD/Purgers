@@ -1,5 +1,5 @@
 //! Gli stili del gioco: tavolozza, luce, cielo, passata finale e scenografia, cambiabili dal vivo con V.
-use super::skin::{Beam, Mood, Plain, Skin, Sky, veil};
+use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, veil};
 use super::{Cam, Look, Mats, View, mesh};
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
@@ -24,7 +24,6 @@ pub struct Finish {
     dial: Vec4,
     wet: Vec4,
     eye: Vec4,
-    pen: Vec4,
     clip_from_world: Mat4,
     world_from_clip: Mat4,
 }
@@ -70,11 +69,11 @@ pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(time: Res<Time>, cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
-    f.eye = t.translation.extend((time.elapsed_secs() * REDRAW).floor() % 64.0);
+    f.eye = t.translation.extend(0.0);
 }
 
 struct Set {
@@ -356,7 +355,9 @@ pub fn setup(
     mut beams: ResMut<Assets<Beam>>,
     mut plain: ResMut<Assets<Plain>>,
     mats: Res<Mats>,
+    mut inks: ResMut<Assets<Ink>>,
 ) {
+    cmd.insert_resource(Nib(inks.add(Ink::default())));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let airs = (0..NAMES.len()).map(|k| {
         let (c, v) = set(k).air;
@@ -601,13 +602,48 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     }
 }
 
-/// Tratto: larghezza in ombra e in luce, neri sui corpi, quanto si sente la mano.
+/// Tratto: larghezza in ombra e in luce, neri pieni sui corpi, tratteggio accanto ai neri.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Pen(pub usize);
-pub const PENS: [(&str, f32, f32, f32, f32); 3] =
-    [("A MANO", 10.0, 1.3, 0.42, 1.0), ("A MANO, CARICO", 14.0, 1.6, 0.55, 1.5), ("PULITO", 9.0, 1.1, 0.42, 0.0)];
-/// Quante volte al secondo il tratto si ridisegna.
-const REDRAW: f32 = 6.0;
+pub const PENS: [(&str, f32, f32, f32, f32); 3] = [
+    ("PENNINO", 9.0, 1.4, 0.42, 0.0),
+    ("PENNELLO", 15.0, 1.8, 0.54, 0.0),
+    ("PENNINO E TRATTEGGIO", 9.0, 1.4, 0.42, 1.0),
+];
+/// Stile che usa il tratto.
+const INKED: usize = 7;
+
+/// La pelle nera di un oggetto; segue la sua mesh.
+#[derive(Component)]
+pub struct Line(Entity);
+/// Oggetto che non va contornato.
+#[derive(Component)]
+pub struct Bare;
+#[derive(Resource)]
+pub struct Nib(Handle<Ink>);
+
+/// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
+#[allow(clippy::type_complexity)]
+pub fn outline(
+    mut cmd: Commands,
+    nib: Res<Nib>,
+    style: Res<Style>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
+) {
+    let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
+    for (e, mesh, line) in &new {
+        if let Some(l) = line {
+            cmd.entity(l.0).insert(mesh.clone());
+        } else {
+            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, ChildOf(e))).id();
+            cmd.entity(e).insert(Line(l));
+        }
+    }
+    if style.is_changed() {
+        lines.iter_mut().for_each(|mut v| *v = show);
+    }
+}
 
 /// V passa allo stile dopo.
 pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>, mut pen: ResMut<Pen>) {
@@ -625,6 +661,8 @@ pub fn wear(
     pen: Res<Pen>,
     airs: Res<Airs>,
     mats: Res<Mats>,
+    nib: Res<Nib>,
+    mut inks: ResMut<Assets<Ink>>,
     mut skins: ResMut<Assets<Skin>>,
     mut skies: ResMut<Assets<Sky>>,
     cam: Single<(&mut DistanceFog, &mut Bloom, &mut EnvironmentMapLight, &mut Finish), With<Cam>>,
@@ -635,10 +673,14 @@ pub fn wear(
         return;
     }
     let mut s = set(style.0);
-    if style.0 == 7 {
-        let (_, dark, light, fill, hand) = PENS[pen.0];
-        s.finish.pen = vec4(dark, light, hand, 0.0);
-        (s.mood.shade.x, s.mood.shade.y) = (fill, hand);
+    if style.0 == INKED {
+        let (_, dark, light, fill, hatch) = PENS[pen.0];
+        (s.mood.shade.x, s.mood.shade.y) = (fill, hatch);
+        if let Some(mut m) = inks.get_mut(&nib.0) {
+            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, 0.0) };
+        }
+        // il contorno disegnato sull'immagine non serve più
+        s.finish.dial.x = 0.0;
     }
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let (mut fog, mut glow, mut air, mut finish) = cam.into_inner();
