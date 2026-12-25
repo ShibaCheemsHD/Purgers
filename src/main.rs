@@ -13,7 +13,7 @@ fn main() {
     diary::start();
     let script = view::prova::from_args();
     let window = Window {
-        title: "Purgers - prova 11".into(),
+        title: "Purgers - prova 12".into(),
         present_mode: PresentMode::AutoVsync,
         resolution: if script.is_some() { WindowResolution::new(1600, 900) } else { WindowResolution::new(1600, 900) },
         mode: WindowMode::Windowed,

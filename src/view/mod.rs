@@ -7,6 +7,7 @@ mod mesh;
 pub mod prova;
 mod rite;
 mod skin;
+mod style;
 
 use crate::sim::demon::Mode;
 use crate::sim::swarm::samples;
@@ -14,6 +15,7 @@ use crate::sim::voxel::{Grid, hash3, raycast_world};
 use crate::sim::{Arm, Body, DT, Ev, Input, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
+use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
@@ -90,45 +92,66 @@ impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
-        app.add_plugins((MaterialPlugin::<Skin>::default(), MaterialPlugin::<Sky>::default()))
-            .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
-            // ombre abbastanza fini per la risoluzione piena
-            .insert_resource(DirectionalLightShadowMap { size: 4096 })
-            .insert_resource(ClearColor(Color::BLACK))
-            .insert_resource(View {
-                sim: Sim::range(Mode::Dummy, 1),
-                pending: vec![],
-                alpha: 0.0,
-                shown: default(),
-                shapes: default(),
-                twins: default(),
-                known: default(),
-                warm: samples(),
-            })
-            .insert_resource(Look {
-                yaw: 0.0,
-                pitch: 0.0,
-                aim_t: 0.0,
-                arm: Arm::Burst,
-                help: true,
-                grabbed: false,
-                cam: Transform::from_xyz(0.7, 1.9, 11.0),
-                fixed: None,
-                recoil: 0.0,
-                trauma: 0.0,
-                jump: false,
-                fire: false,
-                cmd: Input::default(),
-                fov_kick: 0.0,
-            })
-            .add_systems(Startup, (setup, fx::setup, rite::setup, audio::setup, hud::setup).chain())
-            .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-            .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
-            .add_systems(FixedUpdate, step)
-            .add_systems(
-                Update,
-                (camera, sync, rite::update, angel::animate, fx::spawn, fx::update, audio::play, hud::update).chain(),
-            );
+        embedded_asset!(app, "beam.wesl");
+        embedded_asset!(app, "finish.wesl");
+        app.add_plugins((
+            MaterialPlugin::<Skin>::default(),
+            MaterialPlugin::<Sky>::default(),
+            MaterialPlugin::<skin::Beam>::default(),
+            FullscreenMaterialPlugin::<style::Finish>::default(),
+        ))
+        .insert_resource(prova::style())
+        .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
+        // ombre abbastanza fini per la risoluzione piena
+        .insert_resource(DirectionalLightShadowMap { size: 4096 })
+        .insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(View {
+            sim: Sim::range(Mode::Dummy, 1),
+            pending: vec![],
+            alpha: 0.0,
+            shown: default(),
+            shapes: default(),
+            twins: default(),
+            known: default(),
+            warm: samples(),
+        })
+        .insert_resource(Look {
+            yaw: 0.0,
+            pitch: 0.0,
+            aim_t: 0.0,
+            arm: Arm::Burst,
+            help: true,
+            grabbed: false,
+            cam: Transform::from_xyz(0.7, 1.9, 11.0),
+            fixed: None,
+            recoil: 0.0,
+            trauma: 0.0,
+            jump: false,
+            fire: false,
+            cmd: Input::default(),
+            fov_kick: 0.0,
+        })
+        .add_systems(Startup, (setup, style::setup, fx::setup, rite::setup, audio::setup, hud::setup).chain())
+        .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
+        .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
+        .add_systems(FixedUpdate, step)
+        .add_systems(
+            Update,
+            (
+                style::switch,
+                style::wear,
+                camera,
+                style::halo,
+                sync,
+                rite::update,
+                angel::animate,
+                fx::spawn,
+                fx::update,
+                audio::play,
+                hud::update,
+            )
+                .chain(),
+        );
     }
 }
 
@@ -153,8 +176,6 @@ fn setup(
         ..default()
     };
     let m = Mats(skins.add(skin::material(&mut images)), plain.add(glass));
-    // la foschia ha il colore dell'orizzonte in sky.wesl
-    let haze = Color::linear_rgb(0.27, 0.24, 0.22);
     let cam = cmd
         .spawn((
             Cam,
@@ -165,26 +186,16 @@ fn setup(
             Projection::from(PerspectiveProjection { fov: 1.25, near: 0.05, ..default() }),
             Tonemapping::AcesFitted,
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
-            DistanceFog {
-                color: haze,
-                directional_light_color: Color::linear_rgb(0.75, 0.42, 0.20),
-                directional_light_exponent: 7.0,
-                falloff: FogFalloff::ExponentialSquared { density: 0.021 },
-            },
-            EnvironmentMapLight::hemispherical_gradient(
-                &mut images,
-                Color::linear_rgb(0.36, 0.46, 0.62),
-                Color::linear_rgb(0.50, 0.44, 0.40),
-                Color::linear_rgb(0.16, 0.13, 0.11),
-            )
-            .with_intensity(900.0),
+            // colori e quantità li mette lo stile
+            DistanceFog::default(),
+            EnvironmentMapLight::default(),
+            style::Finish::default(),
             Transform::from_xyz(0.0, 2.0, 11.0),
         ))
         .id();
     cmd.spawn((
+        style::Lamp(0),
         DirectionalLight {
-            illuminance: 13_000.0,
-            color: Color::srgb(1.0, 0.86, 0.70),
             shadow_maps_enabled: true,
             // le facce piatte si facevano ombra da sole
             shadow_depth_bias: 0.06,
@@ -198,20 +209,15 @@ fn setup(
             ..default()
         }
         .build(),
-        // sole basso di lato: ombre lunghe e rilievi leggibili
-        Transform::from_xyz(10.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // controluce freddo senza ombre: stacca le sagome dallo sfondo
-    cmd.spawn((
-        DirectionalLight { illuminance: 3_500.0, color: Color::srgb(0.55, 0.70, 1.0), ..default() },
-        Transform::from_xyz(-8.0, 5.0, -7.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    cmd.spawn((style::Lamp(1), DirectionalLight::default()));
     angel::spawn(&mut cmd, 0, &mut meshes, &m);
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
     cmd.spawn((Mesh3d(meshes.add(mesh::ground(300.0))), MeshMaterial3d(m.0.clone())));
     cmd.spawn((
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
-        MeshMaterial3d(skies.add(Sky {})),
+        MeshMaterial3d(skies.add(Sky { haze: Vec4::ZERO })),
         NotShadowCaster,
     ));
     rocks(&mut cmd, &mut meshes, &m);

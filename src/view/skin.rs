@@ -1,9 +1,13 @@
 //! Materiali: un solo materiale di Bevy, con tabella dei colori e trame calcolate all'avvio.
 use crate::sim::voxel::mat;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension,
+    TextureFormat,
+};
 use bevy::shader::ShaderRef;
 use std::f32::consts::TAU;
 
@@ -32,6 +36,22 @@ pub struct Surface {
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
     grain: Handle<Image>,
+    #[uniform(103)]
+    pub mood: Mood,
+}
+/// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
+#[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
+pub struct Mood {
+    pub dial: Vec4,
+    pub shade: Vec4,
+    pub lit: Vec4,
+}
+impl Surface {
+    /// Cambia tavolozza e luce tenendo le trame.
+    pub fn wear(&mut self, style: usize, mood: Mood) {
+        self.table = std::array::from_fn(|m| row(m as u8, style));
+        self.mood = mood;
+    }
 }
 impl MaterialExtension for Surface {
     fn fragment_shader() -> ShaderRef {
@@ -51,7 +71,7 @@ const TIMBER: f32 = 7.0;
 const FIBRE: f32 = 8.0;
 const LAYERS: u32 = 9;
 
-fn row(m: u8) -> Row {
+fn row(m: u8, style: usize) -> Row {
     // colore, sporco, ruvidezza, metallo, luce, trama, ripetizioni, rilievo, bordi consumati
     let (c, d, rough, metal, glow, tex, rep, bump, edge) = match m {
         mat::PLATE => (0x867a68, 0x1f1813, 0.55, 0.0, 0.0, BONE, 1.9, 1.5, 0.55),
@@ -86,6 +106,7 @@ fn row(m: u8) -> Row {
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
     };
+    let (c, d) = super::style::tint(m, style).unwrap_or((c, d));
     let lin = |hex: u32| {
         let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
         vec3(c.red, c.green, c.blue)
@@ -107,16 +128,48 @@ fn row(m: u8) -> Row {
 pub fn material(images: &mut Assets<Image>) -> Skin {
     ExtendedMaterial {
         base: StandardMaterial::default(),
-        extension: Surface { table: std::array::from_fn(|m| row(m as u8)), grain: images.add(textures()) },
+        extension: Surface {
+            table: std::array::from_fn(|m| row(m as u8, 0)),
+            grain: images.add(textures()),
+            mood: default(),
+        },
     }
 }
 
 /// Cielo: colore secondo la direzione dello sguardo, senza luci.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-pub struct Sky {}
+pub struct Sky {
+    /// Colore della foschia; w stile.
+    #[uniform(0)]
+    pub haze: Vec4,
+}
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/sky.wesl".into()
+    }
+}
+
+/// Fascio di luce nell'aria.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct Beam {
+    #[uniform(0)]
+    pub color: Vec4,
+}
+impl Material for Beam {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/beam.wesl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+    fn specialize(
+        _: &MaterialPipeline,
+        desc: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        desc.primitive.cull_mode = None;
+        Ok(())
     }
 }
 

@@ -20,6 +20,13 @@ pub struct Script {
     end: u32,
 }
 
+/// Stile chiesto con `--stile n`, per le prove; altrimenti il primo nuovo.
+pub fn style() -> super::style::Style {
+    let a: Vec<String> = std::env::args().collect();
+    let n = a.iter().position(|x| x == "--stile").and_then(|i| a.get(i + 1)?.parse().ok());
+    super::style::Style(n.unwrap_or(1).min(super::style::NAMES.len() - 1))
+}
+
 pub fn from_args() -> Option<Script> {
     let a: Vec<String> = std::env::args().collect();
     let i = a.iter().position(|x| x == "--prova")?;
@@ -40,6 +47,7 @@ pub fn from_args() -> Option<Script> {
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         "angelo" => vec![60, 66, 72, 78],
         "campo" => vec![40, 46],
+        "quadro" => vec![44, 50, 56, 62],
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
@@ -71,7 +79,8 @@ pub fn plugin(app: &mut App) {
             l.grabbed = true;
             l.help = s.name == "vista";
             // le prove sul demone hanno il loro mondo, senza campo prova
-            if !matches!(s.name.as_str(), "campo" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza") {
+            if !matches!(s.name.as_str(), "campo" | "quadro" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza")
+            {
                 v.sim = Sim::new(Mode::Dummy, 1);
             }
             let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
@@ -128,6 +137,16 @@ pub fn plugin(app: &mut App) {
                         (h.mode, h.pos, h.yaw) = (Mode::Dummy, vec3(-7.0, 0.0, 6.0), 0.6 + std::f32::consts::PI);
                     }
                 }
+                "quadro" => {
+                    v.sim.pack.clear();
+                    v.sim.fleas.clear();
+                    v.sim.players[0].pos = vec3(-0.9, 0.0, 5.6);
+                    v.sim.spawn_hoarder(vec3(1.9, 0.0, 0.3), std::f32::consts::PI - 0.3, Mode::Dummy);
+                    v.sim.spawn_flayed(vec3(-2.3, 0.0, 1.6), std::f32::consts::PI + 0.1, Mode::Dummy);
+                    v.sim.spawn_flayed(vec3(-5.6, 0.0, 0.2), std::f32::consts::PI + 0.5, Mode::Dummy);
+                    v.sim.spawn_flea(vec3(-0.3, 0.0, 2.7), std::f32::consts::PI, Mode::Dummy);
+                    v.sim.spawn_flea(vec3(-3.6, 0.0, 3.0), std::f32::consts::PI + 0.6, Mode::Dummy);
+                }
                 "branco" => {
                     v.sim.players[0].pos = vec3(-6.0, 0.0, 9.0);
                     v.sim.spawn_pack(7, Mode::Fight);
@@ -145,6 +164,7 @@ pub fn plugin(app: &mut App) {
                     s.name.as_str(),
                     "stile"
                         | "giro"
+                        | "quadro"
                         | "angelo"
                         | "cede"
                         | "rotture"
@@ -213,6 +233,17 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                     fire = f > 40;
                 }
             }
+        }
+        "quadro" => {
+            // le stesse quattro inquadrature per ogni stile
+            let look =
+                |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
+            l.fixed = match f {
+                ..=44 => look(vec3(-2.2, 1.75, 9.5), vec3(-1.6, 2.6, -8.0), 1.0),
+                45..=50 => look(vec3(-3.4, 0.75, 6.6), vec3(-1.2, 1.1, 1.5), 0.85),
+                51..=56 => look(vec3(-13.0, 2.0, -3.0), vec3(-3.0, 1.8, -9.0), 1.0),
+                _ => look(vec3(7.0, 1.2, 9.0), vec3(1.0, 1.4, 1.0), 0.9),
+            };
         }
         "campo" => {
             l.fixed = Some(if f < 43 {

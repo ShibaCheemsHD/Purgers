@@ -14,9 +14,18 @@ struct Row {
     glow: vec4<f32>,
     detail: vec4<f32>,
 }
+struct Mood {
+    // x stile, y quanto conta la trama, z durezza del passaggio luce-ombra, w soglia
+    dial: vec4<f32>,
+    // colore per cui si moltiplica dove è in ombra; w quanta tinta piena si aggiunge
+    shade: vec4<f32>,
+    // lo stesso dove è in luce; w quanto resta della luce vera
+    lit: vec4<f32>,
+}
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 37>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
 
 const STONE: u32 = 9u;
 const GROUND: u32 = 20u;
@@ -38,6 +47,29 @@ fn noise(p: vec2<f32>) -> f32 {
     let a = mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), f.x);
     let b = mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), f.x);
     return mix(a, b, f.y);
+}
+
+fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
+// Tratto fatto a mano: spessore e forza cambiano lungo la linea.
+fn stroke(d: f32, w: f32, p: vec2<f32>) -> f32 {
+    let hand = 0.55 + 0.8 * noise(p * 1.7);
+    let soft = max(fwidth(d), w * 0.35);
+    return (1.0 - smoothstep(w * hand - soft * 0.5, w * hand + soft * 0.5, abs(d))) * smoothstep(0.15, 0.45, noise(p * 0.6 + 40.0));
+}
+// Celle irregolari: distanza dal confine e numero della cella.
+fn cells(p: vec2<f32>) -> vec2<f32> {
+    let i = floor(p);
+    var a = 9.0;
+    var b = 9.0;
+    var id = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = i + vec2<f32>(f32(x), f32(y));
+            let d = distance(p, c + vec2<f32>(hash(c), hash(c + 57.0)));
+            if (d < a) { b = a; a = d; id = hash(c + 91.0); } else if (d < b) { b = d; }
+        }
+    }
+    return vec2<f32>(b - a, id);
 }
 
 struct Tex {
@@ -147,7 +179,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (share[k] <= 0.0) { continue; }
         let r = table[ids[k]];
         var t = tex[k];
-        var c = r.color.rgb * (0.62 + 0.76 * t.tint);
+        var c = r.color.rgb * mix(1.0, 0.62 + 0.76 * t.tint, mood.dial.y);
         var ro = r.color.a + (0.5 - t.height) * 0.25;
         var me = r.dirt.a;
         var pit = 1.0;
@@ -173,12 +205,46 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let far = sample(p * 0.07, dx * 0.07, dy * 0.07, w, 2);
             c *= mix(vec3<f32>(0.62, 0.60, 0.60), vec3<f32>(1.22, 1.14, 1.02), big) * (0.75 + 0.5 * far.tint);
             t.push = t.push * 0.75 + far.push * 0.8;
+            let world = in.world_position.xyz;
+            if (mood.dial.x == 1.0) {
+                // pezze di terra dipinta; dove mancano restano intonaco e disegno
+                let q = world.xz;
+                let day = cells((q + (vec2<f32>(noise(q * 0.5), noise(q * 0.5 + 30.0)) - 0.5) * 2.2) * 0.105);
+                let gone = day.y + 0.16 * (noise(q * 0.9) - 0.5) + 0.05 * (noise(q * 5.0) - 0.5);
+                let laid = smoothstep(0.30, 0.325, gone);
+                // giuntura tra le pezze: solco più scuro
+                c *= mix(0.55, 1.0, smoothstep(0.004, 0.016, day.x));
+                let bare = vec3<f32>(0.46, 0.38, 0.28) * (0.70 + 0.45 * t.tint) * (0.85 + 0.3 * noise(q * 2.3));
+                let o = q + vec2<f32>(3.0, 4.0);
+                let ring = length(o);
+                var line = max(stroke(ring - 9.0, 0.035, q), max(stroke(ring - 9.45, 0.018, q + 5.0), stroke(ring - 19.0, 0.045, q + 9.0)));
+                line = max(line, max(stroke(o.x, 0.028, q + 3.0), stroke(o.y, 0.028, q + 13.0)));
+                line = max(line, max(stroke((o.x + o.y) * 0.7071, 0.020, q + 23.0), stroke((o.x - o.y) * 0.7071, 0.020, q + 33.0)));
+                let grid = (fract((o + 0.5) * 0.5) - 0.5) * 2.0;
+                line = max(line, 0.55 * max(stroke(grid.x, 0.012, q + 7.0), stroke(grid.y, 0.012, q + 17.0)));
+                // ogni pezza ha la sua terra: ocra, bruciata, verde
+                c *= mix(vec3<f32>(1.08, 0.88, 0.74), vec3<f32>(0.72, 0.86, 0.80), smoothstep(0.35, 0.95, day.y));
+                c *= 0.72 + 0.55 * noise(vec2<f32>(q.x * 1.3 + q.y * 0.5, q.y * 7.0 - q.x * 2.5));
+                c = mix(mix(bare, vec3<f32>(0.34, 0.065, 0.030), line * 0.85), c, laid);
+                c = mix(c, c * vec3<f32>(0.70, 0.50, 0.46), line * laid * 0.45);
+            } else if (mood.dial.x == 2.0) {
+                // chiazze lavate: scure e lucide, prendono la luce dei fari
+                let wet = smoothstep(0.46, 0.60, noise(world.xz * 0.22 + 3.0) * 0.65 + noise(world.xz * 0.9) * 0.35);
+                c *= mix(1.0, 0.42, wet);
+                ro = mix(ro, 0.16, wet);
+                t.push *= mix(1.0, 0.16, wet);
+            } else if (mood.dial.x == 3.0) {
+                // terreno a campitura, con poche pennellate secche
+                let q = world.xz;
+                let dry = noise(vec2<f32>(q.x * 0.5 + q.y * 0.25, q.y * 4.2 - q.x * 1.4));
+                c = r.color.rgb * mix(1.0, 0.70, smoothstep(0.66, 0.69, dry)) * mix(1.0, 0.80, smoothstep(0.52, 0.54, big));
+            }
         }
 
         if (ids[k] != STONE && ids[k] != GROUND) {
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
             let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
-            c *= 0.62 + 0.70 * spot;
+            c *= mix(1.0, 0.62 + 0.70 * spot, mood.dial.y);
             // osso e corazza ingialliti e bruciati a chiazze
             if (r.detail.x == 0.0) {
                 c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
@@ -213,13 +279,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.base_color = vec4<f32>(color, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
     pbr.material.metallic = clamp(metal, 0.0, 1.0);
-    pbr.material.emissive = vec4<f32>(glow * 900.0, 1.0);
+    pbr.material.emissive = vec4<f32>(0.0);
     let open = clamp(1.0 - (occl - 0.50) * 2.6, 0.12, 1.0) * cavity;
     pbr.diffuse_occlusion = vec3<f32>(open);
     pbr.specular_occlusion = open * open;
 
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr);
-    out.color = main_pass_post_lighting_processing(pbr, out.color);
+    let real = apply_pbr_lighting(pbr);
+    var c = real.rgb;
+    if (mood.dial.x == 1.0 || mood.dial.x == 3.0) {
+        // si tiene quanta luce arriva, si butta come: due tinte scelte e un passaggio deciso
+        let base = max(color, vec3<f32>(0.004));
+        let got = lum(c) / max(lum(base), 0.012);
+        let hand = (tex[0].tint - 0.5) * 0.9 * (1.0 - smoothstep(20.0, 45.0, distance(in.world_position.xyz, view.world_position))) + (noise(in.position.xy * 0.045 + p.xy * 3.0) - 0.5) * 0.35;
+        let x = log2(max(got, 0.02)) + hand * mood.lit.w;
+        let t = smoothstep(mood.dial.w - mood.dial.z, mood.dial.w + mood.dial.z, x);
+        let dark = (base * mood.shade.rgb + mood.shade.rgb * mood.shade.w) * mix(0.55, 1.0, open);
+        // dentro la luce resta un po' di modellato vero
+        let bright = base * mood.lit.rgb * mix(1.0, clamp(got / 3.6, 0.45, 1.35), select(0.0, 0.7, mood.dial.x == 1.0));
+        c = mix(dark, bright, t);
+        // il lucido resta: è ciò che fa sembrare bagnata la carne
+        c += max(real.rgb - base * 4.6, vec3<f32>(0.0)) * 0.55;
+        // luci colorate vicine, fuoco e portale: si sommano a parte
+        let grey = real.rgb / max(lum(real.rgb), 0.0001);
+        let own = base / max(lum(base), 0.0001);
+        c *= mix(vec3<f32>(1.0), clamp(grey / own, vec3<f32>(0.35), vec3<f32>(2.2)), 0.35);
+    }
+    c += glow * 900.0 * view.exposure;
+    out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));
+    // la distanza viaggia nell'alfa: la passata finale ci disegna i contorni
+    out.color.a = 2.0 + distance(in.world_position.xyz, view.world_position);
     return out;
 }

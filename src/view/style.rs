@@ -1,0 +1,401 @@
+//! Gli stili del gioco: tavolozza, luce, cielo, passata finale e scenografia, cambiabili dal vivo con V.
+use super::skin::{Beam, Mood, Skin, Sky};
+use super::{Cam, Look, Mats, View, mesh};
+use crate::sim::voxel::{Grid, hash3, mat};
+use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
+use bevy::core_pipeline::tonemapping::tonemapping;
+use bevy::ecs::schedule::{IntoScheduleConfigs, ScheduleConfigs};
+use bevy::ecs::system::BoxedSystem;
+use bevy::light::NotShadowCaster;
+use bevy::post_process::bloom::{Bloom, bloom};
+use bevy::prelude::*;
+use bevy::render::extract_component::ExtractComponent;
+use bevy::render::render_resource::ShaderType;
+use bevy::shader::ShaderRef;
+use std::f32::consts::TAU;
+
+/// Passata finale; i campi sono spiegati in finish.wesl.
+#[derive(Component, ExtractComponent, ShaderType, Clone, Copy, Default)]
+#[extract_app(bevy::render::RenderApp)]
+pub struct Finish {
+    ink: Vec4,
+    low: Vec4,
+    high: Vec4,
+    dial: Vec4,
+}
+impl FullscreenMaterial for Finish {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/finish.wesl".into()
+    }
+    fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
+        system.in_set(bevy::core_pipeline::Core3dSystems::PostProcess).before(bloom).before(tonemapping)
+    }
+}
+
+/// Stile in uso.
+#[derive(Resource, Clone, Copy, PartialEq)]
+pub struct Style(pub usize);
+pub const NAMES: [&str; 4] = ["COM'ERA", "CREAZIONE A METÀ", "TURNO DI NOTTE", "INCHIOSTRO"];
+
+/// Luce principale e controluce.
+#[derive(Component)]
+pub struct Lamp(pub usize);
+/// Scenografia che si vede solo in alcuni stili.
+#[derive(Component)]
+pub struct Only(&'static [usize]);
+
+/// Luce dell'aureola di chi gioca.
+#[derive(Component)]
+pub struct Halo;
+pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
+    let p = &view.sim.players[0];
+    // un palmo davanti e sopra la testa, così illumina anche le ali
+    t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 2.45, 0.0);
+}
+
+struct Set {
+    sun: (f32, [f32; 3], Vec3),
+    rim: (f32, [f32; 3], Vec3),
+    /// Luce diffusa dall'alto, di lato, dal basso; intensità.
+    air: ([[f32; 3]; 3], f32),
+    haze: [f32; 3],
+    glare: [f32; 3],
+    density: f32,
+    bloom: f32,
+    mood: Mood,
+    finish: Finish,
+}
+
+fn set(k: usize) -> Set {
+    match k {
+        1 => Set {
+            sun: (14_000.0, [1.0, 0.90, 0.74], vec3(9.0, 7.5, 6.0)),
+            rim: (2_500.0, [0.45, 0.62, 1.0], vec3(-8.0, 5.0, -7.0)),
+            air: ([[0.30, 0.42, 0.75], [0.50, 0.44, 0.40], [0.26, 0.18, 0.12]], 900.0),
+            haze: [0.44, 0.35, 0.27],
+            glare: [0.95, 0.68, 0.36],
+            density: 0.011,
+            bloom: 0.10,
+            mood: Mood {
+                dial: vec4(1.0, 0.95, 0.75, 0.55),
+                shade: vec4(0.30, 0.36, 0.78, 0.055),
+                lit: vec4(2.35, 1.95, 1.48, 0.9),
+            },
+            finish: Finish {
+                ink: vec4(0.030, 0.008, 0.010, 0.88),
+                low: vec4(0.90, 0.93, 1.12, 1.18),
+                high: vec4(1.04, 1.0, 0.94, 0.98),
+                dial: vec4(2.3, 0.30, 0.06, 1.0),
+            },
+        },
+        2 => Set {
+            sun: (3_200.0, [0.45, 0.72, 1.0], vec3(-6.0, 9.0, -8.0)),
+            rim: (1_600.0, [0.30, 0.75, 0.80], vec3(9.0, 3.0, -8.0)),
+            air: ([[0.14, 0.27, 0.34], [0.13, 0.18, 0.20], [0.08, 0.07, 0.05]], 900.0),
+            haze: [0.016, 0.030, 0.034],
+            glare: [0.02, 0.04, 0.05],
+            density: 0.020,
+            bloom: 0.22,
+            mood: Mood { dial: vec4(2.0, 1.0, 0.0, 0.0), ..default() },
+            finish: Finish {
+                ink: Vec4::ZERO,
+                low: vec4(0.80, 1.02, 1.10, 1.12),
+                high: vec4(1.06, 1.0, 0.90, 1.12),
+                dial: vec4(0.0, 0.40, 0.08, 2.0),
+            },
+        },
+        3 => Set {
+            sun: (15_000.0, [1.0, 0.92, 0.80], vec3(10.0, 6.5, -2.0)),
+            rim: (0.0, [1.0; 3], vec3(-8.0, 5.0, -7.0)),
+            air: ([[0.40, 0.40, 0.44], [0.40, 0.36, 0.34], [0.20, 0.16, 0.14]], 700.0),
+            haze: [0.86, 0.56, 0.13],
+            glare: [0.95, 0.70, 0.25],
+            density: 0.009,
+            bloom: 0.05,
+            mood: Mood {
+                dial: vec4(3.0, 0.22, 0.10, 0.60),
+                shade: vec4(0.17, 0.12, 0.20, 0.006),
+                lit: vec4(2.7, 2.4, 1.9, 0.55),
+            },
+            finish: Finish {
+                ink: vec4(0.004, 0.002, 0.005, 1.0),
+                low: vec4(1.0, 1.0, 1.0, 1.05),
+                high: vec4(1.0, 1.0, 1.0, 1.15),
+                dial: vec4(3.2, 0.10, 0.0, 3.0),
+            },
+        },
+        _ => Set {
+            sun: (13_000.0, [1.0, 0.86, 0.70], vec3(10.0, 7.0, 5.0)),
+            rim: (3_500.0, [0.55, 0.70, 1.0], vec3(-8.0, 5.0, -7.0)),
+            air: ([[0.36, 0.46, 0.62], [0.50, 0.44, 0.40], [0.16, 0.13, 0.11]], 900.0),
+            haze: [0.27, 0.24, 0.22],
+            glare: [0.75, 0.42, 0.20],
+            density: 0.021,
+            bloom: 0.12,
+            mood: Mood { dial: vec4(0.0, 1.0, 0.0, 0.0), ..default() },
+            finish: Finish { ink: Vec4::ZERO, low: Vec4::ONE, high: Vec4::ONE, dial: Vec4::ZERO },
+        },
+    }
+}
+
+/// Colore e sporco di una materia quando lo stile li cambia.
+pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
+    use super::skin::{GROUND, ROCK};
+    Some(match (style, m) {
+        // affresco: terre, bianco di calce, rossi pieni
+        (1, GROUND) => (0x9c7446, 0x523420),
+        (1, ROCK) => (0x94806a, 0x43303e),
+        (1, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x9a5844, 0x46222a),
+        (1, mat::CONCRETE) => (0xaca08a, 0x4c4050),
+        (1, mat::PLATE) => (0xb9a888, 0x3a2838),
+        (1, mat::BONE) => (0xcfbb90, 0x5e3426),
+        (1, mat::TAR) => (0x2c2440, 0x0c0814),
+        (1, mat::FLESH) => (0x8c1614, 0x300410),
+        (1, mat::MUSCLE | mat::MUSCLE_Z) => (0x941f16, 0x340612),
+        (1, mat::SINEW) => (0xe0a284, 0x7a2a28),
+        (1, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x9a6a38, 0x3c2420),
+        (1, mat::IRON) => (0x6f86a0, 0x2c3048),
+        (1, mat::SUIT) => (0x1c3f8c, 0x0a1440),
+        (1, mat::ARMOR) => (0xc4b89e, 0x4c4050),
+        (1, mat::STRIPE) => (0xd89a2a, 0x6a3a12),
+        (1, mat::GLUE) => (0xc07818, 0x4a2408),
+        // notte: tutto più scuro e saturo, tuta da cantiere
+        (2, GROUND) => (0x4a4a44, 0x1c1e1c),
+        (2, mat::FLESH) => (0x8c1210, 0x1c0406),
+        (2, mat::MUSCLE | mat::MUSCLE_Z) => (0x861a14, 0x1c0408),
+        (2, mat::BONE) => (0xc8b88e, 0x3a261a),
+        (2, mat::SUIT) => (0xb84a08, 0x2c1004),
+        (2, mat::STRIPE) => (0xd8e020, 0x3a3c08),
+        (2, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x5e6a68, 0x1a2020),
+        // inchiostro: pochi colori piatti
+        (3, GROUND) => (0xb39c78, 0x6a4a38),
+        (3, ROCK) => (0x9a7a50, 0x2a1810),
+        (3, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x3f7a78, 0x102428),
+        (3, mat::CONCRETE) => (0x8fb0a2, 0x24403e),
+        (3, mat::PLATE) => (0xe0d2aa, 0x2a1c18),
+        (3, mat::BONE) => (0xf0e4c0, 0x5a3020),
+        (3, mat::TAR) => (0x1c1420, 0x060408),
+        (3, mat::FLESH) => (0xc8141a, 0x3a0410),
+        (3, mat::MUSCLE | mat::MUSCLE_Z) => (0xcc1c18, 0x4a0612),
+        (3, mat::SINEW) => (0xf0b48c, 0x8a1c1c),
+        (3, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0xa85a24, 0x34140c),
+        (3, mat::IRON) => (0x5e8896, 0x142830),
+        (3, mat::SUIT) => (0x14505c, 0x061c22),
+        (3, mat::ARMOR) => (0xf0ead6, 0x3a3440),
+        (3, mat::STRIPE) => (0xf07a14, 0x5a1c08),
+        (3, mat::GLUE) => (0xe89a10, 0x5a2408),
+        _ => return None,
+    })
+}
+
+#[derive(Resource)]
+pub struct Airs(Vec<EnvironmentMapLight>);
+
+pub fn setup(
+    mut cmd: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut beams: ResMut<Assets<Beam>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
+    mats: Res<Mats>,
+) {
+    let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
+    let airs = (0..NAMES.len()).map(|k| {
+        let (c, v) = set(k).air;
+        EnvironmentMapLight::hemispherical_gradient(&mut images, rgb(c[0]), rgb(c[1]), rgb(c[2])).with_intensity(v)
+    });
+    cmd.insert_resource(Airs(airs.collect()));
+    ruins(&mut cmd, &mut meshes, &mats);
+
+    // di notte la tua aureola è la tua lampada
+    cmd.spawn((
+        Only(&[2]),
+        Halo,
+        Visibility::Hidden,
+        PointLight { color: Color::srgb(1.0, 0.80, 0.52), intensity: 420_000.0, range: 13.0, ..default() },
+        Transform::default(),
+    ));
+    // fari da cantiere: aureole accese appese in aria
+    let ring = meshes.add(Torus { minor_radius: 0.10, major_radius: 1.5 });
+    let cone = meshes.add(cone());
+    for (at, to, c, power) in [
+        (vec3(-5.0, 9.5, -7.5), vec3(-3.2, 0.0, 1.0), [1.0, 0.62, 0.26], 34.0e6),
+        (vec3(6.0, 10.5, -8.0), vec3(2.6, 0.0, 0.6), [1.0, 0.70, 0.34], 34.0e6),
+        (vec3(-15.0, 11.0, -15.0), vec3(-12.0, 0.0, -8.0), [0.45, 0.95, 1.0], 26.0e6),
+        (vec3(16.0, 11.0, -4.0), vec3(11.0, 0.0, 2.0), [0.45, 0.95, 1.0], 22.0e6),
+        (vec3(-2.0, 11.0, 17.0), vec3(-1.0, 0.0, 11.0), [1.0, 0.62, 0.26], 26.0e6),
+    ] {
+        let turn = Transform::from_translation(at).looking_at(to, Vec3::X);
+        let hot = plain.add(StandardMaterial {
+            base_color: Color::linear_rgb(c[0] * 26.0, c[1] * 26.0, c[2] * 26.0),
+            unlit: true,
+            ..default()
+        });
+        let root = cmd
+            .spawn((
+                Only(&[2]),
+                Visibility::Hidden,
+                turn,
+                SpotLight {
+                    color: Color::linear_rgb(c[0], c[1], c[2]),
+                    intensity: power,
+                    range: 32.0,
+                    radius: 0.6,
+                    inner_angle: 0.36,
+                    outer_angle: 0.52,
+                    shadow_maps_enabled: c[0] == 1.0,
+                    ..default()
+                },
+            ))
+            .id();
+        let flat = Transform::from_rotation(Quat::from_rotation_x(TAU / 4.0));
+        cmd.spawn((Mesh3d(ring.clone()), MeshMaterial3d(hot), NotShadowCaster, flat, ChildOf(root)));
+        let glow = beams.add(Beam { color: vec4(c[0], c[1], c[2], 0.0) * 0.24 });
+        cmd.spawn((Mesh3d(cone.clone()), MeshMaterial3d(glow), NotShadowCaster, ChildOf(root)));
+    }
+}
+
+/// Cono del fascio lungo -Z: parte largo come l'anello e arriva oltre il terreno.
+fn cone() -> Mesh {
+    let (r0, len, n) = (1.45, 15.0, 64u32);
+    let r1 = r0 + len * 0.42;
+    let (mut pos, mut nor, mut uv, mut idx) = (vec![], vec![], vec![], vec![]);
+    for i in 0..=n {
+        let (s, c) = (i as f32 / n as f32 * TAU).sin_cos();
+        let out = vec3(c * len, s * len, r1 - r0).normalize();
+        for (r, z, v) in [(r0, 0.0, 0.0), (r1, -len, 1.0)] {
+            pos.push([c * r, s * r, z]);
+            nor.push(out.to_array());
+            uv.push([i as f32 / n as f32, v]);
+        }
+        if i < n {
+            let k = i * 2;
+            idx.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
+        }
+    }
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(bevy::mesh::Indices::U32(idx))
+}
+
+/// Pezzi giganti della Creazione, mai montati: archi, colonne, scale e massi appesi in attesa. Solo sfondo.
+fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
+    let solid = |d: f32| (if d < 0.0 { mat::CONCRETE } else { mat::AIR }, d);
+    let slab = |p: Vec3, half: Vec3| {
+        let q = p.abs() - half;
+        q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
+    };
+    let arch = Grid::sculpt(vec3(-3.2, -0.1, -0.7), vec3(3.2, 5.6, 0.7), 0.14, |p| {
+        // arco con un fianco non finito, ancora a blocchi
+        let ring = ((p.xy() - vec2(0.0, 2.6)).length() - 2.45).abs() - 0.46;
+        let legs = slab(vec3(p.x.abs() - 2.45, p.y - 1.2, 0.0), vec3(0.46, 1.45, 9.0));
+        let up = if p.y > 2.6 { ring } else { legs };
+        let cut = p.x * 0.8 + p.y - 5.6 + 0.35 * (p.y * 2.0).floor().rem_euclid(2.0);
+        let rib = 0.05 * ((p.y * 5.0).sin() > 0.75) as i32 as f32;
+        solid(up.max(p.z.abs() - 0.5 + rib).max(cut * 0.7))
+    });
+    let column = Grid::sculpt(vec3(-0.95, -0.1, -0.95), vec3(0.95, 6.2, 0.95), 0.10, |p| {
+        let r = p.xz().length();
+        let a = p.z.atan2(p.x);
+        let flute = 0.055 * (a * 12.0).cos().abs();
+        let shaft = r - 0.62 + flute + 0.02 * p.y;
+        let base = slab(p - vec3(0.0, 0.2, 0.0), vec3(0.85, 0.25, 0.85));
+        let broken = p.y - 5.2 - 0.5 * (p.x * 2.3 + 0.7).sin() - 0.35 * (p.z * 3.1).sin();
+        solid(shaft.max(broken * 0.8).min(base))
+    });
+    let block = Grid::sculpt(vec3(-1.6, -1.6, -1.6), vec3(1.6, 1.6, 1.6), 0.10, |p| {
+        // masso squadrato sopra e grezzo sotto, come appena uscito dalla cava
+        let rough = 0.45 * hash3((p * 1.7).floor().as_ivec3(), 5) + 0.14 * (p.x * 5.0 + p.z * 3.0).sin();
+        let low = (p.length() - 1.35 + rough) * 0.7;
+        let top = slab(p - vec3(0.0, 0.45, 0.0), vec3(1.05, 0.75, 0.95));
+        solid(top.min(low.max(p.y - 0.1)))
+    });
+    let stair = Grid::sculpt(vec3(-1.5, -0.1, -2.8), vec3(1.5, 4.6, 2.8), 0.12, |p| {
+        let step = ((p.z + 2.5) / 0.55).floor() * 0.42 + 0.42;
+        let under = (p.y - step).max(step - 1.3 - p.y);
+        solid(under.max(p.x.abs() - 1.2).max(p.z.abs() - 2.5))
+    });
+    let shapes = [arch, column, block, stair].map(|g| meshes.add(mesh::build(&g, false).unwrap()));
+    // forma, direzione in gradi, distanza, quota, grandezza, giro
+    for (k, dir, far, y, size, turn) in [
+        (0usize, 8.0f32, 62.0f32, -1.0f32, 5.2f32, 0.5f32),
+        (1, -14.0, 48.0, -0.5, 3.6, 0.2),
+        (1, -21.0, 56.0, -0.5, 4.2, 1.2),
+        (1, -27.0, 66.0, -1.0, 4.6, 2.0),
+        (3, 31.0, 58.0, -0.5, 4.4, 2.4),
+        (2, -4.0, 60.0, 19.0, 3.4, 0.4),
+        (2, 19.0, 74.0, 27.0, 4.2, 1.9),
+        (2, -34.0, 70.0, 24.0, 5.0, 2.7),
+        (2, 40.0, 52.0, 15.0, 2.4, 0.9),
+        (0, -58.0, 70.0, -1.0, 6.0, -0.8),
+        (0, 78.0, 64.0, -1.0, 5.0, 1.7),
+        (1, 62.0, 55.0, -0.5, 4.2, 0.1),
+        (2, 90.0, 60.0, 20.0, 4.0, 0.2),
+        (3, -100.0, 60.0, -0.5, 5.0, 1.0),
+        (0, 150.0, 66.0, -1.0, 5.6, 0.3),
+        (1, 172.0, 50.0, -0.5, 4.0, 0.3),
+        (2, -160.0, 58.0, 22.0, 4.4, 1.4),
+        (2, -75.0, 66.0, 18.0, 3.2, 0.7),
+    ] {
+        let d = Quat::from_rotation_y(-dir.to_radians()) * Vec3::NEG_Z;
+        let tilt = if k == 2 { Quat::from_euler(EulerRot::XYZ, 0.16, 0.0, -0.12) } else { Quat::IDENTITY };
+        cmd.spawn((
+            Only(&[1, 3]),
+            Visibility::Hidden,
+            Mesh3d(shapes[k].clone()),
+            MeshMaterial3d(mats.0.clone()),
+            NotShadowCaster,
+            Transform::from_translation(d * far + Vec3::Y * y)
+                .with_rotation(Quat::from_rotation_y(turn) * tilt)
+                .with_scale(Vec3::splat(size)),
+        ));
+    }
+}
+
+/// V passa allo stile dopo.
+pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>) {
+    if look.grabbed && keys.just_pressed(KeyCode::KeyV) {
+        style.0 = (style.0 + 1) % NAMES.len();
+    }
+}
+
+pub fn wear(
+    style: Res<Style>,
+    airs: Res<Airs>,
+    mats: Res<Mats>,
+    mut skins: ResMut<Assets<Skin>>,
+    mut skies: ResMut<Assets<Sky>>,
+    cam: Single<(&mut DistanceFog, &mut Bloom, &mut EnvironmentMapLight, &mut Finish), With<Cam>>,
+    mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
+    mut only: Query<(&Only, &mut Visibility)>,
+) {
+    if !style.is_changed() {
+        return;
+    }
+    let s = set(style.0);
+    let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
+    let (mut fog, mut glow, mut air, mut finish) = cam.into_inner();
+    fog.color = rgb(s.haze);
+    fog.directional_light_color = rgb(s.glare);
+    fog.falloff = FogFalloff::ExponentialSquared { density: s.density };
+    glow.intensity = s.bloom;
+    *air = airs.0[style.0].clone();
+    *finish = s.finish;
+    for (l, mut d, mut t) in &mut lamps {
+        let (lux, c, from) = if l.0 == 0 { s.sun } else { s.rim };
+        d.illuminance = lux;
+        d.color = Color::srgb(c[0], c[1], c[2]);
+        *t = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+    }
+    if let Some(mut m) = skins.get_mut(&mats.0) {
+        m.extension.wear(style.0, s.mood);
+    }
+    for (_, sky) in skies.iter_mut() {
+        sky.haze = Vec3::from(s.haze).extend(style.0 as f32);
+    }
+    for (o, mut v) in &mut only {
+        *v = if o.0.contains(&style.0) { Visibility::Inherited } else { Visibility::Hidden };
+    }
+}
