@@ -3,7 +3,7 @@
 //! Sei pulci libere bastano per un rito: cinque si impalano sulle punte del pentacolo, la sesta al centro.
 //! Quando sono tutte piantate la stella si incide da sola, linea dopo linea. Chi cade viene sostituito finché
 //! nello sciame ne restano sei; sotto le sei il rito si spezza.
-use super::demon::Mode;
+use super::Mode;
 use super::flayed::{Flayed, flat, meat, strands};
 use super::flea::{Flea, Goal};
 use super::model::{VOX, add, blend, boil, cap, fester, horn};
@@ -94,8 +94,8 @@ pub struct Piece {
 const SLICES: usize = 20;
 /// Sotto questa parte di uno spicchio l'anello è rotto.
 pub const BREAK: f32 = 0.58;
-/// Cubetti che una pustola del portale può perdere prima di scoppiare.
-const KNOT: f32 = 174.0;
+/// Quanta parte di una pustola può andare persa prima che scoppi.
+const KNOT: f32 = 0.60;
 const MID: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 const WIDE: f32 = 1.12;
 const TALL: f32 = 1.22;
@@ -167,7 +167,7 @@ fn ring(p: Vec3) -> (u8, f32) {
     // un nucleo per ogni punta della stella
     for k in 0..5 {
         let b = k as f32 * TAU / 5.0;
-        out = fester(out, mat::HEART, boil(p, on_ring(b) + vec3(b.sin(), b.cos(), 0.0) * 0.06, 0.25, 40 + k as u32));
+        out = fester(out, mat::HEART, boil(p, on_ring(b) + vec3(b.sin(), b.cos(), 0.0) * 0.04, 0.145, 40 + k as u32));
     }
     out
 }
@@ -477,8 +477,7 @@ impl Portal {
     pub fn weakest(&self) -> f32 {
         let now = census(&self.body.grid);
         let left = |k: usize| now[k] as f32 / self.whole[k].max(1) as f32;
-        // una pustola cede prima della carne: il danno che regge è a cubetti, non in proporzione
-        let knot = |k: usize| 1.0 - (self.whole[k] - now[k].min(self.whole[k])) as f32 / KNOT * (1.0 - BREAK);
+        let knot = |k: usize| 1.0 - (1.0 - left(k)) / KNOT * (1.0 - BREAK);
         (0..SLICES).map(left).chain((SLICES..now.len()).map(knot)).fold(1.0, f32::min)
     }
 
@@ -680,7 +679,7 @@ impl World {
                 let r = RING + 0.45 * (f.seed * 5.0).sin();
                 // chi deve andare dall'altra parte ci gira attorno
                 let now = d.x.atan2(d.z);
-                let turn = super::demon::wrap(f.slot - now);
+                let turn = super::wrap(f.slot - now);
                 let a = if d.length() < r + 2.0 { now + turn.clamp(-0.9, 0.9) } else { f.slot };
                 let spot = c + vec3(a.sin(), 0.0, a.cos()) * r;
                 if f.goal == Goal::Strike && f.cool > 0.0 || !matches!(f.goal, Goal::Strike) {

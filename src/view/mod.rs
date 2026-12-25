@@ -9,7 +9,7 @@ mod rite;
 mod skin;
 mod style;
 
-use crate::sim::demon::Mode;
+use crate::sim::Mode;
 use crate::sim::swarm::samples;
 use crate::sim::voxel::{Grid, hash3, raycast_world};
 use crate::sim::{Arm, Body, DT, Ev, Input, World as Sim};
@@ -61,6 +61,8 @@ pub struct Look {
     pub aim_t: f32,
     pub arm: Arm,
     pub help: bool,
+    /// Nemici fermi o all'attacco: vale anche dopo aver ricominciato.
+    pub mode: Mode,
     pub grabbed: bool,
     pub cam: Transform,
     /// Inquadratura imposta dalle prove automatiche.
@@ -123,6 +125,7 @@ impl Plugin for ViewPlugin {
             aim_t: 0.0,
             arm: Arm::Burst,
             help: true,
+            mode: Mode::Dummy,
             grabbed: false,
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
             fixed: None,
@@ -291,24 +294,16 @@ fn controls(
         look.help = !look.help;
     }
     if keys.just_pressed(KeyCode::Digit1) {
-        view.sim.demon.mode = Mode::Dummy;
+        look.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Dummy);
         view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Dummy);
     }
     if keys.just_pressed(KeyCode::Digit2) {
-        view.sim.demon.mode = Mode::Fight;
+        look.mode = Mode::Fight;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Fight);
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Fight);
         view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Fight);
-    }
-    let mode = view.sim.demon.mode;
-    if keys.just_pressed(KeyCode::Digit3) {
-        if !view.sim.demon.alive {
-            view.sim.respawn_demon(mode);
-        }
-        let p = view.sim.players[0].pos;
-        view.sim.demon.order_charge(p);
     }
     if keys.just_pressed(KeyCode::Digit4) {
         let p = &view.sim.players[0];
@@ -330,11 +325,8 @@ fn controls(
         let at = p + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -9.0);
         view.sim.spawn_hoarder(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Fight);
     }
-    if keys.just_pressed(KeyCode::KeyN) {
-        view.sim.respawn_demon(mode);
-    }
     if keys.just_pressed(KeyCode::KeyR) {
-        view.sim = Sim::range(mode, 1);
+        view.sim = Sim::range(look.mode, 1);
         (look.yaw, look.pitch) = (0.0, 0.0);
     }
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;

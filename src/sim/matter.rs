@@ -1,6 +1,6 @@
 //! Le materie: quanto sono dure, quanto pesano, come si rompono, se bruciano.
 //!
-//! Tutto il gioco legge da questa tabella: armi, crolli, fuoco, demoni. Aggiungere una materia vuol dire
+//! Tutto il gioco legge da questa tabella: armi, crolli, fuoco, nemici. Aggiungere una materia vuol dire
 //! aggiungere una riga qui e una riga di aspetto in `view/skin.rs`.
 //!
 //! Due numeri diversi, apposta: `hard` dice se il colpo riesce a entrare, `tough` quanto lavoro serve a
@@ -63,10 +63,9 @@ pub fn of(m: u8) -> Matter {
         mat::MUSCLE | mat::MUSCLE_Z =>   r("muscolo vivo",     Pulp,     0.2,  0.8,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.5),
         mat::SINEW =>                    r("tendine",          Pulp,     0.4,  1.0,   1100.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.8),
         mat::MAW =>                      r("fauci",            Pulp,     0.2,  0.75,  1050.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
-        mat::CORE =>                     r("nucleo",           Pulp,     0.8,  3.0,   1500.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
         mat::HEART =>                    r("nucleo",           Pulp,     0.3,  1.3,   1300.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0),
         mat::GLUE =>                     r("colla",            Pulp,     0.2,  0.7,   1100.0, 0.5,  4e3,      0.50, 99.0, 6.0, 0.8),
-        mat::EYE | mat::SAC =>           r("organo",           Pulp,     0.1,  0.35,  1000.0, 0.5,  4e3,      0.50, 99.0, 0.0, 0.0),
+        mat::EYE =>                      r("organo",           Pulp,     0.1,  0.35,  1000.0, 0.5,  4e3,      0.50, 99.0, 0.0, 0.0),
         mat::STONE | mat::STONE_B =>     r("mattone",          Chunk,    1.0,  1.0,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),
         mat::MORTAR =>                   r("malta",            Chunk,    0.6,  0.7,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),
         mat::EARTH =>                    r("sabbia",           Crumble,  0.2,  0.3,   1600.0, 0.1,  20e3,     0.30, 1.5,  0.0, 0.0),

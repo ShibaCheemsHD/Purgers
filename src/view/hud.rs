@@ -1,6 +1,6 @@
-//! Scritte a schermo: stato del demone, ultima reazione, mirino, comandi.
+//! Scritte a schermo: stato dei nemici, ultima reazione, mirino, comandi.
 use super::{Look, View};
-use crate::sim::demon::Mode;
+use crate::sim::Mode;
 use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Target, matter};
 use bevy::prelude::*;
@@ -40,8 +40,7 @@ raffica, colpo pieno, fuoco, esplosivo
 5  arriva un BRANCO di scorticati
 4  uno scorticato e una pulce fermi, da studiare
 1  tutti fermi   2  tutti all'attacco
-3  il demone grosso carica
-N  nuovo demone   R  ricomincia da capo
+R  ricomincia da capo
 V  cambia stile grafico   B  cambia tratto
 H  nascondi questi comandi   ESC  libera il mouse";
 
@@ -200,8 +199,7 @@ pub fn update(
     for (s, mut t, mut c) in &mut texts {
         match s {
             Slot::State => {
-                let m = if sim.demon.mode == Mode::Dummy { "FERMO" } else { "COMBATTE" };
-                t.0 = format!("DEMONE [{m}]  {}", sim.demon.status());
+                t.0 = if look.mode == Mode::Dummy { "NEMICI FERMI" } else { "NEMICI ALL'ATTACCO" }.into();
                 if !sim.pack.is_empty() || sim.kills > 0 {
                     t.0 += &format!("\nSCORTICATI  {} vivi, {} abbattuti", sim.pack.len(), sim.kills);
                 }

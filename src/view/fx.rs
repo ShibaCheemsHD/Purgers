@@ -266,7 +266,7 @@ pub fn spawn(
                     for _ in 0..70 {
                         let v = spray.s().normalize_or(Vec3::Y) * (3.0 + spray.r() * 7.0) + Vec3::Y * 2.0;
                         let life = 1.5 + spray.r() * 2.0;
-                        spray.bit(*p, mat::CORE, v, 0.07, life);
+                        spray.bit(*p, mat::HEART, v, 0.07, life);
                     }
                 }
                 look.shake_at(*p, if *burst { 0.9 } else { 0.3 });

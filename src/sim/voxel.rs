@@ -11,9 +11,7 @@ pub mod mat {
     pub const TAR: u8 = 2; // pelle nera
     pub const FLESH: u8 = 3; // interno
     pub const BONE: u8 = 4; // osso portante
-    pub const CORE: u8 = 5; // nucleo
     pub const EYE: u8 = 6;
-    pub const SAC: u8 = 7; // sacche sulla schiena
     pub const MAW: u8 = 8;
     pub const STONE: u8 = 9;
     pub const STONE_B: u8 = 10;
@@ -820,26 +818,6 @@ impl Grid {
             out.push((self.origin + h, h * 0.8));
         }
         out
-    }
-
-    /// Punti estremi in 14 direzioni: bastano per sapere dove il pezzo tocca terra.
-    pub fn extremes(&self) -> Vec<Vec3> {
-        let mut dirs: Vec<Vec3> = DIRS.iter().map(|d| d.as_vec3()).collect();
-        for k in 0..8 {
-            let s = |b: i32| if k & b == 0 { -1.0 } else { 1.0 };
-            dirs.push(Vec3::new(s(1), s(2), s(4)));
-        }
-        let mut best = vec![(f32::MIN, Vec3::ZERO); dirs.len()];
-        for i in self.solid() {
-            let p = self.center(self.cell_of(i));
-            for (b, d) in best.iter_mut().zip(&dirs) {
-                let v = p.dot(*d);
-                if v > b.0 {
-                    *b = (v, p);
-                }
-            }
-        }
-        if self.count == 0 { vec![] } else { best.into_iter().map(|b| b.1).collect() }
     }
 }
 

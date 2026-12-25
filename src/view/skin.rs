@@ -84,9 +84,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::MUSCLE | mat::MUSCLE_Z => (0x5e1a18, 0x180406, 0.30, 0.0, 0.0, FIBRE, 2.0, 1.6, 0.10),
         mat::SINEW => (0x9c7a68, 0x3a1412, 0.32, 0.0, 0.0, FIBRE, 2.6, 0.9, 0.2),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
-        mat::CORE => (0xffb800, 0x8a1c06, 0.12, 0.0, 0.9, FLESH, 3.0, 0.5, 0.0),
         mat::HEART => (0xffb800, 0x8a1c06, 0.12, 0.0, 0.45, FLESH, 4.0, 0.5, 0.0),
-        mat::SAC => (0xe8a814, 0x7a1c08, 0.14, 0.0, 0.4, FLESH, 2.2, 0.5, 0.0),
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
@@ -115,7 +113,7 @@ fn row(m: u8, style: usize) -> Row {
         vec3(c.red, c.green, c.blue)
     };
     let hue = match m {
-        mat::CORE | mat::HEART | mat::SAC => vec3(1.0, 0.52, 0.01),
+        mat::HEART => vec3(1.0, 0.52, 0.01),
         mat::EYE => vec3(1.0, 0.13, 0.02),
         mat::EMBER => vec3(1.0, 0.24, 0.03),
         _ => lin(c),

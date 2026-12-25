@@ -1,15 +1,15 @@
 //! Lo scorticato a spuntoni: il nemico comune della Carne.
 //!
 //! Un corpo basso di muscolo vivo che cammina sulle proprie ossa, uscite dalla carne come stampelle.
-//! La regola della specie: non smette mai di avanzare. Si ferma solo quando il corpo è consumato (`pool`)
-//! o quando si spacca il nucleo dentro lo squarcio. Tutto il resto lo rallenta, lo storce, lo fa cadere.
+//! La regola della specie: non smette mai di avanzare. Si ferma solo quando il corpo è consumato (`pool`).
+//! Non ha punti deboli: quelli sono solo del corazzato e dei portali. Tutto il resto lo rallenta, lo storce, lo fa cadere.
 //!
 //! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
-use super::demon::{Mode, wrap};
-use super::model::{self, add, blend, boil, both, bx, cap, ell, horn};
+use super::model::{self, add, blend, both, bx, cap, ell, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
+use super::{Mode, wrap};
 use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
@@ -157,20 +157,9 @@ fn body(p: Vec3) -> (u8, f32) {
         let x = k as f32 * 0.052;
         let z = -0.665 + x * x * 1.9;
         let y = 0.045 - x * x * 1.2;
-        // davanti alla pustola i denti sono spuntati: il punto debole si deve vedere
-        let long = (0.12 + 0.07 * h(3) + if k.abs() == 2 { 0.05 } else { 0.0 }) * if k.abs() < 3 { 0.4 } else { 1.0 };
+        let long = 0.12 + 0.07 * h(3) + if k.abs() == 2 { 0.05 } else { 0.0 };
         let tip = vec3(x + h(4) * 0.04, y - long, z - 0.02 + h(5) * 0.04);
         out = add(out, mat::BONE, horn(p, vec3(x, y + 0.03, z + 0.03), vec3(x, y - long * 0.4, z - 0.035), tip, 0.027));
-    }
-    // nucleo in fondo alla gola, tenuto da filamenti
-    let core = boil(p, vec3(0.0, -0.05, -0.60), 0.165, 25);
-    out = add(out, mat::HEART, core);
-    for (x, y) in [(0.17, 0.06), (-0.18, 0.03), (0.13, -0.13), (-0.12, -0.12)] {
-        out = add(
-            out,
-            mat::SINEW,
-            cap(p, vec3(x * 0.4, -0.045 + y * 0.4, -0.42), vec3(x * 1.1, y - 0.05, -0.34), 0.02, 0.028),
-        );
     }
     // spuntoni lungo la schiena: vertebre che hanno bucato la pelle
     for k in 0..7 {
@@ -385,7 +374,6 @@ pub struct Flayed {
     pub mode: Mode,
     /// Quanto corpo resta da consumare, 1..0.
     pub pool: f32,
-    core0: usize,
     pub alive: bool,
     pub burning: bool,
     seed: f32,
@@ -427,7 +415,6 @@ impl Flayed {
         });
         let mut f = Flayed {
             id: bits[0].as_ref().unwrap().body.id,
-            core0: shape(Bit::Body).count_of(|m, _| m == mat::HEART),
             bits,
             feet: Default::default(),
             pos,
@@ -666,25 +653,20 @@ impl Flayed {
             }
             self.feet[k].left = self.feet[k].left.min(now);
         }
-        if let Some(b) = &self.bits[0] {
-            let core = b.body.grid.count_of(|m, _| m == mat::HEART);
-            if core * 100 < self.core0 * 64 {
-                self.say(out, "Nucleo spaccato: scoppia mentre ancora corre");
-                self.die(true, rng, out);
-                return;
-            }
-        }
         for (k, _) in &broken {
             self.pool -= if is_blade(*k) { 0.09 } else { 0.06 };
         }
         if self.pool <= 0.0 || self.bits[0].is_none() {
-            self.say(out, "Corpo consumato: le zampe cedono tutte insieme");
-            self.die(false, rng, out);
+            // il modo di morire dipende dal colpo che lo finisce: uno pesante lo apre in due
+            let burst = force > 3.0;
+            let how = if burst { "il colpo pesante lo apre" } else { "le zampe cedono tutte insieme" };
+            self.say(out, &format!("Corpo consumato: {how}"));
+            self.die(burst, rng, out);
             return;
         }
         if lost.contains(&Bit::Jaw) {
             out.ev.push(Ev::Severed(self.center()));
-            self.say(out, "Mandibola strappata: il nucleo resta scoperto");
+            self.say(out, "Mandibola strappata: non morde più");
         }
         for (k, now) in broken {
             self.on_break(k, now, dir, rng, out);
@@ -800,7 +782,7 @@ impl Flayed {
         }
     }
 
-    /// Il corpo passa alla fisica con lo slancio che aveva. `burst`: si apre dal nucleo.
+    /// Il corpo passa alla fisica con lo slancio che aveva. `burst`: si apre davanti.
     fn die(&mut self, burst: bool, rng: &mut Rng, out: &mut Out) {
         self.alive = false;
         let c = self.center();

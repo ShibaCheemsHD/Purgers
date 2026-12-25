@@ -979,13 +979,14 @@ pub fn refresh<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::model::{PARTS, build_part};
 
     /// La superficie deve stare attaccata ai cubetti: quello che si vede è quello che si colpisce.
     #[test]
     fn superficie_aderente() {
-        let mut parts = PARTS.map(build_part);
-        parts[0].carve(vec3(0.2, 0.6, -0.4), 0.25, 3.0);
+        let mut parts: Vec<Grid> = crate::sim::swarm::samples().into_iter().skip(1).map(|b| b.grid).collect();
+        for g in &mut parts {
+            g.carve(g.centroid(), 0.25, 3.0);
+        }
         for g in parts {
             let m = build(&g, false).unwrap();
             for v in m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap() {
@@ -1007,10 +1008,12 @@ mod tests {
                 .map(|(p, n)| std::array::from_fn(|k| if k < 3 { p[k] * 2e3 } else { n[k - 3] * 50.0 }.round() as i32))
                 .collect()
         };
-        for mut g in [crate::sim::prop::shed(), crate::sim::prop::sandbox(), build_part(PARTS[0])] {
+        for mut g in
+            [crate::sim::prop::shed(), crate::sim::prop::sandbox(), crate::sim::swarm::samples().swap_remove(0).grid]
+        {
             g.carve(vec3(1.6, 1.7, 1.6), 0.4, 3.0);
             g.carve(vec3(1.6, 0.5, 2.6), 0.4, 3.0);
-            g.carve(vec3(0.2, 0.6, -0.4), 0.25, 3.0);
+            g.carve(vec3(1.1, 1.3, 0.0), 0.25, 3.0);
             let mut whole = points(surface(&g, false, IVec3::ZERO, g.dims, RES));
             let mut parts: Vec<_> =
                 blocks(&g).into_iter().flat_map(|(a, b)| points(surface(&g, false, a, b, RES))).collect();
@@ -1026,7 +1029,7 @@ mod tests {
     /// Un solo numero rotto in una mesh annerisce tutto lo schermo.
     #[test]
     fn niente_numeri_rotti() {
-        use crate::sim::{BLAST, Input, Out, SLUG, World, demon::Mode};
+        use crate::sim::{BLAST, Input, Mode, Out, SLUG, World};
         let mut w = World::range(Mode::Dummy, 1);
         for x in [4.0, 4.4, 4.8] {
             w.strike(11, vec3(x, 0.5, -8.9), Vec3::NEG_Z, &SLUG);
@@ -1062,7 +1065,7 @@ mod tests {
     /// Quanto costa il fuoco a ogni fotogramma: simulazione, e superfici da rifare.
     #[test]
     fn costo_del_fuoco() {
-        use crate::sim::{FLAME, World, demon::Mode};
+        use crate::sim::{FLAME, Mode, World};
         let mut w = World::range(Mode::Dummy, 1);
         let mut seen: HashMap<u32, Shape> = default();
         let mut known = default();
@@ -1102,18 +1105,17 @@ mod tests {
         println!("PORTALE: forma {shape:.2} s, superfici {:.2} s, blocchi {n}", t.elapsed().as_secs_f32() - shape);
         assert!(n > 10);
         // triangoli da disegnare per ogni nemico intero
-        let mut w = crate::sim::World::range(crate::sim::demon::Mode::Dummy, 1);
-        w.spawn_swarm(1, crate::sim::demon::Mode::Dummy);
+        let mut w = crate::sim::World::range(crate::sim::Mode::Dummy, 1);
+        w.spawn_swarm(1, crate::sim::Mode::Dummy);
         let tris = |b: &Body| -> usize {
             let g = &b.grid;
             let m = blocks(g).into_iter().filter_map(|(lo, hi)| region(g, false, lo, hi));
             m.map(|m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3).sum()
         };
         println!("TRIANGOLI portale {}, i suoi pezzi {}", tris(&warm[0]), warm[1..11].iter().map(tris).sum::<usize>());
-        w.spawn_hoarder(Vec3::ZERO, 0.0, crate::sim::demon::Mode::Dummy);
+        w.spawn_hoarder(Vec3::ZERO, 0.0, crate::sim::Mode::Dummy);
         println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
-        println!("TRIANGOLI demone {}", w.demon.parts.iter().flatten().map(|p| tris(&p.body)).sum::<usize>());
     }
 }

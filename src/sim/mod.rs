@@ -2,7 +2,6 @@
 //!
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
-pub mod demon;
 pub mod flayed;
 pub mod flea;
 pub mod hoarder;
@@ -16,7 +15,6 @@ pub mod voxel;
 mod tests;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
-use demon::{Demon, Mode};
 use flayed::{Flayed, SIZE};
 use flea::Flea;
 use hoarder::Hoarder;
@@ -28,7 +26,7 @@ use rapier3d::prelude::{
     InteractionGroups, InteractionTestMode, PhysicsWorld, Pose, QueryFilter, RigidBodyBuilder, RigidBodyHandle,
     SharedShape, SphericalJointBuilder,
 };
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use swarm::{Portal, Rite};
 use voxel::{Grid, mat};
 
@@ -163,7 +161,7 @@ pub const SLUG: Shot = Shot { radius: 0.22, wide: 0.30, power: 2.6, force: 6.0, 
 pub const FLAME: Shot =
     Shot { radius: 0.12, wide: 0.10, power: 0.12, force: 0.2, pierce: 0.35, crack: 0.0, heat: 0.45 };
 pub const BLAST: Shot = Shot { radius: 0.45, wide: 0.62, power: 4.5, force: 12.0, pierce: 2.2, crack: 1.35, heat: 0.6 };
-/// Il demone che carica attraverso qualcosa.
+/// Un nemico pesante che passa attraverso qualcosa.
 const RAM: Shot = Shot { radius: 0.95, wide: 0.95, power: 6.0, force: 8.0, pierce: 2.6, crack: 1.3, heat: 0.0 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -270,10 +268,20 @@ pub struct Player {
     pub since_shot: f32,
 }
 
+/// Come si comporta un nemico: fermo da studiare, o all'attacco.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Dummy,
+    Fight,
+}
+/// Angolo riportato tra -PI e PI.
+pub fn wrap(a: f32) -> f32 {
+    (a + PI).rem_euclid(TAU) - PI
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Target {
     Nothing,
-    Demon(model::P),
     Flayed(usize, flayed::Bit),
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
@@ -286,7 +294,6 @@ pub enum Target {
 pub struct World {
     pub phys: PhysicsWorld,
     pub players: Vec<Player>,
-    pub demon: Demon,
     /// Branco di scorticati, solo i vivi.
     pub pack: Vec<Flayed>,
     pub kills: usize,
@@ -300,13 +307,10 @@ pub struct World {
     pub portals: Vec<Portal>,
     /// Secondi prima del prossimo rito.
     pub calm: f32,
-    /// Dove nasce il demone, e verso dove guarda.
-    home: (Vec3, f32),
     pub props: Vec<Prop>,
     tick: u32,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
-    proxies: Vec<(model::P, RigidBodyHandle, ColliderHandle)>,
     pub rng: Rng,
     pub time: f32,
     ids: u32,
@@ -336,7 +340,7 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
 }
 
 impl World {
-    pub fn new(mode: Mode, players: usize) -> World {
+    pub fn new(players: usize) -> World {
         let mut phys = PhysicsWorld::new();
         phys.gravity = vec3(0.0, -13.0, 0.0);
         phys.integration_parameters.dt = DT;
@@ -347,11 +351,7 @@ impl World {
                 .collision_groups(groups(G_STATIC, G_DEBRIS)),
             None,
         );
-        let mut ids = 0;
-        let home = (vec3(0.0, 0.0, -4.0), std::f32::consts::PI);
         let mut w = World {
-            home,
-            demon: Demon::new(home.0, home.1, mode, &mut ids),
             players: (0..players)
                 .map(|i| Player {
                     pos: vec3(i as f32 * 1.5, 0.0, 5.0),
@@ -384,10 +384,9 @@ impl World {
             tick: 0,
             chunks: vec![],
             links: vec![],
-            proxies: vec![],
             rng: Rng::new(7),
             time: 0.0,
-            ids,
+            ids: 0,
             phys,
             ev: vec![],
         };
@@ -395,18 +394,16 @@ impl World {
         let holes = [(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)];
         w.add(vec3(4.0, 0.0, 0.0), 0.0, prop::brick_wall(8.8, 3.6, &holes, 3));
         w.add(vec3(12.4, 0.0, 0.0), FRAC_PI_2, prop::brick_wall(5.0, 3.2, &[(1.6, 2.8, 1.1, 2.1)], 8));
-        w.solidify();
+        w.phys.detect_collisions(&(), &());
         w
     }
 
-    /// Campo prova: un blocco per ogni materia davanti, dietro le strutture miste, il demone di lato.
+    /// Campo prova: un blocco per ogni materia davanti, dietro le strutture miste.
     pub fn range(mode: Mode, players: usize) -> World {
-        let mut w = World::new(mode, players);
+        let mut w = World::new(players);
         for p in std::mem::take(&mut w.props) {
             w.phys.remove_collider(p.collider.unwrap());
         }
-        w.home = (vec3(-14.5, 0.0, -9.0), std::f32::consts::PI + 0.6);
-        w.respawn_demon(mode);
         for (k, m) in prop::SAMPLES.into_iter().enumerate() {
             let (edge, g) = prop::sample(m);
             w.add(vec3(-9.3 + k as f32 * 2.4 - edge, 0.0, -2.5 - edge), 0.0, g);
@@ -431,20 +428,6 @@ impl World {
         w
     }
 
-    /// Sagome fisiche del demone e primo aggiornamento degli urti.
-    fn solidify(&mut self) {
-        let w = self;
-        // sagome che spostano le macerie quando il demone ci passa
-        for (p, r) in [(model::P::Torso, 0.55), (model::P::ForeL, 0.26), (model::P::ForeR, 0.26)] {
-            let (rb, col) = w.phys.insert(
-                RigidBodyBuilder::kinematic_position_based(),
-                ColliderBuilder::ball(r).collision_groups(groups(G_BODY, G_DEBRIS)),
-            );
-            w.proxies.push((p, rb, col));
-        }
-        w.phys.detect_collisions(&(), &());
-    }
-
     pub fn add(&mut self, at: Vec3, yaw: f32, grid: Grid) -> usize {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
@@ -457,10 +440,6 @@ impl World {
         prop.collider = Some(self.phys.insert_collider(col, None));
         self.props.push(prop);
         self.props.len() - 1
-    }
-
-    pub fn respawn_demon(&mut self, mode: Mode) {
-        self.demon = Demon::new(self.home.0, self.home.1, mode, &mut self.ids);
     }
 
     /// Uno scorticato in più.
@@ -564,12 +543,9 @@ impl World {
     }
 
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        self.demon
-            .parts
+        self.pack
             .iter()
-            .flatten()
-            .map(|p| &p.body)
-            .chain(self.pack.iter().flat_map(|f| f.bodies()))
+            .flat_map(|f| f.bodies())
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
@@ -590,12 +566,6 @@ impl World {
             self.fire(i, inp, &mut out);
         }
 
-        // il demone punta il giocatore più vicino
-        let near = self.nearest(self.demon.pos);
-        let target = self.players[near].pos;
-        self.demon.update(DT, target, &self.props, &mut self.rng, &mut out);
-        self.demon.pos = self.demon.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
-        self.wound(near, &mut out);
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
@@ -608,19 +578,6 @@ impl World {
         self.absorb(&mut out);
 
         // fisica dei pezzi staccati
-        for (p, rb, col) in &self.proxies {
-            let part = self.demon.parts[*p as usize].as_ref();
-            self.phys.colliders[*col].set_enabled(part.is_some());
-            if let Some(q) = part {
-                let c = if *p == model::P::Torso { vec3(0.0, 0.5, 0.0) } else { vec3(0.0, -0.7, 0.0) };
-                let t = q.body.pose.transform_point(c);
-                let b = &mut self.phys.bodies[*rb];
-                if b.translation().distance(t) > 2.0 {
-                    b.set_translation(t, true);
-                }
-                b.set_next_kinematic_translation(t);
-            }
-        }
         self.phys.step();
         self.settle_chunks(&mut out);
         self.absorb(&mut out);
@@ -842,19 +799,6 @@ impl World {
         if rising && moved.y < want.y * 0.5 {
             p.vel.y = 0.0;
         }
-        if self.demon.alive {
-            let low = self.demon.y < 0.9;
-            for (part, r) in [(model::P::Torso, 0.95), (model::P::Pelvis, 0.7)] {
-                if let Some(q) = &self.demon.parts[part as usize] {
-                    let t =
-                        q.body.pose.transform_point(if part == model::P::Torso { Vec3::Y * 0.5 } else { Vec3::ZERO });
-                    let d = vec3(p.pos.x - t.x, 0.0, p.pos.z - t.z);
-                    if d.length() < r && !(low && p.pos.y > 1.0) {
-                        p.pos += d.normalize_or(Vec3::Z) * (r - d.length());
-                    }
-                }
-            }
-        }
         let near = 0.35 + 0.40 * SIZE;
         for f in &self.pack {
             let c = f.center();
@@ -962,11 +906,6 @@ impl World {
                 best = (t, Target::Ground, Vec3::Y, voxel::mat::MORTAR);
             }
         }
-        if self.demon.alive {
-            if let Some((t, p, n, m)) = self.demon.raycast(o, d, best.0) {
-                best = (t, Target::Demon(p), n, m);
-            }
-        }
         for (i, f) in self.pack.iter().enumerate() {
             if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
                 best = (t, Target::Flayed(i, b), n, m);
@@ -1022,7 +961,6 @@ impl World {
             };
             out.ev.push(Ev::Sound(snd, muzzle, 1.0));
         }
-        self.demon.hear(self.players[i].pos);
 
         // Prima dove guarda il mirino, poi dalla bocca dell'arma verso quel punto:
         // così non si spara attraverso uno spigolo che copre solo l'arma.
@@ -1053,10 +991,7 @@ impl World {
                 player: i,
                 to: at,
                 heavy,
-                hit: matches!(
-                    target,
-                    Target::Demon(_) | Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
-                ),
+                hit: matches!(target, Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)),
             });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {
@@ -1064,13 +999,6 @@ impl World {
             return;
         }
         match target {
-            Target::Demon(p) => {
-                let snd = if m == voxel::mat::PLATE || m == voxel::mat::BONE { Snd::Plate } else { Snd::Flesh };
-                if shot.heat == 0.0 {
-                    out.ev.push(Ev::Sound(snd, at, 1.0));
-                }
-                self.demon.damage(p, at, dir, shot, &mut self.rng, out);
-            }
             Target::Flayed(i, b) => {
                 if shot.heat == 0.0 {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
@@ -1153,13 +1081,6 @@ impl World {
             } else if d < 5.0 {
                 let b = &mut self.phys.bodies[self.chunks[k].rb];
                 b.apply_impulse(((c - at) / d + Vec3::Y * 0.6) * b.mass() * 9.0 / (1.0 + d), true);
-            }
-        }
-        // il demone: colpisce la parte più vicina al centro
-        if self.demon.alive {
-            let dir = (self.demon.waist() + Vec3::Y * 0.3 - at).normalize_or(Vec3::Y);
-            if let Some((_, p, ..)) = self.demon.raycast(at - dir * 0.3, dir, 1.8) {
-                self.demon.damage(p, at, dir, &BLAST, &mut self.rng, out);
             }
         }
         // il branco: chi è vicino si apre, chi è un po' più in là vola
@@ -1377,15 +1298,6 @@ impl World {
             for k in spent.into_iter().rev() {
                 self.remove_chunk(k);
             }
-            if self.demon.alive {
-                let flames = self.demon.blaze(DT * 6.0, &mut self.rng, out);
-                if !flames.is_empty() {
-                    if t % 24 == 0 {
-                        out.ev.push(Ev::Sound(Snd::Flame, flames[0], 0.6));
-                    }
-                    hot.push((0, flames));
-                }
-            }
             for f in &mut self.pack {
                 let flames = f.blaze(DT * 6.0, &mut self.rng, out);
                 if !flames.is_empty() {
@@ -1401,14 +1313,13 @@ impl World {
         }
     }
 
-    /// Il fuoco di `id` (0 = il demone) scalda ciò che sta vicino alle sue fiamme.
+    /// Il fuoco di `id` scalda ciò che sta vicino alle sue fiamme.
     fn kindle(&mut self, id: u32, flames: &[Vec3]) {
         let props = self.props.iter_mut().map(|p| &mut p.body);
         let chunks = self.chunks.iter_mut().map(|c| &mut c.body);
-        let demon = self.demon.parts.iter_mut().flatten().map(|p| &mut p.body).filter(|_| id != 0);
         let pack = self.pack.iter_mut().filter(|f| f.id != id).flat_map(|f| f.bodies_mut());
         let hoard = self.hoard.iter_mut().flat_map(|h| h.bodies_mut());
-        for b in props.chain(chunks).chain(demon).chain(pack).chain(hoard).filter(|b| b.id != id) {
+        for b in props.chain(chunks).chain(pack).chain(hoard).filter(|b| b.id != id) {
             for f in flames.iter().take(3) {
                 b.grid.warm(b.pose.inverse_transform_point(*f + Vec3::Y * 0.1), 0.25, 0.25);
             }

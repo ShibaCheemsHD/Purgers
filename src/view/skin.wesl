@@ -330,7 +330,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
             c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
         }
-        let pus = ids[k] == 5u || ids[k] == 35u || ids[k] == 7u;
+        let pus = ids[k] == 35u;
         if (pus) {
             swell += share[k];
             // pustola: rosso infiammato alla base, giallo sul gonfio, testa quasi bianca

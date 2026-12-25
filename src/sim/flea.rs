@@ -3,11 +3,11 @@
 //! Alta al ginocchio, un colpo e muore: è pericolosa perché sono tante. Non si arrampica: gira attorno
 //! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
-use super::demon::{Mode, wrap};
 use super::flayed::{along, bend, damp, flat, meat, strands};
 use super::model::{self, add, blend, cap, ell, horn};
 use super::voxel::{Grid, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
+use super::{Mode, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::PI;

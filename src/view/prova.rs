@@ -1,9 +1,8 @@
 //! Prove automatiche con immagini: `purgers --prova gamba cartella`.
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::{Look, View};
-use crate::sim::demon::Mode;
+use crate::sim::Mode;
 use crate::sim::flayed::Bit;
-use crate::sim::model::P;
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
@@ -49,15 +48,6 @@ pub fn from_args() -> Option<Script> {
     let dir = a.get(i + 2).cloned().unwrap_or(".".into());
     let shots: Vec<u32> = match name.as_str() {
         "vista" => vec![32, 60],
-        "gamba" => vec![52, 75, 110, 200, 330],
-        "carica" => vec![70, 92, 110, 140, 260],
-        "braccio" => vec![50, 62, 80, 110],
-        "testa" => vec![70, 100, 160, 320],
-        "nucleo" => vec![100, 300, 345, 480],
-        "muro" => vec![60, 130, 190, 330],
-        "sfonda" => vec![70, 118, 130, 190],
-        "stile" => vec![48, 60, 66, 72, 78, 200, 206],
-        "cede" => (40..260).step_by(10).collect(),
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         "angelo" => vec![60, 66, 72, 78],
@@ -70,7 +60,6 @@ pub fn from_args() -> Option<Script> {
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
-        "rogo" => vec![70, 130, 200],
         "scorticato" => vec![48, 54, 60, 66, 72],
         "corsa" => (60..150).step_by(6).collect(),
         "moncone" => (70..220).step_by(10).collect(),
@@ -97,27 +86,15 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, |s: Res<Script>, mut v: ResMut<View>, mut l: ResMut<Look>| {
             l.grabbed = true;
             l.help = s.name == "vista";
-            // le prove sul demone hanno il loro mondo, senza campo prova
+            // le prove su un nemico hanno il loro mondo, senza campo prova
             if !matches!(
                 s.name.as_str(),
                 "campo" | "quadro" | "effetti" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza"
             ) {
-                v.sim = Sim::new(Mode::Dummy, 1);
-            }
-            let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
-                v.demon.mode = Mode::Fight;
-                v.demon.pos = from;
-                v.players[0].pos = to;
-                v.players[0].prev = to;
-            };
-            match s.name.as_str() {
-                "carica" => charge(&mut v.sim, vec3(-3.0, 0.0, -13.0), vec3(-3.0, 0.0, 9.0)),
-                "sfonda" => charge(&mut v.sim, vec3(9.3, 0.0, -9.0), vec3(8.6, 0.0, 8.0)),
-                "muro" => charge(&mut v.sim, vec3(-20.0, 0.0, -20.0), vec3(6.5, 0.0, 8.5)),
-                _ => {}
+                v.sim = Sim::new(1);
             }
             match s.name.as_str() {
-                "scorticato" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
+                "scorticato" | "giro" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
                 "corsa" => {
                     v.sim.players[0].pos = vec3(-2.0, 0.0, 14.0);
                     v.sim.spawn_flayed(vec3(-9.0, 0.0, -8.0), std::f32::consts::PI, Mode::Fight);
@@ -181,25 +158,19 @@ pub fn plugin(app: &mut App) {
                 }
                 _ => {}
             }
-            if s.name == "muro" {
-                v.sim.demon.mode = Mode::Dummy;
-            }
         })
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
                 if matches!(
                     s.name.as_str(),
-                    "stile"
-                        | "giro"
+                    "giro"
                         | "quadro"
                         | "pustole"
                         | "effetti"
                         | "angelo"
-                        | "cede"
                         | "rotture"
                         | "crolli"
-                        | "rogo"
                         | "sabbia"
                         | "scorticato"
                         | "corsa"
@@ -226,43 +197,11 @@ pub fn plugin(app: &mut App) {
 fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
     s.frame += 1;
     let f = s.frame;
-    let part = |sim: &Sim, p: P, o: Vec3| sim.demon.parts[p as usize].as_ref().map(|q| q.body.pose.transform_point(o));
-    let chest = part(&v.sim, P::Torso, vec3(0.0, 0.45, 0.0)).unwrap_or(v.sim.demon.waist());
-    let (mut target, mut fire, mut arm, mut aim) = (chest, false, Arm::Burst, false);
+    let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
     match s.name.as_str() {
         "vista" => {
             aim = f > 38;
             arm = if aim { Arm::Slug } else { Arm::Burst };
-        }
-        "gamba" => {
-            if let Some(p) = part(&v.sim, P::ShinL, vec3(0.0, -0.22, 0.0)) {
-                if v.sim.demon.works(P::ShinL) {
-                    target = p;
-                    fire = f > 30;
-                }
-            }
-        }
-        "carica" => {
-            if f == 2 {
-                let p = v.sim.players[0].pos;
-                v.sim.demon.order_charge(p);
-            }
-            arm = Arm::Slug;
-            if let Some(p) = part(&v.sim, P::ShinR, vec3(0.0, -0.1, 0.0)) {
-                if v.sim.demon.works(P::ShinR) {
-                    target = p;
-                    fire = f > 84;
-                }
-            }
-        }
-        "braccio" => {
-            arm = Arm::Slug;
-            if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)) {
-                if v.sim.demon.works(P::ForeR) {
-                    target = p;
-                    fire = f > 40;
-                }
-            }
         }
         "quadro" => {
             // le stesse quattro inquadrature per ogni stile
@@ -347,16 +286,6 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 s.strike(13, vec3(13.2, 0.8, -8.36), Vec3::NEG_Z, &SLUG);
             }
         }
-        "cede" => {
-            // raffica sulla spalla finché penzola, poi nessuno spara più
-            let d = &v.sim.demon;
-            let (c, r) = (d.pos + Vec3::Y * 1.45, Quat::from_rotation_y(d.yaw));
-            l.fixed = Some((Transform::from_translation(c + r * vec3(1.6, 0.5, -4.4)).looking_at(c, Vec3::Y), 0.7));
-            if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)) {
-                target = p;
-                fire = f > 30 && !v.sim.demon.hanging(P::UpArmR);
-            }
-        }
         "sabbia" => {
             // cassa sfondata e campione scavato, due secondi dopo
             l.fixed = Some((Transform::from_xyz(4.6, 1.7, -5.2).looking_at(vec3(4.4, 0.4, -9.0), Vec3::Y), 0.9));
@@ -369,81 +298,10 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 }
             }
         }
-        "rogo" => {
-            // tre secondi di fuoco addosso, poi si guarda cosa succede
-            let d = &v.sim.demon;
-            let (c, r) = (d.pos + Vec3::Y * 1.3, Quat::from_rotation_y(d.yaw));
-            l.fixed = Some((Transform::from_translation(c + r * vec3(1.8, 0.6, -5.0)).looking_at(c, Vec3::Y), 0.8));
-            if f == 2 {
-                v.sim.players[0].pos = v.sim.demon.pos + vec3(0.8, 0.0, 6.0);
-            }
-            arm = Arm::Flame;
-            fire = f > 20 && f < 200;
-        }
-        "testa" => {
-            aim = f < 260;
-            if let Some(p) = part(&v.sim, P::Head, vec3(0.05, 0.14, -0.2)) {
-                target = p;
-                fire = f > 25;
-                arm = if f > 60 { Arm::Slug } else { Arm::Burst };
-            }
-        }
-        "nucleo" => {
-            fire = f > 25 && v.sim.demon.alive;
-            arm = if f > 70 { Arm::Slug } else { Arm::Burst };
-            if let Some(p) = part(&v.sim, P::Torso, vec3(0.0, 0.52, -0.08)) {
-                target = p;
-            }
-        }
-        "muro" => {
-            let k = ((f as f32 - 30.0) / 150.0).clamp(0.0, 1.0);
-            target = vec3(4.2 + 8.4 * k, 0.45, 0.2);
-            fire = f > 30 && f < 190;
-            arm = Arm::Slug;
-            if fire {
-                v.sim.players[0].cd = v.sim.players[0].cd.min(0.08);
-            }
-            if f >= 190 {
-                target = vec3(7.5, 1.4, 0.0);
-            }
-        }
-        "stile" => {
-            // braccio e fianco colpiti, poi primo piano
-            arm = Arm::Slug;
-            l.fixed = None;
-            let look =
-                |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
-            let d = &v.sim.demon;
-            let (c, r) = (d.pos + Vec3::Y * 1.45, Quat::from_rotation_y(d.yaw));
-            match f {
-                ..=48 => {
-                    // la spalla con i corni, da vicino
-                    let to = d.pos + r * vec3(-1.0, 2.15, 0.0);
-                    l.fixed = look(to + r * vec3(-1.2, 0.35, -2.2), to, 0.62);
-                }
-                52..=60 => l.fixed = look(c + r * vec3(-3.4, 0.9, -5.2), c, 0.62),
-                61..=66 => l.fixed = look(c + r * vec3(0.0, 0.0, -6.0), c, 0.62),
-                67..=72 => l.fixed = look(c + r * vec3(-6.0, 0.0, 0.0), c, 0.62),
-                73..=78 => l.fixed = look(c + r * vec3(-0.4, 5.6, -2.6), c, 0.62),
-                194..=200 => l.fixed = look(c + r * vec3(1.5, 0.5, -2.6), c + Vec3::Y * 0.3, 0.75),
-                201.. => l.fixed = look(c + r * vec3(3.4, 0.9, -5.2), c, 0.62),
-                _ => {}
-            }
-            if f > 80 && f < 120 {
-                if let Some(p) = part(&v.sim, P::UpArmR, vec3(0.0, -0.35, 0.0)).filter(|_| v.sim.demon.works(P::ForeR))
-                {
-                    target = p;
-                    fire = true;
-                }
-            } else if f >= 120 && f < 150 {
-                target = chest + r * vec3(0.15, 0.0, 0.0);
-                fire = true;
-            }
-        }
         "giro" => {
-            let c = v.sim.demon.pos + Vec3::Y * 1.3;
+            let c = vec3(0.0, 0.62, 1.0);
             let dist = [5.0, 9.0, 15.0][((f.max(45) - 45) / 30).min(2) as usize];
-            let r = Quat::from_rotation_y(v.sim.demon.yaw - 1.2 + f as f32 * 0.4f32.to_radians());
+            let r = Quat::from_rotation_y(1.9 + f as f32 * 0.4f32.to_radians());
             l.fixed = Some((Transform::from_translation(c + r * vec3(0.0, 0.6, -dist)).looking_at(c, Vec3::Y), 0.98));
         }
         "angelo" => {
@@ -594,11 +452,6 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                         v.sim.test_shot(from, d, &SLUG);
                     }
                 }
-            }
-        }
-        "sfonda" => {
-            if f == 2 {
-                v.sim.demon.order_charge(vec3(9.3, 0.0, 8.0));
             }
         }
         _ => {}

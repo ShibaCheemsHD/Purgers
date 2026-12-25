@@ -4,12 +4,12 @@
 //! strappando pezzi dalle strutture o raccogliendoli da terra e sbattendoseli sulla schiena, dove la colla li tiene.
 //! Ogni pezzo resta della sua materia e si rompe come quella: vedi `matter`. Il fuoco scioglie anche la colla.
 //! Spogliato fa l'eccezione alla regola della specie: scappa a cercare altra roba. Se non ce n'è, torna ad avanzare.
-use super::demon::{Mode, wrap};
 use super::flayed::{along, bend, damp, flat, meat, rows, strands};
 use super::matter::{self, Break};
 use super::model::{self, add, blend, boil, cap, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{ARENA, BLAST, Body, DT, Ev, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
+use super::{Mode, wrap};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
@@ -201,9 +201,9 @@ fn belly(p: Vec3) -> (u8, f32) {
         let to = GLAND + vec3(a.cos() * 0.40, -0.16, a.sin() * 0.36);
         out = add(out, mat::GLUE, cap(p, GLAND + Vec3::Y * 0.02, to, 0.045, 0.028));
     }
-    let r = vec2(vec2(p.x - GLAND.x, p.z - GLAND.z).length() - 0.205, (p.y - GLAND.y + 0.01) * 0.8).length() - 0.055;
+    let r = vec2(vec2(p.x - GLAND.x, p.z - GLAND.z).length() - 0.15, (p.y - GLAND.y + 0.01) * 0.8).length() - 0.055;
     out = add(out, mat::SINEW, r);
-    let bulb = boil(p, GLAND + Vec3::Y * 0.03, 0.22, 60);
+    let bulb = boil(p, GLAND + Vec3::Y * 0.02, 0.135, 60);
     out = fester(out, mat::HEART, bulb);
     for (a, l) in [(vec3(0.44, 0.34, 0.12), 0.15), (vec3(0.46, 0.33, 0.70), 0.14)] {
         out = hook(out, q, a, l);
