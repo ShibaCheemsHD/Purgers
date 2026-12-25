@@ -51,7 +51,10 @@ pub fn from_args() -> Option<Script> {
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
-        "portale" => vec![60, 90, 130, 200, 320, 460, 500, 510, 520, 560],
+        "portale" => {
+            [60, 80, 100, 120, 140, 160, 178, 186, 200, 262].into_iter().chain((340..450).step_by(9)).collect()
+        }
+        "palo" => (70..150).step_by(7).collect(),
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -90,10 +93,10 @@ pub fn plugin(app: &mut App) {
                     v.sim.spawn_flayed(vec3(-9.0, 0.0, -8.0), std::f32::consts::PI, Mode::Fight);
                 }
                 "pulce" => _ = v.sim.spawn_flea(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
-                "sciame" | "rito" => {
+                "sciame" | "rito" | "palo" => {
                     v.sim.players[0].pos = vec3(-10.0, 0.0, 9.0);
-                    v.sim.spawn_swarm(if s.name == "rito" { 9 } else { 8 }, Mode::Fight);
-                    if s.name == "rito" {
+                    v.sim.spawn_swarm(if s.name != "sciame" { 9 } else { 8 }, Mode::Fight);
+                    if s.name != "sciame" {
                         v.sim.calm = 0.0;
                     }
                 }
@@ -131,6 +134,7 @@ pub fn plugin(app: &mut App) {
                         | "pulce"
                         | "sciame"
                         | "rito"
+                        | "palo"
                         | "portale"
                 ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
@@ -406,6 +410,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 fire = f > 300;
             }
         }
+        "palo" => {
+            if let Some(m) = v.sim.marks().next() {
+                let side = (v.sim.players[0].pos - m.at).normalize_or(Vec3::Z);
+                let o = side * 2.3 + side.cross(Vec3::Y) * 0.8 + Vec3::Y * 0.75;
+                l.fixed = Some((Transform::from_translation(m.at + o).looking_at(m.at + Vec3::Y * 0.6, Vec3::Y), 0.9));
+            }
+        }
         "rito" => {
             if let Some(m) = v.sim.marks().next() {
                 let p = v.sim.players[0].pos;
@@ -417,11 +428,11 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
         "portale" => {
             let p = v.sim.players[0].pos;
             let to = vec3(-10.0, 1.2, 1.0);
-            let o = if f < 460 { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
+            let o = if f < 330 { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
             l.fixed = Some((Transform::from_translation(p + o + Vec3::Y).looking_at(to, Vec3::Y), 0.95));
             if let Some(q) = v.sim.portals.first() {
                 target = q.mid() + vec3(-0.66, 0.99, 0.0);
-                fire = f > 470;
+                fire = f > 334;
                 arm = Arm::Slug;
             }
         }

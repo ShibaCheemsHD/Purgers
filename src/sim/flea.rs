@@ -1,8 +1,8 @@
 //! La pulce: il piccolo da sciame della Carne.
 //!
 //! Alta al ginocchio, un colpo e muore: è pericolosa perché sono tante. Non si arrampica: gira attorno
-//! alla preda e le salta attraverso. Dentro la pancia tiene uno spillo d'osso che si intuisce sotto la pelle
-//! e che esce solo quando si impala a terra per il rito (vedi `swarm`).
+//! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
+//! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
 use super::demon::{Mode, wrap};
 use super::flayed::{along, bend, damp, flat, meat, strands};
 use super::model::{self, add, blend, cap, ell, horn};
@@ -19,11 +19,13 @@ const THIGH: f32 = 0.30;
 const SHIN: f32 = 0.50;
 /// Altezza del bacino da terra, in piedi.
 const STAND: f32 = 0.27;
-const PIN: f32 = 1.45;
-/// Altezza del bacino quando è impalata: petto di chi gioca.
-const HELD: f32 = 1.08;
-/// Quanto spillo entra nel terreno.
-const BURIED: f32 = 0.17;
+/// Quanto delle zampe unite entra nel terreno.
+const BURIED: f32 = 0.16;
+/// Zampe unite in un palo, rispetto al bacino: dove si toccano le ginocchia e dove finiscono le punte.
+const KNOT: Vec3 = Vec3::new(0.026, -0.292, 0.04);
+const TIP: Vec3 = Vec3::new(0.007, -0.292 - SHIN, 0.04);
+/// Altezza del bacino quando è piantata.
+const HELD: f32 = -TIP.y - BURIED;
 const G: f32 = 13.0;
 /// Salto più lungo, in metri.
 const JUMP: f32 = 4.2;
@@ -33,9 +35,8 @@ pub enum Bit {
     Body,
     Thigh(usize),
     Shin(usize),
-    Pin,
 }
-/// Tutto tranne lo spillo; pari = sinistra.
+/// Pari = sinistra.
 const BITS: [Bit; 5] = [Bit::Body, Bit::Thigh(0), Bit::Thigh(1), Bit::Shin(0), Bit::Shin(1)];
 impl Bit {
     fn id(self) -> usize {
@@ -43,7 +44,6 @@ impl Bit {
             Bit::Body => 0,
             Bit::Thigh(k) => 1 + k,
             Bit::Shin(k) => 3 + k,
-            Bit::Pin => 5,
         }
     }
 }
@@ -70,21 +70,15 @@ fn body(p: Vec3) -> (u8, f32) {
     let wave = strands((p.y - 0.04).atan2(p.x), p.z * 2.0, 9.0);
     d -= wave * 0.005;
     let mut out = (if d < 0.0 { meat(d * 2.0, -wave, 0.02, mat::MUSCLE_Z) } else { mat::AIR }, d);
-    // lo spillo spinge da dentro: pelle tesa e chiara sotto la pancia e in cima alla gobba
-    for (a, b, r) in [
-        (vec3(0.0, -0.04, 0.03), vec3(0.0, -0.165, 0.03), 0.040),
-        (vec3(0.0, 0.10, 0.03), vec3(0.0, 0.205, 0.03), 0.034),
-    ] {
-        let bump = cap(p, a, b, r, 0.014);
-        if bump < 0.004 && out.1 > -0.02 {
-            out.0 = mat::SINEW;
-        }
-        out.1 = blend(out.1, bump, 0.022);
-        if out.1 < 0.0 && out.0 == mat::AIR {
-            out.0 = mat::SINEW;
-        }
+    // sella di tendine sotto la pancia: è lì che le zampe si stringono quando si pianta
+    let seat = ell(p, vec3(0.0, -0.075, 0.045), vec3(0.075, 0.045, 0.085));
+    if seat < 0.0 && out.1 > -0.02 {
+        out.0 = mat::SINEW;
     }
-    out = add(out, mat::BONE, horn(p, vec3(0.0, -0.15, 0.03), vec3(0.0, -0.18, 0.03), vec3(0.0, -0.215, 0.03), 0.014));
+    out.1 = blend(out.1, seat, 0.02);
+    if out.1 < 0.0 && out.0 == mat::AIR {
+        out.0 = mat::SINEW;
+    }
     // setole d'osso piegate all'indietro
     for (y, z, l) in [(0.150, -0.11, 0.10), (0.170, -0.03, 0.14), (0.145, 0.11, 0.12), (0.095, 0.18, 0.09)] {
         let a = vec3(0.026, y, z);
@@ -130,29 +124,13 @@ fn shin(p: Vec3) -> (u8, f32) {
     out
 }
 
-/// Lo spillo: sottile, scanalato, con brandelli attaccati in alto. Da 0 a -PIN.
-fn pin(p: Vec3) -> (u8, f32) {
-    let t = (-p.y / PIN).clamp(0.0, 1.0);
-    let twist = (p.z.atan2(p.x) * 2.0 + p.y * 16.0).sin() * 0.004;
-    let d = cap(p, Vec3::ZERO, vec3(0.0, -PIN, 0.0), 0.034 * (1.0 - t.powi(5)) + 0.004, 0.006 + 0.028 * (1.0 - t));
-    let mut out = (if d + twist < 0.0 { mat::BONE } else { mat::AIR }, d + twist);
-    out = add(out, mat::BONE, p.distance(vec3(0.0, -0.02, 0.0)) - 0.046);
-    for k in 0..5 {
-        let a = vec3(0.0, -0.10 - 0.05 * k as f32, 0.0);
-        let r = Quat::from_rotation_y(k as f32 * 2.4) * Vec3::X;
-        out = add(out, mat::BONE, horn(p, a, a + r * 0.04, a + r * 0.075 + Vec3::Y * 0.05, 0.014));
-    }
-    out
-}
-
-fn shapes() -> &'static [Grid; 4] {
-    static MODEL: OnceLock<[Grid; 4]> = OnceLock::new();
+fn shapes() -> &'static [Grid; 3] {
+    static MODEL: OnceLock<[Grid; 3]> = OnceLock::new();
     MODEL.get_or_init(|| {
-        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 4] = [
+        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 3] = [
             (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body),
             (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh),
             (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin),
-            (vec3(-0.12, -PIN - 0.03, -0.12), vec3(0.12, 0.07, 0.12), pin),
         ];
         std::thread::scope(|s| {
             jobs.map(|(lo, hi, f)| s.spawn(move || Grid::sculpt(lo, hi, VOX, f))).map(|j| {
@@ -163,15 +141,11 @@ fn shapes() -> &'static [Grid; 4] {
         })
     })
 }
-pub fn pin_shape() -> Grid {
-    shape(Bit::Pin).clone()
-}
 fn shape(b: Bit) -> &'static Grid {
     &shapes()[match b {
         Bit::Body => 0,
         Bit::Thigh(_) => 1,
         Bit::Shin(_) => 2,
-        Bit::Pin => 3,
     }]
 }
 
@@ -209,9 +183,9 @@ pub enum Act {
 pub struct Flea {
     pub id: u32,
     bits: [Option<Body>; 5],
-    pin: Body,
-    /// Quanto spillo è uscito, 0..1.
-    pub out: f32,
+    /// Quanto le zampe sono unite in un palo, 0..1, e di quanto si sono avvitate, in radianti.
+    join: f32,
+    drill: f32,
     pub pos: Vec3,
     /// Altezza dei piedi da terra.
     pub y: f32,
@@ -243,12 +217,11 @@ impl Flea {
             Body::new(*ids, shape(b).clone(), Pose::identity())
         };
         let bits = BITS.map(|b| Some(make(b)));
-        let pin = make(Bit::Pin);
         let mut f = Flea {
             id: bits[0].as_ref().unwrap().id,
             bits,
-            pin,
-            out: 0.0,
+            join: 0.0,
+            drill: 0.0,
             pos,
             y: 0.0,
             vel: Vec3::ZERO,
@@ -284,13 +257,13 @@ impl Flea {
     }
 
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        self.bits.iter().flatten().chain((self.out > 0.0).then_some(&self.pin))
+        self.bits.iter().flatten()
     }
     pub fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Body> {
-        self.bits.iter_mut().flatten().chain([&mut self.pin])
+        self.bits.iter_mut().flatten()
     }
     pub fn part(&self, b: Bit) -> Option<&Body> {
-        if b == Bit::Pin { (self.out > 0.0).then_some(&self.pin) } else { self.bits[b.id()].as_ref() }
+        self.bits[b.id()].as_ref()
     }
     pub fn center(&self) -> Vec3 {
         vec3(self.pos.x, self.y + self.high + 0.05, self.pos.z)
@@ -328,7 +301,7 @@ impl Flea {
             return None;
         }
         let mut best: Option<(f32, Bit, Vec3, u8)> = None;
-        for b in BITS.into_iter().chain([Bit::Pin]) {
+        for b in BITS {
             let Some(p) = self.part(b) else { continue };
             if let Some(h) = super::voxel::raycast_world(&p.grid, &p.pose, o, d, best.map_or(max, |b| b.0)) {
                 best = Some((h.t, b, p.pose.rotation * h.normal, p.grid.get(h.cell)));
@@ -377,7 +350,6 @@ impl Flea {
                 self.die(dir, shot.force, rng, out);
             }
             Bit::Thigh(k) | Bit::Shin(k) => self.lose_leg(k, dir, rng, out),
-            Bit::Pin => self.snap(dir, rng, out),
         }
     }
 
@@ -419,39 +391,21 @@ impl Flea {
         out.groups.push(g);
         out.ev.push(Ev::Severed(self.center()));
         out.ev.push(Ev::Sound(Snd::Crack, self.center(), 0.6));
-        let msg = if self.legs() == 1 {
+        let msg = if self.held() {
+            "Palo spezzato: la pulce cade dal pentacolo"
+        } else if self.legs() == 1 {
             "Pulce con una zampa sola: salta storta"
         } else {
             "Pulce senza zampe: si contorce verso di te"
         };
         out.ev.push(Ev::Label(msg.into()));
         self.roll += side(k) * 0.8;
-        if !self.held() {
-            self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
-        }
-    }
-
-    /// Lo spillo si spezza: cade, e il rito perde una punta.
-    fn snap(&mut self, dir: Vec3, rng: &mut Rng, out: &mut Out) {
-        let grid = std::mem::replace(&mut self.pin.grid, shape(Bit::Pin).clone());
-        let ang = vec3(rng.s(), rng.s(), rng.s()) * 5.0;
-        out.groups.push(Group {
-            items: vec![(grid, self.pin.pose)],
-            links: vec![],
-            vel: dir * 2.0 + Vec3::Y * 1.5,
-            ang,
-        });
-        self.out = 0.0;
-        out.ev.push(Ev::Severed(self.center()));
-        out.ev.push(Ev::Sound(Snd::Crack, self.center(), 1.0));
-        out.ev.push(Ev::Label("Spillo spezzato: la pulce cade dal pentacolo".into()));
-        self.toss(flat(dir) * 2.0 + Vec3::Y, rng);
+        self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
     }
 
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng) {
         self.vel = flat(v);
         self.y_v = v.y;
-        self.out = 0.0;
         self.set(Act::Tumble((9.0 + 5.0 * rng.f()) * if rng.f() < 0.5 { -1.0 } else { 1.0 }));
     }
 
@@ -465,12 +419,6 @@ impl Flea {
         out.ev.push(Ev::Severed(c));
         out.ev.push(Ev::Sound(Snd::Splat, c, if force > 3.0 { 0.8 } else { 0.55 }));
         let vel = self.vel * 0.6 + dir * (1.5 + force * 0.8) + Vec3::Y * (1.6 + force * 0.25);
-        if self.out > 0.0 {
-            let ang = vec3(rng.s(), rng.s(), rng.s()) * 3.0;
-            let grid = std::mem::replace(&mut self.pin.grid, shape(Bit::Pin).clone());
-            out.groups.push(Group { items: vec![(grid, self.pin.pose)], links: vec![], vel: vel * 0.3, ang });
-            self.out = 0.0;
-        }
         let mut main = Group { items: vec![], links: vec![], vel, ang: vec3(rng.s(), rng.s(), rng.s()) * 9.0 };
         let mut held = [false; 2];
         if let Some(mut b) = self.bits[0].take() {
@@ -524,8 +472,7 @@ impl Flea {
 
     /// Finito il rito: si sfila e torna a caccia.
     pub fn release(&mut self, rng: &mut Rng) {
-        if self.out > 0.0 || self.act == Act::Spring {
-            self.out = 0.0;
+        if matches!(self.act, Act::Held | Act::Spring) {
             let v = Quat::from_rotation_y(self.yaw + rng.s()) * vec3(0.0, 1.6, 1.8);
             (self.y_v, self.vel) = (v.y, flat(v));
             self.set(Act::Hop { bite: false });
@@ -635,39 +582,46 @@ impl Flea {
                 }
             }
             Act::Spring => {
-                tilt.0 = 0.15;
-                if self.y_v < 1.0 && self.out == 0.0 {
-                    // lo spillo buca pancia e gobba
-                    let c = self.center();
-                    out.ev.push(Ev::Sound(Snd::Crack, c, 0.7));
-                    out.ev.push(Ev::Sound(Snd::Flesh, c, 0.7));
-                    for (y, dir) in [(-0.15, Vec3::NEG_Y), (0.18, Vec3::Y)] {
-                        let cells = (0..12).map(|_| (c + vec3(rng.s() * 0.04, y, rng.s() * 0.04), mat::FLESH));
-                        out.ev.push(Ev::Voxels { cells: cells.collect(), size: VOX, dir, force: 1.0 });
+                // sale a zampe larghe, in cima le stringe di scatto, poi gira su se stessa e ci cade sopra
+                tilt.0 = 0.12;
+                if self.y_v < 1.6 {
+                    if self.join == 0.0 {
+                        let c = self.center();
+                        out.ev.push(Ev::Sound(Snd::Crack, c, 0.7));
+                        out.ev.push(Ev::Sound(Snd::Flesh, c, 0.6));
                     }
-                }
-                if self.y_v < 1.0 {
-                    self.out = (self.out + dt / 0.16).min(1.0);
+                    self.join = (self.join + dt / 0.17).min(1.0);
+                    self.drill += 26.0 * self.join * dt;
                 }
                 if self.y_v < 0.0 && self.y + self.high <= HELD {
                     self.y = HELD - self.high;
-                    (self.y_v, self.out) = (0.0, 1.0);
+                    (self.y_v, self.join) = (0.0, 1.0);
                     self.set(Act::Held);
                     out.ev.push(Ev::Thud(self.pos, 1.0));
                     out.ev.push(Ev::Sound(Snd::Crack, self.pos, 0.9));
                 }
             }
             Act::Held => {
-                // il contraccolpo dell'impatto, poi solo spasmi
-                let s = (-self.t * 5.0).exp();
-                tilt = (0.22 + 0.3 * s * (self.t * 30.0).sin(), 0.05 * (time * 13.0).sin());
+                // continua ad avvitarsi nella sabbia finché non fa presa, poi solo spasmi
+                let s = (-self.t * 4.0).exp();
+                self.drill += 26.0 * s * dt;
+                if self.t < 0.5 && (self.t * 14.0) as u32 != ((self.t - dt) * 14.0) as u32 {
+                    let cells = (0..5).map(|_| (self.pos + vec3(rng.s(), 0.3, rng.s()) * 0.07, mat::EARTH)).collect();
+                    out.ev.push(Ev::Voxels { cells, size: VOX * 1.3, dir: Vec3::Y, force: 1.6 });
+                }
+                tilt = (0.10 + 0.3 * s * (self.t * 30.0).sin(), 0.05 * (time * 13.0).sin());
                 high = STAND;
-                self.y = HELD - self.high + 0.02 * s * (self.t * 38.0).sin();
+                self.y = HELD - self.high + 0.05 * s + 0.012 * (time * 3.0).sin();
                 self.vel = Vec3::ZERO;
             }
             Act::Tumble(spin) => self.pitch += spin * dt,
         }
 
+        if !matches!(self.act, Act::Spring | Act::Held) {
+            // le zampe si sciolgono
+            self.join = (self.join - dt / 0.12).max(0.0);
+            self.drill = 0.0;
+        }
         if self.airborne() {
             self.y_v -= G * dt;
             self.y += self.y_v * dt;
@@ -729,6 +683,8 @@ impl Flea {
     fn place(&mut self) {
         let q = self.turn();
         let root = Pose::from_parts(vec3(self.pos.x, self.y + self.high, self.pos.z), q);
+        // il palo resta dritto anche se il corpo si contorce
+        let level = Quat::from_rotation_y(self.yaw);
         let mut set = |b: Bit, p: Pose| {
             if let Some(b) = &mut self.bits[b.id()] {
                 b.pose = p;
@@ -739,18 +695,20 @@ impl Flea {
             let hip = root.transform_point(hip(k));
             // ginocchia in alto e in fuori: la sagoma da salto
             let pole = q * vec3(side(k) * 0.55, 1.0, 0.75);
-            let (knee, tip) = bend(hip, self.feet[k], THIGH, SHIN, pole);
-            let out = q * vec3(side(k) * 0.4, 0.5, 1.0);
+            let (mut knee, mut tip) = bend(hip, self.feet[k], THIGH, SHIN, pole);
+            let mut out = q * vec3(side(k) * 0.4, 0.5, 1.0);
+            if self.join > 0.0 {
+                // le due metà di un palo solo: ginocchia contro ginocchia, punte unite, barbe in fuori
+                let e = self.join * self.join * (3.0 - 2.0 * self.join);
+                let turn = Quat::from_rotation_y(self.drill);
+                let half = |v: Vec3| turn * vec3(side(k) * v.x, 0.0, 0.0) + vec3(0.0, v.y, v.z);
+                let up = root.translation;
+                knee = knee.lerp(up + level * half(KNOT), e);
+                tip = tip.lerp(up + level * half(TIP), e);
+                out = out.lerp(level * turn * vec3(side(k), 0.0, 0.0), e);
+            }
             set(Bit::Thigh(k), Pose::from_parts(hip, along((knee - hip).normalize_or(Vec3::NEG_Y), out)));
             set(Bit::Shin(k), Pose::from_parts(knee, along((tip - knee).normalize_or(Vec3::NEG_Y), out)));
-        }
-        // esce scorrendo: prima mezzo sopra e mezzo sotto, poi tutto in basso
-        let top = PIN * 0.5 + (PIN - BURIED - HELD - PIN * 0.5) * self.out;
-        let lean = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z((self.seed * 9.0).sin() * 0.05);
-        let fresh = self.out <= 0.0;
-        self.pin.pose = Pose::from_parts(root.translation + lean * vec3(0.0, top, 0.0), lean);
-        if fresh {
-            self.pin.prev = self.pin.pose;
         }
     }
 }

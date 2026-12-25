@@ -15,8 +15,8 @@ fn run(w: &mut World, secs: f32) {
 fn check(w: &World) {
     for b in w.bodies() {
         assert!(b.pose.is_finite(), "posa non valida");
-        // un portale che sta salendo è ancora sotto terra
-        let rising = w.portals.iter().any(|p| p.grow < 1.0 && p.body.id == b.id);
+        // i pezzi di un portale che si compone sono ancora sotto terra
+        let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
         assert!(b.pose.translation.y > -2.5 || rising, "pezzo caduto nel vuoto: {:?}", b.pose.translation);
         assert_eq!(b.grid.count, b.grid.solid().count());
     }
@@ -906,7 +906,7 @@ fn rito_apre_il_portale() {
     }
     let draw = wait(&mut w, 10.0, |w| !w.portals.is_empty());
     println!("RITO: impalate dopo {start:.1} s, stella incisa in {draw:.1} s, corpi a {low:.2} m");
-    assert!(start < 14.0 && (3.0..6.0).contains(&draw) && (0.9..1.4).contains(&low));
+    assert!(start < 14.0 && (3.0..6.0).contains(&draw) && (0.55..0.8).contains(&low));
     run(&mut w, 1.5);
     assert!(w.fleas.iter().all(|f| !f.held()), "restano impalate");
 }
@@ -919,7 +919,7 @@ fn rito_si_spezza_sotto_le_sei() {
         let i = w.fleas.iter().position(|f| f.held()).unwrap();
         // una cade col corpo, una perché le si spezza lo spillo
         if left == 6 {
-            prick(&mut w, i, Tiny::Pin, vec3(0.0, -0.8, 0.0), &BURST);
+            prick(&mut w, i, Tiny::Shin(0), vec3(0.0, -0.2, 0.0), &BURST);
             run(&mut w, 0.1);
             assert!(!w.fleas[i].held());
         }
@@ -974,7 +974,7 @@ fn portale_genera_col_tetto_e_si_chiude() {
     ] {
         let mut w = swarm(0);
         w.open_portal(Vec3::ZERO, 0.0);
-        run(&mut w, 1.5);
+        run(&mut w, 3.2);
         let mut n = 0;
         while w.portals[0].alive && n < 100 {
             let a = if knot { 1.0 } else { 0.5 } * std::f32::consts::TAU / 5.0;
@@ -989,10 +989,51 @@ fn portale_genera_col_tetto_e_si_chiude() {
         }
         println!("PORTALE {name}: chiuso con {n} colpi, {} pezzi", w.chunks.len());
         assert!(range.contains(&n), "{name}: {n}");
-        run(&mut w, 3.0);
+        // il vortice si mangia l'anello, poi scoppia e i pezzi volano
+        assert!(w.portals[0].pieces.len() >= 8 && w.portals[0].hole() > 0.5);
+        run(&mut w, 1.4);
+        assert!(w.portals[0].pieces.is_empty() && w.chunks.len() >= 8, "{} pezzi", w.chunks.len());
+        run(&mut w, 1.6);
         assert!(w.portals.is_empty());
         let left = w.fleas.len() + w.pack.len();
         run(&mut w, 6.0);
         assert_eq!(left, w.fleas.len() + w.pack.len(), "genera ancora");
+    }
+}
+
+/// Camminando sul piano, sui bordi e tra i detriti i piedi non devono "staccarsi" a singhiozzo: a ogni
+/// distacco si perdeva il controllo e l'angelo scattava.
+#[test]
+fn camminata_senza_singhiozzi() {
+    for (name, start, mv, sprint) in [
+        ("piano", vec3(0.0, 0.0, 25.0), Vec2::Y, false),
+        ("di corsa", vec3(3.0, 0.0, 25.0), Vec2::Y, true),
+        ("di lato", vec3(-12.0, 0.0, 22.0), Vec2::X, false),
+        ("su una lastra caduta", vec3(0.0, 0.5, 26.0), Vec2::Y, false),
+    ] {
+        let mut w = arena(0);
+        w.demon.pos = vec3(25.0, 0.0, -25.0);
+        w.players[0].pos = start;
+        let inp = Input { mv, sprint, ..idle() };
+        if start.y > 0.0 {
+            rubble(&mut w, vec3(2.0, 0.4, 16.0), mat::CONCRETE, vec3(-1.0, 0.0, 14.0));
+            (0..90).for_each(|_| w.step(&[idle()]));
+        }
+        let (mut air, mut slow, mut worst, mut top) = (0, 0, 0.0f32, 0.0f32);
+        let mut last = 0.0;
+        for n in 0..150 {
+            w.step(&[inp]);
+            let p = &w.players[0];
+            let v = (p.pos - p.prev).with_y(0.0).length() / DT;
+            if n > 30 {
+                air += (p.air > 0.09) as i32;
+                slow += (v < if sprint { 7.0 } else { 4.6 }) as i32;
+                worst = worst.max((v - last as f32).abs());
+                top = top.max(p.pos.y);
+            }
+            last = v;
+        }
+        println!("PASSO {name}: in aria {air}, lenti {slow}, sbalzo {worst:.2}, quota {top:.3}");
+        assert!(air == 0 && slow == 0 && worst < 0.5, "{name}");
     }
 }

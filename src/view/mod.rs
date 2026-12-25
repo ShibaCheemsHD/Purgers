@@ -66,6 +66,8 @@ pub struct Look {
     recoil: f32,
     trauma: f32,
     jump: bool,
+    /// Clic arrivato tra un passo e l'altro.
+    fire: bool,
     cmd: Input,
     fov_kick: f32,
 }
@@ -115,6 +117,7 @@ impl Plugin for ViewPlugin {
                 recoil: 0.0,
                 trauma: 0.0,
                 jump: false,
+                fire: false,
                 cmd: Input::default(),
                 fov_kick: 0.0,
             })
@@ -320,6 +323,7 @@ fn controls(
     }
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
     look.jump |= keys.just_pressed(KeyCode::Space);
+    look.fire |= mouse.just_pressed(MouseButton::Left) && was;
     look.cmd = Input {
         mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
         sprint: keys.pressed(KeyCode::ShiftLeft),
@@ -335,12 +339,13 @@ fn step(mut view: ResMut<View>, mut look: ResMut<Look>) {
         yaw: look.yaw,
         pitch: look.pitch + look.recoil,
         jump: look.jump,
+        fire: look.fire || look.cmd.fire,
         arm: look.arm,
         ray_o: look.cam.translation,
         ray_d: Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0) * Vec3::NEG_Z,
         ..look.cmd
     };
-    look.jump = false;
+    (look.jump, look.fire) = (false, false);
     view.sim.step(&[inp]);
     let mut ev = std::mem::take(&mut view.sim.ev);
     view.pending.append(&mut ev);

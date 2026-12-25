@@ -257,6 +257,7 @@ pub fn animate(
     mut limbs: Query<(&Limb, &mut Transform)>,
     mut guns: Query<(&mut Transform, &mut Visibility), (With<ViewGun>, Without<Limb>, Without<Angel>)>,
     mut phase: Local<f32>,
+    mut pose: Local<Vec2>,
 ) {
     let sim: &Sim = &view.sim;
     let first = look.aim_t > 0.72;
@@ -270,12 +271,17 @@ pub fn animate(
     let Some(p) = sim.players.first() else { return };
     let vel = Quat::from_rotation_y(-look.yaw) * vec3(p.vel.x, 0.0, p.vel.z);
     let sp = vel.length();
+    let ease = |k: f32| 1.0 - (-k * time.delta_secs()).exp();
     *phase += time.delta_secs() * (2.0 + sp * 1.7);
     let w = (sp / 5.0).min(1.3);
     let s = phase.sin() * w;
-    let dirz = if vel.z > 0.5 { -1.0 } else { 1.0 };
+    // avanti o indietro: le gambe cambiano verso passando dal centro
+    let dirz = (-pose.y * 1.5 + 1.0).clamp(-1.0, 1.0);
     let kick = (1.0 - p.since_shot * 7.0).max(0.0) * if matches!(p.arm, Arm::Slug | Arm::Blast) { 2.2 } else { 1.0 };
-    let air = !p.grounded as u8 as f32;
+    // in aria e a terra si passa in un attimo, non di scatto: basta uno spigolo per perdere il terreno un istante
+    let up = if p.air > 0.09 { 1.0 } else { 0.0 };
+    *pose = vec2(pose.x + (up - pose.x) * ease(12.0), pose.y + (vel.z - pose.y) * ease(10.0));
+    let air = pose.x;
     for (l, mut t) in &mut limbs {
         let base = LIMBS.iter().find(|x| x.0 == *l).unwrap().1;
         t.translation = base;

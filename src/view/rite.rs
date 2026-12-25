@@ -26,12 +26,17 @@ struct Drawn {
 struct Skinned {
     discs: [Entity; 2],
     light: Entity,
+    /// Onda d'urto che corre a terra.
+    wave: Entity,
+    hot: Handle<StandardMaterial>,
+    spin: f32,
 }
 #[derive(Resource)]
 pub struct RiteAssets {
     line: Handle<Mesh>,
     arc: Handle<Mesh>,
     disc: Handle<Mesh>,
+    wave: Handle<Mesh>,
     burnt: Handle<StandardMaterial>,
     swirl: [Handle<StandardMaterial>; 2],
 }
@@ -133,6 +138,7 @@ pub fn setup(
         line: meshes.add(groove(40, 0.045, 3, |t| (vec3((t * 19.0).sin() * 0.012, 0.0, -t), Vec3::X))),
         arc: meshes.add(groove(5, 0.040, 4, arc)),
         disc: meshes.add(Circle::new(1.0).mesh().resolution(48)),
+        wave: meshes.add(Annulus::new(0.86, 1.0).mesh().resolution(72)),
         burnt: plain.add(StandardMaterial {
             base_color: Color::linear_rgb(0.012, 0.004, 0.005),
             perceptual_roughness: 0.55,
@@ -192,11 +198,11 @@ pub fn update(
         });
         let beat = 0.82 + 0.18 * (t * 5.0).sin() * (t * 7.3).sin();
         if let Some(mut h) = plain.get_mut(&d.hot) {
-            let g = m.glow.clamp(0.0, 1.0) * beat;
+            let g = m.glow.clamp(0.0, 1.8) * beat;
             h.base_color = Color::linear_rgb(0.02 + 7.0 * g, 0.004 + 0.35 * g, 0.012 + 2.6 * g);
         }
         if let Ok(mut l) = lights.get_mut(d.light) {
-            l.intensity = 420_000.0 * m.glow.clamp(0.0, 1.0) * m.cut * beat;
+            l.intensity = 420_000.0 * m.glow.clamp(0.0, 1.8) * m.cut * beat;
         }
         // chiudendosi il segno si ritira
         let shut = (m.glow * 4.0).clamp(0.0, 1.0);
@@ -231,13 +237,35 @@ pub fn update(
             };
             let discs = [disc(0), disc(1)];
             let glow = PointLight { color: Color::srgb(1.0, 0.18, 0.55), intensity: 0.0, range: 8.0, ..default() };
-            Skinned { discs, light: cmd.spawn((glow, Transform::default(), Visibility::default())).id() }
+            let hot = plain.add(StandardMaterial {
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                alpha_mode: AlphaMode::Add,
+                ..default()
+            });
+            let look = (Mesh3d(a.wave.clone()), MeshMaterial3d(hot.clone()), NotShadowCaster);
+            let flat = Transform::from_translation(p.mark.at + Vec3::Y * 0.05)
+                .with_rotation(Quat::from_rotation_x(-PI / 2.0))
+                .with_scale(Vec3::ZERO);
+            let wave = cmd.spawn((look, flat, Visibility::Hidden)).id();
+            let light = cmd.spawn((glow, Transform::default(), Visibility::default())).id();
+            Skinned { discs, light, wave, hot, spin: 0.0 }
         });
-        let open = ((p.grow - 0.75) * 4.0).clamp(0.0, 1.0) * p.mark.glow.clamp(0.0, 1.0).powi(2);
+        let open = p.hole();
+        s.spin += time.delta_secs() * (1.0 + 9.0 * p.frenzy());
+        let fade = (-3.2 * p.wave).exp();
+        if let Ok((mut q, mut v)) = tr.get_mut(s.wave) {
+            *v = if fade > 0.02 { Visibility::Inherited } else { Visibility::Hidden };
+            q.scale = Vec3::splat(0.6 + 9.0 * (1.0 - (-2.6 * p.wave).exp()));
+        }
+        if let Some(mut h) = plain.get_mut(&s.hot).filter(|_| fade > 0.01) {
+            h.base_color = Color::linear_rgb(3.4 * fade, 0.35 * fade, 1.5 * fade);
+        }
         let pose = p.body.pose;
         for (k, e) in s.discs.iter().enumerate() {
             let Ok((mut q, _)) = tr.get_mut(*e) else { continue };
-            let spin = if k == 0 { t * 0.7 } else { -t * 1.3 + 1.0 };
+            let spin = if k == 0 { s.spin * 0.7 } else { -s.spin * 1.3 + 1.0 };
             let breathe = 1.0 + 0.02 * (t * 3.0 + k as f32 * PI).sin();
             // il disco gira dentro un'apertura appena ovale: la differenza sparisce dietro la carne
             let size = HOLE.0.max(HOLE.1) * open * breathe;
@@ -249,13 +277,13 @@ pub fn update(
             q.translation = pose.transform_point(HOLE_AT + Vec3::Z * 0.8);
         }
         if let Ok(mut l) = lights.get_mut(s.light) {
-            l.intensity = 260_000.0 * open * (0.85 + 0.15 * (t * 9.0).sin());
+            l.intensity = 260_000.0 * open * (0.85 + 0.15 * (t * 9.0).sin()) + 3_500_000.0 * (-7.0 * p.wave).exp();
         }
     }
     shown.holes.retain(|id, s| {
         let keep = sim.portals.iter().any(|p| p.mark.id == *id);
         if !keep {
-            s.discs.iter().chain([&s.light]).for_each(|e| cmd.entity(*e).despawn());
+            s.discs.iter().chain([&s.light, &s.wave]).for_each(|e| cmd.entity(*e).despawn());
         }
         keep
     });

@@ -276,8 +276,15 @@ impl Grid {
     }
     /// Da quale stampo esce, se è ancora identico all'originale.
     pub fn twin(&self) -> Option<usize> {
-        let (f, _) = self.form.as_ref()?;
-        (self.mint && self.rev == 1 && self.soot == 0).then_some(Arc::as_ptr(f) as usize)
+        let (f, at) = self.form.as_ref()?;
+        // due fette dello stesso stampo sono diverse: conta anche da dove vengono
+        let from = (at.x + 509 * (at.y + 509 * at.z)) as usize;
+        (self.mint && self.rev == 1 && self.soot == 0).then_some(Arc::as_ptr(f) as usize ^ from << 44)
+    }
+    /// Fa di questo pezzo uno stampo a sé: le sue copie intatte condivideranno la superficie.
+    pub fn stamp(mut self) -> Grid {
+        (self.mint, self.rev, self.soot) = (true, 1, 0);
+        self
     }
 
     /// Pienezza con i danni: sopra 0.5 è dentro. L'usura è continua, quindi i crateri non sono a gradini.

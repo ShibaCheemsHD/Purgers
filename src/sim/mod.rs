@@ -261,6 +261,10 @@ pub struct Player {
     pub hp: f32,
     pub since_hurt: f32,
     pub grounded: bool,
+    /// Secondi da quando ha perso il terreno, e per cui vale ancora un salto o un colpo chiesto un attimo prima.
+    pub air: f32,
+    want_jump: f32,
+    want_fire: f32,
     pub since_shot: f32,
 }
 
@@ -347,6 +351,9 @@ impl World {
                     hp: 100.0,
                     since_hurt: 99.0,
                     grounded: true,
+                    air: 0.0,
+                    want_jump: 0.0,
+                    want_fire: 0.0,
                     since_shot: 99.0,
                 })
                 .collect(),
@@ -471,8 +478,11 @@ impl World {
         for (push, dmg) in std::mem::take(&mut out.hurt) {
             let p = &mut self.players[who];
             p.vel += push;
-            p.grounded = false;
-            p.pos.y += 0.05;
+            // i morsetti scuotono ma non tolgono i piedi da terra: se no sotto uno sciame non si comanda più niente
+            if push.length() > 1.5 {
+                p.grounded = false;
+                p.pos.y += 0.05;
+            }
             p.hp = (p.hp - dmg).max(1.0); // nel banco di prova non si muore
             p.since_hurt = 0.0;
             out.ev.push(Ev::Hurt);
@@ -545,7 +555,7 @@ impl World {
             .map(|p| &p.body)
             .chain(self.pack.iter().flat_map(|f| f.bodies()))
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
-            .chain(self.portals.iter().filter(|p| p.alive).map(|p| &p.body))
+            .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -787,15 +797,21 @@ impl World {
         } else {
             5.0
         };
-        let k = 1.0 - (-(if p.grounded { 14.0 } else { 2.5 }) * DT).exp();
+        let k = 1.0 - (-(if p.air < 0.1 { 14.0 } else { 2.5 }) * DT).exp();
         let want = dir * speed;
         p.vel.x += (want.x - p.vel.x) * k;
         p.vel.z += (want.z - p.vel.z) * k;
-        if inp.jump && p.grounded {
+        // un salto premuto un attimo prima di atterrare, o un attimo dopo il bordo, vale lo stesso
+        p.want_jump = if inp.jump { 0.13 } else { p.want_jump - DT };
+        p.air = if p.grounded { 0.0 } else { p.air + DT };
+        if p.want_jump > 0.0 && p.air < 0.10 {
             p.vel.y = 6.2;
-            p.grounded = false;
+            (p.grounded, p.want_jump, p.air) = (false, 0.0, 1.0);
         }
-        p.vel.y -= 16.0 * DT;
+        // coi piedi a terra non si preme contro il terreno: il passo si incepperebbe
+        if !p.grounded {
+            p.vel.y -= 16.0 * DT;
+        }
         let (from, want, rising) = (p.pos, p.vel * DT, p.vel.y > 0.0);
         let (moved, ground) = self.walk(from, want, rising);
         let p = &mut self.players[i];
@@ -843,10 +859,11 @@ impl World {
     fn walk(&mut self, from: Vec3, want: Vec3, rising: bool) -> (Vec3, bool) {
         let shape = Capsule::new(Vec3::Y * -0.53, Vec3::Y * 0.53, 0.32);
         let mid = Vec3::Y * 0.85;
-        // qui solo terreno e pezzi caduti; le strutture in piedi si guardano sotto, cubetto per cubetto: costa molto meno
+        // qui solo i pezzi caduti: il terreno è il piano y = 0, e contro una lastra il passo ogni tanto si fermava.
+        // Le strutture in piedi si guardano sotto, cubetto per cubetto: costa molto meno
         let heavy = |_: ColliderHandle, c: &Collider| match c.parent() {
             Some(_) => c.mass() >= LIGHT,
-            None => c.shape().as_voxels().is_none(),
+            None => false,
         };
         let filter = QueryFilter::default().groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS)).predicate(&heavy);
         let q = self.phys.query_pipeline_with_filter(filter);
@@ -944,7 +961,7 @@ impl World {
             }
         };
         for (i, p) in self.portals.iter().enumerate().filter(|p| p.1.alive) {
-            test(&p.body, Target::Portal(i));
+            p.bodies().for_each(|b| test(b, Target::Portal(i)));
         }
         for (i, w) in self.props.iter().enumerate() {
             test(&w.body, Target::Prop(i));
@@ -957,9 +974,12 @@ impl World {
 
     fn fire(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let p = &mut self.players[i];
-        if !inp.fire || p.cd > 0.0 {
+        // un clic dato appena prima che l'arma sia pronta non va perso
+        p.want_fire = if inp.fire { 0.25 } else { p.want_fire - DT };
+        if p.want_fire <= 0.0 || p.cd > 0.0 {
             return;
         }
+        p.want_fire = 0.0;
         let shot = inp.arm.shot();
         let heavy = matches!(inp.arm, Arm::Slug | Arm::Blast);
         p.cd = inp.arm.pause();

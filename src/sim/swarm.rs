@@ -29,8 +29,12 @@ pub const MAX_FLEAS: usize = 14;
 pub const MAX_FLAYED: usize = 6;
 /// Secondi tra un'uscita e l'altra.
 const EVERY: f32 = 4.0;
-/// Secondi che il portale ci mette a salire dal terreno.
-const RISE: f32 = 1.3;
+/// Secondi perché l'anello si ricomponga, dall'uscita dei pezzi all'ultimo incastro.
+const GATHER: f32 = 2.6;
+/// Secondi tra l'ultimo incastro e lo squarcio che si apre.
+const SEED: f32 = 0.35;
+/// Spezzato l'anello, secondi in cui il vortice si mangia tutto prima di scoppiare.
+const IMPLODE: f32 = 1.25;
 /// Raggio del cerchio attorno alla preda.
 const RING: f32 = 2.7;
 
@@ -60,9 +64,14 @@ pub struct Rite {
 pub struct Portal {
     pub mark: Mark,
     pub body: Body,
-    /// Quanto è salito, 0..1.
+    /// Pezzi dell'anello che si muovono da soli: mentre si ricompone e mentre si sfascia.
+    pub pieces: Vec<Piece>,
+    /// Quanto è composto, 0..1.
     pub grow: f32,
+    /// Secondi nella fase in corso: si compone, è aperto, si sfascia.
     t: f32,
+    /// Secondi dall'ultima onda d'urto.
+    pub wave: f32,
     /// Secondi alla prossima uscita.
     next: f32,
     /// Quanti ne ha già fatti uscire.
@@ -70,6 +79,14 @@ pub struct Portal {
     pub alive: bool,
     /// Cubetti per spicchio dell'anello e per nucleo, da intero.
     whole: Census,
+}
+
+/// Un decimo dell'anello.
+pub struct Piece {
+    pub body: Body,
+    k: usize,
+    /// Quando comincia a cedere.
+    start: f32,
 }
 
 // ---------------------------------------------------------------------- forma del portale
@@ -162,6 +179,31 @@ fn shape() -> &'static (Grid, Census) {
         (g, w)
     })
 }
+/// Pezzi dell'anello: i pari portano un nucleo, i dispari li collegano.
+const PARTS: usize = 10;
+fn part_of(slice: usize) -> usize {
+    slice.div_ceil(2) % PARTS
+}
+/// Centro del pezzo `k`, e suo angolo dalla cima.
+fn part_at(k: usize) -> (Vec3, f32) {
+    let a = k as f32 * TAU / PARTS as f32;
+    (on_ring(a), a)
+}
+fn split(g: &mut Grid) -> [Vec<usize>; PARTS] {
+    let mut parts = [const { vec![] }; PARTS];
+    for i in g.solid() {
+        parts[part_of(slice(g.center(g.cell_of(i))))].push(i);
+    }
+    parts
+}
+/// I dieci pezzi di un anello intatto.
+fn parts() -> &'static Vec<Grid> {
+    static MODEL: OnceLock<Vec<Grid>> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        let mut g = shape().0.clone();
+        split(&mut g).iter().map(|c| g.extract(c).stamp()).collect()
+    })
+}
 /// Cubetti di ogni spicchio, poi quelli dei cinque nuclei.
 type Census = [usize; SLICES + 5];
 fn census(g: &Grid) -> Census {
@@ -178,21 +220,246 @@ fn census(g: &Grid) -> Census {
 /// Un esemplare di ciò che in gioco compare di colpo: la grafica ne prepara le superfici all'avvio.
 pub fn samples() -> Vec<Body> {
     let far = Pose::from_translation(Vec3::Y * -60.0);
-    [shape().0.clone(), super::flea::pin_shape()]
-        .map(|g| Body::new(0, g, far))
+    [shape().0.clone()]
         .into_iter()
+        .chain(parts().iter().cloned())
+        .map(|g| Body::new(0, g, far))
         .zip(1..)
         .map(|(b, k)| Body { id: u32::MAX - k, ..b })
         .collect()
 }
 
+/// Da quando a quando il pezzo `k` vola al suo posto. Prima la base, per ultima la cima.
+fn flight(k: usize) -> (f32, f32) {
+    let high = (part_at(k).1.cos() + 1.0) * 0.5;
+    if k % 2 == 0 { (0.95 + 0.45 * high, 0.55) } else { (1.45 + 0.70 * high, 0.42) }
+}
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+/// Posa con cui il punto `c` del pezzo finisce in `to`.
+fn hang(to: Vec3, c: Vec3, q: Quat) -> Pose {
+    Pose::from_parts(to - q * c, q)
+}
+
 impl Portal {
     fn new(mark: Mark, ids: &mut u32) -> Portal {
-        *ids += 1;
+        let first = *ids + 1;
+        *ids += 1 + PARTS as u32;
         let (g, whole) = shape().clone();
-        let pose = Pose::from_parts(mark.at - Vec3::Y * 3.1, Quat::from_rotation_y(mark.yaw));
-        Portal { mark, body: Body::new(*ids, g, pose), grow: 0.0, t: 0.0, next: 0.8, sent: 0, alive: true, whole }
+        let pose = Pose::from_parts(mark.at, Quat::from_rotation_y(mark.yaw));
+        let mut p = Portal {
+            mark,
+            body: Body::new(first, g, pose),
+            pieces: vec![],
+            grow: 0.0,
+            t: 0.0,
+            wave: 9.0,
+            next: 1.3,
+            sent: 0,
+            alive: true,
+            whole,
+        };
+        for (k, g) in parts().iter().enumerate() {
+            let body = Body::new(first + 1 + k as u32, g.clone(), p.gather(k, 0.0));
+            p.pieces.push(Piece { body, k, start: 0.0 });
+        }
+        p
     }
+    /// L'anello com'è adesso: intero, o a pezzi.
+    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
+        let whole = self.alive && self.pieces.is_empty();
+        self.pieces.iter().map(|p| &p.body).chain(whole.then_some(&self.body))
+    }
+    /// Quanto è aperto lo squarcio: 1 = riempie l'anello.
+    pub fn hole(&self) -> f32 {
+        if !self.alive {
+            // si contorce, si stringe, poi si chiude in un punto
+            let u = self.t / IMPLODE;
+            let twitch = (self.t * 47.0).sin() * (self.t * 31.0).cos();
+            let shut = 1.0 - smooth((u - 0.80) / 0.20);
+            return if self.grow < 1.0 { 0.0 } else { (1.0 - 0.45 * u + 0.10 * twitch * (1.0 - u)).max(0.0) * shut };
+        }
+        if self.grow < 1.0 {
+            return 0.0;
+        }
+        if self.t < SEED {
+            return 0.10 * smooth(self.t / SEED) * (1.0 + 0.4 * (self.t * 60.0).sin());
+        }
+        let s = self.t - SEED;
+        // si gonfia un attimo prima di sputare qualcuno, e si ritrae dopo
+        let load = if s > 1.5 { smooth(1.0 - self.next / 0.6) } else { 0.0 };
+        1.0 - (-6.0 * s).exp() * (10.0 * s).cos() + 0.07 * load
+    }
+    /// Quanto gira all'impazzata, 0..1.
+    pub fn frenzy(&self) -> f32 {
+        if self.alive { (-(self.t - SEED).max(0.0) * 2.0).exp() } else { 1.0 }
+    }
+
+    /// Dove sta il pezzo `k` a `t` secondi dall'inizio. I pezzi coi nuclei escono dalle punte della stella e volano
+    /// al loro posto; quelli che li collegano schizzano su dal terreno, sotto l'anello.
+    fn gather(&self, k: usize, t: f32) -> Pose {
+        let home = self.body.pose;
+        let (c, a) = part_at(k);
+        let (start, long) = flight(k);
+        let u = ((t - start) / long).clamp(0.0, 1.0);
+        let e = u.powf(2.2);
+        let end = home.transform_point(c);
+        let m = &self.mark;
+        let (from, q) = if k % 2 == 0 {
+            // arco in piedi sulla sua punta, che si dimena
+            let n = k / 2;
+            let up = smooth((t - 0.10 * n as f32) / 0.75);
+            let w = (t * 9.0 + n as f32 * 1.9).sin() * 0.10 * up;
+            let yaw = m.yaw - n as f32 * TAU / 5.0;
+            let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(w) * Quat::from_rotation_z(a + w * 0.7);
+            (point(m.at, m.yaw, n) + Vec3::Y * (-0.75 + 1.35 * up), q)
+        } else {
+            let q = home.rotation * Quat::from_rotation_z(a.sin().signum() * 2.4);
+            (m.at + home.rotation * vec3(a.sin() * 0.4, -1.1, 0.25), q)
+        };
+        // gira attorno al centro mentre converge
+        let swing = if k % 2 == 0 { 1.1 * (e * PI).sin() } else { 0.0 };
+        let way = Quat::from_rotation_y(swing) * (from.lerp(end, e) - m.at) + m.at;
+        hang(way + Vec3::Y * 0.75 * (e * PI).sin(), c, q.slerp(home.rotation, smooth(u * 1.15)))
+    }
+
+    /// Un passo mentre si compone.
+    fn compose(&mut self, out: &mut Out) {
+        let (was, t) = (self.t - DT, self.t);
+        self.grow = (t / GATHER).min(1.0);
+        let hit = |x: f32| was < x && x <= t;
+        let mut jolt = 0.0f32;
+        for i in 0..self.pieces.len() {
+            let k = self.pieces[i].k;
+            let (start, long) = flight(k);
+            let land = start + long;
+            let (c, _) = part_at(k);
+            let at = self.body.pose.transform_point(c);
+            if k % 2 == 0 && hit(0.10 * (k / 2) as f32 + 0.02) {
+                let p = point(self.mark.at, self.mark.yaw, k / 2);
+                out.ev.push(Ev::Dust(p, 7.0));
+                out.ev.push(Ev::Sound(Snd::Crumble, p, 0.6));
+                let cells = vec![(p + Vec3::Y * 0.1, mat::EARTH); 16];
+                out.ev.push(Ev::Voxels { cells, size: 0.06, dir: Vec3::Y, force: 3.0 });
+            }
+            if hit(start) {
+                let from = self.pieces[i].body.pose.transform_point(c);
+                out.ev.push(Ev::Sound(if k % 2 == 0 { Snd::Whoosh } else { Snd::Splat }, from, 0.6));
+                if k % 2 == 1 {
+                    out.ev.push(Ev::Dust(self.mark.at, 8.0));
+                }
+            }
+            if hit(land) {
+                // si incastra: carne schiacciata dalle due giunture
+                let q = self.body.pose.rotation;
+                for s in [-1.0, 1.0] {
+                    let seam = self.body.pose.transform_point(on_ring(part_at(k).1 + s * PI / PARTS as f32));
+                    let cells = (0..9).map(|n| (seam, if n % 3 == 0 { mat::HEART } else { mat::FLESH })).collect();
+                    out.ev.push(Ev::Voxels { cells, size: VOX, dir: q * Vec3::Z * s, force: 2.5 });
+                }
+                out.ev.push(Ev::Thud(at, 1.0));
+                out.ev.push(Ev::Sound(Snd::Crack, at, 0.9));
+                out.ev.push(Ev::Sound(Snd::Splat, at, 0.7));
+            }
+            if t > land {
+                jolt = jolt.max((-(t - land) * 11.0).exp());
+            }
+        }
+        let shake = vec3((t * 71.0).sin(), (t * 57.0).cos(), (t * 63.0).sin()) * 0.035 * jolt;
+        for i in 0..self.pieces.len() {
+            let mut p = self.gather(self.pieces[i].k, t);
+            p.translation += shake;
+            let b = &mut self.pieces[i].body;
+            (b.prev, b.pose) = (b.pose, p);
+        }
+        if t >= GATHER {
+            self.pieces.clear();
+            (self.t, self.grow) = (0.0, 1.0);
+            self.shed(Vec3::Y, 1.0, out);
+        }
+    }
+
+    /// Un passo da aperto: respira, e trema prima di sputare qualcuno.
+    fn breathe(&mut self, out: &mut Out) {
+        let t = self.t;
+        self.body.prev = self.body.pose;
+        let load = smooth(1.0 - self.next / 0.6);
+        let kick = (-(t - SEED).max(0.0) * 5.0).exp() * (t > SEED) as u8 as f32;
+        let roll = 0.012 * (t * 1.3).sin() + 0.018 * load * (t * 52.0).sin() + 0.05 * kick * (t * 24.0).sin();
+        let q = Quat::from_rotation_y(self.mark.yaw + 0.010 * (t * 0.9).cos()) * Quat::from_rotation_z(roll);
+        self.body.pose = Pose::from_parts(self.mark.at, q);
+        if t - DT < SEED && t >= SEED {
+            self.wave = 0.0;
+            let mid = self.mid();
+            out.ev.push(Ev::Burst(mid));
+            out.ev.push(Ev::Sound(Snd::Boom, mid, 1.0));
+            out.ev.push(Ev::Sound(Snd::Roar, mid, 0.8));
+            out.ev.push(Ev::Label("Portale aperto: spezza l'anello per chiuderlo".into()));
+            self.puff(2.2, out);
+        }
+    }
+    /// Polvere in cerchio, dove passa l'onda d'urto.
+    fn puff(&self, r: f32, out: &mut Out) {
+        for k in 0..10 {
+            let a = k as f32 * TAU / 10.0;
+            out.ev.push(Ev::Dust(self.mark.at + vec3(a.sin(), 0.05, a.cos()) * r, 5.0));
+        }
+    }
+
+    /// Un passo mentre si sfascia. Restituisce vero nel passo in cui scoppia.
+    fn collapse(&mut self, out: &mut Out) -> bool {
+        let (was, t) = (self.t - DT, self.t);
+        let mid = self.mid();
+        let axis = self.body.pose.rotation * Vec3::Z;
+        for p in &mut self.pieces {
+            let (c, a) = part_at(p.k);
+            let u = ((t - p.start) / (IMPLODE - p.start)).clamp(0.0, 1.0);
+            if was < p.start && p.start <= t {
+                let at = p.body.pose.transform_point(c);
+                out.ev.push(Ev::Sound(Snd::Crack, at, 0.9));
+                let cells = vec![(at, mat::FLESH); 12];
+                out.ev.push(Ev::Voxels { cells, size: VOX, dir: (mid - at).normalize_or(Vec3::Y), force: 3.0 });
+            }
+            // si scardina, poi il vortice se lo tira dentro girando
+            let e = u * u * u;
+            let q = Quat::from_axis_angle(axis, -1.9 * e);
+            let k = p.k as f32;
+            let off = self.body.pose.transform_point(c) - mid;
+            let twist =
+                Quat::from_rotation_x(u * u * (k * 2.7).sin() * 1.6) * Quat::from_rotation_z(u * (k * 1.3).cos());
+            let shake = vec3((t * 61.0 + k).sin(), (t * 53.0 + a).cos(), (t * 47.0 + k).sin()) * 0.05 * u * (1.0 - e);
+            let to = mid + q * off * (1.0 - 0.72 * e) + shake;
+            p.body.prev = p.body.pose;
+            p.body.pose = hang(to, c, q * self.body.pose.rotation * twist);
+        }
+        if (t * 9.0) as u32 != (was * 9.0) as u32 && t < IMPLODE {
+            out.ev.push(Ev::Sound(Snd::Whoosh, mid, 0.5 + 0.5 * t / IMPLODE));
+        }
+        self.mark.glow = 1.0 + 0.8 * (t / IMPLODE).min(1.0);
+        if t < IMPLODE || self.pieces.is_empty() {
+            return false;
+        }
+        self.wave = 0.0;
+        out.ev.push(Ev::Burst(mid));
+        out.ev.push(Ev::Burst(mid + Vec3::Y * 0.4));
+        out.ev.push(Ev::Sound(Snd::Boom, mid, 1.0));
+        out.ev.push(Ev::Sound(Snd::Splat, mid, 1.0));
+        out.ev.push(Ev::Dust(self.mark.at, 14.0));
+        self.puff(2.6, out);
+        for p in std::mem::take(&mut self.pieces) {
+            let (c, _) = part_at(p.k);
+            let h = |s| hash3(IVec3::splat(p.k as i32), s) * 2.0 - 1.0;
+            let from = p.body.pose.transform_point(c) - mid;
+            let dir = (from.normalize_or(Vec3::Y) + vec3(h(1), 0.0, h(2)) * 0.9 + Vec3::Y * 0.45).normalize_or(Vec3::Y);
+            let ang = vec3(h(3), h(4), h(5)) * 7.0;
+            let vel = dir * (6.5 + 2.5 * h(6));
+            out.groups.push(Group { items: vec![(p.body.grid, p.body.pose)], links: vec![], vel, ang });
+        }
+        true
+    }
+
     pub fn mid(&self) -> Vec3 {
         self.body.pose.transform_point(MID)
     }
@@ -206,6 +473,9 @@ impl Portal {
     pub fn damage(&mut self, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
         if !self.alive {
             return;
+        }
+        if self.hole() == 0.0 && !self.pieces.is_empty() {
+            return self.chip(at, dir, shot, out);
         }
         let pose = self.body.pose;
         // tubo spesso e teso: le armi grosse strappano più a fondo, non molto più largo
@@ -225,6 +495,25 @@ impl Portal {
             });
         }
         self.shed(dir, shot.force, out);
+    }
+
+    /// Colpito mentre si compone: il danno resta al pezzo e all'anello che verrà.
+    fn chip(&mut self, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+        let radius = 0.10 + shot.radius * 0.4;
+        for p in &mut self.pieces {
+            let pose = p.body.pose;
+            let (l, d) = (pose.inverse_transform_point(at + dir * radius * 0.5), pose.rotation.inverse() * dir);
+            let gone = p.body.grid.strike(l, d, radius, shot.power * 0.7, shot.pierce);
+            if gone.is_empty() {
+                continue;
+            }
+            self.body.grid.strike(l, d, radius, shot.power * 0.7, shot.pierce);
+            let cells = gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect();
+            out.ev.push(Ev::Voxels { cells, size: VOX, dir, force: shot.force.max(1.0) });
+        }
+        if self.weakest() < BREAK {
+            self.close(out);
+        }
     }
 
     /// Schegge rimaste per aria, e controllo dell'anello: se si apre in un punto, il portale si chiude.
@@ -248,32 +537,37 @@ impl Portal {
 
     fn close(&mut self, out: &mut Out) {
         self.alive = false;
-        let pose = self.body.pose;
         let mid = self.mid();
-        out.ev.push(Ev::Burst(mid));
-        out.ev.push(Ev::Dust(self.mark.at, 14.0));
         out.ev.push(Ev::Sound(Snd::Groan, mid, 1.0));
-        out.ev.push(Ev::Sound(Snd::Splat, mid, 1.0));
-        out.ev.push(Ev::Label("Anello spezzato: il portale si richiude".into()));
-        // si apre in spicchi che cadono dove capita
+        out.ev.push(Ev::Sound(Snd::Crack, mid, 1.0));
+        out.ev.push(Ev::Label("Anello spezzato: il vortice si mangia il portale".into()));
+        if self.grow < 1.0 {
+            // non era ancora aperto: i pezzi ricadono e basta
+            self.t = IMPLODE + DT;
+            for p in std::mem::take(&mut self.pieces) {
+                let vel = Vec3::Y * 1.5;
+                out.groups.push(Group { items: vec![(p.body.grid, p.body.pose)], links: vec![], vel, ang: Vec3::ZERO });
+            }
+            return;
+        }
+        // comincia a cedere da dove è rotto, e la rottura corre da tutte e due le parti
+        let now = census(&self.body.grid);
+        let left = |k: usize| now[k] as f32 / self.whole[k].max(1) as f32;
+        let worst = (0..SLICES).min_by(|a, b| left(*a).total_cmp(&left(*b))).unwrap();
+        let from = part_of(worst) as i32;
+        let pose = self.body.pose;
         let g = &mut self.body.grid;
-        let mut parts: Vec<Vec<usize>> = vec![vec![]; 7];
-        for i in g.solid() {
-            let c = g.center(g.cell_of(i));
-            parts[slice(c) * 7 / SLICES].push(i);
+        for (k, cells) in split(g).iter().enumerate().filter(|c| c.1.len() > 60) {
+            // i pezzi mai toccati escono dallo stampo: la loro superficie è già pronta
+            let fresh = &parts()[k];
+            let same = cells.len() == fresh.count && cells.iter().all(|&i| g.wear[i] == 0.0);
+            let grid = if same { fresh.clone() } else { g.extract(cells) };
+            let far = (k as i32 - from).rem_euclid(PARTS as i32);
+            let far = far.min(PARTS as i32 - far) as f32;
+            let body = Body::new(self.body.id + 1 + k as u32, grid, pose);
+            self.pieces.push(Piece { body, k, start: 0.04 + 0.11 * far });
         }
-        for cells in parts.iter().filter(|c| c.len() > 60) {
-            let n = cells.len() as f32;
-            let c = cells.iter().map(|&i| g.center(g.cell_of(i))).sum::<Vec3>() / n;
-            let away = pose.rotation * (c - MID).normalize_or(Vec3::Y);
-            let lean = pose.rotation * Vec3::Z * (hash3((c * 9.0).as_ivec3(), 3) - 0.5) * 3.0;
-            out.groups.push(Group {
-                items: vec![(g.extract(cells), pose)],
-                links: vec![],
-                vel: away * 1.2 + lean,
-                ang: lean.cross(Vec3::Y) * 0.8,
-            });
-        }
+        self.t = 0.0;
     }
 }
 
@@ -412,7 +706,7 @@ impl World {
     }
 
     fn run_rite(&mut self, out: &mut Out) {
-        let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() > 0;
+        let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() == 2;
         let count = self.fleas.iter().filter(|f| able(f)).count();
         let Some(mut rite) = self.rite.take() else {
             let open = self.portals.iter().filter(|p| p.alive).count();
@@ -513,7 +807,7 @@ impl World {
         if m.cut >= 1.0 {
             out.ev.push(Ev::Burst(m.at + Vec3::Y));
             out.ev.push(Ev::Sound(Snd::Boom, m.at, 0.7));
-            out.ev.push(Ev::Label("Portale aperto: spezza l'anello per chiuderlo".into()));
+            out.ev.push(Ev::Label("Il pentacolo è completo: qualcosa sta uscendo".into()));
             let portal = Portal::new(Mark { glow: 1.0, ..*m }, &mut self.ids);
             self.portals.push(portal);
             for f in self.fleas.iter_mut().filter(|f| rite.seats.contains(&Some(f.id))) {
@@ -538,22 +832,25 @@ impl World {
             let (fleas, flayed) = (self.fleas.len(), self.pack.len());
             let p = &mut self.portals[k];
             p.t += DT;
+            p.wave += DT;
             if !p.alive {
-                p.mark.glow -= DT / 1.5;
-                continue;
-            }
-            p.body.prev = p.body.pose;
-            if p.grow < 1.0 {
-                p.grow = (p.grow + DT / RISE).min(1.0);
-                let e = 1.0 - (1.0 - p.grow).powi(3);
-                let shake = (p.t * 43.0).sin() * 0.02 * (1.0 - p.grow);
-                p.body.pose.translation = p.mark.at + vec3(shake, -3.1 * (1.0 - e), shake);
-                if (p.t * 8.0) as u32 != ((p.t - DT) * 8.0) as u32 {
-                    out.ev.push(Ev::Dust(p.mark.at, 6.0));
-                    out.ev.push(Ev::Sound(Snd::Crumble, p.mark.at, 0.5));
+                if p.t > IMPLODE + DT * 0.5 && p.pieces.is_empty() {
+                    p.mark.glow -= DT * 1.5;
+                    continue;
+                }
+                let (boom, mid, pull) = (p.collapse(out), p.mid(), (p.t / IMPLODE).min(1.0));
+                if boom {
+                    self.shock(mid, out)
+                } else {
+                    self.suck(mid, pull, out)
                 }
                 continue;
             }
+            if p.grow < 1.0 {
+                p.compose(out);
+                continue;
+            }
+            p.breathe(out);
             p.next -= DT;
             if p.next > 0.0 {
                 continue;
@@ -600,6 +897,65 @@ impl World {
                 if l.z.abs() < 0.55 && side.abs() < 0.55 && l.y < 2.5 {
                     p.pos += q.body.pose.rotation * Vec3::Z * (0.55 - l.z.abs()) * if l.z < 0.0 { -0.5 } else { 0.5 };
                 }
+            }
+        }
+    }
+
+    /// Il vortice di un portale che cede tira dentro ciò che ha vicino; le pulci che ci arrivano spariscono.
+    fn suck(&mut self, mid: Vec3, pull: f32, out: &mut Out) {
+        for f in self.fleas.iter_mut().filter(|f| !f.held()) {
+            let d = mid - f.center();
+            let l = d.length();
+            if l < 0.9 {
+                f.die(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
+            } else if l < 5.5 {
+                f.pos += flat(d) / l * 5.5 * pull * (1.0 - l / 5.5) * DT;
+            }
+        }
+        for f in &mut self.pack {
+            let d = flat(mid - f.pos);
+            if d.length() < 5.0 {
+                f.pos += d.normalize_or_zero() * 1.6 * pull * (1.0 - d.length() / 5.0) * DT;
+            }
+        }
+        for c in &self.chunks {
+            let b = &mut self.phys.bodies[c.rb];
+            let d = mid - b.center_of_mass();
+            let l = d.length();
+            if l < 6.0 && b.mass() < 120.0 {
+                let k = 34.0 * pull * (1.0 - l / 6.0) * DT;
+                b.apply_impulse((d.normalize_or_zero() + Vec3::Y * 0.35) * k * b.mass(), true);
+            }
+        }
+        for p in &mut self.players {
+            let d = flat(mid - p.pos);
+            if d.length() < 5.0 {
+                p.vel += d.normalize_or_zero() * 9.0 * pull * (1.0 - d.length() / 5.0) * DT;
+            }
+        }
+    }
+    /// Lo scoppio finale: butta tutti indietro, non ferisce.
+    fn shock(&mut self, mid: Vec3, out: &mut Out) {
+        let away = |p: Vec3| flat(p - mid).normalize_or(Vec3::X);
+        for f in self.fleas.iter_mut().filter(|f| f.center().distance(mid) < 5.0) {
+            f.toss(away(f.pos) * 6.0 + Vec3::Y * 4.0, &mut self.rng);
+        }
+        for f in self.pack.iter_mut().filter(|f| f.center().distance(mid) < 3.6) {
+            f.toss(away(f.pos) * 5.0 + Vec3::Y * 4.0, &mut self.rng, out);
+        }
+        for c in &self.chunks {
+            let b = &mut self.phys.bodies[c.rb];
+            let d = b.center_of_mass() - mid;
+            if d.length() < 6.0 {
+                let k = 9.0 / (1.0 + d.length() * 0.5);
+                b.apply_impulse((d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * k * b.mass(), true);
+            }
+        }
+        for p in &mut self.players {
+            let d = p.pos + Vec3::Y - mid;
+            if d.length() < 4.5 {
+                p.vel += (flat(d).normalize_or(Vec3::Z) + Vec3::Y * 0.5) * (4.5 - d.length()) * 1.8;
+                p.grounded = false;
             }
         }
     }
