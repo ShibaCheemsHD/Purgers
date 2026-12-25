@@ -319,6 +319,30 @@ impl Grid {
         let from = (at.x + 509 * (at.y + 509 * at.z)) as usize;
         (self.mint && self.rev == 1 && self.soot == 0).then_some(Arc::as_ptr(f) as usize ^ from << 44)
     }
+    /// La stessa forma, più grande o più piccola: i cubetti crescono con lei.
+    pub fn scaled(&self, k: f32) -> Grid {
+        let mut g = self.clone();
+        (g.size, g.origin, g.home) = (g.size * k, g.origin * k, g.home * k);
+        // uno stampo suo: la superficie non è quella dell'originale
+        g.form = g.form.map(|(f, at)| {
+            (Arc::new(Form { dims: f.dims, dist: f.dist.clone(), mats: f.mats.clone(), cells: f.cells.clone() }), at)
+        });
+        g
+    }
+    /// Diventa `to`, che ha la stessa griglia, tranne i cubetti `keep`: quelli restano com'erano, coi loro danni.
+    pub fn recast(&mut self, to: &Grid, keep: &[bool]) {
+        debug_assert_eq!(self.dims, to.dims);
+        for (i, _) in keep.iter().enumerate().filter(|k| !k.1) {
+            (self.cells[i], self.dens[i], self.wear[i]) = (to.cells[i], to.dens[i], to.wear[i]);
+            if !self.heat.is_empty() {
+                self.heat[i] = 0.0;
+            }
+        }
+        self.fire.retain(|f| keep[f.0]);
+        self.count = self.cells.iter().filter(|m| **m != 0).count();
+        self.form = to.form.clone();
+        self.rev += 1;
+    }
     /// Fa di questo pezzo uno stampo a sé: le sue copie intatte condivideranno la superficie.
     pub fn stamp(mut self) -> Grid {
         (self.mint, self.rev, self.soot) = (true, 1, 0);

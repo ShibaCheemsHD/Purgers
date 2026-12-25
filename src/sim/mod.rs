@@ -10,7 +10,10 @@ pub mod hoarder;
 pub mod lair;
 pub mod matter;
 pub mod model;
+pub mod loom;
 pub mod nest;
+pub mod path;
+pub mod plan;
 pub mod prop;
 pub mod soil;
 pub mod swarm;
@@ -39,16 +42,12 @@ use voxel::{Grid, mat};
 
 pub const DT: f32 = 1.0 / 60.0;
 const MAX_CHUNKS: usize = 150;
-const ARENA: f32 = 30.0;
-/// Dove sta il nido nel campo prova.
-pub const NEST: Vec3 = Vec3::new(0.5, 0.0, -21.5);
-/// I nidi del campo prova: che nido è, dove sta, da che parte guarda la rampa.
-pub const NESTS: [(Kind, Vec3, Vec3); 5] = [
-    (Kind::Ossuary, NEST, Vec3::X),
-    (Kind::Crypt, Vec3::new(17.5, 0.0, 18.5), Vec3::NEG_X),
-    (Kind::Spire, Vec3::new(-17.0, 0.0, 17.0), Vec3::X),
-    (Kind::Burrow, Vec3::new(24.0, 0.0, -12.0), Vec3::Z),
-    (Kind::Den, Vec3::new(-20.5, 0.0, -5.0), Vec3::X),
+const ARENA: f32 = 91.0;
+/// I nidi del campo prova: che nido è, dove sta, da che parte guarda l'ingresso.
+pub const NESTS: [(Kind, Vec3, Vec3); 3] = [
+    (Kind::Womb, Vec3::new(0.0, 0.0, -60.0), Vec3::Z),
+    (Kind::Ossuary, Vec3::new(-56.0, 0.0, 26.0), Vec3::X),
+    (Kind::Crypt, Vec3::new(54.0, 0.0, 34.0), Vec3::NEG_X),
 ];
 /// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
 const LIGHT: f32 = 14.0;
@@ -353,8 +352,6 @@ pub enum Target {
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
-    /// Nido e sacca.
-    Sac(usize, usize),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -376,6 +373,9 @@ pub struct World {
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
     pub soil: Soil,
+    pub paths: path::Paths,
+    /// Meta del giocatore automatico: le strade portano anche lì.
+    pub beacon: Option<Vec3>,
     /// Le lastre del terreno nella fisica.
     floor: Vec<ColliderHandle>,
     /// Secondi prima del prossimo rito.
@@ -449,6 +449,8 @@ impl World {
             portals: vec![],
             nests: vec![],
             soil: Soil::default(),
+            paths: Default::default(),
+            beacon: None,
             floor: vec![],
             calm: swarm::CALM,
             props: vec![],
@@ -497,8 +499,8 @@ impl World {
             0.0,
             prop::brick_wall(8.8, 3.6, &[(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)], 3),
         );
-        let pits: Vec<_> = NESTS.iter().filter_map(|n| Some((n.0.pit(n.1, n.2)?, n.0 == Kind::Crypt))).collect();
-        lair::warm(&pits);
+        let lids = NESTS.iter().flat_map(|n| n.0.plan().turn(bevy::math::vec2(n.2.x, n.2.z)).lids());
+        lair::warm(lids.map(|l| l.2).collect());
         for (kind, at, dir) in NESTS {
             w.spawn_nest(kind, at, dir);
         }
@@ -508,6 +510,7 @@ impl World {
 
     /// Mette nella fisica il terreno com'è ora.
     fn lay(&mut self) {
+        self.paths.lay(&self.soil);
         for c in std::mem::take(&mut self.floor) {
             self.phys.remove_collider(c);
         }
@@ -516,14 +519,14 @@ impl World {
             self.floor.push(self.phys.insert_collider(c, None));
         };
         if self.soil.flat() {
-            put(ColliderBuilder::cuboid(80.0, 1.0, 80.0).translation(vec3(0.0, -1.0, 0.0)));
+            put(ColliderBuilder::cuboid(120.0, 1.0, 120.0).translation(vec3(0.0, -1.0, 0.0)));
             return;
         }
         put(self.soil.collider());
         // attorno alla zona coi dislivelli resta piatto
-        let (h, w) = (soil::HALF, 40.0 - soil::HALF * 0.5);
+        let (h, w) = (soil::HALF, 12.0);
         for s in [-1.0, 1.0] {
-            put(ColliderBuilder::cuboid(w, 1.0, 80.0).translation(vec3(s * (h + w), -1.0, 0.0)));
+            put(ColliderBuilder::cuboid(w, 1.0, 120.0).translation(vec3(s * (h + w), -1.0, 0.0)));
             put(ColliderBuilder::cuboid(h, 1.0, w).translation(vec3(0.0, -1.0, s * (h + w))));
         }
     }
@@ -597,7 +600,7 @@ impl World {
             let who = self.nearest(self.pack[i].pos);
             let target = self.players[who].pos;
             let f = &mut self.pack[i];
-            let target = self.soil.route(f.pos, target);
+            let target = self.paths.way(f.pos, target, who);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             self.wound(who, out);
@@ -651,7 +654,6 @@ impl World {
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
-            .chain(self.nests.iter().flat_map(|n| n.sacs.iter().filter(|s| s.alive).map(|s| &s.body)))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -669,6 +671,8 @@ impl World {
             self.fire(i, inp, &mut out);
         }
 
+        let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
+        self.paths.update(goals, &self.props, self.tick);
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
@@ -1053,9 +1057,6 @@ impl World {
                 best = (t, Target::Hoarder(i, b), n, m);
             }
         }
-        if let Some((t, (i, k), n, m)) = self.ray_sacs(o, d, best.0) {
-            best = (t, Target::Sac(i, k), n, m);
-        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
@@ -1138,7 +1139,7 @@ impl World {
                 heavy,
                 hit: matches!(
                     target,
-                    Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_) | Target::Sac(..)
+                    Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
                 ),
             });
         }
@@ -1189,12 +1190,6 @@ impl World {
             Target::Chunk(c) => {
                 self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
-            }
-            Target::Sac(i, k) => {
-                if shot.heat == 0.0 {
-                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
-                }
-                self.hit_sac((i, k), at, dir, shot, out);
             }
             Target::Ground if shot.heat > 0.0 => {}
             Target::Ground if self.dirt(at) > 0.0 => {
@@ -1271,11 +1266,6 @@ impl World {
         }
         self.blast_swarm(at, &BLAST, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
-        let sacs: Vec<_> = self.all_sacs().map(|(k, s)| (k, s.center(), s.size)).collect();
-        for (k, c, _) in sacs.into_iter().filter(|s| s.1.distance(at) < 1.2 + 0.6 * s.2) {
-            let d = (c - at).normalize_or(Vec3::Y);
-            self.hit_sac(k, c - d * 0.45, d, &BLAST, out);
-        }
         self.blast_hoard(at, out);
         for p in &mut self.players {
             let d = p.pos + Vec3::Y - at;

@@ -30,6 +30,8 @@ pub struct Prop {
     roots: Vec<usize>,
     /// Roba bassa del nido: chi ci è nato la scavalca invece di girarci attorno.
     pub low: bool,
+    /// Brandelli appesi: ci si passa attraverso, ma si possono colpire.
+    pub soft: bool,
 }
 
 /// Esito del controllo di stabilità.
@@ -58,6 +60,7 @@ impl Prop {
             flowing: false,
             roots: vec![],
             low: false,
+            soft: false,
         }
     }
     /// Segna i cubetti che stanno sotto la quota del terreno: reggono quanto quelli della base.
@@ -75,6 +78,9 @@ impl Prop {
 
     /// Quanto e verso dove spingere un cilindro fuori dalla struttura, e quanti cubetti tocca.
     pub fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
+        if self.soft {
+            return None;
+        }
         let g = &self.body.grid;
         let p = self.body.pose.inverse_transform_point(pos);
         let a = ((p - g.origin - r) / g.size).floor().as_ivec3();
@@ -102,6 +108,9 @@ impl Prop {
 
     /// Quanto è alto ciò su cui poggiano i piedi, tra `lo` e `hi` sopra `pos` (coordinate del mondo).
     pub fn floor(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<f32> {
+        if self.soft {
+            return None;
+        }
         let g = &self.body.grid;
         let p = self.body.pose.inverse_transform_point(pos) - g.origin;
         let (a, b) = (((p - r) / g.size).floor().as_ivec3(), ((p + r) / g.size).ceil().as_ivec3());

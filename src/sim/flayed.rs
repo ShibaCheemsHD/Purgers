@@ -116,7 +116,7 @@ pub(super) fn meat(d: f32, wave: f32, pull: f32, muscle: u8) -> u8 {
     }
 }
 
-fn body(p: Vec3) -> (u8, f32) {
+pub(super) fn body(p: Vec3) -> (u8, f32) {
     let q = vec3(p.x.abs(), p.y, p.z);
     // massa bassa e larga: spalle gonfie, vita stretta, anche
     let trunk = ell(p, vec3(0.0, 0.03, -0.10), vec3(0.37, 0.235, 0.50));

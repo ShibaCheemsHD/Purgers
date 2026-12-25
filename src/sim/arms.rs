@@ -359,11 +359,10 @@ impl World {
                 }
             }
         }
-        // il resto lo trova un raggio per volta: sacche, portali, muri, macerie
+        // il resto lo trova un raggio per volta: telai, portali, muri, macerie
         let d = (across * 2.0 + Vec3::Y * (high(2.0) - o.y)).normalize_or(across);
         let (t, target, n, m) = self.raycast(o, d, REACH);
         let key = |t: &Target| match t {
-            Target::Sac(i, k) => Some((u32::MAX - (*i * 16 + *k) as u32, 2)),
             Target::Portal(k) => Some((u32::MAX - 400 - *k as u32, 2)),
             Target::Prop(k) => Some((u32::MAX - 1000 - *k as u32, 3)),
             Target::Chunk(k) => Some((self.chunks[*k].body.id, 1)),
@@ -393,7 +392,7 @@ impl World {
                     Target::Flayed(..) => 1.1,
                     Target::Flea(..) => 0.4,
                     Target::Chunk(_) => 0.5,
-                    Target::Prop(_) | Target::Sac(..) => 0.35,
+                    Target::Prop(_) => 0.35,
                     _ => return,
                 };
             left.power *= 0.8;

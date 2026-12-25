@@ -3,21 +3,26 @@ use super::{Arm, Input, World, voxel::hash3};
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 
 /// Cosa preme al passo `t` chi assalta il nido `k`.
-pub fn play(w: &World, k: usize, t: u32, seed: i32) -> Input {
+pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
     // un numero fra 0 e 1 che cambia ogni `every` passi
     let h = |s: i32, every: u32| hash3(IVec3::new((t / every) as i32, k as i32, 1), (seed * 31 + s) as u32);
     let p = w.players[0].pos;
     let eye = p + Vec3::Y * 1.62;
     let near = |v: &mut dyn Iterator<Item = Vec3>| v.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
+    // gira di stanza in stanza, un quarto di minuto per una
+    let plan = &w.nests[k].plan;
+    let stop = plan.rooms[(t / 900 + seed as u32) as usize % plan.rooms.len()].at;
+    let spot = w.nests[k].at + vec3(stop.x, 0.0, stop.y);
+    w.beacon = Some(spot);
     let nest = &w.nests[k];
     let foe = near(&mut w.pack.iter().map(|f| f.center()).chain(w.hoard.iter().map(|h| h.center())));
-    let sac = near(&mut nest.sacs.iter().filter(|s| s.alive).map(|s| s.center()));
-    let goal = w.soil.route(p, nest.at + vec3(h(1, 90) - 0.5, 0.0, h(2, 90) - 0.5) * 12.0);
-    // un po' ai nemici, un po' alle sacche, un po' dove capita: terreno, volta, costole
+    let loom = near(&mut nest.looms.iter().filter(|s| s.alive).map(|s| s.center()));
+    let goal = w.paths.way(p, spot, w.players.len());
+    // un po' ai nemici, un po' ai telai, un po' dove capita: terreno, volta, costole
     let any = p + vec3(h(4, 20) * 8.0 - 4.0, h(14, 20) * 4.0 - 0.5, h(5, 20) * 8.0 - 4.0);
     let to = match h(3, 40) {
         r if r < 0.35 => foe,
-        r if r < 0.7 => sac,
+        r if r < 0.7 => loom,
         _ => None,
     };
     let ray_d = (to.unwrap_or(any) - eye).normalize_or(Vec3::NEG_Z);

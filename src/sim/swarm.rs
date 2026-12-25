@@ -626,7 +626,7 @@ impl World {
             let target = self.players[who].pos;
             let f = &mut self.fleas[i];
             // tra dentro e fuori di una buca si passa dalla rampa
-            let way = self.soil.route(f.pos, target);
+            let way = self.paths.way(f.pos, target, who);
             if way != target && !matches!(f.goal, Goal::Stake(_)) {
                 f.goal = Goal::Ring(way);
             }

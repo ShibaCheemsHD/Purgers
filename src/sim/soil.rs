@@ -3,58 +3,67 @@
 //! Chi cammina, i raggi, lo sporco e la fisica leggono tutti la stessa quota.
 use super::prop::Prop;
 use super::voxel::hash3;
-use super::{ARENA, WallProbe};
+use super::WallProbe;
 use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
+use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
 pub const GRAIN: f32 = 0.25;
-pub const HALF: f32 = 34.0;
+pub const HALF: f32 = 96.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
 /// Pendenza (metri di salita per metro) oltre la quale non ci si sta in piedi.
 pub const STEEP: f32 = 1.15;
 
-/// Una buca rotonda con una rampa sola.
+/// Uno scavo: una stanza rotonda o un corridoio che ne unisce due. Più scavi vicini diventano un nido solo.
 #[derive(Clone, Copy, Debug)]
-pub struct Pit {
-    /// Centro, a quota zero.
-    pub at: Vec3,
-    pub r: f32,
-    pub deep: f32,
-    /// Verso in cui esce la rampa, quanto è lunga e quanto è larga.
-    pub dir: Vec3,
-    pub run: f32,
-    pub wide: f32,
+pub enum Dig {
+    Room { at: Vec2, r: f32, deep: f32 },
+    /// Da `a` a `b`, profondo `deep` ai due capi. Con zero a un capo è una rampa che esce.
+    Way { a: Vec2, b: Vec2, deep: (f32, f32), wide: f32 },
 }
-impl Pit {
-    pub fn mouth(&self) -> Vec3 {
-        self.at + self.dir * (self.r + self.run)
+
+fn soft(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+impl Dig {
+    /// Quanto un punto è dentro (positivo) o fuori, in metri dal bordo, e quanto è profondo lì il fondo.
+    pub fn inside(&self, p: Vec2) -> (f32, f32) {
+        match *self {
+            Dig::Room { at, r, deep } => {
+                let q = p - at;
+                let a = q.y.atan2(q.x);
+                // mai un cerchio perfetto: lobi larghi, più marcati nelle stanze grandi
+                let k = r * 0.055;
+                let edge = r + k * ((a * 3.0 + at.x).sin() + 0.6 * (a * 5.0 + at.y).sin() + 0.35 * (a * 9.0).sin());
+                (edge - q.length(), deep)
+            }
+            Dig::Way { a, b, deep, wide } => {
+                let long = a.distance(b);
+                let dir = (b - a) / long;
+                let u = (p - a).dot(dir);
+                let t = (u / long).clamp(0.0, 1.0);
+                // serpeggia, ma ai capi sta dove deve stare
+                let bend = 0.75 * (t * PI).sin() * (u * 0.55 + a.x + b.y).sin();
+                let v = (p - a).perp_dot(dir) + bend;
+                let edge = wide * 0.5 + 0.22 * (u * 1.3 + v.signum()).sin() + 0.16 * (u * 3.1 - v.signum() * 2.0).sin();
+                let over = (-u).max(u - long).max(0.0);
+                (edge - v.abs() - over, deep.0 + (deep.1 - deep.0) * t)
+            }
+        }
     }
-    fn split(&self, p: Vec3) -> (f32, f32) {
-        let q = p - self.at;
-        (q.dot(self.dir), q.dot(self.dir.cross(Vec3::Y)))
+    /// Angoli del rettangolo che contiene lo scavo.
+    fn bounds(&self) -> (Vec2, Vec2) {
+        match *self {
+            Dig::Room { at, r, .. } => (at - r * 1.2, at + r * 1.2),
+            Dig::Way { a, b, wide, .. } => (a.min(b) - wide, a.max(b) + wide),
+        }
     }
-    /// Dentro la buca o sulla rampa.
-    fn holds(&self, p: Vec3) -> bool {
-        let (u, v) = self.split(p);
-        p.y < -0.6 && (vec2(u, v).length() < self.r + 0.6 || u > 0.0 && u < self.r + self.run && v.abs() < self.wide)
-    }
-    fn depth(&self, p: Vec3) -> f32 {
-        let (u, v) = self.split(p);
-        let a = v.atan2(u);
-        let rough = 0.35 * (a * 5.0 + 1.0).sin() + 0.25 * (a * 9.0).sin();
-        let soft = |x: f32| {
-            let x = x.clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
-        };
-        let hole = self.deep * soft((self.r + rough * 0.6 - vec2(u, v).length()) / 1.5);
-        let side = soft(
-            (self.wide * 0.5 + 0.9 + 0.22 * (u * 1.3 + v.signum()).sin() + 0.16 * (u * 3.1 - v.signum() * 2.0).sin()
-                - v.abs())
-                / 0.9,
-        );
-        let fall = 1.0 - ((u - (self.r - 1.6)) / (self.run + 1.6)).clamp(0.0, 1.0);
-        let ramp = if u > 0.0 { self.deep * fall * side } else { 0.0 };
-        hole.max(ramp)
+    fn depth(&self, p: Vec2) -> f32 {
+        let (d, deep) = self.inside(p);
+        // la parete: quasi verticale, un po' più dolce dove è alta
+        deep * soft((d + 0.35) / (0.55 + 0.17 * deep))
     }
 }
 
@@ -63,7 +72,8 @@ pub struct Soil {
     /// Quote dei nodi; vuoto finché è tutto piatto.
     high: Vec<f32>,
     top: f32,
-    pub pits: Vec<Pit>,
+    /// Cambia a ogni scavo o collina.
+    pub rev: usize,
 }
 
 /// Rumore liscio, 0..1.
@@ -80,32 +90,48 @@ impl Soil {
     pub fn flat(&self) -> bool {
         self.high.is_empty()
     }
-    fn change(&mut self, f: impl Fn(Vec3, f32) -> f32) {
+    /// Cambia le quote nel rettangolo tra `lo` e `hi`.
+    fn change(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32) {
         if self.high.is_empty() {
             self.high = vec![0.0; NODES * NODES];
         }
-        for (i, h) in self.high.iter_mut().enumerate() {
-            let p = vec3((i % NODES) as f32 * GRAIN - HALF, 0.0, (i / NODES) as f32 * GRAIN - HALF);
-            *h = f(p, *h);
+        let cell = |v: f32| (((v + HALF) / GRAIN).max(0.0) as usize).min(NODES - 1);
+        for z in cell(lo.y)..=cell(hi.y) {
+            for x in cell(lo.x)..=cell(hi.x) {
+                let h = &mut self.high[x + z * NODES];
+                *h = f(vec2(x as f32, z as f32) * GRAIN - HALF, *h);
+                self.top = self.top.max(*h);
+            }
         }
-        self.top = self.high.iter().copied().fold(0.0, f32::max);
+        self.rev += 1;
     }
-    pub fn dig(&mut self, pit: Pit) {
-        self.change(|p, h| {
-            let d = pit.depth(p);
-            // il fondo non è una pista: gobbe basse
-            let bumps = 0.16 * (lump(vec2(p.x, p.z) * 0.9, 31) - 0.5) * (d / pit.deep).powi(2);
-            if d > 0.0 { h.min(-d + bumps) } else { h }
+    /// Scava un nido intero. Attorno agli scavi scoperti resta un argine di terra smossa.
+    pub fn dig(&mut self, digs: &[Dig], open: impl Fn(usize) -> bool) {
+        let (lo, hi) = digs.iter().map(Dig::bounds).fold((Vec2::MAX, Vec2::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        self.change(lo - 5.0, hi + 5.0, |p, h| {
+            let d = digs.iter().map(|d| d.depth(p)).fold(0.0, f32::max);
+            if d > 0.0 {
+                // il fondo non è una pista: gobbe basse
+                let bumps = 0.34 * (lump(p * 0.55, 31) - 0.5) + 0.14 * (lump(p * 1.4, 32) - 0.5);
+                return h.min(-d + bumps * (d / 3.0).min(1.0));
+            }
+            let near = digs.iter().enumerate().map(|(k, g)| {
+                let (d, deep) = g.inside(p);
+                (-d - 0.35, if open(k) { deep } else { 0.0 })
+            });
+            let (far, deep) = near.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            let k = (far / 4.0).clamp(0.0, 1.0);
+            // dove passa una rampa l'argine si abbassa con lei
+            let rim = 1.15 * soft((deep - 0.6) / 2.6) * (0.55 + 0.9 * lump(p * 0.45, 33));
+            h + rim * soft(k * 4.0) * (1.0 - soft((k - 0.25) / 0.75))
         });
-        self.pits.push(pit);
     }
     /// Collina larga `r` alla base, con la cima piana.
-    pub fn raise(&mut self, at: Vec3, r: f32, high: f32) {
-        self.change(|p, h| {
-            let q = vec2(p.x - at.x, p.z - at.z);
-            let edge = r * (0.92 + 0.10 * (q.y.atan2(q.x) * 4.0).sin());
-            let x = ((edge - q.length()) / (r * 0.5)).clamp(0.0, 1.0);
-            h + high * x * x * (3.0 - 2.0 * x)
+    pub fn raise(&mut self, at: Vec2, r: f32, high: f32) {
+        self.change(at - r * 1.1, at + r * 1.1, |p, h| {
+            let q = p - at;
+            let edge = r * (0.92 + 0.10 * (q.y.atan2(q.x) * 4.0 + at.x).sin());
+            h + high * soft((edge - q.length()) / (r * 0.5).max(high * 1.9))
         });
     }
 
@@ -195,40 +221,6 @@ impl Soil {
             t += (h * 0.22).clamp(0.05, 1.8);
         }
         None
-    }
-
-    /// Per andare da dentro a fuori di una buca, o viceversa, si passa dalla rampa: la prossima tappa.
-    pub fn route(&self, from: Vec3, to: Vec3) -> Vec3 {
-        let hole = |p: Vec3| self.pits.iter().position(|q| q.holds(p));
-        let (a, b) = (hole(from), hole(to));
-        if a == b {
-            return to;
-        }
-        if let Some(q) = a.map(|k| &self.pits[k]) {
-            // prima il piede della rampa, poi su fino in cima e oltre
-            let (u, v) = q.split(from);
-            if u > q.r - 2.2 && v.abs() < q.wide { q.at + q.dir * (u + 7.0) } else { q.at + q.dir * (q.r + 1.8) }
-        } else {
-            let q = &self.pits[b.unwrap()];
-            let (u, v) = q.split(from);
-            if u > q.r + q.run - 2.0 && v.abs() < 2.4 || u > q.r - 1.0 && v.abs() < q.wide * 0.5 + 0.6 && from.y < -0.3
-            {
-                // lungo l'asse della rampa, per non strusciare sui lati
-                return q.at + q.dir * (u - 7.0).max(0.0);
-            }
-            let door = q.mouth() + q.dir * 1.2;
-            let side = vec3(from.x - q.at.x, 0.0, from.z - q.at.z);
-            // dall'altra parte ci gira attorno
-            let turn = side.angle_between(q.dir);
-            if turn < 0.7 && u > q.r {
-                return door;
-            }
-            let s = if v > 0.0 { 1.0 } else { -1.0 };
-            let across = q.dir.cross(Vec3::Y);
-            let a = (turn - 0.6).max(0.0);
-            let next = q.at + (q.dir * a.cos() + across * a.sin() * s) * (q.r + 2.6 + (0.8 - a).max(0.0) * 6.0);
-            next.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA))
-        }
     }
 }
 

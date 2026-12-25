@@ -60,7 +60,7 @@ fn rest(k: usize) -> Vec3 {
 
 // ---------------------------------------------------------------------- forma
 
-fn body(p: Vec3) -> (u8, f32) {
+pub(super) fn body(p: Vec3) -> (u8, f32) {
     let q = vec3(p.x.abs(), p.y, p.z);
     // gobba alta dietro, testa bassa davanti
     let rear = ell(p, vec3(0.0, 0.035, 0.085), vec3(0.108, 0.135, 0.165));

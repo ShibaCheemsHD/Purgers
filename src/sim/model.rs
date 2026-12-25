@@ -11,6 +11,25 @@ pub fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
     let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
     p.distance(a.lerp(b, t)) - (ra + (rb - ra) * t)
 }
+/// Tubo curvo da `a` a `c` passando vicino a `b`. Restituisce anche a che punto è, 0..1.
+pub fn tube(p: Vec3, a: Vec3, b: Vec3, c: Vec3, ra: f32, rb: f32) -> (f32, f32) {
+    const N: usize = 9;
+    let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
+    let mut best = (f32::MAX, 0.0);
+    let mut from = a;
+    for k in 0..N {
+        let to = at((k + 1) as f32 / N as f32);
+        let e = to - from;
+        let u = ((p - from).dot(e) / e.length_squared()).clamp(0.0, 1.0);
+        let t = (k as f32 + u) / N as f32;
+        let d = p.distance(from + e * u) - (ra + (rb - ra) * t);
+        if d < best.0 {
+            best = (d, t);
+        }
+        from = to;
+    }
+    best
+}
 /// Unione morbida: le due forme si raccordano su una larghezza `k`.
 pub fn blend(a: f32, b: f32, k: f32) -> f32 {
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);

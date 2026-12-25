@@ -1,0 +1,327 @@
+//! Le piante dei nidi: stanze, gallerie, rampe, volte, e dove stanno i telai.
+//!
+//! Qui ci sono solo numeri. Le coordinate sono in metri dal centro del nido, con l'ingresso principale verso +y;
+//! `Plan::turn` le gira. Riempire le stanze è compito di `nest.rs`.
+use super::lair::Lid;
+use super::loom::{GREAT, PLAIN, SMALL};
+use super::nest::Kind;
+use super::soil::Dig;
+use bevy::math::{Vec2, vec2};
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Room {
+    pub at: Vec2,
+    pub r: f32,
+    /// Zero se è uno spiazzo in superficie.
+    pub deep: f32,
+    /// Coperta da una volta, con tante colonne.
+    pub lid: Option<usize>,
+}
+
+/// Dove finisce una galleria: in una stanza o all'aperto.
+#[derive(Clone, Copy, Debug)]
+pub enum End {
+    In(usize),
+    Out(Vec2),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Way {
+    pub from: usize,
+    pub to: End,
+    pub wide: f32,
+    pub lid: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub rooms: Vec<Room>,
+    pub ways: Vec<Way>,
+    /// Stanza, angolo in gradi visto dal centro della stanza, taglia. Guardano verso il centro.
+    pub looms: Vec<(usize, f32, f32)>,
+    /// Telai messi a mano: dove, verso dove guardano, taglia.
+    pub free: Vec<(Vec2, Vec2, f32)>,
+    /// Collinette: dove, quanto larghe, quanto alte.
+    pub hills: Vec<(Vec2, f32, f32)>,
+}
+
+fn room(x: f32, y: f32, r: f32, deep: f32) -> Room {
+    Room { at: vec2(x, y), r, deep, lid: None }
+}
+fn under(x: f32, y: f32, r: f32, deep: f32, posts: usize) -> Room {
+    Room { at: vec2(x, y), r, deep, lid: Some(posts) }
+}
+fn way(from: usize, to: usize, wide: f32, lid: bool) -> Way {
+    Way { from, to: End::In(to), wide, lid }
+}
+fn ramp(from: usize, x: f32, y: f32, wide: f32) -> Way {
+    Way { from, to: End::Out(vec2(x, y)), wide, lid: false }
+}
+
+impl Kind {
+    pub fn plan(self) -> Plan {
+        match self {
+            // sette stanze in anello attorno a una caverna: largo novanta metri
+            Kind::Womb => Plan {
+                rooms: vec![
+                    under(0.0, 0.0, 10.0, 6.4, 6),
+                    room(-24.0, -7.0, 6.6, 4.6),
+                    room(-38.5, 6.0, 5.2, 2.7),
+                    under(-9.0, -20.0, 5.6, 5.0, 0),
+                    room(23.5, 6.0, 7.2, 4.6),
+                    under(39.0, -6.0, 5.6, 3.4, 0),
+                    room(3.0, 20.5, 5.4, 4.2),
+                ],
+                ways: vec![
+                    ramp(6, 6.0, 35.0, 4.6),
+                    way(0, 1, 4.4, true),
+                    way(1, 2, 4.0, false),
+                    way(1, 3, 3.8, true),
+                    way(3, 0, 4.0, true),
+                    way(0, 4, 4.4, true),
+                    way(4, 5, 4.0, false),
+                    way(0, 6, 4.4, false),
+                    way(6, 4, 3.8, false),
+                    ramp(2, -50.0, 14.0, 4.0),
+                    ramp(5, 51.5, -14.0, 4.0),
+                ],
+                looms: vec![
+                    (0, 284.0, GREAT),
+                    (0, 333.0, PLAIN),
+                    (0, 140.0, PLAIN),
+                    (0, 48.0, SMALL),
+                    (1, 232.0, PLAIN),
+                    (1, 76.0, SMALL),
+                    (2, 230.0, PLAIN),
+                    (3, 270.0, PLAIN),
+                    (3, 345.0, SMALL),
+                    (4, 258.0, PLAIN),
+                    (4, 72.0, PLAIN),
+                    (4, 18.0, SMALL),
+                    (5, 232.0, PLAIN),
+                    (5, 54.0, SMALL),
+                    (6, 172.0, SMALL),
+                ],
+                free: vec![],
+                hills: vec![],
+            },
+            // la carcassa di una bestia: cranio, navata di costole, due spiazzi con le guglie, la coda
+            Kind::Ossuary => Plan {
+                rooms: vec![
+                    room(0.0, -1.0, 10.0, 0.0),
+                    room(16.0, 3.0, 7.5, 0.0),
+                    room(-16.0, -4.0, 7.5, 0.0),
+                    room(-3.0, -21.0, 6.5, 0.0),
+                ],
+                ways: vec![
+                    Way { from: 0, to: End::Out(vec2(0.0, 20.0)), wide: 4.0, lid: false },
+                    way(0, 1, 4.0, false),
+                    way(0, 2, 4.0, false),
+                    way(0, 3, 4.0, false),
+                ],
+                looms: vec![
+                    (1, 55.0, PLAIN),
+                    (1, 300.0, SMALL),
+                    (2, 125.0, PLAIN),
+                    (2, 245.0, PLAIN),
+                    (3, 200.0, PLAIN),
+                    (3, 320.0, SMALL),
+                ],
+                free: vec![
+                    (vec2(0.0, -10.0), vec2(0.0, 1.0), GREAT),
+                    (vec2(-2.3, 3.0), vec2(1.0, 0.0), SMALL),
+                    (vec2(2.3, -2.5), vec2(-1.0, 0.0), SMALL),
+                ],
+                hills: vec![
+                    (vec2(0.0, -2.0), 34.0, 1.7),
+                    (vec2(24.0, -7.0), 5.0, 2.0),
+                    (vec2(-24.0, 5.0), 5.5, 2.3),
+                    (vec2(-10.0, 13.0), 4.2, 1.5),
+                    (vec2(11.0, -13.5), 4.6, 1.8),
+                    (vec2(12.0, 15.0), 4.0, 1.3),
+                ],
+            },
+            // una caverna sola molto grande, con due stanze di lato
+            Kind::Crypt => Plan {
+                rooms: vec![
+                    under(0.0, 0.0, 11.0, 6.0, 6),
+                    under(-19.0, -7.5, 5.8, 4.6, 0),
+                    room(16.0, -13.0, 6.4, 4.6),
+                ],
+                ways: vec![
+                    ramp(0, 0.0, 25.0, 4.8),
+                    way(0, 1, 4.0, true),
+                    way(0, 2, 4.0, false),
+                    ramp(2, 26.0, -24.5, 4.0),
+                ],
+                looms: vec![
+                    (0, 262.0, GREAT),
+                    (0, 165.0, PLAIN),
+                    (0, 5.0, PLAIN),
+                    (0, 128.0, SMALL),
+                    (0, 50.0, SMALL),
+                    (1, 215.0, PLAIN),
+                    (1, 110.0, SMALL),
+                    (2, 235.0, PLAIN),
+                    (2, 45.0, SMALL),
+                ],
+                free: vec![],
+                hills: vec![],
+            },
+        }
+    }
+}
+
+fn unit(deg: f32) -> Vec2 {
+    Vec2::from_angle(deg.to_radians())
+}
+
+impl Plan {
+    /// Gira la pianta: l'ingresso, che era verso +y, guarda verso `dir`.
+    pub fn turn(mut self, dir: Vec2) -> Plan {
+        let q = Vec2::from_angle(dir.to_angle() - FRAC_PI_2);
+        let by = q.to_angle().to_degrees();
+        self.rooms.iter_mut().for_each(|r| r.at = q.rotate(r.at));
+        for w in &mut self.ways {
+            if let End::Out(p) = &mut w.to {
+                *p = q.rotate(*p);
+            }
+        }
+        self.looms.iter_mut().for_each(|l| l.1 += by);
+        self.free.iter_mut().for_each(|l| (l.0, l.1) = (q.rotate(l.0), q.rotate(l.1)));
+        self.hills.iter_mut().for_each(|h| h.0 = q.rotate(h.0));
+        self
+    }
+    pub fn loom(&self, (k, a, size): (usize, f32, f32)) -> (Vec2, Vec2, f32) {
+        let r = &self.rooms[k];
+        // le ossa stanno a un passo dalla parete
+        let far = r.r - if r.deep > 0.0 { 1.25 + 0.75 * size } else { 1.4 };
+        (r.at + unit(a) * far, -unit(a), size)
+    }
+    pub fn all_looms(&self) -> Vec<(Vec2, Vec2, f32)> {
+        self.free.iter().copied().chain(self.looms.iter().map(|l| self.loom(*l))).collect()
+    }
+    /// I due capi di una galleria, sul bordo delle stanze, e quanto sono profondi.
+    pub fn span(&self, w: &Way) -> (Vec2, Vec2, (f32, f32)) {
+        let a = &self.rooms[w.from];
+        let (to, r, deep) = match w.to {
+            End::In(k) => (self.rooms[k].at, self.rooms[k].r, self.rooms[k].deep),
+            End::Out(p) => (p, 1.0, 0.0),
+        };
+        let d = (to - a.at).normalize();
+        (a.at + d * (a.r - 1.0), to - d * (r - 1.0), (a.deep, deep))
+    }
+    /// Gli scavi, nell'ordine stanze poi gallerie, e se restano scoperti. Coordinate del mondo.
+    pub fn digs(&self, at: Vec2) -> Vec<(Dig, bool)> {
+        let rooms = self.rooms.iter().filter(|r| r.deep > 0.0);
+        let rooms = rooms.map(|r| (Dig::Room { at: at + r.at, r: r.r, deep: r.deep }, r.lid.is_none()));
+        let ways = self.ways.iter().filter(|w| self.rooms[w.from].deep > 0.0).map(|w| {
+            let (a, b, deep) = self.span(w);
+            (Dig::Way { a: at + a, b: at + b, deep, wide: w.wide }, !w.lid)
+        });
+        rooms.chain(ways).collect()
+    }
+    /// Le volte: dove sta il centro, di quanto è girata, com'è.
+    pub fn lids(&self) -> Vec<(Vec2, f32, Lid)> {
+        let mut out = vec![];
+        for (k, r) in self.rooms.iter().enumerate() {
+            let Some(n) = r.lid else { continue };
+            // le colonne a metà raggio, sfalsate rispetto alle gallerie
+            let ring = (0..n).map(|i| {
+                let a = 25.0 + 360.0 * i as f32 / n as f32 + 9.0 * (i as f32 * 2.1).sin();
+                unit(a) * r.r * (0.50 + 0.06 * (i as f32 * 1.7).cos())
+            });
+            let hole = |a: f32, far: f32, w: f32| (unit(a) * r.r * far, w);
+            let holes = if n > 0 {
+                vec![hole(200.0, 0.16, 0.95), hole(100.0, 0.78, 0.6), hole(320.0, 0.76, 0.7)]
+            } else {
+                vec![hole(70.0 + 50.0 * k as f32, 0.30, 0.6)]
+            };
+            let lid = Lid { long: 0.0, wide: r.r * 1.08 + 1.3, deep: r.deep, posts: ring.collect(), holes, seed: k as u32 };
+            out.push((r.at, 0.0, lid));
+        }
+        for (k, w) in self.ways.iter().enumerate().filter(|w| w.1.lid) {
+            let (a, b, _) = self.span(w);
+            let (long, d) = (a.distance(b) * 0.5, (b - a).normalize());
+            let wide = w.wide * 0.5 + 2.0;
+            let lid = Lid {
+                long: (long - wide * 0.35).max(0.5),
+                wide,
+                deep: 0.0,
+                posts: vec![],
+                holes: if long > 4.5 { vec![(vec2(long * 0.35, 0.3), 0.5)] } else { vec![] },
+                seed: 20 + k as u32,
+            };
+            out.push(((a + b) * 0.5, -d.y.atan2(d.x), lid));
+        }
+        out
+    }
+    /// Quanto un punto è dentro il nido: metri dal bordo, positivi dentro. Il secondo dice se è una stanza.
+    pub fn inside(&self, p: Vec2) -> (f32, bool) {
+        let mut best = (f32::MIN, false);
+        for r in &self.rooms {
+            let (d, _) = Dig::Room { at: r.at, r: r.r, deep: 1.0 }.inside(p);
+            if d > best.0 {
+                best = (d, true);
+            }
+        }
+        for w in &self.ways {
+            let (a, b, deep) = self.span(w);
+            let (d, _) = Dig::Way { a, b, deep, wide: w.wide }.inside(p);
+            if d > best.0 {
+                best = (d, false);
+            }
+        }
+        best
+    }
+    /// La strada più breve, di stanza in stanza, da `k` alla stanza centrale: i punti da toccare.
+    pub fn home(&self, k: usize) -> Vec<Vec2> {
+        let mut from = vec![None; self.rooms.len()];
+        let mut todo = std::collections::VecDeque::from([0]);
+        while let Some(i) = todo.pop_front() {
+            for w in &self.ways {
+                let End::In(j) = w.to else { continue };
+                let next = if w.from == i { j } else if j == i { w.from } else { continue };
+                if next != 0 && from[next].is_none() {
+                    from[next] = Some((i, w));
+                    todo.push_back(next);
+                }
+            }
+        }
+        let (mut at, mut out) = (k, vec![]);
+        while let Some((next, w)) = from[at] {
+            let (a, b, _) = self.span(w);
+            out.extend(if w.from == at { [a, b] } else { [b, a] });
+            at = next;
+        }
+        out.push(self.rooms[0].at);
+        out
+    }
+    /// In che stanza sta un punto, o la più vicina.
+    pub fn room_of(&self, p: Vec2) -> usize {
+        let d = |k: &usize| self.rooms[*k].at.distance(p) - self.rooms[*k].r;
+        (0..self.rooms.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap()
+    }
+    /// Distanza dal centro al punto più lontano.
+    pub fn reach(&self) -> f32 {
+        let rooms = self.rooms.iter().map(|r| r.at.length() + r.r);
+        let ways = self.ways.iter().map(|w| self.span(w).1.length());
+        rooms.chain(ways).fold(0.0, f32::max)
+    }
+    /// Angoli da lasciare liberi lungo il muro della stanza `k`: dove si aprono le gallerie, con mezza apertura.
+    pub fn doors(&self, k: usize) -> Vec<(f32, f32)> {
+        let r = &self.rooms[k];
+        let open = |to: Vec2, w: f32| ((to - r.at).to_angle().rem_euclid(TAU), (w * 0.5 + 1.0) / r.r);
+        self.ways
+            .iter()
+            .filter_map(|w| {
+                let (a, b, _) = self.span(w);
+                match w.to {
+                    _ if w.from == k => Some(open(a, w.wide)),
+                    End::In(j) if j == k => Some(open(b, w.wide)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+}

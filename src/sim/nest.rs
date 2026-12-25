@@ -1,75 +1,46 @@
-//! I nidi: sporco che copre il terreno, sacche che lo nutrono e sfornano nemici, ossa e carne attorno.
+//! I nidi: grandi grappoli di stanze e gallerie, coperti di sporco, dove la carne tesse i nemici sui telai.
 //!
-//! Prima si assalta: ogni sacca rotta smette di generare. Poi si purifica: senza sacche lo sporco non ricresce
-//! più, e quando ne resta poco la zona si libera da sola. Finché una sacca è viva, attorno a lei lo sporco torna.
+//! Prima si assalta: ogni telaio crollato smette di generare, e lo sporco della sua zona secca. Poi si purifica:
+//! quando i telai sono giù e lo sporco è poco, la zona si libera da sola. Finché un telaio è in piedi, attorno a
+//! lui lo sporco torna.
 //!
-//! Sono di cinque tipi (`Kind`), tre in superficie e due sotto terra. La taglia di una sacca dice cosa ne esce:
-//! piccola solo pulci, grande solo scorticati. Una sacca appesa cade e scoppia se perde ciò che la regge.
-use super::flayed::{Flayed, flat};
-use super::lair;
-use super::soil::{Pit, Soil, lump};
-use super::voxel::{Grid, mat};
-use super::{Body, DT, Ev, Group, Mode, Out, Shot, Snd, World};
+//! Sono di tre tipi (`Kind`). Le piante stanno in `plan.rs`, le forme in `lair.rs`, i telai in `loom.rs`.
+use super::flayed::flat;
+use super::loom::{self, Loom};
+use super::plan::{End, Plan};
+use super::soil::{Soil, lump};
+use super::voxel::{Grid, hash3, mat};
+use super::{DT, Ev, Out, Snd, World, lair};
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
-use rapier3d::prelude::Pose;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Lato di una casella di sporco, in metri.
 pub const CELL: f32 = 0.25;
 /// Caselle per lato di un riquadro: la grafica rifà solo i riquadri cambiati.
 pub const TILE: usize = 10;
 /// Sporco che può restare: sotto questa parte la zona si libera da sola.
-pub const ENOUGH: f32 = 0.15;
-/// Quanto oltre il suo bordo il nido si accorge di chi arriva; sotto terra sente solo chi gli è sopra o dentro.
-const EARS: f32 = 7.5;
-const DEAF: f32 = 1.5;
-/// Secondi tra un'uscita e l'altra dalla stessa sacca.
-const EVERY: f32 = 6.0;
-/// Vivi oltre i quali il nido aspetta. Le pulci restano sotto le sei: da solo non arriva a un rito.
-const MAX_FLEAS: usize = 5;
-const MAX_FLAYED: usize = 7;
-/// Le tre taglie di sacca.
-const SMALL: f32 = 0.65;
-const GREAT: f32 = 1.45;
+pub const ENOUGH: f32 = 0.40;
+/// Quanto oltre il suo bordo il nido si accorge di chi arriva.
+const EARS: f32 = 7.0;
+/// Dove un telaio è crollato lo sporco secca fino a questa parte, in tanti secondi.
+const DRY: f32 = 0.50;
+const DRYING: f32 = 22.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Covo: due sacche e tre artigli, si pulisce in un attimo.
-    Den,
-    /// Ossario: costole giganti in cerchio, sopra una collina.
+    /// Grembo: sette stanze attorno a una caverna, trincee, gallerie. Il più grande.
+    Womb,
+    /// Ossario: la carcassa di una bestia enorme, in superficie.
     Ossuary,
-    /// Guglia: una torre di carne con le sacche appese. Se la torre cade, cadono anche loro.
-    Spire,
-    /// Tana: una buca piccola sotto una crosta.
-    Burrow,
-    /// Cripta: una caverna grande, la volta poggia su quattro colonne.
+    /// Cripta: una caverna grande retta da colonne, con due stanze di lato.
     Crypt,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
         match self {
-            Kind::Den => "COVO",
+            Kind::Womb => "GREMBO",
             Kind::Ossuary => "OSSARIO",
-            Kind::Spire => "GUGLIA",
-            Kind::Burrow => "TANA",
             Kind::Crypt => "CRIPTA",
-        }
-    }
-    /// Raggio dello sporco.
-    fn reach(self) -> f32 {
-        match self {
-            Kind::Den => 3.4,
-            Kind::Ossuary => 6.6,
-            Kind::Spire => 5.4,
-            Kind::Burrow => 4.6,
-            Kind::Crypt => 8.4,
-        }
-    }
-    pub fn pit(self, at: Vec3, dir: Vec3) -> Option<Pit> {
-        match self {
-            Kind::Burrow => Some(Pit { at, r: 4.2, deep: 3.5, dir, run: 8.5, wide: 2.8 }),
-            Kind::Crypt => Some(Pit { at, r: 7.4, deep: 4.8, dir, run: 9.5, wide: 3.6 }),
-            _ => None,
         }
     }
 }
@@ -87,13 +58,16 @@ pub struct Filth {
     /// Quota del terreno sotto ogni casella.
     low: Vec<f32>,
     total: f32,
+    /// Di quale telaio è la zona, e quanto spessore ci può ancora stare, 0..1.
+    owner: Vec<u8>,
+    room: Vec<f32>,
     /// Cambia quando cambia il riquadro.
     pub revs: Vec<u32>,
 }
 
 impl Filth {
-    fn new(mid: Vec3, reach: f32, under: bool, soil: &Soil, seed: u32) -> Filth {
-        let tiles = (reach * 1.45 * 2.0 / (TILE as f32 * CELL)).ceil() as usize;
+    fn new(mid: Vec3, plan: &Plan, looms: &[Loom], soil: &Soil, seed: u32) -> Filth {
+        let tiles = ((plan.reach() + 3.0) * 2.0 / (TILE as f32 * CELL)).ceil() as usize;
         let side = tiles * TILE;
         let half = side as f32 * CELL * 0.5;
         let at = vec3(mid.x - half, 0.0, mid.z - half);
@@ -102,20 +76,56 @@ impl Filth {
         let full: Vec<f32> = (0..side * side)
             .map(|i| {
                 let q = spot(i) - half;
-                let a = q.y.atan2(q.x);
-                // lingue che si allungano, e qualche chiazza staccata
-                let edge = 1.0 + 0.17 * (a * 3.0 + 0.5).sin() + 0.12 * (a * 7.0 + 2.0).sin();
-                let edge = reach * edge + 1.6 * (lump(q * 0.8, seed + 1) - 0.5);
-                let core = ((edge - q.length()) / 1.4).clamp(0.0, 1.0);
-                let far = q.length() < reach * 1.4;
-                let spot = if far { ((lump(q * 0.9, seed + 5) - 0.76) * 6.0).clamp(0.0, 0.6) } else { 0.0 };
-                let v = core.max(spot) * (0.62 + 0.38 * lump(q * 1.7, seed + 9));
-                // sotto terra non esce dal bordo della buca
-                if v < 0.12 || under && low[i] > -0.5 { 0.0 } else { v }
+                let (d, hall) = plan.inside(q);
+                if d < -1.6 {
+                    return 0.0;
+                }
+                let bare = lump(q * 0.42, seed + 5);
+                // le stanze ne sono piene, nelle gallerie va a chiazze, fuori ne escono lingue
+                let edge = d + 1.7 * (lump(q * 0.8, seed + 1) - 0.62);
+                let gap = if hall { 0.16 } else { 0.42 };
+                let v = (edge / 1.1).clamp(0.0, 1.0) * ((bare - gap) * 5.0).clamp(0.0, 1.0);
+                let v = v * (0.62 + 0.38 * lump(q * 1.7, seed + 9));
+                if v < 0.12 { 0.0 } else { v }
             })
             .collect();
-        let total = full.iter().sum();
-        Filth { at, tiles, side, now: full.clone(), full, low, total, revs: vec![1; tiles * tiles] }
+        let owner = (0..side * side)
+            .map(|i| {
+                let p = at + vec3(spot(i).x, 0.0, spot(i).y);
+                let d = |k: &usize| flat(looms[*k].at - p).length_squared();
+                (0..looms.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0) as u8
+            })
+            .collect();
+        let total = full.iter().sum::<f32>().max(1.0);
+        let room = vec![1.0; looms.len()];
+        Filth { at, tiles, side, now: full.clone(), full, low, total, owner, room, revs: vec![1; tiles * tiles] }
+    }
+
+    /// La zona del telaio `k` secca: lo spessore scende a tutta la zona, poco per volta.
+    fn wither(&mut self, k: usize, by: f32) {
+        self.room[k] = (self.room[k] - by).max(DRY);
+        let most = self.room[k];
+        for i in 0..self.now.len() {
+            if self.owner[i] as usize == k && self.now[i] > self.full[i] * most {
+                self.now[i] = self.full[i] * most;
+                self.touch((i % self.side) as i32, (i / self.side) as i32);
+            }
+        }
+    }
+    /// Il bordo di un riquadro si vede anche da quello accanto.
+    fn touch(&mut self, x: i32, z: i32) {
+        let t = TILE as i32;
+        let mut last = usize::MAX;
+        for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let (a, b) = ((x + dx).div_euclid(t), (z + dz).div_euclid(t));
+            if (0..self.tiles as i32).contains(&a) && (0..self.tiles as i32).contains(&b) {
+                let k = a as usize + b as usize * self.tiles;
+                if k != last {
+                    self.revs[k] = self.revs[k].wrapping_add(1);
+                }
+                last = k;
+            }
+        }
     }
 
     pub fn cell(&self, x: i32, z: i32) -> f32 {
@@ -151,7 +161,7 @@ impl Filth {
                     continue;
                 }
                 let was = self.now[i];
-                let mut v = (was + f(p)).clamp(0.0, self.full[i]);
+                let mut v = (was + f(p)).clamp(0.0, self.full[i] * self.room[self.owner[i] as usize]);
                 if v < was && v < 0.10 {
                     v = 0.0;
                 }
@@ -162,78 +172,66 @@ impl Filth {
                 if v < was {
                     gone.push(p);
                 }
-                // il bordo di un riquadro si vede anche da quello accanto
-                for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
-                    let (a, b) = ((x + dx) / TILE as i32, (z + dz) / TILE as i32);
-                    if (0..self.tiles as i32).contains(&a) && (0..self.tiles as i32).contains(&b) {
-                        let r = &mut self.revs[a as usize + b as usize * self.tiles];
-                        *r = r.wrapping_add(1);
-                    }
-                }
+                self.touch(x, z);
             }
         }
         gone
     }
 }
 
-pub struct Sac {
-    pub body: Body,
-    /// Quanto manca allo scoppio: 1 intera, 0 scoppia.
-    pub pool: f32,
-    pub alive: bool,
-    pub size: f32,
-    /// Verso della bocca: in su se poggia a terra, in giù se pende da un soffitto.
-    up: Vec3,
-    /// Struttura che la regge e il punto in cui è attaccata.
-    hung: Option<(u32, Vec3)>,
-    /// Velocità di caduta, quando ha perso l'appiglio.
-    fall: f32,
-    yaw: f32,
-    /// Secondi alla prossima uscita.
-    pub next: f32,
-    sent: usize,
-    /// Dondolio: posizione e velocità.
-    sway: Vec2,
-    sway_v: Vec2,
+impl Filth {
+    /// Toglie tutto entro `r` dal centro, a qualunque quota.
+    fn fade(&mut self, at: Vec3, r: f32) {
+        for i in 0..self.now.len() {
+            if self.now[i] > 0.0 && flat(self.mid(i) - at).length() < r {
+                self.now[i] = 0.0;
+                self.touch((i % self.side) as i32, (i / self.side) as i32);
+            }
+        }
+    }
 }
-impl Sac {
-    pub fn at(&self) -> Vec3 {
-        self.body.pose.translation
-    }
-    pub fn center(&self) -> Vec3 {
-        self.at() + self.up * 0.62 * self.size
-    }
-    pub fn hangs(&self) -> bool {
-        self.hung.is_some()
-    }
-    fn pose(&self, at: Vec3, tilt: Quat) -> Pose {
-        Pose::from_parts(at, tilt * Quat::from_rotation_arc(Vec3::Y, self.up) * Quat::from_rotation_y(self.yaw))
-    }
+
+/// Un'arteria: dal telaio fino al cuore del nido. Si affloscia quando il telaio cade.
+pub struct Cord {
+    pub loom: usize,
+    /// Tratti: da, a, nelle coordinate del mondo viste dall'alto.
+    pub path: Vec<Vec2>,
+}
+/// Una luce malata: dove, quanto arriva lontano, quanto è forte, e i telai che la tengono accesa.
+pub struct Lamp {
+    pub at: Vec3,
+    pub far: f32,
+    pub power: f32,
+    pub looms: Vec<usize>,
 }
 
 pub struct Nest {
     pub kind: Kind,
-    /// Centro, a terra: per i nidi scavati è il fondo della buca.
+    /// Centro, a terra: per i nidi scavati è il fondo della stanza centrale.
     pub at: Vec3,
-    /// Raggio dello sporco.
+    /// Dal centro al punto più lontano.
     pub reach: f32,
+    pub plan: Plan,
     pub filth: Filth,
-    pub sacs: Vec<Sac>,
+    pub looms: Vec<Loom>,
+    pub cords: Vec<Cord>,
+    pub lamps: Vec<Lamp>,
     pub awake: bool,
     /// Secondi da quando è stato purificato.
     pub pure: Option<f32>,
     /// Le strutture d'osso e di carne, che crollano alla fine.
     pub ribs: Vec<u32>,
-    /// La volta dei nidi scavati, che alla fine si disfa e lascia entrare la luce.
-    pub vault: Option<u32>,
+    /// Le volte, che alla fine si disfano e lasciano entrare la luce.
+    pub vaults: Vec<u32>,
     t: f32,
 }
 impl Nest {
     pub fn alive(&self) -> usize {
-        self.sacs.iter().filter(|s| s.alive).count()
+        self.looms.iter().filter(|s| s.alive).count()
     }
-    pub fn under(&self) -> bool {
-        self.vault.is_some()
+    /// Metri dal bordo del nido, positivi dentro.
+    pub fn inside(&self, p: Vec3) -> f32 {
+        self.plan.inside(vec2(p.x - self.at.x, p.z - self.at.z)).0
     }
 }
 
@@ -241,247 +239,342 @@ impl Nest {
 struct Site<'a> {
     w: &'a mut World,
     at: Vec3,
+    plan: Plan,
     ribs: Vec<u32>,
-    sacs: Vec<Sac>,
+    looms: Vec<Loom>,
+    /// Posti già presi: centro e raggio.
+    taken: Vec<(Vec2, f32)>,
+    seed: u32,
 }
 impl Site<'_> {
-    /// Un punto a terra, in giro attorno al centro.
-    fn spot(&self, a: f32, r: f32) -> Vec3 {
-        self.w.soil.on(self.at + vec3(a.cos(), 0.0, a.sin()) * r)
+    fn on(&self, q: Vec2) -> Vec3 {
+        self.w.soil.on(self.at + vec3(q.x, 0.0, q.y))
+    }
+    fn h(&self, k: usize, s: u32) -> f32 {
+        hash3(IVec3::new(k as i32, 40, s as i32), self.seed)
     }
     /// Una struttura con l'origine della griglia in `foot`, girata di `yaw`, appoggiata in `p`.
-    fn put(&mut self, p: Vec3, foot: Vec3, yaw: f32, g: Grid) -> u32 {
+    fn put(&mut self, p: Vec3, foot: Vec3, yaw: f32, g: Grid) -> usize {
         // affonda un poco, così in pendenza non resta sollevata da un lato
         let sunk = (0.10 * self.w.soil.slope(p).length() / 0.4).min(0.25) + 0.02;
         let corner = p - Quat::from_rotation_y(yaw) * foot - Vec3::Y * sunk;
         let i = self.w.add(corner, yaw, g);
-        let id = self.w.props[i].body.id;
-        self.ribs.push(id);
-        id
+        self.ribs.push(self.w.props[i].body.id);
+        i
     }
-    /// Costola che si curva verso il centro.
-    fn rib(&mut self, a: f32, r: f32, tall: f32, seed: u32) {
-        let p = self.spot(a, r);
-        self.put(p, lair::RIB_FOOT, -a + PI, lair::rib(tall, seed));
+    /// Zanna piantata in `q` che si piega verso `lean`.
+    fn fang(&mut self, q: Vec2, lean: Vec2, tall: f32, seed: u32) {
+        let p = self.on(q);
+        self.put(p, lair::RIB_FOOT, (-lean.y).atan2(lean.x), lair::rib(tall, seed % 6));
     }
-    /// Artiglio che si curva in fuori o di lato, girato di `yaw`.
-    fn claw(&mut self, p: Vec3, yaw: f32, tall: f32, seed: u32) {
-        let p = self.w.soil.on(p);
-        self.put(p, lair::RIB_FOOT, yaw, lair::rib(tall, seed));
+    fn low(&mut self, q: Vec2, foot: Vec3, yaw: f32, g: Grid) {
+        let p = self.on(q);
+        let i = self.put(p, foot, yaw, g);
+        self.w.props[i].low = true;
     }
-    fn spine(&mut self, a: f32, r: f32, turn: f32, seed: u32) {
-        let p = self.spot(a, r);
-        self.put(p, lair::SPINE_MID, -a + turn, lair::spine(seed));
-        self.w.props.last_mut().unwrap().low = true;
+    fn free(&self, q: Vec2, r: f32) -> bool {
+        self.taken.iter().all(|(c, w)| c.distance(q) > w + r)
     }
-    fn eggs(&mut self, a: f32, r: f32, seed: u32) {
-        let p = self.spot(a, r);
-        self.put(p, lair::EGGS_MID, a * 3.1, lair::eggs(seed));
-        self.w.props.last_mut().unwrap().low = true;
+    fn loom(&mut self, (q, out, size): (Vec2, Vec2, f32)) {
+        let k = self.looms.len();
+        let (p, dir) = (self.on(q), vec3(out.x, 0.0, out.y));
+        let mut l = Loom::new(0, p, dir, size, k + self.seed as usize);
+        let i = self.w.add(p - Vec3::Y * 0.10, loom::facing(dir), loom::grid(size, l.weave));
+        l.prop = self.w.props[i].body.id;
+        self.looms.push(l);
+        // davanti serve posto per uscire
+        self.taken.push((q, 1.7 * size));
+        self.taken.push((q + out * 2.0 * size, 1.3 * size));
     }
-    fn wreck(&mut self, a: f32, r: f32, yaw: f32) {
-        let p = self.spot(a, r);
-        self.put(p, lair::WRECK_MID, yaw, lair::wreck());
+
+    /// Una cosa contro la parete, o sul bordo di uno spiazzo: `out` guarda verso il centro.
+    fn dress(&mut self, q: Vec2, out: Vec2, deep: f32, k: usize) {
+        let s = self.seed + k as u32;
+        let back = vec3(out.x, 0.0, out.y);
+        match self.h(k, 1) {
+            v if v < 0.34 => {
+                // costole che seguono la parete, alte quanto lei
+                let tall = if deep > 0.0 { (deep * 0.72).clamp(2.0, 4.0) } else { 2.2 + 1.8 * self.h(k, 2) };
+                self.fang(q, out, (tall * 4.0).round() / 4.0, s);
+                self.taken.push((q, 0.8));
+            }
+            v if v < 0.62 && deep > 0.0 => {
+                let p = self.on(q - out * 0.25);
+                self.put(p, lair::PODS_MID, loom::facing(back), lair::pods(s % 4));
+                self.taken.push((q, 1.1));
+            }
+            v if v < 0.76 => {
+                self.low(q + out * 0.5, lair::EGGS_MID, v * 40.0, lair::eggs(s % 5));
+                self.taken.push((q, 0.9));
+            }
+            v if v < 0.88 => {
+                let p = self.on(q + out * 0.3);
+                self.put(p, lair::STALKS_MID, v * 50.0, lair::stalks(s % 4));
+                self.taken.push((q, 0.8));
+            }
+            v => {
+                self.low(q + out * 0.6, lair::HEAP_MID, v * 60.0, lair::heap(s % 3));
+                self.taken.push((q, 1.1));
+            }
+        }
     }
-    fn sac(&mut self, at: Vec3, up: Vec3, size: f32, hung: Option<(u32, Vec3)>) {
-        let k = self.sacs.len();
-        self.w.ids += 1;
-        let mut s = Sac {
-            pool: 1.0,
-            body: Body::new(self.w.ids, lair::sac(size), Pose::from_translation(at)),
-            alive: true,
-            size,
-            up,
-            hung,
-            fall: 0.0,
-            yaw: k as f32 * 2.3 + at.x,
-            next: 0.6 + 1.5 * k as f32,
-            sent: k,
-            sway: Vec2::ZERO,
-            sway_v: Vec2::ZERO,
-        };
-        s.body.pose = s.pose(at, Quat::IDENTITY);
-        s.body.prev = s.body.pose;
-        self.sacs.push(s);
+
+    fn fill_room(&mut self, k: usize) {
+        let r = self.plan.rooms[k];
+        let doors = self.plan.doors(k);
+        let n = (TAU * r.r / 2.0) as usize;
+        for i in 0..n {
+            let id = k * 40 + i;
+            let a = (i as f32 + 0.35 * self.h(id, 3)) * TAU / n as f32;
+            let off = |b: f32| ((a - b + PI).rem_euclid(TAU) - PI).abs();
+            if doors.iter().any(|(b, w)| off(*b) < *w) {
+                continue;
+            }
+            let u = Vec2::from_angle(a);
+            // il muro non è un cerchio: lo cerco
+            let edge = (0..12).map(|j| r.r + 0.9 - 0.2 * j as f32).find(|l| self.plan.inside(r.at + u * *l).0 > 0.35);
+            let q = r.at + u * edge.unwrap_or(r.r - 0.6);
+            if self.free(q, 0.7) && (r.deep > 0.0 || self.h(id, 5) < 0.55) {
+                self.dress(q, -u, r.deep, id);
+            }
+        }
+        // in mezzo: roba bassa, che non chiude la strada
+        for i in 0..(r.r * 1.1) as usize {
+            let id = 400 + k * 40 + i;
+            let a = i as f32 * 2.4 + self.h(id, 1);
+            let q = r.at + Vec2::from_angle(a) * r.r * (0.32 + 0.36 * self.h(id, 2));
+            if !self.free(q, 1.1) {
+                continue;
+            }
+            let yaw = self.h(id, 4) * TAU;
+            match self.h(id, 3) {
+                v if v < 0.38 => self.low(q, lair::EGGS_MID, yaw, lair::eggs(id as u32 % 5)),
+                v if v < 0.62 => self.low(q, lair::HEAP_MID, yaw, lair::heap(id as u32 % 3)),
+                v if v < 0.82 => self.low(q, lair::SPINE_MID, yaw, lair::spine(id as u32 % 5)),
+                _ => {
+                    let p = self.on(q);
+                    self.put(p, lair::WRECK_MID, yaw, lair::wreck());
+                }
+            }
+            self.taken.push((q, 1.3));
+        }
     }
-    fn sac_down(&mut self, a: f32, r: f32, size: f32) {
-        let p = self.spot(a, r);
-        self.sac(p, Vec3::Y, size, None);
+
+    fn fill_way(&mut self, k: usize) {
+        let w = self.plan.ways[k];
+        let (a, b, deep) = self.plan.span(&w);
+        let long = a.distance(b);
+        let d = (b - a) / long;
+        let side = d.perp();
+        let yaw = loom::facing(vec3(d.x, 0.0, d.y));
+        if w.lid {
+            // una bocca a ogni capo, e brandelli da scostare in mezzo
+            for (q, turn) in [(a + d * 0.9, PI), (b - d * 0.9, 0.0)] {
+                let p = self.on(q);
+                self.put(p, lair::MAW_MID, yaw + turn, lair::maw());
+                self.taken.push((q, 1.6));
+            }
+            for u in [0.36, 0.68] {
+                let p = self.on(a + d * long * u);
+                let i = self.put(p, lair::VEIL_MID, yaw + 0.2 * (u - 0.5), lair::veil((k + (u * 10.0) as usize) as u32 % 3));
+                self.w.props[i].soft = true;
+            }
+        }
+        let n = (long / if w.lid { 1.7 } else { 2.3 }) as usize;
+        for i in 0..n {
+            let id = 700 + k * 40 + i;
+            let u = (i as f32 + 0.5) / n as f32;
+            let c = a + d * long * u;
+            let here = deep.0 + (deep.1 - deep.0) * u;
+            for e in [-1.0f32, 1.0] {
+                let s = side * e;
+                if !w.lid && here > 0.9 {
+                    // zanne sui due orli, che si chiudono sopra la trincea
+                    let q = c + s * (w.wide * 0.5 + 1.15 + 0.3 * self.h(id, 7));
+                    let tall = 1.6 + 0.36 * here + 0.5 * self.h(id, 8);
+                    if self.plan.inside(q).0 < -0.3 && self.free(q, 0.4) {
+                        self.fang(q, -s, (tall * 4.0).round() / 4.0, (id as f32 + e) as u32);
+                    }
+                }
+                // ai piedi delle pareti, un lato sì e uno no: in mezzo si deve passare
+                if here > 1.2 && (i % 2 == 0) == (e > 0.0) {
+                    let q = c + s * (w.wide * 0.5 - 0.35);
+                    if self.free(q, 0.6) {
+                        let p = self.on(q);
+                        let v = self.h(id, 9);
+                        if v < 0.45 {
+                            self.put(p, lair::PODS_MID, loom::facing(vec3(-s.x, 0.0, -s.y)), lair::pods(id as u32 % 4));
+                        } else if v < 0.8 {
+                            self.low(q, lair::EGGS_MID, v * 30.0, lair::eggs(id as u32 % 5));
+                        } else {
+                            self.low(q, lair::HEAP_MID, v * 30.0, lair::heap(id as u32 % 3));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// La carcassa dell'ossario: cranio, navata, guglie, coda.
+    fn carcass(&mut self, dir: Vec2) {
+        let q = Vec2::from_angle(dir.to_angle() - FRAC_PI_2);
+        let yaw = loom::facing(vec3(dir.x, 0.0, dir.y));
+        for k in 0..9 {
+            let c = vec2(0.0, 8.6 - lair::BAY * k as f32);
+            let p = self.on(q.rotate(c));
+            self.put(p, lair::BAY_MID, yaw, lair::bay(k as u32 % 3));
+            for e in [-1.0, 1.0] {
+                self.taken.push((q.rotate(c + vec2(e * 3.5, 0.0)), 0.9));
+            }
+        }
+        let p = self.on(q.rotate(vec2(0.0, 13.0)));
+        self.put(p, lair::SKULL_MID, yaw, lair::skull());
+        self.taken.push((q.rotate(vec2(0.0, 13.0)), 4.0));
+        for c in [vec2(16.0, 3.0), vec2(-16.0, -4.0)] {
+            let p = self.on(q.rotate(c));
+            self.put(p, lair::SPIRE_MID, c.x, lair::spire());
+            self.taken.push((q.rotate(c), 2.0));
+        }
+        // la coda: vertebre sempre più lontane, in curva
+        for k in 0..5 {
+            let a = -1.62 + 0.13 * k as f32;
+            let c = vec2(6.0, -9.0) + Vec2::from_angle(a - 0.55) * (4.0 + 3.6 * k as f32);
+            let t = q.rotate(Vec2::from_angle(a - 0.45));
+            self.low(q.rotate(c), lair::SPINE_MID, (-t.y).atan2(t.x), lair::spine(k as u32));
+            self.taken.push((q.rotate(c), 1.6));
+        }
+        // le zampe: ossa lunghe piantate ai fianchi, come se fosse crollata su sé stessa
+        for (x, z) in [(6.4, 9.5), (-6.4, 9.0), (6.8, -9.0), (-6.8, -9.5)] {
+            for i in 0..3 {
+                let s = f32::signum(x);
+                let c = vec2(x + s * 1.7 * i as f32, z + 0.7 * i as f32);
+                self.fang(q.rotate(c), q.rotate(vec2(-s, 0.2)), 4.0 - 0.75 * i as f32, i + 2);
+                self.taken.push((q.rotate(c), 0.8));
+            }
+        }
     }
 }
 
 // ----------------------------------------------------------------------- mondo
 
 impl World {
+    /// Costruisce un nido col centro in `at` e l'ingresso principale verso `dir`.
     pub fn spawn_nest(&mut self, kind: Kind, at: Vec3, dir: Vec3) {
-        let pit = kind.pit(at, dir);
-        if let Some(p) = pit {
-            self.soil.dig(p);
-        } else if kind == Kind::Ossuary {
-            self.soil.raise(at, 7.0, 0.9);
+        let mid = vec2(at.x, at.z);
+        let face = vec2(dir.x, dir.z);
+        let plan = kind.plan().turn(face);
+        plan.hills.iter().for_each(|h| self.soil.raise(mid + h.0, h.1, h.2));
+        let digs = plan.digs(mid);
+        if !digs.is_empty() {
+            let list: Vec<_> = digs.iter().map(|d| d.0).collect();
+            self.soil.dig(&list, |k| digs[k].1);
         }
         self.lay();
         let at = self.soil.on(at);
-        let mut s = Site { w: self, at, ribs: vec![], sacs: vec![] };
-        let mut vault = None;
-        // da che parte guarda, come angolo
-        let face = dir.z.atan2(dir.x);
-        match kind {
-            Kind::Den => {
-                for k in 0..3 {
-                    s.rib(face + 1.0 + k as f32 * TAU / 3.0, 1.75, 1.5 + 0.3 * k as f32, 20 + k);
+        let seed = 100 * (kind as u32 + 1);
+        let mut s = Site { w: self, at, plan: plan.clone(), ribs: vec![], looms: vec![], taken: vec![], seed };
+        let mut vaults = vec![];
+        for (q, yaw, lid) in plan.lids() {
+            let (g, mid) = lair::roof(&lid);
+            let p = vec3(at.x + q.x, 0.0, at.z + q.y);
+            let i = s.w.add(p - Quat::from_rotation_y(yaw) * mid, yaw, g);
+            // le frange che non arrivano a un appoggio, o che ne schiacciano uno, cadrebbero al primo colpo
+            for _ in 0..6 {
+                let c = s.w.props[i].check();
+                if c.loose.is_empty() && c.crushed.is_empty() {
+                    break;
                 }
-                s.sac_down(face + 0.3, 0.5, 1.0);
-                s.sac_down(face + 2.6, 1.35, SMALL);
-                s.eggs(face - 0.6, 2.5, 1);
-                s.eggs(face + 3.6, 2.2, 2);
-                s.spine(face + 1.6, 3.6, 0.5, 1);
+                let g = &mut s.w.props[i].body.grid;
+                c.loose.into_iter().chain(c.crushed).for_each(|i| _ = g.remove(i));
+                g.rev = 1;
             }
-            Kind::Ossuary => {
-                for k in 0..6 {
-                    // alte dietro, basse davanti: da fuori si vede dentro
-                    let a = (k as f32 + 0.5) * TAU / 6.0;
-                    let back = 0.5 - 0.5 * (a - face).cos();
-                    s.rib(a, 2.8, 2.0 + 1.7 * back, k);
-                }
-                s.put(at, lair::MOUND_MID, 0.0, lair::mound());
-                for (k, size) in [GREAT, 1.0, SMALL, 1.0].into_iter().enumerate() {
-                    s.sac_down((k as f32 + 0.5) * TAU / 4.0 + 0.25, 3.9, size);
-                }
-                s.spine(0.25, 6.3, 0.2, 1);
-                s.spine(2.5, 6.0, -0.4, 2);
-                s.spine(4.3, 6.2, 0.3, 3);
-                for (k, r) in [5.2, 5.6, 2.0, 5.0].into_iter().enumerate() {
-                    s.eggs(k as f32 * 1.6 + 0.4, r, k as u32);
-                }
-                s.wreck(5.5, 5.6, 0.7);
-            }
-            Kind::Spire => {
-                let id = s.put(at, lair::SPIRE_MID, 0.0, lair::spire());
-                for (k, (y, size)) in
-                    [(1.75, 1.0), (2.7, SMALL), (3.3, 1.0), (4.15, SMALL), (2.35, SMALL)].into_iter().enumerate()
-                {
-                    let a = face + 0.35 + k as f32 * 2.2;
-                    let out = vec3(a.cos(), 0.0, a.sin());
-                    let r = lair::spire_r(y);
-                    let hook = at + out * (r - 0.18) + Vec3::Y * y;
-                    let up = (out + Vec3::Y * 0.30).normalize();
-                    s.sac(at + out * (r - 0.12) + Vec3::Y * y, up, size, Some((id, hook)));
-                }
-                s.sac_down(face - 0.5, 3.1, GREAT);
-                for k in 0..5 {
-                    s.spine(k as f32 * TAU / 5.0 + 0.6, 4.2 + 0.5 * (k % 2) as f32, 0.15, k);
-                }
-                s.eggs(face + 0.5, 2.5, 3);
-                s.eggs(face + 2.2, 2.7, 4);
-                s.eggs(face + 4.0, 2.4, 1);
-                s.wreck(face + 3.1, 4.6, 1.9);
-            }
-            Kind::Burrow | Kind::Crypt => {
-                let pit = pit.unwrap();
-                let big = kind == Kind::Crypt;
-                let (g, mid) = lair::vault(&pit, big);
-                let i = s.w.add(pit.at - mid, 0.0, g);
-                // le frange che non arrivano a un appoggio, o che ne schiacciano uno, cadrebbero al primo colpo
-                for _ in 0..6 {
-                    let c = s.w.props[i].check();
-                    if c.loose.is_empty() && c.crushed.is_empty() {
-                        break;
-                    }
-                    let g = &mut s.w.props[i].body.grid;
-                    c.loose.into_iter().chain(c.crushed).for_each(|i| _ = g.remove(i));
-                    g.rev = 1;
-                }
-                s.w.sync_shape(i);
-                let id = s.w.props[i].body.id;
-                vault = Some(id);
-                // appese alla volta: la cerco con un raggio verso l'alto
-                let hang = |s: &mut Site, a: f32, r: f32, size: f32| {
-                    let p = s.spot(a, r) + Vec3::Y * 0.5;
-                    let b = &s.w.props[i].body;
-                    let Some(h) = super::voxel::raycast_world(&b.grid, &b.pose, p, Vec3::Y, 9.0) else { return };
-                    let top = p + Vec3::Y * h.t;
-                    s.sac(top + Vec3::Y * 0.06, Vec3::NEG_Y, size, Some((id, top + Vec3::Y * 0.2)));
-                };
-                if big {
-                    s.put(at, lair::MOUND_MID, 0.4, lair::mound());
-                    s.sac_down(face + PI, 4.6, GREAT);
-                    s.sac_down(face + 1.5, 5.0, 1.0);
-                    s.sac_down(face - 1.5, 5.0, 1.0);
-                    hang(&mut s, face + 0.5, 3.1, 1.0);
-                    hang(&mut s, face + 2.4, 2.4, SMALL);
-                    hang(&mut s, face - 2.3, 5.2, SMALL);
-                    hang(&mut s, face - 0.55, 3.0, SMALL);
-                    for k in 0..7 {
-                        // costole lungo la parete, come dentro un torace
-                        s.rib(face + 0.85 + k as f32 * 0.763, 5.9, 2.5 + 0.35 * (k % 3) as f32, k % 6);
-                    }
-                    for (a, r) in [(0.9, 5.0), (2.2, 5.3), (-2.0, 3.4), (-0.9, 5.2), (2.9, 2.6)] {
-                        s.eggs(face + a, r, (a * 7.0) as i32 as u32 % 5);
-                    }
-                    s.wreck(face - 2.6, 3.7, 0.4);
-                } else {
-                    s.sac_down(face + PI, 2.0, 1.0);
-                    s.sac_down(face + 1.7, 2.2, SMALL);
-                    hang(&mut s, face - 1.3, 1.7, SMALL);
-                    s.eggs(face - 2.0, 2.4, 2);
-                    s.eggs(face + 2.4, 2.6, 3);
-                    s.eggs(face - 0.8, 2.6, 0);
-                }
-                // la gola: artigli ai lati della rampa, sempre più grandi verso il buio
-                let side = dir.cross(Vec3::Y);
-                for k in 0..if big { 4 } else { 3 } {
-                    let u = pit.r + 1.9 + k as f32 * 2.1;
-                    for e in [-1.0, 1.0] {
-                        let p = pit.at + dir * u + side * e * (pit.wide * 0.5 + 0.75);
-                        let tall = if big { 3.0 } else { 2.2 } - 0.35 * k as f32;
-                        let lean = side * -e;
-                        s.claw(p, (-lean.z).atan2(lean.x), tall, 30 + k);
-                    }
-                }
-                s.spine(face + 0.45, pit.r + pit.run, 0.3, 2);
-                s.eggs(face - 0.25, pit.r + pit.run + 0.6, 1);
+            s.w.sync_shape(i);
+            vaults.push(s.w.props[i].body.id);
+            lid.posts.iter().for_each(|c| s.taken.push((q + *c, 1.2)));
+        }
+        plan.all_looms().into_iter().for_each(|l| s.loom(l));
+        if kind == Kind::Ossuary {
+            s.carcass(face);
+        } else {
+            let p = s.on(plan.rooms[0].at);
+            s.put(p, lair::MOUND_MID, 0.4, lair::mound());
+            s.taken.push((plan.rooms[0].at, 1.8));
+        }
+        // le strade restano libere: i capi delle gallerie e l'asse che attraversa ogni stanza
+        for w in plan.ways.iter() {
+            let (a, b, _) = plan.span(w);
+            s.taken.push((a - (b - a).normalize() * 1.2, 1.2));
+            if let End::In(_) = w.to {
+                s.taken.push((b + (b - a).normalize() * 1.2, 1.2));
             }
         }
-        let (ribs, sacs) = (s.ribs, s.sacs);
-        let filth = Filth::new(at, kind.reach(), vault.is_some(), &self.soil, 4 + kind as u32 * 20);
+        (0..plan.rooms.len()).for_each(|k| s.fill_room(k));
+        if kind != Kind::Ossuary {
+            (0..plan.ways.len()).for_each(|k| s.fill_way(k));
+        }
+        let (ribs, looms) = (s.ribs, s.looms);
+        let flatten = |p: Vec3| vec2(p.x, p.z);
+        let cords = looms.iter().enumerate().map(|(k, l)| {
+            let q = flatten(l.at) - mid;
+            let r = plan.room_of(q);
+            let mut path = vec![flatten(l.at)];
+            // passa accanto al centro della stanza, non sopra a tutte le altre
+            let off = Vec2::from_angle(k as f32 * 2.4) * 0.9;
+            if r != 0 {
+                path.push(mid + plan.rooms[r].at + off);
+            }
+            path.extend(plan.home(r).into_iter().map(|p| mid + p + off * 0.8));
+            Cord { loom: k, path }
+        });
+        let cords = cords.collect();
+        let lamps = plan.rooms.iter().enumerate().map(|(k, r)| {
+            let mine = |l: &Loom| plan.room_of(flatten(l.at) - mid) == k;
+            let up = match (r.lid.is_some(), r.deep > 0.0) {
+                (true, _) => 2.6,
+                (_, true) => r.deep * 0.75,
+                _ => 4.6,
+            };
+            let power = if r.deep > 0.0 { 0.55 + (r.r / 10.0).powi(2) } else { 2.4 * (r.r / 8.0).powi(2) };
+            Lamp {
+                at: self.soil.on(vec3(mid.x + r.at.x, 0.0, mid.y + r.at.y)) + Vec3::Y * up,
+                far: r.r * 2.2 + 3.0,
+                power,
+                looms: (0..looms.len()).filter(|&i| mine(&looms[i])).collect(),
+            }
+        });
+        let lamps = lamps.collect();
+        let filth = Filth::new(at, &plan, &looms, &self.soil, 4 + kind as u32 * 20);
         self.nests.push(Nest {
             kind,
             at,
-            reach: kind.reach(),
+            reach: plan.reach(),
+            plan,
             filth,
-            sacs,
+            looms,
+            cords,
+            lamps,
             awake: false,
             pure: None,
             ribs,
-            vault,
+            vaults,
             t: 0.0,
         });
-    }
-
-    pub(super) fn all_sacs(&self) -> impl Iterator<Item = ((usize, usize), &Sac)> {
-        self.nests
-            .iter()
-            .enumerate()
-            .flat_map(|(i, n)| n.sacs.iter().enumerate().map(move |(k, s)| ((i, k), s)))
-            .filter(|s| s.1.alive)
     }
 
     /// Dove mettersi per vedere il nido `k` da fuori, e il verso opposto a dove sta.
     pub fn doorstep(&self, k: usize) -> (Vec3, Vec3) {
         let n = &self.nests[k];
-        let dir = super::NESTS[k].2;
-        let far = match n.kind.pit(n.at, dir) {
-            Some(p) => p.r + p.run + 3.0,
-            None => n.reach + EARS + 1.5,
-        };
-        (self.soil.on(n.at + dir * far), dir)
+        let gate = n.plan.ways.iter().find_map(|w| if let End::Out(p) = w.to { Some((p, n.plan.span(w))) } else { None });
+        let (p, (a, b, _)) = gate.unwrap();
+        let d = (b - a).normalize();
+        let q = p + d * 5.0;
+        (self.soil.on(n.at + vec3(q.x, 0.0, q.y)), vec3(d.x, 0.0, d.y))
     }
 
     /// Toglie sporco entro `r` da `at`, tanto quanto dice `f` in quel punto, e lo fa schizzare via.
     pub(super) fn scour(&mut self, at: Vec3, r: f32, dir: Vec3, force: f32, f: impl Fn(Vec3) -> f32, out: &mut Out) {
         let mut gone = vec![];
-        for n in self.nests.iter_mut().filter(|n| flat(n.at - at).length() < n.reach * 1.5 + r) {
+        for n in self.nests.iter_mut().filter(|n| flat(n.at - at).length() < n.reach + 4.0 + r) {
             gone.append(&mut n.filth.change(at, r, |p| -f(p).max(0.0)));
         }
         if gone.is_empty() {
@@ -492,10 +585,7 @@ impl World {
         out.ev.push(Ev::Voxels { cells, size: 0.06, dir, force });
     }
 
-    /// Per le prove automatiche: un colpo a una sacca, e una passata di pulizia.
-    pub fn strike_sac(&mut self, k: (usize, usize), at: Vec3, out: &mut Out) {
-        self.hit_sac(k, at, Vec3::NEG_X, &super::SLUG, out);
-    }
+    /// Per le prove automatiche: una passata di pulizia.
     pub fn wash(&mut self, at: Vec3, r: f32, out: &mut Out) {
         self.scour(at, r, Vec3::Y, 3.0, |_| 2.0, out);
     }
@@ -505,174 +595,50 @@ impl World {
         self.nests.iter().map(|n| n.filth.under(p)).fold(0.0, f32::max)
     }
 
-    pub(super) fn hit_sac(&mut self, (i, k): (usize, usize), at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
-        let n = &mut self.nests[i];
-        let s = &mut n.sacs[k];
-        if !s.alive {
-            return;
-        }
-        n.awake = true;
-        let pose = s.body.pose;
-        let radius = 0.10 + shot.radius * 0.8;
-        let g = &mut s.body.grid;
-        let size = g.size;
-        let local = pose.inverse_transform_point(at + dir * radius * 0.45);
-        let gone = g.strike(local, pose.rotation.inverse() * dir, radius, shot.power * 0.8, shot.pierce);
-        let mut dust: Vec<(Vec3, u8)> = gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect();
-        for cells in g.components().into_iter().skip(1) {
-            dust.extend(cells.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])));
-            cells.iter().for_each(|&i| _ = g.remove(i));
-        }
-        out.ev.push(Ev::Voxels { cells: dust, size, dir, force: shot.force.max(1.0) });
-        s.sway_v += vec2(dir.x, dir.z) * shot.force.powf(0.6) * 0.9;
-        s.pool -= (shot.power * 0.028 + shot.force * 0.010) / s.size.powf(1.7);
-        if s.pool <= 0.0 {
-            self.pop_sac((i, k), dir, out);
-        }
-    }
-
-    fn pop_sac(&mut self, (i, k): (usize, usize), dir: Vec3, out: &mut Out) {
-        let n = &mut self.nests[i];
-        let s = &mut n.sacs[k];
-        s.alive = false;
-        let (pose, c, size) = (s.body.pose, s.center(), s.size);
-        // si apre a spicchi
-        let g = &mut s.body.grid;
-        let mut parts = vec![vec![]; 7];
-        for i in g.solid() {
-            let p = g.center(g.cell_of(i));
-            let a = ((p.z.atan2(p.x) / TAU).rem_euclid(1.0) * 6.0) as usize % 6;
-            parts[if p.y > 1.05 * size { 6 } else { a }].push(i);
-        }
-        for cells in parts.iter().filter(|c| c.len() > 20) {
-            let piece = g.extract(cells);
-            let mid = pose.transform_point(piece.centroid());
-            let away = (flat(mid - c).normalize_or(Vec3::X) + Vec3::Y * 0.7).normalize();
-            let r = &mut self.rng;
-            let ang = vec3(r.s(), r.s(), r.s()) * 7.0;
-            let vel = away * (3.0 + 2.0 * r.f()) + dir * 1.5;
-            out.groups.push(Group { items: vec![(piece, pose)], links: vec![], vel, ang });
-        }
-        let r = &mut self.rng;
-        let goo = (0..80).map(|k| {
-            let p = c + vec3(r.s(), r.s(), r.s()) * 0.35 * size;
-            (p, if k % 4 == 0 { mat::FILTH } else { mat::FLESH })
-        });
-        out.ev.push(Ev::Voxels { cells: goo.collect(), size: 0.07, dir: Vec3::Y, force: 6.0 });
-        out.ev.push(Ev::Died(c, false));
-        out.ev.push(Ev::Sound(Snd::Splat, c, 1.0));
-        out.ev.push(Ev::Sound(Snd::Groan, c, 0.9));
-        out.ev.push(Ev::Dust(c, 8.0));
-        let left = n.alive();
-        let (at, base) = (self.soil.on(c), 1.0);
-        out.ev.push(Ev::Label(match left {
-            0 => "Ultima sacca scoppiata: ora ripulisci la zona".into(),
-            1 => "Sacca scoppiata: ne resta una".to_string(),
-            n => format!("Sacca scoppiata: ne restano {n}"),
-        }));
-        self.scour(at, 1.5 * size, Vec3::Y, 4.0, |p| base - 0.5 * flat(p - at).length(), out);
-    }
-
-    /// Dove una sacca può essere colpita dal raggio.
-    #[allow(clippy::type_complexity)]
-    pub(super) fn ray_sacs(&self, o: Vec3, d: Vec3, max: f32) -> Option<(f32, (usize, usize), Vec3, u8)> {
-        let mut best: Option<(f32, (usize, usize), Vec3, u8)> = None;
-        for (i, s) in self.all_sacs() {
-            let lim = best.map_or(max, |b| b.0);
-            let to = s.center() - o;
-            let t = to.dot(d);
-            let miss = (to - d * t.max(0.0)).length();
-            if miss > 1.4 * s.size {
-                continue;
-            }
-            let b = &s.body;
-            if let Some(h) = super::voxel::raycast_world(&b.grid, &b.pose, o, d, lim) {
-                best = Some((h.t, i, b.pose.rotation * h.normal, b.grid.get(h.cell)));
-            } else if t > 0.0 && t < lim && miss < 0.36 * s.size {
-                // attraverso un buco si colpisce ciò che c'è dentro
-                best = Some((t, i, -d, mat::FILTH));
-            }
-        }
-        best
-    }
-
     pub(super) fn run_nests(&mut self, out: &mut Out) {
         for i in 0..self.nests.len() {
-            self.run_sacs(i, out);
+            self.stir(i, out);
+            for k in self.run_looms(i, out) {
+                self.mourn(i, k, out);
+            }
             self.run_nest(i, out);
         }
     }
 
-    /// Le sacche: respirano, sfornano, cadono se perdono l'appiglio.
-    fn run_sacs(&mut self, i: usize, out: &mut Out) {
+    /// Il nido si sveglia, e lo sporco cresce attorno ai telai vivi e secca dove sono caduti.
+    fn stir(&mut self, i: usize, out: &mut Out) {
         let n = &mut self.nests[i];
         n.t += DT;
-        let near = |p: Vec3| flat(p - n.at).length() - n.reach;
-        let close = self.players.iter().map(|p| near(p.pos)).fold(f32::MAX, f32::min);
-        if !n.awake && n.pure.is_none() && close < if n.under() { DEAF } else { EARS } {
+        let close = self.players.iter().map(|p| n.inside(p.pos)).fold(f32::MIN, f32::max);
+        if !n.awake && n.pure.is_none() && close > -EARS {
             n.awake = true;
             out.ev.push(Ev::Sound(Snd::Roar, n.at, 1.0));
-            out.ev.push(Ev::Label(format!("{}: il nido si è svegliato, fai scoppiare le sacche", n.kind.name())));
+            let k = n.looms.len();
+            out.ev.push(Ev::Label(format!("{}: il nido si è svegliato, abbatti i {k} telai", n.kind.name())));
         }
-        let (awake, time, mid) = (n.awake, n.t, n.at);
-        for k in 0..self.nests[i].sacs.len() {
-            let n = &mut self.nests[i];
-            let s = &mut n.sacs[k];
-            if !s.alive {
-                continue;
-            }
-            // chi sta per uscire la fa tremare
-            s.next -= if awake && close < EARS * 2.0 { DT } else { 0.0 };
-            let load = if awake { (1.0 - s.next / 0.8).clamp(0.0, 1.0) } else { 0.0 };
-            s.sway_v += (-s.sway * 90.0 - s.sway_v * 7.0) * DT;
-            s.sway += s.sway_v * DT;
-            let t = time * 1.6 + k as f32 * 1.7;
-            let shake = vec2((time * 57.0).sin(), (time * 49.0).cos()) * 0.035 * load;
-            let l = s.sway.clamp_length_max(0.35) + vec2(t.sin(), (t * 0.8).cos()) * 0.02 + shake;
-            let l = l * s.up.y.signum();
-            let mut at = s.at();
-            if let Some((id, hook)) = s.hung.filter(|_| s.fall == 0.0 && (self.tick + k as u32).is_multiple_of(6)) {
-                let holds = self.props.iter().find(|p| p.body.id == id).is_some_and(|p| {
-                    let g = &p.body.grid;
-                    let c = ((p.body.pose.inverse_transform_point(hook) - g.origin) / g.size).floor().as_ivec3();
-                    let r = (0.30 / g.size).ceil() as i32;
-                    let span = || -r..=r;
-                    span().any(|x| span().any(|y| span().any(|z| g.get(c + IVec3::new(x, y, z)) != 0)))
-                });
-                s.fall = if holds { 0.0 } else { 0.01 };
-            }
-            if s.fall > 0.0 {
-                s.fall += 13.0 * DT;
-                at.y -= s.fall * DT;
-            }
-            s.body.prev = s.body.pose;
-            s.body.pose = s.pose(at, Quat::from_scaled_axis(vec3(l.y, 0.0, -l.x)));
-            let low = self.soil.at(at);
-            if s.fall > 0.0 && s.center().y < low + 0.45 * s.size {
-                out.ev.push(Ev::Label("Persa la presa: la sacca si schianta a terra".into()));
-                self.pop_sac((i, k), Vec3::NEG_Y * 0.5, out);
-                continue;
-            }
-            if self.tick % 20 == k as u32 * 3 % 20 {
-                n.filth.change(vec3(at.x, low, at.z), 2.6 + 0.6 * s.size, |_| 0.02 * DT * 20.0);
-            }
-            if s.next <= 0.0 && s.fall == 0.0 {
-                self.hatch(i, k, mid, out);
-            }
-        }
-        // chi gioca non le attraversa
-        for s in self.nests[i].sacs.iter().filter(|s| s.alive) {
-            let c = s.center();
-            for p in self.players.iter_mut().filter(|p| (-0.5..1.9).contains(&(c.y - p.pos.y))) {
-                let (d, r) = (flat(p.pos - c), 0.80 * s.size);
-                if d.length() < r {
-                    p.pos += d.normalize_or(Vec3::X) * (r - d.length()) * 0.6;
-                }
+        let tick = self.tick as usize;
+        for (k, l) in n.looms.iter().enumerate().filter(|(k, _)| tick % 20 == k * 3 % 20) {
+            if l.alive && n.awake {
+                n.filth.change(l.at, 2.8 + 0.8 * l.size, |_| 0.02 * DT * 20.0);
+            } else if !l.alive && n.pure.is_none() && n.filth.room[k] > DRY {
+                n.filth.wither(k, (1.0 - DRY) * DT * 20.0 / DRYING);
             }
         }
     }
 
-    /// La purificazione, quando le sacche sono rotte e lo sporco è poco.
+    /// Un telaio è crollato.
+    fn mourn(&mut self, i: usize, k: usize, out: &mut Out) {
+        let n = &self.nests[i];
+        let (at, size) = (n.looms[k].at, n.looms[k].size);
+        out.ev.push(Ev::Label(match n.alive() {
+            0 => "Ultimo telaio abbattuto: ora ripulisci".into(),
+            1 => "Telaio abbattuto: ne resta uno".to_string(),
+            n => format!("Telaio abbattuto: ne restano {n}"),
+        }));
+        self.scour(at, 2.0 * size, Vec3::Y, 4.0, |p| 1.0 - 0.4 * flat(p - at).length(), out);
+    }
+
+    /// La purificazione, quando i telai sono giù e lo sporco è poco.
     fn run_nest(&mut self, i: usize, out: &mut Out) {
         let n = &mut self.nests[i];
         if n.pure.is_none() && n.alive() == 0 && self.tick % 10 == 0 && n.filth.left() < ENOUGH {
@@ -682,105 +648,95 @@ impl World {
             out.ev.push(Ev::Label("ZONA PURIFICATA".into()));
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
         }
-        let Some(was) = n.pure.filter(|t| *t < 9.0) else { return };
+        // l'onda attraversa tutto il nido in cinque secondi
+        const SWEEP: f32 = 5.0;
+        let Some(was) = n.pure.filter(|t| *t < SWEEP + 1.0) else { return };
         let t = was + DT;
         n.pure = Some(t);
-        {
-            // un'onda dal centro si porta via il resto, e quando passa le ossa cedono
-            if t < 2.0 {
-                let r = t * n.reach;
-                let at = n.at;
-                n.filth.change(at, r, |_| -4.0 * DT);
-            } else if was < 2.0 {
-                n.filth.change(n.at, n.reach * 2.0, |_| -1.0);
+        let speed = (n.reach + 3.0) / SWEEP;
+        let (at, r0, r1) = (n.at, was * speed, t * speed);
+        if self.tick % 6 == 0 || t > SWEEP {
+            // sotto e sopra le volte: qui la quota non conta
+            n.filth.fade(at, r1);
+        }
+        let lids = n.vaults.clone();
+        let ribs: Vec<u32> = n.ribs.iter().copied().chain(n.looms.iter().map(|l| l.prop)).collect();
+        // a turno, una volta ogni due decimi di secondo
+        for (k, id) in lids.iter().enumerate() {
+            if self.tick as usize % 12 == k % 12 {
+                self.melt(*id, at, r1, out);
             }
-            let (at, ribs, vault) = (n.at, n.ribs.clone(), n.vault);
-            if let Some(id) = vault {
-                self.melt(id, at, was, t, out);
+        }
+        let mut fallen = vec![];
+        for (k, id) in ribs.iter().enumerate() {
+            let Some(w) = self.props.iter().position(|p| p.body.id == *id) else { continue };
+            let b = &self.props[w].body;
+            let mid = b.pose.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
+            let d = flat(mid - at).length();
+            if d >= r0 && d < r1 || t > SWEEP {
+                fallen.push((k, w));
             }
-            if was < 0.5 && t >= 0.5 {
-                let old = self.chunks.len();
-                for id in &ribs {
-                    let Some(w) = self.props.iter().position(|p| p.body.id == *id) else { continue };
-                    let g = &mut self.props[w].body.grid;
-                    let feet: Vec<usize> = g.solid().filter(|&i| g.cell_of(i).y < 2).collect();
-                    feet.into_iter().for_each(|i| _ = g.remove(i));
-                    let foot = self.props[w].body.pose.translation;
-                    self.settle(w, foot, out);
-                }
-                // cadono in fuori, ognuna dal suo lato
-                for c in self.chunks.iter().skip(old) {
-                    let b = &mut self.phys.bodies[c.rb];
-                    let away = flat(b.center_of_mass() - at).normalize_or(Vec3::X);
-                    b.set_angvel(Vec3::Y.cross(away) * 2.2, true);
-                    b.set_linvel(away * 1.5 + Vec3::Y * 0.8, true);
-                }
-                self.wake(at);
+        }
+        fallen.sort_by_key(|f| std::cmp::Reverse(f.1));
+        let big = self.props.iter().map(|p| p.body.grid.mass()).fold(0.0, f32::max) * 0.15;
+        for (k, w) in fallen {
+            let heavy = self.props[w].body.grid.mass() > big;
+            if self.chunks.len() < 90 && (heavy || k % 3 == 0) {
+                self.topple(w, at, out);
             }
+            self.crumble(w, out);
         }
     }
 
-    /// La volta si disfa in polvere dal centro verso il bordo: nessun masso cade in testa a chi è sotto.
-    fn melt(&mut self, id: u32, mid: Vec3, was: f32, t: f32, out: &mut Out) {
-        const BEAT: f32 = 0.12;
-        if t < 0.4 || (t / BEAT) as u32 == (was / BEAT) as u32 {
-            return;
+    /// Una struttura perde l'appoggio e cade in fuori.
+    fn topple(&mut self, w: usize, at: Vec3, out: &mut Out) {
+        let old = self.chunks.len();
+        let g = &mut self.props[w].body.grid;
+        let feet: Vec<usize> = g.solid().filter(|&i| g.cell_of(i).y < 3).collect();
+        feet.into_iter().for_each(|i| _ = g.remove(i));
+        let foot = self.props[w].body.pose.translation;
+        self.settle(w, foot, out);
+        for c in self.chunks.iter().skip(old) {
+            let b = &mut self.phys.bodies[c.rb];
+            let away = flat(b.center_of_mass() - at).normalize_or(Vec3::X);
+            b.set_angvel(Vec3::Y.cross(away) * 2.0, true);
+            b.set_linvel(away * 1.4 + Vec3::Y * 0.6, true);
         }
+        self.wake(foot);
+    }
+
+    /// Ciò che resta di una struttura va in polvere.
+    fn crumble(&mut self, w: usize, out: &mut Out) {
+        let p = self.props.remove(w);
+        if let Some(c) = p.collider {
+            self.phys.remove_collider(c);
+        }
+        let (g, pose) = (&p.body.grid, p.body.pose);
+        let step = (g.count / 26).max(1);
+        let cells: Vec<_> = g.solid().step_by(step).map(|i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
+        if !cells.is_empty() {
+            out.ev.push(Ev::Voxels { cells, size: 0.08, dir: Vec3::Y, force: 3.0 });
+        }
+    }
+
+    /// Una volta si disfa in polvere dal centro del nido verso fuori: nessun masso cade in testa a chi è sotto.
+    fn melt(&mut self, id: u32, mid: Vec3, r: f32, out: &mut Out) {
         let Some(w) = self.props.iter().position(|p| p.body.id == id) else { return };
-        let r = (t - 0.4) * 5.0;
         let b = &mut self.props[w].body;
         let (pose, g) = (b.pose, &mut b.grid);
         let gone: Vec<usize> =
             g.solid().filter(|&i| flat(pose.transform_point(g.center(g.cell_of(i))) - mid).length() < r).collect();
+        if gone.is_empty() {
+            return;
+        }
         let step = (gone.len() / 60).max(1);
         let cells = gone.iter().step_by(step).map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i]));
         out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.09, dir: Vec3::Y, force: 3.0 });
         gone.into_iter().for_each(|i| _ = g.remove(i));
         if g.count == 0 {
-            let p = self.props.remove(w);
-            if let Some(c) = p.collider {
-                self.phys.remove_collider(c);
-            }
+            self.crumble(w, out);
         } else {
             self.sync_shape(w);
-        }
-    }
-
-    fn hatch(&mut self, i: usize, k: usize, mid: Vec3, out: &mut Out) {
-        let (fleas, flayed) = (self.fleas.len(), self.pack.len());
-        let s = &mut self.nests[i].sacs[k];
-        let want = if s.size > 1.2 { true } else { s.size > 0.9 && s.sent % 3 == 1 };
-        // la taglia decide cosa esce; solo quella media ripiega su ciò che c'è posto per fare
-        let (big, small) = match (fleas < MAX_FLEAS, flayed < MAX_FLAYED) {
-            (true, true) => (want, !want),
-            (a, b) => (b && s.size > 0.9, a && s.size < 1.2),
-        };
-        if !big && !small {
-            s.next = 1.0;
-            return;
-        }
-        s.next = EVERY;
-        s.sent += 1;
-        let c = s.center();
-        let top = c + s.up * 0.7 * s.size;
-        let n = flat(if s.hangs() { s.up * 9.0 + c - mid } else { c - mid }).normalize_or(Vec3::X);
-        let yaw = (-n.x).atan2(-n.z);
-        let at = self.soil.on(c);
-        let high = (top.y - at.y + 0.2).max(0.6);
-        // chi pende dal soffitto si lascia cadere, chi sta a terra lancia in alto
-        let lift = if s.up.y < 0.0 { 0.0 } else { 1.0 };
-        out.ev.push(Ev::Sound(Snd::Splat, top, 0.8));
-        out.ev.push(Ev::Voxels { cells: vec![(top, mat::FLESH); 14], size: 0.05, dir: Vec3::Y, force: 3.0 });
-        if big {
-            let mut f = Flayed::new(at, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
-            f.burst_out(high.max(1.2), n * 4.0 + Vec3::Y * (0.8 + 2.4 * lift));
-            self.pack.push(f);
-        }
-        for i in 0..if small { 2.min(MAX_FLEAS - fleas) } else { 0 } {
-            let side = n.cross(Vec3::Y) * (i as f32 * 2.0 - 1.0);
-            let i = self.spawn_flea(at + side * 0.2, yaw, Mode::Fight);
-            let v = n * (2.5 + self.rng.f() * 2.0) + side * 1.6 + Vec3::Y * (0.5 + (3.0 + self.rng.f()) * lift);
-            self.fleas[i].burst_out(high, v);
         }
     }
 }
