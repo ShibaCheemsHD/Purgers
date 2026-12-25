@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(clippy::type_complexity)]
 
+mod diary;
 mod sim;
 mod view;
 
@@ -9,6 +10,7 @@ use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowMode, WindowResolution};
 
 fn main() {
+    diary::start();
     let script = view::prova::from_args();
     let window = Window {
         title: "Purgers - prova smembramento".into(),
