@@ -85,7 +85,7 @@ pub fn setup(
         }),
         steams: std::array::from_fn(|k| {
             plain.add(veil(StandardMaterial {
-                base_color: Color::srgba(0.90, 0.92, 0.90, 0.55 * (1.0 - k as f32 / 6.0)),
+                base_color: Color::srgba(0.92, 0.94, 0.92, 0.85 * (1.0 - k as f32 / 6.0)),
                 base_color_texture: Some(puff.clone()),
                 alpha_mode: AlphaMode::Blend,
                 perceptual_roughness: 1.0,
@@ -383,7 +383,7 @@ pub fn spawn(
                     // il freno dell'aria ferma lo sbuffo a un terzo della velocità iniziale
                     let v =
                         ahead * far * 3.0 * (0.25 + 0.75 * spray.r()) + spray.s() * vec3(1.0, 0.45, 1.0) * far * 1.1;
-                    let (size, life) = (0.5 + 0.7 * spray.r() * (0.4 + power), 0.5 + 0.7 * spray.r());
+                    let (size, life) = (0.8 + 1.3 * spray.r() * (0.4 + power), 0.7 + 0.9 * spray.r());
                     spray.steam(from + ahead * 0.7, v, size, life);
                 }
                 spray.flash(from + ahead, Color::srgb(1.0, 0.9, 0.75), 120_000.0 + 400_000.0 * power, 0.16);
