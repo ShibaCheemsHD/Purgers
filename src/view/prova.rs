@@ -24,7 +24,7 @@ pub struct Script {
 pub fn style() -> super::style::Style {
     let a: Vec<String> = std::env::args().collect();
     let n = a.iter().position(|x| x == "--stile").and_then(|i| a.get(i + 1)?.parse().ok());
-    super::style::Style(n.unwrap_or(1).min(super::style::NAMES.len() - 1))
+    super::style::Style(n.unwrap_or(4).min(super::style::NAMES.len() - 1))
 }
 
 pub fn from_args() -> Option<Script> {

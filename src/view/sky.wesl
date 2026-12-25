@@ -65,7 +65,7 @@ fn dusk(d: vec3<f32>, sun: vec3<f32>, s: f32, up: f32, a: f32) -> vec3<f32> {
 }
 
 // Creazione a metà: volta affrescata a giornate. Dove il colore non è arrivato restano intonaco e disegno preparatorio.
-fn fresco(d: vec3<f32>, sun: vec3<f32>, a: f32) -> vec3<f32> {
+fn vault(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let h = asin(clamp(d.y, -1.0, 1.0));
     // proiezione che non strizza allo zenit
     let q = d.xz / (1.0 + max(d.y, 0.0)) * 2.6;
@@ -115,6 +115,22 @@ fn fresco(d: vec3<f32>, sun: vec3<f32>, a: f32) -> vec3<f32> {
     let star = (1.0 - smoothstep(spike - 0.012, spike, r)) * laid * smoothstep(0.30, 0.55, h) * step(0.14, hash(cell + 13.0));
     c = mix(c, gold * (0.55 + 0.7 * hash(cell + 21.0)), star);
 
+    return c;
+}
+
+fn fresco(d: vec3<f32>, sun: vec3<f32>, a: f32) -> vec3<f32> {
+    let h = asin(clamp(d.y, -1.0, 1.0));
+    let q = d.xz / (1.0 + max(d.y, 0.0)) * 2.6;
+    let wall = fbm(q * 9.0) * 0.6 + fbm(q * 31.0) * 0.4;
+    let plaster = vec3<f32>(0.66, 0.54, 0.39) * (0.72 + 0.5 * wall);
+    let red = vec3<f32>(0.36, 0.075, 0.035);
+    let gold = vec3<f32>(1.35, 0.78, 0.20);
+    let to = acos(clamp(dot(d, sun), -1.0, 1.0));
+    let sx = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), sun));
+    let sy = cross(sun, sx);
+    let turn = atan2(dot(d, sy), dot(d, sx));
+    var c = vault(d, sun);
+
     // sole in foglia d'oro: nimbo con i punzoni in cerchio e raggi sottili incisi
     let leaf = 0.75 + 0.5 * hash(floor(vec2<f32>(dot(d, sx), dot(d, sy)) * 34.0));
     let spoke = floor(turn / PI * 36.0);
@@ -147,6 +163,70 @@ fn fresco(d: vec3<f32>, sun: vec3<f32>, a: f32) -> vec3<f32> {
         c = mix(c, red, stroke(ridge - d.y, 0.0030, vec2<f32>(u * 3.0, f)) * 0.9);
     }
     return mix(sky.haze.rgb, c, smoothstep(-0.005, 0.035, d.y));
+}
+
+// Ponteggio lontano: quanto è piena la sagoma in quel punto (u lungo l'orizzonte, y quota).
+fn frame(u: f32, y: f32, wide: f32, floors: f32) -> f32 {
+    let x = fract(u) * wide;
+    let v = y * floors;
+    let e = max(fwidth(y * floors), 0.02);
+    let post = 1.0 - smoothstep(0.045, 0.045 + e, abs(fract(x) - 0.5));
+    let deck = 1.0 - smoothstep(0.055, 0.055 + e, abs(fract(v) - 0.5));
+    let cell = floor(x + 0.5) + floor(v + 0.5);
+    let diag = select(fract(x + 0.5), 1.0 - fract(x + 0.5), cell - 2.0 * floor(cell * 0.5) > 0.5);
+    let brace = 1.0 - smoothstep(0.035, 0.035 + e, abs(fract(v + 0.5) - diag));
+    return max(max(post, deck), brace * 0.8);
+}
+
+// Cantiere: la volta è al buio e si vede solo dove arrivano i fari puntati in su.
+fn site(d: vec3<f32>, a: f32) -> vec3<f32> {
+    let heart = normalize(vec3<f32>(-0.28, 0.50, -0.82));
+    let q = d.xz / (1.0 + max(d.y, 0.0)) * 2.6;
+    var paint = vault(d, heart);
+    // il sole d'oro è dipinto: brilla solo se illuminato
+    let to = acos(clamp(dot(d, heart), -1.0, 1.0));
+    let sx = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), heart));
+    let turn = atan2(dot(d, cross(heart, sx)), dot(d, sx));
+    let gold = vec3<f32>(1.25, 0.70, 0.17);
+    let spoke = floor(turn / PI * 30.0);
+    let along = abs(fract(turn / PI * 30.0) - 0.5) / 30.0 * PI * to;
+    let reach = 0.36 + 0.17 * (spoke - 2.0 * floor(spoke * 0.5)) + 0.08 * hash(vec2<f32>(spoke, 2.0));
+    let ray = (1.0 - smoothstep(0.0015, 0.0035, along - 0.004 * (1.0 - to / reach))) * step(to, reach) * step(0.215, to);
+    let worn = smoothstep(0.36, 0.42, fbm(q * 7.0 + 80.0));
+    let leaf = 0.6 + 0.6 * hash(floor(vec2<f32>(dot(d, sx), dot(d, cross(heart, sx))) * 30.0));
+    let ring = (1.0 - smoothstep(0.195, 0.199, to)) * smoothstep(0.128, 0.132, to);
+    let punch = smoothstep(0.24, 0.32, length(vec2<f32>(fract(turn / PI * 26.0) - 0.5, (to - 0.164) * 42.0)));
+    paint = mix(paint, gold * leaf, max(ray * 0.9, ring * mix(0.35, 1.0, punch)) * worn);
+
+    var light = vec3<f32>(0.030, 0.042, 0.075);
+    let warm = vec3<f32>(1.0, 0.66, 0.34);
+    let cold = vec3<f32>(0.50, 0.85, 1.0);
+    light += warm * 1.25 * exp(-pow(distance(d, heart) / 0.42, 2.0));
+    light += warm * 0.60 * exp(-pow(distance(d, normalize(vec3<f32>(0.72, 0.38, -0.55))) / 0.30, 2.0));
+    light += cold * 0.42 * exp(-pow(distance(d, normalize(vec3<f32>(-0.95, 0.34, -0.10))) / 0.34, 2.0));
+    light += cold * 0.40 * exp(-pow(distance(d, normalize(vec3<f32>(0.55, 0.45, 0.75))) / 0.36, 2.0));
+    light += warm * 0.65 * exp(-pow(distance(d, normalize(vec3<f32>(-0.45, 0.40, 0.80))) / 0.32, 2.0));
+    var c = paint * light;
+    // polvere in basso
+    c = mix(sky.haze.rgb, c, smoothstep(0.0, 0.30, d.y) * 0.85 + 0.15 * step(0.0, d.y));
+
+    // ponteggi in fondo, due file
+    for (var k = 0; k < 2; k++) {
+        let f = f32(k);
+        let n = 15.0 - 5.0 * f;
+        let u = a / PI * n + 3.7 * f;
+        let id = hash(vec2<f32>(floor(u), 40.0 + f));
+        let tall = 0.05 + (0.20 + 0.16 * f) * id * id;
+        let x = fract(u);
+        let inside = step(0.10, x) * step(x, 0.90) * step(d.y, tall) * step(0.0, d.y);
+        let bars = frame(u, d.y, 5.0 - f, 34.0 - 10.0 * f);
+        c = mix(c, sky.haze.rgb * mix(0.55, 0.22, f), bars * inside * 0.95);
+        // lampade appese qua e là
+        let g = vec2<f32>(x * (5.0 - f), d.y * (34.0 - 10.0 * f));
+        let on = step(0.86, hash(floor(g) + vec2<f32>(floor(u) * 7.0, f * 31.0)));
+        c += warm * 2.6 * on * inside * (1.0 - smoothstep(0.03, 0.10, length(fract(g) - 0.5)));
+    }
+    return mix(sky.haze.rgb, c, smoothstep(-0.005, 0.012, d.y));
 }
 
 // Turno di notte: soffitto di nubi basse sporcato dai fari, cattedrali spente con qualche finestra accesa.
@@ -222,6 +302,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (kind == 1) { c = fresco(d, sun, a); }
     else if (kind == 2) { c = night(d, a); }
     else if (kind == 3) { c = ink(d, sun, a); }
+    else if (kind == 4) { c = site(d, a); }
     else { c = dusk(d, sun, s, up, a); }
     return vec4<f32>(c, 802.0);
 }

@@ -206,7 +206,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             c *= mix(vec3<f32>(0.62, 0.60, 0.60), vec3<f32>(1.22, 1.14, 1.02), big) * (0.75 + 0.5 * far.tint);
             t.push = t.push * 0.75 + far.push * 0.8;
             let world = in.world_position.xyz;
-            if (mood.dial.x == 1.0) {
+            if (mood.dial.x == 1.0 || mood.dial.x == 4.0) {
                 // pezze di terra dipinta; dove mancano restano intonaco e disegno
                 let q = world.xz;
                 let day = cells((q + (vec2<f32>(noise(q * 0.5), noise(q * 0.5 + 30.0)) - 0.5) * 2.2) * 0.105);
@@ -227,6 +227,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c *= 0.72 + 0.55 * noise(vec2<f32>(q.x * 1.3 + q.y * 0.5, q.y * 7.0 - q.x * 2.5));
                 c = mix(mix(bare, vec3<f32>(0.34, 0.065, 0.030), line * 0.85), c, laid);
                 c = mix(c, c * vec3<f32>(0.70, 0.50, 0.46), line * laid * 0.45);
+                if (mood.dial.x == 4.0) {
+                    // secchiate d'acqua: poche pozze che riflettono i fari
+                    let wet = smoothstep(0.60, 0.68, noise(q * 0.30 + 3.0) * 0.7 + noise(q * 1.1) * 0.3);
+                    c *= mix(1.0, 0.45, wet);
+                    ro = mix(ro, 0.13, wet);
+                    t.push *= mix(1.0, 0.12, wet);
+                }
             } else if (mood.dial.x == 2.0) {
                 // chiazze lavate: scure e lucide, prendono la luce dei fari
                 let wet = smoothstep(0.46, 0.60, noise(world.xz * 0.22 + 3.0) * 0.65 + noise(world.xz * 0.9) * 0.35);
@@ -255,6 +262,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);
+        if (mood.dial.x == 4.0 && torn * hard > 0.02) {
+            // rotto, il colore salta: sotto c'è l'intonaco col disegno
+            let bare = vec3<f32>(0.60, 0.51, 0.39) * (0.60 + 0.65 * crack.tint);
+            let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
+            c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
+        }
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);
         c = mix(c, r.dirt.rgb, deep * 0.85);

@@ -792,6 +792,29 @@ pub fn ground(size: f32) -> Mesh {
     b.mesh().unwrap()
 }
 
+/// Aste squadrate tra due punti, con materia e mezzo spessore: scenografia leggera, senza cubetti.
+pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
+    let mut b = Buf::default();
+    for &(from, to, half, m) in list {
+        let along = (to - from).normalize();
+        let side = along.cross(if along.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
+        let up = side.cross(along);
+        let (mid, long) = ((from + to) * 0.5, from.distance(to) * 0.5);
+        let ax = [along * long, side * half.x, up * half.y];
+        for k in 0..3 {
+            for s in [-1.0, 1.0] {
+                let (n, u, v) = (ax[k] * s, ax[(k + 1) % 3] * s, ax[(k + 2) % 3]);
+                let first = b.pos.len() as u32;
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    b.vertex(mid + n + u * x + v * y, n.normalize(), [m, 0, 0], [0.0; 2], 0.5, 0.0);
+                }
+                b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            }
+        }
+    }
+    b.mesh().unwrap()
+}
+
 #[derive(Default)]
 struct Buf {
     pos: Vec<[f32; 3]>,

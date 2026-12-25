@@ -35,7 +35,8 @@ impl FullscreenMaterial for Finish {
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Style(pub usize);
-pub const NAMES: [&str; 4] = ["COM'ERA", "CREAZIONE A METÀ", "TURNO DI NOTTE", "INCHIOSTRO"];
+pub const NAMES: [&str; 5] =
+    ["COM'ERA", "CREAZIONE A METÀ", "TURNO DI NOTTE", "INCHIOSTRO", "CANTIERE DELLA CREAZIONE"];
 
 /// Luce principale e controluce.
 #[derive(Component)]
@@ -124,6 +125,22 @@ fn set(k: usize) -> Set {
                 dial: vec4(3.2, 0.10, 0.0, 3.0),
             },
         },
+        4 => Set {
+            sun: (3_000.0, [0.62, 0.78, 1.0], vec3(-6.0, 9.0, -6.0)),
+            rim: (1_500.0, [0.40, 0.62, 1.0], vec3(9.0, 3.5, -8.0)),
+            air: ([[0.16, 0.22, 0.40], [0.20, 0.17, 0.17], [0.11, 0.08, 0.05]], 900.0),
+            haze: [0.040, 0.034, 0.036],
+            glare: [0.05, 0.05, 0.06],
+            density: 0.013,
+            bloom: 0.20,
+            mood: Mood { dial: vec4(4.0, 1.0, 0.0, 0.0), ..default() },
+            finish: Finish {
+                ink: Vec4::ZERO,
+                low: vec4(0.90, 0.97, 1.14, 1.14),
+                high: vec4(1.05, 1.0, 0.92, 1.06),
+                dial: vec4(0.0, 0.36, 0.07, 4.0),
+            },
+        },
         _ => Set {
             sun: (13_000.0, [1.0, 0.86, 0.70], vec3(10.0, 7.0, 5.0)),
             rim: (3_500.0, [0.55, 0.70, 1.0], vec3(-8.0, 5.0, -7.0)),
@@ -167,6 +184,17 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (2, mat::SUIT) => (0xb84a08, 0x2c1004),
         (2, mat::STRIPE) => (0xd8e020, 0x3a3c08),
         (2, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x5e6a68, 0x1a2020),
+        // cantiere: terre e calce vere, tuta da lavoro
+        (4, GROUND) => (0x8a6a48, 0x402a1c),
+        (4, ROCK) => (0x8a7c6c, 0x352c2a),
+        (4, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x8a5a48, 0x3a2220),
+        (4, mat::CONCRETE) => (0xa09684, 0x443c3c),
+        (4, mat::BONE) => (0xc8b88e, 0x4a2c1e),
+        (4, mat::FLESH) => (0x821212, 0x1e0406),
+        (4, mat::MUSCLE | mat::MUSCLE_Z) => (0x7c1a14, 0x1e0408),
+        (4, mat::SUIT) => (0xb84a08, 0x2c1004),
+        (4, mat::STRIPE) => (0xd8c020, 0x3a3008),
+        (4, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a6840, 0x2e2014),
         // inchiostro: pochi colori piatti
         (3, GROUND) => (0xb39c78, 0x6a4a38),
         (3, ROCK) => (0x9a7a50, 0x2a1810),
@@ -206,10 +234,11 @@ pub fn setup(
     });
     cmd.insert_resource(Airs(airs.collect()));
     ruins(&mut cmd, &mut meshes, &mats);
+    scaffolds(&mut cmd, &mut meshes, &mats, &mut plain);
 
     // di notte la tua aureola è la tua lampada
     cmd.spawn((
-        Only(&[2]),
+        Only(&[2, 4]),
         Halo,
         Visibility::Hidden,
         PointLight { color: Color::srgb(1.0, 0.80, 0.52), intensity: 420_000.0, range: 13.0, ..default() },
@@ -233,7 +262,7 @@ pub fn setup(
         });
         let root = cmd
             .spawn((
-                Only(&[2]),
+                Only(&[2, 4]),
                 Visibility::Hidden,
                 turn,
                 SpotLight {
@@ -252,6 +281,91 @@ pub fn setup(
         cmd.spawn((Mesh3d(ring.clone()), MeshMaterial3d(hot), NotShadowCaster, flat, ChildOf(root)));
         let glow = beams.add(Beam { color: vec4(c[0], c[1], c[2], 0.0) * 0.24 });
         cmd.spawn((Mesh3d(cone.clone()), MeshMaterial3d(glow), NotShadowCaster, ChildOf(root)));
+    }
+}
+
+/// Ponteggi alti fino al buio attorno al cantiere, con le lampade ai piani. Solo sfondo.
+fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, plain: &mut Assets<StandardMaterial>) {
+    // un piano: 3 campate da 2,6 m, alto 2,8, profondo 1,8
+    let (bay, tall, deep, bays) = (2.6f32, 2.8f32, 1.8f32, 3);
+    let floor = |seed: u32| {
+        let h = |a: i32, b: i32| hash3(IVec3::new(a, b, 9), seed);
+        let mut list = vec![];
+        let tube = Vec2::splat(0.045);
+        for z in [0.0, deep] {
+            for i in 0..=bays {
+                let x = (i as f32 - bays as f32 * 0.5) * bay;
+                list.push((vec3(x, 0.0, z), vec3(x, tall, z), tube, mat::IRON));
+                list.push((vec3(x, tall, 0.0), vec3(x, tall, deep), tube, mat::IRON));
+            }
+            let half = bays as f32 * 0.5 * bay;
+            for y in [tall, tall * 0.62, tall * 0.36] {
+                list.push((vec3(-half - 0.25, y, z), vec3(half + 0.25, y, z), tube * 0.8, mat::IRON));
+            }
+        }
+        for i in 0..bays {
+            let x = (i as f32 - bays as f32 * 0.5) * bay;
+            let (a, b) = if h(i, 1) < 0.5 { (0.0, tall) } else { (tall, 0.0) };
+            list.push((vec3(x, a, 0.0), vec3(x + bay, b, 0.0), tube * 0.8, mat::IRON));
+            // assi posate a mano: qualcuna manca, qualcuna sporge
+            for k in 0..5 {
+                if h(i, k + 20) < 0.16 {
+                    continue;
+                }
+                let (z, out) = (0.2 + k as f32 * 0.35, 0.35 * h(i, k + 40));
+                let y = tall + 0.07;
+                list.push((
+                    vec3(x - out, y, z),
+                    vec3(x + bay + 0.3 * h(i, k + 60), y, z + 0.05 * (h(i, k + 80) - 0.5)),
+                    vec2(0.15, 0.025),
+                    mat::WOOD_X,
+                ));
+            }
+        }
+        list
+    };
+    let kinds = [1u32, 2, 3].map(|s| meshes.add(mesh::poles(&floor(s))));
+    let bulb = meshes.add(Sphere::new(0.13));
+    let hot = plain.add(StandardMaterial { base_color: Color::linear_rgb(24.0, 14.0, 5.5), unlit: true, ..default() });
+    // direzione in gradi, distanza, piani, giro
+    for (n, (dir, far, floors, turn)) in [
+        (-31.0f32, 33.0f32, 9, 0.25f32),
+        (-17.0, 38.0, 5, -0.1),
+        (9.0, 40.0, 11, 0.1),
+        (21.0, 34.0, 6, -0.35),
+        (39.0, 36.0, 10, -0.6),
+        (-58.0, 34.0, 7, 0.9),
+        (-84.0, 36.0, 10, 1.5),
+        (64.0, 38.0, 5, -1.0),
+        (92.0, 35.0, 9, -1.6),
+        (122.0, 38.0, 7, -2.1),
+        (152.0, 34.0, 10, -2.7),
+        (180.0, 38.0, 6, 3.1),
+        (-146.0, 35.0, 9, 2.6),
+        (-114.0, 38.0, 6, 2.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let d = Quat::from_rotation_y(-f32::to_radians(dir)) * Vec3::NEG_Z;
+        let root = cmd
+            .spawn((
+                Only(&[4]),
+                Visibility::Hidden,
+                Transform::from_translation(d * far).with_rotation(Quat::from_rotation_y(turn)),
+            ))
+            .id();
+        for f in 0..floors {
+            let h = |s| hash3(IVec3::new(n as i32, f, 3), s);
+            let at = Transform::from_xyz(0.0, f as f32 * tall, 0.0);
+            let look = (Mesh3d(kinds[(h(1) * 2.99) as usize].clone()), MeshMaterial3d(mats.0.clone()));
+            cmd.spawn((look, NotShadowCaster, at, ChildOf(root)));
+            if h(2) < 0.55 {
+                let at = vec3((h(3) - 0.5) * 6.5, (f as f32 + 0.80) * tall, 0.1);
+                let look = (Mesh3d(bulb.clone()), MeshMaterial3d(hot.clone()));
+                cmd.spawn((look, NotShadowCaster, Transform::from_translation(at), ChildOf(root)));
+            }
+        }
     }
 }
 
