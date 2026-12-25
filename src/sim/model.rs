@@ -4,30 +4,30 @@ use bevy::math::{IVec3, Vec3, vec3};
 
 pub const VOX: f32 = 0.04;
 
-pub(super) fn ell(p: Vec3, c: Vec3, r: Vec3) -> f32 {
+pub fn ell(p: Vec3, c: Vec3, r: Vec3) -> f32 {
     ((p - c) / r).length() * r.min_element() - r.min_element()
 }
-pub(super) fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
+pub fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
     let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
     p.distance(a.lerp(b, t)) - (ra + (rb - ra) * t)
 }
 /// Unione morbida: le due forme si raccordano su una larghezza `k`.
-pub(super) fn blend(a: f32, b: f32, k: f32) -> f32 {
+pub fn blend(a: f32, b: f32, k: f32) -> f32 {
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
     b + (a - b) * h - k * h * (1.0 - h)
 }
-pub(super) fn bx(p: Vec3, c: Vec3, h: Vec3, r: f32) -> f32 {
+pub fn bx(p: Vec3, c: Vec3, h: Vec3, r: f32) -> f32 {
     let q = (p - c).abs() - h + r;
     q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - r
 }
 
 /// Taglio: resta ciò che sta in entrambe le forme, con lo spigolo appena smussato.
-pub(super) fn both(a: f32, b: f32) -> f32 {
+pub fn both(a: f32, b: f32) -> f32 {
     -blend(-a, -b, 0.012)
 }
 
 /// Corno ricurvo da `a` a `c` passando vicino a `b`: base larga, anelli di crescita, punta aguzza.
-pub(super) fn horn(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
+pub fn horn(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
     let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
     let (mut best, mut t) = (f32::MAX, 0.0);
     for k in 0..=12 {
@@ -54,7 +54,7 @@ pub(super) fn horn(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
 }
 
 /// Grappolo di pustole: una grande e tante piccole gonfie attorno. È l'aspetto di ogni punto debole.
-pub(super) fn boil(p: Vec3, c: Vec3, r: f32, seed: u32) -> f32 {
+pub fn boil(p: Vec3, c: Vec3, r: f32, seed: u32) -> f32 {
     let far = p.distance(c);
     if far > r * 1.7 {
         return far - r * 1.35;
@@ -71,13 +71,13 @@ pub(super) fn boil(p: Vec3, c: Vec3, r: f32, seed: u32) -> f32 {
     d
 }
 /// Mette una pustola nella carne: attorno la pelle diventa rossa e infiammata.
-pub(super) fn fester(mut to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
+pub fn fester(mut to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
     if d < 0.06 && matches!(to.0, mat::SINEW | mat::MUSCLE | mat::MUSCLE_Z | mat::GLUE) {
         to.0 = mat::FLESH;
     }
     add(to, m, d)
 }
 /// Aggiunge una forma sopra quello che c'è.
-pub(super) fn add(to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
+pub fn add(to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
     (if d < 0.0 { m } else { to.0 }, to.1.min(d))
 }

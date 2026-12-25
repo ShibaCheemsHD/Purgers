@@ -2,11 +2,13 @@
 //!
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
+pub mod arms;
 pub mod flayed;
 pub mod flea;
 pub mod hoarder;
 pub mod matter;
 pub mod model;
+pub mod nest;
 pub mod prop;
 pub mod swarm;
 pub mod voxel;
@@ -33,6 +35,8 @@ use voxel::{Grid, mat};
 pub const DT: f32 = 1.0 / 60.0;
 const MAX_CHUNKS: usize = 150;
 const ARENA: f32 = 30.0;
+/// Dove sta il nido nel campo prova.
+pub const NEST: Vec3 = Vec3::new(0.5, 0.0, -21.5);
 /// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
 const LIGHT: f32 = 14.0;
 /// Gradino che si sale camminando.
@@ -106,6 +110,10 @@ pub enum Snd {
     Wood,
     Metal,
     Flame,
+    /// Vapore sotto pressione.
+    Steam,
+    /// Zona purificata.
+    Bell,
 }
 
 /// Cosa è successo in questo passo: particelle, suoni, scritte.
@@ -141,8 +149,19 @@ pub enum Ev {
         to: Vec3,
     },
     Blast(Vec3),
+    /// Sfiato della Caldaia, potenza 0..1.
+    Steam {
+        player: usize,
+        power: f32,
+    },
+    /// La lama ha preso qualcosa.
+    Cut(Vec3),
+    /// Colpo d'ala, da dove parte.
+    Wing(Vec3),
+    Purified(Vec3),
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct Shot {
     /// Cratere sui corpi e, più largo, sulle strutture.
     pub radius: f32,
@@ -171,15 +190,25 @@ pub enum Arm {
     Slug,
     Flame,
     Blast,
+    /// Primaria: la Caldaia.
+    Boiler,
+    /// Secondaria: il Punzone.
+    Punch,
+    /// Corpo a corpo: il Raschiatoio.
+    Scraper,
 }
 impl Arm {
-    pub const ALL: [Arm; 4] = [Arm::Burst, Arm::Slug, Arm::Flame, Arm::Blast];
+    /// Ciò che porta chi gioca. Le prime quattro sono solo armi di misura, per test e prove automatiche.
+    pub const KIT: [Arm; 3] = [Arm::Boiler, Arm::Punch, Arm::Scraper];
     pub fn shot(self) -> &'static Shot {
         match self {
             Arm::Burst => &BURST,
             Arm::Slug => &SLUG,
             Arm::Flame => &FLAME,
             Arm::Blast => &BLAST,
+            Arm::Boiler => &BURST,
+            Arm::Punch => &arms::PUNCH,
+            Arm::Scraper => &arms::BLADE,
         }
     }
     /// Secondi tra un colpo e l'altro.
@@ -189,6 +218,9 @@ impl Arm {
             Arm::Slug => 0.85,
             Arm::Flame => 0.05,
             Arm::Blast => 1.3,
+            Arm::Boiler => 0.115,
+            Arm::Punch => 0.42,
+            Arm::Scraper => 0.1,
         }
     }
 }
@@ -243,6 +275,11 @@ pub struct Input {
     pub sprint: bool,
     pub aim: bool,
     pub fire: bool,
+    /// Tasto destro col Raschiatoio in mano: si tiene premuto e si rilascia.
+    pub heavy: bool,
+    pub reload: bool,
+    /// Colpo d'ala.
+    pub dash: bool,
     pub arm: Arm,
     /// Raggio di mira: parte dalla telecamera di chi gioca.
     pub ray_o: Vec3,
@@ -266,6 +303,9 @@ pub struct Player {
     want_jump: f32,
     want_fire: f32,
     pub since_shot: f32,
+    /// Arma che aveva in mano al passo prima.
+    held: Arm,
+    pub kit: arms::Kit,
 }
 
 /// Come si comporta un nemico: fermo da studiare, o all'attacco.
@@ -286,6 +326,7 @@ pub enum Target {
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
+    Sac(usize),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -305,6 +346,7 @@ pub struct World {
     pub junked: usize,
     pub rite: Option<Rite>,
     pub portals: Vec<Portal>,
+    pub nest: Option<nest::Nest>,
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub props: Vec<Prop>,
@@ -369,6 +411,8 @@ impl World {
                     want_jump: 0.0,
                     want_fire: 0.0,
                     since_shot: 99.0,
+                    held: Arm::Burst,
+                    kit: Default::default(),
                 })
                 .collect(),
             pack: vec![],
@@ -379,6 +423,7 @@ impl World {
             junked: 0,
             rite: None,
             portals: vec![],
+            nest: None,
             calm: swarm::CALM,
             props: vec![],
             tick: 0,
@@ -425,6 +470,7 @@ impl World {
             0.0,
             prop::brick_wall(8.8, 3.6, &[(1.6, 2.9, -1.0, 2.3), (5.2, 6.4, 1.2, 2.3)], 3),
         );
+        w.spawn_nest(NEST);
         w
     }
 
@@ -549,6 +595,7 @@ impl World {
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
+            .chain(self.nest.iter().flat_map(|n| n.sacs.iter().filter(|s| s.alive).map(|s| &s.body)))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -562,13 +609,14 @@ impl World {
         }
         let mut out = Out::default();
         for (i, inp) in inputs.iter().enumerate().take(self.players.len()) {
-            self.move_player(i, inp);
+            self.move_player(i, inp, &mut out);
             self.fire(i, inp, &mut out);
         }
 
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
+        self.run_nest(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -747,7 +795,8 @@ impl World {
 
     // ------------------------------------------------------------ giocatore
 
-    fn move_player(&mut self, i: usize, inp: &Input) {
+    fn move_player(&mut self, i: usize, inp: &Input, out: &mut Out) {
+        let mud = 1.0 - 0.30 * self.dirt(self.players[i].pos);
         let p = &mut self.players[i];
         p.prev = p.pos;
         p.yaw = inp.yaw;
@@ -770,6 +819,8 @@ impl World {
         } else {
             5.0
         };
+        // lo sporco appiccica le suole
+        let speed = speed * mud;
         let k = 1.0 - (-(if p.air < 0.1 { 14.0 } else { 2.5 }) * DT).exp();
         let want = dir * speed;
         p.vel.x += (want.x - p.vel.x) * k;
@@ -781,6 +832,7 @@ impl World {
             p.vel.y = 6.2;
             (p.grounded, p.want_jump, p.air) = (false, 0.0, 1.0);
         }
+        Self::flap(p, inp, dir, out);
         // coi piedi a terra non si preme contro il terreno: il passo si incepperebbe
         if !p.grounded {
             p.vel.y -= 16.0 * DT;
@@ -921,6 +973,9 @@ impl World {
                 best = (t, Target::Hoarder(i, b), n, m);
             }
         }
+        if let Some((t, i, n, m)) = self.ray_sacs(o, d, best.0) {
+            best = (t, Target::Sac(i), n, m);
+        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
@@ -939,6 +994,10 @@ impl World {
     }
 
     fn fire(&mut self, i: usize, inp: &Input, out: &mut Out) {
+        if self.handle(i, inp, out) {
+            self.players[i].want_fire = 0.0;
+            return;
+        }
         let p = &mut self.players[i];
         // un clic dato appena prima che l'arma sia pronta non va perso
         p.want_fire = if inp.fire { 0.25 } else { p.want_fire - DT };
@@ -946,16 +1005,18 @@ impl World {
             return;
         }
         p.want_fire = 0.0;
-        let shot = inp.arm.shot();
-        let heavy = matches!(inp.arm, Arm::Slug | Arm::Blast);
+        let q = p.kit.press;
+        let shot = &if inp.arm == Arm::Boiler { arms::steam(q) } else { *inp.arm.shot() };
+        let heavy = matches!(inp.arm, Arm::Slug | Arm::Blast | Arm::Punch);
         p.cd = inp.arm.pause();
         p.since_shot = 0.0;
+        p.kit.spend(inp.arm);
         let muzzle = Self::muzzle(p);
         let eye = p.pos + Vec3::Y * 1.62;
         // il soffio della fiamma dura più di un colpo: ne basta uno ogni tanto
         if inp.arm != Arm::Flame || self.tick % 15 < 3 {
             let snd = match inp.arm {
-                Arm::Burst => Snd::Shot,
+                Arm::Burst | Arm::Boiler => Snd::Shot,
                 Arm::Flame => Snd::Flame,
                 _ => Snd::Slug,
             };
@@ -966,8 +1027,10 @@ impl World {
         // così non si spara attraverso uno spigolo che copre solo l'arma.
         let spread = match inp.arm {
             Arm::Flame => 0.05,
+            Arm::Boiler if inp.aim => 0.002 + 0.007 * q,
             _ if inp.aim => 0.002,
             Arm::Burst => 0.011,
+            Arm::Boiler => 0.008 + 0.016 * q,
             _ => 0.004,
         };
         let r = &mut self.rng;
@@ -991,13 +1054,25 @@ impl World {
                 player: i,
                 to: at,
                 heavy,
-                hit: matches!(target, Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)),
+                hit: matches!(
+                    target,
+                    Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_) | Target::Sac(_)
+                ),
             });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {
             self.blast(at - dir * 0.05, out);
             return;
         }
+        self.land(target, at, dir, n, m, shot, out);
+        if inp.arm == Arm::Punch {
+            self.through(target, at, dir, shot, out);
+        }
+    }
+
+    /// Un colpo arriva su qualcosa.
+    #[allow(clippy::too_many_arguments)]
+    fn land(&mut self, target: Target, at: Vec3, dir: Vec3, n: Vec3, m: u8, shot: &Shot, out: &mut Out) {
         match target {
             Target::Flayed(i, b) => {
                 if shot.heat == 0.0 {
@@ -1033,9 +1108,24 @@ impl World {
                 self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
             }
-            Target::Ground if inp.arm == Arm::Flame => {}
+            Target::Sac(k) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
+                }
+                self.hit_sac(k, at, dir, shot, out);
+            }
+            Target::Ground if shot.heat > 0.0 => {}
+            Target::Ground if self.dirt(at) > 0.0 => {
+                // il getto lava: più è largo il colpo, più ne porta via
+                let r = 0.30 + shot.wide * 1.7;
+                let f = |p: Vec3| 1.1 * shot.power / 1.3 * (1.0 - 0.6 * p.distance(at) / r);
+                out.ev.push(Ev::Sound(Snd::Splat, at, 0.35));
+                self.scour(at, r, dir.reflect(n), shot.force * 0.8 + 1.0, f, out);
+            }
             Target::Ground => out.ev.push(Ev::Voxels {
-                cells: (0..if heavy { 14 } else { 4 }).map(|_| (at + n * 0.05, voxel::mat::MORTAR)).collect(),
+                cells: (0..if shot.force > 4.0 { 14 } else { 4 })
+                    .map(|_| (at + n * 0.05, voxel::mat::MORTAR))
+                    .collect(),
                 size: 0.05,
                 dir: dir.reflect(n),
                 force: shot.force * 0.6,
@@ -1098,6 +1188,12 @@ impl World {
             f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 6.0 * k) + Vec3::Y * (3.0 + 4.5 * k), &mut self.rng, out);
         }
         self.blast_swarm(at, &BLAST, out);
+        self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
+        let sacs: Vec<_> = self.nest.iter().flat_map(|n| n.sacs.iter().map(|s| s.center())).enumerate().collect();
+        for (k, c) in sacs.into_iter().filter(|s| s.1.distance(at) < 1.8) {
+            let d = (c - at).normalize_or(Vec3::Y);
+            self.hit_sac(k, c - d * 0.45, d, &BLAST, out);
+        }
         self.blast_hoard(at, out);
         for p in &mut self.players {
             let d = p.pos + Vec3::Y - at;

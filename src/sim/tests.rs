@@ -340,7 +340,7 @@ fn scorticato_corre_e_colpisce() {
     let mut w = arena(1);
     assert!(w.pack[0].bodies().all(|b| b.grid.components().len() == 1), "modello con frammenti sciolti");
     println!("cubetti dello scorticato: {:?}", w.pack[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
-    let mut t = 0.0;
+    let mut t = 0.0f32;
     while w.pack[0].pos.distance(w.players[0].pos) > 2.2 && t < 9.0 {
         run(&mut w, 0.1);
         t += 0.1;
@@ -510,7 +510,7 @@ fn prick(w: &mut World, i: usize, b: Tiny, off: Vec3, shot: &Shot) {
     w.absorb(&mut out);
 }
 fn wait(w: &mut World, max: f32, done: impl Fn(&World) -> bool) -> f32 {
-    let mut t = 0.0;
+    let mut t = 0.0f32;
     while !done(w) && t < max {
         run(w, DT * 1.01);
         t += DT;
@@ -933,7 +933,7 @@ fn rigattieri_a_lungo_non_si_rompono() {
             mv: Vec2::new((n as f32 * 0.02).sin(), 0.4),
             yaw: a,
             fire: true,
-            arm: Arm::ALL[n / 200 % 4],
+            arm: [Arm::Burst, Arm::Slug, Arm::Flame, Arm::Blast][n / 200 % 4],
             ray_o: w.players[0].pos + Vec3::Y * 1.6,
             ray_d: bevy::math::Quat::from_rotation_y(a) * vec3(0.0, -0.05, -1.0).normalize(),
             ..idle()
@@ -955,4 +955,269 @@ fn rigattieri_a_lungo_non_si_rompono() {
         w.junked,
         sum / 3000.0
     );
+}
+
+// ------------------------------------------------------------------------ armi
+
+/// Angelo in (0, 0, 0) che guarda verso -z, senza strutture.
+fn armed(arm: Arm) -> (World, Input) {
+    let mut w = arena(0);
+    w.players[0].pos = Vec3::ZERO;
+    let inp = Input { arm, ray_o: vec3(0.0, 1.62, 0.0), ..idle() };
+    for _ in 0..20 {
+        w.step(&[inp]);
+    }
+    (w, inp)
+}
+/// Comandi per guardare un punto.
+fn look(inp: Input, to: Vec3) -> Input {
+    let d = (to - inp.ray_o).normalize();
+    Input { ray_d: d, yaw: (-d.x).atan2(-d.z), pitch: d.y.asin(), ..inp }
+}
+fn steps(w: &mut World, inp: Input, n: usize) {
+    for _ in 0..n {
+        w.step(&[inp]);
+        check(w);
+    }
+}
+
+#[test]
+fn caldaia_sale_di_pressione_e_sfiata() {
+    let (mut w, inp) = armed(Arm::Boiler);
+    steps(&mut w, Input { fire: true, ..look(inp, vec3(0.0, 1.6, -30.0)) }, 240);
+    let k = &w.players[0].kit;
+    println!("CALDAIA dopo 4 s: pressione {:.2}, colpi {}", k.press, k.tank);
+    assert!(k.press > 0.85 && k.tank < 14 && k.tank > 0);
+    // in rosso la vampata cuoce le pulci e ribalta gli scorticati, dietro non succede niente
+    w.spawn_flea(vec3(0.5, 0.0, -2.0), 0.0, Mode::Dummy);
+    w.spawn_flea(vec3(0.0, 0.0, 2.5), 0.0, Mode::Dummy);
+    w.spawn_flayed(vec3(-0.6, 0.0, -3.0), 0.0, Mode::Dummy);
+    let z = w.pack[0].pos.z;
+    steps(&mut w, Input { reload: true, ..inp }, 1);
+    assert_eq!(w.fleas.len(), 1);
+    steps(&mut w, inp, 40);
+    println!("CALDAIA lo sfiato sposta lo scorticato di {:.1} m", z - w.pack[0].pos.z);
+    assert!(z - w.pack[0].pos.z > 1.5);
+    assert!(w.players[0].kit.reload > 0.0);
+    steps(&mut w, inp, 60);
+    assert!(w.players[0].kit.tank == arms::TANK && w.players[0].kit.press == 0.0);
+}
+
+/// Quanti colpi, o raschiate, servono a ogni arma per abbattere uno scorticato fermo.
+#[test]
+fn quanto_regge_uno_scorticato() {
+    for (arm, far, range) in [(Arm::Boiler, 5.0, 10..30), (Arm::Punch, 5.0, 3..9), (Arm::Scraper, 1.7, 3..8)] {
+        let (mut w, inp) = armed(arm);
+        w.spawn_flayed(vec3(0.0, 0.0, -far), std::f32::consts::PI, Mode::Dummy);
+        let (mut n, mut t) = (0, 0);
+        while !w.pack.is_empty() && t < 1200 {
+            let was = w.players[0].since_shot;
+            let c = w.pack[0].center();
+            w.step(&[Input { fire: true, ..look(inp, c) }]);
+            n += (w.players[0].since_shot < was) as usize;
+            t += 1;
+        }
+        println!("SCORTICATO {arm:?}: {n} colpi in {:.1} s", t as f32 * DT);
+        assert!(range.contains(&n), "{arm:?} {n}");
+    }
+}
+
+#[test]
+fn punzone_passa_da_parte_a_parte() {
+    let (mut w, inp) = armed(Arm::Punch);
+    for z in [-5.0, -7.0] {
+        w.spawn_flayed(vec3(0.0, 0.0, z), std::f32::consts::PI, Mode::Dummy);
+    }
+    let to = w.pack[0].center() + Vec3::Y * 0.1;
+    steps(&mut w, Input { aim: true, fire: true, ..look(inp, to) }, 1);
+    let worn = |f: &Flayed| f.bodies().map(|b| b.grid.count).sum::<usize>();
+    let whole = arena(1);
+    let n: Vec<usize> = w.pack.iter().map(|f| worn(&whole.pack[0]) - worn(f)).collect();
+    println!("PUNZONE cubetti tolti: {n:?}");
+    assert!(n.iter().all(|n| *n > 20));
+}
+
+#[test]
+fn raschiatoio_falcia_e_scardina() {
+    let (mut w, inp) = armed(Arm::Scraper);
+    for a in [-0.9f32, -0.3, 0.3, 0.9] {
+        w.spawn_flea(vec3(a.sin() * 1.9, 0.0, -a.cos() * 1.9), 0.0, Mode::Dummy);
+    }
+    w.spawn_flea(vec3(0.0, 0.0, 2.0), 0.0, Mode::Dummy);
+    let hit = look(inp, vec3(0.0, 0.8, -2.0));
+    steps(&mut w, Input { fire: true, ..hit }, 1);
+    steps(&mut w, hit, 40);
+    assert_eq!(w.fleas.len(), 1, "un colpo falcia tutte quelle davanti, non quella dietro");
+    // leva sullo scorticato: ogni volta una zampa
+    w.fleas.clear();
+    w.spawn_flayed(vec3(0.0, 0.0, -1.9), std::f32::consts::PI, Mode::Dummy);
+    let legs = |w: &World| (0..6).filter(|k| w.pack.first().is_some_and(|f| f.leg(*k) > 0.0)).count();
+    for want in [5, 4] {
+        let hit = look(inp, w.pack[0].center());
+        steps(&mut w, Input { heavy: true, ..hit }, 32);
+        steps(&mut w, hit, 45);
+        assert_eq!(legs(&w), want);
+    }
+    // e su un muro ne porta via un blocco
+    let mut w = world();
+    w.players[0].pos = vec3(8.0, 0.0, 1.9);
+    let inp = Input { arm: Arm::Scraper, ray_o: vec3(8.0, 1.62, 1.9), ..idle() };
+    let n0 = w.props[0].body.grid.count;
+    steps(&mut w, Input { heavy: true, ..look(inp, vec3(8.0, 1.0, 0.0)) }, 35);
+    steps(&mut w, look(inp, vec3(8.0, 1.0, 0.0)), 45);
+    println!("LEVA sul muro: {} cubetti, {} pezzi", n0 - w.props[0].body.grid.count, w.chunks.len());
+    assert!(n0 - w.props[0].body.grid.count > 200);
+}
+
+#[test]
+fn raschiatoio_spoglia_il_rigattiere() {
+    let mut w = armoured();
+    let load = w.hoard[0].load();
+    let at = w.hoard[0].center();
+    w.hoard[0].mode = Mode::Dummy;
+    w.players[0].pos = vec3(at.x, 0.0, at.z) + w.hoard[0].forward() * 2.4;
+    for _ in 0..4 {
+        let o = w.players[0].pos + Vec3::Y * 1.62;
+        let c = w.hoard[0].slab(0).map_or(w.hoard[0].center(), |s| s.body.pose.translation);
+        let inp = look(Input { arm: Arm::Scraper, ray_o: o, ..idle() }, c);
+        steps(&mut w, Input { heavy: true, ..inp }, 32);
+        steps(&mut w, inp, 45);
+    }
+    println!("LEVA sul rigattiere: da {load} a {} pezzi con 4 leve", w.hoard[0].load());
+    assert!(w.hoard[0].load() + 3 <= load);
+}
+
+#[test]
+fn colpo_d_ala_sposta_e_si_ricarica() {
+    let (mut w, inp) = armed(Arm::Boiler);
+    let go = Input { mv: Vec2::X, ..inp };
+    steps(&mut w, Input { dash: true, ..go }, 1);
+    steps(&mut w, go, 40);
+    let far = w.players[0].pos.x;
+    steps(&mut w, Input { dash: true, ..inp }, 1);
+    let y = (0..40)
+        .map(|_| {
+            w.step(&[inp]);
+            w.players[0].pos.y
+        })
+        .fold(0.0, f32::max);
+    println!("ALA: {far:.1} m di lato, secondo colpo subito dopo {y:.2} m");
+    assert!((4.0..9.0).contains(&far) && y < 0.1, "la carica è una sola");
+    steps(&mut w, inp, 240);
+    steps(&mut w, Input { dash: true, ..inp }, 1);
+    let y = (0..60)
+        .map(|_| {
+            w.step(&[inp]);
+            w.players[0].pos.y
+        })
+        .fold(0.0, f32::max);
+    println!("ALA: da fermi sale di {y:.1} m");
+    assert!((2.0..4.0).contains(&y));
+}
+
+// ------------------------------------------------------------------------ nido
+
+fn nest() -> World {
+    let mut w = arena(0);
+    w.spawn_nest(Vec3::ZERO);
+    w.phys.detect_collisions(&(), &());
+    w.players[0].pos = vec3(0.0, 0.0, 22.0);
+    w
+}
+
+#[test]
+fn nido_regge_e_si_sveglia_da_vicino() {
+    let mut w = nest();
+    for (k, p) in w.props.iter().enumerate() {
+        let c = p.check();
+        assert!(
+            c.loose.is_empty() && c.crushed.is_empty(),
+            "osso {k}: {} {} {:?}",
+            c.loose.len(),
+            c.crushed.len(),
+            (c.lean, c.crushed.first().map(|i| p.body.grid.cell_of(*i)), p.body.grid.dims)
+        );
+    }
+    run(&mut w, 3.0);
+    assert!(w.chunks.is_empty() && w.fleas.is_empty() && w.pack.is_empty());
+    assert!(!w.nest.as_ref().unwrap().awake);
+    w.players[0].pos = vec3(0.0, 0.0, 12.0);
+    let t = std::time::Instant::now();
+    run(&mut w, 40.0);
+    println!(
+        "NIDO 40 s: {} pulci, {} scorticati, passo medio {:.2} ms",
+        w.fleas.len(),
+        w.pack.len(),
+        t.elapsed().as_secs_f32() * 1000.0 / 2400.0
+    );
+    assert!((1..=5).contains(&w.fleas.len()) && (1..=4).contains(&w.pack.len()));
+    assert!(w.portals.is_empty(), "da solo non apre portali");
+}
+
+#[test]
+fn nido_si_assalta_e_si_purifica() {
+    // quanto regge una sacca
+    for (arm, range) in [(Arm::Boiler, 14..60), (Arm::Punch, 4..20), (Arm::Scraper, 3..14)] {
+        let mut w = nest();
+        let c = w.nest.as_ref().unwrap().sacs[0].center();
+        let from = if arm == Arm::Scraper { 1.7 } else { 5.0 };
+        let out = vec3(c.x, 0.0, c.z).normalize();
+        w.players[0].pos = out * (vec3(c.x, 0.0, c.z).length() + from);
+        let (mut n, mut t) = (0, 0);
+        while w.nest.as_ref().unwrap().sacs[0].alive && t < 1800 {
+            (w.fleas, w.pack) = (vec![], vec![]);
+            let was = w.players[0].since_shot;
+            let o = w.players[0].pos + Vec3::Y * 1.62;
+            let inp = look(Input { arm, ray_o: o, ..idle() }, c);
+            w.step(&[Input { fire: true, ..inp }]);
+            n += (w.players[0].since_shot < was) as usize;
+            t += 1;
+        }
+        println!("SACCA {arm:?}: {n} colpi in {:.1} s", t as f32 * DT);
+        assert!(range.contains(&n), "{arm:?} {n}");
+    }
+    let mut w = nest();
+    w.players[0].pos = vec3(0.0, 0.0, 28.0);
+    // con le sacche vive lo sporco torna, e pulire non basta
+    let mut out = Out::default();
+    w.scour(Vec3::ZERO, 20.0, Vec3::Y, 1.0, |_| 2.0, &mut out);
+    assert!(w.nest.as_ref().unwrap().filth.left() == 0.0);
+    run(&mut w, 12.0);
+    let n = w.nest.as_ref().unwrap();
+    println!("NIDO sporco ricresciuto in 12 s: {:.0}%", n.filth.left() * 100.0);
+    assert!(n.pure.is_none() && n.filth.left() > 0.05);
+    // rotte tutte, si cammina raschiando finché la zona si libera
+    for k in 0..4 {
+        for _ in 0..40 {
+            let c = w.nest.as_ref().unwrap().sacs[k].center();
+            w.hit_sac(k, c + Vec3::X * 0.4, Vec3::NEG_X, &SLUG, &mut out);
+        }
+        assert!(!w.nest.as_ref().unwrap().sacs[k].alive);
+    }
+    w.absorb(&mut out);
+    let was = w.nest.as_ref().unwrap().filth.left();
+    run(&mut w, 3.0);
+    assert!(w.nest.as_ref().unwrap().filth.left() <= was, "senza sacche non ricresce");
+    let mut n = nest();
+    n.nest.as_mut().unwrap().sacs.iter_mut().for_each(|s| s.alive = false);
+    let mut t = 0.0f32;
+    while n.nest.as_ref().unwrap().pure.is_none() && t < 120.0 {
+        // spirale verso il centro, raschiando di continuo
+        let r = (7.5 - t * 0.17).max(0.5);
+        let a = t * 4.2 / r.max(1.5);
+        let to = vec3(a.sin() * r, 0.0, a.cos() * r);
+        let p = n.players[0].pos;
+        let d = (to - p).normalize_or(Vec3::Z);
+        n.players[0].pos = to;
+        let o = to + Vec3::Y * 1.62;
+        let inp = look(Input { arm: Arm::Scraper, ray_o: o, fire: true, ..idle() }, to + d * 3.0);
+        n.step(&[inp]);
+        t += DT;
+    }
+    println!("NIDO purificato in {t:.0} s di raschiatoio");
+    assert!(t < 60.0);
+    run(&mut n, 3.0);
+    assert!(n.nest.as_ref().unwrap().filth.left() == 0.0);
+    println!("NIDO alla fine {} pezzi d'osso a terra", n.chunks.len());
+    assert!(n.chunks.len() >= 6, "le costole crollano");
 }

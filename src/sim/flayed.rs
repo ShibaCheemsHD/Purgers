@@ -720,6 +720,34 @@ impl Flayed {
         }
     }
 
+    /// Spinto indietro senza perdere l'equilibrio.
+    pub fn shove(&mut self, v: Vec3) {
+        self.kb += flat(v);
+    }
+
+    /// Una zampa scardinata dall'anca: quella presa, o la più vicina a `at`. Senza più zampe si strappa la carne.
+    pub fn wrench(&mut self, bit: Bit, at: Vec3, pull: Vec3, rng: &mut Rng, out: &mut Out) {
+        let hip = |f: &Flayed, k: usize| f.bits[Bit::Up(k).id()].as_ref().map(|p| p.body.pose.translation);
+        let leg = match bit {
+            Bit::Up(k) | Bit::Low(k) if hip(self, k).is_some() => Some(k),
+            _ => (0..6)
+                .filter_map(|k| hip(self, k).map(|h| (h.distance(at), k)))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|x| x.1),
+        };
+        self.pool -= 0.16;
+        let Some(p) = leg.and_then(|k| self.bits[Bit::Up(k).id()].as_mut()) else {
+            return self.damage(bit, at, pull, &super::arms::PRY, rng, out);
+        };
+        let (g, pose) = (&mut p.body.grid, p.body.pose);
+        let root: Vec<usize> = g.solid().filter(|&i| g.center(g.cell_of(i)).length() < 0.16 * SIZE).collect();
+        let cells = root.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
+        out.ev.push(Ev::Voxels { cells, size: VOX, dir: pull, force: 4.0 });
+        root.into_iter().for_each(|i| _ = g.remove(i));
+        self.kb += flat(pull) * 1.5;
+        self.shed(pull, 2.8, rng, out);
+    }
+
     /// Lanciato in aria da un'esplosione o da un inciampo.
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng, out: &mut Out) {
         if !self.alive {

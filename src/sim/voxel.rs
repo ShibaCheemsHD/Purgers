@@ -40,6 +40,8 @@ pub mod mat {
     pub const SINEW: u8 = 34; // tendini
     pub const HEART: u8 = 35; // nucleo scoperto dei nemici comuni
     pub const GLUE: u8 = 36; // colla del rigattiere
+    pub const FILTH: u8 = 37; // sporco dei nidi
+    pub const VEIN: u8 = 38; // crepe accese dentro lo sporco
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
