@@ -35,6 +35,7 @@ MOUSE SINISTRO spara   MOUSE DESTRO mira in prima persona
 Q o ROTELLA cambia arma:
 raffica, colpo pieno, fuoco, esplosivo
 
+7  arriva un RIGATTIERE: nudo, si fa la corazza da solo
 6  arriva uno SCIAME di otto pulci
 5  arriva un BRANCO di scorticati
 4  uno scorticato e una pulce fermi, da studiare
@@ -203,6 +204,13 @@ pub fn update(
                 }
                 if !sim.fleas.is_empty() || sim.squashed > 0 {
                     t.0 += &format!("\nPULCI  {} vive, {} schiacciate", sim.fleas.len(), sim.squashed);
+                }
+                for h in &sim.hoard {
+                    let how = if h.load() == 0 { "nudo".into() } else { format!("{} pezzi di corazza", h.load()) };
+                    t.0 += &format!("\nRIGATTIERE  {how}, carne al {:.0}%", h.pool.max(0.0) * 100.0);
+                }
+                if sim.junked > 0 {
+                    t.0 += &format!("\nRIGATTIERI ABBATTUTI  {}", sim.junked);
                 }
                 if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
                     t.0 += &format!("\nPENTACOLO  {:.0}%", r.mark.cut * 100.0);

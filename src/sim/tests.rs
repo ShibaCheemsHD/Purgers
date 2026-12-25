@@ -1037,3 +1037,235 @@ fn camminata_senza_singhiozzi() {
         assert!(air == 0 && slow == 0 && worst < 0.5, "{name}");
     }
 }
+
+// -------------------------------------------------------------------- rigattiere
+
+/// Campo prova con un rigattiere e nessun altro.
+fn junkyard(at: Vec3, player: Vec3) -> World {
+    let mut w = World::range(Mode::Dummy, 1);
+    w.pack.clear();
+    w.fleas.clear();
+    w.players[0].pos = player;
+    w.spawn_hoarder(at, 0.0, Mode::Fight);
+    w
+}
+
+#[test]
+fn rigattiere_si_fa_la_corazza() {
+    let mut w = junkyard(vec3(-3.0, 0.0, -6.2), vec3(1.0, 0.0, 14.0));
+    assert_eq!(w.hoard[0].load(), 0);
+    let mut last = 0;
+    let t0 = w.time;
+    while w.hoard[0].seeking && w.time - t0 < 60.0 {
+        w.step(&[idle()]);
+        let h = &w.hoard[0];
+        if (w.time * 60.0) as u32 % 60 == 0 && w.time - t0 > 13.0 {
+            println!("RIGATT   {:.1} {:?} {:?} {:.1}", w.time - t0, h.act, h.loot, h.pos);
+        }
+        if h.load() != last {
+            last = h.load();
+            println!("RIGATT {:.1} s: {last} pezzi, in {:.1}", w.time - t0, h.pos);
+        }
+    }
+    println!("RIGATT corazzato dopo {:.1} s con {last} pezzi: {:?}", w.time - t0, labels(&w));
+    assert!(last >= 18, "{last}, {:?} {:?} {:?}", w.hoard[0].act, w.hoard[0].loot, w.hoard[0].pos);
+    let kinds: std::collections::BTreeSet<u8> =
+        (0..hoarder::SPOTS).filter_map(|k| w.hoard[0].slab(k)).map(|s| s.body.grid.main()).collect();
+    println!("RIGATT materie addosso {kinds:?}");
+}
+
+/// Rigattiere già corazzato, fermo.
+fn armoured() -> World {
+    let mut w = junkyard(vec3(-3.0, 0.0, -6.2), vec3(1.0, 0.0, 14.0));
+    for _ in 0..3600 {
+        if !w.hoard[0].seeking {
+            break;
+        }
+        w.step(&[idle()]);
+    }
+    assert!(!w.hoard[0].seeking);
+    w.ev.clear();
+    w
+}
+/// Spara da tutti i lati, dove c'è corazza, finché `done`. Restituisce i colpi.
+fn strip(w: &mut World, shot: &Shot, max: usize, done: impl Fn(&World) -> bool) -> usize {
+    let (mut n, mut miss) = (0, 0);
+    while n < max && miss < max * 9 {
+        if done(w) {
+            return n;
+        }
+        let Some(h) = w.hoard.first() else { return n };
+        let Some(s) = (0..hoarder::SPOTS).map(|k| (k * 7 + n / 6 * 5 + miss) % hoarder::SPOTS).find_map(|k| h.slab(k))
+        else {
+            return n;
+        };
+        let to = s.body.pose.translation;
+        let away = (to - h.center() + h.forward() * 0.5).normalize_or(Vec3::Y);
+        let w0 = miss as f32;
+        let away = (away + vec3(w0.sin(), (w0 * 0.7).cos() * 0.6, (w0 * 1.3).cos()) * (w0 * 0.02).min(0.9)).normalize();
+        let from = to + away * 3.0;
+        if matches!(h.raycast(from, -away, 9.0), Some((_, hoarder::Hit::Slab(_), ..))) {
+            w.test_shot(from, -away, shot);
+            n += 1;
+        } else {
+            miss += 1;
+        }
+        if (n + miss) % 3 == 0 {
+            w.step(&[idle()]);
+        }
+    }
+    max
+}
+
+#[test]
+fn rigattiere_ogni_arma_lo_spoglia_a_modo_suo() {
+    for (name, shot, range) in [("raffica", &BURST, 40..900), ("colpo pieno", &SLUG, 8..60), ("fuoco", &FLAME, 60..900)]
+    {
+        let mut w = armoured();
+        w.hoard[0].mode = Mode::Dummy;
+        let had = w.hoard[0].load();
+        let n = strip(&mut w, shot, 1500, |w| w.hoard.is_empty() || w.hoard[0].load() <= 3);
+        let pool = w.hoard.first().map_or(0.0, |h| h.pool);
+        println!("RIGATT {name}: da {had} pezzi a nudo con {n} colpi, carne al {:.0}%", pool * 100.0);
+        assert!(range.contains(&n) && pool > 0.5, "{name}: {n}");
+    }
+    let mut w = armoured();
+    w.hoard[0].mode = Mode::Dummy;
+    let had = w.hoard[0].load();
+    let mut n = 0;
+    while w.hoard.first().is_some_and(|h| h.load() > 3) {
+        // dove arriverebbe il colpo: sulla superficie, da un fianco e poi dall'altro
+        let h = &w.hoard[0];
+        let d = vec3([-0.8, 0.8, 0.0][n % 3], -0.45, [0.2, -0.2, -0.9][n % 3]).normalize();
+        let from = h.center() - h.forward() * 0.4 + Vec3::Y * 0.4 - d * 5.0;
+        let Some((t, ..)) = h.raycast(from, d, 9.0) else { panic!("mancato") };
+        let mut out = Out::default();
+        w.blast(from + d * (t - 0.05), &mut out);
+        w.absorb(&mut out);
+        w.step(&[idle()]);
+        n += 1;
+    }
+    println!("RIGATT esplosivo: da {had} pezzi a nudo con {n} colpi, {} vivi", w.hoard.len());
+    assert!((2..=6).contains(&n));
+}
+
+#[test]
+fn rigattiere_spogliato_scappa_e_si_rifa() {
+    let mut w = armoured();
+    // chi spara gli sta davanti, vicino
+    let h = &w.hoard[0];
+    w.players[0].pos = h.pos + h.forward() * 4.5;
+    strip(&mut w, &SLUG, 80, |w| w.hoard[0].seeking);
+    assert!(w.hoard[0].seeking, "{}", w.hoard[0].load());
+    let (n0, p0) = (w.hoard[0].load(), w.players[0].pos);
+    let (mut far, mut most) = (0.0f32, n0);
+    for _ in 0..(60 * 25) {
+        w.step(&[idle()]);
+        let h = &w.hoard[0];
+        far = far.max(h.pos.distance(p0));
+        most = most.max(h.load());
+    }
+    println!("RIGATT spogliato a {n0} pezzi: si allontana fino a {far:.1} m, torna a {most} pezzi. {:?}", labels(&w));
+    assert!(most >= 9, "{most}");
+}
+
+#[test]
+fn rigattiere_punto_debole_coperto_poi_scoperto() {
+    let gland = |w: &World| w.hoard[0].part(hoarder::Bit::Belly).unwrap().pose.transform_point(vec3(0.0, 0.5, 0.42));
+    let mut w = armoured();
+    w.hoard[0].mode = Mode::Dummy;
+    let g = gland(&w);
+    let hit = w.test_shot(g + Vec3::Y * 3.0, Vec3::NEG_Y, &BURST);
+    assert!(matches!(hit, Some(hoarder::Hit::Slab(_))), "{hit:?}");
+    for (name, shot, range) in [("raffica", &BURST, 3..14), ("colpo pieno", &SLUG, 1..4)] {
+        for flesh in [false, true] {
+            let mut w = junkyard(vec3(20.0, 0.0, 10.0), vec3(1.0, 0.0, 14.0));
+            w.hoard[0].mode = Mode::Dummy;
+            let mut n = 0;
+            while !w.hoard.is_empty() && n < 300 {
+                let j = vec3((n as f32 * 2.1).sin(), 0.0, (n as f32 * 1.3).cos()) * 0.35;
+                let at = if flesh { w.hoard[0].center() + j * 1.4 } else { gland(&w) + j * 0.2 };
+                let d = if flesh { vec3(0.0, -0.3, 1.0).normalize() } else { Vec3::NEG_Y };
+                w.test_shot(at - d * 3.0, d, shot);
+                if n % 4 == 0 {
+                    w.step(&[idle()]);
+                }
+                n += 1;
+                w.hoard.retain(|h| h.alive);
+            }
+            println!("RIGATT nudo, {name} {}: {n} colpi", if flesh { "sulla carne" } else { "sulla ghiandola" });
+            assert!(flesh || range.contains(&n));
+            assert!(!flesh || (4..130).contains(&n));
+        }
+    }
+}
+
+#[test]
+fn rigattiere_senza_roba_avanza_e_senza_braccia_striscia() {
+    let mut w = arena(0);
+    w.demon.pos = vec3(25.0, 0.0, -25.0);
+    w.spawn_hoarder(vec3(0.0, 0.0, -9.0), std::f32::consts::PI, Mode::Fight);
+    let mut hurt = 0;
+    for _ in 0..600 {
+        w.step(&[idle()]);
+        hurt += (w.players[0].since_hurt == 0.0) as i32;
+    }
+    println!("RIGATT nudo senza roba: {hurt} colpi, {:?}", labels(&w));
+    assert!(hurt >= 2 && labels(&w).iter().any(|l| l.starts_with("Niente da")));
+    for k in 0..2 {
+        for _ in 0..90 {
+            if !w.hoard[0].has_arm(k) {
+                break;
+            }
+            let p = w.hoard[0].part(hoarder::Bit::Fore(k)).unwrap().pose.transform_point(vec3(0.0, -0.12, 0.0));
+            let d = w.hoard[0].forward();
+            w.test_shot(p - d * 2.0, d, &SLUG);
+            w.step(&[idle()]);
+        }
+    }
+    assert_eq!(w.hoard[0].arms(), 0);
+    w.players[0].pos = w.hoard[0].pos + vec3(8.0, 0.0, 0.0);
+    let d0 = 8.0;
+    run(&mut w, 5.0);
+    let d1 = w.hoard[0].pos.distance(w.players[0].pos);
+    println!("RIGATT senza braccia: da {d0} m a {d1:.1} m in 5 s");
+    assert!(d1 < d0 - 2.0);
+}
+
+#[test]
+fn rigattieri_a_lungo_non_si_rompono() {
+    let mut w = World::range(Mode::Fight, 1);
+    for k in 0..3 {
+        w.spawn_hoarder(vec3(-8.0 + k as f32 * 7.0, 0.0, -6.0), 0.0, Mode::Fight);
+    }
+    let (mut worst, mut sum) = (0.0f32, 0.0f32);
+    for n in 0..60 * 50 {
+        let t = std::time::Instant::now();
+        let a = n as f32 * 0.004;
+        let inp = Input {
+            mv: Vec2::new((n as f32 * 0.02).sin(), 0.4),
+            yaw: a,
+            fire: true,
+            arm: Arm::ALL[n / 200 % 4],
+            ray_o: w.players[0].pos + Vec3::Y * 1.6,
+            ray_d: bevy::math::Quat::from_rotation_y(a) * vec3(0.0, -0.05, -1.0).normalize(),
+            ..idle()
+        };
+        w.step(&[inp]);
+        let ms = t.elapsed().as_secs_f32() * 1e3;
+        (worst, sum) = (worst.max(ms), sum + ms);
+        if n % 20 == 0 {
+            check(&w);
+            for h in &w.hoard {
+                assert!(h.bodies().all(|b| b.pose.translation.is_finite() && b.pose.translation.length() < 90.0));
+            }
+        }
+        w.ev.clear();
+    }
+    println!(
+        "RIGATT a lungo: vivi {}, abbattuti {}, passo medio {:.2} ms, peggiore {worst:.1} ms",
+        w.hoard.len(),
+        w.junked,
+        sum / 3000.0
+    );
+}

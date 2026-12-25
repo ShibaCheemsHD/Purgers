@@ -320,7 +320,8 @@ struct Piece {
     /// Cubetti per fetta lungo la zampa, da intera.
     rows0: Vec<usize>,
 }
-fn rows(g: &Grid) -> Vec<usize> {
+/// Cubetti per fetta lungo y.
+pub(super) fn rows(g: &Grid) -> Vec<usize> {
     let mut v = vec![0; g.dims.y as usize];
     g.solid().for_each(|i| v[g.cell_of(i).y as usize] += 1);
     v

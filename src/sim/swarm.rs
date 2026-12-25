@@ -454,8 +454,14 @@ impl Portal {
             let from = p.body.pose.transform_point(c) - mid;
             let dir = (from.normalize_or(Vec3::Y) + vec3(h(1), 0.0, h(2)) * 0.9 + Vec3::Y * 0.45).normalize_or(Vec3::Y);
             let ang = vec3(h(3), h(4), h(5)) * 7.0;
-            let vel = dir * (6.5 + 2.5 * h(6));
-            out.groups.push(Group { items: vec![(p.body.grid, p.body.pose)], links: vec![], vel, ang });
+            let vel = dir * (10.0 + 3.0 * h(6));
+            // si aprono di scatto: aggrovigliati com'erano si fermerebbero a vicenda
+            let mut pose = p.body.pose;
+            pose.translation += dir * 0.6;
+            let at = mid + dir * 0.4;
+            let cells = (0..26).map(|i| (at, if i % 3 == 0 { mat::BONE } else { mat::FLESH })).collect();
+            out.ev.push(Ev::Voxels { cells, size: VOX * 1.4, dir, force: 9.0 });
+            out.groups.push(Group { items: vec![(p.body.grid, pose)], links: vec![], vel, ang });
         }
         true
     }

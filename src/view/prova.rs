@@ -52,9 +52,12 @@ pub fn from_args() -> Option<Script> {
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
         "portale" => {
-            [60, 80, 100, 120, 140, 160, 178, 186, 200, 262].into_iter().chain((340..450).step_by(9)).collect()
+            [60, 80, 100, 120, 140, 160, 178, 186, 200, 262].into_iter().chain((340..450).step_by(8)).collect()
         }
         "palo" => (70..150).step_by(7).collect(),
+        "rigattiere" => vec![48, 54, 60, 66, 72, 78],
+        "raccolta" => (40..300).step_by(10).collect(),
+        "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -67,7 +70,7 @@ pub fn plugin(app: &mut App) {
             l.grabbed = true;
             l.help = s.name == "vista";
             // le prove sul demone hanno il loro mondo, senza campo prova
-            if !matches!(s.name.as_str(), "campo" | "rotture" | "crolli" | "sabbia") {
+            if !matches!(s.name.as_str(), "campo" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza") {
                 v.sim = Sim::new(Mode::Dummy, 1);
             }
             let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
@@ -104,6 +107,23 @@ pub fn plugin(app: &mut App) {
                     v.sim.players[0].pos = vec3(-10.0, 0.0, 9.0);
                     v.sim.open_portal(vec3(-10.0, 0.0, 1.0), std::f32::consts::PI);
                 }
+                "rigattiere" => v.sim.spawn_hoarder(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
+                "raccolta" | "corazza" => {
+                    v.sim.pack.clear();
+                    v.sim.fleas.clear();
+                    v.sim.players[0].pos = vec3(1.0, 0.0, 12.0);
+                    v.sim.spawn_hoarder(vec3(-3.0, 0.0, -6.2), 0.0, Mode::Fight);
+                    if s.name == "corazza" {
+                        let mut n = 0;
+                        while v.sim.hoard[0].seeking && n < 3600 {
+                            v.sim.step(&[Input::default()]);
+                            n += 1;
+                        }
+                        // in mezzo al vuoto, a vederlo bene
+                        let h = &mut v.sim.hoard[0];
+                        (h.mode, h.pos, h.yaw) = (Mode::Dummy, vec3(-7.0, 0.0, 6.0), 0.6 + std::f32::consts::PI);
+                    }
+                }
                 "branco" => {
                     v.sim.players[0].pos = vec3(-6.0, 0.0, 9.0);
                     v.sim.spawn_pack(7, Mode::Fight);
@@ -136,6 +156,9 @@ pub fn plugin(app: &mut App) {
                         | "rito"
                         | "palo"
                         | "portale"
+                        | "rigattiere"
+                        | "raccolta"
+                        | "corazza"
                 ) {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -431,9 +454,56 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
             let o = if f < 330 { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
             l.fixed = Some((Transform::from_translation(p + o + Vec3::Y).looking_at(to, Vec3::Y), 0.95));
             if let Some(q) = v.sim.portals.first() {
-                target = q.mid() + vec3(-0.66, 0.99, 0.0);
-                fire = f > 334;
-                arm = Arm::Slug;
+                target = q.mid();
+            }
+            if f == 336 || f == 340 {
+                let mut out = Out::default();
+                v.sim.blast(vec3(-10.7, 2.3, 1.3), &mut out);
+                v.sim.ev.append(&mut out.ev);
+            }
+        }
+        "rigattiere" => {
+            let c = vec3(0.0, 0.85, 0.6);
+            let (o, to, fov) = match f {
+                ..=48 => (vec3(-2.9, 0.9, 3.6), c, 0.80),
+                49..=54 => (vec3(0.0, 0.2, 4.4), c, 0.80),
+                55..=60 => (vec3(4.6, 0.3, -0.4), c, 0.80),
+                61..=66 => (vec3(1.7, 3.6, -2.8), c, 0.80),
+                67..=72 => (vec3(-2.4, 1.6, -3.8), c, 0.80),
+                _ => (vec3(0.9, 1.3, -1.6), vec3(0.0, 1.0, 0.0), 0.70),
+            };
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(to, Vec3::Y), fov));
+        }
+        "raccolta" => {
+            if let Some(h) = v.sim.hoard.first() {
+                let c = h.pos + Vec3::Y * 0.9;
+                let to = c.with_x(c.x * 0.97);
+                l.fixed = Some((Transform::from_translation(c + vec3(4.4, 1.5, 4.2)).looking_at(to, Vec3::Y), 0.85));
+            }
+        }
+        "corazza" => {
+            if let Some(h) = v.sim.hoard.first() {
+                let c = h.pos + Vec3::Y * 0.95 - h.forward() * 0.5;
+                let r = Quat::from_rotation_y(h.yaw);
+                let o = match f {
+                    ..=48 => vec3(-3.2, 1.0, -4.2),
+                    49..=54 => vec3(0.0, 0.3, -5.6),
+                    55..=60 => vec3(5.4, 0.4, 0.2),
+                    61..=66 => vec3(1.6, 4.4, 3.2),
+                    _ => vec3(3.6, 1.2, -4.0),
+                };
+                l.fixed = Some((Transform::from_translation(c + r * o).looking_at(c, Vec3::Y), 0.85));
+                // prima il fuoco, poi colpi pieni, poi l'esplosivo
+                if f > 76 && f % 3 == 0 {
+                    let d = -(r * vec3(3.6, 1.2, -4.0)).normalize();
+                    let w = f as f32 * 0.7;
+                    let from = c - d * 4.0 + vec3(w.sin() * 0.5, 0.2 + w.cos() * 0.35, 0.0);
+                    if f < 140 {
+                        v.sim.test_shot(from, d, &FLAME);
+                    } else if f % 9 == 0 && f < 210 {
+                        v.sim.test_shot(from, d, &SLUG);
+                    }
+                }
             }
         }
         "sfonda" => {

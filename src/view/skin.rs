@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-const ROWS: usize = 36;
+const ROWS: usize = 37;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -64,6 +64,7 @@ fn row(m: u8) -> Row {
         mat::CORE => (0x5a0a34, 0x16020c, 0.22, 0.0, 9.0, FLESH, 3.0, 1.2, 0.0),
         mat::HEART => (0x5a0a34, 0x16020c, 0.22, 0.0, 4.0, FLESH, 4.0, 1.2, 0.0),
         mat::SAC => (0x4a1230, 0x1a0512, 0.16, 0.0, 0.5, FLESH, 2.2, 0.9, 0.0),
+        mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),

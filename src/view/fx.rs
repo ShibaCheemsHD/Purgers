@@ -60,7 +60,7 @@ pub fn setup(
     mats: Res<Mats>,
 ) {
     let mut shards = HashMap::new();
-    for m in (1..20u8).chain(mat::EARTH..=mat::HEART) {
+    for m in (1..20u8).chain(mat::EARTH..=mat::GLUE) {
         // la malta e i mattoni si sbriciolano in sasso qualunque
         let look = if is_stone(m) { skin::ROCK } else { m };
         shards.insert(m, [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3))));

@@ -285,11 +285,13 @@ fn controls(
         view.sim.demon.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Dummy);
+        view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Dummy);
     }
     if keys.just_pressed(KeyCode::Digit2) {
         view.sim.demon.mode = Mode::Fight;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Fight);
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Fight);
+        view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Fight);
     }
     let mode = view.sim.demon.mode;
     if keys.just_pressed(KeyCode::Digit3) {
@@ -313,6 +315,11 @@ fn controls(
     if keys.just_pressed(KeyCode::Digit6) {
         view.sim.players[0].yaw = look.yaw;
         view.sim.spawn_swarm(8, Mode::Fight);
+    }
+    if keys.just_pressed(KeyCode::Digit7) {
+        let p = view.sim.players[0].pos;
+        let at = p + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -9.0);
+        view.sim.spawn_hoarder(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Fight);
     }
     if keys.just_pressed(KeyCode::KeyN) {
         view.sim.respawn_demon(mode);

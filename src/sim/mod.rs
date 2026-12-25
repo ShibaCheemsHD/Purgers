@@ -5,6 +5,7 @@
 pub mod demon;
 pub mod flayed;
 pub mod flea;
+pub mod hoarder;
 pub mod matter;
 pub mod model;
 pub mod prop;
@@ -18,6 +19,7 @@ use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use demon::{Demon, Mode};
 use flayed::{Flayed, SIZE};
 use flea::Flea;
+use hoarder::Hoarder;
 use matter::Break;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
@@ -274,6 +276,7 @@ pub enum Target {
     Demon(model::P),
     Flayed(usize, flayed::Bit),
     Flea(usize, flea::Bit),
+    Hoarder(usize, hoarder::Hit),
     Portal(usize),
     Prop(usize),
     Chunk(usize),
@@ -290,6 +293,9 @@ pub struct World {
     /// Sciame di pulci, solo le vive.
     pub fleas: Vec<Flea>,
     pub squashed: usize,
+    /// Rigattieri, solo i vivi.
+    pub hoard: Vec<Hoarder>,
+    pub junked: usize,
     pub rite: Option<Rite>,
     pub portals: Vec<Portal>,
     /// Secondi prima del prossimo rito.
@@ -319,6 +325,14 @@ fn knock(m: u8, fall: bool) -> Snd {
         Break::Chunk if fall => Snd::Crumble,
         Break::Chunk => Snd::Stone,
     }
+}
+
+/// Sposta l'origine di un pezzo nel suo baricentro, senza muoverlo.
+fn pivot(grid: &mut Grid, pose: &mut Pose) {
+    let c = grid.centroid();
+    pose.translation = pose.transform_point(c);
+    grid.origin -= c;
+    grid.home += c;
 }
 
 impl World {
@@ -361,6 +375,8 @@ impl World {
             kills: 0,
             fleas: vec![],
             squashed: 0,
+            hoard: vec![],
+            junked: 0,
             rite: None,
             portals: vec![],
             calm: swarm::CALM,
@@ -555,6 +571,7 @@ impl World {
             .map(|p| &p.body)
             .chain(self.pack.iter().flat_map(|f| f.bodies()))
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
+            .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
@@ -581,6 +598,7 @@ impl World {
         self.wound(near, &mut out);
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
+        self.run_hoard(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -662,10 +680,7 @@ impl World {
     fn spawn_chunk(&mut self, mut grid: Grid, mut pose: Pose, vel: Vec3, ang: Vec3, splits: u8) -> u32 {
         let main = grid.main();
         let hard = !matches!(matter::of(main).kind, Break::Pulp);
-        let c = grid.centroid();
-        pose.translation = pose.transform_point(c);
-        grid.origin -= c;
-        grid.home += c;
+        pivot(&mut grid, &mut pose);
         let mut rb = RigidBodyBuilder::dynamic()
             .pose(pose)
             .linear_damping(0.08)
@@ -695,10 +710,11 @@ impl World {
         self.links.push(Link { joint, ends: [a, b] });
     }
 
-    fn remove_chunk(&mut self, k: usize) {
+    fn remove_chunk(&mut self, k: usize) -> Body {
         let c = self.chunks.swap_remove(k);
         self.links.retain(|l| l.ends.iter().all(|e| e.0 != c.body.id));
         self.phys.remove_body(c.rb);
+        c.body
     }
 
     fn settle_chunks(&mut self, out: &mut Out) {
@@ -847,6 +863,12 @@ impl World {
                 p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
             }
         }
+        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()) {
+            let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
+            if d.length() < r && p.pos.y < 1.3 {
+                p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.6;
+            }
+        }
         p.pos = p.pos.clamp(vec3(-ARENA, 0.0, -ARENA), vec3(ARENA, 20.0, ARENA));
         p.grounded = !rising && ground || p.pos.y <= 0.0;
         if p.grounded {
@@ -955,6 +977,11 @@ impl World {
                 best = (t, Target::Flea(i, b), n, m);
             }
         }
+        for (i, h) in self.hoard.iter().enumerate() {
+            if let Some((t, b, n, m)) = h.raycast(o, d, best.0) {
+                best = (t, Target::Hoarder(i, b), n, m);
+            }
+        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
@@ -1026,7 +1053,10 @@ impl World {
                 player: i,
                 to: at,
                 heavy,
-                hit: matches!(target, Target::Demon(_) | Target::Flayed(..) | Target::Flea(..) | Target::Portal(_)),
+                hit: matches!(
+                    target,
+                    Target::Demon(_) | Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
+                ),
             });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {
@@ -1052,6 +1082,14 @@ impl World {
                     out.ev.push(Ev::Sound(knock(m, false), at, 0.8));
                 }
                 self.fleas[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Hoarder(i, b) => {
+                match b {
+                    hoarder::Hit::Slab(_) => self.ring(m, at, dir.reflect(n), shot, out),
+                    _ if shot.heat == 0.0 => out.ev.push(Ev::Sound(knock(m, false), at, 1.0)),
+                    _ => {}
+                }
+                self.hoard[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Portal(i) => {
                 if shot.heat == 0.0 {
@@ -1139,6 +1177,7 @@ impl World {
             f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 6.0 * k) + Vec3::Y * (3.0 + 4.5 * k), &mut self.rng, out);
         }
         self.blast_swarm(at, &BLAST, out);
+        self.blast_hoard(at, out);
         for p in &mut self.players {
             let d = p.pos + Vec3::Y - at;
             if d.length() < 3.0 {
@@ -1354,6 +1393,7 @@ impl World {
                 }
             }
             hot.append(&mut self.blaze_swarm(out));
+            hot.append(&mut self.blaze_hoard(out));
             for (id, flames) in hot {
                 self.kindle(id, &flames);
                 out.ev.push(Ev::Fire(flames));
@@ -1367,7 +1407,8 @@ impl World {
         let chunks = self.chunks.iter_mut().map(|c| &mut c.body);
         let demon = self.demon.parts.iter_mut().flatten().map(|p| &mut p.body).filter(|_| id != 0);
         let pack = self.pack.iter_mut().filter(|f| f.id != id).flat_map(|f| f.bodies_mut());
-        for b in props.chain(chunks).chain(demon).chain(pack).filter(|b| b.id != id) {
+        let hoard = self.hoard.iter_mut().flat_map(|h| h.bodies_mut());
+        for b in props.chain(chunks).chain(demon).chain(pack).chain(hoard).filter(|b| b.id != id) {
             for f in flames.iter().take(3) {
                 b.grid.warm(b.pose.inverse_transform_point(*f + Vec3::Y * 0.1), 0.25, 0.25);
             }

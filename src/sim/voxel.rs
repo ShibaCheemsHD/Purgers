@@ -41,6 +41,7 @@ pub mod mat {
     pub const MUSCLE_Z: u8 = 33; // muscolo scoperto, fibra lungo z
     pub const SINEW: u8 = 34; // tendini
     pub const HEART: u8 = 35; // nucleo scoperto dei nemici comuni
+    pub const GLUE: u8 = 36; // colla del rigattiere
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
