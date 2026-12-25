@@ -162,7 +162,7 @@ pub fn build_part(part: P) -> Grid {
         P::UpArmL | P::UpArmR => (vec3(-0.60, -0.78, -0.36), vec3(0.60, 0.60, 0.36)),
         P::ForeL | P::ForeR => (vec3(-0.36, -1.02, -0.42), vec3(0.36, 0.24, 0.42)),
         P::ThighL | P::ThighR => (vec3(-0.30, -0.72, -0.30), vec3(0.30, 0.24, 0.30)),
-        P::ShinL | P::ShinR => (vec3(-0.24, -0.66, -0.42), vec3(0.24, 0.18, 0.24)),
+        P::ShinL | P::ShinR => (vec3(-0.24, -0.66, -0.51), vec3(0.24, 0.18, 0.24)),
     };
     Grid::build(lo, hi, VOX, |p0, _| {
         let p = m(p0);
@@ -221,9 +221,10 @@ pub fn build_part(part: P) -> Grid {
                     return mat::BONE;
                 }
                 // occhi: quattro, due per lato della bocca verticale
-                for (c, r) in [(vec3(0.11, 0.17, -0.41), 0.062), (vec3(0.19, 0.19, -0.33), 0.050)] {
+                for (c, r) in [(vec3(0.105, 0.165, -0.42), 0.078), (vec3(0.20, 0.17, -0.33), 0.056)] {
                     if q.distance(c) < r && d < 0.03 {
-                        return mat::EYE;
+                        // incassati nell'orbita
+                        return if d > -0.02 { mat::AIR } else { mat::EYE };
                     }
                 }
                 // bocca verticale
@@ -280,7 +281,22 @@ pub fn build_part(part: P) -> Grid {
                 layers(p, d, p.y < 0.04 && p.z < 0.10, bone, seed)
             }
             P::ShinL | P::ShinR => {
-                let foot = bx(p, vec3(0.0, -0.56, -0.10), vec3(0.19, 0.10, 0.28), 0.05);
+                let q = vec3(p.x.abs(), p.y, p.z);
+                // piede ad artiglio: tre dita e uno sperone
+                let toe = cap(q, vec3(0.05, -0.50, -0.02), vec3(0.15, -0.60, -0.30), 0.125, 0.10);
+                let mid = cap(p, vec3(0.0, -0.50, -0.02), vec3(0.0, -0.60, -0.36), 0.125, 0.10);
+                let spur = cap(p, vec3(0.0, -0.50, 0.02), vec3(0.0, -0.61, 0.20), 0.12, 0.09);
+                let foot = toe.min(mid).min(spur);
+                let claw = cap(q, vec3(0.15, -0.59, -0.27), vec3(0.18, -0.64, -0.42), 0.052, 0.012).min(cap(
+                    p,
+                    vec3(0.0, -0.59, -0.33),
+                    vec3(0.0, -0.64, -0.48),
+                    0.052,
+                    0.012,
+                ));
+                if claw < 0.0 {
+                    return mat::BONE;
+                }
                 let knee = p.distance(vec3(0.0, 0.0, -0.08)) - 0.17;
                 let calf = ell(p, vec3(0.0, -0.20, 0.05), vec3(0.15, 0.20, 0.14));
                 let d = cap(p, Vec3::ZERO, vec3(0.0, -0.5, 0.0), 0.16, 0.12);

@@ -150,7 +150,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
         if (ids[k] != STONE && ids[k] != GROUND) {
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
-            c *= 0.72 + 0.5 * noise(p.xy * 6.0 + p.z * 5.0);
+            let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
+            c *= 0.62 + 0.70 * spot;
+            // osso e corazza ingialliti e bruciati a chiazze
+            if (r.detail.x == 0.0) {
+                c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
+            }
         }
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);

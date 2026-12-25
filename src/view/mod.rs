@@ -166,6 +166,11 @@ fn setup(
         // sole basso di lato: ombre lunghe e rilievi leggibili
         Transform::from_xyz(10.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    // controluce freddo senza ombre: stacca le sagome dallo sfondo
+    cmd.spawn((
+        DirectionalLight { illuminance: 3_500.0, color: Color::srgb(0.55, 0.70, 1.0), ..default() },
+        Transform::from_xyz(-8.0, 5.0, -7.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
     angel::spawn(&mut cmd, 0, &mut meshes, &m);
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
     cmd.spawn((Mesh3d(meshes.add(mesh::ground(300.0))), MeshMaterial3d(m.0.clone())));

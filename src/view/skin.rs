@@ -52,14 +52,14 @@ const LAYERS: u32 = 7;
 fn row(m: u8) -> Row {
     // colore, sporco, ruvidezza, metallo, luce, trama, ripetizioni, rilievo, bordi consumati
     let (c, d, rough, metal, glow, tex, rep, bump, edge) = match m {
-        mat::PLATE => (0x8c8272, 0x1f1813, 0.55, 0.0, 0.0, BONE, 1.9, 1.5, 0.55),
+        mat::PLATE => (0x867a68, 0x1f1813, 0.55, 0.0, 0.0, BONE, 1.9, 1.5, 0.55),
         mat::BONE => (0xb3a68a, 0x3a261a, 0.40, 0.0, 0.0, BONE, 3.0, 0.7, 0.4),
-        mat::TAR => (0x1b171c, 0x060507, 0.34, 0.0, 0.0, HIDE, 2.6, 1.3, 0.0),
+        mat::TAR => (0x201a1d, 0x070506, 0.40, 0.0, 0.0, HIDE, 2.6, 1.3, 0.0),
         mat::FLESH => (0x6a1214, 0x1c0406, 0.20, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
         mat::CORE => (0x5a0a34, 0x16020c, 0.22, 0.0, 9.0, FLESH, 3.0, 1.2, 0.0),
-        mat::SAC => (0x6a1c44, 0x22081a, 0.20, 0.0, 1.6, FLESH, 2.2, 0.9, 0.0),
-        mat::EYE => (0x3a0404, 0x200202, 0.08, 0.0, 9.0, METAL, 1.0, 0.1, 0.0),
+        mat::SAC => (0x4a1230, 0x1a0512, 0.16, 0.0, 0.5, FLESH, 2.2, 0.9, 0.0),
+        mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
         mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.8, 0.5),
@@ -78,7 +78,7 @@ fn row(m: u8) -> Row {
     };
     let hue = match m {
         mat::CORE | mat::SAC => vec3(1.0, 0.08, 0.42),
-        mat::EYE => vec3(1.0, 0.10, 0.06),
+        mat::EYE => vec3(1.0, 0.13, 0.02),
         _ => lin(c),
     };
     Row {
