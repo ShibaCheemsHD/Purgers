@@ -343,13 +343,13 @@ fn blacklight(d: vec3<f32>, a: f32) -> vec3<f32> {
 }
 fn smog(d: vec3<f32>, a: f32) -> vec3<f32> {
     let up = max(d.y, 0.0);
-    // cielo a quadri grossi, come una trama povera stirata troppo
-    let q = floor(vec2<f32>(a * 40.0, asin(clamp(d.y, -1.0, 1.0)) * 40.0));
-    let step5 = floor((exp(-up * 3.2) + (hash(q) - 0.5) * 0.14 + 0.25 * (noise(q * 0.09) - 0.5)) * 7.0) / 7.0;
-    var c = mix(vec3<f32>(0.006, 0.010, 0.010), sky.haze.rgb, clamp(step5, 0.0, 1.0));
-    let e = floor(vec2<f32>(a * 200.0, d.y * 200.0)) / 200.0;
-    let s = sign(normalize(vec3<f32>(cos(e.x) * sqrt(1.0 - e.y * e.y), e.y, sin(e.x) * sqrt(1.0 - e.y * e.y))));
-    c += vec3<f32>(1.0, 0.62, 0.22) * (step(s, 0.012) * 2.4 + 0.10 * exp(-s * 8.0));
+    // cielo sporco a fasce larghe che sfumano, come vernice tirata male
+    let q = vec2<f32>(a * 5.0, asin(clamp(d.y, -1.0, 1.0)) * 8.0);
+    let x = (exp(-up * 3.2) + 0.34 * (fbm(q) - 0.5)) * 6.0;
+    let tone = (floor(x) + smoothstep(0.15, 0.85, fract(x))) / 6.0;
+    var c = mix(vec3<f32>(0.006, 0.010, 0.010), sky.haze.rgb, clamp(tone, 0.0, 1.0));
+    let s = sign(d) + 0.0025 * (noise(q * 9.0) - 0.5);
+    c += vec3<f32>(1.0, 0.62, 0.22) * ((1.0 - smoothstep(0.0105, 0.0130, s)) * 2.4 + 0.10 * exp(-s * 8.0));
     return mix(c, sky.haze.rgb * 0.4, max(bars(d, a, 0.0) * 0.4, bars(d, a, 1.0) * 0.7));
 }
 

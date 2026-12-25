@@ -28,6 +28,10 @@ fn reach(g: &Grid) -> i32 {
 }
 /// Lato, in cubetti, dei blocchi rifatti uno per uno.
 pub const BLOCK: i32 = 20;
+/// Oltre questo spessore, in metri, un pezzo conta come massiccio per il tratto nero.
+const THICK: f32 = 0.6;
+/// Spessore di schegge e tubi.
+const SPLINTER: f32 = 0.06;
 
 fn block(lo: i32, hi: i32) -> impl Iterator<Item = IVec3> {
     (lo..=hi).flat_map(move |z| (lo..=hi).flat_map(move |y| (lo..=hi).map(move |x| IVec3::new(x, y, z))))
@@ -285,7 +289,8 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
     // il tratto nero gonfia la forma da qui: un verso solo per vertice, anche sugli spigoli
     let hull = |k: u32| {
         let around = &fan.faces[fan.start[k as usize] as usize..fan.start[k as usize + 1] as usize];
-        pack(around.iter().map(|&j| side[j as usize]).sum::<Vec3>().normalize_or(Vec3::Y))
+        let n = around.iter().map(|&j| side[j as usize]).sum::<Vec3>().normalize_or(Vec3::Y);
+        pack(n, thick(g, verts[k as usize].pos, n))
     };
     let mut b = Buf::default();
     for (f, q) in quads.iter().enumerate().filter(|(f, _)| mine[*f]) {
@@ -341,16 +346,31 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
     b.mesh()
 }
 
-/// Un verso chiuso in un numero solo, da riaprire in `ink.wesl`: ottaedro spianato, 12 bit per lato.
-fn pack(n: Vec3) -> f32 {
+/// Verso e spessore del pezzo (metri) chiusi in un numero solo, da riaprire in `ink.wesl`:
+/// ottaedro spianato, 9 bit per lato, e 6 bit di spessore.
+fn pack(n: Vec3, thick: f32) -> f32 {
     let p = n / (n.x.abs() + n.y.abs() + n.z.abs());
     let e = if p.z < 0.0 {
         vec2((1.0 - p.y.abs()) * p.x.signum(), (1.0 - p.x.abs()) * p.y.signum())
     } else {
         vec2(p.x, p.y)
     };
-    let e = ((e * 0.5 + 0.5) * 4095.0).round();
-    e.x * 4096.0 + e.y
+    let e = ((e * 0.5 + 0.5) * 511.0).round();
+    ((thick / THICK).clamp(0.0, 1.0).sqrt() * 63.0).round() * 262144.0 + e.x * 512.0 + e.y
+}
+
+/// Quanta materia c'è sotto la superficie in `p`, andando dritti verso l'interno: una zampa poca, un corpo tanta.
+fn thick(g: &Grid, p: Vec3, n: Vec3) -> f32 {
+    let q = (p - g.origin) / g.size - 0.5;
+    let mut sum = 0.0;
+    for k in 0..(THICK / g.size).ceil() as i32 {
+        let d = mix(q - n * (k as f32 + 0.5), |c| g.density(c));
+        sum += d;
+        if k > 0 && d < 0.3 {
+            break;
+        }
+    }
+    sum * g.size
 }
 
 /// Media di `f` tra gli otto punti attorno a `q`.
@@ -793,7 +813,7 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
             // granelli e brandelli sono tondi, i sassi smussati, schegge e lastre hanno facce
             let n = n.lerp((v / shape).normalize_or(n), round).normalize_or(n);
             b.vertex(v, n, [m, 0, 0], [0.0; 2], 0.45, 1.0);
-            b.torn.last_mut().unwrap()[1] = pack((v / shape).normalize_or(n));
+            b.torn.last_mut().unwrap()[1] = pack((v / shape).normalize_or(n), SPLINTER);
         }
         b.idx.extend([s, s + 1, s + 2]);
     }
@@ -828,7 +848,7 @@ pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
                     let at = n + u * x + v * y;
                     b.vertex(mid + at, n.normalize(), [m, 0, 0], [0.0; 2], 0.5, 0.0);
                     let out = n.normalize() + (u * x).normalize() + (v * y).normalize();
-                    b.torn.last_mut().unwrap()[1] = pack(out.normalize());
+                    b.torn.last_mut().unwrap()[1] = pack(out.normalize(), SPLINTER);
                 }
                 b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
             }
@@ -863,7 +883,7 @@ impl Buf {
         self.nor.push(n.to_array());
         self.col.push([m[0] as f32, m[1] as f32, m[2] as f32, occl]);
         self.uv.push(w);
-        self.torn.push([torn, pack(n)]);
+        self.torn.push([torn, pack(n, THICK)]);
     }
     fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {

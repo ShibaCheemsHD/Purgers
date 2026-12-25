@@ -145,11 +145,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let dx = dpdx(p);
     let dy = dpdy(p);
     let fluid = p;
-    if (look == 7) {
-        // un pixel di trama ogni 4 cm, attaccato all'oggetto
-        p = (floor((p - n * 0.006 + 0.0137) * 25.0) + 0.5) / 25.0;
-        pbr.world_position = m * vec4<f32>(p + n * dot(fluid - p, n), 1.0);
-    }
     var w = pow(abs(n), vec3<f32>(5.0));
     w /= w.x + w.y + w.z;
 
@@ -360,7 +355,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var bent = normalize(n + push);
     if (look == 5) { bent = normalize(facet(n + push * 0.10, 3.2) + n * 0.25 + push * 0.22); }
     if (look == 6) { bent = normalize(n + push * 0.7); }
-    if (look == 7) { bent = normalize(mix(facet(n, 2.3) + push * 0.45, n, swell)); }
+    if (look == 7) { bent = normalize(n + push * 0.55 * (1.0 - swell)); }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
     pbr.material.base_color = vec4<f32>(color, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
@@ -428,45 +423,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let r = reflect(-eye, pbr.N);
             c += vec3<f32>(0.42, 0.25, 1.4) * smoothstep(0.80, 0.86, r.y) * gloss * uv * 0.8;
         } else {
-            // TURNO SPORCO: luce a gradini, spezzata pixel per pixel
-            let key = p * 25.0;
-            let grit = hash(key.xy + floor(key.z) * 17.0);
-            let x = log2(max(got, 0.01)) * 1.25 + (grit - 0.5) * 0.45;
-            let steps = exp2(floor(x + 0.5) / 1.25);
-            c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (0.90 + 0.2 * hash(key.zx + floor(key.y) * 31.0));
+            // TURNO SPORCO: toni larghi stesi a mano, che sfumano uno nell'altro; niente quadretti né facce
+            let lie = vec2<f32>(fluid.x + fluid.z * 0.73, fluid.y - fluid.z * 0.41);
+            let hand = noise(lie * 3.1) * 0.65 + noise(lie * 9.0 + 17.0) * 0.35 - 0.5;
+            let x = log2(max(got, 0.01)) * 1.25 + hand * 0.35;
+            let tone = floor(x) + smoothstep(0.22, 0.78, fract(x));
+            let steps = exp2(mix(x, tone, 0.75) / 1.25);
+            c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (1.0 + 0.16 * hand);
             let r = reflect(-eye, pbr.N);
-            c += hue * step(0.82, r.y) * gloss * steps * 0.35;
+            c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * 0.35;
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
-                // nero pieno sulle facce girate verso l'ombra, dalla stessa parte del tratto grosso
-                let flat_n = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * normalize(facet(n, 2.3) * 0.5 + n));
-                let seen = (view.view_from_world * vec4<f32>(flat_n, 0.0)).xyz;
-                let turned = dot(seen.xy, vec2<f32>(0.62, -0.785)) + (noise((fluid.xy + fluid.z * 0.7) * 4.0) - 0.5) * 0.16 + clamp(-0.04 * log2(max(got, 0.01)), -0.10, 0.10);
+                // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
+                let turned = dot((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xy, vec2<f32>(0.62, -0.785)) + hand * 0.16;
                 let full = 1.0 - mood.shade.x * (1.0 - 0.7 * swell);
-                let e = max(fwidth(turned), 0.004);
-                var ink = smoothstep(full - e, full + e, turned);
-                // sul confine col nero, tratteggio: fette parallele dell'oggetto, come in un'incisione,
-                // che girano attorno alla forma e si assottigliano verso la luce
+                let e = max(fwidth(turned), 0.05);
                 let away = distance(in.world_position.xyz, view.world_position);
-                let slant = select(vec3<f32>(0.48, 0.80, 0.36), vec3<f32>(-0.80, 0.36, 0.48), abs(dot(n, vec3<f32>(0.48, 0.80, 0.36))) > 0.80);
-                let level = log2(max(away, 0.4) * 0.011);
-                let u = dot(fluid, slant) / exp2(floor(level));
-                // allontanandosi una riga su due si assottiglia fino a sparire
-                let thin = select(1.0, 1.0 - fract(level), abs(floor(u)) % 2.0 > 0.5);
-                // mai sul profilo, dove farebbe i dentini contro lo sfondo
-                let front = smoothstep(0.25, 0.60, dot(n, normalize(view.world_position - in.world_position.xyz)));
-                let load = smoothstep(full - 0.42, full, turned) * front;
-                let wide = load * 0.72 * thin;
-                let soft_u = max(fwidth(u), 0.0001) * 1.4;
-                let line = 1.0 - smoothstep(wide - soft_u, wide + soft_u, abs(fract(u) - 0.5) * 2.0);
-                ink = max(ink, mood.shade.y * line * smoothstep(0.05, 0.22, wide) * (1.0 - swell) * (1.0 - smoothstep(0.35, 0.8, soft_u)));
-                // vicino al profilo in ombra il nero arriva fino al tratto, senza un filo chiaro in mezzo
-                let edge = dot(n, normalize(view.world_position - in.world_position.xyz));
-                ink = max(ink, (1.0 - smoothstep(0.14, 0.26, edge)) * smoothstep(0.05, 0.25, dot(seen.xy, vec2<f32>(0.62, -0.785))));
-                // muri e blocchi restano leggibili: su una parete intera il nero pieno cancella il materiale
-                let built = (ids.x >= 9u && ids.x <= 11u) || (ids.x >= 21u && ids.x <= 28u);
-                c *= mix(1.0, select(0.05, 0.30, built), ink);
+                let ink = smoothstep(full - e, full + e, turned) * mix(1.0, 0.55, smoothstep(5.0, 16.0, away));
+                c = mix(c, vivid(c, 1.3) * 0.16, ink);
                 // la pelle tesa della pustola luccica
-                c += vec3<f32>(1.6, 1.4, 0.9) * swell * step(0.955, dot(normalize(vec3<f32>(-0.45, 0.60, 0.66)), normalize((view.view_from_world * vec4<f32>(normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * n), 0.0)).xyz)));
+                c += vec3<f32>(1.6, 1.4, 0.9) * swell * smoothstep(0.945, 0.965, dot(normalize(vec3<f32>(-0.45, 0.60, 0.66)), normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz)));
             }
         }
     }

@@ -602,14 +602,11 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     }
 }
 
-/// Tratto: larghezza in ombra e in luce, neri pieni sui corpi, tratteggio accanto ai neri.
+/// Tratto: larghezza massima in ombra e in luce, quanta parte del corpo va in ombra piena.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Pen(pub usize);
-pub const PENS: [(&str, f32, f32, f32, f32); 3] = [
-    ("PENNINO", 9.0, 1.4, 0.42, 0.0),
-    ("PENNELLO", 15.0, 1.8, 0.54, 0.0),
-    ("PENNINO E TRATTEGGIO", 9.0, 1.4, 0.42, 1.0),
-];
+pub const PENS: [(&str, f32, f32, f32); 3] =
+    [("SOTTILE", 5.0, 1.1, 0.24), ("MARCATO", 7.5, 1.3, 0.32), ("FILO", 2.4, 0.8, 0.14)];
 /// Stile che usa il tratto.
 const INKED: usize = 7;
 
@@ -674,8 +671,8 @@ pub fn wear(
     }
     let mut s = set(style.0);
     if style.0 == INKED {
-        let (_, dark, light, fill, hatch) = PENS[pen.0];
-        (s.mood.shade.x, s.mood.shade.y) = (fill, hatch);
+        let (_, dark, light, fill) = PENS[pen.0];
+        s.mood.shade.x = fill;
         if let Some(mut m) = inks.get_mut(&nib.0) {
             *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, 0.0) };
         }

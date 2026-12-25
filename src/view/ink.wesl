@@ -37,14 +37,17 @@ fn noise(p: vec3<f32>) -> f32 {
     return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
 // Il verso medio delle facce attorno al vertice, chiuso in un numero da `mesh.rs`: sugli spigoli il guscio non si apre.
-fn open(code: f32) -> vec3<f32> {
-    let e = vec2<f32>(floor(code / 4096.0), code % 4096.0) / 4095.0 * 2.0 - 1.0;
+// In w lo spessore del pezzo in quel punto, in metri.
+fn open(code: f32) -> vec4<f32> {
+    let deep = floor(code / 262144.0) / 63.0;
+    let flat_code = code % 262144.0;
+    let e = vec2<f32>(floor(flat_code / 512.0), flat_code % 512.0) / 511.0 * 2.0 - 1.0;
     var n = vec3<f32>(e, 1.0 - abs(e.x) - abs(e.y));
     if (n.z < 0.0) {
         let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), n.xy >= vec2<f32>(0.0));
         n = vec3<f32>((1.0 - abs(n.yx)) * s, n.z);
     }
-    return normalize(n);
+    return vec4<f32>(normalize(n), deep * deep * 0.6);
 }
 
 // Verso l'ombra sullo schermo: in basso a destra, sempre lo stesso come in una tavola a fumetti.
@@ -55,7 +58,8 @@ fn vertex(packed: Vertex) -> Out {
     let v = decompress_vertex(packed, packed.instance_index);
     let m = mesh_functions::get_world_from_local(packed.instance_index);
     let world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
-    let n = mesh_functions::mesh_normal_local_to_world(open(v.uv_b.y), packed.instance_index);
+    let shape = open(v.uv_b.y);
+    let n = mesh_functions::mesh_normal_local_to_world(shape.xyz, packed.instance_index);
     let seen = normalize(direction_world_to_view(n));
     let away = distance(world.xyz, view.world_position);
     var at = position_world_to_clip(world.xyz);
@@ -65,11 +69,14 @@ fn vertex(packed: Vertex) -> Out {
     let turn = smoothstep(-0.25, 0.95, dot(out, HEAVY));
     // la mano preme e si alleggerisce lungo il segno, in tratti lunghi
     let press = mix(1.0, 0.45 + 1.1 * noise(v.position * 2.6 + m[0].xyz * 0.01), nib.pen.z);
-    // sulle punte si assottiglia, negli incavi si carica
-    let tip = smoothstep(0.04, 0.40, v.color.a) * (1.0 + 0.5 * smoothstep(0.55, 0.80, v.color.a));
+    // sulle punte si assottiglia
+    let tip = smoothstep(0.04, 0.40, v.color.a);
     let hurt = 1.0 - 0.60 * v.uv_b.x;
-    let near = clamp(7.0 / away, 0.22, 1.7);
-    let wide = mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * tip * hurt * near;
+    let near = clamp(7.0 / away, 0.30, 1.3);
+    // il segno è sempre una piccola parte di ciò che contorna: una zampa sottile o un mostro lontano hanno un filo
+    let seen_thick = shape.w * view.clip_from_view[1][1] * 450.0 / max(at.w, 0.05);
+    let most = max(seen_thick * mix(0.055, 0.19, turn), mix(0.6, 1.0, turn));
+    let wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near, most) * tip * hurt;
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;
