@@ -22,6 +22,8 @@ pub struct Finish {
     low: Vec4,
     high: Vec4,
     dial: Vec4,
+    pub fx: Vec4,
+    pub waves: [Vec4; 12],
 }
 impl FullscreenMaterial for Finish {
     fn fragment_shader() -> ShaderRef {
@@ -87,6 +89,7 @@ fn set(k: usize) -> Set {
                 low: vec4(0.90, 0.93, 1.12, 1.18),
                 high: vec4(1.04, 1.0, 0.94, 0.98),
                 dial: vec4(2.3, 0.30, 0.06, 1.0),
+                ..default()
             },
         },
         2 => Set {
@@ -103,6 +106,7 @@ fn set(k: usize) -> Set {
                 low: vec4(0.80, 1.02, 1.10, 1.12),
                 high: vec4(1.06, 1.0, 0.90, 1.12),
                 dial: vec4(0.0, 0.40, 0.08, 2.0),
+                ..default()
             },
         },
         3 => Set {
@@ -123,6 +127,7 @@ fn set(k: usize) -> Set {
                 low: vec4(1.0, 1.0, 1.0, 1.05),
                 high: vec4(1.0, 1.0, 1.0, 1.15),
                 dial: vec4(3.2, 0.10, 0.0, 3.0),
+                ..default()
             },
         },
         4 => Set {
@@ -139,6 +144,7 @@ fn set(k: usize) -> Set {
                 low: vec4(0.90, 0.97, 1.14, 1.14),
                 high: vec4(1.05, 1.0, 0.92, 1.06),
                 dial: vec4(0.0, 0.36, 0.07, 4.0),
+                ..default()
             },
         },
         _ => Set {
@@ -150,7 +156,7 @@ fn set(k: usize) -> Set {
             density: 0.021,
             bloom: 0.12,
             mood: Mood { dial: vec4(0.0, 1.0, 0.0, 0.0), ..default() },
-            finish: Finish { ink: Vec4::ZERO, low: Vec4::ONE, high: Vec4::ONE, dial: Vec4::ZERO },
+            finish: Finish { ink: Vec4::ZERO, low: Vec4::ONE, high: Vec4::ONE, ..default() },
         },
     }
 }
@@ -496,7 +502,7 @@ pub fn wear(
     fog.falloff = FogFalloff::ExponentialSquared { density: s.density };
     glow.intensity = s.bloom;
     *air = airs.0[style.0].clone();
-    *finish = s.finish;
+    *finish = Finish { fx: finish.fx, waves: finish.waves, ..s.finish };
     for (l, mut d, mut t) in &mut lamps {
         let (lux, c, from) = if l.0 == 0 { s.sun } else { s.rim };
         d.illuminance = lux;

@@ -7,7 +7,8 @@ mod sim;
 mod view;
 
 use bevy::prelude::*;
-use bevy::window::{PresentMode, WindowMode, WindowResolution};
+use bevy::render::RenderPlugin;
+use bevy::window::{PresentMode, WindowMode};
 
 fn main() {
     diary::start();
@@ -15,13 +16,17 @@ fn main() {
     let window = Window {
         title: "Purgers - prova 13".into(),
         present_mode: PresentMode::AutoVsync,
-        resolution: if script.is_some() { WindowResolution::new(1600, 900) } else { WindowResolution::new(1600, 900) },
+        resolution: view::prova::size(),
         mode: WindowMode::Windowed,
         ..default()
     };
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
-        .add_plugins(view::ViewPlugin);
+    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin {
+        // nelle immagini di controllo niente fotogrammi neri in attesa dei materiali
+        synchronous_pipeline_compilation: script.is_some(),
+        ..default()
+    }))
+    .add_plugins(view::ViewPlugin);
     if let Some(s) = script {
         app.insert_resource(s).add_plugins(view::prova::plugin);
     }

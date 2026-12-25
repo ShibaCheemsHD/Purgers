@@ -42,7 +42,7 @@ raffica, colpo pieno, fuoco, esplosivo
 1  tutti fermi   2  tutti all'attacco
 3  il demone grosso carica
 N  nuovo demone   R  ricomincia da capo
-V  cambia stile grafico
+B  cambia effetto pixel   V  cambia stile
 H  nascondi questi comandi   ESC  libera il mouse";
 
 pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
@@ -165,6 +165,7 @@ pub fn update(
     look: Res<Look>,
     time: Res<Time>,
     style: Res<super::style::Style>,
+    effect: Res<super::effect::Effect>,
     mut fade: ResMut<Fade>,
     mut texts: Query<(&Slot, &mut Text, &mut TextColor)>,
     mut cross: Query<(&Cross, &mut Node, &mut BackgroundColor), (Without<Veil>, Without<Hp>)>,
@@ -246,7 +247,14 @@ pub fn update(
                 }
             }
             Slot::Help => t.0 = if look.help { HELP } else { "H  comandi" }.into(),
-            Slot::Fps => t.0 = format!("{} fps   V stile: {}", fps.2, super::style::NAMES[style.0]),
+            Slot::Fps => {
+                t.0 = format!(
+                    "{} fps\nV stile: {}\nB effetto: {}",
+                    fps.2,
+                    super::style::NAMES[style.0],
+                    super::effect::NAMES[effect.kind]
+                )
+            }
             Slot::Pause => t.0 = if look.grabbed { "" } else { "CLICCA PER GIOCARE" }.into(),
         }
     }

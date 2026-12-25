@@ -9,6 +9,7 @@ use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
+use bevy::window::WindowResolution;
 use std::time::Duration;
 
 #[derive(Resource)]
@@ -25,6 +26,20 @@ pub fn style() -> super::style::Style {
     let a: Vec<String> = std::env::args().collect();
     let n = a.iter().position(|x| x == "--stile").and_then(|i| a.get(i + 1)?.parse().ok());
     super::style::Style(n.unwrap_or(4).min(super::style::NAMES.len() - 1))
+}
+
+/// Finestra; `--righe n` la rimpicciolisce per immagini di controllo più veloci.
+pub fn size() -> WindowResolution {
+    let a: Vec<String> = std::env::args().collect();
+    let n: u32 = a.iter().position(|x| x == "--righe").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(900);
+    WindowResolution::new(n * 16 / 9, n)
+}
+
+/// Effetto chiesto con `--effetto n`.
+pub fn effect() -> super::effect::Effect {
+    let a: Vec<String> = std::env::args().collect();
+    let n = a.iter().position(|x| x == "--effetto").and_then(|i| a.get(i + 1)?.parse().ok());
+    super::effect::Effect::new(n.unwrap_or(2))
 }
 
 pub fn from_args() -> Option<Script> {
@@ -48,6 +63,8 @@ pub fn from_args() -> Option<Script> {
         "angelo" => vec![60, 66, 72, 78],
         "campo" => vec![40, 46],
         "quadro" => vec![44, 50, 56, 62],
+        // fermo, raffica addosso, esplosivo, subito dopo
+        "effetti" => vec![3, 15, 22, 28],
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
@@ -79,8 +96,10 @@ pub fn plugin(app: &mut App) {
             l.grabbed = true;
             l.help = s.name == "vista";
             // le prove sul demone hanno il loro mondo, senza campo prova
-            if !matches!(s.name.as_str(), "campo" | "quadro" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza")
-            {
+            if !matches!(
+                s.name.as_str(),
+                "campo" | "quadro" | "effetti" | "rotture" | "crolli" | "sabbia" | "raccolta" | "corazza"
+            ) {
                 v.sim = Sim::new(Mode::Dummy, 1);
             }
             let charge = |v: &mut Sim, from: Vec3, to: Vec3| {
@@ -137,7 +156,7 @@ pub fn plugin(app: &mut App) {
                         (h.mode, h.pos, h.yaw) = (Mode::Dummy, vec3(-7.0, 0.0, 6.0), 0.6 + std::f32::consts::PI);
                     }
                 }
-                "quadro" => {
+                "quadro" | "effetti" => {
                     v.sim.pack.clear();
                     v.sim.fleas.clear();
                     v.sim.players[0].pos = vec3(-0.9, 0.0, 5.6);
@@ -165,6 +184,7 @@ pub fn plugin(app: &mut App) {
                     "stile"
                         | "giro"
                         | "quadro"
+                        | "effetti"
                         | "angelo"
                         | "cede"
                         | "rotture"
@@ -244,6 +264,18 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>) {
                 51..=56 => look(vec3(-13.0, 2.0, -3.0), vec3(-3.0, 1.8, -9.0), 1.0),
                 _ => look(vec3(7.0, 1.2, 9.0), vec3(1.0, 1.4, 1.0), 0.9),
             };
+        }
+        "effetti" => {
+            l.fixed = Some((Transform::from_xyz(-2.6, 2.0, 9.2).looking_at(vec3(-1.5, 1.2, 0.5), Vec3::Y), 0.95));
+            if let Some(e) = v.sim.pack.iter().min_by(|a, b| b.pos.x.total_cmp(&a.pos.x)) {
+                target = e.center();
+                fire = f > 4 && f < 17;
+            }
+            if f == 19 {
+                let mut out = Out::default();
+                v.sim.blast(vec3(-3.4, 0.5, 1.6), &mut out);
+                v.sim.ev.append(&mut out.ev);
+            }
         }
         "campo" => {
             l.fixed = Some(if f < 43 {
