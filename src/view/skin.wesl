@@ -427,6 +427,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (0.90 + 0.2 * hash(key.zx + floor(key.y) * 31.0));
             let r = reflect(-eye, pbr.N);
             c += hue * step(0.82, r.y) * gloss * steps * 0.35;
+            if (mood.shade.x > 0.0 && ids.x != GROUND) {
+                // nero pieno sulle facce girate verso l'ombra, dalla stessa parte del tratto grosso
+                let flat_n = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * normalize(facet(n, 2.3) + n * 0.6));
+                let seen = (view.view_from_world * vec4<f32>(flat_n, 0.0)).xyz;
+                let turned = dot(seen.xy, vec2<f32>(0.62, -0.785)) + (grit - 0.5) * 0.06 + clamp(-0.05 * x, -0.12, 0.12);
+                c *= mix(1.0, 0.05, step(1.0 - mood.shade.x, turned));
+            }
         }
     }
     c += glow * 900.0 * view.exposure;

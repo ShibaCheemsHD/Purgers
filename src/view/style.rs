@@ -24,6 +24,7 @@ pub struct Finish {
     dial: Vec4,
     wet: Vec4,
     eye: Vec4,
+    pen: Vec4,
     clip_from_world: Mat4,
     world_from_clip: Mat4,
 }
@@ -50,7 +51,7 @@ pub const NAMES: [&str; 8] = [
     "TURNO SPORCO",
 ];
 /// Quelli tra cui passa V; gli altri restano per confronto da riga di comando.
-const ROUND: [usize; 4] = [5, 6, 7, 0];
+const ROUND: [usize; 4] = [7, 5, 6, 0];
 
 /// Luce principale e controluce.
 #[derive(Component)]
@@ -211,12 +212,12 @@ fn set(k: usize) -> Set {
             glare: [0.09, 0.08, 0.05],
             density: 0.042,
             bloom: 0.16,
-            mood: Mood { dial: vec4(7.0, 1.3, 0.0, 0.0), ..default() },
+            mood: Mood { dial: vec4(7.0, 0.9, 0.0, 0.0), ..default() },
             finish: Finish {
-                ink: vec4(0.004, 0.006, 0.005, 0.75),
+                ink: vec4(0.002, 0.003, 0.003, 1.0),
                 low: vec4(0.95, 1.05, 0.95, 1.15),
                 high: vec4(1.06, 1.02, 0.86, 0.95),
-                dial: vec4(2.6, 0.45, 0.22, 7.0),
+                dial: vec4(2.6, 0.45, 0.16, 7.0),
                 ..default()
             },
         },
@@ -363,7 +364,7 @@ pub fn setup(
     });
     cmd.insert_resource(Airs(airs.collect()));
     ruins(&mut cmd, &mut meshes, &mats);
-    scaffolds(&mut cmd, &mut meshes, &mats, &mut plain);
+    scaffolds(&mut cmd, &mut meshes, &mats);
 
     // di notte la tua aureola è la tua lampada
     cmd.spawn((
@@ -417,7 +418,7 @@ pub fn setup(
 }
 
 /// Ponteggi alti fino al buio attorno al cantiere, con le lampade ai piani. Solo sfondo.
-fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, plain: &mut Assets<StandardMaterial>) {
+fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     // un piano: 3 campate da 2,6 m, alto 2,8, profondo 1,8
     let (bay, tall, deep, bays) = (2.6f32, 2.8f32, 1.8f32, 3);
     let floor = |seed: u32| {
@@ -457,8 +458,8 @@ fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, plain: 
         list
     };
     let kinds = [1u32, 2, 3].map(|s| meshes.add(mesh::poles(&floor(s))));
-    let bulb = meshes.add(Sphere::new(0.13));
-    let hot = plain.add(StandardMaterial { base_color: Color::linear_rgb(24.0, 14.0, 5.5), unlit: true, ..default() });
+    // stesso materiale di tutto il resto, così anche le lampadine portano la distanza e il tratto non le macchia
+    let bulb = meshes.add(mesh::poles(&[(vec3(0.0, -0.12, 0.0), vec3(0.0, 0.12, 0.0), Vec2::splat(0.10), mat::HALO)]));
     // direzione in gradi, distanza, piani, giro
     for (n, (dir, far, floors, turn)) in [
         (-31.0f32, 33.0f32, 9, 0.25f32),
@@ -494,7 +495,7 @@ fn scaffolds(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, plain: 
             cmd.spawn((look, NotShadowCaster, at, ChildOf(root)));
             if h(2) < 0.55 {
                 let at = vec3((h(3) - 0.5) * 6.5, (f as f32 + 0.80) * tall, 0.1);
-                let look = (Mesh3d(bulb.clone()), MeshMaterial3d(hot.clone()));
+                let look = (Mesh3d(bulb.clone()), MeshMaterial3d(mats.0.clone()));
                 cmd.spawn((look, NotShadowCaster, Transform::from_translation(at), ChildOf(root)));
             }
         }
@@ -600,8 +601,21 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     }
 }
 
+/// Forza del tratto: larghezza in ombra e in luce, neri pieni sui corpi.
+#[derive(Resource, Clone, Copy, PartialEq)]
+pub struct Pen(pub usize);
+pub const PENS: [(&str, f32, f32, f32); 4] = [
+    ("LEGGERO", 5.0, 1.0, 0.28),
+    ("MEDIO", 9.0, 1.1, 0.42),
+    ("FORTE", 14.0, 1.3, 0.56),
+    ("UGUALE OVUNQUE", 0.0, 0.0, 0.0),
+];
+
 /// V passa allo stile dopo.
-pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>) {
+pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>, mut pen: ResMut<Pen>) {
+    if look.grabbed && keys.just_pressed(KeyCode::KeyB) {
+        pen.0 = (pen.0 + 1) % PENS.len();
+    }
     if look.grabbed && keys.just_pressed(KeyCode::KeyV) {
         let at = ROUND.iter().position(|s| *s == style.0).map_or(0, |i| i + 1);
         style.0 = ROUND[at % ROUND.len()];
@@ -610,6 +624,7 @@ pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMu
 
 pub fn wear(
     style: Res<Style>,
+    pen: Res<Pen>,
     airs: Res<Airs>,
     mats: Res<Mats>,
     mut skins: ResMut<Assets<Skin>>,
@@ -618,10 +633,15 @@ pub fn wear(
     mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
     mut only: Query<(&Only, &mut Visibility)>,
 ) {
-    if !style.is_changed() {
+    if !style.is_changed() && !pen.is_changed() {
         return;
     }
-    let s = set(style.0);
+    let mut s = set(style.0);
+    if style.0 == 7 {
+        let (_, dark, light, fill) = PENS[pen.0];
+        s.finish.pen = vec4(dark, light, 0.0, 0.0);
+        s.mood.shade.x = fill;
+    }
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let (mut fog, mut glow, mut air, mut finish) = cam.into_inner();
     fog.color = rgb(s.haze);

@@ -101,6 +101,7 @@ impl Plugin for ViewPlugin {
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
         .insert_resource(prova::style())
+        .insert_resource(prova::pen())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
         // ombre abbastanza fini per la risoluzione piena
         .insert_resource(DirectionalLightShadowMap { size: 4096 })

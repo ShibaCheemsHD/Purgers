@@ -13,6 +13,8 @@ struct Finish {
     // x quanto riflette il terreno, y onde, z quanto è bagnato, w 1 = pozze come nella pelle
     wet: vec4<f32>,
     eye: vec4<f32>,
+    // tratto a pennino, in pixel a 900 righe: x lato in ombra, y lato in luce; 0 = contorno uguale ovunque
+    pen: vec4<f32>,
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
 }
@@ -94,6 +96,54 @@ fn mirror(uv: vec2<f32>, d: f32) -> vec4<f32> {
     return vec4<f32>(got, found * wet * fresnel * fin.wet.x);
 }
 
+// Verso l'ombra sullo schermo: in basso a destra, sempre lo stesso come in una tavola a fumetti.
+const HEAVY: vec2<f32> = vec2<f32>(0.62, 0.785);
+// Quanto inchiostro cade qui. Il nero è la sagoma di chi sta davanti, ingrossata da un disco spostato verso l'ombra:
+// così il tratto passa da sottile a grosso senza scalini.
+fn nib(uv: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f32> {
+    let unit = size.y / 900.0;
+    let px = vec2<f32>(1.0) / size;
+    // chi c'è davanti qui attorno?
+    let wide = 1.6 * unit;
+    var front = d;
+    for (var k = 0; k < 17; k++) {
+        let t = f32(k) * 0.7854;
+        let o = HEAVY * (fin.pen.x - fin.pen.y) * 0.5 + vec2<f32>(cos(t), sin(t)) * (fin.pen.x + fin.pen.y) * 0.5 * (1.0 - 0.5 * f32(k / 8));
+        let a = far(uv - o * wide * px);
+        if (a > 0.0) { front = min(front, a); }
+    }
+    if (front > d * 0.97) { return vec2<f32>(0.0, d); }
+    // più è lontano, più la penna è fine
+    let thick = clamp(8.0 / front, 0.28, 1.6) * unit;
+    let light = max(fin.pen.y * thick, 0.9 * unit);
+    let heavy = max(fin.pen.x * thick, light);
+    let mid = HEAVY * (heavy - light) * 0.5;
+    let round = (heavy + light) * 0.5;
+    var out = 0.0;
+    var rim = 0.0;
+    for (var k = 0; k < 16; k++) {
+        let t = f32(k) * 0.3927;
+        let u = vec2<f32>(cos(t), sin(t));
+        // il terreno che si allontana non è un bordo: conta solo un salto rispetto alla sua pendenza
+        let past = far(uv + (mid + u * round) * px);
+        let slope = select(d, min(past, d * 1.15), past > 0.0);
+        let limit = min(d * 0.965, 2.0 * d - slope - 0.02 * d);
+        // le schegge sottili prendono solo il filo leggero, o sparirebbero sotto il loro nero
+        let body = far(uv - (mid + u * round + HEAVY * heavy * 0.8) * px);
+        let solid = body > 0.0 && body < limit;
+        let a = far(uv - u * light * px);
+        let in2 = far(uv - u * light * 2.4 * px);
+        if (a > 0.0 && a < limit && in2 > 0.0 && in2 < limit) { rim = 1.0; }
+        if (!solid) { continue; }
+        let b = far(uv - (mid + u * (round + 0.4 * unit)) * px);
+        let c = far(uv - (mid + u * (round - 0.4 * unit)) * px);
+        let e = far(uv - (mid + u * round * 0.55) * px);
+        if (b > 0.0 && b < limit) { out = max(out, 0.5); }
+        if ((c > 0.0 && c < limit) || (e > 0.0 && e < limit)) { out = 1.0; }
+    }
+    return vec2<f32>(max(out, rim), front);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(img));
@@ -103,7 +153,16 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let m = mirror(in.uv, raw.a - 2.0);
         c = mix(c, m.rgb, m.a);
     }
-    if (fin.dial.x > 0.0) {
+    if (fin.pen.x > 0.0) {
+        let d = far(in.uv);
+        if (d > 0.0) {
+            let k = nib(in.uv, size, d);
+            // ciò che brucia di luce propria resta scoperto: il punto debole si deve vedere
+            let lamp = 1.0 - 0.9 * smoothstep(0.7, 1.6, max(raw.r, max(raw.g, raw.b)));
+            // nella nebbia l'inchiostro sbiadisce con ciò che contorna
+            c = mix(c, fin.ink.rgb, k.x * fin.ink.a * lamp * (1.0 - 0.85 * smoothstep(12.0, 45.0, k.y)));
+        }
+    } else if (fin.dial.x > 0.0) {
         // il tratto si gonfia e si assottiglia come fatto a pennello
         // lontano la penna è più fine, o i dettagli diventano macchie
         let thin = clamp(9.0 / max(raw.a - 2.0, 1.0), 0.40, 1.5);

@@ -25,7 +25,14 @@ pub struct Script {
 pub fn style() -> super::style::Style {
     let a: Vec<String> = std::env::args().collect();
     let n = a.iter().position(|x| x == "--stile").and_then(|i| a.get(i + 1)?.parse().ok());
-    super::style::Style(n.unwrap_or(5).min(super::style::NAMES.len() - 1))
+    super::style::Style(n.unwrap_or(7).min(super::style::NAMES.len() - 1))
+}
+
+/// Forza del tratto, `--tratto n`.
+pub fn pen() -> super::style::Pen {
+    let a: Vec<String> = std::env::args().collect();
+    let n = a.iter().position(|x| x == "--tratto").and_then(|i| a.get(i + 1)?.parse().ok());
+    super::style::Pen(n.unwrap_or(1).min(super::style::PENS.len() - 1))
 }
 
 /// Finestra; `--righe n` la rimpicciolisce per immagini di controllo più veloci.
