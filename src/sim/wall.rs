@@ -38,9 +38,8 @@ impl Wall {
             let row = c.y / 5;
             let col = (c.x + (row % 2) * 5) / 10;
             let joint = c.y % 5 == 4 || (c.x + (row % 2) * 5) % 10 == 9;
-            let face = c.z == 0 || p.z > thick - VOX;
             if joint {
-                return if face { mat::AIR } else { mat::MORTAR };
+                return mat::MORTAR;
             }
             if hash3(IVec3::new(col, row, 3), seed) < 0.35 { mat::STONE_B } else { mat::STONE }
         });

@@ -394,6 +394,7 @@ impl World {
         let c = grid.centroid();
         pose.translation = pose.transform_point(c);
         grid.origin -= c;
+        grid.home += c;
         let mut rb = RigidBodyBuilder::dynamic()
             .pose(pose)
             .linear_damping(0.08)

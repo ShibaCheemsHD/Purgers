@@ -69,7 +69,11 @@ pub struct Grid {
     pub size: f32,
     /// Angolo della griglia nel sistema locale del pezzo.
     pub origin: Vec3,
+    /// Spostamento verso il pezzo intatto da cui viene: le venature non scivolano quando un pezzo si stacca.
+    pub home: Vec3,
     pub cells: Vec<u8>,
+    /// Quanto di ogni cubetto è davvero pieno, 0..1. La fisica usa `cells`; da qui esce la superficie liscia.
+    dens: Vec<f32>,
     /// Danno accumulato, 0..1 della durezza.
     pub wear: Vec<f32>,
     pub count: usize,
@@ -91,14 +95,48 @@ impl Grid {
     pub fn build(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> u8) -> Grid {
         let dims = ((max - min) / size).ceil().as_ivec3().max(IVec3::ONE);
         let n = (dims.x * dims.y * dims.z) as usize;
-        let mut g = Grid { dims, size, origin: min, cells: vec![0; n], wear: vec![0.0; n], count: 0, rev: 1 };
+        let mut g = Grid {
+            dims,
+            size,
+            origin: min,
+            home: Vec3::ZERO,
+            cells: vec![0; n],
+            dens: vec![0.0; n],
+            wear: vec![0.0; n],
+            count: 0,
+            rev: 1,
+        };
         for i in 0..n {
             let c = g.cell_of(i);
             let m = f(g.center(c), c);
             g.cells[i] = m;
             g.count += (m != 0) as usize;
         }
+        // Dove passa il bordo conto quanti punti attorno sono pieni: la superficie cade tra un cubetto e l'altro.
+        let step = |k: i32| (k % 3 - 1) as f32 * 0.6;
+        for i in 0..n {
+            let c = g.cell_of(i);
+            let solid = g.cells[i] != 0;
+            let mixed = (0..27).any(|k| (g.get(c + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)) != 0) != solid);
+            let v = if mixed {
+                let full = (0..27)
+                    .filter(|&k| {
+                        let p = g.center(c) + Vec3::new(step(k), step(k / 3), step(k / 9)) * size;
+                        f(p, ((p - min) / size).floor().as_ivec3()) != 0
+                    })
+                    .count();
+                full as f32 / 27.0
+            } else {
+                solid as i32 as f32
+            };
+            g.dens[i] = if solid { v.max(0.54) } else { v.min(0.46) };
+        }
         g
+    }
+
+    /// Pienezza con i danni: sopra 0.5 è dentro. L'usura è continua, quindi i crateri non sono a gradini.
+    pub fn density(&self, c: IVec3) -> f32 {
+        self.idx(c).map_or(0.0, |i| self.dens[i].min(1.0 - 0.5 * self.wear[i].min(2.0)))
     }
 
     pub fn idx(&self, c: IVec3) -> Option<usize> {
@@ -125,6 +163,7 @@ impl Grid {
         let m = std::mem::take(&mut self.cells[i]);
         if m != 0 {
             self.count -= 1;
+            self.wear[i] = self.wear[i].max(1.5);
             self.rev += 1;
         }
         m
@@ -256,13 +295,23 @@ impl Grid {
             dims,
             size: self.size,
             origin: self.origin + lo.as_vec3() * self.size,
+            home: self.home,
             cells: vec![0; n],
+            dens: vec![0.0; n],
             wear: vec![0.0; n],
             count: 0,
             rev: 1,
         };
+        for j in 0..n {
+            // il vuoto attorno tiene la sua sfumatura; ciò che resta di là dal taglio no
+            let c = lo + g.cell_of(j);
+            if self.get(c) == 0 {
+                g.dens[j] = self.density(c).min(0.46);
+            }
+        }
         for &i in cells {
             let j = g.idx(self.cell_of(i) - lo).unwrap();
+            g.dens[j] = self.dens[i];
             g.wear[j] = self.wear[i];
             g.cells[j] = self.remove(i);
             g.count += 1;

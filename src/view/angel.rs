@@ -1,5 +1,5 @@
 //! L'angelo della compagnia di pulizie: modello a cubetti e movimento procedurale.
-use super::{Look, Mats, Style, View, mesh};
+use super::{Look, Mats, View, mesh};
 use crate::sim::World as Sim;
 use crate::sim::voxel::{Grid, mat};
 use bevy::light::NotShadowCaster;
@@ -201,29 +201,15 @@ const LIMBS: [(Limb, Vec3); 11] = [
     (Limb::WingR, vec3(0.19, 0.42, 0.33)),
 ];
 
-/// Pezzo del corpo o dell'arma, da ridisegnare se cambia lo stile.
-#[derive(Component)]
-pub struct Piece(Grid);
-
-fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, style: Style, shadow: bool) {
-    let Some(m) = mesh::build(&g, style) else { return };
-    let c = cmd.spawn((Piece(g), Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e))).id();
+fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
+    let Some(m) = mesh::build(&g) else { return };
+    let c = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e))).id();
     if !shadow {
         cmd.entity(c).insert(NotShadowCaster);
     }
 }
 
-pub fn restyle(style: Res<Style>, mut meshes: ResMut<Assets<Mesh>>, mut pieces: Query<(&Piece, &mut Mesh3d)>) {
-    if style.is_changed() {
-        for (p, mut m) in &mut pieces {
-            if let Some(new) = mesh::build(&p.0, *style) {
-                m.0 = meshes.add(new);
-            }
-        }
-    }
-}
-
-pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats: &Mats, style: Style) {
+pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats: &Mats) {
     let root = cmd.spawn((Angel(player), Transform::default(), Visibility::default())).id();
     let mut at = std::collections::HashMap::new();
     for (l, p) in LIMBS {
@@ -234,7 +220,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
             _ => at[&(Limb::Body as u8)],
         };
         let e = cmd.spawn((l, Transform::from_translation(p), Visibility::default(), ChildOf(parent))).id();
-        attach(cmd, e, limb(l), meshes, mats, style, true);
+        attach(cmd, e, limb(l), meshes, mats, true);
         at.insert(l as u8, e);
         if l == Limb::ArmR {
             // l'arma è in mano: il braccio è puntato in avanti, quindi la giro di 90 gradi
@@ -246,12 +232,12 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
                     ChildOf(e),
                 ))
                 .id();
-            attach(cmd, g, gun(), meshes, mats, style, true);
+            attach(cmd, g, gun(), meshes, mats, true);
         }
     }
 }
 
-pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>, mats: &Mats, style: Style) {
+pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>, mats: &Mats) {
     let e = cmd
         .spawn((
             ViewGun,
@@ -260,7 +246,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
             ChildOf(cam),
         ))
         .id();
-    attach(cmd, e, gun(), meshes, mats, style, false);
+    attach(cmd, e, gun(), meshes, mats, false);
 }
 
 pub fn animate(

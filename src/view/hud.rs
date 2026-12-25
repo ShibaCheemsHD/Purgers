@@ -30,7 +30,6 @@ pub struct Fade {
 const HELP: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
 MOUSE SINISTRO spara   MOUSE DESTRO mira in prima persona
 Q o ROTELLA cambia colpo
-V  cambia stile grafico
 
 1  il demone sta fermo
 2  il demone combatte

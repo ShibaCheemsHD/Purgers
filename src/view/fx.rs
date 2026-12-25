@@ -1,7 +1,7 @@
 //! Schegge, scie dei colpi, lampi, scossoni.
-use super::paint::{self, Paint};
+use super::skin::{self, Skin};
 use super::{Look, Mats, View, mesh};
-use crate::sim::voxel::{glows, mat};
+use crate::sim::voxel::{is_stone, mat};
 use crate::sim::{Ev, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -19,29 +19,61 @@ pub struct Bit {
     /// La polvere sale e si allarga, le schegge cadono e rimbalzano.
     dust: bool,
 }
+/// Scintilla che vola dritta finché dura.
+#[derive(Component)]
+pub struct Drift(Vec3);
 #[derive(Component)]
 pub struct Flash {
     life: f32,
     max: f32,
-    radius: f32,
+    /// Candele del lampo.
+    power: f32,
 }
 
-/// Un cubetto già dipinto per ogni materiale.
+/// Qualche scheggia diversa per ogni materiale, e lo sbuffo della polvere.
 #[derive(Resource)]
 pub struct BitAssets {
-    cubes: HashMap<u8, Handle<Mesh>>,
-    dust: Handle<Mesh>,
-    tracer: Handle<Mesh>,
-    paint: Handle<Paint>,
+    shards: HashMap<u8, [Handle<Mesh>; 3]>,
+    card: Handle<Mesh>,
+    /// Sempre più trasparente: lo sbuffo passa da uno all'altro.
+    puffs: [Handle<StandardMaterial>; 6],
+    spark: Handle<StandardMaterial>,
+    streak: Handle<Mesh>,
+    skin: Handle<Skin>,
 }
 
-pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<Mats>) {
-    let mut cube = |m: u8, level: f32| meshes.add(mesh::bit(m, level));
+pub fn setup(
+    mut cmd: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mats: Res<Mats>,
+) {
+    let mut shards = HashMap::new();
+    for m in 1..20u8 {
+        // la malta e i mattoni si sbriciolano in sasso qualunque
+        let look = if is_stone(m) { skin::ROCK } else { m };
+        shards.insert(m, [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3))));
+    }
+    let puff = images.add(skin::puff());
     cmd.insert_resource(BitAssets {
-        cubes: (1..20u8).map(|m| (m, cube(m, if glows(m) { 13.5 } else { 2.5 }))).collect(),
-        dust: cube(paint::GROUND, 3.6),
-        tracer: cube(mat::HALO, 14.5),
-        paint: mats.0.clone(),
+        shards,
+        card: meshes.add(Rectangle::new(1.0, 1.0)),
+        puffs: std::array::from_fn(|k| {
+            plain.add(StandardMaterial {
+                base_color: Color::srgba(0.60, 0.52, 0.44, 0.45 * (1.0 - k as f32 / 6.0)),
+                base_color_texture: Some(puff.clone()),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 1.0,
+                reflectance: 0.0,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        }),
+        spark: plain.add(StandardMaterial { base_color: Color::linear_rgb(14.0, 8.0, 2.6), unlit: true, ..default() }),
+        streak: meshes.add(Cuboid::from_length(1.0)),
+        skin: mats.0.clone(),
     });
 }
 
@@ -58,29 +90,40 @@ impl Spray<'_, '_, '_> {
     fn s(&mut self) -> Vec3 {
         vec3(self.r() * 2.0 - 1.0, self.r() * 2.0 - 1.0, self.r() * 2.0 - 1.0)
     }
-    fn bit(&mut self, at: Vec3, mesh: Handle<Mesh>, vel: Vec3, size: f32, life: f32, dust: bool) {
+    fn bit(&mut self, at: Vec3, m: u8, vel: Vec3, size: f32, life: f32) {
         let spin = self.s() * 14.0;
+        let mesh = self.a.shards[&m][(self.r() * 2.99) as usize].clone();
         self.cmd.spawn((
-            Bit { vel, spin, size, life, age: 0.0, dust },
+            Bit { vel, spin, size, life, age: 0.0, dust: false },
             Mesh3d(mesh),
-            MeshMaterial3d(self.a.paint.clone()),
+            MeshMaterial3d(self.a.skin.clone()),
             NotShadowCaster,
             Transform::from_translation(at).with_scale(Vec3::splat(size)),
         ));
     }
     fn dust(&mut self, at: Vec3, n: usize, speed: f32, up: f32) {
-        for _ in 0..n {
-            let mut v = self.s() * speed;
-            v.y = v.y.abs() * up;
-            let (sz, l) = (0.05 + self.r() * 0.10, 0.5 + self.r() * 0.8);
-            let p = at + self.s() * 0.25;
-            let m = self.a.dust.clone();
-            self.bit(p.max(vec3(-99.0, 0.05, -99.0)), m, v, sz, l, true);
+        // pochi sbuffi grandi e trasparenti invece di tanti granelli
+        for _ in 0..n.div_ceil(3) {
+            let mut vel = self.s() * speed;
+            vel.y = vel.y.abs() * up;
+            let (size, life) = (0.35 + self.r() * 0.55, 0.7 + self.r() * 1.3);
+            let p = (at + self.s() * 0.25).max(vec3(-999.0, 0.12, -999.0));
+            let turn = self.r() * 6.28;
+            self.cmd.spawn((
+                Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true },
+                Mesh3d(self.a.card.clone()),
+                MeshMaterial3d(self.a.puffs[0].clone()),
+                NotShadowCaster,
+                Transform::from_translation(p).with_scale(Vec3::ZERO),
+            ));
         }
     }
-    /// Lampo: schiarisce di un gradino tutto quello che ha intorno.
-    fn flash(&mut self, at: Vec3, radius: f32, max: f32) {
-        self.cmd.spawn((Flash { life: 0.0, max, radius }, Transform::from_translation(at)));
+    fn flash(&mut self, at: Vec3, color: Color, power: f32, max: f32) {
+        self.cmd.spawn((
+            Flash { life: 0.0, max, power },
+            PointLight { color, intensity: power, range: 14.0, ..default() },
+            Transform::from_translation(at),
+        ));
     }
 }
 
@@ -118,51 +161,60 @@ pub fn spawn(
                     let back = if spray.r() < 0.35 { -0.6 } else { 1.0 };
                     let v = (*dir * back + spray.s() * 0.75 + Vec3::Y * 0.55) * sp * (0.4 + spray.r());
                     let life = 2.0 + spray.r() * 5.0;
-                    let h = spray.a.cubes.get(m).cloned().unwrap_or_default();
                     let sz = size * (0.7 + 0.5 * spray.r()) * (step as f32).cbrt().min(1.6);
-                    spray.bit(*p, h, v, sz, life, false);
+                    spray.bit(*p, *m, v, sz * 1.5, life);
                 }
             }
             Ev::Tracer { player, to, heavy, hit } => {
                 let from = muzzle(&look, &view.sim, *player);
                 let d = *to - from;
                 let len = d.length().max(0.1);
-                let w = if *heavy { 0.06 } else { 0.022 };
-                let m = spray.a.tracer.clone();
+                let w = if *heavy { 0.035 } else { 0.012 };
                 spray.cmd.spawn((
-                    Flash { life: 0.0, max: if *heavy { 0.11 } else { 0.05 }, radius: 0.0 },
-                    Mesh3d(m.clone()),
-                    MeshMaterial3d(spray.a.paint.clone()),
+                    Flash { life: 0.0, max: if *heavy { 0.11 } else { 0.05 }, power: 0.0 },
+                    Mesh3d(spray.a.streak.clone()),
+                    MeshMaterial3d(spray.a.spark.clone()),
                     NotShadowCaster,
                     Transform::from_translation(from + d * 0.5)
                         .looking_to(d / len, Vec3::Y)
                         .with_scale(vec3(w, w, len)),
                 ));
-                spray.flash(from, if *heavy { 3.2 } else { 1.8 }, 0.06);
+                spray.flash(from, Color::srgb(1.0, 0.72, 0.38), if *heavy { 420_000.0 } else { 130_000.0 }, 0.07);
                 for _ in 0..if *heavy { 9 } else { 3 } {
-                    let v = d / len * (3.0 + spray.r() * 5.0) + spray.s() * 1.6;
-                    let s = 0.02 + spray.r() * if *heavy { 0.05 } else { 0.025 };
-                    let life = 0.10 + spray.r() * 0.08;
-                    spray.bit(from, m.clone(), v, s, life, true);
+                    // scintille: strisce sottili nel verso in cui volano
+                    let vel = d / len * (4.0 + spray.r() * 7.0) + spray.s() * 1.8;
+                    let size = 0.006 + spray.r() * 0.006;
+                    let life = 0.08 + spray.r() * 0.10;
+                    spray.cmd.spawn((
+                        Flash { life: 0.0, max: life, power: 0.0 },
+                        Drift(vel),
+                        Mesh3d(spray.a.streak.clone()),
+                        MeshMaterial3d(spray.a.spark.clone()),
+                        NotShadowCaster,
+                        Transform::from_translation(from).looking_to(vel, Vec3::Y).with_scale(vec3(
+                            size,
+                            size,
+                            size * 14.0,
+                        )),
+                    ));
                 }
                 if *heavy && *hit {
-                    spray.flash(*to - d / len * 0.3, 1.3, 0.10);
+                    spray.flash(*to - d / len * 0.3, Color::srgb(1.0, 0.55, 0.35), 160_000.0, 0.10);
                 }
                 look.kick(if *heavy { 0.045 } else { 0.009 }, if *heavy { 0.42 } else { 0.10 });
             }
             Ev::Severed(p) => look.shake_at(*p, 0.35),
             Ev::Burst(p) => {
-                spray.flash(*p, 2.6, 0.3);
+                spray.flash(*p, Color::srgb(1.0, 0.18, 0.5), 700_000.0, 0.3);
                 look.shake_at(*p, 0.6);
             }
             Ev::Died(p, burst) => {
                 if *burst {
-                    spray.flash(*p, 6.0, 0.45);
-                    let m = spray.a.cubes[&mat::CORE].clone();
+                    spray.flash(*p, Color::srgb(1.0, 0.18, 0.5), 1_800_000.0, 0.45);
                     for _ in 0..70 {
                         let v = spray.s().normalize_or(Vec3::Y) * (3.0 + spray.r() * 7.0) + Vec3::Y * 2.0;
                         let life = 1.5 + spray.r() * 2.0;
-                        spray.bit(*p, m.clone(), v, 0.05, life, false);
+                        spray.bit(*p, mat::CORE, v, 0.07, life);
                     }
                 }
                 look.shake_at(*p, if *burst { 0.9 } else { 0.3 });
@@ -190,11 +242,12 @@ pub fn spawn(
 pub fn update(
     mut cmd: Commands,
     time: Res<Time>,
+    look: Res<Look>,
+    assets: Res<BitAssets>,
     mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
-    mut flashes: Query<(Entity, &mut Flash, &Transform), Without<Bit>>,
-    mats: Res<Mats>,
-    mut paints: ResMut<Assets<Paint>>,
-    mut lit: Local<bool>,
+    mut puffs: Query<&mut MeshMaterial3d<StandardMaterial>, With<Bit>>,
+    mut flashes: Query<(Entity, &mut Flash, Option<&mut PointLight>)>,
+    mut sparks: Query<(&Drift, &mut Transform), Without<Bit>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     for (e, mut b, mut t) in &mut bits {
@@ -207,11 +260,18 @@ pub fn update(
         if b.dust {
             b.vel *= 1.0 - (3.0 * dt).min(1.0);
             t.translation += b.vel * dt;
-            t.scale = Vec3::splat(b.size * (1.0 - k * k));
+            t.scale = Vec3::splat(b.size * (0.5 + 1.3 * k.sqrt()));
+            t.rotation = look.cam.rotation * Quat::from_rotation_z(b.spin.z + k * 0.6);
+            if let Ok(mut m) = puffs.get_mut(e) {
+                let want = &assets.puffs[(k * 6.0) as usize % 6];
+                if m.0 != *want {
+                    m.0 = want.clone();
+                }
+            }
         } else {
             b.vel.y -= 13.0 * dt;
             t.translation += b.vel * dt;
-            let floor = b.size * 0.5;
+            let floor = b.size * 0.3;
             if t.translation.y < floor {
                 t.translation.y = floor;
                 b.vel = vec3(b.vel.x * 0.55, -b.vel.y * 0.32, b.vel.z * 0.55);
@@ -227,22 +287,15 @@ pub fn update(
             t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0));
         }
     }
-    let mut best = Vec4::ZERO;
-    for (e, mut f, t) in &mut flashes {
+    for (d, mut t) in &mut sparks {
+        t.translation += d.0 * dt;
+    }
+    for (e, mut f, l) in &mut flashes {
         f.life += dt;
         if f.life >= f.max {
             cmd.entity(e).despawn();
-            continue;
+        } else if let Some(mut l) = l {
+            l.intensity = f.power * (1.0 - f.life / f.max);
         }
-        let r = f.radius * (1.0 - 0.6 * f.life / f.max);
-        if r > best.w {
-            best = t.translation.extend(r);
-        }
-    }
-    if (best.w > 0.0 || *lit)
-        && let Some(mut p) = paints.get_mut(&mats.0)
-    {
-        p.data.flash = best;
-        *lit = best.w > 0.0;
     }
 }

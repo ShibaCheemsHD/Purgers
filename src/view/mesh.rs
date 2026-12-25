@@ -1,316 +1,209 @@
-//! Da griglia di cubetti a mesh dipinta, con tre gradi di fusione.
-use super::paint::{OCHRE, RUST};
-use crate::sim::voxel::{DIRS, Grid, glows, hash3, mat};
+//! Dalla griglia nascosta alla superficie che si vede: liscia, con gli spigoli vivi dove servono.
+//! Metodo "surface nets": un vertice per ogni gruppo di otto cubetti attraversato dal bordo.
+use super::skin::GROUND;
+use crate::sim::voxel::{Grid, is_stone};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-/// Quanto si fondono i cubetti tra loro. La simulazione sotto è sempre la stessa.
-#[derive(Resource, Clone, Copy, PartialEq, Debug)]
-pub enum Style {
-    /// Pixel grossi e fette in vista, il più vicino al video.
-    Layers,
-    /// I cubetti si smussano e si toccano: volume continuo, ma la grana si legge ancora.
-    Soft,
-    /// Superficie unica, scolpita e dipinta.
-    Smooth,
-}
-impl Style {
-    /// `PURGERS_STILE` = strati o piena; altrimenti fusione media.
-    pub fn from_env() -> Style {
-        match std::env::var("PURGERS_STILE").as_deref() {
-            Ok("strati") => Style::Layers,
-            Ok("piena") => Style::Smooth,
-            _ => Style::Soft,
-        }
-    }
-    pub fn next(self) -> Style {
-        match self {
-            Style::Soft => Style::Smooth,
-            Style::Smooth => Style::Layers,
-            Style::Layers => Style::Soft,
-        }
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Style::Layers => "strati a pixel",
-            Style::Soft => "fusione media",
-            Style::Smooth => "fusione piena",
-        }
-    }
-    /// 0 pixel, 1 fusione piena: lo legge lo shader.
-    pub fn blend(self) -> f32 {
-        match self {
-            Style::Layers => 0.0,
-            Style::Soft => 0.5,
-            Style::Smooth => 1.0,
-        }
-    }
-    /// Altezza voluta dell'immagine del mondo, in pixel; infinito vuol dire quella della finestra.
-    pub fn lines(self) -> f32 {
-        match self {
-            Style::Layers => 236.0,
-            Style::Soft => 480.0,
-            Style::Smooth => f32::INFINITY,
-        }
-    }
+/// Oltre questo angolo (coseno) tra la faccia e la superficie media lo spigolo resta vivo.
+const CREASE: f32 = 0.80;
+
+fn block(lo: i32, hi: i32) -> impl Iterator<Item = IVec3> {
+    (lo..=hi).flat_map(move |z| (lo..=hi).flat_map(move |y| (lo..=hi).map(move |x| IVec3::new(x, y, z))))
 }
 
-fn smooth(p: Vec3, seed: u32) -> f32 {
-    let b = p.floor();
-    let f = p - b;
-    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
-    let b = b.as_ivec3();
-    let mut v = 0.0;
-    for k in 0..8 {
-        let o = IVec3::new(k & 1, k >> 1 & 1, k >> 2);
-        let w = (Vec3::ONE - f) * (IVec3::ONE - o).as_vec3() + f * o.as_vec3();
-        v += hash3(b + o, seed) * w.x * w.y * w.z;
-    }
-    v
+struct Vert {
+    pos: Vec3,
+    normal: Vec3,
+    /// Pienezza attorno: 0.5 in piano, meno sugli spigoli, di più negli incavi.
+    occl: f32,
+    /// Quanto conta ogni materiale qui attorno.
+    mats: [(u8, f32); 4],
 }
 
-/// Il pennello: riga della tavolozza, tono di fondo e dettaglio fine di un cubetto
-/// (unità: grana e strati; decine: smusso).
-/// Il dettaglio sta a parte perché lo shader lo spegne quando un cubetto diventa più piccolo di un pixel:
-/// altrimenti da lontano sfarfalla.
-fn brush(g: &Grid, c: IVec3, i: usize, open: i32) -> (u8, f32, f32) {
-    let m = g.cells[i];
-    let q = c.as_vec3();
-    let blotch = smooth(q / 6.0, 3) - 0.5;
-    let grain = hash3(c, 21);
-    if glows(m) {
-        // luce propria: +10 dice allo shader di ignorare sole e ombre
-        let base = if m == mat::EYE { 2.8 } else { 3.5 };
-        return (m, 10.0 + (base + blotch * 2.4).clamp(1.5, 5.0), if grain < 0.12 { -1.0 } else { 0.0 });
-    }
-    let mut level = 2.5 + blotch * 0.8 - 1.6 * g.wear[i].min(1.0);
-    let mut fine = if grain < 0.05 {
-        -1.0
-    } else if grain > 0.965 {
-        1.0
-    } else {
-        0.0
-    };
-    // smusso: ogni placca, mattone o pannello ha il bordo alto in luce e quello basso in ombra
-    if !matches!(m, mat::TAR | mat::FLESH | mat::MORTAR | mat::DARK | mat::MAW) {
-        let other = |d: IVec3| {
-            let n = g.get(c + d);
-            n != m && !(n == 0 && open >= 17 && d.y < 0)
-        };
-        if other(IVec3::Y) {
-            fine += 10.0;
-        } else if other(-IVec3::Y) {
-            fine -= 10.0;
-        }
-    }
-    if open <= 6 {
-        level -= 0.8;
-    } else if open >= 16 {
-        level += 0.5;
-    }
-    // gli strati: una riga scura ogni tre fette, come nella pila di disegni del video
-    if g.size < 0.05 && c.y.rem_euclid(3) == 0 {
-        fine -= 1.0;
-    }
-    let stain = smooth(q / 7.0 + 40.0, 9);
-    let row = match m {
-        mat::PLATE if stain > 0.76 => OCHRE,
-        mat::PLATE if stain < 0.17 => RUST,
-        mat::STONE if stain > 0.78 => OCHRE,
-        mat::TAR if grain > 0.99 => mat::FLESH,
-        _ => m,
-    };
-    (row, level, fine)
-}
-
-fn exposed(g: &Grid, c: IVec3) -> bool {
-    DIRS.iter().any(|d| g.get(c + *d) == 0)
-}
-
-/// Quante delle 26 celle attorno sono vuote.
-fn openness(g: &Grid, c: IVec3) -> i32 {
-    around(IVec3::NEG_ONE, IVec3::ONE).filter(|o| g.get(c + *o) == 0).count() as i32
-}
-
-fn around(lo: IVec3, hi: IVec3) -> impl Iterator<Item = IVec3> {
-    (lo.z..=hi.z).flat_map(move |z| (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z))))
-}
-
-pub fn build(g: &Grid, style: Style) -> Option<Mesh> {
-    if style == Style::Layers { layers(g) } else { fused(g, style) }
-}
-
-/// Fette pixel art sui tre assi. Sulle grandi pareti piatte diventerebbero una grata: i muri restano cubetti.
-fn layers(g: &Grid) -> Option<Mesh> {
-    let solid = g.size > 0.05;
-    let mut b = Buf::default();
-    let r = if solid { 1 } else { 2 };
-    for i in g.solid() {
+/// I vertici stanno nelle coordinate del pezzo intatto: l'entità va spostata di `-g.home`.
+pub fn build(g: &Grid) -> Option<Mesh> {
+    // densità con un bordo vuoto di due celle attorno
+    let n = g.dims + 4;
+    let at = |c: IVec3| (c.x + n.x * (c.y + n.y * c.z)) as usize;
+    let mut dens = vec![0.0f32; (n.x * n.y * n.z) as usize];
+    for i in 0..g.cells.len() {
         let c = g.cell_of(i);
-        // le fette mostrano anche lo strato sotto la pelle, i cubetti no
-        if !exposed(g, c) && (solid || !DIRS.iter().any(|d| exposed(g, c + *d))) {
-            continue;
+        dens[at(c + 2)] = g.density(c);
+    }
+    let d = |c: IVec3| dens[at(c)];
+
+    let mut ids = vec![u32::MAX; dens.len()];
+    let mut verts: Vec<Vert> = vec![];
+    for z in 1..n.z - 2 {
+        for y in 1..n.y - 2 {
+            for x in 1..n.x - 2 {
+                let b = IVec3::new(x, y, z);
+                let v: [f32; 8] = std::array::from_fn(|k| d(b + corner(k)));
+                let inside = v.iter().filter(|v| **v > 0.5).count();
+                if inside == 0 || inside == 8 {
+                    continue;
+                }
+                let (mut sum, mut hits) = (Vec3::ZERO, 0.0);
+                for (i, j) in EDGES {
+                    if (v[i] > 0.5) != (v[j] > 0.5) {
+                        let t = (0.5 - v[i]) / (v[j] - v[i]);
+                        sum += corner(i).as_vec3().lerp(corner(j).as_vec3(), t);
+                        hits += 1.0;
+                    }
+                }
+                ids[at(b)] = verts.len() as u32;
+                verts.push(Vert {
+                    // il centro del cubetto c sta a c + 0.5; qui l'indice è spostato di 2
+                    pos: g.origin + (b.as_vec3() - 1.5 + sum / hits) * g.size,
+                    normal: Vec3::ZERO,
+                    occl: occlusion(g, b - 1),
+                    mats: blend(g, b - 2),
+                });
+            }
         }
-        // una normale sola per tutto il cubetto, così è un pixel di un colore solo e non un cubo illuminato
-        let n: Vec3 = around(IVec3::splat(-r), IVec3::splat(r))
-            .filter(|o| g.get(c + *o) == 0)
-            .map(|o| o.as_vec3().normalize_or_zero())
-            .sum();
-        let n = n.normalize_or(Vec3::Y).to_array();
-        let (row, level, fine) = brush(g, c, i, openness(g, c));
-        let col = [row as f32, level, fine, g.size];
-        let mid = g.center(c);
-        if solid {
-            for d in DIRS {
-                if g.get(c + d) == 0 {
-                    b.quad(mid + d.as_vec3() * g.size * 0.5, d.abs(), g.size, n, col);
+    }
+
+    // una faccia per ogni coppia di vicini divisi dal bordo
+    let mut quads: Vec<[u32; 4]> = vec![];
+    for z in 1..n.z - 1 {
+        for y in 1..n.y - 1 {
+            for x in 1..n.x - 1 {
+                let c = IVec3::new(x, y, z);
+                let here = d(c) > 0.5;
+                for (a, u, w) in
+                    [(IVec3::X, IVec3::Y, IVec3::Z), (IVec3::Y, IVec3::Z, IVec3::X), (IVec3::Z, IVec3::X, IVec3::Y)]
+                {
+                    if c.dot(a) + 1 >= n.dot(a) || here == (d(c + a) > 0.5) {
+                        continue;
+                    }
+                    let q = [c - u - w, c - w, c, c - u].map(|q| ids[at(q)]);
+                    quads.push(if here { q } else { [q[0], q[3], q[2], q[1]] });
                 }
             }
-        } else {
-            // le fette orizzontali prendono più luce: di sbieco si leggono come gradini
-            b.quad(mid, IVec3::Y, g.size, n, [col[0], level + 0.5, fine, g.size]);
-            b.quad(mid, IVec3::X, g.size, n, col);
-            b.quad(mid, IVec3::Z, g.size, n, col);
         }
     }
-    b.mesh()
-}
-
-/// Pelle unica: le facce dei cubetti condividono i vertici, e i vertici si rilassano verso i vicini.
-fn fused(g: &Grid, style: Style) -> Option<Mesh> {
-    struct Face {
-        cell: usize,
-        dir: Vec3,
-        v: [u32; 4],
-    }
-    let n = g.dims + IVec3::ONE;
-    let mut ids = vec![u32::MAX; (n.x * n.y * n.z) as usize];
-    let mut at: Vec<IVec3> = vec![];
-    let mut faces: Vec<Face> = vec![];
-    for i in g.solid() {
-        let c = g.cell_of(i);
-        for d in DIRS {
-            if g.get(c + d) != 0 {
-                continue;
-            }
-            // assi della faccia scelti perché il giro dei vertici sia antiorario visto da fuori
-            let (u, v) = (IVec3::new(d.y.abs(), d.z.abs(), d.x.abs()), IVec3::new(d.z.abs(), d.x.abs(), d.y.abs()));
-            let (u, v) = if u.cross(v).dot(d) > 0 { (u, v) } else { (v, u) };
-            let base = c + d.max(IVec3::ZERO);
-            let v = [base, base + u, base + u + v, base + v].map(|q| {
-                let k = &mut ids[(q.x + n.x * (q.y + n.y * q.z)) as usize];
-                if *k == u32::MAX {
-                    *k = at.len() as u32;
-                    at.push(q);
-                }
-                *k
-            });
-            faces.push(Face { cell: i, dir: d.as_vec3(), v });
-        }
-    }
-    if faces.is_empty() {
+    if quads.is_empty() {
         return None;
     }
 
-    let home: Vec<Vec3> = at.iter().map(|q| g.origin + q.as_vec3() * g.size).collect();
-    let mut pos = home.clone();
-    let (turns, pull) = if style == Style::Soft { (1, 0.45) } else { (4, 0.6) };
-    for _ in 0..turns {
-        let mut sum = vec![(Vec3::ZERO, 0.0f32); pos.len()];
-        for f in &faces {
-            for k in 0..4 {
-                let (a, b) = (f.v[k] as usize, f.v[(k + 1) % 4] as usize);
-                sum[a].0 += pos[b];
-                sum[a].1 += 1.0;
-                sum[b].0 += pos[a];
-                sum[b].1 += 1.0;
-            }
+    let mut face = Vec::with_capacity(quads.len());
+    for q in &quads {
+        let p = q.map(|k| verts[k as usize].pos);
+        let f = (p[2] - p[0]).cross(p[3] - p[1]);
+        for k in q {
+            verts[*k as usize].normal += f;
         }
-        for ((p, h), (s, k)) in pos.iter_mut().zip(&home).zip(sum) {
-            // mai lontano da dove sta davvero il cubetto: quello che vedi è quello che colpisci
-            *p = h + (p.lerp(s / k, pull) - h).clamp_length_max(g.size * 0.9);
-        }
+        face.push(f.normalize_or(Vec3::Y));
     }
-
-    let mut nor = vec![Vec3::ZERO; pos.len()];
-    // tono medio attorno a ogni vertice, per sfumare la pittura da un cubetto all'altro
-    let mut tone = vec![(0.0f32, 0.0f32); pos.len()];
-    let mut paint: Vec<Option<(u8, f32)>> = vec![None; g.cells.len()];
-    for f in &faces {
-        let [a, b, c, d] = f.v.map(|k| pos[k as usize]);
-        let q = (c - a).cross(d - b);
-        let (_, level) = *paint[f.cell].get_or_insert_with(|| {
-            let c = g.cell_of(f.cell);
-            let (row, level, fine) = brush(g, c, f.cell, openness(g, c));
-            (row, level + (fine / 10.0).round())
-        });
-        for k in f.v {
-            nor[k as usize] += q;
-            if level < 8.0 {
-                tone[k as usize].0 += level;
-                tone[k as usize].1 += 1.0;
-            }
-        }
-    }
-    // quanto è pieno lo spazio attorno: 0.5 in piano, di più negli incavi
-    let mut full = vec![0.0f32; pos.len()];
-    for (k, q) in at.iter().enumerate() {
-        let mut out = Vec3::ZERO;
-        for o in around(IVec3::splat(-2), IVec3::ONE) {
-            if g.get(*q + o) != 0 {
-                full[k] += 1.0 / 64.0;
-                out -= o.as_vec3() + 0.5;
-            }
-        }
-        nor[k] = nor[k].normalize_or_zero() + out.normalize_or_zero() * 0.8;
-    }
-
+    let stone = g.size > 0.05;
     let mut b = Buf::default();
-    for f in &faces {
-        let (row, level) = paint[f.cell].unwrap();
+    for (q, f) in quads.iter().zip(face) {
+        let v = q.map(|k| &verts[k as usize]);
+        let ids = strongest(&v);
         let s = b.pos.len() as u32;
-        for k in f.v.map(|k| k as usize) {
-            let t = if level > 8.0 || tone[k].1 == 0.0 {
-                level
-            } else {
-                level + (tone[k].0 / tone[k].1 - level) * if style == Style::Soft { 0.35 } else { 0.85 }
-            };
-            let face = if style == Style::Soft { 0.7 } else { 0.0 };
-            b.vertex(
-                pos[k],
-                (nor[k].normalize_or(f.dir) + f.dir * face).normalize_or(f.dir),
-                [row as f32, t, 0.0, g.size],
-                full[k],
-            );
+        for v in v {
+            let soft = v.normal.normalize_or(f);
+            // pietra: spigoli vivi. Sul resto la curva è continua
+            let normal = if stone && soft.dot(f) < CREASE { f } else { soft };
+            let w = ids.map(|m| v.mats.iter().find(|x| x.0 == m).map_or(0.0, |x| x.1));
+            let sum = (w[0] + w[1] + w[2]).max(1e-4);
+            b.vertex(v.pos + g.home, normal, ids, [w[1] / sum, w[2] / sum], v.occl);
         }
-        b.idx.extend([s, s + 1, s + 2, s, s + 2, s + 3]);
+        // taglio il quadrato lungo la diagonale più corta: meno denti di sega
+        let p = v.map(|v| v.pos);
+        if p[0].distance_squared(p[2]) <= p[1].distance_squared(p[3]) {
+            b.idx.extend([s, s + 1, s + 2, s, s + 2, s + 3]);
+        } else {
+            b.idx.extend([s + 1, s + 2, s + 3, s + 1, s + 3, s]);
+        }
     }
     b.mesh()
 }
 
-/// Un cubetto sciolto, per schegge e scie.
-pub fn bit(m: u8, level: f32) -> Mesh {
+fn corner(k: usize) -> IVec3 {
+    IVec3::new(k as i32 & 1, k as i32 >> 1 & 1, k as i32 >> 2)
+}
+const EDGES: [(usize, usize); 12] =
+    [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
+
+/// `q` è l'angolo comune agli otto cubetti. Vicino conto tutto; lontano solo qualche punto per gli incavi larghi.
+fn occlusion(g: &Grid, q: IVec3) -> f32 {
+    let near = block(-2, 1).filter(|o| g.get(q + *o) != 0).count() as f32 / 64.0;
+    let far = block(-1, 1).filter(|o| *o != IVec3::ZERO && g.get(q + *o * 5) != 0).count() as f32 / 26.0;
+    near + (far - 0.5).max(0.0) * 0.6
+}
+
+/// I quattro materiali più presenti attorno a un vertice; `b` è il primo degli otto cubetti.
+fn blend(g: &Grid, b: IVec3) -> [(u8, f32); 4] {
+    let mut out = [(0u8, 0.0f32); 4];
+    for o in block(-1, 2) {
+        let m = match g.get(b + o) {
+            0 => continue,
+            // mattoni e malta li disegna lo shader
+            m if is_stone(m) => crate::sim::voxel::mat::STONE,
+            m => m,
+        };
+        let w = (-1.1 * (o.as_vec3() - 0.5).length_squared()).exp();
+        if let Some(s) = out.iter_mut().find(|s| s.0 == m || s.0 == 0) {
+            *s = (m, s.1 + w);
+        }
+    }
+    out
+}
+
+/// I tre materiali comuni a una faccia, in ordine di numero così le facce vicine concordano.
+fn strongest(v: &[&Vert; 4]) -> [u8; 3] {
+    let mut sum: Vec<(u8, f32)> = vec![];
+    for (m, w) in v.iter().flat_map(|v| v.mats).filter(|x| x.0 != 0) {
+        match sum.iter_mut().find(|s| s.0 == m) {
+            Some(s) => s.1 += w,
+            None => sum.push((m, w)),
+        }
+    }
+    sum.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let first = sum.first().map_or(1, |s| s.0);
+    let mut ids = std::array::from_fn(|k| sum.get(k).map_or(first, |s| s.0));
+    ids.sort_unstable();
+    // un numero ripetuto non deve contare due volte
+    if ids[1] == ids[2] {
+        ids[2] = 0;
+    }
+    if ids[0] == ids[1] {
+        ids[1] = 0;
+    }
+    ids
+}
+
+/// Scheggia irregolare a facce piatte.
+pub fn shard(m: u8, seed: u32) -> Mesh {
+    let r = |k: i32| crate::sim::voxel::hash3(IVec3::new(k, 3, 1), seed) - 0.5;
+    let p: [Vec3; 6] = std::array::from_fn(|k| {
+        let d = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z][k];
+        let k = k as i32 * 3;
+        d * (0.55 + 0.5 * r(k + 40)) * vec3(1.0, 0.7, 0.5) + vec3(r(k), r(k + 1), r(k + 2)) * 0.35
+    });
     let mut b = Buf::default();
-    for d in DIRS {
-        b.quad(d.as_vec3() * 0.5, d.abs(), 1.0, d.as_vec3().to_array(), [m as f32, level, 0.0, 0.04]);
+    for (i, j, k) in [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)] {
+        let n = (p[j] - p[i]).cross(p[k] - p[i]).normalize_or(Vec3::Y);
+        let s = b.pos.len() as u32;
+        for v in [p[i], p[j], p[k]] {
+            b.vertex(v, n, [m, 0, 0], [0.0; 2], 0.45);
+        }
+        b.idx.extend([s, s + 1, s + 2]);
     }
     b.mesh().unwrap()
 }
 
-/// Il terreno: il disegno lo fa lo shader.
+/// Il terreno: rilievo e sabbia li fa lo shader.
 pub fn ground(size: f32) -> Mesh {
     let mut b = Buf::default();
-    b.quad(Vec3::ZERO, IVec3::Y, size, [0.0, 1.0, 0.0], [super::paint::GROUND as f32, 2.0, 0.0, 0.0]);
-    b.mesh().unwrap()
-}
-
-/// Il cielo: una scatola enorme, colorata dallo shader secondo la direzione dello sguardo.
-pub fn sky() -> Mesh {
-    let mut b = Buf::default();
-    for d in DIRS {
-        b.quad(d.as_vec3() * 400.0, d.abs(), 800.0, [0.0, 1.0, 0.0], [0.0, 0.0, 0.0, -1.0]);
+    let h = size * 0.5;
+    for (x, z) in [(-h, -h), (-h, h), (h, h), (h, -h)] {
+        b.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5);
     }
+    b.idx.extend([0, 1, 2, 0, 2, 3]);
     b.mesh().unwrap()
 }
 
@@ -318,34 +211,18 @@ pub fn sky() -> Mesh {
 struct Buf {
     pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
+    /// I tre materiali e la pienezza attorno.
     col: Vec<[f32; 4]>,
-    /// Posizione nel pezzo e pienezza attorno: servono alla pittura fine e all'ombra negli incavi.
+    /// Peso del secondo e del terzo materiale.
     uv: Vec<[f32; 2]>,
-    uv_b: Vec<[f32; 2]>,
     idx: Vec<u32>,
 }
 impl Buf {
-    fn vertex(&mut self, p: Vec3, n: Vec3, col: [f32; 4], full: f32) {
+    fn vertex(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32) {
         self.pos.push(p.to_array());
         self.nor.push(n.to_array());
-        self.col.push(col);
-        self.uv.push([p.x, p.y]);
-        self.uv_b.push([p.z, full]);
-    }
-    fn quad(&mut self, mid: Vec3, axis: IVec3, size: f32, n: [f32; 3], col: [f32; 4]) {
-        let h = size * 0.5;
-        let (u, v) = if axis.x != 0 {
-            (Vec3::Y, Vec3::Z)
-        } else if axis.y != 0 {
-            (Vec3::Z, Vec3::X)
-        } else {
-            (Vec3::X, Vec3::Y)
-        };
-        let s = self.pos.len() as u32;
-        for (a, b) in [(-h, -h), (h, -h), (h, h), (-h, h)] {
-            self.vertex(mid + u * a + v * b, n.into(), col, 0.5);
-        }
-        self.idx.extend([s, s + 1, s + 2, s, s + 2, s + 3]);
+        self.col.push([m[0] as f32, m[1] as f32, m[2] as f32, occl]);
+        self.uv.push(w);
     }
     fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {
@@ -354,7 +231,6 @@ impl Buf {
                 .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.uv_b)
                 .with_inserted_indices(Indices::U32(self.idx))
         })
     }
@@ -365,23 +241,17 @@ mod tests {
     use super::*;
     use crate::sim::model::{PARTS, build_part};
 
-    /// La pelle fusa deve restare attaccata ai cubetti: quello che si vede è quello che si colpisce.
+    /// La superficie deve stare attaccata ai cubetti: quello che si vede è quello che si colpisce.
     #[test]
-    fn pelle_aderente() {
-        for style in [Style::Soft, Style::Smooth] {
-            let t = std::time::Instant::now();
-            for p in PARTS {
-                let g = build_part(p);
-                let m = fused(&g, style).unwrap();
-                let pos = m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-                for v in pos {
-                    let c = ((Vec3::from(*v) - g.origin) / g.size).floor().as_ivec3();
-                    assert!(around(IVec3::NEG_ONE, IVec3::ONE).any(|o| g.get(c + o) != 0), "{p:?}: vertice nel vuoto");
-                }
-                let nor = m.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
-                assert!(nor.iter().all(|n| (Vec3::from(*n).length() - 1.0).abs() < 1e-3));
+    fn superficie_aderente() {
+        let mut parts = PARTS.map(build_part);
+        parts[0].carve(vec3(0.2, 0.6, -0.4), 0.25, 3.0);
+        for g in parts {
+            let m = build(&g).unwrap();
+            for v in m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap() {
+                let c = ((Vec3::from(*v) - g.origin) / g.size).floor().as_ivec3();
+                assert!(block(-1, 1).any(|o| g.get(c + o) != 0), "vertice nel vuoto");
             }
-            println!("{style:?}: demone intero in {:?}", t.elapsed());
         }
     }
 }

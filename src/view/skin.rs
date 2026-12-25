@@ -1,0 +1,285 @@
+//! Materiali: un solo materiale di Bevy, con tabella dei colori e trame calcolate all'avvio.
+use crate::sim::voxel::mat;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+use std::f32::consts::TAU;
+
+pub const GROUND: u8 = 20;
+/// Sasso naturale, senza mattoni.
+pub const ROCK: u8 = 21;
+const ROWS: usize = 22;
+
+pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
+
+#[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
+pub struct Row {
+    /// Colore; w ruvidezza.
+    color: Vec4,
+    /// Colore negli incavi e nello sporco; w metallo.
+    dirt: Vec4,
+    /// Luce propria.
+    glow: Vec4,
+    /// x trama, y ripetizioni al metro, z rilievo, w bordi consumati.
+    detail: Vec4,
+}
+#[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
+pub struct Surface {
+    #[uniform(100)]
+    table: [Row; ROWS],
+    #[texture(101, dimension = "2d_array")]
+    #[sampler(102)]
+    grain: Handle<Image>,
+}
+impl MaterialExtension for Surface {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/skin.wesl".into()
+    }
+}
+
+// trame, nell'ordine in cui stanno nell'immagine
+const BONE: f32 = 0.0;
+const FLESH: f32 = 1.0;
+const ROCK_TEX: f32 = 2.0;
+const METAL: f32 = 3.0;
+const CLOTH: f32 = 4.0;
+const SAND: f32 = 5.0;
+const HIDE: f32 = 6.0;
+const LAYERS: u32 = 7;
+
+fn row(m: u8) -> Row {
+    // colore, sporco, ruvidezza, metallo, luce, trama, ripetizioni, rilievo, bordi consumati
+    let (c, d, rough, metal, glow, tex, rep, bump, edge) = match m {
+        mat::PLATE => (0xb8a888, 0x3a2a20, 0.58, 0.0, 0.0, BONE, 1.7, 1.0, 0.55),
+        mat::BONE => (0xd2c4a4, 0x5a3c2a, 0.42, 0.0, 0.0, BONE, 3.0, 0.7, 0.4),
+        mat::TAR => (0x1b171c, 0x060507, 0.34, 0.0, 0.0, HIDE, 2.6, 1.3, 0.0),
+        mat::FLESH => (0x7c1a1c, 0x24060a, 0.26, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
+        mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
+        mat::CORE => (0x5a0a34, 0x16020c, 0.22, 0.0, 9.0, FLESH, 3.0, 1.2, 0.0),
+        mat::SAC => (0x6a1c44, 0x22081a, 0.20, 0.0, 1.6, FLESH, 2.2, 0.9, 0.0),
+        mat::EYE => (0x4a0808, 0x100202, 0.10, 0.0, 7.0, FLESH, 5.0, 0.3, 0.0),
+        mat::STONE | mat::STONE_B | mat::MORTAR => (0x7d766b, 0x2c2925, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
+        mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
+        mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.8, 0.5),
+        mat::STRIPE => (0xa8501a, 0x2a1408, 0.46, 0.15, 0.0, METAL, 2.2, 0.8, 0.6),
+        mat::LEATHER => (0x4a2e1c, 0x140b06, 0.62, 0.0, 0.0, HIDE, 5.0, 0.6, 0.3),
+        mat::STEEL => (0x8d9296, 0x26211d, 0.33, 0.95, 0.0, METAL, 2.4, 0.9, 0.5),
+        mat::HALO => (0xffc070, 0xc07020, 0.4, 0.0, 14.0, METAL, 2.0, 0.2, 0.0),
+        mat::VISOR => (0xff9a40, 0x702808, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
+        ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
+        GROUND => (0x7a6f60, 0x3e362f, 0.95, 0.0, 0.0, SAND, 0.55, 1.3, 0.0),
+        _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
+    };
+    let lin = |hex: u32| {
+        let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
+        vec3(c.red, c.green, c.blue)
+    };
+    let hue = match m {
+        mat::CORE | mat::SAC => vec3(1.0, 0.08, 0.42),
+        mat::EYE => vec3(1.0, 0.10, 0.06),
+        _ => lin(c),
+    };
+    Row {
+        color: lin(c).extend(rough),
+        dirt: lin(d).extend(metal),
+        glow: (hue * glow).extend(0.0),
+        detail: vec4(tex, rep, bump, edge),
+    }
+}
+
+pub fn material(images: &mut Assets<Image>) -> Skin {
+    ExtendedMaterial {
+        base: StandardMaterial::default(),
+        extension: Surface { table: std::array::from_fn(|m| row(m as u8)), grain: images.add(textures()) },
+    }
+}
+
+/// Cielo: colore secondo la direzione dello sguardo, senza luci.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct Sky {}
+impl Material for Sky {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/sky.wesl".into()
+    }
+}
+
+/// Sbuffo morbido per la polvere: grigio con bordo sfumato.
+pub fn puff() -> Image {
+    let n = 64u32;
+    let mut px: Vec<u8> = vec![];
+    for y in 0..n {
+        for x in 0..n {
+            let p = (vec2(x as f32, y as f32) + 0.5) / n as f32;
+            let d = (p - 0.5).length() * 2.0;
+            let a = (1.0 - d + (fbm(p, 4, 4, 9) - 0.5) * 0.9).clamp(0.0, 1.0) * (1.0 - d).clamp(0.0, 1.0);
+            px.extend([255, 255, 255, (a * 255.0) as u8]);
+        }
+    }
+    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
+    Image::new(size, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, default())
+}
+
+const N: usize = 512;
+
+fn hash(x: i32, y: i32, seed: u32) -> f32 {
+    crate::sim::voxel::hash3(IVec3::new(x, y, 0), seed)
+}
+/// Rumore che si ripete ogni `per` celle: la trama non ha giunture.
+fn noise(p: Vec2, per: IVec2, seed: u32) -> f32 {
+    let p = p * per.as_vec2();
+    let i = p.floor();
+    let f = p - i;
+    let f = f * f * (Vec2::splat(3.0) - 2.0 * f);
+    let i = i.as_ivec2();
+    let h = |dx: i32, dy: i32| hash((i.x + dx).rem_euclid(per.x), (i.y + dy).rem_euclid(per.y), seed);
+    let (a, b) = (h(0, 0) + (h(1, 0) - h(0, 0)) * f.x, h(0, 1) + (h(1, 1) - h(0, 1)) * f.x);
+    a + (b - a) * f.y
+}
+fn fbm(p: Vec2, per: i32, oct: i32, seed: u32) -> f32 {
+    let (mut v, mut a, mut sum) = (0.0f32, 1.0f32, 0.0f32);
+    for k in 0..oct {
+        v += a * noise(p, IVec2::splat(per << k), seed + k as u32);
+        sum += a;
+        a *= 0.55;
+    }
+    v / sum
+}
+/// Distanza dal punto più vicino e dal confine tra le celle.
+fn cells(p: Vec2, per: i32, seed: u32) -> (f32, f32) {
+    let p = p * per as f32;
+    let i = p.floor().as_ivec2();
+    let (mut a, mut b) = (9.0f32, 9.0f32);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let c = i + IVec2::new(dx, dy);
+            let w = c.rem_euclid(IVec2::splat(per));
+            let q = c.as_vec2() + vec2(hash(w.x, w.y, seed), hash(w.x, w.y, seed + 1));
+            let d = p.distance(q);
+            if d < a {
+                (b, a) = (a, d);
+            } else if d < b {
+                b = d;
+            }
+        }
+    }
+    (a, b - a)
+}
+fn step(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Altezza e tinta di una trama, 0..1.
+fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
+    let wave = |s: u32, k: f32| p + vec2(fbm(p, 4, 3, s) - 0.5, fbm(p, 4, 3, s + 9) - 0.5) * k;
+    match layer {
+        // osso: crepe sottili, pori, venature nel verso della crescita
+        0 => {
+            let crack = step(0.0, 0.05, cells(wave(1, 0.16), 5, 20).1);
+            let pore = step(0.10, 0.28, cells(p, 26, 40).0 + noise(p, IVec2::splat(9), 3) * 0.35);
+            let grain = noise(wave(5, 0.05), IVec2::new(64, 7), 50);
+            let big = fbm(p, 4, 5, 60);
+            (0.42 * big + 0.16 * grain + 0.24 * crack + 0.18 * pore, 0.65 * big + 0.35 * grain)
+        }
+        // carne: fibre intrecciate e noduli lucidi
+        1 => {
+            let q = wave(70, 0.22);
+            let fibre = 1.0 - (noise(q, IVec2::new(7, 40), 71) * 2.0 - 1.0).abs();
+            let lump = 1.0 - cells(q, 9, 75).0.min(1.0);
+            (0.5 * fibre + 0.3 * lump + 0.2 * fbm(p, 8, 4, 77), 0.5 * fibre + 0.5 * fbm(p, 5, 4, 78))
+        }
+        // pietra: scheggiature a gradini, buchi, grana
+        2 => {
+            let (_, e) = cells(wave(80, 0.2), 6, 81);
+            let chip = step(0.0, 0.22, e);
+            let pit = step(0.08, 0.30, cells(p, 19, 85).0 + noise(p, IVec2::splat(7), 86) * 0.45);
+            let f = fbm(p, 4, 7, 88);
+            (0.55 * f + 0.17 * chip + 0.28 * pit, 0.7 * fbm(p, 3, 5, 89) + 0.3 * f)
+        }
+        // metallo: graffi, ammaccature larghe
+        3 => {
+            let s = (0..3).map(|k| {
+                let (a, b) = [(3, 150), (110, 5), (60, 71)][k as usize];
+                step(0.80, 0.97, noise(wave(90 + k, 0.03), IVec2::new(a, b), 95 + k))
+            });
+            let dent = fbm(p, 5, 3, 99);
+            (0.75 * dent + 0.25 * (1.0 - s.fold(0.0, f32::max)), fbm(p, 6, 5, 100))
+        }
+        // tessuto: trama e pieghe
+        4 => {
+            let w = (p.x * TAU * 48.0).sin() * (p.y * TAU * 48.0).sin();
+            (0.35 * (w * 0.5 + 0.5) + 0.65 * fbm(wave(110, 0.2), 3, 4, 111), fbm(p, 4, 5, 112))
+        }
+        // sabbia: increspature, granelli, ciottoli
+        5 => {
+            let q = wave(120, 0.10);
+            let ripple = ((q.y * 9.0 + q.x * 2.0) * TAU).sin() * 0.5 + 0.5;
+            let stone = 1.0 - step(0.10, 0.34, cells(p, 13, 121).0 + noise(p, IVec2::splat(6), 125) * 0.30);
+            let f = fbm(p, 6, 6, 123);
+            (0.42 * f + 0.16 * ripple + 0.42 * stone, 0.6 * fbm(p, 3, 6, 124) + 0.4 * noise(p, IVec2::splat(200), 126))
+        }
+        // cuoio e pelle: squame irregolari con solchi
+        _ => {
+            let (a, e) = cells(wave(130, 0.12), 15, 131);
+            (0.55 * step(0.0, 0.25, e) + 0.2 * (1.0 - a.min(1.0)) + 0.25 * fbm(p, 6, 5, 133), fbm(p, 4, 5, 134))
+        }
+    }
+}
+
+/// Per ogni trama: inclinazione in x e y, altezza, tinta. Con le copie rimpicciolite per la distanza.
+fn textures() -> Image {
+    let layers: Vec<(Vec<u8>, u32)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..LAYERS)
+            .map(|l| {
+                s.spawn(move || {
+                    let at = |x: usize, y: usize| pattern(l, vec2(x as f32, y as f32) / N as f32);
+                    let h: Vec<(f32, f32)> = (0..N * N).map(|i| at(i % N, i / N)).collect();
+                    let g = |x: usize, y: usize| h[(y % N) * N + x % N].0;
+                    let mut px: Vec<[f32; 4]> = (0..N * N)
+                        .map(|i| {
+                            let (x, y) = (i % N, i / N);
+                            let dx = (g(x + 1, y) - g(x + N - 1, y)) * 4.0;
+                            let dy = (g(x, y + 1) - g(x, y + N - 1)) * 4.0;
+                            [0.5 - dx.clamp(-1.0, 1.0) * 0.5, 0.5 - dy.clamp(-1.0, 1.0) * 0.5, h[i].0, h[i].1]
+                        })
+                        .collect();
+                    let (mut out, mut w, mut levels) = (vec![], N, 0);
+                    loop {
+                        out.extend(px.iter().flatten().map(|v| (v * 255.0) as u8));
+                        levels += 1;
+                        if w == 1 {
+                            return (out, levels);
+                        }
+                        let k = w / 2;
+                        px = (0..k * k)
+                            .map(|i| {
+                                let (x, y) = (i % k * 2, i / k * 2);
+                                let q =
+                                    [px[y * w + x], px[y * w + x + 1], px[(y + 1) * w + x], px[(y + 1) * w + x + 1]];
+                                std::array::from_fn(|c| q.iter().map(|q| q[c]).sum::<f32>() / 4.0)
+                            })
+                            .collect();
+                        w = k;
+                    }
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: LAYERS };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, default());
+    img.texture_descriptor.mip_level_count = layers[0].1;
+    img.data = Some(layers.into_iter().flat_map(|l| l.0).collect());
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    img
+}

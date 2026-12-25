@@ -4,21 +4,21 @@ mod audio;
 mod fx;
 mod hud;
 mod mesh;
-mod paint;
 pub mod prova;
-mod screen;
+mod skin;
 
 use crate::sim::demon::Mode;
-use crate::sim::voxel::{Grid, hash3, mat, raycast_world};
+use crate::sim::voxel::{Grid, hash3, raycast_world};
 use crate::sim::{DT, Ev, Input, World as Sim};
 use bevy::asset::embedded_asset;
+use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster};
+use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
-pub use mesh::Style;
-use paint::Paint;
+use skin::{Skin, Sky};
 use std::collections::HashMap;
 
 /// La simulazione più ciò che serve a mostrarla.
@@ -37,9 +37,9 @@ struct Shown {
     part: Option<Entity>,
 }
 
-/// Un materiale solo per tutto: i colori stanno nei vertici.
+/// Un materiale solo per tutto: quale sostanza è lo dicono i vertici.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Paint>);
+pub struct Mats(pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -77,9 +77,9 @@ impl Look {
 pub struct ViewPlugin;
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "paint.wesl");
-        app.add_plugins(MaterialPlugin::<Paint>::default())
-            .insert_resource(Style::from_env())
+        embedded_asset!(app, "skin.wesl");
+        embedded_asset!(app, "sky.wesl");
+        app.add_plugins((MaterialPlugin::<Skin>::default(), MaterialPlugin::<Sky>::default()))
             .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
             // ombre abbastanza fini per la risoluzione piena
             .insert_resource(DirectionalLightShadowMap { size: 4096 })
@@ -100,25 +100,13 @@ impl Plugin for ViewPlugin {
                 cmd: Input::default(),
                 fov_kick: 0.0,
             })
-            .add_systems(Startup, (screen::setup, setup, fx::setup, audio::setup, hud::setup).chain())
+            .add_systems(Startup, (setup, fx::setup, audio::setup, hud::setup).chain())
             .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
             .add_systems(PreUpdate, controls.after(bevy::input::InputSystems))
             .add_systems(FixedUpdate, step)
             .add_systems(
                 Update,
-                (
-                    screen::resize,
-                    camera,
-                    sync,
-                    apply_style,
-                    angel::restyle,
-                    angel::animate,
-                    fx::spawn,
-                    fx::update,
-                    audio::play,
-                    hud::update,
-                )
-                    .chain(),
+                (camera, sync, angel::animate, fx::spawn, fx::update, audio::play, hud::update).chain(),
             );
     }
 }
@@ -129,24 +117,45 @@ pub struct Cam;
 fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<Paint>>,
-    screen: Res<screen::Screen>,
-    style: Res<Style>,
+    mut skins: ResMut<Assets<Skin>>,
+    mut skies: ResMut<Assets<Sky>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
-    let m = Mats(mats.add(Paint::new()));
+    let m = Mats(skins.add(skin::material(&mut images)));
+    // la foschia ha il colore dell'orizzonte in sky.wesl
+    let haze = Color::linear_rgb(0.30, 0.24, 0.20);
     let cam = cmd
         .spawn((
             Cam,
             Camera3d::default(),
-            screen.camera(),
-            Msaa::Off,
+            Hdr,
+            Msaa::Sample4,
             Projection::from(PerspectiveProjection { fov: 1.25, near: 0.05, ..default() }),
-            Tonemapping::None,
+            Tonemapping::AcesFitted,
+            Bloom { intensity: 0.12, ..Bloom::NATURAL },
+            DistanceFog {
+                color: haze,
+                directional_light_color: Color::linear_rgb(0.75, 0.42, 0.20),
+                directional_light_exponent: 7.0,
+                falloff: FogFalloff::ExponentialSquared { density: 0.017 },
+            },
+            EnvironmentMapLight::hemispherical_gradient(
+                &mut images,
+                Color::linear_rgb(0.34, 0.44, 0.60),
+                Color::linear_rgb(0.62, 0.47, 0.36),
+                Color::linear_rgb(0.16, 0.13, 0.11),
+            )
+            .with_intensity(900.0),
             Transform::from_xyz(0.0, 2.0, 11.0),
         ))
         .id();
     cmd.spawn((
-        DirectionalLight { shadow_maps_enabled: true, ..default() },
+        DirectionalLight {
+            illuminance: 13_000.0,
+            color: Color::srgb(1.0, 0.80, 0.58),
+            shadow_maps_enabled: true,
+            ..default()
+        },
         CascadeShadowConfigBuilder {
             num_cascades: 3,
             first_cascade_far_bound: 9.0,
@@ -154,31 +163,19 @@ fn setup(
             ..default()
         }
         .build(),
-        Transform::from_xyz(7.0, 11.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+        // sole basso di lato: ombre lunghe e rilievi leggibili
+        Transform::from_xyz(10.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    angel::spawn(&mut cmd, 0, &mut meshes, &m, *style);
-    angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m, *style);
-    cmd.spawn((Mesh3d(meshes.add(mesh::ground(240.0))), MeshMaterial3d(m.0.clone())));
-    cmd.spawn((Mesh3d(meshes.add(mesh::sky())), MeshMaterial3d(m.0.clone()), NotShadowCaster));
+    angel::spawn(&mut cmd, 0, &mut meshes, &m);
+    angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
+    cmd.spawn((Mesh3d(meshes.add(mesh::ground(300.0))), MeshMaterial3d(m.0.clone())));
+    cmd.spawn((
+        Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
+        MeshMaterial3d(skies.add(Sky {})),
+        NotShadowCaster,
+    ));
     rocks(&mut cmd, &mut meshes, &m);
     cmd.insert_resource(m);
-}
-
-/// Quello che cambia con lo stile, oltre alle forme: ombreggiatura e bordi.
-fn apply_style(
-    mut cmd: Commands,
-    style: Res<Style>,
-    mats: Res<Mats>,
-    mut paints: ResMut<Assets<Paint>>,
-    cam: Single<Entity, With<Cam>>,
-) {
-    if style.is_changed() {
-        if let Some(mut p) = paints.get_mut(&mats.0) {
-            p.data.mode.x = style.blend();
-        }
-        // i pixel grossi vogliono bordi netti, le superfici fuse bordi lisci
-        cmd.entity(*cam).insert(if *style == Style::Layers { Msaa::Off } else { Msaa::Sample4 });
-    }
 }
 
 /// Sassi sparsi, solo scenografia: niente urti.
@@ -186,11 +183,11 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     let shapes: Vec<_> = (0..6u32)
         .map(|k| {
             let r = 0.10 + 0.05 * k as f32;
-            let g = Grid::build(vec3(-r, -0.04, -r), vec3(r, r, r), 0.04, |p, _| {
+            let g = Grid::build(vec3(-r, -0.06, -r), vec3(r, r, r), 0.03, |p, _| {
                 let bump = hash3((p / 0.12).floor().as_ivec3(), k) * 0.3;
-                if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { mat::STONE_B } else { 0 }
+                if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { skin::ROCK } else { 0 }
             });
-            mesh::build(&g, Style::Smooth).map(|m| meshes.add(m))
+            mesh::build(&g).map(|m| meshes.add(m))
         })
         .collect();
     for i in 0..150 {
@@ -216,7 +213,6 @@ fn controls(
     mut look: ResMut<Look>,
     mut view: ResMut<View>,
     script: Option<Res<prova::Script>>,
-    mut style: ResMut<Style>,
 ) {
     if script.is_some() {
         return; // comandi scritti dalla prova automatica
@@ -243,10 +239,6 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::KeyH) {
         look.help = !look.help;
-    }
-    if keys.just_pressed(KeyCode::KeyV) {
-        *style = style.next();
-        view.pending.push(Ev::Label(format!("Stile: {}", style.name())));
     }
     if keys.just_pressed(KeyCode::Digit1) {
         view.sim.demon.mode = Mode::Dummy;
@@ -353,7 +345,6 @@ fn sync(
     mut cmd: Commands,
     mut view: ResMut<View>,
     mats: Res<Mats>,
-    style: Res<Style>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut tr: Query<&mut Transform, Without<Cam>>,
 ) {
@@ -371,14 +362,21 @@ fn sync(
         if let Ok(mut q) = tr.get_mut(s.root) {
             *q = t;
         }
-        if s.rev != b.grid.rev || style.is_changed() {
+        if s.rev != b.grid.rev {
             s.rev = b.grid.rev;
-            match (mesh::build(&b.grid, *style), s.part) {
+            match (mesh::build(&b.grid), s.part) {
                 (Some(m), Some(e)) => {
                     cmd.entity(e).insert(Mesh3d(meshes.add(m)));
                 }
                 (Some(m), None) => {
-                    let e = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(s.root))).id();
+                    let e = cmd
+                        .spawn((
+                            Mesh3d(meshes.add(m)),
+                            MeshMaterial3d(mats.0.clone()),
+                            Transform::from_translation(-b.grid.home),
+                            ChildOf(s.root),
+                        ))
+                        .id();
                     s.part = Some(e);
                 }
                 (None, e) => {
