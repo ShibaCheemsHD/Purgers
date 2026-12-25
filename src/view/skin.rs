@@ -38,6 +38,10 @@ pub struct Surface {
     grain: Handle<Image>,
     #[uniform(103)]
     pub mood: Mood,
+    /// Dove il mondo è già dipinto, visto dall'alto.
+    #[texture(104)]
+    #[sampler(105)]
+    pub paint: Handle<Image>,
 }
 /// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
@@ -125,13 +129,14 @@ fn row(m: u8, style: usize) -> Row {
     }
 }
 
-pub fn material(images: &mut Assets<Image>) -> Skin {
+pub fn material(images: &mut Assets<Image>, paint: Handle<Image>) -> Skin {
     ExtendedMaterial {
         base: StandardMaterial::default(),
         extension: Surface {
             table: std::array::from_fn(|m| row(m as u8, 0)),
             grain: images.add(textures()),
             mood: default(),
+            paint,
         },
     }
 }
@@ -142,6 +147,9 @@ pub struct Sky {
     /// Colore della foschia; w stile.
     #[uniform(0)]
     pub haze: Vec4,
+    /// Quanto del mondo è dipinto, 0..1.
+    #[uniform(1)]
+    pub grown: Vec4,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
