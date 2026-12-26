@@ -250,7 +250,7 @@ pub fn play(
                     mem.fire = ((mem.fire.0 + 0.06 * list.len() as f32).min(1.0), *near.unwrap_or(p));
                 }
             }
-            Ev::Slam(p) => all.push(at(Cue::Slam, *p, 1.0)),
+            Ev::Shove { at: p, .. } => all.push(at(Cue::Slam, *p, 0.6).speed(1.15)),
             Ev::Peel { at: p, load, .. } => mem.scrape = (1.0, *p, *load),
             Ev::Hurl { at: p, load, .. } => {
                 all.push(at(Cue::Heave, *p, 1.1).speed(1.0 - 0.2 * load));
@@ -266,7 +266,6 @@ pub fn play(
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
             Ev::Sound(Snd::Bell, ..) if pure => {}
             Ev::Sound(s, p, vol) => {
-                let lunge = sim.players.iter().any(|p| p.kit.swing.as_ref().is_some_and(|s| s.heavy && s.t < 0.1));
                 let cue = match s {
                     Snd::Plate => Cue::Bone,
                     Snd::Flesh => Cue::Flesh,
@@ -275,7 +274,6 @@ pub fn play(
                     Snd::Roar => Cue::Roar,
                     Snd::Grunt => Cue::Grunt,
                     Snd::Groan => Cue::Groan,
-                    Snd::Whoosh if lunge => Cue::Heave,
                     Snd::Whoosh => Cue::Swish,
                     Snd::Thud => Cue::Thud,
                     Snd::Splat => Cue::Goo,
@@ -297,13 +295,10 @@ pub fn play(
                     Snd::Drum => Cue::Drum,
                     Snd::Shot | Snd::Slug => continue,
                 };
-                // la catena del Raschiatoio: tre fischi, ognuno più pesante di quello prima
-                let step = sim.players[0].kit.swing.as_ref().filter(|s| !s.heavy && s.t < 0.1).map(|s| s.step);
-                all.push(match (cue, step) {
-                    (Cue::Swish, Some(1)) => at(cue, *p, *vol).speed(0.84),
-                    (Cue::Swish, Some(2)) => at(Cue::Heave, *p, *vol * 0.8).speed(0.88),
-                    _ => at(cue, *p, *vol),
-                });
+                // il Raschiatoio va e viene: due fischi appena diversi
+                let back = sim.players[0].kit.swing.as_ref().is_some_and(|s| s.side < 0.0 && s.t < 0.1);
+                let sound = at(cue, *p, *vol);
+                all.push(if back && cue == Cue::Swish { sound.speed(0.90) } else { sound });
             }
             _ => {}
         }

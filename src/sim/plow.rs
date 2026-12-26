@@ -1,10 +1,12 @@
-//! La spinta: la lama piantata a terra raccoglie lo sporco in un rotolo, che lasciando il tasto parte in avanti.
+//! La carica: lama a terra e si corre, finché c'è fiato. Chi sta davanti viene spinto via, lo sporco si arrotola,
+//! e lasciando il tasto il rotolo parte in avanti.
 //!
 //! Il rotolo è insieme il premio e l'arma: più se ne è raccolto, più è grosso, più rallenta chi spinge e più fa male.
-use super::arms::{BLADE, Kit};
+use super::arms::BLADE;
 use super::flayed::flat;
-use super::{DT, Ev, Input, Out, RUN, Shot, Target, WALK, World};
-use bevy::math::{Quat, Vec3};
+use super::hoarder::SPOTS;
+use super::{DT, Ev, Input, Out, RUN, Shot, Snd, Target, World};
+use bevy::math::{Quat, Vec3, vec3};
 
 /// Dove striscia la lama davanti a chi spinge, e mezza larghezza della striscia che lascia pulita.
 pub const BLADE_AT: f32 = 1.45;
@@ -13,15 +15,20 @@ pub const HALF: f32 = 0.72;
 const FULL: f32 = 6.6;
 /// Sotto questa parte non c'è niente da lanciare.
 const LEAST: f32 = 0.06;
-/// Velocità di chi spinge, a rotolo vuoto e pieno.
-const PACE: (f32, f32) = (RUN * 0.95, WALK * 0.75);
-/// Quanto si tiene premuto prima che il colpo diventi una spinta.
-pub const HOLD: f32 = 0.28;
+/// Velocità di chi carica, a rotolo vuoto e pieno.
+const PACE: (f32, f32) = (RUN * 1.15, RUN * 0.80);
+/// Il fronte della carica: fin dove prende chi sta davanti, e quanto è largo da ogni lato.
+const FRONT: (f32, f32) = (2.1, 1.35);
+/// Quanto forte partono pulci e scorticati, e secondi prima che lo stesso riprenda un'altra botta.
+const FLING: (f32, f32) = (11.5, 9.0);
+const AGAIN: f32 = 0.55;
+/// Fiato che costa ogni corpo spostato: pulce, scorticato, Rigattiere.
+const WEIGHT: (f32, f32, f32) = (0.004, 0.018, 0.12);
 /// Rotolo lanciato: velocità, strada che fa da vuoto e da pieno.
 const SPEED: f32 = 13.0;
 const ROAD: (f32, f32) = (6.0, 26.0);
-/// Quanto ingrossa il rotolo una pulce raccolta dalla lama, o travolta in corsa.
-const MEAT: (f32, f32) = (0.06, 0.04);
+/// Quanto ingrossa il rotolo una pulce travolta in corsa.
+const MEAT: f32 = 0.04;
 
 /// La lama è a terra.
 #[derive(Clone, Default)]
@@ -32,6 +39,8 @@ pub struct Push {
     /// Quanto è girato, in radianti.
     pub spin: f32,
     beat: f32,
+    /// Chi ha già preso la botta, e tra quanto può riprenderla.
+    hit: Vec<(u32, f32)>,
 }
 impl Push {
     /// Velocità a cui si spinge.
@@ -59,17 +68,6 @@ pub struct Roll {
     hit: Vec<u32>,
 }
 
-impl Kit {
-    /// La lama può andare a terra: il tasto è tenuto, e il colpo in corso ha già tagliato.
-    pub(super) fn plants(&self) -> bool {
-        self.held > HOLD
-            && self
-                .swing
-                .as_ref()
-                .is_none_or(|s| !s.heavy && s.t > s.beat().edge.1 + if s.step == 2 { 0.30 } else { 0.06 })
-    }
-}
-
 impl World {
     /// Un istante di spinta: la striscia davanti si stacca e si arrotola.
     pub(super) fn push(&mut self, i: usize, inp: &Input, out: &mut Out) {
@@ -77,14 +75,15 @@ impl World {
         let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
         let (pos, pace) = (p.pos, p.vel.dot(ahead).max(0.0));
         p.since_shot = 0.0;
+        p.kit.plow();
+        let halt = !inp.heavy || p.kit.tap || p.kit.spent || p.air > 0.15;
         let k = p.kit.push.as_mut().unwrap();
         k.t += DT;
         k.spin += pace * DT / girth(k.load);
-        // alzato da terra, o lasciato il tasto: il rotolo parte
-        if !inp.fire || p.air > 0.15 {
+        // lasciato il tasto, finito il fiato, alzato da terra, o un colpo di lama: il rotolo parte
+        if halt {
             let load = k.load;
             p.kit.push = None;
-            p.cd = p.cd.max(0.22);
             if load > LEAST {
                 let at = self.soil.on(pos + ahead * BLADE_AT);
                 let at = at.with_y(at.y.max(pos.y - 0.3));
@@ -110,30 +109,80 @@ impl World {
             k.beat = 0.09;
             out.ev.push(Ev::Peel { at: self.soil.on(blade), dir: ahead, load: k.load });
         }
-        // gli scorticati li sposta di peso, senza ferirli
-        let force = pace.max(1.5);
+        self.shoulder(i, ahead, out);
+    }
+
+    /// Chi carica si fa largo: pulci e scorticati volano via, al Rigattiere salta un pezzo di corazza.
+    fn shoulder(&mut self, i: usize, ahead: Vec3, out: &mut Out) {
+        let pos = self.players[i].pos;
+        let across = ahead.cross(Vec3::Y);
+        let mut hit = std::mem::take(&mut self.players[i].kit.push.as_mut().unwrap().hit);
+        hit.iter_mut().for_each(|h| h.1 -= DT);
+        hit.retain(|h| h.1 > 0.0);
         let near = |c: Vec3, r: f32| {
             let d = flat(c - pos);
             let l = d.dot(ahead);
-            l > 0.2 && l < BLADE_AT + r && d.dot(across).abs() < HALF + r * 0.5 && (c.y - pos.y).abs() < 1.8
+            l > -0.1 && l < FRONT.0 + r && d.dot(across).abs() < FRONT.1 + r && (c.y - pos.y).abs() < 2.2
         };
-        // le pulci finiscono nel rotolo
+        // come uno spazzaneve: avanti, e fuori dalla strada
+        let away = |c: Vec3| {
+            let s = flat(c - pos).dot(across);
+            (ahead + across * (0.35 * s.signum() + 0.25 * s)).normalize_or(ahead)
+        };
+        let (mut toil, mut struck) = (0.0, None);
         for k in 0..self.fleas.len() {
-            let c = self.fleas[k].center();
-            if !self.fleas[k].alive || !near(c, 0.35) {
+            let f = &mut self.fleas[k];
+            let c = f.center();
+            if f.alive && !f.held() && near(c, 0.15) && !hit.iter().any(|h| h.0 == f.id) {
+                hit.push((f.id, AGAIN));
+                f.toss(away(c) * FLING.0 + Vec3::Y * 3.4, &mut self.rng);
+                self.touch(self.fleas[k].id);
+                (toil, struck) = (toil + WEIGHT.0, Some(c));
+            }
+        }
+        for k in 0..self.pack.len() {
+            let f = &mut self.pack[k];
+            let c = f.center();
+            if f.alive && near(c, 0.35) && !hit.iter().any(|h| h.0 == f.id) {
+                hit.push((f.id, AGAIN));
+                f.toss(away(c) * FLING.1 + Vec3::Y * 2.4, &mut self.rng, out);
+                self.touch(self.pack[k].id);
+                (toil, struck) = (toil + WEIGHT.1, Some(c));
+            }
+        }
+        for k in 0..self.hoard.len() {
+            let c = self.hoard[k].center();
+            let id = u32::MAX - k as u32;
+            if !near(c, 0.7) || hit.iter().any(|h| h.0 == id) {
                 continue;
             }
-            self.fleas[k].swallow(out);
-            self.touch(self.fleas[k].id);
-            let q = self.players[i].kit.push.as_mut().unwrap();
-            q.load = (q.load + MEAT.0).min(1.0);
-            out.ev.push(Ev::Peel { at: c, dir: ahead, load: q.load });
-        }
-        for f in &mut self.pack {
-            if near(f.center(), 0.8) {
-                f.shove(ahead * force * 9.0 * DT);
+            hit.push((id, 1.2));
+            (toil, struck) = (toil + WEIGHT.2, Some(c));
+            self.hoard[k].shove(ahead * 4.0);
+            // la lama si infila sotto la corazza più vicina e la fa saltare
+            let o = pos + Vec3::Y * 1.2;
+            let far = |s: usize| Some((self.hoard[k].slab(s)?.body.pose.translation, s));
+            let best = (0..SPOTS).filter_map(far).min_by(|a, b| a.0.distance(o).total_cmp(&b.0.distance(o)));
+            if let Some((at, s)) = best {
+                out.ev.push(Ev::Cut(at));
+                out.ev.push(Ev::Sound(Snd::Crack, at, 1.0));
+                self.hoard[k].wrench(s, vec3(-ahead.x, 0.6, -ahead.z) * 2.6, &mut self.rng, out);
             }
         }
+        for c in &self.chunks {
+            let b = &mut self.phys.bodies[c.rb];
+            let at = b.center_of_mass();
+            if near(at, 0.0) && b.linvel().dot(ahead) < 5.0 {
+                b.apply_impulse((away(at) + Vec3::Y * 0.4) * 3.0 * b.mass().min(60.0), true);
+            }
+        }
+        if let Some(c) = struck {
+            let at = (pos + ahead * 1.3).with_y(c.y);
+            out.ev.push(Ev::Shove { at, dir: ahead });
+        }
+        let k = &mut self.players[i].kit;
+        k.toil(toil);
+        k.push.as_mut().unwrap().hit = hit;
     }
 
     /// I rotoli lanciati: travolgono, raccolgono altro sporco per strada, si spaccano contro ciò che è duro.
@@ -185,7 +234,7 @@ impl World {
         for k in 0..self.fleas.len() {
             if self.fleas[k].alive && hits(self.fleas[k].center(), 0.35) {
                 // la carne lo ingrossa e lo fa andare più lontano
-                r.load = (r.load + MEAT.1).min(1.0);
+                r.load = (r.load + MEAT).min(1.0);
                 r.road = (r.road + 1.0).min(ROAD.1);
                 self.fleas[k].die(dir, 3.2, &mut self.rng, out);
                 self.touch(self.fleas[k].id);

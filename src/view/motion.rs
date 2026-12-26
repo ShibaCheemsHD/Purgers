@@ -471,7 +471,7 @@ impl Gait {
         // 1 = arma abbassata al fianco, a metà del cambio
         let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
         let blade = shown == Arm::Scraper;
-        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.charge > 0.0;
+        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some();
         let up = if p.air > 0.09 && !p.grounded { 1.0 } else { 0.0 };
         let fall = self.fall;
         self.air += (up - self.air) * ease(if up > 0.0 { 12.0 } else { 32.0 });
@@ -598,14 +598,9 @@ impl Gait {
         let passed = |was: f32, t: f32, at: f32| was < at && t >= at;
         let blow = k.swing.as_ref().map_or(0.0, |s| s.t);
         if let Some(s) = &k.swing {
-            let end = if s.heavy { arms::BITE } else { s.beat().edge.1 };
+            let end = s.beat().edge.1;
             if passed(self.blow, blow, end) {
-                let (spin, fall, bow) = match (s.heavy, s.step) {
-                    (true, _) => (1.6, 1.10, 1.5),
-                    (_, 0) => (2.0, 0.55, 0.5),
-                    (_, 1) => (-2.0, 0.35, -0.5),
-                    _ => (0.0, 1.70, 2.0),
-                };
+                let (spin, fall, bow) = if s.side > 0.0 { (2.0, 0.55, 0.5) } else { (-2.0, 0.35, -0.5) };
                 self.twist.v += spin;
                 self.squash.v -= fall;
                 self.lean.v += vec2(-bow, -spin * 0.35);
@@ -616,9 +611,6 @@ impl Gait {
                 }
                 for t in &mut self.tassets {
                     t.v += 1.2 + fall;
-                }
-                if s.step == 2 && !s.heavy {
-                    steps.push((c.at + Quat::from_rotation_y(c.yaw) * vec3(0.0, 0.0, -0.4), 2.4));
                 }
             }
         }
@@ -1475,10 +1467,10 @@ mod tests {
                     w.floor_him(0, vec3(0.5, 0.0, 2.6));
                 }
             } else if clip == 6 {
-                // Raschiatoio: tre fendenti, il colpo caricato, la spinta
+                // Raschiatoio: due colpi staccati, una raffica, la carica
                 i.arm = Arm::Scraper;
-                i.fire = [40, 74, 106].iter().any(|t| (*t..*t + 4).contains(&f)) || (310..380).contains(&f);
-                i.heavy = (200..245).contains(&f);
+                i.fire = [40, 80].iter().any(|t| (*t..*t + 4).contains(&f)) || (120..230).contains(&f);
+                i.heavy = (280..380).contains(&f);
             } else if clip == 7 {
                 // tre miracoli: attacco, difesa, movimento
                 i.halo = f == 40 || f == 140 || f == 240;
@@ -1573,9 +1565,8 @@ mod tests {
             ("salta", |n, i| (i.jump, i.mv) = (n % 70 == 10, vec2(0.0, 1.0))),
             ("mira", |_, i| i.aim = true),
             ("spara", |n, i| (i.fire, i.heavy) = (n % 90 < 60, false)),
-            ("catena", |n, i| i.fire = n % 5 == 0),
-            ("spinge", |n, i| (i.fire, i.mv) = (n % 140 < 110, vec2(0.0, 1.0))),
-            ("carica", |n, i| i.heavy = n % 110 < 40),
+            ("colpisce", |n, i| i.fire = n % 90 < 60),
+            ("carica", |n, i| i.heavy = n % 140 < 110),
             ("ricarica", |n, i| (i.fire, i.reload) = (n < 25, n > 30)),
             ("ricarica di corsa", |n, i| (i.fire, i.reload, i.mv, i.sprint) = (n < 25, n > 30, vec2(0.0, 1.0), true)),
             ("scatta", |n, i| (i.dash, i.mv) = (n % 60 == 20, vec2(1.0, 0.0))),
