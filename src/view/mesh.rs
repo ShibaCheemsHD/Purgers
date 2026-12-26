@@ -1335,19 +1335,29 @@ mod tests {
             );
         }
         w.blast(vec3(10.0, 1.0, -9.0), &mut Out::default());
+        // chi non è cambiato dal passo prima ha la stessa superficie: si guarda una volta sola
+        let mut seen: HashMap<u32, Vec<u8>> = default();
         for s in 0..6 {
-            for b in w.bodies() {
-                for m in [build(&b.grid, false), build(&b.grid, true)].into_iter().flatten() {
-                    for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
-                        for v in m.attribute(a).unwrap().as_float3().unwrap() {
-                            let v = Vec3::from(*v);
-                            let ok =
-                                v.is_finite() && (a.id != Mesh::ATTRIBUTE_NORMAL.id || (v.length() - 1.0).abs() < 0.01);
-                            assert!(ok, "passo {s}, pezzo {} ({:?}): {} {v}", b.id, b.grid.main(), a.name);
+            let new: Vec<_> = w.bodies().filter(|b| seen.get(&b.id).is_none_or(|c| c[..] != b.grid.cells[..])).collect();
+            new.iter().for_each(|b| _ = seen.insert(b.id, b.grid.cells.to_vec()));
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let look = || {
+                while let Some(b) = new.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    for m in [build(&b.grid, false), build(&b.grid, true)].into_iter().flatten() {
+                        for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                            for v in m.attribute(a).unwrap().as_float3().unwrap() {
+                                let v = Vec3::from(*v);
+                                let ok = v.is_finite()
+                                    && (a.id != Mesh::ATTRIBUTE_NORMAL.id || (v.length() - 1.0).abs() < 0.01);
+                                assert!(ok, "passo {s}, pezzo {} ({:?}): {} {v}", b.id, b.grid.main(), a.name);
+                            }
                         }
                     }
                 }
-            }
+            };
+            let t = std::time::Instant::now();
+            std::thread::scope(|s| (0..4).for_each(|_| _ = s.spawn(look)));
+            println!("passo {s}: {} superfici in {:.0} s", new.len(), t.elapsed().as_secs_f32());
             for _ in 0..30 {
                 w.step(&[Input::default()]);
             }
