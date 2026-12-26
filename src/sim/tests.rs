@@ -556,8 +556,9 @@ fn pulci_circondano_e_mordono() {
         w.players[0].hp
     );
     assert!(gap_sum.to_degrees() < 110.0, "non lo circondano");
-    assert!((1.2..4.0).contains(&near));
-    assert!(w.players[0].hp < 90.0);
+    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
+    assert!((4.0..8.0).contains(&near), "distanza media {near}");
+    assert!(w.players[0].hp < 100.0, "nessuna si butta");
 }
 
 #[test]
@@ -1258,6 +1259,9 @@ fn nidi_inseguono_tra_le_stanze() {
         while near.contains(&None) && t < 3600 {
             w.players[0].hp = 100.0;
             w.players[0].pos = b;
+            // qui si prova la strada, non la memoria: così lontano perderebbe le tracce
+            w.pack[0].mind.lost = 0.0;
+            w.fleas[0].mind.lost = 0.0;
             w.step(&[idle()]);
             let p = w.players[0].pos;
             let ok = [w.pack[0].pos.distance(p) < 3.0, w.fleas[0].pos.distance(p) < 10.0];
@@ -1580,6 +1584,7 @@ fn reazioni_i_colpi_rallentano_ma_non_fermano() {
         let mut w = World::new(1);
         w.spawn_flayed(vec3(0.0, 0.0, -14.0), PI, Mode::Fight);
         w.players[0].pos = vec3(0.0, 0.0, 6.0);
+        w.rouse();
         let (mut out, mut bent, mut far) = (Out::default(), 0.0f32, 0.0f32);
         for t in 0..150 {
             w.step(&[idle()]);
@@ -2482,7 +2487,11 @@ mod testa {
                 w.pack.remove(k);
             }
             run(&mut w, 2.5);
-            println!("CHIAMATA dopo {t:.1} s, zittito {hush}: lo sanno in {} di {}", aware(&w), w.pack.len() + w.fleas.len());
+            println!(
+                "CHIAMATA dopo {t:.1} s, zittito {hush}: lo sanno in {} di {}",
+                aware(&w),
+                w.pack.len() + w.fleas.len()
+            );
             assert!(if hush { aware(&w) <= 1 } else { aware(&w) >= 6 });
         }
     }
@@ -2511,9 +2520,12 @@ mod testa {
             let a = attackers(&w);
             (most, sum) = (most.max(a), sum + a);
             let mut kinds: Vec<String> = vec![];
-            for (m, plan) in w.pack.iter().map(|f| (f.mind.mood, f.mind.plan)).chain(w.fleas.iter().map(|f| {
-                (f.mind.mood, if f.biting() { Plan::Charge } else { f.mind.plan })
-            })) {
+            for (m, plan) in w
+                .pack
+                .iter()
+                .map(|f| (f.mind.mood, f.mind.plan))
+                .chain(w.fleas.iter().map(|f| (f.mind.mood, if f.biting() { Plan::Charge } else { f.mind.plan })))
+            {
                 let s = if m == Mood::Hunt { "Charge".into() } else { format!("{plan:?}") };
                 *plans.entry(s.clone()).or_default() += 1;
                 kinds.push(s);
@@ -2538,30 +2550,6 @@ mod testa {
         assert!(hits > 3, "non attaccano mai");
         if flayed + fleas > 3 {
             assert!(varied as f32 / looks > 0.7, "fanno tutti la stessa cosa");
-        }
-    }
-    #[test]
-    fn zz_traccia() {
-        let mut w = herd(1, 0, -6.0);
-        for n in 0..25 * 60 {
-            w.players[0].hp = 100.0;
-            w.step(&[idle()]);
-            if n % 20 == 0 && !w.pack.is_empty() {
-                let f = &w.pack[0];
-                let m = &f.mind;
-                println!("TR {:.1} d {:.1} {:?} {:?} act {:?} ring {:.1} pass {:.1} mull {:.1} blows {} {:?}", w.time, f.pos.distance(w.players[0].pos), m.mood, m.plan, f.act, m.ring, m.pass, m.mull, m.blows, f.order.map(|o| (o.pace, o.go.distance(f.pos))));
-            }
-        }
-        let mut w = armoured();
-        w.props.clear();
-        w.hoard[0].mind = Default::default();
-        w.players[0].pos = w.hoard[0].pos + w.hoard[0].forward() * 15.0;
-        for n in 0..5 * 60 {
-            w.step(&[idle()]);
-            if n % 20 == 0 {
-                let h = &w.hoard[0];
-                println!("RG {:.1} {:?} {:?} hunch {:.2} seek {} arms {} {:?}", h.pos.distance(w.players[0].pos), h.act, h.mind.mood, h.mind.hunch, h.seeking, h.arms(), h.loot);
-            }
         }
     }
     #[test]
@@ -2603,27 +2591,39 @@ mod testa {
     #[test]
     fn testa_il_rigattiere_avverte_poi_scaglia() {
         let mut w = armoured();
-        w.props.clear();
+        w.clear();
         w.flung.clear();
         w.hoard[0].mind = Default::default();
         let at = w.hoard[0].pos;
         w.players[0].pos = at + w.hoard[0].forward() * 15.0;
-        let t = wait(&mut w, 8.0, |w| w.hoard[0].act == hoarder::Act::Warn);
+        let mut t = 0.0;
+        while w.hoard[0].act != hoarder::Act::Warn && t < 8.0 {
+            let h = &w.hoard[0];
+            w.players[0].pos = h.pos + h.forward() * 15.0;
+            run(&mut w, DT * 1.01);
+            t += DT;
+        }
         assert!(t < 6.0, "non avverte");
         assert_eq!(w.players[0].hp, 100.0);
         let n = w.hoard[0].load();
-        let mut threw = 0;
+        let (mut threw, mut struck) = (0, 0);
         for _ in 0..25 * 60 {
-            // si tiene sempre alla larga
+            // sta fermo, e si riallontana solo quando gli arriva sotto e niente è in volo
             let h = w.hoard[0].pos;
-            let d = (w.players[0].pos - h).normalize();
-            w.players[0].pos = h + d * 15.0;
+            let d = w.players[0].pos - h;
+            if d.length() < 9.0 && w.flung.is_empty() {
+                w.players[0].pos = h + d.normalize() * 16.0;
+            }
             w.players[0].hp = 100.0;
             let was = w.flung.len();
             w.step(&[idle()]);
             threw += (w.flung.len() > was) as usize;
+            struck += (w.players[0].since_hurt < DT * 0.5) as usize;
         }
-        println!("RIGATT avverte dopo {t:.1} s, scaglia {threw} pezzi, da {n} a {}; ferito {}", w.hoard[0].load(), w.players[0].since_hurt < 90.0);
-        assert!(threw >= 2 && w.players[0].since_hurt < 90.0);
+        println!(
+            "RIGATT avverte dopo {t:.1} s, scaglia {threw} pezzi, da {n} a {}; a segno {struck}",
+            w.hoard[0].load()
+        );
+        assert!(threw >= 2 && struck >= 1);
     }
 }

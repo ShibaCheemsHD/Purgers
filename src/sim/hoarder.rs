@@ -1160,7 +1160,10 @@ impl Hoarder {
                     // non ti raggiunge: ti tira addosso la sua corazza, e resta più scoperto
                     let k = if rng.f() < 0.5 { 0 } else { 1 };
                     let k = if self.has_arm(k) { k } else { 1 - k };
-                    let on = |j: &usize| self.slabs[*j].is_some() && !(0..SPOTS).any(|i| spot(i).over == Some(*j) && self.slabs[i].is_some());
+                    let on = |j: &usize| {
+                        self.slabs[*j].is_some()
+                            && !(0..SPOTS).any(|i| spot(i).over == Some(*j) && self.slabs[i].is_some())
+                    };
                     if let Some(j) = (0..SPOTS).rev().find(on)
                         && let Some(s) = self.slabs[j].take()
                     {

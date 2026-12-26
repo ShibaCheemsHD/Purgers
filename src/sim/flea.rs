@@ -4,10 +4,10 @@
 //! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
 use super::flayed::{along, bend, damp, flat, meat, strands};
+use super::mind::Mind;
 use super::model::{self, add, blend, cap, ell, horn};
 use super::voxel::{Grid, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
-use super::mind::Mind;
 use super::{Mode, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;

@@ -6,10 +6,10 @@
 //!
 //! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
+use super::mind::{Mind, Order};
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
-use super::mind::{Mind, Order};
 use super::{Mode, wrap};
 use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
@@ -673,7 +673,10 @@ impl Flayed {
 
     /// Perde l'attacco che stava preparando e si piega per un attimo.
     fn reel(&mut self, secs: f32, why: &str, out: &mut Out) {
-        if !matches!(self.act, Act::Run | Act::Alarm | Act::Coil | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
+        if !matches!(
+            self.act,
+            Act::Run | Act::Alarm | Act::Coil | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle
+        ) {
             return;
         }
         (self.poise, self.since_reel) = (0.0, 0.0);
@@ -1125,7 +1128,8 @@ impl Flayed {
         // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
         let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
         let top = order.map_or(PACE, |o| o.pace);
-        let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame)) * if self.burning { 1.25 } else { 1.0 };
+        let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame))
+            * if self.burning { 1.25 } else { 1.0 };
         let mut turn = 3.2 + 3.0 * legs;
         let mut grip = 7.0;
         let mut gape = 0.28 + 0.10 * (time * 9.0).sin() * (self.mode == Mode::Fight) as i32 as f32;

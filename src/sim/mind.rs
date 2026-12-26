@@ -119,6 +119,10 @@ impl Mind {
     pub fn awake() -> Mind {
         Mind { mood: Mood::Stalk, ring: 9.0, mull: 1.5, ..Default::default() }
     }
+    /// Una pattuglia: gira la zona senza sapere di chi gioca.
+    pub fn patrol() -> Mind {
+        Mind { roams: true, t: 9.0, ..Default::default() }
+    }
     pub fn turn(&mut self, m: Mood) {
         if self.mood != m {
             (self.mood, self.t) = (m, 0.0);
@@ -209,10 +213,13 @@ fn decide(m: &mut Mind, id: u32, now: &Moment, rng: &mut super::Rng) {
         w.1 *= 0.2;
     }
     let mut pick = rng.f() * weigh.iter().map(|w| w.1).sum::<f32>();
-    m.plan = weigh.iter().find(|w| {
-        pick -= w.1;
-        pick <= 0.0
-    }).map_or(Plan::Circle, |w| w.0);
+    m.plan = weigh
+        .iter()
+        .find(|w| {
+            pick -= w.1;
+            pick <= 0.0
+        })
+        .map_or(Plan::Circle, |w| w.0);
     m.lair = None;
     m.mull = match m.plan {
         Plan::Circle => 2.0 + 2.5 * rng.f(),
@@ -392,7 +399,8 @@ impl World {
     /// Quanti braccano chi gioca, e quanti lo stanno attaccando adesso.
     fn press(&self) -> (usize, usize) {
         let aware = |m: &Mind| matches!(m.mood, Mood::Stalk | Mood::Hunt);
-        let all = self.pack.iter().filter(|f| aware(&f.mind)).count() + self.fleas.iter().filter(|f| aware(&f.mind)).count();
+        let all =
+            self.pack.iter().filter(|f| aware(&f.mind)).count() + self.fleas.iter().filter(|f| aware(&f.mind)).count();
         let hot = self.pack.iter().filter(|f| f.mind.mood == Mood::Hunt).count()
             + self.fleas.iter().filter(|f| f.biting()).count();
         (all, hot)
@@ -515,15 +523,23 @@ impl World {
                     m.turn(Mood::Stalk);
                     (m.blows, m.pass, m.ring, m.mull) = (0, 1.2, 7.0, 1.5);
                     m.plan = Plan::Circle;
-                    m.slot = wrap(angle(d) + PI);
+                    m.slot = wrap(angle(d) + if self.rng.f() < 0.5 { 1.5 } else { -1.5 });
                 }
                 if m.mood == Mood::Stalk {
                     m.mull -= DT;
-                    let now = Moment { room: left > 0, open: !seen || busy || hp < 45.0, dist, others: all - 1, fit: f.fit() };
+                    let now = Moment {
+                        room: left > 0,
+                        open: !seen || busy || hp < 45.0,
+                        dist,
+                        others: all - 1,
+                        fit: f.fit(),
+                    };
                     // in un passaggio stretto non c'è posto per girare attorno
                     if open && dist < 7.0 && f.blocked() > 1.2 && now.room {
                         (m.plan, m.mull) = (Plan::Charge, 4.0);
-                    } else if m.mull <= 0.0 || m.plan == Plan::Lurk && now.open && now.room && dist < 12.0 && m.mull < 4.0 {
+                    } else if m.mull <= 0.0
+                        || m.plan == Plan::Lurk && now.open && now.room && dist < 12.0 && m.mull < 4.0
+                    {
                         decide(&mut m, f.id, &now, &mut self.rng);
                     }
                     if m.plan == Plan::Charge && m.pass <= 0.0 {
@@ -551,8 +567,10 @@ impl World {
                     };
                     // azzoppato da un lato gira dalla parte delle zampe buone, che spingono meglio
                     let off = off + (l - r) * 1.2;
-                    let want = wrap(front + off - m.slot);
-                    m.slot = wrap(m.slot + want.clamp(-0.55 * DT, 0.55 * DT));
+                    if m.pass <= 0.0 {
+                        let want = wrap(front + off - m.slot);
+                        m.slot = wrap(m.slot + want.clamp(-0.55 * DT, 0.55 * DT));
+                    }
                     if dist < m.ring + 3.0 {
                         m.ring = (m.ring - 0.35 * DT).max(5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear);
                     }
@@ -597,8 +615,8 @@ impl World {
                         1.9 * (gap / 0.6).min(1.0)
                     });
                     let (go, look) = if m.pass > 0.0 {
-                        let s = if f.id.is_multiple_of(2) { 0.8 } else { -0.8 };
-                        let past = c - Quat::from_rotation_y(s) * d.normalize_or(Vec3::X) * 6.0;
+                        // sfila di lato verso il suo nuovo posto, a testa bassa
+                        let past = c + spoke(m.slot) * 7.5;
                         (past, past)
                     } else {
                         // da lontano corre dritto, da vicino cammina di fianco senza staccargli gli occhi di dosso
@@ -693,7 +711,13 @@ impl World {
                 let sit = matches!(f.act, flea::Act::Sit);
                 let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
                 if sit && f.goal != Goal::Strike && m.mull <= 0.0 {
-                    let now = Moment { room: left > 0 && able && dist < 9.0, open, dist, others: all - 1, fit: f.legs() as f32 * 0.5 };
+                    let now = Moment {
+                        room: left > 0 && able && dist < 9.0,
+                        open,
+                        dist,
+                        others: all - 1,
+                        fit: f.legs() as f32 * 0.5,
+                    };
                     decide(&mut m, id, &now, &mut self.rng);
                     if m.plan == Plan::Charge {
                         left -= 1;
