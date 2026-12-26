@@ -225,6 +225,8 @@ pub struct Flea {
     pub seed: f32,
     /// Secondi che le restano da statua di sale.
     pub still: f32,
+    /// Secondi in cui resta bagnato: va più piano.
+    pub wet: f32,
     pub mind: Mind,
     /// Sono abbastanza da farsi sotto.
     pub bold: bool,
@@ -279,6 +281,7 @@ impl Flea {
             slot: 0.0,
             seed: rng.f() * 50.0,
             still: 0.0,
+            wet: 0.0,
             mind: Mind::default(),
             bold: false,
             rush: 0.0,
@@ -652,6 +655,9 @@ impl Flea {
         let mut high = if legs == 2 { STAND } else { 0.17 };
         let mut tilt = (0.0, if legs == 1 { side(self.has_leg(0) as usize) * 0.45 } else { 0.0 });
 
+        self.wet = (self.wet - dt).max(0.0);
+        // bagnata salta meno spesso
+        let rest = if self.wet > 0.0 { self.wait / super::spring::SLOW + 0.25 } else { self.wait };
         match self.act {
             Act::Alarm => {
                 self.vel *= 1.0 - damp(16.0, dt);
@@ -694,7 +700,7 @@ impl Flea {
                             self.cool = 1.2;
                             out.hurt.push((to.normalize_or_zero() * 0.5, 2.0));
                         }
-                    } else if self.t > self.wait {
+                    } else if self.t > rest {
                         match self.goal {
                             Goal::Strike if to.length() < JUMP - 0.6 => {
                                 // punta oltre la preda: la attraversa e atterra dall'altra parte
@@ -754,11 +760,11 @@ impl Flea {
             }
             Act::Crouch { to, bite } => {
                 // si carica: il sedere dondola come a un gatto prima del balzo, e lei affonda sempre di più
-                let u = (self.t / self.wait.max(0.05)).min(1.0);
+                let u = (self.t / rest.max(0.05)).min(1.0);
                 high *= 0.72 - 0.24 * u;
                 tilt.0 = 0.10 + 0.12 * u;
                 tilt.1 += (self.t * 34.0).sin() * 0.13 * u * dice(self.id, 0, self.nth, 20).signum();
-                if self.t > self.wait {
+                if self.t > rest {
                     let d = flat(to - self.pos);
                     let fly = 0.34 + 0.065 * d.length();
                     self.vel = d / fly;

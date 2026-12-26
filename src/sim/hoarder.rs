@@ -477,6 +477,8 @@ pub struct Hoarder {
     pub id: u32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
+    /// Secondi in cui resta bagnato: va più piano.
+    pub wet: f32,
     pub mind: super::mind::Mind,
     /// Secondi prima di poter scagliare un altro pezzo, e il pezzo che parte in questo passo.
     sling: f32,
@@ -537,6 +539,7 @@ impl Hoarder {
             seed: rng.f() * 50.0,
             id: *ids,
             still: 0.0,
+            wet: 0.0,
             mind: Default::default(),
             sling: 2.0,
             thrown: None,
@@ -1314,6 +1317,10 @@ impl Hoarder {
         // a ogni appoggio di nocche il corpo viene tirato avanti di peso
         let beat = 0.62 + 0.76 * (self.phase * TAU).sin().abs();
         let go = if goal.length() < near { 0.0 } else { fwd.dot(dir).clamp(0.12, 1.0) };
+        self.wet = (self.wet - dt).max(0.0);
+        if self.wet > 0.0 {
+            pace *= super::spring::SLOW;
+        }
         self.vel += (fwd * pace * beat * go - self.vel) * damp(6.0 - 2.5 * full, dt);
         self.kb *= 1.0 - damp(6.0, dt);
         self.pos += (self.vel + self.kb) * dt;

@@ -24,12 +24,13 @@ fn rain(in: VertexOutput) -> vec4<f32> {
     return vec4<f32>(beam.color.rgb * long * thin * step(0.35, drop) * (1.0 - smoothstep(0.55, 0.9, abs(d.y))), 0.0);
 }
 
+// color.w: quanto il bordo sfuma in più, per gli aloni tondi; oltre venti è un velo di pioggia
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    if (beam.color.w > 0.5) { return rain(in); }
+    if (beam.color.w > 20.0) { return rain(in); }
     let v = normalize(view.world_position - in.world_position.xyz);
     let n = normalize(in.world_normal);
-    let core = pow(abs(dot(v, n)), 2.2);
+    let core = pow(abs(dot(v, n)), 2.2 + beam.color.w);
     let p = in.world_position.xyz;
     let dust = 0.8 + 0.2 * sin(p.x * 0.9 + p.y * 0.6 + globals.time * 0.35) * sin(p.z * 0.8 - p.y * 0.5 + globals.time * 0.22);
     // uv.y: 0 in alto al faro, 1 a terra

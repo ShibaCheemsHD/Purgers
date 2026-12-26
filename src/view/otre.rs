@@ -1,0 +1,93 @@
+//! La luce degli otri: sgonfi hanno appena un lume dentro, gonfi sono un razzo di segnalazione che si vede da tutta la zona.
+use super::View;
+use super::skin::Beam;
+use crate::sim::otre::{Act, Otre};
+use bevy::light::NotShadowCaster;
+use bevy::prelude::*;
+
+/// Più di così non sono mai accesi insieme: due attivi, e i più vicini che galleggiano.
+const LAMPS: usize = 4;
+const FAR: f32 = 60.0;
+
+#[derive(Component)]
+pub struct Lamp(usize);
+/// L'alone attorno e la coda dietro, che la foschia non nasconde.
+#[derive(Component)]
+pub struct Glow {
+    of: usize,
+    tail: bool,
+}
+
+pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: ResMut<Assets<Beam>>) {
+    let ball = meshes.add(Sphere::new(1.0).mesh().uv(32, 20));
+    let tail = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(28).without_caps());
+    for of in 0..LAMPS {
+        cmd.spawn((Lamp(of), PointLight { intensity: 0.0, range: 1.0, ..default() }, Transform::default()));
+        for (mesh, is_tail) in [(&ball, false), (&tail, true)] {
+            cmd.spawn((
+                Glow { of, tail: is_tail },
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(beams.add(Beam { color: Vec4::ZERO })),
+                NotShadowCaster,
+                Transform::default(),
+                Visibility::Hidden,
+            ));
+        }
+    }
+}
+
+pub fn update(
+    view: Res<View>,
+    fixed: Res<Time<Fixed>>,
+    mut beams: ResMut<Assets<Beam>>,
+    mut lamps: Query<(&Lamp, &mut Transform, &mut PointLight)>,
+    mut glows: Query<(&Glow, &mut Transform, &mut Visibility, &MeshMaterial3d<Beam>), Without<Lamp>>,
+) {
+    let sim = &view.sim;
+    let me = sim.players[0].pos;
+    // prima chi è acceso, poi i più vicini
+    let rank = |o: &Otre| o.pos.distance(me) - if o.awake() { 1000.0 } else { 0.0 };
+    let mut all: Vec<&Otre> = sim.otri.iter().filter(|o| o.awake() || o.pos.distance(me) < FAR).collect();
+    all.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
+    // la simulazione va a passi fissi: la luce segue il corpo disegnato a metà fra due
+    let lag = (fixed.overstep_fraction() - 1.0) * crate::sim::DT;
+    let at = |o: &Otre| o.center() + o.vel * lag;
+    // quanto splende: un lume da sgonfio, che batte sempre più in fretta mentre si gonfia
+    let power = |o: &Otre| {
+        let beat = 0.5 + 0.5 * (sim.time * (3.0 + 22.0 * o.full) + o.id as f32).sin();
+        0.10 + o.full * (0.75 + 0.25 * beat) + if o.awake() { 0.10 * beat } else { 0.0 }
+    };
+    let hue = |o: &Otre| if o.live { vec3(1.0, 0.16, 0.08) } else { vec3(1.0, 0.36, 0.12) };
+    for (lamp, mut t, mut l) in &mut lamps {
+        let Some(o) = all.get(lamp.0) else {
+            l.intensity = 0.0;
+            continue;
+        };
+        let (k, c) = (power(o), hue(o));
+        t.translation = at(o) - Vec3::Y * 0.9;
+        (l.color, l.intensity, l.range) = (Color::srgb(c.x, c.y + 0.12, c.z), 900_000.0 * k, 9.0 + 26.0 * o.full);
+    }
+    for (g, mut t, mut v, m) in &mut glows {
+        let Some(o) = all.get(g.of) else {
+            *v = Visibility::Hidden;
+            continue;
+        };
+        let fast = matches!(o.act, Act::Flee(_) | Act::Dive(_));
+        *v = if g.tail && !fast { Visibility::Hidden } else { Visibility::Inherited };
+        let k = power(o);
+        // da lontano l'alone cresce, se no diventa un puntino
+        let far = 1.0 + (o.pos.distance(me) / 40.0).min(3.0) * o.full;
+        if g.tail {
+            let back = (-o.vel).normalize_or(Vec3::Y);
+            let long = 0.36 * o.vel.length() * far.sqrt();
+            *t = Transform::from_translation(at(o) + back * long * 0.5)
+                .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, back))
+                .with_scale(vec3(0.30 * far, long, 0.30 * far));
+        } else {
+            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat((1.3 + 2.4 * o.full) * far));
+        }
+        if let Some(mut b) = beams.get_mut(&m.0) {
+            b.color = if g.tail { (hue(o) * k * 1.3).extend(0.0) } else { (hue(o) * k * 0.5).extend(4.0) };
+        }
+    }
+}

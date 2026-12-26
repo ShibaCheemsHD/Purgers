@@ -15,10 +15,15 @@ struct Finish {
     eye: vec4<f32>,
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
+    // x lato di un pixel grosso in pixel veri (0 = spento), y gradini di chiarezza a ogni raddoppio,
+    // z quanto corre lo sguardo, 0..1: di corsa il ricordo conta meno, o lascerebbe strisce
+    cell: vec4<f32>,
 }
 @group(0) @binding(0) var img: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var<uniform> fin: Finish;
+// com'erano i quadretti nel fotogramma prima: rgb colore, w gradino di chiarezza + 100, o 1 se era tratto
+@group(0) @binding(3) var past: texture_2d<f32>;
 
 // Distanza dalla telecamera; negativa dove non si sa (materiali senza la nostra tabella).
 fn far(uv: vec2<f32>) -> f32 {
@@ -94,11 +99,88 @@ fn mirror(uv: vec2<f32>, d: f32) -> vec4<f32> {
     return vec4<f32>(got, found * wet * fresnel * fin.wet.x);
 }
 
+fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
+// Il tratto di `ink.wesl` si riconosce da qui: nell'alfa porta questo in più.
+const INK: f32 = 4096.0;
+// Quanto due colori si somigliano, 0 = uguali.
+fn apart(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let d = sqrt(a) - sqrt(b);
+    return dot(d, d) / (0.02 + lum(a) + lum(b));
+}
+struct Chunk {
+    color: vec3<f32>,
+    // da ricordare per il fotogramma dopo
+    keep: vec4<f32>,
+}
+// Un pixel grosso. Decide la maggioranza di ciò che c'è dentro, non il punto al centro; e chi c'era già resta
+// finché ne rimane almeno un quarto: un bordo che gli passa vicino lo cambia una volta sola.
+fn chunk(at: vec2<f32>) -> Chunk {
+    let k = i32(fin.cell.x);
+    let size = vec2<i32>(textureDimensions(img));
+    let base = vec2<i32>(at) / k * k;
+    let old = textureLoad(past, min(base, size - 1), 0);
+    let had_ink = old.w == 1.0;
+    let had = old.w > 1.5;
+    var all: array<vec4<f32>, 36>;
+    var mean = vec3<f32>(0.0);
+    var much = 0.0;
+    var ink = 0.0;
+    var pen = vec4<f32>(0.0);
+    var same = vec4<f32>(0.0);
+    let n = k * k;
+    for (var j = 0; j < n; j++) {
+        let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
+        let part = clamp(s.a / INK, 0.0, 1.0);
+        ink += part;
+        if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
+        // le scintille non devono accendere un quadretto intero
+        let c = clamp(s.rgb, vec3<f32>(0.0), vec3<f32>(8.0));
+        let w = 1.0 - part;
+        all[j] = vec4<f32>(c, w);
+        mean += c * w;
+        much += w;
+        if (had && w > 0.6 && apart(c, old.rgb) < 0.022) { same += vec4<f32>(c, 1.0); }
+    }
+    let most = f32(n);
+    if (ink > most * select(0.30, 0.14, had_ink)) { return Chunk(pen.rgb, vec4<f32>(pen.rgb, 1.0)); }
+    mean /= max(much, 0.001);
+    var c = mean;
+    if (same.w >= most * mix(0.22, 0.60, fin.cell.z)) {
+        c = same.rgb / same.w;
+    } else {
+        // il campione più simile agli altri: sui bordi vince un colore o l'altro, mai una via di mezzo
+        var least = 1e9;
+        for (var j = 0; j < n; j++) {
+            if (all[j].w < 0.6) { continue; }
+            let d = apart(all[j].rgb, mean);
+            if (d < least) { least = d; c = all[j].rgb; }
+        }
+    }
+    // anche le sfumature d'aria, fumo e trame salgono a gradini, così i loro bordi cadono sulla griglia;
+    // per cambiare gradino bisogna superarlo di un po'
+    let l = max(lum(c), 0.0002);
+    let u = log2(l) * fin.cell.y;
+    var step = round(u);
+    if (had && abs(u - (old.w - 100.0)) < 0.72) { step = old.w - 100.0; }
+    return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0));
+}
+
+struct Out {
+    @location(0) color: vec4<f32>,
+    @location(1) keep: vec4<f32>,
+}
+
 @fragment
-fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+fn fragment(in: FullscreenVertexOutput) -> Out {
     let size = vec2<f32>(textureDimensions(img));
     let raw = textureSampleLevel(img, smp, in.uv, 0.0);
     var c = raw.rgb;
+    var keep = vec4<f32>(0.0);
+    if (fin.cell.x > 1.0) {
+        let k = chunk(in.position.xy);
+        c = k.color;
+        keep = k.keep;
+    }
     if (fin.wet.x > 0.0 && raw.a > 2.0 && raw.a < 80.0) {
         let m = mirror(in.uv, raw.a - 2.0);
         c = mix(c, m.rgb, m.a);
@@ -146,5 +228,5 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let q = in.uv - 0.5;
     c *= 1.0 - fin.dial.y * smoothstep(0.18, 0.62, dot(q, q) * 1.6);
     c *= 1.0 + (hash(in.uv * size) - 0.5) * fin.dial.z;
-    return vec4<f32>(c, 1.0);
+    return Out(vec4<f32>(c, 1.0), keep);
 }

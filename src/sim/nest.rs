@@ -251,6 +251,24 @@ impl Filth {
         let n = self.side as i32;
         if x < 0 || z < 0 || x >= n || z >= n { 0.0 } else { self.now[(x + z * n) as usize] }
     }
+    /// Il terreno sotto è cambiato in questo rettangolo.
+    pub(super) fn sink(&mut self, lo: Vec2, hi: Vec2, soil: &Soil) {
+        let n = self.side as i32;
+        let cell = |v: f32, o: f32, up: i32| (((v - o) / CELL).floor() as i32 + up).clamp(0, n - 1);
+        if hi.x < self.at.x || hi.y < self.at.z || lo.x > self.at.x + n as f32 * CELL || lo.y > self.at.z + n as f32 * CELL {
+            return;
+        }
+        for z in cell(lo.y, self.at.z, -1)..=cell(hi.y, self.at.z, 1) {
+            for x in cell(lo.x, self.at.x, -1)..=cell(hi.x, self.at.x, 1) {
+                let i = (x + z * n) as usize;
+                self.low[i] = soil.at(self.mid(i));
+                if self.now[i] > 0.0 {
+                    let t = x as usize / TILE + z as usize / TILE * self.tiles;
+                    self.revs[t] = self.revs[t].wrapping_add(1);
+                }
+            }
+        }
+    }
     fn mid(&self, i: usize) -> Vec3 {
         let p = self.at + vec3((i % self.side) as f32 + 0.5, 0.0, (i / self.side) as f32 + 0.5) * CELL;
         vec3(p.x, self.low[i], p.z)

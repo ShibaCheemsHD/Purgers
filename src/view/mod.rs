@@ -12,13 +12,16 @@ mod fx;
 mod hud;
 mod human;
 mod icons;
+mod last;
 mod lighten;
 mod load;
 mod mesh;
+mod hand;
 mod miracle;
 mod motion;
 mod nest;
 mod opts;
+mod otre;
 mod pace;
 mod plow;
 pub mod prova;
@@ -27,11 +30,13 @@ mod scene;
 mod sheet;
 mod skin;
 mod sound;
+mod spring;
 mod style;
 mod suit;
 mod supply;
 mod thin;
 mod tools;
+mod tumble;
 mod ui;
 
 use crate::sim::Mode;
@@ -42,7 +47,6 @@ use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::camera::visibility::{RenderLayers, VisibilityRange};
-use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
@@ -76,14 +80,15 @@ pub struct View {
     warm: Vec<Body>,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
-    ground: Option<Vec<Mesh>>,
+    ground: Option<Vec<Option<Mesh>>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
     let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
-    samples().into_iter().chain(throats.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    let hand = crate::sim::hand::grids().iter().cloned().zip(300..);
+    samples().into_iter().chain(throats.chain(hand).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 struct Shown {
     root: Entity,
@@ -102,6 +107,8 @@ struct Part {
     coat: Coat,
     /// Quale versione si vede: da lontano una più leggera.
     level: usize,
+    /// Il centro del pezzo quando è stata messa al suo posto.
+    home: Vec3,
 }
 impl Part {
     /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
@@ -157,6 +164,9 @@ pub struct Look {
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
     orda: Option<Vec3>,
+    orda_way: Option<Vec3>,
+    orda_from: u32,
+    eye: Option<Vec3>,
     recoil: f32,
     trauma: f32,
     jump: bool,
@@ -214,13 +224,14 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
-            FullscreenMaterialPlugin::<style::Finish>::default(),
+            last::plugin,
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
+        .insert_resource(prova::tints())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
         // dopo uno scatto recupera pochi passi: recuperarli tutti insieme ne provocava un altro
         .insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(80)))
@@ -259,6 +270,9 @@ impl Plugin for ViewPlugin {
             sink: 0.0,
             fixed: None,
             orda: None,
+            orda_way: None,
+            orda_from: 0,
+            eye: None,
             recoil: 0.0,
             trauma: 0.0,
             jump: false,
@@ -285,6 +299,7 @@ impl Plugin for ViewPlugin {
                 rite::setup,
                 nest::setup,
                 supply::setup,
+                otre::setup,
                 plow::setup,
                 miracle::setup,
                 sound::setup,
@@ -305,9 +320,9 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
+                (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -582,7 +597,7 @@ fn camera(
     if !flow.halted() {
         view.alpha = fixed.overstep_fraction();
     }
-    let want = look.cmd.aim as i32 as f32;
+    let want = (look.cmd.aim && view.sim.players[0].limp.is_none()) as i32 as f32;
     let speed = dt / 0.22;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -762,14 +777,21 @@ fn sync(
         };
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
-        let small = thin::small(view.shapes[&f.id].size());
+        let (small, home) = (thin::small(view.shapes[&f.id].size()), view.shapes[&f.id].home());
         match (coat, s.parts.get_mut(&key)) {
             (Some(m), Some(p)) => {
                 p.coat = m;
                 p.wear(&mut cmd, small);
+                // chi cambia taglia può avere il centro altrove
+                if p.home != home {
+                    p.home = home;
+                    let at = Transform::from_translation(-home);
+                    cmd.entity(p.e).insert(at);
+                    p.shade.iter().for_each(|e| _ = cmd.entity(*e).insert(at));
+                }
             }
             (Some(coat), None) => {
-                let at = Transform::from_translation(-view.shapes[&f.id].home());
+                let at = Transform::from_translation(-home);
                 let e = cmd.spawn((at, NotShadowCaster, ChildOf(s.root))).id();
                 let shade = (!f.glass).then(|| {
                     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
@@ -782,7 +804,7 @@ fn sync(
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;
-                let p = Part { e, shade, coat, level: 0 };
+                let p = Part { e, shade, coat, level: 0, home };
                 p.wear(&mut cmd, small);
                 s.parts.insert(key, p);
             }

@@ -8,7 +8,7 @@ use super::flayed::{Flayed, flat, meat, strands};
 use super::flea::{Flea, Goal};
 use super::model::{VOX, add, blend, boil, cap, fester, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, Body, DT, Ev, Group, Land, Out, Shot, Snd, WallProbe, World};
+use super::{ARENA, Body, DT, Ev, Group, Land, Out, Shot, Snd, World};
 use bevy::math::{IVec3, Quat, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
@@ -240,6 +240,7 @@ pub fn samples() -> Vec<Body> {
         .into_iter()
         .chain(parts().iter().cloned())
         .chain(super::hoarder::shapes().iter().cloned())
+        .chain(super::otre::shapes().iter().cloned())
         .map(|g| Body::new(0, g, far))
         .zip(1..)
         .map(|(b, k)| Body { id: u32::MAX - k, ..b })
@@ -647,7 +648,7 @@ impl World {
             }
             // tra dentro e fuori di una buca si passa dalla rampa
             let way = if rival.is_some() { target } else { self.paths.way(f.pos, target, who) };
-            if way != target && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
+            if way != target && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
             if f.pos.distance(f.jam.0) > 1.2 || f.held() || !f.mind.aware() {
