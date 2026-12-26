@@ -15,6 +15,10 @@ fn check(w: &World) {
         assert!(b.pose.is_finite(), "posa non valida");
         // i pezzi di un portale che si compone sono ancora sotto terra
         let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
+        // le labbra di una gola viva stanno piantate nella parete del nido, dietro il terreno
+        let rooted = w.nests.iter().flat_map(|n| &n.throats).any(|t| t.alive && t.bodies().any(|q| q.id == b.id));
+        // un Rigattiere addossato alla parete di un nido ci affonda una spalla: conta dove posa i piedi
+        let leaning = w.hoard.iter().any(|h| h.pos.y > w.soil.at(h.pos) - 1.0 && h.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
         // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
         // entro mezzo metro.
@@ -22,7 +26,7 @@ fn check(w: &World) {
         let around = (0..8).map(|k| k as f32 * 0.785).map(|a| vec3(a.cos(), 0.0, a.sin()) * 0.5);
         let low = around.chain([Vec3::ZERO]).map(|o| w.soil.at(c + o)).fold(f32::MAX, f32::min);
         assert!(
-            c.y > low - 2.5 || rising || b.grid.count == 0,
+            c.y > low - 2.5 || rising || rooted || leaning || b.grid.count == 0,
             "pezzo caduto nel vuoto: {c}, terreno {low}, materia {}, {} cubetti",
             b.grid.main(),
             b.grid.count
@@ -2435,6 +2439,33 @@ fn misura_difese_e_movimenti() {
     });
 }
 
+/// Qualunque materia si prenda a colpi, non devono restare né lamelle attaccate né briciole a terra.
+#[test]
+fn niente_rimasugli_attaccati_o_a_terra() {
+    for m in [mat::STONE, mat::CONCRETE, mat::WOOD, mat::GLASS, mat::BONE, mat::FLESH, mat::SALT] {
+        let mut w = solo(prop::sample(m).1);
+        w.chunks.clear();
+        let (at, high) = {
+            let b = &w.props[0].body;
+            (b.pose.translation, b.grid.dims.y as f32 * b.grid.size)
+        };
+        let mut r = Rng::new(5 + m as u64);
+        for _ in 0..30 {
+            let p = at + vec3(r.s() * 0.4, (0.1 + 0.8 * r.f()) * high, r.s() * 0.3);
+            hit(&mut w, p, Vec3::NEG_Z, &arms::PUNCH);
+            for _ in 0..6 {
+                w.step(&[Input::default()]);
+            }
+        }
+        assert!(w.props[0].body.grid.scraps(SCRAP).is_empty(), "attaccati, materia {m}");
+        for _ in 0..60 * 12 {
+            w.step(&[Input::default()]);
+        }
+        let small = w.chunks.iter().filter(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) < SCRAP).count();
+        assert_eq!(small, 0, "a terra, materia {m}");
+    }
+}
+
 /// Per guardare: la mappa delle strade di un nido, una lettera ogni due metri.
 #[test]
 #[ignore]
@@ -3002,8 +3033,16 @@ fn misura_folla() {
             let (mut aim, mut mark, mut since) = (vec3(0.0, 1.0, -20.0), Vec3::ZERO, 0.0f32);
             for t in 0..60 * 120 {
                 let p = w.players[0].pos;
-                let all: Vec<Vec3> = w.pack.iter().filter(|f| f.alive).map(|f| f.center()).chain(w.fleas.iter().map(|f| f.center())).collect();
-                if all.is_empty() { break }
+                let all: Vec<Vec3> = w
+                    .pack
+                    .iter()
+                    .filter(|f| f.alive)
+                    .map(|f| f.center())
+                    .chain(w.fleas.iter().map(|f| f.center()))
+                    .collect();
+                if all.is_empty() {
+                    break;
+                }
                 end = t;
                 // resta sul bersaglio finché c'è, poi passa al più vicino
                 let kept = all.iter().copied().find(|a| a.distance(mark) < 0.45);
@@ -3012,13 +3051,28 @@ fn misura_folla() {
                 let swap = kept.is_none_or(|k| new.distance(p) < 3.0 && k.distance(p) > 5.0);
                 (mark, since) = if swap { (new, 0.0) } else { (kept.unwrap(), since + DT) };
                 let far = mark.distance(p);
-                if since > 0.12 { aim += (mark - aim) * 0.22 }
+                if since > 0.12 {
+                    aim += (mark - aim) * 0.22
+                }
                 let s = t as f32 * DT;
-                let shake = vec3((s * 5.1).sin() + (s * 11.3).sin(), (s * 6.7).sin() * 0.6, (s * 4.3).cos()) * 0.011 * far;
+                let shake =
+                    vec3((s * 5.1).sin() + (s * 11.3).sin(), (s * 6.7).sin() * 0.6, (s * 4.3).cos()) * 0.011 * far;
                 let on = (aim - mark).length() < 0.10 * far.max(4.0);
                 let mv = match arm {
-                    Arm::Scraper => if far > 2.0 { Vec2::Y } else { Vec2::ZERO },
-                    _ => if far < 9.0 { Vec2::new((s * 0.7).sin().signum() * 0.7, -0.7) } else { Vec2::ZERO },
+                    Arm::Scraper => {
+                        if far > 2.0 {
+                            Vec2::Y
+                        } else {
+                            Vec2::ZERO
+                        }
+                    }
+                    _ => {
+                        if far < 9.0 {
+                            Vec2::new((s * 0.7).sin().signum() * 0.7, -0.7)
+                        } else {
+                            Vec2::ZERO
+                        }
+                    }
                 };
                 let fire = match arm {
                     Arm::Boiler => on,
@@ -3042,7 +3096,11 @@ fn misura_folla() {
             }
             println!(
                 "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
-                shots, end as f32 / 60.0, w.pack.len(), w.fleas.len(), gap.iter().sum::<f32>() / gap.len().max(1) as f32
+                shots,
+                end as f32 / 60.0,
+                w.pack.len(),
+                w.fleas.len(),
+                gap.iter().sum::<f32>() / gap.len().max(1) as f32
             );
         }
     }

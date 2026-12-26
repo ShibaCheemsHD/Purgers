@@ -39,7 +39,7 @@ I tasti di movimento e azione si cambiano dal menu, alla voce Comandi.
 - `src/sim`: il gioco vero, a passo fisso, senza grafica. Riceve `Input` per ogni giocatore e produce eventi. È separato apposta per il futuro co-op.
   - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `miracle.rs` miracoli: aureola, ruoli, elementi, pezzi, Piaghe, reazioni · `giant.rs` nemici ingigantiti da Golia · `shift.rs` zona generata, turno, montacarichi · `depot.rs` deposito · `tests.rs` prove
 - `src/view`: disegno, telecamera, particelle, suoni, scritte. Legge la simulazione e basta.
-  - `flow.rs` giro del gioco e cosa fa ogni voce · `sheet.rs` menu, opzioni, fogli del deposito, rapporto · `hud.rs` schermo in partita · `chart.rs` mappa e posti da indicare (`places`) · `ui.rs` e `panel.wesl` colori, caratteri e superfici comuni · `icons.rs` segni disegnati nel codice · `opts.rs` opzioni e tasti salvati · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo
+  - `flow.rs` giro del gioco e cosa fa ogni voce · `sheet.rs` menu, opzioni, fogli del deposito, rapporto · `hud.rs` schermo in partita · `chart.rs` mappa e posti da indicare (`places`) · `ui.rs` e `panel.wesl` colori, caratteri e superfici comuni · `icons.rs` segni disegnati nel codice · `opts.rs` opzioni e tasti salvati · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo · `burst.rs`, `burst.wesl` fumo, fuoco, sangue, scintille, onde · `fx.rs` cosa si vede a ogni evento · `sound/` suoni sintetizzati, mixer e scelta del suono
 
 Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un pezzo nuovo di un miracolo è una voce di `Piece` e il suo ramo in `plan`, in `src/sim/miracle.rs`; lì in cima ci sono anche i tempi dell'aureola (`CLOSE`, `BEAT`, `WEAK`, `REFUND`). I costi dei miracoli sono `Element::worth`, `Piece::cost` e `Plague::cost`: `cargo test --release misura_quanto -- --ignored --nocapture` rimisura la potenza da cui vengono. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
 
@@ -52,6 +52,7 @@ cargo test                                                 # prove della simulaz
 cargo run -- --prova deposito cartella                       # copione automatico che salva immagini
 cargo run -- --prova schermate cartella                      # tutti i menu e i fogli; `interfaccia` per lo schermo in partita
 cargo run -- --prova miracoli cartella --nido 3           # un miracolo dall'impronta alla fine, da 0 a 7
+cargo run -- --prova spari cartella --film 566           # filma: 30 fotogrammi al secondo e il sonoro in un .wav
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 

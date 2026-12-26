@@ -1,6 +1,6 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
-mod audio;
+mod burst;
 mod chart;
 mod dent;
 mod flow;
@@ -22,6 +22,7 @@ mod rite;
 mod scene;
 mod sheet;
 mod skin;
+mod sound;
 mod style;
 mod suit;
 mod supply;
@@ -116,6 +117,9 @@ pub struct Look {
     fixed: Option<(Transform, f32)>,
     recoil: f32,
     trauma: f32,
+    /// Quanto resta del fermo immagine, e da quanto non ce n'è uno.
+    frozen: f32,
+    rested: f32,
     jump: bool,
     dash: bool,
     reload: bool,
@@ -135,10 +139,23 @@ pub struct Look {
     fov_kick: f32,
 }
 impl Look {
+    /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
+    pub fn view(&self) -> Transform {
+        self.fixed.map_or(self.cam, |f| f.0)
+    }
     pub fn kick(&mut self, up: f32, shake: f32) {
         self.recoil += up;
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
+    }
+    /// Ferma il mondo per un attimo. In uno sciame i colpi sono tanti: tra un fermo e l'altro deve passare del tempo,
+    /// o il gioco sembra andare a scatti.
+    pub fn freeze(&mut self, secs: f32) {
+        if self.rested > 0.22 {
+            (self.frozen, self.rested) = (secs, 0.0);
+        } else {
+            self.frozen = self.frozen.max(if self.frozen > 0.0 { secs } else { 0.0 });
+        }
     }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
@@ -156,6 +173,8 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "beam.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
+        embedded_asset!(app, "burst.wesl");
+        sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
@@ -163,6 +182,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
             MaterialPlugin::<skin::Ink>::default(),
+            MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
@@ -208,6 +228,8 @@ impl Plugin for ViewPlugin {
             fixed: None,
             recoil: 0.0,
             trauma: 0.0,
+            frozen: 0.0,
+            rested: 1.0,
             jump: false,
             dash: false,
             reload: false,
@@ -227,13 +249,13 @@ impl Plugin for ViewPlugin {
                 setup,
                 style::setup,
                 fx::setup,
+                burst::setup,
                 rite::setup,
                 nest::setup,
                 supply::setup,
                 plow::setup,
                 miracle::setup,
-                tools::setup,
-                audio::setup,
+                sound::setup,
                 sheet::setup,
             )
                 .chain(),
@@ -253,9 +275,9 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches).chain(),
+                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,
-                audio::play,
+                sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
             )
                 .chain(),
@@ -613,7 +635,7 @@ fn sync(
     }
     let begun = std::time::Instant::now();
     let view = &mut *view;
-    let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
+    let eye = look.eye();
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     for b in view.sim.bodies().chain(&warm) {

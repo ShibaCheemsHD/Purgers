@@ -942,7 +942,6 @@ impl World {
         for mid in &got.shut {
             self.streak = (self.streak.0 + 1, STREAK);
             out.ev.push(Ev::Patch { at: *mid, streak: self.streak.0 as usize });
-            out.ev.push(Ev::Sound(Snd::Splat, *mid, 0.8));
         }
         // con la lama spinta lo sporco si arrotola: a schizzare è solo ciò che salta via da solo
         if got.cells.is_empty() || force <= 0.0 && got.shut.is_empty() {

@@ -3,6 +3,8 @@
 //!
 //! Ogni fotogramma si elenca da capo ciò che c'è da mostrare, leggendo la simulazione; le entità si riusano.
 use super::angel::Limb;
+use super::burst::{Card, Cloud, Kind};
+use super::fx::tone;
 use super::skin::{Plain, veil};
 use super::suit::RIM;
 use super::{Look, View};
@@ -10,6 +12,7 @@ use crate::sim::miracle::{
     Act, BEAT, CLOSE, Cast, Element, Form, Gift, Halo, LINGER, Line, Mark, Mouth, Piece, Plague, ROUNDS, SNAP, Sign,
     Ward,
 };
+use crate::sim::soil::Soil;
 use crate::sim::voxel::hash3;
 use crate::sim::{DT, Ev, Input, Player, World as Sim};
 use bevy::light::NotShadowCaster;
@@ -166,10 +169,28 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: Res
 #[derive(Component)]
 pub struct Stroke;
 
-/// Ciò che si vede in questo fotogramma.
-struct Canvas {
+/// Ciò che si vede in questo fotogramma: i corpi solidi in `list`, luce, fuoco e acqua in `cards`.
+struct Canvas<'a> {
     list: Vec<(Shape, Paint, Transform)>,
+    cards: Vec<Card>,
     now: f32,
+    /// Da dove si guarda: i foglietti lunghi si girano verso di lì.
+    eye: Vec3,
+    soil: &'a Soil,
+}
+/// La luce di un colore, per i foglietti.
+fn shine(p: Hue) -> Vec4 {
+    let of = |c: Color, k: f32| {
+        let c = c.to_linear();
+        vec4(c.red * k, c.green * k, c.blue * k, 1.0)
+    };
+    match p {
+        Hue::El(k) => tone(Element::ALL[k as usize]),
+        Hue::Sore(k) => of(sore(Plague::ALL[k as usize]), 2.0),
+        Hue::Lamp => vec4(3.4, 1.9, 0.6, 1.0),
+        Hue::Gold => vec4(3.0, 2.3, 1.1, 1.0),
+        Hue::Grey => vec4(0.3, 0.3, 0.32, 1.0),
+    }
 }
 /// Un numero a caso, sempre lo stesso per gli stessi `k` e `s`.
 fn h(k: i32, s: u32) -> f32 {
@@ -182,7 +203,29 @@ fn ease(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
-impl Canvas {
+impl Canvas<'_> {
+    /// Un foglietto lungo da `a` a `b`, largo `r` per parte.
+    #[allow(clippy::too_many_arguments)]
+    fn strip(&mut self, kind: Kind, a: Vec3, b: Vec3, r: f32, color: Vec4, age: f32, seed: f32) {
+        let (d, at) = (b - a, (a + b) * 0.5);
+        if d.length() < 0.02 || r < 0.002 || !d.is_finite() {
+            return;
+        }
+        let side = d.cross(at - self.eye).normalize_or(d.any_orthonormal_vector());
+        let heat = d.length() / r;
+        self.cards.push(Card { kind, at, x: d * 0.5, y: side * r, color, age, heat, seed: seed.fract().abs() });
+    }
+    /// Un foglietto steso a terra.
+    fn flat(&mut self, kind: Kind, at: Vec3, r: f32, color: Vec4, age: f32, seed: f32) {
+        let n = self.soil.normal(at);
+        let x = n.any_orthonormal_vector();
+        let (x, y) = (x * r, n.cross(x) * r);
+        self.cards.push(Card { kind, at: at + n * 0.10, x, y, color, age, heat: 0.0, seed: seed.fract().abs() });
+    }
+    /// Una fiamma in piedi.
+    fn blaze(&mut self, at: Vec3, tall: f32, r: f32, e: Element, age: f32, seed: f32) {
+        self.strip(Kind::Blaze, at - Vec3::Y * 0.1, at + Vec3::Y * tall, r, tone(e), age, seed);
+    }
     fn put(&mut self, s: Shape, p: Paint, at: Vec3, turn: Quat, scale: Vec3) {
         if scale.min_element() > 0.001 && at.is_finite() {
             self.list.push((s, p, Transform { translation: at, rotation: turn, scale }));
@@ -201,9 +244,6 @@ impl Canvas {
     fn hoop(&mut self, p: Paint, at: Vec3, r: f32, high: f32) {
         self.put(Shape::Hoop, p, at - Vec3::Y * 0.3, Quat::IDENTITY, vec3(r, high + 0.3, r));
     }
-    fn disc(&mut self, p: Paint, at: Vec3, r: f32) {
-        self.put(Shape::Disc, p, at + Vec3::Y * 0.06, Quat::IDENTITY, Vec3::splat(r));
-    }
     /// Una forma col suo bordo nero.
     fn inked(&mut self, s: Shape, p: Paint, at: Vec3, turn: Quat, scale: Vec3, line: f32) {
         self.put(s, p, at, turn, scale);
@@ -211,20 +251,11 @@ impl Canvas {
         let more = if up == Vec3::ZERO { Vec3::splat(line) } else { vec3(line, 2.0 * line, line) };
         self.put(s, Paint::Ink, at - up, turn, scale + more);
     }
-    /// Una scarica: linea spezzata che cambia forma venti volte al secondo.
+    /// Una scarica tra due punti; `r` dice quanto è forte.
     fn arc(&mut self, p: Hue, a: Vec3, b: Vec3, r: f32, seed: i32) {
-        let long = a.distance(b);
-        let n = (long / 1.3).clamp(3.0, 18.0) as i32;
-        let beat = (self.now * 20.0) as i32 * 31 + seed * 101;
-        let wild = (long * 0.10).clamp(0.12, 0.8);
-        let mut last = a;
-        for k in 1..=n {
-            let off = vec3(h(beat + k, 1), h(beat + k, 2), h(beat + k, 3)) * 2.0 - 1.0;
-            let to = a.lerp(b, k as f32 / n as f32) + if k < n { off * wild } else { Vec3::ZERO };
-            self.rod(Paint::Solid(p), last, to, r);
-            self.rod(Paint::Glow(p), last, to, r * 3.5);
-            last = to;
-        }
+        let wide = (a.distance(b) * 0.11).clamp(0.16, 1.5);
+        let color = shine(p).truncate().extend((r / 0.05).clamp(0.25, 1.6));
+        self.strip(Kind::Bolt, a, b, wide, color, 0.0, h(seed, 6));
     }
     /// Un picchetto, con la punta in `tip`.
     fn peg(&mut self, tip: Vec3, d: Vec3) {
@@ -320,8 +351,8 @@ impl Canvas {
             let u = 1.0 + t / SNAP;
             let to = c.nail + Vec3::Y * 0.8;
             let tip = from.lerp(to, u);
-            self.rod(Paint::Solid(el(c.el)), from.lerp(to, (u - 0.5).max(0.0)), tip, 0.03 * c.power);
-            self.rod(Paint::Glow(el(c.el)), from.lerp(to, (u - 0.6).max(0.0)), tip, 0.08 * c.power);
+            let tail = from.lerp(to, (u - 0.6).max(0.0));
+            self.strip(Kind::Beam, tail, tip, 0.22 * c.power, tone(c.el), 0.0, 0.3);
             return;
         }
         for (n, a) in c.acts.iter().enumerate() {
@@ -340,13 +371,13 @@ impl Canvas {
             Form::Pillar { at, r } => {
                 if u < 0.0 {
                     self.hoop(Paint::Solid(p), *at, close(*r), 0.10);
-                    self.disc(Paint::Ghost(p), *at, *r);
+                    self.flat(Kind::Glow, *at, r * 1.5, tone(e) * 0.7, 0.0, 0.0);
                 }
                 self.pillar(e, *at, *r, u, seed);
             }
             Form::Ray { from, to, r } => {
                 if u < 0.0 {
-                    self.rod(Paint::Ghost(p), *from, *to, 0.05);
+                    self.strip(Kind::Beam, *from, *to, 0.09, tone(e) * 0.5, 0.35, 0.1);
                 } else if u < 0.38 {
                     self.beam(e, *from, *to, *r, u, seed);
                 }
@@ -364,17 +395,43 @@ impl Canvas {
                     let age = (front - k as f32) * 0.05;
                     if (0.0..1.9).contains(&age) {
                         let big = r * ease(age / 0.12) * (1.0 - ease((age - 1.2) / 0.7));
-                        self.disc(Paint::Ghost(p), *q, big);
-                        self.disc(Paint::Glow(p), *q + Vec3::Y * 0.02, big * 0.7);
-                        if age < 0.30 {
-                            // la cresta che corre
-                            let crest = (1.0 - age / 0.30) * 0.75;
-                            self.put(Shape::Ball, Paint::Solid(p), *q, Quat::IDENTITY, vec3(0.8, crest, 0.8) * *r);
-                            if e == Element::Bolt {
-                                let far = dir(h(seed * 50 + k as i32, 5) * TAU) * 1.4;
-                                self.arc(p, *q + Vec3::Y * 0.2, *q + far + Vec3::Y * 0.9, 0.03, k as i32);
+                        let (n, fade) = (h(seed * 50 + k as i32, 4), 1.0 - ease(age / 1.9));
+                        match e {
+                            Element::Fire => {
+                                self.blaze(*q, (1.0 + 1.5 * n) * big, big * 0.7, e, 1.0 - fade.sqrt(), n);
                             }
+                            Element::Bolt => {
+                                let far = dir((n + (self.now * 9.0).floor() * 0.37) * TAU) * 1.4;
+                                if age < 0.9 {
+                                    self.arc(p, *q + Vec3::Y * 0.2, *q + far + Vec3::Y * 0.6, 0.03 * fade, k as i32);
+                                }
+                            }
+                            Element::Water | Element::Acid if age < 0.45 => {
+                                // la cresta che si alza e ricade
+                                let up = Vec3::Y * (0.4 + 1.5 * (age / 0.45 * PI).sin()) * r;
+                                let push = match path.get(k + 1) {
+                                    Some(b) => (*b - *q).normalize_or(Vec3::X),
+                                    None => Vec3::X,
+                                };
+                                let age = age / 0.45 * 0.8;
+                                self.strip(
+                                    Kind::Flood,
+                                    *q - push * 0.3,
+                                    *q + push * 0.5 + up,
+                                    big * 0.8,
+                                    tone(e),
+                                    age,
+                                    n,
+                                );
+                            }
+                            Element::Wind if age < 0.7 => {
+                                let a = n * TAU + self.now * 9.0;
+                                let (a, b) = (dir(a) * big, dir(a + 1.8) * big + Vec3::Y * 0.9);
+                                self.strip(Kind::Gust, *q + a, *q + b, 0.35, tone(e), age / 0.7, n);
+                            }
+                            _ => {}
                         }
+                        self.flat(Kind::Glow, *q, big * 1.6, tone(e) * 0.55 * fade, 0.0, n);
                     }
                 }
             }
@@ -406,28 +463,25 @@ impl Canvas {
                     let up = Vec3::Y * 1.0;
                     for q in [*from, *to] {
                         self.shock(p, q, r * 1.5, k);
-                        self.rod(Paint::Glow(p), q, q + Vec3::Y * 5.0, 0.6 * (1.0 - k));
+                        self.strip(Kind::Beam, q, q + Vec3::Y * 7.0, 1.1, tone(e), k, 0.2);
                     }
-                    self.rod(Paint::Solid(p), *from + up, *to + up, 0.06 * (1.0 - k));
-                    self.rod(Paint::Ghost(p), *from + up, *to + up, 0.30 * (1.0 - k));
+                    self.strip(Kind::Beam, *from + up, *to + up, 0.45, tone(e), k, 0.6);
                 }
             }
             Form::Dive { to, r, .. } => {
                 if u < 0.0 {
                     self.hoop(Paint::Solid(p), *to, close(*r), 0.10);
-                    self.disc(Paint::Ghost(p), *to, r * 0.92);
+                    self.flat(Kind::Glow, *to, r * 1.5, tone(e) * 0.7, 0.0, 0.0);
                 } else if u < 0.55 {
                     self.shock(p, *to, 4.6, u / 0.55);
-                    self.rod(Paint::Glow(p), *to, *to + Vec3::Y * 9.0, 0.7 * (1.0 - u / 0.55));
+                    self.strip(Kind::Beam, *to, *to + Vec3::Y * 12.0, 1.2, tone(e), u / 0.55, 0.4);
                 }
             }
         }
     }
     /// Un'onda che corre via raso terra; `k` da 0 a 1.
     fn shock(&mut self, p: Hue, at: Vec3, r: f32, k: f32) {
-        let big = r * k.sqrt();
-        self.hoop(Paint::Solid(p), at, big, 0.30 * (1.0 - k));
-        self.hoop(Paint::Glow(p), at, big * 0.93, 1.1 * (1.0 - k));
+        self.flat(Kind::Ring, at, r * (0.15 + 0.95 * k.sqrt()), shine(p), k, 0.37);
     }
     fn pillar(&mut self, e: Element, at: Vec3, r: f32, u: f32, seed: i32) {
         let p = el(e);
@@ -442,49 +496,57 @@ impl Canvas {
                 let turn = Quat::from_rotation_y(k as f32 + 2.0 * u);
                 let size = vec3(0.8, 1.7, 0.8) * big * r;
                 self.inked(Shape::Gem, if n > 1 { Paint::Bone } else { Paint::Solid(p) }, q, turn, size, 0.05);
-                self.rod(Paint::Glow(p), q, q + Vec3::Y * 9.0, 0.35 * big * r);
+                self.strip(Kind::Beam, q, q + Vec3::Y * 11.0, 0.6 * big * r, tone(e) * 0.6, 0.25, 0.1);
             }
         }
         if !(0.0..0.55).contains(&u) {
             return;
         }
         let k = u / 0.55;
-        let thin = (1.0 - k).powi(2);
         self.shock(p, at, r * 1.9, k);
         match e {
             Element::Bolt => {
-                for n in 0..2 {
-                    self.arc(p, at + sky * 0.6 + dir(n as f32 * 2.0) * 3.0, at, 0.11 * (1.0 - k) + 0.02, seed * 3 + n);
+                let loud = tone(e).truncate().extend(1.7);
+                for n in 0..3 {
+                    // tre scariche dalla stessa nuvola: la prima dritta, le altre di traverso
+                    let top = at + sky * 0.7 + dir(n as f32 * 2.0 + seed as f32) * 3.0 * n as f32;
+                    self.strip(Kind::Bolt, top, at, 2.6 - 0.6 * n as f32, loud, k, h(seed * 3 + n, 8));
                 }
-                for n in 0..4 {
-                    let to = at + dir(n as f32 * 1.57 + (self.now * 9.0).floor()) * r + Vec3::Y * 0.15;
-                    self.arc(p, at + Vec3::Y * 0.8, to, 0.035 * (1.0 - k) + 0.01, seed * 7 + n);
+                self.strip(Kind::Beam, at, at + sky, 1.3 * r, tone(e), 0.2 + 0.8 * k, 0.5);
+                for n in 0..5 {
+                    let to = at + dir(n as f32 * 1.26 + (self.now * 9.0).floor()) * r * 1.3 + Vec3::Y * 0.15;
+                    self.arc(p, at + Vec3::Y * 0.8, to, 0.06 * (1.0 - k), seed * 7 + n);
                 }
             }
             Element::Wind => {
-                for n in 0..8 {
-                    let up = (n as f32 / 8.0 + self.now * 1.6).fract();
-                    let off = dir(self.now * 14.0 + n as f32) * 0.25;
-                    let size = r * (0.35 + 0.75 * up) * (0.4 + 0.6 * (1.0 - k));
-                    let q = at + off + Vec3::Y * up * 9.0;
-                    self.put(Shape::Torus, Paint::Ghost(p), q, Quat::from_rotation_x(0.12), vec3(size, 1.4, size));
-                }
-                self.rod(Paint::Glow(p), at, at + Vec3::Y * 9.0, r * 0.5 * thin);
+                let low = Vec3::Y * 0.1;
+                self.strip(Kind::Twist, at - low, at + Vec3::Y * 10.0, r * 2.0, tone(e) * 0.7, k, 0.1);
+                self.strip(Kind::Twist, at - low, at + Vec3::Y * 7.0, r * 1.1, tone(e), k, 0.3);
             }
             Element::Water | Element::Acid => {
-                self.rod(Paint::Ghost(p), at, at + sky, r * 0.85 * (1.0 - k * k));
-                self.rod(Paint::Solid(p), at, at + sky, r * 0.35 * thin);
-                for n in 0..10 {
-                    let a = n as f32 * 0.628 + seed as f32;
-                    let q = at + dir(a) * r * (0.6 + 1.5 * k) + Vec3::Y * (4.5 * k * (1.0 - k) * (1.0 + h(n, 9)));
-                    self.ball(Paint::Ghost(p), q + Vec3::Y * 0.1, 0.20 * (1.0 - k) + 0.04);
+                self.strip(Kind::Flood, at + sky * 0.5, at, r * 1.15, tone(e), k, 0.2);
+                for n in 0..9 {
+                    // dove tocca si apre a corona
+                    let out = dir(n as f32 * 0.70 + seed as f32) * r;
+                    let high = Vec3::Y * (1.2 + 1.6 * h(n, 9)) * (k * PI).sin().max(0.1);
+                    let (a, b) = (at + out * 0.3, at + out * (0.8 + 1.1 * k) + high);
+                    self.strip(Kind::Flood, a, b, 0.45 * r, tone(e), 0.15 + 0.85 * k, h(n, 10));
                 }
             }
             Element::Rock | Element::Salt => {}
-            Element::Fire | Element::Light => {
-                let wide = if e == Element::Light { 0.95 } else { 0.8 };
-                self.rod(Paint::Glow(p), at, at + sky, r * wide * (1.0 - k));
-                self.rod(Paint::Solid(p), at, at + sky, r * 0.45 * thin);
+            Element::Fire => {
+                self.strip(Kind::Beam, at, at + sky, r * 1.5, tone(e), k, 0.3);
+                for n in 0..5 {
+                    let off = dir(n as f32 * 1.257 + seed as f32) * r * if n == 0 { 0.0 } else { 0.55 };
+                    let tall = if n == 0 { 9.0 } else { 3.0 + 3.0 * h(n, 12) };
+                    let wide = r * if n == 0 { 1.25 } else { 0.7 };
+                    self.blaze(at + off, tall * (0.45 + 0.55 * (k * 5.0).min(1.0)), wide, e, k, h(n + seed, 13));
+                }
+            }
+            Element::Light => {
+                self.strip(Kind::Beam, at, at + sky, r * 2.2, tone(e), k, 0.3);
+                self.strip(Kind::Beam, at, at + sky, r * 0.9, tone(e), k * k, 0.7);
+                self.flat(Kind::Glow, at, r * 3.2, tone(e), k, 0.0);
             }
         }
     }
@@ -499,13 +561,8 @@ impl Canvas {
                 (0..3).for_each(|n| self.arc(p, a, to, 0.07 * (1.0 - k) + 0.015, seed * 5 + n));
             }
             Element::Wind => {
-                let n = (a.distance(to) / 1.1) as i32;
-                for i in 0..n {
-                    let s = (i as f32 + (self.now * 12.0).fract()) * 1.1;
-                    let turn = Quat::from_rotation_arc(Vec3::Y, d);
-                    let size = r * (0.55 + 0.3 * (i as f32 * 0.9 + self.now * 20.0).sin()) * (1.0 - 0.6 * k);
-                    self.put(Shape::Torus, Paint::Ghost(p), a + d * s, turn, vec3(size, 1.2, size));
-                }
+                self.strip(Kind::Twist, a, to, r * 1.3, tone(e), k, 0.9);
+                self.strip(Kind::Beam, a, to, r * 0.5, tone(e) * 0.5, k, 0.2);
             }
             Element::Rock | Element::Salt => {
                 let n = (a.distance(to) / 1.0) as i32;
@@ -517,12 +574,21 @@ impl Canvas {
                     let paint = if e == Element::Salt { Paint::Bone } else { Paint::Solid(p) };
                     self.inked(Shape::Gem, paint, q, turn, size, 0.03);
                 }
-                self.rod(Paint::Glow(p), a, to, r * 0.4 * (1.0 - k));
+                self.strip(Kind::Beam, a, to, r * 0.8, tone(e) * 0.6, k, 0.2);
             }
-            _ => {
-                self.rod(Paint::Ghost(p), a, to, r * 0.62 * (1.0 - k));
-                self.rod(Paint::Solid(p), a, to, r * 0.34 * (1.0 - k));
-                self.rod(Paint::Glow(Hue::Lamp), a, to, r * 0.16 * (1.0 - k));
+            Element::Water | Element::Acid => {
+                self.strip(Kind::Flood, a, to, r * 0.95, tone(e), k, 0.4);
+                self.strip(Kind::Flood, a, to, r * 0.55, tone(e) * 1.6, k, 0.8);
+            }
+            Element::Fire | Element::Light => {
+                self.strip(Kind::Beam, a, to, r * 1.7, tone(e), k, 0.4);
+                self.strip(Kind::Beam, a, to, r * 0.7, tone(e), k * k, 0.8);
+                let n = if e == Element::Fire { (a.distance(to) / 1.4) as i32 } else { 0 };
+                for i in 0..n {
+                    // la linea resta in fiamme per un istante
+                    let q = a + d * (i as f32 + h(i, 16)) * 1.4 - Vec3::Y * r * 0.4;
+                    self.blaze(q, (0.9 + 1.2 * h(i, 17)) * r * 1.4, r * 0.55, e, k, h(i, 18));
+                }
             }
         }
     }
@@ -549,9 +615,15 @@ impl Canvas {
             if e == Element::Bolt {
                 self.arc(p, a, b, 0.018, seed * 3 + k as i32);
             } else {
-                let hum = 0.008 * (self.now * 34.0 + k as f32 * 2.0).sin();
-                self.rod(Paint::Solid(p), a, b, 0.026 + hum);
-                self.rod(Paint::Ghost(p), a, b, 0.085 + hum);
+                self.strip(
+                    Kind::Beam,
+                    a,
+                    b,
+                    0.11 + 0.02 * (self.now * 34.0 + k as f32 * 2.0).sin(),
+                    tone(e),
+                    0.15,
+                    0.3,
+                );
             }
         }
     }
@@ -562,7 +634,7 @@ impl Canvas {
         let low = ease(left / 1.5);
         for k in 0..=n {
             let q = a.lerp(b, k as f32 / n.max(1) as f32);
-            self.disc(Paint::Ghost(p), q, 0.72 * low);
+            self.flat(Kind::Glow, q, 1.1 * low, tone(e) * 0.5, 0.0, 0.0);
             let beat = 0.5 + 0.5 * (self.now * 9.0 + k as f32 * 1.7).sin();
             let off = dir(k as f32 * 2.4) * 0.35;
             match e {
@@ -577,9 +649,8 @@ impl Canvas {
                 }
                 Element::Bolt => {}
                 Element::Fire | Element::Light => {
-                    let tall = (0.35 + 0.55 * beat) * low;
-                    self.put(Shape::Cone, Paint::Solid(p), q + off, Quat::IDENTITY, vec3(0.16, tall, 0.16));
-                    self.put(Shape::Cone, Paint::Glow(p), q - off, Quat::IDENTITY, vec3(0.26, tall * 1.3, 0.26));
+                    let tall = (0.9 + 0.5 * h(k, 19)) * low;
+                    self.blaze(q + off, tall, 0.38 * low, e, 0.25, h(k + seed, 20));
                 }
                 Element::Rock | Element::Salt => {
                     let turn = Quat::from_rotation_y(k as f32) * Quat::from_rotation_z(0.3);
@@ -588,8 +659,17 @@ impl Canvas {
                 }
                 Element::Wind => {
                     let up = (self.now * 1.3 + k as f32 * 0.31).fract();
-                    let size = 0.25 + 0.45 * up;
-                    self.put(Shape::Torus, Paint::Ghost(p), q + Vec3::Y * up, Quat::IDENTITY, vec3(size, 0.8, size));
+                    let (size, a) = (0.25 + 0.45 * up, self.now * 8.0 + k as f32);
+                    let (a, b) = (dir(a) * size, dir(a + 1.7) * size + Vec3::Y * 0.3);
+                    self.strip(
+                        Kind::Gust,
+                        q + a + Vec3::Y * up,
+                        q + b + Vec3::Y * up,
+                        0.22,
+                        tone(e),
+                        up * 0.8,
+                        h(k, 22),
+                    );
                 }
                 Element::Water | Element::Acid => {
                     self.ball(Paint::Ghost(p), q + off + Vec3::Y * 0.4 * beat, 0.13 * low);
@@ -605,7 +685,7 @@ impl Canvas {
         for s in [-1.0, 1.0] {
             let off = out * s * 0.36 + Vec3::Y * 0.07;
             self.rod(Paint::Solid(p), a + off, b + off, 0.022 + 0.014 * pulse);
-            self.rod(Paint::Glow(p), a + off, b + off, 0.13 + 0.05 * pulse);
+            self.strip(Kind::Beam, a + off, b + off, 0.20 + 0.06 * pulse, tone(e) * 0.6, 0.3, 0.3);
             for u in [0.32, 0.68] {
                 let q = a.lerp(b, u) + out * s * 0.24;
                 self.rod(Paint::Solid(p), q, q + Vec3::Y * (0.75 + 0.35 * pulse), 0.018);
@@ -624,8 +704,14 @@ impl Canvas {
         }
         if w.what == Piece::Circle {
             self.hoop(Paint::Solid(p), at, w.r, 0.12);
-            self.hoop(Paint::Glow(p), at, w.r * 0.98, 0.7 + 0.2 * (self.now * 3.0).sin());
-            self.disc(Paint::Ghost(p), at, w.r * 0.97);
+            self.flat(Kind::Ring, at, w.r * 1.06, tone(w.el) * (0.9 + 0.3 * (self.now * 3.0).sin()), 0.30, 0.4);
+            self.flat(Kind::Glow, at, w.r * 1.5, tone(w.el) * 0.45, 0.0, 0.0);
+            for k in 0..12 {
+                // un orlo di luce che sale, più che un muro
+                let q = at + dir(k as f32 * TAU / 12.0 + self.now * 0.4) * w.r;
+                let tall = 0.6 + 0.5 * (self.now * 2.3 + k as f32 * 1.9).sin();
+                self.strip(Kind::Beam, q, q + Vec3::Y * tall, 0.10, tone(w.el) * 0.6, 0.3, h(k, 43));
+            }
             // le croci che salgono dicono che qui si guarisce
             for k in 0..9 {
                 let up = (self.now * 0.55 + h(k, 41)).fract();
@@ -888,6 +974,7 @@ pub fn update(
     view: Res<View>,
     look: Res<Look>,
     kit: Res<Kit>,
+    mut cloud: ResMut<Cloud>,
     mut pool: Local<HashMap<(Shape, Paint), Vec<Entity>>>,
     mut used: Local<Vec<Entity>>,
     mut strokes: Query<(&mut Transform, &mut Visibility), With<Stroke>>,
@@ -915,7 +1002,7 @@ pub fn update(
         brief.push((now, t));
     }
     brief.retain(|b| now - b.0 < 0.45);
-    let mut c = Canvas { list: vec![], now };
+    let mut c = Canvas { list: vec![], cards: vec![], now, eye: look.eye(), soil: &sim.soil };
 
     let p = &sim.players[0];
     let h = &p.halo;
@@ -971,7 +1058,8 @@ pub fn update(
         match t {
             Trace::Link(a, b, h) if *h == el(Element::Bolt) => c.arc(*h, *a, *b, 0.05 * (1.0 - k), 3),
             Trace::Link(a, b, h) => {
-                c.rod(Paint::Solid(*h), a.lerp(*b, (k * 1.6 - 0.6).max(0.0)), a.lerp(*b, (k * 1.6).min(1.0)), 0.05);
+                let (a, b) = (a.lerp(*b, (k * 1.6 - 0.6).max(0.0)), a.lerp(*b, (k * 1.6).min(1.0)));
+                c.strip(Kind::Beam, a, b, 0.22, shine(*h), 0.0, 0.2);
             }
             Trace::Wave(at, r, h) => c.shock(*h, *at, *r, k),
         }
@@ -983,6 +1071,7 @@ pub fn update(
         }
     });
     used.clear();
+    cloud.cards.append(&mut c.cards);
     let mut count: HashMap<(Shape, Paint), usize> = HashMap::new();
     for (s, p, t) in c.list {
         let key = (s, p);
