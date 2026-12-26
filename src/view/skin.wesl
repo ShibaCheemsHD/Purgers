@@ -466,6 +466,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let side = vec2<f32>(-run.y, run.x);
                 let away = distance(world, view.world_position);
                 let close = 1.0 - smoothstep(18.0, 46.0, away);
+                // le onde della sabbia righerebbero di scuro strade e prati
+                t.push *= 0.25;
+                t.height = mix(0.52, t.height, 0.25);
                 if (patch_id == PLOW) {
                     // solchi: creste chiare, fondo umido, zolle
                     let u = dot(q, side) / 0.8 + (noise(q * 0.7) - 0.5) * 0.25;
@@ -490,6 +493,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     let round = smoothstep(0.05, 0.24, s.x);
                     c = mix(c * 0.82, mix(r.dirt.rgb * 0.9, c * (0.70 + 0.62 * s.y), round), close);
                     ro = mix(ro, 0.55, round * close);
+                    // bombati: il bordo di ogni ciottolo prende o perde il sole
+                    let e = 0.03;
+                    let dome = vec2<f32>(cells((q + vec2<f32>(e, 0.0)) * 3.3).x, cells((q + vec2<f32>(0.0, e)) * 3.3).x) - s.x;
+                    t.push -= vec3<f32>(dome.x, 0.0, dome.y) / e * 0.10 * (1.0 - round) * close;
                 } else if (patch_id == GRASS) {
                     // ciuffi stesi, e larghe zone bruciate dal sole
                     let blade = noise(vec2<f32>(q.x * 7.0 + q.y * 2.0, q.y * 2.6 - q.x * 1.2));

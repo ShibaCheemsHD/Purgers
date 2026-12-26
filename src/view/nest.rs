@@ -6,6 +6,7 @@ use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
 use crate::sim::throat::Phase;
 use crate::sim::voxel::{hash3, mat};
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -78,7 +79,8 @@ pub fn ground(sim: &Sim) -> Vec<Option<Mesh>> {
 #[derive(Default)]
 pub struct Laid {
     world: Option<(u32, bool, usize)>,
-    zones: Vec<Option<Entity>>,
+    /// Ciò che si vede e ciò che fa ombra.
+    zones: Vec<Option<[Entity; 2]>>,
     /// La versione da lontano di ogni zona, e quali hanno ora quella piena.
     far: Vec<Option<Handle<Mesh>>>,
     fine: Vec<bool>,
@@ -91,6 +93,8 @@ const FOG: f32 = 170.0;
 const FINE_LAND: (f32, f32) = (72.0, 92.0);
 /// Zone rifatte al massimo in un fotogramma mentre qualcosa scava.
 const PLOTS: usize = 3;
+/// Il terreno fa ombra da un poco più in basso, o col sole radente si riga d'ombra da solo.
+const UNDER: f32 = 0.35;
 
 /// Il terreno disegnato segue quello della simulazione: tutto quando cambia il mondo, a zone quando lo si scava.
 pub fn floor(
@@ -107,7 +111,12 @@ pub fn floor(
     let laid = &mut *laid;
     let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
     let put = |cmd: &mut Commands, m: Handle<Mesh>| {
-        cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.4.clone()), style::Bare, super::within(FOG))).id()
+        let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster, super::within(FOG));
+        let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
+        [
+            cmd.spawn((Floor, Mesh3d(m.clone()), look)).id(),
+            cmd.spawn((Floor, Mesh3d(m), dark, Transform::from_xyz(0.0, -UNDER, 0.0))).id(),
+        ]
     };
     if laid.world != now {
         *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
@@ -128,7 +137,7 @@ pub fn floor(
         laid.far = all;
         // il primo pezzo è tutto il piano attorno: il suo centro non dice quanto è lontano
         if let Some(Some(e)) = laid.zones.first() {
-            cmd.entity(*e).remove::<bevy::camera::visibility::VisibilityRange>();
+            e.iter().for_each(|e| _ = cmd.entity(*e).remove::<bevy::camera::visibility::VisibilityRange>());
         }
         return;
     }
@@ -151,7 +160,7 @@ pub fn floor(
                 laid.fine[k + 1] = false;
                 laid.stale.retain(|s| *s != k);
                 if let (Some(e), Some(m)) = (laid.zones[k + 1], &laid.far[k + 1]) {
-                    cmd.entity(e).insert(Mesh3d(m.clone()));
+                    e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone())));
                 }
             }
         }
@@ -170,7 +179,7 @@ pub fn floor(
         let Some(m) = mesh::plot(&view.sim.soil, |p| raw(&foul, p), k) else { continue };
         let m = meshes.add(m);
         match e {
-            Some(e) => _ = cmd.entity(*e).insert(Mesh3d(m)),
+            Some(e) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
             None => *e = Some(put(&mut cmd, m)),
         }
     }
