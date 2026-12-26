@@ -133,6 +133,10 @@ pub fn film() -> Option<u32> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--film").and_then(|i| a.get(i + 1)?.parse().ok())
 }
+/// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`.
+pub fn bare() -> bool {
+    film().is_some() && !std::env::args().any(|a| a == "--scritte")
+}
 /// `--da n`: il primo fotogramma da filmare.
 fn from() -> u32 {
     let a: Vec<String> = std::env::args().collect();
@@ -248,6 +252,10 @@ pub fn from_args() -> Option<Script> {
         // l'altare, poi il foglio di scelta prima e dopo qualche cambio
         "banco" => vec![40, 60, 90],
         // un miracolo, scelto con `--nido n`: l'aureola che si stringe, il lancio, ciò che resta
+        // la Mano in una zona vera: da chi la chiama, poi di fianco
+        // la Sorgente sotto un'orda, poi chi la chiama ci salta dentro
+        "sorgente" | "sorgentelato" => vec![70, 80, 90, 120, 160, 210, 270, 330, 420],
+        "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
@@ -315,6 +323,37 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
+                "mano" | "manolato" | "sorgente" | "sorgentelato" => {
+                    use crate::sim::outpost::Spot;
+                    let zone = crate::sim::shift::Zone::roll(1 + nest() as u32);
+                    let stop = std::sync::atomic::AtomicBool::new(false);
+                    let far = |p: Vec2| p.distance(zone.lift).min(p.distance(zone.land));
+                    // una torre faro da buttare giù, o un cantiere da spazzare
+                    let tower = s.name == "mano";
+                    let good = |y: &&(Vec2, f32, Spot)| if tower { y.2 == Spot::Mast } else { matches!(y.2, Spot::Yard(_)) };
+                    let (yard, ..) = *zone.yards.iter().filter(good).max_by(|a, b| far(a.0).total_cmp(&far(b.0))).unwrap();
+                    let mut sim = Sim::shift(zone, 1, &stop).unwrap();
+                    let c = sim.soil.on(vec3(yard.x, 0.0, yard.y));
+                    // il lato da cui la spianata è più libera e più piatta
+                    let rough = |a: f32| {
+                        let u = Quat::from_rotation_y(a) * Vec3::NEG_Z;
+                        let line = (-4..16).map(|k| sim.soil.on(c - u * k as f32 * 2.0));
+                        let busy = |p: Vec3| sim.props.iter().any(|q| q.probe(p, 2.0, 0.3, 3.0).is_some());
+                        let bumps: f32 = line.clone().map(|p| (p.y - c.y).abs()).sum();
+                        bumps + line.skip(9).filter(|p| busy(*p)).count() as f32 * 6.0
+                    };
+                    let a = (0..24).map(|k| k as f32 * 0.2618).min_by(|a, b| rough(*a).total_cmp(&rough(*b))).unwrap();
+                    let at = sim.soil.on(c - Quat::from_rotation_y(a) * Vec3::NEG_Z * 27.0);
+                    (sim.pack, sim.fleas) = (vec![], vec![]);
+                    if let Some(s) = &mut sim.shift {
+                        (s.next, s.camps) = (1.0e9, vec![true; s.camps.len()]);
+                    }
+                    let p = &mut sim.players[0];
+                    (p.pos, p.prev, p.yaw, p.drop, p.vel) = (at, at, a, false, Vec3::ZERO);
+                    v.enter(sim);
+                    v.warm = super::warm();
+                    l.yaw = a;
+                }
                 "scorticato" | "giro" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
                 "tremolio" => {
                     v.sim.players[0].pos = vec3(-5.4, 0.0, 9.6);
@@ -671,6 +710,7 @@ pub fn plugin(app: &mut App) {
                 }
             }
         })
+        .add_systems(Update, blink)
         // nella traversata la lampada di chi gioca viaggia con la camera, come se la portasse
         .add_systems(
             Update,
@@ -800,7 +840,7 @@ const SHEETS: [(Sheet, usize, usize); 18] = [
     (Sheet::Wonders, 7, 0),
     (Sheet::Wonder, 0, 0),
     (Sheet::Wonder, 2, 3),
-    (Sheet::Wonder, 1, 2),
+    (Sheet::Wonder, 1, 4),
     (Sheet::Wonder, 5, 8),
     (Sheet::Report, 0, 2),
 ];
@@ -1131,6 +1171,76 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
     let (mut heavy, mut dash, mut reload, mut halo) = (false, false, false, false);
     let (mut mv, mut sprint, mut jump) = (Vec2::ZERO, false, false);
     match s.name.as_str() {
+        "sorgente" | "sorgentelato" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            if f == 2 {
+                v.sim.players[0].hp = 24.0;
+                for k in 0..200 {
+                    let (a, b) = (k as f32 * 2.4, (k as f32 * 0.618).fract());
+                    let r = 9.0 + 26.0 * b;
+                    let p = on(&v, a.sin() * r, a.cos() * r);
+                    let face = (at.x - p.x).atan2(at.z - p.z);
+                    if k % 6 == 0 {
+                        v.sim.spawn_flayed(p, face, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(p, face, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            v.sim.players[0].hp = v.sim.players[0].hp.max(12.0);
+            // accerchiato e ferito: la chiama davanti a sé e resta sotto la pioggia
+            if f == 36 {
+                v.sim.call_spring(at + turn * vec3(0.0, 0.0, -4.0));
+            }
+            arm = Arm::Boiler;
+            let p = v.sim.players[0].pos;
+            let near = v.sim.pack.iter().map(|e| e.center()).filter(|q| q.distance(p) < 24.0);
+            target = near.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap_or(on(&v, 0.0, 20.0));
+            fire = f > 20 && !(30..60).contains(&f);
+            if s.name == "sorgentelato" {
+                // chi l'ha chiamata, piccolo in mezzo all'orda, e la colonna intera
+                let eye = on(&v, 17.0, 12.0) + Vec3::Y * 5.0;
+                let to = at + Vec3::Y * 4.0;
+                l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.2));
+            }
+        }
+        "mano" | "manolato" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let beside = s.name == "manolato";
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            v.sim.players[0].hp = 100.0;
+            // l'orda corre incontro a chi chiama
+            if f == 2 {
+                for k in 0..200 {
+                    let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
+                    let p = on(&v, a * 56.0, 24.0 + b * 40.0);
+                    if k % 5 == 0 {
+                        v.sim.spawn_flayed(p, yaw + std::f32::consts::PI, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(p, yaw + std::f32::consts::PI, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            if f == 40 {
+                let to = on(&v, 0.0, if beside { 21.0 } else { 23.0 });
+                v.sim.call_hand(0, to);
+            }
+            target = on(&v, 0.0, 38.0) + Vec3::Y * 1.5;
+            arm = Arm::Boiler;
+            fire = (60..150).contains(&f);
+            if beside {
+                let at = Transform::from_translation(on(&v, -20.0, 25.0) + Vec3::Y * 7.0)
+                    .looking_at(on(&v, 0.0, 21.0) + Vec3::Y * if f < 215 { 4.0 } else { 1.5 }, Vec3::Y);
+                l.fixed = Some((at, 1.2));
+            }
+        }
         "miracoli" => {
             target = vec3(-6.0, 0.8, -2.0);
             // in un filmato si stacca più da vicino appena il miracolo è partito
@@ -2218,6 +2328,13 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     if cam.is_active != near {
         cam.is_active = near;
     }
+}
+
+/// Si disegna solo ciò che finisce in un'immagine: senza scheda grafica è quasi tutto il tempo che ci vuole.
+fn blink(s: Res<Script>, mut cam: Query<&mut Camera, With<super::Cam>>) {
+    // servono fotogrammi di fila: i materiali nuovi si preparano, e le luci si distribuiscono guardando quello prima
+    let on = s.frame < 20 || s.shots.iter().any(|f| (s.frame..=s.frame + 2).contains(f));
+    cam.iter_mut().filter(|c| c.is_active != on).for_each(|mut c| c.is_active = on);
 }
 
 /// Con `--conta`: triangoli in vista a ogni fotogramma salvato, per distanza vera e per genere.

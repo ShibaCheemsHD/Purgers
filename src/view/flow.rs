@@ -439,6 +439,7 @@ pub fn run(
     if matches!(flow.stage, Stage::Menu | Stage::Depot) {
         // ciò che si è trovato nel turno prima non resta
         view.sim.players[0].halo.set = opts.set;
+        view.sim.players[0].halo.deck = deck::LIVE.then_some(opts.deck);
     }
     if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Altar | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
         flow.picked += dt;

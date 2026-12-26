@@ -260,8 +260,8 @@ pub struct Shift {
     pub wells: Vec<f32>,
     /// Le pattuglie che non si sono ancora incontrate.
     pub bands: Vec<Band>,
-    /// Secondi al prossimo branco, mentre si aspetta il montacarichi.
-    next: f32,
+    /// Secondi al prossimo gruppo che arriva da fuori.
+    pub next: f32,
     pub spares: u32,
     /// Secondi prima di essere rimandati giù.
     pub down: Option<f32>,

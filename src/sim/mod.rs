@@ -11,6 +11,7 @@ pub mod flea;
 pub mod gait;
 pub mod giant;
 mod gore;
+pub mod hand;
 pub mod hoarder;
 pub mod otre;
 pub mod lair;
@@ -28,6 +29,7 @@ pub mod prop;
 pub mod shift;
 pub mod site;
 pub mod soil;
+pub mod spring;
 mod stand;
 pub mod supply;
 pub mod swarm;
@@ -272,6 +274,9 @@ pub enum Ev {
     /// Chi gioca arriva dal cielo e tocca terra.
     Landed(Vec3),
     Miracle(miracle::Sign),
+    /// La Mano, e gli altri miracoli giganti.
+    Hand(hand::Sign),
+    Spring(spring::Sign),
 }
 
 /// Come un colpo lascia il corpo che uccide.
@@ -554,6 +559,8 @@ pub struct World {
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
     pub fence: Option<Vec3>,
+    pub hands: Vec<hand::Hand>,
+    pub springs: Vec<spring::Spring>,
     pub soil: Soil,
     pub paths: path::Paths,
     /// Meta del giocatore automatico: le strade portano anche lì.
@@ -671,6 +678,8 @@ impl World {
             station: Default::default(),
             shift: None,
             fence: None,
+            hands: vec![],
+            springs: vec![],
             soil: Soil::default(),
             paths: Default::default(),
             beacon: None,
@@ -758,7 +767,7 @@ impl World {
             put(ColliderBuilder::cuboid(soil::HALF, 1.0, soil::HALF).translation(vec3(0.0, -1.0, 0.0)));
             return;
         }
-        put(self.soil.collider());
+        (0..soil::SLABS * soil::SLABS).for_each(|k| put(self.soil.collider(k)));
         // attorno alla zona coi dislivelli resta piatto
         let (h, w) = (soil::HALF, 12.0);
         for s in [-1.0, 1.0] {
@@ -932,6 +941,7 @@ impl World {
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
             .chain(&self.station.body)
+            .chain(self.hands.iter().flat_map(|h| &h.bodies))
     }
 
     // ---------------------------------------------------------------- passo
@@ -959,6 +969,8 @@ impl World {
             self.fire(i, inp, &mut out);
         }
         self.run_miracles(&mut out);
+        self.run_hands(&mut out);
+        self.run_springs(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);

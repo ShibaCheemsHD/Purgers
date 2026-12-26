@@ -7,7 +7,7 @@ use super::flayed::flat;
 use super::prop::Prop;
 use super::site::Props;
 use super::soil::{HALF, STEEP, Soil};
-use bevy::math::{IVec2, Vec3, vec3};
+use bevy::math::{IVec2, Vec2, Vec3, vec3};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -172,6 +172,21 @@ impl Paths {
         };
         (0..SIDE * SIDE).for_each(|i| land.read(i, soil));
         self.land = Arc::new(land);
+    }
+    /// Il terreno è cambiato in questo rettangolo mentre si gioca.
+    pub fn dig(&mut self, lo: Vec2, hi: Vec2, soil: &Soil) {
+        if self.land.high.is_empty() {
+            return;
+        }
+        let land = Arc::make_mut(&mut self.land);
+        let at = |v: f32| (((v + HALF) / CELL).max(0.0) as usize).min(SIDE - 1);
+        for z in at(lo.y - CELL)..=at(hi.y + CELL) {
+            for x in at(lo.x - CELL)..=at(hi.x + CELL) {
+                let i = x + z * SIDE;
+                land.read(i, soil);
+            }
+        }
+        self.age += 1;
     }
     fn count(&mut self, p: &Prop) -> Vec<u32> {
         let g = &p.body.grid;

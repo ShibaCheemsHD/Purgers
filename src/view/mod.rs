@@ -15,6 +15,7 @@ mod last;
 mod lighten;
 mod load;
 mod mesh;
+mod hand;
 mod miracle;
 mod motion;
 mod nest;
@@ -28,6 +29,7 @@ mod scene;
 mod sheet;
 mod skin;
 mod sound;
+mod spring;
 mod style;
 mod suit;
 mod supply;
@@ -77,14 +79,15 @@ pub struct View {
     warm: Vec<Body>,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
-    ground: Option<Vec<Mesh>>,
+    ground: Option<Vec<Option<Mesh>>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
     let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
-    samples().into_iter().chain(throats.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    let hand = crate::sim::hand::grids().iter().cloned().zip(300..);
+    samples().into_iter().chain(throats.chain(hand).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 struct Shown {
     root: Entity,
@@ -317,7 +320,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),

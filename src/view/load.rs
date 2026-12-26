@@ -19,7 +19,7 @@ pub struct Baked {
     shapes: HashMap<u32, Shape>,
     known: HashSet<usize>,
     fresh: Vec<Fresh>,
-    ground: Vec<Mesh>,
+    ground: Vec<Option<Mesh>>,
     dirt: Vec<Option<Mesh>>,
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.
@@ -89,9 +89,9 @@ impl View {
     /// Passa a un altro mondo.
     pub fn enter(&mut self, sim: Sim) {
         // i miracoli scelti al banco vengono con chi gioca
-        let set = self.sim.players[0].halo.set;
+        let (set, deck) = (self.sim.players[0].halo.set, self.sim.players[0].halo.deck);
         self.sim = sim;
-        self.sim.players[0].halo.set = set;
+        (self.sim.players[0].halo.set, self.sim.players[0].halo.deck) = (set, deck);
         self.pending.clear();
         self.epoch += 1;
         self.shapes.clear();
