@@ -114,7 +114,7 @@ def hand():
     o += fill("M37 16H63L66.5 29.5Q50 35.5 33.5 29.5Z", INK, 1.8) + line("M37 24.6Q50 29.4 63 24.6", 2.2, GAP, cap="butt")
     o = glory + move(o, -9, -5, 1.18)
     # la nube, a volute sopra e sotto: piccola, che non rubi la scena
-    o += "".join(dot(x, y, r) for x, y, r in ((38, 1.6, 6), (50, 0, 6.6), (62, 1.6, 6)))
+    o += "".join(dot(x, y, r) for x, y, r in ((38, 1.6, 6), (50, 1.4, 6.6), (62, 1.6, 6)))
     c = [(25, 6, 6.4), (75, 6, 6.4), (36.6, 9.4, 7), (63.4, 9.4, 7), (50, 11, 7.4)]
     o += "".join(dot(x, y, r, INK, 1.5) for x, y, r in c) + fill("M27 1H73V8H27Z")
     for x, y, r in c:
