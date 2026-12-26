@@ -25,8 +25,8 @@ pub const CALM: f32 = 8.0;
 const REST: f32 = 14.0;
 const MAX_PORTALS: usize = 2;
 /// Un portale non genera oltre questi vivi: senza fine sì, ma non tutti insieme.
-pub const MAX_FLEAS: usize = 14;
-pub const MAX_FLAYED: usize = 6;
+pub const MAX_FLEAS: usize = 24;
+pub const MAX_FLAYED: usize = 7;
 /// Secondi tra un'uscita e l'altra.
 const EVERY: f32 = 4.0;
 /// Secondi perché l'anello si ricomponga, dall'uscita dei pezzi all'ultimo incastro.

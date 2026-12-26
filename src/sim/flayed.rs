@@ -425,6 +425,8 @@ pub struct Flayed {
     pub mind: Mind,
     /// Cosa gli ha detto la testa in questo passo; senza ordini va all'attacco.
     pub order: Option<Order>,
+    /// Passo in più quando carica in mezzo a una folla.
+    pub haste: f32,
 }
 
 pub(super) fn damp(k: f32, dt: f32) -> f32 {
@@ -496,6 +498,7 @@ impl Flayed {
             still: 0.0,
             mind: Mind::default(),
             order: None,
+            haste: 0.0,
         };
         for k in 0..6 {
             f.feet[k].left = limb(k).low;
@@ -1169,7 +1172,7 @@ impl Flayed {
         let reach = 0.35 + (1.05 + 0.55 * blades[0].max(blades[1])) * SIZE;
         // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
         let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
-        let top = order.map_or(PACE, |o| o.pace);
+        let top = order.map_or(PACE + self.haste, |o| o.pace);
         let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame))
             * if self.burning { 1.25 } else { 1.0 };
         let mut turn = 3.2 + 3.0 * legs;

@@ -108,6 +108,8 @@ pub const CRY_FOR: f32 = 0.75;
 /// Se ne dimentica chi resta così lontano, e senza vederlo, per tanti secondi.
 /// Passo svelto di chi gira attorno, da sano.
 const TROT: f32 = 3.9;
+/// Quanto corre in più una folla che deve ancora arrivare sotto.
+const RUSH: f32 = 1.3;
 const FORGET: (f32, f32) = (48.0, 9.0);
 /// Ogni quanti passi ognuno guarda se la strada è libera: costa, e non serve di più.
 const BLINK: u32 = 10;
@@ -168,7 +170,11 @@ fn spoke(a: f32) -> Vec3 {
 
 /// Quanti possono attaccare insieme, su `n` che lo sanno: scorticati e pulci si dividono gli stessi posti.
 pub fn budget(n: usize) -> usize {
-    (1 + n / 5).min(4)
+    (1 + n / 5).min(8)
+}
+/// Quanto è una folla, 0..1: da sei in su si fanno coraggio a vicenda, corrono sotto e si nascondono meno.
+pub fn tide(n: usize) -> f32 {
+    ((n as f32 - 6.0) / 12.0).clamp(0.0, 1.0)
 }
 /// Una pulce da sola non ha coraggio: gliene servono tante, o un compagno grosso vicino.
 const BRAVE: usize = 4;
@@ -199,14 +205,15 @@ struct Moment {
 fn decide(m: &mut Mind, id: u32, now: &Moment, rng: &mut super::Rng) {
     // il dolore toglie coraggio ai prudenti; gli impulsivi si infuriano
     let hot = nerve(id, m.fear);
-    let eager = if now.room && now.dist < 13.0 { (0.15 + 1.6 * hot) * if now.open { 3.0 } else { 1.0 } } else { 0.0 };
+    let tide = tide(now.others + 1);
+    let eager = if now.room && now.dist < 13.0 + 4.0 * tide { (0.15 + 1.6 * hot) * if now.open { 3.0 } else { 1.0 } } else { 0.0 };
     // da solo non ha nessuno che lo copra: niente agguati lunghi, prima o poi si butta
     let alone = now.others == 0;
     let mut weigh = [
         (Plan::Circle, 1.0),
-        (Plan::Charge, eager * if alone { 1.6 } else { 1.0 }),
+        (Plan::Charge, eager * if alone { 1.6 } else { 1.0 + tide }),
         (Plan::Feint, if now.dist < 12.0 && now.fit > 0.75 { 0.35 + 0.5 * hot } else { 0.0 }),
-        (Plan::Lurk, if alone || now.dist < 6.0 { 0.0 } else { (1.1 + m.fear) * (1.0 - hot) }),
+        (Plan::Lurk, if alone || now.dist < 6.0 || now.dist > 16.0 { 0.0 } else { (1.1 + m.fear) * (1.0 - hot) * (1.0 - 0.6 * tide) }),
     ];
     // non rifà subito la stessa cosa, a parte girare attorno
     for w in weigh.iter_mut().filter(|w| w.0 == m.plan && w.0 != Plan::Circle) {
@@ -227,6 +234,10 @@ fn decide(m: &mut Mind, id: u32, now: &Moment, rng: &mut super::Rng) {
         Plan::Feint => 3.0,
         Plan::Lurk => 5.0 + 4.0 * rng.f(),
     };
+    // in una folla ci si pensa meno
+    if m.plan != Plan::Charge {
+        m.mull *= 1.0 - 0.45 * tide;
+    }
 }
 
 impl World {
@@ -410,6 +421,7 @@ impl World {
 
     /// Ordini al branco.
     pub(super) fn lead(&mut self, out: &mut Out) {
+        let crowd = self.press().0;
         for who in 0..self.players.len() {
             let p = &self.players[who];
             let (c, v, face, hp) = (p.pos, flat(p.vel), view(p), p.hp);
@@ -424,6 +436,7 @@ impl World {
                 self.patrol(&mut m, at);
                 let f = &mut self.pack[i];
                 f.order = None;
+                f.haste = 0.9 * tide(crowd);
                 match m.mood {
                     Mood::Calm => {
                         let to = m.wander(at, 5.0, &mut self.rng);
@@ -479,7 +492,7 @@ impl World {
             let n = ring.len();
             let (all, hot) = self.press();
             // con tante pulci in giro un posto resta a loro
-            let mut left = budget(all).saturating_sub(hot).min(3);
+            let mut left = budget(all).saturating_sub(hot).min(3 + all / 15);
             if all > n && budget(all) > 1 && !self.fleas.iter().any(|f| f.biting()) {
                 left = left.saturating_sub(1);
             }
@@ -543,7 +556,7 @@ impl World {
                         decide(&mut m, f.id, &now, &mut self.rng);
                     }
                     if m.plan == Plan::Charge && m.pass <= 0.0 {
-                        if left > 0 && f.ready() && dist < 14.0 {
+                        if left > 0 && f.ready() && dist < 14.0 + 4.0 * tide(all) {
                             left -= 1;
                             m.turn(Mood::Hunt);
                             m.blows = 0;
@@ -606,7 +619,8 @@ impl World {
                     let way = if open { spot } else { near };
                     let gap = flat(way - at).length();
                     let pace = pace.unwrap_or(if !open || gap > 5.0 || flees || m.pass > 0.0 || dist < m.ring - 1.5 {
-                        TROT
+                        // in tanti, da lontano, si buttano avanti di corsa
+                        TROT + RUSH * tide(all) * ((dist - m.ring - 2.0) / 4.0).clamp(0.0, 1.0)
                     } else if beat > 0.72 {
                         0.0
                     } else if gap > 2.0 {
@@ -691,9 +705,10 @@ impl World {
                     f.slot -= TAU;
                 }
                 f.bold = bold;
+                f.rush = tide(n + self.pack.len());
             }
             let (all, hot) = self.press();
-            let mut left = budget(all).saturating_sub(hot).min(2);
+            let mut left = budget(all).saturating_sub(hot).min(2 + all / 8);
             // decide prima chi sta dove non si guarda
             free.sort_by(|&a, &b| {
                 let s = |i: usize| face.dot(flat(self.fleas[i].pos - c).normalize_or_zero());
@@ -712,7 +727,7 @@ impl World {
                 let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
                 if sit && f.goal != Goal::Strike && m.mull <= 0.0 {
                     let now = Moment {
-                        room: left > 0 && able && dist < 9.0,
+                        room: left > 0 && able && dist < 9.0 + 5.0 * tide(all),
                         open,
                         dist,
                         others: all - 1,

@@ -2746,6 +2746,10 @@ mod testa {
         }
     }
     #[test]
+    fn testa_assedio_folla() {
+        siege(6, 24, false)
+    }
+    #[test]
     fn testa_assedio_uno() {
         siege(1, 0, false)
     }
@@ -2942,4 +2946,177 @@ fn sporco_senza_rimasugli() {
     let least = w.nests[0].filth.isles().into_iter().min().unwrap_or(0);
     println!("SPORCO: isolotto più piccolo {least} caselle");
     assert!(least as f32 * nest::CELL * nest::CELL > 1.4);
+}
+
+// ------------------------------------------------------------------ folle da 20 e 30 nemici
+
+/// Quanto pesano e come vanno gli scontri con gruppi molto grandi.
+mod folla {
+    use super::*;
+    use bevy::math::Quat;
+
+    /// Pulci, scorticati e rigattieri sparsi attorno a un punto davanti a chi gioca, che non sanno ancora niente.
+    fn horde(flayed: usize, fleas: usize, seed: u64) -> World {
+        let mut w = World::new(1);
+        w.rng = Rng::new(seed);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = vec3(0.0, 0.0, 8.0);
+        for k in 0..flayed + fleas {
+            let a = k as f32 * 2.4;
+            let at = vec3(a.cos(), 0.0, a.sin()) * 1.3 * (k as f32).sqrt() + vec3(0.0, 0.0, -14.0);
+            if k < flayed {
+                w.spawn_flayed(at, std::f32::consts::PI, Mode::Fight)
+            } else {
+                _ = w.spawn_flea(at, std::f32::consts::PI, Mode::Fight)
+            }
+        }
+        w
+    }
+
+    /// Chi gioca, ma non perfetto: ci mette un attimo a cambiare bersaglio, mira a dove il nemico era poco fa,
+    /// trema, arretra girando, ricarica a vuoto e usa la lama su chi gli è addosso.
+    struct Hand {
+        on: Option<(bool, u32)>,
+        wait: f32,
+        trail: std::collections::VecDeque<Vec3>,
+        /// Riflessi, in secondi, e quanto trema.
+        slow: f32,
+        shake: f32,
+    }
+    impl Hand {
+        fn new(good: bool) -> Hand {
+            let (slow, shake) = if good { (0.30, 1.0) } else { (0.50, 2.2) };
+            Hand { on: None, wait: 0.0, trail: Default::default(), slow, shake }
+        }
+        fn play(&mut self, w: &World, t: f32) -> Input {
+            let p = &w.players[0];
+            let eye = p.pos + Vec3::Y * 1.62;
+            let find = |(big, id): (bool, u32)| {
+                if big {
+                    w.pack.iter().find(|f| f.id == id).map(|f| f.center())
+                } else {
+                    w.fleas.iter().find(|f| f.id == id).map(|f| f.center())
+                }
+            };
+            let foes = w.pack.iter().map(|f| (true, f.id, f.center())).chain(w.fleas.iter().map(|f| (false, f.id, f.center())));
+            let near = foes.min_by(|a, b| a.2.distance(eye).total_cmp(&b.2.distance(eye)));
+            let close = near.filter(|n| n.2.distance(eye) < 2.6);
+            if self.on.and_then(find).is_none() || close.is_some_and(|c| self.on != Some((c.0, c.1))) && self.wait < -0.5 {
+                self.on = near.map(|n| (n.0, n.1));
+                self.wait = self.slow;
+                self.trail.clear();
+            }
+            self.wait -= DT;
+            let Some(at) = self.on.and_then(find) else { return idle() };
+            self.trail.push_back(at);
+            if self.trail.len() > 7 {
+                self.trail.pop_front();
+            }
+            let d = (self.trail[0] - eye).normalize();
+            let shake = Quat::from_rotation_y(0.022 * self.shake * (t * 7.3).sin()) * Quat::from_rotation_x(0.016 * self.shake * (t * 9.1).sin());
+            let d = shake * d;
+            let blade = close.is_some() && (p.kit.tank < 8 || p.kit.reload > 0.0);
+            let fire = self.wait < 0.0;
+            // arretra e gira, senza uscire dal campo
+            let home = p.pos.length() > 30.0;
+            Input {
+                arm: if blade { Arm::Scraper } else { Arm::Boiler },
+                fire,
+                ray_o: eye,
+                ray_d: d,
+                yaw: (-d.x).atan2(-d.z),
+                pitch: d.y.asin(),
+                mv: Vec2::new(0.8 * (t * 0.35).sin().signum(), if home { 1.0 } else { -0.6 }),
+                dash: close.is_some() && p.kit.wing >= 1.0,
+                ..Default::default()
+            }
+        }
+    }
+
+    fn fight(flayed: usize, fleas: usize, seed: u64, good: bool) {
+        let mut w = horde(flayed, fleas, seed);
+        w.pack.iter_mut().for_each(|f| f.alarm());
+        let mut hand = Hand::new(good);
+        let (mut lost, mut low, mut t, mut hot, mut worst) = (0.0, 100.0f32, 0.0f32, 0, 0.0f32);
+        let (mut deaths, mut spare, mut most) = (0, 0u32, 0);
+        let mut near = 0.0;
+        while w.pack.len() + w.fleas.len() > 0 && t < 150.0 {
+            w.calm = 9.0;
+            let inp = hand.play(&w, t);
+            let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
+            let clock = std::time::Instant::now();
+            w.step(&[inp]);
+            worst = worst.max(clock.elapsed().as_secs_f32() * 1000.0);
+            let p = &mut w.players[0];
+            spare += tank.saturating_sub(p.kit.tank);
+            lost += (hp - p.hp).max(0.0);
+            low = low.min(p.hp);
+            if p.hp <= 1.5 {
+                deaths += 1;
+                p.hp = 100.0;
+            }
+            let a = w.pack.iter().filter(|f| f.mind.mood == super::super::mind::Mood::Hunt).count()
+                + w.fleas.iter().filter(|f| f.biting()).count();
+            (hot, most) = (hot + a, most.max(a));
+            let c = w.players[0].pos;
+            near += (w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)))
+                .filter(|q| q.distance(c) < 9.0)
+                .count() as f32;
+            t += DT;
+            if std::env::var("TRACCIA").is_ok() && (t / DT) as u32 % 120 == 0 {
+                let d = |v: Vec<Vec3>| {
+                    let mut d: Vec<f32> = v.iter().map(|q| q.distance(c)).collect();
+                    d.sort_by(f32::total_cmp);
+                    d.iter().map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" ")
+                };
+                let mut m = std::collections::BTreeMap::<String, usize>::new();
+                for x in w.pack.iter().map(|f| &f.mind).chain(w.fleas.iter().map(|f| &f.mind)) {
+                    *m.entry(format!("{:?}/{:?}", x.mood, x.plan)).or_default() += 1;
+                }
+                println!(
+                    "  {t:.0}s scorticati [{}] pulci [{}] {m:?}",
+                    d(w.pack.iter().map(|f| f.pos).collect()),
+                    d(w.fleas.iter().map(|f| f.pos).collect())
+                );
+            }
+        }
+        let n = t / DT;
+        println!(
+            "SCONTRO {flayed}+{fleas} bravo {good} seme {seed}: {t:.0} s, restano {}, danno {lost:.0}, morti {deaths}, vita minima {low:.0}, colpi {spare}, attaccano {:.1} (max {most}), entro 9 m {:.1}, passo peggiore {worst:.1} ms",
+            w.pack.len() + w.fleas.len(),
+            hot as f32 / n,
+            near / n
+        );
+    }
+    #[test]
+    fn folla_scontro_12() {
+        (1..7).for_each(|s| fight(3, 9, s / 2 + 1, s % 2 == 0));
+    }
+    #[test]
+    fn folla_scontro_20() {
+        (1..7).for_each(|s| fight(4, 16, s / 2 + 1, s % 2 == 0));
+    }
+    #[test]
+    fn folla_scontro_30() {
+        (1..7).for_each(|s| fight(6, 24, s / 2 + 1, s % 2 == 0));
+    }
+    #[test]
+    fn folla_peso() {
+        for (a, b) in [(3, 9), (4, 16), (6, 24), (8, 32)] {
+            let mut w = horde(a, b, 1);
+            w.rouse();
+            let (mut sum, mut worst) = (0.0f32, 0.0f32);
+            for _ in 0..600 {
+                w.calm = 9.0;
+                w.players[0].hp = 100.0;
+                let clock = std::time::Instant::now();
+                w.step(&[idle()]);
+                let ms = clock.elapsed().as_secs_f32() * 1000.0;
+                (sum, worst) = (sum + ms, worst.max(ms));
+            }
+            println!("PESO {a}+{b}: passo medio {:.2} ms, peggiore {worst:.1}", sum / 600.0);
+        }
+    }
 }

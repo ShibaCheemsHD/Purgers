@@ -226,6 +226,8 @@ pub struct Flea {
     pub mind: Mind,
     /// Sono abbastanza da farsi sotto.
     pub bold: bool,
+    /// In una folla, 0..1: da lontano salta più lungo e aspetta meno.
+    pub rush: f32,
     /// Da che parte va il prossimo salto a zig-zag.
     zig: f32,
 }
@@ -266,6 +268,7 @@ impl Flea {
             still: 0.0,
             mind: Mind::default(),
             bold: false,
+            rush: 0.0,
             zig: if rng.f() < 0.5 { -1.0 } else { 1.0 },
         };
         f.feet = [0, 1].map(|k| f.stand(k));
@@ -677,7 +680,8 @@ impl Flea {
                                 self.zig = if rng.f() < 0.8 { -self.zig } else { self.zig };
                                 let a = self.zig * (0.30 + 0.45 * rng.f()) * (d.length() / 5.0).min(1.0);
                                 let go = Quat::from_rotation_y(a) * d;
-                                self.aim(self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f()), false, rng);
+                                self.aim(self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f() + 0.8 * self.rush), false, rng);
+                                self.wait *= 1.0 - 0.5 * self.rush;
                             }
                             Goal::Stake(p) if flat(p - self.pos).length() < 0.30 => {
                                 self.pos = vec3(p.x, self.pos.y, p.z);

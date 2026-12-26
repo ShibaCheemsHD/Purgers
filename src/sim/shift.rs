@@ -31,7 +31,9 @@ const FALL: f32 = -30.0;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Nemici vivi oltre i quali non ne arrivano altri da fuori: di norma, e mentre si aspetta il montacarichi.
-const CROWD: (usize, usize) = (9, 15);
+const CROWD: (usize, usize) = (12, 30);
+/// E mai più di così in tutto.
+const FULL: usize = 42;
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
 const WAKE: f32 = 40.0;
 
@@ -301,7 +303,7 @@ impl World {
         self.pack.iter().filter(|f| busy(&f.mind)).count()
             + self.miracles.giants.len()
             + self.hoard.iter().filter(|h| busy(&h.mind)).count() * 3
-            + self.fleas.iter().filter(|f| busy(&f.mind)).count() / 2
+            + self.fleas.iter().filter(|f| busy(&f.mind)).count()
     }
 
     /// Un punto fuori dalla vista di chi gioca, in piano, libero e lontano dai nidi.
@@ -402,9 +404,10 @@ impl World {
                 // il rigattiere sta dove c'è roba da portarsi via
                 if kind == 1 {
                     self.spawn_hoarder(at + vec3(0.0, 0.0, 3.4), 0.0, Mode::Fight);
-                    self.party(at, 0, 4, Mind::default());
+                    self.party(at, 0, 10, Mind::default());
                 } else {
-                    self.party(at, 1 + (k + kind) % 3, 4 - (k % 2) * 2, Mind::default());
+                    let (big, small) = [(3, 9), (4, 13), (6, 20)][(k + kind) % 3];
+                    self.party(at, big, small, Mind::default());
                 }
             }
         }
@@ -422,11 +425,18 @@ impl World {
             {
                 // di solito è una pattuglia che non sa niente; mentre si aspetta il montacarichi sanno dove andare
                 let mind = if siege { Mind::awake() } else { Mind::patrol() };
-                if self.rng.f() < 0.5 {
-                    self.party(at, 3, 0, mind)
-                } else {
-                    self.party(at, 1, 6, mind)
-                }
+                // piccole, medie, e ogni tanto una folla vera
+                let (big, small) = match self.rng.f() {
+                    _ if siege => (3, 9),
+                    r if r < 0.35 => (2, 6),
+                    r if r < 0.70 => (3, 11),
+                    _ => (6, 22),
+                };
+                let room = FULL.saturating_sub(self.alive());
+                let small = small.min(room);
+                self.party(at, big.min(room - small), small, mind);
+                // dopo una folla si tira il fiato
+                s.next += if siege { 0.0 } else { (big + small) as f32 };
                 if siege {
                     out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
                 }
