@@ -232,7 +232,7 @@ pub fn from_args() -> Option<Script> {
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
         // si entra nel nido e lo si attraversa, stanza dopo stanza
-        "volo" => (40..=440).collect(),
+        "volo" => (40..=400).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
@@ -1070,7 +1070,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             static TRACK: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
             let sim = &v.sim;
             let track = TRACK.get_or_init(|| track(sim, nest()));
-            let u = (f.saturating_sub(40) as f32 * 0.5).min(track.len() as f32 - 20.0);
+            let u = (f.saturating_sub(40) as f32 * 0.56).min(track.len() as f32 - 20.0);
             let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
             l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
         }

@@ -61,6 +61,9 @@ impl Dig {
                     + 0.30 * k * (u * 1.3 / k + v.signum()).sin()
                     + 0.22 * k * (u * 3.1 / k - v.signum() * 2.0).sin();
                 let over = (-u).max(u - long).max(0.0);
+                // dentro le stanze il fondo resta al loro livello: la salita comincia oltre la soglia, se no fa un gradino
+                let flat = |deep: f32| if deep > 0.0 { (long * 0.28).min(2.0 + 0.45 * wide) } else { 0.0 };
+                let t = ((u - flat(deep.0)) / (long - flat(deep.0) - flat(deep.1))).clamp(0.0, 1.0);
                 (edge - v.abs() - over, deep.0 + (deep.1 - deep.0) * t)
             }
         }
