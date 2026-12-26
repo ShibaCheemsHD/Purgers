@@ -134,6 +134,7 @@ impl Panel {
             Print::Cone(l, w) => (2.0, l, w),
             Print::Wall(w, d) => (3.0, w, d),
             Print::Cross(l) => (4.0, l * 2.0, l * 2.0),
+            Print::Rain(r) => (5.0, r * 2.0, r * 2.0),
         };
         let mut p = Panel::of(Form::Print, COAL, 1.0, RUST);
         (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);

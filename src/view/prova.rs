@@ -817,7 +817,7 @@ const SHEETS: [(Sheet, usize, usize); 18] = [
     (Sheet::Wonders, 7, 0),
     (Sheet::Wonder, 0, 0),
     (Sheet::Wonder, 2, 3),
-    (Sheet::Wonder, 1, 2),
+    (Sheet::Wonder, 1, 4),
     (Sheet::Wonder, 5, 8),
     (Sheet::Report, 0, 2),
 ];

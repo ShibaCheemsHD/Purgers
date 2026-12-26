@@ -36,6 +36,8 @@ pub enum Print {
     Wall(f32, f32),
     /// Quattro file di colpi: lunghe.
     Cross(f32),
+    /// Dove piove: raggio. Il terreno non si tocca.
+    Rain(f32),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -134,7 +136,7 @@ pub const CARDS: [Card; 9] = [
         what: "L'acqua zampilla dalla terra e piove tutt'attorno: chi gioca si cura, i nemici si bagnano e vanno più piano.",
         trace: "Il terreno sotto la pioggia resta pulito.",
         heed: "La cura è sotto la pioggia, non lontano.",
-        print: Print::Crater(13.0),
+        print: Print::Rain(13.0),
         delay: 0.7,
         cost: 40.0,
         wait: 70.0,
