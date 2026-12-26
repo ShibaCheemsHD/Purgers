@@ -31,6 +31,7 @@ mod suit;
 mod supply;
 mod thin;
 mod tools;
+mod tumble;
 mod ui;
 
 use crate::sim::Mode;
@@ -580,7 +581,7 @@ fn camera(
     if !flow.halted() {
         view.alpha = fixed.overstep_fraction();
     }
-    let want = look.cmd.aim as i32 as f32;
+    let want = (look.cmd.aim && view.sim.players[0].limp.is_none()) as i32 as f32;
     let speed = dt / 0.22;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();

@@ -407,6 +407,8 @@ impl World {
                     return;
                 }
                 s.spares -= 1;
+                self.unlimb(0);
+                self.players[0].limp = None;
                 let p = &mut self.players[0];
                 p.pos.y += HIGH;
                 (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);

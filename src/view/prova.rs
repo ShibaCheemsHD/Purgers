@@ -151,7 +151,7 @@ pub fn from_args() -> Option<Script> {
         // le animazioni di chi gioca, un filmato per `--nido n`; un fotogramma ogni `--ogni n`
         "moto" => {
             let every = a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(10);
-            (30..=330).step_by(every).collect()
+            (30..=if nest() == 14 { 520 } else { 330 }).step_by(every).collect()
         }
         "angelo" => vec![60, 66, 72, 78],
         // il modello dell'angelo da ogni lato, fermo, poi da vicino
@@ -1546,6 +1546,19 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 let from = [vec3(4.3, -0.05, -0.5), vec3(-2.6, 0.25, -3.9), vec3(-3.0, 0.2, -3.3)];
                 let o = from.get(clip - 10);
                 l.fixed = o.map(|o| (Transform::from_translation(c + *o).looking_at(c, Vec3::Y), 0.70));
+                if clip == 14 {
+                    // a terra: il pugno del Rigattiere, uno scoppio alle spalle, un colpo che uccide
+                    l.fixed = Some((Transform::from_translation(c + vec3(3.9, 0.55, -2.6)).looking_at(c - Vec3::Y * 0.35, Vec3::Y), 0.80));
+                    mv = if (200..=230).contains(&f) { Vec2::Y } else { Vec2::ZERO };
+                    let falls = [(45, vec3(0.6, 3.5, 7.0)), (222, vec3(-1.0, 3.4, -7.4)), (430, vec3(0.5, 0.3, 2.6))];
+                    if let Some((_, push)) = falls.iter().find(|b| b.0 == f) {
+                        let p = &mut v.sim.players[0];
+                        p.vel += *push;
+                        p.hp = if f == 430 { 0.0 } else { 70.0 };
+                        p.since_hurt = 0.0;
+                        v.sim.floor_him(0, *push);
+                    }
+                }
                 if clip == 12 {
                     fire = (50..=66).contains(&f) || (100..=150).contains(&f);
                     let p = &mut v.sim.players[0];

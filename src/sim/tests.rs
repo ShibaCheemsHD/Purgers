@@ -3680,3 +3680,61 @@ fn la_carne_si_ammucchia() {
     assert!(high > 0.38 && inside * 10 < all * 3, "la carne si compenetra: {high}, {inside} su {all}");
     assert!(awake * 3 <= ys.len(), "{awake} pezzi non si fermano mai");
 }
+
+/// Uno scoppio vicino e una botta forte buttano a terra chi gioca, poi si rialza da solo; un morso no; da morto resta giù.
+#[test]
+fn una_botta_forte_butta_a_terra() {
+    let hit = |w: &mut World, push: Vec3, dmg: f32| {
+        let mut out = Out::default();
+        out.hurt.push((push, dmg));
+        w.wound(0, &mut out);
+    };
+    let bodies = |w: &World| w.phys.bodies.len();
+    // un morso scuote e basta
+    let mut w = World::new(1);
+    w.players[0].pos = vec3(0.0, 0.0, 8.0);
+    run(&mut w, 0.5);
+    let before = bodies(&w);
+    hit(&mut w, vec3(0.0, 1.5, 3.0), 10.0);
+    assert!(w.players[0].limp.is_none(), "un morso non deve far cadere");
+    run(&mut w, 1.0);
+    // da ogni parte, e in corsa: torna in piedi, sul terreno, e i corpi della fisica spariscono
+    for k in 0..8 {
+        let a = k as f32 * 0.785;
+        w.players[0].hp = 100.0;
+        w.players[0].steady = 0.0;
+        hit(&mut w, vec3(a.sin() * 7.0, 3.5, a.cos() * 7.0), 26.0);
+        assert!(w.players[0].limp.is_some(), "la botta {k} non lo butta giù");
+        let mut n = 0;
+        while w.players[0].limp.is_some() {
+            w.step(&[idle()]);
+            let l = w.players[0].limp.as_ref();
+            for b in l.iter().flat_map(|l| l.now) {
+                let at = b.translation;
+                assert!(at.is_finite() && at.y > w.soil.at(at) - 0.30, "un pezzo sotto terra: {at}");
+            }
+            n += 1;
+            assert!(n < 300, "non si rialza più");
+        }
+        let p = &w.players[0];
+        println!("botta {k}: a terra {:.2} s", n as f32 * DT);
+        assert!((p.pos.y - w.soil.at(p.pos)).abs() < 0.1 && bodies(&w) == before);
+        // appena in piedi un'altra botta lo scuote e basta
+        hit(&mut w, vec3(7.0, 3.5, 0.0), 1.0);
+        assert!(w.players[0].limp.is_none());
+        run(&mut w, 0.5);
+    }
+    w.players[0].steady = 0.0;
+    let mut out = Out::default();
+    let at = w.players[0].pos + vec3(1.0, 0.4, 0.0);
+    w.blast(at, &mut out);
+    assert!(w.players[0].limp.is_some(), "uno scoppio a un metro lo butta giù");
+    run(&mut w, 5.0);
+    assert!(w.players[0].limp.is_none());
+    w.players[0].hp = 0.5;
+    w.shift = None;
+    w.players[0].hp = 0.0;
+    w.floor_him(0, vec3(0.0, 0.0, 3.0));
+    run(&mut w, 6.0);
+    assert!(w.players[0].limp.as_ref().is_some_and(|l| l.rise.is_none()), "da morto resta a terra");
+}

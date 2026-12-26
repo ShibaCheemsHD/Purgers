@@ -8,6 +8,7 @@ use super::angel::{Limb, seat};
 use super::human;
 use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
 use super::tools::{self, Moves};
+use super::tumble::{self, Frame};
 use crate::sim::arms::{self, SWAP};
 use crate::sim::miracle::{ROLES, Role};
 use crate::sim::{Arm, CREEP, Player, RUN, WALK, wrap};
@@ -23,6 +24,8 @@ pub struct Cue<'a> {
     pub pitch: f32,
     pub arm: Arm,
     pub p: &'a Player,
+    /// A che punto si è tra un passo della simulazione e l'altro.
+    pub alpha: f32,
     /// Dove si vede chi gioca, tra un passo e l'altro.
     pub at: Vec3,
     /// Altezza del terreno in un punto.
@@ -210,6 +213,9 @@ pub struct Gait {
     /// Per ogni gamba la falda di sopra e quella di sotto: angolo e velocità.
     apron: [[Vec2; 2]; 2],
     censer: Spring<Vec2>,
+    /// L'ultima posa in piedi, e quanto è a terra: 0..1.
+    stood: Option<Frame>,
+    floor: f32,
 }
 
 /// Da 0 a 1 mentre `x` passa da `a` a `b`, senza spigoli.
@@ -382,10 +388,17 @@ impl Gait {
         let (p, dt, now) = (c.p, c.dt.clamp(1e-4, 0.05), c.now);
         let k = &p.kit;
         let ease = |k: f32| 1.0 - (-k * dt).exp();
-        if !self.on || self.feet[0].at.distance(c.at) > 6.0 {
+        let down = p.limp.is_some();
+        self.floor += (down as i32 as f32 - self.floor) * ease(if down { 12.0 } else { 5.0 });
+        if !self.on || down || self.feet[0].at.distance(c.at) > 6.0 {
             // appena arrivato, o spostato di colpo: i piedi ripartono da qui
             (self.on, self.yaw, self.was, self.held, self.old) = (true, c.yaw, p.vel, c.arm, c.arm);
             (self.swap, self.idle, self.shot, self.hp) = (9.0, 0.0, p.since_shot, p.hp);
+            if down {
+                // comanda la fisica: sotto c'è già pronta la posa in piedi a cui tornare
+                (self.go, self.air, self.fall, self.vel) = (0.0, 0.0, 0.0, Vec3::ZERO);
+                (self.halt, self.owed, self.settle) = (false, false, 0.0);
+            }
             self.loose = (c.arm != Arm::Boiler) as i32 as f32;
             self.lead = 1.0;
             for (i, f) in self.feet.iter_mut().enumerate() {
@@ -395,7 +408,7 @@ impl Gait {
         }
         let mut steps = vec![];
         let home = Quat::from_rotation_y(-c.yaw);
-        let vel = home * vec3(p.vel.x, 0.0, p.vel.z);
+        let vel = if down { Vec3::ZERO } else { home * vec3(p.vel.x, 0.0, p.vel.z) };
         let sp = vel.length();
         let spin = wrap(c.yaw - self.yaw).clamp(-0.5, 0.5);
         self.yaw = c.yaw;
@@ -1000,6 +1013,30 @@ impl Gait {
 
         let elbows = arms.map(|(u, f, _)| Transform::from_translation(f.translation).with_rotation(u.rotation.slerp(f.rotation, 0.5)));
 
+        // ---- a terra, o mentre si rialza: la posa di prima è solo quella a cui tornare
+        let stood = Frame::of(&tumble::Bones { hips, waist, chest, legs, arms }, toes, gun);
+        let mut frame = stood;
+        if let Some(l) = &p.limp {
+            let root = Transform::from_translation(c.at).with_rotation(root);
+            frame = tumble::pose(l, c.alpha, self.stood, stood, root, shown, c.soil);
+        } else {
+            self.stood = Some(stood);
+        }
+        let (hips, waist, chest, legs, arms, toes, gun, knees, elbows) = if down {
+            let b = frame.solve();
+            let knees = b.legs.map(|(t, s, _)| {
+                Transform::from_translation(s.translation).with_rotation(t.rotation.slerp(s.rotation, 0.5))
+            });
+            let elbows = b.arms.map(|(u, f, _)| {
+                Transform::from_translation(f.translation).with_rotation(u.rotation.slerp(f.rotation, 0.5))
+            });
+            (b.hips, b.waist, b.chest, b.legs, b.arms, frame.toes, frame.gun, knees, elbows)
+        } else {
+            (hips, waist, chest, legs, arms, toes, gun, knees, elbows)
+        };
+        let hip_at = hips.translation;
+        let floor = self.floor;
+
         // ---- la corazza: ogni piastra sente come si muove il corpo che la porta
         let hipv = (hip_at - self.hip) / dt;
         self.hip = hip_at;
@@ -1046,19 +1083,25 @@ impl Gait {
             let a = a.hang(floor, floor.max(0.9) + 0.5, 30.0 * heavy, 2.6, dt);
             Transform::from_translation(hinge).with_rotation(splay * Quat::from_rotation_x(a))
         });
-        let crown = self.crown.to(-carried * vec3(0.10, 0.45, 0.10) + rush * 0.0022, 120.0, 11.0, dt).clamp_length_max(0.09);
+        // l'occhio sospeso non finisce mai nel terreno
+        let eye = chest.transform_point(seat(Limb::Head));
+        let sunk = if down { ((c.soil)(c.at + root * eye) - c.at.y + 0.20 - eye.y).max(0.0) } else { 0.0 };
+        let crown = Vec3::Y * sunk + self.crown.to(-carried * vec3(0.10, 0.45, 0.10) + rush * 0.0022, 120.0, 11.0, dt).clamp_length_max(0.09);
 
         // ---- telo, grembiule, turibolo
         let mut behind = 0.0f32;
         for l in &legs {
             // polpaccio e tallone spingono il telo
-            behind = behind.max(l.2.translation.z - hip_at.z).max((l.1.translation.z - hip_at.z) * 1.6);
+            let (heel, calf) = (to_hips.transform_point3(l.2.translation), to_hips.transform_point3(l.1.translation));
+            behind = behind.max(heel.z).max(calf.z * 1.6);
         }
         let w = (sp / WALK).min(1.4);
         let drag = (-slow.z).clamp(-2.0, 7.0) * 0.050 + air * (0.35 - p.vel.y * 0.10).clamp(-0.1, 0.9);
         let flap = (now * 5.0).sin() * 0.025 * (w + air);
         let rest = vec2(-(drag + flap).max(behind * 0.62 - 0.06).clamp(-0.02, 1.25), -slow.x * 0.05 - gait.hips[2] * 0.6 * go);
         self.cloth.v += vec2(squash * dt * 30.0 - rush.z * dt * 0.8, spin * 9.0);
+        // a pancia in su il telo cade verso terra
+        let rest = rest - vec2((hips.rotation.inverse() * Vec3::NEG_Y).z.max(0.0) * 0.16 * floor, 0.0);
         self.cloth.to(rest, 60.0, 7.0, dt);
         self.cloth.x = self.cloth.x.clamp(vec2(-1.4, -0.6), vec2(0.04, 0.6));
         // l'orlo arriva dopo, e nella corsa si alza
@@ -1078,7 +1121,7 @@ impl Gait {
             0.0
         };
         let ruffle = quirk(1) * (now * 23.0).sin() * 0.12;
-        let flare = air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
+        let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
         self.wing.v -= jolt.y * dt * 0.10;
@@ -1098,7 +1141,7 @@ impl Gait {
             crown,
             train,
             chest,
-            face,
+            face: face * (1.0 - floor),
             legs,
             arms,
             gun,
@@ -1221,11 +1264,23 @@ mod tests {
         let mut out = String::new();
         let mut list = vec![];
         let clip: usize = std::env::var("CLIP").map_or(0, |c| c.parse().unwrap());
-        for f in 0..420usize {
+        for f in 0..if clip == 2 { 900usize } else { 420 } {
             let mut i = Input { arm: Arm::Boiler, ray_o: vec3(0.0, 1.6, 0.0), ray_d: Vec3::NEG_Z, ..Default::default() };
             if clip == 0 {
                 i.mv = if (30..170).contains(&f) || (230..330).contains(&f) { Vec2::Y } else { Vec2::ZERO };
                 i.sprint = (250..330).contains(&f);
+            } else if clip == 2 {
+                // a terra: un pugno del Rigattiere in faccia, uno scoppio alle spalle, uno di lato, un morso che uccide
+                let p = &mut w.players[0];
+                let falls = [(20, vec3(0.6, 3.5, 7.0)), (270, vec3(-1.0, 3.4, -7.4)), (520, vec3(6.5, 3.2, 1.0))];
+                if let Some((_, push)) = falls.iter().find(|b| b.0 == f) {
+                    p.vel += *push;
+                    w.floor_him(0, *push);
+                }
+                if f == 760 {
+                    w.players[0].hp = 0.0;
+                    w.floor_him(0, vec3(0.5, 0.0, 2.6));
+                }
             } else {
                 i.fire = (50..66).contains(&f) || (100..150).contains(&f);
                 let blow = [(190, vec3(0.0, 0.0, 1.2), 8.0), (225, vec3(-1.8, 0.0, 0.3), 16.0)];
@@ -1239,7 +1294,7 @@ mod tests {
             w.step(&[i]);
             let p = &w.players[0];
             let soil = |_: Vec3| 0.0;
-            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, at: p.pos, soil: &soil });
+            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil });
             let all = placed(&o);
             write!(out, "{} {} {}", p.pos.x, p.pos.y, p.pos.z).unwrap();
             for (_, t) in &all {
@@ -1339,7 +1394,7 @@ mod tests {
                                 let p = &w.players[0];
                                 let soil = |_: Vec3| 0.0;
                                 let now = n as f32 * DT;
-                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, at: p.pos, soil: &soil });
+                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil });
                                 for (k, f) in faults(&o).iter().enumerate() {
                                     if f.0 > bad[k].0 {
                                         bad[k] = (f.0, n);

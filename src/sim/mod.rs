@@ -13,6 +13,7 @@ pub mod giant;
 mod gore;
 pub mod hoarder;
 pub mod lair;
+pub mod limp;
 pub mod matter;
 pub mod mind;
 pub mod miracle;
@@ -77,6 +78,8 @@ const STEP: f32 = 0.42;
 const G_STATIC: Mask = Mask::GROUP_1;
 const G_DEBRIS: Mask = Mask::GROUP_2;
 const G_BODY: Mask = Mask::GROUP_3;
+/// L'angelo a terra.
+const G_LIMP: Mask = Mask::GROUP_4;
 
 fn groups(a: Mask, b: Mask) -> InteractionGroups {
     InteractionGroups::new(a, b, InteractionTestMode::And)
@@ -476,6 +479,10 @@ pub struct Player {
     held: Arm,
     pub kit: arms::Kit,
     pub halo: miracle::Halo,
+    /// A terra, buttato giù da una botta o morto: finché c'è non comanda chi gioca.
+    pub limp: Option<limp::Limp>,
+    /// Secondi per cui una botta non lo butta giù di nuovo.
+    steady: f32,
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
 }
@@ -622,6 +629,8 @@ impl World {
                     cd: 0.0,
                     hp: 100.0,
                     since_hurt: 99.0,
+                    limp: None,
+                    steady: 0.0,
                     bite: Vec3::ZERO,
                     grounded: true,
                     drop: false,
@@ -729,7 +738,7 @@ impl World {
             self.phys.remove_collider(c);
         }
         let mut put = |c: ColliderBuilder| {
-            let c = c.friction(0.9).collision_groups(groups(G_STATIC, G_DEBRIS));
+            let c = c.friction(0.9).collision_groups(groups(G_STATIC, G_DEBRIS | G_LIMP));
             self.floor.push(self.phys.insert_collider(c, None));
         };
         if self.soil.flat() {
@@ -753,7 +762,7 @@ impl World {
         let col = ColliderBuilder::voxels(Vec3::splat(g.size), &cells)
             .position(prop.body.pose)
             .friction(0.8)
-            .collision_groups(groups(G_STATIC, G_DEBRIS));
+            .collision_groups(groups(G_STATIC, G_DEBRIS | G_LIMP));
         prop.collider = Some(self.phys.insert_collider(col, None));
         prop.root(|p| self.soil.at(p), self.soil.flat());
         prop.body.grid.lost();
@@ -809,6 +818,11 @@ impl World {
             p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
+            let (dead, steady) = (p.hp <= 0.0, p.steady > 0.0);
+            if dead || push.length() > limp::TOPPLE && !steady {
+                // chi muore di un morso cade comunque dalla parte opposta
+                self.floor_him(who, if push.length() < 3.0 { -self.players[who].bite * 3.0 } else { push });
+            }
         }
     }
 
@@ -919,6 +933,9 @@ impl World {
         }
         let mut out = Out::default();
         for (i, inp) in inputs.iter().enumerate().take(self.players.len()) {
+            if self.sprawl(i, inp.yaw, inp.pitch, &mut out) {
+                continue;
+            }
             if self.players[i].hp <= 0.0 || self.shift.as_ref().is_some_and(|s| s.riding()) {
                 self.players[i].prev = self.players[i].pos;
                 continue;
@@ -1003,7 +1020,7 @@ impl World {
     fn collider(grid: &Grid) -> ColliderBuilder {
         let gore = matches!(grid.matter_of_main().kind, Break::Pulp);
         // la carne tocca terra e muri a modo suo: vedi `gore`
-        let (fine, with) = if gore { (3, G_DEBRIS | G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY) };
+        let (fine, with) = if gore { (3, G_DEBRIS | G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY | G_LIMP) };
         let boxes = grid.boxes(fine);
         let vol: f32 = 8.0 * boxes.iter().map(|(_, h)| (*h * 0.94).element_product()).sum::<f32>();
         let slick = matches!(grid.matter_of_main().kind, Break::Shatter | Break::Bend);
@@ -1192,6 +1209,7 @@ impl World {
         p.cd -= DT;
         p.since_hurt += DT;
         p.since_shot += DT;
+        p.steady -= DT;
         if let Some(l) = &mut p.leap {
             let (at, done) = l.step();
             p.vel = Vec3::ZERO;
@@ -1696,14 +1714,19 @@ impl World {
         self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
         self.blast_hoard(at, out);
-        for p in &mut self.players {
+        for i in 0..self.players.len() {
+            let p = &mut self.players[i];
             let d = p.pos + Vec3::Y - at;
             if d.length() < 3.0 {
-                p.vel += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
+                let push = (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
+                p.vel += push;
                 p.grounded = false;
                 p.since_hurt = 0.0;
                 p.bite = (-d).with_y(0.0).normalize_or_zero();
                 out.ev.push(Ev::Hurt);
+                if d.length() < 2.2 && p.steady <= 0.0 {
+                    self.floor_him(i, push);
+                }
             }
         }
     }

@@ -17,6 +17,16 @@ impl Corner {
         let w = [1.0 - self.uv[0] - self.uv[1], self.uv[0], self.uv[1]];
         w.iter().any(|w| *w > 0.98)
     }
+    /// Gli stessi pesi, ma scritti per i tre materiali di un altro triangolo. Niente se ne ha uno che lì non c'è.
+    fn seen(&self, col: &[f32; 4]) -> Option<[f32; 3]> {
+        let mut out = [0.0; 3];
+        for (k, w) in [1.0 - self.uv[0] - self.uv[1], self.uv[0], self.uv[1]].into_iter().enumerate() {
+            if w > 0.01 {
+                out[(0..3).find(|n| col[*n] == self.col[k])?] += w;
+            }
+        }
+        Some(out)
+    }
     /// Il materiale che conta di più.
     fn main(&self) -> f32 {
         let w = [1.0 - self.uv[0] - self.uv[1], self.uv[0], self.uv[1]];
@@ -48,7 +58,7 @@ impl Quadric {
 }
 
 /// Toglie i vertici che si possono togliere senza spostare la superficie più di `slack` metri.
-/// I confini tra materiali e gli spigoli vivi restano dove sono.
+/// Gli spigoli vivi restano dove sono; un confine tra materiali si accorcia solo lungo sé stesso, dove va dritto.
 pub fn lighten(mut mesh: Mesh, slack: f32) -> Mesh {
     let (
         Some(Values::Float32x3(pos)),
@@ -117,6 +127,17 @@ pub fn lighten(mut mesh: Mesh, slack: f32) -> Mesh {
             }
         }
         let around = |k: u32| &fan[start[k as usize] as usize..start[k as usize + 1] as usize];
+        // i vertici per cui passa un confine tra materiali
+        let line: Vec<bool> = (0..n as u32)
+            .map(|u| {
+                let mut main = None;
+                around(u).iter().any(|f| {
+                    let t = &tris[*f as usize];
+                    let c = &t.1[t.0.iter().position(|k| *k == u).unwrap()];
+                    !c.pure() || *main.get_or_insert(c.main()) != c.main()
+                })
+            })
+            .collect();
         let mut still = vec![false; n];
         let mut gone = vec![false; tris.len()];
         let mut cut = 0;
@@ -129,14 +150,8 @@ pub fn lighten(mut mesh: Mesh, slack: f32) -> Mesh {
                 let t = &tris[f as usize];
                 t.1[t.0.iter().position(|k| *k == u).unwrap()]
             };
-            // qui passa un confine: il vertice resta
-            let first = mine(ring[0]);
-            if ring.iter().any(|f| {
-                let c = mine(*f);
-                !c.pure() || c.main() != first.main()
-            }) {
-                continue;
-            }
+            // qui passa un confine
+            let edge = line[u as usize];
             let mut near: Vec<u32> = ring.iter().flat_map(|f| tris[*f as usize].0).filter(|k| *k != u).collect();
             near.sort_unstable();
             let whole = near.chunk_by(|a, b| a == b).all(|c| c.len() == 2);
@@ -152,6 +167,17 @@ pub fn lighten(mut mesh: Mesh, slack: f32) -> Mesh {
                 let e = e.at(to.as_dvec3()).max(0.0);
                 if e > limit || best.as_ref().is_some_and(|b| b.0 <= e) {
                     continue;
+                }
+                if edge {
+                    // il confine deve continuare dritto dall'altra parte
+                    let (from, d) = (spot[u as usize], to - spot[u as usize]);
+                    let on = near.iter().filter(|k| line[**k as usize]).any(|k| {
+                        let b = spot[*k as usize] - from;
+                        b.dot(d) < -0.86 * b.length() * d.length() && b.cross(d).length() < (b - d).length() * slack * 1.5
+                    });
+                    if !line[v as usize] || !on {
+                        continue;
+                    }
                 }
                 // due vicini in comune, non di più, o la superficie si pizzica
                 let common = near
@@ -179,14 +205,27 @@ pub fn lighten(mut mesh: Mesh, slack: f32) -> Mesh {
                         if a.dot(b) < 0.90 * a.length() * b.length() || b.length() < long * 0.10 {
                             return None;
                         }
-                        around(v)
-                            .iter()
-                            .map(|g| {
-                                let t = &tris[*g as usize];
-                                t.1[t.0.iter().position(|k| *k == v).unwrap()]
-                            })
+                        let there = around(v).iter().map(|g| {
+                            let t = &tris[*g as usize];
+                            t.1[t.0.iter().position(|k| *k == v).unwrap()]
+                        });
+                        let near = |w: &Corner| w.nor.dot(c[k].nor) > 0.90 && (w.col[3] - c[k].col[3]).abs() < 0.24;
+                        if edge {
+                            let old = c[k].seen(&c[k].col)?;
+                            return there
+                                .filter(near)
+                                .filter_map(|w| {
+                                    let m = w.seen(&c[k].col)?;
+                                    let gap: f32 = (0..3).map(|n| (m[n] - old[n]).abs()).sum();
+                                    let col = [c[k].col[0], c[k].col[1], c[k].col[2], w.col[3]];
+                                    (gap < 0.5).then_some((gap - w.nor.dot(c[k].nor), Corner { col, uv: [m[1], m[2]], ..w }))
+                                })
+                                .min_by(|x, y| x.0.total_cmp(&y.0))
+                                .map(|w| (f, k, w.1));
+                        }
+                        there
                             .filter(|w| w.pure() && w.main() == c[k].main())
-                            .filter(|w| w.nor.dot(c[k].nor) > 0.90 && (w.col[3] - c[k].col[3]).abs() < 0.24)
+                            .filter(near)
                             .max_by(|x, y| x.nor.dot(c[k].nor).total_cmp(&y.nor.dot(c[k].nor)))
                             .map(|w| {
                                 // i tre materiali devono restare quelli del triangolo

@@ -967,11 +967,11 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
             side(vec3(-0.08, -0.56, -0.05), vec3(0.13, 0.04, 0.10), 0.0125, matches!(l, ApronL | FlapL))
         }
         Censer => (vec3(-0.10, -0.38, -0.10), vec3(0.10, 0.04, 0.10), 0.0095),
-        ArmL | ArmR => (vec3(-0.15, -0.44, -0.15), vec3(0.15, 0.13, 0.15), 0.0110),
+        ArmL | ArmR => (vec3(-0.15, -0.44, -0.15), vec3(0.15, 0.13, 0.15), 0.0125),
         ForeL | ForeR => (vec3(-0.15, -0.32, -0.15), vec3(0.15, 0.11, 0.18), 0.011),
         HandL | HandR => (vec3(-0.10, -0.21, -0.11), vec3(0.10, 0.09, 0.10), 0.009),
-        LegL | LegR => side(vec3(-0.18, -0.57, -0.19), vec3(0.24, 0.16, 0.18), 0.0125, l == LegL),
-        ShinL | ShinR => (vec3(-0.16, -0.52, -0.17), vec3(0.16, 0.11, 0.19), 0.0115),
+        LegL | LegR => side(vec3(-0.18, -0.57, -0.19), vec3(0.24, 0.16, 0.18), 0.0140, l == LegL),
+        ShinL | ShinR => (vec3(-0.16, -0.52, -0.17), vec3(0.16, 0.11, 0.19), 0.0128),
         FootL | FootR => (vec3(-0.13, -0.14, -0.16), vec3(0.13, 0.11, 0.14), 0.0100),
         ToeL | ToeR => (vec3(-0.12, -0.14, -0.15), vec3(0.12, 0.05, 0.04), 0.0090),
         WingL | WingR => side(vec3(-0.12, -0.54, -0.07), vec3(0.42, 0.24, 0.11), 0.013, l == WingL),
@@ -983,7 +983,7 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
     (lo * k, hi * k, v * k.max_element().sqrt())
 }
 /// Di quanto si può spostare la superficie alleggerendola, in metri.
-pub const SLACK: f32 = 0.0016;
+pub const SLACK: f32 = 0.0024;
 /// Modello di un pezzo.
 pub fn limb(l: Limb) -> Grid {
     let (lo, hi, v) = bounds(l);
