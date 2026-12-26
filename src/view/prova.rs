@@ -2095,8 +2095,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             if arm == Arm::Scraper {
                 // prima una raffica di colpi leggeri, poi la carica nel mucchio finché dura il fiato
                 let beat = f % 400;
-                fire = (30..170).contains(&beat);
-                heavy = beat > 176;
+                fire = (30..130).contains(&beat);
+                heavy = beat > 136;
                 mv = if fire { Vec2::Y } else { Vec2::ZERO };
                 let close: Vec<Vec3> = foes.iter().copied().filter(|c| c.distance(p) < 12.0).collect();
                 if heavy && !close.is_empty() {
@@ -2116,8 +2116,10 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 near = foes.iter().filter(ahead).copied().min_by(|a, b| far(a).total_cmp(&far(b))).or(near);
             }
             if let Some(near) = near {
+                // la carica va dritta: la direzione è quella che aveva partendo
                 let to = l.orda.unwrap_or(near);
-                target = to.lerp(near, 0.10);
+                let on = v.sim.players[0].kit.push.is_some();
+                target = if on { p + (to - p).with_y(0.0).normalize_or(Vec3::NEG_Z) * 9.0 } else { to.lerp(near, 0.10) };
                 l.orda = Some(target);
                 if arm != Arm::Scraper {
                     fire = f > 30 && target.distance(near) < 3.0 && (arm == Arm::Boiler || f % 6 < 3);
