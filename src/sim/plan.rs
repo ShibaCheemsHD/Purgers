@@ -3,9 +3,9 @@
 //! Qui ci sono solo numeri. Le coordinate sono in metri dal centro del nido, con l'ingresso principale verso +y;
 //! `Plan::turn` le gira. Riempire le stanze è compito di `nest.rs`.
 use super::lair::Lid;
+use super::throat::{GREAT, PLAIN, SMALL};
 use super::nest::Kind;
 use super::soil::Dig;
-use super::throat::{GREAT, PLAIN, SMALL};
 use bevy::math::{Vec2, vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -108,11 +108,7 @@ impl Kind {
                     (7, 330.0, SMALL),
                 ],
                 free: vec![],
-                hills: vec![
-                    (vec2(-42.0, 32.0), 19.0, 4.5),
-                    (vec2(84.0, 48.0), 15.0, 3.6),
-                    (vec2(-66.0, -52.0), 17.0, 4.0),
-                ],
+                hills: vec![(vec2(-42.0, 32.0), 19.0, 4.5), (vec2(84.0, 48.0), 15.0, 3.6), (vec2(-66.0, -52.0), 17.0, 4.0)],
                 spin: 0.0,
             },
             // la carcassa di una bestia: cranio, navata di costole alte tredici metri, tre spiazzi, la coda

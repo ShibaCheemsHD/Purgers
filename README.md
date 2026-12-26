@@ -4,8 +4,8 @@ Un angelo della compagnia di pulizie parte dal deposito, si butta in una zona ge
 
 ## Come si gioca
 
-1. **Menu**: inizia partita, opzioni, chiudi il gioco. Frecce e Invio, oppure il mouse.
-2. **Deposito**: il tavolo mostra la prossima zona in miniatura (E ne sceglie un'altra); al banco dei miracoli si preparano le quattro cartucce (due elementi, e per ognuna primo attacco e Piaga); la porta gialla e nera porta al campo prova; saltando nella botola comincia il turno.
+1. **Menu**: inizia partita, comandi, opzioni, chiudi il gioco. Frecce e Invio, oppure il mouse; le barre delle opzioni si trascinano.
+2. **Deposito**: ogni postazione si apre con E. Il tavolo mostra la mappa della prossima zona e permette di sceglierne un'altra; la rastrelliera spiega le tre armi; al banco dei miracoli si preparano i due elementi e il primo pezzo di ognuna delle quattro cartucce; la porta gialla e nera porta al campo prova; ci si butta nella botola per partire.
 3. **Turno**: quattro nidi sparsi su una mappa di 280 metri. Bastano due nidi purificati; il montacarichi si chiama con E e arriva dopo un minuto. Tre ricambi prima di perdere il turno. Il secondo attacco di ogni cartuccia si trova in giro: uno nel cantiere vicino a dove si atterra, uno in fondo a ogni nido. Un nido purificato lascia un Anello, che apre un posto in più. Ogni miracolo consuma Grazia, la barra sopra le cartucce: elemento, attacchi e Piaga ne alzano insieme il consumo e la ricarica, in base alla potenza. La Grazia torna piano da sola e molto più in fretta uccidendo con le armi; i nemici uccisi dai soli miracoli non ne danno.
 
 Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
@@ -24,19 +24,22 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
 | T | in turno: chiama dal cielo la stazione che riempie le scorte e cura (la prima dopo un minuto, poi ogni tre); schiaccia chi ci sta sotto |
 | E | nel deposito usa ciò che hai davanti, nel turno apre le casse di munizioni e chiama il montacarichi |
-| Esc | pausa |
+| Tab | in turno: mappa della zona e miracoli montati; il gioco non si ferma |
+| Esc | pausa, o chiude il foglio aperto |
 | 8 | campo prova: ricomincia davanti al prossimo nido (grembo, ossario, cripta) |
 | 4 / 5 / 6 / 7 | campo prova: nemici fermi / branco / sciame / rigattiere |
 | F1 / F2 / F5 | campo prova: tutti fermi / tutti all'attacco / ricomincia |
-| V / B | stile grafico / tratto |
-| H | nascondi i comandi |
+| V / B | campo prova: stile grafico / tratto |
+| H | campo prova: nascondi i comandi |
+
+I tasti di movimento e azione si cambiano dal menu, alla voce Comandi.
 
 ## Com'è fatto
 
 - `src/sim`: il gioco vero, a passo fisso, senza grafica. Riceve `Input` per ogni giocatore e produce eventi. È separato apposta per il futuro co-op.
   - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `miracle.rs` miracoli: aureola, ruoli, elementi, pezzi, Piaghe, reazioni · `giant.rs` nemici ingigantiti da Golia · `shift.rs` zona generata, turno, montacarichi · `depot.rs` deposito · `tests.rs` prove
 - `src/view`: disegno, telecamera, particelle, suoni, scritte. Legge la simulazione e basta.
-  - `flow.rs` giro del gioco, menu, opzioni, rapporto · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo · `opts.rs` opzioni salvate
+  - `flow.rs` giro del gioco e cosa fa ogni voce · `sheet.rs` menu, opzioni, fogli del deposito, rapporto · `hud.rs` schermo in partita · `chart.rs` mappa e posti da indicare (`places`) · `ui.rs` e `panel.wesl` colori, caratteri e superfici comuni · `icons.rs` segni disegnati nel codice · `opts.rs` opzioni e tasti salvati · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo
 
 Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un pezzo nuovo di un miracolo è una voce di `Piece` e il suo ramo in `plan`, in `src/sim/miracle.rs`; lì in cima ci sono anche i tempi dell'aureola (`CLOSE`, `BEAT`, `WEAK`, `REFUND`). I costi dei miracoli sono `Element::worth`, `Piece::cost` e `Plague::cost`: `cargo test --release misura_quanto -- --ignored --nocapture` rimisura la potenza da cui vengono. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
 
@@ -47,6 +50,7 @@ cargo run --release                                        # sul proprio sistema
 cargo build --release --target x86_64-pc-windows-gnu       # Windows, da Linux con mingw-w64
 cargo test                                                 # prove della simulazione
 cargo run -- --prova deposito cartella                       # copione automatico che salva immagini
+cargo run -- --prova schermate cartella                      # tutti i menu e i fogli; `interfaccia` per lo schermo in partita
 cargo run -- --prova miracoli cartella --nido 3           # un miracolo dall'impronta alla fine, da 0 a 7
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
