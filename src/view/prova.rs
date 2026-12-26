@@ -127,6 +127,11 @@ fn from() -> u32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--da").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0) / 2 * 2
 }
+/// `--ogni n`: quanti fotogrammi saltare; di solito due, così un video va a trenta al secondo.
+fn every() -> usize {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(2)
+}
 impl Script {
     /// Dove scrivere il sonoro, e se è ora.
     pub fn reel(&self) -> (String, bool) {
@@ -239,11 +244,11 @@ pub fn from_args() -> Option<Script> {
             (0..super::forge::LIST.len() as u32).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 20 + 4 * k).collect()
         }
         // si entra nel nido e lo si attraversa, stanza dopo stanza
-        "volo" => (40..=440).collect(),
+        "volo" => (40..=400).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
-    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(2).collect());
+    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(every()).collect());
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
 }
@@ -1136,7 +1141,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             static TRACK: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
             let sim = &v.sim;
             let track = TRACK.get_or_init(|| track(sim, nest()));
-            let u = (f.saturating_sub(40) as f32 * 0.5).min(track.len() as f32 - 20.0);
+            let u = (f.saturating_sub(40) as f32 * 0.56).min(track.len() as f32 - 20.0);
             let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
             l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
         }
@@ -1863,7 +1868,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
     let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia") { 2 } else { 6 };
-    let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
+    let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {

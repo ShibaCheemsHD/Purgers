@@ -764,7 +764,8 @@ pub fn maw() -> Grid {
                 // un anello d'osso dentro le labbra
                 _ if vec2(r - lip, q.z).length() < 0.20 => mat::BONE,
                 _ if q.y < 0.25 + 0.12 * (q.x * 5.0).sin() => mat::FILTH,
-                _ if r < lip - 0.22 => mat::MAW,
+                // la gola si scurisce solo in fondo: da vicino le labbra sono carne
+                _ if r < lip - 0.22 && q.z < -0.55 => mat::MAW,
                 _ if crack(vec2(a * 2.5, q.z * 2.0), 76) < 0.10 => mat::VEIN,
                 m => m,
             };
