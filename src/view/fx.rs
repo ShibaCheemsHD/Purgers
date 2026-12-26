@@ -647,12 +647,44 @@ pub fn spawn(
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
             Ev::Hand(s) => palm(&mut spray, &mut look, &view, s),
+            Ev::Spring(s) => gush(&mut spray, &mut look, &view, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
                 spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
             }
             Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
+        }
+    }
+}
+
+/// Il tappo di terra che salta, e la prima ondata d'acqua.
+fn gush(spray: &mut Spray, look: &mut Look, view: &View, s: &crate::sim::spring::Sign) {
+    use crate::sim::spring::{BURST, Sign, WET};
+    let soil = &view.sim.soil;
+    let earth = dust() * vec4(1.05, 0.84, 0.62, 1.0);
+    let up = Vec3::Y;
+    match *s {
+        Sign::Call { at } => {
+            spray.c.ring(at + up * 0.1, up, BURST, 0.7, vec4(0.5, 1.7, 1.8, 1.0));
+            look.shake_at(at, 0.4);
+        }
+        Sign::Burst { at } => {
+            spray.light(at + up * 5.0, Color::srgb(0.62, 0.95, 1.0), 45_000_000.0, 0.8);
+            spray.c.glow(at + up * 3.0, 14.0, 0.25, vec4(0.9, 2.4, 2.6, 1.0));
+            spray.c.ring(at + up * 0.5, up, WET, 0.75, vec4(0.7, 1.7, 1.8, 1.0));
+            spray.c.stamp(Kind::Crack, at + up * 0.1, soil.normal(at), 8.0, 25.0, vec4(0.8, 2.6, 2.8, 1.0));
+            spray.skirt(at, 34, 20.0, 2.6, earth);
+            spray.skirt(at, 24, 13.0, 3.2, vapour() * 1.6);
+            for _ in 0..70 {
+                let out = spray.s().with_y(0.0);
+                let v = out * (2.0 + 9.0 * spray.r()) + up * (10.0 + 18.0 * spray.r());
+                let (size, life) = (0.10 + 0.65 * spray.r().powi(3), 2.4 + 2.0 * spray.r());
+                let m = if spray.r() < 0.7 { mat::ROCK } else { mat::CONCRETE };
+                spray.bit(at + out * 3.0 + up * 0.6, m, v, size, life);
+            }
+            look.shake(1.7);
+            look.freeze(0.07);
         }
     }
 }

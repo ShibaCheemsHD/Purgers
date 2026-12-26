@@ -224,6 +224,8 @@ pub fn from_args() -> Option<Script> {
         "banco" => vec![40, 60, 90],
         // un miracolo, scelto con `--nido n`: l'aureola che si stringe, il lancio, ciò che resta
         // la Mano in una zona vera: da chi la chiama, poi di fianco
+        // la Sorgente sotto un'orda, poi chi la chiama ci salta dentro
+        "sorgente" => vec![90, 118, 124, 132, 150, 190, 240, 320, 420, 560],
         "mano" | "manolato" => vec![130, 212, 230, 290, 330, 370, 420, 470, 540],
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
@@ -281,7 +283,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "mano" | "manolato" => {
+                "mano" | "manolato" | "sorgente" => {
                     use crate::sim::outpost::Spot;
                     let zone = crate::sim::shift::Zone::roll(1 + nest() as u32);
                     let stop = std::sync::atomic::AtomicBool::new(false);
@@ -948,6 +950,37 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
     let (mut heavy, mut dash, mut reload, mut halo) = (false, false, false, false);
     let (mut mv, mut sprint, mut jump) = (Vec2::ZERO, false, false);
     match s.name.as_str() {
+        "sorgente" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            if f == 2 {
+                v.sim.players[0].hp = 24.0;
+                for k in 0..60 {
+                    let (a, b) = (k as f32 * 2.4, (k as f32 * 0.618).fract());
+                    let r = 13.0 + 13.0 * b;
+                    let p = on(&v, a.sin() * r, a.cos() * r);
+                    let face = (at.x - p.x).atan2(at.z - p.z);
+                    if k % 6 == 0 {
+                        v.sim.spawn_flayed(p, face, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(p, face, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            v.sim.players[0].hp = v.sim.players[0].hp.max(12.0);
+            // accerchiato: se la chiama sotto i piedi, vola, e spara dall'alto
+            if f == 36 {
+                v.sim.call_spring(at + turn * vec3(0.0, 0.0, -1.2));
+            }
+            arm = Arm::Boiler;
+            let p = v.sim.players[0].pos;
+            let near = v.sim.pack.iter().map(|e| e.center()).filter(|q| q.distance(p) < 24.0);
+            target = near.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap_or(on(&v, 0.0, 20.0));
+            fire = f > 20 && !(118..135).contains(&f);
+        }
         "mano" | "manolato" => {
             static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
             let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
@@ -1804,9 +1837,8 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
 
 /// Si disegna solo ciò che finisce in un'immagine: senza scheda grafica è quasi tutto il tempo che ci vuole.
 fn blink(s: Res<Script>, mut cam: Query<&mut Camera, With<super::Cam>>) {
-    // qualche fotogramma prima, perché i materiali nuovi abbiano il tempo di prepararsi
-    let early = if film().is_some() { 0 } else { 2 };
-    let on = s.frame < 20 || s.shots.iter().any(|f| (s.frame..=s.frame + early).contains(f));
+    // qualche fotogramma prima: i materiali nuovi si preparano, e l'elenco delle luci cresce solo tra fotogrammi di fila
+    let on = s.frame < 20 || s.shots.iter().any(|f| (s.frame..=s.frame + 2).contains(f));
     cam.iter_mut().filter(|c| c.is_active != on).for_each(|mut c| c.is_active = on);
 }
 fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, mut exit: MessageWriter<AppExit>) {

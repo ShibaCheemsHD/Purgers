@@ -282,6 +282,7 @@ pub fn play(
             Ev::Pop(p) => all.push(at(Cue::Burst, *p, 1.0)),
             Ev::Miracle(s) => wonder(s, &mut all),
             Ev::Hand(s) => palm(s, sim.tick, &mut all),
+            Ev::Spring(s) => gush(s, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
@@ -441,6 +442,26 @@ pub fn play(
 }
 
 /// I suoni dei miracoli.
+/// La Sorgente: la terra che brontola, il tappo che salta, l'acqua.
+fn gush(s: &crate::sim::spring::Sign, all: &mut Vec<Say>) {
+    use crate::sim::spring::{SWELL, Sign};
+    match *s {
+        Sign::Call { at: p } => {
+            all.push(here(Cue::Bell, 0.9).speed(0.84));
+            all.push(at(Cue::Groan, p, 1.2).speed(0.5));
+            all.push(at(Cue::Crumble, p, 0.9).speed(0.6).wait(SWELL * 0.5));
+        }
+        Sign::Burst { at: p } => {
+            all.push(here(Cue::Boom, 1.0).speed(0.7));
+            all.push(at(Cue::Gulp, p, 1.4).speed(0.5));
+            all.push(at(Cue::El(Element::Water as u8, true), p, 1.5).speed(0.6));
+            for k in 1..6 {
+                let wait = k as f32 * 1.0;
+                all.push(at(Cue::El(Element::Water as u8, false), p, 0.8 - 0.1 * k as f32).speed(0.7).wait(wait));
+            }
+        }
+    }
+}
 /// La Mano: suoni che ci sono già, scesi di due ottave.
 fn palm(s: &crate::sim::hand::Sign, tick: u32, all: &mut Vec<Say>) {
     use crate::sim::hand::Sign;

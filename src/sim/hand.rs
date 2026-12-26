@@ -503,7 +503,7 @@ impl World {
         // le dita guardano chi l'ha chiamata
         let right = Vec3::Y.cross(dir);
         let on = move |p: Vec3| vec2((p - at).dot(right), (p - at).dot(dir));
-        self.gash(h, at, 18.0, |p| {
+        self.gash(&mut h.scar, at, 18.0, |p| {
             let q = on(vec3(p.x, 0.0, p.y));
             let d = print(q);
             // verso chi l'ha chiamata è una rampa senza argine: ci si affaccia sul solco, e ci si scende
@@ -571,7 +571,7 @@ impl World {
         let (at, dir, lat, base) = (h.at, h.dir, side(h.dir), h.base);
         if self.tick.is_multiple_of(3) {
             let step = (at - was).length() * 3.0;
-            self.gash(h, at + lat * OFF, 13.5, |p| {
+            self.gash(&mut h.scar, at + lat * OFF, 13.5, |p| {
                 let d = vec3(p.x, at.y, p.y) - at;
                 let (along, across) = (d.dot(dir), d.dot(lat) - OFF);
                 // le nocche lasciano righe sul fondo
@@ -645,12 +645,15 @@ impl World {
             seen.insert(foe.id, self.tick);
             n += 1;
             self.fling(foe, v, out);
-            self.harm(foe, dmg, v.normalize_or(Vec3::Y), v.length().min(16.0), out);
+            // senza danno è solo un volo: a ferirlo ci penserà la caduta
+            if dmg > 0.0 {
+                self.harm(foe, dmg, v.normalize_or(Vec3::Y), v.length().min(16.0), out);
+            }
         }
         n
     }
     /// Lancia un detrito.
-    fn kick(&mut self, c: usize, v: Vec3) {
+    pub(super) fn kick(&mut self, c: usize, v: Vec3) {
         let c = &mut self.chunks[c];
         self.phys.bodies[c.rb].set_linvel(v, true);
         c.vel = v;
@@ -661,7 +664,7 @@ impl World {
         out.hurt.clear();
     }
     /// Porta via da ogni struttura ciò che sta dentro `inside`; il resto resta in piedi, se ci riesce.
-    fn gouge(
+    pub(super) fn gouge(
         &mut self,
         at: Vec3,
         r: f32,
@@ -694,11 +697,11 @@ impl World {
         self.wake(at);
     }
     /// Scava la terra attorno a `at` e aggiorna tutto ciò che la legge: fisica, strade, sporco, ciò che ci sta sopra.
-    fn gash(&mut self, h: &mut Hand, at: Vec3, r: f32, f: impl Fn(Vec2) -> (f32, f32)) {
+    pub(super) fn gash(&mut self, scar: &mut Scar, at: Vec3, r: f32, f: impl Fn(Vec2) -> (f32, f32)) {
         // un mondo tutto piatto ha una lastra sola: va rifatta a riquadri
         let slab = self.soil.flat();
         let (lo, hi) = (vec2(at.x, at.z) - r, vec2(at.x, at.z) + r);
-        self.soil.gash(&mut h.scar, lo, hi, f);
+        self.soil.gash(scar, lo, hi, f);
         if slab {
             return self.lay();
         }

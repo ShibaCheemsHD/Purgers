@@ -24,6 +24,7 @@ mod scene;
 mod sheet;
 mod skin;
 mod sound;
+mod spring;
 mod style;
 mod suit;
 mod supply;
@@ -286,7 +287,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, burst::weave).chain(),
+                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),

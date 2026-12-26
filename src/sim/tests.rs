@@ -3596,3 +3596,31 @@ fn misura_mano() {
         println!("MANO con {n} nemici: passo peggiore prima {calm:.1} ms, durante {worst:.1} ms; ne restano {left}");
     }
 }
+
+#[test]
+fn sorgente_lancia_e_cura() {
+    let mut w = world();
+    w.clear();
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let at = w.players[0].pos;
+    w.players[0].hp = 20.0;
+    for k in 0..8 {
+        let a = k as f32 * 0.785;
+        w.spawn_flayed(at + vec3(a.sin(), 0.0, a.cos()) * 5.0, 0.0, Mode::Dummy);
+    }
+    w.spawn_flayed(at + Vec3::X * 25.0, 0.0, Mode::Dummy);
+    w.call_spring(at);
+    let (mut me, mut them) = (0.0f32, 0.0f32);
+    for _ in 0..(60.0 * (spring::SWELL + spring::RAIN + 2.0)) as usize {
+        w.step(&[idle()]);
+        me = me.max(w.players[0].pos.y);
+        them = w.pack.iter().map(|f| f.center().y).fold(them, f32::max);
+        assert!(w.players[0].hp >= 20.0, "la cura non deve ferire");
+    }
+    check(&w);
+    println!("SORGENTE: chi gioca sale a {me:.1} m, i nemici a {them:.1} m, vita {:.0}", w.players[0].hp);
+    assert!(me > 5.0 && them > 6.0);
+    assert!(w.players[0].hp > 85.0);
+    assert!(w.soil.at(at) < -1.5, "resta la buca");
+    assert!(w.pack.iter().any(|f| f.pool > 0.0 && f.pos.x > at.x + 20.0), "quello lontano è vivo");
+}

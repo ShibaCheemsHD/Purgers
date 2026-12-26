@@ -26,6 +26,7 @@ pub mod prop;
 pub mod shift;
 pub mod site;
 pub mod soil;
+pub mod spring;
 mod stand;
 pub mod supply;
 pub mod swarm;
@@ -259,6 +260,7 @@ pub enum Ev {
     Miracle(miracle::Sign),
     /// La Mano, e gli altri miracoli giganti.
     Hand(hand::Sign),
+    Spring(spring::Sign),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -521,6 +523,7 @@ pub struct World {
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
+    pub springs: Vec<spring::Spring>,
     pub soil: Soil,
     pub paths: path::Paths,
     /// Meta del giocatore automatico: le strade portano anche lì.
@@ -621,6 +624,7 @@ impl World {
             shift: None,
             fence: None,
             hands: vec![],
+            springs: vec![],
             soil: Soil::default(),
             paths: Default::default(),
             beacon: None,
@@ -897,6 +901,7 @@ impl World {
         }
         self.run_miracles(&mut out);
         self.run_hands(inputs, &mut out);
+        self.run_springs(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);

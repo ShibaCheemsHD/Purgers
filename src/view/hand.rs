@@ -12,7 +12,7 @@ pub struct Ember;
 pub struct Sun;
 
 /// Striscia da `a` a `b` larga `r`, girata verso chi guarda.
-fn strip(c: &mut Cloud, eye: Vec3, kind: Kind, a: Vec3, b: Vec3, r: f32, color: Vec4, age: f32) {
+pub fn strip(c: &mut Cloud, eye: Vec3, kind: Kind, a: Vec3, b: Vec3, r: f32, color: Vec4, age: f32) {
     let (mid, x) = ((a + b) * 0.5, (b - a) * 0.5);
     let y = x.cross(eye - mid).normalize_or(Vec3::X) * r;
     c.cards.push(Card { kind, at: mid, x, y, color, age, heat: x.length() / r, seed: 0.37 });
