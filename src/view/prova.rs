@@ -167,7 +167,7 @@ pub fn from_args() -> Option<Script> {
         // un gruppo che pascola, si accorge di chi gioca, e poi decide ognuno per sé
         "caccia" => (6..960).step_by(4).collect(),
         // zampe spezzate, corpo consumato: lo stesso branco, ridotto male
-        "feriti" => (6..720).step_by(4).collect(),
+        "feriti" => (62..720).step_by(4).collect(),
         // il Rigattiere corazzato vede chi gioca, avverte e gli scaglia i pezzi
         "sassata" => (6..600).step_by(4).collect(),
         "pulce" => vec![48, 54, 60, 66, 72],
@@ -496,7 +496,7 @@ pub fn plugin(app: &mut App) {
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
             if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata") {
                 for (from, power, shadow_maps_enabled) in
-                    [(vec3(5.0, 17.0, 16.0), 26.0e6, true), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
+                    [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
                     let color = Color::srgb(1.0, 0.86, 0.66);
                     let (inner_angle, outer_angle) = (0.7, 1.0);
@@ -1426,15 +1426,24 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             l.fixed = Some((at, 0.95));
             v.sim.players[0].hp = 100.0;
             target = p + vec3(0.0, 0.8, -10.0);
-            if s.name == "feriti" && (90..150).contains(&f) && f % 6 == 0 {
-                // uno perde le zampe di un lato, un altro quasi tutta la carne; il terzo resta intero
-                let hits = [Bit::Low(0), Bit::Low(2), Bit::Body];
-                let k = (f / 6 % 3) as usize;
-                let from = p + Vec3::Y * 1.5;
-                if let Some(b) = v.sim.pack.get(k / 2).and_then(|e| e.part(hits[k])) {
-                    let to = b.pose.transform_point(if k < 2 { vec3(0.0, -0.3, 0.0) } else { Vec3::ZERO });
-                    v.sim.test_shot(from, (to - from).normalize(), &SLUG);
+            if s.name == "feriti" && (100..260).contains(&f) && f % 5 == 0 {
+                // uno perde due zampe dello stesso lato, un altro quasi tutta la carne; il terzo resta intero
+                let next = v.sim.pack.iter().enumerate().find_map(|(i, e)| match i {
+                    0 => [0, 2].into_iter().find(|&k| e.leg(k) > 0.6).map(|k| (i, Bit::Low(k), -0.3, e.pos)),
+                    1 if e.pool > 0.4 => Some((i, Bit::Body, 0.0, e.pos)),
+                    _ => None,
+                });
+                if let Some((i, bit, y, at)) = next {
+                    v.sim.test_wound(i, bit, vec3(0.0, y, 0.0), (at - p).normalize(), &BURST);
                 }
+            }
+            if s.name == "sassata" {
+                // dopo l'avviso gli va incontro lo stesso
+                let base = vec3(-3.0, 0.0, 12.0);
+                let at = Transform::from_translation(base + vec3(6.0, 6.5, 5.0))
+                    .looking_at(base + vec3(0.6, 0.3, -5.5), Vec3::Y);
+                l.fixed = Some((at, 0.95));
+                mv = if (150..290).contains(&f) { Vec2::Y } else { Vec2::ZERO };
             }
         }
         "branco" => {

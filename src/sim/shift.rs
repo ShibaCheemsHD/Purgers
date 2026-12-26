@@ -264,6 +264,11 @@ impl World {
         w.stash(vec3(zone.land.x, 0.0, zone.land.y), &yards, zone.seed);
         super::supply::warm();
         w.stock(&yards);
+        // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra
+        for (k, side) in [-1.0, 1.0].into_iter().enumerate() {
+            let at = zone.lift + Vec2::new(7.0 * side, 2.0);
+            w.leave_box(w.soil.on(vec3(at.x, 0.0, at.y)), k as f32 * 2.6 + 0.3);
+        }
         let (to, zone_land) = (zone.lift - zone.land, zone.land);
         for (i, p) in w.players.iter_mut().enumerate() {
             p.pos = vec3(zone.land.x + 1.6 * i as f32, HIGH, zone.land.y);

@@ -75,6 +75,8 @@ pub enum Cue {
     Chime,
     /// Una chiazza di sporco che salta via: come `Chime`, la variante è la nota.
     Pop,
+    /// Una pulce che scoppia di vapore: ne arrivano a raffica, quindi è corto e asciutto.
+    Burst,
     Flame,
     Bell,
     Winch,
@@ -133,6 +135,7 @@ pub fn spec(c: Cue) -> (usize, f32) {
         Purify => (1, 1.0),
         Chime => (8, 0.30),
         Pop => (10, 0.85),
+        Burst => (7, 0.62),
         Splash => (3, 0.95),
         Slam => (3, 1.0),
         Flame => (4, 0.28),
@@ -221,6 +224,7 @@ pub fn all() -> Vec<Cue> {
         LoopArc,
         LoopHum,
         LoopScrape,
+        Burst,
         Pop,
         Splash,
         Trill,
@@ -1058,6 +1062,21 @@ fn paint(c: Cue, k: usize, seed: u32) -> Tape {
             }
             // l'aria pulita dopo, più lunga quando la serie è alta
             s.hiss(0.06, High, Glide(5200.0, 8800.0, 9.0), 0.012, 0.030 + 0.008 * k as f32, 0.22);
+            s
+        }
+        Burst => {
+            // il guscio che cede, il ventre che scoppia, uno sbuffo: tutto in due decimi
+            let mut s = n(0.34);
+            let k = 0.86 + 0.29 * s.r.f();
+            s.click(0.0, 1.3);
+            s.thump(0.0, Glide(330.0 * k, 88.0 * k, 46.0), 0.034, 1.2, 2.2);
+            s.squelch(0.002, 0.07, 1.0);
+            s.hiss(0.004, High, Glide(2600.0 * k, 6800.0, 16.0), 0.002, 0.032, 0.8);
+            for _ in 0..4 {
+                let (t, hz) = (0.05 + 0.13 * s.r.f(), 420.0 + 900.0 * s.r.f());
+                s.drop(t, hz, 0.010, 0.30);
+            }
+            s.press(1.4);
             s
         }
         Splash => {

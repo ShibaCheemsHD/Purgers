@@ -606,6 +606,19 @@ pub fn spawn(
                 look.shake_at(*p, 0.20);
                 look.freeze(0.040);
             }
+            Ev::Pop(p) => {
+                // breve e leggero: ne arrivano molti di fila, e la catena deve leggersi scoppio per scoppio
+                let eye = (look.view().translation - *p).normalize_or(Vec3::Y);
+                spray.c.ring(*p, eye, 1.15, 0.15, vec4(2.6, 1.5, 0.9, 0.9));
+                for _ in 0..6 {
+                    let v = spray.c.any() * 4.2 + Vec3::Y * 0.8;
+                    spray.steam(*p, v, 0.45, 0.38);
+                }
+                spray.c.blood(*p, Vec3::Y, 9, 4.8, rgb(GORE, 1.0));
+                spray.c.sparks(*p, Vec3::Y, 5, 6.0, 5.0, spark());
+                spray.light(*p, Color::srgb(1.0, 0.62, 0.35), 160_000.0, 0.10);
+                look.shake_at(*p, 0.10);
+            }
             Ev::Wing(p) => {
                 spray.skirt(*p + Vec3::Y * 0.1, 11, 5.5, 0.55, dust());
                 spray.c.ring(*p + Vec3::Y * 0.10, Vec3::Y, 1.9, 0.24, vec4(1.2, 1.1, 0.9, 0.7));
