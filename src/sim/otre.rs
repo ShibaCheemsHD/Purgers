@@ -2,18 +2,20 @@
 //! attorno in cerchi sempre più stretti, si gonfia, fa luce e schizza verso il nido più vicino: se ci arriva, da lì parte
 //! un'orda. Se non c'è più un nido da avvisare, si butta addosso a chi gioca e scoppia.
 
-use super::flayed::{damp, flat, meat, strands};
+use super::flayed::{damp, flat, strands};
 use super::gait::{dice, drift};
 use super::mind::Mind;
 use super::model::{self, add, blend, cap, ell, horn};
-use super::voxel::{Grid, mat};
+use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Mode, Out, Rng, Shot, Snd, World};
-use bevy::math::{Quat, Vec3, vec3};
+use bevy::math::{IVec3, Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
-const VOX: f32 = model::VOX * 0.5;
+/// Quanto è grande rispetto alle misure con cui è disegnato: deve leggersi a venti metri.
+const BIG: f32 = 1.6;
+const VOX: f32 = model::VOX * 0.65;
 /// Attivi insieme oltre i quali gli altri restano a galleggiare.
 pub const BUSY: usize = 2;
 /// L'orda che parte dal nido: scorticati e pulci. E i nemici svegli oltre i quali se ne tagliano.
@@ -44,35 +46,70 @@ const ARM: f32 = 0.42;
 
 // ---------------------------------------------------------------------- forma
 
-/// La vescica: tesa e venata sopra, stretta sotto in un collo d'osso da cui sfiata.
-fn sack(p: Vec3, k: f32) -> (u8, f32) {
-    // più si gonfia più diventa tonda, e il collo resta com'è
-    let r = vec3(0.150, 0.170 - 0.010 * k, 0.150) * k;
-    let up = 0.10 * k;
-    let bag = ell(p, vec3(0.0, up, 0.0), r);
-    let neck = cap(p, vec3(0.0, up - r.y * 0.8, 0.0), vec3(0.0, -0.14, 0.0), 0.062, 0.040);
-    let a = p.z.atan2(p.x);
-    let mut d = blend(bag, neck, 0.05);
-    let wave = strands(a, p.y * 1.6, 7.0);
-    d -= wave * 0.006;
-    let mut out = (if d < 0.0 { meat(d * 2.0, -wave, 0.02, mat::MUSCLE) } else { mat::AIR }, d);
-    // vene accese in rilievo: gonfiandosi si allargano, e la carne in mezzo si assottiglia
-    let vein = ((a * 3.5 + (p.y / k * 16.0).sin() * 0.8).sin()).abs();
-    let wide = 0.10 + 0.30 * ((k - 1.0) / 0.85);
-    if d < 0.004 && d > -0.02 && vein < wide && p.y > -0.04 {
-        out = (if k > 1.3 { mat::EMBER } else { mat::VEIN }, d - 0.004);
+/// Quanto dista dal bordo fra due bolle vicine, su una trama irregolare: disegna una rete, mai righe.
+fn web(p: Vec3) -> f32 {
+    let c = p.floor();
+    let (mut one, mut two) = (f32::MAX, f32::MAX);
+    for i in 0..27 {
+        let o = c + vec3((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) - Vec3::ONE;
+        let h = |s| hash3(o.as_ivec3(), s);
+        let d = p.distance(o + vec3(h(1), h(2), h(3)));
+        (one, two) = if d < one { (d, one) } else { (one, two.min(d)) };
     }
-    // costole d'osso che la stringono come un cesto, e si aprono
-    for i in 0..3 {
-        let q = Quat::from_rotation_y(i as f32 * TAU / 3.0 + 0.4) * p;
-        let (lo, hi) = (vec3(0.045, -0.10, 0.0), vec3(r.x * 0.55, up + r.y * 0.98, 0.0));
-        let mid = vec3(r.x * 1.32, up - r.y * 0.15, 0.0);
-        out = add(out, mat::BONE, horn(q, lo, mid, hi, 0.019));
+    two - one
+}
+/// La vescica: gobba e raggrinzita da sgonfia, tesa e quasi trasparente da piena, stretta in un pugno di tendini.
+fn sack(p: Vec3, k: f32) -> (u8, f32) {
+    // da 0 sgonfia a 1 tesa
+    let full = (k - 1.0) / 0.85;
+    let up = 0.10 * k;
+    // tre gobbe di misura diversa: non è mai una palla
+    let lump = |x: f32, y: f32, z: f32, r: f32| {
+        let c = vec3(x, y, z) * k;
+        ell(p, c, vec3(r, r * 1.06, r) * k)
+    };
+    let mut d = blend(lump(0.012, 0.105, 0.0, 0.128), lump(-0.062, 0.150, 0.045, 0.090), 0.05 * k);
+    d = blend(d, lump(0.066, 0.075, -0.046, 0.084), 0.04 * k);
+    d = blend(d, lump(0.040, 0.190, 0.030, 0.062), 0.035 * k);
+    let neck = cap(p, vec3(0.0, -0.02 * k, 0.0), vec3(0.0, -0.15, 0.0), 0.070, 0.036);
+    d = blend(d, neck, 0.05);
+    let a = p.z.atan2(p.x);
+    let q = p / k;
+    // la carne sta in rilievo sulla rete; gonfiandosi si tira, e fra una maglia e l'altra traspare la brace
+    let net = web(q * 15.0 + vec3(3.1, 7.7, 1.3));
+    let wide = 0.62 - 0.44 * full;
+    let ridge = (1.0 - net / wide).max(0.0);
+    let fold = strands(a, p.y * 1.6, 7.0) * (1.0 - full);
+    d -= ridge.sqrt() * 0.010 + fold * 0.008;
+    let glow = ridge == 0.0 && q.y > -0.02;
+    let skin = if glow { mat::HEART } else { mat::MUSCLE };
+    let mut out = (if d < 0.0 { skin } else { mat::AIR }, d);
+    // il pugno: tendini di lunghezza diversa che la tengono da sotto e si diramano salendo
+    for i in 0..7 {
+        let h = |s| hash3(IVec3::new(i, 5, 2), s);
+        let b = i as f32 * TAU / 7.0 + 0.5 * h(1);
+        let turn = |y: f32, r: f32, w: f32| vec3((b + w).cos() * r, y, (b + w).sin() * r);
+        let tall = (0.02 + 0.13 * h(2)) * k;
+        let (lo, hi) = (turn(-0.13, 0.040, 0.0), turn(tall, 0.140 * k, 0.5 * h(3) - 0.2));
+        let mid = turn(-0.055 * k, 0.118 * k, 0.1);
+        out = add(out, mat::SINEW, horn(p, lo, mid, hi, 0.021 - 0.006 * h(4)));
+    }
+    // spuntoni come quelli dello scorticato, storti e tutti diversi, piantati nelle gobbe
+    for i in 0..6 {
+        let h = |s| hash3(IVec3::new(i, 9, 4), s);
+        let b = i as f32 * 2.4 + h(1);
+        let rise = 0.35 + 0.9 * h(2);
+        let way = vec3(b.cos() * rise.cos(), rise.sin(), b.sin() * rise.cos());
+        let root = vec3(0.0, up, 0.0) + way * 0.105 * k;
+        let long = 0.075 + 0.075 * h(3);
+        let bend = vec3(-way.z, 0.7, way.x) * 0.035;
+        out = add(out, mat::BONE, horn(p, root, root + way * long * 0.7, root + way * long * 1.1 + bend, 0.017));
     }
     // il becco da cui sfiata
     for i in 0..4 {
         let q = Quat::from_rotation_y(i as f32 * TAU / 4.0) * p;
-        out = add(out, mat::BONE, horn(q, vec3(0.034, -0.12, 0.0), vec3(0.060, -0.17, 0.0), vec3(0.022, -0.215, 0.0), 0.014));
+        let tip = vec3(0.022, -0.225, 0.0);
+        out = add(out, mat::BONE, horn(q, vec3(0.034, -0.12, 0.0), vec3(0.064, -0.17, 0.0), tip, 0.014));
     }
     out
 }
@@ -91,12 +128,19 @@ fn shapes() -> &'static [Grid; 6] {
         std::thread::scope(|s| {
             let jobs = [0, 1, 2, 3, 4, 5].map(|i| {
                 s.spawn(move || {
+                    // disegnati in piccolo, scolpiti in grande
+                    let grown = |f: &dyn Fn(Vec3) -> (u8, f32), p: Vec3| {
+                        let (m, d) = f(p / BIG);
+                        (m, d * BIG)
+                    };
                     let mut g = if i < 5 {
                         let k = SIZES[i];
-                        let w = 0.24 * k;
-                        Grid::sculpt(vec3(-w, -0.24, -w), vec3(w, 0.10 * k + 0.22 * k, w), VOX, move |p| sack(p, k))
+                        let w = 0.20 * k + 0.09;
+                        let (lo, hi) = (vec3(-w, -0.25, -w), vec3(w, 0.27 * k + 0.12, w));
+                        Grid::sculpt(lo * BIG, hi * BIG, VOX, move |p| grown(&|p| sack(p, k), p))
                     } else {
-                        Grid::sculpt(vec3(-0.07, -ARM - 0.05, -0.07), vec3(0.07, 0.04, 0.07), VOX, string)
+                        let (lo, hi) = (vec3(-0.07, -ARM - 0.05, -0.07), vec3(0.07, 0.04, 0.07));
+                        Grid::sculpt(lo * BIG, hi * BIG, VOX, move |p| grown(&string, p))
                     };
                     g.tidy();
                     g
@@ -175,11 +219,11 @@ impl Otre {
         o
     }
     pub fn center(&self) -> Vec3 {
-        self.pos + Vec3::Y * 0.12 * SIZES[self.size]
+        self.pos + Vec3::Y * 0.12 * BIG * SIZES[self.size]
     }
     /// Quanto è largo adesso.
     pub fn girth(&self) -> f32 {
-        0.17 * SIZES[self.size]
+        0.17 * BIG * SIZES[self.size]
     }
     pub fn awake(&self) -> bool {
         self.act != Act::Float
@@ -198,7 +242,7 @@ impl Otre {
         let c = self.center();
         let along = (c - o).dot(d);
         let miss = (o + d * along.max(0.0)).distance(c);
-        if miss > 1.2 || along < 0.0 {
+        if miss > 1.4 || along < 0.0 {
             return None;
         }
         let b = self.sack.as_ref()?;
@@ -268,7 +312,7 @@ impl Otre {
         }
         for k in 0..ARMS {
             let a = k as f32 * TAU / ARMS as f32 + 0.5;
-            let hip = root.transform_point(vec3(a.cos() * 0.035, -0.10, a.sin() * 0.035));
+            let hip = root.transform_point(vec3(a.cos() * 0.035, -0.10, a.sin() * 0.035) * BIG);
             // ognuno penzola in ritardo, col suo tempo
             let own = |w: u32| dice(self.id, k, 0, w);
             let sway = vec3(drift(t * 1.3, own(1) * 30.0), 0.0, drift(t * 1.1, own(2) * 30.0)) * 0.35;
@@ -393,7 +437,8 @@ impl World {
                     }
                 }
                 Act::Swell => {
-                    want = Vec3::Y * 1.6;
+                    // da bomba resta basso, all'altezza dei suoi: scoppiarlo lì conviene
+                    want = Vec3::Y * if o.live { 0.0 } else { 1.6 };
                     swell = 0.2 + 0.8 * (o.t / SWELL).min(1.0);
                     if o.t > SWELL {
                         match self.hive(o.pos) {

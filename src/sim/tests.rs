@@ -541,9 +541,22 @@ fn wait(w: &mut World, max: f32, done: impl Fn(&World) -> bool) -> f32 {
 
 #[test]
 fn pulci_circondano_e_mordono() {
-    let mut w = swarm(10);
+    let w = swarm(10);
     w.fleas.iter().for_each(|f| assert!(f.bodies().all(|b| b.grid.components().len() == 1), "frammenti sciolti"));
     println!("cubetti della pulce: {:?}", w.fleas[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
+    // il carattere dipende dal numero di nascita: si guarda la media di otto sciami, non un caso solo
+    let all: Vec<[f32; 3]> = (0..8).map(|_| ring()).collect();
+    let mean = |i: usize| all.iter().map(|a| a[i]).sum::<f32>() / all.len() as f32;
+    let (gap, near, hp) = (mean(0), mean(1), mean(2));
+    println!("SCIAME: varco medio {gap:.0} gradi, distanza media {near:.1}, vita {hp:.0} {all:.0?}");
+    assert!(gap < 110.0, "non lo circondano");
+    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
+    assert!((4.0..8.0).contains(&near), "distanza media {near}");
+    assert!(all.iter().all(|a| a[2] < 100.0), "nessuna si butta");
+}
+/// Dieci pulci attorno a chi sta fermo: varco più largo in gradi, distanza, vita dopo dodici secondi.
+fn ring() -> [f32; 3] {
+    let mut w = swarm(10);
     let (mut gap_sum, mut near) = (0.0, 0.0);
     for k in 0..12 * 60 {
         w.calm = 9.0; // niente rito
@@ -558,15 +571,7 @@ fn pulci_circondano_e_mordono() {
             near += w.fleas.iter().map(|f| f.pos.distance(p)).sum::<f32>() / a.len() as f32 / 420.0;
         }
     }
-    println!(
-        "SCIAME: varco medio {:.0} gradi, distanza media {near:.1}, vita {:.0}",
-        gap_sum.to_degrees(),
-        w.players[0].hp
-    );
-    assert!(gap_sum.to_degrees() < 110.0, "non lo circondano");
-    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
-    assert!((4.0..8.0).contains(&near), "distanza media {near}");
-    assert!(w.players[0].hp < 100.0, "nessuna si butta");
+    [gap_sum.to_degrees(), near, w.players[0].hp]
 }
 
 #[test]

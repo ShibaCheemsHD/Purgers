@@ -82,12 +82,12 @@ pub fn update(
             let long = 0.36 * o.vel.length() * far.sqrt();
             *t = Transform::from_translation(at(o) + back * long * 0.5)
                 .with_rotation(Quat::from_rotation_arc(Vec3::Y, back))
-                .with_scale(vec3(0.34 * far, long, 0.34 * far));
+                .with_scale(vec3(0.42 * far, long, 0.42 * far));
         } else {
-            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat((0.45 + 0.75 * o.full) * far));
+            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat((0.9 + 1.7 * o.full) * far));
         }
         if let Some(mut b) = beams.get_mut(&m.0) {
-            b.color = (hue(o) * k * if g.tail { 1.6 } else { 0.9 }).extend(0.0);
+            b.color = (hue(o) * k * if g.tail { 1.3 } else { 0.30 }).extend(0.0);
         }
     }
 }

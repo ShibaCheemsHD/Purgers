@@ -122,6 +122,9 @@ pub struct Look {
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
     orda: Option<Vec3>,
+    orda_way: Option<Vec3>,
+    orda_from: u32,
+    eye: Option<Vec3>,
     recoil: f32,
     trauma: f32,
     /// Quanto resta del fermo immagine, e da quanto non ce n'è uno.
@@ -236,6 +239,9 @@ impl Plugin for ViewPlugin {
             sink: 0.0,
             fixed: None,
             orda: None,
+            orda_way: None,
+            orda_from: 0,
+            eye: None,
             recoil: 0.0,
             trauma: 0.0,
             frozen: 0.0,
