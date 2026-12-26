@@ -2549,6 +2549,11 @@ fn munizioni_casse_e_stazione_in_un_turno() {
     println!("CASSE nella zona: {}", w.boxes.len());
     assert!(w.boxes.len() >= w.nests.len() + 2);
     assert!(!w.players[0].kit.endless);
+    let lift = w.shift.as_ref().unwrap().zone.lift;
+    let by = w.boxes.iter().map(|b| b.at.with_y(0.0).distance(vec3(lift.x, 0.0, lift.y)));
+    let by: Vec<f32> = by.filter(|d| *d < 14.0).collect();
+    println!("CASSE al montacarichi: {by:?}");
+    assert_eq!(by.len(), 2);
     let at = w.boxes[0].at;
     (w.players[0].pos, w.players[0].prev) = (at + Vec3::X * 1.3, at + Vec3::X * 1.3);
     (w.players[0].drop, w.players[0].vel) = (false, Vec3::ZERO);
