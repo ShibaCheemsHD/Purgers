@@ -3265,6 +3265,8 @@ mod folla {
                 .iter()
                 .map(|f| (true, f.id, f.center()))
                 .chain(w.fleas.iter().map(|f| (false, f.id, f.center())));
+            // oltre la foschia non vede nemmeno lui
+            let foes = foes.filter(|n| n.2.distance(eye) < 36.0);
             let near = foes.min_by(|a, b| a.2.distance(eye).total_cmp(&b.2.distance(eye)));
             let close = near.filter(|n| n.2.distance(eye) < 2.6);
             if self.on.and_then(find).is_none()
@@ -3429,6 +3431,28 @@ mod folla {
                 }
             }
             battle(w, "DUE LATI", s, s % 2 == 0, 3);
+        });
+    }
+    /// L'orda che esce dal nido: il grosso davanti, due ali che aggirano.
+    #[test]
+    fn folla_orda_avvisata() {
+        side(|s| {
+            let mut w = horde(0, 0, s);
+            let (big, small) = super::super::otre::HORDE;
+            let all = big + small;
+            for i in 0..all {
+                let at = w.berth(vec3(0.0, 0.0, -55.0), i);
+                let mind = super::super::otre::part(i, Vec3::Z, 20.0);
+                if i * big / all != (i + 1) * big / all {
+                    w.spawn_flayed(at, 0.0, Mode::Fight);
+                    w.pack.last_mut().unwrap().mind = mind;
+                } else {
+                    let k = w.spawn_flea(at, 0.0, Mode::Fight);
+                    w.fleas[k].mind = mind;
+                }
+            }
+            w.close = 20.0;
+            battle(w, "ORDA", s, s % 2 == 0, 4);
         });
     }
     #[test]
@@ -3752,7 +3776,7 @@ mod otri {
             let gap = |p: Vec3| p.distance(w.players[0].pos);
             let born: Vec<f32> = w.pack.iter().map(|f| gap(f.pos)).chain(w.fleas.iter().map(|f| gap(f.pos))).collect();
             let first = born.iter().copied().fold(f32::MAX, f32::min);
-            assert!(born.len() > 55 && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
+            assert!(born.len() > 75 && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
             let mut met = vec![0; 5];
             for t in 0..60 * 75 {
                 w.step(&[still()]);

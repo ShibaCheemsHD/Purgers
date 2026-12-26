@@ -10,7 +10,7 @@ use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Mode, Out, Rng, Shot, Snd, World};
 use bevy::math::{IVec3, Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 /// Quanto è grande rispetto alle misure con cui è disegnato: deve leggersi a venti metri.
@@ -19,7 +19,7 @@ const VOX: f32 = model::VOX * 0.65;
 /// Attivi insieme oltre i quali gli altri restano a galleggiare.
 pub const BUSY: usize = 2;
 /// L'orda che parte dal nido: scorticati e pulci. E i nemici svegli oltre i quali se ne tagliano.
-pub const HORDE: (usize, usize) = (14, 50);
+pub const HORDE: (usize, usize) = (18, 66);
 pub const FULL: usize = 100;
 /// Da che distanza vede chi gioca, o sente un compagno che lo ha già visto.
 const SIGHT: f32 = 24.0;
@@ -343,6 +343,15 @@ impl Otre {
     }
 }
 
+/// Che cosa fa l'`i`-esimo dell'orda che va verso `to`: metà si ferma davanti, al limite della vista, e due ali girano
+/// al largo. A `until` si chiudono tutti insieme.
+pub fn part(i: usize, to: Vec3, until: f32) -> Mind {
+    let front = to.x.atan2(to.z) + PI;
+    // ognuno il suo posto: un ventaglio davanti, due mucchi dietro ai lati
+    let own = 0.7 * ((i * 7 % 11) as f32 / 10.0 - 0.5);
+    Mind::wing(front + own + [0.0, 2.0, 0.0, -2.0][i % 4], until)
+}
+
 impl World {
     /// Un colpo che prende chi sta in un punto: `hit` dice quanto fa male e verso dove spinge.
     pub(super) fn prick(&mut self, hit: impl Fn(Vec3) -> Option<(f32, Vec3)>, out: &mut Out) {
@@ -551,11 +560,15 @@ impl World {
             .collect();
         let room = FULL.saturating_sub(self.alive() + self.due.len());
         let all = HORDE.0 + HORDE.1;
+        // il tempo di arrivare al limite della vista e di girargli attorno
+        let until = self.time + flat(mouths[0] - me).length() / 6.0 + 11.0;
+        self.close = until;
         for i in 0..all.min(room) {
             // mescolati: ogni quattro o cinque pulci uno scorticato
             let big = i * HORDE.0 / all != (i + 1) * HORDE.0 / all;
             let at = self.berth(mouths[i % 3], i / 3);
-            self.due.push((at, big, Mind::sent()));
+            let mind = part(i, to, until);
+            self.due.push((at, big, mind));
         }
         mouths.iter().for_each(|m| out.ev.push(Ev::Dust(*m, 3.0)));
     }

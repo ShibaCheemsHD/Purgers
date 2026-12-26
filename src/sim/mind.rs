@@ -66,6 +66,8 @@ pub struct Mind {
     beat: Option<[Vec3; 2]>,
     /// Mandato da un nido: finché non arriva sotto non perde le tracce.
     sent: bool,
+    /// Accerchia: da che parte di chi gioca deve mettersi, come angolo, e quando si stringe tutti insieme.
+    wing: Option<(f32, f32)>,
     /// Sospetto, 0..1: a uno ha capito.
     pub hunch: f32,
     /// Ferito in questo passo: sa subito da dove.
@@ -131,6 +133,27 @@ impl Mind {
     pub fn sent() -> Mind {
         Mind { sent: true, ..Mind::awake() }
     }
+    /// Come `sent`, ma prima si mette al largo all'angolo `a` attorno a chi gioca, e aspetta lì fino a `until`:
+    /// l'orda si chiude tutta insieme, da ogni parte.
+    pub fn wing(a: f32, until: f32) -> Mind {
+        Mind { wing: Some((wrap(a), until)), ..Mind::sent() }
+    }
+    /// Dove sta chi aggira `c`. Ferito, o con chi gioca già sotto, lascia perdere l'accerchiamento e attacca.
+    fn skirt(&mut self, at: Vec3, c: Vec3, time: f32) -> Option<Vec3> {
+        let (to, until) = self.wing?;
+        let d = flat(at - c);
+        let turn = wrap(to - angle(d));
+        // chi non è ancora dalla sua parte ha qualche secondo in più
+        if time > until && turn.abs() < 0.5 || time > until + 6.0 || self.fear > 0.05 || d.length() < 20.0 {
+            self.wing = None;
+            self.slot = to;
+            return None;
+        }
+        let a = if d.length() < WIDE + 6.0 { angle(d) + turn.clamp(-0.45, 0.45) } else { to };
+        // chi è arrivato non sta fermo: va e viene al limite della vista
+        let deep = temper((at.x * 7.0 + at.z * 13.0) as i32 as u32 & 3);
+        Some(c + spoke(a + 0.10 * (time * 0.8 + to * 5.0).sin()) * (WIDE + 4.0 * deep))
+    }
     /// Una pattuglia: gira la zona senza sapere di chi gioca.
     pub fn patrol(from: Vec3, to: Vec3) -> Mind {
         Mind { roams: true, home: Some(to), beat: Some([to, from]), t: 9.0, ..Default::default() }
@@ -190,6 +213,12 @@ pub fn tide(n: usize) -> f32 {
 }
 /// Una pulce da sola non ha coraggio: gliene servono tante, o un compagno grosso vicino.
 const BRAVE: usize = 4;
+
+/// A che distanza l'orda gli gira attorno: appena oltre la foschia, dove si intravede e basta.
+const WIDE: f32 = 42.0;
+
+/// Secondi di furia da quando l'orda si chiude.
+const FURY: f32 = 16.0;
 
 /// Il carattere di un nemico, da 0 prudente a 1 impulsivo. È suo dalla nascita.
 pub fn temper(id: u32) -> f32 {
@@ -404,7 +433,8 @@ impl World {
                 line.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut line = line.into_iter();
                 for (n, (size, _)) in FILES.iter().enumerate() {
-                    line.by_ref().take(*size).for_each(|(_, k)| minds[k].4.layer = n as u8);
+                    let size = if n == 0 && self.raging() { size * 3 } else { *size };
+                    line.by_ref().take(size).for_each(|(_, k)| minds[k].4.layer = n as u8);
                 }
             }
         }
@@ -415,6 +445,11 @@ impl World {
                 _ => self.hoard[k - b].mind = m,
             }
         }
+    }
+
+    /// L'orda di un nido si sta chiudendo: per qualche secondo attaccano in molti di più.
+    fn raging(&self) -> bool {
+        (0.0..FURY).contains(&(self.time - self.close))
     }
 
     /// Chi vede morire un compagno lì accanto se lo ricorda.
@@ -543,8 +578,10 @@ impl World {
             let n = ring.len();
             let (all, hot) = self.press();
             // con tante pulci in giro un posto resta a loro
-            let mut left = budget(all).saturating_sub(hot).min(3 + all / 15);
-            if all > n && budget(all) > 1 && !self.fleas.iter().any(|f| f.biting()) {
+            let raging = self.raging();
+            let places = budget(all) << raging as u32;
+            let mut left = places.saturating_sub(hot).min((3 + all / 15) << raging as u32);
+            if all > n && places > 1 && !self.fleas.iter().any(|f| f.biting()) {
                 left = left.saturating_sub(1);
             }
             // decide prima chi non è guardato
@@ -594,9 +631,10 @@ impl World {
                     m.turn(Mood::Stalk);
                     m.mull = 1.0;
                 }
+                let skirt = m.skirt(at, c, self.time);
                 if m.mood == Mood::Stalk {
                     m.mull -= DT;
-                    if m.layer > 0 {
+                    if m.layer > 0 || skirt.is_some() {
                         // non tocca ancora a lui: preme da dietro
                         (m.plan, m.mull) = (Plan::Circle, m.mull.max(0.3));
                     }
@@ -686,6 +724,9 @@ impl World {
                         // chi sta sui fianchi taglia la strada a chi corre
                         _ if flees && off.abs() < 1.9 => spot += (v * 1.3).clamp_length_max(8.0),
                         _ => {}
+                    }
+                    if let Some(s) = skirt {
+                        (spot, pace) = (s, Some(TROT + RUSH));
                     }
                     let way = if open { spot } else { near };
                     let gap = flat(way - at).length();
@@ -780,7 +821,8 @@ impl World {
                 f.prey = v;
             }
             let (all, hot) = self.press();
-            let mut left = budget(all).saturating_sub(hot).min(2 + all / 8);
+            let raging = self.raging();
+            let mut left = (budget(all) << raging as u32).saturating_sub(hot).min((2 + all / 8) << raging as u32);
             // decide prima chi sta dove non si guarda
             free.sort_by(|&a, &b| {
                 let s = |i: usize| face.dot(flat(self.fleas[i].pos - c).normalize_or_zero());
@@ -797,7 +839,8 @@ impl World {
                 let open = face.dot(d / dist.max(0.01)) < 0.4 || busy || hp < 45.0;
                 let sit = matches!(f.act, flea::Act::Sit);
                 let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
-                if m.layer > 0 && f.goal != Goal::Strike {
+                let skirt = m.skirt(at, c, self.time);
+                if (m.layer > 0 || skirt.is_some()) && f.goal != Goal::Strike {
                     (m.plan, m.mull) = (Plan::Circle, m.mull.max(0.3));
                 }
                 if sit && f.goal != Goal::Strike && m.mull <= 0.0 {
@@ -841,6 +884,7 @@ impl World {
                     let a = if dist < r + 2.5 { now + wrap(f.slot - now).clamp(-0.9, 0.9) } else { f.slot };
                     let spot = c + spoke(a) * r;
                     f.goal = match m.plan {
+                        _ if skirt.is_some() => Goal::Dart(skirt.unwrap()),
                         Plan::Lurk => Goal::Lurk(m.lair.unwrap_or(at)),
                         Plan::Feint if f.bold => {
                             // un salto dentro, uno fuori di lato

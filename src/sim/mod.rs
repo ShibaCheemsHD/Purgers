@@ -538,6 +538,8 @@ pub struct World {
     pub otri: Vec<otre::Otre>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
     pub due: Vec<(Vec3, bool, mind::Mind)>,
+    /// Quando si chiude l'ultima orda partita da un nido.
+    pub close: f32,
     /// Quante orde sono partite dai nidi avvisati.
     pub stirred: usize,
     pub props: site::Props,
@@ -639,6 +641,7 @@ impl World {
             otri: vec![],
             due: vec![],
             stirred: 0,
+            close: -99.0,
             props: Default::default(),
             tick: 0,
             chunks: vec![],
