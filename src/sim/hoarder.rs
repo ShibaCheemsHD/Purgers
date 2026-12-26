@@ -6,7 +6,7 @@
 //! Spogliato fa l'eccezione alla regola della specie: scappa a cercare altra roba. Se non ce n'è, torna ad avanzare.
 use super::flayed::{along, bend, damp, flat, meat, rows, strands};
 use super::matter::{self, Break};
-use super::model::{self, add, blend, boil, cap, ell, fester, horn};
+use super::model::{self, add, blend, boil, cap, disc, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{ARENA, BLAST, Body, DT, Ev, Firm, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
 use super::{Mode, wrap};
@@ -134,16 +134,17 @@ fn spot(k: usize) -> Spot {
 /// Pelle da lumaca: pieghe attorno al corpo, fibra che si intravede, suola chiara sotto.
 fn hide(p: Vec3, d: f32, sole: f32) -> (u8, f32) {
     let a = p.y.atan2(p.x);
-    let fold = (p.z * 15.0 + (a * 3.0).sin() * 0.9 + (a * 7.0 + 1.0).sin() * 0.35).sin();
+    // rotoli tondi divisi da pieghe strette
+    let fold = 2.0 * ((p.z * 15.0 + (a * 3.0).sin() * 0.9 + (a * 7.0 + 1.0).sin() * 0.35) * 0.5).cos().abs() - 1.0;
     let vein = strands(a, p.z, 11.0);
-    let d = d - fold.max(-0.5) * 0.020 - vein * 0.006;
+    let d = d - fold * 0.030 - vein * 0.011;
     let m = if d >= 0.0 {
         mat::AIR
     } else if p.y < sole && d > -0.07 {
         mat::SINEW
     } else {
         // le pieghe sono tese e chiare in cima, scure in fondo
-        meat(d, -fold, 0.015 + 0.05 * (a * 5.0 + p.z * 4.0).sin().max(0.0), mat::MUSCLE)
+        meat(d, -fold, 0.004 + 0.016 * (a * 5.0 + p.z * 4.0).sin().max(0.0), mat::MUSCLE)
     };
     (m, d)
 }
@@ -225,46 +226,94 @@ fn tail(p: Vec3) -> (u8, f32) {
     hook(out, q, vec3(0.20, 0.27, 0.42), 0.12)
 }
 
+/// Un ventre di muscolo: da `a` a `b`, grosso `r` in mezzo e tendine ai capi. Dà distanza e materia.
+fn thew(p: Vec3, a: Vec3, b: Vec3, r: f32, n: f32) -> (f32, u8) {
+    let ab = b - a;
+    let long = ab.length();
+    let w = ab / long;
+    let l = (p - a).dot(w);
+    let t = (l / long).clamp(0.0, 1.0);
+    let q = p - a - w * l;
+    let u = w.any_orthonormal_vector();
+    let wave = strands(q.dot(u).atan2(q.dot(w.cross(u))), l * 1.2, n);
+    let thick = r * (0.34 + 0.66 * (t * PI).sin().max(0.0).powf(0.75));
+    let d = cap(p, a, b, thick, thick) - wave * r * 0.085;
+    let pull = ((0.16 - t) * 7.0).max((t - 0.80) * 6.0).clamp(0.0, 1.3);
+    (d, meat(d, -wave, pull, mat::MUSCLE))
+}
+/// Aggiunge un muscolo: resta il solco dove tocca gli altri.
+fn flex(out: (u8, f32), (d, m): (f32, u8)) -> (u8, f32) {
+    (if d < 0.0 && d < out.1 { m } else { out.0 }, blend(out.1, d, 0.012))
+}
+
 /// Braccio: da 0 a -UP lungo y, x = verso l'esterno.
 fn upper(p: Vec3) -> (u8, f32) {
-    let t = (-p.y / UP).clamp(0.0, 1.0);
-    let r = 0.150 + 0.085 * (t * PI).sin();
-    let wave = strands(p.z.atan2(p.x), p.y * 1.4, 7.0);
-    let d = cap(p, Vec3::ZERO, vec3(0.0, -UP, 0.0), r, r) - wave * 0.015;
-    let pull = ((t - 0.72) * 2.2).clamp(0.0, 0.7).max((0.08 - t) * 6.0);
-    let mut out = (if d < 0.0 { meat(d, -wave, pull, mat::MUSCLE) } else { mat::AIR }, d);
-    let bone = cap(p, Vec3::ZERO, vec3(0.0, -UP, 0.0), 0.06, 0.06);
-    if bone < 0.0 {
+    let mut out: (u8, f32) = (mat::AIR, 9.0);
+    // spalla, bicipite davanti, due capi del tricipite dietro
+    out = flex(out, thew(p, vec3(-0.02, 0.10, 0.0), vec3(0.06, -0.40, 0.0), 0.205, 7.0));
+    out = flex(out, thew(p, vec3(0.0, -0.08, -0.07), vec3(0.01, -UP + 0.03, -0.075), 0.150, 5.0));
+    out = flex(out, thew(p, vec3(0.03, -0.06, 0.09), vec3(0.03, -UP + 0.04, 0.085), 0.145, 5.0));
+    out = flex(out, thew(p, vec3(-0.06, -0.04, 0.04), vec3(-0.04, -UP + 0.05, 0.03), 0.135, 5.0));
+    if out.1 < 0.0 && out.0 == mat::AIR {
+        out.0 = mat::MUSCLE;
+    }
+    if cap(p, Vec3::ZERO, vec3(0.0, -UP, 0.0), 0.06, 0.06) < 0.0 {
         out.0 = mat::BONE;
     }
-    // gomito nudo con lo sperone
+    // gomito nudo: due condili, la gola in mezzo e lo sperone
+    let q = vec3(p.x, p.y + UP, p.z.abs());
+    out = add(out, mat::BONE, q.distance(vec3(0.015, 0.0, 0.085)) - 0.088);
+    out = add(out, mat::BONE, disc(q, vec3(0.01, 0.0, 0.0), Vec3::Z, 0.066, 0.10, 0.02));
     let a = vec3(0.04, -UP + 0.02, 0.0);
     add(out, mat::BONE, horn(p, a, a + vec3(0.17, 0.02, 0.0), a + vec3(0.30, 0.13, 0.0), 0.085))
 }
 
 /// Avambraccio smisurato: due ossa che bucano la carne e un pugno con le nocche nude. Poggia in (0, -FORE, 0).
 fn fore(p: Vec3) -> (u8, f32) {
-    let t = (-p.y / FORE).clamp(0.0, 1.0);
-    let r = 0.145 + 0.090 * (t * 1.25 * PI).sin().max(0.0);
-    let wave = strands(p.z.atan2(p.x), p.y * 1.2, 8.0);
-    let arm = cap(p, Vec3::ZERO, vec3(0.0, -FORE + 0.24, 0.0), r, r) - wave * 0.017;
-    let fist = ell(p, vec3(0.0, -FORE + 0.21, 0.0), vec3(0.215, 0.175, 0.245));
-    let d = blend(arm, fist, 0.06);
-    let pull = (0.7 - (t - 0.64).abs() * 7.0).clamp(0.0, 0.6).max((0.10 - t) * 5.0);
-    let mut out = (if d < 0.0 { meat(d, -wave, pull, mat::MUSCLE) } else { mat::AIR }, d);
-    if cap(p, Vec3::ZERO, vec3(0.0, -FORE + 0.24, 0.0), 0.06, 0.06) < 0.0 {
-        out.0 = mat::BONE;
+    let mut out: (u8, f32) = (mat::AIR, 9.0);
+    // le due ossa, scoperte vicino al polso
+    let wrist = -FORE + 0.27;
+    for z in [-0.085, 0.085] {
+        let bone = cap(p, vec3(0.0, 0.0, z * 0.5), vec3(0.02, wrist, z), 0.058, 0.062);
+        out = add(out, mat::BONE, bone);
+        out = add(out, mat::BONE, p.distance(vec3(0.045, wrist + 0.02, z * 1.25)) - 0.062);
     }
-    // quattro nocche: placche d'osso su cui cammina
+    // estensori fuori, flessori dentro, e il ventre grosso davanti
+    out = flex(out, thew(p, vec3(0.05, 0.03, 0.05), vec3(0.075, -0.52, 0.07), 0.165, 6.0));
+    out = flex(out, thew(p, vec3(0.03, 0.02, -0.07), vec3(0.055, -0.50, -0.085), 0.170, 6.0));
+    out = flex(out, thew(p, vec3(-0.05, 0.02, 0.0), vec3(-0.060, -0.58, 0.0), 0.175, 6.0));
+    // tendini tesi dal muscolo alle nocche
     for k in 0..4 {
-        let z = (k as f32 - 1.5) * 0.112;
-        let y = -FORE + 0.105 + (k as f32 - 1.5).abs() * 0.022;
-        out = add(out, mat::BONE, ell(p, vec3(0.015, y, z), vec3(0.150, 0.110, 0.049)));
-        // solco tra un dito e l'altro
-        let gap = cap(p, vec3(0.20, y + 0.05, z + 0.056), vec3(0.16, y + 0.22, z + 0.056), 0.014, 0.010);
-        if gap < 0.0 && out.1 < 0.0 {
-            out = (mat::AIR, -gap);
-        }
+        let z = k as f32 - 1.5;
+        let cord = cap(p, vec3(0.085, -0.40, z * 0.045), vec3(0.120, -FORE + 0.20, z * 0.108), 0.022, 0.019);
+        out = add(out, mat::SINEW, cord);
+    }
+    // palmo
+    let palm = ell(p, vec3(0.005, -FORE + 0.25, 0.0), vec3(0.125, 0.125, 0.215));
+    out = flex(out, (palm, if palm < -0.05 { mat::FLESH } else { mat::MUSCLE }));
+    // quattro dita chiuse: cammina sulle nocche
+    for k in 0..4 {
+        let s = k as f32 - 1.5;
+        let z = s * 0.118;
+        let low = -FORE + 0.066 + s.abs() * 0.010;
+        let (root, knuckle) = (vec3(0.075, -FORE + 0.27, s * 0.095), vec3(0.085, low, z));
+        let (mid, tip) = (vec3(-0.075, low + 0.004, z), vec3(-0.105, low + 0.115, z * 0.96));
+        out = add(out, mat::MUSCLE, cap(p, root, knuckle, 0.052, 0.050));
+        out = add(out, mat::SINEW, cap(p, knuckle, mid, 0.050, 0.043));
+        out = add(out, mat::MUSCLE, cap(p, mid, tip, 0.043, 0.036));
+        // la placca della nocca, con la cresta, e quella del dito
+        out = add(out, mat::BONE, ell(p, knuckle + vec3(0.022, 0.012, 0.0), vec3(0.070, 0.074, 0.050)));
+        out = add(out, mat::BONE, ell(p, vec3(0.0, low - 0.020, z), vec3(0.050, 0.044, 0.044)));
+        out = add(out, mat::BONE, horn(p, tip, tip + vec3(0.02, 0.06, 0.0), tip + vec3(0.075, 0.085, 0.0), 0.034));
+    }
+    // pollice
+    let (a, b, c) =
+        (vec3(-0.02, -FORE + 0.33, -0.17), vec3(-0.05, -FORE + 0.19, -0.255), vec3(-0.10, -FORE + 0.085, -0.205));
+    out = add(out, mat::MUSCLE, cap(p, a, b, 0.060, 0.050));
+    out = add(out, mat::BONE, p.distance(b) - 0.053);
+    out = add(out, mat::BONE, horn(p, b, b.lerp(c, 0.6) - Vec3::Z * 0.03, c, 0.046));
+    if out.1 < 0.0 && out.0 == mat::AIR {
+        out.0 = mat::MUSCLE;
     }
     // schegge d'osso sul dorso
     for (y, l) in [(-0.22, 0.17), (-0.38, 0.13)] {

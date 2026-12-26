@@ -44,6 +44,7 @@ pub mod mat {
     pub const VEIN: u8 = 38; // crepe accese dentro lo sporco
     pub const CRUST: u8 = 39; // volta dei nidi scavati
     pub const SALT: u8 = 40; // sale: cristalli, e nemici pietrificati
+    pub const TAPE: u8 = 41; // nastro riflettente
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -304,6 +305,52 @@ impl Grid {
         g.form = Some((Arc::new(Form { dims, dist, mats, cells: g.cells.clone() }), IVec3::ZERO));
         g.mint = true;
         g
+    }
+
+    /// Rifinisce la superficie di un pezzo fatto a cubetti, senza cambiare un solo cubetto: peso, urti e rotture restano
+    /// gli stessi. `f` riceve punto e materia e dice quanto la superficie rientra lì, in metri (negativo = sporge), e
+    /// con che materia si vede (0 = la sua).
+    pub fn relief(mut self, f: impl Fn(Vec3, u8) -> (f32, u8)) -> Grid {
+        let dims = self.dims * RES;
+        let step = self.size / RES as f32;
+        let n = (dims.x * dims.y * dims.z) as usize;
+        let (mut dist, mut mats) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for i in 0..n {
+            let c = cell_at(dims, i);
+            let cell = c / RES;
+            // quanto è piena la zona attorno al punto: mezzo pieno è la superficie, e gli spigoli vengono smussati
+            let near = (c - cell * RES) * 2 - 1;
+            let (mut full, mut best, mut m) = (0.0f32, 0.0f32, 0u8);
+            for k in 0..8 {
+                let away = IVec3::new(k & 1, k >> 1 & 1, k >> 2);
+                let w = 0.75f32.powi(3 - away.element_sum()) * 0.25f32.powi(away.element_sum());
+                let v = self.get(cell + near * away);
+                if v != 0 {
+                    full += w;
+                    if w > best {
+                        (best, m) = (w, v);
+                    }
+                }
+            }
+            if m == 0 {
+                dist.push(-2.0);
+                mats.push(0);
+                continue;
+            }
+            let (inset, look) = f(self.origin + (c.as_vec3() + 0.5) * step, m);
+            let deep = if full > 0.999 { 1.5 } else { full * 2.0 - 1.0 };
+            let d = (deep - inset / step).clamp(-2.0, 2.0);
+            dist.push(d);
+            mats.push(if d <= 0.0 {
+                0
+            } else if look != 0 && full < 0.999 {
+                look
+            } else {
+                m
+            });
+        }
+        self.form = Some((Arc::new(Form { dims, dist, mats, cells: self.cells.clone() }), IVec3::ZERO));
+        self
     }
 
     /// Toglie dallo stampo i frammenti che non toccano il pezzo più grande.

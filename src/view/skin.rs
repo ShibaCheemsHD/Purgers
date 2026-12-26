@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 41;
+pub const ROWS: usize = 42;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -95,10 +95,10 @@ fn row(m: u8, style: usize) -> Row {
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
-        mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.8, 0.5),
+        mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.3, 0.5),
         mat::STRIPE => (0xa8501a, 0x2a1408, 0.46, 0.15, 0.0, METAL, 2.2, 0.8, 0.6),
         mat::LEATHER => (0x4a2e1c, 0x140b06, 0.62, 0.0, 0.0, HIDE, 5.0, 0.6, 0.3),
-        mat::STEEL => (0x8d9296, 0x26211d, 0.33, 0.95, 0.0, METAL, 2.4, 0.9, 0.5),
+        mat::STEEL => (0x8d9296, 0x26211d, 0.33, 0.95, 0.0, METAL, 2.4, 0.35, 0.5),
         mat::HALO => (0xffb060, 0xc07020, 0.4, 0.0, 6.0, METAL, 2.0, 0.2, 0.0),
         mat::VISOR => (0xff9a40, 0x702808, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::EARTH => (0x9c7f58, 0x5a4630, 0.96, 0.0, 0.0, SAND, 1.3, 0.8, 0.0),
@@ -113,6 +113,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::VEIN => (0x7a1238, 0x24040e, 0.30, 0.0, 1.1, FLESH, 1.4, 1.0, 0.0),
         mat::CRUST => (0x4a3a34, 0x140c0c, 0.90, 0.0, 0.0, HIDE, 0.7, 1.7, 0.25),
         mat::SALT => (0xe9e4d8, 0x9a8f8a, 0.62, 0.0, 0.10, ROCK_TEX, 2.2, 1.1, 0.4),
+        mat::TAPE => (0xe8e6d6, 0x6a6452, 0.30, 0.0, 0.16, CLOTH, 5.0, 0.3, 0.2),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),

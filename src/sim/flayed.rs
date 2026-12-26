@@ -6,7 +6,7 @@
 //!
 //! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
-use super::model::{self, add, blend, both, bx, cap, ell, horn};
+use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
 use super::{Mode, wrap};
@@ -101,15 +101,15 @@ impl Bit {
 
 // ---------------------------------------------------------------------- forma
 
-/// Fasci di muscolo: solchi lungo la fibra. `a` gira attorno all'asse, `l` è la distanza lungo la fibra.
+/// Fasci di muscolo: tondi, divisi da solchi stretti lungo la fibra, da -1 a 1. `a` gira attorno all'asse, `l` è la distanza lungo la fibra.
 pub(super) fn strands(a: f32, l: f32, n: f32) -> f32 {
-    (a * n + (l * 5.0).sin() * 0.9).sin()
+    2.0 * ((a * n + (l * 5.0).sin() * 0.9) * 0.5 - PI * 0.25).cos().abs() - 1.0
 }
 /// Materia della carne scoperta: muscolo, che diventa tendine chiaro dove `pull` si avvicina a 1.
 pub(super) fn meat(d: f32, wave: f32, pull: f32, muscle: u8) -> u8 {
     if d < -0.07 {
         mat::FLESH
-    } else if wave * 0.5 + 0.5 < pull {
+    } else if wave * 0.5 + 0.5 < pull * 0.72 {
         mat::SINEW
     } else {
         muscle
@@ -126,7 +126,7 @@ pub(super) fn body(p: Vec3) -> (u8, f32) {
     let mut d = blend(blend(trunk, shoulder, 0.05), hip, 0.07);
     d = blend(d, neck, 0.05);
     let wave = strands((p.y - 0.02).atan2(p.x), p.z, 13.0);
-    d -= wave * 0.013;
+    d -= wave * 0.021;
     // fianchi scavati tra una costola e l'altra
     let flank = ell(q, vec3(0.40, -0.06, 0.08), vec3(0.16, 0.13, 0.24));
     d = -blend(-d, flank, 0.04);
@@ -170,6 +170,10 @@ pub(super) fn body(p: Vec3) -> (u8, f32) {
         let x = if k % 2 == 0 { 0.03 } else { -0.03 };
         let (a, b) = (vec3(x * 0.5, y - 0.05, z), vec3(x, y + long * 0.55, z + 0.02));
         out = add(out, mat::BONE, horn(p, a, b, vec3(x * 2.0, y + long, z + 0.16), 0.052));
+        // la vertebra da cui esce: collare e due processi laterali
+        let c = vec3(x * 0.6, y - 0.005, z + 0.01);
+        out = add(out, mat::BONE, ell(p, c, vec3(0.062, 0.034, 0.040)));
+        out = add(out, mat::BONE, cap(q, c.with_x(0.02), c + vec3(0.105, -0.022, 0.030), 0.020, 0.012));
     }
     // due punte minori per spalla
     for (a, c, r) in [
@@ -207,14 +211,17 @@ fn upper(p: Vec3, l: f32, r: f32) -> (u8, f32) {
     let bulge = r * (0.62 + 0.55 * (t * PI).sin().powf(0.8) - 0.30 * t);
     let d = cap(p, Vec3::ZERO, vec3(0.0, -l * 0.94, 0.0), bulge, bulge);
     let wave = strands(p.z.atan2(p.x), p.y * 1.4, 6.0);
-    let d = d - wave * 0.011;
+    let d = d - wave * 0.017;
     let bone = cap(p, vec3(0.0, 0.0, 0.0), vec3(0.0, -l, 0.0), 0.030, 0.034);
     // il muscolo si raccoglie in tendine verso il gomito
     let pull = ((t - 0.52) * 2.4).clamp(0.0, 0.9).max((0.10 - t) * 5.0);
     let m = if bone < 0.0 { mat::BONE } else { meat(d, -wave, pull, mat::MUSCLE) };
     let mut out = (if d < 0.0 { m } else { mat::AIR }, d);
     // gomito nudo e sperone
-    out = add(out, mat::BONE, p.distance(vec3(0.0, -l, 0.0)) - r * 0.62);
+    let joint = vec3(p.x, p.y + l, p.z.abs());
+    // due condili con la gola in mezzo, dove gira l'osso di sotto
+    out = add(out, mat::BONE, joint.distance(vec3(0.0, 0.0, r * 0.30)) - r * 0.50);
+    out = add(out, mat::BONE, disc(joint, Vec3::ZERO, Vec3::Z, r * 0.36, r * 0.74, r * 0.12));
     let (a, c) = (vec3(0.01, -l + 0.03, 0.0), vec3(r * 1.5, -l - r * 2.1, 0.0));
     out = add(out, mat::BONE, horn(p, a, vec3(r * 1.0, -l - r * 0.5, 0.0), c, r * 0.48));
     out
@@ -230,7 +237,10 @@ fn blade(p: Vec3, l: f32) -> (u8, f32) {
     let e = vec2(p.x - mid, p.z);
     // losanga: due facce piane che si incontrano sul filo
     let k = 1.0 / (1.0 / (wide * wide) + 1.0 / (thick * thick)).sqrt();
-    let edge = ((e.x / wide).abs() + (e.y / thick).abs() - 1.0) * k;
+    // sguscio lungo la lama e filo scheggiato
+    let nick = 0.10 * (p.y * 46.0 + 1.0).sin().max(0.35) * (0.5 - e.x / wide).clamp(0.0, 1.0);
+    let edge = ((e.x / wide).abs() + (e.y / thick).abs() - 1.0 + nick) * k;
+    let edge = edge + groove(e.x - 0.012, 0.022, 0.012) * (1.0 - t);
     let d = edge.max(p.y).max(-p.y - l);
     let mut out = (if d < 0.0 { mat::BONE } else { mat::AIR }, d);
     out = add(out, mat::BONE, p.length() - 0.066);
@@ -252,6 +262,7 @@ fn blade(p: Vec3, l: f32) -> (u8, f32) {
 /// Stampella: una punta d'osso appena curva. Punta in (0, -l, 0).
 fn spike(p: Vec3, l: f32) -> (u8, f32) {
     let d = horn(p, Vec3::ZERO, vec3(0.10, -l * 0.5, 0.0), vec3(0.0, -l, 0.0), 0.058);
+    let d = d + 0.006 * ((p.z.atan2(p.x - 0.05) * 3.0).cos() * 0.5 + 0.5) * (1.0 + p.y / l).max(0.0);
     let mut out = (if d < 0.0 { mat::BONE } else { mat::AIR }, d);
     out = add(out, mat::BONE, p.length() - 0.056);
     let wave = strands(p.z.atan2(p.x), p.y, 5.0);

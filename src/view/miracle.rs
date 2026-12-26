@@ -6,7 +6,8 @@ use super::angel::Limb;
 use super::skin::{Plain, veil};
 use super::{Look, View};
 use crate::sim::miracle::{
-    Act, BEAT, CLOSE, Cast, Element, Form, Gift, Halo, LINGER, Line, Mark, Mouth, Piece, Plague, SNAP, Sign, Ward,
+    Act, BEAT, CLOSE, Cast, Element, Form, Gift, Halo, LINGER, Line, Mark, Mouth, Piece, Plague, ROUNDS, SNAP, Sign,
+    Ward,
 };
 use crate::sim::voxel::hash3;
 use crate::sim::{DT, Ev, Input, Player, World as Sim};
@@ -861,8 +862,11 @@ pub fn notches(
     let paint = |k: usize| kit.paints[&Paint::Solid(if h.ready(k) { el(h.set.element(k)) } else { Hue::Grey })].clone();
     if all.is_empty() {
         let Some((e, _)) = limbs.iter().find(|l| *l.1 == Limb::Halo) else { return };
-        for (k, d) in [Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z].into_iter().enumerate() {
-            let at = Transform::from_translation(d * 0.215).with_scale(vec3(0.075, 0.085, 0.075));
+        for k in 0..ROUNDS {
+            // i bossoli stanno in diagonale sull'anello, appena in fuori (`suit::halo`)
+            let turn = Quat::from_rotation_y(-(k as f32 + 0.5) * PI / 2.0);
+            let at = Transform::from_translation(turn * Vec3::X * 0.252).with_rotation(turn);
+            let at = at.with_scale(vec3(0.046, 0.046, 0.082));
             let look = (Mesh3d(kit.shapes[&Shape::Cube].clone()), MeshMaterial3d(paint(k)));
             cmd.spawn((Notch(k), look, NotShadowCaster, at, ChildOf(e)));
         }
@@ -915,7 +919,7 @@ pub fn update(
     let p = &sim.players[0];
     let h = &p.halo;
     let ago = view.alpha * DT;
-    let head = |p: &Player| p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.95;
+    let head = |p: &Player| p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 2.05;
     if let Some(t) = h.open.filter(|_| p.hp > 0.0) {
         c.halo(h, t + ago, &look.cam, head(p));
         let inp = Input { ray_o: look.cam.translation, ray_d: *look.cam.forward(), ..default() };

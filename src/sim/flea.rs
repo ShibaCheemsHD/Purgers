@@ -68,7 +68,7 @@ pub(super) fn body(p: Vec3) -> (u8, f32) {
     let head = ell(p, vec3(0.0, -0.005, -0.20), vec3(0.058, 0.072, 0.095));
     let mut d = blend(blend(rear, hump, 0.03), head, 0.04);
     let wave = strands((p.y - 0.04).atan2(p.x), p.z * 2.0, 9.0);
-    d -= wave * 0.005;
+    d -= wave * 0.009;
     let mut out = (if d < 0.0 { meat(d * 2.0, -wave, 0.02, mat::MUSCLE_Z) } else { mat::AIR }, d);
     // sella di tendine sotto la pancia: è lì che le zampe si stringono quando si pianta
     let seat = ell(p, vec3(0.0, -0.075, 0.045), vec3(0.075, 0.045, 0.085));
@@ -98,10 +98,11 @@ fn thigh(p: Vec3) -> (u8, f32) {
     let t = (-p.y / THIGH).clamp(0.0, 1.0);
     let r = 0.030 + 0.036 * (t * PI).sin().powf(0.8) * (1.15 - 0.5 * t);
     let wave = strands(p.z.atan2(p.x), p.y * 2.5, 5.0);
-    let d = cap(p, Vec3::ZERO, vec3(0.0, -THIGH, 0.0), r, r) - wave * 0.006;
+    let d = cap(p, Vec3::ZERO, vec3(0.0, -THIGH, 0.0), r, r) - wave * 0.008;
     let pull = ((t - 0.55) * 2.4).clamp(0.0, 0.9);
     let mut out = (if d < 0.0 { meat(d * 2.0, -wave, pull, mat::MUSCLE) } else { mat::AIR }, d);
-    out = add(out, mat::BONE, p.distance(vec3(0.0, -THIGH, 0.0)) - 0.034);
+    let joint = vec3(p.x, p.y + THIGH, p.z.abs());
+    out = add(out, mat::BONE, joint.distance(vec3(0.0, 0.0, 0.017)) - 0.027);
     let a = vec3(0.0, -THIGH, 0.0);
     add(out, mat::BONE, horn(p, a, a + vec3(0.02, -0.04, 0.0), a + vec3(0.045, -0.10, 0.0), 0.020))
 }

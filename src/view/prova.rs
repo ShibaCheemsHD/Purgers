@@ -113,6 +113,11 @@ pub fn from_args() -> Option<Script> {
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         "angelo" => vec![60, 66, 72, 78],
+        // il personaggio: fermo da ogni lato, come si vede in gioco, un ciclo di corsa, di lato, in salto, colpo d'ala,
+        // le altre armi, in prima persona
+        "figura" => {
+            vec![40, 46, 52, 58, 100, 104, 108, 112, 116, 120, 126, 156, 184, 212, 218, 226, 262, 270, 310, 330]
+        }
         "campo" => vec![40, 46],
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -327,6 +332,7 @@ pub fn plugin(app: &mut App) {
                         | "pustole"
                         | "effetti"
                         | "angelo"
+                        | "figura"
                         | "rotture"
                         | "crolli"
                         | "sabbia"
@@ -559,7 +565,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         return;
     }
     let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
-    let (mut heavy, mut dash, mut reload, mut halo, mut jump) = (false, false, false, false, false);
+    let (mut heavy, mut dash, mut reload, mut halo) = (false, false, false, false);
+    let (mut mv, mut sprint, mut jump) = (Vec2::ZERO, false, false);
     match s.name.as_str() {
         "miracoli" => {
             target = vec3(-6.0, 0.8, -2.0);
@@ -856,6 +863,39 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             };
             l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.7));
         }
+        "figura" => {
+            let p = &v.sim.players[0];
+            let c = p.prev.lerp(p.pos, v.alpha) + Vec3::Y * 1.08;
+            arm = match f {
+                ..=230 => Arm::Boiler,
+                231..=264 => Arm::Scraper,
+                265..=310 => Arm::Punch,
+                _ => Arm::Boiler,
+            };
+            aim = f > 280;
+            mv = match f {
+                62..=128 => vec2(0.0, 1.0),
+                136..=158 => vec2(1.0, 0.0),
+                _ => Vec2::ZERO,
+            };
+            sprint = f > 95 && f < 130;
+            jump = f == 166;
+            dash = f == 206;
+            let o = match f {
+                ..=40 => vec3(0.7, 0.55, 3.3),
+                41..=46 => vec3(-1.6, 0.25, -3.0),
+                47..=52 => vec3(3.4, 0.15, 0.4),
+                61..=122 => vec3(3.6, 0.1, -0.6),
+                123..=160 => vec3(0.6, 0.5, 3.4),
+                161..=200 => vec3(1.8, 0.1, 3.3),
+                201..=230 => vec3(0.8, 0.9, 3.9),
+                231..=266 => vec3(1.9, 0.35, -3.0),
+                267..=280 => vec3(-1.9, 0.35, -2.9),
+                _ => Vec3::ZERO,
+            };
+            l.fixed = (o != Vec3::ZERO).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
+            target = c + vec3(0.6, 0.1, -9.0);
+        }
         "pustole" => {
             let (o, to) = match f {
                 ..=6 => (vec3(0.25, 0.62, 3.1), vec3(0.0, 0.62, 1.0)),
@@ -1004,7 +1044,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
     l.pitch = d.y.asin();
     l.recoil = 0.0;
     l.arm = arm;
-    l.cmd = Input { aim, fire, heavy, dash, reload, halo, jump, ..default() };
+    l.cmd = Input { aim, fire, heavy, dash, reload, halo, mv, sprint, jump, ..default() };
 }
 
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.

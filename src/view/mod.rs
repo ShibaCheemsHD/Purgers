@@ -5,6 +5,7 @@ mod dent;
 mod flow;
 mod fx;
 mod hud;
+mod lighten;
 mod load;
 mod mesh;
 mod miracle;
@@ -15,6 +16,7 @@ mod rite;
 mod scene;
 mod skin;
 mod style;
+mod suit;
 mod tools;
 
 use crate::sim::Mode;
@@ -57,7 +59,7 @@ pub struct View {
     warm: Vec<Body>,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
-    ground: Option<Mesh>,
+    ground: Option<Vec<Mesh>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e telai pronti in anticipo: la prima volta costa cara.
