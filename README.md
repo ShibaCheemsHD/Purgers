@@ -17,8 +17,8 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | WASD, Shift, Spazio | muoviti, corri, salta |
 | Ctrl | colpo d'ala: scatto dove vai, da fermo in alto |
 | 1 / 2 / 3 o rotella | Caldaia / Punzone / Raschiatoio |
-| Q tenuto | Chiodatrice: 1-4 o rotella scelgono la cartuccia, a terra si vede dove cadrà il miracolo, clic spara |
-| 1 / 2 / 3 / 4 vicino a un attacco o a un Anello | lo monta in quella cartuccia |
+| Q, poi un tasto a tempo | l'aureola lascia la testa e si stringe sul mirino; quando si chiude: clic sinistro o destro = attacchi, Spazio = difesa, Ctrl = movimento. A tempo il miracolo è pieno e torna parte della Grazia, fuori tempo esce più debole |
+| 1 / 2 / 3 / 4 vicino a un pezzo, a una Piaga o a un Anello | lo monta in quella cartuccia (1 e 2 attacco, 3 difesa, 4 movimento) |
 | Mouse sinistro | spara, o falcia col Raschiatoio |
 | Mouse destro | mira in prima persona; col Raschiatoio si tiene e si rilascia per fare leva |
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
@@ -33,11 +33,11 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 ## Com'è fatto
 
 - `src/sim`: il gioco vero, a passo fisso, senza grafica. Riceve `Input` per ogni giocatore e produce eventi. È separato apposta per il futuro co-op.
-  - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `miracle.rs` miracoli: elementi, attacchi, Piaghe, reazioni, cartucce · `giant.rs` nemici ingigantiti da Golia · `shift.rs` zona generata, turno, montacarichi · `depot.rs` deposito · `tests.rs` prove
+  - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `miracle.rs` miracoli: aureola, ruoli, elementi, pezzi, Piaghe, reazioni · `giant.rs` nemici ingigantiti da Golia · `shift.rs` zona generata, turno, montacarichi · `depot.rs` deposito · `tests.rs` prove
 - `src/view`: disegno, telecamera, particelle, suoni, scritte. Legge la simulazione e basta.
   - `flow.rs` giro del gioco, menu, opzioni, rapporto · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo · `opts.rs` opzioni salvate
 
-Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un attacco nuovo è una voce di `Piece` e il suo pezzo in `plan`, in `src/sim/miracle.rs`. I costi dei miracoli sono `Element::worth`, `Piece::cost` e `Plague::cost`: `cargo test --release misura_quanto -- --ignored --nocapture` rimisura la potenza da cui vengono. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
+Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un pezzo nuovo di un miracolo è una voce di `Piece` e il suo ramo in `plan`, in `src/sim/miracle.rs`; lì in cima ci sono anche i tempi dell'aureola (`CLOSE`, `BEAT`, `WEAK`, `REFUND`). I costi dei miracoli sono `Element::worth`, `Piece::cost` e `Plague::cost`: `cargo test --release misura_quanto -- --ignored --nocapture` rimisura la potenza da cui vengono. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
 
 ## Compilare
 

@@ -5,7 +5,7 @@ use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::loom;
-use crate::sim::miracle::{Element, Piece, Plague, Round};
+use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
@@ -56,20 +56,27 @@ fn nest() -> usize {
     a.iter().position(|x| x == "--nido").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
 }
 
-/// Il miracolo della scena `miracoli`, scelto con `--nido n`.
-fn casts() -> (Element, (Piece, Piece), Option<Plague>) {
+/// Il miracolo della scena `miracoli`, scelto con `--nido n`: i primi otto sono attacchi, poi difese e movimenti.
+fn casts() -> (Element, Vec<Piece>, Option<Plague>) {
     let all = [
-        (Element::Fire, (Piece::Ray, Piece::Pillar), Plague::Stigmata),
-        (Element::Bolt, (Piece::Pillar, Piece::Ray), Plague::Goliath),
-        (Element::Salt, (Piece::Rubble, Piece::Wire), Plague::Locusts),
-        (Element::Water, (Piece::Wire, Piece::Pillar), Plague::Whale),
-        (Element::Acid, (Piece::Spill, Piece::Spill), Plague::Locusts),
-        (Element::Rock, (Piece::Dive, Piece::Pillar), Plague::Crows),
-        (Element::Wind, (Piece::Pillar, Piece::Wire), Plague::Tares),
-        (Element::Light, (Piece::Pillar, Piece::Spill), Plague::Blood),
+        (Element::Fire, vec![Piece::Ray, Piece::Pillar], Some(Plague::Stigmata)),
+        (Element::Bolt, vec![Piece::Pillar, Piece::Ray], Some(Plague::Goliath)),
+        (Element::Salt, vec![Piece::Rubble, Piece::Wire], Some(Plague::Locusts)),
+        (Element::Water, vec![Piece::Wire, Piece::Pillar], Some(Plague::Whale)),
+        (Element::Acid, vec![Piece::Spill, Piece::Spill], Some(Plague::Locusts)),
+        (Element::Rock, vec![Piece::Rubble, Piece::Pillar], Some(Plague::Crows)),
+        (Element::Wind, vec![Piece::Pillar, Piece::Wire], Some(Plague::Tares)),
+        (Element::Light, vec![Piece::Pillar, Piece::Spill], Some(Plague::Blood)),
+        (Element::Fire, vec![Piece::Wall], None),
+        (Element::Rock, vec![Piece::Wall, Piece::Wall], None),
+        (Element::Water, vec![Piece::Circle], None),
+        (Element::Bolt, vec![Piece::Shield], None),
+        (Element::Fire, vec![Piece::Rush], None),
+        (Element::Light, vec![Piece::Swap], None),
+        (Element::Rock, vec![Piece::Dive], None),
+        (Element::Bolt, vec![Piece::Wall, Piece::Circle, Piece::Shield], None),
     ];
-    let c = all[nest() % all.len()];
-    (c.0, c.1, Some(c.2))
+    all[nest() % all.len()].clone()
 }
 
 /// Inquadrature della scena `nidi`: nido, stanza (o soglia, o dall'alto), angolo da cui si guarda.
@@ -157,8 +164,8 @@ pub fn from_args() -> Option<Script> {
         "rapporto" => vec![300],
         // l'altare, poi il foglio di scelta prima e dopo qualche cambio
         "banco" => vec![40, 60, 90],
-        // un miracolo, scelto con `--nido n`: impronta, chiodo, i due attacchi, ciò che resta
-        "miracoli" => vec![20, 48, 56, 62, 70, 80, 95, 120, 160],
+        // un miracolo, scelto con `--nido n`: l'aureola che si stringe, il lancio, ciò che resta
+        "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         "giri" => vec![1_000_000],
         _ => vec![30],
@@ -257,11 +264,12 @@ pub fn plugin(app: &mut App) {
                 "miracoli" => {
                     let (el, pieces, plague) = casts();
                     v.sim.players[0].pos = vec3(-6.0, 0.0, 10.0);
-                    let n = &mut v.sim.players[0].nailer.set;
+                    let k = ROLES.iter().position(|r| *r == pieces[0].role()).unwrap_or(0);
+                    let n = &mut v.sim.players[0].halo.set;
                     n.elements[0] = el;
                     n.elements[1] = if el == Element::Bolt { Element::Salt } else { Element::Bolt };
-                    n.rounds[0] =
-                        Round { second: false, slots: [Some(pieces.0), Some(pieces.1), None, None], open: 2, plague };
+                    let slots = std::array::from_fn(|i| pieces.get(i).copied());
+                    n.rounds[k] = Round { second: false, slots, open: pieces.len().max(2), plague };
                     for (x, z) in [(-6.0, -2.0), (-8.6, -2.6), (-3.3, -1.6), (-6.8, -5.0), (-4.6, -4.6)] {
                         v.sim.spawn_flayed(vec3(x, 0.0, z), std::f32::consts::PI, Mode::Dummy);
                     }
@@ -551,12 +559,16 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         return;
     }
     let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
-    let (mut heavy, mut dash, mut reload, mut nail) = (false, false, false, false);
+    let (mut heavy, mut dash, mut reload, mut halo, mut jump) = (false, false, false, false, false);
     match s.name.as_str() {
         "miracoli" => {
             target = vec3(-6.0, 0.8, -2.0);
-            nail = f < 30;
-            fire = f == 24;
+            // Q al fotogramma 20, e il tasto della cartuccia mezzo secondo dopo
+            halo = f == 20;
+            if f == 21 + (CLOSE * 60.0) as u32 {
+                let role = casts().1[0].role();
+                (fire, jump, dash) = (role == Role::Attack, role == Role::Guard, role == Role::Move);
+            }
         }
         "pezzi" => {
             if f == 1 {
@@ -992,7 +1004,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
     l.pitch = d.y.asin();
     l.recoil = 0.0;
     l.arm = arm;
-    l.cmd = Input { aim, fire, heavy, dash, reload, nail, ..default() };
+    l.cmd = Input { aim, fire, heavy, dash, reload, halo, jump, ..default() };
 }
 
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.

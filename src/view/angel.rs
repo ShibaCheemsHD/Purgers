@@ -202,7 +202,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
                     ChildOf(e),
                 ))
                 .id();
-            for arm in Arm::KIT.map(Some).into_iter().chain([None]) {
+            for arm in Arm::KIT {
                 let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
                 attach(cmd, h, tools::model(arm), meshes, mats, true);
             }
@@ -220,7 +220,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
         ))
         .id();
     // in prima persona si mira soltanto: il Raschiatoio non serve
-    for arm in [Some(Arm::Boiler), Some(Arm::Punch), None] {
+    for arm in [Arm::Boiler, Arm::Punch] {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
         attach(cmd, h, tools::model(arm), meshes, mats, false);
     }
@@ -257,11 +257,8 @@ pub fn animate(
     // avanti o indietro: le gambe cambiano verso passando dal centro
     let dirz = (-pose.y * 1.5 + 1.0).clamp(-1.0, 1.0);
     let k = &p.kit;
-    // la Chiodatrice resta su un attimo dopo il colpo, anche se il tasto è già lasciato
-    let nail = p.nailer.up || p.nailer.since < 0.25 && p.nailer.wait.iter().any(|w| *w > 0.0);
-    let blade = look.arm == Arm::Scraper && !nail;
+    let blade = look.arm == Arm::Scraper;
     let kick = match look.arm {
-        _ if nail => (1.0 - p.nailer.since * 4.0).max(0.0).powi(2) * 2.8,
         Arm::Scraper => 0.0,
         Arm::Boiler => (1.0 - p.since_shot * 8.0).max(0.0) * (1.0 + k.press),
         _ => (1.0 - p.since_shot * 4.0).max(0.0).powi(2) * 2.4,
@@ -274,8 +271,7 @@ pub fn animate(
     // colpo d'ala: si spalancano, poi sbattono giù
     let beat = (1.0 - k.since_wing / 0.45).clamp(0.0, 1.0);
     for (h, mut v) in &mut held {
-        let on = if nail { h.0.is_none() } else { h.0 == Some(look.arm) };
-        *v = if on { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if h.0 == look.arm { Visibility::Inherited } else { Visibility::Hidden };
     }
     // in aria e a terra si passa in un attimo, non di scatto: basta uno spigolo per perdere il terreno un istante
     let up = if p.air > 0.09 { 1.0 } else { 0.0 };
@@ -297,6 +293,8 @@ pub fn animate(
             Limb::Head => Quat::from_euler(EulerRot::YXZ, 0.12 - twist, look.pitch * 0.7 + 0.1, 0.0),
             Limb::Halo => {
                 t.translation.y += (time.elapsed_secs() * 1.7).sin() * 0.015;
+                // staccata dalla testa la disegna `miracle.rs`, attorno al mirino
+                t.scale = if p.halo.open.is_some() { Vec3::ZERO } else { Vec3::ONE };
                 Quat::from_rotation_x(1.05) * Quat::from_rotation_y(time.elapsed_secs() * 0.4)
             }
             Limb::ArmR => {

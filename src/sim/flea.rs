@@ -416,6 +416,12 @@ impl Flea {
         self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
     }
 
+    /// La sposta di colpo in un altro posto. Restituisce dov'era.
+    pub fn warp(&mut self, to: Vec3) -> Vec3 {
+        let was = std::mem::replace(&mut self.pos, to);
+        self.feet.iter_mut().for_each(|f| *f += to - was);
+        was
+    }
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng) {
         self.vel = flat(v);
         self.y_v = v.y;

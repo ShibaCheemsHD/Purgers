@@ -10,9 +10,9 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-/// A quale arma appartiene un modello: si vede solo quella in pugno. Nessuna è la Chiodatrice.
+/// A quale arma appartiene un modello: si vede solo quella in pugno.
 #[derive(Component, Clone, Copy)]
-pub struct Held(pub Option<Arm>);
+pub struct Held(pub Arm);
 
 type Shape = (u8, f32);
 
@@ -104,36 +104,7 @@ fn scraper(p: Vec3) -> Shape {
     o
 }
 
-/// Chiodatrice: castello squadrato, le quattro cartucce in fila sopra, il chiodo che sporge tra due guide.
-fn nailer(p: Vec3) -> Shape {
-    let mut o: Shape = (mat::AIR, 9.0);
-    o = add(o, mat::SUIT, bx(p, vec3(0.0, 0.02, -0.08), vec3(0.085, 0.085, 0.26), 0.02));
-    o = add(o, mat::STEEL, bx(p, vec3(0.0, 0.105, -0.08), vec3(0.060, 0.018, 0.27), 0.006));
-    for k in 0..4 {
-        let z = -0.26 + 0.12 * k as f32;
-        let q = vec3(vec2(p.x, p.z - z).length(), p.y, 0.0);
-        o = add(o, mat::STRIPE, bx(q, vec3(0.0, 0.165, 0.0), vec3(0.042, 0.050, 1.0), 0.008));
-        o = add(o, mat::STEEL, bx(q, vec3(0.0, 0.222, 0.0), vec3(0.048, 0.012, 1.0), 0.004));
-    }
-    // guide, e il chiodo in mezzo
-    for s in [-1.0, 1.0] {
-        o = add(o, mat::ARMOR, bx(p, vec3(s * 0.062, 0.02, -0.50), vec3(0.018, 0.050, 0.19), 0.006));
-    }
-    o = add(o, mat::STEEL, drum(p, vec3(0.0, 0.02, -0.67), 0.085, 0.022));
-    o = add(o, mat::IRON, drum(p, vec3(0.0, 0.02, -0.52), 0.030, 0.24));
-    let tip = both(vec2(p.x, p.y - 0.02).length() - (p.z + 0.92) * 0.24, (p.z + 0.83).abs() - 0.09);
-    o = add(o, mat::IRON, tip);
-    // bracciale che la tiene al polso, e impugnatura
-    let cuff = both((vec2(p.x, p.y + 0.02).length() - 0.105).abs() - 0.016, (p.z - 0.27).abs() - 0.075);
-    o = add(o, mat::LEATHER, cuff);
-    o = add(o, mat::LEATHER, cap(p, vec3(0.0, -0.05, 0.05), vec3(0.0, -0.20, 0.10), 0.034, 0.038));
-    o
-}
-
-pub fn model(arm: Option<Arm>) -> Grid {
-    let Some(arm) = arm else {
-        return Grid::sculpt(vec3(-0.14, -0.26, -0.96), vec3(0.14, 0.26, 0.38), 0.016, nailer);
-    };
+pub fn model(arm: Arm) -> Grid {
     match arm {
         Arm::Punch => Grid::sculpt(vec3(-0.12, -0.26, -0.60), vec3(0.12, 0.16, 0.18), 0.015, punch),
         Arm::Scraper => Grid::sculpt(vec3(-0.54, -0.08, -1.80), vec3(0.54, 0.08, 0.64), 0.020, scraper),

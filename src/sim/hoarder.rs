@@ -405,6 +405,16 @@ pub struct Hoarder {
 }
 
 impl Hoarder {
+    /// Lo sposta di colpo in un altro posto, braccia comprese. Restituisce dov'era.
+    pub fn warp(&mut self, to: Vec3) -> Vec3 {
+        let was = std::mem::replace(&mut self.pos, to);
+        for h in &mut self.hands {
+            h.at += to - was;
+            h.from += to - was;
+        }
+        (self.vel, self.kb) = (Vec3::ZERO, Vec3::ZERO);
+        was
+    }
     pub fn new(pos: Vec3, yaw: f32, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Hoarder {
         let bits = BITS.map(|b| {
             *ids += 1;

@@ -19,7 +19,6 @@ mod tools;
 
 use crate::sim::Mode;
 use crate::sim::depot;
-use crate::sim::miracle::ROUNDS;
 use crate::sim::swarm::samples;
 use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
@@ -102,8 +101,11 @@ pub struct Look {
     jump: bool,
     dash: bool,
     reload: bool,
-    /// Clic arrivato tra un passo e l'altro.
+    /// Clic arrivati tra un passo e l'altro.
     fire: bool,
+    right: bool,
+    /// Q appena premuto.
+    halo: bool,
     hand: bool,
     /// Cartuccia premuta, 1-4, finché un passo non la legge.
     digit: u8,
@@ -181,6 +183,8 @@ impl Plugin for ViewPlugin {
             dash: false,
             reload: false,
             fire: false,
+            right: false,
+            halo: false,
             hand: false,
             digit: 0,
             hush: false,
@@ -217,7 +221,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches).chain(),
                 style::outline,
                 audio::play,
                 (hud::update, hud::plates, hud::marks, hud::rounds, flow::draw).chain(),
@@ -316,17 +320,15 @@ fn controls(
     look.pitch = (look.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
     // nel deposito non si spara
     let armed = flow.stage != Stage::Depot;
-    // con la Chiodatrice in mano, o vicino a un pezzo da montare, i numeri scelgono la cartuccia
-    let nail = keys.pressed(KeyCode::KeyQ) && armed;
+    look.halo |= keys.just_pressed(KeyCode::KeyQ) && armed;
+    let ring = view.sim.players[0].halo.busy();
+    // vicino a un pezzo da montare i numeri scelgono la cartuccia
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
-    let round = nail || armed && view.sim.near_find(0).is_some();
+    let round = armed && view.sim.near_find(0).is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
     }
-    if nail && wheel.delta.y.abs() > 0.1 {
-        let step = if wheel.delta.y < 0.0 { 1 } else { ROUNDS - 1 };
-        look.digit = ((view.sim.players[0].nailer.pick + step) % ROUNDS) as u8 + 1;
-    } else if wheel.delta.y.abs() > 0.1 {
+    if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
         let now = Arm::KIT.iter().position(|a| *a == look.arm).unwrap_or(0);
         look.arm = Arm::KIT[(now + step) % 3];
@@ -345,11 +347,14 @@ fn controls(
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
     look.jump |= keys.just_pressed(KeyCode::Space) && !look.hush;
     look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
+    look.right |= mouse.just_pressed(MouseButton::Right) && armed;
     look.hand |= keys.just_pressed(KeyCode::KeyE);
     look.dash |= keys.just_pressed(KeyCode::ControlLeft);
     look.reload |= keys.just_pressed(KeyCode::KeyR);
     // col Raschiatoio il tasto destro non mira: carica la leva
-    let right = mouse.pressed(MouseButton::Right) && armed && !nail;
+    let held = mouse.pressed(MouseButton::Right) && armed;
+    // mentre l'aureola si stringe il destro lancia, e non deve portare in prima persona
+    let right = held && !ring;
     let blade = look.arm == Arm::Scraper;
     look.cmd = Input {
         mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
@@ -357,7 +362,7 @@ fn controls(
         aim: right && !blade,
         heavy: right && blade,
         fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
-        nail,
+        right: held,
         ..default()
     };
 }
@@ -420,10 +425,12 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
     let inp = Input {
         yaw: look.yaw,
         pitch: look.pitch + look.recoil,
-        jump: look.jump,
+        jump: look.jump || look.cmd.jump,
         dash: look.dash || look.cmd.dash,
         reload: look.reload || look.cmd.reload,
         fire: look.fire || look.cmd.fire,
+        right: look.right || look.cmd.right,
+        halo: look.halo || look.cmd.halo,
         hand: look.hand && flow.stage == Stage::Shift,
         arm: look.arm,
         digit: look.digit.max(look.cmd.digit),
@@ -432,6 +439,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
         ..look.cmd
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
+    (look.right, look.halo) = (false, false);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     view.sim.step(&[inp]);
