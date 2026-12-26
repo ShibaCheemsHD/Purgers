@@ -366,6 +366,7 @@ pub fn update(
     mut drawn: Local<Drawn>,
     mut lamps: Query<(&mut Transform, &mut PointLight), (With<Sick>, Without<Column>)>,
     mut columns: Query<(&Column, &mut Transform, &mut Visibility)>,
+    look: Res<super::Look>,
 ) {
     if view.epoch != drawn.epoch {
         drawn.tiles.drain(..).flatten().filter_map(|t| t.1).for_each(|e| cmd.entity(e).despawn());
@@ -375,7 +376,7 @@ pub fn update(
     let sim = &view.sim;
     dirt(&mut cmd, sim, baked, &mats, &mut meshes, &mut drawn);
 
-    let eye = sim.players[0].pos;
+    let eye = look.eye();
     let mut want = lights(sim, time.elapsed_secs());
     want.retain(|l| l.0.distance(eye) < DIM.1);
     want.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));

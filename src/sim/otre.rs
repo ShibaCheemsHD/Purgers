@@ -536,7 +536,7 @@ impl World {
         }
     }
 
-    /// Il nido è stato avvisato: dal bordo più vicino a chi gioca esce un'orda che sa già dove andare.
+    /// Il nido è stato avvisato: dalle uscite più vicine a chi gioca esce un'orda che sa già dove andare.
     fn answer(&mut self, hive: Vec3, out: &mut Out) {
         self.stirred += 1;
         out.ev.push(Ev::Blast(self.soil.on(hive) + Vec3::Y * 4.0));
@@ -545,28 +545,25 @@ impl World {
         let Some(k) = self.nests.iter().position(|n| n.at == hive) else { return };
         let me = self.players[self.nearest(hive)].pos;
         let to = flat(me - hive).normalize_or(Vec3::X);
-        let edge = |d: Vec3| (0..90).map(|i| hive + d * i as f32 * 2.0).find(|p| self.nests[k].inside(*p) < -7.0);
-        // chi gioca è sull'orlo o già dentro: escono dalla stanza più vicina che non gli stia addosso
-        let rooms = self.nests[k].plan.rooms.iter().map(|r| hive + vec3(r.at.x, 0.0, r.at.y));
         let gap = |p: &Vec3| flat(*p - me).length();
-        let room = rooms.filter(|p| gap(p) > CLOSE).min_by(|a, b| gap(a).total_cmp(&gap(b)));
-        // tre bocche affiancate, così non escono in fila
-        let mouths: Vec<Vec3> = [0.0, 0.3, -0.3]
-            .iter()
-            .map(|a| {
-                let out = edge(Quat::from_rotation_y(*a) * to).filter(|p| gap(p) > CLOSE);
-                self.soil.on(out.or(room).unwrap_or(hive))
-            })
-            .collect();
+        // dalle sue uscite più vicine; chi gioca è già dentro o sulla porta: dalla prima stanza che non gli stia addosso
+        let mut mouths: Vec<Vec3> = self.outlets(k, me).iter().map(|o| o.0).filter(|p| gap(p) > CLOSE).take(3).collect();
+        let near = mouths.first().map_or(0.0, gap);
+        mouths.retain(|p| gap(p) < near + 45.0);
+        if mouths.is_empty() {
+            let rooms = self.nests[k].plan.rooms.iter().map(|r| hive + vec3(r.at.x, 0.0, r.at.y));
+            let room = rooms.filter(|p| gap(p) > CLOSE).min_by(|a, b| gap(a).total_cmp(&gap(b)));
+            mouths.push(self.soil.on(room.unwrap_or(hive)));
+        }
         let room = FULL.saturating_sub(self.alive() + self.due.len());
         let all = HORDE.0 + HORDE.1;
         // il tempo di arrivare al limite della vista e di girargli attorno
-        let until = self.time + flat(mouths[0] - me).length() / 6.0 + 11.0;
+        let until = self.time + gap(&mouths[mouths.len() - 1]) / 6.0 + 11.0;
         self.close = until;
         for i in 0..all.min(room) {
             // mescolati: ogni quattro o cinque pulci uno scorticato
             let big = i * HORDE.0 / all != (i + 1) * HORDE.0 / all;
-            let at = self.berth(mouths[i % 3], i / 3);
+            let at = self.berth(mouths[i % mouths.len()], i / mouths.len());
             let mind = part(i, to, until);
             self.due.push((at, big, mind));
         }

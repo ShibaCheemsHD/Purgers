@@ -1205,6 +1205,62 @@ fn nidi_interi_reggono() {
     assert!(!wrong, "qualcosa non sta su da solo");
 }
 
+/// Un'orda esce all'aperto, dalla bocca più comoda per chi insegue.
+#[test]
+fn nidi_le_uscite_stanno_all_aperto() {
+    for kind in KINDS {
+        let w = nest(kind);
+        for to in [vec3(200.0, 0.0, 0.0), vec3(-200.0, 0.0, 60.0), vec3(0.0, 0.0, 200.0)] {
+            let outs = w.outlets(0, to);
+            assert!(!outs.is_empty());
+            assert!(outs.windows(2).all(|p| p[0].0.distance(to) <= p[1].0.distance(to)));
+            for (p, out) in outs {
+                let spread = out.cross(Vec3::Y);
+                // davanti c'è posto per una fila larga dieci metri
+                for k in -5..=5 {
+                    let q = w.soil.on(p + spread * k as f32);
+                    assert!(w.soil.slope(q).length() < 0.9, "{kind:?} {q}");
+                    assert!(q.y > w.nests[0].plan.rooms[0].deep * -0.5 - 1.0, "{kind:?} {q}");
+                }
+            }
+        }
+    }
+}
+
+/// Le stanze sono a misura di orda: larghe, col centro sgombro, e chi si ritira non finisce in trappola.
+#[test]
+fn nidi_a_misura_di_orda() {
+    for kind in KINDS {
+        let w = nest(kind);
+        let n = &w.nests[0];
+        for (k, r) in n.plan.rooms.iter().enumerate() {
+            let open = |q: Vec3| {
+                let q = w.soil.on(q);
+                w.soil.slope(q).length() < super::soil::STEEP && w.props.probe(q, 0.6, 0.3, 1.8).is_none()
+            };
+            let mid = n.at + vec3(r.at.x, 0.0, r.at.y);
+            let cells: Vec<Vec3> = (0..6400)
+                .map(|i| vec3((i % 80) as f32 - 40.0, 0.0, (i / 80) as f32 - 40.0))
+                .filter(|o| o.length() < r.r)
+                .collect();
+            let free: Vec<bool> = cells.iter().map(|o| open(mid + *o)).collect();
+            let area = free.iter().filter(|f| **f).count();
+            // il cerchio vuoto più largo
+            let shut: Vec<Vec3> = cells.iter().zip(&free).filter(|(_, f)| !**f).map(|(o, _)| *o).collect();
+            let room = |o: &Vec3| shut.iter().map(|s| s.distance(*o)).fold(r.r - o.length(), f32::min);
+            let wide = cells.iter().map(room).fold(0.0, f32::max) * 2.0;
+            let doors = n.plan.doors(k).len();
+            println!(
+                "ORDA {kind:?} stanza {k}: larga {:.0} m, libera {area} m² ({:.0}%), cerchio vuoto {wide:.0} m, {doors} uscite",
+                r.r * 2.0,
+                area as f32 / cells.len() as f32 * 100.0
+            );
+            assert!(wide > 11.0 && area > 600, "{kind:?} stanza {k}: troppo stretta");
+            assert!(doors > 1 || r.deep == 0.0, "{kind:?} stanza {k}: una trappola");
+        }
+    }
+}
+
 /// Da fuori si arriva a piedi davanti a ogni gola, e nessuna rampa è troppo ripida.
 #[test]
 fn nidi_ogni_gola_si_raggiunge() {
@@ -1304,15 +1360,18 @@ fn nidi_inseguono_tra_le_stanze() {
 /// Tra due pareti più strette di lei ogni spinta si annulla: deve trovare da sola un posto libero.
 #[test]
 fn nidi_la_pulce_esce_da_una_fessura() {
-    let mut w = nest(Kind::Womb);
-    w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
-    let to = w.nests[0].plan.rooms[3].at;
-    let to = w.soil.on(vec3(to.x + 1.5, 0.0, to.y + 1.5));
-    let gap = vec3(9.21, -6.87, 53.16);
-    w.players[0].pos = to;
+    let mut w = arena(0);
+    // due muri alti e accostati, chiusi in fondo: lo spazio in mezzo è più stretto di lei
+    let wall = || prop::brick_wall(6.0, 4.5, &[], 8);
+    w.add(vec3(-3.0, 0.0, -10.0), 0.0, wall());
+    w.add(vec3(-3.0, 0.0, -9.1), 0.0, wall());
+    let gap = vec3(0.0, 0.0, -9.35);
+    assert!(w.props.probe(gap, 0.45, 0.1, 0.6).is_some(), "qui non c'è nessuna fessura");
+    let to = vec3(0.0, 0.0, 6.0);
     for _ in 0..6 {
         w.fleas.clear();
         w.spawn_flea(gap, 0.0, Mode::Fight);
+        w.fleas[0].pos = gap;
         w.rouse();
         let mut t = 0;
         while w.fleas[0].pos.distance(gap) < 4.0 {
