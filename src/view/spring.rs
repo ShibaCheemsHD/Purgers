@@ -139,7 +139,8 @@ pub fn show(
     let sim = &view.sim;
     let wet = (sim.pack.iter().filter(|f| f.wet > 0.0).map(|f| (f.center(), 0.7)))
         .chain(sim.fleas.iter().filter(|f| f.wet > 0.0).map(|f| (f.pos + Vec3::Y * 0.35, 0.3)))
-        .chain(sim.hoard.iter().filter(|f| f.wet > 0.0).map(|f| (f.pos + Vec3::Y * 1.6, 1.3)));
+        .chain(sim.hoard.iter().filter(|f| f.wet > 0.0).map(|f| (f.pos + Vec3::Y * 1.6, 1.3)))
+        .chain(sim.otri.iter().filter(|f| f.wet > 0.0).map(|f| (f.center(), 0.6)));
     for (at, r) in wet.filter(|w| w.0.distance(eye) < 45.0) {
         if c.r() < 0.35 {
             let at = at + c.s() * r;

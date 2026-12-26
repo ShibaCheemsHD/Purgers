@@ -5,7 +5,7 @@
 use super::arms::{SPARE_DRUM, SPARE_TANK};
 use super::model::{add, both, bx, cap, disc, groove};
 use super::voxel::{Grid, mat};
-use super::{Body, DT, Ev, Input, Out, RAM, Snd, Target, World};
+use super::{Body, DT, Ev, Input, Mode, Out, RAM, Rng, Snd, Target, World};
 use bevy::math::{Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
 use std::sync::OnceLock;
@@ -157,6 +157,11 @@ pub(super) fn warm() {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
         s.spawn(super::swarm::warm);
+        s.spawn(super::otre::warm);
+        // e i tre nemici: il primo Rigattiere incontrato costava un secondo fermo
+        s.spawn(|| super::hoarder::Hoarder::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
+        s.spawn(|| super::flayed::Flayed::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
+        s.spawn(|| super::flea::Flea::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
     });
 }
 

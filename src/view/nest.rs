@@ -111,6 +111,10 @@ pub fn floor(
         }
         let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
         laid.zones = all.into_iter().map(|m| m.map(|m| put(&mut cmd, meshes.add(m)))).collect();
+        // il primo pezzo è tutto il piano attorno: il suo centro non dice quanto è lontano
+        if let Some(Some(e)) = laid.zones.first() {
+            cmd.entity(*e).remove::<VisibilityRange>();
+        }
         return;
     }
     let cuts = &view.sim.soil.cuts;
@@ -400,6 +404,7 @@ pub fn update(
     mut drawn: Local<Drawn>,
     mut lamps: Query<(&mut Transform, &mut PointLight), (With<Sick>, Without<Column>)>,
     mut columns: Query<(&Column, &mut Transform, &mut Visibility)>,
+    look: Res<super::Look>,
 ) {
     if view.epoch != drawn.epoch {
         drawn.tiles.drain(..).flatten().filter_map(|t| t.1).for_each(|e| cmd.entity(e).despawn());
@@ -409,7 +414,7 @@ pub fn update(
     let sim = &view.sim;
     dirt(&mut cmd, sim, baked, &mats, &mut meshes, &mut drawn);
 
-    let eye = sim.players[0].pos;
+    let eye = look.eye();
     let mut want = lights(sim, time.elapsed_secs());
     want.retain(|l| l.0.distance(eye) < DIM.1);
     want.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));

@@ -349,6 +349,7 @@ impl World {
             }
         };
         let away = |c: Vec3| flat(c - from).normalize_or(ahead);
+        self.prick(|c| (feel(c) > 0.0).then(|| (0.4 + q, away(c))), out);
         for f in &mut self.fleas {
             let k = feel(f.center());
             if k > 0.0 && q > RED {
@@ -508,6 +509,7 @@ impl World {
         let away = |c: Vec3| flat(c - at).normalize_or(ahead);
         let down = (ahead * 0.25 - Vec3::Y).normalize();
         let mut caught = false;
+        self.prick(|c| (under(c, 0.3) || feel(c) > CRASH).then(|| (1.0, away(c))), out);
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];
             let c = f.center();
@@ -613,6 +615,8 @@ impl World {
         // chi viene preso va dalla parte in cui gira la lama
         let fling = (across * 0.35 + sweep * 0.94).normalize();
 
+        // l'otre passa basso apposta: la lama ci arriva
+        self.prick(|c| (passes(c, 0.35) && c.y < pos.y + 2.9).then_some((1.0, fling)), out);
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];
             if passes(f.center(), 0.2) && f.center().y < pos.y + 2.4 && !done.contains(&f.id) {
@@ -781,6 +785,7 @@ impl World {
                 let side = c - a - dir * l;
                 (l > -0.5 && l <= step).then(|| (side.length(), flat(side).normalize_or(dir.cross(Vec3::Y))))
             };
+            self.prick(|c| off(c).filter(|o| o.0 < BORE_WIDE.1).map(|_| (1.0, dir)), out);
             for k in 0..self.fleas.len() {
                 let f = &mut self.fleas[k];
                 let Some((far, side)) = off(f.center()).filter(|_| f.alive) else { continue };

@@ -2,10 +2,10 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
-use crate::sim::WallProbe;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
+use crate::sim::otre::Act;
 use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
 use crate::sim::voxel::hash3;
@@ -43,6 +43,11 @@ const GAME: [&str; 12] = [
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
+}
+/// Un fotogramma ogni quanti: `--ogni n`, o quelli della scena.
+fn spaced(plain: usize) -> usize {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(plain)
 }
 pub fn running() -> bool {
     scene().is_some()
@@ -131,6 +136,11 @@ fn from() -> u32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--da").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0) / 2 * 2
 }
+/// `--ogni n`: quanti fotogrammi saltare; di solito due, così un video va a trenta al secondo.
+fn every() -> usize {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(2)
+}
 impl Script {
     /// Dove scrivere il sonoro, e se è ora.
     pub fn reel(&self) -> (String, bool) {
@@ -149,8 +159,7 @@ pub fn from_args() -> Option<Script> {
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         // le animazioni di chi gioca, un filmato per `--nido n`; un fotogramma ogni `--ogni n`
         "moto" => {
-            let every = a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(10);
-            (30..=330).step_by(every).collect()
+            (30..=330).step_by(spaced(10)).collect()
         }
         "angelo" => vec![60, 66, 72, 78],
         // il personaggio: fermo da ogni lato, come si vede in gioco, un ciclo di corsa, di lato, in salto, colpo d'ala,
@@ -180,6 +189,12 @@ pub fn from_args() -> Option<Script> {
         // trenta visti da chi gioca, che spara e arretra; e duecento dall'alto
         "orda" => (30..1050).step_by(4).collect(),
         "centinaia" => (30..780).step_by(6).collect(),
+        // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
+        // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
+        "otre" => (30..1290).chain(2760..3660).step_by(spaced(5)).collect(),
+        // il corpo da vicino, da sgonfio a teso
+        "pustola" => vec![40, 70, 100, 130, 160, 190],
+        "bomba" => (30..1020).step_by(spaced(4)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
@@ -248,11 +263,11 @@ pub fn from_args() -> Option<Script> {
             (0..super::forge::LIST.len() as u32).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 20 + 4 * k).collect()
         }
         // si entra nel nido e lo si attraversa, stanza dopo stanza
-        "volo" => (40..=440).collect(),
+        "volo" => (40..=400).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
-    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(2).collect());
+    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(every()).collect());
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
 }
@@ -286,6 +301,7 @@ pub fn plugin(app: &mut App) {
                     | "nido"
                     | "spinta"
                     | "nidi"
+                    | "otre"
                     | "volo"
                     | "partita"
                     | "gioco"
@@ -482,6 +498,36 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
+                "otre" => {
+                    let s = &mut v.sim;
+                    (s.pack, s.fleas) = (vec![], vec![]);
+                    // un posto aperto a una quarantina di metri dal bordo di un nido, con la visuale libera
+                    let clear = |p: Vec3| s.nests.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
+                    let spots = (0..s.nests.len() * 48).flat_map(|k| {
+                        let (n, a) = (&s.nests[k / 48], (k % 48) as f32 / 48.0 * std::f32::consts::TAU);
+                        let d = vec3(a.sin(), 0.0, a.cos());
+                        let far = (0..90).map(|i| i as f32 * 2.0).find(|r| n.inside(n.at + d * *r) < -44.0);
+                        far.map(|r| (s.soil.on(n.at + d * r), -d, r))
+                    });
+                    let open = |p: Vec3, d: Vec3| s.raycast(p + Vec3::Y * 2.5, d, 40.0).0;
+                    let good = spots.filter(|(p, ..)| clear(*p) < -30.0 && p.abs().max_element() < 190.0);
+                    let (p, d, _) = good
+                        .max_by(|a, b| (open(a.0, a.1) - a.2 * 0.1).total_cmp(&(open(b.0, b.1) - b.2 * 0.1)))
+                        .expect("un posto davanti a un nido");
+                    let yaw = (-d.x).atan2(-d.z);
+                    (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, yaw);
+                    s.players[0].kit.endless = true;
+                    l.yaw = yaw;
+                    s.spawn_otre(p + d * 5.6, Mode::Fight);
+                    s.otri[0].act = Act::Buzz(1.9);
+                }
+                "pustola" => v.sim.spawn_otre(vec3(0.0, 0.0, 0.0), Mode::Dummy),
+                "bomba" => {
+                    v.sim.players[0].pos = vec3(-3.0, 0.0, 10.0);
+                    v.sim.players[0].kit.endless = true;
+                    v.sim.spawn_otre(vec3(-3.0, 0.0, 3.0), Mode::Fight);
+                    v.sim.otri[0].act = Act::Buzz(1.9);
+                }
                 "sterminio" => {
                     // le armi contro duecento, una per `--nido 0..2`
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
@@ -612,8 +658,13 @@ pub fn plugin(app: &mut App) {
             (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
+            if s.name == "otre" {
+                // quanto basta a leggere l'orda dall'alto, senza spegnere la luce della pustola
+                let sun = DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 1300.0, ..default() };
+                cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
+            }
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio") {
+            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "bomba") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -1263,7 +1314,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             static TRACK: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
             let sim = &v.sim;
             let track = TRACK.get_or_init(|| track(sim, nest()));
-            let u = (f.saturating_sub(40) as f32 * 0.5).min(track.len() as f32 - 20.0);
+            let u = (f.saturating_sub(40) as f32 * 0.56).min(track.len() as f32 - 20.0);
             let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
             l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
         }
@@ -1774,6 +1825,91 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
         }
+        "otre" => {
+            let p = v.sim.players[0].pos;
+            let ahead = Quat::from_rotation_y(v.sim.players[0].yaw) * Vec3::NEG_Z;
+            let ahead = l.orda_way.get_or_insert(ahead).to_owned();
+            v.sim.calm = 9.0;
+            v.sim.players[0].hp = v.sim.players[0].hp.max(40.0);
+            // il primo cade in volo; il secondo lo si lascia andare
+            if v.sim.otri.is_empty() && v.sim.stirred == 0 {
+                l.orda_from += 1;
+                if l.orda_from == 70 {
+                    v.sim.spawn_otre(p + ahead * 8.0, Mode::Fight);
+                    v.sim.otri[0].act = Act::Buzz(1.5);
+                }
+            }
+            let fly = v.sim.otri.iter().find(|o| matches!(o.act, Act::Flee(_) | Act::Swell)).map(|o| o.center());
+            // da dietro le spalle, abbastanza in alto da vedere tutto il cerchio; segue chi vola via
+            let rest = p + ahead * 7.0 + Vec3::Y * 0.6;
+            let look = fly.map_or(rest, |o| rest.lerp(p + (o - p).clamp_length_max(22.0), 0.62));
+            let was = l.eye.unwrap_or(look);
+            let look = was.lerp(look, 0.035);
+            l.eye = Some(look);
+            let side = ahead.cross(Vec3::Y);
+            let mut at = Transform::from_translation(p - ahead * 8.5 + side * 2.2 + Vec3::Y * 5.2);
+            let mut look = look;
+            if f > 2000 {
+                // l'orda arriva da ogni parte: dall'alto, con chi gioca al centro
+                (at, look) = (Transform::from_translation(p - ahead * 10.5 + Vec3::Y * 8.5), p + ahead * 2.0);
+            }
+            l.fixed = Some((at.looking_at(look, Vec3::Y), 1.0));
+            let eye = p + Vec3::Y * 1.62;
+            target = p + ahead * 12.0 + Vec3::Y * 1.6;
+            arm = Arm::Boiler;
+            if let Some(o) = v.sim.otri.first() {
+                target = o.center() + o.vel * 0.02;
+                fire = l.orda_from < 70 && matches!(o.act, Act::Flee(_)) && o.t > 0.9;
+            } else {
+                let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
+                let near = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+                if let Some(near) = near.filter(|n| n.distance(eye) < 30.0) {
+                    target = l.orda.unwrap_or(near).lerp(near, 0.09);
+                    l.orda = Some(target);
+                    fire = target.distance(near) < 2.0;
+                }
+            }
+        }
+        "pustola" => {
+            if let Some(o) = v.sim.otri.first_mut() {
+                (o.full, o.vel) = ((f / 30).saturating_sub(1) as f32 / 4.0, Vec3::ZERO);
+                let c = o.center();
+                l.fixed = Some((Transform::from_translation(c + vec3(0.9, 0.1, 2.1)).looking_at(c - Vec3::Y * 0.25, Vec3::Y), 0.8));
+            }
+        }
+        "bomba" => {
+            let p = v.sim.players[0].pos;
+            let c = vec3(-3.0, 0.0, 10.0);
+            v.sim.calm = 9.0;
+            let at = Transform::from_translation(c + vec3(5.0, 5.5, 8.5));
+            l.fixed = Some((at.looking_at(c + vec3(0.0, 1.0, -2.0), Vec3::Y), 1.0));
+            target = p + vec3(0.0, 1.6, -10.0);
+            arm = Arm::Boiler;
+            if v.sim.otri.is_empty() {
+                l.orda_from += 1;
+                if l.orda_from == 80 {
+                    // il secondo: abbattuto quando è già gonfio, in mezzo ai suoi
+                    v.sim.spawn_otre(vec3(-3.0, 0.0, 3.5), Mode::Fight);
+                    v.sim.otri[0].act = Act::Buzz(2.2);
+                }
+            }
+            let second = l.orda_from >= 80;
+            if let Some(o) = v.sim.otri.first() {
+                target = o.center() + o.vel * 0.02;
+                // il primo lo schiva di lato all'ultimo; il secondo lo scoppia prima che parta
+                let dive = matches!(o.act, Act::Dive(_));
+                (mv, dash) = if dive && !second { (vec2(1.0, 0.0), true) } else { (mv, dash) };
+                fire = second && o.act == Act::Swell && o.t > 1.1;
+                if second && o.act == Act::Swell && l.orda.is_none() {
+                    l.orda = Some(o.pos);
+                    let at = v.sim.soil.on(o.pos);
+                    for k in 0..7 {
+                        let a = k as f32 * 0.9;
+                        v.sim.spawn_flea(at + vec3(a.cos(), 0.0, a.sin()) * 1.3, a, Mode::Fight);
+                    }
+                }
+            }
+        }
         "sterminio" => {
             let p = v.sim.players[0].pos;
             let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
@@ -1977,7 +2113,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), With<super::Cam>>) {
     use crate::sim::mind::{Mind, Mood, Plan};
     use crate::sim::{flayed, flea, hoarder};
-    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio") || !s.shots.contains(&s.frame)
+    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba") || !s.shots.contains(&s.frame)
     {
         return;
     }
@@ -2011,6 +2147,16 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
         };
         all.push((e.center() + Vec3::Y * 0.6, word.into()));
     }
+    for e in &v.sim.otri {
+        let word = match e.act {
+            Act::Float => "tranquillo",
+            Act::Buzz(_) => "ti gira attorno",
+            Act::Swell => "SI GONFIA",
+            Act::Flee(_) => "CHIAMA IL NIDO",
+            Act::Dive(_) => "ATTACCA",
+        };
+        all.push((e.center() + Vec3::Y * 0.7, word.into()));
+    }
     for e in &v.sim.hoard {
         let word = match e.act {
             hoarder::Act::Warn => "AVVERTE",
@@ -2032,8 +2178,8 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio") { 2 } else { 6 };
-    let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
+    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba") { 2 } else { 6 };
+    let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {

@@ -18,6 +18,7 @@ mod miracle;
 mod motion;
 mod nest;
 mod opts;
+mod otre;
 mod pace;
 mod plow;
 pub mod prova;
@@ -127,6 +128,9 @@ pub struct Look {
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
     orda: Option<Vec3>,
+    orda_way: Option<Vec3>,
+    orda_from: u32,
+    eye: Option<Vec3>,
     recoil: f32,
     trauma: f32,
     jump: bool,
@@ -229,6 +233,9 @@ impl Plugin for ViewPlugin {
             sink: 0.0,
             fixed: None,
             orda: None,
+            orda_way: None,
+            orda_from: 0,
+            eye: None,
             recoil: 0.0,
             trauma: 0.0,
             jump: false,
@@ -254,6 +261,7 @@ impl Plugin for ViewPlugin {
                 rite::setup,
                 nest::setup,
                 supply::setup,
+                otre::setup,
                 plow::setup,
                 miracle::setup,
                 sound::setup,
@@ -274,7 +282,7 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
+                (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,

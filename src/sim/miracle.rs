@@ -998,6 +998,7 @@ pub enum Sign {
 enum Who {
     Flayed(usize),
     Flea(usize),
+    Otre(usize),
     Hoarder(usize),
     Giant(usize),
 }
@@ -1136,7 +1137,9 @@ impl World {
         let hoard = hoard.map(|(i, h)| Foe { id: h.id, who: Who::Hoarder(i), at: h.center(), r: 1.1 });
         let giants = self.miracles.giants.iter().enumerate().filter(|g| g.1.f.alive);
         let giants = giants.map(|(i, g)| Foe { id: g.f.id, who: Who::Giant(i), at: g.center(), r: 0.55 * g.k });
-        pack.chain(fleas).chain(hoard).chain(giants).collect()
+        let otri = self.otri.iter().enumerate().filter(|o| o.1.alive);
+        let otri = otri.map(|(i, o)| Foe { id: o.id, who: Who::Otre(i), at: o.center(), r: o.girth() });
+        pack.chain(fleas).chain(otri).chain(hoard).chain(giants).collect()
     }
     pub(super) fn foe(&self, id: u32) -> Option<Foe> {
         self.foes().into_iter().find(|f| f.id == id)
@@ -1149,6 +1152,7 @@ impl World {
             Who::Flayed(i) => self.pack[i].smite(by, dir, force, r, out),
             Who::Flea(i) if force > 3.0 => self.fleas[i].pulp(dir, force, r, out),
             Who::Flea(i) => self.fleas[i].die(dir, force.max(2.0), r, out),
+            Who::Otre(i) => self.otri[i].smite(by * 3.0, dir, force, r, out),
             Who::Hoarder(i) => self.hoard[i].smite(by * 0.3, dir, force, r, out),
             Who::Giant(i) => self.miracles.giants[i].inside(out, |f, out| f.smite(by, dir, force, r, out)),
         }
@@ -1160,6 +1164,7 @@ impl World {
             Who::Flayed(i) => self.pack[i].shove(v),
             Who::Flea(i) if !self.fleas[i].held() && self.fleas[i].still <= 0.0 => self.fleas[i].toss(v, r),
             Who::Flea(_) => {}
+            Who::Otre(i) => self.otri[i].vel += v,
             Who::Hoarder(i) => self.hoard[i].shove(v * 0.6),
             Who::Giant(i) => self.miracles.giants[i].f.shove(v * 0.15),
         }
@@ -1168,6 +1173,8 @@ impl World {
         match foe.who {
             Who::Flayed(i) => self.pack[i].light(),
             Who::Flea(i) => self.fleas[i].ignite(out),
+            // il fuoco e il sale lo fanno scoppiare subito: è solo pelle
+            Who::Otre(i) => self.otri[i].die(Vec3::Y, 2.0, &mut self.rng, out),
             Who::Hoarder(i) => self.hoard[i].light(),
             Who::Giant(i) => self.miracles.giants[i].f.light(),
         }
@@ -1177,6 +1184,7 @@ impl World {
         match foe.who {
             Who::Flayed(i) => self.pack[i].petrify(secs),
             Who::Flea(i) => self.fleas[i].petrify(secs),
+            Who::Otre(i) => self.otri[i].pool = 0.01,
             Who::Hoarder(i) => self.hoard[i].petrify(secs),
             Who::Giant(i) => self.miracles.giants[i].f.petrify(secs * 0.5),
         }
@@ -1780,7 +1788,7 @@ impl World {
     fn pool_of(&self, f: Foe) -> f32 {
         match f.who {
             Who::Flayed(i) => self.pack[i].pool,
-            Who::Flea(_) => 1.0,
+            Who::Flea(_) | Who::Otre(_) => 1.0,
             Who::Hoarder(i) => self.hoard[i].pool,
             Who::Giant(i) => self.miracles.giants[i].f.pool,
         }

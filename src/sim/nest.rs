@@ -575,12 +575,12 @@ impl Site<'_> {
             }
         }
         self.landmark(k, mood);
-        // in mezzo: gruppi di roba, con le strade larghe tra uno e l'altro
-        for i in 0..(r.r * 1.5) as usize {
+        // in mezzo resta un'arena: attorno, isole di roba dietro cui girare, con strade larghe tra l'una e l'altra
+        for i in 0..(r.r * 1.3) as usize {
             let id = 700 + k * 40 + i;
             let a = i as f32 * 2.4 + self.h(id, 1);
-            let q = r.at + Vec2::from_angle(a) * r.r * (0.24 + 0.52 * self.h(id, 2));
-            if !self.free(q, 1.7) || !self.level(q, 1.2) {
+            let q = r.at + Vec2::from_angle(a) * r.r * (0.52 + 0.28 * self.h(id, 2));
+            if !self.free(q, 2.6) || !self.level(q, 1.2) {
                 continue;
             }
             let yaw = self.h(id, 4) * TAU;
@@ -598,14 +598,14 @@ impl Site<'_> {
         }
     }
 
-    /// La cosa per cui una stanza si riconosce da lontano, un po' fuori dal centro.
+    /// La cosa per cui una stanza si riconosce da lontano, di lato: il centro è di chi combatte.
     fn landmark(&mut self, k: usize, mood: Mood) {
         let r = self.plan.rooms[k];
         if mood == Mood::Heart || r.r < 11.0 {
             return;
         }
         let wide = if mood == Mood::Bones && r.r > 15.0 { 7.0 } else { 4.6 };
-        let spot = (0..60).map(|i| r.at + Vec2::from_angle(i as f32 * 2.4) * r.r * (0.16 + 0.006 * i as f32));
+        let spot = (0..60).map(|i| r.at + Vec2::from_angle(i as f32 * 2.4) * r.r * (0.46 + 0.003 * i as f32));
         let Some(q) = { spot }.find(|q| self.free(*q, wide) && self.level(*q, 1.6)) else { return };
         let turn = self.h(900 + k, 2) * TAU;
         let u = |i: usize, n: usize, l: f32| q + Vec2::from_angle(turn + i as f32 * TAU / n as f32) * l;
@@ -809,7 +809,7 @@ impl Mood {
             Mood::Hatch => [1.0, 0.52, 0.22],
             Mood::Bones => [1.0, 0.72, 0.52],
             Mood::Gut => [0.70, 0.84, 0.36],
-            Mood::Rock => [0.56, 0.68, 0.86],
+            Mood::Rock => [0.95, 1.10, 1.35],
         }
     }
     fn pick(v: f32, of: &[(f32, Thing)]) -> Option<Thing> {
@@ -955,16 +955,17 @@ impl World {
         let lamps = plan.rooms.iter().enumerate().flat_map(|(k, r)| {
             let mine: Vec<usize> =
                 (0..throats.len()).filter(|&i| plan.room_of(flatten(throats[i].at) - mid) == k).collect();
-            let n = if r.r > 20.0 { 6 } else { 3 };
+            let n = if r.r > 18.0 { 6 } else { 3 };
             let ring = (0..n).map(move |i| Vec2::from_angle((i as f32 + 0.3 * k as f32) * TAU / n as f32) * r.r * 0.62);
-            let up = if r.deep > 0.0 { r.deep * 0.42 } else { 4.5 };
+            let up = if r.deep > 0.0 { (r.deep * 0.5).max(4.0) } else { 4.5 };
             let soil = &self.soil;
             [Vec2::ZERO].into_iter().chain(ring).enumerate().map(move |(i, o)| {
                 let q = mid + r.at + o;
                 Lamp {
                     at: soil.on(vec3(q.x, 0.0, q.y)) + Vec3::Y * if i == 0 { up * 1.3 } else { up },
-                    far: 9.0 + 0.45 * r.r,
-                    power: if r.deep > 0.0 { 2.0 } else { 1.9 },
+                    // più è larga la stanza, più lontano deve arrivare
+                    far: 9.0 + 0.72 * r.r,
+                    power: 1.9 * (r.r / 15.0).max(1.0).powf(1.7),
                     tone: if bare { Mood::Heart } else { Mood::of(k, seed) }.tone(),
                     throats: mine.clone(),
                 }
@@ -977,7 +978,7 @@ impl World {
             for u in [0.3, 0.7] {
                 let q = mid + a.lerp(b, u);
                 let at = self.soil.on(vec3(q.x, 0.0, q.y)) + Vec3::Y * 2.6;
-                lamps.push(Lamp { at, far: 9.0, power: 0.7, tone: Mood::Heart.tone(), throats: vec![] });
+                lamps.push(Lamp { at, far: 9.0, power: 0.06 * w.wide, tone: Mood::Heart.tone(), throats: vec![] });
             }
         }
         let filth = Filth::new(at, &plan, &throats, &self.soil, 4 + kind as u32 * 20);
@@ -998,6 +999,29 @@ impl World {
             vaults,
             t: 0.0,
         });
+    }
+
+    /// Da dove esce all'aperto un'orda del nido `k` diretta verso `to`: punto e verso, dall'uscita più vicina in poi.
+    pub fn outlets(&self, k: usize, to: Vec3) -> Vec<(Vec3, Vec3)> {
+        let n = &self.nests[k];
+        let on = |q: Vec2| self.soil.on(n.at + vec3(q.x, 0.0, q.y));
+        let gates = n.plan.ways.iter().filter(|w| matches!(w.to, End::Out(_))).map(|w| {
+            let (a, b, _) = n.plan.span(w);
+            let d = (b - a).normalize();
+            (on(b + d * 4.0), vec3(d.x, 0.0, d.y))
+        });
+        // uno spiazzo in superficie è già all'aperto
+        let yards = n.plan.rooms.iter().filter(|r| r.deep == 0.0).map(|r| {
+            let d = (r.at.normalize_or(Vec2::Y) + vec2(to.x - n.at.x, to.z - n.at.z).normalize_or_zero()).normalize_or(Vec2::Y);
+            (on(r.at + d * (r.r + 3.0)), vec3(d.x, 0.0, d.y))
+        });
+        let mut all: Vec<_> = gates.chain(yards).collect();
+        if all.is_empty() {
+            let d = flat(to - n.at).normalize_or(Vec3::Z);
+            all.push((self.soil.on(n.at + d * 5.0), d));
+        }
+        all.sort_by(|a, b| a.0.distance(to).total_cmp(&b.0.distance(to)));
+        all
     }
 
     /// Dove mettersi per vedere il nido `k` da fuori, e il verso opposto a dove sta.

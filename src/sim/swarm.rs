@@ -8,7 +8,7 @@ use super::flayed::{Flayed, flat, meat, strands};
 use super::flea::{Flea, Goal};
 use super::model::{VOX, add, blend, boil, cap, fester, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, Body, DT, Ev, Group, Land, Out, Shot, Snd, WallProbe, World};
+use super::{ARENA, Body, DT, Ev, Group, Land, Out, Shot, Snd, World};
 use bevy::math::{IVec3, Quat, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
