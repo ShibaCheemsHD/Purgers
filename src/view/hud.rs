@@ -213,7 +213,7 @@ impl Canvas<'_, '_> {
         });
     }
     fn icon(&mut self, t: Tag, i: Icon, c: Color) {
-        let image = self.kit.image(i);
+        let image = self.kit.image(i, 0.0, c);
         let Ok(mut n) = self.images.get_mut(self.id(t)) else { return };
         if n.image != image {
             n.image = image;

@@ -560,7 +560,9 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 let node = Node { width: px(340), padding: UiRect::new(px(20), px(22), px(14), px(20)), ..column(8.0) };
                 p.spawn((skin, node)).with_children(|p| {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }).with_children(|p| {
-                        p.spawn(l.kit.icon(icon, 110.0, COAL));
+                        // grande, e un po' fuori dal suo spazio: attorno alla figura c'è già del vuoto
+                        let air = Node { height: px(134), margin: UiRect::left(px(-10)), align_items: AlignItems::Center, ..default() };
+                        p.spawn(air).with_children(|p| drop(p.spawn(l.kit.icon(icon, 176.0, COAL))));
                         l.key(p, key, 36.0);
                     });
                     p.spawn(l.kit.head(name, 34.0, COAL));

@@ -2,13 +2,13 @@
 //!
 //! Le superfici sono pezzi veri dell'angelo, scolpiti in `forge.rs`. Ogni materia dice una cosa: smalto = si legge,
 //! stola arancio = ciò che conta adesso, cuoio = il fondo, ottone e fuoco = ciò che si consuma.
-use super::icons::{self, Icon};
+use super::icons::{self, Icon, Ink};
 use crate::sim::deck::{Print, Wonder};
 use crate::sim::miracle::{Element, Gift, Piece, Plague};
 use crate::sim::nest::Kind;
 use crate::sim::{Arm, miracle::Role};
 use bevy::asset::{RenderAssetUsages, uuid_handle};
-use bevy::image::{ImageSampler, ImageType};
+use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
@@ -193,7 +193,7 @@ const SIGNS: &[u8] = include_bytes!("../../assets/segni.png");
 pub struct Kit {
     head: Handle<Font>,
     body: Handle<Font>,
-    icons: Vec<Handle<Image>>,
+    icons: Vec<[Handle<Image>; 3]>,
 }
 impl FromWorld for Kit {
     fn from_world(w: &mut World) -> Kit {
@@ -206,9 +206,21 @@ impl FromWorld for Kit {
             let i = Image::from_buffer(png, kind, default(), srgb, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD);
             images.insert(at, i.expect("i disegni sono dentro l'eseguibile")).expect("maniglia fissa");
         }
-        let icons = icons::every().map(|i| images.add(sheet(icons::raster(i, 96), 96))).collect();
+        let (wood, wide) = open(icons::WOOD);
+        let mut print = |i, how| {
+            let (data, n) = icons::printed(i, how, (&wood, wide));
+            images.add(shrinking(data, n))
+        };
+        let icons = icons::every().map(|i| [Ink::Rimmed, Ink::Bare, Ink::Shaded].map(|h| print(i, h))).collect();
         Kit { head, body, icons }
     }
+}
+/// Un PNG di quelli dentro l'eseguibile: i suoi punti RGBA, e quanto è largo.
+pub fn open(png: &[u8]) -> (Vec<u8>, u32) {
+    let kind = ImageType::Extension("png");
+    let i = Image::from_buffer(png, kind, default(), false, ImageSampler::linear(), RenderAssetUsages::MAIN_WORLD);
+    let i = i.expect("i disegni sono dentro l'eseguibile");
+    (i.data.clone().expect("appena aperta"), i.width())
 }
 /// Un'immagine quadrata da byte RGBA.
 pub fn sheet(data: Vec<u8>, n: u32) -> Image {
@@ -216,6 +228,28 @@ pub fn sheet(data: Vec<u8>, n: u32) -> Image {
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut i = Image::new(size, TextureDimension::D2, data, format, RenderAssetUsages::RENDER_WORLD);
     i.sampler = ImageSampler::linear();
+    i
+}
+/// Come `sheet`, con le copie sempre più piccole: un segno grande come un'unghia resta pulito.
+fn shrinking(data: Vec<u8>, n: u32) -> Image {
+    let mut i = sheet(data.clone(), n);
+    let (mut all, mut last, mut side, mut levels) = (data.clone(), data, n as usize, 1);
+    while side >= 24 && side % 2 == 0 {
+        let half = side / 2;
+        let mut next = Vec::with_capacity(half * half * 4);
+        for (x, y) in (0..half * half).map(|k| (k % half * 2, k / half * 2)) {
+            let four = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].map(|(x, y)| &last[(y * side + x) * 4..][..4]);
+            let a: u32 = four.iter().map(|c| c[3] as u32).sum();
+            // il colore pesa quanto si vede
+            let v = four.iter().map(|c| c[0] as u32 * c[3] as u32).sum::<u32>() / a.max(1);
+            next.extend([v as u8, v as u8, v as u8, (a / 4) as u8]);
+        }
+        all.extend(&next);
+        (last, side, levels) = (next, half, levels + 1);
+    }
+    i.data = Some(all);
+    i.texture_descriptor.mip_level_count = levels;
+    i.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { mipmap_filter: ImageFilterMode::Nearest, ..ImageSamplerDescriptor::linear() });
     i
 }
 
@@ -235,12 +269,18 @@ impl Kit {
     pub fn say(&self, s: impl Into<String>, size: f32, c: Color) -> (Text, TextFont, TextColor) {
         self.text(&self.body, s.into(), size, c)
     }
-    pub fn image(&self, i: Icon) -> Handle<Image> {
-        self.icons[i as usize].clone()
+    /// Il segno stampato come serve: coi colori scuri si scrive sullo smalto, e lì il contorno nero lo impasterebbe.
+    pub fn image(&self, i: Icon, size: f32, c: Color) -> Handle<Image> {
+        let how = match c.luminance() < 0.13 {
+            false => Ink::Rimmed,
+            true if size < 80.0 => Ink::Bare,
+            true => Ink::Shaded,
+        };
+        self.icons[i as usize][how as usize].clone()
     }
     pub fn icon(&self, i: Icon, size: f32, c: Color) -> impl Bundle + use<> {
         let node = Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() };
-        (ImageNode { color: c, image: self.image(i), ..default() }, node)
+        (ImageNode { color: c, image: self.image(i, size, c), ..default() }, node)
     }
     /// Un tasto da premere: il nome su una targhetta chiara, o il disegno del mouse color `ink`.
     pub fn key(&self, p: &mut ChildSpawnerCommands, panels: &mut Assets<Panel>, name: &str, size: f32, ink: Color) -> Entity {
