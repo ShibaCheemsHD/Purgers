@@ -39,6 +39,8 @@ pub struct Push {
     /// Quanto è girato, in radianti.
     pub spin: f32,
     beat: f32,
+    /// Secondi dall'ultima botta data a qualcuno, o da quando è partito.
+    pub since: f32,
     /// Chi ha già preso la botta, e tra quanto può riprenderla.
     hit: Vec<(u32, f32)>,
 }
@@ -79,6 +81,7 @@ impl World {
         let halt = !inp.heavy || p.kit.tap || p.kit.spent || p.air > 0.15;
         let k = p.kit.push.as_mut().unwrap();
         k.t += DT;
+        k.since += DT;
         k.spin += pace * DT / girth(k.load);
         // lasciato il tasto, finito il fiato, alzato da terra, o un colpo di lama: il rotolo parte
         if halt {
@@ -182,7 +185,11 @@ impl World {
         }
         let k = &mut self.players[i].kit;
         k.toil(toil);
-        k.push.as_mut().unwrap().hit = hit;
+        let p = k.push.as_mut().unwrap();
+        p.hit = hit;
+        if struck.is_some() {
+            p.since = 0.0;
+        }
     }
 
     /// I rotoli lanciati: travolgono, raccolgono altro sporco per strada, si spaccano contro ciò che è duro.
