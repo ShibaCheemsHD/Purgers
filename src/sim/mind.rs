@@ -239,7 +239,7 @@ impl World {
         }
         let d = d / l;
         self.soil.raycast(from, d, l - 0.2).is_none()
-            && !self.props.iter().any(|w| super::voxel::raycast_world(&w.body.grid, &w.body.pose, from, d, l).is_some())
+            && !self.props.blocks(from, d, l)
     }
 
     /// Cosa nota uno dei nemici. Restituisce vero se in questo passo ha capito da solo.

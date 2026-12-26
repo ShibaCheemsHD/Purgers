@@ -24,6 +24,8 @@ pub struct Prop {
     pub n0: usize,
     /// Da quanto una sezione è sovraccarica, 0..CREAK.
     pub strain: f32,
+    /// I cubetti di quella sezione.
+    pub weak: Vec<usize>,
     /// Da che parte si sta ribaltando.
     pub lean: Vec3,
     /// C'è sabbia che scorre.
@@ -58,6 +60,7 @@ impl Prop {
             body,
             collider: None,
             strain: 0.0,
+            weak: vec![],
             lean: Vec3::ZERO,
             flowing: false,
             roots: vec![],
@@ -128,6 +131,13 @@ impl Prop {
             }
         }
         top.map(|y| pos.y - p.y + (y + 1) as f32 * g.size)
+    }
+
+    /// Una copia leggera, per fare i conti altrove mentre il gioco va avanti.
+    pub fn copy(&self) -> Prop {
+        let mut p = Prop::new(self.body.id, Vec3::ZERO, 0.0, self.body.grid.bones());
+        (p.body.pose, p.roots) = (self.body.pose, self.roots.clone());
+        p
     }
 
     pub fn check(&self) -> Check {

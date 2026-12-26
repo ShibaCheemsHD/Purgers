@@ -1,0 +1,134 @@
+//! Cosa cade quando si danneggia una struttura.
+//!
+//! I conti su una struttura intera costano fino a decine di millisecondi: farli nel passo del colpo dava uno scatto.
+//! Qui partono su una copia, in un altro processore, e si leggono dopo un numero fisso di passi: il ritardo non si
+//! vede, e non dipende dalla velocità del computer, quindi la stessa partita dà sempre lo stesso risultato.
+use super::prop::Prop;
+use super::voxel::mat;
+use super::{Ev, Out, Snd, World};
+use bevy::math::{Vec3, vec3};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock};
+
+/// Passi tra il colpo e il crollo, per le strutture normali e per quelle enormi.
+const WAIT: u32 = 4;
+const LONG: u32 = 12;
+/// Cubetti oltre i quali una struttura è enorme.
+const VAST: usize = 40_000;
+
+/// Esito dei conti: i pezzi che cadono, i cubetti che stanno per cedere, da che parte si ribalta.
+struct Verdict {
+    falls: Vec<Vec<usize>>,
+    weak: Vec<usize>,
+    lean: Vec3,
+}
+/// Un conto in corso su una struttura.
+pub struct Sum {
+    id: u32,
+    at: Vec3,
+    due: u32,
+    /// Colpita ancora nel frattempo: finito questo se ne fa un altro.
+    again: Option<Vec3>,
+    end: Mutex<Receiver<Verdict>>,
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+/// Il processore dei conti: uno solo, sempre acceso.
+fn clerk() -> &'static Sender<Job> {
+    static CLERK: OnceLock<Sender<Job>> = OnceLock::new();
+    CLERK.get_or_init(|| {
+        let (tx, rx) = channel::<Job>();
+        std::thread::spawn(move || rx.into_iter().for_each(|j| j()));
+        tx
+    })
+}
+fn judge(p: &Prop) -> Verdict {
+    let c = p.check();
+    Verdict { falls: p.pieces(&c.loose), weak: c.crushed, lean: c.lean }
+}
+
+impl World {
+    /// La struttura `w` ha perso qualcosa vicino a `at`: tra poco cadrà ciò che non si regge più.
+    pub(super) fn ask(&mut self, w: usize, at: Vec3) {
+        self.sync_shape(w);
+        let id = self.props[w].body.id;
+        if let Some(s) = self.sums.iter_mut().find(|s| s.id == id) {
+            s.again = Some(at);
+            return;
+        }
+        let (tx, end) = channel();
+        let (copy, big) = (self.props[w].copy(), self.props[w].body.grid.count > VAST);
+        // chi non c'è più ad aspettare non è un errore: il mondo può essere già cambiato
+        clerk().send(Box::new(move || _ = tx.send(judge(&copy)))).unwrap();
+        self.sums.push(Sum {
+            id,
+            at,
+            due: self.tick + if big { LONG } else { WAIT },
+            again: None,
+            end: Mutex::new(end),
+        });
+    }
+    /// Legge i conti arrivati a scadenza.
+    pub(super) fn run_sums(&mut self, out: &mut Out) {
+        while let Some(k) = self.sums.iter().position(|s| s.due <= self.tick) {
+            let s = self.sums.remove(k);
+            let Some(w) = self.props.iter().position(|p| p.body.id == s.id) else { continue };
+            self.rule(w, s.at, s.end.into_inner().unwrap().recv().unwrap(), out);
+            if let Some(at) = s.again {
+                self.ask(w, at);
+            }
+        }
+    }
+    /// Come `ask`, ma subito: per chi ha bisogno dei pezzi nello stesso passo.
+    pub(super) fn settle(&mut self, w: usize, at: Vec3, out: &mut Out) {
+        let v = judge(&self.props[w]);
+        self.rule(w, at, v, out);
+        self.sync_shape(w);
+    }
+
+    /// Fa cadere i pezzi, e segna le sezioni che scricchiolano.
+    fn rule(&mut self, w: usize, at: Vec3, mut v: Verdict, out: &mut Out) {
+        let prop = &mut self.props[w];
+        let g = &prop.body.grid;
+        // nel frattempo qualcosa può essere già saltato via
+        v.weak.retain(|&i| g.cells[i] != 0);
+        v.falls.iter_mut().for_each(|c| c.retain(|&i| g.cells[i] != 0 && g.cells[i] != mat::EARTH));
+        v.falls.retain(|c| !c.is_empty());
+        let (size, base) = (g.size, prop.body.pose.translation.y);
+        prop.lean = v.lean;
+        if v.weak.is_empty() {
+            prop.strain = 0.0;
+        } else if prop.strain == 0.0 {
+            prop.strain = 1e-3;
+        }
+        prop.weak = v.weak;
+        let n: usize = v.falls.iter().map(|c| c.len()).sum();
+        if n == 0 {
+            return;
+        }
+        if n as f32 * size.powi(3) > 0.2 {
+            out.ev.push(Ev::Sound(Snd::Crumble, at, 1.0));
+            out.ev.push(Ev::Dust(at, 8.0));
+        }
+        // chi si ribalta parte di lato, tanto più veloce quanto più è in alto
+        self.drop(w, v.falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
+        self.sync_shape(w);
+        self.wake(at);
+        let prop = &mut self.props[w];
+        prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);
+    }
+
+    /// La sagoma fisica segue quella visibile.
+    pub(super) fn sync_shape(&mut self, w: usize) {
+        let prop = &mut self.props[w];
+        let g = &mut prop.body.grid;
+        let lost = g.lost();
+        if let Some(v) = prop.collider.and_then(|c| self.phys.colliders[c].shape_mut().as_voxels_mut()) {
+            for i in lost {
+                if g.cells[i as usize] == 0 {
+                    v.set_voxel(g.cell_of(i as usize), false);
+                }
+            }
+        }
+    }
+}

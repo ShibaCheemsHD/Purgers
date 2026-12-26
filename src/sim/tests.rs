@@ -2443,7 +2443,7 @@ fn vedi_strade() {
         let mut w = nest(kind);
         let door = w.doorstep(0).0;
         for bare in [true, false] {
-            let none = vec![];
+            let none = super::site::Props::default();
             w.paths.update([door].into_iter(), if bare { &none } else { &w.props }, 0);
             println!("{kind:?} porta {door} senza strutture {bare}");
             let r = w.nests[0].reach as i32 / 2 + 2;
