@@ -207,7 +207,7 @@ pub fn from_args() -> Option<Script> {
         "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
-        "bomba" => (380..880).step_by(spaced(4)).collect(),
+        "bomba" => (120..740).step_by(spaced(4)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
