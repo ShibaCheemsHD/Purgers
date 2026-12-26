@@ -214,6 +214,8 @@ pub enum Ev {
         dir: Vec3,
         load: f32,
     },
+    /// Una pulce scoppia per il vapore in rosso, e può farne scoppiare altre.
+    Pop(Vec3),
     /// Il rotolo si spacca.
     Splat {
         at: Vec3,
@@ -485,6 +487,7 @@ pub struct World {
     pub boxes: Vec<supply::Crate>,
     /// Rotoli di sporco in corsa.
     pub rolls: Vec<plow::Roll>,
+    boils: Vec<arms::Boil>,
     /// Chiazze chiuse di fila, e secondi per chiuderne un'altra.
     pub streak: (u32, f32),
     pub station: supply::Station,
@@ -584,6 +587,7 @@ impl World {
             miracles: Default::default(),
             boxes: vec![],
             rolls: vec![],
+            boils: vec![],
             streak: (0, 0.0),
             station: Default::default(),
             shift: None,
@@ -867,6 +871,7 @@ impl World {
         self.run_shift(inputs, &mut out);
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
+        self.run_boils(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -1407,6 +1412,16 @@ impl World {
             return;
         }
         self.land(target, at, dir, n, m, shot, out);
+        if inp.arm == Arm::Boiler && shot.force > 3.0 {
+            let dead = match target {
+                Target::Flea(k, _) => !self.fleas[k].alive,
+                Target::Flayed(k, _) => !self.pack[k].alive,
+                _ => false,
+            };
+            if dead {
+                self.boil(at);
+            }
+        }
         if inp.arm == Arm::Punch {
             self.through(target, at, dir, shot, out);
         }

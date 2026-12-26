@@ -13,6 +13,7 @@ mod mesh;
 mod miracle;
 mod motion;
 mod nest;
+mod crowd;
 mod opts;
 mod pace;
 mod plow;
@@ -166,7 +167,6 @@ impl Plugin for ViewPlugin {
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
         .init_resource::<ui::Kit>()
-        .init_resource::<pace::Pace>()
         .init_resource::<hud::Tags>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
@@ -238,8 +238,8 @@ impl Plugin for ViewPlugin {
             )
                 .chain(),
         )
-        .add_systems(First, (|mut v: ResMut<View>| v.pending.clear(), pace::begin))
-        .add_systems(Last, pace::close)
+        .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
+        .add_plugins(pace::plugin)
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
@@ -268,6 +268,9 @@ pub const NAMED: &str = "Purgers - prova 32";
 
 #[derive(Component)]
 pub struct Cam;
+
+/// Le facce piatte si facevano ombra da sole.
+const BIAS: f32 = 0.06;
 
 fn setup(
     mut cmd: Commands,
@@ -309,8 +312,7 @@ fn setup(
         style::Lamp(0),
         DirectionalLight {
             shadow_maps_enabled: true,
-            // le facce piatte si facevano ombra da sole
-            shadow_depth_bias: 0.06,
+            shadow_depth_bias: BIAS,
             shadow_normal_bias: 2.6,
             ..default()
         },
@@ -461,7 +463,7 @@ fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut V
 }
 
 fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pace: ResMut<pace::Pace>) {
-    if flow.halted() || flow.stage == Stage::Drop {
+    if flow.halted() || flow.stage == Stage::Drop || pace.stop.0 {
         return;
     }
     let inp = Input {
@@ -606,6 +608,9 @@ fn sync(
     look: Res<Look>,
     mut pace: ResMut<pace::Pace>,
 ) {
+    if pace.stop.1 {
+        return;
+    }
     let begun = std::time::Instant::now();
     let view = &mut *view;
     let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
@@ -646,6 +651,7 @@ fn sync(
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
         let mesh = match (f.mesh, f.twin) {
@@ -682,6 +688,7 @@ fn sync(
             }
         }
     }
+    pace.bodies = alive.len();
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
     view.shown.retain(|id, s| {

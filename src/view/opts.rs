@@ -221,6 +221,9 @@ impl Opts {
     pub fn brief(&self) -> String {
         LIST.iter().zip(self.list).map(|(e, v)| format!("{} {v}", e.key)).collect::<Vec<_>>().join(", ")
     }
+    pub fn put(&mut self, key: &str, v: i32) {
+        self.list[at(key)] = v;
+    }
     pub fn load() -> Opts {
         file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Opts::default(), |t| Opts::parse(&t))
     }

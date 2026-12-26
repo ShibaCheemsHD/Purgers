@@ -1,4 +1,4 @@
-//! Quanto corre il gioco: ogni pochi secondi una riga in `purgers-prestazioni.txt`, accanto al gioco.
+//! Quanto corre il gioco: ogni secondo una riga in `purgers-prestazioni.txt`, accanto al gioco.
 //! Sul computer di chi gioca è l'unico modo di sapere cosa pesa, quindi si scrive da solo e non costa quasi niente.
 use super::{Cam, NAMED, View};
 use crate::view::opts::Opts;
@@ -6,13 +6,16 @@ use bevy::camera::visibility::{CascadesVisibleEntities, VisibleEntities};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::view::window::prepare_windows;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Instant;
 
-/// Durata di una riga, in secondi, e righe al massimo: due ore e mezza.
-const ROW: f32 = 5.0;
-const ROWS: usize = 1800;
+/// Durata di una riga, in secondi, e righe al massimo: due ore.
+const ROW: f32 = 1.0;
+const ROWS: usize = 7200;
 
 #[derive(Resource)]
 pub struct Pace {
@@ -30,6 +33,12 @@ pub struct Pace {
     rows: usize,
     foes: usize,
     clock: f32,
+    /// Superfici rifatte, e corpi della simulazione nell'ultimo fotogramma.
+    pub redone: u32,
+    pub bodies: usize,
+    /// La tappa della prova `folla`, e cosa tiene fermo: la simulazione, le superfici.
+    pub leg: &'static str,
+    pub stop: (bool, bool),
 }
 #[derive(Default, Clone, Copy)]
 pub struct Cost {
@@ -59,9 +68,42 @@ impl Default for Pace {
             rows: 0,
             foes: 0,
             clock: 0.0,
+            redone: 0,
+            bodies: 0,
+            leg: "",
+            stop: (false, false),
         }
     }
 }
+/// Il disegno va su un altro filo, in un mondo a parte: i suoi tempi passano da qui, in microsecondi. Preparare i dati,
+/// aspettare lo schermo libero, finire i preparativi, dare gli ordini alla scheda video.
+const STEPS: [&str; 5] = ["dati", "code", "attesa", "gruppi", "ordini"];
+static DRAWN: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+static DRAWS: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Resource)]
+struct Lap(Instant);
+fn lap<const K: usize>(mut l: ResMut<Lap>) {
+    DRAWN[K].fetch_add(l.0.elapsed().as_micros() as u32, Relaxed);
+    l.0 = Instant::now();
+}
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Pace>().add_systems(First, begin).add_systems(Last, close);
+    let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
+    use RenderSystems::{Cleanup, CreateViews, ExtractCommands, Prepare, PrepareMeshes, Queue};
+    render.insert_resource(Lap(Instant::now())).add_systems(
+        Render,
+        (
+            (|mut l: ResMut<Lap>| l.0 = Instant::now()).before(ExtractCommands),
+            lap::<0>.after(PrepareMeshes).before(CreateViews),
+            lap::<1>.after(CreateViews).before(prepare_windows),
+            lap::<2>.after(prepare_windows).before(Queue),
+            lap::<3>.after(Prepare).before(RenderSystems::Render),
+            (lap::<4>, || _ = DRAWS.fetch_add(1, Relaxed)).chain().after(RenderSystems::Render).before(Cleanup),
+        ),
+    );
+}
+
 /// Media, uno per cento più lento e peggiore, in fotogrammi al secondo e millisecondi.
 fn sum_up(frames: &mut [f32]) -> (f32, f32, f32) {
     if frames.is_empty() {
@@ -73,12 +115,12 @@ fn sum_up(frames: &mut [f32]) -> (f32, f32, f32) {
     (mean(frames), mean(slow), frames[frames.len() - 1])
 }
 
-pub fn begin(mut pace: ResMut<Pace>) {
+fn begin(mut pace: ResMut<Pace>) {
     pace.begun = Instant::now();
 }
 
 /// Va dopo tutto il resto del fotogramma, quando si sa cosa si vede.
-pub fn close(
+fn close(
     mut pace: ResMut<Pace>,
     time: Res<Time<Real>>,
     view: Res<View>,
@@ -120,24 +162,33 @@ pub fn close(
     let (things, tris) = count(&mut seen.entities.values().flatten());
     let (_, dark) = count(&mut suns.iter().flat_map(|s| s.entities.values().flatten().flat_map(|m| &m.entities)));
     let (fps, low, worst) = sum_up(&mut pace.frames);
+    let n = DRAWS.swap(0, Relaxed).max(1) as f32;
+    let draw: String =
+        STEPS.iter().zip(&DRAWN).map(|(s, d)| format!(" {s} {:.1}", d.swap(0, Relaxed) as f32 / 1e3 / n)).collect();
     let row = format!(
         "{:>5.0} s | {fps:>4.0} fps, lenti {low:>4.0}, peggiore {worst:>4.0} ms | nemici {:>3} | simulazione {:.1} ms \
-         (max {:.0}), superfici {:.1} (max {:.0}), processore {:.1} (max {:.0}) | in vista {things} oggetti, {:.2} M \
-         triangoli, ombre del sole {:.2} M",
+         (max {:.0}), superfici {:.1} (max {:.0}) rifatte {}, gioco in tutto {:.1} (max {:.0}) | disegno:{draw} | corpi {}, in vista {things} oggetti, {:.2} M \
+         triangoli, ombre del sole {:.2} M{}{}",
         time.elapsed_secs(),
         pace.foes,
         pace.sim.mean(),
         pace.sim.worst,
         pace.skin.mean(),
         pace.skin.worst,
+        pace.redone,
         pace.main.mean(),
         pace.main.worst,
+        pace.bodies,
         tris as f32 / 1e6,
         dark as f32 / 1e6,
+        if pace.leg.is_empty() { "" } else { " | " },
+        pace.leg,
     );
+    // le prove con le immagini hanno un tempo finto
     if super::prova::running() {
         println!("RITMO {row}");
-    } else {
+    }
+    if !super::prova::running() || !pace.leg.is_empty() {
         if pace.file.is_none() {
             let path = std::env::current_exe().map(|p| p.with_file_name("purgers-prestazioni.txt"));
             pace.file = path.ok().and_then(|p| std::fs::File::create(p).ok());
@@ -152,7 +203,7 @@ pub fn close(
         }
     }
     pace.frames.clear();
-    (pace.sim, pace.skin, pace.main, pace.foes) = default();
+    (pace.sim, pace.skin, pace.main, pace.foes, pace.redone) = default();
 }
 
 #[test]

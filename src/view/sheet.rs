@@ -507,7 +507,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "1",
                     "Caldaia",
                     "Primaria",
-                    "Automatica. Più spari, più la pressione sale: colpi più forti e più rinculo.",
+                    "Automatica. Più spari, più la pressione sale. In rosso le pulci scoppiano, e fanno scoppiare le vicine.",
                     format!("{TANK} colpi e {SPARE_TANK} di scorta. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
                 ),
                 (

@@ -2549,10 +2549,10 @@ fn munizioni_casse_e_stazione_in_un_turno() {
     // piena: la cassa resta chiusa
     w.step(&[Input { hand: true, ..idle() }]);
     assert!(!w.boxes[0].open);
-    (w.players[0].kit.spare_tank, w.players[0].kit.spare_drum) = (0, 20);
+    (w.players[0].kit.spare_tank, w.players[0].kit.spare_drum) = (0, 0);
     w.step(&[Input { hand: true, ..idle() }]);
     let k = &w.players[0].kit;
-    assert!(w.boxes[0].open && k.spare_tank == supply::BOX.0 && k.spare_drum == arms::SPARE_DRUM);
+    assert!(w.boxes[0].open && k.spare_tank == supply::BOX.0 && k.spare_drum == supply::BOX.1);
     w.step(&[Input { hand: true, ..idle() }]);
     assert_eq!(w.players[0].kit.spare_tank, supply::BOX.0, "una cassa si apre una volta sola");
 
@@ -2976,4 +2976,89 @@ fn misura_trenta_nemici() {
             all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
         );
     }
+}
+/// Gruppi grossi (20 e 30 insieme) contro un'arma sola: colpi, secondi e danni subiti.
+/// Chi spara mira come una persona: ci mette un po' a cambiare bersaglio, la mano insegue in ritardo e trema.
+#[test]
+#[ignore]
+fn misura_folla() {
+    for arm in [Arm::Boiler, Arm::Punch, Arm::Scraper] {
+        for (flayed, fleas) in [(1usize, 6usize), (4, 16), (6, 24)] {
+            let (mut w, inp) = armed(arm);
+            for i in 0..flayed + fleas {
+                let a = i as f32 * 2.4;
+                let at = vec3(a.cos(), 0.0, a.sin()) * 1.4 * (i as f32).sqrt() + vec3(0.0, 0.0, -22.0);
+                if i < flayed { w.spawn_flayed(at, PI, Mode::Fight) } else { _ = w.spawn_flea(at, PI, Mode::Fight) }
+            }
+            let (mut shots, mut hurt, mut most, mut end) = (0, 0.0, 0.0f32, 0);
+            let mut second = Vec::new();
+            let (mut pops, mut gap) = (0, vec![]);
+            // dove si sta mirando, il bersaglio scelto e da quanto lo si insegue
+            let (mut aim, mut mark, mut since) = (vec3(0.0, 1.0, -20.0), Vec3::ZERO, 0.0f32);
+            for t in 0..60 * 120 {
+                let p = w.players[0].pos;
+                let all: Vec<Vec3> = w.pack.iter().filter(|f| f.alive).map(|f| f.center()).chain(w.fleas.iter().map(|f| f.center())).collect();
+                if all.is_empty() { break }
+                end = t;
+                // resta sul bersaglio finché c'è, poi passa al più vicino
+                let kept = all.iter().copied().find(|a| a.distance(mark) < 0.45);
+                let near = |a: &&Vec3, b: &&Vec3| a.distance(p).total_cmp(&b.distance(p));
+                let new = *all.iter().min_by(near).unwrap();
+                let swap = kept.is_none_or(|k| new.distance(p) < 3.0 && k.distance(p) > 5.0);
+                (mark, since) = if swap { (new, 0.0) } else { (kept.unwrap(), since + DT) };
+                let far = mark.distance(p);
+                if since > 0.12 { aim += (mark - aim) * 0.22 }
+                let s = t as f32 * DT;
+                let shake = vec3((s * 5.1).sin() + (s * 11.3).sin(), (s * 6.7).sin() * 0.6, (s * 4.3).cos()) * 0.011 * far;
+                let on = (aim - mark).length() < 0.10 * far.max(4.0);
+                let mv = match arm {
+                    Arm::Scraper => if far > 2.0 { Vec2::Y } else { Vec2::ZERO },
+                    _ => if far < 9.0 { Vec2::new((s * 0.7).sin().signum() * 0.7, -0.7) } else { Vec2::ZERO },
+                };
+                let fire = match arm {
+                    Arm::Boiler => on,
+                    Arm::Scraper => far < 3.0 && t % 8 < 4,
+                    _ => on && t % 8 < 4,
+                };
+                let was = w.players[0].since_shot;
+                w.step(&[Input { fire, mv, ..look(Input { ray_o: p + Vec3::Y * 1.62, ..inp }, aim + shake) }]);
+                shots += (w.players[0].since_shot < was) as u32;
+                pops += w.ev.drain(..).filter(|e| matches!(e, Ev::Pop(_))).count();
+                if t % 30 == 0 && w.fleas.len() > 5 {
+                    let c: Vec<Vec3> = w.fleas.iter().map(|f| f.center()).collect();
+                    let near = |a: &Vec3| c.iter().filter(|b| *b != a).map(|b| b.distance(*a)).fold(99.0, f32::min);
+                    gap.push(c.iter().map(near).sum::<f32>() / c.len() as f32);
+                }
+                let lost = 100.0 - w.players[0].hp;
+                hurt += lost;
+                second.push(lost);
+                most = most.max(second.iter().rev().take(180).sum());
+                w.players[0].hp = 100.0;
+            }
+            println!(
+                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
+                shots, end as f32 / 60.0, w.pack.len(), w.fleas.len(), gap.iter().sum::<f32>() / gap.len().max(1) as f32
+            );
+        }
+    }
+}
+
+/// In rosso una pulce colpita fa scoppiare le vicine; a freddo muore da sola, e chi è lontano si salva.
+#[test]
+fn caldaia_in_rosso_scoppi_a_catena() {
+    let left = |press: f32| {
+        let (mut w, inp) = armed(Arm::Boiler);
+        for x in [0.0, 1.8, 3.6, 5.4, 12.0] {
+            w.spawn_flea(vec3(x, 0.0, -8.0), PI, Mode::Dummy);
+        }
+        w.players[0].kit.press = press;
+        let at = w.fleas[0].center();
+        w.step(&[Input { fire: true, aim: true, ..look(inp, at) }]);
+        steps(&mut w, Input { aim: true, ..inp }, 40);
+        w.fleas.len()
+    };
+    let (cold, hot) = (left(0.0), left(1.0));
+    println!("MUNIZIONI scoppi: restano {cold} a freddo, {hot} in rosso");
+    assert_eq!(cold, 4, "a freddo ne muore una");
+    assert_eq!(hot, 1, "in rosso resta solo quella lontana");
 }
