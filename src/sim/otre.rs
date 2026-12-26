@@ -194,6 +194,8 @@ pub struct Otre {
     pub alive: bool,
     /// Scoppiando fa danno: se era già gonfio per buttarsi addosso a qualcuno.
     pub live: bool,
+    /// Secondi per cui resta bagnato: vola più piano.
+    pub wet: f32,
     pub mode: Mode,
     home: Vec3,
     way: f32,
@@ -224,6 +226,7 @@ impl Otre {
             pool: 1.0,
             alive: true,
             live: false,
+            wet: 0.0,
             mode,
             home: pos,
             way: if rng.f() < 0.5 { -1.0 } else { 1.0 },
@@ -528,6 +531,8 @@ impl World {
                     }
                 }
             }
+            o.wet = (o.wet - DT).max(0.0);
+            let want = if o.wet > 0.0 { want * super::spring::SLOW } else { want };
             o.vel += (want - o.vel) * damp(pull, DT);
             o.pos += o.vel * DT;
             if !matches!(o.act, Act::Flee(_)) {
