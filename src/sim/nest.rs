@@ -232,6 +232,13 @@ impl Nest {
     pub fn alive(&self) -> usize {
         self.throats.iter().filter(|s| s.alive).count()
     }
+    /// Una gola cresciuta da sola: non è un nido da purificare per finire il turno.
+    pub fn lone(&self) -> bool {
+        self.plan.ways.is_empty()
+    }
+    pub fn name(&self) -> &'static str {
+        if self.lone() { "Gola isolata" } else { self.kind.name() }
+    }
     /// Metri dal bordo del nido, positivi dentro.
     pub fn inside(&self, p: Vec3) -> f32 {
         self.plan.inside(vec2(p.x - self.at.x, p.z - self.at.z)).0
@@ -779,7 +786,10 @@ impl World {
             n.awake = true;
             out.ev.push(Ev::Sound(Snd::Roar, n.at, 1.0));
             let k = n.throats.len();
-            out.ev.push(Ev::Label(format!("{}: il nido si è svegliato, chiudi le {k} gole", n.kind.name())));
+            out.ev.push(Ev::Label(match k {
+                1 => "Una gola cresciuta da sola: chiudila".into(),
+                _ => format!("{}: il nido si è svegliato, chiudi le {k} gole", n.name()),
+            }));
         }
         let tick = self.tick as usize;
         for (k, l) in n.throats.iter().enumerate().filter(|(k, _)| tick % 20 == k * 3 % 20) {
@@ -833,7 +843,7 @@ impl World {
             n.pure = Some(0.0);
             out.ev.push(Ev::Purified(n.at));
             out.ev.push(Ev::Sound(Snd::Bell, n.at, 1.0));
-            out.ev.push(Ev::Label("ZONA PURIFICATA".into()));
+            out.ev.push(Ev::Label(if n.lone() { "Gola estirpata" } else { "ZONA PURIFICATA" }.into()));
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
         }
         // l'onda attraversa tutto il nido in cinque secondi

@@ -2,6 +2,7 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Flow, Stage};
 use super::{Look, View};
+use crate::sim::outpost::{self, MIX};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::throat;
@@ -24,7 +25,7 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 9] = ["scorte", "giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
+const GAME: [&str; 10] = ["avamposti", "scorte", "giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
@@ -168,6 +169,8 @@ pub fn from_args() -> Option<Script> {
         // una partita vera col bot, nido dopo nido
         "turno" => vec![420, 600, 800, 1400, 2300, 3200],
         // una cassa chiusa e aperta, poi la stazione che cade e si svuota
+        // un posto per tipo, e due vedute del terreno aperto
+        "avamposti" => (0..MIX.len() as u32 + 2).map(|k| 312 + 12 * k).collect(),
         "scorte" => vec![280, 300, 506, 526, 545, 600, 640],
         "estrazione" => vec![270, 330, 700, 900],
         "rapporto" => vec![300],
@@ -471,6 +474,27 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 _ => {}
             }
         }
+        "avamposti" => {
+            let k = (f.saturating_sub(301) / 12) as usize;
+            v.sim.players[0].hp = 100.0;
+            let (at, turn, high) = match MIX.get(k) {
+                Some((s, _)) => {
+                    let same = |y: &&(Vec2, f32, outpost::Spot)| std::mem::discriminant(&y.2) == std::mem::discriminant(s);
+                    let Some(y) = zone.yards.iter().find(same) else { return };
+                    (y.0, y.1, if *s == outpost::Spot::Mast { 4.2 } else { 1.4 })
+                }
+                None => (zone.land.lerp(zone.lift, 0.3 + 0.3 * (k - MIX.len()) as f32), 0.0, 1.0),
+            };
+            let c = on(v, at);
+            if f % 12 == 1 && f > 300 {
+                let p = &mut v.sim.players[0];
+                let to = c + Quat::from_rotation_y(turn) * vec3(3.0, 0.0, 6.5);
+                (p.pos, p.prev, p.drop, p.vel) = (v.sim.soil.on(to), v.sim.soil.on(to), false, Vec3::ZERO);
+            }
+            let off = Quat::from_rotation_y(turn) * vec3(6.5, 0.0, 11.5) * if high > 4.0 { 1.3 } else { 1.0 };
+            let eye = v.sim.soil.on(c + off) + Vec3::Y * 2.6;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(c + Vec3::Y * high, Vec3::Y), 1.0));
+        }
         "scorte" => {
             let b = &v.sim.boxes[0];
             let at = b.at;
@@ -506,7 +530,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if v.sim.players[0].drop {
                 return;
             }
-            let k = ((f / 900) as usize).min(3);
+            let k = ((f / 900) as usize).min(zone.nests.len() - 1);
             if f % 900 == 300 {
                 let (at, _) = v.sim.doorstep(k);
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);

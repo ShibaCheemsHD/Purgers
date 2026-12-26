@@ -498,7 +498,7 @@ pub fn update(
                     .filter(|n| n.awake && (drill || off(n) < 12.0))
                     .min_by(|a, b| off(a).total_cmp(&off(b)))
                 {
-                    let name = n.kind.name();
+                    let name = n.name();
                     t.0 = match (n.pure.is_some(), n.alive()) {
                         (true, _) => format!("{name}  purificato"),
                         (_, 0) => format!(
@@ -856,9 +856,9 @@ pub fn marks(
                 let p = sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y));
                 return Some((p + Vec3::Y * 3.4, "MONTACARICHI", Color::srgb(0.55, 0.95, 1.0), 5.0));
             }
-            let n = sim.nests.get(m.0).filter(|_| m.0 < LIFT)?;
+            let n = sim.nests.get(m.0).filter(|n| m.0 < LIFT && !n.lone())?;
             let color = if n.pure.is_some() { Color::srgb(0.72, 0.70, 0.62) } else { Color::srgb(1.0, 0.52, 0.40) };
-            Some((n.at + Vec3::Y * 5.0, n.kind.name(), color, n.reach))
+            Some((n.at + Vec3::Y * 5.0, n.name(), color, n.reach))
         });
         let me = sim.players[0].pos;
         // il pezzo più vicino: da lontano solo finché non se n'è montato nessuno

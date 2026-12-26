@@ -8,6 +8,7 @@ use crate::sim::nest::Kind;
 use crate::sim::shift::{DECK, Phase, Zone};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{Grid, hash3, mat};
+use crate::sim::outpost::Spot;
 use crate::sim::{ARENA, Arm, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -73,17 +74,23 @@ pub fn dress(
     } else if let Some(s) = &sim.shift {
         let z = &s.zone;
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
-        rocks(&mut cmd, &mut meshes, &mats, &sim.soil, ARENA * 2.0 + 30.0, 1500);
+        rocks(&mut cmd, &mut meshes, &mats, &sim.soil, ARENA * 2.0 + 30.0, 4200);
         lamps.push(lamp(on(z.land, 10.0) + vec3(3.0, 0.0, 3.0), on(z.land, 0.0), WARM, 30.0e6, true));
         lamps.push(lamp(on(z.lift, 11.0) + vec3(-5.0, 0.0, 5.0), on(z.lift, 0.0), COLD, 34.0e6, true));
-        for (k, (at, turn, _)) in z.yards.iter().enumerate() {
-            let side = Quat::from_rotation_y(*turn) * vec3(5.0, 10.5, 5.0);
-            let color = if k % 3 == 1 { COLD } else { WARM };
-            lamps.push(lamp(on(*at, 0.0) + side, on(*at, 0.0), color, 28.0e6, k % 2 == 0));
+        for (k, (at, turn, spot)) in z.yards.iter().enumerate() {
+            // ogni posto ha la sua luce: la torre faro si vede da lontano, la fonte è fredda, le bestie stanno al buio
+            let (side, color, power) = match spot {
+                Spot::Mast => (vec3(6.0, 13.0, 6.0), WARM, 44.0e6),
+                Spot::Shrine => (vec3(2.0, 9.0, 4.0), COLD, 26.0e6),
+                Spot::Carcass | Spot::Gorge | Spot::Crags => continue,
+                _ => (vec3(5.0, 10.5, 5.0), if k % 3 == 1 { COLD } else { WARM }, 28.0e6),
+            };
+            let side = Quat::from_rotation_y(*turn) * side;
+            lamps.push(lamp(on(*at, 0.0) + side, on(*at, 0.0), color, power, k % 2 == 0));
         }
         gates(&mut lamps, sim);
         // fuori dal confine, tutto intorno
-        let n = 34;
+        let n = 64;
         for k in 0..n {
             let u = (k as f32 + 0.6 * hash3(IVec3::new(k, 0, 0), 71)) / n as f32 * 4.0;
             let along = (u.fract() * 2.0 - 1.0) * (ARENA + 8.0);
@@ -146,7 +153,7 @@ fn gates(lamps: &mut Vec<Beacon>, sim: &Sim) {
         let (p, d) = sim.doorstep(k);
         let side = d.cross(Vec3::Y);
         lamps.push(lamp(p + d * 3.0 + side * 5.0 + Vec3::Y * 9.5, p - d * 6.0, WARM, 34.0e6, false));
-        let far = n.at + side * 15.0 - d * 9.0;
+        let far = n.at + side * 0.3 * n.reach - d * 9.0;
         lamps.push(lamp(far.with_y(12.5), n.at.with_y(1.0) - side * 2.0, COLD, 30.0e6, false));
     }
 }
@@ -412,7 +419,7 @@ pub fn mini(
     ));
 }
 fn model(z: &Zone) -> Vec<Pole> {
-    let k = 0.0058;
+    let k = 0.0029;
     let on = |p: Vec2, y: f32| vec3(p.x * k, y, p.y * k);
     let base = 0.045;
     let mut out = vec![slab(Vec3::Y * 0.022, vec3(ARENA * k, 0.022, ARENA * k), mat::EARTH)];

@@ -1688,7 +1688,7 @@ mod turno {
     fn le_zone_sono_sparse_e_diverse() {
         let all: Vec<Zone> = (0..60).map(Zone::roll).collect();
         for z in &all {
-            assert!(z.nests.len() == 4 && z.nests.len() > GOAL && z.land.distance(z.lift) > 120.0, "{z:?}");
+            assert!(z.nests.len() == 3 && z.nests.len() > GOAL && z.land.distance(z.lift) > 260.0, "{z:?}");
             for (i, a) in z.nests.iter().enumerate() {
                 for p in [z.land, z.lift].into_iter().chain(z.yards.iter().map(|y| y.0)) {
                     assert!(a.kind.plan().turn(a.dir).inside(p - a.at).0 < -8.0, "seme {} nido {i}", z.seed);
@@ -2117,7 +2117,7 @@ fn miracoli_la_caduta_porta_chi_lancia() {
 }
 
 #[test]
-fn miracoli_i_telai_cedono() {
+fn miracoli_le_gole_cedono() {
     for (el, piece, at) in [
         (Element::Bolt, Piece::Pillar, vec3(0.0, 0.0, -9.0)),
         (Element::Fire, Piece::Spill, vec3(3.0, 0.0, -3.0)),
@@ -2132,7 +2132,7 @@ fn miracoli_i_telai_cedono() {
             (w.players[0].pos, w.players[0].hp) = (Vec3::ZERO, 100.0);
             cast(&mut w, 1, at, 3.0);
         }
-        println!("TELAIO {} {}: {n} miracoli", el.name(), piece.name());
+        println!("GOLA {} {}: {n} miracoli", el.name(), piece.name());
         assert!(w.nests[0].alive() == 0 && n <= 3, "{piece:?}: {n}");
     }
 }
@@ -2178,7 +2178,7 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     let w = World::shift(zone, 1, &quit).unwrap();
     let finds = &w.miracles.finds;
     let pieces = |r: Role| finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == r)).count();
-    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (3, 1, 1));
+    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (3, 2, 2));
     let sick = finds.iter().filter(|f| matches!(f.gift, Gift::Plague(_))).count();
     println!("ZONA Piaghe {sick}");
     assert!((1..=3).contains(&sick));
@@ -2189,7 +2189,7 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     for f in finds {
         assert!(!w.props.iter().any(|p| p.probe(f.at, 0.4, 0.2, 1.4).is_some()), "{f:?} dentro qualcosa");
     }
-    for n in &w.nests {
+    for n in w.nests.iter().filter(|n| !n.lone()) {
         assert!(finds.iter().any(|f| n.inside(f.at) > 0.0), "{} senza attacco", n.kind.name());
     }
 }
@@ -2471,6 +2471,79 @@ fn vedi_strade() {
             }
         }
     }
+}
+
+/// Disegna le strutture degli avamposti in /tmp/forme, di tre quarti, per guardarle in fretta.
+#[test]
+#[ignore]
+fn vedi_avamposti() {
+    std::fs::create_dir_all("/tmp/forme").unwrap();
+    for (spot, _) in outpost::MIX {
+        for (k, (_, _, g)) in spot.build(0).into_iter().enumerate() {
+            const N: usize = 420;
+            let size = g.dims.as_vec3() * g.size;
+            let mid = g.origin + size * 0.5;
+            let turn = bevy::math::Quat::from_rotation_x(0.35) * bevy::math::Quat::from_rotation_y(0.6);
+            let k1 = N as f32 * 0.92 / size.length();
+            let mut deep = vec![(f32::MIN, 0u8); N * N];
+            for i in g.solid() {
+                let p = turn * (g.center(g.cell_of(i)) - mid);
+                let (x, y) = (N as f32 * 0.5 + p.x * k1, N as f32 * 0.5 - p.y * k1);
+                let r = (g.size * k1 * 0.75).max(0.6);
+                for v in (y - r) as usize..=((y + r) as usize).min(N - 1) {
+                    for u in (x - r) as usize..=((x + r) as usize).min(N - 1) {
+                        let d = &mut deep[u + v * N];
+                        if p.z > d.0 {
+                            *d = (p.z, g.cells[i]);
+                        }
+                    }
+                }
+            }
+            let mut out = format!("P6 {N} {N} 255\n").into_bytes();
+            for i in 0..N * N {
+                let (z, m) = deep[i];
+                let near = |j: usize| if deep[j].0 > f32::MIN && z > f32::MIN { z - deep[j].0 } else { 0.0 };
+                let lit = 0.55 + 1.6 * (near((i + N).min(N * N - 1)) * -0.6 + near((i + 1).min(N * N - 1)) * 0.4) * k1 * 0.12;
+                let c = [(m as f32 * 0.37).fract(), (m as f32 * 0.61).fract(), (m as f32 * 0.83).fract()];
+                let lit = if z == f32::MIN { 0.0 } else { lit.clamp(0.15, 1.0) };
+                out.extend(c.map(|c| ((0.45 + 0.55 * c) * lit * 255.0) as u8));
+            }
+            std::fs::write(format!("/tmp/forme/{spot:?}-{k}.ppm"), out).unwrap();
+        }
+    }
+}
+
+/// I punti di interesse: ogni struttura è un pezzo solo e resta in piedi, anche su terreno mosso.
+#[test]
+fn avamposti_reggono() {
+    let mut bad = vec![];
+    for (spot, n) in outpost::MIX {
+        for k in 0..if spot == outpost::Spot::Yard(0) { n } else { 1 } {
+            let spot = if let outpost::Spot::Yard(_) = spot { outpost::Spot::Yard(k) } else { spot };
+            let mut w = World::new(1);
+            w.clear();
+            w.players[0].pos = vec3(40.0, 0.0, 40.0);
+            for (off, yaw, g) in spot.build(k as u32) {
+                let foot = (g.origin + g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+                w.add(vec3(off.x, 0.0, off.y) - bevy::math::Quat::from_rotation_y(yaw) * foot, yaw, g);
+            }
+            w.lay();
+            let count = |w: &World| w.props.iter().map(|p| p.body.grid.count).sum::<usize>();
+            let (all, was) = (w.props.len(), count(&w));
+            let look = |(k, p): (usize, &Prop)| {
+                let (c, g) = (p.check(), &p.body.grid);
+                let at = c.loose.iter().chain(&c.crushed).next().map(|&i| (g.cells[i], g.center(g.cell_of(i))))?;
+                Some((k, c.loose.len(), c.crushed.len(), at))
+            };
+            let broken: Vec<_> = w.props.iter().enumerate().filter_map(look).collect();
+            run(&mut w, 2.0);
+            println!("AVAMPOSTO {spot:?}: {all} strutture, {was} cubetti, {broken:?} rotte, restano {}", count(&w));
+            if !broken.is_empty() || count(&w) < was {
+                bad.push(spot);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// Le forme ingrandite dei nidi restano intere.
