@@ -507,7 +507,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "1",
                     "Caldaia",
                     "Primaria",
-                    "Più spari, più accelera. In rosso i colpi passano da un corpo all'altro e le pulci scoppiano a catena.",
+                    "Più spari, più accelera. In rosso ogni colpo passa da un corpo all'altro.",
                     format!("{TANK} colpi e {SPARE_TANK} di scorta. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
                 ),
                 (

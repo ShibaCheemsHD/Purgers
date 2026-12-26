@@ -952,7 +952,7 @@ impl World {
             let d = mid - f.center();
             let l = d.length();
             if l < 0.9 {
-                f.die(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
+                f.pulp(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
             } else if l < 5.5 {
                 f.pos += flat(d) / l * 5.5 * pull * (1.0 - l / 5.5) * DT;
             }
@@ -1017,7 +1017,7 @@ impl World {
             let l = d.length();
             let dir = (d + Vec3::Y * 0.3).normalize_or(Vec3::Y);
             if l < 2.3 {
-                f.die(dir, shot.force * (1.0 - l / 3.5), &mut self.rng, out);
+                f.pulp(dir, shot.force * (1.0 - l / 3.5), &mut self.rng, out);
             } else if l < 4.5 && !f.held() {
                 let k = 1.0 - l / 4.5;
                 f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 7.0 * k) + Vec3::Y * (2.5 + 4.0 * k), &mut self.rng);

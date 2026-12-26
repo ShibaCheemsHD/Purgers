@@ -6,7 +6,7 @@
 use super::flayed::flat;
 use super::giant::Giant;
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, World, model};
+use super::{ARENA, Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
 use super::{G_BODY, G_DEBRIS, G_STATIC, groups};
 use bevy::math::{IVec3, Quat, Vec3, vec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,6 +65,11 @@ pub enum Element {
     Acid,
     Light,
 }
+/// Un miracolo forte fa a pezzi chi uccide, uno leggero lo lascia intero.
+pub(super) fn way(force: f32) -> Way {
+    if force > 3.0 { Way::Burst } else { Way::Pierce }
+}
+
 impl Element {
     pub const ALL: [Element; 8] = [
         Element::Bolt,
@@ -169,8 +174,16 @@ impl Element {
     }
     /// Colpo sulle strutture.
     fn shot(self) -> Shot {
-        let s =
-            |radius, wide, power, force, pierce, crack, heat| Shot { radius, wide, power, force, pierce, crack, heat };
+        let s = |radius, wide, power, force, pierce, crack, heat| Shot {
+            way: way(force),
+            radius,
+            wide,
+            power,
+            force,
+            pierce,
+            crack,
+            heat,
+        };
         match self {
             Element::Bolt => s(0.40, 0.60, 5.0, 9.0, 2.4, 1.6, 0.0),
             Element::Salt => s(0.35, 0.50, 3.0, 3.0, 1.6, 1.4, 0.0),
@@ -1122,6 +1135,7 @@ impl World {
         let r = &mut self.rng;
         match foe.who {
             Who::Flayed(i) => self.pack[i].smite(by, dir, force, r, out),
+            Who::Flea(i) if force > 3.0 => self.fleas[i].pulp(dir, force, r, out),
             Who::Flea(i) => self.fleas[i].die(dir, force.max(2.0), r, out),
             Who::Otre(i) => self.otri[i].smite(by * 3.0, dir, force, r, out),
             Who::Hoarder(i) => self.hoard[i].smite(by * 0.3, dir, force, r, out),
@@ -1383,10 +1397,14 @@ impl World {
         let rest = mix(&mut r, [guard[0], run[0], hit[1], hit[2], guard[1], run[1]].into_iter());
         // davanti al punto di interesse, dove lo si vede arrivando
         use super::outpost::Spot;
-        let mut yards: Vec<(Vec3, Spot)> = zone.yards.iter().map(|(p, turn, s)| {
-            let front = Quat::from_rotation_y(*turn) * Vec3::Z * 3.2;
-            (vec3(p.x, 0.0, p.y) + front, *s)
-        }).collect();
+        let mut yards: Vec<(Vec3, Spot)> = zone
+            .yards
+            .iter()
+            .map(|(p, turn, s)| {
+                let front = Quat::from_rotation_y(*turn) * Vec3::Z * 3.2;
+                (vec3(p.x, 0.0, p.y) + front, *s)
+            })
+            .collect();
         let land = vec3(zone.land.x, 0.0, zone.land.y);
         yards.sort_by(|a, b| a.0.distance(land).total_cmp(&b.0.distance(land)));
         let sick = mix(&mut r, Plague::ALL.into_iter());
@@ -1428,7 +1446,10 @@ impl World {
         self.run_giants(out);
         for i in 0..self.nests.len() {
             // l'Anello compare quando l'onda ha finito di portarsi via il nido
-            if self.nests[i].pure.is_some_and(|t| t > 5.5) && !self.nests[i].lone() && !self.miracles.ringed.contains(&i) {
+            if self.nests[i].pure.is_some_and(|t| t > 5.5)
+                && !self.nests[i].lone()
+                && !self.miracles.ringed.contains(&i)
+            {
                 self.miracles.ringed.push(i);
                 self.leave(self.nests[i].at, Gift::Ring);
                 out.ev.push(Ev::Label("Il nido ha lasciato un Anello: un posto in più in una cartuccia".into()));
@@ -2239,7 +2260,16 @@ impl World {
     }
     fn melt_flesh(&mut self, f: Foe, out: &mut Out) {
         let d = vec3(self.rng.s(), self.rng.s() * 0.6, self.rng.s()).normalize_or(Vec3::Y);
-        let shot = Shot { radius: 0.17, wide: 0.17, power: 3.0, force: 0.4, pierce: 4.0, crack: 0.0, heat: 0.0 };
+        let shot = Shot {
+            way: Way::Pierce,
+            radius: 0.17,
+            wide: 0.17,
+            power: 3.0,
+            force: 0.4,
+            pierce: 4.0,
+            crack: 0.0,
+            heat: 0.0,
+        };
         let r = &mut self.rng;
         match f.who {
             Who::Flayed(i) => {

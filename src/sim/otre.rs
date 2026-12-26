@@ -281,7 +281,6 @@ impl Otre {
         self.alive = false;
         let c = self.center();
         out.ev.push(Ev::Severed(c));
-        out.ev.push(Ev::Pop(c));
         out.ev.push(Ev::Sound(Snd::Splat, c, 1.0));
         if let Some(b) = self.sack.take() {
             let g = &b.grid;

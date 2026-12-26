@@ -3263,7 +3263,11 @@ fn misura_trenta_nemici() {
         all.sort_by(f32::total_cmp);
         println!(
             "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
-            all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
+            all[1140],
+            all[1188],
+            all[1199],
+            w.chunks.len(),
+            w.props.len()
         );
     }
 }
@@ -3567,7 +3571,7 @@ fn misura_folla() {
             w.rouse();
             let (mut shots, mut hurt, mut most, mut end) = (0, 0.0, 0.0f32, 0);
             let mut second = Vec::new();
-            let (mut pops, mut gap) = (0, vec![]);
+            let mut gap = vec![];
             // dove si sta mirando, il bersaglio scelto e da quanto lo si insegue
             let (mut aim, mut mark, mut since) = (vec3(0.0, 1.0, -20.0), Vec3::ZERO, 0.0f32);
             for t in 0..60 * 120 {
@@ -3621,7 +3625,7 @@ fn misura_folla() {
                 let was = w.players[0].since_shot;
                 w.step(&[Input { fire, mv, ..look(Input { ray_o: p + Vec3::Y * 1.62, ..inp }, aim + shake) }]);
                 shots += (w.players[0].since_shot < was) as u32;
-                pops += w.ev.drain(..).filter(|e| matches!(e, Ev::Pop(_))).count();
+                w.ev.clear();
                 if t % 30 == 0 && w.fleas.len() > 5 {
                     let c: Vec<Vec3> = w.fleas.iter().map(|f| f.center()).collect();
                     let near = |a: &Vec3| c.iter().filter(|b| *b != a).map(|b| b.distance(*a)).fold(99.0, f32::min);
@@ -3634,7 +3638,7 @@ fn misura_folla() {
                 w.players[0].hp = 100.0;
             }
             println!(
-                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.1} a nemico, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
+                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.1} a nemico, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, tra una pulce e l'altra {:.1} m",
                 shots,
                 shots as f32 / (flayed + fleas - w.pack.len() - w.fleas.len()).max(1) as f32,
                 end as f32 / 60.0,
@@ -3644,26 +3648,6 @@ fn misura_folla() {
             );
         }
     }
-}
-
-/// In rosso una pulce colpita fa scoppiare le vicine; a freddo muore da sola, e chi è lontano si salva.
-#[test]
-fn caldaia_in_rosso_scoppi_a_catena() {
-    let left = |press: f32| {
-        let (mut w, inp) = armed(Arm::Boiler);
-        for x in [0.0, 1.8, 3.6, 5.4, 12.0] {
-            w.spawn_flea(vec3(x, 0.0, -8.0), PI, Mode::Dummy);
-        }
-        w.players[0].kit.press = press;
-        let at = w.fleas[0].center();
-        w.step(&[Input { fire: true, aim: true, ..look(inp, at) }]);
-        steps(&mut w, Input { aim: true, ..inp }, 40);
-        w.fleas.len()
-    };
-    let (cold, hot) = (left(0.0), left(1.0));
-    println!("MUNIZIONI scoppi: restano {cold} a freddo, {hot} in rosso");
-    assert_eq!(cold, 4, "a freddo ne muore una");
-    assert_eq!(hot, 1, "in rosso resta solo quella lontana");
 }
 
 /// Circondati da scorticati, lo sfiato in rosso apre il cerchio; a freddo li spinge soltanto.
