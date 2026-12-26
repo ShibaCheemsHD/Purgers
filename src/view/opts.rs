@@ -217,6 +217,13 @@ impl Opts {
         let rest = [format!("{ROUNDS} = {}\n", self.set.save()), format!("{TIPS} = {}\n", self.tips)];
         list.chain(keys).chain(rest).collect()
     }
+    /// Le voci in una riga sola, per il registro delle prestazioni.
+    pub fn brief(&self) -> String {
+        LIST.iter().zip(self.list).map(|(e, v)| format!("{} {v}", e.key)).collect::<Vec<_>>().join(", ")
+    }
+    pub fn put(&mut self, key: &str, v: i32) {
+        self.list[at(key)] = v;
+    }
     pub fn load() -> Opts {
         file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Opts::default(), |t| Opts::parse(&t))
     }

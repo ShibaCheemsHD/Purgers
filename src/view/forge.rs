@@ -20,8 +20,8 @@ pub enum Iron {
     Tag,
     /// La stola arancio in orizzontale: ciò che conta adesso.
     Sash,
-    /// La stola che pende, con l'orlo in fondo.
-    Stole,
+    /// Una cinghia di cuoio scuro: il fondo di ciò che si legge in partita.
+    Strap,
     /// Il grembiule di cuoio: il fondo dei fogli.
     Apron,
     /// Lo sportello della fornace: la vita.
@@ -34,8 +34,6 @@ pub enum Iron {
     Rod,
     /// La rotaia della bussola.
     Rail,
-    /// La Mano, grande: un guanto di smalto con le giunture d'ottone.
-    Hand,
 }
 
 /// Rumore morbido, circa da -1 a 1.
@@ -105,18 +103,11 @@ pub fn shape(kind: Iron, p: Vec3, s: Vec2) -> Shape {
             let trim = (y.abs() - (h.y - 0.075)).abs() < 0.022;
             add(NONE, if hem || trim { mat::TAPE } else { mat::SUIT }, d)
         }
-        Iron::Stole => {
-            let flare = 1.0 + 0.07 * (0.5 - l.y / s.y);
-            let x = l.x / flare;
-            let low = -h.y + 0.05 + 0.020 * (l.x * 9.0 + 1.0).sin();
-            let e = (x.abs() - h.x * 0.93).max(low - l.y).max(l.y - h.y);
-            let u = 0.5 - l.y / s.y;
-            let fold = (0.012 + 0.040 * u) * (x * 9.0 + 0.7 * (l.y * 1.3).sin()).sin();
-            let d = both(e, (p.z - 0.05 - fold).abs() - 0.045);
-            let v = l.y - low;
-            let hem = (0.10..0.24).contains(&v) || (0.30..0.345).contains(&v);
-            let trim = (x.abs() - h.x * 0.80).abs() < 0.024;
-            add(NONE, if hem || trim { mat::TAPE } else { mat::SUIT }, d)
+        Iron::Strap => {
+            let e = oct(l, h, 0.05) + 0.014 * wave(l * 1.1, 5.0);
+            let z = p.z - 0.012 * (l.x * 3.1).sin();
+            let o = add(NONE, mat::GRIME, both(e, z.abs() - 0.05));
+            add(o, mat::LEATHER, both((e + 0.045).abs() - 0.045, z.abs() - 0.085))
         }
         Iron::Apron => {
             let low = -h.y + 0.10 + 0.05 * (l.x * 2.1).sin() + 0.025 * (l.x * 5.7).sin();
@@ -210,8 +201,6 @@ pub fn shape(kind: Iron, p: Vec3, s: Vec2) -> Shape {
             }
             o
         }
-        // scende dall'alto: le dita in giù
-        Iron::Hand => hand(p * vec3(-1.0, -1.0, 1.0) / (s.y / 7.0), s.y / 7.0),
         Iron::Rail => {
             let mut o = add(NONE, mat::CAST, both(oct(l, h - 0.02, 0.10), p.z.abs() - 0.09));
             let lip = both((oct(l, h - 0.02, 0.10) + 0.03).abs() - 0.03, (p.z - 0.05).abs() - 0.10);
@@ -224,90 +213,25 @@ pub fn shape(kind: Iron, p: Vec3, s: Vec2) -> Shape {
     }
 }
 
-/// La Mano aperta, palmo verso chi guarda: circa 5 di larghezza e 7 di altezza.
-fn hand(p: Vec3, k: f32) -> Shape {
-    let mut o = NONE;
-    let palm = ell(p, vec3(0.10, -1.30, 0.0), vec3(1.42, 1.55, 0.62));
-    o = add(o, mat::VISOR, palm + 0.05);
-    // il palmo: tre piastre che si accavallano, con la brace nelle fessure
-    for (n, y) in [(0, -2.20), (1, -1.32), (2, -0.42)] {
-        let tilt = (p.y - y) + 0.16 * (p.x - 0.1) * if n == 1 { -1.0 } else { 1.0 };
-        o = add(o, mat::ARMOR, both(palm - 0.05 * n as f32, tilt.abs() - 0.40) + 0.004 * (p.x * 9.0).sin());
-    }
-    let heel = ell(p, vec3(-0.72, -1.65, 0.34), vec3(0.55, 0.92, 0.34));
-    o = add(o, mat::ARMOR, heel);
-    let fingers = [
-        ([vec2(-0.98, -0.20), vec2(-1.22, 0.95), vec2(-1.32, 1.75), vec2(-1.36, 2.35)], 0.45),
-        ([vec2(-0.28, 0.05), vec2(-0.34, 1.45), vec2(-0.34, 2.40), vec2(-0.32, 2.95)], 0.47),
-        ([vec2(0.46, 0.0), vec2(0.60, 1.30), vec2(0.68, 2.20), vec2(0.74, 2.70)], 0.46),
-        ([vec2(1.14, -0.35), vec2(1.46, 0.65), vec2(1.66, 1.36), vec2(1.80, 1.90)], 0.40),
-        ([vec2(-1.00, -1.85), vec2(-1.75, -1.05), vec2(-2.22, -0.38), vec2(-2.45, 0.05)], 0.50),
-    ];
-    for (at, r) in fingers {
-        for j in 0..3 {
-            let (a, b) = (at[j], at[j + 1]);
-            // le dita si piegano verso chi guarda
-            let z = |t: f32| 0.12 + 0.035 * t * t;
-            let (a, b) = (a.extend(z(j as f32)), b.extend(z(j as f32 + 1.0)));
-            let u = (b - a).normalize();
-            let w = r * (1.0 - 0.07 * j as f32);
-            if j < 2 {
-                o = add(o, mat::BRASS, p.distance(b) - w * 0.86);
-            }
-            let plate = cap(p, a + u * w * 0.55, b - u * w * if j == 2 { 0.0 } else { 0.62 }, w, w * 0.92);
-            o = add(o, mat::ARMOR, plate);
-        }
-        o = add(o, mat::CAST, p.distance(at[0].extend(0.1)) - r * 0.95);
-    }
-    // il polsino: ottone, ghisa e la stola arancio che svolazza
-    let l = p.xz() / vec2(1.0, 0.62);
-    let cuff = (l.length() - 1.22 - 0.10 * (-2.75 - p.y)) * 0.62;
-    o = add(o, mat::CAST, both(cuff, (p.y + 3.05).abs() - 0.36));
-    for y in [-2.72, -3.38] {
-        o = add(o, mat::BRASS, both(cuff - 0.09, (p.y - y).abs() - 0.09));
-    }
-    (o.0, o.1 * k)
-}
-
 pub fn sculpt(kind: Iron, s: Vec2) -> Grid {
-    let deep = if matches!(kind, Iron::Hand) { 1.3 } else { 0.36 };
-    let lo = (-s * 0.5 - EDGE * 0.5).extend(if deep > 1.0 { -0.9 } else { -0.16 });
-    let hi = (s * 0.5 + EDGE * 0.5).extend(deep);
+    let lo = (-s * 0.5 - EDGE * 0.5).extend(-0.16);
+    let hi = (s * 0.5 + EDGE * 0.5).extend(0.36);
     let size = if s.x * s.y > 12.0 { 0.026 } else if s.max_element() > 1.6 { 0.015 } else { 0.010 };
     Grid::sculpt(lo, hi, size, |p| shape(kind, p, s))
 }
 
-/// Tutto ciò che si cuoce: nome del file, pezzo, misura.
-pub const LIST: [(&str, Iron, Vec2); 29] = [
+/// Tutto ciò che si cuoce: nome del file, pezzo, misura. `tools/ferri.py` li mette in `assets/ferri.png`.
+pub const LIST: [(&str, Iron, Vec2); 10] = [
+    ("cuoio", Iron::Apron, vec2(4.0, 3.6)),
+    ("cinghia", Iron::Strap, vec2(3.2, 0.8)),
+    ("targa", Iron::Plate, vec2(3.2, 2.2)),
+    ("cartellino", Iron::Tag, vec2(1.39, 1.60)),
+    ("fascia", Iron::Sash, vec2(4.4, 0.74)),
     ("sportello", Iron::Door, vec2(1.5, 2.1)),
     ("sede", Iron::Socket, vec2(1.0, 1.0)),
     ("canna", Iron::Pipe, vec2(0.30, 1.15)),
-    ("targa-arma", Iron::Tag, vec2(2.5, 0.92)),
-    ("tasto", Iron::Tag, vec2(0.42, 0.42)),
-    ("tasto-largo", Iron::Tag, vec2(0.86, 0.42)),
-    ("cartellino", Iron::Tag, vec2(0.54, 0.46)),
-    ("cartellino-largo", Iron::Tag, vec2(1.5, 0.46)),
-    ("fascia-mandato", Iron::Sash, vec2(4.3, 0.62)),
-    ("fascia-voce", Iron::Sash, vec2(4.4, 0.74)),
-    ("fascia-titolo", Iron::Sash, vec2(5.6, 1.10)),
-    ("fascia-corta", Iron::Sash, vec2(2.4, 0.52)),
-    ("rotaia", Iron::Rail, vec2(6.4, 0.42)),
     ("stecca", Iron::Rod, vec2(4.9, 0.30)),
-    ("stecca-larga", Iron::Rod, vec2(15.0, 0.34)),
-    ("grembiule", Iron::Apron, vec2(4.6, 5.9)),
-    ("grembiule-largo", Iron::Apron, vec2(7.6, 7.4)),
-    ("stola", Iron::Stole, vec2(1.1, 5.2)),
-    ("targa-voce", Iron::Plate, vec2(4.0, 0.62)),
-    ("targa-scheda", Iron::Plate, vec2(3.2, 2.7)),
-    ("targa-numero", Iron::Plate, vec2(2.1, 1.35)),
-    ("targa-avviso", Iron::Plate, vec2(4.6, 0.78)),
-    ("mano", Iron::Hand, vec2(6.0, 7.0)),
-    ("stola-larga", Iron::Stole, vec2(1.7, 4.0)),
-    ("segno-0", Iron::Tag, vec2(1.37, 1.60)),
-    ("segno-1", Iron::Tag, vec2(1.38, 1.60)),
-    ("segno-2", Iron::Tag, vec2(1.39, 1.60)),
-    ("segno-3", Iron::Tag, vec2(1.40, 1.60)),
-    ("segno-4", Iron::Tag, vec2(1.41, 1.60)),
+    ("rotaia", Iron::Rail, vec2(6.0, 0.42)),
 ];
 
 /// Una unità del disegno in metri del mondo: così le trame hanno la grana che hanno sull'angelo.
@@ -316,9 +240,3 @@ pub const METRE: f32 = 0.24;
 pub fn hook(k: usize) -> Vec3 {
     vec3(k as f32 * 12.0, 60.0, 0.0)
 }
-/// Le armi di profilo: misura del riquadro, centro e lunghezza in metri del modello.
-pub const GUNS: [(crate::sim::Arm, Vec2, (Vec3, f32)); 3] = [
-    (crate::sim::Arm::Boiler, vec2(4.6, 2.6), (vec3(0.0, 0.0, -0.23), 1.15)),
-    (crate::sim::Arm::Punch, vec2(3.4, 2.0), (vec3(0.0, -0.04, -0.20), 0.92)),
-    (crate::sim::Arm::Scraper, vec2(4.8, 1.8), (vec3(0.0, 0.0, -0.56), 2.6)),
-];

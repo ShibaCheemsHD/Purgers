@@ -9,11 +9,11 @@ use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, World, wr
 use bevy::math::{Quat, Vec3, vec3};
 
 /// Colpi in un serbatoio di Caldaia e in un tamburo di Punzone.
-pub const TANK: u32 = 45;
+pub const TANK: u32 = 60;
 pub const DRUM: u32 = 8;
 /// Colpi di riserva con cui si parte in turno, e oltre i quali non se ne raccolgono altri.
 pub const SPARE_TANK: u32 = TANK * 5;
-pub const SPARE_DRUM: u32 = DRUM * 3;
+pub const SPARE_DRUM: u32 = DRUM * 5;
 /// Secondi per ricaricare.
 pub const REFILL: f32 = 2.0;
 pub const RELOAD: f32 = 1.7;
@@ -22,6 +22,19 @@ pub const SWAP: f32 = 0.36;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.028;
 const LEAK: f32 = 0.22;
+
+/// Vapore in rosso: una pulce colpita così scoppia, e lo scoppio passa alle vicine. Quanto lontano arriva,
+/// dopo quanti secondi, e quante volte di fila può passare.
+const POP: f32 = 1.9;
+const FUSE: f32 = 0.07;
+const HOPS: u8 = 3;
+
+/// Uno scoppio di vapore che sta per propagarsi.
+pub struct Boil {
+    at: Vec3,
+    wait: f32,
+    hops: u8,
+}
 
 pub const PUNCH: Shot = Shot { radius: 0.27, wide: 0.36, power: 4.6, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio, e la leva.
@@ -243,7 +256,7 @@ impl World {
             k.reload -= DT;
             if k.reload <= 0.0 {
                 k.refill(inp.arm);
-                out.ev.push(Ev::Sound(Snd::Metal, p.pos + Vec3::Y, 0.4));
+                out.ev.push(Ev::Sound(Snd::Latch, p.pos + Vec3::Y, 1.0));
             }
             return true;
         }
@@ -274,7 +287,7 @@ impl World {
             }
             Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM && spare > 0 => {
                 k.reload = RELOAD;
-                out.ev.push(Ev::Sound(Snd::Wood, p.pos + Vec3::Y, 0.5));
+                out.ev.push(Ev::Sound(Snd::Drum, p.pos + Vec3::Y, 1.0));
                 true
             }
             Arm::Scraper => {
@@ -283,6 +296,48 @@ impl World {
             }
             _ => false,
         }
+    }
+
+    /// Da dove può partire una catena di scoppi: chi è appena morto per un colpo in rosso.
+    pub(super) fn boil(&mut self, at: Vec3) {
+        self.boils.push(Boil { at, wait: FUSE, hops: HOPS });
+    }
+
+    /// Gli scoppi saltano da una pulce all'altra. Agli scorticati fanno quanto un colpo.
+    pub(super) fn run_boils(&mut self, out: &mut Out) {
+        let mut next = vec![];
+        for mut b in std::mem::take(&mut self.boils) {
+            b.wait -= DT;
+            if b.wait > 0.0 {
+                next.push(b);
+                continue;
+            }
+            out.ev.push(Ev::Pop(b.at));
+            let away = |c: Vec3| (c - b.at).normalize_or(Vec3::Y);
+            for k in 0..self.fleas.len() {
+                let (c, id) = (self.fleas[k].center(), self.fleas[k].id);
+                if !self.fleas[k].alive || c.distance(b.at) > POP {
+                    continue;
+                }
+                self.fleas[k].die(away(c), 3.2, &mut self.rng, out);
+                self.touch(id);
+                if b.hops > 1 {
+                    next.push(Boil { at: c, wait: FUSE, hops: b.hops - 1 });
+                }
+            }
+            for f in &mut self.pack {
+                let k = 1.0 - f.center().distance(b.at) / POP;
+                if !f.alive || k <= 0.0 {
+                    continue;
+                }
+                let dir = away(f.center());
+                f.shove(flat(dir) * 5.0 * k);
+                if let Some((t, bit, ..)) = f.raycast(b.at, dir, POP) {
+                    f.damage(bit, b.at + dir * t, dir, &steam(0.5), &mut self.rng, out);
+                }
+            }
+        }
+        self.boils = next;
     }
 
     /// Lo sfiato: una vampata di vapore a cono. Più pressione c'era, più va lontano e più spinge.

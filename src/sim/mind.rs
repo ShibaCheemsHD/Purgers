@@ -92,6 +92,8 @@ pub struct Mind {
     pub fear: f32,
     /// Secondi prima che possa scartare di nuovo.
     pub dodge: f32,
+    /// In che strato della folla sta: 0 combatte e decide, dall'uno in su preme da dietro finché davanti si libera un posto.
+    pub layer: u8,
 }
 
 /// Oltre questa distanza chi non sa niente non vede.
@@ -108,6 +110,8 @@ pub const CRY_FOR: f32 = 0.75;
 /// Se ne dimentica chi resta così lontano, e senza vederlo, per tanti secondi.
 /// Passo svelto di chi gira attorno, da sano.
 const TROT: f32 = 3.9;
+/// Quanto corre in più una folla che deve ancora arrivare sotto.
+const RUSH: f32 = 2.2;
 const FORGET: (f32, f32) = (48.0, 9.0);
 /// Ogni quanti passi ognuno guarda se la strada è libera: costa, e non serve di più.
 const BLINK: u32 = 10;
@@ -168,7 +172,13 @@ fn spoke(a: f32) -> Vec3 {
 
 /// Quanti possono attaccare insieme, su `n` che lo sanno: scorticati e pulci si dividono gli stessi posti.
 pub fn budget(n: usize) -> usize {
-    (1 + n / 5).min(4)
+    (1 + n / 5).min(8) + (n.saturating_sub(35) / 25).min(6)
+}
+/// Quanti ne tiene ogni strato attorno a chi gioca, e quanto sta più larga la fila rispetto alla prima.
+const FILES: [(usize, f32); 4] = [(24, 0.0), (40, 5.5), (70, 11.0), (usize::MAX, 17.0)];
+/// Quanto è una folla, 0..1: da sei in su si fanno coraggio a vicenda, corrono sotto e si nascondono meno.
+pub fn tide(n: usize) -> f32 {
+    ((n as f32 - 6.0) / 12.0).clamp(0.0, 1.0)
 }
 /// Una pulce da sola non ha coraggio: gliene servono tante, o un compagno grosso vicino.
 const BRAVE: usize = 4;
@@ -199,14 +209,26 @@ struct Moment {
 fn decide(m: &mut Mind, id: u32, now: &Moment, rng: &mut super::Rng) {
     // il dolore toglie coraggio ai prudenti; gli impulsivi si infuriano
     let hot = nerve(id, m.fear);
-    let eager = if now.room && now.dist < 13.0 { (0.15 + 1.6 * hot) * if now.open { 3.0 } else { 1.0 } } else { 0.0 };
+    let tide = tide(now.others + 1);
+    let eager = if now.room && now.dist < 13.0 + 11.0 * tide {
+        (0.15 + 1.6 * hot) * if now.open { 3.0 } else { 1.0 }
+    } else {
+        0.0
+    };
     // da solo non ha nessuno che lo copra: niente agguati lunghi, prima o poi si butta
     let alone = now.others == 0;
     let mut weigh = [
         (Plan::Circle, 1.0),
-        (Plan::Charge, eager * if alone { 1.6 } else { 1.0 }),
+        (Plan::Charge, eager * if alone { 1.6 } else { 1.0 + 2.0 * tide }),
         (Plan::Feint, if now.dist < 12.0 && now.fit > 0.75 { 0.35 + 0.5 * hot } else { 0.0 }),
-        (Plan::Lurk, if alone || now.dist < 6.0 { 0.0 } else { (1.1 + m.fear) * (1.0 - hot) }),
+        (
+            Plan::Lurk,
+            if alone || now.dist < 6.0 || now.dist > 16.0 {
+                0.0
+            } else {
+                (1.1 + m.fear) * (1.0 - hot) * (1.0 - 0.6 * tide)
+            },
+        ),
     ];
     // non rifà subito la stessa cosa, a parte girare attorno
     for w in weigh.iter_mut().filter(|w| w.0 == m.plan && w.0 != Plan::Circle) {
@@ -227,6 +249,10 @@ fn decide(m: &mut Mind, id: u32, now: &Moment, rng: &mut super::Rng) {
         Plan::Feint => 3.0,
         Plan::Lurk => 5.0 + 4.0 * rng.f(),
     };
+    // in una folla ci si pensa meno
+    if m.plan != Plan::Charge {
+        m.mull *= 1.0 - 0.45 * tide;
+    }
 }
 
 impl World {
@@ -347,6 +373,32 @@ impl World {
                 out.ev.push(Ev::Label("La chiamata è partita: gli altri ora sanno dove sei".into()));
             }
         }
+        // gli strati, tre volte al secondo: conta chi è più vicino, ma chi è già davanti cede il posto malvolentieri
+        if self.tick.is_multiple_of(20) {
+            for (k, (at, .., m)) in
+                minds.iter_mut().enumerate().filter(|(_, o)| !matches!(o.4.mood, Mood::Stalk | Mood::Hunt))
+            {
+                // chi non sa niente non è in nessuna fila: qui conta solo quanto lo si vede da vicino
+                let d = flat(self.players[self.nearest(*at)].pos - *at).length() + if m.layer > 0 { 2.0 } else { 0.0 };
+                m.layer = [16.0, 28.0, 42.0].iter().filter(|s| k < b && d > **s).count() as u8;
+            }
+            for who in 0..self.players.len() {
+                let c = self.players[who].pos;
+                let mut line: Vec<(f32, usize)> = minds[..b]
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, o)| {
+                        live[*k] && matches!(o.4.mood, Mood::Stalk | Mood::Hunt) && self.nearest(o.0) == who
+                    })
+                    .map(|(k, o)| (flat(o.0 - c).length() + 2.0 * o.4.layer as f32, k))
+                    .collect();
+                line.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut line = line.into_iter();
+                for (n, (size, _)) in FILES.iter().enumerate() {
+                    line.by_ref().take(*size).for_each(|(_, k)| minds[k].4.layer = n as u8);
+                }
+            }
+        }
         for (k, (.., m)) in minds.into_iter().enumerate() {
             match k {
                 k if k < a => self.pack[k].mind = m,
@@ -410,6 +462,7 @@ impl World {
 
     /// Ordini al branco.
     pub(super) fn lead(&mut self, out: &mut Out) {
+        let crowd = self.press().0;
         for who in 0..self.players.len() {
             let p = &self.players[who];
             let (c, v, face, hp) = (p.pos, flat(p.vel), view(p), p.hp);
@@ -424,6 +477,8 @@ impl World {
                 self.patrol(&mut m, at);
                 let f = &mut self.pack[i];
                 f.order = None;
+                f.haste = 0.9 * tide(crowd);
+                f.prey = v;
                 match m.mood {
                     Mood::Calm => {
                         let to = m.wander(at, 5.0, &mut self.rng);
@@ -479,7 +534,7 @@ impl World {
             let n = ring.len();
             let (all, hot) = self.press();
             // con tante pulci in giro un posto resta a loro
-            let mut left = budget(all).saturating_sub(hot).min(3);
+            let mut left = budget(all).saturating_sub(hot).min(3 + all / 15);
             if all > n && budget(all) > 1 && !self.fleas.iter().any(|f| f.biting()) {
                 left = left.saturating_sub(1);
             }
@@ -525,8 +580,17 @@ impl World {
                     m.plan = Plan::Circle;
                     m.slot = wrap(angle(d) + if self.rng.f() < 0.5 { 1.5 } else { -1.5 });
                 }
+                if m.layer > 0 && m.mood == Mood::Hunt && !f.mad() && dist > 8.0 && matches!(f.act, Act::Run) {
+                    // superato da altri mentre arrivava: rientra nella sua fila
+                    m.turn(Mood::Stalk);
+                    m.mull = 1.0;
+                }
                 if m.mood == Mood::Stalk {
                     m.mull -= DT;
+                    if m.layer > 0 {
+                        // non tocca ancora a lui: preme da dietro
+                        (m.plan, m.mull) = (Plan::Circle, m.mull.max(0.3));
+                    }
                     let now = Moment {
                         room: left > 0,
                         open: !seen || busy || hp < 45.0,
@@ -543,7 +607,7 @@ impl World {
                         decide(&mut m, f.id, &now, &mut self.rng);
                     }
                     if m.plan == Plan::Charge && m.pass <= 0.0 {
-                        if left > 0 && f.ready() && dist < 14.0 {
+                        if left > 0 && f.ready() && dist < 14.0 + 11.0 * tide(all) {
                             left -= 1;
                             m.turn(Mood::Hunt);
                             m.blows = 0;
@@ -572,7 +636,13 @@ impl World {
                         m.slot = wrap(m.slot + want.clamp(-0.55 * DT, 0.55 * DT));
                     }
                     if dist < m.ring + 3.0 {
-                        m.ring = (m.ring - 0.35 * DT).max(5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear);
+                        let least = 5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear + FILES[m.layer as usize].1;
+                        // chi avanza di fila non ci mette mezzo minuto; chi torna indietro si allarga piano
+                        m.ring = if m.ring > least {
+                            (m.ring - if m.ring > least + 3.0 { 2.5 } else { 0.35 } * DT).max(least)
+                        } else {
+                            (m.ring + 1.5 * DT).min(least)
+                        };
                     }
                     // ci gira attorno, non gli passa in mezzo ai piedi
                     let now = angle(d);
@@ -606,7 +676,8 @@ impl World {
                     let way = if open { spot } else { near };
                     let gap = flat(way - at).length();
                     let pace = pace.unwrap_or(if !open || gap > 5.0 || flees || m.pass > 0.0 || dist < m.ring - 1.5 {
-                        TROT
+                        // in tanti, da lontano, si buttano avanti di corsa
+                        TROT + RUSH * tide(all) * ((dist - m.ring - 2.0) / 4.0).clamp(0.0, 1.0)
                     } else if beat > 0.72 {
                         0.0
                     } else if gap > 2.0 {
@@ -636,7 +707,7 @@ impl World {
         let seats: Vec<u32> = self.rite.iter().flat_map(|r| r.seats.iter().flatten().copied()).collect();
         for who in 0..self.players.len() {
             let p = &self.players[who];
-            let (c, face, hp, busy) = (p.pos, view(p), p.hp, p.kit.busy());
+            let (c, v, face, hp, busy) = (p.pos, flat(p.vel), view(p), p.hp, p.kit.busy());
             let aim = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(p.pitch) * Vec3::NEG_Z;
             let eye = c + Vec3::Y * 1.62;
             let mut free: Vec<usize> = vec![];
@@ -691,9 +762,11 @@ impl World {
                     f.slot -= TAU;
                 }
                 f.bold = bold;
+                f.rush = tide(n + self.pack.len());
+                f.prey = v;
             }
             let (all, hot) = self.press();
-            let mut left = budget(all).saturating_sub(hot).min(2);
+            let mut left = budget(all).saturating_sub(hot).min(2 + all / 8);
             // decide prima chi sta dove non si guarda
             free.sort_by(|&a, &b| {
                 let s = |i: usize| face.dot(flat(self.fleas[i].pos - c).normalize_or_zero());
@@ -710,9 +783,12 @@ impl World {
                 let open = face.dot(d / dist.max(0.01)) < 0.4 || busy || hp < 45.0;
                 let sit = matches!(f.act, flea::Act::Sit);
                 let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
+                if m.layer > 0 && f.goal != Goal::Strike {
+                    (m.plan, m.mull) = (Plan::Circle, m.mull.max(0.3));
+                }
                 if sit && f.goal != Goal::Strike && m.mull <= 0.0 {
                     let now = Moment {
-                        room: left > 0 && able && dist < 9.0,
+                        room: left > 0 && able && dist < 9.0 + 14.0 * tide(all),
                         open,
                         dist,
                         others: all - 1,
@@ -742,7 +818,7 @@ impl World {
                     } else {
                         4.6 + 2.6 * (1.0 - nerve(id, m.fear)) + if f.legs() < 2 { 1.5 } else { 0.0 }
                     };
-                    let r = near + 0.9 * (m.t * 0.7 + f.seed).sin();
+                    let r = near + 0.9 * (m.t * 0.7 + f.seed).sin() + FILES[m.layer as usize].1;
                     // chi deve andare dall'altra parte ci gira attorno
                     let now = angle(d);
                     let a = if dist < r + 2.5 { now + wrap(f.slot - now).clamp(-0.9, 0.9) } else { f.slot };

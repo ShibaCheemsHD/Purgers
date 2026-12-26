@@ -109,7 +109,8 @@ impl<const N: usize> Ache<N> {
         for k in 0..N {
             let q = whole(k);
             // un arto che non c'è più non zoppica: il corpo ha già cambiato modo di stare
-            self.limb[k] = if q > 0.0 { (self.limb[k] - 0.10 * dt).max(self.scar[k]).max((1.0 - q) * 0.75) } else { 0.0 };
+            self.limb[k] =
+                if q > 0.0 { (self.limb[k] - 0.10 * dt).max(self.scar[k]).max((1.0 - q) * 0.75) } else { 0.0 };
         }
         self.side *= 1.0 - 0.22 * dt;
     }

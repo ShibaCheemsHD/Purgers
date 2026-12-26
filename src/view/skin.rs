@@ -244,7 +244,7 @@ impl MaterialExtension for Veil {
         Ok(())
     }
 }
-fn keep_distance(desc: &mut RenderPipelineDescriptor) {
+pub fn keep_distance(desc: &mut RenderPipelineDescriptor) {
     for t in desc.fragment.iter_mut().flat_map(|f| f.targets.iter_mut().flatten()) {
         if t.format != TextureFormat::Depth32Float {
             t.write_mask = ColorWrites::COLOR;
@@ -254,22 +254,6 @@ fn keep_distance(desc: &mut RenderPipelineDescriptor) {
 pub type Plain = ExtendedMaterial<StandardMaterial, Veil>;
 pub fn veil(base: StandardMaterial) -> Plain {
     ExtendedMaterial { base, extension: Veil {} }
-}
-
-/// Sbuffo morbido per la polvere: grigio con bordo sfumato.
-pub fn puff() -> Image {
-    let n = 64u32;
-    let mut px: Vec<u8> = vec![];
-    for y in 0..n {
-        for x in 0..n {
-            let p = (vec2(x as f32, y as f32) + 0.5) / n as f32;
-            let d = (p - 0.5).length() * 2.0;
-            let a = (1.0 - d + (fbm(p, 4, 4, 9) - 0.5) * 0.9).clamp(0.0, 1.0) * (1.0 - d).clamp(0.0, 1.0);
-            px.extend([255, 255, 255, (a * 255.0) as u8]);
-        }
-    }
-    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
-    Image::new(size, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, default())
 }
 
 const N: usize = 512;

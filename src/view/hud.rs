@@ -1186,7 +1186,7 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     c.say(Tag::Title, title, BONE);
     c.say(Tag::Task, task, BONE);
     for k in 0..8 {
-        let n = sim.nests.get(k).filter(|_| flow.stage == Stage::Shift);
+        let n = sim.nests.get(k).filter(|n| !n.lone() && flow.stage == Stage::Shift);
         c.keep(Tag::NestDot(k), n.is_some());
         if let Some(n) = n {
             c.icon(Tag::NestDot(k), n.kind.icon(), if n.pure.is_some() { GRACE } else { COLD });

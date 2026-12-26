@@ -3,7 +3,7 @@
 //! Il rotolo è insieme il premio e l'arma: più se ne è raccolto, più è grosso, più rallenta chi spinge e più fa male.
 use super::arms::{BLADE, Kit};
 use super::flayed::flat;
-use super::{DT, Ev, Input, Out, RUN, Shot, Snd, Target, WALK, World};
+use super::{DT, Ev, Input, Out, RUN, Shot, Target, WALK, World};
 use bevy::math::{Quat, Vec3};
 
 /// Dove striscia la lama davanti a chi spinge, e mezza larghezza della striscia che lascia pulita.
@@ -88,7 +88,6 @@ impl World {
                 let at = at.with_y(at.y.max(pos.y - 0.3));
                 let road = ROAD.0 + (ROAD.1 - ROAD.0) * load;
                 out.ev.push(Ev::Hurl { at, dir: ahead, load });
-                out.ev.push(Ev::Sound(Snd::Whoosh, at, 1.2 + load));
                 self.rolls.push(Roll { at, prev: at, dir: ahead, load, spin: 0.0, speed: SPEED, road, hit: vec![] });
             }
             return;
@@ -227,7 +226,6 @@ impl World {
     fn burst_roll(&mut self, r: &Roll, out: &mut Out) {
         let far = 1.0 + 1.8 * r.load;
         out.ev.push(Ev::Splat { at: r.at, load: r.load });
-        out.ev.push(Ev::Sound(Snd::Splat, r.at, 0.7 + 0.8 * r.load));
         let away = |c: Vec3| flat(c - r.at).normalize_or(r.dir);
         let feel = |c: Vec3| (1.0 - (c - r.at).length() / far).max(0.0);
         for f in &mut self.fleas {

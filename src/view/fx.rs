@@ -1,19 +1,25 @@
-//! Schegge, scie dei colpi, lampi, scossoni.
+//! Cosa si vede quando qualcosa colpisce, si rompe, esplode, muore: schegge, lampi, scossoni, e il fermo immagine di
+//! un attimo che dà peso ai colpi grossi. Fumo, fuoco e sangue li disegna `burst.rs`.
+use super::burst::{Cloud, Kind, Lay, Mote, rgb};
 use super::miracle::hue;
-use super::skin::{self, Plain, Skin, veil};
+use super::opts::Opts;
+use super::skin::{self, Skin};
 use super::{Look, Mats, View, mesh};
+use crate::sim::matter::{self, Break};
 use crate::sim::miracle::{Element, Sign};
 use crate::sim::voxel::{is_stone, mat};
 use crate::sim::{Arm, Ev, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use std::f32::consts::TAU;
 
-const MAX_BITS: usize = 1400;
-/// Le fiamme sono trasparenti e si coprono a vicenda: troppe insieme pesano sulla scheda video.
-const MAX_FLAMES: usize = 110;
+const MAX_BITS: usize = 1100;
+/// Fiamme nuove al massimo per fotogramma, da tutto ciò che brucia.
+const MAX_FLAMES: usize = 7;
 /// Luci accese insieme dal fuoco.
 const MAX_GLOWS: usize = 3;
 
+/// Una scheggia: cade, rimbalza, si ferma.
 #[derive(Component)]
 pub struct Bit {
     vel: Vec3,
@@ -21,17 +27,11 @@ pub struct Bit {
     size: f32,
     life: f32,
     age: f32,
-    /// La polvere sale e si allarga, le schegge cadono e rimbalzano.
-    dust: bool,
-    flame: bool,
-    steam: bool,
 }
 /// Luce del fuoco.
 #[derive(Component)]
 pub struct Glow;
-/// Scintilla che vola dritta finché dura.
-#[derive(Component)]
-pub struct Drift(Vec3);
+/// Un lampo che si spegne.
 #[derive(Component)]
 pub struct Flash {
     life: f32,
@@ -40,166 +40,127 @@ pub struct Flash {
     power: f32,
 }
 
-/// Qualche scheggia diversa per ogni materiale, e lo sbuffo della polvere.
+/// Qualche scheggia diversa per ogni materiale.
 #[derive(Resource)]
 pub struct BitAssets {
     /// Una terna per ogni riga della tabella dei materiali, così una materia nuova non resta mai senza.
     shards: Vec<[Handle<Mesh>; 3]>,
-    card: Handle<Mesh>,
-    /// Sempre più trasparente: lo sbuffo passa da uno all'altro.
-    puffs: [Handle<Plain>; 6],
-    steams: [Handle<Plain>; 6],
-    /// Fiamma, dal giallo al rosso scuro.
-    flames: [Handle<Plain>; 6],
-    spark: Handle<Plain>,
-    streak: Handle<Mesh>,
     skin: Handle<Skin>,
 }
 
-pub fn setup(
-    mut cmd: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut plain: ResMut<Assets<Plain>>,
-    mut images: ResMut<Assets<Image>>,
-    mats: Res<Mats>,
-) {
+pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<Mats>) {
     let shards = (0..skin::ROWS as u8).map(|m| {
         // la malta e i mattoni si sbriciolano in sasso qualunque
         let look = if is_stone(m) { skin::ROCK } else { m };
         [0, 1, 2].map(|k| meshes.add(mesh::shard(look, k + m as u32 * 3)))
     });
-    let shards = shards.collect();
-    let puff = images.add(skin::puff());
-    cmd.insert_resource(BitAssets {
-        shards,
-        card: meshes.add(Rectangle::new(1.0, 1.0)),
-        puffs: std::array::from_fn(|k| {
-            plain.add(veil(StandardMaterial {
-                base_color: Color::srgba(0.60, 0.52, 0.44, 0.45 * (1.0 - k as f32 / 6.0)),
-                base_color_texture: Some(puff.clone()),
-                alpha_mode: AlphaMode::Blend,
-                perceptual_roughness: 1.0,
-                reflectance: 0.0,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            }))
-        }),
-        steams: std::array::from_fn(|k| {
-            plain.add(veil(StandardMaterial {
-                base_color: Color::srgba(0.92, 0.94, 0.92, 0.85 * (1.0 - k as f32 / 6.0)),
-                base_color_texture: Some(puff.clone()),
-                alpha_mode: AlphaMode::Blend,
-                perceptual_roughness: 1.0,
-                reflectance: 0.0,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            }))
-        }),
-        flames: std::array::from_fn(|k| {
-            let t = k as f32 / 6.0;
-            plain.add(veil(StandardMaterial {
-                base_color: Color::linear_rgba(
-                    7.0 * (1.0 - t * 0.75),
-                    3.0 * (1.0 - t).powi(2) + 0.12,
-                    0.5 * (1.0 - t).powi(4),
-                    0.75 * (1.0 - t * 0.8),
-                ),
-                base_color_texture: Some(puff.clone()),
-                alpha_mode: AlphaMode::Add,
-                unlit: true,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            }))
-        }),
-        spark: plain.add(veil(StandardMaterial {
-            base_color: Color::linear_rgb(14.0, 8.0, 2.6),
-            unlit: true,
-            ..default()
-        })),
-        streak: meshes.add(Cuboid::from_length(1.0)),
-        skin: mats.0.clone(),
-    });
+    cmd.insert_resource(BitAssets { shards: shards.collect(), skin: mats.0.clone() });
+}
+
+/// Colori di ciò che vola.
+fn fire() -> Vec4 {
+    vec4(2.7, 0.78, 0.09, 1.0)
+}
+fn muzzle_hue() -> Vec4 {
+    vec4(5.0, 2.3, 0.55, 1.0)
+}
+fn spark() -> Vec4 {
+    vec4(9.0, 4.2, 1.1, 1.0)
+}
+fn dust() -> Vec4 {
+    vec4(0.21, 0.175, 0.135, 0.80)
+}
+fn soot() -> Vec4 {
+    vec4(0.055, 0.046, 0.042, 0.92)
+}
+fn vapour() -> Vec4 {
+    vec4(0.50, 0.52, 0.48, 0.62)
+}
+const GORE: u32 = 0x8a0a10;
+/// Sangue vecchio: lo sporco è questo, quasi nero.
+const BILE: u32 = 0x3a0710;
+/// Polvere che fa una materia quando si rompe.
+fn powder(m: u8) -> Vec4 {
+    match m {
+        mat::SALT | mat::GLASS => vec4(0.62, 0.60, 0.55, 0.62),
+        mat::STONE | mat::STONE_B => vec4(0.30, 0.170, 0.115, 0.66),
+        mat::CONCRETE => vec4(0.30, 0.30, 0.285, 0.80),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => vec4(0.24, 0.165, 0.095, 0.62),
+        mat::PLATE | mat::BONE => vec4(0.44, 0.38, 0.28, 0.55),
+        mat::COAL | mat::EMBER | mat::SCORCH => vec4(0.06, 0.05, 0.05, 0.85),
+        _ => dust(),
+    }
+}
+/// Di che colore sanguina, se sanguina.
+fn bleeds(m: u8) -> Option<Vec4> {
+    let hex = match m {
+        mat::FILTH | mat::VEIN | mat::TAR => BILE,
+        mat::HEART => 0xd08a08,
+        mat::GLUE => 0x6b4a1c,
+        _ if matter::of(m).kind == Break::Pulp => GORE,
+        _ => return None,
+    };
+    Some(rgb(hex, 1.0))
 }
 
 struct Spray<'a, 'w, 's> {
     cmd: &'a mut Commands<'w, 's>,
     a: &'a BitAssets,
-    seed: &'a mut u32,
+    c: &'a mut Cloud,
+    /// Schegge in giro.
+    count: usize,
 }
 impl Spray<'_, '_, '_> {
     fn r(&mut self) -> f32 {
-        *self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (*self.seed >> 8) as f32 / (1 << 24) as f32
+        self.c.r()
     }
     fn s(&mut self) -> Vec3 {
-        vec3(self.r() * 2.0 - 1.0, self.r() * 2.0 - 1.0, self.r() * 2.0 - 1.0)
+        self.c.s()
     }
     fn bit(&mut self, at: Vec3, m: u8, vel: Vec3, size: f32, life: f32) {
+        if self.count >= MAX_BITS {
+            return;
+        }
+        self.count += 1;
         let spin = self.s() * 14.0;
         let mesh = self.a.shards[m as usize][(self.r() * 2.99) as usize].clone();
         self.cmd.spawn((
-            Bit { vel, spin, size, life, age: 0.0, dust: false, flame: false, steam: false },
+            Bit { vel, spin, size, life, age: 0.0 },
             Mesh3d(mesh),
             MeshMaterial3d(self.a.skin.clone()),
             NotShadowCaster,
             Transform::from_translation(at).with_scale(Vec3::splat(size)),
         ));
     }
-    fn dust(&mut self, at: Vec3, n: usize, speed: f32, up: f32) {
-        // pochi sbuffi grandi e trasparenti invece di tanti granelli
-        for _ in 0..n.div_ceil(3) {
+    /// Polvere che si alza da un punto.
+    fn dust(&mut self, at: Vec3, n: usize, speed: f32, up: f32, color: Vec4) {
+        for _ in 0..n {
             let mut vel = self.s() * speed;
             vel.y = vel.y.abs() * up;
-            let (size, life) = (0.35 + self.r() * 0.55, 0.7 + self.r() * 1.3);
-            let p = (at + self.s() * 0.25).max(vec3(-999.0, at.y.min(0.12), -999.0));
-            let turn = self.r() * 6.28;
-            self.cmd.spawn((
-                Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true, flame: false, steam: false },
-                Mesh3d(self.a.card.clone()),
-                MeshMaterial3d(self.a.puffs[0].clone()),
-                NotShadowCaster,
-                Transform::from_translation(p).with_scale(Vec3::ZERO),
-            ));
+            let (size, life) = (0.30 + self.r() * 0.50, 0.7 + self.r() * 1.2);
+            let p = at + self.s() * 0.25;
+            self.c.smoke(p, vel, size, life, color);
+        }
+    }
+    /// Un anello di polvere che corre via raso terra.
+    fn skirt(&mut self, at: Vec3, n: usize, speed: f32, size: f32, color: Vec4) {
+        let from = self.r();
+        for k in 0..n {
+            let a = (k as f32 + from) / n as f32 * TAU;
+            let vel = vec3(a.cos(), 0.10 + 0.12 * self.r(), a.sin()) * speed * (0.7 + 0.5 * self.r());
+            let (size, life) = (size * (0.7 + 0.6 * self.r()), 0.6 + 0.8 * self.r());
+            self.c.smoke(at + vel * 0.04 + Vec3::Y * 0.12, vel, size, life, color);
         }
     }
     fn steam(&mut self, at: Vec3, vel: Vec3, size: f32, life: f32) {
-        let turn = self.r() * 6.28;
-        self.cmd.spawn((
-            Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true, flame: false, steam: true },
-            Mesh3d(self.a.card.clone()),
-            MeshMaterial3d(self.a.steams[0].clone()),
-            NotShadowCaster,
-            Transform::from_translation(at).with_scale(Vec3::ZERO),
-        ));
+        self.c.smoke(at, vel, size, life, vapour());
     }
-    fn flame(&mut self, at: Vec3, vel: Vec3, size: f32, life: f32) {
-        let turn = self.r() * 6.28;
+    fn light(&mut self, at: Vec3, color: Color, power: f32, max: f32) {
         self.cmd.spawn((
-            Bit { vel, spin: Vec3::Z * turn, size, life, age: 0.0, dust: true, flame: true, steam: false },
-            Mesh3d(self.a.card.clone()),
-            MeshMaterial3d(self.a.flames[0].clone()),
-            NotShadowCaster,
-            Transform::from_translation(at).with_scale(Vec3::ZERO),
+            Flash { life: 0.0, max, power },
+            PointLight { color, intensity: power, range: 16.0, ..default() },
+            Transform::from_translation(at),
         ));
-    }
-    /// Scintille: strisce sottili nel verso in cui volano.
-    fn sparks(&mut self, from: Vec3, dir: Vec3, n: usize, speed: f32, wild: f32) {
-        for _ in 0..n {
-            let vel = dir * (speed * 0.4 + self.r() * speed * 0.7) + self.s() * wild;
-            let size = 0.006 + self.r() * 0.006;
-            let life = 0.08 + self.r() * 0.10;
-            self.cmd.spawn((
-                Flash { life: 0.0, max: life, power: 0.0 },
-                Drift(vel),
-                Mesh3d(self.a.streak.clone()),
-                MeshMaterial3d(self.a.spark.clone()),
-                NotShadowCaster,
-                Transform::from_translation(from).looking_to(vel, Vec3::Y).with_scale(vec3(size, size, size * 14.0)),
-            ));
-        }
     }
     /// Luce del fuoco: corta e senza ombre, tremola perché ne nasce sempre un'altra.
     fn glow(&mut self, at: Vec3, power: f32) {
@@ -210,13 +171,107 @@ impl Spray<'_, '_, '_> {
             Transform::from_translation(at),
         ));
     }
-    fn flash(&mut self, at: Vec3, color: Color, power: f32, max: f32) {
-        self.cmd.spawn((
-            Flash { life: 0.0, max, power },
-            PointLight { color, intensity: power, range: 14.0, ..default() },
-            Transform::from_translation(at),
-        ));
+
+    /// Un colpo arriva: ogni materia risponde a modo suo, e il getto esce dal foro, non dal nulla.
+    fn impact(&mut self, view: &View, at: Vec3, n: Vec3, dir: Vec3, m: u8, force: f32, foe: bool) {
+        let big = (force / 9.0).clamp(0.12, 1.0);
+        let out = (n * 0.8 - dir * 0.4).normalize_or(n);
+        if let Some(red) = bleeds(m) {
+            // indietro lo schizzo, dall'altra parte il grosso
+            let n = (7.0 + 26.0 * big) as usize;
+            self.c.blood(at, (out + Vec3::Y * 0.25).normalize(), n, 2.6 + 2.6 * big, red);
+            self.c.blood(at + dir * 0.18, (dir + Vec3::Y * 0.15).normalize(), n, 4.0 + 4.0 * big, red);
+            if foe {
+                // il lampo bianco dice "preso" prima ancora che si veda il sangue
+                self.c.star(at + n_off(out), 0.16 + 0.34 * big, 0.067 + 0.03 * big, vec4(3.2, 2.7, 2.2, 1.0));
+            }
+            return;
+        }
+        let k = matter::of(m).kind;
+        let puff = powder(m);
+        self.c.star(at + n_off(out), 0.15 + 0.30 * big, 0.067, vec4(3.4, 2.4, 1.3, 1.0));
+        match k {
+            Break::Bend => {
+                self.c.sparks(at, out, 10 + (18.0 * big) as usize, 7.0 + 6.0 * big, 3.4, spark());
+                self.c.glow(at + n * 0.02, 0.28 + 0.4 * big, 0.16, vec4(2.4, 0.9, 0.25, 1.0));
+            }
+            Break::Shatter => {
+                self.c.sparks(at, out, 8 + (14.0 * big) as usize, 4.0, 2.8, vec4(3.0, 3.6, 3.6, 1.0));
+                self.dust(at, 2, 0.8, 0.8, puff);
+            }
+            _ => {
+                // il getto di polvere lungo la perpendicolare, prima stretto poi largo
+                for i in 0..3 + (6.0 * big) as usize {
+                    let v = (out * (2.2 + 5.0 * self.r()) + self.s() * 0.9) * (0.6 + 0.8 * big);
+                    let size = (0.13 + 0.05 * i as f32 + 0.10 * self.r()) * (0.8 + 1.0 * big);
+                    let life = 0.35 + 0.65 * self.r();
+                    self.c.smoke(at + out * 0.05, v, size, life, puff);
+                }
+                let hard = matter::of(m).hard >= 0.9;
+                self.c.sparks(at, out, if hard { 3 + (8.0 * big) as usize } else { 0 }, 6.0, 2.6, spark());
+                for _ in 0..2 + (5.0 * big) as usize {
+                    let v = out * (2.0 + 3.0 * self.r()) + self.s() * 1.4 + Vec3::Y * 1.2;
+                    let (size, life) = (0.020 + 0.035 * self.r(), 1.0 + 1.5 * self.r());
+                    self.bit(at + out * 0.05, m, v, size, life);
+                }
+            }
+        }
+        if big > 0.6 {
+            self.c.ring(at + n * 0.04, n, 0.75, 0.16, vec4(1.6, 1.2, 0.8, 0.8));
+            if (at.y - view.sim.soil.at(at)).abs() < 0.12 {
+                self.c.stamp(Kind::Crack, at, n, 0.55, 14.0, Vec4::ZERO);
+            }
+        }
     }
+    /// Uno scoppio di fuoco: lampo, palla, fumo che si porta via la luce, braci, bruciatura.
+    fn blast(&mut self, view: &View, at: Vec3, k: f32) {
+        let n = view.sim.soil.normal(at);
+        let low = at.y - view.sim.soil.at(at) < 1.6 * k;
+        let foot = view.sim.soil.on(at);
+        self.light(at + Vec3::Y * 0.4, Color::srgb(1.0, 0.62, 0.28), 1_500_000.0 * k, 0.38);
+        self.c.star(at, 1.5 * k, 0.065, muzzle_hue());
+        self.c.glow(at, 3.4 * k, 0.22, vec4(2.6, 1.1, 0.3, 1.0));
+        for _ in 0..(18.0 * k) as usize {
+            let v = self.c.any() * (3.0 + 6.5 * self.r()) * k + Vec3::Y * 1.6;
+            let (size, life) = ((0.65 + 0.75 * self.r()) * k, 0.30 + 0.34 * self.r());
+            self.c.fire(at + v * 0.03, v, size, life, fire());
+        }
+        for i in 0..(17.0 * k) as usize {
+            let v = self.c.any() * (1.6 + 4.6 * self.r()) * k + Vec3::Y * (1.0 + 1.6 * self.r());
+            let (size, life) = ((0.75 + 0.95 * self.r()) * k, 1.0 + 1.7 * self.r());
+            self.c.soot(at + v * 0.05, v, size, life, soot(), if i % 3 == 0 { 1.0 } else { 0.35 });
+        }
+        self.c.sparks(at, Vec3::Y, (46.0 * k) as usize, 8.0, 13.0, spark());
+        self.c.embers(at, 0.7 * k, (18.0 * k) as usize, 2.6, spark() * 0.6);
+        if low {
+            self.c.ring(foot + n * 0.06, n, 4.2 * k, 0.30, vec4(1.3, 0.62, 0.26, 0.9));
+            self.skirt(foot, (16.0 * k) as usize, 9.0 * k, 0.8 * k, dust());
+            self.c.stamp(Kind::Scorch, foot, n, 1.8 * k, 20.0, vec4(4.0, 1.1, 0.15, 1.0));
+        }
+    }
+    /// Un corpo che si apre.
+    fn gore(&mut self, view: &View, at: Vec3, k: f32) {
+        let red = rgb(GORE, 1.0);
+        self.c.blood(at, Vec3::Y, (44.0 * k) as usize, 4.6, red);
+        for _ in 0..(30.0 * k) as usize {
+            let (d, speed) = (self.c.any(), 4.0 + 5.0 * self.r());
+            self.c.blood(at, d, 1, speed, red);
+        }
+        for _ in 0..(7.0 * k) as usize {
+            let v = self.c.any() * (1.2 + 2.6 * self.r());
+            let (size, life) = ((0.40 + 0.45 * self.r()) * k, 0.28 + 0.36 * self.r());
+            self.c.smoke(at, v, size, life, (red.truncate() * 0.9).extend(0.80));
+        }
+        let soil = &view.sim.soil;
+        let foot = soil.on(at);
+        if at.y - foot.y < 2.2 {
+            self.c.stamp(Kind::Splat, foot, soil.normal(foot), 1.25 * k, 22.0, red);
+        }
+    }
+}
+/// Appena fuori dalla superficie, che la forma non ci affoghi dentro.
+fn n_off(n: Vec3) -> Vec3 {
+    n * 0.07
 }
 
 /// Punto della bocca dell'arma disegnata, che può differire di poco da quella simulata.
@@ -233,134 +288,219 @@ pub fn spawn(
     view: Res<View>,
     assets: Res<BitAssets>,
     mut look: ResMut<Look>,
-    bits: Query<&Bit>,
+    mut cloud: ResMut<Cloud>,
+    bits: Query<(), With<Bit>>,
     glows: Query<(), With<Glow>>,
-    mut seed: Local<u32>,
 ) {
-    let mut count = bits.iter().len();
-    let mut flames = bits.iter().filter(|b| b.flame).count();
+    let mut flames = 0;
     let mut lit = glows.iter().len();
-    let mut spray = Spray { cmd: &mut cmd, a: &assets, seed: &mut seed };
+    let count = bits.iter().len();
+    let mut spray = Spray { cmd: &mut cmd, a: &assets, c: &mut cloud, count };
     for e in &view.pending {
         match e {
             // la superficie la muove `dent.rs`
             Ev::Dent { .. } => {}
             Ev::Voxels { cells, size, dir, force } => {
-                let cap = if *force > 3.0 { 90 } else { 26 };
+                let cap = if *force > 3.0 { 70 } else { 20 };
                 let step = (cells.len() / cap).max(1);
                 for (p, m) in cells.iter().step_by(step) {
-                    if count > MAX_BITS {
-                        break;
+                    // la carne vola in gocce, non in cubetti: di pezzi solidi ne basta uno ogni tanto
+                    if bleeds(*m).is_some() && spray.r() < 0.75 {
+                        continue;
                     }
-                    count += 1;
                     let sp = 1.6 + force.min(9.0) * 0.45;
                     // una parte schizza indietro verso chi spara, il resto esce dietro
                     let back = if spray.r() < 0.35 { -0.6 } else { 1.0 };
                     let v = (*dir * back + spray.s() * 0.75 + Vec3::Y * 0.55) * sp * (0.4 + spray.r());
-                    let life = 2.0 + spray.r() * 5.0;
+                    let life = 1.2 + spray.r() * 2.6;
                     let sz = size * (0.7 + 0.5 * spray.r()) * (step as f32).cbrt().min(1.6);
                     spray.bit(*p, *m, v, sz * 1.5, life);
                 }
+                // ciò che non si vede a pezzi si vede in nuvola: sangue per la carne, polvere per il resto
+                let cloudy = cells.first().is_some_and(|c| matter::of(c.1).kind != Break::Bend);
+                let n = if cloudy { (cells.len() as f32).sqrt() * 0.55 } else { 0.0 };
+                for k in 0..(n as usize).min(9) {
+                    let (p, m) = cells[(k * 37) % cells.len()];
+                    if let Some(red) = bleeds(m) {
+                        spray.c.blood(
+                            p,
+                            (*dir + Vec3::Y * 0.6).normalize_or(Vec3::Y),
+                            4,
+                            2.0 + force.min(8.0) * 0.5,
+                            red,
+                        );
+                    } else {
+                        let v = *dir * force.min(6.0) * 0.35 + spray.s() * 0.9;
+                        let (big, life) = (0.18 + size * 3.0 + 0.22 * spray.r(), 0.6 + 0.9 * spray.r());
+                        spray.c.smoke(p, v, big, life, powder(m));
+                    }
+                }
             }
-            Ev::Tracer { player, to, heavy, hit } => {
+            Ev::Tracer { player, to, heavy, .. } => {
                 let from = muzzle(&look, &view.sim, *player);
                 let d = *to - from;
                 let len = d.length().max(0.1);
+                let d = d / len;
                 // la Caldaia cresce con la pressione, il Punzone è una botta sola
                 let p = &view.sim.players[*player];
                 let q = if p.arm == Arm::Boiler { p.kit.press } else { 0.0 };
-                let w = if *heavy { 0.045 } else { 0.014 + 0.016 * q };
-                spray.cmd.spawn((
-                    Flash { life: 0.0, max: if *heavy { 0.11 } else { 0.05 }, power: 0.0 },
-                    Mesh3d(spray.a.streak.clone()),
-                    MeshMaterial3d(spray.a.spark.clone()),
-                    NotShadowCaster,
-                    Transform::from_translation(from + d * 0.5)
-                        .looking_to(d / len, Vec3::Y)
-                        .with_scale(vec3(w, w, len)),
-                ));
-                spray.flash(
-                    from,
-                    Color::srgb(1.0, 0.72, 0.38),
-                    if *heavy { 700_000.0 } else { 160_000.0 + 220_000.0 * q },
-                    0.07,
-                );
-                // la vampa alla bocca
-                for k in 0..if *heavy { 5 } else { 2 } {
-                    let v = d / len * (2.0 + 3.0 * k as f32) + spray.s() * 0.8;
-                    let size = if *heavy { 0.34 } else { 0.13 + 0.12 * q } * (0.7 + 0.6 * spray.r());
-                    let life = 0.06 + 0.05 * spray.r();
-                    spray.flame(from + d / len * 0.10, v, size, life);
+                if *heavy {
+                    let half = from + d * (len * 0.5).min(5.0);
+                    spray.c.trace(Kind::Beam, from, *to, 0.17, 0.13, vec4(4.6, 2.2, 0.7, 1.0));
+                    spray.c.star(from + d * 0.12, 0.62, 0.075, muzzle_hue());
+                    // gli anelli d'aria che il colpo lascia dietro di sé
+                    for k in 0..3 {
+                        let at = from + d * (0.35 + 0.75 * k as f32).min(len);
+                        spray.c.ring(at, d, 0.46 - 0.10 * k as f32, 0.17 + 0.04 * k as f32, vec4(1.3, 1.1, 0.85, 0.9));
+                    }
+                    for k in 0..10 {
+                        let v = d * (1.0 + 5.0 * spray.r()) + spray.s() * 1.3;
+                        let (size, life) = (0.22 + 0.24 * spray.r(), 0.5 + 0.7 * spray.r());
+                        let at = from + d * 0.1 * k as f32;
+                        spray.c.soot(at, v, size, life, vec4(0.30, 0.27, 0.24, 0.62), 0.5);
+                    }
+                    for k in 0..(len / 0.9).min(12.0) as usize {
+                        let at = from + d * (0.9 * k as f32 + 0.5);
+                        let v = spray.s() * 0.25 + Vec3::Y * 0.2;
+                        let life = 0.35 + 0.3 * spray.r();
+                        spray.c.smoke(at, v, 0.13, life, vapour() * 0.7);
+                    }
+                    spray.c.sparks(from, d, 22, 15.0, 4.0, spark());
+                    spray.light(half, Color::srgb(1.0, 0.72, 0.38), 420_000.0, 0.10);
+                    spray.light(from, Color::srgb(1.0, 0.72, 0.38), 900_000.0, 0.09);
+                    look.kick(0.085, 0.70);
+                } else {
+                    // il proiettile si vede correre: corto, spesso e veloce
+                    let vel = d * 240.0;
+                    spray.c.add(Mote {
+                        kind: Kind::Spark,
+                        lay: Lay::Along(0.0075 + 0.004 * q),
+                        at: from,
+                        vel,
+                        size: (0.020 + 0.018 * q, 0.016 + 0.014 * q),
+                        life: (len / 240.0).max(0.017),
+                        age: 0.0,
+                        color: vec4(9.0, 4.4 - 1.2 * q, 1.3 - 0.8 * q, 1.0),
+                        drag: 0.0,
+                        fall: 0.0,
+                        heat: 0.0,
+                        seed: 0.0,
+                    });
+                    spray.c.trace(Kind::Beam, from, *to, 0.022 + 0.030 * q, 0.07, vec4(1.5, 0.75, 0.28, 0.6 + 0.4 * q));
+                    let size = 0.20 + 0.17 * q + 0.06 * spray.r();
+                    spray.c.star(from + d * 0.06, size, 0.045 + 0.015 * q, muzzle_hue());
+                    for _ in 0..1 + (2.4 * q) as usize {
+                        // sbuffa dalla canna, tanto più quanto più scotta
+                        let v = d * (1.5 + 2.0 * spray.r()) + Vec3::Y * 0.6 + spray.s() * 0.5;
+                        let (size, life) = (0.12 + 0.16 * q + 0.06 * spray.r(), 0.30 + 0.35 * spray.r());
+                        spray.steam(from, v, size, life);
+                    }
+                    spray.c.sparks(from, d, 2 + (5.0 * q) as usize, 10.0, 2.4, spark());
+                    spray.light(from, Color::srgb(1.0, 0.72, 0.38), 180_000.0 + 260_000.0 * q, 0.06);
+                    // il bossolo salta a destra
+                    let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
+                    let v = side * (1.5 + spray.r()) + Vec3::Y * (2.0 + 0.8 * spray.r()) - d * 0.4;
+                    spray.bit(from - d * 0.55 + side * 0.08, mat::BRASS, v, 0.034, 2.5);
+                    look.kick(0.011 + 0.009 * q, 0.13 + 0.14 * q);
                 }
-                if q > 0.55 && spray.r() < 0.5 {
-                    // scotta: sbuffa dalla canna
-                    let v = Vec3::Y * 0.9 + spray.s() * 0.3;
-                    spray.steam(from - d / len * 0.25, v, 0.22, 0.5);
-                }
-                spray.sparks(from, d / len, if *heavy { 14 } else { 4 }, 12.0, 2.2);
-                if *heavy && *hit {
-                    spray.flash(*to - d / len * 0.3, Color::srgb(1.0, 0.55, 0.35), 160_000.0, 0.10);
-                }
-                look.kick(if *heavy { 0.085 } else { 0.011 + 0.009 * q }, if *heavy { 0.70 } else { 0.13 + 0.14 * q });
             }
-            Ev::Severed(p) => look.shake_at(*p, 0.35),
+            Ev::Impact { at, n, dir, m, force, foe } => {
+                spray.impact(&view, *at, *n, *dir, *m, *force, *foe);
+                if *force > 6.0 {
+                    look.shake_at(*at, 0.30);
+                    look.freeze(if *foe { 0.055 } else { 0.022 });
+                }
+            }
+            Ev::Severed(p) => {
+                let d = (spray.s() + Vec3::Y).normalize_or(Vec3::Y);
+                spray.c.blood(*p, d, 22, 3.8, rgb(GORE, 1.0));
+                look.shake_at(*p, 0.35);
+            }
             Ev::Burst(p) => {
-                spray.flash(*p, Color::srgb(1.0, 0.80, 0.20), 700_000.0, 0.3);
+                spray.light(*p, Color::srgb(1.0, 0.80, 0.20), 700_000.0, 0.3);
+                spray.gore(&view, *p, 1.0);
+                spray.c.star(*p, 0.9, 0.08, vec4(4.0, 2.6, 0.8, 1.0));
                 look.shake_at(*p, 0.6);
             }
             Ev::Died(p, burst) => {
+                spray.gore(&view, *p, if *burst { 1.2 } else { 0.55 });
                 if *burst {
-                    spray.flash(*p, Color::srgb(1.0, 0.80, 0.20), 1_800_000.0, 0.45);
-                    for _ in 0..70 {
-                        let v = spray.s().normalize_or(Vec3::Y) * (3.0 + spray.r() * 7.0) + Vec3::Y * 2.0;
-                        let life = 1.5 + spray.r() * 2.0;
-                        spray.bit(*p, mat::HEART, v, 0.07, life);
+                    spray.light(*p, Color::srgb(1.0, 0.45, 0.25), 1_200_000.0, 0.35);
+                    spray.c.ring(*p, Vec3::Y, 2.2, 0.26, vec4(1.8, 0.35, 0.25, 0.9));
+                    for _ in 0..24 {
+                        let v = spray.c.any() * (3.0 + spray.r() * 6.0) + Vec3::Y * 2.0;
+                        let (size, life) = (0.05 + 0.05 * spray.r(), 1.5 + spray.r() * 2.0);
+                        spray.bit(*p, mat::MUSCLE, v, size, life);
                     }
+                }
+                if p.distance(look.cam.translation) < 14.0 {
+                    look.freeze(if *burst { 0.060 } else { 0.028 });
                 }
                 look.shake_at(*p, if *burst { 0.9 } else { 0.3 });
             }
             Ev::Dust(p, v) => {
-                if count < MAX_BITS {
-                    count += 8;
-                    spray.dust(*p, (*v as usize).clamp(2, 14), 1.2 + v * 0.12, 0.7);
-                }
+                let n = (*v as usize).clamp(2, 14) / 2 + 1;
+                spray.dust(*p, n, 1.2 + v * 0.16, 0.7, dust());
             }
             Ev::Thud(p, v) => {
-                spray.dust(*p, 16, 2.4, 0.35);
+                let k = (*v * 0.12).clamp(0.4, 1.6);
+                spray.skirt(*p, 6 + (6.0 * k) as usize, 2.6 + 3.0 * k, 0.45 + 0.35 * k, dust());
+                if *v > 6.0 {
+                    let n = view.sim.soil.normal(*p);
+                    spray.c.stamp(Kind::Crack, view.sim.soil.on(*p), n, 0.9 * k, 16.0, Vec4::ZERO);
+                }
                 look.shake_at(*p, v * 0.09);
             }
             Ev::Step(p, v) => {
-                spray.dust(*p, if *v > 5.0 { 5 } else { 1 }, 1.0, 0.4);
+                spray.dust(*p, if *v > 0.5 { 3 } else { 1 }, 0.8, 0.4, dust() * vec4(1.0, 1.0, 1.0, 0.6));
                 look.shake_at(*p, v * 0.022);
             }
             Ev::Hurt => look.shake(0.9),
             Ev::Fire(at) => {
-                for p in at {
+                for p in at.iter().step_by((at.len() / MAX_FLAMES).max(1)) {
                     if flames < MAX_FLAMES {
                         flames += 1;
-                        let v = spray.s() * 0.25 + Vec3::Y * (0.9 + spray.r());
-                        let (size, life) = (0.22 + spray.r() * 0.22, 0.45 + spray.r() * 0.4);
+                        let v = spray.s() * 0.25 + Vec3::Y * (0.5 + 0.8 * spray.r());
+                        let (size, life) = (0.17 + spray.r() * 0.20, 0.40 + spray.r() * 0.35);
                         let at = *p + spray.s() * 0.05;
-                        spray.flame(at, v, size, life);
+                        spray.c.fire(at, v, size, life, fire());
+                        if spray.r() < 0.22 {
+                            spray.c.soot(
+                                at + Vec3::Y * 0.3,
+                                v * 1.4,
+                                0.35,
+                                1.3,
+                                soot() * vec4(1.0, 1.0, 1.0, 0.6),
+                                0.25,
+                            );
+                        }
+                        if spray.r() < 0.35 {
+                            spray.c.embers(at, 0.1, 1, 1.8, spark() * 0.6);
+                        }
                     }
                 }
                 if let Some(p) = at.first().filter(|_| lit < MAX_GLOWS) {
                     lit += 1;
                     spray.glow(*p + Vec3::Y * 0.4, 30_000.0 + 3_000.0 * at.len() as f32);
-                    spray.dust(*p + Vec3::Y * 0.8, 1, 0.4, 2.5);
                 }
             }
-            Ev::Sparks(p, away) => spray.sparks(*p, *away, 9, 8.0, 3.0),
+            Ev::Sparks(p, away) => {
+                spray.c.sparks(*p, *away, 16, 11.0, 3.6, spark());
+                spray.c.star(*p, 0.20, 0.05, vec4(5.0, 3.4, 1.6, 1.0));
+            }
             Ev::Jet { player, to } => {
                 let from = muzzle(&look, &view.sim, *player);
                 let d = *to - from;
-                let life = 0.35;
+                let life = 0.40;
                 // tanti sbuffi piccoli alla bocca che si allargano: un getto, non delle palle
-                for k in 0..5 {
+                for k in 0..4 {
                     let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.45;
-                    let size = 0.26 + 0.26 * spray.r();
+                    let size = 0.34 + 0.34 * spray.r();
                     let ahead = (k as f32 + spray.r()) * 0.010;
-                    spray.flame(from + v * ahead, v * 1.7, size, life);
+                    spray.c.fire(from + v * ahead, v * 1.7, size, life, fire());
+                }
+                if spray.r() < 0.4 {
+                    spray.c.soot(from + d * 0.8, Vec3::Y * 1.2, 0.6, 1.2, soot() * vec4(1.0, 1.0, 1.0, 0.7), 0.4);
                 }
                 if lit < MAX_GLOWS {
                     lit += 1;
@@ -368,164 +508,368 @@ pub fn spawn(
                 }
             }
             Ev::Blast(p) => {
-                spray.flash(*p + Vec3::Y * 0.3, Color::srgb(1.0, 0.62, 0.28), 2_600_000.0, 0.28);
-                for _ in 0..16 {
-                    let v = spray.s().normalize_or(Vec3::Y) * (2.0 + 4.0 * spray.r()) + Vec3::Y * 1.2;
-                    let (size, life) = (0.8 + 0.8 * spray.r(), 0.3 + 0.35 * spray.r());
-                    spray.flame(*p, v, size, life);
-                }
-                spray.sparks(*p, Vec3::Y, 24, 6.0, 9.0);
-                spray.dust(*p, 30, 3.4, 0.8);
+                spray.blast(&view, *p, 1.0);
                 look.shake_at(*p, 1.1);
+                look.freeze(0.05);
+            }
+            Ev::Slam(p) => {
+                let n = view.sim.soil.normal(*p);
+                let foot = view.sim.soil.on(*p);
+                spray.c.star(foot + n * 0.15, 0.7, 0.07, vec4(3.8, 3.2, 2.4, 1.0));
+                spray.c.ring(foot + n * 0.08, n, 2.6, 0.28, vec4(1.5, 1.15, 0.7, 0.9));
+                spray.c.stamp(Kind::Crack, foot, n, 1.3, 16.0, Vec4::ZERO);
+                spray.skirt(foot, 18, 7.5, 0.7, dust());
+                spray.c.sparks(foot, Vec3::Y, 20, 6.0, 7.0, spark());
+                for _ in 0..12 {
+                    let v = spray.s() * 2.6 + Vec3::Y * (2.5 + 3.0 * spray.r());
+                    let (size, life) = (0.02 + 0.05 * spray.r(), 1.0 + spray.r());
+                    spray.bit(foot + Vec3::Y * 0.1, mat::CONCRETE, v, size, life);
+                }
+                look.shake_at(*p, 0.55);
+                look.freeze(0.060);
+            }
+            Ev::Peel { at, dir, load } => {
+                // i lembi si alzano ai due lati e ricadono, davanti schizza il bagnato
+                let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                for s in [-1.0, 1.0] {
+                    let v = side * s * (1.2 + 1.4 * spray.r()) + Vec3::Y * (1.2 + 1.8 * load) + *dir * 1.2;
+                    let (size, life) = (0.05 + 0.07 * load * spray.r(), 0.5 + 0.5 * spray.r());
+                    spray.bit(*at + side * s * 0.35, mat::FILTH, v, size, life);
+                }
+                let d = (*dir + Vec3::Y * 0.7).normalize_or(Vec3::Y);
+                spray.c.blood(*at, d, 4 + (6.0 * load) as usize, 2.0 + 1.6 * load, rgb(BILE, 1.0));
+                look.shake_at(*at, 0.03 + 0.05 * load);
+            }
+            Ev::Hurl { at, dir, load } => {
+                spray.c.blood(*at, *dir, 24, 5.0 + 3.0 * load, rgb(BILE, 1.0));
+                spray.skirt(*at, 8, 4.0, 0.5, dust());
+                look.kick(0.0, 0.25 + 0.3 * load);
+            }
+            Ev::Splat { at, load } => {
+                let (n, foot) = (view.sim.soil.normal(*at), view.sim.soil.on(*at));
+                let dark = rgb(BILE, 1.0);
+                for _ in 0..(30.0 + 40.0 * load) as usize {
+                    let (d, speed) = (spray.c.any(), 3.5 + 6.0 * spray.r());
+                    spray.c.blood(*at, (d + Vec3::Y * 0.5).normalize_or(Vec3::Y), 1, speed, dark);
+                }
+                for _ in 0..8 + (14.0 * load) as usize {
+                    let v = spray.c.any() * (3.0 + 4.0 * spray.r()) + Vec3::Y * 2.5;
+                    let (size, life) = (0.05 + 0.10 * spray.r(), 0.9 + spray.r());
+                    spray.bit(*at, mat::FILTH, v, size, life);
+                }
+                spray.c.stamp(Kind::Splat, foot, n, 0.9 + 1.4 * load, 20.0, dark);
+                spray.c.ring(*at + n * 0.1, n, 1.6 + 2.0 * load, 0.24, vec4(0.9, 0.35, 0.28, 0.9));
+                look.shake_at(*at, 0.3 + 0.5 * load);
+                look.freeze(0.03 + 0.03 * load);
+            }
+            Ev::Patch { at, streak } => {
+                // ogni chiazza della serie brilla un po' di più della precedente
+                let k = (*streak as f32 / 8.0).min(1.0);
+                let (n, foot) = (view.sim.soil.normal(*at), view.sim.soil.on(*at));
+                let clean = vec4(2.2 + 1.4 * k, 1.9 + 0.6 * k, 1.5 - 0.6 * k, 1.0);
+                spray.c.star(foot + n * 0.2, 0.45 + 0.35 * k, 0.085, clean * 1.3);
+                spray.c.ring(foot + n * 0.07, n, 1.1 + 1.3 * k, 0.26, clean);
+                spray.c.embers(foot, 0.5, 10 + (22.0 * k) as usize, 2.6 + k, clean * 1.6);
+                for _ in 0..10 {
+                    // la chiazza salta in aria a brandelli
+                    let v = spray.s() * 1.6 + Vec3::Y * (2.4 + 2.0 * spray.r());
+                    let (size, life) = (0.03 + 0.05 * spray.r(), 0.4 + 0.3 * spray.r());
+                    spray.bit(foot + Vec3::Y * 0.05, mat::FILTH, v, size, life);
+                }
+                look.shake(0.05 + 0.08 * k);
             }
             Ev::Steam { player, power } => {
                 let p = &view.sim.players[*player];
                 let from = p.pos + Vec3::Y * 1.0;
                 let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
                 let far = 2.8 + 3.0 * power;
-                for _ in 0..(14.0 + 40.0 * power) as usize {
+                for _ in 0..(12.0 + 34.0 * power) as usize {
                     // il freno dell'aria ferma lo sbuffo a un terzo della velocità iniziale
                     let v =
-                        ahead * far * 3.0 * (0.25 + 0.75 * spray.r()) + spray.s() * vec3(1.0, 0.45, 1.0) * far * 1.1;
-                    let (size, life) = (0.8 + 1.3 * spray.r() * (0.4 + power), 0.7 + 0.9 * spray.r());
+                        ahead * far * 3.2 * (0.25 + 0.75 * spray.r()) + spray.s() * vec3(1.0, 0.45, 1.0) * far * 1.1;
+                    let (size, life) = (0.45 + 0.9 * spray.r() * (0.5 + power), 0.6 + 0.9 * spray.r());
                     spray.steam(from + ahead * 0.7, v, size, life);
                 }
-                spray.flash(from + ahead, Color::srgb(1.0, 0.9, 0.75), 120_000.0 + 400_000.0 * power, 0.16);
+                spray.c.ring(from + ahead * 0.8, ahead, 0.8 + 1.4 * power, 0.22, vec4(1.6, 1.5, 1.3, 0.9));
+                spray.c.star(from + ahead * 0.7, 0.4 + 0.7 * power, 0.07, muzzle_hue());
+                spray.light(from + ahead, Color::srgb(1.0, 0.9, 0.75), 120_000.0 + 400_000.0 * power, 0.16);
                 look.kick(0.02 + 0.05 * power, 0.3 + 0.5 * power);
             }
             Ev::Cut(p) => {
-                spray.sparks(*p, Vec3::Y, 6, 5.0, 4.0);
-                look.shake_at(*p, 0.16);
+                // un taglio di luce di traverso, e le scintille lungo il filo
+                let p0 = &view.sim.players[0];
+                let turn = Quat::from_rotation_y(p0.yaw);
+                let side = p0.kit.swing.as_ref().map_or(1.0, |s| -s.side);
+                let a = turn * vec3(side, 0.18 * (spray.r() - 0.5), 0.0);
+                spray.c.trace(Kind::Beam, *p - a * 0.75, *p + a * 0.75, 0.075, 0.10, vec4(3.6, 3.2, 2.6, 1.0));
+                spray.c.sparks(*p, a, 9, 8.0, 3.0, spark());
+                look.shake_at(*p, 0.20);
+                look.freeze(0.040);
             }
-            Ev::Slam(p) => {
-                spray.dust(*p + Vec3::Y * 0.1, 18, 3.6, 0.4);
-                spray.sparks(*p + Vec3::Y * 0.1, Vec3::Y, 16, 7.0, 5.0);
-                look.shake_at(*p, 0.42);
+            Ev::Pop(p) => {
+                // breve e leggero: ne arrivano molti di fila, e la catena deve leggersi scoppio per scoppio
+                let eye = (look.view().translation - *p).normalize_or(Vec3::Y);
+                spray.c.ring(*p, eye, 1.15, 0.15, vec4(2.6, 1.5, 0.9, 0.9));
+                for _ in 0..6 {
+                    let v = spray.c.any() * 4.2 + Vec3::Y * 0.8;
+                    spray.steam(*p, v, 0.45, 0.38);
+                }
+                spray.c.blood(*p, Vec3::Y, 9, 4.8, rgb(GORE, 1.0));
+                spray.c.sparks(*p, Vec3::Y, 5, 6.0, 5.0, spark());
+                spray.light(*p, Color::srgb(1.0, 0.62, 0.35), 160_000.0, 0.10);
+                look.shake_at(*p, 0.10);
             }
             Ev::Wing(p) => {
-                spray.dust(*p + Vec3::Y * 0.2, 14, 3.0, 0.3);
+                spray.skirt(*p + Vec3::Y * 0.1, 11, 5.5, 0.55, dust());
+                spray.c.ring(*p + Vec3::Y * 0.10, Vec3::Y, 1.9, 0.24, vec4(1.2, 1.1, 0.9, 0.7));
                 look.shake(0.12);
             }
             Ev::Purified(p) => {
-                spray.flash(*p + Vec3::Y * 2.0, Color::srgb(1.0, 0.86, 0.55), 5_000_000.0, 1.2);
-                spray.sparks(*p + Vec3::Y * 0.5, Vec3::Y, 60, 9.0, 7.0);
-                spray.dust(*p, 40, 6.0, 0.25);
+                let gold = vec4(3.4, 2.2, 0.8, 1.0);
+                spray.light(*p + Vec3::Y * 2.0, Color::srgb(1.0, 0.86, 0.55), 5_000_000.0, 1.2);
+                spray.c.trace(Kind::Beam, *p, *p + Vec3::Y * 40.0, 2.4, 1.5, gold);
+                for k in 0..3 {
+                    let n = view.sim.soil.normal(*p);
+                    spray.c.ring(*p + n * 0.15, n, 5.0 + 4.0 * k as f32, 0.6 + 0.35 * k as f32, gold);
+                }
+                spray.c.embers(*p + Vec3::Y * 0.3, 5.0, 120, 3.4, gold * 1.6);
+                spray.skirt(*p, 26, 13.0, 1.3, vapour());
                 look.shake_at(*p, 0.8);
             }
             Ev::Landed(p) => {
-                spray.flash(*p + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_000_000.0, 0.4);
-                for k in 0..26 {
-                    // un anello di polvere che corre via raso terra
-                    let a = k as f32 / 26.0 * std::f32::consts::TAU;
-                    let v = vec3(a.cos(), 0.12, a.sin()) * (9.0 + 5.0 * spray.r());
-                    let (size, life) = (1.0 + 0.9 * spray.r(), 1.2 + 0.8 * spray.r());
-                    spray.steam(*p + v * 0.08 + Vec3::Y * 0.2, v, size, life);
-                }
-                spray.sparks(*p, Vec3::Y, 30, 8.0, 8.0);
+                spray.light(*p + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_000_000.0, 0.4);
+                let n = view.sim.soil.normal(*p);
+                spray.c.ring(*p + n * 0.1, n, 5.0, 0.40, vec4(2.2, 1.6, 0.8, 1.0));
+                spray.skirt(*p, 26, 12.0, 1.1, dust());
+                spray.c.sparks(*p, Vec3::Y, 30, 8.0, 9.0, spark());
+                spray.c.stamp(Kind::Crack, *p, n, 2.2, 30.0, vec4(3.0, 1.8, 0.6, 1.0));
                 look.shake(1.0);
             }
-            Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s, &mut count),
-            Ev::Peel { at, dir, load } => {
-                spray.dust(*at + Vec3::Y * 0.1, 2, 1.2 + load, 0.22);
-                spray.sparks(*at, (Vec3::Y - *dir * 0.5).normalize(), 2, 3.0, 5.0);
-                look.shake(0.03 + 0.04 * load);
+            Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
+            Ev::Supplied(p) => {
+                let gold = vec4(3.2, 2.0, 0.7, 1.0);
+                spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
+                spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
             }
-            Ev::Hurl { at, load, .. } => {
-                spray.dust(*at + Vec3::Y * 0.2, 10, 3.0, 0.3 + 0.2 * load);
-                look.shake(0.14 + 0.2 * load);
-            }
-            Ev::Splat { at, load } => {
-                let r = *load;
-                let cells = (0..30).map(|k| {
-                    (*at + Vec3::Y * 0.3 + spray.s() * 0.4 * r, if k % 4 == 0 { mat::VEIN } else { mat::FILTH })
-                });
-                let cells: Vec<_> = cells.collect();
-                for (p, m) in cells {
-                    let v = (p - *at) * 4.0 + spray.s() * (2.0 + 3.0 * r) + Vec3::Y * 3.0;
-                    let size = 0.06 + 0.08 * r * spray.r();
-                    spray.bit(p, m, v, size, 3.0);
-                }
-                look.shake_at(*at, 0.25 + 0.4 * r);
-            }
-            Ev::Patch { at, streak } => {
-                // il pavimento liberato manda un lampo, più forte se di fila
-                let k = (*streak).min(6) as f32 / 6.0;
-                spray.flash(*at + Vec3::Y * 0.7, Color::srgb(1.0, 0.88, 0.62), 260_000.0 + 700_000.0 * k, 0.35);
-                spray.sparks(*at + Vec3::Y * 0.1, Vec3::Y, 8 + 3 * (*streak).min(6), 4.0, 6.0);
-            }
-            Ev::Supplied(p) => spray.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 14, 3.0, 4.0),
             Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
         }
     }
 }
 
-/// Schegge, fiamme e lampi dei miracoli; le forme le disegna `miracle.rs`.
-fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign, count: &mut usize) {
+/// Lampi, fiamme e pezzi dei miracoli; le forme che durano le disegna `miracle.rs`.
+fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
+    let soil = &view.sim.soil;
     match *s {
         Sign::Cast { player, full } => {
             let p = &view.sim.players[player];
             let from = p.pos + Vec3::Y * 1.95;
-            spray.sparks(from, Vec3::Y, if full { 22 } else { 6 }, 7.0, 5.0);
+            let gold = vec4(5.5, 3.4, 1.1, 1.0);
+            spray.c.embers(from, 0.35, if full { 26 } else { 6 }, 2.4, gold);
             if full {
-                spray.flash(from, Color::srgb(1.0, 0.80, 0.45), 900_000.0, 0.16);
+                spray.c.star(from, 0.55, 0.08, gold);
+                spray.light(from, Color::srgb(1.0, 0.80, 0.45), 900_000.0, 0.16);
             }
             look.kick(0.0, if full { 0.45 } else { 0.15 });
         }
         Sign::Parry { a, b, el } => {
             let at = a.lerp(b, (1.0 / a.distance(b).max(1.0)).min(1.0));
-            spray.sparks(at, (b - a).normalize_or(Vec3::Y), 18, 10.0, 4.0);
-            spray.flash(at, hue(el), 900_000.0, 0.14);
+            let tone = tone(el);
+            let d = (b - a).normalize_or(Vec3::Y);
+            spray.c.sparks(at, d, 26, 12.0, 5.0, tone * 3.0);
+            spray.c.star(at, 0.75, 0.09, tone * 1.6);
+            spray.c.ring(at, d, 1.3, 0.20, tone);
+            spray.light(at, hue(el), 900_000.0, 0.14);
             look.shake_at(at, 0.35);
+            look.freeze(0.05);
         }
-        Sign::Hit { at, r, el, first } => {
-            let tone = hue(el);
-            if first {
-                spray.flash(at + Vec3::Y * 1.2, tone, 1_800_000.0, 0.30);
-                look.shake_at(at, 0.25 + 0.2 * r);
-            }
-            if *count > MAX_BITS {
-                return;
-            }
-            let n = if first { 14 } else { 4 };
-            *count += n;
-            for _ in 0..n {
-                let out = spray.s().with_y(0.0);
-                let p = at + out * r * 0.7 + Vec3::Y * 0.15;
-                let up = Vec3::Y * (1.5 + 3.5 * spray.r());
-                let (a, b) = (spray.r(), spray.r());
-                match el {
-                    Element::Fire => spray.flame(p, out * 1.5 + up * 0.5, 0.45 + 0.6 * a, 0.35 + 0.4 * b),
-                    Element::Water | Element::Wind => {
-                        spray.steam(p, out * 4.0 + up * 0.5, 0.4 + 0.5 * a, 0.5 + 0.4 * b)
-                    }
-                    Element::Rock => spray.bit(p, mat::CONCRETE, out * 3.0 + up * 1.3, 0.05 + 0.09 * a, 1.2 + b),
-                    Element::Salt => spray.bit(p, mat::SALT, out * 2.5 + up * 1.2, 0.04 + 0.07 * a, 1.2 + b),
-                    Element::Acid => spray.steam(p, out + up * 0.3, 0.3 + 0.3 * a, 0.5 + 0.5 * b),
-                    Element::Bolt | Element::Light => spray.sparks(p, Vec3::Y, 1, 7.0, 4.0),
-                }
-            }
-            if first && matches!(el, Element::Rock | Element::Bolt) {
-                spray.dust(at, 12, 2.5, 0.5);
-            }
-        }
+        Sign::Hit { at, r, el, first } => element(spray, look, view, at, r, el, first),
         Sign::React { at, .. } => {
-            spray.flash(at + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_400_000.0, 0.35);
-            spray.sparks(at, Vec3::Y, 24, 8.0, 7.0);
+            let gold = vec4(3.6, 2.4, 1.0, 1.0);
+            let n = soil.normal(at);
+            spray.light(at + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_800_000.0, 0.35);
+            spray.c.star(at + Vec3::Y * 0.6, 2.0, 0.10, gold * 1.3);
+            spray.c.ring(soil.on(at) + n * 0.1, n, 4.4, 0.36, gold);
+            spray.c.ring(at + Vec3::Y * 0.7, *look.cam.back(), 2.8, 0.26, gold * 0.7);
+            spray.c.sparks(at + Vec3::Y * 0.5, Vec3::Y, 44, 9.0, 9.0, gold * 2.5);
             look.shake_at(at, 0.6);
+            if at.distance(look.cam.translation) < 24.0 {
+                look.freeze(0.06);
+            }
         }
         Sign::Gulp(at) => {
-            spray.dust(at, 34, 4.0, 0.6);
+            spray.skirt(at, 26, 9.0, 1.1, dust());
+            spray.gore(view, at + Vec3::Y, 1.3);
+            for _ in 0..30 {
+                let v = spray.c.any() * 5.0 + Vec3::Y * 6.0;
+                let (size, life) = (0.06 + 0.12 * spray.r(), 2.0 + spray.r());
+                spray.bit(at + Vec3::Y * 0.3, mat::CONCRETE, v, size, life);
+            }
             look.shake_at(at, 1.1);
         }
         Sign::Crush(at) => {
-            spray.dust(at, 40, 6.0, 0.4);
+            let n = soil.normal(at);
+            spray.skirt(at, 34, 14.0, 1.5, dust());
+            spray.c.ring(soil.on(at) + n * 0.1, n, 8.0, 0.50, vec4(2.4, 1.3, 0.5, 1.0));
+            spray.c.stamp(Kind::Crack, soil.on(at), n, 4.2, 30.0, vec4(2.0, 0.9, 0.3, 1.0));
             look.shake_at(at, 1.6);
+            look.freeze(0.08);
         }
         Sign::Found { at } => {
-            spray.sparks(at + Vec3::Y, Vec3::Y, 20, 5.0, 3.0);
-            spray.flash(at + Vec3::Y, Color::srgb(1.0, 0.72, 0.38), 400_000.0, 0.3);
+            let gold = vec4(3.4, 2.1, 0.7, 1.0);
+            spray.c.embers(at + Vec3::Y * 0.6, 0.6, 36, 2.6, gold * 2.0);
+            spray.c.ring(at + Vec3::Y * 0.1, Vec3::Y, 1.8, 0.35, gold);
+            spray.light(at + Vec3::Y, Color::srgb(1.0, 0.72, 0.38), 400_000.0, 0.3);
         }
         Sign::Link { .. } | Sign::Plague { .. } | Sign::Empty(_) => {}
+    }
+}
+/// Il colore di un elemento, abbastanza acceso da fare luce.
+pub fn tone(el: Element) -> Vec4 {
+    let c = hue(el).to_linear();
+    match el {
+        Element::Fire => fire(),
+        Element::Bolt => vec4(1.1, 2.3, 4.6, 1.0),
+        Element::Light => vec4(3.6, 2.7, 1.2, 1.0),
+        _ => vec4(c.red, c.green, c.blue, 1.0) * 1.5,
+    }
+}
+/// Un elemento arriva in un punto; `first` è il colpo grosso, gli altri lo ripetono in piccolo.
+fn element(spray: &mut Spray, look: &mut Look, view: &View, at: Vec3, r: f32, el: Element, first: bool) {
+    let soil = &view.sim.soil;
+    let (foot, n) = (soil.on(at), soil.normal(at));
+    let ground = at.y - foot.y < 1.2;
+    let tone = tone(el);
+    // il segno a terra solo ogni tanto, o si coprono a vicenda
+    let mark = ground && (first || spray.r() < 0.25);
+    if first {
+        spray.light(at + Vec3::Y * 1.2, hue(el), 2_400_000.0, 0.34);
+        spray.c.star(at + Vec3::Y * 0.4, 0.9 + 0.5 * r, 0.085, tone * 1.4);
+        if ground {
+            spray.c.ring(foot + n * 0.08, n, r * 2.4 + 0.8, 0.34, tone);
+        }
+        look.shake_at(at, 0.25 + 0.2 * r);
+        if at.distance(look.cam.translation) < 20.0 {
+            look.freeze(0.045);
+        }
+    }
+    let k = if first { 1.0 } else { 0.28 };
+    let many = |n: f32| (n * k).ceil() as usize;
+    let spot = |spray: &mut Spray| {
+        let a = spray.r() * TAU;
+        let d = spray.r().sqrt() * r * 0.8;
+        at + vec3(a.cos() * d, 0.15, a.sin() * d)
+    };
+    match el {
+        Element::Fire => {
+            for _ in 0..many(16.0) {
+                let p = spot(spray);
+                let v = (p - at).with_y(0.0) * 1.6 + Vec3::Y * (1.5 + 4.0 * spray.r());
+                let (size, life) = (0.40 + 0.50 * spray.r(), 0.32 + 0.38 * spray.r());
+                spray.c.fire(p, v, size, life, tone);
+            }
+            for _ in 0..many(7.0) {
+                let (p, up) = (spot(spray), Vec3::Y * (1.8 + 2.4 * spray.r()));
+                let (size, life) = (0.6 + 0.6 * spray.r(), 1.0 + 1.1 * spray.r());
+                spray.c.soot(p + Vec3::Y * 0.4, up, size, life, soot(), 0.7);
+            }
+            spray.c.embers(at, r, many(26.0), 3.4, spark());
+            if mark {
+                spray.c.stamp(Kind::Scorch, foot, n, r * 1.25, 16.0, tone);
+            }
+        }
+        Element::Bolt => {
+            spray.c.sparks(at + Vec3::Y * 0.1, Vec3::Y, many(34.0), 7.0, 9.0, tone * 2.4);
+            if ground && first {
+                spray.skirt(foot, 9, 6.0, 0.6, dust());
+            }
+            if mark {
+                spray.c.stamp(Kind::Scorch, foot, n, r * 0.95, 12.0, tone);
+                spray.c.stamp(Kind::Crack, foot, n, r * 1.2, 12.0, tone * 2.0);
+            }
+        }
+        Element::Light => {
+            spray.c.embers(at, r, many(44.0), 3.0, tone * 1.8);
+            spray.c.glow(at + Vec3::Y * 0.6, r * 2.0, 0.40, tone * 0.5);
+        }
+        Element::Water => {
+            for _ in 0..many(40.0) {
+                let p = spot(spray);
+                let out = (p - at).with_y(0.0) * 2.2;
+                let up = Vec3::Y * (2.5 + 4.5 * spray.r());
+                spray.splash(p, out + up, vec4(0.16, 0.40, 0.40, 1.0));
+            }
+            for _ in 0..many(8.0) {
+                let (p, up) = (spot(spray), Vec3::Y * (0.8 + 1.4 * spray.r()));
+                let size = 0.5 + 0.4 * spray.r();
+                spray.c.smoke(p, up, size, 0.5, vec4(0.42, 0.56, 0.55, 0.50));
+            }
+            if mark {
+                spray.c.stamp(Kind::Splat, foot, n, r * 1.1, 9.0, vec4(0.030, 0.060, 0.062, 1.0));
+            }
+        }
+        Element::Acid => {
+            for _ in 0..many(24.0) {
+                let p = spot(spray);
+                let out = (p - at).with_y(0.0) * 1.6;
+                let up = Vec3::Y * (1.6 + 3.2 * spray.r());
+                spray.splash(p, out + up, vec4(0.34, 0.52, 0.05, 1.0));
+            }
+            for _ in 0..many(9.0) {
+                let (p, up) = (spot(spray), Vec3::Y * (0.6 + 1.2 * spray.r()));
+                let (size, life) = (0.4 + 0.5 * spray.r(), 0.8 + 0.9 * spray.r());
+                spray.c.smoke(p, up, size, life, vec4(0.24, 0.32, 0.06, 0.60));
+            }
+            if mark {
+                spray.c.stamp(Kind::Splat, foot, n, r * 1.15, 12.0, vec4(0.22, 0.34, 0.03, 1.0));
+            }
+        }
+        Element::Wind => {
+            spray.skirt(foot, many(16.0), 9.0, 0.7, vec4(0.34, 0.36, 0.28, 0.55));
+            for _ in 0..many(6.0) {
+                let p = spot(spray);
+                let v = (p - at).cross(Vec3::Y) * 4.0 + Vec3::Y * (3.0 + 4.0 * spray.r());
+                let (size, life) = (0.5 + 0.4 * spray.r(), 0.5 + 0.4 * spray.r());
+                spray.c.smoke(p, v, size, life, vec4(0.48, 0.52, 0.40, 0.45));
+            }
+        }
+        Element::Rock | Element::Salt => {
+            let (m, puff) = if el == Element::Rock { (mat::CONCRETE, dust()) } else { (mat::SALT, powder(mat::SALT)) };
+            for _ in 0..many(24.0) {
+                let p = spot(spray);
+                let v = (p - at).with_y(0.0) * 3.0 + Vec3::Y * (2.0 + 4.5 * spray.r()) + spray.s();
+                let (size, life) = (0.04 + 0.11 * spray.r().powi(2), 1.6 + 1.6 * spray.r());
+                spray.bit(p, m, v, size, life);
+            }
+            spray.skirt(foot, many(15.0), 7.0, 0.8, puff);
+            spray.dust(at, many(6.0), 2.0, 1.4, puff);
+            if el == Element::Salt {
+                spray.c.sparks(at, Vec3::Y, many(16.0), 5.0, 6.0, vec4(3.2, 3.0, 2.6, 1.0));
+            }
+            if mark {
+                spray.c.stamp(Kind::Crack, foot, n, r * 1.5, 18.0, tone * 0.4);
+            }
+        }
+    }
+}
+impl Spray<'_, '_, '_> {
+    /// Una goccia grossa che non sporca di sangue.
+    fn splash(&mut self, at: Vec3, vel: Vec3, color: Vec4) {
+        let size = 0.018 + 0.045 * self.r().powi(2);
+        self.c.add(Mote {
+            kind: Kind::Drop,
+            lay: Lay::Along(0.030),
+            at,
+            vel,
+            // sotto la misura che macchia: la pozza la fa già il miracolo
+            size: (size.min(0.0168), size),
+            life: 1.4,
+            age: 0.0,
+            color,
+            drag: 0.6,
+            fall: 13.0,
+            heat: 0.0,
+            seed: 0.0,
+        });
     }
 }
 
@@ -541,16 +885,31 @@ pub fn sweep(
     }
 }
 
+/// Il fermo immagine: per pochi centesimi di secondo il mondo quasi si blocca sul colpo, la visuale no.
+/// Rallenta la simulazione intera, quindi vale finché si gioca da soli: in compagnia andrà fatto solo a schermo.
+pub fn freeze(
+    real: Res<Time<Real>>,
+    mut time: ResMut<Time<Virtual>>,
+    mut look: ResMut<Look>,
+    view: Res<View>,
+    opts: Res<Opts>,
+) {
+    // mentre l'aureola si stringe il tempo deve restare regolare, o il momento giusto non si prevede più
+    let still = look.frozen > 0.0 && view.sim.players[0].halo.open.is_none() && opts.shake() > 0.0;
+    look.frozen = (look.frozen - real.delta_secs().min(0.05)).max(0.0);
+    look.rested += real.delta_secs();
+    let want = if still { 0.06 } else { 1.0 };
+    if time.relative_speed() != want {
+        time.set_relative_speed(want);
+    }
+}
+
 pub fn update(
     mut cmd: Commands,
     time: Res<Time>,
-    look: Res<Look>,
     view: Res<View>,
-    assets: Res<BitAssets>,
     mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
-    mut puffs: Query<&mut MeshMaterial3d<Plain>, With<Bit>>,
-    mut flashes: Query<(Entity, &mut Flash, Option<&mut PointLight>)>,
-    mut sparks: Query<(&Drift, &mut Transform), Without<Bit>>,
+    mut flashes: Query<(Entity, &mut Flash, &mut PointLight)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     for (e, mut b, mut t) in &mut bits {
@@ -560,50 +919,29 @@ pub fn update(
             continue;
         }
         let k = b.age / b.life;
-        if b.dust {
-            b.vel *= 1.0 - (3.0 * dt).min(1.0);
-            t.translation += b.vel * dt;
-            t.scale = Vec3::splat(b.size * (0.5 + 1.3 * k.sqrt()));
-            t.rotation = look.cam.rotation * Quat::from_rotation_z(b.spin.z + k * 0.6);
-            if let Ok(mut m) = puffs.get_mut(e) {
-                let set = match (b.flame, b.steam) {
-                    (true, _) => &assets.flames,
-                    (_, true) => &assets.steams,
-                    _ => &assets.puffs,
-                };
-                let want = &set[(k * 6.0) as usize % 6];
-                if m.0 != *want {
-                    m.0 = want.clone();
-                }
+        b.vel.y -= 13.0 * dt;
+        t.translation += b.vel * dt;
+        let floor = view.sim.soil.at(t.translation) + b.size * 0.3;
+        if t.translation.y < floor {
+            t.translation.y = floor;
+            b.vel = vec3(b.vel.x * 0.55, -b.vel.y * 0.32, b.vel.z * 0.55);
+            b.spin *= 0.4;
+            if b.vel.length() < 0.5 {
+                b.vel = Vec3::ZERO;
+                b.spin = Vec3::ZERO;
             }
-        } else {
-            b.vel.y -= 13.0 * dt;
-            t.translation += b.vel * dt;
-            let floor = view.sim.soil.at(t.translation) + b.size * 0.3;
-            if t.translation.y < floor {
-                t.translation.y = floor;
-                b.vel = vec3(b.vel.x * 0.55, -b.vel.y * 0.32, b.vel.z * 0.55);
-                b.spin *= 0.4;
-                if b.vel.length() < 0.5 {
-                    b.vel = Vec3::ZERO;
-                    b.spin = Vec3::ZERO;
-                }
-            }
-            if b.spin != Vec3::ZERO {
-                t.rotate(Quat::from_scaled_axis(b.spin * dt));
-            }
-            t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0));
         }
+        if b.spin != Vec3::ZERO {
+            t.rotate(Quat::from_scaled_axis(b.spin * dt));
+        }
+        t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0));
     }
-    for (d, mut t) in &mut sparks {
-        t.translation += d.0 * dt;
-    }
-    for (e, mut f, l) in &mut flashes {
+    for (e, mut f, mut l) in &mut flashes {
         f.life += dt;
         if f.life >= f.max {
             cmd.entity(e).despawn();
-        } else if let Some(mut l) = l {
-            l.intensity = f.power * (1.0 - f.life / f.max);
+        } else {
+            l.intensity = f.power * (1.0 - f.life / f.max).powi(2);
         }
     }
 }

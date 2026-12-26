@@ -1,6 +1,6 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
-mod audio;
+mod burst;
 mod chart;
 mod dent;
 mod flow;
@@ -14,16 +14,20 @@ mod mesh;
 mod miracle;
 mod motion;
 mod nest;
+mod crowd;
 mod opts;
+mod pace;
 mod plow;
 pub mod prova;
 mod rite;
 mod scene;
 mod sheet;
 mod skin;
+mod sound;
 mod style;
 mod suit;
 mod supply;
+mod thin;
 mod tools;
 mod ui;
 
@@ -47,6 +51,7 @@ use rapier3d::prelude::Pose;
 use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
+use thin::Coat;
 
 /// La simulazione più ciò che serve a mostrarla.
 #[derive(Resource)]
@@ -61,7 +66,7 @@ pub struct View {
     shown: HashMap<u32, Shown>,
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
-    twins: HashMap<(usize, usize), Handle<Mesh>>,
+    twins: HashMap<(usize, usize), Coat>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -79,7 +84,9 @@ fn warm() -> Vec<Body> {
 struct Shown {
     root: Entity,
     /// Superfici per blocco e tipo: opaca o vetro.
-    parts: HashMap<(usize, bool), Entity>,
+    parts: HashMap<(usize, bool), (Entity, Coat)>,
+    /// Quale versione si vede: da lontano una più leggera.
+    level: usize,
     /// È una statua di sale?
     salt: bool,
 }
@@ -113,8 +120,13 @@ pub struct Look {
     pub sink: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
+    /// Dove sta mirando il tiratore della scena `orda`.
+    orda: Option<Vec3>,
     recoil: f32,
     trauma: f32,
+    /// Quanto resta del fermo immagine, e da quanto non ce n'è uno.
+    frozen: f32,
+    rested: f32,
     jump: bool,
     dash: bool,
     reload: bool,
@@ -134,10 +146,23 @@ pub struct Look {
     fov_kick: f32,
 }
 impl Look {
+    /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
+    pub fn view(&self) -> Transform {
+        self.fixed.map_or(self.cam, |f| f.0)
+    }
     pub fn kick(&mut self, up: f32, shake: f32) {
         self.recoil += up;
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
+    }
+    /// Ferma il mondo per un attimo. In uno sciame i colpi sono tanti: tra un fermo e l'altro deve passare del tempo,
+    /// o il gioco sembra andare a scatti.
+    pub fn freeze(&mut self, secs: f32) {
+        if self.rested > 0.22 {
+            (self.frozen, self.rested) = (secs, 0.0);
+        } else {
+            self.frozen = self.frozen.max(if self.frozen > 0.0 { secs } else { 0.0 });
+        }
     }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
@@ -155,6 +180,8 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "beam.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
+        embedded_asset!(app, "burst.wesl");
+        sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
@@ -162,6 +189,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
             MaterialPlugin::<skin::Ink>::default(),
+            MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
@@ -205,8 +233,11 @@ impl Plugin for ViewPlugin {
             muzzle: None,
             sink: 0.0,
             fixed: None,
+            orda: None,
             recoil: 0.0,
             trauma: 0.0,
+            frozen: 0.0,
+            rested: 1.0,
             jump: false,
             dash: false,
             reload: false,
@@ -226,18 +257,19 @@ impl Plugin for ViewPlugin {
                 setup,
                 style::setup,
                 fx::setup,
+                burst::setup,
                 rite::setup,
                 nest::setup,
                 supply::setup,
                 plow::setup,
                 miracle::setup,
-                tools::setup,
-                audio::setup,
+                sound::setup,
                 sheet::setup,
             )
                 .chain(),
         )
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
+        .add_plugins(pace::plugin)
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
@@ -251,9 +283,9 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches).chain(),
+                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,
-                audio::play,
+                sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
             )
                 .chain(),
@@ -261,8 +293,14 @@ impl Plugin for ViewPlugin {
     }
 }
 
+/// Il nome di questa versione, nel titolo della finestra e nei registri.
+pub const NAMED: &str = "Purgers - prova 32";
+
 #[derive(Component)]
 pub struct Cam;
+
+/// Le facce piatte si facevano ombra da sole.
+const BIAS: f32 = 0.06;
 
 fn setup(
     mut cmd: Commands,
@@ -304,8 +342,7 @@ fn setup(
         style::Lamp(0),
         DirectionalLight {
             shadow_maps_enabled: true,
-            // le facce piatte si facevano ombra da sole
-            shadow_depth_bias: 0.06,
+            shadow_depth_bias: BIAS,
             shadow_normal_bias: 2.6,
             ..default()
         },
@@ -455,8 +492,8 @@ fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut V
     }
 }
 
-fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
-    if flow.halted() || flow.stage == Stage::Drop {
+fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pace: ResMut<pace::Pace>) {
+    if flow.halted() || flow.stage == Stage::Drop || pace.stop.0 {
         return;
     }
     let inp = Input {
@@ -480,7 +517,9 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
     (look.right, look.halo, look.call) = (false, false, false);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
+    let t = std::time::Instant::now();
     view.sim.step(&[inp]);
+    pace.sim.add(t);
     let mut ev = std::mem::take(&mut view.sim.ev);
     view.pending.append(&mut ev);
 }
@@ -587,7 +626,7 @@ fn camera(
 }
 
 /// Oltre questi metri la nebbia ha già coperto tutto.
-const SIGHT: f32 = 58.0;
+const SIGHT: f32 = 76.0;
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(
@@ -597,9 +636,16 @@ fn sync(
     mut meshes: ResMut<Assets<Mesh>>,
     mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
     look: Res<Look>,
+    mut pace: ResMut<pace::Pace>,
 ) {
+    if pace.stop.1 {
+        return;
+    }
+    let begun = std::time::Instant::now();
     let view = &mut *view;
-    let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
+    let eye = look.eye();
+    // chi mira ingrandisce: da vicino così non si vede il cambio
+    let zoom = 1.0 - 0.28 * look.aim_t;
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     for b in view.sim.bodies().chain(&warm) {
@@ -614,12 +660,13 @@ fn sync(
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
             parts: default(),
+            level: 0,
             salt: false,
         });
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else { &mats.0 };
-            for (_, e) in s.parts.iter().filter(|p| !p.0.1) {
+            for (_, (e, _)) in s.parts.iter().filter(|p| !p.0.1) {
                 cmd.entity(*e).insert(MeshMaterial3d(skin.clone()));
             }
         }
@@ -630,6 +677,15 @@ fn sync(
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
+            let level = thin::level(s.level, mid.distance(eye) * zoom / big);
+            if level != s.level {
+                for (e, coat) in s.parts.values() {
+                    if coat.at(level) != coat.at(s.level) {
+                        cmd.entity(*e).insert(Mesh3d(coat.at(level)));
+                    }
+                }
+                s.level = level;
+            }
         }
     }
     let time = view.sim.time;
@@ -637,11 +693,13 @@ fn sync(
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
         let mesh = match (f.mesh, f.twin) {
             (Some(m), twin) => {
-                let m = meshes.add(m);
+                let [a, b, c] = f.less;
+                let m = Coat([Some(m), a, b, c].map(|m| m.map(|m| meshes.add(m))));
                 if let Some(t) = twin {
                     view.twins.insert((t, f.block), m.clone());
                 }
@@ -653,26 +711,30 @@ fn sync(
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
         match (mesh, s.parts.get(&key)) {
-            (Some(m), Some(e)) => {
-                cmd.entity(*e).insert(Mesh3d(m));
+            (Some(m), Some((e, _))) => {
+                let e = *e;
+                cmd.entity(e).insert(Mesh3d(m.at(s.level)));
+                s.parts.insert(key, (e, m));
             }
             (Some(m), None) => {
                 let at = Transform::from_translation(-view.shapes[&f.id].home());
-                let mut e = cmd.spawn((Mesh3d(m), at, ChildOf(s.root)));
+                let mut e = cmd.spawn((Mesh3d(m.at(s.level)), at, ChildOf(s.root)));
                 if f.glass {
                     e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
                 } else {
                     e.insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
                 }
-                s.parts.insert(key, e.id());
+                let e = e.id();
+                s.parts.insert(key, (e, m));
             }
             (None, _) => {
-                if let Some(e) = s.parts.remove(&key) {
+                if let Some((e, _)) = s.parts.remove(&key) {
                     cmd.entity(e).despawn();
                 }
             }
         }
     }
+    pace.bodies = alive.len();
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
     view.shown.retain(|id, s| {
@@ -682,4 +744,5 @@ fn sync(
         }
         keep
     });
+    pace.skin.add(begun);
 }

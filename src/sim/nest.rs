@@ -6,11 +6,11 @@
 //!
 //! Sono di tre tipi (`Kind`). Le piante stanno in `plan.rs`, le forme in `lair.rs`, le gole in `throat.rs`.
 use super::flayed::flat;
-use super::throat::{Throat, facing};
+use super::lair::Thing;
 use super::plan::{End, Plan, Room};
 use super::soil::{Soil, lump};
+use super::throat::{Throat, facing};
 use super::voxel::{Grid, hash3, mat};
-use super::lair::Thing;
 use super::{DT, Ev, Mode, Out, Snd, World, lair};
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -390,6 +390,7 @@ pub struct Lamp {
     pub far: f32,
     pub power: f32,
     pub throats: Vec<usize>,
+    pub tone: [f32; 3],
 }
 
 pub struct Nest {
@@ -418,6 +419,13 @@ pub struct Nest {
 impl Nest {
     pub fn alive(&self) -> usize {
         self.throats.iter().filter(|s| s.alive).count()
+    }
+    /// Una gola cresciuta da sola: non è un nido da purificare per finire il turno.
+    pub fn lone(&self) -> bool {
+        self.plan.ways.is_empty()
+    }
+    pub fn name(&self) -> &'static str {
+        if self.lone() { "Gola isolata" } else { self.kind.name() }
     }
     /// Metri dal bordo del nido, positivi dentro.
     pub fn inside(&self, p: Vec3) -> f32 {
@@ -548,12 +556,13 @@ impl Site<'_> {
                 self.dress(q, -u, r.deep, mood, id);
             }
         }
+        self.landmark(k, mood);
         // in mezzo: gruppi di roba, con le strade larghe tra uno e l'altro
-        for i in 0..(r.r * 0.62) as usize {
+        for i in 0..(r.r * 1.5) as usize {
             let id = 700 + k * 40 + i;
             let a = i as f32 * 2.4 + self.h(id, 1);
-            let q = r.at + Vec2::from_angle(a) * r.r * (0.30 + 0.42 * self.h(id, 2));
-            if !self.free(q, 2.4) || !self.level(q, 1.2) {
+            let q = r.at + Vec2::from_angle(a) * r.r * (0.24 + 0.52 * self.h(id, 2));
+            if !self.free(q, 1.7) || !self.level(q, 1.2) {
                 continue;
             }
             let yaw = self.h(id, 4) * TAU;
@@ -561,14 +570,62 @@ impl Site<'_> {
             let s = 1.2 + 0.2 * (self.h(id, 5) * 4.0).floor();
             self.lay(big, q, yaw, s, id);
             self.taken.push((q, 2.0));
-            for j in 0..3 {
-                let c = q + Vec2::from_angle(yaw + 2.1 * j as f32) * (2.7 + 0.7 * self.h(id + j, 6));
+            for j in 0..4 {
+                let c = q + Vec2::from_angle(yaw + 1.6 * j as f32) * (2.6 + 0.9 * self.h(id + j, 6));
                 if self.free(c, 0.35) && self.level(c, 0.5) {
                     self.lay(mood.small(self.h(id + j, 7)), c, yaw * 3.0 + j as f32, 1.0, id + j);
                     self.taken.push((c, 0.8));
                 }
             }
         }
+    }
+
+    /// La cosa per cui una stanza si riconosce da lontano, un po' fuori dal centro.
+    fn landmark(&mut self, k: usize, mood: Mood) {
+        let r = self.plan.rooms[k];
+        if mood == Mood::Heart || r.r < 11.0 {
+            return;
+        }
+        let wide = if mood == Mood::Bones && r.r > 15.0 { 7.0 } else { 4.6 };
+        let spot = (0..60).map(|i| r.at + Vec2::from_angle(i as f32 * 2.4) * r.r * (0.16 + 0.006 * i as f32));
+        let Some(q) = { spot }.find(|q| self.free(*q, wide) && self.level(*q, 1.6)) else { return };
+        let turn = self.h(900 + k, 2) * TAU;
+        let u = |i: usize, n: usize, l: f32| q + Vec2::from_angle(turn + i as f32 * TAU / n as f32) * l;
+        match mood {
+            // un cumulo di carne che cova, con le uova tutto intorno
+            Mood::Hatch => {
+                self.lay(Thing::Mound, q, turn, 1.6, k);
+                for i in 0..6 {
+                    self.lay(Thing::Eggs, u(i, 6, 3.6), i as f32, 1.4, k + i);
+                }
+            }
+            Mood::Bones if wide > 5.0 => {
+                let (g, foot) = lair::great_skull();
+                self.put(self.on(q), foot, turn, g);
+            }
+            Mood::Bones => {
+                self.lay(Thing::Husk, q, turn, 2.0, k);
+                self.lay(Thing::Heap, u(0, 3, 3.6), turn, 1.4, k);
+                self.lay(Thing::Heap, u(1, 3, 3.6), turn, 1.2, k + 1);
+            }
+            // un traliccio inghiottito a metà, e ciò che ci è cresciuto addosso
+            Mood::Gut => {
+                let g = super::prop::tower();
+                let foot = (g.origin + g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+                self.put(self.on(q), foot, turn, g);
+                self.lay(Thing::Wreck, u(0, 4, 3.6), turn, 1.6, k);
+                self.lay(Thing::Stalks, u(1, 4, 3.0), turn, 2.0, k);
+                self.lay(Thing::Pods, u(2, 4, 3.2), turn, 1.6, k);
+                self.lay(Thing::Stalks, u(3, 4, 3.2), turn, 1.4, k + 1);
+            }
+            _ => {
+                self.lay(Thing::Spur, q, turn, 2.0, k);
+                self.lay(Thing::Spur, u(0, 3, 2.7), turn + 2.0, 1.6, k + 1);
+                self.lay(Thing::Spur, u(1, 3, 2.6), turn + 4.0, 1.4, k + 2);
+                self.lay(Thing::Boulder, u(2, 3, 3.0), turn, 1.6, k);
+            }
+        }
+        self.taken.push((q, wide));
     }
 
     fn fill_way(&mut self, k: usize) {
@@ -727,6 +784,16 @@ impl Mood {
         }
         [Mood::Hatch, Mood::Bones, Mood::Gut, Mood::Rock][(k + seed as usize / 100) % 4]
     }
+    /// Il colore dell'aria di una stanza: da fuori si capisce che cosa c'è dentro.
+    fn tone(self) -> [f32; 3] {
+        match self {
+            Mood::Heart => [1.0, 0.36, 0.38],
+            Mood::Hatch => [1.0, 0.52, 0.22],
+            Mood::Bones => [1.0, 0.72, 0.52],
+            Mood::Gut => [0.70, 0.84, 0.36],
+            Mood::Rock => [0.56, 0.68, 0.86],
+        }
+    }
     fn pick(v: f32, of: &[(f32, Thing)]) -> Option<Thing> {
         let mut v = v;
         for (w, t) in of {
@@ -740,13 +807,16 @@ impl Mood {
     /// Contro le pareti; niente vuol dire una coppia di costole.
     fn wall(self, v: f32) -> Option<Thing> {
         use Thing::*;
-        Mood::pick(v, match self {
-            Mood::Heart => &[(0.24, Pods), (0.10, Spur), (0.10, Stalks)],
-            Mood::Hatch => &[(0.50, Pods), (0.20, Eggs), (0.08, Stalks)],
-            Mood::Bones => &[(0.10, Pods), (0.22, Heap), (0.12, Husk)],
-            Mood::Gut => &[(0.28, Wreck), (0.26, Stalks), (0.12, Pods)],
-            Mood::Rock => &[(0.46, Spur), (0.16, Boulder), (0.10, Pods)],
-        })
+        Mood::pick(
+            v,
+            match self {
+                Mood::Heart => &[(0.24, Pods), (0.10, Spur), (0.10, Stalks)],
+                Mood::Hatch => &[(0.50, Pods), (0.20, Eggs), (0.08, Stalks)],
+                Mood::Bones => &[(0.10, Pods), (0.22, Heap), (0.12, Husk)],
+                Mood::Gut => &[(0.28, Wreck), (0.26, Stalks), (0.12, Pods)],
+                Mood::Rock => &[(0.46, Spur), (0.16, Boulder), (0.10, Pods)],
+            },
+        )
     }
     fn middle(self, v: f32) -> Thing {
         use Thing::*;
@@ -876,7 +946,8 @@ impl World {
                 Lamp {
                     at: soil.on(vec3(q.x, 0.0, q.y)) + Vec3::Y * if i == 0 { up * 1.3 } else { up },
                     far: 9.0 + 0.45 * r.r,
-                    power: if r.deep > 0.0 { 1.5 } else { 1.9 },
+                    power: if r.deep > 0.0 { 2.0 } else { 1.9 },
+                    tone: if bare { Mood::Heart } else { Mood::of(k, seed) }.tone(),
                     throats: mine.clone(),
                 }
             })
@@ -888,7 +959,7 @@ impl World {
             for u in [0.3, 0.7] {
                 let q = mid + a.lerp(b, u);
                 let at = self.soil.on(vec3(q.x, 0.0, q.y)) + Vec3::Y * 2.6;
-                lamps.push(Lamp { at, far: 9.0, power: 0.55, throats: vec![] });
+                lamps.push(Lamp { at, far: 9.0, power: 0.7, tone: Mood::Heart.tone(), throats: vec![] });
             }
         }
         let filth = Filth::new(at, &plan, &throats, &self.soil, 4 + kind as u32 * 20);
@@ -942,7 +1013,6 @@ impl World {
         for mid in &got.shut {
             self.streak = (self.streak.0 + 1, STREAK);
             out.ev.push(Ev::Patch { at: *mid, streak: self.streak.0 as usize });
-            out.ev.push(Ev::Sound(Snd::Splat, *mid, 0.8));
         }
         // con la lama spinta lo sporco si arrotola: a schizzare è solo ciò che salta via da solo
         if got.cells.is_empty() || force <= 0.0 && got.shut.is_empty() {
@@ -998,7 +1068,10 @@ impl World {
             n.awake = true;
             out.ev.push(Ev::Sound(Snd::Roar, n.at, 1.0));
             let k = n.throats.len();
-            out.ev.push(Ev::Label(format!("{}: il nido si è svegliato, chiudi le {k} gole", n.kind.name())));
+            out.ev.push(Ev::Label(match k {
+                1 => "Una gola cresciuta da sola: chiudila".into(),
+                _ => format!("{}: il nido si è svegliato, chiudi le {k} gole", n.name()),
+            }));
         }
         let tick = self.tick as usize;
         for (k, l) in n.throats.iter().enumerate().filter(|(k, _)| tick % 20 == k * 3 % 20) {
@@ -1052,7 +1125,7 @@ impl World {
             n.pure = Some(0.0);
             out.ev.push(Ev::Purified(n.at));
             out.ev.push(Ev::Sound(Snd::Bell, n.at, 1.0));
-            out.ev.push(Ev::Label("ZONA PURIFICATA".into()));
+            out.ev.push(Ev::Label(if n.lone() { "Gola estirpata" } else { "ZONA PURIFICATA" }.into()));
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
         }
         // l'onda attraversa tutto il nido in cinque secondi
