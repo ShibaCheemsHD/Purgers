@@ -13,12 +13,16 @@ pub struct Angel(usize);
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Limb {
     Body,
+    /// Il grande occhio sospeso al posto della testa.
     Head,
     /// L'occhio sulla schiena: si muove da solo.
     Eye,
     Halo,
-    /// La ruota che gira attorno all'aureola.
+    /// Le due ruote che girano attorno all'aureola, una dentro l'altra.
     Wheel,
+    Rim,
+    /// Il fuoco che esce dal colletto vuoto e regge l'occhio.
+    Flame,
     /// Il telo dietro, sotto il cinturone.
     Tail,
     ArmL,
@@ -38,7 +42,7 @@ pub enum Limb {
     /// La parte dell'ala oltre il polso: ripiegata pende lungo la schiena.
     TipL,
     TipR,
-    /// Le ali piccole: due in alto accanto all'elmo, due in basso accanto alle gambe.
+    /// Le ali piccole: due in alto accanto alle ruote, due in basso accanto alle gambe.
     CrestL,
     CrestR,
     HemL,
@@ -90,13 +94,26 @@ fn step(u: f32, duty: f32, reach: f32, lift: f32) -> (f32, f32, f32) {
     (reach * (e - 0.5), up * lift * (1.35 - 0.7 * v), up * (0.55 * v - 0.75 * (1.0 - v)))
 }
 
+/// Il centro dell'occhio, dell'aureola e delle ruote, rispetto al petto.
+const HUB: Vec3 = vec3(0.0, 1.02, 0.02);
+/// Uno sguardo a scatti: resta fermo, poi si punta altrove. Da -1 a 1 in orizzontale e in verticale.
+fn glance(t: f32) -> Vec2 {
+    let look_at = |n: f32| {
+        let h = |k: f32| ((n * 12.9898 + k).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
+        vec2(h(1.0), h(2.0))
+    };
+    look_at(t.floor()).lerp(look_at(t.floor() + 1.0), ((t.fract() - 0.88) / 0.12).clamp(0.0, 1.0))
+}
+
 const LEFT: Vec3 = vec3(-1.0, 1.0, 1.0);
-pub const LIMBS: [(Limb, Vec3); 26] = [
+pub const LIMBS: [(Limb, Vec3); 28] = [
     (Limb::Body, vec3(0.0, 1.02, 0.0)),
-    (Limb::Head, vec3(0.0, 0.545, -0.02)),
+    (Limb::Head, HUB),
     (Limb::Eye, vec3(suit::SOCKET.x, suit::SOCKET.y, suit::SOCKET.z - 0.030)),
-    (Limb::Halo, vec3(0.0, 1.07, 0.20)),
+    (Limb::Halo, HUB),
     (Limb::Wheel, Vec3::ZERO),
+    (Limb::Rim, Vec3::ZERO),
+    (Limb::Flame, vec3(0.0, 0.47, 0.0)),
     (Limb::Tail, vec3(0.0, -0.10, 0.235)),
     (Limb::ArmL, vec3(-0.415, 0.43, 0.0)),
     (Limb::ArmR, vec3(0.415, 0.43, 0.0)),
@@ -158,7 +175,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
     for (l, _) in LIMBS {
         let parent = match l {
             Limb::Body | Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => root,
-            Limb::Wheel => at[&(Limb::Halo as u8)],
+            Limb::Wheel | Limb::Rim => at[&(Limb::Halo as u8)],
             Limb::TipL => at[&(Limb::WingL as u8)],
             Limb::TipR => at[&(Limb::WingR as u8)],
             _ => at[&(Limb::Body as u8)],
@@ -351,6 +368,8 @@ pub fn animate(
     // le ali: chiuse lungo la schiena, aperte in aria e nel colpo d'ala
     let spread = (air * 0.62 + beat + w * 0.05 + breath * 0.012).clamp(0.0, 1.0);
     let clap = (beat * 9.0).sin() * 0.55 * beat;
+    let now = time.elapsed_secs();
+    let float = Vec3::Y * (now * 1.7).sin() * 0.015;
     for (l, mut t) in &mut limbs {
         t.translation = seat(*l);
         t.rotation = match l {
@@ -367,10 +386,15 @@ pub fn animate(
                 };
                 continue;
             }
-            Limb::Head => Quat::from_euler(EulerRot::YXZ, -square - twist, look.pitch * 0.7 + 0.1, 0.0),
+            Limb::Head => {
+                // guarda dove guarda chi gioca, con piccoli scatti; ogni colpo lo fa sobbalzare
+                t.translation += float + Vec3::Z * kick.min(1.6) * 0.03;
+                let g = glance(now * 0.7 + 40.0) * 0.22;
+                Quat::from_euler(EulerRot::YXZ, g.x - square - twist, look.pitch * 0.85 + 0.05 + g.y, 0.0)
+            }
             Limb::Halo => {
-                t.translation.y += (time.elapsed_secs() * 1.7).sin() * 0.015;
-                Quat::from_rotation_x(1.05) * Quat::from_rotation_y(time.elapsed_secs() * 0.4)
+                t.translation += float;
+                Quat::from_euler(EulerRot::YXZ, -square - twist, 1.25, 0.0) * Quat::from_rotation_y(now * 0.4)
             }
             Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => {
                 let a = &legs[matches!(l, Limb::LegL | Limb::ShinL | Limb::FootL) as usize];
@@ -415,20 +439,24 @@ pub fn animate(
                     )
             }
             Limb::Eye => {
-                // sguardi a scatti: resta fermo, poi si punta altrove
-                let t = time.elapsed_secs() * 0.9;
-                let look_at = |n: f32| {
-                    let h = |k: f32| ((n * 12.9898 + k).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
-                    vec2(h(1.0) * 0.55, h(2.0) * 0.26)
-                };
-                let g = look_at(t.floor()).lerp(look_at(t.floor() + 1.0), ((t.fract() - 0.88) / 0.12).clamp(0.0, 1.0));
+                let g = glance(now * 0.9) * vec2(0.55, 0.26);
                 Quat::from_euler(EulerRot::YXZ, g.x, g.y, 0.0)
             }
+            // le ruote girano su assi diversi e a velocità diverse: non tornano mai nella stessa figura
             Limb::Wheel => {
-                let t = time.elapsed_secs();
-                Quat::from_rotation_y(t * 0.35)
-                    * Quat::from_rotation_z(0.62 + (t * 0.5).sin() * 0.25)
-                    * Quat::from_rotation_y(t * -0.8)
+                Quat::from_rotation_y(now * 0.35)
+                    * Quat::from_rotation_z(0.78 + (now * 0.5).sin() * 0.20)
+                    * Quat::from_rotation_y(now * -0.8 - beat * 1.5)
+            }
+            Limb::Rim => {
+                Quat::from_rotation_y(now * -0.27 + 1.0)
+                    * Quat::from_rotation_x(1.05 + (now * 0.37).sin() * 0.25)
+                    * Quat::from_rotation_y(now * 0.5 + beat * 1.5)
+            }
+            Limb::Flame => {
+                let lick = (now * 13.0).sin() * 0.06 + (now * 7.3).sin() * 0.07;
+                t.scale = vec3(1.0 - lick * 0.4, 1.0 + lick + kick.min(1.6) * 0.10 + beat * 0.25, 1.0 - lick * 0.4);
+                Quat::from_euler(EulerRot::XYZ, gait.cloth.x * -0.25, now * 1.9, 0.0)
             }
             Limb::TipL | Limb::TipR => {
                 let side = if *l == Limb::TipL { -1.0 } else { 1.0 };

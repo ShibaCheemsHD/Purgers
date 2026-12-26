@@ -1,5 +1,5 @@
-//! Il Paramento: un colosso in armatura con la pianeta da prete tagliata come un gilet da cantiere, elmo a campana, sei ali
-//! di lame, occhi e un'aureola a ruote. Ogni pezzo ha l'origine nella sua giuntura; le pose sono in `angel.rs`.
+//! Il Paramento: un colosso in armatura con la pianeta da prete tagliata come un gilet da cantiere, sei ali di lame
+//! e, dove ci sarebbe la testa, un occhio in mezzo alle ruote. Dentro la corazza non c'è un corpo: c'è luce. Ogni pezzo ha l'origine nella sua giuntura; le pose sono in `angel.rs`.
 use super::angel::Limb::{self, *};
 use crate::sim::model::{add, band, blend, both, bx, cap, disc, ell, folds, groove, hoop, tube};
 use crate::sim::voxel::{Grid, mat};
@@ -62,7 +62,7 @@ fn body(p: Vec3) -> Shape {
     let t = trunk(p);
     let front = p.z < 0.0;
     // sottotuta a soffietto
-    let mut o = add(NONE, mat::DARK, t - folds(p.y, 0.04, 0.13, 62.0, 0.0, 0.012));
+    let mut o = add(NONE, mat::FIRE, t - folds(p.y, 0.04, 0.13, 62.0, 0.0, 0.012));
     // corazza del petto: due piastroni, orlo in rilievo, rivetti
     let low = p.y - 0.135 - 0.10 * (q.x / 0.30).powi(2);
     let hole = vec2(q.x - 0.415, p.y - 0.43).length() - 0.125;
@@ -79,7 +79,7 @@ fn body(p: Vec3) -> Shape {
     }
     let cable = tube(q, vec3(0.150, 0.18, -0.19), vec3(0.285, 0.06, -0.20), vec3(0.195, -0.06, -0.15), 0.015, 0.015).0;
     o = add(o, mat::DARK, cable - 0.003 * (p.y * 330.0).sin());
-    // gorgiera: un colletto di ferro alto dietro, in cui affonda la campana
+    // gorgiera: un colletto di ferro alto dietro, da cui esce la fiamma
     let r = vec2(p.x, (p.z + 0.02) * 0.98).length();
     let top = 0.585 + 0.30 * (p.z + 0.02);
     let wall = (r - 0.192 - 0.35 * (p.y - 0.47)) * 0.94;
@@ -104,15 +104,9 @@ fn body(p: Vec3) -> Shape {
     let sign = fork.min(both(q.x - 0.025, p.y - at - 0.02));
     let sign = both(sign, both(q.x - wide + 0.022, both(-0.03 - p.y, p.y - 0.60)));
     o = add(o, mat::TAPE, both(shell(t, 0.03, 0.062), sign));
-    // davanti: la lampada; dietro, all'incrocio della croce, la palpebra dell'occhio che si muove (`Eye`)
-    let l = vec3(0.0, 0.235, -0.293);
-    o = add(o, mat::STEEL, disc(p, l, Vec3::Z, 0.062, 0.028, 0.008));
-    o = add(
-        o,
-        mat::STEEL,
-        rivets((p - l).xy().length() - 0.050, p.z - l.z + 0.028, (p - l).y.atan2(p.x) * 0.05, 0.0524, 0.009),
-    );
-    o = add(o, mat::VISOR, disc(p, l - Vec3::Z * 0.014, Vec3::Z, 0.034, 0.022, 0.009));
+    // davanti un occhio fisso; dietro, all'incrocio della croce, la palpebra dell'occhio che si muove (`Eye`)
+    o = add(o, mat::STEEL, disc(p, vec3(0.0, 0.235, -0.285), Vec3::Z, 0.088, 0.020, 0.008));
+    o = eye(o, p, vec3(0.0, 0.235, -0.303), Vec3::NEG_Z, 0.062);
     let e = p - SOCKET;
     let slit = e.y.abs() - 0.056 * (1.0 - (e.x / 0.098).powi(2)).max(-0.5);
     let lid = ell(e, vec3(0.0, 0.0, -0.004), vec3(0.122, 0.090, 0.050));
@@ -185,60 +179,64 @@ fn ball(p: Vec3) -> Shape {
     add(NONE, m, d)
 }
 
+/// Al posto della testa: un globo corazzato "pieno d'occhi davanti e dietro". L'occhio grande guarda -z, la pupilla è una croce.
 fn head(p: Vec3) -> Shape {
-    let q = mir(p);
-    let a = p.x.atan2(p.z);
-    let r = vec2(p.x, p.z * 0.94).length();
-    let h = p.y;
-    // campana: spalla tonda, vita, labbro svasato
-    let prof =
-        0.127 + 0.034 * ((0.24 - h) / 0.20).clamp(0.0, 1.0) + 0.050 * ((0.090 - h) / 0.14).clamp(0.0, 1.0).powi(2);
-    let dome = ell(p, vec3(0.0, 0.232, 0.0), vec3(0.129, 0.100, 0.137));
-    let bell = blend(both(both((r - prof) * 0.93, h - 0.238), -0.060 - h), dome, 0.02);
-    let mut o = add(NONE, mat::ARMOR, bell);
-    o = add(o, mat::STEEL, both(both((r - prof - 0.010) * 0.93, (h + 0.040).abs() - 0.020), -(r - prof + 0.05)));
-    for (y, w, t) in [(0.030, 0.006, 0.006), (0.098, 0.008, 0.008), (0.192, 0.007, 0.007), (0.250, 0.009, 0.008)] {
-        o = add(o, mat::STEEL, band(bell, h - y, w, t));
+    const R: f32 = 0.172;
+    let d = p.length() - R;
+    // spicchi di corazza, separati da fessure da cui esce la luce
+    let a = p.x.atan2(p.y);
+    let l = p.xy().length();
+    let sector = (a * 4.0 / std::f32::consts::PI).rem_euclid(1.0) - 0.5;
+    let seam = (0.5 - sector.abs()) * l * std::f32::consts::PI / 4.0;
+    let belt = (p.z - 0.030).abs();
+    let mut o = add(NONE, mat::FIRE, d + 0.020);
+    o = add(o, mat::ARMOR, both(shell(d, -0.03, 0.0), (0.010 - seam).max(0.012 - belt)));
+    o = add(o, mat::STEEL, both(shell(d, -0.03, 0.008), ((p.z - 0.030).abs() - 0.024).max(0.012 - belt)));
+    // l'occhio grande: palpebre spesse, sclera, iride a raggi
+    let slit = p.y.abs() - 0.098 * (1.0 - (p.x / 0.142).powi(2)).max(-0.4);
+    let front = p.z < 0.0;
+    if front {
+        o = add(o, mat::STEEL, both(shell(d, -0.03, 0.022), (slit - 0.012).abs() - 0.016));
+        if slit < 0.0 {
+            let turn = p.y.atan2(p.x);
+            let ray = 0.005 * (turn * 11.0).sin();
+            let cross = (p.x.abs() - 0.011).max(p.y.abs() - 0.056).min((p.y.abs() - 0.010).max(p.x.abs() - 0.036));
+            let m = if cross < 0.0 {
+                mat::DARK
+            } else if l < 0.068 + ray {
+                mat::VISOR
+            } else if l < 0.076 + ray {
+                mat::DARK
+            } else {
+                mat::TAPE
+            };
+            // l'iride sporge un poco, come una lente
+            let bulge = 0.010 * (1.0 - (l / 0.080).powi(2)).max(0.0);
+            let ball = d + 0.012 - bulge;
+            o = (if ball < 0.0 { m } else { mat::AIR }, ball.max(slit * 0.8).max(-0.02));
+        }
     }
-    // il cerchio pieno d'occhi, tutto attorno tranne davanti
-    for k in 0..7 {
-        let b = (k as f32 - 3.0) * 0.72;
-        let n = vec3(b.sin(), 0.05, b.cos()).normalize();
-        o = eye(o, p, vec3(b.sin() * 0.140, 0.146, b.cos() * 0.149), n, 0.034);
-    }
-    // cresta: nervature che scendono dalla cima
-    for k in 0..6 {
-        let b = (k as f32 + 0.5) * std::f32::consts::TAU / 6.0;
-        let u = (a - b + 9.0 * std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        let rib = both(both(shell(bell, -0.004, 0.009), (u * r).abs() - 0.011), both(0.250 - h, u.abs() - 1.0));
-        o = add(o, mat::STEEL, rib);
-    }
-    o = add(o, mat::STEEL, disc(p, vec3(0.0, 0.330, 0.0), Vec3::Y, 0.044, 0.014, 0.006));
-    o = add(o, mat::STEEL, both(hoop(p, vec3(0.0, 0.350, 0.0), Vec3::X, 0.030, 0.012), 0.33 - h));
-    o = add(o, mat::STEEL, rivets(bell - 0.006, h - 0.226, a, 0.392, 0.0105).max(0.03 - p.z));
-    // piastra del volto, con la feritoia a croce in una cornice spessa
-    let face = both(both(shell(bell, -0.01, 0.014), q.x - 0.118), both(p.z, both(0.040 - h, h - 0.236)));
-    o = add(o, mat::ARMOR, face + groove(q.x - 0.098, 0.005, 0.006));
-    let slot = bx(p, vec3(0.0, 0.182, -0.16), vec3(0.092, 0.015, 0.09), 0.005).min(bx(
-        p,
-        vec3(0.0, 0.140, -0.16),
-        vec3(0.014, 0.072, 0.09),
-        0.005,
-    ));
-    o = add(o, mat::STEEL, both(bell - 0.024, slot - 0.015));
-    if slot < 0.0 && p.z < 0.0 {
-        let g = bell - 0.004;
-        o = (if g < 0.0 { mat::VISOR } else { mat::AIR }, g.max(slot));
-    }
-    // fiato: griglie ai lati della croce
-    for k in 0..3 {
-        let c = vec3(0.058, 0.070 + 0.024 * k as f32, -0.160);
-        o = add(o, mat::DARK, both(shell(bell, 0.0, 0.017), bx(q, c, vec3(0.024, 0.006, 0.05), 0.003)));
+    // gli altri occhi: uno grande dietro, che chi gioca vede sempre, e una corona attorno
+    o = eye(o, p, Vec3::Z * (R - 0.004), Vec3::Z, 0.074);
+    for k in 0..8 {
+        let b = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+        let n = vec3(b.sin() * 0.86, b.cos() * 0.86, 0.51).normalize();
+        o = eye(o, p, n * (R - 0.002), n, 0.036);
     }
     o
 }
+/// Il fuoco che esce dal collo vuoto. Si allunga verso l'alto; in `angel.rs` tremola.
+fn flame(p: Vec3) -> Shape {
+    let u = (p.y / 0.38).clamp(0.0, 1.0);
+    let twist = Vec2::from_angle(u * 2.4).rotate(p.xz());
+    let r = twist.length();
+    let tongue = 1.0 + 0.24 * (twist.y.atan2(twist.x) * 5.0).sin() * u.sqrt();
+    let wide = 0.165 * (1.0 - u).powf(0.55) * tongue;
+    let d = ((r - wide) * 0.6).max(-0.05 - p.y).max(p.y - 0.38);
+    add(NONE, mat::FIRE, d)
+}
 
-const RIM: f32 = 0.225;
+const RIM: f32 = 0.255;
 fn halo(p: Vec3) -> Shape {
     // aureola-caricatore: quattro cartucce montate sull'anello
     let mut o = add(NONE, mat::HALO, hoop(p, Vec3::ZERO, Vec3::Y, RIM, 0.017));
@@ -251,20 +249,20 @@ fn halo(p: Vec3) -> Shape {
     o = add(o, mat::STEEL, bx(e, vec3(0.0, 0.0, 0.0), vec3(0.035, 0.035, 0.014), 0.008));
     add(o, mat::DARK, cap(e, vec3(0.026, 0.0, -0.032), vec3(0.026, 0.0, 0.032), 0.020, 0.020))
 }
-/// La ruota attorno all'aureola: "una ruota in mezzo a un'altra ruota", col cerchione pieno d'occhi.
-fn wheel(p: Vec3) -> Shape {
-    let r = 0.300;
+/// Le ruote attorno all'aureola: "una ruota in mezzo a un'altra ruota", coi cerchioni pieni d'occhi. `r` raggio, `n` occhi.
+fn wheel(p: Vec3, r: f32, n: f32, size: f32) -> Shape {
     let a = p.z.atan2(p.x);
     let l = p.xz().length();
-    let rim = both((l - r).abs() - 0.014, p.y.abs() - 0.034);
-    let mut o = add(NONE, mat::STEEL, rim + groove(p.y.abs() - 0.020, 0.006, 0.006));
-    let st = std::f32::consts::TAU / 8.0;
+    let rim = both((l - r).abs() - 0.014, p.y.abs() - 0.047);
+    let mut o = add(NONE, mat::STEEL, rim + groove(p.y.abs() - 0.034, 0.005, 0.006));
+    let st = std::f32::consts::TAU / n;
     let k = (a / st).round() * st;
-    let n = vec3(k.cos(), 0.0, k.sin());
-    o = eye(o, p, n * (r + 0.006), n, 0.046);
-    // dentelli tra un occhio e l'altro
+    let out = vec3(k.cos(), 0.0, k.sin());
+    // un occhio fuori e uno dentro, schiena contro schiena
+    o = eye(o, p, out * (r + 0.006), out, size);
+    o = eye(o, p, out * (r - 0.006), -out, size * 0.8);
     let b = a - ((a / st - 0.5).round() + 0.5) * st;
-    add(o, mat::ARMOR, bx(vec3(l * b.cos() - r, p.y, l * b.sin()), Vec3::ZERO, vec3(0.020, 0.040, 0.012), 0.005))
+    add(o, mat::ARMOR, bx(vec3(l * b.cos() - r, p.y, l * b.sin()), Vec3::ZERO, vec3(0.021, 0.054, 0.012), 0.005))
 }
 
 /// Coda del telo, appesa sotto il cinturone, con la croce e una riga di scrittura sull'orlo.
@@ -301,7 +299,7 @@ fn tail(p: Vec3) -> Shape {
 fn upper(p: Vec3, s: f32) -> Shape {
     let q = vec3(p.x * s, p.y, p.z);
     let sl = blend(p.length() - 0.108, cap(p, Vec3::ZERO, vec3(0.0, -0.29, 0.0), 0.092, 0.076), 0.03);
-    let mut o = add(NONE, mat::DARK, sl - folds(p.y, -0.235, 0.09, 78.0, 0.0, 0.010));
+    let mut o = add(NONE, mat::FIRE, sl - folds(p.y, -0.235, 0.09, 78.0, 0.0, 0.010));
     // manicotto corazzato sotto lo spallaccio
     let cuff = both(shell(sl, 0.0, 0.022), (p.y + 0.165).abs() - 0.048);
     o = add(o, mat::ARMOR, cuff);
@@ -326,9 +324,9 @@ fn upper(p: Vec3, s: f32) -> Shape {
         let up = gaze.cross(Vec3::Y).normalize();
         let turn = n.dot(up).atan2(n.dot(up.cross(gaze)));
         let ray = (turn * 6.0).sin().abs() * around * 0.10;
-        let cutin = if (0.42..0.74).contains(&around) { groove(ray, 0.008, 0.007) } else { 0.0 };
+        let cutin = if (0.74..1.05).contains(&around) { groove(ray, 0.008, 0.007) } else { 0.0 };
         o = add(o, mat::ARMOR, dome + cutin);
-        o = eye(o, q, c + gaze * 0.186, gaze, 0.062);
+        o = eye(o, q, c + gaze * 0.184, gaze, 0.098);
     } else {
         // sinistra: arancio come il telo, con la croce della compagnia
         o = add(o, mat::SUIT, dome);
@@ -347,7 +345,7 @@ fn fore(p: Vec3, s: f32) -> Shape {
     let a = p.z.atan2(p.x);
     let q = vec3(p.x * s, p.y, p.z);
     let sl = cap(p, Vec3::ZERO, vec3(0.0, -0.12, 0.0), 0.080, 0.080);
-    let mut o = add(NONE, mat::DARK, sl - folds(p.y, 0.0, 0.07, 80.0, 0.0, 0.009));
+    let mut o = add(NONE, mat::FIRE, sl - folds(p.y, 0.0, 0.07, 80.0, 0.0, 0.009));
     // gomito: una coppa con lo sperone
     let cop = ell(p, vec3(0.0, 0.0, 0.040), vec3(0.074, 0.078, 0.070));
     o = add(o, mat::ARMOR, both(shell(cop, -0.03, 0.0), 0.030 - p.z));
@@ -411,9 +409,9 @@ fn thigh(p: Vec3, s: f32) -> Shape {
         ell(p, vec3(0.0, -0.17, 0.010), vec3(0.138, 0.21, 0.145)),
         0.03,
     );
-    let mut o = add(NONE, mat::DARK, leg - folds(p.y, -0.36, 0.07, 80.0, 0.0, 0.010));
+    let mut o = add(NONE, mat::FIRE, leg - folds(p.y, -0.36, 0.07, 80.0, 0.0, 0.010));
     // cosciale: avvolge fuori e davanti, lascia scoperto il cavallo
-    let gap = 0.045 - q.x.max(-p.z * 0.95);
+    let gap = -0.060 - q.x.max(p.z.abs() * 0.95 - 0.115);
     let high = p.y + 0.050 - 0.35 * q.x;
     let low = -0.300 - p.y - 0.30 * p.z.max(-0.1);
     let edge = high.max(low).max(gap);
@@ -440,7 +438,7 @@ fn shin(p: Vec3, s: f32) -> Shape {
     let a = p.z.atan2(p.x);
     let q = vec3(p.x * s, p.y, p.z);
     let leg = cap(p, Vec3::ZERO, vec3(0.0, -0.20, 0.0), 0.094, 0.090);
-    let mut o = add(NONE, mat::DARK, leg - folds(p.y, 0.0, 0.10, 78.0, 0.0, 0.009));
+    let mut o = add(NONE, mat::FIRE, leg - folds(p.y, 0.0, 0.10, 78.0, 0.0, 0.009));
     // schiniere: un tronco di corazza che si allarga verso il piede, col polpaccio pieno
     let calf = ell(p, vec3(0.0, -0.165, 0.028), vec3(0.128, 0.150, 0.125));
     let flare = cap(p, vec3(0.0, -0.10, 0.0), vec3(0.0, -0.36, 0.0), 0.104, 0.128);
@@ -538,13 +536,13 @@ fn wing(p: Vec3, s: f32) -> Shape {
     let plate = bx(vec3(l, p.dot(n), p.z), vec3(0.150, -0.006, 0.0), vec3(0.085, 0.030, 0.046), 0.010);
     o = add(o, mat::ARMOR, plate + groove(l - 0.150, 0.005, 0.006));
     // il polso è un occhio
-    o = add(o, mat::STEEL, disc(p, end, Vec3::Z, 0.066, 0.040, 0.010));
-    o = eye(o, p, end + Vec3::Z * 0.042, Vec3::Z, 0.044);
+    o = add(o, mat::STEEL, disc(p, end, Vec3::Z, 0.078, 0.040, 0.010));
+    o = eye(o, p, end + Vec3::Z * 0.042, Vec3::Z, 0.058);
     add(o, mat::STEEL, disc(p, Vec3::ZERO, Vec3::Z, 0.056, 0.042, 0.010))
 }
 /// La mano dell'ala: lame lunghe a ventaglio, dal polso in fuori.
 fn tip(p: Vec3, s: f32) -> Shape {
-    let p = vec3(p.x * s, p.y, p.z + 0.030);
+    let p = vec3(p.x * s, p.y, p.z + 0.054);
     let bone = vec2(0.34, -0.02);
     let mut o = NONE;
     for k in 0..9 {
@@ -556,8 +554,12 @@ fn tip(p: Vec3, s: f32) -> Shape {
         o = add(o, mat::ARMOR, feather(p, bone * t, Vec2::from_angle(-0.98 + 0.72 * t), 0.23, 0.042, 0.026));
     }
     o = add(o, mat::STEEL, cap(p, Vec3::ZERO, bone.extend(0.0), 0.030, 0.022));
-    let k = (p.x / 0.055).round().clamp(1.0, 5.0) * 0.055;
-    add(o, mat::STEEL, p.distance(vec3(k, -0.05, 0.030)) - 0.010)
+    // tre occhi in fila sulla radice delle lame, da tutti e due i lati
+    for (x, y, r) in [(0.085, -0.085, 0.040), (0.195, -0.090, 0.036), (0.295, -0.085, 0.030)] {
+        o = eye(o, p, vec3(x, y, 0.018), Vec3::Z, r);
+        o = eye(o, p, vec3(x, y, -0.024), Vec3::NEG_Z, r);
+    }
+    o
 }
 /// Ala piccola in un pezzo solo: `n` lame a ventaglio, la più lunga `len`, che nascono da un mozzo. Punta in alto.
 fn fan(p: Vec3, s: f32, n: usize, len: f32, spread: f32) -> Shape {
@@ -572,8 +574,8 @@ fn fan(p: Vec3, s: f32, n: usize, len: f32, spread: f32) -> Shape {
         let t = (k as f32 + 0.3) / n as f32;
         o = add(o, mat::ARMOR, feather(p, dir(t) * 0.02, dir(t), len * 0.42 * (1.0 - 0.3 * t), 0.036, 0.024));
     }
-    o = add(o, mat::STEEL, disc(p, Vec3::ZERO, Vec3::Z, 0.052, 0.034, 0.010));
-    add(o, mat::DARK, disc(p, Vec3::ZERO, Vec3::Z, 0.024, 0.042, 0.006))
+    o = add(o, mat::STEEL, disc(p, Vec3::ZERO, Vec3::Z, 0.060, 0.034, 0.010));
+    eye(o, p, Vec3::Z * 0.034, Vec3::Z, 0.042)
 }
 
 fn shape(l: Limb, p: Vec3) -> Shape {
@@ -582,7 +584,9 @@ fn shape(l: Limb, p: Vec3) -> Shape {
         Head => head(p),
         Eye => ball(p),
         Halo => halo(p),
-        Wheel => wheel(p),
+        Wheel => wheel(p, 0.335, 8.0, 0.045),
+        Rim => wheel(p, 0.420, 10.0, 0.047),
+        Flame => flame(p),
         Tail => tail(p),
         ArmL => upper(p, -1.0),
         ArmR => upper(p, 1.0),
@@ -612,22 +616,24 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
         if left { (vec3(-hi.x, lo.y, lo.z), vec3(-lo.x, hi.y, hi.z), v) } else { (lo, hi, v) }
     };
     match l {
-        Body => (vec3(-0.42, -0.30, -0.36), vec3(0.42, 0.68, 0.40), 0.0145),
-        Head => (vec3(-0.23, -0.09, -0.24), vec3(0.23, 0.42, 0.24), 0.010),
+        Body => (vec3(-0.42, -0.30, -0.36), vec3(0.42, 0.68, 0.40), 0.0155),
+        Head => (vec3(-0.22, -0.22, -0.22), vec3(0.22, 0.22, 0.24), 0.0115),
         Eye => (vec3(-0.08, -0.08, -0.08), vec3(0.08, 0.08, 0.08), 0.008),
-        Halo => (vec3(-0.30, -0.05, -0.30), vec3(0.30, 0.05, 0.30), 0.010),
-        Wheel => (vec3(-0.36, -0.06, -0.36), vec3(0.36, 0.06, 0.36), 0.0115),
-        Tail => (vec3(-0.24, -0.58, -0.10), vec3(0.24, 0.04, 0.10), 0.011),
-        ArmL | ArmR => side(vec3(-0.15, -0.40, -0.24), vec3(0.29, 0.23, 0.25), 0.012, l == ArmL),
+        Halo => (vec3(-0.33, -0.05, -0.33), vec3(0.33, 0.05, 0.33), 0.0108),
+        Wheel => (vec3(-0.40, -0.07, -0.40), vec3(0.40, 0.07, 0.40), 0.0155),
+        Rim => (vec3(-0.49, -0.08, -0.49), vec3(0.49, 0.08, 0.49), 0.016),
+        Flame => (vec3(-0.23, -0.08, -0.23), vec3(0.23, 0.41, 0.23), 0.018),
+        Tail => (vec3(-0.24, -0.58, -0.10), vec3(0.24, 0.04, 0.10), 0.012),
+        ArmL | ArmR => side(vec3(-0.15, -0.40, -0.24), vec3(0.29, 0.23, 0.25), 0.013, l == ArmL),
         ForeL | ForeR => (vec3(-0.15, -0.29, -0.15), vec3(0.15, 0.11, 0.18), 0.011),
         HandL | HandR => (vec3(-0.10, -0.21, -0.11), vec3(0.10, 0.09, 0.10), 0.009),
-        LegL | LegR => side(vec3(-0.18, -0.51, -0.20), vec3(0.23, 0.16, 0.19), 0.013, l == LegL),
-        ShinL | ShinR => (vec3(-0.17, -0.45, -0.18), vec3(0.17, 0.13, 0.19), 0.012),
+        LegL | LegR => side(vec3(-0.18, -0.51, -0.20), vec3(0.23, 0.16, 0.19), 0.0135, l == LegL),
+        ShinL | ShinR => (vec3(-0.17, -0.45, -0.18), vec3(0.17, 0.13, 0.19), 0.0125),
         FootL | FootR => (vec3(-0.14, -0.15, -0.27), vec3(0.14, 0.11, 0.16), 0.012),
-        WingL | WingR => side(vec3(-0.12, -0.54, -0.07), vec3(0.42, 0.24, 0.11), 0.012, l == WingL),
-        TipL | TipR => side(vec3(-0.08, -0.72, -0.09), vec3(1.18, 0.11, 0.05), 0.0145, l == TipL),
+        WingL | WingR => side(vec3(-0.12, -0.54, -0.07), vec3(0.42, 0.24, 0.11), 0.013, l == WingL),
+        TipL | TipR => side(vec3(-0.08, -0.72, -0.12), vec3(1.18, 0.11, 0.03), 0.0155, l == TipL),
         CrestL | CrestR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.58, 0.06), 0.012, l == CrestL),
-        HemL | HemR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.74, 0.06), 0.012, l == HemL),
+        HemL | HemR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.74, 0.06), 0.013, l == HemL),
     }
 }
 /// Di quanto si può spostare la superficie alleggerendola, in metri.

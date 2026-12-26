@@ -23,7 +23,7 @@ struct Mood {
     // lo stesso dove è in luce; w quanto resta della luce vera
     lit: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 42>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 43>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -410,6 +410,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color += c * share[k];
         // la carne luminosa pulsa nelle vene, gli occhi e le lampade bruciano pieni
         glow += r.glow.rgb * select(0.7, 0.08 + 1.8 * pow(t.height, 3.0), r.detail.x == 1.0) * share[k];
+        // la luce dentro l'angelo: brace negli incavi, arancio vivo dove la trama sporge
+        if (ids[k] == 42u) {
+            let hot = smoothstep(0.32, 0.80, t.height);
+            glow += mix(vec3<f32>(0.28, 0.022, 0.0), vec3<f32>(2.9, 0.95, 0.10), hot * hot) * share[k];
+        }
         push += t.push * r.detail.z * share[k];
         rough += ro * share[k];
         metal += me * share[k];

@@ -67,7 +67,7 @@ pub struct Halo;
 pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
     let p = &view.sim.players[0];
     // un palmo davanti e sopra la testa, così illumina anche le ali
-    t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 2.45, 0.0);
+    t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 3.15, 0.0);
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.

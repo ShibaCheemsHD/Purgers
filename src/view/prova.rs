@@ -842,18 +842,18 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             l.fixed = Some((Transform::from_translation(c + r * vec3(0.0, 0.6, -dist)).looking_at(c, Vec3::Y), 0.98));
         }
         "angelo" => {
-            let c = v.sim.players[0].pos + Vec3::Y * 1.05;
+            let c = v.sim.players[0].pos + Vec3::Y * 1.20;
             let o = match f {
                 ..=60 => vec3(0.9, 0.5, 2.6),
                 61..=66 => vec3(-1.4, 0.3, -2.4),
                 67..=72 => vec3(2.8, 0.2, 0.0),
                 _ => vec3(0.5, 2.4, 1.6),
             };
-            l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.7));
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.98));
         }
         "figura" => {
             let p = &v.sim.players[0];
-            let c = p.prev.lerp(p.pos, v.alpha) + Vec3::Y * 1.08;
+            let c = p.prev.lerp(p.pos, v.alpha) + Vec3::Y * 1.24;
             arm = match f {
                 ..=230 => Arm::Boiler,
                 231..=264 => Arm::Scraper,
