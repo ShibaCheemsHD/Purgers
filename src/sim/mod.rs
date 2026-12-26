@@ -16,6 +16,7 @@ pub mod mind;
 pub mod miracle;
 pub mod model;
 pub mod nest;
+pub mod outpost;
 pub mod path;
 pub mod plan;
 pub mod plow;

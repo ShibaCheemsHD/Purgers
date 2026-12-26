@@ -590,7 +590,7 @@ fn camera(
 }
 
 /// Oltre questi metri la nebbia ha già coperto tutto.
-const SIGHT: f32 = 58.0;
+const SIGHT: f32 = 76.0;
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(

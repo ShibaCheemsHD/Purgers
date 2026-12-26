@@ -63,6 +63,8 @@ fn give(p: vec3<f32>) -> vec3<f32> {
 
 const STONE: u32 = 9u;
 const GROUND: u32 = 20u;
+const CONCRETE: u32 = 23u;
+const IRON: u32 = 28u;
 const WOOD_X: u32 = 25u;
 const WOOD_Z: u32 = 26u;
 const EMBER: u32 = 30u;
@@ -283,6 +285,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let stain = smoothstep(0.50, 0.75, noise(vec2<f32>(p.x * 2.2 + p.z * 3.0, p.y * 0.7)));
             c = mix(c, c * vec3<f32>(0.62, 0.56, 0.44), stain * 0.7);
         }
+        if (look == 7 && ids[k] == IRON) {
+            // vernice vecchia: salta a chiazze, sotto è ruggine, e la ruggine cola
+            let q = vec2<f32>(p.x + p.z * 0.8, p.y);
+            let run = noise(vec2<f32>(q.x * 7.0, q.y * 0.9));
+            let eaten = noise(q * 1.7 + p.z) * 0.55 + noise(q * 6.5 + 20.0) * 0.25 + run * 0.20;
+            let rust = smoothstep(0.50, 0.58, eaten + (0.5 - t.height) * 0.18);
+            let edge = smoothstep(0.45, 0.50, eaten) * (1.0 - rust);
+            let ferric = mix(vec3<f32>(0.115, 0.040, 0.018), vec3<f32>(0.30, 0.115, 0.036), noise(q * 11.0) * 0.6 + t.tint * 0.4);
+            c = mix(c * mix(1.0, 0.72, smoothstep(0.52, 0.78, run)), ferric, rust) * (1.0 - 0.35 * edge);
+            ro = mix(ro, 0.93, rust);
+            me = mix(me, 0.0, rust);
+        }
+        if (look == 7 && ids[k] == CONCRETE) {
+            // acqua che cola, basi umide e muffa
+            let q = vec2<f32>(p.x + p.z * 0.8, p.y);
+            let run = noise(vec2<f32>(q.x * 5.0, q.y * 0.5)) * 0.7 + noise(q * 2.1 + 5.0) * 0.3;
+            let blot = noise(q * 0.8 + 31.0);
+            c *= mix(vec3<f32>(1.10, 1.06, 0.98), vec3<f32>(0.80, 0.84, 0.78), blot);
+            c = mix(c, c * vec3<f32>(0.44, 0.45, 0.38), smoothstep(0.54, 0.74, run) * 0.85);
+        }
         if (ids[k] == GROUND) {
             // macchie larghe e dune basse, per non vedere la ripetizione
             let big = noise(p.xz * 0.13) * 0.6 + noise(p.xz * 0.47 + 9.0) * 0.4;
@@ -368,6 +390,34 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let q = world.xz;
                 let dry = noise(vec2<f32>(q.x * 0.5 + q.y * 0.25, q.y * 4.2 - q.x * 1.4));
                 c = r.color.rgb * mix(1.0, 0.70, smoothstep(0.66, 0.69, dry)) * mix(1.0, 0.80, smoothstep(0.52, 0.54, big));
+            } else if (look == 7) {
+                // terra vera: fango secco che si crepa, ghiaia, e nelle conche pozze scure
+                let q = world.xz;
+                let damp = noise(q * 0.085 + 3.0) * 0.65 + noise(q * 0.37 + 14.0) * 0.27 + noise(q * 1.9) * 0.08;
+                let flat = smoothstep(0.90, 0.97, normalize(in.world_normal).y);
+                let close = 1.0 - smoothstep(18.0, 42.0, distance(world, view.world_position));
+                c *= mix(vec3<f32>(1.16, 0.98, 0.78), vec3<f32>(0.84, 0.90, 0.96), smoothstep(0.35, 0.65, noise(q * 0.055 + 40.0)));
+                // ghiaia: ogni sasso ha la sua tinta
+                let bed = smoothstep(0.52, 0.66, noise(q * 0.21 + 70.0) * 0.7 + noise(q * 1.3 + 8.0) * 0.3) * close;
+                if (bed > 0.0) {
+                    let s = cells(q * 5.5);
+                    let round = smoothstep(0.02, 0.22, s.x);
+                    c = mix(c, c * (0.45 + 0.95 * round * (0.55 + 0.75 * s.y)), bed);
+                }
+                // crepe sul bordo delle pozze, dove il fango si ritira
+                let shore = smoothstep(0.47, 0.53, damp) * (1.0 - smoothstep(0.60, 0.63, damp)) * flat * close;
+                if (shore > 0.0) {
+                    let s = cells((q + vec2<f32>(noise(q * 1.1), noise(q * 1.1 + 17.0)) * 1.1 + noise(q * 5.0) * 0.12) * 0.95);
+                    let split = 0.010 + 0.030 * noise(q * 0.8 + 50.0);
+                    // solo qualche crepa si apre: le altre sono appena segnate
+                    let lip = smoothstep(split, split * 2.6, s.x + 0.05 * smoothstep(0.42, 0.60, noise(q * 0.55 + 90.0)));
+                    c *= mix(1.0, mix(0.58, 1.0, lip), shore * smoothstep(0.40, 0.62, noise(q * 0.33 + 33.0)));
+                }
+                let mud = smoothstep(0.55, 0.61, damp) * flat;
+                let pool = smoothstep(0.625, 0.640, damp) * flat;
+                c *= mix(1.0, 0.62, mud) * mix(1.0, 0.55, pool);
+                ro = mix(mix(ro, 0.48, mud), 0.09, pool);
+                t.push *= mix(1.0, 0.55, mud) * mix(1.0, 0.06, pool);
             }
         }
 

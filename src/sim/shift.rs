@@ -5,10 +5,11 @@
 use super::arms::Kit;
 use super::mind::Mind;
 use super::nest::Kind;
-use super::voxel::{Grid, mat};
-use super::{ARENA, DT, Ev, Input, Mode, Out, Rng, Snd, World, lair, prop};
+use super::voxel::mat;
+use super::outpost::{MIX, Spot};
+use super::{ARENA, DT, Ev, Input, Mode, Out, Rng, Snd, World, lair};
 use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Nidi da purificare perché il turno conti come finito. Gli altri sono in più.
@@ -35,7 +36,13 @@ const CROWD: (usize, usize) = (12, 30);
 /// E mai più di così in tutto.
 const FULL: usize = 42;
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
-const WAKE: f32 = 40.0;
+const WAKE: f32 = 46.0;
+/// Quanto terreno resta in piano attorno a un punto di interesse.
+const FLAT: f32 = 10.0;
+/// Da quanto vicino un punto di interesse conta come visitato.
+const SEEN: f32 = 11.0;
+/// La fonte di un sacello: quanta vita ha da dare, quanta al secondo, e da che distanza.
+const FONT: (f32, f32, f32) = (140.0, 30.0, 2.9);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Site {
@@ -49,8 +56,8 @@ pub struct Site {
 pub struct Zone {
     pub seed: u32,
     pub nests: Vec<Site>,
-    /// Cantieri abbandonati: dove, girati di quanto, quale gruppo di strutture.
-    pub yards: Vec<(Vec2, f32, usize)>,
+    /// I punti di interesse tra un nido e l'altro: dove, girati di quanto, che cosa.
+    pub yards: Vec<(Vec2, f32, Spot)>,
     pub hills: Vec<(Vec2, f32, f32)>,
     /// Dove si atterra e dove arriva il montacarichi.
     pub land: Vec2,
@@ -85,22 +92,21 @@ impl Zone {
         let mut r = Rng::new(luck + 1);
         (0..8).for_each(|_| _ = r.f());
         let spot = |r: &mut Rng| vec2(r.s(), r.s()) * (ARENA - 8.0);
-        // sempre un Grembo, che è il più grande, e gli altri più piccoli attorno
-        let last = if r.f() < 0.5 { Kind::Ossuary } else { Kind::Crypt };
+        // il Grembo, che è il più grande, e gli altri due attorno
         let mut nests: Vec<Site> = vec![];
         let mut full: Vec<(Vec2, f32)> = vec![];
-        for kind in [Kind::Womb, Kind::Ossuary, Kind::Crypt, last] {
+        for kind in [Kind::Womb, Kind::Crypt, Kind::Ossuary] {
             let mut best: Option<(f32, Site, Vec<(Vec2, f32)>)> = None;
-            for _ in 0..90 {
+            for _ in 0..160 {
                 let s = Site { kind, at: spot(&mut r), dir: Vec2::from_angle(r.f() * TAU) };
                 let f = footprint(&s);
                 if !inside(&f, ARENA - 6.0) {
                     continue;
                 }
-                let free = gap(&f, &full).min(45.0);
+                let free = gap(&f, &full).min(90.0);
                 // lontani, ma non sempre il più lontano possibile: se no le zone si somigliano
                 let score = free + 26.0 * r.f();
-                if free > 20.0 && best.as_ref().is_none_or(|(b, ..)| score > *b) {
+                if free > 34.0 && best.as_ref().is_none_or(|(b, ..)| score > *b) {
                     best = Some((score, s, f));
                 }
             }
@@ -113,7 +119,7 @@ impl Zone {
         let mut ends: Option<(f32, Vec2, Vec2)> = None;
         for _ in 0..600 {
             let (a, b) = (spot(&mut r), spot(&mut r));
-            let ok = away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 120.0;
+            let ok = away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 260.0;
             let far = a.distance(b) + 40.0 * r.f();
             if ok && ends.as_ref().is_none_or(|(d, ..)| far > *d) {
                 ends = Some((far, a, b));
@@ -121,67 +127,66 @@ impl Zone {
         }
         let (_, land, lift) = ends?;
         full.extend([(land, 9.0), (lift, 9.0)]);
-        let mut yards = vec![];
-        for _ in 0..500 {
-            let p = spot(&mut r);
-            if yards.len() < 8 && away(p, 9.0, &full) {
-                full.push((p, 13.0));
-                yards.push((p, r.f() * TAU, yards.len() % YARDS));
+        // i punti di interesse: ognuno nel posto più isolato fra qualche tentativo, così riempiono i vuoti
+        let mut yards: Vec<(Vec2, f32, Spot)> = vec![];
+        let list = MIX.iter().flat_map(|(s, n)| (0..*n).map(move |k| if let Spot::Yard(_) = s { Spot::Yard(k) } else { *s }));
+        // uno vicino a dove si atterra, con dentro il primo pezzo da trovare
+        let mut near = Some(land);
+        for (k, s) in list.enumerate() {
+            let mut best: Option<(f32, Vec2)> = None;
+            for _ in 0..120 {
+                let p = match near.filter(|_| s == Spot::Pod) {
+                    Some(c) => c + Vec2::from_angle(r.f() * TAU) * (28.0 + 26.0 * r.f()),
+                    None => spot(&mut r) * 0.97,
+                };
+                let free = gap(&[(p, 0.0)], &full).min(60.0);
+                if free > FLAT + 4.0 && p.abs().max_element() < ARENA - 16.0 && best.is_none_or(|(b, _)| free > b) {
+                    best = Some((free, p));
+                }
             }
+            let Some((_, p)) = best else {
+                // senza il primo pezzo vicino la pianta non vale
+                if near.is_some() && s == Spot::Pod { return None }
+                continue;
+            };
+            if s == Spot::Pod {
+                near = None;
+            }
+            full.push((p, FLAT));
+            yards.push((p, r.f() * TAU + k as f32, s));
         }
         let mut hills = vec![];
-        for _ in 0..500 {
-            let (p, wide) = (spot(&mut r), 6.0 + 9.0 * r.f());
-            if hills.len() < 16 && away(p, wide + 2.0, &full) {
+        for _ in 0..900 {
+            let (p, wide) = (spot(&mut r), 9.0 + 16.0 * r.f());
+            if hills.len() < 34 && away(p, wide + 3.0, &full) {
                 full.push((p, wide));
-                hills.push((p, wide, 0.7 + 0.13 * wide * (0.6 + 0.7 * r.f())));
+                hills.push((p, wide, 0.9 + 0.17 * wide * (0.6 + 0.7 * r.f())));
             }
         }
-        (yards.len() > 3).then_some(Zone { seed, nests, yards, hills, land, lift })
+        (yards.len() > 14).then_some(Zone { seed, nests, yards, hills, land, lift })
+    }
+    /// Quanto il terreno deve restare in piano in un punto, 0..1: nidi, punti di interesse, atterraggio e montacarichi.
+    fn calm(&self) -> impl Fn(Vec2) -> f32 {
+        let mut round: Vec<(Vec2, f32, f32)> = vec![(self.land, 7.0, 10.0), (self.lift, 9.0, 12.0)];
+        round.extend(self.nests.iter().flat_map(footprint).map(|(p, r)| (p, r + 7.0, 22.0)));
+        round.extend(self.yards.iter().map(|y| (y.0, FLAT, 9.0)));
+        // una griglia rada dice quali cerchi contano dove: sono centinaia, e i punti più di un milione
+        const S: f32 = 24.0;
+        let near = move |c: (i32, i32)| -> Vec<(Vec2, f32, f32)> {
+            let m = vec2(c.0 as f32 + 0.5, c.1 as f32 + 0.5) * S;
+            round.iter().copied().filter(|(p, r, f)| p.distance(m) < r + f + S * 0.71).collect()
+        };
+        let n = (super::soil::HALF / S).ceil() as i32 + 1;
+        let cells: Vec<_> = (0..4 * n * n).map(|i| near((i % (2 * n) - n, i / (2 * n) - n))).collect();
+        move |p| {
+            let c = (p / S).floor().as_ivec2() + n;
+            let list = &cells[(c.x + c.y * 2 * n) as usize];
+            list.iter().map(|(q, r, f)| 1.0 - (p.distance(*q) - r) / f).fold(0.0, f32::max).min(1.0)
+        }
     }
     /// Quanti nidi di un tipo.
     pub fn count(&self, kind: Kind) -> usize {
         self.nests.iter().filter(|n| n.kind == kind).count()
-    }
-}
-
-const YARDS: usize = 5;
-/// Un gruppo di strutture lasciate a metà: dove rispetto al centro, girate di quanto, che cosa.
-fn yard(k: usize, seed: u32) -> Vec<(Vec2, f32, Grid)> {
-    let wall = |len: f32, holes: &[(f32, f32, f32, f32)], s: u32| prop::brick_wall(len, 3.4, holes, seed + s);
-    let door = [(1.4, 2.7, -1.0, 2.3)];
-    match k {
-        0 => vec![
-            (vec2(0.0, -4.2), 0.0, wall(8.0, &[(1.6, 2.9, -1.0, 2.3), (5.0, 6.2, 1.2, 2.3)], 1)),
-            (vec2(5.4, 0.0), PI * 0.5, wall(5.6, &door, 2)),
-            (vec2(-2.4, 1.6), 0.2, prop::shed()),
-            (vec2(2.0, 4.8), 0.5, prop::container()),
-        ],
-        1 => vec![
-            (vec2(0.0, 0.0), 0.3, prop::tower()),
-            (vec2(-6.0, 1.8), 0.9, prop::container()),
-            (vec2(-6.4, -2.0), 1.4, prop::container()),
-            (vec2(5.6, -2.0), -0.3, wall(4.8, &[], 3)),
-            (vec2(4.8, 4.4), 0.1, prop::sandbox()),
-        ],
-        2 => vec![
-            (vec2(-3.4, 0.0), 0.0, prop::portal()),
-            (vec2(3.4, 0.6), 0.25, prop::portal()),
-            (vec2(0.0, -6.0), 0.1, wall(6.4, &door, 4)),
-            (vec2(6.4, 5.4), 0.7, prop::container()),
-        ],
-        3 => vec![
-            (vec2(0.0, -1.0), 0.1, prop::greenhouse()),
-            (vec2(-5.6, 0.6), 1.2, prop::greenhouse()),
-            (vec2(5.2, -1.8), PI * 0.5, wall(6.4, &door, 5)),
-            (vec2(0.6, 5.0), 0.0, prop::shed()),
-        ],
-        _ => vec![
-            (vec2(-3.8, -3.0), 0.0, wall(6.4, &door, 6)),
-            (vec2(-7.0, 1.6), PI * 0.5, wall(6.4, &[(3.0, 4.2, 1.1, 2.1)], 7)),
-            (vec2(4.8, 0.0), 0.6, prop::tower()),
-            (vec2(-1.6, 3.4), 0.3, prop::sandbox()),
-        ],
     }
 }
 
@@ -209,8 +214,11 @@ pub enum Phase {
 pub struct Shift {
     pub zone: Zone,
     pub phase: Phase,
-    /// Quali cantieri hanno già svegliato i loro nemici.
+    /// Quali punti di interesse hanno già svegliato i loro nemici, e quali sono stati visitati.
     pub camps: Vec<bool>,
+    pub seen: Vec<bool>,
+    /// Quanta vita resta da dare alla fonte di ogni sacello; zero per tutto il resto.
+    pub wells: Vec<f32>,
     /// Secondi al prossimo gruppo che arriva da fuori.
     next: f32,
     pub spares: u32,
@@ -243,6 +251,7 @@ impl World {
         let mut w = World::new(players);
         w.clear();
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
+        w.soil.roll(zone.seed % 5000 + 40, zone.calm());
         for (at, wide, high) in &zone.hills {
             w.soil.raise(*at, *wide, *high);
         }
@@ -252,20 +261,22 @@ impl World {
             }
             w.spawn_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
         }
-        for (at, turn, kind) in &zone.yards {
-            let q = Quat::from_rotation_y(*turn);
-            for (off, yaw, g) in yard(*kind, zone.seed % 1000) {
-                let mid = vec3(at.x, 0.0, at.y) + q * vec3(off.x, 0.0, off.y);
+        for (at, turn, spot) in &zone.yards {
+            let (mid, q) = (vec3(at.x, 0.0, at.y), Quat::from_rotation_y(*turn));
+            if *spot == Spot::Gorge {
+                w.lone_throat(mid, q * Vec3::Z, super::throat::PLAIN);
+            }
+            for (off, yaw, g) in spot.build(zone.seed % 1000) {
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
                 let yaw = turn + yaw;
-                w.add(mid - Quat::from_rotation_y(yaw) * (g.origin + half).with_y(0.0), yaw, g);
+                let foot = (g.origin + half).with_y(0.0);
+                w.add(mid + q * vec3(off.x, 0.0, off.y) - Quat::from_rotation_y(yaw) * foot, yaw, g);
             }
         }
         w.lay();
-        let yards: Vec<Vec3> = zone.yards.iter().map(|y| vec3(y.0.x, 0.0, y.0.y)).collect();
-        w.stash(vec3(zone.land.x, 0.0, zone.land.y), &yards, zone.seed);
+        w.stash(&zone);
         super::supply::warm();
-        w.stock(&yards);
+        w.stock(&zone);
         // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra
         for (k, side) in [-1.0, 1.0].into_iter().enumerate() {
             let at = zone.lift + Vec2::new(7.0 * side, 2.0);
@@ -273,13 +284,15 @@ impl World {
         }
         let (to, zone_land) = (zone.lift - zone.land, zone.land);
         for (i, p) in w.players.iter_mut().enumerate() {
-            p.pos = vec3(zone.land.x + 1.6 * i as f32, HIGH, zone.land.y);
+            p.pos = w.soil.on(vec3(zone.land.x + 1.6 * i as f32, 0.0, zone.land.y)) + Vec3::Y * HIGH;
             (p.prev, p.vel, p.drop, p.grounded) = (p.pos, Vec3::Y * FALL, true, false);
             p.yaw = (-to.x).atan2(-to.y);
             p.kit.endless = false;
         }
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
+            seen: vec![false; zone.yards.len()],
+            wells: zone.yards.iter().map(|y| if y.2 == Spot::Shrine { FONT.0 } else { 0.0 }).collect(),
             zone,
             phase: Phase::Work,
             next: 40.0,
@@ -288,7 +301,8 @@ impl World {
             time: 0.0,
         });
         // la prima ricerca delle strade guarda tutta la zona: meglio qui che al primo passo
-        w.paths.update([vec3(zone_land.x, 0.0, zone_land.y)].into_iter(), &w.props, 0);
+        let start = w.soil.on(vec3(zone_land.x, 0.0, zone_land.y));
+        w.paths.update([start].into_iter(), &w.props, 0);
         (!quit()).then_some(w)
     }
 
@@ -300,7 +314,7 @@ impl World {
     }
 
     pub fn cleansed(&self) -> usize {
-        self.nests.iter().filter(|n| n.pure.is_some()).count()
+        self.nests.iter().filter(|n| n.pure.is_some() && !n.lone()).count()
     }
     fn alive(&self) -> usize {
         // chi pascola lontano e non sa niente non conta: non sta dando fastidio a nessuno
@@ -316,12 +330,12 @@ impl World {
         let c = self.players[0].pos;
         (0..30).find_map(|_| {
             let a = self.rng.f() * TAU;
-            let p = c + vec3(a.cos(), 0.0, a.sin()) * (42.0 + 10.0 * self.rng.f());
+            let p = self.soil.on(c + vec3(a.cos(), 0.0, a.sin()) * (50.0 + 14.0 * self.rng.f()));
             let ok = p.x.abs().max(p.z.abs()) < ARENA - 4.0
                 && self.nests.iter().all(|n| n.pure.is_some() || n.inside(p) < -5.0)
-                && self.soil.even(p, 2.5)
-                && !self.props.iter().any(|w| w.probe(p.with_y(0.0), 2.5, 0.1, 1.2).is_some());
-            ok.then(|| p.with_y(0.0))
+                && self.soil.slope(p).length() < 0.45
+                && !self.props.iter().any(|w| w.probe(p, 2.5, 0.1, 1.2).is_some());
+            ok.then_some(p)
         })
     }
     /// Un gruppo che nasce attorno a un punto, con in testa `mind`: di guardia, di pattuglia, o già a caccia.
@@ -330,10 +344,10 @@ impl World {
         let yaw = (-d.x).atan2(-d.z);
         for i in 0..flayed + fleas {
             let a = i as f32 * 2.4;
-            let mut p = at + vec3(a.cos(), 0.0, a.sin()) * 1.15 * (i as f32).sqrt();
+            let mut p = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.15 * (i as f32).sqrt());
             for _ in 0..8 {
                 let Some((push, _)) = self.probe_props(p) else { break };
-                p += push * 1.2;
+                p = self.soil.on(p + push * 1.2);
             }
             if i < flayed {
                 self.spawn_flayed(p, yaw, Mode::Fight);
@@ -400,19 +414,42 @@ impl World {
             }
         }
 
-        // chi sorveglia i cantieri si sveglia quando ci si avvicina
+        // chi sta in un punto di interesse compare quando ci si avvicina, e la prima visita si annuncia
         for k in 0..s.camps.len() {
-            let (at, _, kind) = s.zone.yards[k];
-            if !s.camps[k] && here.y < 12.0 && at.distance(vec2(here.x, here.z)) < WAKE {
+            let (at, turn, spot) = s.zone.yards[k];
+            let near = at.distance(vec2(here.x, here.z));
+            let at = self.soil.on(vec3(at.x, 0.0, at.y));
+            if !s.camps[k] && near < WAKE && here.y - at.y < 14.0 {
                 s.camps[k] = true;
-                let at = vec3(at.x, 0.0, at.y);
+                let (flayed, fleas, junk) = spot.guards(k);
+                let front = Quat::from_rotation_y(turn) * Vec3::Z;
                 // il rigattiere sta dove c'è roba da portarsi via
-                if kind == 1 {
-                    self.spawn_hoarder(at + vec3(0.0, 0.0, 3.4), 0.0, Mode::Fight);
-                    self.party(at, 0, 10, Mind::default());
-                } else {
-                    let (big, small) = [(3, 9), (4, 13), (6, 20)][(k + kind) % 3];
-                    self.party(at, big, small, Mind::default());
+                for _ in 0..junk {
+                    let p = self.clear_spot(self.soil.on(at + front * 4.4));
+                    self.spawn_hoarder(p, turn, Mode::Fight);
+                }
+                if flayed + fleas > 0 {
+                    self.party(at + front * if spot == Spot::Gorge { 7.0 } else { 3.0 }, flayed, fleas, Mind::default());
+                }
+            }
+            if near > SEEN || s.down.is_some() || (here.y - at.y).abs() > 6.0 {
+                continue;
+            }
+            if !s.seen[k] {
+                s.seen[k] = true;
+                out.ev.push(Ev::Label(spot.name().into()));
+            }
+            // la fonte cura solo finché ne ha
+            let p = &mut self.players[0];
+            if s.wells[k] > 0.0 && near < FONT.2 && p.hp > 0.0 && p.hp < 100.0 {
+                let give = (FONT.1 * DT).min(100.0 - p.hp).min(s.wells[k]);
+                p.hp += give;
+                s.wells[k] -= give;
+                if s.wells[k] <= 0.0 {
+                    out.ev.push(Ev::Label("La fonte si è esaurita".into()));
+                    out.ev.push(Ev::Sound(Snd::Steam, at, 0.6));
+                } else if self.tick % 30 == 0 {
+                    out.ev.push(Ev::Sound(Snd::Bell, at, 0.15));
                 }
             }
         }
@@ -423,7 +460,7 @@ impl World {
             let most = if siege { CROWD.1 } else { CROWD.0 };
             s.next = if siege { 9.0 } else { 35.0 + 25.0 * self.rng.f() };
             // dentro un nido ci pensano già le gole
-            let busy = self.nests.iter().any(|n| n.pure.is_none() && n.inside(here) > -3.0);
+            let busy = self.nests.iter().any(|n| n.pure.is_none() && !n.lone() && n.inside(here) > -3.0);
             if self.alive() < most
                 && !busy
                 && let Some(at) = self.offstage()

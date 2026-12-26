@@ -156,6 +156,7 @@ pub(super) fn warm() {
     std::thread::scope(|s| {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
+        s.spawn(super::swarm::warm);
     });
 }
 
@@ -173,15 +174,23 @@ impl World {
         self.boxes.push(Crate { at, open: false, station, yaw, prop: self.props[k].body.id });
     }
 
-    /// Le casse di una zona: una fuori da ogni nido, e una in ogni cantiere rimasto senza un pezzo di miracolo.
-    pub(super) fn stock(&mut self, yards: &[Vec3]) {
+    /// Le casse di una zona: una fuori da ogni nido, e una ogni tre stanze, e quelle dei punti di interesse.
+    pub(super) fn stock(&mut self, zone: &super::shift::Zone) {
         for k in 0..self.nests.len() {
+            let n = &self.nests[k];
+            if n.lone() {
+                continue;
+            }
+            // una sulla soglia, poi una ogni tre stanze, nell'angolo riparato
+            let deep: Vec<Vec3> = n.nooks.iter().copied().enumerate().filter(|(i, _)| i % 3 == 1).map(|n| n.1 + Vec3::X * 1.5).collect();
             let (at, dir) = self.doorstep(k);
             self.leave_box(at + dir * 2.0 + dir.cross(Vec3::Y) * 2.6, (-dir.x).atan2(-dir.z) + 0.4);
+            deep.into_iter().enumerate().for_each(|(i, p)| self.leave_box(p, i as f32 * 1.7));
         }
-        for (k, at) in yards.iter().enumerate() {
-            if !self.miracles.finds.iter().any(|f| f.at.distance(*at) < 8.0) {
-                self.leave_box(*at + vec3(1.2, 0.0, 0.8), k as f32 * 1.7);
+        for (k, (at, turn, spot)) in zone.yards.iter().enumerate() {
+            for i in 0..spot.crates() {
+                let side = Quat::from_rotation_y(turn + 0.7 + 2.6 * i as f32) * Vec3::Z * 2.8;
+                self.leave_box(vec3(at.x, 0.0, at.y) + side, k as f32 * 1.7);
             }
         }
     }

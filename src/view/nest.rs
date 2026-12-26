@@ -331,7 +331,7 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
                         / l.throats.len().max(1) as f32;
                     let live = if l.throats.is_empty() { 0.7 } else { live };
                     let beat = 0.8 + 0.2 * (t * 2.1 + k as f32 * 1.7).sin();
-                    ((0.35 + 0.65 * live) * l.power * beat, Color::srgb(1.0, 0.38, 0.40))
+                    ((0.35 + 0.65 * live) * l.power * beat, Color::srgb_from_array(l.tone))
                 }
                 Some(p) => {
                     let (rise, fade) = shine(p);
