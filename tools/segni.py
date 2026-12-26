@@ -98,7 +98,8 @@ def finger(x1, y1, x2, y2, w1, w2, bend=0.0):
 
 def hand():
     """Manus Dei: scende dalla nube, il palmo in giù, coi raggi della gloria."""
-    o = "".join(ray(50, 48, 42 if abs(d) < 30 else 35, 57 if abs(d) < 60 else 53, 180 + d, 8) for d in (-69, -46, -23, 0, 23, 46, 69))
+    glory = "".join(ray(50, 46, 39, 55.5, 180 + d, 9) for d in (-76, -52, 52, 76)) + "".join(ray(50, 46, 47, 60, 180 + d, 8) for d in (-20, 20))
+    o = ""
     # dita: indice, medio, anulare, mignolo; poi il pollice
     base = [(37.4, 52), (46, 54.5), (54.6, 54.5), (62.4, 52)]
     tip = [(30.4, 77), (44.2, 86.5), (58, 84.5), (70.4, 73)]
@@ -111,10 +112,11 @@ def hand():
     o += cut(42.5, 31, 44, 53, 3.4, -6) + cut(50, 48, 64.5, 42.5, 2.6, 2.5)
     # il polsino, col gallone
     o += fill("M37 16H63L66.5 29.5Q50 35.5 33.5 29.5Z", INK, 1.8) + line("M37 24.6Q50 29.4 63 24.6", 2.2, GAP, cap="butt")
-    # la nube, a volute sopra e sotto
-    o += "".join(dot(x, y, r) for x, y, r in ((31, 5, 8), (43.5, 3, 8.4), (57, 3, 8.4), (69, 5, 8)))
-    c = [(21, 11, 7.6), (79, 11, 7.6), (32.4, 14, 8.2), (67.6, 14, 8.2), (43.8, 15.4, 7.6), (56.2, 15.4, 7.6)]
-    o += "".join(dot(x, y, r, INK, 1.5) for x, y, r in c) + fill("M22 6H78V13H22Z")
+    o = glory + move(o, -9, -5, 1.18)
+    # la nube, a volute sopra e sotto: piccola, che non rubi la scena
+    o += "".join(dot(x, y, r) for x, y, r in ((38, 1.6, 6), (50, 0, 6.6), (62, 1.6, 6)))
+    c = [(25, 6, 6.4), (75, 6, 6.4), (36.6, 9.4, 7), (63.4, 9.4, 7), (50, 11, 7.4)]
+    o += "".join(dot(x, y, r, INK, 1.5) for x, y, r in c) + fill("M27 1H73V8H27Z")
     for x, y, r in c:
         o += line(f"M{x - r * 0.48:.2f} {y + r * 0.1:.2f}A{r * 0.48:.2f} {r * 0.48:.2f} 0 0 0 {x + r * 0.48:.2f} {y + r * 0.1:.2f}", 2.0, GAP)
     return o
