@@ -791,6 +791,7 @@ impl World {
         prop.collider = Some(self.phys.insert_collider(col, None));
         prop.root(|p| self.soil.at(p), self.soil.flat());
         prop.body.grid.lost();
+        prop.body.grid.lair = true;
         self.props.push(prop);
         self.props.len() - 1
     }

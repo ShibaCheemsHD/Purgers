@@ -4403,3 +4403,26 @@ fn sorgente_chi_e_bagnato_rallenta() {
         assert!(wet < dry * 0.8, "asciutto {dry}, bagnato {wet}");
     }
 }
+
+/// Un pezzo staccato da una struttura del nido resta del nido: se no tornerebbe rosso come un nemico.
+#[test]
+fn pezzi_di_nido_restano_viola() {
+    let mut w = empty();
+    let (g, foot) = lair::tusk(6.0, 1);
+    let i = w.add(vec3(0.0, 0.0, -8.0) - foot, 0.0, g);
+    assert!(w.props[i].body.grid.lair);
+    // la si taglia al piede finché non cade
+    for _ in 0..40 {
+        let mut out = Out::default();
+        for x in [-0.6, 0.0, 0.6] {
+            w.blast(vec3(x, 0.9, -8.0), &mut out);
+        }
+        w.absorb(&mut out);
+        run(&mut w, 0.2);
+        if !w.chunks.is_empty() {
+            break;
+        }
+    }
+    println!("{} pezzi", w.chunks.len());
+    assert!(!w.chunks.is_empty() && w.chunks.iter().all(|c| c.body.grid.lair));
+}

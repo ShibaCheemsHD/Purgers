@@ -98,7 +98,7 @@ struct Shown {
     judged: (Vec3, Vec3, f32),
     /// È una statua di sale?
     salt: bool,
-    /// È un pezzo di nido? Le gole no: sono bersagli.
+    /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
     lair: bool,
 }
 
@@ -711,12 +711,6 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
-    // chi è un pezzo di nido si chiede solo quando compare qualcosa di nuovo
-    let lairs = std::cell::LazyCell::new(|| {
-        let mut all: HashSet<u32> = view.sim.props.iter().map(|p| p.body.id).collect();
-        view.sim.nests.iter().flat_map(|n| &n.throats).for_each(|t| _ = all.remove(&t.prop));
-        all
-    });
     for b in view.sim.bodies().chain(&warm) {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
@@ -731,7 +725,7 @@ fn sync(
             parts: default(),
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
             salt: false,
-            lair: lairs.contains(&b.id),
+            lair: b.grid.lair,
         });
         if s.salt != b.salt {
             s.salt = b.salt;
