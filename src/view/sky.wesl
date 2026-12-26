@@ -9,13 +9,12 @@ struct Dome {
     zenith: vec4<f32>,
     middle: vec4<f32>,
     shade: vec4<f32>,
-    mother: vec4<f32>,
+    nests: array<vec4<f32>, 3>,
     live: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Dome;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var clouds: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var smooth_edge: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(3) var veins: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -383,13 +382,67 @@ fn stars(d: vec3<f32>) -> vec3<f32> {
         let o = fract(g) - vec2<f32>(0.2 + 0.6 * hash(i), 0.2 + 0.6 * hash(i + 9.0));
         let big = pow(hash(i + 4.0), 14.0);
         let blink = 0.8 + 0.2 * sin(globals.time * (1.0 + 3.0 * hash(i + 2.0)) + 40.0 * hash(i));
-        c += mix(vec3<f32>(1.0, 0.80, 0.60), vec3<f32>(0.65, 0.80, 1.0), hash(i + 7.0)) * big * blink * (1.0 - smoothstep(0.02, 0.05 + 0.10 * big, length(o)));
+        c += mix(vec3<f32>(1.0, 0.80, 0.60), vec3<f32>(0.85, 1.0, 0.70), hash(i + 7.0)) * big * blink * (1.0 - smoothstep(0.02, 0.05 + 0.10 * big, length(o)));
     }
     // la fascia della galassia
     let tilt = normalize(vec3<f32>(0.5, 0.45, -0.7));
     let band = exp(-pow(dot(d, tilt) / 0.20, 2.0));
     let dust = fbm(q * 0.10 + 5.0);
-    return c * 2.4 * (0.6 + band) + vec3<f32>(0.030, 0.034, 0.060) * band * smoothstep(0.25, 0.75, dust);
+    return c * 2.4 * (0.6 + band) + vec3<f32>(0.040, 0.050, 0.030) * band * smoothstep(0.25, 0.75, dust);
+}
+// Sbuffi tondi che si fondono fra loro: quanto è fitto, e in yz da che parte cresce. `half` è mezza larghezza della
+// colonna nelle stesse misure.
+fn puffs(p: vec2<f32>, seed: f32, half: f32) -> vec3<f32> {
+    let i = floor(p);
+    var all = vec3<f32>(0.0);
+    for (var b = -1; b <= 1; b++) {
+        for (var a = -1; a <= 1; a++) {
+            let g = i + vec2<f32>(f32(a), f32(b));
+            let at = g + 0.15 + 0.7 * vec2<f32>(hash(g + seed), hash(g + seed + 17.0));
+            // ai lati della colonna gli sbuffi si fanno più piccoli e poi finiscono
+            let r = (0.75 + 0.45 * hash(g + seed + 31.0)) * (1.0 - smoothstep(0.75, 1.5, abs(at.x) / half));
+            let o = p - at;
+            let k = 1.0 - dot(o, o) / max(r * r, 0.0001);
+            if (k > 0.0) { all += vec3<f32>(k * k, -4.0 * k * o / (r * r)); }
+        }
+    }
+    return all;
+}
+// Il fumo di un nido: una colonna che sale, si gonfia e piega col vento. Colore e quanto copre.
+fn plume(d: vec3<f32>, nest: vec4<f32>) -> vec4<f32> {
+    let side = max(length(d.xz), 0.001);
+    let ahead = d.xz / side;
+    let eye = view_bindings::view.world_position;
+    var o = nest.xz - eye.xz;
+    var t = 0.0;
+    var y = 0.0;
+    // il vento la sposta con la quota, e la quota dipende da dove passa: due giri bastano
+    for (var k = 0; k < 3; k++) {
+        o = nest.xz - eye.xz + vec2<f32>(0.80, 0.60) * (y * 0.22 + y * y * 0.0011);
+        t = dot(o, ahead);
+        y = eye.y + d.y / side * t - nest.y;
+    }
+    if (t <= 1.0 || y < -30.0) { return vec4<f32>(0.0); }
+    let wide = 17.0 + 0.20 * max(y, 0.0);
+    let x = (o.x * ahead.y - o.y * ahead.x) / wide;
+    if (abs(x) > 2.2) { return vec4<f32>(0.0); }
+    // gli sbuffi crescono con la colonna e rotolano in su; larghi quanto alti a ogni quota
+    let sunny = clamp((sky.sun.z * ahead.x - sky.sun.x * ahead.y) * -1.6, -1.0, 1.0);
+    var p = vec2<f32>(x * 1.1, log(1.0 + max(y, -20.0) / 85.0) * 5.5 - globals.time * 0.05);
+    p += 0.35 * (vec2<f32>(noise(p * 2.2 + nest.x), noise(p * 2.2 + nest.x + 40.0)) - 0.5);
+    let big = puffs(p, floor(nest.x), 1.1);
+    let small = puffs(p * 2.3, floor(nest.x) + 5.0, 2.5);
+    let body = big.x + small.x * 0.35 - 0.5 * smoothstep(0.8, 1.35, abs(x));
+    let solid = smoothstep(0.28, 0.32, body) * (1.0 - smoothstep(170.0, 460.0, y));
+    // luce di lato: ogni sbuffo ha la sua parte accesa e la sua ombra
+    let out = -(big.yz + small.yz * 0.45);
+    let tone = clamp(0.42 + 0.62 * dot(out, vec2<f32>(0.8 * sunny, 0.55)) / sqrt(dot(out, out) + 2.2) + 0.16 * x * sunny, 0.0, 1.0);
+    let step3 = floor(tone * 3.99) / 3.0;
+    let dark = vec3<f32>(0.070, 0.018, 0.016) + sky.haze.rgb * vec3<f32>(0.10, 0.05, 0.05);
+    let fair = (sky.beam.rgb * 0.4 + sky.haze.rgb * 0.3 + 0.18) * vec3<f32>(0.62, 0.38, 0.27);
+    var c = mix(dark, fair, step3);
+    c = mix(c, sky.haze.rgb, 1.0 - exp(-t / 800.0) * smoothstep(-10.0, 70.0, y));
+    return vec4<f32>(c, solid * smoothstep(20.0, 75.0, t) * nest.w);
 }
 fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let to = acos(clamp(dot(d, sky.sun.xyz), -1.0, 1.0));
@@ -398,58 +451,39 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let uv = vec2<f32>(atan2(r.z, r.x) / (2.0 * PI) + 0.5, 1.0 - asin(clamp(r.y, 0.0, 1.0)) / (PI * 0.5));
     let night = sky.sun.w;
     var c = clear_sky(d, to);
-    if (sky.zenith.w > 0.0) { c += stars(d) * sky.zenith.w * smoothstep(0.02, 0.25, d.y); }
-    // il disco, col suo alone; la luna ha le macchie
-    let size = mix(0.030, 0.042, night);
-    let disc = 1.0 - smoothstep(size * 0.94, size, to);
-    let face = mix(vec3<f32>(9.0, 8.2, 6.6), vec3<f32>(1.5, 1.7, 2.0) * (0.75 + 0.4 * fbm(d.xz * 60.0)), night) * mix(vec3<f32>(1.0), sky.beam.rgb, 0.6);
+    if (sky.zenith.w > 0.0) { c += stars(d) * sky.zenith.w * smoothstep(0.15, 0.5, d.y); }
+    // la volta è macchiata come un soffitto dove è passata l'acqua: aloni larghi, più scuri sull'orlo
+    let q = r.xz / (0.35 + max(r.y, 0.0)) * 1.15 + sky.live.w;
+    let damp = fbm(q) * 0.75 + fbm(q * 2.7 + 9.0) * 0.25;
+    let inside = smoothstep(0.50, 0.515, damp);
+    let brim = inside * (1.0 - smoothstep(0.515, 0.575, damp));
+    let old = smoothstep(0.60, 0.612, damp);
+    let grime = inside * 0.10 + brim * 0.16 + old * 0.10;
+    c *= mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.26, 0.20), grime);
+    // il disco, velato; la luna ha le macchie
+    let size = mix(0.040, 0.046, night);
+    let disc = 1.0 - smoothstep(size * 0.96, size, to);
+    let face = mix(vec3<f32>(3.6, 3.3, 2.7), vec3<f32>(0.95, 0.98, 0.62) * (0.75 + 0.4 * fbm(d.xz * 60.0)), night) * mix(vec3<f32>(1.0), sky.beam.rgb, 0.5);
     c = mix(c, face, disc * sky.beam.w);
 
-    // la volta è una pelle tesa: sotto l'azzurro scorre il sangue
-    let v = textureSampleLevel(veins, smooth_edge, uv, 0.0);
-    let far = acos(clamp(dot(r, normalize(vec3<f32>(sky.mother.x, 0.5, sky.mother.z))), -1.0, 1.0));
-    // un battito parte dalla nuvola madre e corre lungo i rami
-    let beat = pow(0.5 + 0.5 * sin(globals.time * 1.9 - far * 7.0), 6.0);
-    let back = exp(-to / 0.42) * sky.beam.w * (1.0 - night);
-    let air = smoothstep(0.03, 0.20, d.y) * sky.live.x;
-    let light = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let bruise = mix(vec3<f32>(0.62, 0.30, 1.05), vec3<f32>(1.7, 0.45, 0.30), back) * light * 0.95 + vec3<f32>(0.020, 0.002, 0.010);
-    c = mix(c, bruise, v.g * (0.50 + 0.18 * beat) * air);
-    if (v.r > 0.0) {
-        let east = normalize(vec3<f32>(-r.z, 0.0, r.x));
-        let slope = east * (v.b - 0.498) + cross(east, r) * -(v.a - 0.498);
-        // un tubo in rilievo: chiaro verso il sole, scuro dall'altra parte
-        let lean = normalize(vec3<f32>(sky.sun.x * cos(turn) - sky.sun.z * sin(turn), sky.sun.y, sky.sun.x * sin(turn) + sky.sun.z * cos(turn)));
-        let shade = clamp(0.5 - dot(slope, normalize(lean - r * dot(lean, r))) * 1.7, 0.0, 1.0);
-        let blood = mix(vec3<f32>(0.115, 0.018, 0.095), vec3<f32>(0.70, 0.10, 0.17), shade);
-        var core = blood * (0.12 + 0.95 * smoothstep(0.0, 0.45, light));
-        // controluce il sangue si accende, e di notte luccica da solo
-        core = mix(core, vec3<f32>(1.7, 0.28, 0.10), back * 0.85);
-        core += vec3<f32>(0.55, 0.045, 0.05) * beat * mix(0.35, 0.75, night);
-        c = mix(c, core, smoothstep(0.12, 0.42, v.r) * mix(0.55, 0.95, smoothstep(0.25, 0.65, v.r)) * air);
-    }
-
     var k = textureSampleLevel(clouds, smooth_edge, uv, 0.0);
-    // la brace dentro le nuvole malate respira
-    let ill = max(k.r - k.b * 1.6, 0.0);
-    k = vec4<f32>(k.rgb + vec3<f32>(1.0, 0.30, 0.10) * ill * (0.10 + 0.35 * beat), k.a);
     // il lampo accende le nuvole da dentro, un pezzo di cielo per volta
     if (sky.live.z > 0.001) {
         let at = floor(globals.time / 3.0);
         let spot = vec2<f32>(hash(vec2<f32>(at, 1.0)), 0.55 + 0.35 * hash(vec2<f32>(at, 2.0)));
         let off = vec2<f32>(fract(uv.x - spot.x + 0.5) - 0.5, (uv.y - spot.y) * 0.25);
-        k += vec4<f32>(vec3<f32>(0.75, 0.80, 1.0) * sky.live.z * (0.25 + 2.2 * exp(-dot(off, off) * 160.0)) * k.a * (0.4 + dot(k.rgb, vec3<f32>(1.2))), 0.0);
+        k += vec4<f32>(vec3<f32>(1.0, 0.92, 0.70) * sky.live.z * (0.25 + 2.2 * exp(-dot(off, off) * 160.0)) * k.a * (0.4 + dot(k.rgb, vec3<f32>(1.2))), 0.0);
     }
+    // la nebbia si mangia le nuvole basse e vela le altre
+    k *= smoothstep(0.02, 0.34, d.y) * 0.92;
     c = c * (1.0 - k.a) + k.rgb;
+    let low = mix(sky.haze.rgb, c, smoothstep(-0.02, 0.36, d.y));
+    c = mix(low, c, 0.25 * smoothstep(0.0, 0.1, d.y));
 
-    // colline lontane, già mezze perse nella foschia
-    let a = atan2(d.z, d.x);
-    for (var n = 0; n < 2; n++) {
-        let f = f32(n);
-        let ring = vec2<f32>(cos(a), sin(a)) * (3.2 + 2.0 * f) + 20.0 + sky.live.w + 9.0 * f;
-        let ridge = 0.052 - 0.022 * f + 0.085 * (fbm(ring) - 0.5) + 0.004 * noise(ring * 24.0);
-        let hill = mix(sky.haze.rgb, sky.zenith.rgb * 0.5 + sky.haze.rgb * vec3<f32>(0.10, 0.12, 0.08), (0.30 + 0.20 * f) * mix(0.35, 1.0, smoothstep(0.0, 0.045, d.y)));
-        c = mix(c, hill, smoothstep(-0.0010, 0.0010, ridge - d.y));
+    for (var n = 0; n < 3; n++) {
+        if (sky.nests[n].w <= 0.0) { continue; }
+        let smoke = plume(d, sky.nests[n]);
+        c = mix(c, smoke.rgb, smoke.a);
     }
     // il terreno ci si perde dentro
     return mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y));

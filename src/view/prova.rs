@@ -973,7 +973,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         "paesaggio" => {
             let day = super::day::Day::roll(zone.seed);
             let to = day.cast().to;
-            let mother = vec3(day.mother().cos(), 0.0, day.mother().sin());
+            let mother = (v.sim.nests[0].at - on(v, zone.land)).with_y(0.0).normalize();
             let room = |v: &View, n: usize, k: usize| v.sim.nests[n].at + place(&v.sim, n, k);
             // filmando si resta in un punto solo, scelto con `--nido`, e lo sguardo scorre piano
             let stay = film().is_some();

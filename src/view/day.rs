@@ -1,7 +1,9 @@
 //! Il cielo di ogni zona: ora del giorno, tempo che fa, e da lì sole, ombre, foschia, nuvole e luce di tutto.
-//! Ogni zona ha il suo, tirato dal suo numero. Le nuvole sono vere, col loro spessore, e costano troppo per rifarle a
+//! Ogni zona ha il suo, tirato dal suo numero, ma nessuno è pulito: sono giornate d'estate andate a male, afose e piene
+//! di nebbia, mai azzurre. Le nuvole sono vere, col loro spessore, e costano troppo per rifarle a
 //! ogni fotogramma: la scheda video le dipinge una volta sola in `clouds.wesl`, un riquadro alla volta mentre si sta
-//! nel deposito. Le vene sulla volta crescono come rami su un processore. `sky.wesl` mette insieme tutto.
+//! nel deposito. Il marcio viene dai nidi: ognuno fuma, e il suo fumo si vede da lontano finché non è purificato.
+//! `sky.wesl` mette insieme tutto.
 use super::flow::{Flow, Stage};
 use super::skin::{Beam, Sky};
 use super::style::{Finish, Halo, Style};
@@ -20,9 +22,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderQue
 use bevy::render::texture::GpuImage;
 use bevy::render::{RenderApp, RenderStartup};
 use std::borrow::Cow;
-use std::f32::consts::{FRAC_PI_2, TAU};
-use std::sync::Mutex;
-use std::sync::mpsc::Receiver;
+use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hour {
@@ -108,11 +108,11 @@ impl Day {
     pub fn cast(&self) -> Cast {
         // altezza, forza, colore del sole; zenit, mezzo cielo, orizzonte; luce d'ombra e quanta
         let (high, lux, sun, zenith, middle, haze, air, lift) = match self.hour {
-            Dawn => (14.0f32, 9_500.0, [1.0, 0.60, 0.38], [0.055, 0.15, 0.40], [0.30, 0.38, 0.62], [0.95, 0.62, 0.46], [0.42, 0.44, 0.62], 1500.0),
-            Morning => (29.0, 10_000.0, [1.0, 0.88, 0.70], [0.032, 0.14, 0.47], [0.10, 0.33, 0.74], [0.62, 0.71, 0.80], [0.40, 0.52, 0.74], 1450.0),
-            Noon => (44.0, 11_500.0, [1.0, 0.94, 0.82], [0.028, 0.13, 0.47], [0.085, 0.31, 0.76], [0.47, 0.64, 0.83], [0.40, 0.54, 0.76], 1500.0),
-            Sunset => (13.0, 10_500.0, [1.0, 0.44, 0.18], [0.045, 0.065, 0.24], [0.42, 0.18, 0.30], [0.88, 0.37, 0.26], [0.42, 0.34, 0.66], 1600.0),
-            Night => (40.0, 3_400.0, [0.52, 0.70, 1.0], [0.0035, 0.0075, 0.028], [0.010, 0.022, 0.065], [0.040, 0.066, 0.125], [0.28, 0.40, 0.68], 1500.0),
+            Dawn => (14.0f32, 10_500.0, [1.0, 0.64, 0.42], [0.34, 0.22, 0.20], [0.76, 0.44, 0.33], [0.98, 0.64, 0.46], [0.62, 0.49, 0.50], 1600.0),
+            Morning => (29.0, 12_500.0, [1.0, 0.92, 0.70], [0.33, 0.42, 0.24], [0.66, 0.72, 0.44], [0.90, 0.90, 0.64], [0.56, 0.60, 0.50], 1650.0),
+            Noon => (44.0, 14_500.0, [1.0, 0.89, 0.60], [0.48, 0.39, 0.13], [0.94, 0.73, 0.30], [1.06, 0.89, 0.53], [0.62, 0.58, 0.46], 1700.0),
+            Sunset => (13.0, 12_000.0, [1.0, 0.46, 0.17], [0.20, 0.060, 0.055], [0.66, 0.20, 0.075], [0.98, 0.40, 0.14], [0.56, 0.36, 0.42], 1700.0),
+            Night => (40.0, 3_400.0, [0.74, 0.84, 0.58], [0.007, 0.011, 0.008], [0.026, 0.033, 0.016], [0.076, 0.088, 0.040], [0.38, 0.46, 0.40], 1500.0),
         };
         let v = Vec3::from_array;
         let (a, h) = (self.turn(1), high.to_radians());
@@ -125,24 +125,24 @@ impl Day {
             haze: v(haze),
             air: v(air),
             lift,
-            density: 0.0080,
+            density: 0.0200,
             cover: 0.27,
         };
         let grey = |c: Vec3, k: f32| c.lerp(Vec3::splat(c.dot(vec3(0.2126, 0.7152, 0.0722))), k);
         match self.weather {
             Clear => {}
             Cloudy => {
-                (c.cover, c.lux, c.lift) = (0.58, c.lux * 0.88, c.lift * 1.1);
+                (c.cover, c.lux, c.lift, c.density) = (0.58, c.lux * 0.88, c.lift * 1.1, 0.0225);
             }
             Haze => {
-                (c.cover, c.lux, c.lift, c.density) = (0.22, c.lux * 0.62, c.lift * 1.35, 0.021);
+                (c.cover, c.lux, c.lift, c.density) = (0.22, c.lux * 0.62, c.lift * 1.35, 0.034);
                 c.middle = c.middle.lerp(c.haze, 0.55);
                 c.zenith = c.zenith.lerp(c.haze, 0.22);
             }
             Storm => {
                 // di notte le nuvole trattengono un po' di chiarore, o non si vedrebbe chi arriva
                 let (dim, sun, lift) = if self.hour == Night { (2.1, 0.55, 1.6) } else { (0.46, 0.20, 1.15) };
-                (c.cover, c.lux, c.lift, c.density) = (0.80, c.lux * sun, c.lift * lift, 0.0135);
+                (c.cover, c.lux, c.lift, c.density) = (0.80, c.lux * sun, c.lift * lift, 0.0260);
                 c.sun = grey(c.sun, 0.35);
                 c.haze = grey(c.haze, 0.45) * dim * vec3(0.92, 1.0, 1.02);
                 c.middle = grey(c.middle, 0.5) * dim;
@@ -158,15 +158,9 @@ impl Day {
         // Bevy la moltiplica per la forza del sole: basta pochissimo
         c.haze.lerp(c.sun, 0.45) * if self.weather == Storm { 0.0 } else { 0.035 }
     }
-    /// La nuvola madre: da che parte sta. Mai proprio davanti al sole, né dalla parte opposta.
-    pub fn mother(&self) -> f32 {
-        let side = if hash3(IVec3::new(self.seed as i32, 9, 2), 3) < 0.5 { 1.0 } else { -1.0 };
-        self.turn(1) + side * (1.15 + 0.12 * self.turn(4))
-    }
     /// I numeri per gli shader; `style` è lo stile del cielo.
     fn dome(&self) -> Dome {
         let c = self.cast();
-        let m = self.mother();
         let night = (self.hour == Night) as u32 as f32;
         Dome {
             haze: c.haze.extend(DAY as f32),
@@ -175,8 +169,8 @@ impl Day {
             zenith: c.zenith.extend(night * if self.weather == Clear { 1.0 } else { 0.6 }),
             middle: c.middle.extend((self.weather == Storm) as u32 as f32),
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
-            mother: vec4(m.cos(), 0.0, m.sin(), 9_500.0),
-            live: vec4(1.0, 0.0, 0.0, (self.seed % 997) as f32),
+            nests: [Vec4::ZERO; 3],
+            live: vec4(0.0, 0.0, 0.0, (self.seed % 997) as f32),
         }
     }
 }
@@ -196,9 +190,9 @@ pub struct Dome {
     pub middle: Vec4,
     /// Luce delle nuvole in ombra; w quante sono.
     pub shade: Vec4,
-    /// Verso la nuvola madre; w quanto è lontana.
-    pub mother: Vec4,
-    /// x vene, y giro della volta, z lampo, w numero.
+    /// Dove sono i nidi; w quanto fumano.
+    pub nests: [Vec4; 3],
+    /// y giro della volta, z lampo, w numero.
     pub live: Vec4,
 }
 
@@ -215,7 +209,6 @@ pub struct Skies {
     pub day: Day,
     /// Siamo all'aperto: il cielo si vede e comanda la luce.
     pub out: bool,
-    veins: Option<Mutex<Receiver<Vec<u8>>>>,
     /// Chiesto da riga di comando con `--cielo`, per le prove: decine l'ora, unità il tempo.
     asked: Option<(Hour, Weather)>,
     clock: f32,
@@ -244,13 +237,6 @@ fn sampler() -> ImageSampler {
         ..default()
     })
 }
-fn veil(data: Vec<u8>) -> Image {
-    let size = Extent3d { width: WIDE, height: TALL, depth_or_array_layers: 1 };
-    let mut i =
-        Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
-    i.sampler = sampler();
-    i
-}
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "clouds.wesl");
@@ -261,7 +247,7 @@ pub fn plugin(app: &mut App) {
 
 /// Un velo di pioggia attorno a chi guarda.
 #[derive(Component)]
-pub struct Rain(f32);
+pub struct Rain(f32, bool);
 
 pub fn setup(
     mut cmd: Commands,
@@ -273,9 +259,21 @@ pub fn setup(
     // tre veli a distanze diverse: i vicini hanno righe larghe e rade
     for (r, cols, glow) in [(1.6, 46.0, 0.07), (4.0, 120.0, 0.065), (9.0, 250.0, 0.06)] {
         cmd.spawn((
-            Rain(r),
+            Rain(r, true),
             Mesh3d(meshes.add(Cylinder::new(r, r * 5.0).mesh().without_caps().resolution(48))),
             MeshMaterial3d(beams.add(Beam { color: vec4(0.75 * glow, 0.88 * glow, glow, cols) })),
+            NotShadowCaster,
+            bevy::camera::visibility::NoFrustumCulling,
+            Visibility::Hidden,
+            Transform::default(),
+        ));
+    }
+    // e tre di moscerini e cenere, che ci sono quando non piove
+    for (r, cols, big) in [(2.2, 26.0, 0.010), (5.0, 60.0, 0.016), (11.0, 110.0, 0.026)] {
+        cmd.spawn((
+            Rain(r, false),
+            Mesh3d(meshes.add(Cylinder::new(r, r * 4.0).mesh().without_caps().resolution(48))),
+            MeshMaterial3d(beams.add(Beam { color: vec4(r, big, 0.0, -cols) })),
             NotShadowCaster,
             bevy::camera::visibility::NoFrustumCulling,
             Visibility::Hidden,
@@ -295,7 +293,7 @@ pub fn setup(
     let asked = n.map(|n| (HOURS[(n / 10).min(4)].0, WEATHERS[(n % 10).min(3)].0));
     // un numero impossibile: il primo giro lo cambia di sicuro
     let day = Day { seed: u32::MAX, ..Day::plain() };
-    cmd.insert_resource(Skies { day, out: false, veins: None, asked, clock: 0.0, roof: 0.0, was: Vec3::ZERO });
+    cmd.insert_resource(Skies { day, out: false, asked, clock: 0.0, roof: 0.0, was: Vec3::ZERO });
     cmd.insert_resource(Easel { dome: default(), image: clouds, round: 0, pace: 1 });
 }
 
@@ -307,7 +305,6 @@ pub fn run(
     mut now: ResMut<Skies>,
     mut easel: ResMut<Easel>,
     mut skies: ResMut<Assets<Sky>>,
-    mut images: ResMut<Assets<Image>>,
     mut style: ResMut<Style>,
 ) {
     let plain = flow.range || prova::old();
@@ -326,22 +323,8 @@ pub fn run(
         now.clock = 0.0;
         easel.dome = want.dome();
         easel.round += 1;
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || _ = tx.send(Net::sprout(&want)));
-        now.veins = Some(Mutex::new(rx));
         // il cielo finto delle prove deve esserci dal primo fotogramma
         style.set_changed();
-    }
-    let got = now.veins.as_ref().and_then(|rx| {
-        let rx = rx.lock().unwrap();
-        if prova::running() { rx.recv().ok() } else { rx.try_recv().ok() }
-    });
-    if let Some(data) = got {
-        now.veins = None;
-        let h = images.add(veil(data));
-        for (_, s) in skies.iter_mut() {
-            s.veins = h.clone();
-        }
     }
     let out = view.sim.fence.is_none();
     if out != now.out {
@@ -354,11 +337,15 @@ pub fn run(
         for (_, s) in skies.iter_mut() {
             if s.dome.haze.w as usize == DAY {
                 (s.dome.live.y, s.dome.live.z) = (now.clock * 0.00035, flash);
+                for (to, n) in s.dome.nests.iter_mut().zip(&view.sim.nests) {
+                    // purificato, il fumo si dirada in mezzo minuto
+                    *to = n.at.extend(n.pure.map_or(1.0, |t| (1.0 - t / 30.0).max(0.0)));
+                }
             }
         }
     }
 }
-/// Sotto una volta la luce del cielo non arriva e la foschia non è azzurra: si guarda in su e si cambia aria.
+/// Sotto una volta la luce del cielo non arriva e la foschia non è chiara: si guarda in su e si cambia aria.
 pub fn shelter(
     view: Res<View>,
     look: Res<Look>,
@@ -372,7 +359,7 @@ pub fn shelter(
     for (r, mut t, mut v) in &mut rain {
         t.translation = eye;
         // sotto una volta piove solo fuori: resta il velo più lontano
-        let on = now.out && now.day.weather == Storm && (now.roof < 0.5 || r.0 > 8.0 && now.roof < 0.95);
+        let on = now.out && (now.day.weather == Storm) == r.1 && (now.roof < 0.5 || r.0 > 8.0 && now.roof < 0.95);
         v.set_if_neq(if on { Visibility::Visible } else { Visibility::Hidden });
     }
     if !now.out {
@@ -397,7 +384,7 @@ pub fn shelter(
     let (mut fog, mut air) = cam.into_inner();
     fog.color = rgb(c.haze.lerp(c.haze * 0.06 + vec3(0.050, 0.018, 0.017), k * 0.92));
     fog.directional_light_color = rgb(now.day.glare() * (1.0 - k));
-    fog.falloff = FogFalloff::ExponentialSquared { density: c.density + (0.017 - c.density).max(0.0) * k };
+    fog.falloff = FogFalloff::ExponentialSquared { density: c.density + (0.017 - c.density) * k };
     air.intensity = c.lift * (1.0 - 0.45 * k) + 5000.0 * now.flash() * (1.0 - 0.8 * k);
     // al sole la lampada di chi gioca non si nota: serve di notte e sotto le volte
     halo.intensity = if now.day.dark() { 420_000.0 } else { 60_000.0 + 300_000.0 * k };
@@ -501,131 +488,6 @@ fn paint(
     }
 }
 
-// ------------------------------------------------------------------ le vene, sul processore
-
-fn way(a: f32, h: f32) -> Vec3 {
-    vec3(a.cos() * h.cos(), h.sin(), a.sin() * h.cos())
-}
-fn noise(p: Vec2, s: u32) -> f32 {
-    let i = p.floor();
-    let f = p - i;
-    let f = f * f * (3.0 - 2.0 * f);
-    let e = |x: i32, y: i32| hash3(IVec3::new(i.x as i32 + x, i.y as i32 + y, 0), s);
-    let a = e(0, 0) + (e(1, 0) - e(0, 0)) * f.x;
-    let b = e(0, 1) + (e(1, 1) - e(0, 1)) * f.x;
-    a + (b - a) * f.y
-}
-/// La rete sulla volta, stesa come un foglio: gradi in orizzontale, altezza in verticale.
-struct Net {
-    /// Quanto sporge la vena, in radianti, e l'alone largo attorno.
-    rise: Vec<f32>,
-    halo: Vec<f32>,
-    seed: u32,
-}
-impl Net {
-    fn sprout(day: &Day) -> Vec<u8> {
-        let n = (WIDE * TALL) as usize;
-        let mut net = Net { rise: vec![0.0; n], halo: vec![0.0; n], seed: day.seed.wrapping_mul(7919) };
-        // il grosso esce dalla nuvola madre; altrove spuntano nodi più piccoli, che nessun lato sia pulito
-        let m = day.mother();
-        let mut roots = vec![(way(m, 0.50), 0.20, 24, 0.0125)];
-        for k in 0..5 {
-            let h = |s| hash3(IVec3::new(k, day.seed as i32, 77), s);
-            let a = m + TAU * (k as f32 + 0.75 + 0.5 * h(1)) / 6.0;
-            roots.push((way(a, 0.42 + 0.55 * h(2)), 0.012, 6 + (h(3) * 4.0) as i32, 0.0060 + 0.004 * h(4)));
-        }
-        for (k, (at, ring, n, thick)) in roots.into_iter().enumerate() {
-            let x = Vec3::Y.cross(at).normalize();
-            let y = at.cross(x);
-            for i in 0..n {
-                let h = |s| hash3(IVec3::new(i, k as i32, day.seed as i32), s);
-                let a = TAU * (i as f32 + 0.7 * h(5)) / n as f32;
-                let out = x * a.cos() + y * a.sin();
-                let p = (at + out * ring).normalize();
-                net.grow(p, (out - p * out.dot(p)).normalize(), thick * (0.35 + 0.65 * h(6)), k as i32 * 1000 + i * 17, 0);
-            }
-        }
-        net.pack()
-    }
-    fn stamp(&mut self, d: Vec3, r: f32) {
-        let px = WIDE as f32 / TAU;
-        let h = d.y.clamp(-1.0, 1.0).asin();
-        let far = r * 4.0;
-        let slim = h.cos().max(0.02);
-        let (cx, cy) = ((d.z.atan2(d.x) / TAU + 0.5) * WIDE as f32, (1.0 - h / FRAC_PI_2) * TALL as f32);
-        let (rx, ry) = (((far / slim * px).ceil() as i32).min(WIDE as i32 / 2), (far * px).ceil() as i32);
-        for y in (cy as i32 - ry).max(0)..(cy as i32 + ry + 1).min(TALL as i32) {
-            let dy = (y as f32 + 0.5 - cy) / px;
-            for x in cx as i32 - rx..=cx as i32 + rx {
-                let dx = (x as f32 + 0.5 - cx) / px * slim;
-                let q = dx.hypot(dy);
-                if q > far {
-                    continue;
-                }
-                let i = (y * WIDE as i32 + x.rem_euclid(WIDE as i32)) as usize;
-                let e = q / r;
-                if e < 1.0 {
-                    self.rise[i] = self.rise[i].max(r * (1.0 - e * e).sqrt());
-                }
-                self.halo[i] = self.halo[i].max((1.0 - q / far).powi(2) * (r / 0.010).min(1.0));
-            }
-        }
-    }
-    /// Un ramo che serpeggia, si assottiglia e si divide.
-    fn grow(&mut self, mut p: Vec3, mut t: Vec3, mut r: f32, id: i32, depth: i32) {
-        let (mut k, mut since) = (0, 0.0);
-        while r > 0.0009 && p.y > -0.02 {
-            self.stamp(p, r);
-            let go = (r * 0.55).clamp(0.0009, 0.004);
-            let s = self.seed;
-            let bend = noise(vec2(k as f32 * go * 26.0, id as f32 * 3.7), s) - 0.5;
-            let kink = noise(vec2(k as f32 * go * 95.0, id as f32 * 3.7), s + 1) - 0.5;
-            t = (t + p.cross(t) * ((bend * 20.0 + kink * 26.0) * go)).normalize();
-            p = (p + t * go).normalize();
-            t = (t - p * t.dot(p)).normalize();
-            since += go;
-            r *= 1.0 - go * (1.5 + 0.9 * depth as f32);
-            let h = |n| hash3(IVec3::new(id, k, 3), s + n);
-            if depth < 5 && since > 0.05 + 0.10 * hash3(IVec3::new(id, k / 7, 9), s) {
-                since = 0.0;
-                let turn = if h(5) < 0.5 { 1.0 } else { -1.0 } * (0.45 + 0.6 * h(6));
-                let out = (t * f32::cos(turn) + p.cross(t) * f32::sin(turn)).normalize();
-                self.grow(p, out, r * (0.50 + 0.28 * h(7)), id.wrapping_mul(31).wrapping_add(k), depth + 1);
-                r *= 0.90;
-            }
-            k += 1;
-        }
-    }
-    /// Sporgenza, alone e pendenza della vena, un byte l'uno.
-    fn pack(&self) -> Vec<u8> {
-        let (w, h) = (WIDE as i32, TALL as i32);
-        let at = |x: i32, y: i32| self.rise[(y.clamp(0, h - 1) * w + x.rem_euclid(w)) as usize];
-        let px = TAU / WIDE as f32;
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-        let mut out = Vec::with_capacity((w * h * 4) as usize);
-        for y in 0..h {
-            let slim = ((1.0 - (y as f32 + 0.5) / h as f32) * FRAC_PI_2).cos().max(0.05);
-            for x in 0..w {
-                let i = (y * w + x) as usize;
-                if self.halo[i] == 0.0 {
-                    out.extend([0, 0, 127, 127]);
-                    continue;
-                }
-                let gx = (at(x + 1, y) - at(x - 1, y)) / (2.0 * px * slim);
-                let gy = (at(x, y - 1) - at(x, y + 1)) / (2.0 * px);
-                // la radice tiene leggibili anche i capillari
-                out.extend([
-                    byte((self.rise[i] / 0.016).sqrt()),
-                    byte(self.halo[i]),
-                    byte(gx * 0.33 + 0.5),
-                    byte(gy * 0.33 + 0.5),
-                ]);
-            }
-        }
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,24 +505,17 @@ mod tests {
         for d in &days {
             let c = d.cast();
             assert!(c.to.y > 0.1 && (c.to.length() - 1.0).abs() < 1e-3, "sole sotto terra: {d:?}");
-            // la nuvola madre non sta mai davanti al sole
-            let m = vec3(d.mother().cos(), 0.0, d.mother().sin());
-            assert!(m.dot(c.to.with_y(0.0).normalize()) < 0.45, "la madre copre il sole: {d:?}");
         }
     }
 
+    /// Marco non vuole cieli azzurri: in nessuna ora e con nessun tempo il blu può vincere.
     #[test]
-    fn cielo_vene_da_ogni_parte() {
-        let t = std::time::Instant::now();
-        let net = Net::sprout(&Day::roll(3));
-        println!("VENE in {:.2} s", t.elapsed().as_secs_f32());
-        let (w, h) = (WIDE as usize, TALL as usize);
-        assert_eq!(net.len(), w * h * 4);
-        // otto spicchi di cielo: in nessuno manca la corruzione, e nessuno ne è coperto
-        for k in 0..8 {
-            let on = (0..h * w).filter(|i| i % w / (w / 8) == k && net[i * 4] > 40).count() as f32;
-            let part = on / (w * h / 8) as f32;
-            assert!((0.002..0.40).contains(&part), "spicchio {k}: {part}");
+    fn cielo_mai_azzurro() {
+        for (d, (h, w)) in HOURS.iter().flat_map(|h| WEATHERS.map(|w| (h.0, w.0))).enumerate() {
+            let c = Day { hour: h, weather: w, seed: d as u32 }.cast();
+            for v in [c.zenith, c.middle, c.haze] {
+                assert!(v.z <= v.x.max(v.y), "{h:?} {w:?}: {v}");
+            }
         }
     }
 }

@@ -194,12 +194,10 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
 pub struct Sky {
     #[uniform(0)]
     pub dome: super::day::Dome,
-    /// Nuvole e vene, dipinte da `day.rs`.
+    /// Nuvole, dipinte da `day.rs`.
     #[texture(1)]
     #[sampler(2)]
     pub clouds: Handle<Image>,
-    #[texture(3)]
-    pub veins: Handle<Image>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {

@@ -120,7 +120,8 @@ fn chunk(at: vec2<f32>) -> Chunk {
     let base = vec2<i32>(at) / k * k;
     let old = textureLoad(past, min(base, size - 1), 0);
     let had_ink = old.w == 1.0;
-    let had = old.w > 1.5;
+    // se lo sguardo è saltato altrove non c'è niente da ricordare
+    let had = old.w > 1.5 && fin.cell.z < 0.999;
     var all: array<vec4<f32>, 36>;
     var mean = vec3<f32>(0.0);
     var much = 0.0;
@@ -130,7 +131,8 @@ fn chunk(at: vec2<f32>) -> Chunk {
     let n = k * k;
     for (var j = 0; j < n; j++) {
         let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
-        let part = clamp(s.a / INK, 0.0, 1.0);
+        // il cielo vale 802: non deve contare come un quinto di tratto, o i tratti di prima ci restano stampati
+        let part = clamp((s.a - 1000.0) / (INK - 1000.0), 0.0, 1.0);
         ink += part;
         if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
         // le scintille non devono accendere un quadretto intero
