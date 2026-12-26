@@ -3599,6 +3599,33 @@ fn mano_schiaccia_e_spazza() {
     assert!(w.players[0].hp < 30.0);
 }
 
+/// I quattro posti partono con l'aureola: pagano Grazia e ricarica, e chi non è pronto non consuma niente.
+#[test]
+fn mazzo_parte_con_l_aureola() {
+    use super::deck::{Deck, Wonder};
+    let mut w = world();
+    w.clear();
+    let deck = Deck([Wonder::Spring, Wonder::Ark, Wonder::Hand, Wonder::Organ]);
+    w.players[0].halo.deck = Some(deck);
+    let at = w.players[0].pos + vec3(0.0, 0.0, -25.0);
+    beat(&mut w, 1, at, CLOSE);
+    assert_eq!(w.springs.len(), 1);
+    let h = &w.players[0].halo;
+    let card = Wonder::Spring.card();
+    assert!(h.wait[0] > card.wait - 1.0 && h.grace > GRACE - card.cost && h.grace < GRACE, "a tempo costa meno");
+    steps(&mut w, idle(), 20);
+    w.players[0].halo.grace = GRACE;
+    // fuori tempo parte lo stesso e costa tutto
+    beat(&mut w, 3, at, 0.1);
+    assert_eq!(w.hands.len(), 1);
+    assert!(w.players[0].halo.grace <= GRACE - Wonder::Hand.card().cost + 1.0);
+    // in ricarica: niente
+    steps(&mut w, idle(), 20);
+    w.players[0].halo.grace = GRACE;
+    beat(&mut w, 1, at, CLOSE);
+    assert!(w.springs.len() == 1 && w.players[0].halo.grace > GRACE - 1.0);
+}
+
 /// Quanto pesa con un'orda vera: `cargo test --release misura_mano -- --ignored --nocapture`.
 #[test]
 #[ignore]

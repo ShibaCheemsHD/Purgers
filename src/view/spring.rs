@@ -64,23 +64,46 @@ pub fn show(
             let top = floor + Vec3::Y * HIGH * jet;
             for (r, k, seed) in [(6.4, 0.80, 0.0), (4.6, 1.05, 0.4), (2.8, 2.6, 0.8)] {
                 let n = c.cards.len();
-                strip(&mut c, eye, Kind::Flood, floor - Vec3::Y, top - Vec3::Y * r, r * (0.7 + 0.3 * jet), (WATER * k * (1.0 + 2.2 * open)).with_w(k * open), 0.0);
+                strip(&mut c, eye, Kind::Flood, floor - Vec3::Y, top - Vec3::Y * r * 0.3, r * (0.7 + 0.3 * jet), (WATER * k * (1.0 + 2.2 * open)).with_w(k * open), 0.0);
                 // sopra 9 il getto resta una colonna invece di finire a lingua
                 (c.cards[n].seed, c.cards[n].heat) = (seed, c.cards[n].heat.max(11.0));
             }
-            strip(&mut c, eye, Kind::Beam, top - Vec3::Y * 7.0, floor, 5.5, SHINE * 2.4 * open, 1.0 - 0.7 * jet);
+            if top.y - floor.y > 12.0 {
+                strip(&mut c, eye, Kind::Beam, floor, top - Vec3::Y * 4.0, 4.2, SHINE * 1.3 * open, 1.0 - 0.7 * jet);
+            }
             if !still {
                 // in cima si apre a fungo, alla base ribolle; mentre sale solo la testa, altrimenti il vapore copre l'acqua
                 if jet < 0.99 && s.t < SWELL + 0.2 {
                     c.smoke(top - Vec3::Y * 3.0, Vec3::Y * 60.0, 6.5, 0.22, vec4(1.1, 1.5, 1.55, 0.95));
                 }
                 let far = |p: Vec3| p.distance(eye) > 11.0;
+                // l'acqua che ricade in archi tutto attorno: è questa a dire che è una fontana e non un raggio
+                for _ in 0..if jet > 0.6 { 16 } else { 0 } {
+                    let out = c.s().with_y(0.0).normalize_or(Vec3::X);
+                    let from = floor + Vec3::Y * HIGH * jet * (0.55 + 0.45 * c.r()) + out * 2.5;
+                    let vel = out * (5.0 + 11.0 * c.r()) + Vec3::Y * (8.0 + 9.0 * c.r());
+                    let size = 0.16 + 0.30 * c.r().powi(2);
+                    c.add(Mote {
+                        kind: Kind::Spark,
+                        lay: Lay::Along(0.11),
+                        at: from,
+                        vel,
+                        size: (size, size * 0.4),
+                        life: 2.6,
+                        age: 0.0,
+                        color: SHINE * 0.75,
+                        drag: 0.15,
+                        fall: 22.0,
+                        heat: 0.0,
+                        seed: 0.0,
+                    });
+                }
                 for _ in 0..if jet > 0.85 { 5 } else { 0 } {
                     let out = c.s().with_y(0.0);
                     let v = out * (9.0 + 15.0 * c.r()) + Vec3::Y * (3.0 + 5.0 * c.r());
                     let size = 3.4 + 4.0 * c.r();
                     if far(top) {
-                        c.smoke(top + out * 1.5, v, size, 0.9 + 0.15 * size, vec4(1.0, 1.35, 1.4, 0.8));
+                        c.smoke(top + out * 1.5, v, size, 0.9 + 0.15 * size, vec4(1.9, 2.5, 2.6, 0.85));
                     }
                 }
                 for _ in 0..3 {

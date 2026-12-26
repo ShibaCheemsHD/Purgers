@@ -3,6 +3,7 @@
 //! Ogni pezzo parte dai punti lasciati da quello prima e ne lascia di nuovi: `plan` lo calcola senza toccare
 //! niente. Si lanciano con l'aureola: lascia la testa, si stringe sul mirino, e il tasto premuto nell'istante in
 //! cui si chiude decide quale cartuccia parte e quanto è forte.
+use super::deck::{Deck, Wonder};
 use super::flayed::flat;
 use super::giant::Giant;
 use super::voxel::{Grid, hash3, mat};
@@ -478,6 +479,8 @@ impl Loadout {
 #[derive(Clone, Copy)]
 pub struct Halo {
     pub set: Loadout,
+    /// I quattro miracoli giganti scelti prima di partire: se ci sono, valgono al posto delle cartucce.
+    pub deck: Option<Deck>,
     /// Quanta Grazia resta, da 0 a `GRACE`.
     pub grace: f32,
     /// Secondi che mancano a ogni cartuccia.
@@ -494,13 +497,25 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (keys, mute) = ([false; ROUNDS], false);
-        Halo { set: Loadout::default(), grace: GRACE, wait: [0.0; ROUNDS], open: None, last: None, keys, mute }
+        Halo { set: Loadout::default(), deck: None, grace: GRACE, wait: [0.0; ROUNDS], open: None, last: None, keys, mute }
     }
 }
 impl Halo {
     /// Carica, e con abbastanza Grazia.
     pub fn ready(&self, k: usize) -> bool {
-        self.wait[k] <= 0.0 && self.grace >= self.set.cost(k)
+        self.wait[k] <= 0.0 && self.grace >= self.cost(k)
+    }
+    /// Grazia che consuma il posto `k`, e secondi per riaverlo.
+    pub fn cost(&self, k: usize) -> f32 {
+        self.deck.map_or_else(|| self.set.cost(k), |d| d.0[k].card().cost)
+    }
+    pub fn rest(&self, k: usize) -> f32 {
+        self.deck.map_or_else(|| self.set.wait(k), |d| d.0[k].card().wait)
+    }
+    fn pay(&mut self, k: usize, full: bool) {
+        self.wait[k] = self.rest(k);
+        self.grace -= self.cost(k) * if full { 1.0 - REFUND } else { 1.0 };
+        (self.open, self.last, self.mute) = (None, Some((k, full, 0.0)), true);
     }
     /// I clic sono dell'aureola: è aperta, o quello che l'ha chiusa è ancora giù.
     pub fn busy(&self) -> bool {
@@ -1198,6 +1213,9 @@ impl World {
     }
     /// Il tasto `k` premuto mentre l'aureola si stringe, `t` secondi dopo Q.
     fn launch(&mut self, i: usize, k: usize, t: f32, inp: &Input, out: &mut Out) {
+        if let Some(deck) = self.players[i].halo.deck {
+            return self.summon(i, k, deck.0[k], Halo::on_time(t), inp, out);
+        }
         let role = ROLES[k];
         let me = self.players[i].pos;
         let sight = self.sight(i, inp).or_else(|| {
@@ -1211,9 +1229,7 @@ impl World {
             return self.sign(Sign::Empty(k), out);
         };
         let full = Halo::on_time(t);
-        h.wait[k] = h.set.wait(k);
-        h.grace -= h.set.cost(k) * if full { 1.0 - REFUND } else { 1.0 };
-        (h.open, h.last, h.mute) = (None, Some((k, full, 0.0)), true);
+        h.pay(k, full);
         let (el, plague) = (h.set.element(k), h.set.rounds[k].plague);
         self.miracles.casts.push(Cast {
             who: i,
@@ -1231,6 +1247,26 @@ impl World {
             blocks: 0,
             flock: vec![],
         });
+        self.sign(Sign::Cast { player: i, full }, out);
+    }
+
+    /// Chiama un miracolo gigante. A tempo rende parte della Grazia; la forza è sempre quella.
+    fn summon(&mut self, i: usize, k: usize, w: Wonder, full: bool, inp: &Input, out: &mut Out) {
+        let me = self.players[i].pos;
+        let done = self.players[i].halo.ready(k)
+            && match w {
+                Wonder::Hand => self.sight(i, inp).is_some_and(|(at, _)| self.call_hand(i, at)),
+                // scoppia sotto chi la chiama
+                Wonder::Spring => {
+                    self.call_spring(me);
+                    true
+                }
+                _ => false,
+            };
+        if !done {
+            return self.sign(Sign::Empty(k), out);
+        }
+        self.players[i].halo.pay(k, full);
         self.sign(Sign::Cast { player: i, full }, out);
     }
 

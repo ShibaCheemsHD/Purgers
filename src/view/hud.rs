@@ -1094,10 +1094,10 @@ fn rounds(c: &mut Canvas, p: &Player, sim: &Sim, b: &mut Brief, dt: f32) {
     c.skin(Tag::Halo, |s| s.dial.y = h.grace / 100.0);
     c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { LAMP });
     for k in 0..ROUNDS {
-        let (cost, wait) = (h.set.cost(k), h.wait[k]);
+        let (cost, wait) = (h.cost(k), h.wait[k]);
         let (ready, poor) = (h.ready(k), h.grace < cost);
         b.fresh[k] = if ready { b.fresh[k] + dt } else { 0.0 };
-        let done = 1.0 - (wait / h.set.wait(k)).clamp(0.0, 1.0);
+        let done = 1.0 - (wait / h.rest(k)).clamp(0.0, 1.0);
         let just = h.last.is_some_and(|l| l.0 == k && l.2 < 0.35);
         let refused = no && b.empty.0 == k;
         let fits = gift.is_some_and(|g| g.fits(k));
