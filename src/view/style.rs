@@ -341,7 +341,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (7, mat::SINEW) => (0xd09a70, 0x6a2c20),
         (7, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a6234, 0x342010),
         (7, mat::IRON | mat::STEEL) => (0x7c8a86, 0x4a2a18),
-        (7, mat::SUIT) => (0xd05a0c, 0x4a1c06),
+        (7, mat::SUIT | mat::PAINT) => (0xd05a0c, 0x4a1c06),
         (7, mat::ARMOR) => (0xc0bca4, 0x444030),
         (7, mat::STRIPE) => (0xe0c818, 0x4a3c08),
         _ => return None,

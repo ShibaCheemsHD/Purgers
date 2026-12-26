@@ -24,7 +24,7 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 8] = ["giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
+const GAME: [&str; 9] = ["arredi", "giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
@@ -159,6 +159,8 @@ pub fn from_args() -> Option<Script> {
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
         // il menu, le opzioni, la pausa nel deposito
         "menu" => vec![40, 70, 160],
+        // gli arredi del deposito, uno per volta, da vicino
+        "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170],
         // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
         "deposito" => vec![90, 120, 150, 180, 210, 240, 270],
         // la caduta, il cielo della zona, il cratere, e la zona dall'alto
@@ -401,6 +403,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         (l.yaw, l.pitch) = (-1.45, -0.25);
         l.hand = f == 45;
         return;
+    }
+    if name == "arredi" {
+        let (eye, to) = match f {
+            ..=90 => (vec3(-6.0, 1.7, -4.4), vec3(-7.0, 1.1, -7.3)),
+            ..=100 => (vec3(-7.9, 1.5, -5.7), vec3(-7.7, 1.35, -7.1)),
+            ..=110 => (vec3(6.9, 1.8, -4.6), vec3(6.2, 1.0, -7.3)),
+            ..=120 => (vec3(-7.2, 1.7, -1.4), vec3(-10.0, 1.2, -2.7)),
+            ..=130 => (vec3(6.9, 1.8, -0.9), vec3(9.4, 0.8, -2.8)),
+            ..=140 => (vec3(-2.6, 1.9, 3.7), vec3(-4.6, 0.6, 1.6)),
+            ..=150 => (vec3(7.0, 1.9, 6.4), vec3(9.9, 1.0, 4.4)),
+            ..=160 => (vec3(-6.4, 1.8, 3.6), vec3(-9.6, 0.6, 4.4)),
+            _ => (vec3(-1.6, 2.2, 0.4), vec3(0.0, 0.2, -3.4)),
+        };
+        l.fixed = still(eye, to, 0.85);
     }
     if name == "deposito" {
         l.yaw = 0.0;

@@ -115,7 +115,9 @@ fn vertex(packed: Vertex) -> Out {
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;
     // un passo indietro: le piccole gobbe della superficie non si riempiono di righe
-    at.z *= at.w / (at.w + 0.035 + 0.004 * away);
+    // (dietro chi guarda il passo vale zero, se no le facce lunghe che gli passano accanto finiscono davanti a tutto)
+    let ahead = max(at.w, 0.0);
+    at.z *= ahead / (ahead + 0.035 + 0.004 * away);
     return Out(at, away);
 }
 

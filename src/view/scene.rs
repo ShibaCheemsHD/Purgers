@@ -2,7 +2,7 @@
 use super::flow::{Flow, Stage};
 use super::skin::{Beam, Plain};
 use super::style::{self, Beacon, COLD, Kit, WARM};
-use super::{Look, Mats, View, mesh, skin, tools};
+use super::{Look, Mats, View, furnish, mesh, skin, tools};
 use crate::sim::depot::{self, HALF, HATCH, HATCH_R, Stop, TABLE};
 use crate::sim::nest::Kind;
 use crate::sim::shift::{DECK, Phase, Zone};
@@ -342,6 +342,14 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     for x in [-3.2, 3.2] {
         let glow = PointLight { color: Color::srgb(1.0, 0.66, 0.34), intensity: 420_000.0, range: 13.0, ..default() };
         cmd.spawn((Scene, glow, Transform::from_xyz(x, 4.6, back + 2.2)));
+    }
+    cmd.spawn((Scene, Mesh3d(meshes.add(furnish::all())), skin.clone(), Transform::default()));
+    if let Some(m) = mesh::build(&furnish::overall(), false) {
+        cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), furnish::hanger()));
+    }
+    for at in furnish::bulkheads() {
+        let glow = PointLight { color: Color::srgb(1.0, 0.74, 0.46), intensity: 190_000.0, range: 6.5, ..default() };
+        cmd.spawn((Scene, glow, Transform::from_translation(at + vec3(0.0, -0.10, 0.75))));
     }
     // le armi sulla rastrelliera
     let rack = depot::stop(Stop::Rack);
