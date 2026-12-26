@@ -771,7 +771,8 @@ fn junkyard(at: Vec3, player: Vec3) -> World {
 fn rigattiere_si_fa_la_corazza() {
     let mut w = junkyard(vec3(-3.0, 0.0, -6.2), vec3(1.0, 0.0, 14.0));
     assert_eq!(w.hoard[0].load(), 0);
-    let mut last = 0;
+    // appena finito può già scagliarne uno: conta quanti ne ha avuti addosso
+    let (mut last, mut most) = (0, 0);
     let t0 = w.time;
     while w.hoard[0].seeking && w.time - t0 < 60.0 {
         w.step(&[idle()]);
@@ -781,11 +782,12 @@ fn rigattiere_si_fa_la_corazza() {
         }
         if h.load() != last {
             last = h.load();
+            most = most.max(last);
             println!("RIGATT {:.1} s: {last} pezzi, in {:.1}", w.time - t0, h.pos);
         }
     }
     println!("RIGATT corazzato dopo {:.1} s con {last} pezzi: {:?}", w.time - t0, labels(&w));
-    assert!(last >= 18, "{last}, {:?} {:?} {:?}", w.hoard[0].act, w.hoard[0].loot, w.hoard[0].pos);
+    assert!(most >= 18, "{most}, {:?} {:?} {:?}", w.hoard[0].act, w.hoard[0].loot, w.hoard[0].pos);
     let kinds: std::collections::BTreeSet<u8> =
         (0..hoarder::SPOTS).filter_map(|k| w.hoard[0].slab(k)).map(|s| s.body.grid.main()).collect();
     println!("RIGATT materie addosso {kinds:?}");
@@ -3520,9 +3522,13 @@ mod folla {
     }
     #[test]
     fn folla_ondate() {
-        let (lost, deaths) = side(|s| waves(s, s % 2 == 0)).into_iter().fold((0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        // tre giri da sei: da un caso all'altro cambia troppo per fidarsi di pochi
+        let all: Vec<_> = (0..3).flat_map(|k| side(|s| waves(s + 6 * k, s % 2 == 0))).collect();
+        let n = all.len() as f32;
+        let (lost, deaths) = all.iter().fold((0.0, 0.0), |a, b| (a.0 + b.0 / n, a.1 + b.1 as f32 / n));
+        println!("ONDATE media: danno {lost:.0}, morti {deaths:.2}");
         // il minuto più duro della partita: deve fare paura, ma si deve poter reggere anche senza miracoli
-        assert!((200.0..1800.0).contains(&lost) && deaths <= 8, "danno {lost}, morti {deaths}");
+        assert!((35.0..300.0).contains(&lost) && deaths <= 1.35, "danno {lost}, morti {deaths}");
     }
     #[test]
     fn folla_scontro_12() {

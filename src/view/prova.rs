@@ -2,7 +2,6 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
-use crate::sim::WallProbe;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
