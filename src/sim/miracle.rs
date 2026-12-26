@@ -1625,7 +1625,7 @@ impl World {
     }
     /// Il punto pieno della struttura `w` più vicino a `at`, entro `r`, guardando a raggiera.
     /// Un miracolo colpisce la stessa struttura in tanti punti insieme: si scava subito, i conti si fanno dopo.
-    fn dig(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+    pub(super) fn dig(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
         let id = self.props[w].body.id;
         if self.chisel(w, at, dir, shot, out) && self.miracles.dug.iter().all(|d| d.0 != id) {
             self.miracles.dug.push((id, at));
