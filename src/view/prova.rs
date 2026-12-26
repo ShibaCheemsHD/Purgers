@@ -183,7 +183,7 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
-        "otre" => (30..1290).chain(2460..3540).step_by(every(5)).collect(),
+        "otre" => (30..1290).chain(2760..3660).step_by(every(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
         "bomba" => (30..1020).step_by(every(4)).collect(),
@@ -607,6 +607,11 @@ pub fn plugin(app: &mut App) {
             (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
+            if s.name == "otre" {
+                // quanto basta a leggere l'orda dall'alto, senza spegnere la luce della pustola
+                let sun = DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 1300.0, ..default() };
+                cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
+            }
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
             if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "bomba") {
                 for (from, power, shadow_maps_enabled) in
@@ -1656,7 +1661,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let mut look = look;
             if f > 2000 {
                 // l'orda arriva da ogni parte: dall'alto, con chi gioca al centro
-                (at, look) = (Transform::from_translation(p - ahead * 11.0 + Vec3::Y * 13.0), p + ahead * 1.5);
+                (at, look) = (Transform::from_translation(p - ahead * 10.5 + Vec3::Y * 8.5), p + ahead * 2.0);
             }
             l.fixed = Some((at.looking_at(look, Vec3::Y), 1.0));
             let eye = p + Vec3::Y * 1.62;

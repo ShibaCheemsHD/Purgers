@@ -138,13 +138,13 @@ impl Mind {
     pub fn wing(a: f32, until: f32) -> Mind {
         Mind { wing: Some((wrap(a), until)), ..Mind::sent() }
     }
-    /// Dove sta chi aggira `c`. Ferito, o con chi gioca già sotto, lascia perdere l'accerchiamento e attacca.
+    /// Dove sta chi aggira `c`. Se chi gioca gli va incontro arretra nella foschia; se se lo trova addosso, attacca.
     fn skirt(&mut self, at: Vec3, c: Vec3, time: f32) -> Option<Vec3> {
         let (to, until) = self.wing?;
         let d = flat(at - c);
         let turn = wrap(to - angle(d));
         // chi non è ancora dalla sua parte ha qualche secondo in più
-        if time > until && turn.abs() < 0.5 || time > until + 6.0 || self.fear > 0.05 || d.length() < 20.0 {
+        if time > until && turn.abs() < 0.5 || time > until + 6.0 || d.length() < 14.0 {
             self.wing = None;
             self.slot = to;
             return None;
@@ -732,7 +732,8 @@ impl World {
                     let gap = flat(way - at).length();
                     let pace = pace.unwrap_or(if !open || gap > 5.0 || flees || m.pass > 0.0 || dist < m.ring - 1.5 {
                         // in tanti, da lontano, si buttano avanti di corsa
-                        TROT + RUSH * tide(all) * ((dist - m.ring - 2.0) / 4.0).clamp(0.0, 1.0)
+                        let rush = RUSH * if raging { 1.6 } else { 1.0 };
+                        TROT + rush * tide(all) * ((dist - m.ring - 2.0) / 4.0).clamp(0.0, 1.0)
                     } else if beat > 0.72 {
                         0.0
                     } else if gap > 2.0 {
