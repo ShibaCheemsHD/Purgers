@@ -8,8 +8,8 @@ use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
-pub const GRAIN: f32 = 0.25;
-pub const HALF: f32 = 144.0;
+pub const GRAIN: f32 = 0.5;
+pub const HALF: f32 = 288.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
 /// Pendenza (metri di salita per metro) oltre la quale non ci si sta in piedi.
 pub const STEEP: f32 = 1.15;
@@ -54,9 +54,12 @@ impl Dig {
                 let u = (p - a).dot(dir);
                 let t = (u / long).clamp(0.0, 1.0);
                 // serpeggia, ma ai capi sta dove deve stare
-                let bend = 0.75 * (t * PI).sin() * (u * 0.55 + a.x + b.y).sin();
+                let bend = (0.75 + 0.10 * wide) * (t * PI).sin() * (u * 2.2 / wide + a.x + b.y).sin();
                 let v = (p - a).perp_dot(dir) + bend;
-                let edge = wide * 0.5 + 0.22 * (u * 1.3 + v.signum()).sin() + 0.16 * (u * 3.1 - v.signum() * 2.0).sin();
+                let k = wide / 4.4;
+                let edge = wide * 0.5
+                    + 0.30 * k * (u * 1.3 / k + v.signum()).sin()
+                    + 0.22 * k * (u * 3.1 / k - v.signum() * 2.0).sin();
                 let over = (-u).max(u - long).max(0.0);
                 (edge - v.abs() - over, deep.0 + (deep.1 - deep.0) * t)
             }
@@ -71,8 +74,16 @@ impl Dig {
     }
     fn depth(&self, p: Vec2) -> f32 {
         let (d, deep) = self.inside(p);
-        // la parete: quasi verticale, un po' più dolce dove è alta
-        deep * soft((d + 0.35) / (0.55 + 0.17 * deep))
+        if deep <= 0.0 {
+            return 0.0;
+        }
+        // la parete: quasi verticale, e nelle stanze profonde una cengia a mezza altezza che va e viene
+        let wall = |d: f32, deep: f32| deep * soft((d + 0.35) / (0.60 + 0.19 * deep));
+        let room = if let Dig::Room { .. } = self { 1.0 } else { 0.0 };
+        let ledge = room * soft((deep - 6.0) / 2.0) * soft((lump(p * 0.075, 35) - 0.42) * 6.0);
+        let far = 2.4 * ledge;
+        let top = deep * (1.0 - 0.42 * ledge);
+        wall(d, top) + wall(d - far, deep - top)
     }
 }
 
@@ -117,21 +128,23 @@ impl Soil {
     /// Scava un nido intero. Attorno agli scavi scoperti resta un argine di terra smossa.
     pub fn dig(&mut self, digs: &[Dig], open: impl Fn(usize) -> bool) {
         let (lo, hi) = digs.iter().map(Dig::bounds).fold((Vec2::MAX, Vec2::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-        self.change(lo - 5.0, hi + 5.0, |p, h| {
+        self.change(lo - 8.0, hi + 8.0, |p, h| {
             let d = digs.iter().map(|d| d.depth(p)).fold(0.0, f32::max);
             if d > 0.0 {
                 // il fondo non è una pista: gobbe basse
-                let bumps = 0.34 * (lump(p * 0.55, 31) - 0.5) + 0.14 * (lump(p * 1.4, 32) - 0.5);
-                return h.min(-d + bumps * (d / 3.0).min(1.0));
+                let bumps = 1.5 * (lump(p * 0.11, 34) - 0.5)
+                    + 0.55 * (lump(p * 0.30, 31) - 0.5)
+                    + 0.18 * (lump(p * 0.9, 32) - 0.5);
+                return h.min(-d + bumps * (d / 5.0).min(1.0));
             }
             let near = digs.iter().enumerate().map(|(k, g)| {
                 let (d, deep) = g.inside(p);
                 (-d - 0.35, if open(k) { deep } else { 0.0 })
             });
             let (far, deep) = near.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-            let k = (far / 4.0).clamp(0.0, 1.0);
+            let k = (far / 7.0).clamp(0.0, 1.0);
             // dove passa una rampa l'argine si abbassa con lei
-            let rim = 1.15 * soft((deep - 0.6) / 2.6) * (0.55 + 0.9 * lump(p * 0.45, 33));
+            let rim = 1.7 * soft((deep - 0.6) / 4.0) * (0.45 + 1.1 * lump(p * 0.22, 33));
             h + rim * soft(k * 4.0) * (1.0 - soft((k - 0.25) / 0.75))
         });
     }
@@ -141,6 +154,23 @@ impl Soil {
             let q = p - at;
             let edge = r * (0.92 + 0.10 * (q.y.atan2(q.x) * 4.0 + at.x).sin());
             h + high * soft((edge - q.length()) / (r * 0.5).max(high * 1.9))
+        });
+    }
+
+    /// Il terreno aperto: ondulazioni larghe, dossi e solchi d'acqua. `calm` dice quanto restare piatti, 0..1.
+    pub fn roll(&mut self, seed: u32, calm: impl Fn(Vec2) -> f32) {
+        self.change(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
+            // al bordo torna in piano: fuori comincia la lastra
+            let edge = soft((HALF - 4.0 - p.abs().max_element()) / 14.0);
+            let free = (1.0 - calm(p)).clamp(0.0, 1.0) * edge;
+            if free <= 0.0 {
+                return h;
+            }
+            let wide = 5.0 * (lump(p / 46.0, seed) - 0.42) + 1.7 * (lump(p / 17.0, seed + 1) - 0.5);
+            // letti asciutti: una linea che serpeggia, scavata
+            let bed = (lump(p / 38.0, seed + 2) - 0.5).abs() * 38.0 / 1.6;
+            let dry = -1.5 * soft(1.0 - bed / 4.2);
+            h + free * (wide + dry + 0.22 * (lump(p / 4.2, seed + 3) - 0.5))
         });
     }
 
@@ -171,7 +201,7 @@ impl Soil {
         if self.high.is_empty() {
             return Vec3::ZERO;
         }
-        let e = 0.15;
+        let e = GRAIN * 0.5;
         let d = |a: Vec3| (self.at(p + a * e) - self.at(p - a * e)) / (2.0 * e);
         vec3(d(Vec3::X), 0.0, d(Vec3::Z))
     }
@@ -184,12 +214,13 @@ impl Soil {
         let l = s.length();
         (l > STEEP).then(|| -s / l * ((l - STEEP) * 0.10).min(0.10))
     }
-    /// Terreno piano entro `r`.
+    /// Terreno quasi piano entro `r`: sale o scende al massimo di quattro centimetri per metro.
     pub fn even(&self, p: Vec3, r: f32) -> bool {
+        let mid = self.at(p);
         self.high.is_empty()
             || (0..17).all(|k| {
                 let a = k as f32 * 2.4;
-                self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()).abs() < 0.02
+                (self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()) - mid).abs() < 0.04 * r
             })
     }
 
@@ -260,7 +291,10 @@ impl Soil {
     }
 }
 
-/// Per chi è troppo pesante per rampe e colline: il bordo di ogni dislivello è un muro.
+/// Pendenza oltre la quale chi è molto pesante non va.
+const HEAVY: f32 = 0.50;
+
+/// Per chi è troppo pesante: le pareti delle buche e i fianchi delle colline sono un muro.
 pub struct Firm<'a> {
     pub props: &'a Vec<Prop>,
     pub soil: &'a Soil,
@@ -268,8 +302,12 @@ pub struct Firm<'a> {
 impl WallProbe for Firm<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         self.props.probe(pos, r, lo, hi).or_else(|| {
-            let h = self.soil.at(pos);
-            (h.abs() > 0.04).then(|| (self.soil.slope(pos).normalize_or(Vec3::X) * -h.signum() * 0.10, 1))
+            let s = self.soil.slope(pos);
+            // in salita lo ferma la parete, in discesa il ciglio: sempre dalla parte da cui è venuto
+            (s.length() > HEAVY).then(|| {
+                let up = self.soil.at(pos) > self.soil.at(pos - s.normalize() * 2.0) + 1.2;
+                (s.normalize() * if up { -0.10 } else { 0.10 }, 1)
+            })
         })
     }
 }

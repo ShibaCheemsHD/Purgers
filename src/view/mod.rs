@@ -1,24 +1,30 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
 mod burst;
+mod chart;
 mod dent;
 mod flow;
 mod fx;
 mod hud;
+mod icons;
 mod lighten;
 mod load;
 mod mesh;
 mod miracle;
+mod motion;
 mod nest;
 mod opts;
 pub mod prova;
 mod rite;
 mod scene;
+mod sheet;
 mod skin;
 mod sound;
 mod style;
 mod suit;
+mod supply;
 mod tools;
+mod ui;
 
 use crate::sim::Mode;
 use crate::sim::depot;
@@ -35,7 +41,7 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 use flow::{Flow, Stage};
-use opts::Opts;
+use opts::{Do, Opts};
 use rapier3d::prelude::Pose;
 use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
@@ -63,11 +69,11 @@ pub struct View {
     ground: Option<Vec<Mesh>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
-/// Nemici e telai pronti in anticipo: la prima volta costa cara.
+/// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
-    let looms = crate::sim::loom::samples().into_iter().zip(60..);
+    let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
-    samples().into_iter().chain(looms.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    samples().into_iter().chain(throats.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 struct Shown {
     root: Entity,
@@ -91,12 +97,19 @@ pub struct Look {
     pub aim_t: f32,
     pub arm: Arm,
     pub help: bool,
+    /// La mappa è aperta, e lo è stata almeno una volta.
+    pub map: bool,
+    pub toured: bool,
     /// Nemici fermi o all'attacco: vale anche dopo aver ricominciato.
     pub mode: Mode,
     pub grabbed: bool,
     /// Prossimo nido davanti a cui ricominciare col tasto 8.
     pub tour: usize,
     pub cam: Transform,
+    /// Bocca dell'arma disegnata, da cui partono scie e vampe.
+    pub muzzle: Option<Vec3>,
+    /// Quanto il corpo incassa: chi guarda scende un poco con lui.
+    pub sink: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     recoil: f32,
@@ -113,6 +126,8 @@ pub struct Look {
     /// Q appena premuto.
     halo: bool,
     hand: bool,
+    /// Chiama la stazione di rifornimento.
+    call: bool,
     /// Cartuccia premuta, 1-4, finché un passo non la legge.
     digit: u8,
     /// Il clic o il tasto appena usati in un menu non valgono nel gioco finché non si lasciano.
@@ -157,6 +172,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
         sound::plugin(app);
+        embedded_asset!(app, "panel.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
             MaterialPlugin::<Sky>::default(),
@@ -164,8 +180,12 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Beam>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
+            bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
+        .init_resource::<ui::Kit>()
+        .init_resource::<hud::Tags>()
+        .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
@@ -194,10 +214,14 @@ impl Plugin for ViewPlugin {
             aim_t: 0.0,
             arm: Arm::Boiler,
             help: true,
+            map: false,
+            toured: false,
             mode: Mode::Dummy,
             grabbed: false,
             tour: 0,
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
+            muzzle: None,
+            sink: 0.0,
             fixed: None,
             recoil: 0.0,
             trauma: 0.0,
@@ -210,6 +234,7 @@ impl Plugin for ViewPlugin {
             right: false,
             halo: false,
             hand: false,
+            call: false,
             digit: 0,
             hush: false,
             cmd: Input::default(),
@@ -224,10 +249,10 @@ impl Plugin for ViewPlugin {
                 burst::setup,
                 rite::setup,
                 nest::setup,
+                supply::setup,
                 miracle::setup,
                 sound::setup,
-                hud::setup,
-                flow::setup,
+                sheet::setup,
             )
                 .chain(),
         )
@@ -243,12 +268,12 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update).chain(),
+                (rite::update, nest::floor, nest::update, supply::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,
                 sound::play,
-                (hud::fit, hud::update, hud::plates, hud::marks, hud::rounds, flow::draw).chain(),
+                (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
             )
                 .chain(),
         );
@@ -338,13 +363,19 @@ fn controls(
     if script.is_some() || !flow.live() {
         return; // comandi scritti dalla prova automatica, o presi dal menu
     }
-    look.hush &= mouse.pressed(MouseButton::Left) || keys.any_pressed([KeyCode::Space, KeyCode::Enter]);
-    let sens = 0.0021 * opts.mouse() * (1.0 - 0.45 * look.aim_t);
-    look.yaw -= motion.delta.x * sens;
-    look.pitch = (look.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
+    look.hush &=
+        mouse.pressed(MouseButton::Left) || keys.any_pressed([KeyCode::Space, KeyCode::Enter, opts.key(Do::Jump)]);
+    let sens = 0.0021 * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
+    look.yaw -= motion.delta.x * sens.x;
+    look.pitch = (look.pitch - motion.delta.y * sens.y).clamp(-1.45, 1.45);
+    if keys.just_pressed(opts.key(Do::Map)) && flow.stage == Stage::Shift {
+        look.map = !look.map;
+        look.toured = true;
+    }
+    look.map &= flow.stage == Stage::Shift;
     // nel deposito non si spara
     let armed = flow.stage != Stage::Depot;
-    look.halo |= keys.just_pressed(KeyCode::KeyQ) && armed;
+    look.halo |= keys.just_pressed(opts.key(Do::Halo)) && armed;
     let ring = view.sim.players[0].halo.busy();
     // vicino a un pezzo da montare i numeri scelgono la cartuccia
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
@@ -362,27 +393,28 @@ fn controls(
             look.arm = arm;
         }
     }
-    if keys.just_pressed(KeyCode::KeyH) {
+    if keys.just_pressed(KeyCode::KeyH) && flow.stage == Stage::Range {
         look.help = !look.help;
     }
     if flow.stage == Stage::Range {
         drill(&keys, round, &mut look, &mut view);
     }
-    let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
-    look.jump |= keys.just_pressed(KeyCode::Space) && !look.hush;
+    let ax = |a, b| keys.pressed(opts.key(a)) as i32 as f32 - keys.pressed(opts.key(b)) as i32 as f32;
+    look.jump |= keys.just_pressed(opts.key(Do::Jump)) && !look.hush;
     look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
     look.right |= mouse.just_pressed(MouseButton::Right) && armed;
-    look.hand |= keys.just_pressed(KeyCode::KeyE);
-    look.dash |= keys.just_pressed(KeyCode::ControlLeft);
-    look.reload |= keys.just_pressed(KeyCode::KeyR);
+    look.hand |= keys.just_pressed(opts.key(Do::Use));
+    look.call |= keys.just_pressed(opts.key(Do::Supply));
+    look.dash |= keys.just_pressed(opts.key(Do::Wing));
+    look.reload |= keys.just_pressed(opts.key(Do::Reload));
     // col Raschiatoio il tasto destro non mira: carica la leva
     let held = mouse.pressed(MouseButton::Right) && armed;
     // mentre l'aureola si stringe il destro lancia, e non deve portare in prima persona
     let right = held && !ring;
     let blade = look.arm == Arm::Scraper;
     look.cmd = Input {
-        mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
-        sprint: keys.pressed(KeyCode::ShiftLeft),
+        mv: vec2(ax(Do::Right, Do::Left), ax(Do::Ahead, Do::Back)),
+        sprint: keys.pressed(opts.key(Do::Run)),
         aim: right && !blade,
         heavy: right && blade,
         fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
@@ -455,7 +487,8 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
         fire: look.fire || look.cmd.fire,
         right: look.right || look.cmd.right,
         halo: look.halo || look.cmd.halo,
-        hand: look.hand && flow.stage == Stage::Shift,
+        hand: look.hand && flow.stage == Stage::Shift || look.cmd.hand,
+        call: look.call || look.cmd.call,
         arm: look.arm,
         digit: look.digit.max(look.cmd.digit),
         ray_o: look.cam.translation,
@@ -463,7 +496,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
         ..look.cmd
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
-    (look.right, look.halo) = (false, false);
+    (look.right, look.halo, look.call) = (false, false, false);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     view.sim.step(&[inp]);
@@ -504,7 +537,7 @@ fn camera(
         view.alpha = fixed.overstep_fraction();
     }
     let want = look.cmd.aim as i32 as f32;
-    let speed = dt / 0.16;
+    let speed = dt / 0.22;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
     look.fov_kick *= (-12.0 * dt).exp();
@@ -560,6 +593,8 @@ fn camera(
         (c * 0.9).sin() * 0.022 * s,
     );
     *cam.0 = look.cam.with_rotation(rot * shake);
+    // chi guarda incassa col corpo, ma il raggio di mira resta fermo
+    cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
         let calm = matches!(flow.stage, Stage::Menu);
         q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };

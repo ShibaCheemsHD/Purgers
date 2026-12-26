@@ -40,6 +40,13 @@ pub fn clear(p: Vec3) -> f32 {
     trunk(p / GIRTH) - 0.075
 }
 
+/// La distanza dalla corazza disegnata, pezzo per pezzo: lenta, serve ai test per dire se qualcosa ci entra davvero.
+#[cfg(test)]
+pub fn hull(p: Vec3) -> f32 {
+    let s = body(p / GIRTH);
+    if s.0 == mat::AIR { 9.0 } else { s.1 }
+}
+
 type Shape = (u8, f32);
 const NONE: Shape = (mat::AIR, 9.0);
 

@@ -243,6 +243,12 @@ pub fn play(
                     all.push(at(Cue::Thud, *p, 0.8).speed(1.25));
                 }
             }
+            // i bossoli del Punzone che cadono tutti insieme dal tamburo aperto
+            Ev::Voxels { cells, .. } if cells.first().is_some_and(|c| c.1 == mat::BRASS) => {
+                let p = cells[0].0;
+                (0..6).for_each(|k| all.push(at(Cue::Casing, p, 1.3).wait(0.30 + 0.045 * k as f32).speed(0.8)));
+            }
+            Ev::Dry => all.push(here(Cue::Latch, 0.7).speed(1.7)),
             Ev::Sparks(p, _) => all.push(at(Cue::Ricochet, *p, 0.8)),
             Ev::Severed(p) => all.push(at(Cue::Snap, *p, 0.75)),
             Ev::Died(p, burst) => all.push(at(Cue::Gore, *p, if *burst { 1.0 } else { 0.6 })),
@@ -304,6 +310,8 @@ pub fn play(
                     Snd::Steam => Cue::Vent,
                     Snd::Bell => Cue::Bell,
                     Snd::Winch => Cue::Winch,
+                    Snd::Trill => Cue::Trill,
+                    Snd::Call => Cue::Call,
                     Snd::Latch => Cue::Latch,
                     Snd::Drum => Cue::Drum,
                     Snd::Shot | Snd::Slug => continue,

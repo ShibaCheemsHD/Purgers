@@ -279,7 +279,7 @@ fn muzzle(look: &Look, sim: &Sim, player: usize) -> Vec3 {
     if look.aim_t > 0.72 {
         look.cam.translation + look.cam.rotation * vec3(0.19, -0.19, -1.1)
     } else {
-        Sim::muzzle(&sim.players[player])
+        look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
     }
 }
 
@@ -317,7 +317,8 @@ pub fn spawn(
                     spray.bit(*p, *m, v, sz * 1.5, life);
                 }
                 // ciò che non si vede a pezzi si vede in nuvola: sangue per la carne, polvere per il resto
-                let n = (cells.len() as f32).sqrt() * 0.55;
+                let cloudy = cells.first().is_some_and(|c| matter::of(c.1).kind != Break::Bend);
+                let n = if cloudy { (cells.len() as f32).sqrt() * 0.55 } else { 0.0 };
                 for k in 0..(n as usize).min(9) {
                     let (p, m) = cells[(k * 37) % cells.len()];
                     if let Some(red) = bleeds(m) {
@@ -632,7 +633,12 @@ pub fn spawn(
                 look.shake(1.0);
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
-            Ev::Sound(..) | Ev::Label(_) => {}
+            Ev::Supplied(p) => {
+                let gold = vec4(3.2, 2.0, 0.7, 1.0);
+                spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
+                spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
+            }
+            Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
         }
     }
 }

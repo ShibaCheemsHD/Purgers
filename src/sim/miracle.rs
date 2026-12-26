@@ -193,13 +193,6 @@ pub enum Role {
 }
 pub const ROLES: [Role; ROUNDS] = [Role::Attack, Role::Attack, Role::Guard, Role::Move];
 impl Role {
-    pub fn name(self) -> &'static str {
-        match self {
-            Role::Attack => "Attacco",
-            Role::Guard => "Difesa",
-            Role::Move => "Movimento",
-        }
-    }
     pub fn pieces(self) -> impl Iterator<Item = Piece> {
         Piece::ALL.into_iter().filter(move |p| p.role() == self)
     }
@@ -455,31 +448,8 @@ impl Loadout {
     pub fn reaction(&self) -> Option<Reaction> {
         Reaction::of(self.elements[0], self.elements[1])
     }
-    /// Voci del banco: i due elementi, poi per ogni cartuccia quale elemento e il primo pezzo.
-    pub const ENTRIES: usize = 2 + 2 * ROUNDS;
-    /// Al banco: passa alla voce dopo o prima.
-    pub fn turn(&mut self, k: usize, by: i32) {
-        let go = |i: usize, n: usize| (i as i32 + by).rem_euclid(n as i32) as usize;
-        if k < 2 {
-            let at = |e: Element| Element::ALL.iter().position(|x| *x == e).unwrap();
-            let mut i = go(at(self.elements[k]), Element::ALL.len());
-            if Element::ALL[i] == self.elements[1 - k] {
-                // due elementi uguali non servono a niente
-                i = go(i, Element::ALL.len());
-            }
-            self.elements[k] = Element::ALL[i];
-            return;
-        }
-        let n = (k - 2) / 2;
-        let Some(r) = self.rounds.get_mut(n) else { return };
-        if k.is_multiple_of(2) {
-            r.second = !r.second;
-        } else {
-            let all: Vec<Piece> = ROLES[n].pieces().collect();
-            let i = all.iter().position(|p| Some(*p) == r.slots[0]).unwrap_or(0);
-            r.slots[0] = Some(all[go(i, all.len())]);
-        }
-    }
+    /// Quanti numeri servono: i due elementi, poi per ogni cartuccia quale elemento e il primo pezzo.
+    const ENTRIES: usize = 2 + 2 * ROUNDS;
     /// Una riga di numeri per il file delle opzioni: solo la scelta del deposito, non ciò che si trova in partita.
     pub fn save(&self) -> String {
         let id = |e: Element| Element::ALL.iter().position(|x| *x == e).unwrap();
@@ -610,7 +580,7 @@ pub struct Act {
 /// Quello che `plan` deve sapere del mondo.
 pub struct Site<'a> {
     pub ground: &'a dyn Fn(Vec3) -> Vec3,
-    /// Il nido o il telaio più vicino a un punto.
+    /// La gola o il portale più vicino a un punto.
     pub lure: &'a dyn Fn(Vec3) -> Option<Vec3>,
     /// Fin dove si arriva correndo dritti da un punto a un altro, prima di sbattere.
     pub clear: &'a dyn Fn(Vec3, Vec3) -> Vec3,
@@ -808,7 +778,7 @@ enum Beat {
     Swap { to: Vec3, back: bool },
     Raise(Vec<(Vec3, f32)>),
     Ward(Piece, Vec3, f32),
-    Loom(Vec3),
+    Throat(Vec3),
 }
 
 /// Un miracolo in corso.
@@ -1129,6 +1099,9 @@ fn off(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     (p - ab * (p.dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0)).length()
 }
 
+/// Cubetti oltre i quali una struttura si ricontrolla solo ogni tanto.
+pub(super) const VAST: usize = 40_000;
+
 impl World {
     /// Tutti i nemici vivi, piccoli e grandi.
     pub fn foes(&self) -> Vec<Foe> {
@@ -1322,8 +1295,8 @@ impl World {
         self.soil.on(p)
     }
     fn lure(&self, p: Vec3) -> Option<Vec3> {
-        let looms = self.nests.iter().filter(|n| n.pure.is_none()).flat_map(|n| n.looms.iter().filter(|l| l.alive));
-        let mut all = looms.map(|l| l.at).chain(self.portals.iter().filter(|p| p.alive).map(|p| p.mark.at));
+        let throats = self.nests.iter().filter(|n| n.pure.is_none()).flat_map(|n| n.throats.iter().filter(|l| l.alive));
+        let mut all = throats.map(|l| l.at).chain(self.portals.iter().filter(|p| p.alive).map(|p| p.mark.at));
         let near = |a: &Vec3| flat(*a - p).length();
         let first = all.next()?;
         Some(all.fold(first, |a, b| if near(&b) < near(&a) { b } else { a })).filter(|a| near(a) < 26.0)
@@ -1378,7 +1351,7 @@ impl World {
         self.sign(Sign::Found { at: found.at }, out);
     }
     /// Un punto libero vicino a `at`, dove appoggiare qualcosa.
-    fn clear_spot(&self, at: Vec3) -> Vec3 {
+    pub(super) fn clear_spot(&self, at: Vec3) -> Vec3 {
         let ok = |p: Vec3| !self.props.iter().any(|w| w.probe(p, 0.7, 0.15, 1.6).is_some());
         (0..24)
             .map(|k| self.soil.on(at + around(k as f32 * 2.4) * 0.75 * (k as f32).sqrt()))
@@ -1503,7 +1476,7 @@ impl World {
                     out.ev.push(Ev::Sound(Snd::Bell, at, 0.5));
                 }
                 Beat::Gather(act) => self.gather(&mut c, act, out),
-                Beat::Loom(at) => self.crack_looms(at, 1.6, c.el, 2, out),
+                Beat::Throat(at) => self.maul(at, 1.6, c.el, 3, out),
             }
         }
         self.whirl(&mut c);
@@ -1549,7 +1522,7 @@ impl World {
         }
     }
 
-    /// Danno dei miracoli a tutto ciò che non è un nemico del branco: strutture, telai, portali, macerie.
+    /// Danno dei miracoli a tutto ciò che non è un nemico del branco: strutture, gole, portali, macerie.
     ///
     /// Chi aggiunge un bersaglio che muore solo coi miracoli lo colpisca qui: è l'unico passaggio obbligato.
     #[allow(clippy::too_many_arguments)]
@@ -1566,7 +1539,7 @@ impl World {
     ) {
         let s = el.shot();
         let shot = Shot { wide: s.wide * power.sqrt(), power: s.power * power, crack: s.crack * power.sqrt(), ..s };
-        self.crack_looms(at, r, el, 1, out);
+        self.maul(at, r, el, 1, out);
         let mut near = vec![];
         let walls: Vec<u32> = self.walls().collect();
         for (w, p) in self.props.iter().enumerate() {
@@ -1616,15 +1589,17 @@ impl World {
     }
     /// Il punto pieno della struttura `w` più vicino a `at`, entro `r`, guardando a raggiera.
     /// Un miracolo colpisce la stessa struttura in tanti punti insieme: si scava subito, i conti si fanno dopo.
-    fn dig(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+    pub(super) fn dig(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
         let id = self.props[w].body.id;
         if self.chisel(w, at, dir, shot, out) && self.miracles.dug.iter().all(|d| d.0 != id) {
             self.miracles.dug.push((id, at));
         }
     }
     fn run_dug(&mut self, out: &mut Out) {
-        while !self.miracles.dug.is_empty() {
-            let (id, at) = self.miracles.dug.remove(0);
+        let vast = self.tick.is_multiple_of(24);
+        let late = |id: u32| !vast && self.props.iter().any(|p| p.body.id == id && p.body.grid.count > VAST);
+        while let Some(k) = self.miracles.dug.iter().position(|d| !late(d.0)) {
+            let (id, at) = self.miracles.dug.remove(k);
             if let Some(w) = self.props.iter().position(|p| p.body.id == id) {
                 self.settle(w, at, out);
                 self.wake(at);
@@ -1647,29 +1622,10 @@ impl World {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|h| h.1)
     }
-    /// Le ossa dei telai vicini prendono il colpo dove reggono; da lì alla rovina ci pensa il telaio.
-    fn crack_looms(&mut self, at: Vec3, r: f32, el: Element, times: usize, out: &mut Out) {
-        let looms = self.nests.iter().flat_map(|n| n.looms.iter().filter(|l| l.alive));
-        let hit: Vec<(u32, Vec3, Vec3, f32)> = looms
-            .filter(|l| flat(l.at - at).length() < r + 0.6 * l.size && (l.at.y - at.y).abs() < 3.5)
-            .map(|l| (l.prop, l.at, l.out.cross(Vec3::Y), l.size))
-            .collect();
-        for (id, foot, side, size) in hit {
-            for k in 0..2 * times {
-                let Some(w) = self.props.iter().position(|p| p.body.id == id) else { break };
-                let s = if k % 2 == 0 { 1.0 } else { -1.0 };
-                let p = foot + side * s * 0.62 * size + Vec3::Y * (0.75 + 0.35 * (k / 2) as f32) * size;
-                let shot = Shot { wide: 0.34, power: 4.0, pierce: 2.5, crack: 0.5, heat: 0.0, ..el.shot() };
-                // la carne che ricresce non deve parare il colpo: si cerca l'osso che resta lì accanto
-                let b = &self.props[w].body;
-                let q = b.pose.inverse_transform_point(p);
-                let bone = b.grid.solid().filter(|&i| b.grid.cells[i] == mat::BONE);
-                let bone = bone.map(|i| b.grid.center(b.grid.cell_of(i)));
-                let near = bone.min_by(|a, b| a.distance_squared(q).total_cmp(&b.distance_squared(q)));
-                let p = near.map_or(p, |n| b.pose.transform_point(n));
-                self.dig(w, p, (flat(foot - at)).normalize_or(side), &shot, out);
-            }
-        }
+    /// Le gole vicine: i petali più esposti prendono il colpo, il resto lo decide la gola.
+    fn maul(&mut self, at: Vec3, r: f32, el: Element, most: usize, out: &mut Out) {
+        let shot = Shot { wide: 0.42, power: 5.0, pierce: 2.5, crack: 0.0, heat: 0.0, ..el.shot() };
+        self.maul_throats(at, r, &shot, most, out);
     }
 
     /// Roccia e sale restano piantati dove è caduto il miracolo.
@@ -2422,7 +2378,7 @@ fn beats(acts: &[Act]) -> Vec<(f32, Beat)> {
                     out.push((t + 0.05 * k as f32, hit(*p, *r, d, 0.6)));
                 }
                 if let Some(n) = nest {
-                    out.push((t + 0.05 * path.len() as f32 + 0.35, Beat::Loom(*n)));
+                    out.push((t + 0.05 * path.len() as f32 + 0.35, Beat::Throat(*n)));
                 }
             }
             Form::Dive { to, high, dur, r } => {

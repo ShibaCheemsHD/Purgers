@@ -52,6 +52,10 @@ pub enum Cue {
     Roar,
     Grunt,
     Groan,
+    /// Tacche d'osso sfregate: una pulce che avvisa le altre.
+    Trill,
+    /// Il richiamo di chi chiama il branco.
+    Call,
     // miracoli
     HaloOpen,
     HaloFull,
@@ -111,6 +115,8 @@ pub fn spec(c: Cue) -> (usize, f32) {
         Roar => (4, 0.72),
         Grunt => (6, 0.44),
         Groan => (4, 0.60),
+        Trill => (4, 0.42),
+        Call => (3, 0.85),
         HaloOpen => (1, 0.42),
         HaloFull => (2, 0.85),
         HaloWeak => (2, 0.50),
@@ -217,6 +223,8 @@ pub fn all() -> Vec<Cue> {
         LoopScrape,
         Pop,
         Splash,
+        Trill,
+        Call,
         Slam,
     ];
     v.extend((0..8).flat_map(|e| [El(e, true), El(e, false)]));
@@ -1001,6 +1009,34 @@ fn paint(c: Cue, k: usize, seed: u32) -> Tape {
                 s.lay(0.0, d * 5.0, |t, _| (t * f * m * TAU).sin() * a * (-t / d).exp() * (t * 6000.0).min(1.0));
             }
             s.click(0.0, 0.18);
+            s
+        }
+        Trill => {
+            // ogni tacca è uno schiocco d'osso, sempre più fitte e più acute
+            let mut s = n(0.85);
+            let (mut t, mut gap, up) = (0.0f32, 0.042, s.r.near(0.12));
+            while t < 0.62 {
+                let u = t / 0.62;
+                s.ring(
+                    t,
+                    up * (1.0 + 0.7 * u),
+                    &[(980.0, 0.7, 0.007), (2150.0, 0.5, 0.005), (3900.0, 0.25, 0.003)],
+                    0.9 * (1.0 - u * 0.6),
+                );
+                s.hiss(t, Band(1.4), Glide(2600.0 * up, 2000.0, 30.0), 0.0006, 0.005, 0.5 * (1.0 - u * 0.5));
+                (t, gap) = (t + gap, gap * 0.955);
+            }
+            s
+        }
+        Call => {
+            // sale, si spezza e resta in alto: tra i ruggiti si riconosce subito
+            let mut s = n(1.9);
+            let v = s.r.near(0.08);
+            let pitch = move |u: f32| v * (105.0 + 270.0 * (u * 2.2).min(1.0) - 50.0 * u + 14.0 * (u * 95.0).sin());
+            s.throat(0.0, 1.7, pitch, 1.25, 0.85, 1.0);
+            s.throat(0.03, 1.5, move |u| pitch(u) * 1.51, 1.05, 0.9, 0.5);
+            s.hiss(0.05, Band(1.2), Glide(1300.0, 2100.0, 2.0), 0.15, 0.32, 0.25);
+            s.press(1.7);
             s
         }
         Pop => {

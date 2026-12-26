@@ -5,6 +5,7 @@
 //! Ogni pezzo resta della sua materia e si rompe come quella: vedi `matter`. Il fuoco scioglie anche la colla.
 //! Spogliato fa l'eccezione alla regola della specie: scappa a cercare altra roba. Se non ce n'è, torna ad avanzare.
 use super::flayed::{along, bend, damp, flat, meat, rows, strands};
+use super::gait::{self, Ache, Step, dice, drift};
 use super::matter::{self, Break};
 use super::model::{self, add, blend, boil, cap, disc, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
@@ -36,6 +37,8 @@ const BARE: usize = 3;
 const ENOUGH: usize = 18;
 /// Secondi per afferrare un pezzo, e per sbatterselo addosso.
 const REACH: f32 = 0.34;
+/// Secondi per strapparsi un pezzo di dosso e scagliarlo.
+const HURL: f32 = 0.95;
 const SLAP: f32 = 0.54;
 /// Quanto lontano sente l'odore di roba da raccogliere.
 const NOSE: f32 = 30.0;
@@ -396,6 +399,10 @@ pub enum Act {
         hit: bool,
         wall: bool,
     },
+    /// Pianta le nocche due volte: sta avvertendo chi si avvicina.
+    Warn,
+    /// Si strappa un pezzo di dosso con questo braccio e lo scaglia.
+    Hurl(usize),
     /// Accasciato: ha perso di colpo la corazza, o un braccio.
     Slump(f32),
 }
@@ -405,6 +412,7 @@ struct Hand {
     at: Vec3,
     from: Vec3,
     up: bool,
+    step: Step,
 }
 
 pub struct Hoarder {
@@ -413,6 +421,9 @@ pub struct Hoarder {
     /// Pezzo in mano: braccio, posto a cui è destinato, posa in cui stava.
     held: Option<(usize, usize, Pose, Slab)>,
     hands: [Hand; 2],
+    /// Dove gli fa male, braccio per braccio, e quante cose ha già fatto.
+    ache: Ache<2>,
+    nth: u32,
     pub pos: Vec3,
     pub yaw: f32,
     /// Verso di ventre e coda: seguono il petto in ritardo.
@@ -453,6 +464,10 @@ pub struct Hoarder {
     pub id: u32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
+    pub mind: super::mind::Mind,
+    /// Secondi prima di poter scagliare un altro pezzo, e il pezzo che parte in questo passo.
+    sling: f32,
+    thrown: Option<Body>,
 }
 
 impl Hoarder {
@@ -478,6 +493,8 @@ impl Hoarder {
             slabs: Default::default(),
             held: None,
             hands: Default::default(),
+            ache: Ache::default(),
+            nth: 0,
             pos,
             yaw,
             trail: [yaw; 2],
@@ -507,10 +524,13 @@ impl Hoarder {
             seed: rng.f() * 50.0,
             id: *ids,
             still: 0.0,
+            mind: Default::default(),
+            sling: 2.0,
+            thrown: None,
         };
         for k in 0..2 {
             let at = h.stand(k);
-            h.hands[k] = Hand { at, from: at, up: false };
+            h.hands[k] = Hand { at, from: at, ..Default::default() };
         }
         h.place();
         h.bodies_mut().for_each(|b| b.prev = b.pose);
@@ -538,7 +558,7 @@ impl Hoarder {
         self.slabs.iter().flatten().count()
     }
     pub fn center(&self) -> Vec3 {
-        vec3(self.pos.x, self.y, self.pos.z)
+        self.pos + Vec3::Y * self.y
     }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
@@ -558,9 +578,18 @@ impl Hoarder {
     fn set(&mut self, a: Act) {
         self.act = a;
         self.t = 0.0;
+        self.nth += 1;
+    }
+    /// Avverte, se non ha altro per le mani.
+    pub fn warn(&mut self) -> bool {
+        let ok = self.act == Act::Walk && self.arms() == 2;
+        if ok {
+            self.set(Act::Warn);
+        }
+        ok
     }
     fn say(&self, out: &mut Out, s: &str) {
-        out.ev.push(Ev::Label(s.into()));
+        out.ev.push(Ev::Note(s.into()));
     }
     fn stand(&self, k: usize) -> Vec3 {
         self.pos + Quat::from_rotation_y(self.yaw) * rest(k)
@@ -585,6 +614,7 @@ impl Hoarder {
     }
 
     pub fn damage(&mut self, hit: Hit, at: Vec3, dir: Vec3, shot: &Shot, rng: &mut Rng, out: &mut Out) {
+        self.mind.stung = true;
         if !self.alive {
             return;
         }
@@ -653,6 +683,7 @@ impl Hoarder {
 
     /// Un miracolo lo prende: gli strappa un pezzo di corazza e un po' di vita.
     pub fn smite(&mut self, by: f32, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        self.mind.stung = true;
         if !self.alive {
             return;
         }
@@ -769,7 +800,10 @@ impl Hoarder {
         self.pool -= shot.force * 0.004;
         if let Bit::Up(k) | Bit::Fore(k) = bit {
             self.hands[k].at += flat(dir) * 0.08 * shot.force.powf(0.6);
+            self.ache.hurt(k, 0.16 * shot.force.powf(0.6));
         }
+        let local = Quat::from_rotation_y(-self.yaw) * (at - self.center());
+        self.ache.body(vec2(local.x, -local.z), 0.10 * shot.force.powf(0.6));
         self.shed(dir, shot.force, rng, out);
     }
 
@@ -1035,10 +1069,23 @@ impl Hoarder {
 
     // ------------------------------------------------------ mente e movimento
 
-    pub fn update(&mut self, dt: f32, player: Vec3, walls: &dyn WallProbe, rng: &mut Rng, out: &mut Out) {
+    /// `goal`: dove va di suo; è chi gioca quando ce l'ha con lui, se no un posto qualunque vicino a casa.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        dt: f32,
+        player: Vec3,
+        home: Vec3,
+        clear: bool,
+        walls: &dyn WallProbe,
+        rng: &mut Rng,
+        out: &mut Out,
+    ) {
         if !self.alive {
             return;
         }
+        let angry = self.mind.mood == super::mind::Mood::Hunt;
+        self.sling -= dt;
         self.bodies_mut().for_each(|b| b.prev = b.pose);
         if self.still > 0.0 {
             self.still -= dt;
@@ -1065,13 +1112,15 @@ impl Hoarder {
             self.seeking = false;
             self.loot = None;
             if arms > 0 {
-                self.say(out, "Rigattiere corazzato: adesso viene avanti");
-                out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.9));
+                if angry {
+                    self.say(out, "Rigattiere corazzato: adesso viene avanti");
+                    out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.9));
+                }
             }
         }
         // a corto di roba torna alla regola della Carne: avanti lo stesso
         let hunt = !self.seeking || self.loot.is_none();
-        if self.seeking && self.loot.is_none() && !self.told && self.chase > 0.0 && self.act == Act::Walk {
+        if angry && self.seeking && self.loot.is_none() && !self.told && self.chase > 0.0 && self.act == Act::Walk {
             self.told = true;
             self.say(out, "Niente da raccogliere: il Rigattiere viene avanti così com'è");
         }
@@ -1083,11 +1132,15 @@ impl Hoarder {
         if self.burning {
             pace *= 1.15;
         }
+        if !angry {
+            pace *= if self.loot.is_some() { 0.75 } else { 0.5 };
+        }
         pace *= [0.34, 0.72, 1.0][arms];
         let mut turn = 3.0 - 1.5 * full;
         let goal = match self.loot {
             Some((_, at)) => flat(at - self.pos),
-            None => to,
+            None if angry => to,
+            None => flat(home - self.pos),
         };
         let mut near = if self.loot.is_some() { 1.30 } else { 1.55 };
 
@@ -1107,7 +1160,31 @@ impl Hoarder {
                     let k = (fwd.cross(goal).y < 0.0) as usize;
                     let k = if self.has_arm(k) { k } else { 1 - k };
                     self.set(Act::Reach(k));
-                } else if dist < 2.5 && self.cool <= 0.0 && face(to) > 0.5 && !(self.seeking && self.t < 0.8) {
+                } else if angry
+                    && clear
+                    && !self.seeking
+                    && self.load() >= 7
+                    && (8.0..21.0).contains(&dist)
+                    && self.sling <= 0.0
+                    && face(to) > 0.92
+                {
+                    // non ti raggiunge: ti tira addosso la sua corazza, e resta più scoperto
+                    let k = if rng.f() < 0.5 { 0 } else { 1 };
+                    let k = if self.has_arm(k) { k } else { 1 - k };
+                    let on = |j: &usize| {
+                        self.slabs[*j].is_some()
+                            && !(0..SPOTS).any(|i| spot(i).over == Some(*j) && self.slabs[i].is_some())
+                    };
+                    if let Some(j) = (0..SPOTS).rev().find(on)
+                        && let Some(s) = self.slabs[j].take()
+                    {
+                        out.ev.push(Ev::Sound(Snd::Flesh, s.body.pose.translation, 0.9));
+                        out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 1.0));
+                        self.held = Some((k, j, s.body.pose, s));
+                        self.sling = 6.0 + 3.0 * rng.f();
+                        self.set(Act::Hurl(k));
+                    }
+                } else if angry && dist < 2.5 && self.cool <= 0.0 && face(to) > 0.5 && !(self.seeking && self.t < 0.8) {
                     self.set(Act::Slam { hit: false, wall: false });
                     out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.9));
                 }
@@ -1135,6 +1212,31 @@ impl Hoarder {
                     self.set(Act::Walk);
                 }
             }
+            Act::Warn => {
+                pace = 0.0;
+                for k in [0.55, 1.05] {
+                    if self.t >= k && self.t - dt < k {
+                        let at = self.pos + fwd * 1.1;
+                        self.y_v -= 1.6;
+                        out.ev.push(Ev::Thud(at, 4.0));
+                        out.ev.push(Ev::Dust(at, 4.0));
+                        out.ev.push(Ev::Sound(Snd::Thud, at, 1.0));
+                    }
+                }
+                if self.t > 1.35 {
+                    self.set(Act::Walk);
+                }
+            }
+            Act::Hurl(_) => {
+                pace *= 0.1;
+                if self.t >= HURL {
+                    self.thrown = self.held.take().map(|h| h.3.body);
+                    self.tilt_v.y -= 2.4;
+                    out.ev.push(Ev::Sound(Snd::Whoosh, self.center(), 1.0));
+                    self.set(Act::Walk);
+                    self.stripped(out);
+                }
+            }
             Act::Slam { hit, wall } => {
                 // tutte e due le braccia in alto, poi giù con tutto il peso
                 pace *= if self.t < HEAVE { 0.45 } else { 0.05 };
@@ -1151,7 +1253,7 @@ impl Hoarder {
                     if wall {
                         out.smash.push((at + Vec3::Y * 0.7, fwd, 5.0));
                     }
-                    if flat(player - at).length() < 1.55 && player.y < 1.3 {
+                    if flat(player - at).length() < 1.55 && player.y - self.pos.y < 1.3 {
                         let push = to.normalize_or(fwd);
                         out.hurt.push(((push * 7.0 + Vec3::Y * 3.5) * heavy, 26.0 * heavy * arms as f32 * 0.5));
                     }
@@ -1168,7 +1270,7 @@ impl Hoarder {
                 }
             }
         }
-        if arms == 0 && dist < 1.7 && self.cool <= 0.0 && self.act == Act::Walk {
+        if angry && arms == 0 && dist < 1.7 && self.cool <= 0.0 && self.act == Act::Walk {
             // senza braccia: panciata
             self.cool = 1.4;
             self.y_v += 2.4;
@@ -1180,6 +1282,11 @@ impl Hoarder {
         }
 
         let mut dir = goal.normalize_or(fwd);
+        if self.loot.is_none() && (self.mind.aware() || goal.length() < near) && !angry {
+            // tiene d'occhio chi si è avvicinato, senza muoversi
+            dir = if self.mind.aware() { to.normalize_or(fwd) } else { fwd };
+            pace = 0.0;
+        }
         if self.detour.1 > 0.0 {
             dir = Quat::from_rotation_y(self.detour.0 * 1.2) * dir;
             near = 0.0;
@@ -1202,7 +1309,7 @@ impl Hoarder {
             if into > 0.0 {
                 self.vel += n * into;
                 if into > 0.25 && self.act == Act::Walk && goal.length() > 1.8 {
-                    if hunt && arms > 0 && fwd.dot(-n) > 0.6 && self.cool <= 0.0 {
+                    if angry && hunt && arms > 0 && fwd.dot(-n) > 0.6 && self.cool <= 0.0 {
                         // un muro in mezzo: lo butta giù
                         self.set(Act::Slam { hit: false, wall: true });
                     } else if self.detour.1 <= 0.0 {
@@ -1235,6 +1342,19 @@ impl Hoarder {
         let time = self.t + self.seed;
         let mut high = TALL - 0.08 * full + 0.09 * step.sin().abs() * go;
         let mut tilt = vec2(step.cos() * 0.09 * go, 0.05 + 0.05 * (step * 2.0).cos() * go);
+        // zoppica: sul braccio che duole pesa meno, e il corpo si ritrae dalla ferita
+        for k in 0..2 {
+            let pain = self.ache.limb[k];
+            if !self.hands[k].up {
+                tilt.x += side(k) * 0.13 * pain;
+                high -= 0.05 * pain;
+            }
+        }
+        tilt += self.ache.side * vec2(0.10, 0.07);
+        tilt += vec2(drift(time * 0.8, 1.0), drift(time * 0.6, 4.0)) * 0.045 * (1.0 - go);
+        let weak = (0.45 - self.pool).max(0.0);
+        tilt += vec2(drift(time * 24.0, 2.0), drift(time * 21.0, 6.0)) * 0.09 * weak;
+        high -= 0.18 * weak;
         let gone = self.has_arm(1) as i32 as f32 - self.has_arm(0) as i32 as f32;
         tilt.x += gone * 0.22;
         if self.arms() == 0 {
@@ -1257,6 +1377,16 @@ impl Hoarder {
             Act::Slam { .. } if self.t < HEAVE + 0.38 => {
                 high -= 0.22;
                 tilt.y -= 0.30;
+            }
+            Act::Warn => {
+                let up = (((self.t - 0.05) / 0.5).fract() * PI).sin().max(0.0);
+                high += 0.18 * up;
+                tilt.y += 0.42 * up - 0.08;
+            }
+            Act::Hurl(k) => {
+                let back = (self.t / HURL).min(1.0);
+                high += 0.16 * back;
+                tilt += vec2(side(k) * 0.16 * back, 0.42 * back);
             }
             Act::Slump(_) => {
                 high = 0.58;
@@ -1294,9 +1424,17 @@ impl Hoarder {
         let chest = Pose::from_parts(self.center(), self.spin());
         let lead = self.vel * (0.25 / rate.max(0.8));
         let time = self.t + self.seed;
+        let whole = [0, 1].map(|k| self.has_arm(k) as i32 as f32);
+        self.ache.heal(|k| whole[k], dt);
+        let (id, nth) = (self.id, self.nth);
+        let rate = if speed > 0.3 { rate } else { 0.0 };
         for k in 0..2 {
             let s = side(k);
-            let rest = self.stand(k);
+            let pain = self.ache.limb[k];
+            let d = |what: u32| dice(id, k, nth, 10 + what);
+            let loose = vec3(d(0) * 0.12, d(1) * 0.10, d(2) * 0.12);
+            // il braccio ferito lo tiene più vicino
+            let rest = self.stand(k).lerp(self.pos, 0.18 * pain);
             let free = match self.act {
                 Act::Reach(j) if j == k => {
                     let at = self.loot.map_or(rest, |l| l.1);
@@ -1308,32 +1446,50 @@ impl Hoarder {
                     let seat = self.held.as_ref().map(|h| self.seat(h.1, &h.3).translation);
                     Some(if self.t < SLAP * 0.5 { (over, 17.0) } else { (seat.unwrap_or(over), 20.0) })
                 }
+                Act::Hurl(j) if j == k => {
+                    let over = chest.transform_point(vec3(s * 0.62, 1.15, 0.25));
+                    let seat = self.held.as_ref().map(|h| h.2.translation);
+                    Some(if self.t < HURL * 0.35 { (seat.unwrap_or(over), 22.0) } else { (over, 12.0) })
+                }
+                Act::Warn => {
+                    let up = (((self.t - 0.05) / 0.5).fract() * PI).sin().max(0.0);
+                    let down = self.pos + q * vec3(s * 0.42, 0.02, -1.0);
+                    Some((down.lerp(chest.transform_point(vec3(s * 0.62, 0.75, -0.55)), up), 24.0))
+                }
                 Act::Slam { .. } if self.t < HEAVE + 0.06 => {
-                    Some((chest.transform_point(vec3(s * 0.40, 1.15, -0.30 + 0.3 * self.t)), 12.0))
+                    Some((chest.transform_point(vec3(s * 0.40, 1.15, -0.30 + 0.3 * self.t) + loose), 11.0 + 3.0 * d(3)))
                 }
                 Act::Slam { .. } if self.t < HEAVE + 0.50 => {
                     let d = flat(player - self.pos).length().clamp(1.1, 1.5);
-                    Some((self.pos + q * vec3(s * 0.26, 0.02, -d), 34.0))
+                    let (x, z) = (dice(id, k, nth, 20) * 0.10, dice(id, k, nth, 21) * 0.12);
+                    Some((self.pos + q * vec3(s * 0.26 + x, 0.02, z - d), 34.0))
                 }
                 Act::Slump(_) => Some((rest + q * vec3(s * 0.25, 0.0, 0.1 * (time * 12.0 + s).sin()), 9.0)),
                 _ => None,
             };
+            let turn = (self.phase - k as f32 * 0.5).rem_euclid(1.0) < 0.5;
+            let away = flat(self.hands[k].at - rest).length() / 0.85;
+            let alone = self.hands[1 - k].up;
             let hand = &mut self.hands[k];
             if let Some((p, pull)) = free {
+                hand.step.busy();
                 hand.at += (p - hand.at) * damp(pull, dt);
                 hand.up = true;
                 hand.from = hand.at;
                 continue;
             }
-            let u = (self.phase - k as f32 * 0.5).rem_euclid(1.0) * 2.0;
-            if u < 1.0 && rate > 0.0 {
+            // mai tutte e due le nocche in aria, se non è il loro turno
+            let off = if alone { away.min(0.9) } else { away };
+            let air = hand.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
+            let stray = q * vec3(hand.step.stray.x, 0.0, hand.step.stray.y) * 0.13;
+            if let Some(u) = air {
                 if !hand.up {
                     hand.up = true;
                     hand.from = hand.at;
                 }
                 let e = 1.0 - (1.0 - u).powf(2.2);
-                hand.at = hand.from.lerp(rest + lead, e);
-                hand.at.y = hand.from.y * (1.0 - e) + (u * PI).sin() * 0.30;
+                hand.at = hand.from.lerp(rest + lead + stray, e);
+                hand.at.y = (hand.from.y + (rest.y - hand.from.y) * e) + (u * PI).sin() * 0.30 * hand.step.lift;
             } else {
                 if hand.up {
                     hand.up = false;
@@ -1341,7 +1497,7 @@ impl Hoarder {
                         out.ev.push(Ev::Step(hand.at, 0.6));
                     }
                 }
-                hand.at.y += (0.0 - hand.at.y) * damp(24.0, dt);
+                hand.at.y += (rest.y - hand.at.y) * damp(24.0, dt);
             }
         }
     }
@@ -1362,8 +1518,9 @@ impl Hoarder {
         // ventre e coda si appoggiano a terra e ondeggiano come una lumaca
         let step = self.phase * TAU * 2.0;
         let go = (flat(self.vel).length() / 2.0).min(1.0);
+        let low = self.pos.y;
         let link = |a: Vec3, yaw: f32, long: f32, high: f32, roll: f32| {
-            let dip = ((a.y - high) / long).clamp(-0.6, 0.8).asin();
+            let dip = ((a.y - low - high) / long).clamp(-0.6, 0.8).asin();
             let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(dip) * Quat::from_rotation_z(roll);
             Pose::from_parts(a, q)
         };
@@ -1405,7 +1562,10 @@ impl Hoarder {
             let mix = |a: Pose, b: Pose, e: f32| {
                 Pose::from_parts(a.translation.lerp(b.translation, e), a.rotation.slerp(b.rotation, e))
             };
-            s.body.pose = mix(mix(from, hand, ease(0.0, 0.25)), seat, ease(0.45, 1.0));
+            s.body.pose = match self.act {
+                Act::Hurl(_) => mix(from, hand, ((self.t / HURL - 0.25) / 0.3).clamp(0.0, 1.0)),
+                _ => mix(mix(from, hand, ease(0.0, 0.25)), seat, ease(0.45, 1.0)),
+            };
             self.held = Some((arm, k, from, s));
         }
     }
@@ -1439,7 +1599,7 @@ impl World {
                 None => break,
             }
         }
-        let h = Hoarder::new(at, yaw, mode, &mut self.ids, &mut self.rng);
+        let h = Hoarder::new(self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng);
         self.hoard.push(h);
     }
 
@@ -1469,7 +1629,7 @@ impl World {
             if !fits
                 || c.age < 1.2
                 || c.vel.length() > 2.0
-                || at.y > 1.9
+                || at.y - self.soil.at(at) > 1.9
                 || g.burning()
                 || !fresh(Loot::Chunk(c.body.id))
             {
@@ -1488,7 +1648,7 @@ impl World {
                 continue;
             }
             let cells = g.solid().filter(|i| i % 5 == 0 && useful(g.cells[*i])).map(|i| g.center(g.cell_of(i)));
-            let high = |c: &Vec3| (0.35..1.7).contains(&(pose.translation.y + c.y));
+            let high = |c: &Vec3| (0.35..1.7).contains(&(pose.translation.y + c.y - h.pos.y));
             if let Some(c) = cells.filter(high).min_by(|a, b| a.distance(l).total_cmp(&b.distance(l))) {
                 let at = pose.transform_point(c);
                 if let Some(k) = cost(at, g.get(((c - g.origin) / g.size).floor().as_ivec3()))
@@ -1562,7 +1722,16 @@ impl World {
     /// Un colpo da un punto qualunque contro il primo rigattiere che incontra, per test e prove automatiche.
     pub fn test_shot(&mut self, o: Vec3, d: Vec3, shot: &Shot) -> Option<Hit> {
         let hits = self.hoard.iter().enumerate().filter_map(|(i, h)| h.raycast(o, d, 20.0).map(|r| (i, r)));
-        let (i, (t, hit, ..)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let Some((i, (t, hit, ..))) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0)) else {
+            // nessun Rigattiere sulla linea: tocca allo scorticato più vicino
+            let hits = self.pack.iter().enumerate().filter_map(|(i, f)| f.raycast(o, d, 20.0).map(|r| (i, r)));
+            let (i, (t, hit, ..)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+            let mut out = Out::default();
+            self.pack[i].damage(hit, o + d * t, d, shot, &mut self.rng, &mut out);
+            self.absorb(&mut out);
+            self.ev.append(&mut out.ev);
+            return None;
+        };
         let mut out = Out::default();
         self.hoard[i].damage(hit, o + d * t, d, shot, &mut self.rng, &mut out);
         self.absorb(&mut out);
@@ -1576,6 +1745,14 @@ impl World {
             let who = self.nearest(h.pos);
             let rival = self.rival(h.id, h.pos);
             let target = rival.map_or(self.players[who].pos, |r| r.at.with_y(h.pos.y));
+            if self.asleep(&h.mind, h.pos) && !h.seeking {
+                h.bodies_mut().for_each(|b| b.prev = b.pose);
+                continue;
+            }
+            if rival.is_some() {
+                h.mind.turn(super::mind::Mood::Hunt);
+            }
+            let home = self.grudge(h, who, out);
             let calm = matches!(h.act, Act::Walk) && h.mode == Mode::Fight && h.arms() > 0;
             // la roba si sposta, sparisce, o qualcun altro la prende
             if let Some((l @ Loot::Chunk(id), _)) = h.loot {
@@ -1604,8 +1781,26 @@ impl World {
                 }
                 h.chase = if h.loot.is_some() { 0.5 } else { 0.35 };
             }
-            h.update(DT, target, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
+            let clear = h.sling <= 0.0
+                && h.mind.mood == super::mind::Mood::Hunt
+                && (self.tick + h.id).is_multiple_of(10)
+                && self.sees(h.center() + Vec3::Y * 1.0, target + Vec3::Y * 1.2);
+            h.update(DT, target, home, clear, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            // il ventre striscia: segue il terreno senza scatti
+            h.pos.y += (self.soil.at(h.pos) - h.pos.y) * 0.25;
+            if let Some(b) = h.thrown.take() {
+                // mira dove sarà chi gioca, ma solo a metà: chi corre di lato la evita
+                let p = &self.players[who];
+                let from = b.pose.transform_point(b.grid.centroid());
+                let to = target + Vec3::Y * 0.9;
+                let fly = (flat(to - from).length() / 14.0).max(0.3);
+                let d = to + flat(p.vel) * fly * 0.5 - from;
+                let vel = d / fly + Vec3::Y * 0.5 * 13.0 * fly;
+                let ang = vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 7.0;
+                let id = self.spawn_chunk(b.grid, b.pose, vel, ang, 0);
+                self.flung.push((id, 0.0));
+            }
             match rival {
                 Some(r) => self.betray(r, out),
                 None => self.wound(who, out),

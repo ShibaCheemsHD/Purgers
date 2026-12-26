@@ -7,11 +7,12 @@ pub mod bot;
 pub mod depot;
 pub mod flayed;
 pub mod flea;
+pub mod gait;
 pub mod giant;
 pub mod hoarder;
 pub mod lair;
-pub mod loom;
 pub mod matter;
+pub mod mind;
 pub mod miracle;
 pub mod model;
 pub mod nest;
@@ -20,7 +21,9 @@ pub mod plan;
 pub mod prop;
 pub mod shift;
 pub mod soil;
+pub mod supply;
 pub mod swarm;
+pub mod throat;
 pub mod voxel;
 
 #[cfg(test)]
@@ -50,9 +53,9 @@ const MAX_CHUNKS: usize = 150;
 pub const ARENA: f32 = soil::HALF - 5.0;
 /// I nidi del campo prova: che nido è, dove sta, da che parte guarda l'ingresso.
 pub const NESTS: [(Kind, Vec3, Vec3); 3] = [
-    (Kind::Womb, Vec3::new(0.0, 0.0, -60.0), Vec3::Z),
-    (Kind::Ossuary, Vec3::new(-56.0, 0.0, 26.0), Vec3::X),
-    (Kind::Crypt, Vec3::new(54.0, 0.0, 34.0), Vec3::NEG_X),
+    (Kind::Womb, Vec3::new(0.0, 0.0, -150.0), Vec3::Z),
+    (Kind::Ossuary, Vec3::new(-130.0, 0.0, 110.0), Vec3::X),
+    (Kind::Crypt, Vec3::new(130.0, 0.0, 110.0), Vec3::NEG_X),
 ];
 /// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
 const LIGHT: f32 = 14.0;
@@ -140,6 +143,9 @@ pub enum Snd {
     Flame,
     /// Vapore sotto pressione.
     Steam,
+    /// La pulce che avvisa le altre, e lo scorticato che chiama il branco.
+    Trill,
+    Call,
     /// Zona purificata.
     Bell,
     /// Il montacarichi: motore e catene.
@@ -164,7 +170,10 @@ pub enum Ev {
         hit: bool,
     },
     Sound(Snd, Vec3, f32),
+    /// Un avviso per chi gioca.
     Label(String),
+    /// Che cosa è successo a un nemico preciso: interessa solo nel campo prova.
+    Note(String),
     Severed(Vec3),
     Burst(Vec3),
     Died(Vec3, bool),
@@ -228,6 +237,10 @@ pub enum Ev {
         dir: Vec3,
         deep: f32,
     },
+    /// Raccolte munizioni in questo punto.
+    Supplied(Vec3),
+    /// Grilletto premuto senza più un colpo, neanche di scorta.
+    Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
     /// Colpo d'ala, da dove parte.
@@ -389,6 +402,8 @@ pub struct Input {
     pub dash: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
+    /// Chiama la stazione di rifornimento: appena premuto.
+    pub call: bool,
     /// Tasto destro premuto, qualunque cosa faccia l'arma in mano: serve all'aureola.
     pub right: bool,
     /// Stacca l'aureola dalla testa: appena premuto.
@@ -412,6 +427,8 @@ pub struct Player {
     pub cd: f32,
     pub hp: f32,
     pub since_hurt: f32,
+    /// Verso dove sta chi l'ha colpito per ultimo, in piano; zero se non si sa.
+    pub bite: Vec3,
     pub grounded: bool,
     /// Sta scendendo dal deposito: toccando terra fa un cratere.
     pub drop: bool,
@@ -460,6 +477,8 @@ pub enum Target {
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
+    /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
+    Throat(usize, usize, u32),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -481,6 +500,9 @@ pub struct World {
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
     pub miracles: miracle::Miracles,
+    /// Casse di munizioni, e la stazione che si chiama dal cielo.
+    pub boxes: Vec<supply::Crate>,
+    pub station: supply::Station,
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
@@ -491,6 +513,8 @@ pub struct World {
     pub beacon: Option<Vec3>,
     /// Le lastre del terreno nella fisica.
     floor: Vec<ColliderHandle>,
+    /// Pezzi scagliati dal rigattiere: chi sono e da quanto volano.
+    pub flung: Vec<(u32, f32)>,
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub props: Vec<Prop>,
@@ -549,6 +573,7 @@ impl World {
                     cd: 0.0,
                     hp: 100.0,
                     since_hurt: 99.0,
+                    bite: Vec3::ZERO,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -572,12 +597,15 @@ impl World {
             portals: vec![],
             nests: vec![],
             miracles: Default::default(),
+            boxes: vec![],
+            station: Default::default(),
             shift: None,
             fence: None,
             soil: Soil::default(),
             paths: Default::default(),
             beacon: None,
             floor: vec![],
+            flung: vec![],
             calm: swarm::CALM,
             props: vec![],
             tick: 0,
@@ -723,6 +751,7 @@ impl World {
             }
             p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
             p.since_hurt = 0.0;
+            p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
         }
@@ -736,10 +765,17 @@ impl World {
     /// Il branco: ognuno va per conto suo, ma si spingono e inciampano uno sull'altro.
     fn run_pack(&mut self, out: &mut Out) {
         for i in 0..self.pack.len() {
+            if self.asleep(&self.pack[i].mind, self.pack[i].pos) {
+                self.pack[i].bodies_mut().for_each(|b| b.prev = b.pose);
+                continue;
+            }
             let who = self.nearest(self.pack[i].pos);
             let target = self.players[who].pos;
             let rival = self.rival(self.pack[i].id, self.pack[i].pos);
             let f = &mut self.pack[i];
+            if rival.is_some() {
+                f.order = None;
+            }
             let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
@@ -782,6 +818,7 @@ impl World {
         // i morti sono già passati alla fisica: chi segue può inciamparci
         let fallen: Vec<Vec3> = self.pack.iter().filter(|f| !f.alive).map(|f| f.pos).collect();
         self.kills += fallen.len();
+        fallen.iter().for_each(|p| self.grieve(*p, true));
         let dead: Vec<u32> = self.pack.iter().filter(|f| !f.alive).map(|f| f.id).collect();
         dead.into_iter().for_each(|id| self.alms(id, miracle::ALMS[0]));
         self.pack.retain(|f| f.alive);
@@ -802,8 +839,10 @@ impl World {
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
+            .chain(self.nests.iter().flat_map(|n| &n.throats).flat_map(|t| t.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
+            .chain(&self.station.body)
     }
 
     // ---------------------------------------------------------------- passo
@@ -827,11 +866,15 @@ impl World {
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);
+        self.sense(&mut out);
+        self.lead(&mut out);
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
+        self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
+        self.run_supply(inputs, &mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -1264,6 +1307,13 @@ impl World {
                 best = (t, Target::Hoarder(i, b), n, m);
             }
         }
+        for (i, g) in self.nests.iter().enumerate() {
+            for (k, th) in g.throats.iter().enumerate().filter(|t| t.1.alive) {
+                if let Some((t, id, n, m)) = th.raycast(o, d, best.0) {
+                    best = (t, Target::Throat(i, k, id), n, m);
+                }
+            }
+        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
@@ -1346,7 +1396,12 @@ impl World {
                 heavy,
                 hit: matches!(
                     target,
-                    Target::Flayed(..) | Target::Giant(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
+                    Target::Flayed(..)
+                        | Target::Giant(..)
+                        | Target::Flea(..)
+                        | Target::Hoarder(..)
+                        | Target::Portal(_)
+                        | Target::Throat(..)
                 ),
             });
         }
@@ -1401,9 +1456,15 @@ impl World {
                 }
                 self.portals[i].damage(at, dir, shot, out);
             }
+            Target::Throat(i, k, id) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
+                }
+                self.nests[i].throats[k].damage(id, at, dir, shot, out);
+            }
             Target::Prop(w) => {
                 self.ring(m, at, dir.reflect(n), shot, out);
-                // la carne tesa di un telaio rientra e ondeggia
+                // la carne rientra e ondeggia
                 if shot.heat == 0.0 && matter::of(m).kind == Break::Pulp {
                     let body = self.props[w].body.id;
                     out.ev.push(Ev::Dent { body, at, dir, deep: dent(shot.force) * 1.4 });
@@ -1486,6 +1547,7 @@ impl World {
             f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 6.0 * k) + Vec3::Y * (3.0 + 4.5 * k), &mut self.rng, out);
         }
         self.blast_swarm(at, &BLAST, out);
+        self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
         self.blast_hoard(at, out);
         for p in &mut self.players {
@@ -1494,6 +1556,7 @@ impl World {
                 p.vel += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
                 p.grounded = false;
                 p.since_hurt = 0.0;
+                p.bite = (-d).with_y(0.0).normalize_or_zero();
                 out.ev.push(Ev::Hurt);
             }
         }
@@ -1508,7 +1571,10 @@ impl World {
     }
 
     fn hit_prop(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
-        if self.chisel(w, at, dir, shot, out) {
+        if self.props[w].body.grid.count > miracle::VAST {
+            // i conti su una volta enorme costano: si fanno a colpi raggruppati
+            self.dig(w, at, dir, shot, out);
+        } else if self.chisel(w, at, dir, shot, out) {
             self.settle(w, at, out);
             self.wake(at);
         }
@@ -1592,8 +1658,8 @@ impl World {
     /// Sbriciola i rimasugli rimasti attaccati a una struttura.
     fn trim(&mut self, w: usize, out: &mut Out) {
         let body = &mut self.props[w].body;
-        // le ossa di un telaio vivo hanno la loro resistenza: se si spezzano lo decide lui
-        if self.nests.iter().flat_map(|n| &n.looms).any(|l| l.alive && l.prop == body.id) {
+        // una gola viva ha la sua resistenza: quando cede lo decide lei
+        if self.nests.iter().flat_map(|n| &n.throats).any(|l| l.alive && l.prop == body.id) {
             return;
         }
         let scraps = body.grid.scraps(SCRAP);

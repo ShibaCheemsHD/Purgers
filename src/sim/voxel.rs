@@ -24,7 +24,8 @@ pub mod mat {
     pub const HALO: u8 = 17;
     pub const VISOR: u8 = 18;
     pub const DARK: u8 = 19;
-    // 20 e 21 sono terreno e sassi, solo grafica
+    // 20 è il terreno, solo grafica
+    pub const ROCK: u8 = 21; // roccia viva: massi e spuntoni
     pub const EARTH: u8 = 22; // sabbia: scorre
     pub const CONCRETE: u8 = 23;
     pub const WOOD: u8 = 24; // vena verticale

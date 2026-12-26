@@ -4,6 +4,8 @@
 //! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
 use super::flayed::{along, bend, damp, flat, meat, strands};
+use super::gait::{dice, drift};
+use super::mind::Mind;
 use super::model::{self, add, blend, cap, ell, horn};
 use super::voxel::{Grid, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
@@ -157,6 +159,12 @@ fn shape(b: Bit) -> &'static Grid {
 pub enum Goal {
     /// Stare lì attorno, in cerchio.
     Ring(Vec3),
+    /// Pascolare: saltelli corti, senza guardare chi gioca.
+    Graze(Vec3),
+    /// Arrivarci in fretta, a zig-zag.
+    Dart(Vec3),
+    /// Andare lì e restarci acquattata, a guardare.
+    Lurk(Vec3),
     /// Saltare attraverso la preda.
     Strike,
     /// Impalarsi in quel punto.
@@ -167,6 +175,8 @@ pub enum Goal {
 pub enum Act {
     /// A terra: sceglie il prossimo salto.
     Sit,
+    /// Si alza in punta e trilla per avvisare le altre.
+    Alarm,
     Crouch {
         to: Vec3,
         bite: bool,
@@ -199,6 +209,8 @@ pub struct Flea {
     feet: [Vec3; 2],
     pub act: Act,
     pub t: f32,
+    /// Quante cose ha già fatto: a ogni salto i dadi cambiano.
+    nth: u32,
     pub goal: Goal,
     pub cool: f32,
     wait: f32,
@@ -211,6 +223,11 @@ pub struct Flea {
     pub seed: f32,
     /// Secondi che le restano da statua di sale.
     pub still: f32,
+    pub mind: Mind,
+    /// Sono abbastanza da farsi sotto.
+    pub bold: bool,
+    /// Da che parte va il prossimo salto a zig-zag.
+    zig: f32,
 }
 
 impl Flea {
@@ -221,6 +238,7 @@ impl Flea {
         };
         let bits = BITS.map(|b| Some(make(b)));
         let mut f = Flea {
+            nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,
             join: 0.0,
@@ -246,6 +264,9 @@ impl Flea {
             slot: 0.0,
             seed: rng.f() * 50.0,
             still: 0.0,
+            mind: Mind::default(),
+            bold: false,
+            zig: if rng.f() < 0.5 { -1.0 } else { 1.0 },
         };
         f.feet = [0, 1].map(|k| f.stand(k));
         f.place();
@@ -255,6 +276,7 @@ impl Flea {
     /// Scagliata fuori dal portale.
     pub fn burst_out(&mut self, y: f32, vel: Vec3) {
         (self.y, self.y_v, self.vel) = (y, vel.y, flat(vel));
+        self.mind = Mind::awake();
         self.set(Act::Hop { bite: false });
         self.place();
         self.bodies_mut().for_each(|b| b.prev = b.pose);
@@ -287,12 +309,26 @@ impl Flea {
     pub fn biting(&self) -> bool {
         matches!(self.act, Act::Crouch { bite: true, .. } | Act::Hop { bite: true }) || self.goal == Goal::Strike
     }
+    /// Avvisa le altre, girata verso chi ha visto.
+    pub fn alarm(&mut self, at: Vec3) {
+        let d = flat(at - self.pos);
+        self.yaw = (-d.x).atan2(-d.z);
+        self.set(Act::Alarm);
+    }
+    /// Scarta di `by`, dopo un attimo accucciata: si fa in tempo a spararle.
+    pub fn sidestep(&mut self, by: Vec3) {
+        self.wait = 0.20;
+        self.set(Act::Crouch { to: self.pos + by, bite: false });
+    }
     fn set(&mut self, a: Act) {
         self.act = a;
         self.t = 0.0;
+        self.nth += 1;
     }
     fn stand(&self, k: usize) -> Vec3 {
-        self.pos + Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * rest(k)
+        // non atterra mai due volte con le zampe messe uguali
+        let d = |what| dice(self.id, k, self.nth / 4, what) * 0.055;
+        self.pos + Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * (rest(k) + vec3(d(0), 0.0, d(1)))
     }
 
     // ------------------------------------------------------------------ danni
@@ -412,7 +448,7 @@ impl Flea {
         } else {
             "Pulce senza zampe: si contorce verso di te"
         };
-        out.ev.push(Ev::Label(msg.into()));
+        out.ev.push(Ev::Note(msg.into()));
         self.roll += side(k) * 0.8;
         self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
     }
@@ -537,6 +573,7 @@ impl Flea {
             self.yaw = (-d.x).atan2(-d.z);
         }
         if bite {
+            self.mind.pass = 2.4;
             self.cool = 2.2 + 2.6 * rng.f();
         }
         self.set(Act::Crouch { to: self.pos + d, bite });
@@ -573,12 +610,36 @@ impl Flea {
         let mut tilt = (0.0, if legs == 1 { side(self.has_leg(0) as usize) * 0.45 } else { 0.0 });
 
         match self.act {
+            Act::Alarm => {
+                self.vel *= 1.0 - damp(16.0, dt);
+                high *= 1.45;
+                tilt = (0.35 + 0.10 * (self.t * 44.0).sin(), 0.08 * (self.t * 31.0).sin());
+                if self.t > 0.95 {
+                    self.set(Act::Sit);
+                }
+            }
             Act::Sit => {
                 high += 0.012 * (time * 7.0).sin();
                 self.vel *= 1.0 - damp(16.0, dt);
                 if self.mode == Mode::Fight {
-                    let look = (-to.x).atan2(-to.z);
-                    self.yaw = wrap(self.yaw + wrap(look - self.yaw) * damp(9.0, dt));
+                    let calm = matches!(self.goal, Goal::Graze(_)) && !self.mind.aware();
+                    let to = match self.goal {
+                        Goal::Graze(p) => flat(p - self.pos),
+                        _ => to,
+                    };
+                    if !calm {
+                        let look = flat(player - self.pos);
+                        let look = (-look.x).atan2(-look.z);
+                        self.yaw = wrap(self.yaw + wrap(look - self.yaw) * damp(9.0, dt));
+                    } else if (time * 0.7).fract() < dt * 0.7 {
+                        // un guizzo della testa, di qua o di là
+                        self.yaw = wrap(self.yaw + rng.s() * 1.1);
+                    }
+                    if let Goal::Lurk(p) = self.goal
+                        && flat(p - self.pos).length() < 0.7
+                    {
+                        high *= 0.62;
+                    }
                     if legs == 0 {
                         // senza zampe: scatti di pancia
                         let u = (time * 2.2).fract();
@@ -586,7 +647,7 @@ impl Flea {
                         self.vel = to.normalize_or_zero() * go;
                         tilt = ((time * 14.0).sin() * 0.25, (time * 9.0).sin() * 0.3);
                         high = 0.12;
-                        if to.length() < 0.7 && self.cool < 0.0 {
+                        if !calm && to.length() < 0.7 && self.cool < 0.0 {
                             self.cool = 1.2;
                             out.hurt.push((to.normalize_or_zero() * 0.5, 2.0));
                         }
@@ -598,7 +659,26 @@ impl Flea {
                                 self.aim(t, true, rng);
                                 out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.35));
                             }
-                            Goal::Strike => self.aim(player, false, rng),
+                            // si porta a tiro senza finirgli addosso
+                            Goal::Strike => self.aim(player - to.normalize_or(Vec3::X) * 2.6, false, rng),
+                            Goal::Graze(p) => {
+                                if flat(p - self.pos).length() > 0.3 {
+                                    self.aim(p + vec3(rng.s(), 0.0, rng.s()) * 0.2, false, rng);
+                                    self.wait += 0.3 * rng.f();
+                                }
+                            }
+                            Goal::Lurk(p) => {
+                                if flat(p - self.pos).length() > 0.7 {
+                                    self.aim(p, false, rng);
+                                }
+                            }
+                            Goal::Dart(p) => {
+                                let d = flat(p - self.pos);
+                                self.zig = if rng.f() < 0.8 { -self.zig } else { self.zig };
+                                let a = self.zig * (0.30 + 0.45 * rng.f()) * (d.length() / 5.0).min(1.0);
+                                let go = Quat::from_rotation_y(a) * d;
+                                self.aim(self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f()), false, rng);
+                            }
                             Goal::Stake(p) if flat(p - self.pos).length() < 0.30 => {
                                 self.pos = vec3(p.x, self.pos.y, p.z);
                                 self.vel = Vec3::ZERO; // si pianta qui, non dove scivolava
@@ -620,8 +700,11 @@ impl Flea {
                 }
             }
             Act::Crouch { to, bite } => {
-                high *= 0.52;
-                tilt.0 = 0.18;
+                // si carica: il sedere dondola come a un gatto prima del balzo, e lei affonda sempre di più
+                let u = (self.t / self.wait.max(0.05)).min(1.0);
+                high *= 0.72 - 0.24 * u;
+                tilt.0 = 0.10 + 0.12 * u;
+                tilt.1 += (self.t * 34.0).sin() * 0.13 * u * dice(self.id, 0, self.nth, 20).signum();
                 if self.t > self.wait {
                     let d = flat(to - self.pos);
                     let fly = 0.34 + 0.065 * d.length();
@@ -717,17 +800,27 @@ impl Flea {
         let root = self.pos + Vec3::Y * (self.y + self.high);
         for k in 0..2 {
             let s = side(k);
-            let w = time * 15.0 + k as f32 * 2.2;
+            let d = |what: u32| dice(self.id, k, self.nth, 10 + what);
+            let w = time * (14.0 + 4.0 * d(0)) + k as f32 * 2.2;
+            // le due zampe non si raccolgono e non si stendono mai insieme
+            let loose = vec3(d(1) * 0.05, d(2) * 0.07, d(3) * 0.09);
             let (p, pull) = match self.act {
-                Act::Sit | Act::Crouch { .. } => {
+                Act::Sit | Act::Alarm | Act::Crouch { .. } => {
                     let r = self.stand(k);
                     let off = self.feet[k].distance(r) > 0.10;
+                    // tranquilla, ogni tanto si gratta il dorso con una zampa
+                    let itch = drift(time * 0.8, k as f32 * 3.0 + self.seed) > 0.72;
+                    if itch && self.act == Act::Sit && self.cool > 0.0 && !self.burning {
+                        let p = root + q * vec3(s * 0.20, 0.10 + 0.05 * (time * 34.0).sin(), 0.06);
+                        self.feet[k] += (p - self.feet[k]) * damp(16.0, dt);
+                        continue;
+                    }
                     (if off { r } else { self.feet[k] }, 30.0)
                 }
                 Act::Held => (root + q * vec3(s * 0.15, -0.42 + 0.05 * w.sin(), 0.14 + 0.06 * (w * 0.7).cos()), 14.0),
                 Act::Tumble(_) => (root + q * vec3(s * 0.22, -0.30 + 0.2 * w.sin(), 0.2 * w.cos()), 22.0),
-                _ if self.y_v > 0.6 => (root + q * vec3(s * 0.12, -0.56, 0.44), 26.0),
-                _ => (root + q * vec3(s * 0.17, -0.36, -0.10), 14.0),
+                _ if self.y_v > 0.6 => (root + q * (vec3(s * 0.12, -0.56, 0.44) + loose), 24.0 + 6.0 * d(0)),
+                _ => (root + q * (vec3(s * 0.17, -0.36, -0.10) + loose), 13.0 + 4.0 * d(0)),
             };
             // in volo i piedi viaggiano col corpo
             if self.airborne() {

@@ -16,13 +16,13 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
     w.beacon = Some(spot);
     let nest = &w.nests[k];
     let foe = near(&mut w.pack.iter().map(|f| f.center()).chain(w.hoard.iter().map(|h| h.center())));
-    let loom = near(&mut nest.looms.iter().filter(|s| s.alive).map(|s| s.center()));
+    let throat = near(&mut nest.throats.iter().filter(|s| s.alive).map(|s| s.center()));
     let goal = w.paths.way(p, spot, w.players.len());
-    // un po' ai nemici, un po' ai telai, un po' dove capita: terreno, volta, costole
+    // un po' ai nemici, un po' alle gole, un po' dove capita: terreno, volta, costole
     let any = p + vec3(h(4, 20) * 8.0 - 4.0, h(14, 20) * 4.0 - 0.5, h(5, 20) * 8.0 - 4.0);
     let to = match h(3, 40) {
         r if r < 0.35 => foe,
-        r if r < 0.7 => loom,
+        r if r < 0.7 => throat,
         _ => None,
     };
     let ray_d = (to.unwrap_or(any) - eye).normalize_or(Vec3::NEG_Z);
@@ -47,7 +47,8 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
         heavy: blade && h(12, 60) < 0.4,
         reload: h(10, 1) < 0.004,
         dash: if ring { key(3) } else { h(9, 1) < 0.01 },
-        hand: false,
+        hand: h(19, 1) < 0.02,
+        call: h(20, 1) < 0.002,
         halo: wonder && beat == 0,
         digit: if t % 90 == 5 { 1 + (h(18, 90) * 3.99) as u8 } else { 0 },
         arm,

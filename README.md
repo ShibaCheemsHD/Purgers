@@ -22,7 +22,8 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | Mouse sinistro | spara, o falcia col Raschiatoio |
 | Mouse destro | mira in prima persona; col Raschiatoio si tiene e si rilascia per fare leva |
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
-| E | nel deposito usa ciò che hai davanti, nel turno chiama il montacarichi |
+| T | in turno: chiama dal cielo la stazione che riempie le scorte e cura (la prima dopo un minuto, poi ogni tre); schiaccia chi ci sta sotto |
+| E | nel deposito usa ciò che hai davanti, nel turno apre le casse di munizioni e chiama il montacarichi |
 | Esc | pausa |
 | 8 | campo prova: ricomincia davanti al prossimo nido (grembo, ossario, cripta) |
 | 4 / 5 / 6 / 7 | campo prova: nemici fermi / branco / sciame / rigattiere |
@@ -51,4 +52,4 @@ cargo run -- --prova spari cartella --film 566           # filma: 30 fotogrammi 
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 
-Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Chakra Petch (licenza OFL, in `assets/OFL.txt`).
+Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Jaro (modificato) e Saira Condensed (licenza OFL, in `assets/OFL.txt`).
