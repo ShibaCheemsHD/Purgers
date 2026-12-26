@@ -442,7 +442,7 @@ pub fn plugin(app: &mut App) {
                     for k in 0..big + small {
                         // l'orda arriva tutta da davanti, le centinaia da due lati
                         let side =
-                            if s.name == "orda" || k % 2 == 0 { vec3(-3.0, 0.0, -9.0) } else { vec3(-3.0, 0.0, 36.0) };
+                            if s.name == "orda" || k % 2 == 0 { vec3(-3.0, 0.0, -5.0) } else { vec3(-3.0, 0.0, 36.0) };
                         let a = k as f32 * 2.4;
                         let at = v.sim.soil.on(side + vec3(a.cos(), 0.0, a.sin()) * 1.25 * (k as f32).sqrt());
                         if k < big {
@@ -451,9 +451,7 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flea(at, a, Mode::Fight);
                         }
                     }
-                    if s.name == "centinaia" {
-                        v.sim.rouse();
-                    }
+                    v.sim.rouse();
                 }
                 "caccia" | "feriti" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
@@ -568,6 +566,12 @@ pub fn plugin(app: &mut App) {
                     };
                     let at = Transform::from_translation(from).looking_at(vec3(-3.0, 0.0, 9.0), Vec3::Y);
                     cmd.spawn((lamp, at));
+                }
+                if s.name == "centinaia" {
+                    // la folla riempie quaranta metri: una luce sola e alta li tiene tutti
+                    let sun =
+                        DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 5200.0, ..default() };
+                    cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
                 }
             }
         })
@@ -1561,23 +1565,24 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         "centinaia" => {
             let p = v.sim.players[0].pos;
             let at =
-                Transform::from_translation(p + vec3(9.0, 17.0, 17.0)).looking_at(p + vec3(0.0, 0.0, -2.0), Vec3::Y);
+                Transform::from_translation(p + vec3(7.0, 12.0, 13.0)).looking_at(p + vec3(0.0, 0.0, -1.5), Vec3::Y);
             l.fixed = Some((at, 1.0));
-            v.sim.players[0].hp = 100.0;
+            // conta come si dispongono, non il rosso ai bordi
+            (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
         }
         "orda" => {
-            // chi gioca spara al più vicino, arretra di lato, e ricarica da solo quando è a secco
+            // chi gioca spara al più vicino con mano umana, si sposta di lato e ricarica da solo quando è a secco
             let eye = v.sim.players[0].pos + Vec3::Y * 1.62;
             let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
             if let Some(near) = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))) {
                 let to = l.orda.unwrap_or(near);
-                target = to.lerp(near, 0.16);
+                target = to.lerp(near, 0.07);
                 l.orda = Some(target);
-                fire = f > 70 && target.distance(near) < 1.2;
+                fire = f > 110 && target.distance(near) < 2.0;
             }
             arm = Arm::Boiler;
-            mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), if f > 200 { -0.6 } else { 0.0 });
+            mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), 0.0);
             v.sim.calm = 9.0;
         }
         "caccia" | "feriti" | "sassata" => {
