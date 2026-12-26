@@ -1739,6 +1739,15 @@ impl World {
         Some(hit)
     }
 
+    /// Un colpo in un punto preciso di uno scorticato, per le prove automatiche.
+    pub fn test_wound(&mut self, i: usize, bit: super::flayed::Bit, off: Vec3, d: Vec3, shot: &Shot) {
+        let Some(at) = self.pack.get(i).and_then(|f| f.part(bit)).map(|b| b.pose.transform_point(off)) else { return };
+        let mut out = Out::default();
+        self.pack[i].damage(bit, at, d, shot, &mut self.rng, &mut out);
+        self.absorb(&mut out);
+        self.ev.append(&mut out.ev);
+    }
+
     pub(super) fn run_hoard(&mut self, out: &mut Out) {
         let mut hoard = std::mem::take(&mut self.hoard);
         for h in &mut hoard {

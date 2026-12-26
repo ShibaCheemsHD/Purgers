@@ -23,6 +23,7 @@ mod skin;
 mod style;
 mod suit;
 mod supply;
+mod thin;
 mod tools;
 mod ui;
 
@@ -46,6 +47,7 @@ use rapier3d::prelude::Pose;
 use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
+use thin::Coat;
 
 /// La simulazione più ciò che serve a mostrarla.
 #[derive(Resource)]
@@ -60,7 +62,7 @@ pub struct View {
     shown: HashMap<u32, Shown>,
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
-    twins: HashMap<(usize, usize), Handle<Mesh>>,
+    twins: HashMap<(usize, usize), Coat>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -78,7 +80,9 @@ fn warm() -> Vec<Body> {
 struct Shown {
     root: Entity,
     /// Superfici per blocco e tipo: opaca o vetro.
-    parts: HashMap<(usize, bool), Entity>,
+    parts: HashMap<(usize, bool), (Entity, Coat)>,
+    /// Quale versione si vede: da lontano una più leggera.
+    level: usize,
     /// È una statua di sale?
     salt: bool,
 }
@@ -112,6 +116,8 @@ pub struct Look {
     pub sink: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
+    /// Dove sta mirando il tiratore della scena `orda`.
+    orda: Option<Vec3>,
     recoil: f32,
     trauma: f32,
     jump: bool,
@@ -204,6 +210,7 @@ impl Plugin for ViewPlugin {
             muzzle: None,
             sink: 0.0,
             fixed: None,
+            orda: None,
             recoil: 0.0,
             trauma: 0.0,
             jump: false,
@@ -599,6 +606,8 @@ fn sync(
 ) {
     let view = &mut *view;
     let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
+    // chi mira ingrandisce: da vicino così non si vede il cambio
+    let zoom = 1.0 - 0.28 * look.aim_t;
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     for b in view.sim.bodies().chain(&warm) {
@@ -613,12 +622,13 @@ fn sync(
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
             parts: default(),
+            level: 0,
             salt: false,
         });
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else { &mats.0 };
-            for (_, e) in s.parts.iter().filter(|p| !p.0.1) {
+            for (_, (e, _)) in s.parts.iter().filter(|p| !p.0.1) {
                 cmd.entity(*e).insert(MeshMaterial3d(skin.clone()));
             }
         }
@@ -629,6 +639,15 @@ fn sync(
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
+            let level = thin::level(s.level, mid.distance(eye) * zoom / big);
+            if level != s.level {
+                for (e, coat) in s.parts.values() {
+                    if coat.at(level) != coat.at(s.level) {
+                        cmd.entity(*e).insert(Mesh3d(coat.at(level)));
+                    }
+                }
+                s.level = level;
+            }
         }
     }
     let time = view.sim.time;
@@ -640,7 +659,8 @@ fn sync(
         let key = (f.block, f.glass);
         let mesh = match (f.mesh, f.twin) {
             (Some(m), twin) => {
-                let m = meshes.add(m);
+                let [a, b, c] = f.less;
+                let m = Coat([Some(m), a, b, c].map(|m| m.map(|m| meshes.add(m))));
                 if let Some(t) = twin {
                     view.twins.insert((t, f.block), m.clone());
                 }
@@ -652,21 +672,24 @@ fn sync(
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
         match (mesh, s.parts.get(&key)) {
-            (Some(m), Some(e)) => {
-                cmd.entity(*e).insert(Mesh3d(m));
+            (Some(m), Some((e, _))) => {
+                let e = *e;
+                cmd.entity(e).insert(Mesh3d(m.at(s.level)));
+                s.parts.insert(key, (e, m));
             }
             (Some(m), None) => {
                 let at = Transform::from_translation(-view.shapes[&f.id].home());
-                let mut e = cmd.spawn((Mesh3d(m), at, ChildOf(s.root)));
+                let mut e = cmd.spawn((Mesh3d(m.at(s.level)), at, ChildOf(s.root)));
                 if f.glass {
                     e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
                 } else {
                     e.insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
                 }
-                s.parts.insert(key, e.id());
+                let e = e.id();
+                s.parts.insert(key, (e, m));
             }
             (None, _) => {
-                if let Some(e) = s.parts.remove(&key) {
+                if let Some((e, _)) = s.parts.remove(&key) {
                     cmd.entity(e).despawn();
                 }
             }

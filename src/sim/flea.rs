@@ -226,6 +226,10 @@ pub struct Flea {
     pub mind: Mind,
     /// Sono abbastanza da farsi sotto.
     pub bold: bool,
+    /// In una folla, 0..1: da lontano salta più lungo e aspetta meno.
+    pub rush: f32,
+    /// Come si muove la preda: il morso punta dove sta andando.
+    pub prey: Vec3,
     /// Da che parte va il prossimo salto a zig-zag.
     zig: f32,
     /// Dove è ferma e da quanto: incastrata tra due cose, ne esce con un salto alto.
@@ -269,6 +273,8 @@ impl Flea {
             still: 0.0,
             mind: Mind::default(),
             bold: false,
+            rush: 0.0,
+            prey: Vec3::ZERO,
             zig: if rng.f() < 0.5 { -1.0 } else { 1.0 },
         };
         f.feet = [0, 1].map(|k| f.stand(k));
@@ -658,7 +664,9 @@ impl Flea {
                         match self.goal {
                             Goal::Strike if to.length() < JUMP - 0.6 => {
                                 // punta oltre la preda: la attraversa e atterra dall'altra parte
-                                let t = player + to.normalize_or(Vec3::X) * 1.7;
+                                let ahead = 0.80 * (0.70 + 0.40 * (self.seed * 5.1).sin());
+                                let to = to + self.prey.clamp_length_max(3.6) * ahead;
+                                let t = self.pos + to + to.normalize_or(Vec3::X) * 1.7;
                                 self.aim(t, true, rng);
                                 out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.35));
                             }
@@ -678,9 +686,17 @@ impl Flea {
                             Goal::Dart(p) => {
                                 let d = flat(p - self.pos);
                                 self.zig = if rng.f() < 0.8 { -self.zig } else { self.zig };
-                                let a = self.zig * (0.30 + 0.45 * rng.f()) * (d.length() / 5.0).min(1.0);
+                                let a = self.zig
+                                    * (0.30 + 0.45 * rng.f())
+                                    * (d.length() / 5.0).min(1.0)
+                                    * (1.0 - 0.35 * self.rush);
                                 let go = Quat::from_rotation_y(a) * d;
-                                self.aim(self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f()), false, rng);
+                                self.aim(
+                                    self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f() + 1.5 * self.rush),
+                                    false,
+                                    rng,
+                                );
+                                self.wait *= 1.0 - 0.75 * self.rush;
                             }
                             Goal::Stake(p) if flat(p - self.pos).length() < 0.30 => {
                                 self.pos = vec3(p.x, self.pos.y, p.z);

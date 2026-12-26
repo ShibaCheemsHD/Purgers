@@ -425,6 +425,10 @@ pub struct Flayed {
     pub mind: Mind,
     /// Cosa gli ha detto la testa in questo passo; senza ordini va all'attacco.
     pub order: Option<Order>,
+    /// Passo in più quando carica in mezzo a una folla.
+    pub haste: f32,
+    /// Come si muove la preda: chi arretra camminando non basta più a far mancare il colpo.
+    pub prey: Vec3,
 }
 
 pub(super) fn damp(k: f32, dt: f32) -> f32 {
@@ -496,6 +500,8 @@ impl Flayed {
             still: 0.0,
             mind: Mind::default(),
             order: None,
+            haste: 0.0,
+            prey: Vec3::ZERO,
         };
         for k in 0..6 {
             f.feet[k].left = limb(k).low;
@@ -1169,7 +1175,7 @@ impl Flayed {
         let reach = 0.35 + (1.05 + 0.55 * blades[0].max(blades[1])) * SIZE;
         // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
         let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
-        let top = order.map_or(PACE, |o| o.pace);
+        let top = order.map_or(PACE + self.haste, |o| o.pace);
         let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame))
             * if self.burning { 1.25 } else { 1.0 };
         let mut turn = 3.2 + 3.0 * legs;
@@ -1215,7 +1221,9 @@ impl Flayed {
                 if self.t > COIL {
                     self.set(Act::Leap { hit: false });
                     self.y_v = 4.4;
-                    self.vel = to / dist.max(0.01) * (dist / 0.62).min(8.0);
+                    // punta dove la preda sta andando, chi più chi meno
+                    let to = to + self.prey.clamp_length_max(3.6) * 0.62 * (0.75 + 0.35 * (self.seed * 5.1).sin());
+                    self.vel = (to / 0.62).clamp_length_max(8.0);
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
                 }
             }
@@ -1228,7 +1236,9 @@ impl Flayed {
             }
             Act::Raise(b) => {
                 // continua a venire avanti anche mentre carica il colpo
-                pace *= 0.35;
+                // e se la preda arretra le resta sotto; per scappare bisogna correre, scattare o girargli attorno
+                let flee = self.prey.dot(to / dist.max(0.01)).clamp(0.0, 3.0);
+                pace = pace * 0.35 + flee * 0.85 * legs;
                 gape = 0.85;
                 self.tilt_v.y += 9.0 * dt;
                 if self.t > if b == 0.0 { RAISE.0 } else { RAISE.1 } {
@@ -1549,7 +1559,9 @@ impl Flayed {
                 }
                 Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < BITE + 0.06 => {
                     let far = self.pos
-                        + (self.forward() * (1.62 + 0.08 * d(0)) + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1))) * SIZE;
+                        + (self.forward() * (1.62 + 0.08 * d(0))
+                            + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1)))
+                            * SIZE;
                     Some((vec3(far.x, walls.ground(far) + 0.02, far.z), 42.0))
                 }
                 // resta piantata dov'è entrata, finché non la strappa
@@ -1559,17 +1571,21 @@ impl Flayed {
                 }
                 // a ogni salto le zampe si raccolgono in un altro modo
                 Act::Leap { .. } => {
-                    let p = loose + if is_blade(k) {
-                        vec3(s * 0.42, 0.18, -1.45) * SIZE
-                    } else {
-                        l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE
-                    };
+                    let p = loose
+                        + if is_blade(k) {
+                            vec3(s * 0.42, 0.18, -1.45) * SIZE
+                        } else {
+                            l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE
+                        };
                     Some((root.transform_point(p), 14.0))
                 }
                 Act::Toss(_) | Act::Flipped => {
                     // ognuna annaspa col suo ritmo; quella ferita si muove poco
                     let w = time * (16.0 + 5.0 * d(3)) + f * 1.9;
-                    let p = l.rest + (1.0 - 0.6 * pain) * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22) * SIZE;
+                    let p = l.rest
+                        + (1.0 - 0.6 * pain)
+                            * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22)
+                            * SIZE;
                     Some((root.transform_point(p), 18.0))
                 }
                 Act::Fall(_) => {
@@ -1599,7 +1615,8 @@ impl Flayed {
             // fuori turno si alza solo se ne restano abbastanza a terra
             let off = if lifted < 4 { away } else { away.min(0.9) };
             let air = foot.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
-            let stray = Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
+            let stray =
+                Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
             if let Some(u) = air {
                 if !foot.up {
                     foot.up = true;

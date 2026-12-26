@@ -3,9 +3,9 @@
 use super::flayed::strands;
 use super::lair::{self, Thing};
 use super::model::{add, blend, both, bx, cap, disc, ell, groove, horn, tube};
+use super::prop;
 use super::soil::lump;
 use super::voxel::{Grid, hash3, mat};
-use super::prop;
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -86,16 +86,16 @@ impl Spot {
     /// Chi ci sta di guardia: scorticati, pulci, rigattieri.
     pub fn guards(self, k: usize) -> (usize, usize, usize) {
         match self {
-            Spot::Yard(1) => (0, 4, 1),
-            Spot::Yard(n) => (1 + (k + n) % 3, 4 - (k % 2) * 2, 0),
-            Spot::Cistern => (2, 2, 0),
-            Spot::Pod => (3, 0, 0),
-            Spot::Shrine => (k % 2, 0, 0),
-            Spot::Culvert => (1, 5, 0),
-            Spot::Mast => (0, 0, 1),
-            Spot::Carcass => (0, 6, 0),
-            Spot::Gorge => (1, 0, 0),
-            Spot::Crags => (2, 0, 0),
+            Spot::Yard(1) => (0, 12, 1),
+            Spot::Yard(n) => [(3, 9, 0), (4, 13, 0), (6, 22, 0)][(k + n) % 3],
+            Spot::Cistern => (3, 8, 0),
+            Spot::Pod => (5, 3, 0),
+            Spot::Shrine => (k % 2, 4, 0),
+            Spot::Culvert => (1, 14, 0),
+            Spot::Mast => (0, 6, 1),
+            Spot::Carcass => (0, 18, 0),
+            Spot::Gorge => (3, 6, 0),
+            Spot::Crags => (5, 5, 0),
         }
     }
     /// Le strutture: dove rispetto al centro, girate di quanto, che cosa.
@@ -147,11 +147,9 @@ impl Spot {
                 (vec2(-3.6, 3.0), 2.0, some(Thing::Boulder, 2, 1.0)),
                 (vec2(-2.8, -4.4), 0.3, prop::container()),
             ],
-            Spot::Shrine => vec![
-                (vec2(0.0, 0.0), 0.0, shrine()),
-                (vec2(-5.4, 1.2), 0.3, snag(0)),
-                (vec2(5.2, -2.6), 1.3, snag(1)),
-            ],
+            Spot::Shrine => {
+                vec![(vec2(0.0, 0.0), 0.0, shrine()), (vec2(-5.4, 1.2), 0.3, snag(0)), (vec2(5.2, -2.6), 1.3, snag(1))]
+            }
             Spot::Culvert => vec![
                 (vec2(0.0, 0.0), 0.0, culvert(0)),
                 (vec2(0.6, 4.2), 0.25, culvert(1)),
@@ -213,20 +211,26 @@ pub fn cistern() -> Grid {
             let a = c.y.atan2(c.z);
             let seam = groove((c.x + 0.8).rem_euclid(1.6) - 0.8, 0.05, 0.03);
             let shell = both(skin + seam, -(skin + 0.16));
-            let rip = ell(c, vec3(1.4, 0.5, 1.55), vec3(0.95, 0.62, 0.8)) + 0.16 * (lump(vec2(p.x, p.y) * 2.6, 3) - 0.5);
+            let rip =
+                ell(c, vec3(1.4, 0.5, 1.55), vec3(0.95, 0.62, 0.8)) + 0.16 * (lump(vec2(p.x, p.y) * 2.6, 3) - 0.5);
             let mut o = (if skin < 0.0 { mat::IRON } else { mat::AIR }, both(shell, -rip));
             for x in [-2.6f32, 0.0, 2.6] {
                 // cerchi rivettati
                 let hoop = both(skin - 0.06, (c.x - x).abs() - 0.09);
                 o = add(o, mat::STEEL, both(both(hoop, -(skin + 0.16)), -rip));
-                let foot = both(bx(p, vec3(x, 0.62, 0.0), vec3(0.24, 0.66, 1.35 - 0.2 * p.y.min(1.2)), 0.03), -(skin - 0.02));
+                let foot =
+                    both(bx(p, vec3(x, 0.62, 0.0), vec3(0.24, 0.66, 1.35 - 0.2 * p.y.min(1.2)), 0.03), -(skin - 0.02));
                 if o.1 > 0.0 {
                     o = add(o, mat::CONCRETE, foot);
                 }
             }
             // passo d'uomo in cima, tubo di scarico, fascia
             o = add(o, mat::STEEL, disc(p, vec3(-1.3, 3.78, 0.0), Vec3::Y, 0.42, 0.14, 0.03));
-            o = add(o, mat::STEEL, tube(p, vec3(-3.4, 1.1, 0.0), vec3(-4.0, 0.9, 0.0), vec3(-3.9, -0.1, 0.0), 0.17, 0.17).0);
+            o = add(
+                o,
+                mat::STEEL,
+                tube(p, vec3(-3.4, 1.1, 0.0), vec3(-4.0, 0.9, 0.0), vec3(-3.9, -0.1, 0.0), 0.17, 0.17).0,
+            );
             if o.0 == mat::IRON && (a - 0.2).abs() < 0.10 && c.x.abs() < 2.9 {
                 o.0 = mat::STRIPE;
             }
@@ -326,7 +330,8 @@ pub fn shrine() -> Grid {
             };
             o = add(o, mat::CONCRETE, turned(-1.35, 3.0).min(turned(1.35, 1.9)));
             let ring = vec2(p.x, p.y - 2.75);
-            let arch = both(vec2(ring.length() - 1.35, (p.z + 1.55) * 0.9).length() - 0.30, ring.x + 0.38 - 0.2 * ring.y);
+            let arch =
+                both(vec2(ring.length() - 1.35, (p.z + 1.55) * 0.9).length() - 0.30, ring.x + 0.38 - 0.2 * ring.y);
             let arch = both(arch, 2.6 - p.y);
             o = add(o, mat::CONCRETE, arch);
             // un'aureola d'ottone appesa all'arco
@@ -421,7 +426,19 @@ pub fn snag(seed: u32) -> Grid {
             for k in 0..6 {
                 let b = k as f32 * TAU / 6.0 + h(k, 6);
                 let w = vec3(b.cos(), 0.0, b.sin());
-                d = blend(d, tube(p, w * 0.12 + Vec3::Y * 0.55, w * 0.55 + Vec3::Y * 0.22, w * 1.05 - Vec3::Y * 0.05, 0.17, 0.06).0, 0.10);
+                d = blend(
+                    d,
+                    tube(
+                        p,
+                        w * 0.12 + Vec3::Y * 0.55,
+                        w * 0.55 + Vec3::Y * 0.22,
+                        w * 1.05 - Vec3::Y * 0.05,
+                        0.17,
+                        0.06,
+                    )
+                    .0,
+                    0.10,
+                );
             }
             for k in 0..5 {
                 let o = on(0.42 + 0.12 * k as f32);
@@ -439,4 +456,3 @@ pub fn snag(seed: u32) -> Grid {
         })
     })
 }
-
