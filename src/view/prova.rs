@@ -207,6 +207,11 @@ pub fn from_args() -> Option<Script> {
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
+        // i pezzi dell'interfaccia, uno per immagine, su un verde da togliere (vedi `forge`)
+        "ferri" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..super::forge::LIST.len() as u32 + 3).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 20 + 4 * k).collect()
+        }
         _ => vec![30],
     };
     let end = shots.last().unwrap() + 8;
@@ -422,6 +427,7 @@ pub fn plugin(app: &mut App) {
                         | "effetti"
                         | "angelo"
                         | "figura"
+                        | "ferri"
                         | "moto"
                         | "rotture"
                         | "crolli"
@@ -482,6 +488,70 @@ pub fn plugin(app: &mut App) {
             }
         })
         .add_systems(Last, (tell, capture));
+    // immagini pulite: tutta l'interfaccia resta viva ma non si vede
+    if std::env::args().any(|a| a == "ferri" || a == "--pulito") {
+        app.add_systems(PostUpdate, |mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
+            ui.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+        });
+    }
+    if std::env::args().any(|a| a == "ferri") {
+        app.add_systems(PostStartup, forge).add_systems(PostUpdate, bench);
+    }
+}
+
+/// Appende i pezzi dell'interfaccia, ognuno davanti al suo telo verde.
+fn forge(
+    mut cmd: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut skins: ResMut<Assets<super::skin::Skin>>,
+    mats: Res<super::Mats>,
+) {
+    use super::forge::*;
+    let Some(mut key) = skins.get(&mats.0).cloned() else { return };
+    key.extension.flood(vec3(0.0, 1.0, 0.0));
+    let key = skins.add(key);
+    let sheet = meshes.add(super::mesh::poles(&[(vec3(-4.0, 0.0, 0.0), vec3(4.0, 0.0, 0.0), vec2(0.01, 4.0), 19)]));
+    let one = std::env::args().any(|a| a == "--nido").then(|| nest() as usize);
+    for (k, (_, kind, s)) in LIST.iter().enumerate().filter(|(k, _)| one.is_none_or(|n| n == *k)) {
+        let at = Transform::from_translation(hook(k)).with_scale(Vec3::splat(METRE));
+        let Some(m) = super::mesh::build(&sculpt(*kind, *s), false) else { continue };
+        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), at));
+        let back = Transform::from_translation(hook(k) - Vec3::Z * 0.6);
+        cmd.spawn((Mesh3d(sheet.clone()), MeshMaterial3d(key.clone()), super::style::Bare, back));
+    }
+    for (n, (arm, s, mid)) in GUNS.iter().enumerate() {
+        let c = hook(LIST.len() + n);
+        // di profilo, con la bocca a destra, grande quanto il riquadro
+        let turn = Transform::from_translation(c)
+            .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(if *arm == Arm::Scraper { 1.2 } else { 0.0 }))
+            .with_scale(Vec3::splat(METRE * s.x / mid.1));
+        for g in super::tools::model(*arm) {
+            let Some(m) = super::mesh::build(&g, false) else { continue };
+            let at = turn * Transform::from_translation(-mid.0);
+            cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), at));
+        }
+        let back = Transform::from_translation(c - Vec3::Z * 1.0);
+        cmd.spawn((Mesh3d(sheet.clone()), MeshMaterial3d(key.clone()), super::style::Bare, back));
+    }
+}
+/// Luce da banco: di taglio dall'alto a sinistra, un filo di freddo da destra, niente nebbia né grana.
+fn bench(
+    mut lamps: Query<(&super::style::Lamp, &mut DirectionalLight, &mut Transform)>,
+    cam: Single<(&mut DistanceFog, &mut bevy::post_process::bloom::Bloom, &mut super::style::Finish), With<super::Cam>>,
+) {
+    for (l, mut d, mut t) in &mut lamps {
+        let (lux, c, from) = if l.0 == 0 {
+            (6_500.0, Color::srgb(1.0, 0.90, 0.74), vec3(-5.0, 7.0, 6.5))
+        } else {
+            (1_600.0, Color::srgb(0.55, 0.85, 0.80), vec3(7.0, -1.0, 3.0))
+        };
+        (d.illuminance, d.color) = (lux, c);
+        *t = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+    }
+    let (mut fog, mut glow, mut finish) = cam.into_inner();
+    fog.falloff = FogFalloff::Exponential { density: 0.0 };
+    glow.intensity = 0.0;
+    (finish.dial.y, finish.dial.z) = (0.0, 0.0);
 }
 
 /// Il centro di una stanza rispetto al centro del nido.
@@ -1216,6 +1286,17 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 let c = c + Vec3::Y * if clip == 8 { 0.9 } else { 0.55 };
                 l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.80));
             }
+        }
+        "ferri" => {
+            let k = (f.saturating_sub(17) as usize / 4).min(super::forge::LIST.len() + 2);
+            let c = super::forge::hook(k);
+            // dopo i pezzi vengono le tre armi
+            let s = super::forge::LIST.get(k).map_or(super::forge::GUNS[k.saturating_sub(super::forge::LIST.len()).min(2)].1, |l| l.2);
+            // da lontano e con poco angolo, così il pezzo si vede quasi piatto; il riquadro è sempre di 16:9
+            let tall = (s.y + 2.0 * super::forge::EDGE).max((s.x + 2.0 * super::forge::EDGE) * 9.0 / 16.0);
+            let (fov, tall) = (0.30f32, tall * super::forge::METRE);
+            let away = tall * 0.5 / (fov * 0.5).tan();
+            l.fixed = Some((Transform::from_translation(c + Vec3::Z * away).looking_at(c, Vec3::Y), fov));
         }
         "figura" => {
             let p = &v.sim.players[0];

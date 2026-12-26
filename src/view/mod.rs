@@ -4,6 +4,7 @@ mod audio;
 mod chart;
 mod dent;
 mod flow;
+mod forge;
 mod fx;
 mod hud;
 mod icons;
