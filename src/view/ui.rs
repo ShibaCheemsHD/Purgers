@@ -3,6 +3,7 @@
 //! Le superfici sono pezzi veri dell'angelo, scolpiti in `forge.rs`. Ogni materia dice una cosa: smalto = si legge,
 //! stola arancio = ciò che conta adesso, cuoio = il fondo, ottone e fuoco = ciò che si consuma.
 use super::icons::{self, Icon};
+use crate::sim::deck::{Print, Wonder};
 use crate::sim::miracle::{Element, Gift, Piece, Plague};
 use crate::sim::nest::Kind;
 use crate::sim::{Arm, miracle::Role};
@@ -45,9 +46,13 @@ pub struct Panel {
     #[texture(1)]
     #[sampler(2)]
     pub ferri: Handle<Image>,
+    #[texture(3)]
+    pub segni: Handle<Image>,
 }
 /// Il foglio dei pezzi, caricato da `Kit`.
 const FERRI: Handle<Image> = uuid_handle!("5b0c1c5e-3a0f-4c58-9d0e-6f0a7e2b9d41");
+/// Le figure dei miracoli, nell'ordine di `deck::CARDS`.
+const SEGNI: Handle<Image> = uuid_handle!("0d9a7f43-52c6-4f0e-8a5b-2c1f6e93b7d8");
 impl UiMaterial for Panel {
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/panel.wesl".into()
@@ -73,6 +78,8 @@ enum Form {
     Pipes,
     Rod,
     Sash,
+    Figure,
+    Print,
 }
 impl Panel {
     fn of(f: Form, base: Color, thick: f32, glow: Color) -> Panel {
@@ -82,6 +89,7 @@ impl Panel {
             dial: vec4(f as u8 as f32, 0.0, 0.0, 0.0),
             more: Vec4::ZERO,
             ferri: FERRI,
+            segni: SEGNI,
         }
     }
     /// Cuoio: il fondo su cui si scrive chiaro. Grande, è un grembiule cucito.
@@ -113,6 +121,23 @@ impl Panel {
     /// Una canna d'organo per caricatore.
     pub fn pipes() -> Panel {
         Panel::of(Form::Pipes, IRON, 1.0, LAMP)
+    }
+    /// La figura di un miracolo: la sagoma color `ink`, la forza che agisce color `force`.
+    pub fn figure(w: Wonder, ink: Color, force: Color) -> Panel {
+        Panel::of(Form::Figure, ink, 1.0, force).level(w as u8 as f32)
+    }
+    /// Il segno che un miracolo lascia, visto dall'alto e in scala.
+    pub fn print(p: Print) -> Panel {
+        let (kind, a, b) = match p {
+            Print::Groove(l, w) => (0.0, l, w),
+            Print::Crater(r) => (1.0, r * 2.0, r * 2.0),
+            Print::Cone(l, w) => (2.0, l, w),
+            Print::Wall(w, d) => (3.0, w, d),
+            Print::Cross(l) => (4.0, l * 2.0, l * 2.0),
+        };
+        let mut p = Panel::of(Form::Print, COAL, 1.0, RUST);
+        (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);
+        p
     }
     pub fn furnace() -> Panel {
         Panel::of(Form::Furnace, Color::srgb(0.62, 0.58, 0.50), 1.0, LAMP)
@@ -161,6 +186,7 @@ pub fn alter(all: &mut Assets<Panel>, h: &Handle<Panel>, f: impl FnOnce(&mut Pan
     }
 }
 
+const SIGNS: &[u8] = include_bytes!("../../assets/segni.png");
 /// Caratteri e segni pronti.
 #[derive(Resource, Clone)]
 pub struct Kit {
@@ -174,10 +200,11 @@ impl FromWorld for Kit {
         let head = fonts.add(Font::from_bytes(include_bytes!("../../assets/Purgers.ttf").to_vec()));
         let body = fonts.add(Font::from_bytes(include_bytes!("../../assets/Grenze-SemiBold.ttf").to_vec()));
         let mut images = w.resource_mut::<Assets<Image>>();
-        let png = include_bytes!("../../assets/ferri.png");
-        let kind = ImageType::Extension("png");
-        let ferri = Image::from_buffer(png, kind, default(), true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD);
-        images.insert(&FERRI, ferri.expect("il foglio dei pezzi è dentro l'eseguibile")).expect("maniglia fissa");
+        for (at, png, srgb) in [(&FERRI, &include_bytes!("../../assets/ferri.png")[..], true), (&SEGNI, SIGNS, false)] {
+            let kind = ImageType::Extension("png");
+            let i = Image::from_buffer(png, kind, default(), srgb, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD);
+            images.insert(at, i.expect("i disegni sono dentro l'eseguibile")).expect("maniglia fissa");
+        }
         let icons = icons::every().map(|i| images.add(sheet(icons::raster(i, 96), 96))).collect();
         Kit { head, body, icons }
     }
@@ -353,4 +380,15 @@ pub fn row(gap: f32) -> Node {
 }
 pub fn column(gap: f32) -> Node {
     Node { row_gap: px(gap), flex_direction: FlexDirection::Column, ..default() }
+}
+/// Una scatola di misura fissa col contenuto in mezzo.
+pub fn middle(w: f32, h: f32) -> Node {
+    Node {
+        width: px(w),
+        height: px(h),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
 }

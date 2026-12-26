@@ -686,7 +686,7 @@ fn place(sim: &Sim, n: usize, k: usize) -> Vec3 {
 }
 
 /// I fogli della scena `schermate`, con la voce scelta e il posto del banco.
-const SHEETS: [(Sheet, usize, usize); 12] = [
+const SHEETS: [(Sheet, usize, usize); 18] = [
     (Sheet::Main, 0, 2),
     (Sheet::Options, 1, 2),
     (Sheet::Keys, 4, 2),
@@ -698,6 +698,13 @@ const SHEETS: [(Sheet, usize, usize); 12] = [
     (Sheet::Pause, 2, 2),
     (Sheet::Sure(Ask::Leave), 0, 2),
     (Sheet::Sure(Ask::Reset), 1, 2),
+    // il posto qui è il miracolo della pagina
+    (Sheet::Wonders, 0, 0),
+    (Sheet::Wonders, 7, 0),
+    (Sheet::Wonder, 0, 0),
+    (Sheet::Wonder, 2, 3),
+    (Sheet::Wonder, 1, 2),
+    (Sheet::Wonder, 5, 8),
     (Sheet::Report, 0, 2),
 ];
 
@@ -733,6 +740,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 flow.go(stage);
             }
             flow.slot = slot;
+            flow.card = crate::sim::deck::CARDS[slot].wonder;
             flow.tally = Some(Tally {
                 end: End::Left,
                 pure: 2,

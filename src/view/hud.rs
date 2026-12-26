@@ -5,7 +5,7 @@ use super::chart::{self, Place, nest_name};
 use super::flow::{Flow, Stage};
 use super::icons::Icon;
 use super::opts::{DOS, Do, Opts};
-use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, row};
+use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, middle, row};
 use super::{Cam, Look, View};
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::depot::Stop;
@@ -277,17 +277,6 @@ impl Build<'_> {
     /// Un tasto disegnato sullo smalto.
     fn dark_key(&mut self, p: &mut ChildSpawnerCommands, name: &str, size: f32) {
         self.kit.key(p, self.panels, name, size, COAL);
-    }
-}
-/// Una scatola di misura fissa col contenuto in mezzo.
-fn middle(w: f32, h: f32) -> Node {
-    Node {
-        width: px(w),
-        height: px(h),
-        flex_shrink: 0.0,
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..default()
     }
 }
 fn full() -> Node {

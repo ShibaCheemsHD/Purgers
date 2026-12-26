@@ -19,6 +19,7 @@ struct Panel {
 @group(1) @binding(0) var<uniform> panel: Panel;
 @group(1) @binding(1) var ferri: texture_2d<f32>;
 @group(1) @binding(2) var smp: sampler;
+@group(1) @binding(3) var segni: texture_2d<f32>;
 
 // dove sta ogni pezzo nel foglio: angolo e misura in pixel, due per ogni unità di schermo (li stampa `tools/ferri.py`)
 const SHEET: vec2<f32> = vec2<f32>(2048.0, 1468.0);
@@ -335,6 +336,58 @@ fn compass(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     return over(out, vec4<f32>(1.0, 0.42, 0.05, nib));
 }
 
+// ---- la figura di un miracolo: rosso = la sagoma, verde = la forza
+fn figure(p: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
+    let q = clamp(p / size, vec2<f32>(0.004), vec2<f32>(0.996));
+    let t = textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, q.y), 0.0);
+    return over(vec4<f32>(panel.base.rgb, t.r * panel.base.a), vec4<f32>(panel.glow.rgb, t.g * panel.base.a));
+}
+
+// ---- il segno a terra visto dall'alto, a inchiostro: dial.y che forma, dial.z e dial.w le sue misure in metri
+fn footprint(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    // sempre 48 metri di zona nel riquadro: si confrontano a occhio l'uno con l'altro
+    let m = 48.0 / size.x;
+    let q = (p - size * vec2<f32>(0.5, 0.46)) * m;
+    let a = panel.dial.z;
+    let b = panel.dial.w;
+    let kind = panel.dial.y;
+    let c = 0.819;
+    let s = 0.574;
+    // di sbieco: gli assi del segno
+    let r = vec2<f32>(q.x * c - q.y * s, q.x * s + q.y * c);
+    var d = 0.0;
+    var lines = 0.0;
+    if (kind < 0.5) {
+        let bend = r.y - sin(r.x * 0.13) * 1.6;
+        d = length(vec2<f32>(max(abs(r.x) - a * 0.5 + b * 0.5, 0.0), bend)) - b * 0.5;
+        lines = bend / 1.3;
+    } else if (kind < 1.5) {
+        d = length(q) - a * 0.5 + 0.5 * sin(atan2(q.y, q.x) * 7.0);
+        lines = length(q) / 2.1;
+    } else if (kind < 2.5) {
+        let x = r.x + a * 0.5;
+        d = max(max(length(vec2<f32>(x, r.y)) - a, abs(r.y) - 0.8 - x / a * b * 0.5), -x);
+        lines = length(vec2<f32>(x, r.y)) / 3.0;
+    } else if (kind < 3.5) {
+        d = max(abs(r.x) - a * 0.5, abs(r.y) - b * 0.5 * (1.0 - 0.55 * (r.x / a + 0.5)));
+        lines = r.x / 1.6;
+    } else {
+        let w = vec2<f32>(max(abs(r.x), abs(r.y)), min(abs(r.x), abs(r.y)));
+        d = max(w.x - a * 0.5, w.y - 0.5 - w.x * 0.09);
+        lines = w.x / 2.4;
+    }
+    let edge = m * 1.3 * u;
+    var o = vec4<f32>(panel.base.rgb, 0.16 * on(d / m));
+    let stripe = abs(fract(lines) - 0.5) * 2.0;
+    o = over(o, vec4<f32>(panel.base.rgb, 0.62 * on(d / m) * smoothstep(0.62, 0.78, stripe)));
+    o = over(o, vec4<f32>(panel.base.rgb, on((abs(d) - edge) / m)));
+    // la scala: dieci metri
+    let k = p - vec2<f32>(size.x - 10.0 / m - 8.0 * u, size.y - 9.0 * u);
+    let long = 10.0 / m;
+    let bar = max(max(-k.x, k.x - long), min(abs(k.y), max(min(abs(k.x), abs(k.x - long)), abs(k.y) - 5.0 * u))) - 1.2 * u;
+    return over(o, vec4<f32>(panel.glow.rgb, on(bar)));
+}
+
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     // un'unità è un pixel su una finestra alta 900
@@ -356,7 +409,9 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         case 9: { out = arc(p, size, u); }
         case 10: { out = pipes(p, size, u); }
         case 11: { out = slice(STECCA, p, size, STECCA.w / size.y, vec2<f32>(90.0, 40.0), vec2<f32>(90.0, 40.0)); }
-        default: { out = sash(p, size, panel.dial.y); }
+        case 12: { out = sash(p, size, panel.dial.y); }
+        case 13: { out = figure(p, size); }
+        default: { out = footprint(p, size, u); }
     }
     return out;
 }

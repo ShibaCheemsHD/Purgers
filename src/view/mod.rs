@@ -1,5 +1,6 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
+mod bench;
 mod burst;
 mod chart;
 mod dent;

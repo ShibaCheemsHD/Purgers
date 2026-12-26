@@ -1,6 +1,6 @@
 //! I fogli che si aprono sopra al gioco: menu, pausa, opzioni, comandi, tavolo della zona, rastrelliera, banco dei
 //! miracoli, rapporto. Qui si disegnano; cosa fa ogni voce lo decide `flow.rs`.
-use super::chart;
+use super::{bench, chart};
 use super::flow::{Act, Ask, Flow, Sheet, Stage};
 use super::hud::Chart;
 use super::icons::Icon;
@@ -45,28 +45,29 @@ pub fn setup(mut cmd: Commands) {
         .insert(GlobalZIndex(20));
 }
 
-struct Leaf<'a> {
-    kit: Kit,
+/// Il foglio che si sta disegnando.
+pub struct Leaf<'a> {
+    pub kit: Kit,
     panels: &'a mut Assets<Panel>,
     acts: Vec<Act>,
-    flow: &'a Flow,
-    opts: &'a Opts,
+    pub flow: &'a Flow,
+    pub opts: &'a Opts,
 }
 impl Leaf<'_> {
-    fn skin(&mut self, p: Panel) -> MaterialNode<Panel> {
+    pub fn skin(&mut self, p: Panel) -> MaterialNode<Panel> {
         MaterialNode(self.panels.add(p))
     }
-    fn head(&self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, c: Color) {
+    pub fn head(&self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, c: Color) {
         p.spawn((self.kit.head(s, size, c), ui::shade()));
     }
-    fn say(&self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, c: Color) {
+    pub fn say(&self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, c: Color) {
         p.spawn(self.kit.say(s, size, c));
     }
-    fn key(&mut self, p: &mut ChildSpawnerCommands, s: &str, size: f32) {
+    pub fn key(&mut self, p: &mut ChildSpawnerCommands, s: &str, size: f32) {
         self.kit.key(p, self.panels, s, size, BONE);
     }
     /// Un foglio di cuoio appeso alla sua stecca d'ottone.
-    fn plate(
+    pub fn plate(
         &mut self,
         p: &mut ChildSpawnerCommands,
         node: Node,
@@ -80,7 +81,7 @@ impl Leaf<'_> {
         });
     }
     /// Un titolo sulla stola, che sporge dal foglio a sinistra.
-    fn sash(&mut self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, out: f32) {
+    pub fn sash(&mut self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, out: f32) {
         let skin = self.skin(Panel::sash());
         let node = Node {
             height: px(size * 1.9),
@@ -95,7 +96,7 @@ impl Leaf<'_> {
     }
     /// Una voce che si può scegliere: con `thick` 1 è una targhetta di smalto, con 0 si vede solo da scelta. `rest` è
     /// quanto resta accesa quando non lo è.
-    fn hot(
+    pub fn hot(
         &mut self,
         p: &mut ChildSpawnerCommands,
         act: Act,
@@ -110,19 +111,19 @@ impl Leaf<'_> {
         let skin = self.skin(Panel::sign(thick).lit(if on { 1.0 } else { rest }));
         p.spawn((Row { k, rest }, skin, node)).with_children(|c| f(self, c, k));
     }
-    fn dyed(&self, k: usize, c: Color) -> (Dye, Color) {
+    pub fn dyed(&self, k: usize, c: Color) -> (Dye, Color) {
         (Dye(k, c), if k == self.flow.pick { COAL } else { c })
     }
-    fn hot_head(&self, p: &mut ChildSpawnerCommands, k: usize, s: impl Into<String>, size: f32, c: Color) {
+    pub fn hot_head(&self, p: &mut ChildSpawnerCommands, k: usize, s: impl Into<String>, size: f32, c: Color) {
         let (dye, now) = self.dyed(k, c);
         p.spawn((dye, self.kit.head(s, size, now)));
     }
-    fn hot_say(&self, p: &mut ChildSpawnerCommands, k: usize, s: impl Into<String>, size: f32, c: Color) {
+    pub fn hot_say(&self, p: &mut ChildSpawnerCommands, k: usize, s: impl Into<String>, size: f32, c: Color) {
         let (dye, now) = self.dyed(k, c);
         p.spawn((dye, self.kit.say(s, size, now)));
     }
     /// Un pulsante con una scritta.
-    fn button(&mut self, p: &mut ChildSpawnerCommands, act: Act, s: &str, size: f32) {
+    pub fn button(&mut self, p: &mut ChildSpawnerCommands, act: Act, s: &str, size: f32) {
         let node = Node {
             padding: UiRect::new(px(size * 0.7), px(size * 0.8), px(size * 0.26), px(size * 0.34)),
             align_self: AlignSelf::Start,
@@ -131,7 +132,7 @@ impl Leaf<'_> {
         self.hot(p, act, node, 1.0, 0.0, |l, p, k| l.hot_head(p, k, s, size, COAL));
     }
     /// In fondo al foglio: che tasti servono.
-    fn foot(&mut self, p: &mut ChildSpawnerCommands, all: &[(&str, &str)]) {
+    pub fn foot(&mut self, p: &mut ChildSpawnerCommands, all: &[(&str, &str)]) {
         p.spawn(row(8.0)).with_children(|p| {
             for (key, what) in all {
                 self.key(p, key, 23.0);
@@ -139,7 +140,7 @@ impl Leaf<'_> {
             }
         });
     }
-    fn hint(&self, p: &mut ChildSpawnerCommands, k: usize, size: f32, c: Color) {
+    pub fn hint(&self, p: &mut ChildSpawnerCommands, k: usize, size: f32, c: Color) {
         let s = explain(self.acts.get(self.flow.pick), self.flow, self.opts);
         if k == 0 {
             p.spawn((Hint(k), self.kit.head(s[k].clone(), size, c)));
@@ -233,7 +234,11 @@ fn clock(t: f32) -> String {
 fn page(cmd: &mut Commands, l: &mut Leaf, chart: &Chart, t: f32) {
     let sheet = l.flow.sheet;
     // il deposito resta in vista dietro al menu; altrove si scurisce, perché ciò che si legge venga prima
-    let dark = if sheet == Sheet::Main { 0.0 } else { 0.66 };
+    let dark = match sheet {
+        Sheet::Main => 0.0,
+        Sheet::Wonders | Sheet::Wonder => 0.80,
+        _ => 0.66,
+    };
     let node = Node {
         width: percent(100),
         height: percent(100),
@@ -253,6 +258,8 @@ fn page(cmd: &mut Commands, l: &mut Leaf, chart: &Chart, t: f32) {
             Sheet::Sure(a) => sure(l, p, a),
             Sheet::Report => report(l, p),
             Sheet::Altar => altar(l, p),
+            Sheet::Wonders => bench::all(l, p),
+            Sheet::Wonder => bench::one(l, p),
             Sheet::Table => table(l, p, chart),
             Sheet::Rack => rack(l, p),
             Sheet::None => {}
