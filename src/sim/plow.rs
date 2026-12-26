@@ -181,6 +181,7 @@ impl World {
             let d = flat(c - at);
             d.dot(across).abs() < HALF + w && d.dot(dir).abs() < g + w + 0.1 && (c.y - at.y).abs() < 1.7
         };
+        self.prick(|c| hits(c, 0.35).then_some((1.0, dir)), out);
         for k in 0..self.fleas.len() {
             if self.fleas[k].alive && hits(self.fleas[k].center(), 0.35) {
                 // la carne lo ingrossa e lo fa andare più lontano
@@ -239,6 +240,7 @@ impl World {
         out.ev.push(Ev::Splat { at: r.at, load: r.load });
         let away = |c: Vec3| flat(c - r.at).normalize_or(r.dir);
         let feel = |c: Vec3| (1.0 - (c - r.at).length() / far).max(0.0);
+        self.prick(|c| (feel(c) > 0.2).then(|| (1.0, away(c))), out);
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];
             let q = feel(f.center());

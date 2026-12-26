@@ -3,6 +3,7 @@
 //! Ogni pezzo parte dai punti lasciati da quello prima e ne lascia di nuovi: `plan` lo calcola senza toccare
 //! niente. Si lanciano con l'aureola: lascia la testa, si stringe sul mirino, e il tasto premuto nell'istante in
 //! cui si chiude decide quale cartuccia parte e quanto è forte.
+use super::deck::{Deck, Wonder};
 use super::flayed::flat;
 use super::giant::Giant;
 use super::voxel::{Grid, hash3, mat};
@@ -491,6 +492,8 @@ impl Loadout {
 #[derive(Clone, Copy)]
 pub struct Halo {
     pub set: Loadout,
+    /// I quattro miracoli giganti scelti prima di partire: se ci sono, valgono al posto delle cartucce.
+    pub deck: Option<Deck>,
     /// Quanta Grazia resta, da 0 a `GRACE`.
     pub grace: f32,
     /// Secondi che mancano a ogni cartuccia.
@@ -507,13 +510,25 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (keys, mute) = ([false; ROUNDS], false);
-        Halo { set: Loadout::default(), grace: GRACE, wait: [0.0; ROUNDS], open: None, last: None, keys, mute }
+        Halo { set: Loadout::default(), deck: None, grace: GRACE, wait: [0.0; ROUNDS], open: None, last: None, keys, mute }
     }
 }
 impl Halo {
     /// Carica, e con abbastanza Grazia.
     pub fn ready(&self, k: usize) -> bool {
-        self.wait[k] <= 0.0 && self.grace >= self.set.cost(k)
+        self.wait[k] <= 0.0 && self.grace >= self.cost(k)
+    }
+    /// Grazia che consuma il posto `k`, e secondi per riaverlo.
+    pub fn cost(&self, k: usize) -> f32 {
+        self.deck.map_or_else(|| self.set.cost(k), |d| d.0[k].card().cost)
+    }
+    pub fn rest(&self, k: usize) -> f32 {
+        self.deck.map_or_else(|| self.set.wait(k), |d| d.0[k].card().wait)
+    }
+    fn pay(&mut self, k: usize, full: bool) {
+        self.wait[k] = self.rest(k);
+        self.grace -= self.cost(k) * if full { 1.0 - REFUND } else { 1.0 };
+        (self.open, self.last, self.mute) = (None, Some((k, full, 0.0)), true);
     }
     /// I clic sono dell'aureola: è aperta, o quello che l'ha chiusa è ancora giù.
     pub fn busy(&self) -> bool {
@@ -983,6 +998,7 @@ pub enum Sign {
 enum Who {
     Flayed(usize),
     Flea(usize),
+    Otre(usize),
     Hoarder(usize),
     Giant(usize),
 }
@@ -1141,30 +1157,34 @@ impl World {
         let hoard = hoard.map(|(i, h)| Foe { id: h.id, who: Who::Hoarder(i), at: h.center(), r: 1.1 });
         let giants = self.miracles.giants.iter().enumerate().filter(|g| g.1.f.alive);
         let giants = giants.map(|(i, g)| Foe { id: g.f.id, who: Who::Giant(i), at: g.center(), r: 0.55 * g.k });
-        pack.chain(fleas).chain(hoard).chain(giants).collect()
+        let otri = self.otri.iter().enumerate().filter(|o| o.1.alive);
+        let otri = otri.map(|(i, o)| Foe { id: o.id, who: Who::Otre(i), at: o.center(), r: o.girth() });
+        pack.chain(fleas).chain(otri).chain(hoard).chain(giants).collect()
     }
-    fn foe(&self, id: u32) -> Option<Foe> {
+    pub(super) fn foe(&self, id: u32) -> Option<Foe> {
         self.foes().into_iter().find(|f| f.id == id)
     }
 
     /// Toglie vita: 1 è quanto basta a uno scorticato intero.
-    fn harm(&mut self, foe: Foe, by: f32, dir: Vec3, force: f32, out: &mut Out) {
+    pub(super) fn harm(&mut self, foe: Foe, by: f32, dir: Vec3, force: f32, out: &mut Out) {
         let r = &mut self.rng;
         match foe.who {
             Who::Flayed(i) => self.pack[i].smite(by, dir, force, r, out),
             Who::Flea(i) if force > 3.0 => self.fleas[i].pulp(dir, force, r, out),
             Who::Flea(i) => self.fleas[i].die(dir, force.max(2.0), r, out),
+            Who::Otre(i) => self.otri[i].smite(by * 3.0, dir, force, r, out),
             Who::Hoarder(i) => self.hoard[i].smite(by * 0.3, dir, force, r, out),
             Who::Giant(i) => self.miracles.giants[i].inside(out, |f, out| f.smite(by, dir, force, r, out)),
         }
     }
-    fn fling(&mut self, foe: Foe, v: Vec3, out: &mut Out) {
+    pub(super) fn fling(&mut self, foe: Foe, v: Vec3, out: &mut Out) {
         let r = &mut self.rng;
         match foe.who {
             Who::Flayed(i) if v.y > 2.0 && self.pack[i].still <= 0.0 => self.pack[i].toss(v, r, out),
             Who::Flayed(i) => self.pack[i].shove(v),
             Who::Flea(i) if !self.fleas[i].held() && self.fleas[i].still <= 0.0 => self.fleas[i].toss(v, r),
             Who::Flea(_) => {}
+            Who::Otre(i) => self.otri[i].vel += v,
             Who::Hoarder(i) => self.hoard[i].shove(v * 0.6),
             Who::Giant(i) => self.miracles.giants[i].f.shove(v * 0.15),
         }
@@ -1173,6 +1193,8 @@ impl World {
         match foe.who {
             Who::Flayed(i) => self.pack[i].light(),
             Who::Flea(i) => self.fleas[i].ignite(out),
+            // il fuoco e il sale lo fanno scoppiare subito: è solo pelle
+            Who::Otre(i) => self.otri[i].die(Vec3::Y, 2.0, &mut self.rng, out),
             Who::Hoarder(i) => self.hoard[i].light(),
             Who::Giant(i) => self.miracles.giants[i].f.light(),
         }
@@ -1182,6 +1204,7 @@ impl World {
         match foe.who {
             Who::Flayed(i) => self.pack[i].petrify(secs),
             Who::Flea(i) => self.fleas[i].petrify(secs),
+            Who::Otre(i) => self.otri[i].pool = 0.01,
             Who::Hoarder(i) => self.hoard[i].petrify(secs),
             Who::Giant(i) => self.miracles.giants[i].f.petrify(secs * 0.5),
         }
@@ -1232,6 +1255,9 @@ impl World {
     }
     /// Il tasto `k` premuto mentre l'aureola si stringe, `t` secondi dopo Q.
     fn launch(&mut self, i: usize, k: usize, t: f32, inp: &Input, out: &mut Out) {
+        if let Some(deck) = self.players[i].halo.deck {
+            return self.summon(i, k, deck.0[k], Halo::on_time(t), inp, out);
+        }
         let role = ROLES[k];
         let me = self.players[i].pos;
         let sight = self.sight(i, inp).or_else(|| {
@@ -1245,9 +1271,7 @@ impl World {
             return self.sign(Sign::Empty(k), out);
         };
         let full = Halo::on_time(t);
-        h.wait[k] = h.set.wait(k);
-        h.grace -= h.set.cost(k) * if full { 1.0 - REFUND } else { 1.0 };
-        (h.open, h.last, h.mute) = (None, Some((k, full, 0.0)), true);
+        h.pay(k, full);
         let (el, plague) = (h.set.element(k), h.set.rounds[k].plague);
         self.miracles.casts.push(Cast {
             who: i,
@@ -1265,6 +1289,26 @@ impl World {
             blocks: 0,
             flock: vec![],
         });
+        self.sign(Sign::Cast { player: i, full }, out);
+    }
+
+    /// Chiama un miracolo gigante. A tempo rende parte della Grazia; la forza è sempre quella.
+    fn summon(&mut self, i: usize, k: usize, w: Wonder, full: bool, inp: &Input, out: &mut Out) {
+        let me = self.players[i].pos;
+        let done = self.players[i].halo.ready(k)
+            && match w {
+                Wonder::Hand => self.sight(i, inp).is_some_and(|(at, _)| self.call_hand(i, at)),
+                // zampilla un passo avanti, o chi la chiama ci sta dentro e non vede niente
+                Wonder::Spring => {
+                    self.call_spring(me + flat(inp.ray_d).normalize_or(Vec3::NEG_Z) * 4.0);
+                    true
+                }
+                _ => false,
+            };
+        if !done {
+            return self.sign(Sign::Empty(k), out);
+        }
+        self.players[i].halo.pay(k, full);
         self.sign(Sign::Cast { player: i, full }, out);
     }
 
@@ -1769,7 +1813,7 @@ impl World {
     fn pool_of(&self, f: Foe) -> f32 {
         match f.who {
             Who::Flayed(i) => self.pack[i].pool,
-            Who::Flea(_) => 1.0,
+            Who::Flea(_) | Who::Otre(_) => 1.0,
             Who::Hoarder(i) => self.hoard[i].pool,
             Who::Giant(i) => self.miracles.giants[i].f.pool,
         }

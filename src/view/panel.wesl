@@ -338,11 +338,28 @@ fn compass(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
 
 // ---- la figura di un miracolo: rosso = la sagoma, verde = la forza
 fn figure(p: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
-    let q = clamp(p / size, vec2<f32>(0.004), vec2<f32>(0.996));
-    let t = textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, q.y), 0.0);
-    return over(vec4<f32>(panel.base.rgb, t.r * panel.base.a), vec4<f32>(panel.glow.rgb, t.g * panel.base.a));
+    // due righe: sopra le figure con le ombre a tratti, sotto quelle per le misure piccole
+    let row = select(1.0, 0.0, size.x > 88.0);
+    // l'immagine dice quanto dista il bordo, in caselle da 448 punti e fino a 8 (`SIDE` e `REACH` in tools/segni.py)
+    let k = 16.0 * size.x / 448.0;
+    var ink = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let o = vec2<f32>(f32(i % 2), f32(i / 2)) * 0.5 - 0.25;
+        let q = clamp((p + o) / size, vec2<f32>(0.004), vec2<f32>(0.996));
+        let far = (0.5 - textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, (row + q.y) * 0.5), 0.0).rg) * k;
+        ink += clamp(0.5 - far * 2.0, vec2<f32>(0.0), vec2<f32>(1.0)) * 0.25;
+    }
+    ink *= panel.base.a;
+    return over(vec4<f32>(panel.base.rgb, ink.x), vec4<f32>(panel.glow.rgb, ink.y));
 }
 
+// la scala del segno a terra: dieci metri
+fn measure(p: vec2<f32>, size: vec2<f32>, u: f32, m: f32) -> vec4<f32> {
+    let k = p - vec2<f32>(size.x - 10.0 / m - 8.0 * u, size.y - 9.0 * u);
+    let long = 10.0 / m;
+    let bar = max(max(-k.x, k.x - long), min(abs(k.y), max(min(abs(k.x), abs(k.x - long)), abs(k.y) - 5.0 * u))) - 1.2 * u;
+    return vec4<f32>(panel.glow.rgb, on(bar));
+}
 // ---- il segno a terra visto dall'alto, a inchiostro: dial.y che forma, dial.z e dial.w le sue misure in metri
 fn footprint(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     // sempre 48 metri di zona nel riquadro: si confrontano a occhio l'uno con l'altro
@@ -371,21 +388,27 @@ fn footprint(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     } else if (kind < 3.5) {
         d = max(abs(r.x) - a * 0.5, abs(r.y) - b * 0.5 * (1.0 - 0.55 * (r.x / a + 0.5)));
         lines = r.x / 1.6;
-    } else {
+    } else if (kind < 4.5) {
         let w = vec2<f32>(max(abs(r.x), abs(r.y)), min(abs(r.x), abs(r.y)));
         d = max(w.x - a * 0.5, w.y - 0.5 - w.x * 0.09);
         lines = w.x / 2.4;
+    } else {
+        // gocce sparse, e l'orlo a tratti: qui il terreno resta com'era
+        d = length(q) - a * 0.5;
+        let cell = vec2<f32>(r.x / 2.6 + 0.5 * floor(fract(floor(r.y / 2.6) * 0.5) * 2.0), r.y / 2.6);
+        let f = fract(cell) - 0.5;
+        let drop = length(vec2<f32>(f.x, f.y * select(1.0, 0.62, f.y < 0.0))) - 0.17;
+        var w = vec4<f32>(panel.base.rgb, 0.10 * on(d / m));
+        w = over(w, vec4<f32>(panel.base.rgb, 0.75 * on(drop * 2.6 / m) * step(d, -0.8)));
+        let dash = step(0.38, fract(atan2(q.y, q.x) / TAU * 30.0));
+        return over(over(w, vec4<f32>(panel.base.rgb, dash * on((abs(d) - m * 1.3 * u) / m))), measure(p, size, u, m));
     }
     let edge = m * 1.3 * u;
     var o = vec4<f32>(panel.base.rgb, 0.16 * on(d / m));
     let stripe = abs(fract(lines) - 0.5) * 2.0;
     o = over(o, vec4<f32>(panel.base.rgb, 0.62 * on(d / m) * smoothstep(0.62, 0.78, stripe)));
     o = over(o, vec4<f32>(panel.base.rgb, on((abs(d) - edge) / m)));
-    // la scala: dieci metri
-    let k = p - vec2<f32>(size.x - 10.0 / m - 8.0 * u, size.y - 9.0 * u);
-    let long = 10.0 / m;
-    let bar = max(max(-k.x, k.x - long), min(abs(k.y), max(min(abs(k.x), abs(k.x - long)), abs(k.y) - 5.0 * u))) - 1.2 * u;
-    return over(o, vec4<f32>(panel.glow.rgb, on(bar)));
+    return over(o, measure(p, size, u, m));
 }
 
 @fragment

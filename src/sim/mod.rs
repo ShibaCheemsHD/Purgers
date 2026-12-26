@@ -11,8 +11,11 @@ pub mod flea;
 pub mod gait;
 pub mod giant;
 mod gore;
+pub mod hand;
 pub mod hoarder;
+pub mod otre;
 pub mod lair;
+pub mod limp;
 pub mod matter;
 pub mod mind;
 pub mod miracle;
@@ -26,6 +29,7 @@ pub mod prop;
 pub mod shift;
 pub mod site;
 pub mod soil;
+pub mod spring;
 mod stand;
 pub mod supply;
 pub mod swarm;
@@ -77,6 +81,8 @@ const STEP: f32 = 0.42;
 const G_STATIC: Mask = Mask::GROUP_1;
 const G_DEBRIS: Mask = Mask::GROUP_2;
 const G_BODY: Mask = Mask::GROUP_3;
+/// L'angelo a terra.
+const G_LIMP: Mask = Mask::GROUP_4;
 
 fn groups(a: Mask, b: Mask) -> InteractionGroups {
     InteractionGroups::new(a, b, InteractionTestMode::And)
@@ -268,6 +274,9 @@ pub enum Ev {
     /// Chi gioca arriva dal cielo e tocca terra.
     Landed(Vec3),
     Miracle(miracle::Sign),
+    /// La Mano, e gli altri miracoli giganti.
+    Hand(hand::Sign),
+    Spring(spring::Sign),
 }
 
 /// Come un colpo lascia il corpo che uccide.
@@ -476,6 +485,10 @@ pub struct Player {
     held: Arm,
     pub kit: arms::Kit,
     pub halo: miracle::Halo,
+    /// A terra, buttato giù da una botta o morto: finché c'è non comanda chi gioca.
+    pub limp: Option<limp::Limp>,
+    /// Secondi per cui una botta non lo butta giù di nuovo.
+    steady: f32,
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
 }
@@ -508,6 +521,7 @@ pub enum Target {
     /// Uno scorticato cresciuto con Golia.
     Giant(usize, flayed::Bit),
     Flea(usize, flea::Bit),
+    Otre(usize),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
     /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
@@ -545,6 +559,8 @@ pub struct World {
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
     pub fence: Option<Vec3>,
+    pub hands: Vec<hand::Hand>,
+    pub springs: Vec<spring::Spring>,
     pub soil: Soil,
     pub paths: path::Paths,
     /// Meta del giocatore automatico: le strade portano anche lì.
@@ -555,6 +571,13 @@ pub struct World {
     pub flung: Vec<(u32, f32)>,
     /// Secondi prima del prossimo rito.
     pub calm: f32,
+    pub otri: Vec<otre::Otre>,
+    /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
+    pub due: Vec<(Vec3, bool, mind::Mind)>,
+    /// Quando si chiude l'ultima orda partita da un nido.
+    pub close: f32,
+    /// Quante orde sono partite dai nidi avvisati.
+    pub stirred: usize,
     pub props: site::Props,
     pub tick: u32,
     /// Pezzi staccati che aspettano di entrare nella fisica.
@@ -622,6 +645,8 @@ impl World {
                     cd: 0.0,
                     hp: 100.0,
                     since_hurt: 99.0,
+                    limp: None,
+                    steady: 0.0,
                     bite: Vec3::ZERO,
                     grounded: true,
                     drop: false,
@@ -653,12 +678,18 @@ impl World {
             station: Default::default(),
             shift: None,
             fence: None,
+            hands: vec![],
+            springs: vec![],
             soil: Soil::default(),
             paths: Default::default(),
             beacon: None,
             floor: vec![],
             flung: vec![],
             calm: swarm::CALM,
+            otri: vec![],
+            due: vec![],
+            stirred: 0,
+            close: -99.0,
             props: Default::default(),
             tick: 0,
             queue: Default::default(),
@@ -729,14 +760,14 @@ impl World {
             self.phys.remove_collider(c);
         }
         let mut put = |c: ColliderBuilder| {
-            let c = c.friction(0.9).collision_groups(groups(G_STATIC, G_DEBRIS));
+            let c = c.friction(0.9).collision_groups(groups(G_STATIC, G_DEBRIS | G_LIMP));
             self.floor.push(self.phys.insert_collider(c, None));
         };
         if self.soil.flat() {
             put(ColliderBuilder::cuboid(soil::HALF, 1.0, soil::HALF).translation(vec3(0.0, -1.0, 0.0)));
             return;
         }
-        put(self.soil.collider());
+        (0..soil::SLABS * soil::SLABS).for_each(|k| put(self.soil.collider(k)));
         // attorno alla zona coi dislivelli resta piatto
         let (h, w) = (soil::HALF, 12.0);
         for s in [-1.0, 1.0] {
@@ -753,7 +784,7 @@ impl World {
         let col = ColliderBuilder::voxels(Vec3::splat(g.size), &cells)
             .position(prop.body.pose)
             .friction(0.8)
-            .collision_groups(groups(G_STATIC, G_DEBRIS));
+            .collision_groups(groups(G_STATIC, G_DEBRIS | G_LIMP));
         prop.collider = Some(self.phys.insert_collider(col, None));
         prop.root(|p| self.soil.at(p), self.soil.flat());
         prop.body.grid.lost();
@@ -809,6 +840,11 @@ impl World {
             p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
+            let (dead, steady) = (p.hp <= 0.0, p.steady > 0.0);
+            if dead || push.length() > limp::TOPPLE && !steady {
+                // chi muore di un morso cade comunque dalla parte opposta
+                self.floor_him(who, if push.length() < 3.0 { -self.players[who].bite * 3.0 } else { push });
+            }
         }
     }
 
@@ -898,19 +934,21 @@ impl World {
             .flat_map(|f| f.bodies())
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
+            .chain(self.otri.iter().flat_map(|o| o.bodies()))
             .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.nests.iter().flat_map(|n| &n.throats).flat_map(|t| t.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
             .chain(&self.station.body)
+            .chain(self.hands.iter().flat_map(|h| &h.bodies))
     }
 
     // ---------------------------------------------------------------- passo
 
     /// Quanti nemici ci sono adesso.
     pub fn foes_alive(&self) -> usize {
-        self.pack.len() + self.fleas.len() + self.hoard.len()
+        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len()
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
@@ -919,6 +957,9 @@ impl World {
         }
         let mut out = Out::default();
         for (i, inp) in inputs.iter().enumerate().take(self.players.len()) {
+            if self.sprawl(i, inp.yaw, inp.pitch, &mut out) {
+                continue;
+            }
             if self.players[i].hp <= 0.0 || self.shift.as_ref().is_some_and(|s| s.riding()) {
                 self.players[i].prev = self.players[i].pos;
                 continue;
@@ -928,6 +969,8 @@ impl World {
             self.fire(i, inp, &mut out);
         }
         self.run_miracles(&mut out);
+        self.run_hands(&mut out);
+        self.run_springs(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);
@@ -936,6 +979,7 @@ impl World {
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
+        self.run_otri(&mut out);
         self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
@@ -1003,7 +1047,7 @@ impl World {
     fn collider(grid: &Grid) -> ColliderBuilder {
         let gore = matches!(grid.matter_of_main().kind, Break::Pulp);
         // la carne tocca terra e muri a modo suo: vedi `gore`
-        let (fine, with) = if gore { (3, G_DEBRIS | G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY) };
+        let (fine, with) = if gore { (3, G_DEBRIS | G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY | G_LIMP) };
         let boxes = grid.boxes(fine);
         let vol: f32 = 8.0 * boxes.iter().map(|(_, h)| (*h * 0.94).element_product()).sum::<f32>();
         let slick = matches!(grid.matter_of_main().kind, Break::Shatter | Break::Bend);
@@ -1192,6 +1236,7 @@ impl World {
         p.cd -= DT;
         p.since_hurt += DT;
         p.since_shot += DT;
+        p.steady -= DT;
         if let Some(l) = &mut p.leap {
             let (at, done) = l.step();
             p.vel = Vec3::ZERO;
@@ -1434,6 +1479,11 @@ impl World {
                 best = (t, Target::Flea(i, b), n, m);
             }
         }
+        for (i, f) in self.otri.iter().enumerate() {
+            if let Some((t, n, m)) = f.raycast(o, d, best.0) {
+                best = (t, Target::Otre(i), n, m);
+            }
+        }
         for (i, h) in self.hoard.iter().enumerate() {
             if let Some((t, b, n, m)) = h.raycast(o, d, best.0) {
                 best = (t, Target::Hoarder(i, b), n, m);
@@ -1537,6 +1587,7 @@ impl World {
                     Target::Flayed(..)
                         | Target::Giant(..)
                         | Target::Flea(..)
+                        | Target::Otre(_)
                         | Target::Hoarder(..)
                         | Target::Portal(_)
                         | Target::Throat(..)
@@ -1566,7 +1617,7 @@ impl World {
         if shot.heat == 0.0 && target != Target::Nothing {
             let foe = matches!(
                 target,
-                Target::Flayed(..) | Target::Giant(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
+                Target::Flayed(..) | Target::Giant(..) | Target::Flea(..) | Target::Otre(_) | Target::Hoarder(..) | Target::Portal(_)
             );
             // a terra lo sporco si sente e schizza come sporco
             let m = if target == Target::Ground && self.dirt(at) > 0.0 { voxel::mat::FILTH } else { m };
@@ -1580,6 +1631,10 @@ impl World {
             Target::Giant(i, b) => {
                 self.touch(self.miracles.giants[i].f.id);
                 self.miracles.giants[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Otre(i) => {
+                self.touch(self.otri[i].id);
+                self.otri[i].damage(dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 self.touch(self.fleas[i].id);
@@ -1696,14 +1751,20 @@ impl World {
         self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
         self.blast_hoard(at, out);
-        for p in &mut self.players {
+        self.prick(|c| (c.distance(at) < 3.4).then(|| (1.0, (c - at).normalize_or(Vec3::Y))), out);
+        for i in 0..self.players.len() {
+            let p = &mut self.players[i];
             let d = p.pos + Vec3::Y - at;
             if d.length() < 3.0 {
-                p.vel += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
+                let push = (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
+                p.vel += push;
                 p.grounded = false;
                 p.since_hurt = 0.0;
                 p.bite = (-d).with_y(0.0).normalize_or_zero();
                 out.ev.push(Ev::Hurt);
+                if d.length() < 2.2 && p.steady <= 0.0 {
+                    self.floor_him(i, push);
+                }
             }
         }
     }

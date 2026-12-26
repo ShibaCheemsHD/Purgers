@@ -122,16 +122,20 @@ struct Say {
     at: Option<Vec3>,
     vol: f32,
     speed: f32,
+    wait: f32,
 }
 fn at(cue: Cue, at: Vec3, vol: f32) -> Say {
-    Say { cue, at: Some(at), vol, speed: 1.0 }
+    Say { cue, at: Some(at), vol, speed: 1.0, wait: 0.0 }
 }
 fn here(cue: Cue, vol: f32) -> Say {
-    Say { cue, at: None, vol, speed: 1.0 }
+    Say { cue, at: None, vol, speed: 1.0, wait: 0.0 }
 }
 impl Say {
     fn speed(self, speed: f32) -> Say {
         Say { speed, ..self }
+    }
+    fn wait(self, wait: f32) -> Say {
+        Say { wait, ..self }
     }
 }
 
@@ -255,6 +259,8 @@ pub fn play(
             Ev::Splat { at: p, load } => all.push(at(Cue::Splash, *p, 0.7 + 0.5 * load).speed(1.15 - 0.3 * load)),
             Ev::Patch { at: p, .. } => all.push(at(Cue::Pop, *p, 1.0)),
             Ev::Miracle(s) => wonder(s, &mut all),
+            Ev::Hand(s) => palm(s, &mut all),
+            Ev::Spring(s) => gush(s, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
@@ -374,7 +380,7 @@ pub fn play(
             wet: cue::wet(s.cue) * (1.0 + d / 14.0).min(3.0),
             weight: cue::weight(s.cue) * far,
             // il suono è più lento della luce: gli scoppi lontani arrivano dopo
-            wait: if d > 15.0 { d / 340.0 } else { 0.0 },
+            wait: s.wait + if d > 15.0 { d / 340.0 } else { 0.0 },
             line: cue::line(s.cue),
         }));
     }
@@ -421,6 +427,46 @@ pub fn play(
 }
 
 /// I suoni dei miracoli.
+/// La Sorgente: la terra che brontola, il tappo che salta, l'acqua.
+fn gush(s: &crate::sim::spring::Sign, all: &mut Vec<Say>) {
+    use crate::sim::spring::Sign;
+    match *s {
+        Sign::Call { .. } => {
+            all.push(here(Cue::Bell, 0.9).speed(0.84));
+        }
+        Sign::Burst { at: p } => {
+            all.push(at(Cue::Boom, p, 0.6).speed(1.1));
+            all.push(at(Cue::Gulp, p, 1.4).speed(0.5));
+            all.push(at(Cue::El(Element::Water as u8, true), p, 1.5).speed(0.6));
+            for k in 1..6 {
+                let wait = k as f32 * 1.0;
+                all.push(at(Cue::El(Element::Water as u8, false), p, 0.8 - 0.1 * k as f32).speed(0.7).wait(wait));
+            }
+        }
+    }
+}
+/// La Mano: suoni che ci sono già, scesi di un'ottava e mezza.
+fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
+    use crate::sim::hand::Sign;
+    match *s {
+        Sign::Call { at: p } => {
+            all.push(here(Cue::Bell, 1.0).speed(0.42));
+            all.push(here(Cue::Bell, 0.8).speed(0.315).wait(0.75));
+            all.push(here(Cue::Bell, 1.0).speed(0.42).wait(1.5));
+            all.push(at(Cue::Groan, p, 1.0).speed(0.35));
+        }
+        Sign::Slam { at: p, .. } => {
+            all.push(here(Cue::Boom, 1.3).speed(0.45));
+            all.push(at(Cue::Boom, p, 1.4).speed(0.75));
+            all.push(at(Cue::Collapse, p, 1.4).speed(0.6));
+            all.push(at(Cue::Slam, p, 1.2).speed(0.5));
+        }
+        Sign::Lift { at: p } => {
+            all.push(at(Cue::Swish, p, 1.4).speed(0.4));
+            all.push(here(Cue::Bell, 0.7).speed(0.42));
+        }
+    }
+}
 fn wonder(s: &Sign, all: &mut Vec<Say>) {
     match *s {
         Sign::Cast { full: true, .. } => all.push(here(Cue::HaloFull, 1.0)),

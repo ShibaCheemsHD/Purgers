@@ -266,20 +266,21 @@ pub fn animate(
 ) {
     let view = &mut *view;
     let sim: &Sim = &view.sim;
-    let first = look.aim_t > 0.72;
+    // a terra ci si guarda da fuori
+    let first = look.aim_t > 0.72 && view.sim.players.first().is_none_or(|p| p.limp.is_none());
     for (a, mut t, mut v) in &mut bits.p5() {
         let Some(p) = sim.players.get(a.0) else { continue };
         t.translation = p.prev.lerp(p.pos, view.alpha);
         t.rotation = Quat::from_rotation_y(look.yaw);
-        // a pezzi non c'è più niente da vedere, finché non arriva il ricambio
-        *v = if first || p.hp <= 0.0 { Visibility::Hidden } else { Visibility::Inherited };
+        // da morto resta il corpo, finché non arriva il ricambio
+        *v = if first || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
     let now = time.elapsed_secs();
     let at = p.prev.lerp(p.pos, view.alpha);
     let soil = |q: Vec3| sim.soil.at(q);
-    let cue = Cue { dt: time.delta_secs(), now, yaw: look.yaw, pitch: look.pitch, arm: look.arm, p, at, soil: &soil };
+    let cue = Cue { dt: time.delta_secs(), now, yaw: look.yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil };
     let pose = gait.pose(&cue);
     let (kick, spread, clap, beat, face) = (pose.kick, pose.spread, pose.clap, pose.beat, pose.face);
     let moves = &pose.moves;

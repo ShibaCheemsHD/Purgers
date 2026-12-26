@@ -245,7 +245,9 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let tongue = smoothstep(1.0, -0.2, uv.x) * smoothstep(-1.0, -0.7, uv.x);
             let cut = mix(0.78, 0.0, age) * select(1.0, tongue, extra < 9.0);
             let e = cut - y * select(1.0, 0.8, extra < 9.0);
-            let a = smoothstep(0.0, 0.06, e) * smoothstep(1.0, 0.97, abs(uv.x));
+            // una colonna in piedi si sfrangia in cima; le cascate toccano terra e finiscono di netto
+            let head = select(0.0, (0.5 - n) * 0.5 + 0.18 * y, extra >= 9.0 && age <= 0.0);
+            let a = smoothstep(0.0, 0.06, e) * smoothstep(1.0, 0.97, max(-uv.x, uv.x + max(head, 0.0)));
             let line = 1.0 - smoothstep(0.03, 0.12, e);
             // la schiuma corre in fili chiari
             let foam = smoothstep(0.62, 0.74, n) + (1.0 - smoothstep(0.10, 0.20, e)) * smoothstep(0.05, 0.10, e);

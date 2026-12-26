@@ -648,12 +648,76 @@ pub fn spawn(
                 look.shake(1.0);
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
+            Ev::Hand(s) => palm(&mut spray, &mut look, s),
+            Ev::Spring(s) => gush(&mut spray, &mut look, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
                 spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
             }
             Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
+        }
+    }
+}
+
+/// La Sorgente: l'acqua che sbuca, senza toccare la terra.
+fn gush(spray: &mut Spray, look: &mut Look, s: &crate::sim::spring::Sign) {
+    use crate::sim::spring::{Sign, WET};
+    let up = Vec3::Y;
+    match *s {
+        Sign::Call { at } => spray.c.ring(at + up * 0.1, up, WET, 0.6, vec4(0.3, 1.0, 1.1, 1.0)),
+        Sign::Burst { at } => {
+            spray.light(at + up * 3.0, Color::srgb(0.62, 0.95, 1.0), 5_000_000.0, 0.5);
+            spray.c.ring(at + up * 0.3, up, WET, 0.6, vec4(0.5, 1.4, 1.5, 1.0));
+            spray.skirt(at, 18, 13.0, 1.6, vapour() * 1.2);
+            look.shake_at(at, 0.35);
+        }
+    }
+}
+
+/// Gli urti della Mano: terra che vola, onde, polvere alta.
+fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
+    use crate::sim::hand::{HARM, R, Sign, WAVE};
+    let earth = dust() * vec4(1.05, 0.84, 0.62, 1.0);
+    let gold = vec4(4.6, 2.9, 1.1, 1.0);
+    match *s {
+        Sign::Call { at } => {
+            spray.c.ring(at + Vec3::Y * 0.1, Vec3::Y, HARM, 0.9, gold * 0.4);
+            spray.c.embers(at + Vec3::Y, 5.0, 40, 3.0, gold);
+            look.shake_at(at, 0.5);
+        }
+        Sign::Slam { at, dir } => {
+            let up = Vec3::Y;
+            spray.light(at + up * 4.0, Color::srgb(1.0, 0.84, 0.55), 26_000_000.0, 0.5);
+            spray.c.glow(at + up * 2.0, 12.0, 0.18, vec4(2.4, 1.8, 1.0, 1.0));
+            for (r, life) in [(HARM, 0.26), (WAVE, 0.45)] {
+                spray.c.ring(at + up * 0.4, up, r, life, vec4(1.3, 0.95, 0.55, 1.0));
+            }
+            // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra
+            spray.skirt(at, 34, 26.0, 2.8, earth);
+            spray.skirt(at, 18, 13.0, 3.4, earth);
+            for k in 0..36 {
+                let a = k as f32 / 36.0 * TAU;
+                let out = vec3(a.cos(), 0.0, a.sin());
+                let far = 5.0 + 3.0 * spray.r();
+                let tall = spray.r();
+                let v = out * (3.0 + 7.0 * spray.r()) + up * (6.0 + 17.0 * tall * tall);
+                let (size, life) = (1.3 + 1.7 * spray.r(), 1.0 + 1.2 * spray.r());
+                spray.c.smoke(at + out * far, v, size, life, earth * (0.75 + 0.4 * tall));
+            }
+            for _ in 0..60 {
+                let out = spray.s().with_y(0.0).normalize_or(dir);
+                let v = out * (3.0 + 8.0 * spray.r()) + up * (6.0 + 9.0 * spray.r());
+                let (size, life) = (0.10 + 0.75 * spray.r().powi(3), 1.8 + 1.4 * spray.r());
+                let m = if spray.r() < 0.6 { mat::ROCK } else { mat::CONCRETE };
+                spray.bit(at + out * 6.5 * R + up * 0.4, m, v, size, life);
+            }
+            spray.c.sparks(at + up * 0.5, up, 50, 13.0, 12.0, spark());
+            look.shake(1.7);
+        }
+        Sign::Lift { at } => {
+            spray.skirt(at, 16, 7.0, 1.9, earth);
+            spray.c.embers(at + Vec3::Y * 2.0, 4.0, 50, 4.0, gold);
         }
     }
 }

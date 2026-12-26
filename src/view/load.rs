@@ -19,7 +19,7 @@ pub struct Baked {
     shapes: HashMap<u32, Shape>,
     known: HashSet<usize>,
     fresh: Vec<Fresh>,
-    ground: Vec<Mesh>,
+    ground: Vec<Option<Mesh>>,
     dirt: Vec<Option<Mesh>>,
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.
@@ -89,9 +89,9 @@ impl View {
     /// Passa a un altro mondo.
     pub fn enter(&mut self, sim: Sim) {
         // i miracoli scelti al banco vengono con chi gioca
-        let set = self.sim.players[0].halo.set;
+        let (set, deck) = (self.sim.players[0].halo.set, self.sim.players[0].halo.deck);
         self.sim = sim;
-        self.sim.players[0].halo.set = set;
+        (self.sim.players[0].halo.set, self.sim.players[0].halo.deck) = (set, deck);
         self.pending.clear();
         self.epoch += 1;
         self.shapes.clear();
@@ -129,7 +129,7 @@ mod tests {
             f.mesh.iter().for_each(|m| add("piene".into(), m));
             f.less.iter().enumerate().for_each(|(k, m)| m.iter().for_each(|m| add(format!("ridotte {k}"), m)));
         }
-        b.ground.iter().for_each(|m| add("terreno".into(), m));
+        b.ground.iter().flatten().for_each(|m| add("terreno".into(), m));
         b.dirt.iter().flatten().for_each(|m| add("sporco".into(), m));
         for (name, n, bytes, tris) in rows {
             println!("PESO {name}: {n} superfici, {} MB, {}k triangoli", bytes / 1_000_000, tris / 1000);
