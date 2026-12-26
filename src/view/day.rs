@@ -140,8 +140,9 @@ impl Day {
                 c.zenith = c.zenith.lerp(c.haze, 0.22);
             }
             Storm => {
-                (c.cover, c.lux, c.lift, c.density) = (0.80, c.lux * 0.20, c.lift * 1.15, 0.0135);
-                let dim = if self.hour == Night { 0.8 } else { 0.46 };
+                // di notte le nuvole trattengono un po' di chiarore, o non si vedrebbe chi arriva
+                let (dim, sun, lift) = if self.hour == Night { (2.1, 0.55, 1.6) } else { (0.46, 0.20, 1.15) };
+                (c.cover, c.lux, c.lift, c.density) = (0.80, c.lux * sun, c.lift * lift, 0.0135);
                 c.sun = grey(c.sun, 0.35);
                 c.haze = grey(c.haze, 0.45) * dim * vec3(0.92, 1.0, 1.02);
                 c.middle = grey(c.middle, 0.5) * dim;
