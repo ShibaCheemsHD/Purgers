@@ -2,7 +2,7 @@
 //!
 //! Chi cammina, i raggi, lo sporco e la fisica leggono tutti la stessa quota.
 use super::WallProbe;
-use super::prop::Prop;
+use super::site::Props;
 use super::voxel::hash3;
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
@@ -272,18 +272,16 @@ impl Soil {
 
 /// Ciò contro cui si cammina: strutture e terreno.
 pub struct Land<'a> {
-    pub props: &'a Vec<Prop>,
+    pub props: &'a Props,
     pub soil: &'a Soil,
 }
 impl WallProbe for Land<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
-        let walls = self.props.iter().filter(|w| !w.low).filter_map(|w| w.probe(pos, r, lo, hi));
+        let walls = self.props.near(pos, r).filter(|w| !w.low).filter_map(|w| w.probe(pos, r, lo, hi));
         walls.max_by_key(|h| h.1).or_else(|| self.soil.slip(pos).map(|s| (s, 0)))
     }
     fn ground(&self, p: Vec3) -> f32 {
-        let y = self.soil.at(p);
-        let at = vec3(p.x, y, p.z);
-        self.props.iter().filter(|w| w.low).filter_map(|w| w.floor(at, 0.08, 0.0, 1.0)).fold(y, f32::max)
+        self.props.floor(p, self.soil.at(p))
     }
 }
 
@@ -302,7 +300,7 @@ const HEAVY: f32 = 0.50;
 
 /// Per chi è troppo pesante: le pareti delle buche e i fianchi delle colline sono un muro.
 pub struct Firm<'a> {
-    pub props: &'a Vec<Prop>,
+    pub props: &'a Props,
     pub soil: &'a Soil,
 }
 impl WallProbe for Firm<'_> {

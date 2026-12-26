@@ -838,7 +838,7 @@ impl World {
                 let inward = flat(at - p) * 1.6;
                 inward + vec3(r.s(), -0.6, r.s()) * 0.8
             });
-            self.settle(w, at, out);
+            self.ask(w, at);
         }
         let r = &mut self.rng;
         let cells = (0..90).map(|k| {
