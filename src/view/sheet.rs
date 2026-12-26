@@ -6,6 +6,7 @@ use super::hud::Chart;
 use super::icons::Icon;
 use super::opts::{KEYS, LIST, Opts, name};
 use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, row};
+use crate::sim::deck::LIVE;
 use crate::sim::arms::{DRUM, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::miracle::{Element, Loadout, ROLES, ROUNDS};
 use crate::sim::nest::Kind;
@@ -441,7 +442,10 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     (vec!["1", "2", "3"], "Caldaia, Punzone, Raschiatoio. Anche con la rotella"),
                     (vec!["1", "2", "3", "4"], "Vicino a un pezzo trovato: in quale cartuccia va"),
                     (vec!["ESC"], "Pausa"),
-                ] {
+                ]
+                .into_iter()
+                .filter(|l| !LIVE || l.0.len() < 4)
+                {
                     p.spawn(row(6.0)).with_children(|p| {
                         for k in all {
                             l.key(p, k, 27.0);
@@ -450,13 +454,18 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     });
                 }
                 p.spawn((l.kit.head("COME SI LANCIA UN MIRACOLO", 20.0, LAMP), Node { margin: UiRect::top(px(10)), ..default() }));
-                let how = "L'aureola lascia la testa e si stringe sul mirino. Quando si chiude, premi la cartuccia: a tempo \
+                let how = "L'aureola lascia la testa e si stringe sul mirino. Quando si chiude, premi il tasto del miracolo: a tempo \
                            il colpo è pieno e torna parte della Grazia, fuori tempo esce più debole.";
                 p.spawn((l.kit.say(how, 19.0, BONE), Node { max_width: px(510), ..default() }));
                 p.spawn(row(6.0)).with_children(|p| {
                     l.key(p, halo, 27.0);
                     l.say(p, "poi", 19.0, COLD);
-                    for (k, what) in [("CLIC SIN", "attacco 1"), ("CLIC DES", "attacco 2"), (jump, "difesa"), (wing, "movimento")] {
+                    let seats = if LIVE {
+                        ["posto 1", "posto 2", "posto 3", "posto 4"]
+                    } else {
+                        ["attacco 1", "attacco 2", "difesa", "movimento"]
+                    };
+                    for (k, what) in ["CLIC SIN", "CLIC DES", jump, wing].into_iter().zip(seats) {
                         l.key(p, k, 27.0);
                         l.say(p, what, 18.0, BONE);
                     }
@@ -555,7 +564,9 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 let node = Node { width: px(340), padding: UiRect::new(px(20), px(22), px(14), px(20)), ..column(8.0) };
                 p.spawn((skin, node)).with_children(|p| {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }).with_children(|p| {
-                        p.spawn(l.kit.icon(icon, 110.0, COAL));
+                        // grande, e un po' fuori dal suo spazio: attorno alla figura c'è già del vuoto
+                        let air = Node { height: px(134), margin: UiRect::left(px(-10)), align_items: AlignItems::Center, ..default() };
+                        p.spawn(air).with_children(|p| drop(p.spawn(l.kit.icon(icon, 176.0, COAL))));
                         l.key(p, key, 36.0);
                     });
                     p.spawn(l.kit.head(name, 34.0, COAL));

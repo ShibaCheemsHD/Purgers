@@ -4050,3 +4050,248 @@ fn la_carne_si_ammucchia() {
     assert!(high > 0.38 && inside * 10 < all * 3, "la carne si compenetra: {high}, {inside} su {all}");
     assert!(awake * 3 <= ys.len(), "{awake} pezzi non si fermano mai");
 }
+
+/// Uno scoppio vicino e una botta forte buttano a terra chi gioca, poi si rialza da solo; un morso no; da morto resta giù.
+#[test]
+fn una_botta_forte_butta_a_terra() {
+    let hit = |w: &mut World, push: Vec3, dmg: f32| {
+        let mut out = Out::default();
+        out.hurt.push((push, dmg));
+        w.wound(0, &mut out);
+    };
+    let bodies = |w: &World| w.phys.bodies.len();
+    // un morso scuote e basta
+    let mut w = World::new(1);
+    w.players[0].pos = vec3(0.0, 0.0, 8.0);
+    run(&mut w, 0.5);
+    let before = bodies(&w);
+    hit(&mut w, vec3(0.0, 1.5, 3.0), 10.0);
+    assert!(w.players[0].limp.is_none(), "un morso non deve far cadere");
+    run(&mut w, 1.0);
+    // da ogni parte, e in corsa: torna in piedi, sul terreno, e i corpi della fisica spariscono
+    for k in 0..8 {
+        let a = k as f32 * 0.785;
+        w.players[0].hp = 100.0;
+        w.players[0].steady = 0.0;
+        hit(&mut w, vec3(a.sin() * 7.0, 3.5, a.cos() * 7.0), 26.0);
+        assert!(w.players[0].limp.is_some(), "la botta {k} non lo butta giù");
+        let mut n = 0;
+        while w.players[0].limp.is_some() {
+            w.step(&[idle()]);
+            let l = w.players[0].limp.as_ref();
+            for b in l.iter().flat_map(|l| l.now) {
+                let at = b.translation;
+                assert!(at.is_finite() && at.y > w.soil.at(at) - 0.30, "un pezzo sotto terra: {at}");
+            }
+            n += 1;
+            assert!(n < 300, "non si rialza più");
+        }
+        let p = &w.players[0];
+        println!("botta {k}: a terra {:.2} s", n as f32 * DT);
+        assert!((p.pos.y - w.soil.at(p.pos)).abs() < 0.1 && bodies(&w) == before);
+        // appena in piedi un'altra botta lo scuote e basta
+        hit(&mut w, vec3(7.0, 3.5, 0.0), 1.0);
+        assert!(w.players[0].limp.is_none());
+        run(&mut w, 0.5);
+    }
+    w.players[0].steady = 0.0;
+    let mut out = Out::default();
+    let at = w.players[0].pos + vec3(1.0, 0.4, 0.0);
+    w.blast(at, &mut out);
+    assert!(w.players[0].limp.is_some(), "uno scoppio a un metro lo butta giù");
+    run(&mut w, 5.0);
+    assert!(w.players[0].limp.is_none());
+    w.players[0].hp = 0.5;
+    w.shift = None;
+    w.players[0].hp = 0.0;
+    w.floor_him(0, vec3(0.0, 0.0, 3.0));
+    run(&mut w, 6.0);
+    assert!(w.players[0].limp.as_ref().is_some_and(|l| l.rise.is_none()), "da morto resta a terra");
+}
+
+// ------------------------------------------------------------------- La Mano
+
+/// Chiama la Mano a 18 metri e la segue fino a quando se ne va.
+fn mano(w: &mut World) -> (f32, Vec3) {
+    let me = w.players[0].pos;
+    assert!(w.call_hand(0, me + Vec3::NEG_Z * 18.0));
+    assert!(!w.call_hand(0, me), "una alla volta");
+    let at = w.hands[0].at;
+    let (mut worst, mut n) = (0.0f32, 0);
+    while !w.hands.is_empty() {
+        let t = std::time::Instant::now();
+        w.step(&[idle()]);
+        worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
+        n += 1;
+        assert!(n < 600, "la Mano non se ne va più");
+    }
+    (worst, at)
+}
+
+#[test]
+fn mano_lascia_un_impronta_da_cui_si_esce() {
+    let mut w = world();
+    w.clear();
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let (_, at) = mano(&mut w);
+    let deep = |w: &World, d: f32| w.soil.at(at + Vec3::X * d);
+    println!("MANO: fondo {:.1}, a 6 m {:.1}, a 12 m {:.1}", deep(&w, 0.0), deep(&w, 6.0), deep(&w, 12.0));
+    assert!(deep(&w, 0.0) < -1.3, "l'impronta resta");
+    assert!(deep(&w, 12.0).abs() < 0.1, "fuori dal palmo la terra non si tocca");
+    // la fisica vede la stessa terra
+    let ray = rapier3d::prelude::Ray::new(at + Vec3::Y * 20.0, Vec3::NEG_Y);
+    let floor = w.floor.iter().filter_map(|c| {
+        let c = &w.phys.colliders[*c];
+        c.shape().cast_ray(c.position(), &ray, 60.0, true)
+    });
+    let y = at.y + 20.0 - floor.fold(f32::MAX, f32::min);
+    assert!((y - w.soil.at(at)).abs() < 0.05, "fisica {y}, terreno {}", w.soil.at(at));
+    // chi ci scende dentro ne esce camminando
+    (w.players[0].pos, w.players[0].prev) = (w.soil.on(at), w.soil.on(at));
+    let out = look(idle(), at + vec3(60.0, 0.0, 0.0));
+    steps(&mut w, Input { mv: Vec2::Y, ..out }, 300);
+    assert!(w.players[0].pos.y > -0.3, "dall'impronta non si esce: {}", w.players[0].pos);
+    check(&w);
+}
+
+#[test]
+fn mano_schiaccia_solo_sotto_il_palmo() {
+    let mut w = world();
+    w.clear();
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let from = w.players[0].pos;
+    // tre sotto il palmo, due appena fuori, uno lontano
+    for (x, z) in [(0.0, -18.0), (1.5, -17.0), (-1.5, -19.0), (10.0, -18.0), (-10.0, -18.0), (30.0, -18.0)] {
+        w.spawn_flayed(from + vec3(x, 0.0, z), 0.0, Mode::Dummy);
+    }
+    let hp = w.players[0].hp;
+    mano(&mut w);
+    assert_eq!(w.pack.iter().filter(|f| f.pool > 0.0).count(), 3, "chi sta fuori viene solo sbalzato");
+    assert_eq!(w.players[0].hp, hp, "a 18 metri chi la chiama non si fa niente");
+    // chi ci resta sotto invece sì
+    let at = w.players[0].pos;
+    assert!(w.call_hand(0, at));
+    steps(&mut w, idle(), 200);
+    assert!(w.players[0].hp < 30.0);
+}
+
+/// I quattro posti partono con l'aureola: pagano Grazia e ricarica, e chi non è pronto non consuma niente.
+#[test]
+fn mazzo_parte_con_l_aureola() {
+    use super::deck::{Deck, Wonder};
+    let mut w = world();
+    w.clear();
+    let deck = Deck([Wonder::Spring, Wonder::Ark, Wonder::Hand, Wonder::Organ]);
+    w.players[0].halo.deck = Some(deck);
+    let at = w.players[0].pos + vec3(0.0, 0.0, -25.0);
+    beat(&mut w, 1, at, CLOSE);
+    assert_eq!(w.springs.len(), 1);
+    let h = &w.players[0].halo;
+    let card = Wonder::Spring.card();
+    assert!(h.wait[0] > card.wait - 1.0 && h.grace > GRACE - card.cost && h.grace < GRACE, "a tempo costa meno");
+    steps(&mut w, idle(), 20);
+    w.players[0].halo.grace = GRACE;
+    // fuori tempo parte lo stesso e costa tutto
+    beat(&mut w, 3, at, 0.1);
+    assert_eq!(w.hands.len(), 1);
+    assert!(w.players[0].halo.grace <= GRACE - Wonder::Hand.card().cost + 1.0);
+    // in ricarica: niente
+    steps(&mut w, idle(), 20);
+    w.players[0].halo.grace = GRACE;
+    beat(&mut w, 1, at, CLOSE);
+    assert!(w.springs.len() == 1 && w.players[0].halo.grace > GRACE - 1.0);
+}
+
+/// Quanto pesa con un'orda vera: `cargo test --release misura_mano -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn misura_mano() {
+    for n in [60, 200, 400] {
+        let mut w = world();
+        w.clear();
+        (w.pack, w.fleas) = (vec![], vec![]);
+        let from = w.players[0].pos;
+        for k in 0..n {
+            let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
+            let p = from + vec3(a * 50.0, 0.0, -14.0 - b * 50.0);
+            if k % 6 == 0 {
+                w.spawn_flayed(p, 0.0, Mode::Fight);
+            } else {
+                w.spawn_flea(p, 0.0, Mode::Fight);
+            }
+        }
+        w.rouse();
+        // come in una zona: terreno già mosso, e la prima chiamata non paga la costruzione della Mano
+        w.soil.raise(Vec2::splat(80.0), 8.0, 1.0);
+        w.lay();
+        hand::grids();
+        let mut calm = 0.0f32;
+        for _ in 0..60 {
+            let t = std::time::Instant::now();
+            w.step(&[idle()]);
+            calm = calm.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        w.players[0].hp = 1.0e6;
+        let (worst, ..) = mano(&mut w);
+        let left = w.pack.iter().filter(|f| f.pool > 0.0).count() + w.fleas.iter().count();
+        println!("MANO con {n} nemici: passo peggiore prima {calm:.1} ms, durante {worst:.1} ms; ne restano {left}");
+    }
+}
+
+#[test]
+fn sorgente_cura_e_bagna_senza_toccare_la_terra() {
+    let mut w = world();
+    w.clear();
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let at = w.players[0].pos;
+    w.players[0].hp = 20.0;
+    for k in 0..8 {
+        let a = k as f32 * 0.785;
+        w.spawn_flayed(at + vec3(a.sin(), 0.0, a.cos()) * 6.0, 0.0, Mode::Dummy);
+    }
+    w.spawn_flayed(at + Vec3::X * 25.0, 0.0, Mode::Dummy);
+    let was: Vec<f32> = (-20..20).map(|k| w.soil.at(at + Vec3::X * k as f32)).collect();
+    w.call_spring(at);
+    let mut high = 0.0f32;
+    steps(&mut w, idle(), (60.0 * spring::SWELL) as usize + 40);
+    assert_eq!(w.pack.iter().filter(|f| f.wet > 0.0).count(), 8, "bagna chi sta sotto, non chi è lontano");
+    for _ in 0..(60.0 * spring::POOL) as usize {
+        w.step(&[idle()]);
+        high = w.pack.iter().map(|f| f.pos.y).fold(high.max(w.players[0].pos.y), f32::max);
+    }
+    assert!(high < 0.5, "nessuno vola: {high}");
+    assert!(w.pack.len() == 9 && w.pack.iter().all(|f| f.wet <= 0.0), "nessuno muore, e tutti si asciugano");
+    assert!(w.players[0].hp > 90.0, "vita {}", w.players[0].hp);
+    assert!((-20..20).all(|k| w.soil.at(at + Vec3::X * k as f32) == was[(k + 20) as usize]), "la terra non si muove");
+    assert!(w.springs.is_empty());
+    check(&w);
+}
+
+/// Bagnato va più piano: la stessa corsa, asciutto e bagnato.
+#[test]
+fn sorgente_chi_e_bagnato_rallenta() {
+    let run = |wet: f32, flea: bool| {
+        let mut w = world();
+        w.clear();
+        (w.pack, w.fleas) = (vec![], vec![]);
+        let from = w.players[0].pos + vec3(0.0, 0.0, -30.0);
+        if flea {
+            (0..8).for_each(|k| _ = w.spawn_flea(from + Vec3::X * (k as f32 - 4.0) * 2.0, 0.0, Mode::Fight));
+        } else {
+            (0..8).for_each(|k| _ = w.spawn_flayed(from + Vec3::X * (k as f32 - 4.0) * 2.0, 0.0, Mode::Fight));
+        }
+        w.rouse();
+        for _ in 0..150 {
+            w.pack.iter_mut().for_each(|f| f.wet = wet);
+            w.fleas.iter_mut().for_each(|f| f.wet = wet);
+            w.step(&[idle()]);
+        }
+        let all: Vec<f32> = w.pack.iter().map(|f| f.pos.z).chain(w.fleas.iter().map(|f| f.pos.z)).collect();
+        all.iter().sum::<f32>() / all.len() as f32 - from.z
+    };
+    for flea in [false, true] {
+        let (dry, wet) = (run(0.0, flea), run(5.0, flea));
+        println!("BAGNATO pulce {flea}: asciutto {dry:.1} m, bagnato {wet:.1} m");
+        assert!(wet < dry * 0.8, "asciutto {dry}, bagnato {wet}");
+    }
+}

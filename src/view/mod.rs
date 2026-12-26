@@ -4,15 +4,19 @@ mod bench;
 mod burst;
 mod chart;
 mod crowd;
+mod day;
 mod dent;
 mod flow;
 mod forge;
 mod fx;
 mod hud;
+mod human;
 mod icons;
+mod last;
 mod lighten;
 mod load;
 mod mesh;
+mod hand;
 mod miracle;
 mod motion;
 mod nest;
@@ -26,11 +30,13 @@ mod scene;
 mod sheet;
 mod skin;
 mod sound;
+mod spring;
 mod style;
 mod suit;
 mod supply;
 mod thin;
 mod tools;
+mod tumble;
 mod ui;
 
 use crate::sim::Mode;
@@ -41,7 +47,6 @@ use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
 use bevy::camera::visibility::{RenderLayers, VisibilityRange};
-use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
@@ -75,14 +80,15 @@ pub struct View {
     warm: Vec<Body>,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
-    ground: Option<Vec<Mesh>>,
+    ground: Option<Vec<Option<Mesh>>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
     let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
-    samples().into_iter().chain(throats.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    let hand = crate::sim::hand::grids().iter().cloned().zip(300..);
+    samples().into_iter().chain(throats.chain(hand).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 struct Shown {
     root: Entity,
@@ -107,7 +113,7 @@ struct Part {
 impl Part {
     /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
     fn dark(&self, small: bool) -> Option<Handle<Mesh>> {
-        (!small || self.level < 3).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
+        (!small || self.level < 4).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
     }
     /// Mette alle entità la versione scelta.
     fn wear(&self, cmd: &mut Commands, small: bool) {
@@ -218,13 +224,14 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
-            FullscreenMaterialPlugin::<style::Finish>::default(),
+            last::plugin,
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
+        .insert_resource(prova::tints())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
         // dopo uno scatto recupera pochi passi: recuperarli tutti insieme ne provocava un altro
         .insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(80)))
@@ -285,6 +292,7 @@ impl Plugin for ViewPlugin {
             Startup,
             (
                 setup,
+                day::setup,
                 style::setup,
                 fx::setup,
                 burst::setup,
@@ -300,21 +308,21 @@ impl Plugin for ViewPlugin {
                 .chain(),
         )
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_plugins(pace::plugin)
+        .add_plugins((pace::plugin, day::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
             Update,
             (
-                (opts::apply, opts::detail, style::switch, style::wear, scene::dress, scene::mini).chain(),
+                (opts::apply, opts::detail, style::switch, day::run, style::wear, scene::dress, scene::mini).chain(),
                 plunge,
                 camera,
-                (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
+                (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -381,8 +389,8 @@ fn setup(
         },
         CascadeShadowConfigBuilder {
             num_cascades: 3,
-            first_cascade_far_bound: 9.0,
-            maximum_distance: 45.0,
+            first_cascade_far_bound: 10.0,
+            maximum_distance: 90.0,
             ..default()
         }
         .build(),
@@ -393,7 +401,7 @@ fn setup(
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
     cmd.spawn((
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
-        MeshMaterial3d(skies.add(Sky { haze: Vec4::ZERO })),
+        MeshMaterial3d(skies.add(Sky::default())),
         NotShadowCaster,
     ));
     cmd.insert_resource(m);
@@ -589,7 +597,7 @@ fn camera(
     if !flow.halted() {
         view.alpha = fixed.overstep_fraction();
     }
-    let want = look.cmd.aim as i32 as f32;
+    let want = (look.cmd.aim && view.sim.players[0].limp.is_none()) as i32 as f32;
     let speed = dt / 0.22;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -658,12 +666,15 @@ fn camera(
     }
 }
 
-/// Oltre questi metri la nebbia ha già coperto tutto: ne passa meno di un trecentesimo.
-const SIGHT: f32 = 58.0;
+/// Oltre questi metri la nebbia ha già coperto tutto. Le cose piccole spariscono prima.
+const SIGHT: f32 = 170.0;
 
 /// Ciò che si disegna solo entro questi metri.
 pub fn within(far: f32) -> VisibilityRange {
-    VisibilityRange { start_margin: 0.0..0.0, end_margin: far..far, use_aabb: true }
+    between(0.0, far)
+}
+pub fn between(near: f32, far: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: near..near, end_margin: far..far, use_aabb: true }
 }
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
@@ -726,7 +737,7 @@ fn sync(
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
-            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT.min(35.0 + r * 90.0) + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;

@@ -19,7 +19,7 @@ pub struct Baked {
     shapes: HashMap<u32, Shape>,
     known: HashSet<usize>,
     fresh: Vec<Fresh>,
-    ground: Vec<Mesh>,
+    ground: Vec<Option<Mesh>>,
     dirt: Vec<Option<Mesh>>,
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.
@@ -89,9 +89,9 @@ impl View {
     /// Passa a un altro mondo.
     pub fn enter(&mut self, sim: Sim) {
         // i miracoli scelti al banco vengono con chi gioca
-        let set = self.sim.players[0].halo.set;
+        let (set, deck) = (self.sim.players[0].halo.set, self.sim.players[0].halo.deck);
         self.sim = sim;
-        self.sim.players[0].halo.set = set;
+        (self.sim.players[0].halo.set, self.sim.players[0].halo.deck) = (set, deck);
         self.pending.clear();
         self.epoch += 1;
         self.shapes.clear();
@@ -105,5 +105,34 @@ impl View {
         (self.shapes, self.known, self.fresh) = (b.shapes, b.known, b.fresh);
         (self.ground, self.dirt) = (Some(b.ground), Some(b.dirt));
         self.warm = warm();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Quanto pesa una zona nella memoria della scheda video, per genere di superficie.
+    #[test]
+    #[ignore]
+    fn misura_peso_della_zona() {
+        let stop = AtomicBool::new(false);
+        let b = bake(Sim::shift(Zone::roll(3), 1, &stop).unwrap(), &stop).unwrap();
+        let mut rows: Vec<(String, usize, usize, usize)> = vec![];
+        let mut add = |name: String, m: &Mesh| {
+            let t = m.indices().map_or(0, |i| i.len());
+            let k = rows.iter().position(|r| r.0 == name).unwrap_or_else(|| (rows.push((name, 0, 0, 0)), rows.len() - 1).1);
+            let r = &mut rows[k];
+            (r.1, r.2, r.3) = (r.1 + 1, r.2 + m.get_vertex_buffer_size() + t * 4, r.3 + t / 3);
+        };
+        for f in &b.fresh {
+            f.mesh.iter().for_each(|m| add("piene".into(), m));
+            f.less.iter().enumerate().for_each(|(k, m)| m.iter().for_each(|m| add(format!("ridotte {k}"), m)));
+        }
+        b.ground.iter().flatten().for_each(|m| add("terreno".into(), m));
+        b.dirt.iter().flatten().for_each(|m| add("sporco".into(), m));
+        for (name, n, bytes, tris) in rows {
+            println!("PESO {name}: {n} superfici, {} MB, {}k triangoli", bytes / 1_000_000, tris / 1000);
+        }
     }
 }

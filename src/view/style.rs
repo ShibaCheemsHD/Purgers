@@ -1,43 +1,31 @@
 //! Gli stili del gioco: tavolozza, luce, cielo, passata finale e scenografia, cambiabili dal vivo con V.
+use super::day::{self, Skies};
 use super::opts::Opts;
 use super::scene::Scene;
 use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, veil};
 use super::{Cam, Look, Mats, View, mesh};
 use crate::sim::voxel::{Grid, hash3, mat};
-use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
-use bevy::core_pipeline::tonemapping::tonemapping;
-use bevy::ecs::schedule::{IntoScheduleConfigs, ScheduleConfigs};
-use bevy::ecs::system::BoxedSystem;
 use bevy::light::NotShadowCaster;
-use bevy::post_process::bloom::{Bloom, bloom};
+use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
-use bevy::shader::ShaderRef;
 use std::f32::consts::TAU;
 
 /// Passata finale; i campi sono spiegati in finish.wesl.
 #[derive(Component, ExtractComponent, ShaderType, Clone, Copy, Default)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct Finish {
-    ink: Vec4,
-    low: Vec4,
-    high: Vec4,
+    pub ink: Vec4,
+    pub low: Vec4,
+    pub high: Vec4,
     pub dial: Vec4,
-    wet: Vec4,
-    eye: Vec4,
-    clip_from_world: Mat4,
-    world_from_clip: Mat4,
+    pub wet: Vec4,
+    pub eye: Vec4,
+    pub clip_from_world: Mat4,
+    pub world_from_clip: Mat4,
+    pub cell: Vec4,
 }
-impl FullscreenMaterial for Finish {
-    fn fragment_shader() -> ShaderRef {
-        "embedded://purgers/view/finish.wesl".into()
-    }
-    fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
-        system.in_set(bevy::core_pipeline::Core3dSystems::PostProcess).before(bloom).before(tonemapping)
-    }
-}
-
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Style(pub usize);
@@ -64,18 +52,30 @@ pub struct Only(&'static [usize]);
 /// Luce dell'aureola di chi gioca.
 #[derive(Component)]
 pub struct Halo;
-pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
+pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut PointLight), With<Halo>>) {
     let p = &view.sim.players[0];
+    let (mut t, mut light) = halo.into_inner();
+    // all'aperto la regola `day::shelter`
+    if !now.out {
+        light.intensity = 420_000.0;
+    }
     // un palmo davanti e sopra la testa, così illumina anche le ali
     t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 3.15, 0.0);
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
     f.eye = t.translation.extend(0.0);
+    let high = cam.physical_viewport_size().map_or(900.0, |s| s.y as f32);
+    let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
+    let old = was.replace(*t).unwrap_or(*t);
+    let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
+    let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
+    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), 0.0);
 }
 
 struct Set {
@@ -213,7 +213,7 @@ fn set(k: usize) -> Set {
             glare: [0.09, 0.08, 0.05],
             density: 0.042,
             bloom: 0.16,
-            mood: Mood { dial: vec4(7.0, 0.9, 0.0, 0.0), ..default() },
+            mood: Mood { dial: vec4(7.0, 0.9, 0.0, 0.0), lit: vec4(0.35, 0.0, 0.0, 0.0), ..default() },
             finish: Finish {
                 ink: vec4(0.002, 0.003, 0.003, 1.0),
                 low: vec4(0.95, 1.05, 0.95, 1.15),
@@ -330,7 +330,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (6, mat::LEATHER) => (0x1a1230, 0x06040c),
         (6, mat::GLUE) => (0x60ff40, 0x105010),
         // turno sporco: vernici da magazzino, ruggine, un solo rosso
-        (7, GROUND) => (0x5a5a48, 0x24261c),
+        (7, GROUND) => (0x7a7248, 0x33341c),
         (7, ROCK) => (0x5e6052, 0x22241c),
         (7, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x7a5a48, 0x2a1c18),
         (7, mat::CRUST) => (0x6e5148, 0x20120f),
@@ -367,13 +367,10 @@ pub fn setup(
     });
     cmd.insert_resource(Airs(airs.collect()));
     ruins(&mut cmd, &mut meshes, &mats);
-    let bulb = [(vec3(0.0, -0.12, 0.0), vec3(0.0, 0.12, 0.0), Vec2::splat(0.10), mat::HALO)];
     cmd.insert_resource(Kit {
         ring: meshes.add(Torus { minor_radius: 0.10, major_radius: 1.5 }),
         cone: meshes.add(cone()),
         // stesso materiale di tutto il resto, così anche le lampadine portano la distanza e il tratto non le macchia
-        bulb: meshes.add(mesh::poles(&bulb)),
-        floors: [1, 2, 3].map(|s| meshes.add(mesh::poles(&storey(s)))),
     });
 
     // di notte la tua aureola è la tua lampada
@@ -395,8 +392,6 @@ pub const COLD: [f32; 3] = [0.45, 0.95, 1.0];
 pub struct Kit {
     ring: Handle<Mesh>,
     cone: Handle<Mesh>,
-    bulb: Handle<Mesh>,
-    floors: [Handle<Mesh>; 3],
 }
 
 /// Un faro da cantiere: da dove, verso dove, colore, forza, e se fa ombra.
@@ -463,62 +458,6 @@ pub fn show(
         let on = opts.shades() && t.translation.distance(eye) < [20.0, 38.0, 38.0][opts.detail()];
         if s.shadow_maps_enabled != on {
             s.shadow_maps_enabled = on;
-        }
-    }
-}
-
-/// Un piano di ponteggio: 3 campate da 2,6 m, alto 2,8, profondo 1,8.
-const TALL: f32 = 2.8;
-fn storey(seed: u32) -> Vec<(Vec3, Vec3, Vec2, u8)> {
-    let (bay, tall, deep, bays) = (2.6f32, TALL, 1.8f32, 3);
-    let h = |a: i32, b: i32| hash3(IVec3::new(a, b, 9), seed);
-    let mut list = vec![];
-    let tube = Vec2::splat(0.045);
-    for z in [0.0, deep] {
-        for i in 0..=bays {
-            let x = (i as f32 - bays as f32 * 0.5) * bay;
-            list.push((vec3(x, 0.0, z), vec3(x, tall, z), tube, mat::IRON));
-            list.push((vec3(x, tall, 0.0), vec3(x, tall, deep), tube, mat::IRON));
-        }
-        let half = bays as f32 * 0.5 * bay;
-        for y in [tall, tall * 0.62, tall * 0.36] {
-            list.push((vec3(-half - 0.25, y, z), vec3(half + 0.25, y, z), tube * 0.8, mat::IRON));
-        }
-    }
-    for i in 0..bays {
-        let x = (i as f32 - bays as f32 * 0.5) * bay;
-        let (a, b) = if h(i, 1) < 0.5 { (0.0, tall) } else { (tall, 0.0) };
-        list.push((vec3(x, a, 0.0), vec3(x + bay, b, 0.0), tube * 0.8, mat::IRON));
-        // assi posate a mano: qualcuna manca, qualcuna sporge
-        for k in 0..5 {
-            if h(i, k + 20) < 0.16 {
-                continue;
-            }
-            let (z, out) = (0.2 + k as f32 * 0.35, 0.35 * h(i, k + 40));
-            let y = tall + 0.07;
-            list.push((
-                vec3(x - out, y, z),
-                vec3(x + bay + 0.3 * h(i, k + 60), y, z + 0.05 * (h(i, k + 80) - 0.5)),
-                vec2(0.15, 0.025),
-                mat::WOOD_X,
-            ));
-        }
-    }
-    list
-}
-/// Un ponteggio alto fino al buio, con le lampade ai piani. Solo sfondo.
-pub fn scaffold(cmd: &mut Commands, kit: &Kit, mats: &Mats, at: Vec3, turn: f32, floors: i32, seed: i32) {
-    let stand = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(turn));
-    let root = cmd.spawn((Scene, Only(&[4, 5, 6, 7]), Near(75.0), Visibility::Hidden, stand)).id();
-    for f in 0..floors {
-        let h = |s| hash3(IVec3::new(seed, f, 3), s);
-        let at = Transform::from_xyz(0.0, f as f32 * TALL, 0.0);
-        let look = (Mesh3d(kit.floors[(h(1) * 2.99) as usize].clone()), MeshMaterial3d(mats.0.clone()));
-        cmd.spawn((look, NotShadowCaster, at, ChildOf(root)));
-        if h(2) < 0.55 {
-            let at = vec3((h(3) - 0.5) * 6.5, (f as f32 + 0.80) * TALL, 0.1);
-            let look = (Mesh3d(kit.bulb.clone()), MeshMaterial3d(mats.0.clone()));
-            cmd.spawn((look, NotShadowCaster, Transform::from_translation(at), ChildOf(root)));
         }
     }
 }
@@ -627,6 +566,13 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
 pub struct Pen(pub usize);
 pub const PENS: [(&str, f32, f32, f32); 3] =
     [("SOTTILE", 5.0, 1.1, 0.24), ("MARCATO", 7.5, 1.3, 0.32), ("FILO", 2.4, 0.8, 0.14)];
+/// Colori a scala, filo di luce e fasce, sopra Turno sporco. Tasto N al campo prova, `--tinte 0|1`.
+#[derive(Resource, Clone, Copy, PartialEq)]
+pub struct Tints(pub bool);
+/// Quante righe di pixel grossi stanno in altezza: nel video di riferimento sono circa 500 su un'inquadratura più stretta.
+const ROWS: f32 = 360.0;
+/// Gradini di chiarezza a ogni raddoppio della luce.
+const STEPS: f32 = 2.2;
 /// Stile che usa il tratto.
 const INKED: usize = 7;
 
@@ -672,6 +618,7 @@ pub fn switch(
     flow: Res<super::flow::Flow>,
     mut style: ResMut<Style>,
     mut pen: ResMut<Pen>,
+    mut tints: ResMut<Tints>,
 ) {
     // confronti utili solo al campo prova: altrove quei tasti sono di chi gioca
     if flow.stage != super::flow::Stage::Range {
@@ -679,6 +626,9 @@ pub fn switch(
     }
     if look.grabbed && keys.just_pressed(KeyCode::KeyB) {
         pen.0 = (pen.0 + 1) % PENS.len();
+    }
+    if look.grabbed && keys.just_pressed(KeyCode::KeyN) {
+        tints.0 = !tints.0;
     }
     if look.grabbed && keys.just_pressed(KeyCode::KeyV) {
         let at = ROUND.iter().position(|s| *s == style.0).map_or(0, |i| i + 1);
@@ -689,6 +639,7 @@ pub fn switch(
 pub fn wear(
     style: Res<Style>,
     pen: Res<Pen>,
+    tints: Res<Tints>,
     airs: Res<Airs>,
     mats: Res<Mats>,
     nib: Res<Nib>,
@@ -697,16 +648,43 @@ pub fn wear(
     mut skies: ResMut<Assets<Sky>>,
     cam: Single<(&mut DistanceFog, &mut Bloom, &mut EnvironmentMapLight, &mut Finish), With<Cam>>,
     mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
+    now: Res<Skies>,
+    mut images: ResMut<Assets<Image>>,
 ) {
-    if !style.is_changed() && !pen.is_changed() {
+    if !style.is_changed() && !pen.is_changed() && !tints.is_changed() {
         return;
     }
     let mut s = set(style.0);
+    // all'aperto comanda il cielo della zona
+    let day = (now.out && style.0 == INKED).then_some(now.day);
+    if let Some(d) = &day {
+        let c = d.cast();
+        s = Set {
+            sun: (c.lux, c.sun.into(), c.to * 10.0),
+            // il terreno illuminato rimanda un poco di luce da sotto e di lato
+            rim: (c.lux * 0.10, c.air.into(), vec3(-c.to.x, 0.25, -c.to.z) * 10.0),
+            air: s.air,
+            haze: c.haze.into(),
+            glare: d.glare().into(),
+            density: c.density,
+            bloom: 0.10,
+            // al sole il lucido rimanda il cielo, e basta poco
+            mood: Mood { lit: vec4(0.10, 0.0, 0.0, 0.0), ..s.mood },
+            finish: day::finish(d, s.finish.ink),
+        };
+    }
     if style.0 == INKED {
         let (_, dark, light, fill) = PENS[pen.0];
         s.mood.shade.x = fill;
+        if tints.0 {
+            s.mood.lit = vec4(1.0, 1.0, 1.0, 0.0);
+            // la grana e la tinta verde spegnevano i colori
+            s.finish.dial = vec4(0.0, 0.18, 0.0, 7.0);
+            s.finish.low = vec4(1.0, 1.0, 1.04, 1.06);
+            s.finish.high = vec4(1.02, 1.0, 0.96, 1.22);
+        }
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, 0.0), dents: m.dents };
+            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, tints.0 as u8 as f32), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;
@@ -717,7 +695,16 @@ pub fn wear(
     fog.directional_light_color = rgb(s.glare);
     fog.falloff = FogFalloff::ExponentialSquared { density: s.density };
     glow.intensity = s.bloom;
-    *air = airs.0[style.0].clone();
+    *air = match &day {
+        Some(d) => {
+            let c = d.cast();
+            let ground = c.sun * 0.10 * c.lux / 11_500.0 + c.air * 0.22;
+            let rgb = |c: Vec3| Color::linear_rgb(c.x, c.y, c.z);
+            let side = c.air.lerp(c.haze, 0.35) * 0.72;
+            EnvironmentMapLight::hemispherical_gradient(&mut images, rgb(c.air), rgb(side), rgb(ground)).with_intensity(c.lift)
+        }
+        None => airs.0[style.0].clone(),
+    };
     *finish = s.finish;
     for (l, mut d, mut t) in &mut lamps {
         let (lux, c, from) = if l.0 == 0 { s.sun } else { s.rim };
@@ -732,6 +719,9 @@ pub fn wear(
         m.extension.wear(style.0, s.mood, None);
     }
     for (_, sky) in skies.iter_mut() {
-        sky.haze = Vec3::from(s.haze).extend(style.0 as f32);
+        sky.dome = match &day {
+            Some(_) => now.dome(),
+            None => day::Dome { haze: Vec3::from(s.haze).extend(style.0 as f32), ..default() },
+        };
     }
 }
