@@ -22,11 +22,11 @@ pub const SMALL: f32 = 0.80;
 pub const PLAIN: f32 = 1.15;
 pub const GREAT: f32 = 1.70;
 /// Vivi oltre i quali le gole aspettano.
-pub const MAX_FLEAS: usize = 14;
-pub const MAX_FLAYED: usize = 16;
-/// Una bocca aperta partorisce a raffica: quante spinte e quanti per spinta, per la piccola (pulci), la media e la
-/// grande (scorticati), e quanto passa tra una spinta e l'altra. Chi la strozza a metà ferma le altre.
-pub const LITTER: [(u8, usize); 3] = [(3, 2), (3, 1), (3, 2)];
+pub const MAX_FLEAS: usize = 20;
+pub const MAX_FLAYED: usize = 8;
+/// Una bocca aperta partorisce a raffica: quante spinte, e quanti scorticati e pulci per spinta, dalla piccola alla
+/// grande. Chi la strozza a metà ferma le altre.
+pub const LITTER: [(u8, usize, usize); 3] = [(4, 0, 2), (2, 1, 2), (3, 1, 3)];
 const PUSH: f32 = 0.34;
 /// Quanto durano il conato, la bocca aperta, lo strozzamento, l'agonia.
 const GULP: f32 = 1.9;
@@ -345,8 +345,8 @@ impl Throat {
         let inner = !matches!(self.phase, Phase::Dead);
         self.leaves.iter().flat_map(|l| &l.parts).chain(inner.then_some(&self.bolus))
     }
-    /// Quante spinte e quanti nati per spinta.
-    pub fn litter(&self) -> (u8, usize) {
+    /// Quante spinte, e quanti scorticati e pulci per spinta.
+    pub fn litter(&self) -> (u8, usize, usize) {
         LITTER[if self.size < 0.95 { 0 } else if self.size > 1.4 { 2 } else { 1 }]
     }
     /// Un punto in mezzo a ogni petalo: dove mirare.
@@ -784,26 +784,24 @@ impl World {
         let (c, size) = (g.center(), g.size);
         // ogni spinta un po' più di lato, così non si cadono addosso
         let dir = Quat::from_rotation_y([0.0, 0.55, -0.55][n as usize % 3]) * g.out;
-        let most = g.litter().1;
+        let (_, big, small) = g.litter();
         let yaw = (-dir.x).atan2(-dir.z);
         let side = dir.cross(Vec3::Y);
         let foot = self.soil.on(c);
         let high = (c.y - foot.y - 0.35).max(0.8);
-        if size < 0.95 {
-            for i in 0..most.min(MAX_FLEAS.saturating_sub(self.fleas.len())) {
-                let s = side * (i as f32 * 2.0 - 1.0);
-                let i = self.spawn_flea(foot + s * 0.35, yaw, Mode::Fight);
-                let v = dir * (3.6 + self.rng.f() * 1.5) + s * 1.6 + Vec3::Y * (3.2 + self.rng.f());
-                self.fleas[i].burst_out(high, v);
-            }
-        } else {
-            for i in 0..most.min(MAX_FLAYED.saturating_sub(self.pack.len())) {
-                // dalla grande escono in due, uno per lato
-                let s = side * (i as f32 - 0.5 * (most - 1) as f32) * 1.7;
-                let mut f = Flayed::new(foot + s, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
-                f.burst_out(high, dir * (4.4 + 0.9 * i as f32) + s * 0.6 + Vec3::Y * 3.4);
-                self.pack.push(f);
-            }
+        for i in 0..small.min(MAX_FLEAS.saturating_sub(self.fleas.len())) {
+            // a ventaglio, e quelle che escono con uno scorticato gli passano di lato
+            let e = i as f32 - 0.5 * (small - 1) as f32;
+            let s = side * if big > 0 && e == 0.0 { 0.0 } else { e.signum() * (0.5 + e.abs()) };
+            let i = self.spawn_flea(foot + s * 0.35 * size, yaw, Mode::Fight);
+            let v = dir * (3.6 + self.rng.f() * 1.5) + s * 1.9 + Vec3::Y * (3.6 + self.rng.f());
+            self.fleas[i].burst_out(high + 0.3, v);
+        }
+        for i in 0..big.min(MAX_FLAYED.saturating_sub(self.pack.len())) {
+            let s = side * (i as f32 - 0.5 * (big - 1) as f32) * 1.7;
+            let mut f = Flayed::new(foot + s, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
+            f.burst_out(high, dir * (4.4 + 0.9 * i as f32) + s * 0.6 + Vec3::Y * 3.4);
+            self.pack.push(f);
         }
         g.sent += 1;
         let r = &mut self.rng;

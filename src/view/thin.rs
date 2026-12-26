@@ -1,11 +1,14 @@
 //! Superfici più leggere per ciò che è lontano: con trenta nemici in vista ogni triangolo più piccolo di un pixel è sprecato.
-use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 /// Da che distanza si usa ogni versione, e quanto è grande il suo dettaglio più fine: tre o quattro pixel a 1080 righe.
 const STEPS: [(f32, f32); 3] = [(7.0, 0.026), (14.0, 0.052), (28.0, 0.110)];
+/// Lo stesso per muri, colonne e arredi, fatti di cubetti più grandi.
+const ROUGH: [(f32, f32); 3] = [(18.0, 0.17), (32.0, 0.29), (50.0, 0.46)];
+/// Cubetti fini: nemici, armi e i loro pezzi.
+const FINE: f32 = 0.041;
 /// Margine per non andare avanti e indietro sulla soglia.
 const EDGE: f32 = 0.8;
 /// Sotto questi vertici non conviene.
@@ -20,14 +23,18 @@ impl Coat {
     }
 }
 
+fn steps(vox: f32) -> [(f32, f32); 3] {
+    if vox <= FINE { STEPS } else { ROUGH }
+}
+
 /// Che versione serve a questa distanza, sapendo quale c'è adesso.
-pub fn level(now: usize, d: f32) -> usize {
-    STEPS.iter().enumerate().filter(|(k, s)| d > s.0 + if now > *k { -EDGE } else { EDGE }).count()
+pub fn level(now: usize, d: f32, vox: f32) -> usize {
+    steps(vox).iter().enumerate().filter(|(k, s)| d > s.0 + if now > *k { -EDGE } else { EDGE }).count()
 }
 
 /// Le versioni ridotte di una superficie.
-pub fn thin(m: &Mesh) -> [Option<Mesh>; 3] {
-    STEPS.map(|(_, cell)| coarse(m, cell))
+pub fn thin(m: &Mesh, vox: f32) -> [Option<Mesh>; 3] {
+    steps(vox).map(|(_, cell)| coarse(m, cell))
 }
 
 /// Fonde i vertici che cadono nella stessa casella. Quelli sul bordo restano dove sono: lì si attacca il blocco accanto,
@@ -62,7 +69,11 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
     }
     // una casella per ogni lato in cui guarda la superficie, così le lamine sottili non si incollano
     let mut cells: HashMap<([i32; 3], u32), usize> = HashMap::new();
-    let mut sums: Vec<(Vec3, Vec3, f32, usize)> = vec![];
+    let mut sums: Vec<(Vec3, Vec3, f32)> = vec![];
+    // i tre materiali di un vertice sono numeri, non colori: chi ne ha di diversi va nello stesso punto ma resta diviso,
+    // se no fra l'uno e l'altro spuntano materiali a caso
+    let mut kinds: HashMap<(usize, [u8; 3]), usize> = HashMap::new();
+    let mut ends: Vec<(usize, usize)> = vec![];
     let to: Vec<usize> = (0..pos.len())
         .map(|i| {
             let (p, n) = (Vec3::from(pos[i]), Vec3::from(nor[i]));
@@ -81,12 +92,16 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
                 (pos[i].map(|x| (x / cell).floor() as i32), axis * 2 + (n[axis as usize] > 0.0) as u32)
             };
             let c = *cells.entry(k).or_insert_with(|| {
-                sums.push((Vec3::ZERO, Vec3::ZERO, 0.0, i));
+                sums.push((Vec3::ZERO, Vec3::ZERO, 0.0));
                 sums.len() - 1
             });
             let s = &mut sums[c];
-            *s = (s.0 + p, s.1 + n, s.2 + 1.0, s.3);
-            c
+            *s = (s.0 + p, s.1 + n, s.2 + 1.0);
+            let m = [col[i][0] as u8, col[i][1] as u8, col[i][2] as u8];
+            *kinds.entry((c, m)).or_insert_with(|| {
+                ends.push((c, i));
+                ends.len() - 1
+            })
         })
         .collect();
     let mut out = Vec::with_capacity(idx.len() / 2);
@@ -101,25 +116,26 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
         } else {
             [c, a, b]
         };
-        if a != b && b != c && a != c && done.insert(t) {
+        let at = t.map(|k| ends[k as usize].0);
+        if at[0] != at[1] && at[1] != at[2] && at[0] != at[2] && done.insert(t) {
             out.extend(t);
         }
     }
     if out.is_empty() || out.len() * 10 > idx.len() * 7 {
         return None;
     }
-    let pick = |f: &dyn Fn(usize) -> [f32; 2]| sums.iter().map(|s| f(s.3)).collect::<Vec<_>>();
+    let pick = |f: &dyn Fn(usize) -> [f32; 2]| ends.iter().map(|e| f(e.1)).collect::<Vec<_>>();
     Some(
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        Mesh::new(PrimitiveTopology::TriangleList, super::mesh::usage())
             .with_inserted_attribute(
                 Mesh::ATTRIBUTE_POSITION,
-                sums.iter().map(|s| (s.0 / s.2).to_array()).collect::<Vec<_>>(),
+                ends.iter().map(|e| (sums[e.0].0 / sums[e.0].2).to_array()).collect::<Vec<_>>(),
             )
             .with_inserted_attribute(
                 Mesh::ATTRIBUTE_NORMAL,
-                sums.iter().map(|s| s.1.normalize_or(nor[s.3].into()).to_array()).collect::<Vec<_>>(),
+                ends.iter().map(|e| sums[e.0].1.normalize_or(nor[e.1].into()).to_array()).collect::<Vec<_>>(),
             )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, sums.iter().map(|s| col[s.3]).collect::<Vec<_>>())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, ends.iter().map(|e| col[e.1]).collect::<Vec<_>>())
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pick(&|i| uv[i]))
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, pick(&|i| torn[i]))
             .with_inserted_indices(Indices::U32(out)),

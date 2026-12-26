@@ -1316,10 +1316,11 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 6, 0), (throat::PLAIN, 0, 3), (throat::GREAT, 0, 6)] {
+    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 4, 2), (throat::GREAT, 9, 3)] {
         let mut w = gorge(size);
         let mut t = 0.0;
-        while w.nests[0].throats[0].sent < 3 && t < 30.0 {
+        let most = w.nests[0].throats[0].litter().0 as usize;
+        while w.nests[0].throats[0].sent < most && t < 30.0 {
             w.step(&[idle()]);
             t += DT;
         }
@@ -1437,7 +1438,7 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
     assert!(w.nests[0].awake && (1..10).contains(&up));
-    assert!(w.fleas.len() <= throat::MAX_FLEAS && (4..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
+    assert!(w.fleas.len() <= throat::MAX_FLEAS && (3..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 
@@ -2172,6 +2173,43 @@ fn miracoli_i_pezzi_trovati_si_montano() {
     press(&mut w, 4);
     assert_eq!(w.players[0].halo.set.rounds[3].plague, Some(Plague::Blood));
     assert!(w.miracles.finds.is_empty());
+}
+
+/// Qualunque zona esca, il primo attacco sta a pochi passi da dove si atterra.
+#[test]
+fn zona_il_primo_punto_di_interesse_sta_vicino() {
+    for seed in 1..=60 {
+        let z = super::shift::Zone::roll(seed);
+        let near = z.yards.iter().map(|y| y.0.distance(z.land)).fold(f32::MAX, f32::min);
+        assert!(near < 60.0, "zona {seed}: {near:.0} m");
+    }
+}
+
+/// Un Rigattiere accostato a una parete di terra se ne scosta: niente spalle infilate dentro.
+#[test]
+fn rigattiere_sta_fuori_dalle_pareti() {
+    let mut w = World::new(1);
+    let (at, r) = (bevy::math::vec2(30.0, 0.0), 9.0);
+    w.soil.dig(&[super::soil::Dig::Room { at, r, deep: 6.0 }], |_| true);
+    for k in 0..4 {
+        let turn = k as f32 * 1.57;
+        // il punto più vicino alla parete dove si sta ancora in piedi
+        let out = bevy::math::Quat::from_rotation_y(turn) * Vec3::X;
+        let foot = |d: f32| vec3(at.x, 0.0, at.y) + out * d;
+        let edge = (0..90).map(|i| i as f32 * 0.1).find(|d| w.soil.slope(foot(*d)).length() > 0.6).unwrap();
+        w.hoard.clear();
+        w.spawn_hoarder(foot(edge - 0.2), turn, Mode::Dummy);
+        let deepest = |w: &World| {
+            let mid = w.hoard[0].bodies().map(|b| b.pose.transform_point(b.grid.centroid()));
+            mid.map(|c| w.soil.at(c) - c.y).fold(f32::MIN, f32::max)
+        };
+        run(&mut w, 0.1);
+        let was = deepest(&w);
+        run(&mut w, 2.0);
+        let now = deepest(&w);
+        println!("PARETE {k}: il pezzo più dentro da {was:.2} a {now:.2} m sotto la terra");
+        assert!(now < 0.15, "{now}");
+    }
 }
 
 #[test]

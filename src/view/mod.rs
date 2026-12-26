@@ -41,6 +41,7 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::camera::visibility::VisibilityRange;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -627,6 +628,10 @@ fn camera(
 
 /// Oltre questi metri la nebbia ha già coperto tutto.
 const SIGHT: f32 = 76.0;
+/// Ciò che si disegna solo entro questi metri.
+pub fn within(far: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: 0.0..0.0, end_margin: far..far, use_aabb: true }
+}
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(
@@ -677,7 +682,7 @@ fn sync(
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
-            let level = thin::level(s.level, mid.distance(eye) * zoom / big);
+            let level = thin::level(s.level, (mid.distance(eye) - r * 0.6).max(0.0) * zoom / big, b.grid.size);
             if level != s.level {
                 for (e, coat) in s.parts.values() {
                     if coat.at(level) != coat.at(s.level) {

@@ -194,6 +194,7 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
             Scene,
             Mesh3d(m.clone()),
             MeshMaterial3d(mats.0.clone()),
+            super::within(super::SIGHT),
             Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * TAU)),
         ));
     }

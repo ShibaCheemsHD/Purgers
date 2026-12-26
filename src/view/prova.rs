@@ -2,6 +2,7 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
+use crate::sim::WallProbe;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
@@ -190,7 +191,7 @@ pub fn from_args() -> Option<Script> {
         // ogni nido dall'alto, dalla soglia e stanza per stanza
         "nidi" => (0..spots().len() as u32).map(|k| 20 + 6 * k).collect(),
         // le tre taglie: chiuse, il conato, aperte, la nascita, i petali che volano, il crollo
-        "gole" => vec![20, 60, 100, 118, 126, 132, 140, 160, 200, 262, 268, 280, 300, 330],
+        "gole" => vec![20, 100, 118, 126, 140, 160, 180, 200, 262, 310, 330, 360],
         // una partita vera e lunga: serve a scoprire i crash, le immagini sono un di più
         "partita" => vec![400, 800, 1300, 1700],
         // le reazioni: raffica e lama sullo scorticato, lama sulla pulce, Punzone sul rigattiere
@@ -235,6 +236,8 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..super::forge::LIST.len() as u32).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 20 + 4 * k).collect()
         }
+        // si entra nel nido e lo si attraversa, stanza dopo stanza
+        "volo" => (40..=440).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
@@ -272,6 +275,7 @@ pub fn plugin(app: &mut App) {
                     | "nido"
                     | "spinta"
                     | "nidi"
+                    | "volo"
                     | "partita"
                     | "gioco"
                     | "pezzi"
@@ -425,6 +429,11 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, a);
                     l.yaw = a;
                 }
+                "volo" => {
+                    let (at, dir) = v.sim.doorstep(nest());
+                    let p = v.sim.soil.on(at + dir * 7.0);
+                    (v.sim.players[0].pos, v.sim.players[0].prev) = (p, p);
+                }
                 "gole" => {
                     v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
                     for (x, size) in [(-8.0, throat::SMALL), (-1.8, throat::PLAIN), (6.4, throat::GREAT)] {
@@ -493,9 +502,10 @@ pub fn plugin(app: &mut App) {
             .run_if(|| film().is_some()),
         )
         .add_systems(
-            PostStartup,
+            Update,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if film().is_some()
+                // l'interfaccia nasce nei primi fotogrammi
+                if s.frame < 25 && (film().is_some()
                     || (!std::env::args().any(|a| a == "--scritte")
                         && matches!(
                             s.name.as_str(),
@@ -529,12 +539,13 @@ pub fn plugin(app: &mut App) {
                                 | "corazza"
                                 | "nido"
                                 | "nidi"
+                                | "volo"
                                 | "gole"
                                 | "armi"
                                 | "raschia"
                                 | "spinta"
                                 | "reazioni"
-                        ))
+                        )))
                 {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -566,7 +577,16 @@ pub fn plugin(app: &mut App) {
                 }
             }
         })
-        .add_systems(Last, (tell, capture));
+        // nella traversata la lampada di chi gioca viaggia con la camera, come se la portasse
+        .add_systems(
+            Update,
+            (|look: Res<Look>, mut lamp: Single<&mut Transform, With<super::style::Halo>>| {
+                lamp.translation = look.eye() + Vec3::Y * 0.4;
+            })
+            .after(super::style::halo)
+            .run_if(|s: Res<Script>| s.name == "volo"),
+        )
+        .add_systems(Last, (tell, capture, count));
     // immagini pulite: tutta l'interfaccia resta viva ma non si vede
     if std::env::args().any(|a| a == "ferri" || a == "--pulito") {
         app.add_systems(PostUpdate, |mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
@@ -617,6 +637,46 @@ fn bench(
     fog.falloff = FogFalloff::Exponential { density: 0.0 };
     glow.intensity = 0.0;
     (finish.dial.y, finish.dial.z) = (0.0, 0.0);
+}
+
+/// La strada della camera che attraversa un nido: un punto ogni metro, senza curve secche e girando attorno alle cose grandi.
+fn track(sim: &Sim, n: usize) -> Vec<Vec3> {
+    // per ogni nido, i passaggi in fila e da quale capo si entra
+    const TOUR: [&[(usize, bool)]; 3] =
+        [&[(0, true), (7, true), (1, false), (3, false), (9, false)], &[(0, true), (1, false)], &[(0, true), (1, false), (2, false)]];
+    let (at, plan) = (sim.nests[n].at, &sim.nests[n].plan);
+    let mut knots = vec![];
+    for &(k, back) in TOUR[n.min(2)] {
+        let (a, b, _) = plan.span(&plan.ways[k]);
+        knots.extend(if back { [b, a] } else { [a, b] });
+    }
+    let knots: Vec<Vec3> = knots.iter().map(|k| at + vec3(k.x, 0.0, k.y)).collect();
+    let mut all = vec![];
+    for w in knots.windows(2) {
+        let long = w[0].distance(w[1]).ceil().max(1.0) as usize;
+        all.extend((0..long).map(|i| w[0].lerp(w[1], i as f32 / long as f32)));
+    }
+    // si scosta da ciò che incontra, poi si liscia, più volte
+    for _ in 0..60 {
+        for p in &mut all {
+            let q = sim.soil.on(*p);
+            if let Some((push, _)) = sim.props.probe(q, 1.6, 0.4, 4.2) {
+                *p += push.with_y(0.0).clamp_length_max(0.6);
+            }
+            *p += sim.soil.berth(*p, 1.8) * 0.5;
+        }
+        let was = all.clone();
+        for i in 2..all.len() - 2 {
+            all[i] = (was[i - 2] + was[i - 1] + was[i] + was[i + 1] + was[i + 2]) / 5.0;
+        }
+    }
+    all.iter_mut().for_each(|p| *p = sim.soil.on(*p) + Vec3::Y * 2.7);
+    for _ in 0..12 {
+        for i in 1..all.len() - 1 {
+            all[i].y = (all[i - 1].y + all[i].y + all[i + 1].y) / 3.0;
+        }
+    }
+    all
 }
 
 /// Il centro di una stanza rispetto al centro del nido.
@@ -1056,21 +1116,31 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             v.sim.players[0].hp = 100.0;
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), fov));
         }
+        "volo" => {
+            v.sim.players[0].hp = 100.0;
+            // la camera vola lungo le gallerie e attraversa le stanze; chi gioca resta sulla soglia
+            static TRACK: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
+            let sim = &v.sim;
+            let track = TRACK.get_or_init(|| track(sim, nest()));
+            let u = (f.saturating_sub(40) as f32 * 0.5).min(track.len() as f32 - 20.0);
+            let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
+            l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
+        }
         "gole" => {
             v.sim.players[0].hp = 100.0;
             v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
             // chi nasce sparisce: qui si guardano le gole
-            if f % 60 == 59 {
+            if f > 235 || v.sim.pack.iter().any(|p| p.pos.z > 8.0) {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
             l.fixed = Some((Transform::from_xyz(-0.6, 3.4, 11.5).looking_at(vec3(-0.6, 1.5, 0.0), Vec3::Y), 1.05));
-            if f > 150 {
+            if f > 235 {
                 l.fixed = Some((Transform::from_xyz(1.6, 2.7, 6.4).looking_at(vec3(-1.6, 1.8, 0.3), Vec3::Y), 0.95));
             }
             let all = &v.sim.nests[v.sim.nests.len() - 3..];
             let from = v.sim.players[0].pos;
             arm = Arm::Punch;
-            fire = f > 255;
+            fire = f > 300;
             let near = |a: &Vec3| a.distance(from);
             let to = all[1].throats[0].targets().min_by(|a, b| near(a).total_cmp(&near(b)));
             target = to.unwrap_or(all[1].throats[0].center());
@@ -1783,6 +1853,44 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {
         cam.is_active = near;
+    }
+}
+
+/// Con `--conta`: triangoli in vista a ogni fotogramma salvato, per distanza vera e per genere.
+#[allow(clippy::type_complexity)]
+fn count(
+    s: Res<Script>,
+    meshes: Res<Assets<Mesh>>,
+    seen: Query<(
+        &Mesh3d,
+        &ViewVisibility,
+        Has<MeshMaterial3d<super::skin::Ink>>,
+        Has<super::nest::Floor>,
+        Has<super::style::Bare>,
+        &GlobalTransform,
+        Option<&bevy::camera::primitives::Aabb>,
+    )>,
+    eye: Single<&GlobalTransform, With<super::Cam>>,
+) {
+    if !*super::mesh::COUNT || !s.shots.contains(&s.frame) {
+        return;
+    }
+    // genere: contorni, terreno, sporco, tutto il resto; distanza: fino a 14, 28, 45 m e oltre
+    let mut sums = [[0usize; 4]; 4];
+    let mut n = 0;
+    for (m, v, ink, floor, bare, at, b) in &seen {
+        let Some(m) = meshes.get(&m.0).filter(|_| v.get()) else { continue };
+        let mid = b.map_or(at.translation(), |b| at.transform_point(b.center.into()));
+        let d = mid.distance(eye.translation());
+        let kind = if ink { 0 } else if floor { 1 } else if bare { 2 } else { 3 };
+        let ring = [14.0, 28.0, 45.0].iter().filter(|r| d > **r).count();
+        sums[kind][ring] += m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+        n += 1;
+    }
+    let all: usize = sums.iter().flatten().sum();
+    eprintln!("CONTA {}: {n} pezzi, {}k triangoli", s.frame, all / 1000);
+    for (name, r) in ["contorni", "terreno", "sporco", "resto"].iter().zip(sums) {
+        eprintln!("  {name}: {:?}k", r.map(|x| x / 1000));
     }
 }
 
