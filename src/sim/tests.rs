@@ -3335,7 +3335,7 @@ mod folla {
             if n % 540 == 0 && alive < 30 {
                 let a = dice.f() * 6.28;
                 let at = w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * 42.0;
-                w.party(at, 3, 9, super::super::mind::Mind::awake());
+                w.gather_at(at, 3, 9, super::super::mind::Mind::awake());
             }
             let inp = hand.play(&w, n as f32 * DT);
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);

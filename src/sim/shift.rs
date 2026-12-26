@@ -3,6 +3,7 @@
 //! `Zone` è solo una pianta e costa niente: la mostra anche il tavolo del deposito. `World::shift` la costruisce
 //! davvero, e può volerci qualche secondo.
 use super::arms::Kit;
+use super::otre;
 use super::mind::Mind;
 use super::nest::Kind;
 use super::outpost::{MIX, Spot};
@@ -31,10 +32,15 @@ const HIGH: f32 = 46.0;
 const FALL: f32 = -30.0;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
-/// Nemici vivi oltre i quali non ne arrivano altri da fuori: di norma, e mentre si aspetta il montacarichi.
-const CROWD: (usize, usize) = (12, 30);
-/// E mai più di così in tutto.
-const FULL: usize = 42;
+/// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
+const SIEGE: (usize, f32) = (60, 6.0);
+const SQUAD: (usize, usize) = (4, 14);
+/// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
+const BANDS: usize = 24;
+const MARCH: f32 = 1.5;
+const MEET: f32 = 62.0;
+/// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
+const SIZES: [(usize, usize); 3] = [(4, 14), (6, 26), (10, 42)];
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
 const WAKE: f32 = 46.0;
 /// Quanto terreno resta in piano attorno a un punto di interesse.
@@ -187,6 +193,26 @@ impl Zone {
             list.iter().map(|(q, r, f)| 1.0 - (p.distance(*q) - r) / f).fold(0.0, f32::max).min(1.0)
         }
     }
+    /// Le pattuglie: ognuna fa la spola tra due punti di interesse, e nessuna comincia addosso a chi atterra.
+    fn bands(&self) -> Vec<Band> {
+        let mut r = Rng::new(self.seed as u64 * 31 + 5);
+        (0..9).for_each(|_| _ = r.f());
+        let pick = |r: &mut Rng| self.yards[(r.f() * self.yards.len() as f32) as usize % self.yards.len()].0;
+        let mut all = vec![];
+        for _ in 0..4000 {
+            let (from, to, t) = (pick(&mut r), pick(&mut r), r.f());
+            let at = from.lerp(to, t);
+            if (50.0..220.0).contains(&from.distance(to)) && at.distance(self.land) > MEET + 20.0 {
+                let many = SIZES[(all.len() % 5).min(4) / 2];
+                // uno ogni tre: otto in tutta la mappa
+                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2 });
+            }
+            if all.len() == BANDS {
+                break;
+            }
+        }
+        all
+    }
     /// Quanti nidi di un tipo.
     pub fn count(&self, kind: Kind) -> usize {
         self.nests.iter().filter(|n| n.kind == kind).count()
@@ -214,6 +240,16 @@ pub enum Phase {
     Done(End),
 }
 
+/// Una pattuglia lontana: dov'è, da dove a dove va, e quanti sono.
+#[derive(Clone, Debug)]
+pub struct Band {
+    pub at: Vec2,
+    pub from: Vec2,
+    pub to: Vec2,
+    pub many: (usize, usize),
+    /// Se sopra ci galleggia un otre.
+    pub otre: bool,
+}
 pub struct Shift {
     pub zone: Zone,
     pub phase: Phase,
@@ -222,7 +258,9 @@ pub struct Shift {
     pub seen: Vec<bool>,
     /// Quanta vita resta da dare alla fonte di ogni sacello; zero per tutto il resto.
     pub wells: Vec<f32>,
-    /// Secondi al prossimo gruppo che arriva da fuori.
+    /// Le pattuglie che non si sono ancora incontrate.
+    pub bands: Vec<Band>,
+    /// Secondi al prossimo branco, mentre si aspetta il montacarichi.
     next: f32,
     pub spares: u32,
     /// Secondi prima di essere rimandati giù.
@@ -292,13 +330,15 @@ impl World {
             p.yaw = (-to.x).atan2(-to.y);
             p.kit.endless = false;
         }
+        let bands = zone.bands();
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
             seen: vec![false; zone.yards.len()],
             wells: zone.yards.iter().map(|y| if y.2 == Spot::Shrine { FONT.0 } else { 0.0 }).collect(),
             zone,
             phase: Phase::Work,
-            next: 40.0,
+            bands,
+            next: 0.0,
             spares: SPARES,
             down: None,
             time: 0.0,
@@ -319,9 +359,9 @@ impl World {
     pub fn cleansed(&self) -> usize {
         self.nests.iter().filter(|n| n.pure.is_some() && !n.lone()).count()
     }
-    fn alive(&self) -> usize {
-        // chi pascola lontano e non sa niente non conta: non sta dando fastidio a nessuno
-        let busy = |m: &Mind| m.aware() || m.roams;
+    pub(super) fn alive(&self) -> usize {
+        // chi non sa niente non conta: non sta dando fastidio a nessuno
+        let busy = |m: &Mind| m.aware();
         self.pack.iter().filter(|f| busy(&f.mind)).count()
             + self.miracles.giants.len()
             + self.hoard.iter().filter(|h| busy(&h.mind)).count() * 3
@@ -329,10 +369,11 @@ impl World {
     }
 
     /// Un punto fuori dalla vista di chi gioca, in piano, libero e lontano dai nidi.
-    fn offstage(&mut self) -> Option<Vec3> {
+    /// Un posto libero fuori vista: dalla parte `side`, o da una qualsiasi.
+    pub(super) fn offstage(&mut self, side: Option<f32>) -> Option<Vec3> {
         let c = self.players[0].pos;
         (0..30).find_map(|_| {
-            let a = self.rng.f() * TAU;
+            let a = side.map_or(self.rng.f() * TAU, |a| a + 0.5 * self.rng.s());
             let p = self.soil.on(c + vec3(a.cos(), 0.0, a.sin()) * (50.0 + 14.0 * self.rng.f()));
             let ok = p.x.abs().max(p.z.abs()) < ARENA - 4.0
                 && self.nests.iter().all(|n| n.pure.is_some() || n.inside(p) < -5.0)
@@ -341,25 +382,15 @@ impl World {
             ok.then_some(p)
         })
     }
-    /// Un gruppo che nasce attorno a un punto, con in testa `mind`: di guardia, di pattuglia, o già a caccia.
-    pub(super) fn party(&mut self, at: Vec3, flayed: usize, fleas: usize, mind: Mind) {
-        let d = self.players[0].pos - at;
-        let yaw = (-d.x).atan2(-d.z);
-        for i in 0..flayed + fleas {
-            let a = i as f32 * 2.4;
-            let mut p = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.15 * (i as f32).sqrt());
-            for _ in 0..8 {
-                let Some((push, _)) = self.probe_props(p) else { break };
-                p = self.soil.on(p + push * 1.2);
-            }
-            if i < flayed {
-                self.spawn_flayed(p, yaw, Mode::Fight);
-                self.pack.last_mut().unwrap().mind = mind.clone();
-            } else {
-                let i = self.spawn_flea(p, yaw, Mode::Fight);
-                self.fleas[i].mind = mind.clone();
-            }
+    /// Il posto dell'`i`-esimo di un gruppo attorno ad `at`, fuori da muri e arredi.
+    pub(super) fn berth(&self, at: Vec3, i: usize) -> Vec3 {
+        let a = i as f32 * 2.4;
+        let mut p = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.15 * (i as f32).sqrt());
+        for _ in 0..8 {
+            let Some((push, _)) = self.probe_props(p) else { break };
+            p = self.soil.on(p + push * 1.2);
         }
+        p
     }
     fn probe_props(&self, p: Vec3) -> Option<(Vec3, usize)> {
         self.props.probe(p, 0.8, 0.1, 1.2)
@@ -432,7 +463,7 @@ impl World {
                     self.spawn_hoarder(p, turn, Mode::Fight);
                 }
                 if flayed + fleas > 0 {
-                    self.party(
+                    self.gather_at(
                         at + front * if spot == Spot::Gorge { 7.0 } else { 3.0 },
                         flayed,
                         fleas,
@@ -461,35 +492,39 @@ impl World {
                 }
             }
         }
-        // e ogni tanto arriva qualcuno da fuori
-        s.next -= DT;
-        let siege = matches!(s.phase, Phase::Called(_) | Phase::Here(_));
-        if s.next < 0.0 && s.down.is_none() {
-            let most = if siege { CROWD.1 } else { CROWD.0 };
-            s.next = if siege { 9.0 } else { 35.0 + 25.0 * self.rng.f() };
-            // dentro un nido ci pensano già le gole
-            let busy = self.nests.iter().any(|n| n.pure.is_none() && !n.lone() && n.inside(here) > -3.0);
-            if self.alive() < most
-                && !busy
-                && let Some(at) = self.offstage()
-            {
-                // di solito è una pattuglia che non sa niente; mentre si aspetta il montacarichi sanno dove andare
-                let mind = if siege { Mind::awake() } else { Mind::patrol() };
-                // piccole, medie, e ogni tanto una folla vera
-                let (big, small) = match self.rng.f() {
-                    _ if siege => (3, 9),
-                    r if r < 0.35 => (2, 6),
-                    r if r < 0.70 => (3, 11),
-                    _ => (6, 22),
-                };
-                let room = FULL.saturating_sub(self.alive());
-                let small = small.min(room);
-                self.party(at, big.min(room - small), small, mind);
-                // dopo una folla si tira il fiato
-                s.next += if siege { 0.0 } else { (big + small) as f32 };
-                if siege {
-                    out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
+        // le pattuglie girano per la mappa fin dall'inizio: qui prendono corpo quando si incontrano
+        for b in &mut s.bands {
+            let d = b.to - b.at;
+            if d.length() < 2.0 {
+                std::mem::swap(&mut b.to, &mut b.from);
+            }
+            b.at += d.normalize_or_zero() * MARCH * DT;
+        }
+        let me = vec2(here.x, here.z);
+        if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET)
+            && self.due.is_empty()
+        {
+            let b = &s.bands[k];
+            let [at, from, to] = [b.at, b.from, b.to].map(|p| self.soil.on(vec3(p.x, 0.0, p.y)));
+            let ok = self.nests.iter().all(|n| n.pure.is_some() || n.inside(at) < -5.0) && self.soil.slope(at).length() < 0.6;
+            if ok && self.alive() + b.many.0 + b.many.1 <= otre::FULL {
+                let b = s.bands.swap_remove(k);
+                self.gather_at(at, b.many.0, b.many.1, Mind::patrol(from, to));
+                if b.otre {
+                    self.spawn_otre(at, Mode::Fight);
                 }
+            }
+        }
+        // da fuori arriva solo chi viene chiamato: da un otre che avvisa un nido, o da chi gioca col montacarichi
+        let siege = matches!(s.phase, Phase::Called(_) | Phase::Here(_));
+        s.next -= DT;
+        if siege && s.next < 0.0 && s.down.is_none() {
+            s.next = SIEGE.1;
+            if self.alive() + self.due.len() < SIEGE.0
+                && let Some(at) = self.offstage(None)
+            {
+                self.gather_at(at, SQUAD.0, SQUAD.1, Mind::awake());
+                out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
             }
         }
 

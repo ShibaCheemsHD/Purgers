@@ -12,7 +12,7 @@
 //! - il rigattiere bada alla sua roba, avverte una volta, e poi viene avanti dritto senza più fermarsi.
 use super::flayed::{Act, flat};
 use super::flea::{self, Goal};
-use super::{Arm, DT, Ev, Mode, Out, Player, Snd, WallProbe, World, wrap};
+use super::{Arm, DT, Ev, Mode, Out, Player, Snd, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -62,6 +62,10 @@ pub struct Mind {
     pub home: Option<Vec3>,
     /// Pattuglia: ogni tanto sposta il suo posto verso chi gioca, senza sapere che è lì.
     pub roams: bool,
+    /// I due capi del giro di una pattuglia.
+    beat: Option<[Vec3; 2]>,
+    /// Mandato da un nido: finché non arriva sotto non perde le tracce.
+    sent: bool,
     /// Sospetto, 0..1: a uno ha capito.
     pub hunch: f32,
     /// Ferito in questo passo: sa subito da dove.
@@ -123,9 +127,13 @@ impl Mind {
     pub fn awake() -> Mind {
         Mind { mood: Mood::Stalk, ring: 9.0, mull: 1.5, ..Default::default() }
     }
+    /// Uno dell'orda che un nido avvisato manda contro chi gioca, per quanto sia lontano.
+    pub fn sent() -> Mind {
+        Mind { sent: true, ..Mind::awake() }
+    }
     /// Una pattuglia: gira la zona senza sapere di chi gioca.
-    pub fn patrol() -> Mind {
-        Mind { roams: true, t: 9.0, ..Default::default() }
+    pub fn patrol(from: Vec3, to: Vec3) -> Mind {
+        Mind { roams: true, home: Some(to), beat: Some([to, from]), t: 9.0, ..Default::default() }
     }
     pub fn turn(&mut self, m: Mood) {
         if self.mood != m {
@@ -283,13 +291,14 @@ impl World {
             let facing = d < CLOSE || m.aware() || face.dot(to / d.max(0.01)) > 0.2;
             m.seen = there && facing && d < SIGHT && self.sees(at + Vec3::Y * high, p.pos + Vec3::Y * 1.3);
         }
-        if m.seen {
+        m.sent &= d > 30.0;
+        if m.seen || m.sent {
             m.lost = 0.0;
         }
         if m.aware() {
             if d > FORGET.0 && m.lost > FORGET.1 && there {
                 // ha perso le tracce: resta dov'è
-                *m = Mind { home: Some(at), roams: m.roams, ..Default::default() };
+                *m = Mind { home: Some(at), roams: m.roams, beat: m.beat, ..Default::default() };
             }
             return false;
         }
@@ -418,16 +427,16 @@ impl World {
 
     /// Lontano da tutti e all'oscuro di tutto: si può lasciare fermo.
     pub(super) fn asleep(&self, m: &Mind, at: Vec3) -> bool {
-        !m.aware() && !m.roams && self.players.iter().all(|p| p.pos.distance(at) > ASLEEP)
+        !m.aware() && self.players.iter().all(|p| p.pos.distance(at) > ASLEEP)
     }
 
-    /// Le pattuglie puntano ogni tanto dove sta chi gioca, un po' di lato: lo incrociano, non lo inseguono.
-    fn patrol(&mut self, m: &mut Mind, at: Vec3) {
-        if m.roams && m.mood == Mood::Calm && m.home.is_none_or(|h| flat(h - at).length() < 4.0) && m.t > 6.0 {
-            let c = self.players[self.nearest(at)].pos;
-            let side = spoke(((at.x * 0.13).sin() + (at.z * 0.11).cos()) * PI);
-            m.home = Some(c + side * 9.0);
-            (m.t, m.graze) = (0.0, None);
+    /// Le pattuglie vanno avanti e indietro tra due posti della mappa: si incontrano, non cercano nessuno.
+    fn patrol(&self, m: &mut Mind, at: Vec3) {
+        if m.mood == Mood::Calm
+            && let Some([a, b]) = m.beat
+            && flat(a - at).length() < 7.0
+        {
+            (m.beat, m.home, m.graze) = (Some([b, a]), Some(b), None);
         }
     }
 

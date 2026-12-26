@@ -86,16 +86,16 @@ impl Spot {
     /// Chi ci sta di guardia: scorticati, pulci, rigattieri.
     pub fn guards(self, k: usize) -> (usize, usize, usize) {
         match self {
-            Spot::Yard(1) => (0, 12, 1),
-            Spot::Yard(n) => [(3, 9, 0), (4, 13, 0), (6, 22, 0)][(k + n) % 3],
-            Spot::Cistern => (3, 8, 0),
-            Spot::Pod => (5, 3, 0),
-            Spot::Shrine => (k % 2, 4, 0),
-            Spot::Culvert => (1, 14, 0),
-            Spot::Mast => (0, 6, 1),
-            Spot::Carcass => (0, 18, 0),
-            Spot::Gorge => (3, 6, 0),
-            Spot::Crags => (5, 5, 0),
+            Spot::Yard(1) => (2, 20, 1),
+            Spot::Yard(n) => [(5, 18, 0), (7, 26, 0), (10, 40, 0)][(k + n) % 3],
+            Spot::Cistern => (5, 16, 0),
+            Spot::Pod => (6, 8, 0),
+            Spot::Shrine => (k % 2, 8, 0),
+            Spot::Culvert => (2, 26, 0),
+            Spot::Mast => (0, 14, 1),
+            Spot::Carcass => (0, 36, 0),
+            Spot::Gorge => (5, 14, 0),
+            Spot::Crags => (9, 9, 0),
         }
     }
     /// Le strutture: dove rispetto al centro, girate di quanto, che cosa.
