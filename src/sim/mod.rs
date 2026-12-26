@@ -243,8 +243,6 @@ pub enum Ev {
         from: Vec3,
         to: Vec3,
     },
-    /// Una pulce scoppia per il vapore in rosso, e può farne scoppiare altre.
-    Pop(Vec3),
     /// Il rotolo si spacca.
     Splat {
         at: Vec3,
@@ -263,8 +261,20 @@ pub enum Ev {
     Miracle(miracle::Sign),
 }
 
+/// Come un colpo lascia il corpo che uccide.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    /// Lo buca e lo butta a terra, intero.
+    Pierce,
+    /// Lo taglia in due.
+    Cut,
+    /// Lo fa a pezzi: solo ciò che esplode davvero.
+    Burst,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Shot {
+    pub way: Way,
     /// Cratere sui corpi e, più largo, sulle strutture.
     pub radius: f32,
     pub wide: f32,
@@ -277,11 +287,14 @@ pub struct Shot {
     pub crack: f32,
     pub heat: f32,
 }
-pub const BURST: Shot = Shot { radius: 0.11, wide: 0.14, power: 1.3, force: 1.0, pierce: 1.0, crack: 0.34, heat: 0.0 };
-pub const SLUG: Shot = Shot { radius: 0.22, wide: 0.30, power: 2.6, force: 6.0, pierce: 2.5, crack: 0.80, heat: 0.0 };
+pub const BURST: Shot =
+    Shot { way: Way::Pierce, radius: 0.11, wide: 0.14, power: 1.3, force: 1.0, pierce: 1.0, crack: 0.34, heat: 0.0 };
+pub const SLUG: Shot =
+    Shot { way: Way::Pierce, radius: 0.22, wide: 0.30, power: 2.6, force: 6.0, pierce: 2.5, crack: 0.80, heat: 0.0 };
 pub const FLAME: Shot =
-    Shot { radius: 0.12, wide: 0.10, power: 0.12, force: 0.2, pierce: 0.35, crack: 0.0, heat: 0.45 };
-pub const BLAST: Shot = Shot { radius: 0.45, wide: 0.62, power: 4.5, force: 12.0, pierce: 2.2, crack: 1.35, heat: 0.6 };
+    Shot { way: Way::Pierce, radius: 0.12, wide: 0.10, power: 0.12, force: 0.2, pierce: 0.35, crack: 0.0, heat: 0.45 };
+pub const BLAST: Shot =
+    Shot { way: Way::Burst, radius: 0.45, wide: 0.62, power: 4.5, force: 12.0, pierce: 2.2, crack: 1.35, heat: 0.6 };
 /// Quanto rientra la carne sotto un colpo, in metri.
 pub fn dent(force: f32) -> f32 {
     0.034 * force.powf(0.62)
@@ -299,7 +312,8 @@ impl Give {
     }
 }
 /// Un nemico pesante che passa attraverso qualcosa.
-const RAM: Shot = Shot { radius: 0.95, wide: 0.95, power: 6.0, force: 8.0, pierce: 2.6, crack: 1.3, heat: 0.0 };
+const RAM: Shot =
+    Shot { way: Way::Burst, radius: 0.95, wide: 0.95, power: 6.0, force: 8.0, pierce: 2.6, crack: 1.3, heat: 0.0 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Arm {
@@ -514,7 +528,6 @@ pub struct World {
     pub boxes: Vec<supply::Crate>,
     /// Rotoli di sporco in corsa.
     pub rolls: Vec<plow::Roll>,
-    boils: Vec<arms::Boil>,
     bores: Vec<arms::Bore>,
     /// Chiazze chiuse di fila, e secondi per chiuderne un'altra.
     pub streak: (u32, f32),
@@ -617,7 +630,6 @@ impl World {
             miracles: Default::default(),
             boxes: vec![],
             rolls: vec![],
-            boils: vec![],
             bores: vec![],
             streak: (0, 0.0),
             station: Default::default(),
@@ -910,7 +922,6 @@ impl World {
         self.run_shift(inputs, &mut out);
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
-        self.run_boils(&mut out);
         self.run_bores(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
@@ -1052,7 +1063,9 @@ impl World {
                 let vol = (c.body.grid.count as f32 / 900.0).min(1.0) * (jerk / 8.0).min(1.0);
                 if vol > 0.08 {
                     out.ev.push(Ev::Sound(knock(c.main, true), at, vol));
-                    if !matches!(matter::of(c.main).kind, Break::Bend | Break::Shatter) {
+                    // un corpo che cade non alza polvere: i cubetti dei nemici sono fini, quelli dei muri no
+                    let dusty = !matches!(matter::of(c.main).kind, Break::Bend | Break::Shatter | Break::Pulp);
+                    if dusty && c.body.grid.size > 0.05 {
                         out.ev.push(Ev::Dust(at, jerk * 0.5));
                     }
                 }
@@ -1312,7 +1325,8 @@ impl World {
             to += push;
         }
         let below = if rising { 0.0 } else { -0.25 };
-        let floor = self.props.near(to, 0.24).filter_map(|w| w.floor(to, 0.24, below, STEP + 0.02)).max_by(f32::total_cmp);
+        let floor =
+            self.props.near(to, 0.24).filter_map(|w| w.floor(to, 0.24, below, STEP + 0.02)).max_by(f32::total_cmp);
         if let Some(y) = floor.filter(|y| !rising || *y > to.y) {
             // sale in fretta ma non di scatto; in discesa resta attaccato
             to.y = if y > to.y {
@@ -1463,16 +1477,9 @@ impl World {
         }
         self.land(target, at, dir, n, m, shot, out);
         if inp.arm == Arm::Boiler && q >= arms::RED {
-            let dead = match target {
-                Target::Flea(k, _) => !self.fleas[k].alive,
-                Target::Flayed(k, _) => !self.pack[k].alive,
-                _ => false,
-            };
-            if dead {
-                self.boil(at);
-            }
             if matches!(target, Target::Flea(..) | Target::Flayed(..)) {
-                self.through(target, at, dir, shot, 4, out);
+                let (end, _) = self.through(target, at, dir, shot, arms::DEEP, out);
+                self.graze(muzzle, end, out);
             }
         }
         if inp.arm == Arm::Punch {

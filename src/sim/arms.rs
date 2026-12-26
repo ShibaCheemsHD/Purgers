@@ -5,11 +5,11 @@
 //! catena, falciata, rovescio e calata; tenuto premuto si spinge (`plow.rs`); col destro una leva che scardina.
 use super::flayed::flat;
 use super::plow::Push;
-use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, World, wrap};
+use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, Way, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 
 /// Colpi in un serbatoio di Caldaia e in un tamburo di Punzone.
-pub const TANK: u32 = 150;
+pub const TANK: u32 = 200;
 pub const DRUM: u32 = 8;
 /// Colpi di riserva con cui si parte in turno, e oltre i quali non se ne raccolgono altri.
 pub const SPARE_TANK: u32 = TANK * 4;
@@ -23,9 +23,13 @@ pub const SWAP: f32 = 0.36;
 const PUMP: f32 = 0.045;
 const LEAK: f32 = 0.22;
 /// Secondi tra un colpo e l'altro della Caldaia, a freddo e in rosso: più spinge, più accelera.
-const CADENCE: (f32, f32) = (0.115, 0.045);
-/// Da questa pressione in su è in rosso: chi muore scoppia, e il colpo passa a chi sta dietro.
+const CADENCE: (f32, f32) = (0.115, 0.033);
+/// Da questa pressione in su è in rosso: il colpo passa a chi sta dietro.
 pub const RED: f32 = 0.7;
+/// In rosso, quanti corpi passa dopo il primo.
+pub const DEEP: usize = 6;
+/// In rosso il getto è grosso come un pugno: butta giù anche le pulci che sfiora, entro questi metri.
+const THICK: f32 = 0.5;
 /// Il Punzone apre un corridoio: fin dove arriva, e quanto largo uccide e scaraventa.
 const BORE: f32 = 45.0;
 const BORE_WIDE: (f32, f32) = (1.1, 2.6);
@@ -40,28 +44,19 @@ pub struct Bore {
     hit: Vec<u32>,
 }
 
-/// Vapore in rosso: una pulce colpita così scoppia, e lo scoppio passa alle vicine. Quanto lontano arriva,
-/// dopo quanti secondi, e quante volte di fila può passare.
-const POP: f32 = 2.4;
-const FUSE: f32 = 0.07;
-const HOPS: u8 = 4;
-
-/// Uno scoppio di vapore che sta per propagarsi.
-pub struct Boil {
-    at: Vec3,
-    wait: f32,
-    hops: u8,
-}
-
-pub const PUNCH: Shot = Shot { radius: 0.32, wide: 0.42, power: 6.4, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
+pub const PUNCH: Shot =
+    Shot { way: Way::Pierce, radius: 0.32, wide: 0.42, power: 6.4, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio, e la leva.
-pub const BLADE: Shot = Shot { radius: 0.17, wide: 0.24, power: 2.3, force: 3.6, pierce: 1.5, crack: 0.6, heat: 0.0 };
+pub const BLADE: Shot =
+    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 2.3, force: 3.6, pierce: 1.5, crack: 0.6, heat: 0.0 };
 /// Quanto forte la lama sposta uno scorticato, in metri al secondo: circa un metro e mezzo.
 const SHOVE: f32 = 8.5;
-pub const PRY: Shot = Shot { radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, heat: 0.0 };
+pub const PRY: Shot =
+    Shot { way: Way::Cut, radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, heat: 0.0 };
 
 /// Calata: il terzo colpo della catena, dall'alto. Spacca ciò che trova e fa saltare chi sta attorno.
-pub const SLAM: Shot = Shot { radius: 0.27, wide: 0.40, power: 4.2, force: 5.0, pierce: 2.4, crack: 0.9, heat: 0.0 };
+pub const SLAM: Shot =
+    Shot { way: Way::Cut, radius: 0.27, wide: 0.40, power: 4.2, force: 5.0, pierce: 2.4, crack: 0.9, heat: 0.0 };
 
 /// Un colpo della catena: quanto dura, quando la lama taglia, quanto porta avanti chi lo dà, in metri.
 pub struct Beat {
@@ -239,7 +234,7 @@ pub fn steam(q: f32) -> Shot {
     Shot {
         radius: mix(0.14, 0.22, q),
         wide: mix(0.18, 0.27, q),
-        power: mix(2.0, 4.0, q),
+        power: mix(2.0, 4.8, q),
         force: mix(1.6, 3.6, q),
         pierce: mix(1.0, 2.0, q),
         crack: mix(0.34, 0.60, q),
@@ -327,48 +322,6 @@ impl World {
         }
     }
 
-    /// Da dove può partire una catena di scoppi: chi è appena morto per un colpo in rosso.
-    pub(super) fn boil(&mut self, at: Vec3) {
-        self.boils.push(Boil { at, wait: FUSE, hops: HOPS });
-    }
-
-    /// Gli scoppi saltano da una pulce all'altra. Agli scorticati fanno quanto un colpo.
-    pub(super) fn run_boils(&mut self, out: &mut Out) {
-        let mut next = vec![];
-        for mut b in std::mem::take(&mut self.boils) {
-            b.wait -= DT;
-            if b.wait > 0.0 {
-                next.push(b);
-                continue;
-            }
-            out.ev.push(Ev::Pop(b.at));
-            let away = |c: Vec3| (c - b.at).normalize_or(Vec3::Y);
-            for k in 0..self.fleas.len() {
-                let (c, id) = (self.fleas[k].center(), self.fleas[k].id);
-                if !self.fleas[k].alive || c.distance(b.at) > POP {
-                    continue;
-                }
-                self.fleas[k].die(away(c), 3.2, &mut self.rng, out);
-                self.touch(id);
-                if b.hops > 1 {
-                    next.push(Boil { at: c, wait: FUSE, hops: b.hops - 1 });
-                }
-            }
-            for f in &mut self.pack {
-                let k = 1.0 - f.center().distance(b.at) / POP;
-                if !f.alive || k <= 0.0 {
-                    continue;
-                }
-                let dir = away(f.center());
-                f.shove(flat(dir) * 5.0 * k);
-                if let Some((t, bit, ..)) = f.raycast(b.at, dir, POP) {
-                    f.damage(bit, b.at + dir * t, dir, &steam(0.5), &mut self.rng, out);
-                }
-            }
-        }
-        self.boils = next;
-    }
-
     /// Lo sfiato: una vampata di vapore a cono. Più pressione c'era, più va lontano e più spinge.
     fn vent(&mut self, i: usize, q: f32, out: &mut Out) {
         let p = &self.players[i];
@@ -382,7 +335,13 @@ impl World {
             let l = d.length();
             // in rosso esplode anche tutt'attorno: è la via d'uscita quando si è circondati
             let round = if q > RED { ROUND } else { 0.0 };
-            let wide = if l < round { -1.1 } else if l < 1.2 { -0.2 } else { 0.62 };
+            let wide = if l < round {
+                -1.1
+            } else if l < 1.2 {
+                -0.2
+            } else {
+                0.62
+            };
             if l > far || c.y > from.y + 2.6 || d.normalize_or(ahead).dot(ahead) < wide {
                 0.0
             } else {
@@ -403,7 +362,9 @@ impl World {
             if k > 0.0 && q > 0.55 {
                 let (c, o) = (f.center(), from + Vec3::Y);
                 let d = (c - o).normalize_or(ahead);
-                if q > RED && let Some((t, bit, ..)) = f.raycast(o, d, far + 1.0) {
+                if q > RED
+                    && let Some((t, bit, ..)) = f.raycast(o, d, far + 1.0)
+                {
                     // cotto da vicino, scottato da lontano
                     let shot = Shot { radius: 0.36, wide: 0.42, power: 3.0 + 6.0 * k, ..steam(1.0) };
                     f.damage(bit, o + d * t, d, &shot, &mut self.rng, out);
@@ -785,6 +746,21 @@ impl World {
             last = target;
         }
         (o, hit)
+    }
+
+    /// Il colpo in rosso butta giù le pulci che sfiora lungo la strada.
+    pub(super) fn graze(&mut self, from: Vec3, to: Vec3, out: &mut Out) {
+        let (len, dir) = ((to - from).length(), (to - from).normalize_or(Vec3::NEG_Z));
+        for k in 0..self.fleas.len() {
+            let f = &mut self.fleas[k];
+            let d = f.center() - from;
+            let l = d.dot(dir);
+            let side = d - dir * l;
+            if f.alive && l > 0.0 && l < len + 0.3 && side.length() < THICK {
+                f.die((dir + side * 0.6).normalize(), 3.0, &mut self.rng, out);
+                self.touch(self.fleas[k].id);
+            }
+        }
     }
 
     /// Il Punzone porta con sé tutto ciò che sfiora, da `from` a `to`.

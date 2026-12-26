@@ -123,7 +123,7 @@ impl World {
             if !self.fleas[k].alive || !near(c, 0.35) {
                 continue;
             }
-            self.fleas[k].die(ahead, 3.2, &mut self.rng, out);
+            self.fleas[k].swallow(out);
             self.touch(self.fleas[k].id);
             let q = self.players[i].kit.push.as_mut().unwrap();
             q.load = (q.load + MEAT.0).min(1.0);
@@ -255,7 +255,10 @@ impl World {
                 continue;
             }
             let (o, d) = (r.at + Vec3::Y * 0.4, (f.center() - r.at).normalize_or(r.dir));
-            if q > 0.35 && !r.hit.contains(&f.id) && let Some((t, b, ..)) = f.raycast(o, d, far) {
+            if q > 0.35
+                && !r.hit.contains(&f.id)
+                && let Some((t, b, ..)) = f.raycast(o, d, far)
+            {
                 f.damage(b, o + d * t, d, &crush(r.load * 0.6), &mut self.rng, out);
             }
             f.toss(away(f.pos) * 5.0 * q + Vec3::Y * (1.5 + 2.5 * q), &mut self.rng, out);
@@ -272,6 +275,7 @@ fn crush(load: f32) -> Shot {
         force: 4.0 + 5.0 * load,
         pierce: 1.5 + 1.2 * load,
         crack: 0.6 + 0.35 * load,
+        way: super::Way::Pierce,
         ..BLADE
     }
 }
