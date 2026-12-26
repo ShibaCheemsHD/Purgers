@@ -1358,7 +1358,7 @@ fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
         Transform::from_translation(vec3(x, y, z)).with_rotation(turn(-0.15, tilt, 0.0))
     };
     // la mano aperta verso il mirino, col braccio quasi teso, il petto che la segue e il mento in su
-    let call = at(-0.36, 0.60 + pitch * 0.35, -0.52, 1.35);
+    let call = at(-0.42, 0.80 + pitch * 0.30, -0.46, 1.70);
     let ask = Sign { hand: call, w: raised, duck: 0.035 * raised, bow: -0.09 * raised, wrench: -0.24 * raised, lunge: 0.0 };
     let Some((role, t)) = cast else { return ask };
     // carica, colpo, un poco oltre, e la posa tenuta prima di tornare
