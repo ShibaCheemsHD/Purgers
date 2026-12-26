@@ -4,7 +4,7 @@ use super::flow::{Flow, Stage};
 use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
-use crate::sim::loom;
+use crate::sim::throat;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
@@ -141,12 +141,12 @@ pub fn from_args() -> Option<Script> {
         "palo" => (70..150).step_by(7).collect(),
         "rigattiere" => vec![48, 54, 60, 66, 72, 78],
         "raccolta" => (40..300).step_by(10).collect(),
-        // l'ossario: telai abbattuti uno dopo l'altro, arterie flosce, purificazione
+        // l'ossario: gole chiuse una dopo l'altra, arterie flosce, purificazione
         "nido" => vec![30, 70, 110, 200, 225, 260, 330, 480],
         // ogni nido dall'alto, dalla soglia e stanza per stanza
         "nidi" => (0..spots().len() as u32).map(|k| 20 + 6 * k).collect(),
-        // le tre taglie mentre tessono, poi un buco nella carne e un osso spezzato
-        "telaio" => vec![10, 60, 130, 190, 260, 320, 345, 375, 385, 400, 440],
+        // le tre taglie: chiuse, il conato, aperte, la nascita, i petali che volano, il crollo
+        "gole" => vec![20, 60, 100, 118, 126, 132, 140, 160, 200, 262, 268, 280, 300, 330],
         // una partita vera e lunga: serve a scoprire i crash, le immagini sono un di più
         "partita" => vec![400, 800, 1300, 1700],
         // le reazioni: raffica e lama sullo scorticato, lama sulla pulce, Punzone sul rigattiere
@@ -309,10 +309,10 @@ pub fn plugin(app: &mut App) {
                     let at = v.sim.nests[k].at + place(&v.sim, k, room);
                     v.sim.players[0].pos = v.sim.soil.on(at);
                 }
-                "telaio" => {
-                    v.sim.players[0].pos = vec3(0.0, 0.0, 9.0);
-                    for (x, size) in [(-5.6, loom::SMALL), (-1.4, loom::PLAIN), (4.2, loom::GREAT)] {
-                        v.sim.lone_loom(vec3(x, 0.0, 0.0), Vec3::Z, size);
+                "gole" => {
+                    v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
+                    for (x, size) in [(-8.0, throat::SMALL), (-1.8, throat::PLAIN), (6.4, throat::GREAT)] {
+                        v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
                 "branco" => {
@@ -351,7 +351,7 @@ pub fn plugin(app: &mut App) {
                         | "corazza"
                         | "nido"
                         | "nidi"
-                        | "telaio"
+                        | "gole"
                         | "armi"
                         | "raschia"
                         | "reazioni"
@@ -609,16 +609,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             v.sim.players[0].hp = 100.0;
             if f > 40 && f.is_multiple_of(16) {
                 let k = (f / 16 - 3) as usize;
-                if let Some(id) = v.sim.nests[1].looms.get(k).map(|l| (l.prop, l.size, l.out)) {
-                    if let Some(i) = v.sim.props.iter().position(|p| p.body.id == id.0) {
-                        let at = v.sim.props[i].body.pose.transform_point(vec3(1.42, 1.15, 0.0) * id.1);
-                        (0..14).for_each(|_| v.sim.strike(i, at, id.2, &SLUG));
-                    }
+                if let Some(at) = v.sim.nests[1].throats.get(k).map(|l| l.center()) {
+                    v.sim.quell(at);
                 }
             }
             if f == 215 {
                 let mut out = Out::default();
-                v.sim.wash(n, 24.0, &mut out);
+                v.sim.wash(n, 60.0, &mut out);
                 v.sim.ev.append(&mut out.ev);
             }
         }
@@ -628,7 +625,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let sim = &v.sim;
             let c = sim.nests[n].at;
             let (eye, to, fov) = match spot {
-                Spot::Above => (c + vec3(17.0, 20.0, 17.0), c, 1.1),
+                Spot::Above => (c + vec3(40.0, 46.0, 40.0), c, 1.1),
                 Spot::Door => {
                     let (p, d) = sim.doorstep(n);
                     (p + d * 3.0 + Vec3::Y * 2.4, p - d * 9.0 - Vec3::Y * 1.0, 1.05)
@@ -657,33 +654,33 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             v.sim.players[0].hp = 100.0;
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), fov));
         }
-        "telaio" => {
+        "gole" => {
             v.sim.players[0].hp = 100.0;
-            v.sim.players[0].pos = vec3(0.0, 0.0, 9.0);
-            // chi nasce sparisce: qui si guardano i telai
-            if f % 40 == 0 {
+            v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
+            // chi nasce sparisce: qui si guardano le gole
+            if f % 60 == 59 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
-            l.fixed = Some((Transform::from_xyz(-0.4, 2.0, 7.6).looking_at(vec3(-0.2, 1.7, 0.0), Vec3::Y), 1.05));
-            if f > 320 {
-                l.fixed = Some((Transform::from_xyz(-3.4, 1.6, 4.0).looking_at(vec3(-1.2, 1.3, 0.0), Vec3::Y), 0.95));
+            l.fixed = Some((Transform::from_xyz(-0.6, 3.4, 11.5).looking_at(vec3(-0.6, 1.5, 0.0), Vec3::Y), 1.05));
+            if f > 150 {
+                l.fixed = Some((Transform::from_xyz(1.6, 2.7, 6.4).looking_at(vec3(-1.6, 1.8, 0.3), Vec3::Y), 0.95));
             }
+            let all = &v.sim.nests[v.sim.nests.len() - 3..];
+            let from = v.sim.players[0].pos;
             arm = Arm::Punch;
-            fire = f == 326;
-            target = v.sim.nests[1].looms[0].center();
-            if (376..380).contains(&f) {
-                target = vec3(-1.4 + 1.42, 1.15, 0.0);
-                fire = true;
-            }
+            fire = f > 255;
+            let near = |a: &Vec3| a.distance(from);
+            let to = all[1].throats[0].targets().min_by(|a, b| near(a).total_cmp(&near(b)));
+            target = to.unwrap_or(all[1].throats[0].center());
         }
         "gioco" => {
             arm = Arm::Boiler;
             fire = f > 60;
             let p = v.sim.players[0].pos;
             let near = v.sim.pack.iter().map(|f| f.center()).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
-            let looms = v.sim.nests[nest()].looms.iter().filter(|l| l.alive).map(|l| l.center());
-            let loom = looms.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
-            target = near.filter(|q| q.distance(p) < 7.0).or(loom).unwrap_or(p + Vec3::Z);
+            let throats = v.sim.nests[nest()].throats.iter().filter(|l| l.alive).map(|l| l.center());
+            let throat = throats.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
+            target = near.filter(|q| q.distance(p) < 7.0).or(throat).unwrap_or(p + Vec3::Z);
             if (155..=212).contains(&f) {
                 arm = Arm::Punch;
             } else if f > 212 {

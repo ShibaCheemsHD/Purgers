@@ -86,7 +86,7 @@ pub fn stale(g: &Grid, old: &Grid) -> Vec<bool> {
     let list = blocks(g);
     // con la sabbia i punti fitti valgono per tutto il pezzo
     let dune = g.cells.contains(&mat::EARTH) && broken(g, IVec3::ZERO, g.dims) != broken(old, IVec3::ZERO, g.dims);
-    // un telaio che tesse cambia forma, non solo cubetti
+    // una forma può cambiare tutta, non solo cubetti
     let form = |g: &Grid| g.form.as_ref().map(|f| Arc::as_ptr(&f.0));
     if g.dims != old.dims || dune || form(g) != form(old) {
         return vec![true; list.len()];

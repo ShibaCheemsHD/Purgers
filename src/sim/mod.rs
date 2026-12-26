@@ -10,7 +10,6 @@ pub mod flea;
 pub mod giant;
 pub mod hoarder;
 pub mod lair;
-pub mod loom;
 pub mod matter;
 pub mod miracle;
 pub mod model;
@@ -21,6 +20,7 @@ pub mod prop;
 pub mod shift;
 pub mod soil;
 pub mod swarm;
+pub mod throat;
 pub mod voxel;
 
 #[cfg(test)]
@@ -50,9 +50,9 @@ const MAX_CHUNKS: usize = 150;
 pub const ARENA: f32 = soil::HALF - 5.0;
 /// I nidi del campo prova: che nido è, dove sta, da che parte guarda l'ingresso.
 pub const NESTS: [(Kind, Vec3, Vec3); 3] = [
-    (Kind::Womb, Vec3::new(0.0, 0.0, -60.0), Vec3::Z),
-    (Kind::Ossuary, Vec3::new(-56.0, 0.0, 26.0), Vec3::X),
-    (Kind::Crypt, Vec3::new(54.0, 0.0, 34.0), Vec3::NEG_X),
+    (Kind::Womb, Vec3::new(0.0, 0.0, -150.0), Vec3::Z),
+    (Kind::Ossuary, Vec3::new(-130.0, 0.0, 110.0), Vec3::X),
+    (Kind::Crypt, Vec3::new(130.0, 0.0, 110.0), Vec3::NEG_X),
 ];
 /// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
 const LIGHT: f32 = 14.0;
@@ -416,6 +416,8 @@ pub enum Target {
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
+    /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
+    Throat(usize, usize, u32),
     Prop(usize),
     Chunk(usize),
     Ground,
@@ -758,6 +760,7 @@ impl World {
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
+            .chain(self.nests.iter().flat_map(|n| &n.throats).flat_map(|t| t.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
     }
@@ -1217,6 +1220,13 @@ impl World {
                 best = (t, Target::Hoarder(i, b), n, m);
             }
         }
+        for (i, g) in self.nests.iter().enumerate() {
+            for (k, th) in g.throats.iter().enumerate().filter(|t| t.1.alive) {
+                if let Some((t, id, n, m)) = th.raycast(o, d, best.0) {
+                    best = (t, Target::Throat(i, k, id), n, m);
+                }
+            }
+        }
         let mut test = |b: &Body, t: Target| {
             if let Some(h) = voxel::raycast_world(&b.grid, &b.pose, o, d, best.0) {
                 best = (h.t, t, b.pose.rotation * h.normal, b.grid.get(h.cell));
@@ -1299,7 +1309,12 @@ impl World {
                 heavy,
                 hit: matches!(
                     target,
-                    Target::Flayed(..) | Target::Giant(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
+                    Target::Flayed(..)
+                        | Target::Giant(..)
+                        | Target::Flea(..)
+                        | Target::Hoarder(..)
+                        | Target::Portal(_)
+                        | Target::Throat(..)
                 ),
             });
         }
@@ -1359,9 +1374,15 @@ impl World {
                 }
                 self.portals[i].damage(at, dir, shot, out);
             }
+            Target::Throat(i, k, id) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
+                }
+                self.nests[i].throats[k].damage(id, at, dir, shot, out);
+            }
             Target::Prop(w) => {
                 self.ring(m, at, dir.reflect(n), shot, out);
-                // la carne tesa di un telaio rientra e ondeggia
+                // la carne rientra e ondeggia
                 if shot.heat == 0.0 && matter::of(m).kind == Break::Pulp {
                     let body = self.props[w].body.id;
                     out.ev.push(Ev::Dent { body, at, dir, deep: dent(shot.force) * 1.4 });
@@ -1446,6 +1467,7 @@ impl World {
             f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 6.0 * k) + Vec3::Y * (3.0 + 4.5 * k), &mut self.rng, out);
         }
         self.blast_swarm(at, &BLAST, out);
+        self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
         self.blast_hoard(at, out);
         for p in &mut self.players {

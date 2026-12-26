@@ -741,7 +741,7 @@ impl World {
                 best = Some((far, at));
             }
         }
-        best.map(|b| b.1)
+        best.map(|b| self.soil.on(b.1))
     }
 
     fn run_rite(&mut self, out: &mut Out) {
@@ -915,7 +915,7 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Splat, mid, 0.8));
             out.ev.push(Ev::Sound(Snd::Roar, mid, 0.4));
             if big {
-                let mut f = Flayed::new(flat(mid) + n * 0.2, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
+                let mut f = Flayed::new(self.soil.on(mid + n * 0.2), yaw, Mode::Fight, &mut self.ids, &mut self.rng);
                 f.burst_out(1.05, n * 5.0 + Vec3::Y * 2.0);
                 self.pack.push(f);
             }

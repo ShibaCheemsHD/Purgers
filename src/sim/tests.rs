@@ -1139,7 +1139,7 @@ fn nest(kind: Kind) -> World {
     let mut w = arena(0);
     w.spawn_nest(kind, Vec3::ZERO, Vec3::Z);
     w.phys.detect_collisions(&(), &());
-    w.players[0].pos = vec3(88.0, 0.0, 88.0);
+    w.players[0].pos = vec3(270.0, 0.0, 270.0);
     w
 }
 const KINDS: [Kind; 3] = [Kind::Womb, Kind::Ossuary, Kind::Crypt];
@@ -1175,29 +1175,29 @@ fn nidi_interi_reggono() {
         let step = t.elapsed().as_secs_f32() * 1000.0 / 120.0;
         assert!(w.chunks.is_empty() && !w.nests[0].awake && w.pack.is_empty() && w.fleas.is_empty(), "{kind:?}");
         let n = &w.nests[0];
-        assert!(n.looms.iter().all(|l| l.alive), "{kind:?} telaio caduto da solo");
+        assert!(n.throats.iter().all(|l| l.alive), "{kind:?} gola caduta da sola");
         println!(
-            "NIDO {kind:?}: largo {:.0} m, {} telai, {} strutture, fatto in {made:.1} s, passo {step:.2} ms",
+            "NIDO {kind:?}: largo {:.0} m, {} gole, {} strutture, fatto in {made:.1} s, passo {step:.2} ms",
             n.reach * 2.0,
-            n.looms.len(),
+            n.throats.len(),
             w.props.len()
         );
     }
     assert!(!wrong, "qualcosa non sta su da solo");
 }
 
-/// Da fuori si arriva a piedi davanti a ogni telaio, e nessuna rampa è troppo ripida.
+/// Da fuori si arriva a piedi davanti a ogni gola, e nessuna rampa è troppo ripida.
 #[test]
-fn nidi_ogni_telaio_si_raggiunge() {
+fn nidi_ogni_gola_si_raggiunge() {
     for kind in KINDS {
         let mut w = nest(kind);
         let door = w.doorstep(0).0;
         w.paths.update([door].into_iter(), &w.props, 0);
-        for (k, l) in w.nests[0].looms.iter().enumerate() {
-            let at = l.at + l.out * 1.6 * l.size;
+        for (k, l) in w.nests[0].throats.iter().enumerate() {
+            let at = l.at + l.out * 3.2 * l.size;
             let d = w.paths.left(at, 0);
-            println!("NIDO {kind:?} telaio {k} a {d:?} m di strada");
-            assert!(d.is_some_and(|d| d < 100.0), "NIDO {kind:?} telaio {k} in {at}");
+            println!("NIDO {kind:?} gola {k} a {d:?} m di strada");
+            assert!(d.is_some_and(|d| d < 300.0), "NIDO {kind:?} gola {k} in {at}");
         }
     }
 }
@@ -1207,7 +1207,7 @@ fn girato(kind: Kind) {
     for (deg, x, z) in [(37.0f32, 20.0, -25.0), (90.0, -30.0, 14.0), (161.0, 0.0, 30.0), (245.0, 28.0, 21.0)] {
         let a = deg.to_radians();
         let mut w = arena(0);
-        w.players[0].pos = vec3(88.0, 0.0, 88.0);
+        w.players[0].pos = vec3(270.0, 0.0, 270.0);
         let t = std::time::Instant::now();
         w.spawn_nest(kind, vec3(x, 0.0, z), vec3(a.cos(), 0.0, a.sin()));
         let made = t.elapsed().as_secs_f32();
@@ -1215,9 +1215,9 @@ fn girato(kind: Kind) {
         let bad = w.props.iter().map(|p| p.check()).filter(|c| !c.loose.is_empty() || !c.crushed.is_empty()).count();
         let door = w.doorstep(0).0;
         w.paths.update([door].into_iter(), &w.props, 0);
-        let far = |l: &super::loom::Loom| w.paths.left(l.at + l.out * 1.6 * l.size, 0);
+        let far = |l: &throat::Throat| w.paths.left(l.at + l.out * 3.2 * l.size, 0);
         let lost: Vec<_> =
-            w.nests[0].looms.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 110.0)).collect();
+            w.nests[0].throats.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 330.0)).collect();
         println!("GIRATO {kind:?} {deg}: {bad} instabili, irraggiungibili {lost:?}, fatto in {made:.1} s");
         assert!(bad == 0 && lost.is_empty(), "{kind:?} {deg}");
     }
@@ -1240,7 +1240,7 @@ fn girato_cripta() {
 fn nidi_inseguono_tra_le_stanze() {
     for (kind, from, to) in [(Kind::Womb, 2, 5), (Kind::Womb, 6, 3), (Kind::Crypt, 1, 2), (Kind::Ossuary, 1, 2)] {
         let mut w = nest(kind);
-        w.nests[0].looms.iter_mut().for_each(|l| l.alive = false);
+        w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
         let at = |w: &World, k: usize| {
             let p = w.nests[0].plan.rooms[k].at;
             w.soil.on(vec3(p.x + 1.5, 0.0, p.y + 1.5))
@@ -1250,7 +1250,7 @@ fn nidi_inseguono_tra_le_stanze() {
         w.spawn_flayed(a, 0.0, Mode::Fight);
         w.spawn_flea(a + Vec3::X, 0.0, Mode::Fight);
         let (mut near, mut t) = ([None; 2], 0);
-        while near.contains(&None) && t < 3600 {
+        while near.contains(&None) && t < 9000 {
             w.players[0].hp = 100.0;
             w.players[0].pos = b;
             w.step(&[idle()]);
@@ -1278,11 +1278,11 @@ fn nidi_inseguono_tra_le_stanze() {
     }
 }
 
-/// Un telaio solo, in campo aperto.
-fn loom(size: f32) -> World {
+/// Una gola sola, in campo aperto.
+fn gorge(size: f32) -> World {
     let mut w = arena(0);
-    w.lone_loom(Vec3::ZERO, Vec3::Z, size);
-    w.players[0].pos = vec3(0.0, 0.0, 6.0);
+    w.lone_throat(Vec3::ZERO, Vec3::Z, size);
+    w.players[0].pos = vec3(0.0, 0.0, 9.0);
     w
 }
 fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
@@ -1294,80 +1294,96 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 }
 
 #[test]
-fn telaio_tesse_e_partorisce() {
-    for (size, fleas, pack) in [(loom::SMALL, 2, 0), (loom::PLAIN, 0, 1), (loom::GREAT, 0, 2)] {
-        let mut w = loom(size);
+fn gola_partorisce_e_si_richiude() {
+    for (size, fleas, pack) in [(throat::SMALL, 2, 0), (throat::PLAIN, 0, 1), (throat::GREAT, 0, 2)] {
+        let mut w = gorge(size);
         let mut t = 0.0;
-        while w.nests[0].looms[0].sent == 0 && t < 30.0 {
+        while w.nests[0].throats[0].sent == 0 && t < 30.0 {
             w.step(&[idle()]);
             t += DT;
         }
-        println!("TELAIO {size}: nasce dopo {t:.1} s, {} pulci e {} scorticati", w.fleas.len(), w.pack.len());
+        println!("GOLA {size}: nasce dopo {t:.1} s, {} pulci e {} scorticati", w.fleas.len(), w.pack.len());
         assert!((w.fleas.len(), w.pack.len()) == (fleas, pack));
-        assert!(w.nests[0].looms[0].weave == loom::Weave::Torn);
-        assert!(w.chunks.is_empty(), "nascere non rompe il telaio");
-        // e non restano incastrati nella carne
-        w.players[0].pos = vec3(0.0, 0.0, 14.0);
+        assert!(w.chunks.is_empty(), "nascere non rompe la gola");
+        // e non restano incastrati nel cono
+        w.players[0].pos = vec3(0.0, 0.0, 18.0);
         run(&mut w, 2.5);
+        println!("  {:?}", w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).collect::<Vec<_>>());
         assert!(w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).all(|p| p.z > 1.5));
+        assert!(w.nests[0].throats[0].open() == 0.0, "si richiude");
     }
 }
 
-/// Il punto della faccenda: bucato al centro non partorisce.
+/// Colpita dentro mentre è aperta: chi nasceva muore, e la seconda volta la gola soffoca.
 #[test]
-fn telaio_bucato_non_partorisce() {
-    for (arm, most) in [(Arm::Boiler, 9), (Arm::Punch, 2), (Arm::Scraper, 3)] {
-        let mut w = loom(loom::PLAIN);
-        if arm == Arm::Scraper {
-            w.players[0].pos.z = 1.9;
-        }
-        while w.nests[0].looms[0].weave != loom::Weave::Shape {
-            w.step(&[idle()]);
-        }
-        let (mut n, mut t) = (0, 0);
-        while w.nests[0].looms[0].weave != loom::Weave::Torn && w.nests[0].looms[0].alive && t < 600 {
-            let c = w.nests[0].looms[0].center();
-            n += shoot(&mut w, arm, c) as usize;
-            t += 1;
-        }
-        println!(
-            "TELAIO {arm:?}: chi si forma muore con {n} colpi in {:.1} s, vivo {}",
-            t as f32 * DT,
-            w.nests[0].looms[0].alive
-        );
-        assert!(w.pack.is_empty() && w.nests[0].looms[0].alive && (1..=most).contains(&n), "{arm:?} {n}");
-        // il telaio è vivo ma deve ricominciare
-        run(&mut w, 8.0);
-        assert!(w.pack.is_empty());
-    }
-}
-
-#[test]
-fn telaio_crolla_se_si_spezza_un_osso() {
-    let mut wrong = false;
-    for size in [loom::SMALL, loom::PLAIN, loom::GREAT] {
-        for (arm, range) in [(Arm::Boiler, 4..40), (Arm::Punch, 1..12), (Arm::Scraper, 2..14)] {
-            let mut w = loom(size);
-            let c = vec3(1.42 * size, 1.15 * size, 0.0);
-            w.players[0].pos = c.with_y(0.0) + Vec3::Z * if arm == Arm::Scraper { 1.6 } else { 5.0 };
-            let (mut n, mut t) = (0, 0);
-            while w.nests[0].looms[0].alive && t < 1800 {
-                (w.fleas, w.pack) = (vec![], vec![]);
-                w.players[0].pos.y = 0.0;
-                n += shoot(&mut w, arm, c) as usize;
+fn gola_strozzata_non_partorisce() {
+    for (arm, most) in [(Arm::Boiler, 14), (Arm::Punch, 4)] {
+        let mut w = gorge(throat::PLAIN);
+        let mut shots = vec![];
+        for turn in 0..2 {
+            let mut t = 0;
+            while !matches!(w.nests[0].throats[0].phase, throat::Phase::Gulp(_)) && t < 3000 {
+                w.step(&[idle()]);
                 t += 1;
             }
-            println!("TELAIO {size} {arm:?}: osso spezzato con {n} colpi in {:.1} s", t as f32 * DT);
+            // dall'alto e di fronte: dentro la bocca
+            let c = w.nests[0].throats[0].center();
+            let up = w.nests[0].throats[0].gaze();
+            let (mut n, was) = (0, w.nests[0].throats[0].sent);
+            for _ in 0..170 {
+                w.players[0].pos = c + up * 5.0 - Vec3::Y * 1.62;
+                w.players[0].vel = Vec3::ZERO;
+                if matches!(w.nests[0].throats[0].phase, throat::Phase::Choke(_) | throat::Phase::Dying(_)) {
+                    break;
+                }
+                n += shoot(&mut w, arm, c) as usize;
+            }
+            shots.push(n);
+            let g = &w.nests[0].throats[0];
+            println!("GOLA {arm:?} volta {turn}: {n} colpi, {:?}, nati {}", g.phase, g.sent - was);
+            assert!(matches!(g.phase, throat::Phase::Choke(_) | throat::Phase::Dying(_)));
+        }
+        run(&mut w, 3.0);
+        assert!(!w.nests[0].throats[0].alive && shots.iter().all(|n| (1..=most).contains(n)), "{shots:?}");
+    }
+}
+
+#[test]
+fn gola_muore_senza_petali() {
+    let mut wrong = false;
+    for size in [throat::SMALL, throat::PLAIN, throat::GREAT] {
+        for (arm, range) in [(Arm::Boiler, 12..90), (Arm::Punch, 3..24), (Arm::Scraper, 3..34)] {
+            let mut w = gorge(size);
+            let (mut n, mut t) = (0, 0);
+            while w.nests[0].throats[0].alive && t < 3600 {
+                (w.fleas, w.pack) = (vec![], vec![]);
+                let g = &w.nests[0].throats[0];
+                let p = w.players[0].pos;
+                let near = |a: &Vec3| a.distance(p);
+                let to = g.targets().min_by(|a, b| near(a).total_cmp(&near(b))).unwrap_or(g.center());
+                w.players[0].pos = if arm == Arm::Scraper {
+                    // si gira attorno e si taglia da vicino
+                    let d = (to - g.at).with_y(0.0).normalize_or(Vec3::Z);
+                    to.with_y((to.y - 1.0).max(0.0)) + d * 1.3
+                } else {
+                    vec3(0.0, 0.0, 7.0)
+                };
+                w.players[0].vel = Vec3::ZERO;
+                n += shoot(&mut w, arm, to) as usize;
+                t += 1;
+            }
+            println!("GOLA {size} {arm:?}: morta con {n} colpi in {:.1} s", t as f32 * DT);
             wrong |= !range.contains(&n);
             run(&mut w, 3.0);
-            let left = w.props[0].body.grid.solid().map(|i| w.props[0].body.grid.cell_of(i).y).max().unwrap_or(0);
-            assert!(w.chunks.len() >= 3 && left < 9, "crolla tutto: resta alto {left}");
+            let g = &w.props[0].body.grid;
+            let left = g.solid().map(|i| g.center(g.cell_of(i)).y).fold(0.0, f32::max);
+            assert!(w.chunks.len() >= 3 && left < 1.2 * size, "crolla tutto: resta alto {left}");
             (w.fleas, w.pack) = (vec![], vec![]);
             run(&mut w, 20.0);
             assert!(w.fleas.is_empty() && w.pack.is_empty(), "da lì non nasce più niente");
         }
     }
-    assert!(!wrong, "un osso regge troppo o troppo poco");
+    assert!(!wrong, "una gola regge troppo o troppo poco");
 }
 
 #[test]
@@ -1392,9 +1408,9 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
             worst = worst.max(t.elapsed().as_secs_f32() * 1e3);
         }
     }
-    let up = w.nests[0].looms.iter().filter(|l| l.awake).count();
+    let up = w.nests[0].throats.iter().filter(|l| l.awake).count();
     println!(
-        "NIDO 40 s nella stanza sud: {up} telai svegli, {} pulci, {} scorticati, passo medio {:.2} ms, peggiore {worst:.0}",
+        "NIDO 40 s nella stanza sud: {up} gole sveglie, {} pulci, {} scorticati, passo medio {:.2} ms, peggiore {worst:.0}",
         w.fleas.len(),
         w.pack.len(),
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
@@ -1410,27 +1426,29 @@ fn nidi_si_purificano() {
         let mut w = nest(kind);
         let at = w.nests[0].at;
         let mut out = Out::default();
-        // con i telai vivi pulire non basta
-        w.scour(at, 60.0, Vec3::Y, 1.0, |_| 2.0, &mut out);
+        // con le gole vive pulire non basta
+        w.scour(at, 160.0, Vec3::Y, 1.0, |_| 2.0, &mut out);
         run(&mut w, 1.0);
         assert!(w.nests[0].pure.is_none());
         let mut w = nest(kind);
         w.players[0].pos = w.doorstep(0).0;
-        // giù tutti, uno per volta, spezzando un osso
-        for k in 0..w.nests[0].looms.len() {
-            let id = w.nests[0].looms[k].prop;
-            let i = w.props.iter().position(|p| p.body.id == id).unwrap();
-            let size = w.nests[0].looms[k].size;
-            let c = w.props[i].body.pose.transform_point(vec3(1.62, 1.15, 0.0) * size);
-            for _ in 0..14 {
-                w.strike(i, c, w.nests[0].looms[k].out, &SLUG);
+        // giù tutte, una per volta, strappando i petali
+        for k in 0..w.nests[0].throats.len() {
+            for t in 0..400 {
+                let c = w.nests[0].throats[k].center();
+                if t % 20 == 0 {
+                    w.maul_throats(c, 0.5, &BLAST, 4, &mut out);
+                }
+                (w.pack, w.fleas) = (vec![], vec![]);
+                w.step(&[idle()]);
+                if !w.nests[0].throats[k].alive {
+                    break;
+                }
             }
-            (w.pack, w.fleas) = (vec![], vec![]);
-            w.step(&[idle()]);
-            assert!(!w.nests[0].looms[k].alive, "{kind:?} {k}");
+            assert!(!w.nests[0].throats[k].alive, "{kind:?} {k}");
         }
         let was = w.nests[0].filth.left();
-        w.players[0].pos = vec3(88.0, 0.0, 88.0);
+        w.players[0].pos = vec3(270.0, 0.0, 270.0);
         run(&mut w, 26.0);
         let dry = w.nests[0].filth.left();
         println!("NIDO {kind:?}: sporco {was:.2}, secca fino a {dry:.2}");
@@ -1455,7 +1473,7 @@ fn nidi_si_purificano() {
 fn nido_la_volta_si_sfonda() {
     for (kind, arm) in [(Kind::Womb, Arm::Boiler), (Kind::Crypt, Arm::Punch)] {
         let mut w = nest(kind);
-        w.nests[0].looms.iter_mut().for_each(|l| l.alive = false);
+        w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
         let room = w.nests[0].plan.rooms.iter().find(|r| r.lid.is_some()).unwrap().at;
         w.players[0].pos = vec3(room.x + 1.5, 3.4, room.y + 1.0);
         for p in &w.props {
@@ -1504,7 +1522,7 @@ fn play(k: usize, seed: i32, secs: f32) {
     }
     let n = &w.nests[k];
     println!(
-        "NIDO partita {:?} {seed}: telai {}, sporco {:.2}, pulito {:?}, pezzi {}, abbattuti {}, passo peggiore {worst:.0} ms",
+        "NIDO partita {:?} {seed}: gole {}, sporco {:.2}, pulito {:?}, pezzi {}, abbattuti {}, passo peggiore {worst:.0} ms",
         n.kind,
         n.alive(),
         n.filth.left(),
@@ -2096,7 +2114,7 @@ fn miracoli_i_telai_cedono() {
         (Element::Light, Piece::Ray, vec3(0.0, 0.0, -5.0)),
     ] {
         let mut w = chapel(el, &[piece], None);
-        w.lone_loom(vec3(0.0, 0.0, -9.0), Vec3::Z, 1.0);
+        w.lone_throat(vec3(0.0, 0.0, -9.0), Vec3::Z, 1.0);
         let mut n = 0;
         while w.nests[0].alive() > 0 && n < 6 {
             n += 1;
@@ -2413,4 +2431,64 @@ fn misura_difese_e_movimenti() {
             });
         }
     });
+}
+
+/// Per guardare: la mappa delle strade di un nido, una lettera ogni due metri.
+#[test]
+#[ignore]
+fn vedi_strade() {
+    for kind in KINDS {
+        let mut w = nest(kind);
+        let door = w.doorstep(0).0;
+        for bare in [true, false] {
+            let none = vec![];
+            w.paths.update([door].into_iter(), if bare { &none } else { &w.props }, 0);
+            println!("{kind:?} porta {door} senza strutture {bare}");
+            let r = w.nests[0].reach as i32 / 2 + 2;
+            for z in -r..=r {
+                let row = (-r..=r).map(|x| {
+                    let p = vec3(x as f32 * 2.0, 0.0, z as f32 * 2.0);
+                    let near = |l: &throat::Throat| (l.at + l.out * 3.2 * l.size).distance(p.with_y(l.at.y)) < 1.5;
+                    let deep = w.soil.at(p) < -1.0;
+                    match w.paths.left(p, 0) {
+                        _ if w.nests[0].throats.iter().any(near) => 'G',
+                        None => if deep { '#' } else { '+' },
+                        Some(_) if deep => '.',
+                        Some(_) => ' ',
+                    }
+                });
+                println!("|{}", row.collect::<String>());
+            }
+        }
+    }
+}
+
+/// Le forme ingrandite dei nidi restano intere.
+#[test]
+fn nidi_le_forme_reggono() {
+    use lair::Thing::*;
+    let mut bad = 0;
+    let mut look = |name: String, g: Grid, small: usize| {
+        let p = Prop::new(0, Vec3::ZERO, 0.0, g);
+        let c = p.check();
+        let n = p.body.grid.count;
+        println!("FORMA {name}: {n} cubetti di {small}, sciolti {}, schiacciati {}", c.loose.len(), c.crushed.len());
+        bad += (n * 10 < small * 9 || !c.loose.is_empty() || !c.crushed.is_empty()) as i32;
+    };
+    for t in [Eggs, Pods, Stalks, Heap, Spine, Wreck, Mound, Spire, Husk, Spur, Boulder] {
+        let most = if t == Pods { 1.8 } else { 2.0 };
+        for (k, s) in [(0, 1.4), (1, most), (2, most)] {
+            look(format!("{t:?} {k} x{s}"), lair::thing(t, k, s).0, lair::thing(t, k, 1.0).0.count);
+        }
+    }
+    for w in [8.0, 9.0] {
+        (0..3).for_each(|k| look(format!("velo {k} {w}"), lair::drape(w, k).0, lair::veil(k).count));
+        look(format!("fauci {w}"), lair::gate(w).0, lair::maw().count);
+    }
+    (0..3).for_each(|k| look(format!("campata {k}"), lair::great_bay(k).0, lair::bay(k).count));
+    look("cranio".into(), lair::great_skull().0, lair::skull().count);
+    for (tall, k) in [(5.0, 0), (6.5, 3), (8.5, 1), (8.5, 4)] {
+        look(format!("zanna {tall}"), lair::tusk(tall, k).0, 1);
+    }
+    assert!(bad == 0);
 }

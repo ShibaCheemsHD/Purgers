@@ -399,7 +399,7 @@ impl World {
         if s.next < 0.0 && s.down.is_none() {
             let most = if siege { CROWD.1 } else { CROWD.0 };
             s.next = if siege { 9.0 } else { 35.0 + 25.0 * self.rng.f() };
-            // dentro un nido ci pensano già i telai
+            // dentro un nido ci pensano già le gole
             let busy = self.nests.iter().any(|n| n.pure.is_none() && n.inside(here) > -3.0);
             if self.alive() < most
                 && !busy

@@ -105,9 +105,9 @@ Q  MIRACOLO: l'aureola si stringe sul mirino.
 A SINISTRA per terra: pezzi, Piaghe e Anelli.
      Vicino a uno, 1-4 lo monta in quella cartuccia
 
-8  prossimo NIDO (sono 3): abbatti i telai, poi pulisci
-     bucane la carne e chi si forma muore,
-     spezza un osso e il telaio crolla
+8  prossimo NIDO (sono 3): strappa i petali alle gole, poi pulisci
+     o spara dentro mentre si aprono: due volte
+     e la gola soffoca
 7  rigattiere   6  sciame   5  branco
 4  uno scorticato e una pulce fermi
 F1  tutti fermi   F2  tutti all'attacco
@@ -128,9 +128,9 @@ Q  MIRACOLO: quando l'aureola si chiude sul mirino
      CTRL sposta. Fuori tempo esce più debole
 Vicino a un pezzo trovato: 1-4 lo monta
 
-NIDI: abbatti i telai, poi pulisci lo sporco
-     bucane la carne e chi si forma muore,
-     spezza un osso e il telaio crolla
+NIDI: strappa i petali alle gole, poi pulisci
+     o spara dentro mentre si aprono: due volte
+     e la gola soffoca
 
 H  nascondi   ESC  pausa";
 
@@ -502,13 +502,13 @@ pub fn update(
                     t.0 = match (n.pure.is_some(), n.alive()) {
                         (true, _) => format!("{name}  purificato"),
                         (_, 0) => format!(
-                            "{name}  telai abbattuti, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
+                            "{name}  gole chiuse, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
                             n.filth.left() * 100.0,
                             ENOUGH * 100.0
                         ),
                         (_, k) => format!(
-                            "{name}  telai in piedi {k} di {}, sporco al {:.0}%",
-                            n.looms.len(),
+                            "{name}  gole vive {k} di {}, sporco al {:.0}%",
+                            n.throats.len(),
                             n.filth.left() * 100.0
                         ),
                     };
