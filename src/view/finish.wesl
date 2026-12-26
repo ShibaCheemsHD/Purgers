@@ -16,7 +16,7 @@ struct Finish {
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
     // x lato di un pixel grosso in pixel veri (0 = spento), y gradini di chiarezza a ogni raddoppio,
-    // z quanto corre lo sguardo, 0..1: di corsa il ricordo conta meno, o lascerebbe strisce
+    // z quanto corre lo sguardo, 0..1: di corsa il ricordo conta meno, o lascerebbe strisce; w 1 = stacco
     cell: vec4<f32>,
 }
 @group(0) @binding(0) var img: texture_2d<f32>;
@@ -102,6 +102,9 @@ fn mirror(uv: vec2<f32>, d: f32) -> vec4<f32> {
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Il tratto di `ink.wesl` si riconosce da qui: nell'alfa porta questo in più.
 const INK: f32 = 4096.0;
+// Nell'alfa c'è anche la distanza, e il cielo è la cosa più lontana (sky.wesl): fin lì non è inchiostro.
+// Senza toglierla il cielo conta come un quinto di tratto, e dove è passato un contorno ne resta la scia
+const SKY: f32 = 802.0;
 // Quanto due colori si somigliano, 0 = uguali.
 fn apart(a: vec3<f32>, b: vec3<f32>) -> f32 {
     let d = sqrt(a) - sqrt(b);
@@ -119,8 +122,10 @@ fn chunk(at: vec2<f32>) -> Chunk {
     let size = vec2<i32>(textureDimensions(img));
     let base = vec2<i32>(at) / k * k;
     let old = textureLoad(past, min(base, size - 1), 0);
-    let had_ink = old.w == 1.0;
-    let had = old.w > 1.5;
+    // dopo uno stacco (un salto della camera) il ricordo è di un altro posto
+    let cut = fin.cell.w > 0.5;
+    let had_ink = old.w == 1.0 && !cut;
+    let had = old.w > 1.5 && !cut;
     var all: array<vec4<f32>, 36>;
     var mean = vec3<f32>(0.0);
     var much = 0.0;
@@ -130,7 +135,7 @@ fn chunk(at: vec2<f32>) -> Chunk {
     let n = k * k;
     for (var j = 0; j < n; j++) {
         let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
-        let part = clamp(s.a / INK, 0.0, 1.0);
+        let part = clamp((s.a - SKY) / (INK - SKY), 0.0, 1.0);
         ink += part;
         if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
         // le scintille non devono accendere un quadretto intero
@@ -142,7 +147,7 @@ fn chunk(at: vec2<f32>) -> Chunk {
         if (had && w > 0.6 && apart(c, old.rgb) < 0.022) { same += vec4<f32>(c, 1.0); }
     }
     let most = f32(n);
-    if (ink > most * select(0.30, 0.14, had_ink)) { return Chunk(pen.rgb, vec4<f32>(pen.rgb, 1.0)); }
+    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, vec4<f32>(pen.rgb, 1.0)); }
     mean /= max(much, 0.001);
     var c = mean;
     if (same.w >= most * mix(0.22, 0.60, fin.cell.z)) {
@@ -161,8 +166,16 @@ fn chunk(at: vec2<f32>) -> Chunk {
     let l = max(lum(c), 0.0002);
     let u = log2(l) * fin.cell.y;
     var step = round(u);
-    if (had && abs(u - (old.w - 100.0)) < 0.72) { step = old.w - 100.0; }
-    return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0));
+    // ma dopo un po' il ricordo cede, o nella nebbia resterebbe la sagoma di ciò che è già passato.
+    // L'età sta nei decimali: sedicesimi, i più fini che la trama tiene
+    let was = floor(old.w) - 100.0;
+    let age = fract(old.w);
+    var next = 0.0;
+    if (had && abs(u - was) < mix(0.72, 0.5, smoothstep(0.5, 0.93, age))) {
+        step = was;
+        next = min(age + 0.0625, 0.9375);
+    }
+    return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0 + next));
 }
 
 struct Out {

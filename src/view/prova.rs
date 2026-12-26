@@ -317,10 +317,10 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
-        "otre" => (30..1290).chain(3290..4190).step_by(spaced(5)).collect(),
+        "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
-        "bomba" => (30..1020).step_by(spaced(4)).collect(),
+        "bomba" => (120..740).step_by(spaced(4)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
@@ -667,13 +667,15 @@ pub fn plugin(app: &mut App) {
                     s.players[0].kit.endless = true;
                     l.yaw = yaw;
                     s.spawn_otre(p + d * 5.6, Mode::Fight);
-                    s.otri[0].act = Act::Buzz(1.9);
+                    s.otri[0].pos = p + d * 24.0 + Vec3::Y * 15.0;
+                    s.otri[0].act = Act::Buzz(0.75);
                 }
                 "pustola" => v.sim.spawn_otre(vec3(0.0, 0.0, 0.0), Mode::Dummy),
                 "bomba" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 10.0);
                     v.sim.players[0].kit.endless = true;
-                    v.sim.spawn_otre(vec3(-3.0, 0.0, 3.0), Mode::Fight);
+                    v.sim.spawn_otre(vec3(-3.0, 0.0, -8.0), Mode::Fight);
+                    v.sim.otri[0].pos.y += 12.0;
                     v.sim.otri[0].act = Act::Buzz(1.9);
                 }
                 "sterminio" => {
@@ -748,12 +750,12 @@ pub fn plugin(app: &mut App) {
             (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
                 ui.iter_mut().for_each(|mut v| _ = v.set_if_neq(Visibility::Hidden));
             })
-            .run_if(|| film().is_some()),
+            .run_if(bare),
         )
         .add_systems(Update, |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
             // l'interfaccia nasce nei primi fotogrammi
             if s.frame < 25
-                && (film().is_some()
+                && (bare()
                     || (!std::env::args().any(|a| a == "--scritte")
                         && matches!(
                             s.name.as_str(),
@@ -807,7 +809,7 @@ pub fn plugin(app: &mut App) {
             (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
-            if s.name == "otre" {
+            if matches!(s.name.as_str(), "otre" | "bomba") {
                 // quanto basta a leggere l'orda dall'alto, senza spegnere la luce della pustola
                 let sun = DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 1300.0, ..default() };
                 cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
@@ -1121,6 +1123,21 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(at + flat * 6.0 + flat.cross(Vec3::Y) * 2.4);
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                // con `--orda`, trenta nemici davanti: si staccano dalle pareti?
+                if std::env::args().any(|a| a == "--orda") {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    for i in 0..30 {
+                        let r = 8.0 + (i % 6) as f32 * 2.2;
+                        let side = ((i * 7) % 15) as f32 - 7.0;
+                        let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
+                        let yaw = flat.x.atan2(flat.z);
+                        if i % 4 == 0 {
+                            v.sim.spawn_flayed(q, yaw, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(q, yaw, Mode::Fight);
+                        }
+                    }
+                }
             }
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
             l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
@@ -1596,8 +1613,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         }
         "spinta" => {
             arm = Arm::Scraper;
-            fire = (20..172).contains(&f);
-            mv = if fire { Vec2::Y } else { Vec2::ZERO };
+            heavy = (20..172).contains(&f);
             // la direzione è quella scelta all'inizio: si legge una volta sola
             static WAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
             let turn = Quat::from_rotation_y(*WAY.get_or_init(|| v.sim.players[0].yaw));
@@ -1619,7 +1635,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 0.95,
             ));
             target = vec3(0.1, 0.7, 2.6);
-            fire = (22..180).contains(&f) && f % 6 == 0;
+            fire = (22..180).contains(&f);
             heavy = false;
             dash = false;
         }
@@ -1742,7 +1758,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 _ => Arm::Punch,
             };
             fire = match f {
-                ..=110 => f % 36 == 14,
+                ..=110 => f > 13,
                 111..=290 => f > 126,
                 _ => f % 40 == 20,
             };
@@ -1948,17 +1964,29 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                         }
                     }
                 }
-                // 15 = Raschiatoio, 16 = i tre gesti dei miracoli, 17 = le due ricariche, 18 = corsa, salto e colpo d'ala
+                // 15 = Raschiatoio, 16 = i tre gesti dei miracoli, 17 = le due ricariche, 18 = corsa, salto e colpo d'ala,
+                // 19 = il Raschiatoio come lo vede chi gioca
                 if clip >= 15 {
-                    let o = [vec3(-3.4, 0.35, -2.9), vec3(-2.6, 0.2, -3.5), vec3(-1.7, 0.30, -2.7), vec3(4.8, 0.1, -1.0)];
+                    let o = [vec3(-3.4, 0.35, -2.9), vec3(1.9, 0.25, -3.8), vec3(-1.7, 0.30, -2.7), vec3(4.8, 0.1, -1.0)];
                     let o = o[(clip - 15).min(3)];
-                    l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
+                    l.fixed = (clip < 19).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
                     (jump, dash, halo, heavy) = (false, false, false, false);
                     match clip {
-                        15 => {
+                        15 | 19 => {
                             arm = Arm::Scraper;
-                            fire = [40, 74, 106].iter().any(|t| (*t..*t + 4).contains(&f)) || (285..330).contains(&f);
-                            heavy = (195..240).contains(&f);
+                            if f == 1 {
+                                // qualcuno da travolgere sulla strada della carica
+                                let (sim, a) = (&mut v.sim, c.with_y(0.0));
+                                for (x, z) in [(-0.5, -6.0), (0.7, -9.0), (-0.2, -11.5)] {
+                                    sim.spawn_flayed(a + vec3(x, 0.0, z), std::f32::consts::PI, Mode::Dummy);
+                                }
+                                for k in 0..12 {
+                                    let at = a + vec3((k * 7 % 5) as f32 * 0.5 - 1.0, 0.0, -4.5 - k as f32 * 0.7);
+                                    _ = sim.spawn_flea(at, std::f32::consts::PI, Mode::Dummy);
+                                }
+                            }
+                            fire = (40..150).contains(&f);
+                            heavy = (195..330).contains(&f);
                         }
                         16 => {
                             halo = f == 40 || f == 140 || f == 240;
@@ -2161,18 +2189,17 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 l.orda_from += 1;
                 if l.orda_from == 70 {
                     v.sim.spawn_otre(p + ahead * 8.0, Mode::Fight);
+                    v.sim.otri[0].pos.y += 12.0;
                     v.sim.otri[0].act = Act::Buzz(1.5);
                 }
             }
-            let fly = v.sim.otri.iter().find(|o| matches!(o.act, Act::Flee(_) | Act::Swell)).map(|o| o.center());
-            // da dietro le spalle, abbastanza in alto da vedere tutto il cerchio; segue chi vola via
-            let rest = p + ahead * 7.0 + Vec3::Y * 0.6;
-            let look = fly.map_or(rest, |o| rest.lerp(p + (o - p).clamp_length_max(22.0), 0.62));
-            let was = l.eye.unwrap_or(look);
-            let look = was.lerp(look, 0.035);
-            l.eye = Some(look);
-            let side = ahead.cross(Vec3::Y);
-            let mut at = Transform::from_translation(p - ahead * 8.5 + side * 2.2 + Vec3::Y * 5.2);
+            // da dietro le spalle, voltandosi con chi gira in cielo o vola via
+            let seen = v.sim.otri.first().map(|o| (o.center() - p).with_y(0.0)).filter(|d| d.length() > 3.0);
+            let was = l.eye.unwrap_or(ahead);
+            let dir = was.lerp(seen.map_or(was, Vec3::normalize), 0.05).normalize_or(ahead);
+            l.eye = Some(dir);
+            let mut at = Transform::from_translation(p - dir * 16.0 + dir.cross(Vec3::Y) * 3.0 + Vec3::Y * 4.5);
+            let look = p + dir * 10.0 + Vec3::Y * 8.5;
             let mut look = look;
             if f % 60 == 0 && f > 1200 {
                 let near = |r: f32| {
@@ -2191,7 +2218,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             arm = Arm::Boiler;
             if let Some(o) = v.sim.otri.first() {
                 target = o.center() + o.vel * 0.02;
-                fire = l.orda_from < 70 && matches!(o.act, Act::Flee(_)) && o.t > 0.9;
+                fire = l.orda_from < 70 && matches!(o.act, Act::Flee(_)) && o.t > 3.2;
             } else {
                 let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
                 let near = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
@@ -2213,8 +2240,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let p = v.sim.players[0].pos;
             let c = vec3(-3.0, 0.0, 10.0);
             v.sim.calm = 9.0;
-            let at = Transform::from_translation(c + vec3(5.0, 5.5, 8.5));
-            l.fixed = Some((at.looking_at(c + vec3(0.0, 1.0, -2.0), Vec3::Y), 1.0));
+            // dal basso: chi cade dal cielo si deve vedere arrivare
+            let at = Transform::from_translation(c + vec3(8.0, 6.0, 21.0));
+            l.fixed = Some((at.looking_at(c + vec3(0.0, 9.0, 0.0), Vec3::Y), 1.0));
             target = p + vec3(0.0, 1.6, -10.0);
             arm = Arm::Boiler;
             if v.sim.otri.is_empty() {
@@ -2222,7 +2250,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 if l.orda_from == 80 {
                     // il secondo: abbattuto quando è già gonfio, in mezzo ai suoi
                     v.sim.spawn_otre(vec3(-3.0, 0.0, 3.5), Mode::Fight);
-                    v.sim.otri[0].act = Act::Buzz(2.2);
+                    v.sim.otri[0].pos.y += 12.0;
+                    v.sim.otri[0].act = Act::Buzz(1.9);
                 }
             }
             let second = l.orda_from >= 80;
@@ -2250,12 +2279,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let mut near = foes.iter().copied().min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
             arm = Arm::KIT[nest().min(2)];
             if arm == Arm::Scraper {
-                // spinge nel mucchio, lancia il rotolo, tre colpi in catena, e da capo
-                let beat = f % 170;
-                fire = if beat < 100 { beat > 2 } else { beat > 118 && beat % 15 < 3 };
-                mv = if f > 20 { Vec2::Y } else { Vec2::ZERO };
+                // prima una raffica di colpi leggeri, poi la carica nel mucchio finché dura il fiato
+                let beat = f % 400;
+                fire = (30..130).contains(&beat);
+                heavy = beat > 136;
+                mv = if fire { Vec2::Y } else { Vec2::ZERO };
                 let close: Vec<Vec3> = foes.iter().copied().filter(|c| c.distance(p) < 12.0).collect();
-                if beat < 118 && !close.is_empty() {
+                if heavy && !close.is_empty() {
                     near = Some(close.iter().sum::<Vec3>() / close.len() as f32);
                 }
             } else {
@@ -2272,8 +2302,10 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 near = foes.iter().filter(ahead).copied().min_by(|a, b| far(a).total_cmp(&far(b))).or(near);
             }
             if let Some(near) = near {
+                // la carica va dritta: la direzione è quella che aveva partendo
                 let to = l.orda.unwrap_or(near);
-                target = to.lerp(near, 0.10);
+                let on = v.sim.players[0].kit.push.is_some();
+                target = if on { p + (to - p).with_y(0.0).normalize_or(Vec3::NEG_Z) * 9.0 } else { to.lerp(near, 0.10) };
                 l.orda = Some(target);
                 if arm != Arm::Scraper {
                     fire = f > 30 && target.distance(near) < 3.0 && (arm == Arm::Boiler || f % 6 < 3);

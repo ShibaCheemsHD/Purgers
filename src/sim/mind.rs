@@ -213,6 +213,18 @@ fn spoke(a: f32) -> Vec3 {
 pub fn budget(n: usize) -> usize {
     (1 + n / 5).min(8) + (n.saturating_sub(30) / 10).min(12)
 }
+impl super::Player {
+    /// A terra, o appena rialzato e ancora senza fiato.
+    fn floored(&self) -> bool {
+        self.limp.is_some() || self.steady > 0.0
+    }
+}
+/// Quanti scorticati saltano addosso nello stesso momento.
+const LEAPS: usize = 3;
+/// Chi gioca è a terra, o si è appena rialzato, e non può difendersi: la folla gli si stringe attorno, ma lo mordono in pochi.
+fn mercy(places: usize, down: bool) -> usize {
+    if down { (places / 3).max(1) } else { places }
+}
 /// Quanti ne tiene ogni strato attorno a chi gioca, e quanto sta più larga la fila rispetto alla prima.
 const FILES: [(usize, f32); 4] = [(24, 0.0), (40, 5.5), (70, 11.0), (usize::MAX, 17.0)];
 /// Quanto è una folla, 0..1: da sei in su si fanno coraggio a vicenda, corrono sotto e si nascondono meno.
@@ -537,6 +549,8 @@ impl World {
             let p = &self.players[who];
             let (c, v, face, hp) = (p.pos, flat(p.vel), view(p), p.hp);
             let busy = p.kit.busy();
+            // tre salti insieme si schivano, sei no
+            let queue = self.pack.iter().filter(|f| f.leaping()).count() >= LEAPS;
             let mut ring: Vec<usize> = vec![];
             for i in 0..self.pack.len() {
                 let at = self.pack[i].pos;
@@ -548,7 +562,7 @@ impl World {
                 let f = &mut self.pack[i];
                 f.order = None;
                 f.haste = 0.9 * tide(crowd);
-                f.prey = v;
+                (f.prey, f.queue) = (v, queue);
                 match m.mood {
                     Mood::Calm => {
                         let to = m.wander(at, 5.0, &mut self.rng);
@@ -605,7 +619,7 @@ impl World {
             let (all, hot) = self.press();
             // con tante pulci in giro un posto resta a loro
             let raging = self.raging();
-            let places = budget(all) << raging as u32;
+            let places = mercy(budget(all) << raging as u32, self.players[who].floored());
             let mut left = places.saturating_sub(hot).min((3 + all / 15) << raging as u32);
             if all > n && places > 1 && !self.fleas.iter().any(|f| f.biting()) {
                 left = left.saturating_sub(1);
@@ -849,7 +863,8 @@ impl World {
             }
             let (all, hot) = self.press();
             let raging = self.raging();
-            let mut left = (budget(all) << raging as u32).saturating_sub(hot).min((2 + all / 8) << raging as u32);
+            let places = mercy(budget(all) << raging as u32, self.players[who].floored());
+            let mut left = places.saturating_sub(hot).min((2 + all / 8) << raging as u32);
             // decide prima chi sta dove non si guarda
             free.sort_by(|&a, &b| {
                 let s = |i: usize| face.dot(flat(self.fleas[i].pos - c).normalize_or_zero());

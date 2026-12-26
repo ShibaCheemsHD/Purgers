@@ -1,8 +1,9 @@
 //! Le armi di chi gioca: Caldaia, Punzone, Raschiatoio, e il colpo d'ala.
 //!
 //! Ognuna ha una regola sola. Caldaia: più spari più la pressione sale, e ricaricare la sfiata in avanti.
-//! Punzone: il colpo passa da parte a parte. Raschiatoio: tre colpi in
-//! catena, falciata, rovescio e calata; tenuto premuto si spinge (`plow.rs`); col destro una leva che scardina.
+//! Punzone: il colpo passa da parte a parte. Raschiatoio: un colpo
+//! leggero che si ripete finché si vuole; col destro si carica a lama bassa (`plow.rs`).
+//! Corsa, scatto e carica pescano dallo stesso fiato.
 use super::flayed::flat;
 use super::plow::Push;
 use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, Way, World, wrap};
@@ -46,68 +47,50 @@ pub struct Bore {
 
 pub const PUNCH: Shot =
     Shot { way: Way::Pierce, radius: 0.32, wide: 0.42, power: 6.4, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
-/// Lama del Raschiatoio, e la leva.
+/// Lama del Raschiatoio: un colpo leggero, che conta perché ne arriva subito un altro.
 pub const BLADE: Shot =
-    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 2.3, force: 3.6, pierce: 1.5, crack: 0.6, heat: 0.0 };
-/// Quanto forte la lama sposta uno scorticato, in metri al secondo: circa un metro e mezzo.
-const SHOVE: f32 = 8.5;
-pub const PRY: Shot =
-    Shot { way: Way::Cut, radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, heat: 0.0 };
+    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 1.9, force: 3.0, pierce: 1.5, crack: 0.6, heat: 0.0 };
+/// Quanto forte la lama sposta uno scorticato, in metri al secondo.
+const SHOVE: f32 = 6.5;
 
-/// Calata: il terzo colpo della catena, dall'alto. Spacca ciò che trova e fa saltare chi sta attorno.
-pub const SLAM: Shot =
-    Shot { way: Way::Cut, radius: 0.27, wide: 0.40, power: 4.2, force: 5.0, pierce: 2.4, crack: 0.9, heat: 0.0 };
-
-/// Un colpo della catena: quanto dura, quando la lama taglia, quanto porta avanti chi lo dà, in metri.
+/// Un colpo di lama: quanto dura, quando taglia, quanto porta avanti chi cammina, in metri.
 pub struct Beat {
     pub long: f32,
     pub edge: (f32, f32),
     pub stride: f32,
 }
-/// La catena del Raschiatoio: falciata da destra, rovescio da sinistra, calata dall'alto.
-pub const CHAIN: [Beat; 3] = [
-    Beat { long: 0.62, edge: (0.17, 0.34), stride: 0.55 },
-    Beat { long: 0.58, edge: (0.14, 0.30), stride: 0.55 },
-    Beat { long: 0.98, edge: (0.30, 0.42), stride: 0.85 },
-];
-/// Secondi in cui, finito un colpo, il prossimo continua la catena.
-const LINK: f32 = 0.45;
-/// La lama che prende qualcosa ci resta dentro un attimo: secondi, e quanto rallenta.
-const STUCK: f32 = 0.07;
-const DRAG: f32 = 0.12;
+/// L'unico colpo del Raschiatoio: finito uno ne può partire un altro, senza fine.
+pub const BLOW: Beat = Beat { long: 0.36, edge: (0.09, 0.20), stride: 0.25 };
+/// Dopo questi secondi senza colpire la lama è tornata a riposo, e riparte da destra.
+const REST: f32 = 0.7;
 pub const REACH: f32 = 2.9;
 pub const ARC: f32 = 1.25;
-/// Dove batte la calata, davanti a chi la dà, e fin dove se ne sente la botta.
-const DROP: f32 = 1.85;
-const QUAKE: f32 = 5.0;
-/// Quanto forte deve arrivare la botta per ferire: entro tre metri circa.
-const CRASH: f32 = 0.38;
-/// Leva: quanto si tiene premuto, quanto dura il colpo, quando arriva.
-pub const CHARGE: f32 = 0.45;
-pub const LUNGE: f32 = 0.74;
-pub const BITE: f32 = 0.20;
-/// Secondi perché il colpo d'ala ritorni.
-pub const WING: f32 = 4.0;
+/// Fiato, da 0 a 1: quanto ne costano al secondo la corsa e la carica con la lama a terra, e quanto uno scatto.
+const TROT: f32 = 0.09;
+const PLOW: f32 = 0.14;
+pub const WING: f32 = 0.25;
+/// Secondi senza sforzi prima che torni, e quanto ne torna al secondo.
+const CATCH: f32 = 0.6;
+const BREATH: f32 = 0.20;
+/// Rimasto a secco non si corre finché non ne è tornato tanto così.
+const WIND: f32 = 0.20;
+/// Secondi tra uno scatto e il prossimo.
+const FLAP: f32 = 0.40;
+/// Un clic destro dato un attimo prima di poter partire vale lo stesso.
+const EAGER: f32 = 0.20;
 
 /// Un colpo di Raschiatoio in corso.
 #[derive(Clone, Default)]
 pub struct Swing {
-    pub heavy: bool,
     pub t: f32,
-    /// Quale colpo della catena è: 0, 1 o 2.
-    pub step: usize,
-    /// Secondi per cui la lama è ancora piantata in ciò che ha preso.
-    stuck: f32,
-    /// Da che lato parte: 1 da destra.
+    /// Da che lato parte: 1 da destra. Si alterna, così la lama va e viene.
     pub side: f32,
     /// Chi ha già preso la lama in questo colpo.
     hit: Vec<u32>,
-    /// La leva o la calata hanno trovato qualcosa.
-    pub caught: bool,
 }
 impl Swing {
     pub fn beat(&self) -> &'static Beat {
-        &CHAIN[self.step]
+        &BLOW
     }
     /// A che punto del taglio è la lama: 0 prima, 1 dopo.
     pub fn cut(&self) -> f32 {
@@ -134,15 +117,18 @@ pub struct Kit {
     pub push: Option<Push>,
     /// Da quanto tiene premuto il tasto d'attacco.
     pub(super) held: f32,
-    /// Da quanto tiene premuta la leva.
-    pub charge: f32,
-    /// Il prossimo colpo della catena, e quanto manca perché ricominci dal primo.
-    chain: usize,
-    link: f32,
-    /// Carica del colpo d'ala, 0..1, e secondi dall'ultimo.
-    pub wing: f32,
+    /// Il destro era già premuto, e per quanto vale ancora la pressione.
+    right: bool,
+    pub(super) eager: f32,
+    /// Da che lato è partito l'ultimo colpo.
+    side: f32,
+    /// Fiato, 0..1: corsa, colpo d'ala e carica. Secondi dall'ultimo sforzo, e se si è rimasti a secco.
+    pub breath: f32,
+    rest: f32,
+    pub spent: bool,
     pub since_wing: f32,
-    tap: bool,
+    /// Una pressione arrivata mentre il colpo di prima stava finendo.
+    pub(super) tap: bool,
     /// Il grilletto a vuoto si è già sentito: aspetta che venga rilasciato.
     dry: bool,
 }
@@ -159,10 +145,12 @@ impl Default for Kit {
             swing: None,
             push: None,
             held: 0.0,
-            charge: 0.0,
-            chain: 0,
-            link: 0.0,
-            wing: 1.0,
+            right: false,
+            eager: 0.0,
+            side: -1.0,
+            breath: 1.0,
+            rest: 9.0,
+            spent: false,
             since_wing: 9.0,
             tap: false,
             dry: false,
@@ -171,6 +159,24 @@ impl Default for Kit {
 }
 
 impl Kit {
+    /// Uno sforzo: toglie fiato, e per un attimo non ne torna.
+    pub(super) fn toil(&mut self, much: f32) {
+        (self.breath, self.rest) = ((self.breath - much).max(0.0), 0.0);
+        self.spent |= self.breath <= 0.0;
+    }
+    pub(super) fn trot(&mut self) {
+        self.toil(TROT * DT);
+    }
+    pub(super) fn plow(&mut self) {
+        self.toil(PLOW * DT);
+    }
+    fn breathe(&mut self) {
+        self.rest += DT;
+        if self.rest > CATCH {
+            self.breath = (self.breath + BREATH * DT).min(1.0);
+        }
+        self.spent &= self.breath < WIND;
+    }
     /// Colpi di riserva per quest'arma. Il Raschiatoio e le armi da banco non ne usano.
     pub fn spare(&self, arm: Arm) -> u32 {
         match arm {
@@ -246,12 +252,14 @@ impl World {
     /// Colpo d'ala: uno scatto dove si sta andando, o in alto da fermi.
     pub(super) fn flap(p: &mut Player, inp: &Input, dir: Vec3, out: &mut Out) {
         let k = &mut p.kit;
-        k.wing = (k.wing + DT / WING).min(1.0);
+        k.breathe();
         k.since_wing += DT;
-        if !inp.dash || k.wing < 1.0 {
+        if !inp.dash || k.breath < WING || k.since_wing < FLAP {
             return;
         }
-        (k.wing, k.since_wing) = (0.0, 0.0);
+        // lo scatto tronca il colpo di lama: non si resta mai legati a un movimento
+        k.toil(WING);
+        (k.since_wing, k.swing) = (0.0, None);
         if dir.length() > 0.1 {
             let d = dir.normalize();
             p.vel = vec3(d.x * 14.0, 3.0, d.z * 14.0);
@@ -268,7 +276,7 @@ impl World {
         let p = &mut self.players[i];
         if inp.arm != p.held {
             // cambiare arma interrompe tutto
-            (p.kit.reload, p.kit.swing, p.kit.push, p.kit.charge) = (0.0, None, None, 0.0);
+            (p.kit.reload, p.kit.swing, p.kit.push) = (0.0, None, None);
             p.held = inp.arm;
             p.cd = p.cd.max(SWAP);
         }
@@ -395,201 +403,65 @@ impl World {
 
     fn scrape(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let p = &mut self.players[i];
-        let chest = p.pos + Vec3::Y * 1.1;
         let k = &mut p.kit;
-        // un colpo a ogni pressione; tenendo premuto la lama resta a terra e si spinge
-        k.tap |= inp.fire && k.held <= 0.0;
+        // una pressione a colpo quasi finito vale per il prossimo; prima no, o la lama andrebbe avanti da sola
+        k.tap |= inp.fire && k.held <= 0.0 && k.swing.as_ref().is_none_or(|s| s.t > BLOW.edge.1);
         k.held = if inp.fire { k.held + DT } else { 0.0 };
+        // in aria la pressione aspetta: si parte appena si tocca terra
+        if p.grounded {
+            k.eager -= DT;
+        }
+        if !std::mem::replace(&mut k.right, inp.heavy) && inp.heavy {
+            k.eager = EAGER;
+        }
         if k.push.is_some() {
             return self.push(i, inp, out);
         }
-        if k.plants() && !k.tap && p.cd <= 0.0 && p.grounded && !inp.heavy {
-            (k.swing, k.push, k.tap, k.charge) = (None, Some(Push::default()), false, 0.0);
+        // il destro tronca il colpo in corso
+        if inp.heavy && k.eager > 0.0 && p.grounded && !k.spent {
+            (k.swing, k.tap, k.eager) = (None, false, 0.0);
+            k.push = Some(Push::default());
             return;
         }
-        k.link -= DT;
-        if k.link <= 0.0 && k.swing.is_none() {
-            k.chain = 0;
-        }
         let Some(s) = &mut k.swing else {
-            if inp.heavy {
-                k.charge += DT;
+            if (k.tap || inp.fire) && p.cd <= 0.0 {
                 k.tap = false;
-            } else if k.charge >= CHARGE {
-                k.charge = 0.0;
-                k.swing = Some(Swing { heavy: true, side: 1.0, ..Default::default() });
+                k.side = if p.since_shot > REST { 1.0 } else { -k.side };
+                k.swing = Some(Swing { side: k.side, ..Default::default() });
                 p.since_shot = 0.0;
-                out.ev.push(Ev::Sound(Snd::Whoosh, chest, 1.0));
-            } else if k.tap && p.cd <= 0.0 {
-                k.tap = false;
-                k.charge = 0.0;
-                let step = k.chain;
-                k.chain = (step + 1) % CHAIN.len();
-                k.swing = Some(Swing { step, side: if step == 1 { -1.0 } else { 1.0 }, ..Default::default() });
-                p.since_shot = 0.0;
-                out.ev.push(Ev::Sound(Snd::Whoosh, chest, if step == 2 { 1.6 } else { 1.2 }));
-            } else {
-                k.charge = 0.0;
+                out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y * 1.1, 1.0));
             }
             return;
         };
         let was = s.t;
-        s.stuck -= DT;
-        s.t += if s.stuck > 0.0 { DT * DRAG } else { DT };
-        let t = s.t;
-        if s.heavy {
-            if was < BITE && t >= BITE {
-                self.pry(i, inp, out);
-            }
-            if t >= LUNGE {
-                self.players[i].kit.swing = None;
-            }
+        s.t += DT;
+        let (t, side) = (s.t, s.side);
+        if t >= BLOW.long {
+            k.swing = None;
             return;
         }
-        let beat = s.beat();
-        if t >= beat.long {
-            (k.swing, k.link) = (None, LINK);
-            return;
-        }
-        // ogni colpo porta un passo avanti, a meno che si stia arretrando o ci sia già qualcuno addosso
-        let (step, side, stuck) = (s.step, s.side, s.stuck > 0.0);
-        if t < beat.edge.1 && !stuck && inp.mv.y > -0.1 && p.grounded {
+        // chi va avanti ci mette anche il passo, a meno che ci sia già qualcuno addosso; da fermi si resta fermi
+        if t < BLOW.edge.1 && inp.mv.y > 0.1 && p.grounded {
             let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
             let pos = p.pos;
             let close = |c: Vec3, r: f32| flat(c - pos).length() < r && flat(c - pos).dot(ahead) > 0.0;
             if !self.pack.iter().any(|f| close(f.center(), 1.5)) && !self.hoard.iter().any(|h| close(h.center(), 2.2)) {
                 let v = &mut self.players[i].vel;
-                *v += ahead * (beat.stride / beat.edge.1 - v.dot(ahead)).max(0.0);
+                *v += ahead * (BLOW.stride / BLOW.edge.1 - v.dot(ahead)).max(0.0);
             }
-        }
-        if step == 2 {
-            if was < beat.edge.1 && t >= beat.edge.1 {
-                self.slam(i, out);
-            }
-            return;
         }
         // da che angolo a che angolo è passata la lama in questo istante
         let at = |t: f32| {
-            let u = ((t - beat.edge.0) / (beat.edge.1 - beat.edge.0)).clamp(0.0, 1.0);
+            let u = ((t - BLOW.edge.0) / (BLOW.edge.1 - BLOW.edge.0)).clamp(0.0, 1.0);
             side * ARC * (1.0 - 2.0 * u)
         };
         let (a, b) = (at(was), at(t));
         if a != b {
             let mut hit = std::mem::take(&mut self.players[i].kit.swing.as_mut().unwrap().hit);
-            let had = hit.len();
             self.slice(i, inp, a.min(b), a.max(b), &mut hit, out);
             if let Some(s) = &mut self.players[i].kit.swing {
-                // la prima carne che incontra la frena: si sente che è entrata
-                if had == 0 && !hit.is_empty() {
-                    s.stuck = STUCK;
-                }
                 s.hit = hit;
             }
-        }
-    }
-
-    /// La calata: la lama batte a terra davanti. Chi ci sta sotto si spacca, chi sta attorno salta.
-    fn slam(&mut self, i: usize, out: &mut Out) {
-        let p = &self.players[i];
-        let (pos, ahead) = (p.pos, Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z);
-        let across = ahead.cross(Vec3::Y);
-        let at = self.soil.on(pos + ahead * DROP).with_y(pos.y.max(self.soil.at(pos + ahead * DROP)));
-        out.ev.push(Ev::Slam(at));
-        // sotto il filo: una striscia davanti, larga quanto la lama
-        let under = |c: Vec3, r: f32| {
-            let d = flat(c - pos);
-            let l = d.dot(ahead);
-            l > -0.2 && l < REACH + r && d.dot(across).abs() < 0.6 + r && (c.y - pos.y).abs() < 2.6
-        };
-        // attorno: quanto arriva la botta, 0..1
-        let feel = |c: Vec3| {
-            let d = flat(c - at).length();
-            if (c.y - at.y).abs() > 1.8 { 0.0 } else { (1.0 - d / QUAKE).max(0.0) }
-        };
-        let away = |c: Vec3| flat(c - at).normalize_or(ahead);
-        let down = (ahead * 0.25 - Vec3::Y).normalize();
-        let mut caught = false;
-        self.prick(|c| (under(c, 0.3) || feel(c) > CRASH).then(|| (1.0, away(c))), out);
-        for k in 0..self.fleas.len() {
-            let f = &mut self.fleas[k];
-            let c = f.center();
-            if under(c, 0.2) || feel(c) > CRASH {
-                caught = true;
-                f.die(away(c), 2.6, &mut self.rng, out);
-                self.touch(self.fleas[k].id);
-            } else if feel(c) > 0.0 && !f.held() {
-                f.toss(away(c) * (3.0 + 4.0 * feel(c)) + Vec3::Y * (2.6 + 2.0 * feel(c)), &mut self.rng);
-            }
-        }
-        for k in 0..self.pack.len() {
-            let c = self.pack[k].center();
-            if !under(c, 0.45) {
-                let q = feel(c);
-                if q > CRASH {
-                    let (o, d) = (at + Vec3::Y * 0.2, (c - at).normalize_or(Vec3::Y));
-                    let f = &mut self.pack[k];
-                    if let Some((t, b, ..)) = f.raycast(o, d, QUAKE) {
-                        f.damage(b, o + d * t, d, &Shot { power: SLAM.power * 0.7, ..SLAM }, &mut self.rng, out);
-                    }
-                    self.pack[k].toss(away(c) * 4.0 * q + Vec3::Y * (2.0 + 3.0 * q), &mut self.rng, out);
-                } else if q > 0.0 {
-                    self.pack[k].shove(away(c) * (3.0 + 6.0 * q));
-                }
-                continue;
-            }
-            caught = true;
-            self.touch(self.pack[k].id);
-            self.pack[k].swat(c, ahead * 4.0, out);
-            for s in [0.0, -0.30, 0.30] {
-                let from = c + across * s + Vec3::Y * 1.6;
-                let f = &mut self.pack[k];
-                if let Some((t, b, _, m)) = f.raycast(from, down, 2.6) {
-                    let hit = from + down * t;
-                    if s == 0.0 {
-                        out.ev.push(Ev::Sound(super::knock(m, false), hit, 1.2));
-                    }
-                    out.ev.push(Ev::Cut(hit));
-                    let edge = if s == 0.0 { SLAM } else { Shot { force: 0.8, ..BLADE } };
-                    f.damage(b, hit, down, &edge, &mut self.rng, out);
-                }
-            }
-        }
-        for k in 0..self.hoard.len() {
-            let c = self.hoard[k].center();
-            if !under(c, 0.9) {
-                continue;
-            }
-            caught = true;
-            // dalla parte di chi colpisce, dall'alto
-            let from = c - ahead * 0.5 + Vec3::Y * 2.0;
-            if let Some((t, b, _, m)) = self.hoard[k].raycast(from, down, 3.4) {
-                let hit = from + down * t;
-                out.ev.push(Ev::Cut(hit));
-                out.ev.push(Ev::Sound(super::knock(m, false), hit, 1.0));
-                self.hoard[k].damage(b, hit, down, &SLAM, &mut self.rng, out);
-            }
-        }
-        // muri, telai, macerie: la lama arriva dall'alto in avanti
-        let eye = pos + Vec3::Y * 1.6;
-        let d = (at + Vec3::Y * 0.7 - eye).normalize_or(ahead);
-        let (t, target, n, m) = self.raycast(eye, d, REACH);
-        if matches!(target, Target::Prop(_) | Target::Chunk(_) | Target::Portal(_) | Target::Giant(..)) {
-            caught = true;
-            out.ev.push(Ev::Cut(eye + d * t));
-            self.land(target, eye + d * t, d, n, m, &SLAM, out);
-        }
-        for c in &self.chunks {
-            let b = &mut self.phys.bodies[c.rb];
-            let k = feel(b.center_of_mass());
-            if k > 0.0 {
-                let push = (away(b.center_of_mass()) * 0.6 + Vec3::Y) * 4.0 * k;
-                b.apply_impulse(push * b.mass().min(60.0), true);
-            }
-        }
-        let got = self.scour(at, 1.9, away(at), 6.0, |c| 1.3 - 0.5 * flat(c - at).length(), out);
-        self.reward(got.shut);
-        if let Some(s) = &mut self.players[i].kit.swing {
-            (s.caught, s.stuck) = (caught, if caught { STUCK * 1.6 } else { 0.0 });
         }
     }
 
@@ -827,56 +699,5 @@ impl World {
         }
         bores.retain(|b| b.left > 0.0);
         self.bores = bores;
-    }
-
-    /// La leva: pianta la lama e scardina un pezzo intero.
-    fn pry(&mut self, i: usize, inp: &Input, out: &mut Out) {
-        let eye = self.players[i].pos + Vec3::Y * 1.45;
-        let skip = (eye - inp.ray_o).dot(inp.ray_d).max(0.0);
-        let far = REACH + 0.5;
-        let (t, ..) = self.raycast(inp.ray_o + inp.ray_d * skip, inp.ray_d, far + 1.0);
-        let mut d = (inp.ray_o + inp.ray_d * (skip + t) - eye).normalize_or(inp.ray_d);
-        let mut got = self.raycast(eye, d, far);
-        if matches!(got.1, Target::Nothing | Target::Ground | Target::Prop(_) | Target::Chunk(_)) {
-            // aiuta la mano: il nemico più centrato davanti
-            let near = self.pack.iter().map(|f| f.center()).chain(self.fleas.iter().map(|f| f.center()));
-            let near = near.chain(self.hoard.iter().map(|h| h.center() + Vec3::Y * 0.2));
-            let look = flat(inp.ray_d).normalize_or(Vec3::NEG_Z);
-            let best = near
-                .filter(|c| c.distance(eye) < far + 0.4 && flat(*c - eye).normalize_or(look).dot(look) > 0.75)
-                .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
-            if let Some(c) = best {
-                d = (c - eye).normalize_or(d);
-                got = self.raycast(eye, d, far + 0.4);
-            }
-        }
-        let (t, target, n, m) = got;
-        let at = eye + d * t;
-        if matches!(target, Target::Nothing) {
-            return;
-        }
-        if let Some(s) = &mut self.players[i].kit.swing {
-            s.caught = true;
-        }
-        // ciò che si stacca viene verso chi tira
-        let pull = (flat(-d).normalize_or(Vec3::Z) + Vec3::Y * 0.5).normalize();
-        out.ev.push(Ev::Cut(at));
-        match target {
-            Target::Flayed(k, b) => {
-                out.ev.push(Ev::Sound(Snd::Crack, at, 1.0));
-                self.pack[k].wrench(b, at, pull, &mut self.rng, out);
-            }
-            Target::Hoarder(k, hit) if self.hoard[k].grip(hit, at).is_some() => {
-                let s = self.hoard[k].grip(hit, at).unwrap();
-                out.ev.push(Ev::Sound(Snd::Crack, at, 1.0));
-                self.hoard[k].wrench(s, pull * 3.0, &mut self.rng, out);
-            }
-            Target::Ground => {
-                out.ev.push(Ev::Sound(Snd::Stone, at, 1.0));
-                let got = self.scour(at, 1.3, pull, 5.0, |_| 1.0, out);
-                self.reward(got.shut);
-            }
-            _ => self.land(target, at, if matches!(target, Target::Prop(_)) { pull } else { d }, n, m, &PRY, out),
-        }
     }
 }

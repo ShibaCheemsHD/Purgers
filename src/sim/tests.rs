@@ -1045,8 +1045,7 @@ fn quanto_regge_uno_scorticato() {
         while !w.pack.is_empty() && t < 1200 {
             let was = w.players[0].since_shot;
             let c = w.pack[0].center();
-            // il Raschiatoio dà un colpo a ogni pressione
-            w.step(&[Input { fire: arm != Arm::Scraper || t % 2 == 0, ..look(inp, c) }]);
+            w.step(&[Input { fire: true, ..look(inp, c) }]);
             if w.players[0].since_shot < was {
                 n += 1;
                 // i colpi lo spostano: qui si misura quanto regge, quindi torna al suo posto
@@ -1077,7 +1076,7 @@ fn punzone_passa_da_parte_a_parte() {
 }
 
 #[test]
-fn raschiatoio_falcia_e_scardina() {
+fn raschiatoio_falcia_davanti() {
     let (mut w, inp) = armed(Arm::Scraper);
     for a in [-0.9f32, -0.3, 0.3, 0.9] {
         w.spawn_flea(vec3(a.sin() * 1.9, 0.0, -a.cos() * 1.9), 0.0, Mode::Dummy);
@@ -1087,25 +1086,6 @@ fn raschiatoio_falcia_e_scardina() {
     steps(&mut w, Input { fire: true, ..hit }, 1);
     steps(&mut w, hit, 40);
     assert_eq!(w.fleas.len(), 1, "un colpo falcia tutte quelle davanti, non quella dietro");
-    // leva sullo scorticato: ogni volta una zampa
-    w.fleas.clear();
-    w.spawn_flayed(vec3(0.0, 0.0, -1.9), std::f32::consts::PI, Mode::Dummy);
-    let legs = |w: &World| (0..6).filter(|k| w.pack.first().is_some_and(|f| f.leg(*k) > 0.0)).count();
-    for want in [5, 4] {
-        let hit = look(inp, w.pack[0].center());
-        steps(&mut w, Input { heavy: true, ..hit }, 32);
-        steps(&mut w, hit, 60);
-        assert_eq!(legs(&w), want);
-    }
-    // e su un muro ne porta via un blocco
-    let mut w = world();
-    w.players[0].pos = vec3(8.0, 0.0, 1.9);
-    let inp = Input { arm: Arm::Scraper, ray_o: vec3(8.0, 1.62, 1.9), ..idle() };
-    let n0 = w.props[0].body.grid.count;
-    steps(&mut w, Input { heavy: true, ..look(inp, vec3(8.0, 1.0, 0.0)) }, 35);
-    steps(&mut w, look(inp, vec3(8.0, 1.0, 0.0)), 60);
-    println!("LEVA sul muro: {} cubetti, {} pezzi", n0 - w.props[0].body.grid.count, w.chunks.len());
-    assert!(n0 - w.props[0].body.grid.count > 200);
 }
 
 #[test]
@@ -1121,8 +1101,10 @@ fn raschiatoio_spoglia_il_rigattiere() {
         let inp = look(Input { arm: Arm::Scraper, ray_o: o, ..idle() }, c);
         steps(&mut w, Input { heavy: true, ..inp }, 32);
         steps(&mut w, inp, 45);
+        w.players[0].kit.breath = 1.0;
+        w.players[0].pos = vec3(at.x, 0.0, at.z) + w.hoard[0].forward() * 2.4;
     }
-    println!("LEVA sul rigattiere: da {load} a {} pezzi con 4 leve", w.hoard[0].load());
+    println!("CARICA sul rigattiere: da {load} a {} pezzi con 4 cariche", w.hoard[0].load());
     assert!(w.hoard[0].load() + 3 <= load);
 }
 
@@ -1133,6 +1115,8 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
     steps(&mut w, Input { dash: true, ..go }, 1);
     steps(&mut w, go, 40);
     let far = w.players[0].pos.x;
+    // senza fiato non si scatta
+    w.players[0].kit.breath = arms::WING * 0.5;
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..40)
         .map(|_| {
@@ -1141,7 +1125,7 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
         })
         .fold(0.0, f32::max);
     println!("ALA: {far:.1} m di lato, secondo colpo subito dopo {y:.2} m");
-    assert!((4.0..9.0).contains(&far) && y < 0.1, "la carica è una sola");
+    assert!((4.0..9.0).contains(&far) && y < 0.1, "senza fiato non si scatta");
     steps(&mut w, inp, 240);
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..60)
@@ -1397,8 +1381,7 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
     let was = w.players[0].since_shot;
     let o = w.players[0].pos + Vec3::Y * 1.62;
     let inp = look(Input { arm, ray_o: o, ..idle() }, at);
-    // il Raschiatoio dà un colpo a ogni pressione, gli altri finché si tiene premuto
-    w.step(&[Input { fire: arm != Arm::Scraper || w.tick % 2 == 0, ..inp }]);
+    w.step(&[Input { fire: true, ..inp }]);
     w.players[0].since_shot < was
 }
 
@@ -1668,7 +1651,7 @@ fn reazioni_la_lama_sposta_di_lato() {
         // la lama va una volta di qua e una di là: per il secondo verso ne spreca una a vuoto
         for _ in 0..turns {
             steps(&mut w, Input { fire: true, ..inp }, 1);
-            steps(&mut w, inp, 60);
+            steps(&mut w, inp, 24);
         }
         w.spawn_flayed(p + vec3(0.0, 0.0, -2.0), PI, Mode::Dummy);
         let at = w.pack[0].pos;
@@ -3185,7 +3168,7 @@ fn calm(w: &mut World) {
 fn spinta_striscia_rotolo_e_lancio() {
     let (mut w, inp) = filthy();
     let (from, left) = (w.players[0].pos, w.nests[0].filth.left());
-    let push = Input { fire: true, mv: bevy::math::vec2(0.0, 1.0), ..inp };
+    let push = Input { heavy: true, ..inp };
     let (mut most, mut peels, mut shut) = (0.0f32, 0, 0);
     for _ in 0..200 {
         calm(&mut w);
@@ -3230,8 +3213,8 @@ fn spinta_il_rotolo_pieno_travolge_uno_scorticato() {
         let p = w.players[0].pos;
         w.spawn_flayed(p + vec3(0.0, 0.0, -5.0), PI, Mode::Dummy);
         let inp = look(inp, p + vec3(0.0, 1.0, -5.0));
-        steps(&mut w, Input { fire: true, ..inp }, 50);
-        w.players[0].kit.push.as_mut().expect("tenendo premuto si spinge").load = load;
+        steps(&mut w, Input { heavy: true, ..inp }, 4);
+        w.players[0].kit.push.as_mut().expect("col destro si carica").load = load;
         let pool = w.pack[0].pool;
         steps(&mut w, inp, 90);
         let left = w.pack.first().map_or(0.0, |f| f.pool);
@@ -3240,27 +3223,152 @@ fn spinta_il_rotolo_pieno_travolge_uno_scorticato() {
     }
 }
 
+/// Un colpo solo, che si ripete finché si vuole e si lascia a metà quando si vuole.
 #[test]
-fn raschiatoio_tre_colpi_in_catena() {
+fn raschiatoio_si_ripete_e_si_interrompe() {
     let (mut w, inp) = armed(Arm::Scraper);
     let from = w.players[0].pos;
-    let (mut seen, mut slams) = (vec![], 0);
-    for t in 0..200 {
-        w.step(&[Input { fire: t % 6 == 0, ..inp }]);
-        if let Some(s) = &w.players[0].kit.swing {
-            if seen.last() != Some(&s.step) {
-                seen.push(s.step);
-            }
+    let hit = Input { fire: true, ..inp };
+    let blows = |w: &mut World, inp: Input, n: usize| {
+        let mut seen = 0;
+        for _ in 0..n {
+            let was = w.players[0].since_shot;
+            w.step(&[inp]);
+            seen += (w.players[0].since_shot < was) as usize;
         }
-        slams += w.ev.drain(..).filter(|e| matches!(e, Ev::Slam(_))).count();
+        seen
+    };
+    let n = blows(&mut w, hit, 600);
+    println!("LAMA: {n} colpi in dieci secondi, spostato di {:.2} m", w.players[0].pos.distance(from));
+    assert!((24..30).contains(&n) && w.players[0].pos.distance(from) < 0.1);
+    // lasciato il tasto non ne parte un altro
+    assert_eq!(blows(&mut w, inp, 60), 0);
+    assert!(w.players[0].kit.swing.is_none());
+    // un clic, un colpo
+    assert_eq!(blows(&mut w, hit, 1) + blows(&mut w, inp, 60), 1);
+    // lo scatto e la carica lo troncano, anche prima che abbia tagliato
+    for cut in [Input { dash: true, ..inp }, Input { heavy: true, ..inp }] {
+        steps(&mut w, hit, 3);
+        assert!(w.players[0].kit.swing.is_some());
+        steps(&mut w, cut, 1);
+        assert!(w.players[0].kit.swing.is_none());
+        steps(&mut w, inp, 120);
     }
-    println!("CATENA: {seen:?}, avanza di {:.2} m", w.players[0].pos.distance(from));
-    assert!(seen.starts_with(&[0, 1, 2, 0]) && slams >= 1);
-    assert!((1.0..4.5).contains(&w.players[0].pos.distance(from)));
-    // fermandosi si ricomincia dal primo
-    steps(&mut w, inp, 120);
-    steps(&mut w, Input { fire: true, ..inp }, 1);
-    assert_eq!(w.players[0].kit.swing.as_ref().unwrap().step, 0);
+    // e un colpo tronca la carica
+    steps(&mut w, Input { heavy: true, ..inp }, 20);
+    assert!(w.players[0].kit.push.is_some());
+    steps(&mut w, Input { heavy: true, ..hit }, 2);
+    assert!(w.players[0].kit.push.is_none() && w.players[0].kit.swing.is_some());
+}
+
+/// La carica porta via tutti quelli davanti, finché dura il fiato.
+#[test]
+fn carica_spinge_via_la_folla() {
+    let (mut w, inp) = armed(Arm::Scraper);
+    let p = w.players[0].pos;
+    for k in 0..24 {
+        let at = p + vec3((k % 4) as f32 * 0.7 - 1.05, 0.0, -2.5 - (k / 4) as f32 * 1.2);
+        if k % 4 == 1 { w.spawn_flayed(at, 0.0, Mode::Dummy) } else { _ = w.spawn_flea(at, 0.0, Mode::Dummy) }
+    }
+    let inp = look(inp, p + vec3(0.0, 1.0, -40.0));
+    let mut t = 0;
+    while t < 900 && (t < 5 || w.players[0].kit.push.is_some()) {
+        w.step(&[Input { heavy: true, ..inp }]);
+        t += 1;
+    }
+    let me = w.players[0].pos;
+    let near = |c: &Vec3| (c.x - me.x).abs() < 1.0 && (c.z - me.z).abs() < 1.5;
+    let all = w.pack.iter().map(|f| f.center()).chain(w.fleas.iter().map(|f| f.center()));
+    let close = all.filter(near).count();
+    println!(
+        "CARICA: {:.1} s e {:.1} m con un fiato, addosso {close}, restano {}+{}",
+        t as f32 * DT,
+        me.distance(p),
+        w.pack.len(),
+        w.fleas.len()
+    );
+    assert!(me.distance(p) > 12.0 && close <= 2);
+    assert!((3.0..8.0).contains(&(t as f32 * DT)), "finisce quando finisce il fiato");
+    // tenendo premuto non riparte da sola
+    steps(&mut w, Input { heavy: true, ..inp }, 120);
+    assert!(w.players[0].kit.push.is_none());
+}
+
+/// Dentro una folla che attacca la carica non si pianta: la ferma solo il fiato.
+#[test]
+fn carica_regge_nella_folla_vera() {
+    let mut poor = 0;
+    for seed in 0..6 {
+        let (mut w, inp) = armed(Arm::Scraper);
+        for i in 0..200 {
+            let a = i as f32 * 2.4 + seed as f32;
+            let at = vec3(a.cos(), 0.0, a.sin()) * 1.4 * (i as f32).sqrt() + vec3(0.0, 0.0, -22.0);
+            if i < 40 { w.spawn_flayed(at, PI, Mode::Fight) } else { _ = w.spawn_flea(at, PI, Mode::Fight) }
+        }
+        w.rouse();
+        let aim = |w: &World| {
+            let (o, all) = (w.players[0].pos + Vec3::Y * 1.62, w.pack.iter().map(|f| f.center()));
+            let c = all.min_by(|a, b| a.distance(o).total_cmp(&b.distance(o))).unwrap_or(o - Vec3::Z * 9.0);
+            look(Input { ray_o: o, ..inp }, c)
+        };
+        // prima si combatte finché si è circondati
+        for _ in 0..220 {
+            let inp = aim(&w);
+            w.step(&[Input { fire: true, mv: Vec2::Y, ..inp }]);
+            w.players[0].hp = 100.0;
+        }
+        // dritto dentro, dove sono di più
+        let p = w.players[0].pos;
+        let mid = w.pack.iter().map(|f| f.center()).sum::<Vec3>() / w.pack.len() as f32;
+        let d = (mid - p).with_y(0.0).normalize();
+        let (mut t, mut road) = (0, 0.0);
+        while t < 900 && !w.players[0].kit.spent {
+            let was = w.players[0].pos;
+            let o = was + Vec3::Y * 1.62;
+            w.step(&[Input { heavy: true, ..look(Input { ray_o: o, ..inp }, o + d * 9.0) }]);
+            w.players[0].hp = 100.0;
+            road += w.players[0].pos.distance(was);
+            t += 1;
+        }
+        let q = &w.players[0];
+        println!(
+            "CARICA nella folla {seed}: {:.1} s, avanti di {:.1} m su {road:.1}",
+            t as f32 * DT,
+            (q.pos - p).dot(d)
+        );
+        poor += (!q.kit.spent || t > 420 || road < 12.0) as usize;
+    }
+    assert_eq!(poor, 0, "la ferma solo il fiato");
+}
+
+/// Corsa, scatto e carica pescano dallo stesso fiato.
+#[test]
+fn fiato_finisce_e_torna() {
+    let (mut w, inp) = armed(Arm::Boiler);
+    let run = Input { sprint: true, mv: Vec2::Y, ..inp };
+    let mut t = 0;
+    while !w.players[0].kit.spent && t < 3000 {
+        w.players[0].pos = Vec3::new(0.0, 0.0, 6.0);
+        w.step(&[run]);
+        t += 1;
+    }
+    let long = t as f32 * DT;
+    steps(&mut w, run, 60);
+    let slow = w.players[0].vel.length();
+    t = 0;
+    while w.players[0].kit.breath < 1.0 && t < 3000 {
+        w.step(&[inp]);
+        t += 1;
+    }
+    let back = t as f32 * DT;
+    let mut n = 0;
+    for _ in 0..60 * 2 {
+        let was = w.players[0].kit.since_wing;
+        w.step(&[Input { dash: true, mv: Vec2::X, ..inp }]);
+        n += (w.players[0].kit.since_wing < was) as usize;
+    }
+    println!("FIATO: corsa {long:.1} s, poi a {slow:.1} m/s; torna in {back:.1} s; {n} scatti di fila");
+    assert!((9.0..13.0).contains(&long) && slow < WALK * 1.2 && back < 7.0 && n == 4);
 }
 
 /// Dopo qualunque pulizia non restano isolotti di sporco grandi come un piatto.
@@ -3421,7 +3529,7 @@ mod folla {
                 yaw: (-d.x).atan2(-d.z),
                 pitch: d.y.asin(),
                 mv: Vec2::new(0.8 * (t * 0.35).sin().signum(), if home { 1.0 } else { -0.6 }),
-                dash: close.is_some() && p.kit.wing >= 1.0,
+                dash: close.is_some() && p.kit.breath >= arms::WING,
                 ..Default::default()
             }
         }
@@ -3745,7 +3853,7 @@ fn misura_folla() {
                 };
                 let fire = match arm {
                     Arm::Boiler => on,
-                    Arm::Scraper => far < 3.0 && t % 8 < 4,
+                    Arm::Scraper => far < 3.0,
                     _ => on && t % 8 < 4,
                 };
                 let was = w.players[0].since_shot;
@@ -3913,6 +4021,69 @@ mod otri {
             println!("OTRE {arm:?}: {n} colpi");
             assert!(w.otri.is_empty() && n <= most, "{arm:?}: {n} colpi");
         }
+    }
+    /// Mentre scappa si può sempre colpire: vicino, lontano, con la mano che trema.
+    #[test]
+    fn otre_in_fuga_si_ferma_sempre() {
+        for far in [20.0, 60.0, 110.0, 170.0f32] {
+            for arm in [Arm::Boiler, Arm::Punch] {
+                let mut w = field();
+                w.players[0].pos = vec3(0.0, 0.0, 200.0);
+                w.spawn_otre(vec3(0.0, 0.0, 200.0 - far), Mode::Fight);
+                w.otri[0].pos.y = 20.0;
+                w.otri[0].act = Act::Flee(vec3(0.0, 0.0, -260.0));
+                let mut t = 0.0;
+                while !w.otri.is_empty() && t < 6.0 {
+                    let (eye, c) = (w.players[0].pos + Vec3::Y * 1.62, w.otri[0].center());
+                    let d = (c - eye).normalize();
+                    let fire = arm == Arm::Boiler || (t / 0.5) as u32 % 2 == 0;
+                    w.step(&[Input { arm, fire, ray_o: eye, ray_d: d, yaw: (-d.x).atan2(-d.z), pitch: d.y.asin(), ..still() }]);
+                    t += DT;
+                }
+                println!("OTRE in fuga a {far} m, {arm:?}: {t:.1} s");
+                assert!(w.otri.is_empty(), "a {far} m con {arm:?} non si ferma");
+            }
+        }
+    }
+    /// Sulla mappa vera, da una cinquantina di metri dal nido: da quando parte a quando arriva resta sempre a tiro.
+    #[test]
+    fn otre_in_fuga_resta_a_tiro() {
+        std::thread::scope(|s| {
+            for k in 0..3 {
+                s.spawn(move || {
+                    let mut w = World::range(Mode::Dummy, 1);
+                    let hive = w.nests[k].at;
+                    for a in [0.4, 1.7, 3.0, 4.3, 5.6f32] {
+                        (w.pack, w.fleas, w.hoard, w.otri) = (vec![], vec![], vec![], vec![]);
+                        let d = vec3(a.sin(), 0.0, a.cos());
+                        let mut out = (0..90).map(|r| hive + d * r as f32 * 2.0);
+                        let at = out.find(|p| w.nests[k].inside(*p) < -44.0).filter(|p| p.abs().max_element() < ARENA - 10.0);
+                        let Some(at) = at else { continue };
+                        w.players[0].pos = w.soil.on(at);
+                        w.spawn_otre(at + d * 11.0, Mode::Fight);
+                        w.otri[0].pos.y += 14.0;
+                        w.otri[0].act = Act::Flee(hive);
+                        let (mut all, mut seen, mut dark, mut worst) = (0, 0, 0, 0);
+                        while !w.otri.is_empty() && all < 60 * 40 {
+                            w.step(&[still()]);
+                            w.players[0].hp = 100.0;
+                            let Some(o) = w.otri.first() else { break };
+                            let eye = w.players[0].pos + Vec3::Y * 1.62;
+                            let hit = w.raycast(eye, (o.center() - eye).normalize(), 260.0).1;
+                            all += 1;
+                            if matches!(hit, Target::Otre(_)) { (seen, dark) = (seen + 1, 0) } else { dark += 1 }
+                            worst = worst.max(dark);
+                        }
+                        println!(
+                            "OTRE verso il nido {k} da {:.0} m: {:.1} s di volo, a tiro {:.0}%, al massimo {:.1} s nascosto",
+                            at.distance(hive), all as f32 * DT, 100.0 * seen as f32 / all as f32, worst as f32 * DT
+                        );
+                        assert!(seen * 100 > all * 95 && worst < 30, "sparisce mentre scappa");
+                        (w.due, w.stirred) = (vec![], 0);
+                    }
+                });
+            }
+        });
     }
     /// In una zona vera: se arriva al nido parte l'orda e raggiunge chi gioca, se cade per strada non succede niente.
     #[test]
@@ -4328,4 +4499,27 @@ fn piante_e_case_reggono() {
         }
     }
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// Un pezzo staccato da una struttura del nido resta del nido: se no tornerebbe rosso come un nemico.
+#[test]
+fn pezzi_di_nido_restano_viola() {
+    let mut w = empty();
+    let (g, foot) = lair::tusk(6.0, 1);
+    let i = w.add(vec3(0.0, 0.0, -8.0) - foot, 0.0, g);
+    assert!(w.props[i].body.grid.lair);
+    // la si taglia al piede finché non cade
+    for _ in 0..40 {
+        let mut out = Out::default();
+        for x in [-0.6, 0.0, 0.6] {
+            w.blast(vec3(x, 0.9, -8.0), &mut out);
+        }
+        w.absorb(&mut out);
+        run(&mut w, 0.2);
+        if !w.chunks.is_empty() {
+            break;
+        }
+    }
+    println!("{} pezzi", w.chunks.len());
+    assert!(!w.chunks.is_empty() && w.chunks.iter().all(|c| c.body.grid.lair));
 }

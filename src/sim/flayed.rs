@@ -410,6 +410,8 @@ pub struct Flayed {
     ache: Ache<6>,
     phase: f32,
     cool: f32,
+    /// Altri stanno già saltando: aspetta il suo turno, corre sotto e basta.
+    pub(super) queue: bool,
     /// Aggiramento di un ostacolo: verso e secondi.
     detour: (f32, f32),
     /// Secondi passati contro un ostacolo; scende quando è libero.
@@ -493,6 +495,7 @@ impl Flayed {
             ache: Ache::default(),
             phase: rng.f(),
             cool: 0.6 + rng.f(),
+            queue: false,
             detour: (1.0, 0.0),
             stuck: 0.0,
             mode,
@@ -556,6 +559,10 @@ impl Flayed {
     }
     pub fn down(&self) -> bool {
         matches!(self.act, Act::Fall(_) | Act::Flipped)
+    }
+    /// Sta prendendo lo slancio, o è già in volo.
+    pub(super) fn leaping(&self) -> bool {
+        matches!(self.act, Act::Coil | Act::Leap { .. })
     }
     fn airborne(&self) -> bool {
         matches!(self.act, Act::Leap { .. } | Act::Toss(_))
@@ -951,7 +958,8 @@ impl Flayed {
         };
         self.pool -= 0.16;
         let Some(p) = leg.and_then(|k| self.bits[Bit::Up(k).id()].as_mut()) else {
-            return self.damage(bit, at, pull, &super::arms::PRY, rng, out);
+            let rip = Shot { radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, ..super::arms::BLADE };
+            return self.damage(bit, at, pull, &rip, rng, out);
         };
         let (g, pose) = (&mut p.body.grid, p.body.pose);
         let root: Vec<usize> = g.solid().filter(|&i| g.center(g.cell_of(i)).length() < 0.16 * SIZE).collect();
@@ -1277,6 +1285,7 @@ impl Flayed {
                     };
                     self.set(Act::Raise(s));
                 } else if (3.2..5.6).contains(&dist)
+                    && !self.queue
                     && legs > 0.8
                     && self.cool <= 0.0
                     && fwd.dot(to / dist) > 0.92
@@ -1292,8 +1301,9 @@ impl Flayed {
                 if self.t > COIL {
                     self.set(Act::Leap { hit: false });
                     self.y_v = 4.4;
-                    // punta dove la preda sta andando, chi più chi meno
-                    let to = to + self.prey.clamp_length_max(3.6) * 0.62 * (0.75 + 0.35 * (self.seed * 5.1).sin());
+                    // punta dove la preda sta andando, chi più chi meno: con una corazza pesante si schiva camminando di lato
+                    // solo se il salto non indovina sempre
+                    let to = to + self.prey.clamp_length_max(3.6) * 0.62 * (0.50 + 0.45 * (self.seed * 5.1).sin());
                     self.vel = (to / 0.62).clamp_length_max(8.0);
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
                 }
@@ -1343,7 +1353,7 @@ impl Flayed {
                 gape = 0.9;
                 turn = 0.5;
                 grip = 0.0;
-                if !hit && self.t > 0.25 && dist < 1.3 && (player.y - self.pos.y - self.y).abs() < 1.6 {
+                if !hit && self.t > 0.25 && dist < 1.15 && (player.y - self.pos.y - self.y).abs() < 1.6 {
                     self.act = Act::Leap { hit: true };
                     out.hurt.push((flat(self.vel).normalize_or(fwd) * 5.0 + Vec3::Y * 2.0, 14.0));
                     self.vel *= 0.3;

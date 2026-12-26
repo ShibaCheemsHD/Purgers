@@ -107,7 +107,7 @@ pub fn floor(
     let laid = &mut *laid;
     let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
     let put = |cmd: &mut Commands, m: Handle<Mesh>| {
-        cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.0.clone()), style::Bare, super::within(FOG))).id()
+        cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.4.clone()), style::Bare, super::within(FOG))).id()
     };
     if laid.world != now {
         *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
@@ -345,7 +345,7 @@ fn dirt(
         drawn.tiles = sim.nests.iter().map(|n| vec![(0, None); n.filth.revs.len()]).collect();
         for (&(i, k), m) in all.iter().zip(made) {
             let e = m.map(|m| {
-                let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
+                let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.4.clone()));
                 cmd.spawn((skin, style::Bare, NotShadowCaster, super::within(super::SIGHT), Transform::default())).id()
             });
             drawn.tiles[i][k] = (sim.nests[i].filth.revs[k], e);
@@ -381,7 +381,7 @@ fn dirt(
                     Some(e)
                 }
                 (Some(m), None) => {
-                    let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
+                    let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.4.clone()));
                     Some(cmd.spawn((skin, style::Bare, NotShadowCaster, super::within(super::SIGHT), Transform::default())).id())
                 }
                 (None, Some(e)) => {

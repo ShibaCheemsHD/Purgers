@@ -70,12 +70,17 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     f.world_from_clip = f.clip_from_world.inverse();
     f.eye = t.translation.extend(0.0);
     let high = cam.physical_viewport_size().map_or(900.0, |s| s.y as f32);
+    // da spenta non disegna: il ricordo resta quello di dov'era
+    if !cam.is_active {
+        return;
+    }
     let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
     let old = was.replace(*t).unwrap_or(*t);
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
-    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), 0.0);
+    // un salto da 0,6 in su è uno stacco: del fotogramma prima non resta niente di buono
+    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
 }
 
 struct Set {
@@ -330,7 +335,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (6, mat::LEATHER) => (0x1a1230, 0x06040c),
         (6, mat::GLUE) => (0x60ff40, 0x105010),
         // turno sporco: vernici da magazzino, ruggine, un solo rosso
-        (7, GROUND) => (0x7a7248, 0x33341c),
+        (7, GROUND) => (0x7c7650, 0x34361e),
         (7, ROCK) => (0x5e6052, 0x22241c),
         (7, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x7a5a48, 0x2a1c18),
         (7, mat::CRUST) => (0x6e5148, 0x20120f),
@@ -677,7 +682,15 @@ pub fn wear(
         let (_, dark, light, fill) = PENS[pen.0];
         s.mood.shade.x = fill;
         if tints.0 {
-            s.mood.lit = vec4(1.0, 1.0, 1.0, 0.0);
+            // col sole basso il terreno ne prende già poca
+            let extra = day.map_or(0.0, |d| match d.hour {
+                day::Hour::Night => 1.7,
+                _ => {
+                    let c = d.cast();
+                    ((c.lux - 3_400.0) / 6_600.0).clamp(0.0, 1.0) * ((c.to.y - 0.2) / 0.25).clamp(0.0, 1.0)
+                }
+            });
+            s.mood.lit = vec4(1.0, 1.0, 1.0, extra * 0.9);
             // la grana e la tinta verde spegnevano i colori
             s.finish.dial = vec4(0.0, 0.18, 0.0, 7.0);
             s.finish.low = vec4(1.0, 1.0, 1.04, 1.06);
@@ -717,6 +730,12 @@ pub fn wear(
     }
     if let Some(mut m) = skins.get_mut(&mats.0) {
         m.extension.wear(style.0, s.mood, None);
+    }
+    if let Some(mut m) = skins.get_mut(&mats.4) {
+        m.extension.wear(style.0, s.mood, None);
+        if style.0 == INKED {
+            m.extension.dim();
+        }
     }
     for (_, sky) in skies.iter_mut() {
         sky.dome = match &day {
