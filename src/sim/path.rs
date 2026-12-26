@@ -1,19 +1,23 @@
 //! Strade: come arrivare a chi si insegue passando per stanze, gallerie e rampe.
 //!
 //! Dalla preda si allarga un'onda su una griglia larga; ogni casella sa quanto manca. Chi insegue scende lungo i
-//! numeri. L'onda si rifà di continuo ma un pezzo per volta, così nessun passo della simulazione costa di più.
+//! numeri. L'onda gira su un altro processore e si legge dopo un numero fisso di passi: il gioco non la aspetta mai, e
+//! la stessa partita dà sempre lo stesso risultato. Se né la preda né le strutture si sono mosse, non si rifà.
 use super::flayed::flat;
 use super::prop::Prop;
+use super::site::Props;
 use super::soil::{HALF, STEEP, Soil};
 use bevy::math::{IVec2, Vec3, vec3};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Lato di una casella e caselle per lato.
 const CELL: f32 = 1.0;
 const SIDE: usize = (HALF * 2.0 / CELL) as usize;
-/// Caselle guardate in un passo.
-const SLICE: usize = 5000;
+/// Passi tra quando un'onda parte e quando si legge.
+const WAIT: u32 = 24;
 /// Oltre questa strada, in metri, non si cerca.
 const FAR: f32 = 400.0;
 /// Quanto pesa passare dove c'è una struttura, e buttarsi giù da una parete.
@@ -24,24 +28,34 @@ const AHEAD: f32 = 7.0;
 
 const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 
-#[derive(Default)]
-struct Field {
-    /// Metri di strada fino alla preda, dall'ultima onda finita.
-    left: Vec<f32>,
-    /// L'onda in corso.
-    next: Vec<f32>,
-    edge: BinaryHeap<Reverse<(u32, u32)>>,
-    from: Option<usize>,
-}
-
-#[derive(Default)]
-pub struct Paths {
+/// Com'è fatta la zona, casella per casella.
+#[derive(Default, Clone)]
+struct Land {
     high: Vec<f32>,
     steep: Vec<bool>,
     /// Quante strutture coprono ogni casella.
     crowd: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Field {
+    /// Metri di strada fino alla preda, dall'ultima onda finita.
+    left: Vec<f32>,
+    /// Da dove è partita l'ultima onda, e com'era allora la zona.
+    from: Option<(usize, u32)>,
+    /// L'onda in corso: a che passo si legge.
+    wave: Option<(u32, Mutex<Receiver<Vec<f32>>>)>,
+}
+
+#[derive(Default)]
+pub struct Paths {
+    land: Arc<Land>,
+    /// Cambia a ogni modifica di `land`.
+    age: u32,
     /// Le caselle di ogni struttura, e com'era quando le ho contate.
-    held: Vec<(u32, u32, Vec<u32>)>,
+    held: HashMap<u32, (u32, Vec<u32>)>,
+    /// Com'era l'elenco delle strutture l'ultima volta che ho tolto chi non c'è più.
+    seen: u32,
     fields: Vec<Field>,
     turn: usize,
 }
@@ -60,58 +74,18 @@ fn beside(i: usize, d: (i32, i32)) -> Option<usize> {
     (c.x > 0 && c.y > 0 && c.x < n - 1 && c.y < n - 1).then(|| (c.x + c.y * n) as usize)
 }
 
-impl Paths {
-    /// Rilegge il terreno.
-    pub fn lay(&mut self, soil: &Soil) {
-        self.fields.clear();
-        self.held.clear();
-        if soil.flat() {
-            (self.high, self.steep, self.crowd) = Default::default();
-            return;
-        }
-        self.high = (0..SIDE * SIDE).map(|i| soil.at(center(i))).collect();
-        self.steep = (0..SIDE * SIDE).map(|i| soil.slope(center(i)).length() > STEEP * 0.95).collect();
-        self.crowd = vec![0; SIDE * SIDE];
-    }
-    fn count(&mut self, p: &Prop) -> Vec<u32> {
-        let g = &p.body.grid;
-        let half = g.dims.as_vec3() * g.size * 0.5;
-        let mid = p.body.pose.transform_point(g.origin + half);
-        let r = half.with_y(0.0).length();
-        let n = (r / CELL).ceil() as i32;
-        let Some(c) = cell(mid).filter(|_| !p.low && !p.soft && g.count > 0) else { return vec![] };
-        let all = (-n..=n).flat_map(|z| (-n..=n).filter_map(move |x| beside(c, (x, z))));
-        // conta solo ciò che sbarra la strada a chi cammina, non le volte sopra la testa
-        let hits = |i: &usize| p.probe(center(*i).with_y(self.high[*i]), 0.52, 0.35, 1.1).is_some_and(|h| h.1 > 3);
-        all.filter(hits).map(|i| i as u32).collect()
-    }
-    /// Una struttura per volta: chi è cambiato, chi è nuovo, chi non c'è più.
-    fn watch(&mut self, props: &[Prop], all: bool) {
-        self.held.retain(|h| {
-            let keep = props.iter().any(|p| p.body.id == h.0);
-            if !keep {
-                h.2.iter().for_each(|&i| self.crowd[i as usize] -= 1);
-            }
-            keep
-        });
-        for _ in 0..if all { props.len() } else { 1.min(props.len()) } {
-            self.turn += 1;
-            let p = &props[self.turn % props.len()];
-            let (id, rev) = (p.body.id, p.body.grid.rev);
-            let at = self.held.iter().position(|h| h.0 == id);
-            if at.is_some_and(|k| self.held[k].1 == rev) {
-                continue;
-            }
-            let now = self.count(p);
-            now.iter().for_each(|&i| self.crowd[i as usize] = self.crowd[i as usize].saturating_add(1));
-            if let Some(k) = at {
-                let old = self.held.swap_remove(k);
-                old.2.iter().for_each(|&i| self.crowd[i as usize] -= 1);
-            }
-            self.held.push((id, rev, now));
-        }
-    }
+type Job = Box<dyn FnOnce() + Send>;
+/// Chi fa correre le onde: uno solo, sempre acceso.
+fn post() -> &'static Sender<Job> {
+    static POST: OnceLock<Sender<Job>> = OnceLock::new();
+    POST.get_or_init(|| {
+        let (tx, rx) = channel::<Job>();
+        std::thread::spawn(move || rx.into_iter().for_each(|j| j()));
+        tx
+    })
+}
 
+impl Land {
     /// Si passa da `a` alla casella accanto `b`? Quanto costa in più. Giù da una parete ci si butta, su no.
     fn step(&self, a: usize, b: usize, long: f32) -> Option<f32> {
         let rise = self.high[b] - self.high[a];
@@ -128,9 +102,98 @@ impl Paths {
         };
         Some(base + if self.crowd[b] > 0 { CROWD * long } else { 0.0 })
     }
+    /// Metri di strada da ogni casella fino a `goal`.
+    fn spread(&self, goal: usize) -> Vec<f32> {
+        let mut left = vec![f32::MAX; SIDE * SIDE];
+        let mut edge = BinaryHeap::from([Reverse((0, goal as u32))]);
+        left[goal] = 0.0;
+        while let Some(Reverse((d, i))) = edge.pop() {
+            let (d, i) = (d as f32 * 1e-3, i as usize);
+            if d > left[i] + 2e-3 {
+                continue;
+            }
+            for a in AROUND {
+                // chi insegue va da `j` a `i`
+                let Some(j) = beside(i, a) else { continue };
+                let long = if a.0 != 0 && a.1 != 0 { CELL * 1.414 } else { CELL };
+                let Some(more) = self.step(j, i, long) else { continue };
+                let t = d + long + more;
+                if t < left[j] - 1e-3 && t < FAR {
+                    left[j] = t;
+                    edge.push(Reverse(((t * 1e3) as u32, j as u32)));
+                }
+            }
+        }
+        left
+    }
+}
 
-    pub fn update(&mut self, goals: impl Iterator<Item = Vec3>, props: &[Prop], tick: u32) {
-        if self.high.is_empty() {
+impl Paths {
+    /// Rilegge il terreno.
+    pub fn lay(&mut self, soil: &Soil) {
+        self.fields.clear();
+        self.held.clear();
+        self.age += 1;
+        self.land = Arc::default();
+        if soil.flat() {
+            return;
+        }
+        let steep = |i| soil.slope(center(i)).length() > STEEP * 0.95;
+        self.land = Arc::new(Land {
+            high: (0..SIDE * SIDE).map(|i| soil.at(center(i))).collect(),
+            steep: (0..SIDE * SIDE).map(steep).collect(),
+            crowd: vec![0; SIDE * SIDE],
+        });
+    }
+    fn count(&mut self, p: &Prop) -> Vec<u32> {
+        let g = &p.body.grid;
+        let half = g.dims.as_vec3() * g.size * 0.5;
+        let mid = p.body.pose.transform_point(g.origin + half);
+        let r = half.with_y(0.0).length();
+        let n = (r / CELL).ceil() as i32;
+        let Some(c) = cell(mid).filter(|_| !p.low && !p.soft && g.count > 0) else { return vec![] };
+        let all = (-n..=n).flat_map(|z| (-n..=n).filter_map(move |x| beside(c, (x, z))));
+        // conta solo ciò che sbarra la strada a chi cammina, non le volte sopra la testa
+        let hits = |i: &usize| p.probe(center(*i).with_y(self.land.high[*i]), 0.52, 0.35, 1.1).is_some_and(|h| h.1 > 3);
+        all.filter(hits).map(|i| i as u32).collect()
+    }
+    /// Una struttura per volta: chi è cambiato, chi è nuovo, chi non c'è più.
+    fn watch(&mut self, props: &Props, all: bool) {
+        if self.seen != props.age {
+            self.seen = props.age;
+            let here: HashSet<u32> = props.iter().map(|p| p.body.id).collect();
+            self.held.retain(|id, h| {
+                let keep = here.contains(id);
+                if !keep && !h.1.is_empty() {
+                    let land = Arc::make_mut(&mut self.land);
+                    h.1.iter().for_each(|&i| land.crowd[i as usize] -= 1);
+                    self.age += 1;
+                }
+                keep
+            });
+        }
+        for _ in 0..if all { props.len() } else { 1.min(props.len()) } {
+            self.turn += 1;
+            let p = &props[self.turn % props.len()];
+            let (id, rev) = (p.body.id, p.body.grid.rev);
+            if self.held.get(&id).is_some_and(|h| h.0 == rev) {
+                continue;
+            }
+            let now = self.count(p);
+            // quasi sempre un buco in una struttura non cambia da che parte si passa
+            if self.held.get(&id).map_or(&[][..], |h| &h.1) != now {
+                let old = self.held.get(&id).map_or(&[][..], |h| &h.1);
+                let land = Arc::make_mut(&mut self.land);
+                now.iter().for_each(|&i| land.crowd[i as usize] = land.crowd[i as usize].saturating_add(1));
+                old.iter().for_each(|&i| land.crowd[i as usize] -= 1);
+                self.age += 1;
+            }
+            self.held.insert(id, (rev, now));
+        }
+    }
+
+    pub fn update(&mut self, goals: impl Iterator<Item = Vec3>, props: &Props, tick: u32) {
+        if self.land.high.is_empty() {
             return;
         }
         if self.held.is_empty() {
@@ -142,45 +205,28 @@ impl Paths {
             if self.fields.len() <= k {
                 self.fields.push(Field::default());
             }
-            let mut f = std::mem::take(&mut self.fields[k]);
-            self.spread(&mut f, p);
-            // la prima volta fino in fondo: senza numeri nessuno sa dove andare
-            while f.left.is_empty() && f.from.is_some() {
-                self.spread(&mut f, p);
+            let f = &mut self.fields[k];
+            if let Some((_, end)) = f.wave.take_if(|w| w.0 <= tick) {
+                f.left = end.into_inner().unwrap().recv().unwrap();
             }
-            self.fields[k] = f;
-        }
-    }
-    fn spread(&self, f: &mut Field, goal: Vec3) {
-        if f.edge.is_empty() {
-            if f.from.is_some() {
-                std::mem::swap(&mut f.left, &mut f.next);
-            }
-            f.from = cell(goal);
-            let Some(c) = f.from else { return };
-            f.next.clear();
-            f.next.resize(SIDE * SIDE, f32::MAX);
-            f.next[c] = 0.0;
-            f.edge.push(Reverse((0, c as u32)));
-        }
-        for _ in 0..SLICE {
-            let Some(Reverse((d, i))) = f.edge.pop() else { break };
-            let (d, i) = (d as f32 * 1e-3, i as usize);
-            if d > f.next[i] + 2e-3 {
+            let now = cell(p).map(|c| (c, self.age));
+            if f.wave.is_some() || now.is_none() || f.from == now {
                 continue;
             }
-            for a in AROUND {
-                // chi insegue va da `j` a `i`
-                let Some(j) = beside(i, a) else { continue };
-                let long = if a.0 != 0 && a.1 != 0 { CELL * 1.414 } else { CELL };
-                let Some(more) = self.step(j, i, long) else { continue };
-                let t = d + long + more;
-                if t < f.next[j] - 1e-3 && t < FAR {
-                    f.next[j] = t;
-                    f.edge.push(Reverse(((t * 1e3) as u32, j as u32)));
-                }
+            f.from = now;
+            let (land, goal) = (self.land.clone(), now.unwrap().0);
+            if f.left.is_empty() {
+                // la prima volta si aspetta: senza numeri nessuno sa dove andare
+                f.left = land.spread(goal);
+                continue;
             }
+            let (tx, end) = channel();
+            post().send(Box::new(move || _ = tx.send(land.spread(goal)))).unwrap();
+            f.wave = Some((tick + WAIT, Mutex::new(end)));
         }
+    }
+    fn step(&self, a: usize, b: usize, long: f32) -> Option<f32> {
+        self.land.step(a, b, long)
     }
 
     /// Ci si va dritti, camminando, senza niente in mezzo?
@@ -202,7 +248,7 @@ impl Paths {
     }
     /// Dove puntare per andare da `from` alla preda `who`, che sta in `to`.
     pub fn way(&self, from: Vec3, to: Vec3, who: usize) -> Vec3 {
-        if self.high.is_empty() || flat(to - from).length() < 15.0 && self.clear(from, to) {
+        if self.land.high.is_empty() || flat(to - from).length() < 15.0 && self.clear(from, to) {
             return to;
         }
         let Some(f) = self.fields.get(who).filter(|f| !f.left.is_empty()) else { return to };

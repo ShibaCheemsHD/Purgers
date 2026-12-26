@@ -18,6 +18,8 @@ fn check(w: &World) {
         // e una gola ha il pozzo sotto terra: lì aspetta il bolo, e lì resta ciò che avanza di una morta
         let rising = rising
             || w.nests.iter().flat_map(|n| &n.throats).any(|t| t.prop == b.id || t.bodies().any(|q| q.id == b.id));
+        // un Rigattiere addossato alla parete di un nido ci affonda una spalla: conta dove posa i piedi
+        let leaning = w.hoard.iter().any(|h| h.pos.y > w.soil.at(h.pos) - 1.0 && h.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
         // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
         // entro mezzo metro.
@@ -28,7 +30,7 @@ fn check(w: &World) {
         let whose = w.hoard.iter().find(|h| h.bodies().any(|q| q.id == b.id));
         let low = whose.map_or(low, |h| low.min(w.soil.at(h.pos)));
         assert!(
-            c.y > low - 2.5 || rising || b.grid.count == 0,
+            c.y > low - 2.5 || rising || leaning || b.grid.count == 0,
             "pezzo caduto nel vuoto: {c}, terreno {low}, materia {}, {} cubetti",
             b.grid.main(),
             b.grid.count
@@ -2469,6 +2471,33 @@ fn misura_difese_e_movimenti() {
     });
 }
 
+/// Qualunque materia si prenda a colpi, non devono restare né lamelle attaccate né briciole a terra.
+#[test]
+fn niente_rimasugli_attaccati_o_a_terra() {
+    for m in [mat::STONE, mat::CONCRETE, mat::WOOD, mat::GLASS, mat::BONE, mat::FLESH, mat::SALT] {
+        let mut w = solo(prop::sample(m).1);
+        w.chunks.clear();
+        let (at, high) = {
+            let b = &w.props[0].body;
+            (b.pose.translation, b.grid.dims.y as f32 * b.grid.size)
+        };
+        let mut r = Rng::new(5 + m as u64);
+        for _ in 0..30 {
+            let p = at + vec3(r.s() * 0.4, (0.1 + 0.8 * r.f()) * high, r.s() * 0.3);
+            hit(&mut w, p, Vec3::NEG_Z, &arms::PUNCH);
+            for _ in 0..6 {
+                w.step(&[Input::default()]);
+            }
+        }
+        assert!(w.props[0].body.grid.scraps(SCRAP).is_empty(), "attaccati, materia {m}");
+        for _ in 0..60 * 12 {
+            w.step(&[Input::default()]);
+        }
+        let small = w.chunks.iter().filter(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) < SCRAP).count();
+        assert_eq!(small, 0, "a terra, materia {m}");
+    }
+}
+
 /// Per guardare: la mappa delle strade di un nido, una lettera ogni due metri.
 #[test]
 #[ignore]
@@ -2477,7 +2506,7 @@ fn vedi_strade() {
         let mut w = nest(kind);
         let door = w.doorstep(0).0;
         for bare in [true, false] {
-            let none = vec![];
+            let none = super::site::Props::default();
             w.paths.update([door].into_iter(), if bare { &none } else { &w.props }, 0);
             println!("{kind:?} porta {door} senza strutture {bare}");
             let r = w.nests[0].reach as i32 / 2 + 2;
@@ -3099,6 +3128,45 @@ fn sporco_senza_rimasugli() {
     assert!(least as f32 * nest::CELL * nest::CELL > 1.4);
 }
 
+/// Trenta nemici in un nido grande, con chi gioca in mezzo: quanto costa un passo. `cargo test --release trenta -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn misura_trenta_nemici() {
+    for many in [0usize, 10, 30, 60] {
+        let mut w = nest(Kind::Womb);
+        let p = w.nests[0].plan.rooms[4].at;
+        w.players[0].pos = w.soil.on(vec3(p.x, 0.0, p.y));
+        let mut all = vec![];
+        let mut most = 0;
+        for k in 0..1200 {
+            w.players[0].hp = 100.0;
+            // chi muore viene rimpiazzato, così il numero resta quello
+            while w.pack.len() + w.fleas.len() + w.hoard.len() < many {
+                let n = w.pack.len() + w.fleas.len() + w.hoard.len();
+                let a = (n * 7 + k) as f32 * 0.61;
+                let at = w.soil.on(w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * (6.0 + (n % 5) as f32));
+                match n % 15 {
+                    0 => w.spawn_hoarder(at, 0.0, Mode::Fight),
+                    1..=4 => w.spawn_flayed(at, 0.0, Mode::Fight),
+                    _ => _ = w.spawn_flea(at, 0.0, Mode::Fight),
+                }
+            }
+            let mut i = idle();
+            (i.fire, i.yaw) = (k % 60 < 30, k as f32 * 0.01);
+            let t = std::time::Instant::now();
+            w.step(&[i]);
+            all.push(t.elapsed().as_secs_f32() * 1e3);
+            w.ev.clear();
+            most = most.max(w.pack.len() + w.fleas.len() + w.hoard.len());
+        }
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        all.sort_by(f32::total_cmp);
+        println!(
+            "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
+            all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
+        );
+    }
+}
 // ------------------------------------------------------------------ folle da 20 e 30 nemici
 
 /// Quanto pesano e come vanno gli scontri con gruppi molto grandi.
