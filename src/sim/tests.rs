@@ -15,6 +15,10 @@ fn check(w: &World) {
         assert!(b.pose.is_finite(), "posa non valida");
         // i pezzi di un portale che si compone sono ancora sotto terra
         let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
+        // le labbra di una gola viva stanno piantate nella parete del nido, dietro il terreno
+        let rooted = w.nests.iter().flat_map(|n| &n.throats).any(|t| t.alive && t.bodies().any(|q| q.id == b.id));
+        // un Rigattiere addossato alla parete di un nido ci affonda una spalla: conta dove posa i piedi
+        let leaning = w.hoard.iter().any(|h| h.pos.y > w.soil.at(h.pos) - 1.0 && h.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
         // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
         // entro mezzo metro.
@@ -22,7 +26,7 @@ fn check(w: &World) {
         let around = (0..8).map(|k| k as f32 * 0.785).map(|a| vec3(a.cos(), 0.0, a.sin()) * 0.5);
         let low = around.chain([Vec3::ZERO]).map(|o| w.soil.at(c + o)).fold(f32::MAX, f32::min);
         assert!(
-            c.y > low - 2.5 || rising || b.grid.count == 0,
+            c.y > low - 2.5 || rising || rooted || leaning || b.grid.count == 0,
             "pezzo caduto nel vuoto: {c}, terreno {low}, materia {}, {} cubetti",
             b.grid.main(),
             b.grid.count
