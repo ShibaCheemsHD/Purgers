@@ -1,9 +1,11 @@
 //! Il giro del gioco: menu, deposito, caduta, turno, rapporto. E i fogli di menu che si aprono sopra.
 use super::hud::Fonts;
 use super::load::{Baked, Job, News, Order};
+use super::miracle::{hue, sore};
 use super::opts::{LIST, Opts};
 use super::{Look, View, prova};
 use crate::sim::depot::{self, Stop};
+use crate::sim::miracle::{Loadout, ROUNDS};
 use crate::sim::shift::{End, GOAL, Phase, SPARES, Zone};
 use crate::sim::{Ev, Input, Mode, Snd, World as Sim};
 use bevy::prelude::*;
@@ -27,6 +29,8 @@ pub enum Sheet {
     Pause,
     Options,
     Report,
+    /// Il banco dei miracoli.
+    Altar,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
@@ -38,6 +42,8 @@ enum Act {
     Menu,
     Back,
     Turn(usize),
+    /// Una voce del banco, come le conta `Loadout::turn`.
+    Set(usize),
 }
 
 /// Com'è andato il turno appena finito.
@@ -154,6 +160,10 @@ impl Flow {
                 .map(|k| (Act::Turn(k), LIST[k].name.to_string()))
                 .chain([(Act::Back, "INDIETRO".to_string())])
                 .collect(),
+            Sheet::Altar => (0..2 + 3 * ROUNDS)
+                .map(|k| (Act::Set(k), String::new()))
+                .chain([(Act::Back, "FATTO".to_string())])
+                .collect(),
             Sheet::Report => list(&[(Act::Depot, "TORNA AL DEPOSITO"), (Act::Quit, "CHIUDI IL GIOCO")]),
         }
     }
@@ -198,6 +208,10 @@ pub fn run(
             opts.save();
             flow.open(flow.from)
         }
+        Sheet::Altar if esc || flow.t > 0.2 && keys.just_pressed(KeyCode::KeyE) => {
+            opts.save();
+            flow.sheet = Sheet::None;
+        }
         _ => {}
     }
     let acts = flow.acts();
@@ -224,7 +238,7 @@ pub fn run(
             || under == Some(flow.pick) && mouse.just_pressed(MouseButton::Left)
         {
             chosen = Some((act, 1));
-        } else if let Act::Turn(_) = act {
+        } else if let Act::Turn(_) | Act::Set(_) = act {
             if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
                 chosen = Some((act, 1));
             } else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA])
@@ -268,6 +282,14 @@ pub fn run(
                 flow.open(Sheet::Main);
                 flow.go(Stage::Menu);
             }
+            Act::Back if flow.sheet == Sheet::Altar => {
+                opts.save();
+                flow.sheet = Sheet::None;
+            }
+            Act::Set(k) => {
+                opts.1.turn(k, by);
+                flow.dirty = true;
+            }
             Act::Back => {
                 opts.save();
                 flow.open(flow.from);
@@ -281,6 +303,10 @@ pub fn run(
     }
 
     // --------------------------------------------------------------- le fasi
+    if matches!(flow.stage, Stage::Menu | Stage::Depot) {
+        // ciò che si è trovato nel turno prima non resta
+        view.sim.players[0].nailer.set = opts.1;
+    }
     if flow.stage == Stage::Depot && flow.sheet == Sheet::None {
         flow.picked += dt;
         // la zona si costruisce mentre si gira per il deposito
@@ -294,6 +320,11 @@ pub fn run(
                     let s = next_seed(flow.zone.seed);
                     flow.choose(s);
                     view.pending.push(Ev::Sound(Snd::Wood, depot::stop(Stop::Map), 0.8));
+                }
+                Some(Stop::Altar) => {
+                    flow.open(Sheet::Altar);
+                    flow.t = 0.0;
+                    view.pending.push(Ev::Sound(Snd::Metal, depot::stop(Stop::Altar), 0.8));
                 }
                 Some(Stop::Range) => {
                     flow.range = true;
@@ -388,6 +419,9 @@ pub struct Page;
 pub struct Tick(usize);
 #[derive(Component)]
 pub struct White;
+/// La spiegazione della voce scelta al banco.
+#[derive(Component)]
+pub struct Hint;
 
 pub fn setup(mut cmd: Commands) {
     cmd.spawn((
@@ -415,14 +449,25 @@ pub fn draw(
     mut ticks: Query<(&Tick, &mut BackgroundColor), Without<White>>,
     mut white: Single<&mut BackgroundColor, With<White>>,
     mut shown: Local<Option<Sheet>>,
+    mut hint: Query<(&Hint, &mut Text)>,
 ) {
     white.0 = Color::srgba(1.0, 0.97, 0.88, flow.white.clamp(0.0, 1.0));
     if *shown != Some(flow.sheet) || flow.dirty {
         *shown = Some(flow.sheet);
         flow.dirty = false;
         pages.iter().for_each(|e| cmd.entity(e).despawn());
-        page(&mut cmd, &flow, &opts, &fonts);
+        if flow.sheet == Sheet::Altar {
+            bench(&mut cmd, &flow, &opts.1, &fonts);
+        } else {
+            page(&mut cmd, &flow, &opts, &fonts);
+        }
         return;
+    }
+    if let Ok((_, mut t)) = hint.single_mut() {
+        let say = explain(&opts.1, flow.pick);
+        if t.0 != say {
+            t.0 = say;
+        }
     }
     for (r, kids) in &mut words {
         for k in kids.iter() {
@@ -543,5 +588,153 @@ fn page(cmd: &mut Commands, flow: &Flow, opts: &Opts, fonts: &Fonts) {
                 Node { margin: UiRect::top(px(18)), ..default() },
             ));
         }
+    });
+}
+
+/// Cosa fa la voce `k` del banco.
+fn explain(l: &Loadout, k: usize) -> String {
+    let of = |name: &str, what: &str| format!("{}: {what}", name.to_uppercase());
+    if k < 2 {
+        return of(l.elements[k].name(), l.elements[k].what());
+    }
+    let Some(r) = l.rounds.get((k - 2) / 3) else { return "Torna nel deposito".into() };
+    match (k - 2) % 3 {
+        0 => {
+            let e = l.element((k - 2) / 3);
+            format!("{}. Qui scegli quale dei tuoi due", of(e.name(), e.what()))
+        }
+        1 => r.slots[0].map_or(String::new(), |p| of(p.name(), p.what())),
+        _ => r.plague.map_or("Senza Piaga la cartuccia si ricarica 3 secondi prima".into(), |p| of(p.name(), p.what())),
+    }
+}
+
+/// Il banco dei miracoli: i due elementi in alto, sotto le quattro cartucce una accanto all'altra.
+fn bench(cmd: &mut Commands, flow: &Flow, l: &Loadout, fonts: &Fonts) {
+    let bold = |s: f32| TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(s), ..default() };
+    let semi = |s: f32| TextFont { font: fonts.semi.clone().into(), font_size: FontSize::Px(s), ..default() };
+    let soft = TextColor(BONE.with_alpha(0.62));
+    // una voce che si può cambiare: tacca di scelta, etichetta piccola, valore nel suo colore
+    let entry = |p: &mut ChildSpawnerCommands, k: usize, name: &str, value: &str, color: Color, wide: f32| {
+        p.spawn((
+            Row(k),
+            Node { width: px(wide), align_items: AlignItems::Stretch, padding: UiRect::vertical(px(5)), ..default() },
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Tick(k),
+                Node { width: px(5), margin: UiRect::right(px(11)), ..default() },
+                BackgroundColor(if k == flow.pick { LAMP } else { Color::NONE }),
+            ));
+            r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
+                t.spawn((Text::new(name), semi(14.0), soft));
+                t.spawn((Text::new(value), bold(25.0), TextColor(color)));
+            });
+        });
+    };
+    let done = 2 + 3 * ROUNDS;
+    cmd.spawn((
+        Page,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            flex_direction: FlexDirection::Column,
+            row_gap: px(16),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.008, 0.012, 0.010, 0.88)),
+        GlobalZIndex(40),
+    ))
+    .with_children(|p| {
+        let wide = 1080.0;
+        p.spawn(Node { width: px(wide), align_items: AlignItems::End, column_gap: px(24), ..default() }).with_children(
+            |h| {
+                h.spawn((Text::new("BANCO DEI MIRACOLI"), bold(42.0), TextColor(BONE)));
+            },
+        );
+        p.spawn(Node { width: px(wide), align_items: AlignItems::Center, ..default() }).with_children(|h| {
+            for (k, e) in l.elements.iter().enumerate() {
+                entry(h, k, ["Primo elemento", "Secondo elemento"][k], e.name(), hue(*e), 230.0);
+            }
+            h.spawn(Node { flex_direction: FlexDirection::Column, max_width: px(600), ..default() }).with_children(
+                |t| {
+                    t.spawn((Text::new("Quando si incontrano sullo stesso nemico"), semi(14.0), soft));
+                    let (say, c) = match l.reaction() {
+                        Some(r) => (format!("{}: {}", r.name(), r.what()), LAMP),
+                        None => ("Questi due non reagiscono".into(), BONE.with_alpha(0.5)),
+                    };
+                    t.spawn((Text::new(say), semi(21.0), TextColor(c)));
+                },
+            );
+        });
+        p.spawn(Node { column_gap: px(16), ..default() }).with_children(|row| {
+            for (n, r) in l.rounds.iter().enumerate() {
+                let el = l.element(n);
+                row.spawn((
+                    Node {
+                        width: px(258),
+                        padding: UiRect { left: px(12), right: px(12), top: px(0), bottom: px(12) },
+                        flex_direction: FlexDirection::Column,
+                        border: UiRect::top(px(5)),
+                        ..default()
+                    },
+                    BorderColor::all(hue(el)),
+                    BackgroundColor(Color::srgba(1.0, 0.97, 0.88, 0.055)),
+                ))
+                .with_children(|c| {
+                    c.spawn(Node {
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|t| {
+                        t.spawn((Text::new(format!("{}", n + 1)), bold(40.0), TextColor(BONE)));
+                        t.spawn((Text::new(format!("ricarica {:.0} s", r.wait())), semi(15.0), soft));
+                    });
+                    entry(c, 2 + 3 * n, "Elemento", el.name(), hue(el), 230.0);
+                    entry(c, 3 + 3 * n, "Primo attacco", r.slots[0].map_or("", |p| p.name()), BONE, 230.0);
+                    c.spawn(Node {
+                        padding: UiRect { left: px(16), ..UiRect::vertical(px(5)) },
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    })
+                    .with_children(|t| {
+                        t.spawn((Text::new("Secondo attacco"), semi(14.0), soft));
+                        t.spawn((Text::new("da trovare in zona"), semi(20.0), TextColor(BONE.with_alpha(0.38))));
+                    });
+                    let (name, color) = match r.plague {
+                        Some(p) => (p.name(), sore(p).mix(&Color::WHITE, 0.25)),
+                        None => ("nessuna", BONE.with_alpha(0.5)),
+                    };
+                    entry(c, 4 + 3 * n, "Piaga", name, color, 230.0);
+                });
+            }
+        });
+        p.spawn((
+            Hint,
+            Text::new(explain(l, flow.pick)),
+            semi(21.0),
+            TextColor(BONE),
+            Node { width: px(wide), ..default() },
+        ));
+        p.spawn(Node {
+            width: px(wide),
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|f| {
+            f.spawn((Text::new("Clic per cambiare, tasto destro per tornare indietro di uno"), semi(16.0), soft));
+            f.spawn((Row(done), Node { align_items: AlignItems::Center, ..default() })).with_children(|r| {
+                r.spawn((
+                    Tick(done),
+                    Node { width: px(7), height: px(28), margin: UiRect::right(px(14)), ..default() },
+                    BackgroundColor(if done == flow.pick { LAMP } else { Color::NONE }),
+                ));
+                r.spawn((Text::new("FATTO"), bold(32.0), TextColor(if done == flow.pick { LAMP } else { BONE })));
+            });
+        });
     });
 }

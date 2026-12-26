@@ -21,7 +21,12 @@ fn check(w: &World) {
         let c = b.pose.transform_point(b.grid.centroid());
         let around = (0..8).map(|k| k as f32 * 0.785).map(|a| vec3(a.cos(), 0.0, a.sin()) * 0.5);
         let low = around.chain([Vec3::ZERO]).map(|o| w.soil.at(c + o)).fold(f32::MAX, f32::min);
-        assert!(c.y > low - 2.5 || rising || b.grid.count == 0, "pezzo caduto nel vuoto: {c}, terreno {low}");
+        assert!(
+            c.y > low - 2.5 || rising || b.grid.count == 0,
+            "pezzo caduto nel vuoto: {c}, terreno {low}, materia {}, {} cubetti",
+            b.grid.main(),
+            b.grid.count
+        );
         assert_eq!(b.grid.count, b.grid.solid().count());
     }
 }
@@ -1762,4 +1767,319 @@ mod turno {
         println!("passo medio {:.2} ms, peggiore {worst:.1} ms, {} strutture", sum / n as f32, w.props.len());
         assert!(w.players[0].pos.is_finite());
     }
+}
+
+// -------------------------------------------------------------------- miracoli
+
+use super::miracle::{Element, Find, Form, Gift, Loadout, Piece, Plague, Reaction, Round, SLOTS};
+
+/// Un mondo piano con chi gioca nell'origine che guarda verso -z.
+fn chapel(el: Element, pieces: &[Piece], plague: Option<Plague>) -> World {
+    let mut w = World::new(1);
+    w.clear();
+    (w.players[0].pos, w.players[0].prev) = (Vec3::ZERO, Vec3::ZERO);
+    let mut slots = [None; SLOTS];
+    pieces.iter().enumerate().for_each(|(k, p)| slots[k] = Some(*p));
+    let other = if el == Element::Light { Element::Acid } else { Element::Light };
+    let set = &mut w.players[0].nailer.set;
+    set.elements = [el, other];
+    set.rounds = [Round { second: false, slots, open: SLOTS, plague }; 4];
+    w
+}
+/// Spara il chiodo della cartuccia `k` verso un punto e aspetta che finisca.
+fn cast(w: &mut World, k: u8, at: Vec3, secs: f32) {
+    let o = w.players[0].pos + Vec3::Y * 1.62;
+    let inp = Input { nail: true, digit: k, ray_o: o, ray_d: (at - o).normalize(), ..idle() };
+    w.step(&[inp]);
+    w.step(&[Input { fire: true, digit: 0, ..inp }]);
+    let p = &w.players[0];
+    assert!(
+        p.nailer.wait[k as usize - 1] > 0.0,
+        "il chiodo non è partito: {:?} da {} vita {} {}",
+        w.sight(0, &inp),
+        p.pos,
+        p.hp,
+        p.leap.is_some()
+    );
+    run(w, secs);
+}
+fn dummy(w: &mut World, x: f32, z: f32) -> u32 {
+    w.spawn_flayed(vec3(x, 0.0, z), PI, Mode::Dummy);
+    w.pack.last().unwrap().id
+}
+
+#[test]
+fn miracoli_la_scelta_si_salva() {
+    let mut l = Loadout::default();
+    assert_eq!(Loadout::load(&l.save()), Some(l));
+    l.elements = [Element::Light, Element::Rock];
+    l.rounds[2].plague = None;
+    l.rounds[3].slots[0] = Some(Piece::Wire);
+    assert_eq!(Loadout::load(&l.save()), Some(l));
+    // girando ogni voce in tondo si torna da capo, senza mai due elementi uguali
+    for k in 0..14 {
+        let was = l;
+        let n = [7, 7][..].get(k).copied().unwrap_or([2, 6, 8][(k + 1) % 3]);
+        for _ in 0..n {
+            l.turn(k, 1);
+            assert_ne!(l.elements[0], l.elements[1]);
+            assert!(Loadout::load(&l.save()) == Some(l));
+        }
+        assert_eq!(l, was, "voce {k}");
+    }
+    for bad in ["", "1 1 0 0 0 0 0 0 0 0 0 0 0 0", "1 2 3", "99 0 0 0 0 0 0 0 0 0 0 0 0 0", "a b"] {
+        assert!(Loadout::load(bad).is_none(), "accettato: {bad}");
+    }
+    let n = Element::ALL.iter().flat_map(|a| Element::ALL.map(|b| Reaction::of(*a, b))).flatten().count();
+    assert_eq!(n, 20, "dieci reazioni, uguali nei due versi");
+}
+
+#[test]
+fn miracoli_ogni_attacco_parte_da_quello_prima() {
+    let w = chapel(Element::Bolt, &[Piece::Pillar], None);
+    let see = |p: &[Piece]| w.preview(p, Vec3::ZERO, vec3(0.0, 0.0, -10.0));
+    let count = |p: &[Piece], f: fn(&Form) -> bool| see(p).iter().filter(|a| f(&a.form)).count();
+    let pillar = |f: &Form| matches!(f, Form::Pillar { .. });
+    assert_eq!(count(&[Piece::Pillar], pillar), 1);
+    assert_eq!(count(&[Piece::Wire, Piece::Pillar], pillar), 2);
+    assert_eq!(count(&[Piece::Ray, Piece::Pillar], pillar), 3);
+    assert_eq!(count(&[Piece::Pillar, Piece::Ray, Piece::Pillar], pillar), 1 + 4);
+    assert_eq!(count(&[Piece::Ray, Piece::Dive], |f| matches!(f, Form::Dive { .. })), 3);
+    // scambiando l'ordine non viene la stessa cosa
+    assert_ne!(see(&[Piece::Ray, Piece::Wire]).len(), see(&[Piece::Wire, Piece::Ray]).len());
+    for a in Piece::ALL {
+        for b in Piece::ALL {
+            let acts = see(&[a, b, Piece::Rubble, Piece::Spill]);
+            assert!(acts.iter().all(|x| x.t.is_finite() && x.t < 9.0), "{a:?} {b:?}");
+            assert!(acts.len() < 24, "{a:?} {b:?}: {} forme", acts.len());
+        }
+    }
+}
+
+/// Tutte le coppie di attacchi, girando elementi e Piaghe, in mezzo a nemici di ogni taglia e a una struttura.
+fn every_pair(part: usize) {
+    let mut worst = 0.0f32;
+    for (n, (a, b)) in Piece::ALL.iter().flat_map(|a| Piece::ALL.map(|b| (*a, b))).enumerate() {
+        if n % 3 != part {
+            continue;
+        }
+        let el = Element::ALL[n % 8];
+        let plague = Plague::ALL[(n / 2) % 7];
+        let mut w = chapel(el, &[a, b], Some(plague));
+        w.add(vec3(-3.0, 0.0, -12.5), 0.0, prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], 8));
+        for k in 0..4 {
+            w.spawn_flayed(vec3(k as f32 * 1.8 - 2.7, 0.0, -9.0), PI, Mode::Fight);
+            w.spawn_flea(vec3(k as f32 * 0.9 - 1.3, 0.0, -7.6), PI, Mode::Fight);
+        }
+        w.spawn_hoarder(vec3(4.5, 0.0, -10.0), PI, Mode::Fight);
+        // il secondo colpo trova addosso l'altro elemento
+        w.players[0].nailer.set.elements[1] = Element::ALL[(n + 1 + n / 8) % 8];
+        w.players[0].nailer.set.rounds[1].second = true;
+        w.players[0].hp = 1e6;
+        let t = std::time::Instant::now();
+        let at = w.pack[1].center();
+        cast(&mut w, 1, at, 3.0);
+        // chi sta ancora cadendo sull'ultimo punto non può sparare
+        while w.players[0].leap.is_some() {
+            run(&mut w, 0.1);
+        }
+        (w.players[0].hp, w.players[0].since_hurt) = (100.0, 0.0);
+        let there = w.players[0].pos + vec3(0.5, 0.0, -6.0);
+        cast(&mut w, 2, there, 11.0);
+        worst = worst.max(t.elapsed().as_secs_f32() * 1000.0 / 756.0);
+        assert!(w.miracles.casts.is_empty() && w.miracles.mouths.is_empty() && w.miracles.giants.is_empty());
+        assert!(w.players[0].leap.is_none() && w.players[0].pos.is_finite());
+        println!(
+            "{:<8} {:<8} {:<8} {:<9} uccisi {} pulci {}",
+            el.name(),
+            a.name(),
+            b.name(),
+            plague.name(),
+            w.kills,
+            w.squashed
+        );
+    }
+    println!("passo medio peggiore {worst:.2} ms");
+}
+#[test]
+fn miracoli_ogni_coppia_a() {
+    every_pair(0)
+}
+#[test]
+fn miracoli_ogni_coppia_b() {
+    every_pair(1)
+}
+#[test]
+fn miracoli_ogni_coppia_c() {
+    every_pair(2)
+}
+
+#[test]
+fn miracoli_la_folgore_uccide_e_si_ricarica() {
+    let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
+    dummy(&mut w, 0.0, -10.0);
+    dummy(&mut w, 8.0, -10.0);
+    cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 2.0);
+    assert_eq!((w.kills, w.pack.len()), (1, 1), "muore solo chi è sotto la colonna");
+    let left = w.players[0].nailer.wait[0];
+    assert!((left - 8.0).abs() < 0.1, "colonna da sola: 10 secondi, ne restano {left}");
+    run(&mut w, 8.1);
+    assert_eq!(w.players[0].nailer.wait[0], 0.0);
+}
+
+#[test]
+fn miracoli_statue_di_sale_in_frantumi_a_catena() {
+    let mut w = chapel(Element::Salt, &[Piece::Pillar, Piece::Pillar], None);
+    let set = &mut w.players[0].nailer.set;
+    set.elements[1] = Element::Bolt;
+    set.rounds[1].second = true;
+    for x in [-1.2, 1.2] {
+        dummy(&mut w, x, -10.0);
+    }
+    cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 1.4);
+    assert!(w.pack.iter().all(|f| f.still > 0.0), "tutti di sale");
+    assert_eq!(w.kills, 0);
+    cast(&mut w, 2, vec3(-2.6, 0.0, -10.0), 1.2);
+    assert_eq!(w.kills, 2, "uno preso, l'altro a catena");
+    assert!(w.chunks.iter().any(|c| c.body.grid.main() == mat::SALT));
+}
+
+#[test]
+fn miracoli_golia_cresce_e_torna_normale_o_schiaccia() {
+    let mut w = chapel(Element::Bolt, &[Piece::Pillar], Some(Plague::Goliath));
+    dummy(&mut w, 0.0, -14.0);
+    w.pack[0].mode = Mode::Fight;
+    let at = w.pack[0].center();
+    cast(&mut w, 1, at, 2.4);
+    assert_eq!((w.miracles.giants.len(), w.pack.len()), (1, 0));
+    let g = &w.miracles.giants[0];
+    let high = g.center().y;
+    println!("GOLIA alto {high:.2}, ingrandito {:.2}", g.k);
+    assert!(high > 1.4 && g.k > 3.0);
+    // un colpo d'arma lo trova dove si vede
+    let (o, d) = (g.center() + vec3(0.0, 0.0, 12.0), Vec3::NEG_Z);
+    assert!(matches!(w.raycast(o, d, 20.0).1, Target::Giant(..)));
+    run(&mut w, 6.0);
+    assert_eq!((w.miracles.giants.len(), w.pack.len()), (0, 1), "passato il tempo torna com'era");
+    assert!(w.pack[0].bodies().all(|b| b.lens.is_none()));
+
+    // chi lo abbatte da grande fa strage
+    let mut w = chapel(Element::Bolt, &[Piece::Pillar], Some(Plague::Goliath));
+    dummy(&mut w, 0.0, -10.0);
+    cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 1.8);
+    dummy(&mut w, 3.0, -10.0);
+    dummy(&mut w, -2.8, -10.5);
+    w.miracles.giants[0].f.pool = 0.01;
+    let c = w.miracles.giants[0].center();
+    let mut out = Out::default();
+    let (t, target, n, m) = w.raycast(c + vec3(0.0, 0.0, 9.0), Vec3::NEG_Z, 12.0);
+    w.land(target, c + vec3(0.0, 0.0, 9.0 - t), Vec3::NEG_Z, n, m, &SLUG, &mut out);
+    w.absorb(&mut out);
+    run(&mut w, 1.0);
+    println!("GOLIA morto: uccisi {}", w.kills);
+    assert_eq!(w.kills, 3);
+}
+
+#[test]
+fn miracoli_locuste_e_stigmate_passano() {
+    let mut w = chapel(Element::Wind, &[Piece::Pillar], Some(Plague::Locusts));
+    for k in 0..4 {
+        dummy(&mut w, k as f32 * 3.2, -10.0);
+    }
+    cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 9.0);
+    println!("LOCUSTE uccisi {}", w.kills);
+    assert!(w.kills >= 3, "divorato il primo passano agli altri: {}", w.kills);
+
+    let mut w = chapel(Element::Water, &[Piece::Wire, Piece::Pillar], Some(Plague::Stigmata));
+    for x in [-3.4, 3.4] {
+        dummy(&mut w, x, -10.0);
+    }
+    cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 2.0);
+    let before = w.pack[1].pool;
+    let mut out = Out::default();
+    let mut r = Rng::new(3);
+    w.pack[0].smite(0.3, Vec3::X, 1.0, &mut r, &mut out);
+    run(&mut w, 0.2);
+    assert!(w.pack[1].pool < before - 0.1, "le ferite dell'uno le sente l'altro");
+}
+
+#[test]
+fn miracoli_zizzania_li_mette_contro() {
+    let mut w = chapel(Element::Water, &[Piece::Pillar], Some(Plague::Tares));
+    for k in 0..3 {
+        dummy(&mut w, k as f32 * 2.0 - 2.0, -14.0);
+        w.pack[k].mode = Mode::Fight;
+    }
+    let at = w.pack[0].center();
+    cast(&mut w, 1, at, 7.0);
+    let lost: f32 = w.pack.iter().map(|f| 1.0 - f.pool).sum::<f32>() + w.kills as f32;
+    println!("ZIZZANIA vita persa tra loro {lost:.2}");
+    assert!(lost > 0.3, "si devono ferire tra loro: {lost}");
+}
+
+#[test]
+fn miracoli_la_balena_inghiotte() {
+    let mut w = chapel(Element::Water, &[Piece::Wire], Some(Plague::Whale));
+    dummy(&mut w, -3.4, -10.0);
+    cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 1.0);
+    assert_eq!(w.miracles.mouths.len(), 1, "una bocca sola");
+    let at = w.miracles.mouths[0].at;
+    w.pack[0].pos = at;
+    run(&mut w, 2.5);
+    assert_eq!(w.kills, 1);
+}
+
+#[test]
+fn miracoli_la_caduta_porta_chi_lancia() {
+    let mut w = chapel(Element::Rock, &[Piece::Dive], None);
+    dummy(&mut w, 0.0, -14.0);
+    cast(&mut w, 1, vec3(0.0, 0.4, -14.0), 2.4);
+    let p = &w.players[0];
+    assert!(p.pos.distance(vec3(0.0, 0.0, -14.0)) < 1.5, "atterra sul bersaglio: {}", p.pos);
+    assert!(p.leap.is_none() && p.hp == 100.0);
+    assert!(w.kills == 1 && !w.props.is_empty(), "la roccia resta");
+}
+
+#[test]
+fn miracoli_i_telai_cedono() {
+    for (el, piece, at) in [
+        (Element::Bolt, Piece::Pillar, vec3(0.0, 0.0, -9.0)),
+        (Element::Fire, Piece::Spill, vec3(3.0, 0.0, -3.0)),
+        (Element::Light, Piece::Ray, vec3(0.0, 0.0, -5.0)),
+    ] {
+        let mut w = chapel(el, &[piece], None);
+        w.lone_loom(vec3(0.0, 0.0, -9.0), Vec3::Z, 1.0);
+        let mut n = 0;
+        while w.nests[0].alive() > 0 && n < 6 {
+            n += 1;
+            w.players[0].nailer.wait = [0.0; 4];
+            (w.players[0].pos, w.players[0].hp) = (Vec3::ZERO, 100.0);
+            cast(&mut w, 1, at, 3.0);
+        }
+        println!("TELAIO {} {}: {n} miracoli", el.name(), piece.name());
+        assert!(w.nests[0].alive() == 0 && n <= 3, "{piece:?}: {n}");
+    }
+}
+
+#[test]
+fn miracoli_i_pezzi_trovati_si_montano() {
+    let mut w = chapel(Element::Fire, &[Piece::Ray], None);
+    w.players[0].nailer.set = Loadout::default();
+    let here = w.players[0].pos;
+    let find = |g| Find { at: here + vec3(1.0, 0.0, 0.0), gift: g };
+    let press = |w: &mut World, k: u8| w.step(&[Input { digit: k, ..idle() }]);
+    w.miracles.finds.push(find(Gift::Piece(Piece::Wire)));
+    press(&mut w, 2);
+    assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Wire]);
+    assert!(w.miracles.finds.is_empty());
+    // piena: scambia l'ultimo, che resta a terra
+    w.miracles.finds.push(find(Gift::Piece(Piece::Dive)));
+    press(&mut w, 2);
+    assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Dive]);
+    assert_eq!(w.miracles.finds[0].gift, Gift::Piece(Piece::Wire));
+    // l'Anello apre un posto, e adesso il Filo ci sta
+    w.miracles.finds.insert(0, Find { at: here, gift: Gift::Ring });
+    press(&mut w, 2);
+    press(&mut w, 2);
+    assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Dive, Piece::Wire]);
 }

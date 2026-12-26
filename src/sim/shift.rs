@@ -258,6 +258,8 @@ impl World {
             }
         }
         w.lay();
+        let yards: Vec<Vec3> = zone.yards.iter().map(|y| vec3(y.0.x, 0.0, y.0.y)).collect();
+        w.stash(vec3(zone.land.x, 0.0, zone.land.y), &yards, zone.seed);
         let (to, zone_land) = (zone.lift - zone.land, zone.land);
         for (i, p) in w.players.iter_mut().enumerate() {
             p.pos = vec3(zone.land.x + 1.6 * i as f32, HIGH, zone.land.y);
@@ -289,7 +291,7 @@ impl World {
         self.nests.iter().filter(|n| n.pure.is_some()).count()
     }
     fn alive(&self) -> usize {
-        self.pack.len() + self.hoard.len() * 3 + self.fleas.len() / 2
+        self.pack.len() + self.miracles.giants.len() + self.hoard.len() * 3 + self.fleas.len() / 2
     }
 
     /// Un punto fuori dalla vista di chi gioca, in piano, libero e lontano dai nidi.

@@ -43,6 +43,7 @@ pub mod mat {
     pub const FILTH: u8 = 37; // sporco dei nidi
     pub const VEIN: u8 = 38; // crepe accese dentro lo sporco
     pub const CRUST: u8 = 39; // volta dei nidi scavati
+    pub const SALT: u8 = 40; // sale: cristalli, e nemici pietrificati
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -342,6 +343,13 @@ impl Grid {
         self.count = self.cells.iter().filter(|m| **m != 0).count();
         self.form = to.form.clone();
         self.rev += 1;
+    }
+    /// Diventa tutto di sale, conservando i danni che ha.
+    pub fn petrify(&mut self) {
+        self.cells.iter_mut().filter(|m| **m != 0).for_each(|m| *m = mat::SALT);
+        self.fire.clear();
+        self.rev += 1;
+        self.soot += 1;
     }
     /// Fa di questo pezzo uno stampo a sé: le sue copie intatte condivideranno la superficie.
     pub fn stamp(mut self) -> Grid {

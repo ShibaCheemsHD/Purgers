@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 40;
+pub const ROWS: usize = 41;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -53,9 +53,9 @@ pub struct Mood {
     pub lit: Vec4,
 }
 impl Surface {
-    /// Cambia tavolozza e luce tenendo le trame.
-    pub fn wear(&mut self, style: usize, mood: Mood) {
-        self.table = std::array::from_fn(|m| row(m as u8, style));
+    /// Cambia tavolozza e luce tenendo le trame. Con `only` tutto diventa di quella materia sola.
+    pub fn wear(&mut self, style: usize, mood: Mood, only: Option<u8>) {
+        self.table = std::array::from_fn(|m| row(only.unwrap_or(m as u8), style));
         self.mood = mood;
     }
 }
@@ -112,6 +112,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::FILTH => (0x2a1f2e, 0x0a060c, 0.34, 0.0, 0.0, FLESH, 0.9, 0.9, 0.0),
         mat::VEIN => (0x7a1238, 0x24040e, 0.30, 0.0, 1.1, FLESH, 1.4, 1.0, 0.0),
         mat::CRUST => (0x4a3a34, 0x140c0c, 0.90, 0.0, 0.0, HIDE, 0.7, 1.7, 0.25),
+        mat::SALT => (0xe9e4d8, 0x9a8f8a, 0.62, 0.0, 0.10, ROCK_TEX, 2.2, 1.1, 0.4),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),

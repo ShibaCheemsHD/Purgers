@@ -5,6 +5,7 @@ use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::loom;
+use crate::sim::miracle::{Element, Piece, Plague, Round};
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
@@ -23,7 +24,7 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 7] = ["giri", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
+const GAME: [&str; 8] = ["giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
@@ -53,6 +54,22 @@ pub fn pen() -> super::style::Pen {
 fn nest() -> usize {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--nido").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+}
+
+/// Il miracolo della scena `miracoli`, scelto con `--nido n`.
+fn casts() -> (Element, (Piece, Piece), Option<Plague>) {
+    let all = [
+        (Element::Fire, (Piece::Ray, Piece::Pillar), Plague::Stigmata),
+        (Element::Bolt, (Piece::Pillar, Piece::Ray), Plague::Goliath),
+        (Element::Salt, (Piece::Rubble, Piece::Wire), Plague::Locusts),
+        (Element::Water, (Piece::Wire, Piece::Pillar), Plague::Whale),
+        (Element::Acid, (Piece::Spill, Piece::Spill), Plague::Locusts),
+        (Element::Rock, (Piece::Dive, Piece::Pillar), Plague::Crows),
+        (Element::Wind, (Piece::Pillar, Piece::Wire), Plague::Tares),
+        (Element::Light, (Piece::Pillar, Piece::Spill), Plague::Blood),
+    ];
+    let c = all[nest() % all.len()];
+    (c.0, c.1, Some(c.2))
 }
 
 /// Inquadrature della scena `nidi`: nido, stanza (o soglia, o dall'alto), angolo da cui si guarda.
@@ -138,6 +155,11 @@ pub fn from_args() -> Option<Script> {
         "turno" => vec![420, 600, 800, 1400, 2300, 3200],
         "estrazione" => vec![270, 330, 700, 900],
         "rapporto" => vec![300],
+        // l'altare, poi il foglio di scelta prima e dopo qualche cambio
+        "banco" => vec![40, 60, 90],
+        // un miracolo, scelto con `--nido n`: impronta, chiodo, i due attacchi, ciò che resta
+        "miracoli" => vec![20, 48, 56, 62, 70, 80, 95, 120, 160],
+        "pezzi" => vec![40],
         "giri" => vec![1_000_000],
         _ => vec![30],
     };
@@ -168,6 +190,7 @@ pub fn plugin(app: &mut App) {
                     | "nidi"
                     | "partita"
                     | "gioco"
+                    | "pezzi"
             ) {
                 v.enter(Sim::new(1));
                 v.warm = super::warm();
@@ -230,6 +253,21 @@ pub fn plugin(app: &mut App) {
                     v.sim.spawn_flayed(vec3(-5.6, 0.0, 0.2), std::f32::consts::PI + 0.5, Mode::Dummy);
                     v.sim.spawn_flea(vec3(-0.3, 0.0, 2.7), std::f32::consts::PI, Mode::Dummy);
                     v.sim.spawn_flea(vec3(-3.6, 0.0, 3.0), std::f32::consts::PI + 0.6, Mode::Dummy);
+                }
+                "miracoli" => {
+                    let (el, pieces, plague) = casts();
+                    v.sim.players[0].pos = vec3(-6.0, 0.0, 10.0);
+                    let n = &mut v.sim.players[0].nailer.set;
+                    n.elements[0] = el;
+                    n.elements[1] = if el == Element::Bolt { Element::Salt } else { Element::Bolt };
+                    n.rounds[0] =
+                        Round { second: false, slots: [Some(pieces.0), Some(pieces.1), None, None], open: 2, plague };
+                    for (x, z) in [(-6.0, -2.0), (-8.6, -2.6), (-3.3, -1.6), (-6.8, -5.0), (-4.6, -4.6)] {
+                        v.sim.spawn_flayed(vec3(x, 0.0, z), std::f32::consts::PI, Mode::Dummy);
+                    }
+                    for (x, z) in [(-7.4, 0.4), (-5.0, 0.6), (-2.2, -3.8), (-9.4, -4.4)] {
+                        v.sim.spawn_flea(vec3(x, 0.0, z), std::f32::consts::PI, Mode::Dummy);
+                    }
                 }
                 "raschia" => {
                     for (x, z) in [(-1.0, 3.3), (-0.2, 2.9), (0.7, 3.1)] {
@@ -342,6 +380,13 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     if f == 1 {
         flow.sheet = Sheet::None;
         flow.go(Stage::Depot);
+    }
+    if name == "banco" {
+        let w = &mut v.sim.players[0];
+        (w.pos, w.prev) = (vec3(7.2, 0.0, -2.2), vec3(7.2, 0.0, -2.2));
+        (l.yaw, l.pitch) = (-1.45, -0.25);
+        l.hand = f == 45;
+        return;
     }
     if name == "deposito" {
         l.yaw = 0.0;
@@ -506,8 +551,19 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         return;
     }
     let (mut target, mut fire, mut arm, mut aim) = (vec3(0.0, 0.8, -4.0), false, Arm::Burst, false);
-    let (mut heavy, mut dash, mut reload) = (false, false, false);
+    let (mut heavy, mut dash, mut reload, mut nail) = (false, false, false, false);
     match s.name.as_str() {
+        "miracoli" => {
+            target = vec3(-6.0, 0.8, -2.0);
+            nail = f < 30;
+            fire = f == 24;
+        }
+        "pezzi" => {
+            if f == 1 {
+                (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(-3.4, 0.0, 6.6), vec3(-3.4, 0.0, 6.6));
+            }
+            target = vec3(-8.0, 0.6, 6.6);
+        }
         "partita" => {
             // due nidi di fila, ripartendo da capo in mezzo come col tasto 8
             let k = (nest() + (f / 900) as usize) % crate::sim::NESTS.len();
@@ -936,7 +992,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
     l.pitch = d.y.asin();
     l.recoil = 0.0;
     l.arm = arm;
-    l.cmd = Input { aim, fire, heavy, dash, reload, ..default() };
+    l.cmd = Input { aim, fire, heavy, dash, reload, nail, ..default() };
 }
 
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.

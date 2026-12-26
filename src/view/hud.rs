@@ -1,9 +1,11 @@
 //! Scritte a schermo: stato dei nemici, ultima reazione, mirino, comandi.
 use super::flow::{Flow, Stage};
+use super::miracle::{hue, sore};
 use super::{Cam, Look, View};
 use crate::sim::Mode;
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, TANK};
 use crate::sim::depot::Stop;
+use crate::sim::miracle::{Gift, NEAR, ROUNDS, Sign};
 use crate::sim::nest::{ENOUGH, Kind, Nest};
 use crate::sim::shift::{GOAL, Phase, REACH, STAY};
 use crate::sim::swarm::BREAK;
@@ -34,7 +36,22 @@ const FALL: &[Stage] = &[Stage::Depot, Stage::Drop, Stage::Shift, Stage::Range];
 /// Segnale sopra un nido o sul montacarichi: numero, e se è la scritta.
 #[derive(Component)]
 pub struct Mark(usize);
-const MARKS: usize = 5;
+/// Quattro nidi, il montacarichi, il pezzo di miracolo più vicino.
+const MARKS: usize = 6;
+const LIFT: usize = 4;
+const FIND: usize = 5;
+/// Una parte della cartuccia `0`, a schermo.
+#[derive(Component)]
+pub struct Cell(usize, Part);
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Card,
+    Element,
+    Slots,
+    Plague,
+    Wait,
+    Bar,
+}
 #[derive(Resource)]
 pub struct Fonts {
     pub bold: Handle<Font>,
@@ -70,6 +87,11 @@ CTRL colpo d'ala: scatti dove vai, da fermo sali
      destro tenuto e rilasciato scardina
 MOUSE DESTRO mira in prima persona
 
+Q tenuto  CHIODATRICE: 1-4 o rotella scelgono la
+     cartuccia, clic spara. Il miracolo cade sul chiodo
+A SINISTRA per terra ci sono gli attacchi e gli Anelli:
+     vicino a uno, 1-4 lo monta in quella cartuccia
+
 8  prossimo NIDO (sono 3): abbatti i telai, poi pulisci
      bucane la carne e chi si forma muore,
      spezza un osso e il telaio crolla
@@ -87,6 +109,9 @@ CTRL colpo d'ala   E  chiama il montacarichi
 
 1 CALDAIA   2 PUNZONE   3 RASCHIATOIO
 R ricarica   MOUSE DESTRO mira o scardina
+
+Q tenuto  CHIODATRICE: 1-4 cartuccia, clic spara
+Vicino a un attacco trovato: 1-4 lo monta
 
 NIDI: abbatti i telai, poi pulisci lo sporco
      bucane la carne e chi si forma muore,
@@ -166,7 +191,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
         When(DRILL),
         abs(&|n| {
             n.width = percent(100);
-            n.bottom = px(24);
+            n.bottom = px(124);
             n.justify_content = JustifyContent::Center;
         }),
     ))
@@ -206,7 +231,7 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
                 if high {
                     n.top = px(16);
                 } else {
-                    n.bottom = percent(9);
+                    n.bottom = percent(20);
                 }
             }),
         ))
@@ -259,6 +284,57 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
             BackgroundColor(color),
         ));
     }
+    // le quattro cartucce
+    cmd.spawn((
+        When(FIGHT),
+        abs(&|n| {
+            n.width = percent(100);
+            n.bottom = px(22);
+            n.justify_content = JustifyContent::Center;
+            n.column_gap = px(8);
+        }),
+    ))
+    .with_children(|row| {
+        for k in 0..ROUNDS {
+            row.spawn((
+                Cell(k, Part::Card),
+                Node {
+                    width: px(166),
+                    padding: UiRect::axes(px(10), px(6)),
+                    flex_direction: FlexDirection::Column,
+                    border: UiRect::all(px(2)),
+                    ..default()
+                },
+                BorderColor::all(Color::NONE),
+                BackgroundColor(Color::srgba(0.01, 0.012, 0.01, 0.62)),
+            ))
+            .with_children(|c| {
+                c.spawn((Cell(k, Part::Element), Text::new(""), font(&bold, 17.0), TextColor(bone)));
+                c.spawn((Cell(k, Part::Slots), Text::new(""), font(&semi, 14.0), TextColor(bone)));
+                c.spawn((Cell(k, Part::Plague), Text::new(""), font(&semi, 14.0), TextColor(bone)));
+                c.spawn((
+                    Node { height: px(4), margin: UiRect::top(px(4)), ..default() },
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+                ))
+                .with_child((
+                    Cell(k, Part::Bar),
+                    Node { height: percent(100), ..default() },
+                    BackgroundColor(bone),
+                ));
+                c.spawn((
+                    Cell(k, Part::Wait),
+                    Text::new(""),
+                    font(&bold, 26.0),
+                    TextColor(bone),
+                    shadow,
+                    abs(&|n| {
+                        n.right = px(10);
+                        n.top = px(6);
+                    }),
+                ));
+            });
+        }
+    });
     // mirino: quattro tacche e un punto
     for k in 0..5u8 {
         cmd.spawn((
@@ -305,6 +381,9 @@ pub fn update(
             Ev::Tracer { hit: true, .. } => fade.hit = 0.12,
             Ev::Cut(_) => fade.hit = 0.12,
             Ev::Severed(_) | Ev::Died(..) => fade.sever = 0.35,
+            Ev::Miracle(Sign::React { what, .. }) => {
+                line = Some(format!("{}: {}", what.name().to_uppercase(), what.what()))
+            }
             _ => {}
         }
     }
@@ -383,6 +462,7 @@ pub fn update(
                 let k = &p.kit;
                 let busy = k.reload > 0.0;
                 t.0 = match look.arm {
+                    _ if p.nailer.up => "CHIODATRICE".into(),
                     Arm::Boiler if busy => "CALDAIA   sfiata".into(),
                     Arm::Boiler => format!("CALDAIA   {} / {TANK}", k.tank),
                     Arm::Punch if busy => "PUNZONE   ricarica".into(),
@@ -472,6 +552,78 @@ pub fn update(
     }
 }
 
+/// Le quattro cartucce: elemento, attacchi montati e posti vuoti, Piaga, quanto manca alla ricarica.
+#[allow(clippy::type_complexity)]
+pub fn rounds(
+    view: Res<View>,
+    time: Res<Time>,
+    mut cells: Query<(
+        &Cell,
+        &mut Node,
+        &mut BackgroundColor,
+        Option<&mut Text>,
+        Option<&mut TextColor>,
+        Option<&mut BorderColor>,
+    )>,
+    mut empty: Local<f32>,
+) {
+    *empty -= time.delta_secs();
+    if view.pending.iter().any(|e| matches!(e, Ev::Miracle(Sign::Empty))) {
+        *empty = 0.25;
+    }
+    let n = &view.sim.players[0].nailer;
+    let near = view.sim.near_find(0).is_some();
+    let bone = Color::srgb(0.95, 0.91, 0.82);
+    for (c, mut node, mut back, text, color, border) in &mut cells {
+        let (k, r) = (c.0, &n.set.rounds[c.0]);
+        let el = n.set.element(k);
+        let wait = n.wait[k];
+        let dim = if wait > 0.0 { 0.45 } else { 1.0 };
+        let on = n.up && n.pick == k;
+        let (say, tone) = match c.1 {
+            Part::Card => {
+                if let Some(mut b) = border {
+                    *b = BorderColor::all(match () {
+                        _ if on && *empty > 0.0 => Color::srgb(1.0, 0.15, 0.10),
+                        _ if on => hue(el),
+                        // da montare: si può scegliere una qualunque
+                        _ if near => bone.with_alpha(0.55),
+                        _ => Color::NONE,
+                    });
+                }
+                back.0 = Color::srgba(0.01, 0.012, 0.01, if on || near { 0.85 } else { 0.62 });
+                continue;
+            }
+            Part::Bar => {
+                node.width = percent(100.0 * (1.0 - (wait / r.wait()).clamp(0.0, 1.0)));
+                back.0 = hue(el).with_alpha(dim);
+                continue;
+            }
+            Part::Element => (format!("{}  {}", k + 1, el.name().to_uppercase()), hue(el)),
+            Part::Slots => {
+                let of = |s: &Option<_>| s.map_or("vuoto", |p: crate::sim::miracle::Piece| p.name());
+                (r.slots[..r.open].iter().map(of).collect::<Vec<_>>().join(" + "), bone)
+            }
+            Part::Plague => match r.plague {
+                // i Corvi sono quasi neri: scritti così non si leggerebbero
+                Some(crate::sim::miracle::Plague::Crows) => ("Corvi".into(), Color::srgb(0.62, 0.66, 0.78)),
+                Some(p) => (p.name().into(), sore(p).mix(&Color::WHITE, 0.25)),
+                None => ("nessuna Piaga".into(), bone.with_alpha(0.5)),
+            },
+            Part::Wait => (if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, bone),
+        };
+        if let Some(mut t) = text
+            && t.0 != say
+        {
+            t.0 = say;
+        }
+        if let Some(mut c2) = color {
+            let a = if c.1 == Part::Wait { 1.0 } else { dim };
+            c2.0 = tone.with_alpha(tone.alpha() * a);
+        }
+    }
+}
+
 /// Dietro le scritte lunghe un velo scuro: sul pavimento chiaro non si leggevano.
 pub fn plates(mut texts: Query<(&Slot, &Text, &mut BackgroundColor), Changed<Text>>) {
     for (s, t, mut c) in &mut texts {
@@ -513,6 +665,14 @@ fn goal(view: &View, flow: &Flow) -> String {
 /// Cosa si può fare qui.
 fn prompt(view: &View, flow: &Flow) -> String {
     let sim = &view.sim;
+    if let Some(k) = sim.near_find(0).filter(|_| matches!(flow.stage, Stage::Shift | Stage::Range)) {
+        let g = sim.miracles.finds[k].gift;
+        let name = g.name().to_uppercase();
+        return match g {
+            Gift::Piece(p) => format!("{name}: {}\n1  2  3  4  in quale cartuccia lo monti", p.what()),
+            Gift::Ring => format!("{name}: apre un posto in più per un attacco\n1  2  3  4  in quale cartuccia"),
+        };
+    }
     match (flow.stage, &sim.shift) {
         (Stage::Depot, _) => match sim.stop() {
             Some(Stop::Map) => {
@@ -530,7 +690,7 @@ fn prompt(view: &View, flow: &Flow) -> String {
                 )
             }
             Some(Stop::Rack) => "CALDAIA, PUNZONE, RASCHIATOIO\nper ora un'arma sola per ogni posto".into(),
-            Some(Stop::Altar) => "BANCO DEI MIRACOLI\nancora coperto".into(),
+            Some(Stop::Altar) => "BANCO DEI MIRACOLI\nE  prepara le quattro cartucce".into(),
             Some(Stop::Range) => "E  entra nel campo prova".into(),
             None => String::new(),
         },
@@ -566,20 +726,32 @@ pub fn marks(
     for (m, mut t, mut c, mut n, mut v) in &mut marks {
         let calm = shift.is_some_and(|s| s.phase == Phase::Work);
         let spot = shift.filter(|_| !(deep && calm)).and_then(|s| {
-            if m.0 == MARKS - 1 {
+            if m.0 == LIFT {
                 let p = sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y));
                 return Some((p + Vec3::Y * 3.4, "MONTACARICHI", Color::srgb(0.55, 0.95, 1.0), 5.0));
             }
-            let n = sim.nests.get(m.0)?;
+            let n = sim.nests.get(m.0).filter(|_| m.0 < LIFT)?;
             let color = if n.pure.is_some() { Color::srgb(0.72, 0.70, 0.62) } else { Color::srgb(1.0, 0.52, 0.40) };
             Some((n.at + Vec3::Y * 5.0, n.kind.name(), color, n.reach))
         });
         let me = sim.players[0].pos;
+        // il pezzo più vicino: da lontano solo finché non se n'è montato nessuno
+        let bare = sim.players[0].nailer.set.rounds.iter().all(|r| r.pieces().len() < 2);
+        let spot = spot.or_else(|| {
+            shift.filter(|_| m.0 == FIND)?;
+            let f = sim.miracles.finds.iter().min_by(|a, b| a.at.distance(me).total_cmp(&b.at.distance(me)))?;
+            let near = f.at.distance(me) < if bare { 400.0 } else { 40.0 };
+            near.then_some((f.at + Vec3::Y * 1.9, f.gift.name(), Color::srgb(1.0, 0.72, 0.30), NEAR))
+        });
         let spot = spot.map(|s| (s, (s.0 - me).with_y(0.0).length())).filter(|(s, far)| *far > s.3);
         v.set_if_neq(if spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         let Some(((p, name, color, _), far)) = spot else { continue };
-        let pure = m.0 < MARKS - 1 && sim.nests[m.0].pure.is_some();
-        t.0 = if pure { format!("{name}\npurificato") } else { format!("{name}\n{far:.0} m") };
+        let pure = m.0 < LIFT && sim.nests[m.0].pure.is_some();
+        t.0 = match m.0 {
+            _ if pure => format!("{name}\npurificato"),
+            FIND => format!("{}\n{far:.0} m", name.to_uppercase()),
+            _ => format!("{name}\n{far:.0} m"),
+        };
         c.0 = color;
         // nello spazio della telecamera: a destra, in alto, davanti
         let q = at.rotation.inverse() * (p - at.translation);

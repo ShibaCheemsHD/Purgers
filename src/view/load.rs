@@ -88,7 +88,10 @@ fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
 impl View {
     /// Passa a un altro mondo.
     pub fn enter(&mut self, sim: Sim) {
+        // i miracoli scelti al banco vengono con chi gioca
+        let set = self.sim.players[0].nailer.set;
         self.sim = sim;
+        self.sim.players[0].nailer.set = set;
         self.pending.clear();
         self.epoch += 1;
         self.shapes.clear();

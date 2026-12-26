@@ -74,6 +74,7 @@ pub fn of(m: u8) -> Matter {
         mat::EYE =>                      r("organo",           Pulp,     0.1,  0.35,  1000.0, 0.5,  4e3,      0.50, 99.0, 0.0, 0.0),
         mat::STONE | mat::STONE_B =>     r("mattone",          Chunk,    1.0,  1.0,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),
         mat::MORTAR =>                   r("malta",            Chunk,    0.6,  0.7,   1800.0, 1.04, 30e3,     0.85, 3.6,  0.0, 0.0),
+        mat::SALT =>                     r("sale",             Shatter,  0.5,  0.40,  2100.0, 1.2,  20e3,     0.26, 2.2,  0.0, 0.0),
         mat::EARTH =>                    r("sabbia",           Crumble,  0.2,  0.3,   1600.0, 0.1,  20e3,     0.30, 1.5,  0.0, 0.0),
         mat::CONCRETE =>                 r("cemento",          Chunk,    1.5,  1.9,   2400.0, 1.3,  90e3,     0.34, 6.0,  0.0, 0.0),
         mat::WOOD | mat::WOOD_X | mat::WOOD_Z =>

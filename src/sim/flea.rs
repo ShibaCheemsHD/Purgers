@@ -208,6 +208,8 @@ pub struct Flea {
     /// Posto nel cerchio attorno alla preda, in radianti.
     pub slot: f32,
     pub seed: f32,
+    /// Secondi che le restano da statua di sale.
+    pub still: f32,
 }
 
 impl Flea {
@@ -242,6 +244,7 @@ impl Flea {
             alive: true,
             slot: 0.0,
             seed: rng.f() * 50.0,
+            still: 0.0,
         };
         f.feet = [0, 1].map(|k| f.stand(k));
         f.place();
@@ -318,6 +321,9 @@ impl Flea {
         if !self.alive {
             return;
         }
+        if self.still > 0.0 && shot.force > 0.5 {
+            return self.die(dir, 4.0, rng, out);
+        }
         if shot.heat > 0.0 && shot.force < 1.0 {
             // il getto di fuoco la accende: continua a saltare finché non è cotta
             self.ignite(out);
@@ -351,6 +357,13 @@ impl Flea {
             }
             Bit::Thigh(k) | Bit::Shin(k) => self.lose_leg(k, dir, rng, out),
         }
+    }
+
+    /// Statua di sale: basta toccarla perché vada in pezzi.
+    pub fn petrify(&mut self, secs: f32) {
+        self.still = self.still.max(secs);
+        self.burning = false;
+        self.bodies_mut().for_each(|b| b.salt = true);
     }
 
     pub fn ignite(&mut self, out: &mut Out) {
@@ -433,6 +446,11 @@ impl Flea {
         }
         self.alive = false;
         let c = self.center();
+        if self.still > 0.0 {
+            out.ev.push(Ev::Severed(c));
+            let parts = self.bits.iter_mut().filter_map(|b| b.take()).collect();
+            return super::miracle::shatter(parts, self.vel * 0.4 + dir * 3.0, rng, out);
+        }
         out.ev.push(Ev::Severed(c));
         out.ev.push(Ev::Sound(Snd::Splat, c, if force > 3.0 { 0.8 } else { 0.55 }));
         let vel = self.vel * 0.6 + dir * (1.5 + force * 0.8) + Vec3::Y * (1.6 + force * 0.25);
@@ -522,6 +540,23 @@ impl Flea {
             return;
         }
         self.bodies_mut().for_each(|b| b.prev = b.pose);
+        if self.still > 0.0 {
+            self.still -= dt;
+            let soil = walls.ground(self.pos);
+            super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+            if self.y > 0.0 {
+                self.y_v -= 13.0 * dt;
+                let was = self.y;
+                self.y = (self.y + self.y_v * dt).max(0.0);
+                let down = self.y - was;
+                self.feet.iter_mut().for_each(|f| f.y += down);
+                self.place();
+            }
+            if self.still <= 0.0 {
+                self.bodies_mut().for_each(|b| b.salt = false);
+            }
+            return;
+        }
         self.t += dt;
         self.cool -= dt;
         let time = self.t + self.seed;

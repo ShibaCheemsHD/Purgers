@@ -741,7 +741,7 @@ impl World {
     }
 
     /// Ciò che resta di una struttura va in polvere.
-    fn crumble(&mut self, w: usize, out: &mut Out) {
+    pub(super) fn crumble(&mut self, w: usize, out: &mut Out) {
         let p = self.props.remove(w);
         if let Some(c) = p.collider {
             self.phys.remove_collider(c);

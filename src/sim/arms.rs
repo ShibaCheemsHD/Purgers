@@ -368,6 +368,7 @@ impl World {
         let d = (across * 2.0 + Vec3::Y * (high(2.0) - o.y)).normalize_or(across);
         let (t, target, n, m) = self.raycast(o, d, REACH);
         let key = |t: &Target| match t {
+            Target::Giant(k, _) => Some((self.miracles.giants[*k].f.id, 2)),
             Target::Portal(k) => Some((u32::MAX - 400 - *k as u32, 2)),
             Target::Prop(k) => Some((u32::MAX - 1000 - *k as u32, 3)),
             Target::Chunk(k) => Some((self.chunks[*k].body.id, 1)),
@@ -395,6 +396,7 @@ impl World {
             o += dir
                 * match last {
                     Target::Flayed(..) => 1.1,
+                    Target::Giant(..) => 2.4,
                     Target::Flea(..) => 0.4,
                     Target::Chunk(_) => 0.5,
                     Target::Prop(_) => 0.35,

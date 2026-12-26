@@ -7,6 +7,7 @@ mod fx;
 mod hud;
 mod load;
 mod mesh;
+mod miracle;
 mod nest;
 mod opts;
 pub mod prova;
@@ -18,6 +19,7 @@ mod tools;
 
 use crate::sim::Mode;
 use crate::sim::depot;
+use crate::sim::miracle::ROUNDS;
 use crate::sim::swarm::samples;
 use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
@@ -69,11 +71,14 @@ struct Shown {
     root: Entity,
     /// Superfici per blocco e tipo: opaca o vetro.
     parts: HashMap<(usize, bool), Entity>,
+    /// È una statua di sale?
+    salt: bool,
 }
 
-/// Un materiale solo per tutto: quale sostanza è lo dicono i vertici.
+/// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
+/// diventato di sale: la stessa superficie, tutta bianca.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -100,6 +105,8 @@ pub struct Look {
     /// Clic arrivato tra un passo e l'altro.
     fire: bool,
     hand: bool,
+    /// Cartuccia premuta, 1-4, finché un passo non la legge.
+    digit: u8,
     /// Il clic o il tasto appena usati in un menu non valgono nel gioco finché non si lasciano.
     hush: bool,
     cmd: Input,
@@ -175,6 +182,7 @@ impl Plugin for ViewPlugin {
             reload: false,
             fire: false,
             hand: false,
+            digit: 0,
             hush: false,
             cmd: Input::default(),
             fov_kick: 0.0,
@@ -187,6 +195,7 @@ impl Plugin for ViewPlugin {
                 fx::setup,
                 rite::setup,
                 nest::setup,
+                miracle::setup,
                 tools::setup,
                 audio::setup,
                 hud::setup,
@@ -208,10 +217,10 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update).chain(),
                 style::outline,
                 audio::play,
-                (hud::update, hud::plates, hud::marks, flow::draw).chain(),
+                (hud::update, hud::plates, hud::marks, hud::rounds, flow::draw).chain(),
             )
                 .chain(),
         );
@@ -238,7 +247,8 @@ fn setup(
         cull_mode: None,
         ..default()
     };
-    let m = Mats(skins.add(skin::material(&mut images)), plain.add(veil(glass)));
+    let skin = skin::material(&mut images);
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin));
     let cam = cmd
         .spawn((
             Cam,
@@ -304,13 +314,25 @@ fn controls(
     let sens = 0.0021 * opts.mouse() * (1.0 - 0.45 * look.aim_t);
     look.yaw -= motion.delta.x * sens;
     look.pitch = (look.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
-    if keys.just_pressed(KeyCode::KeyQ) || wheel.delta.y.abs() > 0.1 {
+    // nel deposito non si spara
+    let armed = flow.stage != Stage::Depot;
+    // con la Chiodatrice in mano, o vicino a un pezzo da montare, i numeri scelgono la cartuccia
+    let nail = keys.pressed(KeyCode::KeyQ) && armed;
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
+    let round = nail || armed && view.sim.near_find(0).is_some();
+    if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
+        look.digit = k as u8 + 1;
+    }
+    if nail && wheel.delta.y.abs() > 0.1 {
+        let step = if wheel.delta.y < 0.0 { 1 } else { ROUNDS - 1 };
+        look.digit = ((view.sim.players[0].nailer.pick + step) % ROUNDS) as u8 + 1;
+    } else if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
         let now = Arm::KIT.iter().position(|a| *a == look.arm).unwrap_or(0);
         look.arm = Arm::KIT[(now + step) % 3];
     }
-    for (k, arm) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3].into_iter().zip(Arm::KIT) {
-        if keys.just_pressed(k) {
+    for (k, arm) in digits.into_iter().zip(Arm::KIT) {
+        if !round && keys.just_pressed(k) {
             look.arm = arm;
         }
     }
@@ -318,18 +340,16 @@ fn controls(
         look.help = !look.help;
     }
     if flow.stage == Stage::Range {
-        drill(&keys, &mut look, &mut view);
+        drill(&keys, round, &mut look, &mut view);
     }
     let ax = |a, b| keys.pressed(a) as i32 as f32 - keys.pressed(b) as i32 as f32;
-    // nel deposito non si spara
-    let armed = flow.stage != Stage::Depot;
     look.jump |= keys.just_pressed(KeyCode::Space) && !look.hush;
     look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
     look.hand |= keys.just_pressed(KeyCode::KeyE);
     look.dash |= keys.just_pressed(KeyCode::ControlLeft);
     look.reload |= keys.just_pressed(KeyCode::KeyR);
     // col Raschiatoio il tasto destro non mira: carica la leva
-    let right = mouse.pressed(MouseButton::Right) && armed;
+    let right = mouse.pressed(MouseButton::Right) && armed && !nail;
     let blade = look.arm == Arm::Scraper;
     look.cmd = Input {
         mv: vec2(ax(KeyCode::KeyD, KeyCode::KeyA), ax(KeyCode::KeyW, KeyCode::KeyS)),
@@ -337,12 +357,13 @@ fn controls(
         aim: right && !blade,
         heavy: right && blade,
         fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
+        nail,
         ..default()
     };
 }
 
 /// I tasti del campo prova: far comparire nemici, fermarli, ricominciare.
-fn drill(keys: &ButtonInput<KeyCode>, look: &mut Look, view: &mut View) {
+fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut View) {
     if keys.just_pressed(KeyCode::F1) {
         look.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
@@ -355,7 +376,7 @@ fn drill(keys: &ButtonInput<KeyCode>, look: &mut Look, view: &mut View) {
         view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Fight);
         view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Fight);
     }
-    if keys.just_pressed(KeyCode::Digit4) {
+    if keys.just_pressed(KeyCode::Digit4) && !round {
         let p = &view.sim.players[0];
         let at = p.pos + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -6.0);
         view.sim.spawn_flayed(vec3(at.x, 0.0, at.z), look.yaw + PI, Mode::Dummy);
@@ -405,11 +426,12 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
         fire: look.fire || look.cmd.fire,
         hand: look.hand && flow.stage == Stage::Shift,
         arm: look.arm,
+        digit: look.digit.max(look.cmd.digit),
         ray_o: look.cam.translation,
         ray_d: Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0) * Vec3::NEG_Z,
         ..look.cmd
     };
-    (look.jump, look.fire, look.dash, look.reload) = (false, false, false, false);
+    (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     view.sim.step(&[inp]);
@@ -534,16 +556,29 @@ fn sync(
     let warm = std::mem::take(&mut view.warm);
     for b in view.sim.bodies().chain(&warm) {
         alive.push(b.id);
-        let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
+        let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
-        let s = view
-            .shown
-            .entry(b.id)
-            .or_insert_with(|| Shown { root: cmd.spawn((t, Visibility::default())).id(), parts: default() });
+        // un gigante si muove nella sua misura: qui torna grande
+        let big = b.lens.map_or(1.0, |l| l.0);
+        if let Some((k, base)) = b.lens {
+            t = t.with_translation(t.translation * k + base).with_scale(Vec3::splat(k));
+        }
+        let s = view.shown.entry(b.id).or_insert_with(|| Shown {
+            root: cmd.spawn((t, Visibility::default())).id(),
+            parts: default(),
+            salt: false,
+        });
+        if s.salt != b.salt {
+            s.salt = b.salt;
+            let skin = if b.salt { &mats.2 } else { &mats.0 };
+            for (_, e) in s.parts.iter().filter(|p| !p.0.1) {
+                cmd.entity(*e).insert(MeshMaterial3d(skin.clone()));
+            }
+        }
         if let Ok((mut q, mut seen)) = tr.get_mut(s.root) {
             *q = t;
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
-            let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+            let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
@@ -579,7 +614,7 @@ fn sync(
                 if f.glass {
                     e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
                 } else {
-                    e.insert(MeshMaterial3d(mats.0.clone()));
+                    e.insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
                 }
                 s.parts.insert(key, e.id());
             }

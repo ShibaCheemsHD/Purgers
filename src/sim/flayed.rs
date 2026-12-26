@@ -390,6 +390,8 @@ pub struct Flayed {
     /// Ostacolo basso sotto le zampe: un compagno caduto.
     pub over: f32,
     since_trip: f32,
+    /// Secondi che gli restano da statua di sale.
+    pub still: f32,
 }
 
 pub(super) fn damp(k: f32, dt: f32) -> f32 {
@@ -455,6 +457,7 @@ impl Flayed {
             last: String::new(),
             over: 0.0,
             since_trip: 9.0,
+            still: 0.0,
         };
         for k in 0..6 {
             f.feet[k].left = limb(k).low;
@@ -543,6 +546,9 @@ impl Flayed {
     pub fn damage(&mut self, bit: Bit, at: Vec3, dir: Vec3, shot: &Shot, rng: &mut Rng, out: &mut Out) {
         if !self.alive {
             return;
+        }
+        if self.still > 0.0 && shot.force > 0.5 {
+            return self.smash(dir, rng, out);
         }
         if let Some(p) = self.bits[bit.id()].as_ref().filter(|_| shot.heat == 0.0) {
             out.ev.push(Ev::Dent { body: p.body.id, at, dir, deep: super::dent(shot.force) });
@@ -949,6 +955,76 @@ impl Flayed {
         out.groups.push(g);
     }
 
+    // --------------------------------------------------------------- miracoli
+
+    /// Un miracolo lo prende: `by` è la parte di vita che se ne va, oltre al cratere.
+    pub fn smite(&mut self, by: f32, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        if !self.alive {
+            return;
+        }
+        if self.still > 0.0 {
+            return self.smash(dir, rng, out);
+        }
+        self.pool -= by;
+        let c = self.center();
+        let shot = Shot { radius: 0.24, wide: 0.24, power: 3.0, force, pierce: 2.4, crack: 0.0, heat: 0.0 };
+        match self.raycast(c - dir * 1.6 * SIZE, dir, 3.2 * SIZE).filter(|_| by > 0.2) {
+            Some((t, b, ..)) => self.damage(b, c + dir * (t - 1.6 * SIZE), dir, &shot, rng, out),
+            None => {
+                self.recoil(c, dir, force.min(2.0), out);
+                self.shed(dir, force, rng, out);
+            }
+        }
+    }
+
+    /// Statua di sale per qualche secondo. Se era in aria, cade così com'è.
+    pub fn petrify(&mut self, secs: f32) {
+        self.still = self.still.max(secs);
+        self.burning = false;
+        self.bodies_mut().for_each(|b| b.salt = true);
+    }
+    fn stand_still(&mut self, dt: f32, walls: &dyn WallProbe) {
+        self.still -= dt;
+        let soil = walls.ground(self.pos);
+        super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+        if self.airborne() || self.y > TALL {
+            self.y_v -= 13.0 * dt;
+            self.y = (self.y + self.y_v * dt).max(0.34 * SIZE);
+            let (at, down) = (self.center(), self.y_v * dt);
+            self.feet.iter_mut().for_each(|f| f.at.y = (f.at.y + down).max(at.y - self.y));
+            self.place();
+        }
+        if self.still <= 0.0 {
+            self.bodies_mut().for_each(|b| b.salt = false);
+        }
+    }
+    /// Una statua di sale colpita va in pezzi.
+    fn smash(&mut self, dir: Vec3, rng: &mut Rng, out: &mut Out) {
+        self.alive = false;
+        self.say(out, "Statua di sale: va in frantumi");
+        out.ev.push(Ev::Died(self.center(), false));
+        let parts = self.bits.iter_mut().filter_map(|b| b.take()).map(|p| p.body).collect();
+        super::miracle::shatter(parts, self.vel * 0.4 + self.kb + dir * 3.0, rng, out);
+    }
+
+    /// Prende fuoco sul corpo.
+    pub fn light(&mut self) {
+        if let Some(p) = &mut self.bits[0] {
+            p.body.grid.warm(vec3(0.0, 0.10, -0.1) * SIZE, 0.40 * SIZE, 4.0);
+        }
+    }
+
+    /// Spostato di peso, senza che se ne accorga.
+    pub fn carry(&mut self, by: Vec3) {
+        self.pos += by;
+        for f in &mut self.feet {
+            f.at += by;
+            f.from += by;
+        }
+        self.place();
+        self.bodies_mut().for_each(|b| b.prev = b.pose);
+    }
+
     // ------------------------------------------------------ mente e movimento
 
     /// `player`: posizione di chi insegue. Le ferite che gli fa finiscono in `out.hurt`.
@@ -957,6 +1033,9 @@ impl Flayed {
             return;
         }
         self.bodies_mut().for_each(|b| b.prev = b.pose);
+        if self.still > 0.0 {
+            return self.stand_still(dt, walls);
+        }
         self.t += dt;
         self.cool -= dt;
         self.since_trip += dt;

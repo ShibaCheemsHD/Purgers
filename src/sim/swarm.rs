@@ -624,15 +624,24 @@ impl World {
         for i in 0..self.fleas.len() {
             let who = self.nearest(self.fleas[i].pos);
             let target = self.players[who].pos;
+            let rival = self.rival(self.fleas[i].id, self.fleas[i].pos);
+            let target = rival.map_or(target, |r| r.at.with_y(target.y));
             let f = &mut self.fleas[i];
+            if rival.is_some() && !matches!(f.goal, Goal::Stake(_)) {
+                f.goal = Goal::Strike;
+                f.cool = f.cool.min(0.4);
+            }
             // tra dentro e fuori di una buca si passa dalla rampa
-            let way = self.paths.way(f.pos, target, who);
+            let way = if rival.is_some() { target } else { self.paths.way(f.pos, target, who) };
             if way != target && !matches!(f.goal, Goal::Stake(_)) {
                 f.goal = Goal::Ring(way);
             }
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
-            self.wound(who, out);
+            match rival {
+                Some(r) => self.betray(r, out),
+                None => self.wound(who, out),
+            }
         }
         // a terra non si sovrappongono, e chi cammina le sposta
         for i in 0..self.fleas.len() {
@@ -999,13 +1008,17 @@ impl World {
                 f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 7.0 * k) + Vec3::Y * (2.5 + 4.0 * k), &mut self.rng);
             }
         }
+        self.blast_portals(at, 1.3, shot, out);
+    }
+    /// Il colpo prende l'anello dei portali entro `reach`.
+    pub(super) fn blast_portals(&mut self, at: Vec3, reach: f32, shot: &Shot, out: &mut Out) {
         for p in &mut self.portals {
             // la carne più vicina al centro dello scoppio
             let l = p.body.pose.inverse_transform_point(at);
             let a = (l.x / WIDE).atan2((l.y - MID.y) / TALL);
             let near = p.body.pose.transform_point(on_ring(a));
             let d = near - at;
-            if d.length() < 1.3 {
+            if d.length() < reach {
                 let dir = d.normalize_or(Vec3::Y);
                 p.damage(near - dir * 0.12, dir, shot, out);
             }

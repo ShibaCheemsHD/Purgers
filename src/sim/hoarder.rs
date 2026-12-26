@@ -398,6 +398,10 @@ pub struct Hoarder {
     pub alive: bool,
     pub burning: bool,
     seed: f32,
+    /// Un numero solo suo, che non cambia perdendo pezzi.
+    pub id: u32,
+    /// Secondi che gli restano da statua di sale.
+    pub still: f32,
 }
 
 impl Hoarder {
@@ -440,6 +444,8 @@ impl Hoarder {
             alive: true,
             burning: false,
             seed: rng.f() * 50.0,
+            id: *ids,
+            still: 0.0,
         };
         for k in 0..2 {
             let at = h.stand(k);
@@ -582,6 +588,33 @@ impl Hoarder {
         s.shake_v += (at - pose.translation).cross(dir) * shot.force.powf(0.6) * 14.0;
         self.check_slab(k, dir, shot.force, rng, out);
         self.stripped(out);
+    }
+
+    /// Un miracolo lo prende: gli strappa un pezzo di corazza e un po' di vita.
+    pub fn smite(&mut self, by: f32, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        if !self.alive {
+            return;
+        }
+        // da statua si spacca di più
+        self.pool -= if self.still > 0.0 { by * 2.0 } else { by };
+        let near = (0..SPOTS).filter(|k| self.slabs[*k].is_some()).nth((rng.f() * self.load() as f32) as usize);
+        if let Some(k) = near.filter(|_| force > 3.0) {
+            self.drop_slab(k, dir * 2.0, rng, out);
+        }
+        self.shed(dir, force, rng, out);
+        if self.alive {
+            self.stripped(out);
+        }
+    }
+    /// Troppo grosso per restarci a lungo, ma si ferma.
+    pub fn petrify(&mut self, secs: f32) {
+        self.still = self.still.max(secs * 0.6);
+        self.bodies_mut().for_each(|b| b.salt = true);
+    }
+    pub fn light(&mut self) {
+        if let Some(p) = &mut self.bits[0] {
+            p.body.grid.warm(vec3(0.0, 0.2, 0.0), 0.5, 4.0);
+        }
     }
 
     /// Spinto, ma pesa.
@@ -946,6 +979,13 @@ impl Hoarder {
             return;
         }
         self.bodies_mut().for_each(|b| b.prev = b.pose);
+        if self.still > 0.0 {
+            self.still -= dt;
+            if self.still <= 0.0 {
+                self.bodies_mut().for_each(|b| b.salt = false);
+            }
+            return;
+        }
         self.t += dt;
         self.cool -= dt;
         self.detour.1 -= dt;
@@ -1473,7 +1513,8 @@ impl World {
         let mut hoard = std::mem::take(&mut self.hoard);
         for h in &mut hoard {
             let who = self.nearest(h.pos);
-            let target = self.players[who].pos;
+            let rival = self.rival(h.id, h.pos);
+            let target = rival.map_or(self.players[who].pos, |r| r.at.with_y(h.pos.y));
             let calm = matches!(h.act, Act::Walk) && h.mode == Mode::Fight && h.arms() > 0;
             // la roba si sposta, sparisce, o qualcun altro la prende
             if let Some((l @ Loot::Chunk(id), _)) = h.loot {
@@ -1504,7 +1545,10 @@ impl World {
             }
             h.update(DT, target, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
-            self.wound(who, out);
+            match rival {
+                Some(r) => self.betray(r, out),
+                None => self.wound(who, out),
+            }
             if let (true, Some((l, at)), Act::Reach(arm)) = (h.grab, h.loot, h.act) {
                 h.loot = None;
                 h.chase = 0.0;

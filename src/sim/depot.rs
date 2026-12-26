@@ -18,7 +18,7 @@ pub enum Stop {
     Map,
     /// Le armi.
     Rack,
-    /// Il banco dei miracoli, ancora coperto.
+    /// Il banco dei miracoli.
     Altar,
     /// La porta del campo prova.
     Range,
@@ -92,20 +92,28 @@ fn rack() -> Grid {
         model::add(out, mat::STRIPE, post.min(foot))
     })
 }
-/// Il banco dei miracoli: un altare di pietra sotto un telo legato. Si capisce che c'è, non cosa fa.
+/// Il banco dei miracoli: un altare di pietra con sopra una culla di ferro, e le quattro cartucce in piedi.
 fn altar() -> Grid {
-    Grid::sculpt(vec3(-0.9, 0.0, -1.5), vec3(0.9, 1.75, 1.5), 0.06, |p| {
+    Grid::sculpt(vec3(-0.9, 0.0, -1.5), vec3(0.9, 1.75, 1.5), 0.05, |p| {
         let base = model::bx(p, vec3(0.0, 0.16, 0.0), vec3(0.70, 0.16, 1.30), 0.03);
-        let block = model::bx(p, vec3(0.0, 0.5, 0.0), vec3(0.52, 0.45, 1.08), 0.04);
-        // il telo: gobbe di ciò che copre, pieghe che cadono
-        let fold = 0.035 * (p.z * 13.0 + (p.y * 4.0).sin()).sin() * (1.5 - p.y).clamp(0.2, 1.0);
-        let lump = model::ell(p, vec3(0.0, 1.0, -0.45), vec3(0.42, 0.62, 0.5));
-        let lump = model::blend(lump, model::ell(p, vec3(0.05, 0.95, 0.5), vec3(0.40, 0.42, 0.6)), 0.25);
-        let cloth = model::blend(lump, model::bx(p, vec3(0.0, 0.78, 0.0), vec3(0.62, 0.26, 1.18), 0.08), 0.12) + fold;
-        let rope = model::both(cloth - 0.03, ((p.z + 0.05).abs() - 0.03).min((p.y - 0.80 - 0.05 * p.z).abs() - 0.025));
-        let out = model::add((0, 9.0), mat::CONCRETE, base.min(block));
-        let out = model::add(out, mat::LEATHER, cloth);
-        model::add(out, mat::STRIPE, rope)
+        let block = model::bx(p, vec3(0.0, 0.5, 0.0), vec3(0.48, 0.42, 1.04), 0.04);
+        let top = model::bx(p, vec3(0.0, 0.93, 0.0), vec3(0.62, 0.07, 1.20), 0.02);
+        let rack = model::bx(p, vec3(0.30, 1.12, 0.0), vec3(0.12, 0.13, 1.00), 0.02);
+        let plate = model::bx(p, vec3(-0.18, 1.02, 0.0), vec3(0.32, 0.025, 0.95), 0.01);
+        let out = model::add((0, 9.0), mat::CONCRETE, base.min(block).min(top));
+        let out = model::add(out, mat::IRON, plate);
+        let mut out = model::add(out, mat::STEEL, rack);
+        for k in 0..4 {
+            let z = -0.72 + 0.48 * k as f32;
+            let q = vec3(vec2(p.x - 0.30, p.z - z).length(), p.y, 0.0);
+            // bossolo, colletto, e la punta del chiodo che ne esce
+            let shell = model::bx(q, vec3(0.0, 1.36, 0.0), vec3(0.085, 0.13, 1.0), 0.01);
+            let neck = model::bx(q, vec3(0.0, 1.50, 0.0), vec3(0.10, 0.025, 1.0), 0.01);
+            let tip = model::both(q.x - (1.70 - p.y) * 0.28, 1.50 - p.y);
+            out = model::add(out, mat::STRIPE, shell);
+            out = model::add(out, mat::STEEL, neck.min(tip));
+        }
+        out
     })
 }
 /// Porta del campo prova: un telaio di ferro pesante attorno al vuoto.

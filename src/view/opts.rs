@@ -1,11 +1,13 @@
 //! Le opzioni di chi gioca, salvate in un file di testo accanto al gioco.
+use crate::sim::miracle::Loadout;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, WindowMode};
 use std::path::PathBuf;
 
-/// Ogni voce è un numero intero tra un minimo e un massimo; gli interruttori vanno da 0 a 1.
+/// Ogni voce è un numero intero tra un minimo e un massimo; gli interruttori vanno da 0 a 1. In fondo, i miracoli
+/// scelti al banco.
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
-pub struct Opts(pub [i32; 7]);
+pub struct Opts(pub [i32; 7], pub Loadout);
 pub struct Entry {
     /// Nome nel file e a schermo.
     key: &'static str,
@@ -25,9 +27,12 @@ pub const LIST: [Entry; 7] = [
     Entry { key: "ombre", name: "Ombre dei fari", min: 0, max: 1, step: 1, usual: 1 },
 ];
 
+/// Nome nel file della riga dei miracoli.
+const ROUNDS: &str = "miracoli";
+
 impl Default for Opts {
     fn default() -> Opts {
-        Opts(LIST.map(|e| e.usual))
+        Opts(LIST.map(|e| e.usual), Loadout::default())
     }
 }
 fn file() -> Option<PathBuf> {
@@ -38,6 +43,9 @@ impl Opts {
         let mut o = Opts::default();
         for l in text.lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
+            if k.trim() == ROUNDS {
+                o.1 = Loadout::load(v).unwrap_or_default();
+            }
             if let (Some(i), Ok(v)) = (LIST.iter().position(|e| e.key == k.trim()), v.trim().parse::<i32>()) {
                 o.0[i] = v.clamp(LIST[i].min, LIST[i].max);
             }
@@ -45,7 +53,8 @@ impl Opts {
         o
     }
     fn write(&self) -> String {
-        LIST.iter().zip(self.0).map(|(e, v)| format!("{} = {v}\n", e.key)).collect()
+        let list = LIST.iter().zip(self.0).map(|(e, v)| format!("{} = {v}\n", e.key));
+        list.chain([format!("{ROUNDS} = {}\n", self.1.save())]).collect()
     }
     pub fn load() -> Opts {
         file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Opts::default(), |t| Opts::parse(&t))
@@ -110,6 +119,7 @@ fn le_opzioni_si_salvano_e_si_rileggono() {
     o.turn(0, 1);
     o.turn(1, -1);
     o.turn(4, 1);
+    o.1.turn(3, 1);
     assert_eq!(Opts::parse(&o.write()), o);
     // righe rotte o fuori misura non fanno danni
     let odd = Opts::parse("volume = 999\nmouse\nboh = 3\nscossoni = ciao\n");

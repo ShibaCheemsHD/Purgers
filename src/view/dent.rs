@@ -76,6 +76,7 @@ pub fn update(
         all.at[k] = at.extend(d.age);
         all.dir[k] = (b.rotation * d.dir).extend(d.deep);
     }
+    // le statue di sale non hanno carne che rientra
     if let Some(mut m) = skins.get_mut(&mats.0) {
         m.extension.dents = all;
     }

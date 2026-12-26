@@ -31,6 +31,8 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
     let (s, c) = yaw.sin_cos();
     let arm = Arm::KIT[(h(6, 150) * 2.99) as usize];
     let blade = arm == Arm::Scraper;
+    // ogni tanto un miracolo: si tiene la Chiodatrice per mezzo secondo e a metà si preme
+    let nail = h(15, 30) < 0.12;
     Input {
         mv: Vec2::new(d.x * c - d.z * s, -d.x * s - d.z * c),
         yaw,
@@ -38,11 +40,13 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
         jump: h(8, 1) < 0.02,
         sprint: h(7, 60) < 0.5,
         aim: !blade && h(13, 80) < 0.3,
-        fire: h(11, 30) < 0.85,
+        fire: if nail { t % 30 == 15 } else { h(11, 30) < 0.85 },
         heavy: blade && h(12, 60) < 0.4,
         reload: h(10, 1) < 0.004,
         dash: h(9, 1) < 0.01,
         hand: false,
+        nail,
+        digit: if t % 30 == 5 { 1 + (h(16, 30) * 3.99) as u8 } else { 0 },
         arm,
         ray_o: eye,
         ray_d,

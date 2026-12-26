@@ -7,10 +7,12 @@ pub mod bot;
 pub mod depot;
 pub mod flayed;
 pub mod flea;
+pub mod giant;
 pub mod hoarder;
 pub mod lair;
 pub mod loom;
 pub mod matter;
+pub mod miracle;
 pub mod model;
 pub mod nest;
 pub mod path;
@@ -98,10 +100,14 @@ pub struct Body {
     pub grid: Grid,
     pub pose: Pose,
     pub prev: Pose,
+    /// Pietrificato: si vede tutto di sale.
+    pub salt: bool,
+    /// Ingrandito: un suo punto `p` si vede in `p * k + base`.
+    pub lens: Option<(f32, Vec3)>,
 }
 impl Body {
     pub fn new(id: u32, grid: Grid, pose: Pose) -> Body {
-        Body { id, grid, pose, prev: pose }
+        Body { id, grid, pose, prev: pose, salt: false, lens: None }
     }
 }
 
@@ -185,6 +191,7 @@ pub enum Ev {
     Purified(Vec3),
     /// Chi gioca arriva dal cielo e tocca terra.
     Landed(Vec3),
+    Miracle(miracle::Sign),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -338,6 +345,10 @@ pub struct Input {
     pub dash: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
+    /// Chiodatrice in mano finché è premuto.
+    pub nail: bool,
+    /// Tasto 1-4 appena premuto, o zero.
+    pub digit: u8,
     pub arm: Arm,
     /// Raggio di mira: parte dalla telecamera di chi gioca.
     pub ray_o: Vec3,
@@ -366,6 +377,9 @@ pub struct Player {
     /// Arma che aveva in mano al passo prima.
     held: Arm,
     pub kit: arms::Kit,
+    pub nailer: miracle::Nailer,
+    /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
+    pub leap: Option<miracle::Leap>,
 }
 
 /// Come si comporta un nemico: fermo da studiare, o all'attacco.
@@ -383,6 +397,8 @@ pub fn wrap(a: f32) -> f32 {
 pub enum Target {
     Nothing,
     Flayed(usize, flayed::Bit),
+    /// Uno scorticato cresciuto con Golia.
+    Giant(usize, flayed::Bit),
     Flea(usize, flea::Bit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
@@ -406,6 +422,7 @@ pub struct World {
     pub rite: Option<Rite>,
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
+    pub miracles: miracle::Miracles,
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
@@ -482,6 +499,8 @@ impl World {
                     since_shot: 99.0,
                     held: Arm::Burst,
                     kit: Default::default(),
+                    nailer: Default::default(),
+                    leap: None,
                 })
                 .collect(),
             pack: vec![],
@@ -493,6 +512,7 @@ impl World {
             rite: None,
             portals: vec![],
             nests: vec![],
+            miracles: Default::default(),
             shift: None,
             fence: None,
             soil: Soil::default(),
@@ -548,6 +568,16 @@ impl World {
         lair::warm(lids.map(|l| l.2).collect());
         for (kind, at, dir) in NESTS {
             w.spawn_nest(kind, at, dir);
+        }
+        // accanto a dove si compare, tutti gli attacchi da montare e tre Anelli
+        for (k, p) in miracle::Piece::ALL.into_iter().enumerate() {
+            w.miracles
+                .finds
+                .push(miracle::Find { at: vec3(-7.5, 0.0, 3.0 + 1.6 * k as f32), gift: miracle::Gift::Piece(p) });
+        }
+        for k in 0..3 {
+            let at = vec3(-9.6, 0.0, 4.6 + 1.6 * k as f32);
+            w.miracles.finds.push(miracle::Find { at, gift: miracle::Gift::Ring });
         }
         w.lay();
         w
@@ -622,7 +652,7 @@ impl World {
         let least = if self.shift.is_some() { 0.0 } else { 1.0 };
         for (push, dmg) in std::mem::take(&mut out.hurt) {
             let p = &mut self.players[who];
-            if p.hp <= 0.0 || p.drop {
+            if p.hp <= 0.0 || p.drop || p.leap.is_some() {
                 continue;
             }
             p.vel += push;
@@ -648,11 +678,15 @@ impl World {
         for i in 0..self.pack.len() {
             let who = self.nearest(self.pack[i].pos);
             let target = self.players[who].pos;
+            let rival = self.rival(self.pack[i].id, self.pack[i].pos);
             let f = &mut self.pack[i];
-            let target = self.paths.way(f.pos, target, who);
+            let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
-            self.wound(who, out);
+            match rival {
+                Some(r) => self.betray(r, out),
+                None => self.wound(who, out),
+            }
         }
         for f in &mut self.pack {
             f.over = (f.over - 1.5 * DT).max(0.0);
@@ -704,6 +738,7 @@ impl World {
             .flat_map(|f| f.bodies())
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
+            .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
@@ -723,8 +758,11 @@ impl World {
                 continue;
             }
             self.move_player(i, inp, &mut out);
-            self.fire(i, inp, &mut out);
+            if !self.nail(i, inp, &mut out) {
+                self.fire(i, inp, &mut out);
+            }
         }
+        self.run_miracles(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);
@@ -839,17 +877,15 @@ impl World {
     }
 
     fn settle_chunks(&mut self, out: &mut Out) {
-        // uno scoppio forte può cacciare un pezzo sotto il terreno, che è una pelle senza spessore: lo riporto su
-        if !self.soil.flat() {
-            for c in &self.chunks {
-                let b = &mut self.phys.bodies[c.rb];
-                let p = b.center_of_mass();
-                let y = self.soil.at(p);
-                if p.y < y - 0.15 {
-                    let at = b.translation() + Vec3::Y * (y + 0.15 - p.y);
-                    b.set_translation(at, true);
-                    b.set_linvel(b.linvel() * vec3(0.5, 0.0, 0.5), true);
-                }
+        // uno scoppio forte può cacciare un pezzo sotto il terreno: lo riporto su
+        for c in &self.chunks {
+            let b = &mut self.phys.bodies[c.rb];
+            let p = b.center_of_mass();
+            let y = self.soil.at(p);
+            if p.y < y - 0.15 {
+                let at = b.translation() + Vec3::Y * (y + 0.15 - p.y);
+                b.set_translation(at, true);
+                b.set_linvel(b.linvel() * vec3(0.5, 0.0, 0.5), true);
             }
         }
         let mut breaking = Vec::new();
@@ -935,6 +971,15 @@ impl World {
         p.cd -= DT;
         p.since_hurt += DT;
         p.since_shot += DT;
+        if let Some(l) = &mut p.leap {
+            let (at, done) = l.step();
+            p.vel = Vec3::ZERO;
+            (p.pos, p.grounded, p.air) = (at, done, 1.0);
+            if done {
+                p.leap = None;
+            }
+            return;
+        }
         if p.since_hurt > 3.0 {
             p.hp = (p.hp + 25.0 * DT).min(100.0);
         }
@@ -986,6 +1031,13 @@ impl World {
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
             if d.length() < near && p.pos.y < c.y + 0.2 {
                 p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
+            }
+        }
+        for g in &self.miracles.giants {
+            let d = (p.pos - g.foot()).with_y(0.0);
+            let r = 0.45 * g.k;
+            if d.length() < r {
+                p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.4;
             }
         }
         for (c, r) in self.hoard.iter().flat_map(|h| h.girth()) {
@@ -1104,6 +1156,11 @@ impl World {
                 best = (t, Target::Flayed(i, b), n, m);
             }
         }
+        for (i, g) in self.miracles.giants.iter().enumerate() {
+            if let Some((t, b, n, m)) = g.raycast(o, d, best.0) {
+                best = (t, Target::Giant(i, b), n, m);
+            }
+        }
         for (i, f) in self.fleas.iter().enumerate() {
             if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
                 best = (t, Target::Flea(i, b), n, m);
@@ -1194,7 +1251,10 @@ impl World {
                 player: i,
                 to: at,
                 heavy,
-                hit: matches!(target, Target::Flayed(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)),
+                hit: matches!(
+                    target,
+                    Target::Flayed(..) | Target::Giant(..) | Target::Flea(..) | Target::Hoarder(..) | Target::Portal(_)
+                ),
             });
         }
         if inp.arm == Arm::Blast && target != Target::Nothing {
@@ -1216,6 +1276,12 @@ impl World {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
                 }
                 self.pack[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Giant(i, b) => {
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
+                }
+                self.miracles.giants[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 if shot.heat == 0.0 {
@@ -1530,6 +1596,12 @@ impl World {
             }
             for k in spent.into_iter().rev() {
                 self.remove_chunk(k);
+            }
+            for g in &mut self.miracles.giants {
+                let mut flames = vec![];
+                g.inside(out, |f, out| flames = f.blaze(DT * 6.0, &mut self.rng, out));
+                let (k, base) = g.f.bodies().next().and_then(|b| b.lens).unwrap_or((1.0, Vec3::ZERO));
+                out.ev.push(Ev::Fire(flames.iter().map(|p| *p * k + base).collect()));
             }
             for f in &mut self.pack {
                 let flames = f.blaze(DT * 6.0, &mut self.rng, out);

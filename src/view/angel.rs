@@ -202,7 +202,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
                     ChildOf(e),
                 ))
                 .id();
-            for arm in Arm::KIT {
+            for arm in Arm::KIT.map(Some).into_iter().chain([None]) {
                 let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
                 attach(cmd, h, tools::model(arm), meshes, mats, true);
             }
@@ -220,7 +220,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
         ))
         .id();
     // in prima persona si mira soltanto: il Raschiatoio non serve
-    for arm in [Arm::Boiler, Arm::Punch] {
+    for arm in [Some(Arm::Boiler), Some(Arm::Punch), None] {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
         attach(cmd, h, tools::model(arm), meshes, mats, false);
     }
@@ -257,8 +257,11 @@ pub fn animate(
     // avanti o indietro: le gambe cambiano verso passando dal centro
     let dirz = (-pose.y * 1.5 + 1.0).clamp(-1.0, 1.0);
     let k = &p.kit;
-    let blade = look.arm == Arm::Scraper;
+    // la Chiodatrice resta su un attimo dopo il colpo, anche se il tasto è già lasciato
+    let nail = p.nailer.up || p.nailer.since < 0.25 && p.nailer.wait.iter().any(|w| *w > 0.0);
+    let blade = look.arm == Arm::Scraper && !nail;
     let kick = match look.arm {
+        _ if nail => (1.0 - p.nailer.since * 4.0).max(0.0).powi(2) * 2.8,
         Arm::Scraper => 0.0,
         Arm::Boiler => (1.0 - p.since_shot * 8.0).max(0.0) * (1.0 + k.press),
         _ => (1.0 - p.since_shot * 4.0).max(0.0).powi(2) * 2.4,
@@ -271,7 +274,8 @@ pub fn animate(
     // colpo d'ala: si spalancano, poi sbattono giù
     let beat = (1.0 - k.since_wing / 0.45).clamp(0.0, 1.0);
     for (h, mut v) in &mut held {
-        *v = if h.0 == look.arm { Visibility::Inherited } else { Visibility::Hidden };
+        let on = if nail { h.0.is_none() } else { h.0 == Some(look.arm) };
+        *v = if on { Visibility::Inherited } else { Visibility::Hidden };
     }
     // in aria e a terra si passa in un attimo, non di scatto: basta uno spigolo per perdere il terreno un istante
     let up = if p.air > 0.09 { 1.0 } else { 0.0 };

@@ -711,8 +711,11 @@ pub fn wear(
         d.color = Color::srgb(c[0], c[1], c[2]);
         *t = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
     }
+    if let Some(mut m) = skins.get_mut(&mats.2) {
+        m.extension.wear(style.0, s.mood, Some(mat::SALT));
+    }
     if let Some(mut m) = skins.get_mut(&mats.0) {
-        m.extension.wear(style.0, s.mood);
+        m.extension.wear(style.0, s.mood, None);
     }
     for (_, sky) in skies.iter_mut() {
         sky.haze = Vec3::from(s.haze).extend(style.0 as f32);

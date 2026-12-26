@@ -1,6 +1,8 @@
 //! Schegge, scie dei colpi, lampi, scossoni.
+use super::miracle::hue;
 use super::skin::{self, Plain, Skin, veil};
 use super::{Look, Mats, View, mesh};
+use crate::sim::miracle::{Element, Sign};
 use crate::sim::voxel::{is_stone, mat};
 use crate::sim::{Arm, Ev, World as Sim};
 use bevy::light::NotShadowCaster;
@@ -417,8 +419,73 @@ pub fn spawn(
                 spray.sparks(*p, Vec3::Y, 30, 8.0, 8.0);
                 look.shake(1.0);
             }
+            Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s, &mut count),
             Ev::Sound(..) | Ev::Label(_) => {}
         }
+    }
+}
+
+/// Schegge, fiamme e lampi dei miracoli; le forme le disegna `miracle.rs`.
+fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign, count: &mut usize) {
+    match *s {
+        Sign::Nail { player } => {
+            let p = &view.sim.players[player];
+            let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
+            let from = Sim::muzzle(p);
+            spray.sparks(from, ahead, 16, 14.0, 2.5);
+            spray.steam(from, ahead * 2.5, 0.35, 0.5);
+            spray.flash(from, Color::srgb(1.0, 0.72, 0.38), 500_000.0, 0.09);
+            look.kick(0.06, 0.45);
+        }
+        Sign::Hit { at, r, el, first } => {
+            let tone = hue(el);
+            if first {
+                spray.flash(at + Vec3::Y * 1.2, tone, 1_800_000.0, 0.30);
+                look.shake_at(at, 0.25 + 0.2 * r);
+            }
+            if *count > MAX_BITS {
+                return;
+            }
+            let n = if first { 14 } else { 4 };
+            *count += n;
+            for _ in 0..n {
+                let out = spray.s().with_y(0.0);
+                let p = at + out * r * 0.7 + Vec3::Y * 0.15;
+                let up = Vec3::Y * (1.5 + 3.5 * spray.r());
+                let (a, b) = (spray.r(), spray.r());
+                match el {
+                    Element::Fire => spray.flame(p, out * 1.5 + up * 0.5, 0.45 + 0.6 * a, 0.35 + 0.4 * b),
+                    Element::Water | Element::Wind => {
+                        spray.steam(p, out * 4.0 + up * 0.5, 0.4 + 0.5 * a, 0.5 + 0.4 * b)
+                    }
+                    Element::Rock => spray.bit(p, mat::CONCRETE, out * 3.0 + up * 1.3, 0.05 + 0.09 * a, 1.2 + b),
+                    Element::Salt => spray.bit(p, mat::SALT, out * 2.5 + up * 1.2, 0.04 + 0.07 * a, 1.2 + b),
+                    Element::Acid => spray.steam(p, out + up * 0.3, 0.3 + 0.3 * a, 0.5 + 0.5 * b),
+                    Element::Bolt | Element::Light => spray.sparks(p, Vec3::Y, 1, 7.0, 4.0),
+                }
+            }
+            if first && matches!(el, Element::Rock | Element::Bolt) {
+                spray.dust(at, 12, 2.5, 0.5);
+            }
+        }
+        Sign::React { at, .. } => {
+            spray.flash(at + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_400_000.0, 0.35);
+            spray.sparks(at, Vec3::Y, 24, 8.0, 7.0);
+            look.shake_at(at, 0.6);
+        }
+        Sign::Gulp(at) => {
+            spray.dust(at, 34, 4.0, 0.6);
+            look.shake_at(at, 1.1);
+        }
+        Sign::Crush(at) => {
+            spray.dust(at, 40, 6.0, 0.4);
+            look.shake_at(at, 1.6);
+        }
+        Sign::Found { at } => {
+            spray.sparks(at + Vec3::Y, Vec3::Y, 20, 5.0, 3.0);
+            spray.flash(at + Vec3::Y, Color::srgb(1.0, 0.72, 0.38), 400_000.0, 0.3);
+        }
+        Sign::Link { .. } | Sign::Plague { .. } | Sign::Empty => {}
     }
 }
 
