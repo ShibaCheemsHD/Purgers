@@ -6,11 +6,11 @@
 //!
 //! Sono di tre tipi (`Kind`). Le piante stanno in `plan.rs`, le forme in `lair.rs`, le gole in `throat.rs`.
 use super::flayed::flat;
-use super::lair::Thing;
+use super::throat::{Throat, facing};
 use super::plan::{End, Plan, Room};
 use super::soil::{Soil, lump};
-use super::throat::{Throat, facing};
 use super::voxel::{Grid, hash3, mat};
+use super::lair::Thing;
 use super::{DT, Ev, Mode, Out, Snd, World, lair};
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -553,16 +553,13 @@ impl Mood {
     /// Contro le pareti; niente vuol dire una coppia di costole.
     fn wall(self, v: f32) -> Option<Thing> {
         use Thing::*;
-        Mood::pick(
-            v,
-            match self {
-                Mood::Heart => &[(0.24, Pods), (0.10, Spur), (0.10, Stalks)],
-                Mood::Hatch => &[(0.50, Pods), (0.20, Eggs), (0.08, Stalks)],
-                Mood::Bones => &[(0.10, Pods), (0.22, Heap), (0.12, Husk)],
-                Mood::Gut => &[(0.28, Wreck), (0.26, Stalks), (0.12, Pods)],
-                Mood::Rock => &[(0.46, Spur), (0.16, Boulder), (0.10, Pods)],
-            },
-        )
+        Mood::pick(v, match self {
+            Mood::Heart => &[(0.24, Pods), (0.10, Spur), (0.10, Stalks)],
+            Mood::Hatch => &[(0.50, Pods), (0.20, Eggs), (0.08, Stalks)],
+            Mood::Bones => &[(0.10, Pods), (0.22, Heap), (0.12, Husk)],
+            Mood::Gut => &[(0.28, Wreck), (0.26, Stalks), (0.12, Pods)],
+            Mood::Rock => &[(0.46, Spur), (0.16, Boulder), (0.10, Pods)],
+        })
     }
     fn middle(self, v: f32) -> Thing {
         use Thing::*;

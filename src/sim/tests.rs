@@ -2451,13 +2451,7 @@ fn vedi_strade() {
                     let deep = w.soil.at(p) < -1.0;
                     match w.paths.left(p, 0) {
                         _ if w.nests[0].throats.iter().any(near) => 'G',
-                        None => {
-                            if deep {
-                                '#'
-                            } else {
-                                '+'
-                            }
-                        }
+                        None => if deep { '#' } else { '+' },
                         Some(_) if deep => '.',
                         Some(_) => ' ',
                     }
