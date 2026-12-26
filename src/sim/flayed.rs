@@ -10,7 +10,7 @@ use super::gait::{self, Ache, Step, dice, drift};
 use super::mind::{Mind, Mood, Order};
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
+use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe, Way};
 use super::{Mode, wrap};
 use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
@@ -328,6 +328,8 @@ struct Piece {
     body: Body,
     /// Cubetti per fetta lungo la zampa, da intera.
     rows0: Vec<usize>,
+    /// Com'era la griglia l'ultima volta che ho guardato cosa si stacca.
+    seen: u32,
 }
 /// Cubetti per fetta lungo y.
 pub(super) fn rows(g: &Grid) -> Vec<usize> {
@@ -459,7 +461,7 @@ impl Flayed {
         let bits = BITS.map(|b| {
             *ids += 1;
             let grid = shape(b).clone();
-            Some(Piece { rows0: rows(&grid), body: Body::new(*ids, grid, Pose::identity()) })
+            Some(Piece { rows0: rows(&grid), seen: 1, body: Body::new(*ids, grid, Pose::identity()) })
         });
         let mut f = Flayed {
             id: bits[0].as_ref().unwrap().body.id,
@@ -692,7 +694,7 @@ impl Flayed {
         if bit == Bit::Jaw {
             self.gape_v += 6.0 * f;
         }
-        self.shed(dir, shot.force, rng, out);
+        self.shed(dir, shot.force, shot.way, rng, out);
         if self.alive && shot.force > 3.0 && self.act != Act::Idle && matches!(self.act, Act::Leap { .. }) {
             self.say(out, "Preso in volo: si capovolge");
             self.toss(dir * 3.0 + Vec3::Y * 1.5, rng, out);
@@ -766,12 +768,12 @@ impl Flayed {
     }
 
     /// Cosa si è staccato, e come reagisce.
-    fn shed(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+    fn shed(&mut self, dir: Vec3, force: f32, way: Way, rng: &mut Rng, out: &mut Out) {
         let vel = self.vel * 0.7 + self.kb + dir * (1.0 + force * 0.6) + Vec3::Y * (1.4 + force * 0.3);
-        let mut lost: Vec<Bit> = vec![];
+        let (mut lost, mut hurt): (Vec<Bit>, bool) = (vec![], false);
         for b in BITS {
             let Some(p) = &mut self.bits[b.id()] else { continue };
-            if p.body.grid.rev == 1 {
+            if p.body.grid.rev == p.seen {
                 continue;
             }
             let g = &mut p.body.grid;
@@ -808,6 +810,8 @@ impl Flayed {
                     out.groups.push(Group { items: vec![(g.extract(cells), pose)], links: vec![], vel, ang });
                 }
             }
+            p.seen = p.body.grid.rev;
+            hurt |= b == Bit::Body;
             if main.is_none() {
                 self.bits[b.id()] = None;
                 lost.push(b);
@@ -816,9 +820,9 @@ impl Flayed {
         // chi resta senza attacco segue
         for k in 0..6 {
             let hip = limb(k).hip;
-            let held = self.bits[0].as_ref().map_or(0, |b| b.body.grid.count_of(|_, p| p.distance(hip) < 0.15 * SIZE));
-            let held0 = shape(Bit::Body).count_of(|_, p| p.distance(hip) < 0.15 * SIZE);
-            let torn = held * 100 < held0 * 35;
+            let hold = |g: &Grid| g.count_of(|_, p| p.distance(hip) < 0.15 * SIZE);
+            let held = |s: &Self| s.bits[0].as_ref().map_or(0, |b| hold(&b.body.grid));
+            let torn = hurt && held(self) * 100 < hold(shape(Bit::Body)) * 35;
             if self.bits[Bit::Up(k).id()].is_none() || torn {
                 let mut g = Group { items: vec![], links: vec![], vel, ang: vec3(rng.s(), rng.s(), rng.s()) * 6.0 };
                 self.take_leg(k, None, &mut g);
@@ -846,13 +850,16 @@ impl Flayed {
             self.pool -= if is_blade(*k) { 0.09 } else { 0.06 };
         }
         if self.pool <= 0.0 || self.bits[0].is_none() {
-            // il modo di morire dipende dal colpo che lo finisce: uno pesante lo apre in due
-            let burst = force > 3.0;
+            // il modo di morire dipende dall'arma che lo finisce
             // il corpo prende tutta la spinta che da vivo reggeva sulle zampe
             self.kb += flat(dir) * force.min(9.0) * 0.8;
-            let how = if burst { "il colpo pesante lo apre" } else { "le zampe cedono tutte insieme" };
+            let how = match way {
+                Way::Pierce => "le zampe cedono tutte insieme",
+                Way::Cut => "la lama lo taglia in due",
+                Way::Burst => "lo scoppio lo apre",
+            };
             self.say(out, &format!("Corpo consumato: {how}"));
-            self.die(burst, rng, out);
+            self.die(way, rng, out);
             return;
         }
         if lost.contains(&Bit::Jaw) {
@@ -936,7 +943,7 @@ impl Flayed {
         out.ev.push(Ev::Voxels { cells, size: VOX, dir: pull, force: 4.0 });
         root.into_iter().for_each(|i| _ = g.remove(i));
         self.kb += flat(pull) * 1.5;
-        self.shed(pull, 2.8, rng, out);
+        self.shed(pull, 2.8, Way::Pierce, rng, out);
     }
 
     /// Lanciato in aria da un'esplosione o da un inciampo.
@@ -988,7 +995,7 @@ impl Flayed {
             self.pool -= dt * 0.12;
         }
         if eaten || self.pool <= 0.0 {
-            self.shed(Vec3::NEG_Y, 0.5, rng, out);
+            self.shed(Vec3::NEG_Y, 0.5, Way::Pierce, rng, out);
         }
         flames
     }
@@ -1011,9 +1018,10 @@ impl Flayed {
         }
     }
 
-    /// Il corpo passa alla fisica con lo slancio che aveva. `burst`: si apre davanti.
-    fn die(&mut self, burst: bool, rng: &mut Rng, out: &mut Out) {
+    /// Il corpo passa alla fisica con lo slancio che aveva: intero, in due metà, o a pezzi.
+    fn die(&mut self, way: Way, rng: &mut Rng, out: &mut Out) {
         self.alive = false;
+        let burst = way == Way::Burst;
         let c = self.center();
         out.ev.push(Ev::Died(c, burst));
         out.ev.push(Ev::Sound(if burst { Snd::Splat } else { Snd::Groan }, c, 1.0));
@@ -1060,6 +1068,9 @@ impl Flayed {
             }
             return;
         }
+        if way == Way::Cut && self.halve(&mut b.body, v, rng, out) {
+            return;
+        }
         g.items.push((b.body.grid, b.body.pose));
         if let Some(j) = self.bits[1].take() {
             g.items.push((j.body.grid, j.body.pose));
@@ -1069,6 +1080,49 @@ impl Flayed {
             self.take_leg(k, Some(0), &mut g);
         }
         out.groups.push(g);
+    }
+
+    /// Tagliato in due: ogni metà cade dalla sua parte con le zampe che le restano attaccate.
+    fn halve(&mut self, body: &mut Body, v: Vec3, rng: &mut Rng, out: &mut Out) -> bool {
+        let pose = body.pose;
+        let (g, along) = (&mut body.grid, vec3(rng.s() * 0.35, 0.0, 1.0).normalize());
+        let mid = g.centroid();
+        let cut: Vec<usize> =
+            g.solid().filter(|&i| (g.center(g.cell_of(i)) - mid).dot(along).abs() < VOX * 0.95).collect();
+        let cells = cut.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
+        cut.into_iter().for_each(|i| _ = g.remove(i));
+        let parts: Vec<Vec<usize>> = g.components().into_iter().filter(|c| c.len() > 60).collect();
+        out.ev.push(Ev::Voxels { cells, size: VOX, dir: Vec3::Y, force: 2.0 });
+        if parts.len() < 2 {
+            return false;
+        }
+        let mut halves: Vec<(Vec3, Group)> = parts
+            .iter()
+            .map(|cells| {
+                let half = g.extract(cells);
+                let c = half.centroid();
+                let away = pose.rotation * (along * (c - mid).dot(along).signum());
+                let vel = v * 0.7 + away * (1.3 + 0.6 * rng.f()) + Vec3::Y * 1.4;
+                // si apre come un libro: ogni metà si rovescia verso il taglio
+                let ang = away.cross(Vec3::Y) * 2.2 + Vec3::Y * rng.s();
+                (c, Group { items: vec![(half, pose)], links: vec![], vel, ang })
+            })
+            .collect();
+        let near = |at: Vec3, halves: &[(Vec3, Group)]| {
+            let far = |k: &usize| halves[*k].0.distance(at);
+            (0..halves.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap()
+        };
+        if let Some(j) = self.bits[1].take() {
+            let k = near(JAW, &halves);
+            halves[k].1.items.push((j.body.grid, j.body.pose));
+            halves[k].1.links.push((0, 1, JAW, Vec3::ZERO));
+        }
+        for leg in 0..6 {
+            let k = near(limb(leg).hip, &halves);
+            self.take_leg(leg, Some(0), &mut halves[k].1);
+        }
+        out.groups.extend(halves.into_iter().map(|h| h.1));
+        true
     }
 
     // --------------------------------------------------------------- miracoli
@@ -1084,12 +1138,13 @@ impl Flayed {
         self.mind.stung = true;
         self.pool -= by;
         let c = self.center();
-        let shot = Shot { radius: 0.24, wide: 0.24, power: 3.0, force, pierce: 2.4, crack: 0.0, heat: 0.0 };
+        let way = super::miracle::way(force);
+        let shot = Shot { way, radius: 0.24, wide: 0.24, power: 3.0, force, pierce: 2.4, crack: 0.0, heat: 0.0 };
         match self.raycast(c - dir * 1.6 * SIZE, dir, 3.2 * SIZE).filter(|_| by > 0.2) {
             Some((t, b, ..)) => self.damage(b, c + dir * (t - 1.6 * SIZE), dir, &shot, rng, out),
             None => {
                 self.recoil(c, dir, force.min(2.0), out);
-                self.shed(dir, force, rng, out);
+                self.shed(dir, force, way, rng, out);
             }
         }
     }
@@ -1373,7 +1428,7 @@ impl Flayed {
                     self.sway.vel -= n * slam * 0.5;
                     out.ev.push(Ev::Sound(Snd::Thud, at, 0.9));
                     out.ev.push(Ev::Thud(at, slam * 0.6));
-                    self.shed(n, 1.0, rng, out);
+                    self.shed(n, 1.0, Way::Pierce, rng, out);
                     if !self.alive {
                         return;
                     }

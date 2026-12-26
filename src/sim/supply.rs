@@ -11,7 +11,7 @@ use rapier3d::prelude::Pose;
 use std::sync::OnceLock;
 
 /// Colpi in una cassa: due serbatoi di Caldaia e due tamburi di Punzone, quanto costa un gruppo di trenta.
-pub const BOX: (u32, u32) = (120, 16);
+pub const BOX: (u32, u32) = (400, 16);
 /// Secondi tra una stazione e la prossima, e quanti ne mancano alla prima quando si atterra.
 pub const CALL: f32 = 180.0;
 const FIRST: f32 = 60.0;

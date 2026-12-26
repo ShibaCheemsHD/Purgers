@@ -37,6 +37,7 @@ use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
+use bevy::camera::visibility::VisibilityRange;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -123,9 +124,6 @@ pub struct Look {
     orda: Option<Vec3>,
     recoil: f32,
     trauma: f32,
-    /// Quanto resta del fermo immagine, e da quanto non ce n'è uno.
-    frozen: f32,
-    rested: f32,
     jump: bool,
     dash: bool,
     reload: bool,
@@ -153,15 +151,6 @@ impl Look {
         self.recoil += up;
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
-    }
-    /// Ferma il mondo per un attimo. In uno sciame i colpi sono tanti: tra un fermo e l'altro deve passare del tempo,
-    /// o il gioco sembra andare a scatti.
-    pub fn freeze(&mut self, secs: f32) {
-        if self.rested > 0.22 {
-            (self.frozen, self.rested) = (secs, 0.0);
-        } else {
-            self.frozen = self.frozen.max(if self.frozen > 0.0 { secs } else { 0.0 });
-        }
     }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
@@ -198,6 +187,8 @@ impl Plugin for ViewPlugin {
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
+        // dopo uno scatto recupera pochi passi: recuperarli tutti insieme ne provocava un altro
+        .insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(80)))
         // ombre abbastanza fini per la risoluzione piena
         .insert_resource(DirectionalLightShadowMap { size: 4096 })
         .insert_resource(ClearColor(Color::BLACK))
@@ -235,8 +226,6 @@ impl Plugin for ViewPlugin {
             orda: None,
             recoil: 0.0,
             trauma: 0.0,
-            frozen: 0.0,
-            rested: 1.0,
             jump: false,
             dash: false,
             reload: false,
@@ -282,7 +271,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -621,6 +610,10 @@ fn camera(
 
 /// Oltre questi metri la nebbia ha già coperto tutto.
 const SIGHT: f32 = 76.0;
+/// Ciò che si disegna solo entro questi metri.
+pub fn within(far: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: 0.0..0.0, end_margin: far..far, use_aabb: true }
+}
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(
@@ -671,7 +664,7 @@ fn sync(
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
-            let level = thin::level(s.level, mid.distance(eye) * zoom / big);
+            let level = thin::level(s.level, (mid.distance(eye) - r * 0.6).max(0.0) * zoom / big, b.grid.size);
             if level != s.level {
                 for (e, coat) in s.parts.values() {
                     if coat.at(level) != coat.at(s.level) {

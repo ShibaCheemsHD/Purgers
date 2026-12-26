@@ -1015,16 +1015,14 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     let k = &w.players[0].kit;
     println!("CALDAIA dopo 4 s: pressione {:.2}, colpi {}", k.press, k.tank);
     assert!(k.press > 0.85 && k.tank < arms::TANK - 30 && k.tank > 0);
-    // in rosso la vampata cuoce le pulci e ribalta gli scorticati, dietro non succede niente
+    // in rosso la vampata cuoce pulci e scorticati, anche alle spalle se sono vicini; più in là dietro non arriva
     w.spawn_flea(vec3(0.5, 0.0, -2.0), 0.0, Mode::Dummy);
-    w.spawn_flea(vec3(0.0, 0.0, 2.5), 0.0, Mode::Dummy);
+    w.spawn_flea(vec3(0.0, 0.0, 5.0), 0.0, Mode::Dummy);
     w.spawn_flayed(vec3(-0.6, 0.0, -3.0), 0.0, Mode::Dummy);
-    let z = w.pack[0].pos.z;
     steps(&mut w, Input { reload: true, ..inp }, 1);
     assert_eq!(w.fleas.len(), 1);
     steps(&mut w, inp, 40);
-    println!("CALDAIA lo sfiato sposta lo scorticato di {:.1} m", z - w.pack[0].pos.z);
-    assert!(z - w.pack[0].pos.z > 1.5);
+    assert!(w.pack.is_empty(), "lo scorticato davanti alla vampata è cotto");
     assert!(w.players[0].kit.reload > 0.0);
     steps(&mut w, inp, 90);
     assert!(w.players[0].kit.tank == arms::TANK && w.players[0].kit.press == 0.0);
@@ -1298,6 +1296,30 @@ fn nidi_inseguono_tra_le_stanze() {
     }
 }
 
+/// Tra due pareti più strette di lei ogni spinta si annulla: deve trovare da sola un posto libero.
+#[test]
+fn nidi_la_pulce_esce_da_una_fessura() {
+    let mut w = nest(Kind::Womb);
+    w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
+    let to = w.nests[0].plan.rooms[3].at;
+    let to = w.soil.on(vec3(to.x + 1.5, 0.0, to.y + 1.5));
+    let gap = vec3(9.21, -6.87, 53.16);
+    w.players[0].pos = to;
+    for _ in 0..6 {
+        w.fleas.clear();
+        w.spawn_flea(gap, 0.0, Mode::Fight);
+        w.rouse();
+        let mut t = 0;
+        while w.fleas[0].pos.distance(gap) < 4.0 {
+            (w.players[0].hp, w.players[0].pos, w.fleas[0].mind.lost) = (100.0, to, 0.0);
+            w.step(&[idle()]);
+            t += 1;
+            assert!(t < 20 * 60, "ancora in {}", w.fleas[0].pos);
+        }
+        println!("FESSURA fuori in {:.1} s", t as f32 * DT);
+    }
+}
+
 /// Una gola sola, in campo aperto.
 fn gorge(size: f32) -> World {
     let mut w = arena(0);
@@ -1316,10 +1338,11 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 6, 0), (throat::PLAIN, 0, 3), (throat::GREAT, 0, 6)] {
+    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 4, 2), (throat::GREAT, 9, 3)] {
         let mut w = gorge(size);
         let mut t = 0.0;
-        while w.nests[0].throats[0].sent < 3 && t < 30.0 {
+        let most = w.nests[0].throats[0].litter().0 as usize;
+        while w.nests[0].throats[0].sent < most && t < 30.0 {
             w.step(&[idle()]);
             t += DT;
         }
@@ -1437,7 +1460,7 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
     assert!(w.nests[0].awake && (1..10).contains(&up));
-    assert!(w.fleas.len() <= throat::MAX_FLEAS && (4..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
+    assert!(w.fleas.len() <= throat::MAX_FLEAS && (3..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 
@@ -2174,6 +2197,43 @@ fn miracoli_i_pezzi_trovati_si_montano() {
     assert!(w.miracles.finds.is_empty());
 }
 
+/// Qualunque zona esca, il primo attacco sta a pochi passi da dove si atterra.
+#[test]
+fn zona_il_primo_punto_di_interesse_sta_vicino() {
+    for seed in 1..=60 {
+        let z = super::shift::Zone::roll(seed);
+        let near = z.yards.iter().map(|y| y.0.distance(z.land)).fold(f32::MAX, f32::min);
+        assert!(near < 60.0, "zona {seed}: {near:.0} m");
+    }
+}
+
+/// Un Rigattiere accostato a una parete di terra se ne scosta: niente spalle infilate dentro.
+#[test]
+fn rigattiere_sta_fuori_dalle_pareti() {
+    let mut w = World::new(1);
+    let (at, r) = (bevy::math::vec2(30.0, 0.0), 9.0);
+    w.soil.dig(&[super::soil::Dig::Room { at, r, deep: 6.0 }], |_| true);
+    for k in 0..4 {
+        let turn = k as f32 * 1.57;
+        // il punto più vicino alla parete dove si sta ancora in piedi
+        let out = bevy::math::Quat::from_rotation_y(turn) * Vec3::X;
+        let foot = |d: f32| vec3(at.x, 0.0, at.y) + out * d;
+        let edge = (0..90).map(|i| i as f32 * 0.1).find(|d| w.soil.slope(foot(*d)).length() > 0.6).unwrap();
+        w.hoard.clear();
+        w.spawn_hoarder(foot(edge - 0.2), turn, Mode::Dummy);
+        let deepest = |w: &World| {
+            let mid = w.hoard[0].bodies().map(|b| b.pose.transform_point(b.grid.centroid()));
+            mid.map(|c| w.soil.at(c) - c.y).fold(f32::MIN, f32::max)
+        };
+        run(&mut w, 0.1);
+        let was = deepest(&w);
+        run(&mut w, 2.0);
+        let now = deepest(&w);
+        println!("PARETE {k}: il pezzo più dentro da {was:.2} a {now:.2} m sotto la terra");
+        assert!(now < 0.15, "{now}");
+    }
+}
+
 #[test]
 fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     let quit = std::sync::atomic::AtomicBool::new(false);
@@ -2482,7 +2542,7 @@ fn vedi_strade() {
         let mut w = nest(kind);
         let door = w.doorstep(0).0;
         for bare in [true, false] {
-            let none = vec![];
+            let none = super::site::Props::default();
             w.paths.update([door].into_iter(), if bare { &none } else { &w.props }, 0);
             println!("{kind:?} porta {door} senza strutture {bare}");
             let r = w.nests[0].reach as i32 / 2 + 2;
@@ -3377,16 +3437,17 @@ mod folla {
 #[ignore]
 fn misura_folla() {
     for arm in [Arm::Boiler, Arm::Punch, Arm::Scraper] {
-        for (flayed, fleas) in [(1usize, 6usize), (4, 16), (6, 24)] {
+        for (flayed, fleas) in [(6usize, 24usize), (20, 80), (40, 160)] {
             let (mut w, inp) = armed(arm);
             for i in 0..flayed + fleas {
                 let a = i as f32 * 2.4;
                 let at = vec3(a.cos(), 0.0, a.sin()) * 1.4 * (i as f32).sqrt() + vec3(0.0, 0.0, -22.0);
                 if i < flayed { w.spawn_flayed(at, PI, Mode::Fight) } else { _ = w.spawn_flea(at, PI, Mode::Fight) }
             }
+            w.rouse();
             let (mut shots, mut hurt, mut most, mut end) = (0, 0.0, 0.0f32, 0);
             let mut second = Vec::new();
-            let (mut pops, mut gap) = (0, vec![]);
+            let mut gap = vec![];
             // dove si sta mirando, il bersaglio scelto e da quanto lo si insegue
             let (mut aim, mut mark, mut since) = (vec3(0.0, 1.0, -20.0), Vec3::ZERO, 0.0f32);
             for t in 0..60 * 120 {
@@ -3440,7 +3501,7 @@ fn misura_folla() {
                 let was = w.players[0].since_shot;
                 w.step(&[Input { fire, mv, ..look(Input { ray_o: p + Vec3::Y * 1.62, ..inp }, aim + shake) }]);
                 shots += (w.players[0].since_shot < was) as u32;
-                pops += w.ev.drain(..).filter(|e| matches!(e, Ev::Pop(_))).count();
+                w.ev.clear();
                 if t % 30 == 0 && w.fleas.len() > 5 {
                     let c: Vec<Vec3> = w.fleas.iter().map(|f| f.center()).collect();
                     let near = |a: &Vec3| c.iter().filter(|b| *b != a).map(|b| b.distance(*a)).fold(99.0, f32::min);
@@ -3453,8 +3514,9 @@ fn misura_folla() {
                 w.players[0].hp = 100.0;
             }
             println!(
-                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
+                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.1} a nemico, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, tra una pulce e l'altra {:.1} m",
                 shots,
+                shots as f32 / (flayed + fleas - w.pack.len() - w.fleas.len()).max(1) as f32,
                 end as f32 / 60.0,
                 w.pack.len(),
                 w.fleas.len(),
@@ -3464,22 +3526,23 @@ fn misura_folla() {
     }
 }
 
-/// In rosso una pulce colpita fa scoppiare le vicine; a freddo muore da sola, e chi è lontano si salva.
+/// Circondati da scorticati, lo sfiato in rosso apre il cerchio; a freddo li spinge soltanto.
 #[test]
-fn caldaia_in_rosso_scoppi_a_catena() {
+fn caldaia_lo_sfiato_in_rosso_rompe_il_cerchio() {
     let left = |press: f32| {
         let (mut w, inp) = armed(Arm::Boiler);
-        for x in [0.0, 1.8, 3.6, 5.4, 12.0] {
-            w.spawn_flea(vec3(x, 0.0, -8.0), PI, Mode::Dummy);
+        for k in 0..8 {
+            let a = k as f32 * TAU / 8.0;
+            w.spawn_flayed(vec3(a.sin(), 0.0, a.cos()) * 2.4, a, Mode::Dummy);
         }
         w.players[0].kit.press = press;
-        let at = w.fleas[0].center();
-        w.step(&[Input { fire: true, aim: true, ..look(inp, at) }]);
-        steps(&mut w, Input { aim: true, ..inp }, 40);
-        w.fleas.len()
+        w.players[0].kit.tank = 20;
+        w.step(&[Input { reload: true, ..inp }]);
+        steps(&mut w, inp, 30);
+        w.pack.iter().filter(|f| f.alive).count()
     };
-    let (cold, hot) = (left(0.0), left(1.0));
-    println!("MUNIZIONI scoppi: restano {cold} a freddo, {hot} in rosso");
-    assert_eq!(cold, 4, "a freddo ne muore una");
-    assert_eq!(hot, 1, "in rosso resta solo quella lontana");
+    let (cold, hot) = (left(0.4), left(1.0));
+    println!("MUNIZIONI sfiato: di 8 scorticati attorno ne restano {cold} a freddo, {hot} in rosso");
+    assert_eq!(cold, 8);
+    assert!(hot <= 3, "ne restano {hot}");
 }

@@ -74,6 +74,8 @@ pub fn ground(sim: &Sim) -> Vec<Mesh> {
         ((near + 2.6) / 1.2).clamp(0.0, 1.0) * ((v - 0.47) * 7.0).clamp(0.0, 1.0)
     })
 }
+/// Oltre questi metri dal centro di una zona di terreno resta solo il colore della nebbia.
+const FOG: f32 = 170.0;
 /// Il terreno disegnato segue quello della simulazione: cambia solo quando cambia il mondo.
 pub fn floor(
     mut cmd: Commands,
@@ -95,7 +97,7 @@ pub fn floor(
     }
     let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
     for m in all {
-        cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare));
+        cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare, super::within(FOG)));
     }
 }
 
@@ -269,7 +271,7 @@ fn dirt(
         for (&(i, k), m) in all.iter().zip(made) {
             let e = m.map(|m| {
                 let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
-                cmd.spawn((skin, style::Bare, NotShadowCaster, Transform::default())).id()
+                cmd.spawn((skin, style::Bare, NotShadowCaster, super::within(super::SIGHT), Transform::default())).id()
             });
             drawn.tiles[i][k] = (sim.nests[i].filth.revs[k], e);
         }
@@ -305,7 +307,7 @@ fn dirt(
                 }
                 (Some(m), None) => {
                     let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
-                    Some(cmd.spawn((skin, style::Bare, NotShadowCaster, Transform::default())).id())
+                    Some(cmd.spawn((skin, style::Bare, NotShadowCaster, super::within(super::SIGHT), Transform::default())).id())
                 }
                 (None, Some(e)) => {
                     cmd.entity(e).despawn();
