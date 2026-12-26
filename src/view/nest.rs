@@ -96,8 +96,12 @@ pub fn floor(
         return;
     }
     let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
-    for m in all {
-        cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare, super::within(FOG)));
+    for (k, m) in all.into_iter().enumerate() {
+        let mut e = cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare));
+        // il primo pezzo è tutto il piano attorno: il suo centro non dice quanto è lontano
+        if k > 0 {
+            e.insert(super::within(FOG));
+        }
     }
 }
 
