@@ -1115,6 +1115,8 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
     steps(&mut w, Input { dash: true, ..go }, 1);
     steps(&mut w, go, 40);
     let far = w.players[0].pos.x;
+    // senza fiato non si scatta
+    w.players[0].kit.breath = arms::WING * 0.5;
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..40)
         .map(|_| {
@@ -1123,7 +1125,7 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
         })
         .fold(0.0, f32::max);
     println!("ALA: {far:.1} m di lato, secondo colpo subito dopo {y:.2} m");
-    assert!((4.0..9.0).contains(&far) && y < 0.1, "la carica è una sola");
+    assert!((4.0..9.0).contains(&far) && y < 0.1, "senza fiato non si scatta");
     steps(&mut w, inp, 240);
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..60)
@@ -3246,6 +3248,53 @@ fn carica_spinge_via_la_folla() {
     // tenendo premuto non riparte da sola
     steps(&mut w, Input { heavy: true, ..inp }, 120);
     assert!(w.players[0].kit.push.is_none());
+}
+
+/// Dentro una folla che attacca la carica non si pianta: la ferma solo il fiato.
+#[test]
+fn carica_regge_nella_folla_vera() {
+    let mut poor = 0;
+    for seed in 0..6 {
+        let (mut w, inp) = armed(Arm::Scraper);
+        for i in 0..200 {
+            let a = i as f32 * 2.4 + seed as f32;
+            let at = vec3(a.cos(), 0.0, a.sin()) * 1.4 * (i as f32).sqrt() + vec3(0.0, 0.0, -22.0);
+            if i < 40 { w.spawn_flayed(at, PI, Mode::Fight) } else { _ = w.spawn_flea(at, PI, Mode::Fight) }
+        }
+        w.rouse();
+        let aim = |w: &World| {
+            let (o, all) = (w.players[0].pos + Vec3::Y * 1.62, w.pack.iter().map(|f| f.center()));
+            let c = all.min_by(|a, b| a.distance(o).total_cmp(&b.distance(o))).unwrap_or(o - Vec3::Z * 9.0);
+            look(Input { ray_o: o, ..inp }, c)
+        };
+        // prima si combatte finché si è circondati
+        for _ in 0..220 {
+            let inp = aim(&w);
+            w.step(&[Input { fire: true, mv: Vec2::Y, ..inp }]);
+            w.players[0].hp = 100.0;
+        }
+        // dritto dentro, dove sono di più
+        let p = w.players[0].pos;
+        let mid = w.pack.iter().map(|f| f.center()).sum::<Vec3>() / w.pack.len() as f32;
+        let d = (mid - p).with_y(0.0).normalize();
+        let (mut t, mut road) = (0, 0.0);
+        while t < 900 && !w.players[0].kit.spent {
+            let was = w.players[0].pos;
+            let o = was + Vec3::Y * 1.62;
+            w.step(&[Input { heavy: true, ..look(Input { ray_o: o, ..inp }, o + d * 9.0) }]);
+            w.players[0].hp = 100.0;
+            road += w.players[0].pos.distance(was);
+            t += 1;
+        }
+        let q = &w.players[0];
+        println!(
+            "CARICA nella folla {seed}: {:.1} s, avanti di {:.1} m su {road:.1}",
+            t as f32 * DT,
+            (q.pos - p).dot(d)
+        );
+        poor += (!q.kit.spent || t > 420 || road < 12.0) as usize;
+    }
+    assert_eq!(poor, 0, "la ferma solo il fiato");
 }
 
 /// Corsa, scatto e carica pescano dallo stesso fiato.
