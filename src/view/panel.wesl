@@ -338,11 +338,19 @@ fn compass(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
 
 // ---- la figura di un miracolo: rosso = la sagoma, verde = la forza
 fn figure(p: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
-    let q = clamp(p / size, vec2<f32>(0.004), vec2<f32>(0.996));
-    let t = textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, q.y), 0.0);
-    // l'immagine dice quanto dista il bordo, in caselle da 256 punti e fino a 8 (`REACH` in tools/segni.py)
-    let far = (0.5 - t.rg) * 16.0 * size.x / 256.0;
-    return over(vec4<f32>(panel.base.rgb, on(far.x) * panel.base.a), vec4<f32>(panel.glow.rgb, on(far.y) * panel.base.a));
+    // due righe: sopra le figure con le ombre a tratti, sotto quelle per le misure piccole
+    let row = select(1.0, 0.0, size.x > 88.0);
+    // l'immagine dice quanto dista il bordo, in caselle da 448 punti e fino a 8 (`SIDE` e `REACH` in tools/segni.py)
+    let k = 16.0 * size.x / 448.0;
+    var ink = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let o = vec2<f32>(f32(i % 2), f32(i / 2)) * 0.5 - 0.25;
+        let q = clamp((p + o) / size, vec2<f32>(0.004), vec2<f32>(0.996));
+        let far = (0.5 - textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, (row + q.y) * 0.5), 0.0).rg) * k;
+        ink += clamp(0.5 - far * 2.0, vec2<f32>(0.0), vec2<f32>(1.0)) * 0.25;
+    }
+    ink *= panel.base.a;
+    return over(vec4<f32>(panel.base.rgb, ink.x), vec4<f32>(panel.glow.rgb, ink.y));
 }
 
 // la scala del segno a terra: dieci metri

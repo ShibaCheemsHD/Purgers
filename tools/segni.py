@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""Disegna i segni dei miracoli in assets/segni.png: figure a due inchiostri, intagliate come una xilografia medievale.
+"""Disegna i segni dei miracoli in assets/segni.png: xilografie medievali a due inchiostri.
 
-Uso: python3 tools/segni.py   (servono numpy, scipy, pillow e cairosvg)
+Uso: python3 tools/segni.py   (servono numpy, scipy, pillow, cairosvg e opencv-python-headless)
 Regola: ogni miracolo ha il soggetto con cui lo si dipingeva davvero (la mano di Dio dalla nube, la fonte della vita,
-il serafino a sei ali), tutto pieno d'inchiostro, con dentro pochi tagli di sgorbia. L'arancio è solo la forza che agisce.
-Una casella è 100x100 più 6 di margine. Nell'immagine la sagoma sta nel rosso e la forza nel verde, come distanza dal
-bordo; l'ordine è quello di `CARDS` in src/sim/deck.rs.
+il serafino a sei ali). L'arancio è solo la forza che agisce. Prima si disegna pulito, in caselle da 100x100 più 6 di
+margine; poi `press` lo intaglia e lo stampa: bordi a colpi di coltello, ombre a tratti, secondo inchiostro fuori posto.
+Nell'immagine la sagoma sta nel rosso e la forza nel verde, come distanza dal bordo; le colonne sono nell'ordine di
+`CARDS` in src/sim/deck.rs, la prima riga è per le figure grandi, la seconda, senza tratti, per quelle piccole.
 """
 import io
 import math
 
 import cairosvg
+import cv2
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-# lato di una casella, sovracampionamento, e fin dove si misura la distanza dal bordo (`REACH` in panel.wesl)
-SIDE, OVER, REACH = 256, 4, 8
+# lato di una casella, sovracampionamento, e fin dove si misura la distanza dal bordo: gli stessi in `figure`, panel.wesl
+SIDE, OVER, REACH = 448, 3, 8
+N = SIDE * OVER
+# punti per unità di disegno
+U = N / 112
 # i tre inchiostri con cui si disegna: sagoma, forza, e il taglio che toglie
 INK, FORCE, GAP = "#f00", "#0f0", "#000"
 
@@ -86,6 +91,17 @@ def ray(x, y, near, away, deg, w):
     return fill("M" + "L".join(f"{a:.2f} {b:.2f}" for a, b in p) + "Z", FORCE)
 
 
+def face(x, y, s):
+    """Un volto da intaglio: palpebre pesanti, naso e sopracciglio in un taglio solo, le ombre sulla guancia."""
+    o = fill("M0 -10Q8.4 -9.6 8.6 -1Q8.2 7.6 0 11.4Q-8.2 7.6 -8.6 -1Q-8.4 -9.6 0 -10Z", GAP)
+    o += line("M-7 -3.6Q-4 -6.4 -1.3 -4V3.4Q-1.6 5 0.4 4.8L1.8 4.2", 1.35) + line("M1.5 -4.2Q4.2 -6.4 7 -3.6", 1.35)
+    for e in (-4.2, 4.2):
+        o += fill(f"M{e - 2.9} -1Q{e} -4 {e + 2.9} -1Q{e} 1.7 {e - 2.9} -1Z") + fill(f"M{e - 1.9} -0.7Q{e} -2.2 {e + 1.9} -0.7Q{e} 0.8 {e - 1.9} -0.7Z", GAP) + dot(e, -0.9, 0.95)
+    o += line("M-3 7.1Q0 6.3 3 7.1", 1.3) + line("M-1.2 9H1.3", 0.9)
+    o += cut(7.6, 1.6, 4, 3.6, 0.9, 0, INK) + cut(7, 4, 4, 5.6, 0.9, 0, INK) + cut(6.8, -7.2, 3.6, -7.6, 0.9, 0, INK)
+    return move(o, x, y, s)
+
+
 # ---- i nove soggetti
 def finger(x1, y1, x2, y2, w1, w2, bend=0.0):
     """Un dito affusolato, col polpastrello tondo e una piega leggera."""
@@ -98,7 +114,7 @@ def finger(x1, y1, x2, y2, w1, w2, bend=0.0):
 
 def hand():
     """Manus Dei: scende dalla nube, il palmo in giù, coi raggi della gloria."""
-    glory = "".join(ray(50, 46, 39, 55.5, 180 + d, 9) for d in (-76, -52, 52, 76)) + "".join(ray(50, 46, 47, 60, 180 + d, 8) for d in (-20, 20))
+    glory = "".join(ray(50, 46, 22, away, 180 + d, w) for d, away, w in ((-98, 54, 9), (-74, 57, 10), (-50, 60, 10), (-21, 60, 9), (21, 60, 9), (50, 60, 10), (74, 57, 10), (98, 54, 9)))
     o = ""
     # dita: indice, medio, anulare, mignolo; poi il pollice
     base = [(37.4, 52), (46, 54.5), (54.6, 54.5), (62.4, 52)]
@@ -112,7 +128,7 @@ def hand():
     o += cut(42.5, 31, 44, 53, 3.4, -6) + cut(50, 48, 64.5, 42.5, 2.6, 2.5)
     # il polsino, col gallone
     o += fill("M37 16H63L66.5 29.5Q50 35.5 33.5 29.5Z", INK, 1.8) + line("M37 24.6Q50 29.4 63 24.6", 2.2, GAP, cap="butt")
-    o = glory + move(o, -9, -5, 1.18)
+    o = glory + move(f'<g stroke="{GAP}" stroke-width="3.4">{o.replace(INK, GAP)}</g>' + o, -9, -5, 1.18)
     # la nube, a volute sopra e sotto: piccola, che non rubi la scena
     o += "".join(dot(x, y, r) for x, y, r in ((38, 1.6, 6), (50, 1.4, 6.6), (62, 1.6, 6)))
     c = [(25, 6, 6.4), (75, 6, 6.4), (36.6, 9.4, 7), (63.4, 9.4, 7), (50, 11, 7.4)]
@@ -128,14 +144,14 @@ def star():
     for d, long, wide, s in ((19, 70, 10, 0.5), (45, 86, 12, -0.45), (71, 70, 10, -0.5)):
         o += tongue(*at(x, y, 14, d), long - 14, wide, d, s, FORCE, 1.4)
         o += cut(*at(x, y, 34, d - 1), *at(x, y, long * 0.70, d + 1), 2.2, 1.5 * s)
-    long = lambda d: 29 if d % 90 else 36
-    edge = "".join(fill("M" + "L".join("%.2f %.2f" % q for q in ((x, y), at(x, y, 15, d - 22.5), at(x, y, long(d), d), at(x, y, 15, d + 22.5))) + "Z", GAP, 2) for d in range(0, 360, 45))
+    long = lambda d: 32 if d % 90 else 38
+    edge = "".join(fill("M" + "L".join("%.2f %.2f" % q for q in ((x, y), at(x, y, 19, d - 22.5), at(x, y, long(d), d), at(x, y, 19, d + 22.5))) + "Z", GAP, 2) for d in range(0, 360, 45))
     o += edge.replace(f'fill="{GAP}" fill-rule', f'fill="{INK}" fill-rule')
-    o += "".join(fill("M" + "L".join("%.2f %.2f" % q for q in ((x, y), at(x, y, 15, d - 22.5), at(x, y, long(d), d), at(x, y, 15, d + 22.5))) + "Z") for d in range(0, 360, 45))
+    o += "".join(fill("M" + "L".join("%.2f %.2f" % q for q in ((x, y), at(x, y, 19, d - 22.5), at(x, y, long(d), d), at(x, y, 19, d + 22.5))) + "Z") for d in range(0, 360, 45))
     # la faccia in luce di ogni punta: resta il filo del contorno
     for d in range(0, 360, 45):
-        o += fill("M" + "L".join("%.2f %.2f" % q for q in (at(x, y, 4, d + 14), at(x, y, long(d) - 7, d + 1.8), at(x, y, 12.2, d + 18))) + "Z", GAP)
-    return o + dot(x, y, 6.4, INK, 1.6) + dot(x, y, 2.4, GAP)
+        o += fill("M" + "L".join("%.2f %.2f" % q for q in (at(x, y, 17, d + 3), at(x, y, long(d) - 6, d + 1.6), at(x, y, 17.4, d + 14))) + "Z", GAP)
+    return o + dot(x, y, 15.5, INK, 1.4) + face(x, y - 0.6, 1.16)
 
 
 def jericho():
@@ -153,10 +169,10 @@ def jericho():
     # torre: sotto resta in piedi, sopra si ribalta
     low = "M63 94V58L70 62L76 55L83 61L93 54V94H97V99H59V94Z"
     o += fill(low, INK, 1.5) + fill("M74 94V80Q74 74 78 71Q82 74 82 80V94Z", GAP)
-    o += "".join(line(q, 2, GAP, cap="butt") for q in ("M63 70H70", "M86 68H93", "M63 82H69", "M87 81H93"))
+    o += "".join(line(q, 2, GAP, cap="butt") for q in ("M63 70H71", "M85 68H94", "M63 78H71", "M85 77H94", "M63 86H71", "M85 86H94", "M67 70V78", "M89.5 68V77", "M66.5 86V94", "M90 86V94"))
     up = fill("M60 12H67V18H73V12H81V18H87V12H94V27H91V52L83 58L76 51L70 58L63 53V27H60Z", INK, 1.8)
     up += line("M63 27.5H91", 2.2, GAP, cap="butt") + fill("M74 46V38Q74 34 77 32Q80 34 80 38V46Z", GAP)
-    up += line("M63 40H69", 2, GAP, cap="butt") + line("M85 36H91", 2, GAP, cap="butt")
+    up += line("M63 35H71M83 34H91M63 43H72M82 43H91M67 27V35M87 34V43M67.5 43V52", 1.9, GAP, cap="butt")
     return o + turn(up, 13, 93, 54) + fill("M52 78L57 74L60 80L55 84Z") + fill("M46 91L52 88L55 95L48 98Z")
 
 
@@ -165,10 +181,11 @@ def ark():
     s = fill("M33 40V22L50 8L67 22V40Z", INK) + line("M31.5 22.5L50 8L68.5 22.5", 3.6, INK, 1.4)
     s += line("M50 0V7", 3) + line("M46.5 3H53.5", 2.6)
     s += "".join(fill(f"M{x} 38V31Q{x} 27 {x + 3} 25Q{x + 6} 27 {x + 6} 31V38Z", GAP) for x in (37.5, 47, 56.5))
-    s += line("M44 18.5H56", 2, GAP, cap="butt")
+    s += line("M43 18.5H57", 2, GAP, cap="butt") + line("M35 39.5H65", 1.6, GAP, cap="butt")
     hull = "M4 22Q2 14 9 12Q15 12 14 18Q12 20 11 18Q8 24 17 36Q22 41 30 41H70Q78 41 83 36Q92 24 89 18Q88 20 86 18Q85 12 91 12Q98 14 96 22Q95 52 74 66Q62 72 50 72Q38 72 26 66Q5 52 4 22Z"
     s += fill(hull, INK, 1.6)
     s += line("M10 38Q22 50 36 50H64Q78 50 90 38", 2.2, GAP) + line("M15 51Q27 60 40 60H60Q73 60 85 51", 2.2, GAP)
+    s += line("M27 50.5V60M46 50.5V60M66 50.5V60M36 60.5V68M56 60.5V70M18 41V51M82 41V51", 1.4, GAP, cap="butt")
     s += "".join(dot(x, y, 1.5, GAP) for x, y in ((26, 45), (42, 45.6), (58, 45.6), (74, 45)))
     o = "".join(tongue(x, y, l, w, d, k) for x, y, l, w, d, k in ((64, 88, 34, 13, 38, 0.35), (77, 91, 27, 11, 62, 0.3), (3, 80, 24, 9, -4, -0.1)))
     o += f'<g transform="translate(9 4) rotate(-42 50 50) scale(0.95)">{s}</g>'
@@ -181,14 +198,14 @@ def spring():
     """Fons vitae: la fontana a due vasche con la croce in cima, e l'acqua che ricade."""
     o = ""
     for g in (lambda q: q, flip):
-        j = line("M47 25Q28 17 25 36", 4.0, FORCE) + line("M31 47Q13 38 11 66", 4.4, FORCE) + line("M38 50Q27 48 26 66", 3.8, FORCE)
+        j = line("M47 25Q26 15 22 37", 4.6, FORCE) + line("M31 46Q13 36 10 66", 5.2, FORCE) + line("M37 50Q25 47 23 66", 4.4, FORCE) + cut(12.4, 62, 25, 43.4, 1.1, -5) + cut(24.6, 63, 33, 50.6, 1.0, -3) + cut(24, 34, 40, 22.6, 1.0, -5)
         o += g(j)
     # croce patente
     o += fill("M46.5 0H53.5L52 6.2L58.5 4.7V11.3L52 9.8L53 17H47L48 9.8L41.5 11.3V4.7L48 6.2Z")
     o += fill("M45 18H55L53.5 24V34H46.5V24Z", INK)
     # vasca alta
     o += fill("M28 32H72L70 37Q64 47 54 48L55 66H45L46 48Q36 47 30 37Z", INK, 1.5) + line("M32 37.6H68", 2, GAP, cap="butt")
-    o += dot(50, 55, 6.4, INK, 1.2)
+    o += dot(50, 54.5, 9.6, INK, 1.3) + face(50, 53.8, 0.76)
     # vasca bassa, ad archetti
     o += fill("M4 63H96V70H92L88 91H95V99H5V91H12L8 70H4Z", INK, 1.6) + line("M8.5 71H91.5", 2, GAP, cap="butt")
     for x in (19.5, 34.75, 50, 65.25, 80.5):
@@ -204,12 +221,11 @@ def lazarus():
         o += line(f"M{a:.2f} {b:.2f}L{e:.2f} {f:.2f}", 1.9, GAP, cap="butt")
     o += line("M10 60H22M10 78H22M78 60H90M78 78H90", 1.9, GAP, cap="butt")
     # il nimbo, coi raggi incisi
-    o += dot(50, 34, 20, FORCE, 1.6)
-    o += "".join(cut(*at(50, 34, 13, d), *at(50, 34, 19.4, d), 2.6) for d in range(-112, 113, 28))
+    o += dot(50, 34, 21.5, FORCE, 1.4)
+    o += "".join(cut(*at(50, 34, 14.5, d), *at(50, 34, 21, d), 2.6) for d in range(-112, 113, 28))
     # il corpo nel sudario, e il volto scoperto
-    o += fill("M50 21Q61 21 61.5 33Q61.5 41 58 45Q67 49 66.5 62Q66 80 59 99H41Q34 80 33.5 62Q33 49 42 45Q38.5 41 38.5 33Q39 21 50 21Z", INK, 1.8)
-    o += fill("M50 26.5Q57 26.5 57 34Q56.5 43 50 44.5Q43.5 43 43 34Q43 26.5 50 26.5Z", GAP)
-    o += line("M45 33.4H48.4M51.6 33.4H55", 1.9) + line("M50 34V38.4", 1.5) + line("M48 41H52", 1.5)
+    o += fill("M50 19.5Q62.5 19.5 62.5 33Q62 42 58 46.5Q67 49 66.5 62Q66 80 59 99H41Q34 80 33.5 62Q33 49 42 46.5Q38 42 37.5 33Q37.5 19.5 50 19.5Z", INK, 1.8)
+    o += face(50, 34, 0.98)
     o += line("M36 53L60 97M35 66L52 98M45 47.5L66 82", 2.1, GAP, cap="butt") + line("M64 53L40 97M65 66L48 98M55 47.5L34 82", 2.1, GAP, cap="butt")
     return o
 
@@ -264,11 +280,10 @@ def cherub():
         for ex, ey in ((20, 47), (28, 21), (38.5, 85)):
             e += fill(f"M{ex - 5.6} {ey}Q{ex} {ey - 6.4} {ex + 5.6} {ey}Q{ex} {ey + 6.4} {ex - 5.6} {ey}Z", GAP) + dot(ex, ey, 2.5, FORCE)
         o += g(e)
-    o += dot(50, 45, 18, GAP) + dot(50, 45, 16.4, FORCE) + dot(50, 45, 12.6, GAP)
-    # volto: capelli, viso, occhi
-    o += fill("M50 33.5Q60.5 33.5 61 45Q61 52 57 58H43Q39 52 39 45Q39.5 33.5 50 33.5Z", INK)
-    o += fill("M50 39Q56.6 39.4 56.8 46Q56.4 54.6 50 57.4Q43.6 54.6 43.2 46Q43.4 39.4 50 39Z", GAP)
-    o += line("M45.4 45.8H48.4M51.6 45.8H54.6", 1.9) + line("M50 46V50", 1.4) + line("M48.2 53H51.8", 1.4)
+    o += dot(50, 45, 21, GAP) + dot(50, 45, 19.6, FORCE) + dot(50, 45, 15.8, GAP)
+    # i capelli a boccoli attorno al volto
+    o += "".join(dot(*at(50, 45, 10.8, d), 3.7) for d in range(-115, 116, 23)) + dot(50, 45, 10.5)
+    o += "".join(dot(*at(50, 45, 11.6, d), 1.15, GAP) for d in range(-115, 116, 23)) + face(50, 46, 0.98)
     return move(o, 3, 1, 0.94)
 
 
@@ -276,9 +291,93 @@ SIGNS = [hand, star, jericho, ark, spring, lazarus, organ, chariot, cherub]
 
 
 def cell(draw):
-    n = SIDE * OVER
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 112 112"><path d="M-6 -6H106V106H-6Z" fill="{GAP}"/>{draw()}</svg>'
-    return np.array(Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(), output_width=n, output_height=n))).convert("RGB"))
+    c = np.array(Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(), output_width=N, output_height=N))).convert("RGB"))
+    return c[..., 0] > 127, c[..., 1] > 127
+
+
+# ---- la stampa: dal disegno pulito alla matrice di legno
+def noise(rng, size, high=N, wide=N):
+    """Rumore morbido, con macchie larghe circa `size` unità."""
+    k = max(1, int(size * U / 4))
+    a = gaussian_filter(rng.normal(size=(high // k + 2, wide // k + 2)).astype("f4"), size * U / k)
+    a = cv2.resize(a, (wide, high), interpolation=cv2.INTER_CUBIC)
+    return a / a.std()
+
+
+def edges(m):
+    return cv2.findContours(m.astype("u1"), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)[0]
+
+
+def knife(m, dx, dy, bite=0.27):
+    """La mano non è un compasso: il disegno ondeggia, e il bordo è fatto di colpi dritti di coltello."""
+    y, x = np.mgrid[0:N, 0:N].astype("f4")
+    m = cv2.remap(m.astype("f4"), x + dx, y + dy, cv2.INTER_LINEAR) > 0.5
+    cuts = [cv2.approxPolyDP(c, bite * U, True) for c in edges(m) if cv2.contourArea(c) > 0.8 * U * U]
+    o = np.zeros(m.shape, "u1")
+    cv2.fillPoly(o, [c for c in cuts if len(c) > 2], 1)
+    return o > 0
+
+
+def shade(rng, m, gap, most, wide, part, rim):
+    """Il lato in luce, a tratti di sgorbia: partono dentro il contorno, che resta intero (unità di disegno)."""
+    gy, gx = np.gradient(gaussian_filter(distance_transform_edt(m), U * 0.8))
+    light, o = np.array([0.62, 0.78]), np.zeros(m.shape, "u1")
+    for c in edges(m):
+        c, i = c[:, 0], rng.uniform(0, gap * U)
+        while i < len(c):
+            x, y = c[int(i)]
+            i += gap * U * rng.uniform(0.65, 1.13)
+            n = np.array([gx[y, x], gy[y, x]])
+            q = np.hypot(*n)
+            if q < 0.25 or n @ light < 0.2 * q:
+                continue
+            n /= q
+            # quanto è spesso il pezzo da qui in dentro
+            t = 0
+            while t < 40 * U:
+                a, b = int(x + n[0] * (t + 3)), int(y + n[1] * (t + 3))
+                if not (0 <= a < N and 0 <= b < N and m[b, a]):
+                    break
+                t += 3
+            if t < 4.5 * U:
+                continue
+            v = n * 0.45 + light * 0.55
+            v /= np.hypot(*v)
+            long = max(min(part * t, most * U) * rng.uniform(0.55, 1.05) * min(1, 0.45 + n @ light) - rim * U, 1.5 * U)
+            w = wide * U * rng.uniform(0.37, 0.63) * min(1.15, 0.55 + long / (7 * U))
+            s, p, b = np.array([-v[1], v[0]]), np.array([x, y]) + n * rim * U, rng.uniform(-0.6, 0.6) * long / 8
+            k = [p + s * w * 0.6, p + v * long * 0.35 + s * (w * 0.72 + b), p + v * long + s * b * 0.5, p + v * long * 0.35 - s * (w * 0.72 - b), p - s * w * 0.6]
+            cv2.fillPoly(o, [np.array(k).round().astype("i4")], 1)
+    return o > 0
+
+
+def ridges(rng, m):
+    """Poche creste rimaste sul fondo, dove la sgorbia non ha pulito bene."""
+    d, o = distance_transform_edt(~m), np.zeros(m.shape, "u1")
+    for x, y in rng.integers(int(2 * U), int(N - 2 * U), (170, 2)):
+        long, w, a = rng.uniform(1.1, 2.75) * U, rng.uniform(0.28, 0.6) * U, 0.66 + rng.normal() * 0.12
+        v = np.array([math.cos(a), math.sin(a)])
+        p, s = np.array([x, y], float), np.array([-v[1], v[0]])
+        ends = [(p + v * k).astype(int) for k in (-long, long)]
+        near = lambda e: not (0 <= e[0] < N and 0 <= e[1] < N) or d[e[1], e[0]] < 1.6 * U
+        if 2.2 * U < d[y, x] < 5.5 * U and not any(map(near, ends)):
+            cv2.fillPoly(o, [np.array([p - v * long, p + s * w, p + v * long, p - s * w]).round().astype("i4")], 1)
+    return o > 0
+
+
+def press(body, force, seed, rich):
+    rng = np.random.default_rng(seed)
+    k = U if rich else 0.7 * U
+    dx, dy = ((noise(rng, 9) * 0.42 + noise(rng, 2.2) * 0.17) * k for _ in range(2))
+    # il secondo inchiostro non cade mai proprio al suo posto
+    body, force = knife(body, dx, dy), knife(force, dx + 0.5 * U, dy - 0.4 * U)
+    if rich:
+        lit, hot, rest = shade(rng, body, 2.2, 8, 1.15, 0.55, 1.25), shade(rng, force, 2.6, 6, 1.0, 0.5, 1.0), ridges(rng, body | force)
+        # venature e vuoti d'inchiostro
+        dry = cv2.resize(noise(rng, 3, N // 10), (N, N), interpolation=cv2.INTER_CUBIC) * 0.7 + noise(rng, 0.55) * 0.75 > 2.75
+        body, force = body & ~lit & ~dry | rest, force & ~hot & ~dry
+    return body, force & ~body
 
 
 def far(full):
@@ -289,8 +388,9 @@ def far(full):
 
 
 if __name__ == "__main__":
-    sheet = Image.new("RGB", (SIDE * len(SIGNS), SIDE))
+    sheet = Image.new("RGB", (SIDE * len(SIGNS), SIDE * 2))
     for k, draw in enumerate(SIGNS):
-        c = cell(draw)
-        sheet.paste(Image.merge("RGB", (far(c[..., 0] > 127), far(c[..., 1] > 127), Image.new("L", (SIDE, SIDE)))), (SIDE * k, 0))
+        for row, rich in enumerate((True, False)):
+            a, b = press(*cell(draw), k + 3, rich)
+            sheet.paste(Image.merge("RGB", (far(a), far(b), Image.new("L", (SIDE, SIDE)))), (SIDE * k, SIDE * row))
     sheet.save("assets/segni.png")
