@@ -115,3 +115,31 @@ pub fn fester(mut to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
 pub fn add(to: (u8, f32), m: u8, d: f32) -> (u8, f32) {
     (if d < 0.0 { m } else { to.0 }, to.1.min(d))
 }
+
+/// Disco con lo spigolo smussato: centro `c`, asse `a` (unitario), raggio, mezza altezza, smusso.
+pub fn disc(p: Vec3, c: Vec3, a: Vec3, r: f32, h: f32, b: f32) -> f32 {
+    let q = p - c;
+    let l = q.dot(a);
+    let (x, y) = ((q - a * l).length() - r + b, l.abs() - h + b);
+    x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - b
+}
+/// Anello tondo: centro, asse, raggio dell'anello e del tondino.
+pub fn hoop(p: Vec3, c: Vec3, a: Vec3, r: f32, w: f32) -> f32 {
+    let q = p - c;
+    let l = q.dot(a);
+    ((q - a * l).length() - r).hypot(l) - w
+}
+/// Solco inciso largo `w` e profondo `deep` dove `s` vale zero: giunture tra pannelli, cuciture.
+pub fn groove(s: f32, w: f32, deep: f32) -> f32 {
+    deep * (1.0 - s.abs() / w).max(0.0).sqrt()
+}
+/// Pieghe di stoffa attorno a `at`, fitte `n` per metro: creste tonde e solchi stretti.
+pub fn folds(l: f32, at: f32, span: f32, n: f32, a: f32, amp: f32) -> f32 {
+    let on = (1.0 - ((l - at) / span).powi(2)).max(0.0);
+    let w = ((l * n + (a * 2.0).sin() * 1.1 + (a * 3.0 + 1.3).sin() * 0.5).sin()).abs();
+    amp * on * (w.sqrt() - 0.6)
+}
+/// Fascia che avvolge una forma: spessa `t`, larga `w` attorno a dove `s` vale zero.
+pub fn band(d: f32, s: f32, w: f32, t: f32) -> f32 {
+    both(d - t, s.abs() - w)
+}

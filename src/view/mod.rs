@@ -15,6 +15,7 @@ mod rite;
 mod scene;
 mod skin;
 mod style;
+mod suit;
 mod tools;
 
 use crate::sim::Mode;

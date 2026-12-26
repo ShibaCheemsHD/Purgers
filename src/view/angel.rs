@@ -1,13 +1,11 @@
-//! L'angelo della compagnia di pulizie: modello a cubetti e movimento procedurale.
+//! Movimento dell'angelo: gambe, busto, ali, e le braccia che vanno a prendere le impugnature dell'arma. Le forme sono in `suit.rs`.
 use super::tools::{self, Held};
-use super::{Look, Mats, View, mesh};
+use super::{Look, Mats, View, mesh, suit};
 use crate::sim::arms::{REFILL, RELOAD};
-use crate::sim::voxel::{Grid, mat};
+use crate::sim::voxel::Grid;
 use crate::sim::{Arm, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-
-const V: f32 = 0.032;
 
 #[derive(Component)]
 pub struct Angel(usize);
@@ -18,6 +16,10 @@ pub enum Limb {
     Halo,
     ArmL,
     ArmR,
+    ForeL,
+    ForeR,
+    HandL,
+    HandR,
     LegL,
     LegR,
     ShinL,
@@ -25,144 +27,44 @@ pub enum Limb {
     WingL,
     WingR,
 }
+/// Ciò che l'angelo tiene in mano.
+#[derive(Component)]
+pub struct Grip;
 /// Arma vista in prima persona.
 #[derive(Component)]
 pub struct ViewGun;
 
-fn boxed(p: Vec3, c: Vec3, h: Vec3) -> bool {
-    ((p - c).abs() - h).max_element() < 0.0
+/// Dalla spalla al gomito e dal gomito al polso.
+const ARM: (f32, f32) = (0.27, 0.25);
+/// Dove passa l'impugnatura dentro la mano chiusa.
+const PALM: Vec3 = vec3(0.0, -0.090, 0.0);
+/// Spalla e gomito per arrivare con la mano in `to`; il gomito piega verso `out`.
+fn reach(from: Vec3, to: Vec3, out: Vec3) -> (Transform, Transform) {
+    let (a, b) = ARM;
+    let far = to - from;
+    let l = far.length().clamp(0.08, a + b - 0.004);
+    let dir = far.normalize_or(Vec3::NEG_Y);
+    let side = (out - dir * out.dot(dir)).normalize_or(Vec3::Z);
+    let x = (a * a - b * b + l * l) / (2.0 * l);
+    let elbow = from + dir * x + side * (a * a - x * x).max(0.0).sqrt();
+    let bone = |p: Vec3, q: Vec3| {
+        let y = (p - q).normalize_or(Vec3::Y);
+        let z = (side - y * side.dot(y)).normalize_or(Vec3::Z);
+        Transform::from_translation(p).with_rotation(Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z)))
+    };
+    (bone(from, elbow), bone(elbow, from + dir * l))
 }
 
-fn limb(l: Limb) -> Grid {
-    let v = if l == Limb::Halo { 0.024 } else { V };
-    let grid = |a: Vec3, b: Vec3, f: &dyn Fn(Vec3) -> u8| Grid::build(a, b, v, |p, _| f(p));
-    match l {
-        Limb::Body => grid(vec3(-0.30, -0.14, -0.21), vec3(0.30, 0.56, 0.33), &|p| {
-            // zaino-serbatoio
-            if p.z > 0.12 && vec2(p.x.abs() - 0.11, p.z - 0.21).length() < 0.10 && p.y > 0.08 && p.y < 0.52 {
-                return if (p.y * 6.0).rem_euclid(1.0) < 0.2 { mat::STEEL } else { mat::STRIPE };
-            }
-            let w = if p.y > 0.2 { 0.27 } else { 0.19 };
-            if !boxed(p, vec3(0.0, 0.2, 0.0), vec3(w, 0.34, 0.15)) {
-                return 0;
-            }
-            if p.y < 0.0 && p.y > -0.08 {
-                return mat::LEATHER;
-            }
-            if p.y > 0.22 && p.z < -0.08 {
-                let s = (p.x.abs() - (p.y - 0.22) * 0.6).abs();
-                return if s < 0.035 { mat::STRIPE } else { mat::ARMOR };
-            }
-            mat::SUIT
-        }),
-        Limb::Head => grid(vec3(-0.18, 0.0, -0.18), vec3(0.18, 0.36, 0.18), &|p| {
-            if (p - vec3(0.0, 0.16, 0.0)).length() > 0.18 {
-                return 0;
-            }
-            if p.z < -0.09 && (p.y - 0.17).abs() < 0.025 && p.x.abs() < 0.12 {
-                return mat::VISOR;
-            }
-            if p.y < 0.07 {
-                mat::DARK
-            } else if p.x.abs() < 0.03 {
-                mat::ARMOR
-            } else {
-                mat::SUIT
-            }
-        }),
-        Limb::Halo => grid(vec3(-0.27, -0.03, -0.27), vec3(0.27, 0.03, 0.27), &|p| {
-            let r = vec2(p.x, p.z).length();
-            if r < 0.18 || r > 0.23 || p.y.abs() > 0.024 {
-                return 0;
-            }
-            // quattro attacchi d'acciaio: è una lampada da lavoro
-            if p.x.abs().min(p.z.abs()) < 0.03 { mat::STEEL } else { mat::HALO }
-        }),
-        Limb::ArmL | Limb::ArmR => grid(vec3(-0.14, -0.60, -0.14), vec3(0.14, 0.14, 0.14), &|p| {
-            if p.y > -0.12 {
-                return if p.length() < 0.15 { mat::ARMOR } else { 0 };
-            }
-            if vec2(p.x, p.z).length() > 0.09 {
-                return 0;
-            }
-            if p.y > -0.18 {
-                mat::STRIPE
-            } else if p.y > -0.34 {
-                mat::SUIT
-            } else {
-                mat::LEATHER
-            }
-        }),
-        Limb::LegL | Limb::LegR => grid(vec3(-0.12, -0.45, -0.14), vec3(0.12, 0.05, 0.12), &|p| {
-            if p.y < -0.34 && boxed(p, vec3(0.0, -0.4, -0.08), vec3(0.08, 0.07, 0.05)) {
-                return mat::ARMOR;
-            }
-            let r = 0.112 + p.y * 0.05;
-            if vec2(p.x, p.z).length() > r {
-                0
-            } else if p.x.abs() > r * 0.8 && p.y < -0.06 {
-                mat::STRIPE
-            } else if (p.y + 0.20).abs() < 0.02 {
-                mat::LEATHER
-            } else {
-                mat::SUIT
-            }
-        }),
-        Limb::ShinL | Limb::ShinR => grid(vec3(-0.12, -0.46, -0.21), vec3(0.12, 0.04, 0.12), &|p| {
-            if p.y < -0.34 {
-                return if boxed(p, vec3(0.0, -0.40, -0.04), vec3(0.105, 0.07, 0.16)) { mat::LEATHER } else { 0 };
-            }
-            // parastinchi davanti, stivale largo in alto
-            if p.z < -0.06 && p.y < -0.04 && p.y > -0.32 && boxed(p, vec3(0.0, -0.18, -0.09), vec3(0.06, 0.14, 0.035)) {
-                return mat::ARMOR;
-            }
-            if vec2(p.x, p.z).length() > if (p.y + 0.21).abs() < 0.035 { 0.112 } else { 0.092 } {
-                0
-            } else if p.y < -0.18 {
-                mat::LEATHER
-            } else {
-                mat::SUIT
-            }
-        }),
-        Limb::WingL | Limb::WingR => {
-            let s = if l == Limb::WingL { -1.0 } else { 1.0 };
-            let (a, b) = if s < 0.0 { (-0.9, 0.0) } else { (0.0, 0.9) };
-            grid(vec3(a, -1.0, -0.045), vec3(b, 0.36, 0.045), &|p| {
-                // tre file di penne sovrapposte: corte e chiare in alto, lame lunghe d'acciaio sotto
-                let x = p.x * s;
-                let top = 0.30 - (x - 0.45).powi(2) * 0.9;
-                if x < 0.03 || p.y > top {
-                    return 0;
-                }
-                let rows = [(0.11, 0.17, 0.015, mat::ARMOR), (0.13, 0.34, 0.0, mat::STEEL)];
-                for (w, len, z, m) in rows {
-                    let u = (x / w).fract() - 0.5;
-                    // punta arrotondata
-                    if p.y > top - len + u * u * w * 2.2 && p.z.abs() < 0.03 + z {
-                        return m;
-                    }
-                }
-                let w = 0.15;
-                let (k, u) = ((x / w).floor(), (x / w).fract() - 0.5);
-                let len = 0.52 + k * 0.13 - (k - 3.0).max(0.0) * 0.30;
-                if p.z.abs() > 0.02 || u.abs() > 0.44 || p.y < top - len + u * u * 0.55 {
-                    0
-                } else if p.y < top - len + 0.09 {
-                    mat::ARMOR
-                } else {
-                    mat::STEEL
-                }
-            })
-        }
-    }
-}
-
-const LIMBS: [(Limb, Vec3); 11] = [
+const LIMBS: [(Limb, Vec3); 15] = [
     (Limb::Body, vec3(0.0, 0.98, 0.0)),
     (Limb::Head, vec3(0.0, 0.54, 0.0)),
     (Limb::Halo, vec3(0.0, 0.96, 0.17)),
-    (Limb::ArmL, vec3(-0.36, 0.42, 0.0)),
-    (Limb::ArmR, vec3(0.36, 0.42, 0.0)),
+    (Limb::ArmL, vec3(-0.275, 0.42, 0.0)),
+    (Limb::ArmR, vec3(0.275, 0.42, 0.0)),
+    (Limb::ForeL, Vec3::ZERO),
+    (Limb::ForeR, Vec3::ZERO),
+    (Limb::HandL, Vec3::ZERO),
+    (Limb::HandR, Vec3::ZERO),
     (Limb::LegL, vec3(-0.13, 0.90, 0.0)),
     (Limb::LegR, vec3(0.13, 0.90, 0.0)),
     (Limb::ShinL, vec3(0.0, -0.43, 0.0)),
@@ -190,23 +92,13 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
             _ => at[&(Limb::Body as u8)],
         };
         let e = cmd.spawn((l, Transform::from_translation(p), Visibility::default(), ChildOf(parent))).id();
-        attach(cmd, e, limb(l), meshes, mats, true);
+        attach(cmd, e, suit::limb(l), meshes, mats, true);
         at.insert(l as u8, e);
-        if l == Limb::ArmR {
-            // l'arma è in mano: il braccio è puntato in avanti, quindi la giro di 90 gradi
-            let g = cmd
-                .spawn((
-                    Transform::from_xyz(-0.04, -0.52, -0.06)
-                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-                    Visibility::default(),
-                    ChildOf(e),
-                ))
-                .id();
-            for arm in Arm::KIT.map(Some).into_iter().chain([None]) {
-                let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
-                attach(cmd, h, tools::model(arm), meshes, mats, true);
-            }
-        }
+    }
+    let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();
+    for arm in Arm::KIT.map(Some).into_iter().chain([None]) {
+        let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
+        attach(cmd, h, tools::model(arm), meshes, mats, true);
     }
 }
 
@@ -223,6 +115,20 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
     for arm in [Some(Arm::Boiler), Some(Arm::Punch), None] {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
         attach(cmd, h, tools::model(arm), meshes, mats, false);
+        // guanti e avambracci: l'arma non galleggia
+        for (k, t) in tools::grips(arm).into_iter().enumerate() {
+            let hand = Transform::from_translation(t.translation - t.rotation * PALM).with_rotation(t.rotation);
+            let away = if k == 0 { vec3(0.30, -0.55, 0.80) } else { vec3(-0.75, -0.62, 0.62) };
+            let elbow = hand.translation + away.normalize() * ARM.1;
+            let y = (elbow - hand.translation).normalize();
+            let z = (Vec3::NEG_Y - y * Vec3::NEG_Y.dot(y)).normalize();
+            let turn = Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z));
+            let (a, b) = if k == 0 { (Limb::HandR, Limb::ForeR) } else { (Limb::HandL, Limb::ForeL) };
+            for (l, t) in [(a, hand), (b, Transform::from_translation(elbow).with_rotation(turn))] {
+                let e = cmd.spawn((t, Visibility::default(), ChildOf(h))).id();
+                attach(cmd, e, suit::limb(l), meshes, mats, false);
+            }
+        }
     }
 }
 
@@ -232,7 +138,8 @@ pub fn animate(
     time: Res<Time>,
     mut roots: Query<(&Angel, &mut Transform, &mut Visibility), Without<Limb>>,
     mut limbs: Query<(&Limb, &mut Transform)>,
-    mut guns: Query<(&mut Transform, &mut Visibility), (With<ViewGun>, Without<Limb>, Without<Angel>)>,
+    mut guns: Query<(&mut Transform, &mut Visibility), (With<ViewGun>, Without<Limb>, Without<Angel>, Without<Grip>)>,
+    mut grip: Query<&mut Transform, (With<Grip>, Without<Limb>, Without<Angel>)>,
     mut held: Query<(&Held, &mut Visibility), (Without<ViewGun>, Without<Angel>)>,
     mut phase: Local<f32>,
     mut pose: Local<Vec2>,
@@ -281,30 +188,76 @@ pub fn animate(
     let up = if p.air > 0.09 { 1.0 } else { 0.0 };
     *pose = vec2(pose.x + (up - pose.x) * ease(12.0), pose.y + (vel.z - pose.y) * ease(10.0));
     let air = pose.x;
+    // il busto si gira di fianco per portare avanti la mano che regge la canna
+    let square = if blade {
+        -0.12
+    } else if look.arm == Arm::Punch && !nail {
+        -0.30
+    } else {
+        -0.55
+    };
+    let chest = Transform::from_xyz(0.0, 0.98 + (phase.cos() * w).abs() * 0.04, 0.0).with_rotation(Quat::from_euler(
+        EulerRot::YXZ,
+        twist + square,
+        -0.08 - 0.10 * w * dirz + kick * 0.05 - beat * 0.25,
+        -vel.x * 0.02,
+    ));
+    let to_chest = chest.to_matrix().inverse();
+    // l'arma, nello spazio dell'angelo
+    let gun = if blade {
+        let r = chest.rotation * Quat::from_euler(EulerRot::YXZ, turn, lift, 0.0);
+        let at = chest.transform_point(vec3(0.24, 0.42, back * 0.5)) + r * vec3(-0.02, -0.46, -0.06);
+        Transform::from_translation(at).with_rotation(r * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+    } else {
+        let r = Quat::from_euler(EulerRot::YXZ, -load * 0.35, look.pitch + kick * 0.10 + load * 0.45, 0.0);
+        let off = if look.arm == Arm::Punch && !nail { vec3(0.0, 0.0, -0.42) } else { vec3(0.05, -0.11, -0.30) };
+        let off = off + vec3(0.0, 0.0, kick.min(1.6) * 0.04);
+        Transform::from_translation(vec3(0.10, 1.40, 0.0) + r * off).with_rotation(r)
+    };
+    for mut t in &mut grip {
+        *t = gun;
+    }
+    let held = tools::grips(if nail { None } else { Some(look.arm) });
+    let arms = [0, 1].map(|k| {
+        let mut g = held[k];
+        let from = LIMBS.iter().find(|x| x.0 == if k == 0 { Limb::ArmR } else { Limb::ArmL }).unwrap().1;
+        if blade && k == 1 {
+            // la seconda mano scorre sul manico fin dove arriva comoda
+            let p = gun.compute_affine().inverse().transform_point3(chest.transform_point(from));
+            g.translation.z = p.z.clamp(0.16, 0.44);
+        }
+        let rot = chest.rotation.inverse() * gun.rotation * g.rotation;
+        let at = to_chest.transform_point3(gun.transform_point(g.translation)) - rot * PALM;
+        let out = if k == 0 { vec3(0.55, -1.0, 0.35) } else { vec3(-0.60, -1.0, 0.15) };
+        let (upper, fore) = reach(from, at, out);
+        let wrist = fore.transform_point(Vec3::NEG_Y * ARM.1);
+        (upper, fore, Transform::from_translation(wrist).with_rotation(rot))
+    });
     for (l, mut t) in &mut limbs {
         let base = LIMBS.iter().find(|x| x.0 == *l).unwrap().1;
         t.translation = base;
+        if matches!(l, Limb::WingL | Limb::WingR) {
+            t.scale = Vec3::splat(0.88);
+        }
         t.rotation = match l {
             Limb::Body => {
-                t.translation.y += (phase.cos() * w).abs() * 0.04;
-                Quat::from_euler(
-                    EulerRot::YXZ,
-                    twist - 0.12,
-                    -0.08 - 0.10 * w * dirz + kick * 0.05 - beat * 0.25,
-                    -vel.x * 0.02,
-                )
+                *t = chest;
+                continue;
             }
-            Limb::Head => Quat::from_euler(EulerRot::YXZ, 0.12 - twist, look.pitch * 0.7 + 0.1, 0.0),
+            Limb::ArmR | Limb::ArmL | Limb::ForeR | Limb::ForeL | Limb::HandR | Limb::HandL => {
+                let a = &arms[matches!(l, Limb::ArmL | Limb::ForeL | Limb::HandL) as usize];
+                *t = match l {
+                    Limb::ArmR | Limb::ArmL => a.0,
+                    Limb::ForeR | Limb::ForeL => a.1,
+                    _ => a.2,
+                };
+                continue;
+            }
+            Limb::Head => Quat::from_euler(EulerRot::YXZ, -square - twist, look.pitch * 0.7 + 0.1, 0.0),
             Limb::Halo => {
                 t.translation.y += (time.elapsed_secs() * 1.7).sin() * 0.015;
                 Quat::from_rotation_x(1.05) * Quat::from_rotation_y(time.elapsed_secs() * 0.4)
             }
-            Limb::ArmR => {
-                t.translation.z += kick.min(1.6) * 0.04 + back * 0.5;
-                Quat::from_euler(EulerRot::YXZ, turn - load * 0.35, lift + kick * 0.10 + load * 0.45, 0.0)
-            }
-            Limb::ArmL if blade => Quat::from_euler(EulerRot::YXZ, turn * 0.8 - 0.55, lift * 0.95 - 0.1, 0.0),
-            Limb::ArmL => Quat::from_euler(EulerRot::YXZ, -0.62 + load * 0.3, 1.38 + look.pitch - load * 0.5, 0.0),
             Limb::LegL => Quat::from_euler(EulerRot::XYZ, s * 0.75 * dirz + air * 0.5, 0.0, vel.x * -0.03),
             Limb::LegR => Quat::from_euler(EulerRot::XYZ, -s * 0.75 * dirz - air * 0.2, 0.0, vel.x * -0.03),
             Limb::ShinL => Quat::from_rotation_x(-(phase.cos() * w).max(0.0) * 1.1 - 0.12 - air * 0.8),
@@ -312,13 +265,15 @@ pub fn animate(
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
                 let open = 0.35 + air * 0.9 + w * 0.12 + beat * 1.3 + (time.elapsed_secs() * 1.3).sin() * 0.03;
-                Quat::from_euler(
-                    EulerRot::YXZ,
-                    // ripiegate all'indietro, di taglio per chi guarda da dietro: non coprono l'arma
-                    -side * (1.62 - open * 0.60).max(0.0),
-                    0.10,
-                    side * (open * 0.55 - 0.42 - (beat * 9.0).sin() * 0.5 * beat),
-                )
+                // il busto si gira, le ali restano simmetriche dietro
+                Quat::from_rotation_y(-square - twist)
+                    * Quat::from_euler(
+                        EulerRot::YXZ,
+                        // ripiegate all'indietro, di taglio per chi guarda da dietro: non coprono l'arma
+                        -side * (1.62 - open * 0.60).max(0.0),
+                        0.10,
+                        side * (open * 0.55 - 0.42 - (beat * 9.0).sin() * 0.5 * beat),
+                    )
             }
         };
     }
