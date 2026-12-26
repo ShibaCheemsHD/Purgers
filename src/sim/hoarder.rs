@@ -1721,7 +1721,16 @@ impl World {
     /// Un colpo da un punto qualunque contro il primo rigattiere che incontra, per test e prove automatiche.
     pub fn test_shot(&mut self, o: Vec3, d: Vec3, shot: &Shot) -> Option<Hit> {
         let hits = self.hoard.iter().enumerate().filter_map(|(i, h)| h.raycast(o, d, 20.0).map(|r| (i, r)));
-        let (i, (t, hit, ..)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let Some((i, (t, hit, ..))) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0)) else {
+            // nessun Rigattiere sulla linea: tocca allo scorticato più vicino
+            let hits = self.pack.iter().enumerate().filter_map(|(i, f)| f.raycast(o, d, 20.0).map(|r| (i, r)));
+            let (i, (t, hit, ..)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+            let mut out = Out::default();
+            self.pack[i].damage(hit, o + d * t, d, shot, &mut self.rng, &mut out);
+            self.absorb(&mut out);
+            self.ev.append(&mut out.ev);
+            return None;
+        };
         let mut out = Out::default();
         self.hoard[i].damage(hit, o + d * t, d, shot, &mut self.rng, &mut out);
         self.absorb(&mut out);

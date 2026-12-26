@@ -86,17 +86,20 @@ impl Step {
 #[derive(Clone, Copy)]
 pub struct Ache<const N: usize> {
     pub limb: [f32; N],
+    /// Quello che non passa più: una zampa colpita zoppica finché campa.
+    scar: [f32; N],
     /// Nello spazio del corpo: x a destra, y in avanti; lunga al massimo 1.
     pub side: Vec2,
 }
 impl<const N: usize> Default for Ache<N> {
     fn default() -> Self {
-        Ache { limb: [0.0; N], side: Vec2::ZERO }
+        Ache { limb: [0.0; N], scar: [0.0; N], side: Vec2::ZERO }
     }
 }
 impl<const N: usize> Ache<N> {
     pub fn hurt(&mut self, k: usize, by: f32) {
         self.limb[k] = (self.limb[k] + by).min(1.0);
+        self.scar[k] = (self.scar[k] + by * 0.6).min(0.7);
     }
     pub fn body(&mut self, side: Vec2, by: f32) {
         self.side = (self.side + side.normalize_or_zero() * by).clamp_length_max(1.0);
@@ -106,7 +109,7 @@ impl<const N: usize> Ache<N> {
         for k in 0..N {
             let q = whole(k);
             // un arto che non c'è più non zoppica: il corpo ha già cambiato modo di stare
-            self.limb[k] = if q > 0.0 { (self.limb[k] - 0.10 * dt).max((1.0 - q) * 0.75) } else { 0.0 };
+            self.limb[k] = if q > 0.0 { (self.limb[k] - 0.10 * dt).max(self.scar[k]).max((1.0 - q) * 0.75) } else { 0.0 };
         }
         self.side *= 1.0 - 0.22 * dt;
     }

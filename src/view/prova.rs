@@ -986,6 +986,44 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             }
             l.fixed = (o != Vec3::ZERO).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.80));
             target = c + vec3(0.0, 0.3, -20.0);
+            // i nemici: 7 = scorticato sano accanto a uno ferito, 8 = Rigattiere, 9 = tranquilli
+            if clip >= 7 {
+                (mv, fire, sprint) = (Vec2::ZERO, false, false);
+                let sim = &mut v.sim;
+                if f == 1 {
+                    sim.players[0].pos = vec3(0.0, 0.0, match clip { 7 => 70.0, 9 => 40.0, _ => 9.0 });
+                    match clip {
+                        7 => [-1.9, 1.9].iter().for_each(|x| sim.spawn_flayed(vec3(*x * 0.8, 0.0, -7.8 + x * 0.9), std::f32::consts::PI, Mode::Fight)),
+                        8 => sim.spawn_hoarder(vec3(0.0, 0.0, -2.0), std::f32::consts::PI, Mode::Fight),
+                        _ => {
+                            [-1.7, 1.5].iter().for_each(|x| sim.spawn_flayed(vec3(*x, 0.0, -9.0), std::f32::consts::PI - x * 0.2, Mode::Dummy));
+                            [-0.4, 0.4].iter().for_each(|x| _ = sim.spawn_flea(vec3(*x, 0.0, -7.4), std::f32::consts::PI, Mode::Dummy));
+                        }
+                    }
+                    if clip < 9 {
+                        sim.rouse();
+                    }
+                }
+                sim.players[0].hp = 100.0;
+                // tre zampe dello stesso lato prese di striscio, e un colpo al fianco
+                if clip == 7 && (8..40).contains(&f) && f % 4 == 0 && sim.pack.len() > 1 {
+                    let k = [1, 3, 5, 3][(f as usize / 4) % 4];
+                    if let Some(at) = sim.pack[1].part(Bit::Low(k)).map(|b| b.pose.transform_point(vec3(0.0, -0.08, 0.0))) {
+                        sim.test_shot(at + Vec3::X * 1.0, Vec3::NEG_X, &BURST);
+                    }
+                }
+                if clip == 7 && f == 44 && sim.pack.len() > 1 {
+                    sim.pack[1].pool = 0.2;
+                }
+                let (c, o) = match clip {
+                    8 => (sim.hoard.first().map_or(Vec3::ZERO, |h| h.pos), vec3(4.4, 1.5, 4.4)),
+                    9 => (vec3(0.0, 0.0, -8.6), vec3(1.2, 1.1, 4.6)),
+                    // la camera sta col ferito: quello sano lo supera
+                    _ => (sim.pack.last().map_or(Vec3::ZERO, |f| f.pos) - Vec3::X * 0.8, vec3(0.6, 1.5, 4.9)),
+                };
+                let c = c + Vec3::Y * if clip == 8 { 0.9 } else { 0.55 };
+                l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.80));
+            }
         }
         "figura" => {
             let p = &v.sim.players[0];

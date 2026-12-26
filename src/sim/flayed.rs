@@ -1335,7 +1335,7 @@ impl Flayed {
         // sull'appoggio che duole si trattiene, su quello buono recupera: è lo zoppicare
         let limp: f32 = (0..6).filter(|k| !self.feet[*k].up).map(|k| self.ache.limb[k]).sum();
         let mean: f32 = self.ache.limb.iter().sum::<f32>() * 0.5;
-        let beat = beat * (1.0 + 0.32 * (mean - limp)).clamp(0.55, 1.25);
+        let beat = beat * (1.0 + 0.55 * (mean - limp)).clamp(0.35, 1.35) * (1.0 - 0.22 * self.weak());
         let straight = fwd.dot(dir).clamp(0.25, 1.0);
         let near = if dist < 0.25 + 0.75 * SIZE { 0.0 } else { 1.0 };
         let want = match order {
@@ -1399,6 +1399,11 @@ impl Flayed {
         self.place();
     }
 
+    /// Quanto è allo stremo: 0 fino a poco più di metà riserva, 1 quando sta per cedere.
+    fn weak(&self) -> f32 {
+        ((0.6 - self.pool) / 0.6).clamp(0.0, 1.0)
+    }
+
     /// Altezza e inclinazione: le decide l'osso che resta sotto ogni angolo.
     fn settle(&mut self, dt: f32, rng: &mut Rng, out: &mut Out) {
         let q: [f32; 6] = std::array::from_fn(|k| self.leg(k));
@@ -1414,16 +1419,18 @@ impl Flayed {
         // il corpo scarica le zampe che fanno male mentre toccano terra, e si piega via dalla ferita
         for (k, _) in self.feet.iter().enumerate().filter(|(_, f)| !f.up) {
             let pain = self.ache.limb[k];
-            tilt += vec2(side(k) * 0.10, if k < 2 { 0.07 } else { -0.05 }) * pain;
-            high -= 0.030 * SIZE * pain;
+            tilt += vec2(side(k) * 0.17, if k < 2 { 0.12 } else { -0.08 }) * pain;
+            high -= 0.060 * SIZE * pain;
         }
         tilt += self.ache.side * vec2(0.12, 0.08);
         high *= 1.0 + 0.05 * self.trait_of(1);
         // quasi finito, trema
-        let weak = (0.5 - self.pool).max(0.0);
+        let weak = self.weak();
         let time = self.t + self.seed;
-        tilt += vec2(drift(time * 31.0, 1.0), drift(time * 27.0, 5.0)) * 0.11 * weak;
-        high -= 0.16 * SIZE * weak;
+        tilt += vec2(drift(time * 31.0, 1.0), drift(time * 27.0, 5.0)) * 0.05 * weak;
+        // e barcolla: il corpo pende, si affloscia e si riprende, mai a tempo coi passi
+        tilt += vec2(drift(time * 2.3, 11.0) * 0.30, drift(time * 1.7, 12.0) * 0.12 - 0.10) * weak;
+        high -= (0.13 + 0.10 * drift(time * 1.9, 13.0).max(0.0)) * SIZE * weak;
         if self.calm() {
             // sposta il peso, annusa: il muso scende e gira piano
             let nose = drift(time * 0.9, 7.0).max(0.0);
