@@ -4,6 +4,7 @@
 //! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
 use super::flayed::{along, bend, damp, flat, meat, strands};
+use super::gait::{dice, drift};
 use super::mind::Mind;
 use super::model::{self, add, blend, cap, ell, horn};
 use super::voxel::{Grid, mat};
@@ -208,6 +209,8 @@ pub struct Flea {
     feet: [Vec3; 2],
     pub act: Act,
     pub t: f32,
+    /// Quante cose ha già fatto: a ogni salto i dadi cambiano.
+    nth: u32,
     pub goal: Goal,
     pub cool: f32,
     wait: f32,
@@ -235,6 +238,7 @@ impl Flea {
         };
         let bits = BITS.map(|b| Some(make(b)));
         let mut f = Flea {
+            nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,
             join: 0.0,
@@ -319,9 +323,12 @@ impl Flea {
     fn set(&mut self, a: Act) {
         self.act = a;
         self.t = 0.0;
+        self.nth += 1;
     }
     fn stand(&self, k: usize) -> Vec3 {
-        self.pos + Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * rest(k)
+        // non atterra mai due volte con le zampe messe uguali
+        let d = |what| dice(self.id, k, self.nth / 4, what) * 0.055;
+        self.pos + Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * (rest(k) + vec3(d(0), 0.0, d(1)))
     }
 
     // ------------------------------------------------------------------ danni
@@ -693,8 +700,11 @@ impl Flea {
                 }
             }
             Act::Crouch { to, bite } => {
-                high *= 0.52;
-                tilt.0 = 0.18;
+                // si carica: il sedere dondola come a un gatto prima del balzo, e lei affonda sempre di più
+                let u = (self.t / self.wait.max(0.05)).min(1.0);
+                high *= 0.72 - 0.24 * u;
+                tilt.0 = 0.10 + 0.12 * u;
+                tilt.1 += (self.t * 34.0).sin() * 0.13 * u * dice(self.id, 0, self.nth, 20).signum();
                 if self.t > self.wait {
                     let d = flat(to - self.pos);
                     let fly = 0.34 + 0.065 * d.length();
@@ -790,17 +800,27 @@ impl Flea {
         let root = self.pos + Vec3::Y * (self.y + self.high);
         for k in 0..2 {
             let s = side(k);
-            let w = time * 15.0 + k as f32 * 2.2;
+            let d = |what: u32| dice(self.id, k, self.nth, 10 + what);
+            let w = time * (14.0 + 4.0 * d(0)) + k as f32 * 2.2;
+            // le due zampe non si raccolgono e non si stendono mai insieme
+            let loose = vec3(d(1) * 0.05, d(2) * 0.07, d(3) * 0.09);
             let (p, pull) = match self.act {
                 Act::Sit | Act::Alarm | Act::Crouch { .. } => {
                     let r = self.stand(k);
                     let off = self.feet[k].distance(r) > 0.10;
+                    // tranquilla, ogni tanto si gratta il dorso con una zampa
+                    let itch = drift(time * 0.8, k as f32 * 3.0 + self.seed) > 0.72;
+                    if itch && self.act == Act::Sit && self.cool > 0.0 && !self.burning {
+                        let p = root + q * vec3(s * 0.20, 0.10 + 0.05 * (time * 34.0).sin(), 0.06);
+                        self.feet[k] += (p - self.feet[k]) * damp(16.0, dt);
+                        continue;
+                    }
                     (if off { r } else { self.feet[k] }, 30.0)
                 }
                 Act::Held => (root + q * vec3(s * 0.15, -0.42 + 0.05 * w.sin(), 0.14 + 0.06 * (w * 0.7).cos()), 14.0),
                 Act::Tumble(_) => (root + q * vec3(s * 0.22, -0.30 + 0.2 * w.sin(), 0.2 * w.cos()), 22.0),
-                _ if self.y_v > 0.6 => (root + q * vec3(s * 0.12, -0.56, 0.44), 26.0),
-                _ => (root + q * vec3(s * 0.17, -0.36, -0.10), 14.0),
+                _ if self.y_v > 0.6 => (root + q * (vec3(s * 0.12, -0.56, 0.44) + loose), 24.0 + 6.0 * d(0)),
+                _ => (root + q * (vec3(s * 0.17, -0.36, -0.10) + loose), 13.0 + 4.0 * d(0)),
             };
             // in volo i piedi viaggiano col corpo
             if self.airborne() {

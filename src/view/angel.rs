@@ -1,7 +1,7 @@
 //! L'angelo in scena: di che pezzi è fatto, come sono attaccati, e a ognuno la posa calcolata in `motion.rs`. Le forme sono
 //! in `suit.rs`.
 use super::lighten::lighten;
-use super::motion::{Cue, Gait, blend, reach};
+use super::motion::{Cue, Gait, blend};
 use super::suit::{ARM, HUB, PALM};
 use super::tools::{self, Held, PARTS, Part};
 use super::{Look, Mats, View, mesh, suit};
@@ -408,9 +408,12 @@ pub fn animate(
     left = blend(left, belt, moves.belt * (1.0 - moves.left.1));
     let hands = [grips[0], left].map(|g| g.with_translation(g.translation - g.rotation * PALM));
     let fores = [0, 1].map(|k| {
-        let away = if k == 0 { vec3(0.30, -0.55, 0.80) } else { vec3(-0.75, -0.62, 0.62) };
-        let elbow = hands[k].translation + away.normalize() * ARM.1;
-        reach(elbow + away, hands[k].translation, Vec3::NEG_Y, (1.0, ARM.1), 1.0).1
+        // l'avambraccio esce dal polso: un po' dove punta la mano, un po' verso il corpo
+        let body = if k == 0 { vec3(0.30, -0.55, 0.80) } else { vec3(-0.75, -0.62, 0.62) };
+        let away = (body.normalize() + hands[k].rotation * Vec3::Y * 0.8).normalize();
+        let side = (Vec3::NEG_Y + away * away.y).normalize_or(Vec3::Z);
+        Transform::from_translation(hands[k].translation + away * ARM.1)
+            .with_rotation(Quat::from_mat3(&Mat3::from_cols(away.cross(side), away, side)))
     });
     for (b, mut t) in &mut bits.p2() {
         if b.arm == pose.shown {

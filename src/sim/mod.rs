@@ -7,6 +7,7 @@ pub mod bot;
 pub mod depot;
 pub mod flayed;
 pub mod flea;
+pub mod gait;
 pub mod giant;
 pub mod hoarder;
 pub mod lair;

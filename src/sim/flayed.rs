@@ -6,7 +6,8 @@
 //!
 //! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
-use super::mind::{Mind, Order};
+use super::gait::{self, Ache, Step, dice, drift};
+use super::mind::{Mind, Mood, Order};
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
@@ -342,6 +343,7 @@ struct Foot {
     up: bool,
     /// Quanto osso resta sotto il ginocchio, in metri. 0 = zampa persa.
     left: f32,
+    step: Step,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -398,6 +400,10 @@ pub struct Flayed {
     gape_v: f32,
     pub act: Act,
     pub t: f32,
+    /// Quante cose ha già fatto: cambia i dadi, così nessun gesto è uguale al precedente.
+    nth: u32,
+    /// Dove gli fa male.
+    ache: Ache<6>,
     phase: f32,
     cool: f32,
     /// Aggiramento di un ostacolo: verso e secondi.
@@ -473,6 +479,8 @@ impl Flayed {
             gape_v: 0.0,
             act: Act::Idle,
             t: 0.0,
+            nth: 0,
+            ache: Ache::default(),
             phase: rng.f(),
             cool: 0.6 + rng.f(),
             detour: (1.0, 0.0),
@@ -542,6 +550,7 @@ impl Flayed {
     fn set(&mut self, a: Act) {
         self.act = a;
         self.t = 0.0;
+        self.nth += 1;
     }
     pub fn alarm(&mut self) {
         self.set(Act::Alarm);
@@ -570,10 +579,32 @@ impl Flayed {
         self.last = s.to_string();
         out.ev.push(Ev::Label(s.to_string()));
     }
+    /// Un dado per un gesto: diverso per individuo, zampa, volta.
+    fn die_of(&self, k: usize, what: u32) -> f32 {
+        dice(self.id, k, self.nth, what)
+    }
+    /// Un tratto fisso di questo individuo, da -1 a 1.
+    fn trait_of(&self, what: u32) -> f32 {
+        dice(self.id, 0, 0, 40 + what)
+    }
+    /// Fermo e tranquillo.
+    fn calm(&self) -> bool {
+        matches!(self.act, Act::Idle | Act::Run)
+            && matches!(self.mind.mood, Mood::Calm | Mood::Alert)
+            && flat(self.vel).length() < 0.4
+    }
+    /// Ogni tanto, tranquillo, si affila le lame una contro l'altra: 0..1 mentre lo fa.
+    fn whet(&self) -> f32 {
+        let every = 8.0 + 3.0 * self.trait_of(3);
+        let u = (self.t + self.seed).rem_euclid(every);
+        let on = self.calm() && self.leg(0) > 0.6 && self.leg(1) > 0.6;
+        if on && u < 1.7 { (u / 0.3).min((1.7 - u) / 0.4).clamp(0.0, 1.0) } else { 0.0 }
+    }
     /// Dove vorrebbe appoggiare la zampa `k`.
     fn rest(&self, k: usize) -> Vec3 {
         let l = limb(k);
-        let near = 0.45 + 0.55 * self.leg(k);
+        // ognuno sta un po' più largo o più stretto; una zampa che duole si tiene sotto il corpo
+        let near = (0.45 + 0.55 * self.leg(k)) * (1.0 - 0.24 * self.ache.limb[k]) * (1.0 + 0.07 * self.trait_of(0));
         let hip = vec3(l.hip.x, 0.0, l.hip.z);
         self.pos + Quat::from_rotation_y(self.yaw) * (hip + (l.rest - hip) * near)
     }
@@ -637,7 +668,18 @@ impl Flayed {
 
         self.recoil(at, dir, shot.force, out);
         let f = shot.force.powf(0.6);
+        // si ricorda dove l'hanno colpito: la zampa zoppica, il corpo si ritrae da quella parte
+        let local = Quat::from_rotation_y(-self.yaw) * (at - self.center());
+        self.ache.body(vec2(local.x, -local.z), 0.16 * f);
+        let near = (0..6).min_by(|a, b| {
+            let d = |k: usize| limb(k).hip.distance(local);
+            d(*a).total_cmp(&d(*b))
+        });
+        if let (Bit::Body | Bit::Jaw, Some(k)) = (bit, near) {
+            self.ache.hurt(k, 0.09 * f);
+        }
         if let Bit::Up(k) | Bit::Low(k) = bit {
+            self.ache.hurt(k, 0.30 * f);
             // la zampa scarta
             self.feet[k].at += flat(dir) * 0.10 * SIZE * f;
         }
@@ -1290,6 +1332,10 @@ impl Flayed {
         let fwd = self.forward();
         // spinta a scatti: un colpo per ogni appoggio
         let beat = if legs > 0.0 { 0.70 + 0.60 * (self.phase * TAU * 2.0).sin().abs() } else { crawl(time) };
+        // sull'appoggio che duole si trattiene, su quello buono recupera: è lo zoppicare
+        let limp: f32 = (0..6).filter(|k| !self.feet[*k].up).map(|k| self.ache.limb[k]).sum();
+        let mean: f32 = self.ache.limb.iter().sum::<f32>() * 0.5;
+        let beat = beat * (1.0 + 0.32 * (mean - limp)).clamp(0.55, 1.25);
         let straight = fwd.dot(dir).clamp(0.25, 1.0);
         let near = if dist < 0.25 + 0.75 * SIZE { 0.0 } else { 1.0 };
         let want = match order {
@@ -1343,6 +1389,8 @@ impl Flayed {
 
         let soil = walls.ground(self.pos);
         super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+        let whole: [f32; 6] = std::array::from_fn(|k| self.leg(k));
+        self.ache.heal(|k| whole[k], dt);
         self.settle(dt, rng, out);
         self.walk(dt, walls, out);
         // mandibola a molla: sobbalza coi passi e coi colpi
@@ -1363,8 +1411,41 @@ impl Flayed {
         let step = self.phase * TAU;
         tilt += vec2(step.sin() * 0.06, (step * 2.0).sin() * 0.045) * (speed / 3.0).min(1.3);
         high += (step * 2.0).cos().abs() * 0.05 * SIZE * (speed / 3.0).min(1.0);
+        // il corpo scarica le zampe che fanno male mentre toccano terra, e si piega via dalla ferita
+        for (k, _) in self.feet.iter().enumerate().filter(|(_, f)| !f.up) {
+            let pain = self.ache.limb[k];
+            tilt += vec2(side(k) * 0.10, if k < 2 { 0.07 } else { -0.05 }) * pain;
+            high -= 0.030 * SIZE * pain;
+        }
+        tilt += self.ache.side * vec2(0.12, 0.08);
+        high *= 1.0 + 0.05 * self.trait_of(1);
+        // quasi finito, trema
+        let weak = (0.5 - self.pool).max(0.0);
+        let time = self.t + self.seed;
+        tilt += vec2(drift(time * 31.0, 1.0), drift(time * 27.0, 5.0)) * 0.11 * weak;
+        high -= 0.16 * SIZE * weak;
+        if self.calm() {
+            // sposta il peso, annusa: il muso scende e gira piano
+            let nose = drift(time * 0.9, 7.0).max(0.0);
+            tilt += vec2(drift(time * 0.7, 2.0) * 0.06, drift(time * 0.55, 3.0) * 0.04 - 0.16 * nose * nose);
+            tilt.y += 0.16 * self.whet();
+        }
         let mut k = 130.0;
         match self.act {
+            Act::Coil => {
+                // si raccoglie dietro, il davanti basso, e vibra
+                let u = (self.t / COIL).min(1.0);
+                high -= 0.20 * SIZE * u;
+                tilt += vec2(0.05 * self.die_of(0, 0) + 0.02 * (self.t * 60.0).sin(), -0.20 * u);
+                k = 170.0;
+            }
+            Act::Stab { .. } if (0.24..WRENCH).contains(&self.t) => {
+                // la lama è piantata: strattona all'indietro finché non esce
+                let u = (self.t - 0.24) / (WRENCH - 0.24);
+                tilt.y += 0.20 * u + 0.10 * (u * PI * 4.0).sin();
+                tilt.x += 0.10 * (u * PI * 3.0).sin() * self.die_of(0, 1).signum();
+                high -= 0.05 * SIZE;
+            }
             Act::Fall(_) => {
                 high = 0.26 * SIZE;
                 tilt = vec2(tilt.x * 1.2, -0.10);
@@ -1376,7 +1457,7 @@ impl Flayed {
                 high += 0.10 * SIZE;
             }
             Act::Raise(b) => {
-                tilt += vec2(-b * 0.12, if front > 0.0 { 0.42 } else { 0.25 });
+                tilt += vec2(-b * 0.12 + 0.07 * self.die_of(0, 2), if front > 0.0 { 0.42 } else { 0.25 });
                 high += 0.08 * SIZE;
             }
             Act::Stab { .. } if self.t < 0.2 => {
@@ -1434,30 +1515,44 @@ impl Flayed {
         let off = (0..6).any(|k| self.leg(k) > 0.0 && self.feet[k].at.distance(self.rest(k)) > 0.20 * SIZE);
         let rate = if speed > 0.4 { (speed / STRIDE).max(1.3) } else { 2.2 * off as i32 as f32 };
         self.phase = (self.phase + rate * dt).fract();
+        let rate = if speed > 0.4 { rate } else { 0.0 };
         let time = self.t + self.seed * 3.0;
         let root = Pose::from_parts(self.center(), self.spin());
+        let (id, nth, whet) = (self.id, self.nth, self.whet());
+        let lifted = self.feet.iter().filter(|f| f.up).count();
         let lead = self.vel * (0.25 / rate.max(1.3));
         for k in 0..6 {
             let l = limb(k);
             let rest = self.rest(k);
             let s = side(k);
             let f = k as f32;
+            // i dadi di questo gesto per questa zampa, e quanto le fa male
+            let d = |what: u32| dice(id, k, nth, 10 + what);
+            let pain = self.ache.limb[k];
+            let loose = vec3(d(0) * 0.14, d(1) * 0.11, d(2) * 0.14) * SIZE;
             // zampe che non camminano: colpo, volo, sulla schiena
             let free = match self.act {
                 Act::Alarm if is_blade(k) => {
-                    let w = (self.t * 21.0 + f * 1.7).sin();
-                    Some((root.transform_point(vec3(s * 0.78, 0.40 + 0.10 * w, -0.70) * SIZE), 14.0))
+                    let w = (self.t * (21.0 + 4.0 * d(3)) + f * 1.7).sin();
+                    Some((root.transform_point(vec3(s * 0.78, 0.40 + 0.10 * w, -0.70) * SIZE + loose), 14.0))
                 }
                 Act::Raise(b) if is_blade(k) && (b == 0.0 || b == s) => {
-                    Some((root.transform_point(vec3(s * 0.50, 0.62, -0.95) * SIZE), 16.0))
+                    // una lama arriva in alto prima dell'altra
+                    Some((root.transform_point(vec3(s * 0.50, 0.66, -0.88) * SIZE + loose), 13.0 + 4.0 * d(3)))
                 }
-                Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < 0.30 => {
+                Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < BITE + 0.06 => {
                     let far = self.pos
-                        + (self.forward() * 1.62 + Quat::from_rotation_y(self.yaw) * Vec3::X * s * 0.16) * SIZE;
+                        + (self.forward() * (1.62 + 0.08 * d(0)) + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1))) * SIZE;
                     Some((vec3(far.x, walls.ground(far) + 0.02, far.z), 42.0))
                 }
+                // resta piantata dov'è entrata, finché non la strappa
+                Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < WRENCH - 0.08 => {
+                    let at = self.feet[k].at;
+                    Some((vec3(at.x, walls.ground(at) - 0.10 * SIZE, at.z), 20.0))
+                }
+                // a ogni salto le zampe si raccolgono in un altro modo
                 Act::Leap { .. } => {
-                    let p = if is_blade(k) {
+                    let p = loose + if is_blade(k) {
                         vec3(s * 0.42, 0.18, -1.45) * SIZE
                     } else {
                         l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE
@@ -1465,35 +1560,48 @@ impl Flayed {
                     Some((root.transform_point(p), 14.0))
                 }
                 Act::Toss(_) | Act::Flipped => {
-                    let w = time * 17.0 + f * 1.9;
-                    let p = l.rest + vec3(w.sin() * 0.16, (w * 1.3).cos() * 0.22 - 0.55, w.cos() * 0.22) * SIZE;
+                    // ognuna annaspa col suo ritmo; quella ferita si muove poco
+                    let w = time * (16.0 + 5.0 * d(3)) + f * 1.9;
+                    let p = l.rest + (1.0 - 0.6 * pain) * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22) * SIZE;
                     Some((root.transform_point(p), 18.0))
                 }
                 Act::Fall(_) => {
                     // raspa il terreno per rimettersi su
-                    let w = time * 13.0 + f * 2.1;
+                    let w = time * (12.0 + 4.0 * d(3)) * (1.0 - 0.4 * pain) + f * 2.1;
                     let p = rest + Quat::from_rotation_y(self.yaw) * vec3(s * 0.12, 0.0, w.sin() * 0.22) * SIZE;
                     Some((p + Vec3::Y * w.cos().max(0.0) * 0.22 * SIZE, 14.0))
                 }
+                _ if whet > 0.0 && is_blade(k) => {
+                    // le lame si incrociano davanti e si affilano, avanti e indietro
+                    let rub = (time * 9.0).sin() * s;
+                    let p = vec3(s * -0.10, 0.10 + 0.05 * rub, -1.08 + 0.14 * rub) * SIZE;
+                    Some((self.feet[k].at.lerp(root.transform_point(p), whet), 14.0))
+                }
                 _ => None,
             };
-            let u = (self.phase - l.beat).rem_euclid(1.0) * 2.0;
+            let turn = (self.phase - l.beat).rem_euclid(1.0) < 0.5;
+            let away = flat(self.feet[k].at - rest).length() / (0.62 * SIZE);
             let foot = &mut self.feet[k];
             if let Some((p, pull)) = free {
                 foot.at += (p - foot.at) * damp(pull, dt);
                 foot.up = true;
                 foot.from = foot.at;
+                foot.step.busy();
                 continue;
             }
-            if u < 1.0 && rate > 0.0 {
+            // fuori turno si alza solo se ne restano abbastanza a terra
+            let off = if lifted < 4 { away } else { away.min(0.9) };
+            let air = foot.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
+            let stray = Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
+            if let Some(u) = air {
                 if !foot.up {
                     foot.up = true;
                     foot.from = foot.at;
                 }
                 // scatto: quasi tutto il movimento nella prima metà
                 let e = 1.0 - (1.0 - u).powi(3);
-                let lift = if is_blade(k) { 0.34 } else { 0.24 } * SIZE;
-                foot.at = foot.from.lerp(rest + lead, e);
+                let lift = if is_blade(k) { 0.34 } else { 0.24 } * SIZE * foot.step.lift;
+                foot.at = foot.from.lerp(rest + lead + stray, e);
                 foot.at.y = foot.from.y + (walls.ground(foot.at) - foot.from.y) * e + (u * PI).sin() * lift;
             } else {
                 if foot.up {
@@ -1502,13 +1610,17 @@ impl Flayed {
                         out.ev.push(Ev::Step(foot.at, 0.35));
                     }
                 }
-                foot.at.y += (walls.ground(foot.at) - SINK - foot.at.y) * damp(30.0, dt);
+                // una zampa che fa male, da fermo, sta appena sollevata
+                let tuck = if speed < 0.4 { (pain - 0.35).max(0.0) * 0.30 * SIZE } else { 0.0 };
+                foot.at.y += (walls.ground(foot.at) - SINK + tuck - foot.at.y) * damp(30.0, dt);
             }
         }
     }
 
     fn spin(&self) -> Quat {
-        Quat::from_rotation_y(self.yaw + self.twist.x)
+        // tranquillo gira il muso di qua e di là; ferito si torce via dal colpo
+        let look = if self.calm() { 0.22 * drift((self.t + self.seed) * 0.8, 11.0) } else { 0.0 };
+        Quat::from_rotation_y(self.yaw + self.twist.x + look + 0.16 * self.ache.side.x)
             * Quat::from_rotation_z(self.tilt.x + self.roll)
             * Quat::from_rotation_x(self.tilt.y)
     }
