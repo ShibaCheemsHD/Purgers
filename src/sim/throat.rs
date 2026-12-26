@@ -21,9 +21,13 @@ use std::sync::OnceLock;
 pub const SMALL: f32 = 0.80;
 pub const PLAIN: f32 = 1.15;
 pub const GREAT: f32 = 1.70;
-/// Vivi oltre i quali le gole aspettano. Le pulci restano sotto le sei: da soli non arrivano a un rito.
-pub const MAX_FLEAS: usize = 5;
-pub const MAX_FLAYED: usize = 8;
+/// Vivi oltre i quali le gole aspettano.
+pub const MAX_FLEAS: usize = 14;
+pub const MAX_FLAYED: usize = 16;
+/// Una bocca aperta partorisce a raffica: quante spinte e quanti per spinta, per la piccola (pulci), la media e la
+/// grande (scorticati), e quanto passa tra una spinta e l'altra. Chi la strozza a metà ferma le altre.
+pub const LITTER: [(u8, usize); 3] = [(3, 2), (3, 1), (3, 2)];
+const PUSH: f32 = 0.34;
 /// Quanto durano il conato, la bocca aperta, lo strozzamento, l'agonia.
 const GULP: f32 = 1.9;
 const GAPE: f32 = 1.7;
@@ -248,8 +252,8 @@ pub enum Phase {
     Rest(f32),
     /// Il conato: qualcosa risale. Da quanto.
     Gulp(f32),
-    /// Spalancata. Da quanto, e se ha già sputato.
-    Gape(f32, bool),
+    /// Spalancata. Da quanto, e quante spinte ha già dato.
+    Gape(f32, u8),
     /// Strozzata: tossisce e non riesce a chiudersi. Quanto manca.
     Choke(f32),
     /// Morente. Da quanto.
@@ -334,6 +338,10 @@ impl Throat {
         let inner = !matches!(self.phase, Phase::Dead);
         self.leaves.iter().flat_map(|l| &l.parts).chain(inner.then_some(&self.bolus))
     }
+    /// Quante spinte e quanti nati per spinta.
+    pub fn litter(&self) -> (u8, usize) {
+        LITTER[if self.size < 0.95 { 0 } else if self.size > 1.4 { 2 } else { 1 }]
+    }
     /// Un punto in mezzo a ogni petalo: dove mirare.
     pub fn targets(&self) -> impl Iterator<Item = Vec3> + '_ {
         self.leaves.iter().map(|l| l.parts[0].pose.transform_point(vec3(0.0, 0.45, 0.08) * self.size))
@@ -389,9 +397,12 @@ impl Throat {
         let depth = match self.phase {
             Phase::Rest(_) | Phase::Dead => 1.25,
             Phase::Gulp(u) => 1.25 - 0.80 * (u / GULP).powi(2) - 0.12 * (u * 9.0).sin(),
-            Phase::Gape(u, false) => 0.45 - 1.2 * (u / SPIT).min(1.0),
+            Phase::Gape(u, 0) => 0.45 - 1.2 * (u / SPIT).min(1.0),
             // sputato chi doveva uscire ne resta il sacco, che ricade giù
-            Phase::Gape(u, true) => 0.30 + 0.8 * ((u - SPIT) / (GAPE - SPIT)).clamp(0.0, 1.0),
+            Phase::Gape(u, n) => {
+                let push = (1.0 - (u - SPIT - PUSH * (n - 1) as f32) / PUSH).clamp(0.0, 1.0);
+                0.30 + 0.8 * ((u - SPIT) / (GAPE - SPIT)).clamp(0.0, 1.0) - 0.35 * push * push
+            }
             Phase::Choke(_) => 0.40 + 0.10 * (self.t * 11.0).sin(),
             Phase::Dying(u) => 0.40 + u,
         };
@@ -707,12 +718,12 @@ impl World {
                     out.ev.push(Ev::Sound(Snd::Splat, c, 1.0));
                     out.ev.push(Ev::Sound(Snd::Roar, c, 0.6));
                     self.shake_off(g, out);
-                    Phase::Gape(0.0, false)
+                    Phase::Gape(0.0, 0)
                 }
             }
-            Phase::Gape(t, false) if t + DT > SPIT => {
-                self.birth(g, out);
-                Phase::Gape(t + DT, true)
+            Phase::Gape(t, n) if n < g.litter().0 && t + DT > SPIT + PUSH * n as f32 => {
+                self.birth(g, n, out);
+                Phase::Gape(t + DT, n + 1)
             }
             Phase::Gape(t, s) if t + DT < GAPE => Phase::Gape(t + DT, s),
             Phase::Gape(..) => {
@@ -761,24 +772,26 @@ impl World {
     }
 
     /// Nasce: lo sputa in alto e in avanti, con un arco che finisce davanti al cono.
-    fn birth(&mut self, g: &mut Throat, out: &mut Out) {
-        let (c, dir, size) = (g.center(), g.out, g.size);
+    fn birth(&mut self, g: &mut Throat, n: u8, out: &mut Out) {
+        let (c, size) = (g.center(), g.size);
+        // ogni spinta un po' più di lato, così non si cadono addosso
+        let dir = Quat::from_rotation_y([0.0, 0.55, -0.55][n as usize % 3]) * g.out;
+        let most = g.litter().1;
         let yaw = (-dir.x).atan2(-dir.z);
         let side = dir.cross(Vec3::Y);
         let foot = self.soil.on(c);
         let high = (c.y - foot.y - 0.35).max(0.8);
         if size < 0.95 {
-            for i in 0..2.min(MAX_FLEAS.saturating_sub(self.fleas.len())) {
+            for i in 0..most.min(MAX_FLEAS.saturating_sub(self.fleas.len())) {
                 let s = side * (i as f32 * 2.0 - 1.0);
                 let i = self.spawn_flea(foot + s * 0.35, yaw, Mode::Fight);
                 let v = dir * (3.6 + self.rng.f() * 1.5) + s * 1.6 + Vec3::Y * (3.2 + self.rng.f());
                 self.fleas[i].burst_out(high, v);
             }
         } else {
-            let most = if size > 1.4 { 2 } else { 1 };
             for i in 0..most.min(MAX_FLAYED.saturating_sub(self.pack.len())) {
                 // dalla grande escono in due, uno per lato
-                let s = side * if most == 2 { i as f32 * 1.7 - 0.85 } else { 0.0 };
+                let s = side * (i as f32 - 0.5 * (most - 1) as f32) * 1.7;
                 let mut f = Flayed::new(foot + s, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
                 f.burst_out(high, dir * (4.4 + 0.9 * i as f32) + s * 0.6 + Vec3::Y * 3.4);
                 self.pack.push(f);

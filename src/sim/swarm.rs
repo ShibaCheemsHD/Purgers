@@ -25,8 +25,8 @@ pub const CALM: f32 = 8.0;
 const REST: f32 = 14.0;
 const MAX_PORTALS: usize = 2;
 /// Un portale non genera oltre questi vivi: senza fine sì, ma non tutti insieme.
-pub const MAX_FLEAS: usize = 14;
-pub const MAX_FLAYED: usize = 6;
+pub const MAX_FLEAS: usize = 24;
+pub const MAX_FLAYED: usize = 7;
 /// Secondi tra un'uscita e l'altra.
 const EVERY: f32 = 4.0;
 /// Secondi perché l'anello si ricomponga, dall'uscita dei pezzi all'ultimo incastro.
@@ -206,6 +206,11 @@ fn split(g: &mut Grid) -> [Vec<usize>; PARTS] {
         parts[part_of(slice(g.center(g.cell_of(i))))].push(i);
     }
     parts
+}
+/// Scolpisce il portale prima che serva: farlo in partita ferma tutto per quasi un secondo.
+pub(super) fn warm() {
+    parts();
+    shape();
 }
 /// I dieci pezzi di un anello intatto.
 fn parts() -> &'static Vec<Grid> {
@@ -645,6 +650,15 @@ impl World {
             if way != target && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
+            if f.pos.distance(f.jam.0) > 1.2 || f.held() || !f.mind.aware() {
+                f.jam = (f.pos, 0.0);
+            }
+            f.jam.1 += DT;
+            if f.jam.1 > 3.0 && !f.airborne() && self.props.probe(f.pos, 0.6, 0.1, 0.8).is_some() {
+                let d = flat(way - f.pos).normalize_or(Vec3::X);
+                f.jam = (f.pos, 0.0);
+                f.burst_out(0.05, d * 4.2 + Vec3::Y * 8.0);
+            }
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             match rival {
@@ -711,6 +725,10 @@ impl World {
     fn run_rite(&mut self, out: &mut Out) {
         let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() == 2 && f.mind.aware();
         let count = self.fleas.iter().filter(|f| able(f)).count();
+        // in un nido ci pensano le gole: il segno si incide solo fuori
+        let who = self.players[0].pos;
+        let deep = self.nests.iter().any(|n| n.pure.is_none() && !n.lone() && n.alive() > 0 && n.inside(who) > -8.0);
+        let count = if deep { 0 } else { count };
         let Some(mut rite) = self.rite.take() else {
             let open = self.portals.iter().filter(|p| p.alive).count();
             if count < NEED || open >= MAX_PORTALS {

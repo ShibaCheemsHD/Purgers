@@ -17,6 +17,7 @@ pub mod mind;
 pub mod miracle;
 pub mod model;
 pub mod nest;
+pub mod outpost;
 pub mod path;
 pub mod plan;
 pub mod plow;
@@ -768,9 +769,15 @@ impl World {
             let who = self.nearest(self.pack[i].pos);
             let target = self.players[who].pos;
             let rival = self.rival(self.pack[i].id, self.pack[i].pos);
+            // chi ce l'ha coi suoi gli corre dietro a tutta, e mira dove stanno andando loro
+            let flee = rival.as_ref().map(|r| {
+                let of = |v: Vec3| vec3(v.x, 0.0, v.z);
+                let pack = self.pack.iter().find(|f| f.id == r.id).map(|f| of(f.vel));
+                pack.or_else(|| self.fleas.iter().find(|f| f.id == r.id).map(|f| of(f.vel))).unwrap_or(Vec3::ZERO)
+            });
             let f = &mut self.pack[i];
-            if rival.is_some() {
-                f.order = None;
+            if let Some(v) = flee {
+                (f.order, f.prey, f.haste) = (None, v, 0.9);
             }
             let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
