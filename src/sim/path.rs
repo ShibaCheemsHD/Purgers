@@ -27,12 +27,16 @@ const JUMP: f32 = 3.0;
 const AHEAD: f32 = 7.0;
 
 const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
+/// Le quattro caselle che vengono dopo una: con le loro opposte sono tutte e otto.
+const NEXT: [(i32, i32); 4] = [(1, 0), (0, 1), (1, 1), (-1, 1)];
 
 /// Com'è fatta la zona, casella per casella.
 #[derive(Default, Clone)]
 struct Land {
     high: Vec<f32>,
     steep: Vec<bool>,
+    /// Verso quali delle caselle `NEXT` c'è in mezzo una parete.
+    bars: Vec<u8>,
     /// Quante strutture coprono ogni casella.
     crowd: Vec<u8>,
 }
@@ -86,10 +90,32 @@ fn post() -> &'static Sender<Job> {
 }
 
 impl Land {
+    /// Rilegge una casella e il terreno tra lei e le quattro che la seguono.
+    fn read(&mut self, i: usize, soil: &Soil) {
+        let c = center(i);
+        let wall = |p: Vec3| soil.slope(p).length() > STEEP * 0.95;
+        self.high[i] = soil.at(c);
+        self.steep[i] = wall(c);
+        // una parete bassa può stare tutta tra due centri: a guardare solo quelli sembra una salita
+        self.bars[i] = (0..4).fold(0, |b, k| {
+            let d = vec3(NEXT[k].0 as f32, 0.0, NEXT[k].1 as f32) * CELL;
+            b | (([0.25, 0.5, 0.75].iter().any(|t| wall(c + d * t)) as u8) << k)
+        });
+    }
+    fn barred(&self, a: usize, b: usize) -> bool {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let k = match hi - lo {
+            1 => 0,
+            SIDE => 1,
+            d if d == SIDE + 1 => 2,
+            _ => 3,
+        };
+        self.bars[lo] & 1 << k != 0
+    }
     /// Si passa da `a` alla casella accanto `b`? Quanto costa in più. Giù da una parete ci si butta, su no.
     fn step(&self, a: usize, b: usize, long: f32) -> Option<f32> {
         let rise = self.high[b] - self.high[a];
-        let walk = rise.abs() < STEEP * 0.95 * long && !self.steep[b] && !self.steep[a];
+        let walk = rise.abs() < STEEP * 0.95 * long && !self.steep[b] && !self.steep[a] && !self.barred(a, b);
         let base = if walk {
             0.0
         } else if rise < -0.02 {
@@ -138,12 +164,14 @@ impl Paths {
         if soil.flat() {
             return;
         }
-        let steep = |i| soil.slope(center(i)).length() > STEEP * 0.95;
-        self.land = Arc::new(Land {
-            high: (0..SIDE * SIDE).map(|i| soil.at(center(i))).collect(),
-            steep: (0..SIDE * SIDE).map(steep).collect(),
+        let mut land = Land {
+            high: vec![0.0; SIDE * SIDE],
+            steep: vec![false; SIDE * SIDE],
+            bars: vec![0; SIDE * SIDE],
             crowd: vec![0; SIDE * SIDE],
-        });
+        };
+        (0..SIDE * SIDE).for_each(|i| land.read(i, soil));
+        self.land = Arc::new(land);
     }
     /// Il terreno è cambiato in questo rettangolo mentre si gioca.
     pub fn dig(&mut self, lo: Vec2, hi: Vec2, soil: &Soil) {
@@ -246,13 +274,18 @@ impl Paths {
     }
 
     /// Ci si va dritti, camminando, senza niente in mezzo?
-    fn clear(&self, from: Vec3, to: Vec3) -> bool {
+    pub fn clear(&self, from: Vec3, to: Vec3) -> bool {
+        if self.land.high.is_empty() {
+            return true;
+        }
         let d = flat(to - from);
         let n = (d.length() / 0.35).ceil();
         let Some(mut last) = cell(from) else { return true };
         (1..=n as usize).all(|k| {
             let Some(c) = cell(from + d * (k as f32 / n)) else { return true };
-            let ok = c == last || self.step(last, c, CELL * 1.2).is_some_and(|m| m == 0.0);
+            let slant = c % SIDE != last % SIDE && c / SIDE != last / SIDE;
+            let long = if slant { CELL * 1.414 } else { CELL };
+            let ok = c == last || self.step(last, c, long).is_some_and(|m| m == 0.0);
             last = c;
             ok
         })

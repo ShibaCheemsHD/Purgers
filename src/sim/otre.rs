@@ -38,7 +38,7 @@ const HIGH: f32 = 15.0;
 /// Lo scoppio addosso a chi gioca: raggio, danno al centro.
 const BURST: (f32, f32) = (3.6, 48.0);
 /// L'orda non compare mai più vicina di così a chi gioca.
-const CLOSE: f32 = 30.0;
+const CLOSE: f32 = 58.0;
 /// Le taglie della vescica, da sgonfia a tesa.
 const SIZES: [f32; 5] = [1.0, 1.18, 1.38, 1.60, 1.85];
 const ARMS: usize = 4;
@@ -541,7 +541,7 @@ impl World {
     }
 
     /// Il nido è stato avvisato: dalle uscite più vicine a chi gioca esce un'orda che sa già dove andare.
-    fn answer(&mut self, hive: Vec3, out: &mut Out) {
+    pub(super) fn answer(&mut self, hive: Vec3, out: &mut Out) {
         self.stirred += 1;
         out.ev.push(Ev::Blast(self.soil.on(hive) + Vec3::Y * 4.0));
         out.ev.push(Ev::Sound(Snd::Roar, hive, 2.0));
@@ -562,7 +562,7 @@ impl World {
         let room = FULL.saturating_sub(self.alive() + self.due.len());
         let all = HORDE.0 + HORDE.1;
         // il tempo di arrivare al limite della vista e di girargli attorno
-        let until = self.time + gap(&mouths[mouths.len() - 1]) / 6.0 + 11.0;
+        let until = self.time + gap(&mouths[mouths.len() - 1]) / 6.0 + 14.0;
         self.close = until;
         for i in 0..all.min(room) {
             // mescolati: ogni quattro o cinque pulci uno scorticato
