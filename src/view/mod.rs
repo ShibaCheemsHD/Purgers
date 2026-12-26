@@ -59,7 +59,7 @@ pub struct View {
     warm: Vec<Body>,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
-    ground: Option<Mesh>,
+    ground: Option<Vec<Mesh>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e telai pronti in anticipo: la prima volta costa cara.

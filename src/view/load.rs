@@ -19,7 +19,7 @@ pub struct Baked {
     shapes: HashMap<u32, Shape>,
     known: HashSet<usize>,
     fresh: Vec<Fresh>,
-    ground: Mesh,
+    ground: Vec<Mesh>,
     dirt: Vec<Option<Mesh>>,
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.
@@ -81,9 +81,7 @@ fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
     if quit() {
         return None;
     }
-    let t = std::time::Instant::now();
     let (ground, dirt) = (nest::ground(&sim), nest::tiles(&sim));
-    println!("PASSO terreno {:?} {}", t.elapsed(), ground.indices().map_or(0, |i| i.len()) / 3);
     (!quit()).then_some(Baked { sim, shapes, known, fresh, ground, dirt })
 }
 

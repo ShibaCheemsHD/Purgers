@@ -824,8 +824,8 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
 }
 
 /// Il terreno: rilievo e sabbia li fa lo shader. Dove è piatto basta un riquadro, dove ci sono buche e colline
-/// segue la stessa griglia della simulazione; le pareti ripide sono di roccia, e dove dice `raw` di carne viva.
-pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Mesh {
+/// segue la stessa griglia della simulazione, a zone, così si disegna solo ciò che si vede; le pareti ripide sono di roccia, e dove dice `raw` di carne viva.
+pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<Mesh> {
     let mut b = Buf::default();
     let far = size * 0.5;
     let mut quad = |x0: f32, z0: f32, x1: f32, z1: f32| {
@@ -837,7 +837,7 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Mesh 
     };
     if soil.flat() {
         quad(-far, -far, far, far);
-        return b.mesh().unwrap();
+        return b.mesh().into_iter().collect();
     }
     quad(-far, -far, far, -HALF);
     quad(-far, HALF, far, far);
@@ -869,43 +869,56 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Mesh 
         let deep = r + (f - r) * flesh;
         (p - soil.normal(p) * deep * wall, wall, flesh, deep)
     };
-    let part = rough.len().div_ceil(8).max(1);
+    let zone = |r: &(f32, f32)| ((r.0 / ZONE).floor() as i32, (r.1 / ZONE).floor() as i32);
+    rough.sort_by_key(zone);
     let made: Vec<Buf> = std::thread::scope(|s| {
         let jobs: Vec<_> = rough
-            .chunks(part)
+            .chunk_by(|a, b| zone(a) == zone(b))
             .map(|part| {
                 let carved = &carved;
                 s.spawn(move || {
                     let mut b = Buf::default();
                     for &(x, z) in part {
-                        // dove c'è una parete i punti sono più fitti; al bordo del riquadro tutto torna sulla griglia
-                        let near = (0..(N + 3) * (N + 3)).any(|k| {
-                            let (i, j) = ((k % (N + 3)) as f32 - 1.0, (k / (N + 3)) as f32 - 1.0);
-                            steep(soil.on(vec3(x + i * GRAIN, 0.0, z + j * GRAIN))) > 0.0
-                        });
-                        let (n, step) = if near { (N * DENSE, GRAIN / DENSE as f32) } else { (N, GRAIN) };
-                        let first = b.pos.len() as u32;
-                        for k in 0..(n + 1) * (n + 1) {
-                            let (px, pz) = (x + (k % (n + 1)) as f32 * step, z + (k / (n + 1)) as f32 * step);
-                            let (p, wall, flesh, deep) = carved(px, pz);
-                            let nor = if wall > 0.0 {
-                                let e = 0.07;
-                                let (u, v) = (
-                                    carved(px + e, pz).0 - carved(px - e, pz).0,
-                                    carved(px, pz + e).0 - carved(px, pz - e).0,
-                                );
-                                v.cross(u).normalize_or(Vec3::Y)
-                            } else {
-                                soil.normal(p)
-                            };
-                            let light = 0.5 - (deep - 0.12) * 0.9 * wall;
-                            let mix = [wall * (1.0 - flesh), flesh];
-                            b.vertex(p, nor, [GROUND, ROCK, mat::MUSCLE], mix, light.clamp(0.2, 0.7), 0.0);
-                        }
-                        for k in 0..n * n {
-                            let i = first + (k % n + k / n * (n + 1)) as u32;
-                            let w = n as u32 + 1;
-                            b.idx.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
+                        // dove c'è una parete i punti sono più fitti; al bordo tutto torna sulla griglia
+                        const M: usize = N * DENSE + 1;
+                        let step = GRAIN / DENSE as f32;
+                        let hard: Vec<bool> = (0..(N + 3) * (N + 3))
+                            .map(|k| {
+                                let (i, j) = ((k % (N + 3)) as f32 - 1.0, (k / (N + 3)) as f32 - 1.0);
+                                steep(soil.on(vec3(x + i * GRAIN, 0.0, z + j * GRAIN))) > 0.0
+                            })
+                            .collect();
+                        let mut ids = vec![u32::MAX; M * M];
+                        let mut point = |b: &mut Buf, i: usize, j: usize| {
+                            let id = &mut ids[i + j * M];
+                            if *id == u32::MAX {
+                                let (px, pz) = (x + i as f32 * step, z + j as f32 * step);
+                                let (p, wall, flesh, deep) = carved(px, pz);
+                                let nor = if wall > 0.0 {
+                                    let e = 0.07;
+                                    let u = carved(px + e, pz).0 - carved(px - e, pz).0;
+                                    let v = carved(px, pz + e).0 - carved(px, pz - e).0;
+                                    v.cross(u).normalize_or(Vec3::Y)
+                                } else {
+                                    soil.normal(p)
+                                };
+                                let light = (0.5 - (deep - 0.12) * 0.9 * wall).clamp(0.2, 0.7);
+                                let mix = [wall * (1.0 - flesh), flesh];
+                                *id = b.pos.len() as u32;
+                                b.vertex(p, nor, [GROUND, ROCK, mat::MUSCLE], mix, light, 0.0);
+                            }
+                            *id
+                        };
+                        for k in 0..N * N {
+                            let (i, j) = (k % N, k / N);
+                            let near = (0..16).any(|c| hard[i + c % 4 + (j + c / 4) * (N + 3)]);
+                            let w = if near { 1 } else { DENSE };
+                            for c in 0..(DENSE / w) * (DENSE / w) {
+                                let (i, j) = (i * DENSE + c % DENSE, j * DENSE + c / DENSE);
+                                let v =
+                                    [(i, j), (i, j + w), (i + w, j + w), (i + w, j)].map(|(i, j)| point(&mut b, i, j));
+                                b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| v[k]));
+                            }
                         }
                     }
                     b
@@ -914,11 +927,10 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Mesh 
             .collect();
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
-    for m in made {
-        b.join(m);
-    }
-    b.mesh().unwrap()
+    std::iter::once(b).chain(made).filter_map(Buf::mesh).collect()
 }
+/// Lato di una zona di terreno, in metri.
+const ZONE: f32 = 48.0;
 /// Quante volte più fitti sono i punti su una parete.
 const DENSE: usize = 3;
 
@@ -1013,15 +1025,6 @@ struct Buf {
     idx: Vec<u32>,
 }
 impl Buf {
-    fn join(&mut self, o: Buf) {
-        let first = self.pos.len() as u32;
-        self.pos.extend(o.pos);
-        self.nor.extend(o.nor);
-        self.col.extend(o.col);
-        self.uv.extend(o.uv);
-        self.torn.extend(o.torn);
-        self.idx.extend(o.idx.into_iter().map(|i| i + first));
-    }
     /// Vertice di vetro: qui il colore è un colore vero.
     fn pane(&mut self, p: Vec3, n: Vec3) {
         self.pos.push(p.to_array());
