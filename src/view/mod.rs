@@ -5,6 +5,7 @@ mod dent;
 mod flow;
 mod fx;
 mod hud;
+mod lighten;
 mod load;
 mod mesh;
 mod miracle;

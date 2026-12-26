@@ -1,4 +1,5 @@
 //! Movimento dell'angelo: gambe, busto, ali, e le braccia che vanno a prendere le impugnature dell'arma. Le forme sono in `suit.rs`.
+use super::lighten::lighten;
 use super::tools::{self, Held};
 use super::{Look, Mats, View, mesh, suit};
 use crate::sim::arms::{REFILL, RELOAD};
@@ -139,6 +140,7 @@ pub struct Gait {
 
 fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
     let Some(m) = mesh::build(&g, false) else { return };
+    let m = lighten(m, suit::SLACK);
     let c = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e))).id();
     if !shadow {
         cmd.entity(c).insert(NotShadowCaster);
@@ -148,6 +150,11 @@ fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mat
 pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats: &Mats) {
     let root = cmd.spawn((Angel(player), Transform::default(), Visibility::default())).id();
     let mut at = std::collections::HashMap::new();
+    // i pezzi si scolpiscono tutti insieme, uno per processore
+    let mut made: Vec<Option<Mesh>> = std::thread::scope(|s| {
+        let jobs = LIMBS.map(|(l, _)| s.spawn(move || Some(lighten(mesh::build(&suit::limb(l), false)?, suit::SLACK))));
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
     for (l, _) in LIMBS {
         let parent = match l {
             Limb::Body | Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => root,
@@ -157,7 +164,9 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
             _ => at[&(Limb::Body as u8)],
         };
         let e = cmd.spawn((l, Transform::from_translation(seat(l)), Visibility::default(), ChildOf(parent))).id();
-        attach(cmd, e, suit::limb(l), meshes, mats, true);
+        if let Some(m) = made.remove(0) {
+            cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e)));
+        }
         at.insert(l as u8, e);
     }
     let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();

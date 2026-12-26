@@ -612,11 +612,11 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
         if left { (vec3(-hi.x, lo.y, lo.z), vec3(-lo.x, hi.y, hi.z), v) } else { (lo, hi, v) }
     };
     match l {
-        Body => (vec3(-0.42, -0.30, -0.36), vec3(0.42, 0.68, 0.40), 0.013),
+        Body => (vec3(-0.42, -0.30, -0.36), vec3(0.42, 0.68, 0.40), 0.0145),
         Head => (vec3(-0.23, -0.09, -0.24), vec3(0.23, 0.42, 0.24), 0.010),
         Eye => (vec3(-0.08, -0.08, -0.08), vec3(0.08, 0.08, 0.08), 0.008),
         Halo => (vec3(-0.30, -0.05, -0.30), vec3(0.30, 0.05, 0.30), 0.010),
-        Wheel => (vec3(-0.36, -0.06, -0.36), vec3(0.36, 0.06, 0.36), 0.010),
+        Wheel => (vec3(-0.36, -0.06, -0.36), vec3(0.36, 0.06, 0.36), 0.0115),
         Tail => (vec3(-0.24, -0.58, -0.10), vec3(0.24, 0.04, 0.10), 0.011),
         ArmL | ArmR => side(vec3(-0.15, -0.40, -0.24), vec3(0.29, 0.23, 0.25), 0.012, l == ArmL),
         ForeL | ForeR => (vec3(-0.15, -0.29, -0.15), vec3(0.15, 0.11, 0.18), 0.011),
@@ -625,11 +625,13 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
         ShinL | ShinR => (vec3(-0.17, -0.45, -0.18), vec3(0.17, 0.13, 0.19), 0.012),
         FootL | FootR => (vec3(-0.14, -0.15, -0.27), vec3(0.14, 0.11, 0.16), 0.012),
         WingL | WingR => side(vec3(-0.12, -0.54, -0.07), vec3(0.42, 0.24, 0.11), 0.012, l == WingL),
-        TipL | TipR => side(vec3(-0.08, -0.72, -0.09), vec3(1.18, 0.11, 0.05), 0.013, l == TipL),
+        TipL | TipR => side(vec3(-0.08, -0.72, -0.09), vec3(1.18, 0.11, 0.05), 0.0145, l == TipL),
         CrestL | CrestR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.58, 0.06), 0.012, l == CrestL),
         HemL | HemR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.74, 0.06), 0.012, l == HemL),
     }
 }
+/// Di quanto si può spostare la superficie alleggerendola, in metri.
+pub const SLACK: f32 = 0.0016;
 /// Modello di un pezzo.
 pub fn limb(l: Limb) -> Grid {
     let (lo, hi, v) = bounds(l);
@@ -657,4 +659,22 @@ fn ogni_pezzo_e_intero_e_ci_sta() {
             }
         }
     }
+}
+
+#[test]
+fn peso_del_modello() {
+    let t = std::time::Instant::now();
+    let (mut before, mut sum, mut verts) = (0, 0, 0);
+    for (l, _) in super::angel::LIMBS {
+        let m = super::mesh::build(&limb(l), false).unwrap();
+        let a = m.indices().unwrap().len() / 3;
+        let m = super::lighten::lighten(m, SLACK);
+        let b = m.indices().unwrap().len() / 3;
+        println!("{l:?} {a} -> {b}");
+        before += a;
+        sum += b;
+        verts += m.count_vertices();
+    }
+    println!("in tutto {before} -> {sum} triangoli, {verts} vertici, {:?}", t.elapsed());
+    assert!(sum < 500_000, "{sum} triangoli");
 }
