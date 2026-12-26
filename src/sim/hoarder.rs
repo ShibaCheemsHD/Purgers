@@ -143,8 +143,8 @@ fn hide(p: Vec3, d: f32, sole: f32) -> (u8, f32) {
     } else if p.y < sole && d > -0.07 {
         mat::SINEW
     } else {
-        // le pieghe sono tese e chiare in cima, scure in fondo
-        meat(d, -fold, 0.004 + 0.016 * (a * 5.0 + p.z * 4.0).sin().max(0.0), mat::MUSCLE)
+        // tendini sottili in cima alle fibre, a tratti; mai a chiazze
+        meat(d, -vein, 0.05 * (a * 3.0 + p.z * 6.0).sin().max(0.0), mat::MUSCLE)
     };
     (m, d)
 }
