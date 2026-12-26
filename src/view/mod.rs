@@ -4,6 +4,7 @@ mod bench;
 mod burst;
 mod chart;
 mod crowd;
+mod day;
 mod dent;
 mod flow;
 mod forge;
@@ -112,7 +113,7 @@ struct Part {
 impl Part {
     /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
     fn dark(&self, small: bool) -> Option<Handle<Mesh>> {
-        (!small || self.level < 3).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
+        (!small || self.level < 4).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
     }
     /// Mette alle entità la versione scelta.
     fn wear(&self, cmd: &mut Commands, small: bool) {
@@ -291,6 +292,7 @@ impl Plugin for ViewPlugin {
             Startup,
             (
                 setup,
+                day::setup,
                 style::setup,
                 fx::setup,
                 burst::setup,
@@ -306,16 +308,16 @@ impl Plugin for ViewPlugin {
                 .chain(),
         )
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_plugins(pace::plugin)
+        .add_plugins((pace::plugin, day::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
             Update,
             (
-                (opts::apply, opts::detail, style::switch, style::wear, scene::dress, scene::mini).chain(),
+                (opts::apply, opts::detail, style::switch, day::run, style::wear, scene::dress, scene::mini).chain(),
                 plunge,
                 camera,
-                (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
+                (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
@@ -387,8 +389,8 @@ fn setup(
         },
         CascadeShadowConfigBuilder {
             num_cascades: 3,
-            first_cascade_far_bound: 9.0,
-            maximum_distance: 45.0,
+            first_cascade_far_bound: 10.0,
+            maximum_distance: 90.0,
             ..default()
         }
         .build(),
@@ -399,7 +401,7 @@ fn setup(
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
     cmd.spawn((
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
-        MeshMaterial3d(skies.add(Sky { haze: Vec4::ZERO })),
+        MeshMaterial3d(skies.add(Sky::default())),
         NotShadowCaster,
     ));
     cmd.insert_resource(m);
@@ -664,12 +666,15 @@ fn camera(
     }
 }
 
-/// Oltre questi metri la nebbia ha già coperto tutto: ne passa meno di un trecentesimo.
-const SIGHT: f32 = 58.0;
+/// Oltre questi metri la nebbia ha già coperto tutto. Le cose piccole spariscono prima.
+const SIGHT: f32 = 170.0;
 
 /// Ciò che si disegna solo entro questi metri.
 pub fn within(far: f32) -> VisibilityRange {
-    VisibilityRange { start_margin: 0.0..0.0, end_margin: far..far, use_aabb: true }
+    between(0.0, far)
+}
+pub fn between(near: f32, far: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: near..near, end_margin: far..far, use_aabb: true }
 }
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
@@ -732,7 +737,7 @@ fn sync(
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
-            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT.min(35.0 + r * 90.0) + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;

@@ -192,6 +192,10 @@ impl Flow {
     pub fn title(&self) -> String {
         format!("Zona {:04}", self.zone.seed % 10_000)
     }
+    /// Che cielo ci si trova.
+    pub fn sky(&self) -> String {
+        super::day::Day::roll(self.zone.seed).name()
+    }
 }
 
 fn home(view: &mut View, look: &mut Look) {

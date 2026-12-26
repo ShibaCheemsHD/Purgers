@@ -507,7 +507,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (look == 6) { bent = normalize(n + push * 0.7); }
     if (look == 7) {
         // a fasce nette anche un rilievo minuscolo cambia colore: da lontano si spiana
-        let calm = mix(1.0, select(0.45, 0.12, ids.x == GROUND) * (1.0 - smoothstep(6.0, 22.0, distance(in.world_position.xyz, view.world_position))), mood.lit.x);
+        let calm = mix(1.0, select(0.45, 0.12, ids.x == GROUND) * (1.0 - smoothstep(6.0, 22.0, distance(in.world_position.xyz, view.world_position))), step(0.9, mood.lit.x));
         bent = normalize(n + push * 0.55 * (1.0 - swell) * calm);
     }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
@@ -584,14 +584,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let tone = floor(x) + smoothstep(0.22, 0.78, fract(x));
             let steps = exp2(mix(x, tone, 0.75) / 1.25);
             c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (1.0 + 0.16 * hand);
-            if (mood.lit.x > 0.0) { c = scale(x, hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, 0.45), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
+            if (mood.lit.x > 0.9) { c = scale(x, hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, 0.45), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
-            if (mood.lit.x > 0.0) {
+            if (mood.lit.x > 0.9) {
                 // il lucido è una macchia netta della tinta chiara di quella materia, mai bianca; a terra appena un segno
                 let shine = smoothstep(0.86, 0.90, r.y) * gloss * mix(1.0, 0.25, smoothstep(0.6, 0.85, abs(normalize(in.world_normal).y)));
                 c = mix(c, high * clamp(steps, 0.0, 1.6), shine * 0.55);
             } else {
-                c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * 0.35;
+                c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * mood.lit.x;
             }
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
