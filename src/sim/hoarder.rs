@@ -5,6 +5,7 @@
 //! Ogni pezzo resta della sua materia e si rompe come quella: vedi `matter`. Il fuoco scioglie anche la colla.
 //! Spogliato fa l'eccezione alla regola della specie: scappa a cercare altra roba. Se non ce n'è, torna ad avanzare.
 use super::flayed::{along, bend, damp, flat, meat, rows, strands};
+use super::gait::{self, Ache, Step, dice, drift};
 use super::matter::{self, Break};
 use super::model::{self, add, blend, boil, cap, disc, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
@@ -411,6 +412,7 @@ struct Hand {
     at: Vec3,
     from: Vec3,
     up: bool,
+    step: Step,
 }
 
 pub struct Hoarder {
@@ -419,6 +421,9 @@ pub struct Hoarder {
     /// Pezzo in mano: braccio, posto a cui è destinato, posa in cui stava.
     held: Option<(usize, usize, Pose, Slab)>,
     hands: [Hand; 2],
+    /// Dove gli fa male, braccio per braccio, e quante cose ha già fatto.
+    ache: Ache<2>,
+    nth: u32,
     pub pos: Vec3,
     pub yaw: f32,
     /// Verso di ventre e coda: seguono il petto in ritardo.
@@ -488,6 +493,8 @@ impl Hoarder {
             slabs: Default::default(),
             held: None,
             hands: Default::default(),
+            ache: Ache::default(),
+            nth: 0,
             pos,
             yaw,
             trail: [yaw; 2],
@@ -523,7 +530,7 @@ impl Hoarder {
         };
         for k in 0..2 {
             let at = h.stand(k);
-            h.hands[k] = Hand { at, from: at, up: false };
+            h.hands[k] = Hand { at, from: at, ..Default::default() };
         }
         h.place();
         h.bodies_mut().for_each(|b| b.prev = b.pose);
@@ -571,6 +578,7 @@ impl Hoarder {
     fn set(&mut self, a: Act) {
         self.act = a;
         self.t = 0.0;
+        self.nth += 1;
     }
     /// Avverte, se non ha altro per le mani.
     pub fn warn(&mut self) -> bool {
@@ -792,7 +800,10 @@ impl Hoarder {
         self.pool -= shot.force * 0.004;
         if let Bit::Up(k) | Bit::Fore(k) = bit {
             self.hands[k].at += flat(dir) * 0.08 * shot.force.powf(0.6);
+            self.ache.hurt(k, 0.16 * shot.force.powf(0.6));
         }
+        let local = Quat::from_rotation_y(-self.yaw) * (at - self.center());
+        self.ache.body(vec2(local.x, -local.z), 0.10 * shot.force.powf(0.6));
         self.shed(dir, shot.force, rng, out);
     }
 
@@ -1331,6 +1342,19 @@ impl Hoarder {
         let time = self.t + self.seed;
         let mut high = TALL - 0.08 * full + 0.09 * step.sin().abs() * go;
         let mut tilt = vec2(step.cos() * 0.09 * go, 0.05 + 0.05 * (step * 2.0).cos() * go);
+        // zoppica: sul braccio che duole pesa meno, e il corpo si ritrae dalla ferita
+        for k in 0..2 {
+            let pain = self.ache.limb[k];
+            if !self.hands[k].up {
+                tilt.x += side(k) * 0.13 * pain;
+                high -= 0.05 * pain;
+            }
+        }
+        tilt += self.ache.side * vec2(0.10, 0.07);
+        tilt += vec2(drift(time * 0.8, 1.0), drift(time * 0.6, 4.0)) * 0.045 * (1.0 - go);
+        let weak = (0.45 - self.pool).max(0.0);
+        tilt += vec2(drift(time * 24.0, 2.0), drift(time * 21.0, 6.0)) * 0.09 * weak;
+        high -= 0.18 * weak;
         let gone = self.has_arm(1) as i32 as f32 - self.has_arm(0) as i32 as f32;
         tilt.x += gone * 0.22;
         if self.arms() == 0 {
@@ -1400,9 +1424,17 @@ impl Hoarder {
         let chest = Pose::from_parts(self.center(), self.spin());
         let lead = self.vel * (0.25 / rate.max(0.8));
         let time = self.t + self.seed;
+        let whole = [0, 1].map(|k| self.has_arm(k) as i32 as f32);
+        self.ache.heal(|k| whole[k], dt);
+        let (id, nth) = (self.id, self.nth);
+        let rate = if speed > 0.3 { rate } else { 0.0 };
         for k in 0..2 {
             let s = side(k);
-            let rest = self.stand(k);
+            let pain = self.ache.limb[k];
+            let d = |what: u32| dice(id, k, nth, 10 + what);
+            let loose = vec3(d(0) * 0.12, d(1) * 0.10, d(2) * 0.12);
+            // il braccio ferito lo tiene più vicino
+            let rest = self.stand(k).lerp(self.pos, 0.18 * pain);
             let free = match self.act {
                 Act::Reach(j) if j == k => {
                     let at = self.loot.map_or(rest, |l| l.1);
@@ -1425,31 +1457,39 @@ impl Hoarder {
                     Some((down.lerp(chest.transform_point(vec3(s * 0.62, 0.75, -0.55)), up), 24.0))
                 }
                 Act::Slam { .. } if self.t < HEAVE + 0.06 => {
-                    Some((chest.transform_point(vec3(s * 0.40, 1.15, -0.30 + 0.3 * self.t)), 12.0))
+                    Some((chest.transform_point(vec3(s * 0.40, 1.15, -0.30 + 0.3 * self.t) + loose), 11.0 + 3.0 * d(3)))
                 }
                 Act::Slam { .. } if self.t < HEAVE + 0.50 => {
                     let d = flat(player - self.pos).length().clamp(1.1, 1.5);
-                    Some((self.pos + q * vec3(s * 0.26, 0.02, -d), 34.0))
+                    let (x, z) = (dice(id, k, nth, 20) * 0.10, dice(id, k, nth, 21) * 0.12);
+                    Some((self.pos + q * vec3(s * 0.26 + x, 0.02, z - d), 34.0))
                 }
                 Act::Slump(_) => Some((rest + q * vec3(s * 0.25, 0.0, 0.1 * (time * 12.0 + s).sin()), 9.0)),
                 _ => None,
             };
+            let turn = (self.phase - k as f32 * 0.5).rem_euclid(1.0) < 0.5;
+            let away = flat(self.hands[k].at - rest).length() / 0.85;
+            let alone = self.hands[1 - k].up;
             let hand = &mut self.hands[k];
             if let Some((p, pull)) = free {
+                hand.step.busy();
                 hand.at += (p - hand.at) * damp(pull, dt);
                 hand.up = true;
                 hand.from = hand.at;
                 continue;
             }
-            let u = (self.phase - k as f32 * 0.5).rem_euclid(1.0) * 2.0;
-            if u < 1.0 && rate > 0.0 {
+            // mai tutte e due le nocche in aria, se non è il loro turno
+            let off = if alone { away.min(0.9) } else { away };
+            let air = hand.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
+            let stray = q * vec3(hand.step.stray.x, 0.0, hand.step.stray.y) * 0.13;
+            if let Some(u) = air {
                 if !hand.up {
                     hand.up = true;
                     hand.from = hand.at;
                 }
                 let e = 1.0 - (1.0 - u).powf(2.2);
-                hand.at = hand.from.lerp(rest + lead, e);
-                hand.at.y = (hand.from.y + (rest.y - hand.from.y) * e) + (u * PI).sin() * 0.30;
+                hand.at = hand.from.lerp(rest + lead + stray, e);
+                hand.at.y = (hand.from.y + (rest.y - hand.from.y) * e) + (u * PI).sin() * 0.30 * hand.step.lift;
             } else {
                 if hand.up {
                     hand.up = false;
@@ -1682,7 +1722,16 @@ impl World {
     /// Un colpo da un punto qualunque contro il primo rigattiere che incontra, per test e prove automatiche.
     pub fn test_shot(&mut self, o: Vec3, d: Vec3, shot: &Shot) -> Option<Hit> {
         let hits = self.hoard.iter().enumerate().filter_map(|(i, h)| h.raycast(o, d, 20.0).map(|r| (i, r)));
-        let (i, (t, hit, ..)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let Some((i, (t, hit, ..))) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0)) else {
+            // nessun Rigattiere sulla linea: tocca allo scorticato più vicino
+            let hits = self.pack.iter().enumerate().filter_map(|(i, f)| f.raycast(o, d, 20.0).map(|r| (i, r)));
+            let (i, (t, hit, ..)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+            let mut out = Out::default();
+            self.pack[i].damage(hit, o + d * t, d, shot, &mut self.rng, &mut out);
+            self.absorb(&mut out);
+            self.ev.append(&mut out.ev);
+            return None;
+        };
         let mut out = Out::default();
         self.hoard[i].damage(hit, o + d * t, d, shot, &mut self.rng, &mut out);
         self.absorb(&mut out);
