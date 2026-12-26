@@ -1,14 +1,16 @@
 //! Come si muove l'angelo: una corazza pesante che cammina. Qui ci sono solo conti, niente Bevy: da ciò che dice la
 //! simulazione esce la posa di ogni pezzo, così i test possono guardarla senza aprire una finestra.
 //!
-//! Tre regole. Il peso: tutto parte e si ferma in ritardo, su molle. I piedi: a terra restano dove hanno appoggiato.
-//! Le braccia: prima si spinge fuori dal busto ciò che le mani tengono, poi il gomito gira finché sta fuori anche lui.
+//! Il passo parte da persone vere (`human.rs`); la corazza ci mette il peso. I piedi: a terra restano dove hanno appoggiato,
+//! qualunque cosa faccia il corpo. Il corpo: bacino, vita e petto girano ognuno per conto suo. Le piastre: ognuna pende dal
+//! suo cardine, il corpo la spinge, il peso la fa ricadere, e a fine corsa sbatte. Le braccia: prima si spinge fuori dal busto ciò che le mani tengono, poi il gomito gira finché sta fuori anche lui.
 use super::angel::{Limb, seat};
-use super::suit::{self, ANKLE, ARM, LEG, PALM, THICK};
+use super::human;
+use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
 use super::tools::{self, Moves};
 use crate::sim::arms::{self, SWAP};
 use crate::sim::miracle::{ROLES, Role};
-use crate::sim::{Arm, Player, RUN, WALK, wrap};
+use crate::sim::{Arm, CREEP, Player, RUN, WALK, wrap};
 use bevy::math::{EulerRot, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use bevy::prelude::Transform;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -29,7 +31,19 @@ pub struct Cue<'a> {
 
 /// La posa di un fotogramma, nello spazio dell'angelo (piedi nell'origine, sguardo verso -z).
 pub struct Pose {
+    pub hips: Transform,
+    pub waist: Transform,
     pub chest: Transform,
+    /// Quanto sono piegate le dita dei piedi.
+    pub toes: [f32; 2],
+    /// Gomitiere, nello spazio del busto, e ginocchiere.
+    pub elbows: [Transform; 2],
+    pub knees: [Transform; 2],
+    /// Spallacci, nello spazio del busto; scarselloni, nello spazio del bacino.
+    pub pads: [Transform; 2],
+    pub tassets: [Transform; 2],
+    /// La testa sospesa: quanto è rimasta indietro.
+    pub crown: Vec3,
     /// Quanto il busto è girato rispetto allo sguardo.
     pub face: f32,
     /// Destra e sinistra: coscia, tibia, piede.
@@ -49,6 +63,7 @@ pub struct Pose {
     pub beat: f32,
     pub sway: f32,
     pub cloth: Vec2,
+    pub train: f32,
     pub apron: [[f32; 2]; 2],
     pub censer: Vec2,
     /// Ritardo dell'arma, anche in prima persona: spostamento e giro.
@@ -86,18 +101,44 @@ where
 /// Quanta parte dello sguardo in alto o in basso la fa il busto.
 const NOD: f32 = 0.32;
 
-/// Un piede fermo: dove appoggia nel mondo, e il passetto con cui si sposta.
-#[derive(Clone, Copy)]
-struct Plant {
+/// Un piede nel mondo.
+#[derive(Clone, Copy, Default)]
+struct Foot {
+    /// Dove sta la caviglia col piede piatto a terra, e dove guarda la punta.
     at: Vec3,
     yaw: f32,
-    from: (Vec3, f32),
-    /// 1 = appoggiato.
-    t: f32,
+    /// In volo: da dove è partito (caviglia, giro, inclinazione, dita), e a che punto è, 0..1. Fermo se `None`.
+    air: Option<(Vec3, f32, f32, f32, f32)>,
+    /// Aspetta il suo turno: il primo passo lo fa l'altro.
+    wait: bool,
+    /// Com'è adesso: caviglia nel mondo, inclinazione (positiva con la punta in su), dita.
+    now: (Vec3, f32, f32),
 }
-impl Default for Plant {
-    fn default() -> Plant {
-        Plant { at: Vec3::ZERO, yaw: 0.0, from: (Vec3::ZERO, 0.0), t: 1.0 }
+
+/// Una piastra appesa a un cardine: il corpo la spinge da sotto, il peso la fa ricadere, e quando tocca sbatte.
+#[derive(Clone, Copy, Default)]
+struct Plate {
+    x: f32,
+    v: f32,
+}
+impl Plate {
+    /// `floor` = dove il corpo la ferma, `fall` = quanto la tira giù (radianti al secondo, al secondo), `drag` = attrito.
+    fn hang(&mut self, floor: f32, top: f32, fall: f32, drag: f32, dt: f32) -> f32 {
+        let n = (dt / 0.006).ceil().max(1.0);
+        let h = dt / n;
+        for _ in 0..n as i32 {
+            self.v -= (fall * (self.x - floor + 0.25).clamp(0.25, 1.0) + self.v * drag) * h;
+            self.x += self.v * h;
+            if self.x < floor {
+                // ferro su ferro: rimbalza poco, e prende la spinta di ciò che la solleva
+                self.x = floor;
+                self.v = (-self.v * 0.34).max(0.0);
+            }
+            if self.x > top {
+                (self.x, self.v) = (top, -self.v.abs() * 0.2);
+            }
+        }
+        self.x
     }
 }
 
@@ -130,8 +171,32 @@ pub struct Gait {
     held: Arm,
     old: Arm,
     swap: f32,
-    plant: [Plant; 2],
-    down: [bool; 2],
+    feet: [Foot; 2],
+    /// Sta frenando: il passo in corso diventa quello che ferma il corpo.
+    halt: bool,
+    brace: f32,
+    /// Il corpo deve ancora passare sopra il piede che lo ferma; poi, quanto manca prima di riallineare i piedi.
+    owed: bool,
+    haste: f32,
+    /// Quanto è piantato per sparare.
+    dig: f32,
+    /// Quale piede sta avanti da fermo: 1 = sinistro, -1 = destro.
+    lead: f32,
+    settle: f32,
+    /// Accelerazione del corpo, addolcita, e velocità del bacino del fotogramma prima, nello spazio dell'angelo.
+    rush: Vec3,
+    hip: Vec3,
+    hipv: Vec3,
+    pelvis: Spring<Vec3>,
+    /// Torsione del busto sotto un colpo.
+    twist: Spring<f32>,
+    crown: Spring<Vec3>,
+    pads: [[Plate; 2]; 2],
+    tassets: [Plate; 2],
+    train: Spring<f32>,
+    /// Vita del fotogramma prima, e quanto è stata colpita ogni gamba.
+    hp: f32,
+    sore: [f32; 2],
     /// Mano sinistra libera dall'arma.
     loose: f32,
     raised: f32,
@@ -286,28 +351,30 @@ fn on(k: usize, n: usize) -> f32 {
 
 // ------------------------------------------------------------------------ passo
 
-/// Dov'è un piede nel passo: `u` 0..1 nel ciclo, `duty` quanta parte del ciclo sta a terra, `cover` quanto terreno copre.
-/// Restituisce avanzamento (positivo in avanti), alzata della caviglia, inclinazione (positiva: punta in su).
-fn step(u: f32, duty: f32, cover: f32, lift: f32) -> (f32, f32, f32) {
-    const TOE: f32 = 0.70;
-    const HEEL: f32 = 0.26;
-    if u < duty {
-        // tallone, pianta, poi il tallone si stacca e spinge la punta
-        let s = u / duty;
-        let push = span(s, 0.60, 1.0);
-        let tilt = HEEL * (1.0 - span(s, 0.0, 0.22)) - TOE * push;
-        return (cover * (0.5 - s) + push * 0.035, (push * TOE).sin() * 0.15, tilt);
-    }
-    let v = (u - duty) / (1.0 - duty);
-    let e = span(v, 0.0, 0.94);
-    let up = (v * PI).sin();
-    let tilt = mix(-TOE, HEEL, span(v, 0.25, 0.95)) - 0.25 * (v * PI * 2.0).sin().max(0.0);
-    (cover * (e - 0.5) + 0.035 * (1.0 - e), up * lift * (1.25 - 0.5 * v) + TOE.sin() * 0.15 * (1.0 - v).powi(2), tilt)
+/// Mezza lunghezza di una gamba tesa: le misure di `human.rs` sono in gambe.
+const LIMB: f32 = LEG.0 + LEG.1;
+/// Dove sta il tallone rispetto alla caviglia, e dove il piede si piega.
+const HEEL: Vec3 = vec3(0.0, -ANKLE, 0.085);
+const JOINT: Vec3 = vec3(0.0, -ANKLE, -BALL);
+/// Di quanto si sposta la caviglia se il piede piatto si inclina di `tilt`: col tallone a terra gira sul tallone, con la
+/// punta a terra gira dove si piegano le dita.
+fn pivot(tilt: f32) -> Vec3 {
+    let c = if tilt > 0.0 { HEEL } else { JOINT };
+    c - Quat::from_rotation_x(tilt) * c
 }
-
 /// Dove stanno i piedi da fermo; `side` 1 = destro. `lunge` apre l'affondo.
-fn stand(side: f32, lunge: f32) -> Vec3 {
-    vec3((0.265 + 0.05 * lunge.abs()) * side, 0.0, 0.10 * side + lunge * side * 0.26)
+/// `dig` è quanto si è piantato per reggere il rinculo.
+fn stand(side: f32, lead: f32, lunge: f32, dig: f32) -> Vec3 {
+    let long = 0.085 + 0.175 * dig;
+    vec3((0.235 + 0.05 * lunge.abs() + 0.035 * dig) * side, 0.0, long * side * lead + 0.02 + 0.13 * dig + lunge * side * 0.26)
+}
+/// Cadenza e apertura del passo a ogni velocità: quanta parte del ciclo un piede sta a terra, quanta strada fa il corpo
+/// intanto, e quanto somiglia a una corsa (0 passo, 1 corsetta, 2 corsa).
+fn pace(sp: f32) -> (f32, f32, f32) {
+    let (a, b) = (span(sp, CREEP, WALK), span(sp, WALK, RUN));
+    let duty = mix(mix(0.57, 0.46, a), 0.30, b);
+    let cover = mix(mix(0.84, 0.95, a), 1.02, b) * (0.35 + 0.65 * (sp / CREEP).min(1.0));
+    (duty, cover, mix(0.42 * a, 1.75, b))
 }
 
 impl Gait {
@@ -315,14 +382,15 @@ impl Gait {
         let (p, dt, now) = (c.p, c.dt.clamp(1e-4, 0.05), c.now);
         let k = &p.kit;
         let ease = |k: f32| 1.0 - (-k * dt).exp();
-        if !self.on || self.plant[0].at.distance(c.at) > 6.0 {
+        if !self.on || self.feet[0].at.distance(c.at) > 6.0 {
             // appena arrivato, o spostato di colpo: i piedi ripartono da qui
             (self.on, self.yaw, self.was, self.held, self.old) = (true, c.yaw, p.vel, c.arm, c.arm);
-            (self.swap, self.idle, self.shot) = (9.0, 0.0, p.since_shot);
+            (self.swap, self.idle, self.shot, self.hp) = (9.0, 0.0, p.since_shot, p.hp);
             self.loose = (c.arm != Arm::Boiler) as i32 as f32;
-            for (i, f) in self.plant.iter_mut().enumerate() {
-                let at = c.at + Quat::from_rotation_y(c.yaw) * stand(1.0 - 2.0 * i as f32, 0.0);
-                *f = Plant { at, yaw: c.yaw, from: (at, c.yaw), t: 1.0 };
+            self.lead = 1.0;
+            for (i, f) in self.feet.iter_mut().enumerate() {
+                let at = c.at + Quat::from_rotation_y(c.yaw) * stand(1.0 - 2.0 * i as f32, 1.0, 0.0, 0.0) + Vec3::Y * ANKLE;
+                *f = Foot { at, yaw: c.yaw, now: (at, 0.0, 0.0), ..Default::default() };
             }
         }
         let mut steps = vec![];
@@ -342,10 +410,29 @@ impl Gait {
         self.hurt = p.since_hurt;
         let shot = p.since_shot < self.shot;
         self.shot = p.since_shot;
+        // i colpi presi: da dove, quanto forti
+        let lost = (self.hp - p.hp).max(0.0);
+        self.hp = p.hp;
         if hit {
-            let d = vec2(push.x, push.z).clamp_length_max(5.0);
-            self.flinch.v += vec2(d.x, d.y) * 1.1 + vec2((now * 37.0).sin(), 1.0) * 1.2;
+            let from = home * p.bite;
+            let hard = (lost / 22.0).clamp(0.30, 1.25);
+            // il busto va via dal colpo, e la spalla più vicina resta indietro
+            self.flinch.v += vec2(-from.x, -from.z) * 5.2 * hard;
+            let near = if from.x.abs() > 0.25 { from.x.signum() } else { (now * 37.0).sin().signum() };
+            self.twist.v += near * (if from.z < 0.0 { -1.0 } else { 1.0 }) * 5.0 * hard;
+            self.pelvis.v -= from * 1.05 * hard;
+            self.squash.v -= 0.95 * hard;
+            self.heft.v += vec3(-from.x * 0.7, -0.9, -from.z * 0.6) * hard;
+            self.crown.v -= from * 1.6 * hard - Vec3::Y * 0.5 * hard;
+            for (n, pads) in self.pads.iter_mut().enumerate() {
+                pads[0].v += (3.0 + 4.0 * hard) * if (n == 0) == (near > 0.0) { 1.3 } else { 0.7 };
+            }
+            self.sore[(near < 0.0) as usize] += hard;
         }
+        let hurt = 1.0 - span(p.hp, 22.0, 62.0);
+        self.sore = self.sore.map(|s| if p.hp > 85.0 { s * (1.0 - ease(1.5)) } else { s });
+        // la gamba che ha preso di più è quella che zoppica
+        let lame = (self.sore[1] > self.sore[0]) as usize;
         if c.arm != self.held {
             // dal punto in cui è arrivato il cambio: chi scorre in fretta le armi non riparte da capo
             if self.swap > SWAP * 0.42 {
@@ -367,8 +454,8 @@ impl Gait {
         self.fall = if up > 0.0 { p.vel.y } else { 0.0 };
         if up == 0.0 && fall < -2.5 {
             // atterra: le gambe incassano, e l'arma scende dopo
-            self.squash.v -= (-fall * 0.17).min(1.7);
-            self.heft.v.y -= (-fall * 0.12).min(1.2);
+            self.squash.v -= (-fall * 0.24).min(2.3);
+            self.heft.v.y -= (-fall * 0.16).min(1.5);
             steps.push((c.at, (-fall * 0.35).min(3.0)));
         }
         let aiming = p.aim || p.since_shot < 1.5 || k.press > 0.5 || work;
@@ -383,6 +470,7 @@ impl Gait {
         } else {
             0.35
         };
+        let was_ready = self.ready;
         self.ready += (want - self.ready)
             * ease(if shot {
                 40.0
@@ -391,6 +479,19 @@ impl Gait {
             } else {
                 4.5
             });
+        if shot && was_ready < 0.75 {
+            // l'arma sale di colpo: il peso arriva alle spalle e le ginocchia lo prendono
+            self.heft.v.y += 0.55;
+            self.squash.v -= 0.70;
+            self.lean.v.x -= 0.9;
+        }
+        let fires = !blade && p.since_shot < if shown == Arm::Boiler { 0.9 } else { 0.6 };
+        self.dig += (fires as i32 as f32 - self.dig) * ease(if fires { 14.0 } else { 3.0 });
+        if fires && p.since_shot < 0.1 {
+            // col primo colpo torna alla guardia: piede sinistro avanti, spalla destra dietro
+            self.lead = 1.0;
+        }
+        let dig = self.dig * (1.0 - air);
         let (ready, run) = (self.ready, self.run);
         let calm = sp < 0.2 && up == 0.0 && spin.abs() < 0.002 && !aiming && p.halo.open.is_none() && self.swap > 1.0;
         self.idle = if calm { self.idle + dt } else { 0.0 };
@@ -399,58 +500,231 @@ impl Gait {
         let bored = if self.idle > 3.0 { span(turnip, 0.0, 0.5) * (1.0 - span(turnip, 2.4, 3.1)) } else { 0.0 };
         let quirk = |n: i32| if which == n { bored } else { 0.0 };
 
-        // ---- passo: la cadenza è lenta e quasi costante, a cambiare è quanto terreno copre
-        let fast = span(sp, 2.1, WALK) * 0.5 + span(sp, WALK, RUN) * 0.5;
-        let (duty, cover) = if fast < 0.5 {
-            (mix(0.52, 0.38, fast * 2.0), mix(0.68, 0.80, fast * 2.0))
-        } else {
-            (mix(0.38, 0.29, fast * 2.0 - 1.0), mix(0.80, 0.90, fast * 2.0 - 1.0))
-        };
-        let cover = cover * (0.30 + 0.70 * (sp / 2.1).min(1.0));
+        // ---- passo
+        let (duty, cover, trot) = pace(sp);
         let moving = sp > 0.35 && up == 0.0;
-        self.go += (moving as i32 as f32 - self.go) * ease(if moving { 12.0 } else { 8.0 });
+        let way = if sp > 0.2 { vel / sp } else { slow.normalize_or(Vec3::NEG_Z) };
+        // frena: la velocità scende e chi gioca non spinge più
+        let braking = push.dot(way) / dt;
+        self.brace = mix(self.brace, braking, ease(30.0));
+        if self.brace > -2.0 || !moving {
+            self.halt = false;
+        }
+        if moving && self.brace < -4.0 && !self.halt {
+            (self.halt, self.owed, self.haste) = (true, true, sp);
+        }
+        self.settle -= dt;
+        let halt = self.halt;
+        let was = self.go;
+        self.go += (moving as i32 as f32 - self.go) * ease(if moving { 9.0 } else { 7.0 });
         let go = self.go * (1.0 - air);
+        let root = Quat::from_rotation_y(c.yaw);
+        // il bacino si gira verso dove si va, camminando di lato
+        let back = if way.z > 0.35 { -1.0 } else { 1.0 };
+        let hips = if sp > 0.35 { (-way.x * back).atan2((-way.z * back).max(0.45)).clamp(-0.65, 0.65) } else { 0.0 };
+        self.hips += (hips - self.hips) * ease(6.0);
+        self.trail = ((self.trail - spin) * (-dt * mix(4.5, 12.0, ready)).exp()).clamp(-0.55, 0.55);
+        if moving && was < 0.12 && self.feet.iter().all(|f| f.air.is_none()) {
+            // il primo passo lo fa il piede rimasto più indietro
+            let behind = |n: usize| (home * (self.feet[n].at - c.at)).dot(way);
+            let first = (behind(1) < behind(0)) as usize;
+            self.phase = (duty + 0.02 + 0.5 * first as f32).fract();
+            self.feet[1 - first].wait = true;
+        }
         if moving {
-            self.phase = (self.phase + sp * duty / cover * dt).fract();
+            // chi zoppica resta poco sulla gamba che fa male
+            let u = (self.phase + 0.5 * lame as f32).fract();
+            let limp = 1.0 + 0.42 * hurt * if u < duty { 1.0 } else { -0.55 };
+            self.phase = (self.phase + sp * duty / cover * limp * dt).fract();
         }
         let phase = self.phase;
         let wave = |u: f32| (u * TAU).sin();
-        // a metà appoggio il corpo è più basso, a metà volo più alto; la discesa è più svelta della salita
-        let u = (phase * 2.0 - duty + 0.10 * wave(phase * 2.0)).fract();
-        let bounce = -(u * TAU).cos() * mix(0.022, 0.050, fast) * go;
-        // il peso passa da una gamba all'altra
-        let sway = wave(phase - duty * 0.5 + 0.25) * go;
-        let way = slow.normalize_or(Vec3::NEG_Z);
-        let back = if way.z > 0.35 { -1.0 } else { 1.0 };
-        // il bacino si gira verso dove si va, camminando di lato
-        let hips = if sp > 0.35 { (-way.x * back).atan2((-way.z * back).max(0.45)).clamp(-0.65, 0.65) } else { 0.0 };
-        self.hips += (hips - self.hips) * ease(7.0);
-        self.trail = ((self.trail - spin) * (-dt * mix(5.0, 13.0, ready)).exp()).clamp(-0.55, 0.55);
+        let gait = human::trunk(phase, trot);
+        let stance = tools::stance(k, c.pitch * (0.92 - NOD));
+        let stance = if blade { stance } else { tools::Stance::default() };
+        let lunge = stance.lunge;
+        let ground = |at: Vec3| {
+            // sulle strutture non si sa dov'è il piano: lì il piede resta alla quota del corpo
+            let here = (c.soil)(c.at);
+            if (c.at.y - here).abs() < 0.12 { ((c.soil)(at) - c.at.y).clamp(-0.28, 0.28) } else { 0.0 }
+        };
 
-        // ---- molle del busto
+        // ---- piedi, nel mondo
+        let vow = root * vel;
+        let lead = if lunge != 0.0 { 1.0 } else { self.lead };
+        let rests = [1.0, -1.0].map(|side| {
+            let to = stand(side, lead, lunge, (self.dig * 1.4).min(1.0));
+            c.at + Quat::from_rotation_y(c.yaw + self.trail) * to + Vec3::Y * ANKLE
+        });
+        let astray = [0, 1].map(|n| (rests[n] - self.feet[n].at).with_y(0.0).length());
+        for n in 0..2 {
+            let side = 1.0 - 2.0 * n as f32;
+            let u = (phase + 0.5 * n as f32).fract();
+            let other = self.feet[1 - n];
+            let f = &mut self.feet[n];
+            let home_at = rests[n];
+            let walks = moving && !halt;
+            if u < duty {
+                f.wait = false;
+            }
+            // si stacca
+            if f.air.is_none() && up == 0.0 {
+                let gone = (f.at - c.at).with_y(0.0).length();
+                let off = (home_at - f.at).with_y(0.0).length();
+                let turned = wrap(c.yaw - f.yaw).abs();
+                let lift = if walks {
+                    (u >= duty && !f.wait) || gone > 0.95
+                } else if halt {
+                    // frenando si allunga il passo che è già in aria; se sono a terra tutti e due, viene avanti quello dietro
+                    other.air.is_none() && (home * (f.at - c.at)).dot(way) < -0.30
+                } else {
+                    let far = off >= astray[1 - n] - 0.01;
+                    other.air.is_none() && (off > 0.19 && far && self.settle < 0.0 || off > 0.55 || turned > 0.45)
+                };
+                if lift {
+                    f.air = Some((f.now.0, f.yaw, f.now.1, f.now.2, 0.0));
+                }
+            }
+            if let Some((from, yaw0, tilt0, toe0, t)) = &mut f.air {
+                let stride = cover / duty / sp.max(0.5);
+                let long = if walks {
+                    // segue la fase; se ha tardato a staccarsi, recupera
+                    let left = if u >= duty { (1.0 - u) * stride } else { 0.05 };
+                    let step = (1.0 - *t) * dt / left.max(dt);
+                    *t = (*t + step).min(1.0);
+                    (1.0 - *t) * (1.0 - duty) * stride
+                } else {
+                    // il passo che ferma è svelto e pesante; quello che riallinea, più calmo
+                    let time = if halt || go > 0.45 || dig > 0.2 { 0.22 } else if lunge != 0.0 { 0.17 } else { 0.40 };
+                    *t = (*t + dt / time).min(1.0);
+                    (1.0 - *t) * time
+                };
+                let to = if walks {
+                    let ahead = way * cover * mix(0.50, 0.42, trot * 0.5) * (1.0 - 0.10 * (1.0 - way.z.abs()));
+                    let open = vec3((0.150 - 0.025 * trot) * side, 0.0, 0.0);
+                    c.at + vow * long + root * (ahead + open)
+                } else if halt {
+                    // davanti a dove il corpo si fermerà, largo: è lui che prende tutto il peso
+                    c.at + vow * 0.17 + root * (way * 0.24 + vec3(0.235 * side, 0.0, 0.0))
+                } else {
+                    home_at
+                };
+                let to = vec3(to.x, c.at.y + ANKLE, to.z);
+                let yaw = c.yaw + self.hips * go - 0.12 * side * (1.0 - 0.6 * go) - if walks { 0.0 } else { 0.12 * side };
+                let fore = -way.z;
+                let (glide, lift, tilt) = human::swing(*t, trot);
+                let big = if walks || halt { 1.0 } else { 0.45 };
+                let (g0, l0, t0) = human::swing(0.0, trot);
+                let (_, l1, _) = human::swing(1.0, trot);
+                let e = *t;
+                // le curve partono da dov'era il piede e arrivano dove deve appoggiare
+                let land = human::roll(0.0, trot) * big * fore;
+                let tilt = tilt * big * if fore < 0.0 { -0.35 } else { fore.max(0.25) };
+                let first = (1.0 - span(e, 0.0, 0.35)) * (*tilt0 - t0 * big * if fore < 0.0 { -0.35 } else { fore.max(0.25) });
+                let tilt = mix(tilt + first, land, span(e, 0.80, 1.0));
+                let end = to + Quat::from_rotation_y(yaw) * pivot(land);
+                let flat = from.lerp(end, (glide - g0) / (1.0 - g0));
+                let high = (lift - l0 * (1.0 - e) - l1 * e) * LIMB * big * mix(0.92, 0.80, trot * 0.5);
+                let y = mix(from.y, end.y, span(e, 0.0, 1.0)) + high.max(if big < 1.0 { (e * PI).sin() * 0.07 } else { 0.0 });
+                let y = y + ground(flat) * span(e, 0.3, 1.0);
+                // la punta non passa mai sotto terra
+                let y = y.max(c.at.y + ground(flat) + ANKLE + pivot(tilt).y);
+                let sole = y - (c.at.y + ground(flat)) - ANKLE - pivot(tilt.min(0.0)).y;
+                let toe = (-tilt - (sole / 0.115).clamp(0.0, 1.0).asin()).max(*toe0 * (1.0 - span(e, 0.0, 0.3)));
+                f.now = (vec3(flat.x, y, flat.z), tilt, toe.clamp(0.0, 0.95));
+                f.at = to + Vec3::Y * ground(to);
+                f.yaw = *yaw0 + wrap(yaw - *yaw0) * span(e, 0.0, 0.9);
+                if e >= 1.0 || (walks && u < duty && e > 0.85) {
+                    f.air = None;
+                    // tutto il peso arriva su questo piede
+                    let hard = if walks { mix(0.75, 1.25, trot * 0.5) } else if halt { 1.0 + sp * 0.12 } else { 0.40 };
+                    steps.push((f.at - Vec3::Y * ANKLE, hard * 1.25));
+                    self.squash.v -= 0.34 * hard;
+                    self.heft.v.y -= 0.22 * hard;
+                    self.pelvis.v.x += 0.10 * side * hard;
+                }
+            }
+            if f.air.is_none() && up == 0.0 {
+                // a terra: dal tallone alla punta, girando dove tocca
+                let s = if go < 0.05 || f.wait {
+                    0.4
+                } else if halt || !moving {
+                    0.12
+                } else {
+                    (u / duty).min(1.0)
+                };
+                let fore = -way.z;
+                let want = human::roll(s, trot) * if fore < 0.0 { -fore * -0.4 } else { fore.max(0.2) };
+                // il corpo che se ne va stacca il tallone comunque
+                let behind = -(home * (f.at - c.at)).dot(way) * go;
+                let want = want.min(-span(behind, 0.30, 0.75) * 0.75 * fore.max(0.0));
+                let tilt = mix(f.now.1, want * go.max(0.0), ease(if halt { 26.0 } else { 60.0 }));
+                let at = f.at + Quat::from_rotation_y(f.yaw) * pivot(tilt);
+                f.now = (at, tilt, (-tilt).clamp(0.0, 0.95));
+            }
+        }
+
+        if self.owed && self.feet.iter().any(|f| f.air.is_none() && (home * (f.at - c.at)).dot(way) > 0.02) {
+            // il piede davanti è piantato e il corpo gli passa sopra: le ginocchia cedono, il busto va avanti col peso
+            // dell'armatura, poi si raddrizza; solo dopo l'altro piede si riallinea
+            let k = (self.haste / 2.3).clamp(0.3, 1.9);
+            self.owed = false;
+            if way.z < -0.4 {
+                let z = [0, 1].map(|n| (home * (self.feet[n].at - c.at)).z);
+                self.lead = if z[1] < z[0] { 1.0 } else { -1.0 };
+            }
+            self.settle = 0.30 + 0.14 * k;
+            self.lean.v += vec2(way.z, -way.x) * 3.3 * k;
+            self.squash.v -= 1.05 * k;
+            self.heft.v += way * 0.70 * k - Vec3::Y * 0.60 * k;
+            self.crown.v += way * 0.5 * k;
+            steps.push((c.at + root * way * 0.25, 1.1 + 0.4 * k));
+        }
+
+        // ---- molle del corpo
         let hard = push.with_y(0.0).clamp_length_max(1.5);
-        self.lean.v += vec2(hard.z, -hard.x) * 0.55;
+        self.rush = self.rush.lerp(push.with_y(0.0) / dt, ease(16.0));
+        let rush = self.rush.clamp_length_max(24.0);
+        // in frenata si tira indietro, in partenza si butta avanti; poi c'è l'inclinazione della corsa
         let lean = self.lean.to(
-            vec2(slow.z * mix(0.022, 0.034, run), -slow.x * 0.024 + spin / dt * 0.010 * run),
-            60.0,
-            10.0,
+            vec2(
+                slow.z * mix(0.010, 0.022, run) + rush.z * 0.0075 - 0.150 * dig,
+                -slow.x * 0.018 - rush.x * 0.0070 + spin / dt * 0.014 * run,
+            ),
+            52.0,
+            8.5,
             dt,
         );
-        let squash = self.squash.to(0.0, 150.0, 15.0, dt).clamp(-0.20, 0.06);
-        let flinch = self.flinch.to(Vec2::ZERO, 110.0, 12.0, dt).clamp(Vec2::splat(-0.45), Vec2::splat(0.45));
+        let squash = self.squash.to(0.0, 135.0, 12.5, dt).clamp(-0.24, 0.06);
+        let flinch = self.flinch.to(Vec2::ZERO, 95.0, 10.0, dt).clamp(Vec2::splat(-0.55), Vec2::splat(0.55));
+        let wrung = self.twist.to(0.0, 80.0, 9.5, dt).clamp(-0.6, 0.6);
         if shot && !blade {
             if shown == Arm::Boiler {
                 // più i colpi sono fitti, meno pesa ognuno: la spinta media sale, ma non inchioda le braccia indietro
                 let tight = arms::cadence(k.press) / arms::cadence(0.0);
                 self.kick.v += (7.0 + 5.0 * k.press) * tight;
                 self.knock.v += 45.0;
+                self.pelvis.v.z += 0.30 * tight;
+                self.twist.v -= 1.25 * tight;
+                self.lean.v.x += 0.62 * tight;
+                self.squash.v -= 0.10 * tight;
             } else {
                 self.kick.v += 26.0;
+                self.pelvis.v.z += 0.42;
+                self.twist.v -= 2.6;
+                self.squash.v -= 0.30;
+            }
+            for pads in &mut self.pads {
+                pads[0].v += if shown == Arm::Boiler { 0.9 } else { 2.6 };
             }
         }
         let kick = self.kick.to(0.0, 260.0, if shown == Arm::Boiler { 24.0 } else { 19.0 }, dt).clamp(-0.4, 1.6);
         let kick = kick + self.knock.to(0.0, 2400.0, 60.0, dt).clamp(-0.1, 0.5);
+        let shove = self.pelvis.to(Vec3::ZERO, 90.0, 11.0, dt).clamp_length_max(0.16);
         let breath = (now * 1.35).sin();
+        // da fermo il peso passa ogni tanto da una gamba all'altra
+        let rest = (1.0 - go) * (1.0 - air);
+        let shift = ((now * 0.31).sin() * 2.2).clamp(-1.0, 1.0) * rest * (1.0 - 0.7 * ready);
         // colpo d'ala
         let since = k.since_wing;
         let beat = (1.0 - span(since, 0.12, 0.62)) * (since < 0.7) as i32 as f32;
@@ -461,89 +735,93 @@ impl Gait {
         let cast = p.halo.last.filter(|l| l.2 < 0.85).map(|l| (ROLES[l.0], l.2));
         let (sign, sign_w, duck, wrench) = gesture(self.raised, cast, c.pitch);
 
-        let stance = tools::stance(k, c.pitch * (0.92 - NOD));
-        let stance = if blade { stance } else { tools::Stance::default() };
-
-        // ---- gambe
-        let dip = 0.045 + go * 0.105 * cover * cover - squash
+        // ---- bacino
+        // le misure valgono per chi va avanti: si girano nel verso in cui si va davvero, e di lato o all'indietro calano
+        let right = vec3(-way.z, 0.0, way.x);
+        let (fw, full) = (-way.z, go * (0.55 + 0.45 * way.z.abs()));
+        let tilt = |pitch: f32, roll: f32| {
+            let t = way * pitch * if fw < 0.0 { 0.5 } else { 1.0 } + right * roll;
+            vec2(t.z, -t.x) * full
+        };
+        // la gamba che fa male cede sotto il peso
+        let u = (phase + 0.5 * lame as f32).fract();
+        let give = if u < duty { (u / duty * PI).sin() } else { 0.0 } * hurt * go;
+        let sore = 1.0 - 2.0 * lame as f32;
+        let [side, high, ahead] = gait.at;
+        let drift = (right * side * 1.25 + way * ahead) * LIMB * full;
+        let tip = tilt(gait.hips[1], gait.hips[2] * 1.10);
+        let hip_yaw = self.hips * go - gait.hips[0] * 1.5 * full * fw.signum() + stance.twist * 0.35 * (1.0 - go)
+            + self.trail * 0.55 * (1.0 - go) + wrung * 0.35;
+        let dip = 0.034 + 0.020 * ready + 0.055 * dig * (1.0 - 0.6 * go) + 0.030 * trot * 0.5 * go - squash
             + duck
             + stance.dip * (1.0 - air)
             + beat * 0.03
-            + 0.008 * (1.0 - breath) * (1.0 - go)
+            + 0.006 * (1.0 - breath) * rest
+            + 0.012 * shift.abs()
+            + 0.055 * hurt
+            + 0.050 * give
             + quirk(1) * 0.02;
-        let root = Quat::from_rotation_y(c.yaw);
-        let lunge = stance.lunge;
-        let ground = |at: Vec3| {
-            // sulle strutture non si sa dov'è il piano: lì il piede resta alla quota del corpo
-            let here = (c.soil)(c.at);
-            if (c.at.y - here).abs() < 0.12 { ((c.soil)(at) - c.at.y).clamp(-0.28, 0.28) } else { 0.0 }
-        };
-        let legs = [1.0f32, -1.0].map(|side| {
-            let n = (side < 0.0) as usize;
-            // da fermo: piantato nel mondo, e quando il corpo si allontana fa un passo solo
-            let busy = self.plant[1 - n].t < 1.0;
-            let goal = c.at + Quat::from_rotation_y(c.yaw + self.trail) * stand(side, lunge);
-            let f = &mut self.plant[n];
-            let off = (goal - f.at).with_y(0.0).length();
-            let twist = wrap(c.yaw - f.yaw).abs();
-            if f.t >= 1.0 && go < 0.3 && up == 0.0 && !busy && (off > 0.17 || twist > 0.50) {
-                (f.from, f.t) = ((f.at, f.yaw), 0.0);
-            }
-            if f.t < 1.0 {
-                f.t = (f.t + dt / if lunge != 0.0 { 0.17 } else { 0.30 }).min(1.0);
-                let e = span(f.t, 0.0, 1.0);
-                f.at = f.from.0.lerp(goal, e);
-                f.yaw = f.from.1 + wrap(c.yaw - f.from.1) * e;
-                if f.t >= 1.0 && go < 0.3 {
-                    steps.push((f.at, 0.5));
-                }
-            }
-            let hop = (f.t * PI).sin() * 0.085;
-            let still = home * (f.at - c.at).with_y(0.0) + Vec3::Y * hop;
-            let toe = wrap(f.yaw - c.yaw).clamp(-0.9, 0.9);
-            // in cammino
-            let u = (phase + if side > 0.0 { 0.0 } else { 0.5 }).fract();
-            let (ahead, lift, tilt) = step(u, duty, cover, mix(0.12, 0.24, fast));
-            let walk = way * ahead * vec3(0.72, 0.0, 1.0) + vec3((0.150 - 0.030 * run) * side, lift, 0.02);
-            let landed = u < duty;
-            if landed && !self.down[n] && go > 0.5 {
-                steps.push((c.at + root * walk.with_y(0.0), mix(0.8, 1.7, fast)));
-                self.squash.v -= mix(0.05, 0.12, fast);
-                self.heft.v.y -= mix(0.04, 0.10, fast);
-            }
-            self.down[n] = landed;
+        let hip_rot = turn(
+            hip_yaw,
+            tip.x + lean.x * 0.35 + flinch.y * 0.25 - stance.bow * 0.3 - duck * 0.4 - 0.04 * run * go,
+            tip.y + lean.y * 0.3 - flinch.x * 0.2 - 0.045 * shift - 0.05 * give * sore,
+        );
+        let mut hip_at = drift + shove
+            + vec3(
+                shift * 0.045 - sore * give * 0.03,
+                seat(Limb::Hips).y - dip + high * LIMB * 1.05 * go,
+                lean.x * 0.05 + 0.075 * dig * (1.0 - go),
+            );
+        // le gambe non si allungano: se un piede è lontano è il bacino che scende
+        let ankles = [0, 1].map(|n| home * (self.feet[n].now.0 - c.at));
+        let sockets = [Limb::LegR, Limb::LegL].map(|l| hip_rot * (seat(l) - seat(Limb::Hips)));
+        if air < 0.5 {
+            let low = [0, 1].map(|n| {
+                let s = hip_at + sockets[n];
+                let wide = (s - ankles[n]).with_y(0.0).length();
+                let far = (LIMB - 0.007).powi(2) - wide * wide;
+                // il piede in volo conta solo quando sta per toccare
+                let free = self.feet[n].air.map_or(0.0, |a| (0.5 - a.4).abs().min(0.35) * -0.3 + 0.105);
+                ankles[n].y + far.max(0.04).sqrt() - s.y + free
+            });
+            let need = low[0].min(low[1]);
+            let soft = |x: f32| if x > 0.03 { 0.0 } else { -(0.03 - x).powi(2) / (0.06 + 0.03 - x).max(0.06) * 1.0 };
+            hip_at.y += if need < 0.0 { need + soft(0.0) } else { soft(need) } * (1.0 - air * 2.0).max(0.0);
+        }
+        let hips = Transform::from_translation(hip_at).with_rotation(hip_rot);
+        let bounce = hip_at.y - (seat(Limb::Hips).y - dip);
+
+        // ---- gambe
+        let rise = span(p.vel.y, -3.0, 2.5);
+        let mut toes = [0.0; 2];
+        let legs = [0, 1].map(|n| {
+            let side = 1.0 - 2.0 * n as f32;
+            let f = &mut self.feet[n];
             // in aria: salendo si raccoglie un ginocchio, scendendo le gambe cercano terra; nello scatto restano dietro
-            let rise = span(p.vel.y, -3.0, 2.5);
             let (a, b) = if side > 0.0 {
-                (vec3(0.18, 0.36, -0.24), vec3(0.23, 0.10, -0.16))
+                (vec3(0.17, 0.40, -0.26), vec3(0.22, 0.10, -0.18))
             } else {
-                (vec3(-0.20, 0.10, 0.30), vec3(-0.23, 0.03, 0.10))
+                (vec3(-0.19, 0.12, 0.34), vec3(-0.22, 0.03, 0.10))
             };
-            let fly = b.lerp(a, rise) - slow.with_y(0.0).clamp_length_max(9.0) * 0.045 * beat;
-            let at = still.lerp(walk, go);
-            let at = at + Vec3::Y * ground(c.at + root * at) * (1.0 - air);
-            let at = at.lerp(fly, air) + Vec3::Y * ANKLE;
-            if go > 0.3 || air > 0.3 {
-                let w = c.at + root * at.with_y(0.0);
-                self.plant[n] = Plant { at: w, yaw: c.yaw, from: (w, c.yaw), t: 1.0 };
+            let fly = b.lerp(a, rise) - slow.with_y(0.0).clamp_length_max(9.0) * 0.045 * beat + Vec3::Y * ANKLE;
+            let at = ankles[n].lerp(fly, air);
+            let tilt = f.now.1 * (1.0 - air) - mix(0.35, 0.75, rise) * air;
+            let yaw = wrap(f.yaw - c.yaw).clamp(-1.0, 1.0) * (1.0 - air) - 0.10 * side * air;
+            if air > 0.3 {
+                let w = c.at + root * at;
+                *f = Foot { at: vec3(w.x, c.at.y + ANKLE, w.z), yaw: c.yaw, now: (w, tilt, 0.0), ..Default::default() };
             }
-            // il bacino accompagna i colpi col corpo
-            let q = Quat::from_rotation_y(self.hips * go + stance.twist * 0.35 * (1.0 - go));
-            let hip = q * seat(if side > 0.0 { Limb::LegR } else { Limb::LegL }).with_y(0.0)
-                + vec3(sway * 0.030, seat(Limb::LegR).y - dip + bounce, 0.0);
-            let knee = q * vec3(0.20 * side * (1.0 - 0.6 * go), 0.0, -1.0);
+            toes[n] = f.now.2 * (1.0 - air) + 0.35 * air;
+            let hip = hip_at + sockets[n];
+            // il ginocchio guarda a metà tra il bacino e la punta
+            let knee = turn(mix(hip_yaw, yaw, 0.55) - 0.10 * side, 0.0, 0.0) * Vec3::NEG_Z;
             let (thigh, shin) = reach(hip, at, knee, LEG, -1.0);
             let ankle = shin.transform_point(Vec3::NEG_Y * LEG.1);
-            let flat = way.z.abs().max(0.35);
-            let foot = turn(
-                self.hips * go + toe * (1.0 - go) - 0.24 * side * (1.0 - go) - 0.07 * side,
-                tilt * go * back * flat - mix(0.30, 0.65, rise) * air,
-                0.0,
-            );
-            (thigh, shin, Transform::from_translation(ankle).with_rotation(foot))
+            (thigh, shin, Transform::from_translation(ankle).with_rotation(turn(yaw, tilt, 0.0)))
         });
+        let knees = legs.map(|(t, s, _)| Transform::from_translation(s.translation).with_rotation(t.rotation.slerp(s.rotation, 0.5)));
 
-        // ---- busto
+        // ---- busto: gira contro il bacino, e quando punta l'arma smette quasi di ondeggiare
         let mut moves = tools::moves(shown, k, p.since_shot, now);
         let square = match shown {
             Arm::Scraper => 0.0,
@@ -551,35 +829,48 @@ impl Gait {
             _ => mix(-0.35, -0.75, ready),
         };
         let square = mix(square, square * 0.35, self.raised.max(stow * 0.5));
-        let face = square + stance.twist + self.trail + wrench + self.hips * go * 0.30 * (1.0 - ready)
-            - wave(phase + 0.25 - duty * 0.5) * mix(0.07, 0.15, run) * go
+        let steady = 1.0 - 0.45 * ready;
+        let sway = side * 25.0 * go;
+        let face = square + stance.twist + self.trail + wrench + self.hips * go * 0.30 * (1.0 - ready) + wrung
+            - gait.chest[0] * 1.35 * full * steady * fw.signum()
             + quirk(2) * (turnip * 1.5).sin() * 0.45;
-        let chest = Transform::from_translation(vec3(
-            sway * 0.030 + lean.y * 0.10,
-            seat(Limb::Body).y - dip + bounce,
-            lean.x * 0.12 + kick * 0.014,
-        ))
-        .with_rotation(turn(
-            face,
-            // guardando in alto o in basso si piega anche il busto, non solo le braccia
-            -0.07 + c.pitch * NOD + lean.x + flinch.y * 0.5 + kick * 0.045 - stance.bow - beat * 0.22 - duck * 1.1
-                + squash * 0.9
-                + breath * 0.012 * (1.0 - go)
-                - quirk(0) * 0.05,
-            lean.y - sway * 0.045 - flinch.x * 0.5 + quirk(1) * (now * 17.0).sin() * 0.05,
-        ));
+        let bend = tilt(gait.chest[1] + 0.02, gait.chest[2]) * steady;
+        // il peso piega il busto nel verso in cui va il corpo, da qualunque parte guardi; il resto segue lo sguardo
+        let weigh = turn(
+            0.0,
+            bend.x + lean.x + flinch.y - 0.10 * hurt,
+            bend.y + lean.y - flinch.x + 0.055 * shift + 0.10 * give * sore + 0.05 * hurt * sore,
+        );
+        let chest_rot = weigh
+            * turn(
+                face,
+                // da fermo sta dritto, il petto in fuori; guardando in alto o in basso si piega anche il busto
+                0.045 * rest - 0.02 + c.pitch * NOD + kick * 0.060 - stance.bow - beat * 0.22 - duck * 1.1 + squash * 0.75
+                    - 0.07 * hurt
+                    + breath * 0.016 * rest * (1.0 + hurt)
+                    - quirk(0) * 0.05,
+                quirk(1) * (now * 17.0).sin() * 0.05,
+            );
+        let mid_rot = hip_rot.slerp(chest_rot, 0.5);
+        let joint = hip_at + hip_rot * Vec3::Y * (PELVIS - 0.075);
+        let chest = Transform::from_translation(joint + mid_rot * Vec3::Y * 0.075 + Vec3::Z * kick * 0.016)
+            .with_rotation(chest_rot);
+        let waist = Transform::from_translation(joint + mid_rot * Vec3::Y * 0.075).with_rotation(mid_rot);
+        // quanto il petto si è spostato da dove starebbe fermo
+        let carried = chest.translation - vec3(0.0, seat(Limb::Body).y, 0.0);
 
         // ---- arma: puntata, portata, messa via; il peso la tiene indietro
         self.heft.v -= hard * 0.16 + Vec3::Y * (push.y * 0.02).clamp(-0.1, 0.1);
         let heft = self.heft.to(Vec3::ZERO, 95.0, 11.0, dt).clamp_length_max(0.09);
         self.lag.v += vec3(-spin * 9.0, 0.0, spin * 5.0) * mix(1.0, 0.45, ready);
         let lag = self.lag.to(Vec3::ZERO, 85.0, 12.0, dt).clamp_length_max(0.40);
-        let bob = vec3(sway * 0.012, bounce * 0.5 + (phase * 2.0 * TAU + 1.0).sin() * 0.010 * go, 0.0);
         let set = |t: Transform| chest * t;
         let hold = |at: Vec3, yaw: f32, pitch: f32, roll: f32| {
             Transform::from_translation(at).with_rotation(turn(yaw, pitch, roll))
         };
-        let swing = wave(phase) * go;
+        // le braccia libere: quanto è avanti la destra, come in chi cammina davvero
+        let loose = [0.0, 0.5].map(|half| human::hand(phase + half, trot).map(|x| x * (ARM.0 + ARM.1)));
+        let swing = (loose[0][2] - 0.04) * 4.0 * go;
         let aim =
             Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch + kick * 0.09) * Quat::from_rotation_z(lag.z);
         let mut gun = if blade {
@@ -599,19 +890,19 @@ impl Gait {
             let (hip, off, low) = if shown == Arm::Punch {
                 let low =
                     hold(vec3(0.50, -0.20 + 0.03 * swing.abs(), -0.14 - 0.16 * swing), 0.05, -0.75 + 0.25 * swing, 0.0);
-                (vec3(0.34, 1.40, -0.10), vec3(0.0, -0.03, -0.60), low)
+                (vec3(0.34, 1.525, -0.10), vec3(0.0, -0.03, -0.60), low)
             } else {
                 // di traverso davanti alla pancia, la canna in basso a sinistra
                 let low = hold(vec3(0.20, 0.0, -0.52), 0.80 + 0.08 * swing, -0.36 + 0.05 * swing.abs(), -0.12);
-                (vec3(0.24, 1.22, -0.26), vec3(0.0, -0.05, -0.26), low)
+                (vec3(0.24, 1.345, -0.27), vec3(0.0, -0.05, -0.26), low)
             };
             let high =
-                Transform::from_translation(hip - Vec3::Y * (dip * 0.7 - bounce * 0.7) + aim * off).with_rotation(aim);
+                Transform::from_translation(hip + carried * vec3(0.8, mix(0.85, 0.50, ready), 0.6) + aim * off).with_rotation(aim);
             blend(set(low), high, ready)
         };
         // da fermo ogni tanto la inclina e la controlla
         gun = gun * blend(Transform::IDENTITY, hold(vec3(0.0, 0.03, 0.0), 0.10, 0.22, -0.40), quirk(0));
-        gun.translation += heft + bob + gun.rotation * Vec3::Z * kick * 0.045 + breath * Vec3::Y * 0.004 * (1.0 - go);
+        gun.translation += heft + gun.rotation * Vec3::Z * kick * 0.045 + breath * Vec3::Y * 0.004 * (1.0 - go);
         gun = gun * moves.gun;
         if stow > 0.0 {
             // sotto e dietro il fianco destro, poi torna su con l'altra
@@ -663,8 +954,18 @@ impl Gait {
         gun.translation += chest.rotation * by;
         let hands = hands.map(|h| h.with_translation(h.translation + by));
         // dove sta la sinistra quando non tiene l'arma: dondola, prende i colpi dalla cintura, lancia
-        let dangle = Transform::from_translation(vec3(-0.56, -0.20 + 0.10 * swing.abs(), -0.08 + 0.30 * swing))
-            .with_rotation(turn(-0.15, 0.25 + 0.9 * swing.max(0.0) + 0.25 * run, -0.10));
+        let [out, up_, on_] = loose[1];
+        let relax = vec3(-0.150 - out.max(-0.02) - 0.05 * hurt, up_.min(-0.40) - 0.01, -on_ * 1.25 - 0.05);
+        let hung = seat(Limb::ArmL) + vec3(-0.145, -0.655, -0.075);
+        let dangle = hung.lerp(seat(Limb::ArmL) + relax, go) + vec3(0.0, 0.0, 0.10 * lean.x);
+        // colpito, la sinistra scatta in fuori a cercare l'equilibrio
+        let flail = (flinch.length() * 2.6).min(1.0);
+        let dangle = dangle.lerp(vec3(-0.80, 0.16, -0.30), flail * 0.7);
+        let dangle = Transform::from_translation(dangle)
+            .with_rotation(turn(-0.15, 0.20 + (on_ * 2.6).max(0.0) * go + 0.25 * run + 0.6 * flail, -0.10));
+        // allo stremo si tiene il fianco
+        let press = Transform::from_translation(vec3(-0.34, -0.06, -0.40)).with_rotation(turn(-1.1, 0.75, 0.3));
+        let dangle = blend(dangle, press, span(hurt, 0.45, 0.9) * (1.0 - run) * (1.0 - flail));
         // col Punzone puntato la sinistra resta davanti, chiusa, a bilanciare
         let guard = Transform::from_translation(vec3(-0.44, 0.06, -0.46)).with_rotation(turn(-0.45, 1.05, 0.0));
         let poised = if shown == Arm::Punch { ready * (1.0 - stow) } else { 0.0 };
@@ -697,19 +998,73 @@ impl Gait {
             (upper, fore, Transform::from_translation(end).with_rotation(targets[i].rotation))
         });
 
+        let elbows = arms.map(|(u, f, _)| Transform::from_translation(f.translation).with_rotation(u.rotation.slerp(f.rotation, 0.5)));
+
+        // ---- la corazza: ogni piastra sente come si muove il corpo che la porta
+        let hipv = (hip_at - self.hip) / dt;
+        self.hip = hip_at;
+        let jolt = ((hipv - self.hipv) / dt).clamp_length_max(60.0);
+        self.hipv = hipv;
+        // cadendo non pesano niente, atterrando pesano il doppio
+        let heavy = (1.0 + jolt.y / 9.8 * 0.55).clamp(-0.6, 3.5) * if up > 0.0 { 0.35 } else { 1.0 };
+        let pads = [0, 1].map(|n| {
+            let side = 1.0 - 2.0 * n as f32;
+            let d = arms[n].0.rotation * Vec3::NEG_Y;
+            // quanto il braccio è alzato in fuori e in avanti: da un certo punto in poi la spalla spinge su la lastra
+            let out = (d.x * side).atan2(-d.y).clamp(-0.4, 2.2);
+            let on = (-d.z).atan2((-d.y).max(0.05)).clamp(-1.2, 2.2);
+            let [lift, pitch] = &mut self.pads[n];
+            lift.v += (jolt.x * side * -0.10 + (spin / dt).abs() * 0.05) * dt * 8.0;
+            let floor = 0.36 * (out - 0.10).max(0.0) + 0.08 * (on.abs() - 0.35).max(0.0) - 0.05;
+            let a = lift.hang(floor, floor + 0.55, 26.0 * heavy, 3.4, dt);
+            // avanti e indietro segue il braccio, in ritardo
+            let goal = 0.40 * on + (rush.z * 0.012).clamp(-0.2, 0.2);
+            pitch.v += ((goal - pitch.x) * 85.0 - pitch.v * 8.0) * dt;
+            pitch.x += pitch.v * dt;
+            let q = Quat::from_rotation_z(a * side) * Quat::from_rotation_x(pitch.x.clamp(-0.6, 0.9));
+            let hinge = suit::PAD * vec3(side, 1.0, 1.0);
+            Transform::from_translation(hinge + q * (seat(if n == 0 { Limb::PadR } else { Limb::PadL }) - hinge)).with_rotation(q)
+        });
+        let to_hips = hips.compute_affine().inverse();
+        let tassets = [0, 1].map(|n| {
+            let side = 1.0 - 2.0 * n as f32;
+            let splay = Quat::from_rotation_y(-side * suit::SPLAY);
+            let hinge = suit::TASSET * vec3(side, 1.0, 1.0);
+            let (hip, knee) = (legs[n].0.translation, legs[n].1.translation);
+            // la coscia la spinge in fuori: conta il punto che sporge di più
+            let floor = [(0.25, 0.150), (0.55, 0.150), (0.85, 0.135)]
+                .map(|(f, thick)| {
+                    let p = to_hips.transform_point3(hip.lerp(knee, f)) - hinge;
+                    let (ahead, down) = (p.dot(splay * Vec3::NEG_Z), -p.y);
+                    ahead.atan2(down.max(0.02)) + (thick / ahead.hypot(down)).min(1.0).asin()
+                })
+                .into_iter()
+                .fold(0.03, f32::max)
+                .min(1.5);
+            let a = &mut self.tassets[n];
+            a.v += (rush.z * 0.55 - jolt.z * 0.12) * dt;
+            let a = a.hang(floor, floor.max(0.9) + 0.5, 30.0 * heavy, 2.6, dt);
+            Transform::from_translation(hinge).with_rotation(splay * Quat::from_rotation_x(a))
+        });
+        let crown = self.crown.to(-carried * vec3(0.10, 0.45, 0.10) + rush * 0.0022, 120.0, 11.0, dt).clamp_length_max(0.09);
+
         // ---- telo, grembiule, turibolo
         let mut behind = 0.0f32;
         for l in &legs {
-            behind = behind.max(l.2.translation.z);
+            // polpaccio e tallone spingono il telo
+            behind = behind.max(l.2.translation.z - hip_at.z).max((l.1.translation.z - hip_at.z) * 1.6);
         }
         let w = (sp / WALK).min(1.4);
-        let drag = (-slow.z).clamp(-2.0, 7.0) * 0.085 + air * (0.35 - p.vel.y * 0.10).clamp(-0.1, 0.9);
-        let flap = (now * 7.0).sin() * 0.035 * (w + air);
-        let rest = vec2(-(drag + flap).max(behind * 0.95 - 0.10).clamp(-0.02, 1.25), -slow.x * 0.05 + sway * 0.08);
-        self.cloth.v += vec2(squash * dt * 30.0, spin * 9.0);
-        self.cloth.to(rest, 95.0, 10.0, dt);
+        let drag = (-slow.z).clamp(-2.0, 7.0) * 0.050 + air * (0.35 - p.vel.y * 0.10).clamp(-0.1, 0.9);
+        let flap = (now * 5.0).sin() * 0.025 * (w + air);
+        let rest = vec2(-(drag + flap).max(behind * 0.62 - 0.06).clamp(-0.02, 1.25), -slow.x * 0.05 - gait.hips[2] * 0.6 * go);
+        self.cloth.v += vec2(squash * dt * 30.0 - rush.z * dt * 0.8, spin * 9.0);
+        self.cloth.to(rest, 60.0, 7.0, dt);
         self.cloth.x = self.cloth.x.clamp(vec2(-1.4, -0.6), vec2(0.04, 0.6));
-        self.drape(&legs, &chest, dt);
+        // l'orlo arriva dopo, e nella corsa si alza
+        let hem = (-self.cloth.x.x * 0.35 - drag * 0.8 - flap * 2.0).clamp(-0.7, 0.9);
+        let train = self.train.to(hem, 38.0, 4.6, dt).clamp(-0.9, 0.9);
+        self.drape(&legs, &hips, dt);
         let hang = vec2(-(-slow.z).clamp(-3.0, 7.0) * 0.045 - air * 0.15, 0.06 - slow.x * 0.05);
         self.censer.v += vec2(hard.z * 0.8 + kick * dt * 3.0 - beat * 22.0 * dt, spin * 5.0 - hard.x * 0.8);
         self.censer.v += vec2(wave(phase * 2.0) * 4.0, wave(phase) * 5.0) * go * w * dt;
@@ -725,11 +1080,23 @@ impl Gait {
         let ruffle = quirk(1) * (now * 23.0).sin() * 0.12;
         let flare = air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
+        // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
+        self.wing.v -= jolt.y * dt * 0.10;
+        self.tip.v -= jolt.y * dt * 0.42 + (spin / dt).abs() * dt * 0.6;
         let spread = self.wing.to(want.clamp(0.0, 1.05), 160.0, 15.0, dt).clamp(0.0, 1.05);
         let tip = self.tip.to(clap + bounce * 2.2 + ruffle, 210.0, 13.0, dt);
 
         let look = quirk(2) * vec2((turnip * 1.5).sin() * 0.55, 0.05) + (quirk(0) + moves.look) * vec2(-0.18, -0.55);
         Pose {
+            hips,
+            waist,
+            toes,
+            elbows,
+            knees,
+            pads,
+            tassets,
+            crown,
+            train,
             chest,
             face,
             legs,
@@ -756,15 +1123,15 @@ impl Gait {
     }
 
     /// Il grembiule: ogni telo sta appoggiato alla sua coscia, che lo spinge avanti; quando la gamba torna, ricade tardi.
-    fn drape(&mut self, legs: &[(Transform, Transform, Transform); 2], chest: &Transform, dt: f32) {
-        let to_chest = chest.compute_affine().inverse();
+    fn drape(&mut self, legs: &[(Transform, Transform, Transform); 2], hips: &Transform, dt: f32) {
+        let to_hips = hips.compute_affine().inverse();
         for (k, flaps) in self.apron.iter_mut().enumerate() {
             let (hip, knee) = (legs[k].0.translation, legs[k].1.translation);
             let mut hinge = suit::APRON;
             // la falda di sopra scavalca metà coscia, quella di sotto il ginocchio
-            for (n, over) in [[(0.35, 0.20), (0.50, 0.20)], [(0.75, 0.19), (1.0, 0.17)]].into_iter().enumerate() {
+            for (n, over) in [[(0.25, 0.165), (0.42, 0.165)], [(0.62, 0.155), (0.85, 0.145)]].into_iter().enumerate() {
                 let push = over.map(|(f, thick)| {
-                    let p = to_chest.transform_point3(hip.lerp(knee, f));
+                    let p = to_hips.transform_point3(hip.lerp(knee, f));
                     let (ahead, down) = (hinge.z - p.z, hinge.y - p.y);
                     ahead.atan2(down) + (thick / ahead.hypot(down)).min(1.0).asin()
                 });
@@ -808,6 +1175,96 @@ fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> (Transform, f3
 mod tests {
     use super::*;
     use crate::sim::{DT, Input, World};
+
+    /// I pezzi principali al loro posto, nello spazio dell'angelo.
+    fn placed(o: &Pose) -> Vec<(Limb, Transform)> {
+        use Limb::*;
+        let c = |t: Transform| o.chest * t;
+        let h = |t: Transform| o.hips * t;
+        let at = |l: Limb| Transform::from_translation(seat(l));
+        let mut v = vec![(Hips, o.hips), (Waist, o.waist), (Body, o.chest)];
+        let sided = [
+            [LegR, ShinR, FootR, ToeR, KneeR, ArmR, ForeR, HandR, ElbowR, PadR, TassetR, ApronR, FlapR],
+            [LegL, ShinL, FootL, ToeL, KneeL, ArmL, ForeL, HandL, ElbowL, PadL, TassetL, ApronL, FlapL],
+        ];
+        for (n, l) in sided.into_iter().enumerate() {
+            let (a, g) = (&o.arms[n], &o.legs[n]);
+            let sole = Vec3::NEG_Y * ANKLE;
+            let q = Quat::from_rotation_x(o.toes[n]);
+            let toe = Transform::from_translation(vec3(0.0, 0.0, -BALL) + sole - q * sole).with_rotation(q);
+            let apron = h(at(l[11])) * Transform::from_rotation(Quat::from_rotation_x(o.apron[n][0]));
+            let flap = Transform::from_translation(Vec3::NEG_Y * suit::FOLD)
+                .with_rotation(Quat::from_rotation_x(o.apron[n][1] - o.apron[n][0]));
+            v.extend([(l[0], g.0), (l[1], g.1), (l[2], g.2), (l[3], g.2 * toe), (l[4], o.knees[n])]);
+            v.extend([(l[5], c(a.0)), (l[6], c(a.1)), (l[7], c(a.2)), (l[8], c(o.elbows[n])), (l[9], c(o.pads[n]))]);
+            v.extend([(l[10], h(o.tassets[n])), (l[11], apron), (l[12], apron * flap)]);
+        }
+        let tail = h(at(Tail)) * Transform::from_rotation(turn(0.0, o.cloth.x, o.cloth.y));
+        v.push((Tail, tail));
+        v.push((Train, tail * Transform::from_translation(Vec3::NEG_Y * suit::TRAIN).with_rotation(Quat::from_rotation_x(o.train))));
+        let level = o.chest.rotation.inverse();
+        v.push((Head, c(Transform::from_translation(seat(Head) + level * o.crown).with_rotation(level))));
+        v
+    }
+
+    /// Per guardare un movimento senza aprire il gioco: scrive in `$POSE` le forme grosse dei pezzi e dove stanno, fotogramma
+    /// per fotogramma. `cargo test --release provino -- --ignored`
+    #[test]
+    #[ignore]
+    fn provino() {
+        use std::fmt::Write;
+        let dir = std::env::var("POSE").unwrap_or("/tmp/pose".into());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = World::new(1);
+        w.players[0].pos = Vec3::ZERO;
+        let mut g = Gait::default();
+        let mut out = String::new();
+        let mut list = vec![];
+        let clip: usize = std::env::var("CLIP").map_or(0, |c| c.parse().unwrap());
+        for f in 0..420usize {
+            let mut i = Input { arm: Arm::Boiler, ray_o: vec3(0.0, 1.6, 0.0), ray_d: Vec3::NEG_Z, ..Default::default() };
+            if clip == 0 {
+                i.mv = if (30..170).contains(&f) || (230..330).contains(&f) { Vec2::Y } else { Vec2::ZERO };
+                i.sprint = (250..330).contains(&f);
+            } else {
+                i.fire = (50..66).contains(&f) || (100..150).contains(&f);
+                let blow = [(190, vec3(0.0, 0.0, 1.2), 8.0), (225, vec3(-1.8, 0.0, 0.3), 16.0)];
+                let more = [(262, vec3(0.6, 0.0, -2.0), 20.0), (300, vec3(0.8, 0.6, 3.4), 30.0)];
+                if let Some((_, push, dmg)) = blow.iter().chain(&more).find(|b| b.0 == f) {
+                    let p = &mut w.players[0];
+                    (p.vel, p.hp, p.since_hurt) = (p.vel + *push, p.hp - dmg, 0.0);
+                    p.bite = (-*push).with_y(0.0).normalize_or_zero();
+                }
+            }
+            w.step(&[i]);
+            let p = &w.players[0];
+            let soil = |_: Vec3| 0.0;
+            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, at: p.pos, soil: &soil });
+            let all = placed(&o);
+            write!(out, "{} {} {}", p.pos.x, p.pos.y, p.pos.z).unwrap();
+            for (_, t) in &all {
+                let (a, q) = (t.translation, t.rotation);
+                write!(out, " {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}", a.x, a.y, a.z, q.x, q.y, q.z, q.w).unwrap();
+            }
+            let a = o.gun;
+            let tip = a.transform_point(tools::tip(o.shown));
+            writeln!(out, " {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}", a.translation.x, a.translation.y, a.translation.z, tip.x, tip.y, tip.z).unwrap();
+            list = all.iter().map(|x| x.0).collect();
+        }
+        std::fs::write(format!("{dir}/moto.txt"), out).unwrap();
+        std::fs::write(format!("{dir}/pezzi.txt"), list.iter().map(|l| format!("{l:?}\n")).collect::<String>()).unwrap();
+        if std::fs::exists(format!("{dir}/Body.txt")).unwrap() && std::env::var("FORME").is_err() {
+            return;
+        }
+        for l in list {
+            let m = suit::rough(l);
+            let mut s = String::new();
+            for (a, b, c, k) in m {
+                writeln!(s, "{:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {k}", a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z).unwrap();
+            }
+            std::fs::write(format!("{dir}/{l:?}.txt"), s).unwrap();
+        }
+    }
 
     /// Quanto entrano nel busto le braccia, le mani e l'arma, e quanto le mani mancano la presa.
     fn faults(o: &Pose) -> [(f32, &'static str); 5] {

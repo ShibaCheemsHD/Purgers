@@ -15,7 +15,11 @@ use bevy::prelude::*;
 pub struct Angel(usize);
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Limb {
+    /// Il petto, con l'origine in vita.
     Body,
+    /// Le lame della vita e il bacino, ognuno con un giro suo.
+    Waist,
+    Hips,
     /// Il grande occhio sospeso al posto della testa.
     Head,
     /// L'occhio sulla schiena: si muove da solo.
@@ -28,6 +32,18 @@ pub enum Limb {
     Flame,
     /// Il telo dietro, sotto il cinturone.
     Tail,
+    Train,
+    /// Le lastre appese alla cintura davanti alle cosce.
+    TassetL,
+    TassetR,
+    /// Gli spallacci, appesi al petto.
+    PadL,
+    PadR,
+    /// Gomitiere e ginocchiere: girano la metà della giuntura.
+    ElbowL,
+    ElbowR,
+    KneeL,
+    KneeR,
     /// Il grembiule da maniscalco: un telo davanti a ogni gamba.
     ApronL,
     ApronR,
@@ -47,6 +63,8 @@ pub enum Limb {
     ShinR,
     FootL,
     FootR,
+    ToeL,
+    ToeR,
     WingL,
     WingR,
     /// La parte dell'ala oltre il polso: ripiegata pende lungo la schiena.
@@ -83,15 +101,26 @@ fn glance(t: f32) -> Vec2 {
 }
 
 const LEFT: Vec3 = vec3(-1.0, 1.0, 1.0);
-pub const LIMBS: [(Limb, Vec3); 33] = [
-    (Limb::Body, vec3(0.0, 1.02, 0.0)),
+pub const LIMBS: [(Limb, Vec3); 46] = [
+    (Limb::Body, vec3(0.0, suit::WAIST, 0.0)),
+    (Limb::Waist, vec3(0.0, suit::WAIST, 0.0)),
+    (Limb::Hips, vec3(0.0, suit::WAIST - suit::PELVIS, 0.0)),
     (Limb::Head, HUB),
     (Limb::Eye, vec3(suit::SOCKET.x, suit::SOCKET.y, suit::SOCKET.z - 0.030)),
     (Limb::Halo, HUB),
     (Limb::Wheel, HUB),
     (Limb::Rim, HUB),
     (Limb::Flame, vec3(0.0, 0.47, 0.0)),
-    (Limb::Tail, vec3(0.0, -0.10, 0.235)),
+    (Limb::Tail, vec3(0.0, 0.055, 0.245)),
+    (Limb::Train, vec3(0.0, -suit::TRAIN, 0.0)),
+    (Limb::TassetL, suit::TASSET),
+    (Limb::TassetR, suit::TASSET),
+    (Limb::PadL, suit::SHOULDER),
+    (Limb::PadR, suit::SHOULDER),
+    (Limb::ElbowL, Vec3::ZERO),
+    (Limb::ElbowR, Vec3::ZERO),
+    (Limb::KneeL, Vec3::ZERO),
+    (Limb::KneeR, Vec3::ZERO),
     (Limb::ApronL, suit::APRON),
     (Limb::ApronR, suit::APRON),
     (Limb::FlapL, vec3(0.0, -suit::FOLD, 0.0)),
@@ -109,6 +138,8 @@ pub const LIMBS: [(Limb, Vec3); 33] = [
     (Limb::ShinR, Vec3::ZERO),
     (Limb::FootL, Vec3::ZERO),
     (Limb::FootR, Vec3::ZERO),
+    (Limb::ToeL, vec3(0.0, 0.0, -suit::BALL)),
+    (Limb::ToeR, vec3(0.0, 0.0, -suit::BALL)),
     (Limb::WingL, suit::WING),
     (Limb::WingR, suit::WING),
     (Limb::TipL, vec3(suit::WRIST.x, suit::WRIST.y, 0.0)),
@@ -121,7 +152,7 @@ pub const LIMBS: [(Limb, Vec3); 33] = [
 /// Dove sta un pezzo a riposo rispetto a quello che lo regge; per le ali di sinistra è lo specchio della destra.
 pub(super) fn seat(l: Limb) -> Vec3 {
     let at = LIMBS.iter().find(|x| x.0 == l).unwrap().1;
-    if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL | Limb::ApronL | Limb::ArmL | Limb::LegL) {
+    if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL | Limb::ApronL | Limb::ArmL | Limb::LegL | Limb::PadL | Limb::TassetL) {
         at * LEFT
     } else {
         at
@@ -142,12 +173,19 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
     let mut at = std::collections::HashMap::new();
     // i pezzi si scolpiscono tutti insieme, uno per processore
     let mut made: Vec<Option<Mesh>> = std::thread::scope(|s| {
-        let jobs = LIMBS.map(|(l, _)| s.spawn(move || Some(lighten(mesh::build(&suit::limb(l), false)?, suit::SLACK))));
+        let jobs = LIMBS.map(|(l, _)| s.spawn(move || suit::made(l)));
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
     for (l, _) in LIMBS {
         let parent = match l {
-            Limb::Body | Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => root,
+            Limb::Body | Limb::Waist | Limb::Hips | Limb::LegL | Limb::LegR | Limb::KneeL | Limb::KneeR => root,
+            Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => root,
+            Limb::ToeL => at[&(Limb::FootL as u8)],
+            Limb::ToeR => at[&(Limb::FootR as u8)],
+            Limb::Tail | Limb::TassetL | Limb::TassetR | Limb::ApronL | Limb::ApronR | Limb::Censer => {
+                at[&(Limb::Hips as u8)]
+            }
+            Limb::Train => at[&(Limb::Tail as u8)],
             Limb::FlapL => at[&(Limb::ApronL as u8)],
             Limb::FlapR => at[&(Limb::ApronR as u8)],
             Limb::TipL => at[&(Limb::WingL as u8)],
@@ -195,7 +233,9 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
             for (l, fore) in pair.into_iter().zip([false, true]) {
                 let e =
                     cmd.spawn((Bare { arm, side, fore }, Transform::default(), Visibility::default(), ChildOf(h))).id();
-                attach(cmd, e, suit::limb(l), meshes, mats, false);
+                if let Some(m) = suit::made(l) {
+                    cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e), NotShadowCaster));
+                }
             }
         }
     }
@@ -271,7 +311,7 @@ pub fn animate(
     }
     let breath = (now * 1.35).sin();
     let ring = Quat::from_euler(EulerRot::YXZ, -face, 1.25, 0.0) * Quat::from_rotation_y(now * 0.4);
-    let float = Vec3::Y * ((now * 1.7).sin() * 0.015 - pose.sink * 0.35);
+    let float = pose.chest.rotation.inverse() * pose.crown + Vec3::Y * (now * 1.7).sin() * 0.015;
     for (l, mut t) in &mut bits.p0() {
         t.translation = seat(*l);
         t.rotation = match l {
@@ -290,9 +330,10 @@ pub fn animate(
             }
             Limb::Head => {
                 // guarda dove guarda chi gioca, con piccoli scatti; ogni colpo lo fa sobbalzare
+                // il corpo sotto ondeggia, lei resta in piano
                 t.translation += float + Vec3::Z * kick * 0.03;
                 let g = glance(now * 0.7 + 40.0) * 0.22 * (1.0 - moves.look) + pose.gaze;
-                Quat::from_euler(EulerRot::YXZ, g.x - face, look.pitch * 0.85 + 0.05 + g.y, 0.0)
+                pose.chest.rotation.inverse() * Quat::from_euler(EulerRot::YXZ, g.x, look.pitch * 0.85 + 0.05 + g.y, 0.0)
             }
             Limb::Halo => {
                 t.translation += float;
@@ -309,7 +350,39 @@ pub fn animate(
                 };
                 continue;
             }
+            Limb::Waist => {
+                *t = pose.waist;
+                continue;
+            }
+            Limb::Hips => {
+                *t = pose.hips;
+                continue;
+            }
+            Limb::PadL | Limb::PadR => {
+                *t = pose.pads[(*l == Limb::PadL) as usize];
+                continue;
+            }
+            Limb::ElbowL | Limb::ElbowR => {
+                *t = pose.elbows[(*l == Limb::ElbowL) as usize];
+                continue;
+            }
+            Limb::KneeL | Limb::KneeR => {
+                *t = pose.knees[(*l == Limb::KneeL) as usize];
+                continue;
+            }
+            Limb::TassetL | Limb::TassetR => {
+                *t = pose.tassets[(*l == Limb::TassetL) as usize];
+                continue;
+            }
+            Limb::ToeL | Limb::ToeR => {
+                // la punta gira a filo della suola, non all'altezza della caviglia
+                let q = Quat::from_rotation_x(pose.toes[(*l == Limb::ToeL) as usize]);
+                let sole = Vec3::NEG_Y * suit::ANKLE;
+                t.translation += sole - q * sole;
+                q
+            }
             Limb::Tail => Quat::from_euler(EulerRot::XYZ, pose.cloth.x, 0.0, pose.cloth.y),
+            Limb::Train => Quat::from_rotation_x(pose.train),
             Limb::ApronL => Quat::from_rotation_x(pose.apron[1][0]),
             Limb::ApronR => Quat::from_rotation_x(pose.apron[0][0]),
             Limb::FlapL => Quat::from_rotation_x(pose.apron[1][1] - pose.apron[1][0]),

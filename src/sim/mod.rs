@@ -481,9 +481,9 @@ pub struct Player {
 }
 
 /// Passo, corsa e passo in mira di chi gioca, in m/s: una corazza che pesa. Deep Rock Galactic sta a 3 e 4,35.
-pub const WALK: f32 = 3.4;
-pub const RUN: f32 = 5.3;
-const CREEP: f32 = 2.1;
+pub const WALK: f32 = 2.8;
+pub const RUN: f32 = 5.1;
+pub const CREEP: f32 = 1.8;
 /// Velocità minima appena si preme un tasto.
 const FIRST: f32 = 1.2;
 /// Slancio del salto e gravità: basso e pesante, ma scavalca le stesse cose di prima.
@@ -1228,9 +1228,10 @@ impl World {
         let had = vec3(p.vel.x, 0.0, p.vel.z);
         let grip = match () {
             _ if p.air >= 0.1 => 2.0,
-            _ if want.length() < 0.1 => 9.0,
+            // si ferma in un passo, non in un fotogramma
+            _ if want.length() < 0.1 => mix_grip(had.length()),
             _ if had.length() > WALK * 0.9 && want.dot(had) > 0.0 => 3.4,
-            _ => 8.0,
+            _ => 6.5,
         };
         let k = 1.0 - (-grip * DT).exp();
         p.vel.x += (want.x - p.vel.x) * k;
@@ -2037,4 +2038,9 @@ impl World {
         c.tips = gore::tips(&grid, c.main);
         c.body.grid = grid;
     }
+}
+
+/// Quanto in fretta si ferma chi andava a `sp`: dalla corsa si scivola di più.
+fn mix_grip(sp: f32) -> f32 {
+    7.0 - 2.2 * ((sp - WALK) / (RUN - WALK)).clamp(0.0, 1.0)
 }
