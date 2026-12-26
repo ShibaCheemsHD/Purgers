@@ -2414,3 +2414,30 @@ fn misura_difese_e_movimenti() {
         }
     });
 }
+
+/// Qualunque materia si prenda a colpi, non devono restare né lamelle attaccate né briciole a terra.
+#[test]
+fn niente_rimasugli_attaccati_o_a_terra() {
+    for m in [mat::STONE, mat::CONCRETE, mat::WOOD, mat::GLASS, mat::BONE, mat::FLESH, mat::SALT] {
+        let mut w = solo(prop::sample(m).1);
+        w.chunks.clear();
+        let (at, high) = {
+            let b = &w.props[0].body;
+            (b.pose.translation, b.grid.dims.y as f32 * b.grid.size)
+        };
+        let mut r = Rng::new(5 + m as u64);
+        for _ in 0..30 {
+            let p = at + vec3(r.s() * 0.4, (0.1 + 0.8 * r.f()) * high, r.s() * 0.3);
+            hit(&mut w, p, Vec3::NEG_Z, &arms::PUNCH);
+            for _ in 0..6 {
+                w.step(&[Input::default()]);
+            }
+        }
+        assert!(w.props[0].body.grid.scraps(SCRAP).is_empty(), "attaccati, materia {m}");
+        for _ in 0..60 * 12 {
+            w.step(&[Input::default()]);
+        }
+        let small = w.chunks.iter().filter(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) < SCRAP).count();
+        assert_eq!(small, 0, "a terra, materia {m}");
+    }
+}

@@ -156,7 +156,7 @@ impl World {
                     Arm::Boiler => k.tank = TANK,
                     _ => k.drum = DRUM,
                 }
-                out.ev.push(Ev::Sound(Snd::Metal, p.pos + Vec3::Y, 0.4));
+                out.ev.push(Ev::Sound(Snd::Latch, p.pos + Vec3::Y, 1.0));
             }
             return true;
         }
@@ -169,7 +169,7 @@ impl World {
             }
             Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM => {
                 k.reload = RELOAD;
-                out.ev.push(Ev::Sound(Snd::Wood, p.pos + Vec3::Y, 0.5));
+                out.ev.push(Ev::Sound(Snd::Drum, p.pos + Vec3::Y, 1.0));
                 true
             }
             Arm::Scraper => {

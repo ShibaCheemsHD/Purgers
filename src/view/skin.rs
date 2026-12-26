@@ -235,7 +235,7 @@ impl MaterialExtension for Veil {
         Ok(())
     }
 }
-fn keep_distance(desc: &mut RenderPipelineDescriptor) {
+pub fn keep_distance(desc: &mut RenderPipelineDescriptor) {
     for t in desc.fragment.iter_mut().flat_map(|f| f.targets.iter_mut().flatten()) {
         if t.format != TextureFormat::Depth32Float {
             t.write_mask = ColorWrites::COLOR;
