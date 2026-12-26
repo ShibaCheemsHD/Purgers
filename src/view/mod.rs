@@ -118,9 +118,9 @@ struct Part {
     home: Vec3,
 }
 impl Part {
-    /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
+    /// La forma che fa ombra. Quella dei pezzi lontani non si distingue più.
     fn dark(&self, small: bool) -> Option<Handle<Mesh>> {
-        (!small || self.level < 4).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
+        (self.level < if small { 4 } else { thin::LESS }).then(|| self.coat.at((self.level + if small { 1 } else { 2 }).min(thin::LESS)))
     }
     /// Mette alle entità la versione scelta.
     fn wear(&self, cmd: &mut Commands, small: bool) {
@@ -687,6 +687,10 @@ fn camera(
 
 /// Oltre questi metri la nebbia ha già coperto tutto. Le cose piccole spariscono prima.
 const SIGHT: f32 = 170.0;
+/// Fin dove si vede una cosa di raggio `r`: un albero si perde nella nebbia prima di una chiesa.
+fn sight(r: f32) -> f32 {
+    SIGHT.min(35.0 + r * 90.0).min(80.0 + r * 9.0)
+}
 
 /// Ciò che si disegna solo entro questi metri.
 pub fn within(far: f32) -> VisibilityRange {
@@ -703,7 +707,9 @@ fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: 
     let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
     let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
     let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
-    thin::level(now, b.grid.size, d * zoom / big)
+    // alberi e case hanno cubetti grossi e forme larghe: reggono prima le versioni leggere
+    let broad = (b.grid.size / 0.13).clamp(1.0, 1.6);
+    thin::level(now, b.grid.size, d * zoom / big * broad)
 }
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
@@ -734,7 +740,7 @@ fn sync(
         let b = &p.body;
         let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
         let d = b.pose.translation.distance(eye) - r;
-        let far = SIGHT.min(35.0 + r * 90.0) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
+        let far = sight(r) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
         if d < far || b.grid.twin().is_none() {
             stage.push(b);
         }
@@ -771,7 +777,7 @@ fn sync(
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
-            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT.min(35.0 + r * 90.0) + r;
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > sight(r) + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;

@@ -99,9 +99,9 @@ pub fn zone() -> crate::sim::shift::Zone {
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
 const STAY: u32 = 20;
 /// Lo stesso filmando: chi gioca corre avanti, e dall'alto si vola.
-const TAKE: u32 = 114;
+const TAKE: u32 = 60;
 /// Quali posti si filmano, bioma per bioma.
-const REEL: [[usize; 8]; 3] = [[0, 2, 4, 5, 6, 8, 1, 9], [0, 1, 3, 2, 5, 7, 4, 9], [1, 2, 4, 0, 5, 6, 7, 9]];
+const REEL: [[usize; 6]; 3] = [[0, 2, 5, 6, 8, 9], [1, 3, 2, 5, 7, 9], [1, 2, 4, 0, 6, 9]];
 /// I posti da guardare in un bioma: occhio e verso.
 fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
     use crate::sim::flora::Kind;
@@ -263,6 +263,10 @@ pub fn bare() -> bool {
 fn from() -> u32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--da").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0) / 2 * 2
+}
+/// `--svelto`: ogni fotogramma disegnato vale un trentesimo di secondo. Con `--ogni 1` un video costa la metà.
+fn brisk() -> bool {
+    std::env::args().any(|a| a == "--svelto")
 }
 /// `--ogni n`: quanti fotogrammi saltare; di solito due, così un video va a trenta al secondo.
 fn every() -> usize {
@@ -426,7 +430,7 @@ pub fn plugin(app: &mut App) {
         app.add_plugins(super::crowd::plugin);
         return;
     }
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(if brisk() { 1.0 / 30.0 } else { 1.0 / 60.0 })))
         .add_systems(Startup, |s: Res<Script>, mut v: ResMut<View>, mut l: ResMut<Look>| {
             l.grabbed = true;
             l.help = matches!(s.name.as_str(), "vista" | "deposito");
@@ -1188,14 +1192,14 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             let (stay, t) = if film().is_some() { (TAKE, f.saturating_sub(300) % TAKE) } else { (STAY, 0) };
             let k = (f.saturating_sub(300) / stay) as usize;
-            let k = nest_or(if stay == TAKE { REEL[zone.biome as usize][k % 8] } else { k });
+            let k = nest_or(if stay == TAKE { REEL[zone.biome as usize][k % 6] } else { k });
             let all = stops(&v.sim, &zone);
             let (eye, dir) = all[k % all.len()];
             let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
             let high = eye.y - v.sim.soil.at(eye);
             let run = stay == TAKE && high < 10.0;
             l.fixed = (!run).then(|| {
-                let at = eye + flat * t as f32 * 0.12;
+                let at = eye + flat * t as f32 * 0.24;
                 (Transform::from_translation(at).looking_to(dir, Vec3::Y), 1.15)
             });
             l.cmd = Input::default();

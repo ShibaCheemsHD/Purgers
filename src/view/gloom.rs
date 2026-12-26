@@ -37,7 +37,7 @@ impl Form {
         self.pos.len() as u32 - 1
     }
     fn mesh(self) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        Mesh::new(PrimitiveTopology::TriangleList, super::mesh::usage())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.norm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
