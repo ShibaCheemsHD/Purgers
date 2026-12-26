@@ -7,6 +7,39 @@ use crate::sim::model::{add, band, blend, both, bx, cap, disc, ell, folds, groov
 use crate::sim::voxel::{Grid, mat};
 use bevy::prelude::*;
 
+/// Quanto è massiccio l'angelo: le forme sono disegnate asciutte e poi ingrossate, senza cambiare statura.
+/// Busto in larghezza e profondità, braccia intere, gambe solo in grossezza.
+const GIRTH: Vec3 = vec3(1.13, 1.0, 1.10);
+const BRAWN: f32 = 1.14;
+const STOUT: f32 = 1.16;
+
+// Lo scheletro. Tutto nello spazio del busto (origine in vita, z negativa in avanti), lato destro; il sinistro è lo specchio.
+/// Attacco del braccio.
+pub const SHOULDER: Vec3 = vec3(0.500, 0.430, 0.0);
+/// Dalla spalla al gomito e dal gomito al polso.
+pub const ARM: (f32, f32) = (0.370, 0.340);
+/// Dove passa l'impugnatura dentro la mano chiusa, dal polso.
+pub const PALM: Vec3 = vec3(0.0, -0.108 * BRAWN, 0.0);
+/// Attacco della gamba, dal suolo.
+pub const HIP: Vec3 = vec3(0.200, 0.860, 0.0);
+/// Dall'anca al ginocchio e dal ginocchio alla caviglia.
+pub const LEG: (f32, f32) = (0.390, 0.345);
+/// Altezza della caviglia quando la suola tocca terra.
+pub const ANKLE: f32 = 0.125;
+/// Il centro dell'occhio, dell'aureola e delle ruote.
+pub const HUB: Vec3 = vec3(0.0, 0.86, 0.01);
+/// Raggio più grande, vestito compreso: braccio sotto lo spallaccio, gomito e manica del guanto, polso, coscia.
+pub const THICK: (f32, f32, f32, f32) = (0.125, 0.145, 0.100, 0.190);
+/// Dal disegno asciutto al busto vero.
+const fn wide(p: Vec3) -> Vec3 {
+    vec3(p.x * GIRTH.x, p.y, p.z * GIRTH.z)
+}
+/// Quanto un punto del busto è lontano dal corpo vestito (corazza, stola, cintura): negativo se è dentro. Le ali, le canne
+/// d'organo e gli spallacci non contano. È appena abbondante: serve a tenere fuori braccia e mani.
+pub fn clear(p: Vec3) -> f32 {
+    trunk(p / GIRTH) - 0.075
+}
+
 type Shape = (u8, f32);
 const NONE: Shape = (mat::AIR, 9.0);
 
@@ -117,7 +150,7 @@ fn body(p: Vec3) -> Shape {
         o = add(o, mat::CAST, bx(p, vec3(0.0, -0.040, 0.250), vec3(0.170, 0.014, 0.048), 0.007));
     }
     // la palpebra dell'occhio che si muove (`Eye`)
-    let e = p - SOCKET;
+    let e = p - SOCKET_0;
     let slit = e.y.abs() - 0.056 * (1.0 - (e.x / 0.098).powi(2)).max(-0.5);
     let lid = ell(e, vec3(0.0, 0.0, -0.004), vec3(0.122, 0.090, 0.050));
     o = add(o, mat::STEEL, lid.max(-slit * 0.8));
@@ -130,7 +163,7 @@ fn body(p: Vec3) -> Shape {
     }
     // rotaie sulla schiena: ognuna porta i cardini di tre ali
     o = add(o, mat::CAST, bx(q, vec3(0.205, 0.265, 0.235), vec3(0.030, 0.255, 0.050), 0.014));
-    for (hub, w) in [(CREST, 0.030), (WING, 0.038), (HEM, 0.030)] {
+    for (hub, w) in [(CREST_0, 0.030), (WING_0, 0.038), (HEM_0, 0.030)] {
         let root = vec3(0.205, hub.y.clamp(0.03, 0.50), 0.235);
         o = add(o, mat::DARK, cap(q, root, hub, w + 0.004, w));
         o = add(o, mat::STEEL, disc(q, hub, Vec3::Z, w + 0.014, 0.020, 0.006));
@@ -147,11 +180,13 @@ fn body(p: Vec3) -> Shape {
     o = add(o, mat::BONE, bx(e, vec3(-0.026, 0.0, 0.0), vec3(0.016, 0.070, 0.030), 0.004));
     o = add(o, mat::LEATHER, bx(e, vec3(0.0, 0.092, 0.0), vec3(0.009, 0.030, 0.010), 0.004));
     // il gancio del turibolo
-    add(o, mat::BRASS, hoop(p, vec3(CENSER.x - 0.012, CENSER.y + 0.004, CENSER.z), Vec3::Z, 0.026, 0.010))
+    add(o, mat::BRASS, hoop(p, vec3(CENSER_0.x - 0.012, CENSER_0.y + 0.004, CENSER_0.z), Vec3::Z, 0.026, 0.010))
 }
 /// Dove pende il turibolo e dove nascono i due teli del grembiule (quello di destra).
-pub const CENSER: Vec3 = vec3(0.300, -0.100, 0.075);
-pub const APRON: Vec3 = vec3(0.118, -0.085, -0.225);
+const CENSER_0: Vec3 = vec3(0.300, -0.100, 0.075);
+pub const CENSER: Vec3 = wide(CENSER_0);
+const APRON_0: Vec3 = vec3(0.118, -0.085, -0.225);
+pub const APRON: Vec3 = wide(APRON_0);
 
 /// Turibolo appeso alla cintura: tre catene e una coppa traforata con la brace dentro.
 fn censer(p: Vec3) -> Shape {
@@ -205,11 +240,15 @@ fn apron(p: Vec3, s: f32, low: bool) -> Shape {
 }
 
 /// Centro dell'occhio sulla schiena.
-pub const SOCKET: Vec3 = vec3(0.0, 0.300, 0.292);
+const SOCKET_0: Vec3 = vec3(0.0, 0.300, 0.292);
+pub const SOCKET: Vec3 = wide(SOCKET_0);
 /// Cardini delle tre ali di destra, sul busto.
-pub const CREST: Vec3 = vec3(0.250, 0.525, 0.300);
-pub const WING: Vec3 = vec3(0.235, 0.400, 0.330);
-pub const HEM: Vec3 = vec3(0.215, 0.040, 0.300);
+const CREST_0: Vec3 = vec3(0.250, 0.525, 0.300);
+pub const CREST: Vec3 = wide(CREST_0);
+const WING_0: Vec3 = vec3(0.235, 0.400, 0.330);
+pub const WING: Vec3 = wide(WING_0);
+const HEM_0: Vec3 = vec3(0.215, 0.040, 0.300);
+pub const HEM: Vec3 = wide(HEM_0);
 
 /// Il globo dell'occhio dietro: guarda +z.
 fn ball(p: Vec3) -> Shape {
@@ -348,8 +387,8 @@ fn tail(p: Vec3) -> Shape {
 
 fn upper(p: Vec3, s: f32) -> Shape {
     let q = vec3(p.x * s, p.y, p.z);
-    let sl = blend(p.length() - 0.108, cap(p, Vec3::ZERO, vec3(0.0, -0.29, 0.0), 0.092, 0.076), 0.03);
-    let mut o = add(NONE, mat::FIRE, sl - folds(p.y, -0.235, 0.09, 78.0, 0.0, 0.010));
+    let sl = blend(p.length() - 0.108, cap(p, Vec3::ZERO, vec3(0.0, -ARM.0 / BRAWN, 0.0), 0.104, 0.088), 0.03);
+    let mut o = add(NONE, mat::FIRE, sl - folds(p.y, -0.262, 0.09, 78.0, 0.0, 0.010));
     // spallaccio: una cupola enorme sopra una seconda lama scura
     let c = vec3(0.045, -0.015, 0.0);
     let inner = -0.090 - q.x;
@@ -389,12 +428,12 @@ fn fore(p: Vec3, s: f32) -> Shape {
     let cop = ell(p, vec3(0.0, 0.0, 0.040), vec3(0.074, 0.078, 0.070));
     o = add(o, mat::ARMOR, both(shell(cop, -0.03, 0.0), 0.030 - p.z));
     // guantone da bonifica: una manica svasata di cuoio spesso, col risvolto; sopra una sola piastra di smalto
-    let arm = cap(p, vec3(0.0, -0.075, 0.0), vec3(0.0, -0.265, 0.0), 0.110, 0.072);
-    let arm = both(both(arm, p.y + 0.070), -0.262 - p.y) - 0.005 * (p.y * 46.0 + (a * 2.0).sin()).sin();
+    let arm = cap(p, vec3(0.0, -0.075, 0.0), vec3(0.0, -0.293, 0.0), 0.110, 0.072);
+    let arm = both(both(arm, p.y + 0.070), -0.290 - p.y) - 0.005 * (p.y * 46.0 + (a * 2.0).sin()).sin();
     o = add(o, mat::HIDE, arm);
     o = add(o, mat::LEATHER, both(shell(arm, -0.03, 0.015), (p.y + 0.092).abs() - 0.025));
-    o = add(o, mat::LEATHER, both(shell(arm, -0.02, 0.012), (p.y + 0.244).abs() - 0.016));
-    let pl = both(shell(arm, 0.0, 0.028), both((p.y + 0.176).abs() - 0.048, q.z.abs() - 0.050).max(0.02 - q.x));
+    o = add(o, mat::LEATHER, both(shell(arm, -0.02, 0.012), (p.y + 0.272).abs() - 0.016));
+    let pl = both(shell(arm, 0.0, 0.028), both((p.y + 0.190).abs() - 0.048, q.z.abs() - 0.050).max(0.02 - q.x));
     add(o, mat::ARMOR, pl)
 }
 
@@ -583,7 +622,24 @@ fn fan(p: Vec3, s: f32, n: usize, len: f32, spread: f32) -> Shape {
     eye(o, p, Vec3::Z * 0.034, Vec3::Z, 0.042)
 }
 
+/// Di quanto ogni pezzo è ingrossato rispetto al disegno.
+fn girth(l: Limb) -> Vec3 {
+    match l {
+        Body => GIRTH,
+        Eye | Tail => vec3(GIRTH.x, 1.0, 1.0),
+        ArmL | ArmR | ForeL | ForeR | HandL | HandR => Vec3::splat(BRAWN),
+        LegL | LegR | ShinL | ShinR | FootL | FootR => vec3(STOUT, 1.0, STOUT),
+        ApronL | ApronR | FlapL | FlapR => vec3(STOUT, 1.0, 1.0),
+        _ => Vec3::ONE,
+    }
+}
 fn shape(l: Limb, p: Vec3) -> Shape {
+    let k = girth(l);
+    let o = slim(l, p / k);
+    // la distanza resta per difetto, come serve a chi scolpisce
+    (o.0, o.1 * k.min_element())
+}
+fn slim(l: Limb, p: Vec3) -> Shape {
     match l {
         Body => body(p),
         Head | Halo | Wheel | Rim => {
@@ -631,7 +687,7 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
     let side = |lo: Vec3, hi: Vec3, v: f32, left: bool| {
         if left { (vec3(-hi.x, lo.y, lo.z), vec3(-lo.x, hi.y, hi.z), v) } else { (lo, hi, v) }
     };
-    match l {
+    let (lo, hi, v) = match l {
         Body => (vec3(-0.42, -0.30, -0.36), vec3(0.42, 0.74, 0.40), 0.0150),
         Head => (vec3(-0.145, -0.145, -0.145), vec3(0.145, 0.145, 0.158), 0.0085),
         Eye => (vec3(-0.08, -0.08, -0.08), vec3(0.08, 0.08, 0.08), 0.008),
@@ -644,8 +700,8 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
             side(vec3(-0.14, -0.56, -0.05), vec3(0.19, 0.04, 0.13), 0.0125, matches!(l, ApronL | FlapL))
         }
         Censer => (vec3(-0.10, -0.38, -0.10), vec3(0.10, 0.04, 0.10), 0.0095),
-        ArmL | ArmR => side(vec3(-0.15, -0.40, -0.24), vec3(0.29, 0.23, 0.25), 0.013, l == ArmL),
-        ForeL | ForeR => (vec3(-0.15, -0.29, -0.15), vec3(0.15, 0.11, 0.18), 0.011),
+        ArmL | ArmR => side(vec3(-0.15, -0.44, -0.24), vec3(0.29, 0.23, 0.25), 0.013, l == ArmL),
+        ForeL | ForeR => (vec3(-0.15, -0.32, -0.15), vec3(0.15, 0.11, 0.18), 0.011),
         HandL | HandR => (vec3(-0.10, -0.21, -0.11), vec3(0.10, 0.09, 0.10), 0.009),
         LegL | LegR => side(vec3(-0.18, -0.51, -0.20), vec3(0.23, 0.16, 0.19), 0.0135, l == LegL),
         ShinL | ShinR => (vec3(-0.17, -0.45, -0.18), vec3(0.17, 0.13, 0.19), 0.0125),
@@ -654,7 +710,9 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
         TipL | TipR => side(vec3(-0.08, -0.72, -0.12), vec3(1.18, 0.11, 0.03), 0.0155, l == TipL),
         CrestL | CrestR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.58, 0.06), 0.012, l == CrestL),
         HemL | HemR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.74, 0.06), 0.013, l == HemL),
-    }
+    };
+    let k = girth(l);
+    (lo * k, hi * k, v * k.max_element().sqrt())
 }
 /// Di quanto si può spostare la superficie alleggerendola, in metri.
 pub const SLACK: f32 = 0.0016;
