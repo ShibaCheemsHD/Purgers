@@ -2,6 +2,7 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
+use crate::sim::WallProbe;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
@@ -231,7 +232,7 @@ pub fn from_args() -> Option<Script> {
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
         // si entra nel nido e lo si attraversa, stanza dopo stanza
-        "volo" => (40..=280).collect(),
+        "volo" => (40..=440).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
@@ -570,7 +571,56 @@ pub fn plugin(app: &mut App) {
                 }
             }
         })
+        // nella traversata la lampada di chi gioca viaggia con la camera, come se la portasse
+        .add_systems(
+            Update,
+            (|look: Res<Look>, mut lamp: Single<&mut Transform, With<super::style::Halo>>| {
+                lamp.translation = look.eye() + Vec3::Y * 0.4;
+            })
+            .after(super::style::halo)
+            .run_if(|s: Res<Script>| s.name == "volo"),
+        )
         .add_systems(Last, (tell, capture, count));
+}
+
+/// La strada della camera che attraversa un nido: un punto ogni metro, senza curve secche e girando attorno alle cose grandi.
+fn track(sim: &Sim, n: usize) -> Vec<Vec3> {
+    // per ogni nido, i passaggi in fila e da quale capo si entra
+    const TOUR: [&[(usize, bool)]; 3] =
+        [&[(0, true), (7, true), (1, false), (3, false), (9, false)], &[(0, true), (1, false)], &[(0, true), (1, false), (2, false)]];
+    let (at, plan) = (sim.nests[n].at, &sim.nests[n].plan);
+    let mut knots = vec![];
+    for &(k, back) in TOUR[n.min(2)] {
+        let (a, b, _) = plan.span(&plan.ways[k]);
+        knots.extend(if back { [b, a] } else { [a, b] });
+    }
+    let knots: Vec<Vec3> = knots.iter().map(|k| at + vec3(k.x, 0.0, k.y)).collect();
+    let mut all = vec![];
+    for w in knots.windows(2) {
+        let long = w[0].distance(w[1]).ceil().max(1.0) as usize;
+        all.extend((0..long).map(|i| w[0].lerp(w[1], i as f32 / long as f32)));
+    }
+    // si scosta da ciò che incontra, poi si liscia, più volte
+    for _ in 0..60 {
+        for p in &mut all {
+            let q = sim.soil.on(*p);
+            if let Some((push, _)) = sim.props.probe(q, 1.6, 0.4, 4.2) {
+                *p += push.with_y(0.0).clamp_length_max(0.6);
+            }
+            *p += sim.soil.berth(*p, 1.8) * 0.5;
+        }
+        let was = all.clone();
+        for i in 2..all.len() - 2 {
+            all[i] = (was[i - 2] + was[i - 1] + was[i] + was[i + 1] + was[i + 2]) / 5.0;
+        }
+    }
+    all.iter_mut().for_each(|p| *p = sim.soil.on(*p) + Vec3::Y * 2.7);
+    for _ in 0..12 {
+        for i in 1..all.len() - 1 {
+            all[i].y = (all[i - 1].y + all[i].y + all[i + 1].y) / 3.0;
+        }
+    }
+    all
 }
 
 /// Il centro di una stanza rispetto al centro del nido.
@@ -1011,32 +1061,14 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), fov));
         }
         "volo" => {
-            // un punto cammina per le strade del nido, e la camera lo segue alta quanto basta
-            const TOUR: [&[usize]; 3] = [&[0, 7, 1, 3, 9], &[0, 1], &[0, 1, 2]];
-            static LEG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            let (at, plan) = (v.sim.nests[nest()].at, v.sim.nests[nest()].plan.clone());
-            // chi gioca resta sulla soglia: qui si guarda e basta
-            let start = v.sim.players[0].pos;
-            let p = v.sim.soil.on(l.fixed.map_or(start, |c| c.0.translation));
-            // da un passaggio all'altro: a metà di un passaggio non c'è mai niente in mezzo
-            let tour = TOUR[nest().min(2)];
-            let leg = LEG.load(std::sync::atomic::Ordering::Relaxed);
-            let (a, b, _) = plan.span(&plan.ways[tour[leg.min(tour.len() - 1)]]);
-            let mid = a.lerp(b, 0.5);
-            let goal = v.sim.soil.on(at + vec3(mid.x, 0.0, mid.y));
-            if goal.with_y(0.0).distance(p.with_y(0.0)) < 6.0 {
-                LEG.store(leg + 1, std::sync::atomic::Ordering::Relaxed);
-            }
-            v.sim.beacon = Some(goal);
             v.sim.players[0].hp = 100.0;
-            let to = v.sim.paths.way(p, goal, 1);
-            let want = (to - p).with_y(0.0).normalize_or_zero();
-            // gira piano e cammina svelto
-            let was = l.fixed.map_or(want, |c| c.0.forward().with_y(0.0).normalize_or(want));
-            let look = was.lerp(want, 0.075).normalize_or(want);
-            let next = v.sim.soil.on(p + want * if f < 38 { 0.0 } else { 0.42 }) + Vec3::Y * 2.3;
-            let eye = l.fixed.map_or(next, |c| next.with_y(c.0.translation.y + (next.y - c.0.translation.y) * 0.12));
-            l.fixed = Some((Transform::from_translation(eye).looking_to(look - Vec3::Y * 0.05, Vec3::Y), 1.15));
+            // la camera vola lungo le gallerie e attraversa le stanze; chi gioca resta sulla soglia
+            static TRACK: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
+            let sim = &v.sim;
+            let track = TRACK.get_or_init(|| track(sim, nest()));
+            let u = (f.saturating_sub(40) as f32 * 0.5).min(track.len() as f32 - 20.0);
+            let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
+            l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
         }
         "gole" => {
             v.sim.players[0].hp = 100.0;
