@@ -1001,6 +1001,21 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(at + flat * 6.0 + flat.cross(Vec3::Y) * 2.4);
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                // con `--orda`, trenta nemici davanti: si staccano dalle pareti?
+                if std::env::args().any(|a| a == "--orda") {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    for i in 0..30 {
+                        let r = 8.0 + (i % 6) as f32 * 2.2;
+                        let side = ((i * 7) % 15) as f32 - 7.0;
+                        let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
+                        let yaw = flat.x.atan2(flat.z);
+                        if i % 4 == 0 {
+                            v.sim.spawn_flayed(q, yaw, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(q, yaw, Mode::Fight);
+                        }
+                    }
+                }
             }
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
             l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));

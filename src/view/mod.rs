@@ -98,6 +98,8 @@ struct Shown {
     judged: (Vec3, Vec3, f32),
     /// È una statua di sale?
     salt: bool,
+    /// È un pezzo di nido? Le gole no: sono bersagli.
+    lair: bool,
 }
 
 struct Part {
@@ -134,9 +136,9 @@ pub fn lit() -> RenderLayers {
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
-/// diventato di sale: la stessa superficie, tutta bianca.
+/// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -360,7 +362,7 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin), dull.add(StandardMaterial::default()));
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin));
     let cam = cmd
         .spawn((
             Cam,
@@ -709,6 +711,12 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
+    // chi è un pezzo di nido si chiede solo quando compare qualcosa di nuovo
+    let lairs = std::cell::LazyCell::new(|| {
+        let mut all: HashSet<u32> = view.sim.props.iter().map(|p| p.body.id).collect();
+        view.sim.nests.iter().flat_map(|n| &n.throats).for_each(|t| _ = all.remove(&t.prop));
+        all
+    });
     for b in view.sim.bodies().chain(&warm) {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
@@ -723,10 +731,11 @@ fn sync(
             parts: default(),
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
             salt: false,
+            lair: lairs.contains(&b.id),
         });
         if s.salt != b.salt {
             s.salt = b.salt;
-            let skin = if b.salt { &mats.2 } else { &mats.0 };
+            let skin = if b.salt { &mats.2 } else if s.lair { &mats.4 } else { &mats.0 };
             for (_, p) in s.parts.iter().filter(|p| !p.0.1) {
                 cmd.entity(p.e).insert(MeshMaterial3d(skin.clone()));
             }
@@ -800,7 +809,7 @@ fn sync(
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {
-                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
+                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else if s.lair { mats.4.clone() } else { mats.0.clone() }));
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;
