@@ -64,7 +64,7 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>, mut tick: Local<u32>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
@@ -75,7 +75,8 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     let old = was.replace(*t).unwrap_or(*t);
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
-    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), 0.0);
+    *tick = (*tick + 1) % 1009;
+    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), *tick as f32 / 1009.0);
 }
 
 struct Set {

@@ -36,12 +36,12 @@ fn motes(in: VertexOutput) -> vec4<f32> {
     let t = globals.time * (0.7 + 1.6 * hash(id + 3.0)) + h * 40.0;
     let at = vec2<f32>(0.5) + 0.32 * vec2<f32>(sin(t) * cos(t * 0.37), sin(t * 1.31 + h * 9.0));
     let size = beam.color.y * (0.5 + hash(id + 7.0));
-    let on = step(0.88, hash(id + 11.0)) * step(distance(fract(q), at) * side, size);
+    let on = step(0.94, hash(id + 11.0)) * step(distance(fract(q), at) * side, size);
     let d = normalize(p - view.world_position);
     let seen = on * (1.0 - smoothstep(0.5, 0.8, abs(d.y)));
     // uno su quattro è polline che prende il sole
     let fair = step(0.75, hash(id + 17.0));
-    return vec4<f32>(vec3<f32>(0.60, 0.50, 0.30) * fair * 0.45, mix(0.85, 0.45, fair)) * seen;
+    return vec4<f32>(vec3<f32>(0.60, 0.50, 0.30) * fair * 0.45, mix(0.62, 0.40, fair)) * seen;
 }
 
 // color.w: quanto il bordo sfuma in più, per gli aloni tondi; oltre venti è un velo di pioggia

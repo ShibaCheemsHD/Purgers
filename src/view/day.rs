@@ -144,7 +144,7 @@ impl Day {
                 let (dim, sun, lift) = if self.hour == Night { (2.1, 0.55, 1.6) } else { (0.46, 0.20, 1.15) };
                 (c.cover, c.lux, c.lift, c.density) = (0.80, c.lux * sun, c.lift * lift, 0.0260);
                 c.sun = grey(c.sun, 0.35);
-                c.haze = grey(c.haze, 0.45) * dim * vec3(0.92, 1.0, 1.02);
+                c.haze = grey(c.haze, 0.45) * dim * vec3(1.02, 1.0, 0.86);
                 c.middle = grey(c.middle, 0.5) * dim;
                 c.zenith = grey(c.zenith, 0.5) * dim;
                 c.air = grey(c.air, 0.45);

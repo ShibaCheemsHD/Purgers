@@ -16,7 +16,8 @@ struct Finish {
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
     // x lato di un pixel grosso in pixel veri (0 = spento), y gradini di chiarezza a ogni raddoppio,
-    // z quanto corre lo sguardo, 0..1: di corsa il ricordo conta meno, o lascerebbe strisce
+    // z quanto corre lo sguardo, 0..1: di corsa il ricordo conta meno, o lascerebbe strisce; w un numero diverso
+    // a ogni fotogramma
     cell: vec4<f32>,
 }
 @group(0) @binding(0) var img: texture_2d<f32>;
@@ -163,7 +164,10 @@ fn chunk(at: vec2<f32>) -> Chunk {
     let l = max(lum(c), 0.0002);
     let u = log2(l) * fin.cell.y;
     var step = round(u);
-    if (had && abs(u - (old.w - 100.0)) < 0.72) { step = old.w - 100.0; }
+    // ogni tanto, un quadretto per volta, il ricordo si aggiorna: se no in un'aria quasi piatta resta stampato per
+    // sempre ciò che ci è passato davanti
+    let stale = fract(hash(vec2<f32>(base)) + fin.cell.w * 623.57) < 0.05;
+    if (had && !stale && abs(u - (old.w - 100.0)) < 0.72) { step = old.w - 100.0; }
     return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0));
 }
 
