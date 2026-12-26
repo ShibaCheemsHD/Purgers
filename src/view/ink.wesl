@@ -114,7 +114,7 @@ fn vertex(packed: Vertex) -> Out {
         // lontano svanisce, così smettere di disegnarlo non si nota
         * (1.0 - smoothstep(34.0, 46.0, away));
     // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini
-    if (nib.pen.w > 0.0) { wide = max(wide * 1.25, min(mix(3.0, 6.0 * near, turn), max(seen_thick * 0.40, 2.3)) * mix(0.55, 1.0, tip) * hurt * (1.0 - smoothstep(30.0, 46.0, away))); }
+    if (nib.pen.w > 0.0) { wide = max(wide * 1.55, min(mix(3.8, 7.6 * near, turn), max(seen_thick * 0.46, 2.9)) * mix(0.55, 1.0, tip) * hurt * (1.0 - smoothstep(30.0, 46.0, away))); }
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;
