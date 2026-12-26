@@ -5,7 +5,7 @@
 //! vede, e non dipende dalla velocità del computer, quindi la stessa partita dà sempre lo stesso risultato.
 use super::prop::Prop;
 use super::voxel::mat;
-use super::{Ev, Out, Snd, World};
+use super::{Ev, Out, SCRAP, Snd, World};
 use bevy::math::{Vec3, vec3};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -16,8 +16,9 @@ const LONG: u32 = 12;
 /// Cubetti oltre i quali una struttura è enorme.
 const VAST: usize = 40_000;
 
-/// Esito dei conti: i pezzi che cadono, i cubetti che stanno per cedere, da che parte si ribalta.
+/// Esito dei conti: i rimasugli da sbriciolare, i pezzi che cadono, i cubetti che stanno per cedere, da che parte si ribalta.
 struct Verdict {
+    scraps: Vec<usize>,
     falls: Vec<Vec<usize>>,
     weak: Vec<usize>,
     lean: Vec3,
@@ -42,9 +43,12 @@ fn clerk() -> &'static Sender<Job> {
         tx
     })
 }
-fn judge(p: &Prop) -> Verdict {
+/// `whole`: niente rimasugli, li guarda qualcun altro.
+fn judge(mut p: Prop, whole: bool) -> Verdict {
+    let scraps = if whole { vec![] } else { p.body.grid.scraps(SCRAP) };
+    scraps.iter().for_each(|&i| _ = p.body.grid.remove(i));
     let c = p.check();
-    Verdict { falls: p.pieces(&c.loose), weak: c.crushed, lean: c.lean }
+    Verdict { scraps, falls: p.pieces(&c.loose), weak: c.crushed, lean: c.lean }
 }
 
 impl World {
@@ -57,9 +61,10 @@ impl World {
             return;
         }
         let (tx, end) = channel();
+        let whole = self.gullet(id);
         let (copy, big) = (self.props[w].copy(), self.props[w].body.grid.count > VAST);
         // chi non c'è più ad aspettare non è un errore: il mondo può essere già cambiato
-        clerk().send(Box::new(move || _ = tx.send(judge(&copy)))).unwrap();
+        clerk().send(Box::new(move || _ = tx.send(judge(copy, whole)))).unwrap();
         self.sums.push(Sum {
             id,
             at,
@@ -81,15 +86,25 @@ impl World {
     }
     /// Come `ask`, ma subito: per chi ha bisogno dei pezzi nello stesso passo.
     pub(super) fn settle(&mut self, w: usize, at: Vec3, out: &mut Out) {
-        let v = judge(&self.props[w]);
+        let v = judge(self.props[w].copy(), self.gullet(self.props[w].body.id));
         self.rule(w, at, v, out);
         self.sync_shape(w);
+    }
+
+    /// Una gola viva ha la sua resistenza: quando cede lo decide lei.
+    fn gullet(&self, id: u32) -> bool {
+        self.nests.iter().flat_map(|n| &n.throats).any(|l| l.alive && l.prop == id)
     }
 
     /// Fa cadere i pezzi, e segna le sezioni che scricchiolano.
     fn rule(&mut self, w: usize, at: Vec3, mut v: Verdict, out: &mut Out) {
         let prop = &mut self.props[w];
-        let g = &prop.body.grid;
+        let (g, pose) = (&mut prop.body.grid, prop.body.pose);
+        v.scraps.retain(|&i| g.cells[i] != 0);
+        if !v.scraps.is_empty() {
+            let cells = v.scraps.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.remove(i))).collect();
+            out.ev.push(Ev::Voxels { cells, size: g.size, dir: Vec3::Y, force: 0.6 });
+        }
         // nel frattempo qualcosa può essere già saltato via
         v.weak.retain(|&i| g.cells[i] != 0);
         v.falls.iter_mut().for_each(|c| c.retain(|&i| g.cells[i] != 0 && g.cells[i] != mat::EARTH));
@@ -104,6 +119,7 @@ impl World {
         prop.weak = v.weak;
         let n: usize = v.falls.iter().map(|c| c.len()).sum();
         if n == 0 {
+            self.sync_shape(w);
             return;
         }
         if n as f32 * size.powi(3) > 0.2 {

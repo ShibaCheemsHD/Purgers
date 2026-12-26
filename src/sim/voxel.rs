@@ -842,12 +842,12 @@ impl Grid {
     pub fn lost(&mut self) -> Vec<u32> {
         self.lost.replace(vec![]).unwrap_or_default()
     }
-    /// Solo i cubetti, senza usura né forma vera: quanto basta ai conti sulla stabilità, e costa poco copiarlo.
+    /// Solo i cubetti e la loro usura, senza forma vera: quanto basta ai conti sulla stabilità, e costa poco copiarlo.
     pub fn bones(&self) -> Grid {
         Grid {
             cells: self.cells.clone(),
             dens: vec![],
-            wear: vec![],
+            wear: self.wear.clone(),
             dent: vec![],
             heat: vec![],
             fire: vec![],
@@ -895,6 +895,75 @@ impl Grid {
             out.push(comp);
         }
         out.sort_by_key(|c| std::cmp::Reverse(c.len()));
+        out
+    }
+
+    /// I rimasugli che un danno lascia attaccati: lame sottili e punte dove prima c'era spessore, e isolotti più
+    /// piccoli di `least` metri cubi. Ciò che era sottile da intero (lastre, fili, assi) non conta.
+    pub fn scraps(&self, least: f32) -> Vec<usize> {
+        // chi se n'è andato lascia l'usura al massimo: da lì si sa com'era il pezzo
+        const GONE: f32 = 1.5;
+        let was = |c: IVec3| self.idx(c).is_some_and(|i| self.cells[i] != 0 || self.wear[i] >= GONE);
+        let lost = |c: IVec3| self.idx(c).is_some_and(|i| self.cells[i] == 0 && self.wear[i] >= GONE);
+        let mut left: Vec<bool> = self.cells.iter().map(|&m| m != 0).collect();
+        // vero se `c` sta in almeno un cubo pieno di due per lato
+        let thick = |c: IVec3, on: &dyn Fn(IVec3) -> bool| {
+            (0..8).any(|k| {
+                let low = c - IVec3::new(k & 1, k >> 1 & 1, k >> 2);
+                (0..8).all(|j| on(low + IVec3::new(j & 1, j >> 1 & 1, j >> 2)))
+            })
+        };
+        // solo attorno ai buchi: il resto è com'era
+        let edge: Vec<usize> = self
+            .solid()
+            .filter(|&i| {
+                let c = self.cell_of(i);
+                let near = (0..27).any(|k| lost(c + IVec3::new(k % 3, k / 3 % 3, k / 9) - 1));
+                // il ferro strappato resta fuori apposta, la sabbia si sistema da sola
+                near && self.matter(i).kind != Break::Bend && self.cells[i] != mat::EARTH
+            })
+            .collect();
+        let mut out = vec![];
+        for &i in &edge {
+            let c = self.cell_of(i);
+            if thick(c, &was) && !thick(c, &|q| self.get(q) != 0) {
+                out.push(i);
+            }
+        }
+        out.iter().for_each(|&i| left[i] = false);
+        // le punte: un cubetto appeso a uno solo, dove prima ne aveva attorno almeno tre
+        for _ in 0..3 {
+            for &i in &edge {
+                let c = self.cell_of(i);
+                let on = DIRS.iter().filter(|d| self.idx(c + **d).is_some_and(|j| left[j])).count();
+                if left[i] && on <= 1 && DIRS.iter().filter(|d| was(c + **d)).count() >= 3 {
+                    left[i] = false;
+                    out.push(i);
+                }
+            }
+        }
+        let few = (least / self.size.powi(3)) as usize;
+        let mut seen = left.iter().map(|on| !on).collect::<Vec<_>>();
+        for s in 0..seen.len() {
+            if std::mem::replace(&mut seen[s], true) {
+                continue;
+            }
+            let (mut comp, mut k, mut cut) = (vec![s], 0, false);
+            while k < comp.len() {
+                let c = self.cell_of(comp[k]);
+                k += 1;
+                for d in DIRS {
+                    let Some(j) = self.idx(c + d) else { continue };
+                    cut |= !left[j] && was(c + d);
+                    if !std::mem::replace(&mut seen[j], true) {
+                        comp.push(j);
+                    }
+                }
+            }
+            if cut && comp.len() <= few {
+                out.extend(comp);
+            }
+        }
         out
     }
 

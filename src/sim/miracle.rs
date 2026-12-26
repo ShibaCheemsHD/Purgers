@@ -1187,8 +1187,6 @@ impl World {
         } else if inp.halo && !leaping {
             h.open = Some(0.0);
             busy = true;
-            let at = self.players[i].pos;
-            out.ev.push(Ev::Sound(Snd::Whoosh, at, 0.7));
         }
         if busy {
             (inp.jump, inp.dash) = (false, false);
@@ -1234,10 +1232,6 @@ impl World {
             flock: vec![],
         });
         self.sign(Sign::Cast { player: i, full }, out);
-        out.ev.push(Ev::Sound(Snd::Metal, me, if full { 1.0 } else { 0.5 }));
-        if full {
-            out.ev.push(Ev::Sound(Snd::Bell, me, 0.35));
-        }
     }
 
     /// Un'arma ha toccato questo nemico.
