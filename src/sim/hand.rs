@@ -18,32 +18,34 @@ pub const CALL: f32 = 2.6;
 const FALL: f32 = 0.26;
 const PRESS: f32 = 0.50;
 const TURN: f32 = 0.42;
-const SWEEP: f32 = 2.9;
+const SWEEP: f32 = 2.8;
 const LIFT: f32 = 1.5;
 /// Fin dove striscia, a che velocità, e quanto in fretta segue il mirino (radianti al secondo).
-pub const LONG: f32 = 34.0;
-const SPEED: f32 = 12.5;
+pub const LONG: f32 = 42.0;
+const SPEED: f32 = 16.5;
 const STEER: f32 = 1.7;
 /// Quota da cui compare e quota da cui si lancia.
-const SKY: (f32, f32) = (62.0, 13.0);
+const SKY: (f32, f32) = (66.0, 17.0);
 /// Quanto si tira su prima di cadere.
-const RISE: f32 = 5.0;
+const RISE: f32 = 6.0;
 /// Profondità dell'impronta e del solco, e altezza dell'argine.
-const DEEP: f32 = 2.3;
-const RIM: f32 = 1.1;
-/// Le misure della forma qui sotto valgono per una mano di 7 metri: questa è la mano vera.
-const S: f32 = 1.5;
+const DEEP: f32 = 3.0;
+const RIM: f32 = 1.5;
+/// Le misure della forma qui sotto valgono per una mano di 11 metri: questa è la mano vera.
+const S: f32 = 2.2;
+/// Le distanze attorno alla mano sono state trovate a 1,5: crescono con lei.
+pub const R: f32 = S / 1.5;
 /// Quanto l'asse della lama di mano sta di lato rispetto al palmo.
 const OFF: f32 = 2.3 * S;
 /// Danno dell'urto e della spazzata: 1 è uno scorticato intero.
 const CRUSH: f32 = 9.0;
 const BRUSH: f32 = 2.4;
 /// Fin dove è pericoloso stare: il cerchio dell'avviso.
-pub const HARM: f32 = 13.0;
+pub const HARM: f32 = 18.0;
 /// Raggio dell'onda d'urto.
-pub const WAVE: f32 = 19.0;
+pub const WAVE: f32 = 30.0;
 /// A che velocità corre.
-const RUSH: f32 = 55.0;
+const RUSH: f32 = 75.0;
 /// Nemici colpiti al massimo in un passo: gli altri al passo dopo.
 const MOST: usize = 8;
 
@@ -258,17 +260,17 @@ pub fn grids() -> &'static [Grid; 12] {
                     let bone = |long: f32, r: f32, last: bool| {
                         let w = r + 0.35;
                         let lo = vec3(-w, -w, -long - r - 0.45);
-                        big(lo, vec3(w, w, w), 0.09, |p| phalanx(p, long, r, last))
+                        big(lo, vec3(w, w, w), 0.065, |p| phalanx(p, long, r, last))
                     };
                     let of = |f: (Vec3, f32, f32), last: bool| {
                         bone(f.1 * if last { 1.0 - KNUCKLE } else { KNUCKLE }, f.2 * if last { 0.92 } else { 1.0 }, last)
                     };
                     match k {
-                        0 => big(vec3(-3.0, -1.5, -3.2), vec3(3.2, 1.9, 3.0), 0.11, palm),
+                        0 => big(vec3(-3.0, -1.5, -3.2), vec3(3.2, 1.9, 3.0), 0.08, palm),
                         1..=4 => of(FINGERS[k - 1], false),
                         5..=8 => of(FINGERS[k - 5], true),
                         9 | 10 => of(THUMB, k == 10),
-                        _ => big(vec3(-2.7, -2.5, -1.0), vec3(2.7, 2.5, 9.0), 0.13, arm),
+                        _ => big(vec3(-2.7, -2.5, -1.0), vec3(2.7, 2.5, 9.0), 0.095, arm),
                     }
                 })
             });
@@ -432,7 +434,7 @@ impl World {
             }
             Phase::Press => {
                 // affonda ancora un poco, e la terra trema
-                let shake = 0.10 * (1.0 - k) * vec3((h.t * 90.0).sin(), (h.t * 71.0).cos(), (h.t * 83.0).sin());
+                let shake = 0.14 * (1.0 - k) * vec3((h.t * 90.0).sin(), (h.t * 71.0).cos(), (h.t * 83.0).sin());
                 h.pose = Pose::from_parts(h.at.with_y(low + S - 0.2 * k) + shake, prone(-h.dir));
                 h.bend(0.05 + 0.10 * k, 1.3 - 0.3 * k);
                 self.wave(h, out);
@@ -441,7 +443,7 @@ impl World {
                 h.steer(inputs, self, 9.0);
                 let to = Pose::from_parts(blade(h.at, h.base), edge(h.dir));
                 let e = ease(k);
-                let mid = h.from.translation.lerp(to.translation, e) + Vec3::Y * 2.6 * (e * std::f32::consts::PI).sin();
+                let mid = h.from.translation.lerp(to.translation, e) + Vec3::Y * 2.6 * R * (e * std::f32::consts::PI).sin();
                 h.pose = Pose::from_parts(mid, h.from.rotation.slerp(to.rotation, e));
                 h.bend(0.15 + 0.12 * e, 1.0 - 0.8 * e);
             }
@@ -453,7 +455,7 @@ impl World {
                 h.at = h.at.clamp(Vec3::splat(-super::ARENA), Vec3::splat(super::ARENA));
                 h.run += speed * DT;
                 // la quota è quella della terra ancora intera, davanti
-                let ahead = [3.5, 6.0].map(|d| self.soil.at(h.at + h.dir * d + side(h.dir) * OFF));
+                let ahead = [3.5 * R, 6.0 * R].map(|d| self.soil.at(h.at + h.dir * d + side(h.dir) * OFF));
                 h.base += ((ahead[0] + ahead[1]) * 0.5 - h.base).clamp(-6.0 * DT, 6.0 * DT);
                 h.at.y = h.base;
                 let jolt = 0.06 * vec3((h.t * 47.0).sin(), (h.t * 61.0).sin(), 0.0);
@@ -464,7 +466,7 @@ impl World {
             }
             Phase::Lift => {
                 let e = k * k;
-                let up = h.from.translation + Vec3::Y * (SKY.0 * e) + h.dir * 4.0 * ease(k);
+                let up = h.from.translation + Vec3::Y * (SKY.0 * e) + h.dir * 4.0 * R * ease(k);
                 h.pose = Pose::from_parts(up, h.from.rotation.slerp(prone(h.dir), ease(k * 1.3)));
                 h.bend(0.35 * (1.0 - k), 0.2 + k);
             }
@@ -503,21 +505,21 @@ impl World {
         // le dita guardano chi l'ha chiamata
         let right = Vec3::Y.cross(dir);
         let on = move |p: Vec3| vec2((p - at).dot(right), (p - at).dot(dir));
-        self.gash(&mut h.scar, at, 18.0, |p| {
+        self.gash(&mut h.scar, at, 18.0 * R, |p| {
             let q = on(vec3(p.x, 0.0, p.y));
             let d = print(q);
             // verso chi l'ha chiamata è una rampa senza argine: ci si affaccia sul solco, e ci si scende
-            let near = ease(-(q.y + 2.0) / 7.0);
-            let cut = ease((0.75 + 2.5 * near - d) / (1.3 + 5.0 * near));
-            (cut, ease((d - 0.2) / 1.0) * ease((5.0 - d) / 3.4) * (1.0 - near))
+            let near = ease(-(q.y + 2.0 * R) / (7.0 * R));
+            let cut = ease((0.75 + 2.5 * near - d) / (1.8 + 5.0 * near));
+            (cut, ease((d - 0.2) / 1.0) * ease((6.0 - d) / 4.4) * (1.0 - near))
         });
         // tutto ciò che sta nella colonna sotto la Mano, tetti compresi
         let base = h.base;
-        let under = move |p: Vec3| p.y > base - 2.5 && print(on(p)) < 0.35;
-        self.gouge(at, 16.0, under, |c| flat(c - at).normalize_or(Vec3::X) * 7.0 + Vec3::Y * 5.0, out);
-        self.scour(at, 12.0, Vec3::Y, 8.0, |_| 3.0, out);
-        self.maul_throats(at, 9.0, &FIST, 5, out);
-        self.blast_portals(at, 9.5, &FIST, out);
+        let under = move |p: Vec3| p.y > base - DEEP - 0.5 && print(on(p)) < 0.35;
+        self.gouge(at, 16.0 * R, under, |c| flat(c - at).normalize_or(Vec3::X) * 7.0 + Vec3::Y * 5.0, out);
+        self.scour(at, 12.0 * R, Vec3::Y, 8.0, |_| 3.0, out);
+        self.maul_throats(at, 9.0 * R, &FIST, 5, out);
+        self.blast_portals(at, 9.5 * R, &FIST, out);
         // schiaccia anche chi l'ha chiamata, se è rimasto sotto
         for i in 0..self.players.len() {
             let d = self.players[i].pos - at;
@@ -549,7 +551,7 @@ impl World {
                     Some((CRUSH, away * 5.0 + Vec3::Y * 2.0))
                 } else if l < WAVE.min(front) {
                     let k = 1.0 - l / WAVE;
-                    Some((0.30 * k, away * (5.0 + 12.0 * k) + Vec3::Y * (4.0 + 8.0 * k)))
+                    Some((0.25 + 0.75 * k, away * (6.0 + 15.0 * k) + Vec3::Y * (5.0 + 10.0 * k)))
                 } else {
                     None
                 }
@@ -571,28 +573,30 @@ impl World {
         let (at, dir, lat, base) = (h.at, h.dir, side(h.dir), h.base);
         if self.tick.is_multiple_of(3) {
             let step = (at - was).length() * 3.0;
-            self.gash(&mut h.scar, at + lat * OFF, 13.5, |p| {
+            self.gash(&mut h.scar, at + lat * OFF, 13.5 * R + 1.0, |p| {
                 let d = vec3(p.x, at.y, p.y) - at;
                 let (along, across) = (d.dot(dir), d.dot(lat) - OFF);
                 // le nocche lasciano righe sul fondo
-                let lines = 0.88 + 0.12 * (across * 2.9).sin();
+                let lines = 0.88 + 0.12 * (across * 2.0).sin();
                 let out = across.abs() - 4.6 * S;
                 let back = ease((along + step + 1.6) / 1.2) * ease((0.9 - along) / 1.6);
-                let cut = ease((0.9 - out) / 3.0) * lines * back;
-                (cut, ease((out + 0.4) / 1.2) * ease((4.6 - out) / 3.2) * back)
+                let cut = ease((0.9 - out) / 4.2) * lines * back;
+                (cut, ease((out + 0.4) / 1.2) * ease((5.6 - out) / 4.2) * back)
             });
             out.ev.push(Ev::Hand(Sign::Drag { at, dir, side: lat }));
         }
         let inside = move |p: Vec3, front: f32| {
             let d = p - at;
-            (-2.2..front).contains(&d.dot(dir)) && (-4.4..11.6).contains(&d.dot(lat)) && (-3.2..8.0).contains(&(p.y - base))
+            (-2.2 * R..front).contains(&d.dot(dir))
+                && (-4.4 * R..11.6 * R).contains(&d.dot(lat))
+                && (-3.2 * R..8.0 * R).contains(&(p.y - base))
         };
         if self.tick.is_multiple_of(4) {
             let mid = at + lat * OFF;
-            self.gouge(mid, 10.0, |p| inside(p, 2.6), |_| dir * (speed + 4.0) + Vec3::Y * 4.0, out);
-            self.scour(mid, 8.2, dir, 8.0, |_| 3.0, out);
-            self.maul_throats(mid, 6.5, &FIST, 3, out);
-            self.blast_portals(mid, 7.0, &FIST, out);
+            self.gouge(mid, 10.0 * R, |p| inside(p, 2.6 * R), |_| dir * (speed + 4.0) + Vec3::Y * 4.0, out);
+            self.scour(mid, 8.2 * R, dir, 8.0, |_| 3.0, out);
+            self.maul_throats(mid, 6.5 * R, &FIST, 3, out);
+            self.blast_portals(mid, 7.0 * R, &FIST, out);
         }
         // chi è già stato preso resta nel mucchio e viene ripreso ogni tanto
         let now = self.tick;
@@ -602,7 +606,7 @@ impl World {
             &mut h.seen,
             MOST,
             |f| {
-                inside(f.at, 3.4 + f.r).then(|| {
+                inside(f.at, 3.4 * R + f.r).then(|| {
                     seed = (seed * 7.31 + 0.137).fract();
                     let up = 4.0 + 7.0 * seed;
                     (BRUSH, dir * (speed + 3.0 + 6.0 * (1.0 - seed)) + Vec3::Y * up + lat * (seed - 0.5) * 5.0)
@@ -612,14 +616,14 @@ impl World {
         );
         for c in 0..self.chunks.len() {
             let p = self.chunks[c].body.pose.translation;
-            if inside(p, 3.0) {
+            if inside(p, 3.0 * R) {
                 let r = (p.x * 3.1 + p.z * 1.7).sin();
                 self.kick(c, dir * (speed + 2.0) + Vec3::Y * (2.2 + 1.8 * r));
             }
         }
         for i in 0..self.players.len() {
             let p = &self.players[i];
-            if inside(p.pos, 2.8) && p.since_hurt > 0.4 {
+            if inside(p.pos, 2.8 * R) && p.since_hurt > 0.4 {
                 self.bruise(i, dir * (speed + 4.0) + Vec3::Y * 6.0, 35.0, out);
             }
         }

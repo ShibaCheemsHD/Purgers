@@ -2,7 +2,7 @@
 //! `sync` come ogni altro corpo; polvere, onde e schegge degli urti stanno in `fx.rs`.
 use super::burst::{Card, Cloud, Kind};
 use super::{Look, View};
-use crate::sim::hand::{HARM, Phase};
+use crate::sim::hand::{HARM, Phase, R};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -32,12 +32,12 @@ pub fn show(
         let (inner_angle, outer_angle) = (0.35, 0.72);
         cmd.spawn((
             Sun,
-            SpotLight { color, intensity: 0.0, range: 90.0, inner_angle, outer_angle, ..default() },
+            SpotLight { color, intensity: 0.0, range: 120.0, inner_angle, outer_angle, ..default() },
             Transform::default(),
         ));
         cmd.spawn((
             Ember,
-            PointLight { color: Color::srgb(1.0, 0.72, 0.36), intensity: 0.0, range: 46.0, radius: 0.6, ..default() },
+            PointLight { color: Color::srgb(1.0, 0.72, 0.36), intensity: 0.0, range: 64.0, radius: 0.6, ..default() },
             Transform::default(),
         ));
         return;
@@ -60,13 +60,13 @@ pub fn show(
         };
         // la colonna di luce che tiene la Mano, fino alle nuvole
         let sky = mouth + up * 90.0;
-        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 6.5, gold(0.40, 0.70), 1.0 - fade * 0.85);
-        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 3.0, gold(0.9, 0.9), 1.0 - fade * 0.85);
+        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 6.5 * R, gold(0.40, 0.70), 1.0 - fade * 0.85);
+        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 3.0 * R, gold(0.9, 0.9), 1.0 - fade * 0.85);
         let shine = match h.phase {
             Phase::Call | Phase::Fall => {
                 let k = 1.0 - h.dread();
                 // il foro del palmo illumina chi ci sta sotto
-                strip(&mut c, eye, Kind::Beam, palm, soil, 0.35 + 1.5 * k, gold(0.7 + 0.8 * k, 0.8), 0.75 - 0.6 * k);
+                strip(&mut c, eye, Kind::Beam, palm, soil, 0.5 + 2.2 * k, gold(0.7 + 0.8 * k, 0.8), 0.75 - 0.6 * k);
                 // il cerchio fermo dice dove non stare, quello che si stringe quanto manca
                 for (r, much) in [(HARM, 2.2), (HARM * (1.0 - 0.85 * k), 1.5 + 2.5 * k)] {
                     let (x, y) = (Vec3::X * r, Vec3::Z * r);
@@ -80,12 +80,12 @@ pub fn show(
             Phase::Sweep => 1.0,
             Phase::Lift => fade * 0.6,
         };
-        let out = if matches!(h.phase, Phase::Call | Phase::Fall) { palm - Vec3::Y * 3.2 } else { palm + h.dir * 3.8 };
+        let out = if matches!(h.phase, Phase::Call | Phase::Fall) { palm - Vec3::Y * 3.2 * R } else { palm + h.dir * 3.8 * R };
         c.cards.push(Card {
             kind: Kind::Glow,
             at: out,
-            x: (eye - out).cross(Vec3::Y).normalize_or(Vec3::X) * 6.5,
-            y: Vec3::Y * 6.5,
+            x: (eye - out).cross(Vec3::Y).normalize_or(Vec3::X) * 6.5 * R,
+            y: Vec3::Y * 6.5 * R,
             color: gold(0.35 * shine, 0.8),
             age: 0.0,
             heat: 0.0,
@@ -93,21 +93,21 @@ pub fn show(
         });
         let low = view.sim.soil.at(out) + 1.6;
         at.translation = out.with_y(out.y.max(low));
-        light.intensity = 14.0e6 * shine;
+        light.intensity = 24.0e6 * shine;
         if h.phase == Phase::Lift {
             // e per ultima cosa il raggio si allarga su tutto il solco
             let mid = view.sim.soil.on(h.at - h.dir * (h.run * 0.5));
-            let to = Transform::from_translation(mid + Vec3::Y * 34.0 - h.dir * 14.0).looking_at(mid, Vec3::Y);
+            let to = Transform::from_translation(mid + Vec3::Y * 40.0 - h.dir * 16.0).looking_at(mid, Vec3::Y);
             let k = 1.0 - (-3.0 * time.delta_secs()).exp();
             (high.translation, high.rotation) =
                 (high.translation.lerp(to.translation, k), high.rotation.slerp(to.rotation, k));
-            sun.intensity = 520.0e6;
+            sun.intensity = 800.0e6;
             continue;
         }
         // da dietro chi guarda, in alto: così si vede il lato della Mano che ha davanti
         let back = (eye - palm).with_y(0.0).normalize_or(Vec3::Z);
         let mid = palm - h.dir * (h.run * 0.35);
-        *high = Transform::from_translation(palm + Vec3::Y * 26.0 + back * 15.0).looking_at(mid, Vec3::Y);
-        sun.intensity = 260.0e6;
+        *high = Transform::from_translation(palm + Vec3::Y * 34.0 + back * 21.0).looking_at(mid, Vec3::Y);
+        sun.intensity = 460.0e6;
     }
 }

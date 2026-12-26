@@ -12,15 +12,15 @@ pub const JET: f32 = 1.7;
 pub const RAIN: f32 = 7.0;
 pub const POOL: f32 = 45.0;
 /// Raggio di chi viene lanciato, e raggio della pioggia.
-pub const BURST: f32 = 9.0;
-pub const WET: f32 = 20.0;
+pub const BURST: f32 = 15.0;
+pub const WET: f32 = 26.0;
 /// Vita al secondo sotto la pioggia.
 const HEAL: f32 = 11.0;
 /// Quanto in alto parte chi sta in mezzo, in metri al secondo.
-const UP: f32 = 21.0;
+const UP: f32 = 25.0;
 /// Chi gioca viene lanciato un po' meno: deve poter mirare a dove ricade.
-const RIDE: f32 = 15.0;
-const MOST: usize = 10;
+const RIDE: f32 = 17.0;
+const MOST: usize = 12;
 /// Danno di chi ricade: 1 è uno scorticato intero.
 const FALL: f32 = 0.75;
 
@@ -60,7 +60,7 @@ fn ease(x: f32) -> f32 {
 impl World {
     pub fn call_spring(&mut self, at: Vec3) {
         let at = self.soil.on(at);
-        let scar = Scar { deep: 2.4, rim: 1.3, ..Default::default() };
+        let scar = Scar { deep: 3.0, rim: 1.9, ..Default::default() };
         self.springs.push(Spring { t: 0.0, at, scar, seen: BTreeMap::new() });
         self.ev.push(Ev::Spring(Sign::Call { at }));
     }
@@ -74,7 +74,7 @@ impl World {
                 // la gobba cresce a scatti, sempre più in fretta
                 if self.tick.is_multiple_of(5) {
                     let k = (s.t / SWELL).powi(2);
-                    self.gash(&mut s.scar, s.at, 9.0, |p| (0.0, k * ease((8.0 - p.distance(c)) / 7.0)));
+                    self.gash(&mut s.scar, s.at, 14.0, |p| (0.0, k * ease((13.0 - p.distance(c)) / 11.0)));
                 }
             } else if was < SWELL {
                 self.erupt(&mut s, out);
@@ -82,7 +82,7 @@ impl World {
             if s.jet() > 0.0 {
                 self.lift(&mut s, out);
             }
-            if s.t < SWELL + JET + 4.0 {
+            if s.t < SWELL + JET + 6.0 {
                 self.splat(&mut s, out);
             }
             if s.rain() > 0.0 {
@@ -98,14 +98,14 @@ impl World {
         let at = s.at;
         let c = Vec2::new(at.x, at.z);
         out.ev.push(Ev::Spring(Sign::Burst { at }));
-        self.gash(&mut s.scar, at, 12.0, |p| {
+        self.gash(&mut s.scar, at, 17.0, |p| {
             let d = p.distance(c) + 0.7 * (super::soil::lump(p * 0.6, 77) - 0.5);
-            (ease((5.6 - d) / 3.6), ease((d - 3.0) / 2.0) * ease((9.0 - d) / 4.0))
+            (ease((9.0 - d) / 5.5), ease((d - 5.0) / 3.0) * ease((14.0 - d) / 6.0))
         });
-        let under = move |p: Vec3| flat(p - at).length() < 4.6 && p.y > at.y - 3.0;
-        self.gouge(at, 5.0, under, |c| flat(c - at) * 1.2 + Vec3::Y * 13.0, out);
-        self.maul_throats(at, 5.0, &SPOUT, 4, out);
-        self.blast_portals(at, 5.0, &SPOUT, out);
+        let under = move |p: Vec3| flat(p - at).length() < 7.5 && p.y > at.y - 3.5;
+        self.gouge(at, 8.0, under, |c| flat(c - at) * 1.2 + Vec3::Y * 13.0, out);
+        self.maul_throats(at, 8.0, &SPOUT, 4, out);
+        self.blast_portals(at, 8.0, &SPOUT, out);
         for c in 0..self.chunks.len() {
             let d = flat(self.chunks[c].body.pose.translation - at);
             if d.length() < BURST {
@@ -115,7 +115,7 @@ impl World {
         // chi gioca ci si può far lanciare apposta
         for p in &mut self.players {
             let d = flat(p.pos - at);
-            let k = 1.0 - d.length() / (BURST * 0.7);
+            let k = 1.0 - d.length() / (BURST * 0.6);
             if k > 0.0 && p.hp > 0.0 && !p.drop {
                 p.vel = vec3(p.vel.x + d.x * 0.6, RIDE * (0.6 + 0.4 * k), p.vel.z + d.z * 0.6);
                 p.pos.y += 0.1;
@@ -127,7 +127,7 @@ impl World {
     /// Finché l'acqua sale, chi ci entra parte con lei.
     fn lift(&mut self, s: &mut Spring, out: &mut Out) {
         let at = s.at;
-        let wide = if s.t < SWELL + 0.35 { BURST } else { 4.5 };
+        let wide = if s.t < SWELL + 0.35 { BURST } else { 7.0 };
         let mut spin = self.rng.f();
         self.reap(
             &mut s.seen,
