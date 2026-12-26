@@ -9,6 +9,7 @@
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
+use super::mind::{Mind, Order};
 use super::{Mode, wrap};
 use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
@@ -342,6 +343,8 @@ pub enum Act {
     /// Fermo, solo in modalità bersaglio.
     Idle,
     Run,
+    /// Si alza sulle zampe dietro e chiama gli altri.
+    Alarm,
     /// Alza le lame (0 = tutte e due) prima di piantarle.
     Raise(f32),
     Stab {
@@ -391,6 +394,8 @@ pub struct Flayed {
     cool: f32,
     /// Aggiramento di un ostacolo: verso e secondi.
     detour: (f32, f32),
+    /// Secondi passati contro un ostacolo; scende quando è libero.
+    stuck: f32,
     pub mode: Mode,
     /// Quanto corpo resta da consumare, 1..0.
     pub pool: f32,
@@ -403,6 +408,9 @@ pub struct Flayed {
     since_trip: f32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
+    pub mind: Mind,
+    /// Cosa gli ha detto la testa in questo passo; senza ordini va all'attacco.
+    pub order: Option<Order>,
 }
 
 pub(super) fn damp(k: f32, dt: f32) -> f32 {
@@ -460,6 +468,7 @@ impl Flayed {
             phase: rng.f(),
             cool: 0.6 + rng.f(),
             detour: (1.0, 0.0),
+            stuck: 0.0,
             mode,
             pool: 1.0,
             alive: true,
@@ -469,6 +478,8 @@ impl Flayed {
             over: 0.0,
             since_trip: 9.0,
             still: 0.0,
+            mind: Mind::default(),
+            order: None,
         };
         for k in 0..6 {
             f.feet[k].left = limb(k).low;
@@ -485,7 +496,8 @@ impl Flayed {
     /// Scagliato fuori da un portale, con le zampe raccolte.
     pub fn burst_out(&mut self, y: f32, vel: Vec3) {
         (self.y, self.y_v, self.vel) = (y, vel.y, flat(vel));
-        self.set(Act::Leap { hit: false });
+        self.mind = Mind::awake();
+        self.set(Act::Leap { hit: true });
         self.place();
         self.bodies_mut().for_each(|b| b.prev = b.pose);
     }
@@ -523,6 +535,29 @@ impl Flayed {
         self.act = a;
         self.t = 0.0;
     }
+    pub fn alarm(&mut self) {
+        self.set(Act::Alarm);
+    }
+    /// Quanto è in forze per correre e saltare: zampe e corpo.
+    pub fn fit(&self) -> f32 {
+        self.legs() * (self.pool * 2.0).clamp(0.3, 1.0)
+    }
+    /// Quanto sono buone le zampe di sinistra e di destra.
+    pub fn sides(&self) -> [f32; 2] {
+        [0, 1].map(|s| (0..3).map(|k| self.leg(k * 2 + s)).sum::<f32>() / 3.0)
+    }
+    /// Non ragiona più: brucia, si trascina, o è un impulsivo ridotto male.
+    pub fn mad(&self) -> bool {
+        let hot = super::mind::temper(self.id) > 0.45;
+        self.burning || self.legs() < 0.35 || hot && (self.pool < 0.45 || self.legs() < 0.7)
+    }
+    pub fn ready(&self) -> bool {
+        self.cool <= 0.0 && matches!(self.act, Act::Run)
+    }
+    /// Da quanti secondi si struscia contro qualcosa.
+    pub fn blocked(&self) -> f32 {
+        self.stuck
+    }
     fn say(&mut self, out: &mut Out, s: &str) {
         self.last = s.to_string();
         out.ev.push(Ev::Label(s.to_string()));
@@ -558,6 +593,7 @@ impl Flayed {
         if !self.alive {
             return;
         }
+        self.mind.stung = true;
         if self.still > 0.0 && shot.force > 0.5 {
             return self.smash(dir, rng, out);
         }
@@ -629,7 +665,7 @@ impl Flayed {
 
     /// Perde l'attacco che stava preparando e si piega per un attimo.
     fn reel(&mut self, secs: f32, why: &str, out: &mut Out) {
-        if !matches!(self.act, Act::Run | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
+        if !matches!(self.act, Act::Run | Act::Alarm | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
             return;
         }
         (self.poise, self.since_reel) = (0.0, 0.0);
@@ -986,6 +1022,7 @@ impl Flayed {
         if self.still > 0.0 {
             return self.smash(dir, rng, out);
         }
+        self.mind.stung = true;
         self.pool -= by;
         let c = self.center();
         let shot = Shot { radius: 0.24, wide: 0.24, power: 3.0, force, pierce: 2.4, crack: 0.0, heat: 0.0 };
@@ -1069,7 +1106,9 @@ impl Flayed {
         self.detour.1 -= dt;
         let time = self.t + self.seed;
 
-        let to = flat(player - self.pos);
+        // con un ordine la meta non è chi gioca, e non attacca
+        let order = self.order;
+        let to = flat(order.map_or(player, |o| o.go) - self.pos);
         let dist = to.length();
         let legs = self.legs();
         let fwd = self.forward();
@@ -1077,7 +1116,8 @@ impl Flayed {
         let reach = 0.35 + (1.05 + 0.55 * blades[0].max(blades[1])) * SIZE;
         // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
         let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
-        let mut pace = (0.55 + PACE * legs.powf(1.4) * 0.76f32.powi(lame)) * if self.burning { 1.25 } else { 1.0 };
+        let top = order.map_or(PACE, |o| o.pace);
+        let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame)) * if self.burning { 1.25 } else { 1.0 };
         let mut turn = 3.2 + 3.0 * legs;
         let mut grip = 7.0;
         let mut gape = 0.28 + 0.10 * (time * 9.0).sin() * (self.mode == Mode::Fight) as i32 as f32;
@@ -1094,6 +1134,8 @@ impl Flayed {
             Act::Run => {
                 if self.mode == Mode::Dummy {
                     self.set(Act::Idle);
+                } else if order.is_some() {
+                    gape = if top > 4.0 { 0.45 } else { 0.18 + 0.12 * (time * 2.3).sin().max(0.0) };
                 } else if dist < reach && self.cool <= 0.0 {
                     let one = blades[0] > 0.0 && blades[1] > 0.0 && rng.f() < 0.55;
                     let s = match (blades[0] > 0.0, blades[1] > 0.0) {
@@ -1113,6 +1155,13 @@ impl Flayed {
                     self.y_v = 4.4;
                     self.vel = to / dist * (dist / 0.62).min(8.0);
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
+                }
+            }
+            Act::Alarm => {
+                pace = 0.0;
+                gape = 0.95 + 0.12 * (time * 38.0).sin();
+                if self.t > 0.95 {
+                    self.set(Act::Run);
                 }
             }
             Act::Raise(b) => {
@@ -1143,6 +1192,7 @@ impl Flayed {
                 }
                 if self.t > 0.42 {
                     self.cool = 0.35 + 0.5 * rng.f();
+                    self.mind.blows += 1;
                     self.set(Act::Run);
                 }
             }
@@ -1199,7 +1249,7 @@ impl Flayed {
 
         // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
         let mut dir = to.normalize_or(fwd);
-        if dist > 2.5 {
+        if dist > 2.5 && order.is_none_or(|o| o.pace > 4.0) {
             let a = ((self.seed * 7.3).sin() * 0.5 + (time * 0.9).sin() * 0.25) * (dist / 9.0).min(1.0);
             dir = Quat::from_rotation_y(a) * dir;
         }
@@ -1213,7 +1263,8 @@ impl Flayed {
             if legs > 0.0 && !self.airborne() {
                 lean = (r - l) * (time * 5.0).sin().max(0.0) * 2.2;
             }
-            let err = wrap((-dir.x).atan2(-dir.z) - self.yaw);
+            let face = order.map_or(dir, |o| flat(o.look - self.pos).normalize_or(fwd));
+            let err = wrap((-face.x).atan2(-face.z) - self.yaw);
             self.yaw = wrap(self.yaw + (err.clamp(-1.0, 1.0) * turn + lean) * dt);
         }
         let fwd = self.forward();
@@ -1221,14 +1272,20 @@ impl Flayed {
         let beat = if legs > 0.0 { 0.70 + 0.60 * (self.phase * TAU * 2.0).sin().abs() } else { crawl(time) };
         let straight = fwd.dot(dir).clamp(0.25, 1.0);
         let near = if dist < 0.25 + 0.75 * SIZE { 0.0 } else { 1.0 };
-        let want = fwd * pace * beat * straight * near;
+        let want = match order {
+            // di fianco e all'indietro va, ma più piano
+            Some(_) if !self.airborne() => dir * pace * beat * (0.72 + 0.28 * fwd.dot(dir)) * (dist / 0.5).min(1.0),
+            _ => fwd * pace * beat * straight * near,
+        };
         self.vel += (want - self.vel) * damp(grip, dt);
         self.kb *= 1.0 - damp(6.0, dt);
         self.pos += (self.vel + self.kb) * dt;
 
         // muri: ci scivola lungo; se è fermo contro, gira al largo
+        self.stuck = (self.stuck - 0.5 * dt).max(0.0);
         if let Some((push, solid)) = walls.probe(self.pos, 0.55 * SIZE, 0.12, 1.1 * SIZE) {
             self.pos += push;
+            self.stuck = (self.stuck + 1.5 * dt).min(3.0);
             let n = flat(push).normalize_or_zero();
             // scaraventato contro qualcosa: la botta la paga lui
             let slam = -self.kb.dot(n);
@@ -1294,6 +1351,10 @@ impl Flayed {
                 k = 70.0;
             }
             Act::Rise => k = 90.0,
+            Act::Alarm => {
+                tilt += vec2(0.05 * (self.t * 30.0).sin(), if back > 0.4 { 0.50 } else { 0.2 });
+                high += 0.10 * SIZE;
+            }
             Act::Raise(b) => {
                 tilt += vec2(-b * 0.12, if front > 0.0 { 0.42 } else { 0.25 });
                 high += 0.08 * SIZE;
@@ -1330,6 +1391,7 @@ impl Flayed {
                     Act::Toss(_) => self.set(Act::Fall(0.35 + 0.2 * rng.f())),
                     Act::Leap { .. } => {
                         self.cool = 0.8 + rng.f();
+                        self.mind.blows += 1;
                         self.set(Act::Run);
                     }
                     _ => {}
@@ -1362,6 +1424,10 @@ impl Flayed {
             let f = k as f32;
             // zampe che non camminano: colpo, volo, sulla schiena
             let free = match self.act {
+                Act::Alarm if is_blade(k) => {
+                    let w = (self.t * 21.0 + f * 1.7).sin();
+                    Some((root.transform_point(vec3(s * 0.78, 0.40 + 0.10 * w, -0.70) * SIZE), 14.0))
+                }
                 Act::Raise(b) if is_blade(k) && (b == 0.0 || b == s) => {
                     Some((root.transform_point(vec3(s * 0.50, 0.62, -0.95) * SIZE), 16.0))
                 }

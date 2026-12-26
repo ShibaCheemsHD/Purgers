@@ -36,6 +36,8 @@ const BARE: usize = 3;
 const ENOUGH: usize = 18;
 /// Secondi per afferrare un pezzo, e per sbatterselo addosso.
 const REACH: f32 = 0.34;
+/// Secondi per strapparsi un pezzo di dosso e scagliarlo.
+const HURL: f32 = 0.95;
 const SLAP: f32 = 0.54;
 /// Quanto lontano sente l'odore di roba da raccogliere.
 const NOSE: f32 = 30.0;
@@ -394,6 +396,10 @@ pub enum Act {
         hit: bool,
         wall: bool,
     },
+    /// Pianta le nocche due volte: sta avvertendo chi si avvicina.
+    Warn,
+    /// Si strappa un pezzo di dosso con questo braccio e lo scaglia.
+    Hurl(usize),
     /// Accasciato: ha perso di colpo la corazza, o un braccio.
     Slump(f32),
 }
@@ -451,6 +457,10 @@ pub struct Hoarder {
     pub id: u32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
+    pub mind: super::mind::Mind,
+    /// Secondi prima di poter scagliare un altro pezzo, e il pezzo che parte in questo passo.
+    sling: f32,
+    thrown: Option<Body>,
 }
 
 impl Hoarder {
@@ -505,6 +515,9 @@ impl Hoarder {
             seed: rng.f() * 50.0,
             id: *ids,
             still: 0.0,
+            mind: Default::default(),
+            sling: 2.0,
+            thrown: None,
         };
         for k in 0..2 {
             let at = h.stand(k);
@@ -557,6 +570,14 @@ impl Hoarder {
         self.act = a;
         self.t = 0.0;
     }
+    /// Avverte, se non ha altro per le mani.
+    pub fn warn(&mut self) -> bool {
+        let ok = self.act == Act::Walk && self.arms() == 2;
+        if ok {
+            self.set(Act::Warn);
+        }
+        ok
+    }
     fn say(&self, out: &mut Out, s: &str) {
         out.ev.push(Ev::Label(s.into()));
     }
@@ -583,6 +604,7 @@ impl Hoarder {
     }
 
     pub fn damage(&mut self, hit: Hit, at: Vec3, dir: Vec3, shot: &Shot, rng: &mut Rng, out: &mut Out) {
+        self.mind.stung = true;
         if !self.alive {
             return;
         }
@@ -651,6 +673,7 @@ impl Hoarder {
 
     /// Un miracolo lo prende: gli strappa un pezzo di corazza e un po' di vita.
     pub fn smite(&mut self, by: f32, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        self.mind.stung = true;
         if !self.alive {
             return;
         }
@@ -1033,10 +1056,23 @@ impl Hoarder {
 
     // ------------------------------------------------------ mente e movimento
 
-    pub fn update(&mut self, dt: f32, player: Vec3, walls: &dyn WallProbe, rng: &mut Rng, out: &mut Out) {
+    /// `goal`: dove va di suo; è chi gioca quando ce l'ha con lui, se no un posto qualunque vicino a casa.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        dt: f32,
+        player: Vec3,
+        home: Vec3,
+        clear: bool,
+        walls: &dyn WallProbe,
+        rng: &mut Rng,
+        out: &mut Out,
+    ) {
         if !self.alive {
             return;
         }
+        let angry = self.mind.mood == super::mind::Mood::Hunt;
+        self.sling -= dt;
         self.bodies_mut().for_each(|b| b.prev = b.pose);
         if self.still > 0.0 {
             self.still -= dt;
@@ -1063,13 +1099,15 @@ impl Hoarder {
             self.seeking = false;
             self.loot = None;
             if arms > 0 {
-                self.say(out, "Rigattiere corazzato: adesso viene avanti");
-                out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.9));
+                if angry {
+                    self.say(out, "Rigattiere corazzato: adesso viene avanti");
+                    out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.9));
+                }
             }
         }
         // a corto di roba torna alla regola della Carne: avanti lo stesso
         let hunt = !self.seeking || self.loot.is_none();
-        if self.seeking && self.loot.is_none() && !self.told && self.chase > 0.0 && self.act == Act::Walk {
+        if angry && self.seeking && self.loot.is_none() && !self.told && self.chase > 0.0 && self.act == Act::Walk {
             self.told = true;
             self.say(out, "Niente da raccogliere: il Rigattiere viene avanti così com'è");
         }
@@ -1081,11 +1119,15 @@ impl Hoarder {
         if self.burning {
             pace *= 1.15;
         }
+        if !angry {
+            pace *= if self.loot.is_some() { 0.75 } else { 0.5 };
+        }
         pace *= [0.34, 0.72, 1.0][arms];
         let mut turn = 3.6 - 1.8 * full;
         let goal = match self.loot {
             Some((_, at)) => flat(at - self.pos),
-            None => to,
+            None if angry => to,
+            None => flat(home - self.pos),
         };
         let mut near = if self.loot.is_some() { 1.30 } else { 1.55 };
 
@@ -1105,7 +1147,28 @@ impl Hoarder {
                     let k = (fwd.cross(goal).y < 0.0) as usize;
                     let k = if self.has_arm(k) { k } else { 1 - k };
                     self.set(Act::Reach(k));
-                } else if dist < 2.5 && self.cool <= 0.0 && face(to) > 0.5 && !(self.seeking && self.t < 0.8) {
+                } else if angry
+                    && clear
+                    && !self.seeking
+                    && self.load() >= 7
+                    && (8.0..21.0).contains(&dist)
+                    && self.sling <= 0.0
+                    && face(to) > 0.92
+                {
+                    // non ti raggiunge: ti tira addosso la sua corazza, e resta più scoperto
+                    let k = if rng.f() < 0.5 { 0 } else { 1 };
+                    let k = if self.has_arm(k) { k } else { 1 - k };
+                    let on = |j: &usize| self.slabs[*j].is_some() && !(0..SPOTS).any(|i| spot(i).over == Some(*j) && self.slabs[i].is_some());
+                    if let Some(j) = (0..SPOTS).rev().find(on)
+                        && let Some(s) = self.slabs[j].take()
+                    {
+                        out.ev.push(Ev::Sound(Snd::Flesh, s.body.pose.translation, 0.9));
+                        out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 1.0));
+                        self.held = Some((k, j, s.body.pose, s));
+                        self.sling = 6.0 + 3.0 * rng.f();
+                        self.set(Act::Hurl(k));
+                    }
+                } else if angry && dist < 2.5 && self.cool <= 0.0 && face(to) > 0.5 && !(self.seeking && self.t < 0.8) {
                     self.set(Act::Slam { hit: false, wall: false });
                     out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.9));
                 }
@@ -1131,6 +1194,31 @@ impl Hoarder {
                         self.slabs[j] = Some(s);
                     }
                     self.set(Act::Walk);
+                }
+            }
+            Act::Warn => {
+                pace = 0.0;
+                for k in [0.55, 1.05] {
+                    if self.t >= k && self.t - dt < k {
+                        let at = self.pos + fwd * 1.1;
+                        self.y_v -= 1.6;
+                        out.ev.push(Ev::Thud(at, 4.0));
+                        out.ev.push(Ev::Dust(at, 4.0));
+                        out.ev.push(Ev::Sound(Snd::Thud, at, 1.0));
+                    }
+                }
+                if self.t > 1.35 {
+                    self.set(Act::Walk);
+                }
+            }
+            Act::Hurl(_) => {
+                pace *= 0.1;
+                if self.t >= HURL {
+                    self.thrown = self.held.take().map(|h| h.3.body);
+                    self.tilt_v.y -= 2.4;
+                    out.ev.push(Ev::Sound(Snd::Whoosh, self.center(), 1.0));
+                    self.set(Act::Walk);
+                    self.stripped(out);
                 }
             }
             Act::Slam { hit, wall } => {
@@ -1166,7 +1254,7 @@ impl Hoarder {
                 }
             }
         }
-        if arms == 0 && dist < 1.7 && self.cool <= 0.0 && self.act == Act::Walk {
+        if angry && arms == 0 && dist < 1.7 && self.cool <= 0.0 && self.act == Act::Walk {
             // senza braccia: panciata
             self.cool = 1.4;
             self.y_v += 2.4;
@@ -1178,6 +1266,11 @@ impl Hoarder {
         }
 
         let mut dir = goal.normalize_or(fwd);
+        if self.loot.is_none() && (self.mind.aware() || goal.length() < near) && !angry {
+            // tiene d'occhio chi si è avvicinato, senza muoversi
+            dir = if self.mind.aware() { to.normalize_or(fwd) } else { fwd };
+            pace = 0.0;
+        }
         if self.detour.1 > 0.0 {
             dir = Quat::from_rotation_y(self.detour.0 * 1.2) * dir;
             near = 0.0;
@@ -1200,7 +1293,7 @@ impl Hoarder {
             if into > 0.0 {
                 self.vel += n * into;
                 if into > 0.25 && self.act == Act::Walk && goal.length() > 1.8 {
-                    if hunt && arms > 0 && fwd.dot(-n) > 0.6 && self.cool <= 0.0 {
+                    if angry && hunt && arms > 0 && fwd.dot(-n) > 0.6 && self.cool <= 0.0 {
                         // un muro in mezzo: lo butta giù
                         self.set(Act::Slam { hit: false, wall: true });
                     } else if self.detour.1 <= 0.0 {
@@ -1256,6 +1349,16 @@ impl Hoarder {
                 high -= 0.22;
                 tilt.y -= 0.30;
             }
+            Act::Warn => {
+                let up = (((self.t - 0.05) / 0.5).fract() * PI).sin().max(0.0);
+                high += 0.18 * up;
+                tilt.y += 0.42 * up - 0.08;
+            }
+            Act::Hurl(k) => {
+                let back = (self.t / HURL).min(1.0);
+                high += 0.16 * back;
+                tilt += vec2(side(k) * 0.16 * back, 0.42 * back);
+            }
             Act::Slump(_) => {
                 high = 0.58;
                 tilt.y -= 0.12;
@@ -1305,6 +1408,16 @@ impl Hoarder {
                     let over = chest.transform_point(vec3(s * 0.62, 1.05, -0.45));
                     let seat = self.held.as_ref().map(|h| self.seat(h.1, &h.3).translation);
                     Some(if self.t < SLAP * 0.5 { (over, 17.0) } else { (seat.unwrap_or(over), 20.0) })
+                }
+                Act::Hurl(j) if j == k => {
+                    let over = chest.transform_point(vec3(s * 0.62, 1.15, 0.25));
+                    let seat = self.held.as_ref().map(|h| h.2.translation);
+                    Some(if self.t < HURL * 0.35 { (seat.unwrap_or(over), 22.0) } else { (over, 12.0) })
+                }
+                Act::Warn => {
+                    let up = (((self.t - 0.05) / 0.5).fract() * PI).sin().max(0.0);
+                    let down = self.pos + q * vec3(s * 0.42, 0.02, -1.0);
+                    Some((down.lerp(chest.transform_point(vec3(s * 0.62, 0.75, -0.55)), up), 24.0))
                 }
                 Act::Slam { .. } if self.t < 0.56 => {
                     Some((chest.transform_point(vec3(s * 0.40, 1.15, -0.30 + 0.3 * self.t)), 12.0))
@@ -1403,7 +1516,10 @@ impl Hoarder {
             let mix = |a: Pose, b: Pose, e: f32| {
                 Pose::from_parts(a.translation.lerp(b.translation, e), a.rotation.slerp(b.rotation, e))
             };
-            s.body.pose = mix(mix(from, hand, ease(0.0, 0.25)), seat, ease(0.45, 1.0));
+            s.body.pose = match self.act {
+                Act::Hurl(_) => mix(from, hand, ((self.t / HURL - 0.25) / 0.3).clamp(0.0, 1.0)),
+                _ => mix(mix(from, hand, ease(0.0, 0.25)), seat, ease(0.45, 1.0)),
+            };
             self.held = Some((arm, k, from, s));
         }
     }
@@ -1574,6 +1690,14 @@ impl World {
             let who = self.nearest(h.pos);
             let rival = self.rival(h.id, h.pos);
             let target = rival.map_or(self.players[who].pos, |r| r.at.with_y(h.pos.y));
+            if self.asleep(&h.mind, h.pos) && !h.seeking {
+                h.bodies_mut().for_each(|b| b.prev = b.pose);
+                continue;
+            }
+            if rival.is_some() {
+                h.mind.turn(super::mind::Mood::Hunt);
+            }
+            let home = self.grudge(h, who, out);
             let calm = matches!(h.act, Act::Walk) && h.mode == Mode::Fight && h.arms() > 0;
             // la roba si sposta, sparisce, o qualcun altro la prende
             if let Some((l @ Loot::Chunk(id), _)) = h.loot {
@@ -1602,8 +1726,24 @@ impl World {
                 }
                 h.chase = if h.loot.is_some() { 0.5 } else { 0.35 };
             }
-            h.update(DT, target, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
+            let clear = h.sling <= 0.0
+                && h.mind.mood == super::mind::Mood::Hunt
+                && (self.tick + h.id).is_multiple_of(10)
+                && self.sees(h.center() + Vec3::Y * 1.0, target + Vec3::Y * 1.2);
+            h.update(DT, target, home, clear, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            if let Some(b) = h.thrown.take() {
+                // mira dove sarà chi gioca, ma solo a metà: chi corre di lato la evita
+                let p = &self.players[who];
+                let from = b.pose.transform_point(b.grid.centroid());
+                let to = target + Vec3::Y * 0.9;
+                let fly = (flat(to - from).length() / 14.0).max(0.3);
+                let d = to + flat(p.vel) * fly * 0.5 - from;
+                let vel = d / fly + Vec3::Y * 0.5 * 13.0 * fly;
+                let ang = vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 7.0;
+                let id = self.spawn_chunk(b.grid, b.pose, vel, ang, 0);
+                self.flung.push((id, 0.0));
+            }
             match rival {
                 Some(r) => self.betray(r, out),
                 None => self.wound(who, out),

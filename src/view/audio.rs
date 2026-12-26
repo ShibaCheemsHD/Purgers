@@ -72,6 +72,8 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
         Snd::Metal => 0.6,
         Snd::Flame => 0.45,
         Snd::Steam => 1.1,
+        Snd::Trill => 0.75,
+        Snd::Call => 1.0,
         Snd::Bell => 3.2,
         Snd::Winch => 4.0,
     };
@@ -149,6 +151,21 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
                 let hiss = n.white() * 0.5 + n.low(0.7) * 1.2;
                 hiss * ((-t * 3.2).exp() * (t * 60.0).min(1.0)) + n.low(0.08) * decay(14.0) * 4.0
             }
+            Snd::Trill => {
+                // tacche d'osso sfregate in fretta, sempre più acute
+                let f = 900.0 + 700.0 * u;
+                let click = (-((t * 34.0 * var).fract()) * 7.0).exp();
+                ph += f * var / RATE as f32;
+                ((ph * TAU).sin() * 0.8 + n.low(0.8) * 0.9) * click * (1.0 - u).sqrt()
+            }
+            Snd::Call => {
+                // un verso che sale, si spezza e resta in alto: si riconosce tra i ruggiti
+                let f = 120.0 + 260.0 * (u * 2.2).min(1.0) - 40.0 * u + 16.0 * (t * TAU * 13.0).sin();
+                ph += f * var / RATE as f32;
+                let saw = (ph.fract() * 2.0 - 1.0) + ((ph * 2.02).fract() * 2.0 - 1.0) * 0.5;
+                let env = (u * 9.0).min(1.0) * (1.0 - u).powf(0.6);
+                ((saw * 1.6).tanh() * 0.7 + n.low(0.4) * 1.1) * env
+            }
             Snd::Bell => {
                 // rintocco pieno: le parziali alte muoiono prima
                 [
@@ -181,7 +198,7 @@ fn synth(s: Snd, seed: u32) -> Vec<f32> {
     out
 }
 
-const ALL: [Snd; 21] = [
+const ALL: [Snd; 23] = [
     Snd::Shot,
     Snd::Slug,
     Snd::Plate,
@@ -201,6 +218,8 @@ const ALL: [Snd; 21] = [
     Snd::Metal,
     Snd::Flame,
     Snd::Steam,
+    Snd::Trill,
+    Snd::Call,
     Snd::Bell,
     Snd::Winch,
 ];
@@ -232,7 +251,7 @@ pub fn play(
         }
         let base = match s {
             Snd::Shot => 0.42,
-            Snd::Steam | Snd::Bell | Snd::Winch => 0.8,
+            Snd::Steam | Snd::Bell | Snd::Winch | Snd::Call => 0.8,
             Snd::Flame => 0.22,
             Snd::Slug | Snd::Boom => 0.85,
             Snd::Crack | Snd::Crumble | Snd::Roar => 0.75,
