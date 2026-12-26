@@ -127,6 +127,10 @@ impl Kit {
             *spare -= n;
         }
     }
+    /// Sta ricaricando: chi aspetta il momento lo nota.
+    pub fn busy(&self) -> bool {
+        self.reload > 0.0
+    }
     /// Un colpo in meno, e nella Caldaia la pressione che sale.
     pub(super) fn spend(&mut self, arm: Arm) {
         match arm {

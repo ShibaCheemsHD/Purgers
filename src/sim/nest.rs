@@ -762,7 +762,7 @@ impl World {
     pub(super) fn run_nests(&mut self, out: &mut Out) {
         for i in 0..self.nests.len() {
             self.stir(i, out);
-            self.rouse(i);
+            self.stand_up(i);
             for k in self.run_throats(i, out) {
                 self.mourn(i, k, out);
             }
@@ -792,7 +792,7 @@ impl World {
     }
 
     /// Chi dorme in una stanza si alza quando qualcuno sta per entrarci.
-    fn rouse(&mut self, i: usize) {
+    fn stand_up(&mut self, i: usize) {
         if self.tick % 15 != 0 || !self.nests[i].awake || self.nests[i].pure.is_some() || self.shift.is_none() {
             return;
         }

@@ -1129,6 +1129,9 @@ fn off(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     (p - ab * (p.dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0)).length()
 }
 
+/// Cubetti oltre i quali una struttura si ricontrolla solo ogni tanto.
+pub(super) const VAST: usize = 40_000;
+
 impl World {
     /// Tutti i nemici vivi, piccoli e grandi.
     pub fn foes(&self) -> Vec<Foe> {
@@ -1629,8 +1632,10 @@ impl World {
         }
     }
     fn run_dug(&mut self, out: &mut Out) {
-        while !self.miracles.dug.is_empty() {
-            let (id, at) = self.miracles.dug.remove(0);
+        let vast = self.tick.is_multiple_of(24);
+        let late = |id: u32| !vast && self.props.iter().any(|p| p.body.id == id && p.body.grid.count > VAST);
+        while let Some(k) = self.miracles.dug.iter().position(|d| !late(d.0)) {
+            let (id, at) = self.miracles.dug.remove(k);
             if let Some(w) = self.props.iter().position(|p| p.body.id == id) {
                 self.settle(w, at, out);
                 self.wake(at);

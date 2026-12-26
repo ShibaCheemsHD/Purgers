@@ -3,6 +3,7 @@
 //! `Zone` è solo una pianta e costa niente: la mostra anche il tavolo del deposito. `World::shift` la costruisce
 //! davvero, e può volerci qualche secondo.
 use super::arms::Kit;
+use super::mind::Mind;
 use super::nest::Kind;
 use super::voxel::{Grid, mat};
 use super::{ARENA, DT, Ev, Input, Mode, Out, Rng, Snd, World, lair, prop};
@@ -295,7 +296,12 @@ impl World {
         self.nests.iter().filter(|n| n.pure.is_some()).count()
     }
     fn alive(&self) -> usize {
-        self.pack.len() + self.miracles.giants.len() + self.hoard.len() * 3 + self.fleas.len() / 2
+        // chi pascola lontano e non sa niente non conta: non sta dando fastidio a nessuno
+        let busy = |m: &Mind| m.aware() || m.roams;
+        self.pack.iter().filter(|f| busy(&f.mind)).count()
+            + self.miracles.giants.len()
+            + self.hoard.iter().filter(|h| busy(&h.mind)).count() * 3
+            + self.fleas.iter().filter(|f| busy(&f.mind)).count() / 2
     }
 
     /// Un punto fuori dalla vista di chi gioca, in piano, libero e lontano dai nidi.
@@ -311,8 +317,8 @@ impl World {
             ok.then(|| p.with_y(0.0))
         })
     }
-    /// Un gruppo che nasce attorno a un punto e viene a cercare chi gioca.
-    fn party(&mut self, at: Vec3, flayed: usize, fleas: usize) {
+    /// Un gruppo che nasce attorno a un punto, con in testa `mind`: di guardia, di pattuglia, o già a caccia.
+    fn party(&mut self, at: Vec3, flayed: usize, fleas: usize, mind: Mind) {
         let d = self.players[0].pos - at;
         let yaw = (-d.x).atan2(-d.z);
         for i in 0..flayed + fleas {
@@ -324,8 +330,10 @@ impl World {
             }
             if i < flayed {
                 self.spawn_flayed(p, yaw, Mode::Fight);
+                self.pack.last_mut().unwrap().mind = mind.clone();
             } else {
-                self.spawn_flea(p, yaw, Mode::Fight);
+                let i = self.spawn_flea(p, yaw, Mode::Fight);
+                self.fleas[i].mind = mind.clone();
             }
         }
     }
@@ -394,9 +402,9 @@ impl World {
                 // il rigattiere sta dove c'è roba da portarsi via
                 if kind == 1 {
                     self.spawn_hoarder(at + vec3(0.0, 0.0, 3.4), 0.0, Mode::Fight);
-                    self.party(at, 0, 4);
+                    self.party(at, 0, 4, Mind::default());
                 } else {
-                    self.party(at, 1 + (k + kind) % 3, 4 - (k % 2) * 2);
+                    self.party(at, 1 + (k + kind) % 3, 4 - (k % 2) * 2, Mind::default());
                 }
             }
         }
@@ -412,10 +420,12 @@ impl World {
                 && !busy
                 && let Some(at) = self.offstage()
             {
+                // di solito è una pattuglia che non sa niente; mentre si aspetta il montacarichi sanno dove andare
+                let mind = if siege { Mind::awake() } else { Mind::patrol() };
                 if self.rng.f() < 0.5 {
-                    self.party(at, 3, 0)
+                    self.party(at, 3, 0, mind)
                 } else {
-                    self.party(at, 1, 6)
+                    self.party(at, 1, 6, mind)
                 }
                 if siege {
                     out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
