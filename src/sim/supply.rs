@@ -156,6 +156,7 @@ pub(super) fn warm() {
     std::thread::scope(|s| {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
+        s.spawn(super::swarm::warm);
     });
 }
 

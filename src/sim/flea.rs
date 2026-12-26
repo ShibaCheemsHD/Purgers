@@ -228,6 +228,8 @@ pub struct Flea {
     pub bold: bool,
     /// Da che parte va il prossimo salto a zig-zag.
     zig: f32,
+    /// Dove è ferma e da quanto: incastrata tra due cose, ne esce con un salto alto.
+    pub jam: (Vec3, f32),
 }
 
 impl Flea {
@@ -238,6 +240,7 @@ impl Flea {
         };
         let bits = BITS.map(|b| Some(make(b)));
         let mut f = Flea {
+            jam: (pos, 0.0),
             nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,

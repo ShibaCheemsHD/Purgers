@@ -23,6 +23,9 @@ fn check(w: &World) {
         let c = b.pose.transform_point(b.grid.centroid());
         let around = (0..8).map(|k| k as f32 * 0.785).map(|a| vec3(a.cos(), 0.0, a.sin()) * 0.5);
         let low = around.chain([Vec3::ZERO]).map(|o| w.soil.at(c + o)).fold(f32::MAX, f32::min);
+        // il rigattiere è largo: accostato a una parete di terra un braccio ci entra. Vale il terreno sotto i suoi piedi
+        let whose = w.hoard.iter().find(|h| h.bodies().any(|q| q.id == b.id));
+        let low = whose.map_or(low, |h| low.min(w.soil.at(h.pos)));
         assert!(
             c.y > low - 2.5 || rising || b.grid.count == 0,
             "pezzo caduto nel vuoto: {c}, terreno {low}, materia {}, {} cubetti",
@@ -1309,10 +1312,10 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 2, 0), (throat::PLAIN, 0, 1), (throat::GREAT, 0, 2)] {
+    for (size, fleas, pack) in [(throat::SMALL, 6, 0), (throat::PLAIN, 0, 3), (throat::GREAT, 0, 6)] {
         let mut w = gorge(size);
         let mut t = 0.0;
-        while w.nests[0].throats[0].sent == 0 && t < 30.0 {
+        while w.nests[0].throats[0].sent < 3 && t < 30.0 {
             w.step(&[idle()]);
             t += DT;
         }
@@ -1430,7 +1433,7 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
     assert!(w.nests[0].awake && (1..10).contains(&up));
-    assert!(w.fleas.len() <= 5 && (1..=8).contains(&w.pack.len()));
+    assert!(w.fleas.len() <= throat::MAX_FLEAS && (4..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 
