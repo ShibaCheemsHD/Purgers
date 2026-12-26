@@ -219,6 +219,7 @@ pub struct Gait {
     elbow: [Option<f32>; 2],
     /// Il Raschiatoio: cosa sta facendo, da quanto, da che posa è partito e in che posa è (busto e lama, poi gambe).
     deed: tools::Deed,
+    bump: f32,
     since: f32,
     from: [Stance; 2],
     stance: [Stance; 2],
@@ -553,7 +554,7 @@ impl Gait {
         // 1 = arma abbassata al fianco, a metà del cambio
         let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
         let blade = shown == Arm::Scraper;
-        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.charge > 0.0;
+        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some();
         let up = if p.air > 0.09 && !p.grounded { 1.0 } else { 0.0 };
         let fall = self.fall;
         self.air += (up - self.air) * ease(if up > 0.0 { 12.0 } else { 32.0 });
@@ -710,6 +711,21 @@ impl Gait {
             }
         }
         self.blow = blow;
+        // chi carica sente ogni corpo che la lama butta via
+        let bump = k.push.as_ref().map_or(9.0, |p| p.since);
+        if bump < self.bump && self.bump < 9.0 {
+            let side = if self.phase < 0.5 { 1.0 } else { -1.0 };
+            self.squash.v -= 0.7;
+            self.lean.v += vec2(1.1, 0.7 * side);
+            self.twist.v += 1.5 * side;
+            self.heft.v += vec3(0.0, 0.35, 0.8);
+            self.crown.v += vec3(0.0, -0.3, -0.5);
+            for pads in &mut self.pads {
+                pads[0].v += 3.4;
+                pads[1].v += 1.6;
+            }
+        }
+        self.bump = bump;
         let since = cast.map_or(9.0, |l| l.1);
         if let Some((role, t)) = cast {
             if passed(if self.call > t { 0.0 } else { self.call }, t, 0.17) {
@@ -1588,10 +1604,10 @@ mod tests {
                     w.floor_him(0, vec3(0.5, 0.0, 2.6));
                 }
             } else if clip == 6 {
-                // Raschiatoio: tre fendenti, il colpo caricato, la spinta
+                // Raschiatoio: due colpi staccati, una raffica, la carica
                 i.arm = Arm::Scraper;
-                i.fire = [40, 74, 106].iter().any(|t| (*t..*t + 4).contains(&f)) || (310..380).contains(&f);
-                i.heavy = (200..245).contains(&f);
+                i.fire = [40, 80].iter().any(|t| (*t..*t + 4).contains(&f)) || (120..230).contains(&f);
+                i.heavy = (280..380).contains(&f);
             } else if clip == 7 {
                 // tre miracoli: attacco, difesa, movimento
                 i.halo = f == 40 || f == 140 || f == 240;
@@ -1690,7 +1706,7 @@ mod tests {
     #[test]
     fn le_braccia_restano_fuori_dal_corpo() {
         type Do = fn(usize, &mut Input);
-        let acts: [(&str, Do); 15] = [
+        let acts: [(&str, Do); 14] = [
             ("fermo", |_, _| {}),
             ("cammina", |_, i| i.mv = vec2(0.0, 1.0)),
             ("corre", |_, i| (i.mv, i.sprint) = (vec2(0.0, 1.0), true)),
@@ -1699,9 +1715,8 @@ mod tests {
             ("salta", |n, i| (i.jump, i.mv) = (n % 70 == 10, vec2(0.0, 1.0))),
             ("mira", |_, i| i.aim = true),
             ("spara", |n, i| (i.fire, i.heavy) = (n % 90 < 60, false)),
-            ("catena", |n, i| i.fire = n % 5 == 0),
-            ("spinge", |n, i| (i.fire, i.mv) = (n % 140 < 110, vec2(0.0, 1.0))),
-            ("carica", |n, i| i.heavy = n % 110 < 40),
+            ("colpisce", |n, i| i.fire = n % 90 < 60),
+            ("carica", |n, i| i.heavy = n % 140 < 110),
             ("ricarica", |n, i| (i.fire, i.reload) = (n < 25, n > 30)),
             ("ricarica di corsa", |n, i| (i.fire, i.reload, i.mv, i.sprint) = (n < 25, n > 30, vec2(0.0, 1.0), true)),
             ("scatta", |n, i| (i.dash, i.mv) = (n % 60 == 20, vec2(1.0, 0.0))),

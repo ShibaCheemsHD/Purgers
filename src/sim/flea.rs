@@ -520,15 +520,6 @@ impl Flea {
     pub fn pulp(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
         self.end(dir, force, true, rng, out);
     }
-    /// Sparisce dentro il rotolo di chi spinge.
-    pub fn swallow(&mut self, out: &mut Out) {
-        if self.alive {
-            self.alive = false;
-            out.ev.push(Ev::Severed(self.center()));
-            self.bits.iter_mut().for_each(|b| *b = None);
-        }
-    }
-
     fn end(&mut self, dir: Vec3, force: f32, pulp: bool, rng: &mut Rng, out: &mut Out) {
         if !self.alive {
             return;

@@ -603,10 +603,10 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
             }
         }
         (_, Some(p)) => {
-            // tutto il peso sul manico, la lama che trema sul pavimento; il rotolo pieno lo piega di più. Lo spintone parte
-            // insieme alla lama che scende: braccia e gamba davanti si stendono di colpo, poi il corpo rientra sul manico
-            let t = p.t + early;
-            let burst = if p.shove { span(t, 0.0, 0.08) * (1.0 - span(t, 0.14, 0.36)) } else { 0.0 };
+            // tutto il peso sul manico, la lama che trema sul pavimento; il rotolo pieno lo piega di più. A ogni corpo che
+            // prende, le braccia si stendono di colpo e il busto ci va dietro, poi rientra sul manico
+            let t = p.since + early;
+            let burst = span(t, 0.0, 0.05) * (1.0 - span(t, 0.10, 0.34));
             Stance {
                 at: vec3(-0.05, 0.19 + 0.05 * burst, -0.63 - 0.13 * burst),
                 yaw: 0.80 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
@@ -627,35 +627,25 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
 pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
     let p = &view.sim.players[0];
     let fade = |s: &Swing| 1.0 - (s.t - s.beat().edge.1) / 0.09;
-    let live = |s: &&Swing| !s.heavy && s.cut() > 0.06 && fade(s) > 0.0;
+    let live = |s: &&Swing| s.cut() > 0.06 && fade(s) > 0.0;
     let Some(s) = p.kit.swing.as_ref().filter(live) else { return };
     let (u, left) = (s.cut(), fade(s).min(1.0));
     let turn = Quat::from_rotation_y(look.yaw);
     let mut t = Transform::from_translation(p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.05);
-    if s.step == 2 {
-        // sta in piedi: la testa scende con la lama, la coda resta in alto
-        t.translation.y += 0.30;
-        t.rotation =
-            turn * Quat::from_rotation_x(1.5 - 2.15 * u * u) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        t.scale = Vec3::splat(0.86);
-    } else {
-        // sta sul piano in cui si guarda, inclinata come il colpo; dall'altro lato è la stessa, ribaltata
-        t.rotation = turn
-            * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
-            * Quat::from_rotation_z(-0.14)
-            * Quat::from_rotation_y(-s.side * ARC * (1.0 - 2.0 * u));
-        t.scale.x = s.side;
-    }
+    // sta sul piano in cui si guarda, inclinata come il colpo; dall'altro lato è la stessa, ribaltata
+    t.rotation = turn
+        * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
+        * Quat::from_rotation_z(0.17)
+        * Quat::from_rotation_y(-s.side * ARC * (1.0 - 2.0 * u));
+    t.scale.x = s.side;
     const N: usize = 16;
     // quanto è lunga la coda, e un punto lungo il giro
     let long = 1.65 * (u * 1.6).min(1.0);
     let on = |k: f32, r: f32| t.transform_point(vec3((long * k).sin(), 0.0, -(long * k).cos()) * r);
-    // la calata è più calda e più larga: è il colpo che chiude la catena
-    let big = s.step == 2;
-    let color = if big { vec4(3.6, 2.3, 1.0, left) } else { vec4(2.6, 2.2, 1.6, left) };
+    let color = vec4(2.6, 2.2, 1.6, left);
     for k in 0..N {
         let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
-        let (inner, outer) = (if big { 1.05 } else { 1.35 }, 2.58);
+        let (inner, outer) = (1.35, 2.58);
         let (p, q) = ((on(a, outer) + on(b, outer)) * 0.5, (on(a, inner) + on(b, inner)) * 0.5);
         cloud.cards.push(Card {
             kind: Kind::Slash,
@@ -666,7 +656,7 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
             color,
             age: a,
             heat: b,
-            seed: 0.25 + 0.2 * s.step as f32,
+            seed: 0.35 + 0.1 * s.side,
         });
     }
 }

@@ -1440,8 +1440,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         }
         "spinta" => {
             arm = Arm::Scraper;
-            fire = (20..172).contains(&f);
-            mv = if fire { Vec2::Y } else { Vec2::ZERO };
+            heavy = (20..172).contains(&f);
             // la direzione è quella scelta all'inizio: si legge una volta sola
             static WAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
             let turn = Quat::from_rotation_y(*WAY.get_or_init(|| v.sim.players[0].yaw));
@@ -1463,7 +1462,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 0.95,
             ));
             target = vec3(0.1, 0.7, 2.6);
-            fire = (22..180).contains(&f) && f % 6 == 0;
+            fire = (22..180).contains(&f);
             heavy = false;
             dash = false;
         }
@@ -1586,7 +1585,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 _ => Arm::Punch,
             };
             fire = match f {
-                ..=110 => f % 36 == 14,
+                ..=110 => f > 13,
                 111..=290 => f > 126,
                 _ => f % 40 == 20,
             };
@@ -1801,8 +1800,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     match clip {
                         15 => {
                             arm = Arm::Scraper;
-                            fire = [40, 74, 106].iter().any(|t| (*t..*t + 4).contains(&f)) || (285..330).contains(&f);
-                            heavy = (195..240).contains(&f);
+                            fire = (40..150).contains(&f);
+                            heavy = (195..330).contains(&f);
                         }
                         16 => {
                             halo = f == 40 || f == 140 || f == 240;

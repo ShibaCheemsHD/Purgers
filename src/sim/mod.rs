@@ -239,8 +239,11 @@ pub enum Ev {
     Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
-    /// La calata del Raschiatoio batte a terra.
-    Slam(Vec3),
+    /// Chi carica col Raschiatoio ha travolto qualcuno.
+    Shove {
+        at: Vec3,
+        dir: Vec3,
+    },
     /// La lama spinta sta staccando sporco; `load` = quanto è grosso il rotolo, 0..1.
     Peel {
         at: Vec3,
@@ -437,7 +440,7 @@ pub struct Input {
     pub sprint: bool,
     pub aim: bool,
     pub fire: bool,
-    /// Tasto destro col Raschiatoio in mano: si tiene premuto e si rilascia.
+    /// Tasto destro col Raschiatoio in mano: finché è premuto si carica.
     pub heavy: bool,
     pub reload: bool,
     /// Colpo d'ala.
@@ -1252,15 +1255,17 @@ impl World {
         let (s, c) = inp.yaw.sin_cos();
         let mut mv = inp.mv.clamp_length_max(1.0);
         if push.is_some() {
-            // si va dove guarda la lama: di lato si corregge appena, indietro si trascina piano
-            mv = Vec2::new(mv.x * 0.35, mv.y.max(-0.4));
+            // si corre dove guarda la lama, senza altri tasti; di lato si corregge, indietro si frena
+            mv = Vec2::new(mv.x * 0.35, if mv.y < -0.1 { 0.25 } else { 1.0 });
         }
         let dir = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c);
         let speed = if let Some(v) = push {
             v
         } else if inp.aim {
             CREEP
-        } else if inp.sprint && mv.y > 0.1 {
+        } else if inp.sprint && mv.y > 0.1 && !p.kit.spent {
+            // la corsa costa fiato sempre, anche lontano dai nemici
+            p.kit.trot();
             RUN
         } else {
             WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
@@ -1275,6 +1280,8 @@ impl World {
             _ if p.air >= 0.1 => 2.0,
             // si ferma in un passo, non in un fotogramma
             _ if want.length() < 0.1 => mix_grip(had.length()),
+            // la carica parte di scatto
+            _ if push.is_some() => 7.0,
             _ if had.length() > WALK * 0.9 && want.dot(had) > 0.0 => 3.4,
             _ => 6.5,
         };

@@ -514,20 +514,11 @@ pub fn spawn(
                 spray.blast(&view, *p, 1.0);
                 look.shake_at(*p, 1.1);
             }
-            Ev::Slam(p) => {
-                let n = view.sim.soil.normal(*p);
-                let foot = view.sim.soil.on(*p);
-                spray.c.star(foot + n * 0.15, 0.7, 0.07, vec4(3.8, 3.2, 2.4, 1.0));
-                spray.c.ring(foot + n * 0.08, n, 4.6, 0.32, vec4(1.5, 1.15, 0.7, 0.9));
-                spray.c.stamp(Kind::Crack, foot, n, 1.3, 16.0, Vec4::ZERO);
-                spray.skirt(foot, 30, 11.0, 0.8, dust());
-                spray.c.sparks(foot, Vec3::Y, 20, 6.0, 7.0, spark());
-                for _ in 0..12 {
-                    let v = spray.s() * 2.6 + Vec3::Y * (2.5 + 3.0 * spray.r());
-                    let (size, life) = (0.02 + 0.05 * spray.r(), 1.0 + spray.r());
-                    spray.bit(foot + Vec3::Y * 0.1, mat::CONCRETE, v, size, life);
-                }
-                look.shake_at(*p, 0.55);
+            Ev::Shove { at, dir } => {
+                let foot = view.sim.soil.on(*at);
+                spray.skirt(foot, 5, 5.0, 0.35, dust());
+                spray.c.sparks(*at, *dir, 6, 5.0, 4.0, spark());
+                look.shake_at(*at, 0.16);
             }
             Ev::Peel { at, dir, load } => {
                 // i lembi si alzano ai due lati e ricadono, davanti schizza il bagnato
