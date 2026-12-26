@@ -607,6 +607,8 @@ impl World {
         let i = self.add(at - Vec3::Y * 0.12 * size, facing(dir), c.cone.clone());
         // chi ci è nato ci sale sopra
         self.props[i].low = true;
+        // è un bersaglio: resta rossa
+        self.props[i].body.grid.lair = false;
         let (prop, cone) = (self.props[i].body.id, &self.props[i].body.grid);
         let cells = cone.count;
         let many = if size > 1.4 { 8 } else { 6 };
