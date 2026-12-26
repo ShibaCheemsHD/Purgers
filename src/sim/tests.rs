@@ -922,7 +922,8 @@ fn rigattiere_senza_roba_avanza_e_senza_braccia_striscia() {
             }
             let p = w.hoard[0].part(hoarder::Bit::Fore(k)).unwrap().pose.transform_point(vec3(0.0, -0.12, 0.0));
             let d = w.hoard[0].forward();
-            w.test_shot(p - d * 2.0, d, &SLUG);
+            // da davanti: da dietro il colpo passa nel corpo, e dipende da come tiene il braccio
+            w.test_shot(p + d * 2.0, -d, &SLUG);
             w.step(&[idle()]);
         }
     }
