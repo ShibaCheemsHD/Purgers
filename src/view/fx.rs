@@ -397,6 +397,11 @@ pub fn spawn(
                 spray.sparks(*p, Vec3::Y, 6, 5.0, 4.0);
                 look.shake_at(*p, 0.16);
             }
+            Ev::Slam(p) => {
+                spray.dust(*p + Vec3::Y * 0.1, 18, 3.6, 0.4);
+                spray.sparks(*p + Vec3::Y * 0.1, Vec3::Y, 16, 7.0, 5.0);
+                look.shake_at(*p, 0.42);
+            }
             Ev::Wing(p) => {
                 spray.dust(*p + Vec3::Y * 0.2, 14, 3.0, 0.3);
                 look.shake(0.12);

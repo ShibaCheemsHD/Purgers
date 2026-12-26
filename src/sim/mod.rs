@@ -191,6 +191,8 @@ pub enum Ev {
     Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
+    /// La calata del Raschiatoio batte a terra.
+    Slam(Vec3),
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
     Purified(Vec3),

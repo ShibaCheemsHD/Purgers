@@ -153,7 +153,7 @@ pub fn from_args() -> Option<Script> {
         "reazioni" => vec![30, 34, 37, 40, 44, 92, 96, 100, 106, 160, 163, 166, 170, 176],
         "armi" => vec![20, 30, 40, 50, 60, 70],
         // falciata, leva, colpo d'ala
-        "raschia" => vec![30, 33, 36, 40, 74, 80, 86, 126, 130, 136],
+        "raschia" => vec![24, 28, 32, 35, 39, 44, 58, 64, 68, 72, 78, 94, 102, 106, 109, 112, 118, 130],
         "caldaia" => vec![100, 204, 214, 222, 234, 264],
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
@@ -737,9 +737,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 0.95,
             ));
             target = vec3(0.1, 0.7, 2.6);
-            fire = (24..26).contains(&f);
-            heavy = (44..75).contains(&f);
-            dash = f == 124;
+            fire = (22..110).contains(&f);
+            heavy = false;
+            dash = false;
         }
         "reazioni" => {
             use crate::sim::{arms, hoarder};
