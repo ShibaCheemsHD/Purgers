@@ -1,11 +1,11 @@
 //! Il giro del gioco: menu, deposito, caduta, turno, rapporto. E i fogli di menu che si aprono sopra.
-use super::hud::Fonts;
+use super::hud::{Fonts, KEYS};
 use super::load::{Baked, Job, News, Order};
-use super::miracle::{hue, sore};
+use super::miracle::hue;
 use super::opts::{LIST, Opts};
 use super::{Look, View, prova};
 use crate::sim::depot::{self, Stop};
-use crate::sim::miracle::{Loadout, ROUNDS};
+use crate::sim::miracle::{Loadout, ROLES};
 use crate::sim::shift::{End, GOAL, Phase, SPARES, Zone};
 use crate::sim::{Ev, Input, Mode, Snd, World as Sim};
 use bevy::prelude::*;
@@ -160,7 +160,7 @@ impl Flow {
                 .map(|k| (Act::Turn(k), LIST[k].name.to_string()))
                 .chain([(Act::Back, "INDIETRO".to_string())])
                 .collect(),
-            Sheet::Altar => (0..2 + 3 * ROUNDS)
+            Sheet::Altar => (0..Loadout::ENTRIES)
                 .map(|k| (Act::Set(k), String::new()))
                 .chain([(Act::Back, "FATTO".to_string())])
                 .collect(),
@@ -305,7 +305,7 @@ pub fn run(
     // --------------------------------------------------------------- le fasi
     if matches!(flow.stage, Stage::Menu | Stage::Depot) {
         // ciò che si è trovato nel turno prima non resta
-        view.sim.players[0].nailer.set = opts.1;
+        view.sim.players[0].halo.set = opts.1;
     }
     if flow.stage == Stage::Depot && flow.sheet == Sheet::None {
         flow.picked += dt;
@@ -601,19 +601,14 @@ fn explain(l: &Loadout, k: usize) -> String {
     if k < 2 {
         return of(l.elements[k].name(), l.elements[k].what());
     }
-    let Some(r) = l.rounds.get((k - 2) / 3) else { return "Torna nel deposito".into() };
-    match (k - 2) % 3 {
-        0 => {
-            let e = l.element((k - 2) / 3);
-            format!("{}. Moltiplica il costo degli attacchi per {}", of(e.name(), e.what()), comma(e.worth()))
-        }
-        1 => r.slots[0].map_or(String::new(), |p| {
-            format!("{}. Consumo +{:.0}", of(p.name(), p.what()), p.cost(l.element((k - 2) / 3)))
-        }),
-        _ => r.plague.map_or("Senza Piaga la cartuccia costa meno e si ricarica prima".into(), |p| {
-            format!("{}. Consumo +{:.0}", of(p.name(), p.what()), p.cost())
-        }),
+    let n = (k - 2) / 2;
+    let Some(r) = l.rounds.get(n) else { return "Torna nel deposito".into() };
+    let e = l.element(n);
+    if k.is_multiple_of(2) {
+        let worth = comma((e.worth(ROLES[n]) * 100.0).round() / 100.0);
+        return format!("{}. Moltiplica il consumo per {worth}", of(e.name(), e.what_in(ROLES[n])));
     }
+    r.slots[0].map_or(String::new(), |p| format!("{}. Consumo {:.0}", of(p.name(), p.what()), p.cost(e)))
 }
 
 /// Il banco dei miracoli: i due elementi in alto, sotto le quattro cartucce una accanto all'altra.
@@ -639,7 +634,7 @@ fn bench(cmd: &mut Commands, flow: &Flow, l: &Loadout, fonts: &Fonts) {
             });
         });
     };
-    let done = 2 + 3 * ROUNDS;
+    let done = Loadout::ENTRIES;
     cmd.spawn((
         Page,
         Node {
@@ -698,29 +693,25 @@ fn bench(cmd: &mut Commands, flow: &Flow, l: &Loadout, fonts: &Fonts) {
                         ..default()
                     })
                     .with_children(|t| {
-                        t.spawn((Text::new(format!("{}", n + 1)), bold(40.0), TextColor(BONE)));
-                        t.spawn((
-                            Text::new(format!("consumo {:.0}   ricarica {:.0} s", l.cost(n), l.wait(n))),
-                            semi(15.0),
-                            soft,
-                        ));
+                        t.spawn((Text::new(ROLES[n].name()), bold(28.0), TextColor(BONE)));
+                        t.spawn((Text::new(KEYS[n]), bold(17.0), TextColor(LAMP)));
                     });
-                    entry(c, 2 + 3 * n, "Elemento", el.name(), hue(el), 230.0);
-                    entry(c, 3 + 3 * n, "Primo attacco", r.slots[0].map_or("", |p| p.name()), BONE, 230.0);
+                    c.spawn((
+                        Text::new(format!("consumo {:.0}   ricarica {:.0} s", l.cost(n), l.wait(n))),
+                        semi(15.0),
+                        soft,
+                    ));
+                    entry(c, 2 + 2 * n, "Elemento", el.name(), hue(el), 230.0);
+                    entry(c, 3 + 2 * n, "Primo pezzo", r.slots[0].map_or("", |p| p.name()), BONE, 230.0);
                     c.spawn(Node {
                         padding: UiRect { left: px(16), ..UiRect::vertical(px(5)) },
                         flex_direction: FlexDirection::Column,
                         ..default()
                     })
                     .with_children(|t| {
-                        t.spawn((Text::new("Secondo attacco"), semi(14.0), soft));
+                        t.spawn((Text::new("Secondo pezzo e Piaga"), semi(14.0), soft));
                         t.spawn((Text::new("da trovare in zona"), semi(20.0), TextColor(BONE.with_alpha(0.38))));
                     });
-                    let (name, color) = match r.plague {
-                        Some(p) => (p.name(), sore(p).mix(&Color::WHITE, 0.25)),
-                        None => ("nessuna", BONE.with_alpha(0.5)),
-                    };
-                    entry(c, 4 + 3 * n, "Piaga", name, color, 230.0);
                 });
             }
         });
@@ -738,7 +729,8 @@ fn bench(cmd: &mut Commands, flow: &Flow, l: &Loadout, fonts: &Fonts) {
             ..default()
         })
         .with_children(|f| {
-            f.spawn((Text::new("Clic per cambiare, tasto destro per tornare indietro di uno"), semi(16.0), soft));
+            let say = "Clic per cambiare, tasto destro per tornare indietro di uno. In zona: Q, e a tempo il tasto";
+            f.spawn((Text::new(say), semi(16.0), soft));
             f.spawn((Row(done), Node { align_items: AlignItems::Center, ..default() })).with_children(|r| {
                 r.spawn((
                     Tick(done),

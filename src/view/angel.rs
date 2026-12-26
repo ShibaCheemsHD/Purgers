@@ -111,8 +111,8 @@ pub const LIMBS: [(Limb, Vec3); 28] = [
     (Limb::Head, HUB),
     (Limb::Eye, vec3(suit::SOCKET.x, suit::SOCKET.y, suit::SOCKET.z - 0.030)),
     (Limb::Halo, HUB),
-    (Limb::Wheel, Vec3::ZERO),
-    (Limb::Rim, Vec3::ZERO),
+    (Limb::Wheel, HUB),
+    (Limb::Rim, HUB),
     (Limb::Flame, vec3(0.0, 0.47, 0.0)),
     (Limb::Tail, vec3(0.0, -0.10, 0.235)),
     (Limb::ArmL, vec3(-0.415, 0.43, 0.0)),
@@ -175,7 +175,6 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
     for (l, _) in LIMBS {
         let parent = match l {
             Limb::Body | Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => root,
-            Limb::Wheel | Limb::Rim => at[&(Limb::Halo as u8)],
             Limb::TipL => at[&(Limb::WingL as u8)],
             Limb::TipR => at[&(Limb::WingR as u8)],
             _ => at[&(Limb::Body as u8)],
@@ -187,7 +186,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
         at.insert(l as u8, e);
     }
     let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();
-    for arm in Arm::KIT.map(Some).into_iter().chain([None]) {
+    for arm in Arm::KIT {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
         attach(cmd, h, tools::model(arm), meshes, mats, true);
     }
@@ -203,7 +202,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
         ))
         .id();
     // in prima persona si mira soltanto: il Raschiatoio non serve
-    for arm in [Some(Arm::Boiler), Some(Arm::Punch), None] {
+    for arm in [Arm::Boiler, Arm::Punch] {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
         attach(cmd, h, tools::model(arm), meshes, mats, false);
         // guanti e avambracci: l'arma non galleggia
@@ -254,11 +253,8 @@ pub fn animate(
     let phase = gait.phase;
     let w = (sp / 5.0).min(1.3);
     let k = &p.kit;
-    // la Chiodatrice resta su un attimo dopo il colpo, anche se il tasto è già lasciato
-    let nail = p.nailer.up || p.nailer.since < 0.25 && p.nailer.wait.iter().any(|w| *w > 0.0);
-    let blade = look.arm == Arm::Scraper && !nail;
+    let blade = look.arm == Arm::Scraper;
     let kick = match look.arm {
-        _ if nail => (1.0 - p.nailer.since * 4.0).max(0.0).powi(2) * 2.8,
         Arm::Scraper => 0.0,
         Arm::Boiler => (1.0 - p.since_shot * 8.0).max(0.0) * (1.0 + k.press),
         _ => (1.0 - p.since_shot * 4.0).max(0.0).powi(2) * 2.4,
@@ -271,8 +267,7 @@ pub fn animate(
     // colpo d'ala: si spalancano, poi sbattono giù
     let beat = (1.0 - k.since_wing / 0.45).clamp(0.0, 1.0);
     for (h, mut v) in &mut held {
-        let on = if nail { h.0.is_none() } else { h.0 == Some(look.arm) };
-        *v = if on { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if h.0 == look.arm { Visibility::Inherited } else { Visibility::Hidden };
     }
     // in aria e a terra si passa in un attimo, non di scatto: basta uno spigolo per perdere il terreno un istante
     let up = if p.air > 0.09 { 1.0 } else { 0.0 };
@@ -283,7 +278,7 @@ pub fn animate(
     // il busto si gira di fianco per portare avanti la mano che regge la canna
     let square = if blade {
         -0.12
-    } else if look.arm == Arm::Punch && !nail {
+    } else if look.arm == Arm::Punch {
         -0.22
     } else {
         -0.38
@@ -332,14 +327,14 @@ pub fn animate(
         Transform::from_translation(at).with_rotation(r * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
     } else {
         let r = Quat::from_euler(EulerRot::YXZ, -load * 0.35, look.pitch + kick * 0.10 + load * 0.45, 0.0);
-        let off = if look.arm == Arm::Punch && !nail { vec3(-0.04, -0.02, -0.48) } else { vec3(0.04, -0.11, -0.34) };
+        let off = if look.arm == Arm::Punch { vec3(-0.04, -0.02, -0.48) } else { vec3(0.04, -0.11, -0.34) };
         let off = off + vec3(0.0, 0.0, kick.min(1.6) * 0.04);
         Transform::from_translation(vec3(0.16, 1.39 - dip * 0.6 + bounce * 0.7, 0.0) + r * off).with_rotation(r)
     };
     for mut t in &mut grip {
         *t = gun;
     }
-    let held = tools::grips(if nail { None } else { Some(look.arm) });
+    let held = tools::grips(look.arm);
     let arms = [0, 1].map(|k| {
         let mut g = held[k];
         let from = seat(if k == 0 { Limb::ArmR } else { Limb::ArmL });
@@ -369,6 +364,7 @@ pub fn animate(
     let spread = (air * 0.62 + beat + w * 0.05 + breath * 0.012).clamp(0.0, 1.0);
     let clap = (beat * 9.0).sin() * 0.55 * beat;
     let now = time.elapsed_secs();
+    let ring = Quat::from_euler(EulerRot::YXZ, -square - twist, 1.25, 0.0) * Quat::from_rotation_y(now * 0.4);
     let float = Vec3::Y * (now * 1.7).sin() * 0.015;
     for (l, mut t) in &mut limbs {
         t.translation = seat(*l);
@@ -394,7 +390,9 @@ pub fn animate(
             }
             Limb::Halo => {
                 t.translation += float;
-                Quat::from_euler(EulerRot::YXZ, -square - twist, 1.25, 0.0) * Quat::from_rotation_y(now * 0.4)
+                // staccata dalla testa la disegna `miracle.rs`, attorno al mirino
+                t.scale = if p.halo.open.is_some() { Vec3::ZERO } else { Vec3::ONE };
+                ring
             }
             Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => {
                 let a = &legs[matches!(l, Limb::LegL | Limb::ShinL | Limb::FootL) as usize];
@@ -443,13 +441,16 @@ pub fn animate(
                 Quat::from_euler(EulerRot::YXZ, g.x, g.y, 0.0)
             }
             // le ruote girano su assi diversi e a velocità diverse: non tornano mai nella stessa figura
+            // Restano al loro posto anche quando l'aureola vola sul mirino.
             Limb::Wheel => {
-                Quat::from_rotation_y(now * 0.35)
+                t.translation += float;
+                ring * Quat::from_rotation_y(now * 0.35)
                     * Quat::from_rotation_z(0.78 + (now * 0.5).sin() * 0.20)
                     * Quat::from_rotation_y(now * -0.8 - beat * 1.5)
             }
             Limb::Rim => {
-                Quat::from_rotation_y(now * -0.27 + 1.0)
+                t.translation += float;
+                ring * Quat::from_rotation_y(now * -0.27 + 1.0)
                     * Quat::from_rotation_x(1.05 + (now * 0.37).sin() * 0.25)
                     * Quat::from_rotation_y(now * 0.5 + beat * 1.5)
             }

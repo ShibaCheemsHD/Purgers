@@ -10,9 +10,9 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-/// A quale arma appartiene un modello: si vede solo quella in pugno. Nessuna è la Chiodatrice.
+/// A quale arma appartiene un modello: si vede solo quella in pugno.
 #[derive(Component, Clone, Copy)]
-pub struct Held(pub Option<Arm>);
+pub struct Held(pub Arm);
 
 type Shape = (u8, f32);
 
@@ -195,53 +195,7 @@ fn scraper(p: Vec3) -> Shape {
     o
 }
 
-/// Chiodatrice: castello squadrato, le quattro cartucce in fila sopra, il chiodo che sporge tra due guide.
-fn nailer(p: Vec3) -> Shape {
-    let q = vec3(p.x.abs(), p.y, p.z);
-    let mut o: Shape = (mat::AIR, 9.0);
-    // castello con le guance smussate e i pannelli avvitati
-    let shell = bx(p, vec3(0.0, 0.015, -0.08), vec3(0.078, 0.074, 0.25), 0.024);
-    o = add(o, mat::SUIT, shell + groove(p.z + 0.175, 0.006, 0.006).max(groove(p.y + 0.028, 0.006, 0.005)));
-    o = add(o, mat::ARMOR, bx(q, vec3(0.076, 0.026, -0.045), vec3(0.012, 0.036, 0.105), 0.008));
-    for z in [-0.135, 0.045] {
-        o = add(o, mat::STEEL, q.distance(vec3(0.088, 0.026, z)) - 0.011);
-    }
-    // la fila delle cartucce: colletto, bossolo, testa accesa
-    o = add(o, mat::STEEL, bx(p, vec3(0.0, 0.100, -0.08), vec3(0.056, 0.016, 0.255), 0.006));
-    for k in 0..4 {
-        let c = vec3(0.0, 0.0, -0.26 + 0.12 * k as f32);
-        let at = |y: f32| c + Vec3::Y * y;
-        o = add(o, mat::DARK, disc(p, at(0.118), Vec3::Y, 0.050, 0.010, 0.004));
-        let shell = disc(p, at(0.165), Vec3::Y, 0.041, 0.045, 0.006);
-        o = add(o, mat::STRIPE, shell + groove(p.y - 0.150, 0.005, 0.006));
-        o = add(o, mat::STEEL, disc(p, at(0.212), Vec3::Y, 0.046, 0.009, 0.004));
-        o = add(o, mat::VISOR, disc(p, at(0.220), Vec3::Y, 0.026, 0.012, 0.005));
-    }
-    // guide forate, molla di richiamo, il chiodo in mezzo
-    let rail = bx(q, vec3(0.062, 0.02, -0.50), vec3(0.014, 0.044, 0.19), 0.006);
-    let eye = vec2(p.y - 0.02, (p.z + 0.50).abs() % 0.10 - 0.05).length() - 0.020;
-    o = add(o, mat::ARMOR, both(rail, -eye));
-    o = add(o, mat::STEEL, drum(p, vec3(0.0, 0.02, -0.67), 0.082, 0.018));
-    o = add(o, mat::STEEL, bolts(p, vec3(0.0, 0.02, -0.69), 0.064, 6.0, 0.010));
-    o = add(o, mat::IRON, drum(p, vec3(0.0, 0.02, -0.52), 0.026, 0.24));
-    o = add(o, mat::STEEL, coil(p, vec3(0.0, 0.02, -0.41), 0.036, 0.070, 7.0));
-    let e = vec2(q.x, (p.y - 0.02).abs());
-    let tip = both((e.x.max(e.y).max((e.x + e.y) * 0.74) - (p.z + 0.93) * 0.22) * 0.9, (p.z + 0.835).abs() - 0.095);
-    o = add(o, mat::IRON, tip);
-    // tubo dell'aria e serbatoio in coda
-    o = add(o, mat::STEEL, cap(p, vec3(0.0, 0.03, 0.17), vec3(0.0, 0.03, 0.28), 0.058, 0.052));
-    o = add(o, mat::STRIPE, drum(p, vec3(0.0, 0.03, 0.225), 0.063, 0.014));
-    let hose = tube(p, vec3(0.0, 0.05, 0.32), vec3(-0.15, 0.10, 0.24), vec3(-0.075, 0.05, 0.05), 0.013, 0.013).0;
-    o = add(o, mat::DARK, hose - 0.002 * (p.z * 300.0).sin());
-    o = handle(o, p, vec3(0.0, -0.065, 0.055), vec3(0.0, -0.180, 0.095), 0.029);
-    o = handle(o, p, vec3(0.0, -0.060, -0.215), vec3(0.0, -0.180, -0.215), 0.027);
-    trigger(o, p, vec3(0.0, -0.090, 0.0))
-}
-
-pub fn model(arm: Option<Arm>) -> Grid {
-    let Some(arm) = arm else {
-        return Grid::sculpt(vec3(-0.18, -0.24, -0.96), vec3(0.14, 0.26, 0.37), 0.013, nailer);
-    };
+pub fn model(arm: Arm) -> Grid {
     match arm {
         Arm::Punch => Grid::sculpt(vec3(-0.12, -0.24, -0.62), vec3(0.12, 0.15, 0.16), 0.011, punch),
         Arm::Scraper => Grid::sculpt(vec3(-0.54, -0.08, -1.80), vec3(0.54, 0.08, 0.67), 0.016, scraper),
@@ -250,14 +204,13 @@ pub fn model(arm: Option<Arm>) -> Grid {
 }
 
 /// Dove si impugna, mano destra e sinistra: centro della presa e verso della mano (`suit::hand`: l'impugnatura corre lungo z).
-pub fn grips(arm: Option<Arm>) -> [Transform; 2] {
+pub fn grips(arm: Arm) -> [Transform; 2] {
     let at = |p: Vec3, r: f32| Transform::from_translation(p).with_rotation(Quat::from_rotation_x(r));
     let up = std::f32::consts::FRAC_PI_2;
     match arm {
-        Some(Arm::Scraper) => [at(vec3(0.0, 0.0, -0.05), 0.0), at(vec3(0.0, 0.0, 0.30), 0.0)],
-        Some(Arm::Punch) => [at(vec3(0.0, -0.115, 0.066), up - 0.35), at(vec3(-0.022, -0.130, 0.050), up - 0.35)],
-        Some(_) => [at(vec3(0.0, -0.150, 0.105), up - 0.30), at(vec3(0.0, -0.120, -0.215), up)],
-        None => [at(vec3(0.0, -0.125, 0.078), up - 0.30), at(vec3(0.0, -0.120, -0.215), up)],
+        Arm::Scraper => [at(vec3(0.0, 0.0, -0.05), 0.0), at(vec3(0.0, 0.0, 0.30), 0.0)],
+        Arm::Punch => [at(vec3(0.0, -0.115, 0.066), up - 0.35), at(vec3(-0.022, -0.130, 0.050), up - 0.35)],
+        _ => [at(vec3(0.0, -0.150, 0.105), up - 0.30), at(vec3(0.0, -0.120, -0.215), up)],
     }
 }
 
@@ -373,7 +326,7 @@ pub fn trail(view: Res<View>, look: Res<Look>, t: Single<(&mut Transform, &mut V
 
 #[test]
 fn i_modelli_sono_interi() {
-    for arm in Arm::KIT.map(Some).into_iter().chain([None]) {
+    for arm in Arm::KIT {
         let g = model(arm);
         let parts = g.components();
         assert!(parts[0].len() * 100 > g.count * 97, "{arm:?}: {} pezzi", parts.len());

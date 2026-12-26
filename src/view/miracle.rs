@@ -1,17 +1,27 @@
-//! I miracoli a schermo: l'impronta a terra prima di sparare, il chiodo, le forme degli attacchi, i segni delle
-//! Piaghe, i pezzi da trovare.
+//! I miracoli a schermo: l'aureola che si stringe sul mirino, le forme di attacchi, difese e movimenti, i segni
+//! delle Piaghe, i pezzi da trovare.
 //!
 //! Ogni fotogramma si elenca da capo ciò che c'è da mostrare, leggendo la simulazione; le entità si riusano.
+use super::angel::Limb;
 use super::skin::{Plain, veil};
+use super::suit::RIM;
 use super::{Look, View};
-use crate::sim::miracle::{Act, Cast, Element, FLY, Form, Gift, Mark, Mouth, Piece, Plague, Sign};
+use crate::sim::miracle::{
+    Act, BEAT, CLOSE, Cast, Element, Form, Gift, Halo, LINGER, Line, Mark, Mouth, Piece, Plague, ROUNDS, SNAP, Sign,
+    Ward,
+};
 use crate::sim::voxel::hash3;
-use crate::sim::{DT, Ev, Input, World as Sim};
+use crate::sim::{DT, Ev, Input, Player, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+
+/// L'aureola davanti alla telecamera: a che distanza, quanto è larga all'inizio e quando si chiude.
+const FAR: f32 = 0.5;
+const WIDE: f32 = 0.21;
+const SHUT: f32 = 0.026;
 
 /// Colore di ogni elemento, uguale a terra, in aria e nelle scritte.
 pub fn hue(el: Element) -> Color {
@@ -64,6 +74,8 @@ pub enum Hue {
     El(u8),
     Sore(u8),
     Lamp,
+    /// L'oro chiaro dell'aureola.
+    Gold,
     Grey,
 }
 fn el(e: Element) -> Hue {
@@ -112,7 +124,11 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: Res
     let mut paints = HashMap::new();
     let mut hues: Vec<(Hue, Color)> = Element::ALL.map(|e| (el(e), hue(e))).to_vec();
     hues.extend(Plague::ALL.map(|p| (pl(p), sore(p))));
-    hues.extend([(Hue::Lamp, Color::srgb(1.0, 0.62, 0.2)), (Hue::Grey, Color::srgb(0.30, 0.30, 0.32))]);
+    hues.extend([
+        (Hue::Lamp, Color::srgb(1.0, 0.62, 0.2)),
+        (Hue::Gold, Color::srgb(1.0, 0.86, 0.50)),
+        (Hue::Grey, Color::srgb(0.30, 0.30, 0.32)),
+    ]);
     let bare = StandardMaterial { unlit: true, double_sided: true, cull_mode: None, ..default() };
     for (h, c) in hues {
         let l = c.to_linear();
@@ -210,8 +226,8 @@ impl Canvas {
             last = to;
         }
     }
-    /// Il chiodo, con la punta in `tip`.
-    fn nail(&mut self, tip: Vec3, d: Vec3) {
+    /// Un picchetto, con la punta in `tip`.
+    fn peg(&mut self, tip: Vec3, d: Vec3) {
         let turn = Quat::from_rotation_arc(Vec3::NEG_Y, d);
         let up = turn * Vec3::Y;
         self.inked(
@@ -226,73 +242,88 @@ impl Canvas {
         self.inked(Shape::Rod, Paint::Steel, tip + up * 0.66, turn, vec3(0.13, 0.07, 0.13), 0.012);
     }
 
-    // ------------------------------------------------------------------ l'impronta
+    // ------------------------------------------------------------------ l'aureola
 
-    /// Dove colpirà ogni attacco, prima di sparare.
-    fn trace(&mut self, acts: &[Act], p: Hue, me: Vec3) {
-        let g = Paint::Ghost(p);
-        for a in acts {
-            // gli attacchi partono uno dopo l'altro: l'impronta pulsa nello stesso ordine
-            let beat = 0.5 + 0.5 * ((self.now * 1.1 - a.t * 0.5).fract() * TAU).sin();
-            let high = 0.10 + 0.22 * beat;
-            match &a.form {
-                Form::Pillar { at, r } => {
-                    self.hoop(g, *at, *r, high);
-                    self.disc(g, *at, r * 0.92);
-                }
-                Form::Ray { from, to, r } => {
-                    let side = (*to - *from).cross(Vec3::Y).normalize_or(Vec3::X) * *r;
-                    let low = Vec3::NEG_Y * 0.75;
-                    self.rod(g, *from + side + low, *to + side + low, 0.05);
-                    self.rod(g, *from - side + low, *to - side + low, 0.05);
-                    self.rod(g, *from, *to, 0.06 + 0.10 * beat);
-                }
-                Form::Rubble { at, .. } => at.iter().for_each(|p| self.hoop(g, *p, 0.55, high)),
-                Form::Wire { pegs, ring } => {
-                    let n = pegs.len();
-                    for k in 0..n {
-                        self.rod(g, pegs[k], pegs[k] + Vec3::Y * 1.5, 0.06);
-                        if k + 1 < n || *ring {
-                            let b = pegs[(k + 1) % n];
-                            self.rod(g, pegs[k] + Vec3::Y * 0.9, b + Vec3::Y * 0.9, 0.05 + 0.05 * beat);
-                        }
-                    }
-                }
-                Form::Spill { path, r, nest } => {
-                    for (k, p) in path.iter().enumerate() {
-                        let run = (self.now * 1.4 - k as f32 * 0.07).fract();
-                        self.disc(g, *p, r * (0.55 + 0.4 * (1.0 - run)));
-                    }
-                    if let Some(n) = nest {
-                        self.hoop(g, *n, 1.6, 1.2);
-                    }
-                }
-                Form::Dive { to, high: up, .. } => {
-                    self.hoop(g, *to, 2.4, high);
-                    self.disc(g, *to, 0.7 + 0.5 * beat);
-                    for k in 1..9 {
-                        let u = k as f32 / 9.0;
-                        let p = me.lerp(*to, u) + Vec3::Y * (up * 0.6 * (u * PI).sin() + 0.4);
-                        self.ball(g, p, 0.10);
-                    }
-                }
+    /// Un cerchio di bacchette, col bordo nero: `x` e `y` sono i suoi assi.
+    fn ring(&mut self, p: Paint, at: Vec3, x: Vec3, y: Vec3, r: f32, thick: f32, ink: f32) {
+        const N: usize = 40;
+        let on = |k: usize| {
+            let (s, c) = (k as f32 / N as f32 * TAU).sin_cos();
+            at + (x * c + y * s) * r
+        };
+        for k in 0..N {
+            let (a, b) = (on(k), on(k + 1));
+            // appena più lunghe del dovuto, o tra una e l'altra si vedrebbe attraverso
+            let more = (b - a) * 0.12;
+            self.rod(p, a - more, b + more, thick);
+            if ink > 0.0 {
+                self.rod(Paint::Ink, a, b, thick + ink);
             }
+        }
+    }
+    /// L'aureola che lascia la testa e si stringe sul mirino, `t` secondi dopo Q. Ha le quattro tacche dove stanno i
+    /// tasti: a sinistra e a destra i due clic, in alto Spazio, in basso Ctrl.
+    fn halo(&mut self, h: &Halo, t: f32, cam: &Transform, head: Vec3) {
+        let (x, y) = (*cam.right(), *cam.up());
+        let mid = cam.translation + *cam.forward() * FAR;
+        let on = Halo::on_time(t);
+        let late = ((t - CLOSE - BEAT) / LINGER).clamp(0.0, 1.0);
+        // prima raggiunge il mirino, larga, poi si stringe sempre alla stessa velocità: così il momento si prevede
+        let fly = ease(t / 0.16);
+        let r = SHUT + (WIDE - SHUT) * (1.0 - t / CLOSE).max(0.0) - SHUT * 0.25 * late;
+        let at = head.lerp(mid, fly);
+        let r = RIM + (r - RIM) * fly;
+        let thick = 0.026 + (0.0042 - 0.026) * fly;
+        let gold = match () {
+            _ if on => Paint::Solid(Hue::Lamp),
+            _ if late > 0.0 => Paint::Solid(Hue::Grey),
+            _ => Paint::Solid(Hue::Gold),
+        };
+        // il segno fermo su cui deve arrivare
+        self.ring(Paint::Solid(Hue::Gold), mid, x, y, SHUT, 0.0011, 0.0);
+        if on {
+            self.ring(Paint::Solid(Hue::Lamp), at, x, y, r * 1.45, 0.0014, 0.0);
+        }
+        self.ring(gold, at, x, y, r, thick, 0.0016);
+        let face = Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)));
+        for (k, d) in [-x, x, y, -y].into_iter().enumerate() {
+            let ready = h.ready(k);
+            let p = if ready { Paint::Solid(el(h.set.element(k))) } else { Paint::Solid(Hue::Grey) };
+            let long = if ready { 0.021 } else { 0.013 };
+            let turn = face * Quat::from_rotation_z(if k < 2 { PI / 2.0 } else { 0.0 });
+            let size = vec3(0.011, long, 0.008) * (0.45 + 0.55 * (r / WIDE).min(1.0)) * (thick / 0.0042).min(2.5);
+            self.inked(Shape::Cube, p, at + d * (r + long * 0.2), turn, size, 0.0022);
+        }
+    }
+    /// Il lampo del lancio: a tempo scoppia d'oro, fuori tempo si spegne.
+    fn snap(&mut self, h: &Halo, k: usize, full: bool, t: f32, cam: &Transform) {
+        let (x, y) = (*cam.right(), *cam.up());
+        let mid = cam.translation + *cam.forward() * FAR;
+        let u = t / 0.30;
+        if u >= 1.0 {
+            return;
+        }
+        let e = Paint::Solid(el(h.set.element(k)));
+        if full {
+            self.ring(e, mid, x, y, SHUT * (1.0 + 2.6 * u.sqrt()), 0.0036 * (1.0 - u), 0.0);
+            self.ring(Paint::Solid(Hue::Lamp), mid, x, y, SHUT * (1.0 + 5.0 * u.sqrt()), 0.0026 * (1.0 - u), 0.0);
+        } else {
+            self.ring(e, mid, x, y, SHUT * (1.0 - 0.6 * u), 0.0015 * (1.0 - u), 0.0);
         }
     }
 
     // ------------------------------------------------------------------ gli attacchi
 
-    fn cast(&mut self, c: &Cast, t: f32) {
-        let p = el(c.el);
+    fn cast(&mut self, c: &Cast, t: f32, from: Vec3) {
         if t < 0.0 {
-            let u = 1.0 + t / FLY;
-            let at = c.from.lerp(c.nail, u);
-            let d = (c.nail - c.from).normalize_or(Vec3::NEG_Y);
-            self.nail(at, d);
-            self.rod(Paint::Solid(p), at - d * 2.6f32.min(u * c.from.distance(c.nail)), at - d * 0.6, 0.035);
+            // dall'aureola al bersaglio
+            let u = 1.0 + t / SNAP;
+            let to = c.nail + Vec3::Y * 0.8;
+            let tip = from.lerp(to, u);
+            self.rod(Paint::Solid(el(c.el)), from.lerp(to, (u - 0.5).max(0.0)), tip, 0.03 * c.power);
+            self.rod(Paint::Glow(el(c.el)), from.lerp(to, (u - 0.6).max(0.0)), tip, 0.08 * c.power);
             return;
         }
-        self.nail(c.nail - Vec3::Y * 0.12, vec3(0.18, -1.0, 0.1).normalize());
         for (n, a) in c.acts.iter().enumerate() {
             self.act(a, c.el, t - a.t - a.hit, t - a.t, n as i32);
         }
@@ -347,10 +378,44 @@ impl Canvas {
                     }
                 }
             }
-            Form::Dive { to, .. } => {
+            Form::Wall { slabs } => {
+                for (q, _) in slabs.iter().filter(|_| (0.0..0.4).contains(&u)) {
+                    self.shock(p, *q, 1.5, u / 0.4);
+                }
+            }
+            Form::Circle { at, r } => {
+                if (0.0..0.5).contains(&u) {
+                    self.shock(p, *at, r * 1.4, u / 0.5);
+                }
+            }
+            Form::Shield => {}
+            Form::Rush { from, to, dur, r } => {
+                let up = Vec3::Y * 0.9;
+                if s < dur + 0.3 {
+                    self.beam(e, *from + up, *to + up, *r, s * 0.38 / (dur + 0.3), seed);
+                }
+                if (0.0..0.4).contains(&(s - dur)) {
+                    self.shock(p, *to, r * 1.8, (s - dur) / 0.4);
+                }
+            }
+            Form::Swap { from, to, r, .. } => {
                 if u < 0.0 {
-                    self.hoop(Paint::Solid(p), *to, close(2.4), 0.10);
-                    self.disc(Paint::Ghost(p), *to, 2.2);
+                    self.hoop(Paint::Solid(p), *to, close(*r), 0.10);
+                } else if u < 0.5 {
+                    let k = u / 0.5;
+                    let up = Vec3::Y * 1.0;
+                    for q in [*from, *to] {
+                        self.shock(p, q, r * 1.5, k);
+                        self.rod(Paint::Glow(p), q, q + Vec3::Y * 5.0, 0.6 * (1.0 - k));
+                    }
+                    self.rod(Paint::Solid(p), *from + up, *to + up, 0.06 * (1.0 - k));
+                    self.rod(Paint::Ghost(p), *from + up, *to + up, 0.30 * (1.0 - k));
+                }
+            }
+            Form::Dive { to, r, .. } => {
+                if u < 0.0 {
+                    self.hoop(Paint::Solid(p), *to, close(*r), 0.10);
+                    self.disc(Paint::Ghost(p), *to, r * 0.92);
                 } else if u < 0.55 {
                     self.shock(p, *to, 4.6, u / 0.55);
                     self.rod(Paint::Glow(p), *to, *to + Vec3::Y * 9.0, 0.7 * (1.0 - u / 0.55));
@@ -464,14 +529,19 @@ impl Canvas {
 
     // ------------------------------------------------------------------ ciò che resta nel mondo
 
-    fn wire(&mut self, a: Vec3, b: Vec3, e: Element, left: f32, seed: i32) {
+    fn wire(&mut self, what: Line, a: Vec3, b: Vec3, e: Element, left: f32, seed: i32) {
         let p = el(e);
         // sta per cedere: lampeggia
         if left < 1.2 && (left * 12.0).fract() < 0.4 {
             return;
         }
+        match what {
+            Line::Wire => {}
+            Line::Wake => return self.wake(a, b, e, left, seed),
+            Line::Wall(_) => return self.rampart(a, b, e, seed),
+        }
         for q in [a, b] {
-            self.nail(q - Vec3::Y * 0.1, Vec3::NEG_Y);
+            self.peg(q - Vec3::Y * 0.1, Vec3::NEG_Y);
             self.rod(Paint::Solid(p), q, q + Vec3::Y * 1.6, 0.035);
         }
         for (k, y) in [0.45, 0.95, 1.45].into_iter().enumerate() {
@@ -483,6 +553,101 @@ impl Canvas {
                 self.rod(Paint::Solid(p), a, b, 0.026 + hum);
                 self.rod(Paint::Ghost(p), a, b, 0.085 + hum);
             }
+        }
+    }
+    /// La scia di uno Slancio: una striscia bassa che continua ad agitarsi.
+    fn wake(&mut self, a: Vec3, b: Vec3, e: Element, left: f32, seed: i32) {
+        let p = el(e);
+        let n = (a.distance(b) / 0.8).ceil() as i32;
+        let low = ease(left / 1.5);
+        for k in 0..=n {
+            let q = a.lerp(b, k as f32 / n.max(1) as f32);
+            self.disc(Paint::Ghost(p), q, 0.72 * low);
+            let beat = 0.5 + 0.5 * (self.now * 9.0 + k as f32 * 1.7).sin();
+            let off = dir(k as f32 * 2.4) * 0.35;
+            match e {
+                Element::Bolt if k < n && (k + (self.now * 9.0) as i32) % 3 == 0 => {
+                    self.arc(
+                        p,
+                        q + Vec3::Y * 0.15,
+                        a.lerp(b, (k + 1) as f32 / n as f32) + Vec3::Y * 0.5,
+                        0.02,
+                        seed + k,
+                    );
+                }
+                Element::Bolt => {}
+                Element::Fire | Element::Light => {
+                    let tall = (0.35 + 0.55 * beat) * low;
+                    self.put(Shape::Cone, Paint::Solid(p), q + off, Quat::IDENTITY, vec3(0.16, tall, 0.16));
+                    self.put(Shape::Cone, Paint::Glow(p), q - off, Quat::IDENTITY, vec3(0.26, tall * 1.3, 0.26));
+                }
+                Element::Rock | Element::Salt => {
+                    let turn = Quat::from_rotation_y(k as f32) * Quat::from_rotation_z(0.3);
+                    let paint = if e == Element::Salt { Paint::Bone } else { Paint::Solid(p) };
+                    self.inked(Shape::Gem, paint, q + off, turn, vec3(0.14, 0.34 * low, 0.14), 0.02);
+                }
+                Element::Wind => {
+                    let up = (self.now * 1.3 + k as f32 * 0.31).fract();
+                    let size = 0.25 + 0.45 * up;
+                    self.put(Shape::Torus, Paint::Ghost(p), q + Vec3::Y * up, Quat::IDENTITY, vec3(size, 0.8, size));
+                }
+                Element::Water | Element::Acid => {
+                    self.ball(Paint::Ghost(p), q + off + Vec3::Y * 0.4 * beat, 0.13 * low);
+                }
+            }
+        }
+    }
+    /// Una lastra di Muro: l'elemento le corre ai piedi e nelle fessure.
+    fn rampart(&mut self, a: Vec3, b: Vec3, e: Element, seed: i32) {
+        let p = el(e);
+        let out = (b - a).cross(Vec3::Y).normalize_or(Vec3::X);
+        let pulse = 0.5 + 0.5 * (self.now * 4.0 + seed as f32).sin();
+        for s in [-1.0, 1.0] {
+            let off = out * s * 0.36 + Vec3::Y * 0.07;
+            self.rod(Paint::Solid(p), a + off, b + off, 0.022 + 0.014 * pulse);
+            self.rod(Paint::Glow(p), a + off, b + off, 0.13 + 0.05 * pulse);
+            for u in [0.32, 0.68] {
+                let q = a.lerp(b, u) + out * s * 0.24;
+                self.rod(Paint::Solid(p), q, q + Vec3::Y * (0.75 + 0.35 * pulse), 0.018);
+            }
+        }
+        if e == Element::Bolt {
+            let q = |s: f32| a.lerp(b, h((self.now * 11.0) as i32 + seed, 31)) + out * s * 0.4;
+            self.arc(p, q(1.0) + Vec3::Y * 0.1, q(1.0) + Vec3::Y * 1.3, 0.018, seed);
+        }
+    }
+    /// Cerchio e Scudo. `near` è quanto si guarda in prima persona: lo Scudo lì non deve coprire la vista.
+    fn ward(&mut self, w: &Ward, at: Vec3, near: f32) {
+        let p = el(w.el);
+        if w.left < 1.2 && (w.left * 12.0).fract() < 0.4 {
+            return;
+        }
+        if w.what == Piece::Circle {
+            self.hoop(Paint::Solid(p), at, w.r, 0.12);
+            self.hoop(Paint::Glow(p), at, w.r * 0.98, 0.7 + 0.2 * (self.now * 3.0).sin());
+            self.disc(Paint::Ghost(p), at, w.r * 0.97);
+            // le croci che salgono dicono che qui si guarisce
+            for k in 0..9 {
+                let up = (self.now * 0.55 + h(k, 41)).fract();
+                let q = at + dir(k as f32 * 2.4) * w.r * (0.25 + 0.65 * h(k, 42)) + Vec3::Y * (0.2 + 1.9 * up);
+                let s = 0.13 * (1.0 - up * up);
+                let turn = Quat::from_rotation_y(self.now + k as f32);
+                for size in [vec3(s, 0.32 * s, 0.32 * s), vec3(0.32 * s, s, 0.32 * s)] {
+                    self.put(Shape::Cube, Paint::Solid(Hue::Gold), q, turn, size * 1.6);
+                }
+            }
+            return;
+        }
+        // sei lastre che girano attorno: chi colpisce prende la sua botta indietro
+        let high = if near > 0.4 { 0.45 } else { 1.0 };
+        let mid = at + Vec3::Y * high;
+        self.ring(Paint::Solid(p), mid, Vec3::X, Vec3::Z, 1.05, 0.016, 0.0);
+        self.hoop(Paint::Ghost(p), at + Vec3::Y * (high - 0.1), 1.05, 0.2);
+        for k in 0..6 {
+            let a = self.now * 2.6 + k as f32 * TAU / 6.0;
+            let turn = Quat::from_rotation_y(-a + PI / 2.0);
+            let size = vec3(0.42, if near > 0.4 { 0.30 } else { 0.62 }, 0.05);
+            self.inked(Shape::Cube, Paint::Solid(p), mid + dir(a) * 1.05, turn, size, 0.03);
         }
     }
     /// La bocca: un anello di denti che sale da sotto, si chiude e torna giù.
@@ -530,8 +695,40 @@ impl Canvas {
         let i = Quat::IDENTITY;
         match g {
             Gift::Ring => bit(Shape::Torus, Vec3::ZERO, Quat::from_rotation_x(PI / 2.0), vec3(0.34, 0.45, 0.34)),
+            Gift::Plague(p) => {
+                // una boccia del suo colore, con le spine
+                let ink = Paint::Solid(pl(p));
+                self.inked(Shape::Ball, ink, c, spin, Vec3::splat(0.22), 0.03);
+                for k in 0..7 {
+                    let d = (dir(k as f32 * 2.4) + Vec3::Y * (k as f32 / 3.0 - 1.0)).normalize();
+                    let turn = Quat::from_rotation_arc(Vec3::Y, spin * d);
+                    self.inked(Shape::Cone, Paint::Bone, c + spin * d * 0.19, turn, vec3(0.05, 0.17, 0.05), 0.012);
+                }
+            }
             Gift::Piece(p) => {
                 match p {
+                    Piece::Wall => {
+                        for (x, y) in [(-0.24, 0.42), (0.0, 0.54), (0.24, 0.46)] {
+                            bit(Shape::Cube, vec3(x, y * 0.5 - 0.28, 0.0), i, vec3(0.21, y, 0.12));
+                        }
+                    }
+                    Piece::Circle => {
+                        bit(Shape::Cube, Vec3::ZERO, i, vec3(0.42, 0.13, 0.13));
+                        bit(Shape::Cube, Vec3::ZERO, i, vec3(0.13, 0.42, 0.13));
+                    }
+                    Piece::Shield => {
+                        bit(Shape::Cube, Vec3::Y * 0.08, i, vec3(0.44, 0.32, 0.08));
+                        bit(Shape::Cone, Vec3::Y * -0.08, Quat::from_rotation_x(PI), vec3(0.22, 0.26, 0.06));
+                    }
+                    Piece::Rush => {
+                        for x in [-0.26, 0.0] {
+                            bit(Shape::Cone, vec3(x, 0.0, 0.0), flat, vec3(0.20, 0.28, 0.08));
+                        }
+                    }
+                    Piece::Swap => {
+                        bit(Shape::Cone, vec3(-0.15, -0.20, 0.0), i, vec3(0.12, 0.44, 0.12));
+                        bit(Shape::Cone, vec3(0.15, 0.20, 0.0), Quat::from_rotation_x(PI), vec3(0.12, 0.44, 0.12));
+                    }
                     Piece::Pillar => {
                         bit(Shape::Rod, Vec3::Y * -0.30, i, vec3(0.09, 0.62, 0.09));
                         bit(Shape::Rod, Vec3::Y * -0.34, i, vec3(0.24, 0.06, 0.24));
@@ -652,6 +849,34 @@ impl Canvas {
     }
 }
 
+/// Le quattro tacche sull'aureola in testa: accese quando la cartuccia è pronta.
+#[derive(Component)]
+pub struct Notch(usize);
+pub fn notches(
+    mut cmd: Commands,
+    view: Res<View>,
+    kit: Res<Kit>,
+    limbs: Query<(Entity, &Limb)>,
+    mut all: Query<(&Notch, &mut MeshMaterial3d<Plain>)>,
+) {
+    let h = &view.sim.players[0].halo;
+    let paint = |k: usize| kit.paints[&Paint::Solid(if h.ready(k) { el(h.set.element(k)) } else { Hue::Grey })].clone();
+    if all.is_empty() {
+        let Some((e, _)) = limbs.iter().find(|l| *l.1 == Limb::Halo) else { return };
+        for k in 0..ROUNDS {
+            // i bossoli stanno in diagonale sull'anello, appena in fuori (`suit::halo`)
+            let turn = Quat::from_rotation_y(-(k as f32 + 0.5) * PI / 2.0);
+            let at = Transform::from_translation(turn * Vec3::X * (RIM + 0.027)).with_rotation(turn);
+            let at = at.with_scale(vec3(0.046, 0.046, 0.082));
+            let look = (Mesh3d(kit.shapes[&Shape::Cube].clone()), MeshMaterial3d(paint(k)));
+            cmd.spawn((Notch(k), look, NotShadowCaster, at, ChildOf(e)));
+        }
+    }
+    for (n, mut m) in &mut all {
+        m.set_if_neq(MeshMaterial3d(paint(n.0)));
+    }
+}
+
 /// Segni che durano un attimo.
 pub enum Trace {
     Link(Vec3, Vec3, Hue),
@@ -682,6 +907,7 @@ pub fn update(
             Sign::Plague { a, what, .. } => Trace::Wave(sim.soil.on(a), 1.3, pl(what)),
             Sign::React { at, .. } => Trace::Wave(sim.soil.on(at), 4.0, Hue::Lamp),
             Sign::Crush(at) => Trace::Wave(at, 8.0, pl(Plague::Goliath)),
+            Sign::Parry { a, b, el: e } => Trace::Link(a, b, el(e)),
             Sign::Gulp(at) => Trace::Wave(at, 6.0, pl(Plague::Whale)),
             Sign::Found { at } => Trace::Wave(at, 1.8, Hue::Lamp),
             _ => continue,
@@ -692,24 +918,32 @@ pub fn update(
     let mut c = Canvas { list: vec![], now };
 
     let p = &sim.players[0];
-    let n = &p.nailer;
-    if n.up && p.hp > 0.0 && p.leap.is_none() {
+    let h = &p.halo;
+    let ago = view.alpha * DT;
+    let head = |p: &Player| p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 2.05;
+    if let Some(t) = h.open.filter(|_| p.hp > 0.0) {
+        c.halo(h, t + ago, &look.cam, head(p));
         let inp = Input { ray_o: look.cam.translation, ray_d: *look.cam.forward(), ..default() };
-        if let Some((nail, stuck)) = sim.sight(0, &inp) {
-            let hue = if n.wait[n.pick] > 0.0 { Hue::Grey } else { el(n.set.element(n.pick)) };
-            c.trace(&sim.preview(&n.set.rounds[n.pick].pieces(), p.pos, nail), hue, p.pos);
-            if let Some(f) = stuck.and_then(|id| sim.foes().into_iter().find(|f| f.id == id)) {
-                // il chiodo resta in lui e il miracolo gli va dietro
-                let turn = Quat::from_rotation_x(0.5) * Quat::from_rotation_y(now * 2.0);
-                c.put(Shape::Torus, Paint::Solid(hue), f.at, turn, Vec3::splat(f.r * 1.35 + 0.15).with_y(0.35));
-            }
+        let prey = sim.sight(0, &inp).and_then(|s| s.1);
+        if let Some(f) = prey.and_then(|id| sim.foes().into_iter().find(|f| f.id == id)) {
+            // chi è nel mirino: il miracolo gli andrà dietro
+            let turn = Quat::from_rotation_x(0.5) * Quat::from_rotation_y(now * 2.0);
+            c.put(Shape::Torus, Paint::Solid(Hue::Gold), f.at, turn, Vec3::splat(f.r * 1.35 + 0.15).with_y(0.35));
         }
+    } else if let Some((k, full, t)) = h.last {
+        c.snap(h, k, full, t + ago, &look.cam);
     }
     for k in &sim.miracles.casts {
-        c.cast(k, k.t + view.alpha * DT);
+        c.cast(k, k.t + ago, head(&sim.players[k.who]));
+    }
+    for w in &sim.miracles.wards {
+        let shield = w.what == Piece::Shield;
+        let q = &sim.players[w.who];
+        let at = if shield { q.prev.lerp(q.pos, view.alpha) } else { w.at };
+        c.ward(w, at, if shield { look.aim_t } else { 0.0 });
     }
     for (k, w) in sim.miracles.wires.iter().enumerate() {
-        c.wire(w.a, w.b, w.el, w.left, k as i32);
+        c.wire(w.what, w.a, w.b, w.el, w.left, k as i32);
     }
     for m in &sim.miracles.mouths {
         c.mouth(m.at, m.t + view.alpha * DT);

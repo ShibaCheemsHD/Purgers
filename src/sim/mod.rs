@@ -345,8 +345,10 @@ pub struct Input {
     pub dash: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
-    /// Chiodatrice in mano finché è premuto.
-    pub nail: bool,
+    /// Tasto destro premuto, qualunque cosa faccia l'arma in mano: serve all'aureola.
+    pub right: bool,
+    /// Stacca l'aureola dalla testa: appena premuto.
+    pub halo: bool,
     /// Tasto 1-4 appena premuto, o zero.
     pub digit: u8,
     pub arm: Arm,
@@ -377,7 +379,7 @@ pub struct Player {
     /// Arma che aveva in mano al passo prima.
     held: Arm,
     pub kit: arms::Kit,
-    pub nailer: miracle::Nailer,
+    pub halo: miracle::Halo,
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
 }
@@ -499,7 +501,7 @@ impl World {
                     since_shot: 99.0,
                     held: Arm::Burst,
                     kit: Default::default(),
-                    nailer: Default::default(),
+                    halo: Default::default(),
                     leap: None,
                 })
                 .collect(),
@@ -569,15 +571,13 @@ impl World {
         for (kind, at, dir) in NESTS {
             w.spawn_nest(kind, at, dir);
         }
-        // accanto a dove si compare, tutti gli attacchi da montare e tre Anelli
-        for (k, p) in miracle::Piece::ALL.into_iter().enumerate() {
-            w.miracles
-                .finds
-                .push(miracle::Find { at: vec3(-7.5, 0.0, 3.0 + 1.6 * k as f32), gift: miracle::Gift::Piece(p) });
-        }
-        for k in 0..3 {
-            let at = vec3(-9.6, 0.0, 4.6 + 1.6 * k as f32);
-            w.miracles.finds.push(miracle::Find { at, gift: miracle::Gift::Ring });
+        // accanto a dove si compare c'è tutto ciò che si può montare: un ruolo per fila, poi Piaghe e Anelli
+        use miracle::{Find, Gift, Plague, Role};
+        let rows = [Role::Attack, Role::Guard, Role::Move].map(|r| r.pieces().map(Gift::Piece).collect::<Vec<_>>());
+        let plagues = Plague::ALL.map(Gift::Plague).to_vec();
+        for (n, row) in rows.into_iter().chain([plagues, vec![Gift::Ring; 4]]).enumerate() {
+            let at = |k: usize| vec3(-7.5 - 2.0 * n as f32, 0.0, 2.4 + 1.6 * k as f32);
+            w.miracles.finds.extend(row.into_iter().enumerate().map(|(k, gift)| Find { at: at(k), gift }));
         }
         w.lay();
         w
@@ -649,6 +649,9 @@ impl World {
 
     /// Ferite inferte a un giocatore nell'ultimo passo.
     fn wound(&mut self, who: usize, out: &mut Out) {
+        if self.parry(who, out) {
+            return;
+        }
         let least = if self.shift.is_some() { 0.0 } else { 1.0 };
         for (push, dmg) in std::mem::take(&mut out.hurt) {
             let p = &mut self.players[who];
@@ -759,10 +762,9 @@ impl World {
                 self.players[i].prev = self.players[i].pos;
                 continue;
             }
+            let inp = &self.halo(i, inp, &mut out);
             self.move_player(i, inp, &mut out);
-            if !self.nail(i, inp, &mut out) {
-                self.fire(i, inp, &mut out);
-            }
+            self.fire(i, inp, &mut out);
         }
         self.run_miracles(&mut out);
 

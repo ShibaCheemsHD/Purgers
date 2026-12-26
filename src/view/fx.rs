@@ -428,14 +428,20 @@ pub fn spawn(
 /// Schegge, fiamme e lampi dei miracoli; le forme le disegna `miracle.rs`.
 fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign, count: &mut usize) {
     match *s {
-        Sign::Nail { player } => {
+        Sign::Cast { player, full } => {
             let p = &view.sim.players[player];
-            let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
-            let from = Sim::muzzle(p);
-            spray.sparks(from, ahead, 16, 14.0, 2.5);
-            spray.steam(from, ahead * 2.5, 0.35, 0.5);
-            spray.flash(from, Color::srgb(1.0, 0.72, 0.38), 500_000.0, 0.09);
-            look.kick(0.06, 0.45);
+            let from = p.pos + Vec3::Y * 1.95;
+            spray.sparks(from, Vec3::Y, if full { 22 } else { 6 }, 7.0, 5.0);
+            if full {
+                spray.flash(from, Color::srgb(1.0, 0.80, 0.45), 900_000.0, 0.16);
+            }
+            look.kick(0.0, if full { 0.45 } else { 0.15 });
+        }
+        Sign::Parry { a, b, el } => {
+            let at = a.lerp(b, (1.0 / a.distance(b).max(1.0)).min(1.0));
+            spray.sparks(at, (b - a).normalize_or(Vec3::Y), 18, 10.0, 4.0);
+            spray.flash(at, hue(el), 900_000.0, 0.14);
+            look.shake_at(at, 0.35);
         }
         Sign::Hit { at, r, el, first } => {
             let tone = hue(el);
@@ -485,7 +491,7 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign, count: &mut
             spray.sparks(at + Vec3::Y, Vec3::Y, 20, 5.0, 3.0);
             spray.flash(at + Vec3::Y, Color::srgb(1.0, 0.72, 0.38), 400_000.0, 0.3);
         }
-        Sign::Link { .. } | Sign::Plague { .. } | Sign::Empty => {}
+        Sign::Link { .. } | Sign::Plague { .. } | Sign::Empty(_) => {}
     }
 }
 

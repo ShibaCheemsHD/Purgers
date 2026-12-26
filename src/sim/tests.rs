@@ -1771,7 +1771,7 @@ mod turno {
 
 // -------------------------------------------------------------------- miracoli
 
-use super::miracle::{Element, Find, Form, Gift, Loadout, Piece, Plague, Reaction, Round, SLOTS};
+use super::miracle::{CLOSE, Element, Find, Form, GRACE, Gift, Loadout, Piece, Plague, Reaction, Role, Round, SLOTS};
 
 /// Un mondo piano con chi gioca nell'origine che guarda verso -z.
 fn chapel(el: Element, pieces: &[Piece], plague: Option<Plague>) -> World {
@@ -1781,27 +1781,33 @@ fn chapel(el: Element, pieces: &[Piece], plague: Option<Plague>) -> World {
     let mut slots = [None; SLOTS];
     pieces.iter().enumerate().for_each(|(k, p)| slots[k] = Some(*p));
     let other = if el == Element::Light { Element::Acid } else { Element::Light };
-    let set = &mut w.players[0].nailer.set;
+    let set = &mut w.players[0].halo.set;
     set.elements = [el, other];
     set.rounds = [Round { second: false, slots, open: SLOTS, plague }; 4];
     w
 }
-/// Spara il chiodo della cartuccia `k` verso un punto e aspetta che finisca.
-fn cast(w: &mut World, k: u8, at: Vec3, secs: f32) {
+/// Il tasto della cartuccia `k`, da 1 a 4.
+fn key(k: u8, inp: Input) -> Input {
+    let on = |n| k == n;
+    Input { fire: on(1), right: on(2), jump: on(3), dash: on(4), ..inp }
+}
+/// Q, poi il tasto della cartuccia `k` dopo `t` secondi, mirando a un punto.
+fn beat(w: &mut World, k: u8, at: Vec3, t: f32) {
     let o = w.players[0].pos + Vec3::Y * 1.62;
-    let inp = Input { nail: true, digit: k, ray_o: o, ray_d: (at - o).normalize(), ..idle() };
-    w.players[0].nailer.grace = 100.0;
-    w.step(&[inp]);
-    w.step(&[Input { fire: true, digit: 0, ..inp }]);
+    let inp = Input { ray_o: o, ray_d: (at - o).normalize(), ..idle() };
+    w.step(&[Input { halo: true, ..inp }]);
+    for _ in 0..(t / DT) as usize {
+        w.step(&[inp]);
+    }
+    w.step(&[key(k, inp)]);
+}
+/// Lancia a tempo la cartuccia `k` verso un punto e aspetta che finisca.
+fn cast(w: &mut World, k: u8, at: Vec3, secs: f32) {
+    w.players[0].halo.grace = GRACE;
+    beat(w, k, at, CLOSE);
     let p = &w.players[0];
-    assert!(
-        p.nailer.wait[k as usize - 1] > 0.0,
-        "il chiodo non è partito: {:?} da {} vita {} {}",
-        w.sight(0, &inp),
-        p.pos,
-        p.hp,
-        p.leap.is_some()
-    );
+    let (last, wait) = (p.halo.last, p.halo.wait[k as usize - 1]);
+    assert!(wait > 0.0 && last.is_some_and(|l| l.0 == k as usize - 1 && l.1), "non è partito: {last:?} da {}", p.pos);
     run(w, secs);
 }
 fn dummy(w: &mut World, x: f32, z: f32) -> u32 {
@@ -1814,13 +1820,13 @@ fn miracoli_la_scelta_si_salva() {
     let mut l = Loadout::default();
     assert_eq!(Loadout::load(&l.save()), Some(l));
     l.elements = [Element::Light, Element::Rock];
-    l.rounds[2].plague = None;
-    l.rounds[3].slots[0] = Some(Piece::Wire);
+    l.rounds[1].slots[0] = Some(Piece::Wire);
+    l.rounds[3].slots[0] = Some(Piece::Swap);
     assert_eq!(Loadout::load(&l.save()), Some(l));
     // girando ogni voce in tondo si torna da capo, senza mai due elementi uguali
-    for k in 0..14 {
+    for k in 0..Loadout::ENTRIES {
         let was = l;
-        let n = [7, 7][..].get(k).copied().unwrap_or([2, 6, 8][(k + 1) % 3]);
+        let n = [7, 7, 2, 5, 2, 5, 2, 3, 2, 3][k];
         for _ in 0..n {
             l.turn(k, 1);
             assert_ne!(l.elements[0], l.elements[1]);
@@ -1828,7 +1834,8 @@ fn miracoli_la_scelta_si_salva() {
         }
         assert_eq!(l, was, "voce {k}");
     }
-    for bad in ["", "1 1 0 0 0 0 0 0 0 0 0 0 0 0", "1 2 3", "99 0 0 0 0 0 0 0 0 0 0 0 0 0", "a b"] {
+    // la seconda è di una prova vecchia, l'ultima ha un attacco al posto della difesa
+    for bad in ["", "1 0 0 1 2 0 0 1 1 0 0 1 2 3", "1 1 0 0 0 0 0 5 0 8", "1 2 3", "a b", "1 0 0 0 0 0 0 0 0 8"] {
         assert!(Loadout::load(bad).is_none(), "accettato: {bad}");
     }
     let n = Element::ALL.iter().flat_map(|a| Element::ALL.map(|b| Reaction::of(*a, b))).flatten().count();
@@ -1838,7 +1845,7 @@ fn miracoli_la_scelta_si_salva() {
 #[test]
 fn miracoli_ogni_attacco_parte_da_quello_prima() {
     let w = chapel(Element::Bolt, &[Piece::Pillar], None);
-    let see = |p: &[Piece]| w.preview(p, Vec3::ZERO, vec3(0.0, 0.0, -10.0));
+    let see = |p: &[Piece]| w.preview(p, Element::Bolt, Vec3::ZERO, vec3(0.0, 0.0, -10.0), 1.0);
     let count = |p: &[Piece], f: fn(&Form) -> bool| see(p).iter().filter(|a| f(&a.form)).count();
     let pillar = |f: &Form| matches!(f, Form::Pillar { .. });
     assert_eq!(count(&[Piece::Pillar], pillar), 1);
@@ -1852,15 +1859,15 @@ fn miracoli_ogni_attacco_parte_da_quello_prima() {
         for b in Piece::ALL {
             let acts = see(&[a, b, Piece::Rubble, Piece::Spill]);
             assert!(acts.iter().all(|x| x.t.is_finite() && x.t < 9.0), "{a:?} {b:?}");
-            assert!(acts.len() < 24, "{a:?} {b:?}: {} forme", acts.len());
+            assert!(acts.len() < 26, "{a:?} {b:?}: {} forme", acts.len());
         }
     }
 }
 
-/// Tutte le coppie di attacchi, girando elementi e Piaghe, in mezzo a nemici di ogni taglia e a una struttura.
+/// Tutte le coppie di pezzi dello stesso ruolo, girando elementi e Piaghe, in mezzo a nemici di ogni taglia e a una struttura.
 fn every_pair(part: usize) {
     let mut worst = 0.0f32;
-    for (n, (a, b)) in Piece::ALL.iter().flat_map(|a| Piece::ALL.map(|b| (*a, b))).enumerate() {
+    for (n, (a, b)) in Piece::ALL.iter().flat_map(|a| a.role().pieces().map(|b| (*a, b))).enumerate() {
         if n % 3 != part {
             continue;
         }
@@ -1874,8 +1881,8 @@ fn every_pair(part: usize) {
         }
         w.spawn_hoarder(vec3(4.5, 0.0, -10.0), PI, Mode::Fight);
         // il secondo colpo trova addosso l'altro elemento
-        w.players[0].nailer.set.elements[1] = Element::ALL[(n + 1 + n / 8) % 8];
-        w.players[0].nailer.set.rounds[1].second = true;
+        w.players[0].halo.set.elements[1] = Element::ALL[(n + 1 + n / 8) % 8];
+        w.players[0].halo.set.rounds[1].second = true;
         w.players[0].hp = 1e6;
         let t = std::time::Instant::now();
         let at = w.pack[1].center();
@@ -1887,11 +1894,12 @@ fn every_pair(part: usize) {
         (w.players[0].hp, w.players[0].since_hurt) = (100.0, 0.0);
         let there = w.players[0].pos + vec3(0.5, 0.0, -6.0);
         cast(&mut w, 2, there, 11.0);
-        worst = worst.max(t.elapsed().as_secs_f32() * 1000.0 / 756.0);
+        let ms = t.elapsed().as_secs_f32() * 1000.0 / 756.0;
+        worst = worst.max(ms);
         assert!(w.miracles.casts.is_empty() && w.miracles.mouths.is_empty() && w.miracles.giants.is_empty());
         assert!(w.players[0].leap.is_none() && w.players[0].pos.is_finite());
         println!(
-            "{:<8} {:<8} {:<8} {:<9} uccisi {} pulci {}",
+            "{ms:5.1} ms {:<8} {:<8} {:<8} {:<9} uccisi {} pulci {}",
             el.name(),
             a.name(),
             b.name(),
@@ -1922,12 +1930,12 @@ fn miracoli_la_folgore_uccide_e_si_ricarica() {
     dummy(&mut w, 8.0, -10.0);
     cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 2.0);
     assert_eq!((w.kills, w.pack.len()), (1, 1), "muore solo chi è sotto la colonna");
-    let left = w.players[0].nailer.wait[0];
-    let wait = w.players[0].nailer.set.wait(0);
+    let left = w.players[0].halo.wait[0];
+    let wait = w.players[0].halo.set.wait(0);
     assert!((left - (wait - 2.0)).abs() < 0.1, "ricarica {wait}, ne restano {left}");
-    assert!(w.players[0].nailer.grace < 92.0, "un miracolo non si paga da solo");
+    assert!(w.players[0].halo.grace < 94.0, "un miracolo non si paga da solo");
     run(&mut w, wait - 1.9);
-    assert_eq!(w.players[0].nailer.wait[0], 0.0);
+    assert_eq!(w.players[0].halo.wait[0], 0.0);
 }
 
 #[test]
@@ -1940,38 +1948,36 @@ fn miracoli_ogni_pezzo_costa_e_le_armi_ripagano() {
         for a in Piece::ALL {
             l.rounds[0].slots = [Some(a), None, None, None];
             let one = (l.cost(0), l.wait(0));
-            l.rounds[0].slots[1] = Some(Piece::Pillar);
+            l.rounds[0].slots[1] = Some(a);
             let two = (l.cost(0), l.wait(0));
             l.rounds[0].plague = Some(Plague::Stigmata);
             assert!(one.0 < two.0 && one.1 < two.1 && two.0 < l.cost(0) && two.1 < l.wait(0));
             l.rounds[0].plague = None;
         }
     }
-    // senza Grazia il chiodo non parte
+    // senza Grazia non parte
     let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
-    w.players[0].nailer.grace = 2.0;
-    let aim = Input { nail: true, digit: 1, ray_o: Vec3::Y * 1.62, ray_d: vec3(0.0, -0.3, -1.0).normalize(), ..idle() };
-    w.step(&[aim]);
-    w.step(&[Input { fire: true, digit: 0, ..aim }]);
-    assert!(w.miracles.casts.is_empty() && w.players[0].nailer.wait[0] == 0.0);
+    w.players[0].halo.grace = 2.0;
+    beat(&mut w, 1, vec3(0.0, 0.0, -9.0), CLOSE);
+    assert!(w.miracles.casts.is_empty() && w.players[0].halo.wait[0] == 0.0);
     // uno Scorticato abbattuto con la Caldaia rende
     let (mut w, inp) = armed(Arm::Boiler);
     w.spawn_flayed(vec3(0.0, 0.0, -5.0), PI, Mode::Dummy);
-    w.players[0].nailer.grace = 0.0;
+    w.players[0].halo.grace = 0.0;
     let mut t = 0;
     while !w.pack.is_empty() && t < 600 {
         let c = w.pack[0].center();
         w.step(&[Input { fire: true, ..look(inp, c) }]);
         t += 1;
     }
-    let got = w.players[0].nailer.grace;
+    let got = w.players[0].halo.grace;
     assert!((4.0..6.0).contains(&got), "resa {got}");
 }
 
 #[test]
 fn miracoli_statue_di_sale_in_frantumi_a_catena() {
     let mut w = chapel(Element::Salt, &[Piece::Pillar, Piece::Pillar], None);
-    let set = &mut w.players[0].nailer.set;
+    let set = &mut w.players[0].halo.set;
     set.elements[1] = Element::Bolt;
     set.rounds[1].second = true;
     for x in [-1.2, 1.2] {
@@ -2093,7 +2099,7 @@ fn miracoli_i_telai_cedono() {
         let mut n = 0;
         while w.nests[0].alive() > 0 && n < 6 {
             n += 1;
-            w.players[0].nailer.wait = [0.0; 4];
+            w.players[0].halo.wait = [0.0; 4];
             (w.players[0].pos, w.players[0].hp) = (Vec3::ZERO, 100.0);
             cast(&mut w, 1, at, 3.0);
         }
@@ -2105,24 +2111,34 @@ fn miracoli_i_telai_cedono() {
 #[test]
 fn miracoli_i_pezzi_trovati_si_montano() {
     let mut w = chapel(Element::Fire, &[Piece::Ray], None);
-    w.players[0].nailer.set = Loadout::default();
+    w.players[0].halo.set = Loadout::default();
     let here = w.players[0].pos;
     let find = |g| Find { at: here + vec3(1.0, 0.0, 0.0), gift: g };
     let press = |w: &mut World, k: u8| w.step(&[Input { digit: k, ..idle() }]);
     w.miracles.finds.push(find(Gift::Piece(Piece::Wire)));
     press(&mut w, 2);
-    assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Wire]);
+    assert_eq!(w.players[0].halo.set.rounds[1].pieces(), [Piece::Ray, Piece::Wire]);
     assert!(w.miracles.finds.is_empty());
     // piena: scambia l'ultimo, che resta a terra
-    w.miracles.finds.push(find(Gift::Piece(Piece::Dive)));
+    w.miracles.finds.push(find(Gift::Piece(Piece::Spill)));
     press(&mut w, 2);
-    assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Dive]);
+    assert_eq!(w.players[0].halo.set.rounds[1].pieces(), [Piece::Ray, Piece::Spill]);
     assert_eq!(w.miracles.finds[0].gift, Gift::Piece(Piece::Wire));
     // l'Anello apre un posto, e adesso il Filo ci sta
     w.miracles.finds.insert(0, Find { at: here, gift: Gift::Ring });
     press(&mut w, 2);
     press(&mut w, 2);
-    assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Dive, Piece::Wire]);
+    assert_eq!(w.players[0].halo.set.rounds[1].pieces(), [Piece::Ray, Piece::Spill, Piece::Wire]);
+    // ogni pezzo va solo nelle cartucce del suo ruolo; le Piaghe in tutte
+    w.miracles.finds.push(find(Gift::Piece(Piece::Shield)));
+    [1, 2, 4].into_iter().for_each(|k| press(&mut w, k));
+    assert_eq!(w.miracles.finds.len(), 1);
+    press(&mut w, 3);
+    assert_eq!(w.players[0].halo.set.rounds[2].pieces(), [Piece::Circle, Piece::Shield]);
+    w.miracles.finds.push(find(Gift::Plague(Plague::Blood)));
+    press(&mut w, 4);
+    assert_eq!(w.players[0].halo.set.rounds[3].plague, Some(Plague::Blood));
+    assert!(w.miracles.finds.is_empty());
 }
 
 #[test]
@@ -2132,9 +2148,13 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     let land = zone.land;
     let w = World::shift(zone, 1, &quit).unwrap();
     let finds = &w.miracles.finds;
-    assert_eq!(finds.len(), w.nests.len() + 1, "uno vicino all'arrivo, uno per nido");
-    assert!(finds.iter().all(|f| matches!(f.gift, Gift::Piece(_))));
-    let near = finds.iter().map(|f| bevy::math::vec2(f.at.x, f.at.z).distance(land)).fold(f32::MAX, f32::min);
+    let pieces = |r: Role| finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == r)).count();
+    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (3, 1, 1));
+    let sick = finds.iter().filter(|f| matches!(f.gift, Gift::Plague(_))).count();
+    println!("ZONA Piaghe {sick}");
+    assert!((1..=3).contains(&sick));
+    let hits = finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == Role::Attack));
+    let near = hits.map(|f| bevy::math::vec2(f.at.x, f.at.z).distance(land)).fold(f32::MAX, f32::min);
     println!("ZONA primo attacco a {near:.0} m da dove si atterra");
     assert!(near < 70.0, "il primo deve stare vicino: {near}");
     for f in finds {
@@ -2143,6 +2163,136 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     for n in &w.nests {
         assert!(finds.iter().any(|f| n.inside(f.at) > 0.0), "{} senza attacco", n.kind.name());
     }
+}
+
+#[test]
+fn miracoli_il_tempo_decide_la_forza() {
+    let shot = |t: f32| {
+        let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
+        beat(&mut w, 1, vec3(0.0, 0.0, -10.0), t);
+        let r = match w.miracles.casts.first() {
+            Some(_) => {
+                run(&mut w, 0.2);
+                let Form::Pillar { r, .. } = w.miracles.casts[0].acts[0].form else { unreachable!() };
+                r
+            }
+            None => 0.0,
+        };
+        (r, w.players[0].halo.grace, w.players[0].halo.last.map(|l| l.1))
+    };
+    let (full, early, late, never) = (shot(CLOSE), shot(0.2), shot(CLOSE + 0.3), shot(CLOSE + 1.2));
+    println!("TEMPO pieno {full:?}, presto {early:?}, tardi {late:?}, mai {never:?}");
+    assert_eq!((full.2, early.2, late.2, never.2), (Some(true), Some(false), Some(false), None));
+    assert!(full.0 > early.0 * 1.2 && early.0 == late.0 && late.0 > 0.0, "fuori tempo esce, ma più debole");
+    assert!(full.1 > early.1 + 2.0 && never.1 == GRACE);
+}
+
+#[test]
+fn miracoli_l_aureola_si_prende_i_tasti() {
+    // il tasto che lancia non spara, non salta e non scatta; quelli già premuti prima non contano
+    let mut w = chapel(Element::Bolt, &[Piece::Shield], None);
+    let (o, held) = (Vec3::Y * 1.62, Input { fire: true, ray_d: Vec3::NEG_Z, ..idle() });
+    let held = Input { ray_o: o, ..held };
+    w.step(&[held]);
+    w.step(&[Input { halo: true, ..held }]);
+    let tank = w.players[0].kit.tank;
+    (0..20).for_each(|_| w.step(&[held]));
+    assert!(w.players[0].halo.open.is_some(), "il grilletto già premuto non deve lanciare");
+    assert_eq!(w.players[0].kit.tank, tank, "mentre si stringe le armi tacciono");
+    w.step(&[Input { jump: true, ..held }]);
+    assert!(w.players[0].halo.open.is_none() && w.players[0].vel.y <= 0.01, "Spazio lancia e non salta");
+    w.step(&[idle()]);
+    w.step(&[Input { jump: true, ..idle() }]);
+    assert!(w.players[0].vel.y > 3.0, "poi Spazio torna a saltare");
+}
+
+#[test]
+fn miracoli_le_difese_difendono() {
+    // il Muro: struttura vera, chi la tocca prende l'elemento, le armi la rompono, poi va via da sola
+    let mut w = chapel(Element::Bolt, &[Piece::Wall], None);
+    dummy(&mut w, 0.0, -4.2);
+    cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.5);
+    assert_eq!(w.props.len(), 5);
+    assert!(w.pack.is_empty() || w.pack[0].pool < 0.9, "chi tocca il muro prende la folgore");
+    let mut out = Out::default();
+    let at = w.props[0].body.pose.translation + Vec3::Y * 0.8;
+    (0..6).for_each(|_| w.hit_prop(0, at, Vec3::NEG_Z, &SLUG, &mut out));
+    println!("MURO dopo sei colpi di Punzone: {} lastre", w.props.len());
+    run(&mut w, 14.0);
+    assert!(w.props.is_empty() && w.miracles.wires.is_empty(), "restano {} lastre", w.props.len());
+    // due Muri: davanti e dietro
+    let mut w = chapel(Element::Rock, &[Piece::Wall, Piece::Wall], None);
+    cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.6);
+    let ahead = w.props.iter().filter(|p| p.body.pose.translation.z < 0.0).count();
+    assert_eq!((ahead, w.props.len()), (5, 10));
+
+    // il Cerchio cura anche mentre si viene colpiti, l'Acqua di più
+    let heal = |el| {
+        let mut w = chapel(el, &[Piece::Circle], None);
+        w.players[0].hp = 10.0;
+        cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.2);
+        for _ in 0..120 {
+            w.players[0].since_hurt = 0.0;
+            w.step(&[idle()]);
+        }
+        w.players[0].hp
+    };
+    let (fire, water) = (heal(Element::Fire), heal(Element::Water));
+    println!("CERCHIO in due secondi: Fuoco {fire:.0}, Acqua {water:.0}");
+    assert!(fire > 38.0 && water > fire + 15.0);
+
+    // lo Scudo: non si perde vita e il colpo torna indietro
+    for el in Element::ALL {
+        let mut w = chapel(el, &[Piece::Shield], None);
+        dummy(&mut w, 0.0, -1.3);
+        cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.2);
+        let mut out = Out { hurt: vec![(Vec3::Z * 3.0, 20.0)], ..Default::default() };
+        w.wound(0, &mut out);
+        assert_eq!(w.players[0].hp, 100.0);
+        assert!(w.pack.iter().all(|f| f.pool < 0.9), "{}: non ha restituito niente", el.name());
+        run(&mut w, 5.5);
+        let mut out = Out { hurt: vec![(Vec3::Z * 3.0, 20.0)], ..Default::default() };
+        w.wound(0, &mut out);
+        assert!(w.players[0].hp < 100.0, "finito il tempo si torna a prenderle");
+    }
+}
+
+#[test]
+fn miracoli_i_movimenti_portano() {
+    // Slancio: si travolge chi c'è in mezzo e resta la scia
+    let mut w = chapel(Element::Fire, &[Piece::Rush], None);
+    dummy(&mut w, 0.2, -5.0);
+    cast(&mut w, 4, vec3(0.0, 0.0, -20.0), 0.6);
+    let p = w.players[0].pos;
+    assert!((p.z + 11.0).abs() < 0.6 && w.players[0].leap.is_none(), "arrivato a {p}");
+    let burnt = |w: &World| w.pack.iter().all(|f| w.miracles.marks.get(&f.id).is_some_and(|m| m.burn > 0.0));
+    assert!(burnt(&w), "travolto e scottato");
+    assert_eq!(w.miracles.wires.len(), 1);
+    // contro un muro ci si ferma prima; il Vento porta più lontano
+    let mut w = chapel(Element::Bolt, &[Piece::Rush], None);
+    w.add(vec3(-3.0, 0.0, -6.0), 0.0, prop::brick_wall(6.0, 3.2, &[], 8));
+    cast(&mut w, 4, vec3(0.0, 0.0, -20.0), 0.8);
+    println!("SLANCIO contro un muro: fermo a {}", w.players[0].pos);
+    assert!((-5.9..-3.5).contains(&w.players[0].pos.z));
+    let mut w = chapel(Element::Wind, &[Piece::Rush], None);
+    cast(&mut w, 4, vec3(0.0, 0.0, -20.0), 1.0);
+    assert!(w.players[0].pos.z < -15.0);
+
+    // Varco: ci si scambia, ognuno intero al posto dell'altro
+    let mut w = chapel(Element::Water, &[Piece::Swap], None);
+    dummy(&mut w, 1.0, -12.0);
+    let at = w.pack[0].center();
+    cast(&mut w, 4, at, 0.12);
+    let (p, f) = (w.players[0].pos, w.pack[0].pos);
+    println!("VARCO chi gioca in {p}, il nemico in {f}");
+    assert!(p.distance(vec3(1.0, 0.0, -12.0)) < 0.8 && f.length() < 1.6);
+    assert!(w.pack[0].bodies().all(|b| b.pose.translation.distance(f) < 2.5), "un pezzo è rimasto indietro");
+    // il secondo riporta indietro
+    let mut w = chapel(Element::Light, &[Piece::Swap, Piece::Swap], None);
+    cast(&mut w, 4, vec3(0.0, 0.0, -14.0), 0.25);
+    assert!(w.players[0].pos.z < -13.0);
+    run(&mut w, 0.6);
+    assert!(w.players[0].pos.length() < 1.0, "tornato a {}", w.players[0].pos);
 }
 
 /// Quanto vale un miracolo contro un gruppo che attacca: vita tolta in 10 secondi, contata in Scorticati, e colpi
@@ -2172,7 +2322,12 @@ fn worth(round: Option<(Element, &[Piece], Option<Plague>)>, layout: u64, armed:
     if round.is_some() {
         let mid = vec3(0.0, 0.4, -14.0);
         let near = w.pack.iter().map(|f| f.center()).min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)));
-        cast(&mut w, 1, near.unwrap(), 0.0);
+        // le difese servono quando li si ha addosso
+        let guard = pieces[0].role() == Role::Guard;
+        while guard && w.pack.iter().all(|f| f.pos.length() > 4.0) {
+            w.step(&[idle()]);
+        }
+        cast(&mut w, if guard { 3 } else { 1 }, near.unwrap(), 0.0);
     }
     let mut hurt = 0.0;
     for _ in 0..600 {
@@ -2196,10 +2351,10 @@ fn worth(round: Option<(Element, &[Piece], Option<Plague>)>, layout: u64, armed:
 fn misura_quanto_valgono_i_miracoli() {
     let mut jobs: Vec<(Element, Vec<Piece>, Option<Plague>, bool)> = vec![];
     for el in Element::ALL {
-        for a in Piece::ALL {
+        for a in Role::Attack.pieces() {
             jobs.push((el, vec![a], None, false));
             Plague::ALL.iter().for_each(|p| jobs.push((el, vec![a], Some(*p), false)));
-            Piece::ALL.iter().for_each(|b| jobs.push((el, vec![a, *b], None, false)));
+            Role::Attack.pieces().for_each(|b| jobs.push((el, vec![a, b], None, false)));
             if matches!(el, Element::Bolt | Element::Water | Element::Rock) {
                 jobs.push((el, vec![a], None, true));
                 Plague::ALL.iter().for_each(|p| jobs.push((el, vec![a], Some(*p), true)));
@@ -2232,4 +2387,29 @@ fn misura_quanto_valgono_i_miracoli() {
         );
     }
     rows.into_inner().unwrap().iter().for_each(|r| println!("RIGA {r}"));
+}
+
+/// Come sopra, per difese e movimenti: quanta vita tolgono e quanti colpi risparmiano in 10 secondi.
+#[test]
+#[ignore]
+fn misura_difese_e_movimenti() {
+    let still: Vec<_> = (0..3).map(|k| worth(None, k, false)).collect();
+    println!("RIGA niente {still:.1?}");
+    std::thread::scope(|s| {
+        for p in Role::Guard.pieces().chain(Role::Move.pieces()) {
+            s.spawn(move || {
+                for el in Element::ALL {
+                    let v: Vec<_> = (0..3).map(|k| worth(Some((el, &[p], None)), k, false)).collect();
+                    let mean = |f: fn(&(f32, f32)) -> f32| v.iter().map(f).sum::<f32>() / 3.0;
+                    println!(
+                        "RIGA {:<8} {:<8} vita {:5.2} colpi {:5.0}",
+                        p.name(),
+                        el.name(),
+                        mean(|x| x.0),
+                        mean(|x| x.1)
+                    );
+                }
+            });
+        }
+    });
 }

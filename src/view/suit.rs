@@ -236,7 +236,8 @@ fn flame(p: Vec3) -> Shape {
     add(NONE, mat::FIRE, d)
 }
 
-const RIM: f32 = 0.255;
+/// Raggio dell'aureola in testa.
+pub const RIM: f32 = 0.255;
 fn halo(p: Vec3) -> Shape {
     // aureola-caricatore: quattro cartucce montate sull'anello
     let mut o = add(NONE, mat::HALO, hoop(p, Vec3::ZERO, Vec3::Y, RIM, 0.017));

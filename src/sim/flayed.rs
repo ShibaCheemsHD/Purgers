@@ -845,6 +845,16 @@ impl Flayed {
     }
 
     /// Lanciato in aria da un'esplosione o da un inciampo.
+    /// Lo sposta di colpo in un altro posto, zampe comprese. Restituisce dov'era.
+    pub fn warp(&mut self, to: Vec3) -> Vec3 {
+        let was = std::mem::replace(&mut self.pos, to);
+        for f in &mut self.feet {
+            f.at += to - was;
+            f.from += to - was;
+        }
+        (self.vel, self.kb) = (Vec3::ZERO, Vec3::ZERO);
+        was
+    }
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng, out: &mut Out) {
         if !self.alive {
             return;
