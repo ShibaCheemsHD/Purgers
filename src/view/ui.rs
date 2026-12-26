@@ -1,0 +1,313 @@
+//! I pezzi con cui è fatta tutta l'interfaccia: colori, caratteri, segni, superfici, e chi le aggiorna.
+//!
+//! Una regola sola, presa dall'angelo: la sua corazza è una caldaia. Ciò che si può usare è acceso, ciò che non si può
+//! è ferro freddo.
+use super::icons::{self, Icon};
+use crate::sim::miracle::{Element, Gift, Piece, Plague};
+use crate::sim::nest::Kind;
+use crate::sim::{Arm, miracle::Role};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+use bevy::ui_render::prelude::{MaterialNode, UiMaterial};
+
+pub const BONE: Color = Color::srgb(0.95, 0.91, 0.82);
+/// Arancio di lampada: ciò che è scelto o acceso.
+pub const LAMP: Color = Color::srgb(1.0, 0.55, 0.16);
+pub const COLD: Color = Color::srgb(0.56, 0.58, 0.54);
+pub const ALARM: Color = Color::srgb(1.0, 0.30, 0.20);
+pub const GRACE: Color = Color::srgb(1.0, 0.86, 0.52);
+pub const SKY: Color = Color::srgb(0.55, 0.88, 1.0);
+/// Sopra ciò che è acceso si scrive scuro.
+pub const COAL: Color = Color::srgb(0.07, 0.05, 0.04);
+/// Ferro smaltato: il fondo di ogni targa.
+pub const IRON: Color = Color::srgb(0.085, 0.115, 0.105);
+
+/// Una superficie disegnata da `panel.wesl`: i campi sono spiegati lì.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, PartialEq)]
+pub struct Panel {
+    #[uniform(0)]
+    pub base: Vec4,
+    #[uniform(0)]
+    pub glow: Vec4,
+    #[uniform(0)]
+    pub dial: Vec4,
+    #[uniform(0)]
+    pub more: Vec4,
+}
+impl UiMaterial for Panel {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/panel.wesl".into()
+    }
+}
+fn paint(c: Color, w: f32) -> Vec4 {
+    let l = c.to_linear();
+    vec4(l.red, l.green, l.blue, w)
+}
+/// Le forme di `panel.wesl`.
+#[derive(Clone, Copy)]
+enum Form {
+    Plate,
+    Furnace,
+    Halo,
+    Dial,
+    Bar,
+    Edges,
+    Compass,
+}
+impl Panel {
+    fn of(f: Form, base: Color, thick: f32, glow: Color) -> Panel {
+        Panel {
+            base: paint(base, thick),
+            glow: paint(glow, 0.0),
+            dial: vec4(f as u8 as f32, 0.0, 0.0, 0.0),
+            more: Vec4::ZERO,
+        }
+    }
+    pub fn plate(thick: f32) -> Panel {
+        Panel::of(Form::Plate, IRON, thick, LAMP)
+    }
+    /// Una targa più chiara, da mettere sopra a un'altra.
+    pub fn inner() -> Panel {
+        Panel::of(Form::Plate, Color::srgb(0.145, 0.185, 0.172), 1.0, LAMP)
+    }
+    pub fn furnace() -> Panel {
+        Panel::of(Form::Furnace, Color::srgb(0.62, 0.58, 0.50), 1.0, LAMP)
+    }
+    pub fn halo(glow: Color) -> Panel {
+        Panel::of(Form::Halo, Color::srgb(0.14, 0.15, 0.14), 1.0, glow)
+    }
+    pub fn dial() -> Panel {
+        Panel::of(Form::Dial, Color::srgb(0.55, 0.36, 0.16), 1.0, LAMP)
+    }
+    /// Una barra, con `cells` tacche.
+    pub fn bar(glow: Color, cells: usize) -> Panel {
+        let mut p = Panel::of(Form::Bar, Color::srgb(0.11, 0.12, 0.115), 1.0, glow);
+        p.more.x = cells as f32;
+        p
+    }
+    pub fn edges() -> Panel {
+        Panel::of(Form::Edges, IRON, 1.0, LAMP)
+    }
+    pub fn compass() -> Panel {
+        Panel::of(Form::Compass, IRON, 1.0, BONE)
+    }
+    pub fn lit(mut self, v: f32) -> Panel {
+        self.glow.w = v;
+        self
+    }
+    pub fn level(mut self, v: f32) -> Panel {
+        self.dial.y = v;
+        self
+    }
+    pub fn hue(&mut self, c: Color) {
+        self.glow = paint(c, self.glow.w);
+    }
+}
+
+/// Un'occhiata al materiale di un nodo: lo cambia solo se serve, perché ogni cambio torna alla scheda video.
+pub fn alter(all: &mut Assets<Panel>, h: &Handle<Panel>, f: impl FnOnce(&mut Panel)) {
+    let Some(old) = all.get(h) else { return };
+    let mut new = old.clone();
+    f(&mut new);
+    let far = |a: Vec4, b: Vec4| (a - b).abs().max_element() > 0.0015;
+    if (far(new.base, old.base) || far(new.glow, old.glow) || far(new.dial, old.dial) || far(new.more, old.more))
+        && let Some(mut p) = all.get_mut(h)
+    {
+        *p = new;
+    }
+}
+
+/// Caratteri e segni pronti.
+#[derive(Resource, Clone)]
+pub struct Kit {
+    head: Handle<Font>,
+    body: Handle<Font>,
+    icons: Vec<Handle<Image>>,
+}
+impl FromWorld for Kit {
+    fn from_world(w: &mut World) -> Kit {
+        let mut fonts = w.resource_mut::<Assets<Font>>();
+        let head = fonts.add(Font::from_bytes(include_bytes!("../../assets/Jaro.ttf").to_vec()));
+        let body = fonts.add(Font::from_bytes(include_bytes!("../../assets/SairaCondensed-SemiBold.ttf").to_vec()));
+        let mut images = w.resource_mut::<Assets<Image>>();
+        let icons = icons::every().map(|i| images.add(sheet(icons::raster(i, 96), 96))).collect();
+        Kit { head, body, icons }
+    }
+}
+/// Un'immagine quadrata da byte RGBA.
+pub fn sheet(data: Vec<u8>, n: u32) -> Image {
+    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let mut i = Image::new(size, TextureDimension::D2, data, format, RenderAssetUsages::RENDER_WORLD);
+    i.sampler = ImageSampler::linear();
+    i
+}
+
+pub fn shade() -> TextShadow {
+    TextShadow { offset: Vec2::splat(1.8), color: Color::srgba(0.0, 0.0, 0.0, 0.85) }
+}
+impl Kit {
+    fn text(&self, f: &Handle<Font>, s: String, size: f32, c: Color) -> (Text, TextFont, TextColor) {
+        let font = TextFont { font: f.clone().into(), font_size: FontSize::Px(size), ..default() };
+        (Text::new(s), font, TextColor(c))
+    }
+    /// Titoli, numeri, tasti.
+    pub fn head(&self, s: impl Into<String>, size: f32, c: Color) -> (Text, TextFont, TextColor) {
+        self.text(&self.head, s.into(), size, c)
+    }
+    /// Tutto ciò che si legge.
+    pub fn say(&self, s: impl Into<String>, size: f32, c: Color) -> (Text, TextFont, TextColor) {
+        self.text(&self.body, s.into(), size, c)
+    }
+    pub fn image(&self, i: Icon) -> Handle<Image> {
+        self.icons[i as usize].clone()
+    }
+    pub fn icon(&self, i: Icon, size: f32, c: Color) -> impl Bundle + use<> {
+        let node = Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() };
+        (ImageNode { color: c, image: self.image(i), ..default() }, node)
+    }
+    /// Un tasto da premere: il nome su una targhetta chiara, o il disegno del mouse.
+    pub fn key(&self, p: &mut ChildSpawnerCommands, panels: &mut Assets<Panel>, name: &str, size: f32) -> Entity {
+        let mouse = match name {
+            "CLIC SIN" => Some(Icon::MouseLeft),
+            "CLIC DES" => Some(Icon::MouseRight),
+            _ => None,
+        };
+        if let Some(i) = mouse {
+            return p.spawn(self.icon(i, size * 1.15, BONE)).id();
+        }
+        let mut skin = Panel::plate(1.0).lit(1.0);
+        skin.hue(BONE);
+        p.spawn((
+            MaterialNode(panels.add(skin)),
+            Node {
+                height: px(size),
+                min_width: px(size),
+                flex_shrink: 0.0,
+                padding: UiRect::axes(px(size * 0.28), px(0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_child(self.head(name, size * 0.56, COAL))
+        .id()
+    }
+}
+
+// ---------------------------------------------------------------- che segno e che colore ha ogni cosa del gioco
+
+pub trait Sign {
+    fn icon(&self) -> Icon;
+}
+impl Sign for Element {
+    fn icon(&self) -> Icon {
+        match self {
+            Element::Bolt => Icon::Bolt,
+            Element::Salt => Icon::Salt,
+            Element::Fire => Icon::Fire,
+            Element::Water => Icon::Water,
+            Element::Wind => Icon::Wind,
+            Element::Rock => Icon::Rock,
+            Element::Acid => Icon::Acid,
+            Element::Light => Icon::Light,
+        }
+    }
+}
+impl Sign for Piece {
+    fn icon(&self) -> Icon {
+        match self {
+            Piece::Pillar => Icon::Pillar,
+            Piece::Ray => Icon::Ray,
+            Piece::Rubble => Icon::Rubble,
+            Piece::Wire => Icon::Wire,
+            Piece::Spill => Icon::Spill,
+            Piece::Wall => Icon::Wall,
+            Piece::Circle => Icon::Circle,
+            Piece::Shield => Icon::Shield,
+            Piece::Dive => Icon::Dive,
+            Piece::Rush => Icon::Rush,
+            Piece::Swap => Icon::Swap,
+        }
+    }
+}
+impl Sign for Plague {
+    fn icon(&self) -> Icon {
+        match self {
+            Plague::Locusts => Icon::Locusts,
+            Plague::Tares => Icon::Tares,
+            Plague::Stigmata => Icon::Stigmata,
+            Plague::Crows => Icon::Crows,
+            Plague::Blood => Icon::Blood,
+            Plague::Goliath => Icon::Goliath,
+            Plague::Whale => Icon::Whale,
+        }
+    }
+}
+impl Sign for Gift {
+    fn icon(&self) -> Icon {
+        match self {
+            Gift::Piece(p) => p.icon(),
+            Gift::Plague(p) => p.icon(),
+            Gift::Ring => Icon::Ring,
+        }
+    }
+}
+impl Sign for Kind {
+    fn icon(&self) -> Icon {
+        match self {
+            Kind::Womb => Icon::Womb,
+            Kind::Ossuary => Icon::Ossuary,
+            Kind::Crypt => Icon::Crypt,
+        }
+    }
+}
+impl Sign for Arm {
+    fn icon(&self) -> Icon {
+        match self {
+            Arm::Punch => Icon::Punch,
+            Arm::Scraper => Icon::Scraper,
+            _ => Icon::Boiler,
+        }
+    }
+}
+/// Il tasto che lancia la cartuccia `k`, e a cosa serve.
+pub fn trigger(k: usize, opts: &super::opts::Opts) -> &'static str {
+    use super::opts::Do;
+    match k {
+        0 => "CLIC SIN",
+        1 => "CLIC DES",
+        2 => opts.say(Do::Jump),
+        _ => opts.say(Do::Wing),
+    }
+}
+/// Come si chiama la cartuccia `k` per chi gioca.
+pub fn title(k: usize) -> &'static str {
+    ["Attacco 1", "Attacco 2", "Difesa", "Movimento"][k]
+}
+pub fn role(r: Role) -> &'static str {
+    match r {
+        Role::Attack => "pezzo d'attacco",
+        Role::Guard => "pezzo di difesa",
+        Role::Move => "pezzo di movimento",
+    }
+}
+/// I Corvi sono quasi neri: a schermo si schiariscono.
+pub fn sick(p: Plague) -> Color {
+    if p == Plague::Crows { Color::srgb(0.62, 0.66, 0.78) } else { super::miracle::sore(p).mix(&Color::WHITE, 0.25) }
+}
+
+pub fn free(f: impl FnOnce(&mut Node)) -> Node {
+    let mut n = Node { position_type: PositionType::Absolute, ..default() };
+    f(&mut n);
+    n
+}
+pub fn row(gap: f32) -> Node {
+    Node { column_gap: px(gap), align_items: AlignItems::Center, ..default() }
+}
+pub fn column(gap: f32) -> Node {
+    Node { row_gap: px(gap), flex_direction: FlexDirection::Column, ..default() }
+}

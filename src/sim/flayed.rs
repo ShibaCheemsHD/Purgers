@@ -577,7 +577,7 @@ impl Flayed {
     }
     fn say(&mut self, out: &mut Out, s: &str) {
         self.last = s.to_string();
-        out.ev.push(Ev::Label(s.to_string()));
+        out.ev.push(Ev::Note(s.to_string()));
     }
     /// Un dado per un gesto: diverso per individuo, zampa, volta.
     fn die_of(&self, k: usize, what: u32) -> f32 {

@@ -558,7 +558,7 @@ impl Hoarder {
         self.slabs.iter().flatten().count()
     }
     pub fn center(&self) -> Vec3 {
-        vec3(self.pos.x, self.y, self.pos.z)
+        self.pos + Vec3::Y * self.y
     }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
@@ -589,7 +589,7 @@ impl Hoarder {
         ok
     }
     fn say(&self, out: &mut Out, s: &str) {
-        out.ev.push(Ev::Label(s.into()));
+        out.ev.push(Ev::Note(s.into()));
     }
     fn stand(&self, k: usize) -> Vec3 {
         self.pos + Quat::from_rotation_y(self.yaw) * rest(k)
@@ -1253,7 +1253,7 @@ impl Hoarder {
                     if wall {
                         out.smash.push((at + Vec3::Y * 0.7, fwd, 5.0));
                     }
-                    if flat(player - at).length() < 1.55 && player.y < 1.3 {
+                    if flat(player - at).length() < 1.55 && player.y - self.pos.y < 1.3 {
                         let push = to.normalize_or(fwd);
                         out.hurt.push(((push * 7.0 + Vec3::Y * 3.5) * heavy, 26.0 * heavy * arms as f32 * 0.5));
                     }
@@ -1489,7 +1489,7 @@ impl Hoarder {
                 }
                 let e = 1.0 - (1.0 - u).powf(2.2);
                 hand.at = hand.from.lerp(rest + lead + stray, e);
-                hand.at.y = hand.from.y * (1.0 - e) + (u * PI).sin() * 0.30 * hand.step.lift;
+                hand.at.y = (hand.from.y + (rest.y - hand.from.y) * e) + (u * PI).sin() * 0.30 * hand.step.lift;
             } else {
                 if hand.up {
                     hand.up = false;
@@ -1497,7 +1497,7 @@ impl Hoarder {
                         out.ev.push(Ev::Step(hand.at, 0.6));
                     }
                 }
-                hand.at.y += (0.0 - hand.at.y) * damp(24.0, dt);
+                hand.at.y += (rest.y - hand.at.y) * damp(24.0, dt);
             }
         }
     }
@@ -1518,8 +1518,9 @@ impl Hoarder {
         // ventre e coda si appoggiano a terra e ondeggiano come una lumaca
         let step = self.phase * TAU * 2.0;
         let go = (flat(self.vel).length() / 2.0).min(1.0);
+        let low = self.pos.y;
         let link = |a: Vec3, yaw: f32, long: f32, high: f32, roll: f32| {
-            let dip = ((a.y - high) / long).clamp(-0.6, 0.8).asin();
+            let dip = ((a.y - low - high) / long).clamp(-0.6, 0.8).asin();
             let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(dip) * Quat::from_rotation_z(roll);
             Pose::from_parts(a, q)
         };
@@ -1598,7 +1599,7 @@ impl World {
                 None => break,
             }
         }
-        let h = Hoarder::new(at, yaw, mode, &mut self.ids, &mut self.rng);
+        let h = Hoarder::new(self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng);
         self.hoard.push(h);
     }
 
@@ -1628,7 +1629,7 @@ impl World {
             if !fits
                 || c.age < 1.2
                 || c.vel.length() > 2.0
-                || at.y > 1.9
+                || at.y - self.soil.at(at) > 1.9
                 || g.burning()
                 || !fresh(Loot::Chunk(c.body.id))
             {
@@ -1647,7 +1648,7 @@ impl World {
                 continue;
             }
             let cells = g.solid().filter(|i| i % 5 == 0 && useful(g.cells[*i])).map(|i| g.center(g.cell_of(i)));
-            let high = |c: &Vec3| (0.35..1.7).contains(&(pose.translation.y + c.y));
+            let high = |c: &Vec3| (0.35..1.7).contains(&(pose.translation.y + c.y - h.pos.y));
             if let Some(c) = cells.filter(high).min_by(|a, b| a.distance(l).total_cmp(&b.distance(l))) {
                 let at = pose.transform_point(c);
                 if let Some(k) = cost(at, g.get(((c - g.origin) / g.size).floor().as_ivec3()))
@@ -1786,6 +1787,8 @@ impl World {
                 && self.sees(h.center() + Vec3::Y * 1.0, target + Vec3::Y * 1.2);
             h.update(DT, target, home, clear, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            // il ventre striscia: segue il terreno senza scatti
+            h.pos.y += (self.soil.at(h.pos) - h.pos.y) * 0.25;
             if let Some(b) = h.thrown.take() {
                 // mira dove sarà chi gioca, ma solo a metà: chi corre di lato la evita
                 let p = &self.players[who];

@@ -448,7 +448,7 @@ impl Flea {
         } else {
             "Pulce senza zampe: si contorce verso di te"
         };
-        out.ev.push(Ev::Label(msg.into()));
+        out.ev.push(Ev::Note(msg.into()));
         self.roll += side(k) * 0.8;
         self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
     }

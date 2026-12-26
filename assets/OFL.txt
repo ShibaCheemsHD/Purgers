@@ -1,4 +1,7 @@
-Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
+Copyright 2023 The Jaro Project Authors (https://github.com/googlefonts/googlefonts-project-template)
+Jaro.ttf qui è una versione modificata: taglia ottica fissa, solo lettere latine, V e v ridisegnate.
+
+Copyright 2016 The Saira Project Authors (omnibus.type@gmail.com), with reserved font name "Saira"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -9,9 +9,6 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::Mutex;
 
-/// Cubetto delle volte: sono larghe e spesse, non serve più fine.
-const COARSE: f32 = 0.16;
-
 fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
     static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
     let open = || DONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -26,10 +23,13 @@ fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
 /// Scolpisce in parallelo le forme, così il campo prova nasce prima.
 pub fn warm(lids: Vec<Lid>) {
     let jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![
-        Box::new(|| _ = skull()),
-        Box::new(|| _ = super::loom::samples()),
-        Box::new(|| (0..3).for_each(|k| _ = bay(k))),
-        Box::new(|| _ = spire()),
+        Box::new(|| _ = great_skull()),
+        Box::new(|| _ = super::throat::samples()),
+        Box::new(|| (0..3).for_each(|k| _ = great_bay(k))),
+        Box::new(|| _ = thing(Thing::Spire, 0, 2.0)),
+        Box::new(|| (0..3).for_each(|k| _ = husk(k))),
+        Box::new(|| (0..5).for_each(|k| _ = spur(k))),
+        Box::new(|| (0..5).for_each(|k| _ = boulder(k))),
         Box::new(|| _ = mound()),
         Box::new(|| _ = maw()),
         Box::new(|| _ = wreck()),
@@ -62,13 +62,102 @@ pub fn warm(lids: Vec<Lid>) {
 }
 
 /// Toglie le punte che non toccano il resto: cadrebbero appena qualcuno guarda.
-fn sound(g: Grid) -> Grid {
+pub(super) fn sound(g: Grid) -> Grid {
     let mut p = Prop::new(0, Vec3::ZERO, 0.0, g);
     p.body.grid.tidy();
     for i in p.check().loose {
         p.body.grid.remove(i);
     }
     p.body.grid
+}
+
+/// Una forma `s` volte più grande, tenuta da parte come le altre: le copie condividono la superficie.
+fn grown(name: &'static str, seed: u32, s: f32, make: impl FnOnce() -> Grid) -> Grid {
+    kept(name, seed * 100 + (s * 10.0).round() as u32, || {
+        let mut g = make().scaled(s);
+        // cresciute pesano di più: le punte che cedono si levano subito, invece di cadere in testa a qualcuno
+        for _ in 0..4 {
+            g = sound(g);
+            let weak = Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check().crushed;
+            if weak.is_empty() || weak.len() > 20 {
+                break;
+            }
+            weak.into_iter().for_each(|i| _ = g.remove(i));
+        }
+        g
+    })
+}
+/// Zanna o costola di qualunque altezza: oltre i quattro metri cresce anche in spessore.
+pub fn tusk(tall: f32, seed: u32) -> (Grid, Vec3) {
+    let s = (tall / 4.0).max(1.0);
+    let s = (s * 2.0).round() / 2.0;
+    let short = (tall / s * 4.0).round() / 4.0;
+    let key = seed * 1000 + (short * 100.0) as u32;
+    if s <= 1.0 { (rib(short, seed), RIB_FOOT) } else { (grown("zanna", key, s, || rib(short, seed)), RIB_FOOT * s) }
+}
+/// Le cose che riempiono un nido.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Thing {
+    Eggs,
+    Pods,
+    Stalks,
+    Heap,
+    Spine,
+    Wreck,
+    Mound,
+    Spire,
+    Husk,
+    Spur,
+    Boulder,
+}
+/// Una cosa a una certa taglia, e dove poggia nella sua griglia.
+pub fn thing(t: Thing, seed: u32, s: f32) -> (Grid, Vec3) {
+    use Thing::*;
+    let (name, foot, k): (_, _, u32) = match t {
+        Eggs => ("uova+", EGGS_MID, 5),
+        Pods => ("grappolo+", PODS_MID, 4),
+        Stalks => ("dita+", STALKS_MID, 4),
+        Heap => ("mucchio+", HEAP_MID, 3),
+        Spine => ("vertebre+", SPINE_MID, 5),
+        Wreck => ("relitto+", WRECK_MID, 1),
+        Mound => ("cumulo+", MOUND_MID, 1),
+        Spire => ("guglia+", SPIRE_MID, 1),
+        Husk => ("carogna+", HUSK_MID, 3),
+        Spur => ("spuntone+", SPUR_MID, 5),
+        Boulder => ("masso+", BOULDER_MID, 5),
+    };
+    let seed = seed % k;
+    let make = || match t {
+        Eggs => eggs(seed),
+        Pods => pods(seed),
+        Stalks => stalks(seed),
+        Heap => heap(seed),
+        Spine => spine(seed),
+        Wreck => wreck(),
+        Mound => mound(),
+        Spire => spire(),
+        Husk => husk(seed),
+        Spur => spur(seed),
+        Boulder => boulder(seed),
+    };
+    if s == 1.0 { (make(), foot) } else { (grown(name, seed, s, make), foot * s) }
+}
+/// Bocca e velo di una galleria larga `wide`.
+pub fn gate(wide: f32) -> (Grid, Vec3) {
+    let s = (wide / 5.0 * 5.0).round() / 5.0;
+    (grown("fauci+", 0, s, maw), MAW_MID * s)
+}
+pub fn drape(wide: f32, seed: u32) -> (Grid, Vec3) {
+    let s = (wide / 4.2 * 5.0).round() / 5.0;
+    (grown("velo+", seed % 3, s, || veil(seed % 3)), VEIL_MID * s)
+}
+/// Campata e cranio della bestia, alla scala dell'ossario.
+pub const BEAST: f32 = 2.2;
+pub fn great_bay(seed: u32) -> (Grid, Vec3) {
+    (grown("campata+", seed, BEAST, || bay(seed)), BAY_MID * BEAST)
+}
+pub fn great_skull() -> (Grid, Vec3) {
+    (grown("cranio+", 0, BEAST, skull), SKULL_MID * BEAST)
 }
 
 fn rnd(k: i32, s: u32) -> f32 {
@@ -401,9 +490,11 @@ pub struct Lid {
 /// Una crosta gonfia con qualche sfiatatoio, foderata di carne, retta dai bordi e dalle colonne.
 /// Restituisce anche dov'è, nella griglia, il centro a quota zero.
 pub fn roof(l: &Lid) -> (Grid, Vec3) {
-    let vox = if l.wide > 9.0 { COARSE * 1.25 } else { COARSE };
+    // più è larga, più è spesso tutto ciò che la regge, e più è grosso il cubetto
+    let vox = (0.11 + 0.0102 * l.wide).clamp(0.16, 0.40);
+    let fat = (l.wide / 12.0).max(1.0);
     // sotto la fodera serve spazio per ciò che pende
-    let low = if l.posts.is_empty() { 1.9 } else { l.deep + 0.35 };
+    let low = if l.posts.is_empty() { 2.4 } else { l.deep + 0.6 };
     let round = |v: f32| (v / vox).ceil() * vox;
     let mid = vec3(round(l.long + l.wide + 0.2), round(low), round(l.wide + 0.2));
     let swell = 0.35 + 0.10 * l.wide;
@@ -417,7 +508,9 @@ pub fn roof(l: &Lid) -> (Grid, Vec3) {
             // orli rialzati attorno agli sfiatatoi
             bulge + 0.10 + 0.26 * (lump(q * 0.8, 40 + seed) - 0.5) + 0.34 * (-(near / 0.42).powi(2)).exp()
         };
-        let thick = |q: Vec2| 0.40 + 0.18 * lump(q * 0.7, 41 + seed) + 0.10 * (1.0 - inside(q) / l.wide);
+        let thick = |q: Vec2| {
+            (0.44 + 0.20 * lump(q * 0.7, 41 + seed) + 0.12 * (1.0 - inside(q) / l.wide)) * (0.55 + 0.45 * fat)
+        };
         Grid::sculpt(Vec3::ZERO, vec3(mid.x * 2.0, mid.y + swell + 0.7, mid.z * 2.0), vox, |p| {
             let v = p - mid;
             let q = vec2(v.x, v.z);
@@ -437,7 +530,7 @@ pub fn roof(l: &Lid) -> (Grid, Vec3) {
                 mat::CRUST
             };
             let mut out = (if shell < 0.0 { m } else { mat::AIR }, shell);
-            if up > 0.4 {
+            if up > 0.4 + 0.2 * fat {
                 return out;
             }
             // nervature d'osso sotto la volta, una ogni due metri e mezzo
@@ -446,18 +539,28 @@ pub fn roof(l: &Lid) -> (Grid, Vec3) {
                 let d = vec2(q.x - near, (v.y - (hi - th)) * 0.8).length() - 0.17;
                 out = add(out, mat::BONE, d);
             }
+            // sotto le sale grandi le nervature partono dal centro come in una cupola, e si biforcano
+            if !l.posts.is_empty() && ins > 0.0 && hole < -0.15 {
+                let (far, a) = (q.length(), q.to_angle());
+                let n = if far > l.wide * 0.52 { 22.0 } else { 11.0 };
+                let off = (a * n / TAU - (a * n / TAU).round()) * TAU / n + 0.05 * (far * 0.7).sin();
+                let rib = vec2(off * far, (v.y - (hi - th)) * 0.8).length() - (0.20 + 0.10 * fat);
+                let hoop = [0.30, 0.62].map(|k| vec2(far - k * l.wide, (v.y - (hi - th)) * 0.8).length());
+                out = add(out, mat::BONE, rib.min(hoop[0].min(hoop[1]) - 0.16 * fat));
+            }
             for (k, c) in l.posts.iter().enumerate() {
                 let far = q.distance(*c);
-                if far > 1.9 {
+                if far > 2.1 * fat {
                     continue;
                 }
                 let (lo, up) = (-mid.y, top(*c) - 0.3);
                 let u = ((v.y - lo) / (up - lo) * 2.0 - 1.0).clamp(-1.0, 1.0);
                 let a = (q.y - c.y).atan2(q.x - c.x) + v.y * 0.7;
                 let wave = strands(a, v.y * 0.8, 6.0);
-                let d = far - 0.40 - 0.72 * u.abs().powi(4) - 0.09 * (a * 4.0 + k as f32).cos() - 0.07 * wave;
+                let waist = 0.42 + 0.80 * u.abs().powi(4) + 0.09 * (a * 4.0 + k as f32).cos() + 0.07 * wave;
+                let d = far - fat * waist;
                 let d = d.max(v.y - up - 0.1);
-                let core = far < 0.28;
+                let core = far < 0.28 * fat;
                 let skin = if core {
                     mat::BONE
                 } else if (a * 2.0).sin().abs() < 0.14 {
@@ -477,14 +580,16 @@ pub fn roof(l: &Lid) -> (Grid, Vec3) {
                 }
             }
             // gocce di carne dal soffitto, qualcuna lunga
-            let c = (q / 1.3).round();
+            let step = 1.3 * fat;
+            let c = (q / step).round();
             let n = IVec3::new(c.x as i32, c.y as i32, 4 + seed as i32);
             if hash3(n, 8) < 0.45 {
-                let o = c * 1.3 + (vec2(hash3(n, 9), hash3(n, 10)) - 0.5) * 0.5;
+                let o = c * step + (vec2(hash3(n, 9), hash3(n, 10)) - 0.5) * 0.5 * fat;
                 if inside(o) > 2.0 && l.holes.iter().all(|(h, w)| h.distance(o) > w + 0.5) {
                     let y = top(o) - 0.45;
-                    let long = 0.25 + 0.75 * hash3(n, 11).powi(2);
-                    let d = cap(v, vec3(o.x, y, o.y), vec3(o.x, y - long, o.y), 0.24, 0.07);
+                    let long = (0.25 + 0.95 * hash3(n, 11).powi(2)) * fat;
+                    let w = 0.5 + 0.5 * fat;
+                    let d = cap(v, vec3(o.x, y, o.y), vec3(o.x, y - long, o.y), 0.26 * w, 0.08 * w);
                     if out.1 > 0.0 {
                         out = add(out, mat::MUSCLE, d);
                     }
@@ -656,6 +761,8 @@ pub fn maw() -> Grid {
             // un secondo giro di labbra, più dietro e più stretto
             d = blend(d, vec2(r - lip + 0.14, q.z + 0.45).length() - 0.24, 0.12);
             let skin = match meat(d, -wave, 0.05, mat::MUSCLE) {
+                // un anello d'osso dentro le labbra
+                _ if vec2(r - lip, q.z).length() < 0.20 => mat::BONE,
                 _ if q.y < 0.25 + 0.12 * (q.x * 5.0).sin() => mat::FILTH,
                 _ if r < lip - 0.22 => mat::MAW,
                 _ if crack(vec2(a * 2.5, q.z * 2.0), 76) < 0.10 => mat::VEIN,
@@ -687,8 +794,10 @@ pub fn veil(seed: u32) -> Grid {
         sound(Grid::sculpt(Vec3::ZERO, vec3(4.6, 3.2, 0.7), prop::VOX, |p| {
             let q = p - VEIL_MID;
             let e = q.x.signum();
-            let (d, t) = tube(q, vec3(e * 2.05, -0.1, 0.0), vec3(e * 1.95, 2.9, 0.0), vec3(0.0, 2.75, 0.0), 0.15, 0.10);
-            let mut out = add((mat::AIR, 9.0), if (t * 40.0).sin() > 0.2 { mat::SINEW } else { mat::MUSCLE }, d);
+            let (d, t) = tube(q, vec3(e * 2.05, -0.1, 0.0), vec3(e * 1.95, 2.9, 0.0), vec3(0.0, 2.75, 0.0), 0.19, 0.12);
+            // l'arco è d'osso, nodoso: la carne da sola non reggerebbe niente
+            let d = d - 0.02 * (t * 34.0).sin();
+            let mut out = add((mat::AIR, 9.0), mat::BONE, d);
             const N: f32 = 0.30;
             for n in [(q.x / N).floor(), (q.x / N).ceil()] {
                 let h = |s| hash3(IVec3::new(n as i32, 8, 2), seed * 10 + s);
@@ -704,7 +813,10 @@ pub fn veil(seed: u32) -> Grid {
                 let w = vec2(0.15 * (1.0 - 0.75 * u) + 0.03 * (q.y * 11.0 + n).sin(), 0.055);
                 let s = ((vec2(q.x, q.z) - c) / w).length();
                 let d = ((s - 1.0) * w.y).max(low - q.y).max(q.y - hi);
-                let m = if h(5) < 0.3 {
+                // un tendine in mezzo tiene su la carne attorno
+                let m = if s < 0.55 {
+                    mat::SINEW
+                } else if h(5) < 0.3 {
                     mat::VEIN
                 } else if h(6) < 0.4 {
                     mat::SINEW
@@ -847,6 +959,165 @@ pub fn stalks(seed: u32) -> Grid {
             let bed = both(q.y - 0.12 - 0.05 * (a * 5.0).sin(), r - 0.68 - 0.12 * (a * 4.0 + 1.0).sin());
             if out.1 > 0.0 {
                 out = add(out, mat::FILTH, bed);
+            }
+            out
+        }))
+    })
+}
+
+// ---------------------------------------------------------------------- pietra
+
+/// Un sasso sfaccettato: piani tagliati a caso attorno a un centro, con gli strati che si vedono di taglio.
+fn cut(q: Vec3, r: Vec3, n: i32, seed: u32) -> f32 {
+    let mut d = -9.0f32;
+    for k in 0..n {
+        let h = |s| hash3(IVec3::new(k, 41, 2), seed * 7 + s);
+        // sparsi su tutta la sfera
+        let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
+        let a = k as f32 * 2.4 + 0.9 * h(1);
+        let c = (1.0 - y * y).sqrt();
+        let w = vec3(c * a.cos(), y, c * a.sin());
+        d = d.max((q / r).dot(w) - 0.80 - 0.20 * h(2));
+    }
+    d * r.min_element()
+}
+/// Strati di roccia: gradini sottili e una crepa ogni tanto.
+fn strata(q: Vec3, seed: u32) -> f32 {
+    let y = q.y + 0.18 * q.x + 0.12 * lump(vec2(q.x, q.z) * 0.9, 90 + seed);
+    let step = (y * 2.6).rem_euclid(1.0);
+    0.055 * (step - 0.5).abs()
+        + 0.05 * (0.09 - crack(vec2(q.x + q.z, q.y * 0.6) * 0.8, 91 + seed)).max(0.0) * 9.0
+        + 0.03 * lump(vec2(q.x + q.y, q.z - q.y) * 3.0, 92 + seed)
+}
+
+pub const BOULDER_MID: Vec3 = Vec3::new(1.5, 0.0, 1.5);
+
+/// Masso piantato a terra, con i detriti che gli si sono staccati attorno.
+pub fn boulder(seed: u32) -> Grid {
+    kept("masso", seed, || {
+        let h = |k: i32| hash3(IVec3::new(k, 42, 2), seed);
+        let r = vec3(1.05 + 0.25 * h(1), 0.85 + 0.45 * h(2), 0.90 + 0.25 * h(3));
+        sound(Grid::sculpt(Vec3::ZERO, vec3(3.0, 1.9, 3.0), 0.10, |p| {
+            let q = p - BOULDER_MID;
+            let mut d = cut(q - Vec3::Y * r.y * 0.45, r, 13, seed) + strata(q, seed);
+            for k in 0..6 {
+                let a = k as f32 * 1.1 + h(k + 4);
+                let c = vec3(a.cos(), 0.04, a.sin()) * vec3(1.18, 1.0, 1.15);
+                d = d.min(cut(q - c, Vec3::splat(0.16 + 0.12 * h(k + 10)), 9, seed + k as u32 + 1));
+            }
+            (if d < 0.0 { mat::ROCK } else { mat::AIR }, d)
+        }))
+    })
+}
+
+pub const SPUR_MID: Vec3 = Vec3::new(1.7, 0.0, 1.7);
+
+/// Spuntone di roccia: lastre inclinate che salgono insieme, più basse verso fuori.
+pub fn spur(seed: u32) -> Grid {
+    kept("spuntone", seed, || {
+        let h = |k: i32, s: u32| hash3(IVec3::new(k, 43, 2), seed * 9 + s);
+        let lean = vec2(h(0, 1) - 0.5, h(0, 2) - 0.5) * 0.5;
+        let tall = 3.4 + 1.2 * h(0, 3);
+        sound(Grid::sculpt(Vec3::ZERO, vec3(3.4, 5.0, 3.4), 0.12, |p| {
+            let q = p - SPUR_MID;
+            let mut d = 9.0f32;
+            for k in 0..5 {
+                let a = k as f32 * 2.4 + h(k, 4);
+                let far = if k == 0 { 0.0 } else { 0.42 + 0.30 * h(k, 5) };
+                let high = tall * if k == 0 { 1.0 } else { 0.30 + 0.45 * h(k, 6) };
+                let o = vec2(a.cos(), a.sin()) * far;
+                // si stringe salendo e finisce di sbieco
+                let u = (q.y / high).clamp(-0.1, 1.2);
+                let r = (0.78 - 0.10 * k as f32) * (1.0 - 0.62 * u);
+                let c = vec2(q.x, q.z) - o - (lean + o * 0.25) * q.y * 0.5;
+                let mut s = -9.0f32;
+                for j in 0..6 {
+                    let b = j as f32 * TAU / 6.0 + 0.7 * h(k * 8 + j, 7);
+                    s = s.max(c.dot(Vec2::from_angle(b)) - r * (0.78 + 0.3 * h(k * 8 + j, 8)));
+                }
+                let top = q.y - high + c.dot(Vec2::from_angle(a + 1.0)) * 1.3;
+                d = d.min(both(s, top * 0.6));
+            }
+            let d = d + strata(q, seed + 5);
+            (if d < 0.0 { mat::ROCK } else { mat::AIR }, d)
+        }))
+    })
+}
+
+pub const HUSK_MID: Vec3 = Vec3::new(3.3, 0.0, 1.8);
+
+/// Carogna di una bestia da soma: cassa toracica aperta, pelle rimasta sul dorso, la testa buttata da un lato.
+pub fn husk(seed: u32) -> Grid {
+    kept("carogna", seed, || {
+        let h = |k: i32, s: u32| hash3(IVec3::new(k, 44, 2), seed * 9 + s);
+        let back = |t: f32| vec3(-2.3 + 4.0 * t, 1.62 - 1.1 * (t - 0.42).powi(2) * 3.0, 0.12 * (t * 5.0).sin());
+        sound(Grid::sculpt(Vec3::ZERO, vec3(6.6, 2.4, 3.6), 0.085, |p| {
+            let q = p - HUSK_MID;
+            let m = vec3(q.x, q.y, q.z.abs());
+            let mut out = (mat::AIR, 9.0);
+            let t = ((q.x + 2.3) / 4.0).clamp(0.0, 1.0);
+            let c = back(t);
+            // vertebre
+            let k = (t * 13.0).round() / 13.0;
+            let v = q - back(k);
+            out = add(out, mat::BONE, both(vec2(v.y, v.z).length() - 0.13, v.x.abs() - 0.115));
+            out = add(out, mat::BONE, horn(v, Vec3::ZERO, vec3(-0.04, 0.2, 0.0), vec3(-0.16, 0.42, 0.0), 0.075));
+            out = add(out, mat::SINEW, vec2(q.y - c.y, q.z - c.z).length() - 0.085 + (q.x.abs() - 2.2).max(0.0));
+            // costole, qualcuna spezzata
+            for k in 0..8 {
+                let o = back(0.10 + 0.095 * k as f32);
+                let e = if q.z < 0.0 { 0 } else { 20 };
+                let far = 0.95 + 0.30 * (k as f32 * 0.42).sin();
+                let end = vec3(o.x + 0.15, -0.05, far * 0.72);
+                let rib = horn(m, vec3(o.x, o.y, 0.05), vec3(o.x - 0.1, o.y + 0.02, far * 1.55), end, 0.105);
+                let rib = rib.max(if h(k + e, 1) < 0.35 { 0.55 + 0.6 * h(k + e, 2) - m.y } else { -9.0 });
+                // la punta di un corno è sottile: qui serve che regga
+                let shin = cap(m, end + Vec3::Y * 0.6 + Vec3::Z * 0.14, end, 0.085, 0.10);
+                out = add(out, mat::BONE, rib);
+                if h(k + e, 1) >= 0.35 {
+                    out = add(out, mat::BONE, shin);
+                }
+            }
+            // pelle secca stesa sul dorso, a brandelli
+            let hide = ell(q, vec3(-0.75, 0.55, 0.0), vec3(1.75, 1.30, 1.28));
+            let torn = 0.5 * lump(vec2(q.x * 1.4, q.y * 1.2 + q.z), 93 + seed) + 0.28 * (q.y - 0.4);
+            let hide = both(both(hide.abs() - 0.055, 0.42 - torn), 0.55 - q.y);
+            if out.1 > 0.0 {
+                out = add(out, if crack(vec2(q.x, q.y + q.z) * 1.6, 94) < 0.12 { mat::SINEW } else { mat::TAR }, hide);
+            }
+            // bacino e zampe piegate sotto
+            out = add(out, mat::BONE, ell(m, vec3(-2.05, 0.95, 0.42), vec3(0.42, 0.52, 0.16)));
+            for (x, z, far) in [(-1.95, 0.75, 1.2), (1.25, 0.70, 1.35)] {
+                let knee = vec3(x + 0.55, 0.52, far);
+                out = add(out, mat::BONE, cap(m, vec3(x, 1.05, z * 0.7), knee, 0.13, 0.11));
+                out = add(out, mat::BONE, cap(m, knee, vec3(x - 0.45, 0.06, far + 0.12), 0.11, 0.11));
+            }
+            // collo e testa a terra, con la mandibola aperta
+            let neck = tube(q, back(1.0), vec3(2.15, 1.0, 0.25), vec3(2.3, 0.45, 0.55), 0.13, 0.12).0;
+            out = add(out, mat::BONE, neck);
+            let s = Quat::from_rotation_y(0.5) * (q - vec3(2.45, 0.34, 0.62));
+            let e = vec3(s.x, s.y, s.z.abs());
+            let mut skull = blend(
+                ell(s, Vec3::ZERO, vec3(0.36, 0.27, 0.27)),
+                ell(s, vec3(0.50, -0.05, 0.0), vec3(0.42, 0.15, 0.16)),
+                0.12,
+            );
+            skull = skull.max(-ell(e, vec3(0.10, 0.07, 0.24), vec3(0.12, 0.10, 0.12)));
+            out = add(out, mat::BONE, skull);
+            out = add(
+                out,
+                mat::BONE,
+                horn(e, vec3(-0.15, 0.15, 0.2), vec3(-0.35, 0.55, 0.45), vec3(0.0, 0.85, 0.6), 0.10),
+            );
+            out = add(out, mat::BONE, cap(e, vec3(0.05, -0.22, 0.17), vec3(0.75, -0.26, 0.06), 0.06, 0.05));
+            // ciò che ne è colato
+            let a = q.z.atan2(q.x);
+            let bed =
+                ell(q, vec3(-0.3, 0.0, 0.0), vec3(2.5 + 0.2 * (a * 5.0).sin(), 0.30, 1.35 + 0.15 * (a * 4.0).cos()));
+            let bed = bed - 0.05 * lump(vec2(q.x, q.z) * 3.0, 95);
+            let under = cap(q, vec3(2.2, -0.05, 0.5), vec3(3.0, -0.05, 0.9), 0.24, 0.14);
+            if out.1 > 0.0 {
+                out = add(out, mat::FILTH, bed.min(under));
             }
             out
         }))
