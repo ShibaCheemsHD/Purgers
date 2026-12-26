@@ -280,7 +280,7 @@ pub fn play(
                 all.push(at(Cue::Pop, *p, 1.0));
             }
             Ev::Miracle(s) => wonder(s, &mut all),
-            Ev::Hand(s) => palm(s, sim.tick, &mut all),
+            Ev::Hand(s) => palm(s, &mut all),
             Ev::Spring(s) => gush(s, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
@@ -443,15 +443,13 @@ pub fn play(
 /// I suoni dei miracoli.
 /// La Sorgente: la terra che brontola, il tappo che salta, l'acqua.
 fn gush(s: &crate::sim::spring::Sign, all: &mut Vec<Say>) {
-    use crate::sim::spring::{SWELL, Sign};
+    use crate::sim::spring::Sign;
     match *s {
-        Sign::Call { at: p } => {
+        Sign::Call { .. } => {
             all.push(here(Cue::Bell, 0.9).speed(0.84));
-            all.push(at(Cue::Groan, p, 1.2).speed(0.5));
-            all.push(at(Cue::Crumble, p, 0.9).speed(0.6).wait(SWELL * 0.5));
         }
         Sign::Burst { at: p } => {
-            all.push(here(Cue::Boom, 1.0).speed(0.7));
+            all.push(at(Cue::Boom, p, 0.6).speed(1.1));
             all.push(at(Cue::Gulp, p, 1.4).speed(0.5));
             all.push(at(Cue::El(Element::Water as u8, true), p, 1.5).speed(0.6));
             for k in 1..6 {
@@ -461,14 +459,14 @@ fn gush(s: &crate::sim::spring::Sign, all: &mut Vec<Say>) {
         }
     }
 }
-/// La Mano: suoni che ci sono già, scesi di due ottave.
-fn palm(s: &crate::sim::hand::Sign, tick: u32, all: &mut Vec<Say>) {
+/// La Mano: suoni che ci sono già, scesi di un'ottava e mezza.
+fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
     use crate::sim::hand::Sign;
     match *s {
         Sign::Call { at: p } => {
             all.push(here(Cue::Bell, 1.0).speed(0.42));
-            all.push(here(Cue::Bell, 0.8).speed(0.315).wait(0.9));
-            all.push(here(Cue::Bell, 1.0).speed(0.42).wait(1.8));
+            all.push(here(Cue::Bell, 0.8).speed(0.315).wait(0.75));
+            all.push(here(Cue::Bell, 1.0).speed(0.42).wait(1.5));
             all.push(at(Cue::Groan, p, 1.0).speed(0.35));
         }
         Sign::Slam { at: p, .. } => {
@@ -477,13 +475,6 @@ fn palm(s: &crate::sim::hand::Sign, tick: u32, all: &mut Vec<Say>) {
             all.push(at(Cue::Collapse, p, 1.4).speed(0.6));
             all.push(at(Cue::Slam, p, 1.2).speed(0.5));
         }
-        Sign::Drag { at: p, .. } if tick.is_multiple_of(9) => {
-            all.push(at(Cue::Crumble, p, 1.0).speed(0.55));
-            if tick.is_multiple_of(18) {
-                all.push(at(Cue::Collapse, p, 0.7).speed(0.7));
-            }
-        }
-        Sign::Drag { .. } => {}
         Sign::Lift { at: p } => {
             all.push(at(Cue::Swish, p, 1.4).speed(0.4));
             all.push(here(Cue::Bell, 0.7).speed(0.42));

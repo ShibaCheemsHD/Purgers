@@ -43,7 +43,7 @@ pub fn show(
         return;
     };
     light.intensity = 0.0;
-    // quando se ne va, la sua luce resta ancora un poco sul solco
+    // quando se ne va, la sua luce resta ancora un poco sull'impronta
     sun.intensity *= (-0.35 * time.delta_secs()).exp();
     if sun.intensity < 1.0e6 {
         sun.intensity = 0.0;
@@ -60,8 +60,8 @@ pub fn show(
         };
         // la colonna di luce che tiene la Mano, fino alle nuvole
         let sky = mouth + up * 90.0;
-        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 6.5 * R, gold(0.40, 0.70), 1.0 - fade * 0.85);
-        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 3.0 * R, gold(0.9, 0.9), 1.0 - fade * 0.85);
+        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 4.5 * R, gold(0.40, 0.70), 1.0 - fade * 0.85);
+        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 2.2 * R, gold(0.9, 0.9), 1.0 - fade * 0.85);
         let shine = match h.phase {
             Phase::Call | Phase::Fall => {
                 let k = 1.0 - h.dread();
@@ -76,8 +76,7 @@ pub fn show(
                 }
                 0.4 + 1.6 * k
             }
-            Phase::Press | Phase::Turn => 1.4,
-            Phase::Sweep => 1.0,
+            Phase::Press => 1.4,
             Phase::Lift => fade * 0.6,
         };
         let out = if matches!(h.phase, Phase::Call | Phase::Fall) { palm - Vec3::Y * 3.2 * R } else { palm + h.dir * 3.8 * R };
@@ -93,21 +92,20 @@ pub fn show(
         });
         let low = view.sim.soil.at(out) + 1.6;
         at.translation = out.with_y(out.y.max(low));
-        light.intensity = 24.0e6 * shine;
+        light.intensity = 9.0e6 * shine;
         if h.phase == Phase::Lift {
-            // e per ultima cosa il raggio si allarga su tutto il solco
-            let mid = view.sim.soil.on(h.at - h.dir * (h.run * 0.5));
+            // e per ultima cosa il raggio si allarga su tutta l'impronta
+            let mid = view.sim.soil.on(h.at);
             let to = Transform::from_translation(mid + Vec3::Y * 40.0 - h.dir * 16.0).looking_at(mid, Vec3::Y);
             let k = 1.0 - (-3.0 * time.delta_secs()).exp();
             (high.translation, high.rotation) =
                 (high.translation.lerp(to.translation, k), high.rotation.slerp(to.rotation, k));
-            sun.intensity = 800.0e6;
+            sun.intensity = 420.0e6;
             continue;
         }
         // da dietro chi guarda, in alto: così si vede il lato della Mano che ha davanti
         let back = (eye - palm).with_y(0.0).normalize_or(Vec3::Z);
-        let mid = palm - h.dir * (h.run * 0.35);
-        *high = Transform::from_translation(palm + Vec3::Y * 34.0 + back * 21.0).looking_at(mid, Vec3::Y);
-        sun.intensity = 460.0e6;
+        *high = Transform::from_translation(palm + Vec3::Y * 34.0 + back * 21.0).looking_at(palm, Vec3::Y);
+        sun.intensity = 340.0e6;
     }
 }

@@ -3549,77 +3549,62 @@ fn caldaia_lo_sfiato_in_rosso_rompe_il_cerchio() {
 
 // ------------------------------------------------------------------- La Mano
 
-/// Chiama la Mano a 18 metri e la segue fino a quando se ne va, mirando dritto.
-fn mano(w: &mut World, inp: Input) -> (f32, Vec3, Vec3) {
+/// Chiama la Mano a 18 metri e la segue fino a quando se ne va.
+fn mano(w: &mut World) -> (f32, Vec3) {
     let me = w.players[0].pos;
     assert!(w.call_hand(0, me + Vec3::NEG_Z * 18.0));
     assert!(!w.call_hand(0, me), "una alla volta");
-    let (at, dir) = (w.hands[0].at, w.hands[0].dir);
+    let at = w.hands[0].at;
     let (mut worst, mut n) = (0.0f32, 0);
-    let mut slow: Vec<(f32, hand::Phase, f32)> = vec![];
     while !w.hands.is_empty() {
         let t = std::time::Instant::now();
-        let when = (w.hands[0].phase, w.hands[0].t);
-        w.step(&[inp]);
-        let ms = t.elapsed().as_secs_f32() * 1000.0;
-        worst = worst.max(ms);
-        slow.push((ms, when.0, when.1));
+        w.step(&[idle()]);
+        worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
         n += 1;
-        assert!(n < 900, "la Mano non se ne va più");
+        assert!(n < 600, "la Mano non se ne va più");
     }
-    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
-    println!("MANO, passi più lenti: {:.1?}", &slow[..6]);
-    (worst, at, dir)
+    (worst, at)
 }
 
 #[test]
-fn mano_scava_un_solco_che_resta() {
+fn mano_lascia_un_impronta_da_cui_si_esce() {
     let mut w = world();
     w.clear();
     (w.pack, w.fleas) = (vec![], vec![]);
-    let from = w.players[0].pos;
-    let inp = look(idle(), from + vec3(0.0, 1.0, -90.0));
-    let was: Vec<f32> = (0..60).map(|k| w.soil.at(from + Vec3::NEG_Z * k as f32)).collect();
-    let (_, at, dir) = mano(&mut w, inp);
-    let dug = (0..60).filter(|&k| w.soil.at(from + Vec3::NEG_Z * k as f32) < was[k] - 1.2).count();
-    println!("MANO: solco lungo {dug} m");
-    assert!(dug > 30, "solco troppo corto: {dug}");
-    // la fisica vede la stessa terra: un detrito ci cade dentro, e chi gioca ci cammina sul fondo
-    for k in [0.0, 8.0, 20.0] {
-        let p = at + dir * k;
-        let ray = rapier3d::prelude::Ray::new(p + Vec3::Y * 20.0, Vec3::NEG_Y);
-        let floor = w.floor.iter().filter_map(|c| {
-            let c = &w.phys.colliders[*c];
-            c.shape().cast_ray(c.position(), &ray, 60.0, true)
-        });
-        let y = p.y + 20.0 - floor.fold(f32::MAX, f32::min);
-        assert!((y - w.soil.at(p)).abs() < 0.05, "fisica {y}, terreno {}", w.soil.at(p));
-    }
+    let (_, at) = mano(&mut w);
+    let deep = |w: &World, d: f32| w.soil.at(at + Vec3::X * d);
+    println!("MANO: fondo {:.1}, a 6 m {:.1}, a 12 m {:.1}", deep(&w, 0.0), deep(&w, 6.0), deep(&w, 12.0));
+    assert!(deep(&w, 0.0) < -1.3, "l'impronta resta");
+    assert!(deep(&w, 12.0).abs() < 0.1, "fuori dal palmo la terra non si tocca");
+    // la fisica vede la stessa terra
+    let ray = rapier3d::prelude::Ray::new(at + Vec3::Y * 20.0, Vec3::NEG_Y);
+    let floor = w.floor.iter().filter_map(|c| {
+        let c = &w.phys.colliders[*c];
+        c.shape().cast_ray(c.position(), &ray, 60.0, true)
+    });
+    let y = at.y + 20.0 - floor.fold(f32::MAX, f32::min);
+    assert!((y - w.soil.at(at)).abs() < 0.05, "fisica {y}, terreno {}", w.soil.at(at));
+    // chi ci scende dentro ne esce camminando
     (w.players[0].pos, w.players[0].prev) = (w.soil.on(at), w.soil.on(at));
-    steps(&mut w, Input { mv: Vec2::Y, ..inp }, 240);
-    let p = w.players[0].pos;
-    assert!((p.y - w.soil.at(p)).abs() < 0.3, "chi gioca galleggia sul solco");
-    // e se ne esce
-    let out = look(idle(), p + vec3(60.0, 0.0, 0.0));
-    steps(&mut w, Input { mv: Vec2::Y, ..out }, 360);
-    assert!(w.players[0].pos.y > -0.6, "dal solco non si esce: {}", w.players[0].pos);
+    let out = look(idle(), at + vec3(60.0, 0.0, 0.0));
+    steps(&mut w, Input { mv: Vec2::Y, ..out }, 300);
+    assert!(w.players[0].pos.y > -0.3, "dall'impronta non si esce: {}", w.players[0].pos);
     check(&w);
 }
 
 #[test]
-fn mano_schiaccia_e_spazza() {
+fn mano_schiaccia_solo_sotto_il_palmo() {
     let mut w = world();
     w.clear();
     (w.pack, w.fleas) = (vec![], vec![]);
     let from = w.players[0].pos;
-    // tre sotto il palmo, tre sulla strada, uno lontano di lato
-    for (x, z) in [(0.0, -18.0), (1.5, -16.5), (-1.5, -19.0), (0.0, -34.0), (3.0, -38.0), (-3.0, -42.0), (36.0, -18.0)] {
+    // tre sotto il palmo, due appena fuori, uno lontano
+    for (x, z) in [(0.0, -18.0), (1.5, -17.0), (-1.5, -19.0), (10.0, -18.0), (-10.0, -18.0), (30.0, -18.0)] {
         w.spawn_flayed(from + vec3(x, 0.0, z), 0.0, Mode::Dummy);
     }
     let hp = w.players[0].hp;
-    mano(&mut w, look(idle(), from + vec3(0.0, 1.0, -90.0)));
-    let left = w.pack.iter().filter(|f| f.pool > 0.0).count();
-    assert_eq!(left, 1, "resta solo quello lontano");
+    mano(&mut w);
+    assert_eq!(w.pack.iter().filter(|f| f.pool > 0.0).count(), 3, "chi sta fuori viene solo sbalzato");
     assert_eq!(w.players[0].hp, hp, "a 18 metri chi la chiama non si fa niente");
     // chi ci resta sotto invece sì
     let at = w.players[0].pos;
@@ -3685,14 +3670,14 @@ fn misura_mano() {
             calm = calm.max(t.elapsed().as_secs_f32() * 1000.0);
         }
         w.players[0].hp = 1.0e6;
-        let (worst, ..) = mano(&mut w, look(idle(), from + vec3(0.0, 1.0, -90.0)));
+        let (worst, ..) = mano(&mut w);
         let left = w.pack.iter().filter(|f| f.pool > 0.0).count() + w.fleas.iter().count();
         println!("MANO con {n} nemici: passo peggiore prima {calm:.1} ms, durante {worst:.1} ms; ne restano {left}");
     }
 }
 
 #[test]
-fn sorgente_lancia_e_cura() {
+fn sorgente_cura_e_bagna_senza_toccare_la_terra() {
     let mut w = world();
     w.clear();
     (w.pack, w.fleas) = (vec![], vec![]);
@@ -3700,21 +3685,51 @@ fn sorgente_lancia_e_cura() {
     w.players[0].hp = 20.0;
     for k in 0..8 {
         let a = k as f32 * 0.785;
-        w.spawn_flayed(at + vec3(a.sin(), 0.0, a.cos()) * 5.0, 0.0, Mode::Dummy);
+        w.spawn_flayed(at + vec3(a.sin(), 0.0, a.cos()) * 6.0, 0.0, Mode::Dummy);
     }
     w.spawn_flayed(at + Vec3::X * 25.0, 0.0, Mode::Dummy);
+    let was: Vec<f32> = (-20..20).map(|k| w.soil.at(at + Vec3::X * k as f32)).collect();
     w.call_spring(at);
-    let (mut me, mut them) = (0.0f32, 0.0f32);
-    for _ in 0..(60.0 * (spring::SWELL + spring::RAIN + 2.0)) as usize {
+    let mut high = 0.0f32;
+    steps(&mut w, idle(), (60.0 * spring::SWELL) as usize + 40);
+    assert_eq!(w.pack.iter().filter(|f| f.wet > 0.0).count(), 8, "bagna chi sta sotto, non chi è lontano");
+    for _ in 0..(60.0 * spring::POOL) as usize {
         w.step(&[idle()]);
-        me = me.max(w.players[0].pos.y);
-        them = w.pack.iter().map(|f| f.center().y).fold(them, f32::max);
-        assert!(w.players[0].hp >= 20.0, "la cura non deve ferire");
+        high = w.pack.iter().map(|f| f.pos.y).fold(high.max(w.players[0].pos.y), f32::max);
     }
+    assert!(high < 0.5, "nessuno vola: {high}");
+    assert!(w.pack.len() == 9 && w.pack.iter().all(|f| f.wet <= 0.0), "nessuno muore, e tutti si asciugano");
+    assert!(w.players[0].hp > 90.0, "vita {}", w.players[0].hp);
+    assert!((-20..20).all(|k| w.soil.at(at + Vec3::X * k as f32) == was[(k + 20) as usize]), "la terra non si muove");
+    assert!(w.springs.is_empty());
     check(&w);
-    println!("SORGENTE: chi gioca sale a {me:.1} m, i nemici a {them:.1} m, vita {:.0}", w.players[0].hp);
-    assert!(me > 5.0 && them > 6.0);
-    assert!(w.players[0].hp > 85.0);
-    assert!(w.soil.at(at) < -1.5, "resta la buca");
-    assert!(w.pack.iter().any(|f| f.pool > 0.0 && f.pos.x > at.x + 20.0), "quello lontano è vivo");
+}
+
+/// Bagnato va più piano: la stessa corsa, asciutto e bagnato.
+#[test]
+fn sorgente_chi_e_bagnato_rallenta() {
+    let run = |wet: f32, flea: bool| {
+        let mut w = world();
+        w.clear();
+        (w.pack, w.fleas) = (vec![], vec![]);
+        let from = w.players[0].pos + vec3(0.0, 0.0, -30.0);
+        if flea {
+            (0..8).for_each(|k| _ = w.spawn_flea(from + Vec3::X * (k as f32 - 4.0) * 2.0, 0.0, Mode::Fight));
+        } else {
+            (0..8).for_each(|k| _ = w.spawn_flayed(from + Vec3::X * (k as f32 - 4.0) * 2.0, 0.0, Mode::Fight));
+        }
+        w.rouse();
+        for _ in 0..150 {
+            w.pack.iter_mut().for_each(|f| f.wet = wet);
+            w.fleas.iter_mut().for_each(|f| f.wet = wet);
+            w.step(&[idle()]);
+        }
+        let all: Vec<f32> = w.pack.iter().map(|f| f.pos.z).chain(w.fleas.iter().map(|f| f.pos.z)).collect();
+        all.iter().sum::<f32>() / all.len() as f32 - from.z
+    };
+    for flea in [false, true] {
+        let (dry, wet) = (run(0.0, flea), run(5.0, flea));
+        println!("BAGNATO pulce {flea}: asciutto {dry:.1} m, bagnato {wet:.1} m");
+        assert!(wet < dry * 0.8, "asciutto {dry}, bagnato {wet}");
+    }
 }

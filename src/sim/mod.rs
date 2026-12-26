@@ -920,7 +920,7 @@ impl World {
             self.fire(i, inp, &mut out);
         }
         self.run_miracles(&mut out);
-        self.run_hands(inputs, &mut out);
+        self.run_hands(&mut out);
         self.run_springs(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);

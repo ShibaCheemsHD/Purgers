@@ -227,9 +227,8 @@ pub fn from_args() -> Option<Script> {
         // un miracolo, scelto con `--nido n`: l'aureola che si stringe, il lancio, ciò che resta
         // la Mano in una zona vera: da chi la chiama, poi di fianco
         // la Sorgente sotto un'orda, poi chi la chiama ci salta dentro
-        "sorgente" => vec![90, 123, 135, 150, 170, 190, 220, 300, 420],
-        "sorgentelato" => vec![90, 122, 128, 140, 160, 190, 230, 300, 420],
-        "mano" | "manolato" => vec![130, 212, 230, 290, 330, 370, 420, 470, 540],
+        "sorgente" | "sorgentelato" => vec![70, 80, 90, 120, 160, 210, 270, 330, 420],
+        "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
@@ -1107,7 +1106,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 v.sim.players[0].hp = 24.0;
                 for k in 0..200 {
                     let (a, b) = (k as f32 * 2.4, (k as f32 * 0.618).fract());
-                    let r = 15.0 + 24.0 * b;
+                    let r = 9.0 + 26.0 * b;
                     let p = on(&v, a.sin() * r, a.cos() * r);
                     let face = (at.x - p.x).atan2(at.z - p.z);
                     if k % 6 == 0 {
@@ -1119,20 +1118,20 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 v.sim.rouse();
             }
             v.sim.players[0].hp = v.sim.players[0].hp.max(12.0);
-            // accerchiato: se la chiama sotto i piedi, vola, e spara dall'alto
+            // accerchiato e ferito: la chiama davanti a sé e resta sotto la pioggia
             if f == 36 {
-                v.sim.call_spring(at + turn * vec3(0.0, 0.0, -1.2));
+                v.sim.call_spring(at + turn * vec3(0.0, 0.0, -4.0));
             }
             arm = Arm::Boiler;
             let p = v.sim.players[0].pos;
             let near = v.sim.pack.iter().map(|e| e.center()).filter(|q| q.distance(p) < 24.0);
             target = near.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap_or(on(&v, 0.0, 20.0));
-            fire = f > 20 && !(118..135).contains(&f);
+            fire = f > 20 && !(30..60).contains(&f);
             if s.name == "sorgentelato" {
                 // chi l'ha chiamata, piccolo in mezzo all'orda, e la colonna intera
-                let eye = on(&v, 24.0, 17.0) + Vec3::Y * 5.0;
-                let to = at + Vec3::Y * if f < 118 { 5.0 } else { 13.0 };
-                l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.35));
+                let eye = on(&v, 17.0, 12.0) + Vec3::Y * 5.0;
+                let to = at + Vec3::Y * 4.0;
+                l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.2));
             }
         }
         "mano" | "manolato" => {
@@ -1159,23 +1158,12 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 let to = on(&v, 0.0, if beside { 21.0 } else { 23.0 });
                 v.sim.call_hand(0, to);
             }
-            // col mirino la si porta dentro il cantiere
-            let sweep = v.sim.hands.first().map_or(1.0, |h| h.run / crate::sim::hand::LONG);
-            let bend = if beside { 0.0 } else { 9.0 * (sweep * 5.0).sin() };
-            target = on(&v, bend, 38.0) + Vec3::Y * 1.5;
+            target = on(&v, 0.0, 38.0) + Vec3::Y * 1.5;
             arm = Arm::Boiler;
-            fire = (70..185).contains(&f);
+            fire = (60..150).contains(&f);
             if beside {
-                let h = v.sim.hands.first().map_or(on(&v, 0.0, 19.0), |h| h.at);
-                let near = Transform::from_translation(on(&v, -27.0, 33.0) + Vec3::Y * 8.0)
-                    .looking_at(h.lerp(on(&v, 0.0, 26.0), 0.4) + Vec3::Y * 6.0, Vec3::Y);
-                // alla fine si sale a guardare che cosa è rimasto
-                let high = Transform::from_translation(on(&v, -12.0, 6.0) + Vec3::Y * 17.0)
-                    .looking_at(on(&v, 1.0, 27.0), Vec3::Y);
-                let k = ((f as f32 - 440.0) / 90.0).clamp(0.0, 1.0);
-                let k = k * k * (3.0 - 2.0 * k);
-                let at = Transform::from_translation(near.translation.lerp(high.translation, k))
-                    .with_rotation(near.rotation.slerp(high.rotation, k));
+                let at = Transform::from_translation(on(&v, -20.0, 25.0) + Vec3::Y * 7.0)
+                    .looking_at(on(&v, 0.0, 21.0) + Vec3::Y * if f < 215 { 4.0 } else { 1.5 }, Vec3::Y);
                 l.fixed = Some((at, 1.2));
             }
         }

@@ -1,51 +1,41 @@
-//! La Mano: scende dalle nuvole, schiaccia ciò che trova e poi spazza la terra di taglio verso dove si guarda,
-//! come si tolgono le briciole da un tavolo. Lascia un'impronta e un solco che restano.
+//! La Mano: scende dalle nuvole, schiaccia una zona col palmo e se ne va. Lascia la sua impronta.
 //!
-//! È il primo dei miracoli giganti: uno solo per volta, un'attesa in cui bisogna resistere, un segno sulla mappa.
+//! Una sola per volta, un'attesa in cui bisogna resistere, un segno sulla mappa.
 use super::miracle::Foe;
 use super::model::{add, both, bx, cap, disc, ell, groove, hoop};
 use super::soil::Scar;
 use super::voxel::{Grid, mat};
 use super::flayed::flat;
-use super::{Body, DT, Ev, Input, Out, Shot, Snd, Way, World};
+use super::{Body, DT, Ev, Out, Shot, Snd, Way, World};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// Secondi di ogni momento: attesa sotto le nuvole, caduta, palmo a terra, giro di taglio, spazzata, risalita.
-pub const CALL: f32 = 2.6;
-const FALL: f32 = 0.26;
-const PRESS: f32 = 0.50;
-const TURN: f32 = 0.42;
-const SWEEP: f32 = 2.8;
-const LIFT: f32 = 1.5;
-/// Fin dove striscia, a che velocità, e quanto in fretta segue il mirino (radianti al secondo).
-pub const LONG: f32 = 42.0;
-const SPEED: f32 = 16.5;
-const STEER: f32 = 1.7;
+/// Secondi di ogni momento: attesa sotto le nuvole, caduta, palmo a terra, risalita.
+pub const CALL: f32 = 2.0;
+const FALL: f32 = 0.22;
+const PRESS: f32 = 0.60;
+const LIFT: f32 = 1.3;
 /// Quota da cui compare e quota da cui si lancia.
-const SKY: (f32, f32) = (66.0, 17.0);
+const SKY: (f32, f32) = (46.0, 12.0);
 /// Quanto si tira su prima di cadere.
-const RISE: f32 = 6.0;
-/// Profondità dell'impronta e del solco, e altezza dell'argine.
-const DEEP: f32 = 3.0;
-const RIM: f32 = 1.5;
+const RISE: f32 = 4.0;
+/// Profondità dell'impronta, e altezza dell'argine.
+const DEEP: f32 = 1.7;
+const RIM: f32 = 0.7;
 /// Le misure della forma qui sotto valgono per una mano di 11 metri: questa è la mano vera.
-const S: f32 = 2.2;
+const S: f32 = 1.2;
 /// Le distanze attorno alla mano sono state trovate a 1,5: crescono con lei.
 pub const R: f32 = S / 1.5;
-/// Quanto l'asse della lama di mano sta di lato rispetto al palmo.
-const OFF: f32 = 2.3 * S;
-/// Danno dell'urto e della spazzata: 1 è uno scorticato intero.
+/// Danno del palmo: 1 è uno scorticato intero.
 const CRUSH: f32 = 9.0;
-const BRUSH: f32 = 2.4;
 /// Fin dove è pericoloso stare: il cerchio dell'avviso.
-pub const HARM: f32 = 18.0;
-/// Raggio dell'onda d'urto.
-pub const WAVE: f32 = 30.0;
+pub const HARM: f32 = 9.0;
+/// Fin dove la botta sbalza via, senza ferire.
+pub const WAVE: f32 = 14.0;
 /// A che velocità corre.
-const RUSH: f32 = 75.0;
+const RUSH: f32 = 60.0;
 /// Nemici colpiti al massimo in un passo: gli altri al passo dopo.
 const MOST: usize = 8;
 
@@ -64,8 +54,6 @@ const KNUCKLE: f32 = 0.54;
 pub enum Sign {
     Call { at: Vec3 },
     Slam { at: Vec3, dir: Vec3 },
-    /// Un tratto della spazzata: al centro della lama di mano, verso dove va, e il lato delle dita.
-    Drag { at: Vec3, dir: Vec3, side: Vec3 },
     Lift { at: Vec3 },
 }
 
@@ -74,20 +62,15 @@ pub enum Phase {
     Call,
     Fall,
     Press,
-    Turn,
-    Sweep,
     Lift,
 }
 
 pub struct Hand {
-    pub who: usize,
     pub t: f32,
     pub phase: Phase,
-    /// Punto a terra sotto il palmo, e verso in cui guarda (dita, poi spazzata).
+    /// Punto a terra sotto il palmo, e verso in cui guarda chi l'ha chiamata.
     pub at: Vec3,
     pub dir: Vec3,
-    /// Quanto è stata trascinata.
-    pub run: f32,
     /// Quota del terreno com'era prima di passarci.
     base: f32,
     pose: Pose,
@@ -107,16 +90,6 @@ fn prone(dir: Vec3) -> Quat {
     let z = -dir;
     Quat::from_mat3(&Mat3::from_cols(Vec3::Y.cross(z), Vec3::Y, z))
 }
-/// Di taglio: il palmo guarda dove va, il pollice sta in alto.
-fn edge(dir: Vec3) -> Quat {
-    let (x, y) = (Vec3::Y, -dir);
-    Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)))
-}
-/// Verso il lato delle dita, quando la mano è di taglio.
-fn side(dir: Vec3) -> Vec3 {
-    Vec3::Y.cross(dir)
-}
-
 // ---------------------------------------------------------------------- forma
 
 type Shape = (u8, f32);
@@ -375,12 +348,10 @@ impl World {
             })
             .collect();
         let mut h = Hand {
-            who,
             t: 0.0,
             phase: Phase::Call,
             at,
             dir,
-            run: 0.0,
             base: at.y,
             pose,
             scar: Scar { deep: DEEP, rim: RIM, ..Default::default() },
@@ -395,28 +366,24 @@ impl World {
         true
     }
 
-    pub(super) fn run_hands(&mut self, inputs: &[Input], out: &mut Out) {
+    pub(super) fn run_hands(&mut self, out: &mut Out) {
         for mut h in std::mem::take(&mut self.hands) {
-            if self.run_hand(&mut h, inputs, out) {
+            if self.run_hand(&mut h, out) {
                 self.hands.push(h);
             }
         }
     }
 
-    fn run_hand(&mut self, h: &mut Hand, inputs: &[Input], out: &mut Out) -> bool {
+    fn run_hand(&mut self, h: &mut Hand, out: &mut Out) -> bool {
         h.t += DT;
         let span = match h.phase {
             Phase::Call => CALL,
             Phase::Fall => FALL,
             Phase::Press => PRESS,
-            Phase::Turn => TURN,
-            Phase::Sweep => SWEEP,
             Phase::Lift => LIFT,
         };
         let k = (h.t / span).min(1.0);
         let low = h.base - DEEP;
-        // di taglio il mignolo sta in fondo al solco
-        let blade = |at: Vec3, base: f32| at.with_y(base - DEEP + 2.75 * S);
         match h.phase {
             Phase::Call => {
                 // scende, si affaccia sopra l'orda, e prima di cadere prende la rincorsa
@@ -439,39 +406,14 @@ impl World {
                 h.bend(0.05 + 0.10 * k, 1.3 - 0.3 * k);
                 self.wave(h, out);
             }
-            Phase::Turn => {
-                h.steer(inputs, self, 9.0);
-                let to = Pose::from_parts(blade(h.at, h.base), edge(h.dir));
-                let e = ease(k);
-                let mid = h.from.translation.lerp(to.translation, e) + Vec3::Y * 2.6 * R * (e * std::f32::consts::PI).sin();
-                h.pose = Pose::from_parts(mid, h.from.rotation.slerp(to.rotation, e));
-                h.bend(0.15 + 0.12 * e, 1.0 - 0.8 * e);
-            }
-            Phase::Sweep => {
-                h.steer(inputs, self, STEER);
-                let speed = SPEED * ease(h.t * 3.0 + 0.2) * ease((span - h.t) * 2.5 + 0.1);
-                let was = h.at;
-                h.at += h.dir * speed * DT;
-                h.at = h.at.clamp(Vec3::splat(-super::ARENA), Vec3::splat(super::ARENA));
-                h.run += speed * DT;
-                // la quota è quella della terra ancora intera, davanti
-                let ahead = [3.5 * R, 6.0 * R].map(|d| self.soil.at(h.at + h.dir * d + side(h.dir) * OFF));
-                h.base += ((ahead[0] + ahead[1]) * 0.5 - h.base).clamp(-6.0 * DT, 6.0 * DT);
-                h.at.y = h.base;
-                let jolt = 0.06 * vec3((h.t * 47.0).sin(), (h.t * 61.0).sin(), 0.0);
-                let lean = Quat::from_rotation_z(0.10 + 0.03 * (h.t * 9.0).sin());
-                h.pose = Pose::from_parts(blade(h.at, h.base) + jolt, edge(h.dir) * lean);
-                h.bend(0.30 + 0.05 * (h.t * 6.0).sin(), 0.15);
-                self.brush(h, was, speed, out);
-            }
             Phase::Lift => {
                 let e = k * k;
-                let up = h.from.translation + Vec3::Y * (SKY.0 * e) + h.dir * 4.0 * R * ease(k);
-                h.pose = Pose::from_parts(up, h.from.rotation.slerp(prone(h.dir), ease(k * 1.3)));
+                let up = h.from.translation + Vec3::Y * (SKY.0 * e);
+                h.pose = Pose::from_parts(up, h.from.rotation);
                 h.bend(0.35 * (1.0 - k), 0.2 + k);
             }
         }
-        if h.t < span && !(h.phase == Phase::Sweep && h.run >= LONG) {
+        if h.t < span {
             return true;
         }
         (h.t, h.from) = (0.0, h.pose);
@@ -484,12 +426,7 @@ impl World {
                 self.stomp(h, out);
                 Phase::Press
             }
-            Phase::Press => Phase::Turn,
-            Phase::Turn => {
-                h.seen.clear();
-                Phase::Sweep
-            }
-            Phase::Sweep => {
+            Phase::Press => {
                 out.ev.push(Ev::Hand(Sign::Lift { at: h.at }));
                 Phase::Lift
             }
@@ -505,13 +442,11 @@ impl World {
         // le dita guardano chi l'ha chiamata
         let right = Vec3::Y.cross(dir);
         let on = move |p: Vec3| vec2((p - at).dot(right), (p - at).dot(dir));
-        self.gash(&mut h.scar, at, 18.0 * R, |p| {
+        self.gash(&mut h.scar, at, 15.0 * R, |p| {
             let q = on(vec3(p.x, 0.0, p.y));
             let d = print(q);
-            // verso chi l'ha chiamata è una rampa senza argine: ci si affaccia sul solco, e ci si scende
-            let near = ease(-(q.y + 2.0 * R) / (7.0 * R));
-            let cut = ease((0.75 + 2.5 * near - d) / (1.8 + 5.0 * near));
-            (cut, ease((d - 0.2) / 1.0) * ease((6.0 - d) / 4.4) * (1.0 - near))
+            // il bordo è dolce: chi ci finisce dentro ne esce camminando
+            (ease((0.6 - d) / 2.4), ease((d - 0.2) / 0.8) * ease((3.6 - d) / 2.6))
         });
         // tutto ciò che sta nella colonna sotto la Mano, tetti compresi
         let base = h.base;
@@ -526,11 +461,11 @@ impl World {
             let k = 1.0 - flat(d).length() / WAVE;
             let edge = print(on(self.players[i].pos));
             // a distanza di sicurezza si sente solo la terra che salta
-            if edge > 3.5 {
+            if edge > 2.5 {
                 continue;
             }
             let push = flat(d).normalize_or(dir) * (4.0 + 9.0 * k) + Vec3::Y * (2.0 + 5.0 * k);
-            self.bruise(i, push, if edge < 0.3 { 95.0 } else { 30.0 * (1.0 - edge / 3.5) }, out);
+            self.bruise(i, push, if edge < 0.3 { 95.0 } else { 30.0 * (1.0 - edge / 2.5) }, out);
         }
     }
 
@@ -551,7 +486,7 @@ impl World {
                     Some((CRUSH, away * 5.0 + Vec3::Y * 2.0))
                 } else if l < WAVE.min(front) {
                     let k = 1.0 - l / WAVE;
-                    Some((0.25 + 0.75 * k, away * (6.0 + 15.0 * k) + Vec3::Y * (5.0 + 10.0 * k)))
+                    Some((0.0, away * (3.0 + 7.0 * k) + Vec3::Y * (2.5 + 5.0 * k)))
                 } else {
                     None
                 }
@@ -563,68 +498,7 @@ impl World {
             let l = d.length();
             if l < WAVE && l >= was && l < front {
                 let k = 1.0 - l / WAVE;
-                self.kick(c, d.normalize_or(Vec3::X) * 10.0 * k + Vec3::Y * (3.0 + 7.0 * k));
-            }
-        }
-    }
-
-    /// Un passo della spazzata.
-    fn brush(&mut self, h: &mut Hand, was: Vec3, speed: f32, out: &mut Out) {
-        let (at, dir, lat, base) = (h.at, h.dir, side(h.dir), h.base);
-        if self.tick.is_multiple_of(3) {
-            let step = (at - was).length() * 3.0;
-            self.gash(&mut h.scar, at + lat * OFF, 13.5 * R + 1.0, |p| {
-                let d = vec3(p.x, at.y, p.y) - at;
-                let (along, across) = (d.dot(dir), d.dot(lat) - OFF);
-                // le nocche lasciano righe sul fondo
-                let lines = 0.88 + 0.12 * (across * 2.0).sin();
-                let out = across.abs() - 4.6 * S;
-                let back = ease((along + step + 1.6) / 1.2) * ease((0.9 - along) / 1.6);
-                let cut = ease((0.9 - out) / 4.2) * lines * back;
-                (cut, ease((out + 0.4) / 1.2) * ease((5.6 - out) / 4.2) * back)
-            });
-            out.ev.push(Ev::Hand(Sign::Drag { at, dir, side: lat }));
-        }
-        let inside = move |p: Vec3, front: f32| {
-            let d = p - at;
-            (-2.2 * R..front).contains(&d.dot(dir))
-                && (-4.4 * R..11.6 * R).contains(&d.dot(lat))
-                && (-3.2 * R..8.0 * R).contains(&(p.y - base))
-        };
-        if self.tick.is_multiple_of(4) {
-            let mid = at + lat * OFF;
-            self.gouge(mid, 10.0 * R, |p| inside(p, 2.6 * R), |_| dir * (speed + 4.0) + Vec3::Y * 4.0, out);
-            self.scour(mid, 8.2 * R, dir, 8.0, |_| 3.0, out);
-            self.maul_throats(mid, 6.5 * R, &FIST, 3, out);
-            self.blast_portals(mid, 7.0 * R, &FIST, out);
-        }
-        // chi è già stato preso resta nel mucchio e viene ripreso ogni tanto
-        let now = self.tick;
-        h.seen.retain(|_, t| now.wrapping_sub(*t) < 24);
-        let mut seed = self.rng.f();
-        self.reap(
-            &mut h.seen,
-            MOST,
-            |f| {
-                inside(f.at, 3.4 * R + f.r).then(|| {
-                    seed = (seed * 7.31 + 0.137).fract();
-                    let up = 4.0 + 7.0 * seed;
-                    (BRUSH, dir * (speed + 3.0 + 6.0 * (1.0 - seed)) + Vec3::Y * up + lat * (seed - 0.5) * 5.0)
-                })
-            },
-            out,
-        );
-        for c in 0..self.chunks.len() {
-            let p = self.chunks[c].body.pose.translation;
-            if inside(p, 3.0 * R) {
-                let r = (p.x * 3.1 + p.z * 1.7).sin();
-                self.kick(c, dir * (speed + 2.0) + Vec3::Y * (2.2 + 1.8 * r));
-            }
-        }
-        for i in 0..self.players.len() {
-            let p = &self.players[i];
-            if inside(p.pos, 2.8 * R) && p.since_hurt > 0.4 {
-                self.bruise(i, dir * (speed + 4.0) + Vec3::Y * 6.0, 35.0, out);
+                self.kick(c, d.normalize_or(Vec3::X) * 7.0 * k + Vec3::Y * (2.0 + 4.0 * k));
             }
         }
     }
@@ -727,18 +601,5 @@ impl World {
         for b in self.miracles.finds.iter_mut().filter(|b| near(b.at)) {
             b.at.y = self.soil.at(b.at);
         }
-    }
-}
-
-impl Hand {
-    /// Gira verso il punto guardato da chi l'ha chiamata; se è troppo vicino tira dritto.
-    fn steer(&mut self, inputs: &[Input], w: &World, rate: f32) {
-        let Some((to, _)) = inputs.get(self.who).and_then(|i| w.sight(self.who, i)) else { return };
-        let d = flat(to - self.at - side(self.dir) * OFF);
-        if d.length() < 3.5 {
-            return;
-        }
-        let a = self.dir.cross(d).y.atan2(self.dir.dot(d));
-        self.dir = Quat::from_rotation_y(a.clamp(-rate * DT, rate * DT)) * self.dir;
     }
 }

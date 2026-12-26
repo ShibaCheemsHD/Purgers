@@ -1270,9 +1270,9 @@ impl World {
         let done = self.players[i].halo.ready(k)
             && match w {
                 Wonder::Hand => self.sight(i, inp).is_some_and(|(at, _)| self.call_hand(i, at)),
-                // scoppia sotto chi la chiama
+                // zampilla un passo avanti, o chi la chiama ci sta dentro e non vede niente
                 Wonder::Spring => {
-                    self.call_spring(me);
+                    self.call_spring(me + flat(inp.ray_d).normalize_or(Vec3::NEG_Z) * 4.0);
                     true
                 }
                 _ => false,

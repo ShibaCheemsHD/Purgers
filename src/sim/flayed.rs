@@ -424,6 +424,8 @@ pub struct Flayed {
     since_trip: f32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
+    /// Secondi in cui resta bagnato: va più piano.
+    pub wet: f32,
     pub mind: Mind,
     /// Cosa gli ha detto la testa in questo passo; senza ordini va all'attacco.
     pub order: Option<Order>,
@@ -500,6 +502,7 @@ impl Flayed {
             over: 0.0,
             since_trip: 9.0,
             still: 0.0,
+            wet: 0.0,
             mind: Mind::default(),
             order: None,
             haste: 0.0,
@@ -1373,6 +1376,10 @@ impl Flayed {
         }
 
         pace *= 1.0 - self.numb;
+        self.wet = (self.wet - dt).max(0.0);
+        if self.wet > 0.0 {
+            pace *= super::spring::SLOW;
+        }
 
         // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
         let mut dir = to.normalize_or(fwd);
