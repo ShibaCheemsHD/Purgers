@@ -112,6 +112,11 @@ pub fn from_args() -> Option<Script> {
         "vista" => vec![32, 60],
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
+        // le animazioni di chi gioca, un filmato per `--nido n`; un fotogramma ogni `--ogni n`
+        "moto" => {
+            let every = a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(10);
+            (30..=330).step_by(every).collect()
+        }
         "angelo" => vec![60, 66, 72, 78],
         // il personaggio: fermo da ogni lato, come si vede in gioco, un ciclo di corsa, di lato, in salto, colpo d'ala,
         // le altre armi, in prima persona
@@ -333,6 +338,7 @@ pub fn plugin(app: &mut App) {
                         | "effetti"
                         | "angelo"
                         | "figura"
+                        | "moto"
                         | "rotture"
                         | "crolli"
                         | "sabbia"
@@ -862,6 +868,67 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 _ => vec3(0.5, 2.4, 1.6),
             };
             l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.98));
+        }
+        "moto" => {
+            let p = &v.sim.players[0];
+            let c = p.prev.lerp(p.pos, v.alpha) + Vec3::Y * 1.15;
+            let every = |n: u32, at: u32| f % n == at;
+            let clip = nest();
+            arm = match clip {
+                1 | 5 => Arm::Boiler,
+                2 | 6 => Arm::Punch,
+                3 => Arm::Scraper,
+                _ => Arm::KIT[(f as usize / 120) % 3],
+            };
+            let mut o = vec3(2.3, 0.35, -2.7);
+            match clip {
+                // cammina, corre, si ferma, torna indietro, di lato
+                0 => {
+                    (mv, sprint) = match f {
+                        30..=119 => (vec2(0.0, 1.0), false),
+                        120..=219 => (vec2(0.0, 1.0), true),
+                        246..=290 => (vec2(0.0, -1.0), false),
+                        291..=330 => (vec2(1.0, 0.0), false),
+                        _ => (Vec2::ZERO, false),
+                    };
+                    o = vec3(3.6, 0.2, -1.3);
+                }
+                // spara, ricarica; in prima persona se 5 o 6
+                1 | 2 | 5 | 6 => {
+                    fire = if arm == Arm::Boiler { (40..110).contains(&f) } else { f < 200 && every(45, 0) };
+                    reload = f == 150 || f == 205;
+                    aim = clip > 2;
+                    if clip == 1 {
+                        o = vec3(-2.3, 0.45, -2.6);
+                    }
+                }
+                3 => {
+                    fire = f < 190 && f > 40;
+                    heavy = (215..260).contains(&f);
+                }
+                // salta, colpo d'ala, tre miracoli
+                4 => {
+                    jump = f == 50;
+                    dash = f == 105;
+                    mv = if (40..130).contains(&f) { vec2(0.0, 1.0) } else { Vec2::ZERO };
+                    halo = f == 150 || f == 210 || f == 270;
+                    let hit = [183, 243, 303].iter().position(|k| *k == f);
+                    (fire, jump, dash) = (hit == Some(0), jump || hit == Some(1), dash || hit == Some(2));
+                    v.sim.players[0].halo.wait = [0.0; 4];
+                    v.sim.players[0].halo.grace = 100.0;
+                }
+                // com'è in gioco, da dietro
+                _ => {
+                    mv = if f % 160 < 110 { vec2(0.0, 1.0) } else { Vec2::ZERO };
+                    sprint = f % 160 > 60;
+                    o = Vec3::ZERO;
+                }
+            }
+            if clip == 5 || clip == 6 {
+                o = Vec3::ZERO;
+            }
+            l.fixed = (o != Vec3::ZERO).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.80));
+            target = c + vec3(0.0, 0.3, -20.0);
         }
         "figura" => {
             let p = &v.sim.players[0];
