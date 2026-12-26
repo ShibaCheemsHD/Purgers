@@ -310,7 +310,7 @@ impl World {
     }
 
     /// Toglie le strutture con cui nasce un mondo.
-    pub(super) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         for p in std::mem::take(&mut self.props) {
             self.phys.remove_collider(p.collider.unwrap());
         }
@@ -337,7 +337,7 @@ impl World {
             let ok = p.x.abs().max(p.z.abs()) < ARENA - 4.0
                 && self.nests.iter().all(|n| n.pure.is_some() || n.inside(p) < -5.0)
                 && self.soil.slope(p).length() < 0.45
-                && !self.props.iter().any(|w| w.probe(p, 2.5, 0.1, 1.2).is_some());
+                && self.props.probe(p, 2.5, 0.1, 1.2).is_none();
             ok.then_some(p)
         })
     }
@@ -362,7 +362,7 @@ impl World {
         }
     }
     fn probe_props(&self, p: Vec3) -> Option<(Vec3, usize)> {
-        self.props.iter().filter_map(|w| w.probe(p, 0.8, 0.1, 1.2)).max_by_key(|h| h.1)
+        self.props.probe(p, 0.8, 0.1, 1.2)
     }
 
     pub(super) fn run_shift(&mut self, inputs: &[Input], out: &mut Out) {

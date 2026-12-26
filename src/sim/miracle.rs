@@ -994,8 +994,6 @@ pub struct Miracles {
     /// Nidi che hanno già lasciato il loro Anello.
     ringed: Vec<usize>,
     relics: Vec<u32>,
-    /// Strutture scavate, coi conti dell'equilibrio ancora da rifare: una per passo.
-    dug: Vec<(u32, Vec3)>,
     /// Quando un'arma ha toccato l'ultima volta ogni nemico.
     armed: BTreeMap<u32, u32>,
 }
@@ -1099,9 +1097,6 @@ fn off(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     (p - ab * (p.dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0)).length()
 }
 
-/// Cubetti oltre i quali una struttura si ricontrolla solo ogni tanto.
-pub(super) const VAST: usize = 40_000;
-
 impl World {
     /// Tutti i nemici vivi, piccoli e grandi.
     pub fn foes(&self) -> Vec<Foe> {
@@ -1192,8 +1187,6 @@ impl World {
         } else if inp.halo && !leaping {
             h.open = Some(0.0);
             busy = true;
-            let at = self.players[i].pos;
-            out.ev.push(Ev::Sound(Snd::Whoosh, at, 0.7));
         }
         if busy {
             (inp.jump, inp.dash) = (false, false);
@@ -1239,10 +1232,6 @@ impl World {
             flock: vec![],
         });
         self.sign(Sign::Cast { player: i, full }, out);
-        out.ev.push(Ev::Sound(Snd::Metal, me, if full { 1.0 } else { 0.5 }));
-        if full {
-            out.ev.push(Ev::Sound(Snd::Bell, me, 0.35));
-        }
     }
 
     /// Un'arma ha toccato questo nemico.
@@ -1291,7 +1280,9 @@ impl World {
         let (d, long) = ((b - a).normalize_or(Vec3::X), a.distance(b));
         let near = [0.5, 1.4].into_iter().flat_map(|up| {
             let o = a + Vec3::Y * up;
-            self.props.iter().filter_map(move |w| super::voxel::raycast_world(&w.body.grid, &w.body.pose, o, d, long))
+            self.props
+                .along(o, d, long)
+                .filter_map(move |(_, w)| super::voxel::raycast_world(&w.body.grid, &w.body.pose, o, d, long))
         });
         let t = near.map(|h| h.t - 0.7).fold(long, f32::min).max(0.0);
         a + d * t
@@ -1358,7 +1349,7 @@ impl World {
     }
     /// Un punto libero vicino a `at`, dove appoggiare qualcosa.
     pub(super) fn clear_spot(&self, at: Vec3) -> Vec3 {
-        let ok = |p: Vec3| !self.props.iter().any(|w| w.probe(p, 0.7, 0.15, 1.6).is_some());
+        let ok = |p: Vec3| self.props.probe(p, 0.7, 0.15, 1.6).is_none();
         (0..24)
             .map(|k| self.soil.on(at + around(k as f32 * 2.4) * 0.75 * (k as f32).sqrt()))
             .find(|p| ok(*p))
@@ -1427,7 +1418,6 @@ impl World {
         self.run_mouths(out);
         self.run_marks(out);
         self.run_giants(out);
-        self.run_dug(out);
         for i in 0..self.nests.len() {
             // l'Anello compare quando l'onda ha finito di portarsi via il nido
             if self.nests[i].pure.is_some_and(|t| t > 5.5) && !self.nests[i].lone() && !self.miracles.ringed.contains(&i) {
@@ -1580,7 +1570,7 @@ impl World {
                 let Some(hit) = self.surface(w, from, r) else { continue };
                 any = true;
                 let push = dir.unwrap_or((flat(hit - at) + Vec3::Y * 0.25).normalize_or(Vec3::Y));
-                self.dig(w, hit, push, &shot, out);
+                self.hit_prop(w, hit, push, &shot, out);
             }
             if any {
                 seen.insert((act, self.props[w].body.id));
@@ -1604,25 +1594,6 @@ impl World {
         self.blast_portals(at, r, &shot, out);
     }
     /// Il punto pieno della struttura `w` più vicino a `at`, entro `r`, guardando a raggiera.
-    /// Un miracolo colpisce la stessa struttura in tanti punti insieme: si scava subito, i conti si fanno dopo.
-    pub(super) fn dig(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
-        let id = self.props[w].body.id;
-        if self.chisel(w, at, dir, shot, out) && self.miracles.dug.iter().all(|d| d.0 != id) {
-            self.miracles.dug.push((id, at));
-        }
-    }
-    fn run_dug(&mut self, out: &mut Out) {
-        let vast = self.tick.is_multiple_of(24);
-        let late = |id: u32| !vast && self.props.iter().any(|p| p.body.id == id && p.body.grid.count > VAST);
-        while let Some(k) = self.miracles.dug.iter().position(|d| !late(d.0)) {
-            let (id, at) = self.miracles.dug.remove(k);
-            if let Some(w) = self.props.iter().position(|p| p.body.id == id) {
-                self.settle(w, at, out);
-                self.wake(at);
-                return;
-            }
-        }
-    }
     fn surface(&self, w: usize, at: Vec3, r: f32) -> Option<Vec3> {
         let b = &self.props[w].body;
         let p = b.pose.inverse_transform_point(at);
@@ -1667,7 +1638,7 @@ impl World {
         for p in spots {
             let on = self.soil.on(p);
             let busy = self.players.iter().any(|q| flat(q.pos - on).length() < 1.5)
-                || self.props.iter().any(|w| w.probe(on, 0.4, 0.2, 1.0).is_some());
+                || self.props.probe(on, 0.4, 0.2, 1.0).is_some();
             if c.blocks >= 6 || busy || (p.y - on.y).abs() > 1.5 {
                 continue;
             }
@@ -1885,7 +1856,7 @@ impl World {
         };
         for (n, (at, a)) in slabs.iter().enumerate() {
             let on = self.soil.on(*at);
-            let busy = self.props.iter().any(|w| w.probe(on, 0.35, 0.2, 1.0).is_some());
+            let busy = self.props.probe(on, 0.35, 0.2, 1.0).is_some();
             if busy || (on.y - self.players[c.who].pos.y).abs() > 3.0 {
                 continue;
             }
@@ -2041,7 +2012,7 @@ impl World {
             for w in (0..self.props.len()).rev() {
                 if let Some(p) = self.surface(w, m.at + Vec3::Y * 0.8, Mouth::WIDE * 0.8) {
                     let shot = Shot { wide: 0.9, power: 7.0, pierce: 4.0, crack: 1.6, ..Element::Rock.shot() };
-                    self.dig(w, p, Vec3::NEG_Y, &shot, out);
+                    self.hit_prop(w, p, Vec3::NEG_Y, &shot, out);
                 }
             }
             // ciò che è rimasto dentro non c'è più
@@ -2074,7 +2045,7 @@ impl World {
             }
             if let Some(p) = self.surface(w, mid + Vec3::Y * 1.6, 5.0) {
                 left -= 1;
-                self.dig(w, p, (mid + Vec3::Y * 4.0 - p).normalize_or(Vec3::Y), &shot, out);
+                self.hit_prop(w, p, (mid + Vec3::Y * 4.0 - p).normalize_or(Vec3::Y), &shot, out);
             }
         }
         self.absorb(out);
@@ -2142,6 +2113,9 @@ impl World {
 
     /// In volo le macerie non si urtano fra loro: si romperebbero in aria e mancherebbero il punto.
     fn shy(&mut self, k: usize, on: bool) {
+        if !self.chunks[k].tips.is_empty() {
+            return; // la carne non urta già niente
+        }
         let with = if on { G_STATIC | G_BODY } else { G_STATIC | G_DEBRIS | G_BODY };
         for c in self.phys.bodies[self.chunks[k].rb].colliders().to_vec() {
             self.phys.colliders[c].set_collision_groups(groups(G_DEBRIS, with));

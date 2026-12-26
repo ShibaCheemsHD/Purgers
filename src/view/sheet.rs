@@ -412,7 +412,7 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 let (halo, jump, wing) =
                     (l.opts.say(super::opts::Do::Halo), l.opts.say(super::opts::Do::Jump), l.opts.say(super::opts::Do::Wing));
                 for (all, what) in [
-                    (vec!["CLIC SIN"], "Spara, o falcia col Raschiatoio"),
+                    (vec!["CLIC SIN"], "Spara. Col Raschiatoio colpisci, o tieni premuto per spingere lo sporco"),
                     (vec!["CLIC DES"], "Mira in prima persona. Col Raschiatoio tieni e rilascia: fa leva"),
                     (vec!["1", "2", "3"], "Caldaia, Punzone, Raschiatoio. Anche con la rotella"),
                     (vec!["1", "2", "3", "4"], "Vicino a un pezzo trovato: in quale cartuccia va"),
@@ -523,8 +523,8 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "3",
                     "Raschiatoio",
                     "Da mischia",
-                    "Falcia ad arco: trancia le zampe e raschia lo sporco.",
-                    "Non finisce mai i colpi. Tieni il clic destro e rilascia: fa leva e scardina.".into(),
+                    "Tre colpi in catena: trancia le zampe e raschia. Tenuto premuto spinge lo sporco in un rotolo, lasciandolo lo lancia.",
+                    "Non finisce mai i colpi. Il clic destro, tenuto e rilasciato, fa leva e scardina.".into(),
                 ),
             ] {
                 let skin = l.skin(Panel::inner());

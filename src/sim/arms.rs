@@ -53,7 +53,7 @@ pub struct Boil {
     hops: u8,
 }
 
-pub const PUNCH: Shot = Shot { radius: 0.27, wide: 0.36, power: 4.6, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
+pub const PUNCH: Shot = Shot { radius: 0.32, wide: 0.42, power: 6.4, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio, e la leva.
 pub const BLADE: Shot = Shot { radius: 0.17, wide: 0.24, power: 2.3, force: 3.6, pierce: 1.5, crack: 0.6, heat: 0.0 };
 /// Quanto forte la lama sposta uno scorticato, in metri al secondo: circa un metro e mezzo.
@@ -228,6 +228,8 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 pub fn reach(q: f32) -> f32 {
     2.8 + 3.0 * q + if q > RED { 3.6 } else { 0.0 }
 }
+/// Lo sfiato in rosso prende anche chi sta di fianco e alle spalle, entro questi metri.
+const ROUND: f32 = 3.8;
 /// Secondi fino al prossimo colpo della Caldaia.
 pub fn cadence(q: f32) -> f32 {
     mix(CADENCE.0, CADENCE.1, q)
@@ -235,9 +237,9 @@ pub fn cadence(q: f32) -> f32 {
 /// Il colpo della Caldaia secondo la pressione. In rosso spinge oltre 3: chi muore così scoppia.
 pub fn steam(q: f32) -> Shot {
     Shot {
-        radius: mix(0.14, 0.18, q),
+        radius: mix(0.14, 0.22, q),
         wide: mix(0.18, 0.27, q),
-        power: mix(2.0, 3.2, q),
+        power: mix(2.0, 4.0, q),
         force: mix(1.6, 3.6, q),
         pierce: mix(1.0, 2.0, q),
         crack: mix(0.34, 0.60, q),
@@ -283,7 +285,7 @@ impl World {
             k.reload -= DT;
             if k.reload <= 0.0 {
                 k.refill(inp.arm);
-                out.ev.push(Ev::Sound(Snd::Metal, p.pos + Vec3::Y, 0.4));
+                out.ev.push(Ev::Sound(Snd::Latch, p.pos + Vec3::Y, 1.0));
             }
             return true;
         }
@@ -314,7 +316,7 @@ impl World {
             }
             Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM && spare > 0 => {
                 k.reload = RELOAD;
-                out.ev.push(Ev::Sound(Snd::Wood, p.pos + Vec3::Y, 0.5));
+                out.ev.push(Ev::Sound(Snd::Drum, p.pos + Vec3::Y, 1.0));
                 true
             }
             Arm::Scraper => {
@@ -378,7 +380,9 @@ impl World {
         let feel = |c: Vec3| {
             let d = flat(c - from);
             let l = d.length();
-            let wide = if l < 1.2 { -0.2 } else { 0.62 };
+            // in rosso esplode anche tutt'attorno: è la via d'uscita quando si è circondati
+            let round = if q > RED { ROUND } else { 0.0 };
+            let wide = if l < round { -1.1 } else if l < 1.2 { -0.2 } else { 0.62 };
             if l > far || c.y > from.y + 2.6 || d.normalize_or(ahead).dot(ahead) < wide {
                 0.0
             } else {
@@ -401,7 +405,7 @@ impl World {
                 let d = (c - o).normalize_or(ahead);
                 if q > RED && let Some((t, bit, ..)) = f.raycast(o, d, far + 1.0) {
                     // cotto da vicino, scottato da lontano
-                    let shot = Shot { radius: 0.24, wide: 0.34, power: 2.0 + 3.0 * k, ..steam(1.0) };
+                    let shot = Shot { radius: 0.36, wide: 0.42, power: 3.0 + 6.0 * k, ..steam(1.0) };
                     f.damage(bit, o + d * t, d, &shot, &mut self.rng, out);
                 }
                 f.toss(away(f.pos) * (3.0 + 5.0 * q) * k + Vec3::Y * (2.0 + 2.2 * q), &mut self.rng, out);
@@ -824,7 +828,7 @@ impl World {
                     let o = a + dir * (c - a).dot(dir);
                     let d = (c - o).normalize_or(dir);
                     if let Some((t, bit, ..)) = f.raycast(o - d * 0.6, d, 2.4) {
-                        let shot = Shot { power: PUNCH.power * 0.7, ..PUNCH };
+                        let shot = Shot { power: PUNCH.power * 0.85, ..PUNCH };
                         f.damage(bit, o + d * (t - 0.6), dir, &shot, &mut self.rng, out);
                         self.touch(self.pack[k].id);
                     }

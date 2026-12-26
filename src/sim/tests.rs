@@ -18,6 +18,8 @@ fn check(w: &World) {
         // e una gola ha il pozzo sotto terra: lì aspetta il bolo, e lì resta ciò che avanza di una morta
         let rising = rising
             || w.nests.iter().flat_map(|n| &n.throats).any(|t| t.prop == b.id || t.bodies().any(|q| q.id == b.id));
+        // un Rigattiere addossato alla parete di un nido ci affonda una spalla: conta dove posa i piedi
+        let leaning = w.hoard.iter().any(|h| h.pos.y > w.soil.at(h.pos) - 1.0 && h.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
         // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
         // entro mezzo metro.
@@ -28,7 +30,7 @@ fn check(w: &World) {
         let whose = w.hoard.iter().find(|h| h.bodies().any(|q| q.id == b.id));
         let low = whose.map_or(low, |h| low.min(w.soil.at(h.pos)));
         assert!(
-            c.y > low - 2.5 || rising || b.grid.count == 0,
+            c.y > low - 2.5 || rising || leaning || b.grid.count == 0,
             "pezzo caduto nel vuoto: {c}, terreno {low}, materia {}, {} cubetti",
             b.grid.main(),
             b.grid.count
@@ -1013,16 +1015,14 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     let k = &w.players[0].kit;
     println!("CALDAIA dopo 4 s: pressione {:.2}, colpi {}", k.press, k.tank);
     assert!(k.press > 0.85 && k.tank < arms::TANK - 30 && k.tank > 0);
-    // in rosso la vampata cuoce le pulci e ribalta gli scorticati, dietro non succede niente
+    // in rosso la vampata cuoce pulci e scorticati, anche alle spalle se sono vicini; più in là dietro non arriva
     w.spawn_flea(vec3(0.5, 0.0, -2.0), 0.0, Mode::Dummy);
-    w.spawn_flea(vec3(0.0, 0.0, 2.5), 0.0, Mode::Dummy);
+    w.spawn_flea(vec3(0.0, 0.0, 5.0), 0.0, Mode::Dummy);
     w.spawn_flayed(vec3(-0.6, 0.0, -3.0), 0.0, Mode::Dummy);
-    let z = w.pack[0].pos.z;
     steps(&mut w, Input { reload: true, ..inp }, 1);
     assert_eq!(w.fleas.len(), 1);
     steps(&mut w, inp, 40);
-    println!("CALDAIA lo sfiato sposta lo scorticato di {:.1} m", z - w.pack[0].pos.z);
-    assert!(z - w.pack[0].pos.z > 1.5);
+    assert!(w.pack.is_empty(), "lo scorticato davanti alla vampata è cotto");
     assert!(w.players[0].kit.reload > 0.0);
     steps(&mut w, inp, 90);
     assert!(w.players[0].kit.tank == arms::TANK && w.players[0].kit.press == 0.0);
@@ -1338,10 +1338,11 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 6, 0), (throat::PLAIN, 0, 3), (throat::GREAT, 0, 6)] {
+    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 4, 2), (throat::GREAT, 9, 3)] {
         let mut w = gorge(size);
         let mut t = 0.0;
-        while w.nests[0].throats[0].sent < 3 && t < 30.0 {
+        let most = w.nests[0].throats[0].litter().0 as usize;
+        while w.nests[0].throats[0].sent < most && t < 30.0 {
             w.step(&[idle()]);
             t += DT;
         }
@@ -1459,7 +1460,7 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
     assert!(w.nests[0].awake && (1..10).contains(&up));
-    assert!(w.fleas.len() <= throat::MAX_FLEAS && (4..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
+    assert!(w.fleas.len() <= throat::MAX_FLEAS && (3..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 
@@ -2196,6 +2197,43 @@ fn miracoli_i_pezzi_trovati_si_montano() {
     assert!(w.miracles.finds.is_empty());
 }
 
+/// Qualunque zona esca, il primo attacco sta a pochi passi da dove si atterra.
+#[test]
+fn zona_il_primo_punto_di_interesse_sta_vicino() {
+    for seed in 1..=60 {
+        let z = super::shift::Zone::roll(seed);
+        let near = z.yards.iter().map(|y| y.0.distance(z.land)).fold(f32::MAX, f32::min);
+        assert!(near < 60.0, "zona {seed}: {near:.0} m");
+    }
+}
+
+/// Un Rigattiere accostato a una parete di terra se ne scosta: niente spalle infilate dentro.
+#[test]
+fn rigattiere_sta_fuori_dalle_pareti() {
+    let mut w = World::new(1);
+    let (at, r) = (bevy::math::vec2(30.0, 0.0), 9.0);
+    w.soil.dig(&[super::soil::Dig::Room { at, r, deep: 6.0 }], |_| true);
+    for k in 0..4 {
+        let turn = k as f32 * 1.57;
+        // il punto più vicino alla parete dove si sta ancora in piedi
+        let out = bevy::math::Quat::from_rotation_y(turn) * Vec3::X;
+        let foot = |d: f32| vec3(at.x, 0.0, at.y) + out * d;
+        let edge = (0..90).map(|i| i as f32 * 0.1).find(|d| w.soil.slope(foot(*d)).length() > 0.6).unwrap();
+        w.hoard.clear();
+        w.spawn_hoarder(foot(edge - 0.2), turn, Mode::Dummy);
+        let deepest = |w: &World| {
+            let mid = w.hoard[0].bodies().map(|b| b.pose.transform_point(b.grid.centroid()));
+            mid.map(|c| w.soil.at(c) - c.y).fold(f32::MIN, f32::max)
+        };
+        run(&mut w, 0.1);
+        let was = deepest(&w);
+        run(&mut w, 2.0);
+        let now = deepest(&w);
+        println!("PARETE {k}: il pezzo più dentro da {was:.2} a {now:.2} m sotto la terra");
+        assert!(now < 0.15, "{now}");
+    }
+}
+
 #[test]
 fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     let quit = std::sync::atomic::AtomicBool::new(false);
@@ -2469,6 +2507,33 @@ fn misura_difese_e_movimenti() {
     });
 }
 
+/// Qualunque materia si prenda a colpi, non devono restare né lamelle attaccate né briciole a terra.
+#[test]
+fn niente_rimasugli_attaccati_o_a_terra() {
+    for m in [mat::STONE, mat::CONCRETE, mat::WOOD, mat::GLASS, mat::BONE, mat::FLESH, mat::SALT] {
+        let mut w = solo(prop::sample(m).1);
+        w.chunks.clear();
+        let (at, high) = {
+            let b = &w.props[0].body;
+            (b.pose.translation, b.grid.dims.y as f32 * b.grid.size)
+        };
+        let mut r = Rng::new(5 + m as u64);
+        for _ in 0..30 {
+            let p = at + vec3(r.s() * 0.4, (0.1 + 0.8 * r.f()) * high, r.s() * 0.3);
+            hit(&mut w, p, Vec3::NEG_Z, &arms::PUNCH);
+            for _ in 0..6 {
+                w.step(&[Input::default()]);
+            }
+        }
+        assert!(w.props[0].body.grid.scraps(SCRAP).is_empty(), "attaccati, materia {m}");
+        for _ in 0..60 * 12 {
+            w.step(&[Input::default()]);
+        }
+        let small = w.chunks.iter().filter(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) < SCRAP).count();
+        assert_eq!(small, 0, "a terra, materia {m}");
+    }
+}
+
 /// Per guardare: la mappa delle strade di un nido, una lettera ogni due metri.
 #[test]
 #[ignore]
@@ -2477,7 +2542,7 @@ fn vedi_strade() {
         let mut w = nest(kind);
         let door = w.doorstep(0).0;
         for bare in [true, false] {
-            let none = vec![];
+            let none = super::site::Props::default();
             w.paths.update([door].into_iter(), if bare { &none } else { &w.props }, 0);
             println!("{kind:?} porta {door} senza strutture {bare}");
             let r = w.nests[0].reach as i32 / 2 + 2;
@@ -3099,6 +3164,45 @@ fn sporco_senza_rimasugli() {
     assert!(least as f32 * nest::CELL * nest::CELL > 1.4);
 }
 
+/// Trenta nemici in un nido grande, con chi gioca in mezzo: quanto costa un passo. `cargo test --release trenta -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn misura_trenta_nemici() {
+    for many in [0usize, 10, 30, 60] {
+        let mut w = nest(Kind::Womb);
+        let p = w.nests[0].plan.rooms[4].at;
+        w.players[0].pos = w.soil.on(vec3(p.x, 0.0, p.y));
+        let mut all = vec![];
+        let mut most = 0;
+        for k in 0..1200 {
+            w.players[0].hp = 100.0;
+            // chi muore viene rimpiazzato, così il numero resta quello
+            while w.pack.len() + w.fleas.len() + w.hoard.len() < many {
+                let n = w.pack.len() + w.fleas.len() + w.hoard.len();
+                let a = (n * 7 + k) as f32 * 0.61;
+                let at = w.soil.on(w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * (6.0 + (n % 5) as f32));
+                match n % 15 {
+                    0 => w.spawn_hoarder(at, 0.0, Mode::Fight),
+                    1..=4 => w.spawn_flayed(at, 0.0, Mode::Fight),
+                    _ => _ = w.spawn_flea(at, 0.0, Mode::Fight),
+                }
+            }
+            let mut i = idle();
+            (i.fire, i.yaw) = (k % 60 < 30, k as f32 * 0.01);
+            let t = std::time::Instant::now();
+            w.step(&[i]);
+            all.push(t.elapsed().as_secs_f32() * 1e3);
+            w.ev.clear();
+            most = most.max(w.pack.len() + w.fleas.len() + w.hoard.len());
+        }
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        all.sort_by(f32::total_cmp);
+        println!(
+            "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
+            all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
+        );
+    }
+}
 // ------------------------------------------------------------------ folle da 20 e 30 nemici
 
 /// Quanto pesano e come vanno gli scontri con gruppi molto grandi.
@@ -3436,4 +3540,25 @@ fn caldaia_in_rosso_scoppi_a_catena() {
     println!("MUNIZIONI scoppi: restano {cold} a freddo, {hot} in rosso");
     assert_eq!(cold, 4, "a freddo ne muore una");
     assert_eq!(hot, 1, "in rosso resta solo quella lontana");
+}
+
+/// Circondati da scorticati, lo sfiato in rosso apre il cerchio; a freddo li spinge soltanto.
+#[test]
+fn caldaia_lo_sfiato_in_rosso_rompe_il_cerchio() {
+    let left = |press: f32| {
+        let (mut w, inp) = armed(Arm::Boiler);
+        for k in 0..8 {
+            let a = k as f32 * TAU / 8.0;
+            w.spawn_flayed(vec3(a.sin(), 0.0, a.cos()) * 2.4, a, Mode::Dummy);
+        }
+        w.players[0].kit.press = press;
+        w.players[0].kit.tank = 20;
+        w.step(&[Input { reload: true, ..inp }]);
+        steps(&mut w, inp, 30);
+        w.pack.iter().filter(|f| f.alive).count()
+    };
+    let (cold, hot) = (left(0.4), left(1.0));
+    println!("MUNIZIONI sfiato: di 8 scorticati attorno ne restano {cold} a freddo, {hot} in rosso");
+    assert_eq!(cold, 8);
+    assert!(hot <= 3, "ne restano {hot}");
 }
