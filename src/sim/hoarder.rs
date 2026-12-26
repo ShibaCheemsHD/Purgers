@@ -558,7 +558,7 @@ impl Hoarder {
         self.t = 0.0;
     }
     fn say(&self, out: &mut Out, s: &str) {
-        out.ev.push(Ev::Label(s.into()));
+        out.ev.push(Ev::Note(s.into()));
     }
     fn stand(&self, k: usize) -> Vec3 {
         self.pos + Quat::from_rotation_y(self.yaw) * rest(k)

@@ -154,7 +154,10 @@ pub enum Ev {
         hit: bool,
     },
     Sound(Snd, Vec3, f32),
+    /// Un avviso per chi gioca.
     Label(String),
+    /// Che cosa è successo a un nemico preciso: interessa solo nel campo prova.
+    Note(String),
     Severed(Vec3),
     Burst(Vec3),
     Died(Vec3, bool),
@@ -368,6 +371,8 @@ pub struct Player {
     pub cd: f32,
     pub hp: f32,
     pub since_hurt: f32,
+    /// Verso dove sta chi l'ha colpito per ultimo, in piano; zero se non si sa.
+    pub bite: Vec3,
     pub grounded: bool,
     /// Sta scendendo dal deposito: toccando terra fa un cratere.
     pub drop: bool,
@@ -493,6 +498,7 @@ impl World {
                     cd: 0.0,
                     hp: 100.0,
                     since_hurt: 99.0,
+                    bite: Vec3::ZERO,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -666,6 +672,7 @@ impl World {
             }
             p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
             p.since_hurt = 0.0;
+            p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
         }
@@ -1412,6 +1419,7 @@ impl World {
                 p.vel += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
                 p.grounded = false;
                 p.since_hurt = 0.0;
+                p.bite = (-d).with_y(0.0).normalize_or_zero();
                 out.ev.push(Ev::Hurt);
             }
         }

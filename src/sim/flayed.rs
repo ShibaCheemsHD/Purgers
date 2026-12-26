@@ -525,7 +525,7 @@ impl Flayed {
     }
     fn say(&mut self, out: &mut Out, s: &str) {
         self.last = s.to_string();
-        out.ev.push(Ev::Label(s.to_string()));
+        out.ev.push(Ev::Note(s.to_string()));
     }
     /// Dove vorrebbe appoggiare la zampa `k`.
     fn rest(&self, k: usize) -> Vec3 {

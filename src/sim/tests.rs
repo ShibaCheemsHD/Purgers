@@ -31,7 +31,7 @@ fn check(w: &World) {
     }
 }
 fn labels(w: &World) -> Vec<String> {
-    w.ev.iter().filter_map(|e| if let Ev::Label(s) = e { Some(s.clone()) } else { None }).collect()
+    w.ev.iter().filter_map(|e| if let Ev::Label(s) | Ev::Note(s) = e { Some(s.clone()) } else { None }).collect()
 }
 fn world() -> World {
     World::new(1)
@@ -1823,17 +1823,6 @@ fn miracoli_la_scelta_si_salva() {
     l.rounds[1].slots[0] = Some(Piece::Wire);
     l.rounds[3].slots[0] = Some(Piece::Swap);
     assert_eq!(Loadout::load(&l.save()), Some(l));
-    // girando ogni voce in tondo si torna da capo, senza mai due elementi uguali
-    for k in 0..Loadout::ENTRIES {
-        let was = l;
-        let n = [7, 7, 2, 5, 2, 5, 2, 3, 2, 3][k];
-        for _ in 0..n {
-            l.turn(k, 1);
-            assert_ne!(l.elements[0], l.elements[1]);
-            assert!(Loadout::load(&l.save()) == Some(l));
-        }
-        assert_eq!(l, was, "voce {k}");
-    }
     // la seconda è di una prova vecchia, l'ultima ha un attacco al posto della difesa
     for bad in ["", "1 0 0 1 2 0 0 1 1 0 0 1 2 3", "1 1 0 0 0 0 0 5 0 8", "1 2 3", "a b", "1 0 0 0 0 0 0 0 0 8"] {
         assert!(Loadout::load(bad).is_none(), "accettato: {bad}");

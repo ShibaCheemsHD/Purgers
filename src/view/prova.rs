@@ -1,6 +1,6 @@
 //! Prove automatiche con immagini: `purgers --prova gamba cartella`.
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
-use super::flow::{Flow, Stage};
+use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
@@ -24,7 +24,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 8] = ["giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
+const GAME: [&str; 10] =
+    ["giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto", "schermate", "interfaccia"];
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
@@ -172,6 +173,10 @@ pub fn from_args() -> Option<Script> {
         // un miracolo, scelto con `--nido n`: l'aureola che si stringe, il lancio, ciò che resta
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
+        // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
+        "schermate" => (0..SHEETS.len() as u32).map(|k| 58 + 20 * k).collect(),
+        // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
+        "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
         _ => vec![30],
     };
@@ -373,9 +378,24 @@ fn place(sim: &Sim, n: usize, k: usize) -> Vec3 {
     vec3(p.x, 0.0, p.y)
 }
 
+/// I fogli della scena `schermate`, con la voce scelta e il posto del banco.
+const SHEETS: [(Sheet, usize, usize); 12] = [
+    (Sheet::Main, 0, 2),
+    (Sheet::Options, 1, 2),
+    (Sheet::Keys, 4, 2),
+    (Sheet::Table, 1, 2),
+    (Sheet::Rack, 0, 2),
+    (Sheet::Altar, 11, 2),
+    (Sheet::Altar, 9, 5),
+    (Sheet::Altar, 8, 0),
+    (Sheet::Pause, 2, 2),
+    (Sheet::Sure(Ask::Leave), 0, 2),
+    (Sheet::Sure(Ask::Reset), 1, 2),
+    (Sheet::Report, 0, 2),
+];
+
 /// Copioni che passano dal menu al deposito alla zona.
 fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
-    use super::flow::Sheet;
     let still = |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
     l.cmd = Input::default();
     if name == "menu" {
@@ -388,6 +408,38 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             158 => flow.open(Sheet::Pause),
             _ => {}
+        }
+        return;
+    }
+    if name == "schermate" {
+        let Some(&(sheet, pick, slot)) = f.checked_sub(40).and_then(|g| SHEETS.get(g as usize / 20)) else { return };
+        if f % 20 == 0 {
+            use crate::sim::nest::Kind;
+            use crate::sim::shift::End;
+            let stage = match sheet {
+                Sheet::Main | Sheet::Options | Sheet::Keys => Stage::Menu,
+                Sheet::Pause | Sheet::Sure(_) => Stage::Shift,
+                Sheet::Report => Stage::Over,
+                _ => Stage::Depot,
+            };
+            if stage != flow.stage {
+                flow.go(stage);
+            }
+            flow.slot = slot;
+            flow.tally = Some(Tally {
+                end: End::Left,
+                pure: 2,
+                nests: vec![(Kind::Womb, true), (Kind::Ossuary, true), (Kind::Crypt, false), (Kind::Ossuary, false)],
+                flayed: 143,
+                fleas: 512,
+                hoard: 6,
+                spent: 1,
+                time: 1457.0,
+            });
+            flow.open(sheet);
+        }
+        if f % 20 == 2 {
+            flow.pick = pick;
         }
         return;
     }
@@ -471,6 +523,48 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             (l.yaw, l.pitch, l.arm, l.cmd) = (inp.yaw, inp.pitch, inp.arm, inp);
             l.jump |= inp.jump;
         }
+        "interfaccia" => {
+            let to = v.sim.nests[0].at - v.sim.players[0].pos;
+            l.yaw = (-to.x).atan2(-to.z);
+            l.pitch = if v.sim.players[0].drop { -0.75 } else { -0.05 };
+            let put = |v: &mut View, p: Vec3| {
+                let w = &mut v.sim.players[0];
+                (w.pos, w.prev, w.drop, w.vel) = (p, p, false, Vec3::ZERO);
+            };
+            match f {
+                260 => {
+                    let c = on(v, zone.lift);
+                    put(v, c + vec3(3.4, 0.0, 0.0));
+                }
+                270 => l.hand = true,
+                330 => {
+                    let (at, _) = v.sim.doorstep(0);
+                    put(v, at);
+                }
+                385 => {
+                    let p = v.sim.players[0].pos;
+                    for k in 0..4 {
+                        let a = k as f32 * 1.6;
+                        v.sim.spawn_flayed(p + vec3(a.sin(), 0.0, a.cos()) * 3.0, a, Mode::Fight);
+                    }
+                }
+                425 => l.map = true,
+                442 => l.map = false,
+                443..=470 => {
+                    let w = &mut v.sim.players[0];
+                    (w.hp, w.kit.tank) = (17.0, 6);
+                }
+                480 => l.cmd.halo = true,
+                515 => {
+                    v.sim.players[0].hp = 100.0;
+                    if let Some(at) = v.sim.miracles.finds.first().map(|g| g.at) {
+                        put(v, at + vec3(0.8, 0.0, 0.0));
+                    }
+                }
+                540 => v.sim.players[0].hp = 0.0,
+                _ => {}
+            }
+        }
         _ => {
             use crate::sim::shift::{End, Phase};
             let c = on(v, zone.lift);
@@ -510,12 +604,11 @@ fn rounds(
     mut flow: ResMut<Flow>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
-    mut was: Local<Option<(Stage, super::flow::Sheet)>>,
+    mut was: Local<Option<(Stage, Sheet)>>,
     mut count: Local<u32>,
     mut since: Local<u32>,
     clock: Res<Time<Real>>,
 ) {
-    use super::flow::Sheet;
     use crate::sim::depot;
     use crate::sim::shift::{End, Phase};
     if s.name != "giri" {
@@ -543,8 +636,13 @@ fn rounds(
         }
         (Stage::Shift, Sheet::None) if flow.t > 4.0 && *count == 1 => keys.press(KeyCode::Escape),
         (Stage::Shift, Sheet::Pause) => match s.frame - *since {
-            12 | 24 => keys.press(KeyCode::ArrowDown),
-            36 => keys.press(KeyCode::Enter),
+            12 | 24 | 36 => keys.press(KeyCode::ArrowDown),
+            48 => keys.press(KeyCode::Enter),
+            _ => {}
+        },
+        (Stage::Shift, Sheet::Sure(_)) => match s.frame - *since {
+            12 => keys.press(KeyCode::ArrowRight),
+            24 => keys.press(KeyCode::Enter),
             _ => {}
         },
         (Stage::Shift, Sheet::None) if flow.t > 4.0 => v.sim.shift.as_mut().unwrap().phase = Phase::Done(End::Lost),
