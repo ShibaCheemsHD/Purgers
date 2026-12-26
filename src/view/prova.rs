@@ -858,6 +858,12 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 all.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
             };
             target = near(&v).unwrap_or(vec3(0.0, 0.8, -4.0));
+            // basso e di lato: si vedono chi colpisce e chi viene colpito
+            l.fixed = Some(match f {
+                ..=110 => (Transform::from_xyz(3.1, 1.15, 3.2).looking_at(vec3(-0.3, 0.75, 4.9), Vec3::Y), 0.90),
+                111..=290 => (Transform::from_xyz(2.9, 1.35, 4.6).looking_at(vec3(-0.4, 0.75, -1.6), Vec3::Y), 0.85),
+                _ => (Transform::from_xyz(-3.6, 1.3, 4.2).looking_at(vec3(0.2, 0.8, -1.4), Vec3::Y), 0.85),
+            });
             arm = match f {
                 ..=110 => Arm::Scraper,
                 111..=290 => Arm::Boiler,

@@ -225,7 +225,6 @@ impl Plugin for ViewPlugin {
                 rite::setup,
                 nest::setup,
                 miracle::setup,
-                tools::setup,
                 sound::setup,
                 hud::setup,
                 flow::setup,

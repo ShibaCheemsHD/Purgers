@@ -1,13 +1,10 @@
 //! Le armi in mano: forme precise, e la scia della lama.
-use super::skin::{Plain, veil};
+use super::burst::{Card, Cloud, Kind};
 use super::{Look, View};
 use crate::sim::Arm;
 use crate::sim::arms::{CHARGE, LUNGE, SWING};
 use crate::sim::model::{add, both, bx, cap, disc, groove, hoop, tube};
 use crate::sim::voxel::{Grid, mat};
-use bevy::asset::RenderAssetUsages;
-use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 /// A quale arma appartiene un modello: si vede solo quella in pugno.
@@ -260,68 +257,41 @@ pub fn stance(k: &crate::sim::arms::Kit, pitch: f32) -> (f32, f32, f32, f32) {
     }
 }
 
-/// La scia bianca dietro la lama.
-#[derive(Component)]
-pub struct Trail;
-
-pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: ResMut<Assets<Plain>>) {
-    // falce che si assottiglia: angolo da 0 a -1,3 rad dietro il filo
-    let (mut pos, mut col, mut idx) = (vec![], vec![], vec![]);
-    let n = 24u32;
-    for i in 0..=n {
-        let u = i as f32 / n as f32;
-        let a = -1.25 * u;
-        let d = vec3(-a.sin(), 0.0, -a.cos());
-        for r in [2.75, 2.75 - 1.05 * (1.0 - u).powf(0.8)] {
-            pos.push((d * r * 0.92).to_array());
-            col.push([1.0, 1.0, 1.0, 0.75 * (1.0 - u).powf(1.3)]);
-        }
-        if i < n {
-            let k = i * 2;
-            idx.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
-        }
-    }
-    let up = vec![[0.0, 1.0, 0.0]; pos.len()];
-    let uv = vec![[0.0, 0.0]; pos.len()];
-    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_indices(Indices::U32(idx));
-    let look = veil(StandardMaterial {
-        base_color: Color::linear_rgba(1.5, 1.35, 1.05, 1.0),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    cmd.spawn((
-        Trail,
-        Mesh3d(meshes.add(mesh)),
-        MeshMaterial3d(plain.add(look)),
-        NotShadowCaster,
-        Transform::default(),
-        Visibility::Hidden,
-    ));
-}
-
-pub fn trail(view: Res<View>, look: Res<Look>, t: Single<(&mut Transform, &mut Visibility), With<Trail>>) {
-    let (mut t, mut v) = t.into_inner();
+/// La scia dietro la lama: un ventaglio di foglietti, acceso sul filo e consumato verso la coda.
+pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
     let p = &view.sim.players[0];
-    let live = p.kit.swing.as_ref().filter(|s| !s.heavy && (0.12..0.33).contains(&s.t));
-    *v = if live.is_some() { Visibility::Visible } else { Visibility::Hidden };
-    let Some(s) = live else { return };
+    let Some(s) = p.kit.swing.as_ref().filter(|s| !s.heavy && (0.12..0.36).contains(&s.t)) else { return };
     let u = ((s.t - 0.10) / 0.17).min(1.0);
-    let a = s.side * 1.25 * (1.0 - 2.0 * u);
-    let fade = 1.0 - ((s.t - 0.27) / 0.06).clamp(0.0, 1.0);
-    t.translation = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.05;
-    // la scia sta sul piano in cui si guarda; dall'altro lato è la stessa, ribaltata
-    t.rotation = Quat::from_rotation_y(look.yaw)
+    let lead = s.side * 1.25 * (1.0 - 2.0 * u);
+    // finito il colpo la coda raggiunge la lama
+    let late = ((s.t - 0.27) / 0.09).clamp(0.0, 1.0);
+    let at = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.05;
+    let turn = Quat::from_rotation_y(look.yaw)
         * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
-        * Quat::from_rotation_y(-a);
-    t.scale = vec3(s.side, 1.0, 1.0) * (0.9 + 0.1 * fade);
+        * Quat::from_rotation_y(-lead);
+    const N: usize = 16;
+    // quanto è lunga la coda, e un punto lungo il giro
+    let long = 1.65 * (u * 1.6).min(1.0);
+    let on = |k: f32, r: f32| {
+        let a = -long * k;
+        at + turn * vec3(-a.sin() * s.side * r, 0.0, -a.cos() * r)
+    };
+    for k in 0..N {
+        let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
+        let (inner, outer) = (1.35, 2.58);
+        let (p, q) = ((on(a, outer) + on(b, outer)) * 0.5, (on(a, inner) + on(b, inner)) * 0.5);
+        cloud.cards.push(Card {
+            kind: Kind::Slash,
+            at: (p + q) * 0.5,
+            // larga quanto l'arco esterno: verso il centro i foglietti si sovrappongono dove sono già spenti
+            x: (on(b, outer) - on(a, outer)) * 0.5,
+            y: (p - q) * 0.5,
+            color: vec4(2.6, 2.2, 1.6, 1.0 - late),
+            age: a,
+            heat: b,
+            seed: s.side * 0.25 + 0.5,
+        });
+    }
 }
 
 #[test]

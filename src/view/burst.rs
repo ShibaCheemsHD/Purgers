@@ -49,6 +49,8 @@ pub enum Kind {
     Gust,
     /// Tromba d'aria, x va dal basso in alto; col seme sopra 0,5 è un tubo dritto.
     Twist,
+    /// Un pezzo della scia di una lama: y va dal centro del giro al filo, `age` e `heat` da dove a dove nella coda.
+    Slash,
 }
 
 /// Come sta girato.

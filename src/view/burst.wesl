@@ -273,6 +273,19 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let alpha = max(f * 0.80, b) * ends * in.color.a;
             o = vec4<f32>(mix(c * lit, ink, line * 0.75) * alpha, alpha);
         }
+        case 16: { // scia della lama
+            let t = mix(age, extra, uv.x * 0.5 + 0.5);
+            let r = uv.y * 0.5 + 0.5;
+            // più ci si allontana dal filo più la scia si assottiglia e si strappa in fili
+            let low = mix(0.10, 0.93, pow(t, 0.7));
+            let wire = soft(vec2<f32>(r * 26.0, t * 2.2 + seed * 40.0)) * 0.6 + soft(vec2<f32>(r * 61.0, t * 3.0)) * 0.4;
+            let body = smoothstep(low, 1.0, r) * smoothstep(1.0, 0.985, r);
+            let torn = smoothstep(t * 0.75, t * 0.75 + 0.22, wire);
+            let k = body * torn * (1.0 - t) * in.color.a;
+            let edge = smoothstep(0.90, 0.965, r) * smoothstep(1.0, 0.985, r) * pow(1.0 - t, 1.5) * in.color.a;
+            glow = c * (k * 0.42 + edge * 0.9);
+            o = vec4<f32>(0.0, 0.0, 0.0, min(k * 0.35 + edge * 0.4, 0.8));
+        }
         default: { // vento
             let x = (uv.x + 1.0) * extra * 0.5;
             let n = fbm(vec2<f32>(x * 0.35 - globals.time * 7.0, uv.y * 3.5 + seed * 40.0));
