@@ -593,11 +593,12 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 }
                 425 => l.map = true,
                 442 => l.map = false,
-                443..=470 => {
+                443..=479 => {
                     let w = &mut v.sim.players[0];
                     (w.hp, w.kit.tank) = (17.0, 6);
                 }
                 480 => l.cmd.halo = true,
+                481..=514 => v.sim.players[0].hp = 60.0,
                 515 => {
                     v.sim.players[0].hp = 100.0;
                     if let Some(at) = v.sim.miracles.finds.first().map(|g| g.at) {

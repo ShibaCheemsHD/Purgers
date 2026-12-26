@@ -803,10 +803,10 @@ pub fn update(
     let fight = live && matches!(flow.stage, Stage::Shift | Stage::Range);
     let map = look.map && live && flow.stage == Stage::Shift;
     c.show(Tag::Fight, fight && down.is_none() && !riding && !map);
-    c.show(Tag::Goal, live && !map);
+    c.show(Tag::Goal, live && !map && down.is_none());
     c.show(Tag::Drill, live && flow.stage == Stage::Range);
-    c.show(Tag::Edges, fight);
-    c.show(Tag::Map, map);
+    c.show(Tag::Edges, fight && down.is_none());
+    c.show(Tag::Map, map && down.is_none());
     c.show(Tag::Down, live && down.is_some());
     c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4);
 
@@ -1157,7 +1157,7 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         c.icon(Tag::NestIcon, n.kind.icon(), chart::FOUL);
         c.say(Tag::NestName, nest_name(n), BONE);
         let say =
-            if alive > 0 { format!("Abbatti i telai: ne restano {alive} su {all}") } else { "Telai abbattuti".into() };
+            if alive > 0 { format!("Spezza le gole: ne restano {alive} su {all}") } else { "Gole spezzate".into() };
         c.say(Tag::Brood, say, if alive > 0 { BONE } else { COLD });
         c.skin(Tag::BroodBar, |s| (s.dial.y, s.more.x) = (alive as f32 / all.max(1) as f32, all as f32));
         let left = n.filth.left();
