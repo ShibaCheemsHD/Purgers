@@ -6,11 +6,11 @@ use super::style::{self, Beacon, COLD, Kit, WARM};
 use super::{Look, Mats, View, mesh, skin, tools};
 use crate::sim::depot::{self, HALF, HATCH, HATCH_R, Stop, TABLE};
 use crate::sim::nest::Kind;
+use crate::sim::outpost::Spot;
 use crate::sim::shift::{DECK, Phase, Zone};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{Grid, hash3, mat};
-use crate::sim::outpost::Spot;
-use crate::sim::{ARENA, Arm};
+use crate::sim::{ARENA, Arm, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -120,8 +120,10 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
             });
             // sono centinaia: da pieni pesano più dei nidi, e da qualche metro la versione ridotta è identica
             mesh::build(&g, false).map(|m| {
-                let [_, near, far, _] = super::thin::thin(&m, g.size);
-                [Some(m), near, far].map(|m| m.map(|m| meshes.add(m)))
+                let less = super::thin::thin(&m, g.size).map(|m| m.map(|m| meshes.add(m)));
+                let all = std::iter::once(Some(meshes.add(m))).chain(less);
+                let all = super::thin::Coat(std::array::from_fn(|k| all.clone().nth(k).flatten()));
+                [0, 2, 3].map(|k| all.at(k))
             })
         })
         .collect();
@@ -137,7 +139,7 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
         let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * TAU));
         for (m, (from, to)) in m.iter().zip([(0.0, 9.0), (9.0, 26.0), (26.0, 110.0)]) {
             let skin = MeshMaterial3d(mats.0.clone());
-            let mut e = cmd.spawn((Scene, Mesh3d(m.clone().unwrap()), skin, super::between(from, to), at));
+            let mut e = cmd.spawn((Scene, Mesh3d(m.clone()), skin, super::between(from, to), at));
             if from > 9.0 {
                 e.insert(NotShadowCaster);
             }

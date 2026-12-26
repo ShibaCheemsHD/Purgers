@@ -952,7 +952,7 @@ impl World {
             let d = mid - f.center();
             let l = d.length();
             if l < 0.9 {
-                f.die(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
+                f.pulp(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
             } else if l < 5.5 {
                 f.pos += flat(d) / l * 5.5 * pull * (1.0 - l / 5.5) * DT;
             }
@@ -1017,7 +1017,7 @@ impl World {
             let l = d.length();
             let dir = (d + Vec3::Y * 0.3).normalize_or(Vec3::Y);
             if l < 2.3 {
-                f.die(dir, shot.force * (1.0 - l / 3.5), &mut self.rng, out);
+                f.pulp(dir, shot.force * (1.0 - l / 3.5), &mut self.rng, out);
             } else if l < 4.5 && !f.held() {
                 let k = 1.0 - l / 4.5;
                 f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 7.0 * k) + Vec3::Y * (2.5 + 4.0 * k), &mut self.rng);
@@ -1044,7 +1044,8 @@ impl World {
     pub(super) fn blaze_swarm(&mut self, out: &mut Out) -> Vec<(u32, Vec<Vec3>)> {
         let mut hot = vec![];
         let lit: Vec<Vec3> = self.fleas.iter().filter(|f| f.burning).map(|f| f.center()).collect();
-        for f in &mut self.fleas {
+        let t = self.tick;
+        for f in self.fleas.iter_mut().filter(|f| super::turn(f.id, t)) {
             if f.burning {
                 hot.push((f.id, vec![f.center()]));
                 f.scorch(DT * 6.0, &mut self.rng, out);
@@ -1052,11 +1053,11 @@ impl World {
                 f.ignite(out);
             }
         }
-        for p in self.portals.iter_mut().filter(|p| p.alive && p.body.grid.burning()) {
+        for p in self.portals.iter_mut().filter(|p| p.alive && p.body.grid.burning() && super::turn(p.body.id, t)) {
             let (flames, eaten) = p.body.grid.burn(DT * 6.0, 0.25);
             let pose = p.body.pose;
             hot.push((p.body.id, flames.iter().take(4).map(|l| pose.transform_point(*l)).collect()));
-            if eaten && self.tick % 24 == 0 {
+            if eaten && (t + p.body.id) % 24 == 0 {
                 p.body.grid.rev += 1;
                 p.shed(Vec3::NEG_Y, 0.5, out);
             }

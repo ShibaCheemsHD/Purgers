@@ -84,19 +84,19 @@ impl Day {
     /// Come si dice a chi gioca.
     pub fn name(&self) -> String {
         let hour = match self.hour {
-            Dawn => "Alba",
-            Morning => "Mattina",
-            Noon => "Pomeriggio",
-            Sunset => "Tramonto",
-            Night => "Notte",
+            Dawn => "alba",
+            Morning => "mattina",
+            Noon => "pomeriggio",
+            Sunset => "tramonto",
+            Night => "notte",
         };
         let weather = match self.weather {
-            Clear => "sereno",
-            Cloudy => "nuvoloso",
+            Clear => "cielo sereno",
+            Cloudy => "nuvole",
             Haze => "foschia",
             Storm => "temporale",
         };
-        format!("{hour}, {weather}")
+        format!("{hour} con {weather}")
     }
     /// Serve una lampada per vederci.
     pub fn dark(&self) -> bool {

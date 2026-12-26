@@ -428,7 +428,7 @@ pub fn beacon(cmd: &mut Commands, kit: &Kit, plain: &mut Assets<Plain>, beams: &
             outer_angle: 0.52,
             ..default()
         };
-        let root = cmd.spawn((Scene, Only(only), Near(70.0), Visibility::Hidden, super::shady(), turn, light)).id();
+        let root = cmd.spawn((Scene, Only(only), Near(70.0), Visibility::Hidden, turn, light, super::lit())).id();
         if b.shade {
             cmd.entity(root).insert(Shady);
         }
@@ -461,7 +461,7 @@ pub fn show(
     }
     for (mut s, t) in &mut spots {
         // un'ombra costa come ridisegnare la scena: solo i fari che si hanno davvero intorno
-        let on = opts.shades() && t.translation.distance(eye) < 38.0;
+        let on = opts.shades() && t.translation.distance(eye) < [20.0, 38.0, 38.0][opts.detail()];
         if s.shadow_maps_enabled != on {
             s.shadow_maps_enabled = on;
         }

@@ -194,7 +194,11 @@ fn close(
             pace.file = path.ok().and_then(|p| std::fs::File::create(p).ok());
             if let (Some(f), Some(c)) = (&mut pace.file, &card) {
                 let (w, h) = (window.physical_width(), window.physical_height());
-                _ = writeln!(f, "{NAMED}\nScheda video: {} ({:?}, {:?})\nFinestra {w} x {h}", c.name, c.device_type, c.backend);
+                _ = writeln!(
+                    f,
+                    "{NAMED}\nScheda video: {} ({:?}, {:?})\nFinestra {w} x {h}",
+                    c.name, c.device_type, c.backend
+                );
                 _ = writeln!(f, "Opzioni: {}\n", opts.brief());
             }
         }

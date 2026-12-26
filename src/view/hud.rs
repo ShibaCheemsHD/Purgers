@@ -1193,7 +1193,7 @@ fn brood(n: &Nest) -> (usize, usize) {
 fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let pure = sim.cleansed();
     let (title, task) = match (flow.stage, &sim.shift) {
-        (Stage::Depot, _) => ("Deposito", format!("Prossimo turno: {}", flow.title())),
+        (Stage::Depot, _) => ("Deposito", format!("Prossimo turno: {}, {}", flow.title(), flow.sky())),
         (Stage::Shift, Some(s)) => {
             let far = format!("{pure} di {GOAL} fatti, {}", flow.title());
             match s.phase {
