@@ -1044,7 +1044,8 @@ impl World {
     pub(super) fn blaze_swarm(&mut self, out: &mut Out) -> Vec<(u32, Vec<Vec3>)> {
         let mut hot = vec![];
         let lit: Vec<Vec3> = self.fleas.iter().filter(|f| f.burning).map(|f| f.center()).collect();
-        for f in &mut self.fleas {
+        let t = self.tick;
+        for f in self.fleas.iter_mut().filter(|f| super::turn(f.id, t)) {
             if f.burning {
                 hot.push((f.id, vec![f.center()]));
                 f.scorch(DT * 6.0, &mut self.rng, out);
@@ -1052,11 +1053,11 @@ impl World {
                 f.ignite(out);
             }
         }
-        for p in self.portals.iter_mut().filter(|p| p.alive && p.body.grid.burning()) {
+        for p in self.portals.iter_mut().filter(|p| p.alive && p.body.grid.burning() && super::turn(p.body.id, t)) {
             let (flames, eaten) = p.body.grid.burn(DT * 6.0, 0.25);
             let pose = p.body.pose;
             hot.push((p.body.id, flames.iter().take(4).map(|l| pose.transform_point(*l)).collect()));
-            if eaten && self.tick % 24 == 0 {
+            if eaten && (t + p.body.id) % 24 == 0 {
                 p.body.grid.rev += 1;
                 p.shed(Vec3::NEG_Y, 0.5, out);
             }

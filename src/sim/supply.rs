@@ -158,6 +158,7 @@ pub(super) fn warm() {
         s.spawn(|| cabinet(true));
         s.spawn(super::swarm::warm);
         s.spawn(super::otre::warm);
+        s.spawn(super::miracle::warm);
         // e i tre nemici: il primo Rigattiere incontrato costava un secondo fermo
         s.spawn(|| super::hoarder::Hoarder::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
         s.spawn(|| super::flayed::Flayed::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
