@@ -1109,7 +1109,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             fire = f > 20 && !(118..135).contains(&f);
             if s.name == "sorgentelato" {
                 // chi l'ha chiamata, piccolo in mezzo all'orda, e la colonna intera
-                let eye = on(&v, 25.0, -14.0) + Vec3::Y * 4.5;
+                let eye = on(&v, 24.0, 17.0) + Vec3::Y * 5.0;
                 let to = at + Vec3::Y * if f < 118 { 5.0 } else { 13.0 };
                 l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.35));
             }

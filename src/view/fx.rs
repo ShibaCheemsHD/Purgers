@@ -660,7 +660,7 @@ pub fn spawn(
 
 /// Il tappo di terra che salta, e la prima ondata d'acqua.
 fn gush(spray: &mut Spray, look: &mut Look, view: &View, s: &crate::sim::spring::Sign) {
-    use crate::sim::spring::{BURST, Sign, WET};
+    use crate::sim::spring::{BURST, Sign, WAVE};
     let soil = &view.sim.soil;
     let earth = dust() * vec4(1.05, 0.84, 0.62, 1.0);
     let up = Vec3::Y;
@@ -672,7 +672,7 @@ fn gush(spray: &mut Spray, look: &mut Look, view: &View, s: &crate::sim::spring:
         Sign::Burst { at } => {
             spray.light(at + up * 5.0, Color::srgb(0.62, 0.95, 1.0), 24_000_000.0, 0.8);
             spray.c.glow(at + up * 3.0, 16.0, 0.16, vec4(0.35, 0.9, 1.0, 1.0));
-            spray.c.ring(at + up * 0.5, up, WET, 0.75, vec4(0.7, 1.7, 1.8, 1.0));
+            spray.c.ring(at + up * 0.5, up, WAVE, 1.0, vec4(0.7, 1.7, 1.8, 1.0));
             spray.c.stamp(Kind::Crack, at + up * 0.1, soil.normal(at), 14.0, 25.0, vec4(0.8, 2.6, 2.8, 1.0));
             spray.skirt(at, 40, 34.0, 4.0, earth);
             spray.skirt(at, 28, 34.0, 4.8, vapour() * 1.3);
@@ -684,7 +684,7 @@ fn gush(spray: &mut Spray, look: &mut Look, view: &View, s: &crate::sim::spring:
                 spray.bit(at + out * 6.0 + up * 0.6, m, v, size, life);
             }
             look.shake(2.6);
-            look.freeze(0.07);
+
         }
     }
 }

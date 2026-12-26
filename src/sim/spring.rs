@@ -14,6 +14,8 @@ pub const POOL: f32 = 45.0;
 /// Raggio di chi viene lanciato, e raggio della pioggia.
 pub const BURST: f32 = 15.0;
 pub const WET: f32 = 26.0;
+/// Fin dove l'onda solleva i nemici.
+pub const WAVE: f32 = 30.0;
 /// Vita al secondo sotto la pioggia.
 const HEAL: f32 = 11.0;
 /// Quanto in alto parte chi sta in mezzo, in metri al secondo.
@@ -127,17 +129,24 @@ impl World {
     /// Finché l'acqua sale, chi ci entra parte con lei.
     fn lift(&mut self, s: &mut Spring, out: &mut Out) {
         let at = s.at;
-        let wide = if s.t < SWELL + 0.35 { BURST } else { 7.0 };
+        // il primo colpo prende tutti attorno, poi l'onda corre in fuori e solleva il resto dell'orda
+        let t = s.t - SWELL;
+        let wide = match t {
+            _ if t < 0.25 => BURST,
+            _ if t < 1.2 => BURST + (WAVE - BURST) * (t - 0.25) / 0.7,
+            _ => 7.0,
+        }
+        .min(WAVE);
         let mut spin = self.rng.f();
         self.reap(
             &mut s.seen,
             MOST,
             |f| {
                 let d = flat(f.at - at);
-                let k = 1.0 - d.length() / (wide + f.r);
-                (k > 0.0).then(|| {
+                let k = 1.0 - d.length() / (WAVE + f.r);
+                (d.length() < wide + f.r).then(|| {
                     spin = (spin * 7.31 + 0.137).fract();
-                    let up = UP * (0.55 + 0.45 * k.sqrt()) * (0.85 + 0.3 * spin);
+                    let up = UP * (0.42 + 0.58 * k) * (0.85 + 0.3 * spin);
                     (0.0, d.normalize_or(Vec3::X) * (3.0 + 4.0 * spin) + Vec3::Y * up)
                 })
             },
@@ -154,7 +163,8 @@ impl World {
             };
             if foe.at.y - self.soil.at(foe.at) < 1.1 {
                 *from = u32::MAX;
-                self.harm(foe, FALL, Vec3::NEG_Y, 6.0, out);
+                let hurt = if flat(foe.at - s.at).length() < BURST + 4.0 { FALL } else { FALL * 0.4 };
+                self.harm(foe, hurt, Vec3::NEG_Y, 6.0, out);
             }
         }
     }
