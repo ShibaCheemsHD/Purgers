@@ -67,11 +67,11 @@ pub struct View {
     ground: Option<Vec<Mesh>>,
     dirt: Option<Vec<Option<Mesh>>>,
 }
-/// Nemici e telai pronti in anticipo: la prima volta costa cara.
+/// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
-    let looms = crate::sim::loom::samples().into_iter().zip(60..);
+    let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
-    samples().into_iter().chain(looms.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    samples().into_iter().chain(throats.map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 struct Shown {
     root: Entity,

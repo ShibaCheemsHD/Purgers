@@ -1,7 +1,7 @@
 //! La pianta della zona: il disegno di fondo, e dove stanno le cose che servono. La usano il tavolo del deposito, la
 //! mappa in partita e la bussola.
 use super::icons::Icon;
-use super::ui::{ALARM, BONE, GRACE, LAMP, SKY, Sign};
+use super::ui::{ALARM, BONE, COLD, GRACE, LAMP, SKY, Sign};
 use crate::sim::arms::{SPARE_DRUM, SPARE_TANK};
 use crate::sim::shift::Zone;
 use crate::sim::{ARENA, World as Sim, nest::Nest};
@@ -26,6 +26,8 @@ pub struct Place {
     pub done: bool,
     /// Sta solo sulla mappa finché non ci si avvicina a questi metri.
     pub seen: f32,
+    /// Sulla mappa c'è sempre, anche da lontano.
+    pub drawn: bool,
 }
 
 /// Da un punto della zona alla pianta: 0..1 da sinistra e dall'alto.
@@ -51,6 +53,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             name: nest_name(n),
             color: if n.pure.is_some() { GRACE } else { FOUL },
             near: n.reach,
+            drawn: false,
             done: n.pure.is_some(),
             seen: f32::MAX,
         })
@@ -61,6 +64,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         name: "Montacarichi".into(),
         color: SKY,
         near: 5.0,
+        drawn: false,
         done: false,
         seen: f32::MAX,
     });
@@ -73,6 +77,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         name: f.gift.name().into(),
         color: LAMP,
         near: 2.5,
+        drawn: false,
         done: false,
         seen: if bare && Some(f.at) == first { f32::MAX } else { 45.0 },
     }));
@@ -85,6 +90,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         name: if b.station { "Stazione" } else { "Cassa di colpi" }.into(),
         color: BONE,
         near: 2.5,
+        drawn: false,
         done: false,
         seen: match b.station {
             true => f32::MAX,
@@ -99,8 +105,20 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         name: "Sta cadendo".into(),
         color: ALARM,
         near: 0.0,
+        drawn: false,
         done: false,
         seen: f32::MAX,
+    }));
+    // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
+    out.extend(s.zone.yards.iter().zip(&s.camps).map(|(y, been)| Place {
+        at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
+        icon: if *been { Icon::Check } else { Icon::Site },
+        name: "Cantiere".into(),
+        color: if *been { COLD } else { BONE },
+        near: 12.0,
+        drawn: true,
+        done: *been,
+        seen: if *been { 0.0 } else { 130.0 },
     }));
     out
 }

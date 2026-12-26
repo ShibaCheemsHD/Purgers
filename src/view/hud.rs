@@ -664,6 +664,8 @@ fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
                         (Icon::Lift, SKY, "montacarichi"),
                         (Icon::Pillar, LAMP, "pezzo di miracolo"),
                         (Icon::Crate, BONE, "cassa di colpi"),
+                        (Icon::Site, BONE, "da vedere"),
+                        (Icon::Check, COLD, "già visto"),
                     ] {
                         b.group(p, None, row(6.0), |b, p| {
                             let (icon, say) = (b.kit.icon(icon, 24.0, c), b.kit.say(what, 17.0, COLD));
@@ -837,7 +839,7 @@ pub fn update(
     pins(&mut c, &places, p, cam.0, cam.1, size, riding || sim.shift.is_none());
     lift(&mut c, sim, p);
     threats(&mut c, sim, p, flow.stage == Stage::Range);
-    feed(&mut c, &b);
+    feed(&mut c, &b, p.halo.open.is_some());
     prompt(&mut c, sim, &flow, p);
     tips(&mut c, sim, &flow, p, &look, &mut opts, &mut b, dt);
     if flow.stage == Stage::Range {
@@ -1116,7 +1118,7 @@ fn here<'a>(sim: &'a Sim, p: &Player) -> Option<&'a Nest> {
 }
 /// Ciò da cui nascono i nemici di un nido: quanti ne restano, quanti erano.
 fn brood(n: &Nest) -> (usize, usize) {
-    (n.alive(), n.looms.len())
+    (n.alive(), n.throats.len())
 }
 
 fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
@@ -1157,7 +1159,7 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         c.icon(Tag::NestIcon, n.kind.icon(), chart::FOUL);
         c.say(Tag::NestName, nest_name(n), BONE);
         let say =
-            if alive > 0 { format!("Spezza le gole: ne restano {alive} su {all}") } else { "Gole spezzate".into() };
+            if alive > 0 { format!("Soffoca le gole: ne restano {alive} su {all}") } else { "Gole soffocate".into() };
         c.say(Tag::Brood, say, if alive > 0 { BONE } else { COLD });
         c.skin(Tag::BroodBar, |s| (s.dial.y, s.more.x) = (alive as f32 / all.max(1) as f32, all as f32));
         let left = n.filth.left();
@@ -1222,6 +1224,8 @@ fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform,
     let half = size * 0.5;
     let tan = cam.clip_from_view().y_axis.y.recip();
     let mut taken: Vec<Vec2> = vec![];
+    // durante un lancio i segni lasciano libero tutto il cerchio dell'aureola
+    let clear = if p.halo.open.is_some() { 230.0 } else { 46.0 };
     let mut all = all.iter().filter(|q| !off && !q.done);
     for k in 0..PINS {
         let spot = all.find_map(|q| {
@@ -1234,7 +1238,7 @@ fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform,
             let s = vec2(v.x, -v.y) / (-v.z).max(0.1) / tan * half.y;
             let s = vec2(s.x, s.y.clamp(-half.y + 190.0, half.y - 240.0));
             // non sopra la bussola, non sopra il mirino
-            let open = v.z < 0.0 && s.x.abs() < half.x - 80.0 && s.length() > 46.0;
+            let open = v.z < 0.0 && s.x.abs() < half.x - 80.0 && s.length() > clear;
             (open && taken.iter().all(|t| (t.x - s.x).abs() > 70.0 || (t.y - s.y).abs() > 54.0)).then_some((q, s, far))
         });
         c.show(Tag::Pin(k), spot.is_some());
@@ -1300,9 +1304,10 @@ fn threats(c: &mut Canvas, sim: &Sim, p: &Player, range: bool) {
     }
 }
 
-fn feed(c: &mut Canvas, b: &Brief) {
+fn feed(c: &mut Canvas, b: &Brief, cast: bool) {
     for k in 0..LINES {
-        let l = b.lines.get(k);
+        // mentre l'aureola si stringe, attorno al mirino ci sono i tasti: resta solo l'avviso più nuovo
+        let l = b.lines.get(k).filter(|_| k == 0 || !cast);
         c.keep(Tag::Line(k), l.is_some());
         let Some((say, tone, t)) = l else { continue };
         // arriva in fretta, se ne va piano
@@ -1316,7 +1321,7 @@ fn feed(c: &mut Canvas, b: &Brief) {
 
 fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let found = sim.near_find(0).filter(|_| flow.stage != Stage::Depot).map(|k| sim.miracles.finds[k].gift);
-    c.show(Tag::Find, found.is_some());
+    c.show(Tag::Find, found.is_some() && p.halo.open.is_none());
     if let Some(g) = found {
         find(c, g, p);
     }
@@ -1406,7 +1411,7 @@ fn tips(
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
-    let all: [(bool, bool, String); 9] = [
+    let all: [(bool, bool, String); 10] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1452,6 +1457,11 @@ fn tips(
                 k(Do::Use),
                 k(Do::Supply)
             ),
+        ),
+        (
+            shift && here(sim, p).is_some_and(|n| n.throats.iter().any(|t| t.at.distance(p.pos) < 14.0)),
+            here(sim, p).is_some_and(|n| n.alive() < n.throats.len()),
+            "Le gole: strappa i petali, o spara dentro mentre si aprono. Due volte e soffocano".into(),
         ),
         (shift && dirty, p.aim, "Il clic destro mira in prima persona".into()),
     ];
@@ -1545,7 +1555,7 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
     let Some(s) = &sim.shift else { return };
     let pct = |at: Vec3| chart::spot(vec2(at.x, at.z)) * 100.0;
     c.say(Tag::MapTitle, format!("Zona {:04}", s.zone.seed % 10_000), BONE);
-    let seen: Vec<&Place> = all.iter().filter(|q| q.at.distance(p.pos) < q.seen).collect();
+    let seen: Vec<&Place> = all.iter().filter(|q| q.drawn || q.at.distance(p.pos) < q.seen).collect();
     for k in 0..DOTS {
         let q = seen.get(k);
         c.show(Tag::MapDot(k), q.is_some());

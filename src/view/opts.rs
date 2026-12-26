@@ -339,7 +339,7 @@ fn le_opzioni_si_salvano_e_si_rileggono() {
     o.turn(0, 1);
     o.turn(at("visuale"), -1);
     o.turn(at("schermo"), 1);
-    o.set.turn(3, 1);
+    o.set.rounds[0].second = !o.set.rounds[0].second;
     o.bind(Do::Wing as usize, KeyCode::KeyF);
     o.tips = 5;
     assert_eq!(Opts::parse(&o.write()), o);
