@@ -127,6 +127,11 @@ fn from() -> u32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--da").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0) / 2 * 2
 }
+/// `--ogni n`: quanti fotogrammi saltare; di solito due, così un video va a trenta al secondo.
+fn every() -> usize {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(2)
+}
 impl Script {
     /// Dove scrivere il sonoro, e se è ora.
     pub fn reel(&self) -> (String, bool) {
@@ -236,7 +241,7 @@ pub fn from_args() -> Option<Script> {
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
-    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(2).collect());
+    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(every()).collect());
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
 }
@@ -1787,7 +1792,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
     let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia") { 2 } else { 6 };
-    let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
+    let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {
