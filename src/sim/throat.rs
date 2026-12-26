@@ -150,7 +150,8 @@ fn leaf(p: Vec3, k: usize, seed: u32) -> (u8, f32) {
         out = add(out, mat::BONE, ell(p, ridge(1.0), vec3(0.15, 0.12, 0.13)));
     } else {
         // finisce in un artiglio che rientra
-        out = add(out, mat::BONE, horn(p, ridge(0.0), ridge(0.65) + Vec3::Z * 0.06, vec3(0.0, long + 0.34, -0.26), 0.12));
+        out =
+            add(out, mat::BONE, horn(p, ridge(0.0), ridge(0.65) + Vec3::Z * 0.06, vec3(0.0, long + 0.34, -0.26), 0.12));
     }
     for i in 0..3 {
         let u = 0.18 + 0.28 * i as f32;
@@ -183,7 +184,13 @@ fn clot(p: Vec3) -> (u8, f32) {
         d = blend(d, p.distance(vec3(b.cos() * 0.40, y, b.sin() * 0.40)) - 0.19, 0.08);
     }
     let vein = (lump(vec2(a * 1.4, p.y * 3.5), 85) - 0.5).abs() < 0.09;
-    let m = if vein { mat::VEIN } else if wave > 0.6 { mat::SINEW } else { mat::FLESH };
+    let m = if vein {
+        mat::VEIN
+    } else if wave > 0.6 {
+        mat::SINEW
+    } else {
+        mat::FLESH
+    };
     let mut out = (if d < 0.0 { m } else { mat::AIR }, d);
     // qualche punta d'osso già lo buca da dentro
     for k in 0..4 {
@@ -373,7 +380,9 @@ impl Throat {
                 let cough = (t * 7.0 + a * 0.7).sin() * (t * 2.3).sin().max(0.0);
                 (0.18 + 0.32 * cough, -0.15 + 0.35 * cough)
             }
-            Phase::Dying(u) => (0.3 + 1.1 * (t * 17.0 + a * 5.0).sin() * (1.0 - 0.5 * u / AGONY), -0.5 + 0.9 * (t * 23.0 + a).sin()),
+            Phase::Dying(u) => {
+                (0.3 + 1.1 * (t * 17.0 + a * 5.0).sin() * (1.0 - 0.5 * u / AGONY), -0.5 + 0.9 * (t * 23.0 + a).sin())
+            }
             Phase::Dead => shut,
         }
     }
@@ -476,9 +485,8 @@ impl Throat {
             }
             return;
         }
-        let Some((k, j)) = (0..self.leaves.len())
-            .flat_map(|k| [(k, 0), (k, 1)])
-            .find(|(k, j)| self.leaves[*k].parts[*j].id == id)
+        let Some((k, j)) =
+            (0..self.leaves.len()).flat_map(|k| [(k, 0), (k, 1)]).find(|(k, j)| self.leaves[*k].parts[*j].id == id)
         else {
             return;
         };
@@ -897,4 +905,3 @@ fn near(g: &Grid, p: Vec3, size: f32) -> usize {
 pub fn facing(dir: Vec3) -> f32 {
     dir.x.atan2(dir.z)
 }
-
