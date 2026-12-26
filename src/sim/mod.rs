@@ -53,7 +53,9 @@ use swarm::{Portal, Rite};
 use voxel::{Grid, mat};
 
 pub const DT: f32 = 1.0 / 60.0;
-const MAX_CHUNKS: usize = 150;
+const MAX_CHUNKS: usize = 220;
+/// Quanti pezzi nuovi entrano nella fisica in un passo, circa: tre corpi interi.
+const FRESH: usize = 20;
 /// Fin dove si può camminare, dal centro.
 pub const ARENA: f32 = soil::HALF - 5.0;
 /// I nidi del campo prova: che nido è, dove sta, da che parte guarda l'ingresso.
@@ -64,6 +66,10 @@ pub const NESTS: [(Kind, Vec3, Vec3); 3] = [
 ];
 /// Sotto questo peso, in kg, un pezzo non ferma chi cammina: lo si calcia via.
 const LIGHT: f32 = 14.0;
+/// Quanti incendi scaldano ciò che hanno attorno a ogni passo.
+const KINDLE: usize = 3;
+/// Da quanto lontano le fiamme possono toccare uno scorticato, in metri dal suo centro.
+const BULK: f32 = 3.0;
 /// Gradino che si sale camminando.
 const STEP: f32 = 0.42;
 
@@ -82,6 +88,8 @@ const SCRAP: f32 = 0.020;
 const RUBBLE: f32 = 0.060;
 /// Secondi da quando nasce un pezzo a quando può sbriciolarsi, per le due misure.
 const FADE: [f32; 2] = [1.8, 9.0];
+/// La carne resta di più, se no il mucchio sparisce mentre si forma.
+const FADE_GORE: [f32; 2] = [14.0, 40.0];
 
 fn min_cells(size: f32, kind: Break) -> usize {
     let vol = match kind {
@@ -529,6 +537,8 @@ pub struct World {
     pub calm: f32,
     pub props: site::Props,
     pub tick: u32,
+    /// Pezzi staccati che aspettano di entrare nella fisica.
+    queue: std::collections::VecDeque<Group>,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
     /// Conti sulla stabilità in corso.
@@ -561,6 +571,11 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
     grid.home += c;
 }
 
+/// Il fuoco avanza ogni sei passi; ognuno ha il suo turno, così cento incendi non cadono tutti nello stesso passo.
+fn turn(id: u32, tick: u32) -> bool {
+    id.wrapping_add(tick) % 6 == 0
+}
+
 /// Ogni mondo numera i suoi pezzi da un punto diverso: passando da uno all'altro la grafica non li confonde.
 fn block() -> u32 {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -572,6 +587,8 @@ impl World {
         let mut phys = PhysicsWorld::new();
         phys.gravity = vec3(0.0, -13.0, 0.0);
         phys.integration_parameters.dt = DT;
+        // seguire i pezzi veloci costava metà della fisica: ci pensa `brake`, con un raggio solo
+        phys.integration_parameters.max_ccd_substeps = 0;
         let mut w = World {
             players: (0..players)
                 .map(|i| Player {
@@ -624,6 +641,7 @@ impl World {
             calm: swarm::CALM,
             props: Default::default(),
             tick: 0,
+            queue: Default::default(),
             chunks: vec![],
             links: vec![],
             sums: vec![],
@@ -914,6 +932,7 @@ impl World {
         self.absorb(&mut out);
 
         // fisica dei pezzi staccati
+        self.brake();
         self.phys.step();
         self.run_gore();
         self.settle_chunks(&mut out);
@@ -926,14 +945,21 @@ impl World {
 
     /// Porta nella fisica i gruppi di pezzi prodotti da danni e crolli.
     fn absorb(&mut self, out: &mut Out) {
-        for g in std::mem::take(&mut out.groups) {
-            let center = g.items.first().map_or(Vec3::ZERO, |(g, p)| p.transform_point(g.centroid()));
+        self.queue.extend(out.groups.drain(..));
+        // una strage ne produce centinaia insieme: gli altri arrivano nei passi dopo
+        let mut left = FRESH;
+        while left > 0
+            && let Some(g) = self.queue.pop_front()
+        {
+            left = left.saturating_sub(g.items.len());
             let offs: Vec<Vec3> = g.items.iter().map(|(g, _)| g.centroid()).collect();
+            let center = g.items.first().map_or(Vec3::ZERO, |(_, p)| p.transform_point(offs[0]));
             let ids: Vec<u32> = g
                 .items
                 .into_iter()
-                .map(|(grid, pose)| {
-                    let c = pose.transform_point(grid.centroid());
+                .zip(&offs)
+                .map(|((grid, pose), mid)| {
+                    let c = pose.transform_point(*mid);
                     let v = g.vel + g.ang.cross(c - center);
                     self.spawn_chunk(grid, pose, v, g.ang, 0)
                 })
@@ -956,8 +982,8 @@ impl World {
 
     fn collider(grid: &Grid) -> ColliderBuilder {
         let gore = matches!(grid.matter_of_main().kind, Break::Pulp);
-        // la carne tocca terra a modo suo: vedi `gore`
-        let (fine, with) = if gore { (3, G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY) };
+        // la carne tocca terra e muri a modo suo: vedi `gore`
+        let (fine, with) = if gore { (3, G_DEBRIS | G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY) };
         let boxes = grid.boxes(fine);
         let vol: f32 = 8.0 * boxes.iter().map(|(_, h)| (*h * 0.94).element_product()).sum::<f32>();
         let slick = matches!(grid.matter_of_main().kind, Break::Shatter | Break::Bend);
@@ -970,8 +996,9 @@ impl World {
             .collect();
         ColliderBuilder::compound(parts)
             .density(grid.mass() / vol.max(1e-5))
-            .friction(if slick { 0.45 } else { 0.8 })
-            .restitution(0.08)
+            // molle e appiccicosa: è così che resta in mucchio
+            .friction(if gore { 1.4 } else if slick { 0.45 } else { 0.8 })
+            .restitution(if gore { 0.0 } else { 0.08 })
             .collision_groups(groups(G_DEBRIS, with))
             .active_collision_types(ActiveCollisionTypes::default())
     }
@@ -1017,6 +1044,33 @@ impl World {
         self.links.retain(|l| l.ends.iter().all(|e| e.0 != c.body.id));
         self.phys.remove_body(c.rb);
         c.body
+    }
+
+    /// Un pezzo tanto veloce da saltare un muro in un passo solo perde la spinta che ce lo porterebbe dentro.
+    /// Contro il terreno non serve: chi ci finisce sotto lo riporta su `settle_chunks`.
+    fn brake(&mut self) {
+        for c in &self.chunks {
+            let b = &self.phys.bodies[c.rb];
+            let (o, v) = (b.center_of_mass(), b.linvel());
+            let far = v.length() * DT;
+            // più lento di così resta sempre a contatto per almeno un passo
+            if far < 0.12 || matches!(matter::of(c.main).kind, Break::Pulp) {
+                continue;
+            }
+            let d = v.normalize();
+            let hit = self
+                .props
+                .along(o, d, far)
+                .filter_map(|(_, p)| {
+                    let h = voxel::raycast_world(&p.body.grid, &p.body.pose, o, d, far)?;
+                    Some((h.t, p.body.pose.rotation * h.normal))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((t, n)) = hit {
+                let into = v.dot(n).min(0.0);
+                self.phys.bodies[c.rb].set_linvel(v - n * into * (1.0 - t / far), true);
+            }
+        }
     }
 
     fn settle_chunks(&mut self, out: &mut Out) {
@@ -1327,6 +1381,16 @@ impl World {
     }
 
     pub fn raycast(&self, o: Vec3, d: Vec3, max: f32) -> (f32, Target, Vec3, u8) {
+        let mut best = self.look(o, d, max);
+        for (i, c) in self.chunks.iter().enumerate() {
+            if let Some(h) = voxel::raycast_world(&c.body.grid, &c.body.pose, o, d, best.0) {
+                best = (h.t, Target::Chunk(i), c.body.pose.rotation * h.normal, c.body.grid.get(h.cell));
+            }
+        }
+        best
+    }
+    /// Come `raycast`, ma guarda oltre i pezzi sciolti: un mucchio di carne non deve fermare la mira di un miracolo.
+    fn look(&self, o: Vec3, d: Vec3, max: f32) -> (f32, Target, Vec3, u8) {
         let mut best = (max, Target::Nothing, -d, 0);
         if let Some(t) = self.soil.raycast(o, d, max) {
             best = (t, Target::Ground, self.soil.normal(o + d * t), voxel::mat::MORTAR);
@@ -1368,9 +1432,6 @@ impl World {
         }
         for (i, w) in self.props.along(o, d, max) {
             test(&w.body, Target::Prop(i));
-        }
-        for (i, c) in self.chunks.iter().enumerate() {
-            test(&c.body, Target::Chunk(i));
         }
         best
     }
@@ -1420,10 +1481,19 @@ impl World {
         let r = &mut self.rng;
         let d = (inp.ray_d + vec3(r.s(), r.s(), r.s()) * spread).normalize_or(Vec3::NEG_Z);
         let skip = (eye - inp.ray_o).dot(d).max(0.0);
-        let (t, ..) = self.raycast(inp.ray_o + d * skip, d, 120.0);
+        let (t, ..) = self.look(inp.ray_o + d * skip, d, 120.0);
         let aim_at = inp.ray_o + d * (skip + t);
         let dir = (aim_at - muzzle).normalize_or(d);
-        let (t, target, n, m) = self.raycast(muzzle, dir, aim_at.distance(muzzle) + 0.5);
+        let far = aim_at.distance(muzzle) + 0.5;
+        let (mut t, mut target, mut n, mut m) = self.raycast(muzzle, dir, far);
+        // la carne morta si strappa ma non fa da scudo: dietro un mucchio i vivi si devono poter colpire
+        if let Target::Chunk(k) = target
+            && matter::of(self.chunks[k].main).kind == Break::Pulp
+            && !matches!(inp.arm, Arm::Flame | Arm::Blast)
+        {
+            self.land(target, muzzle + dir * t, dir, n, m, shot, out);
+            (t, target, n, m) = self.look(muzzle, dir, far);
+        }
         let mut at = muzzle + dir * t;
         if inp.arm == Arm::Flame {
             // la fiamma arriva solo fin qui
@@ -1689,7 +1759,7 @@ impl World {
         for k in (0..self.chunks.len()).rev() {
             let c = &self.chunks[k];
             let vol = c.body.grid.count as f32 * c.body.grid.size.powi(3);
-            let wait = if vol < SCRAP { FADE[0] } else { FADE[1] };
+            let wait = if c.tips.is_empty() { FADE } else { FADE_GORE }[(vol >= SCRAP) as usize];
             let tied = self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == c.body.id));
             // chi non si ferma mai (in bilico, spinto) va via lo stesso, più tardi
             let still = c.vel.length() < 0.5 || c.age > wait * 3.0;
@@ -1742,11 +1812,11 @@ impl World {
                 }
             }
             let prop = &mut self.props[w];
-            if prop.body.grid.burning() && t % 6 == 0 {
+            if prop.body.grid.burning() && turn(prop.body.id, t) {
                 let id = prop.body.id;
                 let (flames, _) = prop.body.grid.burn(DT * 6.0, 1.0);
                 let flames: Vec<Vec3> = flames.iter().map(|p| pose.transform_point(*p)).collect();
-                if t % 36 == 0 {
+                if (t + id) % 36 < 6 {
                     out.ev.push(Ev::Sound(Snd::Flame, flames.first().copied().unwrap_or(mid), 0.5));
                     self.ask(w, mid);
                 }
@@ -1780,53 +1850,66 @@ impl World {
                 }
             }
         }
-        if t % 6 == 0 {
-            let mut spent = vec![];
-            for (k, c) in self.chunks.iter_mut().enumerate() {
-                if c.body.grid.burning() {
-                    let (flames, _) =
-                        c.body.grid.burn(DT * 6.0, if matter::of(c.main).kind == Break::Pulp { 0.35 } else { 1.0 });
-                    let pose = c.body.pose;
-                    let flames: Vec<Vec3> = flames.iter().take(3).map(|p| pose.transform_point(*p)).collect();
-                    hot.push((c.body.id, flames));
-                    if c.body.grid.count < min_cells(c.body.grid.size, Break::Splinter) {
-                        spent.push(k);
-                    }
+        let mut spent = vec![];
+        for (k, c) in self.chunks.iter_mut().enumerate() {
+            if c.body.grid.burning() && turn(c.body.id, t) {
+                let (flames, _) =
+                    c.body.grid.burn(DT * 6.0, if matter::of(c.main).kind == Break::Pulp { 0.35 } else { 1.0 });
+                let pose = c.body.pose;
+                let flames: Vec<Vec3> = flames.iter().take(3).map(|p| pose.transform_point(*p)).collect();
+                hot.push((c.body.id, flames));
+                if c.body.grid.count < min_cells(c.body.grid.size, Break::Splinter) {
+                    spent.push(k);
                 }
             }
-            for k in spent.into_iter().rev() {
-                self.remove_chunk(k);
+        }
+        for k in spent.into_iter().rev() {
+            self.remove_chunk(k);
+        }
+        for g in self.miracles.giants.iter_mut().filter(|_| t % 6 == 0) {
+            let mut flames = vec![];
+            g.inside(out, |f, out| flames = f.blaze(DT * 6.0, &mut self.rng, out));
+            let (k, base) = g.f.bodies().next().and_then(|b| b.lens).unwrap_or((1.0, Vec3::ZERO));
+            out.ev.push(Ev::Fire(flames.iter().map(|p| *p * k + base).collect()));
+        }
+        for f in self.pack.iter_mut().filter(|f| turn(f.id, t)) {
+            let flames = f.blaze(DT * 6.0, &mut self.rng, out);
+            if !flames.is_empty() {
+                hot.push((f.id, flames));
             }
-            for g in &mut self.miracles.giants {
-                let mut flames = vec![];
-                g.inside(out, |f, out| flames = f.blaze(DT * 6.0, &mut self.rng, out));
-                let (k, base) = g.f.bodies().next().and_then(|b| b.lens).unwrap_or((1.0, Vec3::ZERO));
-                out.ev.push(Ev::Fire(flames.iter().map(|p| *p * k + base).collect()));
+        }
+        hot.append(&mut self.blaze_swarm(out));
+        hot.append(&mut self.blaze_hoard(out));
+        // con tanti incendi insieme si fa a turno, e chi ha il turno scalda anche per quelli saltati
+        let turns = hot.len().div_ceil(KINDLE).max(1);
+        for (k, (id, flames)) in hot.into_iter().enumerate() {
+            if (k + t as usize / 6) % turns == 0 {
+                self.kindle(id, &flames, 0.25 * turns as f32);
             }
-            for f in &mut self.pack {
-                let flames = f.blaze(DT * 6.0, &mut self.rng, out);
-                if !flames.is_empty() {
-                    hot.push((f.id, flames));
-                }
-            }
-            hot.append(&mut self.blaze_swarm(out));
-            hot.append(&mut self.blaze_hoard(out));
-            for (id, flames) in hot {
-                self.kindle(id, &flames);
-                out.ev.push(Ev::Fire(flames));
-            }
+            out.ev.push(Ev::Fire(flames));
         }
     }
 
     /// Il fuoco di `id` scalda ciò che sta vicino alle sue fiamme.
-    fn kindle(&mut self, id: u32, flames: &[Vec3]) {
-        let props = self.props.iter_mut().map(|p| &mut p.body);
-        let chunks = self.chunks.iter_mut().map(|c| &mut c.body);
-        let pack = self.pack.iter_mut().filter(|f| f.id != id).flat_map(|f| f.bodies_mut());
-        let hoard = self.hoard.iter_mut().flat_map(|h| h.bodies_mut());
-        for b in props.chain(chunks).chain(pack).chain(hoard).filter(|b| b.id != id) {
-            for f in flames.iter().take(3) {
-                b.grid.warm(b.pose.inverse_transform_point(*f + Vec3::Y * 0.1), 0.25, 0.25);
+    fn kindle(&mut self, id: u32, flames: &[Vec3], heat: f32) {
+        const WIDE: f32 = 0.25;
+        for f in flames.iter().take(3).map(|f| *f + Vec3::Y * 0.1) {
+            for w in self.props.touched(f, WIDE) {
+                let b = &mut self.props[w].body;
+                if b.id != id {
+                    b.grid.warm(b.pose.inverse_transform_point(f), WIDE, heat);
+                }
+            }
+            let chunks = self.chunks.iter_mut().map(|c| &mut c.body);
+            let pack = self.pack.iter_mut().filter(|e| e.id != id && e.pos.distance(f) < BULK);
+            let hoard = self.hoard.iter_mut().filter(|h| h.pos.distance(f) < BULK * 2.0);
+            let foes = pack.flat_map(|e| e.bodies_mut()).chain(hoard.flat_map(|h| h.bodies_mut()));
+            for b in chunks.chain(foes).filter(|b| b.id != id) {
+                // l'ingombro è una sfera attorno al centro della griglia
+                let half = b.grid.dims.as_vec3() * b.grid.size * 0.5;
+                if b.pose.transform_point(b.grid.origin + half).distance(f) < half.length() + WIDE {
+                    b.grid.warm(b.pose.inverse_transform_point(f), WIDE, heat);
+                }
             }
         }
     }

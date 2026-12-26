@@ -757,7 +757,7 @@ fn sync(
         let coat = match (f.mesh, f.twin) {
             (Some(m), twin) => {
                 let mut all = std::iter::once(Some(m)).chain(f.less);
-                let m = Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(mesh::pressed(m)))));
+                let m = Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(m))));
                 if let Some(t) = twin {
                     view.twins.insert((t, f.block), m.clone());
                 }

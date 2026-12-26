@@ -1036,7 +1036,7 @@ fn id(m: u8) -> f32 {
 }
 /// La stessa superficie in 32 byte per vertice invece di 56, pronta per la scheda video. I punti restano interi:
 /// arrotondarli aprirebbe fessure tra un blocco e l'altro.
-pub fn pressed(mut m: Mesh) -> Mesh {
+fn pressed(mut m: Mesh) -> Mesh {
     use bevy::mesh::{VertexAttributeValues as Values, VertexFormat};
     let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     let half = |x: f32| (x.clamp(0.0, 1.0) * 65535.0).round() as u16;
@@ -1220,6 +1220,8 @@ pub fn refresh<'a>(
             let make = move |g: &Grid, glass| {
                 let mesh = region(g, glass, lo, hi);
                 let less = mesh.as_ref().filter(|_| !glass).map_or(default(), |m| thin(m, g.size));
+                // compatte da subito: quelle di una zona intera aspettano tutte insieme in memoria
+                let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
                 Fresh { id, block: k, glass, mesh, less, twin, copy: false }
             };
             if !fresh {
@@ -1417,7 +1419,6 @@ mod conti {
             for (k, m) in std::iter::once(Some(m)).chain(f.less).enumerate() {
                 if let Some(m) = m {
                     last = m.indices().unwrap().len() / 3;
-                    let m = pressed(m);
                     let wide = if matches!(m.indices(), Some(Indices::U16(_))) { 2 } else { 4 };
                     bytes += m.get_vertex_buffer_size() + last * 3 * wide;
                 }

@@ -191,7 +191,7 @@ mod tests {
                 }
                 for l in f.less.iter().flatten() {
                     let n = l.count_vertices();
-                    assert!(matches!(l.indices(), Some(Indices::U32(i)) if i.iter().all(|k| (*k as usize) < n)));
+                    assert!(l.indices().unwrap().iter().all(|k| k < n));
                 }
             }
             println!("SOTTILE scorticato {big}: triangoli {sum:?}, tutto in {ms:.0} ms");

@@ -167,6 +167,8 @@ pub fn from_args() -> Option<Script> {
         "corsa" => (60..150).step_by(6).collect(),
         "moncone" => (70..220).step_by(10).collect(),
         "branco" => (60..200).step_by(10).collect(),
+        // una strage sempre nello stesso punto: la carne si ammucchia
+        "mucchio" => vec![200, 400, 600, 760, 900],
         // un gruppo che pascola, si accorge di chi gioca, e poi decide ognuno per sé
         "caccia" => (6..960).step_by(4).collect(),
         // zampe spezzate, corpo consumato: lo stesso branco, ridotto male
@@ -1610,6 +1612,22 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 l.fixed = Some((at, 0.95));
                 mv = if (150..290).contains(&f) { Vec2::Y } else { Vec2::ZERO };
             }
+        }
+        "mucchio" => {
+            l.fixed = Some((Transform::from_xyz(3.4, 1.7, 1.2).looking_at(vec3(0.0, 0.35, -4.6), Vec3::Y), 0.85));
+            arm = Arm::Slug;
+            v.sim.players[0].hp = 100.0;
+            if f < 780 && f % 14 == 1 {
+                let x = ((f / 14 % 5) as f32 - 2.0) * 0.4;
+                v.sim.spawn_flayed(vec3(x, 0.0, -13.0), std::f32::consts::PI, Mode::Fight);
+                v.sim.pack.last_mut().unwrap().pool = 0.02;
+                v.sim.rouse();
+            }
+            let near = v.sim.pack.iter().map(|k| k.center()).filter(|c| c.z > -6.2).max_by(|a, b| a.z.total_cmp(&b.z));
+            // qui conta la carne, non l'arma: un colpo a fotogramma
+            v.sim.players[0].cd = 0.0;
+            fire = near.is_some();
+            target = near.unwrap_or(vec3(0.0, 0.6, -6.0));
         }
         "branco" => {
             let p = v.sim.players[0].pos;

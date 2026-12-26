@@ -994,9 +994,21 @@ pub struct Miracles {
     /// Nidi che hanno già lasciato il loro Anello.
     ringed: Vec<usize>,
     relics: Vec<u32>,
+    /// Statue che stanno per scoppiare: chi, tra quanto, da che parte. E chi ha già preso la botta di questa catena.
+    burst: Vec<(u32, f32, Vec3)>,
+    shaken: BTreeSet<u32>,
+    /// Botte di uno scoppio che stanno per arrivare: chi, quanta vita, da che parte, con che forza.
+    blows: std::collections::VecDeque<(u32, f32, Vec3, f32)>,
     /// Quando un'arma ha toccato l'ultima volta ogni nemico.
     armed: BTreeMap<u32, u32>,
 }
+
+/// Secondi tra una statua che scoppia e le sue vicine, e quante al massimo in un passo: tutte insieme fermavano il gioco,
+/// e l'onda che corre da una all'altra si vede.
+const SPARK: f32 = 0.05;
+const BURSTS: usize = 2;
+/// Quante botte arrivano in un passo: uno scoppio in mezzo a un branco ne uccide venti, e ognuno va aperto in pezzi.
+const BLOWS: usize = 5;
 
 /// Pezzi di sale al posto di un corpo intero.
 pub(super) fn shatter(parts: Vec<Body>, vel: Vec3, rng: &mut Rng, out: &mut Out) {
@@ -1049,6 +1061,14 @@ fn slab(m: u8, tall: bool, k: usize) -> Grid {
         )
     });
     all[if m == mat::SALT { 2 } else { tall as usize }][k % 3].clone()
+}
+
+/// Prepara lastroni e punte prima del primo miracolo.
+pub(super) fn warm() {
+    std::thread::scope(|s| {
+        s.spawn(|| slab(mat::SALT, false, 0));
+        s.spawn(|| relic(mat::SALT, 0));
+    });
 }
 
 /// Un mazzo di punte che escono da terra: di roccia, o di sale.
@@ -1252,7 +1272,7 @@ impl World {
         let eye = self.players[i].pos + Vec3::Y * 1.62;
         let skip = (eye - inp.ray_o).dot(inp.ray_d).max(0.0);
         let o = inp.ray_o + inp.ray_d * skip;
-        let (t, target, ..) = self.raycast(o, inp.ray_d, RANGE);
+        let (t, target, ..) = self.look(o, inp.ray_d, RANGE);
         let at = o + inp.ray_d * t;
         let id = match target {
             Target::Nothing => {
@@ -1413,6 +1433,7 @@ impl World {
                 self.miracles.casts.push(c);
             }
         }
+        self.run_bursts(out);
         self.run_wires(out);
         self.run_wards(out);
         self.run_mouths(out);
@@ -1680,6 +1701,10 @@ impl World {
         }
         if let Some(what) = had.and_then(|a| Reaction::of(a, el)) {
             self.react(f, what, away, out);
+            // questi lo uccidono, ma tra un istante: vedi `run_bursts`
+            if matches!(what, Reaction::Shatter | Reaction::Blast | Reaction::Cloud) {
+                return;
+            }
         }
         // una reazione può averlo già ucciso
         let Some(f) = self.foe(f.id) else { return };
@@ -1740,35 +1765,20 @@ impl World {
         let boom = |s: &mut World, out: &mut Out, r: f32| {
             out.ev.push(Ev::Blast(f.at));
             out.ev.push(Ev::Sound(Snd::Boom, f.at, 1.0));
-            s.harm(f, 9.0, away, 8.0, out);
-            for g in s.close(f.at, r, f.id) {
+            s.miracles.blows.push_front((f.id, 9.0, away, 8.0));
+            // volano via subito; la botta li raggiunge dal più vicino al più lontano, in pochi passi
+            let mut near = s.close(f.at, r, f.id);
+            near.sort_by(|a, b| a.at.distance(f.at).total_cmp(&b.at.distance(f.at)));
+            for g in near {
                 s.fling(g, out_of(&g) * 6.0 + Vec3::Y * 5.0, out);
-                s.harm(g, 1.2, out_of(&g), 8.0, out);
+                s.miracles.blows.push_back((g.id, 1.2, out_of(&g), 8.0));
             }
             let ground = s.soil.on(f.at);
             s.batter(ground, r * 0.7, Element::Bolt, None, 1.0, 0, &mut BTreeSet::new(), out);
         };
         match what {
-            Reaction::Shatter => {
-                // le statue vicine scoppiano una dopo l'altra
-                let mut todo = vec![f];
-                let mut done = BTreeSet::from([f.id]);
-                while let Some(g) = todo.pop() {
-                    let Some(g) = self.foe(g.id) else { continue };
-                    for h in self.close(g.at, 2.6, g.id) {
-                        if !done.insert(h.id) {
-                            continue;
-                        }
-                        if self.miracles.marks.get(&h.id).is_some_and(|m| matches!(m.state, Some((Element::Salt, _)))) {
-                            self.sign(Sign::Link { a: g.at, b: h.at, el: Element::Bolt }, out);
-                            todo.push(h);
-                        } else {
-                            self.harm(h, 0.6, out_of(&h), 5.0, out);
-                        }
-                    }
-                    self.harm(g, 9.0, away, 6.0, out);
-                }
-            }
+            // scoppia tra un istante, e con lei le statue vicine: vedi `run_bursts`
+            Reaction::Shatter => self.burst(f.id, 0.0, away),
             Reaction::Shock => {
                 let wet: Vec<Foe> = self
                     .foes()
@@ -1822,6 +1832,46 @@ impl World {
                 }
                 self.harm(f, 9.0, Vec3::Y, 5.0, out);
             }
+        }
+    }
+
+    fn burst(&mut self, id: u32, wait: f32, away: Vec3) {
+        if self.miracles.burst.iter().all(|b| b.0 != id) {
+            self.miracles.burst.push((id, wait, away));
+        }
+    }
+    /// Le statue scoppiano una dopo l'altra, e chi sta loro accanto prende la botta una volta sola.
+    fn run_bursts(&mut self, out: &mut Out) {
+        let mut left = BLOWS;
+        while left > 0
+            && let Some((id, by, dir, force)) = self.miracles.blows.pop_front()
+        {
+            if let Some(f) = self.foe(id) {
+                self.harm(f, by, dir, force, out);
+                left -= 1;
+            }
+        }
+        self.miracles.burst.iter_mut().for_each(|b| b.1 -= DT);
+        for _ in 0..BURSTS {
+            let Some(k) = self.miracles.burst.iter().position(|b| b.1 <= 0.0) else { break };
+            let (id, _, away) = self.miracles.burst.remove(k);
+            let Some(f) = self.foe(id) else { continue };
+            for g in self.close(f.at, 2.6, id) {
+                let out_of = flat(g.at - f.at).normalize_or(Vec3::X);
+                if self.miracles.marks.get(&g.id).is_some_and(|m| matches!(m.state, Some((Element::Salt, _)))) {
+                    self.miracles.marks.entry(g.id).or_default().state = None;
+                    self.sign(Sign::Link { a: f.at, b: g.at, el: Element::Bolt }, out);
+                    self.burst(g.id, SPARK, out_of);
+                } else if self.miracles.burst.iter().all(|b| b.0 != g.id) && self.miracles.shaken.insert(g.id) {
+                    self.harm(g, 0.6, out_of, 5.0, out);
+                }
+            }
+            if let Some(f) = self.foe(id) {
+                self.harm(f, 9.0, away, 6.0, out);
+            }
+        }
+        if self.miracles.burst.is_empty() {
+            self.miracles.shaken.clear();
         }
     }
 
@@ -2114,7 +2164,7 @@ impl World {
     /// In volo le macerie non si urtano fra loro: si romperebbero in aria e mancherebbero il punto.
     fn shy(&mut self, k: usize, on: bool) {
         if !self.chunks[k].tips.is_empty() {
-            return; // la carne non urta già niente
+            return; // la carne non rompe niente
         }
         let with = if on { G_STATIC | G_BODY } else { G_STATIC | G_DEBRIS | G_BODY };
         for c in self.phys.bodies[self.chunks[k].rb].colliders().to_vec() {
