@@ -35,6 +35,8 @@ const GLAND: Vec3 = Vec3::new(0.0, 0.50, 0.42);
 const BARE: usize = 3;
 /// Con così tanti smette di cercare e viene avanti.
 const ENOUGH: usize = 18;
+/// Dal centro al gomito di fuori.
+const GIRTH: f32 = 1.45;
 /// Secondi per afferrare un pezzo, e per sbatterselo addosso.
 const REACH: f32 = 0.34;
 /// Secondi per strapparsi un pezzo di dosso e scagliarlo.
@@ -1799,6 +1801,8 @@ impl World {
                 && (self.tick + h.id).is_multiple_of(10)
                 && self.sees(h.center() + Vec3::Y * 1.0, target + Vec3::Y * 1.2);
             h.update(DT, target, home, clear, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
+            // è largo: le spalle stanno fuori dalle pareti di terra
+            h.pos += self.soil.berth(h.pos, GIRTH) * 4.0 * DT;
             h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             // il ventre striscia: segue il terreno senza scatti
             h.pos.y += (self.soil.at(h.pos) - h.pos.y) * 0.25;

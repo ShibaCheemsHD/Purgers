@@ -23,7 +23,7 @@ pub struct Finish {
     ink: Vec4,
     low: Vec4,
     high: Vec4,
-    dial: Vec4,
+    pub dial: Vec4,
     wet: Vec4,
     eye: Vec4,
     clip_from_world: Mat4,
@@ -639,6 +639,9 @@ pub struct Bare;
 #[derive(Resource)]
 pub struct Nib(pub Handle<Ink>);
 
+/// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
+const REACH: f32 = 48.0;
+
 /// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
 #[allow(clippy::type_complexity)]
 pub fn outline(
@@ -653,7 +656,7 @@ pub fn outline(
         if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
         } else {
-            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, ChildOf(e))).id();
+            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, super::within(REACH), ChildOf(e))).id();
             cmd.entity(e).insert(Line(l));
         }
     }

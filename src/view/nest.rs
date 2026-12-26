@@ -83,6 +83,8 @@ pub struct Laid {
     read: usize,
     stale: Vec<usize>,
 }
+/// Oltre questi metri dal centro di una zona di terreno resta solo il colore della nebbia.
+const FOG: f32 = 170.0;
 /// Zone rifatte al massimo in un fotogramma mentre qualcosa scava.
 const PLOTS: usize = 3;
 
@@ -98,7 +100,7 @@ pub fn floor(
     let laid = &mut *laid;
     let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
     let put = |cmd: &mut Commands, m: Handle<Mesh>| {
-        cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.0.clone()), style::Bare)).id()
+        cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.0.clone()), style::Bare, super::within(FOG))).id()
     };
     if laid.world != now {
         *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
@@ -303,7 +305,7 @@ fn dirt(
         for (&(i, k), m) in all.iter().zip(made) {
             let e = m.map(|m| {
                 let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
-                cmd.spawn((skin, style::Bare, NotShadowCaster, Transform::default())).id()
+                cmd.spawn((skin, style::Bare, NotShadowCaster, super::within(super::SIGHT), Transform::default())).id()
             });
             drawn.tiles[i][k] = (sim.nests[i].filth.revs[k], e);
         }
@@ -339,7 +341,7 @@ fn dirt(
                 }
                 (Some(m), None) => {
                     let skin = (Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()));
-                    Some(cmd.spawn((skin, style::Bare, NotShadowCaster, Transform::default())).id())
+                    Some(cmd.spawn((skin, style::Bare, NotShadowCaster, super::within(super::SIGHT), Transform::default())).id())
                 }
                 (None, Some(e)) => {
                     cmd.entity(e).despawn();

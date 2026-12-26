@@ -4,7 +4,7 @@
 use super::WallProbe;
 use super::site::Props;
 use super::voxel::hash3;
-use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
+use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
@@ -263,6 +263,12 @@ impl Soil {
         let e = GRAIN * 0.5;
         let d = |a: Vec3| (self.at(p + a * e) - self.at(p - a * e)) / (2.0 * e);
         vec3(d(Vec3::X), 0.0, d(Vec3::Z))
+    }
+    /// Da che parte scostarsi perché un corpo largo `r` non affondi in una parete: zero se c'è posto.
+    pub fn berth(&self, p: Vec3, r: f32) -> Vec3 {
+        let here = self.at(p);
+        let around = (0..8).map(|k| Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_4) * Vec3::X);
+        around.map(|d| d * -(self.at(p + d * r) - here - 0.75 * r).clamp(0.0, 1.0)).sum::<Vec3>().clamp_length_max(1.0)
     }
     pub fn normal(&self, p: Vec3) -> Vec3 {
         (Vec3::Y - self.slope(p)).normalize()
