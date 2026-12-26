@@ -530,7 +530,7 @@ impl Flayed {
         let q = self.feet[k].left / limb(k).low;
         if q < 0.25 { 0.0 } else { q }
     }
-    fn legs(&self) -> f32 {
+    pub fn legs(&self) -> f32 {
         (0..6).map(|k| self.leg(k)).sum::<f32>() / 6.0
     }
     pub fn down(&self) -> bool {
