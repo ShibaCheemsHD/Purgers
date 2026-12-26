@@ -340,7 +340,9 @@ fn compass(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
 fn figure(p: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     let q = clamp(p / size, vec2<f32>(0.004), vec2<f32>(0.996));
     let t = textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, q.y), 0.0);
-    return over(vec4<f32>(panel.base.rgb, t.r * panel.base.a), vec4<f32>(panel.glow.rgb, t.g * panel.base.a));
+    // l'immagine dice quanto dista il bordo, in caselle da 256 punti e fino a 8 (`REACH` in tools/segni.py)
+    let far = (0.5 - t.rg) * 16.0 * size.x / 256.0;
+    return over(vec4<f32>(panel.base.rgb, on(far.x) * panel.base.a), vec4<f32>(panel.glow.rgb, on(far.y) * panel.base.a));
 }
 
 // la scala del segno a terra: dieci metri
