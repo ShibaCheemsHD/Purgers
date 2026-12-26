@@ -25,6 +25,13 @@ pub enum Limb {
     Flame,
     /// Il telo dietro, sotto il cinturone.
     Tail,
+    /// Il grembiule da maniscalco: un telo davanti a ogni gamba.
+    ApronL,
+    ApronR,
+    FlapL,
+    FlapR,
+    /// Il turibolo appeso alla cintura.
+    Censer,
     ArmL,
     ArmR,
     ForeL,
@@ -106,7 +113,7 @@ fn glance(t: f32) -> Vec2 {
 }
 
 const LEFT: Vec3 = vec3(-1.0, 1.0, 1.0);
-pub const LIMBS: [(Limb, Vec3); 28] = [
+pub const LIMBS: [(Limb, Vec3); 33] = [
     (Limb::Body, vec3(0.0, 1.02, 0.0)),
     (Limb::Head, HUB),
     (Limb::Eye, vec3(suit::SOCKET.x, suit::SOCKET.y, suit::SOCKET.z - 0.030)),
@@ -115,6 +122,11 @@ pub const LIMBS: [(Limb, Vec3); 28] = [
     (Limb::Rim, HUB),
     (Limb::Flame, vec3(0.0, 0.47, 0.0)),
     (Limb::Tail, vec3(0.0, -0.10, 0.235)),
+    (Limb::ApronL, suit::APRON),
+    (Limb::ApronR, suit::APRON),
+    (Limb::FlapL, vec3(0.0, -suit::FOLD, 0.0)),
+    (Limb::FlapR, vec3(0.0, -suit::FOLD, 0.0)),
+    (Limb::Censer, suit::CENSER),
     (Limb::ArmL, vec3(-0.415, 0.43, 0.0)),
     (Limb::ArmR, vec3(0.415, 0.43, 0.0)),
     (Limb::ForeL, Vec3::ZERO),
@@ -139,7 +151,7 @@ pub const LIMBS: [(Limb, Vec3); 28] = [
 /// Dove sta un pezzo a riposo rispetto a quello che lo regge; per le ali di sinistra è lo specchio della destra.
 fn seat(l: Limb) -> Vec3 {
     let at = LIMBS.iter().find(|x| x.0 == l).unwrap().1;
-    if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL) { at * LEFT } else { at }
+    if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL | Limb::ApronL) { at * LEFT } else { at }
 }
 
 /// Ciò che il corpo si ricorda da un fotogramma all'altro.
@@ -152,6 +164,11 @@ pub struct Gait {
     /// Il telo: angolo in avanti e di lato, e quanto in fretta cambiano.
     cloth: Vec2,
     whip: Vec2,
+    /// Grembiule: per ogni gamba la falda di sopra e quella di sotto, angolo in avanti e velocità.
+    apron: [[Vec2; 2]; 2],
+    /// Il turibolo: angolo e velocità.
+    swing: Vec2,
+    rush: Vec2,
     yaw: f32,
 }
 
@@ -175,6 +192,8 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
     for (l, _) in LIMBS {
         let parent = match l {
             Limb::Body | Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => root,
+            Limb::FlapL => at[&(Limb::ApronL as u8)],
+            Limb::FlapR => at[&(Limb::ApronR as u8)],
             Limb::TipL => at[&(Limb::WingL as u8)],
             Limb::TipR => at[&(Limb::WingR as u8)],
             _ => at[&(Limb::Body as u8)],
@@ -360,6 +379,36 @@ pub fn animate(
     gait.whip += pull * dt + vec2(0.0, spin.clamp(-0.3, 0.3) * 9.0);
     let whip = gait.whip;
     gait.cloth = (gait.cloth + whip * dt).clamp(vec2(-1.4, -0.6), vec2(0.04, 0.6));
+    // il grembiule: ogni telo sta appoggiato alla sua coscia, che lo spinge avanti; quando la gamba torna, ricade in ritardo
+    for (k, flaps) in gait.apron.iter_mut().enumerate() {
+        let (hip, knee) = (legs[k].0.translation, legs[k].1.translation);
+        let mut hinge = suit::APRON;
+        // la falda di sopra scavalca metà coscia, quella di sotto il ginocchio
+        for (n, over) in [[(0.35, 0.175), (0.50, 0.175)], [(0.75, 0.165), (1.0, 0.145)]].into_iter().enumerate() {
+            let push = over.map(|(f, thick)| {
+                let p = to_chest.transform_point3(hip.lerp(knee, f));
+                let (ahead, down) = (hinge.z - p.z, hinge.y - p.y);
+                ahead.atan2(down) + (thick / ahead.hypot(down)).min(1.0).asin()
+            });
+            let push = push[0].max(push[1]).clamp(0.03, 1.6);
+            let a = &mut flaps[n];
+            a.y += ((push - a.x) * 90.0 - a.y * 11.0) * dt;
+            a.x += a.y * dt;
+            if a.x < push {
+                *a = vec2(push, a.y.max(0.0));
+            }
+            hinge -= vec3(0.0, a.x.cos(), a.x.sin()) * suit::FOLD;
+        }
+    }
+    let apron = gait.apron;
+    // il turibolo: un pendolo, tirato indietro dalla corsa e scosso da passi, virate e colpi d'ala
+    let hang = vec2(-(-slow.z).clamp(-3.0, 7.0) * 0.045 - air * 0.15, 0.06 - slow.x * 0.05);
+    let pull = (hang - gait.swing) * 60.0 - gait.rush * 2.4
+        + vec2((phase * 2.0).sin() * 5.0 * go * w - beat * 22.0, phase.sin() * 6.0 * go * w);
+    gait.rush += pull * dt + vec2(kick * dt * 3.0, spin.clamp(-0.3, 0.3) * 5.0);
+    let rush = gait.rush;
+    gait.swing = (gait.swing + rush * dt).clamp(vec2(-1.2, 0.02), vec2(0.7, 0.9));
+    let swing = gait.swing;
     // le ali: chiuse lungo la schiena, aperte in aria e nel colpo d'ala
     let spread = (air * 0.62 + beat + w * 0.05 + breath * 0.012).clamp(0.0, 1.0);
     let clap = (beat * 9.0).sin() * 0.55 * beat;
@@ -404,13 +453,18 @@ pub fn animate(
                 continue;
             }
             Limb::Tail => Quat::from_euler(EulerRot::XYZ, gait.cloth.x, 0.0, gait.cloth.y),
+            Limb::ApronL => Quat::from_rotation_x(apron[1][0].x),
+            Limb::ApronR => Quat::from_rotation_x(apron[0][0].x),
+            Limb::FlapL => Quat::from_rotation_x(apron[1][1].x - apron[1][0].x),
+            Limb::FlapR => Quat::from_rotation_x(apron[0][1].x - apron[0][0].x),
+            Limb::Censer => Quat::from_euler(EulerRot::ZXY, swing.y, swing.x, -square),
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
                 // il busto si gira, le ali lo seguono solo in parte: da dietro restano pari
                 Quat::from_rotation_y(-(square + twist) * 0.75)
                     * Quat::from_euler(
                         EulerRot::YXZ,
-                        -side * (0.62 - spread * 0.55),
+                        -side * (0.95 - spread * 0.88),
                         0.10,
                         side * (0.12 + spread * 0.26 - clap),
                     )

@@ -46,6 +46,10 @@ pub mod mat {
     pub const SALT: u8 = 40; // sale: cristalli, e nemici pietrificati
     pub const TAPE: u8 = 41; // nastro riflettente
     pub const FIRE: u8 = 42; // la luce dentro l'angelo
+    pub const CAST: u8 = 43; // ghisa della caldaia
+    pub const BRASS: u8 = 44; // ottone da sacrestia
+    pub const HIDE: u8 = 45; // cuoio grasso di grembiule, guanti e gambali
+    pub const GRIME: u8 = 46; // sozzura rappresa sulla tenuta
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
