@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 """Disegna i segni dei miracoli in assets/segni.png: figure piatte a due inchiostri, come cartelli di sicurezza.
 
-Uso: python3 tools/segni.py   (servono numpy e pillow)
+Uso: python3 tools/segni.py   (servono numpy, scipy e pillow)
 Regola: sempre il terreno in sezione, e ciò che il miracolo gli fa. Ogni riga ha due tracciati SVG in una casella
-100x100: la sagoma, e la forza che agisce. Nell'immagine la sagoma sta nel rosso e la forza nel verde; l'ordine è
-quello di `CARDS` in src/sim/deck.rs.
+100x100: la sagoma, e la forza che agisce. Nell'immagine la sagoma sta nel rosso e la forza nel verde, come distanza
+dal bordo; l'ordine è quello di `CARDS` in src/sim/deck.rs.
 """
 import math
 import re
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy.ndimage import distance_transform_edt
 
-SIDE, OVER = 160, 4
+# lato di una casella, sovracampionamento, e fin dove si misura la distanza dal bordo (`REACH` in panel.wesl)
+SIDE, OVER, REACH = 256, 4, 8
 SIGNS = [
     (
         "mano",
-        "M37 3H63V15H37Z M35 19H65L69 30 80 34V61L77 64H68L65 61V45H63V63L60 66H53L51 63V45H49V63L47 66H40L37 63V45H35V61L32 64H23L20 61V48L14 53 7 50 5 44 14 34 31 30Z M4 58L14 60 19 72 81 72 86 60 96 58 V87L85 93 62 89 38 94 15 90 4 87Z",
-        "M6 10L20 20 8 28Z M94 10L80 20 92 28Z M86 52L88 38 98 48Z",
+        "M37 3H63V17H37Z M27 21H73L76 43 72 46 73 66 64 69 63 49H60L60 73 51 75 50 49H47L46 75 37 73 37 49H34L32 67 23 64 25 44 13 49 7 41 22 31Z M4 58L15 60 20 74 33 82H66L80 74 85 60 96 58 V87L85 93 62 89 38 94 15 90 4 87Z",
+        "M2 50L12 52 8 40Z M98 50L88 52 92 38Z M83 47L88 30 79 34Z",
     ),
     (
         "stella",
@@ -36,8 +38,8 @@ SIGNS = [
     ),
     (
         "sorgente",
-        "M50 3Q76 36 76 48Q74 65 50 65Q26 65 24 48Q24 36 50 3Z M45 31V40H36V49H45V58H55V49H64V40H55V31Z M4 72H96 V87L85 93 62 89 38 94 15 90 4 87Z",
-        "M10 22Q18 34 18 39Q17 46 10 46Q3 46 2 39Q2 34 10 22Z M90 22Q98 34 98 39Q97 46 90 46Q83 46 82 39Q82 34 90 22Z M20 48Q26 57 26 61Q25 66 20 66Q15 66 14 61Q14 57 20 48Z M80 48Q86 57 86 61Q85 66 80 66Q75 66 74 61Q74 57 80 48Z",
+        "M50 0L70.3 28.5A25 25 0 1 1 29.7 28.5Z M45 29V38H36V48H45V57H55V48H64V38H55V29Z M4 74H96 V87L85 93 62 89 38 94 15 90 4 87Z",
+        "M12 22L20.9 36.5A10.5 10.5 0 1 1 3.1 36.5Z M88 22L96.9 36.5A10.5 10.5 0 1 1 79.1 36.5Z",
     ),
     (
         "lazzaro",
@@ -51,7 +53,7 @@ SIGNS = [
     ),
     (
         "carro",
-        "M60 14A29 29 0 1 1 59.9 14Z M60 25A18 18 0 1 0 60.1 25Z M56 24H64V62H56Z M41 39H79V47H41Z M4 76L30 78 60 80 96 74 V87L85 93 62 89 38 94 15 90 4 87Z",
+        "M60 14A29 29 0 1 1 59.9 14Z M64 25.5A18 18 0 0 1 77.5 39H64Z M77.5 47A18 18 0 0 1 64 60.5V47Z M56 60.5A18 18 0 0 1 42.5 47H56Z M42.5 39A18 18 0 0 1 56 25.5V39Z M4 76L30 78 60 80 96 74 V87L85 93 62 89 38 94 15 90 4 87Z",
         "M28 20L2 12 22 30 0 32 22 42 4 50 26 56Q24 36 38 16L22 6Z",
     ),
     (
@@ -110,7 +112,7 @@ def rings(path):
     return all_
 
 
-def mask(path, union):
+def inside(path, union):
     """Riempie: la sagoma si buca dove due contorni si coprono, la forza no."""
     n = SIDE * OVER
     full = np.zeros((n, n), bool)
@@ -118,7 +120,15 @@ def mask(path, union):
         m = Image.new("1", (n, n))
         ImageDraw.Draw(m).polygon([((x + 6) / 112 * n, (y + 6) / 112 * n) for x, y in ring], fill=1)
         full = full | np.array(m) if union else full ^ np.array(m)
-    return Image.fromarray((full * 255).astype("uint8")).resize((SIDE, SIDE), Image.BOX)
+    return full
+
+
+def mask(path, union):
+    """Quanto dista il bordo, non quanto è pieno: così il taglio resta netto a ogni grandezza."""
+    full = inside(path, union)
+    far = (distance_transform_edt(full) - distance_transform_edt(~full)) / OVER
+    far = far.reshape(SIDE, OVER, SIDE, OVER).mean((1, 3))
+    return Image.fromarray((np.clip(far / REACH * 0.5 + 0.5, 0, 1) * 255).round().astype("uint8"))
 
 
 sheet = Image.new("RGB", (SIDE * len(SIGNS), SIDE))
