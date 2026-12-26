@@ -207,7 +207,7 @@ pub fn from_args() -> Option<Script> {
         "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
-        "bomba" => (30..1020).step_by(spaced(4)).collect(),
+        "bomba" => (380..880).step_by(spaced(4)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
@@ -2011,15 +2011,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     v.sim.otri[0].act = Act::Buzz(1.5);
                 }
             }
-            let fly = v.sim.otri.iter().find(|o| matches!(o.act, Act::Flee(_) | Act::Swell)).map(|o| o.center());
-            // da dietro le spalle, abbastanza in alto da vedere tutto il cerchio; segue chi vola via
-            let rest = p + ahead * 3.0 + Vec3::Y * 9.0;
-            let look = fly.map_or(rest, |o| rest.lerp(p + (o - p).clamp_length_max(26.0), 0.25));
-            let was = l.eye.unwrap_or(look);
-            let look = was.lerp(look, 0.035);
-            l.eye = Some(look);
-            let side = ahead.cross(Vec3::Y);
-            let mut at = Transform::from_translation(p - ahead * 19.0 + side * 3.0 + Vec3::Y * 6.0);
+            // da dietro le spalle, voltandosi con chi gira in cielo o vola via
+            let seen = v.sim.otri.first().map(|o| (o.center() - p).with_y(0.0)).filter(|d| d.length() > 3.0);
+            let was = l.eye.unwrap_or(ahead);
+            let dir = was.lerp(seen.map_or(was, Vec3::normalize), 0.05).normalize_or(ahead);
+            l.eye = Some(dir);
+            let mut at = Transform::from_translation(p - dir * 16.0 + dir.cross(Vec3::Y) * 3.0 + Vec3::Y * 4.5);
+            let look = p + dir * 10.0 + Vec3::Y * 8.5;
             let mut look = look;
             if f % 60 == 0 && f > 1200 {
                 let near = |r: f32| {
