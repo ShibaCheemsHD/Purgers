@@ -20,6 +20,7 @@ mod sheet;
 mod skin;
 mod style;
 mod suit;
+mod supply;
 mod tools;
 mod ui;
 
@@ -116,6 +117,8 @@ pub struct Look {
     /// Q appena premuto.
     halo: bool,
     hand: bool,
+    /// Chiama la stazione di rifornimento.
+    call: bool,
     /// Cartuccia premuta, 1-4, finché un passo non la legge.
     digit: u8,
     /// Il clic o il tasto appena usati in un menu non valgono nel gioco finché non si lasciano.
@@ -202,6 +205,7 @@ impl Plugin for ViewPlugin {
             right: false,
             halo: false,
             hand: false,
+            call: false,
             digit: 0,
             hush: false,
             cmd: Input::default(),
@@ -215,6 +219,7 @@ impl Plugin for ViewPlugin {
                 fx::setup,
                 rite::setup,
                 nest::setup,
+                supply::setup,
                 miracle::setup,
                 tools::setup,
                 audio::setup,
@@ -234,7 +239,7 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update).chain(),
+                (rite::update, nest::floor, nest::update, supply::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches).chain(),
                 style::outline,
@@ -370,6 +375,7 @@ fn controls(
     look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
     look.right |= mouse.just_pressed(MouseButton::Right) && armed;
     look.hand |= keys.just_pressed(opts.key(Do::Use));
+    look.call |= keys.just_pressed(opts.key(Do::Supply));
     look.dash |= keys.just_pressed(opts.key(Do::Wing));
     look.reload |= keys.just_pressed(opts.key(Do::Reload));
     // col Raschiatoio il tasto destro non mira: carica la leva
@@ -452,7 +458,8 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
         fire: look.fire || look.cmd.fire,
         right: look.right || look.cmd.right,
         halo: look.halo || look.cmd.halo,
-        hand: look.hand && flow.stage == Stage::Shift,
+        hand: look.hand && flow.stage == Stage::Shift || look.cmd.hand,
+        call: look.call || look.cmd.call,
         arm: look.arm,
         digit: look.digit.max(look.cmd.digit),
         ray_o: look.cam.translation,
@@ -460,7 +467,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
         ..look.cmd
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
-    (look.right, look.halo) = (false, false);
+    (look.right, look.halo, look.call) = (false, false, false);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     view.sim.step(&[inp]);

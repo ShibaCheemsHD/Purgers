@@ -20,6 +20,7 @@ pub mod plan;
 pub mod prop;
 pub mod shift;
 pub mod soil;
+pub mod supply;
 pub mod swarm;
 pub mod voxel;
 
@@ -187,6 +188,10 @@ pub enum Ev {
         dir: Vec3,
         deep: f32,
     },
+    /// Raccolte munizioni in questo punto.
+    Supplied(Vec3),
+    /// Grilletto premuto senza più un colpo, neanche di scorta.
+    Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
     /// Colpo d'ala, da dove parte.
@@ -348,6 +353,8 @@ pub struct Input {
     pub dash: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
+    /// Chiama la stazione di rifornimento: appena premuto.
+    pub call: bool,
     /// Tasto destro premuto, qualunque cosa faccia l'arma in mano: serve all'aureola.
     pub right: bool,
     /// Stacca l'aureola dalla testa: appena premuto.
@@ -378,6 +385,8 @@ pub struct Player {
     pub drop: bool,
     /// Secondi da quando ha perso il terreno, e per cui vale ancora un salto o un colpo chiesto un attimo prima.
     pub air: f32,
+    /// Botta dell'atterraggio, 1..0: finché dura si cammina a fatica.
+    pub jar: f32,
     want_jump: f32,
     want_fire: f32,
     pub since_shot: f32,
@@ -388,6 +397,16 @@ pub struct Player {
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
 }
+
+/// Passo, corsa e passo in mira di chi gioca, in m/s: una corazza che pesa. Deep Rock Galactic sta a 3 e 4,35.
+pub const WALK: f32 = 3.4;
+pub const RUN: f32 = 5.3;
+const CREEP: f32 = 2.1;
+/// Velocità minima appena si preme un tasto.
+const FIRST: f32 = 1.2;
+/// Slancio del salto e gravità: basso e pesante, ma scavalca le stesse cose di prima.
+const JUMP: f32 = 6.0;
+const FALL: f32 = 17.5;
 
 /// Come si comporta un nemico: fermo da studiare, o all'attacco.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -430,6 +449,9 @@ pub struct World {
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
     pub miracles: miracle::Miracles,
+    /// Casse di munizioni, e la stazione che si chiama dal cielo.
+    pub boxes: Vec<supply::Crate>,
+    pub station: supply::Station,
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
@@ -502,6 +524,7 @@ impl World {
                     grounded: true,
                     drop: false,
                     air: 0.0,
+                    jar: 0.0,
                     want_jump: 0.0,
                     want_fire: 0.0,
                     since_shot: 99.0,
@@ -521,6 +544,8 @@ impl World {
             portals: vec![],
             nests: vec![],
             miracles: Default::default(),
+            boxes: vec![],
+            station: Default::default(),
             shift: None,
             fence: None,
             soil: Soil::default(),
@@ -754,6 +779,7 @@ impl World {
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
+            .chain(&self.station.body)
     }
 
     // ---------------------------------------------------------------- passo
@@ -782,6 +808,7 @@ impl World {
         self.run_hoard(&mut out);
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
+        self.run_supply(inputs, &mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -998,29 +1025,43 @@ impl World {
         let mv = inp.mv.clamp_length_max(1.0);
         let dir = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c);
         let speed = if inp.aim {
-            2.8
+            CREEP
         } else if inp.sprint && mv.y > 0.1 {
-            7.6
+            RUN
         } else {
-            5.0
+            WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
         };
-        // lo sporco appiccica le suole
-        let speed = speed * mud;
-        let k = 1.0 - (-(if p.air < 0.1 { 14.0 } else { 2.5 }) * DT).exp();
+        // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
+        let speed = speed * mud * (1.0 - 0.6 * p.jar);
+        p.jar = (p.jar - DT / 0.30).max(0.0);
         let want = dir * speed;
+        // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
+        let had = vec3(p.vel.x, 0.0, p.vel.z);
+        let grip = match () {
+            _ if p.air >= 0.1 => 2.0,
+            _ if want.length() < 0.1 => 9.0,
+            _ if had.length() > WALK * 0.9 && want.dot(had) > 0.0 => 3.4,
+            _ => 8.0,
+        };
+        let k = 1.0 - (-grip * DT).exp();
         p.vel.x += (want.x - p.vel.x) * k;
         p.vel.z += (want.z - p.vel.z) * k;
+        // il primo passo si sente subito, e basta a salire un gradino contro cui ci si era fermati
+        let on = dir.dot(p.vel);
+        if p.air < 0.1 && dir != Vec3::ZERO && on < FIRST * mud {
+            p.vel += dir.normalize() * (FIRST * mud - on).min(FIRST);
+        }
         // un salto premuto un attimo prima di atterrare, o un attimo dopo il bordo, vale lo stesso
         p.want_jump = if inp.jump { 0.13 } else { p.want_jump - DT };
         p.air = if p.grounded { 0.0 } else { p.air + DT };
         if p.want_jump > 0.0 && p.air < 0.10 {
-            p.vel.y = 6.2;
+            p.vel.y = JUMP;
             (p.grounded, p.want_jump, p.air) = (false, 0.0, 1.0);
         }
         Self::flap(p, inp, dir, out);
         // coi piedi a terra non si preme contro il terreno: il passo si incepperebbe
         if !p.grounded {
-            p.vel.y -= 16.0 * DT;
+            p.vel.y -= FALL * DT;
         }
         let (from, want, rising) = (p.pos, p.vel * DT, p.vel.y > 0.0);
         let (moved, ground) = self.walk(from, want, rising);
@@ -1061,6 +1102,7 @@ impl World {
         p.pos = p.pos.clamp(vec3(-wide.x, -20.0, -wide.z), vec3(wide.x, 80.0, wide.z));
         // il terreno: ci sta attaccato in discesa, e dove è troppo ripido scivola giù
         let was = p.grounded;
+        let drop = -p.vel.y;
         p.grounded = !rising && ground;
         let y = self.soil.at(p.pos);
         if let Some(s) = self.soil.slip(p.pos).filter(|_| p.pos.y < y + 0.05) {
@@ -1071,6 +1113,9 @@ impl World {
             p.grounded = true;
         }
         if p.grounded {
+            if !was && drop > 3.5 {
+                p.jar = ((drop - 2.5) / 6.0).min(1.0);
+            }
             p.vel.y = p.vel.y.max(0.0);
         }
     }
@@ -1107,6 +1152,17 @@ impl World {
         let go = legs.move_shape(DT, &q, &shape, &Pose::from_translation(at + mid), want, |c| {
             hits.push(c.handle);
         });
+        // a passo lento il gradino a volte non viene riconosciuto, soprattutto con un detrito incastrato davanti: chi
+        // resta fermo ci riprova con una falcata più lunga, e vale solo se lo porta su
+        let (flat_want, got) = (want.with_y(0.0), go.translation.with_y(0.0).length());
+        let mut go = go;
+        if !rising && flat_want.length() > 0.01 && got < flat_want.length() * 0.4 {
+            let long = flat_want.normalize() * 0.12 + Vec3::Y * want.y;
+            let more = legs.move_shape(DT, &q, &shape, &Pose::from_translation(at + mid), long, |_| {});
+            if more.translation.y > 0.03 {
+                go = more;
+            }
+        }
         for h in hits {
             let Some(rb) = self.phys.colliders[h].parent() else { continue };
             let b = &mut self.phys.bodies[rb];

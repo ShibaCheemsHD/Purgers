@@ -448,6 +448,8 @@ impl Loadout {
     pub fn reaction(&self) -> Option<Reaction> {
         Reaction::of(self.elements[0], self.elements[1])
     }
+    /// Quanti numeri servono: i due elementi, poi per ogni cartuccia quale elemento e il primo pezzo.
+    const ENTRIES: usize = 2 + 2 * ROUNDS;
     /// Una riga di numeri per il file delle opzioni: solo la scelta del deposito, non ciò che si trova in partita.
     pub fn save(&self) -> String {
         let id = |e: Element| Element::ALL.iter().position(|x| *x == e).unwrap();
@@ -1352,7 +1354,7 @@ impl World {
         self.sign(Sign::Found { at: found.at }, out);
     }
     /// Un punto libero vicino a `at`, dove appoggiare qualcosa.
-    fn clear_spot(&self, at: Vec3) -> Vec3 {
+    pub(super) fn clear_spot(&self, at: Vec3) -> Vec3 {
         let ok = |p: Vec3| !self.props.iter().any(|w| w.probe(p, 0.7, 0.15, 1.6).is_some());
         (0..24)
             .map(|k| self.soil.on(at + around(k as f32 * 2.4) * 0.75 * (k as f32).sqrt()))

@@ -7,7 +7,7 @@ use super::icons::Icon;
 use super::miracle::hue;
 use super::opts::{KEYS, LIST, Opts, name};
 use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, SKY, Sign, alter, column, free, row};
-use crate::sim::arms::{DRUM, TANK};
+use crate::sim::arms::{DRUM, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::miracle::{Element, Loadout, ROLES, ROUNDS};
 use crate::sim::nest::Kind;
 use crate::sim::shift::{End, GOAL, SPARES};
@@ -508,7 +508,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "Caldaia",
                     "Primaria",
                     "Automatica. Più spari, più la pressione sale: colpi più forti e più rinculo.",
-                    format!("{TANK} colpi. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
+                    format!("{TANK} colpi e {SPARE_TANK} di scorta. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
                 ),
                 (
                     Icon::Punch,
@@ -516,7 +516,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "Punzone",
                     "Secondaria",
                     "Un colpo solo, preciso, che passa da parte a parte e buca le corazze.",
-                    format!("{DRUM} colpi nel tamburo."),
+                    format!("{DRUM} colpi nel tamburo e {SPARE_DRUM} di scorta."),
                 ),
                 (
                     Icon::Scraper,
@@ -524,7 +524,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "Raschiatoio",
                     "Da mischia",
                     "Falcia ad arco: trancia le zampe e raschia lo sporco.",
-                    "Tieni il clic destro e rilascia: fa leva e scardina.".into(),
+                    "Non finisce mai i colpi. Tieni il clic destro e rilascia: fa leva e scardina.".into(),
                 ),
             ] {
                 let skin = l.skin(Panel::inner());

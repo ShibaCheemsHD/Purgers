@@ -1,7 +1,8 @@
 //! La pianta della zona: il disegno di fondo, e dove stanno le cose che servono. La usano il tavolo del deposito, la
 //! mappa in partita e la bussola.
 use super::icons::Icon;
-use super::ui::{BONE, GRACE, LAMP, SKY, Sign};
+use super::ui::{ALARM, BONE, GRACE, LAMP, SKY, Sign};
+use crate::sim::arms::{SPARE_DRUM, SPARE_TANK};
 use crate::sim::shift::Zone;
 use crate::sim::{ARENA, World as Sim, nest::Nest};
 use bevy::prelude::*;
@@ -74,6 +75,32 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         near: 2.5,
         done: false,
         seen: if bare && Some(f.at) == first { f32::MAX } else { 45.0 },
+    }));
+    // a corto di colpi le casse si vedono da più lontano
+    let kit = &sim.players[0].kit;
+    let short = kit.spare_tank * 3 < SPARE_TANK || kit.spare_drum * 3 < SPARE_DRUM;
+    out.extend(sim.boxes.iter().filter(|b| !b.open).map(|b| Place {
+        at: b.at,
+        icon: if b.station { Icon::Drop } else { Icon::Crate },
+        name: if b.station { "Stazione" } else { "Cassa di colpi" }.into(),
+        color: BONE,
+        near: 2.5,
+        done: false,
+        seen: match b.station {
+            true => f32::MAX,
+            false if short => 120.0,
+            false => 45.0,
+        },
+    }));
+    // dove sta per cadere la stazione: schiaccia chi ci sta sotto
+    out.extend(sim.station.coming.map(|(at, _)| Place {
+        at,
+        icon: Icon::Drop,
+        name: "Sta cadendo".into(),
+        color: ALARM,
+        near: 0.0,
+        done: false,
+        seen: f32::MAX,
     }));
     out
 }

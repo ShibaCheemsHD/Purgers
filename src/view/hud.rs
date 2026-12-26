@@ -8,7 +8,7 @@ use super::miracle::hue;
 use super::opts::{DOS, Do, Opts};
 use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, IRON, Kit, LAMP, Panel, SKY, Sign, alter, column, free, row};
 use super::{Cam, Look, View};
-use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, TANK};
+use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{Gift, Piece, ROUNDS, SLOTS, Sign as Mark};
 use crate::sim::nest::{ENOUGH, Nest};
@@ -38,6 +38,9 @@ pub enum Tag {
     Drill,
     Edges,
     RackKey(usize),
+    Station,
+    StationIcon,
+    StationText,
     // vita
     Furnace,
     Life,
@@ -349,6 +352,13 @@ fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
         (n.flex_direction, n.align_items, n.row_gap) = (FlexDirection::Column, AlignItems::End, px(7));
     });
     b.group(p, None, at, |b, p| {
+        let skin = b.skin(Panel::plate(0.78));
+        let node = Node { padding: UiRect::axes(px(10), px(5)), ..row(7.0) };
+        b.group(p, Some(Tag::Station), (skin, node), |b, p| {
+            b.key(p, b.opts.say(Do::Supply), 23.0);
+            b.icon(p, Tag::StationIcon, Icon::Drop, 28.0, COLD);
+            b.head(p, Tag::StationText, 20.0, COLD);
+        });
         b.group(p, None, row(12.0), |b, p| {
             b.group(p, None, Node { align_items: AlignItems::End, ..column(0.0) }, |b, p| {
                 b.say(p, Tag::ArmName, 17.0, COLD);
@@ -653,6 +663,7 @@ fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
                         (Icon::Womb, GRACE, "nido pulito"),
                         (Icon::Lift, SKY, "montacarichi"),
                         (Icon::Pillar, LAMP, "pezzo di miracolo"),
+                        (Icon::Crate, BONE, "cassa di colpi"),
                     ] {
                         b.group(p, None, row(6.0), |b, p| {
                             let (icon, say) = (b.kit.icon(icon, 24.0, c), b.kit.say(what, 17.0, COLD));
@@ -730,6 +741,9 @@ pub struct Brief {
     empty: (usize, f32),
     /// Da quanto ogni cartuccia è tornata pronta.
     fresh: [f32; ROUNDS],
+    /// Si è appena sparato a vuoto, o preso una scorta.
+    dry: f32,
+    fill: f32,
     lines: Vec<(String, Color, f32)>,
     epoch: u32,
     fps: (f32, u32, u32),
@@ -746,9 +760,10 @@ struct Stock {
     spare: Option<u32>,
 }
 fn stock(p: &Player, arm: Arm) -> Option<Stock> {
+    let spare = |n: u32| (!p.kit.endless).then_some(n);
     match arm {
-        Arm::Boiler => Some(Stock { mag: p.kit.tank, size: TANK, spare: None }),
-        Arm::Punch => Some(Stock { mag: p.kit.drum, size: DRUM, spare: None }),
+        Arm::Boiler => Some(Stock { mag: p.kit.tank, size: TANK, spare: spare(p.kit.spare_tank) }),
+        Arm::Punch => Some(Stock { mag: p.kit.drum, size: DRUM, spare: spare(p.kit.spare_drum) }),
         _ => None,
     }
 }
@@ -811,7 +826,8 @@ pub fn update(
     let places = if flow.stage == Stage::Shift { chart::places(sim) } else { vec![] };
     if fight {
         body(&mut c, p, &look, &mut b, dt);
-        weapon(&mut c, p, &look, &opts);
+        weapon(&mut c, p, &look, &b, &opts);
+        station(&mut c, sim);
         rounds(&mut c, p, sim, &mut b, dt);
         cross(&mut c, p, &look, &b, &opts);
     }
@@ -836,7 +852,7 @@ pub fn update(
 }
 
 fn events(view: &View, b: &mut Brief, dt: f32) {
-    for t in [&mut b.hit, &mut b.kill, &mut b.flash, &mut b.empty.1] {
+    for t in [&mut b.hit, &mut b.kill, &mut b.flash, &mut b.empty.1, &mut b.dry, &mut b.fill] {
         *t = (*t - dt).max(0.0);
     }
     for l in &mut b.lines {
@@ -860,6 +876,8 @@ fn events(view: &View, b: &mut Brief, dt: f32) {
             Ev::Severed(_) => b.hit = 0.25,
             Ev::Died(..) => b.kill = 0.40,
             Ev::Hurt => b.flash = 0.35,
+            Ev::Dry => b.dry = 0.6,
+            Ev::Supplied(_) => b.fill = 1.2,
             _ => {}
         }
     }
@@ -889,13 +907,33 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     });
 }
 
-fn weapon(c: &mut Canvas, p: &Player, look: &Look, opts: &Opts) {
+/// La stazione di rifornimento: tra quanto la si può chiamare, e quando arriva.
+fn station(c: &mut Canvas, sim: &Sim) {
+    c.keep(Tag::Station, sim.shift.is_some());
+    let s = &sim.station;
+    let (say, tone, lit) = match s.coming {
+        Some((_, t)) => (format!("cade tra {:.0}", t.ceil()), ALARM, 0.0),
+        None if s.wait > 0.0 => {
+            let t = s.wait.ceil() as u32;
+            (format!("{}:{:02}", t / 60, t % 60), COLD, 0.0)
+        }
+        None => ("Rifornimento".into(), COAL, 1.0),
+    };
+    c.icon(Tag::StationIcon, Icon::Drop, tone);
+    c.say(Tag::StationText, say, tone);
+    c.skin(Tag::Station, |s| s.glow.w = lit);
+}
+fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
     let k = &p.kit;
     let arm = look.arm;
+    let dry = |a: Arm| stock(p, a).is_some_and(|s| s.mag == 0 && s.spare == Some(0));
+    // finita un'arma, si accende quella con cui andare avanti
+    let next = Arm::KIT.into_iter().position(|a| a != arm && !dry(a)).filter(|_| dry(arm));
     for (i, a) in Arm::KIT.into_iter().enumerate() {
         let on = a == arm;
-        let dry = stock(p, a).is_some_and(|s| s.mag == 0 && s.spare == Some(0));
-        c.skin(Tag::Rack(i), |s| s.glow.w = on as i32 as f32);
+        let dry = dry(a);
+        let call = if next == Some(i) { 0.35 + b.dry } else { 0.0 };
+        c.skin(Tag::Rack(i), |s| s.glow.w = if on { 1.0 } else { call.min(0.9) });
         let ink = if on { COAL } else { COLD };
         c.say(Tag::RackKey(i), (i + 1).to_string(), ink);
         c.icon(Tag::RackIcon(i), a.icon(), if dry { ALARM } else { ink });
@@ -922,12 +960,18 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, opts: &Opts) {
             c.say(Tag::Mag, s.mag.to_string(), tone);
             let (rest, tone) = match s.spare {
                 None => ("/ ∞".into(), COLD),
-                Some(n) => (format!("/ {n}"), if n == 0 { ALARM } else { COLD }),
+                Some(n) if b.fill > 0.0 => (format!("/ {n}"), LAMP),
+                Some(n) => (format!("/ {n}"), if n == 0 { ALARM } else { BONE }),
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {
-                low = "SENZA COLPI: CAMBIA ARMA".into();
-            } else if few && !busy {
+                low = match next.map(|i| (i + 1, Arm::KIT[i])) {
+                    Some((n, Arm::Scraper)) => format!("SENZA COLPI: {n} RASCHIATOIO"),
+                    Some((n, Arm::Punch)) => format!("SENZA COLPI: {n} PUNZONE"),
+                    Some((n, _)) => format!("SENZA COLPI: {n} CALDAIA"),
+                    None => "SENZA COLPI".into(),
+                };
+            } else if few && !busy && s.spare != Some(0) {
                 low = format!("{}  RICARICA", opts.say(Do::Reload));
             }
         }
@@ -1277,7 +1321,15 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         find(c, g, p);
     }
     let far = |s: &crate::sim::shift::Shift| vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
+    let near = sim.near_box(0).filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).map(|k| sim.boxes[k].station);
+    let full = p.kit.spare_tank == SPARE_TANK && p.kit.spare_drum == SPARE_DRUM;
     let (key, say, warn) = match (flow.stage, &sim.shift) {
+        _ if near == Some(true) && full && p.hp >= 100.0 => {
+            (true, "Stazione", "Scorte e vita piene: resta qui, torna dopo")
+        }
+        _ if near == Some(true) => (true, "Usa la stazione", "Riempie tutte le scorte e chiude le ferite"),
+        _ if near == Some(false) && full => (true, "Cassa di colpi", "Scorte già piene: resta qui, torna dopo"),
+        _ if near == Some(false) => (true, "Apri la cassa", "Colpi per Caldaia e Punzone"),
         (Stage::Depot, _) => match sim.stop() {
             Some(Stop::Map) => (true, "Tavolo della zona", "Guarda dove si va, o scegli un'altra zona"),
             Some(Stop::Rack) => (true, "Rastrelliera", "Che cosa fa ogni arma"),
@@ -1353,7 +1405,8 @@ fn tips(
     let shift = flow.stage == Stage::Shift && ground;
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
-    let all: [(bool, bool, String); 8] = [
+    let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
+    let all: [(bool, bool, String); 9] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1390,6 +1443,15 @@ fn tips(
             shift && dirty,
             look.arm == Arm::Scraper,
             "Il Raschiatoio, tasto 3, pulisce lo sporco e trancia le zampe".into(),
+        ),
+        (
+            shift && short,
+            sim.boxes.iter().any(|b| b.open),
+            format!(
+                "I colpi finiscono: apri le casse con {}, o chiama la stazione con {} quando è accesa",
+                k(Do::Use),
+                k(Do::Supply)
+            ),
         ),
         (shift && dirty, p.aim, "Il clic destro mira in prima persona".into()),
     ];

@@ -532,7 +532,7 @@ impl Flea {
         }
         let far = if lame { 1.7 } else { JUMP };
         d = d.clamp_length_max(far);
-        self.wait = if bite { 0.30 } else { 0.06 + 0.10 * rng.f() } + if lame { 0.16 } else { 0.0 };
+        self.wait = if bite { 0.38 } else { 0.13 + 0.15 * rng.f() } + if lame { 0.16 } else { 0.0 };
         if d.length() > 0.1 {
             self.yaw = (-d.x).atan2(-d.z);
         }
@@ -687,7 +687,7 @@ impl Flea {
             if self.y <= 0.0 && self.y_v < 0.0 {
                 self.y = 0.0;
                 self.pitch = wrap(self.pitch);
-                self.wait = if matches!(self.act, Act::Tumble(_)) { 0.55 } else { 0.05 };
+                self.wait = if matches!(self.act, Act::Tumble(_)) { 0.60 } else { 0.10 };
                 self.feet = [0, 1].map(|k| self.stand(k));
                 self.high *= 0.6;
                 self.set(Act::Sit);
