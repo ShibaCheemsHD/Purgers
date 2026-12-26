@@ -206,12 +206,12 @@ fn decide(m: &mut Mind, id: u32, now: &Moment, rng: &mut super::Rng) {
     // il dolore toglie coraggio ai prudenti; gli impulsivi si infuriano
     let hot = nerve(id, m.fear);
     let tide = tide(now.others + 1);
-    let eager = if now.room && now.dist < 13.0 + 4.0 * tide { (0.15 + 1.6 * hot) * if now.open { 3.0 } else { 1.0 } } else { 0.0 };
+    let eager = if now.room && now.dist < 13.0 + 11.0 * tide { (0.15 + 1.6 * hot) * if now.open { 3.0 } else { 1.0 } } else { 0.0 };
     // da solo non ha nessuno che lo copra: niente agguati lunghi, prima o poi si butta
     let alone = now.others == 0;
     let mut weigh = [
         (Plan::Circle, 1.0),
-        (Plan::Charge, eager * if alone { 1.6 } else { 1.0 + tide }),
+        (Plan::Charge, eager * if alone { 1.6 } else { 1.0 + 2.0 * tide }),
         (Plan::Feint, if now.dist < 12.0 && now.fit > 0.75 { 0.35 + 0.5 * hot } else { 0.0 }),
         (Plan::Lurk, if alone || now.dist < 6.0 || now.dist > 16.0 { 0.0 } else { (1.1 + m.fear) * (1.0 - hot) * (1.0 - 0.6 * tide) }),
     ];
@@ -557,7 +557,7 @@ impl World {
                         decide(&mut m, f.id, &now, &mut self.rng);
                     }
                     if m.plan == Plan::Charge && m.pass <= 0.0 {
-                        if left > 0 && f.ready() && dist < 14.0 + 4.0 * tide(all) {
+                        if left > 0 && f.ready() && dist < 14.0 + 11.0 * tide(all) {
                             left -= 1;
                             m.turn(Mood::Hunt);
                             m.blows = 0;
@@ -729,7 +729,7 @@ impl World {
                 let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
                 if sit && f.goal != Goal::Strike && m.mull <= 0.0 {
                     let now = Moment {
-                        room: left > 0 && able && dist < 9.0 + 5.0 * tide(all),
+                        room: left > 0 && able && dist < 9.0 + 14.0 * tide(all),
                         open,
                         dist,
                         others: all - 1,

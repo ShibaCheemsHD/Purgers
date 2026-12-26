@@ -325,7 +325,7 @@ impl World {
         })
     }
     /// Un gruppo che nasce attorno a un punto, con in testa `mind`: di guardia, di pattuglia, o già a caccia.
-    fn party(&mut self, at: Vec3, flayed: usize, fleas: usize, mind: Mind) {
+    pub(super) fn party(&mut self, at: Vec3, flayed: usize, fleas: usize, mind: Mind) {
         let d = self.players[0].pos - at;
         let yaw = (-d.x).atan2(-d.z);
         for i in 0..flayed + fleas {

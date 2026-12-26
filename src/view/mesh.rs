@@ -1076,6 +1076,8 @@ pub struct Fresh {
     pub block: usize,
     pub glass: bool,
     pub mesh: Option<Mesh>,
+    /// La stessa, alleggerita per quando è lontana.
+    pub less: [Option<Mesh>; 3],
     /// Pezzo mai toccato: lo stampo da cui esce. Senza mesh, vale quella già fatta per un gemello.
     pub twin: Option<usize>,
     pub copy: bool,
@@ -1083,6 +1085,8 @@ pub struct Fresh {
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
+/// Cubetti abbastanza piccoli da meritare una versione ridotta da lontano.
+const FINE: f32 = 0.041;
 
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
 pub fn refresh<'a>(
@@ -1138,6 +1142,7 @@ pub fn refresh<'a>(
                 block: k,
                 glass: false,
                 mesh: None,
+                less: [None, None, None],
                 twin,
                 copy: true,
             }));
@@ -1148,8 +1153,13 @@ pub fn refresh<'a>(
                 continue;
             }
             let id = b.id;
-            let make =
-                move |g: &Grid, glass| Fresh { id, block: k, glass, mesh: region(g, glass, lo, hi), twin, copy: false };
+            let make = move |g: &Grid, glass| {
+                let mesh = region(g, glass, lo, hi);
+                // muri e arredi hanno già triangoli grandi: qui contano i nemici e i loro pezzi
+                let fine = g.size <= FINE && !glass;
+                let less = mesh.as_ref().filter(|_| fine).map_or([None, None, None], super::thin::thin);
+                Fresh { id, block: k, glass, mesh, less, twin, copy: false }
+            };
             if !fresh {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
                     continue;

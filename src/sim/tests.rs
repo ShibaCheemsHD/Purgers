@@ -2992,7 +2992,7 @@ mod folla {
     }
     impl Hand {
         fn new(good: bool) -> Hand {
-            let (slow, shake) = if good { (0.30, 1.0) } else { (0.50, 2.2) };
+            let (slow, shake) = if good { (0.30, 1.0) } else { (0.45, 1.8) };
             Hand { on: None, wait: 0.0, trail: Default::default(), slow, shake }
         }
         fn play(&mut self, w: &World, t: f32) -> Input {
@@ -3020,7 +3020,9 @@ mod folla {
                 self.trail.pop_front();
             }
             let d = (self.trail[0] - eye).normalize();
-            let shake = Quat::from_rotation_y(0.022 * self.shake * (t * 7.3).sin()) * Quat::from_rotation_x(0.016 * self.shake * (t * 9.1).sin());
+            // la mano sbaglia ogni volta un po' diverso: a segno va circa un colpo su due o su tre, come a una persona
+            let dice = |k: u32| super::super::voxel::hash3(bevy::math::IVec3::new((t / 0.11) as i32, k as i32, 5), 9) * 2.0 - 1.0;
+            let shake = Quat::from_rotation_y(0.034 * self.shake * dice(1)) * Quat::from_rotation_x(0.022 * self.shake * dice(2));
             let d = shake * d;
             let blade = close.is_some() && (p.kit.tank < 8 || p.kit.reload > 0.0);
             let fire = self.wait < 0.0;
@@ -3094,6 +3096,46 @@ mod folla {
             hot as f32 / n,
             near / n
         );
+        check(&w);
+        assert!(w.pack.is_empty() && w.fleas.is_empty(), "non si finiscono mai");
+        assert!(deaths <= 1, "troppo duro per un gruppo solo");
+    }
+    /// Un minuto come l'attesa del montacarichi: ondate da ogni parte, che sanno già dove andare.
+    fn waves(seed: u64, good: bool) -> (f32, usize) {
+        let mut w = horde(0, 0, seed);
+        let (mut hand, mut dice) = (Hand::new(good), Rng::new(seed + 40));
+        let (mut lost, mut deaths, mut most, mut shots, mut sum) = (0.0, 0, 0, 0, 0);
+        for n in 0..60 * 60 {
+            w.calm = 9.0;
+            let alive = w.pack.len() + w.fleas.len();
+            (most, sum) = (most.max(alive), sum + alive);
+            if n % 540 == 0 && alive < 30 {
+                let a = dice.f() * 6.28;
+                let at = w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * 42.0;
+                w.party(at, 3, 9, super::super::mind::Mind::awake());
+            }
+            let inp = hand.play(&w, n as f32 * DT);
+            let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
+            w.step(&[inp]);
+            let p = &mut w.players[0];
+            (lost, shots) = (lost + (hp - p.hp).max(0.0), shots + tank.saturating_sub(p.kit.tank));
+            if p.hp <= 1.5 {
+                (deaths, p.hp) = (deaths + 1, 100.0);
+            }
+        }
+        println!(
+            "ONDATE bravo {good} seme {seed}: danno {lost:.0}, morti {deaths}, vivi in media {:.0}, al massimo {most}, uccisi {}, colpi {shots}",
+            sum as f32 / 3600.0,
+            w.kills + w.squashed
+        );
+        check(&w);
+        (lost, deaths)
+    }
+    #[test]
+    fn folla_ondate() {
+        let (lost, deaths) = (1..7).map(|s| waves(s, s % 2 == 0)).fold((0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        // il minuto più duro della partita: deve fare paura, ma si deve poter reggere anche senza miracoli
+        assert!((200.0..1800.0).contains(&lost) && deaths <= 8, "danno {lost}, morti {deaths}");
     }
     #[test]
     fn folla_scontro_12() {
