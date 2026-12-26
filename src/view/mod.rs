@@ -226,7 +226,7 @@ impl Plugin for ViewPlugin {
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches).chain(),
                 style::outline,
                 audio::play,
-                (hud::update, hud::plates, hud::marks, hud::rounds, flow::draw).chain(),
+                (hud::fit, hud::update, hud::plates, hud::marks, hud::rounds, flow::draw).chain(),
             )
                 .chain(),
         );

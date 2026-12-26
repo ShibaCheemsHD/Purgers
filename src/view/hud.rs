@@ -824,8 +824,19 @@ fn prompt(view: &View, flow: &Flow) -> String {
     }
 }
 
+/// Sotto questa larghezza le cartucce, la vita e l'arma non stanno affiancate: si rimpicciolisce tutto insieme.
+const WIDE: f32 = 1360.0;
+
+pub fn fit(window: Single<&Window, With<bevy::window::PrimaryWindow>>, mut ui: ResMut<UiScale>) {
+    let s = (window.width() / WIDE).clamp(0.4, 1.0);
+    if ui.0 != s {
+        ui.0 = s;
+    }
+}
+
 /// Le indicazioni verso i nidi e il montacarichi: sopra il posto se si vede, sul bordo dello schermo se no.
 pub fn marks(
+    ui: Res<UiScale>,
     view: Res<View>,
     flow: Res<Flow>,
     cam: Single<(&Camera, &Transform), With<Cam>>,
@@ -833,7 +844,7 @@ pub fn marks(
 ) {
     let sim = &view.sim;
     let (cam, at) = *cam;
-    let size = cam.logical_viewport_size().unwrap_or(vec2(1600.0, 900.0));
+    let size = cam.logical_viewport_size().unwrap_or(vec2(1600.0, 900.0)) / ui.0;
     let shift = sim.shift.as_ref().filter(|s| flow.stage == Stage::Shift && flow.live() && !s.riding());
     // dentro un nido si guarda il nido
     let deep = sim.nests.iter().any(|n| n.pure.is_none() && n.inside(sim.players[0].pos) > 0.0);
