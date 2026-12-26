@@ -722,6 +722,8 @@ impl World {
         // i morti sono già passati alla fisica: chi segue può inciamparci
         let fallen: Vec<Vec3> = self.pack.iter().filter(|f| !f.alive).map(|f| f.pos).collect();
         self.kills += fallen.len();
+        let dead: Vec<u32> = self.pack.iter().filter(|f| !f.alive).map(|f| f.id).collect();
+        dead.into_iter().for_each(|id| self.alms(id, miracle::ALMS[0]));
         self.pack.retain(|f| f.alive);
         for f in &mut self.pack {
             if fallen.iter().any(|p| p.distance(f.pos) < 1.9 * SIZE && f.vel.dot(*p - f.pos) > 1.0)
@@ -1275,18 +1277,21 @@ impl World {
                 if shot.heat == 0.0 {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
                 }
+                self.touch(self.pack[i].id);
                 self.pack[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Giant(i, b) => {
                 if shot.heat == 0.0 {
                     out.ev.push(Ev::Sound(knock(m, false), at, 1.0));
                 }
+                self.touch(self.miracles.giants[i].f.id);
                 self.miracles.giants[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 if shot.heat == 0.0 {
                     out.ev.push(Ev::Sound(knock(m, false), at, 0.8));
                 }
+                self.touch(self.fleas[i].id);
                 self.fleas[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Hoarder(i, b) => {
@@ -1295,6 +1300,7 @@ impl World {
                     _ if shot.heat == 0.0 => out.ev.push(Ev::Sound(knock(m, false), at, 1.0)),
                     _ => {}
                 }
+                self.touch(self.hoard[i].id);
                 self.hoard[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Portal(i) => {

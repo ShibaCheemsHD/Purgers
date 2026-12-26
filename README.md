@@ -6,7 +6,7 @@ Un angelo della compagnia di pulizie parte dal deposito, si butta in una zona ge
 
 1. **Menu**: inizia partita, opzioni, chiudi il gioco. Frecce e Invio, oppure il mouse.
 2. **Deposito**: il tavolo mostra la prossima zona in miniatura (E ne sceglie un'altra); al banco dei miracoli si preparano le quattro cartucce (due elementi, e per ognuna primo attacco e Piaga); la porta gialla e nera porta al campo prova; saltando nella botola comincia il turno.
-3. **Turno**: quattro nidi sparsi su una mappa di 280 metri. Bastano due nidi purificati; il montacarichi si chiama con E e arriva dopo un minuto. Tre ricambi prima di perdere il turno. Il secondo attacco di ogni cartuccia si trova in giro: uno nel cantiere vicino a dove si atterra, uno in fondo a ogni nido. Un nido purificato lascia un Anello, che apre un posto in più.
+3. **Turno**: quattro nidi sparsi su una mappa di 280 metri. Bastano due nidi purificati; il montacarichi si chiama con E e arriva dopo un minuto. Tre ricambi prima di perdere il turno. Il secondo attacco di ogni cartuccia si trova in giro: uno nel cantiere vicino a dove si atterra, uno in fondo a ogni nido. Un nido purificato lascia un Anello, che apre un posto in più. Ogni miracolo consuma Grazia, la barra sopra le cartucce: elemento, attacchi e Piaga ne alzano insieme il consumo e la ricarica, in base alla potenza. La Grazia torna piano da sola e molto più in fretta uccidendo con le armi; i nemici uccisi dai soli miracoli non ne danno.
 
 Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 
@@ -37,7 +37,7 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 - `src/view`: disegno, telecamera, particelle, suoni, scritte. Legge la simulazione e basta.
   - `flow.rs` giro del gioco, menu, opzioni, rapporto · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo · `opts.rs` opzioni salvate
 
-Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un attacco nuovo è una voce di `Piece` e il suo pezzo in `plan`, in `src/sim/miracle.rs`. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
+Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un attacco nuovo è una voce di `Piece` e il suo pezzo in `plan`, in `src/sim/miracle.rs`. I costi dei miracoli sono `Element::worth`, `Piece::cost` e `Plague::cost`: `cargo test --release misura_quanto -- --ignored --nocapture` rimisura la potenza da cui vengono. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
 
 ## Compilare
 

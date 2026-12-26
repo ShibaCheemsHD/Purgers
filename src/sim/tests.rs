@@ -1790,6 +1790,7 @@ fn chapel(el: Element, pieces: &[Piece], plague: Option<Plague>) -> World {
 fn cast(w: &mut World, k: u8, at: Vec3, secs: f32) {
     let o = w.players[0].pos + Vec3::Y * 1.62;
     let inp = Input { nail: true, digit: k, ray_o: o, ray_d: (at - o).normalize(), ..idle() };
+    w.players[0].nailer.grace = 100.0;
     w.step(&[inp]);
     w.step(&[Input { fire: true, digit: 0, ..inp }]);
     let p = &w.players[0];
@@ -1922,9 +1923,49 @@ fn miracoli_la_folgore_uccide_e_si_ricarica() {
     cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 2.0);
     assert_eq!((w.kills, w.pack.len()), (1, 1), "muore solo chi è sotto la colonna");
     let left = w.players[0].nailer.wait[0];
-    assert!((left - 8.0).abs() < 0.1, "colonna da sola: 10 secondi, ne restano {left}");
-    run(&mut w, 8.1);
+    let wait = w.players[0].nailer.set.wait(0);
+    assert!((left - (wait - 2.0)).abs() < 0.1, "ricarica {wait}, ne restano {left}");
+    assert!(w.players[0].nailer.grace < 92.0, "un miracolo non si paga da solo");
+    run(&mut w, wait - 1.9);
     assert_eq!(w.players[0].nailer.wait[0], 0.0);
+}
+
+#[test]
+fn miracoli_ogni_pezzo_costa_e_le_armi_ripagano() {
+    let mut l = Loadout::default();
+    // ogni pezzo in più alza consumo e ricarica, qualunque sia
+    for el in Element::ALL {
+        l.elements = [el, Element::ALL[(el as usize + 1) % 8]];
+        l.rounds[0] = Round { second: false, slots: [None; SLOTS], open: SLOTS, plague: None };
+        for a in Piece::ALL {
+            l.rounds[0].slots = [Some(a), None, None, None];
+            let one = (l.cost(0), l.wait(0));
+            l.rounds[0].slots[1] = Some(Piece::Pillar);
+            let two = (l.cost(0), l.wait(0));
+            l.rounds[0].plague = Some(Plague::Stigmata);
+            assert!(one.0 < two.0 && one.1 < two.1 && two.0 < l.cost(0) && two.1 < l.wait(0));
+            l.rounds[0].plague = None;
+        }
+    }
+    // senza Grazia il chiodo non parte
+    let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
+    w.players[0].nailer.grace = 2.0;
+    let aim = Input { nail: true, digit: 1, ray_o: Vec3::Y * 1.62, ray_d: vec3(0.0, -0.3, -1.0).normalize(), ..idle() };
+    w.step(&[aim]);
+    w.step(&[Input { fire: true, digit: 0, ..aim }]);
+    assert!(w.miracles.casts.is_empty() && w.players[0].nailer.wait[0] == 0.0);
+    // uno Scorticato abbattuto con la Caldaia rende
+    let (mut w, inp) = armed(Arm::Boiler);
+    w.spawn_flayed(vec3(0.0, 0.0, -5.0), PI, Mode::Dummy);
+    w.players[0].nailer.grace = 0.0;
+    let mut t = 0;
+    while !w.pack.is_empty() && t < 600 {
+        let c = w.pack[0].center();
+        w.step(&[Input { fire: true, ..look(inp, c) }]);
+        t += 1;
+    }
+    let got = w.players[0].nailer.grace;
+    assert!((4.0..6.0).contains(&got), "resa {got}");
 }
 
 #[test]
@@ -2102,4 +2143,93 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     for n in &w.nests {
         assert!(finds.iter().any(|f| n.inside(f.at) > 0.0), "{} senza attacco", n.kind.name());
     }
+}
+
+/// Quanto vale un miracolo contro un gruppo che attacca: vita tolta in 10 secondi, contata in Scorticati, e colpi
+/// presi da chi gioca. Senza cartuccia dà il termine di paragone.
+fn worth(round: Option<(Element, &[Piece], Option<Plague>)>, layout: u64, armed: bool) -> (f32, f32) {
+    let (el, pieces, plague) = round.unwrap_or((Element::Bolt, &[Piece::Pillar], None));
+    let mut w = chapel(el, pieces, plague);
+    let mut r = Rng::new(layout + 40);
+    // fitti, larghi, in fila
+    let wide = [(3.5, 3.0), (8.0, 5.0), (2.0, 9.0)][layout as usize % 3];
+    // chi spara ha bisogno di più bersagli, se no finiscono prima del tempo
+    let many = if armed { 14 } else { 8 };
+    let mut spot = || vec3(r.s() * wide.0, 0.0, -14.0 + r.s() * wide.1);
+    (0..many).for_each(|_| w.spawn_flayed(spot(), PI, Mode::Fight));
+    (0..many).for_each(|_| _ = w.spawn_flea(spot(), PI, Mode::Fight));
+    w.spawn_hoarder(spot(), PI, Mode::Fight);
+    const FLEA: f32 = 0.2;
+    const HOARDER: f32 = 6.0;
+    let life = |w: &World| {
+        let big = |g: &super::giant::Giant| g.f.pool.max(0.0);
+        w.pack.iter().map(|f| f.pool.max(0.0)).sum::<f32>()
+            + w.miracles.giants.iter().map(big).sum::<f32>()
+            + w.fleas.len() as f32 * FLEA
+            + w.hoard.iter().map(|h| h.pool.max(0.0)).sum::<f32>() * HOARDER
+    };
+    let full = life(&w);
+    if round.is_some() {
+        let mid = vec3(0.0, 0.4, -14.0);
+        let near = w.pack.iter().map(|f| f.center()).min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)));
+        cast(&mut w, 1, near.unwrap(), 0.0);
+    }
+    let mut hurt = 0.0;
+    for _ in 0..600 {
+        w.players[0].hp = 100.0;
+        let aim = armed.then(|| w.pack.iter().map(|f| f.center()).chain(w.miracles.giants.iter().map(|g| g.center())));
+        let o = w.players[0].pos + Vec3::Y * 1.62;
+        let aim = aim.and_then(|a| a.min_by(|a, b| a.distance(o).total_cmp(&b.distance(o))));
+        let inp = match aim {
+            Some(at) => Input { arm: Arm::Boiler, fire: true, ray_o: o, ray_d: (at - o).normalize(), ..idle() },
+            None => idle(),
+        };
+        w.step(&[inp]);
+        hurt += 100.0 - w.players[0].hp.min(100.0);
+    }
+    (full - life(&w), hurt)
+}
+
+/// Non è una prova: stampa la tabella da cui vengono i costi in `miracle.rs`. Si lancia a mano, con `--ignored`.
+#[test]
+#[ignore]
+fn misura_quanto_valgono_i_miracoli() {
+    let mut jobs: Vec<(Element, Vec<Piece>, Option<Plague>, bool)> = vec![];
+    for el in Element::ALL {
+        for a in Piece::ALL {
+            jobs.push((el, vec![a], None, false));
+            Plague::ALL.iter().for_each(|p| jobs.push((el, vec![a], Some(*p), false)));
+            Piece::ALL.iter().for_each(|b| jobs.push((el, vec![a, *b], None, false)));
+            if matches!(el, Element::Bolt | Element::Water | Element::Rock) {
+                jobs.push((el, vec![a], None, true));
+                Plague::ALL.iter().for_each(|p| jobs.push((el, vec![a], Some(*p), true)));
+            }
+        }
+    }
+    let (next, rows) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some((el, p, plague, armed)) =
+                    jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let v: Vec<_> = (0..3).map(|k| worth(Some((*el, p, *plague)), k, *armed)).collect();
+                    let names = p.iter().map(|p| p.name()).collect::<Vec<_>>().join("+");
+                    let mut row =
+                        format!("{},{},{names},{}", *armed as u8, el.name(), plague.map_or("-", |p| p.name()));
+                    v.iter().for_each(|(k, h)| row += &format!(",{k:.2},{h:.0}"));
+                    rows.lock().unwrap().push(row);
+                }
+            });
+        }
+    });
+    for armed in [false, true] {
+        let still: Vec<_> = (0..3).map(|k| worth(None, k, armed)).collect();
+        println!(
+            "RIGA {},-,-,-{}",
+            armed as u8,
+            still.iter().map(|(k, h)| format!(",{k:.2},{h:.0}")).collect::<String>()
+        );
+    }
+    rows.into_inner().unwrap().iter().for_each(|r| println!("RIGA {r}"));
 }

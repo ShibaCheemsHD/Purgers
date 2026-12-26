@@ -314,6 +314,7 @@ impl World {
                 done.push(f.id);
                 out.ev.push(Ev::Cut(f.center()));
                 f.cleave(fling * 5.5, &mut self.rng, out);
+                self.touch(self.fleas[k].id);
             }
         }
         for k in 0..self.pack.len() {
@@ -323,6 +324,7 @@ impl World {
                 continue;
             }
             done.push(f.id);
+            self.touch(self.pack[k].id);
             let l = flat(c - pos).length();
             let y = high(l).min(c.y + 0.16).max(c.y - 1.2);
             let side = flat(c - pos).normalize_or(across).cross(Vec3::Y);

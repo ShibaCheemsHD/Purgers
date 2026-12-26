@@ -50,7 +50,12 @@ enum Part {
     Slots,
     Plague,
     Wait,
+    Cost,
     Bar,
+    /// La riserva di Grazia, e la fetta che la cartuccia scelta ne porterebbe via.
+    Grace,
+    Spend,
+    Purse,
 }
 #[derive(Resource)]
 pub struct Fonts {
@@ -284,6 +289,41 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
             BackgroundColor(color),
         ));
     }
+    // la Grazia, larga quanto le cartucce che ci si pagano
+    cmd.spawn((
+        When(FIGHT),
+        abs(&|n| {
+            n.width = percent(100);
+            n.bottom = px(112);
+            n.justify_content = JustifyContent::Center;
+        }),
+    ))
+    .with_children(|row| {
+        row.spawn((
+            Node { width: px(688), height: px(9), ..default() },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Cell(0, Part::Grace),
+                Node { height: percent(100), ..default() },
+                BackgroundColor(Color::srgb(1.0, 0.90, 0.58)),
+            ));
+            b.spawn((
+                Cell(0, Part::Purse),
+                Text::new(""),
+                font(&semi, 14.0),
+                TextColor(bone),
+                shadow,
+                abs(&|n| {
+                    n.left = percent(100);
+                    n.margin = UiRect::left(px(10));
+                    n.top = px(-5);
+                }),
+            ));
+            b.spawn((Cell(0, Part::Spend), abs(&|n| n.height = percent(100)), BackgroundColor(Color::NONE)));
+        });
+    });
     // le quattro cartucce
     cmd.spawn((
         When(FIGHT),
@@ -330,6 +370,16 @@ pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
                     abs(&|n| {
                         n.right = px(10);
                         n.top = px(6);
+                    }),
+                ));
+                c.spawn((
+                    Cell(k, Part::Cost),
+                    Text::new(""),
+                    font(&bold, 17.0),
+                    TextColor(bone),
+                    abs(&|n| {
+                        n.right = px(10);
+                        n.bottom = px(14);
                     }),
                 ));
             });
@@ -578,7 +628,8 @@ pub fn rounds(
         let (k, r) = (c.0, &n.set.rounds[c.0]);
         let el = n.set.element(k);
         let wait = n.wait[k];
-        let dim = if wait > 0.0 { 0.45 } else { 1.0 };
+        let (cost, poor) = (n.set.cost(k), n.grace < n.set.cost(k));
+        let dim = if wait > 0.0 || poor { 0.45 } else { 1.0 };
         let on = n.up && n.pick == k;
         let (say, tone) = match c.1 {
             Part::Card => {
@@ -594,8 +645,24 @@ pub fn rounds(
                 back.0 = Color::srgba(0.01, 0.012, 0.01, if on || near { 0.85 } else { 0.62 });
                 continue;
             }
+            Part::Grace => {
+                node.width = percent(n.grace);
+                continue;
+            }
+            Part::Spend => {
+                // con la Chiodatrice in mano si vede quanto se ne va; rosso se non basta
+                let cost = n.set.cost(n.pick);
+                let from = (n.grace - cost).max(0.0);
+                (node.left, node.width) = (percent(from), percent(if n.grace < cost { cost } else { n.grace - from }));
+                back.0 = match n.up {
+                    false => Color::NONE,
+                    _ if n.grace < cost => Color::srgba(1.0, 0.15, 0.10, 0.75),
+                    _ => hue(n.set.element(n.pick)),
+                };
+                continue;
+            }
             Part::Bar => {
-                node.width = percent(100.0 * (1.0 - (wait / r.wait()).clamp(0.0, 1.0)));
+                node.width = percent(100.0 * (1.0 - (wait / n.set.wait(k)).clamp(0.0, 1.0)));
                 back.0 = hue(el).with_alpha(dim);
                 continue;
             }
@@ -611,6 +678,8 @@ pub fn rounds(
                 None => ("nessuna Piaga".into(), bone.with_alpha(0.5)),
             },
             Part::Wait => (if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, bone),
+            Part::Purse => (format!("GRAZIA {:.0}", n.grace.floor()), bone),
+            Part::Cost => (format!("{cost:.0}"), if poor { Color::srgb(1.0, 0.35, 0.25) } else { bone }),
         };
         if let Some(mut t) = text
             && t.0 != say
@@ -618,7 +687,7 @@ pub fn rounds(
             t.0 = say;
         }
         if let Some(mut c2) = color {
-            let a = if c.1 == Part::Wait { 1.0 } else { dim };
+            let a = if matches!(c.1, Part::Wait | Part::Cost | Part::Purse) { 1.0 } else { dim };
             c2.0 = tone.with_alpha(tone.alpha() * a);
         }
     }

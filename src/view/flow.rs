@@ -591,6 +591,10 @@ fn page(cmd: &mut Commands, flow: &Flow, opts: &Opts, fonts: &Fonts) {
     });
 }
 
+/// Un numero scritto all'italiana.
+fn comma(x: f32) -> String {
+    x.to_string().replace('.', ",")
+}
 /// Cosa fa la voce `k` del banco.
 fn explain(l: &Loadout, k: usize) -> String {
     let of = |name: &str, what: &str| format!("{}: {what}", name.to_uppercase());
@@ -601,10 +605,14 @@ fn explain(l: &Loadout, k: usize) -> String {
     match (k - 2) % 3 {
         0 => {
             let e = l.element((k - 2) / 3);
-            format!("{}. Qui scegli quale dei tuoi due", of(e.name(), e.what()))
+            format!("{}. Moltiplica il costo degli attacchi per {}", of(e.name(), e.what()), comma(e.worth()))
         }
-        1 => r.slots[0].map_or(String::new(), |p| of(p.name(), p.what())),
-        _ => r.plague.map_or("Senza Piaga la cartuccia si ricarica 3 secondi prima".into(), |p| of(p.name(), p.what())),
+        1 => r.slots[0].map_or(String::new(), |p| {
+            format!("{}. Consumo +{:.0}", of(p.name(), p.what()), p.cost(l.element((k - 2) / 3)))
+        }),
+        _ => r.plague.map_or("Senza Piaga la cartuccia costa meno e si ricarica prima".into(), |p| {
+            format!("{}. Consumo +{:.0}", of(p.name(), p.what()), p.cost())
+        }),
     }
 }
 
@@ -691,7 +699,11 @@ fn bench(cmd: &mut Commands, flow: &Flow, l: &Loadout, fonts: &Fonts) {
                     })
                     .with_children(|t| {
                         t.spawn((Text::new(format!("{}", n + 1)), bold(40.0), TextColor(BONE)));
-                        t.spawn((Text::new(format!("ricarica {:.0} s", r.wait())), semi(15.0), soft));
+                        t.spawn((
+                            Text::new(format!("consumo {:.0}   ricarica {:.0} s", l.cost(n), l.wait(n))),
+                            semi(15.0),
+                            soft,
+                        ));
                     });
                     entry(c, 2 + 3 * n, "Elemento", el.name(), hue(el), 230.0);
                     entry(c, 3 + 3 * n, "Primo attacco", r.slots[0].map_or("", |p| p.name()), BONE, 230.0);

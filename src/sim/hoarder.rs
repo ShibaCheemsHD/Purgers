@@ -1585,6 +1585,7 @@ impl World {
             }
         }
         self.junked += hoard.iter().filter(|h| !h.alive).count();
+        hoard.iter().filter(|h| !h.alive).for_each(|h| self.alms(h.id, super::miracle::ALMS[2]));
         hoard.retain(|h| h.alive);
         self.hoard = hoard;
     }

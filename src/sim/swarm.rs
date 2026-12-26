@@ -668,7 +668,9 @@ impl World {
                 }
             }
         }
-        self.squashed += self.fleas.iter().filter(|f| !f.alive).count();
+        let dead: Vec<u32> = self.fleas.iter().filter(|f| !f.alive).map(|f| f.id).collect();
+        self.squashed += dead.len();
+        dead.into_iter().for_each(|id| self.alms(id, super::miracle::ALMS[1]));
         self.fleas.retain(|f| f.alive);
     }
 

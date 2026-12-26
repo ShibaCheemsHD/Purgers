@@ -20,6 +20,14 @@ pub const ROUNDS: usize = 4;
 pub const SLOTS: usize = 4;
 /// Da che distanza si raccoglie un pezzo.
 pub const NEAR: f32 = 2.2;
+/// La Grazia: ciò che i miracoli consumano. Torna piano da sola, e in fretta uccidendo con le armi.
+pub const GRACE: f32 = 100.0;
+const TRICKLE: f32 = 0.5;
+/// Quanta ne dà un nemico, se un'arma lo ha toccato da poco.
+pub const ALMS: [f32; 3] = [4.0, 1.0, 15.0];
+const RECENT: u32 = 120;
+/// Ricarica: secondi di base, e quanti per ogni punto di Grazia consumato.
+const PAUSE: (f32, f32) = (4.0, 0.28);
 /// Secondi che dura un filo teso, e passo di una colata.
 const TAUT: f32 = 8.0;
 const FLOW: f32 = 0.75;
@@ -70,6 +78,18 @@ impl Element {
             Element::Rock => "Lancia in aria e lascia blocchi veri",
             Element::Acid => "Scioglie carne e muri",
             Element::Light => "Brucia e ripulisce il terreno",
+        }
+    }
+    /// Quanto rende potenti gli attacchi, e quindi di quanto ne moltiplica il costo. Questi numeri e quelli di
+    /// `Piece::cost` e `Plague::cost` vengono dalla misura `misura_quanto_valgono_i_miracoli`.
+    pub fn worth(self) -> f32 {
+        match self {
+            Element::Water | Element::Wind => 0.5,
+            Element::Salt => 0.7,
+            Element::Bolt | Element::Light => 1.2,
+            Element::Rock => 1.25,
+            Element::Acid => 1.3,
+            Element::Fire => 1.5,
         }
     }
     /// Per quanto resta addosso, pronto a reagire con l'altro.
@@ -132,14 +152,15 @@ impl Piece {
             Piece::Dive => "Ci cadi sopra tu",
         }
     }
-    /// Secondi di ricarica che aggiunge.
-    pub fn cost(self) -> f32 {
-        match self {
-            Piece::Pillar | Piece::Wire | Piece::Spill => 5.0,
-            Piece::Ray => 4.0,
-            Piece::Rubble => 6.0,
-            Piece::Dive => 7.0,
-        }
+    /// Grazia che consuma, portando un certo elemento.
+    pub fn cost(self, el: Element) -> f32 {
+        let base = match self {
+            Piece::Pillar | Piece::Spill => 10.0,
+            Piece::Ray | Piece::Rubble => 13.0,
+            Piece::Dive => 15.0,
+            Piece::Wire => 18.0,
+        };
+        (base * el.worth()).round()
     }
 }
 
@@ -183,6 +204,17 @@ impl Plague {
             Plague::Blood => "La loro vita passa a te, da vicino",
             Plague::Goliath => "Uno solo cresce: cadendo schiaccia tutto",
             Plague::Whale => "Una bocca si apre e inghiotte il punto",
+        }
+    }
+    /// Grazia che consuma.
+    pub fn cost(self) -> f32 {
+        match self {
+            Plague::Goliath => 5.0,
+            Plague::Stigmata => 8.0,
+            Plague::Tares | Plague::Blood => 11.0,
+            Plague::Crows => 13.0,
+            Plague::Whale => 16.0,
+            Plague::Locusts => 30.0,
         }
     }
 }
@@ -262,10 +294,6 @@ impl Round {
     pub fn pieces(&self) -> Vec<Piece> {
         self.slots[..self.open].iter().flatten().copied().collect()
     }
-    /// Secondi per ricaricarsi.
-    pub fn wait(&self) -> f32 {
-        5.0 + self.pieces().iter().map(|p| p.cost()).sum::<f32>() + if self.plague.is_some() { 3.0 } else { 0.0 }
-    }
 }
 /// Ciò che si sceglie prima della partita.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -295,6 +323,16 @@ impl Default for Loadout {
 impl Loadout {
     pub fn element(&self, k: usize) -> Element {
         self.elements[self.rounds[k].second as usize]
+    }
+    /// Grazia che consuma la cartuccia: la somma dei suoi pezzi, al massimo tutta la riserva.
+    pub fn cost(&self, k: usize) -> f32 {
+        let (r, el) = (&self.rounds[k], self.element(k));
+        let sum: f32 = r.pieces().iter().map(|p| p.cost(el)).sum();
+        (sum + r.plague.map_or(0.0, |p| p.cost())).min(GRACE)
+    }
+    /// Secondi per ricaricarsi.
+    pub fn wait(&self, k: usize) -> f32 {
+        PAUSE.0 + PAUSE.1 * self.cost(k)
     }
     pub fn reaction(&self) -> Option<Reaction> {
         Reaction::of(self.elements[0], self.elements[1])
@@ -354,9 +392,11 @@ impl Loadout {
 }
 
 /// La Chiodatrice al braccio.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Nailer {
     pub set: Loadout,
+    /// Quanta Grazia resta, da 0 a `GRACE`.
+    pub grace: f32,
     /// Secondi che mancano a ogni cartuccia.
     pub wait: [f32; ROUNDS],
     pub pick: usize,
@@ -365,6 +405,25 @@ pub struct Nailer {
     /// Secondi dall'ultimo chiodo.
     pub since: f32,
     down: bool,
+}
+impl Default for Nailer {
+    fn default() -> Nailer {
+        Nailer {
+            set: Loadout::default(),
+            grace: GRACE,
+            wait: [0.0; ROUNDS],
+            pick: 0,
+            up: false,
+            since: 0.0,
+            down: false,
+        }
+    }
+}
+impl Nailer {
+    /// Carica, e con abbastanza Grazia.
+    pub fn ready(&self, k: usize) -> bool {
+        self.wait[k] <= 0.0 && self.grace >= self.set.cost(k)
+    }
 }
 
 /// La forma che prende un attacco, in metri nel mondo.
@@ -744,6 +803,8 @@ pub struct Miracles {
     relics: Vec<u32>,
     /// Strutture scavate, coi conti dell'equilibrio ancora da rifare: una per passo.
     dug: Vec<(u32, Vec3)>,
+    /// Quando un'arma ha toccato l'ultima volta ogni nemico.
+    armed: BTreeMap<u32, u32>,
 }
 
 /// Pezzi di sale al posto di un corpo intero.
@@ -886,6 +947,7 @@ impl World {
         self.pick_up(i, inp.digit, out);
         let n = &mut self.players[i].nailer;
         n.since += DT;
+        n.grace = (n.grace + TRICKLE * DT).min(GRACE);
         for w in &mut n.wait {
             *w = (*w - DT).max(0.0);
         }
@@ -904,7 +966,7 @@ impl World {
         if !click || pieces.is_empty() {
             return true;
         }
-        if n.wait[k] > 0.0 || self.players[i].leap.is_some() {
+        if !n.ready(k) || self.players[i].leap.is_some() {
             self.sign(Sign::Empty, out);
             return true;
         }
@@ -915,7 +977,8 @@ impl World {
         let p = &mut self.players[i];
         let from = World::muzzle(p);
         let n = &mut p.nailer;
-        (n.wait[k], n.since) = (n.set.rounds[k].wait(), 0.0);
+        (n.wait[k], n.since) = (n.set.wait(k), 0.0);
+        n.grace -= n.set.cost(k);
         let (el, plague) = (n.set.element(k), n.set.rounds[k].plague);
         self.miracles.casts.push(Cast {
             who: i,
@@ -936,6 +999,19 @@ impl World {
         self.sign(Sign::Nail { player: i }, out);
         out.ev.push(Ev::Sound(Snd::Metal, from, 1.0));
         true
+    }
+
+    /// Un'arma ha toccato questo nemico.
+    pub(super) fn touch(&mut self, id: u32) {
+        self.miracles.armed.insert(id, self.tick);
+    }
+    /// Un nemico è morto: se c'entra un'arma, rende Grazia. I miracoli da soli no, o si pagherebbero a vicenda.
+    pub(super) fn alms(&mut self, id: u32, worth: f32) {
+        if self.miracles.armed.remove(&id).is_some_and(|t| self.tick.wrapping_sub(t) < RECENT) {
+            for p in &mut self.players {
+                p.nailer.grace = (p.nailer.grace + worth).min(GRACE);
+            }
+        }
     }
 
     /// Dove si pianterebbe il chiodo, e in chi.
@@ -1833,6 +1909,7 @@ impl World {
             }
             if !g.f.alive {
                 self.kills += 1;
+                self.alms(g.f.id, ALMS[0]);
                 self.crush(g.foot(), out);
             } else if g.done() {
                 self.pack.push(g.shrink());
@@ -1847,11 +1924,11 @@ impl World {
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.2));
         out.ev.push(Ev::Sound(Snd::Crumble, at, 1.0));
         out.ev.push(Ev::Thud(at, 16.0));
-        for f in self.close(at, 4.8, u32::MAX) {
+        for f in self.close(at, 6.8, u32::MAX) {
             let d = flat(f.at - at);
             let away = d.normalize_or(Vec3::X);
             self.fling(f, away * 5.0 + Vec3::Y * 4.5, out);
-            if d.length() < 3.8 {
+            if d.length() < 5.6 {
                 self.harm(f, 1.4, Vec3::NEG_Y, 7.0, out);
             }
         }
