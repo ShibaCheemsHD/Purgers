@@ -204,10 +204,10 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
-        "otre" => (30..1290).chain(3290..4190).step_by(spaced(5)).collect(),
+        "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
-        "bomba" => (30..1020).step_by(spaced(4)).collect(),
+        "bomba" => (380..880).step_by(spaced(4)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
@@ -547,13 +547,15 @@ pub fn plugin(app: &mut App) {
                     s.players[0].kit.endless = true;
                     l.yaw = yaw;
                     s.spawn_otre(p + d * 5.6, Mode::Fight);
-                    s.otri[0].act = Act::Buzz(1.9);
+                    s.otri[0].pos = p + d * 24.0 + Vec3::Y * 15.0;
+                    s.otri[0].act = Act::Buzz(0.75);
                 }
                 "pustola" => v.sim.spawn_otre(vec3(0.0, 0.0, 0.0), Mode::Dummy),
                 "bomba" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 10.0);
                     v.sim.players[0].kit.endless = true;
-                    v.sim.spawn_otre(vec3(-3.0, 0.0, 3.0), Mode::Fight);
+                    v.sim.spawn_otre(vec3(-3.0, 0.0, -8.0), Mode::Fight);
+                    v.sim.otri[0].pos.y += 12.0;
                     v.sim.otri[0].act = Act::Buzz(1.9);
                 }
                 "sterminio" => {
@@ -687,7 +689,7 @@ pub fn plugin(app: &mut App) {
             (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
-            if s.name == "otre" {
+            if matches!(s.name.as_str(), "otre" | "bomba") {
                 // quanto basta a leggere l'orda dall'alto, senza spegnere la luce della pustola
                 let sun = DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 1300.0, ..default() };
                 cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
@@ -2016,18 +2018,17 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 l.orda_from += 1;
                 if l.orda_from == 70 {
                     v.sim.spawn_otre(p + ahead * 8.0, Mode::Fight);
+                    v.sim.otri[0].pos.y += 12.0;
                     v.sim.otri[0].act = Act::Buzz(1.5);
                 }
             }
-            let fly = v.sim.otri.iter().find(|o| matches!(o.act, Act::Flee(_) | Act::Swell)).map(|o| o.center());
-            // da dietro le spalle, abbastanza in alto da vedere tutto il cerchio; segue chi vola via
-            let rest = p + ahead * 7.0 + Vec3::Y * 0.6;
-            let look = fly.map_or(rest, |o| rest.lerp(p + (o - p).clamp_length_max(22.0), 0.62));
-            let was = l.eye.unwrap_or(look);
-            let look = was.lerp(look, 0.035);
-            l.eye = Some(look);
-            let side = ahead.cross(Vec3::Y);
-            let mut at = Transform::from_translation(p - ahead * 8.5 + side * 2.2 + Vec3::Y * 5.2);
+            // da dietro le spalle, voltandosi con chi gira in cielo o vola via
+            let seen = v.sim.otri.first().map(|o| (o.center() - p).with_y(0.0)).filter(|d| d.length() > 3.0);
+            let was = l.eye.unwrap_or(ahead);
+            let dir = was.lerp(seen.map_or(was, Vec3::normalize), 0.05).normalize_or(ahead);
+            l.eye = Some(dir);
+            let mut at = Transform::from_translation(p - dir * 16.0 + dir.cross(Vec3::Y) * 3.0 + Vec3::Y * 4.5);
+            let look = p + dir * 10.0 + Vec3::Y * 8.5;
             let mut look = look;
             if f % 60 == 0 && f > 1200 {
                 let near = |r: f32| {
@@ -2046,7 +2047,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             arm = Arm::Boiler;
             if let Some(o) = v.sim.otri.first() {
                 target = o.center() + o.vel * 0.02;
-                fire = l.orda_from < 70 && matches!(o.act, Act::Flee(_)) && o.t > 0.9;
+                fire = l.orda_from < 70 && matches!(o.act, Act::Flee(_)) && o.t > 3.2;
             } else {
                 let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
                 let near = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
@@ -2068,8 +2069,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let p = v.sim.players[0].pos;
             let c = vec3(-3.0, 0.0, 10.0);
             v.sim.calm = 9.0;
-            let at = Transform::from_translation(c + vec3(5.0, 5.5, 8.5));
-            l.fixed = Some((at.looking_at(c + vec3(0.0, 1.0, -2.0), Vec3::Y), 1.0));
+            // dal basso: chi cade dal cielo si deve vedere arrivare
+            let at = Transform::from_translation(c + vec3(8.0, 6.0, 21.0));
+            l.fixed = Some((at.looking_at(c + vec3(0.0, 9.0, 0.0), Vec3::Y), 1.0));
             target = p + vec3(0.0, 1.6, -10.0);
             arm = Arm::Boiler;
             if v.sim.otri.is_empty() {
@@ -2077,7 +2079,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 if l.orda_from == 80 {
                     // il secondo: abbattuto quando è già gonfio, in mezzo ai suoi
                     v.sim.spawn_otre(vec3(-3.0, 0.0, 3.5), Mode::Fight);
-                    v.sim.otri[0].act = Act::Buzz(2.2);
+                    v.sim.otri[0].pos.y += 12.0;
+                    v.sim.otri[0].act = Act::Buzz(1.9);
                 }
             }
             let second = l.orda_from >= 80;

@@ -3929,6 +3929,69 @@ mod otri {
             assert!(w.otri.is_empty() && n <= most, "{arm:?}: {n} colpi");
         }
     }
+    /// Mentre scappa si può sempre colpire: vicino, lontano, con la mano che trema.
+    #[test]
+    fn otre_in_fuga_si_ferma_sempre() {
+        for far in [20.0, 60.0, 110.0, 170.0f32] {
+            for arm in [Arm::Boiler, Arm::Punch] {
+                let mut w = field();
+                w.players[0].pos = vec3(0.0, 0.0, 200.0);
+                w.spawn_otre(vec3(0.0, 0.0, 200.0 - far), Mode::Fight);
+                w.otri[0].pos.y = 20.0;
+                w.otri[0].act = Act::Flee(vec3(0.0, 0.0, -260.0));
+                let mut t = 0.0;
+                while !w.otri.is_empty() && t < 6.0 {
+                    let (eye, c) = (w.players[0].pos + Vec3::Y * 1.62, w.otri[0].center());
+                    let d = (c - eye).normalize();
+                    let fire = arm == Arm::Boiler || (t / 0.5) as u32 % 2 == 0;
+                    w.step(&[Input { arm, fire, ray_o: eye, ray_d: d, yaw: (-d.x).atan2(-d.z), pitch: d.y.asin(), ..still() }]);
+                    t += DT;
+                }
+                println!("OTRE in fuga a {far} m, {arm:?}: {t:.1} s");
+                assert!(w.otri.is_empty(), "a {far} m con {arm:?} non si ferma");
+            }
+        }
+    }
+    /// Sulla mappa vera, da una cinquantina di metri dal nido: da quando parte a quando arriva resta sempre a tiro.
+    #[test]
+    fn otre_in_fuga_resta_a_tiro() {
+        std::thread::scope(|s| {
+            for k in 0..3 {
+                s.spawn(move || {
+                    let mut w = World::range(Mode::Dummy, 1);
+                    let hive = w.nests[k].at;
+                    for a in [0.4, 1.7, 3.0, 4.3, 5.6f32] {
+                        (w.pack, w.fleas, w.hoard, w.otri) = (vec![], vec![], vec![], vec![]);
+                        let d = vec3(a.sin(), 0.0, a.cos());
+                        let mut out = (0..90).map(|r| hive + d * r as f32 * 2.0);
+                        let at = out.find(|p| w.nests[k].inside(*p) < -44.0).filter(|p| p.abs().max_element() < ARENA - 10.0);
+                        let Some(at) = at else { continue };
+                        w.players[0].pos = w.soil.on(at);
+                        w.spawn_otre(at + d * 11.0, Mode::Fight);
+                        w.otri[0].pos.y += 14.0;
+                        w.otri[0].act = Act::Flee(hive);
+                        let (mut all, mut seen, mut dark, mut worst) = (0, 0, 0, 0);
+                        while !w.otri.is_empty() && all < 60 * 40 {
+                            w.step(&[still()]);
+                            w.players[0].hp = 100.0;
+                            let Some(o) = w.otri.first() else { break };
+                            let eye = w.players[0].pos + Vec3::Y * 1.62;
+                            let hit = w.raycast(eye, (o.center() - eye).normalize(), 260.0).1;
+                            all += 1;
+                            if matches!(hit, Target::Otre(_)) { (seen, dark) = (seen + 1, 0) } else { dark += 1 }
+                            worst = worst.max(dark);
+                        }
+                        println!(
+                            "OTRE verso il nido {k} da {:.0} m: {:.1} s di volo, a tiro {:.0}%, al massimo {:.1} s nascosto",
+                            at.distance(hive), all as f32 * DT, 100.0 * seen as f32 / all as f32, worst as f32 * DT
+                        );
+                        assert!(seen * 100 > all * 95 && worst < 30, "sparisce mentre scappa");
+                        (w.due, w.stirred) = (vec![], 0);
+                    }
+                });
+            }
+        });
+    }
     /// In una zona vera: se arriva al nido parte l'orda e raggiunge chi gioca, se cade per strada non succede niente.
     #[test]
     fn otre_avvisa_il_nido() {
