@@ -1524,7 +1524,7 @@ impl World {
         let r = &mut self.rng;
         let d = (inp.ray_d + vec3(r.s(), r.s(), r.s()) * spread).normalize_or(Vec3::NEG_Z);
         let skip = (eye - inp.ray_o).dot(d).max(0.0);
-        let (t, ..) = self.look(inp.ray_o + d * skip, d, 120.0);
+        let (t, ..) = self.look(inp.ray_o + d * skip, d, 260.0);
         let aim_at = inp.ray_o + d * (skip + t);
         let dir = (aim_at - muzzle).normalize_or(d);
         let far = aim_at.distance(muzzle) + 0.5;
