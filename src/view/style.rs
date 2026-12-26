@@ -731,6 +731,12 @@ pub fn wear(
     if let Some(mut m) = skins.get_mut(&mats.0) {
         m.extension.wear(style.0, s.mood, None);
     }
+    if let Some(mut m) = skins.get_mut(&mats.4) {
+        m.extension.wear(style.0, s.mood, None);
+        if style.0 == INKED {
+            m.extension.dim();
+        }
+    }
     for (_, sky) in skies.iter_mut() {
         sky.dome = match &day {
             Some(_) => now.dome(),
