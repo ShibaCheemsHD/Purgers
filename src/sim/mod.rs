@@ -953,11 +953,8 @@ impl World {
         }
     }
 
-    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        self.movers().chain(self.props.iter().map(|w| &w.body))
-    }
-    /// Tutti i pezzi tranne le strutture ferme.
-    pub fn movers(&self) -> impl Iterator<Item = &Body> {
+    /// I pezzi dei nemici in piedi; `bodies` comincia da questi.
+    pub fn beasts(&self) -> impl Iterator<Item = &Body> {
         self.pack
             .iter()
             .flat_map(|f| f.bodies())
@@ -965,6 +962,13 @@ impl World {
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.otri.iter().flat_map(|o| o.bodies()))
             .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
+    }
+    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
+        self.movers().chain(self.props.iter().map(|w| &w.body))
+    }
+    /// Tutti i pezzi tranne le strutture ferme; comincia da `beasts`.
+    pub fn movers(&self) -> impl Iterator<Item = &Body> {
+        self.beasts()
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.nests.iter().flat_map(|n| &n.throats).flat_map(|t| t.bodies()))
             .chain(self.chunks.iter().map(|c| &c.body))

@@ -52,6 +52,7 @@ use bevy::camera::visibility::{RenderLayers, VisibilityRange};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
+use bevy::mesh::MeshTag;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
@@ -102,6 +103,8 @@ struct Shown {
     salt: bool,
     /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
     lair: bool,
+    /// È un nemico in piedi.
+    foe: bool,
 }
 
 struct Part {
@@ -736,7 +739,8 @@ fn sync(
             stage.push(b);
         }
     }
-    for b in &stage {
+    let foes = view.sim.beasts().count();
+    for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
@@ -751,7 +755,9 @@ fn sync(
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
             salt: false,
             lair: b.grid.lair,
+            foe: false,
         });
+        s.foe = n < foes;
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else if s.lair { &mats.4 } else { &mats.0 };
@@ -820,7 +826,8 @@ fn sync(
             }
             (Some(coat), None) => {
                 let at = Transform::from_translation(-home);
-                let e = cmd.spawn((at, NotShadowCaster, ChildOf(s.root))).id();
+                // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
+                let e = cmd.spawn((at, MeshTag::new(s.foe as u32), NotShadowCaster, ChildOf(s.root))).id();
                 let shade = (!f.glass).then(|| {
                     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
                     cmd.spawn((at, look, ChildOf(s.root))).id()

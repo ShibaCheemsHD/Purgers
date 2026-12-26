@@ -98,6 +98,10 @@ pub fn zone() -> crate::sim::shift::Zone {
 
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
 const STAY: u32 = 20;
+/// Lo stesso filmando: chi gioca corre avanti, e dall'alto si vola.
+const TAKE: u32 = 114;
+/// Quali posti si filmano, bioma per bioma.
+const REEL: [[usize; 8]; 3] = [[0, 2, 4, 5, 6, 8, 1, 9], [0, 1, 3, 2, 5, 7, 4, 9], [1, 2, 4, 0, 5, 6, 7, 9]];
 /// I posti da guardare in un bioma: occhio e verso.
 fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
     use crate::sim::flora::Kind;
@@ -116,13 +120,13 @@ fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
     };
     let plot = |c: Crop, back: f32, h: f32, tilt: f32| {
         let mid = |e: &Vec<Vec2>| e.iter().sum::<Vec2>() / e.len() as f32;
-        let best = plan.plots.iter().filter(|p| p.crop == c).max_by(|a, b| foul(mid(&a.edge)).min(170.0).total_cmp(&foul(mid(&b.edge)).min(170.0)));
+        let best = plan.plots.iter().filter(|p| p.crop == c && gloom::depth(mid(&p.edge)) < -60.0).max_by(|a, b| foul(mid(&a.edge)).min(170.0).total_cmp(&foul(mid(&b.edge)).min(170.0)));
         let p = best.unwrap_or(&plan.plots[0]);
         let d = Vec2::from_angle(p.run);
         up(mid(&p.edge) - d * back, d, h, tilt)
     };
     let item = |f: &dyn Fn(Kind) -> bool, off: Vec2, h: f32, tilt: f32| {
-        let far = |i: &&crate::sim::scape::Item| f(i.kind) && i.at.abs().max_element() < 430.0;
+        let far = |i: &&crate::sim::scape::Item| f(i.kind) && gloom::depth(i.at) < -60.0;
         let i = plan.items.iter().filter(far).max_by(|a, b| foul(a.at).min(120.0).total_cmp(&foul(b.at).min(120.0))).unwrap_or(&plan.items[0]);
         let o = Vec2::from_angle(-i.turn).rotate(off);
         up(i.at + o, -o.normalize(), h, tilt)
@@ -146,7 +150,7 @@ fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
                 }),
                 high(a, d),
                 high(b, e),
-                item(&|k| k == Kind::Hedge, vec2(3.0, 6.0), 2.4, 0.0),
+                item(&|k| k == Kind::Olive, vec2(4.0, 11.0), 2.4, 0.0),
             ]
         }
         Biome::Wood => {
@@ -246,6 +250,10 @@ pub fn size() -> WindowResolution {
 pub fn film() -> Option<u32> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--film").and_then(|i| a.get(i + 1)?.parse().ok())
+}
+/// Il posto chiesto con `--nido`, o `k`.
+fn nest_or(k: usize) -> usize {
+    if std::env::args().any(|a| a == "--nido") { nest() } else { k }
 }
 /// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`.
 pub fn bare() -> bool {
@@ -393,7 +401,7 @@ pub fn from_args() -> Option<Script> {
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
         "paesaggio" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
-            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 312 + 12 * k).collect()
+            (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
         }
         // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
         "confine" => (314..=914).step_by(50).collect(),
@@ -1095,7 +1103,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         "paesaggio" => {
             let day = super::day::Day::roll(zone.seed);
             let to = day.cast().to;
-            let mother = vec3(day.mother().cos(), 0.0, day.mother().sin());
+            let mother = (v.sim.nests[0].at - on(v, zone.land)).with_y(0.0).normalize();
             let room = |v: &View, n: usize, k: usize| v.sim.nests[n].at + place(&v.sim, n, k);
             // filmando si resta in un punto solo, scelto con `--nido`, e lo sguardo scorre piano
             let stay = film().is_some();
@@ -1112,10 +1120,24 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 4 => (room(v, 1, 0) + to.with_y(0.0) * 12.0, 2.6, -to.with_y(0.05)),
                 5 => (room(v, 2, 0) + mother * -10.0, 2.6, mother.with_y(0.05)),
                 6 => (on(v, zone.lift) - mother * 40.0, 34.0, mother.with_y(-0.18)),
+                // un'orda che arriva dalla nebbia: serve a vedere da quanto lontano si legge
+                8 => (on(v, zone.land) + mother.cross(Vec3::Y) * 22.0, 2.4, mother.with_y(0.02)),
                 _ => (on(v, zone.lift) - to.with_y(0.0) * 16.0, 2.6, to.with_y(0.0).cross(Vec3::Y).with_y(0.05)),
             };
             v.sim.players[0].hp = 100.0;
-            let turn = if stay { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
+            if nest() == 8 && f == 300 {
+                for k in 0..30 {
+                    let (far, side) = (20.0 + 1.7 * k as f32, (k * 7 % 11) as f32 * 3.4 - 17.0);
+                    let at = v.sim.soil.on(at + mother * far + mother.cross(Vec3::Y) * side);
+                    if k % 3 == 0 {
+                        v.sim.spawn_flayed(at, 0.0, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(at, 0.0, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            let turn = if stay && k != 8 { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
             let dir = Quat::from_rotation_y(-turn) * dir;
             if f % 12 == 1 && f > 300 {
                 // chi gioca sta davanti, di lato: dà la misura di quello che c'è intorno
@@ -1164,17 +1186,30 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if v.sim.players[0].drop && f < 300 {
                 return;
             }
-            let stay = film().is_some();
-            let k = if stay { nest() } else { (f.saturating_sub(300) / STAY) as usize };
-            if f % STAY == 1 || l.fixed.is_none() {
-                let all = stops(&v.sim, &zone);
-                let (eye, dir) = all[k % all.len()];
-                l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
+            let (stay, t) = if film().is_some() { (TAKE, f.saturating_sub(300) % TAKE) } else { (STAY, 0) };
+            let k = (f.saturating_sub(300) / stay) as usize;
+            let k = nest_or(if stay == TAKE { REEL[zone.biome as usize][k % 8] } else { k });
+            let all = stops(&v.sim, &zone);
+            let (eye, dir) = all[k % all.len()];
+            let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
+            let high = eye.y - v.sim.soil.at(eye);
+            let run = stay == TAKE && high < 10.0;
+            l.fixed = (!run).then(|| {
+                let at = eye + flat * t as f32 * 0.12;
+                (Transform::from_translation(at).looking_to(dir, Vec3::Y), 1.15)
+            });
+            l.cmd = Input::default();
+            if run {
+                // la camera è quella del gioco
+                (l.yaw, l.pitch) = ((-flat.x).atan2(-flat.z) + (t as f32 / TAKE as f32 - 0.5) * 0.16, dir.y * 0.6);
+                l.cmd = Input { mv: vec2(0.0, 1.0), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+            }
+            if f % stay == 300 % stay || f % STAY == 1 && !run {
                 // chi gioca sta davanti, di lato: dà la misura di quello che c'è intorno
-                let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
-                let q = v.sim.soil.on(eye + flat * 6.0 + flat.cross(Vec3::Y) * 2.2);
+                let q = v.sim.soil.on(if run { eye } else { eye + flat * 6.0 + flat.cross(Vec3::Y) * 2.2 });
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
+                p.gloom = 0.0;
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
         }

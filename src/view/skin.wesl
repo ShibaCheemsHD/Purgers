@@ -1,7 +1,9 @@
 // Superfici realistiche: tre materiali al massimo per punto, con trame proiettate dai tre lati
 // nello spazio del pezzo, così restano ferme mentre il pezzo si muove.
 import bevy_pbr::render::{
-    mesh_view_bindings::{view, globals},
+    mesh_view_bindings::view,
+    mesh_view_bindings::globals,
+    mesh_view_bindings::fog,
     forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex},
     view_transformations::position_world_to_clip,
     mesh_functions,
@@ -729,14 +731,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (look == 7 && mood.lit.z > 0.0) {
         // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta
         let off = in.world_position.xyz - view.world_position;
-        let d = length(off);
+        let far = length(off);
+        // ristagna in basso e sale a banchi che si spostano piano: le cose alte ne escono come sagome
+        let bank = noise(in.world_position.xz * 0.030 + vec2<f32>(globals.time * 0.035, globals.time * 0.02));
+        let thick = mix(1.0, 0.50, smoothstep(3.0, 30.0, in.world_position.y)) * mix(0.72, 1.28, bank);
+        var d = mix(far, far * thick, smoothstep(5.0, 25.0, far));
+        // chi attacca si deve vedere arrivare: la nebbia lo copre meno, e di giorno da lontano è una sagoma scura
+        if (mesh_functions::get_tag(in.instance_index) == 1u) {
+            d *= mix(1.0, 0.50, smoothstep(12.0, 40.0, far));
+            c *= mix(1.0, 0.16, smoothstep(14.0, 48.0, far) * smoothstep(0.08, 0.30, lum(fog.base_color.rgb)));
+        }
         let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
         let q = max(d + wave - 4.0, 0.0) / 6.0;
         let f = fract(q);
         let e = clamp(fwidth(q), 0.02, 0.5);
         let shelf = (floor(q) + smoothstep(1.0 - e, 1.0, f)) * 6.0 + 4.0;
         let at = select(d, mix(d, shelf, mood.lit.z), d > 4.0);
-        pbr.world_position = vec4<f32>(view.world_position + off * (at / max(d, 0.001)), 1.0);
+        pbr.world_position = vec4<f32>(view.world_position + off * (at / max(far, 0.001)), 1.0);
     }
     out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));
     // il buio al bordo: annerisce ciò che ci sta dentro, e stringe attorno a chi ci entra
