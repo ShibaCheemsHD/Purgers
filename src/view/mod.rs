@@ -116,6 +116,8 @@ pub struct Look {
     pub sink: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
+    /// Dove sta mirando il tiratore della scena `orda`.
+    orda: Option<Vec3>,
     recoil: f32,
     trauma: f32,
     jump: bool,
@@ -208,6 +210,7 @@ impl Plugin for ViewPlugin {
             muzzle: None,
             sink: 0.0,
             fixed: None,
+            orda: None,
             recoil: 0.0,
             trauma: 0.0,
             jump: false,

@@ -5,8 +5,8 @@
 use super::arms::Kit;
 use super::mind::Mind;
 use super::nest::Kind;
-use super::voxel::mat;
 use super::outpost::{MIX, Spot};
+use super::voxel::mat;
 use super::{ARENA, DT, Ev, Input, Mode, Out, Rng, Snd, World, lair};
 use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
@@ -129,7 +129,8 @@ impl Zone {
         full.extend([(land, 9.0), (lift, 9.0)]);
         // i punti di interesse: ognuno nel posto più isolato fra qualche tentativo, così riempiono i vuoti
         let mut yards: Vec<(Vec2, f32, Spot)> = vec![];
-        let list = MIX.iter().flat_map(|(s, n)| (0..*n).map(move |k| if let Spot::Yard(_) = s { Spot::Yard(k) } else { *s }));
+        let list =
+            MIX.iter().flat_map(|(s, n)| (0..*n).map(move |k| if let Spot::Yard(_) = s { Spot::Yard(k) } else { *s }));
         // uno vicino a dove si atterra, con dentro il primo pezzo da trovare
         let mut near = Some(land);
         for (k, s) in list.enumerate() {
@@ -146,7 +147,9 @@ impl Zone {
             }
             let Some((_, p)) = best else {
                 // senza il primo pezzo vicino la pianta non vale
-                if near.is_some() && s == Spot::Pod { return None }
+                if near.is_some() && s == Spot::Pod {
+                    return None;
+                }
                 continue;
             };
             if s == Spot::Pod {
@@ -429,7 +432,12 @@ impl World {
                     self.spawn_hoarder(p, turn, Mode::Fight);
                 }
                 if flayed + fleas > 0 {
-                    self.party(at + front * if spot == Spot::Gorge { 7.0 } else { 3.0 }, flayed, fleas, Mind::default());
+                    self.party(
+                        at + front * if spot == Spot::Gorge { 7.0 } else { 3.0 },
+                        flayed,
+                        fleas,
+                        Mind::default(),
+                    );
                 }
             }
             if near > SEEN || s.down.is_some() || (here.y - at.y).abs() > 6.0 {

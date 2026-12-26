@@ -16,7 +16,8 @@ fn check(w: &World) {
         // i pezzi di un portale che si compone sono ancora sotto terra
         let rising = w.portals.iter().any(|p| p.pieces.iter().any(|q| q.body.id == b.id));
         // e una gola ha il pozzo sotto terra: lì aspetta il bolo, e lì resta ciò che avanza di una morta
-        let rising = rising || w.nests.iter().flat_map(|n| &n.throats).any(|t| t.prop == b.id || t.bodies().any(|q| q.id == b.id));
+        let rising = rising
+            || w.nests.iter().flat_map(|n| &n.throats).any(|t| t.prop == b.id || t.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
         // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
         // entro mezzo metro.
@@ -655,17 +656,18 @@ fn portale_genera_col_tetto_e_si_chiude() {
     let g = &w.portals[0].body.grid;
     println!("cubetti del portale: {} in {:?}, pezzi {}", g.count, g.dims, g.components().len());
     let (mut sum, mut worst) = (0.0, 0.0f32);
-    for _ in 0..60 * 60 {
+    // ne escono due ogni quattro secondi: per riempirsi gliene servono un'ottantina
+    for _ in 0..90 * 60 {
         w.calm = 9.0;
         let t = std::time::Instant::now();
         w.step(&[idle()]);
         let ms = t.elapsed().as_secs_f32() * 1000.0;
-        (sum, worst) = (sum + ms / 3600.0, worst.max(ms));
+        (sum, worst) = (sum + ms / 5400.0, worst.max(ms));
         assert!(w.fleas.len() <= MAX_FLEAS && w.pack.len() <= MAX_FLAYED);
     }
     check(&w);
     println!(
-        "PORTALE 60 s: {} pulci, {} scorticati, passo {sum:.2} ms (picco {worst:.1})",
+        "PORTALE 90 s: {} pulci, {} scorticati, passo {sum:.2} ms (picco {worst:.1})",
         w.fleas.len(),
         w.pack.len()
     );
@@ -1010,7 +1012,7 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     steps(&mut w, Input { fire: true, ..look(inp, vec3(0.0, 1.6, -30.0)) }, 240);
     let k = &w.players[0].kit;
     println!("CALDAIA dopo 4 s: pressione {:.2}, colpi {}", k.press, k.tank);
-    assert!(k.press > 0.85 && k.tank < 14 && k.tank > 0);
+    assert!(k.press > 0.85 && k.tank < arms::TANK - 30 && k.tank > 0);
     // in rosso la vampata cuoce le pulci e ribalta gli scorticati, dietro non succede niente
     w.spawn_flea(vec3(0.5, 0.0, -2.0), 0.0, Mode::Dummy);
     w.spawn_flea(vec3(0.0, 0.0, 2.5), 0.0, Mode::Dummy);
@@ -2064,30 +2066,33 @@ fn miracoli_locuste_e_stigmate_passano() {
     assert!(w.kills >= 3, "divorato il primo passano agli altri: {}", w.kills);
 
     let mut w = chapel(Element::Water, &[Piece::Wire, Piece::Pillar], Some(Plague::Stigmata));
-    for x in [-3.4, 3.4] {
-        dummy(&mut w, x, -10.0);
-    }
+    let ids = [-3.4, 3.4].map(|x| dummy(&mut w, x, -10.0));
     cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 2.0);
     let before = w.pack[1].pool;
     let mut out = Out::default();
     let mut r = Rng::new(3);
     w.pack[0].smite(0.3, Vec3::X, 1.0, &mut r, &mut out);
     run(&mut w, 0.2);
-    assert!(w.pack[1].pool < before - 0.1, "le ferite dell'uno le sente l'altro");
+    // il primo può anche morirne, e allora la lista si accorcia: l'altro si cerca per nome
+    let other = w.pack.iter().find(|f| f.id == ids[1]).map_or(0.0, |f| f.pool);
+    assert!(other < before - 0.1, "le ferite dell'uno le sente l'altro");
 }
 
 #[test]
 fn miracoli_zizzania_li_mette_contro() {
-    let mut w = chapel(Element::Water, &[Piece::Pillar], Some(Plague::Tares));
-    for k in 0..3 {
-        dummy(&mut w, k as f32 * 2.0 - 2.0, -14.0);
-        w.pack[k].mode = Mode::Fight;
+    // il carattere cambia con l'id: deve valere per tutti, non per quello che capita
+    for _ in 0..8 {
+        let mut w = chapel(Element::Water, &[Piece::Pillar], Some(Plague::Tares));
+        for k in 0..3 {
+            dummy(&mut w, k as f32 * 2.0 - 2.0, -14.0);
+            w.pack[k].mode = Mode::Fight;
+        }
+        let at = w.pack[0].center();
+        cast(&mut w, 1, at, 7.0);
+        let lost: f32 = w.pack.iter().map(|f| 1.0 - f.pool).sum::<f32>() + w.kills as f32;
+        println!("ZIZZANIA vita persa tra loro {lost:.2}");
+        assert!(lost > 0.3, "si devono ferire tra loro: {lost}");
     }
-    let at = w.pack[0].center();
-    cast(&mut w, 1, at, 7.0);
-    let lost: f32 = w.pack.iter().map(|f| 1.0 - f.pool).sum::<f32>() + w.kills as f32;
-    println!("ZIZZANIA vita persa tra loro {lost:.2}");
-    assert!(lost > 0.3, "si devono ferire tra loro: {lost}");
 }
 
 #[test]
@@ -2506,7 +2511,8 @@ fn vedi_avamposti() {
             for i in 0..N * N {
                 let (z, m) = deep[i];
                 let near = |j: usize| if deep[j].0 > f32::MIN && z > f32::MIN { z - deep[j].0 } else { 0.0 };
-                let lit = 0.55 + 1.6 * (near((i + N).min(N * N - 1)) * -0.6 + near((i + 1).min(N * N - 1)) * 0.4) * k1 * 0.12;
+                let lit =
+                    0.55 + 1.6 * (near((i + N).min(N * N - 1)) * -0.6 + near((i + 1).min(N * N - 1)) * 0.4) * k1 * 0.12;
                 let c = [(m as f32 * 0.37).fract(), (m as f32 * 0.61).fract(), (m as f32 * 0.83).fract()];
                 let lit = if z == f32::MIN { 0.0 } else { lit.clamp(0.15, 1.0) };
                 out.extend(c.map(|c| ((0.45 + 0.55 * c) * lit * 255.0) as u8));
@@ -2751,8 +2757,8 @@ mod testa {
     #[test]
     fn testa_chi_vede_chiama_e_si_puo_zittire() {
         for hush in [false, true] {
-            // uno di guardia vicino, gli altri lontani e girati
-            let mut w = herd(3, 4, -20.0);
+            // uno di guardia vicino, gli altri oltre la vista: possono saperlo solo dalla chiamata
+            let mut w = herd(3, 4, -24.0);
             w.pack.iter_mut().for_each(|f| f.yaw = 0.0);
             w.spawn_flayed(vec3(0.0, 0.0, -4.0), std::f32::consts::PI, Mode::Fight);
             let t = wait(&mut w, 8.0, |w| w.pack.iter().any(|f| f.act == Do::Alarm));
@@ -2768,7 +2774,7 @@ mod testa {
                 aware(&w),
                 w.pack.len() + w.fleas.len()
             );
-            assert!(if hush { aware(&w) <= 3 } else { aware(&w) >= 6 });
+            assert!(if hush { aware(&w) == 0 } else { aware(&w) >= 6 });
         }
     }
 

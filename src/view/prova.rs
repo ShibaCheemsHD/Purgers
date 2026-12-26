@@ -2,10 +2,10 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
-use crate::sim::outpost::{self, MIX};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
+use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
@@ -156,6 +156,9 @@ pub fn from_args() -> Option<Script> {
         "feriti" => (62..720).step_by(4).collect(),
         // il Rigattiere corazzato vede chi gioca, avverte e gli scaglia i pezzi
         "sassata" => (6..600).step_by(4).collect(),
+        // trenta visti da chi gioca, che spara e arretra; e duecento dall'alto
+        "orda" => (30..1050).step_by(4).collect(),
+        "centinaia" => (30..780).step_by(6).collect(),
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
@@ -378,6 +381,26 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
+                "orda" | "centinaia" => {
+                    let (big, small) = if s.name == "orda" { (6, 24) } else { (40, 160) };
+                    v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
+                    v.sim.players[0].kit.endless = true;
+                    for k in 0..big + small {
+                        // l'orda arriva tutta da davanti, le centinaia da due lati
+                        let side =
+                            if s.name == "orda" || k % 2 == 0 { vec3(-3.0, 0.0, -9.0) } else { vec3(-3.0, 0.0, 36.0) };
+                        let a = k as f32 * 2.4;
+                        let at = v.sim.soil.on(side + vec3(a.cos(), 0.0, a.sin()) * 1.25 * (k as f32).sqrt());
+                        if k < big {
+                            v.sim.spawn_flayed(at, a, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(at, a, Mode::Fight);
+                        }
+                    }
+                    if s.name == "centinaia" {
+                        v.sim.rouse();
+                    }
+                }
                 "caccia" | "feriti" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
                     let few = if s.name == "feriti" { (3, 3) } else { (4, 6) };
@@ -432,6 +455,7 @@ pub fn plugin(app: &mut App) {
                         | "caccia"
                         | "feriti"
                         | "sassata"
+                        | "centinaia"
                         | "moncone"
                         | "pulce"
                         | "sciame"
@@ -460,7 +484,7 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata") {
+            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -625,7 +649,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             v.sim.players[0].hp = 100.0;
             let (at, turn, high) = match MIX.get(k) {
                 Some((s, _)) => {
-                    let same = |y: &&(Vec2, f32, outpost::Spot)| std::mem::discriminant(&y.2) == std::mem::discriminant(s);
+                    let same =
+                        |y: &&(Vec2, f32, outpost::Spot)| std::mem::discriminant(&y.2) == std::mem::discriminant(s);
                     let Some(y) = zone.yards.iter().find(same) else { return };
                     (y.0, y.1, if *s == outpost::Spot::Mast { 4.2 } else { 1.4 })
                 }
@@ -1321,6 +1346,28 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 }
             }
         }
+        "centinaia" => {
+            let p = v.sim.players[0].pos;
+            let at =
+                Transform::from_translation(p + vec3(9.0, 17.0, 17.0)).looking_at(p + vec3(0.0, 0.0, -2.0), Vec3::Y);
+            l.fixed = Some((at, 1.0));
+            v.sim.players[0].hp = 100.0;
+            v.sim.calm = 9.0;
+        }
+        "orda" => {
+            // chi gioca spara al più vicino, arretra di lato, e ricarica da solo quando è a secco
+            let eye = v.sim.players[0].pos + Vec3::Y * 1.62;
+            let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
+            if let Some(near) = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))) {
+                let to = l.orda.unwrap_or(near);
+                target = to.lerp(near, 0.16);
+                l.orda = Some(target);
+                fire = f > 70 && target.distance(near) < 1.2;
+            }
+            arm = Arm::Boiler;
+            mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), if f > 200 { -0.6 } else { 0.0 });
+            v.sim.calm = 9.0;
+        }
         "caccia" | "feriti" | "sassata" => {
             let p = v.sim.players[0].pos;
             let at = Transform::from_translation(p + vec3(5.0, 7.5, 7.5)).looking_at(p + vec3(0.4, 0.0, -3.4), Vec3::Y);
@@ -1467,7 +1514,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), With<super::Cam>>) {
     use crate::sim::mind::{Mind, Mood, Plan};
     use crate::sim::{flayed, flea, hoarder};
-    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata") || !s.shots.contains(&s.frame) {
+    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") || !s.shots.contains(&s.frame)
+    {
         return;
     }
     let plan = |m: &Mind| match (m.mood, m.plan) {
@@ -1521,7 +1569,8 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata") { 2 } else { 6 };
+    let run_up =
+        if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia") { 2 } else { 6 };
     let near = s.frame < 5 || s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {
         cam.is_active = near;
