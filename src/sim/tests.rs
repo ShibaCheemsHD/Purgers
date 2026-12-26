@@ -1031,7 +1031,8 @@ fn quanto_regge_uno_scorticato() {
         while !w.pack.is_empty() && t < 1200 {
             let was = w.players[0].since_shot;
             let c = w.pack[0].center();
-            w.step(&[Input { fire: true, ..look(inp, c) }]);
+            // il Raschiatoio dà un colpo a ogni pressione
+            w.step(&[Input { fire: arm != Arm::Scraper || t % 2 == 0, ..look(inp, c) }]);
             if w.players[0].since_shot < was {
                 n += 1;
                 // i colpi lo spostano: qui si misura quanto regge, quindi torna al suo posto
@@ -1299,7 +1300,8 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
     let was = w.players[0].since_shot;
     let o = w.players[0].pos + Vec3::Y * 1.62;
     let inp = look(Input { arm, ray_o: o, ..idle() }, at);
-    w.step(&[Input { fire: true, ..inp }]);
+    // il Raschiatoio dà un colpo a ogni pressione, gli altri finché si tiene premuto
+    w.step(&[Input { fire: arm != Arm::Scraper || w.tick % 2 == 0, ..inp }]);
     w.players[0].since_shot < was
 }
 
@@ -2844,4 +2846,127 @@ mod testa {
         );
         assert!(threw >= 2 && struck >= 1);
     }
+}
+
+/// Un nido vero, col giocatore nel mezzo dello sporco più largo, girato verso dove ce n'è di più.
+fn filthy() -> (World, Input) {
+    let mut w = nest(Kind::Ossuary);
+    let at = w.nests[0].at;
+    let spot = |r: f32, a: f32| at + vec3(a.sin() * r, 0.0, a.cos() * r);
+    let ahead = |a: f32| bevy::math::Quat::from_rotation_y(a) * Vec3::NEG_Z;
+    let row = |w: &World, p: Vec3, a: f32| {
+        // la strada dev'essere libera
+        let o = w.soil.on(p) + Vec3::Y * 0.6;
+        let side = ahead(a).cross(Vec3::Y) * 0.8;
+        let open = [-1.0, 0.0, 1.0].iter().all(|s| w.raycast(o + side * *s, ahead(a), 13.0).1 == Target::Nothing);
+        if open { (1..16).map(|k| w.dirt(w.soil.on(p + ahead(a) * k as f32 * 0.6))).sum::<f32>() } else { 0.0 }
+    };
+    let tries = (0..900).map(|k| (spot((k % 45) as f32, k as f32 * 0.7), k as f32 * 1.3));
+    let (p, a) = tries.max_by(|x, y| row(&w, x.0, x.1).total_cmp(&row(&w, y.0, y.1))).unwrap();
+    let p = w.soil.on(p);
+    let pl = &mut w.players[0];
+    (pl.pos, pl.prev, pl.yaw) = (p, p, a);
+    let inp = Input { arm: Arm::Scraper, yaw: a, ray_o: p + Vec3::Y * 1.62, ray_d: ahead(a), ..idle() };
+    (w, inp)
+}
+fn calm(w: &mut World) {
+    (w.fleas, w.pack, w.hoard) = (vec![], vec![], vec![]);
+}
+
+#[test]
+fn spinta_striscia_rotolo_e_lancio() {
+    let (mut w, inp) = filthy();
+    let (from, left) = (w.players[0].pos, w.nests[0].filth.left());
+    let push = Input { fire: true, mv: bevy::math::vec2(0.0, 1.0), ..inp };
+    let (mut most, mut peels, mut shut) = (0.0f32, 0, 0);
+    for _ in 0..200 {
+        calm(&mut w);
+        w.step(&[push]);
+        most = most.max(w.players[0].kit.push.as_ref().map_or(0.0, |k| k.load));
+        for e in w.ev.drain(..) {
+            peels += matches!(e, Ev::Peel { .. }) as u32;
+            shut += matches!(e, Ev::Patch { .. }) as u32;
+        }
+    }
+    let p = w.players[0].pos;
+    println!(
+        "SPINTA: {:.1} m in 3,3 s, rotolo {most:.2}, {peels} raschi, {shut} chiazze, sporco da {left:.3} a {:.3}",
+        p.distance(from),
+        w.nests[0].filth.left()
+    );
+    assert!(most > 0.4 && peels > 5);
+    // dove è passata la lama non resta niente
+    let d = (p - from).normalize();
+    for k in 1..8 {
+        let q = from + (p - from) * (k as f32 / 8.0);
+        for s in [-0.4, 0.0, 0.4] {
+            assert_eq!(w.dirt(w.soil.on(q + d.cross(Vec3::Y) * s)), 0.0);
+        }
+    }
+    // lasciando il tasto il rotolo parte e travolge chi sta davanti
+    let ahead = inp.ray_d;
+    let to = w.soil.on(p + ahead * 4.5);
+    w.spawn_flea(to, 0.0, Mode::Dummy);
+    w.step(&[inp]);
+    assert!(w.rolls.len() == 1 && w.players[0].kit.push.is_none());
+    steps(&mut w, inp, 60);
+    assert!(w.fleas.iter().all(|f| f.center().distance(to) > 1.0), "la pulce è stata travolta");
+    steps(&mut w, inp, 120);
+    assert!(w.rolls.is_empty(), "prima o poi si disfa");
+}
+
+#[test]
+fn spinta_il_rotolo_pieno_travolge_uno_scorticato() {
+    for (load, dead) in [(0.15, false), (1.0, true)] {
+        let (mut w, inp) = armed(Arm::Scraper);
+        let p = w.players[0].pos;
+        w.spawn_flayed(p + vec3(0.0, 0.0, -5.0), PI, Mode::Dummy);
+        let inp = look(inp, p + vec3(0.0, 1.0, -5.0));
+        steps(&mut w, Input { fire: true, ..inp }, 50);
+        w.players[0].kit.push.as_mut().expect("tenendo premuto si spinge").load = load;
+        let pool = w.pack[0].pool;
+        steps(&mut w, inp, 90);
+        let left = w.pack.first().map_or(0.0, |f| f.pool);
+        println!("ROTOLO {load}: riserva dello scorticato da {pool:.2} a {left:.2}");
+        assert!(left < pool && (dead || left > 0.0));
+    }
+}
+
+#[test]
+fn raschiatoio_tre_colpi_in_catena() {
+    let (mut w, inp) = armed(Arm::Scraper);
+    let from = w.players[0].pos;
+    let (mut seen, mut slams) = (vec![], 0);
+    for t in 0..200 {
+        w.step(&[Input { fire: t % 6 == 0, ..inp }]);
+        if let Some(s) = &w.players[0].kit.swing {
+            if seen.last() != Some(&s.step) {
+                seen.push(s.step);
+            }
+        }
+        slams += w.ev.drain(..).filter(|e| matches!(e, Ev::Slam(_))).count();
+    }
+    println!("CATENA: {seen:?}, avanza di {:.2} m", w.players[0].pos.distance(from));
+    assert!(seen.starts_with(&[0, 1, 2, 0]) && slams >= 1);
+    assert!((1.0..4.5).contains(&w.players[0].pos.distance(from)));
+    // fermandosi si ricomincia dal primo
+    steps(&mut w, inp, 120);
+    steps(&mut w, Input { fire: true, ..inp }, 1);
+    assert_eq!(w.players[0].kit.swing.as_ref().unwrap().step, 0);
+}
+
+/// Dopo qualunque pulizia non restano isolotti di sporco grandi come un piatto.
+#[test]
+fn sporco_senza_rimasugli() {
+    let (mut w, inp) = filthy();
+    let at = w.players[0].pos;
+    let mut out = Out::default();
+    for k in 0..40 {
+        let a = k as f32 * 2.4;
+        let p = w.soil.on(at + vec3(a.sin(), 0.0, a.cos()) * (k as f32 * 0.22));
+        w.scour(p, 0.7, inp.ray_d, 1.0, |_| 2.0, &mut out);
+    }
+    let least = w.nests[0].filth.isles().into_iter().min().unwrap_or(0);
+    println!("SPORCO: isolotto più piccolo {least} caselle");
+    assert!(least as f32 * nest::CELL * nest::CELL > 1.4);
 }

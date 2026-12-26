@@ -316,7 +316,13 @@ pub fn play(
                     Snd::Drum => Cue::Drum,
                     Snd::Shot | Snd::Slug => continue,
                 };
-                all.push(at(cue, *p, *vol));
+                // la catena del Raschiatoio: tre fischi, ognuno più pesante di quello prima
+                let step = sim.players[0].kit.swing.as_ref().filter(|s| !s.heavy && s.t < 0.1).map(|s| s.step);
+                all.push(match (cue, step) {
+                    (Cue::Swish, Some(1)) => at(cue, *p, *vol).speed(0.84),
+                    (Cue::Swish, Some(2)) => at(Cue::Heave, *p, *vol * 0.8).speed(0.88),
+                    _ => at(cue, *p, *vol),
+                });
             }
             _ => {}
         }

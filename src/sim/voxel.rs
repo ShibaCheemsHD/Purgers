@@ -51,6 +51,7 @@ pub mod mat {
     pub const BRASS: u8 = 44; // ottone da sacrestia
     pub const HIDE: u8 = 45; // cuoio grasso di grembiule, guanti e gambali
     pub const GRIME: u8 = 46; // sozzura rappresa sulla tenuta
+    pub const WASHED: u8 = 47; // pavimento appena pulito
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

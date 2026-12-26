@@ -357,7 +357,7 @@ impl Gait {
         // 1 = arma abbassata al fianco, a metà del cambio
         let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
         let blade = shown == Arm::Scraper;
-        let work = k.reload > 0.0 || k.swing.is_some() || k.charge > 0.0;
+        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.charge > 0.0;
         let up = if p.air > 0.09 { 1.0 } else { 0.0 };
         let fall = self.fall;
         self.air += (up - self.air) * ease(12.0);
@@ -576,6 +576,8 @@ impl Gait {
             // la impugna in fondo, con la destra: è lei che decide dove sta l'arma
             let r = chest.rotation * turn(stance.turn, stance.lift, 0.0) * Quat::from_rotation_x(-FRAC_PI_2);
             let hand = vec3(0.50 - stance.turn * 0.30, 0.10, -0.36 + stance.back * 0.6);
+            // con due mani il manico sta davanti al petto
+            let hand = hand.lerp(vec3(0.10, 0.24 + stance.high, -0.52), stance.both);
             let at = chest.transform_point(hand) - r * tools::grips(Arm::Scraper)[0].translation;
             let held = Transform::from_translation(at).with_rotation(r);
             // in corsa la lama striscia dietro, di taglio; per arrivarci passa in fuori, non attraverso il corpo
@@ -622,7 +624,7 @@ impl Gait {
         // la sinistra tiene l'arma solo se serve: di corsa col Punzone o col Raschiatoio dondola
         let one = match shown {
             Arm::Punch => 1.0 - moves.left.1,
-            Arm::Scraper => 1.0,
+            Arm::Scraper => 1.0 - stance.both,
             _ => 0.0,
         };
         self.loose += (one.max(stow) - self.loose) * ease(16.0);
@@ -825,7 +827,7 @@ mod tests {
     #[test]
     fn le_braccia_restano_fuori_dal_corpo() {
         type Do = fn(usize, &mut Input);
-        let acts: [(&str, Do); 13] = [
+        let acts: [(&str, Do); 15] = [
             ("fermo", |_, _| {}),
             ("cammina", |_, i| i.mv = vec2(0.0, 1.0)),
             ("corre", |_, i| (i.mv, i.sprint) = (vec2(0.0, 1.0), true)),
@@ -834,6 +836,8 @@ mod tests {
             ("salta", |n, i| (i.jump, i.mv) = (n % 70 == 10, vec2(0.0, 1.0))),
             ("mira", |_, i| i.aim = true),
             ("spara", |n, i| (i.fire, i.heavy) = (n % 90 < 60, false)),
+            ("catena", |n, i| i.fire = n % 5 == 0),
+            ("spinge", |n, i| (i.fire, i.mv) = (n % 140 < 110, vec2(0.0, 1.0))),
             ("carica", |n, i| i.heavy = n % 110 < 40),
             ("ricarica", |n, i| (i.fire, i.reload) = (n < 25, n > 30)),
             ("ricarica di corsa", |n, i| (i.fire, i.reload, i.mv, i.sprint) = (n < 25, n > 30, vec2(0.0, 1.0), true)),

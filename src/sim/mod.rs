@@ -18,6 +18,7 @@ pub mod model;
 pub mod nest;
 pub mod path;
 pub mod plan;
+pub mod plow;
 pub mod prop;
 pub mod shift;
 pub mod soil;
@@ -201,30 +202,6 @@ pub enum Ev {
         to: Vec3,
     },
     Blast(Vec3),
-    /// Il Raschiatoio calato dall'alto che batte a terra.
-    Slam(Vec3),
-    /// La lama spinta a terra stacca lo sporco; `load` 0..1 è quanto è grosso il rotolo. Più volte al secondo.
-    Peel {
-        at: Vec3,
-        dir: Vec3,
-        load: f32,
-    },
-    /// Il rotolo parte.
-    Hurl {
-        at: Vec3,
-        dir: Vec3,
-        load: f32,
-    },
-    /// Il rotolo si spacca.
-    Splat {
-        at: Vec3,
-        load: f32,
-    },
-    /// Una chiazza finita salta via; `streak` parte da 1 e cresce se se ne chiude un'altra entro pochi secondi.
-    Patch {
-        at: Vec3,
-        streak: usize,
-    },
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
         player: usize,
@@ -243,6 +220,30 @@ pub enum Ev {
     Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
+    /// La calata del Raschiatoio batte a terra.
+    Slam(Vec3),
+    /// La lama spinta sta staccando sporco; `load` = quanto è grosso il rotolo, 0..1.
+    Peel {
+        at: Vec3,
+        dir: Vec3,
+        load: f32,
+    },
+    /// Il rotolo parte.
+    Hurl {
+        at: Vec3,
+        dir: Vec3,
+        load: f32,
+    },
+    /// Il rotolo si spacca.
+    Splat {
+        at: Vec3,
+        load: f32,
+    },
+    /// Una chiazza finita salta via; `streak` = quante di fila, da 1.
+    Patch {
+        at: Vec3,
+        streak: usize,
+    },
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
     Purified(Vec3),
@@ -502,6 +503,10 @@ pub struct World {
     pub miracles: miracle::Miracles,
     /// Casse di munizioni, e la stazione che si chiama dal cielo.
     pub boxes: Vec<supply::Crate>,
+    /// Rotoli di sporco in corsa.
+    pub rolls: Vec<plow::Roll>,
+    /// Chiazze chiuse di fila, e secondi per chiuderne un'altra.
+    pub streak: (u32, f32),
     pub station: supply::Station,
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
@@ -598,6 +603,8 @@ impl World {
             nests: vec![],
             miracles: Default::default(),
             boxes: vec![],
+            rolls: vec![],
+            streak: (0, 0.0),
             station: Default::default(),
             shift: None,
             fence: None,
@@ -875,6 +882,7 @@ impl World {
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
         self.run_supply(inputs, &mut out);
+        self.run_rolls(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -1068,7 +1076,9 @@ impl World {
     // ------------------------------------------------------------ giocatore
 
     fn move_player(&mut self, i: usize, inp: &Input, out: &mut Out) {
-        let mud = 1.0 - 0.30 * self.dirt(self.players[i].pos);
+        // chi spinge ha la lama davanti: lo sporco non lo rallenta, il rotolo sì
+        let push = self.players[i].kit.push.as_ref().map(|k| k.pace());
+        let mud = if push.is_some() { 1.0 } else { 1.0 - 0.30 * self.dirt(self.players[i].pos) };
         let p = &mut self.players[i];
         p.prev = p.pos;
         p.yaw = inp.yaw;
@@ -1091,9 +1101,15 @@ impl World {
             p.hp = (p.hp + 25.0 * DT).min(100.0);
         }
         let (s, c) = inp.yaw.sin_cos();
-        let mv = inp.mv.clamp_length_max(1.0);
+        let mut mv = inp.mv.clamp_length_max(1.0);
+        if push.is_some() {
+            // si va dove guarda la lama: di lato si corregge appena, indietro si trascina piano
+            mv = Vec2::new(mv.x * 0.35, mv.y.max(-0.4));
+        }
         let dir = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c);
-        let speed = if inp.aim {
+        let speed = if let Some(v) = push {
+            v
+        } else if inp.aim {
             CREEP
         } else if inp.sprint && mv.y > 0.1 {
             RUN
@@ -1480,7 +1496,8 @@ impl World {
                 // il getto lava: più è largo il colpo, più ne porta via
                 let r = 0.30 + shot.wide * 1.7;
                 let f = |p: Vec3| 1.1 * shot.power / 1.3 * (1.0 - 0.6 * p.distance(at) / r);
-                self.scour(at, r, dir.reflect(n), shot.force * 0.8 + 1.0, f, out);
+                let got = self.scour(at, r, dir.reflect(n), shot.force * 0.8 + 1.0, f, out);
+                self.reward(got.shut);
             }
             Target::Ground => out.ev.push(Ev::Voxels {
                 cells: (0..if shot.force > 4.0 { 14 } else { 4 })

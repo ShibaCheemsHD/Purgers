@@ -3,7 +3,7 @@ use super::burst::{Card, Cloud, Kind};
 use super::motion::{blend, span};
 use super::{Look, View};
 use crate::sim::Arm;
-use crate::sim::arms::{BITE, CHARGE, DRUM, EDGE, Kit, LUNGE, REFILL, RELOAD, SWING};
+use crate::sim::arms::{ARC, BITE, CHARGE, DRUM, Kit, LUNGE, REFILL, RELOAD, Swing};
 use crate::sim::model::{add, both, bx, cap, disc, groove, hoop, tube};
 use crate::sim::voxel::{Grid, mat};
 use bevy::prelude::*;
@@ -473,6 +473,9 @@ pub struct Stance {
     pub bow: f32,
     /// Affondo: positivo col piede sinistro avanti.
     pub lunge: f32,
+    /// 1 = anche la sinistra sul manico, con le mani davanti al petto; `high` quanto sono alzate, in metri.
+    pub both: f32,
+    pub high: f32,
 }
 impl Stance {
     fn to(self, b: Stance, k: f32) -> Stance {
@@ -485,6 +488,8 @@ impl Stance {
             dip: m(self.dip, b.dip),
             bow: m(self.bow, b.bow),
             lunge: m(self.lunge, b.lunge),
+            both: m(self.both, b.both),
+            high: m(self.high, b.high),
         }
     }
 }
@@ -493,12 +498,29 @@ impl Stance {
 pub fn stance(k: &Kit, pitch: f32) -> Stance {
     let rest = Stance { turn: 0.10, lift: 1.02, twist: -0.12, ..default() };
     let flat = 1.32 + pitch;
-    let cocked = Stance { turn: 0.55, lift: 1.62 + pitch, back: 0.30, twist: -0.62, dip: 0.10, bow: 0.02, lunge: -0.5 };
+    let cocked = Stance {
+        turn: 0.55,
+        lift: 1.62 + pitch,
+        back: 0.30,
+        twist: -0.62,
+        dip: 0.10,
+        bow: 0.02,
+        lunge: -0.5,
+        ..default()
+    };
     match &k.swing {
         Some(s) if s.heavy => {
             // affondo, la lama morde, poi strappo verso l'alto
-            let hit =
-                Stance { turn: -0.25, lift: 1.50 + pitch, back: -0.34, twist: 0.35, dip: 0.13, bow: 0.22, lunge: 1.0 };
+            let hit = Stance {
+                turn: -0.25,
+                lift: 1.50 + pitch,
+                back: -0.34,
+                twist: 0.35,
+                dip: 0.13,
+                bow: 0.22,
+                lunge: 1.0,
+                ..default()
+            };
             let pull = if s.caught {
                 Stance {
                     lift: 2.25 + pitch * 0.5,
@@ -526,41 +548,86 @@ pub fn stance(k: &Kit, pitch: f32) -> Stance {
             }
         }
         Some(s) => {
-            // verso destra gira quasi tutto il busto, verso sinistra anche il braccio: in tutto 1,25 per parte
-            let at = |d: f32| if d < 0.0 { (-0.30, -0.95) } else { (0.45, 0.80) };
-            let (from, to) = (at(-s.side), at(s.side));
-            let d = s.side;
-            let a = Stance {
-                turn: from.0,
-                twist: from.1,
-                lift: flat + 0.06,
-                back: 0.05,
-                dip: 0.07,
-                bow: 0.02,
-                lunge: -0.45 * d,
+            let (cut, beat) = (s.beat().edge, s.beat());
+            let base = Stance { both: 1.0, ..default() };
+            // caricata, fine del taglio, dove lo porta il peso: la falciata scende da destra, il rovescio risale da
+            // sinistra, la calata viene giù da sopra la testa
+            let (from, a, b, over) = match s.step {
+                0 => {
+                    let b =
+                        Stance { turn: 0.45, twist: 0.80, lift: flat - 0.12, dip: 0.13, bow: 0.15, lunge: 0.6, ..base };
+                    let a = Stance {
+                        turn: -0.30,
+                        twist: -0.95,
+                        lift: flat + 0.24,
+                        dip: 0.07,
+                        bow: -0.02,
+                        lunge: -0.45,
+                        ..base
+                    };
+                    (rest, a, b, Stance { twist: 0.92, lift: flat - 0.22, dip: 0.15, ..b })
+                }
+                1 => {
+                    let a = Stance {
+                        turn: 0.45,
+                        twist: 0.80,
+                        lift: flat - 0.20,
+                        dip: 0.15,
+                        bow: 0.14,
+                        lunge: 0.45,
+                        ..base
+                    };
+                    let b = Stance {
+                        turn: -0.30,
+                        twist: -0.95,
+                        lift: flat + 0.22,
+                        dip: 0.06,
+                        bow: 0.03,
+                        lunge: -0.6,
+                        ..base
+                    };
+                    (
+                        Stance { twist: 0.6, lift: flat - 0.2, ..a },
+                        a,
+                        b,
+                        Stance { twist: -1.02, lift: flat + 0.32, ..b },
+                    )
+                }
+                _ => {
+                    let a = Stance { lift: 3.05, high: 0.42, twist: -0.12, dip: 0.0, bow: -0.20, lunge: -0.5, ..base };
+                    let b = Stance { lift: 0.98, high: -0.06, twist: 0.10, dip: 0.20, bow: 0.42, lunge: 1.0, ..base };
+                    (Stance { twist: -0.7, lift: flat + 0.2, ..base }, a, b, Stance { dip: 0.23, bow: 0.46, ..b })
+                }
             };
-            let b = Stance {
-                turn: to.0,
-                twist: to.1,
-                lift: flat - 0.04,
-                back: -0.12,
-                dip: 0.12,
-                bow: 0.13,
-                lunge: 0.6 * d,
-            };
-            let over = Stance { turn: to.0 * 1.1, twist: to.1 * 1.18, lift: flat - 0.16, dip: 0.14, bow: 0.17, ..b };
             let t = s.t;
-            if t < EDGE.0 {
-                rest.to(a, span(t, 0.0, EDGE.0 * 0.85))
-            } else if t < EDGE.1 {
-                // il taglio va a velocità costante: la lama disegnata è dove la simulazione colpisce
-                a.to(b, (t - EDGE.0) / (EDGE.1 - EDGE.0))
-            } else if t < EDGE.1 + 0.08 {
-                let u = (t - EDGE.1) / 0.08;
+            if t < cut.0 {
+                from.to(a, span(t, 0.0, cut.0 * 0.85))
+            } else if t < cut.1 {
+                // il taglio va a velocità costante: la lama disegnata è dove la simulazione colpisce. La calata accelera
+                a.to(b, if s.step == 2 { s.cut() * s.cut() } else { s.cut() })
+            } else if t < cut.1 + 0.08 {
+                let u = (t - cut.1) / 0.08;
                 b.to(over, 1.0 - (1.0 - u) * (1.0 - u))
             } else {
-                over.to(rest, span(t, EDGE.1 + 0.10, SWING))
+                over.to(rest, span(t, cut.1 + if s.step == 2 { 0.22 } else { 0.10 }, beat.long))
             }
+        }
+        None if k.push.is_some() => {
+            // tutto il peso sul manico, la lama che trema sul pavimento; il rotolo pieno lo piega di più
+            let p = k.push.as_ref().unwrap();
+            let low = Stance {
+                lift: 0.98,
+                high: -0.05,
+                dip: 0.14 + 0.05 * p.load,
+                bow: 0.26 + 0.14 * p.load,
+                lunge: 0.4,
+                both: 1.0,
+                ..default()
+            };
+            let mut c = rest.to(low, span(p.t, 0.0, 0.14));
+            c.lift += (p.t * 61.0).sin() * 0.008;
+            c.twist += (p.t * 47.0).sin() * 0.006;
+            c
         }
         None if k.charge > 0.0 => {
             let mut c = rest.to(cocked, span(k.charge, 0.0, CHARGE));
@@ -575,27 +642,36 @@ pub fn stance(k: &Kit, pitch: f32) -> Stance {
 /// La scia dietro la lama: un ventaglio di foglietti, acceso sul filo e consumato verso la coda.
 pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
     let p = &view.sim.players[0];
-    let Some(s) = p.kit.swing.as_ref().filter(|s| !s.heavy && (EDGE.0 + 0.02..EDGE.1 + 0.09).contains(&s.t)) else {
-        return;
-    };
-    let u = ((s.t - EDGE.0) / (EDGE.1 - EDGE.0)).min(1.0);
-    let lead = s.side * 1.25 * (1.0 - 2.0 * u);
-    // finito il colpo la coda raggiunge la lama
-    let late = ((s.t - EDGE.1) / 0.09).clamp(0.0, 1.0);
-    let at = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.05;
-    let turn = Quat::from_rotation_y(look.yaw)
-        * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
-        * Quat::from_rotation_y(-lead);
+    let fade = |s: &Swing| 1.0 - (s.t - s.beat().edge.1) / 0.09;
+    let live = |s: &&Swing| !s.heavy && s.cut() > 0.06 && fade(s) > 0.0;
+    let Some(s) = p.kit.swing.as_ref().filter(live) else { return };
+    let (u, left) = (s.cut(), fade(s).min(1.0));
+    let turn = Quat::from_rotation_y(look.yaw);
+    let mut t = Transform::from_translation(p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.05);
+    if s.step == 2 {
+        // sta in piedi: la testa scende con la lama, la coda resta in alto
+        t.translation.y += 0.30;
+        t.rotation =
+            turn * Quat::from_rotation_x(1.5 - 2.15 * u * u) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        t.scale = Vec3::splat(0.86);
+    } else {
+        // sta sul piano in cui si guarda, inclinata come il colpo; dall'altro lato è la stessa, ribaltata
+        t.rotation = turn
+            * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
+            * Quat::from_rotation_z(-0.14)
+            * Quat::from_rotation_y(-s.side * ARC * (1.0 - 2.0 * u));
+        t.scale.x = s.side;
+    }
     const N: usize = 16;
     // quanto è lunga la coda, e un punto lungo il giro
     let long = 1.65 * (u * 1.6).min(1.0);
-    let on = |k: f32, r: f32| {
-        let a = -long * k;
-        at + turn * vec3(-a.sin() * s.side * r, 0.0, -a.cos() * r)
-    };
+    let on = |k: f32, r: f32| t.transform_point(vec3((long * k).sin(), 0.0, -(long * k).cos()) * r);
+    // la calata è più calda e più larga: è il colpo che chiude la catena
+    let big = s.step == 2;
+    let color = if big { vec4(3.6, 2.3, 1.0, left) } else { vec4(2.6, 2.2, 1.6, left) };
     for k in 0..N {
         let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
-        let (inner, outer) = (1.35, 2.58);
+        let (inner, outer) = (if big { 1.05 } else { 1.35 }, 2.58);
         let (p, q) = ((on(a, outer) + on(b, outer)) * 0.5, (on(a, inner) + on(b, inner)) * 0.5);
         cloud.cards.push(Card {
             kind: Kind::Slash,
@@ -603,10 +679,10 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
             // larga quanto l'arco esterno: verso il centro i foglietti si sovrappongono dove sono già spenti
             x: (on(b, outer) - on(a, outer)) * 0.5,
             y: (p - q) * 0.5,
-            color: vec4(2.6, 2.2, 1.6, 1.0 - late),
+            color,
             age: a,
             heat: b,
-            seed: s.side * 0.25 + 0.5,
+            seed: 0.25 + 0.2 * s.step as f32,
         });
     }
 }

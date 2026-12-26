@@ -14,6 +14,7 @@ mod miracle;
 mod motion;
 mod nest;
 mod opts;
+mod plow;
 pub mod prova;
 mod rite;
 mod scene;
@@ -250,6 +251,7 @@ impl Plugin for ViewPlugin {
                 rite::setup,
                 nest::setup,
                 supply::setup,
+                plow::setup,
                 miracle::setup,
                 sound::setup,
                 sheet::setup,
@@ -268,7 +270,7 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update, supply::update).chain(),
+                (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,

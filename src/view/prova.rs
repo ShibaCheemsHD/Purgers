@@ -192,7 +192,8 @@ pub fn from_args() -> Option<Script> {
         "reazioni" => vec![30, 34, 37, 40, 44, 92, 96, 100, 106, 160, 163, 166, 170, 176],
         "armi" => vec![20, 30, 40, 50, 60, 70],
         // falciata, leva, colpo d'ala
-        "raschia" => vec![30, 33, 36, 40, 74, 80, 86, 126, 130, 136],
+        "raschia" => vec![30, 36, 44, 70, 76, 86, 110, 116, 122, 130],
+        "spinta" => vec![70, 125, 170, 190],
         "caldaia" => vec![100, 204, 214, 222, 234, 264],
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
@@ -248,6 +249,7 @@ pub fn plugin(app: &mut App) {
                     | "raccolta"
                     | "corazza"
                     | "nido"
+                    | "spinta"
                     | "nidi"
                     | "partita"
                     | "gioco"
@@ -374,6 +376,34 @@ pub fn plugin(app: &mut App) {
                     let at = v.sim.nests[k].at + place(&v.sim, k, room);
                     v.sim.players[0].pos = v.sim.soil.on(at);
                 }
+                "spinta" => {
+                    let s = &mut v.sim;
+                    (s.pack, s.fleas) = (vec![], vec![]);
+                    let mid = s.nests[1].at;
+                    let ahead = |a: f32| Quat::from_rotation_y(a) * Vec3::NEG_Z;
+                    // la striscia più sporca e senza ostacoli
+                    let worth = |p: Vec3, a: f32| {
+                        let o = s.soil.on(p) + Vec3::Y * 0.6;
+                        let side = ahead(a).cross(Vec3::Y) * 0.8;
+                        let open = [-1.0, 0.0, 1.0]
+                            .iter()
+                            .all(|k| s.raycast(o + side * *k, ahead(a), 15.0).1 == crate::sim::Target::Nothing);
+                        if !open {
+                            return 0.0;
+                        }
+                        (1..18).map(|k| s.dirt(s.soil.on(p + ahead(a) * k as f32 * 0.6))).sum::<f32>()
+                    };
+                    let all = (0..900).map(|k| {
+                        let (r, a) = ((k % 45) as f32, k as f32 * 0.7);
+                        (mid + vec3(a.sin() * r, 0.0, a.cos() * r), k as f32 * 1.3)
+                    });
+                    let (p, a) = all.max_by(|x, y| worth(x.0, x.1).total_cmp(&worth(y.0, y.1))).unwrap();
+                    let p = s.soil.on(p);
+                    let q = s.soil.on(p + ahead(a) * 13.5);
+                    s.spawn_flayed(q, a + std::f32::consts::PI, Mode::Dummy);
+                    (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, a);
+                    l.yaw = a;
+                }
                 "gole" => {
                     v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
                     for (x, size) in [(-8.0, throat::SMALL), (-1.8, throat::PLAIN), (6.4, throat::GREAT)] {
@@ -450,6 +480,7 @@ pub fn plugin(app: &mut App) {
                             | "gole"
                             | "armi"
                             | "raschia"
+                            | "spinta"
                             | "reazioni"
                     )
                 {
@@ -941,6 +972,23 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let o = if f <= 40 { vec3(-1.9, 0.35, -1.7) } else { vec3(1.5, 0.5, 1.6) };
             l.fixed = Some((Transform::from_translation(c + o).looking_at(c + Vec3::Z * -0.6, Vec3::Y), 0.80));
         }
+        "spinta" => {
+            arm = Arm::Scraper;
+            fire = (20..172).contains(&f);
+            mv = if fire { Vec2::Y } else { Vec2::ZERO };
+            // la direzione è quella scelta all'inizio: si legge una volta sola
+            static WAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+            let turn = Quat::from_rotation_y(*WAY.get_or_init(|| v.sim.players[0].yaw));
+            let at = v.sim.players[0].pos;
+            target = at + turn * vec3(0.0, 1.2, -60.0);
+            // di spalle, poi dall'alto
+            let (eye, to) = match f {
+                95..=130 => (vec3(3.0, 5.5, 6.0), vec3(0.0, 0.0, 1.0)),
+                131..=180 => (vec3(2.8, 1.5, -3.2), vec3(0.0, 0.6, -1.0)),
+                _ => (vec3(1.9, 2.5, 2.9), vec3(0.0, 0.5, -2.6)),
+            };
+            l.fixed = Some((Transform::from_translation(at + turn * eye).looking_at(at + turn * to, Vec3::Y), 1.0));
+        }
         "raschia" => {
             arm = Arm::Scraper;
             let c = v.sim.players[0].pos + Vec3::Y;
@@ -949,9 +997,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 0.95,
             ));
             target = vec3(0.1, 0.7, 2.6);
-            fire = (24..26).contains(&f);
-            heavy = (44..75).contains(&f);
-            dash = f == 124;
+            fire = (22..180).contains(&f) && f % 6 == 0;
+            heavy = false;
+            dash = false;
         }
         "reazioni" => {
             use crate::sim::{arms, hoarder};
