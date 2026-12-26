@@ -672,6 +672,41 @@ fn hand(p: Vec3, s: f32) -> Shape {
     (o.0, o.1 * BIG)
 }
 
+/// La mano aperta: le dita appena piegate e larghe, il pollice in fuori. Stesso guanto di `hand`.
+fn palm(p: Vec3, s: f32) -> Shape {
+    const BIG: f32 = 1.20;
+    let q = vec3(p.x * s, p.y, p.z) / BIG;
+    let flat = blend(
+        cap(q, vec3(0.0, 0.010, 0.0), vec3(0.010, -0.030, 0.0), 0.046, 0.042),
+        bx(q, vec3(0.022, -0.062, 0.004), vec3(0.021, 0.042, 0.050), 0.018),
+        0.02,
+    );
+    let mut o = add(NONE, mat::LEATHER, flat);
+    for k in 0..4 {
+        let z = -0.039 + 0.028 * k as f32;
+        let long = [-0.004, 0.010, 0.006, -0.012][k];
+        let (a, b) = (vec3(0.024, -0.092, z), vec3(0.020, -0.146 - long, 0.004 + z * 1.18));
+        let c = vec3(-0.004, -0.192 - long * 1.6, 0.007 + z * 1.36);
+        o = add(o, mat::LEATHER, cap(q, a, b, 0.0168, 0.0158).min(cap(q, b, c, 0.0156, 0.0132)));
+        // le stesse lamine del pugno, ora distese
+        let (m, n) = (a.lerp(b, 0.55), b.lerp(c, 0.50));
+        o = add(o, mat::STEEL, bx(q, m + Vec3::X * 0.013, vec3(0.007, 0.018, 0.0115), 0.004));
+        o = add(o, mat::STEEL, bx(q, n + Vec3::X * 0.011, vec3(0.007, 0.015, 0.0105), 0.004));
+    }
+    o = add(
+        o,
+        mat::ARMOR,
+        bx(q, vec3(0.041, -0.055, 0.003), vec3(0.011, 0.034, 0.050), 0.008) + groove(q.y + 0.040, 0.004, 0.005),
+    );
+    for k in 0..4 {
+        o = add(o, mat::STEEL, q.distance(vec3(0.044, -0.090, -0.039 + 0.028 * k as f32)) - 0.0115);
+    }
+    let joint = vec3(-0.006, -0.066, -0.080);
+    let thumb = cap(q, vec3(0.010, -0.030, -0.036), joint, 0.020, 0.0170);
+    let o = add(o, mat::LEATHER, thumb.min(cap(q, joint, vec3(-0.014, -0.112, -0.098), 0.0165, 0.0140)));
+    (o.0, o.1 * BIG)
+}
+
 fn thigh(p: Vec3, s: f32) -> Shape {
     let q = vec3(p.x * s, p.y, p.z);
     let a = p.z.atan2(p.x);
@@ -875,7 +910,7 @@ fn girth(l: Limb) -> Vec3 {
     match l {
         Body | Waist | Hips => GIRTH,
         Eye | Tail | Train => vec3(GIRTH.x, 1.0, 1.0),
-        ArmL | ArmR | PadL | PadR | ElbowL | ElbowR | ForeL | ForeR | HandL | HandR => Vec3::splat(BRAWN),
+        ArmL | ArmR | PadL | PadR | ElbowL | ElbowR | ForeL | ForeR | HandL | HandR | PalmL => Vec3::splat(BRAWN),
         LegL | LegR | KneeL | KneeR | ShinL | ShinR | FootL | FootR | ToeL | ToeR => vec3(STOUT, 1.0, STOUT),
         ApronL | ApronR | FlapL | FlapR => vec3(STOUT, 1.0, 1.0),
         _ => Vec3::ONE,
@@ -926,6 +961,7 @@ fn slim(l: Limb, p: Vec3) -> Shape {
         ForeR => fore(p, 1.0),
         HandL => hand(p, -1.0),
         HandR => hand(p, 1.0),
+        PalmL => palm(p, -1.0),
         LegL => thigh(p, -1.0),
         LegR => thigh(p, 1.0),
         ShinL => shin(p),
@@ -969,6 +1005,7 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
         Censer => (vec3(-0.10, -0.38, -0.10), vec3(0.10, 0.04, 0.10), 0.0095),
         ArmL | ArmR => (vec3(-0.15, -0.44, -0.15), vec3(0.15, 0.13, 0.15), 0.0125),
         ForeL | ForeR => (vec3(-0.15, -0.32, -0.15), vec3(0.15, 0.11, 0.18), 0.011),
+        PalmL => (vec3(-0.12, -0.31, -0.17), vec3(0.10, 0.09, 0.13), 0.009),
         HandL | HandR => (vec3(-0.10, -0.21, -0.11), vec3(0.10, 0.09, 0.10), 0.009),
         LegL | LegR => side(vec3(-0.18, -0.57, -0.19), vec3(0.24, 0.16, 0.18), 0.0140, l == LegL),
         ShinL | ShinR => (vec3(-0.16, -0.52, -0.17), vec3(0.16, 0.11, 0.19), 0.0128),
@@ -993,7 +1030,11 @@ pub fn limb(l: Limb) -> Grid {
 #[cfg(test)]
 pub fn rough(l: Limb) -> Vec<(Vec3, Vec3, Vec3, u8)> {
     let (lo, hi, v) = bounds(l);
-    let g = Grid::sculpt(lo, hi, v * 3.4, |p| shape(l, p));
+    coarse(lo, hi, v * 3.4, |p| shape(l, p))
+}
+#[cfg(test)]
+pub fn coarse(lo: Vec3, hi: Vec3, v: f32, shape: impl Fn(Vec3) -> Shape + Sync) -> Vec<(Vec3, Vec3, Vec3, u8)> {
+    let g = Grid::sculpt(lo, hi, v, &shape);
     let Some(m) = super::mesh::build(&g, false) else { return vec![] };
     let bevy::mesh::VertexAttributeValues::Float32x3(p) = m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() else { return vec![] };
     let at: Vec<usize> = m.indices().unwrap().iter().collect();
@@ -1002,7 +1043,7 @@ pub fn rough(l: Limb) -> Vec<(Vec3, Vec3, Vec3, u8)> {
             let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(p[t[k]]));
             let n = (b - a).cross(c - a).normalize_or_zero();
             // il materiale appena sotto la faccia
-            let k = [0.004, 0.012, 0.02].map(|d| shape(l, (a + b + c) / 3.0 - n * d).0).into_iter().find(|m| *m != 0);
+            let k = [0.004, 0.012, 0.02].map(|d| shape((a + b + c) / 3.0 - n * d).0).into_iter().find(|m| *m != 0);
             (a, b, c, k.unwrap_or(0))
         })
         .collect()

@@ -7,7 +7,7 @@ use super::icons::Icon;
 use super::opts::{DOS, Do, Opts};
 use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, middle, row};
 use super::{Cam, Look, View};
-use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
+use crate::sim::arms::{DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK, WING};
 use crate::sim::deck::{LIVE, Wonder};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{Gift, Piece, ROUNDS, SLOTS, Sign as Mark};
@@ -379,9 +379,10 @@ fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
         let skin = b.skin(Panel::sign(1.0));
         b.group(p, None, (skin, middle(134.0, 84.0)), |b, p| b.ink(p, Tag::Life, 58.0));
         b.group(p, None, Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
-            b.icon(p, Tag::WingIcon, Icon::Wing, 26.0, SKY);
-            let skin = b.skin(Panel::bar(SKY, 0));
-            b.put(p, Tag::WingBar, (skin, Node { width: px(96), height: px(14), ..default() }));
+            // il fiato: una tacca per ogni scatto che ci sta dentro
+            b.icon(p, Tag::WingIcon, Icon::Wing, 34.0, SKY);
+            let skin = b.skin(Panel::bar(SKY, 4));
+            b.put(p, Tag::WingBar, (skin, Node { width: px(250), height: px(22), ..default() }));
         });
         b.group(p, Some(Tag::Station), Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
             b.key(p, b.opts.say(Do::Supply), 26.0);
@@ -974,9 +975,17 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     c.skin(Tag::Furnace, |s| (s.dial.y, s.dial.z, s.more.x) = (hp, was, flash));
     let tone = if p.hp < 35.0 { BLOOD } else { COAL };
     c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), tone);
-    let wing = p.kit.wing;
-    c.skin(Tag::WingBar, |s| (s.dial.y, s.dial.z) = (wing, 0.0));
-    c.icon(Tag::WingIcon, Icon::Wing, if wing < 1.0 { COLD } else { SKY });
+    // a secco resta rossa finché non si può di nuovo correre; sotto uno scatto si spegne il segno dell'ala
+    let (breath, spent) = (p.kit.breath, p.kit.spent);
+    c.skin(Tag::WingBar, |s| {
+        s.dial.y = breath;
+        s.hue(if spent { ALARM } else { SKY });
+    });
+    c.icon(Tag::WingIcon, Icon::Wing, match () {
+        _ if spent => ALARM,
+        _ if breath < WING => COLD,
+        _ => SKY,
+    });
     let right = Quat::from_rotation_y(look.yaw) * Vec3::X;
     let fwd = Quat::from_rotation_y(look.yaw) * Vec3::NEG_Z;
     let side = vec2(p.bite.dot(right), -p.bite.dot(fwd));
@@ -1098,14 +1107,14 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
     let quiet = p.halo.open.is_some() || p.halo.last.is_some_and(|l| l.2 < 0.8);
     c.keep(Tag::LowBox, !quiet && !low.is_empty());
     c.say(Tag::Low, if quiet { "" } else { &low }, if low.starts_with("SENZA") { ALARM } else { LAMP });
-    // ricarica, colpi rimasti o leva: sempre la stessa barra sotto il numero
+    // ricarica, colpi rimasti o rotolo: sempre la stessa barra sotto il numero
     let (v, cells, color) = match (arm, &left) {
         (Arm::Punch, _) if busy => (1.0 - k.reload / RELOAD, 0, BONE),
         (_, Some(_)) if busy => (1.0 - k.reload / REFILL, 0, BONE),
         (Arm::Punch, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
         (_, Some(s)) => (s.mag as f32 / s.size as f32, 0, LAMP),
         _ if roll.is_some() => (roll.unwrap_or(0.0), 0, LAMP),
-        _ => ((k.charge / CHARGE).min(1.0), 0, SKY),
+        _ => (0.0, 0, SKY),
     };
     c.skin(Tag::ArmBar, |s| {
         (s.dial.y, s.more.x) = (v, cells as f32);
@@ -1572,7 +1581,7 @@ fn tips(
         (
             shift && look.arm == Arm::Scraper && sim.dirt(p.pos) > 0.05,
             p.kit.push.is_some(),
-            "Col Raschiatoio tieni premuto il clic sinistro: spingi lo sporco in un rotolo. Lascia e lo lanci".into(),
+            "Col Raschiatoio tieni premuto il clic destro: carichi, raschi e spingi via tutti. Lascia e lanci il rotolo".into(),
         ),
         (shift && dirty && look.arm != Arm::Scraper, p.aim, "Il clic destro mira in prima persona".into()),
     ];

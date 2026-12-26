@@ -57,6 +57,8 @@ pub enum Limb {
     ForeR,
     HandL,
     HandR,
+    /// La sinistra aperta, al posto del pugno quando chiama un miracolo.
+    PalmL,
     LegL,
     LegR,
     ShinL,
@@ -101,7 +103,7 @@ fn glance(t: f32) -> Vec2 {
 }
 
 const LEFT: Vec3 = vec3(-1.0, 1.0, 1.0);
-pub const LIMBS: [(Limb, Vec3); 46] = [
+pub const LIMBS: [(Limb, Vec3); 47] = [
     (Limb::Body, vec3(0.0, suit::WAIST, 0.0)),
     (Limb::Waist, vec3(0.0, suit::WAIST, 0.0)),
     (Limb::Hips, vec3(0.0, suit::WAIST - suit::PELVIS, 0.0)),
@@ -132,6 +134,7 @@ pub const LIMBS: [(Limb, Vec3); 46] = [
     (Limb::ForeR, Vec3::ZERO),
     (Limb::HandL, Vec3::ZERO),
     (Limb::HandR, Vec3::ZERO),
+    (Limb::PalmL, Vec3::ZERO),
     (Limb::LegL, suit::HIP),
     (Limb::LegR, suit::HIP),
     (Limb::ShinL, Vec3::ZERO),
@@ -320,13 +323,19 @@ pub fn animate(
                 *t = pose.chest;
                 continue;
             }
-            Limb::ArmR | Limb::ArmL | Limb::ForeR | Limb::ForeL | Limb::HandR | Limb::HandL => {
-                let a = &pose.arms[matches!(l, Limb::ArmL | Limb::ForeL | Limb::HandL) as usize];
+            Limb::ArmR | Limb::ArmL | Limb::ForeR | Limb::ForeL | Limb::HandR | Limb::HandL | Limb::PalmL => {
+                let a = &pose.arms[matches!(l, Limb::ArmL | Limb::ForeL | Limb::HandL | Limb::PalmL) as usize];
+                let shown = match l {
+                    Limb::HandL => !pose.open,
+                    Limb::PalmL => pose.open,
+                    _ => true,
+                };
                 *t = match l {
                     Limb::ArmR | Limb::ArmL => a.0,
                     Limb::ForeR | Limb::ForeL => a.1,
                     _ => a.2,
-                };
+                }
+                .with_scale(Vec3::splat(shown as i32 as f32));
                 continue;
             }
             Limb::Head => {
