@@ -1,4 +1,5 @@
 //! La scenografia di ogni mondo: deposito sospeso, zona del turno, campo prova. Si rifà da capo a ogni cambio di mondo.
+use super::day::Skies;
 use super::flow::{Flow, Stage};
 use super::skin::{Beam, Plain};
 use super::style::{self, Beacon, COLD, Kit, WARM};
@@ -9,7 +10,7 @@ use crate::sim::shift::{DECK, Phase, Zone};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{Grid, hash3, mat};
 use crate::sim::outpost::Spot;
-use crate::sim::{ARENA, Arm, World as Sim};
+use crate::sim::{ARENA, Arm};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -51,6 +52,7 @@ pub fn dress(
     mut plain: ResMut<Assets<Plain>>,
     mut beams: ResMut<Assets<Beam>>,
     old: Query<Entity, With<Scene>>,
+    now: Res<Skies>,
     mut epoch: Local<Option<u32>>,
 ) {
     if *epoch == Some(view.epoch) {
@@ -75,69 +77,18 @@ pub fn dress(
         let z = &s.zone;
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
         rocks(&mut cmd, &mut meshes, &mats, &sim.soil, ARENA * 2.0 + 30.0, 4200);
-        lamps.push(lamp(on(z.land, 10.0) + vec3(3.0, 0.0, 3.0), on(z.land, 0.0), WARM, 30.0e6, true));
-        lamps.push(lamp(on(z.lift, 11.0) + vec3(-5.0, 0.0, 5.0), on(z.lift, 0.0), COLD, 34.0e6, true));
-        for (k, (at, turn, spot)) in z.yards.iter().enumerate() {
-            // ogni posto ha la sua luce: la torre faro si vede da lontano, la fonte è fredda, le bestie stanno al buio
-            let (side, color, power) = match spot {
-                Spot::Mast => (vec3(6.0, 13.0, 6.0), WARM, 44.0e6),
-                Spot::Shrine => (vec3(2.0, 9.0, 4.0), COLD, 26.0e6),
-                Spot::Carcass | Spot::Gorge | Spot::Crags => continue,
-                _ => (vec3(5.0, 10.5, 5.0), if k % 3 == 1 { COLD } else { WARM }, 28.0e6),
-            };
-            let side = Quat::from_rotation_y(*turn) * side;
-            lamps.push(lamp(on(*at, 0.0) + side, on(*at, 0.0), color, power, k % 2 == 0));
-        }
-        gates(&mut lamps, sim);
-        // fuori dal confine, tutto intorno
-        let n = 64;
-        for k in 0..n {
-            let u = (k as f32 + 0.6 * hash3(IVec3::new(k, 0, 0), 71)) / n as f32 * 4.0;
-            let along = (u.fract() * 2.0 - 1.0) * (ARENA + 8.0);
-            let far = ARENA + 9.0 + 8.0 * hash3(IVec3::new(k, 1, 0), 71);
-            let turn = u.floor() * FRAC_PI_2;
-            let at = Quat::from_rotation_y(turn) * vec3(along, 0.0, -far);
-            let floors = 5 + (6.0 * hash3(IVec3::new(k, 2, 0), 71)) as i32;
-            let skew = 0.5 * (hash3(IVec3::new(k, 3, 0), 71) - 0.5);
-            style::scaffold(&mut cmd, &kit, &mats, at, turn + skew, floors, k);
+        // di giorno la luce è quella del cielo; di notte restano accesi solo i posti da ritrovare
+        if now.day.dark() {
+            lamps.push(lamp(on(z.land, 10.0) + vec3(3.0, 0.0, 3.0), on(z.land, 0.0), WARM, 22.0e6, true));
+            lamps.push(lamp(on(z.lift, 11.0) + vec3(-5.0, 0.0, 5.0), on(z.lift, 0.0), COLD, 26.0e6, true));
+            for (at, turn, _) in z.yards.iter().filter(|y| y.2 == Spot::Mast) {
+                let side = Quat::from_rotation_y(*turn) * vec3(6.0, 13.0, 6.0);
+                lamps.push(lamp(on(*at, 0.0) + side, on(*at, 0.0), WARM, 44.0e6, true));
+            }
         }
         lift(&mut cmd, &mut meshes, &mut beams, &mats, on(z.lift, 0.0));
     } else {
         rocks(&mut cmd, &mut meshes, &mats, &sim.soil, 180.0, 700);
-        lamps.extend([
-            lamp(vec3(-5.0, 9.5, -7.5), vec3(-3.2, 0.0, 1.0), WARM, 34.0e6, true),
-            lamp(vec3(6.0, 10.5, -8.0), vec3(2.6, 0.0, 0.6), [1.0, 0.70, 0.34], 34.0e6, true),
-            lamp(vec3(-15.0, 11.0, -15.0), vec3(-12.0, 0.0, -8.0), COLD, 26.0e6, false),
-            lamp(vec3(16.0, 11.0, -4.0), vec3(11.0, 0.0, 2.0), COLD, 22.0e6, false),
-            lamp(vec3(-2.0, 11.0, 17.0), vec3(-1.0, 0.0, 11.0), WARM, 26.0e6, true),
-        ]);
-        gates(&mut lamps, sim);
-        // direzione in gradi, distanza, piani, giro
-        for (n, (dir, far, floors, turn)) in [
-            (-31.0f32, 33.0f32, 9, 0.25f32),
-            (-17.0, 38.0, 5, -0.1),
-            (9.0, 40.0, 11, 0.1),
-            (21.0, 34.0, 6, -0.35),
-            (39.0, 36.0, 10, -0.6),
-            (-58.0, 34.0, 7, 0.9),
-            (-84.0, 36.0, 10, 1.5),
-            (64.0, 38.0, 5, -1.0),
-            (92.0, 35.0, 9, -1.6),
-            (122.0, 38.0, 7, -2.1),
-            (152.0, 34.0, 10, -2.7),
-            (180.0, 38.0, 6, 3.1),
-            (-146.0, 35.0, 9, 2.6),
-            (-114.0, 38.0, 6, 2.0),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let at = Quat::from_rotation_y(-f32::to_radians(dir)) * Vec3::NEG_Z * far;
-            // dove adesso c'è un nido non ci si costruisce
-            if !sim.nests.iter().any(|n| n.inside(at) > -9.0) {
-                style::scaffold(&mut cmd, &kit, &mats, at, turn, floors, n as i32);
-            }
-        }
     }
     for b in lamps {
         style::beacon(&mut cmd, &kit, &mut plain, &mut beams, b);
@@ -147,17 +98,6 @@ pub fn dress(
 fn lamp(at: Vec3, to: Vec3, color: [f32; 3], power: f32, shade: bool) -> Beacon {
     Beacon { at, to, color, power, shade }
 }
-/// Per ogni nido un faro sull'ingresso, e uno di traverso sopra ciò che sporge da terra.
-fn gates(lamps: &mut Vec<Beacon>, sim: &Sim) {
-    for (k, n) in sim.nests.iter().enumerate().filter(|n| !n.1.plan.ways.is_empty()) {
-        let (p, d) = sim.doorstep(k);
-        let side = d.cross(Vec3::Y);
-        lamps.push(lamp(p + d * 3.0 + side * 5.0 + Vec3::Y * 9.5, p - d * 6.0, WARM, 34.0e6, false));
-        let far = n.at + side * 0.3 * n.reach - d * 9.0;
-        lamps.push(lamp(far.with_y(12.5), n.at.with_y(1.0) - side * 2.0, COLD, 30.0e6, false));
-    }
-}
-
 /// Sassi sparsi, solo scenografia: niente urti.
 fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil, wide: f32, count: i32) {
     let shapes: Vec<_> = (0..6u32)
@@ -178,7 +118,11 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
                 let d = cuts.iter().map(|(n, w)| q.dot(*n) - w).fold(-9.0, f32::max) * 0.75;
                 (if d < 0.0 { skin::ROCK } else { 0 }, d)
             });
-            mesh::build(&g, false).map(|m| meshes.add(m))
+            // sono centinaia: da pieni pesano più dei nidi, e da qualche metro la versione ridotta è identica
+            mesh::build(&g, false).map(|m| {
+                let [_, near, far, _] = super::thin::thin(&m, g.size);
+                [Some(m), near, far].map(|m| m.map(|m| meshes.add(m)))
+            })
         })
         .collect();
     for i in 0..count {
@@ -190,13 +134,14 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
         }
         // molti piccoli, pochi grandi
         let Some(m) = &shapes[(h(3) * h(3) * 6.0) as usize] else { continue };
-        cmd.spawn((
-            Scene,
-            Mesh3d(m.clone()),
-            MeshMaterial3d(mats.0.clone()),
-            super::within(super::SIGHT),
-            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * TAU)),
-        ));
+        let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * TAU));
+        for (m, (from, to)) in m.iter().zip([(0.0, 9.0), (9.0, 26.0), (26.0, 110.0)]) {
+            let skin = MeshMaterial3d(mats.0.clone());
+            let mut e = cmd.spawn((Scene, Mesh3d(m.clone().unwrap()), skin, super::between(from, to), at));
+            if from > 9.0 {
+                e.insert(NotShadowCaster);
+            }
+        }
     }
 }
 

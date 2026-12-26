@@ -164,11 +164,16 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
 }
 
 /// Cielo: colore secondo la direzione dello sguardo, senza luci.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
 pub struct Sky {
-    /// Colore della foschia; w stile.
     #[uniform(0)]
-    pub haze: Vec4,
+    pub dome: super::day::Dome,
+    /// Nuvole e vene, dipinte da `day.rs`.
+    #[texture(1)]
+    #[sampler(2)]
+    pub clouds: Handle<Image>,
+    #[texture(3)]
+    pub veins: Handle<Image>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {

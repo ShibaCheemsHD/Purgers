@@ -1062,6 +1062,23 @@ impl Buf {
     }
 }
 
+/// Stringe una superficie finita per la scheda video: un terzo di memoria in meno, stesso disegno. Dopo non si può più
+/// leggere come numeri normali, quindi va per ultima. Le posizioni no: con le mesh che vivono solo sulla scheda Bevy 0.20
+/// ne perde le misure mentre le consegna, e il pezzo non si vede (con `--conta` invece sì).
+pub fn press(m: &mut Mesh) {
+    if m.count_vertices() == 0 {
+        return;
+    }
+    // i materiali sono numeri interi piccoli: in 16 bit restano esatti
+    let half = bevy::mesh::AttributeQuantization::Float16;
+    let done = m
+        .compress_normals()
+        .and_then(|m| m.compress_uv0())
+        .and_then(|m| m.quantize_colors(half))
+        .map(|m| _ = m.compress_indices());
+    debug_assert!(done.is_ok(), "{done:?}");
+}
+
 /// Com'era un pezzo l'ultima volta che ne ho fatto la superficie.
 pub struct Shape {
     grid: Arc<Grid>,
@@ -1086,7 +1103,7 @@ pub struct Fresh {
     pub glass: bool,
     pub mesh: Option<Mesh>,
     /// La stessa, alleggerita per quando è lontana.
-    pub less: [Option<Mesh>; 3],
+    pub less: [Option<Mesh>; 4],
     /// Pezzo mai toccato: lo stampo da cui esce. Senza mesh, vale quella già fatta per un gemello.
     pub twin: Option<usize>,
     pub copy: bool,
@@ -1149,7 +1166,7 @@ pub fn refresh<'a>(
                 block: k,
                 glass: false,
                 mesh: None,
-                less: [None, None, None],
+                less: [const { None }; 4],
                 twin,
                 copy: true,
             }));
@@ -1161,8 +1178,9 @@ pub fn refresh<'a>(
             }
             let id = b.id;
             let make = move |g: &Grid, glass| {
-                let mesh = region(g, glass, lo, hi);
-                let less = mesh.as_ref().filter(|_| !glass).map_or([None, None, None], |m| super::thin::thin(m, g.size));
+                let mut mesh = region(g, glass, lo, hi);
+                let mut less = mesh.as_ref().filter(|_| !glass).map_or([const { None }; 4], |m| super::thin::thin(m, g.size));
+                mesh.iter_mut().chain(less.iter_mut().flatten()).for_each(press);
                 Fresh { id, block: k, glass, mesh, less, twin, copy: false }
             };
             if !fresh {

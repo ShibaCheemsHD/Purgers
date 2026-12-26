@@ -3,8 +3,30 @@ import bevy_pbr::render::{forward_io::VertexOutput, mesh_view_bindings::view, me
 struct Beam { color: vec4<f32> }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> beam: Beam;
 
+fn hash(p: vec2<f32>) -> f32 {
+    let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(100000));
+    var h = (q.x * 374761393u) ^ (q.y * 668265263u);
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 65535u) / 65535.0;
+}
+// La pioggia: righe che cadono su un cilindro attorno a chi guarda. In w quante colonne fa il giro.
+fn rain(in: VertexOutput) -> vec4<f32> {
+    let p = in.world_position.xyz;
+    let col = in.uv.x * beam.color.w + p.y * 0.35;
+    let id = floor(col);
+    let speed = 15.0 + 7.0 * hash(vec2<f32>(id, 3.0));
+    let run = (p.y + globals.time * speed) / 5.0 + 30.0 * hash(vec2<f32>(id, 9.0));
+    let drop = hash(vec2<f32>(id, floor(run)));
+    let long = smoothstep(0.0, 0.03, fract(run)) * (1.0 - smoothstep(0.05, 0.10 + 0.16 * drop, fract(run)));
+    let thin = 1.0 - smoothstep(0.03, 0.15, abs(fract(col) - 0.5));
+    let d = normalize(p - view.world_position);
+    return vec4<f32>(beam.color.rgb * long * thin * step(0.35, drop) * (1.0 - smoothstep(0.55, 0.9, abs(d.y))), 0.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (beam.color.w > 0.5) { return rain(in); }
     let v = normalize(view.world_position - in.world_position.xyz);
     let n = normalize(in.world_normal);
     let core = pow(abs(dot(v, n)), 2.2);

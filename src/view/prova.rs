@@ -26,8 +26,9 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 12] = [
+const GAME: [&str; 13] = [
     "avamposti",
+    "paesaggio",
     "scorte",
     "giri",
     "banco",
@@ -245,6 +246,13 @@ pub fn from_args() -> Option<Script> {
         }
         // si entra nel nido e lo si attraversa, stanza dopo stanza
         "volo" => (40..=400).collect(),
+        // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
+        "paesaggio" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 312 + 12 * k).collect()
+        }
+        // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
+        "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
@@ -545,6 +553,7 @@ pub fn plugin(app: &mut App) {
                                 | "nido"
                                 | "nidi"
                                 | "volo"
+                                | "cielo"
                                 | "gole"
                                 | "armi"
                                 | "raschia"
@@ -834,6 +843,33 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 }
                 _ => {}
             }
+        }
+        "paesaggio" => {
+            let day = super::day::Day::roll(zone.seed);
+            let to = day.cast().to;
+            let mother = vec3(day.mother().cos(), 0.0, day.mother().sin());
+            let room = |v: &View, n: usize, k: usize| v.sim.nests[n].at + place(&v.sim, n, k);
+            let (at, up, dir) = match (f.saturating_sub(301) / 12) as usize {
+                0 => (on(v, zone.land), 2.4, to.with_y(0.12)),
+                1 => (on(v, zone.land), 2.4, mother.with_y(0.22)),
+                2 => {
+                    let (at, d) = v.sim.doorstep(0);
+                    (at + d * 14.0, 2.8, -d + Vec3::Y * 0.02)
+                }
+                3 => (room(v, 0, 0) + mother * -14.0, 2.6, mother.with_y(0.05)),
+                4 => (room(v, 1, 0) + to.with_y(0.0) * 12.0, 2.6, -to.with_y(0.05)),
+                5 => (room(v, 2, 0) + mother * -10.0, 2.6, mother.with_y(0.05)),
+                6 => (on(v, zone.lift) - mother * 40.0, 34.0, mother.with_y(-0.18)),
+                _ => (on(v, zone.lift) - to.with_y(0.0) * 16.0, 2.6, to.with_y(0.0).cross(Vec3::Y).with_y(0.05)),
+            };
+            v.sim.players[0].hp = 100.0;
+            if f % 12 == 1 && f > 300 {
+                let p = &mut v.sim.players[0];
+                let q = v.sim.soil.on(at);
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+            }
+            let eye = v.sim.soil.on(at) + Vec3::Y * up;
+            l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
         }
         "avamposti" => {
             let k = (f.saturating_sub(301) / 12) as usize;
@@ -1144,6 +1180,11 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let u = (f.saturating_sub(40) as f32 * 0.56).min(track.len() as f32 - 20.0);
             let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
             l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
+        }
+        "cielo" => {
+            let a = (f.saturating_sub(9) / 6) as f32 * std::f32::consts::TAU / 6.0;
+            let to = vec3(a.cos(), 0.40, a.sin());
+            l.fixed = Some((Transform::from_xyz(0.0, 3.0, 0.0).looking_to(to, Vec3::Y), 1.2));
         }
         "gole" => {
             v.sim.players[0].hp = 100.0;
@@ -1889,8 +1930,10 @@ fn count(
         Has<super::style::Bare>,
         &GlobalTransform,
         Option<&bevy::camera::primitives::Aabb>,
+        Has<bevy::camera::visibility::RenderLayers>,
     )>,
     eye: Single<&GlobalTransform, With<super::Cam>>,
+    suns: Query<&bevy::camera::visibility::CascadesVisibleEntities>,
 ) {
     if !*super::mesh::COUNT || !s.shots.contains(&s.frame) {
         return;
@@ -1898,8 +1941,8 @@ fn count(
     // genere: contorni, terreno, sporco, tutto il resto; distanza: fino a 14, 28, 45 m e oltre
     let mut sums = [[0usize; 4]; 4];
     let mut n = 0;
-    for (m, v, ink, floor, bare, at, b) in &seen {
-        let Some(m) = meshes.get(&m.0).filter(|_| v.get()) else { continue };
+    for (m, v, ink, floor, bare, at, b, layer) in &seen {
+        let Some(m) = meshes.get(&m.0).filter(|_| v.get() && !layer) else { continue };
         let mid = b.map_or(at.translation(), |b| at.transform_point(b.center.into()));
         let d = mid.distance(eye.translation());
         let kind = if ink { 0 } else if floor { 1 } else if bare { 2 } else { 3 };
@@ -1907,6 +1950,21 @@ fn count(
         sums[kind][ring] += m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
         n += 1;
     }
+    let tris = |m: &Mesh| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+    // le ombre ridisegnano la scena una volta per fascia: terreno e tutto il resto
+    for fan in suns.iter().flat_map(|s| s.entities.values()) {
+        for (k, list) in fan.iter().enumerate() {
+            let mut sum = [0usize; 2];
+            for e in &list.entities {
+                if let Ok((m, _, _, floor, ..)) = seen.get(*e) {
+                    sum[!floor as usize] += meshes.get(&m.0).map_or(0, tris);
+                }
+            }
+            eprintln!("  OMBRE fascia {k}: terreno {}k, resto {}k", sum[0] / 1000, sum[1] / 1000);
+        }
+    }
+    let (bytes, held) = meshes.iter().fold((0, 0), |(b, t), (_, m)| (b + m.get_vertex_buffer_size() + tris(m) * 12, t + tris(m)));
+    eprintln!("  MESH in memoria {} MB, {}k triangoli", bytes / 1_000_000, held / 1000);
     let all: usize = sums.iter().flatten().sum();
     eprintln!("CONTA {}: {n} pezzi, {}k triangoli", s.frame, all / 1000);
     for (name, r) in ["contorni", "terreno", "sporco", "resto"].iter().zip(sums) {

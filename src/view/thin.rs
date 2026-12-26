@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 /// Da che distanza si usa ogni versione, e quanto è grande il suo dettaglio più fine: tre o quattro pixel a 1080 righe.
-const STEPS: [(f32, f32); 3] = [(7.0, 0.026), (14.0, 0.052), (28.0, 0.110)];
+const STEPS: [(f32, f32); 4] = [(7.0, 0.026), (14.0, 0.052), (28.0, 0.110), (60.0, 0.19)];
 /// Lo stesso per muri, colonne e arredi, fatti di cubetti più grandi.
-const ROUGH: [(f32, f32); 3] = [(18.0, 0.17), (32.0, 0.29), (50.0, 0.46)];
+const ROUGH: [(f32, f32); 4] = [(18.0, 0.17), (32.0, 0.29), (50.0, 0.46), (85.0, 0.80)];
 /// Cubetti fini: nemici, armi e i loro pezzi.
 const FINE: f32 = 0.041;
 /// Margine per non andare avanti e indietro sulla soglia.
@@ -16,15 +16,19 @@ const FEW: usize = 120;
 
 /// Una superficie piena e le sue versioni ridotte. Dove manca, vale quella prima.
 #[derive(Clone)]
-pub struct Coat(pub [Option<Handle<Mesh>>; 4]);
+pub struct Coat(pub [Option<Handle<Mesh>>; 5]);
 impl Coat {
     pub fn at(&self, level: usize) -> Handle<Mesh> {
         self.0[..=level].iter().rev().flatten().next().unwrap().clone()
     }
 }
 
-fn steps(vox: f32) -> [(f32, f32); 3] {
-    if vox <= FINE { STEPS } else { ROUGH }
+pub fn fine(vox: f32) -> bool {
+    vox <= FINE
+}
+
+fn steps(vox: f32) -> [(f32, f32); 4] {
+    if fine(vox) { STEPS } else { ROUGH }
 }
 
 /// Che versione serve a questa distanza, sapendo quale c'è adesso.
@@ -33,13 +37,13 @@ pub fn level(now: usize, d: f32, vox: f32) -> usize {
 }
 
 /// Le versioni ridotte di una superficie.
-pub fn thin(m: &Mesh, vox: f32) -> [Option<Mesh>; 3] {
-    steps(vox).map(|(_, cell)| coarse(m, cell))
+pub fn thin(m: &Mesh, vox: f32) -> [Option<Mesh>; 4] {
+    steps(vox).map(|(_, cell)| coarse(m, cell, !fine(vox)))
 }
 
-/// Fonde i vertici che cadono nella stessa casella. Quelli sul bordo restano dove sono: lì si attacca il blocco accanto,
-/// e spostarli aprirebbe una fessura.
-fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
+/// Fonde i vertici che cadono nella stessa casella. Sul bordo si attacca il blocco accanto, e spostarne uno solo aprirebbe
+/// una fessura: restano dove sono, oppure con `snap` vanno al centro di una casella più piccola, la stessa per i due blocchi.
+fn coarse(m: &Mesh, cell: f32, snap: bool) -> Option<Mesh> {
     let floats = |a| m.attribute(a).and_then(Values::as_float3);
     let (pos, nor) = (floats(Mesh::ATTRIBUTE_POSITION)?, floats(Mesh::ATTRIBUTE_NORMAL)?);
     let Some(Values::Float32x4(col)) = m.attribute(Mesh::ATTRIBUTE_COLOR) else { return None };
@@ -67,6 +71,8 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
     for ((a, b), _) in sides.iter().filter(|s| *s.1 == 1) {
         (rim[*a as usize], rim[*b as usize]) = (true, true);
     }
+    // spostata di un po' perché i confini fra i blocchi non cadano proprio su una riga
+    let (small, off) = (cell * 0.4, 0.137);
     // una casella per ogni lato in cui guarda la superficie, così le lamine sottili non si incollano
     let mut cells: HashMap<([i32; 3], u32), usize> = HashMap::new();
     let mut sums: Vec<(Vec3, Vec3, f32)> = vec![];
@@ -78,7 +84,9 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
         .map(|i| {
             let (p, n) = (Vec3::from(pos[i]), Vec3::from(nor[i]));
             let w = weld[i] as usize;
-            let k = if rim[w] {
+            let k = if rim[w] && snap {
+                (pos[w].map(|x| (x / small + off).floor() as i32), u32::MAX)
+            } else if rim[w] {
                 ([w as i32, -1, 0], u32::MAX)
             } else {
                 let a = n.abs();
@@ -95,6 +103,7 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
                 sums.push((Vec3::ZERO, Vec3::ZERO, 0.0));
                 sums.len() - 1
             });
+            let p = if rim[w] && snap { (IVec3::from(k.0).as_vec3() + 0.5 - off) * small } else { p };
             let s = &mut sums[c];
             *s = (s.0 + p, s.1 + n, s.2 + 1.0);
             let m = [col[i][0] as u8, col[i][1] as u8, col[i][2] as u8];
@@ -164,7 +173,7 @@ mod tests {
             let fresh = mesh::refresh(mine, &mut default(), &mut default(), 0.0, pool);
             let ms = t.elapsed().as_secs_f32() * 1000.0;
             let size = |m: &Mesh| m.indices().unwrap().len() / 3;
-            let mut sum = [0; 4];
+            let mut sum = [0; 5];
             for f in &fresh {
                 let Some(m) = &f.mesh else { continue };
                 let mut last = size(m);
@@ -175,11 +184,44 @@ mod tests {
                 }
                 for l in f.less.iter().flatten() {
                     let n = l.count_vertices();
-                    assert!(matches!(l.indices(), Some(Indices::U32(i)) if i.iter().all(|k| (*k as usize) < n)));
+                    assert!(l.indices().unwrap().iter().all(|k| k < n));
                 }
             }
             println!("SOTTILE scorticato {big}: triangoli {sum:?}, tutto in {ms:.0} ms");
             assert!(sum[1] * 2 < sum[0] && sum[2] * 5 < sum[0] && sum[3] * 9 < sum[0], "{sum:?}");
+        }
+    }
+
+    /// Due blocchi vicini, ridotti ognuno per conto suo, devono ancora toccarsi in ogni punto del bordo comune.
+    #[test]
+    fn i_blocchi_ridotti_combaciano() {
+        let half = |from: i32| {
+            let (mut pos, mut idx) = (vec![], vec![]);
+            let at = |i: i32, k: i32| [i as f32 * 0.05, ((i + k * 3) as f32 * 0.17).sin() * 0.2, k as f32 * 0.05];
+            for (i, k) in (0..40).flat_map(|i| (0..40).map(move |k| (from + i, k))) {
+                let n = pos.len() as u32;
+                pos.extend([at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k)]);
+                idx.extend([0, 1, 2, 0, 2, 3].map(|j| n + j));
+            }
+            let n = pos.len();
+            Mesh::new(PrimitiveTopology::TriangleList, mesh::usage())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0; 4]; n])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0; 2]; n])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0; 2]; n])
+                .with_inserted_indices(Indices::U32(idx))
+        };
+        for (_, cell) in ROUGH {
+            let [a, b] = [half(0), half(40)].map(|m| coarse(&m, cell, true).unwrap());
+            let spots = |m: &Mesh| -> HashSet<[i32; 3]> {
+                let p = m.attribute(Mesh::ATTRIBUTE_POSITION).and_then(Values::as_float3).unwrap();
+                p.iter().map(|p| p.map(|x| (x * 1000.0).round() as i32)).collect()
+            };
+            let (a, b) = (spots(&a), spots(&b));
+            let shared = a.intersection(&b).count();
+            // sul bordo comune, a x = 2, ogni casella che ha un blocco la deve avere anche l'altro
+            assert!(shared as f32 >= 2.0 / (cell * 0.4) - 1.0, "dettaglio {cell}: {shared} punti in comune");
         }
     }
 }

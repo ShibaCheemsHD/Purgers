@@ -1,11 +1,21 @@
 // Il cielo di ogni stile. L'orizzonte ha sempre il colore della foschia, così il terreno ci si perde dentro.
-import bevy_pbr::render::{forward_io::VertexOutput, mesh_view_bindings as view_bindings};
+import bevy_pbr::render::{forward_io::VertexOutput, mesh_view_bindings as view_bindings, mesh_view_bindings::globals};
 
-struct Sky {
-    // colore della foschia; w stile
+// I campi sono spiegati in day.rs; gli stili di prima usano solo `haze`, colore della foschia e numero di stile.
+struct Dome {
     haze: vec4<f32>,
+    sun: vec4<f32>,
+    beam: vec4<f32>,
+    zenith: vec4<f32>,
+    middle: vec4<f32>,
+    shade: vec4<f32>,
+    mother: vec4<f32>,
+    live: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Dome;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var clouds: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var smooth_edge: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var veins: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -353,6 +363,98 @@ fn smog(d: vec3<f32>, a: f32) -> vec3<f32> {
     return mix(c, sky.haze.rgb * 0.4, max(bars(d, a, 0.0) * 0.4, bars(d, a, 1.0) * 0.7));
 }
 
+// ---------------------------------------------------------------- il cielo di giornata
+
+fn clear_sky(d: vec3<f32>, to: f32) -> vec3<f32> {
+    let up = max(d.y, 0.0);
+    var c = mix(sky.zenith.rgb, sky.middle.rgb, exp(-up * 2.3));
+    c = mix(c, sky.haze.rgb, exp(-up * 8.0) * 0.97);
+    // verso il sole basso l'orizzonte si accende
+    let low = 1.0 - smoothstep(0.15, 0.55, sky.sun.y);
+    c += sky.beam.rgb * (0.50 * exp(-to * 7.0) + (0.13 + 0.25 * low) * exp(-to * 2.2)) * sky.beam.w * mix(1.0, 0.25, sky.sun.w);
+    return c;
+}
+fn stars(d: vec3<f32>) -> vec3<f32> {
+    let q = d.xz / (1.0 + max(d.y, 0.0)) * 90.0;
+    var c = vec3<f32>(0.0);
+    for (var k = 0; k < 2; k++) {
+        let g = q * (1.0 + 1.3 * f32(k)) + 31.0 * f32(k);
+        let i = floor(g);
+        let o = fract(g) - vec2<f32>(0.2 + 0.6 * hash(i), 0.2 + 0.6 * hash(i + 9.0));
+        let big = pow(hash(i + 4.0), 14.0);
+        let blink = 0.8 + 0.2 * sin(globals.time * (1.0 + 3.0 * hash(i + 2.0)) + 40.0 * hash(i));
+        c += mix(vec3<f32>(1.0, 0.80, 0.60), vec3<f32>(0.65, 0.80, 1.0), hash(i + 7.0)) * big * blink * (1.0 - smoothstep(0.02, 0.05 + 0.10 * big, length(o)));
+    }
+    // la fascia della galassia
+    let tilt = normalize(vec3<f32>(0.5, 0.45, -0.7));
+    let band = exp(-pow(dot(d, tilt) / 0.20, 2.0));
+    let dust = fbm(q * 0.10 + 5.0);
+    return c * 2.4 * (0.6 + band) + vec3<f32>(0.030, 0.034, 0.060) * band * smoothstep(0.25, 0.75, dust);
+}
+fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let to = acos(clamp(dot(d, sky.sun.xyz), -1.0, 1.0));
+    let turn = sky.live.y;
+    let r = vec3<f32>(d.x * cos(turn) - d.z * sin(turn), d.y, d.x * sin(turn) + d.z * cos(turn));
+    let uv = vec2<f32>(atan2(r.z, r.x) / (2.0 * PI) + 0.5, 1.0 - asin(clamp(r.y, 0.0, 1.0)) / (PI * 0.5));
+    let night = sky.sun.w;
+    var c = clear_sky(d, to);
+    if (sky.zenith.w > 0.0) { c += stars(d) * sky.zenith.w * smoothstep(0.02, 0.25, d.y); }
+    // il disco, col suo alone; la luna ha le macchie
+    let size = mix(0.030, 0.042, night);
+    let disc = 1.0 - smoothstep(size * 0.94, size, to);
+    let face = mix(vec3<f32>(9.0, 8.2, 6.6), vec3<f32>(1.5, 1.7, 2.0) * (0.75 + 0.4 * fbm(d.xz * 60.0)), night) * mix(vec3<f32>(1.0), sky.beam.rgb, 0.6);
+    c = mix(c, face, disc * sky.beam.w);
+
+    // la volta è una pelle tesa: sotto l'azzurro scorre il sangue
+    let v = textureSampleLevel(veins, smooth_edge, uv, 0.0);
+    let far = acos(clamp(dot(r, normalize(vec3<f32>(sky.mother.x, 0.5, sky.mother.z))), -1.0, 1.0));
+    // un battito parte dalla nuvola madre e corre lungo i rami
+    let beat = pow(0.5 + 0.5 * sin(globals.time * 1.9 - far * 7.0), 6.0);
+    let back = exp(-to / 0.42) * sky.beam.w * (1.0 - night);
+    let air = smoothstep(0.03, 0.20, d.y) * sky.live.x;
+    let light = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let bruise = mix(vec3<f32>(0.62, 0.30, 1.05), vec3<f32>(1.7, 0.45, 0.30), back) * light * 0.95 + vec3<f32>(0.020, 0.002, 0.010);
+    c = mix(c, bruise, v.g * (0.50 + 0.18 * beat) * air);
+    if (v.r > 0.0) {
+        let east = normalize(vec3<f32>(-r.z, 0.0, r.x));
+        let slope = east * (v.b - 0.498) + cross(east, r) * -(v.a - 0.498);
+        // un tubo in rilievo: chiaro verso il sole, scuro dall'altra parte
+        let lean = normalize(vec3<f32>(sky.sun.x * cos(turn) - sky.sun.z * sin(turn), sky.sun.y, sky.sun.x * sin(turn) + sky.sun.z * cos(turn)));
+        let shade = clamp(0.5 - dot(slope, normalize(lean - r * dot(lean, r))) * 1.7, 0.0, 1.0);
+        let blood = mix(vec3<f32>(0.115, 0.018, 0.095), vec3<f32>(0.70, 0.10, 0.17), shade);
+        var core = blood * (0.12 + 0.95 * smoothstep(0.0, 0.45, light));
+        // controluce il sangue si accende, e di notte luccica da solo
+        core = mix(core, vec3<f32>(1.7, 0.28, 0.10), back * 0.85);
+        core += vec3<f32>(0.55, 0.045, 0.05) * beat * mix(0.35, 0.75, night);
+        c = mix(c, core, smoothstep(0.12, 0.42, v.r) * mix(0.55, 0.95, smoothstep(0.25, 0.65, v.r)) * air);
+    }
+
+    var k = textureSampleLevel(clouds, smooth_edge, uv, 0.0);
+    // la brace dentro le nuvole malate respira
+    let ill = max(k.r - k.b * 1.6, 0.0);
+    k = vec4<f32>(k.rgb + vec3<f32>(1.0, 0.30, 0.10) * ill * (0.10 + 0.35 * beat), k.a);
+    // il lampo accende le nuvole da dentro, un pezzo di cielo per volta
+    if (sky.live.z > 0.001) {
+        let at = floor(globals.time / 3.0);
+        let spot = vec2<f32>(hash(vec2<f32>(at, 1.0)), 0.55 + 0.35 * hash(vec2<f32>(at, 2.0)));
+        let off = vec2<f32>(fract(uv.x - spot.x + 0.5) - 0.5, (uv.y - spot.y) * 0.25);
+        k += vec4<f32>(vec3<f32>(0.75, 0.80, 1.0) * sky.live.z * (0.25 + 2.2 * exp(-dot(off, off) * 160.0)) * k.a * (0.4 + dot(k.rgb, vec3<f32>(1.2))), 0.0);
+    }
+    c = c * (1.0 - k.a) + k.rgb;
+
+    // colline lontane, già mezze perse nella foschia
+    let a = atan2(d.z, d.x);
+    for (var n = 0; n < 2; n++) {
+        let f = f32(n);
+        let ring = vec2<f32>(cos(a), sin(a)) * (3.2 + 2.0 * f) + 20.0 + sky.live.w + 9.0 * f;
+        let ridge = 0.052 - 0.022 * f + 0.085 * (fbm(ring) - 0.5) + 0.004 * noise(ring * 24.0);
+        let hill = mix(sky.haze.rgb, sky.zenith.rgb * 0.5 + sky.haze.rgb * vec3<f32>(0.10, 0.12, 0.08), (0.30 + 0.20 * f) * mix(0.35, 1.0, smoothstep(0.0, 0.045, d.y)));
+        c = mix(c, hill, smoothstep(-0.0010, 0.0010, ridge - d.y));
+    }
+    // il terreno ci si perde dentro
+    return mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view_bindings::view.world_position);
@@ -369,6 +471,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     else if (kind == 5) { c = lacquer(d, a); }
     else if (kind == 6) { c = blacklight(d, a); }
     else if (kind == 7) { c = smog(d, a); }
+    else if (kind == 8) { c = day(d, sun); }
     else { c = dusk(d, sun, s, up, a); }
     return vec4<f32>(c, 802.0);
 }

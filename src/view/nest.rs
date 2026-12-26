@@ -75,7 +75,7 @@ pub fn ground(sim: &Sim) -> Vec<Mesh> {
     })
 }
 /// Oltre questi metri dal centro di una zona di terreno resta solo il colore della nebbia.
-const FOG: f32 = 170.0;
+const FOG: f32 = 240.0;
 /// Il terreno disegnato segue quello della simulazione: cambia solo quando cambia il mondo.
 pub fn floor(
     mut cmd: Commands,

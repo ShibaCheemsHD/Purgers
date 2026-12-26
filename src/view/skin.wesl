@@ -552,7 +552,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let steps = exp2(mix(x, tone, 0.75) / 1.25);
             c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (1.0 + 0.16 * hand);
             let r = reflect(-eye, pbr.N);
-            c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * 0.35;
+            c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * mood.lit.x;
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
                 let turned = dot((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xy, vec2<f32>(0.62, -0.785)) + hand * 0.16;
