@@ -1,0 +1,131 @@
+//! `--prova folla [--nemici n] [--tappa secondi]`: misura quanto corre il gioco con tanti nemici addosso, in tempo vero e senza salvare immagini.
+//!
+//! Va a tappe: prima cresce il numero dei nemici, poi, con lo stesso numero, si spegne una cosa alla volta. La differenza
+//! tra due tappe dice quanto pesa quella cosa. I numeri finiscono in `purgers-prestazioni.txt`, accanto al gioco.
+use super::opts::Opts;
+use super::pace::Pace;
+use super::skin::Ink;
+use super::{Cam, Look, View, warm};
+use crate::sim::nest::Kind;
+use crate::sim::{Arm, Input, Mode, World as Sim};
+use bevy::camera::visibility::Visibility;
+use bevy::prelude::*;
+use std::f32::consts::{PI, TAU};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Off {
+    Nothing,
+    Suns,
+    Pen,
+    Smooth,
+    World,
+    Skins,
+}
+/// Quanti nemici rispetto a quelli chiesti, cosa si spegne, e come si chiama la tappa nel registro.
+const LEGS: [(f32, Off, &str); 10] = [
+    (0.0, Off::Nothing, "nessun nemico"),
+    (0.33, Off::Nothing, "un terzo"),
+    (1.0, Off::Nothing, "tutti"),
+    (2.0, Off::Nothing, "il doppio"),
+    (1.0, Off::Nothing, "tutti, di nuovo"),
+    (1.0, Off::Suns, "senza ombre"),
+    (1.0, Off::Pen, "senza contorni neri"),
+    (1.0, Off::Smooth, "senza bordi morbidi (MSAA)"),
+    (1.0, Off::World, "mondo fermo"),
+    (1.0, Off::Skins, "mondo fermo e superfici ferme"),
+];
+/// Un numero scritto dopo il suo nome, all'avvio.
+fn asked(name: &str, usual: f32) -> f32 {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(usual)
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(Startup, start).add_systems(
+        PreUpdate,
+        drive.after(bevy::input::InputSystems).before(super::flow::run),
+    );
+}
+
+fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
+    l.grabbed = true;
+    l.help = false;
+    // il monitor non deve frenare la misura
+    opts.put("sincronia", 0);
+    let mut sim = Sim::new(1);
+    sim.clear();
+    sim.spawn_nest(Kind::Womb, Vec3::ZERO, Vec3::Z);
+    let p = sim.nests[0].plan.rooms[4].at;
+    sim.players[0].pos = sim.soil.on(vec3(p.x, 0.0, p.y));
+    sim.players[0].prev = sim.players[0].pos;
+    v.enter(sim);
+    v.warm = warm();
+}
+
+fn drive(
+    mut cmd: Commands,
+    mut v: ResMut<View>,
+    mut l: ResMut<Look>,
+    mut pace: ResMut<Pace>,
+    mut opts: ResMut<Opts>,
+    time: Res<Time<Real>>,
+    cam: Single<Entity, With<Cam>>,
+    mut suns: Query<&mut DirectionalLight>,
+    mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
+    mut exit: MessageWriter<AppExit>,
+    mut clock: Local<(f32, usize, u32)>,
+) {
+    let (now, leg, n) = &mut *clock;
+    // il primo caricamento non conta
+    if *n < 30 {
+        *n += 1;
+        return;
+    }
+    *now += time.delta_secs().min(0.25);
+    let next = (*now / asked("--tappa", 9.0)) as usize;
+    if next >= LEGS.len() {
+        exit.write(AppExit::Success);
+        return;
+    }
+    let (share, off, name) = LEGS[next];
+    let many = (share * asked("--nemici", 30.0)).round() as usize;
+    if next != *leg || pace.leg.is_empty() {
+        *leg = next;
+        pace.leg = name;
+        pace.stop = (off == Off::World || off == Off::Skins, off == Off::Skins);
+        opts.put("ombre", (off != Off::Suns) as i32);
+        for mut s in &mut suns {
+            // il controluce non ne ha mai
+            if s.illuminance > 0.0 && s.shadow_depth_bias == super::BIAS {
+                s.shadow_maps_enabled = off != Off::Suns;
+            }
+        }
+        cmd.entity(*cam).insert(if off == Off::Smooth { Msaa::Off } else { Msaa::Sample4 });
+    }
+    let show = if off == Off::Pen { Visibility::Hidden } else { Visibility::Inherited };
+    lines.iter_mut().for_each(|mut v| _ = v.set_if_neq(show));
+
+    let sim = &mut v.sim;
+    let here = sim.players[0].pos;
+    sim.players[0].hp = 100.0;
+    while !pace.stop.0 && sim.foes_alive() < many {
+        let k = sim.foes_alive();
+        let a = (k as f32 * 0.618 + *now).fract() * TAU;
+        let p = sim.soil.on(here + vec3(a.cos(), 0.0, a.sin()) * (6.0 + (k % 6) as f32 * 1.5 + k as f32 * 0.06));
+        match k % 15 {
+            0 => sim.spawn_hoarder(p, a, Mode::Fight),
+            1..=4 => sim.spawn_flayed(p, a, Mode::Fight),
+            _ => _ = sim.spawn_flea(p, a, Mode::Fight),
+        }
+    }
+    while sim.foes_alive() > many && sim.fleas.pop().is_some() || sim.foes_alive() > many && sim.pack.pop().is_some() {}
+    // guarda chi ha addosso e spara a raffiche, girando piano
+    let c = sim.fleas.iter().map(|f| f.pos).chain(sim.pack.iter().map(|f| f.pos));
+    let to = c.min_by(|a, b| a.distance(here).total_cmp(&b.distance(here))).unwrap_or(here - Vec3::Z) - here;
+    let want = (-to.x).atan2(-to.z);
+    l.yaw += ((want - l.yaw + PI).rem_euclid(TAU) - PI) * (time.delta_secs() * 3.0).min(1.0);
+    l.pitch = -0.12;
+    l.arm = Arm::Boiler;
+    let fire = many > 0 && *now % 1.6 < 0.9;
+    l.cmd = Input { fire, mv: Vec2::new((*now * 0.7).sin(), 0.0) * 0.6, ..default() };
+}

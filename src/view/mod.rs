@@ -1,6 +1,6 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
 mod angel;
-mod audio;
+mod burst;
 mod chart;
 mod dent;
 mod flow;
@@ -13,13 +13,16 @@ mod mesh;
 mod miracle;
 mod motion;
 mod nest;
+mod crowd;
 mod opts;
+mod pace;
 mod plow;
 pub mod prova;
 mod rite;
 mod scene;
 mod sheet;
 mod skin;
+mod sound;
 mod style;
 mod suit;
 mod supply;
@@ -37,6 +40,7 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::camera::visibility::VisibilityRange;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -120,6 +124,9 @@ pub struct Look {
     orda: Option<Vec3>,
     recoil: f32,
     trauma: f32,
+    /// Quanto resta del fermo immagine, e da quanto non ce n'è uno.
+    frozen: f32,
+    rested: f32,
     jump: bool,
     dash: bool,
     reload: bool,
@@ -139,10 +146,23 @@ pub struct Look {
     fov_kick: f32,
 }
 impl Look {
+    /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
+    pub fn view(&self) -> Transform {
+        self.fixed.map_or(self.cam, |f| f.0)
+    }
     pub fn kick(&mut self, up: f32, shake: f32) {
         self.recoil += up;
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
+    }
+    /// Ferma il mondo per un attimo. In uno sciame i colpi sono tanti: tra un fermo e l'altro deve passare del tempo,
+    /// o il gioco sembra andare a scatti.
+    pub fn freeze(&mut self, secs: f32) {
+        if self.rested > 0.22 {
+            (self.frozen, self.rested) = (secs, 0.0);
+        } else {
+            self.frozen = self.frozen.max(if self.frozen > 0.0 { secs } else { 0.0 });
+        }
     }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
@@ -160,6 +180,8 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "beam.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
+        embedded_asset!(app, "burst.wesl");
+        sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
@@ -167,6 +189,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
             MaterialPlugin::<skin::Ink>::default(),
+            MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
@@ -213,6 +236,8 @@ impl Plugin for ViewPlugin {
             orda: None,
             recoil: 0.0,
             trauma: 0.0,
+            frozen: 0.0,
+            rested: 1.0,
             jump: false,
             dash: false,
             reload: false,
@@ -232,18 +257,19 @@ impl Plugin for ViewPlugin {
                 setup,
                 style::setup,
                 fx::setup,
+                burst::setup,
                 rite::setup,
                 nest::setup,
                 supply::setup,
                 plow::setup,
                 miracle::setup,
-                tools::setup,
-                audio::setup,
+                sound::setup,
                 sheet::setup,
             )
                 .chain(),
         )
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
+        .add_plugins(pace::plugin)
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
@@ -257,9 +283,9 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches).chain(),
+                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,
-                audio::play,
+                sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
             )
                 .chain(),
@@ -267,8 +293,14 @@ impl Plugin for ViewPlugin {
     }
 }
 
+/// Il nome di questa versione, nel titolo della finestra e nei registri.
+pub const NAMED: &str = "Purgers - prova 32";
+
 #[derive(Component)]
 pub struct Cam;
+
+/// Le facce piatte si facevano ombra da sole.
+const BIAS: f32 = 0.06;
 
 fn setup(
     mut cmd: Commands,
@@ -310,8 +342,7 @@ fn setup(
         style::Lamp(0),
         DirectionalLight {
             shadow_maps_enabled: true,
-            // le facce piatte si facevano ombra da sole
-            shadow_depth_bias: 0.06,
+            shadow_depth_bias: BIAS,
             shadow_normal_bias: 2.6,
             ..default()
         },
@@ -461,8 +492,8 @@ fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut V
     }
 }
 
-fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
-    if flow.halted() || flow.stage == Stage::Drop {
+fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pace: ResMut<pace::Pace>) {
+    if flow.halted() || flow.stage == Stage::Drop || pace.stop.0 {
         return;
     }
     let inp = Input {
@@ -486,7 +517,9 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
     (look.right, look.halo, look.call) = (false, false, false);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
+    let t = std::time::Instant::now();
     view.sim.step(&[inp]);
+    pace.sim.add(t);
     let mut ev = std::mem::take(&mut view.sim.ev);
     view.pending.append(&mut ev);
 }
@@ -594,6 +627,10 @@ fn camera(
 
 /// Oltre questi metri la nebbia ha già coperto tutto.
 const SIGHT: f32 = 76.0;
+/// Ciò che si disegna solo entro questi metri.
+pub fn within(far: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: 0.0..0.0, end_margin: far..far, use_aabb: true }
+}
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(
@@ -603,9 +640,14 @@ fn sync(
     mut meshes: ResMut<Assets<Mesh>>,
     mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
     look: Res<Look>,
+    mut pace: ResMut<pace::Pace>,
 ) {
+    if pace.stop.1 {
+        return;
+    }
+    let begun = std::time::Instant::now();
     let view = &mut *view;
-    let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
+    let eye = look.eye();
     // chi mira ingrandisce: da vicino così non si vede il cambio
     let zoom = 1.0 - 0.28 * look.aim_t;
     let mut alive = Vec::new();
@@ -639,7 +681,7 @@ fn sync(
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
-            let level = thin::level(s.level, mid.distance(eye) * zoom / big);
+            let level = thin::level(s.level, (mid.distance(eye) - r * 0.6).max(0.0) * zoom / big, b.grid.size);
             if level != s.level {
                 for (e, coat) in s.parts.values() {
                     if coat.at(level) != coat.at(s.level) {
@@ -655,6 +697,7 @@ fn sync(
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
         let mesh = match (f.mesh, f.twin) {
@@ -695,6 +738,7 @@ fn sync(
             }
         }
     }
+    pace.bodies = alive.len();
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
     view.shown.retain(|id, s| {
@@ -704,4 +748,5 @@ fn sync(
         }
         keep
     });
+    pace.skin.add(begun);
 }

@@ -310,7 +310,7 @@ impl World {
     }
 
     /// Toglie le strutture con cui nasce un mondo.
-    pub(super) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         for p in std::mem::take(&mut self.props) {
             self.phys.remove_collider(p.collider.unwrap());
         }
