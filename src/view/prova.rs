@@ -182,7 +182,7 @@ pub fn from_args() -> Option<Script> {
         "orda" => (30..1050).step_by(4).collect(),
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
-        "otre" => (30..2700).step_by(every(5)).collect(),
+        "otre" => (30..2400).step_by(every(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
         "bomba" => (30..1020).step_by(every(4)).collect(),
@@ -1640,13 +1640,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 l.orda_from += 1;
                 if l.orda_from == 70 {
                     v.sim.spawn_otre(p + ahead * 8.0, Mode::Fight);
-                    v.sim.otri[0].act = Act::Buzz(1.0);
+                    v.sim.otri[0].act = Act::Buzz(1.5);
                 }
             }
             let fly = v.sim.otri.iter().find(|o| matches!(o.act, Act::Flee(_) | Act::Swell)).map(|o| o.center());
             // da dietro le spalle, abbastanza in alto da vedere tutto il cerchio; segue chi vola via
             let rest = p + ahead * 7.0 + Vec3::Y * 0.6;
-            let look = fly.map_or(rest, |o| p + (o - p).clamp_length_max(26.0) * 0.8);
+            let look = fly.map_or(rest, |o| rest.lerp(p + (o - p).clamp_length_max(22.0), 0.62));
             let was = l.eye.unwrap_or(look);
             let look = was.lerp(look, 0.035);
             l.eye = Some(look);

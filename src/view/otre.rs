@@ -20,7 +20,7 @@ pub struct Glow {
 
 pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: ResMut<Assets<Beam>>) {
     let ball = meshes.add(Sphere::new(1.0).mesh().uv(32, 20));
-    let tail = meshes.add(Cone { radius: 1.0, height: 1.0 }.mesh().resolution(28));
+    let tail = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(28).without_caps());
     for of in 0..LAMPS {
         cmd.spawn((Lamp(of), PointLight { intensity: 0.0, range: 1.0, ..default() }, Transform::default()));
         for (mesh, is_tail) in [(&ball, false), (&tail, true)] {
@@ -81,13 +81,13 @@ pub fn update(
             let back = (-o.vel).normalize_or(Vec3::Y);
             let long = 0.36 * o.vel.length() * far.sqrt();
             *t = Transform::from_translation(at(o) + back * long * 0.5)
-                .with_rotation(Quat::from_rotation_arc(Vec3::Y, back))
-                .with_scale(vec3(0.42 * far, long, 0.42 * far));
+                .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, back))
+                .with_scale(vec3(0.30 * far, long, 0.30 * far));
         } else {
-            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat((0.9 + 1.7 * o.full) * far));
+            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat((1.3 + 2.4 * o.full) * far));
         }
         if let Some(mut b) = beams.get_mut(&m.0) {
-            b.color = (hue(o) * k * if g.tail { 1.3 } else { 0.30 }).extend(0.0);
+            b.color = if g.tail { (hue(o) * k * 1.3).extend(0.0) } else { (hue(o) * k * 0.5).extend(4.0) };
         }
     }
 }

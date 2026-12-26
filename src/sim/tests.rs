@@ -3767,3 +3767,4 @@ mod otri {
             assert!(met.iter().any(|n| *n > 40), "l'orda si perde per strada: {met:?}");
         }
     }
+}

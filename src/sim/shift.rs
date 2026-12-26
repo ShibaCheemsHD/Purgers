@@ -33,7 +33,7 @@ const FALL: f32 = -30.0;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
-pub(super) const SIEGE: (usize, f32) = (70, 5.5);
+pub(super) const SIEGE: (usize, f32) = (75, 4.5);
 pub(super) const SQUAD: (usize, usize) = (4, 17);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
 const BANDS: usize = 24;
