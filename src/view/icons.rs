@@ -62,17 +62,13 @@ pub enum Icon {
     Wing,
     // segni
     Check,
-    Lock,
     Empty,
-    Left,
-    Right,
     MouseLeft,
     MouseRight,
     Clock,
-    Skull,
 }
 impl Icon {
-    pub const COUNT: usize = Icon::Skull as usize + 1;
+    pub const COUNT: usize = Icon::Clock as usize + 1;
 }
 
 fn disc(p: Vec2, c: Vec2, r: f32) -> f32 {
@@ -108,9 +104,6 @@ fn poly(p: Vec2, v: &[(f32, f32)]) -> f32 {
 fn turn(p: Vec2, a: f32) -> Vec2 {
     Vec2::from_angle(-a).rotate(p)
 }
-fn flip(p: Vec2) -> Vec2 {
-    vec2(-p.x, p.y)
-}
 /// Lo stesso segno ripetuto `n` volte in cerchio.
 fn spin(p: Vec2, n: f32) -> Vec2 {
     let step = TAU / n;
@@ -133,19 +126,11 @@ fn tear(p: Vec2, c: Vec2, r: f32, high: f32) -> f32 {
     let wide = r * (1.0 - t).powf(0.72) * (1.0 + 0.35 * t);
     (q.x.abs() - wide) * 0.75 + (q.y - high).max(0.0)
 }
-fn skull(p: Vec2, c: Vec2, s: f32) -> f32 {
-    let q = (p - c) / s;
-    let d = all(&[disc(q, vec2(0.0, 0.18), 0.62), slab(q, vec2(0.0, -0.45), vec2(0.30, 0.25))]);
-    let m = vec2(q.x.abs(), q.y);
-    let eyes = disc(m, vec2(0.26, 0.10), 0.17);
-    let teeth = slab(m, vec2(0.11, -0.62), vec2(0.035, 0.16));
-    cut(cut(d, eyes), teeth) * s
-}
 
 /// Quanto dista il bordo, negativo dentro.
 fn shape(i: Icon, p: Vec2) -> f32 {
-    // questi tre sono disegnati un po' troppo larghi per il loro quadrato
-    let k = if matches!(i, Icon::Spill | Icon::Wing | Icon::Boiler) { 0.87 } else { 1.0 };
+    // disegnato un po' troppo largo per il suo quadrato
+    let k = if i == Icon::Spill { 0.87 } else { 1.0 };
     k * outline(i, p / k)
 }
 fn outline(i: Icon, p: Vec2) -> f32 {
@@ -396,185 +381,12 @@ fn outline(i: Icon, p: Vec2) -> f32 {
             };
             jaw(p).min(jaw(-p))
         }
-        Icon::Ring => {
-            let ring = hoop(p, Vec2::ZERO, 0.62, 0.12);
-            let q = turn(spin(turn(p, PI * 0.25), 4.0), 0.0);
-            ring.min(slab(q, vec2(0.70, 0.0), vec2(0.20, 0.17)))
-        }
-        Icon::Crate => {
-            let b = slab(p, vec2(0.0, -0.05), vec2(0.72, 0.58));
-            let lines = all(&[
-                slab(p, vec2(0.0, 0.22), vec2(0.8, 0.045)),
-                slab(p, vec2(0.0, 0.10), vec2(0.17, 0.20)).abs() - 0.03,
-            ]);
-            cut(b, lines)
-        }
-        Icon::Drop => {
-            // la stazione che scende: cassa appesa a un'aureola
-            all(&[
-                hoop(vec2(p.x, (p.y - 0.62) * 2.2), Vec2::ZERO, 0.52, 0.12) * 0.6,
-                rod(m, vec2(0.46, 0.55), vec2(0.40, 0.0), 0.05, 0.05),
-                slab(p, vec2(0.0, -0.40), vec2(0.56, 0.36)),
-            ])
-        }
-        Icon::Boiler => {
-            let tank = slab(p, vec2(-0.10, 0.02), vec2(0.34, 0.22)) - 0.10;
-            let pipe = slab(p, vec2(0.52, 0.08), vec2(0.30, 0.10));
-            let bell = poly(p, &[(0.76, 0.18), (0.98, 0.32), (0.98, -0.16), (0.76, -0.02)]);
-            let grip = rod(p, vec2(-0.30, -0.22), vec2(-0.44, -0.66), 0.12, 0.10);
-            let stock = rod(p, vec2(-0.48, 0.0), vec2(-0.90, -0.12), 0.12, 0.17);
-            let gauge = disc(p, vec2(-0.08, 0.44), 0.19);
-            cut(
-                all(&[tank, pipe, bell, grip, stock, gauge]),
-                all(&[slab(p, vec2(-0.26, 0.02), vec2(0.035, 0.3)), slab(p, vec2(0.08, 0.02), vec2(0.035, 0.3))]),
-            )
-        }
-        Icon::Punch => {
-            let body = slab(p, vec2(-0.12, 0.16), vec2(0.38, 0.17));
-            let tip = poly(p, &[(0.26, 0.30), (0.92, 0.20), (0.92, 0.12), (0.26, 0.02)]);
-            let drum = disc(p, vec2(-0.02, -0.08), 0.27);
-            let grip = rod(p, vec2(-0.44, 0.05), vec2(-0.58, -0.62), 0.14, 0.12);
-            cut(all(&[body, tip, drum, grip]), disc(p, vec2(-0.02, -0.08), 0.09))
-        }
-        Icon::Scraper => {
-            let q = turn(p, -0.72);
-            let pole = slab(q, vec2(-0.20, 0.0), vec2(0.72, 0.065));
-            let blade = poly(q, &[(0.44, 0.52), (0.86, 0.62), (0.86, -0.62), (0.44, -0.52), (0.52, 0.0)]);
-            all(&[pole, blade, slab(q, vec2(-0.86, 0.0), vec2(0.09, 0.13))])
-        }
-        Icon::Womb => {
-            let d = all(&[
-                disc(p, vec2(-0.30, 0.28), 0.44),
-                disc(p, vec2(0.36, 0.16), 0.40),
-                disc(p, vec2(-0.02, -0.34), 0.46),
-            ]);
-            cut(
-                d,
-                all(&[
-                    disc(p, vec2(-0.30, 0.28), 0.17),
-                    disc(p, vec2(0.36, 0.16), 0.14),
-                    disc(p, vec2(-0.02, -0.36), 0.19),
-                ]),
-            )
-        }
-        Icon::Ossuary => {
-            let rib = |y: f32, r: f32| {
-                let q = vec2(m.x, p.y - y);
-                hoop(q, vec2(0.0, -r * 0.62), r, 0.085).max(-(q.y + r * 0.62)).max(0.02 - m.x)
-            };
-            all(&[slab(p, vec2(0.0, 0.0), vec2(0.10, 0.84)), rib(0.50, 0.62), rib(0.08, 0.72), rib(-0.34, 0.60)])
-        }
-        Icon::Crypt => {
-            let arch = |r: f32| {
-                // sesto acuto: due archi che si incontrano in punta
-                let c = vec2(-r * 0.45, -0.05);
-                let up = (m - c).length() - r * 1.45;
-                if p.y < -0.05 { slab(p, vec2(0.0, -0.45), vec2(r, 0.42)) } else { up }
-            };
-            cut(arch(0.70), arch(0.40)).min(slab(p, vec2(0.0, -0.80), vec2(0.86, 0.09)))
-        }
-        Icon::Lift => all(&[
-            slab(p, vec2(0.0, -0.62), vec2(0.78, 0.13)),
-            rod(m, vec2(0.66, -0.5), vec2(0.12, 0.40), 0.05, 0.05),
-            poly(p, &[(-0.40, 0.36), (0.0, 0.92), (0.40, 0.36)]),
-            slab(p, vec2(0.0, 0.0), vec2(0.13, 0.36)),
-        ]),
-        Icon::Site => {
-            let d = poly(p, &[(0.0, 0.80), (-0.72, 0.08), (0.0, -0.80), (0.72, 0.08)]);
-            cut(d, disc(p, vec2(0.0, 0.06), 0.22))
-        }
-        Icon::Me => poly(p, &[(0.0, 0.88), (-0.62, -0.72), (0.0, -0.36), (0.62, -0.72)]),
-        Icon::Flayed => {
-            let body = vec2(p.x, (p.y - 0.12) * 1.5).length() - 0.46;
-            let leg = |x: f32, y: f32, z: f32| {
-                rod(m, vec2(0.28, 0.12), vec2(x, y), 0.10, 0.08).min(rod(m, vec2(x, y), vec2(z, -0.72), 0.08, 0.02))
-            };
-            let horn = rod(m, vec2(0.14, 0.40), vec2(0.24, 0.78), 0.08, 0.02);
-            all(&[body, leg(0.72, 0.34, 0.92), leg(0.52, -0.05, 0.50), horn])
-        }
-        Icon::Flea => {
-            let body = vec2(p.x, (p.y - 0.05) * 1.25).length() - 0.38;
-            let leg = rod(m, vec2(0.24, 0.05), vec2(0.62, 0.48), 0.08, 0.07).min(rod(
-                m,
-                vec2(0.62, 0.48),
-                vec2(0.76, -0.62),
-                0.07,
-                0.03,
-            ));
-            all(&[body, leg, rod(m, vec2(0.18, -0.2), vec2(0.30, -0.66), 0.06, 0.03)])
-        }
-        Icon::Hoarder => {
-            let hull = poly(
-                p,
-                &[
-                    (-0.86, -0.12),
-                    (-0.52, 0.56),
-                    (0.0, 0.76),
-                    (0.52, 0.56),
-                    (0.86, -0.12),
-                    (0.50, -0.34),
-                    (-0.50, -0.34),
-                ],
-            );
-            let seams = all(&[
-                rod(m, vec2(0.0, 0.10), vec2(0.62, 0.66), 0.045, 0.045),
-                slab(p, vec2(0.0, 0.10), vec2(0.9, 0.04)),
-            ]);
-            cut(hull, seams).min(rod(m, vec2(0.46, -0.30), vec2(0.60, -0.78), 0.13, 0.09))
-        }
-        Icon::Portal => {
-            let ring = hoop(p, Vec2::ZERO, 0.62, 0.11);
-            let q = spin(p, 5.0);
-            ring.min(rod(q, vec2(0.62, 0.0), vec2(0.94, 0.0), 0.12, 0.02)).min(disc(p, Vec2::ZERO, 0.20))
-        }
-        Icon::Spare => {
-            // la testa dell'angelo: un occhio dentro l'aureola
-            let ring = hoop(p, Vec2::ZERO, 0.76, 0.09);
-            let eye = (m - vec2(0.0, -0.42)).length().max((m - vec2(0.0, 0.42)).length()) - 0.72;
-            ring.min(cut(eye, hoop(p, Vec2::ZERO, 0.20, 0.05)))
-        }
-        Icon::Wing => {
-            let f = |k: f32| {
-                let a = vec2(-0.72 + 0.26 * k, 0.50 + 0.03 * k);
-                rod(p, a, a + vec2(0.08 + 0.09 * k, -1.18 + 0.19 * k), 0.12, 0.07)
-            };
-            all(&[
-                rod(p, vec2(-0.80, 0.52), vec2(0.62, 0.70), 0.16, 0.13),
-                f(0.0),
-                f(1.0),
-                f(2.0),
-                f(3.0),
-                f(4.0),
-                f(5.0),
-            ])
-        }
-        Icon::Check => all(&[
-            rod(p, vec2(-0.66, -0.06), vec2(-0.18, -0.54), 0.14, 0.16),
-            rod(p, vec2(-0.18, -0.54), vec2(0.72, 0.60), 0.16, 0.12),
-        ]),
-        Icon::Lock => {
-            let b = slab(p, vec2(0.0, -0.30), vec2(0.54, 0.42));
-            let bow = hoop(p, vec2(0.0, 0.26), 0.36, 0.10).max(0.1 - p.y);
-            cut(b.min(bow), rod(p, vec2(0.0, -0.22), vec2(0.0, -0.46), 0.11, 0.07))
-        }
         Icon::Empty => {
             let q = spin(p, 10.0);
             hoop(p, Vec2::ZERO, 0.62, 0.07).max(q.y.abs() - 0.12)
         }
-        Icon::Left => poly(flip(p), &[(0.62, 0.0), (-0.42, 0.72), (-0.42, -0.72)]),
-        Icon::Right => poly(p, &[(0.62, 0.0), (-0.42, 0.72), (-0.42, -0.72)]),
-        Icon::MouseLeft | Icon::MouseRight => {
-            let q = if i == Icon::MouseLeft { p } else { flip(p) };
-            let body = rod(q, vec2(0.0, 0.26), vec2(0.0, -0.26), 0.58, 0.58);
-            // il tasto da premere è pieno, il resto è solo contorno
-            let key = body.max(q.x + 0.05).max(0.12 - q.y);
-            (body.abs() - 0.07).min(key).min(slab(q, vec2(0.0, 0.12), vec2(0.56, 0.05)))
-        }
-        Icon::Clock => cut(
-            disc(p, Vec2::ZERO, 0.78),
-            all(&[rod(p, Vec2::ZERO, vec2(0.0, 0.50), 0.07, 0.07), rod(p, Vec2::ZERO, vec2(0.34, -0.18), 0.07, 0.07)]),
-        ),
-        Icon::Skull => skull(p, vec2(0.0, 0.04), 1.05),
+        // gli altri sono intagliati: vedi `CARVED`
+        _ => f32::MAX,
     }
 }
 
@@ -586,6 +398,8 @@ pub fn raster(i: Icon, n: usize) -> Vec<u8> {
     for y in 0..n {
         for x in 0..n {
             let p = vec2(x as f32 + 0.5, n as f32 - y as f32 - 0.5) * px - 1.13;
+            // la mano non è un compasso
+            let p = p + 0.022 * vec2((p.y * 7.0 + p.x * 3.0).sin(), (p.x * 8.0 - p.y * 4.0 + 1.0).sin());
             let on = |d: f32| (0.5 - d / px).clamp(0.0, 1.0);
             let d = shape(i, p);
             let fill = on(d);
@@ -599,6 +413,7 @@ pub fn raster(i: Icon, n: usize) -> Vec<u8> {
 }
 
 /// Tutti i segni, nell'ordine in cui stanno nell'immagine.
+pub const WOOD: &[u8] = include_bytes!("../../assets/icone.png");
 pub fn every() -> impl Iterator<Item = Icon> {
     TABLE.into_iter()
 }
@@ -607,17 +422,62 @@ const TABLE: [Icon; Icon::COUNT] = {
     [
         Bolt, Salt, Fire, Water, Wind, Rock, Acid, Light, Pillar, Ray, Rubble, Wire, Spill, Wall, Circle, Shield, Dive,
         Rush, Swap, Locusts, Tares, Stigmata, Crows, Blood, Goliath, Whale, Ring, Crate, Drop, Boiler, Punch, Scraper,
-        Womb, Ossuary, Crypt, Lift, Site, Me, Flayed, Flea, Hoarder, Portal, Spare, Wing, Check, Lock, Empty, Left,
-        Right, MouseLeft, MouseRight, Clock, Skull,
+        Womb, Ossuary, Crypt, Lift, Site, Me, Flayed, Flea, Hoarder, Portal, Spare, Wing, Check, Empty, MouseLeft,
+        MouseRight, Clock,
     ]
 };
+/// Quelli intagliati a mano in `tools/icone.py`, nell'ordine in cui stanno in `assets/icone.png`.
+const CARVED: [Icon; 22] = {
+    use Icon::*;
+    [
+        Ring, Crate, Drop, Boiler, Punch, Scraper, Womb, Ossuary, Crypt, Lift, Site, Me, Flayed, Flea, Hoarder, Portal,
+        Spare, Wing, Check, MouseLeft, MouseRight, Clock,
+    ]
+};
+/// I tre modi di stampare un segno.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ink {
+    /// Chiaro, col contorno nero: sta su qualunque fondo.
+    Rimmed,
+    /// Scuro sullo smalto: solo inchiostro, i tagli lasciano vedere sotto.
+    Bare,
+    /// Come `Bare`, con le ombre a tratti: da grande.
+    Shaded,
+}
+/// Un segno pronto: RGBA, e il lato in punti. `wood` è `assets/icone.png` aperta, coi suoi punti RGBA e la larghezza.
+pub fn printed(i: Icon, how: Ink, (wood, wide): (&[u8], u32)) -> (Vec<u8>, u32) {
+    let Some(k) = CARVED.iter().position(|c| *c == i) else {
+        let mut v = raster(i, 96);
+        if how != Ink::Rimmed {
+            for c in v.chunks_mut(4) {
+                c[3] = (c[0] as u32 * c[3] as u32 / 255) as u8;
+                (c[0], c[1], c[2]) = (255, 255, 255);
+            }
+        }
+        return (v, 96);
+    };
+    let n = wide / CARVED.len() as u32;
+    let row = if how == Ink::Shaded { 0 } else { n };
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let at = (((row + y) * wide + k as u32 * n + x) * 4) as usize;
+            let (fill, rim) = (wood[at], wood[at + 1]);
+            let a = if how == Ink::Rimmed { rim.max(fill) } else { fill };
+            let v = if how != Ink::Rimmed { 255 } else { (fill as u32 * 255 / a.max(1) as u32) as u8 };
+            out.extend([v, v, v, a]);
+        }
+    }
+    (out, n)
+}
 
 #[test]
 fn ogni_segno_si_vede_e_sta_nel_suo_quadrato() {
+    let (wood, wide) = super::ui::open(WOOD);
     for (k, i) in every().enumerate() {
         assert_eq!(k, i as usize, "{i:?} fuori posto nella tabella");
-        let n = 48;
-        let v = raster(i, n);
+        let (v, n) = printed(i, Ink::Rimmed, (&wood, wide));
+        let n = n as usize;
         let a = |x: usize, y: usize| v[(y * n + x) * 4 + 3];
         let full = v.chunks(4).filter(|c| c[0] > 128 && c[3] > 128).count();
         assert!(full > n * n / 20, "{i:?} quasi vuoto: {full}");
