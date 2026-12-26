@@ -9,6 +9,7 @@ mod flow;
 mod forge;
 mod fx;
 mod hud;
+mod human;
 mod icons;
 mod lighten;
 mod load;

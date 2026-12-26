@@ -133,7 +133,45 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         Some(_) if g.cells.contains(&mat::EARTH) => broken(g, IVec3::ZERO, g.dims),
         Some(_) => broken(g, lo - reach(g), hi + reach(g)),
     };
-    surface(g, glass, lo, hi, if fine { RES } else { 1 })
+    surface(g, glass, lo, hi, if fine { RES } else { 1 }, None)
+}
+
+/// Come `build` per un pezzo di `Grid::sculpt` che non si rompe mai: la distanza `f` dice dove passano davvero le facce, e
+/// gli spigoli restano vivi invece di arrotondarsi sul cubetto.
+pub fn forged(g: &Grid, f: &(dyn Fn(Vec3) -> f32 + Sync)) -> Option<Mesh> {
+    surface(g, false, IVec3::ZERO, g.dims, RES, Some(f))
+}
+
+/// Il punto della cella `c` dove si incontrano le superfici che la attraversano: su una faccia sta sulla faccia, su uno
+/// spigolo sullo spigolo, su un angolo nell'angolo. `mean` è la media degli attraversamenti, in lati di cella.
+fn keen(f: &(dyn Fn(Vec3) -> f32 + Sync), low: Vec3, step: f32, v: &[f32; 8], mean: Vec3) -> Vec3 {
+    let d = |q: Vec3| f(low + q * step) / step;
+    let (mut a, mut b) = (Mat3::from_diagonal(Vec3::splat(0.04)), Vec3::ZERO);
+    for (i, j) in EDGES {
+        if (v[i] > 0.5) == (v[j] > 0.5) {
+            continue;
+        }
+        let (p, q) = (corner(i).as_vec3(), corner(j).as_vec3());
+        // tra i due angoli si cerca dove la distanza vera cambia segno
+        let (mut lo, mut hi) = if v[i] > 0.5 { (p, q) } else { (q, p) };
+        for _ in 0..5 {
+            let mid = (lo + hi) * 0.5;
+            if d(mid) < 0.0 { lo = mid } else { hi = mid }
+        }
+        let at = (lo + hi) * 0.5;
+        let e = 0.08;
+        let n = vec3(
+            d(at + Vec3::X * e) - d(at - Vec3::X * e),
+            d(at + Vec3::Y * e) - d(at - Vec3::Y * e),
+            d(at + Vec3::Z * e) - d(at - Vec3::Z * e),
+        )
+        .normalize_or_zero();
+        a += Mat3::from_cols(n * n.x, n * n.y, n * n.z);
+        b += n * n.dot(at - mean);
+    }
+    let x = a.inverse() * b;
+    // mai fuori dalla sua cella: se no le facce si incrociano
+    (mean + x).clamp(Vec3::splat(-0.10), Vec3::splat(1.10))
 }
 
 /// C'è qualcosa di rotto o incrinato tra `lo` e `hi`? La sabbia non conta, si muove da sola.
@@ -151,7 +189,14 @@ fn broken(g: &Grid, lo: IVec3, hi: IVec3) -> bool {
 }
 
 /// `s` = punti lungo il lato di un cubetto.
-fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> {
+fn surface(
+    g: &Grid,
+    glass: bool,
+    lo: IVec3,
+    hi: IVec3,
+    s: i32,
+    keenly: Option<&(dyn Fn(Vec3) -> f32 + Sync)>,
+) -> Option<Mesh> {
     let form = g.form.as_ref().filter(|_| s > 1);
     let reach = reach(g);
     let sand = !glass && g.cells.contains(&mat::EARTH);
@@ -221,7 +266,15 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
                     continue;
                 }
                 ids[i] = verts.len() as u32;
-                verts.push(vert(g, b + base, s, &near.map(|k| dens[i + k]), inside as usize));
+                let v = near.map(|k| dens[i + k]);
+                let mut new = vert(g, b + base, s, &v, inside as usize);
+                if let Some(f) = keenly {
+                    let step = g.size / s as f32;
+                    let low = g.origin + ((b + base).as_vec3() + 0.5) * step;
+                    new.pos = low + keen(f, low, step, &v, (new.pos - low) / step) * step;
+                    (new.soft, new.crease) = (0.0, 0.86);
+                }
+                verts.push(new);
             }
         }
     }
@@ -1292,9 +1345,9 @@ mod tests {
             g.carve(vec3(1.6, 1.7, 1.6), 0.4, 3.0);
             g.carve(vec3(1.6, 0.5, 2.6), 0.4, 3.0);
             g.carve(vec3(1.1, 1.3, 0.0), 0.25, 3.0);
-            let mut whole = points(surface(&g, false, IVec3::ZERO, g.dims, RES));
+            let mut whole = points(surface(&g, false, IVec3::ZERO, g.dims, RES, None));
             let mut parts: Vec<_> =
-                blocks(&g).into_iter().flat_map(|(a, b)| points(surface(&g, false, a, b, RES))).collect();
+                blocks(&g).into_iter().flat_map(|(a, b)| points(surface(&g, false, a, b, RES, None))).collect();
             assert!(blocks(&g).len() > 4);
             whole.sort_unstable();
             parts.sort_unstable();

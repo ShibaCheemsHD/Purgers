@@ -154,6 +154,8 @@ pub fn from_args() -> Option<Script> {
             (30..=330).step_by(every).collect()
         }
         "angelo" => vec![60, 66, 72, 78],
+        // il modello dell'angelo da ogni lato, fermo, poi da vicino
+        "corazza" => (1..=8).map(|k| 40 + k * 6).collect(),
         // il personaggio: fermo da ogni lato, come si vede in gioco, un ciclo di corsa, di lato, in salto, colpo d'ala,
         // le altre armi, in prima persona
         "figura" => {
@@ -537,6 +539,7 @@ pub fn plugin(app: &mut App) {
                                 | "effetti"
                                 | "angelo"
                                 | "figura"
+                                | "corazza"
                                 | "ferri"
                                 | "moto"
                                 | "rotture"
@@ -1477,7 +1480,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let every = |n: u32, at: u32| f % n == at;
             let clip = nest();
             arm = match clip {
-                1 | 5 => Arm::Boiler,
+                1 | 5 | 10.. => Arm::Boiler,
                 2 | 6 => Arm::Punch,
                 3 => Arm::Scraper,
                 _ => Arm::KIT[(f as usize / 120) % 3],
@@ -1531,8 +1534,33 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             }
             l.fixed = (o != Vec3::ZERO).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.80));
             target = c + vec3(0.0, 0.3, -20.0);
+            // l'assaggio del corpo nuovo: 10 = cammina e si ferma, di fianco; 11 = lo stesso, di tre quarti da davanti;
+            // 12 = spara e incassa colpi
+            if clip >= 10 {
+                (mv, fire, sprint, reload) = (Vec2::ZERO, false, false, false);
+                if clip < 12 || clip == 13 {
+                    mv = if (30..=170).contains(&f) || (230..=300).contains(&f) { Vec2::Y } else { Vec2::ZERO };
+                    sprint = (252..=300).contains(&f);
+                }
+                // 13 = quel che vede chi gioca
+                let from = [vec3(4.3, -0.05, -0.5), vec3(-2.6, 0.25, -3.9), vec3(-3.0, 0.2, -3.3)];
+                let o = from.get(clip - 10);
+                l.fixed = o.map(|o| (Transform::from_translation(c + *o).looking_at(c, Vec3::Y), 0.70));
+                if clip == 12 {
+                    fire = (50..=66).contains(&f) || (100..=150).contains(&f);
+                    let p = &mut v.sim.players[0];
+                    // da davanti piano, da destra, da dietro, e uno forte in faccia
+                    let blows = [(190, vec3(0.0, 0.0, 1.2), 8.0), (225, vec3(-1.8, 0.0, 0.3), 16.0), (262, vec3(0.6, 0.0, -2.0), 20.0), (300, vec3(0.8, 0.6, 3.4), 30.0)];
+                    if let Some((_, push, dmg)) = blows.iter().find(|b| b.0 == f) {
+                        p.vel += *push;
+                        p.hp = (p.hp - dmg).max(5.0);
+                        p.since_hurt = 0.0;
+                        p.bite = (-*push).with_y(0.0).normalize_or_zero();
+                    }
+                }
+            }
             // i nemici: 7 = scorticato sano accanto a uno ferito, 8 = Rigattiere, 9 = tranquilli
-            if clip >= 7 {
+            if (7..=9).contains(&clip) {
                 (mv, fire, sprint) = (Vec2::ZERO, false, false);
                 let sim = &mut v.sim;
                 if f == 1 {
@@ -1595,6 +1623,23 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let (fov, tall) = (0.30f32, tall * super::forge::METRE);
             let away = tall * 0.5 / (fov * 0.5).tan();
             l.fixed = Some((Transform::from_translation(c + Vec3::Z * away).looking_at(c, Vec3::Y), fov));
+        }
+        "corazza" => {
+            let p = &v.sim.players[0];
+            let c = p.pos + Vec3::Y * 1.18;
+            arm = if nest() == 1 { Arm::Punch } else { Arm::Boiler };
+            let (o, at, fov) = match (f.max(41) - 41) / 6 {
+                0 => (vec3(0.0, 0.10, -4.6), 0.0, 0.62),
+                1 => (vec3(-3.0, 0.20, -3.4), 0.0, 0.62),
+                2 => (vec3(4.6, 0.10, 0.0), 0.0, 0.62),
+                3 => (vec3(1.6, 0.35, 4.3), 0.0, 0.62),
+                4 => (vec3(-1.5, 0.25, -2.4), 0.45, 0.50),
+                5 => (vec3(1.9, 0.5, -1.9), 0.45, 0.50),
+                6 => (vec3(-1.3, -0.1, -2.2), -0.55, 0.60),
+                _ => (vec3(2.0, 0.1, 1.9), -0.45, 0.60),
+            };
+            l.fixed = Some((Transform::from_translation(c + o).looking_at(c + Vec3::Y * at, Vec3::Y), fov));
+            target = c + vec3(0.6, 0.1, -9.0);
         }
         "figura" => {
             let p = &v.sim.players[0];
