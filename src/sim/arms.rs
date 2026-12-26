@@ -20,7 +20,7 @@ pub const RELOAD: f32 = 1.7;
 /// Secondi per mettere via un'arma e impugnare l'altra.
 pub const SWAP: f32 = 0.36;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
-const PUMP: f32 = 0.028;
+const PUMP: f32 = 0.045;
 const LEAK: f32 = 0.22;
 /// Secondi tra un colpo e l'altro della Caldaia, a freddo e in rosso: più spinge, più accelera.
 const CADENCE: (f32, f32) = (0.115, 0.045);

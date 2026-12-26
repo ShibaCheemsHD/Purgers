@@ -1605,17 +1605,24 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     near = Some(close.iter().sum::<Vec3>() / close.len() as f32);
                 }
             } else {
-                mv = vec2(0.6 * (f as f32 * 0.012).sin().signum(), -0.35);
+                mv = vec2(0.6 * (f as f32 * 0.012).sin().signum(), -0.6);
                 // circondato e in rosso: sfiata
                 let close = foes.iter().filter(|c| c.distance(eye) < 4.0).count();
                 reload = arm == Arm::Boiler && v.sim.players[0].kit.press > 0.85 && close > 5;
+                // spara nel mucchio che ha davanti, non a chi ha tra i piedi
+                let ahead = |c: &&Vec3| {
+                    let d = **c - eye;
+                    -d.z > 0.75 * d.with_y(0.0).length()
+                };
+                let far = |c: &Vec3| (c.distance(eye) - 6.0).abs();
+                near = foes.iter().filter(ahead).copied().min_by(|a, b| far(a).total_cmp(&far(b))).or(near);
             }
             if let Some(near) = near {
                 let to = l.orda.unwrap_or(near);
                 target = to.lerp(near, 0.10);
                 l.orda = Some(target);
                 if arm != Arm::Scraper {
-                    fire = f > 30 && target.distance(near) < 2.0 && (arm == Arm::Boiler || f % 6 < 3);
+                    fire = f > 30 && target.distance(near) < 3.0 && (arm == Arm::Boiler || f % 6 < 3);
                 }
             }
             // di spalle e dall'alto: si deve vedere la folla che cade
