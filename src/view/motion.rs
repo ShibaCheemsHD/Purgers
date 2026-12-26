@@ -220,6 +220,7 @@ pub struct Gait {
     /// Il Raschiatoio: cosa sta facendo, da quanto, da che posa è partito e in che posa è (busto e lama, poi gambe).
     deed: tools::Deed,
     bump: f32,
+    puff: f32,
     since: f32,
     from: [Stance; 2],
     stance: [Stance; 2],
@@ -433,17 +434,20 @@ fn arm(
     }
     *last = Some(a);
     *grasp += (want - *grasp) * (1.0 - (-24.0 * dt).exp());
-    let (u, f) = bend(from, hold.wrist(*grasp), out, a);
-    // ciò che avanza lo prende il polso, fin dove si piega
-    let (hand, fore) = (hold.hand(*grasp), along(&f));
-    let far = fore.angle_between(hand * Vec3::NEG_Y);
-    let back = if far > hold.bend {
-        Quat::IDENTITY.slerp(Quat::from_rotation_arc(hand * Vec3::NEG_Y, fore), 1.0 - hold.bend / far)
-    } else {
-        Quat::IDENTITY
-    };
+    let (mut u, mut f) = bend(from, hold.wrist(*grasp), out, a);
+    // ciò che avanza lo prende il polso, fin dove si piega; oltre, è la mano che si storce sull'impugnatura senza lasciarla
+    let mut hand = hold.hand(*grasp);
+    for _ in 0..4 {
+        let (tips, fore) = (hand * Vec3::NEG_Y, along(&f));
+        let far = fore.angle_between(tips);
+        if far <= hold.bend + 0.01 {
+            break;
+        }
+        hand = Quat::IDENTITY.slerp(Quat::from_rotation_arc(tips, fore), 1.0 - hold.bend / far) * hand;
+        (u, f) = bend(from, hold.at.translation - hand * PALM, out, a);
+    }
     let end = f.transform_point(Vec3::NEG_Y * ARM.1);
-    (u, f, Transform::from_translation(end).with_rotation(back * hand))
+    (u, f, Transform::from_translation(end).with_rotation(hand))
 }
 fn on(k: usize, n: usize) -> f32 {
     k as f32 / n as f32 * TAU - PI
@@ -954,6 +958,9 @@ impl Gait {
         let kick = kick + self.knock.to(0.0, 2400.0, 60.0, dt).clamp(-0.1, 0.5);
         let shove = self.pelvis.to(Vec3::ZERO, 90.0, 11.0, dt).clamp_length_max(0.16);
         let breath = (now * 1.35).sin();
+        // a secco di fiato si piega e ansima finché non gli torna
+        self.puff += (k.spent as i32 as f32 - self.puff) * ease(if k.spent { 5.0 } else { 1.8 });
+        let pant = self.puff * (now * 5.4).sin();
         // da fermo il peso passa ogni tanto da una gamba all'altra
         let rest = (1.0 - go) * (1.0 - air);
         let shift = ((now * 0.31).sin() * 2.2).clamp(-1.0, 1.0) * rest * (1.0 - 0.7 * ready);
@@ -987,6 +994,7 @@ impl Gait {
             + 0.006 * (1.0 - breath) * rest
             + 0.012 * shift.abs()
             + 0.055 * hurt
+            + 0.035 * self.puff - 0.010 * pant
             + 0.050 * give
             + quirk(1) * 0.02;
         let hip_rot = turn(
@@ -1077,7 +1085,7 @@ impl Gait {
         let weigh = turn(
             0.0,
             // sul manico ci si butta verso dove va la lama, non verso dove guarda il petto
-            bend.x + lean.x + flinch.y - 0.10 * hurt - stance.bow,
+            bend.x + lean.x + flinch.y - 0.10 * hurt - stance.bow - 0.10 * self.puff + 0.030 * pant,
             bend.y + lean.y - flinch.x + 0.055 * shift + 0.10 * give * sore + 0.05 * hurt * sore + 0.13 * moves.belt + moves.heave.z,
         );
         let chest_rot = weigh
@@ -1158,6 +1166,9 @@ impl Gait {
             // sotto e dietro il fianco destro, poi torna su con l'altra
             let hipward = if shown == Arm::Boiler {
                 set(hold(vec3(0.36, -0.16, -0.56), 0.45, -1.10, 0.0))
+            } else if blade {
+                // il manico è lungo: la mano sta dietro, al fianco, e la lama scende davanti
+                set(hold(vec3(0.60, -0.42, -0.30), 0.10, -1.05, 0.0))
             } else {
                 set(hold(vec3(0.62, -0.16, -0.10), -0.2, -1.05, 0.25))
             };
