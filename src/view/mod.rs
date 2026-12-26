@@ -37,6 +37,7 @@ use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
+use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -83,17 +84,55 @@ fn warm() -> Vec<Body> {
 struct Shown {
     root: Entity,
     /// Superfici per blocco e tipo: opaca o vetro.
-    parts: HashMap<(usize, bool), (Entity, Coat)>,
-    /// Quale versione si vede: da lontano una più leggera.
-    level: usize,
+    parts: HashMap<(usize, bool), Part>,
+    /// Dove guardava la telecamera quando ho scelto le versioni, e dov'era il pezzo.
+    judged: (Vec3, Vec3, f32),
     /// È una statua di sale?
     salt: bool,
+}
+
+struct Part {
+    e: Entity,
+    /// Chi fa ombra al suo posto: una versione più semplice, che la telecamera non vede.
+    shade: Option<Entity>,
+    coat: Coat,
+    /// Quale versione si vede: da lontano una più leggera.
+    level: usize,
+}
+impl Part {
+    /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
+    fn dark(&self, small: bool) -> Option<Handle<Mesh>> {
+        (!small || self.level < 3).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
+    }
+    /// Mette alle entità la versione scelta.
+    fn wear(&self, cmd: &mut Commands, small: bool) {
+        let mut e = cmd.entity(self.e);
+        e.insert(Mesh3d(self.coat.at(self.level)));
+        // il tratto nero, così lontano, è più sottile della nebbia
+        if self.level == thin::LESS {
+            e.insert(style::Faint);
+        } else {
+            e.remove::<style::Faint>();
+        }
+        if let Some(e) = self.shade {
+            match self.dark(small) {
+                Some(m) => cmd.entity(e).insert(Mesh3d(m)),
+                None => cmd.entity(e).remove::<Mesh3d>(),
+            };
+        }
+    }
+}
+/// Le ombre del sole e dei fari le fanno forme semplici su questo piano, che le telecamere non guardano.
+const SHADES: usize = 1;
+/// Una luce che vede sia il mondo sia le forme delle ombre.
+pub fn lit() -> RenderLayers {
+    RenderLayers::from_layers(&[0, SHADES])
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
 /// diventato di sale: la stessa superficie, tutta bianca.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -309,6 +348,7 @@ fn setup(
     mut skins: ResMut<Assets<Skin>>,
     mut plain: ResMut<Assets<Plain>>,
     mut skies: ResMut<Assets<Sky>>,
+    mut dull: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let glass = StandardMaterial {
@@ -321,7 +361,7 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin));
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin), dull.add(StandardMaterial::default()));
     let cam = cmd
         .spawn((
             Cam,
@@ -341,6 +381,7 @@ fn setup(
         .id();
     cmd.spawn((
         style::Lamp(0),
+        lit(),
         DirectionalLight {
             shadow_maps_enabled: true,
             shadow_depth_bias: BIAS,
@@ -626,8 +667,18 @@ fn camera(
     }
 }
 
-/// Oltre questi metri la nebbia ha già coperto tutto.
-const SIGHT: f32 = 76.0;
+/// Oltre questi metri la nebbia ha già coperto tutto: ne passa meno di un trecentesimo.
+const SIGHT: f32 = 58.0;
+
+/// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
+fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize) -> usize {
+    let (n, side) = ((b.grid.dims + mesh::BLOCK - 1) / mesh::BLOCK, mesh::BLOCK as f32 * b.grid.size);
+    let k = k as i32;
+    let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
+    let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
+    let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
+    thin::level(now, b.grid.size, d * zoom / big)
+}
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
 fn sync(
@@ -661,31 +712,37 @@ fn sync(
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
             parts: default(),
-            level: 0,
+            judged: (Vec3::NAN, Vec3::NAN, 0.0),
             salt: false,
         });
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else { &mats.0 };
-            for (_, (e, _)) in s.parts.iter().filter(|p| !p.0.1) {
-                cmd.entity(*e).insert(MeshMaterial3d(skin.clone()));
+            for (_, p) in s.parts.iter().filter(|p| !p.0.1) {
+                cmd.entity(p.e).insert(MeshMaterial3d(skin.clone()));
             }
         }
         if let Ok((mut q, mut seen)) = tr.get_mut(s.root) {
-            *q = t;
+            // chi sta fermo non va né ricalcolato né rimandato alla scheda video
+            q.set_if_neq(t);
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
-            let level = thin::level(s.level, mid.distance(eye) * zoom / big);
-            if level != s.level {
-                for (e, coat) in s.parts.values() {
-                    if coat.at(level) != coat.at(s.level) {
-                        cmd.entity(*e).insert(Mesh3d(coat.at(level)));
+            // le versioni si riscelgono solo dopo mezzo metro
+            let (was, place, close) = s.judged;
+            let moved = !(was.distance(eye) + place.distance(mid) < 0.5 && (close - zoom).abs() < 0.05);
+            if moved && !far {
+                s.judged = (eye, mid, zoom);
+                let small = thin::small(b.grid.size);
+                for (key, p) in &mut s.parts {
+                    let level = near(b, &t, big, key.0, eye, zoom, p.level);
+                    if level != p.level {
+                        p.level = level;
+                        p.wear(&mut cmd, small);
                     }
                 }
-                s.level = level;
             }
         }
     }
@@ -697,10 +754,10 @@ fn sync(
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
-        let mesh = match (f.mesh, f.twin) {
+        let coat = match (f.mesh, f.twin) {
             (Some(m), twin) => {
-                let [a, b, c] = f.less;
-                let m = Coat([Some(m), a, b, c].map(|m| m.map(|m| meshes.add(m))));
+                let mut all = std::iter::once(Some(m)).chain(f.less);
+                let m = Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(mesh::pressed(m)))));
                 if let Some(t) = twin {
                     view.twins.insert((t, f.block), m.clone());
                 }
@@ -711,26 +768,34 @@ fn sync(
         };
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
-        match (mesh, s.parts.get(&key)) {
-            (Some(m), Some((e, _))) => {
-                let e = *e;
-                cmd.entity(e).insert(Mesh3d(m.at(s.level)));
-                s.parts.insert(key, (e, m));
+        let small = thin::small(view.shapes[&f.id].size());
+        match (coat, s.parts.get_mut(&key)) {
+            (Some(m), Some(p)) => {
+                p.coat = m;
+                p.wear(&mut cmd, small);
             }
-            (Some(m), None) => {
+            (Some(coat), None) => {
                 let at = Transform::from_translation(-view.shapes[&f.id].home());
-                let mut e = cmd.spawn((Mesh3d(m.at(s.level)), at, ChildOf(s.root)));
+                let e = cmd.spawn((at, NotShadowCaster, ChildOf(s.root))).id();
+                let shade = (!f.glass).then(|| {
+                    let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
+                    cmd.spawn((at, look, ChildOf(s.root))).id()
+                });
                 if f.glass {
-                    e.insert((MeshMaterial3d(mats.1.clone()), NotShadowCaster));
+                    cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {
-                    e.insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
+                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
                 }
-                let e = e.id();
-                s.parts.insert(key, (e, m));
+                // la distanza si guarda al prossimo fotogramma
+                s.judged.0 = Vec3::NAN;
+                let p = Part { e, shade, coat, level: 0 };
+                p.wear(&mut cmd, small);
+                s.parts.insert(key, p);
             }
             (None, _) => {
-                if let Some((e, _)) = s.parts.remove(&key) {
-                    cmd.entity(e).despawn();
+                if let Some(p) = s.parts.remove(&key) {
+                    cmd.entity(p.e).despawn();
+                    p.shade.iter().for_each(|e| cmd.entity(*e).despawn());
                 }
             }
         }

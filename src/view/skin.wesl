@@ -175,7 +175,7 @@ fn vertex(packed: Vertex) -> VertexOutput {
     var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
     var n = mesh_functions::mesh_normal_local_to_world(v.normal, packed.instance_index);
     if (dents.count.x > 0.0) {
-        let much = soft(v.color.r);
+        let much = soft(v.color.r * 255.0);
         if (much > 0.0) {
             // la luce deve vedere l'onda: la normale si rifà da due punti vicini
             let a = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.8)));
@@ -216,7 +216,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var w = pow(abs(n), vec3<f32>(5.0));
     w /= w.x + w.y + w.z;
 
-    let ids = vec3<u32>(round(in.color.rgb));
+    let ids = vec3<u32>(round(in.color.rgb * 255.0));
     var share = vec3<f32>(1.0 - in.uv.x - in.uv.y, in.uv.x, in.uv.y);
     let occl = in.color.a;
 

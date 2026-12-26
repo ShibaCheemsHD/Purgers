@@ -427,7 +427,7 @@ pub fn beacon(cmd: &mut Commands, kit: &Kit, plain: &mut Assets<Plain>, beams: &
             outer_angle: 0.52,
             ..default()
         };
-        let root = cmd.spawn((Scene, Only(only), Near(70.0), Visibility::Hidden, turn, light)).id();
+        let root = cmd.spawn((Scene, Only(only), Near(70.0), Visibility::Hidden, turn, light, super::lit())).id();
         if b.shade {
             cmd.entity(root).insert(Shady);
         }
@@ -633,6 +633,9 @@ const INKED: usize = 7;
 /// La pelle nera di un oggetto; segue la sua mesh.
 #[derive(Component)]
 pub struct Line(Entity);
+/// Oggetto così lontano che il tratto non si distingue.
+#[derive(Component)]
+pub struct Faint;
 /// Oggetto che non va contornato.
 #[derive(Component)]
 pub struct Bare;
@@ -645,12 +648,15 @@ pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>, Has<Faint>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line) in &new {
-        if let Some(l) = line {
+    for (e, mesh, line, faint) in &new {
+        if faint {
+            // il disegno sparisce, l'entità resta per quando torna vicino
+            line.iter().for_each(|l| _ = cmd.entity(l.0).remove::<Mesh3d>());
+        } else if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
         } else {
             let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, ChildOf(e))).id();

@@ -2,32 +2,54 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
 use bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use bevy::platform::collections::{HashMap, HashSet};
 
-/// Da che distanza si usa ogni versione, e quanto è grande il suo dettaglio più fine: tre o quattro pixel a 1080 righe.
-const STEPS: [(f32, f32); 3] = [(7.0, 0.026), (14.0, 0.052), (28.0, 0.110)];
+/// Quante versioni ridotte ha una superficie.
+pub const LESS: usize = 4;
+pub type Less = [Option<Mesh>; LESS];
+/// Da che distanza si usa ogni versione, e quanto è grande il suo dettaglio più fine: quattro o cinque pixel a 1080
+/// righe. Chi si muove è fatto di cubetti piccoli e cambia prima; muri e arredi, più grossi, dopo.
+const STEPS: [[(f32, f32); LESS]; 2] = [
+    [(7.0, 0.026), (14.0, 0.052), (28.0, 0.110), (42.0, 0.170)],
+    [(9.0, 0.050), (17.0, 0.100), (28.0, 0.170), (42.0, 0.260)],
+];
+/// Cubetti di nemici e pezzi piccoli: sopra questa misura è roba ferma.
+const FINE: f32 = 0.041;
 /// Margine per non andare avanti e indietro sulla soglia.
 const EDGE: f32 = 0.8;
 /// Sotto questi vertici non conviene.
-const FEW: usize = 120;
+const FEW: usize = 60;
 
 /// Una superficie piena e le sue versioni ridotte. Dove manca, vale quella prima.
 #[derive(Clone)]
-pub struct Coat(pub [Option<Handle<Mesh>>; 4]);
+pub struct Coat(pub [Option<Handle<Mesh>>; LESS + 1]);
 impl Coat {
     pub fn at(&self, level: usize) -> Handle<Mesh> {
         self.0[..=level].iter().rev().flatten().next().unwrap().clone()
     }
 }
 
-/// Che versione serve a questa distanza, sapendo quale c'è adesso.
-pub fn level(now: usize, d: f32) -> usize {
-    STEPS.iter().enumerate().filter(|(k, s)| d > s.0 + if now > *k { -EDGE } else { EDGE }).count()
+/// Nemici e pezzi piccoli?
+pub fn small(size: f32) -> bool {
+    size <= FINE
 }
 
-/// Le versioni ridotte di una superficie.
-pub fn thin(m: &Mesh) -> [Option<Mesh>; 3] {
-    STEPS.map(|(_, cell)| coarse(m, cell))
+/// Che versione serve a questa distanza a un pezzo con cubetti di questa misura, sapendo quale c'è adesso.
+pub fn level(now: usize, size: f32, d: f32) -> usize {
+    let steps = &STEPS[!small(size) as usize];
+    steps.iter().enumerate().filter(|(k, s)| d > s.0 + if now > *k { -EDGE } else { EDGE }).count()
+}
+
+/// Le versioni ridotte di una superficie, ognuna ricavata da quella prima.
+pub fn thin(m: &Mesh, size: f32) -> Less {
+    let mut out: Less = default();
+    for (k, (_, cell)) in STEPS[!small(size) as usize].into_iter().enumerate() {
+        let from = out[..k].iter().rev().flatten().next().unwrap_or(m);
+        // la forma vera non è più fitta di mezzo cubetto: fondere meno non toglie niente
+        let made = (cell > size * 0.6).then(|| coarse(from, cell)).flatten();
+        out[k] = made;
+    }
+    out
 }
 
 /// Fonde i vertici che cadono nella stessa casella. Quelli sul bordo restano dove sono: lì si attacca il blocco accanto,
@@ -43,13 +65,13 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
         return None;
     }
     // i vertici doppi nello stesso punto contano come uno
-    let mut spots = HashMap::with_capacity(pos.len());
+    let mut spots: HashMap<[i32; 3], u32> = HashMap::default();
     let weld: Vec<u32> = pos
         .iter()
         .enumerate()
         .map(|(i, p)| *spots.entry(p.map(|x| (x * 8000.0).round() as i32)).or_insert(i as u32))
         .collect();
-    let mut sides: HashMap<(u32, u32), u8> = HashMap::with_capacity(idx.len());
+    let mut sides: HashMap<(u32, u32), u8> = HashMap::default();
     for t in idx.as_chunks::<3>().0 {
         for k in 0..3 {
             let (a, b) = (weld[t[k] as usize], weld[t[(k + 1) % 3] as usize]);
@@ -61,7 +83,7 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
         (rim[*a as usize], rim[*b as usize]) = (true, true);
     }
     // una casella per ogni lato in cui guarda la superficie, così le lamine sottili non si incollano
-    let mut cells: HashMap<([i32; 3], u32), usize> = HashMap::new();
+    let mut cells: HashMap<([i32; 3], u32), usize> = HashMap::default();
     let mut sums: Vec<(Vec3, Vec3, f32, usize)> = vec![];
     let to: Vec<usize> = (0..pos.len())
         .map(|i| {
@@ -90,7 +112,7 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
         })
         .collect();
     let mut out = Vec::with_capacity(idx.len() / 2);
-    let mut done = HashSet::new();
+    let mut done: HashSet<[u32; 3]> = HashSet::default();
     for t in idx.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| to[i as usize] as u32);
         // girato perché cominci dal più piccolo: così lo stesso triangolo si riconosce, e il verso non cambia
@@ -108,20 +130,50 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
     if out.is_empty() || out.len() * 10 > idx.len() * 7 {
         return None;
     }
-    let pick = |f: &dyn Fn(usize) -> [f32; 2]| sums.iter().map(|s| f(s.3)).collect::<Vec<_>>();
+    // dopo la fusione gli angoli di un triangolo possono portare materiali diversi: mischiare i loro numeri darebbe una
+    // terza materia a caso, quindi quel triangolo ne riceve una per angolo
+    let main = |s: &(Vec3, Vec3, f32, usize)| {
+        let ([a, b], c) = (uv[s.3], col[s.3]);
+        let w = [1.0 - a - b, a, b];
+        c[(0..3).max_by(|x, y| w[*x].total_cmp(&w[*y])).unwrap()]
+    };
+    let at = |s: &(Vec3, Vec3, f32, usize)| (s.0 / s.2).to_array();
+    let up = |s: &(Vec3, Vec3, f32, usize)| s.1.normalize_or(nor[s.3].into()).to_array();
+    let mut p: Vec<_> = sums.iter().map(at).collect();
+    let mut n: Vec<_> = sums.iter().map(up).collect();
+    let mut c: Vec<_> = sums.iter().map(|s| col[s.3]).collect();
+    let mut u: Vec<_> = sums.iter().map(|s| uv[s.3]).collect();
+    let mut t: Vec<_> = sums.iter().map(|s| torn[s.3]).collect();
+    let mut extra: HashMap<(u32, [u32; 3], usize), u32> = HashMap::default();
+    for tri in out.as_chunks_mut::<3>().0 {
+        let ids = tri.map(|i| [0, 1, 2].map(|k| c[i as usize][k]));
+        if ids[0] == ids[1] && ids[1] == ids[2] {
+            continue;
+        }
+        // in ordine, così i triangoli accanto con le stesse materie usano gli stessi vertici
+        let own = tri.map(|i| main(&sums[i as usize]));
+        let mut all = own;
+        all.sort_unstable_by(f32::total_cmp);
+        for (i, m) in tri.iter_mut().zip(own) {
+            let k = all.iter().position(|x| *x == m).unwrap();
+            *i = *extra.entry((*i, all.map(f32::to_bits), k)).or_insert_with(|| {
+                let j = *i as usize;
+                p.push(p[j]);
+                n.push(n[j]);
+                c.push([all[0], all[1], all[2], c[j][3]]);
+                u.push([(k == 1) as u8 as f32, (k == 2) as u8 as f32]);
+                t.push(t[j]);
+                p.len() as u32 - 1
+            });
+        }
+    }
     Some(
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(
-                Mesh::ATTRIBUTE_POSITION,
-                sums.iter().map(|s| (s.0 / s.2).to_array()).collect::<Vec<_>>(),
-            )
-            .with_inserted_attribute(
-                Mesh::ATTRIBUTE_NORMAL,
-                sums.iter().map(|s| s.1.normalize_or(nor[s.3].into()).to_array()).collect::<Vec<_>>(),
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, sums.iter().map(|s| col[s.3]).collect::<Vec<_>>())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pick(&|i| uv[i]))
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, pick(&|i| torn[i]))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, c)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, u)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, t)
             .with_inserted_indices(Indices::U32(out)),
     )
 }
@@ -148,7 +200,7 @@ mod tests {
             let fresh = mesh::refresh(mine, &mut default(), &mut default(), 0.0, pool);
             let ms = t.elapsed().as_secs_f32() * 1000.0;
             let size = |m: &Mesh| m.indices().unwrap().len() / 3;
-            let mut sum = [0; 4];
+            let mut sum = [0; LESS + 1];
             for f in &fresh {
                 let Some(m) = &f.mesh else { continue };
                 let mut last = size(m);
