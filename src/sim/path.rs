@@ -180,11 +180,10 @@ impl Paths {
         }
         let land = Arc::make_mut(&mut self.land);
         let at = |v: f32| (((v + HALF) / CELL).max(0.0) as usize).min(SIDE - 1);
-        for z in at(lo.y - CELL)..=at(hi.y + CELL) {
-            for x in at(lo.x - CELL)..=at(hi.x + CELL) {
-                let i = x + z * SIDE;
-                land.high[i] = soil.at(center(i));
-                land.steep[i] = soil.slope(center(i)).length() > STEEP * 0.95;
+        // una casella in più in basso: ognuna guarda anche il terreno fino a quelle che la seguono
+        for z in at(lo.y - 2.0 * CELL)..=at(hi.y + CELL) {
+            for x in at(lo.x - 2.0 * CELL)..=at(hi.x + CELL) {
+                land.read(x + z * SIDE, soil);
             }
         }
         self.age += 1;
