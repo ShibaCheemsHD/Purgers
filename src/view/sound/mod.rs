@@ -164,6 +164,8 @@ pub struct Memory {
     turn: usize,
     /// Quando è partito l'ultimo colpo della Caldaia, e quando la raffica.
     riff: (f32, f32),
+    /// Quando è suonato l'ultimo su ogni filo: vedi `cue::line`.
+    crowd: HashMap<u8, f32>,
     /// L'ultima volta che gli angeli hanno cantato un elemento.
     sung: f32,
     halo: bool,
@@ -352,6 +354,10 @@ pub fn play(
             pick = ((now - start) / BEAT).round() as usize % list.len();
             // tre volte i colpi non deve voler dire tre volte il volume
             roll = ((now - last) / BEAT).clamp(0.25, 1.0).powf(0.3);
+        } else if let (line @ 1.., _) = cue::line(s.cue) {
+            // trenta corpi al secondo coprirebbero l'arma che li prende: il primo si sente intero, gli altri stanno sotto
+            let last = mem.crowd.insert(line, now).unwrap_or(-9.0);
+            roll = ((now - last) / BEAT).clamp(0.12, 1.0).sqrt();
         }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
         let gain = cue::gain(s.cue) * s.vol * far * roll;

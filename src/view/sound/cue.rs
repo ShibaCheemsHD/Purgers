@@ -140,7 +140,7 @@ pub fn line(c: Cue) -> (u8, usize) {
     match c {
         Boiler(_) => (1, 1),
         Flesh => (2, 2),
-        Bone => (3, 2),
+        Bone | Snap => (3, 2),
         Stone | Concrete | Dirt | Salt => (4, 2),
         Glass | Metal | Wood => (5, 2),
         Goo | Pop => (6, 2),
