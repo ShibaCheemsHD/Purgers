@@ -28,7 +28,7 @@ struct Mood {
     // scala un poco i gradini (oltre 1 è notte, e il terreno prende tutto il colore della luna), o dossi e ombre delle nuvole finirebbero tutti nello stesso
     lit: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 49>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 50>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;

@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 49;
+pub const ROWS: usize = 50;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -158,6 +158,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::GRIME => (0x33222a, 0x0c0709, 0.30, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
         mat::WASHED => (0xa09684, 0x5a5246, 0.22, 0.0, 0.0, ROCK_TEX, 0.5, 0.35, 0.0),
         mat::BLISTER => (0xb8280c, 0x4a0a06, 0.14, 0.0, 1.5, FLESH, 2.2, 0.9, 0.0),
+        mat::PAINT => (0xb84a08, 0x2c1004, 0.44, 0.20, 0.0, METAL, 1.1, 0.35, 0.6),
         mat::TAPE => (0xe8e6d6, 0x6a6452, 0.30, 0.0, 0.16, CLOTH, 5.0, 0.3, 0.2),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
@@ -191,7 +192,7 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::BRASS | mat::GLUE | mat::STRIPE => (0x561a10, 0xffe27a),
         mat::STEEL | mat::IRON | mat::CAST => (0x12244a, 0xc4f0e4),
         mat::ARMOR | mat::TAPE | mat::WASHED | mat::GLASS => (0x34386c, 0xfff6dc),
-        mat::SUIT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
+        mat::SUIT | mat::PAINT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
         mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::EARTH => (0x34122c, 0xe8b060),
         mat::CRUST => (0x260c30, 0xc8886c),
         mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE => (0x1e2650, 0xe6d8a8),

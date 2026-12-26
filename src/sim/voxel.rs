@@ -53,6 +53,7 @@ pub mod mat {
     pub const GRIME: u8 = 46; // sozzura rappresa sulla tenuta
     pub const WASHED: u8 = 47; // pavimento appena pulito
     pub const BLISTER: u8 = 48; // membrana dell'otre: accesa da dentro
+    pub const PAINT: u8 = 49; // lamiera verniciata d'arancio
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

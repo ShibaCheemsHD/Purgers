@@ -8,6 +8,7 @@ mod day;
 mod dent;
 mod flow;
 mod forge;
+mod furnish;
 mod fx;
 mod hud;
 mod human;
@@ -31,6 +32,7 @@ mod sheet;
 mod skin;
 mod sound;
 mod spring;
+mod smith;
 mod style;
 mod suit;
 mod supply;
@@ -717,7 +719,9 @@ fn sync(
         view.sim.nests.iter().flat_map(|n| &n.throats).for_each(|t| _ = all.remove(&t.prop));
         all
     });
-    for b in view.sim.bodies().chain(&warm) {
+    // nel deposito i cubetti servono solo agli urti: si vede `furnish`
+    let depot = view.sim.fence.is_some();
+    for b in view.sim.bodies().filter(|_| !depot).chain(&warm) {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
@@ -768,7 +772,7 @@ fn sync(
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
-    fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    fresh.extend(mesh::refresh(view.sim.bodies().filter(|_| !depot).chain(&warm), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
