@@ -330,6 +330,8 @@ struct Piece {
     rows0: Vec<usize>,
     /// Com'era la griglia l'ultima volta che ho guardato cosa si stacca.
     seen: u32,
+    /// Quanti cubetti aveva l'ultima volta: finché sono gli stessi niente può essersi staccato.
+    held: usize,
 }
 /// Cubetti per fetta lungo y.
 pub(super) fn rows(g: &Grid) -> Vec<usize> {
@@ -461,7 +463,7 @@ impl Flayed {
         let bits = BITS.map(|b| {
             *ids += 1;
             let grid = shape(b).clone();
-            Some(Piece { rows0: rows(&grid), seen: 1, body: Body::new(*ids, grid, Pose::identity()) })
+            Some(Piece { rows0: rows(&grid), seen: 1, held: grid.count, body: Body::new(*ids, grid, Pose::identity()) })
         });
         let mut f = Flayed {
             id: bits[0].as_ref().unwrap().body.id,
@@ -771,11 +773,17 @@ impl Flayed {
     fn shed(&mut self, dir: Vec3, force: f32, way: Way, rng: &mut Rng, out: &mut Out) {
         let vel = self.vel * 0.7 + self.kb + dir * (1.0 + force * 0.6) + Vec3::Y * (1.4 + force * 0.3);
         let (mut lost, mut hurt): (Vec<Bit>, bool) = (vec![], false);
+        let mut worn = [false; BITS.len()];
         for b in BITS {
             let Some(p) = &mut self.bits[b.id()] else { continue };
             if p.body.grid.rev == p.seen {
                 continue;
             }
+            p.seen = p.body.grid.rev;
+            if p.body.grid.count == p.held {
+                continue;
+            }
+            worn[b.id()] = true;
             let g = &mut p.body.grid;
             // una fetta assottigliata cede, e porta via tutto ciò che sta sotto
             if matches!(b, Bit::Low(_) | Bit::Up(_)) {
@@ -810,7 +818,7 @@ impl Flayed {
                     out.groups.push(Group { items: vec![(g.extract(cells), pose)], links: vec![], vel, ang });
                 }
             }
-            p.seen = p.body.grid.rev;
+            (p.seen, p.held) = (p.body.grid.rev, p.body.grid.count);
             hurt |= b == Bit::Body;
             if main.is_none() {
                 self.bits[b.id()] = None;
@@ -820,7 +828,9 @@ impl Flayed {
         // chi resta senza attacco segue
         for k in 0..6 {
             let hip = limb(k).hip;
-            let hold = |g: &Grid| g.count_of(|_, p| p.distance(hip) < 0.15 * SIZE);
+            let hold = |g: &Grid| {
+                g.around(hip, 0.15 * SIZE).filter(|&i| g.center(g.cell_of(i)).distance(hip) < 0.15 * SIZE).count()
+            };
             let held = |s: &Self| s.bits[0].as_ref().map_or(0, |b| hold(&b.body.grid));
             let torn = hurt && held(self) * 100 < hold(shape(Bit::Body)) * 35;
             if self.bits[Bit::Up(k).id()].is_none() || torn {
@@ -835,6 +845,9 @@ impl Flayed {
         // quanto osso resta sotto ogni ginocchio
         let mut broken = vec![];
         for k in 0..6 {
+            if self.bits[Bit::Low(k).id()].is_some() && !worn[Bit::Low(k).id()] {
+                continue;
+            }
             let now = self.bits[Bit::Low(k).id()].as_ref().map_or(0.0, |p| {
                 let g = &p.body.grid;
                 let y = g.solid().map(|i| g.cell_of(i).y).min().unwrap_or(0);

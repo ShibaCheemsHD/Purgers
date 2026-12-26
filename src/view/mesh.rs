@@ -2,6 +2,7 @@
 //! Metodo "surface nets": un vertice per ogni gruppo di otto cubetti attraversato dal bordo. Poi la forma si
 //! distende e la luce scorre continua da una faccia all'altra; si interrompe solo sugli spigoli veri.
 use super::skin::{GROUND, ROCK};
+use super::thin::{Less, thin};
 use crate::sim::Body;
 use crate::sim::matter::{Break, of};
 use crate::sim::soil::{GRAIN, HALF, Soil, lump};
@@ -302,10 +303,13 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
         pack(n, thick(g, verts[k as usize].pos, n))
     };
     let mut b = Buf::default();
+    // i vertici già scritti per ogni punto della superficie
+    let mut done: Vec<Vec<u32>> = vec![vec![]; if glass { 0 } else { verts.len() }];
     for (f, q) in quads.iter().enumerate().filter(|(f, _)| mine[*f]) {
         let nor = q.map(|k| fan.blend(k, f, &even, &side, &crease).normalize_or(Vec3::Y));
         let v = q.map(|k| &verts[k as usize]);
         let s0 = b.pos.len() as u32;
+        let mut at = [s0, s0 + 1, s0 + 2, s0 + 3];
         if glass {
             for (v, n) in v.iter().zip(nor) {
                 b.pane(v.pos + g.home, n);
@@ -337,19 +341,27 @@ fn surface(g: &Grid, glass: bool, lo: IVec3, hi: IVec3, s: i32) -> Option<Mesh> 
             }
             let coat = q.map(|k| paint[k as usize].as_ref().unwrap());
             let ids = strongest(&coat);
-            for k in 0..4 {
+            at = std::array::from_fn(|k| {
+                // facce vicine con gli stessi materiali e la stessa luce usano lo stesso vertice
+                let same = |i: &&u32| b.is(**i, nor[k], ids);
+                if let Some(i) = done[q[k] as usize].iter().find(same) {
+                    return *i;
+                }
                 let w = ids.map(|m| coat[k].mats.iter().find(|x| x.0 == m).map_or(0.0, |x| x.1));
                 let sum = (w[0] + w[1] + w[2]).max(1e-4);
+                let i = b.pos.len() as u32;
                 b.vertex(v[k].pos + g.home, nor[k], ids, [w[1] / sum, w[2] / sum], coat[k].occl, v[k].torn);
                 b.torn.last_mut().unwrap()[1] = hull(q[k]);
-            }
+                done[q[k] as usize].push(i);
+                i
+            });
         }
         // taglio il quadrato lungo la diagonale più corta: meno denti di sega
         let p = v.map(|v| v.pos);
         if p[0].distance_squared(p[2]) <= p[1].distance_squared(p[3]) {
-            b.idx.extend([s0, s0 + 1, s0 + 2, s0, s0 + 2, s0 + 3]);
+            b.idx.extend([at[0], at[1], at[2], at[0], at[2], at[3]]);
         } else {
-            b.idx.extend([s0 + 1, s0 + 2, s0 + 3, s0 + 1, s0 + 3, s0]);
+            b.idx.extend([at[1], at[2], at[3], at[1], at[3], at[0]]);
         }
     }
     b.mesh()
@@ -1021,6 +1033,38 @@ pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
     b.mesh().unwrap()
 }
 
+/// Il numero di una materia come lo portano i vertici: sta in un byte, lo riaprono `skin.wesl` e `ink.wesl`.
+fn id(m: u8) -> f32 {
+    m as f32 / 255.0
+}
+/// La stessa superficie in 32 byte per vertice invece di 56, pronta per la scheda video. I punti restano interi:
+/// arrotondarli aprirebbe fessure tra un blocco e l'altro.
+fn pressed(mut m: Mesh) -> Mesh {
+    use bevy::mesh::{VertexAttributeValues as Values, VertexFormat};
+    let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let half = |x: f32| (x.clamp(0.0, 1.0) * 65535.0).round() as u16;
+    if let Some(Values::Float32x4(col)) = m.attribute(Mesh::ATTRIBUTE_COLOR) {
+        let col = col.iter().map(|c| c.map(byte)).collect();
+        let mut a = Mesh::ATTRIBUTE_COLOR;
+        a.format = VertexFormat::Unorm8x4;
+        m.insert_attribute(a, Values::Unorm8x4(col));
+    }
+    if let Some(Values::Float32x2(uv)) = m.attribute(Mesh::ATTRIBUTE_UV_0) {
+        let uv = uv.iter().map(|c| c.map(half)).collect();
+        let mut a = Mesh::ATTRIBUTE_UV_0;
+        a.format = VertexFormat::Unorm16x2;
+        m.insert_attribute(a, Values::Unorm16x2(uv));
+    }
+    if m.count_vertices() < u16::MAX as usize
+        && let Some(Indices::U32(i)) = m.indices()
+    {
+        let i = i.iter().map(|k| *k as u16).collect();
+        m.insert_indices(Indices::U16(i));
+    }
+    _ = m.compress_normals();
+    m
+}
+
 #[derive(Default)]
 struct Buf {
     pos: Vec<[f32; 3]>,
@@ -1045,9 +1089,16 @@ impl Buf {
     fn vertex(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, torn: f32) {
         self.pos.push(p.to_array());
         self.nor.push(n.to_array());
-        self.col.push([m[0] as f32, m[1] as f32, m[2] as f32, occl]);
+        let [a, b, c] = m.map(id);
+        self.col.push([a, b, c, occl]);
         self.uv.push(w);
         self.torn.push([torn, pack(n, THICK)]);
+    }
+    /// Il vertice `i` andrebbe bene anche qui? Stesso punto, cambiano solo luce e materiali.
+    fn is(&self, i: u32, n: Vec3, m: [u8; 3]) -> bool {
+        let i = i as usize;
+        let [a, b, c, _] = self.col[i];
+        [a, b, c] == m.map(id) && Vec3::from(self.nor[i]).dot(n) > 0.9995
     }
     fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {
@@ -1078,6 +1129,9 @@ impl Shape {
     pub fn home(&self) -> Vec3 {
         self.grid.home
     }
+    pub fn size(&self) -> f32 {
+        self.grid.size
+    }
 }
 /// Una superficie nuova: pezzo, blocco, vetro, mesh (niente se il blocco è rimasto vuoto).
 pub struct Fresh {
@@ -1086,7 +1140,7 @@ pub struct Fresh {
     pub glass: bool,
     pub mesh: Option<Mesh>,
     /// La stessa, alleggerita per quando è lontana.
-    pub less: [Option<Mesh>; 3],
+    pub less: Less,
     /// Pezzo mai toccato: lo stampo da cui esce. Senza mesh, vale quella già fatta per un gemello.
     pub twin: Option<usize>,
     pub copy: bool,
@@ -1094,7 +1148,6 @@ pub struct Fresh {
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
-
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
 pub fn refresh<'a>(
     bodies: impl Iterator<Item = &'a Body>,
@@ -1108,6 +1161,13 @@ pub fn refresh<'a>(
     let mut jobs = vec![];
     for b in bodies {
         let g = &b.grid;
+        let still = |o: &Shape| {
+            let same = o.grid.dims == g.dims && g.rev == o.grid.rev && g.soot == o.grid.soot;
+            same && o.busy.is_empty() && !o.wait.contains(&true)
+        };
+        if seen.get(&b.id).is_some_and(still) {
+            continue;
+        }
         let list = blocks(g);
         let fresh = seen.get(&b.id).is_none_or(|o| o.grid.dims != g.dims);
         let o = seen.entry(b.id).or_insert_with(|| Shape {
@@ -1149,7 +1209,7 @@ pub fn refresh<'a>(
                 block: k,
                 glass: false,
                 mesh: None,
-                less: [None, None, None],
+                less: default(),
                 twin,
                 copy: true,
             }));
@@ -1162,7 +1222,9 @@ pub fn refresh<'a>(
             let id = b.id;
             let make = move |g: &Grid, glass| {
                 let mesh = region(g, glass, lo, hi);
-                let less = mesh.as_ref().filter(|_| !glass).map_or([None, None, None], |m| super::thin::thin(m, g.size));
+                let less = mesh.as_ref().filter(|_| !glass).map_or(default(), |m| thin(m, g.size));
+                // compatte da subito: quelle di una zona intera aspettano tutte insieme in memoria
+                let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
                 Fresh { id, block: k, glass, mesh, less, twin, copy: false }
             };
             if !fresh {
@@ -1216,8 +1278,11 @@ mod tests {
             let Some(m) = m else { return vec![] };
             let get = |a| m.attribute(a).unwrap().as_float3().unwrap().to_vec();
             let (p, n) = (get(Mesh::ATTRIBUTE_POSITION), get(Mesh::ATTRIBUTE_NORMAL));
-            p.iter()
-                .zip(n)
+            // angolo per angolo: quali facce usano lo stesso vertice non conta
+            m.indices()
+                .unwrap()
+                .iter()
+                .map(|i| (p[i], n[i]))
                 .map(|(p, n)| std::array::from_fn(|k| if k < 3 { p[k] * 2e3 } else { n[k - 3] * 50.0 }.round() as i32))
                 .collect()
         };
@@ -1331,5 +1396,38 @@ mod tests {
         println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
+    }
+}
+#[cfg(test)]
+mod conti {
+    use super::*;
+    use crate::view::thin::LESS;
+
+    /// Triangoli e memoria delle superfici di un nido intero, a ogni distanza.
+    #[test]
+    #[ignore]
+    fn misura_nido() {
+        let mut w = crate::sim::World::new(1);
+        w.clear();
+        w.spawn_nest(crate::sim::nest::Kind::Womb, Vec3::ZERO, Vec3::Z);
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(TaskPool::default);
+        let t = std::time::Instant::now();
+        let fresh = refresh(w.bodies(), &mut default(), &mut default(), 0.0, pool);
+        println!("NIDO superfici fatte in {:.1} s", t.elapsed().as_secs_f32());
+        let mut tris = [0; LESS + 1];
+        let mut bytes = 0;
+        for f in fresh {
+            let Some(m) = f.mesh else { continue };
+            let mut last = 0;
+            for (k, m) in std::iter::once(Some(m)).chain(f.less).enumerate() {
+                if let Some(m) = m {
+                    last = m.indices().unwrap().len() / 3;
+                    let wide = if matches!(m.indices(), Some(Indices::U16(_))) { 2 } else { 4 };
+                    bytes += m.get_vertex_buffer_size() + last * 3 * wide;
+                }
+                tris[k] += last;
+            }
+        }
+        println!("NIDO triangoli per distanza {tris:?}, memoria {:.0} MB", bytes as f32 / 1e6);
     }
 }

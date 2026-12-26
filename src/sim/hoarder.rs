@@ -1890,6 +1890,8 @@ impl World {
     }
 
     pub(super) fn blaze_hoard(&mut self, out: &mut Out) -> Vec<(u32, Vec<Vec3>)> {
-        self.hoard.iter_mut().flat_map(|h| h.blaze(DT * 6.0, &mut self.rng, out)).collect()
+        let t = self.tick;
+        let now = self.hoard.iter_mut().filter(|h| super::turn(h.id, t));
+        now.flat_map(|h| h.blaze(DT * 6.0, &mut self.rng, out)).collect()
     }
 }

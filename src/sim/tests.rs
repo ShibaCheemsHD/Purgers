@@ -3251,10 +3251,15 @@ fn misura_trenta_nemici() {
             let t = std::time::Instant::now();
             w.step(&[i]);
             all.push(t.elapsed().as_secs_f32() * 1e3);
+            // al ritmo vero del gioco: crolli e strade si calcolano intanto altrove, e andando più in fretta li si aspetta
+            std::thread::sleep(std::time::Duration::from_secs_f32(DT).saturating_sub(t.elapsed()));
             w.ev.clear();
             most = most.max(w.pack.len() + w.fleas.len() + w.hoard.len());
         }
         let mean = all.iter().sum::<f32>() / all.len() as f32;
+        let mut worst: Vec<_> = all.iter().copied().enumerate().collect();
+        worst.sort_by(|a, b| b.1.total_cmp(&a.1));
+        println!("PEGGIORI passo e ms: {:.1?}", &worst[..4]);
         all.sort_by(f32::total_cmp);
         println!(
             "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
@@ -3604,4 +3609,74 @@ fn caldaia_lo_sfiato_in_rosso_rompe_il_cerchio() {
     println!("MUNIZIONI sfiato: di 8 scorticati attorno ne restano {cold} a freddo, {hot} in rosso");
     assert_eq!(cold, 8);
     assert!(hot <= 3, "ne restano {hot}");
+}
+
+/// Un mucchio non fa da scudo a chi gli sta dietro, e non ferma la mira di un miracolo.
+#[test]
+fn la_carne_non_fa_da_scudo() {
+    let mut w = World::new(1);
+    w.clear();
+    w.players[0].pos = Vec3::ZERO;
+    w.spawn_flayed(vec3(0.0, 0.0, -8.0), 0.0, Mode::Dummy);
+    let leg = w.pack[0].bodies().map(|b| b.grid.clone()).max_by_key(|g| g.count).unwrap();
+    let (pool, c) = (w.pack[0].pool, w.pack[0].center());
+    let from = Vec3::Y * 1.62;
+    let d = (c - from).normalize();
+    let aim = Input { aim: true, arm: Arm::Slug, ray_o: from, ray_d: d, ..idle() };
+    // il tempo di impugnare l'arma
+    (0..30).for_each(|_| w.step(&[aim]));
+    // proprio sulla linea di tiro, ferma a mezz'aria
+    let pose = Pose::from_parts(from + d * 5.0, bevy::math::Quat::IDENTITY);
+    w.spawn_chunk(leg, pose, Vec3::ZERO, Vec3::ZERO, 2);
+    let whole = w.chunks[0].body.grid.count;
+    w.step(&[Input { fire: true, ..aim }]);
+    assert!(w.pack[0].pool < pool, "il colpo si è fermato sulla carne morta");
+    assert!(w.chunks.iter().map(|c| c.body.grid.count).max().unwrap() < whole, "la carne morta non si strappa");
+}
+
+/// I pezzi di carne caduti nello stesso punto fanno un mucchio, che poi sta fermo e non costa più niente.
+#[test]
+fn la_carne_si_ammucchia() {
+    let mut w = World::new(1);
+    w.clear();
+    w.spawn_flayed(vec3(30.0, 0.0, 30.0), 0.0, Mode::Dummy);
+    let parts: Vec<_> = w.pack[0].bodies().map(|b| b.grid.clone()).filter(|g| !gore::tips(g, g.main()).is_empty()).collect();
+    w.pack.clear();
+    let (mut worst, mut sum) = (0.0f32, 0.0);
+    for k in 0..780usize {
+        if k < 360 && k % 6 == 0 {
+            let a = k as f32 * 0.7;
+            let at = vec3(a.cos() * 0.3, 2.5, a.sin() * 0.3 - 6.0);
+            let turn = bevy::math::Quat::from_rotation_y(a) * bevy::math::Quat::from_rotation_x(a * 1.7);
+            let pose = Pose::from_parts(at, turn);
+            w.spawn_chunk(parts[k / 6 % parts.len()].clone(), pose, Vec3::NEG_Y, Vec3::ZERO, 2);
+        }
+        let t = std::time::Instant::now();
+        w.step(&[idle()]);
+        let ms = t.elapsed().as_secs_f32() * 1e3;
+        (worst, sum) = (worst.max(if k > 0 { ms } else { 0.0 }), sum + ms);
+        w.ev.clear();
+    }
+    let ys: Vec<f32> = w.chunks.iter().map(|c| c.body.pose.translation.y - w.soil.at(c.body.pose.translation)).collect();
+    let high = ys.iter().copied().fold(0.0, f32::max);
+    let awake = w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping()).count();
+    // quanti cubetti stanno dentro un altro pezzo
+    let (mut inside, mut all) = (0, 0);
+    for (k, c) in w.chunks.iter().enumerate() {
+        for i in c.body.grid.solid().step_by(37) {
+            let p = c.body.pose.transform_point(c.body.grid.center(c.body.grid.cell_of(i)));
+            all += 1;
+            inside += w.chunks.iter().enumerate().any(|(j, o)| {
+                let g = &o.body.grid;
+                let q = ((o.body.pose.inverse_transform_point(p) - g.origin) / g.size).floor().as_ivec3();
+                j != k && g.get(q) != 0
+            }) as i32;
+        }
+    }
+    let wide: f32 = w.chunks.iter().map(|c| (c.body.pose.translation - vec3(0.0, 0.0, -6.0)).with_y(0.0).length()).sum::<f32>() / ys.len() as f32;
+    println!("MUCCHIO dentro un altro {inside} su {all}, distanza media dal centro {wide:.2}");
+    println!("MUCCHIO {} pezzi, il più alto {high:.2} m, svegli {awake}, passo medio {:.2} ms, peggiore {worst:.1}", ys.len(), sum / 780.0);
+    // senza urti tra pezzi erano 2064 su 2415, e il più alto a 23 cm
+    assert!(high > 0.38 && inside * 10 < all * 3, "la carne si compenetra: {high}, {inside} su {all}");
+    assert!(awake * 3 <= ys.len(), "{awake} pezzi non si fermano mai");
 }
