@@ -211,7 +211,7 @@ fn spoke(a: f32) -> Vec3 {
 
 /// Quanti possono attaccare insieme, su `n` che lo sanno: scorticati e pulci si dividono gli stessi posti.
 pub fn budget(n: usize) -> usize {
-    (1 + n / 5).min(7) + (n.saturating_sub(30) / 16).min(6)
+    (1 + n / 5).min(8) + (n.saturating_sub(30) / 10).min(12)
 }
 impl super::Player {
     /// A terra, o appena rialzato e ancora senza fiato.
@@ -220,7 +220,7 @@ impl super::Player {
     }
 }
 /// Quanti scorticati saltano addosso nello stesso momento.
-const LEAPS: usize = 2;
+const LEAPS: usize = 3;
 /// Chi gioca è a terra, o si è appena rialzato, e non può difendersi: la folla gli si stringe attorno, ma lo mordono in pochi.
 fn mercy(places: usize, down: bool) -> usize {
     if down { (places / 3).max(1) } else { places }
@@ -549,7 +549,7 @@ impl World {
             let p = &self.players[who];
             let (c, v, face, hp) = (p.pos, flat(p.vel), view(p), p.hp);
             let busy = p.kit.busy();
-            // due salti insieme si schivano, cinque no
+            // tre salti insieme si schivano, sei no
             let queue = self.pack.iter().filter(|f| f.leaping()).count() >= LEAPS;
             let mut ring: Vec<usize> = vec![];
             for i in 0..self.pack.len() {
