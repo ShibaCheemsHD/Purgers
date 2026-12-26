@@ -189,7 +189,11 @@ pub fn from_args() -> Option<Script> {
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
-        "schermate" => (0..SHEETS.len() as u32).map(|k| 58 + 20 * k).collect(),
+        "schermate" => {
+            // l'ultimo è il rapporto: si aspetta che i numeri finiscano di salire
+            let last = SHEETS.len() as u32 - 1;
+            (0..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
+        },
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
