@@ -63,32 +63,33 @@ fn ramp(from: usize, x: f32, y: f32, wide: f32) -> Way {
 impl Kind {
     pub fn plan(self) -> Plan {
         match self {
-            // otto stanze attorno a una caverna: largo quasi trecento metri, una ventina di secondi solo per la sala
+            // otto stanze attorno a una caverna: largo più di trecento metri, stanze da orda
             Kind::Womb => Plan {
                 rooms: vec![
-                    under(0.0, 0.0, 26.0, 11.5, 7),
-                    room(-61.0, -17.0, 17.0, 8.0),
-                    room(-95.0, 15.0, 14.0, 5.0),
-                    under(-24.0, -53.0, 14.0, 8.5, 3),
-                    room(60.0, 16.0, 18.0, 8.0),
-                    under(97.0, -15.0, 14.0, 6.0, 3),
-                    room(8.0, 53.0, 14.0, 6.5),
-                    room(31.0, -58.0, 15.0, 9.5),
+                    under(0.0, 0.0, 33.0, 12.0, 8),
+                    room(-73.0, -20.0, 23.0, 8.0),
+                    room(-115.0, 17.0, 19.0, 5.0),
+                    under(-29.0, -66.0, 18.5, 8.5, 3),
+                    room(73.0, 19.0, 24.0, 8.0),
+                    under(118.0, -18.0, 18.5, 6.0, 3),
+                    room(10.0, 65.0, 19.0, 6.5),
+                    room(38.0, -71.0, 21.0, 9.5),
                 ],
                 ways: vec![
-                    ramp(6, 15.0, 94.0, 10.0),
-                    way(0, 1, 9.0, true),
-                    way(1, 2, 8.5, false),
-                    way(1, 3, 8.0, true),
-                    way(3, 0, 8.0, true),
-                    way(0, 4, 9.0, true),
-                    way(4, 5, 8.5, false),
-                    way(0, 6, 9.5, false),
-                    way(6, 4, 8.0, false),
-                    way(3, 7, 8.0, false),
-                    way(7, 0, 8.5, true),
-                    ramp(2, -124.0, 34.0, 9.0),
-                    ramp(5, 129.0, -34.0, 9.0),
+                    ramp(6, 18.0, 114.0, 13.0),
+                    way(0, 1, 11.5, true),
+                    way(1, 2, 12.0, false),
+                    // le due strettoie: lì un branco arriva in fila, e chi si ritira ha sempre un'altra strada
+                    way(1, 3, 6.5, true),
+                    way(3, 0, 11.0, true),
+                    way(0, 4, 11.5, true),
+                    way(4, 5, 11.5, false),
+                    way(0, 6, 13.0, false),
+                    way(6, 4, 6.5, false),
+                    way(3, 7, 11.0, false),
+                    way(7, 0, 11.0, true),
+                    ramp(2, -148.0, 39.0, 12.0),
+                    ramp(5, 155.0, -40.0, 12.0),
                 ],
                 throats: vec![
                     (0, 284.0, GREAT),
@@ -109,9 +110,9 @@ impl Kind {
                 ],
                 free: vec![],
                 hills: vec![
-                    (vec2(-42.0, 32.0), 19.0, 4.5),
-                    (vec2(84.0, 48.0), 15.0, 3.6),
-                    (vec2(-66.0, -52.0), 17.0, 4.0),
+                    (vec2(-52.0, 40.0), 19.0, 4.5),
+                    (vec2(100.0, 59.0), 15.0, 3.6),
+                    (vec2(-82.0, -66.0), 17.0, 4.0),
                 ],
                 spin: 0.0,
             },
@@ -119,15 +120,15 @@ impl Kind {
             Kind::Ossuary => Plan {
                 rooms: vec![
                     room(0.0, -2.0, 23.0, 0.0),
-                    room(40.0, 8.0, 17.0, 0.0),
-                    room(-40.0, -10.0, 17.0, 0.0),
-                    room(-8.0, -52.0, 16.0, 0.0),
+                    room(46.0, 9.0, 22.0, 0.0),
+                    room(-46.0, -11.0, 22.0, 0.0),
+                    room(-9.0, -60.0, 21.0, 0.0),
                 ],
                 ways: vec![
                     Way { from: 0, to: End::Out(vec2(0.0, 48.0)), wide: 9.0, lid: false },
-                    way(0, 1, 9.0, false),
-                    way(0, 2, 9.0, false),
-                    way(0, 3, 9.0, false),
+                    way(0, 1, 12.0, false),
+                    way(0, 2, 12.0, false),
+                    way(0, 3, 12.0, false),
                 ],
                 throats: vec![
                     (1, 55.0, PLAIN),
@@ -143,11 +144,11 @@ impl Kind {
                     (vec2(15.5, -7.0), vec2(-1.0, 0.2), SMALL),
                 ],
                 hills: vec![
-                    (vec2(0.0, -4.0), 76.0, 3.4),
-                    (vec2(62.0, -18.0), 13.0, 4.2),
-                    (vec2(-62.0, 13.0), 14.0, 4.8),
-                    (vec2(-27.0, 34.0), 11.0, 3.2),
-                    (vec2(29.0, -36.0), 12.0, 3.8),
+                    (vec2(0.0, -8.0), 86.0, 3.4),
+                    (vec2(74.0, -20.0), 13.0, 4.2),
+                    (vec2(-74.0, 17.0), 14.0, 4.8),
+                    (vec2(-29.0, 36.0), 11.0, 3.2),
+                    (vec2(32.0, -41.0), 12.0, 3.8),
                     (vec2(31.0, 38.0), 10.0, 2.8),
                 ],
                 spin: 0.0,
@@ -155,18 +156,19 @@ impl Kind {
             // una caverna sola molto grande, con due stanze di lato e un pozzo in fondo
             Kind::Crypt => Plan {
                 rooms: vec![
-                    under(0.0, 0.0, 27.0, 12.0, 8),
-                    under(-59.0, -22.0, 15.0, 9.0, 3),
-                    room(49.0, -38.0, 17.0, 9.0),
-                    room(-29.0, -63.0, 14.0, 10.5),
+                    under(0.0, 0.0, 34.0, 12.5, 8),
+                    under(-70.0, -26.0, 19.5, 9.0, 3),
+                    room(58.0, -45.0, 23.0, 9.0),
+                    room(-34.0, -75.0, 19.0, 10.5),
                 ],
                 ways: vec![
-                    ramp(0, 0.0, 66.0, 10.5),
-                    way(0, 1, 8.5, true),
-                    way(0, 2, 9.0, false),
-                    way(1, 3, 8.0, false),
-                    way(3, 0, 8.0, true),
-                    ramp(2, 79.0, -70.0, 9.0),
+                    ramp(0, 0.0, 79.0, 13.0),
+                    way(0, 1, 11.5, true),
+                    way(0, 2, 12.5, false),
+                    // la strettoia: in fila, con la sala grande come seconda uscita
+                    way(1, 3, 6.5, false),
+                    way(3, 0, 11.0, true),
+                    ramp(2, 93.0, -83.0, 12.0),
                 ],
                 throats: vec![
                     (0, 285.0, GREAT),
@@ -181,7 +183,7 @@ impl Kind {
                     (3, 260.0, PLAIN),
                 ],
                 free: vec![],
-                hills: vec![(vec2(38.0, 26.0), 17.0, 4.2), (vec2(-42.0, 24.0), 15.0, 3.4)],
+                hills: vec![(vec2(47.0, 31.0), 17.0, 4.2), (vec2(-51.0, 29.0), 15.0, 3.4)],
                 spin: 0.0,
             },
         }

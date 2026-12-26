@@ -4,6 +4,7 @@ use super::load::{Baked, Job, News, Order};
 use super::opts::{self, Do, Opts};
 use super::sheet::{Row, Track, pick};
 use super::{Look, View, prova};
+use crate::sim::deck::{self, Wonder};
 use crate::sim::depot::{self, Stop};
 use crate::sim::miracle::{Element, Piece};
 use crate::sim::nest::Kind;
@@ -35,6 +36,9 @@ pub enum Sheet {
     Report,
     /// Il banco dei miracoli, il tavolo con la zona, la rastrelliera.
     Altar,
+    /// Tutti i miracoli insieme, e la pagina di `Flow::card`.
+    Wonders,
+    Wonder,
     Table,
     Rack,
 }
@@ -63,6 +67,9 @@ pub enum Act {
     Element(Element),
     Tie(bool),
     Piece(Piece),
+    /// Apre la pagina di un miracolo; lo mette nel posto `k`.
+    Card(Wonder),
+    Mount(usize),
     /// Al tavolo: un'altra zona.
     Reroll,
 }
@@ -112,6 +119,8 @@ pub struct Flow {
     drag: Option<usize>,
     /// Il posto che si prepara al banco: 0 e 1 gli elementi, poi le quattro cartucce.
     pub slot: usize,
+    /// Il miracolo di cui si guarda la pagina.
+    pub card: Wonder,
     /// Si è già usata una postazione del deposito.
     pub toured: bool,
     pub tally: Option<Tally>,
@@ -148,6 +157,7 @@ impl Flow {
             bind: None,
             drag: None,
             slot: 2,
+            card: Wonder::Hand,
             toured: false,
             tally: None,
             block: scripted,
@@ -169,6 +179,11 @@ impl Flow {
     pub fn open(&mut self, s: Sheet) {
         (self.sheet, self.pick, self.dirty) = (s, 0, true);
         (self.acts, self.bind, self.drag) = (vec![], None, None);
+    }
+    /// Torna all'elenco dei miracoli, su quello che si stava guardando.
+    fn wonders(&mut self) {
+        self.open(Sheet::Wonders);
+        self.pick = self.card as usize;
     }
     pub fn choose(&mut self, seed: u32) {
         (self.job, self.baked, self.picked) = (None, None, 0.0);
@@ -254,7 +269,8 @@ pub fn run(
         }
         Sheet::Sure(Ask::Reset) if esc => flow.open(Sheet::Options),
         Sheet::Sure(_) if esc => flow.open(Sheet::Pause),
-        Sheet::Altar | Sheet::Table | Sheet::Rack if esc || hand => {
+        Sheet::Wonder if esc => flow.wonders(),
+        Sheet::Altar | Sheet::Wonders | Sheet::Table | Sheet::Rack if esc || hand => {
             opts.save();
             flow.sheet = Sheet::None;
         }
@@ -327,6 +343,13 @@ pub fn run(
             chosen = Some((act, -1));
         }
     }
+    // ai miracoli i numeri mettono subito quello che si guarda nel posto con quel numero
+    if matches!(flow.sheet, Sheet::Wonders | Sheet::Wonder) {
+        let all = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
+        if let Some(k) = all.into_iter().position(|k| keys.just_pressed(k)) {
+            chosen = Some((Act::Mount(k), 1));
+        }
+    }
     if let Some((act, by)) = chosen {
         let at = look.cam.translation;
         view.pending.push(Ev::Sound(Snd::Metal, at, 0.35));
@@ -372,7 +395,8 @@ pub fn run(
             Act::Back => {
                 opts.save();
                 match flow.sheet {
-                    Sheet::Altar | Sheet::Table | Sheet::Rack => flow.sheet = Sheet::None,
+                    Sheet::Altar | Sheet::Wonders | Sheet::Table | Sheet::Rack => flow.sheet = Sheet::None,
+                    Sheet::Wonder => flow.wonders(),
                     Sheet::Sure(Ask::Reset) => flow.open(Sheet::Options),
                     Sheet::Sure(_) => flow.open(Sheet::Pause),
                     _ => flow.open(flow.from),
@@ -388,6 +412,21 @@ pub fn run(
                 pick(&mut opts.set, flow.slot, act);
                 flow.dirty = true;
             }
+            Act::Card(w) => {
+                // sfogliando da una pagina all'altra resta scelta la stessa voce
+                let pick = if flow.sheet == Sheet::Wonder { flow.pick } else { 0 };
+                flow.card = w;
+                flow.open(Sheet::Wonder);
+                (flow.pick, flow.dirty) = (pick, true);
+            }
+            Act::Mount(k) => {
+                let w = match flow.acts.get(flow.pick) {
+                    Some(Act::Card(w)) if flow.sheet == Sheet::Wonders => *w,
+                    _ => flow.card,
+                };
+                opts.deck.put(k, w);
+                flow.dirty = true;
+            }
             Act::Reroll => {
                 flow.choose(next_seed(flow.zone.seed));
                 flow.dirty = true;
@@ -401,7 +440,7 @@ pub fn run(
         // ciò che si è trovato nel turno prima non resta
         view.sim.players[0].halo.set = opts.set;
     }
-    if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Altar | Sheet::Rack) {
+    if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Altar | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
         flow.picked += dt;
         // la zona si costruisce mentre si gira per il deposito
         if flow.picked > 1.0 && flow.job.is_none() && flow.baked.is_none() && !flow.block {
@@ -416,7 +455,7 @@ pub fn run(
                     view.pending.push(Ev::Sound(Snd::Wood, depot::stop(Stop::Map), 0.8));
                 }
                 Some(Stop::Altar) => {
-                    flow.open(Sheet::Altar);
+                    flow.open(if deck::LIVE { Sheet::Wonders } else { Sheet::Altar });
                     (flow.t, flow.toured) = (0.0, true);
                     view.pending.push(Ev::Sound(Snd::Metal, depot::stop(Stop::Altar), 0.8));
                 }

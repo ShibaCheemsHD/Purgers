@@ -1,4 +1,5 @@
 //! Le opzioni di chi gioca, salvate in un file di testo accanto al gioco.
+use crate::sim::deck::Deck;
 use crate::sim::miracle::Loadout;
 use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
@@ -105,6 +106,8 @@ pub struct Opts {
     pub list: [i32; LIST.len()],
     pub keys: [KeyCode; DOS],
     pub set: Loadout,
+    /// I quattro miracoli giganti scelti al banco.
+    pub deck: Deck,
     /// Un bit per ogni suggerimento già seguito.
     pub tips: u32,
 }
@@ -183,11 +186,12 @@ fn at(key: &str) -> usize {
 
 /// Nomi nel file delle righe che non sono voci.
 const ROUNDS: &str = "miracoli";
+const DECK: &str = "mazzo";
 const TIPS: &str = "letti";
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { list: std::array::from_fn(|k| LIST[k].usual), keys: KEYS.map(|k| k.3), set: Loadout::default(), tips: 0 }
+        Opts { list: std::array::from_fn(|k| LIST[k].usual), keys: KEYS.map(|k| k.3), set: Loadout::default(), deck: Deck::default(), tips: 0 }
     }
 }
 fn file() -> Option<PathBuf> {
@@ -202,6 +206,7 @@ impl Opts {
             let (k, v) = (k.trim(), v.trim());
             match k {
                 ROUNDS => o.set = Loadout::load(v).unwrap_or_default(),
+                DECK => o.deck = Deck::load(v).unwrap_or_default(),
                 TIPS => o.tips = v.parse().unwrap_or(0),
                 _ => {}
             }
@@ -223,7 +228,8 @@ impl Opts {
     fn write(&self) -> String {
         let list = LIST.iter().zip(self.list).map(|(e, v)| format!("{} = {v}\n", e.key));
         let keys = KEYS.iter().zip(self.keys).map(|(e, k)| format!("{} = {}\n", e.1, name(k)));
-        let rest = [format!("{ROUNDS} = {}\n", self.set.save()), format!("{TIPS} = {}\n", self.tips)];
+        let set = [(ROUNDS, self.set.save()), (DECK, self.deck.save()), (TIPS, self.tips.to_string())];
+        let rest = set.map(|(k, v)| format!("{k} = {v}\n"));
         list.chain(keys).chain(rest).collect()
     }
     /// Le voci in una riga sola, per il registro delle prestazioni.

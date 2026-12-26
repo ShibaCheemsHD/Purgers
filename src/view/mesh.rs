@@ -846,7 +846,7 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
 pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<Mesh> {
     let mut b = Buf::default();
     let far = size * 0.5;
-    let mut quad = |x0: f32, z0: f32, x1: f32, z1: f32| {
+    let quad = |b: &mut Buf, x0: f32, z0: f32, x1: f32, z1: f32| {
         let k = b.pos.len() as u32;
         for (x, z) in [(x0, z0), (x0, z1), (x1, z1), (x1, z0)] {
             b.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
@@ -854,22 +854,25 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<M
         b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| k + i));
     };
     if soil.flat() {
-        quad(-far, -far, far, far);
+        quad(&mut b, -far, -far, far, far);
         return b.mesh().into_iter().collect();
     }
-    quad(-far, -far, far, -HALF);
-    quad(-far, HALF, far, far);
-    quad(-far, -HALF, -HALF, HALF);
-    quad(HALF, -HALF, far, HALF);
+    quad(&mut b, -far, -far, far, -HALF);
+    quad(&mut b, -far, HALF, far, far);
+    quad(&mut b, -far, -HALF, -HALF, HALF);
+    quad(&mut b, HALF, -HALF, far, HALF);
     const N: usize = 16;
     let side = N as f32 * GRAIN;
     let tiles = (HALF * 2.0 / side) as usize;
     let mut rough = vec![];
+    let zone = |r: &(f32, f32)| ((r.0 / ZONE).floor() as i32, (r.1 / ZONE).floor() as i32);
+    // anche i riquadri piatti stanno divisi a zone: da lontano se ne nasconde una alla volta
+    let mut plain: std::collections::BTreeMap<(i32, i32), Buf> = default();
     for t in 0..tiles * tiles {
         let (x, z) = ((t % tiles) as f32 * side - HALF, (t / tiles) as f32 * side - HALF);
         let at = |i: usize, k: usize| soil.on(vec3(x + i as f32 * GRAIN, 0.0, z + k as f32 * GRAIN));
         if (0..(N + 1) * (N + 1)).all(|k| at(k % (N + 1), k / (N + 1)).y.abs() < 1e-4) {
-            quad(x, z, x + side, z + side);
+            quad(plain.entry(zone(&(x, z))).or_default(), x, z, x + side, z + side);
         } else {
             rough.push((x, z));
         }
@@ -887,7 +890,6 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<M
         let deep = r + (f - r) * flesh;
         (p - soil.normal(p) * deep * wall, wall, flesh, deep)
     };
-    let zone = |r: &(f32, f32)| ((r.0 / ZONE).floor() as i32, (r.1 / ZONE).floor() as i32);
     rough.sort_by_key(zone);
     let made: Vec<Buf> = std::thread::scope(|s| {
         let jobs: Vec<_> = rough
@@ -945,7 +947,8 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<M
             .collect();
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
-    std::iter::once(b).chain(made).filter_map(Buf::mesh).collect()
+    // per primo ciò che sta fuori dalla griglia: è grande quanto tutto, e si disegna sempre
+    std::iter::once(b).chain(plain.into_values()).chain(made).filter_map(Buf::mesh).collect()
 }
 /// Lato di una zona di terreno, in metri.
 const ZONE: f32 = 48.0;
