@@ -18,6 +18,7 @@ mod miracle;
 mod motion;
 mod nest;
 mod opts;
+mod otre;
 mod pace;
 mod plow;
 pub mod prova;
@@ -102,6 +103,8 @@ struct Part {
     coat: Coat,
     /// Quale versione si vede: da lontano una più leggera.
     level: usize,
+    /// Il centro del pezzo quando è stata messa al suo posto.
+    home: Vec3,
 }
 impl Part {
     /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
@@ -157,6 +160,9 @@ pub struct Look {
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
     orda: Option<Vec3>,
+    orda_way: Option<Vec3>,
+    orda_from: u32,
+    eye: Option<Vec3>,
     recoil: f32,
     trauma: f32,
     jump: bool,
@@ -259,6 +265,9 @@ impl Plugin for ViewPlugin {
             sink: 0.0,
             fixed: None,
             orda: None,
+            orda_way: None,
+            orda_from: 0,
+            eye: None,
             recoil: 0.0,
             trauma: 0.0,
             jump: false,
@@ -284,6 +293,7 @@ impl Plugin for ViewPlugin {
                 rite::setup,
                 nest::setup,
                 supply::setup,
+                otre::setup,
                 plow::setup,
                 miracle::setup,
                 sound::setup,
@@ -304,7 +314,7 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
+                (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, burst::weave).chain(),
                 style::outline,
@@ -758,14 +768,21 @@ fn sync(
         };
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
-        let small = thin::small(view.shapes[&f.id].size());
+        let (small, home) = (thin::small(view.shapes[&f.id].size()), view.shapes[&f.id].home());
         match (coat, s.parts.get_mut(&key)) {
             (Some(m), Some(p)) => {
                 p.coat = m;
                 p.wear(&mut cmd, small);
+                // chi cambia taglia può avere il centro altrove
+                if p.home != home {
+                    p.home = home;
+                    let at = Transform::from_translation(-home);
+                    cmd.entity(p.e).insert(at);
+                    p.shade.iter().for_each(|e| _ = cmd.entity(*e).insert(at));
+                }
             }
             (Some(coat), None) => {
-                let at = Transform::from_translation(-view.shapes[&f.id].home());
+                let at = Transform::from_translation(-home);
                 let e = cmd.spawn((at, NotShadowCaster, ChildOf(s.root))).id();
                 let shade = (!f.glass).then(|| {
                     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
@@ -778,7 +795,7 @@ fn sync(
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;
-                let p = Part { e, shade, coat, level: 0 };
+                let p = Part { e, shade, coat, level: 0, home };
                 p.wear(&mut cmd, small);
                 s.parts.insert(key, p);
             }

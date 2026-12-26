@@ -541,9 +541,22 @@ fn wait(w: &mut World, max: f32, done: impl Fn(&World) -> bool) -> f32 {
 
 #[test]
 fn pulci_circondano_e_mordono() {
-    let mut w = swarm(10);
+    let w = swarm(10);
     w.fleas.iter().for_each(|f| assert!(f.bodies().all(|b| b.grid.components().len() == 1), "frammenti sciolti"));
     println!("cubetti della pulce: {:?}", w.fleas[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
+    // il carattere dipende dal numero di nascita: si guarda la media di otto sciami, non un caso solo
+    let all: Vec<[f32; 3]> = (0..8).map(|_| ring()).collect();
+    let mean = |i: usize| all.iter().map(|a| a[i]).sum::<f32>() / all.len() as f32;
+    let (gap, near, hp) = (mean(0), mean(1), mean(2));
+    println!("SCIAME: varco medio {gap:.0} gradi, distanza media {near:.1}, vita {hp:.0} {all:.0?}");
+    assert!(gap < 110.0, "non lo circondano");
+    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
+    assert!((4.0..8.0).contains(&near), "distanza media {near}");
+    assert!(all.iter().all(|a| a[2] < 100.0), "nessuna si butta");
+}
+/// Dieci pulci attorno a chi sta fermo: varco più largo in gradi, distanza, vita dopo dodici secondi.
+fn ring() -> [f32; 3] {
+    let mut w = swarm(10);
     let (mut gap_sum, mut near) = (0.0, 0.0);
     for k in 0..12 * 60 {
         w.calm = 9.0; // niente rito
@@ -558,15 +571,7 @@ fn pulci_circondano_e_mordono() {
             near += w.fleas.iter().map(|f| f.pos.distance(p)).sum::<f32>() / a.len() as f32 / 420.0;
         }
     }
-    println!(
-        "SCIAME: varco medio {:.0} gradi, distanza media {near:.1}, vita {:.0}",
-        gap_sum.to_degrees(),
-        w.players[0].hp
-    );
-    assert!(gap_sum.to_degrees() < 110.0, "non lo circondano");
-    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
-    assert!((4.0..8.0).contains(&near), "distanza media {near}");
-    assert!(w.players[0].hp < 100.0, "nessuna si butta");
+    [gap_sum.to_degrees(), near, w.players[0].hp]
 }
 
 #[test]
@@ -766,7 +771,8 @@ fn junkyard(at: Vec3, player: Vec3) -> World {
 fn rigattiere_si_fa_la_corazza() {
     let mut w = junkyard(vec3(-3.0, 0.0, -6.2), vec3(1.0, 0.0, 14.0));
     assert_eq!(w.hoard[0].load(), 0);
-    let mut last = 0;
+    // appena finito può già scagliarne uno: conta quanti ne ha avuti addosso
+    let (mut last, mut most) = (0, 0);
     let t0 = w.time;
     while w.hoard[0].seeking && w.time - t0 < 60.0 {
         w.step(&[idle()]);
@@ -776,11 +782,12 @@ fn rigattiere_si_fa_la_corazza() {
         }
         if h.load() != last {
             last = h.load();
+            most = most.max(last);
             println!("RIGATT {:.1} s: {last} pezzi, in {:.1}", w.time - t0, h.pos);
         }
     }
     println!("RIGATT corazzato dopo {:.1} s con {last} pezzi: {:?}", w.time - t0, labels(&w));
-    assert!(last >= 18, "{last}, {:?} {:?} {:?}", w.hoard[0].act, w.hoard[0].loot, w.hoard[0].pos);
+    assert!(most >= 18, "{most}, {:?} {:?} {:?}", w.hoard[0].act, w.hoard[0].loot, w.hoard[0].pos);
     let kinds: std::collections::BTreeSet<u8> =
         (0..hoarder::SPOTS).filter_map(|k| w.hoard[0].slab(k)).map(|s| s.body.grid.main()).collect();
     println!("RIGATT materie addosso {kinds:?}");
@@ -2927,7 +2934,8 @@ mod testa {
     }
 
     /// La richiesta di Marco: mai tutti addosso insieme, e nello stesso momento ognuno fa una cosa sua.
-    fn siege(flayed: usize, fleas: usize, turn: bool) {
+    /// Quante volte in un minuto feriscono chi gioca.
+    fn siege(flayed: usize, fleas: usize, turn: bool) -> usize {
         let mut w = herd(flayed, fleas, -6.0);
         w.pack.iter_mut().for_each(|f| f.alarm());
         let (secs, mut most, mut sum, mut varied, mut hits) = (60, 0, 0, 0, 0);
@@ -2977,14 +2985,15 @@ mod testa {
         );
         // un impulsivo colpito può aggiungersi: qui nessuno spara
         assert!(most <= mind::budget(flayed + fleas), "{most}");
-        assert!(hits > 3, "non attaccano mai");
+        assert!(hits > if flayed + fleas > 1 { 3 } else { 0 }, "non attaccano mai");
         if flayed + fleas > 3 {
             assert!(varied as f32 / looks > 0.7, "fanno tutti la stessa cosa");
         }
+        hits
     }
     #[test]
     fn testa_assedio_folla() {
-        siege(6, 24, false)
+        siege(6, 24, false);
     }
     /// Centinaia: attaccano in tanti ma non tutti, e la massa sta dietro in file che si riempiono da sole.
     #[test]
@@ -3026,7 +3035,10 @@ mod testa {
     }
     #[test]
     fn testa_assedio_uno() {
-        siege(1, 0, false)
+        // uno solo può essere timido: conta come si comportano in tanti, uno per volta
+        let hits = (0..10).map(|_| siege(1, 0, false)).sum::<usize>() as f32 / 10.0;
+        println!("PESO in media {hits:.1} ferite al minuto");
+        assert!(hits > 5.0, "{hits}");
     }
     #[test]
     fn testa_assedio_scorticati() {
@@ -3034,15 +3046,15 @@ mod testa {
     }
     #[test]
     fn testa_assedio_scorticati_girando() {
-        siege(5, 0, true)
+        siege(5, 0, true);
     }
     #[test]
     fn testa_assedio_pulci() {
-        siege(0, 9, true)
+        siege(0, 9, true);
     }
     #[test]
     fn testa_assedio_misto() {
-        siege(4, 8, true)
+        siege(4, 8, true);
     }
 
     #[test]
@@ -3328,6 +3340,8 @@ mod folla {
                 .iter()
                 .map(|f| (true, f.id, f.center()))
                 .chain(w.fleas.iter().map(|f| (false, f.id, f.center())));
+            // oltre la foschia non vede nemmeno lui
+            let foes = foes.filter(|n| n.2.distance(eye) < 36.0);
             let near = foes.min_by(|a, b| a.2.distance(eye).total_cmp(&b.2.distance(eye)));
             let close = near.filter(|n| n.2.distance(eye) < 2.6);
             if self.on.and_then(find).is_none()
@@ -3370,7 +3384,11 @@ mod folla {
     }
 
     fn fight(flayed: usize, fleas: usize, seed: u64, good: bool) {
-        let mut w = horde(flayed, fleas, seed);
+        battle(horde(flayed, fleas, seed), "SCONTRO", seed, good, 1);
+    }
+    /// Fino all'ultimo nemico. `limit`: quante volte chi gioca può cadere prima che sia troppo.
+    fn battle(mut w: World, name: &str, seed: u64, good: bool, limit: usize) {
+        let (flayed, fleas) = (w.pack.len(), w.fleas.len());
         w.pack.iter_mut().for_each(|f| f.alarm());
         let mut hand = Hand::new(good);
         let (mut lost, mut low, mut t, mut hot, mut worst) = (0.0, 100.0f32, 0.0f32, 0, 0.0f32);
@@ -3418,14 +3436,14 @@ mod folla {
         }
         let n = t / DT;
         println!(
-            "SCONTRO {flayed}+{fleas} bravo {good} seme {seed}: {t:.0} s, restano {}, danno {lost:.0}, morti {deaths}, vita minima {low:.0}, colpi {spare}, attaccano {:.1} (max {most}), entro 9 m {:.1}, passo peggiore {worst:.1} ms",
+            "{name} {flayed}+{fleas} bravo {good} seme {seed}: {t:.0} s, restano {}, danno {lost:.0}, morti {deaths}, vita minima {low:.0}, colpi {spare}, attaccano {:.1} (max {most}), entro 9 m {:.1}, passo peggiore {worst:.1} ms",
             w.pack.len() + w.fleas.len(),
             hot as f32 / n,
             near / n
         );
         check(&w);
         assert!(w.pack.is_empty() && w.fleas.is_empty(), "non si finiscono mai");
-        assert!(deaths <= 1, "troppo duro per un gruppo solo");
+        assert!(deaths <= limit, "troppo duro");
     }
     /// Un minuto come l'attesa del montacarichi: ondate da ogni parte, che sanno già dove andare.
     fn waves(seed: u64, good: bool) -> (f32, usize) {
@@ -3436,10 +3454,11 @@ mod folla {
             w.calm = 9.0;
             let alive = w.pack.len() + w.fleas.len();
             (most, sum) = (most.max(alive), sum + alive);
-            if n % 540 == 0 && alive < 30 {
+            if n % (super::super::shift::SIEGE.1 * 60.0) as i32 == 0 && alive < super::super::shift::SIEGE.0 {
                 let a = dice.f() * 6.28;
                 let at = w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * 42.0;
-                w.party(at, 3, 9, super::super::mind::Mind::awake());
+                let many = super::super::shift::SQUAD;
+                w.gather_at(at, many.0, many.1, super::super::mind::Mind::awake());
             }
             let inp = hand.play(&w, n as f32 * DT);
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
@@ -3458,23 +3477,146 @@ mod folla {
         check(&w);
         (lost, deaths)
     }
+    /// Sei prove insieme, una per seme.
+    fn side<T: Send>(f: impl Fn(u64) -> T + Sync) -> Vec<T> {
+        std::thread::scope(|s| {
+            let f = &f;
+            let all: Vec<_> = (1..7).map(|k| s.spawn(move || f(k))).collect();
+            all.into_iter().map(|j| j.join().unwrap()).collect()
+        })
+    }
+    /// Le pattuglie più grosse della mappa.
+    #[test]
+    fn folla_scontro_70() {
+        side(|s| fight(14, 56, s / 2 + 1, s % 2 == 0));
+    }
+    /// Una pattuglia davanti e l'orda di un otre alle spalle.
+    #[test]
+    fn folla_due_lati() {
+        side(|s| {
+            let mut w = horde(14, 56, s);
+            for i in 0..super::super::otre::HORDE.0 + super::super::otre::HORDE.1 {
+                let at = w.berth(vec3(6.0, 0.0, 44.0), i);
+                if i < super::super::otre::HORDE.0 {
+                    w.spawn_flayed(at, 0.0, Mode::Fight);
+                    w.pack.last_mut().unwrap().mind = super::super::mind::Mind::sent();
+                } else {
+                    let k = w.spawn_flea(at, 0.0, Mode::Fight);
+                    w.fleas[k].mind = super::super::mind::Mind::sent();
+                }
+            }
+            battle(w, "DUE LATI", s, s % 2 == 0, 3);
+        });
+    }
+    /// L'orda che esce dal nido: il grosso davanti, due ali che aggirano.
+    #[test]
+    fn folla_orda_avvisata() {
+        side(|s| {
+            let mut w = horde(0, 0, s);
+            let (big, small) = super::super::otre::HORDE;
+            let all = big + small;
+            for i in 0..all {
+                let at = w.berth(vec3(0.0, 0.0, -55.0), i);
+                let mind = super::super::otre::part(i, Vec3::Z, 20.0);
+                if i * big / all != (i + 1) * big / all {
+                    w.spawn_flayed(at, 0.0, Mode::Fight);
+                    w.pack.last_mut().unwrap().mind = mind;
+                } else {
+                    let k = w.spawn_flea(at, 0.0, Mode::Fight);
+                    w.fleas[k].mind = mind;
+                }
+            }
+            w.close = 20.0;
+            battle(w, "ORDA", s, s % 2 == 0, 4);
+        });
+    }
+    /// La stessa orda, ma chiamata davvero, su una mappa con nidi, buche e pendii.
+    #[test]
+    fn folla_orda_vera() {
+        let spots: Vec<(usize, f32)> = (0..3).flat_map(|k| [0.6, 2.7].map(|a| (k, a))).collect();
+        let side = std::thread::available_parallelism().map_or(2, |n| n.get()).min(3);
+        for few in spots.chunks(side) {
+            std::thread::scope(|s| {
+                for &(k, a) in few {
+                    s.spawn(move || real(k, a));
+                }
+            });
+        }
+    }
+    /// Il nido `k` avvisato, con chi gioca a una quarantina di metri dal bordo, dalla parte `a`.
+    fn real(k: usize, a: f32) {
+        let mut w = World::range(Mode::Dummy, 1);
+        w.pack.clear();
+        w.fleas.clear();
+        w.hoard.clear();
+        let hive = w.nests[k].at;
+        // la prima direzione da `a` in poi che resta dentro la mappa e fuori dagli altri nidi
+        let at = (0..24)
+            .find_map(|i| {
+                let d = vec3((a + i as f32 * 0.26).sin(), 0.0, (a + i as f32 * 0.26).cos());
+                let p = (0..90).map(|r| hive + d * r as f32 * 2.0).find(|p| w.nests[k].inside(*p) < -44.0)?;
+                let free = w.nests.iter().all(|n| n.inside(p) < -30.0) && p.abs().max_element() < ARENA - 25.0;
+                free.then_some(p)
+            })
+            .expect("un posto");
+        w.players[0].pos = w.soil.on(at);
+        let mut out = Out::default();
+        w.answer(hive, &mut out);
+        let until = w.close;
+        let (mut hand, mut lost, mut deaths, mut most, mut t) = (Hand::new(false), 0.0, 0, 0, 0.0f32);
+        let mut line = vec![];
+        while t < 90.0 && (t < 3.0 || w.pack.len() + w.fleas.len() > 0) {
+            w.calm = 9.0;
+            let inp = Input { mv: Vec2::ZERO, ..hand.play(&w, t) };
+            let hp = w.players[0].hp;
+            w.step(&[inp]);
+            t += DT;
+            let p = &mut w.players[0];
+            lost += (hp - p.hp).max(0.0);
+            if p.hp <= 1.5 {
+                (deaths, p.hp) = (deaths + 1, 100.0);
+            }
+            let c = p.pos;
+            let far: Vec<f32> =
+                w.pack.iter().map(|f| f.pos.distance(c)).chain(w.fleas.iter().map(|f| f.pos.distance(c))).collect();
+            let near = |r: f32| far.iter().filter(|d| **d < r).count();
+            most = most.max(near(15.0));
+            if (t / DT) as u32 % 240 == 0 {
+                line.push(format!("{t:.0}s {}/{}/{}/{}", near(15.0), near(30.0), near(50.0), far.len()));
+            }
+        }
+        println!(
+            "VERA nido {k} da {a}: si chiude a {until:.0} s, danno {lost:.0}, morti {deaths}, insieme entro 15 m {most}, restano {} | entro 15/30/50/vivi: {}",
+            w.pack.len() + w.fleas.len(),
+            line.join(" ")
+        );
+        // arrivano insieme e fanno male; nessuno, o quasi, resta incastrato all'uscita
+        assert!(most >= 18 && lost > 30.0, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
+        let c = w.players[0].pos;
+        let stuck = w.pack.iter().filter(|f| f.pos.distance(c) > 100.0).count();
+        assert!(stuck <= 2, "nido {k} da {a}: {stuck} incastrati");
+    }
     #[test]
     fn folla_ondate() {
-        let (lost, deaths) = (1..7).map(|s| waves(s, s % 2 == 0)).fold((0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        // tre giri da sei: da un caso all'altro cambia troppo per fidarsi di pochi
+        let all: Vec<_> = (0..3).flat_map(|k| side(|s| waves(s + 6 * k, s % 2 == 0))).collect();
+        let n = all.len() as f32;
+        let (lost, deaths) = all.iter().fold((0.0, 0.0), |a, b| (a.0 + b.0 / n, a.1 + b.1 as f32 / n));
+        println!("ONDATE media: danno {lost:.0}, morti {deaths:.2}");
         // il minuto più duro della partita: deve fare paura, ma si deve poter reggere anche senza miracoli
-        assert!((200.0..1800.0).contains(&lost) && deaths <= 8, "danno {lost}, morti {deaths}");
+        assert!((35.0..300.0).contains(&lost) && deaths <= 1.35, "danno {lost}, morti {deaths}");
     }
     #[test]
     fn folla_scontro_12() {
-        (1..7).for_each(|s| fight(3, 9, s / 2 + 1, s % 2 == 0));
+        side(|s| fight(3, 9, s / 2 + 1, s % 2 == 0));
     }
     #[test]
     fn folla_scontro_20() {
-        (1..7).for_each(|s| fight(4, 16, s / 2 + 1, s % 2 == 0));
+        side(|s| fight(4, 16, s / 2 + 1, s % 2 == 0));
     }
     #[test]
     fn folla_scontro_30() {
-        (1..7).for_each(|s| fight(6, 24, s / 2 + 1, s % 2 == 0));
+        side(|s| fight(6, 24, s / 2 + 1, s % 2 == 0));
     }
     #[test]
     fn folla_peso() {
@@ -3609,6 +3751,171 @@ fn caldaia_lo_sfiato_in_rosso_rompe_il_cerchio() {
     println!("MUNIZIONI sfiato: di 8 scorticati attorno ne restano {cold} a freddo, {hot} in rosso");
     assert_eq!(cold, 8);
     assert!(hot <= 3, "ne restano {hot}");
+}
+
+// ---------------------------------------------------------------------- l'otre
+
+mod otri {
+    use super::super::otre::{Act, BUSY};
+    use super::super::shift::Zone;
+    use super::super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn field() -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = vec3(0.0, 0.0, 8.0);
+        w
+    }
+    fn still() -> Input {
+        Input::default()
+    }
+    /// Va avanti finché il primo otre non fa `ok`, al massimo `secs`.
+    fn until(w: &mut World, secs: f32, inp: Input, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            w.step(&[inp]);
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.otri.first().map(|o| (o.act, o.pos, o.t)));
+        t
+    }
+
+    #[test]
+    fn otre_stringe_i_cerchi_e_poi_si_gonfia() {
+        let mut w = field();
+        w.spawn_otre(vec3(0.0, 0.0, -10.0), Mode::Fight);
+        until(&mut w, 2.0, still(), |w| w.otri[0].awake());
+        let me = w.players[0].pos;
+        let mut far = vec![];
+        let mut turned = 0.0;
+        let mut was = w.otri[0].pos - me;
+        let mut t = 0.0;
+        while matches!(w.otri[0].act, Act::Buzz(_)) && t < 40.0 {
+            w.step(&[still()]);
+            t += DT;
+            let d = w.otri[0].pos - me;
+            turned += (was.z.atan2(was.x) - d.z.atan2(d.x) + 9.42478).rem_euclid(6.28318) - 3.14159;
+            was = d;
+            far.push(d.with_y(0.0).length());
+        }
+        let n = far.len();
+        let mean = |r: &[f32]| r.iter().sum::<f32>() / r.len() as f32;
+        let quarters: Vec<f32> = (0..4).map(|q| mean(&far[n * q / 4..n * (q + 1) / 4])).collect();
+        println!("OTRE {t:.1} s di cerchi, giri {:.1}, distanze {quarters:.1?}", turned.abs() / 6.28);
+        assert!((8.0..22.0).contains(&t) && turned.abs() > 2.0 * 6.28, "deve girargli attorno: {t} {turned}");
+        assert!(quarters.windows(2).all(|q| q[1] < q[0] - 0.4), "ogni giro più stretto: {quarters:?}");
+        assert!(w.otri[0].act == Act::Swell);
+    }
+    #[test]
+    fn otre_bomba_si_schiva_o_fa_male() {
+        // senza nidi si butta addosso: chi resta fermo lo prende, chi scatta via no
+        for dodge in [false, true] {
+            let mut w = field();
+            w.spawn_otre(vec3(0.0, 0.0, -6.0), Mode::Fight);
+            until(&mut w, 30.0, still(), |w| matches!(w.otri[0].act, Act::Dive(_)));
+            assert!(w.otri[0].full > 0.9 && w.players[0].hp == 100.0);
+            let mv = if dodge { bevy::math::Vec2::new(1.0, 0.0) } else { bevy::math::Vec2::ZERO };
+            until(&mut w, 3.0, Input { mv, dash: dodge, ..still() }, |w| w.otri.is_empty());
+            let hp = w.players[0].hp;
+            println!("BOMBA schiva {dodge}: vita {hp}");
+            assert!(if dodge { hp > 85.0 } else { (30.0..75.0).contains(&hp) }, "schiva {dodge}: vita {hp}");
+        }
+    }
+    #[test]
+    fn otre_bomba_abbattuta_scoppia_fra_i_suoi() {
+        let mut w = field();
+        w.spawn_otre(vec3(0.0, 0.0, -6.0), Mode::Fight);
+        until(&mut w, 30.0, still(), |w| matches!(w.otri[0].act, Act::Swell) && w.otri[0].t > 1.0);
+        let at = w.soil.on(w.otri[0].pos + (w.otri[0].pos - w.players[0].pos).with_y(0.0));
+        w.otri[0].pos = at + Vec3::Y * 1.2;
+        for i in 0..6 {
+            let a = i as f32;
+            w.spawn_flea(at + vec3(a.cos(), 0.0, a.sin()), 0.0, Mode::Fight);
+        }
+        let mut out = Out::default();
+        w.prick(|_| Some((1.0, Vec3::Y)), &mut out);
+        (0..30).for_each(|_| w.step(&[still()]));
+        assert!(w.otri.is_empty() && w.fleas.len() <= 2, "restano {} pulci", w.fleas.len());
+    }
+    #[test]
+    fn otre_mai_troppi_insieme() {
+        let mut w = field();
+        (0..6).for_each(|i| w.spawn_otre(vec3(i as f32 * 3.0 - 8.0, 0.0, -8.0), Mode::Fight));
+        for _ in 0..60 * 30 {
+            w.step(&[still()]);
+            w.players[0].hp = 100.0;
+            assert!(w.otri.iter().filter(|o| o.awake()).count() <= BUSY);
+        }
+    }
+    #[test]
+    fn otre_cade_con_pochi_colpi() {
+        for (arm, most) in [(Arm::Boiler, 4), (Arm::Punch, 1)] {
+            let mut w = field();
+            w.spawn_otre(vec3(0.0, 0.0, 0.0), Mode::Dummy);
+            (0..60).for_each(|_| w.step(&[Input { arm, ..still() }]));
+            let (mut n, mut t) = (0, 0);
+            while !w.otri.is_empty() && t < 600 {
+                let (eye, c) = (w.players[0].pos + Vec3::Y * 1.62, w.otri[0].center());
+                let d = (c - eye).normalize();
+                let load = |w: &World| (w.players[0].kit.tank, w.players[0].kit.drum);
+                let was = load(&w);
+                w.step(&[Input { arm, fire: t % 40 < 38, ray_o: eye, ray_d: d, yaw: (-d.x).atan2(-d.z), pitch: d.y.asin(), ..still() }]);
+                n += (was != load(&w)) as u32;
+                t += 1;
+            }
+            println!("OTRE {arm:?}: {n} colpi");
+            assert!(w.otri.is_empty() && n <= most, "{arm:?}: {n} colpi");
+        }
+    }
+    /// In una zona vera: se arriva al nido parte l'orda e raggiunge chi gioca, se cade per strada non succede niente.
+    #[test]
+    fn otre_avvisa_il_nido() {
+        let mut w = World::shift(Zone::roll(3), 1, &AtomicBool::new(false)).unwrap();
+        let quiet = |w: &mut World| {
+            w.pack.clear();
+            w.fleas.clear();
+            w.hoard.clear();
+            w.otri.clear();
+            w.shift.as_mut().unwrap().bands.clear();
+        };
+        quiet(&mut w);
+        (0..60 * 6).for_each(|_| w.step(&[still()]));
+        quiet(&mut w);
+        for shot in [true, false] {
+            let me = w.players[0].pos;
+            w.spawn_otre(me + vec3(7.0, 0.0, 3.0), Mode::Fight);
+            let buzz = until(&mut w, 40.0, still(), |w| matches!(w.otri[0].act, Act::Flee(_)));
+            (0..60).for_each(|_| w.step(&[still()]));
+            if shot {
+                let mut out = Out::default();
+                w.prick(|_| Some((1.0, Vec3::Y)), &mut out);
+                (0..60 * 5).for_each(|_| w.step(&[still()]));
+                assert!(w.otri.is_empty() && w.stirred == 0 && w.pack.len() + w.fleas.len() == 0);
+                continue;
+            }
+            let fly = until(&mut w, 40.0, still(), |w| w.stirred == 1);
+            until(&mut w, 5.0, still(), |w| w.due.is_empty());
+            let gap = |p: Vec3| p.distance(w.players[0].pos);
+            let born: Vec<f32> = w.pack.iter().map(|f| gap(f.pos)).chain(w.fleas.iter().map(|f| gap(f.pos))).collect();
+            let first = born.iter().copied().fold(f32::MAX, f32::min);
+            assert!(born.len() > 75 && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
+            let mut met = vec![0; 5];
+            for t in 0..60 * 75 {
+                w.step(&[still()]);
+                w.players[0].hp = 100.0;
+                if t % 900 == 899 {
+                    let me = w.players[0].pos;
+                    let all = w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos));
+                    met[t / 900] = all.filter(|p| p.distance(me) < 45.0).count();
+                }
+            }
+            println!("ORDA cerchi {buzz:.0} s, volo {fly:.0} s, nati {} da {first:.0} m, entro 45 m ogni 15 s {met:?}", born.len());
+            assert!(met.iter().any(|n| *n > 40), "l'orda si perde per strada: {met:?}");
+        }
+    }
 }
 
 /// Un mucchio non fa da scudo a chi gli sta dietro, e non ferma la mira di un miracolo.
