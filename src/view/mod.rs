@@ -100,6 +100,8 @@ struct Part {
     coat: Coat,
     /// Quale versione si vede: da lontano una più leggera.
     level: usize,
+    /// Il centro del pezzo quando è stata messa al suo posto.
+    home: Vec3,
 }
 impl Part {
     /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
@@ -756,14 +758,21 @@ fn sync(
         };
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
-        let small = thin::small(view.shapes[&f.id].size());
+        let (small, home) = (thin::small(view.shapes[&f.id].size()), view.shapes[&f.id].home());
         match (coat, s.parts.get_mut(&key)) {
             (Some(m), Some(p)) => {
                 p.coat = m;
                 p.wear(&mut cmd, small);
+                // chi cambia taglia può avere il centro altrove
+                if p.home != home {
+                    p.home = home;
+                    let at = Transform::from_translation(-home);
+                    cmd.entity(p.e).insert(at);
+                    p.shade.iter().for_each(|e| _ = cmd.entity(*e).insert(at));
+                }
             }
             (Some(coat), None) => {
-                let at = Transform::from_translation(-view.shapes[&f.id].home());
+                let at = Transform::from_translation(-home);
                 let e = cmd.spawn((at, NotShadowCaster, ChildOf(s.root))).id();
                 let shade = (!f.glass).then(|| {
                     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
@@ -776,7 +785,7 @@ fn sync(
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;
-                let p = Part { e, shade, coat, level: 0 };
+                let p = Part { e, shade, coat, level: 0, home };
                 p.wear(&mut cmd, small);
                 s.parts.insert(key, p);
             }

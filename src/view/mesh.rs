@@ -1178,7 +1178,21 @@ pub fn refresh<'a>(
             time,
         });
         if fresh {
+            // chi cambia taglia riparte da qui: senza, sembrerebbe nuovo a ogni fotogramma. I blocchi in più spariscono
             o.busy.clear();
+            let gone = (list.len()..o.wait.len()).flat_map(|k| [(k, false), (k, true)]);
+            out.extend(gone.map(|(block, glass)| Fresh {
+                id: b.id,
+                block,
+                glass,
+                mesh: None,
+                less: default(),
+                twin: None,
+                copy: false,
+            }));
+            if o.grid.dims != g.dims {
+                (o.grid, o.time) = (Arc::new(g.clone()), time);
+            }
         }
         let turn = &o.turn;
         o.busy.retain_mut(|(k, t, task)| match check_ready(task) {
@@ -1396,6 +1410,22 @@ mod tests {
         println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
+    }
+
+    /// Un pezzo che cambia taglia si rifà una volta sola, e dei blocchi che non ha più non resta niente.
+    #[test]
+    fn chi_cambia_taglia_si_rifa_una_volta() {
+        let cube = |n: f32| Grid::sculpt(Vec3::splat(-n), Vec3::splat(n), 0.1, |_| (mat::FLESH, -0.1));
+        let (mut seen, mut known) = (default(), default());
+        let mut b = Body::new(1, cube(2.0), rapier3d::prelude::Pose::identity());
+        let mut turn = |b: &Body| refresh(std::iter::once(b), &mut seen, &mut known, 0.0, &TaskPool::new());
+        let many = blocks(&b.grid).len();
+        turn(&b);
+        assert!(turn(&b).is_empty());
+        b.grid = cube(0.5);
+        let gone = turn(&b).iter().filter(|f| f.mesh.is_none() && !f.glass).count();
+        assert!(gone >= many - blocks(&b.grid).len(), "{gone} di {many}");
+        assert!(turn(&b).is_empty(), "si rifà a ogni fotogramma");
     }
 }
 #[cfg(test)]
