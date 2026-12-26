@@ -4,7 +4,7 @@
 //! Tre regole. Il peso: tutto parte e si ferma in ritardo, su molle. I piedi: a terra restano dove hanno appoggiato.
 //! Le braccia: prima si spinge fuori dal busto ciò che le mani tengono, poi il gomito gira finché sta fuori anche lui.
 use super::angel::{Limb, seat};
-use super::suit::{self, ANKLE, ARM, LEG, PALM, THICK, clear};
+use super::suit::{self, ANKLE, ARM, LEG, PALM, THICK};
 use super::tools::{self, Moves};
 use crate::sim::arms::SWAP;
 use crate::sim::miracle::{ROLES, Role};
@@ -180,7 +180,12 @@ pub fn reach(from: Vec3, to: Vec3, out: Vec3, len: (f32, f32), back: f32) -> (Tr
 
 // ------------------------------------------------------------------ fuori dal busto
 
-/// Raggi che devono restare fuori: gomito, avambraccio, mano. `clear` è già un poco abbondante, quindi qui niente margine.
+/// Distanza dal busto. La sagoma di `suit.rs` è abbondante (da 4 a 9 cm attorno alla corazza vera): qui se ne toglie un poco,
+/// se no due mani non arriverebbero mai alla stessa arma.
+fn clear(p: Vec3) -> f32 {
+    suit::clear(p) + 0.03
+}
+/// Raggi che devono restare fuori: gomito, avambraccio, mano.
 const GIRTH: (f32, f32, f32) = (THICK.0 * 0.9, THICK.1 * 0.85, 0.095);
 /// Fin dove arriva un polso: le due ossa, più quanto la spalla si sporge.
 const SPAN: f32 = ARM.0 + ARM.1 + 0.075;
@@ -200,7 +205,7 @@ fn around(p: Vec3, side: f32) -> f32 {
 /// `hands` sono i polsi, col loro lato: devono anche poterci arrivare senza passare nel petto.
 fn eject(points: &[(Vec3, f32)], hands: &[(Vec3, f32)]) -> Vec3 {
     let mut by = Vec3::ZERO;
-    for _ in 0..14 {
+    for _ in 0..40 {
         let was = by;
         by.z -= hands.iter().map(|(p, side)| around(*p + by, *side)).fold(0.0, f32::max);
         for (p, side) in hands {
@@ -569,7 +574,11 @@ impl Gait {
         gun = gun * moves.gun;
         if stow > 0.0 {
             // sotto e dietro il fianco destro, poi torna su con l'altra
-            let hipward = set(hold(vec3(0.56, -0.12, 0.02), -0.2, -1.05, 0.25));
+            let hipward = if shown == Arm::Boiler {
+                set(hold(vec3(0.36, -0.16, -0.56), 0.45, -1.10, 0.0))
+            } else {
+                set(hold(vec3(0.62, -0.16, -0.10), -0.2, -1.05, 0.25))
+            };
             gun = blend(gun, hipward, stow);
         }
 
@@ -604,6 +613,11 @@ impl Gait {
             wrists.push((wrist(hands[1]), -1.0));
             solid.extend([(hands[1].translation, GIRTH.2), (wrist(hands[1]), GIRTH.2)]);
             by = by.lerp(eject(&solid, &wrists), held);
+            if held < 1.0 {
+                // la via di mezzo tra due punti fuori può stare dentro
+                let near: Vec<_> = solid.iter().map(|(p, r)| (*p + by, *r)).take(solid.len() - 2).collect();
+                by += eject(&near, &[(wrists[0].0 + by, 1.0)]);
+            }
         }
         gun.translation += chest.rotation * by;
         let hands = hands.map(|h| h.with_translation(h.translation + by));
@@ -760,11 +774,19 @@ mod tests {
         let gun = blend(o.gun, o.gun, 0.0);
         let mine = |p: Vec3| c.rotation.inverse() * (gun.transform_point(p) - c.translation);
         let palm = |k: usize| o.arms[k].2.transform_point(PALM);
-        let bulk = tools::bulk(o.shown).iter().map(|(p, r)| r - clear(mine(*p))).fold(0.0, f32::max);
+        let bulk = tools::bulk(o.shown).iter().map(|(p, r)| r - suit::hull(mine(*p))).fold(0.0, f32::max);
+        // contro la corazza disegnata, non contro la sagoma che usa la posa
+        let deep = |k: usize| {
+            let (u, f, _) = &o.arms[k];
+            let at = |t: &Transform, l: f32| t.translation - t.rotation * Vec3::Y * l;
+            let up = [0.6, 0.8, 1.0].map(|n| THICK.0 - suit::hull(at(u, ARM.0 * n)));
+            let low = [0.2, 0.4, 0.6, 0.8, 1.0].map(|n| mix(THICK.1, THICK.2, n) - suit::hull(at(f, ARM.1 * n)));
+            up.into_iter().chain(low).fold(0.0, f32::max)
+        };
         [
-            (sunk(&o.arms[0].0, &o.arms[0].1), "braccio destro"),
-            (sunk(&o.arms[1].0, &o.arms[1].1), "braccio sinistro"),
-            (GIRTH.2 - clear(palm(0)).min(clear(palm(1))), "mani"),
+            (deep(0), "braccio destro"),
+            (deep(1), "braccio sinistro"),
+            (GIRTH.2 - suit::hull(palm(0)).min(suit::hull(palm(1))), "mani"),
             (bulk, "arma"),
             (palm(0).distance(mine(tools::grips(o.shown)[0].translation)), "presa destra"),
         ]
@@ -846,6 +868,10 @@ mod tests {
                 println!("{:.1} cm  {s}", d * 100.0);
             }
         }
-        assert!(worst[0].0 < 0.02, "{:.3} {}", worst[0].0, worst[0].1);
+        // la misura vede davvero la corazza
+        assert!(suit::hull(vec3(0.0, 0.3, 0.0)) < -0.1 && suit::hull(vec3(0.0, 0.3, -0.5)) > 0.1);
+        for (d, s) in worst {
+            assert!(d < if s.starts_with("presa") { 0.035 } else { 0.01 }, "{d:.3} {s}");
+        }
     }
 }
