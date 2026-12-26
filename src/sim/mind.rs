@@ -68,6 +68,10 @@ pub struct Mind {
     sent: bool,
     /// Accerchia: da che parte di chi gioca deve mettersi, come angolo, e quando si stringe tutti insieme.
     wing: Option<(f32, f32)>,
+    /// Sta girando al largo: per adesso la strada più corta non gli interessa.
+    pub aside: bool,
+    /// Fa parte di un'orda: non perde mai le tracce.
+    horde: bool,
     /// Sospetto, 0..1: a uno ha capito.
     pub hunch: f32,
     /// Ferito in questo passo: sa subito da dove.
@@ -136,9 +140,9 @@ impl Mind {
     /// Come `sent`, ma prima si mette al largo all'angolo `a` attorno a chi gioca, e aspetta lì fino a `until`:
     /// l'orda si chiude tutta insieme, da ogni parte.
     pub fn wing(a: f32, until: f32) -> Mind {
-        Mind { wing: Some((wrap(a), until)), ..Mind::sent() }
+        Mind { wing: Some((wrap(a), until)), horde: true, ..Mind::sent() }
     }
-    /// Dove sta chi aggira `c`. Se chi gioca gli va incontro arretra nella foschia; se se lo trova addosso, attacca.
+    /// Dove deve stare chi aggira `c`. Se chi gioca gli va incontro arretra nella foschia; se se lo trova addosso, attacca.
     fn skirt(&mut self, at: Vec3, c: Vec3, time: f32) -> Option<Vec3> {
         let (to, until) = self.wing?;
         let d = flat(at - c);
@@ -149,7 +153,11 @@ impl Mind {
             self.slot = to;
             return None;
         }
-        let a = if d.length() < WIDE + 6.0 { angle(d) + turn.clamp(-0.45, 0.45) } else { to };
+        // ancora lontano: la strada più breve, come tutti
+        if d.length() > WIDE + 12.0 {
+            return Some(c);
+        }
+        let a = angle(d) + turn.clamp(-0.45, 0.45);
         // chi è arrivato non sta fermo: va e viene al limite della vista
         let deep = temper((at.x * 7.0 + at.z * 13.0) as i32 as u32 & 3);
         Some(c + spoke(a + 0.10 * (time * 0.8 + to * 5.0).sin()) * (WIDE + 4.0 * deep))
@@ -215,7 +223,7 @@ pub fn tide(n: usize) -> f32 {
 const BRAVE: usize = 4;
 
 /// A che distanza l'orda gli gira attorno: appena oltre la foschia, dove si intravede e basta.
-const WIDE: f32 = 42.0;
+const WIDE: f32 = 52.0;
 
 /// Secondi di furia da quando l'orda si chiude.
 const FURY: f32 = 16.0;
@@ -320,7 +328,7 @@ impl World {
             let facing = d < CLOSE || m.aware() || face.dot(to / d.max(0.01)) > 0.2;
             m.seen = there && facing && d < SIGHT && self.sees(at + Vec3::Y * high, p.pos + Vec3::Y * 1.3);
         }
-        m.sent &= d > 30.0;
+        m.sent &= d > 30.0 || m.horde;
         if m.seen || m.sent {
             m.lost = 0.0;
         }
@@ -447,6 +455,24 @@ impl World {
         }
     }
 
+    /// Il prossimo passo di chi gira al largo: le strade note portano solo da chi gioca, qui si va a vista, scartando
+    /// da un lato o dall'altro finché c'è via libera.
+    fn round(&self, m: &mut Mind, at: Vec3, c: Vec3) -> Option<Vec3> {
+        m.aside = false;
+        let to = m.skirt(at, c, self.time)?;
+        if to == c {
+            return Some(c);
+        }
+        m.aside = true;
+        let d = flat(to - at);
+        let ahead = angle(d);
+        let long = d.length().min(12.0);
+        [0.0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]
+            .iter()
+            .map(|a| self.soil.on(at + spoke(ahead + a) * long))
+            .find(|p| self.paths.clear(at, *p))
+            .or(Some(at))
+    }
     /// L'orda di un nido si sta chiudendo: per qualche secondo attaccano in molti di più.
     fn raging(&self) -> bool {
         (0.0..FURY).contains(&(self.time - self.close))
@@ -596,6 +622,7 @@ impl World {
                 let near = self.paths.way(at, c, who);
                 let open = near == c;
                 let mut m = std::mem::take(&mut self.pack[i].mind);
+                let skirt = self.round(&mut m, at, c);
                 let f = &mut self.pack[i];
                 let d = flat(at - c);
                 let dist = d.length();
@@ -631,7 +658,6 @@ impl World {
                     m.turn(Mood::Stalk);
                     m.mull = 1.0;
                 }
-                let skirt = m.skirt(at, c, self.time);
                 if m.mood == Mood::Stalk {
                     m.mull -= DT;
                     if m.layer > 0 || skirt.is_some() {
@@ -728,7 +754,7 @@ impl World {
                     if let Some(s) = skirt {
                         (spot, pace) = (s, Some(TROT + RUSH));
                     }
-                    let way = if open { spot } else { near };
+                    let way = if open || skirt.is_some_and(|s| s != c) { spot } else { near };
                     let gap = flat(way - at).length();
                     let pace = pace.unwrap_or(if !open || gap > 5.0 || flees || m.pass > 0.0 || dist < m.ring - 1.5 {
                         // in tanti, da lontano, si buttano avanti di corsa
@@ -840,7 +866,7 @@ impl World {
                 let open = face.dot(d / dist.max(0.01)) < 0.4 || busy || hp < 45.0;
                 let sit = matches!(f.act, flea::Act::Sit);
                 let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
-                let skirt = m.skirt(at, c, self.time);
+                let skirt = self.round(&mut m, at, c);
                 if (m.layer > 0 || skirt.is_some()) && f.goal != Goal::Strike {
                     (m.plan, m.mull) = (Plan::Circle, m.mull.max(0.3));
                 }

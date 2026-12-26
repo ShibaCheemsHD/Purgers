@@ -1663,6 +1663,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let side = ahead.cross(Vec3::Y);
             let mut at = Transform::from_translation(p - ahead * 8.5 + side * 2.2 + Vec3::Y * 5.2);
             let mut look = look;
+            if f % 60 == 0 && f > 1200 {
+                let near = |r: f32| {
+                    let all = v.sim.pack.iter().map(|e| e.pos).chain(v.sim.fleas.iter().map(|e| e.pos));
+                    all.filter(|q| q.distance(p) < r).count()
+                };
+                println!("ORDA {f}: entro 12 m {}, 25 m {}, vivi {}, vita {:.0}", near(12.0), near(25.0), near(999.0), v.sim.players[0].hp);
+            }
             if f > 2000 {
                 // l'orda arriva da ogni parte: dall'alto, con chi gioca al centro
                 (at, look) = (Transform::from_translation(p - ahead * 10.5 + Vec3::Y * 8.5), p + ahead * 2.0);

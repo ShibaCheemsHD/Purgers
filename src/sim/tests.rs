@@ -2934,7 +2934,8 @@ mod testa {
     }
 
     /// La richiesta di Marco: mai tutti addosso insieme, e nello stesso momento ognuno fa una cosa sua.
-    fn siege(flayed: usize, fleas: usize, turn: bool) {
+    /// Quante volte in un minuto feriscono chi gioca.
+    fn siege(flayed: usize, fleas: usize, turn: bool) -> usize {
         let mut w = herd(flayed, fleas, -6.0);
         w.pack.iter_mut().for_each(|f| f.alarm());
         let (secs, mut most, mut sum, mut varied, mut hits) = (60, 0, 0, 0, 0);
@@ -2984,14 +2985,15 @@ mod testa {
         );
         // un impulsivo colpito può aggiungersi: qui nessuno spara
         assert!(most <= mind::budget(flayed + fleas), "{most}");
-        assert!(hits > 3, "non attaccano mai");
+        assert!(hits > if flayed + fleas > 1 { 3 } else { 0 }, "non attaccano mai");
         if flayed + fleas > 3 {
             assert!(varied as f32 / looks > 0.7, "fanno tutti la stessa cosa");
         }
+        hits
     }
     #[test]
     fn testa_assedio_folla() {
-        siege(6, 24, false)
+        siege(6, 24, false);
     }
     /// Centinaia: attaccano in tanti ma non tutti, e la massa sta dietro in file che si riempiono da sole.
     #[test]
@@ -3033,7 +3035,10 @@ mod testa {
     }
     #[test]
     fn testa_assedio_uno() {
-        siege(1, 0, false)
+        // uno solo può essere timido: conta come si comportano in tanti, uno per volta
+        let hits = (0..10).map(|_| siege(1, 0, false)).sum::<usize>() as f32 / 10.0;
+        println!("PESO in media {hits:.1} ferite al minuto");
+        assert!(hits > 5.0, "{hits}");
     }
     #[test]
     fn testa_assedio_scorticati() {
@@ -3041,15 +3046,15 @@ mod testa {
     }
     #[test]
     fn testa_assedio_scorticati_girando() {
-        siege(5, 0, true)
+        siege(5, 0, true);
     }
     #[test]
     fn testa_assedio_pulci() {
-        siege(0, 9, true)
+        siege(0, 9, true);
     }
     #[test]
     fn testa_assedio_misto() {
-        siege(4, 8, true)
+        siege(4, 8, true);
     }
 
     #[test]
@@ -3519,6 +3524,72 @@ mod folla {
             w.close = 20.0;
             battle(w, "ORDA", s, s % 2 == 0, 4);
         });
+    }
+    /// La stessa orda, ma chiamata davvero, su una mappa con nidi, buche e pendii.
+    #[test]
+    fn folla_orda_vera() {
+        let spots: Vec<(usize, f32)> = (0..3).flat_map(|k| [0.6, 2.7].map(|a| (k, a))).collect();
+        let side = std::thread::available_parallelism().map_or(2, |n| n.get()).min(3);
+        for few in spots.chunks(side) {
+            std::thread::scope(|s| {
+                for &(k, a) in few {
+                    s.spawn(move || real(k, a));
+                }
+            });
+        }
+    }
+    /// Il nido `k` avvisato, con chi gioca a una quarantina di metri dal bordo, dalla parte `a`.
+    fn real(k: usize, a: f32) {
+        let mut w = World::range(Mode::Dummy, 1);
+        w.pack.clear();
+        w.fleas.clear();
+        w.hoard.clear();
+        let hive = w.nests[k].at;
+        // la prima direzione da `a` in poi che resta dentro la mappa e fuori dagli altri nidi
+        let at = (0..24)
+            .find_map(|i| {
+                let d = vec3((a + i as f32 * 0.26).sin(), 0.0, (a + i as f32 * 0.26).cos());
+                let p = (0..90).map(|r| hive + d * r as f32 * 2.0).find(|p| w.nests[k].inside(*p) < -44.0)?;
+                let free = w.nests.iter().all(|n| n.inside(p) < -30.0) && p.abs().max_element() < ARENA - 25.0;
+                free.then_some(p)
+            })
+            .expect("un posto");
+        w.players[0].pos = w.soil.on(at);
+        let mut out = Out::default();
+        w.answer(hive, &mut out);
+        let until = w.close;
+        let (mut hand, mut lost, mut deaths, mut most, mut t) = (Hand::new(false), 0.0, 0, 0, 0.0f32);
+        let mut line = vec![];
+        while t < 90.0 && (t < 3.0 || w.pack.len() + w.fleas.len() > 0) {
+            w.calm = 9.0;
+            let inp = Input { mv: Vec2::ZERO, ..hand.play(&w, t) };
+            let hp = w.players[0].hp;
+            w.step(&[inp]);
+            t += DT;
+            let p = &mut w.players[0];
+            lost += (hp - p.hp).max(0.0);
+            if p.hp <= 1.5 {
+                (deaths, p.hp) = (deaths + 1, 100.0);
+            }
+            let c = p.pos;
+            let far: Vec<f32> =
+                w.pack.iter().map(|f| f.pos.distance(c)).chain(w.fleas.iter().map(|f| f.pos.distance(c))).collect();
+            let near = |r: f32| far.iter().filter(|d| **d < r).count();
+            most = most.max(near(15.0));
+            if (t / DT) as u32 % 240 == 0 {
+                line.push(format!("{t:.0}s {}/{}/{}/{}", near(15.0), near(30.0), near(50.0), far.len()));
+            }
+        }
+        println!(
+            "VERA nido {k} da {a}: si chiude a {until:.0} s, danno {lost:.0}, morti {deaths}, insieme entro 15 m {most}, restano {} | entro 15/30/50/vivi: {}",
+            w.pack.len() + w.fleas.len(),
+            line.join(" ")
+        );
+        // arrivano insieme e fanno male; nessuno, o quasi, resta incastrato all'uscita
+        assert!(most >= 18 && lost > 30.0, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
+        let c = w.players[0].pos;
+        let stuck = w.pack.iter().filter(|f| f.pos.distance(c) > 100.0).count();
+        assert!(stuck <= 2, "nido {k} da {a}: {stuck} incastrati");
     }
     #[test]
     fn folla_ondate() {

@@ -647,7 +647,7 @@ impl World {
             }
             // tra dentro e fuori di una buca si passa dalla rampa
             let way = if rival.is_some() { target } else { self.paths.way(f.pos, target, who) };
-            if way != target && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
+            if way != target && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
             if f.pos.distance(f.jam.0) > 1.2 || f.held() || !f.mind.aware() {
