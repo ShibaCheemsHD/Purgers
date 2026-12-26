@@ -1116,7 +1116,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
-    let near = s.frame < 5 || s.shots.iter().any(|k| (s.frame..s.frame + 6).contains(k));
+    // nei filmati ogni fotogramma in più costa secondi
+    let early = if s.name == "moto" { 2 } else { 6 };
+    let near = s.frame < 5 || s.shots.iter().any(|k| (s.frame..s.frame + early).contains(k));
     if cam.is_active != near {
         cam.is_active = near;
     }
