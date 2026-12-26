@@ -1,5 +1,6 @@
 //! Le opzioni di chi gioca, salvate in un file di testo accanto al gioco.
 use crate::sim::miracle::Loadout;
+use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, WindowMode};
 use std::path::PathBuf;
@@ -130,7 +131,7 @@ const fn entry(
 ) -> Entry {
     Entry { key, name, what, group, min: range.0, max: range.1, step: range.2, usual }
 }
-pub const LIST: [Entry; 14] = [
+pub const LIST: [Entry; 15] = [
     entry("mouse", "Sensibilità", "Quanto gira la visuale muovendo il mouse", "MOUSE", (1, 20, 1), 10),
     entry("mira", "Sensibilità in mira", "Lo stesso, mentre miri in prima persona", "MOUSE", (1, 20, 1), 10),
     entry("inverti", "Inverti su e giù", "Spingendo il mouse in avanti si guarda in basso", "MOUSE", (0, 1, 1), 0),
@@ -144,6 +145,14 @@ pub const LIST: [Entry; 14] = [
         "Toglie gli strappi dell'immagine, ma limita i fotogrammi",
         "SCHERMO",
         (0, 1, 1),
+        1,
+    ),
+    entry(
+        "dettaglio",
+        "Dettaglio",
+        "Abbassalo se il gioco va a scatti: ombre, bordi e cose lontane più semplici",
+        "SCHERMO",
+        (0, 2, 1),
         1,
     ),
     entry("ombre", "Ombre dei fari", "Spegnile se il gioco va a scatti", "SCHERMO", (0, 1, 1), 1),
@@ -269,6 +278,7 @@ impl Opts {
         match e.key {
             "visuale" => format!("{v}°"),
             "scritte" => format!("{v}%"),
+            "dettaglio" => ["basso", "medio", "alto"][v as usize].into(),
             "mirino" => ["osso", "azzurro", "verde", "rosa"][v as usize].into(),
             _ if e.max == 1 => if v == 1 { "sì" } else { "no" }.into(),
             _ => v.to_string(),
@@ -292,6 +302,10 @@ impl Opts {
     pub fn volume(&self) -> f32 {
         // l'orecchio sente a gradini, non in proporzione
         (self.get("volume") as f32 / 8.0).powi(2)
+    }
+    /// 0 basso, 1 medio, 2 alto.
+    pub fn detail(&self) -> usize {
+        self.get("dettaglio") as usize
     }
     pub fn shades(&self) -> bool {
         self.on("ombre")
@@ -318,6 +332,21 @@ impl Opts {
     }
     pub fn frames(&self) -> bool {
         self.on("fotogrammi")
+    }
+}
+
+/// Ombre e bordi seguono il dettaglio scelto. Il numero dei nemici mai: quello è il gioco.
+pub fn detail(
+    opts: Res<Opts>,
+    mut map: ResMut<DirectionalLightShadowMap>,
+    cam: Single<Entity, With<super::Cam>>,
+    mut cmd: Commands,
+    mut now: Local<Option<usize>>,
+) {
+    let k = opts.detail();
+    if now.replace(k) != Some(k) {
+        map.size = if k == 0 { 2048 } else { 4096 };
+        cmd.entity(*cam).insert(if k == 0 { Msaa::Sample2 } else { Msaa::Sample4 });
     }
 }
 

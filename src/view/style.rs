@@ -460,7 +460,7 @@ pub fn show(
     }
     for (mut s, t) in &mut spots {
         // un'ombra costa come ridisegnare la scena: solo i fari che si hanno davvero intorno
-        let on = opts.shades() && t.translation.distance(eye) < 38.0;
+        let on = opts.shades() && t.translation.distance(eye) < [20.0, 38.0, 38.0][opts.detail()];
         if s.shadow_maps_enabled != on {
             s.shadow_maps_enabled = on;
         }

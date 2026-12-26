@@ -40,21 +40,23 @@ pub fn level(now: usize, size: f32, d: f32) -> usize {
     steps.iter().enumerate().filter(|(k, s)| d > s.0 + if now > *k { -EDGE } else { EDGE }).count()
 }
 
-/// Le versioni ridotte di una superficie, ognuna ricavata da quella prima.
+/// Le versioni ridotte di una superficie. Quelle che toglierebbero poco non valgono la memoria che occupano.
 pub fn thin(m: &Mesh, size: f32) -> Less {
-    let mut out: Less = default();
-    for (k, (_, cell)) in STEPS[!small(size) as usize].into_iter().enumerate() {
-        let from = out[..k].iter().rev().flatten().next().unwrap_or(m);
-        // la forma vera non è più fitta di mezzo cubetto: fondere meno non toglie niente
-        let made = (cell > size * 0.6).then(|| coarse(from, cell)).flatten();
-        out[k] = made;
-    }
-    out
+    let steps = STEPS[!small(size) as usize];
+    let mut last = m.indices().map_or(0, |i| i.len());
+    std::array::from_fn(|k| {
+        let made = coarse(m, steps[k].1, k + 1 == LESS)?;
+        let n = made.indices().map_or(0, |i| i.len());
+        (n * 10 < last * 6).then(|| {
+            last = n;
+            made
+        })
+    })
 }
 
 /// Fonde i vertici che cadono nella stessa casella. Quelli sul bordo restano dove sono: lì si attacca il blocco accanto,
-/// e spostarli aprirebbe una fessura.
-fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
+/// e spostarli aprirebbe una fessura. Con `far` si raggruppano anche quelli: la nebbia nasconde ormai tutto.
+fn coarse(m: &Mesh, cell: f32, far: bool) -> Option<Mesh> {
     let floats = |a| m.attribute(a).and_then(Values::as_float3);
     let (pos, nor) = (floats(Mesh::ATTRIBUTE_POSITION)?, floats(Mesh::ATTRIBUTE_NORMAL)?);
     let Some(Values::Float32x4(col)) = m.attribute(Mesh::ATTRIBUTE_COLOR) else { return None };
@@ -89,7 +91,7 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
         .map(|i| {
             let (p, n) = (Vec3::from(pos[i]), Vec3::from(nor[i]));
             let w = weld[i] as usize;
-            let k = if rim[w] {
+            let k = if rim[w] && !far {
                 ([w as i32, -1, 0], u32::MAX)
             } else {
                 let a = n.abs();
@@ -127,7 +129,7 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
             out.extend(t);
         }
     }
-    if out.is_empty() || out.len() * 10 > idx.len() * 7 {
+    if out.is_empty() {
         return None;
     }
     // dopo la fusione gli angoli di un triangolo possono portare materiali diversi: mischiare i loro numeri darebbe una

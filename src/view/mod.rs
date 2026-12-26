@@ -315,7 +315,7 @@ impl Plugin for ViewPlugin {
         .add_systems(
             Update,
             (
-                (opts::apply, style::switch, style::wear, scene::dress, scene::mini).chain(),
+                (opts::apply, opts::detail, style::switch, style::wear, scene::dress, scene::mini).chain(),
                 plunge,
                 camera,
                 (style::show, style::halo, style::lens, scene::hoops, scene::ride).chain(),
@@ -688,6 +688,7 @@ fn sync(
     mut meshes: ResMut<Assets<Mesh>>,
     mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
     look: Res<Look>,
+    opts: Res<Opts>,
     mut pace: ResMut<pace::Pace>,
 ) {
     if pace.stop.1 {
@@ -697,7 +698,8 @@ fn sync(
     let view = &mut *view;
     let eye = look.eye();
     // chi mira ingrandisce: da vicino così non si vede il cambio
-    let zoom = 1.0 - 0.28 * look.aim_t;
+    // e con meno dettaglio ogni cosa conta come se fosse più lontana
+    let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     for b in view.sim.bodies().chain(&warm) {

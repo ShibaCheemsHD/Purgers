@@ -1267,8 +1267,11 @@ mod tests {
             let Some(m) = m else { return vec![] };
             let get = |a| m.attribute(a).unwrap().as_float3().unwrap().to_vec();
             let (p, n) = (get(Mesh::ATTRIBUTE_POSITION), get(Mesh::ATTRIBUTE_NORMAL));
-            p.iter()
-                .zip(n)
+            // angolo per angolo: quali facce usano lo stesso vertice non conta
+            m.indices()
+                .unwrap()
+                .iter()
+                .map(|i| (p[i], n[i]))
                 .map(|(p, n)| std::array::from_fn(|k| if k < 3 { p[k] * 2e3 } else { n[k - 3] * 50.0 }.round() as i32))
                 .collect()
         };
