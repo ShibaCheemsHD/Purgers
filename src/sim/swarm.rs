@@ -125,7 +125,7 @@ fn ring(p: Vec3) -> (u8, f32) {
     let r = 0.155 + 0.035 * (a * 3.0 + 0.6).sin() + 0.06 * (-a.cos()).max(0.0);
     let twist = v.atan2(u) + a * 2.0;
     let wave = strands(twist, a * 1.4, 6.0);
-    let d = vec2(u, v).length() - r - wave * 0.013;
+    let d = vec2(u, v).length() - r - wave * 0.022;
     let pull = 0.22 + 0.45 * (a * 7.0 + 1.0).sin().max(0.0);
     let mut out = (if d < 0.0 { meat(d, -wave, pull, mat::MUSCLE) } else { mat::AIR }, d);
     if d > 0.55 {
@@ -149,6 +149,13 @@ fn ring(p: Vec3) -> (u8, f32) {
     let s = (p - on_ring(b)).dot(along);
     let rib = vec2(vec2(u, v).length() - r - 0.004, s).length() - 0.030;
     out = add(out, mat::BONE, rib);
+    // quattro borchie per anello, dove l'osso si salda
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let e = v.atan2(u);
+    let e = e - (e / quarter - 0.5).round() * quarter - quarter * 0.5;
+    let l = vec2(u, v).length();
+    let boss = vec3(l * e.cos() - r - 0.012, l * e.sin(), s * 0.8).length() - 0.048;
+    out = add(out, mat::BONE, boss);
     // denti e spuntoni, solo quelli vicini
     let m = (a / TAU * 22.0).round();
     let h = |s| hash3(IVec3::new((m as i32).rem_euclid(22), 5, 0), s);

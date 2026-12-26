@@ -455,7 +455,7 @@ pub fn roof(l: &Lid) -> (Grid, Vec3) {
                 let u = ((v.y - lo) / (up - lo) * 2.0 - 1.0).clamp(-1.0, 1.0);
                 let a = (q.y - c.y).atan2(q.x - c.x) + v.y * 0.7;
                 let wave = strands(a, v.y * 0.8, 6.0);
-                let d = far - 0.40 - 0.72 * u.abs().powi(4) - 0.06 * (a * 4.0 + k as f32).cos() - 0.03 * wave;
+                let d = far - 0.40 - 0.72 * u.abs().powi(4) - 0.09 * (a * 4.0 + k as f32).cos() - 0.07 * wave;
                 let d = d.max(v.y - up - 0.1);
                 let core = far < 0.28;
                 let skin = if core {

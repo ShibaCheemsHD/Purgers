@@ -5,8 +5,10 @@
 //! cade subito; chi è sovraccarico scricchiola per un attimo e poi cede.
 use super::Body;
 use super::matter::{self, Break};
+use super::model::groove;
+use super::soil::lump;
 use super::voxel::{DIRS, Grid, hash3, mat};
-use bevy::math::{IVec3, Vec3, vec3};
+use bevy::math::{IVec3, Vec3, vec2, vec3};
 use rapier3d::prelude::{ColliderHandle, Pose};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -339,6 +341,61 @@ impl Prop {
 
 // ------------------------------------------------------------------ costruzioni
 
+/// Com'è lavorata la superficie di ogni materia: conci sbozzati, casseri, assi, lamiera. Solo per l'occhio.
+fn finish(p: Vec3, m: u8) -> (f32, u8) {
+    let flat = vec2(p.x + p.z * 0.83, p.y);
+    let rough = lump(flat * 9.0, 11);
+    match m {
+        mat::STONE | mat::STONE_B | mat::MORTAR => {
+            let row = (p.y / 0.4).floor();
+            let y = p.y - row * 0.4;
+            let x = p.x + row.rem_euclid(2.0) * 0.4;
+            let k = (x / 0.8).floor();
+            let u = x - k * 0.8;
+            // distanza dal bordo del concio: negativa nella malta
+            let e = u.min(0.72 - u).min(y).min(0.32 - y);
+            let h = |s| hash3(IVec3::new(k as i32, row as i32, 0), s);
+            let sunk = 0.016 * h(31) + if h(32) < 0.14 { 0.014 } else { 0.0 };
+            let round = 0.030 * (1.0 - (e / 0.055).clamp(0.0, 1.0)).powi(2);
+            let chip = (rough - 0.58).max(0.0) * 0.20 * (1.0 - e / 0.13).clamp(0.0, 1.0);
+            (if e < 0.0 { 0.037 } else { (sunk + round + chip).min(0.037) }, 0)
+        }
+        mat::CONCRETE => {
+            // segni delle tavole del cassero, fori dei tiranti, qualche sbreccatura
+            let board = groove((p.y + 0.2).rem_euclid(0.4) - 0.2, 0.035, 0.016);
+            let tie = vec2((p.x + 0.4).rem_euclid(0.8) - 0.4, (p.y - 0.2 + 0.4).rem_euclid(0.8) - 0.4).length();
+            let tie = 0.030 * (1.0 - tie / 0.055).max(0.0).sqrt();
+            let lost = (lump(flat * 3.1, 12) - 0.70).max(0.0) * 0.16;
+            (board.max(tie).max(lost).min(0.036) + rough * 0.004, 0)
+        }
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => {
+            let (l, a, b) = match m {
+                mat::WOOD => (p.y, p.x, p.z),
+                mat::WOOD_X => (p.x, p.y, p.z),
+                _ => (p.z, p.x, p.y),
+            };
+            let plank = IVec3::new((a / 0.24).floor() as i32, (b / 0.24).floor() as i32, 0);
+            let sway = 0.9 * (l * 5.0 + 6.0 * hash3(plank, 21)).sin();
+            let grain = (((a + b) * 70.0 + sway).sin() * 0.5 + 0.5).powi(2);
+            // l'usura mangia le teste e qualche nodo
+            let gouge = (lump(vec2(l * 2.2, (a + b) * 9.0), 22) - 0.68).max(0.0) * 0.14;
+            (0.010 * hash3(plank, 23) + 0.010 * grain + gouge.min(0.022), 0)
+        }
+        mat::IRON => (0.003 * rough, 0),
+        mat::BONE => (0.012 * ((p.x * 22.0 + (p.y * 7.0).sin()).sin() * 0.5 + 0.5) + 0.006 * rough, 0),
+        mat::FLESH => (0.020 * (1.0 - (p.x * 14.0 + (p.y * 6.0).sin() * 1.4).cos().abs()) + 0.006 * rough, 0),
+        _ => (0.0, 0),
+    }
+}
+/// Fascetta di ferro coi bulloni, avvitata attorno a un palo di legno: `s` = distanza dal suo mezzo lungo il palo.
+fn strap(base: (f32, u8), p: Vec3, s: f32) -> (f32, u8) {
+    if s.abs() > 0.055 {
+        return base;
+    }
+    let bolt = vec2((p.x + p.z).rem_euclid(0.12) - 0.06, s).length();
+    (if bolt < 0.028 { -0.034 } else { -0.012 }, mat::STEEL)
+}
+
 /// Vero se `p` sta nella scatola.
 fn within(p: Vec3, lo: Vec3, hi: Vec3) -> bool {
     p.cmpgt(lo).all() && p.cmplt(hi).all()
@@ -357,6 +414,7 @@ pub fn brick_wall(len: f32, height: f32, holes: &[(f32, f32, f32, f32)], seed: u
         }
         brick(c, seed)
     })
+    .relief(finish)
 }
 fn brick(c: IVec3, seed: u32) -> u8 {
     let row = c.y / 5;
@@ -394,6 +452,7 @@ pub fn sample(m: u8) -> (f32, Grid) {
             _ => m,
         }
     });
+    let g = if matches!(m, mat::EARTH | mat::GLASS | mat::IRON) { g } else { g.relief(finish) };
     (edge, g)
 }
 
@@ -425,6 +484,14 @@ pub fn shed() -> Grid {
         let plank = hash3(IVec3::new(c.x / 3, 0, 0), 6);
         if p.z < 0.08 && c.x % 3 != 2 && p.y < 2.3 * (0.35 + plank) { mat::WOOD } else { mat::AIR }
     })
+    .relief(|p, m| {
+        let skin = finish(p, m);
+        let post = |v: f32, max: f32| v < 0.2 || v > max - 0.2;
+        if m == mat::WOOD && post(p.x, 3.2) && post(p.z, 2.4) {
+            return strap(strap(skin, p, p.y - 0.22), p, p.y - 2.12);
+        }
+        skin
+    })
 }
 
 /// Portale di cemento armato: quattro pilastri e una soletta con i ferri dentro.
@@ -444,6 +511,21 @@ pub fn portal() -> Grid {
         } else {
             mat::CONCRETE
         }
+    })
+    .relief(|p, m| {
+        let (inset, look) = finish(p, m);
+        // zoccolo e capitello che sporgono, scanalature lungo i pilastri, un gocciolatoio sotto la soletta
+        if p.y < 0.24 || (2.20..2.40).contains(&p.y) {
+            return (-0.030, look);
+        }
+        if p.y < 2.2 {
+            let along = |v: f32, max: f32| if v < max * 0.5 { v - 0.40 } else { v - (max - 0.40) };
+            let (x, z) = (along(p.x, 4.0), along(p.z, 1.92));
+            let flute =
+                if (0.40..2.05).contains(&p.y) { 0.030 * (1.0 - x.abs().min(z.abs()) / 0.05).max(0.0) } else { 0.0 };
+            return (inset.max(flute), look);
+        }
+        (inset.max(groove(p.y - 2.52, 0.035, 0.030)), look)
     })
 }
 
@@ -469,7 +551,7 @@ pub fn greenhouse() -> Grid {
 /// Cassone di assi pieno di sabbia: rotte le assi, la sabbia esce.
 pub fn sandbox() -> Grid {
     let (a, b) = (vec3(1.28, -1.0, 1.28), vec3(3.36, 1.28, 2.72));
-    let mut g = Grid::build(Vec3::ZERO, vec3(4.64, 1.36, 4.0), VOX, |p, _| {
+    let g = Grid::build(Vec3::ZERO, vec3(4.64, 1.36, 4.0), VOX, |p, _| {
         if !within(p, a, b) {
             return mat::AIR;
         }
@@ -486,6 +568,18 @@ pub fn sandbox() -> Grid {
             mat::AIR
         }
     });
+    let mut g = g.relief(move |p, m| {
+        let q = (p - a).min(b - p);
+        let skin = finish(p, m);
+        if m == mat::EARTH {
+            (0.0, 0)
+        } else if q.x < 0.2 && q.z < 0.2 {
+            strap(strap(skin, p, p.y - 0.20), p, p.y - 1.06)
+        } else {
+            // un corso di assi ogni 32 cm
+            (skin.0 + groove((p.y + 0.16).rem_euclid(0.32) - 0.16, 0.035, 0.026), skin.1)
+        }
+    });
     g.loosen(Vec3::ZERO, 99.0);
     g
 }
@@ -493,7 +587,7 @@ pub fn sandbox() -> Grid {
 /// Serbatoio di ferro pieno di sabbia su quattro gambe di legno.
 pub fn tower() -> Grid {
     let e = 1.28;
-    let mut g = Grid::build(Vec3::ZERO, vec3(1.44 + 2.0 * e, 3.84, 1.44 + 2.0 * e), VOX, |p, c| {
+    let g = Grid::build(Vec3::ZERO, vec3(1.44 + 2.0 * e, 3.84, 1.44 + 2.0 * e), VOX, |p, c| {
         let p = p - vec3(e, 0.0, e);
         if p.x < 0.0 || p.x > 1.44 || p.z < 0.0 || p.z > 1.44 {
             return mat::AIR;
@@ -523,6 +617,29 @@ pub fn tower() -> Grid {
         }
         mat::AIR
     });
+    let mut g = g.relief(move |p, m| {
+        let p = p - vec3(e, 0.0, e);
+        let q = vec3(p.x.min(1.44 - p.x), 0.0, p.z.min(1.44 - p.z));
+        match m {
+            mat::EARTH => (0.0, 0),
+            mat::IRON => {
+                // tre cerchi rivettati e una fascia dipinta
+                let hoop = [2.50, 3.10, 3.74].iter().map(|y| (p.y - y).abs()).fold(9.0, f32::min);
+                let rivet = (p.x + p.z).rem_euclid(0.16) - 0.08;
+                if hoop < 0.055 {
+                    return (if rivet.hypot(hoop) < 0.030 { -0.036 } else { -0.018 }, mat::STEEL);
+                }
+                let seam = groove(p.x.rem_euclid(0.48) - 0.24, 0.03, 0.014).max(groove(
+                    p.z.rem_euclid(0.48) - 0.24,
+                    0.03,
+                    0.014,
+                ));
+                (seam, if (3.30..3.52).contains(&p.y) { mat::STRIPE } else { 0 })
+            }
+            _ if q.x < 0.28 && q.z < 0.28 => strap(strap(finish(p, m), p, p.y - 0.22), p, p.y - 1.40),
+            _ => finish(p, m),
+        }
+    });
     g.loosen(Vec3::ZERO, 99.0);
     g
 }
@@ -532,9 +649,24 @@ pub fn container() -> Grid {
     let d = vec3(2.08, 1.52, 1.28);
     Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
         let q = p.min(d - p);
-        // lamiera grecata sui lati lunghi
+        // lamiera grecata sui lati lunghi e sul tetto
         let wave = if c.x % 6 < 3 { 0.04 } else { 0.0 };
-        let skin = q.y < 0.04 || q.x < 0.04 || (q.z > wave && q.z < wave + 0.04);
+        let top = if p.y > d.y * 0.5 { wave } else { 0.0 };
+        // in testa due ante rientrate, con le aste di chiusura e le maniglie
+        let door = p.x > d.x * 0.5;
+        let leaf = if door { 0.04 } else { 0.0 };
+        let seam = (p.z - d.z * 0.5).abs() < 0.03;
+        let bar = door && q.x < 0.04 && {
+            let z = (p.z - d.z * 0.5).abs();
+            (0.12..0.16).contains(&z) || (0.40..0.44).contains(&z) || (0.12..0.32).contains(&z) && c.y == 17
+        };
+        // i blocchi d'angolo per agganciarla
+        let lug = q.x < 0.16 && q.y < 0.12 && q.z < 0.16;
+        let skin = (q.y >= top && q.y < top + 0.04)
+            || (q.x >= leaf && q.x < leaf + 0.04 && !(door && seam && q.y > 0.12))
+            || (q.z > wave && q.z < wave + 0.04)
+            || bar
+            || lug;
         let edge = (q.x < 0.08) as u8 + (q.y < 0.08) as u8 + (q.z < 0.08) as u8 >= 2;
         if skin || edge { mat::IRON } else { mat::AIR }
     })

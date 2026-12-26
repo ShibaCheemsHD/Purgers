@@ -4,8 +4,8 @@
 use super::skin::{GROUND, ROCK};
 use crate::sim::Body;
 use crate::sim::matter::{Break, of};
-use crate::sim::soil::{GRAIN, HALF, Soil};
-use crate::sim::voxel::{Form, Grid, RES, is_stone, mat};
+use crate::sim::soil::{GRAIN, HALF, Soil, lump};
+use crate::sim::voxel::{Form, Grid, RES, hash3, is_stone, mat};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -825,7 +825,7 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
 
 /// Il terreno: rilievo e sabbia li fa lo shader. Dove è piatto basta un riquadro, dove ci sono buche e colline
 /// segue la stessa griglia della simulazione; le pareti ripide sono di roccia, e dove dice `raw` di carne viva.
-pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32) -> Mesh {
+pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Mesh {
     let mut b = Buf::default();
     let far = size * 0.5;
     let mut quad = |x0: f32, z0: f32, x1: f32, z1: f32| {
@@ -856,21 +856,89 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32) -> Mesh {
             rough.push((x, z));
         }
     }
-    for (x, z) in rough {
-        let first = b.pos.len() as u32;
-        for k in 0..(N + 1) * (N + 1) {
-            let p = soil.on(vec3(x + (k % (N + 1)) as f32 * GRAIN, 0.0, z + (k / (N + 1)) as f32 * GRAIN));
-            let wall = ((soil.slope(p).length() - 0.75) / 0.9).clamp(0.0, 1.0);
-            let flesh = if wall > 0.0 { raw(p) * wall } else { 0.0 };
-            b.vertex(p, soil.normal(p), [GROUND, ROCK, mat::MUSCLE], [wall * (1.0 - flesh), flesh], 0.5, 0.0);
+    let steep = |p: Vec3| ((soil.slope(p).length() - 0.75) / 0.9).clamp(0.0, 1.0);
+    // le pareti rientrano soltanto: chi gioca non ci si infila mai
+    let carved = |x: f32, z: f32| {
+        let p = soil.on(vec3(x, 0.0, z));
+        let wall = steep(p);
+        if wall <= 0.0 {
+            return (p, 0.0, 0.0, 0.0);
         }
-        for k in 0..N * N {
-            let i = first + (k % N + k / N * (N + 1)) as u32;
-            let w = N as u32 + 1;
-            b.idx.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
-        }
+        let flesh = raw(p) * wall;
+        let (r, f) = (crag(p), sinew(p));
+        let deep = r + (f - r) * flesh;
+        (p - soil.normal(p) * deep * wall, wall, flesh, deep)
+    };
+    let part = rough.len().div_ceil(8).max(1);
+    let made: Vec<Buf> = std::thread::scope(|s| {
+        let jobs: Vec<_> = rough
+            .chunks(part)
+            .map(|part| {
+                let carved = &carved;
+                s.spawn(move || {
+                    let mut b = Buf::default();
+                    for &(x, z) in part {
+                        // dove c'è una parete i punti sono più fitti; al bordo del riquadro tutto torna sulla griglia
+                        let near = (0..(N + 3) * (N + 3)).any(|k| {
+                            let (i, j) = ((k % (N + 3)) as f32 - 1.0, (k / (N + 3)) as f32 - 1.0);
+                            steep(soil.on(vec3(x + i * GRAIN, 0.0, z + j * GRAIN))) > 0.0
+                        });
+                        let (n, step) = if near { (N * DENSE, GRAIN / DENSE as f32) } else { (N, GRAIN) };
+                        let first = b.pos.len() as u32;
+                        for k in 0..(n + 1) * (n + 1) {
+                            let (px, pz) = (x + (k % (n + 1)) as f32 * step, z + (k / (n + 1)) as f32 * step);
+                            let (p, wall, flesh, deep) = carved(px, pz);
+                            let nor = if wall > 0.0 {
+                                let e = 0.07;
+                                let (u, v) = (
+                                    carved(px + e, pz).0 - carved(px - e, pz).0,
+                                    carved(px, pz + e).0 - carved(px, pz - e).0,
+                                );
+                                v.cross(u).normalize_or(Vec3::Y)
+                            } else {
+                                soil.normal(p)
+                            };
+                            let light = 0.5 - (deep - 0.12) * 0.9 * wall;
+                            let mix = [wall * (1.0 - flesh), flesh];
+                            b.vertex(p, nor, [GROUND, ROCK, mat::MUSCLE], mix, light.clamp(0.2, 0.7), 0.0);
+                        }
+                        for k in 0..n * n {
+                            let i = first + (k % n + k / n * (n + 1)) as u32;
+                            let w = n as u32 + 1;
+                            b.idx.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
+                        }
+                    }
+                    b
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    for m in made {
+        b.join(m);
     }
     b.mesh().unwrap()
+}
+/// Quante volte più fitti sono i punti su una parete.
+const DENSE: usize = 3;
+
+/// Quanto rientra una parete di roccia: strati sporgenti, spaccature verticali, facce rotte.
+fn crag(p: Vec3) -> f32 {
+    let q = vec2(p.x, p.z);
+    let bed = p.y * 1.5 + 1.6 * lump(q * 0.35, 91);
+    let layer = hash3(IVec3::new(bed.floor() as i32, 3, 9), 92);
+    let ledge = bed.fract().powi(3);
+    let split = (1.0 - (lump(q * 1.1, 93) - 0.5).abs() * 14.0).max(0.0);
+    0.16 * layer + 0.10 * ledge + 0.16 * split + 0.14 * lump(q * 2.6 + p.y * 1.3, 94)
+}
+/// Quanto rientra una parete di carne: fasci che scendono, divisi da solchi, stretti da qualche legaccio.
+fn sinew(p: Vec3) -> f32 {
+    let q = vec2(p.x, p.z);
+    let s = lump(q * 0.8, 95) * 9.0 + 0.5 * lump(vec2(p.y * 0.8, q.x + q.y), 96);
+    let bundle = 1.0 - (s * std::f32::consts::PI).sin().abs().sqrt();
+    let thin = 1.0 - (s * std::f32::consts::PI * 3.0).sin().abs();
+    let tie = (1.0 - ((p.y * 0.55 + 1.2 * lump(q * 0.3, 97)).fract() - 0.5).abs() * 9.0).max(0.0);
+    0.30 * bundle + 0.05 * thin + 0.10 * tie + 0.08 * lump(q * 0.9 + p.y * 0.4, 98)
 }
 
 /// Lenzuolo steso a terra: `n` passi per lato. `at` dà punto, quanto conta la seconda materia e quanto è incavato;
@@ -945,6 +1013,15 @@ struct Buf {
     idx: Vec<u32>,
 }
 impl Buf {
+    fn join(&mut self, o: Buf) {
+        let first = self.pos.len() as u32;
+        self.pos.extend(o.pos);
+        self.nor.extend(o.nor);
+        self.col.extend(o.col);
+        self.uv.extend(o.uv);
+        self.torn.extend(o.torn);
+        self.idx.extend(o.idx.into_iter().map(|i| i + first));
+    }
     /// Vertice di vetro: qui il colore è un colore vero.
     fn pane(&mut self, p: Vec3, n: Vec3) {
         self.pos.push(p.to_array());
