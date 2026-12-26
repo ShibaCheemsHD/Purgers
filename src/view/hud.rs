@@ -8,6 +8,7 @@ use super::opts::{DOS, Do, Opts};
 use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, middle, row};
 use super::{Cam, Look, View};
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
+use crate::sim::deck::{LIVE, Wonder};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{Gift, Piece, ROUNDS, SLOTS, Sign as Mark};
 use crate::sim::nest::{ENOUGH, Nest, STREAK};
@@ -62,11 +63,14 @@ pub enum Tag {
     /// I quattro posti: la sede, il segno, i secondi che mancano.
     Seat(usize),
     SeatIcon(usize),
+    /// La figura del miracolo, che col mazzo prende il posto del segno: lo stesso accanto al mirino e sulla mappa.
+    SeatFigure(usize),
     SeatWait(usize),
     // lancio
     Chip(usize),
     ChipSkin(usize),
     ChipIcon(usize),
+    ChipFigure(usize),
     ChipCost(usize),
     Beat,
     // mirino
@@ -143,6 +147,7 @@ pub enum Tag {
     MapRound(usize),
     MapRoundWhat(usize),
     MapRoundIcon(usize),
+    MapFigure(usize),
     MapReaction,
 }
 /// Dove sta ogni nodo.
@@ -196,6 +201,16 @@ impl Canvas<'_, '_> {
         if let Ok(h) = self.skins.get(self.id(t)) {
             alter(&mut self.panels, &h.0, f);
         }
+    }
+    /// Se c'è un miracolo del mazzo mostra la sua figura al posto del segno, altrimenti il contrario.
+    fn figure(&mut self, icon: Tag, t: Tag, w: Option<Wonder>, c: Color) {
+        self.keep(icon, w.is_none());
+        self.keep(t, w.is_some());
+        let Some(w) = w else { return };
+        self.skin(t, |s| {
+            let l = c.to_linear();
+            (s.base, s.dial.y) = (vec4(l.red, l.green, l.blue, l.alpha), w as u8 as f32);
+        });
     }
     fn icon(&mut self, t: Tag, i: Icon, c: Color) {
         let image = self.kit.image(i);
@@ -253,6 +268,11 @@ impl Build<'_> {
     fn icon(&mut self, p: &mut ChildSpawnerCommands, t: Tag, i: Icon, size: f32, c: Color) {
         let b = self.kit.icon(i, size, c);
         self.put(p, t, b);
+    }
+    /// La figura di un miracolo: quale, e di che colore, lo dice l'aggiornamento.
+    fn figure(&mut self, p: &mut ChildSpawnerCommands, t: Tag, size: f32, force: Color) {
+        let skin = self.skin(Panel::figure(Wonder::Hand, BONE, force));
+        self.put(p, t, (skin, Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }));
     }
     fn skin(&mut self, p: Panel) -> MaterialNode<Panel> {
         MaterialNode(self.panels.add(p))
@@ -446,6 +466,7 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
         let skin = b.skin(Panel::socket());
         b.group(p, Some(Tag::Seat(k)), (skin, around(SEATS, a, 0.0, 108.0, 108.0)), |b, p| {
             b.icon(p, Tag::SeatIcon(k), Icon::Pillar, 54.0, BONE);
+            b.figure(p, Tag::SeatFigure(k), 62.0, GRACE);
             b.group(p, None, Node { position_type: PositionType::Absolute, ..middle(108.0, 108.0) }, |b, p| {
                 b.head(p, Tag::SeatWait(k), 34.0, BONE)
             });
@@ -470,6 +491,7 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
             b.group(p, Some(Tag::ChipSkin(k)), (skin, node), |b, p| {
                 b.dark_key(p, ui::trigger(k, &b.opts), 26.0);
                 b.icon(p, Tag::ChipIcon(k), Icon::Pillar, 34.0, COAL);
+                b.figure(p, Tag::ChipFigure(k), 40.0, BLOOD);
                 b.ink(p, Tag::ChipCost(k), 20.0);
             });
         });
@@ -693,6 +715,7 @@ fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
                 for k in 0..ROUNDS {
                     b.group(p, None, Node { align_items: AlignItems::Start, ..row(12.0) }, |b, p| {
                         b.icon(p, Tag::MapRoundIcon(k), Icon::Fire, 44.0, BONE);
+                        b.figure(p, Tag::MapFigure(k), 58.0, LAMP);
                         b.group(p, None, Node { width: px(340), ..column(0.0) }, |b, p| {
                             b.head(p, Tag::MapRound(k), 21.0, BONE);
                             b.say(p, Tag::MapRoundWhat(k), 17.0, COLD);
@@ -711,7 +734,11 @@ fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
                         (Icon::Crate, BONE, "cassa di colpi"),
                         (Icon::Site, BONE, "da vedere"),
                         (Icon::Check, COLD, "già visto"),
-                    ] {
+                    ]
+                    .into_iter()
+                    // col mazzo non ci sono più pezzi da trovare
+                    .filter(|l| !LIVE || l.0 != Icon::Pillar)
+                    {
                         b.group(p, None, row(6.0), |b, p| {
                             let (icon, say) = (b.kit.icon(icon, 24.0, c), b.kit.say(what, 17.0, COLD));
                             p.spawn(icon);
@@ -1119,12 +1146,17 @@ fn rounds(c: &mut Canvas, p: &Player, sim: &Sim, b: &mut Brief, dt: f32) {
             _ if wait <= 0.0 => COLD.with_alpha(0.55),
             _ => COLD.with_alpha(0.16),
         };
-        c.icon(Tag::SeatIcon(k), icon, if refused { ALARM } else { tone });
+        let tone = if refused { ALARM } else { tone };
+        c.icon(Tag::SeatIcon(k), icon, tone);
+        let w = h.deck.map(|d| d.0[k]);
+        c.figure(Tag::SeatIcon(k), Tag::SeatFigure(k), w, tone);
         c.say(Tag::SeatWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
         // attorno al mirino
         c.show(Tag::Chip(k), open);
         c.skin(Tag::ChipSkin(k), |s| s.glow.w = if ready { 1.0 } else { 0.0 });
-        c.icon(Tag::ChipIcon(k), icon, if ready { COAL } else { SOOT.with_alpha(0.5) });
+        let tone = if ready { COAL } else { SOOT.with_alpha(0.5) };
+        c.icon(Tag::ChipIcon(k), icon, tone);
+        c.figure(Tag::ChipIcon(k), Tag::ChipFigure(k), w, tone);
         c.say(Tag::ChipCost(k), format!("{cost:.0}"), if poor { BLOOD } else { COAL });
     }
     let (say, tone) = match h.last.filter(|l| l.2 < 0.8) {
@@ -1412,7 +1444,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         (Stage::Depot, _) => match sim.stop() {
             Some(Stop::Map) => (true, "Tavolo della zona", "Guarda dove si va, o scegli un'altra zona"),
             Some(Stop::Rack) => (true, "Rastrelliera", "Che cosa fa ogni arma"),
-            Some(Stop::Altar) => (true, "Banco dei miracoli", "Prepara le quattro cartucce dell'aureola"),
+            Some(Stop::Altar) => (true, "Banco dei miracoli", if LIVE { "Scegli i quattro da portare" } else { "Prepara le quattro cartucce dell'aureola" }),
             Some(Stop::Range) => (true, "Campo prova", "Nemici fermi, nidi e tutti i pezzi da provare"),
             None => (false, "", ""),
         },
@@ -1646,6 +1678,18 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
     let at = pct(p.pos);
     c.node(Tag::MapMe, |n| (n.left, n.top) = (percent(at.x), percent(at.y)));
     c.pose(Tag::MapMe, UiTransform::from_rotation(Rot2::radians(-look.yaw)));
+    for k in 0..ROUNDS {
+        c.figure(Tag::MapRoundIcon(k), Tag::MapFigure(k), p.halo.deck.map(|d| d.0[k]), BONE);
+    }
+    if let Some(deck) = p.halo.deck {
+        for (k, w) in deck.0.into_iter().enumerate() {
+            let q = w.card();
+            c.say(Tag::MapRound(k), q.name, BONE);
+            c.say(Tag::MapRoundWhat(k), format!("{}. Consumo {:.0}, ricarica {:.0} s", q.brief, q.cost, q.wait), COLD);
+        }
+        c.say(Tag::MapReaction, "", LAMP);
+        return;
+    }
     let set = &p.halo.set;
     for k in 0..ROUNDS {
         let (r, el) = (&set.rounds[k], set.element(k));
