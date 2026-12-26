@@ -454,7 +454,7 @@ pub fn spawn(
                 spray.sparks(*at + Vec3::Y * 0.1, Vec3::Y, 8 + 3 * (*streak).min(6), 4.0, 6.0);
             }
             Ev::Supplied(p) => spray.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 14, 3.0, 4.0),
-            Ev::Sound(..) | Ev::Label(_) | Ev::Dry => {}
+            Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
         }
     }
 }

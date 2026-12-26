@@ -51,4 +51,4 @@ cargo run -- --prova miracoli cartella --nido 3           # un miracolo dall'imp
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 
-Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Chakra Petch (licenza OFL, in `assets/OFL.txt`).
+Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Jaro (modificato) e Saira Condensed (licenza OFL, in `assets/OFL.txt`).
