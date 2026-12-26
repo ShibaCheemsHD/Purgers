@@ -24,7 +24,7 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 8] = ["giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
+const GAME: [&str; 9] = ["scorte", "giri", "banco", "menu", "deposito", "lancio", "turno", "estrazione", "rapporto"];
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
@@ -165,6 +165,8 @@ pub fn from_args() -> Option<Script> {
         "lancio" => vec![70, 100, 140, 235, 275, 320, 350, 380],
         // una partita vera col bot, nido dopo nido
         "turno" => vec![420, 600, 800, 1400, 2300, 3200],
+        // una cassa chiusa e aperta, poi la stazione che cade e si svuota
+        "scorte" => vec![280, 300, 506, 526, 545, 600, 640],
         "estrazione" => vec![270, 330, 700, 900],
         "rapporto" => vec![300],
         // l'altare, poi il foglio di scelta prima e dopo qualche cambio
@@ -455,6 +457,36 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     l.fixed = still(c + vec3(9.0, 2.6, 10.0), c + Vec3::Y * 2.0, 1.0);
                 }
                 _ => {}
+            }
+        }
+        "scorte" => {
+            let b = &v.sim.boxes[0];
+            let at = b.at;
+            let p = &mut v.sim.players[0];
+            p.hp = 60.0;
+            if f == 260 {
+                let to = at + vec3(1.5, 0.0, 1.1);
+                (p.pos, p.prev, p.drop, p.vel) = (to, to, false, Vec3::ZERO);
+                (p.kit.spare_tank, p.kit.spare_drum) = (20, 0);
+            }
+            v.sim.pack.clear();
+            v.sim.fleas.clear();
+            let show = |c: Vec3, o: Vec3| Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.8));
+            l.fixed = show(at + Vec3::Y * 0.35, vec3(-1.3, 1.1, 1.6));
+            l.cmd = Input { hand: f == 285, call: f == 305, ..default() };
+            if f == 304 {
+                v.sim.station.wait = 0.0;
+            }
+            let last = v.sim.boxes.last().filter(|b| b.station).map(|b| b.at);
+            if let Some(c) = v.sim.station.coming.map(|c| c.0).or(last) {
+                let me = v.sim.players[0].pos;
+                let d = (c - me).with_y(0.0).normalize_or(Vec3::X);
+                l.fixed = show(c + Vec3::Y * 1.3, d * -4.0 + d.cross(Vec3::Y) * 1.6 + Vec3::Y * 0.9);
+                if f == 610 {
+                    let to = c - d * 1.7;
+                    (v.sim.players[0].pos, v.sim.players[0].prev) = (to, to);
+                }
+                l.cmd.hand = f == 615;
             }
         }
         "turno" => {

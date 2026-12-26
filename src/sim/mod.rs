@@ -20,6 +20,7 @@ pub mod plan;
 pub mod prop;
 pub mod shift;
 pub mod soil;
+pub mod supply;
 pub mod swarm;
 pub mod voxel;
 
@@ -184,6 +185,10 @@ pub enum Ev {
         dir: Vec3,
         deep: f32,
     },
+    /// Raccolte munizioni in questo punto.
+    Supplied(Vec3),
+    /// Grilletto premuto senza più un colpo, neanche di scorta.
+    Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
     /// Colpo d'ala, da dove parte.
@@ -345,6 +350,8 @@ pub struct Input {
     pub dash: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
+    /// Chiama la stazione di rifornimento: appena premuto.
+    pub call: bool,
     /// Tasto destro premuto, qualunque cosa faccia l'arma in mano: serve all'aureola.
     pub right: bool,
     /// Stacca l'aureola dalla testa: appena premuto.
@@ -425,6 +432,9 @@ pub struct World {
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
     pub miracles: miracle::Miracles,
+    /// Casse di munizioni, e la stazione che si chiama dal cielo.
+    pub boxes: Vec<supply::Crate>,
+    pub station: supply::Station,
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
@@ -515,6 +525,8 @@ impl World {
             portals: vec![],
             nests: vec![],
             miracles: Default::default(),
+            boxes: vec![],
+            station: Default::default(),
             shift: None,
             fence: None,
             soil: Soil::default(),
@@ -747,6 +759,7 @@ impl World {
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
+            .chain(&self.station.body)
     }
 
     // ---------------------------------------------------------------- passo
@@ -775,6 +788,7 @@ impl World {
         self.run_hoard(&mut out);
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
+        self.run_supply(inputs, &mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);

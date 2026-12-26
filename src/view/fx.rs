@@ -420,7 +420,8 @@ pub fn spawn(
                 look.shake(1.0);
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s, &mut count),
-            Ev::Sound(..) | Ev::Label(_) => {}
+            Ev::Supplied(p) => spray.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 14, 3.0, 4.0),
+            Ev::Sound(..) | Ev::Label(_) | Ev::Dry => {}
         }
     }
 }
