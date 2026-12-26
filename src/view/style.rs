@@ -23,7 +23,7 @@ pub struct Finish {
     ink: Vec4,
     low: Vec4,
     high: Vec4,
-    dial: Vec4,
+    pub dial: Vec4,
     wet: Vec4,
     eye: Vec4,
     clip_from_world: Mat4,

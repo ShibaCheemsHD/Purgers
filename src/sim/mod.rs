@@ -4,6 +4,7 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
 pub mod bot;
+pub mod deck;
 pub mod depot;
 pub mod flayed;
 pub mod flea;
