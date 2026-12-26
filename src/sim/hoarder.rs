@@ -565,7 +565,6 @@ impl Hoarder {
     pub fn part(&self, b: Bit) -> Option<&Body> {
         self.bits[b.id()].as_ref().map(|p| &p.body)
     }
-    #[cfg(test)]
     pub fn slab(&self, k: usize) -> Option<&Slab> {
         self.slabs[k].as_ref()
     }
@@ -730,19 +729,7 @@ impl Hoarder {
         self.kb += flat(v) * (1.0 - 0.75 * self.load() as f32 / SPOTS as f32);
     }
 
-    /// Il pezzo che la leva può afferrare da qui: quello toccato, o uno a portata di lama.
-    pub fn grip(&self, hit: Hit, at: Vec3) -> Option<usize> {
-        if let Hit::Slab(k) = hit {
-            return Some(k);
-        }
-        (0..SPOTS)
-            .filter_map(|k| self.slabs[k].as_ref().map(|s| (s.body.pose.translation.distance(at), k)))
-            .filter(|x| x.0 < 0.9)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|x| x.1)
-    }
-
-    /// Un pezzo di corazza scardinato con la leva.
+    /// Un pezzo di corazza scardinato dalla carica.
     pub fn wrench(&mut self, k: usize, pull: Vec3, rng: &mut Rng, out: &mut Out) {
         self.drop_slab(k, pull, rng, out);
         self.stripped(out);

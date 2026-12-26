@@ -958,7 +958,8 @@ impl Flayed {
         };
         self.pool -= 0.16;
         let Some(p) = leg.and_then(|k| self.bits[Bit::Up(k).id()].as_mut()) else {
-            return self.damage(bit, at, pull, &super::arms::PRY, rng, out);
+            let rip = Shot { radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, ..super::arms::BLADE };
+            return self.damage(bit, at, pull, &rip, rng, out);
         };
         let (g, pose) = (&mut p.body.grid, p.body.pose);
         let root: Vec<usize> = g.solid().filter(|&i| g.center(g.cell_of(i)).length() < 0.16 * SIZE).collect();

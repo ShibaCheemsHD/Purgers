@@ -630,12 +630,12 @@ pub fn plugin(app: &mut App) {
             (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
                 ui.iter_mut().for_each(|mut v| _ = v.set_if_neq(Visibility::Hidden));
             })
-            .run_if(|| film().is_some()),
+            .run_if(bare),
         )
         .add_systems(Update, |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
             // l'interfaccia nasce nei primi fotogrammi
             if s.frame < 25
-                && (film().is_some()
+                && (bare()
                     || (!std::env::args().any(|a| a == "--scritte")
                         && matches!(
                             s.name.as_str(),
@@ -1442,8 +1442,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         }
         "spinta" => {
             arm = Arm::Scraper;
-            fire = (20..172).contains(&f);
-            mv = if fire { Vec2::Y } else { Vec2::ZERO };
+            heavy = (20..172).contains(&f);
             // la direzione è quella scelta all'inizio: si legge una volta sola
             static WAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
             let turn = Quat::from_rotation_y(*WAY.get_or_init(|| v.sim.players[0].yaw));
@@ -1465,7 +1464,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 0.95,
             ));
             target = vec3(0.1, 0.7, 2.6);
-            fire = (22..180).contains(&f) && f % 6 == 0;
+            fire = (22..180).contains(&f);
             heavy = false;
             dash = false;
         }
@@ -1588,7 +1587,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 _ => Arm::Punch,
             };
             fire = match f {
-                ..=110 => f % 36 == 14,
+                ..=110 => f > 13,
                 111..=290 => f > 126,
                 _ => f % 40 == 20,
             };
@@ -1803,8 +1802,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     match clip {
                         15 => {
                             arm = Arm::Scraper;
-                            fire = [40, 74, 106].iter().any(|t| (*t..*t + 4).contains(&f)) || (285..330).contains(&f);
-                            heavy = (195..240).contains(&f);
+                            fire = (40..150).contains(&f);
+                            heavy = (195..330).contains(&f);
                         }
                         16 => {
                             halo = f == 40 || f == 140 || f == 240;
@@ -2097,12 +2096,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let mut near = foes.iter().copied().min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
             arm = Arm::KIT[nest().min(2)];
             if arm == Arm::Scraper {
-                // spinge nel mucchio, lancia il rotolo, tre colpi in catena, e da capo
-                let beat = f % 170;
-                fire = if beat < 100 { beat > 2 } else { beat > 118 && beat % 15 < 3 };
-                mv = if f > 20 { Vec2::Y } else { Vec2::ZERO };
+                // prima una raffica di colpi leggeri, poi la carica nel mucchio finché dura il fiato
+                let beat = f % 400;
+                fire = (30..130).contains(&beat);
+                heavy = beat > 136;
+                mv = if fire { Vec2::Y } else { Vec2::ZERO };
                 let close: Vec<Vec3> = foes.iter().copied().filter(|c| c.distance(p) < 12.0).collect();
-                if beat < 118 && !close.is_empty() {
+                if heavy && !close.is_empty() {
                     near = Some(close.iter().sum::<Vec3>() / close.len() as f32);
                 }
             } else {
@@ -2119,8 +2119,10 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 near = foes.iter().filter(ahead).copied().min_by(|a, b| far(a).total_cmp(&far(b))).or(near);
             }
             if let Some(near) = near {
+                // la carica va dritta: la direzione è quella che aveva partendo
                 let to = l.orda.unwrap_or(near);
-                target = to.lerp(near, 0.10);
+                let on = v.sim.players[0].kit.push.is_some();
+                target = if on { p + (to - p).with_y(0.0).normalize_or(Vec3::NEG_Z) * 9.0 } else { to.lerp(near, 0.10) };
                 l.orda = Some(target);
                 if arm != Arm::Scraper {
                     fire = f > 30 && target.distance(near) < 3.0 && (arm == Arm::Boiler || f % 6 < 3);
