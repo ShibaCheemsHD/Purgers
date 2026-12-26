@@ -46,7 +46,7 @@ fn scene() -> Option<String> {
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
 }
 /// Un fotogramma ogni quanti: `--ogni n`, o quelli della scena.
-fn every(plain: usize) -> usize {
+fn spaced(plain: usize) -> usize {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(plain)
 }
@@ -133,6 +133,11 @@ fn from() -> u32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--da").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0) / 2 * 2
 }
+/// `--ogni n`: quanti fotogrammi saltare; di solito due, così un video va a trenta al secondo.
+fn every() -> usize {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(2)
+}
 impl Script {
     /// Dove scrivere il sonoro, e se è ora.
     pub fn reel(&self) -> (String, bool) {
@@ -151,7 +156,7 @@ pub fn from_args() -> Option<Script> {
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         // le animazioni di chi gioca, un filmato per `--nido n`; un fotogramma ogni `--ogni n`
         "moto" => {
-            (30..=330).step_by(every(10)).collect()
+            (30..=330).step_by(spaced(10)).collect()
         }
         "angelo" => vec![60, 66, 72, 78],
         // il personaggio: fermo da ogni lato, come si vede in gioco, un ciclo di corsa, di lato, in salto, colpo d'ala,
@@ -183,10 +188,10 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
-        "otre" => (30..1290).chain(2760..3660).step_by(every(5)).collect(),
+        "otre" => (30..1290).chain(2760..3660).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
-        "bomba" => (30..1020).step_by(every(4)).collect(),
+        "bomba" => (30..1020).step_by(spaced(4)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
@@ -248,7 +253,7 @@ pub fn from_args() -> Option<Script> {
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
-    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(2).collect());
+    let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(every()).collect());
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
 }
@@ -1989,7 +1994,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
     let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba") { 2 } else { 6 };
-    let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
+    let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {

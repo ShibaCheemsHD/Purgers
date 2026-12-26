@@ -791,7 +791,7 @@ impl Mood {
             Mood::Hatch => [1.0, 0.52, 0.22],
             Mood::Bones => [1.0, 0.72, 0.52],
             Mood::Gut => [0.70, 0.84, 0.36],
-            Mood::Rock => [0.56, 0.68, 0.86],
+            Mood::Rock => [0.95, 1.10, 1.35],
         }
     }
     fn pick(v: f32, of: &[(f32, Thing)]) -> Option<Thing> {
@@ -937,16 +937,17 @@ impl World {
         let lamps = plan.rooms.iter().enumerate().flat_map(|(k, r)| {
             let mine: Vec<usize> =
                 (0..throats.len()).filter(|&i| plan.room_of(flatten(throats[i].at) - mid) == k).collect();
-            let n = if r.r > 20.0 { 6 } else { 3 };
+            let n = if r.r > 18.0 { 6 } else { 3 };
             let ring = (0..n).map(move |i| Vec2::from_angle((i as f32 + 0.3 * k as f32) * TAU / n as f32) * r.r * 0.62);
-            let up = if r.deep > 0.0 { r.deep * 0.42 } else { 4.5 };
+            let up = if r.deep > 0.0 { (r.deep * 0.5).max(4.0) } else { 4.5 };
             let soil = &self.soil;
             [Vec2::ZERO].into_iter().chain(ring).enumerate().map(move |(i, o)| {
                 let q = mid + r.at + o;
                 Lamp {
                     at: soil.on(vec3(q.x, 0.0, q.y)) + Vec3::Y * if i == 0 { up * 1.3 } else { up },
-                    far: 9.0 + 0.45 * r.r,
-                    power: if r.deep > 0.0 { 2.0 } else { 1.9 },
+                    // più è larga la stanza, più lontano deve arrivare
+                    far: 9.0 + 0.72 * r.r,
+                    power: 1.9 * (r.r / 15.0).max(1.0).powf(1.7),
                     tone: if bare { Mood::Heart } else { Mood::of(k, seed) }.tone(),
                     throats: mine.clone(),
                 }
@@ -959,7 +960,7 @@ impl World {
             for u in [0.3, 0.7] {
                 let q = mid + a.lerp(b, u);
                 let at = self.soil.on(vec3(q.x, 0.0, q.y)) + Vec3::Y * 2.6;
-                lamps.push(Lamp { at, far: 9.0, power: 0.7, tone: Mood::Heart.tone(), throats: vec![] });
+                lamps.push(Lamp { at, far: 9.0, power: 0.06 * w.wide, tone: Mood::Heart.tone(), throats: vec![] });
             }
         }
         let filth = Filth::new(at, &plan, &throats, &self.soil, 4 + kind as u32 * 20);
