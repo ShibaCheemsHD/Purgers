@@ -44,6 +44,7 @@ pub mod mat {
     pub const VEIN: u8 = 38; // crepe accese dentro lo sporco
     pub const CRUST: u8 = 39; // volta dei nidi scavati
     pub const SALT: u8 = 40; // sale: cristalli, e nemici pietrificati
+    pub const TAPE: u8 = 41; // nastro riflettente
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
