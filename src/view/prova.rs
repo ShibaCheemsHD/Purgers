@@ -447,6 +447,14 @@ pub fn plugin(app: &mut App) {
                 _ => {}
             }
         })
+        // l'interfaccia nasce anche dopo l'avvio: mentre si filma resta nascosta
+        .add_systems(
+            Update,
+            (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
+                ui.iter_mut().for_each(|mut v| _ = v.set_if_neq(Visibility::Hidden));
+            })
+            .run_if(|| film().is_some()),
+        )
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {

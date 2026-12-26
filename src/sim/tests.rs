@@ -1009,7 +1009,7 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     steps(&mut w, Input { fire: true, ..look(inp, vec3(0.0, 1.6, -30.0)) }, 240);
     let k = &w.players[0].kit;
     println!("CALDAIA dopo 4 s: pressione {:.2}, colpi {}", k.press, k.tank);
-    assert!(k.press > 0.85 && k.tank < 14 && k.tank > 0);
+    assert!(k.press > 0.85 && k.tank < arms::TANK / 2 && k.tank > 0);
     // in rosso la vampata cuoce le pulci e ribalta gli scorticati, dietro non succede niente
     w.spawn_flea(vec3(0.5, 0.0, -2.0), 0.0, Mode::Dummy);
     w.spawn_flea(vec3(0.0, 0.0, 2.5), 0.0, Mode::Dummy);
