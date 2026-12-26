@@ -629,6 +629,11 @@ impl World {
                     } else {
                         ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * 2.7
                     };
+                    // una folla non è un cerchio: ognuno ha il suo scarto, d'angolo e di distanza, e ci vaga piano
+                    let (own, deep) = (temper(f.id ^ 0x2a51) - 0.5, temper(f.id ^ 0x71c3));
+                    let loose = tide(all);
+                    let off = off + loose * (1.1 * own + 0.3 * (m.t * 0.23 + own * 40.0).sin());
+                    let stray = loose * deep * if m.layer > 0 { 6.5 } else { 2.6 };
                     // azzoppato da un lato gira dalla parte delle zampe buone, che spingono meglio
                     let off = off + (l - r) * 1.2;
                     if m.pass <= 0.0 {
@@ -636,7 +641,7 @@ impl World {
                         m.slot = wrap(m.slot + want.clamp(-0.55 * DT, 0.55 * DT));
                     }
                     if dist < m.ring + 3.0 {
-                        let least = 5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear + FILES[m.layer as usize].1;
+                        let least = 5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear + FILES[m.layer as usize].1 + stray;
                         // chi avanza di fila non ci mette mezzo minuto; chi torna indietro si allarga piano
                         m.ring = if m.ring > least {
                             (m.ring - if m.ring > least + 3.0 { 2.5 } else { 0.35 } * DT).max(least)
@@ -818,7 +823,10 @@ impl World {
                     } else {
                         4.6 + 2.6 * (1.0 - nerve(id, m.fear)) + if f.legs() < 2 { 1.5 } else { 0.0 }
                     };
-                    let r = near + 0.9 * (m.t * 0.7 + f.seed).sin() + FILES[m.layer as usize].1;
+                    let r = near
+                        + 0.9 * (m.t * 0.7 + f.seed).sin()
+                        + FILES[m.layer as usize].1
+                        + if m.layer > 0 { 5.0 * temper(id ^ 0x71c3) } else { 0.0 };
                     // chi deve andare dall'altra parte ci gira attorno
                     let now = angle(d);
                     let a = if dist < r + 2.5 { now + wrap(f.slot - now).clamp(-0.9, 0.9) } else { f.slot };
