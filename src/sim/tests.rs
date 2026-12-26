@@ -1296,6 +1296,30 @@ fn nidi_inseguono_tra_le_stanze() {
     }
 }
 
+/// Tra due pareti più strette di lei ogni spinta si annulla: deve trovare da sola un posto libero.
+#[test]
+fn nidi_la_pulce_esce_da_una_fessura() {
+    let mut w = nest(Kind::Womb);
+    w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
+    let to = w.nests[0].plan.rooms[3].at;
+    let to = w.soil.on(vec3(to.x + 1.5, 0.0, to.y + 1.5));
+    let gap = vec3(9.21, -6.87, 53.16);
+    w.players[0].pos = to;
+    for _ in 0..6 {
+        w.fleas.clear();
+        w.spawn_flea(gap, 0.0, Mode::Fight);
+        w.rouse();
+        let mut t = 0;
+        while w.fleas[0].pos.distance(gap) < 4.0 {
+            (w.players[0].hp, w.players[0].pos, w.fleas[0].mind.lost) = (100.0, to, 0.0);
+            w.step(&[idle()]);
+            t += 1;
+            assert!(t < 20 * 60, "ancora in {}", w.fleas[0].pos);
+        }
+        println!("FESSURA fuori in {:.1} s", t as f32 * DT);
+    }
+}
+
 /// Una gola sola, in campo aperto.
 fn gorge(size: f32) -> World {
     let mut w = arena(0);
