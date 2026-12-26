@@ -3125,3 +3125,120 @@ fn caldaia_in_rosso_scoppi_a_catena() {
     assert_eq!(cold, 4, "a freddo ne muore una");
     assert_eq!(hot, 1, "in rosso resta solo quella lontana");
 }
+
+// ------------------------------------------------------------------- La Mano
+
+/// Chiama la Mano a 18 metri e la segue fino a quando se ne va, mirando dritto.
+fn mano(w: &mut World, inp: Input) -> (f32, Vec3, Vec3) {
+    let me = w.players[0].pos;
+    assert!(w.call_hand(0, me + Vec3::NEG_Z * 18.0));
+    assert!(!w.call_hand(0, me), "una alla volta");
+    let (at, dir) = (w.hands[0].at, w.hands[0].dir);
+    let (mut worst, mut n) = (0.0f32, 0);
+    let mut slow: Vec<(f32, hand::Phase, f32)> = vec![];
+    while !w.hands.is_empty() {
+        let t = std::time::Instant::now();
+        let when = (w.hands[0].phase, w.hands[0].t);
+        w.step(&[inp]);
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        worst = worst.max(ms);
+        slow.push((ms, when.0, when.1));
+        n += 1;
+        assert!(n < 900, "la Mano non se ne va più");
+    }
+    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("MANO, passi più lenti: {:.1?}", &slow[..6]);
+    (worst, at, dir)
+}
+
+#[test]
+fn mano_scava_un_solco_che_resta() {
+    let mut w = world();
+    w.clear();
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let from = w.players[0].pos;
+    let inp = look(idle(), from + vec3(0.0, 1.0, -90.0));
+    let was: Vec<f32> = (0..60).map(|k| w.soil.at(from + Vec3::NEG_Z * k as f32)).collect();
+    let (_, at, dir) = mano(&mut w, inp);
+    let dug = (0..60).filter(|&k| w.soil.at(from + Vec3::NEG_Z * k as f32) < was[k] - 1.2).count();
+    println!("MANO: solco lungo {dug} m");
+    assert!(dug > 30, "solco troppo corto: {dug}");
+    // la fisica vede la stessa terra: un detrito ci cade dentro, e chi gioca ci cammina sul fondo
+    for k in [0.0, 8.0, 20.0] {
+        let p = at + dir * k;
+        let ray = rapier3d::prelude::Ray::new(p + Vec3::Y * 20.0, Vec3::NEG_Y);
+        let floor = w.floor.iter().filter_map(|c| {
+            let c = &w.phys.colliders[*c];
+            c.shape().cast_ray(c.position(), &ray, 60.0, true)
+        });
+        let y = p.y + 20.0 - floor.fold(f32::MAX, f32::min);
+        assert!((y - w.soil.at(p)).abs() < 0.05, "fisica {y}, terreno {}", w.soil.at(p));
+    }
+    (w.players[0].pos, w.players[0].prev) = (w.soil.on(at), w.soil.on(at));
+    steps(&mut w, Input { mv: Vec2::Y, ..inp }, 240);
+    let p = w.players[0].pos;
+    assert!((p.y - w.soil.at(p)).abs() < 0.3, "chi gioca galleggia sul solco");
+    // e se ne esce
+    let out = look(idle(), p + vec3(60.0, 0.0, 0.0));
+    steps(&mut w, Input { mv: Vec2::Y, ..out }, 360);
+    assert!(w.players[0].pos.y > -0.6, "dal solco non si esce: {}", w.players[0].pos);
+    check(&w);
+}
+
+#[test]
+fn mano_schiaccia_e_spazza() {
+    let mut w = world();
+    w.clear();
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let from = w.players[0].pos;
+    // tre sotto il palmo, tre sulla strada, uno lontano di lato
+    for (x, z) in [(0.0, -18.0), (1.5, -16.5), (-1.5, -19.0), (0.0, -34.0), (3.0, -38.0), (-3.0, -42.0), (36.0, -18.0)] {
+        w.spawn_flayed(from + vec3(x, 0.0, z), 0.0, Mode::Dummy);
+    }
+    let hp = w.players[0].hp;
+    mano(&mut w, look(idle(), from + vec3(0.0, 1.0, -90.0)));
+    let left = w.pack.iter().filter(|f| f.pool > 0.0).count();
+    assert_eq!(left, 1, "resta solo quello lontano");
+    assert_eq!(w.players[0].hp, hp, "a 18 metri chi la chiama non si fa niente");
+    // chi ci resta sotto invece sì
+    let at = w.players[0].pos;
+    assert!(w.call_hand(0, at));
+    steps(&mut w, idle(), 200);
+    assert!(w.players[0].hp < 30.0);
+}
+
+/// Quanto pesa con un'orda vera: `cargo test --release misura_mano -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn misura_mano() {
+    for n in [60, 200, 400] {
+        let mut w = world();
+        w.clear();
+        (w.pack, w.fleas) = (vec![], vec![]);
+        let from = w.players[0].pos;
+        for k in 0..n {
+            let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
+            let p = from + vec3(a * 50.0, 0.0, -14.0 - b * 50.0);
+            if k % 6 == 0 {
+                w.spawn_flayed(p, 0.0, Mode::Fight);
+            } else {
+                w.spawn_flea(p, 0.0, Mode::Fight);
+            }
+        }
+        w.rouse();
+        // come in una zona: terreno già mosso, e la prima chiamata non paga la costruzione della Mano
+        w.soil.raise(Vec2::splat(80.0), 8.0, 1.0);
+        w.lay();
+        hand::grids();
+        let mut calm = 0.0f32;
+        for _ in 0..60 {
+            let t = std::time::Instant::now();
+            w.step(&[idle()]);
+            calm = calm.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        w.players[0].hp = 1.0e6;
+        let (worst, ..) = mano(&mut w, look(idle(), from + vec3(0.0, 1.0, -90.0)));
+        let left = w.pack.iter().filter(|f| f.pool > 0.0).count() + w.fleas.iter().count();
+        println!("MANO con {n} nemici: passo peggiore prima {calm:.1} ms, durante {worst:.1} ms; ne restano {left}");
+    }
+}

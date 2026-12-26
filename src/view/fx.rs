@@ -646,12 +646,90 @@ pub fn spawn(
                 look.shake(1.0);
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
+            Ev::Hand(s) => palm(&mut spray, &mut look, &view, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
                 spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
             }
             Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
+        }
+    }
+}
+
+/// Gli urti della Mano: terra che vola, onde, polvere alta.
+fn palm(spray: &mut Spray, look: &mut Look, view: &View, s: &crate::sim::hand::Sign) {
+    use crate::sim::hand::{HARM, Sign, WAVE};
+    let soil = &view.sim.soil;
+    let earth = dust() * vec4(1.05, 0.84, 0.62, 1.0);
+    let gold = vec4(4.6, 2.9, 1.1, 1.0);
+    match *s {
+        Sign::Call { at } => {
+            spray.c.ring(at + Vec3::Y * 0.1, Vec3::Y, HARM, 0.9, gold * 0.4);
+            spray.c.embers(at + Vec3::Y, 5.0, 40, 3.0, gold);
+            look.shake_at(at, 0.5);
+        }
+        Sign::Slam { at, dir } => {
+            let up = Vec3::Y;
+            spray.light(at + up * 4.0, Color::srgb(1.0, 0.84, 0.55), 40_000_000.0, 0.6);
+            spray.c.glow(at + up * 2.0, 17.0, 0.22, vec4(3.0, 2.2, 1.2, 1.0));
+            for (r, life) in [(HARM, 0.34), (WAVE * 1.25, 0.70)] {
+                spray.c.ring(at + up * 0.4, up, r, life, vec4(1.3, 0.95, 0.55, 1.0));
+            }
+            // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra
+            spray.skirt(at, 40, 30.0, 3.6, earth);
+            spray.skirt(at, 26, 15.0, 4.4, earth);
+            for k in 0..60 {
+                let a = k as f32 / 60.0 * TAU;
+                let out = vec3(a.cos(), 0.0, a.sin());
+                let far = 6.0 + 4.0 * spray.r();
+                let tall = spray.r();
+                let v = out * (3.0 + 7.0 * spray.r()) + up * (9.0 + 26.0 * tall * tall);
+                let (size, life) = (1.6 + 2.2 * spray.r(), 1.4 + 1.9 * spray.r());
+                spray.c.smoke(at + out * far, v, size, life, earth * (0.75 + 0.4 * tall));
+            }
+            for _ in 0..90 {
+                let out = spray.s().with_y(0.0).normalize_or(dir);
+                let v = out * (4.0 + 12.0 * spray.r()) + up * (8.0 + 15.0 * spray.r());
+                let (size, life) = (0.12 + 0.85 * spray.r().powi(3), 2.2 + 2.2 * spray.r());
+                let m = if spray.r() < 0.6 { mat::ROCK } else { mat::CONCRETE };
+                spray.bit(at + out * 6.5 + up * 0.4, m, v, size, life);
+            }
+            spray.c.sparks(at + up * 0.5, up, 80, 18.0, 20.0, spark());
+            look.shake(2.4);
+            look.freeze(0.10);
+        }
+        Sign::Drag { at, dir, side } => {
+            // dal polso alle punte: -4.4..11.6 di lato
+            for k in 0..9 {
+                let across = -4.0 + 15.6 * (k as f32 + spray.r()) / 9.0;
+                let p = soil.on(at + side * across + dir * (2.0 + 1.6 * spray.r()));
+                let v = dir * (7.0 + 8.0 * spray.r()) + Vec3::Y * (3.0 + 9.0 * spray.r()) + spray.s() * 2.5;
+                let (size, life) = (1.5 + 2.0 * spray.r(), 0.9 + 1.3 * spray.r());
+                let tone = 0.75 + 0.4 * spray.r();
+                spray.c.smoke(p + Vec3::Y * 0.8, v, size, life, earth * tone);
+            }
+            for _ in 0..8 {
+                let p = soil.on(at + side * (-4.0 + 15.6 * spray.r()) + dir * 2.4) + Vec3::Y * 0.8;
+                let v = dir * (8.0 + 9.0 * spray.r()) + Vec3::Y * (5.0 + 9.0 * spray.r()) + spray.s() * 3.0;
+                let (size, life) = (0.08 + 0.55 * spray.r().powi(3), 1.4 + 1.6 * spray.r());
+                let m = if spray.r() < 0.7 { mat::ROCK } else { mat::CONCRETE };
+                spray.bit(p, m, v, size, life);
+            }
+            // dove è passata restano braci di luce sul fondo del solco
+            if spray.r() < 0.6 {
+                let p = soil.on(at - dir * 3.5 + side * (-1.5 + 9.0 * spray.r()));
+                let size = 2.6 + 1.6 * spray.r();
+                spray.c.stamp(Kind::Scorch, p + Vec3::Y * 0.05, soil.normal(p), size, 80.0, gold);
+            }
+            // il ferro delle dita gratta la pietra
+            let tips = soil.on(at + side * 10.5) + Vec3::Y * 0.4;
+            spray.c.sparks(tips, Vec3::Y * 0.6 - dir * 0.6, 14, 13.0, 6.0, spark());
+            look.shake_at(at, 0.42);
+        }
+        Sign::Lift { at } => {
+            spray.skirt(at, 26, 9.0, 2.2, earth);
+            spray.c.embers(at + Vec3::Y * 2.0, 4.0, 50, 4.0, gold);
         }
     }
 }

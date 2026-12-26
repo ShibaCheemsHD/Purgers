@@ -1,0 +1,113 @@
+//! La Mano a schermo: la luce che apre le nuvole, l'avviso a terra, il chiarore del palmo. I dodici pezzi li disegna
+//! `sync` come ogni altro corpo; polvere, onde e schegge degli urti stanno in `fx.rs`.
+use super::burst::{Card, Cloud, Kind};
+use super::{Look, View};
+use crate::sim::hand::{HARM, Phase};
+use bevy::prelude::*;
+
+#[derive(Component)]
+pub struct Ember;
+/// Il raggio che scende con lei: dà forma al dorso e al solco, che da sotto resterebbero neri.
+#[derive(Component)]
+pub struct Sun;
+
+/// Striscia da `a` a `b` larga `r`, girata verso chi guarda.
+fn strip(c: &mut Cloud, eye: Vec3, kind: Kind, a: Vec3, b: Vec3, r: f32, color: Vec4, age: f32) {
+    let (mid, x) = ((a + b) * 0.5, (b - a) * 0.5);
+    let y = x.cross(eye - mid).normalize_or(Vec3::X) * r;
+    c.cards.push(Card { kind, at: mid, x, y, color, age, heat: x.length() / r, seed: 0.37 });
+}
+
+pub fn show(
+    mut cmd: Commands,
+    time: Res<Time>,
+    view: Res<View>,
+    look: Res<Look>,
+    mut c: ResMut<Cloud>,
+    mut lamp: Query<(&mut Transform, &mut PointLight), (With<Ember>, Without<Sun>)>,
+    mut above: Query<(&mut Transform, &mut SpotLight), With<Sun>>,
+) {
+    let (Ok((mut at, mut light)), Ok((mut high, mut sun))) = (lamp.single_mut(), above.single_mut()) else {
+        let color = Color::srgb(1.0, 0.86, 0.62);
+        let (inner_angle, outer_angle) = (0.35, 0.72);
+        cmd.spawn((
+            Sun,
+            SpotLight { color, intensity: 0.0, range: 90.0, inner_angle, outer_angle, ..default() },
+            Transform::default(),
+        ));
+        cmd.spawn((
+            Ember,
+            PointLight { color: Color::srgb(1.0, 0.72, 0.36), intensity: 0.0, range: 46.0, radius: 0.6, ..default() },
+            Transform::default(),
+        ));
+        return;
+    };
+    light.intensity = 0.0;
+    // quando se ne va, la sua luce resta ancora un poco sul solco
+    sun.intensity *= (-0.35 * time.delta_secs()).exp();
+    if sun.intensity < 1.0e6 {
+        sun.intensity = 0.0;
+    }
+    let eye = look.eye();
+    let gold = |k: f32, a: f32| vec4(3.4 * k, 2.1 * k, 0.75 * k, a);
+    for h in &view.sim.hands {
+        let (mouth, up) = h.sleeve();
+        let palm = h.heart();
+        let soil = view.sim.soil.on(h.at);
+        let fade = match h.phase {
+            Phase::Lift => (1.0 - h.t / 0.9).max(0.0),
+            _ => 1.0,
+        };
+        // la colonna di luce che tiene la Mano, fino alle nuvole
+        let sky = mouth + up * 90.0;
+        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 6.5, gold(0.40, 0.70), 1.0 - fade * 0.85);
+        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 3.0, gold(0.9, 0.9), 1.0 - fade * 0.85);
+        let shine = match h.phase {
+            Phase::Call | Phase::Fall => {
+                let k = 1.0 - h.dread();
+                // il foro del palmo illumina chi ci sta sotto
+                strip(&mut c, eye, Kind::Beam, palm, soil, 0.35 + 1.5 * k, gold(0.7 + 0.8 * k, 0.8), 0.75 - 0.6 * k);
+                // il cerchio fermo dice dove non stare, quello che si stringe quanto manca
+                for (r, much) in [(HARM, 2.2), (HARM * (1.0 - 0.85 * k), 1.5 + 2.5 * k)] {
+                    let (x, y) = (Vec3::X * r, Vec3::Z * r);
+                    let at = soil + Vec3::Y * 0.12;
+                    let color = gold(much, 0.9);
+                    c.cards.push(Card { kind: Kind::Ring, at, x, y, color, age: 0.85, heat: 0.0, seed: 0.2 });
+                }
+                0.4 + 1.6 * k
+            }
+            Phase::Press | Phase::Turn => 1.4,
+            Phase::Sweep => 1.0,
+            Phase::Lift => fade * 0.6,
+        };
+        let out = if matches!(h.phase, Phase::Call | Phase::Fall) { palm - Vec3::Y * 3.2 } else { palm + h.dir * 3.8 };
+        c.cards.push(Card {
+            kind: Kind::Glow,
+            at: out,
+            x: (eye - out).cross(Vec3::Y).normalize_or(Vec3::X) * 6.5,
+            y: Vec3::Y * 6.5,
+            color: gold(0.35 * shine, 0.8),
+            age: 0.0,
+            heat: 0.0,
+            seed: 0.0,
+        });
+        let low = view.sim.soil.at(out) + 1.6;
+        at.translation = out.with_y(out.y.max(low));
+        light.intensity = 14.0e6 * shine;
+        if h.phase == Phase::Lift {
+            // e per ultima cosa il raggio si allarga su tutto il solco
+            let mid = view.sim.soil.on(h.at - h.dir * (h.run * 0.5));
+            let to = Transform::from_translation(mid + Vec3::Y * 34.0 - h.dir * 14.0).looking_at(mid, Vec3::Y);
+            let k = 1.0 - (-3.0 * time.delta_secs()).exp();
+            (high.translation, high.rotation) =
+                (high.translation.lerp(to.translation, k), high.rotation.slerp(to.rotation, k));
+            sun.intensity = 520.0e6;
+            continue;
+        }
+        // da dietro chi guarda, in alto: così si vede il lato della Mano che ha davanti
+        let back = (eye - palm).with_y(0.0).normalize_or(Vec3::Z);
+        let mid = palm - h.dir * (h.run * 0.35);
+        *high = Transform::from_translation(palm + Vec3::Y * 26.0 + back * 15.0).looking_at(mid, Vec3::Y);
+        sun.intensity = 260.0e6;
+    }
+}

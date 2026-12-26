@@ -63,39 +63,73 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: Res
 fn foul(sim: &Sim) -> Vec<&Nest> {
     sim.nests.iter().filter(|n| n.pure.is_none_or(|t| t < 2.0)).collect()
 }
-/// Superficie di tutto il terreno.
-pub fn ground(sim: &Sim) -> Vec<Mesh> {
-    let foul = foul(sim);
-    mesh::ground(760.0, &sim.soil, |p| {
-        // chiazze che si allungano in verticale, più fitte in basso
-        let near = foul.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
-        let q = vec2(p.x + p.z * 0.6, p.z - p.x * 0.6);
-        let v = noise(q * 0.55, 31) * 0.65 + noise(q * 1.7 + p.y * 0.5, 32) * 0.35 - 0.05 * p.y;
-        ((near + 2.6) / 1.2).clamp(0.0, 1.0) * ((v - 0.47) * 7.0).clamp(0.0, 1.0)
-    })
+/// Quanto una parete in `p` è di carne: chiazze che si allungano in verticale, più fitte in basso.
+fn raw(foul: &[&Nest], p: Vec3) -> f32 {
+    let near = foul.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
+    let q = vec2(p.x + p.z * 0.6, p.z - p.x * 0.6);
+    let v = noise(q * 0.55, 31) * 0.65 + noise(q * 1.7 + p.y * 0.5, 32) * 0.35 - 0.05 * p.y;
+    ((near + 2.6) / 1.2).clamp(0.0, 1.0) * ((v - 0.47) * 7.0).clamp(0.0, 1.0)
 }
-/// Il terreno disegnato segue quello della simulazione: cambia solo quando cambia il mondo.
+/// Superficie di tutto il terreno.
+pub fn ground(sim: &Sim) -> Vec<Option<Mesh>> {
+    let foul = foul(sim);
+    mesh::ground(760.0, &sim.soil, |p| raw(&foul, p))
+}
+/// Il terreno già disegnato: di che mondo è, ogni sua zona, e quali sono da rifare.
+#[derive(Default)]
+pub struct Laid {
+    world: Option<(u32, bool, usize)>,
+    zones: Vec<Option<Entity>>,
+    read: usize,
+    stale: Vec<usize>,
+}
+/// Zone rifatte al massimo in un fotogramma mentre qualcosa scava.
+const PLOTS: usize = 3;
+
+/// Il terreno disegnato segue quello della simulazione: tutto quando cambia il mondo, a zone quando lo si scava.
 pub fn floor(
     mut cmd: Commands,
     mut view: ResMut<View>,
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut laid: Local<Laid>,
     old: Query<Entity, With<Floor>>,
-    mut drawn: Local<Option<(u32, usize, usize)>>,
 ) {
-    let now = Some((view.epoch, view.sim.soil.rev, foul(&view.sim).len()));
-    if *drawn == now {
+    let laid = &mut *laid;
+    let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
+    let put = |cmd: &mut Commands, m: Handle<Mesh>| {
+        cmd.spawn((Floor, Mesh3d(m), MeshMaterial3d(mats.0.clone()), style::Bare)).id()
+    };
+    if laid.world != now {
+        *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
+        old.iter().for_each(|e| cmd.entity(e).despawn());
+        // il deposito è sospeso nel vuoto
+        if view.sim.fence.is_some() {
+            return;
+        }
+        let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
+        laid.zones = all.into_iter().map(|m| m.map(|m| put(&mut cmd, meshes.add(m)))).collect();
         return;
     }
-    *drawn = now;
-    old.iter().for_each(|e| cmd.entity(e).despawn());
-    // il deposito è sospeso nel vuoto
-    if view.sim.fence.is_some() {
-        return;
+    let cuts = &view.sim.soil.cuts;
+    for (lo, hi) in &cuts[laid.read.min(cuts.len())..] {
+        for k in mesh::plots(*lo, *hi) {
+            if !laid.stale.contains(&k) {
+                laid.stale.push(k);
+            }
+        }
     }
-    let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
-    for m in all {
-        cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare));
+    laid.read = cuts.len();
+    let foul = foul(&view.sim);
+    let n = laid.stale.len().min(PLOTS);
+    for k in laid.stale.drain(..n) {
+        let Some(e) = laid.zones.get_mut(k + 1) else { continue };
+        let Some(m) = mesh::plot(&view.sim.soil, |p| raw(&foul, p), k) else { continue };
+        let m = meshes.add(m);
+        match e {
+            Some(e) => _ = cmd.entity(*e).insert(Mesh3d(m)),
+            None => *e = Some(put(&mut cmd, m)),
+        }
     }
 }
 

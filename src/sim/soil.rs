@@ -11,6 +11,9 @@ use std::f32::consts::PI;
 pub const GRAIN: f32 = 0.5;
 pub const HALF: f32 = 288.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
+/// Passi di griglia per lato di un riquadro della fisica, e quanti riquadri per lato.
+const SLAB: usize = 64;
+pub const SLABS: usize = (NODES - 1) / SLAB;
 /// Pendenza (metri di salita per metro) oltre la quale non ci si sta in piedi.
 pub const STEEP: f32 = 1.15;
 
@@ -94,6 +97,19 @@ pub struct Soil {
     top: f32,
     /// Cambia a ogni scavo o collina.
     pub rev: usize,
+    /// Rettangoli cambiati mentre si gioca, in ordine: chi disegna si ricorda fin dove ha letto.
+    pub cuts: Vec<(Vec2, Vec2)>,
+    /// Terra rivoltata mentre si gioca, nodo per nodo, 0..1: ha un altro colore.
+    fresh: std::collections::HashMap<u32, f32>,
+}
+
+/// Uno scavo fatto mentre si gioca, a passate. Ogni nodo si ricorda com'era: ripassarci sopra non scava due volte.
+#[derive(Default, Clone, Debug)]
+pub struct Scar {
+    /// Per ogni nodo toccato: quota di prima, quanto è scavato e quanto è rialzato, 0..1.
+    pub(super) was: std::collections::HashMap<u32, [f32; 3]>,
+    pub deep: f32,
+    pub rim: f32,
 }
 
 /// Rumore liscio, 0..1.
@@ -124,6 +140,49 @@ impl Soil {
             }
         }
         self.rev += 1;
+    }
+    /// Una passata di `scar` nel rettangolo: `f` dice per ogni punto quanto è scavato e quanto è rialzato, 0..1.
+    pub fn gash(&mut self, scar: &mut Scar, lo: Vec2, hi: Vec2, f: impl Fn(Vec2) -> (f32, f32)) {
+        // fuori dalla zona coi dislivelli la terra è una lastra: il bordo non si tocca
+        let (lo, hi) = (lo.max(Vec2::splat(1.0 - HALF)), hi.min(Vec2::splat(HALF - 1.0)));
+        if lo.x >= hi.x || lo.y >= hi.y {
+            return;
+        }
+        let (deep, rim) = (scar.deep, scar.rim);
+        let mut fresh = std::mem::take(&mut self.fresh);
+        let was = std::cell::RefCell::new((&mut scar.was, &mut fresh));
+        self.change(lo, hi, |p, h| {
+            let (cut, up) = f(p);
+            if cut <= 0.0 && up <= 0.0 {
+                return h;
+            }
+            let q = ((p + HALF) / GRAIN).round();
+            let mut was = was.borrow_mut();
+            let node = q.x as u32 + q.y as u32 * NODES as u32;
+            let old = was.0.entry(node).or_insert([h, 0.0, 0.0]);
+            (old[1], old[2]) = (old[1].max(cut), old[2].max(up));
+            let turned = (old[1] * 1.4 + old[2] * 0.7).min(1.0);
+            let end = old[0] + rim * old[2] * (1.0 - old[1]) - deep * old[1];
+            let new = was.1.entry(node).or_insert(0.0);
+            *new = new.max(turned);
+            end
+        });
+        self.fresh = fresh;
+        self.cuts.push((lo, hi));
+    }
+    /// Quanto la terra è stata rivoltata in un punto, 0..1.
+    pub fn turned(&self, p: Vec3) -> f32 {
+        if self.fresh.is_empty() {
+            return 0.0;
+        }
+        let q = (vec2(p.x, p.z) + HALF) / GRAIN;
+        let (i, f) = (q.floor(), q - q.floor());
+        let at = |x: f32, y: f32| {
+            let k = (i.x + x) as u32 + (i.y + y) as u32 * NODES as u32;
+            self.fresh.get(&k).copied().unwrap_or(0.0)
+        };
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        mix(mix(at(0.0, 0.0), at(1.0, 0.0), f.x), mix(at(0.0, 1.0), at(1.0, 1.0), f.x), f.y)
     }
     /// Scava un nido intero. Attorno agli scavi scoperti resta un argine di terra smossa.
     pub fn dig(&mut self, digs: &[Dig], open: impl Fn(usize) -> bool) {
@@ -282,12 +341,21 @@ impl WallProbe for Land<'_> {
 }
 
 impl Soil {
-    /// Lo stesso terreno per la fisica.
-    pub fn collider(&self) -> rapier3d::prelude::ColliderBuilder {
+    /// Un riquadro del terreno per la fisica: a pezzi, così scavando se ne rifanno pochi.
+    pub fn collider(&self, slab: usize) -> rapier3d::prelude::ColliderBuilder {
         use rapier3d::prelude::*;
         // righe lungo z, colonne lungo x
-        let h = Array2::new(NODES, NODES, (0..NODES * NODES).map(|i| self.node(i / NODES, i % NODES)).collect());
-        ColliderBuilder::heightfield(h, vec3(HALF * 2.0, 1.0, HALF * 2.0))
+        let (x, z) = (slab % SLABS * SLAB, slab / SLABS * SLAB);
+        let n = SLAB + 1;
+        let h = Array2::new(n, n, (0..n * n).map(|i| self.node(x + i / n, z + i % n)).collect());
+        let wide = SLAB as f32 * GRAIN;
+        let mid = |k: usize| (k as f32 * GRAIN - HALF) + wide * 0.5;
+        ColliderBuilder::heightfield(h, vec3(wide, 1.0, wide)).translation(vec3(mid(x), 0.0, mid(z)))
+    }
+    /// I riquadri della fisica toccati da un rettangolo.
+    pub fn slabs(lo: Vec2, hi: Vec2) -> impl Iterator<Item = usize> {
+        let at = |v: f32| (((v + HALF) / (SLAB as f32 * GRAIN)).max(0.0) as usize).min(SLABS - 1);
+        (at(lo.y)..=at(hi.y)).flat_map(move |z| (at(lo.x)..=at(hi.x)).map(move |x| x + z * SLABS))
     }
 }
 

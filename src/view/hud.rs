@@ -288,6 +288,9 @@ pub fn setup(
     old: Query<Entity, With<Root>>,
     mut keys: Local<Option<[KeyCode; DOS]>>,
 ) {
+    if super::prova::bare() {
+        return;
+    }
     if keys.replace(opts.keys) == Some(opts.keys) {
         return;
     }

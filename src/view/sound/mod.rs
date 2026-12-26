@@ -281,6 +281,7 @@ pub fn play(
             }
             Ev::Pop(p) => all.push(at(Cue::Burst, *p, 1.0)),
             Ev::Miracle(s) => wonder(s, &mut all),
+            Ev::Hand(s) => palm(s, sim.tick, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
@@ -440,6 +441,35 @@ pub fn play(
 }
 
 /// I suoni dei miracoli.
+/// La Mano: suoni che ci sono già, scesi di due ottave.
+fn palm(s: &crate::sim::hand::Sign, tick: u32, all: &mut Vec<Say>) {
+    use crate::sim::hand::Sign;
+    match *s {
+        Sign::Call { at: p } => {
+            all.push(here(Cue::Bell, 1.0).speed(0.42));
+            all.push(here(Cue::Bell, 0.8).speed(0.315).wait(0.9));
+            all.push(here(Cue::Bell, 1.0).speed(0.42).wait(1.8));
+            all.push(at(Cue::Groan, p, 1.0).speed(0.35));
+        }
+        Sign::Slam { at: p, .. } => {
+            all.push(here(Cue::Boom, 1.3).speed(0.45));
+            all.push(at(Cue::Boom, p, 1.4).speed(0.75));
+            all.push(at(Cue::Collapse, p, 1.4).speed(0.6));
+            all.push(at(Cue::Slam, p, 1.2).speed(0.5));
+        }
+        Sign::Drag { at: p, .. } if tick.is_multiple_of(9) => {
+            all.push(at(Cue::Crumble, p, 1.0).speed(0.55));
+            if tick.is_multiple_of(18) {
+                all.push(at(Cue::Collapse, p, 0.7).speed(0.7));
+            }
+        }
+        Sign::Drag { .. } => {}
+        Sign::Lift { at: p } => {
+            all.push(at(Cue::Swish, p, 1.4).speed(0.4));
+            all.push(here(Cue::Bell, 0.7).speed(0.42));
+        }
+    }
+}
 fn wonder(s: &Sign, all: &mut Vec<Say>) {
     match *s {
         Sign::Cast { full: true, .. } => all.push(here(Cue::HaloFull, 1.0)),

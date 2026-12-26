@@ -1115,12 +1115,12 @@ impl World {
         let giants = giants.map(|(i, g)| Foe { id: g.f.id, who: Who::Giant(i), at: g.center(), r: 0.55 * g.k });
         pack.chain(fleas).chain(hoard).chain(giants).collect()
     }
-    fn foe(&self, id: u32) -> Option<Foe> {
+    pub(super) fn foe(&self, id: u32) -> Option<Foe> {
         self.foes().into_iter().find(|f| f.id == id)
     }
 
     /// Toglie vita: 1 è quanto basta a uno scorticato intero.
-    fn harm(&mut self, foe: Foe, by: f32, dir: Vec3, force: f32, out: &mut Out) {
+    pub(super) fn harm(&mut self, foe: Foe, by: f32, dir: Vec3, force: f32, out: &mut Out) {
         let r = &mut self.rng;
         match foe.who {
             Who::Flayed(i) => self.pack[i].smite(by, dir, force, r, out),
@@ -1129,7 +1129,7 @@ impl World {
             Who::Giant(i) => self.miracles.giants[i].inside(out, |f, out| f.smite(by, dir, force, r, out)),
         }
     }
-    fn fling(&mut self, foe: Foe, v: Vec3, out: &mut Out) {
+    pub(super) fn fling(&mut self, foe: Foe, v: Vec3, out: &mut Out) {
         let r = &mut self.rng;
         match foe.who {
             Who::Flayed(i) if v.y > 2.0 && self.pack[i].still <= 0.0 => self.pack[i].toss(v, r, out),

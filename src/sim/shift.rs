@@ -210,7 +210,7 @@ pub struct Shift {
     /// Quali cantieri hanno già svegliato i loro nemici.
     pub camps: Vec<bool>,
     /// Secondi al prossimo gruppo che arriva da fuori.
-    next: f32,
+    pub next: f32,
     pub spares: u32,
     /// Secondi prima di essere rimandati giù.
     pub down: Option<f32>,

@@ -19,7 +19,7 @@ pub struct Baked {
     shapes: HashMap<u32, Shape>,
     known: HashSet<usize>,
     fresh: Vec<Fresh>,
-    ground: Vec<Mesh>,
+    ground: Vec<Option<Mesh>>,
     dirt: Vec<Option<Mesh>>,
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.

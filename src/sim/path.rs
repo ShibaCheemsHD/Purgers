@@ -73,6 +73,20 @@ impl Paths {
         self.steep = (0..SIDE * SIDE).map(|i| soil.slope(center(i)).length() > STEEP * 0.95).collect();
         self.crowd = vec![0; SIDE * SIDE];
     }
+    /// Il terreno è cambiato in questo rettangolo mentre si gioca.
+    pub fn dig(&mut self, lo: bevy::math::Vec2, hi: bevy::math::Vec2, soil: &Soil) {
+        if self.high.is_empty() {
+            return;
+        }
+        let at = |v: f32| (((v + HALF) / CELL).max(0.0) as usize).min(SIDE - 1);
+        for z in at(lo.y - CELL)..=at(hi.y + CELL) {
+            for x in at(lo.x - CELL)..=at(hi.x + CELL) {
+                let i = x + z * SIDE;
+                self.high[i] = soil.at(center(i));
+                self.steep[i] = soil.slope(center(i)).length() > STEEP * 0.95;
+            }
+        }
+    }
     fn count(&mut self, p: &Prop) -> Vec<u32> {
         let g = &p.body.grid;
         let half = g.dims.as_vec3() * g.size * 0.5;
