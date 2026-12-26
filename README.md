@@ -22,7 +22,8 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | Mouse sinistro | spara, o falcia col Raschiatoio |
 | Mouse destro | mira in prima persona; col Raschiatoio si tiene e si rilascia per fare leva |
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
-| E | nel deposito usa ciò che hai davanti, nel turno chiama il montacarichi |
+| T | in turno: chiama dal cielo la stazione che riempie le scorte e cura (la prima dopo un minuto, poi ogni tre); schiaccia chi ci sta sotto |
+| E | nel deposito usa ciò che hai davanti, nel turno apre le casse di munizioni e chiama il montacarichi |
 | Esc | pausa |
 | 8 | campo prova: ricomincia davanti al prossimo nido (grembo, ossario, cripta) |
 | 4 / 5 / 6 / 7 | campo prova: nemici fermi / branco / sciame / rigattiere |

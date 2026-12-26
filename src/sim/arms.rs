@@ -9,6 +9,9 @@ use bevy::math::{Quat, Vec3, vec3};
 /// Colpi in un serbatoio di Caldaia e in un tamburo di Punzone.
 pub const TANK: u32 = 45;
 pub const DRUM: u32 = 8;
+/// Colpi di riserva con cui si parte in turno, e oltre i quali non se ne raccolgono altri.
+pub const SPARE_TANK: u32 = TANK * 5;
+pub const SPARE_DRUM: u32 = DRUM * 3;
 /// Secondi per ricaricare.
 pub const REFILL: f32 = 2.0;
 pub const RELOAD: f32 = 1.7;
@@ -55,6 +58,10 @@ pub struct Swing {
 pub struct Kit {
     pub tank: u32,
     pub drum: u32,
+    /// Colpi di riserva. Con `endless` non calano: nel deposito e nel campo prova.
+    pub spare_tank: u32,
+    pub spare_drum: u32,
+    pub endless: bool,
     /// Secondi che mancano alla fine della ricarica.
     pub reload: f32,
     /// Pressione della Caldaia, 0..1.
@@ -67,12 +74,17 @@ pub struct Kit {
     pub wing: f32,
     pub since_wing: f32,
     tap: bool,
+    /// Il grilletto a vuoto si è già sentito: aspetta che venga rilasciato.
+    dry: bool,
 }
 impl Default for Kit {
     fn default() -> Kit {
         Kit {
             tank: TANK,
             drum: DRUM,
+            spare_tank: SPARE_TANK,
+            spare_drum: SPARE_DRUM,
+            endless: true,
             reload: 0.0,
             press: 0.0,
             swing: None,
@@ -81,11 +93,40 @@ impl Default for Kit {
             wing: 1.0,
             since_wing: 9.0,
             tap: false,
+            dry: false,
         }
     }
 }
 
 impl Kit {
+    /// Colpi di riserva per quest'arma. Il Raschiatoio e le armi da banco non ne usano.
+    pub fn spare(&self, arm: Arm) -> u32 {
+        match arm {
+            _ if self.endless => u32::MAX,
+            Arm::Boiler => self.spare_tank,
+            Arm::Punch => self.spare_drum,
+            _ => u32::MAX,
+        }
+    }
+    /// Raccoglie colpi fin dove ci stanno; dice quanti ne ha presi.
+    pub fn stock(&mut self, tank: u32, drum: u32) -> (u32, u32) {
+        let (a, b) = (tank.min(SPARE_TANK - self.spare_tank), drum.min(SPARE_DRUM - self.spare_drum));
+        (self.spare_tank, self.spare_drum) = (self.spare_tank + a, self.spare_drum + b);
+        (a, b)
+    }
+    /// Riempie dalla scorta: i colpi rimasti nell'arma non vanno persi.
+    fn refill(&mut self, arm: Arm) {
+        let endless = self.endless;
+        let (now, most, spare) = match arm {
+            Arm::Boiler => (&mut self.tank, TANK, &mut self.spare_tank),
+            _ => (&mut self.drum, DRUM, &mut self.spare_drum),
+        };
+        let n = if endless { most - *now } else { (most - *now).min(*spare) };
+        *now += n;
+        if !endless {
+            *spare -= n;
+        }
+    }
     /// Un colpo in meno, e nella Caldaia la pressione che sale.
     pub(super) fn spend(&mut self, arm: Arm) {
         match arm {
@@ -152,22 +193,37 @@ impl World {
         if k.reload > 0.0 {
             k.reload -= DT;
             if k.reload <= 0.0 {
-                match inp.arm {
-                    Arm::Boiler => k.tank = TANK,
-                    _ => k.drum = DRUM,
-                }
+                k.refill(inp.arm);
                 out.ev.push(Ev::Sound(Snd::Metal, p.pos + Vec3::Y, 0.4));
             }
             return true;
         }
+        let spare = k.spare(inp.arm);
+        let empty = match inp.arm {
+            Arm::Boiler => k.tank == 0,
+            Arm::Punch => k.drum == 0,
+            _ => false,
+        };
+        if empty && spare == 0 {
+            // a secco: scatta a vuoto. La pressione rimasta si può ancora sfiatare
+            if inp.reload && inp.arm == Arm::Boiler && k.press > 0.1 {
+                let q = std::mem::take(&mut k.press);
+                self.vent(i, q, out);
+            } else if inp.fire && !k.dry {
+                out.ev.push(Ev::Dry);
+                out.ev.push(Ev::Sound(Snd::Metal, p.pos + Vec3::Y, 0.35));
+            }
+            self.players[i].kit.dry = inp.fire;
+            return true;
+        }
         match inp.arm {
-            Arm::Boiler if k.tank == 0 || inp.reload && (k.tank < TANK || k.press > 0.1) => {
+            Arm::Boiler if k.tank == 0 || inp.reload && (k.tank < TANK && spare > 0 || k.press > 0.1) => {
                 let q = std::mem::take(&mut k.press);
                 k.reload = REFILL;
                 self.vent(i, q, out);
                 true
             }
-            Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM => {
+            Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM && spare > 0 => {
                 k.reload = RELOAD;
                 out.ev.push(Ev::Sound(Snd::Wood, p.pos + Vec3::Y, 0.5));
                 true
