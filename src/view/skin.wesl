@@ -407,8 +407,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 // crepe sul bordo delle pozze, dove il fango si ritira
                 let shore = smoothstep(0.47, 0.53, damp) * (1.0 - smoothstep(0.60, 0.63, damp)) * flat * close;
                 if (shore > 0.0) {
-                    let s = cells((q + noise(q * 1.1) * 0.5) * 1.5);
-                    c *= mix(1.0, mix(0.34, 1.10, smoothstep(0.012, 0.055, s.x)), shore);
+                    let s = cells((q + vec2<f32>(noise(q * 1.1), noise(q * 1.1 + 17.0)) * 1.1 + noise(q * 5.0) * 0.12) * 0.95);
+                    let split = 0.010 + 0.030 * noise(q * 0.8 + 50.0);
+                    // solo qualche crepa si apre: le altre sono appena segnate
+                    let lip = smoothstep(split, split * 2.6, s.x + 0.05 * smoothstep(0.42, 0.60, noise(q * 0.55 + 90.0)));
+                    c *= mix(1.0, mix(0.58, 1.0, lip), shore * smoothstep(0.40, 0.62, noise(q * 0.33 + 33.0)));
                 }
                 let mud = smoothstep(0.55, 0.61, damp) * flat;
                 let pool = smoothstep(0.625, 0.640, damp) * flat;

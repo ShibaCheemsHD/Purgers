@@ -693,7 +693,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let sim = &v.sim;
             let c = sim.nests[n].at;
             let (eye, to, fov) = match spot {
-                Spot::Above => (c + vec3(40.0, 46.0, 40.0), c, 1.1),
+                Spot::Above => (c + vec3(24.0, 21.0, 24.0), c, 1.15),
                 Spot::Door => {
                     let (p, d) = sim.doorstep(n);
                     (p + d * 3.0 + Vec3::Y * 2.4, p - d * 9.0 - Vec3::Y * 1.0, 1.05)

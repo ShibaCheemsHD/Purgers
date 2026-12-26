@@ -134,7 +134,7 @@ impl Zone {
             let mut best: Option<(f32, Vec2)> = None;
             for _ in 0..120 {
                 let p = match near.filter(|_| s == Spot::Pod) {
-                    Some(c) => c + Vec2::from_angle(r.f() * TAU) * (34.0 + 16.0 * r.f()),
+                    Some(c) => c + Vec2::from_angle(r.f() * TAU) * (28.0 + 26.0 * r.f()),
                     None => spot(&mut r) * 0.97,
                 };
                 let free = gap(&[(p, 0.0)], &full).min(60.0);
@@ -142,7 +142,11 @@ impl Zone {
                     best = Some((free, p));
                 }
             }
-            let Some((_, p)) = best else { continue };
+            let Some((_, p)) = best else {
+                // senza il primo pezzo vicino la pianta non vale
+                if near.is_some() && s == Spot::Pod { return None }
+                continue;
+            };
             if s == Spot::Pod {
                 near = None;
             }

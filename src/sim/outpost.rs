@@ -308,11 +308,11 @@ pub fn shrine() -> Grid {
                 let flute = 0.03 * (q.z.atan2(q.x) * 8.0).cos();
                 let base = both(f - 0.50, (q.y - 0.72).abs() - 0.16);
                 let cut = high + 0.3 * lump(vec2(q.x, q.z) * 4.0, 8);
-                both(f - 0.36 + flute, q.y - cut).min(base)
+                both(f - 0.43 + flute, q.y - cut).min(base)
             };
             o = add(o, mat::CONCRETE, turned(-1.35, 3.0).min(turned(1.35, 1.9)));
             let ring = vec2(p.x, p.y - 2.75);
-            let arch = both(vec2(ring.length() - 1.35, (p.z + 1.55) * 0.9).length() - 0.33, ring.x + 0.1 - 0.2 * ring.y);
+            let arch = both(vec2(ring.length() - 1.35, (p.z + 1.55) * 0.9).length() - 0.30, ring.x + 0.38 - 0.2 * ring.y);
             let arch = both(arch, 2.6 - p.y);
             o = add(o, mat::CONCRETE, arch);
             // un'aureola d'ottone appesa all'arco
