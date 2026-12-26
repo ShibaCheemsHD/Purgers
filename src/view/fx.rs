@@ -402,6 +402,14 @@ pub fn spawn(
                 spray.sparks(*p + Vec3::Y * 0.1, Vec3::Y, 16, 7.0, 5.0);
                 look.shake_at(*p, 0.42);
             }
+            Ev::Pop(p) => {
+                for _ in 0..5 {
+                    let v = spray.s() * 3.0 + Vec3::Y;
+                    spray.steam(*p, v, 0.7, 0.5);
+                }
+                spray.flash(*p, Color::srgb(1.0, 0.8, 0.6), 90_000.0, 0.10);
+                look.shake_at(*p, 0.10);
+            }
             Ev::Wing(p) => {
                 spray.dust(*p + Vec3::Y * 0.2, 14, 3.0, 0.3);
                 look.shake(0.12);
