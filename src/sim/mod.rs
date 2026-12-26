@@ -1418,10 +1418,24 @@ impl World {
     }
 
     fn hit_prop(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+        if self.chisel(w, at, dir, shot, out) {
+            self.settle(w, at, out);
+            self.wake(at);
+        }
+    }
+
+    /// Scava e basta: vero se qualcosa è venuto via, e allora qualcuno deve chiamare `settle`, che su una volta
+    /// grande costa molto più dello scavo.
+    fn chisel(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) -> bool {
         let prop = &mut self.props[w];
         let pose = prop.body.pose;
         let (p, d) = (pose.inverse_transform_point(at), pose.rotation.inverse() * dir * shot.force);
         let g = &mut prop.body.grid;
+        // troppo lontano per toccarla: niente conti, che su tutte le strutture di una zona insieme pesano
+        let far = p.clamp(g.origin, g.origin + g.dims.as_vec3() * g.size).distance(p);
+        if far > (shot.wide * 3.0).max(shot.crack) + g.size {
+            return false;
+        }
         if shot.heat > 0.0 {
             g.warm(p, shot.wide * 3.0, shot.heat);
         }
@@ -1430,7 +1444,7 @@ impl World {
         g.loosen(p, shot.wide * 3.0);
         prop.flowing = true;
         if gone.is_empty() && blocks.is_empty() {
-            return;
+            return false;
         }
         let size = g.size;
         out.ev.push(Ev::Voxels {
@@ -1444,8 +1458,7 @@ impl World {
             let near = (1.0 - c.distance(at) / reach).max(0.1);
             dir * shot.force * 0.6 * near + vec3(r.s(), r.f(), r.s()) * 0.5
         });
-        self.settle(w, at, out);
-        self.wake(at);
+        true
     }
 
     /// Pezzi di una struttura che passano alla fisica.

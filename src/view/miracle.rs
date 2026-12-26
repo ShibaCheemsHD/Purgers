@@ -495,12 +495,13 @@ impl Canvas {
         if shut < 0.9 {
             self.put(Shape::Disc, Paint::Dark, lip - Vec3::Y * 0.05, Quat::IDENTITY, Vec3::splat(r));
         }
-        for (more, low) in [(0.12, 0.0), (0.42, 0.55), (0.60, 1.2), (0.66, 1.9)] {
-            let big = r + more + 0.9 * shut * low;
-            let q = lip - Vec3::Y * low;
-            let thick = vec3(big, 2.6, big);
-            self.inked(Shape::Torus, Paint::Hide, q, Quat::IDENTITY, thick, 0.05);
-        }
+        // il muso: una gobba che aperta resta sotto l'orlo, chiusa lo spinge su
+        let snout = lip - Vec3::Y * (1.75 - 0.35 * shut);
+        self.inked(Shape::Ball, Paint::Hide, snout, Quat::IDENTITY, vec3(r + 0.75, 1.62, r + 0.75), 0.05);
+        let below = lip - Vec3::Y * 2.6;
+        let wide = r + 1.0 + 0.9 * shut;
+        self.inked(Shape::Ball, Paint::Hide, below, Quat::IDENTITY, vec3(wide, 1.9, wide), 0.05);
+        self.inked(Shape::Torus, Paint::Hide, lip, Quat::IDENTITY, vec3(r + 0.14, 1.8, r + 0.14), 0.05);
         let n = 15;
         for k in 0..n {
             let a = k as f32 / n as f32 * TAU;

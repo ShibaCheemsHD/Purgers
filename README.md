@@ -5,8 +5,8 @@ Un angelo della compagnia di pulizie parte dal deposito, si butta in una zona ge
 ## Come si gioca
 
 1. **Menu**: inizia partita, opzioni, chiudi il gioco. Frecce e Invio, oppure il mouse.
-2. **Deposito**: il tavolo mostra la prossima zona in miniatura (E ne sceglie un'altra); la porta gialla e nera porta al campo prova; saltando nella botola comincia il turno.
-3. **Turno**: quattro nidi sparsi su una mappa di 280 metri. Bastano due nidi purificati; il montacarichi si chiama con E e arriva dopo un minuto. Tre ricambi prima di perdere il turno.
+2. **Deposito**: il tavolo mostra la prossima zona in miniatura (E ne sceglie un'altra); al banco dei miracoli si preparano le quattro cartucce (due elementi, e per ognuna primo attacco e Piaga); la porta gialla e nera porta al campo prova; saltando nella botola comincia il turno.
+3. **Turno**: quattro nidi sparsi su una mappa di 280 metri. Bastano due nidi purificati; il montacarichi si chiama con E e arriva dopo un minuto. Tre ricambi prima di perdere il turno. Il secondo attacco di ogni cartuccia si trova in giro: uno nel cantiere vicino a dove si atterra, uno in fondo a ogni nido. Un nido purificato lascia un Anello, che apre un posto in più.
 
 Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 
@@ -16,7 +16,9 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | --- | --- |
 | WASD, Shift, Spazio | muoviti, corri, salta |
 | Ctrl | colpo d'ala: scatto dove vai, da fermo in alto |
-| 1 / 2 / 3, Q o rotella | Caldaia / Punzone / Raschiatoio |
+| 1 / 2 / 3 o rotella | Caldaia / Punzone / Raschiatoio |
+| Q tenuto | Chiodatrice: 1-4 o rotella scelgono la cartuccia, a terra si vede dove cadrà il miracolo, clic spara |
+| 1 / 2 / 3 / 4 vicino a un attacco o a un Anello | lo monta in quella cartuccia |
 | Mouse sinistro | spara, o falcia col Raschiatoio |
 | Mouse destro | mira in prima persona; col Raschiatoio si tiene e si rilascia per fare leva |
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
@@ -31,11 +33,11 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 ## Com'è fatto
 
 - `src/sim`: il gioco vero, a passo fisso, senza grafica. Riceve `Input` per ogni giocatore e produce eventi. È separato apposta per il futuro co-op.
-  - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `shift.rs` zona generata, turno, montacarichi · `depot.rs` deposito · `tests.rs` prove
+  - `voxel.rs` griglie di cubetti, scavo, raggi · `matter.rs` materie · `prop.rs` strutture · `flayed.rs`, `flea.rs`, `hoarder.rs` nemici · `swarm.rs` sciame, rito, portale · `arms.rs` armi e colpo d'ala · `nest.rs` nidi e sporco · `plan.rs` piante dei nidi · `loom.rs` telai che tessono i nemici · `lair.rs` forme dei nidi · `soil.rs` terreno con buche e colline · `path.rs` strade di chi insegue · `miracle.rs` miracoli: elementi, attacchi, Piaghe, reazioni, cartucce · `giant.rs` nemici ingigantiti da Golia · `shift.rs` zona generata, turno, montacarichi · `depot.rs` deposito · `tests.rs` prove
 - `src/view`: disegno, telecamera, particelle, suoni, scritte. Legge la simulazione e basta.
-  - `flow.rs` giro del gioco, menu, opzioni, rapporto · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `opts.rs` opzioni salvate
+  - `flow.rs` giro del gioco, menu, opzioni, rapporto · `load.rs` mondi costruiti in sottofondo · `scene.rs` scenografia di ogni mondo · `miracle.rs` miracoli a schermo · `opts.rs` opzioni salvate
 
-Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
+Per cambiare le regole del turno (nidi richiesti, ricambi, attesa): le costanti in cima a `src/sim/shift.rs`. Un attacco nuovo è una voce di `Piece` e il suo pezzo in `plan`, in `src/sim/miracle.rs`. Per cambiare il peso delle armi: le costanti in cima a `src/sim/arms.rs`. Il test `quanto_regge_uno_scorticato` stampa quanti colpi servono.
 
 ## Compilare
 
@@ -44,6 +46,7 @@ cargo run --release                                        # sul proprio sistema
 cargo build --release --target x86_64-pc-windows-gnu       # Windows, da Linux con mingw-w64
 cargo test                                                 # prove della simulazione
 cargo run -- --prova deposito cartella                       # copione automatico che salva immagini
+cargo run -- --prova miracoli cartella --nido 3           # un miracolo dall'impronta alla fine, da 0 a 7
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 

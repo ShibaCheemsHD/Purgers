@@ -2083,3 +2083,23 @@ fn miracoli_i_pezzi_trovati_si_montano() {
     press(&mut w, 2);
     assert_eq!(w.players[0].nailer.set.rounds[1].pieces(), [Piece::Ray, Piece::Dive, Piece::Wire]);
 }
+
+#[test]
+fn miracoli_in_zona_si_trova_il_secondo_attacco() {
+    let quit = std::sync::atomic::AtomicBool::new(false);
+    let zone = super::shift::Zone::roll(3);
+    let land = zone.land;
+    let w = World::shift(zone, 1, &quit).unwrap();
+    let finds = &w.miracles.finds;
+    assert_eq!(finds.len(), w.nests.len() + 1, "uno vicino all'arrivo, uno per nido");
+    assert!(finds.iter().all(|f| matches!(f.gift, Gift::Piece(_))));
+    let near = finds.iter().map(|f| bevy::math::vec2(f.at.x, f.at.z).distance(land)).fold(f32::MAX, f32::min);
+    println!("ZONA primo attacco a {near:.0} m da dove si atterra");
+    assert!(near < 70.0, "il primo deve stare vicino: {near}");
+    for f in finds {
+        assert!(!w.props.iter().any(|p| p.probe(f.at, 0.4, 0.2, 1.4).is_some()), "{f:?} dentro qualcosa");
+    }
+    for n in &w.nests {
+        assert!(finds.iter().any(|f| n.inside(f.at) > 0.0), "{} senza attacco", n.kind.name());
+    }
+}

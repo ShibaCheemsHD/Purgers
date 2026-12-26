@@ -741,6 +741,8 @@ pub struct Miracles {
     /// Nidi che hanno già lasciato il loro Anello.
     ringed: Vec<usize>,
     relics: Vec<u32>,
+    /// Strutture scavate, coi conti dell'equilibrio ancora da rifare: una per passo.
+    dug: Vec<(u32, Vec3)>,
 }
 
 /// Pezzi di sale al posto di un corpo intero.
@@ -1061,6 +1063,7 @@ impl World {
         self.run_mouths(out);
         self.run_marks(out);
         self.run_giants(out);
+        self.run_dug(out);
         for i in 0..self.nests.len() {
             // l'Anello compare quando l'onda ha finito di portarsi via il nido
             if self.nests[i].pure.is_some_and(|t| t > 5.5) && !self.miracles.ringed.contains(&i) {
@@ -1191,7 +1194,7 @@ impl World {
                 let Some(hit) = self.surface(w, from, r) else { continue };
                 any = true;
                 let push = dir.unwrap_or((flat(hit - at) + Vec3::Y * 0.25).normalize_or(Vec3::Y));
-                self.hit_prop(w, hit, push, &shot, out);
+                self.dig(w, hit, push, &shot, out);
             }
             if any {
                 seen.insert((act, self.props[w].body.id));
@@ -1215,6 +1218,23 @@ impl World {
         self.blast_portals(at, r, &shot, out);
     }
     /// Il punto pieno della struttura `w` più vicino a `at`, entro `r`, guardando a raggiera.
+    /// Un miracolo colpisce la stessa struttura in tanti punti insieme: si scava subito, i conti si fanno dopo.
+    fn dig(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+        let id = self.props[w].body.id;
+        if self.chisel(w, at, dir, shot, out) && self.miracles.dug.iter().all(|d| d.0 != id) {
+            self.miracles.dug.push((id, at));
+        }
+    }
+    fn run_dug(&mut self, out: &mut Out) {
+        while !self.miracles.dug.is_empty() {
+            let (id, at) = self.miracles.dug.remove(0);
+            if let Some(w) = self.props.iter().position(|p| p.body.id == id) {
+                self.settle(w, at, out);
+                self.wake(at);
+                return;
+            }
+        }
+    }
     fn surface(&self, w: usize, at: Vec3, r: f32) -> Option<Vec3> {
         let b = &self.props[w].body;
         let p = b.pose.inverse_transform_point(at);
@@ -1243,7 +1263,7 @@ impl World {
                 let s = if k % 2 == 0 { 1.0 } else { -1.0 };
                 let p = foot + side * s * 0.62 * size + Vec3::Y * (0.75 + 0.35 * (k / 2) as f32) * size;
                 let shot = Shot { wide: 0.34, power: 4.0, pierce: 2.5, crack: 0.5, heat: 0.0, ..el.shot() };
-                self.hit_prop(w, p, (flat(foot - at)).normalize_or(side), &shot, out);
+                self.dig(w, p, (flat(foot - at)).normalize_or(side), &shot, out);
             }
         }
     }
@@ -1520,7 +1540,7 @@ impl World {
             for w in (0..self.props.len()).rev() {
                 if let Some(p) = self.surface(w, m.at + Vec3::Y * 0.8, Mouth::WIDE * 0.8) {
                     let shot = Shot { wide: 0.9, power: 7.0, pierce: 4.0, crack: 1.6, ..Element::Rock.shot() };
-                    self.hit_prop(w, p, Vec3::NEG_Y, &shot, out);
+                    self.dig(w, p, Vec3::NEG_Y, &shot, out);
                 }
             }
             // ciò che è rimasto dentro non c'è più
@@ -1553,7 +1573,7 @@ impl World {
             }
             if let Some(p) = self.surface(w, mid + Vec3::Y * 1.6, 5.0) {
                 left -= 1;
-                self.hit_prop(w, p, (mid + Vec3::Y * 4.0 - p).normalize_or(Vec3::Y), &shot, out);
+                self.dig(w, p, (mid + Vec3::Y * 4.0 - p).normalize_or(Vec3::Y), &shot, out);
             }
         }
         self.absorb(out);
@@ -1579,6 +1599,8 @@ impl World {
                 let pose = rapier3d::prelude::Pose::from_translation(p + Vec3::Y * 0.4);
                 self.spawn_chunk(g, pose, Vec3::Y * 5.0, Vec3::ONE, 0)
             });
+            // i colpi di questo attacco non spingono via le sue stesse macerie
+            c.seen.insert((act, id));
             c.flock.push((id, act, k, t0 + 0.75 + 0.45 * k as f32 / at.len() as f32));
         }
     }
