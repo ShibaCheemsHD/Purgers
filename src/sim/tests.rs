@@ -4302,11 +4302,12 @@ fn piante_e_case_reggono() {
     let kinds: Vec<_> = kinds.into_iter().chain((0..21).map(House)).collect();
     flora::warm(kinds.iter().copied());
     let mut bad = vec![];
-    for k in kinds {
+    let each = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s)));
+    for (k, seed) in each {
         let mut w = World::new(1);
         w.clear();
         w.players[0].pos = vec3(40.0, 0.0, 40.0);
-        let g = k.grid(0);
+        let g = k.grid(seed);
         let (dims, count) = (g.dims, g.count);
         // facce piatte di cubetti contro i limiti: la forma è stata tagliata
         let cut = g.solid().filter(|&i| {
@@ -4317,15 +4318,11 @@ fn piante_e_case_reggono() {
         w.add(Vec3::Y * -(k.sunk() - 0.05), 0.0, g);
         w.lay();
         let c = w.props[0].check();
-        for i in c.crushed.iter().step_by(40) {
-            let g = &w.props[0].body.grid;
-            println!("   {} in {}", g.cells[*i], g.center(g.cell_of(*i)));
-        }
         run(&mut w, 1.0);
         let left: usize = w.props.iter().map(|p| p.body.grid.count).sum();
-        println!("FORMA {k:?}: {dims}, {count} cubetti, al limite {cut}, sciolti {}, schiacciati {}, restano {left}", c.loose.len(), c.crushed.len());
+        println!("FORMA {k:?} {seed}: {dims}, {count} cubetti, al limite {cut}, sciolti {}, schiacciati {}, restano {left}", c.loose.len(), c.crushed.len());
         if !c.loose.is_empty() || !c.crushed.is_empty() || left < count {
-            bad.push(k);
+            bad.push((k, seed));
         }
     }
     assert!(bad.is_empty(), "{bad:?}");

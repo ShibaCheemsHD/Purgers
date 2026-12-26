@@ -90,7 +90,7 @@ pub fn of(m: u8) -> Matter {
         mat::SCORCH =>                   r("corazza cotta",    Chunk,    0.4,  0.7,   1500.0, 1.0,  30e3,     0.18, 4.0,  0.0, 0.0),
         mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C =>
                                          r("muro intonacato",  Chunk,    0.9,  0.8,   1500.0, 1.8,  90e3,     0.60, 3.8,  0.0, 0.0),
-        mat::TILE =>                     r("coppi",            Shatter,  0.5,  0.35,  1300.0, 2.6,  30e3,     0.30, 2.0,  0.0, 0.0),
+        mat::TILE =>                     r("coppi",            Shatter,  0.5,  0.35,  1300.0, 5.5,  30e3,     0.30, 2.0,  0.0, 0.0),
         // le chiome fermano poco e bruciano in fretta
         mat::LEAF | mat::LEAF_B =>       r("foglie",           Tuft,     0.05, 0.12,  40.0,   12.0, 9e3,      0.50, 99.0, 3.0, 0.5),
         mat::LEAF_C =>                   r("foglie secche",    Tuft,     0.05, 0.10,  30.0,   12.0, 9e3,      0.50, 99.0, 2.0, 0.2),

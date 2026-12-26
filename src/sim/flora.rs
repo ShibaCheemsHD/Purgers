@@ -105,7 +105,7 @@ impl Kind {
         }
     }
     /// Quante varianti ha.
-    fn many(self) -> u32 {
+    pub fn many(self) -> u32 {
         match self {
             Kind::Beech | Kind::Fir => 5,
             Kind::Oak | Kind::Olive | Kind::Snag => 4,
@@ -127,7 +127,13 @@ impl Kind {
             return g.clone();
         }
         // si modella senza tenere chiusa la porta: `warm` ne fa molte insieme
-        let g = sound(self.make(seed)).stamp();
+        let raw = self.make(seed);
+        // ciò che non regge si toglie da solo: se è tanto, la forma è disegnata male
+        #[cfg(test)]
+        let whole = raw.count;
+        let g = sound(raw).stamp();
+        #[cfg(test)]
+        assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
         DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone()
     }
     fn make(self, s: u32) -> Grid {
@@ -206,7 +212,9 @@ fn crown(p: Vec3, balls: &[(Vec3, f32)], step: f32, s: u32) -> f32 {
 }
 /// Tronco con le radici che si allargano.
 fn trunk(p: Vec3, top: Vec3, bend: Vec3, r: f32) -> f32 {
-    let (d, _) = tube(p, -Vec3::Y * 0.4, top * 0.5 + bend, top, r, r * 0.42);
+    let (d, _) = tube(p, -Vec3::Y * 0.4, top * 0.5 + bend, top, r, r * 0.55);
+    // dove partono i rami si ingrossa: più sottile di un cubetto si staccherebbe la chioma
+    let d = d.min((p - top).length() - r * 0.95);
     let foot = (1.0 - (p.y / (r * 2.6)).clamp(0.0, 1.0)).powi(2);
     let a = p.z.atan2(p.x);
     d - r * 0.55 * foot * (0.6 + 0.4 * (a * 5.0).sin()) + 0.03 * (a * 9.0 + p.y).sin()
@@ -237,7 +245,11 @@ fn poplar(s: u32) -> Grid {
 }
 /// Rami che escono dal tronco verso le palle della chioma.
 fn limbs(p: Vec3, from: Vec3, balls: &[(Vec3, f32)], r: f32) -> f32 {
-    let arm = |c: &Vec3| horn(p, from, from.lerp(*c, 0.5) - Vec3::Y * 0.25, *c, r);
+    // la punta del corno si assottiglia a zero prima della chioma: la seconda metà resta spessa
+    let arm = |c: &Vec3| {
+        let mid = from.lerp(*c, 0.5) - Vec3::Y * 0.125;
+        horn(p, from, from.lerp(*c, 0.5) - Vec3::Y * 0.25, *c, r).min(cap(p, mid, *c, r * 0.65, r * 0.6))
+    };
     balls.iter().map(|(c, _)| arm(c)).fold(f32::MAX, f32::min)
 }
 fn oak(s: u32) -> Grid {
@@ -252,7 +264,7 @@ fn oak(s: u32) -> Grid {
         })
         .collect();
     tree(-0.4, &balls, 0.95, 0.20, |p| {
-        let wood = trunk(p, fork, vec3(0.25, 0.0, 0.1), 0.40).min(limbs(p, fork - Vec3::Y * 0.2, &balls, 0.20));
+        let wood = trunk(p, fork, vec3(0.25, 0.0, 0.1), 0.40).min(limbs(p, fork - Vec3::Y * 0.2, &balls, 0.27));
         add((mat::WOOD, wood), mat::LEAF, crown(p, &balls, 0.95, s + 31))
     })
 }
@@ -271,7 +283,7 @@ fn olive(s: u32) -> Grid {
         let a = p.y * 2.2;
         let twist = vec3(a.cos(), 0.0, a.sin()) * 0.11;
         let split = trunk(p - twist, fork, vec3(0.2, 0.0, -0.15), 0.30).min(trunk(p + twist, fork, vec3(-0.1, 0.0, 0.2), 0.26));
-        let wood = split.min(limbs(p, fork - Vec3::Y * 0.1, &balls, 0.13));
+        let wood = split.min(limbs(p, fork - Vec3::Y * 0.1, &balls, 0.21));
         add((mat::WOOD, wood), mat::LEAF_B, crown(p, &balls, 0.55, s + 61))
     })
 }
@@ -315,7 +327,7 @@ fn beech(s: u32, m: u8) -> Grid {
     let balls: Vec<(Vec3, f32)> = balls.into_iter().map(|(c, r)| (c - off, r)).collect();
     let bend = vec3(0.8 * h(6) - 0.4, 0.0, 0.8 * h(7) - 0.4);
     tree(-0.4, &balls, 0.9, 0.20, |p| {
-        let wood = trunk(p, fork, bend, 0.36 + 0.08 * h(8) + if sick { 0.05 } else { 0.0 }).min(limbs(p, fork - Vec3::Y * 0.3, &balls, 0.17));
+        let wood = trunk(p, fork, bend, 0.42 + 0.08 * h(8) + if sick { 0.05 } else { 0.0 }).min(limbs(p, fork - Vec3::Y * 0.3, &balls, 0.27));
         add((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
     })
 }
@@ -418,7 +430,7 @@ fn well() -> Grid {
         let ring = both((far - 1.0).abs() - 0.18, (p.y - 0.3).abs() - 0.62);
         let mut o = (mat::ROCK, ring + 0.03 * (p.z.atan2(p.x) * 11.0).sin());
         for x in [-0.98f32, 0.98] {
-            o = add(o, mat::WOOD, bx(p, vec3(x, 1.4, 0.0), vec3(0.09, 1.1, 0.09), 0.02));
+            o = add(o, mat::WOOD, bx(p, vec3(x, 1.55, 0.0), vec3(0.09, 1.28, 0.09), 0.02));
         }
         o = add(o, mat::WOOD_X, cap(p, vec3(-1.0, 1.75, 0.0), vec3(1.0, 1.75, 0.0), 0.10, 0.10));
         let y = 2.85 - 0.62 * p.z.abs();
@@ -427,7 +439,7 @@ fn well() -> Grid {
 }
 fn stall(s: u32) -> Grid {
     carve(vec3(-1.7, 0.0, -1.2), vec3(1.7, 2.7, 1.2), 0.09, |p| {
-        let mut o = (mat::WOOD_X, bx(p, vec3(0.0, 0.92, 0.25), vec3(1.5, 0.06, 0.55), 0.02));
+        let mut o = (mat::WOOD_X, bx(p, vec3(0.0, 0.92, 0.25), vec3(1.5, 0.06, 0.70), 0.02));
         for (x, z, h) in [(-1.45, -0.9, 2.45), (1.45, -0.9, 2.45), (-1.45, 0.9, 2.05), (1.45, 0.9, 2.05)] {
             o = add(o, mat::WOOD, bx(p, vec3(x, h * 0.5, z), vec3(0.06, h * 0.5, 0.06), 0.01));
         }
@@ -436,6 +448,9 @@ fn stall(s: u32) -> Grid {
         }
         // tenda a righe, che pende sul davanti
         let y = 2.28 - 0.22 * p.z - 0.10 * (p.x * 2.1).cos().abs();
+        // il telaio sotto la tenda: senza, il telo non arriverebbe da un palo all'altro
+        let bars = ((p.z.abs() - 0.45).abs() - 0.45).abs().min((p.x.abs() - 1.45).abs()) - 0.055;
+        o = add(o, mat::WOOD_X, both(both(bars, (p.y - y + 0.09).abs() - 0.055), both(p.x.abs() - 1.5, p.z.abs() - 0.96)));
         let cloth = both((p.y - y).abs() - 0.055, both(p.x.abs() - 1.6, p.z.abs() - 1.05));
         let stripe = (p.x * 2.4 + 0.5).floor() as i32 % 2 == 0;
         o = add(o, if stripe { mat::PLASTER_C } else if s == 0 { mat::SUIT } else { mat::STRIPE }, cloth);
@@ -500,7 +515,7 @@ impl Build {
         let inner = both(p.x.abs() - hx + THICK, p.z.abs() - hz + THICK);
         let wall = both(both(outer, -inner), both(-1.0 - p.y, (p.y - slope) * 0.88));
         // un muro in mezzo, con la sua porta
-        let part = both(both((p.x - 0.12 * self.wide).abs() - 0.2, inner), both(p.y - eaves, -0.2 - p.y));
+        let part = both(both((p.x - 0.12 * self.wide).abs() - 0.2, inner), both(p.y - eaves, -1.0 - p.y));
         let part = both(part, -bx(p, vec3(p.x, 1.2, 0.6), vec3(1.0, 1.25, 0.85), 0.0));
         let mut shell = if self.wide > 7.2 { wall.min(part) } else { wall };
 
@@ -561,6 +576,11 @@ impl Build {
                 o = add(o, mat::WOOD_Z, both(slab, -hatch));
             }
         }
+        // le case profonde hanno una fila di pali in mezzo, o i solai cadrebbero
+        if self.deep > 7.0 && o.1 > 0.0 {
+            let x = ((p.x / 2.6).round() * 2.6).clamp(-hx + 1.0, hx - 1.0);
+            o = add(o, mat::WOOD, bx(p, vec3(x, eaves * 0.5 - 0.5, 0.0), vec3(0.16, eaves * 0.5 + 0.5, 0.16), 0.0));
+        }
         // tetto a due falde: coppi a file su tavole, che sporgono
         let run = p.y - slope;
         let tile = 0.05 * (p.x * TAU / 0.45).cos() + 0.03 * ((p.z.abs() * 2.2).fract() - 0.5);
@@ -613,18 +633,17 @@ fn barn() -> Grid {
         for y in [4.75f32] {
             o = add(o, mat::WOOD_X, both(both((p.y - y).abs() - 0.17, (p.z.abs() - hz).abs() - 0.18), p.x.abs() - hx - 0.2));
         }
+        // il colmo sta a più di tre metri dai pilastri: senza ritti in mezzo cadrebbe
         for x in [-6.0f32, -2.0, 2.0, 6.0] {
             o = add(o, mat::WOOD_Z, both(both((p.x - x).abs() - 0.16, (p.y - 4.8).abs() - 0.18), p.z.abs() - hz - 0.1));
-            o = add(o, mat::WOOD, both(bx(p, vec3(x, 5.9, 0.0), vec3(0.15, 1.25, 0.15), 0.0), p.y - slope));
+            o = add(o, mat::WOOD, both(bx(p, vec3(x, 3.2, 0.0), vec3(0.16, 4.2, 0.16), 0.0), p.y - slope));
         }
         let over = both(p.x.abs() - hx - 0.6, p.z.abs() - hz - 0.7);
         let tile = 0.05 * (p.x * TAU / 0.45).cos();
         o = add(o, mat::TILE, both(((p.y - slope) * 0.9 - 0.16 - tile).abs() - 0.16, over));
         o = add(o, mat::WOOD_X, both(((p.y - slope) * 0.9 + 0.08).abs() - 0.12, both(over, ((p.z.abs() + 0.4) % 1.2 - 0.6).abs() - 0.12)));
-        // un tavolato intero sotto i coppi: senza, una falda così piana si schiaccia da sola
-        o = add(o, mat::WOOD_X, both(((p.y - slope) * 0.9 - 0.02).abs() - 0.13, both(over, p.z.abs() - hz - 0.4)));
         let heap = 3.3 - 0.8 * lump(vec2(p.x, p.z) * 0.7, 7) - 0.10 * (p.z + 3.2).powi(2);
-        add(o, mat::HAY, both(both((p.x + 1.9).abs() - 3.6, (p.z + 1.5).abs() - 1.75), both(p.y - heap, -0.1 - p.y)))
+        add(o, mat::HAY, both(both((p.x + 1.9).abs() - 3.6, (p.z + 1.6).abs() - 1.9), both(p.y - heap, -1.0 - p.y)))
     })
 }
 /// Chiesa di campagna: navata alta, facciata a capanna, rosone, portone e abside. Dentro è vuota e grande.
