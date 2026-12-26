@@ -22,10 +22,16 @@ pub const SIZE: f32 = 0.8;
 const VOX: f32 = model::VOX * SIZE;
 /// Altezza del corpo da terra quando sta bene.
 const TALL: f32 = 0.74 * SIZE;
-/// Passo di corsa, m/s. Chi gioca cammina a 5 e corre a 7,6.
-const PACE: f32 = 4.7;
+/// Passo di corsa, m/s. Sta tra il passo e la corsa di chi gioca (`WALK` e `RUN`).
+const PACE: f32 = 3.9;
 /// Metri coperti in un ciclo completo di zampe.
-const STRIDE: f32 = 1.25 * SIZE;
+const STRIDE: f32 = 1.70 * SIZE;
+/// Secondi: caricare un colpo a due lame o a una, quando la lama arriva, quando la strappa via, quanto si acquatta prima
+/// di un balzo.
+const RAISE: (f32, f32) = (0.52, 0.38);
+const BITE: f32 = 0.10;
+const WRENCH: f32 = 0.62;
+const COIL: f32 = 0.30;
 /// Quanto le punte entrano nel terreno.
 const SINK: f32 = 0.05 * SIZE;
 const JAW: Vec3 = Vec3::new(0.0, -0.09 * SIZE, -0.20 * SIZE);
@@ -351,6 +357,8 @@ pub enum Act {
         blade: f32,
         hit: bool,
     },
+    /// Si acquatta e punta, prima del balzo.
+    Coil,
     Leap {
         hit: bool,
     },
@@ -665,7 +673,7 @@ impl Flayed {
 
     /// Perde l'attacco che stava preparando e si piega per un attimo.
     fn reel(&mut self, secs: f32, why: &str, out: &mut Out) {
-        if !matches!(self.act, Act::Run | Act::Alarm | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
+        if !matches!(self.act, Act::Run | Act::Alarm | Act::Coil | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
             return;
         }
         (self.poise, self.since_reel) = (0.0, 0.0);
@@ -1135,7 +1143,7 @@ impl Flayed {
                 if self.mode == Mode::Dummy {
                     self.set(Act::Idle);
                 } else if order.is_some() {
-                    gape = if top > 4.0 { 0.45 } else { 0.18 + 0.12 * (time * 2.3).sin().max(0.0) };
+                    gape = if top > 3.2 { 0.45 } else { 0.18 + 0.12 * (time * 2.3).sin().max(0.0) };
                 } else if dist < reach && self.cool <= 0.0 {
                     let one = blades[0] > 0.0 && blades[1] > 0.0 && rng.f() < 0.55;
                     let s = match (blades[0] > 0.0, blades[1] > 0.0) {
@@ -1151,9 +1159,17 @@ impl Flayed {
                     && fwd.dot(to / dist) > 0.92
                     && rng.f() < 1.6 * dt
                 {
+                    self.set(Act::Coil);
+                    out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.6));
+                }
+            }
+            Act::Coil => {
+                pace *= 0.06;
+                gape = 0.15 + 0.6 * (self.t / COIL);
+                if self.t > COIL {
                     self.set(Act::Leap { hit: false });
                     self.y_v = 4.4;
-                    self.vel = to / dist * (dist / 0.62).min(8.0);
+                    self.vel = to / dist.max(0.01) * (dist / 0.62).min(8.0);
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
                 }
             }
@@ -1169,16 +1185,16 @@ impl Flayed {
                 pace *= 0.35;
                 gape = 0.85;
                 self.tilt_v.y += 9.0 * dt;
-                if self.t > if b == 0.0 { 0.36 } else { 0.24 } {
+                if self.t > if b == 0.0 { RAISE.0 } else { RAISE.1 } {
                     self.set(Act::Stab { blade: b, hit: false });
                     out.ev.push(Ev::Sound(Snd::Whoosh, self.center(), 0.7));
                 }
             }
             Act::Stab { blade, hit } => {
-                pace *= if self.t < 0.12 { 1.2 } else { 0.15 };
+                pace *= if self.t < BITE + 0.04 { 1.2 } else { 0.15 };
                 turn *= 0.4;
                 gape = if self.t < 0.10 { 0.9 } else { 0.05 };
-                if !hit && self.t > 0.08 {
+                if !hit && self.t > BITE {
                     self.act = Act::Stab { blade, hit: true };
                     self.tilt_v.y -= 3.5;
                     let at = self.center() + fwd * 1.2 * SIZE;
@@ -1190,7 +1206,7 @@ impl Flayed {
                         out.ev.push(Ev::Sound(Snd::Flesh, player + Vec3::Y, 1.0));
                     }
                 }
-                if self.t > 0.42 {
+                if self.t > WRENCH {
                     self.cool = 0.35 + 0.5 * rng.f();
                     self.mind.blows += 1;
                     self.set(Act::Run);
@@ -1249,7 +1265,7 @@ impl Flayed {
 
         // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
         let mut dir = to.normalize_or(fwd);
-        if dist > 2.5 && order.is_none_or(|o| o.pace > 4.0) {
+        if dist > 2.5 && order.is_none_or(|o| o.pace > 3.2) {
             let a = ((self.seed * 7.3).sin() * 0.5 + (time * 0.9).sin() * 0.25) * (dist / 9.0).min(1.0);
             dir = Quat::from_rotation_y(a) * dir;
         }

@@ -106,6 +106,8 @@ pub const CRY: f32 = 32.0;
 /// Secondi di verso prima che la chiamata parta.
 pub const CRY_FOR: f32 = 0.75;
 /// Se ne dimentica chi resta così lontano, e senza vederlo, per tanti secondi.
+/// Passo svelto di chi gira attorno, da sano.
+const TROT: f32 = 3.9;
 const FORGET: (f32, f32) = (48.0, 9.0);
 /// Ogni quanti passi ognuno guarda se la strada è libera: costa, e non serve di più.
 const BLINK: u32 = 10;
@@ -419,7 +421,7 @@ impl World {
                         let to = m.wander(at, 5.0, &mut self.rng);
                         // da fermo gira il muso di qua e di là, in cerca di un odore
                         let sniff = at - spoke(f.yaw + 0.9 * (m.t * 0.8 + at.x).sin());
-                        let pace = if m.roams { 2.3 } else { 1.3 };
+                        let pace = if m.roams { 1.9 } else { 1.0 };
                         let far = to.map(|g| self.paths.way(at, g, who)).filter(|g| Some(*g) == to);
                         let go = far.or(to).unwrap_or(at);
                         let look = if to.is_some() { go } else { sniff };
@@ -554,8 +556,12 @@ impl World {
                     if dist < m.ring + 3.0 {
                         m.ring = (m.ring - 0.35 * DT).max(5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear);
                     }
-                    let mut spot = c + spoke(m.slot) * m.ring;
-                    let flees = v.length() > 3.2;
+                    // ci gira attorno, non gli passa in mezzo ai piedi
+                    let now = angle(d);
+                    let turn = wrap(m.slot - now);
+                    let a = if dist < m.ring + 2.5 { now + turn.clamp(-0.7, 0.7) } else { m.slot };
+                    let mut spot = c + spoke(a) * m.ring;
+                    let flees = v.length() > super::WALK * 1.15;
                     // avanza a scatti, poi si ferma un attimo a guardare
                     let beat = (m.t * 0.42 + f.id as f32 * 0.31).fract();
                     let mut pace = None;
@@ -566,7 +572,7 @@ impl World {
                         }
                         Plan::Feint if m.pass <= 0.0 => {
                             // parte a testa bassa, e all'ultimo scarta
-                            (spot, pace) = (c, Some(4.7));
+                            (spot, pace) = (c, Some(TROT));
                             if dist < 3.9 {
                                 m.pass = 0.9;
                                 (m.plan, m.mull) = (Plan::Circle, 1.2);
@@ -581,14 +587,14 @@ impl World {
                     }
                     let way = if open { spot } else { near };
                     let gap = flat(way - at).length();
-                    let pace = pace.unwrap_or(if !open || gap > 5.0 || flees || m.pass > 0.0 {
-                        4.7
+                    let pace = pace.unwrap_or(if !open || gap > 5.0 || flees || m.pass > 0.0 || dist < m.ring - 1.5 {
+                        TROT
                     } else if beat > 0.72 {
                         0.0
                     } else if gap > 2.0 {
-                        3.6
+                        2.8
                     } else {
-                        2.4 * (gap / 0.6).min(1.0)
+                        1.9 * (gap / 0.6).min(1.0)
                     });
                     let (go, look) = if m.pass > 0.0 {
                         let s = if f.id.is_multiple_of(2) { 0.8 } else { -0.8 };

@@ -46,6 +46,8 @@ const LONG: f32 = 1.75;
 /// Quanta vita costa ogni cubetto di carne perso.
 const WEAR: f32 = 0.00031;
 /// Pugno che apre un varco.
+/// Secondi con le braccia in alto prima della botta a terra.
+const HEAVE: f32 = 0.72;
 const FIST: Shot = Shot { radius: 0.5, wide: 0.5, power: 4.0, force: 5.0, pierce: 2.0, crack: 0.9, heat: 0.0 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1112,7 +1114,7 @@ impl Hoarder {
             self.say(out, "Niente da raccogliere: il Rigattiere viene avanti così com'è");
         }
         let fwd = self.forward();
-        let mut pace = 4.3 - 2.5 * full.powf(0.8);
+        let mut pace = 3.6 - 2.0 * full.powf(0.8);
         if self.seeking && bare && !hunt {
             pace *= 1.25; // paura
         }
@@ -1123,7 +1125,7 @@ impl Hoarder {
             pace *= if self.loot.is_some() { 0.75 } else { 0.5 };
         }
         pace *= [0.34, 0.72, 1.0][arms];
-        let mut turn = 3.6 - 1.8 * full;
+        let mut turn = 3.0 - 1.5 * full;
         let goal = match self.loot {
             Some((_, at)) => flat(at - self.pos),
             None if angry => to,
@@ -1223,9 +1225,9 @@ impl Hoarder {
             }
             Act::Slam { hit, wall } => {
                 // tutte e due le braccia in alto, poi giù con tutto il peso
-                pace *= if self.t < 0.5 { 0.45 } else { 0.05 };
-                turn *= if self.t < 0.5 { 0.8 } else { 0.0 };
-                if !hit && self.t > 0.66 {
+                pace *= if self.t < HEAVE { 0.45 } else { 0.05 };
+                turn *= if self.t < HEAVE { 0.8 } else { 0.0 };
+                if !hit && self.t > HEAVE + 0.16 {
                     self.act = Act::Slam { hit: true, wall };
                     self.cool = 1.1 + 0.6 * rng.f() + if wall { 0.6 } else { 0.0 };
                     self.y_v -= 2.0;
@@ -1242,7 +1244,7 @@ impl Hoarder {
                         out.hurt.push(((push * 7.0 + Vec3::Y * 3.5) * heavy, 26.0 * heavy * arms as f32 * 0.5));
                     }
                 }
-                if self.t > 1.05 {
+                if self.t > HEAVE + 0.72 {
                     self.set(Act::Walk);
                 }
             }
@@ -1341,11 +1343,11 @@ impl Hoarder {
                 high += 0.10;
                 tilt += vec2(side(k) * 0.12, 0.26);
             }
-            Act::Slam { .. } if self.t < 0.58 => {
+            Act::Slam { .. } if self.t < HEAVE + 0.08 => {
                 high += 0.26;
                 tilt.y += 0.55;
             }
-            Act::Slam { .. } if self.t < 0.85 => {
+            Act::Slam { .. } if self.t < HEAVE + 0.38 => {
                 high -= 0.22;
                 tilt.y -= 0.30;
             }
@@ -1419,10 +1421,10 @@ impl Hoarder {
                     let down = self.pos + q * vec3(s * 0.42, 0.02, -1.0);
                     Some((down.lerp(chest.transform_point(vec3(s * 0.62, 0.75, -0.55)), up), 24.0))
                 }
-                Act::Slam { .. } if self.t < 0.56 => {
+                Act::Slam { .. } if self.t < HEAVE + 0.06 => {
                     Some((chest.transform_point(vec3(s * 0.40, 1.15, -0.30 + 0.3 * self.t)), 12.0))
                 }
-                Act::Slam { .. } if self.t < 0.95 => {
+                Act::Slam { .. } if self.t < HEAVE + 0.50 => {
                     let d = flat(player - self.pos).length().clamp(1.1, 1.5);
                     Some((self.pos + q * vec3(s * 0.26, 0.02, -d), 34.0))
                 }
