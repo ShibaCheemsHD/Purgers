@@ -29,7 +29,7 @@ const WORTH: f32 = 0.9;
 /// Un isolotto di tante caselle o meno è un rimasuglio, e sparisce: un metro e mezzo quadro.
 const CRUMB: usize = (1.5 / (CELL * CELL)) as usize;
 /// Secondi per chiudere un'altra chiazza e allungare la serie; Grazia per ogni chiazza, e quanta se ne aggiunge.
-const STREAK: f32 = 6.0;
+pub const STREAK: f32 = 6.0;
 const ALMS: (f32, f32, u32) = (1.5, 0.5, 5);
 /// Quanto oltre il suo bordo il nido si accorge di chi arriva.
 const EARS: f32 = 12.0;

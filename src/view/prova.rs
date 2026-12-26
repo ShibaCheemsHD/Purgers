@@ -215,7 +215,11 @@ pub fn from_args() -> Option<Script> {
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
-        "schermate" => (0..SHEETS.len() as u32).map(|k| 58 + 20 * k).collect(),
+        "schermate" => {
+            // l'ultimo è il rapporto: si aspetta che i numeri finiscano di salire
+            let last = SHEETS.len() as u32 - 1;
+            (0..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
+        }
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
@@ -447,42 +451,43 @@ pub fn plugin(app: &mut App) {
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
                 if film().is_some()
-                    || matches!(
-                        s.name.as_str(),
-                        "giro"
-                            | "quadro"
-                            | "pustole"
-                            | "effetti"
-                            | "angelo"
-                            | "figura"
-                            | "moto"
-                            | "rotture"
-                            | "crolli"
-                            | "sabbia"
-                            | "scorticato"
-                            | "corsa"
-                            | "branco"
-                            | "caccia"
-                            | "feriti"
-                            | "sassata"
-                            | "moncone"
-                            | "pulce"
-                            | "sciame"
-                            | "rito"
-                            | "palo"
-                            | "portale"
-                            | "scoppio"
-                            | "rigattiere"
-                            | "raccolta"
-                            | "corazza"
-                            | "nido"
-                            | "nidi"
-                            | "gole"
-                            | "armi"
-                            | "raschia"
-                            | "spinta"
-                            | "reazioni"
-                    )
+                    || (!std::env::args().any(|a| a == "--scritte")
+                        && matches!(
+                            s.name.as_str(),
+                            "giro"
+                                | "quadro"
+                                | "pustole"
+                                | "effetti"
+                                | "angelo"
+                                | "figura"
+                                | "moto"
+                                | "rotture"
+                                | "crolli"
+                                | "sabbia"
+                                | "scorticato"
+                                | "corsa"
+                                | "branco"
+                                | "caccia"
+                                | "feriti"
+                                | "sassata"
+                                | "moncone"
+                                | "pulce"
+                                | "sciame"
+                                | "rito"
+                                | "palo"
+                                | "portale"
+                                | "scoppio"
+                                | "rigattiere"
+                                | "raccolta"
+                                | "corazza"
+                                | "nido"
+                                | "nidi"
+                                | "gole"
+                                | "armi"
+                                | "raschia"
+                                | "spinta"
+                                | "reazioni"
+                        ))
                 {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -1318,10 +1323,10 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                         8 => sim.spawn_hoarder(vec3(0.0, 0.0, -2.0), std::f32::consts::PI, Mode::Fight),
                         _ => {
                             [-1.7, 1.5].iter().for_each(|x| {
-                                sim.spawn_flayed(vec3(*x, 0.0, -9.0), std::f32::consts::PI - x * 0.2, Mode::Dummy)
+                                sim.spawn_flayed(vec3(*x, 0.0, 0.5), std::f32::consts::PI - x * 0.2, Mode::Dummy)
                             });
                             [-0.4, 0.4].iter().for_each(|x| {
-                                _ = sim.spawn_flea(vec3(*x, 0.0, -7.4), std::f32::consts::PI, Mode::Dummy)
+                                _ = sim.spawn_flea(vec3(*x, 0.0, 2.1), std::f32::consts::PI, Mode::Dummy)
                             });
                         }
                     }
@@ -1344,7 +1349,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 }
                 let (c, o) = match clip {
                     8 => (sim.hoard.first().map_or(Vec3::ZERO, |h| h.pos), vec3(4.4, 1.5, 4.4)),
-                    9 => (vec3(0.0, 0.0, -8.6), vec3(1.2, 1.1, 4.6)),
+                    9 => (vec3(0.0, 0.0, 0.9), vec3(1.2, 1.1, 4.6)),
                     // la camera sta col ferito: quello sano lo supera
                     _ => (sim.pack.last().map_or(Vec3::ZERO, |f| f.pos) - Vec3::X * 0.8, vec3(0.6, 1.5, 4.9)),
                 };

@@ -11,7 +11,7 @@ use super::{Cam, Look, View};
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{Gift, Piece, ROUNDS, SLOTS, Sign as Mark};
-use crate::sim::nest::{ENOUGH, Nest};
+use crate::sim::nest::{ENOUGH, Nest, STREAK};
 use crate::sim::shift::{GOAL, Phase, REACH, STAY, WAIT};
 use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Mode, Player, Target, World as Sim, matter};
@@ -74,6 +74,10 @@ pub enum Tag {
     Cross(usize),
     Hit(usize),
     Low,
+    LowBox,
+    Streak,
+    StreakText,
+    StreakBar,
     // in alto
     Compass,
     CompassSkin,
@@ -478,7 +482,21 @@ fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
         b.put(p, Tag::Hit(k), (mid(), BackgroundColor(Color::NONE), UiTransform::IDENTITY));
     }
     b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(88))), |b, p| {
-        b.head(p, Tag::Low, 21.0, ALARM)
+        // sulla carne chiara dei nidi l'arancio da solo non si legge
+        let skin = b.skin(Panel::plate(0.80));
+        let node = Node { padding: UiRect::new(px(13), px(14), px(3), px(6)), ..default() };
+        b.group(p, Some(Tag::LowBox), (skin, node), |b, p| b.head(p, Tag::Low, 21.0, ALARM));
+    });
+    // le chiazze chiuse di fila, e quanto resta per la prossima
+    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(130))), |b, p| {
+        let skin = b.skin(Panel::plate(0.80));
+        let pad = UiRect::new(px(13), px(14), px(3), px(8));
+        let node = Node { align_items: AlignItems::Center, padding: pad, ..column(2.0) };
+        b.group(p, Some(Tag::Streak), (skin, node, Visibility::Hidden, UiTransform::IDENTITY), |b, p| {
+            b.head(p, Tag::StreakText, 25.0, GRACE);
+            let skin = b.skin(Panel::bar(GRACE, 0));
+            b.put(p, Tag::StreakBar, (skin, Node { width: px(96), height: px(12), ..default() }));
+        });
     });
 }
 
@@ -746,6 +764,8 @@ pub struct Brief {
     /// Si è appena sparato a vuoto, o preso una scorta.
     dry: f32,
     fill: f32,
+    /// Una chiazza è appena saltata via.
+    patch: f32,
     lines: Vec<(String, Color, f32)>,
     epoch: u32,
     fps: (f32, u32, u32),
@@ -769,6 +789,9 @@ fn stock(p: &Player, arm: Arm) -> Option<Stock> {
         _ => None,
     }
 }
+
+/// Da quanto in su il rotolo di sporco si dà per pieno.
+const FULL: f32 = 0.98;
 
 /// Lo schermo di riferimento: a queste misure ogni numero qui sopra è un pixel.
 const SCREEN: Vec2 = vec2(1600.0, 900.0);
@@ -830,6 +853,7 @@ pub fn update(
         body(&mut c, p, &look, &mut b, dt);
         weapon(&mut c, p, &look, &b, &opts);
         station(&mut c, sim);
+        streak(&mut c, sim, p, &b);
         rounds(&mut c, p, sim, &mut b, dt);
         cross(&mut c, p, &look, &b, &opts);
     }
@@ -854,7 +878,7 @@ pub fn update(
 }
 
 fn events(view: &View, b: &mut Brief, dt: f32) {
-    for t in [&mut b.hit, &mut b.kill, &mut b.flash, &mut b.empty.1, &mut b.dry, &mut b.fill] {
+    for t in [&mut b.hit, &mut b.kill, &mut b.flash, &mut b.empty.1, &mut b.dry, &mut b.fill, &mut b.patch] {
         *t = (*t - dt).max(0.0);
     }
     for l in &mut b.lines {
@@ -879,6 +903,7 @@ fn events(view: &View, b: &mut Brief, dt: f32) {
             Ev::Died(..) => b.kill = 0.40,
             Ev::Hurt => b.flash = 0.35,
             Ev::Dry => b.dry = 0.6,
+            Ev::Patch { .. } => b.patch = 0.25,
             Ev::Supplied(_) => b.fill = 1.2,
             _ => {}
         }
@@ -924,6 +949,16 @@ fn station(c: &mut Canvas, sim: &Sim) {
     c.icon(Tag::StationIcon, Icon::Drop, tone);
     c.say(Tag::StationText, say, tone);
     c.skin(Tag::Station, |s| s.glow.w = lit);
+}
+/// Le chiazze di sporco chiuse una dopo l'altra: si vede dalla seconda, e si spegne quando scade il tempo.
+fn streak(c: &mut Canvas, sim: &Sim, p: &Player, b: &Brief) {
+    let (n, left) = sim.streak;
+    c.show(Tag::Streak, n > 1 && p.halo.open.is_none());
+    c.say(Tag::StreakText, format!("{n} DI FILA"), if b.patch > 0.0 { BONE } else { GRACE });
+    c.skin(Tag::StreakBar, |s| s.dial.y = left / STREAK);
+    // più la fila è lunga più è grande, e a ogni chiazza dà un colpo
+    let big = 1.0 + 0.05 * n.min(8) as f32 + 0.35 * (b.patch / 0.25).powi(2);
+    c.pose(Tag::Streak, UiTransform::from_scale(Vec2::splat(big)));
 }
 fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
     let k = &p.kit;
@@ -982,7 +1017,16 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
             c.say(Tag::Reserve, "", COLD);
         }
     }
+    let roll = k.push.as_ref().map(|r| r.load);
+    if let Some(v) = roll {
+        c.say(Tag::Mag, format!("{:.0}", v * 100.0), if v >= FULL { LAMP } else { BONE });
+        c.say(Tag::Reserve, "% rotolo", COLD);
+        if v >= FULL {
+            low = "ROTOLO PIENO: LASCIA PER LANCIARLO".into();
+        }
+    }
     let quiet = p.halo.open.is_some() || p.halo.last.is_some_and(|l| l.2 < 0.8);
+    c.keep(Tag::LowBox, !quiet && !low.is_empty());
     c.say(Tag::Low, if quiet { "" } else { &low }, if low.starts_with("SENZA") { ALARM } else { LAMP });
     // ricarica, colpi rimasti o leva: sempre la stessa barra sotto il numero
     let (v, cells, color) = match (arm, &left) {
@@ -990,6 +1034,7 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
         (_, Some(_)) if busy => (1.0 - k.reload / REFILL, 0, BONE),
         (Arm::Punch, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
         (_, Some(s)) => (s.mag as f32 / s.size as f32, 0, LAMP),
+        _ if roll.is_some() => (roll.unwrap_or(0.0), 0, LAMP),
         _ => ((k.charge / CHARGE).min(1.0), 0, SKY),
     };
     c.skin(Tag::ArmBar, |s| {
@@ -1411,7 +1456,7 @@ fn tips(
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
-    let all: [(bool, bool, String); 10] = [
+    let all: [(bool, bool, String); 11] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1463,7 +1508,12 @@ fn tips(
             here(sim, p).is_some_and(|n| n.alive() < n.throats.len()),
             "Le gole: strappa i petali, o spara dentro mentre si aprono. Due volte e soffocano".into(),
         ),
-        (shift && dirty, p.aim, "Il clic destro mira in prima persona".into()),
+        (
+            shift && look.arm == Arm::Scraper && sim.dirt(p.pos) > 0.05,
+            p.kit.push.is_some(),
+            "Col Raschiatoio tieni premuto il clic sinistro: spingi lo sporco in un rotolo. Lascia e lo lanci".into(),
+        ),
+        (shift && dirty && look.arm != Arm::Scraper, p.aim, "Il clic destro mira in prima persona".into()),
     ];
     // ciò che si è fatto da soli non si spiega più
     let mut read = opts.tips;
