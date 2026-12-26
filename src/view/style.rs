@@ -76,7 +76,9 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
     *tick = (*tick + 1) % 1009;
-    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), *tick as f32 / 1009.0);
+    // solo a sguardo fermo: in movimento i bordi si farebbero punteggiati
+    let still = if run < 0.05 { *tick as f32 / 1009.0 } else { -1.0 };
+    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), still);
 }
 
 struct Set {
