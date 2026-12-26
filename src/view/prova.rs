@@ -449,7 +449,8 @@ pub fn plugin(app: &mut App) {
                         | "raschia"
                         | "spinta"
                         | "reazioni"
-                ) {
+                ) && !std::env::args().any(|a| a == "--scritte")
+                {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
             },
