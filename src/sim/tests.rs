@@ -3139,7 +3139,11 @@ fn misura_trenta_nemici() {
         all.sort_by(f32::total_cmp);
         println!(
             "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
-            all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
+            all[1140],
+            all[1188],
+            all[1199],
+            w.chunks.len(),
+            w.props.len()
         );
     }
 }

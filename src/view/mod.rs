@@ -2,6 +2,7 @@
 mod angel;
 mod burst;
 mod chart;
+mod crowd;
 mod dent;
 mod flow;
 mod fx;
@@ -13,7 +14,6 @@ mod mesh;
 mod miracle;
 mod motion;
 mod nest;
-mod crowd;
 mod opts;
 mod pace;
 mod plow;
@@ -339,12 +339,7 @@ fn setup(
         .id();
     cmd.spawn((
         style::Lamp(0),
-        DirectionalLight {
-            shadow_maps_enabled: true,
-            shadow_depth_bias: BIAS,
-            shadow_normal_bias: 2.6,
-            ..default()
-        },
+        DirectionalLight { shadow_maps_enabled: true, shadow_depth_bias: BIAS, shadow_normal_bias: 2.6, ..default() },
         CascadeShadowConfigBuilder {
             num_cascades: 3,
             first_cascade_far_bound: 9.0,

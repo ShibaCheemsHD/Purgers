@@ -14,7 +14,6 @@ pub enum Cue {
     /// La Caldaia a bassa, media e alta pressione.
     Boiler(u8),
     Punch,
-    Casing,
     Vent,
     Latch,
     Drum,
@@ -71,9 +70,7 @@ pub enum Cue {
     Pulse,
     Found,
     Purify,
-    /// Un rintocco per ogni uccisione della serie, sempre più in alto: la variante è la nota.
-    Chime,
-    /// Una chiazza di sporco che salta via: come `Chime`, la variante è la nota.
+    /// Una chiazza di sporco che salta via.
     Pop,
     /// Una pulce che scoppia di vapore: ne arrivano a raffica, quindi è corto e asciutto.
     Burst,
@@ -93,27 +90,37 @@ pub enum Cue {
 pub fn spec(c: Cue) -> (usize, f32) {
     use Cue::*;
     match c {
-        Boiler(_) => (6, 0.46),
-        Punch => (4, 0.95),
-        Casing => (6, 0.13),
-        Vent => (2, 0.80),
-        Latch | Drum => (2, 0.45),
-        Swish => (4, 0.50),
-        Heave => (2, 0.60),
+        Boiler(0) => (6, 0.62),
+        Boiler(1) => (6, 0.68),
+        Boiler(_) => (6, 0.76),
+        Punch => (4, 1.0),
+        Flesh => (8, 0.6),
+        Meat => (5, 0.85),
+        Bone => (6, 0.5),
+        Stone => (6, 0.55),
+        Concrete => (6, 0.6),
+        Salt => (6, 0.5),
+        Wood => (6, 0.55),
+        Goo => (6, 0.45),
+        Dirt => (6, 0.4),
+        Glass => (6, 0.5),
+        Metal => (6, 0.5),
+        Snap => (5, 0.75),
+        Splinter => (4, 0.65),
+        Shatter => (4, 0.7),
+        Gore => (5, 1.0),
+        Thud => (4, 0.65),
+        Swish => (4, 0.5),
+        Heave => (2, 0.6),
+        Slam => (3, 1.0),
+        Boom => (3, 1.15),
+        Latch => (2, 0.4),
+        Drum => (2, 0.45),
+        Crumble => (4, 0.55),
+        Collapse => (3, 0.9),
+        Vent => (2, 0.7),
         Wing => (3, 0.70),
-        Flesh => (8, 0.50),
-        Meat => (5, 0.74),
-        Bone | Stone | Concrete | Wood | Dirt | Goo | Salt => (6, 0.46),
-        Glass | Metal => (6, 0.42),
         Ricochet => (6, 0.26),
-        Snap => (5, 0.72),
-        Gore => (5, 0.88),
-        Shatter => (4, 0.62),
-        Splinter => (4, 0.66),
-        Crumble => (4, 0.62),
-        Collapse => (3, 0.90),
-        Boom => (3, 1.10),
-        Thud => (4, 0.62),
         Roar => (4, 0.72),
         Grunt => (6, 0.44),
         Groan => (4, 0.60),
@@ -133,11 +140,9 @@ pub fn spec(c: Cue) -> (usize, f32) {
         Pulse => (2, 0.40),
         Found => (1, 0.60),
         Purify => (1, 1.0),
-        Chime => (8, 0.30),
         Pop => (10, 0.85),
         Burst => (7, 0.62),
         Splash => (3, 0.95),
-        Slam => (3, 1.0),
         Flame => (4, 0.28),
         Bell => (1, 0.80),
         Winch => (1, 0.70),
@@ -159,9 +164,7 @@ pub fn wet(c: Cue) -> f32 {
     match c {
         Cue::Boiler(_) => 0.10,
         Cue::Punch | Cue::Boom | Cue::Collapse | Cue::El(_, true) => 0.32,
-        Cue::HaloFull | Cue::React | Cue::Purify | Cue::Bell | Cue::Chime | Cue::Pop | Cue::Found | Cue::HaloOpen => {
-            0.45
-        }
+        Cue::HaloFull | Cue::React | Cue::Purify | Cue::Bell | Cue::Pop | Cue::Found | Cue::HaloOpen => 0.45,
         Cue::Roar | Cue::Groan => 0.35,
         _ => 0.16,
     }
@@ -173,7 +176,6 @@ pub fn all() -> Vec<Cue> {
         Boiler(1),
         Boiler(2),
         Punch,
-        Casing,
         Vent,
         Latch,
         Drum,
@@ -215,7 +217,6 @@ pub fn all() -> Vec<Cue> {
         Pulse,
         Found,
         Purify,
-        Chime,
         Flame,
         Bell,
         Winch,
@@ -546,22 +547,6 @@ fn paint(c: Cue, k: usize, seed: u32) -> Tape {
             s.ring(0.120, 1.5, &PLATE, 0.10);
             s.hiss(0.03, Low, Glide(900.0, 160.0, 7.0), 0.01, 0.17, 0.75);
             s.press(2.3);
-            s
-        }
-        Casing => {
-            let mut s = n(0.6);
-            let (mut t, mut gap, mut g) = (0.0, 0.13 + 0.05 * s.r.f(), 1.0);
-            let tune = s.r.near(0.12);
-            for _ in 0..4 {
-                s.ring(
-                    t,
-                    tune,
-                    &[(3150.0, 0.6, 0.045), (5240.0, 0.5, 0.035), (7900.0, 0.35, 0.02), (1420.0, 0.2, 0.02)],
-                    g,
-                );
-                s.click(t, 0.25 * g);
-                (t, gap, g) = (t + gap, gap * 0.52, g * 0.5);
-            }
             s
         }
         Vent => {
@@ -1001,18 +986,6 @@ fn paint(c: Cue, k: usize, seed: u32) -> Tape {
                 s.bell(t, f, 0.75, 0.34);
             }
             s.hiss(0.2, High, Glide(4000.0, 9000.0, 1.5), 0.7, 0.8, 0.12);
-            s
-        }
-        Chime => {
-            // re maggiore a cinque note: qualunque passo suona bene sul precedente
-            const SCALE: [f32; 8] = [587.3, 659.3, 740.0, 880.0, 987.8, 1174.7, 1318.5, 1480.0];
-            let mut s = n(0.9);
-            let f = SCALE[k % 8];
-            // senza accordatura a caso: qui le note devono essere giuste
-            for (m, a, d) in [(1.0, 0.9, 0.17), (2.0, 0.45, 0.10), (2.756, 0.35, 0.06), (5.404, 0.22, 0.025)] {
-                s.lay(0.0, d * 5.0, |t, _| (t * f * m * TAU).sin() * a * (-t / d).exp() * (t * 6000.0).min(1.0));
-            }
-            s.click(0.0, 0.18);
             s
         }
         Trill => {

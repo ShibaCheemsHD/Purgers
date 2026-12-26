@@ -182,7 +182,8 @@ impl World {
                 continue;
             }
             // una sulla soglia, poi una ogni tre stanze, nell'angolo riparato
-            let deep: Vec<Vec3> = n.nooks.iter().copied().enumerate().filter(|(i, _)| i % 3 == 1).map(|n| n.1 + Vec3::X * 1.5).collect();
+            let deep: Vec<Vec3> =
+                n.nooks.iter().copied().enumerate().filter(|(i, _)| i % 3 == 1).map(|n| n.1 + Vec3::X * 1.5).collect();
             let (at, dir) = self.doorstep(k);
             self.leave_box(at + dir * 2.0 + dir.cross(Vec3::Y) * 2.6, (-dir.x).atan2(-dir.z) + 0.4);
             deep.into_iter().enumerate().for_each(|(i, p)| self.leave_box(p, i as f32 * 1.7));

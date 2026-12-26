@@ -41,10 +41,8 @@ fn asked(name: &str, usual: f32) -> f32 {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, start).add_systems(
-        PreUpdate,
-        drive.after(bevy::input::InputSystems).before(super::flow::run),
-    );
+    app.add_systems(Startup, start)
+        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(super::flow::run));
 }
 
 fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {

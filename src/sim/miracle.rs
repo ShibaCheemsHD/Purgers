@@ -1378,10 +1378,14 @@ impl World {
         let rest = mix(&mut r, [guard[0], run[0], hit[1], hit[2], guard[1], run[1]].into_iter());
         // davanti al punto di interesse, dove lo si vede arrivando
         use super::outpost::Spot;
-        let mut yards: Vec<(Vec3, Spot)> = zone.yards.iter().map(|(p, turn, s)| {
-            let front = Quat::from_rotation_y(*turn) * Vec3::Z * 3.2;
-            (vec3(p.x, 0.0, p.y) + front, *s)
-        }).collect();
+        let mut yards: Vec<(Vec3, Spot)> = zone
+            .yards
+            .iter()
+            .map(|(p, turn, s)| {
+                let front = Quat::from_rotation_y(*turn) * Vec3::Z * 3.2;
+                (vec3(p.x, 0.0, p.y) + front, *s)
+            })
+            .collect();
         let land = vec3(zone.land.x, 0.0, zone.land.y);
         yards.sort_by(|a, b| a.0.distance(land).total_cmp(&b.0.distance(land)));
         let sick = mix(&mut r, Plague::ALL.into_iter());
@@ -1424,7 +1428,10 @@ impl World {
         self.run_dug(out);
         for i in 0..self.nests.len() {
             // l'Anello compare quando l'onda ha finito di portarsi via il nido
-            if self.nests[i].pure.is_some_and(|t| t > 5.5) && !self.nests[i].lone() && !self.miracles.ringed.contains(&i) {
+            if self.nests[i].pure.is_some_and(|t| t > 5.5)
+                && !self.nests[i].lone()
+                && !self.miracles.ringed.contains(&i)
+            {
                 self.miracles.ringed.push(i);
                 self.leave(self.nests[i].at, Gift::Ring);
                 out.ev.push(Ev::Label("Il nido ha lasciato un Anello: un posto in più in una cartuccia".into()));
