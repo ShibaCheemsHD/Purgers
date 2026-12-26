@@ -109,7 +109,7 @@ pub const CRY_FOR: f32 = 0.75;
 /// Passo svelto di chi gira attorno, da sano.
 const TROT: f32 = 3.9;
 /// Quanto corre in più una folla che deve ancora arrivare sotto.
-const RUSH: f32 = 1.3;
+const RUSH: f32 = 2.2;
 const FORGET: (f32, f32) = (48.0, 9.0);
 /// Ogni quanti passi ognuno guarda se la strada è libera: costa, e non serve di più.
 const BLINK: u32 = 10;
@@ -437,6 +437,7 @@ impl World {
                 let f = &mut self.pack[i];
                 f.order = None;
                 f.haste = 0.9 * tide(crowd);
+                f.prey = v;
                 match m.mood {
                     Mood::Calm => {
                         let to = m.wander(at, 5.0, &mut self.rng);
@@ -650,7 +651,7 @@ impl World {
         let seats: Vec<u32> = self.rite.iter().flat_map(|r| r.seats.iter().flatten().copied()).collect();
         for who in 0..self.players.len() {
             let p = &self.players[who];
-            let (c, face, hp, busy) = (p.pos, view(p), p.hp, p.kit.busy());
+            let (c, v, face, hp, busy) = (p.pos, flat(p.vel), view(p), p.hp, p.kit.busy());
             let aim = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(p.pitch) * Vec3::NEG_Z;
             let eye = c + Vec3::Y * 1.62;
             let mut free: Vec<usize> = vec![];
@@ -706,6 +707,7 @@ impl World {
                 }
                 f.bold = bold;
                 f.rush = tide(n + self.pack.len());
+                f.prey = v;
             }
             let (all, hot) = self.press();
             let mut left = budget(all).saturating_sub(hot).min(2 + all / 8);
