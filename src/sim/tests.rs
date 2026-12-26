@@ -259,7 +259,7 @@ fn gradini_bassi_e_pezzi_leggeri_non_bloccano() {
     rubble(&mut w, vec3(0.24, 0.24, 0.24), mat::WOOD, vec3(-0.12, 0.0, 3.0));
     run(&mut w, 1.0);
     w.players[0].pos = vec3(0.0, 0.0, 4.5);
-    walk(&mut w, 0.75, Vec2::Y, false);
+    walk(&mut w, 1.1, Vec2::Y, false);
     let mut top = 0.0f32;
     for _ in 0..60 {
         walk(&mut w, DT * 1.5, Vec2::Y, false);
@@ -726,7 +726,7 @@ fn camminata_senza_singhiozzi() {
             let v = (p.pos - p.prev).with_y(0.0).length() / DT;
             if n > 30 {
                 air += (p.air > 0.09) as i32;
-                slow += (v < if sprint { 7.0 } else { 4.6 }) as i32;
+                slow += (v < if sprint { RUN * 0.88 } else { WALK * 0.92 }) as i32;
                 worst = worst.max((v - last as f32).abs());
                 top = top.max(p.pos.y);
             }
@@ -975,7 +975,8 @@ fn armed(arm: Arm) -> (World, Input) {
     let mut w = arena(0);
     w.players[0].pos = Vec3::ZERO;
     let inp = Input { arm, ray_o: vec3(0.0, 1.62, 0.0), ..idle() };
-    for _ in 0..20 {
+    // il tempo di impugnarla
+    for _ in 0..30 {
         w.step(&[inp]);
     }
     (w, inp)
@@ -1010,7 +1011,7 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     println!("CALDAIA lo sfiato sposta lo scorticato di {:.1} m", z - w.pack[0].pos.z);
     assert!(z - w.pack[0].pos.z > 1.5);
     assert!(w.players[0].kit.reload > 0.0);
-    steps(&mut w, inp, 60);
+    steps(&mut w, inp, 90);
     assert!(w.players[0].kit.tank == arms::TANK && w.players[0].kit.press == 0.0);
 }
 
@@ -1072,7 +1073,7 @@ fn raschiatoio_falcia_e_scardina() {
     for want in [5, 4] {
         let hit = look(inp, w.pack[0].center());
         steps(&mut w, Input { heavy: true, ..hit }, 32);
-        steps(&mut w, hit, 45);
+        steps(&mut w, hit, 60);
         assert_eq!(legs(&w), want);
     }
     // e su un muro ne porta via un blocco
@@ -1081,7 +1082,7 @@ fn raschiatoio_falcia_e_scardina() {
     let inp = Input { arm: Arm::Scraper, ray_o: vec3(8.0, 1.62, 1.9), ..idle() };
     let n0 = w.props[0].body.grid.count;
     steps(&mut w, Input { heavy: true, ..look(inp, vec3(8.0, 1.0, 0.0)) }, 35);
-    steps(&mut w, look(inp, vec3(8.0, 1.0, 0.0)), 45);
+    steps(&mut w, look(inp, vec3(8.0, 1.0, 0.0)), 60);
     println!("LEVA sul muro: {} cubetti, {} pezzi", n0 - w.props[0].body.grid.count, w.chunks.len());
     assert!(n0 - w.props[0].body.grid.count > 200);
 }
@@ -1539,7 +1540,7 @@ fn reazioni_la_lama_sposta_di_lato() {
         // la lama va una volta di qua e una di là: per il secondo verso ne spreca una a vuoto
         for _ in 0..turns {
             steps(&mut w, Input { fire: true, ..inp }, 1);
-            steps(&mut w, inp, 40);
+            steps(&mut w, inp, 60);
         }
         w.spawn_flayed(p + vec3(0.0, 0.0, -2.0), PI, Mode::Dummy);
         let at = w.pack[0].pos;

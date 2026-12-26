@@ -1,5 +1,6 @@
 //! Movimento dell'angelo: gambe, busto, ali, e le braccia che vanno a prendere le impugnature dell'arma. Le forme sono in `suit.rs`.
 use super::lighten::lighten;
+use super::suit::{ANKLE, ARM, HUB, LEG, PALM};
 use super::tools::{self, Held};
 use super::{Look, Mats, View, mesh, suit};
 use crate::sim::arms::{REFILL, RELOAD};
@@ -62,14 +63,6 @@ pub struct Grip;
 #[derive(Component)]
 pub struct ViewGun;
 
-/// Dalla spalla al gomito e dal gomito al polso.
-const ARM: (f32, f32) = (0.29, 0.27);
-/// Dove passa l'impugnatura dentro la mano chiusa.
-const PALM: Vec3 = vec3(0.0, -0.108, 0.0);
-/// Dall'anca al ginocchio e dal ginocchio alla caviglia.
-const LEG: (f32, f32) = (0.390, 0.345);
-/// Altezza della caviglia quando la suola tocca terra.
-const ANKLE: f32 = 0.125;
 /// Due ossa lunghe `len` che vanno da `from` a `to`, piegate verso `out`. `back` = da che parte guarda la piega: 1 il
 /// gomito (z in avanti nel modello), -1 il ginocchio.
 fn reach(from: Vec3, to: Vec3, out: Vec3, len: (f32, f32), back: f32) -> (Transform, Transform) {
@@ -101,8 +94,6 @@ fn step(u: f32, duty: f32, reach: f32, lift: f32) -> (f32, f32, f32) {
     (reach * (e - 0.5), up * lift * (1.35 - 0.7 * v), up * (0.55 * v - 0.75 * (1.0 - v)))
 }
 
-/// Il centro dell'occhio, dell'aureola e delle ruote, rispetto al petto.
-const HUB: Vec3 = vec3(0.0, 0.86, 0.01);
 /// Uno sguardo a scatti: resta fermo, poi si punta altrove. Da -1 a 1 in orizzontale e in verticale.
 fn glance(t: f32) -> Vec2 {
     let look_at = |n: f32| {
@@ -127,14 +118,14 @@ pub const LIMBS: [(Limb, Vec3); 33] = [
     (Limb::FlapL, vec3(0.0, -suit::FOLD, 0.0)),
     (Limb::FlapR, vec3(0.0, -suit::FOLD, 0.0)),
     (Limb::Censer, suit::CENSER),
-    (Limb::ArmL, vec3(-0.415, 0.43, 0.0)),
-    (Limb::ArmR, vec3(0.415, 0.43, 0.0)),
+    (Limb::ArmL, suit::SHOULDER),
+    (Limb::ArmR, suit::SHOULDER),
     (Limb::ForeL, Vec3::ZERO),
     (Limb::ForeR, Vec3::ZERO),
     (Limb::HandL, Vec3::ZERO),
     (Limb::HandR, Vec3::ZERO),
-    (Limb::LegL, vec3(-0.175, 0.86, 0.0)),
-    (Limb::LegR, vec3(0.175, 0.86, 0.0)),
+    (Limb::LegL, suit::HIP),
+    (Limb::LegR, suit::HIP),
     (Limb::ShinL, Vec3::ZERO),
     (Limb::ShinR, Vec3::ZERO),
     (Limb::FootL, Vec3::ZERO),
@@ -151,7 +142,11 @@ pub const LIMBS: [(Limb, Vec3); 33] = [
 /// Dove sta un pezzo a riposo rispetto a quello che lo regge; per le ali di sinistra è lo specchio della destra.
 fn seat(l: Limb) -> Vec3 {
     let at = LIMBS.iter().find(|x| x.0 == l).unwrap().1;
-    if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL | Limb::ApronL) { at * LEFT } else { at }
+    if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL | Limb::ApronL | Limb::ArmL | Limb::LegL) {
+        at * LEFT
+    } else {
+        at
+    }
 }
 
 /// Ciò che il corpo si ricorda da un fotogramma all'altro.
@@ -320,7 +315,7 @@ pub fn animate(
         let fly = if side > 0.0 { vec3(0.19, 0.28, -0.14) } else { vec3(-0.20, 0.11, 0.24) };
         let at = still.lerp(walk, go).lerp(fly, air) + Vec3::Y * ANKLE;
         behind = behind.max(at.z);
-        let hip = vec3(0.175 * side, 0.86 - dip + bounce, 0.0);
+        let hip = vec3(suit::HIP.x * side, suit::HIP.y - dip + bounce, 0.0);
         let (thigh, shin) = reach(hip, at, vec3(0.16 * side, 0.0, -1.0), LEG, -1.0);
         let ankle = shin.transform_point(Vec3::NEG_Y * LEG.1);
         let back = (-way.z).signum();

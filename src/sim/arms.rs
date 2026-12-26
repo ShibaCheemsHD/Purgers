@@ -13,28 +13,30 @@ pub const DRUM: u32 = 8;
 pub const SPARE_TANK: u32 = TANK * 5;
 pub const SPARE_DRUM: u32 = DRUM * 3;
 /// Secondi per ricaricare.
-pub const REFILL: f32 = 1.5;
-pub const RELOAD: f32 = 1.25;
+pub const REFILL: f32 = 2.0;
+pub const RELOAD: f32 = 1.7;
+/// Secondi per mettere via un'arma e impugnare l'altra.
+pub const SWAP: f32 = 0.36;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.028;
 const LEAK: f32 = 0.22;
 
 pub const PUNCH: Shot = Shot { radius: 0.27, wide: 0.36, power: 4.6, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio, e la leva.
-pub const BLADE: Shot = Shot { radius: 0.17, wide: 0.24, power: 1.8, force: 3.2, pierce: 1.4, crack: 0.5, heat: 0.0 };
+pub const BLADE: Shot = Shot { radius: 0.17, wide: 0.24, power: 2.3, force: 3.6, pierce: 1.5, crack: 0.6, heat: 0.0 };
 /// Quanto forte la lama sposta uno scorticato, in metri al secondo: circa un metro e mezzo.
 const SHOVE: f32 = 8.5;
 pub const PRY: Shot = Shot { radius: 0.34, wide: 0.42, power: 6.0, force: 6.0, pierce: 2.8, crack: 0.8, heat: 0.0 };
 
 /// Raschiata: quanto dura, quando la lama taglia, fin dove arriva, mezzo arco.
-pub const SWING: f32 = 0.46;
-const EDGE: (f32, f32) = (0.10, 0.27);
+pub const SWING: f32 = 0.72;
+pub const EDGE: (f32, f32) = (0.18, 0.38);
 pub const REACH: f32 = 2.9;
 const ARC: f32 = 1.25;
 /// Leva: quanto si tiene premuto, quanto dura il colpo, quando arriva.
 pub const CHARGE: f32 = 0.45;
-pub const LUNGE: f32 = 0.50;
-const BITE: f32 = 0.12;
+pub const LUNGE: f32 = 0.74;
+pub const BITE: f32 = 0.20;
 /// Secondi perché il colpo d'ala ritorni.
 pub const WING: f32 = 4.0;
 
@@ -182,7 +184,7 @@ impl World {
             // cambiare arma interrompe tutto
             (p.kit.reload, p.kit.swing, p.kit.charge) = (0.0, None, 0.0);
             p.held = inp.arm;
-            p.cd = p.cd.max(0.12);
+            p.cd = p.cd.max(SWAP);
         }
         let k = &mut p.kit;
         if p.since_shot > 0.7 || inp.arm != Arm::Boiler {
