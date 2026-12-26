@@ -4,16 +4,11 @@ use super::scene::Scene;
 use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, veil};
 use super::{Cam, Look, Mats, View, mesh};
 use crate::sim::voxel::{Grid, hash3, mat};
-use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
-use bevy::core_pipeline::tonemapping::tonemapping;
-use bevy::ecs::schedule::{IntoScheduleConfigs, ScheduleConfigs};
-use bevy::ecs::system::BoxedSystem;
 use bevy::light::NotShadowCaster;
-use bevy::post_process::bloom::{Bloom, bloom};
+use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
-use bevy::shader::ShaderRef;
 use std::f32::consts::TAU;
 
 /// Passata finale; i campi sono spiegati in finish.wesl.
@@ -28,16 +23,8 @@ pub struct Finish {
     eye: Vec4,
     clip_from_world: Mat4,
     world_from_clip: Mat4,
+    cell: Vec4,
 }
-impl FullscreenMaterial for Finish {
-    fn fragment_shader() -> ShaderRef {
-        "embedded://purgers/view/finish.wesl".into()
-    }
-    fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
-        system.in_set(bevy::core_pipeline::Core3dSystems::PostProcess).before(bloom).before(tonemapping)
-    }
-}
-
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Style(pub usize);
@@ -71,11 +58,18 @@ pub fn halo(view: Res<View>, mut t: Single<&mut Transform, With<Halo>>) {
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
     f.eye = t.translation.extend(0.0);
+    let high = cam.physical_viewport_size().map_or(900.0, |s| s.y as f32);
+    let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
+    let old = was.replace(*t).unwrap_or(*t);
+    let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
+    let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
+    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), 0.0);
 }
 
 struct Set {
@@ -627,6 +621,13 @@ fn ruins(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
 pub struct Pen(pub usize);
 pub const PENS: [(&str, f32, f32, f32); 3] =
     [("SOTTILE", 5.0, 1.1, 0.24), ("MARCATO", 7.5, 1.3, 0.32), ("FILO", 2.4, 0.8, 0.14)];
+/// Colori a scala, filo di luce e fasce, sopra Turno sporco. Tasto N al campo prova, `--tinte 0|1`.
+#[derive(Resource, Clone, Copy, PartialEq)]
+pub struct Tints(pub bool);
+/// Quante righe di pixel grossi stanno in altezza: nel video di riferimento sono circa 500 su un'inquadratura più stretta.
+const ROWS: f32 = 360.0;
+/// Gradini di chiarezza a ogni raddoppio della luce.
+const STEPS: f32 = 2.2;
 /// Stile che usa il tratto.
 const INKED: usize = 7;
 
@@ -672,6 +673,7 @@ pub fn switch(
     flow: Res<super::flow::Flow>,
     mut style: ResMut<Style>,
     mut pen: ResMut<Pen>,
+    mut tints: ResMut<Tints>,
 ) {
     // confronti utili solo al campo prova: altrove quei tasti sono di chi gioca
     if flow.stage != super::flow::Stage::Range {
@@ -679,6 +681,9 @@ pub fn switch(
     }
     if look.grabbed && keys.just_pressed(KeyCode::KeyB) {
         pen.0 = (pen.0 + 1) % PENS.len();
+    }
+    if look.grabbed && keys.just_pressed(KeyCode::KeyN) {
+        tints.0 = !tints.0;
     }
     if look.grabbed && keys.just_pressed(KeyCode::KeyV) {
         let at = ROUND.iter().position(|s| *s == style.0).map_or(0, |i| i + 1);
@@ -689,6 +694,7 @@ pub fn switch(
 pub fn wear(
     style: Res<Style>,
     pen: Res<Pen>,
+    tints: Res<Tints>,
     airs: Res<Airs>,
     mats: Res<Mats>,
     nib: Res<Nib>,
@@ -698,15 +704,22 @@ pub fn wear(
     cam: Single<(&mut DistanceFog, &mut Bloom, &mut EnvironmentMapLight, &mut Finish), With<Cam>>,
     mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
 ) {
-    if !style.is_changed() && !pen.is_changed() {
+    if !style.is_changed() && !pen.is_changed() && !tints.is_changed() {
         return;
     }
     let mut s = set(style.0);
     if style.0 == INKED {
         let (_, dark, light, fill) = PENS[pen.0];
         s.mood.shade.x = fill;
+        if tints.0 {
+            s.mood.lit = vec4(1.0, 1.0, 1.0, 0.0);
+            // la grana e la tinta verde spegnevano i colori
+            s.finish.dial = vec4(0.0, 0.18, 0.0, 7.0);
+            s.finish.low = vec4(1.0, 1.0, 1.04, 1.06);
+            s.finish.high = vec4(1.02, 1.0, 0.96, 1.22);
+        }
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, 0.0), dents: m.dents };
+            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, tints.0 as u8 as f32), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

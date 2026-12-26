@@ -14,13 +14,17 @@ struct Row {
     dirt: vec4<f32>,
     glow: vec4<f32>,
     detail: vec4<f32>,
+    // tinta dell'ombra più fonda e della luce piena
+    deep: vec4<f32>,
+    high: vec4<f32>,
 }
 struct Mood {
     // x stile, y quanto conta la trama, z durezza del passaggio luce-ombra, w soglia
     dial: vec4<f32>,
     // colore per cui si moltiplica dove è in ombra; w quanta tinta piena si aggiunge
     shade: vec4<f32>,
-    // lo stesso dove è in luce; w quanto resta della luce vera
+    // lo stesso dove è in luce; w quanto resta della luce vera.
+    // Turno sporco: x scala di tinte, y filo di luce, z luce e nebbia a fasce
     lit: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 48>;
@@ -121,6 +125,25 @@ fn studio(r: vec3<f32>) -> vec3<f32> {
     c += vec3<f32>(3.4, 3.3, 3.0) * pane;
     let low = mix(vec3<f32>(0.10, 0.045, 0.02), vec3<f32>(0.006, 0.005, 0.008), smoothstep(0.0, -0.5, e));
     return mix(low, c, smoothstep(-0.015, 0.0, e));
+}
+
+// La scala di tinte di una materia: cinque gradini netti, dall'ombra fonda alla luce piena.
+fn scale(x: f32, hand: f32, color: vec3<f32>, plain: vec3<f32>, deep: vec3<f32>, high: vec3<f32>, hue: vec3<f32>, far: f32) -> vec3<f32> {
+    let u = clamp((x + 5.0) * 0.60, 0.0, 5.0);
+    let e = clamp(fwidth(u), 0.03, 0.5);
+    let k = floor(u) + smoothstep(0.5 - e, 0.5 + e, fract(u));
+    // le trame restano, ma come segni: più larghe in luce che in ombra
+    // e da lontano si spengono, o brulicherebbero
+    let mark = mix(clamp(lum(color) / max(lum(plain), 0.002), 0.35, 1.6), 1.0, far);
+    let own = mix(vivid(color, 1.25) * mix(1.0, 1.0 / mark, 0.3), vivid(plain, 1.25), far);
+    var c = deep * 0.16;
+    c = mix(c, deep * 0.42, clamp(k, 0.0, 1.0));
+    c = mix(c, mix(deep, own, 0.45) * 0.62, clamp(k - 1.0, 0.0, 1.0));
+    c = mix(c, own * 0.95, clamp(k - 2.0, 0.0, 1.0));
+    c = mix(c, mix(own, high, 0.30) * 1.25, clamp(k - 3.0, 0.0, 1.0));
+    c = mix(c, mix(own, high, 0.65) * 1.55, clamp(k - 4.0, 0.0, 1.0));
+    let lit = clamp((k - 1.0) / 2.0, 0.0, 1.0);
+    return c * mix(1.0, mark, mix(0.45, 0.25, lit)) * mix(vec3<f32>(1.0), hue, mix(0.25, 0.55, lit)) * (1.0 + 0.10 * hand);
 }
 
 struct Tex {
@@ -255,6 +278,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     share /= share.x + share.y + share.z;
 
     var color = vec3<f32>(0.0);
+    var shadow = vec3<f32>(0.0);
+    var high = vec3<f32>(0.0);
+    var plain = vec3<f32>(0.0);
     var glow = vec3<f32>(0.0);
     var push = vec3<f32>(0.0);
     var rough = 0.0;
@@ -458,6 +484,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         me *= 1.0 - deep * 0.7;
 
         color += c * share[k];
+        shadow += r.deep.rgb * share[k];
+        high += r.high.rgb * share[k];
+        plain += r.color.rgb * share[k];
         // la carne luminosa pulsa nelle vene, gli occhi e le lampade bruciano pieni
         glow += r.glow.rgb * select(0.7, 0.08 + 1.8 * pow(t.height, 3.0), r.detail.x == 1.0) * share[k];
         // la luce dentro l'angelo: brace negli incavi, arancio vivo dove la trama sporge
@@ -476,7 +505,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var bent = normalize(n + push);
     if (look == 5) { bent = normalize(facet(n + push * 0.10, 3.2) + n * 0.25 + push * 0.22); }
     if (look == 6) { bent = normalize(n + push * 0.7); }
-    if (look == 7) { bent = normalize(n + push * 0.55 * (1.0 - swell)); }
+    if (look == 7) {
+        // a fasce nette anche un rilievo minuscolo cambia colore: da lontano si spiana
+        let calm = mix(1.0, select(0.45, 0.12, ids.x == GROUND) * (1.0 - smoothstep(6.0, 22.0, distance(in.world_position.xyz, view.world_position))), mood.lit.x);
+        bent = normalize(n + push * 0.55 * (1.0 - swell) * calm);
+    }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
     pbr.material.base_color = vec4<f32>(color, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
@@ -551,8 +584,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let tone = floor(x) + smoothstep(0.22, 0.78, fract(x));
             let steps = exp2(mix(x, tone, 0.75) / 1.25);
             c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (1.0 + 0.16 * hand);
+            if (mood.lit.x > 0.0) { c = scale(x, hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, 0.45), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
-            c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * 0.35;
+            if (mood.lit.x > 0.0) {
+                // il lucido è una macchia netta della tinta chiara di quella materia, mai bianca; a terra appena un segno
+                let shine = smoothstep(0.86, 0.90, r.y) * gloss * mix(1.0, 0.25, smoothstep(0.6, 0.85, abs(normalize(in.world_normal).y)));
+                c = mix(c, high * clamp(steps, 0.0, 1.6), shine * 0.55);
+            } else {
+                c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * 0.35;
+            }
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
                 let turned = dot((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xy, vec2<f32>(0.62, -0.785)) + hand * 0.16;
@@ -564,9 +604,34 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 // la pelle tesa della pustola luccica
                 c += vec3<f32>(1.6, 1.4, 0.9) * swell * smoothstep(0.945, 0.965, dot(normalize(vec3<f32>(-0.45, 0.60, 0.66)), normalize((view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz)));
             }
+            if (mood.lit.y > 0.0 && ids.x != GROUND) {
+                // filo di luce dal lato opposto al tratto grosso, largo uguale su ogni pezzo
+                let seen = (view.view_from_world * vec4<f32>(normalize(in.world_normal), 0.0)).xyz;
+                let facing = dot(seen.xy, vec2<f32>(-0.62, 0.785));
+                let e = max(fwidth(facing), 0.03);
+                let line = smoothstep(0.80 - e, 0.80 + e, facing) * (1.0 - smoothstep(0.50, 0.56, abs(seen.z)))
+                    // i piani visti di striscio non sono un bordo
+                    * (1.0 - smoothstep(0.80, 0.90, normalize(in.world_normal).y));
+                let away = distance(in.world_position.xyz, view.world_position);
+                // prende il colore della luce che c'è lì, più acceso; al buio resta un filo appena
+                let lamp = vivid(hue, 1.8) * clamp(steps * 1.6, 0.10, 2.2);
+                c = mix(c, mix(high, vec3<f32>(1.0), 0.25) * lamp, line * mood.lit.y * (1.0 - smoothstep(18.0, 40.0, away)) * (1.0 - swell));
+            }
         }
     }
     c += glow * 900.0 * view.exposure;
+    if (look == 7 && mood.lit.z > 0.0) {
+        // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta
+        let off = in.world_position.xyz - view.world_position;
+        let d = length(off);
+        let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
+        let q = max(d + wave - 4.0, 0.0) / 6.0;
+        let f = fract(q);
+        let e = clamp(fwidth(q), 0.02, 0.5);
+        let shelf = (floor(q) + smoothstep(1.0 - e, 1.0, f)) * 6.0 + 4.0;
+        let at = select(d, mix(d, shelf, mood.lit.z), d > 4.0);
+        pbr.world_position = vec4<f32>(view.world_position + off * (at / max(d, 0.001)), 1.0);
+    }
     out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));
     // la distanza viaggia nell'alfa: la passata finale ci disegna i contorni
     out.color.a = 2.0 + distance(in.world_position.xyz, view.world_position);

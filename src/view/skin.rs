@@ -32,6 +32,9 @@ pub struct Row {
     glow: Vec4,
     /// x trama, y ripetizioni al metro, z rilievo, w bordi consumati.
     detail: Vec4,
+    /// Tinta dell'ombra più fonda e della luce piena: la scala di colori passa per `color`.
+    deep: Vec4,
+    high: Vec4,
 }
 #[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
 pub struct Surface {
@@ -64,7 +67,7 @@ impl Surface {
     pub fn flood(&mut self, glow: Vec3) {
         let detail = vec4(METAL, 1.0, 0.0, 0.0);
         let black = glow.extend(1.0);
-        self.table = [Row { color: black, dirt: Vec4::ZERO, glow: (glow * 0.35).extend(0.0), detail }; ROWS];
+        self.table = [Row { color: black, dirt: Vec4::ZERO, glow: (glow * 0.35).extend(0.0), detail, deep: Vec4::ZERO, high: black }; ROWS];
     }
 }
 impl MaterialExtension for Surface {
@@ -143,11 +146,32 @@ fn row(m: u8, style: usize) -> Row {
         mat::EMBER => vec3(1.0, 0.24, 0.03),
         _ => lin(c),
     };
+    let (deep, high) = ramp(m);
     Row {
         color: lin(c).extend(rough),
         dirt: lin(d).extend(metal),
         glow: (hue * glow).extend(0.0),
         detail: vec4(tex, rep, bump, edge),
+        deep: lin(deep).extend(0.0),
+        high: lin(high).extend(0.0),
+    }
+}
+/// Dove finisce il colore di una materia nell'ombra e nella luce: cambia tinta, non solo chiarezza.
+fn ramp(m: u8) -> (u32, u32) {
+    match m {
+        mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::FILTH | mat::VEIN | mat::FIRE => (0x2c0636, 0xff6a3c),
+        mat::MAW | mat::GRIME | mat::TAR => (0x120428, 0x8c3a5c),
+        mat::SINEW => (0x561848, 0xffd09a),
+        mat::PLATE | mat::BONE | mat::SALT => (0x4c2c5c, 0xfff2c4),
+        mat::BRASS | mat::GLUE | mat::STRIPE => (0x561a10, 0xffe27a),
+        mat::STEEL | mat::IRON | mat::CAST => (0x12244a, 0xc4f0e4),
+        mat::ARMOR | mat::TAPE | mat::WASHED | mat::GLASS => (0x34386c, 0xfff6dc),
+        mat::SUIT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::EARTH => (0x34122c, 0xe8b060),
+        mat::CRUST => (0x260c30, 0xc8886c),
+        mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE => (0x1e2650, 0xe6d8a8),
+        GROUND | ROCK => (0x0e2c52, 0x7fa886),
+        _ => (0x100c2c, 0x8c8ca8),
     }
 }
 

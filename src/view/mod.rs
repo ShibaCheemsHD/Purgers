@@ -9,6 +9,7 @@ mod forge;
 mod fx;
 mod hud;
 mod icons;
+mod last;
 mod lighten;
 mod load;
 mod mesh;
@@ -39,7 +40,6 @@ use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
-use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::camera::visibility::VisibilityRange;
@@ -193,13 +193,14 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
-            FullscreenMaterialPlugin::<style::Finish>::default(),
+            last::plugin,
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
+        .insert_resource(prova::tints())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
         // dopo uno scatto recupera pochi passi: recuperarli tutti insieme ne provocava un altro
         .insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(80)))

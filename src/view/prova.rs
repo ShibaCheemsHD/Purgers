@@ -65,6 +65,12 @@ pub fn pen() -> super::style::Pen {
     super::style::Pen(n.unwrap_or(0).min(super::style::PENS.len() - 1))
 }
 
+/// Colori a scala, filo di luce e fasce: `--tinte 0` li toglie, per i confronti.
+pub fn tints() -> super::style::Tints {
+    let a: Vec<String> = std::env::args().collect();
+    super::style::Tints(a.iter().position(|x| x == "--tinte").and_then(|i| a.get(i + 1)).is_none_or(|n| n != "0"))
+}
+
 /// Nido da cui parte la scena `partita`, `--nido n`.
 fn nest() -> usize {
     let a: Vec<String> = std::env::args().collect();
@@ -146,6 +152,8 @@ pub fn from_args() -> Option<Script> {
     let dir = a.get(i + 2).cloned().unwrap_or(".".into());
     let shots: Vec<u32> = match name.as_str() {
         "vista" => vec![32, 60],
+        // nemici fermi a sei distanze e camera lentissima: prima gira, poi si sposta. Serve a contare i pixel che ballano
+        "tremolio" => (40..64).chain(80..104).collect(),
         // la camera gira piano: due fotogrammi vicini a tre distanze, per misurare lo sfarfallio
         "giro" => vec![60, 61, 62, 63, 90, 91, 92, 93, 120, 121, 122, 123],
         // le animazioni di chi gioca, un filmato per `--nido n`; un fotogramma ogni `--ogni n`
@@ -292,6 +300,14 @@ pub fn plugin(app: &mut App) {
             }
             match s.name.as_str() {
                 "scorticato" | "giro" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
+                "tremolio" => {
+                    v.sim.players[0].pos = vec3(-5.4, 0.0, 9.6);
+                    for (k, z) in [6.0, 1.0, -5.0, -12.0, -20.0, -28.0].into_iter().enumerate() {
+                        let x = -2.6 + k as f32 * 1.6;
+                        v.sim.spawn_flayed(vec3(x, 0.0, z), std::f32::consts::PI + 0.4, Mode::Dummy);
+                        v.sim.spawn_flea(vec3(x + 1.7, 0.0, z + 1.4), std::f32::consts::PI - 0.5, Mode::Dummy);
+                    }
+                }
                 "corsa" => {
                     v.sim.players[0].pos = vec3(-2.0, 0.0, 14.0);
                     v.sim.spawn_flayed(vec3(-9.0, 0.0, -8.0), std::f32::consts::PI, Mode::Fight);
@@ -515,6 +531,7 @@ pub fn plugin(app: &mut App) {
                         && matches!(
                             s.name.as_str(),
                             "giro"
+                                | "tremolio"
                                 | "quadro"
                                 | "pustole"
                                 | "effetti"
@@ -562,7 +579,7 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") {
+            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "tremolio") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -1144,6 +1161,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let u = (f.saturating_sub(40) as f32 * 0.56).min(track.len() as f32 - 20.0);
             let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
             l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
+        }
+        "tremolio" => {
+            // un quarto di pixel a fotogramma quando gira, un centimetro quando si sposta
+            let turn = f.clamp(38, 70) as f32 * 0.0006;
+            let side = f.saturating_sub(78) as f32 * 0.01;
+            let at = Transform::from_xyz(-3.6 + side, 2.2, 13.0).with_rotation(Quat::from_euler(EulerRot::YXZ, -0.12 - turn, -0.10 - turn * 0.3, 0.0));
+            l.fixed = Some((at, 1.25));
         }
         "gole" => {
             v.sim.players[0].hp = 100.0;
@@ -1867,7 +1891,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia") { 2 } else { 6 };
+    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "tremolio") { 2 } else { 6 };
     let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
