@@ -226,7 +226,9 @@ pub fn from_args() -> Option<Script> {
         "schermate" => {
             // l'ultimo è il rapporto: si aspetta che i numeri finiscano di salire
             let last = SHEETS.len() as u32 - 1;
-            (0..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
+            // `--nido n` parte dal foglio n: gli altri scorrono senza immagini
+            let first = if a.iter().any(|x| x == "--nido") { nest() as u32 } else { 0 };
+            (first.min(last)..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
         }
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],

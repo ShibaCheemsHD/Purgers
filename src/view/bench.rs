@@ -211,13 +211,13 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 let skin = l.skin(Panel::sign(1.0));
                 let node = Node {
                     flex_direction: FlexDirection::Column,
-                    padding: UiRect::bottom(px(8)),
-                    ..middle(206.0, 134.0)
+                    padding: UiRect::vertical(px(6)),
+                    ..middle(206.0, 138.0)
                 };
                 p.spawn((skin, node)).with_children(|p| {
-                    p.spawn(l.kit.head(what, 19.0, RUST));
+                    p.spawn(l.kit.head(what, 17.0, RUST));
                     let v = if v == 0.0 { "SUBITO".into() } else { v.to_string().replace('.', ",") };
-                    p.spawn(l.kit.head(&v, if v.len() > 4 { 34.0 } else { 52.0 }, COAL));
+                    p.spawn(l.kit.head(&v, if v.len() > 4 { 32.0 } else { 46.0 }, COAL));
                     l.say(p, if v == "SUBITO" { "" } else { unit }, 19.0, SOOT);
                 });
             }
