@@ -110,7 +110,9 @@ fn vertex(packed: Vertex) -> Out {
     // il segno è sempre una piccola parte di ciò che contorna: una zampa sottile o un mostro lontano hanno un filo
     let seen_thick = shape.w * view.clip_from_view[1][1] * 450.0 / max(at.w, 0.05);
     let most = max(seen_thick * mix(0.055, 0.19, turn), mix(0.6, 1.0, turn));
-    let wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near, most) * tip * hurt;
+    let wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near, most) * tip * hurt
+        // lontano svanisce, così smettere di disegnarlo non si nota
+        * (1.0 - smoothstep(34.0, 46.0, away));
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;

@@ -1,5 +1,4 @@
 //! Superfici più leggere per ciò che è lontano: con trenta nemici in vista ogni triangolo più piccolo di un pixel è sprecato.
-use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
 use bevy::prelude::*;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -11,7 +10,7 @@ pub type Less = [Option<Mesh>; LESS];
 /// righe. Chi si muove è fatto di cubetti piccoli e cambia prima; muri e arredi, più grossi, dopo.
 const STEPS: [[(f32, f32); LESS]; 2] = [
     [(7.0, 0.026), (14.0, 0.052), (28.0, 0.110), (42.0, 0.170)],
-    [(9.0, 0.050), (17.0, 0.100), (28.0, 0.170), (42.0, 0.260)],
+    [(10.0, 0.090), (18.0, 0.170), (32.0, 0.290), (46.0, 0.420)],
 ];
 /// Cubetti di nemici e pezzi piccoli: sopra questa misura è roba ferma.
 const FINE: f32 = 0.041;
@@ -86,7 +85,11 @@ fn coarse(m: &Mesh, cell: f32, far: bool) -> Option<Mesh> {
     }
     // una casella per ogni lato in cui guarda la superficie, così le lamine sottili non si incollano
     let mut cells: HashMap<([i32; 3], u32), usize> = HashMap::default();
-    let mut sums: Vec<(Vec3, Vec3, f32, usize)> = vec![];
+    let mut sums: Vec<(Vec3, Vec3, f32)> = vec![];
+    // i tre materiali di un vertice sono numeri, non colori: chi ne ha di diversi va nello stesso punto ma resta diviso,
+    // se no fra l'uno e l'altro spuntano materiali a caso
+    let mut kinds: HashMap<(usize, [u32; 3]), usize> = HashMap::default();
+    let mut ends: Vec<(usize, usize)> = vec![];
     let to: Vec<usize> = (0..pos.len())
         .map(|i| {
             let (p, n) = (Vec3::from(pos[i]), Vec3::from(nor[i]));
@@ -105,12 +108,16 @@ fn coarse(m: &Mesh, cell: f32, far: bool) -> Option<Mesh> {
                 (pos[i].map(|x| (x / cell).floor() as i32), axis * 2 + (n[axis as usize] > 0.0) as u32)
             };
             let c = *cells.entry(k).or_insert_with(|| {
-                sums.push((Vec3::ZERO, Vec3::ZERO, 0.0, i));
+                sums.push((Vec3::ZERO, Vec3::ZERO, 0.0));
                 sums.len() - 1
             });
             let s = &mut sums[c];
-            *s = (s.0 + p, s.1 + n, s.2 + 1.0, s.3);
-            c
+            *s = (s.0 + p, s.1 + n, s.2 + 1.0);
+            let m = [0, 1, 2].map(|k| col[i][k].to_bits());
+            *kinds.entry((c, m)).or_insert_with(|| {
+                ends.push((c, i));
+                ends.len() - 1
+            })
         })
         .collect();
     let mut out = Vec::with_capacity(idx.len() / 2);
@@ -125,57 +132,28 @@ fn coarse(m: &Mesh, cell: f32, far: bool) -> Option<Mesh> {
         } else {
             [c, a, b]
         };
-        if a != b && b != c && a != c && done.insert(t) {
+        let at = t.map(|k| ends[k as usize].0);
+        if at[0] != at[1] && at[1] != at[2] && at[0] != at[2] && done.insert(t) {
             out.extend(t);
         }
     }
     if out.is_empty() {
         return None;
     }
-    // dopo la fusione gli angoli di un triangolo possono portare materiali diversi: mischiare i loro numeri darebbe una
-    // terza materia a caso, quindi quel triangolo ne riceve una per angolo
-    let main = |s: &(Vec3, Vec3, f32, usize)| {
-        let ([a, b], c) = (uv[s.3], col[s.3]);
-        let w = [1.0 - a - b, a, b];
-        c[(0..3).max_by(|x, y| w[*x].total_cmp(&w[*y])).unwrap()]
-    };
-    let at = |s: &(Vec3, Vec3, f32, usize)| (s.0 / s.2).to_array();
-    let up = |s: &(Vec3, Vec3, f32, usize)| s.1.normalize_or(nor[s.3].into()).to_array();
-    let mut p: Vec<_> = sums.iter().map(at).collect();
-    let mut n: Vec<_> = sums.iter().map(up).collect();
-    let mut c: Vec<_> = sums.iter().map(|s| col[s.3]).collect();
-    let mut u: Vec<_> = sums.iter().map(|s| uv[s.3]).collect();
-    let mut t: Vec<_> = sums.iter().map(|s| torn[s.3]).collect();
-    let mut extra: HashMap<(u32, [u32; 3], usize), u32> = HashMap::default();
-    for tri in out.as_chunks_mut::<3>().0 {
-        let ids = tri.map(|i| [0, 1, 2].map(|k| c[i as usize][k]));
-        if ids[0] == ids[1] && ids[1] == ids[2] {
-            continue;
-        }
-        // in ordine, così i triangoli accanto con le stesse materie usano gli stessi vertici
-        let own = tri.map(|i| main(&sums[i as usize]));
-        let mut all = own;
-        all.sort_unstable_by(f32::total_cmp);
-        for (i, m) in tri.iter_mut().zip(own) {
-            let k = all.iter().position(|x| *x == m).unwrap();
-            *i = *extra.entry((*i, all.map(f32::to_bits), k)).or_insert_with(|| {
-                let j = *i as usize;
-                p.push(p[j]);
-                n.push(n[j]);
-                c.push([all[0], all[1], all[2], c[j][3]]);
-                u.push([(k == 1) as u8 as f32, (k == 2) as u8 as f32]);
-                t.push(t[j]);
-                p.len() as u32 - 1
-            });
-        }
-    }
+    let pick = |f: &dyn Fn(usize) -> [f32; 2]| ends.iter().map(|e| f(e.1)).collect::<Vec<_>>();
     Some(
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, c)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, u)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, t)
+        Mesh::new(PrimitiveTopology::TriangleList, super::mesh::usage())
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                ends.iter().map(|e| (sums[e.0].0 / sums[e.0].2).to_array()).collect::<Vec<_>>(),
+            )
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_NORMAL,
+                ends.iter().map(|e| sums[e.0].1.normalize_or(nor[e.1].into()).to_array()).collect::<Vec<_>>(),
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, ends.iter().map(|e| col[e.1]).collect::<Vec<_>>())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pick(&|i| uv[i]))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, pick(&|i| torn[i]))
             .with_inserted_indices(Indices::U32(out)),
     )
 }

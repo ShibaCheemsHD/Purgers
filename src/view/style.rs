@@ -633,14 +633,14 @@ const INKED: usize = 7;
 /// La pelle nera di un oggetto; segue la sua mesh.
 #[derive(Component)]
 pub struct Line(Entity);
-/// Oggetto così lontano che il tratto non si distingue.
-#[derive(Component)]
-pub struct Faint;
 /// Oggetto che non va contornato.
 #[derive(Component)]
 pub struct Bare;
 #[derive(Resource)]
 pub struct Nib(pub Handle<Ink>);
+
+/// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
+const REACH: f32 = 48.0;
 
 /// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
 #[allow(clippy::type_complexity)]
@@ -648,18 +648,15 @@ pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>, Has<Faint>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line, faint) in &new {
-        if faint {
-            // il disegno sparisce, l'entità resta per quando torna vicino
-            line.iter().for_each(|l| _ = cmd.entity(l.0).remove::<Mesh3d>());
-        } else if let Some(l) = line {
+    for (e, mesh, line) in &new {
+        if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
         } else {
-            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, ChildOf(e))).id();
+            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, super::within(REACH), ChildOf(e))).id();
             cmd.entity(e).insert(Line(l));
         }
     }

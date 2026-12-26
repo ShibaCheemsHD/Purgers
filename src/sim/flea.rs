@@ -234,6 +234,10 @@ pub struct Flea {
     zig: f32,
     /// Dove è ferma e da quanto: incastrata tra due cose, ne esce con un salto alto.
     pub jam: (Vec3, f32),
+    /// Dove ha già provato a liberarsi, e quante volte: ogni volta salta da un'altra parte.
+    pub snag: (Vec3, usize),
+    /// Nel salto con cui esce da una fessura le pareti non la fermano, finché non tocca terra.
+    pub loose: bool,
 }
 
 impl Flea {
@@ -245,6 +249,8 @@ impl Flea {
         let bits = BITS.map(|b| Some(make(b)));
         let mut f = Flea {
             jam: (pos, 0.0),
+            snag: (pos, 0),
+            loose: false,
             nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,
@@ -281,6 +287,13 @@ impl Flea {
         f.place();
         f.bodies_mut().for_each(|b| b.prev = b.pose);
         f
+    }
+    /// Salta fino a `to` passando sopra e in mezzo a tutto.
+    pub fn leap_free(&mut self, to: Vec3) {
+        let up = 8.0;
+        let d = flat(to - self.pos) * G / (2.0 * up);
+        self.burst_out(0.05, d + Vec3::Y * up);
+        self.loose = true;
     }
     /// Scagliata fuori dal portale.
     pub fn burst_out(&mut self, y: f32, vel: Vec3) {
@@ -797,7 +810,9 @@ impl Flea {
             }
         }
         self.pos += self.vel * dt;
-        if let Some((push, _)) = walls.probe(self.pos + Vec3::Y * self.y, 0.20, 0.05, 0.45) {
+        self.loose &= self.airborne();
+        let wall = if self.loose { None } else { walls.probe(self.pos + Vec3::Y * self.y, 0.20, 0.05, 0.45) };
+        if let Some((push, _)) = wall {
             self.pos += flat(push);
             let n = flat(push).normalize_or_zero();
             self.vel -= n * self.vel.dot(n).min(0.0);

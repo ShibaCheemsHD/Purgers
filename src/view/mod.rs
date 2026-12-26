@@ -37,7 +37,7 @@ use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
-use bevy::camera::visibility::RenderLayers;
+use bevy::camera::visibility::{RenderLayers, VisibilityRange};
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -106,14 +106,7 @@ impl Part {
     }
     /// Mette alle entità la versione scelta.
     fn wear(&self, cmd: &mut Commands, small: bool) {
-        let mut e = cmd.entity(self.e);
-        e.insert(Mesh3d(self.coat.at(self.level)));
-        // il tratto nero, così lontano, è più sottile della nebbia
-        if self.level == thin::LESS {
-            e.insert(style::Faint);
-        } else {
-            e.remove::<style::Faint>();
-        }
+        cmd.entity(self.e).insert(Mesh3d(self.coat.at(self.level)));
         if let Some(e) = self.shade {
             match self.dark(small) {
                 Some(m) => cmd.entity(e).insert(Mesh3d(m)),
@@ -669,6 +662,11 @@ fn camera(
 
 /// Oltre questi metri la nebbia ha già coperto tutto: ne passa meno di un trecentesimo.
 const SIGHT: f32 = 58.0;
+
+/// Ciò che si disegna solo entro questi metri.
+pub fn within(far: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: 0.0..0.0, end_margin: far..far, use_aabb: true }
+}
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
 fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize) -> usize {
