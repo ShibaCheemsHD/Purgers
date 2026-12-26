@@ -1370,8 +1370,8 @@ impl World {
     }
     /// Mette i pezzi in una zona: un attacco vicino a dove si atterra, un pezzo di ogni ruolo in fondo ai nidi, e
     /// le Piaghe negli altri cantieri.
-    pub(super) fn stash(&mut self, land: Vec3, yards: &[Vec3], seed: u32) {
-        let mut r = Rng::new(seed as u64 + 77);
+    pub(super) fn stash(&mut self, zone: &super::shift::Zone) {
+        let mut r = Rng::new(zone.seed as u64 + 77);
         (0..5).for_each(|_| _ = r.f());
         fn mix<T>(r: &mut Rng, v: impl Iterator<Item = T>) -> Vec<T> {
             let mut v: Vec<T> = v.collect();
@@ -1381,23 +1381,33 @@ impl World {
             v
         }
         let [hit, guard, run] = [Role::Attack, Role::Guard, Role::Move].map(|k| mix(&mut r, k.pieces()));
-        let rest = mix(&mut r, [guard[0], run[0], hit[1], hit[2]].into_iter());
-        let mut yards = yards.to_vec();
-        yards.sort_by(|a, b| a.distance(land).total_cmp(&b.distance(land)));
+        let rest = mix(&mut r, [guard[0], run[0], hit[1], hit[2], guard[1], run[1]].into_iter());
+        // davanti al punto di interesse, dove lo si vede arrivando
+        use super::outpost::Spot;
+        let mut yards: Vec<(Vec3, Spot)> = zone.yards.iter().map(|(p, turn, s)| {
+            let front = Quat::from_rotation_y(*turn) * Vec3::Z * 3.2;
+            (vec3(p.x, 0.0, p.y) + front, *s)
+        }).collect();
+        let land = vec3(zone.land.x, 0.0, zone.land.y);
+        yards.sort_by(|a, b| a.0.distance(land).total_cmp(&b.0.distance(land)));
         let sick = mix(&mut r, Plague::ALL.into_iter());
-        for (k, at) in yards.iter().enumerate().take(4) {
-            self.leave(*at, if k == 0 { Gift::Piece(hit[0]) } else { Gift::Plague(sick[k]) });
+        self.leave(yards[0].0, Gift::Piece(hit[0]));
+        // le Piaghe dove c'è qualcuno da battere o un motivo per deviare
+        let far = yards[1..].iter().filter(|y| matches!(y.1, Spot::Gorge | Spot::Pod | Spot::Crags | Spot::Mast));
+        for (k, (at, _)) in far.take(3).enumerate() {
+            self.leave(*at, Gift::Plague(sick[k]));
         }
         let mut spots: Vec<Vec3> = vec![];
-        for n in &self.nests {
-            // la stanza più lontana dall'ingresso, contando la strada
+        for n in self.nests.iter().filter(|n| !n.nooks.is_empty()) {
+            // le due stanze più lontane dall'ingresso, nel loro angolo riparato
             let gate = n.plan.ways.iter().find_map(|w| match w.to {
                 super::plan::End::Out(p) => Some(p),
                 _ => None,
             });
-            let gate = gate.unwrap_or_default();
-            let room = n.plan.rooms.iter().max_by(|a, b| a.at.distance(gate).total_cmp(&b.at.distance(gate)));
-            spots.extend(room.map(|r| n.at + vec3(r.at.x, 0.0, r.at.y)));
+            let gate = n.at + gate.map(|g| vec3(g.x, 0.0, g.y)).unwrap_or_default();
+            let mut deep = n.nooks.clone();
+            deep.sort_by(|a, b| b.distance(gate).total_cmp(&a.distance(gate)));
+            spots.extend(deep.into_iter().take(2));
         }
         for (k, at) in spots.into_iter().enumerate() {
             self.leave(at, Gift::Piece(rest[k % rest.len()]));
@@ -1420,7 +1430,7 @@ impl World {
         self.run_dug(out);
         for i in 0..self.nests.len() {
             // l'Anello compare quando l'onda ha finito di portarsi via il nido
-            if self.nests[i].pure.is_some_and(|t| t > 5.5) && !self.miracles.ringed.contains(&i) {
+            if self.nests[i].pure.is_some_and(|t| t > 5.5) && !self.nests[i].lone() && !self.miracles.ringed.contains(&i) {
                 self.miracles.ringed.push(i);
                 self.leave(self.nests[i].at, Gift::Ring);
                 out.ev.push(Ev::Label("Il nido ha lasciato un Anello: un posto in più in una cartuccia".into()));

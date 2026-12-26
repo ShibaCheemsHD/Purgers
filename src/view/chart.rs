@@ -36,7 +36,7 @@ pub fn spot(p: Vec2) -> Vec2 {
 }
 /// Il nome di un nido da scrivere in mezzo a una frase o in un titolo.
 pub fn nest_name(n: &Nest) -> String {
-    let s = n.kind.name();
+    let s = n.name();
     s[..1].to_string() + &s[1..].to_lowercase()
 }
 
@@ -47,6 +47,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     let mut out: Vec<Place> = sim
         .nests
         .iter()
+        .filter(|n| !n.lone())
         .map(|n| Place {
             at: n.at,
             icon: n.kind.icon(),
@@ -110,10 +111,10 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         seen: f32::MAX,
     }));
     // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
-    out.extend(s.zone.yards.iter().zip(&s.camps).map(|(y, been)| Place {
+    out.extend(s.zone.yards.iter().zip(&s.seen).map(|(y, been)| Place {
         at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
         icon: if *been { Icon::Check } else { Icon::Site },
-        name: "Cantiere".into(),
+        name: y.2.short().into(),
         color: if *been { COLD } else { BONE },
         near: 12.0,
         drawn: true,
