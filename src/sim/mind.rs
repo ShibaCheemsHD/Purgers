@@ -180,7 +180,7 @@ fn spoke(a: f32) -> Vec3 {
 
 /// Quanti possono attaccare insieme, su `n` che lo sanno: scorticati e pulci si dividono gli stessi posti.
 pub fn budget(n: usize) -> usize {
-    (1 + n / 5).min(8) + (n.saturating_sub(35) / 25).min(6)
+    (1 + n / 5).min(8) + (n.saturating_sub(30) / 10).min(12)
 }
 /// Quanti ne tiene ogni strato attorno a chi gioca, e quanto sta più larga la fila rispetto alla prima.
 const FILES: [(usize, f32); 4] = [(24, 0.0), (40, 5.5), (70, 11.0), (usize::MAX, 17.0)];

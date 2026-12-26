@@ -35,6 +35,8 @@ pub const SWELL: f32 = 1.7;
 const HIGH: f32 = 15.0;
 /// Lo scoppio addosso a chi gioca: raggio, danno al centro.
 const BURST: (f32, f32) = (3.6, 48.0);
+/// L'orda non compare mai più vicina di così a chi gioca.
+const CLOSE: f32 = 30.0;
 /// Le taglie della vescica, da sgonfia a tesa.
 const SIZES: [f32; 5] = [1.0, 1.18, 1.38, 1.60, 1.85];
 const ARMS: usize = 4;
@@ -294,6 +296,15 @@ impl Otre {
 }
 
 impl World {
+    /// Un colpo che prende chi sta in un punto: `hit` dice quanto fa male e verso dove spinge.
+    pub(super) fn prick(&mut self, hit: impl Fn(Vec3) -> Option<(f32, Vec3)>, out: &mut Out) {
+        for k in 0..self.otri.len() {
+            if let Some((by, dir)) = hit(self.otri[k].center()).filter(|_| self.otri[k].alive) {
+                self.otri[k].smite(by, dir, 3.0, &mut self.rng, out);
+                self.touch(self.otri[k].id);
+            }
+        }
+    }
     pub fn spawn_otre(&mut self, at: Vec3, mode: Mode) {
         let at = self.soil.on(at) + Vec3::Y * 2.6;
         let o = Otre::new(at, mode, &mut self.ids, &mut self.rng);
@@ -326,7 +337,8 @@ impl World {
             o.t += DT;
             let far = flat(o.pos - c).length();
             // dove vuole andare, con che fretta, e quanto si gonfia
-            let (mut want, mut pull) = (Vec3::ZERO, 3.0);
+            let (want, mut pull): (Vec3, f32);
+            pull = 3.0;
             let mut swell = 0.0;
             match o.act {
                 Act::Float => {
@@ -473,14 +485,19 @@ impl World {
         out.ev.push(Ev::Sound(Snd::Roar, hive, 2.0));
         out.ev.push(Ev::Label("L'otre ha raggiunto il nido: arriva un'orda".into()));
         let Some(k) = self.nests.iter().position(|n| n.at == hive) else { return };
-        let to = flat(self.players[self.nearest(hive)].pos - hive).normalize_or(Vec3::X);
+        let me = self.players[self.nearest(hive)].pos;
+        let to = flat(me - hive).normalize_or(Vec3::X);
+        let edge = |d: Vec3| (0..90).map(|i| hive + d * i as f32 * 2.0).find(|p| self.nests[k].inside(*p) < -7.0);
+        // chi gioca è sull'orlo o già dentro: escono dalla stanza più vicina che non gli stia addosso
+        let rooms = self.nests[k].plan.rooms.iter().map(|r| hive + vec3(r.at.x, 0.0, r.at.y));
+        let gap = |p: &Vec3| flat(*p - me).length();
+        let room = rooms.filter(|p| gap(p) > CLOSE).min_by(|a, b| gap(a).total_cmp(&gap(b)));
         // tre bocche affiancate, così non escono in fila
-        let mouths: Vec<Vec3> = [0.0, 0.5, -0.5]
+        let mouths: Vec<Vec3> = [0.0, 0.3, -0.3]
             .iter()
             .map(|a| {
-                let d = Quat::from_rotation_y(*a) * to;
-                let edge = (0..90).map(|i| hive + d * i as f32 * 2.0).find(|p| self.nests[k].inside(*p) < -7.0);
-                self.soil.on(edge.unwrap_or(hive))
+                let out = edge(Quat::from_rotation_y(*a) * to).filter(|p| gap(p) > CLOSE);
+                self.soil.on(out.or(room).unwrap_or(hive))
             })
             .collect();
         let room = FULL.saturating_sub(self.alive() + self.due.len());

@@ -582,8 +582,8 @@ pub fn spawn(
                 let p = &view.sim.players[*player];
                 let from = p.pos + Vec3::Y * 1.0;
                 let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
-                let far = 2.8 + 3.0 * power;
-                for _ in 0..(12.0 + 34.0 * power) as usize {
+                let far = crate::sim::arms::reach(*power);
+                for _ in 0..(14.0 + 40.0 * power) as usize {
                     // il freno dell'aria ferma lo sbuffo a un terzo della velocità iniziale
                     let v =
                         ahead * far * 3.2 * (0.25 + 0.75 * spray.r()) + spray.s() * vec3(1.0, 0.45, 1.0) * far * 1.1;
@@ -605,6 +605,14 @@ pub fn spawn(
                 spray.c.sparks(*p, a, 9, 8.0, 3.0, spark());
                 look.shake_at(*p, 0.20);
                 look.freeze(0.040);
+            }
+            Ev::Bore { from, to } => {
+                let d = *to - *from;
+                for k in 0..6 {
+                    let v = spray.s() * 2.6;
+                    spray.steam(*from + d * (k as f32 / 6.0) + v * 0.12, v, 0.6, 0.5);
+                }
+                spray.dust(from.lerp(*to, 0.5), 3, 2.0, 0.3, dust());
             }
             Ev::Pop(p) => {
                 // breve e leggero: ne arrivano molti di fila, e la catena deve leggersi scoppio per scoppio

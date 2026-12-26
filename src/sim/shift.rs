@@ -33,14 +33,14 @@ const FALL: f32 = -30.0;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
-const SIEGE: (usize, f32) = (60, 6.0);
-const SQUAD: (usize, usize) = (4, 14);
+pub(super) const SIEGE: (usize, f32) = (70, 5.5);
+pub(super) const SQUAD: (usize, usize) = (4, 17);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
 const BANDS: usize = 24;
 const MARCH: f32 = 1.5;
 const MEET: f32 = 62.0;
 /// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
-const SIZES: [(usize, usize); 3] = [(4, 14), (6, 26), (10, 42)];
+const SIZES: [(usize, usize); 3] = [(5, 19), (9, 36), (14, 56)];
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
 const WAKE: f32 = 46.0;
 /// Quanto terreno resta in piano attorno a un punto di interesse.

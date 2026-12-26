@@ -239,6 +239,11 @@ pub enum Ev {
         dir: Vec3,
         load: f32,
     },
+    /// Un tratto del corridoio aperto dal Punzone.
+    Bore {
+        from: Vec3,
+        to: Vec3,
+    },
     /// Una pulce scoppia per il vapore in rosso, e può farne scoppiare altre.
     Pop(Vec3),
     /// Il rotolo si spacca.
@@ -512,6 +517,7 @@ pub struct World {
     /// Rotoli di sporco in corsa.
     pub rolls: Vec<plow::Roll>,
     boils: Vec<arms::Boil>,
+    bores: Vec<arms::Bore>,
     /// Chiazze chiuse di fila, e secondi per chiuderne un'altra.
     pub streak: (u32, f32),
     pub station: supply::Station,
@@ -619,6 +625,7 @@ impl World {
             boxes: vec![],
             rolls: vec![],
             boils: vec![],
+            bores: vec![],
             streak: (0, 0.0),
             station: Default::default(),
             shift: None,
@@ -916,6 +923,7 @@ impl World {
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
         self.run_boils(&mut out);
+        self.run_bores(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -1409,7 +1417,7 @@ impl World {
         let heavy = matches!(inp.arm, Arm::Slug | Arm::Blast | Arm::Punch);
         // con la pressione la Caldaia si fa sentire di più
         let loud = if inp.arm == Arm::Boiler { 0.9 + 0.5 * q } else { 1.0 };
-        p.cd = inp.arm.pause();
+        p.cd = if inp.arm == Arm::Boiler { arms::cadence(q) } else { inp.arm.pause() };
         p.since_shot = 0.0;
         p.kit.spend(inp.arm);
         let muzzle = Self::muzzle(p);
@@ -1472,7 +1480,7 @@ impl World {
             return;
         }
         self.land(target, at, dir, n, m, shot, out);
-        if inp.arm == Arm::Boiler && shot.force > 3.0 {
+        if inp.arm == Arm::Boiler && q >= arms::RED {
             let dead = match target {
                 Target::Flea(k, _) => !self.fleas[k].alive,
                 Target::Flayed(k, _) => !self.pack[k].alive,
@@ -1481,9 +1489,13 @@ impl World {
             if dead {
                 self.boil(at);
             }
+            if matches!(target, Target::Flea(..) | Target::Flayed(..)) {
+                self.through(target, at, dir, shot, 2, out);
+            }
         }
         if inp.arm == Arm::Punch {
-            self.through(target, at, dir, shot, out);
+            let (end, hit) = self.through(target, at, dir, shot, 14, out);
+            self.bore(muzzle, end, hit);
         }
     }
 
@@ -1627,6 +1639,7 @@ impl World {
         self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
         self.blast_hoard(at, out);
+        self.prick(|c| (c.distance(at) < 3.4).then(|| (1.0, (c - at).normalize_or(Vec3::Y))), out);
         for p in &mut self.players {
             let d = p.pos + Vec3::Y - at;
             if d.length() < 3.0 {

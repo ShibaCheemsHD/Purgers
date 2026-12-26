@@ -19,7 +19,9 @@ const PACE: (f32, f32) = (RUN * 0.95, WALK * 0.75);
 pub const HOLD: f32 = 0.28;
 /// Rotolo lanciato: velocità, strada che fa da vuoto e da pieno.
 const SPEED: f32 = 13.0;
-const ROAD: (f32, f32) = (5.0, 17.0);
+const ROAD: (f32, f32) = (6.0, 26.0);
+/// Quanto ingrossa il rotolo una pulce raccolta dalla lama, o travolta in corsa.
+const MEAT: (f32, f32) = (0.06, 0.04);
 
 /// La lama è a terra.
 #[derive(Clone, Default)]
@@ -108,18 +110,24 @@ impl World {
             k.beat = 0.09;
             out.ev.push(Ev::Peel { at: self.soil.on(blade), dir: ahead, load: k.load });
         }
-        // chi sta davanti viene spinto di peso, senza ferite: qui non si colpisce
+        // gli scorticati li sposta di peso, senza ferirli
         let force = pace.max(1.5);
         let near = |c: Vec3, r: f32| {
             let d = flat(c - pos);
             let l = d.dot(ahead);
             l > 0.2 && l < BLADE_AT + r && d.dot(across).abs() < HALF + r * 0.5 && (c.y - pos.y).abs() < 1.8
         };
-        for f in &mut self.fleas {
-            if near(f.center(), 0.35) && !f.held() {
-                let side = if flat(f.center() - pos).dot(across) > 0.0 { across } else { -across };
-                f.toss(ahead * (force + 2.0) + side * 2.5 + Vec3::Y * 2.6, &mut self.rng);
+        // le pulci finiscono nel rotolo
+        for k in 0..self.fleas.len() {
+            let c = self.fleas[k].center();
+            if !self.fleas[k].alive || !near(c, 0.35) {
+                continue;
             }
+            self.fleas[k].die(ahead, 3.2, &mut self.rng, out);
+            self.touch(self.fleas[k].id);
+            let q = self.players[i].kit.push.as_mut().unwrap();
+            q.load = (q.load + MEAT.0).min(1.0);
+            out.ev.push(Ev::Peel { at: c, dir: ahead, load: q.load });
         }
         for f in &mut self.pack {
             if near(f.center(), 0.8) {
@@ -173,8 +181,12 @@ impl World {
             let d = flat(c - at);
             d.dot(across).abs() < HALF + w && d.dot(dir).abs() < g + w + 0.1 && (c.y - at.y).abs() < 1.7
         };
+        self.prick(|c| hits(c, 0.35).then_some((1.0, dir)), out);
         for k in 0..self.fleas.len() {
-            if hits(self.fleas[k].center(), 0.2) {
+            if self.fleas[k].alive && hits(self.fleas[k].center(), 0.35) {
+                // la carne lo ingrossa e lo fa andare più lontano
+                r.load = (r.load + MEAT.1).min(1.0);
+                r.road = (r.road + 1.0).min(ROAD.1);
                 self.fleas[k].die(dir, 3.2, &mut self.rng, out);
                 self.touch(self.fleas[k].id);
             }
@@ -200,8 +212,8 @@ impl World {
             if r.load > 0.45 && f.alive {
                 f.toss(dir * (3.5 + 4.0 * r.load) + Vec3::Y * (1.8 + 2.0 * r.load), &mut self.rng, out);
             }
-            r.speed *= 0.86;
-            r.load *= 0.85;
+            r.speed = (r.speed * 0.95).max(SPEED * 0.6);
+            r.load *= 0.94;
         }
         for k in 0..self.hoard.len() {
             let c = self.hoard[k].center();
@@ -224,21 +236,31 @@ impl World {
 
     /// Il rotolo si disfa: una botta attorno, e lo sporco non torna a terra.
     fn burst_roll(&mut self, r: &Roll, out: &mut Out) {
-        let far = 1.0 + 1.8 * r.load;
+        let far = 1.2 + 3.3 * r.load;
         out.ev.push(Ev::Splat { at: r.at, load: r.load });
         let away = |c: Vec3| flat(c - r.at).normalize_or(r.dir);
         let feel = |c: Vec3| (1.0 - (c - r.at).length() / far).max(0.0);
-        for f in &mut self.fleas {
-            let k = feel(f.center());
-            if k > 0.0 && !f.held() {
-                f.toss(away(f.pos) * (3.0 + 4.0 * k) + Vec3::Y * 3.0, &mut self.rng);
+        self.prick(|c| (feel(c) > 0.2).then(|| (1.0, away(c))), out);
+        for k in 0..self.fleas.len() {
+            let f = &mut self.fleas[k];
+            let q = feel(f.center());
+            if q > 0.35 && f.alive {
+                f.die(away(f.pos), 3.2, &mut self.rng, out);
+                self.touch(self.fleas[k].id);
+            } else if q > 0.0 && !f.held() {
+                f.toss(away(f.pos) * (3.0 + 4.0 * q) + Vec3::Y * 3.0, &mut self.rng);
             }
         }
         for f in &mut self.pack {
-            let k = feel(f.center());
-            if k > 0.0 {
-                f.shove(away(f.pos) * 6.0 * k);
+            let q = feel(f.center());
+            if q <= 0.0 || !f.alive {
+                continue;
             }
+            let (o, d) = (r.at + Vec3::Y * 0.4, (f.center() - r.at).normalize_or(r.dir));
+            if q > 0.35 && !r.hit.contains(&f.id) && let Some((t, b, ..)) = f.raycast(o, d, far) {
+                f.damage(b, o + d * t, d, &crush(r.load * 0.6), &mut self.rng, out);
+            }
+            f.toss(away(f.pos) * 5.0 * q + Vec3::Y * (1.5 + 2.5 * q), &mut self.rng, out);
         }
     }
 }

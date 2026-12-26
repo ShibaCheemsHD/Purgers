@@ -507,7 +507,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "1",
                     "Caldaia",
                     "Primaria",
-                    "Automatica. Più spari, più la pressione sale. In rosso le pulci scoppiano, e fanno scoppiare le vicine.",
+                    "Più spari, più accelera. In rosso i colpi passano da un corpo all'altro e le pulci scoppiano a catena.",
                     format!("{TANK} colpi e {SPARE_TANK} di scorta. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
                 ),
                 (
@@ -515,7 +515,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "2",
                     "Punzone",
                     "Secondaria",
-                    "Un colpo solo, preciso, che passa da parte a parte e buca le corazze.",
+                    "Un colpo solo che apre un corridoio nella folla, fino a 45 metri. Buca le corazze.",
                     format!("{DRUM} colpi nel tamburo e {SPARE_DRUM} di scorta."),
                 ),
                 (
