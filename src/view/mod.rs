@@ -8,6 +8,7 @@ mod hud;
 mod lighten;
 mod load;
 mod mesh;
+mod motion;
 mod miracle;
 mod nest;
 mod opts;
@@ -97,6 +98,10 @@ pub struct Look {
     /// Prossimo nido davanti a cui ricominciare col tasto 8.
     pub tour: usize,
     pub cam: Transform,
+    /// Bocca dell'arma disegnata, da cui partono scie e vampe.
+    pub muzzle: Option<Vec3>,
+    /// Quanto il corpo incassa: chi guarda scende un poco con lui.
+    pub sink: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     recoil: f32,
@@ -181,6 +186,8 @@ impl Plugin for ViewPlugin {
             grabbed: false,
             tour: 0,
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
+            muzzle: None,
+            sink: 0.0,
             fixed: None,
             recoil: 0.0,
             trauma: 0.0,
@@ -489,7 +496,7 @@ fn camera(
         view.alpha = fixed.overstep_fraction();
     }
     let want = look.cmd.aim as i32 as f32;
-    let speed = dt / 0.16;
+    let speed = dt / 0.22;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
     look.fov_kick *= (-12.0 * dt).exp();
@@ -545,6 +552,8 @@ fn camera(
         (c * 0.9).sin() * 0.022 * s,
     );
     *cam.0 = look.cam.with_rotation(rot * shake);
+    // chi guarda incassa col corpo, ma il raggio di mira resta fermo
+    cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
         let calm = matches!(flow.stage, Stage::Menu);
         q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };

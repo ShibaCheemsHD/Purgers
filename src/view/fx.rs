@@ -224,7 +224,7 @@ fn muzzle(look: &Look, sim: &Sim, player: usize) -> Vec3 {
     if look.aim_t > 0.72 {
         look.cam.translation + look.cam.rotation * vec3(0.19, -0.19, -1.1)
     } else {
-        Sim::muzzle(&sim.players[player])
+        look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
     }
 }
 
