@@ -12,6 +12,7 @@ pub mod hoarder;
 pub mod lair;
 pub mod loom;
 pub mod matter;
+pub mod mind;
 pub mod miracle;
 pub mod model;
 pub mod nest;
@@ -133,6 +134,9 @@ pub enum Snd {
     Flame,
     /// Vapore sotto pressione.
     Steam,
+    /// La pulce che avvisa le altre, e lo scorticato che chiama il branco.
+    Trill,
+    Call,
     /// Zona purificata.
     Bell,
     /// Il montacarichi: motore e catene.
@@ -447,6 +451,8 @@ pub struct World {
     pub beacon: Option<Vec3>,
     /// Le lastre del terreno nella fisica.
     floor: Vec<ColliderHandle>,
+    /// Pezzi scagliati dal rigattiere: chi sono e da quanto volano.
+    pub flung: Vec<(u32, f32)>,
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub props: Vec<Prop>,
@@ -534,6 +540,7 @@ impl World {
             paths: Default::default(),
             beacon: None,
             floor: vec![],
+            flung: vec![],
             calm: swarm::CALM,
             props: vec![],
             tick: 0,
@@ -692,10 +699,17 @@ impl World {
     /// Il branco: ognuno va per conto suo, ma si spingono e inciampano uno sull'altro.
     fn run_pack(&mut self, out: &mut Out) {
         for i in 0..self.pack.len() {
+            if self.asleep(&self.pack[i].mind, self.pack[i].pos) {
+                self.pack[i].bodies_mut().for_each(|b| b.prev = b.pose);
+                continue;
+            }
             let who = self.nearest(self.pack[i].pos);
             let target = self.players[who].pos;
             let rival = self.rival(self.pack[i].id, self.pack[i].pos);
             let f = &mut self.pack[i];
+            if rival.is_some() {
+                f.order = None;
+            }
             let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
@@ -738,6 +752,7 @@ impl World {
         // i morti sono già passati alla fisica: chi segue può inciamparci
         let fallen: Vec<Vec3> = self.pack.iter().filter(|f| !f.alive).map(|f| f.pos).collect();
         self.kills += fallen.len();
+        fallen.iter().for_each(|p| self.grieve(*p, true));
         let dead: Vec<u32> = self.pack.iter().filter(|f| !f.alive).map(|f| f.id).collect();
         dead.into_iter().for_each(|id| self.alms(id, miracle::ALMS[0]));
         self.pack.retain(|f| f.alive);
@@ -783,9 +798,12 @@ impl World {
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);
+        self.sense(&mut out);
+        self.lead(&mut out);
         self.run_pack(&mut out);
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
+        self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {

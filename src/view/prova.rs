@@ -136,6 +136,8 @@ pub fn from_args() -> Option<Script> {
         "corsa" => (60..150).step_by(6).collect(),
         "moncone" => (70..220).step_by(10).collect(),
         "branco" => (60..200).step_by(10).collect(),
+        // un gruppo che pascola, si accorge di chi gioca, e poi decide ognuno per sé
+        "caccia" => (30..990).step_by(60).collect(),
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
@@ -320,6 +322,15 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_loom(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
+                "caccia" => {
+                    v.sim.players[0].pos = vec3(-6.0, 0.0, 14.0);
+                    for (x, z) in [(-8.0, 0.0), (-4.0, -2.0), (-6.5, -4.0), (-2.0, 1.0)] {
+                        v.sim.spawn_flayed(vec3(x, 0.0, z + 1.0), 0.4 * x, Mode::Fight);
+                    }
+                    for (x, z) in [(-9.5, 2.0), (-7.0, 2.5), (-5.0, 1.5), (-3.0, 3.0), (-10.0, -1.0), (-1.0, 3.0)] {
+                        v.sim.spawn_flea(vec3(x, 0.0, z), 0.7 * x, Mode::Fight);
+                    }
+                }
                 "branco" => {
                     v.sim.players[0].pos = vec3(-6.0, 0.0, 9.0);
                     v.sim.spawn_pack(7, Mode::Fight);
@@ -345,6 +356,7 @@ pub fn plugin(app: &mut App) {
                         | "scorticato"
                         | "corsa"
                         | "branco"
+                        | "caccia"
                         | "moncone"
                         | "pulce"
                         | "sciame"
@@ -997,6 +1009,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     fire = f > 40;
                 }
             }
+        }
+        "caccia" => {
+            let p = v.sim.players[0].pos;
+            let at =
+                Transform::from_translation(p + vec3(5.5, 7.5, 7.5)).looking_at(p + vec3(-0.6, 0.0, -3.4), Vec3::Y);
+            l.fixed = Some((at, 0.95));
+            v.sim.players[0].hp = 100.0;
         }
         "branco" => {
             let p = v.sim.players[0].pos;

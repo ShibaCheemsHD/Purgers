@@ -327,6 +327,7 @@ fn arena(n: usize) -> World {
     for k in 0..n {
         w.spawn_flayed(vec3((k % 4) as f32 * 1.6, 0.0, -6.0 - (k / 4) as f32 * 1.8), std::f32::consts::PI, Mode::Fight);
     }
+    w.rouse();
     w
 }
 /// Spara verso un punto del pezzo `b`, da chi gioca.
@@ -511,6 +512,7 @@ use super::swarm::{MAX_FLAYED, MAX_FLEAS, NEED};
 fn swarm(n: usize) -> World {
     let mut w = arena(0);
     w.spawn_swarm(n, Mode::Fight);
+    w.rouse();
     w
 }
 /// Un colpo solo in un punto preciso di una pulce.
@@ -554,8 +556,9 @@ fn pulci_circondano_e_mordono() {
         w.players[0].hp
     );
     assert!(gap_sum.to_degrees() < 110.0, "non lo circondano");
-    assert!((1.2..4.0).contains(&near));
-    assert!(w.players[0].hp < 90.0);
+    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
+    assert!((4.0..8.0).contains(&near), "distanza media {near}");
+    assert!(w.players[0].hp < 100.0, "nessuna si butta");
 }
 
 #[test]
@@ -746,6 +749,7 @@ fn junkyard(at: Vec3, player: Vec3) -> World {
     w.fleas.clear();
     w.players[0].pos = player;
     w.spawn_hoarder(at, 0.0, Mode::Fight);
+    w.rouse();
     w
 }
 
@@ -903,6 +907,7 @@ fn rigattiere_punto_debole_coperto_poi_scoperto() {
 fn rigattiere_senza_roba_avanza_e_senza_braccia_striscia() {
     let mut w = arena(0);
     w.spawn_hoarder(vec3(0.0, 0.0, -9.0), std::f32::consts::PI, Mode::Fight);
+    w.rouse();
     let mut hurt = 0;
     for _ in 0..600 {
         w.step(&[idle()]);
@@ -1249,13 +1254,17 @@ fn nidi_inseguono_tra_le_stanze() {
         w.players[0].pos = b;
         w.spawn_flayed(a, 0.0, Mode::Fight);
         w.spawn_flea(a + Vec3::X, 0.0, Mode::Fight);
+        w.rouse();
         let (mut near, mut t) = ([None; 2], 0);
         while near.contains(&None) && t < 3600 {
             w.players[0].hp = 100.0;
             w.players[0].pos = b;
+            // qui si prova la strada, non la memoria: così lontano perderebbe le tracce
+            w.pack[0].mind.lost = 0.0;
+            w.fleas[0].mind.lost = 0.0;
             w.step(&[idle()]);
             let p = w.players[0].pos;
-            let ok = [w.pack[0].pos.distance(p) < 3.0, w.fleas[0].pos.distance(p) < 4.0];
+            let ok = [w.pack[0].pos.distance(p) < 3.0, w.fleas[0].pos.distance(p) < 10.0];
             for k in 0..2 {
                 near[k] = near[k].or(ok[k].then_some(t as f32 * DT));
             }
@@ -1575,6 +1584,7 @@ fn reazioni_i_colpi_rallentano_ma_non_fermano() {
         let mut w = World::new(1);
         w.spawn_flayed(vec3(0.0, 0.0, -14.0), PI, Mode::Fight);
         w.players[0].pos = vec3(0.0, 0.0, 6.0);
+        w.rouse();
         let (mut out, mut bent, mut far) = (Out::default(), 0.0f32, 0.0f32);
         for t in 0..150 {
             w.step(&[idle()]);
@@ -2413,4 +2423,207 @@ fn misura_difese_e_movimenti() {
             });
         }
     });
+}
+
+// ---------------------------------------------------------------- comportamenti
+
+mod testa {
+    use super::super::mind::{self, CRY_FOR, Mood, Plan};
+    use super::*;
+    use bevy::math::Quat;
+    use std::collections::BTreeMap;
+
+    /// Un gruppo che pascola attorno a un punto, senza sapere di chi gioca, che sta in (0, 8).
+    fn herd(flayed: usize, fleas: usize, z: f32) -> World {
+        let mut w = arena(0);
+        for k in 0..flayed + fleas {
+            let a = k as f32 * 2.4;
+            let at = vec3(a.cos(), 0.0, a.sin()) * 1.3 * (k as f32).sqrt() + vec3(0.0, 0.0, z);
+            if k < flayed {
+                w.spawn_flayed(at, std::f32::consts::PI, Mode::Fight)
+            } else {
+                _ = w.spawn_flea(at, std::f32::consts::PI, Mode::Fight)
+            }
+        }
+        w
+    }
+    fn aware(w: &World) -> usize {
+        w.pack.iter().filter(|f| f.mind.aware()).count() + w.fleas.iter().filter(|f| f.mind.aware()).count()
+    }
+    fn attackers(w: &World) -> usize {
+        w.pack.iter().filter(|f| f.mind.mood == Mood::Hunt && !f.mad()).count()
+            + w.fleas.iter().filter(|f| f.biting()).count()
+    }
+
+    #[test]
+    fn testa_da_lontano_pascolano() {
+        let mut w = herd(3, 5, -26.0);
+        let from: Vec<Vec3> = w.pack.iter().map(|f| f.pos).collect();
+        let mut path = 0.0;
+        for _ in 0..30 * 60 {
+            let was = w.pack[0].pos;
+            w.step(&[idle()]);
+            path += was.distance(w.pack[0].pos);
+        }
+        check(&w);
+        println!("PASCOLO: {path:.1} m in 30 s, consapevoli {}", aware(&w));
+        assert_eq!(aware(&w), 0);
+        assert!(path > 4.0, "stanno impalati");
+        assert!(w.pack.iter().zip(from).all(|(f, a)| f.pos.distance(a) < 14.0), "se ne vanno");
+    }
+
+    #[test]
+    fn testa_chi_vede_chiama_e_si_puo_zittire() {
+        for hush in [false, true] {
+            // uno di guardia vicino, gli altri lontani e girati
+            let mut w = herd(3, 4, -20.0);
+            w.pack.iter_mut().for_each(|f| f.yaw = 0.0);
+            w.spawn_flayed(vec3(0.0, 0.0, -4.0), std::f32::consts::PI, Mode::Fight);
+            let t = wait(&mut w, 8.0, |w| w.pack.iter().any(|f| f.act == Do::Alarm));
+            assert!(t < 5.0, "non lo nota: {t}");
+            if hush {
+                run(&mut w, CRY_FOR * 0.5);
+                let k = w.pack.iter().position(|f| f.act == Do::Alarm).unwrap();
+                w.pack.remove(k);
+            }
+            run(&mut w, 2.5);
+            println!(
+                "CHIAMATA dopo {t:.1} s, zittito {hush}: lo sanno in {} di {}",
+                aware(&w),
+                w.pack.len() + w.fleas.len()
+            );
+            assert!(if hush { aware(&w) <= 1 } else { aware(&w) >= 6 });
+        }
+    }
+
+    /// La richiesta di Marco: mai tutti addosso insieme, e nello stesso momento ognuno fa una cosa sua.
+    fn siege(flayed: usize, fleas: usize, turn: bool) {
+        let mut w = herd(flayed, fleas, -6.0);
+        w.pack.iter_mut().for_each(|f| f.alarm());
+        let (secs, mut most, mut sum, mut varied, mut hits) = (60, 0, 0, 0, 0);
+        let (mut near, mut plans) = (0.0f32, BTreeMap::<String, usize>::new());
+        for n in 0..secs * 60 {
+            w.calm = 9.0;
+            let mut inp = idle();
+            let t = n as f32 * DT;
+            if turn {
+                (inp.yaw, inp.mv) = (0.5 * t, Vec2::new(0.0, if t % 8.0 < 4.0 { 1.0 } else { 0.0 }));
+                inp.ray_d = Quat::from_rotation_y(inp.yaw) * Vec3::NEG_Z;
+            }
+            w.players[0].hp = 100.0;
+            w.step(&[inp]);
+            hits += (w.players[0].since_hurt == 0.0) as usize;
+            if n % 30 != 0 || n < 300 {
+                continue;
+            }
+            check(&w);
+            let a = attackers(&w);
+            (most, sum) = (most.max(a), sum + a);
+            let mut kinds: Vec<String> = vec![];
+            for (m, plan) in w
+                .pack
+                .iter()
+                .map(|f| (f.mind.mood, f.mind.plan))
+                .chain(w.fleas.iter().map(|f| (f.mind.mood, if f.biting() { Plan::Charge } else { f.mind.plan })))
+            {
+                let s = if m == Mood::Hunt { "Charge".into() } else { format!("{plan:?}") };
+                *plans.entry(s.clone()).or_default() += 1;
+                kinds.push(s);
+            }
+            kinds.sort();
+            kinds.dedup();
+            varied += (kinds.len() >= 2) as usize;
+            let p = w.players[0].pos;
+            let d = w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).map(|q| q.distance(p));
+            near += d.sum::<f32>() / (flayed + fleas) as f32;
+        }
+        let looks = (secs * 2 - 10) as f32;
+        println!(
+            "ASSEDIO {flayed}+{fleas} gira {turn}: attaccano in media {:.1}, al massimo {most} (tetto {}), ferite {hits} al minuto, distanza {:.1}, momenti vari {:.0}% {plans:?}",
+            sum as f32 / looks,
+            mind::budget(flayed + fleas),
+            near / looks,
+            varied as f32 / looks * 100.0
+        );
+        // un impulsivo colpito può aggiungersi: qui nessuno spara
+        assert!(most <= mind::budget(flayed + fleas), "{most}");
+        assert!(hits > 3, "non attaccano mai");
+        if flayed + fleas > 3 {
+            assert!(varied as f32 / looks > 0.7, "fanno tutti la stessa cosa");
+        }
+    }
+    #[test]
+    fn testa_assedio_uno() {
+        siege(1, 0, false)
+    }
+    #[test]
+    fn testa_assedio_scorticati() {
+        siege(5, 0, false);
+    }
+    #[test]
+    fn testa_assedio_scorticati_girando() {
+        siege(5, 0, true)
+    }
+    #[test]
+    fn testa_assedio_pulci() {
+        siege(0, 9, true)
+    }
+    #[test]
+    fn testa_assedio_misto() {
+        siege(4, 8, true)
+    }
+
+    #[test]
+    fn testa_i_danni_cambiano_le_scelte() {
+        // stesse condizioni: chi è prudente e spaventato carica molto meno, un impulsivo furioso di più
+        let mut w = herd(6, 0, -6.0);
+        for f in &mut w.pack {
+            f.mind = mind::Mind::awake();
+            f.pool = 0.4;
+        }
+        run(&mut w, 0.1);
+        for f in &w.pack {
+            assert_eq!(f.mad(), mind::temper(f.id) > 0.45);
+            assert!(!f.mad() || f.mind.mood == Mood::Hunt, "{:?}", f.mind.mood);
+        }
+    }
+
+    #[test]
+    fn testa_il_rigattiere_avverte_poi_scaglia() {
+        let mut w = armoured();
+        w.clear();
+        w.flung.clear();
+        w.hoard[0].mind = Default::default();
+        let at = w.hoard[0].pos;
+        w.players[0].pos = at + w.hoard[0].forward() * 15.0;
+        let mut t = 0.0;
+        while w.hoard[0].act != hoarder::Act::Warn && t < 8.0 {
+            let h = &w.hoard[0];
+            w.players[0].pos = h.pos + h.forward() * 15.0;
+            run(&mut w, DT * 1.01);
+            t += DT;
+        }
+        assert!(t < 6.0, "non avverte");
+        assert_eq!(w.players[0].hp, 100.0);
+        let n = w.hoard[0].load();
+        let (mut threw, mut struck) = (0, 0);
+        for _ in 0..25 * 60 {
+            // sta fermo, e si riallontana solo quando gli arriva sotto e niente è in volo
+            let h = w.hoard[0].pos;
+            let d = w.players[0].pos - h;
+            if d.length() < 9.0 && w.flung.is_empty() {
+                w.players[0].pos = h + d.normalize() * 16.0;
+            }
+            w.players[0].hp = 100.0;
+            let was = w.flung.len();
+            w.step(&[idle()]);
+            threw += (w.flung.len() > was) as usize;
+            struck += (w.players[0].since_hurt < DT * 0.5) as usize;
+        }
+        println!(
+            "RIGATT avverte dopo {t:.1} s, scaglia {threw} pezzi, da {n} a {}; a segno {struck}",
+            w.hoard[0].load()
+        );
+        assert!(threw >= 2 && struck >= 1);
+    }
 }
