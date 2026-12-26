@@ -157,6 +157,7 @@ pub(super) fn warm() {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
         s.spawn(super::swarm::warm);
+        s.spawn(super::otre::warm);
     });
 }
 

@@ -82,7 +82,7 @@ fn sack(p: Vec3, k: f32) -> (u8, f32) {
     let fold = strands(a, p.y * 1.6, 7.0) * (1.0 - full);
     d -= ridge.sqrt() * 0.010 + fold * 0.008;
     let glow = ridge == 0.0 && q.y > -0.02;
-    let skin = if glow { mat::HEART } else { mat::MUSCLE };
+    let skin = if glow { mat::BLISTER } else { mat::MUSCLE };
     let mut out = (if d < 0.0 { skin } else { mat::AIR }, d);
     // il pugno: tendini di lunghezza diversa che la tengono da sotto e si diramano salendo
     for i in 0..7 {
@@ -121,6 +121,10 @@ fn string(p: Vec3) -> (u8, f32) {
     let out = (if d < 0.0 { mat::SINEW } else { mat::AIR }, d);
     let a = vec3(0.004, -ARM * 0.82, 0.0);
     add(out, mat::BONE, horn(p, a, a + vec3(0.03, -0.06, 0.0), a + vec3(-0.025, -0.085, 0.0), 0.012))
+}
+/// Scolpisce le forme prima che servano: la prima volta costa.
+pub(super) fn warm() {
+    shapes();
 }
 fn shapes() -> &'static [Grid; 6] {
     static MODEL: OnceLock<[Grid; 6]> = OnceLock::new();

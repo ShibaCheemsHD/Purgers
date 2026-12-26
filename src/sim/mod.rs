@@ -1490,7 +1490,7 @@ impl World {
                 self.boil(at);
             }
             if matches!(target, Target::Flea(..) | Target::Flayed(..)) {
-                self.through(target, at, dir, shot, 2, out);
+                self.through(target, at, dir, shot, 4, out);
             }
         }
         if inp.arm == Arm::Punch {

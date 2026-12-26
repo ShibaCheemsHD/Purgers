@@ -2,6 +2,7 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
+use crate::sim::WallProbe;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
@@ -185,6 +186,7 @@ pub fn from_args() -> Option<Script> {
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
         "bomba" => (30..1020).step_by(every(4)).collect(),
+        "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
@@ -200,7 +202,7 @@ pub fn from_args() -> Option<Script> {
         // ogni nido dall'alto, dalla soglia e stanza per stanza
         "nidi" => (0..spots().len() as u32).map(|k| 20 + 6 * k).collect(),
         // le tre taglie: chiuse, il conato, aperte, la nascita, i petali che volano, il crollo
-        "gole" => vec![20, 60, 100, 118, 126, 132, 140, 160, 200, 262, 268, 280, 300, 330],
+        "gole" => vec![20, 100, 118, 126, 140, 160, 180, 200, 262, 310, 330, 360],
         // una partita vera e lunga: serve a scoprire i crash, le immagini sono un di più
         "partita" => vec![400, 800, 1300, 1700],
         // le reazioni: raffica e lama sullo scorticato, lama sulla pulce, Punzone sul rigattiere
@@ -240,6 +242,8 @@ pub fn from_args() -> Option<Script> {
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
+        // si entra nel nido e lo si attraversa, stanza dopo stanza
+        "volo" => (40..=440).collect(),
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
@@ -278,6 +282,7 @@ pub fn plugin(app: &mut App) {
                     | "spinta"
                     | "nidi"
                     | "otre"
+                    | "volo"
                     | "partita"
                     | "gioco"
                     | "pezzi"
@@ -431,6 +436,11 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, a);
                     l.yaw = a;
                 }
+                "volo" => {
+                    let (at, dir) = v.sim.doorstep(nest());
+                    let p = v.sim.soil.on(at + dir * 7.0);
+                    (v.sim.players[0].pos, v.sim.players[0].prev) = (p, p);
+                }
                 "gole" => {
                     v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
                     for (x, size) in [(-8.0, throat::SMALL), (-1.8, throat::PLAIN), (6.4, throat::GREAT)] {
@@ -466,6 +476,21 @@ pub fn plugin(app: &mut App) {
                     v.sim.players[0].kit.endless = true;
                     v.sim.spawn_otre(vec3(-3.0, 0.0, 3.0), Mode::Fight);
                     v.sim.otri[0].act = Act::Buzz(1.9);
+                }
+                "sterminio" => {
+                    // le armi contro duecento, una per `--nido 0..2`
+                    v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
+                    let mid = vec3(-3.0, 0.0, if nest() == 2 { -5.0 } else { -9.0 });
+                    for k in 0..200 {
+                        let a = k as f32 * 2.4;
+                        let at = v.sim.soil.on(mid + vec3(a.cos(), 0.0, a.sin() * 0.8) * 1.15 * (k as f32).sqrt());
+                        if k % 5 == 0 {
+                            v.sim.spawn_flayed(at, std::f32::consts::PI, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(at, std::f32::consts::PI, Mode::Fight);
+                        }
+                    }
+                    v.sim.rouse();
                 }
                 "orda" | "centinaia" => {
                     let (big, small) = if s.name == "orda" { (6, 24) } else { (40, 160) };
@@ -527,9 +552,10 @@ pub fn plugin(app: &mut App) {
             .run_if(|| film().is_some()),
         )
         .add_systems(
-            PostStartup,
+            Update,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if film().is_some()
+                // l'interfaccia nasce nei primi fotogrammi
+                if s.frame < 25 && (film().is_some()
                     || (!std::env::args().any(|a| a == "--scritte")
                         && matches!(
                             s.name.as_str(),
@@ -550,6 +576,7 @@ pub fn plugin(app: &mut App) {
                                 | "feriti"
                                 | "sassata"
                                 | "centinaia"
+                        | "sterminio"
                                 | "moncone"
                                 | "pulce"
                                 | "sciame"
@@ -562,12 +589,13 @@ pub fn plugin(app: &mut App) {
                                 | "corazza"
                                 | "nido"
                                 | "nidi"
+                                | "volo"
                                 | "gole"
                                 | "armi"
                                 | "raschia"
                                 | "spinta"
                                 | "reazioni"
-                        ))
+                        )))
                 {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -579,7 +607,7 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "bomba") {
+            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "bomba") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -597,7 +625,7 @@ pub fn plugin(app: &mut App) {
                     let at = Transform::from_translation(from).looking_at(vec3(-3.0, 0.0, 9.0), Vec3::Y);
                     cmd.spawn((lamp, at));
                 }
-                if s.name == "centinaia" {
+                if matches!(s.name.as_str(), "centinaia" | "sterminio") {
                     // la folla riempie quaranta metri: una luce sola e alta li tiene tutti
                     let sun =
                         DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 5200.0, ..default() };
@@ -605,7 +633,56 @@ pub fn plugin(app: &mut App) {
                 }
             }
         })
-        .add_systems(Last, (tell, capture));
+        // nella traversata la lampada di chi gioca viaggia con la camera, come se la portasse
+        .add_systems(
+            Update,
+            (|look: Res<Look>, mut lamp: Single<&mut Transform, With<super::style::Halo>>| {
+                lamp.translation = look.eye() + Vec3::Y * 0.4;
+            })
+            .after(super::style::halo)
+            .run_if(|s: Res<Script>| s.name == "volo"),
+        )
+        .add_systems(Last, (tell, capture, count));
+}
+
+/// La strada della camera che attraversa un nido: un punto ogni metro, senza curve secche e girando attorno alle cose grandi.
+fn track(sim: &Sim, n: usize) -> Vec<Vec3> {
+    // per ogni nido, i passaggi in fila e da quale capo si entra
+    const TOUR: [&[(usize, bool)]; 3] =
+        [&[(0, true), (7, true), (1, false), (3, false), (9, false)], &[(0, true), (1, false)], &[(0, true), (1, false), (2, false)]];
+    let (at, plan) = (sim.nests[n].at, &sim.nests[n].plan);
+    let mut knots = vec![];
+    for &(k, back) in TOUR[n.min(2)] {
+        let (a, b, _) = plan.span(&plan.ways[k]);
+        knots.extend(if back { [b, a] } else { [a, b] });
+    }
+    let knots: Vec<Vec3> = knots.iter().map(|k| at + vec3(k.x, 0.0, k.y)).collect();
+    let mut all = vec![];
+    for w in knots.windows(2) {
+        let long = w[0].distance(w[1]).ceil().max(1.0) as usize;
+        all.extend((0..long).map(|i| w[0].lerp(w[1], i as f32 / long as f32)));
+    }
+    // si scosta da ciò che incontra, poi si liscia, più volte
+    for _ in 0..60 {
+        for p in &mut all {
+            let q = sim.soil.on(*p);
+            if let Some((push, _)) = sim.props.probe(q, 1.6, 0.4, 4.2) {
+                *p += push.with_y(0.0).clamp_length_max(0.6);
+            }
+            *p += sim.soil.berth(*p, 1.8) * 0.5;
+        }
+        let was = all.clone();
+        for i in 2..all.len() - 2 {
+            all[i] = (was[i - 2] + was[i - 1] + was[i] + was[i + 1] + was[i + 2]) / 5.0;
+        }
+    }
+    all.iter_mut().for_each(|p| *p = sim.soil.on(*p) + Vec3::Y * 2.7);
+    for _ in 0..12 {
+        for i in 1..all.len() - 1 {
+            all[i].y = (all[i - 1].y + all[i].y + all[i + 1].y) / 3.0;
+        }
+    }
+    all
 }
 
 /// Il centro di una stanza rispetto al centro del nido.
@@ -1045,21 +1122,31 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             v.sim.players[0].hp = 100.0;
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), fov));
         }
+        "volo" => {
+            v.sim.players[0].hp = 100.0;
+            // la camera vola lungo le gallerie e attraversa le stanze; chi gioca resta sulla soglia
+            static TRACK: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
+            let sim = &v.sim;
+            let track = TRACK.get_or_init(|| track(sim, nest()));
+            let u = (f.saturating_sub(40) as f32 * 0.5).min(track.len() as f32 - 20.0);
+            let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
+            l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
+        }
         "gole" => {
             v.sim.players[0].hp = 100.0;
             v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
             // chi nasce sparisce: qui si guardano le gole
-            if f % 60 == 59 {
+            if f > 235 || v.sim.pack.iter().any(|p| p.pos.z > 8.0) {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
             l.fixed = Some((Transform::from_xyz(-0.6, 3.4, 11.5).looking_at(vec3(-0.6, 1.5, 0.0), Vec3::Y), 1.05));
-            if f > 150 {
+            if f > 235 {
                 l.fixed = Some((Transform::from_xyz(1.6, 2.7, 6.4).looking_at(vec3(-1.6, 1.8, 0.3), Vec3::Y), 0.95));
             }
             let all = &v.sim.nests[v.sim.nests.len() - 3..];
             let from = v.sim.players[0].pos;
             arm = Arm::Punch;
-            fire = f > 255;
+            fire = f > 300;
             let near = |a: &Vec3| a.distance(from);
             let to = all[1].throats[0].targets().min_by(|a, b| near(a).total_cmp(&near(b)));
             target = to.unwrap_or(all[1].throats[0].center());
@@ -1622,6 +1709,49 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 }
             }
         }
+        "sterminio" => {
+            let p = v.sim.players[0].pos;
+            let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
+            let foes: Vec<Vec3> = foes.collect();
+            let eye = p + Vec3::Y * 1.62;
+            let mut near = foes.iter().copied().min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+            arm = Arm::KIT[nest().min(2)];
+            if arm == Arm::Scraper {
+                // spinge nel mucchio, lancia il rotolo, tre colpi in catena, e da capo
+                let beat = f % 170;
+                fire = if beat < 100 { beat > 2 } else { beat > 118 && beat % 15 < 3 };
+                mv = if f > 20 { Vec2::Y } else { Vec2::ZERO };
+                let close: Vec<Vec3> = foes.iter().copied().filter(|c| c.distance(p) < 12.0).collect();
+                if beat < 118 && !close.is_empty() {
+                    near = Some(close.iter().sum::<Vec3>() / close.len() as f32);
+                }
+            } else {
+                mv = vec2(0.6 * (f as f32 * 0.012).sin().signum(), -0.6);
+                // circondato e in rosso: sfiata
+                let close = foes.iter().filter(|c| c.distance(eye) < 4.0).count();
+                reload = arm == Arm::Boiler && v.sim.players[0].kit.press > 0.85 && close > 5;
+                // spara nel mucchio che ha davanti, non a chi ha tra i piedi
+                let ahead = |c: &&Vec3| {
+                    let d = **c - eye;
+                    -d.z > 0.75 * d.with_y(0.0).length()
+                };
+                let far = |c: &Vec3| (c.distance(eye) - 6.0).abs();
+                near = foes.iter().filter(ahead).copied().min_by(|a, b| far(a).total_cmp(&far(b))).or(near);
+            }
+            if let Some(near) = near {
+                let to = l.orda.unwrap_or(near);
+                target = to.lerp(near, 0.10);
+                l.orda = Some(target);
+                if arm != Arm::Scraper {
+                    fire = f > 30 && target.distance(near) < 3.0 && (arm == Arm::Boiler || f % 6 < 3);
+                }
+            }
+            // di spalle e dall'alto: si deve vedere la folla che cade
+            let eye = Transform::from_translation(p + vec3(2.4, 4.6, 6.6));
+            l.fixed = Some((eye.looking_at(p + vec3(0.0, 0.2, -4.6), Vec3::Y), 1.0));
+            (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
+            v.sim.calm = 9.0;
+        }
         "orda" => {
             // chi gioca spara al più vicino con mano umana, si sposta di lato e ricarica da solo quando è a secco
             let eye = v.sim.players[0].pos + Vec3::Y * 1.62;
@@ -1782,7 +1912,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), With<super::Cam>>) {
     use crate::sim::mind::{Mind, Mood, Plan};
     use crate::sim::{flayed, flea, hoarder};
-    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "otre" | "bomba") || !s.shots.contains(&s.frame)
+    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba") || !s.shots.contains(&s.frame)
     {
         return;
     }
@@ -1847,12 +1977,50 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "otre" | "bomba") { 2 } else { 6 };
+    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba") { 2 } else { 6 };
     let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {
         cam.is_active = near;
+    }
+}
+
+/// Con `--conta`: triangoli in vista a ogni fotogramma salvato, per distanza vera e per genere.
+#[allow(clippy::type_complexity)]
+fn count(
+    s: Res<Script>,
+    meshes: Res<Assets<Mesh>>,
+    seen: Query<(
+        &Mesh3d,
+        &ViewVisibility,
+        Has<MeshMaterial3d<super::skin::Ink>>,
+        Has<super::nest::Floor>,
+        Has<super::style::Bare>,
+        &GlobalTransform,
+        Option<&bevy::camera::primitives::Aabb>,
+    )>,
+    eye: Single<&GlobalTransform, With<super::Cam>>,
+) {
+    if !*super::mesh::COUNT || !s.shots.contains(&s.frame) {
+        return;
+    }
+    // genere: contorni, terreno, sporco, tutto il resto; distanza: fino a 14, 28, 45 m e oltre
+    let mut sums = [[0usize; 4]; 4];
+    let mut n = 0;
+    for (m, v, ink, floor, bare, at, b) in &seen {
+        let Some(m) = meshes.get(&m.0).filter(|_| v.get()) else { continue };
+        let mid = b.map_or(at.translation(), |b| at.transform_point(b.center.into()));
+        let d = mid.distance(eye.translation());
+        let kind = if ink { 0 } else if floor { 1 } else if bare { 2 } else { 3 };
+        let ring = [14.0, 28.0, 45.0].iter().filter(|r| d > **r).count();
+        sums[kind][ring] += m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+        n += 1;
+    }
+    let all: usize = sums.iter().flatten().sum();
+    eprintln!("CONTA {}: {n} pezzi, {}k triangoli", s.frame, all / 1000);
+    for (name, r) in ["contorni", "terreno", "sporco", "resto"].iter().zip(sums) {
+        eprintln!("  {name}: {:?}k", r.map(|x| x / 1000));
     }
 }
 

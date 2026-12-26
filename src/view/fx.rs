@@ -516,9 +516,9 @@ pub fn spawn(
                 let n = view.sim.soil.normal(*p);
                 let foot = view.sim.soil.on(*p);
                 spray.c.star(foot + n * 0.15, 0.7, 0.07, vec4(3.8, 3.2, 2.4, 1.0));
-                spray.c.ring(foot + n * 0.08, n, 2.6, 0.28, vec4(1.5, 1.15, 0.7, 0.9));
+                spray.c.ring(foot + n * 0.08, n, 4.6, 0.32, vec4(1.5, 1.15, 0.7, 0.9));
                 spray.c.stamp(Kind::Crack, foot, n, 1.3, 16.0, Vec4::ZERO);
-                spray.skirt(foot, 18, 7.5, 0.7, dust());
+                spray.skirt(foot, 30, 11.0, 0.8, dust());
                 spray.c.sparks(foot, Vec3::Y, 20, 6.0, 7.0, spark());
                 for _ in 0..12 {
                     let v = spray.s() * 2.6 + Vec3::Y * (2.5 + 3.0 * spray.r());
@@ -583,7 +583,7 @@ pub fn spawn(
                 let from = p.pos + Vec3::Y * 1.0;
                 let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
                 let far = crate::sim::arms::reach(*power);
-                for _ in 0..(14.0 + 40.0 * power) as usize {
+                for _ in 0..(12.0 + 34.0 * power) as usize {
                     // il freno dell'aria ferma lo sbuffo a un terzo della velocità iniziale
                     let v =
                         ahead * far * 3.2 * (0.25 + 0.75 * spray.r()) + spray.s() * vec3(1.0, 0.45, 1.0) * far * 1.1;
@@ -607,12 +607,20 @@ pub fn spawn(
                 look.freeze(0.040);
             }
             Ev::Bore { from, to } => {
+                // il tubo d'aria che si porta via la folla: anelli larghi quanto uccide, e vapore strappato ai lati
                 let d = *to - *from;
-                for k in 0..6 {
-                    let v = spray.s() * 2.6;
-                    spray.steam(*from + d * (k as f32 / 6.0) + v * 0.12, v, 0.6, 0.5);
+                let n = d.normalize_or(Vec3::NEG_Z);
+                spray.c.trace(Kind::Beam, *from, *to, 0.34, 0.16, vec4(3.4, 1.7, 0.7, 0.8));
+                spray.c.ring(*from + d * 0.5, n, 1.5, 0.20, vec4(1.5, 1.2, 0.9, 0.7));
+                for k in 0..5 {
+                    let v = spray.s() * 4.0 + n * 3.0;
+                    spray.steam(*from + d * (k as f32 / 5.0) + v * 0.08, v, 0.42, 0.45);
                 }
-                spray.dust(from.lerp(*to, 0.5), 3, 2.0, 0.3, dust());
+                let foot = view.sim.soil.on(from.lerp(*to, 0.5));
+                if from.y - foot.y < 3.0 {
+                    spray.skirt(foot, 5, 4.5, 0.5, dust());
+                }
+                look.shake_at(*to, 0.10);
             }
             Ev::Pop(p) => {
                 // breve e leggero: ne arrivano molti di fila, e la catena deve leggersi scoppio per scoppio

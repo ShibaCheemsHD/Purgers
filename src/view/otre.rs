@@ -64,7 +64,7 @@ pub fn update(
             continue;
         };
         let (k, c) = (power(o), hue(o));
-        t.translation = at(o) - Vec3::Y * 0.35;
+        t.translation = at(o) - Vec3::Y * 0.9;
         (l.color, l.intensity, l.range) = (Color::srgb(c.x, c.y + 0.12, c.z), 900_000.0 * k, 9.0 + 26.0 * o.full);
     }
     for (g, mut t, mut v, m) in &mut glows {
