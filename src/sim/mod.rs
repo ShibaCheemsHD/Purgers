@@ -834,6 +834,10 @@ impl World {
 
     // ---------------------------------------------------------------- passo
 
+    /// Quanti nemici ci sono adesso.
+    pub fn foes_alive(&self) -> usize {
+        self.pack.len() + self.fleas.len() + self.hoard.len()
+    }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
         for c in &mut self.chunks {

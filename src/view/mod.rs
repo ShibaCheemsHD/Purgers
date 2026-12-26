@@ -14,6 +14,7 @@ mod miracle;
 mod motion;
 mod nest;
 mod opts;
+mod pace;
 mod plow;
 pub mod prova;
 mod rite;
@@ -165,6 +166,7 @@ impl Plugin for ViewPlugin {
             FullscreenMaterialPlugin::<style::Finish>::default(),
         ))
         .init_resource::<ui::Kit>()
+        .init_resource::<pace::Pace>()
         .init_resource::<hud::Tags>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
@@ -236,7 +238,8 @@ impl Plugin for ViewPlugin {
             )
                 .chain(),
         )
-        .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
+        .add_systems(First, (|mut v: ResMut<View>| v.pending.clear(), pace::begin))
+        .add_systems(Last, pace::close)
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
@@ -259,6 +262,9 @@ impl Plugin for ViewPlugin {
         );
     }
 }
+
+/// Il nome di questa versione, nel titolo della finestra e nei registri.
+pub const NAMED: &str = "Purgers - prova 32";
 
 #[derive(Component)]
 pub struct Cam;
@@ -454,7 +460,7 @@ fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut V
     }
 }
 
-fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
+fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pace: ResMut<pace::Pace>) {
     if flow.halted() || flow.stage == Stage::Drop {
         return;
     }
@@ -479,7 +485,9 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>) {
     (look.right, look.halo, look.call) = (false, false, false);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
+    let t = std::time::Instant::now();
     view.sim.step(&[inp]);
+    pace.sim.add(t);
     let mut ev = std::mem::take(&mut view.sim.ev);
     view.pending.append(&mut ev);
 }
@@ -596,7 +604,9 @@ fn sync(
     mut meshes: ResMut<Assets<Mesh>>,
     mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
     look: Res<Look>,
+    mut pace: ResMut<pace::Pace>,
 ) {
+    let begun = std::time::Instant::now();
     let view = &mut *view;
     let eye = look.fixed.map_or(look.cam, |f| f.0).translation;
     let mut alive = Vec::new();
@@ -681,4 +691,5 @@ fn sync(
         }
         keep
     });
+    pace.skin.add(begun);
 }

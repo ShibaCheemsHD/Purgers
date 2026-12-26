@@ -2937,3 +2937,43 @@ fn sporco_senza_rimasugli() {
     println!("SPORCO: isolotto più piccolo {least} caselle");
     assert!(least as f32 * nest::CELL * nest::CELL > 1.4);
 }
+
+/// Trenta nemici in un nido grande, con chi gioca in mezzo: quanto costa un passo. `cargo test --release trenta -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn misura_trenta_nemici() {
+    for many in [0usize, 10, 30, 60] {
+        let mut w = nest(Kind::Womb);
+        let p = w.nests[0].plan.rooms[4].at;
+        w.players[0].pos = w.soil.on(vec3(p.x, 0.0, p.y));
+        let mut all = vec![];
+        let mut most = 0;
+        for k in 0..1200 {
+            w.players[0].hp = 100.0;
+            // chi muore viene rimpiazzato, così il numero resta quello
+            while w.pack.len() + w.fleas.len() + w.hoard.len() < many {
+                let n = w.pack.len() + w.fleas.len() + w.hoard.len();
+                let a = (n * 7 + k) as f32 * 0.61;
+                let at = w.soil.on(w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * (6.0 + (n % 5) as f32));
+                match n % 15 {
+                    0 => w.spawn_hoarder(at, 0.0, Mode::Fight),
+                    1..=4 => w.spawn_flayed(at, 0.0, Mode::Fight),
+                    _ => _ = w.spawn_flea(at, 0.0, Mode::Fight),
+                }
+            }
+            let mut i = idle();
+            (i.fire, i.yaw) = (k % 60 < 30, k as f32 * 0.01);
+            let t = std::time::Instant::now();
+            w.step(&[i]);
+            all.push(t.elapsed().as_secs_f32() * 1e3);
+            w.ev.clear();
+            most = most.max(w.pack.len() + w.fleas.len() + w.hoard.len());
+        }
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        all.sort_by(f32::total_cmp);
+        println!(
+            "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
+            all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
+        );
+    }
+}

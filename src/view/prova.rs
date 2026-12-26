@@ -136,6 +136,7 @@ pub fn from_args() -> Option<Script> {
             vec![40, 46, 52, 58, 100, 104, 108, 112, 116, 120, 126, 156, 184, 212, 218, 226, 262, 270, 310, 330]
         }
         "campo" => vec![40, 46],
+        "folla" => vec![12, 60, 120],
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
@@ -235,6 +236,7 @@ pub fn plugin(app: &mut App) {
                     | "nido"
                     | "spinta"
                     | "nidi"
+                    | "folla"
                     | "partita"
                     | "gioco"
                     | "pezzi"
@@ -336,6 +338,23 @@ pub fn plugin(app: &mut App) {
                 "nidi" => {
                     v.sim.pack.clear();
                     v.sim.fleas.clear();
+                }
+                // trenta nemici in mezzo a un nido grande: quanto pesa disegnarli
+                "folla" => {
+                    v.sim.pack.clear();
+                    v.sim.fleas.clear();
+                    let at = v.sim.nests[0].at + place(&v.sim, 0, 4);
+                    let at = v.sim.soil.on(at);
+                    v.sim.players[0].pos = at;
+                    for n in 0..30 {
+                        let a = std::f32::consts::PI * (0.15 + 0.7 * (n as f32 * 0.618).fract());
+                        let p = v.sim.soil.on(at + vec3(a.cos(), 0.0, -a.sin()) * (7.0 + n as f32 * 0.5));
+                        match n % 15 {
+                            0 => v.sim.spawn_hoarder(p, std::f32::consts::PI, Mode::Fight),
+                            1..=4 => v.sim.spawn_flayed(p, std::f32::consts::PI, Mode::Fight),
+                            _ => _ = v.sim.spawn_flea(p, std::f32::consts::PI, Mode::Fight),
+                        }
+                    }
                 }
                 "nido" | "gioco" => {
                     v.sim.pack.clear();
