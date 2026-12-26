@@ -491,9 +491,7 @@ impl World {
                 }
             }
             o.wet = (o.wet - DT).max(0.0);
-            if o.wet > 0.0 {
-                want *= super::spring::SLOW;
-            }
+            let want = if o.wet > 0.0 { want * super::spring::SLOW } else { want };
             o.vel += (want - o.vel) * damp(pull, DT);
             o.pos += o.vel * DT;
             if !matches!(o.act, Act::Flee(_)) {
