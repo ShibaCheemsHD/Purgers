@@ -172,7 +172,8 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::EARTH => (0x34122c, 0xe8b060),
         mat::CRUST => (0x260c30, 0xc8886c),
         mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE => (0x1e2650, 0xe6d8a8),
-        GROUND | ROCK => (0x0e2c52, 0x7fa886),
+        GROUND => (0x123c44, 0xe6cc78),
+        ROCK => (0x0e2c52, 0xb8bca0),
         _ => (0x100c2c, 0x8c8ca8),
     }
 }
