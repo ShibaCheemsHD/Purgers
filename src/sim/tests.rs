@@ -4277,7 +4277,7 @@ fn sorgente_chi_e_bagnato_rallenta() {
     }
 }
 
-/// Quanto costa preparare una zona, passo per passo, e poi farla girare. `BIOMA=0..2 TEMPI=1`.
+/// Quanto costa preparare una zona, passo per passo, e poi farla girare. `BIOMA=0..2`.
 #[test]
 #[ignore]
 fn tempi_zona() {

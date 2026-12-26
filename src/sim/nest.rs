@@ -91,6 +91,20 @@ pub struct Filth {
     pub revs: Vec<u32>,
 }
 
+/// Riempie un campo di `side` per `side` caselle dividendo le righe tra i processori.
+fn spread<T: Send>(side: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let work = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let rows = side.div_ceil(work).max(1);
+    std::thread::scope(|s| {
+        let f = &f;
+        let jobs: Vec<_> = (0..side)
+            .step_by(rows)
+            .map(|a| s.spawn(move || (a * side..(a + rows).min(side) * side).map(f).collect::<Vec<T>>()))
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    })
+}
+
 impl Filth {
     fn new(mid: Vec3, plan: &Plan, throats: &[Throat], soil: &Soil, seed: u32) -> Filth {
         let tiles = ((plan.reach() + 3.0) * 2.0 / (TILE as f32 * CELL)).ceil() as usize;
@@ -98,47 +112,41 @@ impl Filth {
         let half = side as f32 * CELL * 0.5;
         let at = vec3(mid.x - half, 0.0, mid.z - half);
         let spot = |i: usize| (vec2((i % side) as f32, (i / side) as f32) + 0.5) * CELL;
-        let low: Vec<f32> = (0..side * side).map(|i| soil.at(at + vec3(spot(i).x, 0.0, spot(i).y))).collect();
-        let full: Vec<f32> = (0..side * side)
-            .map(|i| {
-                let q = spot(i) - half;
-                let (d, hall) = plan.inside(q);
-                if d < -1.6 {
-                    return 0.0;
-                }
-                let bare = lump(q * 0.42, seed + 5);
-                // le stanze ne sono piene, nelle gallerie va a chiazze, fuori ne escono lingue
-                let edge = d + 1.7 * (lump(q * 0.8, seed + 1) - 0.62);
-                let gap = if hall { 0.16 } else { 0.42 };
-                let v = (edge / 1.1).clamp(0.0, 1.0) * ((bare - gap) * 5.0).clamp(0.0, 1.0);
-                let v = v * (0.62 + 0.38 * lump(q * 1.7, seed + 9));
-                if v < 0.12 { 0.0 } else { v }
-            })
-            .collect();
-        let owner = (0..side * side)
-            .map(|i| {
-                let p = at + vec3(spot(i).x, 0.0, spot(i).y);
-                let d = |k: &usize| flat(throats[*k].at - p).length_squared();
-                (0..throats.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0) as u8
-            })
-            .collect();
+        let low: Vec<f32> = spread(side, |i| soil.at(at + vec3(spot(i).x, 0.0, spot(i).y)));
+        let full: Vec<f32> = spread(side, |i| {
+            let q = spot(i) - half;
+            let (d, hall) = plan.inside(q);
+            if d < -1.6 {
+                return 0.0;
+            }
+            let bare = lump(q * 0.42, seed + 5);
+            // le stanze ne sono piene, nelle gallerie va a chiazze, fuori ne escono lingue
+            let edge = d + 1.7 * (lump(q * 0.8, seed + 1) - 0.62);
+            let gap = if hall { 0.16 } else { 0.42 };
+            let v = (edge / 1.1).clamp(0.0, 1.0) * ((bare - gap) * 5.0).clamp(0.0, 1.0);
+            let v = v * (0.62 + 0.38 * lump(q * 1.7, seed + 9));
+            if v < 0.12 { 0.0 } else { v }
+        });
+        let owner = spread(side, |i| {
+            let p = at + vec3(spot(i).x, 0.0, spot(i).y);
+            let d = |k: &usize| flat(throats[*k].at - p).length_squared();
+            (0..throats.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0) as u8
+        });
         // le chiazze: ogni casella va al centro più vicino di una griglia storta
         let wide = (side as f32 * CELL / PATCH).ceil() as i32 + 1;
-        let patch = (0..side * side)
-            .map(|i| {
-                let q =
-                    (spot(i) + (vec2(lump(spot(i) * 0.9, seed + 11), lump(spot(i) * 0.9, seed + 12)) - 0.5)) / PATCH;
-                let c = q.floor().as_ivec2();
-                let heart = |x: i32, y: i32| {
-                    let j = |k| hash3(IVec3::new(x, k, y), seed) * 0.7 + 0.15;
-                    vec2(x as f32 + j(1), y as f32 + j(2))
-                };
-                let near = (0..9).map(|k| (c.x + k % 3 - 1, c.y + k / 3 - 1));
-                let (x, y) =
-                    near.min_by(|a, b| heart(a.0, a.1).distance(q).total_cmp(&heart(b.0, b.1).distance(q))).unwrap();
-                ((x + 1) + (y + 1) * (wide + 2)) as u32
-            })
-            .collect();
+        let patch = spread(side, |i| {
+            let q =
+                (spot(i) + (vec2(lump(spot(i) * 0.9, seed + 11), lump(spot(i) * 0.9, seed + 12)) - 0.5)) / PATCH;
+            let c = q.floor().as_ivec2();
+            let heart = |x: i32, y: i32| {
+                let j = |k| hash3(IVec3::new(x, k, y), seed) * 0.7 + 0.15;
+                vec2(x as f32 + j(1), y as f32 + j(2))
+            };
+            let near = (0..9).map(|k| (c.x + k % 3 - 1, c.y + k / 3 - 1));
+            let (x, y) =
+                near.min_by(|a, b| heart(a.0, a.1).distance(q).total_cmp(&heart(b.0, b.1).distance(q))).unwrap();
+            ((x + 1) + (y + 1) * (wide + 2)) as u32
+        });
         let room = vec![1.0; throats.len()];
         let stock = vec![(0.0, 0.0, false); ((wide + 2) * (wide + 2)) as usize];
         let revs = vec![1; tiles * tiles];
@@ -158,8 +166,7 @@ impl Filth {
             revs,
         };
         // niente schizzi isolati, fin dall'inizio
-        let all: Vec<usize> = (0..side * side).collect();
-        f.crumbs(&all);
+        f.sift();
         f.full = f.now.clone();
         f.stock.fill((0.0, 0.0, false));
         f.sum = f.full.iter().map(|v| *v as f64).sum();
@@ -177,6 +184,35 @@ impl Filth {
         self.sum += v as f64 - self.now[i] as f64;
         self.now[i] = v;
         self.touch((i % self.side) as i32, (i / self.side) as i32);
+    }
+
+    /// Come `crumbs`, ma su tutto il campo appena fatto.
+    fn sift(&mut self) {
+        let n = self.side;
+        let mut seen: Vec<bool> = self.now.iter().map(|v| *v <= 0.0).collect();
+        let mut isle = vec![];
+        for start in 0..seen.len() {
+            if std::mem::replace(&mut seen[start], true) {
+                continue;
+            }
+            isle.clear();
+            isle.push(start);
+            let mut k = 0;
+            while k < isle.len() {
+                let i = isle[k];
+                k += 1;
+                let (x, z) = (i % n, i / n);
+                let sides = [(x > 0, i.wrapping_sub(1)), (x + 1 < n, i + 1), (z > 0, i.wrapping_sub(n)), (z + 1 < n, i + n)];
+                for (_, j) in sides.into_iter().filter(|s| s.0) {
+                    if !std::mem::replace(&mut seen[j], true) {
+                        isle.push(j);
+                    }
+                }
+            }
+            if isle.len() <= CRUMB {
+                isle.iter().for_each(|&i| self.now[i] = 0.0);
+            }
+        }
     }
 
     /// Toglie i rimasugli: gli isolotti troppo piccoli tra quelli che toccano queste caselle. Dice cosa ha tolto.

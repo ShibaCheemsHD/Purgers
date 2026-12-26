@@ -9,7 +9,7 @@ use super::gait::{self, Ache, Step, dice, drift};
 use super::matter::{self, Break};
 use super::model::{self, add, blend, boil, cap, disc, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, BLAST, Body, DT, Ev, Firm, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
+use super::{BLAST, Body, DT, Ev, Firm, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
 use super::{Mode, wrap};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;

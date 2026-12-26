@@ -332,39 +332,27 @@ impl World {
     /// Costruisce una zona. Con `stop` si abbandona a metà: chi gioca ne ha già scelta un'altra.
     pub fn shift(zone: Zone, players: usize, stop: &AtomicBool) -> Option<World> {
         let quit = || stop.load(Ordering::Relaxed);
-        let t0 = std::time::Instant::now();//T
-        let tick = |n: &str| if std::env::var("TEMPI").is_ok() { eprintln!("{n} {:.0} ms", t0.elapsed().as_secs_f64() * 1e3) };//T
         let mut w = World::new(players);
         w.clear();
-        let bare = std::env::var("SPOGLIA").is_ok();//T
-        if !bare//T
-        {//T
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
-        }//T
-        tick("volte");//T
         w.soil.roll(zone.seed % 5000 + 40, zone.biome.lay(), zone.calm());
         for (at, wide, high) in &zone.hills {
             w.soil.raise(*at, *wide, *high);
         }
-        tick("rilievo");//T
         let (plan, rings) = (zone.plan(), zone.rings());
         {
             let calm = zone.calm();
             w.soil.trench(plan.water.iter().map(|b| (&b.line[..], b.wide, b.deep)), |p| (1.0 - calm(p) * 1.6).max(0.0));
         }
-        tick("acqua");//T
         w.meadow = Meadow::new(plan.paint(&mut w.soil, zone.biome, zone.seed, &rings));
-        tick("pittura");//T
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
-        tick("forme");//T
-        for n in zone.nests.iter().filter(|_| !bare) {//N
+        for n in zone.nests.iter() {
             if quit() {
                 return None;
             }
             w.raise_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
         }
-        tick("nidi");//T
-        for (at, turn, spot) in zone.yards.iter().filter(|_| !bare) {//N
+        for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (vec3(at.x, 0.0, at.y), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
                 w.raise_throat(mid, q * Vec3::Z, super::throat::PLAIN);
@@ -376,7 +364,6 @@ impl World {
                 w.add(mid + q * vec3(off.x, 0.0, off.y) - Quat::from_rotation_y(yaw) * foot, yaw, g);
             }
         }
-        tick("posti");//T
         for (k, i) in plan.items.iter().enumerate() {
             if quit() {
                 return None;
@@ -390,11 +377,8 @@ impl World {
             let p = &mut w.props[n];
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
-        tick("oggetti");//T
         w.lay();
-        tick("lay");//T
         w.stash(&zone);
-        tick("stash");//T
         super::supply::warm();
         w.stock(&zone);
         // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra
@@ -402,7 +386,6 @@ impl World {
             let at = zone.lift + Vec2::new(7.0 * side, 2.0);
             w.leave_box(w.soil.on(vec3(at.x, 0.0, at.y)), k as f32 * 2.6 + 0.3);
         }
-        tick("casse");//T
         let (to, zone_land) = (zone.lift - zone.land, zone.land);
         for (i, p) in w.players.iter_mut().enumerate() {
             p.pos = w.soil.on(vec3(zone.land.x + 1.6 * i as f32, 0.0, zone.land.y)) + Vec3::Y * HIGH;
@@ -423,11 +406,9 @@ impl World {
             down: None,
             time: 0.0,
         });
-        tick("resto");//T
         // la prima ricerca delle strade guarda tutta la zona: meglio qui che al primo passo
         let start = w.soil.on(vec3(zone_land.x, 0.0, zone_land.y));
         w.paths.update([start].into_iter(), &w.props, 0);
-        tick("strade");//T
         (!quit()).then_some(w)
     }
 

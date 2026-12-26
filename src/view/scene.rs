@@ -10,7 +10,7 @@ use crate::sim::outpost::Spot;
 use crate::sim::shift::{DECK, Phase, Zone};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{Grid, hash3, mat};
-use crate::sim::{ARENA, Arm, World as Sim};
+use crate::sim::{ARENA, Arm};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
