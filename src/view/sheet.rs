@@ -360,6 +360,9 @@ fn board(
     });
 }
 
+/// La licenza delle voci chiede che si legga nel gioco: il resto dei suoni non lo chiede. Vedi `tools/suoni/FONTI.md`.
+const VOICES: &str =
+    "Cori ricavati da VocalSet (Wilkins, Seetharaman, Wahl, Pardo 2018), licenza CC BY 4.0, modificati";
 fn options(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let foot = [("SINISTRA", "meno"), ("DESTRA", "più"), ("ESC", "indietro")];
     board(l, p, "OPZIONI", &foot, |l, p| {
@@ -380,6 +383,7 @@ fn options(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             l.button(p, Act::Back, "FATTO", 28.0);
             l.button(p, Act::Open(Sheet::Sure(Ask::Reset)), "COM'ERA ALL'INIZIO", 28.0);
         });
+        l.say(p, VOICES, 14.0, COLD);
     });
 }
 fn entry(l: &mut Leaf, p: &mut ChildSpawnerCommands, k: usize) {
@@ -527,7 +531,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "1",
                     "Caldaia",
                     "Primaria",
-                    "Automatica. Più spari, più la pressione sale. In rosso le pulci scoppiano, e fanno scoppiare le vicine.",
+                    "Più spari, più accelera. In rosso ogni colpo passa da un corpo all'altro.",
                     format!("{TANK} colpi e {SPARE_TANK} di scorta. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
                 ),
                 (
@@ -535,7 +539,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "2",
                     "Punzone",
                     "Secondaria",
-                    "Un colpo solo, preciso, che passa da parte a parte e buca le corazze.",
+                    "Un colpo solo che apre un corridoio nella folla, fino a 45 metri. Buca le corazze.",
                     format!("{DRUM} colpi nel tamburo e {SPARE_DRUM} di scorta."),
                 ),
                 (

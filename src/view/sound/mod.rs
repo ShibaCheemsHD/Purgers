@@ -1,28 +1,31 @@
-//! I suoni: chi suona cosa, quanto forte, da che parte. Le ricette stanno in `synth.rs`, la somma in `mixer.rs`.
+//! I suoni: chi suona cosa, quanto forte, da che parte. I nomi e i volumi stanno in `cue.rs`, i suoni in `bank.rs`,
+//! la somma in `mixer.rs`.
+mod bank;
+mod cue;
 mod mixer;
-mod synth;
 
 use super::opts::Opts;
 use super::{Look, View};
 use crate::sim::matter::{self, Break};
-use crate::sim::miracle::{CLOSE, Element, Piece, Plague, Sign};
+use crate::sim::miracle::{Element, Piece, Plague, Sign};
 use crate::sim::voxel::mat;
 use crate::sim::{Arm, Ev, Snd};
+use bank::{Clip, RATE};
 use bevy::audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
+use cue::Cue;
 use mixer::{Mixer, Order, Play};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use synth::Cue;
 
-/// Quanto dura il suono dell'aureola che si stringe: finisce nell'istante giusto per premere.
-const CLOSING: f32 = CLOSE;
-/// Secondi entro cui un'altra uccisione continua la serie dei rintocchi.
-const STREAK: f32 = 2.6;
+/// Un sedicesimo a 128,6 battute: la cadenza della Caldaia a freddo, e il tempo di tutto ciò che nella banca ha un ritmo.
+const BEAT: f32 = 0.11667;
+/// Secondi che gli angeli aspettano prima di ricantare un elemento.
+const CHOIR: f32 = 0.9;
 
-type Clips = HashMap<Cue, Vec<Arc<[f32]>>>;
+type Clips = HashMap<String, Vec<Clip>>;
 
 /// Il filo verso il mixer, e i suoni man mano che sono pronti.
 #[derive(Resource)]
@@ -48,7 +51,7 @@ impl Source for Stream {
         ChannelCount::new(2).unwrap()
     }
     fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(synth::RATE as u32).unwrap()
+        SampleRate::new(RATE as u32).unwrap()
     }
     fn total_duration(&self) -> Option<Duration> {
         None
@@ -63,23 +66,6 @@ impl Decodable for Radio {
     }
 }
 
-/// Tutti i suoni, su più fili: qualche secondo di conti che non deve fermare l'avvio.
-fn record() -> Clips {
-    let cues = synth::all();
-    std::thread::scope(|s| {
-        let cues = &cues;
-        let hands = (0..3).map(|k| {
-            s.spawn(move || {
-                let mine = cues.iter().skip(k).step_by(3);
-                mine.map(|c| (*c, (0..synth::spec(*c).0).map(|v| synth::render(*c, v).into()).collect()))
-                    .collect::<Vec<_>>()
-            })
-        });
-        let hands: Vec<_> = hands.collect();
-        hands.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
-    })
-}
-
 pub fn plugin(app: &mut App) {
     app.add_audio_source::<Radio>();
     if super::prova::film().is_some() {
@@ -92,12 +78,12 @@ struct Reel(Mutex<Mixer>, Vec<i16>);
 fn roll(mut reel: ResMut<Reel>, script: Res<super::prova::Script>) {
     let Reel(mix, tape) = &mut *reel;
     let mix = mix.get_mut().unwrap();
-    for _ in 0..synth::RATE as usize / 60 {
+    for _ in 0..RATE as usize / 60 {
         tape.extend(mix.frame().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
     }
     let (path, over) = script.reel();
     if over {
-        let (rate, size) = (synth::RATE as u32, tape.len() as u32 * 2);
+        let (rate, size) = (RATE as u32, tape.len() as u32 * 2);
         let mut b: Vec<u8> = vec![];
         b.extend(b"RIFF");
         b.extend((36 + size).to_le_bytes());
@@ -119,13 +105,13 @@ pub fn setup(mut cmd: Commands, mut radios: ResMut<Assets<Radio>>) {
     let clips = Arc::new(OnceLock::new());
     if super::prova::film().is_some() {
         // qui il tempo non corre: si aspettano i suoni, così ci sono dal primo fotogramma
-        _ = clips.set(record());
+        _ = clips.set(bank::open());
         cmd.insert_resource(Reel(Mutex::new(Mixer::new(orders)), vec![]));
         cmd.insert_resource(Desk { line, clips });
         return;
     }
     let shelf = clips.clone();
-    std::thread::spawn(move || _ = shelf.set(record()));
+    std::thread::spawn(move || _ = shelf.set(bank::open()));
     cmd.spawn(AudioPlayer(radios.add(Radio(Mutex::new(Some(orders))))));
     cmd.insert_resource(Desk { line, clips });
 }
@@ -136,20 +122,16 @@ struct Say {
     at: Option<Vec3>,
     vol: f32,
     speed: f32,
-    wait: f32,
 }
 fn at(cue: Cue, at: Vec3, vol: f32) -> Say {
-    Say { cue, at: Some(at), vol, speed: 1.0, wait: 0.0 }
+    Say { cue, at: Some(at), vol, speed: 1.0 }
 }
 fn here(cue: Cue, vol: f32) -> Say {
-    Say { cue, at: None, vol, speed: 1.0, wait: 0.0 }
+    Say { cue, at: None, vol, speed: 1.0 }
 }
 impl Say {
     fn speed(self, speed: f32) -> Say {
         Say { speed, ..self }
-    }
-    fn wait(self, wait: f32) -> Say {
-        Say { wait, ..self }
     }
 }
 
@@ -180,9 +162,12 @@ pub struct Memory {
     /// Ultima volta di ogni suono, e quante di fila.
     last: HashMap<Cue, (f32, u8)>,
     turn: usize,
-    kills: usize,
-    /// Uccisioni di fila, e quando è stata l'ultima.
-    streak: (usize, f32),
+    /// Quando è partito l'ultimo colpo della Caldaia, e quando la raffica.
+    riff: (f32, f32),
+    /// Quando è suonato l'ultimo su ogni filo: vedi `cue::line`.
+    crowd: HashMap<u8, f32>,
+    /// L'ultima volta che gli angeli hanno cantato un elemento.
+    sung: f32,
     halo: bool,
     fire: (f32, Vec3),
     hiss: f32,
@@ -212,12 +197,10 @@ pub fn play(
     }
     if std::mem::replace(&mut mem.epoch, view.epoch) != view.epoch {
         send(Order::Hush);
-        (mem.kills, mem.streak.0, mem.fire.0) = (sim.kills, 0, 0.0);
+        mem.fire.0 = 0.0;
     }
 
     let mut all: Vec<Say> = vec![];
-    // a che nota è la serie delle chiazze
-    let mut pops = 0;
     let wing = view.pending.iter().any(|e| matches!(e, Ev::Wing(_)));
     let pure = view.pending.iter().any(|e| matches!(e, Ev::Purified(_)));
     for e in &view.pending {
@@ -230,9 +213,7 @@ pub fn play(
                 } else {
                     let q = if p.arm == Arm::Boiler { p.kit.press } else { 0.0 };
                     let cue = Cue::Boiler((q * 2.99) as u8);
-                    all.push(at(cue, mouth, 0.88 + 0.24 * q).speed(0.97 + 0.07 * q));
-                    // il bossolo tocca terra dopo mezzo secondo
-                    all.push(at(Cue::Casing, p.pos, 1.0).wait(0.42 + 0.02 * (mem.turn % 7) as f32));
+                    all.push(at(cue, mouth, 0.88 + 0.24 * q));
                 }
             }
             Ev::Impact { at: p, m, force, foe, .. } => {
@@ -243,15 +224,12 @@ pub fn play(
                     all.push(at(Cue::Thud, *p, 0.8).speed(1.25));
                 }
             }
-            // i bossoli del Punzone che cadono tutti insieme dal tamburo aperto
-            Ev::Voxels { cells, .. } if cells.first().is_some_and(|c| c.1 == mat::BRASS) => {
-                let p = cells[0].0;
-                (0..6).for_each(|k| all.push(at(Cue::Casing, p, 1.3).wait(0.30 + 0.045 * k as f32).speed(0.8)));
-            }
             Ev::Dry => all.push(here(Cue::Latch, 0.7).speed(1.7)),
             Ev::Sparks(p, _) => all.push(at(Cue::Ricochet, *p, 0.8)),
             Ev::Severed(p) => all.push(at(Cue::Snap, *p, 0.75)),
-            Ev::Died(p, burst) => all.push(at(Cue::Gore, *p, if *burst { 1.0 } else { 0.6 })),
+            // scoppia solo ciò che un'esplosione fa scoppiare: gli altri si aprono e basta
+            Ev::Died(p, true) => all.push(at(Cue::Gore, *p, 1.0)),
+            Ev::Died(p, false) => all.push(at(Cue::Meat, *p, 1.0)),
             Ev::Burst(p) => all.push(at(Cue::Gore, *p, 0.9).speed(0.85)),
             Ev::Step(p, v) if *v > 0.5 => all.push(at(Cue::Thud, *p, 0.30).speed(1.1)),
             Ev::Step(p, _) => all.push(at(Cue::Dirt, *p, 0.10).speed(1.5)),
@@ -275,11 +253,7 @@ pub fn play(
                 all.push(at(Cue::Goo, *p, 0.9).speed(0.95 - 0.25 * load));
             }
             Ev::Splat { at: p, load } => all.push(at(Cue::Splash, *p, 0.7 + 0.5 * load).speed(1.15 - 0.3 * load)),
-            Ev::Patch { at: p, streak } => {
-                pops = streak.saturating_sub(1);
-                all.push(at(Cue::Pop, *p, 1.0));
-            }
-            Ev::Pop(p) => all.push(at(Cue::Burst, *p, 1.0)),
+            Ev::Patch { at: p, .. } => all.push(at(Cue::Pop, *p, 1.0)),
             Ev::Miracle(s) => wonder(s, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
@@ -336,18 +310,6 @@ pub fn play(
         all.push(here(Cue::HaloOpen, 1.0));
     }
     mem.halo = halo;
-    // ogni uccisione suona una nota più in alto della precedente, finché la serie dura
-    if sim.kills > mem.kills {
-        if now - mem.streak.1 > STREAK {
-            mem.streak.0 = 0;
-        }
-        for k in 0..(sim.kills - mem.kills).min(4) {
-            all.push(here(Cue::Chime, 0.8 + 0.05 * mem.streak.0.min(7) as f32).wait(0.05 + 0.07 * k as f32));
-            mem.streak = (mem.streak.0 + 1, now);
-        }
-    }
-    mem.kills = sim.kills;
-
     let ear = look.cam;
     let place = |p: Vec3| {
         let to = p - ear.translation;
@@ -356,51 +318,70 @@ pub fn play(
         let pan = to.normalize_or_zero().dot(*ear.right()) * (d / 2.5).min(1.0);
         (1.0 / (1.0 + (d / 11.0).powi(2)), pan, d)
     };
-    let mut note = mem.streak.0.saturating_sub(all.iter().filter(|s| s.cue == Cue::Chime).count());
-    for s in all {
+    for mut s in all {
+        if let Cue::El(e, true) = s.cue {
+            // un miracolo colpisce anche dieci volte in un secondo: il coro entra una volta sola, poi restano i colpi
+            if now - mem.sung < CHOIR && mem.sung > 0.0 {
+                s.cue = Cue::Blast(e);
+            } else {
+                mem.sung = now;
+            }
+        }
         // lo stesso suono due volte nello stesso istante basta: di più è solo rumore
         let (when, times) = mem.last.entry(s.cue).or_insert((-9.0, 0));
-        let gap = if matches!(s.cue, Cue::Boom | Cue::Collapse | Cue::El(_, true) | Cue::Gore) { 0.09 } else { 0.035 };
+        let gap = if matches!(s.cue, Cue::Boom | Cue::Collapse | Cue::El(..) | Cue::Blast(_) | Cue::Gore) {
+            0.09
+        } else {
+            0.035
+        };
         if now - *when > gap {
             (*when, *times) = (now, 0);
         }
         *times += 1;
-        if *times > 2 && s.cue != Cue::Chime {
+        if *times > 2 {
             continue;
         }
-        let Some(list) = clips.get(&s.cue) else { continue };
+        let Some(list) = clips.get(&format!("{:?}", s.cue)) else { continue };
         mem.turn += 1;
         let n = mem.turn;
-        let chime = s.cue == Cue::Chime;
-        let pop = s.cue == Cue::Pop;
-        let pick = match () {
-            _ if chime => note.min(list.len() - 1),
-            _ if pop => pops.min(list.len() - 1),
-            _ => n * 7 % list.len(),
-        };
-        note += chime as usize;
+        let (mut pick, mut roll) = (n * 7 % list.len(), 1.0);
+        if let Cue::Boiler(_) = s.cue {
+            // una raffica suona un giro di basso. A freddo è una nota per colpo; quando accelera il giro resta a tempo e
+            // la stessa nota rulla. Chi si ferma lo ricomincia
+            let (last, start) = mem.riff;
+            let start = if now - last < 0.25 { start } else { now };
+            mem.riff = (now, start);
+            pick = ((now - start) / BEAT).round() as usize % list.len();
+            // tre volte i colpi non deve voler dire tre volte il volume
+            roll = ((now - last) / BEAT).clamp(0.25, 1.0).powf(0.3);
+        } else if let (line @ 1.., _) = cue::line(s.cue) {
+            // trenta corpi al secondo coprirebbero l'arma che li prende: il primo si sente intero, gli altri stanno sotto
+            let last = mem.crowd.insert(line, now).unwrap_or(-9.0);
+            roll = ((now - last) / BEAT).clamp(0.12, 1.0).sqrt();
+        }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
-        let gain = synth::spec(s.cue).1 * s.vol * far;
+        let gain = cue::gain(s.cue) * s.vol * far * roll;
         if gain < 0.004 {
             continue;
         }
-        let slide = if chime || pop { 1.0 } else { 0.965 + 0.0117 * (n * 5 % 7) as f32 };
+        let slide = if cue::tuned(s.cue) { 1.0 } else { 0.988 + 0.004 * (n * 5 % 7) as f32 };
         send(Order::Play(Play {
             clip: list[pick].clone(),
             gain,
             pan,
             speed: s.speed * slide,
             cut: 20_000.0 * (-d / 24.0).exp() + 500.0,
-            wet: synth::wet(s.cue) * (1.0 + d / 14.0).min(3.0),
-            weight: synth::weight(s.cue) * far,
+            wet: cue::wet(s.cue) * (1.0 + d / 14.0).min(3.0),
+            weight: cue::weight(s.cue) * far,
             // il suono è più lento della luce: gli scoppi lontani arrivano dopo
-            wait: s.wait + if d > 15.0 { d / 340.0 } else { 0.0 },
+            wait: if d > 15.0 { d / 340.0 } else { 0.0 },
+            line: cue::line(s.cue),
         }));
     }
 
     // ---- i suoni continui
     let hold = |key: u8, cue: Cue, gain: f32, pan: f32, speed: f32| {
-        if let Some(c) = clips.get(&cue).and_then(|l| l.first()) {
+        if let Some(c) = clips.get(&format!("{cue:?}")).and_then(|l| l.first()) {
             send(Order::Hold { key, clip: c.clone(), gain, pan, speed });
         }
     };
@@ -471,19 +452,26 @@ fn wonder(s: &Sign, all: &mut Vec<Say>) {
 
 #[test]
 fn i_suoni_non_sono_vuoti_o_rotti() {
-    for c in synth::all() {
-        let v = synth::render(c, 0);
-        let peak = v.iter().fold(0.0f32, |a, x| a.max(x.abs()));
-        assert!(v.iter().all(|x| x.is_finite()) && peak > 0.2 && peak <= 1.0, "{c:?} {peak}");
-        // chi finisce di colpo schiocca
-        assert!(format!("{c:?}").starts_with("Loop") || v[v.len() - 1].abs() < 0.01, "{c:?} finisce tagliato");
+    let all = bank::open();
+    for (name, list) in &all {
+        assert!(!list.is_empty(), "{name} non ha varianti");
+        for side in list.iter().flat_map(|c| [Some(&c.left), c.right.as_ref()]).flatten() {
+            let peak = side.iter().fold(0.0f32, |a, x| a.max(x.abs()));
+            assert!(peak > 0.2 && peak <= 1.0, "{name} {peak}");
+            // chi finisce di colpo schiocca
+            assert!(name.starts_with("Loop") || side[side.len() - 1].abs() < 0.01, "{name} finisce tagliato");
+        }
+    }
+    for c in cue::ALL.iter().copied().chain((0..8).flat_map(|e| [Cue::El(e, true), Cue::El(e, false), Cue::Blast(e)])) {
+        assert!(all.contains_key(&format!("{c:?}")), "{c:?} manca nella banca: va aggiunto in tools/suoni");
     }
 }
 #[test]
 fn il_mixer_regge_una_strage() {
     let (line, orders) = sync_channel(2048);
     let mut m = Mixer::new(orders);
-    let clips = [Cue::Boom, Cue::Punch, Cue::Gore].map(|c| -> Arc<[f32]> { synth::render(c, 0).into() });
+    let all = bank::open();
+    let clips = ["Boom", "Punch", "HaloFull"].map(|c| all[c][0].clone());
     for k in 0..200 {
         let clip = clips[k % 3].clone();
         let (pan, wait) = ((k as f32).sin(), k as f32 * 0.004);
@@ -496,6 +484,7 @@ fn il_mixer_regge_una_strage() {
             wet: 0.4,
             weight: 0.5,
             wait,
+            line: (0, 0),
         }));
     }
     let top = (0..48_000).map(|_| m.frame()).fold(0.0f32, |a, f| a.max(f[0].abs()).max(f[1].abs()));
@@ -504,4 +493,31 @@ fn il_mixer_regge_una_strage() {
     (0..48_000 * 8).for_each(|_| _ = m.frame());
     let rest = (0..4800).map(|_| m.frame()).fold(0.0f32, |a, f| a.max(f[0].abs()));
     assert!(rest < 1e-3, "{rest}");
+}
+
+/// In rosso la Caldaia fa trenta colpi al secondo: ognuno deve sentirsi da solo, non una pappa sempre uguale.
+#[test]
+fn la_raffica_in_rosso_non_si_impasta() {
+    let (line, orders) = std::sync::mpsc::sync_channel(512);
+    let mut m = Mixer::new(orders);
+    let clip = bank::open()["Boiler(2)"][0].clone();
+    for k in 0..60 {
+        _ = line.try_send(Order::Play(Play {
+            clip: clip.clone(),
+            gain: cue::gain(Cue::Boiler(2)),
+            pan: 0.0,
+            speed: 1.0,
+            cut: 20_000.0,
+            wet: cue::wet(Cue::Boiler(2)),
+            weight: 0.0,
+            wait: 0.01 + k as f32 / 30.0,
+            line: cue::line(Cue::Boiler(2)),
+        }));
+    }
+    let out: Vec<f32> = (0..96_000).map(|_| m.frame()[0]).collect();
+    let force = |a: usize, b: usize| (out[a..b].iter().map(|x| x * x).sum::<f32>() / (b - a) as f32).sqrt();
+    // ogni colpo, dal quinto in poi: l'attacco contro ciò che resta appena prima del prossimo
+    let rise: Vec<f32> = (5..55).map(|k| 480 + k * 1600 + 144).map(|a| force(a, a + 400) / force(a - 300, a)).collect();
+    let mean = rise.iter().sum::<f32>() / rise.len() as f32;
+    assert!(mean > 1.6, "tra un colpo e l'altro non c'è stacco: {mean}");
 }
