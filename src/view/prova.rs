@@ -628,12 +628,12 @@ pub fn plugin(app: &mut App) {
             (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
                 ui.iter_mut().for_each(|mut v| _ = v.set_if_neq(Visibility::Hidden));
             })
-            .run_if(|| film().is_some()),
+            .run_if(bare),
         )
         .add_systems(Update, |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
             // l'interfaccia nasce nei primi fotogrammi
             if s.frame < 25
-                && (film().is_some()
+                && (bare()
                     || (!std::env::args().any(|a| a == "--scritte")
                         && matches!(
                             s.name.as_str(),
