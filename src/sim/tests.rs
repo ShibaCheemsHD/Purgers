@@ -3329,13 +3329,14 @@ mod folla {
 #[ignore]
 fn misura_folla() {
     for arm in [Arm::Boiler, Arm::Punch, Arm::Scraper] {
-        for (flayed, fleas) in [(1usize, 6usize), (4, 16), (6, 24)] {
+        for (flayed, fleas) in [(6usize, 24usize), (20, 80), (40, 160)] {
             let (mut w, inp) = armed(arm);
             for i in 0..flayed + fleas {
                 let a = i as f32 * 2.4;
                 let at = vec3(a.cos(), 0.0, a.sin()) * 1.4 * (i as f32).sqrt() + vec3(0.0, 0.0, -22.0);
                 if i < flayed { w.spawn_flayed(at, PI, Mode::Fight) } else { _ = w.spawn_flea(at, PI, Mode::Fight) }
             }
+            w.rouse();
             let (mut shots, mut hurt, mut most, mut end) = (0, 0.0, 0.0f32, 0);
             let mut second = Vec::new();
             let (mut pops, mut gap) = (0, vec![]);
@@ -3405,8 +3406,9 @@ fn misura_folla() {
                 w.players[0].hp = 100.0;
             }
             println!(
-                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
+                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.1} a nemico, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
                 shots,
+                shots as f32 / (flayed + fleas - w.pack.len() - w.fleas.len()).max(1) as f32,
                 end as f32 / 60.0,
                 w.pack.len(),
                 w.fleas.len(),

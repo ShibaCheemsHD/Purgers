@@ -9,11 +9,11 @@ use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, World, wr
 use bevy::math::{Quat, Vec3, vec3};
 
 /// Colpi in un serbatoio di Caldaia e in un tamburo di Punzone.
-pub const TANK: u32 = 60;
+pub const TANK: u32 = 150;
 pub const DRUM: u32 = 8;
 /// Colpi di riserva con cui si parte in turno, e oltre i quali non se ne raccolgono altri.
-pub const SPARE_TANK: u32 = TANK * 5;
-pub const SPARE_DRUM: u32 = DRUM * 5;
+pub const SPARE_TANK: u32 = TANK * 4;
+pub const SPARE_DRUM: u32 = DRUM * 6;
 /// Secondi per ricaricare.
 pub const REFILL: f32 = 2.0;
 pub const RELOAD: f32 = 1.7;
@@ -22,12 +22,29 @@ pub const SWAP: f32 = 0.36;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.028;
 const LEAK: f32 = 0.22;
+/// Secondi tra un colpo e l'altro della Caldaia, a freddo e in rosso: più spinge, più accelera.
+const CADENCE: (f32, f32) = (0.115, 0.045);
+/// Da questa pressione in su è in rosso: chi muore scoppia, e il colpo passa a chi sta dietro.
+pub const RED: f32 = 0.7;
+/// Il Punzone apre un corridoio: fin dove arriva, e quanto largo uccide e scaraventa.
+const BORE: f32 = 45.0;
+const BORE_WIDE: (f32, f32) = (1.1, 2.6);
+/// Metri che il corridoio fa in un istante: chi è in fondo cade un attimo dopo.
+const BORE_STEP: f32 = 3.0;
+
+/// Il corridoio che il Punzone sta aprendo.
+pub struct Bore {
+    at: Vec3,
+    dir: Vec3,
+    left: f32,
+    hit: Vec<u32>,
+}
 
 /// Vapore in rosso: una pulce colpita così scoppia, e lo scoppio passa alle vicine. Quanto lontano arriva,
 /// dopo quanti secondi, e quante volte di fila può passare.
-const POP: f32 = 1.9;
+const POP: f32 = 2.4;
 const FUSE: f32 = 0.07;
-const HOPS: u8 = 3;
+const HOPS: u8 = 4;
 
 /// Uno scoppio di vapore che sta per propagarsi.
 pub struct Boil {
@@ -67,7 +84,9 @@ pub const REACH: f32 = 2.9;
 pub const ARC: f32 = 1.25;
 /// Dove batte la calata, davanti a chi la dà, e fin dove se ne sente la botta.
 const DROP: f32 = 1.85;
-const QUAKE: f32 = 2.6;
+const QUAKE: f32 = 5.0;
+/// Quanto forte deve arrivare la botta per ferire: entro tre metri circa.
+const CRASH: f32 = 0.38;
 /// Leva: quanto si tiene premuto, quanto dura il colpo, quando arriva.
 pub const CHARGE: f32 = 0.45;
 pub const LUNGE: f32 = 0.74;
@@ -204,6 +223,14 @@ impl Kit {
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+/// Fin dove arriva lo sfiato. In rosso diventa una cannonata.
+pub fn reach(q: f32) -> f32 {
+    2.8 + 3.0 * q + if q > RED { 3.6 } else { 0.0 }
+}
+/// Secondi fino al prossimo colpo della Caldaia.
+pub fn cadence(q: f32) -> f32 {
+    mix(CADENCE.0, CADENCE.1, q)
 }
 /// Il colpo della Caldaia secondo la pressione. In rosso spinge oltre 3: chi muore così scoppia.
 pub fn steam(q: f32) -> Shot {
@@ -344,7 +371,7 @@ impl World {
     fn vent(&mut self, i: usize, q: f32, out: &mut Out) {
         let p = &self.players[i];
         let (from, ahead) = (p.pos, Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z);
-        let far = 2.8 + 3.0 * q;
+        let far = reach(q);
         out.ev.push(Ev::Steam { player: i, power: q });
         out.ev.push(Ev::Sound(Snd::Steam, from + Vec3::Y, 0.6 + 0.6 * q));
         // quanto prende chi sta in quel punto: 0 fuori dal cono
@@ -361,7 +388,7 @@ impl World {
         let away = |c: Vec3| flat(c - from).normalize_or(ahead);
         for f in &mut self.fleas {
             let k = feel(f.center());
-            if k > 0.0 && q > 0.75 {
+            if k > 0.0 && q > RED {
                 f.die(away(f.pos), 2.0, &mut self.rng, out);
             } else if k > 0.0 && !f.held() {
                 f.toss(away(f.pos) * (4.0 + 6.0 * q) * k + Vec3::Y * (2.5 + 2.0 * q), &mut self.rng);
@@ -370,6 +397,13 @@ impl World {
         for f in &mut self.pack {
             let k = feel(f.center());
             if k > 0.0 && q > 0.55 {
+                let (c, o) = (f.center(), from + Vec3::Y);
+                let d = (c - o).normalize_or(ahead);
+                if q > RED && let Some((t, bit, ..)) = f.raycast(o, d, far + 1.0) {
+                    // cotto da vicino, scottato da lontano
+                    let shot = Shot { radius: 0.24, wide: 0.34, power: 2.0 + 3.0 * k, ..steam(1.0) };
+                    f.damage(bit, o + d * t, d, &shot, &mut self.rng, out);
+                }
                 f.toss(away(f.pos) * (3.0 + 5.0 * q) * k + Vec3::Y * (2.0 + 2.2 * q), &mut self.rng, out);
             } else if k > 0.0 {
                 f.shove(away(f.pos) * (4.0 + 7.0 * q) * k);
@@ -512,7 +546,7 @@ impl World {
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];
             let c = f.center();
-            if under(c, 0.2) {
+            if under(c, 0.2) || feel(c) > CRASH {
                 caught = true;
                 f.die(away(c), 2.6, &mut self.rng, out);
                 self.touch(self.fleas[k].id);
@@ -523,8 +557,16 @@ impl World {
         for k in 0..self.pack.len() {
             let c = self.pack[k].center();
             if !under(c, 0.45) {
-                if feel(c) > 0.0 {
-                    self.pack[k].shove(away(c) * (3.0 + 6.0 * feel(c)));
+                let q = feel(c);
+                if q > CRASH {
+                    let (o, d) = (at + Vec3::Y * 0.2, (c - at).normalize_or(Vec3::Y));
+                    let f = &mut self.pack[k];
+                    if let Some((t, b, ..)) = f.raycast(o, d, QUAKE) {
+                        f.damage(b, o + d * t, d, &Shot { power: SLAM.power * 0.7, ..SLAM }, &mut self.rng, out);
+                    }
+                    self.pack[k].toss(away(c) * 4.0 * q + Vec3::Y * (2.0 + 3.0 * q), &mut self.rng, out);
+                } else if q > 0.0 {
+                    self.pack[k].shove(away(c) * (3.0 + 6.0 * q));
                 }
                 continue;
             }
@@ -690,32 +732,107 @@ impl World {
         self.reward(got.shut);
     }
 
-    /// Il Punzone passa da parte a parte: ciò che sta dietro prende lo stesso colpo, un po' più debole.
-    pub(super) fn through(&mut self, first: Target, at: Vec3, dir: Vec3, shot: &Shot, out: &mut Out) {
+    /// Il colpo passa da parte a parte e prosegue: `most` cose in fila, i muri lo indeboliscono molto più dei corpi.
+    /// Restituisce fin dove è arrivato e chi ha già preso.
+    pub(super) fn through(
+        &mut self,
+        first: Target,
+        at: Vec3,
+        dir: Vec3,
+        shot: &Shot,
+        most: usize,
+        out: &mut Out,
+    ) -> (Vec3, Vec<u32>) {
         let (mut last, mut o, mut left) = (first, at, *shot);
-        for _ in 0..3 {
-            // quanto è spesso ciò che ha appena bucato
-            o += dir
-                * match last {
-                    Target::Flayed(..) => 1.1,
-                    Target::Giant(..) => 2.4,
-                    Target::Flea(..) => 0.4,
-                    Target::Chunk(_) => 0.5,
-                    Target::Prop(_) => 0.35,
-                    _ => return,
-                };
-            left.power *= 0.8;
-            left.force *= 0.8;
-            let (t, target, n, m) = self.raycast(o, dir, 14.0);
-            // dentro lo stesso muro: è troppo spesso, si ferma
-            if target == last && t < 0.05 || matches!(target, Target::Nothing) {
-                return;
+        let (mut walls, mut hit) = (0, vec![]);
+        for n in 0..=most {
+            match last {
+                Target::Flayed(k, _) => hit.push(self.pack[k].id),
+                Target::Flea(k, _) => hit.push(self.fleas[k].id),
+                _ => {}
             }
-            o += dir * t;
+            // quanto è spesso ciò che ha appena bucato, e quanto lo rallenta
+            let (deep, slow) = match last {
+                Target::Flayed(..) => (1.1, 0.92),
+                Target::Giant(..) => (2.4, 0.8),
+                Target::Flea(..) => (0.4, 1.0),
+                Target::Chunk(_) => (0.5, 0.8),
+                Target::Prop(_) => (0.35, 0.8),
+                _ => return (o, hit),
+            };
+            walls += matches!(last, Target::Prop(_)) as usize;
+            if n == most || walls > 3 {
+                return (o, hit);
+            }
+            let from = o + dir * deep;
+            left.power *= slow;
+            left.force *= slow;
+            let (t, target, n, m) = self.raycast(from, dir, (BORE - from.distance(at)).max(0.1));
+            if matches!(target, Target::Nothing) {
+                return (at + dir * BORE, hit);
+            }
+            // dentro lo stesso muro: è troppo spesso, si ferma
+            if target == last && t < 0.05 {
+                return (o, hit);
+            }
+            o = from + dir * t;
             out.ev.push(Ev::Sparks(o, -dir));
             self.land(target, o, dir, n, m, &left, out);
             last = target;
         }
+        (o, hit)
+    }
+
+    /// Il Punzone porta con sé tutto ciò che sfiora, da `from` a `to`.
+    pub(super) fn bore(&mut self, from: Vec3, to: Vec3, hit: Vec<u32>) {
+        let d = to - from;
+        self.bores.push(Bore { at: from, dir: d.normalize_or(Vec3::NEG_Z), left: d.length(), hit });
+    }
+
+    pub(super) fn run_bores(&mut self, out: &mut Out) {
+        let mut bores = std::mem::take(&mut self.bores);
+        for b in &mut bores {
+            let (a, step, dir) = (b.at, b.left.min(BORE_STEP), b.dir);
+            (b.at, b.left) = (a + dir * step, b.left - step);
+            out.ev.push(Ev::Bore { from: a, to: b.at });
+            // quanto uno è lontano dall'asse, e da che parte: solo chi sta in questo tratto
+            let off = |c: Vec3| {
+                let l = (c - a).dot(dir);
+                let side = c - a - dir * l;
+                (l > -0.5 && l <= step).then(|| (side.length(), flat(side).normalize_or(dir.cross(Vec3::Y))))
+            };
+            for k in 0..self.fleas.len() {
+                let f = &mut self.fleas[k];
+                let Some((far, side)) = off(f.center()).filter(|_| f.alive) else { continue };
+                if far < BORE_WIDE.0 {
+                    f.die((dir + side * 0.5).normalize(), 3.4, &mut self.rng, out);
+                    self.touch(self.fleas[k].id);
+                } else if far < BORE_WIDE.1 && !f.held() {
+                    f.toss(side * 7.0 + dir * 3.0 + Vec3::Y * 3.5, &mut self.rng);
+                }
+            }
+            for k in 0..self.pack.len() {
+                let f = &mut self.pack[k];
+                let c = f.center();
+                let Some((far, side)) = off(c).filter(|_| f.alive && !b.hit.contains(&f.id)) else { continue };
+                if far > BORE_WIDE.1 {
+                    continue;
+                }
+                b.hit.push(f.id);
+                f.shove(side * 6.0 + dir * 2.0);
+                if far < BORE_WIDE.0 {
+                    let o = a + dir * (c - a).dot(dir);
+                    let d = (c - o).normalize_or(dir);
+                    if let Some((t, bit, ..)) = f.raycast(o - d * 0.6, d, 2.4) {
+                        let shot = Shot { power: PUNCH.power * 0.7, ..PUNCH };
+                        f.damage(bit, o + d * (t - 0.6), dir, &shot, &mut self.rng, out);
+                        self.touch(self.pack[k].id);
+                    }
+                }
+            }
+        }
+        bores.retain(|b| b.left > 0.0);
+        self.bores = bores;
     }
 
     /// La leva: pianta la lama e scardina un pezzo intero.
