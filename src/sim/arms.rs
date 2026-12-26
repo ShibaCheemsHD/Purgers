@@ -2,8 +2,9 @@
 //!
 //! Ognuna ha una regola sola. Caldaia: più spari più la pressione sale, e ricaricare la sfiata in avanti.
 //! Punzone: il colpo passa da parte a parte. Raschiatoio: tre colpi in
-//! catena, falciata, rovescio e calata, o una leva che scardina.
+//! catena, falciata, rovescio e calata; tenuto premuto si spinge (`plow.rs`); col destro una leva che scardina.
 use super::flayed::flat;
+use super::plow::Push;
 use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 
@@ -102,6 +103,10 @@ pub struct Kit {
     /// Pressione della Caldaia, 0..1.
     pub press: f32,
     pub swing: Option<Swing>,
+    /// La lama a terra, col suo rotolo.
+    pub push: Option<Push>,
+    /// Da quanto tiene premuto il tasto d'attacco.
+    pub(super) held: f32,
     /// Da quanto tiene premuta la leva.
     pub charge: f32,
     /// Il prossimo colpo della catena, e quanto manca perché ricominci dal primo.
@@ -125,6 +130,8 @@ impl Default for Kit {
             reload: 0.0,
             press: 0.0,
             swing: None,
+            push: None,
+            held: 0.0,
             charge: 0.0,
             chain: 0,
             link: 0.0,
@@ -220,7 +227,7 @@ impl World {
         let p = &mut self.players[i];
         if inp.arm != p.held {
             // cambiare arma interrompe tutto
-            (p.kit.reload, p.kit.swing, p.kit.charge) = (0.0, None, 0.0);
+            (p.kit.reload, p.kit.swing, p.kit.push, p.kit.charge) = (0.0, None, None, 0.0);
             p.held = inp.arm;
             p.cd = p.cd.max(SWAP);
         }
@@ -323,14 +330,24 @@ impl World {
                 b.apply_impulse(push * b.mass().min(120.0), true);
             }
         }
-        self.scour(from, far, ahead, 5.0, |c| feel(c) * (0.7 + 0.6 * q), out);
+        let got = self.scour(from, far, ahead, 5.0, |c| feel(c) * (0.7 + 0.6 * q), out);
+        self.reward(got.shut);
     }
 
     fn scrape(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let p = &mut self.players[i];
         let chest = p.pos + Vec3::Y * 1.1;
         let k = &mut p.kit;
-        k.tap |= inp.fire;
+        // un colpo a ogni pressione; tenendo premuto la lama resta a terra e si spinge
+        k.tap |= inp.fire && k.held <= 0.0;
+        k.held = if inp.fire { k.held + DT } else { 0.0 };
+        if k.push.is_some() {
+            return self.push(i, inp, out);
+        }
+        if k.plants() && p.grounded && !inp.heavy {
+            (k.swing, k.push, k.tap, k.charge) = (None, Some(Push::default()), false, 0.0);
+            return;
+        }
         k.link -= DT;
         if k.link <= 0.0 && k.swing.is_none() {
             k.chain = 0;
@@ -500,7 +517,8 @@ impl World {
                 b.apply_impulse(push * b.mass().min(60.0), true);
             }
         }
-        self.scour(at, 1.9, away(at), 6.0, |c| 1.3 - 0.5 * flat(c - at).length(), out);
+        let got = self.scour(at, 1.9, away(at), 6.0, |c| 1.3 - 0.5 * flat(c - at).length(), out);
+        self.reward(got.shut);
         if let Some(s) = &mut self.players[i].kit.swing {
             (s.caught, s.stuck) = (caught, if caught { STUCK * 1.6 } else { 0.0 });
         }
@@ -607,7 +625,8 @@ impl World {
             let l = flat(c - pos).length();
             if l < 0.7 || passes(c, 0.0) { 0.85 } else { 0.0 }
         };
-        self.scour(pos, REACH, push, 4.0, clean, out);
+        let got = self.scour(pos, REACH, push, 4.0, clean, out);
+        self.reward(got.shut);
     }
 
     /// Il Punzone passa da parte a parte: ciò che sta dietro prende lo stesso colpo, un po' più debole.
@@ -682,7 +701,8 @@ impl World {
             }
             Target::Ground => {
                 out.ev.push(Ev::Sound(Snd::Stone, at, 1.0));
-                self.scour(at, 1.3, pull, 5.0, |_| 1.0, out);
+                let got = self.scour(at, 1.3, pull, 5.0, |_| 1.0, out);
+                self.reward(got.shut);
             }
             _ => self.land(target, at, if matches!(target, Target::Prop(_)) { pull } else { d }, n, m, &PRY, out),
         }

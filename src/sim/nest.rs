@@ -20,6 +20,15 @@ pub const CELL: f32 = 0.25;
 pub const TILE: usize = 10;
 /// Sporco che può restare: sotto questa parte la zona si libera da sola.
 pub const ENOUGH: f32 = 0.40;
+/// Larghezza di una chiazza, in metri; quanto ne può restare perché il resto salti via; sotto quanto sporco non conta.
+const PATCH: f32 = 3.0;
+const LEFT: f32 = 0.35;
+const WORTH: f32 = 14.0;
+/// Un isolotto di tante caselle o meno è un rimasuglio, e sparisce: un metro e mezzo quadro.
+const CRUMB: usize = 24;
+/// Secondi per chiudere un'altra chiazza e allungare la serie; Grazia per ogni chiazza, e quanta se ne aggiunge.
+const STREAK: f32 = 6.0;
+const ALMS: (f32, f32, u32) = (1.5, 0.5, 5);
 /// Quanto oltre il suo bordo il nido si accorge di chi arriva.
 const EARS: f32 = 7.0;
 /// Dove un telaio è crollato lo sporco secca fino a questa parte, in tanti secondi.
@@ -45,6 +54,16 @@ impl Kind {
     }
 }
 
+/// Cosa se n'è andato con una passata.
+#[derive(Default)]
+pub struct Swept {
+    pub cells: Vec<Vec3>,
+    /// Spessore tolto, sommato su tutte le caselle.
+    pub much: f32,
+    /// Centri delle chiazze finite con questa passata.
+    pub shut: Vec<Vec3>,
+}
+
 /// Lo strato di sporco sul terreno.
 pub struct Filth {
     /// Angolo del campo, a quota zero.
@@ -61,6 +80,9 @@ pub struct Filth {
     /// Di quale telaio è la zona, e quanto spessore ci può ancora stare, 0..1.
     owner: Vec<u8>,
     room: Vec<f32>,
+    /// Di quale chiazza fa parte ogni casella; di ogni chiazza quanto ce n'era, quanto ne resta, e se è chiusa.
+    patch: Vec<u32>,
+    stock: Vec<(f32, f32, bool)>,
     /// Cambia quando cambia il riquadro.
     pub revs: Vec<u32>,
 }
@@ -96,9 +118,83 @@ impl Filth {
                 (0..looms.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0) as u8
             })
             .collect();
-        let total = full.iter().sum::<f32>().max(1.0);
+        // le chiazze: ogni casella va al centro più vicino di una griglia storta
+        let wide = (side as f32 * CELL / PATCH).ceil() as i32 + 1;
+        let patch = (0..side * side)
+            .map(|i| {
+                let q = (spot(i) + (vec2(lump(spot(i) * 0.9, seed + 11), lump(spot(i) * 0.9, seed + 12)) - 0.5)) / PATCH;
+                let c = q.floor().as_ivec2();
+                let heart = |x: i32, y: i32| {
+                    let j = |k| hash3(IVec3::new(x, k, y), seed) * 0.7 + 0.15;
+                    vec2(x as f32 + j(1), y as f32 + j(2))
+                };
+                let near = (0..9).map(|k| (c.x + k % 3 - 1, c.y + k / 3 - 1));
+                let (x, y) = near.min_by(|a, b| heart(a.0, a.1).distance(q).total_cmp(&heart(b.0, b.1).distance(q))).unwrap();
+                ((x + 1) + (y + 1) * (wide + 2)) as u32
+            })
+            .collect();
         let room = vec![1.0; looms.len()];
-        Filth { at, tiles, side, now: full.clone(), full, low, total, owner, room, revs: vec![1; tiles * tiles] }
+        let stock = vec![(0.0, 0.0, false); ((wide + 2) * (wide + 2)) as usize];
+        let revs = vec![1; tiles * tiles];
+        let mut f = Filth { at, tiles, side, now: full, full: vec![], low, total: 0.0, owner, room, patch, stock, revs };
+        // niente schizzi isolati, fin dall'inizio
+        let all: Vec<usize> = (0..side * side).collect();
+        f.crumbs(&all);
+        f.full = f.now.clone();
+        f.total = f.full.iter().sum::<f32>().max(1.0);
+        for i in 0..f.now.len() {
+            let s = &mut f.stock[f.patch[i] as usize];
+            (s.0, s.1) = (s.0 + f.full[i], s.1 + f.full[i]);
+        }
+        f
+    }
+
+    fn set(&mut self, i: usize, v: f32) {
+        self.stock[self.patch[i] as usize].1 += v - self.now[i];
+        self.now[i] = v;
+        self.touch((i % self.side) as i32, (i / self.side) as i32);
+    }
+
+    /// Toglie i rimasugli: gli isolotti troppo piccoli tra quelli che toccano queste caselle. Dice cosa ha tolto.
+    fn crumbs(&mut self, near: &[usize]) -> Vec<usize> {
+        let (n, mut gone) = (self.side as i32, vec![]);
+        let mut seen = std::collections::HashSet::new();
+        let next = |i: usize| {
+            let (x, z) = (i as i32 % n, i as i32 / n);
+            [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .map(move |(a, b)| (x + a, z + b))
+                .filter(move |(x, z)| (0..n).contains(x) && (0..n).contains(z))
+                .map(move |(x, z)| (x + z * n) as usize)
+        };
+        for &i in near {
+            for start in next(i).chain([i]) {
+                if self.now[start] <= 0.0 || seen.contains(&start) {
+                    continue;
+                }
+                let (mut isle, mut k) = (vec![start], 0);
+                let mut mine = std::collections::HashSet::from([start]);
+                while k < isle.len() && isle.len() <= CRUMB {
+                    for j in next(isle[k]) {
+                        if self.now[j] > 0.0 && mine.insert(j) {
+                            isle.push(j);
+                        }
+                    }
+                    k += 1;
+                }
+                if isle.len() <= CRUMB {
+                    gone.extend(isle);
+                    seen.extend(mine);
+                } else {
+                    // grande: chi ne fa parte non va ricontrollato
+                    seen.extend(isle);
+                }
+            }
+        }
+        for &i in &gone {
+            self.set(i, 0.0);
+        }
+        gone
     }
 
     /// La zona del telaio `k` secca: lo spessore scende a tutta la zona, poco per volta.
@@ -107,8 +203,7 @@ impl Filth {
         let most = self.room[k];
         for i in 0..self.now.len() {
             if self.owner[i] as usize == k && self.now[i] > self.full[i] * most {
-                self.now[i] = self.full[i] * most;
-                self.touch((i % self.side) as i32, (i / self.side) as i32);
+                self.set(i, self.full[i] * most);
             }
         }
     }
@@ -147,11 +242,11 @@ impl Filth {
         self.now.iter().sum::<f32>() / self.total
     }
 
-    /// Cambia lo spessore entro `r` da `at`: `f` dà la variazione in quel punto. Restituisce le caselle consumate.
-    fn change(&mut self, at: Vec3, r: f32, f: impl Fn(Vec3) -> f32) -> Vec<Vec3> {
+    /// Cambia lo spessore entro `r` da `at`: `f` dà la variazione in quel punto. Dice cosa se n'è andato.
+    fn change(&mut self, at: Vec3, r: f32, f: impl Fn(Vec3) -> f32) -> Swept {
         let lo = ((at - r - self.at) / CELL).floor().as_ivec3().max(IVec3::ZERO);
         let hi = ((at + r - self.at) / CELL).ceil().as_ivec3().min(IVec3::splat(self.side as i32));
-        let mut gone = vec![];
+        let (mut out, mut worn, mut bare) = (Swept::default(), vec![], vec![]);
         for z in lo.z..hi.z {
             for x in lo.x..hi.x {
                 let i = x as usize + z as usize * self.side;
@@ -165,17 +260,63 @@ impl Filth {
                 if v < was && v < 0.10 {
                     v = 0.0;
                 }
-                if v == was {
+                // dove una chiazza è chiusa non ricresce niente
+                if v == was || v > was && self.stock[self.patch[i] as usize].2 {
                     continue;
                 }
-                self.now[i] = v;
+                self.set(i, v);
                 if v < was {
-                    gone.push(p);
+                    out.much += was - v;
+                    out.cells.push(p);
+                    worn.push(self.patch[i]);
+                    if v == 0.0 {
+                        bare.push(i);
+                    }
                 }
-                self.touch(x, z);
             }
         }
-        gone
+        // una chiazza quasi finita salta via tutta, e resta chiusa
+        worn.sort_unstable();
+        worn.dedup();
+        for k in worn {
+            let (had, left, shut) = self.stock[k as usize];
+            if shut || left > had * LEFT {
+                continue;
+            }
+            self.stock[k as usize].2 = true;
+            let rest: Vec<usize> = self.about(at, k);
+            let mid = if rest.is_empty() { at } else { rest.iter().map(|&i| self.mid(i)).sum::<Vec3>() / rest.len() as f32 };
+            for &i in &rest {
+                out.much += self.now[i];
+                out.cells.push(self.mid(i));
+                self.set(i, 0.0);
+            }
+            bare.extend(rest);
+            if had > WORTH {
+                out.shut.push(mid);
+            }
+        }
+        for i in self.crumbs(&bare) {
+            out.cells.push(self.mid(i));
+        }
+        out
+    }
+
+    /// Le caselle ancora sporche della chiazza `k`, che passa vicino ad `at`.
+    fn about(&self, at: Vec3, k: u32) -> Vec<usize> {
+        let far = PATCH * 3.0 + 4.0;
+        let lo = ((at - far - self.at) / CELL).floor().as_ivec3().max(IVec3::ZERO);
+        let hi = ((at + far - self.at) / CELL).ceil().as_ivec3().min(IVec3::splat(self.side as i32));
+        let all = (lo.z..hi.z).flat_map(|z| (lo.x..hi.x).map(move |x| (x, z)));
+        all.map(|(x, z)| x as usize + z as usize * self.side)
+            .filter(|&i| self.patch[i] == k && self.now[i] > 0.0)
+            .collect()
+    }
+    /// Casella che era sporca e ora è pulita.
+    pub fn washed(&self, x: i32, z: i32) -> bool {
+        let n = self.side as i32;
+        let i = (x + z * n) as usize;
+        x >= 0 && z >= 0 && x < n && z < n && self.full[i] > 0.0 && self.now[i] <= 0.0
     }
 }
 
@@ -184,8 +325,7 @@ impl Filth {
     fn fade(&mut self, at: Vec3, r: f32) {
         for i in 0..self.now.len() {
             if self.now[i] > 0.0 && flat(self.mid(i) - at).length() < r {
-                self.now[i] = 0.0;
-                self.touch((i % self.side) as i32, (i / self.side) as i32);
+                self.set(i, 0.0);
             }
         }
     }
@@ -607,17 +747,37 @@ impl World {
     }
 
     /// Toglie sporco entro `r` da `at`, tanto quanto dice `f` in quel punto, e lo fa schizzare via.
-    pub(super) fn scour(&mut self, at: Vec3, r: f32, dir: Vec3, force: f32, f: impl Fn(Vec3) -> f32, out: &mut Out) {
-        let mut gone = vec![];
+    pub(super) fn scour(&mut self, at: Vec3, r: f32, dir: Vec3, force: f32, f: impl Fn(Vec3) -> f32, out: &mut Out) -> Swept {
+        let mut got = Swept::default();
         for n in self.nests.iter_mut().filter(|n| flat(n.at - at).length() < n.reach + 4.0 + r) {
-            gone.append(&mut n.filth.change(at, r, |p| -f(p).max(0.0)));
+            let mut one = n.filth.change(at, r, |p| -f(p).max(0.0));
+            got.much += one.much;
+            got.cells.append(&mut one.cells);
+            got.shut.append(&mut one.shut);
         }
-        if gone.is_empty() {
-            return;
+        for mid in &got.shut {
+            self.streak = (self.streak.0 + 1, STREAK);
+            out.ev.push(Ev::Patch { at: *mid, streak: self.streak.0 });
+            out.ev.push(Ev::Sound(Snd::Splat, *mid, 0.8));
         }
-        let step = (gone.len() / 14).max(1);
-        let cells = gone.iter().step_by(step).map(|p| (*p + Vec3::Y * 0.08, mat::FILTH)).collect();
+        // con la lama spinta lo sporco si arrotola: a schizzare è solo ciò che salta via da solo
+        if got.cells.is_empty() || force <= 0.0 && got.shut.is_empty() {
+            return got;
+        }
+        let (dir, force) = if force <= 0.0 { (Vec3::Y, 4.0) } else { (dir, force) };
+        let step = (got.cells.len() / 14).max(1);
+        let cells = got.cells.iter().step_by(step).map(|p| (*p + Vec3::Y * 0.08, mat::FILTH)).collect();
         out.ev.push(Ev::Voxels { cells, size: 0.06, dir, force });
+        got
+    }
+
+    /// Chiazze chiuse con le armi: rendono Grazia a tutti, di più se di fila. Non vita, o pulire diventerebbe la cura.
+    pub(super) fn reward(&mut self, shut: Vec<Vec3>) {
+        let more = self.streak.0.saturating_sub(shut.len() as u32).min(ALMS.2) as f32;
+        let worth = shut.len() as f32 * (ALMS.0 + ALMS.1 * more);
+        for p in &mut self.players {
+            p.halo.grace = (p.halo.grace + worth).min(super::miracle::GRACE);
+        }
     }
 
     /// Per le prove automatiche: una passata di pulizia.
@@ -631,6 +791,10 @@ impl World {
     }
 
     pub(super) fn run_nests(&mut self, out: &mut Out) {
+        self.streak.1 -= DT;
+        if self.streak.1 <= 0.0 {
+            self.streak.0 = 0;
+        }
         for i in 0..self.nests.len() {
             self.stir(i, out);
             for k in self.run_looms(i, out) {
