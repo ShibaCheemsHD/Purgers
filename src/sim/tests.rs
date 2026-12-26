@@ -4408,3 +4408,26 @@ fn una_botta_forte_butta_a_terra() {
     run(&mut w, 6.0);
     assert!(w.players[0].limp.as_ref().is_some_and(|l| l.rise.is_none()), "da morto resta a terra");
 }
+
+/// Un pezzo staccato da una struttura del nido resta del nido: se no tornerebbe rosso come un nemico.
+#[test]
+fn pezzi_di_nido_restano_viola() {
+    let mut w = empty();
+    let (g, foot) = lair::tusk(6.0, 1);
+    let i = w.add(vec3(0.0, 0.0, -8.0) - foot, 0.0, g);
+    assert!(w.props[i].body.grid.lair);
+    // la si taglia al piede finché non cade
+    for _ in 0..40 {
+        let mut out = Out::default();
+        for x in [-0.6, 0.0, 0.6] {
+            w.blast(vec3(x, 0.9, -8.0), &mut out);
+        }
+        w.absorb(&mut out);
+        run(&mut w, 0.2);
+        if !w.chunks.is_empty() {
+            break;
+        }
+    }
+    println!("{} pezzi", w.chunks.len());
+    assert!(!w.chunks.is_empty() && w.chunks.iter().all(|c| c.body.grid.lair));
+}
