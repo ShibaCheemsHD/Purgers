@@ -34,8 +34,6 @@ pub enum Iron {
     Rod,
     /// La rotaia della bussola.
     Rail,
-    /// Una medaglia d'ottone a sbalzo: la figura di un miracolo.
-    Medal(u8),
     /// La Mano, grande: un guanto di smalto con le giunture d'ottone.
     Hand,
 }
@@ -212,12 +210,6 @@ pub fn shape(kind: Iron, p: Vec3, s: Vec2) -> Shape {
             }
             o
         }
-        Iron::Medal(k) => {
-            let d = figure(k, l / (h.x * 0.86)) * h.x * 0.86;
-            // sbalzo: sale in fretta dal bordo e poi si spiana
-            let top = 0.05 + 0.13 * (1.0 - (-(-d).max(0.0) * 14.0).exp());
-            add(NONE, mat::BRASS, both(d, (p.z - top).max(-0.06 - p.z)) * 0.8)
-        }
         // scende dall'alto: le dita in giù
         Iron::Hand => hand(p * vec3(-1.0, -1.0, 1.0) / (s.y / 7.0), s.y / 7.0),
         Iron::Rail => {
@@ -228,200 +220,6 @@ pub fn shape(kind: Iron, p: Vec3, s: Vec2) -> Shape {
                 o = add(o, mat::BRASS, bx(p, vec3(x * (h.x - 0.05), 0.0, 0.06), vec3(0.055, h.y, 0.14), 0.03));
             }
             o
-        }
-    }
-}
-
-// ---- le figure dei miracoli: distanze sul piano, dentro un cerchio di raggio 1
-
-fn seg(p: Vec2, a: Vec2, b: Vec2, ra: f32, rb: f32) -> f32 {
-    let (q, d) = (p - a, b - a);
-    let t = (q.dot(d) / d.length_squared()).clamp(0.0, 1.0);
-    (q - d * t).length() - ra - (rb - ra) * t
-}
-fn rect(p: Vec2, c: Vec2, h: Vec2) -> f32 {
-    let q = (p - c).abs() - h;
-    q.max(Vec2::ZERO).length() + q.max_element().min(0.0) - 0.02
-}
-/// Una lama o una goccia: larga alla base, a punta in cima.
-fn blade(p: Vec2, a: Vec2, b: Vec2, w: f32) -> f32 {
-    let d = b - a;
-    let long = d.length();
-    let u = d / long;
-    let q = vec2((p - a).perp_dot(u).abs(), (p - a).dot(u));
-    let wide = w * (1.0 - (q.y / long).clamp(0.0, 1.0).powf(1.7));
-    ((q.x - wide) * 0.8).max(-q.y).max(q.y - long)
-}
-/// Onda orizzontale spessa `w` all'altezza `y`.
-fn surf(p: Vec2, y: f32, w: f32, k: f32) -> f32 {
-    ((p.y - y - 0.10 * (p.x * 7.0 + k).sin()).abs() - w).max(p.x.abs() - (0.86 - y * y * 0.4)) * 0.85
-}
-fn figure(k: u8, p: Vec2) -> f32 {
-    let m = vec2(p.x.abs(), p.y);
-    let r = p.length();
-    let turn = |a: f32| Vec2::from_angle(a).rotate(p);
-    let round = |n: f32| {
-        let six = TAU / n;
-        let a = p.y.atan2(p.x) - PI * 0.5;
-        let b = a - (a / six).round() * six;
-        vec2(b.sin(), b.cos()) * r
-    };
-    let least = |l: &[f32]| l.iter().copied().fold(9.0, f32::min);
-    match k {
-        // la Mano
-        0 => least(&[
-            seg(p, vec2(0.02, -0.38), vec2(0.02, -0.18), 0.36, 0.40),
-            seg(p, vec2(-0.30, 0.02), vec2(-0.40, 0.56), 0.115, 0.095),
-            seg(p, vec2(-0.09, 0.10), vec2(-0.12, 0.80), 0.120, 0.100),
-            seg(p, vec2(0.14, 0.10), vec2(0.18, 0.76), 0.120, 0.100),
-            seg(p, vec2(0.34, 0.00), vec2(0.45, 0.50), 0.110, 0.085),
-            seg(p, vec2(-0.26, -0.40), vec2(-0.72, -0.02), 0.150, 0.110),
-            rect(p, vec2(0.02, -0.84), vec2(0.34, 0.07)),
-        ]),
-        // Gerico: la tromba e il suo squillo
-        1 => {
-            let q = turn(-0.5);
-            let horn = seg(q, vec2(-0.78, 0.0), vec2(0.18, 0.0), 0.07, 0.12);
-            let bell = (q.y.abs() - (0.10 + 0.30 * ((q.x - 0.05) / 0.42).clamp(0.0, 1.0).powi(2))).max((q.x - 0.28).abs() - 0.22);
-            let blow = [0.66, 0.88].map(|x| (((q - vec2(0.10, 0.0)).length() - x).abs() - 0.045).max(q.y.abs() - q.x * 0.52));
-            least(&[horn, bell, blow[0], blow[1], rect(q, vec2(-0.82, 0.0), vec2(0.03, 0.13)), rect(q, vec2(-0.30, 0.0), vec2(0.04, 0.16))])
-        }
-        // la Stella che cade
-        2 => {
-            let c = p - vec2(0.24, -0.26);
-            let a = c.y.atan2(c.x);
-            let star = c.length() - 0.27 - 0.20 * ((a * 4.0).cos() * 0.5 + 0.5).powi(2);
-            let tail = |o: Vec2, w: f32| blade(p, vec2(0.24, -0.26) + o, vec2(-0.72, 0.74) + o * 1.5, w);
-            least(&[star * 0.7, tail(vec2(0.17, 0.17), 0.10), tail(Vec2::ZERO, 0.13), tail(vec2(-0.17, -0.17), 0.10)])
-        }
-        // il Diluvio
-        3 => {
-            let rain = (0..5).map(|n| {
-                let x = -0.64 + 0.32 * n as f32;
-                let y = if n % 2 == 0 { 0.30 } else { 0.10 };
-                blade(p, vec2(x - 0.03, y), vec2(x + 0.06, y + 0.50), 0.10)
-            });
-            rain.fold(least(&[surf(p, -0.30, 0.09, 0.0), surf(p, -0.62, 0.09, 1.6)]), f32::min)
-        }
-        // la Torre
-        4 => {
-            let wall = (m.x - 0.30 + 0.05 * p.y).max(p.y.abs() - 0.62);
-            let door = arch(p.x, p.y, -0.70, -0.38, 0.12).min(arch(p.x, p.y, 0.05, 0.20, 0.07));
-            let top = rect(m, vec2(0.0, 0.50), vec2(0.38, 0.07))
-                .min(rect(m, vec2(0.33, 0.70), vec2(0.07, 0.10)))
-                .min(rect(m, vec2(0.0, 0.70), vec2(0.08, 0.10)));
-            let soil = blade(m, vec2(0.36, -0.76), vec2(0.86, -0.36), 0.16);
-            least(&[wall.max(-door), top, soil, rect(p, vec2(0.0, -0.76), vec2(0.70, 0.06))])
-        }
-        // l'Arca
-        5 => {
-            let hull = (r - 0.80).max(p.y + 0.10).max(-0.66 - p.y);
-            let roof = arch(p.x, p.y, 0.0, 0.10, 0.42);
-            let gap = arch(p.x, p.y, 0.0, 0.12, 0.13);
-            least(&[hull, roof.max(-gap)])
-        }
-        // le Spade: una corona di lame piantate
-        6 => {
-            let q = round(7.0);
-            let b = blade(q, vec2(0.0, 0.34), vec2(0.0, 0.95), 0.12);
-            least(&[b, rect(q, vec2(0.0, 0.33), vec2(0.13, 0.03)), (r - 0.13)])
-        }
-        // il Roveto
-        7 => {
-            let mut d = seg(p, vec2(0.0, -0.85), vec2(0.0, 0.10), 0.10, 0.07);
-            for (a, b) in [
-                (vec2(0.0, -0.45), vec2(0.62, -0.05)),
-                (vec2(0.0, -0.15), vec2(0.42, 0.56)),
-                (vec2(0.0, 0.05), vec2(0.0, 0.88)),
-            ] {
-                d = d.min(seg(m, a, b, 0.075, 0.045));
-                for t in [0.45, 0.80] {
-                    let (c, u) = (a.lerp(b, t), (b - a).normalize());
-                    d = d.min(blade(m, c, c + (u.perp() + u * 0.6) * 0.24, 0.07)).min(blade(m, c, c + (u * 0.6 - u.perp()) * 0.24, 0.07));
-                }
-            }
-            d
-        }
-        // la Sorgente
-        8 => {
-            let rock = arch(p.x, p.y, 0.10, 0.30, 0.62).max(-arch(p.x, p.y, 0.0, 0.20, 0.26));
-            let jet = [-0.14, 0.0, 0.14].map(|x| seg(p, vec2(x, 0.28), vec2(x * 1.6, -0.20), 0.045, 0.055));
-            least(&[rock, jet[0], jet[1], jet[2], surf(p, -0.38, 0.08, 0.5), surf(p, -0.68, 0.08, 2.2)])
-        }
-        // Lazzaro: la pietra spostata
-        9 => {
-            let tomb = arch(p.x + 0.12, p.y, -0.70, 0.10, 0.52);
-            let hole = arch(p.x + 0.12, p.y, -0.80, 0.06, 0.34);
-            let ray = [-0.35, 0.0, 0.35].map(|a: f32| {
-                let u = Vec2::from_angle(a).rotate(Vec2::Y);
-                seg(p, vec2(-0.12, -0.60), vec2(-0.12, -0.60) + u * 0.62, 0.05, 0.05)
-            });
-            least(&[tomb.max(-hole), ray[0].max(hole + 0.04), ray[1], ray[2].max(hole + 0.04), (p - vec2(0.58, -0.40)).length() - 0.32])
-        }
-        // l'Idrante
-        10 => least(&[
-            rect(p, vec2(-0.16, -0.18), vec2(0.21, 0.46)),
-            arch(p.x + 0.16, p.y, 0.32, 0.36, 0.24),
-            rect(p, vec2(-0.16, 0.24), vec2(0.30, 0.05)),
-            rect(p, vec2(-0.16, -0.72), vec2(0.34, 0.07)),
-            rect(p, vec2(-0.16, -0.02), vec2(0.34, 0.10)),
-            blade(p, vec2(0.92, 0.10), vec2(0.20, -0.02), 0.20),
-            seg(p, vec2(0.88, -0.28), vec2(0.88, -0.24), 0.06, 0.06),
-            seg(p, vec2(0.66, -0.42), vec2(0.66, -0.38), 0.05, 0.05),
-        ]),
-        // l'Organo: sette canne
-        11 => {
-            let mut d = rect(p, vec2(0.0, -0.62), vec2(0.80, 0.10));
-            for n in -3..=3i32 {
-                let (x, t) = (n as f32 * 0.235, 0.80 - 0.20 * n.abs() as f32);
-                let pipe = rect(p, vec2(x, (t - 0.55) * 0.5), vec2(0.065, (t + 0.45) * 0.5));
-                d = d.min(pipe.max(-rect(p, vec2(x, -0.22), vec2(0.03, 0.05))));
-            }
-            d
-        }
-        // il Compattatore
-        12 => least(&[
-            rect(p, vec2(0.0, 0.74), vec2(0.62, 0.09)),
-            rect(p, vec2(0.0, 0.46), vec2(0.13, 0.22)),
-            rect(p, vec2(0.0, 0.20), vec2(0.46, 0.09)),
-            rect(m, vec2(0.66, -0.02), vec2(0.07, 0.70)),
-            rect(p, vec2(0.0, -0.76), vec2(0.74, 0.09)),
-            rect(p, vec2(0.0, -0.36), vec2(0.34, 0.24)).max(-rect(p, vec2(0.0, -0.36), vec2(0.40, 0.015))),
-        ]),
-        // la Trivella
-        13 => {
-            let cone = (m.x - (0.50 * (p.y + 0.88) / 1.2).max(0.0)).max(p.y - 0.30) * 0.8;
-            let cut = ((p.y + p.x * 0.35) * 14.0).sin() * 0.07 + 0.02;
-            least(&[cone.max(-cut.max(0.0) + if cut > 0.0 { 0.03 } else { 0.0 }), rect(p, vec2(0.0, 0.42), vec2(0.60, 0.07)), rect(p, vec2(0.0, 0.70), vec2(0.20, 0.16))])
-        }
-        // il Cherubino: quattro ali e un occhio
-        14 => {
-            let q = m.abs();
-            let wing = blade(q, vec2(0.16, 0.10), vec2(0.86, 0.52), 0.22).min(blade(q, vec2(0.10, 0.18), vec2(0.40, 0.92), 0.18));
-            let eye = ((vec2(0.0, 0.24) + q).length() - 0.46).max(-((vec2(0.0, 0.20) + q).length() - 0.32));
-            least(&[wing.max(-((vec2(0.0, 0.24) + q).length() - 0.50)), eye, r - 0.10])
-        }
-        // il Mar Rosso: due muri d'acqua e la via in mezzo
-        15 => {
-            let wall = (0..3).map(|n| {
-                let x = 0.34 + 0.22 * n as f32;
-                let c = 0.06 * (p.y * 6.0 + n as f32).sin();
-                ((m.x - x - c).abs() - 0.075).max(-0.72 - p.y).max(p.y - 0.62 + 0.18 * n as f32)
-            });
-            let curl = ((m - vec2(0.36, 0.60)).length() - 0.17).abs() - 0.06;
-            wall.fold(curl.max(-(m.y - 0.56)), f32::min).min(blade(p, vec2(0.0, -0.80), vec2(0.0, 0.50), 0.16)) * 0.85
-        }
-        // il Carro di fuoco
-        _ => {
-            let c = p - vec2(0.0, -0.22);
-            let l = c.length();
-            let a = c.y.atan2(c.x);
-            let six = TAU / 8.0;
-            let b = (a - (a / six).round() * six) * l;
-            let wheel = ((l - 0.52).abs() - 0.075).min((b.abs() - 0.035).max(l - 0.52)).min(l - 0.13);
-            let fire = [(-0.52, 0.62, 0.15), (-0.20, 0.95, 0.17), (0.14, 0.78, 0.16), (0.46, 0.92, 0.15)]
-                .map(|(x, y, w): (f32, f32, f32)| blade(p, vec2(x, 0.44 - x * x * 0.8), vec2(x + 0.10, y), w));
-            fire.into_iter().fold(wheel, f32::min)
         }
     }
 }
@@ -458,8 +256,6 @@ fn hand(p: Vec3, k: f32) -> Shape {
             }
             let plate = cap(p, a + u * w * 0.55, b - u * w * if j == 2 { 0.0 } else { 0.62 }, w, w * 0.92);
             o = add(o, mat::ARMOR, plate);
-            let ring = both(plate - 0.05, (p - a - u * w * 0.62).dot(u).abs() - 0.07);
-            o = add(o, mat::BRASS, ring);
         }
         o = add(o, mat::CAST, p.distance(at[0].extend(0.1)) - r * 0.95);
     }
@@ -482,11 +278,11 @@ pub fn sculpt(kind: Iron, s: Vec2) -> Grid {
 }
 
 /// Tutto ciò che si cuoce: nome del file, pezzo, misura.
-pub const LIST: [(&str, Iron, Vec2); 41] = [
+pub const LIST: [(&str, Iron, Vec2); 29] = [
     ("sportello", Iron::Door, vec2(1.5, 2.1)),
     ("sede", Iron::Socket, vec2(1.0, 1.0)),
     ("canna", Iron::Pipe, vec2(0.30, 1.15)),
-    ("targa-arma", Iron::Plate, vec2(3.3, 1.25)),
+    ("targa-arma", Iron::Tag, vec2(2.5, 0.92)),
     ("tasto", Iron::Tag, vec2(0.42, 0.42)),
     ("tasto-largo", Iron::Tag, vec2(0.86, 0.42)),
     ("cartellino", Iron::Tag, vec2(0.54, 0.46)),
@@ -507,23 +303,11 @@ pub const LIST: [(&str, Iron, Vec2); 41] = [
     ("targa-avviso", Iron::Plate, vec2(4.6, 0.78)),
     ("mano", Iron::Hand, vec2(6.0, 7.0)),
     ("stola-larga", Iron::Stole, vec2(1.7, 4.0)),
-    ("fig-mano", Iron::Medal(0), vec2(1.0, 1.0)),
-    ("fig-gerico", Iron::Medal(1), vec2(1.0, 1.0)),
-    ("fig-stella", Iron::Medal(2), vec2(1.0, 1.0)),
-    ("fig-diluvio", Iron::Medal(3), vec2(1.0, 1.0)),
-    ("fig-torre", Iron::Medal(4), vec2(1.0, 1.0)),
-    ("fig-arca", Iron::Medal(5), vec2(1.0, 1.0)),
-    ("fig-spade", Iron::Medal(6), vec2(1.0, 1.0)),
-    ("fig-roveto", Iron::Medal(7), vec2(1.0, 1.0)),
-    ("fig-sorgente", Iron::Medal(8), vec2(1.0, 1.0)),
-    ("fig-lazzaro", Iron::Medal(9), vec2(1.0, 1.0)),
-    ("fig-idrante", Iron::Medal(10), vec2(1.0, 1.0)),
-    ("fig-organo", Iron::Medal(11), vec2(1.0, 1.0)),
-    ("fig-compattatore", Iron::Medal(12), vec2(1.0, 1.0)),
-    ("fig-trivella", Iron::Medal(13), vec2(1.0, 1.0)),
-    ("fig-cherubino", Iron::Medal(14), vec2(1.0, 1.0)),
-    ("fig-mare", Iron::Medal(15), vec2(1.0, 1.0)),
-    ("fig-carro", Iron::Medal(16), vec2(1.0, 1.0)),
+    ("segno-0", Iron::Tag, vec2(1.37, 1.60)),
+    ("segno-1", Iron::Tag, vec2(1.38, 1.60)),
+    ("segno-2", Iron::Tag, vec2(1.39, 1.60)),
+    ("segno-3", Iron::Tag, vec2(1.40, 1.60)),
+    ("segno-4", Iron::Tag, vec2(1.41, 1.60)),
 ];
 
 /// Una unità del disegno in metri del mondo: così le trame hanno la grana che hanno sull'angelo.
