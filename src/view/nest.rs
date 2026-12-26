@@ -64,7 +64,7 @@ fn foul(sim: &Sim) -> Vec<&Nest> {
     sim.nests.iter().filter(|n| n.pure.is_none_or(|t| t < 2.0)).collect()
 }
 /// Superficie di tutto il terreno.
-pub fn ground(sim: &Sim) -> Mesh {
+pub fn ground(sim: &Sim) -> Vec<Mesh> {
     let foul = foul(sim);
     mesh::ground(440.0, &sim.soil, |p| {
         // chiazze che si allungano in verticale, più fitte in basso
@@ -93,8 +93,10 @@ pub fn floor(
     if view.sim.fence.is_some() {
         return;
     }
-    let m = view.ground.take().unwrap_or_else(|| ground(&view.sim));
-    cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare));
+    let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
+    for m in all {
+        cmd.spawn((Floor, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), style::Bare));
+    }
 }
 
 /// Rumore liscio, 0..1.

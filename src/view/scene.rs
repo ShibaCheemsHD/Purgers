@@ -156,9 +156,20 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
     let shapes: Vec<_> = (0..6u32)
         .map(|k| {
             let r = 0.10 + 0.05 * k as f32;
-            let g = Grid::build(vec3(-r, -0.06, -r), vec3(r, r, r), 0.03, |p, _| {
-                let bump = hash3((p / 0.12).floor().as_ivec3(), k) * 0.3;
-                if (p / vec3(1.0, 0.75, 0.8)).length() < r * (1.0 - bump) { skin::ROCK } else { 0 }
+            // spaccato: tante facce piane, ognuna col suo taglio, e uno spigolo appena consumato
+            let cuts: Vec<(Vec3, f32)> = (0..15)
+                .map(|i| {
+                    let h = |s| hash3(IVec3::new(i, k as i32, 4), s);
+                    let y = 1.0 - (i as f32 + 0.5) / 7.5 * 0.8;
+                    let a = i as f32 * 2.4 + h(1);
+                    let flat = (1.0 - y * y).max(0.0).sqrt();
+                    (vec3(a.cos() * flat, y, a.sin() * flat), r * (0.62 + 0.30 * h(2)))
+                })
+                .collect();
+            let g = Grid::sculpt(vec3(-r, -0.06, -r) * 1.1, Vec3::splat(r * 1.1), 0.03, |p| {
+                let q = p / vec3(1.0, 0.75, 0.85);
+                let d = cuts.iter().map(|(n, w)| q.dot(*n) - w).fold(-9.0, f32::max) * 0.75;
+                (if d < 0.0 { skin::ROCK } else { 0 }, d)
             });
             mesh::build(&g, false).map(|m| meshes.add(m))
         })
@@ -215,6 +226,16 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
             let m = if h < 0.12 { mat::STEEL } else { mat::IRON };
             if vec2(c.x - HATCH.x, c.z - HATCH.z).length() > HATCH_R + 1.0 {
                 p.push(slab(c - Vec3::Y * 0.05, vec3(0.488, 0.05, 0.488), m));
+                // viti negli angoli; ogni tanto una lastra è una grata
+                for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    p.push(slab(c + vec3(sx * 0.42, 0.004, sz * 0.42), vec3(0.022, 0.006, 0.022), mat::DARK));
+                }
+                if hash3(IVec3::new(i, k, 1), 82) < 0.07 {
+                    for j in 0..7 {
+                        let z = (j as f32 - 3.0) * 0.11;
+                        p.push(slab(c + vec3(0.0, 0.002, z), vec3(0.36, 0.006, 0.028), mat::DARK));
+                    }
+                }
                 continue;
             }
             for j in 0..64 {
@@ -266,11 +287,30 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
             for j in 0..5 {
                 let y = 0.32 + j as f32 * 0.58;
                 p.push(slab(vec3(mid, y, back), vec3(HALF.x / 8.0 - 0.10, 0.275, 0.035), m));
+                for s in [-1.0, 1.0] {
+                    let at = vec3(mid + s * (HALF.x / 8.0 - 0.18), y, back + 0.04);
+                    p.push(slab(at, vec3(0.028, 0.028, 0.012), mat::DARK));
+                }
             }
         }
     }
     for y in [3.2, 6.4] {
         p.push(tube(vec3(-HALF.x, y, back), vec3(HALF.x, y, back), 0.11, mat::DARK));
+    }
+    // tubi lungo la parete, con le fascette, e due cassette elettriche
+    for (y, r, m) in [(2.86, 0.075, mat::SUIT), (3.02, 0.045, mat::STEEL), (0.16, 0.06, mat::STEEL)] {
+        let z = back + 0.16;
+        p.push(tube(vec3(-HALF.x + 0.2, y, z), vec3(HALF.x - 0.2, y, z), r, m));
+        for k in 0..14 {
+            let x = (k as f32 - 6.5) * 1.55;
+            p.push(slab(vec3(x, y, z - 0.02), vec3(0.035, r + 0.022, r + 0.03), mat::DARK));
+        }
+    }
+    for x in [-3.0, 3.0] {
+        p.push(slab(vec3(x, 1.5, back + 0.14), vec3(0.24, 0.34, 0.09), mat::STRIPE));
+        p.push(slab(vec3(x, 1.5, back + 0.235), vec3(0.19, 0.28, 0.012), mat::DARK));
+        p.push(slab(vec3(x + 0.12, 1.5, back + 0.26), vec3(0.018, 0.07, 0.02), mat::STEEL));
+        p.push(tube(vec3(x, 1.84, back + 0.14), vec3(x, 2.80, back + 0.14), 0.03, mat::DARK));
     }
     // l'insegna
     let size = 1.42;

@@ -14,7 +14,7 @@ fn main() {
     diary::start();
     let script = view::prova::from_args();
     let window = Window {
-        title: "Purgers - prova 27, il Paramento".into(),
+        title: "Purgers - prova 28".into(),
         present_mode: PresentMode::AutoVsync,
         resolution: view::prova::size(),
         mode: WindowMode::Windowed,
