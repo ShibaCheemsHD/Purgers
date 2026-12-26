@@ -171,7 +171,7 @@ pub fn from_args() -> Option<Script> {
         // ogni nido dall'alto, dalla soglia e stanza per stanza
         "nidi" => (0..spots().len() as u32).map(|k| 20 + 6 * k).collect(),
         // le tre taglie: chiuse, il conato, aperte, la nascita, i petali che volano, il crollo
-        "gole" => vec![20, 60, 100, 118, 126, 132, 140, 160, 200, 262, 268, 280, 300, 330],
+        "gole" => vec![20, 100, 118, 126, 140, 160, 180, 200, 262, 310, 330, 360],
         // una partita vera e lunga: serve a scoprire i crash, le immagini sono un di più
         "partita" => vec![400, 800, 1300, 1700],
         // le reazioni: raffica e lama sullo scorticato, lama sulla pulce, Punzone sul rigattiere
@@ -207,8 +207,16 @@ pub fn from_args() -> Option<Script> {
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
+        // si entra nel nido e lo si attraversa, stanza dopo stanza
+        "volo" => (40..=280).collect(),
         _ => vec![30],
     };
+    // `--filma da a passo`: i fotogrammi per un video, al posto di quelli della scena
+    let film = a.iter().position(|x| x == "--filma").and_then(|i| {
+        let n = |k: usize| a.get(i + k)?.parse::<u32>().ok();
+        Some((n(1)?..=n(2)?).step_by(n(3)? as usize).collect::<Vec<u32>>())
+    });
+    let shots = film.unwrap_or(shots);
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
 }
@@ -235,6 +243,7 @@ pub fn plugin(app: &mut App) {
                     | "nido"
                     | "spinta"
                     | "nidi"
+                    | "volo"
                     | "partita"
                     | "gioco"
                     | "pezzi"
@@ -372,6 +381,11 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, a);
                     l.yaw = a;
                 }
+                "volo" => {
+                    let (at, dir) = v.sim.doorstep(nest());
+                    let p = v.sim.soil.on(at + dir * 7.0);
+                    (v.sim.players[0].pos, v.sim.players[0].prev) = (p, p);
+                }
                 "gole" => {
                     v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
                     for (x, size) in [(-8.0, throat::SMALL), (-1.8, throat::PLAIN), (6.4, throat::GREAT)] {
@@ -412,9 +426,10 @@ pub fn plugin(app: &mut App) {
             }
         })
         .add_systems(
-            PostStartup,
+            Update,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if matches!(
+                // l'interfaccia nasce nei primi fotogrammi
+                if s.frame < 25 && matches!(
                     s.name.as_str(),
                     "giro"
                         | "quadro"
@@ -444,6 +459,7 @@ pub fn plugin(app: &mut App) {
                         | "corazza"
                         | "nido"
                         | "nidi"
+                        | "volo"
                         | "gole"
                         | "armi"
                         | "raschia"
@@ -480,7 +496,7 @@ pub fn plugin(app: &mut App) {
                 }
             }
         })
-        .add_systems(Last, (tell, capture));
+        .add_systems(Last, (tell, capture, count));
 }
 
 /// Il centro di una stanza rispetto al centro del nido.
@@ -915,21 +931,49 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             v.sim.players[0].hp = 100.0;
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), fov));
         }
+        "volo" => {
+            // un punto cammina per le strade del nido, e la camera lo segue alta quanto basta
+            const TOUR: [&[usize]; 3] = [&[0, 7, 1, 3, 9], &[0, 1], &[0, 1, 2]];
+            static LEG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let (at, plan) = (v.sim.nests[nest()].at, v.sim.nests[nest()].plan.clone());
+            // chi gioca resta sulla soglia: qui si guarda e basta
+            let start = v.sim.players[0].pos;
+            let p = v.sim.soil.on(l.fixed.map_or(start, |c| c.0.translation));
+            // da un passaggio all'altro: a metà di un passaggio non c'è mai niente in mezzo
+            let tour = TOUR[nest().min(2)];
+            let leg = LEG.load(std::sync::atomic::Ordering::Relaxed);
+            let (a, b, _) = plan.span(&plan.ways[tour[leg.min(tour.len() - 1)]]);
+            let mid = a.lerp(b, 0.5);
+            let goal = v.sim.soil.on(at + vec3(mid.x, 0.0, mid.y));
+            if goal.with_y(0.0).distance(p.with_y(0.0)) < 6.0 {
+                LEG.store(leg + 1, std::sync::atomic::Ordering::Relaxed);
+            }
+            v.sim.beacon = Some(goal);
+            v.sim.players[0].hp = 100.0;
+            let to = v.sim.paths.way(p, goal, 1);
+            let want = (to - p).with_y(0.0).normalize_or_zero();
+            // gira piano e cammina svelto
+            let was = l.fixed.map_or(want, |c| c.0.forward().with_y(0.0).normalize_or(want));
+            let look = was.lerp(want, 0.075).normalize_or(want);
+            let next = v.sim.soil.on(p + want * if f < 38 { 0.0 } else { 0.42 }) + Vec3::Y * 2.3;
+            let eye = l.fixed.map_or(next, |c| next.with_y(c.0.translation.y + (next.y - c.0.translation.y) * 0.12));
+            l.fixed = Some((Transform::from_translation(eye).looking_to(look - Vec3::Y * 0.05, Vec3::Y), 1.15));
+        }
         "gole" => {
             v.sim.players[0].hp = 100.0;
             v.sim.players[0].pos = vec3(0.0, 0.0, 12.0);
             // chi nasce sparisce: qui si guardano le gole
-            if f % 60 == 59 {
+            if f > 235 || v.sim.pack.iter().any(|p| p.pos.z > 8.0) {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
             l.fixed = Some((Transform::from_xyz(-0.6, 3.4, 11.5).looking_at(vec3(-0.6, 1.5, 0.0), Vec3::Y), 1.05));
-            if f > 150 {
+            if f > 235 {
                 l.fixed = Some((Transform::from_xyz(1.6, 2.7, 6.4).looking_at(vec3(-1.6, 1.8, 0.3), Vec3::Y), 0.95));
             }
             let all = &v.sim.nests[v.sim.nests.len() - 3..];
             let from = v.sim.players[0].pos;
             arm = Arm::Punch;
-            fire = f > 255;
+            fire = f > 300;
             let near = |a: &Vec3| a.distance(from);
             let to = all[1].throats[0].targets().min_by(|a, b| near(a).total_cmp(&near(b)));
             target = to.unwrap_or(all[1].throats[0].center());
@@ -1501,6 +1545,35 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     if cam.is_active != near {
         cam.is_active = near;
     }
+}
+
+/// Con `--conta`: triangoli in vista a ogni fotogramma salvato, e chi ne ha di più.
+fn count(
+    s: Res<Script>,
+    meshes: Res<Assets<Mesh>>,
+    seen: Query<(&Mesh3d, &ViewVisibility, Has<super::style::Line>, &GlobalTransform)>,
+    eye: Single<&GlobalTransform, With<super::Cam>>,
+    lamps: Query<(&ViewVisibility, Option<&PointLight>, Option<&SpotLight>)>,
+) {
+    if !*super::mesh::COUNT || !s.shots.contains(&s.frame) {
+        return;
+    }
+    let mut all: Vec<(usize, bool, f32)> = vec![];
+    for (m, v, line, at) in &seen {
+        if v.get() && let Some(m) = meshes.get(&m.0) {
+            let n = m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+            all.push((n, line, at.translation().distance(eye.translation())));
+        }
+    }
+    let sum = |f: &dyn Fn(&(usize, bool, f32)) -> bool| all.iter().filter(|a| f(a)).map(|a| a.0).sum::<usize>() / 1000;
+    let shady = lamps.iter().filter(|(v, p, q)| v.get() && (p.is_some_and(|p| p.shadow_maps_enabled) || q.is_some_and(|q| q.shadow_maps_enabled)));
+    eprintln!(
+        "CONTA {}: {} pezzi, {}k triangoli, contorni {}k, entro 20 m {}k, 20-40 {}k, oltre {}k, luci con ombra {}",
+        s.frame, all.len(), sum(&|_| true), sum(&|a| a.1), sum(&|a| a.2 < 20.0), sum(&|a| (20.0..40.0).contains(&a.2)),
+        sum(&|a| a.2 >= 40.0), shady.count()
+    );
+    all.sort_by_key(|a| std::cmp::Reverse(a.0));
+    eprintln!("  i più pesanti: {:?}", &all[..all.len().min(8)]);
 }
 
 fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, mut exit: MessageWriter<AppExit>) {

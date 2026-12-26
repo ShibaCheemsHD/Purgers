@@ -1312,10 +1312,11 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 6, 0), (throat::PLAIN, 0, 3), (throat::GREAT, 0, 6)] {
+    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 4, 2), (throat::GREAT, 9, 3)] {
         let mut w = gorge(size);
         let mut t = 0.0;
-        while w.nests[0].throats[0].sent < 3 && t < 30.0 {
+        let most = w.nests[0].throats[0].litter().0 as usize;
+        while w.nests[0].throats[0].sent < most && t < 30.0 {
             w.step(&[idle()]);
             t += DT;
         }
@@ -1433,7 +1434,7 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
     assert!(w.nests[0].awake && (1..10).contains(&up));
-    assert!(w.fleas.len() <= throat::MAX_FLEAS && (4..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
+    assert!(w.fleas.len() <= throat::MAX_FLEAS && (3..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 

@@ -13,6 +13,9 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, futures::check_ready};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// `--conta`: le mesh restano leggibili, per sapere quanti triangoli si disegnano.
+pub static COUNT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::args().any(|a| a == "--conta"));
+
 /// Quanto la forma delle cose lavorate segue i cubetti: 0 = curva continua, 1 = tagli netti a 45 e 90 gradi.
 const CUT: f32 = 0.55;
 /// Quanto restano vivi gli spigoli delle cose lavorate dove sono rotte.
@@ -1042,7 +1045,7 @@ impl Buf {
     }
     fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {
-            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            Mesh::new(PrimitiveTopology::TriangleList, if *COUNT { RenderAssetUsages::default() } else { RenderAssetUsages::RENDER_WORLD })
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
