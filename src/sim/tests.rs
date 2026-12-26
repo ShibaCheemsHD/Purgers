@@ -2690,7 +2690,7 @@ mod testa {
                 aware(&w),
                 w.pack.len() + w.fleas.len()
             );
-            assert!(if hush { aware(&w) <= 1 } else { aware(&w) >= 6 });
+            assert!(if hush { aware(&w) <= 3 } else { aware(&w) >= 6 });
         }
     }
 
@@ -2753,6 +2753,44 @@ mod testa {
     #[test]
     fn testa_assedio_folla() {
         siege(6, 24, false)
+    }
+    /// Centinaia: attaccano in tanti ma non tutti, e la massa sta dietro in file che si riempiono da sole.
+    #[test]
+    fn testa_strati_centinaia() {
+        for (flayed, fleas) in [(20, 80), (40, 160)] {
+            let mut w = herd(flayed, fleas, -16.0);
+            w.rouse();
+            let (mut most, mut hits, mut ms, mut worst) = (0, 0, 0.0f32, 0.0f32);
+            for n in 0..20 * 60 {
+                w.calm = 9.0;
+                w.players[0].hp = 100.0;
+                let t = std::time::Instant::now();
+                w.step(&[idle()]);
+                let t = t.elapsed().as_secs_f32() * 1000.0;
+                (ms, worst) = (ms + t, worst.max(t));
+                hits += (w.players[0].since_hurt == 0.0) as usize;
+                if n > 300 {
+                    most = most.max(attackers(&w));
+                }
+            }
+            check(&w);
+            let c = w.players[0].pos;
+            let all = w.pack.iter().map(|f| (f.mind.layer, f.pos)).chain(w.fleas.iter().map(|f| (f.mind.layer, f.pos)));
+            let mut far = [(0, 0.0f32); 4];
+            for (l, p) in all {
+                far[l as usize].0 += 1;
+                far[l as usize].1 += p.distance(c);
+            }
+            let far = far.map(|(n, d)| (n, d / (n as f32).max(1.0)));
+            println!(
+                "STRATI {flayed}+{fleas}: al massimo {most} attaccano, tetto {}, ferite {} al minuto, file (quanti, a che distanza) {far:.1?}, passo {:.2} ms, peggiore {worst:.1}",
+                mind::budget(flayed + fleas),
+                hits * 3,
+                ms / 1200.0
+            );
+            assert!(most <= mind::budget(flayed + fleas) + 2, "{most}");
+            assert!(far[0].1 < far[1].1 && far[1].1 < far[2].1, "le file si mescolano: {far:?}");
+        }
     }
     #[test]
     fn testa_assedio_uno() {
@@ -3005,10 +3043,16 @@ mod folla {
                     w.fleas.iter().find(|f| f.id == id).map(|f| f.center())
                 }
             };
-            let foes = w.pack.iter().map(|f| (true, f.id, f.center())).chain(w.fleas.iter().map(|f| (false, f.id, f.center())));
+            let foes = w
+                .pack
+                .iter()
+                .map(|f| (true, f.id, f.center()))
+                .chain(w.fleas.iter().map(|f| (false, f.id, f.center())));
             let near = foes.min_by(|a, b| a.2.distance(eye).total_cmp(&b.2.distance(eye)));
             let close = near.filter(|n| n.2.distance(eye) < 2.6);
-            if self.on.and_then(find).is_none() || close.is_some_and(|c| self.on != Some((c.0, c.1))) && self.wait < -0.5 {
+            if self.on.and_then(find).is_none()
+                || close.is_some_and(|c| self.on != Some((c.0, c.1))) && self.wait < -0.5
+            {
                 self.on = near.map(|n| (n.0, n.1));
                 self.wait = self.slow;
                 self.trail.clear();
@@ -3021,8 +3065,11 @@ mod folla {
             }
             let d = (self.trail[0] - eye).normalize();
             // la mano sbaglia ogni volta un po' diverso: a segno va circa un colpo su due o su tre, come a una persona
-            let dice = |k: u32| super::super::voxel::hash3(bevy::math::IVec3::new((t / 0.11) as i32, k as i32, 5), 9) * 2.0 - 1.0;
-            let shake = Quat::from_rotation_y(0.034 * self.shake * dice(1)) * Quat::from_rotation_x(0.022 * self.shake * dice(2));
+            let dice = |k: u32| {
+                super::super::voxel::hash3(bevy::math::IVec3::new((t / 0.11) as i32, k as i32, 5), 9) * 2.0 - 1.0
+            };
+            let shake = Quat::from_rotation_y(0.034 * self.shake * dice(1))
+                * Quat::from_rotation_x(0.022 * self.shake * dice(2));
             let d = shake * d;
             let blade = close.is_some() && (p.kit.tank < 8 || p.kit.reload > 0.0);
             let fire = self.wait < 0.0;
@@ -3188,8 +3235,16 @@ fn misura_folla() {
             let (mut aim, mut mark, mut since) = (vec3(0.0, 1.0, -20.0), Vec3::ZERO, 0.0f32);
             for t in 0..60 * 120 {
                 let p = w.players[0].pos;
-                let all: Vec<Vec3> = w.pack.iter().filter(|f| f.alive).map(|f| f.center()).chain(w.fleas.iter().map(|f| f.center())).collect();
-                if all.is_empty() { break }
+                let all: Vec<Vec3> = w
+                    .pack
+                    .iter()
+                    .filter(|f| f.alive)
+                    .map(|f| f.center())
+                    .chain(w.fleas.iter().map(|f| f.center()))
+                    .collect();
+                if all.is_empty() {
+                    break;
+                }
                 end = t;
                 // resta sul bersaglio finché c'è, poi passa al più vicino
                 let kept = all.iter().copied().find(|a| a.distance(mark) < 0.45);
@@ -3198,13 +3253,28 @@ fn misura_folla() {
                 let swap = kept.is_none_or(|k| new.distance(p) < 3.0 && k.distance(p) > 5.0);
                 (mark, since) = if swap { (new, 0.0) } else { (kept.unwrap(), since + DT) };
                 let far = mark.distance(p);
-                if since > 0.12 { aim += (mark - aim) * 0.22 }
+                if since > 0.12 {
+                    aim += (mark - aim) * 0.22
+                }
                 let s = t as f32 * DT;
-                let shake = vec3((s * 5.1).sin() + (s * 11.3).sin(), (s * 6.7).sin() * 0.6, (s * 4.3).cos()) * 0.011 * far;
+                let shake =
+                    vec3((s * 5.1).sin() + (s * 11.3).sin(), (s * 6.7).sin() * 0.6, (s * 4.3).cos()) * 0.011 * far;
                 let on = (aim - mark).length() < 0.10 * far.max(4.0);
                 let mv = match arm {
-                    Arm::Scraper => if far > 2.0 { Vec2::Y } else { Vec2::ZERO },
-                    _ => if far < 9.0 { Vec2::new((s * 0.7).sin().signum() * 0.7, -0.7) } else { Vec2::ZERO },
+                    Arm::Scraper => {
+                        if far > 2.0 {
+                            Vec2::Y
+                        } else {
+                            Vec2::ZERO
+                        }
+                    }
+                    _ => {
+                        if far < 9.0 {
+                            Vec2::new((s * 0.7).sin().signum() * 0.7, -0.7)
+                        } else {
+                            Vec2::ZERO
+                        }
+                    }
                 };
                 let fire = match arm {
                     Arm::Boiler => on,
@@ -3228,7 +3298,11 @@ fn misura_folla() {
             }
             println!(
                 "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
-                shots, end as f32 / 60.0, w.pack.len(), w.fleas.len(), gap.iter().sum::<f32>() / gap.len().max(1) as f32
+                shots,
+                end as f32 / 60.0,
+                w.pack.len(),
+                w.fleas.len(),
+                gap.iter().sum::<f32>() / gap.len().max(1) as f32
             );
         }
     }

@@ -71,7 +71,13 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
                 ([w as i32, -1, 0], u32::MAX)
             } else {
                 let a = n.abs();
-                let axis = if a.x > a.y && a.x > a.z { 0 } else if a.y > a.z { 1 } else { 2 };
+                let axis = if a.x > a.y && a.x > a.z {
+                    0
+                } else if a.y > a.z {
+                    1
+                } else {
+                    2
+                };
                 (pos[i].map(|x| (x / cell).floor() as i32), axis * 2 + (n[axis as usize] > 0.0) as u32)
             };
             let c = *cells.entry(k).or_insert_with(|| {
@@ -88,7 +94,13 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
     for t in idx.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| to[i as usize] as u32);
         // girato perché cominci dal più piccolo: così lo stesso triangolo si riconosce, e il verso non cambia
-        let t = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
+        let t = if a < b && a < c {
+            [a, b, c]
+        } else if b < c {
+            [b, c, a]
+        } else {
+            [c, a, b]
+        };
         if a != b && b != c && a != c && done.insert(t) {
             out.extend(t);
         }
@@ -99,7 +111,10 @@ fn coarse(m: &Mesh, cell: f32) -> Option<Mesh> {
     let pick = |f: &dyn Fn(usize) -> [f32; 2]| sums.iter().map(|s| f(s.3)).collect::<Vec<_>>();
     Some(
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, sums.iter().map(|s| (s.0 / s.2).to_array()).collect::<Vec<_>>())
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                sums.iter().map(|s| (s.0 / s.2).to_array()).collect::<Vec<_>>(),
+            )
             .with_inserted_attribute(
                 Mesh::ATTRIBUTE_NORMAL,
                 sums.iter().map(|s| s.1.normalize_or(nor[s.3].into()).to_array()).collect::<Vec<_>>(),

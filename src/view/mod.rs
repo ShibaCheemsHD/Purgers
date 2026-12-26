@@ -46,8 +46,8 @@ use opts::{Do, Opts};
 use rapier3d::prelude::Pose;
 use skin::{Plain, Skin, Sky, veil};
 use std::collections::{HashMap, HashSet};
-use thin::Coat;
 use std::f32::consts::PI;
+use thin::Coat;
 
 /// La simulazione più ciò che serve a mostrarla.
 #[derive(Resource)]

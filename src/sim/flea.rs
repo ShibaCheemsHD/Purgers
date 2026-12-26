@@ -683,9 +683,16 @@ impl Flea {
                             Goal::Dart(p) => {
                                 let d = flat(p - self.pos);
                                 self.zig = if rng.f() < 0.8 { -self.zig } else { self.zig };
-                                let a = self.zig * (0.30 + 0.45 * rng.f()) * (d.length() / 5.0).min(1.0) * (1.0 - 0.35 * self.rush);
+                                let a = self.zig
+                                    * (0.30 + 0.45 * rng.f())
+                                    * (d.length() / 5.0).min(1.0)
+                                    * (1.0 - 0.35 * self.rush);
                                 let go = Quat::from_rotation_y(a) * d;
-                                self.aim(self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f() + 1.5 * self.rush), false, rng);
+                                self.aim(
+                                    self.pos + go.clamp_length_max(2.6 + 1.6 * rng.f() + 1.5 * self.rush),
+                                    false,
+                                    rng,
+                                );
                                 self.wait *= 1.0 - 0.75 * self.rush;
                             }
                             Goal::Stake(p) if flat(p - self.pos).length() < 0.30 => {

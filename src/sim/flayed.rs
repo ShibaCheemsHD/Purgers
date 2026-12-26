@@ -1559,7 +1559,9 @@ impl Flayed {
                 }
                 Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < BITE + 0.06 => {
                     let far = self.pos
-                        + (self.forward() * (1.62 + 0.08 * d(0)) + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1))) * SIZE;
+                        + (self.forward() * (1.62 + 0.08 * d(0))
+                            + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1)))
+                            * SIZE;
                     Some((vec3(far.x, walls.ground(far) + 0.02, far.z), 42.0))
                 }
                 // resta piantata dov'è entrata, finché non la strappa
@@ -1569,17 +1571,21 @@ impl Flayed {
                 }
                 // a ogni salto le zampe si raccolgono in un altro modo
                 Act::Leap { .. } => {
-                    let p = loose + if is_blade(k) {
-                        vec3(s * 0.42, 0.18, -1.45) * SIZE
-                    } else {
-                        l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE
-                    };
+                    let p = loose
+                        + if is_blade(k) {
+                            vec3(s * 0.42, 0.18, -1.45) * SIZE
+                        } else {
+                            l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE
+                        };
                     Some((root.transform_point(p), 14.0))
                 }
                 Act::Toss(_) | Act::Flipped => {
                     // ognuna annaspa col suo ritmo; quella ferita si muove poco
                     let w = time * (16.0 + 5.0 * d(3)) + f * 1.9;
-                    let p = l.rest + (1.0 - 0.6 * pain) * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22) * SIZE;
+                    let p = l.rest
+                        + (1.0 - 0.6 * pain)
+                            * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22)
+                            * SIZE;
                     Some((root.transform_point(p), 18.0))
                 }
                 Act::Fall(_) => {
@@ -1609,7 +1615,8 @@ impl Flayed {
             // fuori turno si alza solo se ne restano abbastanza a terra
             let off = if lifted < 4 { away } else { away.min(0.9) };
             let air = foot.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
-            let stray = Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
+            let stray =
+                Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
             if let Some(u) = air {
                 if !foot.up {
                     foot.up = true;

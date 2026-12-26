@@ -1178,13 +1178,27 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 (mv, fire, sprint) = (Vec2::ZERO, false, false);
                 let sim = &mut v.sim;
                 if f == 1 {
-                    sim.players[0].pos = vec3(0.0, 0.0, match clip { 7 => 70.0, 9 => 40.0, _ => 9.0 });
+                    sim.players[0].pos = vec3(
+                        0.0,
+                        0.0,
+                        match clip {
+                            7 => 70.0,
+                            9 => 40.0,
+                            _ => 9.0,
+                        },
+                    );
                     match clip {
-                        7 => [-1.9, 1.9].iter().for_each(|x| sim.spawn_flayed(vec3(*x * 0.8, 0.0, -7.8 + x * 0.9), std::f32::consts::PI, Mode::Fight)),
+                        7 => [-1.9, 1.9].iter().for_each(|x| {
+                            sim.spawn_flayed(vec3(*x * 0.8, 0.0, -7.8 + x * 0.9), std::f32::consts::PI, Mode::Fight)
+                        }),
                         8 => sim.spawn_hoarder(vec3(0.0, 0.0, -2.0), std::f32::consts::PI, Mode::Fight),
                         _ => {
-                            [-1.7, 1.5].iter().for_each(|x| sim.spawn_flayed(vec3(*x, 0.0, -9.0), std::f32::consts::PI - x * 0.2, Mode::Dummy));
-                            [-0.4, 0.4].iter().for_each(|x| _ = sim.spawn_flea(vec3(*x, 0.0, -7.4), std::f32::consts::PI, Mode::Dummy));
+                            [-1.7, 1.5].iter().for_each(|x| {
+                                sim.spawn_flayed(vec3(*x, 0.0, -9.0), std::f32::consts::PI - x * 0.2, Mode::Dummy)
+                            });
+                            [-0.4, 0.4].iter().for_each(|x| {
+                                _ = sim.spawn_flea(vec3(*x, 0.0, -7.4), std::f32::consts::PI, Mode::Dummy)
+                            });
                         }
                     }
                     if clip < 9 {
@@ -1195,7 +1209,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 // tre zampe dello stesso lato prese di striscio, e un colpo al fianco
                 if clip == 7 && (8..40).contains(&f) && f % 4 == 0 && sim.pack.len() > 1 {
                     let k = [1, 3, 5, 3][(f as usize / 4) % 4];
-                    if let Some(at) = sim.pack[1].part(Bit::Low(k)).map(|b| b.pose.transform_point(vec3(0.0, -0.08, 0.0))) {
+                    if let Some(at) =
+                        sim.pack[1].part(Bit::Low(k)).map(|b| b.pose.transform_point(vec3(0.0, -0.08, 0.0)))
+                    {
                         sim.test_shot(at + Vec3::X * 1.0, Vec3::NEG_X, &BURST);
                     }
                 }
