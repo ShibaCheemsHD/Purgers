@@ -866,8 +866,8 @@ pub fn notches(
         for k in 0..ROUNDS {
             // i bossoli stanno in diagonale sull'anello, appena in fuori (`suit::halo`)
             let turn = Quat::from_rotation_y(-(k as f32 + 0.5) * PI / 2.0);
-            let at = Transform::from_translation(turn * Vec3::X * (RIM + 0.027)).with_rotation(turn);
-            let at = at.with_scale(vec3(0.046, 0.046, 0.082));
+            let at = Transform::from_translation(turn * Vec3::X * (RIM + 0.018)).with_rotation(turn);
+            let at = at.with_scale(vec3(0.031, 0.031, 0.055));
             let look = (Mesh3d(kit.shapes[&Shape::Cube].clone()), MeshMaterial3d(paint(k)));
             cmd.spawn((Notch(k), look, NotShadowCaster, at, ChildOf(e)));
         }
@@ -920,7 +920,7 @@ pub fn update(
     let p = &sim.players[0];
     let h = &p.halo;
     let ago = view.alpha * DT;
-    let head = |p: &Player| p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 2.05;
+    let head = |p: &Player| p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.88;
     if let Some(t) = h.open.filter(|_| p.hp > 0.0) {
         c.halo(h, t + ago, &look.cam, head(p));
         let inp = Input { ray_o: look.cam.translation, ray_d: *look.cam.forward(), ..default() };

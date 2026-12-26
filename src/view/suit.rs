@@ -227,25 +227,28 @@ fn head(p: Vec3) -> Shape {
 }
 /// Il fuoco che esce dal collo vuoto. Si allunga verso l'alto; in `angel.rs` tremola.
 fn flame(p: Vec3) -> Shape {
-    let u = (p.y / 0.38).clamp(0.0, 1.0);
+    let u = (p.y / 0.32).clamp(0.0, 1.0);
     let twist = Vec2::from_angle(u * 2.4).rotate(p.xz());
     let r = twist.length();
     let tongue = 1.0 + 0.24 * (twist.y.atan2(twist.x) * 5.0).sin() * u.sqrt();
-    let wide = 0.165 * (1.0 - u).powf(0.55) * tongue;
-    let d = ((r - wide) * 0.6).max(-0.05 - p.y).max(p.y - 0.38);
+    let wide = 0.150 * (1.0 - u).powf(0.55) * tongue;
+    let d = ((r - wide) * 0.6).max(-0.05 - p.y).max(p.y - 0.32);
     add(NONE, mat::FIRE, d)
 }
 
+/// Occhio, aureola e ruote sono disegnati grandi e rimpiccioliti tutti insieme di questo fattore.
+const CROWN: f32 = 0.66;
+const HOOP: f32 = 0.255;
 /// Raggio dell'aureola in testa.
-pub const RIM: f32 = 0.255;
+pub const RIM: f32 = HOOP * CROWN;
 fn halo(p: Vec3) -> Shape {
     // aureola-caricatore: quattro cartucce montate sull'anello
-    let mut o = add(NONE, mat::HALO, hoop(p, Vec3::ZERO, Vec3::Y, RIM, 0.017));
+    let mut o = add(NONE, mat::HALO, hoop(p, Vec3::ZERO, Vec3::Y, HOOP, 0.017));
     let a = p.z.atan2(p.x);
     let st = std::f32::consts::FRAC_PI_2;
     let b = a - ((a / st - 0.5).round() + 0.5) * st;
     let l = p.xz().length();
-    let e = vec3(l * b.cos() - RIM, p.y, l * b.sin());
+    let e = vec3(l * b.cos() - HOOP, p.y, l * b.sin());
     o = add(o, mat::STEEL, bx(e, Vec3::ZERO, vec3(0.030, 0.030, 0.050), 0.009));
     o = add(o, mat::STEEL, bx(e, vec3(0.0, 0.0, 0.0), vec3(0.035, 0.035, 0.014), 0.008));
     add(o, mat::DARK, cap(e, vec3(0.026, 0.0, -0.032), vec3(0.026, 0.0, 0.032), 0.020, 0.020))
@@ -582,11 +585,17 @@ fn fan(p: Vec3, s: f32, n: usize, len: f32, spread: f32) -> Shape {
 fn shape(l: Limb, p: Vec3) -> Shape {
     match l {
         Body => body(p),
-        Head => head(p),
+        Head | Halo | Wheel | Rim => {
+            let q = p / CROWN;
+            let o = match l {
+                Head => head(q),
+                Halo => halo(q),
+                Wheel => wheel(q, 0.335, 8.0, 0.045),
+                _ => wheel(q, 0.420, 10.0, 0.047),
+            };
+            (o.0, o.1 * CROWN)
+        }
         Eye => ball(p),
-        Halo => halo(p),
-        Wheel => wheel(p, 0.335, 8.0, 0.045),
-        Rim => wheel(p, 0.420, 10.0, 0.047),
         Flame => flame(p),
         Tail => tail(p),
         ArmL => upper(p, -1.0),
@@ -618,11 +627,11 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
     };
     match l {
         Body => (vec3(-0.42, -0.30, -0.36), vec3(0.42, 0.68, 0.40), 0.0155),
-        Head => (vec3(-0.22, -0.22, -0.22), vec3(0.22, 0.22, 0.24), 0.0115),
+        Head => (vec3(-0.145, -0.145, -0.145), vec3(0.145, 0.145, 0.158), 0.0085),
         Eye => (vec3(-0.08, -0.08, -0.08), vec3(0.08, 0.08, 0.08), 0.008),
-        Halo => (vec3(-0.33, -0.05, -0.33), vec3(0.33, 0.05, 0.33), 0.0108),
-        Wheel => (vec3(-0.40, -0.07, -0.40), vec3(0.40, 0.07, 0.40), 0.0155),
-        Rim => (vec3(-0.49, -0.08, -0.49), vec3(0.49, 0.08, 0.49), 0.016),
+        Halo => (vec3(-0.218, -0.033, -0.218), vec3(0.218, 0.033, 0.218), 0.0080),
+        Wheel => (vec3(-0.264, -0.046, -0.264), vec3(0.264, 0.046, 0.264), 0.0115),
+        Rim => (vec3(-0.323, -0.053, -0.323), vec3(0.323, 0.053, 0.323), 0.0118),
         Flame => (vec3(-0.23, -0.08, -0.23), vec3(0.23, 0.41, 0.23), 0.018),
         Tail => (vec3(-0.24, -0.58, -0.10), vec3(0.24, 0.04, 0.10), 0.012),
         ArmL | ArmR => side(vec3(-0.15, -0.40, -0.24), vec3(0.29, 0.23, 0.25), 0.013, l == ArmL),

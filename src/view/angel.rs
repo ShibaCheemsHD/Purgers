@@ -95,7 +95,7 @@ fn step(u: f32, duty: f32, reach: f32, lift: f32) -> (f32, f32, f32) {
 }
 
 /// Il centro dell'occhio, dell'aureola e delle ruote, rispetto al petto.
-const HUB: Vec3 = vec3(0.0, 1.02, 0.02);
+const HUB: Vec3 = vec3(0.0, 0.86, 0.01);
 /// Uno sguardo a scatti: resta fermo, poi si punta altrove. Da -1 a 1 in orizzontale e in verticale.
 fn glance(t: f32) -> Vec2 {
     let look_at = |n: f32| {
