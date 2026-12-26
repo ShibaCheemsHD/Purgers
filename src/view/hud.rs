@@ -4,9 +4,8 @@
 use super::chart::{self, Place, nest_name};
 use super::flow::{Flow, Stage};
 use super::icons::Icon;
-use super::miracle::hue;
 use super::opts::{DOS, Do, Opts};
-use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, IRON, Kit, LAMP, Panel, SKY, Sign, alter, column, free, row};
+use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, row};
 use super::{Cam, Look, View};
 use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::depot::Stop;
@@ -52,23 +51,23 @@ pub enum Tag {
     Mag,
     Reserve,
     Dial,
+    Pipes,
+    ArmPost,
     ArmBar,
     Rack(usize),
     RackIcon(usize),
     // miracoli
     Halo,
     Grace,
-    Card(usize),
-    CardElement(usize),
-    CardSlot(usize, usize),
-    CardPlague(usize),
-    CardCost(usize),
-    CardWait(usize),
+    /// I quattro posti: la sede, il segno, i secondi che mancano.
+    Seat(usize),
+    SeatIcon(usize),
+    SeatWait(usize),
     // lancio
     Chip(usize),
     ChipSkin(usize),
-    ChipElement(usize),
-    ChipSlot(usize),
+    ChipIcon(usize),
+    ChipCost(usize),
     Beat,
     // mirino
     Cross(usize),
@@ -83,6 +82,7 @@ pub enum Tag {
     CompassSkin,
     Point(usize),
     Mark(usize),
+    MarkBox,
     MarkText,
     Pin(usize),
     PinIcon(usize),
@@ -241,6 +241,15 @@ impl Build<'_> {
         let b = (self.kit.say("", size, c), ui::shade());
         self.put(p, t, b);
     }
+    /// Scritte a inchiostro sullo smalto: grandi, e da leggere.
+    fn ink(&mut self, p: &mut ChildSpawnerCommands, t: Tag, size: f32) {
+        let b = self.kit.head("", size, COAL);
+        self.put(p, t, b);
+    }
+    fn pen(&mut self, p: &mut ChildSpawnerCommands, t: Tag, size: f32) {
+        let b = self.kit.say("", size, SOOT);
+        self.put(p, t, b);
+    }
     fn icon(&mut self, p: &mut ChildSpawnerCommands, t: Tag, i: Icon, size: f32, c: Color) {
         let b = self.kit.icon(i, size, c);
         self.put(p, t, b);
@@ -263,7 +272,22 @@ impl Build<'_> {
         e.with_children(|c| f(self, c));
     }
     fn key(&mut self, p: &mut ChildSpawnerCommands, name: &str, size: f32) {
-        self.kit.key(p, self.panels, name, size);
+        self.kit.key(p, self.panels, name, size, BONE);
+    }
+    /// Un tasto disegnato sullo smalto.
+    fn dark_key(&mut self, p: &mut ChildSpawnerCommands, name: &str, size: f32) {
+        self.kit.key(p, self.panels, name, size, COAL);
+    }
+}
+/// Una scatola di misura fissa col contenuto in mezzo.
+fn middle(w: f32, h: f32) -> Node {
+    Node {
+        width: px(w),
+        height: px(h),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
     }
 }
 fn full() -> Node {
@@ -316,9 +340,9 @@ pub fn setup(
             hands(b, p);
         });
         b.group(p, Some(Tag::Drill), (full(), Visibility::Hidden), |b, p| {
-            let node = free(|n| (n.right, n.top, n.width) = (px(28), px(28), px(330)));
+            let node = free(|n| (n.right, n.top, n.width) = (px(28), px(196), px(330)));
             b.group(p, None, node, |b, p| b.say(p, Tag::DrillText, 17.0, BONE));
-            b.group(p, None, across(|n| n.bottom = px(158)), |b, p| b.say(p, Tag::Matter, 18.0, BONE));
+            b.group(p, None, across(|n| n.bottom = px(226)), |b, p| b.say(p, Tag::Matter, 18.0, BONE));
         });
         b.group(p, None, free(|n| (n.right, n.top) = (px(12), px(6))), |b, p| b.say(p, Tag::Fps, 16.0, COLD));
         chart_page(&mut b, p);
@@ -327,101 +351,117 @@ pub fn setup(
 }
 
 fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let skin = b.skin(Panel::furnace());
+    let door = free(|n| (n.left, n.bottom, n.width, n.height) = (px(36), px(26), px(162), px(222)));
+    b.put(p, Tag::Furnace, (skin, door));
     let at = free(|n| {
-        (n.left, n.bottom) = (px(30), px(26));
-        (n.align_items, n.column_gap) = (AlignItems::End, px(12));
+        (n.left, n.bottom) = (px(180), px(16));
+        (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(5));
     });
     b.group(p, None, at, |b, p| {
-        let skin = b.skin(Panel::furnace());
-        b.put(p, Tag::Furnace, (skin, Node { width: px(82), height: px(118), ..default() }));
-        b.group(p, None, Node { margin: UiRect::bottom(px(2)), ..column(4.0) }, |b, p| {
-            b.group(p, None, row(3.0), |b, p| {
-                for k in 0..crate::sim::shift::SPARES as usize {
-                    b.icon(p, Tag::Spare(k), Icon::Spare, 25.0, BONE);
-                }
-            });
-            b.head(p, Tag::Life, 46.0, BONE);
-            b.group(p, None, row(6.0), |b, p| {
-                b.icon(p, Tag::WingIcon, Icon::Wing, 26.0, SKY);
-                let skin = b.skin(Panel::bar(SKY, 0));
-                b.put(p, Tag::WingBar, (skin, Node { width: px(104), height: px(14), ..default() }));
-            });
+        b.group(p, None, Node { margin: UiRect::left(px(20)), ..row(3.0) }, |b, p| {
+            for k in 0..crate::sim::shift::SPARES as usize {
+                b.icon(p, Tag::Spare(k), Icon::Spare, 27.0, BONE);
+            }
+        });
+        let skin = b.skin(Panel::sign(1.0));
+        b.group(p, None, (skin, middle(134.0, 84.0)), |b, p| b.ink(p, Tag::Life, 58.0));
+        b.group(p, None, Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
+            b.icon(p, Tag::WingIcon, Icon::Wing, 26.0, SKY);
+            let skin = b.skin(Panel::bar(SKY, 0));
+            b.put(p, Tag::WingBar, (skin, Node { width: px(96), height: px(14), ..default() }));
+        });
+        b.group(p, Some(Tag::Station), Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
+            b.key(p, b.opts.say(Do::Supply), 26.0);
+            b.icon(p, Tag::StationIcon, Icon::Drop, 26.0, COLD);
+            b.say(p, Tag::StationText, 21.0, COLD);
         });
     });
 }
 
 fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let place = |right: f32, bottom: f32, w: f32, h: f32| {
+        free(|n| (n.right, n.bottom, n.width, n.height) = (px(right), px(bottom), px(w), px(h)))
+    };
+    // le canne stanno dietro la targa: una per ogni caricatore di scorta
+    let skin = b.skin(Panel::pipes());
+    b.put(p, Tag::Pipes, (skin, place(112.0, 116.0, 176.0, 104.0)));
+    let skin = b.skin(Panel::dial());
+    b.put(p, Tag::Dial, (skin, place(24.0, 124.0, 88.0, 88.0)));
+    let skin = b.skin(Panel::sign(1.0));
+    b.group(p, None, (skin, place(26.0, 24.0, 272.0, 104.0)), |b, p| {
+        let left = free(|n| {
+            (n.left, n.top) = (px(39), px(21));
+            (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(1));
+        });
+        b.group(p, None, left, |b, p| {
+            b.ink(p, Tag::ArmName, 24.0);
+            b.pen(p, Tag::ArmPost, 18.0);
+        });
+        let right = free(|n| {
+            (n.right, n.top) = (px(24), px(8));
+            (n.align_items, n.column_gap) = (AlignItems::Baseline, px(6));
+        });
+        b.group(p, None, right, |b, p| {
+            b.ink(p, Tag::Mag, 58.0);
+            b.ink(p, Tag::Reserve, 21.0);
+        });
+        let skin = b.skin(Panel::bar(LAMP, 0));
+        let node = free(|n| (n.left, n.bottom, n.width, n.height) = (px(22), px(13), px(228), px(12)));
+        b.put(p, Tag::ArmBar, (skin, node));
+    });
+    // le tre armi, una targhetta ciascuna: si accende quella in mano
     let at = free(|n| {
-        (n.right, n.bottom) = (px(30), px(26));
-        (n.flex_direction, n.align_items, n.row_gap) = (FlexDirection::Column, AlignItems::End, px(7));
+        (n.right, n.bottom) = (px(302), px(26));
+        (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(3));
     });
     b.group(p, None, at, |b, p| {
-        let skin = b.skin(Panel::plate(0.78));
-        let node = Node { padding: UiRect::axes(px(10), px(5)), ..row(7.0) };
-        b.group(p, Some(Tag::Station), (skin, node), |b, p| {
-            b.key(p, b.opts.say(Do::Supply), 23.0);
-            b.icon(p, Tag::StationIcon, Icon::Drop, 28.0, COLD);
-            b.head(p, Tag::StationText, 20.0, COLD);
-        });
-        b.group(p, None, row(12.0), |b, p| {
-            b.group(p, None, Node { align_items: AlignItems::End, ..column(0.0) }, |b, p| {
-                b.say(p, Tag::ArmName, 17.0, COLD);
-                b.group(p, None, Node { align_items: AlignItems::Baseline, ..row(6.0) }, |b, p| {
-                    b.head(p, Tag::Mag, 58.0, BONE);
-                    b.head(p, Tag::Reserve, 27.0, COLD);
-                });
+        for (k, arm) in Arm::KIT.into_iter().enumerate() {
+            let skin = b.skin(Panel::sign(1.0));
+            let node = Node { column_gap: px(5), ..middle(64.0, 32.0) };
+            b.group(p, Some(Tag::Rack(k)), (skin, node), |b, p| {
+                b.ink(p, Tag::RackKey(k), 15.0);
+                b.icon(p, Tag::RackIcon(k), arm.icon(), 27.0, COAL);
             });
-            let skin = b.skin(Panel::dial());
-            b.put(p, Tag::Dial, (skin, Node { width: px(88), height: px(88), ..default() }));
-        });
-        let skin = b.skin(Panel::bar(BONE, 0));
-        b.put(p, Tag::ArmBar, (skin, Node { width: px(252), height: px(14), ..default() }));
-        b.group(p, None, row(6.0), |b, p| {
-            for (k, arm) in Arm::KIT.into_iter().enumerate() {
-                let skin = b.skin(Panel::plate(0.78));
-                let node = Node {
-                    width: px(80),
-                    height: px(36),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    column_gap: px(6),
-                    ..default()
-                };
-                b.group(p, Some(Tag::Rack(k)), (skin, node), |b, p| {
-                    let key = b.kit.head((k + 1).to_string(), 17.0, COLD);
-                    b.put(p, Tag::RackKey(k), key);
-                    b.icon(p, Tag::RackIcon(k), arm.icon(), 32.0, BONE);
-                });
-            }
-        });
+        }
     });
 }
 
+/// L'aureola è posata sull'orlo basso dello schermo: un arco di tubi al neon, e sotto le quattro sedi. Centro del
+/// cerchio sotto lo schermo, raggio dei tubi, raggio delle sedi, mezza apertura in gradi, tubi.
+const DEEP: f32 = 290.0;
+const NEON: f32 = 484.0;
+const SEATS: f32 = 406.0;
+const WIDE: f32 = 31.0;
+const TUBES: usize = 20;
+/// Un nodo largo `w` e alto `h` centrato sul cerchio, ad `a` gradi dalla cima e `down` più in basso.
+fn around(r: f32, a: f32, down: f32, w: f32, h: f32) -> Node {
+    let (s, c) = a.to_radians().sin_cos();
+    Node {
+        left: percent(50),
+        bottom: px(r * c - DEEP - down - h * 0.5),
+        margin: UiRect::left(px(r * s - w * 0.5)),
+        position_type: PositionType::Absolute,
+        ..middle(w, h)
+    }
+}
 fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    let at = across(|n| {
-        (n.bottom, n.align_items, n.column_gap) = (px(26), AlignItems::End, px(8));
-    });
-    b.group(p, None, at, |b, p| {
-        for k in 0..ROUNDS {
-            if k == ROUNDS / 2 {
-                // in mezzo l'aureola: la Grazia che resta, e il tasto che la lancia
-                let skin = b.skin(Panel::halo(GRACE));
-                let node = Node {
-                    width: px(112),
-                    height: px(112),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                };
-                b.group(p, Some(Tag::Halo), (skin, node), |b, p| {
-                    b.head(p, Tag::Grace, 32.0, GRACE);
-                    b.key(p, b.opts.say(Do::Halo), 22.0);
-                });
-            }
-            card(b, p, k);
-        }
-    });
+    let (above, w, h) = (22.0, 560.0, 118.0);
+    let skin = b.skin(Panel::arc(TUBES, NEON, WIDE.to_radians(), above));
+    b.put(p, Tag::Halo, (skin, around(NEON + above - h * 0.5, 0.0, 0.0, w, h)));
+    for k in 0..ROUNDS {
+        let a = (k as f32 - (ROUNDS as f32 - 1.0) * 0.5) * 12.4;
+        let skin = b.skin(Panel::socket());
+        b.group(p, Some(Tag::Seat(k)), (skin, around(SEATS, a, 0.0, 108.0, 108.0)), |b, p| {
+            b.icon(p, Tag::SeatIcon(k), Icon::Pillar, 54.0, BONE);
+            b.group(p, None, Node { position_type: PositionType::Absolute, ..middle(108.0, 108.0) }, |b, p| {
+                b.head(p, Tag::SeatWait(k), 34.0, BONE)
+            });
+        });
+        b.group(p, None, around(SEATS, a, 63.0, 100.0, 28.0), |b, p| b.key(p, ui::trigger(k, &b.opts), 27.0));
+    }
+    b.group(p, None, around(NEON, -34.6, 6.0, 60.0, 34.0), |b, p| b.key(p, b.opts.say(Do::Halo), 32.0));
+    b.group(p, None, around(NEON, 35.0, 0.0, 80.0, 40.0), |b, p| b.head(p, Tag::Grace, 34.0, LAMP));
     // mentre l'aureola si stringe, attorno al mirino: che tasto fa cosa
     for k in 0..ROUNDS {
         let far = 158.0;
@@ -433,12 +473,12 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
             n.margin = UiRect { left: px(x), top: px(y), ..default() };
         });
         b.group(p, Some(Tag::Chip(k)), (node, Visibility::Hidden), |b, p| {
-            let skin = b.skin(Panel::plate(0.9));
-            let node = Node { padding: UiRect::axes(px(12), px(7)), flex_shrink: 0.0, ..row(6.0) };
+            let skin = b.skin(Panel::sign(1.0));
+            let node = Node { padding: UiRect::axes(px(12), px(7)), flex_shrink: 0.0, ..row(7.0) };
             b.group(p, Some(Tag::ChipSkin(k)), (skin, node), |b, p| {
-                b.key(p, ui::trigger(k, &b.opts), 26.0);
-                b.icon(p, Tag::ChipElement(k), Icon::Fire, 28.0, BONE);
-                b.icon(p, Tag::ChipSlot(k), Icon::Pillar, 28.0, BONE);
+                b.dark_key(p, ui::trigger(k, &b.opts), 26.0);
+                b.icon(p, Tag::ChipIcon(k), Icon::Pillar, 34.0, COAL);
+                b.ink(p, Tag::ChipCost(k), 20.0);
             });
         });
     }
@@ -446,32 +486,6 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
         b.head(p, Tag::Beat, 26.0, BONE)
     });
 }
-fn card(b: &mut Build, p: &mut ChildSpawnerCommands, k: usize) {
-    let skin = b.skin(Panel::plate(0.82));
-    b.group(p, Some(Tag::Card(k)), (skin, Node { width: px(150), height: px(76), ..default() }), |b, p| {
-        b.group(p, None, free(|n| (n.left, n.top) = (px(9), px(20))), |b, p| {
-            b.icon(p, Tag::CardElement(k), Icon::Fire, 44.0, BONE)
-        });
-        b.group(p, None, free(|n| (n.left, n.top, n.column_gap) = (px(56), px(16), px(0))), |b, p| {
-            for s in 0..SLOTS {
-                b.icon(p, Tag::CardSlot(k, s), Icon::Empty, 21.5, BONE);
-            }
-        });
-        b.group(p, None, free(|n| (n.left, n.bottom) = (px(56), px(9))), |b, p| {
-            b.icon(p, Tag::CardPlague(k), Icon::Locusts, 25.0, BONE)
-        });
-        b.group(p, None, free(|n| (n.right, n.bottom) = (px(13), px(7))), |b, p| {
-            b.head(p, Tag::CardCost(k), 23.0, GRACE)
-        });
-        let mid = free(|n| {
-            (n.left, n.top, n.width, n.height) = (px(9), px(20), px(44), px(44));
-            (n.align_items, n.justify_content) = (AlignItems::Center, JustifyContent::Center);
-        });
-        b.group(p, None, mid, |b, p| b.head(p, Tag::CardWait(k), 34.0, BONE));
-        b.group(p, None, free(|n| (n.left, n.top) = (px(9), px(-12))), |b, p| b.key(p, ui::trigger(k, &b.opts), 24.0));
-    });
-}
-
 fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let mid = || free(|n| (n.left, n.top) = (percent(50), percent(50)));
     let edge = || Outline::new(px(1.2), px(0), Color::srgba(0.0, 0.0, 0.0, 0.65));
@@ -488,25 +502,40 @@ fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
         b.group(p, Some(Tag::LowBox), (skin, node), |b, p| b.head(p, Tag::Low, 21.0, ALARM));
     });
     // le chiazze chiuse di fila, e quanto resta per la prossima
-    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(130))), |b, p| {
-        let skin = b.skin(Panel::plate(0.80));
-        let pad = UiRect::new(px(13), px(14), px(3), px(8));
-        let node = Node { align_items: AlignItems::Center, padding: pad, ..column(2.0) };
-        b.group(p, Some(Tag::Streak), (skin, node, Visibility::Hidden, UiTransform::IDENTITY), |b, p| {
-            b.head(p, Tag::StreakText, 25.0, GRACE);
-            let skin = b.skin(Panel::bar(GRACE, 0));
-            b.put(p, Tag::StreakBar, (skin, Node { width: px(96), height: px(12), ..default() }));
-        });
+    let at = free(|n| {
+        (n.right, n.top) = (px(40), px(84));
+        (n.flex_direction, n.align_items) = (FlexDirection::Column, AlignItems::End);
+    });
+    b.group(p, Some(Tag::Streak), (at, Visibility::Hidden, UiTransform::IDENTITY), |b, p| {
+        b.head(p, Tag::StreakText, 62.0, BONE);
+        let say = b.kit.head("DI FILA", 24.0, LAMP);
+        p.spawn((say, ui::shade()));
+        let skin = b.skin(Panel::bar(LAMP, 0));
+        b.put(p, Tag::StreakBar, (skin, Node { width: px(96), height: px(12), ..default() }));
     });
 }
 
 fn tasks(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let at = free(|n| {
-        (n.left, n.top, n.width) = (px(30), px(24), px(330));
+        (n.left, n.top, n.width) = (px(30), px(62), px(340));
         (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(5));
     });
     b.group(p, None, at, |b, p| {
-        b.head(p, Tag::Title, 26.0, BONE);
+        // il mandato è scritto sulla stola, che entra dal bordo dello schermo
+        let skin = b.skin(Panel::sash());
+        let node = Node {
+            height: px(66),
+            align_self: AlignSelf::Start,
+            align_items: AlignItems::Center,
+            margin: UiRect::left(px(-52)),
+            padding: UiRect::new(px(50), px(64), px(0), px(3)),
+            flex_shrink: 0.0,
+            ..default()
+        };
+        b.group(p, None, (skin, node), |b, p| {
+            let text = (b.kit.head("", 27.0, COAL), TextLayout::no_wrap());
+            b.put(p, Tag::Title, text);
+        });
         b.group(p, None, row(4.0), |b, p| {
             for k in 0..8 {
                 b.icon(p, Tag::NestDot(k), Icon::Womb, 30.0, BONE);
@@ -534,15 +563,14 @@ fn tasks(b: &mut Build, p: &mut ChildSpawnerCommands) {
             b.put(p, Tag::FilthBar, (skin, Node { width: px(260), height: px(15), ..default() }));
         });
         let skin = b.skin(Panel::plate(0.80));
-        let node = Node { max_width: px(330), padding: UiRect::axes(px(14), px(9)), ..default() };
+        let node = Node { max_width: px(330), padding: UiRect::new(px(16), px(16), px(9), px(14)), ..default() };
         b.group(p, Some(Tag::Tip), (skin, node), |b, p| b.say(p, Tag::TipText, 18.0, BONE));
     });
 }
 
 fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    const WIDE: f32 = 600.0;
     b.group(p, Some(Tag::Compass), (across(|n| n.top = px(14)), Visibility::Hidden), |b, p| {
-        b.group(p, None, Node { width: px(WIDE), height: px(62), ..default() }, |b, p| {
+        b.group(p, None, Node { width: px(TAPE), height: px(62), ..default() }, |b, p| {
             let skin = b.skin(Panel::compass());
             b.put(p, Tag::CompassSkin, (skin, free(|n| (n.width, n.height, n.top) = (percent(100), px(46), px(0)))));
             for k in 0..4 {
@@ -554,12 +582,18 @@ fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
                 let id = b.put(p, Tag::Mark(k), icon);
                 p.commands().entity(id).insert(free(|n| (n.top, n.width, n.height) = (px(2), px(28), px(28))));
             }
-            b.group(p, None, across(|n| n.top = px(44)), |b, p| b.say(p, Tag::MarkText, 17.0, BONE));
+            // il cartellino appeso alla rotaia: ciò che si sta guardando
+            let skin = b.skin(Panel::sign(1.0));
+            let node = Node { padding: UiRect::new(px(14), px(14), px(2), px(3)), ..middle(0.0, 32.0) };
+            let node = Node { width: Val::Auto, ..node };
+            b.group(p, None, across(|n| n.top = px(48)), |b, p| {
+                b.group(p, Some(Tag::MarkBox), (skin, node), |b, p| b.ink(p, Tag::MarkText, 17.0))
+            });
         });
     });
     // sotto la bussola: il montacarichi in arrivo, poi i nemici speciali, poi gli avvisi
     let at = across(|n| {
-        (n.top, n.align_items, n.flex_direction) = (px(88), AlignItems::Center, FlexDirection::Column);
+        (n.top, n.align_items, n.flex_direction) = (px(92), AlignItems::Center, FlexDirection::Column);
         (n.row_gap, n.justify_content) = (px(6), JustifyContent::Start);
     });
     b.group(p, None, at, |b, p| {
@@ -610,7 +644,7 @@ fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
 
 /// Ciò che si può fare qui: il tasto da premere, o il pezzo che si ha davanti.
 fn hands(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    b.group(p, None, across(|n| n.bottom = px(196)), |b, p| {
+    b.group(p, None, across(|n| n.bottom = px(236)), |b, p| {
         let skin = b.skin(Panel::plate(0.88));
         let node = Node { padding: UiRect::new(px(14), px(20), px(10), px(12)), ..row(12.0) };
         b.group(p, Some(Tag::Prompt), (skin, node), |b, p| {
@@ -647,9 +681,10 @@ fn hands(b: &mut Build, p: &mut ChildSpawnerCommands) {
 fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let mid = Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..full() };
     b.group(p, Some(Tag::Map), (mid, Visibility::Hidden, GlobalZIndex(6)), |b, p| {
-        let skin = b.skin(Panel::plate(0.95));
-        let node = Node { padding: UiRect::all(px(24)), column_gap: px(26), ..default() };
+        let (skin, rod) = (b.skin(Panel::plate(1.0)), b.skin(Panel::rod()));
+        let node = Node { padding: UiRect::new(px(50), px(52), px(40), px(62)), column_gap: px(28), ..default() };
         b.group(p, None, (skin, node), |b, p| {
+            p.spawn((rod, free(|n| (n.left, n.right, n.top, n.height) = (px(-26), px(-26), px(-22), px(42)))));
             let side = Node { width: px(620), height: px(620), overflow: Overflow::clip(), ..default() };
             b.group(p, Some(Tag::MapImage), (ImageNode::default(), side), |b, p| {
                 for k in 0..DOTS {
@@ -918,7 +953,7 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     let was = b.life.max(p.hp) / 100.0;
     let flash = b.flash / 0.35;
     c.skin(Tag::Furnace, |s| (s.dial.y, s.dial.z, s.more.x) = (hp, was, flash));
-    let tone = if p.hp < 35.0 { ALARM } else { BONE };
+    let tone = if p.hp < 35.0 { BLOOD } else { COAL };
     c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), tone);
     let wing = p.kit.wing;
     c.skin(Tag::WingBar, |s| (s.dial.y, s.dial.z) = (wing, 0.0));
@@ -938,23 +973,22 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
 fn station(c: &mut Canvas, sim: &Sim) {
     c.keep(Tag::Station, sim.shift.is_some());
     let s = &sim.station;
-    let (say, tone, lit) = match s.coming {
-        Some((_, t)) => (format!("cade tra {:.0}", t.ceil()), ALARM, 0.0),
+    let (say, tone) = match s.coming {
+        Some((_, t)) => (format!("Cade tra {:.0}", t.ceil()), ALARM),
         None if s.wait > 0.0 => {
             let t = s.wait.ceil() as u32;
-            (format!("{}:{:02}", t / 60, t % 60), COLD, 0.0)
+            (format!("Stazione tra {}:{:02}", t / 60, t % 60), COLD)
         }
-        None => ("Rifornimento".into(), COAL, 1.0),
+        None => ("Chiama la stazione".into(), LAMP),
     };
     c.icon(Tag::StationIcon, Icon::Drop, tone);
     c.say(Tag::StationText, say, tone);
-    c.skin(Tag::Station, |s| s.glow.w = lit);
 }
 /// Le chiazze di sporco chiuse una dopo l'altra: si vede dalla seconda, e si spegne quando scade il tempo.
 fn streak(c: &mut Canvas, sim: &Sim, p: &Player, b: &Brief) {
     let (n, left) = sim.streak;
     c.show(Tag::Streak, n > 1 && p.halo.open.is_none());
-    c.say(Tag::StreakText, format!("{n} DI FILA"), if b.patch > 0.0 { BONE } else { GRACE });
+    c.say(Tag::StreakText, n.to_string(), if b.patch > 0.0 { LAMP } else { BONE });
     c.skin(Tag::StreakBar, |s| s.dial.y = left / STREAK);
     // più la fila è lunga più è grande, e a ogni chiazza dà un colpo
     let big = 1.0 + 0.05 * n.min(8) as f32 + 0.35 * (b.patch / 0.25).powi(2);
@@ -971,9 +1005,9 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
         let dry = dry(a);
         let call = if next == Some(i) { 0.35 + b.dry } else { 0.0 };
         c.skin(Tag::Rack(i), |s| s.glow.w = if on { 1.0 } else { call.min(0.9) });
-        let ink = if on { COAL } else { COLD };
+        let ink = if on { COAL } else { SOOT };
         c.say(Tag::RackKey(i), (i + 1).to_string(), ink);
-        c.icon(Tag::RackIcon(i), a.icon(), if dry { ALARM } else { ink });
+        c.icon(Tag::RackIcon(i), a.icon(), if dry { BLOOD } else { ink });
     }
     let name = match arm {
         Arm::Punch => "Punzone",
@@ -984,21 +1018,38 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
     c.keep(Tag::Dial, !matches!(arm, Arm::Punch | Arm::Scraper));
     c.skin(Tag::Dial, |s| s.dial.y = k.press);
     let left = stock(p, arm);
-    c.say(Tag::ArmName, if busy { format!("{name}, ricarica") } else { name.into() }, COLD);
+    c.say(Tag::ArmName, name, COAL);
+    let post = match arm {
+        _ if busy => "Ricarica...",
+        Arm::Punch => "Secondaria",
+        Arm::Scraper => "Da mischia",
+        _ => "Primaria",
+    };
+    c.say(Tag::ArmPost, post, if busy { RUST } else { SOOT });
+    // quante canne, e quante ancora piene
+    let organ = match arm {
+        Arm::Boiler => Some((SPARE_TANK.div_ceil(TANK), p.kit.spare_tank as f32 / TANK as f32)),
+        Arm::Punch => Some((SPARE_DRUM.div_ceil(DRUM), p.kit.spare_drum as f32 / DRUM as f32)),
+        _ => None,
+    };
+    c.keep(Tag::Pipes, organ.is_some());
+    if let Some((n, full)) = organ {
+        c.skin(Tag::Pipes, |s| (s.more.x, s.dial.y) = (n as f32, if k.endless { n as f32 } else { full }));
+    }
     let mut low = String::new();
     match &left {
         Some(s) => {
             let few = s.mag * 4 <= s.size;
             let tone = match s.mag {
-                0 => ALARM,
-                _ if few => LAMP,
-                _ => BONE,
+                0 => BLOOD,
+                _ if few => RUST,
+                _ => COAL,
             };
             c.say(Tag::Mag, s.mag.to_string(), tone);
             let (rest, tone) = match s.spare {
-                None => ("/ ∞".into(), COLD),
-                Some(n) if b.fill > 0.0 => (format!("/ {n}"), LAMP),
-                Some(n) => (format!("/ {n}"), if n == 0 { ALARM } else { BONE }),
+                None => (String::new(), SOOT),
+                Some(n) if b.fill > 0.0 => (format!("/ {n}"), RUST),
+                Some(n) => (format!("/ {n}"), if n == 0 { BLOOD } else { SOOT }),
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {
@@ -1013,14 +1064,14 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
             }
         }
         None => {
-            c.say(Tag::Mag, "", BONE);
-            c.say(Tag::Reserve, "", COLD);
+            c.say(Tag::Mag, "", COAL);
+            c.say(Tag::Reserve, "", SOOT);
         }
     }
     let roll = k.push.as_ref().map(|r| r.load);
     if let Some(v) = roll {
-        c.say(Tag::Mag, format!("{:.0}", v * 100.0), if v >= FULL { LAMP } else { BONE });
-        c.say(Tag::Reserve, "% rotolo", COLD);
+        c.say(Tag::Mag, format!("{:.0}", v * 100.0), if v >= FULL { RUST } else { COAL });
+        c.say(Tag::Reserve, "%", SOOT);
         if v >= FULL {
             low = "ROTOLO PIENO: LASCIA PER LANCIARLO".into();
         }
@@ -1049,10 +1100,8 @@ fn rounds(c: &mut Canvas, p: &Player, sim: &Sim, b: &mut Brief, dt: f32) {
     let gift = sim.near_find(0).map(|k| sim.miracles.finds[k].gift);
     let no = b.empty.1 > 0.0;
     c.skin(Tag::Halo, |s| s.dial.y = h.grace / 100.0);
-    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { GRACE });
+    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { LAMP });
     for k in 0..ROUNDS {
-        let (el, r) = (h.set.element(k), &h.set.rounds[k]);
-        let tone = hue(el);
         let (cost, wait) = (h.set.cost(k), h.wait[k]);
         let (ready, poor) = (h.ready(k), h.grace < cost);
         b.fresh[k] = if ready { b.fresh[k] + dt } else { 0.0 };
@@ -1060,45 +1109,31 @@ fn rounds(c: &mut Canvas, p: &Player, sim: &Sim, b: &mut Brief, dt: f32) {
         let just = h.last.is_some_and(|l| l.0 == k && l.2 < 0.35);
         let refused = no && b.empty.0 == k;
         let fits = gift.is_some_and(|g| g.fits(k));
-        c.skin(Tag::Card(k), |s| {
-            s.hue(if refused { ALARM } else { tone.mix(&Color::BLACK, 0.25) });
-            // pronta: un lampo, poi resta tiepida. In ricarica si riempie dal basso
-            let flash = (1.0 - b.fresh[k] / 0.5).max(0.0);
-            s.glow.w = match () {
-                _ if refused || just => 0.8,
-                _ if open && ready => 0.55,
-                _ if fits => 0.35,
-                _ if ready => 0.16 + 0.6 * flash,
+        c.skin(Tag::Seat(k), |s| {
+            // pronta = accesa, con un lampo quando torna. In ricarica un quadrante che si riempie
+            s.dial.y = if wait > 0.0 { done } else { 0.0 };
+            s.glow.w = if ready { 1.0 } else { 0.0 };
+            s.more.x = match () {
+                _ if refused || just => 0.5,
+                _ if ready => 0.7 * (1.0 - b.fresh[k] / 0.5).max(0.0),
+                _ if fits => 0.12,
                 _ => 0.0,
             };
-            (s.dial.y, s.dial.w) = (if wait > 0.0 { done } else { 0.0 }, k as f32 + 1.0);
-            (s.more.x, s.more.y) = (1.0, 0.22);
         });
-        let dim = |x: Color| if ready { x } else { x.mix(&IRON, 0.62) };
-        c.icon(Tag::CardElement(k), el.icon(), if wait > 0.0 { tone.mix(&IRON, 0.85) } else { dim(tone) });
-        for s in 0..SLOTS {
-            let (icon, tone) = match r.slots[s] {
-                _ if s >= r.open => (Icon::Empty, Color::NONE),
-                Some(p) => (p.icon(), BONE),
-                None => (Icon::Empty, COLD),
-            };
-            c.icon(Tag::CardSlot(k, s), icon, if s < r.open { dim(tone) } else { Color::NONE });
-        }
-        match r.plague {
-            Some(p) => c.icon(Tag::CardPlague(k), p.icon(), dim(ui::sick(p))),
-            None => c.icon(Tag::CardPlague(k), Icon::Empty, Color::NONE),
-        }
-        c.say(Tag::CardCost(k), format!("{cost:.0}"), if poor { ALARM } else { dim(GRACE) });
-        c.say(Tag::CardWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
+        let icon = h.set.rounds[k].slots[0].map_or(Icon::Empty, |p| p.icon());
+        let tone = match () {
+            _ if ready => BONE,
+            // manca la Grazia, non il tempo
+            _ if wait <= 0.0 => COLD.with_alpha(0.55),
+            _ => COLD.with_alpha(0.16),
+        };
+        c.icon(Tag::SeatIcon(k), icon, if refused { ALARM } else { tone });
+        c.say(Tag::SeatWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
         // attorno al mirino
         c.show(Tag::Chip(k), open);
-        c.skin(Tag::ChipSkin(k), |s| {
-            s.hue(tone.mix(&Color::BLACK, 0.35));
-            s.glow.w = if ready { 0.6 } else { 0.0 };
-        });
-        c.icon(Tag::ChipElement(k), el.icon(), dim(tone.mix(&Color::WHITE, 0.35)));
-        let first = r.slots[0].map_or(Icon::Empty, |p| p.icon());
-        c.icon(Tag::ChipSlot(k), first, dim(BONE));
+        c.skin(Tag::ChipSkin(k), |s| s.glow.w = if ready { 1.0 } else { 0.0 });
+        c.icon(Tag::ChipIcon(k), icon, if ready { COAL } else { SOOT.with_alpha(0.5) });
+        c.say(Tag::ChipCost(k), format!("{cost:.0}"), if poor { BLOOD } else { COAL });
     }
     let (say, tone) = match h.last.filter(|l| l.2 < 0.8) {
         _ if no && h.wait[b.empty.0] > 0.0 => ("ANCORA IN RICARICA", ALARM),
@@ -1169,21 +1204,23 @@ fn brood(n: &Nest) -> (usize, usize) {
 fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let pure = sim.cleansed();
     let (title, task) = match (flow.stage, &sim.shift) {
-        (Stage::Depot, _) => ("Deposito".into(), format!("Prossimo turno: {}", flow.title())),
+        (Stage::Depot, _) => ("Deposito", format!("Prossimo turno: {}", flow.title())),
         (Stage::Shift, Some(s)) => {
-            let task = match s.phase {
-                Phase::Work if pure < GOAL => {
-                    let n = GOAL - pure;
-                    format!("Purifica {}", if n == 1 { "ancora un nido".into() } else { format!("{n} nidi") })
+            let far = format!("{pure} di {GOAL} fatti, {}", flow.title());
+            match s.phase {
+                Phase::Work if pure == 0 => ("Purifica i nidi", far),
+                Phase::Work if pure < GOAL => ("Purifica un altro nido", far),
+                Phase::Work => ("Chiama il montacarichi", "Turno compiuto. Se vuoi, pulisci anche gli altri".into()),
+                Phase::Called(_) if vec2(p.pos.x, p.pos.z).distance(s.zone.lift) > STAY => {
+                    ("Torna alla piazzola", String::new())
                 }
-                Phase::Work => "Turno compiuto: chiama il montacarichi, o pulisci anche gli altri".into(),
-                _ => String::new(),
-            };
-            (flow.title(), task)
+                Phase::Called(_) => ("Tieni la piazzola", String::new()),
+                _ => ("Si torna su", String::new()),
+            }
         }
-        _ => ("Campo prova".into(), String::new()),
+        _ => ("Campo prova", String::new()),
     };
-    c.say(Tag::Title, title, BONE);
+    c.say(Tag::Title, title, COAL);
     c.say(Tag::Task, task, BONE);
     for k in 0..8 {
         let n = sim.nests.get(k).filter(|n| !n.lone() && flow.stage == Stage::Shift);
@@ -1237,7 +1274,7 @@ fn compass(c: &mut Canvas, all: &[Place], p: &Player, look: &Look, opts: &Opts, 
         c.show(Tag::Point(k), (30.0..TAPE - 40.0).contains(&x));
         c.node(Tag::Point(k), |n| n.left = px(x - 5.0));
     }
-    let mut near: Option<(f32, String, Color)> = None;
+    let mut near: Option<(f32, String)> = None;
     let seen: Vec<&Place> = all.iter().filter(|q| q.at.distance(p.pos) < q.seen).take(MARKS).collect();
     for k in 0..MARKS {
         let Some(q) = seen.get(k) else {
@@ -1248,7 +1285,7 @@ fn compass(c: &mut Canvas, all: &[Place], p: &Player, look: &Look, opts: &Opts, 
         c.show(Tag::Mark(k), far > q.near);
         let a = off(p, look, q.at);
         // chi è fuori dal nastro resta appoggiato al bordo dalla parte giusta
-        let x = put(a).clamp(16.0, TAPE - 16.0);
+        let x = put(a).clamp(34.0, TAPE - 34.0);
         let edge = put(a) != x;
         c.node(Tag::Mark(k), |n| {
             let s = if edge { 19.0 } else { 28.0 };
@@ -1257,11 +1294,11 @@ fn compass(c: &mut Canvas, all: &[Place], p: &Player, look: &Look, opts: &Opts, 
         c.icon(Tag::Mark(k), q.icon, if edge { q.color.with_alpha(0.75) } else { q.color });
         if far > q.near && a.abs() < 0.16 && near.as_ref().is_none_or(|n| a.abs() < n.0) {
             let pure = if q.done { ", purificato" } else { "" };
-            near = Some((a.abs(), format!("{}{pure}   {far:.0} m", q.name), q.color));
+            near = Some((a.abs(), format!("{}{pure}   {far:.0} m", q.name)));
         }
     }
-    let (say, tone) = near.map_or((String::new(), BONE), |n| (n.1, n.2));
-    c.say(Tag::MarkText, say, tone);
+    c.keep(Tag::MarkBox, near.is_some());
+    c.say(Tag::MarkText, near.map_or(String::new(), |n| n.1), COAL);
 }
 
 /// I segni sopra i posti, nel mondo: solo quelli che si hanno davanti.
@@ -1620,7 +1657,7 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
     let set = &p.halo.set;
     for k in 0..ROUNDS {
         let (r, el) = (&set.rounds[k], set.element(k));
-        c.icon(Tag::MapRoundIcon(k), el.icon(), hue(el));
+        c.icon(Tag::MapRoundIcon(k), el.icon(), LAMP);
         let plague = r.plague.map_or(String::new(), |p| format!(", {}", p.name()));
         c.say(Tag::MapRound(k), format!("{}: {}{plague}", ui::title(k), names(&r.pieces())), BONE);
         let free = r.open - r.pieces().len();

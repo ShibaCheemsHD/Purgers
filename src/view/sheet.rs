@@ -4,9 +4,8 @@ use super::chart;
 use super::flow::{Act, Ask, Flow, Sheet, Stage};
 use super::hud::Chart;
 use super::icons::Icon;
-use super::miracle::hue;
 use super::opts::{KEYS, LIST, Opts, name};
-use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, SKY, Sign, alter, column, free, row};
+use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, row};
 use crate::sim::arms::{DRUM, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::miracle::{Element, Loadout, ROLES, ROUNDS};
 use crate::sim::nest::Kind;
@@ -19,7 +18,6 @@ use bevy::ui_render::prelude::MaterialNode;
 pub struct Row {
     pub k: usize,
     rest: f32,
-    hue: Color,
 }
 /// Il binario di una barra: trascinandolo si cambia la voce `0` delle opzioni.
 #[derive(Component)]
@@ -65,20 +63,38 @@ impl Leaf<'_> {
         p.spawn(self.kit.say(s, size, c));
     }
     fn key(&mut self, p: &mut ChildSpawnerCommands, s: &str, size: f32) {
-        self.kit.key(p, self.panels, s, size);
+        self.kit.key(p, self.panels, s, size, BONE);
     }
-    /// Una targa ferma.
+    /// Un foglio di cuoio appeso alla sua stecca d'ottone.
     fn plate(
         &mut self,
         p: &mut ChildSpawnerCommands,
         node: Node,
         f: impl FnOnce(&mut Self, &mut ChildSpawnerCommands),
     ) {
-        let skin = self.skin(Panel::plate(0.95));
-        p.spawn((skin, node)).with_children(|c| f(self, c));
+        let (skin, rod) = (self.skin(Panel::plate(1.0)), self.skin(Panel::rod()));
+        let at = free(|n| (n.left, n.right, n.top, n.height) = (px(-26), px(-26), px(-22), px(42)));
+        p.spawn((skin, node)).with_children(|c| {
+            c.spawn((rod, at));
+            f(self, c);
+        });
     }
-    /// Una voce che si può scegliere. `rest` è quanto resta accesa, del colore `tone`, quando non lo è.
-    #[allow(clippy::too_many_arguments)]
+    /// Un titolo sulla stola, che sporge dal foglio a sinistra.
+    fn sash(&mut self, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, out: f32) {
+        let skin = self.skin(Panel::sash());
+        let node = Node {
+            height: px(size * 1.9),
+            align_self: AlignSelf::Start,
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            margin: UiRect::left(px(-out)),
+            padding: UiRect::new(px(out), px(size * 2.0), px(0), px(size * 0.08)),
+            ..default()
+        };
+        p.spawn((skin, node)).with_child((self.kit.head(s, size, COAL), TextLayout::no_wrap()));
+    }
+    /// Una voce che si può scegliere: con `thick` 1 è una targhetta di smalto, con 0 si vede solo da scelta. `rest` è
+    /// quanto resta accesa quando non lo è.
     fn hot(
         &mut self,
         p: &mut ChildSpawnerCommands,
@@ -86,17 +102,13 @@ impl Leaf<'_> {
         node: Node,
         thick: f32,
         rest: f32,
-        tone: Color,
         f: impl FnOnce(&mut Self, &mut ChildSpawnerCommands, usize),
     ) {
         let k = self.acts.len();
         self.acts.push(act);
         let on = k == self.flow.pick;
-        let mut skin = Panel::plate(thick).lit(if on { 1.0 } else { rest });
-        skin.hue(if on { LAMP } else { tone });
-        skin.dial.w = k as f32 * 0.7;
-        let skin = self.skin(skin);
-        p.spawn((Row { k, rest, hue: tone }, skin, node)).with_children(|c| f(self, c, k));
+        let skin = self.skin(Panel::sign(thick).lit(if on { 1.0 } else { rest }));
+        p.spawn((Row { k, rest }, skin, node)).with_children(|c| f(self, c, k));
     }
     fn dyed(&self, k: usize, c: Color) -> (Dye, Color) {
         (Dye(k, c), if k == self.flow.pick { COAL } else { c })
@@ -116,7 +128,7 @@ impl Leaf<'_> {
             align_self: AlignSelf::Start,
             ..default()
         };
-        self.hot(p, act, node, 1.0, 0.0, LAMP, |l, p, k| l.hot_head(p, k, s, size, BONE));
+        self.hot(p, act, node, 1.0, 0.0, |l, p, k| l.hot_head(p, k, s, size, COAL));
     }
     /// In fondo al foglio: che tasti servono.
     fn foot(&mut self, p: &mut ChildSpawnerCommands, all: &[(&str, &str)]) {
@@ -185,7 +197,6 @@ pub fn draw(
             if (s.glow.w - to).abs() < 0.01 {
                 s.glow.w = to;
             }
-            s.hue(if on { LAMP } else { r.hue });
         });
     }
     for (d, text, image) in &mut dyes {
@@ -253,11 +264,13 @@ fn page(cmd: &mut Commands, l: &mut Leaf, chart: &Chart, t: f32) {
 fn list(l: &mut Leaf, p: &mut ChildSpawnerCommands, all: &[(Act, &str)], size: f32) {
     for (act, s) in all {
         let node = Node {
-            padding: UiRect::new(px(18), px(30), px(size * 0.12), px(size * 0.20)),
+            // la stola entra dal bordo dello schermo, e a destra ha la coda
+            margin: UiRect::left(px(-84)),
+            padding: UiRect::new(px(84), px(size * 1.9), px(size * 0.26), px(size * 0.34)),
             align_self: AlignSelf::Start,
             ..default()
         };
-        l.hot(p, *act, node, 0.0, 0.0, LAMP, |l, p, k| {
+        l.hot(p, *act, node, 0.0, 0.0, |l, p, k| {
             let (dye, now) = l.dyed(k, BONE);
             p.spawn((dye, l.kit.head(*s, size, now), ui::shade()));
         });
@@ -312,10 +325,10 @@ fn sure(l: &mut Leaf, p: &mut ChildSpawnerCommands, a: Ask) {
             ("Rimetti tutto com'era?", "Opzioni e tasti tornano quelli di partenza. I miracoli restano.", "RIMETTI")
         }
     };
-    let node = Node { padding: UiRect::new(px(40), px(44), px(28), px(36)), ..column(14.0) };
+    let node = Node { padding: UiRect::new(px(46), px(56), px(36), px(48)), ..column(14.0) };
     l.plate(p, node, |l, p| {
-        l.head(p, title, 46.0, BONE);
-        l.say(p, what, 23.0, COLD);
+        l.sash(p, title, 36.0, 60.0);
+        l.say(p, what, 24.0, BONE);
         p.spawn(Node { margin: UiRect::top(px(10)), ..row(14.0) }).with_children(|p| {
             // si parte da quella che non fa danni
             l.button(p, Act::Back, "NO, RESTA", 30.0);
@@ -332,9 +345,9 @@ fn board(
     foot: &[(&str, &str)],
     f: impl FnOnce(&mut Leaf, &mut ChildSpawnerCommands),
 ) {
-    let node = Node { padding: UiRect::new(px(38), px(42), px(22), px(28)), ..column(14.0) };
+    let node = Node { padding: UiRect::new(px(46), px(48), px(34), px(44)), ..column(14.0) };
     l.plate(p, node, |l, p| {
-        l.head(p, title, 46.0, BONE);
+        l.sash(p, title, 38.0, 64.0);
         f(l, p);
         l.foot(p, foot);
     });
@@ -345,7 +358,7 @@ fn options(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     board(l, p, "OPZIONI", &foot, |l, p| {
         p.spawn(Node { column_gap: px(44), ..default() }).with_children(|p| {
             for half in [["MOUSE", "VISUALE", "SUONO"], ["SCHERMO", "INTERFACCIA", ""]] {
-                p.spawn(Node { width: px(500), ..column(3.0) }).with_children(|p| {
+                p.spawn(Node { width: px(524), ..column(3.0) }).with_children(|p| {
                     for g in half.into_iter().filter(|g| !g.is_empty()) {
                         p.spawn((l.kit.head(g, 20.0, LAMP), Node { margin: UiRect::top(px(8)), ..default() }));
                         for k in (0..LIST.len()).filter(|k| LIST[*k].group == g) {
@@ -364,13 +377,13 @@ fn options(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 }
 fn entry(l: &mut Leaf, p: &mut ChildSpawnerCommands, k: usize) {
     let node = Node {
-        width: px(500),
+        width: px(524),
         height: px(40),
-        padding: UiRect::axes(px(14), px(0)),
+        padding: UiRect::new(px(14), px(38), px(0), px(0)),
         justify_content: JustifyContent::SpaceBetween,
         ..row(10.0)
     };
-    l.hot(p, Act::Turn(k), node, 0.0, 0.0, LAMP, |l, p, i| {
+    l.hot(p, Act::Turn(k), node, 0.0, 0.0, |l, p, i| {
         l.hot_say(p, i, LIST[k].name, 23.0, BONE);
         p.spawn(row(12.0)).with_children(|p| {
             if let Some(v) = l.opts.level(k) {
@@ -393,11 +406,11 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     let node = Node {
                         width: px(470),
                         height: px(38),
-                        padding: UiRect::axes(px(14), px(0)),
+                        padding: UiRect::new(px(14), px(38), px(0), px(0)),
                         justify_content: JustifyContent::SpaceBetween,
                         ..row(10.0)
                     };
-                    l.hot(p, Act::Bind(k), node, 0.0, 0.0, LAMP, |l, p, i| {
+                    l.hot(p, Act::Bind(k), node, 0.0, 0.0, |l, p, i| {
                         l.hot_say(p, i, KEYS[k].2, 22.0, BONE);
                         if l.flow.bind == Some(k) {
                             l.hot_head(p, i, "premi un tasto...", 20.0, BONE);
@@ -527,17 +540,17 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     "Non finisce mai i colpi. Il clic destro, tenuto e rilasciato, fa leva e scardina.".into(),
                 ),
             ] {
-                let skin = l.skin(Panel::inner());
+                let skin = l.skin(Panel::sign(1.0));
                 let node = Node { width: px(340), padding: UiRect::new(px(20), px(22), px(14), px(20)), ..column(8.0) };
                 p.spawn((skin, node)).with_children(|p| {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }).with_children(|p| {
-                        p.spawn(l.kit.icon(icon, 110.0, BONE));
+                        p.spawn(l.kit.icon(icon, 110.0, COAL));
                         l.key(p, key, 36.0);
                     });
-                    l.head(p, name, 32.0, BONE);
-                    l.say(p, post, 18.0, LAMP);
-                    l.say(p, what, 20.0, BONE);
-                    l.say(p, how, 20.0, COLD);
+                    p.spawn(l.kit.head(name, 34.0, COAL));
+                    l.say(p, post, 19.0, RUST);
+                    l.say(p, what, 21.0, COAL);
+                    l.say(p, how, 21.0, SOOT);
                 });
             }
         });
@@ -578,9 +591,9 @@ fn wheel(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 (n.flex_direction, n.align_items) = (FlexDirection::Column, AlignItems::Center);
                 (n.justify_content, n.row_gap) = (JustifyContent::Center, px(2));
             });
-            l.hot(p, Act::Slot(k), node, 1.0, if on { 0.45 } else { 0.10 }, hue(e), |l, p, i| {
-                p.spawn((Dye(i, hue(e)), l.kit.icon(e.icon(), 58.0, hue(e))));
-                l.hot_head(p, i, e.name(), 21.0, BONE);
+            l.hot(p, Act::Slot(k), node, 1.0, if on { 0.6 } else { 0.0 }, |l, p, i| {
+                p.spawn(l.kit.icon(e.icon(), 58.0, COAL));
+                l.hot_head(p, i, e.name(), 21.0, COAL);
             });
         }
         let (say, c) = match set.reaction() {
@@ -604,14 +617,14 @@ fn wheel(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 n.padding = UiRect::axes(px(12), px(8));
                 (n.align_items, n.column_gap) = (AlignItems::Center, px(10));
             });
-            l.hot(p, Act::Slot(k + 2), node, 1.0, if on { 0.45 } else { 0.10 }, hue(el), |l, p, i| {
-                p.spawn((Dye(i, hue(el)), l.kit.icon(el.icon(), 50.0, hue(el))));
+            l.hot(p, Act::Slot(k + 2), node, 1.0, if on { 0.6 } else { 0.0 }, |l, p, i| {
+                p.spawn(l.kit.icon(el.icon(), 50.0, COAL));
                 p.spawn(column(0.0)).with_children(|p| {
-                    p.spawn(row(6.0)).with_children(|p| l.hot_head(p, i, ui::title(k), 22.0, BONE));
+                    p.spawn(row(6.0)).with_children(|p| l.hot_head(p, i, ui::title(k), 20.0, COAL));
                     p.spawn(row(6.0)).with_children(|p| {
                         if let Some(q) = r.slots[0] {
-                            p.spawn((Dye(i, BONE), l.kit.icon(q.icon(), 26.0, BONE)));
-                            l.hot_say(p, i, q.name(), 20.0, BONE);
+                            p.spawn(l.kit.icon(q.icon(), 26.0, COAL));
+                            l.hot_say(p, i, q.name(), 20.0, SOOT);
                         }
                     });
                 });
@@ -640,7 +653,6 @@ fn shelf(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     134.0,
                     e.icon(),
                     e.name(),
-                    hue(e),
                     mine,
                     if other { "l'altro" } else { "" },
                 );
@@ -656,29 +668,29 @@ fn shelf(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         p.spawn(grid()).with_children(|p| {
             for (i, e) in set.elements.into_iter().enumerate() {
                 let mine = set.rounds[k].second as usize == i;
-                tile(l, p, Act::Tie(i == 1), 134.0, e.icon(), e.name(), hue(e), mine, "");
+                tile(l, p, Act::Tie(i == 1), 134.0, e.icon(), e.name(), mine, "");
             }
         });
         l.say(p, "Primo pezzo. Il secondo, e la Piaga, si trovano in zona", 19.0, COLD);
         p.spawn(grid()).with_children(|p| {
             for q in ROLES[k].pieces() {
                 let mine = set.rounds[k].slots[0] == Some(q);
-                tile(l, p, Act::Piece(q), 104.0, q.icon(), q.name(), BONE, mine, "");
+                tile(l, p, Act::Piece(q), 104.0, q.icon(), q.name(), mine, "");
             }
         });
     }
     // che cosa succede scegliendo la voce sotto il cursore
-    let skin = l.skin(Panel::inner());
+    let skin = l.skin(Panel::sign(1.0));
     let node = Node {
         width: px(560),
         min_height: px(118),
-        padding: UiRect::new(px(18), px(18), px(9), px(13)),
+        padding: UiRect::new(px(42), px(36), px(14), px(18)),
         ..column(2.0)
     };
     p.spawn((skin, node)).with_children(|p| {
-        l.hint(p, 0, 25.0, BONE);
-        l.hint(p, 1, 20.0, BONE);
-        l.hint(p, 2, 20.0, GRACE);
+        l.hint(p, 0, 25.0, COAL);
+        l.hint(p, 1, 20.0, COAL);
+        l.hint(p, 2, 20.0, RUST);
     });
     l.button(p, Act::Back, "FATTO", 28.0);
 }
@@ -691,7 +703,6 @@ fn tile(
     wide: f32,
     icon: Icon,
     name: &str,
-    c: Color,
     mine: bool,
     note: &str,
 ) {
@@ -703,16 +714,15 @@ fn tile(
         justify_content: JustifyContent::Center,
         ..default()
     };
-    let tone = if c == BONE { LAMP } else { c };
-    l.hot(p, act, node, 1.0, if mine { 0.40 } else { 0.0 }, tone, |l, p, i| {
-        p.spawn((Dye(i, c), l.kit.icon(icon, 50.0, c)));
-        l.hot_say(p, i, name, 20.0, BONE);
+    l.hot(p, act, node, 1.0, if mine { 0.55 } else { 0.0 }, |l, p, i| {
+        p.spawn(l.kit.icon(icon, 50.0, COAL));
+        l.hot_say(p, i, name, 20.0, COAL);
         let corner = free(|n| (n.right, n.top) = (px(9), px(6)));
         p.spawn(corner).with_children(|p| {
             if mine {
-                p.spawn((Dye(i, BONE), l.kit.icon(Icon::Check, 24.0, BONE)));
+                p.spawn(l.kit.icon(Icon::Check, 24.0, COAL));
             } else if !note.is_empty() {
-                l.hot_say(p, i, note, 15.0, COLD);
+                l.hot_say(p, i, note, 15.0, SOOT);
             }
         });
     });
@@ -787,15 +797,15 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         _ if t.pure >= GOAL => ("TURNO COMPLETATO", "La zona è a posto", GRACE),
         _ => ("TURNO INTERROTTO", "Sei tornato su prima di finire", BONE),
     };
-    let node = Node { width: px(760), padding: UiRect::new(px(44), px(48), px(26), px(36)), ..column(12.0) };
+    let node = Node { width: px(760), padding: UiRect::new(px(50), px(54), px(36), px(48)), ..column(12.0) };
     l.plate(p, node, |l, p| {
+        l.sash(p, title, 50.0, 72.0);
+        l.say(p, say, 26.0, tone);
         l.say(p, format!("{}, rapporto di fine turno", l.flow.title()), 20.0, COLD);
-        l.head(p, title, 68.0, tone);
-        l.say(p, say, 24.0, BONE);
         // i nidi, uno per uno: accesi quelli purificati
         p.spawn(Node { margin: UiRect::vertical(px(6)), ..row(12.0) }).with_children(|p| {
             for (kind, pure) in &t.nests {
-                let skin = l.skin(Panel::plate(1.0).lit(if *pure { 0.85 } else { 0.0 }));
+                let skin = l.skin(Panel::sign(1.0).lit(if *pure { 1.0 } else { 0.0 }));
                 let node = Node {
                     width: px(104),
                     height: px(96),
@@ -805,8 +815,8 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     ..default()
                 };
                 p.spawn((skin, node)).with_children(|p| {
-                    p.spawn(l.kit.icon(kind.icon(), 50.0, if *pure { BONE } else { COLD }));
-                    l.say(p, if *pure { "pulito" } else { "sporco" }, 18.0, if *pure { COAL } else { COLD });
+                    p.spawn(l.kit.icon(kind.icon(), 50.0, if *pure { COAL } else { SOOT }));
+                    l.say(p, if *pure { "pulito" } else { "sporco" }, 18.0, if *pure { COAL } else { SOOT });
                 });
             }
             l.head(p, format!("{} su {}", t.pure, t.nests.len()), 34.0, BONE);
@@ -819,7 +829,7 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 (Icon::Clock, "Durata del turno", t.time, true),
             ];
             for (k, (icon, what, to, time)) in all.into_iter().enumerate() {
-                p.spawn(Node { width: px(330), ..row(12.0) }).with_children(|p| {
+                p.spawn(Node { width: px(322), ..row(12.0) }).with_children(|p| {
                     p.spawn(l.kit.icon(icon, 42.0, COLD));
                     p.spawn(column(0.0)).with_children(|p| {
                         p.spawn((Count { to, wait: 0.25 + 0.16 * k as f32, clock: time }, l.kit.head("0", 30.0, BONE)));

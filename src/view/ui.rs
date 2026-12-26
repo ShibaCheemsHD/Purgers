@@ -1,13 +1,13 @@
 //! I pezzi con cui è fatta tutta l'interfaccia: colori, caratteri, segni, superfici, e chi le aggiorna.
 //!
-//! Una regola sola, presa dall'angelo: la sua corazza è una caldaia. Ciò che si può usare è acceso, ciò che non si può
-//! è ferro freddo.
+//! Le superfici sono pezzi veri dell'angelo, scolpiti in `forge.rs`. Ogni materia dice una cosa: smalto = si legge,
+//! stola arancio = ciò che conta adesso, cuoio = il fondo, ottone e fuoco = ciò che si consuma.
 use super::icons::{self, Icon};
 use crate::sim::miracle::{Element, Gift, Piece, Plague};
 use crate::sim::nest::Kind;
 use crate::sim::{Arm, miracle::Role};
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
+use bevy::asset::{RenderAssetUsages, uuid_handle};
+use bevy::image::{ImageSampler, ImageType};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
@@ -16,13 +16,19 @@ use bevy::ui_render::prelude::{MaterialNode, UiMaterial};
 pub const BONE: Color = Color::srgb(0.95, 0.91, 0.82);
 /// Arancio di lampada: ciò che è scelto o acceso.
 pub const LAMP: Color = Color::srgb(1.0, 0.55, 0.16);
-pub const COLD: Color = Color::srgb(0.56, 0.58, 0.54);
+/// Ciò che si legge dopo: sul cuoio dev'essere più chiaro che sul ferro.
+pub const COLD: Color = Color::srgb(0.74, 0.70, 0.59);
+/// Scritte minori sullo smalto.
+pub const SOOT: Color = Color::srgb(0.27, 0.21, 0.14);
+/// Accenti e allarmi sullo smalto, dove l'arancio e il rosso chiari non si leggono.
+pub const RUST: Color = Color::srgb(0.66, 0.24, 0.03);
+pub const BLOOD: Color = Color::srgb(0.70, 0.07, 0.03);
 pub const ALARM: Color = Color::srgb(1.0, 0.30, 0.20);
 pub const GRACE: Color = Color::srgb(1.0, 0.86, 0.52);
 pub const SKY: Color = Color::srgb(0.55, 0.88, 1.0);
 /// Sopra ciò che è acceso si scrive scuro.
 pub const COAL: Color = Color::srgb(0.07, 0.05, 0.04);
-/// Ferro smaltato: il fondo di ogni targa.
+/// Ferro freddo: ciò che è spento.
 pub const IRON: Color = Color::srgb(0.085, 0.115, 0.105);
 
 /// Una superficie disegnata da `panel.wesl`: i campi sono spiegati lì.
@@ -36,7 +42,12 @@ pub struct Panel {
     pub dial: Vec4,
     #[uniform(0)]
     pub more: Vec4,
+    #[texture(1)]
+    #[sampler(2)]
+    pub ferri: Handle<Image>,
 }
+/// Il foglio dei pezzi, caricato da `Kit`.
+const FERRI: Handle<Image> = uuid_handle!("5b0c1c5e-3a0f-4c58-9d0e-6f0a7e2b9d41");
 impl UiMaterial for Panel {
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/panel.wesl".into()
@@ -56,6 +67,12 @@ enum Form {
     Bar,
     Edges,
     Compass,
+    Sign,
+    Socket,
+    Arc,
+    Pipes,
+    Rod,
+    Sash,
 }
 impl Panel {
     fn of(f: Form, base: Color, thick: f32, glow: Color) -> Panel {
@@ -64,14 +81,38 @@ impl Panel {
             glow: paint(glow, 0.0),
             dial: vec4(f as u8 as f32, 0.0, 0.0, 0.0),
             more: Vec4::ZERO,
+            ferri: FERRI,
         }
     }
+    /// Cuoio: il fondo su cui si scrive chiaro. Grande, è un grembiule cucito.
     pub fn plate(thick: f32) -> Panel {
         Panel::of(Form::Plate, IRON, thick, LAMP)
     }
-    /// Una targa più chiara, da mettere sopra a un'altra.
-    pub fn inner() -> Panel {
-        Panel::of(Form::Plate, Color::srgb(0.145, 0.185, 0.172), 1.0, LAMP)
+    /// Smalto color osso: ci si scrive scuro. Acceso diventa arancio; con `thick` 0 si vede solo da acceso.
+    pub fn sign(thick: f32) -> Panel {
+        Panel::of(Form::Sign, BONE, thick, LAMP)
+    }
+    /// La stola arancio: titoli e ciò che c'è da fare.
+    pub fn sash() -> Panel {
+        Panel::of(Form::Sash, LAMP, 1.0, LAMP).level(1.0)
+    }
+    /// La stecca d'ottone che regge i fogli.
+    pub fn rod() -> Panel {
+        Panel::of(Form::Rod, LAMP, 1.0, LAMP)
+    }
+    /// Dove si monta un miracolo.
+    pub fn socket() -> Panel {
+        Panel::of(Form::Socket, IRON, 1.0, LAMP)
+    }
+    /// L'aureola aperta ad arco: segmenti, raggio, mezza apertura in radianti, spazio sopra.
+    pub fn arc(n: usize, r: f32, half: f32, above: f32) -> Panel {
+        let mut p = Panel::of(Form::Arc, IRON, 1.0, GRACE);
+        p.more = vec4(n as f32, r, half, above);
+        p
+    }
+    /// Una canna d'organo per caricatore.
+    pub fn pipes() -> Panel {
+        Panel::of(Form::Pipes, IRON, 1.0, LAMP)
     }
     pub fn furnace() -> Panel {
         Panel::of(Form::Furnace, Color::srgb(0.62, 0.58, 0.50), 1.0, LAMP)
@@ -130,9 +171,13 @@ pub struct Kit {
 impl FromWorld for Kit {
     fn from_world(w: &mut World) -> Kit {
         let mut fonts = w.resource_mut::<Assets<Font>>();
-        let head = fonts.add(Font::from_bytes(include_bytes!("../../assets/Jaro.ttf").to_vec()));
-        let body = fonts.add(Font::from_bytes(include_bytes!("../../assets/SairaCondensed-SemiBold.ttf").to_vec()));
+        let head = fonts.add(Font::from_bytes(include_bytes!("../../assets/Purgers.ttf").to_vec()));
+        let body = fonts.add(Font::from_bytes(include_bytes!("../../assets/Grenze-SemiBold.ttf").to_vec()));
         let mut images = w.resource_mut::<Assets<Image>>();
+        let png = include_bytes!("../../assets/ferri.png");
+        let kind = ImageType::Extension("png");
+        let ferri = Image::from_buffer(png, kind, default(), true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD);
+        images.insert(&FERRI, ferri.expect("il foglio dei pezzi è dentro l'eseguibile")).expect("maniglia fissa");
         let icons = icons::every().map(|i| images.add(sheet(icons::raster(i, 96), 96))).collect();
         Kit { head, body, icons }
     }
@@ -169,20 +214,18 @@ impl Kit {
         let node = Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() };
         (ImageNode { color: c, image: self.image(i), ..default() }, node)
     }
-    /// Un tasto da premere: il nome su una targhetta chiara, o il disegno del mouse.
-    pub fn key(&self, p: &mut ChildSpawnerCommands, panels: &mut Assets<Panel>, name: &str, size: f32) -> Entity {
+    /// Un tasto da premere: il nome su una targhetta chiara, o il disegno del mouse color `ink`.
+    pub fn key(&self, p: &mut ChildSpawnerCommands, panels: &mut Assets<Panel>, name: &str, size: f32, ink: Color) -> Entity {
         let mouse = match name {
             "CLIC SIN" => Some(Icon::MouseLeft),
             "CLIC DES" => Some(Icon::MouseRight),
             _ => None,
         };
         if let Some(i) = mouse {
-            return p.spawn(self.icon(i, size * 1.15, BONE)).id();
+            return p.spawn(self.icon(i, size * 1.15, ink)).id();
         }
-        let mut skin = Panel::plate(1.0).lit(1.0);
-        skin.hue(BONE);
         p.spawn((
-            MaterialNode(panels.add(skin)),
+            MaterialNode(panels.add(Panel::sign(1.0))),
             Node {
                 height: px(size),
                 min_width: px(size),

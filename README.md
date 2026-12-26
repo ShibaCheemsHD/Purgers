@@ -56,4 +56,4 @@ cargo run -- --prova spari cartella --film 566           # filma: 30 fotogrammi 
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 
-Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Jaro (modificato) e Saira Condensed (licenza OFL, in `assets/OFL.txt`).
+Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Purgers, nostro (lo disegna `tools/carattere.py`), e Grenze (licenza OFL, in `assets/OFL.txt`). I pezzi dell'interfaccia sono in `assets/ferri.png`: li scolpisce `--prova ferri` e li mette insieme `tools/ferri.py`.
