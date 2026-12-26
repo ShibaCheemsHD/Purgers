@@ -172,6 +172,10 @@ impl Kit {
             *spare -= n;
         }
     }
+    /// Sta ricaricando: chi aspetta il momento lo nota.
+    pub fn busy(&self) -> bool {
+        self.reload > 0.0
+    }
     /// Un colpo in meno, e nella Caldaia la pressione che sale.
     pub(super) fn spend(&mut self, arm: Arm) {
         match arm {
@@ -344,7 +348,7 @@ impl World {
         if k.push.is_some() {
             return self.push(i, inp, out);
         }
-        if k.plants() && p.grounded && !inp.heavy {
+        if k.plants() && !k.tap && p.cd <= 0.0 && p.grounded && !inp.heavy {
             (k.swing, k.push, k.tap, k.charge) = (None, Some(Push::default()), false, 0.0);
             return;
         }
@@ -361,7 +365,8 @@ impl World {
                 k.swing = Some(Swing { heavy: true, side: 1.0, ..Default::default() });
                 p.since_shot = 0.0;
                 out.ev.push(Ev::Sound(Snd::Whoosh, chest, 1.0));
-            } else if std::mem::take(&mut k.tap) && p.cd <= 0.0 {
+            } else if k.tap && p.cd <= 0.0 {
+                k.tap = false;
                 k.charge = 0.0;
                 let step = k.chain;
                 k.chain = (step + 1) % CHAIN.len();
@@ -604,12 +609,13 @@ impl World {
                 }
             }
         }
-        // il resto lo trova un raggio per volta: telai, portali, muri, macerie
+        // il resto lo trova un raggio per volta: gole, portali, muri, macerie
         let d = (across * 2.0 + Vec3::Y * (high(2.0) - o.y)).normalize_or(across);
         let (t, target, n, m) = self.raycast(o, d, REACH);
         let key = |t: &Target| match t {
             Target::Giant(k, _) => Some((self.miracles.giants[*k].f.id, 2)),
             Target::Portal(k) => Some((u32::MAX - 400 - *k as u32, 2)),
+            Target::Throat(.., id) => Some((*id, 2)),
             Target::Prop(k) => Some((u32::MAX - 1000 - *k as u32, 3)),
             Target::Chunk(k) => Some((self.chunks[*k].body.id, 1)),
             _ => None,

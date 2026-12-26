@@ -239,8 +239,7 @@ pub fn animate(
     let now = time.elapsed_secs();
     let at = p.prev.lerp(p.pos, view.alpha);
     let soil = |q: Vec3| sim.soil.at(q);
-    let cue =
-        Cue { dt: time.delta_secs(), now, yaw: look.yaw, pitch: look.pitch, arm: look.arm, p, at, soil: &soil };
+    let cue = Cue { dt: time.delta_secs(), now, yaw: look.yaw, pitch: look.pitch, arm: look.arm, p, at, soil: &soil };
     let pose = gait.pose(&cue);
     let (kick, spread, clap, beat, face) = (pose.kick, pose.spread, pose.clap, pose.beat, pose.face);
     let moves = &pose.moves;

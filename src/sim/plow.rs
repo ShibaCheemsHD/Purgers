@@ -10,7 +10,7 @@ use bevy::math::{Quat, Vec3};
 pub const BLADE_AT: f32 = 1.45;
 pub const HALF: f32 = 0.72;
 /// Sporco che riempie il rotolo: circa otto metri di striscia dove è spesso.
-const FULL: f32 = 105.0;
+const FULL: f32 = 6.6;
 /// Sotto questa parte non c'è niente da lanciare.
 const LEAST: f32 = 0.06;
 /// Velocità di chi spinge, a rotolo vuoto e pieno.
@@ -60,7 +60,11 @@ pub struct Roll {
 impl Kit {
     /// La lama può andare a terra: il tasto è tenuto, e il colpo in corso ha già tagliato.
     pub(super) fn plants(&self) -> bool {
-        self.held > HOLD && self.swing.as_ref().is_none_or(|s| !s.heavy && s.t > s.beat().edge.1 + if s.step == 2 { 0.30 } else { 0.06 })
+        self.held > HOLD
+            && self
+                .swing
+                .as_ref()
+                .is_none_or(|s| !s.heavy && s.t > s.beat().edge.1 + if s.step == 2 { 0.30 } else { 0.06 })
     }
 }
 
@@ -184,13 +188,15 @@ impl World {
             r.hit.push(id);
             self.touch(id);
             self.pack[k].swat(c, dir * (5.0 + 6.0 * r.load), out);
-            // in basso, alle zampe
+            // in basso, alle zampe; se è grosso gli passa sopra e prende anche il corpo
             let o = at - dir * (g + 0.6) + Vec3::Y * 0.5;
-            let d = (c - Vec3::Y * 0.15 - o).normalize_or(dir);
             let f = &mut self.pack[k];
-            if let Some((t, b, _, m)) = f.raycast(o, d, 4.0) {
-                out.ev.push(Ev::Sound(super::knock(m, false), o + d * t, 1.2));
-                f.damage(b, o + d * t, dir, &crush(r.load), &mut self.rng, out);
+            for up in [-0.15, 0.10].into_iter().take(if r.load > 0.6 { 2 } else { 1 }) {
+                let d = (c + Vec3::Y * up - o).normalize_or(dir);
+                if let Some((t, b, _, m)) = f.raycast(o, d, 4.0).filter(|_| f.alive) {
+                    out.ev.push(Ev::Sound(super::knock(m, false), o + d * t, 1.2));
+                    f.damage(b, o + d * t, dir, &crush(r.load), &mut self.rng, out);
+                }
             }
             if r.load > 0.45 && f.alive {
                 f.toss(dir * (3.5 + 4.0 * r.load) + Vec3::Y * (1.8 + 2.0 * r.load), &mut self.rng, out);

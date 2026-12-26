@@ -1,25 +1,25 @@
-//! Lo sporco steso nei nidi, le arterie dei telai, la luce malata delle stanze, e quella pulita che arriva dopo.
+//! Lo sporco steso nei nidi, le arterie delle gole, la luce malata delle stanze, e quella pulita che arriva dopo.
 use super::skin::Beam;
 use super::{Mats, View, mesh, style};
 use crate::sim::World as Sim;
-use crate::sim::loom::Weave;
 use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
+use crate::sim::throat::Phase;
 use crate::sim::voxel::{hash3, mat};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 /// Punti lungo il lato di una casella, e riquadri rifatti al massimo in un fotogramma.
-const FINE: usize = 3;
+const FINE: usize = 2;
 const BUDGET: usize = 10;
-/// Luci accese insieme: vanno alle stanze e ai telai più vicini a chi guarda.
-const LAMPS: usize = 26;
+/// Luci accese insieme: vanno alle stanze e alle gole più vicine a chi guarda.
+const LAMPS: usize = 30;
 /// Da qui una luce comincia a spegnersi con la distanza, e qui è spenta: ci pensa la nebbia.
-const DIM: (f32, f32) = (42.0, 60.0);
+const DIM: (f32, f32) = (56.0, 78.0);
 /// Colonne di luce pronte: più dei nidi di qualunque mondo.
 const COLUMNS: usize = 8;
 /// Mezza larghezza di un'arteria.
-const CORD: f32 = 0.42;
+const CORD: f32 = 0.75;
 
 /// Una delle luci, non legata a niente.
 #[derive(Component)]
@@ -36,7 +36,7 @@ pub struct Drawn {
     /// Di quale mondo.
     epoch: u32,
     tiles: Vec<Vec<(u32, Option<Entity>)>>,
-    /// Quali arterie passano per ogni riquadro, e quali telai erano vivi.
+    /// Quali arterie passano per ogni riquadro, e quali gole erano vive.
     cords: Vec<Vec<Vec<u8>>>,
     alive: Vec<Vec<bool>>,
     next: usize,
@@ -66,7 +66,7 @@ fn foul(sim: &Sim) -> Vec<&Nest> {
 /// Superficie di tutto il terreno.
 pub fn ground(sim: &Sim) -> Vec<Mesh> {
     let foul = foul(sim);
-    mesh::ground(440.0, &sim.soil, |p| {
+    mesh::ground(760.0, &sim.soil, |p| {
         // chiazze che si allungano in verticale, più fitte in basso
         let near = foul.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
         let q = vec2(p.x + p.z * 0.6, p.z - p.x * 0.6);
@@ -141,7 +141,8 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     // sulle pareti ne sale appena un orlo
     let steep = soil.slope(n.at + vec3(q.x, 0.0, q.y)).length();
     let v = v * (1.0 - (steep - 0.9) / 0.9).clamp(0.0, 1.0);
-    let mut h = v * (0.07 + 0.26 * lump) - 0.030 - vein * 0.025;
+    // il bordo dello sporco è dove finisce lo sporco: niente chiazzette che spuntano da uno strato sottile
+    let mut h = v * (0.07 + 0.26 * lump) - 0.030 * (1.0 - (v * 6.0).min(1.0)) - vein * 0.025 * v.min(0.5);
     // l'arteria sta sopra a tutto, tonda
     let round = tube * tube * (3.0 - 2.0 * tube);
     h += round * (0.24 + 0.05 * lump);
@@ -153,14 +154,38 @@ fn tile(nest: &Nest, mine: &[u8], soil: &Soil, k: usize) -> Option<Mesh> {
     let n = &nest.filth;
     let (x, z) = ((k % n.tiles * TILE) as i32, (k / n.tiles * TILE) as i32);
     let t = TILE as i32;
-    if mine.is_empty() && (-2..t + 2).all(|j| (-2..t + 2).all(|i| n.cell(x + i, z + j) <= 0.0)) {
-        return None;
-    }
+    let any = |f: &dyn Fn(i32, i32) -> bool| (-2..t + 2).any(|j| (-2..t + 2).any(|i| f(x + i, z + j)));
+    let dirty = !mine.is_empty() || any(&|x, z| n.cell(x, z) > 0.0);
     let step = CELL / FINE as f32;
     let from = vec2(x as f32, z as f32) * CELL;
-    mesh::sheet(TILE * FINE, [mat::FILTH, mat::VEIN], |x, z| {
-        skin(nest, mine, soil, from + vec2(x as f32, z as f32) * step)
-    })
+    let dirt = || {
+        mesh::sheet(TILE * FINE, [mat::FILTH, mat::VEIN], |x, z| {
+            skin(nest, mine, soil, from + vec2(x as f32, z as f32) * step)
+        })
+    };
+    let dirt = if dirty { dirt() } else { None };
+    // dove è passata la pulizia il pavimento resta chiaro e lucido
+    let floor = || {
+        mesh::sheet(TILE * FINE, [mat::WASHED; 2], |x, z| {
+            let q = from + vec2(x as f32, z as f32) * step;
+            let c = q / CELL - 0.5;
+            let (i, f) = (c.floor(), c - c.floor());
+            let g = |x: f32, y: f32| n.washed((i.x + x) as i32, (i.y + y) as i32) as i32 as f32;
+            let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
+            let h = if v > 0.4 { 0.018 } else { -0.01 };
+            (soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
+        })
+    };
+    let floor = if any(&|x, z| n.washed(x, z)) { floor() } else { None };
+    match (dirt, floor) {
+        (Some(mut a), Some(b)) => {
+            if let Err(e) = a.merge(&b) {
+                warn!("pavimento pulito: {e}");
+            }
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    }
 }
 
 /// Le arterie che toccano ogni riquadro.
@@ -193,9 +218,9 @@ fn cords(nest: &Nest) -> Vec<Vec<u8>> {
 fn squares(sim: &Sim) -> Vec<(usize, usize)> {
     sim.nests.iter().enumerate().flat_map(|(i, n)| (0..n.filth.revs.len()).map(move |k| (i, k))).collect()
 }
-/// Le arterie dei telai ancora in piedi.
+/// Le arterie delle gole ancora vive.
 fn live(n: &Nest, all: &[u8]) -> Vec<u8> {
-    all.iter().copied().filter(|&c| n.looms[c as usize].alive).collect()
+    all.iter().copied().filter(|&c| n.throats[c as usize].alive).collect()
 }
 /// Tutti i riquadri insieme, prima che si cominci a giocare.
 pub fn tiles(sim: &Sim) -> Vec<Option<Mesh>> {
@@ -237,7 +262,7 @@ fn dirt(
     }
     if drawn.tiles.is_empty() {
         drawn.cords = sim.nests.iter().map(cords).collect();
-        drawn.alive = sim.nests.iter().map(|n| n.looms.iter().map(|l| l.alive).collect()).collect();
+        drawn.alive = sim.nests.iter().map(|n| n.throats.iter().map(|l| l.alive).collect()).collect();
         drawn.next = 0;
         let made = baked.unwrap_or_else(|| tiles(sim));
         drawn.tiles = sim.nests.iter().map(|n| vec![(0, None); n.filth.revs.len()]).collect();
@@ -250,9 +275,9 @@ fn dirt(
         }
         return;
     }
-    // caduto un telaio, la sua arteria si affloscia
+    // morta una gola, la sua arteria si affloscia
     for (i, n) in sim.nests.iter().enumerate() {
-        for (c, l) in n.looms.iter().enumerate() {
+        for (c, l) in n.throats.iter().enumerate() {
             if drawn.alive[i][c] != l.alive {
                 drawn.alive[i][c] = l.alive;
                 for k in 0..drawn.cords[i].len() {
@@ -301,9 +326,10 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
         for (k, l) in n.lamps.iter().enumerate() {
             let (power, color) = match n.pure {
                 None => {
-                    // respira, e si spegne telaio dopo telaio
-                    let live =
-                        l.looms.iter().filter(|&&i| n.looms[i].alive).count() as f32 / l.looms.len().max(1) as f32;
+                    // respira, e si spegne gola dopo gola
+                    let live = l.throats.iter().filter(|&&i| n.throats[i].alive).count() as f32
+                        / l.throats.len().max(1) as f32;
+                    let live = if l.throats.is_empty() { 0.7 } else { live };
                     let beat = 0.8 + 0.2 * (t * 2.1 + k as f32 * 1.7).sin();
                     ((0.35 + 0.65 * live) * l.power * beat, Color::srgb(1.0, 0.38, 0.40))
                 }
@@ -315,11 +341,14 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
             out.push((l.at, l.far, power, color));
         }
         // chi sta per partorire si accende: è l'avviso
-        for l in n.looms.iter().filter(|l| l.awake && l.weave >= Weave::Shape) {
-            let ripe = l.weave == Weave::Ripe;
-            let beat = if ripe { 0.6 + 0.4 * (t * 15.0).sin() } else { 0.25 };
-            let at = l.center() + l.out * 0.9 * l.size;
-            out.push((at, 7.0, 0.16 * beat * l.size, Color::srgb(1.0, 0.45, 0.22)));
+        for l in n.throats.iter().filter(|l| l.alive && l.open() > 0.0) {
+            let beat = match l.phase {
+                Phase::Gape(..) => 1.0,
+                _ => l.open() * (0.7 + 0.3 * (t * 19.0).sin()),
+            };
+            // la luce viene da dentro il pozzo, e i petali la tagliano
+            let at = l.center() - l.gaze() * 0.35 * l.size;
+            out.push((at, 9.0, 0.42 * beat * l.size, Color::srgb(1.0, 0.42, 0.16)));
         }
     }
     out

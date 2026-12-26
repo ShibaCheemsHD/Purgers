@@ -10,12 +10,12 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 /// Lato di una casella e caselle per lato.
-const CELL: f32 = 0.5;
+const CELL: f32 = 1.0;
 const SIDE: usize = (HALF * 2.0 / CELL) as usize;
 /// Caselle guardate in un passo.
 const SLICE: usize = 5000;
 /// Oltre questa strada, in metri, non si cerca.
-const FAR: f32 = 110.0;
+const FAR: f32 = 400.0;
 /// Quanto pesa passare dove c'è una struttura, e buttarsi giù da una parete.
 const CROWD: f32 = 5.0;
 const JUMP: f32 = 3.0;
@@ -120,7 +120,7 @@ impl Paths {
             0.0
         } else if rise < -0.02 {
             JUMP * long
-        } else if rise < 0.12 && !self.steep[b] {
+        } else if rise < 0.22 && !self.steep[b] {
             // ai piedi di una parete
             0.2
         } else {

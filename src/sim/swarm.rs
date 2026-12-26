@@ -35,8 +35,6 @@ const GATHER: f32 = 2.6;
 const SEED: f32 = 0.35;
 /// Spezzato l'anello, secondi in cui il vortice si mangia tutto prima di scoppiare.
 const IMPLODE: f32 = 1.25;
-/// Raggio del cerchio attorno alla preda.
-const RING: f32 = 2.7;
 
 /// Punta `k` della stella. La linea `k` va dalla punta `k*2` alla `k*2+2`, come si disegna a mano.
 pub fn point(at: Vec3, yaw: f32, k: usize) -> Vec3 {
@@ -625,10 +623,14 @@ impl World {
     }
 
     pub(super) fn run_swarm(&mut self, out: &mut Out) {
-        self.surround();
+        self.herd(out);
         self.run_rite(out);
         self.run_portals(out);
         for i in 0..self.fleas.len() {
+            if self.asleep(&self.fleas[i].mind, self.fleas[i].pos) {
+                self.fleas[i].bodies_mut().for_each(|b| b.prev = b.pose);
+                continue;
+            }
             let who = self.nearest(self.fleas[i].pos);
             let target = self.players[who].pos;
             let rival = self.rival(self.fleas[i].id, self.fleas[i].pos);
@@ -640,7 +642,7 @@ impl World {
             }
             // tra dentro e fuori di una buca si passa dalla rampa
             let way = if rival.is_some() { target } else { self.paths.way(f.pos, target, who) };
-            if way != target && !matches!(f.goal, Goal::Stake(_)) {
+            if way != target && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
@@ -677,48 +679,10 @@ impl World {
         }
         let dead: Vec<u32> = self.fleas.iter().filter(|f| !f.alive).map(|f| f.id).collect();
         self.squashed += dead.len();
+        let fallen: Vec<Vec3> = self.fleas.iter().filter(|f| !f.alive).map(|f| f.pos).collect();
+        fallen.into_iter().for_each(|p| self.grieve(p, false));
         dead.into_iter().for_each(|id| self.alms(id, super::miracle::ALMS[1]));
         self.fleas.retain(|f| f.alive);
-    }
-
-    /// Dà a ognuna il suo posto attorno alla preda, e a qualcuna il turno di attaccare.
-    fn surround(&mut self) {
-        let busy = |id: u32, r: &Option<Rite>| r.as_ref().is_some_and(|r| r.seats.contains(&Some(id)));
-        for who in 0..self.players.len() {
-            let c = self.players[who].pos;
-            let mut free: Vec<usize> = (0..self.fleas.len())
-                .filter(|&i| self.nearest(self.fleas[i].pos) == who && !busy(self.fleas[i].id, &self.rite))
-                .collect();
-            free.sort_by(|&a, &b| self.fleas[a].slot.total_cmp(&self.fleas[b].slot));
-            let n = free.len();
-            let slots: Vec<f32> = free.iter().map(|&i| self.fleas[i].slot).collect();
-            let mut turns = (1 + n / 4).saturating_sub(free.iter().filter(|&&i| self.fleas[i].biting()).count());
-            for (k, &i) in free.iter().enumerate() {
-                // si allarga verso il vuoto più grande: così il cerchio si chiude da solo
-                let next = slots[(k + 1) % n] + if k + 1 == n { TAU } else { 0.0 };
-                let prev = slots[(k + n - 1) % n] - if k == 0 { TAU } else { 0.0 };
-                let f = &mut self.fleas[i];
-                f.slot += ((next + prev) * 0.5 - slots[k]) * 2.0 * DT + 0.22 * DT;
-                if f.slot > PI {
-                    f.slot -= TAU;
-                }
-                let d = flat(f.pos - c);
-                let r = RING + 0.45 * (f.seed * 5.0).sin();
-                // chi deve andare dall'altra parte ci gira attorno
-                let now = d.x.atan2(d.z);
-                let turn = super::wrap(f.slot - now);
-                let a = if d.length() < r + 2.0 { now + turn.clamp(-0.9, 0.9) } else { f.slot };
-                let spot = c + vec3(a.sin(), 0.0, a.cos()) * r;
-                if f.goal == Goal::Strike && f.cool > 0.0 || !matches!(f.goal, Goal::Strike) {
-                    f.goal = Goal::Ring(spot);
-                }
-                let ready = f.mode == Mode::Fight && f.cool <= 0.0 && d.length() < 3.4 && !f.airborne();
-                if turns > 0 && ready && f.legs() > 0 && f.goal != Goal::Strike {
-                    turns -= 1;
-                    f.goal = Goal::Strike;
-                }
-            }
-        }
     }
 
     /// Un posto libero per la stella: vicino ma non addosso a chi gioca, lontano dalle strutture.
@@ -741,11 +705,11 @@ impl World {
                 best = Some((far, at));
             }
         }
-        best.map(|b| b.1)
+        best.map(|b| self.soil.on(b.1))
     }
 
     fn run_rite(&mut self, out: &mut Out) {
-        let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() == 2;
+        let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() == 2 && f.mind.aware();
         let count = self.fleas.iter().filter(|f| able(f)).count();
         let Some(mut rite) = self.rite.take() else {
             let open = self.portals.iter().filter(|p| p.alive).count();
@@ -915,7 +879,7 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Splat, mid, 0.8));
             out.ev.push(Ev::Sound(Snd::Roar, mid, 0.4));
             if big {
-                let mut f = Flayed::new(flat(mid) + n * 0.2, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
+                let mut f = Flayed::new(self.soil.on(mid + n * 0.2), yaw, Mode::Fight, &mut self.ids, &mut self.rng);
                 f.burst_out(1.05, n * 5.0 + Vec3::Y * 2.0);
                 self.pack.push(f);
             }

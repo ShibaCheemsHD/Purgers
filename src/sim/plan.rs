@@ -1,11 +1,11 @@
-//! Le piante dei nidi: stanze, gallerie, rampe, volte, e dove stanno i telai.
+//! Le piante dei nidi: stanze, gallerie, rampe, volte, e dove si aprono le gole.
 //!
 //! Qui ci sono solo numeri. Le coordinate sono in metri dal centro del nido, con l'ingresso principale verso +y;
 //! `Plan::turn` le gira. Riempire le stanze è compito di `nest.rs`.
 use super::lair::Lid;
-use super::loom::{GREAT, PLAIN, SMALL};
 use super::nest::Kind;
 use super::soil::Dig;
+use super::throat::{GREAT, PLAIN, SMALL};
 use bevy::math::{Vec2, vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -38,8 +38,8 @@ pub struct Plan {
     pub rooms: Vec<Room>,
     pub ways: Vec<Way>,
     /// Stanza, angolo in gradi visto dal centro della stanza, taglia. Guardano verso il centro.
-    pub looms: Vec<(usize, f32, f32)>,
-    /// Telai messi a mano: dove, verso dove guardano, taglia.
+    pub throats: Vec<(usize, f32, f32)>,
+    /// Gole messe a mano: dove, verso dove guardano, taglia.
     pub free: Vec<(Vec2, Vec2, f32)>,
     /// Collinette: dove, quanto larghe, quanto alte.
     pub hills: Vec<(Vec2, f32, f32)>,
@@ -63,114 +63,125 @@ fn ramp(from: usize, x: f32, y: f32, wide: f32) -> Way {
 impl Kind {
     pub fn plan(self) -> Plan {
         match self {
-            // sette stanze in anello attorno a una caverna: largo novanta metri
+            // otto stanze attorno a una caverna: largo quasi trecento metri, una ventina di secondi solo per la sala
             Kind::Womb => Plan {
                 rooms: vec![
-                    under(0.0, 0.0, 10.0, 6.4, 6),
-                    room(-24.0, -7.0, 6.6, 4.6),
-                    room(-38.5, 6.0, 5.2, 2.7),
-                    under(-9.0, -20.0, 5.6, 5.0, 0),
-                    room(23.5, 6.0, 7.2, 4.6),
-                    under(39.0, -6.0, 5.6, 3.4, 0),
-                    room(3.0, 20.5, 5.4, 4.2),
+                    under(0.0, 0.0, 26.0, 11.5, 7),
+                    room(-61.0, -17.0, 17.0, 8.0),
+                    room(-95.0, 15.0, 14.0, 5.0),
+                    under(-24.0, -53.0, 14.0, 8.5, 3),
+                    room(60.0, 16.0, 18.0, 8.0),
+                    under(97.0, -15.0, 14.0, 6.0, 3),
+                    room(8.0, 53.0, 14.0, 6.5),
+                    room(31.0, -58.0, 15.0, 9.5),
                 ],
                 ways: vec![
-                    ramp(6, 6.0, 35.0, 4.6),
-                    way(0, 1, 4.4, true),
-                    way(1, 2, 4.0, false),
-                    way(1, 3, 3.8, true),
-                    way(3, 0, 4.0, true),
-                    way(0, 4, 4.4, true),
-                    way(4, 5, 4.0, false),
-                    way(0, 6, 4.4, false),
-                    way(6, 4, 3.8, false),
-                    ramp(2, -50.0, 14.0, 4.0),
-                    ramp(5, 51.5, -14.0, 4.0),
+                    ramp(6, 15.0, 94.0, 10.0),
+                    way(0, 1, 9.0, true),
+                    way(1, 2, 8.5, false),
+                    way(1, 3, 8.0, true),
+                    way(3, 0, 8.0, true),
+                    way(0, 4, 9.0, true),
+                    way(4, 5, 8.5, false),
+                    way(0, 6, 9.5, false),
+                    way(6, 4, 8.0, false),
+                    way(3, 7, 8.0, false),
+                    way(7, 0, 8.5, true),
+                    ramp(2, -124.0, 34.0, 9.0),
+                    ramp(5, 129.0, -34.0, 9.0),
                 ],
-                looms: vec![
+                throats: vec![
                     (0, 284.0, GREAT),
-                    (0, 333.0, PLAIN),
-                    (0, 140.0, PLAIN),
+                    (0, 205.0, PLAIN),
+                    (0, 118.0, PLAIN),
                     (0, 48.0, SMALL),
-                    (1, 232.0, PLAIN),
+                    (1, 232.0, GREAT),
                     (1, 76.0, SMALL),
                     (2, 230.0, PLAIN),
-                    (3, 270.0, PLAIN),
-                    (3, 345.0, SMALL),
-                    (4, 258.0, PLAIN),
+                    (3, 255.0, PLAIN),
+                    (4, 290.0, PLAIN),
                     (4, 72.0, PLAIN),
-                    (4, 18.0, SMALL),
-                    (5, 232.0, PLAIN),
-                    (5, 54.0, SMALL),
+                    (4, 345.0, SMALL),
+                    (5, 262.0, PLAIN),
                     (6, 172.0, SMALL),
+                    (7, 235.0, GREAT),
+                    (7, 330.0, SMALL),
                 ],
                 free: vec![],
-                hills: vec![],
+                hills: vec![
+                    (vec2(-42.0, 32.0), 19.0, 4.5),
+                    (vec2(84.0, 48.0), 15.0, 3.6),
+                    (vec2(-66.0, -52.0), 17.0, 4.0),
+                ],
                 spin: 0.0,
             },
-            // la carcassa di una bestia: cranio, navata di costole, due spiazzi con le guglie, la coda
+            // la carcassa di una bestia: cranio, navata di costole alte tredici metri, tre spiazzi, la coda
             Kind::Ossuary => Plan {
                 rooms: vec![
-                    room(0.0, -1.0, 10.0, 0.0),
-                    room(16.0, 3.0, 7.5, 0.0),
-                    room(-16.0, -4.0, 7.5, 0.0),
-                    room(-3.0, -21.0, 6.5, 0.0),
+                    room(0.0, -2.0, 23.0, 0.0),
+                    room(40.0, 8.0, 17.0, 0.0),
+                    room(-40.0, -10.0, 17.0, 0.0),
+                    room(-8.0, -52.0, 16.0, 0.0),
                 ],
                 ways: vec![
-                    Way { from: 0, to: End::Out(vec2(0.0, 20.0)), wide: 4.0, lid: false },
-                    way(0, 1, 4.0, false),
-                    way(0, 2, 4.0, false),
-                    way(0, 3, 4.0, false),
+                    Way { from: 0, to: End::Out(vec2(0.0, 48.0)), wide: 9.0, lid: false },
+                    way(0, 1, 9.0, false),
+                    way(0, 2, 9.0, false),
+                    way(0, 3, 9.0, false),
                 ],
-                looms: vec![
+                throats: vec![
                     (1, 55.0, PLAIN),
                     (1, 300.0, SMALL),
                     (2, 125.0, PLAIN),
-                    (2, 245.0, PLAIN),
+                    (2, 245.0, GREAT),
                     (3, 200.0, PLAIN),
                     (3, 320.0, SMALL),
                 ],
                 free: vec![
-                    (vec2(0.0, -10.0), vec2(0.0, 1.0), GREAT),
-                    (vec2(-2.3, 3.0), vec2(1.0, 0.0), SMALL),
-                    (vec2(2.3, -2.5), vec2(-1.0, 0.0), SMALL),
+                    (vec2(0.0, -25.0), vec2(0.0, 1.0), GREAT),
+                    (vec2(-15.5, 11.0), vec2(1.0, 0.3), SMALL),
+                    (vec2(15.5, -7.0), vec2(-1.0, 0.2), SMALL),
                 ],
                 hills: vec![
-                    (vec2(0.0, -2.0), 34.0, 1.7),
-                    (vec2(24.0, -7.0), 5.0, 2.0),
-                    (vec2(-24.0, 5.0), 5.5, 2.3),
-                    (vec2(-10.0, 13.0), 4.2, 1.5),
-                    (vec2(11.0, -13.5), 4.6, 1.8),
-                    (vec2(12.0, 15.0), 4.0, 1.3),
+                    (vec2(0.0, -4.0), 76.0, 3.4),
+                    (vec2(62.0, -18.0), 13.0, 4.2),
+                    (vec2(-62.0, 13.0), 14.0, 4.8),
+                    (vec2(-27.0, 34.0), 11.0, 3.2),
+                    (vec2(29.0, -36.0), 12.0, 3.8),
+                    (vec2(31.0, 38.0), 10.0, 2.8),
                 ],
                 spin: 0.0,
             },
-            // una caverna sola molto grande, con due stanze di lato
+            // una caverna sola molto grande, con due stanze di lato e un pozzo in fondo
             Kind::Crypt => Plan {
                 rooms: vec![
-                    under(0.0, 0.0, 11.0, 6.0, 6),
-                    under(-19.0, -7.5, 5.8, 4.6, 0),
-                    room(16.0, -13.0, 6.4, 4.6),
+                    under(0.0, 0.0, 27.0, 12.0, 8),
+                    under(-59.0, -22.0, 15.0, 9.0, 3),
+                    room(49.0, -38.0, 17.0, 9.0),
+                    room(-29.0, -63.0, 14.0, 10.5),
                 ],
                 ways: vec![
-                    ramp(0, 0.0, 25.0, 4.8),
-                    way(0, 1, 4.0, true),
-                    way(0, 2, 4.0, false),
-                    ramp(2, 26.0, -24.5, 4.0),
+                    ramp(0, 0.0, 66.0, 10.5),
+                    way(0, 1, 8.5, true),
+                    way(0, 2, 9.0, false),
+                    way(1, 3, 8.0, false),
+                    way(3, 0, 8.0, true),
+                    ramp(2, 79.0, -70.0, 9.0),
                 ],
-                looms: vec![
-                    (0, 262.0, GREAT),
-                    (0, 165.0, PLAIN),
+                throats: vec![
+                    (0, 285.0, GREAT),
+                    (0, 175.0, PLAIN),
                     (0, 5.0, PLAIN),
                     (0, 128.0, SMALL),
                     (0, 50.0, SMALL),
-                    (1, 215.0, PLAIN),
+                    (1, 225.0, PLAIN),
                     (1, 110.0, SMALL),
-                    (2, 235.0, PLAIN),
+                    (2, 235.0, GREAT),
                     (2, 45.0, SMALL),
+                    (3, 260.0, PLAIN),
                 ],
                 free: vec![],
-                hills: vec![],
+                hills: vec![(vec2(38.0, 26.0), 17.0, 4.2), (vec2(-42.0, 24.0), 15.0, 3.4)],
                 spin: 0.0,
             },
         }
@@ -193,19 +204,19 @@ impl Plan {
                 *p = q.rotate(*p);
             }
         }
-        self.looms.iter_mut().for_each(|l| l.1 += by);
+        self.throats.iter_mut().for_each(|l| l.1 += by);
         self.free.iter_mut().for_each(|l| (l.0, l.1) = (q.rotate(l.0), q.rotate(l.1)));
         self.hills.iter_mut().for_each(|h| h.0 = q.rotate(h.0));
         self
     }
-    pub fn loom(&self, (k, a, size): (usize, f32, f32)) -> (Vec2, Vec2, f32) {
+    pub fn throat(&self, (k, a, size): (usize, f32, f32)) -> (Vec2, Vec2, f32) {
         let r = &self.rooms[k];
-        // le ossa stanno a un passo dalla parete
-        let far = r.r - if r.deep > 0.0 { 1.25 + 0.75 * size } else { 1.4 };
+        // il cono si addossa alla parete
+        let far = r.r - if r.deep > 0.0 { 0.6 + 1.9 * size } else { 1.4 };
         (r.at + unit(a) * far, -unit(a), size)
     }
-    pub fn all_looms(&self) -> Vec<(Vec2, Vec2, f32)> {
-        self.free.iter().copied().chain(self.looms.iter().map(|l| self.loom(*l))).collect()
+    pub fn all_throats(&self) -> Vec<(Vec2, Vec2, f32)> {
+        self.free.iter().copied().chain(self.throats.iter().map(|l| self.throat(*l))).collect()
     }
     /// I due capi di una galleria, sul bordo delle stanze, e quanto sono profondi.
     pub fn span(&self, w: &Way) -> (Vec2, Vec2, (f32, f32)) {
@@ -217,13 +228,21 @@ impl Plan {
         let d = (to - a.at).normalize();
         (a.at + d * (a.r - 1.0), to - d * (r - 1.0), (a.deep, deep))
     }
+    /// Lo scavo di una galleria: entra nelle stanze oltre i loro lobi, se no resterebbe un muro in mezzo.
+    fn way(&self, w: &Way) -> Dig {
+        let (a, b, deep) = self.span(w);
+        let d = (b - a).normalize();
+        let more = |k: usize| 0.5 + 0.13 * self.rooms[k].r;
+        let end = if let End::In(k) = w.to { more(k) } else { 0.0 };
+        Dig::Way { a: a - d * more(w.from), b: b + d * end, deep, wide: w.wide }
+    }
     /// Gli scavi, nell'ordine stanze poi gallerie, e se restano scoperti. Coordinate del mondo.
     pub fn digs(&self, at: Vec2) -> Vec<(Dig, bool)> {
         let rooms = self.rooms.iter().filter(|r| r.deep > 0.0);
         let rooms = rooms.map(|r| (Dig::Room { at: at + r.at, r: r.r, deep: r.deep }, r.lid.is_none()));
         let ways = self.ways.iter().filter(|w| self.rooms[w.from].deep > 0.0).map(|w| {
-            let (a, b, deep) = self.span(w);
-            (Dig::Way { a: at + a, b: at + b, deep, wide: w.wide }, !w.lid)
+            let Dig::Way { a, b, deep, wide } = self.way(w) else { unreachable!() };
+            (Dig::Way { a: at + a, b: at + b, deep, wide }, !w.lid)
         });
         rooms.chain(ways).collect()
     }
@@ -235,28 +254,29 @@ impl Plan {
             // le colonne a metà raggio, sfalsate rispetto alle gallerie
             let ring = (0..n).map(|i| {
                 let a = 25.0 + 360.0 * i as f32 / n as f32 + 9.0 * (i as f32 * 2.1).sin();
-                unit(a) * r.r * (0.50 + 0.06 * (i as f32 * 1.7).cos())
+                unit(a) * r.r * (0.56 + 0.04 * (i as f32 * 1.7).cos())
             });
             let hole = |a: f32, far: f32, w: f32| (unit(a) * r.r * far, w);
-            let holes = if n > 0 {
-                vec![hole(200.0, 0.16, 0.95), hole(100.0, 0.78, 0.6), hole(320.0, 0.76, 0.7)]
+            let holes = if n > 4 {
+                // il cielo entra dal mezzo, e da due crolli più piccoli
+                vec![hole(200.0, 0.06, 0.27 * r.r), hole(100.0, 0.80, 1.5), hole(320.0, 0.78, 1.9)]
             } else {
-                vec![hole(70.0 + 50.0 * k as f32, 0.30, 0.6)]
+                vec![hole(70.0 + 50.0 * k as f32, 0.12, 0.20 * r.r)]
             };
             let lid =
-                Lid { long: 0.0, wide: r.r * 1.08 + 1.3, deep: r.deep, posts: ring.collect(), holes, seed: k as u32 };
+                Lid { long: 0.0, wide: r.r * 1.08 + 1.8, deep: r.deep, posts: ring.collect(), holes, seed: k as u32 };
             out.push((r.at, -self.spin, lid));
         }
         for (k, w) in self.ways.iter().enumerate().filter(|w| w.1.lid) {
             let (a, b, _) = self.span(w);
             let (long, d) = (a.distance(b) * 0.5, (b - a).normalize());
-            let wide = w.wide * 0.5 + 2.0;
+            let wide = w.wide * 0.5 + 2.6;
             let lid = Lid {
                 long: (long - wide * 0.35).max(0.5),
                 wide,
                 deep: 0.0,
                 posts: vec![],
-                holes: if long > 4.5 { vec![(vec2(long * 0.35, 0.3), 0.5)] } else { vec![] },
+                holes: if long > 6.0 { vec![(vec2(long * 0.35, 0.6), 1.1)] } else { vec![] },
                 seed: 20 + k as u32,
             };
             out.push(((a + b) * 0.5, -d.y.atan2(d.x), lid));
@@ -273,8 +293,7 @@ impl Plan {
             }
         }
         for w in &self.ways {
-            let (a, b, deep) = self.span(w);
-            let (d, _) = Dig::Way { a, b, deep, wide: w.wide }.inside(p);
+            let (d, _) = self.way(w).inside(p);
             if d > best.0 {
                 best = (d, false);
             }

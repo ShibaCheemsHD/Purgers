@@ -3,7 +3,7 @@ use super::motion::{blend, span};
 use super::skin::{Plain, veil};
 use super::{Look, View};
 use crate::sim::Arm;
-use crate::sim::arms::{BITE, CHARGE, DRUM, EDGE, Kit, LUNGE, REFILL, RELOAD, SWING};
+use crate::sim::arms::{ARC, BITE, CHARGE, DRUM, Kit, LUNGE, REFILL, RELOAD, Swing};
 use crate::sim::model::{add, both, bx, cap, disc, groove, hoop, tube};
 use crate::sim::voxel::{Grid, mat};
 use bevy::asset::RenderAssetUsages;
@@ -139,7 +139,8 @@ fn wheel(p: Vec3) -> Shape {
     add(o, mat::STEEL, cap(p, VALVE + Vec3::Z * 0.040, VALVE + Vec3::Z * 0.040 + SPOKE * 0.026, 0.011, 0.013))
 }
 fn needle(p: Vec3) -> Shape {
-    let o = add((mat::AIR, 9.0), mat::DARK, cap(p, DIAL + Vec3::Z * 0.027, DIAL + vec3(0.0, 0.029, 0.027), 0.006, 0.004));
+    let o =
+        add((mat::AIR, 9.0), mat::DARK, cap(p, DIAL + Vec3::Z * 0.027, DIAL + vec3(0.0, 0.029, 0.027), 0.006, 0.004));
     add(o, mat::STEEL, p.distance(DIAL + Vec3::Z * 0.029) - 0.009)
 }
 /// La maniglia di fianco, che scorre sulla rotaia: ci si porta il peso, e fa da pompa.
@@ -196,7 +197,8 @@ fn chambers(p: Vec3) -> Shape {
     let n = DRUM as f32;
     let holes = bolts(p.with_z(0.0), Vec3::new(0.0, c.y, 0.0), 0.050, n, 0.0125);
     let flute = 0.010 * ((p.y - c.y).atan2(p.x) * n + 3.14).cos().max(0.0).powi(2);
-    let o = add((mat::AIR, 9.0), mat::SUIT, both(drum(p, c, 0.077 - flute, 0.060), -holes.max(-(p.z - c.z).abs() + 0.046)));
+    let o =
+        add((mat::AIR, 9.0), mat::SUIT, both(drum(p, c, 0.077 - flute, 0.060), -holes.max(-(p.z - c.z).abs() + 0.046)));
     // una tacca chiara: senza, da fermo non si capisce che ha girato
     let o = add(o, mat::STRIPE, p.distance(c + vec3(0.0, 0.070, 0.030)) - 0.011);
     add(o, mat::STEEL, drum(p, c, 0.020, 0.066))
@@ -360,15 +362,8 @@ fn hill(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
 pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     let mut parts = [Transform::IDENTITY; PARTS];
     let grip = grips(arm)[1];
-    let still = Moves {
-        gun: Transform::IDENTITY,
-        left: (grip, 0.0),
-        belt: 0.0,
-        fed: false,
-        look: 0.0,
-        parts,
-        load: 0.0,
-    };
+    let still =
+        Moves { gun: Transform::IDENTITY, left: (grip, 0.0), belt: 0.0, fed: false, look: 0.0, parts, load: 0.0 };
     match arm {
         Arm::Scraper => still,
         Arm::Punch => {
@@ -382,7 +377,8 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let shut = hill(u, 0.08, 0.17, 0.80, 0.85);
             let used = if u > 0.0 { DRUM as f32 } else { (DRUM - k.drum) as f32 - 1.0 + span(since, 0.04, 0.15) };
             let whirl = 1.0 - (1.0 - ((u - 0.62) / 0.24).clamp(0.0, 1.0)).powi(2);
-            let turn = about(DRUMS, Quat::from_rotation_z(-used.max(0.0) * NOTCH - whirl * std::f32::consts::TAU * 2.0));
+            let turn =
+                about(DRUMS, Quat::from_rotation_z(-used.max(0.0) * NOTCH - whirl * std::f32::consts::TAU * 2.0));
             parts[2] = about(HINGE, Quat::from_rotation_z(shut * 1.95)) * turn;
             // la canna si alza e i bossoli cadono; poi giù, la mano porta il caricatore dalla cintura
             let up = hill(u, 0.03, 0.17, 0.30, 0.42);
@@ -395,19 +391,28 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let seat = parts[2].transform_point(DRUMS + Vec3::Z * 0.085);
             let y = vec3(-0.55, -0.50, 0.67).normalize();
             let x = y.cross(Vec3::Z).normalize();
-            let hand = Transform::from_translation(seat + vec3(0.0, 0.0, 0.095 * (1.0 - push)) + vec3(-0.03, -0.02, 0.0) * span(u, 0.60, 0.66))
-                .with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))));
+            let hand = Transform::from_translation(
+                seat + vec3(0.0, 0.0, 0.095 * (1.0 - push)) + vec3(-0.03, -0.02, 0.0) * span(u, 0.60, 0.66),
+            )
+            .with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))));
             let shown = u > 0.24 && u < 0.60;
-            parts[4] = Transform::from_translation(seat + Vec3::Z * 0.095 * (1.0 - push))
-                .with_scale(if shown { Vec3::ONE } else { Vec3::ZERO });
+            parts[4] = Transform::from_translation(seat + Vec3::Z * 0.095 * (1.0 - push)).with_scale(if shown {
+                Vec3::ONE
+            } else {
+                Vec3::ZERO
+            });
             Moves {
-                gun: Transform::from_translation(vec3(-0.10 * flat - 0.05 * up, 0.02 * up - 0.02 * flick, 0.10 * up + 0.12 * flat))
-                    .with_rotation(Quat::from_euler(
-                        EulerRot::YXZ,
-                        -0.30 * up - 0.42 * flat,
-                        0.95 * up + 0.22 * flat,
-                        0.25 * up - 0.12 * flat - 0.75 * flick,
-                    )),
+                gun: Transform::from_translation(vec3(
+                    -0.10 * flat - 0.05 * up,
+                    0.02 * up - 0.02 * flick,
+                    0.10 * up + 0.12 * flat,
+                ))
+                .with_rotation(Quat::from_euler(
+                    EulerRot::YXZ,
+                    -0.30 * up - 0.42 * flat,
+                    0.95 * up + 0.22 * flat,
+                    0.25 * up - 0.12 * flat - 0.75 * flick,
+                )),
                 left: (hand, feed),
                 belt,
                 fed: shown && feed < 0.9,
@@ -438,7 +443,8 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             parts[3] = about(DIAL, Quat::from_rotation_z(2.2 - 4.4 * press.min(1.0) + shiver));
             let stroke = hill(u, 0.66, 0.72, 0.74, 0.80) + hill(u, 0.80, 0.86, 0.88, 0.95);
             parts[4].translation.z = stroke * 0.075;
-            let pumped = Transform::from_translation(grip.translation + parts[4].translation).with_rotation(grip.rotation);
+            let pumped =
+                Transform::from_translation(grip.translation + parts[4].translation).with_rotation(grip.rotation);
             let steam = open.min(1.0) * hold * (now * 47.0).sin() * 0.008;
             Moves {
                 gun: Transform::from_translation(vec3(0.02 * hold, 0.02 * hold + steam, 0.03 * hold + stroke * 0.012))
@@ -470,6 +476,9 @@ pub struct Stance {
     pub bow: f32,
     /// Affondo: positivo col piede sinistro avanti.
     pub lunge: f32,
+    /// 1 = anche la sinistra sul manico, con le mani davanti al petto; `high` quanto sono alzate, in metri.
+    pub both: f32,
+    pub high: f32,
 }
 impl Stance {
     fn to(self, b: Stance, k: f32) -> Stance {
@@ -482,6 +491,8 @@ impl Stance {
             dip: m(self.dip, b.dip),
             bow: m(self.bow, b.bow),
             lunge: m(self.lunge, b.lunge),
+            both: m(self.both, b.both),
+            high: m(self.high, b.high),
         }
     }
 }
@@ -490,14 +501,39 @@ impl Stance {
 pub fn stance(k: &Kit, pitch: f32) -> Stance {
     let rest = Stance { turn: 0.10, lift: 1.02, twist: -0.12, ..default() };
     let flat = 1.32 + pitch;
-    let cocked = Stance { turn: 0.55, lift: 1.62 + pitch, back: 0.30, twist: -0.62, dip: 0.10, bow: 0.02, lunge: -0.5 };
+    let cocked = Stance {
+        turn: 0.55,
+        lift: 1.62 + pitch,
+        back: 0.30,
+        twist: -0.62,
+        dip: 0.10,
+        bow: 0.02,
+        lunge: -0.5,
+        ..default()
+    };
     match &k.swing {
         Some(s) if s.heavy => {
             // affondo, la lama morde, poi strappo verso l'alto
-            let hit =
-                Stance { turn: -0.25, lift: 1.50 + pitch, back: -0.34, twist: 0.35, dip: 0.13, bow: 0.22, lunge: 1.0 };
+            let hit = Stance {
+                turn: -0.25,
+                lift: 1.50 + pitch,
+                back: -0.34,
+                twist: 0.35,
+                dip: 0.13,
+                bow: 0.22,
+                lunge: 1.0,
+                ..default()
+            };
             let pull = if s.caught {
-                Stance { lift: 2.25 + pitch * 0.5, back: 0.10, twist: -0.05, dip: 0.02, bow: -0.16, lunge: 0.7, ..default() }
+                Stance {
+                    lift: 2.25 + pitch * 0.5,
+                    back: 0.10,
+                    twist: -0.05,
+                    dip: 0.02,
+                    bow: -0.16,
+                    lunge: 0.7,
+                    ..default()
+                }
             } else {
                 // a vuoto il peso lo trascina avanti
                 Stance { lift: 1.30 + pitch, back: -0.40, twist: 0.55, dip: 0.17, bow: 0.34, ..hit }
@@ -515,25 +551,86 @@ pub fn stance(k: &Kit, pitch: f32) -> Stance {
             }
         }
         Some(s) => {
-            // verso destra gira quasi tutto il busto, verso sinistra anche il braccio: in tutto 1,25 per parte
-            let at = |d: f32| if d < 0.0 { (-0.30, -0.95) } else { (0.45, 0.80) };
-            let (from, to) = (at(-s.side), at(s.side));
-            let d = s.side;
-            let a = Stance { turn: from.0, twist: from.1, lift: flat + 0.06, back: 0.05, dip: 0.07, bow: 0.02, lunge: -0.45 * d };
-            let b = Stance { turn: to.0, twist: to.1, lift: flat - 0.04, back: -0.12, dip: 0.12, bow: 0.13, lunge: 0.6 * d };
-            let over = Stance { turn: to.0 * 1.1, twist: to.1 * 1.18, lift: flat - 0.16, dip: 0.14, bow: 0.17, ..b };
+            let (cut, beat) = (s.beat().edge, s.beat());
+            let base = Stance { both: 1.0, ..default() };
+            // caricata, fine del taglio, dove lo porta il peso: la falciata scende da destra, il rovescio risale da
+            // sinistra, la calata viene giù da sopra la testa
+            let (from, a, b, over) = match s.step {
+                0 => {
+                    let b =
+                        Stance { turn: 0.45, twist: 0.80, lift: flat - 0.12, dip: 0.13, bow: 0.15, lunge: 0.6, ..base };
+                    let a = Stance {
+                        turn: -0.30,
+                        twist: -0.95,
+                        lift: flat + 0.24,
+                        dip: 0.07,
+                        bow: -0.02,
+                        lunge: -0.45,
+                        ..base
+                    };
+                    (rest, a, b, Stance { twist: 0.92, lift: flat - 0.22, dip: 0.15, ..b })
+                }
+                1 => {
+                    let a = Stance {
+                        turn: 0.45,
+                        twist: 0.80,
+                        lift: flat - 0.20,
+                        dip: 0.15,
+                        bow: 0.14,
+                        lunge: 0.45,
+                        ..base
+                    };
+                    let b = Stance {
+                        turn: -0.30,
+                        twist: -0.95,
+                        lift: flat + 0.22,
+                        dip: 0.06,
+                        bow: 0.03,
+                        lunge: -0.6,
+                        ..base
+                    };
+                    (
+                        Stance { twist: 0.6, lift: flat - 0.2, ..a },
+                        a,
+                        b,
+                        Stance { twist: -1.02, lift: flat + 0.32, ..b },
+                    )
+                }
+                _ => {
+                    let a = Stance { lift: 3.05, high: 0.42, twist: -0.12, dip: 0.0, bow: -0.20, lunge: -0.5, ..base };
+                    let b = Stance { lift: 0.98, high: -0.06, twist: 0.10, dip: 0.20, bow: 0.42, lunge: 1.0, ..base };
+                    (Stance { twist: -0.7, lift: flat + 0.2, ..base }, a, b, Stance { dip: 0.23, bow: 0.46, ..b })
+                }
+            };
             let t = s.t;
-            if t < EDGE.0 {
-                rest.to(a, span(t, 0.0, EDGE.0 * 0.85))
-            } else if t < EDGE.1 {
-                // il taglio va a velocità costante: la lama disegnata è dove la simulazione colpisce
-                a.to(b, (t - EDGE.0) / (EDGE.1 - EDGE.0))
-            } else if t < EDGE.1 + 0.08 {
-                let u = (t - EDGE.1) / 0.08;
+            if t < cut.0 {
+                from.to(a, span(t, 0.0, cut.0 * 0.85))
+            } else if t < cut.1 {
+                // il taglio va a velocità costante: la lama disegnata è dove la simulazione colpisce. La calata accelera
+                a.to(b, if s.step == 2 { s.cut() * s.cut() } else { s.cut() })
+            } else if t < cut.1 + 0.08 {
+                let u = (t - cut.1) / 0.08;
                 b.to(over, 1.0 - (1.0 - u) * (1.0 - u))
             } else {
-                over.to(rest, span(t, EDGE.1 + 0.10, SWING))
+                over.to(rest, span(t, cut.1 + if s.step == 2 { 0.22 } else { 0.10 }, beat.long))
             }
+        }
+        None if k.push.is_some() => {
+            // tutto il peso sul manico, la lama che trema sul pavimento; il rotolo pieno lo piega di più
+            let p = k.push.as_ref().unwrap();
+            let low = Stance {
+                lift: 0.98,
+                high: -0.05,
+                dip: 0.14 + 0.05 * p.load,
+                bow: 0.26 + 0.14 * p.load,
+                lunge: 0.4,
+                both: 1.0,
+                ..default()
+            };
+            let mut c = rest.to(low, span(p.t, 0.0, 0.14));
+            c.lift += (p.t * 61.0).sin() * 0.008;
+            c.twist += (p.t * 47.0).sin() * 0.006;
+            c
         }
         None if k.charge > 0.0 => {
             let mut c = rest.to(cocked, span(k.charge, 0.0, CHARGE));
@@ -595,18 +692,28 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: Res
 pub fn trail(view: Res<View>, look: Res<Look>, t: Single<(&mut Transform, &mut Visibility), With<Trail>>) {
     let (mut t, mut v) = t.into_inner();
     let p = &view.sim.players[0];
-    let live = p.kit.swing.as_ref().filter(|s| !s.heavy && (EDGE.0 + 0.02..EDGE.1 + 0.06).contains(&s.t));
+    let fade = |s: &Swing| 1.0 - (s.t - s.beat().edge.1) / 0.07;
+    let live = p.kit.swing.as_ref().filter(|s| !s.heavy && s.cut() > 0.06 && fade(s) > 0.0);
     *v = if live.is_some() { Visibility::Visible } else { Visibility::Hidden };
     let Some(s) = live else { return };
-    let u = ((s.t - EDGE.0) / (EDGE.1 - EDGE.0)).min(1.0);
-    let a = s.side * 1.25 * (1.0 - 2.0 * u);
-    let fade = 1.0 - ((s.t - EDGE.1) / 0.06).clamp(0.0, 1.0);
+    let (u, wide) = (s.cut(), 0.9 + 0.1 * fade(s).min(1.0));
+    let turn = Quat::from_rotation_y(look.yaw);
     t.translation = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.05;
-    // la scia sta sul piano in cui si guarda; dall'altro lato è la stessa, ribaltata
-    t.rotation = Quat::from_rotation_y(look.yaw)
+    if s.step == 2 {
+        // sta in piedi: la testa scende con la lama, la coda resta in alto
+        t.translation.y += 0.30;
+        t.rotation =
+            turn * Quat::from_rotation_x(1.5 - 2.15 * u * u) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        t.scale = Vec3::splat(wide * 0.86);
+        return;
+    }
+    // sta sul piano in cui si guarda, inclinata come il colpo; dall'altro lato è la stessa, ribaltata
+    let a = s.side * ARC * (1.0 - 2.0 * u);
+    t.rotation = turn
         * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
+        * Quat::from_rotation_z(-0.14)
         * Quat::from_rotation_y(-a);
-    t.scale = vec3(s.side, 1.0, 1.0) * (0.9 + 0.1 * fade);
+    t.scale = vec3(s.side, 1.0, 1.0) * wide;
 }
 
 #[test]

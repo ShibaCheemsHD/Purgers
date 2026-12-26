@@ -357,7 +357,7 @@ impl Gait {
         // 1 = arma abbassata al fianco, a metà del cambio
         let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
         let blade = shown == Arm::Scraper;
-        let work = k.reload > 0.0 || k.swing.is_some() || k.charge > 0.0;
+        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.charge > 0.0;
         let up = if p.air > 0.09 { 1.0 } else { 0.0 };
         let fall = self.fall;
         self.air += (up - self.air) * ease(12.0);
@@ -372,8 +372,23 @@ impl Gait {
         let aiming = p.aim || p.since_shot < 1.5 || k.press > 0.5 || work;
         let sprint = sp > (WALK + RUN) * 0.5 && !aiming;
         self.run += (sprint as i32 as f32 - self.run) * ease(6.0);
-        let want = if aiming { 1.0 } else if sprint { 0.0 } else if blade { 1.0 } else { 0.35 };
-        self.ready += (want - self.ready) * ease(if shot { 40.0 } else if want > self.ready { 13.0 } else { 4.5 });
+        let want = if aiming {
+            1.0
+        } else if sprint {
+            0.0
+        } else if blade {
+            1.0
+        } else {
+            0.35
+        };
+        self.ready += (want - self.ready)
+            * ease(if shot {
+                40.0
+            } else if want > self.ready {
+                13.0
+            } else {
+                4.5
+            });
         let (ready, run) = (self.ready, self.run);
         let calm = sp < 0.2 && up == 0.0 && spin.abs() < 0.002 && !aiming && p.halo.open.is_none() && self.swap > 1.0;
         self.idle = if calm { self.idle + dt } else { 0.0 };
@@ -413,7 +428,12 @@ impl Gait {
         // ---- molle del busto
         let hard = push.with_y(0.0).clamp_length_max(1.5);
         self.lean.v += vec2(hard.z, -hard.x) * 0.55;
-        let lean = self.lean.to(vec2(slow.z * mix(0.022, 0.034, run), -slow.x * 0.024 + spin / dt * 0.010 * run), 60.0, 10.0, dt);
+        let lean = self.lean.to(
+            vec2(slow.z * mix(0.022, 0.034, run), -slow.x * 0.024 + spin / dt * 0.010 * run),
+            60.0,
+            10.0,
+            dt,
+        );
         let squash = self.squash.to(0.0, 150.0, 15.0, dt).clamp(-0.20, 0.06);
         let flinch = self.flinch.to(Vec2::ZERO, 110.0, 12.0, dt).clamp(Vec2::splat(-0.45), Vec2::splat(0.45));
         if shot && !blade {
@@ -435,8 +455,12 @@ impl Gait {
         let stance = if blade { stance } else { tools::Stance::default() };
 
         // ---- gambe
-        let dip = 0.045 + go * 0.105 * cover * cover - squash + duck + stance.dip * (1.0 - air) + beat * 0.03
-            + 0.008 * (1.0 - breath) * (1.0 - go) + quirk(1) * 0.02;
+        let dip = 0.045 + go * 0.105 * cover * cover - squash
+            + duck
+            + stance.dip * (1.0 - air)
+            + beat * 0.03
+            + 0.008 * (1.0 - breath) * (1.0 - go)
+            + quirk(1) * 0.02;
         let root = Quat::from_rotation_y(c.yaw);
         let lunge = stance.lunge;
         let ground = |at: Vec3| {
@@ -529,7 +553,9 @@ impl Gait {
             face,
             // guardando in alto o in basso si piega anche il busto, non solo le braccia
             -0.07 + c.pitch * NOD + lean.x + flinch.y * 0.5 + kick * 0.045 - stance.bow - beat * 0.22 - duck * 1.1
-                + squash * 0.9 + breath * 0.012 * (1.0 - go) - quirk(0) * 0.05,
+                + squash * 0.9
+                + breath * 0.012 * (1.0 - go)
+                - quirk(0) * 0.05,
             lean.y - sway * 0.045 - flinch.x * 0.5 + quirk(1) * (now * 17.0).sin() * 0.05,
         ));
 
@@ -544,11 +570,14 @@ impl Gait {
             Transform::from_translation(at).with_rotation(turn(yaw, pitch, roll))
         };
         let swing = wave(phase) * go;
-        let aim = Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch + kick * 0.09) * Quat::from_rotation_z(lag.z);
+        let aim =
+            Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch + kick * 0.09) * Quat::from_rotation_z(lag.z);
         let mut gun = if blade {
             // la impugna in fondo, con la destra: è lei che decide dove sta l'arma
             let r = chest.rotation * turn(stance.turn, stance.lift, 0.0) * Quat::from_rotation_x(-FRAC_PI_2);
             let hand = vec3(0.50 - stance.turn * 0.30, 0.10, -0.36 + stance.back * 0.6);
+            // con due mani il manico sta davanti al petto
+            let hand = hand.lerp(vec3(0.10, 0.24 + stance.high, -0.52), stance.both);
             let at = chest.transform_point(hand) - r * tools::grips(Arm::Scraper)[0].translation;
             let held = Transform::from_translation(at).with_rotation(r);
             // in corsa la lama striscia dietro, di taglio; per arrivarci passa in fuori, non attraverso il corpo
@@ -558,14 +587,16 @@ impl Gait {
             if e < 0.5 { blend(held, mid, span(e, 0.0, 0.5)) } else { blend(mid, drag, span(e, 0.5, 1.0)) }
         } else {
             let (hip, off, low) = if shown == Arm::Punch {
-                let low = hold(vec3(0.50, -0.20 + 0.03 * swing.abs(), -0.14 - 0.16 * swing), 0.05, -0.75 + 0.25 * swing, 0.0);
+                let low =
+                    hold(vec3(0.50, -0.20 + 0.03 * swing.abs(), -0.14 - 0.16 * swing), 0.05, -0.75 + 0.25 * swing, 0.0);
                 (vec3(0.34, 1.40, -0.10), vec3(0.0, -0.03, -0.60), low)
             } else {
                 // di traverso davanti alla pancia, la canna in basso a sinistra
                 let low = hold(vec3(0.20, 0.0, -0.52), 0.80 + 0.08 * swing, -0.36 + 0.05 * swing.abs(), -0.12);
                 (vec3(0.24, 1.22, -0.26), vec3(0.0, -0.05, -0.26), low)
             };
-            let high = Transform::from_translation(hip - Vec3::Y * (dip * 0.7 - bounce * 0.7) + aim * off).with_rotation(aim);
+            let high =
+                Transform::from_translation(hip - Vec3::Y * (dip * 0.7 - bounce * 0.7) + aim * off).with_rotation(aim);
             blend(set(low), high, ready)
         };
         // da fermo ogni tanto la inclina e la controlla
@@ -593,7 +624,7 @@ impl Gait {
         // la sinistra tiene l'arma solo se serve: di corsa col Punzone o col Raschiatoio dondola
         let one = match shown {
             Arm::Punch => 1.0 - moves.left.1,
-            Arm::Scraper => 1.0,
+            Arm::Scraper => 1.0 - stance.both,
             _ => 0.0,
         };
         self.loose += (one.max(stow) - self.loose) * ease(16.0);
@@ -796,7 +827,7 @@ mod tests {
     #[test]
     fn le_braccia_restano_fuori_dal_corpo() {
         type Do = fn(usize, &mut Input);
-        let acts: [(&str, Do); 13] = [
+        let acts: [(&str, Do); 15] = [
             ("fermo", |_, _| {}),
             ("cammina", |_, i| i.mv = vec2(0.0, 1.0)),
             ("corre", |_, i| (i.mv, i.sprint) = (vec2(0.0, 1.0), true)),
@@ -805,6 +836,8 @@ mod tests {
             ("salta", |n, i| (i.jump, i.mv) = (n % 70 == 10, vec2(0.0, 1.0))),
             ("mira", |_, i| i.aim = true),
             ("spara", |n, i| (i.fire, i.heavy) = (n % 90 < 60, false)),
+            ("catena", |n, i| i.fire = n % 5 == 0),
+            ("spinge", |n, i| (i.fire, i.mv) = (n % 140 < 110, vec2(0.0, 1.0))),
             ("carica", |n, i| i.heavy = n % 110 < 40),
             ("ricarica", |n, i| (i.fire, i.reload) = (n < 25, n > 30)),
             ("ricarica di corsa", |n, i| (i.fire, i.reload, i.mv, i.sprint) = (n < 25, n > 30, vec2(0.0, 1.0), true)),
