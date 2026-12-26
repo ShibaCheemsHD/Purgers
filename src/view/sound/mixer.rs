@@ -3,8 +3,7 @@
 //! Serve per ciò che un suono alla volta non può fare: chi è lontano arriva cupo e perso nella nebbia, un'esplosione
 //! abbassa per un attimo tutto il resto, la stanza rimanda i colpi forti, e in cima un limitatore tiene tutto sotto
 //! controllo anche quando esplode mezzo cantiere.
-use super::synth::RATE;
-use std::sync::Arc;
+use super::bank::{Clip, RATE};
 use std::sync::mpsc::Receiver;
 
 /// Voci insieme; oltre, la più debole lascia il posto.
@@ -15,7 +14,7 @@ pub enum Order {
     /// Un suono continuo: `key` lo riconosce da un fotogramma all'altro, volume zero lo spegne.
     Hold {
         key: u8,
-        clip: Arc<[f32]>,
+        clip: Clip,
         gain: f32,
         pan: f32,
         speed: f32,
@@ -26,7 +25,7 @@ pub enum Order {
     Hush,
 }
 pub struct Play {
-    pub clip: Arc<[f32]>,
+    pub clip: Clip,
     pub gain: f32,
     /// Da -1 sinistra a 1 destra.
     pub pan: f32,
@@ -39,22 +38,29 @@ pub struct Play {
     pub weight: f32,
     /// Secondi prima di partire.
     pub wait: f32,
+    /// Chi suona sullo stesso filo, e quanti ce ne stanno: il più vecchio cede il posto. Zero: suona da solo.
+    pub line: (u8, usize),
 }
 
 struct Voice {
-    clip: Arc<[f32]>,
+    clip: Clip,
     pos: f64,
     speed: f32,
     gain: [f32; 2],
     k: f32,
-    low: [f32; 2],
+    /// Il taglio degli acuti: due passaggi per canale.
+    low: [[f32; 2]; 2],
     wet: f32,
     weight: f32,
     loud: f32,
+    line: u8,
+    /// Quanto ne resta: scende a zero in pochi millesimi per chi ha ceduto il posto.
+    left: f32,
+    leaving: bool,
 }
 struct Hum {
     key: u8,
-    clip: Arc<[f32]>,
+    clip: Clip,
     pos: f64,
     speed: f32,
     now: [f32; 2],
@@ -125,6 +131,7 @@ pub struct Mixer {
     room: Room,
     /// Quanto sono abbassati gli altri adesso.
     duck: f32,
+    dip: f32,
     /// Guadagno del limitatore, e l'attesa che gli fa vedere i picchi in anticipo.
     limit: f32,
     ahead: Vec<[f32; 2]>,
@@ -138,12 +145,14 @@ fn sides(gain: f32, pan: f32) -> [f32; 2] {
     let a = (pan.clamp(-1.0, 1.0) * 0.82 + 1.0) * std::f32::consts::FRAC_PI_4;
     [a.cos() * gain * 1.2, a.sin() * gain * 1.2]
 }
-/// Il valore di un suono tra un campione e l'altro.
+/// Il valore di un suono tra un campione e l'altro: una curva su quattro punti, o cambiando velocità gli acuti si sporcano.
 fn read(c: &[f32], pos: f64) -> f32 {
     let i = pos as usize;
     let f = (pos - i as f64) as f32;
-    let a = c.get(i).copied().unwrap_or(0.0);
-    a + (c.get(i + 1).copied().unwrap_or(a) - a) * f
+    let at = |k: usize| c.get(k).copied().unwrap_or(0.0);
+    let (a, b, d, e) = (at(i.saturating_sub(1)), at(i), at(i + 1), at(i + 2));
+    let (p, q) = (0.5 * (d - a), 0.5 * (e - b));
+    ((2.0 * (b - d) + p + q) * f + 3.0 * (d - b) - 2.0 * p - q) * f * f + p * f + b
 }
 
 impl Mixer {
@@ -155,6 +164,7 @@ impl Mixer {
             hums: vec![],
             room: Room::new(),
             duck: 0.0,
+            dip: 0.0,
             limit: 1.0,
             ahead: vec![[0.0; 2]; 144],
             i: 0,
@@ -170,7 +180,12 @@ impl Mixer {
             if v.loud > p.gain {
                 return;
             }
-            self.voices.swap_remove(k);
+            self.voices.remove(k);
+        }
+        // a trenta colpi al secondo le code una sull'altra fanno una pappa: ogni colpo nuovo zittisce i vecchi
+        if p.line.0 > 0 {
+            let same = self.voices.iter_mut().rev().filter(|v| v.line == p.line.0 && !v.leaving);
+            same.skip(p.line.1 - 1).for_each(|v| v.leaving = true);
         }
         self.duck = self.duck.max((p.weight * p.gain.min(1.0)).min(0.85));
         self.voices.push(Voice {
@@ -178,10 +193,13 @@ impl Mixer {
             speed: p.speed,
             gain: sides(p.gain, p.pan),
             k: 1.0 - (-std::f32::consts::TAU * p.cut / RATE).exp(),
-            low: [0.0; 2],
+            low: [[0.0; 2]; 2],
             wet: p.wet,
             weight: p.weight,
             loud: p.gain,
+            line: p.line.0,
+            left: 1.0,
+            leaving: false,
             clip: p.clip,
         });
     }
@@ -213,7 +231,7 @@ impl Mixer {
                 self.start(p);
             }
         }
-        self.voices.retain(|v| (v.pos as usize) < v.clip.len());
+        self.voices.retain(|v| (v.pos as usize) < v.clip.left.len() && v.left > 0.001);
         self.hums.retain(|h| h.want != [0.0; 2] || h.now.iter().any(|g| *g > 1e-4));
         // il volume scivola, così non gratta
         self.volume += (self.master - self.volume) * 0.1;
@@ -223,24 +241,32 @@ impl Mixer {
             self.listen();
         }
         let (mut out, mut send) = ([0.0f32; 2], 0.0f32);
-        let hold = 1.0 - self.duck;
+        // scende in due millesimi, non di scatto: uno scatto è uno schiocco
+        self.dip += (self.duck - self.dip) * 0.01;
+        let hold = 1.0 - self.dip;
         // risale in un quarto di secondo
         self.duck *= 1.0 - 1.0 / (0.16 * RATE);
         for v in &mut self.voices {
-            let x = read(&v.clip, v.pos);
+            let left = read(&v.clip.left, v.pos);
+            let ear = [left, v.clip.right.as_ref().map_or(left, |r| read(r, v.pos))];
             v.pos += v.speed as f64;
-            v.low[0] += (x - v.low[0]) * v.k;
-            v.low[1] += (v.low[0] - v.low[1]) * v.k;
-            let x = v.low[1] * (hold + (1.0 - hold) * (v.weight * 1.6).min(1.0));
-            out[0] += x * v.gain[0];
-            out[1] += x * v.gain[1];
-            send += x * v.wet * v.loud;
+            if v.leaving {
+                v.left *= 1.0 - 1.0 / (0.003 * RATE);
+            }
+            let over = (hold + (1.0 - hold) * (v.weight * 1.6).min(1.0)) * v.left;
+            for c in 0..2 {
+                let low = &mut v.low[c];
+                low[0] += (ear[c] - low[0]) * v.k;
+                low[1] += (low[0] - low[1]) * v.k;
+                out[c] += low[1] * over * v.gain[c];
+                send += 0.5 * low[1] * over * v.wet * v.loud;
+            }
         }
         for h in &mut self.hums {
-            let x = read(&h.clip, h.pos) * hold;
+            let x = read(&h.clip.left, h.pos) * hold;
             h.pos += h.speed as f64;
-            if h.pos >= h.clip.len() as f64 - 1.0 {
-                h.pos -= h.clip.len() as f64 - 1.0;
+            if h.pos >= h.clip.left.len() as f64 - 1.0 {
+                h.pos -= h.clip.left.len() as f64 - 1.0;
             }
             for c in 0..2 {
                 h.now[c] += (h.want[c] - h.now[c]) * 0.0004;
@@ -259,7 +285,7 @@ impl Mixer {
         self.limit += (want - self.limit) * if want < self.limit { 0.045 } else { 0.00014 };
         old.map(|x| {
             let y = x * self.limit;
-            if y.abs() > 0.8 { y.signum() * (0.8 + 0.19 * ((y.abs() - 0.8) / 0.19).tanh()) } else { y }
+            if y.abs() > 0.87 { y.signum() * (0.87 + 0.12 * ((y.abs() - 0.87) / 0.12).tanh()) } else { y }
         })
     }
 }

@@ -91,7 +91,7 @@ fn vertex(packed: Vertex) -> Out {
     let v = decompress_vertex(packed, packed.instance_index);
     let m = mesh_functions::get_world_from_local(packed.instance_index);
     var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
-    if (dents.count.x > 0.0) { world += vec4<f32>(give(world.xyz) * soft(v.color.r), 0.0); }
+    if (dents.count.x > 0.0) { world += vec4<f32>(give(world.xyz) * soft(v.color.r * 255.0), 0.0); }
     let shape = open(v.uv_b.y);
     let n = mesh_functions::mesh_normal_local_to_world(shape.xyz, packed.instance_index);
     let seen = normalize(direction_world_to_view(n));

@@ -1,4 +1,4 @@
-//! `--prova folla [--nemici n] [--tappa secondi]`: misura quanto corre il gioco con tanti nemici addosso, in tempo vero e senza salvare immagini.
+//! `--prova folla [--nemici n] [--tappa secondi] [--dettaglio 0..2]`: misura quanto corre il gioco con tanti nemici addosso, in tempo vero e senza salvare immagini.
 //!
 //! Va a tappe: prima cresce il numero dei nemici, poi, con lo stesso numero, si spegne una cosa alla volta. La differenza
 //! tra due tappe dice quanto pesa quella cosa. I numeri finiscono in `purgers-prestazioni.txt`, accanto al gioco.
@@ -41,10 +41,8 @@ fn asked(name: &str, usual: f32) -> f32 {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, start).add_systems(
-        PreUpdate,
-        drive.after(bevy::input::InputSystems).before(super::flow::run),
-    );
+    app.add_systems(Startup, start)
+        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(super::flow::run));
 }
 
 fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
@@ -52,6 +50,7 @@ fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
     l.help = false;
     // il monitor non deve frenare la misura
     opts.put("sincronia", 0);
+    opts.put("dettaglio", asked("--dettaglio", 1.0) as i32);
     let mut sim = Sim::new(1);
     sim.clear();
     sim.spawn_nest(Kind::Womb, Vec3::ZERO, Vec3::Z);

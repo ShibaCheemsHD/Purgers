@@ -126,7 +126,7 @@ fn string(p: Vec3) -> (u8, f32) {
 pub(super) fn warm() {
     shapes();
 }
-fn shapes() -> &'static [Grid; 6] {
+pub(super) fn shapes() -> &'static [Grid; 6] {
     static MODEL: OnceLock<[Grid; 6]> = OnceLock::new();
     MODEL.get_or_init(|| {
         std::thread::scope(|s| {
@@ -333,10 +333,7 @@ impl Otre {
         if want != self.size
             && let Some(b) = &mut self.sack
         {
-            let rev = b.grid.rev;
             b.grid = shapes()[want].clone();
-            // la grafica rifà la superficie solo se la versione cambia
-            b.grid.rev = rev + 1;
             self.size = want;
         }
     }

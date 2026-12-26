@@ -347,7 +347,13 @@ impl Throat {
     }
     /// Quante spinte, e quanti scorticati e pulci per spinta.
     pub fn litter(&self) -> (u8, usize, usize) {
-        LITTER[if self.size < 0.95 { 0 } else if self.size > 1.4 { 2 } else { 1 }]
+        LITTER[if self.size < 0.95 {
+            0
+        } else if self.size > 1.4 {
+            2
+        } else {
+            1
+        }]
     }
     /// Un punto in mezzo a ogni petalo: dove mirare.
     pub fn targets(&self) -> impl Iterator<Item = Vec3> + '_ {

@@ -6,7 +6,7 @@
 use super::angel::{Limb, seat};
 use super::suit::{self, ANKLE, ARM, LEG, PALM, THICK};
 use super::tools::{self, Moves};
-use crate::sim::arms::SWAP;
+use crate::sim::arms::{self, SWAP};
 use crate::sim::miracle::{ROLES, Role};
 use crate::sim::{Arm, Player, RUN, WALK, wrap};
 use bevy::math::{EulerRot, Mat3, Quat, Vec2, Vec3, vec2, vec3};
@@ -122,6 +122,8 @@ pub struct Gait {
     heft: Spring<Vec3>,
     lag: Spring<Vec3>,
     kick: Spring<f32>,
+    /// Il battito di ogni colpo: secco e breve, si legge anche quando la Caldaia spara fitta.
+    knock: Spring<f32>,
     /// 1 = arma puntata, 0 = portata.
     ready: f32,
     run: f32,
@@ -437,9 +439,17 @@ impl Gait {
         let squash = self.squash.to(0.0, 150.0, 15.0, dt).clamp(-0.20, 0.06);
         let flinch = self.flinch.to(Vec2::ZERO, 110.0, 12.0, dt).clamp(Vec2::splat(-0.45), Vec2::splat(0.45));
         if shot && !blade {
-            self.kick.v += if shown == Arm::Boiler { 7.0 + 5.0 * k.press } else { 26.0 };
+            if shown == Arm::Boiler {
+                // più i colpi sono fitti, meno pesa ognuno: la spinta media sale, ma non inchioda le braccia indietro
+                let tight = arms::cadence(k.press) / arms::cadence(0.0);
+                self.kick.v += (7.0 + 5.0 * k.press) * tight;
+                self.knock.v += 45.0;
+            } else {
+                self.kick.v += 26.0;
+            }
         }
         let kick = self.kick.to(0.0, 260.0, if shown == Arm::Boiler { 24.0 } else { 19.0 }, dt).clamp(-0.4, 1.6);
+        let kick = kick + self.knock.to(0.0, 2400.0, 60.0, dt).clamp(-0.1, 0.5);
         let breath = (now * 1.35).sin();
         // colpo d'ala
         let since = k.since_wing;
@@ -907,4 +917,27 @@ mod tests {
             assert!(d < if s.starts_with("presa") { 0.035 } else { 0.01 }, "{d:.3} {s}");
         }
     }
+}
+
+#[test]
+fn il_rinculo_batte_anche_in_pressione() {
+    // la Caldaia a tutta pressione, vista a 60 fotogrammi: l'arma deve muoversi a ogni colpo, senza restare indietro
+    let (mut kick, mut knock) = (Spring::<f32>::default(), Spring::<f32>::default());
+    let (dt, gap) = (1.0 / 60.0, arms::cadence(1.0));
+    let (mut wait, mut seen) = (0.0, vec![]);
+    for n in 0..180 {
+        wait -= dt;
+        if wait <= 0.0 {
+            wait += gap;
+            kick.v += 12.0 * gap / arms::cadence(0.0);
+            knock.v += 45.0;
+        }
+        let x = kick.to(0.0, 260.0, 24.0, dt) + knock.to(0.0, 2400.0, 60.0, dt).clamp(-0.1, 0.5);
+        if n > 60 {
+            seen.push(x);
+        }
+    }
+    let (lo, hi) = seen.iter().fold((9.0f32, -9.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
+    println!("rinculo in pressione tra {lo:.2} e {hi:.2}");
+    assert!(hi - lo > 0.10 && hi < 1.1, "{lo} {hi}");
 }

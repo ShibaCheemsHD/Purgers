@@ -108,14 +108,42 @@ fn voronoi(p: Vec3, seed: u32) -> IVec3 {
 /// Quanti punti della forma vera ci sono lungo il lato di un cubetto.
 pub const RES: i32 = 2;
 
+/// Un elenco che le copie condividono finché nessuno ci scrive: chi scrive si fa la sua. Mille strutture uscite da pochi
+/// stampi, e le copie che servono al disegno e ai conti in sottofondo, altrimenti riempiono la memoria.
+#[derive(Clone, Debug)]
+pub struct Shared<T>(Arc<Vec<T>>);
+impl<T> From<Vec<T>> for Shared<T> {
+    fn from(v: Vec<T>) -> Self {
+        Shared(Arc::new(v))
+    }
+}
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// Quanto vale un passo di `Form::dist`.
+const FINE: f32 = 2.0 / i16::MAX as f32;
+fn short(d: f32) -> i16 {
+    (d.clamp(-2.0, 2.0) / FINE).round() as i16
+}
+
 /// La forma vera di un pezzo, più fine dei cubetti: i cubetti dicono cosa è rotto, questa com'era fatto.
 pub struct Form {
     dims: IVec3,
     /// Distanza dalla superficie, in punti: positiva dentro, tra -2 e 2. Vuota se il pezzo è fatto di blocchi squadrati.
-    dist: Vec<f32>,
-    mats: Vec<u8>,
+    /// Sono la parte più grossa di una zona: a numeri corti (`short`) ne occupano la metà.
+    dist: Shared<i16>,
+    mats: Shared<u8>,
     /// I cubetti com'erano da interi.
-    cells: Vec<u8>,
+    cells: Shared<u8>,
 }
 impl Form {
     /// Fatto di blocchi squadrati: la forma vera sono i cubetti stessi.
@@ -135,7 +163,7 @@ impl Form {
             return (if m == 0 { -0.5 } else { 0.5 }, m);
         }
         let i = (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize;
-        (self.dist[i], self.mats[i])
+        (self.dist[i] as f32 * FINE, self.mats[i])
     }
     /// Il cubetto `c` quando il pezzo era intero.
     pub fn cell(&self, c: IVec3) -> u8 {
@@ -156,11 +184,11 @@ pub struct Grid {
     pub origin: Vec3,
     /// Spostamento verso il pezzo intatto da cui viene: le venature non scivolano quando un pezzo si stacca.
     pub home: Vec3,
-    pub cells: Vec<u8>,
+    pub cells: Shared<u8>,
     /// Quanto di ogni cubetto è davvero pieno, 0..1. La fisica usa `cells`; da qui esce la superficie liscia.
-    dens: Vec<f32>,
+    dens: Shared<f32>,
     /// Danno accumulato, 0..1 della durezza.
-    pub wear: Vec<f32>,
+    pub wear: Shared<f32>,
     /// Ammaccature, in cubetti. Vuoto finché niente si piega.
     dent: Vec<Vec3>,
     /// Calore accumulato. Vuoto finché niente si scalda.
@@ -199,9 +227,9 @@ impl Grid {
             size,
             origin: min,
             home: Vec3::ZERO,
-            cells: vec![0; n],
-            dens: vec![0.0; n],
-            wear: vec![0.0; n],
+            cells: vec![0; n].into(),
+            dens: vec![0.0; n].into(),
+            wear: vec![0.0; n].into(),
             dent: vec![],
             heat: vec![],
             fire: vec![],
@@ -212,15 +240,12 @@ impl Grid {
             rev: 1,
             soot: 0,
         };
-        for i in 0..n {
-            let c = g.cell_of(i);
-            let m = f(g.center(c), c);
-            g.cells[i] = m;
-            g.count += (m != 0) as usize;
-        }
+        let cells: Vec<u8> = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).collect();
+        g.count = cells.iter().filter(|m| **m != 0).count();
+        g.cells = cells.into();
         // Dove passa il bordo conto quanti punti attorno sono pieni: la superficie cade tra un cubetto e l'altro.
         let step = |k: i32| (k % 3 - 1) as f32 * 0.6;
-        for i in 0..n {
+        let edge = |i: usize| {
             let c = g.cell_of(i);
             let solid = g.cells[i] != 0;
             let mixed = (0..27).any(|k| (g.get(c + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)) != 0) != solid);
@@ -235,10 +260,11 @@ impl Grid {
             } else {
                 solid as i32 as f32
             };
-            g.dens[i] = if solid { v.max(0.54) } else { v.min(0.46) };
-        }
+            if solid { v.max(0.54) } else { v.min(0.46) }
+        };
+        g.dens = (0..n).map(edge).collect::<Vec<_>>().into();
         g.form = Some((
-            Arc::new(Form { dims: g.dims * RES, dist: vec![], mats: vec![], cells: g.cells.clone() }),
+            Arc::new(Form { dims: g.dims * RES, dist: vec![].into(), mats: vec![].into(), cells: g.cells.clone() }),
             IVec3::ZERO,
         ));
         g
@@ -255,7 +281,7 @@ impl Grid {
         let flat = (dims.x * dims.y) as usize;
         let work = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
         let tall = (dims.z as usize).div_ceil(work).next_multiple_of(RES as usize);
-        let parts: Vec<(Vec<f32>, Vec<u8>)> = std::thread::scope(|s| {
+        let parts: Vec<(Vec<i16>, Vec<u8>)> = std::thread::scope(|s| {
             let (g, f) = (&g, &f);
             let jobs: Vec<_> = (0..n)
                 .step_by((tall * flat).max(1))
@@ -274,12 +300,12 @@ impl Grid {
                                 }
                             }
                             if far[(c.x / RES + c.y / RES * g.dims.x) as usize] {
-                                dist.push(-2.0);
+                                dist.push(short(-2.0));
                                 mats.push(0);
                                 continue;
                             }
                             let (m, d) = f(min + (c.as_vec3() + 0.5) * step);
-                            dist.push((-d / step).clamp(-2.0, 2.0));
+                            dist.push(short(-d / step));
                             mats.push(m);
                         }
                         (dist, mats)
@@ -310,10 +336,10 @@ impl Grid {
         for i in 0..n {
             let c = cell_at(dims, i) / RES;
             if mats[i] != 0 && (0..27).all(|k| g.get(c + cell_at(IVec3::splat(3), k) - 1) == 0) {
-                (dist[i], mats[i]) = (-2.0, 0);
+                (dist[i], mats[i]) = (short(-2.0), 0);
             }
         }
-        g.form = Some((Arc::new(Form { dims, dist, mats, cells: g.cells.clone() }), IVec3::ZERO));
+        g.form = Some((Arc::new(Form { dims, dist: dist.into(), mats: mats.into(), cells: g.cells.clone() }), IVec3::ZERO));
         g.mint = true;
         g
     }
@@ -344,14 +370,14 @@ impl Grid {
                 }
             }
             if m == 0 {
-                dist.push(-2.0);
+                dist.push(short(-2.0));
                 mats.push(0);
                 continue;
             }
             let (inset, look) = f(self.origin + (c.as_vec3() + 0.5) * step, m);
             let deep = if full > 0.999 { 1.5 } else { full * 2.0 - 1.0 };
             let d = (deep - inset / step).clamp(-2.0, 2.0);
-            dist.push(d);
+            dist.push(short(d));
             mats.push(if d <= 0.0 {
                 0
             } else if look != 0 && full < 0.999 {
@@ -360,7 +386,7 @@ impl Grid {
                 m
             });
         }
-        self.form = Some((Arc::new(Form { dims, dist, mats, cells: self.cells.clone() }), IVec3::ZERO));
+        self.form = Some((Arc::new(Form { dims, dist: dist.into(), mats: mats.into(), cells: self.cells.clone() }), IVec3::ZERO));
         self
     }
 
@@ -504,8 +530,25 @@ impl Grid {
         m
     }
     pub fn centroid(&self) -> Vec3 {
-        let s: Vec3 = self.solid().map(|i| self.center(self.cell_of(i))).sum();
-        s / self.count.max(1) as f32
+        // si sommano gli indici, fila per fila: rifare le coordinate di ogni cubetto costava dieci volte tanto
+        let (nx, ny) = (self.dims.x as usize, self.dims.y as usize);
+        let (mut sum, mut n) = ([0u64; 3], 0u64);
+        for (r, row) in self.cells.chunks_exact(nx.max(1)).enumerate() {
+            let (mut here, mut xs) = (0u64, 0u64);
+            for (x, _) in row.iter().enumerate().filter(|c| *c.1 != 0) {
+                here += 1;
+                xs += x as u64;
+            }
+            sum[0] += xs;
+            sum[1] += here * (r % ny) as u64;
+            sum[2] += here * (r / ny) as u64;
+            n += here;
+        }
+        if n == 0 {
+            return Vec3::ZERO;
+        }
+        let mean = Vec3::from(sum.map(|s| (s as f64 / n as f64) as f32));
+        self.origin + (mean + 0.5) * self.size
     }
 
     /// Primo cubetto pieno lungo il raggio (coordinate locali, direzione normalizzata).
@@ -774,6 +817,10 @@ impl Grid {
             for y in lo.y..hi.y {
                 for x in lo.x..hi.x {
                     let c = IVec3::new(x, y, z);
+                    // quasi tutto è vuoto o non brucia: lo si scarta prima di fare i conti
+                    if !self.idx(c).is_some_and(|i| self.cells[i] != 0 && self.matter(i).ignite != 0.0) {
+                        continue;
+                    }
                     let k = 1.0 - self.center(c).distance(center) / radius;
                     if k > 0.0 {
                         self.scald(c, heat * k);
@@ -847,7 +894,7 @@ impl Grid {
     pub fn bones(&self) -> Grid {
         Grid {
             cells: self.cells.clone(),
-            dens: vec![],
+            dens: vec![].into(),
             wear: self.wear.clone(),
             dent: vec![],
             heat: vec![],
@@ -867,33 +914,61 @@ impl Grid {
 
     /// Gruppi di cubetti attaccati per una faccia, dal più grande.
     pub fn components(&self) -> Vec<Vec<usize>> {
-        let d = self.dims;
-        let (row, slab) = (d.x as usize, (d.x * d.y) as usize);
-        let mut left: Vec<bool> = self.cells.iter().map(|m| *m != 0).collect();
-        let mut out: Vec<Vec<usize>> = Vec::new();
-        // si porta dietro la posizione: ricavarla ogni volta dall'indice costava più di tutto il resto
-        let mut edge: Vec<(usize, IVec3)> = vec![];
-        for s in 0..left.len() {
-            if !std::mem::take(&mut left[s]) {
-                continue;
+        // si uniscono file intere di cubetti pieni, non un cubetto per volta: è il conto che ogni colpo rifà
+        let (nx, ny) = (self.dims.x as usize, self.dims.y as usize);
+        let mut runs: Vec<(usize, usize)> = vec![];
+        let mut up: Vec<u32> = vec![];
+        // dove cominciano i tratti di ogni fila
+        let mut rows: Vec<usize> = Vec::with_capacity(ny * self.dims.z as usize + 1);
+        fn root(up: &mut [u32], mut k: u32) -> u32 {
+            while up[k as usize] != k {
+                up[k as usize] = up[up[k as usize] as usize];
+                k = up[k as usize];
             }
-            let mut comp = vec![];
-            edge.push((s, self.cell_of(s)));
-            while let Some((i, c)) = edge.pop() {
-                comp.push(i);
-                let mut go = |ok: bool, j: usize, c: IVec3| {
-                    if ok && std::mem::take(&mut left[j]) {
-                        edge.push((j, c));
+            k
+        }
+        for (r, row) in self.cells.chunks_exact(nx.max(1)).enumerate() {
+            let first = runs.len();
+            rows.push(first);
+            let mut x = 0;
+            while let Some(k) = row[x..].iter().position(|m| *m != 0) {
+                let lo = x + k;
+                x = row[lo..].iter().position(|m| *m == 0).map_or(nx, |k| lo + k);
+                up.push(runs.len() as u32);
+                runs.push((lo, x));
+            }
+            for (by, ok) in [(1, r % ny > 0), (ny, r >= ny)] {
+                if !ok {
+                    continue;
+                }
+                let (mut i, end) = (rows[r - by], rows[r - by + 1]);
+                for j in first..runs.len() {
+                    let (lo, hi) = runs[j];
+                    while i < end && runs[i].1 <= lo {
+                        i += 1;
                     }
-                };
-                go(c.x + 1 < d.x, i + 1, c + IVec3::X);
-                go(c.x > 0, i.wrapping_sub(1), c - IVec3::X);
-                go(c.y + 1 < d.y, i + row, c + IVec3::Y);
-                go(c.y > 0, i.wrapping_sub(row), c - IVec3::Y);
-                go(c.z + 1 < d.z, i + slab, c + IVec3::Z);
-                go(c.z > 0, i.wrapping_sub(slab), c - IVec3::Z);
+                    let mut k = i;
+                    while k < end && runs[k].0 < hi {
+                        // comanda sempre il tratto più vecchio, così i pezzi escono nell'ordine in cui si incontrano
+                        let (a, b) = (root(&mut up, k as u32), root(&mut up, j as u32));
+                        up[a.max(b) as usize] = a.min(b);
+                        k += 1;
+                    }
+                }
             }
-            out.push(comp);
+        }
+        rows.push(runs.len());
+        let mut out: Vec<Vec<usize>> = Vec::new();
+        let mut place = vec![usize::MAX; runs.len()];
+        for r in 0..rows.len() - 1 {
+            for j in rows[r]..rows[r + 1] {
+                let a = root(&mut up, j as u32) as usize;
+                if place[a] == usize::MAX {
+                    place[a] = out.len();
+                    out.push(vec![]);
+                }
+                out[place[a]].extend(r * nx + runs[j].0..r * nx + runs[j].1);
+            }
         }
         out.sort_by_key(|c| std::cmp::Reverse(c.len()));
         out
@@ -984,9 +1059,9 @@ impl Grid {
             origin: self.origin + lo.as_vec3() * self.size,
             home: self.home,
             form: self.form.as_ref().map(|(f, at)| (f.clone(), *at + lo)),
-            cells: vec![0; n],
-            dens: vec![0.0; n],
-            wear: vec![0.0; n],
+            cells: vec![].into(),
+            dens: vec![].into(),
+            wear: vec![].into(),
             dent: vec![],
             heat: vec![],
             fire: vec![],
@@ -996,20 +1071,27 @@ impl Grid {
             rev: 1,
             soot: 0,
         };
-        for j in 0..n {
-            // il vuoto attorno tiene la sua sfumatura; ciò che resta di là dal taglio no
-            let c = lo + g.cell_of(j);
-            if self.get(c) == 0 {
-                g.dens[j] = self.density(c).min(0.46);
-                g.wear[j] = self.idx(c).map_or(0.0, |i| self.wear[i]);
-            } else {
-                g.wear[j] = 1.5; // di là dal taglio
+        // si riempiono qui e si consegnano alla fine: un nemico che muore passa di qui dieci volte in un istante
+        let (mut full, mut dens, mut wear) = (vec![0u8; n], Vec::with_capacity(n), Vec::with_capacity(n));
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                let row = (self.dims.x * (y + self.dims.y * z)) as usize;
+                for i in row + lo.x as usize..=row + hi.x as usize {
+                    // il vuoto attorno tiene la sua sfumatura; ciò che resta di là dal taglio no
+                    let (d, w) = if self.cells[i] == 0 {
+                        (self.dens[i].min(1.0 - 0.5 * self.wear[i].min(2.0)).min(0.46), self.wear[i])
+                    } else {
+                        (0.0, 1.5)
+                    };
+                    dens.push(d);
+                    wear.push(w);
+                }
             }
         }
         for &i in cells {
             let j = g.idx(self.cell_of(i) - lo).unwrap();
-            g.dens[j] = self.dens[i];
-            g.wear[j] = self.wear[i];
+            dens[j] = self.dens[i];
+            wear[j] = self.wear[i];
             if !self.dent.is_empty() {
                 g.dent.resize(n, Vec3::ZERO);
                 g.dent[j] = self.dent[i];
@@ -1018,8 +1100,12 @@ impl Grid {
                 g.heat.resize(n, 0.0);
                 g.heat[j] = self.heat[i];
             }
-            g.cells[j] = self.remove(i);
-            g.count += 1;
+            full[j] = self.cells[i];
+        }
+        g.count = cells.len();
+        (g.cells, g.dens, g.wear) = (full.into(), dens.into(), wear.into());
+        for &i in cells {
+            self.remove(i);
         }
         // il fuoco segue il pezzo
         self.fire.retain(|&(i, t)| {

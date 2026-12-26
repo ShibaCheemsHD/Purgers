@@ -1,8 +1,9 @@
 //! Come cadono i pezzi di carne.
 //!
 //! Per il motore fisico un pezzo di carne contro una struttura di cubetti costa quanto un masso: con una ventina di
-//! corpi aperti insieme erano 15 ms a passo. La carne però non deve spingere né reggere niente: qui tocca terra e muri
-//! solo con sei punti, le sue estremità. Volo, giunture e peso restano al motore fisico.
+//! corpi aperti insieme erano 15 ms a passo. La carne però non deve spingere né reggere le strutture: qui tocca terra e muri
+//! solo con sei punti, le sue estremità. Volo, giunture, peso e urti tra un pezzo e l'altro restano al motore fisico,
+//! così i pezzi si ammucchiano.
 use super::matter::{self, Break};
 use super::voxel::Grid;
 use super::{Chunk, DT, World};
@@ -59,6 +60,11 @@ impl World {
         }
         self.chunks = chunks;
     }
+    /// Poggia su un altro pezzo?
+    fn piled(&self, c: &Chunk) -> bool {
+        let on = |h: &_| self.phys.narrow_phase.contact_pairs_with(*h).any(|p| p.has_any_active_contact());
+        self.phys.bodies[c.rb].colliders().iter().any(on)
+    }
     fn flop(&mut self, c: &mut Chunk) {
         let b = &self.phys.bodies[c.rb];
         if b.is_sleeping() {
@@ -73,12 +79,12 @@ impl World {
                 self.sunk(p, mid).map(|(n, deep)| (p, n, deep))
             })
             .collect();
-        if hits.is_empty() {
+        if hits.is_empty() && !self.piled(c) {
             c.rest = 0.0;
             return;
         }
-        let long = c.tips.iter().map(|t| t.length_squared()).fold(0.01, f32::max);
         let b = &mut self.phys.bodies[c.rb];
+        let lag = b.mass_properties().effective_world_inv_inertia;
         for (p, n, _) in &hits {
             let arm = *p - mid;
             let v = b.linvel() + b.angvel().cross(arm);
@@ -86,8 +92,11 @@ impl World {
             if vn >= 0.0 {
                 continue;
             }
-            // più il punto è lontano dal centro, più l'urto fa girare e meno ferma
-            let m = mass / (1.0 + arm.cross(*n).length_squared() / (0.4 * long));
+            // più il punto è lontano dal centro, più l'urto fa girare e meno ferma; col peso vero, se no il pezzo rimbalza
+            // più forte di come è arrivato
+            let push = *n * -vn;
+            let turn = arm.cross(push.normalize());
+            let m = 1.0 / (1.0 / mass + turn.dot(lag * turn));
             let slide = v - *n * vn;
             let grip = (GRIP * -vn / slide.length().max(1e-3) + 0.10).min(1.0);
             b.apply_impulse_at_point((*n * (-vn * (1.0 + BOUNCE)) - slide * grip) * m, *p, true);
@@ -95,8 +104,10 @@ impl World {
         let out = hits.iter().map(|h| h.1 * h.2).fold(Vec3::ZERO, |a, b| if b.length() > a.length() { b } else { a });
         b.set_translation(b.translation() + out.clamp_length_max(0.25) * 0.5, true);
         // sfregare contro il suolo lo ferma; una volta fermo dorme finché qualcosa non lo tocca
-        b.set_linvel(b.linvel() * 0.97, true);
-        b.set_angvel(b.angvel() * 0.90, true);
+        let slow = b.linvel().length() < 1.0;
+        let (run, spin) = if slow { (0.80, 0.70) } else { (0.97, 0.90) };
+        b.set_linvel(b.linvel() * run, true);
+        b.set_angvel(b.angvel() * spin, true);
         let calm = b.linvel().length() < 0.35 && b.angvel().length() < 1.0;
         c.rest = if calm { c.rest + DT } else { 0.0 };
         if c.rest > 0.4 {

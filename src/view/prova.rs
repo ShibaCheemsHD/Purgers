@@ -176,6 +176,8 @@ pub fn from_args() -> Option<Script> {
         "corsa" => (60..150).step_by(6).collect(),
         "moncone" => (70..220).step_by(10).collect(),
         "branco" => (60..200).step_by(10).collect(),
+        // una strage sempre nello stesso punto: la carne si ammucchia
+        "mucchio" => vec![200, 400, 600, 760, 900],
         // un gruppo che pascola, si accorge di chi gioca, e poi decide ognuno per sé
         "caccia" => (6..960).step_by(4).collect(),
         // zampe spezzate, corpo consumato: lo stesso branco, ridotto male
@@ -242,11 +244,18 @@ pub fn from_args() -> Option<Script> {
         "schermate" => {
             // l'ultimo è il rapporto: si aspetta che i numeri finiscano di salire
             let last = SHEETS.len() as u32 - 1;
-            (0..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
+            // `--nido n` parte dal foglio n: gli altri scorrono senza immagini
+            let first = if a.iter().any(|x| x == "--nido") { nest() as u32 } else { 0 };
+            (first.min(last)..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
         }
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
+        // i pezzi dell'interfaccia, uno per immagine, su un verde da togliere (vedi `forge`)
+        "ferri" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..super::forge::LIST.len() as u32).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 20 + 4 * k).collect()
+        }
         // si entra nel nido e lo si attraversa, stanza dopo stanza
         "volo" => (40..=400).collect(),
         _ => vec![30],
@@ -556,11 +565,10 @@ pub fn plugin(app: &mut App) {
             })
             .run_if(|| film().is_some()),
         )
-        .add_systems(
-            Update,
-            |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                // l'interfaccia nasce nei primi fotogrammi
-                if s.frame < 25 && (film().is_some()
+        .add_systems(Update, |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
+            // l'interfaccia nasce nei primi fotogrammi
+            if s.frame < 25
+                && (film().is_some()
                     || (!std::env::args().any(|a| a == "--scritte")
                         && matches!(
                             s.name.as_str(),
@@ -570,6 +578,7 @@ pub fn plugin(app: &mut App) {
                                 | "effetti"
                                 | "angelo"
                                 | "figura"
+                                | "ferri"
                                 | "moto"
                                 | "rotture"
                                 | "crolli"
@@ -581,7 +590,7 @@ pub fn plugin(app: &mut App) {
                                 | "feriti"
                                 | "sassata"
                                 | "centinaia"
-                        | "sterminio"
+                                | "sterminio"
                                 | "moncone"
                                 | "pulce"
                                 | "sciame"
@@ -601,11 +610,10 @@ pub fn plugin(app: &mut App) {
                                 | "spinta"
                                 | "reazioni"
                         )))
-                {
-                    ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
-                }
-            },
-        )
+            {
+                ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
+            }
+        })
         .add_systems(
             PreUpdate,
             (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
@@ -653,13 +661,66 @@ pub fn plugin(app: &mut App) {
             .run_if(|s: Res<Script>| s.name == "volo"),
         )
         .add_systems(Last, (tell, capture, count));
+    // immagini pulite: tutta l'interfaccia resta viva ma non si vede
+    if std::env::args().any(|a| a == "ferri" || a == "--pulito") {
+        app.add_systems(PostUpdate, |mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
+            ui.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+        });
+    }
+    if std::env::args().any(|a| a == "ferri") {
+        app.add_systems(PostStartup, forge).add_systems(PostUpdate, bench);
+    }
+}
+
+/// Appende i pezzi dell'interfaccia, ognuno davanti al suo telo verde.
+fn forge(
+    mut cmd: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut skins: ResMut<Assets<super::skin::Skin>>,
+    mats: Res<super::Mats>,
+) {
+    use super::forge::*;
+    let Some(mut key) = skins.get(&mats.0).cloned() else { return };
+    key.extension.flood(vec3(0.0, 1.0, 0.0));
+    let key = skins.add(key);
+    let sheet = meshes.add(super::mesh::poles(&[(vec3(-4.0, 0.0, 0.0), vec3(4.0, 0.0, 0.0), vec2(0.01, 4.0), 19)]));
+    let one = std::env::args().any(|a| a == "--nido").then(|| nest() as usize);
+    for (k, (_, kind, s)) in LIST.iter().enumerate().filter(|(k, _)| one.is_none_or(|n| n == *k)) {
+        let at = Transform::from_translation(hook(k)).with_scale(Vec3::splat(METRE));
+        let Some(m) = super::mesh::build(&sculpt(*kind, *s), false) else { continue };
+        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), at));
+        let back = Transform::from_translation(hook(k) - Vec3::Z * 0.6);
+        cmd.spawn((Mesh3d(sheet.clone()), MeshMaterial3d(key.clone()), super::style::Bare, back));
+    }
+}
+/// Luce da banco: di taglio dall'alto a sinistra, un filo di freddo da destra, niente nebbia né grana.
+fn bench(
+    mut lamps: Query<(&super::style::Lamp, &mut DirectionalLight, &mut Transform)>,
+    cam: Single<(&mut DistanceFog, &mut bevy::post_process::bloom::Bloom, &mut super::style::Finish), With<super::Cam>>,
+) {
+    for (l, mut d, mut t) in &mut lamps {
+        let (lux, c, from) = if l.0 == 0 {
+            (6_500.0, Color::srgb(1.0, 0.90, 0.74), vec3(-5.0, 7.0, 6.5))
+        } else {
+            (1_600.0, Color::srgb(0.55, 0.85, 0.80), vec3(7.0, -1.0, 3.0))
+        };
+        (d.illuminance, d.color) = (lux, c);
+        *t = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+    }
+    let (mut fog, mut glow, mut finish) = cam.into_inner();
+    fog.falloff = FogFalloff::Exponential { density: 0.0 };
+    glow.intensity = 0.0;
+    (finish.dial.y, finish.dial.z) = (0.0, 0.0);
 }
 
 /// La strada della camera che attraversa un nido: un punto ogni metro, senza curve secche e girando attorno alle cose grandi.
 fn track(sim: &Sim, n: usize) -> Vec<Vec3> {
     // per ogni nido, i passaggi in fila e da quale capo si entra
-    const TOUR: [&[(usize, bool)]; 3] =
-        [&[(0, true), (7, true), (1, false), (3, false), (9, false)], &[(0, true), (1, false)], &[(0, true), (1, false), (2, false)]];
+    const TOUR: [&[(usize, bool)]; 3] = [
+        &[(0, true), (7, true), (1, false), (3, false), (9, false)],
+        &[(0, true), (1, false)],
+        &[(0, true), (1, false), (2, false)],
+    ];
     let (at, plan) = (sim.nests[n].at, &sim.nests[n].plan);
     let mut knots = vec![];
     for &(k, back) in TOUR[n.min(2)] {
@@ -702,7 +763,7 @@ fn place(sim: &Sim, n: usize, k: usize) -> Vec3 {
 }
 
 /// I fogli della scena `schermate`, con la voce scelta e il posto del banco.
-const SHEETS: [(Sheet, usize, usize); 12] = [
+const SHEETS: [(Sheet, usize, usize); 18] = [
     (Sheet::Main, 0, 2),
     (Sheet::Options, 1, 2),
     (Sheet::Keys, 4, 2),
@@ -714,6 +775,13 @@ const SHEETS: [(Sheet, usize, usize); 12] = [
     (Sheet::Pause, 2, 2),
     (Sheet::Sure(Ask::Leave), 0, 2),
     (Sheet::Sure(Ask::Reset), 1, 2),
+    // il posto qui è il miracolo della pagina
+    (Sheet::Wonders, 0, 0),
+    (Sheet::Wonders, 7, 0),
+    (Sheet::Wonder, 0, 0),
+    (Sheet::Wonder, 2, 3),
+    (Sheet::Wonder, 1, 2),
+    (Sheet::Wonder, 5, 8),
     (Sheet::Report, 0, 2),
 ];
 
@@ -749,6 +817,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 flow.go(stage);
             }
             flow.slot = slot;
+            flow.card = crate::sim::deck::CARDS[slot].wonder;
             flow.tally = Some(Tally {
                 end: End::Left,
                 pure: 2,
@@ -1140,7 +1209,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let track = TRACK.get_or_init(|| track(sim, nest()));
             let u = (f.saturating_sub(40) as f32 * 0.56).min(track.len() as f32 - 20.0);
             let at = |u: f32| track[u as usize].lerp(track[u as usize + 1], u.fract());
-            l.fixed = Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
+            l.fixed =
+                Some((Transform::from_translation(at(u)).looking_at(at(u + 12.0) - Vec3::Y * 0.5, Vec3::Y), 1.15));
         }
         "gole" => {
             v.sim.players[0].hp = 100.0;
@@ -1562,6 +1632,16 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.80));
             }
         }
+        "ferri" => {
+            let k = (f.saturating_sub(17) as usize / 4).min(super::forge::LIST.len() - 1);
+            let c = super::forge::hook(k);
+            let (_, _, s) = super::forge::LIST[k];
+            // da lontano e con poco angolo, così il pezzo si vede quasi piatto; il riquadro è sempre di 16:9
+            let tall = (s.y + 2.0 * super::forge::EDGE).max((s.x + 2.0 * super::forge::EDGE) * 9.0 / 16.0);
+            let (fov, tall) = (0.30f32, tall * super::forge::METRE);
+            let away = tall * 0.5 / (fov * 0.5).tan();
+            l.fixed = Some((Transform::from_translation(c + Vec3::Z * away).looking_at(c, Vec3::Y), fov));
+        }
         "figura" => {
             let p = &v.sim.players[0];
             let c = p.prev.lerp(p.pos, v.alpha) + Vec3::Y * 1.24;
@@ -1814,6 +1894,22 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 mv = if (150..290).contains(&f) { Vec2::Y } else { Vec2::ZERO };
             }
         }
+        "mucchio" => {
+            l.fixed = Some((Transform::from_xyz(3.4, 1.7, 1.2).looking_at(vec3(0.0, 0.35, -4.6), Vec3::Y), 0.85));
+            arm = Arm::Slug;
+            v.sim.players[0].hp = 100.0;
+            if f < 780 && f % 14 == 1 {
+                let x = ((f / 14 % 5) as f32 - 2.0) * 0.4;
+                v.sim.spawn_flayed(vec3(x, 0.0, -13.0), std::f32::consts::PI, Mode::Fight);
+                v.sim.pack.last_mut().unwrap().pool = 0.02;
+                v.sim.rouse();
+            }
+            let near = v.sim.pack.iter().map(|k| k.center()).filter(|c| c.z > -6.2).max_by(|a, b| a.z.total_cmp(&b.z));
+            // qui conta la carne, non l'arma: un colpo a fotogramma
+            v.sim.players[0].cd = 0.0;
+            fire = near.is_some();
+            target = near.unwrap_or(vec3(0.0, 0.6, -6.0));
+        }
         "branco" => {
             let p = v.sim.players[0].pos;
             l.fixed = Some((
@@ -2034,7 +2130,15 @@ fn count(
         let Some(m) = meshes.get(&m.0).filter(|_| v.get()) else { continue };
         let mid = b.map_or(at.translation(), |b| at.transform_point(b.center.into()));
         let d = mid.distance(eye.translation());
-        let kind = if ink { 0 } else if floor { 1 } else if bare { 2 } else { 3 };
+        let kind = if ink {
+            0
+        } else if floor {
+            1
+        } else if bare {
+            2
+        } else {
+            3
+        };
         let ring = [14.0, 28.0, 45.0].iter().filter(|r| d > **r).count();
         sums[kind][ring] += m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
         n += 1;

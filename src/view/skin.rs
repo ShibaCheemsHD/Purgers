@@ -59,6 +59,14 @@ impl Surface {
         self.mood = mood;
     }
 }
+impl Surface {
+    /// Tutto di un colore solo che brilla da sé: il telo da togliere dietro i pezzi dell'interfaccia.
+    pub fn flood(&mut self, glow: Vec3) {
+        let detail = vec4(METAL, 1.0, 0.0, 0.0);
+        let black = glow.extend(1.0);
+        self.table = [Row { color: black, dirt: Vec4::ZERO, glow: (glow * 0.35).extend(0.0), detail }; ROWS];
+    }
+}
 impl MaterialExtension for Surface {
     fn vertex_shader() -> ShaderRef {
         "embedded://purgers/view/skin.wesl".into()

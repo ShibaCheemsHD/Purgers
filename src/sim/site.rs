@@ -110,6 +110,11 @@ impl Props {
         let all = all.iter().enumerate().filter(move |s| hit(s.1)).map(|s| s.0);
         few.chain(all).map(|i| &self.all[i])
     }
+    /// Il posto nell'elenco delle strutture il cui ingombro arriva entro `r` da `p`.
+    pub fn touched(&self, p: Vec3, r: f32) -> Vec<usize> {
+        let hit = |s: &(Vec3, Vec3)| (s.0 - r).cmplt(p).all() && (s.1 + r).cmpgt(p).all();
+        self.span.iter().enumerate().filter(|s| hit(s.1)).map(|s| s.0).collect()
+    }
     /// Le strutture il cui ingombro è attraversato dal raggio, con il loro posto nell'elenco.
     pub fn along(&self, o: Vec3, d: Vec3, max: f32) -> impl Iterator<Item = (usize, &Prop)> {
         let inv = d.map(|v| if v.abs() < 1e-7 { 1e7_f32.copysign(v) } else { 1.0 / v });

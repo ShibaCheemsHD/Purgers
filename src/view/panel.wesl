@@ -1,5 +1,6 @@
-// Le superfici dell'interfaccia. Tutto è fatto come l'attrezzatura dell'angelo: ferro smaltato col contorno nero più
-// grosso in basso a destra, e il fuoco dentro. Acceso = si può usare, spento = no.
+// Le superfici dell'interfaccia. Sono pezzi dell'attrezzatura dell'angelo, scolpiti in `forge.rs` e cotti nel foglio
+// `assets/ferri.png`; qui si tagliano a misura e ci si accende il fuoco. Smalto = si legge, stola arancio = adesso,
+// cuoio = fondo, ottone e fuoco = ciò che si consuma.
 import bevy_render::{view::View, globals::Globals};
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
@@ -16,6 +17,22 @@ struct Panel {
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> globals: Globals;
 @group(1) @binding(0) var<uniform> panel: Panel;
+@group(1) @binding(1) var ferri: texture_2d<f32>;
+@group(1) @binding(2) var smp: sampler;
+@group(1) @binding(3) var segni: texture_2d<f32>;
+
+// dove sta ogni pezzo nel foglio: angolo e misura in pixel, due per ogni unità di schermo (li stampa `tools/ferri.py`)
+const SHEET: vec2<f32> = vec2<f32>(2048.0, 1468.0);
+const CUOIO: vec4<f32> = vec4<f32>(0.0, 0.0, 824.0, 744.0);
+const CINGHIA: vec4<f32> = vec4<f32>(622.0, 748.0, 664.0, 184.0);
+const TARGA: vec4<f32> = vec4<f32>(828.0, 0.0, 664.0, 464.0);
+const CARTELLINO: vec4<f32> = vec4<f32>(0.0, 748.0, 302.0, 344.0);
+const FASCIA: vec4<f32> = vec4<f32>(0.0, 1096.0, 904.0, 172.0);
+const SPORTELLO: vec4<f32> = vec4<f32>(1496.0, 0.0, 324.0, 444.0);
+const SEDE: vec4<f32> = vec4<f32>(394.0, 748.0, 224.0, 224.0);
+const CANNA: vec4<f32> = vec4<f32>(306.0, 748.0, 84.0, 254.0);
+const STECCA: vec4<f32> = vec4<f32>(0.0, 1384.0, 1004.0, 84.0);
+const ROTAIA: vec4<f32> = vec4<f32>(0.0, 1272.0, 1224.0, 108.0);
 
 const INK: vec3<f32> = vec3<f32>(0.004, 0.005, 0.004);
 const TAU: f32 = 6.2831853;
@@ -46,128 +63,197 @@ fn over(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
     let w = b.a + a.a * (1.0 - b.a);
     return vec4<f32>((b.rgb * b.a + a.rgb * a.a * (1.0 - b.a)) / max(w, 0.0001), w);
 }
-// dal nero alla brace al bianco
-fn heat(x: f32) -> vec3<f32> {
-    let k = clamp(x, 0.0, 1.0);
-    return vec3<f32>(smoothstep(0.0, 0.45, k), smoothstep(0.25, 0.95, k) * 0.86, smoothstep(0.62, 1.15, k) * 0.72);
+
+// ---- i pezzi del foglio
+fn take(r: vec4<f32>, q: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(ferri, smp, (r.xy + clamp(q, vec2<f32>(0.5), r.zw - 0.5)) / SHEET, 0.0);
+}
+// Avanti e indietro tra `a` e `b`: il mezzo di un pezzo si ripete senza giunte.
+fn pong(x: f32, a: f32, b: f32) -> f32 {
+    if (x < a) { return x; }
+    let w = b - a;
+    let t = (x - a) % (2.0 * w);
+    return a + select(t, 2.0 * w - t, t > w);
+}
+// Un pezzo tagliato a misura: gli orli `lo` e `hi` restano com'erano, il mezzo si ripete. `k` = pixel del foglio per
+// pixel di schermo. Da un lato si conta dall'inizio, dall'altro dalla fine, e in mezzo i due si fondono.
+fn slice(r: vec4<f32>, p: vec2<f32>, size: vec2<f32>, k: f32, lo: vec2<f32>, hi: vec2<f32>) -> vec4<f32> {
+    let q = p * k;
+    let s = size * k;
+    let near = min(lo, s * 0.5);
+    let far = min(hi, s * 0.5);
+    let a = vec2<f32>(pong(q.x, lo.x, r.z - hi.x), pong(q.y, lo.y, r.w - hi.y));
+    let b = r.zw - vec2<f32>(pong(s.x - q.x, hi.x, r.z - lo.x), pong(s.y - q.y, hi.y, r.w - lo.y));
+    let mid = s * 0.5;
+    let soft_ = min(vec2<f32>(60.0), max(mid - max(near, far), vec2<f32>(0.0))) + 0.5;
+    let w = smoothstep(mid - soft_, mid + soft_, q);
+    let top = mix(take(r, a), take(r, vec2<f32>(b.x, a.y)), w.x);
+    let low = mix(take(r, vec2<f32>(a.x, b.y)), take(r, b), w.x);
+    return mix(top, low, w.y);
+}
+fn tinted(c: vec4<f32>, t: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(c.rgb * t, c.a);
+}
+// La stola: alta quanto il posto, la coda sempre intera. `v` = quanta se n'è srotolata.
+fn sash(p: vec2<f32>, size: vec2<f32>, v: f32) -> vec4<f32> {
+    let k = FASCIA.w / size.y;
+    let long = size.x * v;
+    if (p.x > long) { return vec4<f32>(0.0); }
+    return slice(FASCIA, p, vec2<f32>(long, size.y), k, vec2<f32>(20.0, 60.0), vec2<f32>(130.0, 60.0));
+}
+// Smalto color osso, con le viti quando c'è posto.
+fn enamel(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let k = 2.0 / u;
+    let least = min(size.x, size.y) / u;
+    if (least > 101.0) { return slice(TARGA, p, size, k, vec2<f32>(74.0), vec2<f32>(74.0)); }
+    // sulle targhette il labbro si assottiglia con loro
+    return slice(CARTELLINO, p, size, k * clamp(46.0 / least, 1.0, 1.7), vec2<f32>(34.0), vec2<f32>(34.0));
+}
+// Ciò che è scelto: una voce senza fondo diventa stola, un cartello diventa di smalto arancio.
+fn chosen(p: vec2<f32>, size: vec2<f32>, u: f32, under: vec4<f32>, v: f32) -> vec4<f32> {
+    if (v < 0.004) { return under; }
+    if (panel.base.a < 0.01) {
+        let s = sash(p, size, mix(0.35, 1.0, v));
+        return over(vec4<f32>(under.rgb, under.a * (1.0 - v)), vec4<f32>(s.rgb, s.a * smoothstep(0.0, 0.3, v)));
+    }
+    let e = enamel(p, size, u);
+    let warm = pow(vec3<f32>(1.55, 0.55, 0.10), vec3<f32>(v));
+    return over(under, vec4<f32>(e.rgb * warm, e.a * smoothstep(0.0, 0.1, v)));
 }
 
-// ---- la targa di ferro smaltato. more.x: 1 = si riempie dal basso, 2 = da sinistra, fino a dial.y
-fn plate(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    let seed = panel.dial.w;
-    // tagliata a mano: i lati non sono mai del tutto dritti
-    let slow = p / (70.0 * u) + seed * 7.3;
-    let wave = (vec2<f32>(soft(slow), soft(slow + 31.0)) - 0.5) * 2.6 * u;
-    let q = p + wave;
-    let mid = size * 0.5;
-    let half = mid - vec2<f32>(4.5, 4.5) * u;
-    let c = mid - vec2<f32>(1.2, 1.2) * u;
-    let body = slab(q, c, half, 5.0 * u);
-    let ink = min(body - 1.5 * u, slab(q, c + vec2<f32>(2.2, 2.6) * u, half, 5.0 * u) - 1.2 * u);
-
-    let lit = panel.glow.w;
-    let deep = -body;
-    // smalto: più chiaro in alto, con le sbeccature lungo il bordo da cui si vede il ferro
-    let grain = soft(p / (2.6 * u) + seed * 19.0) * 0.6 + soft(p / (9.0 * u) + seed) * 0.4;
-    let chip = smoothstep(0.0, 1.0, (0.40 * exp(-deep / (3.4 * u)) + grain - 0.93) * 14.0)
-        // sulle targhette piccole mangerebbe la scritta, su quelle spente non c'è smalto da rovinare
-        * smoothstep(30.0, 60.0, min(size.x, size.y) / u) * max(panel.base.a, panel.glow.w);
-    var col = panel.base.rgb * (1.18 - 0.36 * p.y / size.y) * (0.94 + 0.12 * grain);
-    var hot = lit;
-    if panel.more.x > 0.5 {
-        let up = select(p.x / size.x, 1.0 - p.y / size.y, panel.more.x < 1.5);
-        let edge = panel.dial.y + (soft(vec2<f32>(p.x / (11.0 * u) + seed * 3.0, globals.time * 1.4)) - 0.5) * 0.05
-            * step(0.001, panel.dial.y) * step(panel.dial.y, 0.999);
-        hot = max(hot, panel.more.y * smoothstep(0.0, 0.012, edge - up));
+// ---- il fondo: cuoio, col bordo cucito quando è un foglio
+fn hide(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let k = 2.0 / u;
+    var c: vec4<f32>;
+    if (min(size.x, size.y) > 190.0 * u) {
+        c = tinted(slice(CUOIO, p, size, k, vec2<f32>(100.0, 60.0), vec2<f32>(100.0, 130.0)), vec3<f32>(0.40, 0.37, 0.36));
+    } else {
+        c = slice(CINGHIA, p, size, k, vec2<f32>(28.0), vec2<f32>(28.0));
+        c.a *= smoothstep(0.0, 0.6, panel.base.a);
     }
-    let bright = panel.glow.rgb * (1.10 - 0.30 * p.y / size.y) * (0.95 + 0.10 * grain);
-    col = mix(col, bright, hot);
-    // filo di luce sul bordo in alto a sinistra
-    let rim = on(abs(body + 2.4 * u) / u - 0.6) * smoothstep(0.75, 0.10, (p.x / size.x + p.y / size.y) * 0.5);
-    col += rim * mix(vec3<f32>(0.10), vec3<f32>(0.30), hot);
-    col = mix(col, vec3<f32>(0.030, 0.022, 0.018), chip * 0.85);
-    let face = vec4<f32>(col, on(body) * mix(panel.base.a, 1.0, max(hot * 0.9, chip)));
-    return over(vec4<f32>(INK, on(ink) * max(panel.base.a, lit) * step(0.001, panel.base.a + lit)), face);
+    return chosen(p, size, u, c, panel.glow.w);
+}
+fn sign(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    var c = enamel(p, size, u);
+    c.a *= panel.base.a;
+    return chosen(p, size, u, c, panel.glow.w);
+}
+
+// ---- la sede di un miracolo. dial.y quanto è carica, glow.w pronta o no, more.x un lampo quando torna
+fn socket(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let out = take(SEDE, p / size * SEDE.zw);
+    let q = p / size - 0.5;
+    let l = length(q) / 0.375;
+    let a = fract(atan2(q.x, -q.y) / TAU + 1.0);
+    let edge = 0.03;
+    let rim = smoothstep(0.55, 1.0, l);
+    let ready = mix(vec3<f32>(0.22, 0.020, 0.002), vec3<f32>(1.0, 0.30, 0.03), rim * rim);
+    let slow = vec3<f32>(0.26, 0.036, 0.006) * step(a, panel.dial.y) * step(panel.dial.y, 0.999);
+    let col = mix(vec3<f32>(0.006, 0.005, 0.004) + slow, ready, panel.glow.w) + panel.more.x * vec3<f32>(1.0, 0.7, 0.3);
+    return over(out, vec4<f32>(col, smoothstep(1.0, 1.0 - edge, l)));
+}
+
+// ---- le canne: more.x quante, dial.y quante sono piene
+fn pipes(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let n = max(panel.more.x, 1.0);
+    let wide = size.y * CANNA.z / CANNA.w;
+    let step_ = select(0.0, (size.x - wide) / (n - 1.0), n > 1.5);
+    var out = vec4<f32>(0.0);
+    for (var i = 0; i < i32(n); i++) {
+        let mid = abs(f32(i) - (n - 1.0) * 0.5) / max((n - 1.0) * 0.5, 1.0);
+        let q = vec2<f32>(p.x - f32(i) * step_, p.y - mid * mid * size.y * 0.10);
+        if (q.x < 0.0 || q.x > wide || q.y < 0.0) { continue; }
+        let t = q / vec2<f32>(wide, size.y);
+        var c = take(CANNA, t * CANNA.zw);
+        let full = clamp(panel.dial.y - f32(i), 0.0, 1.0);
+        // dentro la bocca c'è il fuoco: è il buio che si vede nel riquadro
+        let dark = smoothstep(0.05, 0.015, max(c.r, c.g)) * step(abs(t.x - 0.5), 0.17) * step(abs(t.y - 0.617), 0.068);
+        c = vec4<f32>(mix(c.rgb * vec3<f32>(0.05, 0.05, 0.055), c.rgb, step(0.001, full)), c.a);
+        c = vec4<f32>(mix(c.rgb, vec3<f32>(1.0, 0.42, 0.05), dark * step(0.001, full)), c.a);
+        out = over(out, c);
+    }
+    return out;
+}
+
+// ---- i tubi al neon dell'aureola: `x` lungo l'arco e `y` di traverso, in unità; `on_` acceso o no
+fn tube(x: f32, y: f32, long: f32, wide: f32, lit: f32, u: f32) -> vec4<f32> {
+    let gap = 1.6;
+    let body = max(abs(x) - long * 0.5 + gap, abs(y) - wide);
+    let ink = min(body - 1.6, max(abs(x - 1.0) - long * 0.5 + gap, abs(y - 1.6) - wide) - 1.8);
+    var c = vec4<f32>(INK, on(ink * u));
+    let core = smoothstep(wide * 0.75, wide * 0.35, abs(y));
+    let hot = mix(panel.glow.rgb * vec3<f32>(1.0, 0.70, 0.36), vec3<f32>(1.0, 0.94, 0.78), core);
+    let cold = mix(vec3<f32>(0.055, 0.066, 0.058), vec3<f32>(0.17, 0.20, 0.17), smoothstep(-wide, -wide * 0.4, y) * smoothstep(0.2, -wide * 0.4, y));
+    c = over(c, vec4<f32>(mix(cold, hot, lit), on(body * u)));
+    let glow = exp(-max(body, 0.0) / 6.0) * 0.32 * lit * step(0.0, body);
+    return over(vec4<f32>(panel.glow.rgb * vec3<f32>(1.0, 0.55, 0.20), glow), c);
+}
+// ---- l'aureola aperta ad arco sopra i posti. more: x segmenti, y raggio, z mezza apertura, w quanto spazio resta sopra
+fn arc(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let r = panel.more.y;
+    let c = vec2<f32>(size.x * 0.5, (panel.more.w + r) * u);
+    let q = (p - c) / u;
+    let l = length(q);
+    let n = panel.more.x;
+    let t = (atan2(q.x, -q.y) / panel.more.z * 0.5 + 0.5) * n;
+    let k = clamp(floor(t), 0.0, n - 1.0);
+    let long = panel.more.z * 2.0 * r / n;
+    let full = panel.dial.y * n;
+    var lit = step(k + 0.5, full);
+    // ciò che costa il miracolo che si sta scegliendo lampeggia
+    lit *= 1.0 - 0.55 * step(full - panel.dial.z * n, k + 0.5) * step(0.001, panel.dial.z) * (0.5 + 0.5 * sin(globals.time * 9.0));
+    return tube((t - k - 0.5) * long, r - l, long, 6.5, lit, u);
 }
 
 // ---- lo sportello della fornace: a sesto acuto, con la grata; il fuoco arriva fin dove arriva la vita
 fn ogive(p: vec2<f32>, w: f32, low: f32, spring: f32) -> f32 {
-    let q = vec2<f32>(abs(p.x), p.y);
-    let r = w * 2.0;
-    let arc = length(q - vec2<f32>(-w, spring)) - r;
-    let box = max(q.x - w, q.y - low);
-    return select(box, arc, p.y < spring);
+    let arc = length(vec2<f32>(abs(p.x) + w * 0.6, p.y - spring)) - w * 1.6;
+    return max(select(abs(p.x) - w, arc, p.y < spring), p.y - low);
 }
 fn furnace(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    let s = size.x * 0.5;
-    let q = p - vec2<f32>(s - 1.0 * u, 0.0);
-    let w = s - 7.0 * u;
-    // l'arco parte dove la punta tocca il bordo in alto
-    let spring = 5.0 * u + w * 1.732;
-    let low = size.y - 7.0 * u;
-    let door = ogive(q, w, low, spring);
-    let ink = min(door - 1.6 * u, ogive(q - vec2<f32>(2.4, 2.8) * u, w, low, spring) - 1.4 * u);
-    var out = vec4<f32>(INK, on(ink));
-    let grain = soft(p / (3.0 * u));
-    out = over(out, vec4<f32>(panel.base.rgb * (1.25 - 0.5 * p.y / size.y) * (0.9 + 0.2 * grain), on(door)));
-    let k = w - 6.5 * u;
-    let hole = ogive(q, k, low - 6.5 * u, spring);
-    let hollow = on(hole);
-    // il fuoco
+    // in centesimi di unità del pezzo: la luce dello sportello va da 208 in basso alla punta a 55
+    let q = p / size * SPORTELLO.zw * 0.5 - vec2<f32>(81.0, 0.0);
+    let low = 208.0;
+    let top = 60.0;
+    let hole = ogive(q, 52.0, low, 121.0);
     let life = panel.dial.y;
     let t = globals.time;
-    let top = 5.0 * u + 11.0 * u;
-    let h = (low - 6.5 * u - p.y) / (low - 6.5 * u - top);
-    let lick = soft(vec2<f32>(q.x / (8.0 * u), p.y / (15.0 * u) + t * 2.6)) * 0.62
-        + soft(vec2<f32>(q.x / (3.6 * u) + 9.0, p.y / (8.0 * u) + t * 4.4)) * 0.38;
-    let reach = life * 1.06 + (lick - 0.55) * 0.34 * smoothstep(0.0, 0.25, life);
-    let body = smoothstep(0.0, 0.16, reach - h);
-    let core = clamp((reach - h) * 1.25 + (lick - 0.5) * 0.7, 0.0, 1.0);
-    // le braci in fondo restano sempre, più fioche
-    let ember = smoothstep(0.16, 0.0, h) * (0.35 + 0.4 * lick);
-    let fire = heat(max(body * (0.42 + 0.62 * core), ember)) * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.45, 0.40), smoothstep(0.4, 0.15, life));
+    let h = (low - q.y) / (low - top);
+    let lick = soft(vec2<f32>(q.x / 15.0, q.y / 28.0 + t * 2.6)) * 0.62 + soft(vec2<f32>(q.x / 7.0 + 9.0, q.y / 15.0 + t * 4.4)) * 0.38;
+    let reach = life * 1.04 + (lick - 0.55) * 0.42 * smoothstep(0.0, 0.25, life);
+    // tre tinte piatte e una bianca, come una fiamma dipinta
+    let d = reach - h;
+    let w = 0.018;
+    var fire = vec3<f32>(0.012, 0.004, 0.003);
     // la vita persa da poco resta un attimo come brace
-    let ghost = step(h, panel.dial.z) * step(reach, h) * 0.55;
-    let dark = vec3<f32>(0.012, 0.010, 0.010) + vec3<f32>(0.45, 0.06, 0.03) * ghost;
-    out = over(out, vec4<f32>(max(dark, fire) + panel.more.x * vec3<f32>(0.6, 0.55, 0.45), hollow));
-    // la grata
-    let bar = min(abs(q.x), abs(abs(q.x) - k * 0.66)) - 1.7 * u;
-    let cross = abs(p.y - (spring + 4.0 * u)) - 1.7 * u;
-    out = over(out, vec4<f32>(INK, on(min(bar, cross)) * hollow * 0.94));
-    return out;
+    fire = mix(fire, vec3<f32>(0.40, 0.05, 0.03), step(h, panel.dial.z) * step(reach, h) * 0.6);
+    fire = mix(fire, vec3<f32>(0.46, 0.022, 0.003), smoothstep(-w, w, d));
+    fire = mix(fire, vec3<f32>(0.90, 0.14, 0.008), smoothstep(-w, w, d - 0.13 - 0.10 * lick));
+    fire = mix(fire, vec3<f32>(1.0, 0.42, 0.03), smoothstep(-w, w, d - 0.34 - 0.20 * lick));
+    fire = mix(fire, vec3<f32>(1.0, 0.86, 0.46), smoothstep(-w, w, d - 0.62 - 0.30 * lick));
+    fire *= mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.40, 0.35), smoothstep(0.4, 0.15, life));
+    fire += panel.more.x * vec3<f32>(0.6, 0.55, 0.45);
+    let c = take(SPORTELLO, p / size * SPORTELLO.zw);
+    return over(vec4<f32>(fire, step(hole, 0.0)), c);
 }
 
 // ---- l'aureola della Grazia: gira in senso orario da in alto. dial.z = quanta ne serve per ciò che si sta scegliendo
 fn halo(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    let q = p - size * 0.5;
-    let r = size.x * 0.5 - 9.0 * u;
-    let l = length(q);
-    let wide = 5.5 * u;
-    let ring = abs(l - r) - wide;
-    let under = abs(length(q - vec2<f32>(1.8, 2.2) * u) - r) - wide - 1.4 * u;
-    var out = vec4<f32>(INK, max(on(min(ring - 1.6 * u, under)) * 0.96, on(l - r) * 0.55));
-    let a = fract(atan2(q.x, -q.y) / TAU + 1.0);
-    let v = panel.dial.y;
-    let full = smoothstep(0.0, 0.004, v - a);
-    let flick = 0.93 + 0.07 * soft(vec2<f32>(a * 40.0, globals.time * 3.0));
-    var col = mix(panel.base.rgb, panel.glow.rgb * flick, full);
-    // tacche ogni decimo
-    let tick = abs(fract(a * 10.0 + 0.5) - 0.5) / 10.0 * TAU * r - 0.8 * u;
-    col = mix(col, INK, on(tick) * 0.75);
-    out = over(out, vec4<f32>(col, on(ring)));
-    // bagliore di ciò che c'è
-    let near = exp(-max(ring, 0.0) / (5.0 * u)) * full * 0.30;
-    return over(vec4<f32>(panel.glow.rgb, near * step(0.0, ring)), out);
+    let q = (p - size * 0.5) / u;
+    let r = size.x * 0.5 / u - 16.0;
+    let n = max(floor(r / 5.0), 12.0);
+    let t = fract(atan2(q.x, -q.y) / TAU + 1.0) * n;
+    let k = floor(t);
+    let long = TAU * r / n;
+    return tube((t - k - 0.5) * long, r - length(q), long, clamp(r * 0.045, 4.0, 8.0), step(k + 0.5, panel.dial.y * n), u);
 }
 
 // ---- il manometro della Caldaia: quadrante di smalto chiaro, zona rossa, lancetta
 fn gauge(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    let c = size * 0.5 - vec2<f32>(1.0, 1.0) * u;
-    let q = p - c;
-    let r = size.x * 0.5 - 5.0 * u;
+    let q = p - size * 0.5;
+    let r = size.x * 0.375 + 4.0 * u;
     let l = length(q);
-    var out = vec4<f32>(INK, on(min(l - r - 1.4 * u, length(q - vec2<f32>(2.0, 2.4) * u) - r - 1.2 * u)));
-    out = over(out, vec4<f32>(panel.base.rgb, on(l - r)));
+    var out = take(SEDE, p / size * SEDE.zw);
     let v = panel.dial.y;
     let worn = soft(p / (3.0 * u)) * 0.10;
     let face = vec3<f32>(0.80, 0.74, 0.62) * (1.0 - worn) * (1.0 - 0.22 * l / r);
@@ -232,18 +318,74 @@ fn edges(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
 
 // ---- il nastro della bussola: dial.y dove si guarda in giri, dial.z quanti giri si vedono
 fn compass(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let k = ROTAIA.w / size.y;
+    let rail = slice(ROTAIA, p, size, k, vec2<f32>(60.0, 50.0), vec2<f32>(60.0, 50.0));
     let x = p.x / size.x - 0.5;
-    let fade = smoothstep(0.5, 0.36, abs(x));
     let turn = panel.dial.y + x * panel.dial.z;
     let px = size.x / panel.dial.z;
     let small = abs(fract(turn * 24.0 + 0.5) - 0.5) / 24.0 * px;
     let big = abs(fract(turn * 8.0 + 0.5) - 0.5) / 8.0 * px;
-    let y = size.y - p.y;
-    let base = on(abs(y - 3.0 * u) - 1.0 * u);
-    let marks = max(on(max(small - 0.9 * u, y - 9.0 * u)), on(max(big - 1.3 * u, y - 15.0 * u)));
-    let line = max(base, marks);
-    let shade = 0.50 * fade * smoothstep(0.0, 0.9, p.y / size.y);
-    return over(vec4<f32>(INK, shade), vec4<f32>(panel.glow.rgb, line * fade * 0.85));
+    let y = p.y - size.y * 0.24;
+    let tick = max(on(max(small - 1.1 * u, max(y - 7.0 * u, -y))), 0.0) * step(2.5 * u, big);
+    let inside = step(20.0 * u, p.x) * step(p.x, size.x - 20.0 * u);
+    // la tacca di dove si guarda
+    let nib = on(abs(p.x - size.x * 0.5) + p.y - 13.0 * u);
+    let ink = on(abs(p.x - size.x * 0.5 - 1.0 * u) + p.y - 17.0 * u);
+    var out = over(rail, vec4<f32>(panel.glow.rgb * 0.6, tick * inside));
+    out = over(out, vec4<f32>(INK, ink));
+    return over(out, vec4<f32>(1.0, 0.42, 0.05, nib));
+}
+
+// ---- la figura di un miracolo: rosso = la sagoma, verde = la forza
+fn figure(p: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
+    let q = clamp(p / size, vec2<f32>(0.004), vec2<f32>(0.996));
+    let t = textureSampleLevel(segni, smp, vec2<f32>((panel.dial.y + q.x) / 9.0, q.y), 0.0);
+    return over(vec4<f32>(panel.base.rgb, t.r * panel.base.a), vec4<f32>(panel.glow.rgb, t.g * panel.base.a));
+}
+
+// ---- il segno a terra visto dall'alto, a inchiostro: dial.y che forma, dial.z e dial.w le sue misure in metri
+fn footprint(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    // sempre 48 metri di zona nel riquadro: si confrontano a occhio l'uno con l'altro
+    let m = 48.0 / size.x;
+    let q = (p - size * vec2<f32>(0.5, 0.46)) * m;
+    let a = panel.dial.z;
+    let b = panel.dial.w;
+    let kind = panel.dial.y;
+    let c = 0.819;
+    let s = 0.574;
+    // di sbieco: gli assi del segno
+    let r = vec2<f32>(q.x * c - q.y * s, q.x * s + q.y * c);
+    var d = 0.0;
+    var lines = 0.0;
+    if (kind < 0.5) {
+        let bend = r.y - sin(r.x * 0.13) * 1.6;
+        d = length(vec2<f32>(max(abs(r.x) - a * 0.5 + b * 0.5, 0.0), bend)) - b * 0.5;
+        lines = bend / 1.3;
+    } else if (kind < 1.5) {
+        d = length(q) - a * 0.5 + 0.5 * sin(atan2(q.y, q.x) * 7.0);
+        lines = length(q) / 2.1;
+    } else if (kind < 2.5) {
+        let x = r.x + a * 0.5;
+        d = max(max(length(vec2<f32>(x, r.y)) - a, abs(r.y) - 0.8 - x / a * b * 0.5), -x);
+        lines = length(vec2<f32>(x, r.y)) / 3.0;
+    } else if (kind < 3.5) {
+        d = max(abs(r.x) - a * 0.5, abs(r.y) - b * 0.5 * (1.0 - 0.55 * (r.x / a + 0.5)));
+        lines = r.x / 1.6;
+    } else {
+        let w = vec2<f32>(max(abs(r.x), abs(r.y)), min(abs(r.x), abs(r.y)));
+        d = max(w.x - a * 0.5, w.y - 0.5 - w.x * 0.09);
+        lines = w.x / 2.4;
+    }
+    let edge = m * 1.3 * u;
+    var o = vec4<f32>(panel.base.rgb, 0.16 * on(d / m));
+    let stripe = abs(fract(lines) - 0.5) * 2.0;
+    o = over(o, vec4<f32>(panel.base.rgb, 0.62 * on(d / m) * smoothstep(0.62, 0.78, stripe)));
+    o = over(o, vec4<f32>(panel.base.rgb, on((abs(d) - edge) / m)));
+    // la scala: dieci metri
+    let k = p - vec2<f32>(size.x - 10.0 / m - 8.0 * u, size.y - 9.0 * u);
+    let long = 10.0 / m;
+    let bar = max(max(-k.x, k.x - long), min(abs(k.y), max(min(abs(k.x), abs(k.x - long)), abs(k.y) - 5.0 * u))) - 1.2 * u;
+    return over(o, vec4<f32>(panel.glow.rgb, on(bar)));
 }
 
 @fragment
@@ -255,13 +397,21 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let kind = i32(panel.dial.x + 0.5);
     var out = vec4<f32>(0.0);
     switch kind {
-        case 0: { out = plate(p, size, u); }
+        case 0: { out = hide(p, size, u); }
         case 1: { out = furnace(p, size, u); }
         case 2: { out = halo(p, size, u); }
         case 3: { out = gauge(p, size, u); }
         case 4: { out = bar(p, size, u); }
         case 5: { out = edges(p, size, u); }
-        default: { out = compass(p, size, u); }
+        case 6: { out = compass(p, size, u); }
+        case 7: { out = sign(p, size, u); }
+        case 8: { out = socket(p, size, u); }
+        case 9: { out = arc(p, size, u); }
+        case 10: { out = pipes(p, size, u); }
+        case 11: { out = slice(STECCA, p, size, STECCA.w / size.y, vec2<f32>(90.0, 40.0), vec2<f32>(90.0, 40.0)); }
+        case 12: { out = sash(p, size, panel.dial.y); }
+        case 13: { out = figure(p, size); }
+        default: { out = footprint(p, size, u); }
     }
     return out;
 }
