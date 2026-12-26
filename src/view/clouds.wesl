@@ -125,7 +125,9 @@ fn mother(p: vec3<f32>, fine: bool) -> f32 {
     }
     if (t > 1.0) { return 0.0; }
     // tozza alla base, stretta a mezza altezza, aperta in cima come un'incudine
-    let wide = mix(3000.0, 2100.0, smoothstep(0.0, 0.55, t)) + 2300.0 * smoothstep(0.62, 0.86, t);
+    // e sotto l'incudine pendono altre sacche
+    let hang = t + 0.10 * drop(p.xz / 760.0) * smoothstep(0.45, 0.62, t);
+    let wide = mix(3000.0, 2100.0, smoothstep(0.0, 0.55, t)) + 2300.0 * smoothstep(0.66, 0.88, hang);
     let body = (1.0 - r / wide) * smoothstep(1.0, 0.88, t);
     if (body < -0.35) { return 0.0; }
     let lump = balls(p / 1500.0) * 0.60 + balls(p / 640.0) * 0.40;
@@ -174,6 +176,11 @@ fn march(d: vec3<f32>, a: f32, b: f32, n: i32, jig: f32, big: bool, sore: f32) -
         // sotto un temporale la pancia prende luce dal terreno, o sarebbe un soffitto piatto
         let sky = dome.shade.rgb * (0.45 + 0.55 * dome.middle.w * (0.4 + 0.6 * noise(p / 900.0)) + 0.85 * smoothstep(-0.05, 0.6, h));
         var c = dome.beam.rgb * (1.95 * lit) + sky;
+        if (big) {
+            // all'ombra dell'incudine il sole non arriva: il rilievo lo danno le pieghe, più scure e già rosate
+            let fold = clamp(1.5 * (0.6 * balls(p / 700.0) + 0.4 * balls(p / 290.0)), 0.0, 1.0);
+            c = dome.beam.rgb * (1.95 * lit) + sky * mix(vec3<f32>(0.52, 0.34, 0.40), vec3<f32>(1.08), fold);
+        }
         // la malattia sale dalla base: carne sotto, bianco sopra
         let grain = noise(p / 420.0) - 0.5;
         let sick = (1.0 - smoothstep(-0.06, top, h + 0.12 * grain)) * ill;
