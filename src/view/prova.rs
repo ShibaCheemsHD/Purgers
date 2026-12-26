@@ -1563,6 +1563,36 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                         }
                     }
                 }
+                // 15 = Raschiatoio, 16 = i tre gesti dei miracoli, 17 = le due ricariche, 18 = corsa, salto e colpo d'ala
+                if clip >= 15 {
+                    let o = [vec3(-3.4, 0.35, -2.9), vec3(-2.6, 0.2, -3.5), vec3(-1.7, 0.30, -2.7), vec3(4.8, 0.1, -1.0)];
+                    let o = o[(clip - 15).min(3)];
+                    l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
+                    (jump, dash, halo, heavy) = (false, false, false, false);
+                    match clip {
+                        15 => {
+                            arm = Arm::Scraper;
+                            fire = [40, 74, 106].iter().any(|t| (*t..*t + 4).contains(&f)) || (285..330).contains(&f);
+                            heavy = (195..240).contains(&f);
+                        }
+                        16 => {
+                            halo = f == 40 || f == 140 || f == 240;
+                            (fire, jump, dash) = (f == 75, f == 175, f == 275);
+                            v.sim.players[0].halo.wait = [0.0; 4];
+                            v.sim.players[0].halo.grace = 100.0;
+                        }
+                        17 => {
+                            arm = if f < 190 { Arm::Boiler } else { Arm::Punch };
+                            fire = (32..36).contains(&f) || f == 215;
+                            reload = f == 45 || f == 225;
+                        }
+                        _ => {
+                            mv = if (30..=210).contains(&f) { Vec2::Y } else { Vec2::ZERO };
+                            sprint = f > 45;
+                            (jump, dash) = (f == 110 || f == 285, f == 170);
+                        }
+                    }
+                }
                 if clip == 12 {
                     fire = (50..=66).contains(&f) || (100..=150).contains(&f);
                     let p = &mut v.sim.players[0];

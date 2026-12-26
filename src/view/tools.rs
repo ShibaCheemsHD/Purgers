@@ -501,7 +501,8 @@ impl Stance {
 }
 
 /// La posa del Raschiatoio: si carica col corpo, colpisce con le gambe, e il peso della lama lo porta oltre prima di tornare.
-pub fn stance(k: &Kit, pitch: f32) -> Stance {
+/// `early` guarda avanti di qualche centesimo: il bacino parte prima del busto, e il busto prima della lama.
+pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
     let rest = Stance { turn: 0.10, lift: 1.02, twist: -0.12, ..default() };
     let flat = 1.32 + pitch;
     let cocked = Stance {
@@ -541,7 +542,7 @@ pub fn stance(k: &Kit, pitch: f32) -> Stance {
                 // a vuoto il peso lo trascina avanti
                 Stance { lift: 1.30 + pitch, back: -0.40, twist: 0.55, dip: 0.17, bow: 0.34, ..hit }
             };
-            let t = s.t;
+            let t = s.t + early;
             if t < BITE {
                 // un ultimo richiamo, poi tutto in avanti
                 let more = Stance { back: 0.40, twist: -0.70, dip: 0.13, ..cocked };
@@ -605,12 +606,13 @@ pub fn stance(k: &Kit, pitch: f32) -> Stance {
                     (Stance { twist: -0.7, lift: flat + 0.2, ..base }, a, b, Stance { dip: 0.23, bow: 0.46, ..b })
                 }
             };
-            let t = s.t;
+            let t = s.t + early;
+            let through = ((t - cut.0) / (cut.1 - cut.0)).clamp(0.0, 1.0);
             if t < cut.0 {
                 from.to(a, span(t, 0.0, cut.0 * 0.85))
             } else if t < cut.1 {
                 // il taglio va a velocità costante: la lama disegnata è dove la simulazione colpisce. La calata accelera
-                a.to(b, if s.step == 2 { s.cut() * s.cut() } else { s.cut() })
+                a.to(b, if s.step == 2 { through * through } else { through })
             } else if t < cut.1 + 0.08 {
                 let u = (t - cut.1) / 0.08;
                 b.to(over, 1.0 - (1.0 - u) * (1.0 - u))
