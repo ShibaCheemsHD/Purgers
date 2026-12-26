@@ -53,6 +53,26 @@ pub mod mat {
     pub const GRIME: u8 = 46; // sozzura rappresa sulla tenuta
     pub const WASHED: u8 = 47; // pavimento appena pulito
     pub const BLISTER: u8 = 48; // membrana dell'otre: accesa da dentro
+    pub const PLASTER: u8 = 49; // intonaco: ocra, rosa, calce
+    pub const PLASTER_B: u8 = 50;
+    pub const PLASTER_C: u8 = 51;
+    pub const TILE: u8 = 52; // coppi
+    pub const LEAF: u8 = 53; // chiome: larghe, scure e appuntite, secche
+    pub const LEAF_B: u8 = 54;
+    pub const LEAF_C: u8 = 55;
+    pub const HAY: u8 = 56;
+    // coltivazioni, solo grafica
+    pub const WHEAT: u8 = 57;
+    pub const STALK: u8 = 58;
+    pub const PETAL: u8 = 59;
+    // superfici del terreno, solo grafica
+    pub const TRACK: u8 = 60;
+    pub const PLOW: u8 = 61;
+    pub const LITTER: u8 = 62;
+    pub const COBBLE: u8 = 63;
+    pub const GRASS: u8 = 64;
+    pub const WATER: u8 = 65;
+    pub const ASH: u8 = 66;
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

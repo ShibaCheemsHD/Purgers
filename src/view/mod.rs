@@ -16,9 +16,11 @@ mod last;
 mod lighten;
 mod load;
 mod mesh;
+mod gloom;
 mod hand;
 mod miracle;
 mod motion;
+mod meadow;
 mod nest;
 mod opts;
 mod otre;
@@ -211,6 +213,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
+        embedded_asset!(app, "gloom.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
@@ -221,6 +224,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<Sky>::default(),
             MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
+            MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
@@ -316,11 +320,11 @@ impl Plugin for ViewPlugin {
             (
                 (opts::apply, opts::detail, style::switch, day::run, style::wear, scene::dress, scene::mini).chain(),
                 plunge,
-                camera,
+                (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
+                (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
@@ -403,8 +407,16 @@ fn setup(
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
         MeshMaterial3d(skies.add(Sky::default())),
         NotShadowCaster,
+        Dome,
     ));
     cmd.insert_resource(m);
+}
+
+/// La volta del cielo: sta sempre attorno a chi guarda, o dal bordo della zona se ne vedrebbe la fine.
+#[derive(Component)]
+struct Dome;
+fn dome(cam: Single<&Transform, (With<Cam>, Without<Dome>)>, mut sky: Single<&mut Transform, With<Dome>>) {
+    sky.translation = cam.translation;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -612,7 +624,9 @@ fn camera(
     let back = rot * Vec3::Z;
     let mut dist = 2.9 * (1.0 - t);
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
-    for w in view.sim.props.iter().map(|p| &p.body).chain(big) {
+    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
+    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
+    for w in walls.chain(big) {
         if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
         }
@@ -709,7 +723,18 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
-    for b in view.sim.bodies().chain(&warm) {
+    // una zona ha migliaia di strutture intatte: quelle lontane non esistono nemmeno, e rinascono dal loro stampo
+    let mut stage: Vec<&Body> = view.sim.movers().chain(&warm).collect();
+    for p in &view.sim.props {
+        let b = &p.body;
+        let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+        let d = b.pose.translation.distance(eye) - r;
+        let far = SIGHT.min(35.0 + r * 90.0) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
+        if d < far || b.grid.twin().is_none() {
+            stage.push(b);
+        }
+    }
+    for b in &stage {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
@@ -759,7 +784,7 @@ fn sync(
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
-    fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);

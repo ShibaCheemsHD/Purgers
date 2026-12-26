@@ -12,6 +12,8 @@ use super::voxel::mat;
 pub enum Break {
     /// Si scava in crateri e basta: carne, pelle, organi.
     Pulp,
+    /// Si strappa a ciuffi, senza peso: foglie, fieno.
+    Tuft,
     /// Si sbriciola e scorre giù finché non trova appoggio.
     Crumble,
     /// Le crepe staccano blocchi interi.
@@ -86,6 +88,13 @@ pub fn of(m: u8) -> Matter {
         mat::COAL =>                     r("carbone",          Crumble,  0.1,  0.15,  400.0,  0.5,  3e3,      0.20, 2.0,  0.0, 0.0),
         mat::EMBER =>                    r("brace"          ,  Splinter, 0.3,  0.4,   500.0,  1.3,  15e3,     0.24, 5.0,  0.0, 0.0),
         mat::SCORCH =>                   r("corazza cotta",    Chunk,    0.4,  0.7,   1500.0, 1.0,  30e3,     0.18, 4.0,  0.0, 0.0),
+        mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C =>
+                                         r("muro intonacato",  Chunk,    0.9,  0.8,   1500.0, 1.8,  90e3,     0.60, 3.8,  0.0, 0.0),
+        mat::TILE =>                     r("coppi",            Shatter,  0.5,  0.35,  1300.0, 2.6,  30e3,     0.30, 2.0,  0.0, 0.0),
+        // le chiome fermano poco e bruciano in fretta
+        mat::LEAF | mat::LEAF_B =>       r("foglie",           Tuft,     0.05, 0.12,  40.0,   12.0, 9e3,      0.50, 99.0, 3.0, 0.5),
+        mat::LEAF_C =>                   r("foglie secche",    Tuft,     0.05, 0.10,  30.0,   12.0, 9e3,      0.50, 99.0, 2.0, 0.2),
+        mat::HAY =>                      r("fieno",            Tuft,     0.1,  0.35,  120.0,  1.5,  9e3,      0.50, 99.0, 5.0, 0.25),
         _ =>                             r("altro",            Pulp,     0.3,  0.6,   1000.0, 1.0,  20e3,     0.50, 99.0, 0.0, 0.0),
     }
 }

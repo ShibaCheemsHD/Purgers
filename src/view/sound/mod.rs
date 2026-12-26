@@ -150,6 +150,7 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
         Break::Pulp if m == mat::FILTH || m == mat::VEIN || m == mat::GLUE => Cue::Goo,
         Break::Pulp if heavy => Cue::Meat,
         Break::Pulp => Cue::Flesh,
+        Break::Tuft => Cue::Dirt,
         Break::Crumble => Cue::Dirt,
         Break::Chunk if m == mat::PLATE || m == mat::BONE || m == mat::SCORCH => Cue::Bone,
         Break::Chunk if m == mat::CRUST || m == mat::MORTAR => Cue::Dirt,

@@ -128,6 +128,7 @@ pub enum Tag {
     TipText,
     // schermate intere senza menu
     Down,
+    DownTitle,
     DownText,
     DownSpare(usize),
     DownBar,
@@ -774,8 +775,7 @@ fn falls(b: &mut Build, p: &mut ChildSpawnerCommands) {
     };
     let dark = BackgroundColor(Color::srgba(0.03, 0.0, 0.0, 0.55));
     b.group(p, Some(Tag::Down), (mid(), dark, Visibility::Hidden, GlobalZIndex(5)), |b, p| {
-        let title = b.kit.head("SEI A PEZZI", 86.0, ALARM);
-        p.spawn((title, ui::shade()));
+        b.head(p, Tag::DownTitle, 86.0, ALARM);
         b.head(p, Tag::DownText, 28.0, BONE);
         b.group(p, None, row(8.0), |b, p| {
             for k in 0..crate::sim::shift::SPARES as usize {
@@ -1635,6 +1635,7 @@ fn fallen(c: &mut Canvas, sim: &Sim, t: f32) {
         1 => "Arriva l'ultimo ricambio".into(),
         n => format!("Arriva un ricambio, poi ne restano {}", n - 1),
     };
+    c.say(Tag::DownTitle, if sim.players[0].gloom > 0.0 { "INGHIOTTITO" } else { "SEI A PEZZI" }, ALARM);
     c.say(Tag::DownText, say, BONE);
     for k in 0..crate::sim::shift::SPARES as usize {
         // quello che sta per essere usato è acceso
@@ -1716,6 +1717,8 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
 pub struct Chart {
     seed: Option<u32>,
     pub image: Handle<Image>,
+    /// Il disegno in corso: ci vuole quasi un secondo, e il gioco non lo aspetta.
+    coming: Option<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>>,
 }
 pub fn charted(
     flow: Res<Flow>,
@@ -1726,7 +1729,15 @@ pub fn charted(
 ) {
     if chart.seed != Some(flow.zone.seed) {
         chart.seed = Some(flow.zone.seed);
-        chart.image = images.add(ui::sheet(chart::draw(&flow.zone), chart::SIDE));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let zone = flow.zone.clone();
+        std::thread::spawn(move || _ = tx.send(chart::draw(&zone)));
+        chart.coming = Some(std::sync::Mutex::new(rx));
+    }
+    let done = chart.coming.as_ref().and_then(|c| c.lock().unwrap().try_recv().ok());
+    if let Some(px) = done {
+        chart.coming = None;
+        chart.image = images.add(ui::sheet(px, chart::SIDE));
     }
     if let Some(mut n) = tags.0.get(&Tag::MapImage).and_then(|e| nodes.get_mut(*e).ok())
         && n.image != chart.image

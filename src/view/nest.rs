@@ -72,19 +72,23 @@ fn raw(foul: &[&Nest], p: Vec3) -> f32 {
 }
 /// Superficie di tutto il terreno.
 pub fn ground(sim: &Sim) -> Vec<Option<Mesh>> {
-    let foul = foul(sim);
-    mesh::ground(760.0, &sim.soil, |p| raw(&foul, p))
+    mesh::ground(3000.0, &sim.soil)
 }
 /// Il terreno già disegnato: di che mondo è, ogni sua zona, e quali sono da rifare.
 #[derive(Default)]
 pub struct Laid {
     world: Option<(u32, bool, usize)>,
     zones: Vec<Option<Entity>>,
+    /// La versione da lontano di ogni zona, e quali hanno ora quella piena.
+    far: Vec<Option<Handle<Mesh>>>,
+    fine: Vec<bool>,
     read: usize,
     stale: Vec<usize>,
 }
 /// Oltre questi metri dal centro di una zona di terreno resta solo il colore della nebbia.
 const FOG: f32 = 240.0;
+/// Entro questi metri il terreno è pieno, e si torna alla versione da lontano solo un po' più in là.
+const FINE_LAND: (f32, f32) = (72.0, 92.0);
 /// Zone rifatte al massimo in un fotogramma mentre qualcosa scava.
 const PLOTS: usize = 3;
 
@@ -93,6 +97,9 @@ pub fn floor(
     mut cmd: Commands,
     mut view: ResMut<View>,
     mats: Res<Mats>,
+    look: Res<super::Look>,
+    mut skins: ResMut<Assets<super::skin::Skin>>,
+    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut laid: Local<Laid>,
     old: Query<Entity, With<Floor>>,
@@ -105,12 +112,20 @@ pub fn floor(
     if laid.world != now {
         *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
+        // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
+        if let Some(mut s) = skins.get_mut(&mats.0) {
+            let paint = &view.sim.soil.paint;
+            s.extension.paint = (!paint.is_empty()).then(|| images.add(super::skin::map(paint)));
+        }
         // il deposito è sospeso nel vuoto
         if view.sim.fence.is_some() {
             return;
         }
         let all = view.ground.take().unwrap_or_else(|| ground(&view.sim));
-        laid.zones = all.into_iter().map(|m| m.map(|m| put(&mut cmd, meshes.add(m)))).collect();
+        let all: Vec<_> = all.into_iter().map(|m| m.map(|m| meshes.add(m))).collect();
+        laid.zones = all.iter().map(|m| m.clone().map(|m| put(&mut cmd, m))).collect();
+        laid.fine = vec![false; all.len()];
+        laid.far = all;
         // il primo pezzo è tutto il piano attorno: il suo centro non dice quanto è lontano
         if let Some(Some(e)) = laid.zones.first() {
             cmd.entity(*e).remove::<bevy::camera::visibility::VisibilityRange>();
@@ -120,12 +135,34 @@ pub fn floor(
     let cuts = &view.sim.soil.cuts;
     for (lo, hi) in &cuts[laid.read.min(cuts.len())..] {
         for k in mesh::plots(*lo, *hi) {
-            if !laid.stale.contains(&k) {
+            // da lontano una buca non si vede: la zona si rifà quando ci si avvicina
+            if laid.fine.get(k + 1) == Some(&true) && !laid.stale.contains(&k) {
                 laid.stale.push(k);
             }
         }
     }
     laid.read = cuts.len();
+    // attorno a chi guarda il terreno è pieno, il resto è la versione leggera
+    if laid.zones.len() > 1 {
+        let eye = look.eye().xz();
+        let far = |k: usize| (mesh::middle(k) - eye).abs().max_element();
+        for k in 0..mesh::PLOTS {
+            if laid.fine[k + 1] && far(k) > FINE_LAND.1 {
+                laid.fine[k + 1] = false;
+                laid.stale.retain(|s| *s != k);
+                if let (Some(e), Some(m)) = (laid.zones[k + 1], &laid.far[k + 1]) {
+                    cmd.entity(e).insert(Mesh3d(m.clone()));
+                }
+            }
+        }
+        if laid.stale.len() < PLOTS {
+            let next = (0..mesh::PLOTS).filter(|k| !laid.fine[k + 1] && far(*k) < FINE_LAND.0);
+            if let Some(k) = next.min_by(|a, b| far(*a).total_cmp(&far(*b))) {
+                laid.fine[k + 1] = true;
+                laid.stale.push(k);
+            }
+        }
+    }
     let foul = foul(&view.sim);
     let n = laid.stale.len().min(PLOTS);
     for k in laid.stale.drain(..n) {

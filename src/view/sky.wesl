@@ -455,6 +455,14 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     return mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y));
 }
 
+// Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
+fn gloom(p: vec2<f32>) -> f32 {
+    let a = abs(p) / 576.0;
+    let b = a * a * a * a;
+    let r = pow(dot(b, b), 0.125) * 576.0;
+    return r - 506.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view_bindings::view.world_position);
@@ -473,5 +481,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     else if (kind == 7) { c = smog(d, a); }
     else if (kind == 8) { c = day(d, sun); }
     else { c = dusk(d, sun, s, up, a); }
+    // da dentro il buio al bordo il cielo si chiude
+    c = mix(c, vec3<f32>(0.007, 0.003, 0.008), smoothstep(2.0, 24.0, gloom(view_bindings::view.world_position.xz)));
     return vec4<f32>(c, 802.0);
 }

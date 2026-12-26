@@ -4,11 +4,12 @@ use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
+use crate::sim::gloom;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
 use crate::sim::otre::Act;
 use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
-use crate::sim::voxel::hash3;
+use crate::sim::voxel::{hash3, mat};
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
@@ -26,7 +27,9 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 13] = [
+const GAME: [&str; 15] = [
+    "confine",
+    "biomi",
     "avamposti",
     "paesaggio",
     "scorte",
@@ -81,6 +84,116 @@ pub fn tints() -> super::style::Tints {
 fn nest() -> usize {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--nido").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+}
+
+/// La zona delle prove: `--seme n`, e `--bioma campagna|foresta|borgo`.
+pub fn zone() -> crate::sim::shift::Zone {
+    use crate::sim::scape::Biome;
+    let a: Vec<String> = std::env::args().collect();
+    let after = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1));
+    let seed = after("--seme").and_then(|s| s.parse().ok()).unwrap_or(3);
+    let named = |s: &String| Biome::ALL.into_iter().find(|b| b.name().to_lowercase() == *s);
+    crate::sim::shift::Zone::of(seed, after("--bioma").and_then(named).unwrap_or(Biome::ALL[seed as usize % 3]))
+}
+
+/// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
+const STAY: u32 = 20;
+/// I posti da guardare in un bioma: occhio e verso.
+fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
+    use crate::sim::flora::Kind;
+    use crate::sim::meadow::Crop;
+    use crate::sim::scape::{Biome, along};
+    let plan = zone.plan();
+    let ground = |p: Vec2| sim.soil.on(vec3(p.x, 0.0, p.y));
+    let foul = |p: Vec2| zone.nests.iter().map(|n| n.at.distance(p)).fold(f32::MAX, f32::min);
+    let up = |p: Vec2, d: Vec2, h: f32, tilt: f32| (ground(p) + Vec3::Y * h, vec3(d.x, tilt, d.y).normalize());
+    let road = |k: usize, s: f32| {
+        let good = plan.roads.iter().filter(|r| r.line.len() > 6 && r.wide < 16.0);
+        let mut good: Vec<_> = good.map(|r| along(&r.line, 4.0)).collect();
+        good.sort_by_key(|l| std::cmp::Reverse(l.len()));
+        let l = &good[k % good.len()];
+        l[((l.len() - 1) as f32 * s) as usize]
+    };
+    let plot = |c: Crop, back: f32, h: f32, tilt: f32| {
+        let mid = |e: &Vec<Vec2>| e.iter().sum::<Vec2>() / e.len() as f32;
+        let best = plan.plots.iter().filter(|p| p.crop == c).max_by(|a, b| foul(mid(&a.edge)).min(170.0).total_cmp(&foul(mid(&b.edge)).min(170.0)));
+        let p = best.unwrap_or(&plan.plots[0]);
+        let d = Vec2::from_angle(p.run);
+        up(mid(&p.edge) - d * back, d, h, tilt)
+    };
+    let item = |f: &dyn Fn(Kind) -> bool, off: Vec2, h: f32, tilt: f32| {
+        let far = |i: &&crate::sim::scape::Item| f(i.kind) && i.at.abs().max_element() < 430.0;
+        let i = plan.items.iter().filter(far).max_by(|a, b| foul(a.at).min(120.0).total_cmp(&foul(b.at).min(120.0))).unwrap_or(&plan.items[0]);
+        let o = Vec2::from_angle(-i.turn).rotate(off);
+        up(i.at + o, -o.normalize(), h, tilt)
+    };
+    let high = |p: Vec2, d: Vec2| up(p, d, 24.0, -0.28);
+    match zone.biome {
+        Biome::Fields => {
+            let ((a, d), (b, e)) = (road(0, 0.4), road(1, 0.55));
+            vec![
+                up(a, d, 2.6, 0.02),
+                plot(Crop::Wheat, 12.0, 2.4, -0.02),
+                plot(Crop::Sun, 8.0, 2.5, 0.0),
+                plot(Crop::Corn, 8.0, 2.4, 0.02),
+                plot(Crop::Vine, 10.0, 2.5, -0.02),
+                item(&|k| k == Kind::Farm, vec2(9.0, 21.0), 2.6, 0.06),
+                item(&|k| k == Kind::Barn, vec2(4.0, 13.0), 2.4, 0.08),
+                plot(Crop::Stubble, 16.0, 2.6, 0.0),
+                plan.water.first().map_or(up(b, e, 2.6, 0.0), |w| {
+                    let (p, d) = along(&w.line, 3.0)[8];
+                    up(p, d, 2.6, -0.06)
+                }),
+                high(a, d),
+                high(b, e),
+                item(&|k| k == Kind::Hedge, vec2(3.0, 6.0), 2.4, 0.0),
+            ]
+        }
+        Biome::Wood => {
+            let w = |k: usize, s: f32| {
+                let l = along(&plan.water[k].line, 3.0);
+                l[((l.len() - 1) as f32 * s) as usize]
+            };
+            let near = zone.nests[1];
+            let ((a, d), (b, e), (c, g), (p, q)) = (road(0, 0.4), road(2, 0.6), w(1, 0.4), w(1, 0.7));
+            vec![
+                up(a, d, 2.6, 0.04),
+                up(b, e, 2.6, 0.04),
+                up(c, g, 2.8, 0.0),
+                item(&|k| k == Kind::Elder, vec2(5.0, 17.0), 2.4, 0.22),
+                item(&|k| k == Kind::Fir, vec2(3.0, 9.0), 2.4, 0.08),
+                item(&|k| k == Kind::Beech, vec2(4.0, 9.0), 2.4, 0.08),
+                item(&|k| k == Kind::Log, vec2(3.0, 7.0), 2.2, 0.0),
+                up(near.at + near.dir * (near.kind.plan().reach() + 34.0), -near.dir, 2.8, 0.0),
+                item(&|k| k == Kind::Mossy, vec2(3.0, 8.0), 2.2, 0.0),
+                high(a, d),
+                up(p, q, 2.8, 0.0),
+                item(&|k| k == Kind::Rust, vec2(3.0, 9.0), 2.4, 0.08),
+            ]
+        }
+        Biome::Town => {
+            let c = plan.town.unwrap();
+            let church = plan.items.iter().find(|i| i.kind == Kind::Church).map_or(Vec2::X, |i| (i.at - c).normalize());
+            let mut ways = plan.roads.iter().filter(|r| r.skin == mat::COBBLE && r.wide < 16.0);
+            let ray = along(&ways.next().unwrap().line, 3.0);
+            let rings: Vec<_> = ways.skip(7).collect();
+            let ring = |k: usize| along(&rings[k % rings.len()].line, 3.0)[2];
+            vec![
+                up(c - church * 21.0, church, 2.6, 0.18),
+                up(c + church * 12.0, -church, 2.6, 0.06),
+                up(ray[6].0, ray[6].1, 2.5, 0.06),
+                up(ray[ray.len() / 2].0, -ray[ray.len() / 2].1, 2.5, 0.10),
+                up(ring(2).0, ring(2).1, 2.5, 0.06),
+                up(ring(11).0, ring(11).1, 2.5, 0.06),
+                up(ring(20).0, ring(20).1, 2.5, 0.06),
+                item(&|k| k == Kind::Belfry, vec2(6.0, 17.0), 2.4, 0.25),
+                up(ray.last().unwrap().0, -ray.last().unwrap().1, 2.8, 0.05),
+                up(c - church * 70.0, church, 26.0, -0.25),
+                item(&|k| k == Kind::Olive, vec2(3.0, 8.0), 2.4, 0.0),
+                item(&|k| k == Kind::House(4), vec2(3.0, 9.0), 2.4, 0.12),
+            ]
+        }
+    }
 }
 
 /// Il miracolo della scena `miracoli`, scelto con `--nido n`: i primi otto sono attacchi, poi difese e movimenti.
@@ -281,6 +394,13 @@ pub fn from_args() -> Option<Script> {
         "paesaggio" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 312 + 12 * k).collect()
+        }
+        // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
+        "confine" => (314..=914).step_by(50).collect(),
+        // un bioma (`--bioma`) posto per posto, ad altezza d'occhio e dall'alto
+        "biomi" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
         }
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -1004,6 +1124,42 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
             l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
+        }
+        "confine" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            if f == 300 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                let plan = zone.plan();
+                let ends = plan.roads.iter().flat_map(|r| [r.line[0], *r.line.last().unwrap()]);
+                let gate = ends.max_by(|a, b| gloom::depth(*a).total_cmp(&gloom::depth(*b))).unwrap();
+                let from = if film().is_some() { 26.0 } else { 10.0 };
+                let q = v.sim.soil.on(gloom::hold(vec3(gate.x, 0.0, gate.y), from));
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                (l.yaw, l.pitch) = ((-gate.x).atan2(-gate.y), -0.05);
+            }
+            l.cmd = Input { mv: vec2(0.0, if f > 300 { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "biomi" => {
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let stay = film().is_some();
+            let k = if stay { nest() } else { (f.saturating_sub(300) / STAY) as usize };
+            if f % STAY == 1 || l.fixed.is_none() {
+                let all = stops(&v.sim, &zone);
+                let (eye, dir) = all[k % all.len()];
+                l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
+                // chi gioca sta davanti, di lato: dà la misura di quello che c'è intorno
+                let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
+                let q = v.sim.soil.on(eye + flat * 6.0 + flat.cross(Vec3::Y) * 2.2);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
         }
         "avamposti" => {
             let k = (f.saturating_sub(301) / 12) as usize;

@@ -1819,7 +1819,7 @@ impl World {
             h.update(DT, target, home, clear, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             // è largo: le spalle stanno fuori dalle pareti di terra
             h.pos += self.soil.berth(h.pos, GIRTH) * 4.0 * DT;
-            h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            h.pos = super::gloom::hold(h.pos, 1.0);
             // il ventre striscia: segue il terreno senza scatti
             h.pos.y += (self.soil.at(h.pos) - h.pos.y) * 0.25;
             if let Some(b) = h.thrown.take() {
