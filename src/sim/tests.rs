@@ -2438,7 +2438,7 @@ fn munizioni_calano_e_a_secco_resta_il_raschiatoio() {
         assert_eq!(n, full);
         assert_eq!(dry, 1, "col grilletto tenuto scatta a vuoto una volta sola");
         // la lama funziona sempre
-        steps(&mut w, Input { fire: true, arm: Arm::Scraper, ..inp }, 20);
+        steps(&mut w, Input { fire: true, arm: Arm::Scraper, ..inp }, (arms::SWAP * 60.0) as usize + 10);
         assert!(w.players[0].kit.swing.is_some());
     }
 }
@@ -2451,7 +2451,7 @@ fn munizioni_ricaricare_prima_non_butta_colpi() {
     let k = w.players[0].kit.clone();
     assert!(k.tank < arms::TANK);
     steps(&mut w, Input { reload: true, ..inp }, 1);
-    steps(&mut w, inp, 120);
+    steps(&mut w, inp, (arms::REFILL * 60.0) as usize + 10);
     let now = &w.players[0].kit;
     assert_eq!(now.tank, arms::TANK);
     assert_eq!(now.tank + now.spare_tank, k.tank + k.spare_tank);
