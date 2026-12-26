@@ -361,13 +361,13 @@ impl World {
             if quit() {
                 return None;
             }
-            w.spawn_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
+            w.raise_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
         }
         tick("nidi");//T
         for (at, turn, spot) in zone.yards.iter().filter(|_| !bare) {//N
             let (mid, q) = (vec3(at.x, 0.0, at.y), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
-                w.lone_throat(mid, q * Vec3::Z, super::throat::PLAIN);
+                w.raise_throat(mid, q * Vec3::Z, super::throat::PLAIN);
             }
             for (off, yaw, g) in spot.build(zone.seed % 1000) {
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);

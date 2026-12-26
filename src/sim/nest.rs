@@ -864,11 +864,20 @@ impl Mood {
 impl World {
     /// Costruisce un nido col centro in `at` e l'ingresso principale verso `dir`.
     pub fn spawn_nest(&mut self, kind: Kind, at: Vec3, dir: Vec3) {
+        self.raise_nest(kind, at, dir);
+        self.lay();
+    }
+    /// Come `spawn_nest`, ma il terreno va poi rimesso nella fisica con `lay`: una zona ne alza tanti e lo fa una volta sola.
+    pub(super) fn raise_nest(&mut self, kind: Kind, at: Vec3, dir: Vec3) {
         let face = vec2(dir.x, dir.z);
         self.build_nest(kind, kind.plan().turn(face), at, face);
     }
     /// Una gola sola su uno spiazzo, per guardarla e provarla.
     pub fn lone_throat(&mut self, at: Vec3, dir: Vec3, size: f32) {
+        self.raise_throat(at, dir, size);
+        self.lay();
+    }
+    pub(super) fn raise_throat(&mut self, at: Vec3, dir: Vec3, size: f32) {
         let yard = Room { at: Vec2::ZERO, r: 8.0, deep: 0.0, lid: None };
         let face = vec2(dir.x, dir.z);
         let plan = Plan {
@@ -890,7 +899,6 @@ impl World {
             let list: Vec<_> = digs.iter().map(|d| d.0).collect();
             self.soil.dig(&list, |k| digs[k].1);
         }
-        self.lay();
         let at = self.soil.on(at);
         let seed = 100 * (kind as u32 + 1);
         let mut s = Site { w: self, at, plan: plan.clone(), ribs: vec![], throats: vec![], taken: vec![], seed };

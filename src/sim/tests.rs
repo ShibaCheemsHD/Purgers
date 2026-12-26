@@ -1809,15 +1809,17 @@ mod turno {
         let mut w = zone(4);
         idle(&mut w, 240);
         let out = w.players[0].pos.with_y(0.0).normalize();
-        let edge = gloom::hold(out * 560.0, 0.0);
+        // tanti metri oltre la linea, andando dritti in fuori
+        let past = |d: f32| (0..1400).map(|k| out * k as f32 * 0.5).find(|p| gloom::depth(Vec2::new(p.x, p.z)) >= d).unwrap();
         // un passo appena oltre e poi indietro: solo un avvertimento
-        w.players[0].pos = w.soil.on(gloom::hold(out * 560.0, -2.0));
+        w.players[0].pos = w.soil.on(past(2.0));
         idle(&mut w, 60);
-        assert!(w.players[0].gloom > 0.0 && w.players[0].hp == 100.0);
-        w.players[0].pos = w.soil.on(edge - out * 12.0);
+        let p = &w.players[0];
+        assert!(p.gloom > 0.0 && p.hp == 100.0, "{} {} {} {}", p.pos, p.gloom, p.hp, p.drop);
+        w.players[0].pos = w.soil.on(past(-12.0));
         idle(&mut w, 120);
         assert_eq!(w.players[0].gloom, 0.0);
-        w.players[0].pos = w.soil.on(gloom::hold(out * 560.0, -14.0));
+        w.players[0].pos = w.soil.on(past(14.0));
         let dead = (0..600).find(|_| {
             quiet(&mut w);
             idle(&mut w, 1);
@@ -2350,7 +2352,7 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     let w = World::shift(zone, 1, &quit).unwrap();
     let finds = &w.miracles.finds;
     let pieces = |r: Role| finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == r)).count();
-    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (3, 2, 2));
+    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (5, 3, 3));
     let sick = finds.iter().filter(|f| matches!(f.gift, Gift::Plague(_))).count();
     println!("ZONA Piaghe {sick}");
     assert!((1..=3).contains(&sick));

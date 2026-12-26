@@ -1466,8 +1466,13 @@ mod tests {
             );
         }
         w.blast(vec3(10.0, 1.0, -9.0), &mut Out::default());
+        let mut seen = std::collections::HashSet::new();
         for s in 0..6 {
             for b in w.bodies() {
+                // chi non è cambiato dal giro prima, o è la copia di uno già visto, ha la stessa superficie
+                if !seen.insert(b.grid.twin().map_or((b.id as usize, b.grid.rev as usize), |t| (t, usize::MAX))) {
+                    continue;
+                }
                 for m in [build(&b.grid, false), build(&b.grid, true)].into_iter().flatten() {
                     for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
                         for v in m.attribute(a).unwrap().as_float3().unwrap() {
