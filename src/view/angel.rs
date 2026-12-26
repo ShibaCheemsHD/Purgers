@@ -408,12 +408,15 @@ pub fn animate(
     left = blend(left, belt, moves.belt * (1.0 - moves.left.1));
     let hands = [grips[0], left].map(|g| g.with_translation(g.translation - g.rotation * PALM));
     let fores = [0, 1].map(|k| {
-        // l'avambraccio esce dal polso: un po' dove punta la mano, un po' verso il corpo
-        let body = if k == 0 { vec3(0.30, -0.55, 0.80) } else { vec3(-0.75, -0.62, 0.62) };
-        let away = (body.normalize() + hands[k].rotation * Vec3::Y * 0.8).normalize();
+        // il gomito sta sempre sotto l'inquadratura, comunque sia girata l'arma: l'avambraccio va dal polso a lì
+        let elbow = if k == 0 { vec3(0.36, -0.60, -0.12) } else { vec3(-0.30, -0.62, -0.26) };
+        let body = mine.to_matrix().inverse().transform_point3(elbow) - hands[k].translation;
+        let away = body.normalize();
+        let long = (body.length() / ARM.1).clamp(1.0, 1.9);
         let side = (Vec3::NEG_Y + away * away.y).normalize_or(Vec3::Z);
-        Transform::from_translation(hands[k].translation + away * ARM.1)
+        Transform::from_translation(hands[k].translation + away * ARM.1 * long)
             .with_rotation(Quat::from_mat3(&Mat3::from_cols(away.cross(side), away, side)))
+            .with_scale(vec3(1.0, long, 1.0))
     });
     for (b, mut t) in &mut bits.p2() {
         if b.arm == pose.shown {
