@@ -1791,15 +1791,27 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                         }
                     }
                 }
-                // 15 = Raschiatoio, 16 = i tre gesti dei miracoli, 17 = le due ricariche, 18 = corsa, salto e colpo d'ala
+                // 15 = Raschiatoio, 16 = i tre gesti dei miracoli, 17 = le due ricariche, 18 = corsa, salto e colpo d'ala,
+                // 19 = il Raschiatoio come lo vede chi gioca
                 if clip >= 15 {
                     let o = [vec3(-3.4, 0.35, -2.9), vec3(-2.6, 0.2, -3.5), vec3(-1.7, 0.30, -2.7), vec3(4.8, 0.1, -1.0)];
                     let o = o[(clip - 15).min(3)];
-                    l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
+                    l.fixed = (clip < 19).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
                     (jump, dash, halo, heavy) = (false, false, false, false);
                     match clip {
-                        15 => {
+                        15 | 19 => {
                             arm = Arm::Scraper;
+                            if f == 1 {
+                                // qualcuno da travolgere sulla strada della carica
+                                let (sim, a) = (&mut v.sim, c.with_y(0.0));
+                                for (x, z) in [(-0.5, -6.0), (0.7, -9.0), (-0.2, -11.5)] {
+                                    sim.spawn_flayed(a + vec3(x, 0.0, z), std::f32::consts::PI, Mode::Dummy);
+                                }
+                                for k in 0..12 {
+                                    let at = a + vec3((k * 7 % 5) as f32 * 0.5 - 1.0, 0.0, -4.5 - k as f32 * 0.7);
+                                    _ = sim.spawn_flea(at, std::f32::consts::PI, Mode::Dummy);
+                                }
+                            }
                             fire = (40..150).contains(&f);
                             heavy = (195..330).contains(&f);
                         }
