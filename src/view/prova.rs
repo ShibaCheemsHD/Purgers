@@ -180,6 +180,7 @@ pub fn from_args() -> Option<Script> {
         // trenta visti da chi gioca, che spara e arretra; e duecento dall'alto
         "orda" => (30..1050).step_by(4).collect(),
         "centinaia" => (30..780).step_by(6).collect(),
+        "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
@@ -482,6 +483,21 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
+                "sterminio" => {
+                    // le armi contro duecento, una per `--nido 0..2`
+                    v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
+                    let mid = vec3(-3.0, 0.0, if nest() == 2 { -5.0 } else { -9.0 });
+                    for k in 0..200 {
+                        let a = k as f32 * 2.4;
+                        let at = v.sim.soil.on(mid + vec3(a.cos(), 0.0, a.sin() * 0.8) * 1.15 * (k as f32).sqrt());
+                        if k % 5 == 0 {
+                            v.sim.spawn_flayed(at, std::f32::consts::PI, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(at, std::f32::consts::PI, Mode::Fight);
+                        }
+                    }
+                    v.sim.rouse();
+                }
                 "orda" | "centinaia" => {
                     let (big, small) = if s.name == "orda" { (6, 24) } else { (40, 160) };
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
@@ -489,7 +505,7 @@ pub fn plugin(app: &mut App) {
                     for k in 0..big + small {
                         // l'orda arriva tutta da davanti, le centinaia da due lati
                         let side =
-                            if s.name == "orda" || k % 2 == 0 { vec3(-3.0, 0.0, -9.0) } else { vec3(-3.0, 0.0, 36.0) };
+                            if s.name == "orda" || k % 2 == 0 { vec3(-3.0, 0.0, -5.0) } else { vec3(-3.0, 0.0, 36.0) };
                         let a = k as f32 * 2.4;
                         let at = v.sim.soil.on(side + vec3(a.cos(), 0.0, a.sin()) * 1.25 * (k as f32).sqrt());
                         if k < big {
@@ -498,9 +514,7 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flea(at, a, Mode::Fight);
                         }
                     }
-                    if s.name == "centinaia" {
-                        v.sim.rouse();
-                    }
+                    v.sim.rouse();
                 }
                 "caccia" | "feriti" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
@@ -569,6 +583,7 @@ pub fn plugin(app: &mut App) {
                                 | "feriti"
                                 | "sassata"
                                 | "centinaia"
+                        | "sterminio"
                                 | "moncone"
                                 | "pulce"
                                 | "sciame"
@@ -599,7 +614,7 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") {
+            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -616,6 +631,12 @@ pub fn plugin(app: &mut App) {
                     };
                     let at = Transform::from_translation(from).looking_at(vec3(-3.0, 0.0, 9.0), Vec3::Y);
                     cmd.spawn((lamp, at));
+                }
+                if matches!(s.name.as_str(), "centinaia" | "sterminio") {
+                    // la folla riempie quaranta metri: una luce sola e alta li tiene tutti
+                    let sun =
+                        DirectionalLight { color: Color::srgb(1.0, 0.88, 0.72), illuminance: 5200.0, ..default() };
+                    cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
                 }
             }
         })
@@ -1759,23 +1780,67 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         "centinaia" => {
             let p = v.sim.players[0].pos;
             let at =
-                Transform::from_translation(p + vec3(9.0, 17.0, 17.0)).looking_at(p + vec3(0.0, 0.0, -2.0), Vec3::Y);
+                Transform::from_translation(p + vec3(7.0, 12.0, 13.0)).looking_at(p + vec3(0.0, 0.0, -1.5), Vec3::Y);
             l.fixed = Some((at, 1.0));
-            v.sim.players[0].hp = 100.0;
+            // conta come si dispongono, non il rosso ai bordi
+            (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
+            v.sim.calm = 9.0;
+        }
+        "sterminio" => {
+            let p = v.sim.players[0].pos;
+            let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
+            let foes: Vec<Vec3> = foes.collect();
+            let eye = p + Vec3::Y * 1.62;
+            let mut near = foes.iter().copied().min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+            arm = Arm::KIT[nest().min(2)];
+            if arm == Arm::Scraper {
+                // spinge nel mucchio, lancia il rotolo, tre colpi in catena, e da capo
+                let beat = f % 170;
+                fire = if beat < 100 { beat > 2 } else { beat > 118 && beat % 15 < 3 };
+                mv = if f > 20 { Vec2::Y } else { Vec2::ZERO };
+                let close: Vec<Vec3> = foes.iter().copied().filter(|c| c.distance(p) < 12.0).collect();
+                if beat < 118 && !close.is_empty() {
+                    near = Some(close.iter().sum::<Vec3>() / close.len() as f32);
+                }
+            } else {
+                mv = vec2(0.6 * (f as f32 * 0.012).sin().signum(), -0.6);
+                // circondato e in rosso: sfiata
+                let close = foes.iter().filter(|c| c.distance(eye) < 4.0).count();
+                reload = arm == Arm::Boiler && v.sim.players[0].kit.press > 0.85 && close > 5;
+                // spara nel mucchio che ha davanti, non a chi ha tra i piedi
+                let ahead = |c: &&Vec3| {
+                    let d = **c - eye;
+                    -d.z > 0.75 * d.with_y(0.0).length()
+                };
+                let far = |c: &Vec3| (c.distance(eye) - 6.0).abs();
+                near = foes.iter().filter(ahead).copied().min_by(|a, b| far(a).total_cmp(&far(b))).or(near);
+            }
+            if let Some(near) = near {
+                let to = l.orda.unwrap_or(near);
+                target = to.lerp(near, 0.10);
+                l.orda = Some(target);
+                if arm != Arm::Scraper {
+                    fire = f > 30 && target.distance(near) < 3.0 && (arm == Arm::Boiler || f % 6 < 3);
+                }
+            }
+            // di spalle e dall'alto: si deve vedere la folla che cade
+            let eye = Transform::from_translation(p + vec3(2.4, 4.6, 6.6));
+            l.fixed = Some((eye.looking_at(p + vec3(0.0, 0.2, -4.6), Vec3::Y), 1.0));
+            (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
         }
         "orda" => {
-            // chi gioca spara al più vicino, arretra di lato, e ricarica da solo quando è a secco
+            // chi gioca spara al più vicino con mano umana, si sposta di lato e ricarica da solo quando è a secco
             let eye = v.sim.players[0].pos + Vec3::Y * 1.62;
             let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
             if let Some(near) = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))) {
                 let to = l.orda.unwrap_or(near);
-                target = to.lerp(near, 0.16);
+                target = to.lerp(near, 0.07);
                 l.orda = Some(target);
-                fire = f > 70 && target.distance(near) < 1.2;
+                fire = f > 110 && target.distance(near) < 2.0;
             }
             arm = Arm::Boiler;
-            mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), if f > 200 { -0.6 } else { 0.0 });
+            mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), 0.0);
             v.sim.calm = 9.0;
         }
         "caccia" | "feriti" | "sassata" => {
@@ -1924,7 +1989,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), With<super::Cam>>) {
     use crate::sim::mind::{Mind, Mood, Plan};
     use crate::sim::{flayed, flea, hoarder};
-    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") || !s.shots.contains(&s.frame)
+    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio") || !s.shots.contains(&s.frame)
     {
         return;
     }
@@ -1979,7 +2044,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia") { 2 } else { 6 };
+    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio") { 2 } else { 6 };
     let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));

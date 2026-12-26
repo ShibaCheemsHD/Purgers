@@ -7,7 +7,7 @@ use super::model::{add, both, bx, cap, disc, ell, groove, hoop};
 use super::soil::Scar;
 use super::voxel::{Grid, mat};
 use super::flayed::flat;
-use super::{Body, DT, Ev, Input, Out, Shot, Snd, World};
+use super::{Body, DT, Ev, Input, Out, Shot, Snd, Way, World};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::collections::BTreeMap;
@@ -356,7 +356,7 @@ impl Hand {
 // ----------------------------------------------------------------------- mondo
 
 /// Colpo sulle gole e sui portali che stanno sotto la Mano.
-const FIST: Shot = Shot { radius: 1.2, wide: 1.4, power: 40.0, force: 14.0, pierce: 9.0, crack: 0.0, heat: 0.0 };
+const FIST: Shot = Shot { way: Way::Pierce, radius: 1.2, wide: 1.4, power: 40.0, force: 14.0, pierce: 9.0, crack: 0.0, heat: 0.0 };
 
 impl World {
     /// Chiama la Mano su un punto. Una alla volta.
@@ -649,9 +649,9 @@ impl World {
             seen.insert(foe.id, self.tick);
             n += 1;
             self.fling(foe, v, out);
-            // senza danno è solo un volo: a ferirlo ci penserà la caduta
+            // senza danno è solo un volo: a ferirlo ci penserà la caduta. Fino a 3 il corpo resta intero e vola via
             if dmg > 0.0 {
-                self.harm(foe, dmg, v.normalize_or(Vec3::Y), v.length().min(16.0), out);
+                self.harm(foe, dmg, v.normalize_or(Vec3::Y), v.length().min(3.0), out);
             }
         }
         n

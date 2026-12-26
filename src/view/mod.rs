@@ -3,6 +3,7 @@ mod angel;
 mod bench;
 mod burst;
 mod chart;
+mod crowd;
 mod dent;
 mod flow;
 mod forge;
@@ -16,7 +17,6 @@ mod hand;
 mod miracle;
 mod motion;
 mod nest;
-mod crowd;
 mod opts;
 mod pace;
 mod plow;
@@ -41,10 +41,10 @@ use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
+use bevy::camera::visibility::VisibilityRange;
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
-use bevy::camera::visibility::VisibilityRange;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -129,9 +129,6 @@ pub struct Look {
     orda: Option<Vec3>,
     recoil: f32,
     trauma: f32,
-    /// Quanto resta del fermo immagine, e da quanto non ce n'è uno.
-    frozen: f32,
-    rested: f32,
     jump: bool,
     dash: bool,
     reload: bool,
@@ -159,15 +156,6 @@ impl Look {
         self.recoil += up;
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
-    }
-    /// Ferma il mondo per un attimo. In uno sciame i colpi sono tanti: tra un fermo e l'altro deve passare del tempo,
-    /// o il gioco sembra andare a scatti.
-    pub fn freeze(&mut self, secs: f32) {
-        if self.rested > 0.22 {
-            (self.frozen, self.rested) = (secs, 0.0);
-        } else {
-            self.frozen = self.frozen.max(if self.frozen > 0.0 { secs } else { 0.0 });
-        }
     }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
@@ -243,8 +231,6 @@ impl Plugin for ViewPlugin {
             orda: None,
             recoil: 0.0,
             trauma: 0.0,
-            frozen: 0.0,
-            rested: 1.0,
             jump: false,
             dash: false,
             reload: false,
@@ -290,7 +276,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, nest::update, supply::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
-                (fx::sweep, fx::freeze, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -347,12 +333,7 @@ fn setup(
         .id();
     cmd.spawn((
         style::Lamp(0),
-        DirectionalLight {
-            shadow_maps_enabled: true,
-            shadow_depth_bias: BIAS,
-            shadow_normal_bias: 2.6,
-            ..default()
-        },
+        DirectionalLight { shadow_maps_enabled: true, shadow_depth_bias: BIAS, shadow_normal_bias: 2.6, ..default() },
         CascadeShadowConfigBuilder {
             num_cascades: 3,
             first_cascade_far_bound: 9.0,

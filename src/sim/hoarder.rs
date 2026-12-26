@@ -51,7 +51,16 @@ const WEAR: f32 = 0.00031;
 /// Pugno che apre un varco.
 /// Secondi con le braccia in alto prima della botta a terra.
 const HEAVE: f32 = 0.72;
-const FIST: Shot = Shot { radius: 0.5, wide: 0.5, power: 4.0, force: 5.0, pierce: 2.0, crack: 0.9, heat: 0.0 };
+const FIST: Shot = Shot {
+    way: super::Way::Pierce,
+    radius: 0.5,
+    wide: 0.5,
+    power: 4.0,
+    force: 5.0,
+    pierce: 2.0,
+    crack: 0.9,
+    heat: 0.0,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bit {

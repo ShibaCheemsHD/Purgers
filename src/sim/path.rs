@@ -258,7 +258,6 @@ impl Paths {
         })
     }
     /// Metri di strada fino alla preda `who`, se la si può raggiungere.
-    #[cfg(test)]
     pub fn left(&self, from: Vec3, who: usize) -> Option<f32> {
         let f = self.fields.get(who)?;
         f.left.get(cell(from)?).copied().filter(|d| *d < f32::MAX)

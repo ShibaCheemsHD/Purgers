@@ -279,7 +279,6 @@ pub fn play(
                 pops = streak.saturating_sub(1);
                 all.push(at(Cue::Pop, *p, 1.0));
             }
-            Ev::Pop(p) => all.push(at(Cue::Burst, *p, 1.0)),
             Ev::Miracle(s) => wonder(s, &mut all),
             Ev::Hand(s) => palm(s, sim.tick, &mut all),
             Ev::Spring(s) => gush(s, &mut all),

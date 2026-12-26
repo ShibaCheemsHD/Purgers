@@ -655,10 +655,18 @@ impl World {
             }
             f.jam.1 += DT;
             if f.jam.1 > 3.0 && !f.airborne() && self.props.probe(f.pos, 0.6, 0.1, 0.8).is_some() {
-                let d = flat(way - f.pos).normalize_or(Vec3::X);
-                f.jam = (f.pos, 0.0);
-                f.burst_out(0.05, d * 4.2 + Vec3::Y * 8.0);
+                // le prime volte un salto verso la meta; se ricade lì è in una fessura, e le pareti annullano ogni spinta
+                f.snag = if f.snag.0.distance(f.pos) < 2.5 { (f.snag.0, f.snag.1 + 1) } else { (f.pos, 0) };
+                let (at, d) = (f.pos, flat(way - f.pos).normalize_or(Vec3::X));
+                f.jam = (at, 0.0);
+                let out = if f.snag.1 < 2 { None } else { self.gap(at, d, who) };
+                let f = &mut self.fleas[i];
+                match out {
+                    Some(to) => f.leap_free(to),
+                    None => f.burst_out(0.05, d * 4.2 + Vec3::Y * 8.0),
+                }
             }
+            let f = &mut self.fleas[i];
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
             match rival {
@@ -922,13 +930,29 @@ impl World {
         }
     }
 
+    /// Il posto libero più vicino da cui la strada verso chi gioca non si allunga, a cominciare dalla direzione `d`.
+    fn gap(&self, at: Vec3, d: Vec3, who: usize) -> Option<Vec3> {
+        let now = self.paths.left(at, who).unwrap_or(f32::MAX);
+        [1.6, 2.4, 3.2, 4.2].into_iter().find_map(|r| {
+            (0..12).find_map(|k: i32| {
+                let turn = (k + 1) / 2 * if k % 2 == 0 { 1 } else { -1 };
+                let to = self.soil.on(at + Quat::from_rotation_y(turn as f32 * TAU / 12.0) * d * r);
+                let free = (to.y - at.y).abs() < 1.5
+                    && self.soil.slip(to).is_none()
+                    && self.props.probe(to, 0.5, 0.05, 0.9).is_none()
+                    && self.paths.left(to, who).is_some_and(|l| l < now + 1.0);
+                free.then_some(to)
+            })
+        })
+    }
+
     /// Il vortice di un portale che cede tira dentro ciò che ha vicino; le pulci che ci arrivano spariscono.
     fn suck(&mut self, mid: Vec3, pull: f32, out: &mut Out) {
         for f in self.fleas.iter_mut().filter(|f| !f.held()) {
             let d = mid - f.center();
             let l = d.length();
             if l < 0.9 {
-                f.die(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
+                f.pulp(d.normalize_or(Vec3::Y), 4.0, &mut self.rng, out);
             } else if l < 5.5 {
                 f.pos += flat(d) / l * 5.5 * pull * (1.0 - l / 5.5) * DT;
             }
@@ -993,7 +1017,7 @@ impl World {
             let l = d.length();
             let dir = (d + Vec3::Y * 0.3).normalize_or(Vec3::Y);
             if l < 2.3 {
-                f.die(dir, shot.force * (1.0 - l / 3.5), &mut self.rng, out);
+                f.pulp(dir, shot.force * (1.0 - l / 3.5), &mut self.rng, out);
             } else if l < 4.5 && !f.held() {
                 let k = 1.0 - l / 4.5;
                 f.toss(vec3(dir.x, 0.0, dir.z) * (2.0 + 7.0 * k) + Vec3::Y * (2.5 + 4.0 * k), &mut self.rng);

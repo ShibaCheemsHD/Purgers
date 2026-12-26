@@ -8,7 +8,7 @@ use super::gait::{dice, drift};
 use super::mind::Mind;
 use super::model::{self, add, blend, cap, ell, horn};
 use super::voxel::{Grid, mat};
-use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe};
+use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe, Way};
 use super::{Mode, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
@@ -17,6 +17,8 @@ use std::sync::OnceLock;
 
 /// Cubetti fini la metà di quelli degli altri: il corpo è lungo mezzo metro.
 const VOX: f32 = model::VOX * 0.5;
+/// Il buco più largo che un colpo le lascia nel corpo, in metri.
+const HOLE: f32 = 0.07;
 const THIGH: f32 = 0.30;
 const SHIN: f32 = 0.50;
 /// Altezza del bacino da terra, in piedi.
@@ -234,6 +236,10 @@ pub struct Flea {
     zig: f32,
     /// Dove è ferma e da quanto: incastrata tra due cose, ne esce con un salto alto.
     pub jam: (Vec3, f32),
+    /// Dove ha già provato a liberarsi, e quante volte: ogni volta salta da un'altra parte.
+    pub snag: (Vec3, usize),
+    /// Nel salto con cui esce da una fessura le pareti non la fermano, finché non tocca terra.
+    pub loose: bool,
 }
 
 impl Flea {
@@ -245,6 +251,8 @@ impl Flea {
         let bits = BITS.map(|b| Some(make(b)));
         let mut f = Flea {
             jam: (pos, 0.0),
+            snag: (pos, 0),
+            loose: false,
             nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,
@@ -281,6 +289,13 @@ impl Flea {
         f.place();
         f.bodies_mut().for_each(|b| b.prev = b.pose);
         f
+    }
+    /// Salta fino a `to` passando sopra e in mezzo a tutto.
+    pub fn leap_free(&mut self, to: Vec3) {
+        let up = 8.0;
+        let d = flat(to - self.pos) * G / (2.0 * up);
+        self.burst_out(0.05, d + Vec3::Y * up);
+        self.loose = true;
     }
     /// Scagliata fuori dal portale.
     pub fn burst_out(&mut self, y: f32, vel: Vec3) {
@@ -380,7 +395,8 @@ impl Flea {
             return;
         }
         match bit {
-            _ if shot.force > 3.0 => self.die(dir, shot.force, rng, out),
+            _ if shot.way == Way::Burst => self.pulp(dir, shot.force, rng, out),
+            _ if shot.way == Way::Cut => self.cleave(dir * 4.0, rng, out),
             Bit::Body => {
                 let b = self.bits[0].as_mut().unwrap();
                 let pose = b.pose;
@@ -389,7 +405,8 @@ impl Flea {
                 let gone = b.grid.strike(
                     pose.inverse_transform_point(c),
                     pose.rotation.inverse() * dir,
-                    shot.radius * 0.8,
+                    // un buco, non di più: il corpo deve restare lì a dire che è morta
+                    (shot.radius * 0.8).min(HOLE),
                     shot.power * 1.5,
                     shot.pierce,
                 );
@@ -397,7 +414,7 @@ impl Flea {
                     cells: gone.iter().map(|(l, m)| (pose.transform_point(*l), *m)).collect(),
                     size: VOX * 1.4,
                     dir,
-                    force: shot.force + 1.0,
+                    force: (shot.force + 1.0).min(4.0),
                 });
                 self.die(dir, shot.force, rng, out);
             }
@@ -492,7 +509,24 @@ impl Flea {
         self.die(v.normalize_or(Vec3::X), 2.0, rng, out);
     }
 
+    /// Muore e il corpo vola via intero.
     pub fn die(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        self.end(dir, force, false, rng, out);
+    }
+    /// Uno scoppio la riduce in poltiglia.
+    pub fn pulp(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
+        self.end(dir, force, true, rng, out);
+    }
+    /// Sparisce dentro il rotolo di chi spinge.
+    pub fn swallow(&mut self, out: &mut Out) {
+        if self.alive {
+            self.alive = false;
+            out.ev.push(Ev::Severed(self.center()));
+            self.bits.iter_mut().for_each(|b| *b = None);
+        }
+    }
+
+    fn end(&mut self, dir: Vec3, force: f32, pulp: bool, rng: &mut Rng, out: &mut Out) {
         if !self.alive {
             return;
         }
@@ -504,13 +538,13 @@ impl Flea {
             return super::miracle::shatter(parts, self.vel * 0.4 + dir * 3.0, rng, out);
         }
         out.ev.push(Ev::Severed(c));
-        out.ev.push(Ev::Sound(Snd::Splat, c, if force > 3.0 { 0.8 } else { 0.55 }));
+        out.ev.push(Ev::Sound(Snd::Splat, c, if pulp { 0.8 } else { 0.55 }));
         let vel = self.vel * 0.6 + dir * (1.5 + force * 0.8) + Vec3::Y * (1.6 + force * 0.25);
         let mut main = Group { items: vec![], links: vec![], vel, ang: vec3(rng.s(), rng.s(), rng.s()) * 9.0 };
         let mut held = [false; 2];
         if let Some(mut b) = self.bits[0].take() {
             let pose = b.pose;
-            let comps = if force > 3.0 { vec![] } else { b.grid.components() };
+            let comps = if pulp { vec![] } else { b.grid.components() };
             for (i, cells) in comps.iter().enumerate() {
                 if cells.len() < 60 {
                     continue;
@@ -797,7 +831,9 @@ impl Flea {
             }
         }
         self.pos += self.vel * dt;
-        if let Some((push, _)) = walls.probe(self.pos + Vec3::Y * self.y, 0.20, 0.05, 0.45) {
+        self.loose &= self.airborne();
+        let wall = if self.loose { None } else { walls.probe(self.pos + Vec3::Y * self.y, 0.20, 0.05, 0.45) };
+        if let Some((push, _)) = wall {
             self.pos += flat(push);
             let n = flat(push).normalize_or_zero();
             self.vel -= n * self.vel.dot(n).min(0.0);

@@ -2,7 +2,6 @@
 //! un attimo che dà peso ai colpi grossi. Fumo, fuoco e sangue li disegna `burst.rs`.
 use super::burst::{Cloud, Kind, Lay, Mote, rgb};
 use super::miracle::hue;
-use super::opts::Opts;
 use super::skin::{self, Skin};
 use super::{Look, Mats, View, mesh};
 use crate::sim::matter::{self, Break};
@@ -408,13 +407,12 @@ pub fn spawn(
                 spray.impact(&view, *at, *n, *dir, *m, *force, *foe);
                 if *force > 6.0 {
                     look.shake_at(*at, 0.30);
-                    look.freeze(if *foe { 0.055 } else { 0.022 });
                 }
             }
             Ev::Severed(p) => {
                 let d = (spray.s() + Vec3::Y).normalize_or(Vec3::Y);
-                spray.c.blood(*p, d, 22, 3.8, rgb(GORE, 1.0));
-                look.shake_at(*p, 0.35);
+                spray.c.blood(*p, d, 14, 3.0, rgb(GORE, 1.0));
+                look.shake_at(*p, 0.10);
             }
             Ev::Burst(p) => {
                 spray.light(*p, Color::srgb(1.0, 0.80, 0.20), 700_000.0, 0.3);
@@ -423,8 +421,16 @@ pub fn spawn(
                 look.shake_at(*p, 0.6);
             }
             Ev::Died(p, burst) => {
-                spray.gore(&view, *p, if *burst { 1.2 } else { 0.55 });
-                if *burst {
+                if !*burst {
+                    // cade intero: un fiotto e la macchia sotto, niente nuvola
+                    let red = rgb(GORE, 1.0);
+                    let foot = view.sim.soil.on(*p);
+                    spray.c.blood(*p, Vec3::Y, 16, 2.6, red);
+                    if p.y - foot.y < 2.2 {
+                        spray.c.stamp(Kind::Splat, foot, view.sim.soil.normal(foot), 0.8, 22.0, red);
+                    }
+                } else {
+                    spray.gore(&view, *p, 1.2);
                     spray.light(*p, Color::srgb(1.0, 0.45, 0.25), 1_200_000.0, 0.35);
                     spray.c.ring(*p, Vec3::Y, 2.2, 0.26, vec4(1.8, 0.35, 0.25, 0.9));
                     for _ in 0..24 {
@@ -433,10 +439,7 @@ pub fn spawn(
                         spray.bit(*p, mat::MUSCLE, v, size, life);
                     }
                 }
-                if p.distance(look.cam.translation) < 14.0 {
-                    look.freeze(if *burst { 0.060 } else { 0.028 });
-                }
-                look.shake_at(*p, if *burst { 0.9 } else { 0.3 });
+                look.shake_at(*p, if *burst { 0.9 } else { 0.12 });
             }
             Ev::Dust(p, v) => {
                 let n = (*v as usize).clamp(2, 14) / 2 + 1;
@@ -510,15 +513,14 @@ pub fn spawn(
             Ev::Blast(p) => {
                 spray.blast(&view, *p, 1.0);
                 look.shake_at(*p, 1.1);
-                look.freeze(0.05);
             }
             Ev::Slam(p) => {
                 let n = view.sim.soil.normal(*p);
                 let foot = view.sim.soil.on(*p);
                 spray.c.star(foot + n * 0.15, 0.7, 0.07, vec4(3.8, 3.2, 2.4, 1.0));
-                spray.c.ring(foot + n * 0.08, n, 2.6, 0.28, vec4(1.5, 1.15, 0.7, 0.9));
+                spray.c.ring(foot + n * 0.08, n, 4.6, 0.32, vec4(1.5, 1.15, 0.7, 0.9));
                 spray.c.stamp(Kind::Crack, foot, n, 1.3, 16.0, Vec4::ZERO);
-                spray.skirt(foot, 18, 7.5, 0.7, dust());
+                spray.skirt(foot, 30, 11.0, 0.8, dust());
                 spray.c.sparks(foot, Vec3::Y, 20, 6.0, 7.0, spark());
                 for _ in 0..12 {
                     let v = spray.s() * 2.6 + Vec3::Y * (2.5 + 3.0 * spray.r());
@@ -526,7 +528,6 @@ pub fn spawn(
                     spray.bit(foot + Vec3::Y * 0.1, mat::CONCRETE, v, size, life);
                 }
                 look.shake_at(*p, 0.55);
-                look.freeze(0.060);
             }
             Ev::Peel { at, dir, load } => {
                 // i lembi si alzano ai due lati e ricadono, davanti schizza il bagnato
@@ -560,7 +561,6 @@ pub fn spawn(
                 spray.c.stamp(Kind::Splat, foot, n, 0.9 + 1.4 * load, 20.0, dark);
                 spray.c.ring(*at + n * 0.1, n, 1.6 + 2.0 * load, 0.24, vec4(0.9, 0.35, 0.28, 0.9));
                 look.shake_at(*at, 0.3 + 0.5 * load);
-                look.freeze(0.03 + 0.03 * load);
             }
             Ev::Patch { at, streak } => {
                 // ogni chiazza della serie brilla un po' di più della precedente
@@ -582,7 +582,7 @@ pub fn spawn(
                 let p = &view.sim.players[*player];
                 let from = p.pos + Vec3::Y * 1.0;
                 let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
-                let far = 2.8 + 3.0 * power;
+                let far = crate::sim::arms::reach(*power);
                 for _ in 0..(12.0 + 34.0 * power) as usize {
                     // il freno dell'aria ferma lo sbuffo a un terzo della velocità iniziale
                     let v =
@@ -604,20 +604,22 @@ pub fn spawn(
                 spray.c.trace(Kind::Beam, *p - a * 0.75, *p + a * 0.75, 0.075, 0.10, vec4(3.6, 3.2, 2.6, 1.0));
                 spray.c.sparks(*p, a, 9, 8.0, 3.0, spark());
                 look.shake_at(*p, 0.20);
-                look.freeze(0.040);
             }
-            Ev::Pop(p) => {
-                // breve e leggero: ne arrivano molti di fila, e la catena deve leggersi scoppio per scoppio
-                let eye = (look.view().translation - *p).normalize_or(Vec3::Y);
-                spray.c.ring(*p, eye, 1.15, 0.15, vec4(2.6, 1.5, 0.9, 0.9));
-                for _ in 0..6 {
-                    let v = spray.c.any() * 4.2 + Vec3::Y * 0.8;
-                    spray.steam(*p, v, 0.45, 0.38);
+            Ev::Bore { from, to } => {
+                // il tubo d'aria che si porta via la folla: anelli larghi quanto uccide, e vapore strappato ai lati
+                let d = *to - *from;
+                let n = d.normalize_or(Vec3::NEG_Z);
+                spray.c.trace(Kind::Beam, *from, *to, 0.34, 0.16, vec4(3.4, 1.7, 0.7, 0.8));
+                spray.c.ring(*from + d * 0.5, n, 1.5, 0.20, vec4(1.5, 1.2, 0.9, 0.7));
+                for k in 0..5 {
+                    let v = spray.s() * 4.0 + n * 3.0;
+                    spray.steam(*from + d * (k as f32 / 5.0) + v * 0.08, v, 0.42, 0.45);
                 }
-                spray.c.blood(*p, Vec3::Y, 9, 4.8, rgb(GORE, 1.0));
-                spray.c.sparks(*p, Vec3::Y, 5, 6.0, 5.0, spark());
-                spray.light(*p, Color::srgb(1.0, 0.62, 0.35), 160_000.0, 0.10);
-                look.shake_at(*p, 0.10);
+                let foot = view.sim.soil.on(from.lerp(*to, 0.5));
+                if from.y - foot.y < 3.0 {
+                    spray.skirt(foot, 2, 4.5, 0.35, dust());
+                }
+                look.shake_at(*to, 0.10);
             }
             Ev::Wing(p) => {
                 spray.skirt(*p + Vec3::Y * 0.1, 11, 5.5, 0.55, dust());
@@ -729,7 +731,6 @@ fn palm(spray: &mut Spray, look: &mut Look, view: &View, s: &crate::sim::hand::S
             }
             spray.c.sparks(at + up * 0.5, up, 80, 18.0, 20.0, spark());
             look.shake(3.0);
-            look.freeze(0.10);
         }
         Sign::Drag { at, dir, side } => {
             // dal polso alle punte: -4.4..11.6 di lato
@@ -790,7 +791,6 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             spray.c.ring(at, d, 1.3, 0.20, tone);
             spray.light(at, hue(el), 900_000.0, 0.14);
             look.shake_at(at, 0.35);
-            look.freeze(0.05);
         }
         Sign::Hit { at, r, el, first } => element(spray, look, view, at, r, el, first),
         Sign::React { at, .. } => {
@@ -802,9 +802,6 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             spray.c.ring(at + Vec3::Y * 0.7, *look.cam.back(), 2.8, 0.26, gold * 0.7);
             spray.c.sparks(at + Vec3::Y * 0.5, Vec3::Y, 44, 9.0, 9.0, gold * 2.5);
             look.shake_at(at, 0.6);
-            if at.distance(look.cam.translation) < 24.0 {
-                look.freeze(0.06);
-            }
         }
         Sign::Gulp(at) => {
             spray.skirt(at, 26, 9.0, 1.1, dust());
@@ -822,7 +819,6 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             spray.c.ring(soil.on(at) + n * 0.1, n, 8.0, 0.50, vec4(2.4, 1.3, 0.5, 1.0));
             spray.c.stamp(Kind::Crack, soil.on(at), n, 4.2, 30.0, vec4(2.0, 0.9, 0.3, 1.0));
             look.shake_at(at, 1.6);
-            look.freeze(0.08);
         }
         Sign::Found { at } => {
             let gold = vec4(3.4, 2.1, 0.7, 1.0);
@@ -858,9 +854,6 @@ fn element(spray: &mut Spray, look: &mut Look, view: &View, at: Vec3, r: f32, el
             spray.c.ring(foot + n * 0.08, n, r * 2.4 + 0.8, 0.34, tone);
         }
         look.shake_at(at, 0.25 + 0.2 * r);
-        if at.distance(look.cam.translation) < 20.0 {
-            look.freeze(0.045);
-        }
     }
     let k = if first { 1.0 } else { 0.28 };
     let many = |n: f32| (n * k).ceil() as usize;
@@ -992,25 +985,6 @@ pub fn sweep(
 ) {
     if std::mem::replace(&mut *epoch, view.epoch) != view.epoch {
         old.iter().for_each(|e| cmd.entity(e).despawn());
-    }
-}
-
-/// Il fermo immagine: per pochi centesimi di secondo il mondo quasi si blocca sul colpo, la visuale no.
-/// Rallenta la simulazione intera, quindi vale finché si gioca da soli: in compagnia andrà fatto solo a schermo.
-pub fn freeze(
-    real: Res<Time<Real>>,
-    mut time: ResMut<Time<Virtual>>,
-    mut look: ResMut<Look>,
-    view: Res<View>,
-    opts: Res<Opts>,
-) {
-    // mentre l'aureola si stringe il tempo deve restare regolare, o il momento giusto non si prevede più
-    let still = look.frozen > 0.0 && view.sim.players[0].halo.open.is_none() && opts.shake() > 0.0;
-    look.frozen = (look.frozen - real.delta_secs().min(0.05)).max(0.0);
-    look.rested += real.delta_secs();
-    let want = if still { 0.06 } else { 1.0 };
-    if time.relative_speed() != want {
-        time.set_relative_speed(want);
     }
 }
 

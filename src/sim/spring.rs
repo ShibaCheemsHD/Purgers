@@ -2,7 +2,7 @@
 //! che però non si fa niente. L'acqua ricade per qualche secondo e cura tutti quelli che ci stanno sotto.
 use super::flayed::flat;
 use super::soil::Scar;
-use super::{DT, Ev, Out, Shot, World};
+use super::{DT, Ev, Out, Shot, Way, World};
 use bevy::math::{Vec2, Vec3, vec3};
 use std::collections::BTreeMap;
 
@@ -52,7 +52,7 @@ impl Spring {
 }
 
 /// Il getto sfonda ciò che gli sta sopra.
-const SPOUT: Shot = Shot { radius: 1.0, wide: 1.4, power: 30.0, force: 16.0, pierce: 6.0, crack: 0.0, heat: 0.0 };
+const SPOUT: Shot = Shot { way: Way::Pierce, radius: 1.0, wide: 1.4, power: 30.0, force: 16.0, pierce: 6.0, crack: 0.0, heat: 0.0 };
 
 fn ease(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
@@ -154,7 +154,7 @@ impl World {
         );
     }
 
-    /// Chi è volato e tocca terra si schianta: le pulci scoppiano, gli altri si fanno molto male.
+    /// Chi è volato e tocca terra si schianta: le pulci ci restano, gli altri si fanno molto male.
     fn splat(&mut self, s: &mut Spring, out: &mut Out) {
         let now = self.tick;
         for foe in self.foes() {
@@ -164,7 +164,7 @@ impl World {
             if foe.at.y - self.soil.at(foe.at) < 1.1 {
                 *from = u32::MAX;
                 let hurt = if flat(foe.at - s.at).length() < BURST + 4.0 { FALL } else { FALL * 0.4 };
-                self.harm(foe, hurt, Vec3::NEG_Y, 6.0, out);
+                self.harm(foe, hurt, Vec3::NEG_Y, 3.0, out);
             }
         }
     }

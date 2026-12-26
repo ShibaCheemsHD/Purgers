@@ -1015,16 +1015,14 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     let k = &w.players[0].kit;
     println!("CALDAIA dopo 4 s: pressione {:.2}, colpi {}", k.press, k.tank);
     assert!(k.press > 0.85 && k.tank < arms::TANK - 30 && k.tank > 0);
-    // in rosso la vampata cuoce le pulci e ribalta gli scorticati, dietro non succede niente
+    // in rosso la vampata cuoce pulci e scorticati, anche alle spalle se sono vicini; più in là dietro non arriva
     w.spawn_flea(vec3(0.5, 0.0, -2.0), 0.0, Mode::Dummy);
-    w.spawn_flea(vec3(0.0, 0.0, 2.5), 0.0, Mode::Dummy);
+    w.spawn_flea(vec3(0.0, 0.0, 5.0), 0.0, Mode::Dummy);
     w.spawn_flayed(vec3(-0.6, 0.0, -3.0), 0.0, Mode::Dummy);
-    let z = w.pack[0].pos.z;
     steps(&mut w, Input { reload: true, ..inp }, 1);
     assert_eq!(w.fleas.len(), 1);
     steps(&mut w, inp, 40);
-    println!("CALDAIA lo sfiato sposta lo scorticato di {:.1} m", z - w.pack[0].pos.z);
-    assert!(z - w.pack[0].pos.z > 1.5);
+    assert!(w.pack.is_empty(), "lo scorticato davanti alla vampata è cotto");
     assert!(w.players[0].kit.reload > 0.0);
     steps(&mut w, inp, 90);
     assert!(w.players[0].kit.tank == arms::TANK && w.players[0].kit.press == 0.0);
@@ -1295,6 +1293,30 @@ fn nidi_inseguono_tra_le_stanze() {
         }
         println!("NIDO {kind:?} da {from} a {to}: {near:?} s, sono in {:?}", (w.pack[0].pos, w.fleas[0].pos, b));
         assert!(!near.contains(&None));
+    }
+}
+
+/// Tra due pareti più strette di lei ogni spinta si annulla: deve trovare da sola un posto libero.
+#[test]
+fn nidi_la_pulce_esce_da_una_fessura() {
+    let mut w = nest(Kind::Womb);
+    w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
+    let to = w.nests[0].plan.rooms[3].at;
+    let to = w.soil.on(vec3(to.x + 1.5, 0.0, to.y + 1.5));
+    let gap = vec3(9.21, -6.87, 53.16);
+    w.players[0].pos = to;
+    for _ in 0..6 {
+        w.fleas.clear();
+        w.spawn_flea(gap, 0.0, Mode::Fight);
+        w.rouse();
+        let mut t = 0;
+        while w.fleas[0].pos.distance(gap) < 4.0 {
+            (w.players[0].hp, w.players[0].pos, w.fleas[0].mind.lost) = (100.0, to, 0.0);
+            w.step(&[idle()]);
+            t += 1;
+            assert!(t < 20 * 60, "ancora in {}", w.fleas[0].pos);
+        }
+        println!("FESSURA fuori in {:.1} s", t as f32 * DT);
     }
 }
 
@@ -3177,7 +3199,11 @@ fn misura_trenta_nemici() {
         all.sort_by(f32::total_cmp);
         println!(
             "FOLLA {many}: medio {mean:.2} ms, 95% sotto {:.2}, 99% sotto {:.2}, peggiore {:.1}, fino a {most} nemici, {} pezzi, {} strutture",
-            all[1140], all[1188], all[1199], w.chunks.len(), w.props.len()
+            all[1140],
+            all[1188],
+            all[1199],
+            w.chunks.len(),
+            w.props.len()
         );
     }
 }
@@ -3411,16 +3437,17 @@ mod folla {
 #[ignore]
 fn misura_folla() {
     for arm in [Arm::Boiler, Arm::Punch, Arm::Scraper] {
-        for (flayed, fleas) in [(1usize, 6usize), (4, 16), (6, 24)] {
+        for (flayed, fleas) in [(6usize, 24usize), (20, 80), (40, 160)] {
             let (mut w, inp) = armed(arm);
             for i in 0..flayed + fleas {
                 let a = i as f32 * 2.4;
                 let at = vec3(a.cos(), 0.0, a.sin()) * 1.4 * (i as f32).sqrt() + vec3(0.0, 0.0, -22.0);
                 if i < flayed { w.spawn_flayed(at, PI, Mode::Fight) } else { _ = w.spawn_flea(at, PI, Mode::Fight) }
             }
+            w.rouse();
             let (mut shots, mut hurt, mut most, mut end) = (0, 0.0, 0.0f32, 0);
             let mut second = Vec::new();
-            let (mut pops, mut gap) = (0, vec![]);
+            let mut gap = vec![];
             // dove si sta mirando, il bersaglio scelto e da quanto lo si insegue
             let (mut aim, mut mark, mut since) = (vec3(0.0, 1.0, -20.0), Vec3::ZERO, 0.0f32);
             for t in 0..60 * 120 {
@@ -3474,7 +3501,7 @@ fn misura_folla() {
                 let was = w.players[0].since_shot;
                 w.step(&[Input { fire, mv, ..look(Input { ray_o: p + Vec3::Y * 1.62, ..inp }, aim + shake) }]);
                 shots += (w.players[0].since_shot < was) as u32;
-                pops += w.ev.drain(..).filter(|e| matches!(e, Ev::Pop(_))).count();
+                w.ev.clear();
                 if t % 30 == 0 && w.fleas.len() > 5 {
                     let c: Vec<Vec3> = w.fleas.iter().map(|f| f.center()).collect();
                     let near = |a: &Vec3| c.iter().filter(|b| *b != a).map(|b| b.distance(*a)).fold(99.0, f32::min);
@@ -3487,8 +3514,9 @@ fn misura_folla() {
                 w.players[0].hp = 100.0;
             }
             println!(
-                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, scoppi {pops}, tra una pulce e l'altra {:.1} m",
+                "MUNIZIONI folla {arm:?} {flayed}+{fleas}: {} colpi, {:.1} a nemico, {:.0} s, restano {} e {}, danni {hurt:.0}, peggio in 3 s {most:.0}, tra una pulce e l'altra {:.1} m",
                 shots,
+                shots as f32 / (flayed + fleas - w.pack.len() - w.fleas.len()).max(1) as f32,
                 end as f32 / 60.0,
                 w.pack.len(),
                 w.fleas.len(),
@@ -3498,24 +3526,25 @@ fn misura_folla() {
     }
 }
 
-/// In rosso una pulce colpita fa scoppiare le vicine; a freddo muore da sola, e chi è lontano si salva.
+/// Circondati da scorticati, lo sfiato in rosso apre il cerchio; a freddo li spinge soltanto.
 #[test]
-fn caldaia_in_rosso_scoppi_a_catena() {
+fn caldaia_lo_sfiato_in_rosso_rompe_il_cerchio() {
     let left = |press: f32| {
         let (mut w, inp) = armed(Arm::Boiler);
-        for x in [0.0, 1.8, 3.6, 5.4, 12.0] {
-            w.spawn_flea(vec3(x, 0.0, -8.0), PI, Mode::Dummy);
+        for k in 0..8 {
+            let a = k as f32 * TAU / 8.0;
+            w.spawn_flayed(vec3(a.sin(), 0.0, a.cos()) * 2.4, a, Mode::Dummy);
         }
         w.players[0].kit.press = press;
-        let at = w.fleas[0].center();
-        w.step(&[Input { fire: true, aim: true, ..look(inp, at) }]);
-        steps(&mut w, Input { aim: true, ..inp }, 40);
-        w.fleas.len()
+        w.players[0].kit.tank = 20;
+        w.step(&[Input { reload: true, ..inp }]);
+        steps(&mut w, inp, 30);
+        w.pack.iter().filter(|f| f.alive).count()
     };
-    let (cold, hot) = (left(0.0), left(1.0));
-    println!("MUNIZIONI scoppi: restano {cold} a freddo, {hot} in rosso");
-    assert_eq!(cold, 4, "a freddo ne muore una");
-    assert_eq!(hot, 1, "in rosso resta solo quella lontana");
+    let (cold, hot) = (left(0.4), left(1.0));
+    println!("MUNIZIONI sfiato: di 8 scorticati attorno ne restano {cold} a freddo, {hot} in rosso");
+    assert_eq!(cold, 8);
+    assert!(hot <= 3, "ne restano {hot}");
 }
 
 // ------------------------------------------------------------------- La Mano
