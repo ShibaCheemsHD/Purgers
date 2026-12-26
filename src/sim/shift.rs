@@ -30,7 +30,7 @@ pub const RISE: f32 = 4.0;
 const HIGH: f32 = 46.0;
 const FALL: f32 = -30.0;
 /// Secondi a terra prima di essere rimandati giù.
-const DOWN: f32 = 2.8;
+pub const DOWN: f32 = 2.8;
 /// Nemici vivi oltre i quali non ne arrivano altri da fuori: di norma, e mentre si aspetta il montacarichi.
 const CROWD: (usize, usize) = (9, 15);
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
@@ -213,7 +213,7 @@ pub struct Shift {
     pub zone: Zone,
     pub phase: Phase,
     /// Quali punti di interesse hanno già svegliato i loro nemici, e quali sono stati visitati.
-    camps: Vec<bool>,
+    pub camps: Vec<bool>,
     pub seen: Vec<bool>,
     /// Quanta vita resta da dare alla fonte di ogni sacello; zero per tutto il resto.
     pub wells: Vec<f32>,

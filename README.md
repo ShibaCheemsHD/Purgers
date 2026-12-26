@@ -19,7 +19,7 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | 1 / 2 / 3 o rotella | Caldaia / Punzone / Raschiatoio |
 | Q, poi un tasto a tempo | l'aureola lascia la testa e si stringe sul mirino; quando si chiude: clic sinistro o destro = attacchi, Spazio = difesa, Ctrl = movimento. A tempo il miracolo è pieno e torna parte della Grazia, fuori tempo esce più debole |
 | 1 / 2 / 3 / 4 vicino a un pezzo, a una Piaga o a un Anello | lo monta in quella cartuccia (1 e 2 attacco, 3 difesa, 4 movimento) |
-| Mouse sinistro | spara, o falcia col Raschiatoio |
+| Mouse sinistro | spara; col Raschiatoio tre colpi in catena, uno per pressione. Tenuto premuto pianta la lama e spinge: lo sporco si arrotola, e lasciando il tasto il rotolo parte |
 | Mouse destro | mira in prima persona; col Raschiatoio si tiene e si rilascia per fare leva |
 | R | ricarica; la Caldaia sfiata il vapore in avanti |
 | T | in turno: chiama dal cielo la stazione che riempie le scorte e cura (la prima dopo un minuto, poi ogni tre); schiaccia chi ci sta sotto |
@@ -51,4 +51,4 @@ cargo run -- --prova miracoli cartella --nido 3           # un miracolo dall'imp
 cargo run -- --prova partita cartella --nido 1            # partita automatica dentro un nido, per scoprire i crash
 ```
 
-Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Chakra Petch (licenza OFL, in `assets/OFL.txt`).
+Versioni fissate: Rust 1.101.0, Bevy 0.20.1, Rapier 0.36.1. Font: Jaro (modificato) e Saira Condensed (licenza OFL, in `assets/OFL.txt`).

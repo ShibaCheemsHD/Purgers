@@ -1,901 +1,1614 @@
-//! Scritte a schermo: stato dei nemici, ultima reazione, mirino, comandi.
+//! Ciò che si vede mentre si gioca: vita, armi, miracoli, mirino, bussola, obiettivi, avvisi, mappa.
+//!
+//! Ogni nodo che cambia ha un nome (`Tag`); `Canvas` lo ritrova e lo aggiorna solo se è diverso da prima.
+use super::chart::{self, Place, nest_name};
 use super::flow::{Flow, Stage};
-use super::miracle::{hue, sore};
+use super::icons::Icon;
+use super::miracle::hue;
+use super::opts::{DOS, Do, Opts};
+use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, IRON, Kit, LAMP, Panel, SKY, Sign, alter, column, free, row};
 use super::{Cam, Look, View};
-use crate::sim::Mode;
-use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, TANK};
+use crate::sim::arms::{CHARGE, DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::depot::Stop;
-use crate::sim::miracle::{Gift, NEAR, ROLES, ROUNDS, Role, Sign};
-use crate::sim::nest::{ENOUGH, Kind, Nest};
-use crate::sim::shift::{GOAL, Phase, REACH, STAY};
+use crate::sim::miracle::{Gift, Piece, ROUNDS, SLOTS, Sign as Mark};
+use crate::sim::nest::{ENOUGH, Nest};
+use crate::sim::shift::{GOAL, Phase, REACH, STAY, WAIT};
 use crate::sim::swarm::BREAK;
-use crate::sim::{Arm, Ev, Target, matter};
+use crate::sim::{Arm, Ev, Mode, Player, Target, World as Sim, matter};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::ui_render::prelude::MaterialNode;
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
-#[derive(Component, PartialEq, Clone, Copy)]
-pub enum Slot {
-    State,
-    Reaction,
-    Weapon,
-    /// Cosa c'è sotto il mirino.
-    Matter,
-    Help,
-    Fps,
-    /// Dove si è e cosa c'è da fare.
+/// Segni sulla bussola, e sopra i posti nel mondo.
+const MARKS: usize = 14;
+const PINS: usize = 8;
+/// Avvisi uno sotto l'altro, e nemici speciali di cui si vede lo stato.
+const LINES: usize = 3;
+const THREATS: usize = 3;
+/// Segni sulla mappa.
+const DOTS: usize = 40;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Tag {
+    /// Contenitori che si accendono e si spengono a seconda della fase.
+    Fight,
     Goal,
-    /// Cosa si può fare qui.
-    Prompt,
-}
-/// In quali fasi si vede.
-#[derive(Component)]
-pub struct When(&'static [Stage]);
-const FIGHT: &[Stage] = &[Stage::Shift, Stage::Range];
-const DRILL: &[Stage] = &[Stage::Range];
-const LIVE: &[Stage] = &[Stage::Depot, Stage::Shift, Stage::Range];
-const FALL: &[Stage] = &[Stage::Depot, Stage::Drop, Stage::Shift, Stage::Range];
-/// Segnale sopra un nido o sul montacarichi: numero, e se è la scritta.
-#[derive(Component)]
-pub struct Mark(usize);
-/// Quattro nidi, il montacarichi, il pezzo di miracolo più vicino.
-const MARKS: usize = 6;
-const LIFT: usize = 4;
-const FIND: usize = 5;
-/// Una parte della cartuccia `0`, a schermo.
-#[derive(Component)]
-pub struct Cell(usize, Part);
-#[derive(Clone, Copy, PartialEq)]
-enum Part {
-    Card,
-    Element,
-    Slots,
-    Plague,
-    Wait,
-    Cost,
-    Bar,
-    /// Il tasto che la lancia.
-    Key,
-    /// La riserva di Grazia.
+    Drill,
+    Edges,
+    RackKey(usize),
+    Station,
+    StationIcon,
+    StationText,
+    // vita
+    Furnace,
+    Life,
+    Spare(usize),
+    WingBar,
+    WingIcon,
+    // armi
+    ArmName,
+    Mag,
+    Reserve,
+    Dial,
+    ArmBar,
+    Rack(usize),
+    RackIcon(usize),
+    // miracoli
+    Halo,
     Grace,
-    /// Com'è andato l'ultimo lancio, sotto il mirino.
+    Card(usize),
+    CardElement(usize),
+    CardSlot(usize, usize),
+    CardPlague(usize),
+    CardCost(usize),
+    CardWait(usize),
+    // lancio
+    Chip(usize),
+    ChipSkin(usize),
+    ChipElement(usize),
+    ChipSlot(usize),
     Beat,
-    Purse,
+    // mirino
+    Cross(usize),
+    Hit(usize),
+    Low,
+    // in alto
+    Compass,
+    CompassSkin,
+    Point(usize),
+    Mark(usize),
+    MarkText,
+    Pin(usize),
+    PinIcon(usize),
+    PinText(usize),
+    Threat(usize),
+    ThreatIcon(usize),
+    ThreatName(usize),
+    ThreatBar(usize),
+    LiftBox,
+    LiftTime,
+    LiftBar,
+    LiftSay,
+    // cosa c'è da fare
+    Title,
+    Task,
+    NestDot(usize),
+    NestBox,
+    NestIcon,
+    NestName,
+    Brood,
+    BroodBar,
+    Filth,
+    FilthBar,
+    Line(usize),
+    LineText(usize),
+    // cosa si può fare qui
+    Prompt,
+    PromptKey,
+    PromptText,
+    PromptWarn,
+    Find,
+    FindIcon,
+    FindName,
+    FindKind,
+    FindWhat,
+    FindRow(usize),
+    FindRowText(usize),
+    Tip,
+    TipText,
+    // schermate intere senza menu
+    Down,
+    DownText,
+    DownSpare(usize),
+    DownBar,
+    Drop,
+    DropTitle,
+    DropSay,
+    // campo prova
+    DrillText,
+    Matter,
+    Fps,
+    // mappa
+    Map,
+    MapImage,
+    MapTitle,
+    MapMe,
+    MapDot(usize),
+    MapRound(usize),
+    MapRoundWhat(usize),
+    MapRoundIcon(usize),
+    MapReaction,
 }
-#[derive(Resource)]
-pub struct Fonts {
-    pub bold: Handle<Font>,
-    pub semi: Handle<Font>,
-}
+/// Dove sta ogni nodo.
+#[derive(Resource, Default)]
+pub struct Tags(HashMap<Tag, Entity>);
+
+/// La radice, da buttare e rifare quando cambiano i tasti.
 #[derive(Component)]
-pub struct Cross(u8);
-#[derive(Component)]
-pub struct Veil;
-/// Barre che si riempiono.
-#[derive(Component, Clone, Copy, PartialEq)]
-pub enum Gauge {
-    Hp,
-    Wing,
-    /// Pressione della Caldaia, carica della leva, ricarica.
-    Arm,
+pub struct Root;
+
+#[derive(SystemParam)]
+pub struct Canvas<'w, 's> {
+    tags: Res<'w, Tags>,
+    texts: Query<'w, 's, (&'static mut Text, &'static mut TextColor)>,
+    nodes: Query<'w, 's, &'static mut Node>,
+    seen: Query<'w, 's, &'static mut Visibility, With<Node>>,
+    images: Query<'w, 's, &'static mut ImageNode>,
+    skins: Query<'w, 's, &'static MaterialNode<Panel>>,
+    backs: Query<'w, 's, &'static mut BackgroundColor>,
+    poses: Query<'w, 's, &'static mut UiTransform>,
+    panels: ResMut<'w, Assets<Panel>>,
+    kit: Res<'w, Kit>,
+}
+impl Canvas<'_, '_> {
+    fn id(&self, t: Tag) -> Entity {
+        self.tags.0.get(&t).copied().unwrap_or(Entity::PLACEHOLDER)
+    }
+    fn say(&mut self, t: Tag, s: impl AsRef<str>, c: Color) {
+        let Ok((mut text, mut color)) = self.texts.get_mut(self.id(t)) else { return };
+        if text.0 != s.as_ref() {
+            text.0 = s.as_ref().into();
+        }
+        color.set_if_neq(TextColor(c));
+    }
+    fn show(&mut self, t: Tag, on: bool) {
+        if let Ok(mut v) = self.seen.get_mut(self.id(t)) {
+            v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    }
+    /// Come `show`, ma da spento non occupa posto.
+    fn keep(&mut self, t: Tag, on: bool) {
+        self.node(t, |n| n.display = if on { Display::Flex } else { Display::None });
+    }
+    fn node(&mut self, t: Tag, f: impl FnOnce(&mut Node)) {
+        let Ok(mut n) = self.nodes.get_mut(self.id(t)) else { return };
+        let mut new = n.clone();
+        f(&mut new);
+        n.set_if_neq(new);
+    }
+    fn skin(&mut self, t: Tag, f: impl FnOnce(&mut Panel)) {
+        if let Ok(h) = self.skins.get(self.id(t)) {
+            alter(&mut self.panels, &h.0, f);
+        }
+    }
+    fn icon(&mut self, t: Tag, i: Icon, c: Color) {
+        let image = self.kit.image(i);
+        let Ok(mut n) = self.images.get_mut(self.id(t)) else { return };
+        if n.image != image {
+            n.image = image;
+        }
+        if n.color != c {
+            n.color = c;
+        }
+    }
+    fn back(&mut self, t: Tag, c: Color) {
+        if let Ok(mut b) = self.backs.get_mut(self.id(t)) {
+            b.set_if_neq(BackgroundColor(c));
+        }
+    }
+    fn pose(&mut self, t: Tag, p: UiTransform) {
+        if let Ok(mut q) = self.poses.get_mut(self.id(t)) {
+            q.set_if_neq(p);
+        }
+    }
 }
 
-#[derive(Resource)]
-pub struct Fade {
-    reaction: f32,
-    hit: f32,
-    sever: f32,
+// --------------------------------------------------------------------------------------------- la costruzione
+
+struct Build<'a> {
+    kit: Kit,
+    panels: &'a mut Assets<Panel>,
+    tags: &'a mut HashMap<Tag, Entity>,
+    opts: Opts,
+}
+impl Build<'_> {
+    fn put(&mut self, p: &mut ChildSpawnerCommands, t: Tag, b: impl Bundle) -> Entity {
+        let id = p.spawn(b).id();
+        self.tags.insert(t, id);
+        id
+    }
+    fn head(&mut self, p: &mut ChildSpawnerCommands, t: Tag, size: f32, c: Color) {
+        let b = (self.kit.head("", size, c), ui::shade());
+        self.put(p, t, b);
+    }
+    fn say(&mut self, p: &mut ChildSpawnerCommands, t: Tag, size: f32, c: Color) {
+        let b = (self.kit.say("", size, c), ui::shade());
+        self.put(p, t, b);
+    }
+    fn icon(&mut self, p: &mut ChildSpawnerCommands, t: Tag, i: Icon, size: f32, c: Color) {
+        let b = self.kit.icon(i, size, c);
+        self.put(p, t, b);
+    }
+    fn skin(&mut self, p: Panel) -> MaterialNode<Panel> {
+        MaterialNode(self.panels.add(p))
+    }
+    /// Un contenitore, e ciò che ci sta dentro.
+    fn group(
+        &mut self,
+        p: &mut ChildSpawnerCommands,
+        t: Option<Tag>,
+        b: impl Bundle,
+        f: impl FnOnce(&mut Self, &mut ChildSpawnerCommands),
+    ) {
+        let mut e = p.spawn(b);
+        if let Some(t) = t {
+            self.tags.insert(t, e.id());
+        }
+        e.with_children(|c| f(self, c));
+    }
+    fn key(&mut self, p: &mut ChildSpawnerCommands, name: &str, size: f32) {
+        self.kit.key(p, self.panels, name, size);
+    }
+}
+fn full() -> Node {
+    free(|n| (n.width, n.height) = (percent(100), percent(100)))
+}
+/// Una fascia larga tutto lo schermo, col contenuto in mezzo.
+fn across(f: impl FnOnce(&mut Node)) -> Node {
+    free(|n| {
+        n.width = percent(100);
+        n.justify_content = JustifyContent::Center;
+        f(n);
+    })
 }
 
-/// I tasti delle quattro cartucce, nell'ordine in cui stanno.
-pub const KEYS: [&str; ROUNDS] = ["CLIC SIN.", "CLIC DES.", "SPAZIO", "CTRL"];
-
-const HELP: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
-CTRL colpo d'ala: scatti dove vai, da fermo sali
-
-1  CALDAIA: più spari più la pressione sale
-     R ricarica e sfiata il vapore in avanti
-2  PUNZONE: il colpo passa da parte a parte
-3  RASCHIATOIO: sinistro falcia,
-     destro tenuto e rilasciato scardina
-MOUSE DESTRO mira in prima persona
-
-Q  MIRACOLO: l'aureola si stringe sul mirino.
-     Quando si chiude: CLIC SIN. o DES. attaccano,
-     SPAZIO difende, CTRL sposta. A tempo è pieno,
-     fuori tempo esce più debole
-A SINISTRA per terra: pezzi, Piaghe e Anelli.
-     Vicino a uno, 1-4 lo monta in quella cartuccia
-
-8  prossimo NIDO (sono 3): strappa i petali alle gole, poi pulisci
-     o spara dentro mentre si aprono: due volte
-     e la gola soffoca
-7  rigattiere   6  sciame   5  branco
-4  uno scorticato e una pulce fermi
-F1  tutti fermi   F2  tutti all'attacco
-F5  ricomincia da capo
-V  stile grafico   B  tratto
-H  nascondi questi comandi   ESC  pausa";
-const HELP_DEPOT: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
-CTRL colpo d'ala   E  usa
-H  nascondi   ESC  menu";
-const HELP_SHIFT: &str = "WASD muoviti   SHIFT corri   SPAZIO salta
-CTRL colpo d'ala   E  chiama il montacarichi
-
-1 CALDAIA   2 PUNZONE   3 RASCHIATOIO
-R ricarica   MOUSE DESTRO mira o scardina
-
-Q  MIRACOLO: quando l'aureola si chiude sul mirino
-     CLIC SIN. o DES. attaccano, SPAZIO difende,
-     CTRL sposta. Fuori tempo esce più debole
-Vicino a un pezzo trovato: 1-4 lo monta
-
-NIDI: strappa i petali alle gole, poi pulisci
-     o spara dentro mentre si aprono: due volte
-     e la gola soffoca
-
-H  nascondi   ESC  pausa";
-
-pub fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
-    let bold = fonts.add(Font::from_bytes(include_bytes!("../../assets/ChakraPetch-Bold.ttf").to_vec()));
-    let semi = fonts.add(Font::from_bytes(include_bytes!("../../assets/ChakraPetch-SemiBold.ttf").to_vec()));
-    cmd.insert_resource(Fonts { bold: bold.clone(), semi: semi.clone() });
-    cmd.insert_resource(Fade { reaction: 0.0, hit: 0.0, sever: 0.0 });
-    let bone = Color::srgb(0.95, 0.91, 0.82);
-    let font = |f: &Handle<Font>, s: f32| TextFont { font: f.clone().into(), font_size: FontSize::Px(s), ..default() };
-    let shadow = TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.75) };
-    let abs = |f: &dyn Fn(&mut Node)| {
-        let mut n = Node { position_type: PositionType::Absolute, ..default() };
-        f(&mut n);
-        n
-    };
-    // ferita: bordo rosso
-    cmd.spawn((
-        When(FIGHT),
-        Veil,
-        abs(&|n| {
-            n.width = percent(100);
-            n.height = percent(100);
-        }),
-        BackgroundColor(Color::srgba(0.7, 0.0, 0.05, 0.0)),
-    ));
-    cmd.spawn((
-        When(FIGHT),
-        abs(&|n| {
-            n.width = percent(100);
-            n.top = px(82);
-            n.justify_content = JustifyContent::Center;
-        }),
-    ))
-    .with_child((
-        Slot::State,
-        Text::new(""),
-        font(&semi, 20.0),
-        TextColor(bone),
-        TextLayout::justify(Justify::Center),
-        shadow,
-    ));
-    cmd.spawn((
-        When(FIGHT),
-        abs(&|n| {
-            n.width = percent(100);
-            n.top = px(160);
-            n.justify_content = JustifyContent::Center;
-        }),
-    ))
-    .with_child((
-        Slot::Reaction,
-        Text::new(""),
-        font(&bold, 26.0),
-        TextColor(Color::NONE),
-        TextLayout::justify(Justify::Center),
-        shadow,
-        Node { max_width: percent(80), ..default() },
-    ));
-    cmd.spawn((
-        When(FIGHT),
-        Slot::Weapon,
-        Text::new(""),
-        font(&bold, 24.0),
-        TextColor(Color::srgb(1.0, 0.62, 0.2)),
-        shadow,
-        abs(&|n| {
-            n.right = px(28);
-            n.bottom = px(42);
-        }),
-    ));
-    cmd.spawn((
-        When(DRILL),
-        abs(&|n| {
-            n.width = percent(100);
-            n.bottom = px(142);
-            n.justify_content = JustifyContent::Center;
-        }),
-    ))
-    .with_child((Slot::Matter, Text::new(""), font(&semi, 18.0), TextColor(bone), shadow));
-    cmd.spawn((
-        When(LIVE),
-        Slot::Help,
-        Text::new(HELP),
-        font(&semi, 16.0),
-        TextColor(bone),
-        shadow,
-        abs(&|n| {
-            n.right = px(16);
-            n.top = px(110);
-        }),
-    ));
-    cmd.spawn((
-        When(LIVE),
-        Slot::Fps,
-        Text::new(""),
-        font(&semi, 14.0),
-        TextColor(bone.with_alpha(0.7)),
-        shadow,
-        abs(&|n| {
-            n.right = px(16);
-            n.top = px(12);
-        }),
-    ));
-    for (slot, when, high, f, size) in [(Slot::Goal, FALL, true, &bold, 24.0), (Slot::Prompt, LIVE, false, &semi, 22.0)]
-    {
-        cmd.spawn((
-            When(when),
-            GlobalZIndex(30),
-            abs(&|n| {
-                n.width = percent(100);
-                n.justify_content = JustifyContent::Center;
-                if high {
-                    n.top = px(16);
-                } else {
-                    n.bottom = percent(20);
-                }
-            }),
-        ))
-        .with_child((
-            slot,
-            Text::new(""),
-            BackgroundColor(Color::NONE),
-            Node { padding: UiRect::axes(px(14), px(6)), ..default() },
-            font(f, size),
-            TextColor(bone),
-            TextLayout::justify(Justify::Center),
-            shadow,
-        ));
+/// Costruisce tutto, e lo rifà quando chi gioca sposta un tasto.
+pub fn setup(
+    mut cmd: Commands,
+    kit: Res<Kit>,
+    opts: Res<Opts>,
+    mut panels: ResMut<Assets<Panel>>,
+    mut tags: ResMut<Tags>,
+    old: Query<Entity, With<Root>>,
+    mut keys: Local<Option<[KeyCode; DOS]>>,
+) {
+    if keys.replace(opts.keys) == Some(opts.keys) {
+        return;
     }
-    for k in 0..MARKS {
-        cmd.spawn((
-            Mark(k),
-            Visibility::Hidden,
-            Text::new(""),
-            font(&semi, 16.0),
-            TextColor(bone),
-            TextLayout::justify(Justify::Center),
-            shadow,
-            abs(&|n| n.width = px(170)),
-        ));
-    }
-    // vita, colpo d'ala, e a destra l'arma
-    for (g, bottom, tall, color) in [
-        (Gauge::Hp, 28.0, 12.0, Color::srgb(1.0, 0.72, 0.22)),
-        (Gauge::Wing, 46.0, 5.0, Color::srgb(0.75, 0.90, 1.0)),
-        (Gauge::Arm, 28.0, 8.0, Color::srgb(1.0, 0.45, 0.10)),
-    ] {
-        cmd.spawn((
-            When(FIGHT),
-            abs(&|n| {
-                if g == Gauge::Arm {
-                    n.right = px(28);
-                } else {
-                    n.left = px(28);
-                }
-                n.bottom = px(bottom);
-                n.width = px(240);
-                n.height = px(tall);
-            }),
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
-        ))
-        .with_child((
-            g,
-            Node { width: percent(100), height: percent(100), ..default() },
-            BackgroundColor(color),
-        ));
-    }
-    // la Grazia, larga quanto le cartucce che ci si pagano
-    cmd.spawn((
-        When(FIGHT),
-        abs(&|n| {
-            n.width = percent(100);
-            n.bottom = px(130);
-            n.justify_content = JustifyContent::Center;
-        }),
-    ))
-    .with_children(|row| {
-        row.spawn((
-            Node { width: px(688), height: px(9), ..default() },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Cell(0, Part::Grace),
-                Node { height: percent(100), ..default() },
-                BackgroundColor(Color::srgb(1.0, 0.90, 0.58)),
+    old.iter().for_each(|e| cmd.entity(e).despawn());
+    tags.0.clear();
+    let mut b = Build { kit: kit.clone(), panels: &mut panels, tags: &mut tags.0, opts: *opts };
+    cmd.spawn((Root, full())).with_children(|p| {
+        let skin = b.skin(Panel::edges());
+        b.put(p, Tag::Edges, (skin, full(), Visibility::Hidden));
+        b.group(p, Some(Tag::Fight), (full(), Visibility::Hidden), |b, p| {
+            // in basso si scurisce appena: i numeri si leggono anche con la carne chiara dei nemici dietro
+            let dark = |a: f32, at: f32| ColorStop::new(Color::srgba(0.004, 0.006, 0.005, a), percent(at));
+            let fall = LinearGradient::to_top(vec![dark(0.72, 0.0), dark(0.42, 55.0), dark(0.0, 100.0)]);
+            p.spawn((
+                free(|n| (n.bottom, n.width, n.height) = (px(0), percent(100), px(190))),
+                BackgroundGradient::from(fall),
             ));
-            b.spawn((
-                Cell(0, Part::Purse),
-                Text::new(""),
-                font(&semi, 14.0),
-                TextColor(bone),
-                shadow,
-                abs(&|n| {
-                    n.left = percent(100);
-                    n.margin = UiRect::left(px(10));
-                    n.top = px(-5);
-                }),
-            ));
+            life(b, p);
+            arms(b, p);
+            halo(b, p);
+            aim(b, p);
+        });
+        b.group(p, Some(Tag::Goal), (full(), Visibility::Hidden), |b, p| {
+            tasks(b, p);
+            top(b, p);
+            hands(b, p);
+        });
+        b.group(p, Some(Tag::Drill), (full(), Visibility::Hidden), |b, p| {
+            let node = free(|n| (n.right, n.top, n.width) = (px(28), px(28), px(330)));
+            b.group(p, None, node, |b, p| b.say(p, Tag::DrillText, 17.0, BONE));
+            b.group(p, None, across(|n| n.bottom = px(158)), |b, p| b.say(p, Tag::Matter, 18.0, BONE));
+        });
+        b.group(p, None, free(|n| (n.right, n.top) = (px(12), px(6))), |b, p| b.say(p, Tag::Fps, 16.0, COLD));
+        chart_page(&mut b, p);
+        falls(&mut b, p);
+    });
+}
+
+fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let at = free(|n| {
+        (n.left, n.bottom) = (px(30), px(26));
+        (n.align_items, n.column_gap) = (AlignItems::End, px(12));
+    });
+    b.group(p, None, at, |b, p| {
+        let skin = b.skin(Panel::furnace());
+        b.put(p, Tag::Furnace, (skin, Node { width: px(82), height: px(118), ..default() }));
+        b.group(p, None, Node { margin: UiRect::bottom(px(2)), ..column(4.0) }, |b, p| {
+            b.group(p, None, row(3.0), |b, p| {
+                for k in 0..crate::sim::shift::SPARES as usize {
+                    b.icon(p, Tag::Spare(k), Icon::Spare, 25.0, BONE);
+                }
+            });
+            b.head(p, Tag::Life, 46.0, BONE);
+            b.group(p, None, row(6.0), |b, p| {
+                b.icon(p, Tag::WingIcon, Icon::Wing, 26.0, SKY);
+                let skin = b.skin(Panel::bar(SKY, 0));
+                b.put(p, Tag::WingBar, (skin, Node { width: px(104), height: px(14), ..default() }));
+            });
         });
     });
-    cmd.spawn((
-        When(FIGHT),
-        abs(&|n| {
-            n.width = percent(100);
-            n.top = percent(57);
-            n.justify_content = JustifyContent::Center;
-        }),
-    ))
-    .with_child((
-        Cell(0, Part::Beat),
-        Text::new(""),
-        font(&bold, 22.0),
-        TextColor(bone),
-        shadow,
-        BackgroundColor(Color::NONE),
-    ));
-    // le quattro cartucce
-    cmd.spawn((
-        When(FIGHT),
-        abs(&|n| {
-            n.width = percent(100);
-            n.bottom = px(22);
-            n.justify_content = JustifyContent::Center;
-            n.column_gap = px(8);
-        }),
-    ))
-    .with_children(|row| {
-        for k in 0..ROUNDS {
-            row.spawn((
-                Cell(k, Part::Card),
-                Node {
-                    width: px(166),
-                    padding: UiRect::axes(px(10), px(6)),
-                    flex_direction: FlexDirection::Column,
-                    border: UiRect::all(px(2)),
+}
+
+fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let at = free(|n| {
+        (n.right, n.bottom) = (px(30), px(26));
+        (n.flex_direction, n.align_items, n.row_gap) = (FlexDirection::Column, AlignItems::End, px(7));
+    });
+    b.group(p, None, at, |b, p| {
+        let skin = b.skin(Panel::plate(0.78));
+        let node = Node { padding: UiRect::axes(px(10), px(5)), ..row(7.0) };
+        b.group(p, Some(Tag::Station), (skin, node), |b, p| {
+            b.key(p, b.opts.say(Do::Supply), 23.0);
+            b.icon(p, Tag::StationIcon, Icon::Drop, 28.0, COLD);
+            b.head(p, Tag::StationText, 20.0, COLD);
+        });
+        b.group(p, None, row(12.0), |b, p| {
+            b.group(p, None, Node { align_items: AlignItems::End, ..column(0.0) }, |b, p| {
+                b.say(p, Tag::ArmName, 17.0, COLD);
+                b.group(p, None, Node { align_items: AlignItems::Baseline, ..row(6.0) }, |b, p| {
+                    b.head(p, Tag::Mag, 58.0, BONE);
+                    b.head(p, Tag::Reserve, 27.0, COLD);
+                });
+            });
+            let skin = b.skin(Panel::dial());
+            b.put(p, Tag::Dial, (skin, Node { width: px(88), height: px(88), ..default() }));
+        });
+        let skin = b.skin(Panel::bar(BONE, 0));
+        b.put(p, Tag::ArmBar, (skin, Node { width: px(252), height: px(14), ..default() }));
+        b.group(p, None, row(6.0), |b, p| {
+            for (k, arm) in Arm::KIT.into_iter().enumerate() {
+                let skin = b.skin(Panel::plate(0.78));
+                let node = Node {
+                    width: px(80),
+                    height: px(36),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(6),
                     ..default()
-                },
-                BorderColor::all(Color::NONE),
-                BackgroundColor(Color::srgba(0.01, 0.012, 0.01, 0.62)),
-            ))
-            .with_children(|c| {
-                c.spawn((Cell(k, Part::Key), Text::new(""), font(&semi, 13.0), TextColor(bone)));
-                c.spawn((Cell(k, Part::Element), Text::new(""), font(&bold, 17.0), TextColor(bone)));
-                c.spawn((
-                    Cell(k, Part::Slots),
-                    Text::new(""),
-                    font(&semi, 14.0),
-                    TextColor(bone),
-                    // sempre due righe: con quattro pezzi servono, e le cartucce restano pari
-                    Node { min_height: px(37), ..default() },
-                ));
-                c.spawn((Cell(k, Part::Plague), Text::new(""), font(&semi, 14.0), TextColor(bone)));
-                c.spawn((
-                    Node { height: px(4), margin: UiRect::top(px(4)), ..default() },
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-                ))
-                .with_child((
-                    Cell(k, Part::Bar),
-                    Node { height: percent(100), ..default() },
-                    BackgroundColor(bone),
-                ));
-                c.spawn((
-                    Cell(k, Part::Wait),
-                    Text::new(""),
-                    font(&bold, 26.0),
-                    TextColor(bone),
-                    shadow,
-                    abs(&|n| {
-                        n.right = px(10);
-                        n.top = px(20);
-                    }),
-                ));
-                c.spawn((
-                    Cell(k, Part::Cost),
-                    Text::new(""),
-                    font(&bold, 17.0),
-                    TextColor(bone),
-                    abs(&|n| {
-                        n.right = px(10);
-                        n.bottom = px(14);
-                    }),
-                ));
+                };
+                b.group(p, Some(Tag::Rack(k)), (skin, node), |b, p| {
+                    let key = b.kit.head((k + 1).to_string(), 17.0, COLD);
+                    b.put(p, Tag::RackKey(k), key);
+                    b.icon(p, Tag::RackIcon(k), arm.icon(), 32.0, BONE);
+                });
+            }
+        });
+    });
+}
+
+fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let at = across(|n| {
+        (n.bottom, n.align_items, n.column_gap) = (px(26), AlignItems::End, px(8));
+    });
+    b.group(p, None, at, |b, p| {
+        for k in 0..ROUNDS {
+            if k == ROUNDS / 2 {
+                // in mezzo l'aureola: la Grazia che resta, e il tasto che la lancia
+                let skin = b.skin(Panel::halo(GRACE));
+                let node = Node {
+                    width: px(112),
+                    height: px(112),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                };
+                b.group(p, Some(Tag::Halo), (skin, node), |b, p| {
+                    b.head(p, Tag::Grace, 32.0, GRACE);
+                    b.key(p, b.opts.say(Do::Halo), 22.0);
+                });
+            }
+            card(b, p, k);
+        }
+    });
+    // mentre l'aureola si stringe, attorno al mirino: che tasto fa cosa
+    for k in 0..ROUNDS {
+        let far = 158.0;
+        let (x, y) = [(-far, 0.0), (far, 0.0), (0.0, -118.0), (0.0, 118.0)][k];
+        let node = free(|n| {
+            (n.left, n.top) = (percent(50), percent(50));
+            (n.width, n.height) = (px(0), px(0));
+            (n.align_items, n.justify_content) = (AlignItems::Center, JustifyContent::Center);
+            n.margin = UiRect { left: px(x), top: px(y), ..default() };
+        });
+        b.group(p, Some(Tag::Chip(k)), (node, Visibility::Hidden), |b, p| {
+            let skin = b.skin(Panel::plate(0.9));
+            let node = Node { padding: UiRect::axes(px(12), px(7)), flex_shrink: 0.0, ..row(6.0) };
+            b.group(p, Some(Tag::ChipSkin(k)), (skin, node), |b, p| {
+                b.key(p, ui::trigger(k, &b.opts), 26.0);
+                b.icon(p, Tag::ChipElement(k), Icon::Fire, 28.0, BONE);
+                b.icon(p, Tag::ChipSlot(k), Icon::Pillar, 28.0, BONE);
+            });
+        });
+    }
+    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(56))), |b, p| {
+        b.head(p, Tag::Beat, 26.0, BONE)
+    });
+}
+fn card(b: &mut Build, p: &mut ChildSpawnerCommands, k: usize) {
+    let skin = b.skin(Panel::plate(0.82));
+    b.group(p, Some(Tag::Card(k)), (skin, Node { width: px(150), height: px(76), ..default() }), |b, p| {
+        b.group(p, None, free(|n| (n.left, n.top) = (px(9), px(20))), |b, p| {
+            b.icon(p, Tag::CardElement(k), Icon::Fire, 44.0, BONE)
+        });
+        b.group(p, None, free(|n| (n.left, n.top, n.column_gap) = (px(56), px(16), px(0))), |b, p| {
+            for s in 0..SLOTS {
+                b.icon(p, Tag::CardSlot(k, s), Icon::Empty, 21.5, BONE);
+            }
+        });
+        b.group(p, None, free(|n| (n.left, n.bottom) = (px(56), px(9))), |b, p| {
+            b.icon(p, Tag::CardPlague(k), Icon::Locusts, 25.0, BONE)
+        });
+        b.group(p, None, free(|n| (n.right, n.bottom) = (px(13), px(7))), |b, p| {
+            b.head(p, Tag::CardCost(k), 23.0, GRACE)
+        });
+        let mid = free(|n| {
+            (n.left, n.top, n.width, n.height) = (px(9), px(20), px(44), px(44));
+            (n.align_items, n.justify_content) = (AlignItems::Center, JustifyContent::Center);
+        });
+        b.group(p, None, mid, |b, p| b.head(p, Tag::CardWait(k), 34.0, BONE));
+        b.group(p, None, free(|n| (n.left, n.top) = (px(9), px(-12))), |b, p| b.key(p, ui::trigger(k, &b.opts), 24.0));
+    });
+}
+
+fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let mid = || free(|n| (n.left, n.top) = (percent(50), percent(50)));
+    let edge = || Outline::new(px(1.2), px(0), Color::srgba(0.0, 0.0, 0.0, 0.65));
+    for k in 0..5 {
+        b.put(p, Tag::Cross(k), (mid(), BackgroundColor(BONE), edge()));
+    }
+    for k in 0..4 {
+        b.put(p, Tag::Hit(k), (mid(), BackgroundColor(Color::NONE), UiTransform::IDENTITY));
+    }
+    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(88))), |b, p| {
+        b.head(p, Tag::Low, 21.0, ALARM)
+    });
+}
+
+fn tasks(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let at = free(|n| {
+        (n.left, n.top, n.width) = (px(30), px(24), px(330));
+        (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(5));
+    });
+    b.group(p, None, at, |b, p| {
+        b.head(p, Tag::Title, 26.0, BONE);
+        b.group(p, None, row(4.0), |b, p| {
+            for k in 0..8 {
+                b.icon(p, Tag::NestDot(k), Icon::Womb, 30.0, BONE);
+            }
+        });
+        b.say(p, Tag::Task, 19.0, BONE);
+        // il nido in cui si è
+        let skin = b.skin(Panel::plate(0.80));
+        let node = Node {
+            width: px(292),
+            margin: UiRect::top(px(8)),
+            padding: UiRect::new(px(14), px(16), px(9), px(13)),
+            ..column(3.0)
+        };
+        b.group(p, Some(Tag::NestBox), (skin, node), |b, p| {
+            b.group(p, None, row(8.0), |b, p| {
+                b.icon(p, Tag::NestIcon, Icon::Womb, 30.0, chart::FOUL);
+                b.head(p, Tag::NestName, 23.0, BONE);
+            });
+            b.say(p, Tag::Brood, 17.0, BONE);
+            let skin = b.skin(Panel::bar(chart::FOUL, 0));
+            b.put(p, Tag::BroodBar, (skin, Node { width: px(260), height: px(15), ..default() }));
+            b.say(p, Tag::Filth, 17.0, BONE);
+            let skin = b.skin(Panel::bar(Color::srgb(0.62, 0.30, 0.20), 0));
+            b.put(p, Tag::FilthBar, (skin, Node { width: px(260), height: px(15), ..default() }));
+        });
+        let skin = b.skin(Panel::plate(0.80));
+        let node = Node { max_width: px(330), padding: UiRect::axes(px(14), px(9)), ..default() };
+        b.group(p, Some(Tag::Tip), (skin, node), |b, p| b.say(p, Tag::TipText, 18.0, BONE));
+    });
+}
+
+fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    const WIDE: f32 = 600.0;
+    b.group(p, Some(Tag::Compass), (across(|n| n.top = px(14)), Visibility::Hidden), |b, p| {
+        b.group(p, None, Node { width: px(WIDE), height: px(62), ..default() }, |b, p| {
+            let skin = b.skin(Panel::compass());
+            b.put(p, Tag::CompassSkin, (skin, free(|n| (n.width, n.height, n.top) = (percent(100), px(46), px(0)))));
+            for k in 0..4 {
+                let id = b.kit.say(["N", "O", "S", "E"][k], 17.0, BONE);
+                b.put(p, Tag::Point(k), (id, ui::shade(), free(|n| n.top = px(4))));
+            }
+            for k in 0..MARKS {
+                let icon = b.kit.icon(Icon::Site, 28.0, BONE);
+                let id = b.put(p, Tag::Mark(k), icon);
+                p.commands().entity(id).insert(free(|n| (n.top, n.width, n.height) = (px(2), px(28), px(28))));
+            }
+            b.group(p, None, across(|n| n.top = px(44)), |b, p| b.say(p, Tag::MarkText, 17.0, BONE));
+        });
+    });
+    // sotto la bussola: il montacarichi in arrivo, poi i nemici speciali, poi gli avvisi
+    let at = across(|n| {
+        (n.top, n.align_items, n.flex_direction) = (px(88), AlignItems::Center, FlexDirection::Column);
+        (n.row_gap, n.justify_content) = (px(6), JustifyContent::Start);
+    });
+    b.group(p, None, at, |b, p| {
+        let skin = b.skin(Panel::plate(0.82));
+        let node = Node {
+            padding: UiRect::new(px(18), px(20), px(8), px(12)),
+            align_items: AlignItems::Center,
+            ..column(3.0)
+        };
+        b.group(p, Some(Tag::LiftBox), (skin, node), |b, p| {
+            b.group(p, None, row(9.0), |b, p| {
+                let icon = b.kit.icon(Icon::Lift, 32.0, SKY);
+                p.spawn(icon);
+                b.head(p, Tag::LiftTime, 34.0, SKY);
+            });
+            let skin = b.skin(Panel::bar(SKY, 0));
+            b.put(p, Tag::LiftBar, (skin, Node { width: px(300), height: px(15), ..default() }));
+            b.say(p, Tag::LiftSay, 18.0, BONE);
+        });
+        for k in 0..THREATS {
+            b.group(p, Some(Tag::Threat(k)), row(8.0), |b, p| {
+                b.icon(p, Tag::ThreatIcon(k), Icon::Hoarder, 32.0, chart::FOUL);
+                b.group(p, None, column(0.0), |b, p| {
+                    b.say(p, Tag::ThreatName(k), 17.0, BONE);
+                    let skin = b.skin(Panel::bar(chart::FOUL, 0));
+                    b.put(p, Tag::ThreatBar(k), (skin, Node { width: px(280), height: px(14), ..default() }));
+                });
+            });
+        }
+        for k in 0..LINES {
+            let skin = b.skin(Panel::plate(0.80));
+            let node = Node { padding: UiRect::axes(px(20), px(7)), max_width: px(760), ..default() };
+            b.group(p, Some(Tag::Line(k)), (skin, node, UiTransform::IDENTITY), |b, p| {
+                b.head(p, Tag::LineText(k), 23.0, BONE)
             });
         }
     });
-    // mirino: quattro tacche e un punto
-    for k in 0..5u8 {
-        cmd.spawn((
-            When(FIGHT),
-            Cross(k),
-            abs(&|n| {
-                n.left = percent(50);
-                n.top = percent(50);
-            }),
-            BackgroundColor(bone),
-        ));
-    }
-}
-
-#[allow(clippy::type_complexity)]
-pub fn update(
-    view: Res<View>,
-    look: Res<Look>,
-    flow: Res<Flow>,
-    time: Res<Time>,
-    style: Res<super::style::Style>,
-    pen: Res<super::style::Pen>,
-    mut fade: ResMut<Fade>,
-    mut texts: Query<(&Slot, &mut Text, &mut TextColor)>,
-    mut cross: Query<(&Cross, &mut Node, &mut BackgroundColor), (Without<Veil>, Without<Gauge>)>,
-    mut veil: Single<&mut BackgroundColor, With<Veil>>,
-    mut gauges: Query<(&Gauge, &mut Node, &mut BackgroundColor), Without<Veil>>,
-    mut fps: Local<(f32, u32, u32)>,
-    mut when: Query<(&When, &mut Visibility)>,
-) {
-    for (w, mut v) in &mut when {
-        let on = w.0.contains(&flow.stage) && (flow.live() || flow.stage == Stage::Drop);
-        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
-    }
-    let drill = flow.stage == Stage::Range;
-    let dt = time.delta_secs();
-    fade.reaction -= dt;
-    fade.hit -= dt;
-    fade.sever -= dt;
-    let mut line = None;
-    for e in &view.pending {
-        match e {
-            Ev::Label(s) => line = Some(s.clone()),
-            Ev::Tracer { hit: true, .. } => fade.hit = 0.12,
-            Ev::Cut(_) => fade.hit = 0.12,
-            Ev::Severed(_) | Ev::Died(..) => fade.sever = 0.35,
-            Ev::Miracle(Sign::React { what, .. }) => {
-                line = Some(format!("{}: {}", what.name().to_uppercase(), what.what()))
-            }
-            _ => {}
-        }
-    }
-    if line.is_some() {
-        fade.reaction = 4.5;
-    }
-    fps.0 += dt;
-    fps.1 += 1;
-    if fps.0 > 0.5 {
-        fps.2 = (fps.1 as f32 / fps.0).round() as u32;
-        (fps.0, fps.1) = (0.0, 0);
-    }
-    let sim = &view.sim;
-    let p = &sim.players[0];
-    // il nido più vicino tra quelli svegli
-    let off = |n: &Nest| n.at.distance(p.pos) - n.reach;
-    for (s, mut t, mut c) in &mut texts {
-        match s {
-            Slot::State => {
-                t.0 = match look.mode {
-                    _ if !drill => "",
-                    Mode::Dummy => "NEMICI FERMI",
-                    _ => "NEMICI ALL'ATTACCO",
-                }
-                .into();
-                if let Some(n) = sim
-                    .nests
-                    .iter()
-                    .filter(|n| n.awake && (drill || off(n) < 12.0))
-                    .min_by(|a, b| off(a).total_cmp(&off(b)))
-                {
-                    let name = n.name();
-                    t.0 = match (n.pure.is_some(), n.alive()) {
-                        (true, _) => format!("{name}  purificato"),
-                        (_, 0) => format!(
-                            "{name}  gole chiuse, pulisci: sporco al {:.0}%, basta scendere al {:.0}%",
-                            n.filth.left() * 100.0,
-                            ENOUGH * 100.0
-                        ),
-                        (_, k) => format!(
-                            "{name}  gole vive {k} di {}, sporco al {:.0}%",
-                            n.throats.len(),
-                            n.filth.left() * 100.0
-                        ),
-                    };
-                }
-                if drill && (!sim.pack.is_empty() || sim.kills > 0) {
-                    t.0 += &format!("\nSCORTICATI  {} vivi, {} abbattuti", sim.pack.len(), sim.kills);
-                }
-                if drill && (!sim.fleas.is_empty() || sim.squashed > 0) {
-                    t.0 += &format!("\nPULCI  {} vive, {} schiacciate", sim.fleas.len(), sim.squashed);
-                }
-                for h in sim.hoard.iter().filter(|h| drill || h.pos.distance(p.pos) < 25.0) {
-                    let how = if h.load() == 0 { "nudo".into() } else { format!("{} pezzi di corazza", h.load()) };
-                    t.0 += &format!("\nRIGATTIERE  {how}, carne al {:.0}%", h.pool.max(0.0) * 100.0);
-                }
-                if drill && sim.junked > 0 {
-                    t.0 += &format!("\nRIGATTIERI ABBATTUTI  {}", sim.junked);
-                }
-                if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
-                    t.0 += &format!("\nPENTACOLO  {:.0}%", r.mark.cut * 100.0);
-                }
-                for p in sim.portals.iter().filter(|p| p.alive) {
-                    // 100 = anello intatto, 0 = si chiude
-                    let hold = ((p.weakest() - BREAK) / (1.0 - BREAK)).max(0.0);
-                    t.0 += &format!("\nPORTALE  anello al {:.0}%", hold * 100.0);
-                }
-            }
-            Slot::Reaction => {
-                if let Some(l) = &line {
-                    t.0 = l.clone();
-                }
-                c.0 = Color::srgba(1.0, 0.80, 0.42, fade.reaction.clamp(0.0, 1.0));
-            }
-            Slot::Weapon => {
-                let k = &p.kit;
-                let busy = k.reload > 0.0;
-                t.0 = match look.arm {
-                    _ if p.halo.open.is_some() => "AUREOLA".into(),
-                    Arm::Boiler if busy => "CALDAIA   sfiata".into(),
-                    Arm::Boiler => format!("CALDAIA   {} / {TANK}", k.tank),
-                    Arm::Punch if busy => "PUNZONE   ricarica".into(),
-                    Arm::Punch => format!("PUNZONE   {} / {DRUM}", k.drum),
-                    Arm::Scraper => "RASCHIATOIO".into(),
-                    a => format!("{a:?}"),
-                }
-            }
-            Slot::Matter => {
-                let (_, target, _, m) = sim.raycast(look.cam.translation, *look.cam.forward(), 60.0);
-                t.0 = match target {
-                    Target::Nothing | Target::Ground => String::new(),
-                    _ => describe(m, look.arm),
-                }
-            }
-            Slot::Help => {
-                t.0 = match flow.stage {
-                    _ if !look.help => "H  comandi",
-                    Stage::Depot => HELP_DEPOT,
-                    Stage::Shift => HELP_SHIFT,
-                    _ => HELP,
-                }
-                .into()
-            }
-            Slot::Fps => {
-                t.0 = format!(
-                    "{} fps\nV stile: {}\nB tratto: {}",
-                    fps.2,
-                    super::style::NAMES[style.0],
-                    super::style::PENS[pen.0].0
-                )
-            }
-            Slot::Goal => {
-                // nel campo prova parla la riga di stato
-                (t.0, c.0) = (goal(&view, &flow), Color::srgb(0.95, 0.91, 0.82));
-                if flow.stage == Stage::Drop && flow.range {
-                    c.0 = Color::srgb(0.12, 0.10, 0.08);
-                }
-            }
-            Slot::Prompt => t.0 = prompt(&view, &flow),
-        }
-    }
-    let ready = 1.0 - (p.cd / look.arm.pause()).clamp(0.0, 1.0);
-    let gap = if p.aim { 4.0 } else { 9.0 }
-        + if matches!(look.arm, Arm::Punch) { (1.0 - ready) * 16.0 } else { p.cd.max(0.0) * 40.0 };
-    let hit = fade.hit > 0.0;
-    let sever = fade.sever > 0.0;
-    for (k, mut n, mut c) in &mut cross {
-        let l = if sever { 14.0 } else { 8.0 };
-        let (x, y, w, h) = match k.0 {
-            0 => (-1.0, -1.0, 2.0, 2.0),
-            1 => (-gap - l, -1.0, l, 2.0),
-            2 => (gap, -1.0, l, 2.0),
-            3 => (-1.0, -gap - l, 2.0, l),
-            _ => (-1.0, gap, 2.0, l),
-        };
-        n.margin = UiRect { left: px(x), top: px(y), ..default() };
-        n.width = px(w);
-        n.height = px(h);
-        c.0 = if sever {
-            Color::srgb(1.0, 0.15, 0.55)
-        } else if hit {
-            Color::srgb(1.0, 0.65, 0.15)
-        } else {
-            Color::srgba(0.97, 0.94, 0.88, 0.9)
-        };
-    }
-    veil.0 = Color::srgba(0.7, 0.0, 0.05, (0.45 - p.since_hurt).max(0.0) * 0.8);
-    let k = &p.kit;
-    for (g, mut n, mut c) in &mut gauges {
-        n.width = percent(match g {
-            Gauge::Hp => p.hp,
-            Gauge::Wing => k.wing * 100.0,
-            Gauge::Arm => {
-                let (v, color) = match look.arm {
-                    Arm::Boiler if k.reload > 0.0 => (1.0 - k.reload / REFILL, Color::srgb(0.8, 0.8, 0.75)),
-                    // dall'ottone al rosso
-                    Arm::Boiler => (k.press, Color::srgb(1.0, 0.70 - 0.60 * k.press, 0.25 - 0.20 * k.press)),
-                    Arm::Punch if k.reload > 0.0 => (1.0 - k.reload / RELOAD, Color::srgb(0.8, 0.8, 0.75)),
-                    Arm::Punch => (k.drum as f32 / DRUM as f32, Color::srgb(0.8, 0.8, 0.75)),
-                    _ => ((k.charge / CHARGE).min(1.0), Color::srgb(0.75, 0.90, 1.0)),
-                };
-                c.0 = color;
-                v * 100.0
-            }
+    for k in 0..PINS {
+        let node = free(|n| {
+            (n.width, n.flex_direction, n.align_items) = (px(120), FlexDirection::Column, AlignItems::Center);
+        });
+        b.group(p, Some(Tag::Pin(k)), (node, Visibility::Hidden), |b, p| {
+            b.icon(p, Tag::PinIcon(k), Icon::Site, 30.0, BONE);
+            b.say(p, Tag::PinText(k), 16.0, BONE);
         });
     }
 }
 
-/// Le quattro cartucce: elemento, attacchi montati e posti vuoti, Piaga, quanto manca alla ricarica.
-#[allow(clippy::type_complexity)]
-pub fn rounds(
-    view: Res<View>,
-    time: Res<Time>,
-    mut cells: Query<(
-        &Cell,
-        &mut Node,
-        &mut BackgroundColor,
-        Option<&mut Text>,
-        Option<&mut TextColor>,
-        Option<&mut BorderColor>,
-    )>,
-    mut empty: Local<(usize, f32)>,
-) {
-    empty.1 -= time.delta_secs();
-    for e in &view.pending {
-        if let Ev::Miracle(Sign::Empty(k)) = e {
-            *empty = (*k, 0.35);
-        }
-    }
-    let n = &view.sim.players[0].halo;
-    let near = view.sim.near_find(0).map(|k| view.sim.miracles.finds[k].gift);
-    let bone = Color::srgb(0.95, 0.91, 0.82);
-    for (c, mut node, mut back, text, color, border) in &mut cells {
-        let (k, r) = (c.0, &n.set.rounds[c.0]);
-        let el = n.set.element(k);
-        let wait = n.wait[k];
-        let (cost, poor) = (n.set.cost(k), n.grace < n.set.cost(k));
-        let dim = if wait > 0.0 || poor { 0.45 } else { 1.0 };
-        let near = near.is_some_and(|g| g.fits(k));
-        // appena lanciata, o tutte quelle pronte mentre l'aureola si stringe
-        let last = n.last.filter(|l| l.0 == k && l.2 < 0.6);
-        let on = last.is_some() || n.open.is_some() && n.ready(k);
-        let no = empty.0 == k && empty.1 > 0.0;
-        let (say, tone) = match c.1 {
-            Part::Card => {
-                if let Some(mut b) = border {
-                    *b = BorderColor::all(match () {
-                        _ if no => Color::srgb(1.0, 0.15, 0.10),
-                        _ if on => hue(el),
-                        // qui il pezzo che si ha davanti ci sta
-                        _ if near => bone.with_alpha(0.55),
-                        _ => Color::NONE,
+/// Ciò che si può fare qui: il tasto da premere, o il pezzo che si ha davanti.
+fn hands(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    b.group(p, None, across(|n| n.bottom = px(196)), |b, p| {
+        let skin = b.skin(Panel::plate(0.88));
+        let node = Node { padding: UiRect::new(px(14), px(20), px(10), px(12)), ..row(12.0) };
+        b.group(p, Some(Tag::Prompt), (skin, node), |b, p| {
+            b.group(p, Some(Tag::PromptKey), Node::default(), |b, p| b.key(p, b.opts.say(Do::Use), 34.0));
+            b.group(p, None, column(0.0), |b, p| {
+                b.head(p, Tag::PromptText, 24.0, BONE);
+                b.say(p, Tag::PromptWarn, 18.0, COLD);
+            });
+        });
+    });
+    let at = free(|n| (n.left, n.top, n.margin.left) = (percent(50), percent(44), px(120)));
+    let skin = b.skin(Panel::plate(0.92));
+    let node = Node { width: px(400), padding: UiRect::new(px(18), px(20), px(14), px(18)), ..column(8.0) };
+    b.group(p, None, at, |b, p| {
+        b.group(p, Some(Tag::Find), (skin, node), |b, p| {
+            b.group(p, None, row(12.0), |b, p| {
+                b.icon(p, Tag::FindIcon, Icon::Ring, 56.0, LAMP);
+                b.group(p, None, column(0.0), |b, p| {
+                    b.head(p, Tag::FindName, 30.0, BONE);
+                    b.say(p, Tag::FindKind, 17.0, COLD);
+                });
+            });
+            b.say(p, Tag::FindWhat, 19.0, BONE);
+            for k in 0..ROUNDS {
+                b.group(p, Some(Tag::FindRow(k)), row(10.0), |b, p| {
+                    b.key(p, &(k + 1).to_string(), 28.0);
+                    b.say(p, Tag::FindRowText(k), 19.0, BONE);
+                });
+            }
+        });
+    });
+}
+
+fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let mid = Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..full() };
+    b.group(p, Some(Tag::Map), (mid, Visibility::Hidden, GlobalZIndex(6)), |b, p| {
+        let skin = b.skin(Panel::plate(0.95));
+        let node = Node { padding: UiRect::all(px(24)), column_gap: px(26), ..default() };
+        b.group(p, None, (skin, node), |b, p| {
+            let side = Node { width: px(620), height: px(620), overflow: Overflow::clip(), ..default() };
+            b.group(p, Some(Tag::MapImage), (ImageNode::default(), side), |b, p| {
+                for k in 0..DOTS {
+                    let icon = b.kit.icon(Icon::Site, 30.0, BONE);
+                    let id = b.put(p, Tag::MapDot(k), icon);
+                    p.commands().entity(id).insert(dot(30.0));
+                }
+                let icon = b.kit.icon(Icon::Me, 30.0, BONE);
+                let id = b.put(p, Tag::MapMe, icon);
+                p.commands().entity(id).insert((dot(30.0), UiTransform::IDENTITY));
+            });
+            b.group(p, None, Node { width: px(400), ..column(10.0) }, |b, p| {
+                b.head(p, Tag::MapTitle, 34.0, BONE);
+                for k in 0..ROUNDS {
+                    b.group(p, None, Node { align_items: AlignItems::Start, ..row(12.0) }, |b, p| {
+                        b.icon(p, Tag::MapRoundIcon(k), Icon::Fire, 44.0, BONE);
+                        b.group(p, None, Node { width: px(340), ..column(0.0) }, |b, p| {
+                            b.head(p, Tag::MapRound(k), 21.0, BONE);
+                            b.say(p, Tag::MapRoundWhat(k), 17.0, COLD);
+                        });
                     });
                 }
-                back.0 = Color::srgba(0.01, 0.012, 0.01, if on || near { 0.85 } else { 0.62 });
-                continue;
+                b.say(p, Tag::MapReaction, 18.0, LAMP);
+                let legend = Node { column_gap: px(18), row_gap: px(6), flex_wrap: FlexWrap::Wrap, ..default() };
+                b.group(p, None, Node { margin: UiRect::top(px(8)), ..legend }, |b, p| {
+                    for (icon, c, what) in [
+                        (Icon::Me, BONE, "tu"),
+                        (Icon::Womb, chart::FOUL, "nido sporco"),
+                        (Icon::Womb, GRACE, "nido pulito"),
+                        (Icon::Lift, SKY, "montacarichi"),
+                        (Icon::Pillar, LAMP, "pezzo di miracolo"),
+                        (Icon::Crate, BONE, "cassa di colpi"),
+                        (Icon::Site, BONE, "da vedere"),
+                        (Icon::Check, COLD, "già visto"),
+                    ] {
+                        b.group(p, None, row(6.0), |b, p| {
+                            let (icon, say) = (b.kit.icon(icon, 24.0, c), b.kit.say(what, 17.0, COLD));
+                            p.spawn(icon);
+                            p.spawn(say);
+                        });
+                    }
+                });
+                b.group(p, None, Node { margin: UiRect::top(px(8)), ..row(8.0) }, |b, p| {
+                    b.key(p, b.opts.say(Do::Map), 24.0);
+                    let say = b.kit.say("chiude la mappa. Intanto il turno va avanti", 17.0, COLD);
+                    p.spawn(say);
+                });
+            });
+        });
+    });
+}
+/// Un segno centrato sul punto dove si mette.
+fn dot(size: f32) -> Node {
+    free(|n| {
+        (n.width, n.height) = (px(size), px(size));
+        n.margin = UiRect { left: px(-size * 0.5), top: px(-size * 0.5), ..default() };
+    })
+}
+
+/// Caduto, e in caduta: due momenti in cui non si comanda niente, e serve sapere che cosa succede.
+fn falls(b: &mut Build, p: &mut ChildSpawnerCommands) {
+    let mid = || Node {
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        flex_direction: FlexDirection::Column,
+        row_gap: px(10),
+        ..full()
+    };
+    let dark = BackgroundColor(Color::srgba(0.03, 0.0, 0.0, 0.55));
+    b.group(p, Some(Tag::Down), (mid(), dark, Visibility::Hidden, GlobalZIndex(5)), |b, p| {
+        let title = b.kit.head("SEI A PEZZI", 86.0, ALARM);
+        p.spawn((title, ui::shade()));
+        b.head(p, Tag::DownText, 28.0, BONE);
+        b.group(p, None, row(8.0), |b, p| {
+            for k in 0..crate::sim::shift::SPARES as usize {
+                b.icon(p, Tag::DownSpare(k), Icon::Spare, 52.0, BONE);
             }
-            Part::Grace => {
-                node.width = percent(n.grace);
-                continue;
-            }
-            Part::Key => (format!("{}   {}", KEYS[k], ROLES[k].name().to_uppercase()), bone.with_alpha(0.75)),
-            Part::Beat => match n.last.filter(|l| l.2 < 0.8) {
-                _ if empty.1 > 0.0 => {
-                    let dry = n.wait[empty.0] <= 0.0;
-                    let say = if dry { "GRAZIA INSUFFICIENTE" } else { "ANCORA IN RICARICA" };
-                    (say.into(), Color::srgb(1.0, 0.35, 0.25))
-                }
-                Some((_, true, t)) => ("A TEMPO".into(), Color::srgb(1.0, 0.82, 0.42).with_alpha(1.6 - 2.0 * t)),
-                Some((_, _, t)) => ("fuori tempo".into(), bone.with_alpha(1.2 - 1.5 * t)),
-                None => (String::new(), bone),
-            },
-            Part::Bar => {
-                node.width = percent(100.0 * (1.0 - (wait / n.set.wait(k)).clamp(0.0, 1.0)));
-                back.0 = hue(el).with_alpha(dim);
-                continue;
-            }
-            Part::Element => (el.name().to_uppercase(), hue(el)),
-            Part::Slots => {
-                let of = |s: &Option<_>| s.map_or("vuoto", |p: crate::sim::miracle::Piece| p.name());
-                (r.slots[..r.open].iter().map(of).collect::<Vec<_>>().join(" + "), bone)
-            }
-            Part::Plague => match r.plague {
-                // i Corvi sono quasi neri: scritti così non si leggerebbero
-                Some(crate::sim::miracle::Plague::Crows) => ("Corvi".into(), Color::srgb(0.62, 0.66, 0.78)),
-                Some(p) => (p.name().into(), sore(p).mix(&Color::WHITE, 0.25)),
-                None => ("nessuna Piaga".into(), bone.with_alpha(0.5)),
-            },
-            Part::Wait => (if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, bone),
-            Part::Purse => (format!("GRAZIA {:.0}", n.grace.floor()), bone),
-            Part::Cost => (format!("{cost:.0}"), if poor { Color::srgb(1.0, 0.35, 0.25) } else { bone }),
+        });
+        let skin = b.skin(Panel::bar(LAMP, 0));
+        b.put(p, Tag::DownBar, (skin, Node { width: px(330), height: px(17), ..default() }));
+    });
+    // sopra al velo bianco, che copre l'arrivo
+    b.group(p, Some(Tag::Drop), (mid(), Visibility::Hidden, GlobalZIndex(30)), |b, p| {
+        let skin = b.skin(Panel::plate(0.86));
+        let node = Node {
+            padding: UiRect::new(px(40), px(42), px(16), px(22)),
+            align_items: AlignItems::Center,
+            margin: UiRect::top(px(420)),
+            ..column(4.0)
         };
-        if let Some(mut t) = text
-            && t.0 != say
-        {
-            t.0 = say;
-        }
-        if let Some(mut c2) = color {
-            let a = if matches!(c.1, Part::Wait | Part::Cost | Part::Purse | Part::Beat) { 1.0 } else { dim };
-            c2.0 = tone.with_alpha(tone.alpha() * a);
-        }
+        b.group(p, None, (skin, node), |b, p| {
+            b.head(p, Tag::DropTitle, 50.0, BONE);
+            b.say(p, Tag::DropSay, 23.0, BONE);
+        });
+    });
+}
+
+// ------------------------------------------------------------------------------------------- l'aggiornamento
+
+/// Cose che durano un attimo.
+#[derive(Default)]
+pub struct Brief {
+    hit: f32,
+    kill: f32,
+    /// Vita e Grazia com'erano un attimo fa.
+    life: f32,
+    flash: f32,
+    /// Cartuccia che non si è potuta lanciare, e da quanto.
+    empty: (usize, f32),
+    /// Da quanto ogni cartuccia è tornata pronta.
+    fresh: [f32; ROUNDS],
+    /// Si è appena sparato a vuoto, o preso una scorta.
+    dry: f32,
+    fill: f32,
+    lines: Vec<(String, Color, f32)>,
+    epoch: u32,
+    fps: (f32, u32, u32),
+    /// Metri fatti e suggerimento in vista, da quanto è stato seguito.
+    walked: f32,
+    was: Vec3,
+    done: Option<(usize, f32)>,
+}
+
+/// Quanti colpi restano: nel caricatore, quanti ce ne stanno, e di riserva se non sono infiniti.
+struct Stock {
+    mag: u32,
+    size: u32,
+    spare: Option<u32>,
+}
+fn stock(p: &Player, arm: Arm) -> Option<Stock> {
+    let spare = |n: u32| (!p.kit.endless).then_some(n);
+    match arm {
+        Arm::Boiler => Some(Stock { mag: p.kit.tank, size: TANK, spare: spare(p.kit.spare_tank) }),
+        Arm::Punch => Some(Stock { mag: p.kit.drum, size: DRUM, spare: spare(p.kit.spare_drum) }),
+        _ => None,
     }
 }
 
-/// Dietro le scritte lunghe un velo scuro: sul pavimento chiaro non si leggevano.
-pub fn plates(mut texts: Query<(&Slot, &Text, &mut BackgroundColor), Changed<Text>>) {
-    for (s, t, mut c) in &mut texts {
-        let on = *s == Slot::Prompt && !t.0.is_empty();
-        c.0 = if on { Color::srgba(0.0, 0.0, 0.0, 0.55) } else { Color::NONE };
-    }
-}
+/// Lo schermo di riferimento: a queste misure ogni numero qui sopra è un pixel.
+const SCREEN: Vec2 = vec2(1600.0, 900.0);
 
-/// La riga in alto: dove si è e cosa manca.
-fn goal(view: &View, flow: &Flow) -> String {
-    let sim = &view.sim;
-    match (flow.stage, &sim.shift) {
-        (Stage::Depot, _) => format!("{}\nsalta nella botola per cominciare il turno", flow.title()),
-        (Stage::Drop, _) if flow.range => "\n\n\nPreparo il campo prova".into(),
-        (Stage::Drop, _) if flow.t > 4.0 => format!("{}\nla zona si sta ancora formando", flow.title()),
-        (Stage::Drop, _) => flow.title(),
-        (Stage::Shift, Some(s)) => {
-            let pure = sim.cleansed();
-            let far = vec2(sim.players[0].pos.x, sim.players[0].pos.z).distance(s.zone.lift);
-            let spares = match s.spares {
-                0 => "nessun ricambio".into(),
-                1 => "1 ricambio".into(),
-                n => format!("{n} ricambi"),
-            };
-            let lift = match s.phase {
-                Phase::Called(t) if far > STAY => format!("   montacarichi FERMO a {t:.0} s: torna alla piazzola"),
-                Phase::Called(t) => format!("   montacarichi tra {t:.0} s"),
-                Phase::Here(_) => "   montacarichi a terra: sali".into(),
-                Phase::Rise(_) => "   si torna su".into(),
-                _ if pure >= GOAL => "   puoi andartene, o pulire anche gli altri".into(),
-                _ => String::new(),
-            };
-            let lift = lift.trim_start();
-            format!("NIDI PURIFICATI {pure} / {GOAL}   {spares}\n{lift}")
-        }
-        _ => String::new(),
-    }
-}
-/// Cosa si può fare qui.
-fn prompt(view: &View, flow: &Flow) -> String {
-    let sim = &view.sim;
-    if let Some(k) = sim.near_find(0).filter(|_| matches!(flow.stage, Stage::Shift | Stage::Range)) {
-        let g = sim.miracles.finds[k].gift;
-        let name = g.name().to_uppercase();
-        return match g {
-            Gift::Piece(p) => {
-                let to = match p.role() {
-                    Role::Attack => "1  o  2  in quale attacco lo monti",
-                    Role::Guard => "3  lo monta nella difesa",
-                    Role::Move => "4  lo monta nel movimento",
-                };
-                format!("{name}: {}\n{to}", p.what())
-            }
-            Gift::Plague(p) => format!("{name}: {}\n1  2  3  4  in quale cartuccia la monti", p.what()),
-            Gift::Ring => format!("{name}: apre un posto in più\n1  2  3  4  in quale cartuccia"),
-        };
-    }
-    match (flow.stage, &sim.shift) {
-        (Stage::Depot, _) => match sim.stop() {
-            Some(Stop::Map) => {
-                let z = &flow.zone;
-                let n = |k: Kind, one: &str, many: &str| match z.count(k) {
-                    1 => format!("1 {one}"),
-                    n => format!("{n} {many}"),
-                };
-                format!(
-                    "{}:  {}, {}, {}\nE  un'altra zona",
-                    flow.title(),
-                    n(Kind::Womb, "grembo", "grembi"),
-                    n(Kind::Ossuary, "ossario", "ossari"),
-                    n(Kind::Crypt, "cripta", "cripte")
-                )
-            }
-            Some(Stop::Rack) => "CALDAIA, PUNZONE, RASCHIATOIO\nper ora un'arma sola per ogni posto".into(),
-            Some(Stop::Altar) => "BANCO DEI MIRACOLI\nE  prepara le quattro cartucce".into(),
-            Some(Stop::Range) => "E  entra nel campo prova".into(),
-            None => String::new(),
-        },
-        (Stage::Shift, Some(s)) => {
-            let far = vec2(sim.players[0].pos.x, sim.players[0].pos.z).distance(s.zone.lift);
-            match s.phase {
-                Phase::Work if far < REACH && s.down.is_none() => {
-                    let left = GOAL.saturating_sub(sim.cleansed());
-                    let warn = if left > 0 { "\nil turno non è finito: varrà come interrotto" } else { "" };
-                    format!("E  chiama il montacarichi{warn}")
-                }
-                _ => String::new(),
-            }
-        }
-        _ => String::new(),
-    }
-}
-
-/// Sotto questa larghezza le cartucce, la vita e l'arma non stanno affiancate: si rimpicciolisce tutto insieme.
-const WIDE: f32 = 1360.0;
-
-pub fn fit(window: Single<&Window, With<bevy::window::PrimaryWindow>>, mut ui: ResMut<UiScale>) {
-    let s = (window.width() / WIDE).clamp(0.4, 1.0);
-    if ui.0 != s {
+pub fn fit(window: Single<&Window, With<bevy::window::PrimaryWindow>>, opts: Res<Opts>, mut ui: ResMut<UiScale>) {
+    let s = (window.size() / SCREEN).min_element() * opts.scale();
+    let s = s.clamp(0.3, 4.0);
+    if (ui.0 - s).abs() > 0.001 {
         ui.0 = s;
     }
 }
 
-/// Le indicazioni verso i nidi e il montacarichi: sopra il posto se si vede, sul bordo dello schermo se no.
-pub fn marks(
-    ui: Res<UiScale>,
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    mut c: Canvas,
     view: Res<View>,
+    look: Res<Look>,
     flow: Res<Flow>,
+    time: Res<Time>,
+    mut opts: ResMut<Opts>,
+    ui: Res<UiScale>,
     cam: Single<(&Camera, &Transform), With<Cam>>,
-    mut marks: Query<(&Mark, &mut Text, &mut TextColor, &mut Node, &mut Visibility)>,
+    mut b: Local<Brief>,
 ) {
+    let dt = time.delta_secs();
     let sim = &view.sim;
-    let (cam, at) = *cam;
-    let size = cam.logical_viewport_size().unwrap_or(vec2(1600.0, 900.0)) / ui.0;
-    let shift = sim.shift.as_ref().filter(|s| flow.stage == Stage::Shift && flow.live() && !s.riding());
-    // dentro un nido si guarda il nido
-    let deep = sim.nests.iter().any(|n| n.pure.is_none() && n.inside(sim.players[0].pos) > 0.0);
-    let mut taken: Vec<Vec2> = vec![];
-    for (m, mut t, mut c, mut n, mut v) in &mut marks {
-        let calm = shift.is_some_and(|s| s.phase == Phase::Work);
-        let spot = shift.filter(|_| !(deep && calm)).and_then(|s| {
-            if m.0 == LIFT {
-                let p = sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y));
-                return Some((p + Vec3::Y * 3.4, "MONTACARICHI", Color::srgb(0.55, 0.95, 1.0), 5.0));
+    let p = &sim.players[0];
+    if b.epoch != view.epoch {
+        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; ROUNDS], ..default() };
+    }
+    let live = flow.live();
+    let down = sim.shift.as_ref().and_then(|s| s.down);
+    let riding = sim.shift.as_ref().is_some_and(|s| s.riding());
+    let fight = live && matches!(flow.stage, Stage::Shift | Stage::Range);
+    let map = look.map && live && flow.stage == Stage::Shift;
+    c.show(Tag::Fight, fight && down.is_none() && !riding && !map);
+    c.show(Tag::Goal, live && !map && down.is_none());
+    c.show(Tag::Drill, live && flow.stage == Stage::Range);
+    c.show(Tag::Edges, fight && down.is_none());
+    c.show(Tag::Map, map && down.is_none());
+    c.show(Tag::Down, live && down.is_some());
+    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4);
+
+    events(&view, &mut b, dt);
+    b.fps.0 += dt;
+    b.fps.1 += 1;
+    if b.fps.0 > 0.5 {
+        b.fps = (0.0, 0, (b.fps.1 as f32 / b.fps.0).round() as u32);
+    }
+    let fps = if opts.frames() { format!("{} fps", b.fps.2) } else { String::new() };
+    c.say(Tag::Fps, fps, COLD);
+
+    drop_page(&mut c, &flow);
+    if !live {
+        return;
+    }
+    let places = if flow.stage == Stage::Shift { chart::places(sim) } else { vec![] };
+    if fight {
+        body(&mut c, p, &look, &mut b, dt);
+        weapon(&mut c, p, &look, &b, &opts);
+        station(&mut c, sim);
+        rounds(&mut c, p, sim, &mut b, dt);
+        cross(&mut c, p, &look, &b, &opts);
+    }
+    goals(&mut c, sim, &flow, p);
+    let size = cam.0.logical_viewport_size().unwrap_or(SCREEN) / ui.0;
+    compass(&mut c, &places, p, &look, &opts, flow.stage == Stage::Shift && !riding);
+    pins(&mut c, &places, p, cam.0, cam.1, size, riding || sim.shift.is_none());
+    lift(&mut c, sim, p);
+    threats(&mut c, sim, p, flow.stage == Stage::Range);
+    feed(&mut c, &b, p.halo.open.is_some());
+    prompt(&mut c, sim, &flow, p);
+    tips(&mut c, sim, &flow, p, &look, &mut opts, &mut b, dt);
+    if flow.stage == Stage::Range {
+        drill(&mut c, sim, &look);
+    }
+    if let Some(t) = down {
+        fallen(&mut c, sim, t);
+    }
+    if map {
+        chart_update(&mut c, sim, &places, p, &look);
+    }
+}
+
+fn events(view: &View, b: &mut Brief, dt: f32) {
+    for t in [&mut b.hit, &mut b.kill, &mut b.flash, &mut b.empty.1, &mut b.dry, &mut b.fill] {
+        *t = (*t - dt).max(0.0);
+    }
+    for l in &mut b.lines {
+        l.2 += dt;
+    }
+    b.lines.retain(|l| l.2 < 4.5);
+    let mut line = |s: String, c: Color| {
+        // lo stesso avviso ripetuto si rinnova, non si accumula
+        b.lines.retain(|l| l.0 != s);
+        b.lines.insert(0, (s, c, 0.0));
+        b.lines.truncate(LINES);
+    };
+    let range = view.sim.shift.is_none();
+    for e in &view.pending {
+        match e {
+            Ev::Label(s) => line(s.clone(), BONE),
+            Ev::Note(s) if range => line(s.clone(), COLD),
+            Ev::Miracle(Mark::React { what, .. }) => line(format!("{}: {}", what.name(), what.what()), LAMP),
+            Ev::Miracle(Mark::Empty(k)) => b.empty = (*k, 0.45),
+            Ev::Tracer { hit: true, .. } | Ev::Cut(_) => b.hit = 0.12,
+            Ev::Severed(_) => b.hit = 0.25,
+            Ev::Died(..) => b.kill = 0.40,
+            Ev::Hurt => b.flash = 0.35,
+            Ev::Dry => b.dry = 0.6,
+            Ev::Supplied(_) => b.fill = 1.2,
+            _ => {}
+        }
+    }
+}
+
+fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
+    // la vita persa resta un attimo come brace, poi segue
+    b.life =
+        if p.hp > b.life || p.since_hurt > 0.5 { b.life + (p.hp - b.life) * (1.0 - (-6.0 * dt).exp()) } else { b.life };
+    let hp = p.hp / 100.0;
+    let was = b.life.max(p.hp) / 100.0;
+    let flash = b.flash / 0.35;
+    c.skin(Tag::Furnace, |s| (s.dial.y, s.dial.z, s.more.x) = (hp, was, flash));
+    let tone = if p.hp < 35.0 { ALARM } else { BONE };
+    c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), tone);
+    let wing = p.kit.wing;
+    c.skin(Tag::WingBar, |s| (s.dial.y, s.dial.z) = (wing, 0.0));
+    c.icon(Tag::WingIcon, Icon::Wing, if wing < 1.0 { COLD } else { SKY });
+    let right = Quat::from_rotation_y(look.yaw) * Vec3::X;
+    let fwd = Quat::from_rotation_y(look.yaw) * Vec3::NEG_Z;
+    let side = vec2(p.bite.dot(right), -p.bite.dot(fwd));
+    let near = (1.0 - p.since_hurt / 1.1).clamp(0.0, 1.0);
+    c.skin(Tag::Edges, |s| {
+        s.dial.y = (0.40 - p.since_hurt).max(0.0) * 1.6;
+        s.dial.z = ((0.38 - hp) / 0.38).clamp(0.0, 1.0);
+        s.more = vec4(side.x, side.y, if side.length() > 0.1 { near } else { 0.0 }, 0.0);
+    });
+}
+
+/// La stazione di rifornimento: tra quanto la si può chiamare, e quando arriva.
+fn station(c: &mut Canvas, sim: &Sim) {
+    c.keep(Tag::Station, sim.shift.is_some());
+    let s = &sim.station;
+    let (say, tone, lit) = match s.coming {
+        Some((_, t)) => (format!("cade tra {:.0}", t.ceil()), ALARM, 0.0),
+        None if s.wait > 0.0 => {
+            let t = s.wait.ceil() as u32;
+            (format!("{}:{:02}", t / 60, t % 60), COLD, 0.0)
+        }
+        None => ("Rifornimento".into(), COAL, 1.0),
+    };
+    c.icon(Tag::StationIcon, Icon::Drop, tone);
+    c.say(Tag::StationText, say, tone);
+    c.skin(Tag::Station, |s| s.glow.w = lit);
+}
+fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
+    let k = &p.kit;
+    let arm = look.arm;
+    let dry = |a: Arm| stock(p, a).is_some_and(|s| s.mag == 0 && s.spare == Some(0));
+    // finita un'arma, si accende quella con cui andare avanti
+    let next = Arm::KIT.into_iter().position(|a| a != arm && !dry(a)).filter(|_| dry(arm));
+    for (i, a) in Arm::KIT.into_iter().enumerate() {
+        let on = a == arm;
+        let dry = dry(a);
+        let call = if next == Some(i) { 0.35 + b.dry } else { 0.0 };
+        c.skin(Tag::Rack(i), |s| s.glow.w = if on { 1.0 } else { call.min(0.9) });
+        let ink = if on { COAL } else { COLD };
+        c.say(Tag::RackKey(i), (i + 1).to_string(), ink);
+        c.icon(Tag::RackIcon(i), a.icon(), if dry { ALARM } else { ink });
+    }
+    let name = match arm {
+        Arm::Punch => "Punzone",
+        Arm::Scraper => "Raschiatoio",
+        _ => "Caldaia",
+    };
+    let busy = k.reload > 0.0;
+    c.keep(Tag::Dial, !matches!(arm, Arm::Punch | Arm::Scraper));
+    c.skin(Tag::Dial, |s| s.dial.y = k.press);
+    let left = stock(p, arm);
+    c.say(Tag::ArmName, if busy { format!("{name}, ricarica") } else { name.into() }, COLD);
+    let mut low = String::new();
+    match &left {
+        Some(s) => {
+            let few = s.mag * 4 <= s.size;
+            let tone = match s.mag {
+                0 => ALARM,
+                _ if few => LAMP,
+                _ => BONE,
+            };
+            c.say(Tag::Mag, s.mag.to_string(), tone);
+            let (rest, tone) = match s.spare {
+                None => ("/ ∞".into(), COLD),
+                Some(n) if b.fill > 0.0 => (format!("/ {n}"), LAMP),
+                Some(n) => (format!("/ {n}"), if n == 0 { ALARM } else { BONE }),
+            };
+            c.say(Tag::Reserve, rest, tone);
+            if s.mag == 0 && s.spare == Some(0) {
+                low = match next.map(|i| (i + 1, Arm::KIT[i])) {
+                    Some((n, Arm::Scraper)) => format!("SENZA COLPI: {n} RASCHIATOIO"),
+                    Some((n, Arm::Punch)) => format!("SENZA COLPI: {n} PUNZONE"),
+                    Some((n, _)) => format!("SENZA COLPI: {n} CALDAIA"),
+                    None => "SENZA COLPI".into(),
+                };
+            } else if few && !busy && s.spare != Some(0) {
+                low = format!("{}  RICARICA", opts.say(Do::Reload));
             }
-            let n = sim.nests.get(m.0).filter(|n| m.0 < LIFT && !n.lone())?;
-            let color = if n.pure.is_some() { Color::srgb(0.72, 0.70, 0.62) } else { Color::srgb(1.0, 0.52, 0.40) };
-            Some((n.at + Vec3::Y * 5.0, n.name(), color, n.reach))
+        }
+        None => {
+            c.say(Tag::Mag, "", BONE);
+            c.say(Tag::Reserve, "", COLD);
+        }
+    }
+    let quiet = p.halo.open.is_some() || p.halo.last.is_some_and(|l| l.2 < 0.8);
+    c.say(Tag::Low, if quiet { "" } else { &low }, if low.starts_with("SENZA") { ALARM } else { LAMP });
+    // ricarica, colpi rimasti o leva: sempre la stessa barra sotto il numero
+    let (v, cells, color) = match (arm, &left) {
+        (Arm::Punch, _) if busy => (1.0 - k.reload / RELOAD, 0, BONE),
+        (_, Some(_)) if busy => (1.0 - k.reload / REFILL, 0, BONE),
+        (Arm::Punch, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
+        (_, Some(s)) => (s.mag as f32 / s.size as f32, 0, LAMP),
+        _ => ((k.charge / CHARGE).min(1.0), 0, SKY),
+    };
+    c.skin(Tag::ArmBar, |s| {
+        (s.dial.y, s.more.x) = (v, cells as f32);
+        s.hue(color);
+    });
+}
+
+fn rounds(c: &mut Canvas, p: &Player, sim: &Sim, b: &mut Brief, dt: f32) {
+    let h = &p.halo;
+    let open = h.open.is_some();
+    let gift = sim.near_find(0).map(|k| sim.miracles.finds[k].gift);
+    let no = b.empty.1 > 0.0;
+    c.skin(Tag::Halo, |s| s.dial.y = h.grace / 100.0);
+    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { GRACE });
+    for k in 0..ROUNDS {
+        let (el, r) = (h.set.element(k), &h.set.rounds[k]);
+        let tone = hue(el);
+        let (cost, wait) = (h.set.cost(k), h.wait[k]);
+        let (ready, poor) = (h.ready(k), h.grace < cost);
+        b.fresh[k] = if ready { b.fresh[k] + dt } else { 0.0 };
+        let done = 1.0 - (wait / h.set.wait(k)).clamp(0.0, 1.0);
+        let just = h.last.is_some_and(|l| l.0 == k && l.2 < 0.35);
+        let refused = no && b.empty.0 == k;
+        let fits = gift.is_some_and(|g| g.fits(k));
+        c.skin(Tag::Card(k), |s| {
+            s.hue(if refused { ALARM } else { tone.mix(&Color::BLACK, 0.25) });
+            // pronta: un lampo, poi resta tiepida. In ricarica si riempie dal basso
+            let flash = (1.0 - b.fresh[k] / 0.5).max(0.0);
+            s.glow.w = match () {
+                _ if refused || just => 0.8,
+                _ if open && ready => 0.55,
+                _ if fits => 0.35,
+                _ if ready => 0.16 + 0.6 * flash,
+                _ => 0.0,
+            };
+            (s.dial.y, s.dial.w) = (if wait > 0.0 { done } else { 0.0 }, k as f32 + 1.0);
+            (s.more.x, s.more.y) = (1.0, 0.22);
         });
-        let me = sim.players[0].pos;
-        // il pezzo più vicino: da lontano solo finché non se n'è montato nessuno
-        let bare = sim.players[0].halo.set.rounds.iter().all(|r| r.pieces().len() < 2);
-        let spot = spot.or_else(|| {
-            shift.filter(|_| m.0 == FIND)?;
-            let f = sim.miracles.finds.iter().min_by(|a, b| a.at.distance(me).total_cmp(&b.at.distance(me)))?;
-            let near = f.at.distance(me) < if bare { 400.0 } else { 40.0 };
-            near.then_some((f.at + Vec3::Y * 1.9, f.gift.name(), Color::srgb(1.0, 0.72, 0.30), NEAR))
+        let dim = |x: Color| if ready { x } else { x.mix(&IRON, 0.62) };
+        c.icon(Tag::CardElement(k), el.icon(), if wait > 0.0 { tone.mix(&IRON, 0.85) } else { dim(tone) });
+        for s in 0..SLOTS {
+            let (icon, tone) = match r.slots[s] {
+                _ if s >= r.open => (Icon::Empty, Color::NONE),
+                Some(p) => (p.icon(), BONE),
+                None => (Icon::Empty, COLD),
+            };
+            c.icon(Tag::CardSlot(k, s), icon, if s < r.open { dim(tone) } else { Color::NONE });
+        }
+        match r.plague {
+            Some(p) => c.icon(Tag::CardPlague(k), p.icon(), dim(ui::sick(p))),
+            None => c.icon(Tag::CardPlague(k), Icon::Empty, Color::NONE),
+        }
+        c.say(Tag::CardCost(k), format!("{cost:.0}"), if poor { ALARM } else { dim(GRACE) });
+        c.say(Tag::CardWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
+        // attorno al mirino
+        c.show(Tag::Chip(k), open);
+        c.skin(Tag::ChipSkin(k), |s| {
+            s.hue(tone.mix(&Color::BLACK, 0.35));
+            s.glow.w = if ready { 0.6 } else { 0.0 };
         });
-        let spot = spot.map(|s| (s, (s.0 - me).with_y(0.0).length())).filter(|(s, far)| *far > s.3);
-        v.set_if_neq(if spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
-        let Some(((p, name, color, _), far)) = spot else { continue };
-        let pure = m.0 < LIFT && sim.nests[m.0].pure.is_some();
-        t.0 = match m.0 {
-            _ if pure => format!("{name}\npurificato"),
-            FIND => format!("{}\n{far:.0} m", name.to_uppercase()),
-            _ => format!("{name}\n{far:.0} m"),
+        c.icon(Tag::ChipElement(k), el.icon(), dim(tone.mix(&Color::WHITE, 0.35)));
+        let first = r.slots[0].map_or(Icon::Empty, |p| p.icon());
+        c.icon(Tag::ChipSlot(k), first, dim(BONE));
+    }
+    let (say, tone) = match h.last.filter(|l| l.2 < 0.8) {
+        _ if no && h.wait[b.empty.0] > 0.0 => ("ANCORA IN RICARICA", ALARM),
+        _ if no => ("GRAZIA INSUFFICIENTE", ALARM),
+        Some((_, true, t)) => ("A TEMPO", GRACE.with_alpha((1.6 - 2.0 * t).clamp(0.0, 1.0))),
+        Some((_, _, t)) => ("FUORI TEMPO", COLD.with_alpha((1.4 - 1.7 * t).clamp(0.0, 1.0))),
+        None => ("", BONE),
+    };
+    c.say(Tag::Beat, say, tone);
+}
+
+fn cross(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
+    let ready = 1.0 - (p.cd / look.arm.pause()).clamp(0.0, 1.0);
+    let gap = if p.aim { 4.0 } else { 9.0 }
+        + if matches!(look.arm, Arm::Punch) { (1.0 - ready) * 16.0 } else { p.cd.max(0.0) * 40.0 };
+    // mentre si lancia un miracolo il mirino è l'aureola
+    let color = if p.halo.open.is_some() { Color::NONE } else { opts.cross() };
+    for k in 0..5 {
+        let l = 9.0;
+        let (x, y, w, h) = match k {
+            0 => (-1.2, -1.2, 2.4, 2.4),
+            1 => (-gap - l, -1.2, l, 2.4),
+            2 => (gap, -1.2, l, 2.4),
+            3 => (-1.2, -gap - l, 2.4, l),
+            _ => (-1.2, gap, 2.4, l),
         };
-        c.0 = color;
-        // nello spazio della telecamera: a destra, in alto, davanti
-        let q = at.rotation.inverse() * (p - at.translation);
-        let tan = cam.clip_from_view().y_axis.y.recip();
-        let half = size * 0.5;
-        let edge = half - vec2(110.0, 170.0);
-        let mut s = vec2(q.x, -q.y) / (-q.z).abs().max(0.1) / tan * half.y;
-        if q.z > 0.0 {
-            // alle spalle: sempre sul bordo, dal lato verso cui conviene girarsi
-            s = vec2(if q.x < 0.0 { -edge.x } else { edge.x }, s.y.clamp(-60.0, 60.0));
+        c.node(Tag::Cross(k), |n| {
+            n.margin = UiRect { left: px(x), top: px(y), ..default() };
+            (n.width, n.height) = (px(w), px(h));
+        });
+        c.back(Tag::Cross(k), color);
+        c.show(Tag::Cross(k), p.halo.open.is_none());
+    }
+    // colpito: quattro tacche in diagonale; ucciso: più lunghe e rosse
+    let (on, long, tone) = match () {
+        _ if b.kill > 0.0 => (true, 16.0, ALARM),
+        _ if b.hit > 0.0 => (true, 9.0, BONE),
+        _ => (false, 9.0, BONE),
+    };
+    for k in 0..4 {
+        c.show(Tag::Hit(k), on);
+        if !on {
+            continue;
         }
-        let mut s = half + s.clamp(-edge, edge);
-        // due scritte non stanno mai una sull'altra
-        while let Some(o) = taken.iter().find(|o| (o.x - s.x).abs() < 120.0 && (o.y - s.y).abs() < 40.0) {
-            s.y = o.y + 41.0;
+        let a = FRAC_PI_4 + k as f32 * PI * 0.5;
+        let far = 12.0 + long * 0.5 + if b.kill > 0.0 { (0.40 - b.kill) * 26.0 } else { 0.0 };
+        let at = Vec2::from_angle(a) * far;
+        c.node(Tag::Hit(k), |n| {
+            n.margin = UiRect { left: px(at.x - long * 0.5), top: px(at.y - 1.5), ..default() };
+            (n.width, n.height) = (px(long), px(3));
+        });
+        c.back(Tag::Hit(k), tone);
+        c.pose(Tag::Hit(k), UiTransform::from_rotation(Rot2::radians(a)));
+    }
+}
+
+/// Il nido di cui si vede lo stato: il più vicino tra quelli svegli.
+fn here<'a>(sim: &'a Sim, p: &Player) -> Option<&'a Nest> {
+    let off = |n: &Nest| -n.inside(p.pos);
+    let near = sim.nests.iter().filter(|n| n.awake && n.pure.is_none() && off(n) < 12.0);
+    near.min_by(|a, b| off(a).total_cmp(&off(b)))
+}
+/// Ciò da cui nascono i nemici di un nido: quanti ne restano, quanti erano.
+fn brood(n: &Nest) -> (usize, usize) {
+    (n.alive(), n.throats.len())
+}
+
+fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
+    let pure = sim.cleansed();
+    let (title, task) = match (flow.stage, &sim.shift) {
+        (Stage::Depot, _) => ("Deposito".into(), format!("Prossimo turno: {}", flow.title())),
+        (Stage::Shift, Some(s)) => {
+            let task = match s.phase {
+                Phase::Work if pure < GOAL => {
+                    let n = GOAL - pure;
+                    format!("Purifica {}", if n == 1 { "ancora un nido".into() } else { format!("{n} nidi") })
+                }
+                Phase::Work => "Turno compiuto: chiama il montacarichi, o pulisci anche gli altri".into(),
+                _ => String::new(),
+            };
+            (flow.title(), task)
         }
+        _ => ("Campo prova".into(), String::new()),
+    };
+    c.say(Tag::Title, title, BONE);
+    c.say(Tag::Task, task, BONE);
+    for k in 0..8 {
+        let n = sim.nests.get(k).filter(|n| !n.lone() && flow.stage == Stage::Shift);
+        c.keep(Tag::NestDot(k), n.is_some());
+        if let Some(n) = n {
+            c.icon(Tag::NestDot(k), n.kind.icon(), if n.pure.is_some() { GRACE } else { COLD });
+        }
+    }
+    for k in 0..crate::sim::shift::SPARES as usize {
+        let left = sim.shift.as_ref().map_or(0, |s| s.spares as usize);
+        c.keep(Tag::Spare(k), sim.shift.is_some());
+        c.icon(Tag::Spare(k), Icon::Spare, if k < left { BONE } else { COLD.with_alpha(0.30) });
+    }
+    let n = here(sim, p);
+    c.keep(Tag::NestBox, n.is_some());
+    if let Some(n) = n {
+        let (alive, all) = brood(n);
+        c.icon(Tag::NestIcon, n.kind.icon(), chart::FOUL);
+        c.say(Tag::NestName, nest_name(n), BONE);
+        let say =
+            if alive > 0 { format!("Soffoca le gole: ne restano {alive} su {all}") } else { "Gole soffocate".into() };
+        c.say(Tag::Brood, say, if alive > 0 { BONE } else { COLD });
+        c.skin(Tag::BroodBar, |s| (s.dial.y, s.more.x) = (alive as f32 / all.max(1) as f32, all as f32));
+        let left = n.filth.left();
+        let say = format!("Raschia lo sporco: {:.0}%, basta il {:.0}%", left * 100.0, ENOUGH * 100.0);
+        c.say(Tag::Filth, say, if alive > 0 { COLD } else { BONE });
+        c.skin(Tag::FilthBar, |s| (s.dial.y, s.more.y) = (left, ENOUGH));
+    }
+}
+
+/// Quanti giri di orizzonte stanno nel nastro.
+const SPAN: f32 = 0.42;
+const TAPE: f32 = 600.0;
+
+/// Di quanto girarsi per guardare un punto, in radianti, positivo a destra.
+fn off(p: &Player, look: &Look, at: Vec3) -> f32 {
+    let d = at - p.pos;
+    crate::sim::wrap(look.yaw - (-d.x).atan2(-d.z))
+}
+fn compass(c: &mut Canvas, all: &[Place], p: &Player, look: &Look, opts: &Opts, on: bool) {
+    let on = on && opts.compass();
+    c.show(Tag::Compass, on);
+    if !on {
+        return;
+    }
+    c.skin(Tag::CompassSkin, |s| (s.dial.y, s.dial.z) = ((-look.yaw / TAU).rem_euclid(1.0), SPAN));
+    let put = |a: f32| (0.5 + a / TAU / SPAN) * TAPE;
+    for k in 0..4 {
+        let a = crate::sim::wrap(look.yaw - k as f32 * PI * 0.5);
+        let x = put(a);
+        c.show(Tag::Point(k), (30.0..TAPE - 40.0).contains(&x));
+        c.node(Tag::Point(k), |n| n.left = px(x - 5.0));
+    }
+    let mut near: Option<(f32, String, Color)> = None;
+    let seen: Vec<&Place> = all.iter().filter(|q| q.at.distance(p.pos) < q.seen).take(MARKS).collect();
+    for k in 0..MARKS {
+        let Some(q) = seen.get(k) else {
+            c.show(Tag::Mark(k), false);
+            continue;
+        };
+        let far = (q.at - p.pos).with_y(0.0).length();
+        c.show(Tag::Mark(k), far > q.near);
+        let a = off(p, look, q.at);
+        // chi è fuori dal nastro resta appoggiato al bordo dalla parte giusta
+        let x = put(a).clamp(16.0, TAPE - 16.0);
+        let edge = put(a) != x;
+        c.node(Tag::Mark(k), |n| {
+            let s = if edge { 19.0 } else { 28.0 };
+            (n.left, n.top, n.width, n.height) = (px(x - s * 0.5), px(if edge { 8.0 } else { 2.0 }), px(s), px(s));
+        });
+        c.icon(Tag::Mark(k), q.icon, if edge { q.color.with_alpha(0.75) } else { q.color });
+        if far > q.near && a.abs() < 0.16 && near.as_ref().is_none_or(|n| a.abs() < n.0) {
+            let pure = if q.done { ", purificato" } else { "" };
+            near = Some((a.abs(), format!("{}{pure}   {far:.0} m", q.name), q.color));
+        }
+    }
+    let (say, tone) = near.map_or((String::new(), BONE), |n| (n.1, n.2));
+    c.say(Tag::MarkText, say, tone);
+}
+
+/// I segni sopra i posti, nel mondo: solo quelli che si hanno davanti.
+fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform, size: Vec2, off: bool) {
+    let half = size * 0.5;
+    let tan = cam.clip_from_view().y_axis.y.recip();
+    let mut taken: Vec<Vec2> = vec![];
+    // durante un lancio i segni lasciano libero tutto il cerchio dell'aureola
+    let clear = if p.halo.open.is_some() { 230.0 } else { 46.0 };
+    let mut all = all.iter().filter(|q| !off && !q.done);
+    for k in 0..PINS {
+        let spot = all.find_map(|q| {
+            let far = (q.at - p.pos).with_y(0.0).length();
+            if far < q.near || far > q.seen {
+                return None;
+            }
+            let high = if q.near > 6.0 { 5.0 } else { 2.0 };
+            let v = at.rotation.inverse() * (q.at + Vec3::Y * high - at.translation);
+            let s = vec2(v.x, -v.y) / (-v.z).max(0.1) / tan * half.y;
+            let s = vec2(s.x, s.y.clamp(-half.y + 190.0, half.y - 240.0));
+            // non sopra la bussola, non sopra il mirino
+            let open = v.z < 0.0 && s.x.abs() < half.x - 80.0 && s.length() > clear;
+            (open && taken.iter().all(|t| (t.x - s.x).abs() > 70.0 || (t.y - s.y).abs() > 54.0)).then_some((q, s, far))
+        });
+        c.show(Tag::Pin(k), spot.is_some());
+        let Some((q, s, far)) = spot else { continue };
         taken.push(s);
-        (n.left, n.top) = (px(s.x - 85.0), px(s.y - 20.0));
+        let dim = if far > 90.0 { 0.65 } else { 1.0 };
+        c.icon(Tag::PinIcon(k), q.icon, q.color.with_alpha(dim));
+        c.say(Tag::PinText(k), format!("{far:.0} m"), q.color.with_alpha(dim));
+        c.node(Tag::Pin(k), |n| (n.left, n.top) = (px(half.x + s.x - 60.0), px(half.y + s.y - 26.0)));
+    }
+}
+
+fn lift(c: &mut Canvas, sim: &Sim, p: &Player) {
+    let s = sim.shift.as_ref().filter(|s| matches!(s.phase, Phase::Called(_) | Phase::Here(_)));
+    c.keep(Tag::LiftBox, s.is_some());
+    let Some(s) = s else { return };
+    let far = vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
+    let (time, v, say, tone) = match s.phase {
+        Phase::Called(t) => {
+            let time = format!("{}:{:02}", t.ceil() as u32 / 60, t.ceil() as u32 % 60);
+            if far > STAY {
+                (time, 1.0 - t / WAIT, "Fermo: torna alla piazzola", ALARM)
+            } else {
+                (time, 1.0 - t / WAIT, "Tieni la piazzola", SKY)
+            }
+        }
+        Phase::Here(t) => ("A terra".into(), t / crate::sim::shift::HOLD, "Sali e resta sulla pedana", SKY),
+        _ => return,
+    };
+    c.say(Tag::LiftTime, time, tone);
+    c.say(Tag::LiftSay, say, if tone == ALARM { ALARM } else { BONE });
+    c.skin(Tag::LiftBar, |s| {
+        s.dial.y = v;
+        s.hue(tone);
+    });
+}
+
+/// I nemici che chiedono attenzione: rigattieri, riti, portali.
+fn threats(c: &mut Canvas, sim: &Sim, p: &Player, range: bool) {
+    let mut all: Vec<(Icon, String, f32)> = vec![];
+    if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
+        all.push((Icon::Portal, "Rito delle pulci: spezza i pali".into(), r.mark.cut));
+    }
+    for q in sim.portals.iter().filter(|q| q.alive) {
+        // piena = anello intatto, vuota = si chiude
+        let hold = ((q.weakest() - BREAK) / (1.0 - BREAK)).clamp(0.0, 1.0);
+        all.push((Icon::Portal, "Portale: spezza l'anello".into(), hold));
+    }
+    for h in sim.hoard.iter().filter(|h| range || h.pos.distance(p.pos) < 28.0) {
+        let how = match h.load() {
+            0 => "Rigattiere, senza corazza".into(),
+            1 => "Rigattiere, 1 pezzo di corazza".into(),
+            n => format!("Rigattiere, {n} pezzi di corazza"),
+        };
+        all.push((Icon::Hoarder, how, h.pool.clamp(0.0, 1.0)));
+    }
+    for k in 0..THREATS {
+        c.keep(Tag::Threat(k), k < all.len());
+        let Some((icon, name, v)) = all.get(k) else { continue };
+        c.icon(Tag::ThreatIcon(k), *icon, chart::FOUL);
+        c.say(Tag::ThreatName(k), name, BONE);
+        c.skin(Tag::ThreatBar(k), |s| s.dial.y = *v);
+    }
+}
+
+fn feed(c: &mut Canvas, b: &Brief, cast: bool) {
+    for k in 0..LINES {
+        // mentre l'aureola si stringe, attorno al mirino ci sono i tasti: resta solo l'avviso più nuovo
+        let l = b.lines.get(k).filter(|_| k == 0 || !cast);
+        c.keep(Tag::Line(k), l.is_some());
+        let Some((say, tone, t)) = l else { continue };
+        // arriva in fretta, se ne va piano
+        let show = (t / 0.12).min(1.0) * ((4.5 - t) / 0.5).clamp(0.0, 1.0);
+        c.say(Tag::LineText(k), say, tone.with_alpha(show * if k == 0 { 1.0 } else { 0.7 }));
+        c.skin(Tag::Line(k), |s| (s.base.w, s.dial.w) = (0.80 * show, k as f32));
+        let slide = -14.0 * (1.0 - (t / 0.12).min(1.0)).powi(2);
+        c.pose(Tag::Line(k), UiTransform::from_translation(Val2::px(0.0, slide)));
+    }
+}
+
+fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
+    let found = sim.near_find(0).filter(|_| flow.stage != Stage::Depot).map(|k| sim.miracles.finds[k].gift);
+    c.show(Tag::Find, found.is_some() && p.halo.open.is_none());
+    if let Some(g) = found {
+        find(c, g, p);
+    }
+    let far = |s: &crate::sim::shift::Shift| vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
+    let near = sim.near_box(0).filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).map(|k| sim.boxes[k].station);
+    let full = p.kit.spare_tank == SPARE_TANK && p.kit.spare_drum == SPARE_DRUM;
+    let (key, say, warn) = match (flow.stage, &sim.shift) {
+        _ if near == Some(true) && full && p.hp >= 100.0 => {
+            (true, "Stazione", "Scorte e vita piene: resta qui, torna dopo")
+        }
+        _ if near == Some(true) => (true, "Usa la stazione", "Riempie tutte le scorte e chiude le ferite"),
+        _ if near == Some(false) && full => (true, "Cassa di colpi", "Scorte già piene: resta qui, torna dopo"),
+        _ if near == Some(false) => (true, "Apri la cassa", "Colpi per Caldaia e Punzone"),
+        (Stage::Depot, _) => match sim.stop() {
+            Some(Stop::Map) => (true, "Tavolo della zona", "Guarda dove si va, o scegli un'altra zona"),
+            Some(Stop::Rack) => (true, "Rastrelliera", "Che cosa fa ogni arma"),
+            Some(Stop::Altar) => (true, "Banco dei miracoli", "Prepara le quattro cartucce dell'aureola"),
+            Some(Stop::Range) => (true, "Campo prova", "Nemici fermi, nidi e tutti i pezzi da provare"),
+            None => (false, "", ""),
+        },
+        (Stage::Shift, Some(s)) if s.phase == Phase::Work && far(s) < REACH && s.down.is_none() => {
+            let less = sim.cleansed() < GOAL;
+            let warn = if less {
+                "Il turno non è finito: varrà come interrotto"
+            } else {
+                "Arriva in un minuto. Tieni la piazzola"
+            };
+            (true, "Chiama il montacarichi", warn)
+        }
+        _ => (false, "", ""),
+    };
+    c.show(Tag::Prompt, key && found.is_none());
+    c.say(Tag::PromptText, say, BONE);
+    c.say(Tag::PromptWarn, warn, if warn.starts_with("Il turno") { ALARM } else { COLD });
+}
+/// Il pezzo che si ha davanti: cos'è, e cosa succede montandolo in ogni cartuccia in cui ci sta.
+fn find(c: &mut Canvas, g: Gift, p: &Player) {
+    let (kind, what, tone) = match g {
+        Gift::Piece(q) => (ui::role(q.role()), q.what(), LAMP),
+        Gift::Plague(q) => ("Piaga", q.what(), ui::sick(q)),
+        Gift::Ring => ("Anello", "Apre un posto in più per un pezzo", GRACE),
+    };
+    c.icon(Tag::FindIcon, g.icon(), tone);
+    c.say(Tag::FindName, g.name(), BONE);
+    c.say(Tag::FindKind, kind, COLD);
+    c.say(Tag::FindWhat, what, BONE);
+    let set = &p.halo.set;
+    for k in 0..ROUNDS {
+        c.keep(Tag::FindRow(k), g.fits(k));
+        let r = &set.rounds[k];
+        let full = r.pieces().len() >= r.open;
+        let last = r.slots[r.open - 1].map_or("", |p| p.name());
+        let (say, free) = match g {
+            Gift::Ring if r.open == SLOTS => ("ha già tutti i posti".into(), false),
+            Gift::Ring => (format!("da {} a {} posti", r.open, r.open + 1), true),
+            Gift::Plague(_) => match r.plague {
+                Some(old) => (format!("al posto di {}", old.name()), false),
+                None => ("senza Piaga".into(), true),
+            },
+            Gift::Piece(_) if full => (format!("al posto di {last}"), false),
+            Gift::Piece(_) => (format!("dopo {}", names(&r.pieces())), true),
+        };
+        c.say(Tag::FindRowText(k), format!("{}: {say}", ui::title(k)), if free { BONE } else { COLD });
+    }
+}
+fn names(all: &[Piece]) -> String {
+    all.iter().map(|p| p.name()).collect::<Vec<_>>().join(" e ")
+}
+
+/// I suggerimenti: uno alla volta, quando servono, finché non si è fatto ciò che dicono.
+#[allow(clippy::too_many_arguments)]
+fn tips(
+    c: &mut Canvas,
+    sim: &Sim,
+    flow: &Flow,
+    p: &Player,
+    look: &Look,
+    opts: &mut ResMut<Opts>,
+    b: &mut Brief,
+    dt: f32,
+) {
+    b.walked += (p.pos - b.was).with_y(0.0).length().min(0.5);
+    b.was = p.pos;
+    let k = |d: Do| opts.say(d);
+    let ground = p.grounded && !p.drop;
+    let shift = flow.stage == Stage::Shift && ground;
+    let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
+    let dirty = here(sim, p).is_some();
+    let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
+    let all: [(bool, bool, String); 10] = [
+        (
+            flow.stage == Stage::Depot,
+            b.walked > 7.0,
+            format!(
+                "{} {} {} {} per muoverti, {} per correre",
+                k(Do::Ahead),
+                k(Do::Left),
+                k(Do::Back),
+                k(Do::Right),
+                k(Do::Run)
+            ),
+        ),
+        (
+            flow.stage == Stage::Depot,
+            flow.toured,
+            format!(
+                "Tavolo, rastrelliera e banco dei miracoli si usano con {}. Quando sei pronto salta nella botola",
+                k(Do::Use)
+            ),
+        ),
+        (shift, look.toured, format!("{} apre la mappa: nidi, montacarichi e miracoli montati", k(Do::Map))),
+        (
+            shift && close(26.0),
+            p.halo.last.is_some(),
+            format!("Miracoli: premi {}, l'aureola si stringe sul mirino. Quando si chiude premi un clic", k(Do::Halo)),
+        ),
+        (shift, p.kit.since_wing < 0.3, format!("Colpo d'ala con {}: scatti dove vai, da fermo sali", k(Do::Wing))),
+        (
+            shift && p.kit.press > 0.45,
+            p.kit.reload > 0.0,
+            format!("Più spari, più la Caldaia sale di pressione. {} la sfiata in avanti e ricarica", k(Do::Reload)),
+        ),
+        (
+            shift && dirty,
+            look.arm == Arm::Scraper,
+            "Il Raschiatoio, tasto 3, pulisce lo sporco e trancia le zampe".into(),
+        ),
+        (
+            shift && short,
+            sim.boxes.iter().any(|b| b.open),
+            format!(
+                "I colpi finiscono: apri le casse con {}, o chiama la stazione con {} quando è accesa",
+                k(Do::Use),
+                k(Do::Supply)
+            ),
+        ),
+        (
+            shift && here(sim, p).is_some_and(|n| n.throats.iter().any(|t| t.at.distance(p.pos) < 14.0)),
+            here(sim, p).is_some_and(|n| n.alive() < n.throats.len()),
+            "Le gole: strappa i petali, o spara dentro mentre si aprono. Due volte e soffocano".into(),
+        ),
+        (shift && dirty, p.aim, "Il clic destro mira in prima persona".into()),
+    ];
+    // ciò che si è fatto da soli non si spiega più
+    let mut read = opts.tips;
+    for (i, t) in all.iter().enumerate() {
+        if t.0 && t.1 {
+            read |= 1 << i;
+        }
+    }
+    let shown = b.done.map(|d| d.0).or_else(|| (0..all.len()).find(|i| all[*i].0 && opts.tips & 1 << i == 0));
+    if read != opts.tips {
+        // resta un attimo, col segno di fatto
+        b.done = shown.filter(|i| read & 1 << i != 0).map(|i| (i, 1.0));
+        opts.tips = read;
+        opts.save();
+    }
+    b.done = b.done.map(|d| (d.0, d.1 - dt)).filter(|d| d.1 > 0.0);
+    let on = shown.filter(|_| opts.hints() && look.fixed.is_none());
+    c.keep(Tag::Tip, on.is_some());
+    if let Some(i) = on {
+        let done = b.done.is_some();
+        c.say(Tag::TipText, &all[i].2, if done { COAL } else { BONE });
+        c.skin(Tag::Tip, |s| s.glow.w = if done { 1.0 } else { 0.0 });
+    }
+}
+
+fn drill(c: &mut Canvas, sim: &Sim, look: &Look) {
+    let say = if look.help {
+        let mode = if look.mode == Mode::Dummy { "fermi" } else { "all'attacco" };
+        format!(
+            "Nemici {mode}\n\
+             F1 fermi, F2 all'attacco, F5 da capo\n\
+             4 uno scorticato e una pulce\n\
+             5 un branco, 6 uno sciame, 7 un rigattiere\n\
+             8 davanti al prossimo nido\n\
+             V stile, B tratto\n\n\
+             A sinistra, per terra, tutti i pezzi,\n\
+             le Piaghe e gli Anelli\n\n\
+             Abbattuti: {} scorticati, {} pulci, {} rigattieri\n\n\
+             H nasconde queste righe",
+            sim.kills, sim.squashed, sim.junked
+        )
+    } else {
+        "H mostra i comandi del campo prova".into()
+    };
+    c.say(Tag::DrillText, say, BONE);
+    let (_, target, _, m) = sim.raycast(look.cam.translation, *look.cam.forward(), 60.0);
+    let what = match target {
+        Target::Nothing | Target::Ground => String::new(),
+        _ => describe(m, look.arm),
+    };
+    c.say(Tag::Matter, what, BONE);
+}
+
+fn fallen(c: &mut Canvas, sim: &Sim, t: f32) {
+    let Some(s) = &sim.shift else { return };
+    let say = match s.spares {
+        0 => "Eri l'ultimo ricambio: il turno finisce qui".into(),
+        1 => "Arriva l'ultimo ricambio".into(),
+        n => format!("Arriva un ricambio, poi ne restano {}", n - 1),
+    };
+    c.say(Tag::DownText, say, BONE);
+    for k in 0..crate::sim::shift::SPARES as usize {
+        // quello che sta per essere usato è acceso
+        let tone = match k as u32 + 1 {
+            n if n == s.spares => LAMP,
+            n if n < s.spares => BONE,
+            _ => COLD.with_alpha(0.30),
+        };
+        c.icon(Tag::DownSpare(k), Icon::Spare, tone);
+    }
+    c.skin(Tag::DownBar, |s| s.dial.y = 1.0 - t / crate::sim::shift::DOWN);
+}
+
+fn drop_page(c: &mut Canvas, flow: &Flow) {
+    if flow.stage != Stage::Drop {
+        return;
+    }
+    let wait = flow.t > 4.0;
+    let (title, say) = match flow.range {
+        true => ("Campo prova".into(), "Un attimo che lo preparo".into()),
+        false if wait => (flow.title(), "La zona si sta ancora formando".into()),
+        false => (flow.title(), format!("Purifica {GOAL} nidi e torna al montacarichi")),
+    };
+    c.say(Tag::DropTitle, title, BONE);
+    c.say(Tag::DropSay, say, BONE);
+}
+
+fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Look) {
+    let Some(s) = &sim.shift else { return };
+    let pct = |at: Vec3| chart::spot(vec2(at.x, at.z)) * 100.0;
+    c.say(Tag::MapTitle, format!("Zona {:04}", s.zone.seed % 10_000), BONE);
+    let seen: Vec<&Place> = all.iter().filter(|q| q.drawn || q.at.distance(p.pos) < q.seen).collect();
+    for k in 0..DOTS {
+        let q = seen.get(k);
+        c.show(Tag::MapDot(k), q.is_some());
+        let Some(q) = q else { continue };
+        let at = pct(q.at);
+        c.icon(Tag::MapDot(k), q.icon, q.color);
+        c.node(Tag::MapDot(k), |n| (n.left, n.top) = (percent(at.x), percent(at.y)));
+    }
+    let at = pct(p.pos);
+    c.node(Tag::MapMe, |n| (n.left, n.top) = (percent(at.x), percent(at.y)));
+    c.pose(Tag::MapMe, UiTransform::from_rotation(Rot2::radians(-look.yaw)));
+    let set = &p.halo.set;
+    for k in 0..ROUNDS {
+        let (r, el) = (&set.rounds[k], set.element(k));
+        c.icon(Tag::MapRoundIcon(k), el.icon(), hue(el));
+        let plague = r.plague.map_or(String::new(), |p| format!(", {}", p.name()));
+        c.say(Tag::MapRound(k), format!("{}: {}{plague}", ui::title(k), names(&r.pieces())), BONE);
+        let free = r.open - r.pieces().len();
+        let free = match free {
+            0 => String::new(),
+            1 => ", un posto libero".into(),
+            n => format!(", {n} posti liberi"),
+        };
+        let say = format!("{}. Consumo {:.0}, ricarica {:.0} s{free}", el.name(), set.cost(k), set.wait(k));
+        c.say(Tag::MapRoundWhat(k), say, COLD);
+    }
+    let say = set.reaction().map_or(String::new(), |r| {
+        format!("{} e {} insieme: {}", set.elements[0].name(), set.elements[1].name(), r.what())
+    });
+    c.say(Tag::MapReaction, say, LAMP);
+}
+
+/// Il disegno della zona, rifatto quando si cambia zona.
+#[derive(Resource, Default)]
+pub struct Chart {
+    seed: Option<u32>,
+    pub image: Handle<Image>,
+}
+pub fn charted(
+    flow: Res<Flow>,
+    tags: Res<Tags>,
+    mut chart: ResMut<Chart>,
+    mut images: ResMut<Assets<Image>>,
+    mut nodes: Query<&mut ImageNode>,
+) {
+    if chart.seed != Some(flow.zone.seed) {
+        chart.seed = Some(flow.zone.seed);
+        chart.image = images.add(ui::sheet(chart::draw(&flow.zone), chart::SIDE));
+    }
+    if let Some(mut n) = tags.0.get(&Tag::MapImage).and_then(|e| nodes.get_mut(*e).ok())
+        && n.image != chart.image
+    {
+        n.image = chart.image.clone();
     }
 }
 
@@ -911,5 +1624,5 @@ fn describe(m: u8, arm: Arm) -> String {
             _ => "la scalfisce appena",
         }
     };
-    format!("{}   durezza {:.1}   {how}", mt.name.to_uppercase(), mt.hard).replace('.', ",")
+    format!("{}, durezza {:.1}: {how}", mt.name, mt.hard).replace('.', ",")
 }

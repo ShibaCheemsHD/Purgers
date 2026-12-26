@@ -7,6 +7,7 @@ pub mod bot;
 pub mod depot;
 pub mod flayed;
 pub mod flea;
+pub mod gait;
 pub mod giant;
 pub mod hoarder;
 pub mod lair;
@@ -18,6 +19,7 @@ pub mod nest;
 pub mod outpost;
 pub mod path;
 pub mod plan;
+pub mod plow;
 pub mod prop;
 pub mod shift;
 pub mod soil;
@@ -160,7 +162,10 @@ pub enum Ev {
         hit: bool,
     },
     Sound(Snd, Vec3, f32),
+    /// Un avviso per chi gioca.
     Label(String),
+    /// Che cosa è successo a un nemico preciso: interessa solo nel campo prova.
+    Note(String),
     Severed(Vec3),
     Burst(Vec3),
     Died(Vec3, bool),
@@ -196,6 +201,30 @@ pub enum Ev {
     Dry,
     /// La lama ha preso qualcosa.
     Cut(Vec3),
+    /// La calata del Raschiatoio batte a terra.
+    Slam(Vec3),
+    /// La lama spinta sta staccando sporco; `load` = quanto è grosso il rotolo, 0..1.
+    Peel {
+        at: Vec3,
+        dir: Vec3,
+        load: f32,
+    },
+    /// Il rotolo parte.
+    Hurl {
+        at: Vec3,
+        dir: Vec3,
+        load: f32,
+    },
+    /// Il rotolo si spacca.
+    Splat {
+        at: Vec3,
+        load: f32,
+    },
+    /// Una chiazza finita salta via; `streak` = quante di fila, da 1.
+    Patch {
+        at: Vec3,
+        streak: usize,
+    },
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
     Purified(Vec3),
@@ -380,6 +409,8 @@ pub struct Player {
     pub cd: f32,
     pub hp: f32,
     pub since_hurt: f32,
+    /// Verso dove sta chi l'ha colpito per ultimo, in piano; zero se non si sa.
+    pub bite: Vec3,
     pub grounded: bool,
     /// Sta scendendo dal deposito: toccando terra fa un cratere.
     pub drop: bool,
@@ -453,6 +484,10 @@ pub struct World {
     pub miracles: miracle::Miracles,
     /// Casse di munizioni, e la stazione che si chiama dal cielo.
     pub boxes: Vec<supply::Crate>,
+    /// Rotoli di sporco in corsa.
+    pub rolls: Vec<plow::Roll>,
+    /// Chiazze chiuse di fila, e secondi per chiuderne un'altra.
+    pub streak: (u32, f32),
     pub station: supply::Station,
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
@@ -524,6 +559,7 @@ impl World {
                     cd: 0.0,
                     hp: 100.0,
                     since_hurt: 99.0,
+                    bite: Vec3::ZERO,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -548,6 +584,8 @@ impl World {
             nests: vec![],
             miracles: Default::default(),
             boxes: vec![],
+            rolls: vec![],
+            streak: (0, 0.0),
             station: Default::default(),
             shift: None,
             fence: None,
@@ -701,6 +739,7 @@ impl World {
             }
             p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
             p.since_hurt = 0.0;
+            p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
         }
@@ -824,6 +863,7 @@ impl World {
         self.run_nests(&mut out);
         self.run_shift(inputs, &mut out);
         self.run_supply(inputs, &mut out);
+        self.run_rolls(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in 0..self.props.len() {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -1014,7 +1054,9 @@ impl World {
     // ------------------------------------------------------------ giocatore
 
     fn move_player(&mut self, i: usize, inp: &Input, out: &mut Out) {
-        let mud = 1.0 - 0.30 * self.dirt(self.players[i].pos);
+        // chi spinge ha la lama davanti: lo sporco non lo rallenta, il rotolo sì
+        let push = self.players[i].kit.push.as_ref().map(|k| k.pace());
+        let mud = if push.is_some() { 1.0 } else { 1.0 - 0.30 * self.dirt(self.players[i].pos) };
         let p = &mut self.players[i];
         p.prev = p.pos;
         p.yaw = inp.yaw;
@@ -1037,9 +1079,15 @@ impl World {
             p.hp = (p.hp + 25.0 * DT).min(100.0);
         }
         let (s, c) = inp.yaw.sin_cos();
-        let mv = inp.mv.clamp_length_max(1.0);
+        let mut mv = inp.mv.clamp_length_max(1.0);
+        if push.is_some() {
+            // si va dove guarda la lama: di lato si corregge appena, indietro si trascina piano
+            mv = Vec2::new(mv.x * 0.35, mv.y.max(-0.4));
+        }
         let dir = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c);
-        let speed = if inp.aim {
+        let speed = if let Some(v) = push {
+            v
+        } else if inp.aim {
             CREEP
         } else if inp.sprint && mv.y > 0.1 {
             RUN
@@ -1432,7 +1480,8 @@ impl World {
                 let r = 0.30 + shot.wide * 1.7;
                 let f = |p: Vec3| 1.1 * shot.power / 1.3 * (1.0 - 0.6 * p.distance(at) / r);
                 out.ev.push(Ev::Sound(Snd::Splat, at, 0.35));
-                self.scour(at, r, dir.reflect(n), shot.force * 0.8 + 1.0, f, out);
+                let got = self.scour(at, r, dir.reflect(n), shot.force * 0.8 + 1.0, f, out);
+                self.reward(got.shut);
             }
             Target::Ground => out.ev.push(Ev::Voxels {
                 cells: (0..if shot.force > 4.0 { 14 } else { 4 })
@@ -1509,6 +1558,7 @@ impl World {
                 p.vel += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.4) * (3.0 - d.length()) * 3.0;
                 p.grounded = false;
                 p.since_hurt = 0.0;
+                p.bite = (-d).with_y(0.0).normalize_or_zero();
                 out.ev.push(Ev::Hurt);
             }
         }

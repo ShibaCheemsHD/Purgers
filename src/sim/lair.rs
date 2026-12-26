@@ -985,7 +985,8 @@ fn cut(q: Vec3, r: Vec3, n: i32, seed: u32) -> f32 {
 fn strata(q: Vec3, seed: u32) -> f32 {
     let y = q.y + 0.18 * q.x + 0.12 * lump(vec2(q.x, q.z) * 0.9, 90 + seed);
     let step = (y * 2.6).rem_euclid(1.0);
-    0.055 * (step - 0.5).abs() + 0.05 * (0.09 - crack(vec2(q.x + q.z, q.y * 0.6) * 0.8, 91 + seed)).max(0.0) * 9.0
+    0.055 * (step - 0.5).abs()
+        + 0.05 * (0.09 - crack(vec2(q.x + q.z, q.y * 0.6) * 0.8, 91 + seed)).max(0.0) * 9.0
         + 0.03 * lump(vec2(q.x + q.y, q.z - q.y) * 3.0, 92 + seed)
 }
 
@@ -1103,11 +1104,16 @@ pub fn husk(seed: u32) -> Grid {
             );
             skull = skull.max(-ell(e, vec3(0.10, 0.07, 0.24), vec3(0.12, 0.10, 0.12)));
             out = add(out, mat::BONE, skull);
-            out = add(out, mat::BONE, horn(e, vec3(-0.15, 0.15, 0.2), vec3(-0.35, 0.55, 0.45), vec3(0.0, 0.85, 0.6), 0.10));
+            out = add(
+                out,
+                mat::BONE,
+                horn(e, vec3(-0.15, 0.15, 0.2), vec3(-0.35, 0.55, 0.45), vec3(0.0, 0.85, 0.6), 0.10),
+            );
             out = add(out, mat::BONE, cap(e, vec3(0.05, -0.22, 0.17), vec3(0.75, -0.26, 0.06), 0.06, 0.05));
             // ciò che ne è colato
             let a = q.z.atan2(q.x);
-            let bed = ell(q, vec3(-0.3, 0.0, 0.0), vec3(2.5 + 0.2 * (a * 5.0).sin(), 0.30, 1.35 + 0.15 * (a * 4.0).cos()));
+            let bed =
+                ell(q, vec3(-0.3, 0.0, 0.0), vec3(2.5 + 0.2 * (a * 5.0).sin(), 0.30, 1.35 + 0.15 * (a * 4.0).cos()));
             let bed = bed - 0.05 * lump(vec2(q.x, q.z) * 3.0, 95);
             let under = cap(q, vec3(2.2, -0.05, 0.5), vec3(3.0, -0.05, 0.9), 0.24, 0.14);
             if out.1 > 0.0 {

@@ -224,7 +224,7 @@ fn muzzle(look: &Look, sim: &Sim, player: usize) -> Vec3 {
     if look.aim_t > 0.72 {
         look.cam.translation + look.cam.rotation * vec3(0.19, -0.19, -1.1)
     } else {
-        Sim::muzzle(&sim.players[player])
+        look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
     }
 }
 
@@ -397,6 +397,11 @@ pub fn spawn(
                 spray.sparks(*p, Vec3::Y, 6, 5.0, 4.0);
                 look.shake_at(*p, 0.16);
             }
+            Ev::Slam(p) => {
+                spray.dust(*p + Vec3::Y * 0.1, 18, 3.6, 0.4);
+                spray.sparks(*p + Vec3::Y * 0.1, Vec3::Y, 16, 7.0, 5.0);
+                look.shake_at(*p, 0.42);
+            }
             Ev::Wing(p) => {
                 spray.dust(*p + Vec3::Y * 0.2, 14, 3.0, 0.3);
                 look.shake(0.12);
@@ -420,8 +425,36 @@ pub fn spawn(
                 look.shake(1.0);
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s, &mut count),
+            Ev::Peel { at, dir, load } => {
+                spray.dust(*at + Vec3::Y * 0.1, 2, 1.2 + load, 0.22);
+                spray.sparks(*at, (Vec3::Y - *dir * 0.5).normalize(), 2, 3.0, 5.0);
+                look.shake(0.03 + 0.04 * load);
+            }
+            Ev::Hurl { at, load, .. } => {
+                spray.dust(*at + Vec3::Y * 0.2, 10, 3.0, 0.3 + 0.2 * load);
+                look.shake(0.14 + 0.2 * load);
+            }
+            Ev::Splat { at, load } => {
+                let r = *load;
+                let cells = (0..30).map(|k| {
+                    (*at + Vec3::Y * 0.3 + spray.s() * 0.4 * r, if k % 4 == 0 { mat::VEIN } else { mat::FILTH })
+                });
+                let cells: Vec<_> = cells.collect();
+                for (p, m) in cells {
+                    let v = (p - *at) * 4.0 + spray.s() * (2.0 + 3.0 * r) + Vec3::Y * 3.0;
+                    let size = 0.06 + 0.08 * r * spray.r();
+                    spray.bit(p, m, v, size, 3.0);
+                }
+                look.shake_at(*at, 0.25 + 0.4 * r);
+            }
+            Ev::Patch { at, streak } => {
+                // il pavimento liberato manda un lampo, più forte se di fila
+                let k = (*streak).min(6) as f32 / 6.0;
+                spray.flash(*at + Vec3::Y * 0.7, Color::srgb(1.0, 0.88, 0.62), 260_000.0 + 700_000.0 * k, 0.35);
+                spray.sparks(*at + Vec3::Y * 0.1, Vec3::Y, 8 + 3 * (*streak).min(6), 4.0, 6.0);
+            }
             Ev::Supplied(p) => spray.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 14, 3.0, 4.0),
-            Ev::Sound(..) | Ev::Label(_) | Ev::Dry => {}
+            Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
         }
     }
 }

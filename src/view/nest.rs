@@ -2,15 +2,15 @@
 use super::skin::Beam;
 use super::{Mats, View, mesh, style};
 use crate::sim::World as Sim;
-use crate::sim::throat::Phase;
 use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
+use crate::sim::throat::Phase;
 use crate::sim::voxel::{hash3, mat};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 /// Punti lungo il lato di una casella, e riquadri rifatti al massimo in un fotogramma.
-const FINE: usize = 4;
+const FINE: usize = 2;
 const BUDGET: usize = 10;
 /// Luci accese insieme: vanno alle stanze e alle gole più vicine a chi guarda.
 const LAMPS: usize = 30;
@@ -141,7 +141,8 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     // sulle pareti ne sale appena un orlo
     let steep = soil.slope(n.at + vec3(q.x, 0.0, q.y)).length();
     let v = v * (1.0 - (steep - 0.9) / 0.9).clamp(0.0, 1.0);
-    let mut h = v * (0.07 + 0.26 * lump) - 0.030 - vein * 0.025;
+    // il bordo dello sporco è dove finisce lo sporco: niente chiazzette che spuntano da uno strato sottile
+    let mut h = v * (0.07 + 0.26 * lump) - 0.030 * (1.0 - (v * 6.0).min(1.0)) - vein * 0.025 * v.min(0.5);
     // l'arteria sta sopra a tutto, tonda
     let round = tube * tube * (3.0 - 2.0 * tube);
     h += round * (0.24 + 0.05 * lump);
@@ -153,14 +154,38 @@ fn tile(nest: &Nest, mine: &[u8], soil: &Soil, k: usize) -> Option<Mesh> {
     let n = &nest.filth;
     let (x, z) = ((k % n.tiles * TILE) as i32, (k / n.tiles * TILE) as i32);
     let t = TILE as i32;
-    if mine.is_empty() && (-2..t + 2).all(|j| (-2..t + 2).all(|i| n.cell(x + i, z + j) <= 0.0)) {
-        return None;
-    }
+    let any = |f: &dyn Fn(i32, i32) -> bool| (-2..t + 2).any(|j| (-2..t + 2).any(|i| f(x + i, z + j)));
+    let dirty = !mine.is_empty() || any(&|x, z| n.cell(x, z) > 0.0);
     let step = CELL / FINE as f32;
     let from = vec2(x as f32, z as f32) * CELL;
-    mesh::sheet(TILE * FINE, [mat::FILTH, mat::VEIN], |x, z| {
-        skin(nest, mine, soil, from + vec2(x as f32, z as f32) * step)
-    })
+    let dirt = || {
+        mesh::sheet(TILE * FINE, [mat::FILTH, mat::VEIN], |x, z| {
+            skin(nest, mine, soil, from + vec2(x as f32, z as f32) * step)
+        })
+    };
+    let dirt = if dirty { dirt() } else { None };
+    // dove è passata la pulizia il pavimento resta chiaro e lucido
+    let floor = || {
+        mesh::sheet(TILE * FINE, [mat::WASHED; 2], |x, z| {
+            let q = from + vec2(x as f32, z as f32) * step;
+            let c = q / CELL - 0.5;
+            let (i, f) = (c.floor(), c - c.floor());
+            let g = |x: f32, y: f32| n.washed((i.x + x) as i32, (i.y + y) as i32) as i32 as f32;
+            let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
+            let h = if v > 0.4 { 0.018 } else { -0.01 };
+            (soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
+        })
+    };
+    let floor = if any(&|x, z| n.washed(x, z)) { floor() } else { None };
+    match (dirt, floor) {
+        (Some(mut a), Some(b)) => {
+            if let Err(e) = a.merge(&b) {
+                warn!("pavimento pulito: {e}");
+            }
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    }
 }
 
 /// Le arterie che toccano ogni riquadro.
@@ -302,8 +327,8 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
             let (power, color) = match n.pure {
                 None => {
                     // respira, e si spegne gola dopo gola
-                    let live =
-                        l.throats.iter().filter(|&&i| n.throats[i].alive).count() as f32 / l.throats.len().max(1) as f32;
+                    let live = l.throats.iter().filter(|&&i| n.throats[i].alive).count() as f32
+                        / l.throats.len().max(1) as f32;
                     let live = if l.throats.is_empty() { 0.7 } else { live };
                     let beat = 0.8 + 0.2 * (t * 2.1 + k as f32 * 1.7).sin();
                     ((0.35 + 0.65 * live) * l.power * beat, Color::srgb_from_array(l.tone))

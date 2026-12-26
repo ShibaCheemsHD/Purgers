@@ -60,6 +60,20 @@ impl Spot {
             Spot::Crags => "Cerchio di roccia",
         }
     }
+    /// Il nome sulla mappa e sulla bussola.
+    pub fn short(self) -> &'static str {
+        match self {
+            Spot::Yard(_) => "Cantiere",
+            Spot::Cistern => "Cisterna",
+            Spot::Pod => "Capsula",
+            Spot::Shrine => "Sacello",
+            Spot::Culvert => "Condotte",
+            Spot::Mast => "Torre faro",
+            Spot::Carcass => "Carogna",
+            Spot::Gorge => "Gola isolata",
+            Spot::Crags => "Rocce",
+        }
+    }
     /// Casse di munizioni che ci si trovano.
     pub fn crates(self) -> usize {
         match self {
@@ -426,14 +440,3 @@ pub fn snag(seed: u32) -> Grid {
     })
 }
 
-/// Tutte le forme in una volta, da tenere pronte.
-pub fn warm(k: usize) {
-    match k {
-        0 => _ = cistern(),
-        1 => _ = pod(),
-        2 => _ = shrine(),
-        3 => (0..3).for_each(|s| _ = culvert(s)),
-        4 => _ = mast(),
-        _ => (0..4).for_each(|s| _ = snag(s)),
-    }
-}

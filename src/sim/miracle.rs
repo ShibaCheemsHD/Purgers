@@ -193,13 +193,6 @@ pub enum Role {
 }
 pub const ROLES: [Role; ROUNDS] = [Role::Attack, Role::Attack, Role::Guard, Role::Move];
 impl Role {
-    pub fn name(self) -> &'static str {
-        match self {
-            Role::Attack => "Attacco",
-            Role::Guard => "Difesa",
-            Role::Move => "Movimento",
-        }
-    }
     pub fn pieces(self) -> impl Iterator<Item = Piece> {
         Piece::ALL.into_iter().filter(move |p| p.role() == self)
     }
@@ -455,31 +448,8 @@ impl Loadout {
     pub fn reaction(&self) -> Option<Reaction> {
         Reaction::of(self.elements[0], self.elements[1])
     }
-    /// Voci del banco: i due elementi, poi per ogni cartuccia quale elemento e il primo pezzo.
-    pub const ENTRIES: usize = 2 + 2 * ROUNDS;
-    /// Al banco: passa alla voce dopo o prima.
-    pub fn turn(&mut self, k: usize, by: i32) {
-        let go = |i: usize, n: usize| (i as i32 + by).rem_euclid(n as i32) as usize;
-        if k < 2 {
-            let at = |e: Element| Element::ALL.iter().position(|x| *x == e).unwrap();
-            let mut i = go(at(self.elements[k]), Element::ALL.len());
-            if Element::ALL[i] == self.elements[1 - k] {
-                // due elementi uguali non servono a niente
-                i = go(i, Element::ALL.len());
-            }
-            self.elements[k] = Element::ALL[i];
-            return;
-        }
-        let n = (k - 2) / 2;
-        let Some(r) = self.rounds.get_mut(n) else { return };
-        if k.is_multiple_of(2) {
-            r.second = !r.second;
-        } else {
-            let all: Vec<Piece> = ROLES[n].pieces().collect();
-            let i = all.iter().position(|p| Some(*p) == r.slots[0]).unwrap_or(0);
-            r.slots[0] = Some(all[go(i, all.len())]);
-        }
-    }
+    /// Quanti numeri servono: i due elementi, poi per ogni cartuccia quale elemento e il primo pezzo.
+    const ENTRIES: usize = 2 + 2 * ROUNDS;
     /// Una riga di numeri per il file delle opzioni: solo la scelta del deposito, non ciò che si trova in partita.
     pub fn save(&self) -> String {
         let id = |e: Element| Element::ALL.iter().position(|x| *x == e).unwrap();

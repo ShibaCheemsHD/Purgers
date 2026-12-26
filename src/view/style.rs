@@ -663,7 +663,17 @@ pub fn outline(
 }
 
 /// V passa allo stile dopo.
-pub fn switch(keys: Res<ButtonInput<KeyCode>>, look: Res<Look>, mut style: ResMut<Style>, mut pen: ResMut<Pen>) {
+pub fn switch(
+    keys: Res<ButtonInput<KeyCode>>,
+    look: Res<Look>,
+    flow: Res<super::flow::Flow>,
+    mut style: ResMut<Style>,
+    mut pen: ResMut<Pen>,
+) {
+    // confronti utili solo al campo prova: altrove quei tasti sono di chi gioca
+    if flow.stage != super::flow::Stage::Range {
+        return;
+    }
     if look.grabbed && keys.just_pressed(KeyCode::KeyB) {
         pen.0 = (pen.0 + 1) % PENS.len();
     }
