@@ -6,6 +6,7 @@ use super::flayed::flat;
 use super::giant::Giant;
 use super::voxel::{Grid, hash3, mat};
 use super::{ARENA, Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, World, model};
+use super::{G_BODY, G_DEBRIS, G_STATIC, groups};
 use bevy::math::{IVec3, Quat, Vec3, vec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{FRAC_PI_4, TAU};
@@ -1616,8 +1617,12 @@ impl World {
             let (mid, to) = goal(*act, *k);
             let Some(k) = self.chunk(*id).filter(|_| t < fall + 0.45) else {
                 done.push(n);
+                if let Some(k) = self.chunk(*id) {
+                    self.shy(k, false);
+                }
                 continue;
             };
+            self.shy(k, true);
             let b = &mut self.phys.bodies[self.chunks[k].rb];
             let p = b.center_of_mass();
             let v = if t < *fall {
@@ -1627,9 +1632,20 @@ impl World {
             } else {
                 (to + Vec3::Y * 0.2 - p) / (*fall + 0.40 - t).max(0.06)
             };
-            b.set_linvel(v.clamp_length_max(30.0), true);
+            let v = v.clamp_length_max(30.0);
+            b.set_linvel(v, true);
+            // la spinta la do io: non è un urto, e non deve spaccarle in volo
+            self.chunks[k].vel = v;
         }
         done.into_iter().rev().for_each(|n| _ = c.flock.remove(n));
+    }
+
+    /// In volo le macerie non si urtano fra loro: si romperebbero in aria e mancherebbero il punto.
+    fn shy(&mut self, k: usize, on: bool) {
+        let with = if on { G_STATIC | G_BODY } else { G_STATIC | G_DEBRIS | G_BODY };
+        for c in self.phys.bodies[self.chunks[k].rb].colliders().to_vec() {
+            self.phys.colliders[c].set_collision_groups(groups(G_DEBRIS, with));
+        }
     }
 
     // -------------------------------------------------------------------- addosso ai nemici
