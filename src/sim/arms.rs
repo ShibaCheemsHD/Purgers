@@ -25,7 +25,7 @@ const LEAK: f32 = 0.22;
 
 /// Vapore in rosso: una pulce colpita così scoppia, e lo scoppio passa alle vicine. Quanto lontano arriva,
 /// dopo quanti secondi, e quante volte di fila può passare.
-const POP: f32 = 2.4;
+const POP: f32 = 1.9;
 const FUSE: f32 = 0.07;
 const HOPS: u8 = 3;
 

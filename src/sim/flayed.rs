@@ -328,6 +328,8 @@ struct Piece {
     body: Body,
     /// Cubetti per fetta lungo la zampa, da intera.
     rows0: Vec<usize>,
+    /// Com'era la griglia l'ultima volta che ho guardato cosa si stacca.
+    seen: u32,
 }
 /// Cubetti per fetta lungo y.
 pub(super) fn rows(g: &Grid) -> Vec<usize> {
@@ -425,6 +427,10 @@ pub struct Flayed {
     pub mind: Mind,
     /// Cosa gli ha detto la testa in questo passo; senza ordini va all'attacco.
     pub order: Option<Order>,
+    /// Passo in più quando carica in mezzo a una folla.
+    pub haste: f32,
+    /// Come si muove la preda: chi arretra camminando non basta più a far mancare il colpo.
+    pub prey: Vec3,
 }
 
 pub(super) fn damp(k: f32, dt: f32) -> f32 {
@@ -455,7 +461,7 @@ impl Flayed {
         let bits = BITS.map(|b| {
             *ids += 1;
             let grid = shape(b).clone();
-            Some(Piece { rows0: rows(&grid), body: Body::new(*ids, grid, Pose::identity()) })
+            Some(Piece { rows0: rows(&grid), seen: 1, body: Body::new(*ids, grid, Pose::identity()) })
         });
         let mut f = Flayed {
             id: bits[0].as_ref().unwrap().body.id,
@@ -496,6 +502,8 @@ impl Flayed {
             still: 0.0,
             mind: Mind::default(),
             order: None,
+            haste: 0.0,
+            prey: Vec3::ZERO,
         };
         for k in 0..6 {
             f.feet[k].left = limb(k).low;
@@ -762,10 +770,10 @@ impl Flayed {
     /// Cosa si è staccato, e come reagisce.
     fn shed(&mut self, dir: Vec3, force: f32, rng: &mut Rng, out: &mut Out) {
         let vel = self.vel * 0.7 + self.kb + dir * (1.0 + force * 0.6) + Vec3::Y * (1.4 + force * 0.3);
-        let mut lost: Vec<Bit> = vec![];
+        let (mut lost, mut hurt): (Vec<Bit>, bool) = (vec![], false);
         for b in BITS {
             let Some(p) = &mut self.bits[b.id()] else { continue };
-            if p.body.grid.rev == 1 {
+            if p.body.grid.rev == p.seen {
                 continue;
             }
             let g = &mut p.body.grid;
@@ -802,6 +810,8 @@ impl Flayed {
                     out.groups.push(Group { items: vec![(g.extract(cells), pose)], links: vec![], vel, ang });
                 }
             }
+            p.seen = p.body.grid.rev;
+            hurt |= b == Bit::Body;
             if main.is_none() {
                 self.bits[b.id()] = None;
                 lost.push(b);
@@ -810,9 +820,9 @@ impl Flayed {
         // chi resta senza attacco segue
         for k in 0..6 {
             let hip = limb(k).hip;
-            let held = self.bits[0].as_ref().map_or(0, |b| b.body.grid.count_of(|_, p| p.distance(hip) < 0.15 * SIZE));
-            let held0 = shape(Bit::Body).count_of(|_, p| p.distance(hip) < 0.15 * SIZE);
-            let torn = held * 100 < held0 * 35;
+            let hold = |g: &Grid| g.count_of(|_, p| p.distance(hip) < 0.15 * SIZE);
+            let held = |s: &Self| s.bits[0].as_ref().map_or(0, |b| hold(&b.body.grid));
+            let torn = hurt && held(self) * 100 < hold(shape(Bit::Body)) * 35;
             if self.bits[Bit::Up(k).id()].is_none() || torn {
                 let mut g = Group { items: vec![], links: vec![], vel, ang: vec3(rng.s(), rng.s(), rng.s()) * 6.0 };
                 self.take_leg(k, None, &mut g);
@@ -1169,7 +1179,7 @@ impl Flayed {
         let reach = 0.35 + (1.05 + 0.55 * blades[0].max(blades[1])) * SIZE;
         // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
         let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
-        let top = order.map_or(PACE, |o| o.pace);
+        let top = order.map_or(PACE + self.haste, |o| o.pace);
         let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame))
             * if self.burning { 1.25 } else { 1.0 };
         let mut turn = 3.2 + 3.0 * legs;
@@ -1215,7 +1225,9 @@ impl Flayed {
                 if self.t > COIL {
                     self.set(Act::Leap { hit: false });
                     self.y_v = 4.4;
-                    self.vel = to / dist.max(0.01) * (dist / 0.62).min(8.0);
+                    // punta dove la preda sta andando, chi più chi meno
+                    let to = to + self.prey.clamp_length_max(3.6) * 0.62 * (0.75 + 0.35 * (self.seed * 5.1).sin());
+                    self.vel = (to / 0.62).clamp_length_max(8.0);
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
                 }
             }
@@ -1228,7 +1240,9 @@ impl Flayed {
             }
             Act::Raise(b) => {
                 // continua a venire avanti anche mentre carica il colpo
-                pace *= 0.35;
+                // e se la preda arretra le resta sotto; per scappare bisogna correre, scattare o girargli attorno
+                let flee = self.prey.dot(to / dist.max(0.01)).clamp(0.0, 3.0);
+                pace = pace * 0.35 + flee * 0.85 * legs;
                 gape = 0.85;
                 self.tilt_v.y += 9.0 * dt;
                 if self.t > if b == 0.0 { RAISE.0 } else { RAISE.1 } {

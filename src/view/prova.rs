@@ -5,6 +5,7 @@ use super::{Look, View};
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::miracle::{CLOSE, Element, Piece, Plague, ROLES, Role, Round};
+use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
 use crate::sim::voxel::hash3;
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
@@ -24,7 +25,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 11] = [
+const GAME: [&str; 12] = [
+    "avamposti",
     "scorte",
     "giri",
     "banco",
@@ -174,6 +176,9 @@ pub fn from_args() -> Option<Script> {
         "feriti" => (62..720).step_by(4).collect(),
         // il Rigattiere corazzato vede chi gioca, avverte e gli scaglia i pezzi
         "sassata" => (6..600).step_by(4).collect(),
+        // trenta visti da chi gioca, che spara e arretra; e duecento dall'alto
+        "orda" => (30..1050).step_by(4).collect(),
+        "centinaia" => (30..780).step_by(6).collect(),
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
@@ -210,6 +215,8 @@ pub fn from_args() -> Option<Script> {
         // una partita vera col bot, nido dopo nido
         "turno" => vec![420, 600, 800, 1400, 2300, 3200],
         // una cassa chiusa e aperta, poi la stazione che cade e si svuota
+        // un posto per tipo, e due vedute del terreno aperto
+        "avamposti" => (0..MIX.len() as u32 + 2).map(|k| 312 + 12 * k).collect(),
         "scorte" => vec![280, 300, 506, 526, 545, 600, 640],
         "estrazione" => vec![270, 330, 700, 900],
         "rapporto" => vec![300],
@@ -225,7 +232,7 @@ pub fn from_args() -> Option<Script> {
             // l'ultimo è il rapporto: si aspetta che i numeri finiscano di salire
             let last = SHEETS.len() as u32 - 1;
             (0..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
-        },
+        }
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
         "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
@@ -275,13 +282,14 @@ pub fn plugin(app: &mut App) {
             }
             match s.name.as_str() {
                 "mano" | "manolato" => {
-                    // una zona vera, davanti a un cantiere
+                    use crate::sim::outpost::Spot;
                     let zone = crate::sim::shift::Zone::roll(1 + nest() as u32);
                     let stop = std::sync::atomic::AtomicBool::new(false);
-                    // lontano dal montacarichi, o la sua porta di luce sembra parte del miracolo
-                    let far = |y: &(Vec2, f32, usize)| y.0.distance(zone.lift).min(y.0.distance(zone.land));
-                    let (yard, ..) = *zone.yards.iter().max_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
-                    let zone_lift = zone.lift;
+                    let far = |p: Vec2| p.distance(zone.lift).min(p.distance(zone.land));
+                    // una torre faro da buttare giù, o un cantiere da spazzare
+                    let tower = s.name == "mano";
+                    let good = |y: &&(Vec2, f32, Spot)| if tower { y.2 == Spot::Mast } else { matches!(y.2, Spot::Yard(_)) };
+                    let (yard, ..) = *zone.yards.iter().filter(good).max_by(|a, b| far(a.0).total_cmp(&far(b.0))).unwrap();
                     let mut sim = Sim::shift(zone, 1, &stop).unwrap();
                     let c = sim.soil.on(vec3(yard.x, 0.0, yard.y));
                     // il lato da cui la spianata è più libera e più piatta
@@ -290,9 +298,7 @@ pub fn plugin(app: &mut App) {
                         let line = (-4..16).map(|k| sim.soil.on(c - u * k as f32 * 2.0));
                         let busy = |p: Vec3| sim.props.iter().any(|q| q.probe(p, 2.0, 0.3, 3.0).is_some());
                         let bumps: f32 = line.clone().map(|p| (p.y - c.y).abs()).sum();
-                        let lift = vec3(zone_lift.x, c.y, zone_lift.y) - c;
-                        let facing = lift.normalize_or(Vec3::X).dot(u).max(0.0) * 60.0;
-                        facing + bumps + line.skip(9).filter(|p| busy(*p)).count() as f32 * 6.0
+                        bumps + line.skip(9).filter(|p| busy(*p)).count() as f32 * 6.0
                     };
                     let a = (0..24).map(|k| k as f32 * 0.2618).min_by(|a, b| rough(*a).total_cmp(&rough(*b))).unwrap();
                     let at = sim.soil.on(c - Quat::from_rotation_y(a) * Vec3::NEG_Z * 27.0);
@@ -457,6 +463,26 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
+                "orda" | "centinaia" => {
+                    let (big, small) = if s.name == "orda" { (6, 24) } else { (40, 160) };
+                    v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
+                    v.sim.players[0].kit.endless = true;
+                    for k in 0..big + small {
+                        // l'orda arriva tutta da davanti, le centinaia da due lati
+                        let side =
+                            if s.name == "orda" || k % 2 == 0 { vec3(-3.0, 0.0, -9.0) } else { vec3(-3.0, 0.0, 36.0) };
+                        let a = k as f32 * 2.4;
+                        let at = v.sim.soil.on(side + vec3(a.cos(), 0.0, a.sin()) * 1.25 * (k as f32).sqrt());
+                        if k < big {
+                            v.sim.spawn_flayed(at, a, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(at, a, Mode::Fight);
+                        }
+                    }
+                    if s.name == "centinaia" {
+                        v.sim.rouse();
+                    }
+                }
                 "caccia" | "feriti" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
                     let few = if s.name == "feriti" { (3, 3) } else { (4, 6) };
@@ -490,48 +516,56 @@ pub fn plugin(app: &mut App) {
                 _ => {}
             }
         })
+        // l'interfaccia nasce anche dopo l'avvio: mentre si filma resta nascosta
+        .add_systems(
+            Update,
+            (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
+                ui.iter_mut().for_each(|mut v| _ = v.set_if_neq(Visibility::Hidden));
+            })
+            .run_if(|| film().is_some()),
+        )
         .add_systems(
             PostStartup,
             |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
-                if (film().is_some()
-                    || matches!(
-                        s.name.as_str(),
-                        "giro"
-                            | "mano"
-                            | "quadro"
-                            | "pustole"
-                            | "effetti"
-                            | "angelo"
-                            | "figura"
-                            | "moto"
-                            | "rotture"
-                            | "crolli"
-                            | "sabbia"
-                            | "scorticato"
-                            | "corsa"
-                            | "branco"
-                            | "caccia"
-                            | "feriti"
-                            | "sassata"
-                            | "moncone"
-                            | "pulce"
-                            | "sciame"
-                            | "rito"
-                            | "palo"
-                            | "portale"
-                            | "scoppio"
-                            | "rigattiere"
-                            | "raccolta"
-                            | "corazza"
-                            | "nido"
-                            | "nidi"
-                            | "gole"
-                            | "armi"
-                            | "raschia"
-                            | "spinta"
-                            | "reazioni"
-                    ))
-                    && !std::env::args().any(|a| a == "--scritte")
+                if film().is_some()
+                    || (!std::env::args().any(|a| a == "--scritte")
+                        && matches!(
+                            s.name.as_str(),
+                            "giro"
+                                | "quadro"
+                                | "pustole"
+                                | "effetti"
+                                | "angelo"
+                                | "figura"
+                                | "moto"
+                                | "rotture"
+                                | "crolli"
+                                | "sabbia"
+                                | "scorticato"
+                                | "corsa"
+                                | "branco"
+                                | "caccia"
+                                | "feriti"
+                                | "sassata"
+                                | "centinaia"
+                                | "moncone"
+                                | "pulce"
+                                | "sciame"
+                                | "rito"
+                                | "palo"
+                                | "portale"
+                                | "scoppio"
+                                | "rigattiere"
+                                | "raccolta"
+                                | "corazza"
+                                | "nido"
+                                | "nidi"
+                                | "gole"
+                                | "armi"
+                                | "raschia"
+                                | "spinta"
+                                | "reazioni"
+                        ))
                 {
                     ui.iter().for_each(|e| cmd.entity(e).despawn()); // immagini senza scritte
                 }
@@ -543,7 +577,7 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata") {
+            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -704,6 +738,28 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 _ => {}
             }
         }
+        "avamposti" => {
+            let k = (f.saturating_sub(301) / 12) as usize;
+            v.sim.players[0].hp = 100.0;
+            let (at, turn, high) = match MIX.get(k) {
+                Some((s, _)) => {
+                    let same =
+                        |y: &&(Vec2, f32, outpost::Spot)| std::mem::discriminant(&y.2) == std::mem::discriminant(s);
+                    let Some(y) = zone.yards.iter().find(same) else { return };
+                    (y.0, y.1, if *s == outpost::Spot::Mast { 4.2 } else { 1.4 })
+                }
+                None => (zone.land.lerp(zone.lift, 0.3 + 0.3 * (k - MIX.len()) as f32), 0.0, 1.0),
+            };
+            let c = on(v, at);
+            if f % 12 == 1 && f > 300 {
+                let p = &mut v.sim.players[0];
+                let to = c + Quat::from_rotation_y(turn) * vec3(3.0, 0.0, 6.5);
+                (p.pos, p.prev, p.drop, p.vel) = (v.sim.soil.on(to), v.sim.soil.on(to), false, Vec3::ZERO);
+            }
+            let off = Quat::from_rotation_y(turn) * vec3(6.5, 0.0, 11.5) * if high > 4.0 { 1.3 } else { 1.0 };
+            let eye = v.sim.soil.on(c + off) + Vec3::Y * 2.6;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(c + Vec3::Y * high, Vec3::Y), 1.0));
+        }
         "scorte" => {
             let b = &v.sim.boxes[0];
             let at = b.at;
@@ -739,7 +795,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if v.sim.players[0].drop {
                 return;
             }
-            let k = ((f / 900) as usize).min(3);
+            let k = ((f / 900) as usize).min(zone.nests.len() - 1);
             if f % 900 == 300 {
                 let (at, _) = v.sim.doorstep(k);
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
@@ -997,7 +1053,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let sim = &v.sim;
             let c = sim.nests[n].at;
             let (eye, to, fov) = match spot {
-                Spot::Above => (c + vec3(40.0, 46.0, 40.0), c, 1.1),
+                Spot::Above => (c + vec3(24.0, 21.0, 24.0), c, 1.15),
                 Spot::Door => {
                     let (p, d) = sim.doorstep(n);
                     (p + d * 3.0 + Vec3::Y * 2.4, p - d * 9.0 - Vec3::Y * 1.0, 1.05)
@@ -1514,6 +1570,28 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 }
             }
         }
+        "centinaia" => {
+            let p = v.sim.players[0].pos;
+            let at =
+                Transform::from_translation(p + vec3(9.0, 17.0, 17.0)).looking_at(p + vec3(0.0, 0.0, -2.0), Vec3::Y);
+            l.fixed = Some((at, 1.0));
+            v.sim.players[0].hp = 100.0;
+            v.sim.calm = 9.0;
+        }
+        "orda" => {
+            // chi gioca spara al più vicino, arretra di lato, e ricarica da solo quando è a secco
+            let eye = v.sim.players[0].pos + Vec3::Y * 1.62;
+            let foes = v.sim.pack.iter().map(|e| e.center()).chain(v.sim.fleas.iter().map(|e| e.center()));
+            if let Some(near) = foes.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))) {
+                let to = l.orda.unwrap_or(near);
+                target = to.lerp(near, 0.16);
+                l.orda = Some(target);
+                fire = f > 70 && target.distance(near) < 1.2;
+            }
+            arm = Arm::Boiler;
+            mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), if f > 200 { -0.6 } else { 0.0 });
+            v.sim.calm = 9.0;
+        }
         "caccia" | "feriti" | "sassata" => {
             let p = v.sim.players[0].pos;
             let at = Transform::from_translation(p + vec3(5.0, 7.5, 7.5)).looking_at(p + vec3(0.4, 0.0, -3.4), Vec3::Y);
@@ -1660,7 +1738,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), With<super::Cam>>) {
     use crate::sim::mind::{Mind, Mood, Plan};
     use crate::sim::{flayed, flea, hoarder};
-    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata") || !s.shots.contains(&s.frame) {
+    if !matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia") || !s.shots.contains(&s.frame)
+    {
         return;
     }
     let plan = |m: &Mind| match (m.mood, m.plan) {
@@ -1714,7 +1793,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata") { 2 } else { 6 };
+    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia") { 2 } else { 6 };
     let near = film().is_some_and(|_| s.frame % 2 == 0 && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));

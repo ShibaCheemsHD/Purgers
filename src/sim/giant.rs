@@ -1,7 +1,7 @@
 //! Golia: uno scorticato cresciuto. Dentro resta della sua misura e cammina in un mondo rimpicciolito; tutto ciò
 //! che entra ed esce passa da qui. Così ogni regola del corpo vale uguale, a qualunque grandezza.
 use super::flayed::{Bit, Flayed, SIZE};
-use super::prop::Prop;
+use super::site::Props;
 use super::soil::{Land, Soil};
 use super::{DT, Ev, Out, Rng, WallProbe};
 use bevy::math::Vec3;
@@ -63,7 +63,7 @@ impl Giant {
         self.f
     }
 
-    pub fn update(&mut self, target: Vec3, props: &Vec<Prop>, soil: &Soil, rng: &mut Rng, out: &mut Out) {
+    pub fn update(&mut self, target: Vec3, props: &Props, soil: &Soil, rng: &mut Rng, out: &mut Out) {
         self.t += DT;
         let foot = self.foot();
         let ease = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));

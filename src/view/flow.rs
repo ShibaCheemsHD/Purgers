@@ -481,7 +481,7 @@ pub fn run(
         flow.tally = Some(Tally {
             end,
             pure: view.sim.cleansed(),
-            nests: view.sim.nests.iter().map(|n| (n.kind, n.pure.is_some())).collect(),
+            nests: view.sim.nests.iter().filter(|n| !n.lone()).map(|n| (n.kind, n.pure.is_some())).collect(),
             flayed: view.sim.kills,
             fleas: view.sim.squashed,
             hoard: view.sim.junked,

@@ -170,6 +170,8 @@ pub struct Grid {
     pub form: Option<(Arc<Form>, IVec3)>,
     /// Uscito dallo stampo e mai toccato: la sua superficie è uguale a quella dei suoi gemelli.
     mint: bool,
+    /// I cubetti tolti da quando qualcuno li conta: servono alla sagoma fisica delle strutture.
+    lost: Option<Vec<u32>>,
     pub count: usize,
     /// Cambia a ogni modifica: la grafica ricostruisce la mesh solo se serve.
     pub rev: u32,
@@ -204,6 +206,7 @@ impl Grid {
             fire: vec![],
             form: None,
             mint: false,
+            lost: None,
             count: 0,
             rev: 1,
             soot: 0,
@@ -474,6 +477,16 @@ impl Grid {
     pub fn solid(&self) -> impl Iterator<Item = usize> + '_ {
         self.cells.iter().enumerate().filter(|(_, m)| **m != 0).map(|(i, _)| i)
     }
+    /// I cubetti pieni dentro un cubo di mezzo lato `r` attorno a `p` (coordinate locali).
+    pub fn around(&self, p: Vec3, r: f32) -> impl Iterator<Item = usize> + '_ {
+        let lo = ((p - r - self.origin) / self.size).floor().as_ivec3().clamp(IVec3::ZERO, self.dims);
+        let hi = ((p + r - self.origin) / self.size).ceil().as_ivec3().clamp(IVec3::ZERO, self.dims);
+        let row = move |y, z| (lo.x..hi.x).map(move |x| IVec3::new(x, y, z));
+        (lo.z..hi.z)
+            .flat_map(move |z| (lo.y..hi.y).flat_map(move |y| row(y, z)))
+            .map(|c| (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize)
+            .filter(|&i| self.cells[i] != 0)
+    }
     pub fn count_of(&self, f: impl Fn(u8, Vec3) -> bool) -> usize {
         self.solid().filter(|&i| f(self.cells[i], self.center(self.cell_of(i)))).count()
     }
@@ -481,6 +494,9 @@ impl Grid {
         let m = std::mem::take(&mut self.cells[i]);
         if m != 0 {
             self.count -= 1;
+            if let Some(l) = &mut self.lost {
+                l.push(i as u32);
+            }
             self.wear[i] = self.wear[i].max(1.5);
             self.rev += 1;
         }
@@ -550,6 +566,7 @@ impl Grid {
         let lo = ((center - reach - self.origin) / self.size).floor().as_ivec3().max(IVec3::ZERO);
         let hi = ((center + reach - self.origin) / self.size).ceil().as_ivec3().min(self.dims);
         let mut out = Vec::new();
+        let mut any = false;
         for z in lo.z..hi.z {
             for y in lo.y..hi.y {
                 for x in lo.x..hi.x {
@@ -579,6 +596,7 @@ impl Grid {
                             if self.dent.is_empty() {
                                 self.dent = vec![Vec3::ZERO; self.cells.len()];
                             }
+                            any = true;
                             // spinta larga e morbida: la lamiera si imbarca attorno al punto colpito
                             self.dent[i] += push * (0.006 * power / self.size) * (1.0 - k * k).powi(2);
                             gone = self.dent[i].length() * self.size > TEAR * (0.85 + 0.3 * hash3(c, 9));
@@ -586,6 +604,7 @@ impl Grid {
                     }
                     let k = far / radius + (hash3(c, 7) - 0.5) * 0.35;
                     if k < 1.0 {
+                        any = true;
                         self.wear[i] += power * (1.0 - k * k) * matter::bite(pierce, mt.hard) / mt.tough;
                         gone |= self.wear[i] >= 1.0;
                     }
@@ -596,7 +615,8 @@ impl Grid {
                 }
             }
         }
-        self.rev += 1;
+        // un colpo che non tocca niente non deve far rifare né i conti né la superficie
+        self.rev += any as u32;
         out
     }
 
@@ -618,6 +638,9 @@ impl Grid {
                     }
                 }
             }
+        }
+        if map.is_empty() {
+            return vec![];
         }
         let mut out = vec![];
         for cells in map.into_values() {
@@ -720,12 +743,23 @@ impl Grid {
         out
     }
     /// Smuove la sabbia attorno a un punto: da lì in poi può franare.
-    pub fn loosen(&mut self, center: Vec3, radius: f32) {
-        for i in 0..self.cells.len() {
-            if self.cells[i] == mat::EARTH && self.center(self.cell_of(i)).distance(center) < radius {
-                self.wear[i] = self.wear[i].max(0.1);
+    /// Vero se ce n'era.
+    pub fn loosen(&mut self, center: Vec3, radius: f32) -> bool {
+        let lo = ((center - radius - self.origin) / self.size).floor().as_ivec3().max(IVec3::ZERO);
+        let hi = ((center + radius - self.origin) / self.size).ceil().as_ivec3().min(self.dims);
+        let mut any = false;
+        for z in lo.z..hi.z {
+            for y in lo.y..hi.y {
+                for x in lo.x..hi.x {
+                    let i = self.idx(IVec3::new(x, y, z)).unwrap();
+                    if self.cells[i] == mat::EARTH && self.center(IVec3::new(x, y, z)).distance(center) < radius {
+                        self.wear[i] = self.wear[i].max(0.1);
+                        any = true;
+                    }
+                }
             }
         }
+        any
     }
 
     // --------------------------------------------------------------- fuoco
@@ -804,28 +838,59 @@ impl Grid {
         (flames, eaten)
     }
 
+    /// I cubetti tolti dall'ultima volta che è stato chiesto. La prima volta comincia a contarli.
+    pub fn lost(&mut self) -> Vec<u32> {
+        self.lost.replace(vec![]).unwrap_or_default()
+    }
+    /// Solo i cubetti e la loro usura, senza forma vera: quanto basta ai conti sulla stabilità, e costa poco copiarlo.
+    pub fn bones(&self) -> Grid {
+        Grid {
+            cells: self.cells.clone(),
+            dens: vec![],
+            wear: self.wear.clone(),
+            dent: vec![],
+            heat: vec![],
+            fire: vec![],
+            form: None,
+            lost: None,
+            origin: self.origin,
+            home: self.home,
+            dims: self.dims,
+            size: self.size,
+            mint: false,
+            count: self.count,
+            rev: self.rev,
+            soot: self.soot,
+        }
+    }
+
     /// Gruppi di cubetti attaccati per una faccia, dal più grande.
     pub fn components(&self) -> Vec<Vec<usize>> {
-        let mut seen = vec![false; self.cells.len()];
+        let d = self.dims;
+        let (row, slab) = (d.x as usize, (d.x * d.y) as usize);
+        let mut left: Vec<bool> = self.cells.iter().map(|m| *m != 0).collect();
         let mut out: Vec<Vec<usize>> = Vec::new();
-        for s in 0..self.cells.len() {
-            if self.cells[s] == 0 || seen[s] {
+        // si porta dietro la posizione: ricavarla ogni volta dall'indice costava più di tutto il resto
+        let mut edge: Vec<(usize, IVec3)> = vec![];
+        for s in 0..left.len() {
+            if !std::mem::take(&mut left[s]) {
                 continue;
             }
-            seen[s] = true;
-            let mut comp = vec![s];
-            let mut k = 0;
-            while k < comp.len() {
-                let c = self.cell_of(comp[k]);
-                k += 1;
-                for d in DIRS {
-                    if let Some(j) = self.idx(c + d) {
-                        if self.cells[j] != 0 && !seen[j] {
-                            seen[j] = true;
-                            comp.push(j);
-                        }
+            let mut comp = vec![];
+            edge.push((s, self.cell_of(s)));
+            while let Some((i, c)) = edge.pop() {
+                comp.push(i);
+                let mut go = |ok: bool, j: usize, c: IVec3| {
+                    if ok && std::mem::take(&mut left[j]) {
+                        edge.push((j, c));
                     }
-                }
+                };
+                go(c.x + 1 < d.x, i + 1, c + IVec3::X);
+                go(c.x > 0, i.wrapping_sub(1), c - IVec3::X);
+                go(c.y + 1 < d.y, i + row, c + IVec3::Y);
+                go(c.y > 0, i.wrapping_sub(row), c - IVec3::Y);
+                go(c.z + 1 < d.z, i + slab, c + IVec3::Z);
+                go(c.z > 0, i.wrapping_sub(slab), c - IVec3::Z);
             }
             out.push(comp);
         }
@@ -925,6 +990,7 @@ impl Grid {
             heat: vec![],
             fire: vec![],
             mint: false,
+            lost: None,
             count: 0,
             rev: 1,
             soot: 0,
@@ -962,9 +1028,9 @@ impl Grid {
         g
     }
 
-    /// Pochi parallelepipedi che approssimano la forma, per la fisica.
-    pub fn boxes(&self) -> Vec<(Vec3, Vec3)> {
-        let s = ((self.dims.max_element() + 5) / 6).max(1);
+    /// Pochi parallelepipedi che approssimano la forma, per la fisica: al massimo `fine` per lato.
+    pub fn boxes(&self, fine: i32) -> Vec<(Vec3, Vec3)> {
+        let s = ((self.dims.max_element() + fine - 1) / fine).max(1);
         let d = (self.dims + s - 1) / s;
         let id = |c: IVec3| (c.x + d.x * (c.y + d.y * c.z)) as usize;
         let mut fill = vec![0i32; (d.x * d.y * d.z) as usize];

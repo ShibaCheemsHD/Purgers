@@ -362,6 +362,8 @@ fn shape(b: Bit) -> &'static Grid {
 struct Piece {
     body: Body,
     rows0: Vec<usize>,
+    /// Com'era la griglia l'ultima volta che ho guardato cosa si stacca.
+    seen: u32,
 }
 /// Un pezzo di corazza: roba trovata, con la sua materia.
 pub struct Slab {
@@ -485,7 +487,7 @@ impl Hoarder {
         let bits = BITS.map(|b| {
             *ids += 1;
             let grid = shape(b).clone();
-            Some(Piece { rows0: rows(&grid), body: Body::new(*ids, grid, Pose::identity()) })
+            Some(Piece { rows0: rows(&grid), seen: 1, body: Body::new(*ids, grid, Pose::identity()) })
         });
         let mut h = Hoarder {
             heart0: shape(Bit::Belly).count_of(|m, _| m == mat::HEART),
@@ -814,7 +816,7 @@ impl Hoarder {
         let mut lost = [false; 2];
         for b in BITS {
             let Some(p) = &mut self.bits[b.id()] else { continue };
-            if p.body.grid.rev == 1 {
+            if p.body.grid.rev == p.seen {
                 continue;
             }
             let g = &mut p.body.grid;
@@ -847,6 +849,8 @@ impl Hoarder {
                     out.groups.push(Group { items: vec![(l, pose)], links: vec![], vel, ang });
                 }
             }
+            p.seen = p.body.grid.rev;
+            let g = &p.body.grid;
             let cut = g.count * 100 < shape(b).count * 45;
             match b {
                 Bit::Up(k) | Bit::Fore(k) if main.is_none() || cut => lost[k] = true,
@@ -1647,7 +1651,9 @@ impl World {
             if best.is_some_and(|b| edge.distance(l) + 1.5 > b.0) || edge.distance(l) > far {
                 continue;
             }
-            let cells = g.solid().filter(|i| i % 5 == 0 && useful(g.cells[*i])).map(|i| g.center(g.cell_of(i)));
+            // di una volta enorme guarda solo la parte più vicina
+            let cells = g.around(edge, 0.9).filter(|i| i % 5 == 0 && useful(g.cells[*i]));
+            let cells = cells.map(|i| g.center(g.cell_of(i)));
             let high = |c: &Vec3| (0.35..1.7).contains(&(pose.translation.y + c.y - h.pos.y));
             if let Some(c) = cells.filter(high).min_by(|a, b| a.distance(l).total_cmp(&b.distance(l))) {
                 let at = pose.transform_point(c);
@@ -1700,9 +1706,7 @@ impl World {
                 let mut torn = g.extract(&cells);
                 torn.components().into_iter().skip(1).flatten().for_each(|i| _ = torn.remove(i));
                 let m = torn.main();
-                self.props[w].flowing = true;
-                self.settle(w, at, out);
-                self.wake(at);
+                self.ask(w, at);
                 let away = (h.pos - at).normalize_or(Vec3::Y);
                 let cells = (0..14).map(|_| (at + vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 0.3, m)).collect();
                 out.ev.push(Ev::Voxels { cells, size: torn.size * 0.8, dir: away, force: 2.5 });

@@ -670,14 +670,11 @@ impl World {
         out: &mut Out,
     ) {
         let throats: Vec<u32> = self.nests.iter().flat_map(|n| &n.throats).filter(|g| g.alive).map(|g| g.prop).collect();
-        for w in (0..self.props.len()).rev() {
+        let near: Vec<u32> = self.props.near(at, r).map(|p| p.body.id).filter(|id| !throats.contains(id)).collect();
+        for id in near {
+            let Some(w) = self.props.iter().position(|p| p.body.id == id) else { continue };
             let b = &self.props[w].body;
             let g = &b.grid;
-            let half = g.dims.as_vec3() * g.size * 0.5;
-            let mid = b.pose.transform_point(g.origin + half);
-            if flat(mid - at).length() > r + flat(half).length().max(half.y) || throats.contains(&b.id) {
-                continue;
-            }
             let pose = b.pose;
             let cells: Vec<usize> =
                 g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
@@ -691,7 +688,7 @@ impl World {
             if self.props[w].body.grid.count == 0 {
                 self.crumble(w, out);
             } else {
-                self.settle(w, at, out);
+                self.ask(w, at);
             }
         }
         self.wake(at);
