@@ -242,12 +242,12 @@ pub fn pose(l: &Limp, alpha: f32, last: Option<Frame>, up: Frame, root: Transfor
             ..f
         }
     });
-    let (a, b, c) = (span(u, 0.0, 0.36), span(u, 0.34, 0.62), span(u, 0.66, 1.0));
+    let (a, b, c) = (span(u, 0.0, 0.38), span(u, 0.35, 0.66), span(u, 0.68, 1.04) / span(1.0, 0.68, 1.04));
     let mut f = down.mix(&first, a).mix(&second, b).mix(&up, c);
     // i piedi che cambiano posto si alzano da terra, uno dopo l'altro
     let arc = |k: f32| (k * PI).sin();
     f.feet[1].translation.y += 0.10 * arc(span(u, 0.36, 0.58));
-    f.feet[0].translation.y += 0.09 * arc(span(u, 0.70, 0.92));
+    f.feet[0].translation.y += 0.09 * arc(span(u, 0.72, 0.95));
     // spinge prima con la schiena, poi con le gambe: il petto resta giù mentre il bacino sale
     f.chest = Quat::from_axis_angle(turn * Vec3::X, -0.22 * arc(c)) * f.chest;
     f.grasp(arm);

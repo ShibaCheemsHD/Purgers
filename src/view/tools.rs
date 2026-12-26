@@ -336,6 +336,8 @@ pub struct Moves {
     pub left: (Transform, f32),
     /// Quanto la sinistra è scesa alla cintura.
     pub belt: f32,
+    /// Quanto ci mette del suo il busto: chinato in avanti, girato a sinistra, piegato a sinistra.
+    pub heave: Vec3,
     /// Il caricatore rapido è in mano, e lo segue.
     pub fed: bool,
     /// Quanto chi la porta guarda ciò che fa.
@@ -360,7 +362,7 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     let mut parts = [Transform::IDENTITY; PARTS];
     let grip = grips(arm)[1];
     let still =
-        Moves { gun: Transform::IDENTITY, left: (grip, 0.0), belt: 0.0, fed: false, look: 0.0, parts, load: 0.0 };
+        Moves { gun: Transform::IDENTITY, left: (grip, 0.0), belt: 0.0, heave: Vec3::ZERO, fed: false, look: 0.0, parts, load: 0.0 };
     match arm {
         Arm::Scraper => still,
         Arm::Punch => {
@@ -412,6 +414,8 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
                 )),
                 left: (hand, feed),
                 belt,
+                // si alza con la canna, ci si butta sopra per premere il caricatore, e con un colpo di reni chiude il tamburo
+                heave: vec3(0.17 * push - 0.10 * up + 0.10 * flick, 0.20 * flat - 0.42 * flick, 0.10 * flick - 0.08 * up),
                 fed: shown && feed < 0.9,
                 look: hill(u, 0.02, 0.14, 0.72, 0.88),
                 parts,
@@ -444,14 +448,16 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
                 Transform::from_translation(grip.translation + parts[4].translation).with_rotation(grip.rotation);
             let steam = open.min(1.0) * hold * (now * 47.0).sin() * 0.008;
             Moves {
-                gun: Transform::from_translation(vec3(0.02 * hold, 0.02 * hold + steam, 0.03 * hold + stroke * 0.012))
+                gun: Transform::from_translation(vec3(0.02 * hold, 0.02 * hold + steam - 0.035 * wrist * hold, 0.03 * hold + stroke * 0.022))
                     .with_rotation(Quat::from_euler(
                         EulerRot::YXZ,
                         -0.34 * hold,
                         0.20 * hold - 0.07 * stroke,
-                        -0.42 * hold + (wrist - 0.5) * 0.10 * hold,
+                        -0.42 * hold + (wrist - 0.5) * 0.24 * hold,
                     )),
                 left: (blend(pumped, hand, hold), 1.0),
+                // il volantino è duro: ogni strappo lo dà la schiena, non il polso; poi pompa col peso addosso
+                heave: vec3(0.06 * hold + 0.13 * stroke, (0.62 - wrist) * 0.46 * hold, (wrist - 0.4) * 0.14 * hold),
                 look: hill(u, 0.0, 0.14, 0.58, 0.80),
                 parts,
                 ..still

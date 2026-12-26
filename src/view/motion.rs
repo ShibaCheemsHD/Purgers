@@ -153,6 +153,8 @@ pub struct Gait {
     go: f32,
     air: f32,
     fall: f32,
+    /// Velocità in su o in giù dell'ultimo momento in aria: appena a terra le gambe sono ancora tese.
+    plunge: f32,
     /// Velocità addolcita, nello spazio dell'angelo, e quella vera del fotogramma prima.
     vel: Vec3,
     was: Vec3,
@@ -202,6 +204,8 @@ pub struct Gait {
     sore: [f32; 2],
     /// Mano sinistra libera dall'arma.
     loose: f32,
+    /// Polsi del fotogramma prima, nello spazio del busto, e la loro velocità: braccia e arma pesano, e il busto le sente.
+    wrists: Option<[(Vec3, Vec3); 2]>,
     raised: f32,
     elbow: [Option<f32>; 2],
     idle: f32,
@@ -460,15 +464,20 @@ impl Gait {
         let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
         let blade = shown == Arm::Scraper;
         let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.charge > 0.0;
-        let up = if p.air > 0.09 { 1.0 } else { 0.0 };
+        let up = if p.air > 0.09 && !p.grounded { 1.0 } else { 0.0 };
         let fall = self.fall;
-        self.air += (up - self.air) * ease(12.0);
+        self.air += (up - self.air) * ease(if up > 0.0 { 12.0 } else { 32.0 });
+        if up > 0.0 {
+            self.plunge = p.vel.y;
+        }
         let air = self.air;
         self.fall = if up > 0.0 { p.vel.y } else { 0.0 };
         if up == 0.0 && fall < -2.5 {
             // atterra: le gambe incassano, e l'arma scende dopo
-            self.squash.v -= (-fall * 0.24).min(2.3);
-            self.heft.v.y -= (-fall * 0.16).min(1.5);
+            self.squash.v -= (-fall * 0.62).min(4.6);
+            self.lean.v.x -= (-fall * 0.34).min(2.8);
+            self.heft.v.y -= (-fall * 0.22).min(2.0);
+            self.crown.v.y -= (-fall * 0.18).min(1.6);
             steps.push((c.at, (-fall * 0.35).min(3.0)));
         }
         let aiming = p.aim || p.since_shot < 1.5 || k.press > 0.5 || work;
@@ -525,6 +534,12 @@ impl Gait {
         }
         if moving && self.brace < -4.0 && !self.halt {
             (self.halt, self.owed, self.haste) = (true, true, sp);
+            for f in &mut self.feet {
+                // il piede in volo cambia meta: riparte da dov'è, senza saltarci (se sta già arrivando, appoggia)
+                if f.air.is_some_and(|a| a.4 < 0.65) {
+                    f.air = Some((f.now.0, f.yaw, f.now.1, f.now.2, 0.0));
+                }
+            }
         }
         self.settle -= dt;
         let halt = self.halt;
@@ -618,7 +633,7 @@ impl Gait {
                     c.at + vow * long + root * (ahead + open)
                 } else if halt {
                     // davanti a dove il corpo si fermerà, largo: è lui che prende tutto il peso
-                    c.at + vow * 0.17 + root * (way * 0.24 + vec3(0.235 * side, 0.0, 0.0))
+                    c.at + (vow * 0.17).clamp_length_max(0.42) + root * (way * 0.24 + vec3(0.235 * side, 0.0, 0.0))
                 } else {
                     home_at
                 };
@@ -799,26 +814,30 @@ impl Gait {
             });
             let need = low[0].min(low[1]);
             let soft = |x: f32| if x > 0.03 { 0.0 } else { -(0.03 - x).powi(2) / (0.06 + 0.03 - x).max(0.06) * 1.0 };
-            hip_at.y += if need < 0.0 { need + soft(0.0) } else { soft(need) } * (1.0 - air * 2.0).max(0.0);
+            // oltre un certo punto non scende più: il piede rimasto lontano striscia
+            let drop = if need < 0.0 { need + soft(0.0) } else { soft(need) };
+            hip_at.y += drop.max(-0.20) * (1.0 - air * 2.0).max(0.0);
         }
         let hips = Transform::from_translation(hip_at).with_rotation(hip_rot);
         let bounce = hip_at.y - (seat(Limb::Hips).y - dip);
 
         // ---- gambe
-        let rise = span(p.vel.y, -3.0, 2.5);
+        let (rise, launch) = (span(self.plunge, -4.0, 1.5), span(self.plunge, 2.5, 5.6));
         let mut toes = [0.0; 2];
         let legs = [0, 1].map(|n| {
             let side = 1.0 - 2.0 * n as f32;
             let f = &mut self.feet[n];
-            // in aria: salendo si raccoglie un ginocchio, scendendo le gambe cercano terra; nello scatto restano dietro
-            let (a, b) = if side > 0.0 {
-                (vec3(0.17, 0.40, -0.26), vec3(0.22, 0.10, -0.18))
+            // in aria: si stacca con le gambe tese e le punte in giù, in cima raccoglie le ginocchia, poi le gambe cercano
+            // terra; nello scatto restano dietro
+            let [off, top, land] = if side > 0.0 {
+                [vec3(0.17, 0.07, 0.08), vec3(0.17, 0.36, -0.22), vec3(0.23, 0.07, -0.16)]
             } else {
-                (vec3(-0.19, 0.12, 0.34), vec3(-0.22, 0.03, 0.10))
+                [vec3(-0.18, 0.02, 0.26), vec3(-0.19, 0.17, 0.30), vec3(-0.23, 0.02, 0.12)]
             };
-            let fly = b.lerp(a, rise) - slow.with_y(0.0).clamp_length_max(9.0) * 0.045 * beat + Vec3::Y * ANKLE;
+            let fly = land.lerp(top, rise).lerp(off, launch) - slow.with_y(0.0).clamp_length_max(9.0) * 0.045 * beat
+                + Vec3::Y * ANKLE;
             let at = ankles[n].lerp(fly, air);
-            let tilt = f.now.1 * (1.0 - air) - mix(0.35, 0.75, rise) * air;
+            let tilt = f.now.1 * (1.0 - air) - (mix(0.12, 0.60, rise) + 0.35 * launch) * air;
             let yaw = wrap(f.yaw - c.yaw).clamp(-1.0, 1.0) * (1.0 - air) - 0.10 * side * air;
             if air > 0.3 {
                 let w = c.at + root * at;
@@ -846,13 +865,16 @@ impl Gait {
         let sway = side * 25.0 * go;
         let face = square + stance.twist + self.trail + wrench + self.hips * go * 0.30 * (1.0 - ready) + wrung
             - gait.chest[0] * 1.35 * full * steady * fw.signum()
-            + quirk(2) * (turnip * 1.5).sin() * 0.45;
+            + quirk(2) * (turnip * 1.5).sin() * 0.45
+            // la spalla sinistra va indietro con la mano che cerca nella cintura
+            + moves.belt * 0.24
+            + moves.heave.y;
         let bend = tilt(gait.chest[1] + 0.02, gait.chest[2]) * steady;
         // il peso piega il busto nel verso in cui va il corpo, da qualunque parte guardi; il resto segue lo sguardo
         let weigh = turn(
             0.0,
             bend.x + lean.x + flinch.y - 0.10 * hurt,
-            bend.y + lean.y - flinch.x + 0.055 * shift + 0.10 * give * sore + 0.05 * hurt * sore,
+            bend.y + lean.y - flinch.x + 0.055 * shift + 0.10 * give * sore + 0.05 * hurt * sore + 0.13 * moves.belt + moves.heave.z,
         );
         let chest_rot = weigh
             * turn(
@@ -861,7 +883,12 @@ impl Gait {
                 0.045 * rest - 0.02 + c.pitch * NOD + kick * 0.060 - stance.bow - beat * 0.22 - duck * 1.1 + squash * 0.75
                     - 0.07 * hurt
                     + breath * 0.016 * rest * (1.0 + hurt)
-                    - quirk(0) * 0.05,
+                    - quirk(0) * 0.05
+                    // chi ricarica si china sull'arma
+                    - moves.look * 0.11
+                    - moves.heave.x
+                    // salendo si inarca, cadendo si prepara
+                    + air * mix(-0.14, 0.13, span(p.vel.y, -5.0, 5.0)),
                 quirk(1) * (now * 17.0).sin() * 0.05,
             );
         let mid_rot = hip_rot.slerp(chest_rot, 0.5);
@@ -884,8 +911,9 @@ impl Gait {
         // le braccia libere: quanto è avanti la destra, come in chi cammina davvero
         let loose = [0.0, 0.5].map(|half| human::hand(phase + half, trot).map(|x| x * (ARM.0 + ARM.1)));
         let swing = (loose[0][2] - 0.04) * 4.0 * go;
+        // per ricaricare l'arma torna davanti al petto, dovunque si guardi
         let aim =
-            Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch + kick * 0.09) * Quat::from_rotation_z(lag.z);
+            Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch * (1.0 - 0.65 * moves.look) + kick * 0.09) * Quat::from_rotation_z(lag.z);
         let mut gun = if blade {
             // la impugna in fondo, con la destra: è lei che decide dove sta l'arma
             let r = chest.rotation * turn(stance.turn, stance.lift, 0.0) * Quat::from_rotation_x(-FRAC_PI_2);
@@ -1011,6 +1039,23 @@ impl Gait {
             (upper, fore, Transform::from_translation(end).with_rotation(targets[i].rotation))
         });
 
+        // ogni strappo, spinta o tamburo sbattuto passa dalle braccia al busto: quello che la mano accelera, il corpo lo paga
+        // conta solo il gesto, non dove il busto porta le mani: se no si rincorrono
+        let gripped = grip[1].translation.lerp(moves.left.0.translation, moves.left.1);
+        let near = vec3(0.12, 0.30, -0.45);
+        let now_at = [grip[0].translation, gripped].map(|p| near + moves.gun.transform_point(p));
+        let felt = self.wrists.map(|w| [0, 1].map(|n| (now_at[n] - w[n].0) / dt));
+        if let (Some(v), Some(w)) = (felt, self.wrists) {
+            for n in 0..2 {
+                let kg = if n == 0 { 0.034 } else { 0.026 };
+                let force = (w[n].1 - v[n]).clamp_length_max(3.0) * kg * (work as i32 as f32) * (1.0 - 0.5 * go);
+                let turn = (now_at[n] - vec3(0.0, 0.30, 0.0)).cross(force) * 14.0;
+                self.twist.v += turn.y * 1.4;
+                self.lean.v += vec2(turn.x, turn.z);
+                self.pelvis.v += force * 1.6;
+            }
+        }
+        self.wrists = Some([0, 1].map(|n| (now_at[n], felt.map_or(Vec3::ZERO, |v| v[n]))));
         let elbows = arms.map(|(u, f, _)| Transform::from_translation(f.translation).with_rotation(u.rotation.slerp(f.rotation, 0.5)));
 
         // ---- a terra, o mentre si rialza: la posa di prima è solo quella a cui tornare
@@ -1281,6 +1326,17 @@ mod tests {
                     w.players[0].hp = 0.0;
                     w.floor_him(0, vec3(0.5, 0.0, 2.6));
                 }
+            } else if clip == 5 {
+                // salto da fermo, salto in corsa, colpo d'ala
+                i.jump = f == 40 || f == 200;
+                i.mv = if (130..330).contains(&f) { Vec2::Y } else { Vec2::ZERO };
+                i.sprint = (150..240).contains(&f);
+                i.dash = f == 290;
+            } else if clip == 3 || clip == 4 {
+                // ricarica, da fermo: 3 la Caldaia, 4 il Punzone
+                i.arm = if clip == 3 { Arm::Boiler } else { Arm::Punch };
+                i.fire = if clip == 3 { (20..90).contains(&f) } else { f < 110 && f % 22 == 0 };
+                i.reload = f == 130;
             } else {
                 i.fire = (50..66).contains(&f) || (100..150).contains(&f);
                 let blow = [(190, vec3(0.0, 0.0, 1.2), 8.0), (225, vec3(-1.8, 0.0, 0.3), 16.0)];

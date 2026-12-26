@@ -41,11 +41,11 @@ pub struct Bones {
 /// Oltre questa spinta, in m/s, i piedi non tengono più.
 pub const TOPPLE: f32 = 6.2;
 /// Quanto dura il rialzarsi, e per quanto dopo un'altra botta non lo butta giù di nuovo.
-pub const RISE: f32 = 1.45;
+pub const RISE: f32 = 1.35;
 const GRACE: f32 = 1.6;
 /// A terra ci resta almeno questo; oltre `LONG` si rialza anche se sta ancora rotolando.
 const SHORT: f32 = 0.80;
-const LONG: f32 = 1.7;
+const LONG: f32 = 1.5;
 
 pub struct Limp {
     parts: Vec<(RigidBodyHandle, ImpulseJointHandle)>,
