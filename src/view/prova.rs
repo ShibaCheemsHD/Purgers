@@ -1796,7 +1796,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 // 15 = Raschiatoio, 16 = i tre gesti dei miracoli, 17 = le due ricariche, 18 = corsa, salto e colpo d'ala,
                 // 19 = il Raschiatoio come lo vede chi gioca
                 if clip >= 15 {
-                    let o = [vec3(-3.4, 0.35, -2.9), vec3(-2.6, 0.2, -3.5), vec3(-1.7, 0.30, -2.7), vec3(4.8, 0.1, -1.0)];
+                    let o = [vec3(-3.4, 0.35, -2.9), vec3(1.9, 0.25, -3.8), vec3(-1.7, 0.30, -2.7), vec3(4.8, 0.1, -1.0)];
                     let o = o[(clip - 15).min(3)];
                     l.fixed = (clip < 19).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
                     (jump, dash, halo, heavy) = (false, false, false, false);
