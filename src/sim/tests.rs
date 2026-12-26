@@ -1115,6 +1115,8 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
     steps(&mut w, Input { dash: true, ..go }, 1);
     steps(&mut w, go, 40);
     let far = w.players[0].pos.x;
+    // senza fiato non si scatta
+    w.players[0].kit.breath = arms::WING * 0.5;
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..40)
         .map(|_| {
@@ -1123,7 +1125,7 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
         })
         .fold(0.0, f32::max);
     println!("ALA: {far:.1} m di lato, secondo colpo subito dopo {y:.2} m");
-    assert!((4.0..9.0).contains(&far) && y < 0.1, "la carica è una sola");
+    assert!((4.0..9.0).contains(&far) && y < 0.1, "senza fiato non si scatta");
     steps(&mut w, inp, 240);
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..60)

@@ -2093,12 +2093,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let mut near = foes.iter().copied().min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
             arm = Arm::KIT[nest().min(2)];
             if arm == Arm::Scraper {
-                // spinge nel mucchio, lancia il rotolo, tre colpi in catena, e da capo
-                let beat = f % 170;
-                fire = if beat < 100 { beat > 2 } else { beat > 118 && beat % 15 < 3 };
-                mv = if f > 20 { Vec2::Y } else { Vec2::ZERO };
+                // prima una raffica di colpi leggeri, poi la carica nel mucchio finché dura il fiato
+                let beat = f % 400;
+                fire = (30..170).contains(&beat);
+                heavy = beat > 176;
+                mv = if fire { Vec2::Y } else { Vec2::ZERO };
                 let close: Vec<Vec3> = foes.iter().copied().filter(|c| c.distance(p) < 12.0).collect();
-                if beat < 118 && !close.is_empty() {
+                if heavy && !close.is_empty() {
                     near = Some(close.iter().sum::<Vec3>() / close.len() as f32);
                 }
             } else {
