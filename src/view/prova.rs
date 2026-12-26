@@ -283,7 +283,7 @@ pub fn from_args() -> Option<Script> {
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
         "paesaggio" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
-            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 312 + 12 * k).collect()
+            (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
         }
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -992,7 +992,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         "paesaggio" => {
             let day = super::day::Day::roll(zone.seed);
             let to = day.cast().to;
-            let mother = vec3(day.mother().cos(), 0.0, day.mother().sin());
+            let mother = (v.sim.nests[0].at - on(v, zone.land)).with_y(0.0).normalize();
             let room = |v: &View, n: usize, k: usize| v.sim.nests[n].at + place(&v.sim, n, k);
             // filmando si resta in un punto solo, scelto con `--nido`, e lo sguardo scorre piano
             let stay = film().is_some();
@@ -1009,10 +1009,24 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 4 => (room(v, 1, 0) + to.with_y(0.0) * 12.0, 2.6, -to.with_y(0.05)),
                 5 => (room(v, 2, 0) + mother * -10.0, 2.6, mother.with_y(0.05)),
                 6 => (on(v, zone.lift) - mother * 40.0, 34.0, mother.with_y(-0.18)),
+                // un'orda che arriva dalla nebbia: serve a vedere da quanto lontano si legge
+                8 => (on(v, zone.land) + mother.cross(Vec3::Y) * 22.0, 2.4, mother.with_y(0.02)),
                 _ => (on(v, zone.lift) - to.with_y(0.0) * 16.0, 2.6, to.with_y(0.0).cross(Vec3::Y).with_y(0.05)),
             };
             v.sim.players[0].hp = 100.0;
-            let turn = if stay { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
+            if nest() == 8 && f == 300 {
+                for k in 0..30 {
+                    let (far, side) = (20.0 + 1.7 * k as f32, (k * 7 % 11) as f32 * 3.4 - 17.0);
+                    let at = v.sim.soil.on(at + mother * far + mother.cross(Vec3::Y) * side);
+                    if k % 3 == 0 {
+                        v.sim.spawn_flayed(at, 0.0, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(at, 0.0, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            let turn = if stay && k != 8 { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
             let dir = Quat::from_rotation_y(-turn) * dir;
             if f % 12 == 1 && f > 300 {
                 // chi gioca sta davanti, di lato: dà la misura di quello che c'è intorno

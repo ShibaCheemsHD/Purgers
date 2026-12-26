@@ -85,7 +85,7 @@ pub struct Laid {
     stale: Vec<usize>,
 }
 /// Oltre questi metri dal centro di una zona di terreno resta solo il colore della nebbia.
-const FOG: f32 = 240.0;
+const FOG: f32 = 170.0;
 /// Zone rifatte al massimo in un fotogramma mentre qualcosa scava.
 const PLOTS: usize = 3;
 
