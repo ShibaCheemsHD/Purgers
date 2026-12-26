@@ -608,8 +608,9 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
             let t = p.since + early;
             let burst = span(t, 0.0, 0.05) * (1.0 - span(t, 0.10, 0.34));
             Stance {
-                at: vec3(-0.05, 0.19 + 0.05 * burst, -0.63 - 0.13 * burst),
-                yaw: 0.80 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
+                at: vec3(0.02, 0.19 + 0.05 * burst, -0.64 - 0.12 * burst),
+                // un poco a destra: da dietro il corpo la coprirebbe tutta
+                yaw: 0.62 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
                 lift: -0.30 + (p.t * 61.0).sin() * 0.008,
                 roll: 0.0,
                 twist: -0.80 + 0.24 * burst,
