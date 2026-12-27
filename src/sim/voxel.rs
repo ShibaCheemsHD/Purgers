@@ -74,6 +74,8 @@ pub mod mat {
     pub const WATER: u8 = 65;
     pub const ASH: u8 = 66;
     pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
+    pub const BEAM: u8 = 68; // travi e assi lunghe: si vedono come legno, ma attraversano una stanza
+    pub const ASHLAR: u8 = 69; // conci squadrati: archi e pilastri di pietra
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

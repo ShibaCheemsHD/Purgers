@@ -2675,7 +2675,8 @@ fn vedi_strade() {
 #[ignore]
 fn vedi_avamposti() {
     std::fs::create_dir_all("/tmp/forme").unwrap();
-    for (spot, _) in outpost::MIX {
+    let only = scape::Biome::ALL.into_iter().flat_map(places::Place::of).map(outpost::Spot::Only);
+    for spot in only {
         for (k, (_, _, g)) in spot.build(0).into_iter().enumerate() {
             const N: usize = 420;
             let size = g.dims.as_vec3() * g.size;
@@ -2711,11 +2712,80 @@ fn vedi_avamposti() {
     }
 }
 
+/// Dalle porte di case, chiesa e luoghi si entra davvero.
+#[test]
+fn si_entra_dalle_porte() {
+    use flora::Kind::*;
+    let grave = places::Place::Graves.build(0).swap_remove(0).2;
+    let all = [House(0), House(1), House(2), House(4), Church, Belfry, Farm].map(|k| (format!("{k:?}"), k.grid(0), k.plot()));
+    for (name, g, (wide, deep)) in all.into_iter().chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
+        let mut w = World::new(1);
+        w.clear();
+        w.add(Vec3::ZERO, 0.0, g);
+        w.lay();
+        // la porta delle case sta un po' di lato
+        let x = if name.starts_with("House") || name == "Farm" { -(if name == "Farm" { 16.0 } else { wide }) * 0.16 } else { 0.0 };
+        w.players[0].pos = vec3(x, 0.05, deep * 0.5 + 1.5);
+        (0..240).for_each(|_| w.step(&[Input { mv: Vec2::Y, ..Default::default() }]));
+        let z = w.players[0].pos.z;
+        assert!(z < deep * 0.5 - 1.4, "{name}: resta fuori, a {z}");
+    }
+}
+
+/// La scala del mulino si sale a piedi, dalla porta al ballatoio.
+#[test]
+fn si_sale_sul_mulino() {
+    let mut w = World::new(1);
+    w.clear();
+    let g = places::Place::Mill.build(0).swap_remove(0).2;
+    let foot = (g.origin + g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    w.add(-foot, 0.0, g);
+    w.lay();
+    w.players[0].pos = vec3(0.0, 0.05, -6.5);
+    let goal = |k: i32| {
+        // dentro, poi in tondo lungo il muro, poi fuori dalla porta di sopra
+        let a = -PI * 0.5 + 0.35 + 0.12 * (k - 1) as f32;
+        match k {
+            0 => vec3(0.0, 0.0, -3.0),
+            1..=46 => vec3(a.cos(), 0.0, a.sin()) * 2.85,
+            _ => vec3(0.0, 0.0, -4.6),
+        }
+    };
+    let mut k = 0;
+    for _ in 0..1500 {
+        let p = w.players[0].pos;
+        let d = (goal(k) - p).with_y(0.0);
+        if d.length() < 0.35 {
+            k += 1;
+            if k == 48 {
+                break;
+            }
+        }
+        let yaw = (-d.x).atan2(-d.z);
+        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+    }
+    let p = w.players[0].pos;
+    assert!(k == 48 && p.y > 6.0, "si ferma alla tappa {k}, in {p}");
+}
+
+#[test]
+#[ignore]
+fn conta_luoghi() {
+    for p in scape::Biome::ALL.into_iter().flat_map(places::Place::of) {
+        for (k, (_, _, g)) in p.build(0).into_iter().enumerate() {
+            let mut n = std::collections::BTreeMap::new();
+            g.solid().for_each(|i| *n.entry(g.cells[i]).or_insert(0) += 1);
+            println!("{p:?} {k}: {} {:?} {n:?}", g.dims, g.origin);
+        }
+    }
+}
+
 /// I punti di interesse: ogni struttura è un pezzo solo e resta in piedi, anche su terreno mosso.
 #[test]
 fn avamposti_reggono() {
     let mut bad = vec![];
-    for (spot, n) in outpost::MIX {
+    let only = scape::Biome::ALL.into_iter().flat_map(places::Place::of).map(|p| (outpost::Spot::Only(p), 1));
+    for (spot, n) in outpost::MIX.into_iter().chain(only) {
         for k in 0..if spot == outpost::Spot::Yard(0) { n } else { 1 } {
             let spot = if let outpost::Spot::Yard(_) = spot { outpost::Spot::Yard(k) } else { spot };
             let mut w = World::new(1);

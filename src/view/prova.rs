@@ -27,10 +27,11 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 17] = [
+const GAME: [&str; 18] = [
     "grano",
     "confine",
     "biomi",
+    "luoghi",
     "arredi",
     "avamposti",
     "paesaggio",
@@ -417,6 +418,11 @@ pub fn from_args() -> Option<Script> {
         "biomi" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
+        }
+        // i tre luoghi che ha solo il bioma scelto, girandoci attorno
+        "luoghi" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..12).filter(|k| one.is_none_or(|n| n == k / 4)).map(|k| 330 + 20 * k).collect()
         }
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
@@ -1241,6 +1247,39 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 p.gloom = 0.0;
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
+        }
+        "luoghi" => {
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            // in un filmato ogni luogo dura `TOUR` fotogrammi, se no quattro lati fermi
+            const TOUR: u32 = 270;
+            let on_film = film().is_some();
+            let (k, t) = if on_film {
+                (f.saturating_sub(300) / TOUR, f.saturating_sub(300) % TOUR)
+            } else {
+                (f.saturating_sub(311) / 80, f.saturating_sub(311) / 20 % 4 * TOUR)
+            };
+            let k = nest_or(k as usize) % 3;
+            let all = zone.yards.iter().filter_map(|y| if let outpost::Spot::Only(p) = y.2 { Some((y.0, y.1, p)) } else { None });
+            let (at, turn, place) = all.clone().nth(k).unwrap();
+            let (c, q) = (on(v, at), Quat::from_rotation_y(turn));
+            let front = |x: f32, z: f32| c + q * vec3(x, 0.0, z);
+            let first = if on_film { t == 0 } else { (f + 80 - 311) % 80 == 0 } || f == 301;
+            if first {
+                let yard = place.yard();
+                let p = &mut v.sim.players[0];
+                let to = v.sim.soil.on(front(yard.x + 2.0, yard.y));
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (to, to, false, Vec3::ZERO, turn);
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                let n = v.sim.shift.as_ref().map_or(0, |s| s.camps.len());
+                v.sim.shift.as_mut().unwrap().camps = vec![true; n];
+            }
+            let (high, far) = place.view();
+            let a = if on_film { -0.75 + 1.35 * t as f32 / TOUR as f32 } else { t as f32 / TOUR as f32 * 1.57 + 0.5 };
+            let eye = v.sim.soil.on(front(a.sin() * far, a.cos() * far)) + Vec3::Y * (2.4 + high * 0.35);
+            l.fixed = Some((Transform::from_translation(eye).looking_at(c + Vec3::Y * high, Vec3::Y), 1.1));
         }
         "grano" => {
             if v.sim.players[0].drop && f < 300 {
