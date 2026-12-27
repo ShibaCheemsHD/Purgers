@@ -1846,6 +1846,12 @@ impl World {
         }
     }
 
+    /// Una cava dalle pareti a picco, per le prove.
+    pub fn quarry(&mut self, at: Vec2, r: f32, deep: f32) {
+        self.soil.dig(&[soil::Dig::Room { at, r, deep }], |_| true);
+        self.lay();
+    }
+
     /// Un colpo solo su una struttura, da test e prove automatiche.
     pub fn strike(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot) {
         let mut out = Out::default();

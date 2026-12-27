@@ -334,6 +334,8 @@ pub fn from_args() -> Option<Script> {
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
         "bomba" => (120..740).step_by(spaced(4)).collect(),
+        // chi gioca sta in alto e lo raggiungono: `--nido 0` una casa, 1 una parete di terra, 2 un albero, 3 una chiesa
+        "scala" => (20..900).step_by(spaced(5)).collect(),
         "sterminio" => vec![40, 100, 160, 220, 280, 340],
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
@@ -496,6 +498,14 @@ pub fn plugin(app: &mut App) {
                     v.enter(sim);
                     v.warm = super::warm();
                     l.yaw = a;
+                }
+                "scala" => {
+                    let (sim, eye) = heights(nest());
+                    let p = sim.players[0].pos;
+                    l.orda_way = Some(eye);
+                    l.yaw = (p.x - eye.x).atan2(p.z - eye.z) + std::f32::consts::PI;
+                    v.enter(sim);
+                    v.warm = super::warm();
                 }
                 "scorticato" | "giro" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
                 "tremolio" => {
@@ -2235,6 +2245,29 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
         }
+        "scala" => {
+            let eye = l.orda_way.unwrap_or_default();
+            let spot = *l.eye.get_or_insert(v.sim.players[0].pos);
+            v.sim.calm = 9.0;
+            let me = &mut v.sim.players[0];
+            (me.hp, me.kit.endless) = (me.hp.max(40.0), true);
+            // resta lassù: se lo spingono di sotto si rimette al suo posto
+            if me.pos.distance(spot) > 1.2 {
+                (me.pos, me.vel) = (spot, Vec3::ZERO);
+            }
+            let p = me.pos;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(p - Vec3::Y * (p.y - eye.y).max(2.0) * 0.45, Vec3::Y), 1.0));
+            let foes = v.sim.pack.iter().map(|e| (e.center(), e.grip.wall())).chain(v.sim.fleas.iter().map(|e| (e.center(), false)));
+            // prima li lascia salire, poi stacca dalla parete chi è più vicino
+            let near = foes.filter(|q| f > 420 && (q.1 || q.0.distance(p) < 4.0)).map(|q| q.0);
+            arm = Arm::Boiler;
+            target = p + (eye - p).with_y(0.0).normalize_or(Vec3::X) * 9.0 - Vec3::Y * 3.0;
+            if let Some(q) = near.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))) {
+                target = l.orda.unwrap_or(q).lerp(q, 0.12);
+                l.orda = Some(target);
+                fire = target.distance(q) < 1.2;
+            }
+        }
         "otre" => {
             let p = v.sim.players[0].pos;
             let ahead = Quat::from_rotation_y(v.sim.players[0].yaw) * Vec3::NEG_Z;
@@ -2547,6 +2580,82 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
 }
 
 /// Cosa ha deciso ognuno, con il punto dello schermo in cui sta: serve a scriverlo sopra un filmato di prova.
+/// Un mondo con chi gioca in cima a qualcosa e un branco che parte da sotto; e da dove guardarlo.
+fn heights(which: usize) -> (Sim, Vec3) {
+    use crate::sim::flora::Kind;
+    use crate::sim::mind::Mind;
+    let zone = zone();
+    let plan = zone.plan();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let foul = |p: Vec2| zone.nests.iter().map(|n| n.at.distance(p)).fold(f32::MAX, f32::min);
+    let good = |k: Kind| match which {
+        0 => matches!(k, Kind::House(n) if n % 7 < 3),
+        1 => matches!(k, Kind::Bale),
+        2 => matches!(k, Kind::Elder | Kind::Beech),
+        _ => matches!(k, Kind::Church),
+    };
+    let far = plan.items.iter().filter(|i| good(i.kind) && gloom::depth(i.at) < -70.0);
+    let mut far: Vec<Vec2> = far.map(|i| i.at).collect();
+    far.sort_by(|a, b| foul(*b).min(150.0).total_cmp(&foul(*a).min(150.0)));
+    let mut sim = Sim::shift(zone, 1, &stop).unwrap();
+    if let Some(s) = &mut sim.shift {
+        (s.next, s.camps) = (1.0e9, vec![true; s.camps.len()]);
+    }
+    let round = |k: usize| Quat::from_rotation_y(k as f32 * 0.2618) * Vec3::X;
+    // il posto più alto della struttura dove si sta in piedi, e il lato da cui si vede tutta
+    let scout = |c: Vec2| {
+        let mid = vec3(c.x, 0.0, c.y);
+        let mut top = sim.soil.on(mid);
+        for i in 0..30 * 30 {
+            let q = mid + vec3((i % 30) as f32 - 15.0, 0.0, (i / 30) as f32 - 15.0) * 0.4;
+            let g = sim.soil.at(q);
+            let y = sim.props.near(q, 0.3).filter_map(|p| p.floor(q.with_y(g), 0.3, 0.0, 40.0)).fold(g, f32::max);
+            if y > top.y + 0.3 {
+                top = q.with_y(y);
+            }
+        }
+        let tall = top.y - sim.soil.at(top);
+        let back = 9.0 + tall * 1.1;
+        let see = |k: usize| {
+            let eye = sim.soil.on(top + round(k) * back) + Vec3::Y * (1.8 + tall * 0.30);
+            let clear = |to: Vec3| (sim.raycast(eye, (to - eye).normalize(), eye.distance(to)).0 / eye.distance(to)).min(1.0);
+            let mut all = clear(top + Vec3::Y * 1.2) * 3.0;
+            for h in 1..4 {
+                all += clear(top.with_y(top.y - tall * 0.2 * h as f32) + round(k) * 4.5);
+            }
+            (all, eye)
+        };
+        let best = (0..24).map(see).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        (best.0, top, best.1)
+    };
+    let (_, top, eye) = far.iter().take(24).map(|c| scout(*c)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("una struttura");
+    let (mut top, mut eye) = (top, eye);
+    if which == 1 {
+        let c = vec2(top.x, top.z);
+        sim.quarry(c, 11.0, 8.5);
+        let d = round(3);
+        top = sim.soil.on(vec3(c.x, 0.0, c.y) - d * 15.5);
+        eye = sim.soil.on(vec3(c.x, 0.0, c.y) + d * 5.0) + Vec3::Y * 3.6;
+    }
+    (sim.pack, sim.fleas) = (vec![], vec![]);
+    let d = (eye - top).with_y(0.0).normalize();
+    for k in 0..36 {
+        let a = (k as f32 * 0.618).fract() * 2.0 - 1.0;
+        let r = if which == 1 { 9.0 } else { top.distance(eye) * 0.9 } + (k % 6) as f32 * 1.3;
+        let at = sim.soil.on(top + Quat::from_rotation_y(a * 1.3) * d * r);
+        if k < 9 {
+            sim.spawn_flayed(at, 0.0, Mode::Fight);
+            sim.pack.last_mut().unwrap().mind = Mind::sent();
+        } else {
+            let i = sim.spawn_flea(at, 0.0, Mode::Fight);
+            sim.fleas[i].mind = Mind::sent();
+        }
+    }
+    let p = &mut sim.players[0];
+    (p.pos, p.prev, p.drop, p.vel) = (top, top, false, Vec3::ZERO);
+    println!("SCALA chi gioca in {top}, occhio in {eye}");
+    (sim, eye)
+}
 fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), With<super::Cam>>) {
     use crate::sim::mind::{Mind, Mood, Plan};
     use crate::sim::{flayed, flea, hoarder};

@@ -558,7 +558,8 @@ impl Flayed {
         self.bits[b.id()].as_ref().map(|p| &p.body)
     }
     pub fn center(&self) -> Vec3 {
-        self.pos + self.grip.show * Vec3::Y * self.y
+        let high = self.y.min(TALL);
+        self.pos + self.grip.n * (self.y - high) + self.grip.show * Vec3::Y * high
     }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
@@ -578,7 +579,7 @@ impl Flayed {
     pub(super) fn leaping(&self) -> bool {
         matches!(self.act, Act::Coil | Act::Leap { .. })
     }
-    fn airborne(&self) -> bool {
+    pub fn airborne(&self) -> bool {
         matches!(self.act, Act::Leap { .. } | Act::Toss(_))
     }
     fn set(&mut self, a: Act) {
@@ -1576,14 +1577,15 @@ impl Flayed {
         if !self.grip.on {
             return;
         }
-        let c = self.pos + self.grip.n * self.y;
+        let high = self.y.min(TALL);
+        let foot = self.pos + self.grip.n * (self.y - high);
         if !self.airborne() {
             self.vel = flat(self.grip.lay * self.vel);
             self.y_v = self.y_v.min(0.0);
         }
         self.grip.free(&mut self.yaw);
-        self.pos = c.with_y(walls.ground(c));
-        self.y = c.y - self.pos.y;
+        self.pos = foot.with_y(walls.ground(foot));
+        self.y = foot.y - self.pos.y + high;
     }
     /// Contro una parete: ci pianta gli spuntoni, se è da quella parte che deve andare.
     fn climbs(&mut self, goal: Vec3, foot: Vec3, dir: Vec3, push: Vec3, solid: usize, walls: &dyn WallProbe) -> bool {

@@ -184,10 +184,16 @@ impl Grip {
                 self.lost += dt;
             }
         }
+        let ground = walls.ground(*at);
+        if at.y + (self.n.y * r * 1.3).min(0.25) < ground {
+            // le fondamenta non sono una parete, e a testa in giù ci vuole spazio sotto: mai sotto terra
+            at.y = ground;
+            return Hold::Ground;
+        }
         if self.lost > 0.30 {
             return Hold::Lost;
         }
-        let level = self.n.y > 0.78 && self.t > 0.5 && (at.y - walls.ground(*at)).abs() < 0.22;
+        let level = self.n.y > 0.78 && self.t > 0.5 && at.y - ground < 0.22;
         if level { Hold::Ground } else { Hold::Kept }
     }
 

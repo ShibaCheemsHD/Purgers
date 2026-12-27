@@ -335,7 +335,8 @@ impl Flea {
         self.grip.show * Vec3::Y
     }
     fn root(&self) -> Vec3 {
-        self.pos + self.up() * (self.y + self.high)
+        // il salto va lungo la superficie da cui è partita, il corpo si raddrizza per conto suo
+        self.pos + self.grip.n * self.y + self.up() * self.high
     }
     pub fn has_leg(&self, k: usize) -> bool {
         self.bits[Bit::Shin(k).id()].is_some()
@@ -909,14 +910,14 @@ impl Flea {
         if !self.grip.on {
             return;
         }
-        let c = self.pos + self.grip.n * (self.y + self.high);
+        let foot = self.pos + self.grip.n * self.y;
         let v = self.grip.lay * (self.vel + Vec3::Y * self.y_v);
         if self.airborne() && !matches!(self.act, Act::Tumble(_)) {
             (self.vel, self.y_v) = (flat(v), v.y);
         }
         self.grip.free(&mut self.yaw);
-        self.pos = c.with_y(walls.ground(c));
-        self.y = (c.y - self.high - self.pos.y).max(0.02);
+        self.pos = foot.with_y(walls.ground(foot));
+        self.y = (foot.y - self.pos.y).max(0.02);
         if !self.airborne() {
             (self.vel, self.y_v) = (Vec3::ZERO, 0.0);
             self.set(Act::Hop { bite: false });
