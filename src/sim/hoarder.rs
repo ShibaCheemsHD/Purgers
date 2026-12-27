@@ -486,6 +486,24 @@ pub struct Hoarder {
 }
 
 impl Hoarder {
+    /// Ciò che ha sotto i piedi si è spostato: si sposta anche lui, con tutto quello che porta.
+    pub fn ferry(&mut self, d: &Pose, yaw: f32) {
+        self.pos = d.transform_point(self.pos);
+        self.yaw += yaw;
+        self.trail.iter_mut().for_each(|t| *t += yaw);
+        for h in &mut self.hands {
+            (h.at, h.from) = (d.transform_point(h.at), d.transform_point(h.from));
+        }
+        self.bits.iter_mut().flatten().for_each(|b| b.body.pose = *d * b.body.pose);
+        self.slabs.iter_mut().flatten().for_each(|s| s.body.pose = *d * s.body.pose);
+        if let Some(h) = &mut self.held {
+            (h.2, h.3.body.pose) = (*d * h.2, *d * h.3.body.pose);
+        }
+        if let Some(l) = &mut self.loot {
+            l.1 = d.transform_point(l.1);
+        }
+        self.mind.ferry(d);
+    }
     /// Lo sposta di colpo in un altro posto, braccia comprese. Restituisce dov'era.
     pub fn warp(&mut self, to: Vec3) -> Vec3 {
         let was = std::mem::replace(&mut self.pos, to);

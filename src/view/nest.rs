@@ -218,7 +218,7 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
     let tube = if mine.is_empty() { 0.0 } else { cord(nest, mine, q + vec2(n.at.x, n.at.z)) };
     if v <= 0.0 && tube <= 0.0 {
-        return (soil.on(n.at + vec3(q.x, 0.0, q.y)) - Vec3::Y * 0.03, 0.0, 0.5, -0.03);
+        return (soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) - Vec3::Y * 0.03, 0.0, 0.5, -0.03);
     }
     // bolle e colate
     let lump = noise(q * 1.6, 3) * 0.6 + noise(q * 4.1, 4) * 0.4;
@@ -226,14 +226,14 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     let bent = q + vec2(noise(q * 1.3, 7), noise(q * 1.3, 8)) * 0.9;
     let vein = ((ridge(bent * 0.75, 5) - 0.90) / 0.09).clamp(0.0, 1.0) * ((v - 0.35) * 3.0).clamp(0.0, 1.0);
     // sulle pareti ne sale appena un orlo
-    let steep = soil.slope(n.at + vec3(q.x, 0.0, q.y)).length();
+    let steep = soil.bare_slope(n.at + vec3(q.x, 0.0, q.y)).length();
     let v = v * (1.0 - (steep - 0.9) / 0.9).clamp(0.0, 1.0);
     // il bordo dello sporco è dove finisce lo sporco: niente chiazzette che spuntano da uno strato sottile
     let mut h = v * (0.07 + 0.26 * lump) - 0.030 * (1.0 - (v * 6.0).min(1.0)) - vein * 0.025 * v.min(0.5);
     // l'arteria sta sopra a tutto, tonda
     let round = tube * tube * (3.0 - 2.0 * tube);
     h += round * (0.24 + 0.05 * lump);
-    let at = soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h.max(-0.05);
+    let at = soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h.max(-0.05);
     (at, (vein * 0.9).max(((tube - 0.12) * 2.4).clamp(0.0, 0.95)), 0.30 + 0.35 * lump + 0.2 * round, h)
 }
 
@@ -260,7 +260,7 @@ fn tile(nest: &Nest, mine: &[u8], soil: &Soil, k: usize) -> Option<Mesh> {
             let g = |x: f32, y: f32| n.washed((i.x + x) as i32, (i.y + y) as i32) as i32 as f32;
             let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
             let h = if v > 0.4 { 0.018 } else { -0.01 };
-            (soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
+            (soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
         })
     };
     let floor = if any(&|x, z| n.washed(x, z)) { floor() } else { None };
@@ -437,6 +437,12 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
             let at = l.center() - l.gaze() * 0.35 * l.size;
             out.push((at, 9.0, 0.42 * beat * l.size, Color::srgb(1.0, 0.42, 0.16)));
         }
+    }
+    if let Some(h) = &sim.soil.hulk {
+        out.extend(h.lamps().into_iter().enumerate().map(|(k, (at, far, power, tone))| {
+            let beat = 0.82 + 0.18 * (t * 1.4 + k as f32 * 1.7).sin();
+            (at, far, power * beat, Color::srgb_from_array(tone))
+        }));
     }
     out
 }

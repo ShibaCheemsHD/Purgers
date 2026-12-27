@@ -57,11 +57,11 @@ struct Vert {
     /// Quanto è rotto qui, 0..1: lo shader ci mette la grana della frattura.
     torn: f32,
 }
-struct Paint {
+pub(super) struct Paint {
     /// Pienezza attorno: 0.5 in piano, meno sugli spigoli, di più negli incavi.
-    occl: f32,
+    pub occl: f32,
     /// Quanto conta ogni materiale qui attorno.
-    mats: [(u8, f32); 4],
+    pub mats: [(u8, f32); 4],
 }
 
 /// Materie lavorate: da intere hanno spigoli vivi.
@@ -761,7 +761,7 @@ impl Fan {
 fn corner(k: usize) -> IVec3 {
     IVec3::new(k as i32 & 1, k as i32 >> 1 & 1, k as i32 >> 2)
 }
-const EDGES: [(usize, usize); 12] =
+pub(super) const EDGES: [(usize, usize); 12] =
     [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
 
 /// `q` è l'angolo comune agli otto cubetti. Vicino conto tutto; lontano solo qualche punto per gli incavi larghi.
@@ -837,7 +837,7 @@ fn blend(g: &Grid, b: IVec3) -> [(u8, f32); 4] {
 }
 
 /// I tre materiali comuni a una faccia, in ordine di numero così le facce vicine concordano.
-fn strongest(v: &[&Paint; 4]) -> [u8; 3] {
+pub(super) fn strongest(v: &[&Paint; 4]) -> [u8; 3] {
     let mut sum: Vec<(u8, f32)> = vec![];
     for (m, w) in v.iter().flat_map(|v| v.mats).filter(|x| x.0 != 0) {
         match sum.iter_mut().find(|s| s.0 == m) {
@@ -926,9 +926,9 @@ fn rough(soil: &Soil, zone: usize) -> Option<Mesh> {
     let from = corner_of(zone);
     let mut b = Buf::default();
     for k in 0..(n + 1) * (n + 1) {
-        let p = soil.on(vec3(from.x + (k % (n + 1)) as f32 * STEP, 0.0, from.y + (k / (n + 1)) as f32 * STEP));
+        let p = soil.bare_on(vec3(from.x + (k % (n + 1)) as f32 * STEP, 0.0, from.y + (k / (n + 1)) as f32 * STEP));
         let e = STEP * 0.5;
-        let d = |a: Vec3| (soil.at(p + a * e) - soil.at(p - a * e)) / STEP;
+        let d = |a: Vec3| (soil.bare(p + a * e) - soil.bare(p - a * e)) / STEP;
         let slope = vec3(d(Vec3::X), 0.0, d(Vec3::Z));
         let wall = ((slope.length() - 0.75) / 0.9).clamp(0.0, 1.0);
         b.vertex(p, (Vec3::Y - slope).normalize(), [GROUND, ROCK, mat::MUSCLE], [wall, 0.0], 0.5, 0.0);
@@ -965,10 +965,10 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
     const N: usize = 16;
     let side = N as f32 * GRAIN;
     let mut b = Buf::default();
-    let steep = |p: Vec3| ((soil.slope(p).length() - 0.75) / 0.9).clamp(0.0, 1.0);
+    let steep = |p: Vec3| ((soil.bare_slope(p).length() - 0.75) / 0.9).clamp(0.0, 1.0);
     // le pareti rientrano soltanto: chi gioca non ci si infila mai
     let carved = |x: f32, z: f32| {
-        let p = soil.on(vec3(x, 0.0, z));
+        let p = soil.bare_on(vec3(x, 0.0, z));
         let wall = steep(p);
         if wall <= 0.0 {
             return (p, 0.0, 0.0, 0.0);
@@ -976,14 +976,14 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
         let flesh = raw(p) * wall;
         let (r, f) = (crag(p), sinew(p));
         let deep = r + (f - r) * flesh;
-        (p - soil.normal(p) * deep * wall, wall, flesh, deep)
+        (p - soil.bare_normal(p) * deep * wall, wall, flesh, deep)
     };
     let from = corner_of(zone);
     let per = (ZONE / side) as usize;
     let tiles: Vec<(f32, f32)> =
         (0..per * per).map(|t| (from.x + (t % per) as f32 * side, from.y + (t / per) as f32 * side)).collect();
     let even = |&(x, z): &(f32, f32)| {
-        let at = |i: usize, k: usize| soil.on(vec3(x + i as f32 * GRAIN, 0.0, z + k as f32 * GRAIN));
+        let at = |i: usize, k: usize| soil.bare_on(vec3(x + i as f32 * GRAIN, 0.0, z + k as f32 * GRAIN));
         (0..(N + 1) * (N + 1)).all(|k| at(k % (N + 1), k / (N + 1)).y.abs() < 1e-4)
     };
     if tiles.iter().all(even) {
@@ -1001,7 +1001,7 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
         let hard: Vec<bool> = (0..(N + 3) * (N + 3))
             .map(|k| {
                 let (i, j) = ((k % (N + 3)) as f32 - 1.0, (k / (N + 3)) as f32 - 1.0);
-                steep(soil.on(vec3(x + i * GRAIN, 0.0, z + j * GRAIN))) > 0.0
+                steep(soil.bare_on(vec3(x + i * GRAIN, 0.0, z + j * GRAIN))) > 0.0
             })
             .collect();
         let mut ids = vec![u32::MAX; M * M];
@@ -1016,7 +1016,7 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
                     let v = carved(px, pz + e).0 - carved(px, pz - e).0;
                     v.cross(u).normalize_or(Vec3::Y)
                 } else {
-                    soil.normal(p)
+                    soil.bare_normal(p)
                 };
                 let light = (0.5 - (deep - 0.12) * 0.9 * wall).clamp(0.2, 0.7);
                 // la terra rivoltata è più chiara e sassosa di quella calpestata
@@ -1230,6 +1230,16 @@ impl Buf {
         let i = i as usize;
         let [a, b, c, _] = self.col[i];
         [a, b, c] == m.map(id) && Vec3::from(self.nor[i]).dot(n) > 0.9995
+    }
+    /// Lo stesso vertice in un altro posto.
+    pub fn again(&mut self, i: u32, at: Vec3) -> u32 {
+        let i = i as usize;
+        self.pos.push(at.to_array());
+        self.nor.push(self.nor[i]);
+        self.col.push(self.col[i]);
+        self.uv.push(self.uv[i]);
+        self.torn.push(self.torn[i]);
+        self.pos.len() as u32 - 1
     }
     pub fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {

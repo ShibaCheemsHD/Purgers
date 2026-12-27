@@ -11,6 +11,7 @@ mod forge;
 mod furnish;
 mod fx;
 mod hud;
+mod hulk;
 mod human;
 mod icons;
 mod last;
@@ -331,7 +332,7 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (hulk::update, rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,

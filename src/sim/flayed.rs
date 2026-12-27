@@ -463,6 +463,16 @@ pub(super) fn bend(hip: Vec3, foot: Vec3, a: f32, b: f32, pole: Vec3) -> (Vec3, 
 }
 
 impl Flayed {
+    /// Ciò che ha sotto i piedi si è spostato: si sposta anche lui, zampe comprese.
+    pub fn ferry(&mut self, d: &Pose, yaw: f32) {
+        self.pos = d.transform_point(self.pos);
+        self.yaw += yaw;
+        for f in &mut self.feet {
+            (f.at, f.from) = (d.transform_point(f.at), d.transform_point(f.from));
+        }
+        self.bits.iter_mut().flatten().for_each(|b| b.body.pose = *d * b.body.pose);
+        self.mind.ferry(d);
+    }
     pub fn new(pos: Vec3, yaw: f32, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Flayed {
         let bits = BITS.map(|b| {
             *ids += 1;

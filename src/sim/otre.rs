@@ -206,6 +206,11 @@ pub struct Otre {
     daze: f32,
 }
 impl Otre {
+    /// L'aria in cui galleggia, dentro la creatura, si sposta con lei.
+    pub fn ferry(&mut self, d: &Pose) {
+        (self.pos, self.home) = (d.transform_point(self.pos), d.transform_point(self.home));
+        self.sack.iter_mut().chain(self.arms.iter_mut().flatten()).for_each(|b| b.pose = *d * b.pose);
+    }
     fn new(pos: Vec3, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Otre {
         let mut make = |k: usize| {
             *ids += 1;

@@ -114,8 +114,8 @@ impl Land {
     /// Rilegge una casella e il terreno tra lei e le quattro che la seguono.
     fn read(&mut self, i: usize, soil: &Soil) {
         let c = center(i);
-        let wall = |p: Vec3| soil.slope(p).length() > STEEP * 0.95;
-        self.high[i] = soil.at(c);
+        let wall = |p: Vec3| soil.bare_slope(p).length() > STEEP * 0.95;
+        self.high[i] = soil.bare(c);
         self.steep[i] = wall(c);
         // una parete bassa può stare tutta tra due centri: a guardare solo quelli sembra una salita
         self.bars[i] = (0..4).fold(0, |b, k| {

@@ -129,6 +129,11 @@ const BLINK: u32 = 10;
 const ASLEEP: f32 = 70.0;
 
 impl Mind {
+    /// I posti che ricorda si spostano con ciò che li porta.
+    pub fn ferry(&mut self, d: &rapier3d::prelude::Pose) {
+        let beat = self.beat.iter_mut().flatten();
+        beat.chain([&mut self.home, &mut self.graze, &mut self.lair].into_iter().flatten()).for_each(|p| *p = d.transform_point(*p));
+    }
     /// Uscito da un nido o da un portale: sa già tutto.
     pub fn awake() -> Mind {
         Mind { mood: Mood::Stalk, ring: 9.0, mull: 1.5, ..Default::default() }

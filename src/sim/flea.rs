@@ -245,6 +245,20 @@ pub struct Flea {
 }
 
 impl Flea {
+    /// Ciò che ha sotto i piedi si è spostato: si sposta anche lei.
+    pub fn ferry(&mut self, d: &Pose, yaw: f32) {
+        let go = |p: &mut Vec3| *p = d.transform_point(*p);
+        self.yaw += yaw;
+        [&mut self.pos, &mut self.jam.0, &mut self.snag.0].into_iter().chain(&mut self.feet).for_each(go);
+        if let Goal::Ring(p) | Goal::Graze(p) | Goal::Dart(p) | Goal::Lurk(p) | Goal::Stake(p) = &mut self.goal {
+            go(p);
+        }
+        if let Act::Crouch { to, .. } = &mut self.act {
+            go(to);
+        }
+        self.bits.iter_mut().flatten().for_each(|b| b.pose = *d * b.pose);
+        self.mind.ferry(d);
+    }
     pub fn new(pos: Vec3, yaw: f32, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Flea {
         let mut make = |b: Bit| {
             *ids += 1;

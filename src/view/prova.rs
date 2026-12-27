@@ -27,7 +27,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 16] = [
+const GAME: [&str; 17] = [
+    "creatura",
     "confine",
     "biomi",
     "arredi",
@@ -97,6 +98,29 @@ pub fn zone() -> crate::sim::shift::Zone {
     crate::sim::shift::Zone::of(seed, after("--bioma").and_then(named).unwrap_or(Biome::ALL[seed as usize % 3]))
 }
 
+/// Fotogrammi su ogni veduta della scena `creatura`: servono a farne le mesh.
+const PAUSE: u32 = 60;
+/// Occhio e bersaglio nelle misure della creatura (davanti è -z), e se l'occhio sta ad altezza d'uomo dal pavimento.
+const HULK: [(Vec3, Vec3, bool); 18] = [
+    (vec3(-105.0, 0.0, -150.0), vec3(0.0, 26.0, -10.0), true),
+    (vec3(-190.0, 60.0, 20.0), vec3(0.0, 22.0, 10.0), false),
+    (vec3(-14.0, 0.0, -176.0), vec3(0.0, 14.0, -100.0), true),
+    (vec3(100.0, 0.0, -70.0), vec3(30.0, 28.0, 10.0), true),
+    (vec3(56.0, 0.0, 196.0), vec3(5.0, 22.0, 60.0), true),
+    (vec3(4.0, 70.0, 72.0), vec3(0.0, 58.0, -30.0), true),
+    (vec3(0.0, 8.0, -112.0), vec3(0.0, 13.0, -60.0), true),
+    (vec3(0.0, 16.0, -22.0), vec3(0.0, 20.0, -50.0), true),
+    (vec3(-20.0, 19.0, 9.0), vec3(-28.0, 21.0, -8.0), true),
+    (vec3(-10.0, 15.0, 46.0), vec3(8.0, 18.0, 24.0), true),
+    (vec3(-35.0, 25.0, -24.0), vec3(-27.0, 32.0, -35.0), true),
+    (vec3(-14.0, 39.0, -13.0), vec3(-7.0, 43.0, -24.0), true),
+    (vec3(16.0, 38.0, 41.0), vec3(6.0, 41.0, 27.0), true),
+    (vec3(-5.0, 36.5, 12.0), vec3(3.0, 41.0, 7.0), true),
+    (vec3(-90.0, 0.0, -60.0), vec3(-30.0, 26.0, -30.0), true),
+    (vec3(0.0, 250.0, 10.0), vec3(0.0, 0.0, 9.0), false),
+    (vec3(-120.0, 70.0, -150.0), vec3(0.0, 24.0, -10.0), false),
+    (vec3(12.0, 6.0, 150.0), vec3(0.0, 40.0, 40.0), true),
+];
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
 const STAY: u32 = 20;
 /// Lo stesso filmando: chi gioca corre avanti, e dall'alto si vola.
@@ -416,6 +440,12 @@ pub fn from_args() -> Option<Script> {
         "biomi" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
+        }
+        // la creatura enorme: da fuori, dal muso alla coda, poi sala per sala fino al nucleo
+        "creatura" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            let n = HULK.len() as u32;
+            (0..n).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + PAUSE * (k + 1) - 2).collect()
         }
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -1202,6 +1232,33 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (l.yaw, l.pitch) = ((-gate.x).atan2(-gate.y), -0.05);
             }
             l.cmd = Input { mv: vec2(0.0, if f > 300 { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "creatura" => {
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            if v.sim.soil.hulk.is_none() {
+                v.sim.rouse_hulk(crate::sim::hulk::ring(Vec2::ZERO, 230.0, 3));
+            }
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            let k = (f.saturating_sub(300) / PAUSE) as usize;
+            let (eye, to, walk) = HULK[nest_or(k) % HULK.len()];
+            let h = v.sim.soil.hulk.as_ref().unwrap();
+            let [mut eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
+            if walk {
+                eye = v.sim.soil.on(eye) + Vec3::Y * 1.7;
+            }
+            let dir = (to - eye).normalize();
+            l.fixed = Some((Transform::from_translation(eye).looking_to(dir, if dir.y < -0.99 { Vec3::X } else { Vec3::Y }), 1.15));
+            l.cmd = Input::default();
+            if walk {
+                // chi gioca sta davanti, di lato: dà la misura
+                let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
+                let q = v.sim.soil.on(eye - Vec3::Y * 0.8 + flat * 6.0 + flat.cross(Vec3::Y) * 1.8);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
+            }
         }
         "biomi" => {
             v.sim.players[0].hp = 100.0;

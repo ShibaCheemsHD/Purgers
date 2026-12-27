@@ -748,6 +748,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             d *= mix(1.0, 0.50, smoothstep(12.0, 40.0, far));
             c *= mix(1.0, 0.16, smoothstep(14.0, 48.0, far) * smoothstep(0.08, 0.30, lum(fog.base_color.rgb)));
         }
+        // la creatura enorme esce dalla nebbia come una quinta scura: si vede da mezza zona
+        if (mesh_functions::get_tag(in.instance_index) == 2u) {
+            d = min(d, 26.0 + max(far - 26.0, 0.0) * 0.05);
+            c *= mix(1.0, 0.34, smoothstep(30.0, 150.0, far) * smoothstep(0.08, 0.30, lum(fog.base_color.rgb)));
+        }
         let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
         let q = max(d + wave - 4.0, 0.0) / 6.0;
         let f = fract(q);

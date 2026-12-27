@@ -112,7 +112,7 @@ impl Filth {
         let half = side as f32 * CELL * 0.5;
         let at = vec3(mid.x - half, 0.0, mid.z - half);
         let spot = |i: usize| (vec2((i % side) as f32, (i / side) as f32) + 0.5) * CELL;
-        let low: Vec<f32> = spread(side, |i| soil.at(at + vec3(spot(i).x, 0.0, spot(i).y)));
+        let low: Vec<f32> = spread(side, |i| soil.bare(at + vec3(spot(i).x, 0.0, spot(i).y)));
         let full: Vec<f32> = spread(side, |i| {
             let q = spot(i) - half;
             let (d, hall) = plan.inside(q);
@@ -297,7 +297,7 @@ impl Filth {
         for z in cell(lo.y, self.at.z, -1)..=cell(hi.y, self.at.z, 1) {
             for x in cell(lo.x, self.at.x, -1)..=cell(hi.x, self.at.x, 1) {
                 let i = (x + z * n) as usize;
-                self.low[i] = soil.at(self.mid(i));
+                self.low[i] = soil.bare(self.mid(i));
                 if self.now[i] > 0.0 {
                     let t = x as usize / TILE + z as usize / TILE * self.tiles;
                     self.revs[t] = self.revs[t].wrapping_add(1);

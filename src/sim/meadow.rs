@@ -201,7 +201,7 @@ impl Meadow {
         let high = |c: u8| Crop::of(c).tall() * 0.35 + 0.1;
         let at = |i: u32| {
             let p = Meadow::center(i as usize);
-            soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * high(self.cells[i as usize])
+            soil.bare_on(vec3(p.x, 0.0, p.y)) + Vec3::Y * high(self.cells[i as usize])
         };
         self.fire.iter().skip(from).step_by(step).map(|f| at(f.0)).collect()
     }
@@ -210,7 +210,7 @@ impl Meadow {
 impl World {
     /// Taglia ciò che cresce attorno a un punto, e ne fa volare i pezzi.
     pub(super) fn cut_grass(&mut self, at: Vec3, r: f32, dir: Vec3, force: f32, on: impl Fn(Vec2) -> bool, out: &mut Out) {
-        if self.meadow.cells.is_empty() || (at.y - self.soil.at(at)).abs() > r + 1.6 {
+        if self.meadow.cells.is_empty() || (at.y - self.soil.bare(at)).abs() > r + 1.6 {
             return;
         }
         let got = self.meadow.mow(at, r, on);
@@ -219,7 +219,7 @@ impl World {
         }
         let step = (got.len() / 18).max(1);
         let cells = got.iter().step_by(step).flat_map(|(p, c)| {
-            let foot = self.soil.on(vec3(p.x, 0.0, p.y));
+            let foot = self.soil.bare_on(vec3(p.x, 0.0, p.y));
             (0..2).map(move |k| (foot + Vec3::Y * c.tall() * (0.35 + 0.4 * k as f32), c.chaff()))
         });
         out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.05, dir, force });
@@ -238,7 +238,7 @@ impl World {
         let feet = feet.chain(self.fleas.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 0.3)));
         let feet = feet.chain(self.hoard.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 1.3)));
         for (p, r) in feet {
-            if p.y - self.soil.at(p) < 0.5 {
+            if p.y - self.soil.bare(p) < 0.5 {
                 m.tread(p, r);
             }
         }

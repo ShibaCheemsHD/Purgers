@@ -15,6 +15,7 @@ pub mod giant;
 mod gore;
 pub mod hand;
 pub mod hoarder;
+pub mod hulk;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -1031,6 +1032,7 @@ impl World {
         self.live(&mut out);
         self.absorb(&mut out);
 
+        self.run_hulk(&mut out);
         // fisica dei pezzi staccati
         self.brake();
         self.phys.step();
@@ -1459,10 +1461,16 @@ impl World {
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
         // la testa contro un soffitto
+        if rising && self.soil.hulk.as_ref().is_some_and(|h| h.dist(to + Vec3::Y * 1.80) < 0.12) {
+            to.y = to.y.min(at.y);
+        }
         if rising && self.props.near(to, 0.22).any(|w| w.probe(to, 0.22, 1.72, 1.88).is_some()) {
             to.y = to.y.min(at.y);
         }
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
+            to += push;
+        }
+        if let Some(push) = self.soil.hulk.as_ref().and_then(|h| h.probe(to, 0.34, 0.95, 1.65)) {
             to += push;
         }
         let below = if rising { 0.0 } else { -0.25 };
@@ -1502,7 +1510,8 @@ impl World {
     fn look(&self, o: Vec3, d: Vec3, max: f32) -> (f32, Target, Vec3, u8) {
         let mut best = (max, Target::Nothing, -d, 0);
         if let Some(t) = self.soil.raycast(o, d, max) {
-            best = (t, Target::Ground, self.soil.normal(o + d * t), voxel::mat::MORTAR);
+            let m = self.soil.flesh(o + d * t).unwrap_or(voxel::mat::MORTAR);
+            best = (t, Target::Ground, self.soil.normal(o + d * t), m);
         }
         for (i, f) in self.pack.iter().enumerate() {
             if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
@@ -1715,6 +1724,13 @@ impl World {
                 self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
             }
+            Target::Ground if self.soil.flesh(at).is_some() => {
+                self.ring(m, at, dir.reflect(n), shot, out);
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 0.8));
+                }
+                self.gore_hulk(at, dir, shot, out);
+            }
             Target::Ground if shot.heat > 0.0 => self.meadow.kindle(at, 0.4),
             Target::Ground if self.dirt(at) > 0.0 => {
                 // il getto lava: più è largo il colpo, più ne porta via
@@ -1757,6 +1773,7 @@ impl World {
         out.ev.push(Ev::Blast(at));
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.0));
         self.meadow.kindle(at, 1.1);
+        self.gore_hulk(at, Vec3::ZERO, &BLAST, out);
         for w in self.props.touched(at, BLAST.crack) {
             let b = &self.props[w].body;
             let p = b.pose.inverse_transform_point(at);
