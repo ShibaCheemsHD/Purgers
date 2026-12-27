@@ -8,6 +8,7 @@ mod day;
 mod dent;
 mod flow;
 mod forge;
+mod furnish;
 mod fx;
 mod hud;
 mod human;
@@ -33,6 +34,7 @@ mod sheet;
 mod skin;
 mod sound;
 mod spring;
+mod smith;
 mod style;
 mod suit;
 mod supply;
@@ -734,9 +736,11 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
+    // nel deposito i cubetti servono solo agli urti: si vede `furnish`
+    let depot = view.sim.fence.is_some();
     // una zona ha migliaia di strutture intatte: quelle lontane non esistono nemmeno, e rinascono dal loro stampo
-    let mut stage: Vec<&Body> = view.sim.movers().chain(&warm).collect();
-    for p in &view.sim.props {
+    let mut stage: Vec<&Body> = view.sim.movers().filter(|_| !depot).chain(&warm).collect();
+    for p in view.sim.props.iter().filter(|_| !depot) {
         let b = &p.body;
         let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
         let d = b.pose.translation.distance(eye) - r;

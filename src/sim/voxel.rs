@@ -73,6 +73,7 @@ pub mod mat {
     pub const GRASS: u8 = 64;
     pub const WATER: u8 = 65;
     pub const ASH: u8 = 66;
+    pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

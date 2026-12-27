@@ -8,6 +8,7 @@ use crate::sim::throat::Phase;
 use crate::sim::voxel::{hash3, mat};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
+use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 
 /// Punti lungo il lato di una casella, e riquadri rifatti al massimo in un fotogramma.
