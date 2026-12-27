@@ -461,7 +461,8 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let n = t.iter().map(|i| r.nor[*i as usize]).sum::<Vec3>().normalize_or(Vec3::Y);
                 let (p, m) = (r.mid(t), id(r.col[t[0] as usize][0]));
                 let broken = d.deep(form, p);
-                if !home && broken && d.crumbs(g, p) {
+                // le strutture dei luoghi sono vestite tutte: dove nessuno ha rotto niente, sotto non c'è niente da vedere
+                if !home && broken && (d.crumbs(g, p) || matches!(who.0, Kind::Named(_)) && d.quiet(g, p)) {
                     continue;
                 }
                 // la rottura con cui la casa è nata è fatta di pietre e assi intere, finché nessuno la tocca

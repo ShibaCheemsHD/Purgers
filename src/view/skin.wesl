@@ -803,9 +803,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let q = vec2<f32>(p.x + p.z * 0.8, p.y);
             let run = noise(vec2<f32>(q.x * 7.0, q.y * 0.9));
             let eaten = noise(q * 1.7 + p.z) * 0.55 + noise(q * 6.5 + 20.0) * 0.25 + run * 0.20;
-            let rust = smoothstep(0.50, 0.58, eaten + (0.5 - t.height) * 0.18);
-            let edge = smoothstep(0.45, 0.50, eaten) * (1.0 - rust);
-            let ferric = mix(vec3<f32>(0.115, 0.040, 0.018), vec3<f32>(0.30, 0.115, 0.036), noise(q * 11.0) * 0.6 + t.tint * 0.4);
+            var rust = smoothstep(0.50, 0.58, eaten + (0.5 - t.height) * 0.18);
+            var edge = smoothstep(0.45, 0.50, eaten) * (1.0 - rust);
+            var ferric = mix(vec3<f32>(0.115, 0.040, 0.018), vec3<f32>(0.30, 0.115, 0.036), noise(q * 11.0) * 0.6 + t.tint * 0.4);
+            if (mood.shade.w > 1.5) {
+                // lamiera zincata: la ruggine è a grana fine e lascia un alone lungo dove cola
+                let grain = noise(q * 24.0 + 9.0);
+                let speck = noise(q * 67.0 + 2.0);
+                let gone = eaten * 0.62 + grain * 0.22 + speck * 0.16;
+                rust = smoothstep(0.545, 0.60, gone) * mix(0.75, 1.0, speck);
+                edge = 0.0;
+                ferric = mix(vec3<f32>(0.052, 0.027, 0.018), vec3<f32>(0.135, 0.062, 0.031), grain * 0.6 + speck * 0.4);
+                let halo = smoothstep(0.44, 0.58, gone) * 0.45 + smoothstep(0.55, 0.80, noise(vec2<f32>(q.x * 16.0, q.y * 0.6))) * 0.40;
+                c = mix(c * mix(0.85, 1.12, noise(q * 9.0)), vec3<f32>(0.110, 0.076, 0.052), halo);
+            }
             c = mix(c * mix(1.0, 0.72, smoothstep(0.52, 0.78, run)), ferric, rust) * (1.0 - 0.35 * edge);
             ro = mix(ro, 0.93, rust);
             me = mix(me, 0.0, rust);

@@ -733,8 +733,9 @@ fn block(seed: u32) -> Grid {
             let tilt = [0.22f32, -0.3][seed as usize % 2];
             let q = vec3(p.x * tilt.cos() + p.y * tilt.sin(), p.y * tilt.cos() - p.x * tilt.sin(), p.z);
             let d = bx(q, vec3(0.0, 0.5, 0.0), vec3(1.9, 1.15, 1.2), 0.1);
-            let rag = 0.9 * (lump(vec2(q.x + q.z, q.y) * 1.3, 81 + seed) - 0.35).max(0.0) + 0.4 * (lump(vec2(q.x - q.z, q.y) * 3.0, 82) - 0.3).max(0.0);
-            (if worn(p, 0.8, 83) > 0.55 { mat::CONCRETE } else { mat::STONE }, both(d + rag, -0.6 - p.y))
+            // la rottura mangia dall'alto: nessuna pietra resta per aria
+            let top = 1.62 - 1.7 * (lump(vec2(q.x, q.z) * 0.8, 81 + seed) - 0.35).max(0.0);
+            (if worn(p, 0.8, 83) > 0.55 { mat::CONCRETE } else { mat::STONE }, both(both(d, q.y - top), -0.6 - p.y))
         })
     })
 }
@@ -756,7 +757,8 @@ fn sawmill() -> Grid {
             o = add(o, mat::BEAM, both(both((p.z.abs() - 3.7).abs() - 0.17, (p.y - roof + 0.25).abs() - 0.2), q.x - 7.9));
             for s in [-1.0f32, 1.0] {
                 let b = vec3((p.x - px) * s, p.y, p.z);
-                o = add(o, mat::BEAM, both(cap(b, vec3(0.0, 3.7, pz), vec3(1.4, 5.0, pz), 0.15, 0.15), q.x - 7.6));
+                let foot = if pz > 0.0 { 2.65 } else { 4.2 };
+                o = add(o, mat::BEAM, both(cap(b, vec3(0.0, foot, pz), vec3(1.4, foot + 1.3, pz), 0.15, 0.15), q.x - 7.6));
             }
             let plank = (p.x / 0.62).floor() as i32;
             let lost = luck(plank, 91) < 0.07 && p.z > -1.0;

@@ -200,9 +200,8 @@ pub fn block(seed: u32, less: usize) -> Mesh {
             let wide = (0.55 + 0.40 * d.f()).min(1.9 - x);
             for z in [-0.80f32, 0.0, 0.80] {
                 let c = vec3(x + wide * 0.5, y + high * 0.5, z);
-                let rag = 0.9 * (lump(vec2(c.x + z, c.y) * 1.3, 81 + seed) - 0.35).max(0.0) + 0.4 * (lump(vec2(c.x - z, c.y) * 3.0, 82) - 0.3).max(0.0);
-                let edge = (c.x.abs() - 1.55).max((c.y - 0.5).abs() - 0.85).max(z.abs() - 0.9);
-                if edge + rag > 0.42 {
+                let top = 1.62 - 1.7 * (lump(vec2(c.x, z) * 0.8, 81 + seed) - 0.35).max(0.0);
+                if c.y > top || c.x.abs() > 1.85 {
                     continue;
                 }
                 let t = home * Transform::from_translation(c + d.way() * 0.02).with_rotation(Quat::from_scaled_axis(d.way() * 0.04));

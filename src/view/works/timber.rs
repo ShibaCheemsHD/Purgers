@@ -80,10 +80,12 @@ pub fn sawmill(less: usize) -> Mesh {
             w.slab(Transform::from_xyz(x, 0.40, z), vec3(0.172, 0.13, 0.172), [mat::CAST, 0, 0], [0.0; 2]);
             for e in [-1.0f32, 1.0] {
                 if (x + 1.4 * e).abs() < 7.6 {
-                    beam(&mut w, vec3(x + 0.10 * e, 3.7, z), vec3(x + 1.4 * e, 5.0, z), Vec3::Z, 0.085);
+                    let foot = if z > 0.0 { 2.60 } else { 4.15 };
+                    beam(&mut w, vec3(x + 0.10 * e, foot, z), vec3(x + 1.45 * e, foot + 1.42, z), Vec3::Z, 0.085);
                 }
             }
-            beam(&mut w, vec3(x, 3.9, z - 0.10 * z.signum()), vec3(x, roof(z - z.signum() * 1.2) - 0.5, z - z.signum() * 1.2), Vec3::X, 0.08);
+let (foot, z1) = (if z > 0.0 { 2.9 } else { 4.4 }, z - z.signum() * 1.0);
+            beam(&mut w, vec3(x, foot, z - 0.10 * z.signum()), vec3(x, roof(z1) - 0.40, z1), Vec3::X, 0.08);
         }
         // il puntone lungo la falda
         let y = |z: f32| roof(z) - 0.30;
@@ -132,7 +134,7 @@ pub fn sawmill(less: usize) -> Mesh {
     for k in 0..28 {
         let x = -8.1 + 0.6 * k as f32;
         let gap = d.f() < 0.05;
-        plank(&mut w, vec3(x, 0.025 + 0.008 * d.s(), -4.2 - 0.05 * d.f()), vec3(x, 0.025 + 0.008 * d.s(), if gap { 0.4 } else { 4.2 + 0.05 * d.f() }), Vec3::Y, 0.288, 0.035);
+        plank(&mut w, vec3(x, 0.025 + 0.008 * d.s(), -4.2 - 0.05 * d.f()), vec3(x, 0.025 + 0.008 * d.s(), if gap { 0.4 } else { 4.2 + 0.05 * d.f() }), Vec3::Y, 0.282, 0.035);
     }
     for z in [-4.0, -1.4, 1.4, 4.0] {
         beam(&mut w, vec3(-8.2, -0.16, z), vec3(8.2, -0.16, z), Vec3::Y, 0.13);
@@ -300,7 +302,7 @@ pub fn planks(less: usize) -> Mesh {
                 let bow = 0.012 * d.s();
                 let c = vec3((a + b) * 0.5, y + h + bow, z);
                 let turn = Quat::from_euler(EulerRot::XYZ, 0.015 * d.s(), 0.012 * d.s(), 0.004 * d.s());
-                w.slab(Transform::from_translation(c).with_rotation(turn), vec3((b - a) * 0.5, 0.046, 0.165), [mat::WOOD_X, mat::HAY, 0], [0.35 + 0.45 * d.f(), 0.0]);
+                w.slab(Transform::from_translation(c).with_rotation(turn), vec3((b - a) * 0.5, 0.046, 0.165), [mat::WOOD_X, mat::TAPE, 0], [0.30 + 0.25 * d.f(), 0.0]);
             }
         }
     }
