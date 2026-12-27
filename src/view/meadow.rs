@@ -13,8 +13,8 @@ use bevy::tasks::ComputeTaskPool;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
-/// Metri entro cui vale ogni dettaglio; oltre l'ultimo la nebbia ha già coperto tutto.
-const REACH: [f32; 3] = [30.0, 60.0, 112.0];
+/// Metri entro cui vale ogni dettaglio; oltre l'ultimo la nebbia ha già coperto tutto. Al dettaglio basso si accorciano.
+const FULL: [f32; 3] = [30.0, 60.0, 112.0];
 /// Prima di cambiare dettaglio si aspetta di essersi allontanati un po' di più.
 const SLACK: f32 = 5.0;
 const SIDE: f32 = TILE as f32 * GRAIN;
@@ -33,7 +33,7 @@ pub struct Sown {
 pub fn grow(
     mut cmd: Commands,
     view: Res<View>,
-    look: Res<Look>,
+    (look, opts): (Res<Look>, Res<super::opts::Opts>),
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut sown: Local<Sown>,
@@ -48,6 +48,7 @@ pub fn grow(
         return;
     }
     sown.age += 1;
+    let reach = FULL.map(|r| r * super::tier::tier(&opts).grass);
     let eye = look.eye().xz();
     let away = |k: usize| {
         let c = (vec2((k % TILES) as f32, (k / TILES) as f32) + 0.5) * SIDE - HALF;
@@ -55,7 +56,7 @@ pub fn grow(
     };
     let sown = &mut *sown;
     sown.tiles.retain(|k, t| {
-        let keep = away(*k) < REACH[2] + 2.0 * SLACK;
+        let keep = away(*k) < reach[2] + 2.0 * SLACK;
         if let Some(e) = t.2.filter(|_| !keep) {
             cmd.entity(e).despawn();
         }
@@ -64,18 +65,18 @@ pub fn grow(
     // chi manca, chi è cambiato, chi va visto meglio o peggio: prima i più vicini
     let at = |v: f32| (((v + HALF) / SIDE).floor().max(0.0) as usize).min(TILES - 1);
     let mut todo: Vec<(f32, usize, usize)> = vec![];
-    for z in at(eye.y - REACH[2])..=at(eye.y + REACH[2]) {
-        for x in at(eye.x - REACH[2])..=at(eye.x + REACH[2]) {
+    for z in at(eye.y - reach[2])..=at(eye.y + reach[2]) {
+        for x in at(eye.x - reach[2])..=at(eye.x + reach[2]) {
             let k = x + z * TILES;
             let d = away(k);
-            if d > REACH[2] {
+            if d > reach[2] {
                 continue;
             }
-            let want = REACH.iter().filter(|r| d > **r).count();
+            let want = reach.iter().filter(|r| d > **r).count();
             match sown.tiles.get(&k) {
                 None => todo.push((d, k, want)),
                 Some((now, rev, _)) => {
-                    let far = want > *now && d < REACH[*now] + SLACK;
+                    let far = want > *now && d < reach[*now] + SLACK;
                     let level = if far { *now } else { want };
                     // una scia lontana può aspettare
                     let new = *rev != sim.meadow.revs[k];

@@ -10,6 +10,17 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+@if(SEMPLICE) import bevy_pbr::render::{
+    mesh_view_bindings::{lights, clustered_lights},
+    mesh_view_types,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    clustered_forward,
+    shadows,
+    pbr_types::PbrInput,
+};
+
+@if(SEMPLICE && ENVIRONMENT_MAP && MULTIPLE_LIGHT_PROBES_IN_ARRAY) import bevy_pbr::render::mesh_view_bindings::{light_probes, environment_map_sampler, diffuse_environment_maps};
+@if(SEMPLICE && ENVIRONMENT_MAP && !MULTIPLE_LIGHT_PROBES_IN_ARRAY) import bevy_pbr::render::mesh_view_bindings::{light_probes, environment_map_sampler, diffuse_environment_map};
 
 struct Row {
     color: vec4<f32>,
@@ -164,6 +175,64 @@ fn scale(x: f32, hand: f32, color: vec3<f32>, plain: vec3<f32>, deep: vec3<f32>,
     return c * mix(1.0, mark, mix(0.45, 0.25, lit)) * mix(vec3<f32>(1.0), hue, mix(0.25, 0.55, lit)) * (1.0 + 0.10 * hand);
 }
 
+// Al dettaglio basso serve solo quanta luce arriva e di che colore: niente riflessi, che qui nessuno userebbe.
+@if(SEMPLICE)
+fn plain_light(pbr: PbrInput) -> vec4<f32> {
+    let at = pbr.world_position;
+    let n = pbr.N;
+    let depth = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), at);
+    let ranges = clustered_forward::unpack_clusterable_object_index_ranges(clustered_forward::view_fragment_cluster_index(pbr.frag_coord.xy, depth, pbr.is_orthographic));
+    let takes = (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
+    var sum = vec3<f32>(0.0);
+    for (var i = ranges.first_point_light_index_offset; i < ranges.first_rect_light_index_offset; i++) {
+        let id = clustered_forward::get_clusterable_object_id(i);
+        let light = &clustered_lights.data[id];
+        let off = (*light).position_radius.xyz - at.xyz;
+        let d2 = dot(off, off);
+        let l = off * inverseSqrt(max(d2, 0.0001));
+        let reach = d2 * (*light).color_inverse_square_range.w;
+        let edge = saturate(1.0 - reach * reach);
+        var much = max(dot(n, l), 0.0) * edge * edge / max(d2, 0.0001);
+        let spot = i >= ranges.first_spot_light_index_offset;
+        if (spot) {
+            var dir = vec3<f32>((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
+            dir.y = sqrt(max(0.0, 1.0 - dir.x * dir.x - dir.z * dir.z));
+            if (((*light).flags & mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) { dir.y = -dir.y; }
+            let cone = saturate(dot(-dir, l) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+            much *= cone * cone;
+        }
+        if (much <= 0.0) { continue; }
+        if (takes && ((*light).flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            if (spot) {
+                much *= shadows::fetch_spot_shadow(id, at, pbr.world_normal, (*light).shadow_map_near_z, pbr.frag_coord.xy);
+            } else {
+                much *= shadows::fetch_point_shadow(id, at, pbr.world_normal, pbr.frag_coord.xy);
+            }
+        }
+        sum += (*light).color_inverse_square_range.rgb * much;
+    }
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let light = &lights.directional_lights[i];
+        var much = max(dot(n, (*light).direction_to_light.xyz), 0.0);
+        if (much <= 0.0) { continue; }
+        if (takes && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            much *= shadows::fetch_directional_shadow(i, at, pbr.world_normal, depth, pbr.frag_coord.xy);
+        }
+        sum += (*light).color.rgb * much;
+    }
+    var air = lights.ambient_color.rgb;
+    @if(ENVIRONMENT_MAP) {
+        let up = vec3<f32>(n.xy, -n.z);
+        let id = light_probes.view_cubemap_index;
+        @if(MULTIPLE_LIGHT_PROBES_IN_ARRAY)
+        if (id >= 0) { air += textureSampleLevel(diffuse_environment_maps[id], environment_map_sampler, up, 0.0).rgb * light_probes.intensity_for_view; }
+        @if(!MULTIPLE_LIGHT_PROBES_IN_ARRAY)
+        if (id >= 0) { air += textureSampleLevel(diffuse_environment_map, environment_map_sampler, up, 0.0).rgb * light_probes.intensity_for_view; }
+    }
+    // metà della luce torna indietro, come nel materiale grigio del calcolo intero
+    return vec4<f32>((sum * 0.159 + air * pbr.diffuse_occlusion * 0.5) * view.exposure, 1.0);
+}
+
 struct Tex {
     // spinta della normale, nello spazio del pezzo
     push: vec3<f32>,
@@ -250,6 +319,11 @@ fn vertex(packed: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    @if(NUDA) {
+        var flat_out: FragmentOutput;
+        flat_out.color = vec4<f32>(0.2, 0.2, 0.2, 2.0 + distance(in.world_position.xyz, view.world_position));
+        return flat_out;
+    }
     var pbr = pbr_input_from_standard_material(in, is_front);
 
     // dallo spazio del mondo a quello del pezzo
@@ -258,15 +332,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let back = transpose(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz));
     var p = back * (in.world_position.xyz - m[3].xyz) / scale2;
     let n = normalize(back * normalize(in.world_normal));
-    let look = i32(mood.dial.x + 0.5);
+    @if(TURNO) let look = 7;
+    @if(!TURNO) let look = i32(mood.dial.x + 0.5);
     let dx = dpdx(p);
     let dy = dpdy(p);
     let fluid = p;
     var w = pow(abs(n), vec3<f32>(5.0));
     w /= w.x + w.y + w.z;
+    // la trama da un lato solo, e un materiale solo per punto
+    @if(SEMPLICE) { w = select(select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), w.y >= w.z), vec3<f32>(1.0, 0.0, 0.0), w.x > max(w.y, w.z)); }
 
     let ids = vec3<u32>(round(in.color.rgb * 255.0));
     var share = vec3<f32>(1.0 - in.uv.x - in.uv.y, in.uv.x, in.uv.y);
+    @if(SEMPLICE) { share = select(select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), share.y >= share.z), vec3<f32>(1.0, 0.0, 0.0), share.x >= max(share.y, share.z)); }
     let occl = in.color.a;
 
     // da vicino si aggiunge una grana più fine; le rotture hanno in più la loro
@@ -379,11 +457,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (ids[k] == GROUND) {
             // macchie larghe e dune basse, per non vedere la ripetizione
             let big = noise(p.xz * 0.13) * 0.6 + noise(p.xz * 0.47 + 9.0) * 0.4;
-            let far = sample(p * 0.07, dx * 0.07, dy * 0.07, w, 2);
+            @if(!SEMPLICE) let far = sample(p * 0.07, dx * 0.07, dy * 0.07, w, 2);
+            @if(SEMPLICE) let far = Tex(vec3<f32>(0.0), 0.5, 0.5);
             c *= mix(vec3<f32>(0.62, 0.60, 0.60), vec3<f32>(1.22, 1.14, 1.02), big) * (0.75 + 0.5 * far.tint);
             t.push = t.push * 0.75 + far.push * 0.8;
             let world = in.world_position.xyz;
-            if (mood.dial.x == 1.0 || mood.dial.x == 4.0) {
+            if (look == 1 || look == 4) {
                 // pezze di terra dipinta; dove mancano restano intonaco e disegno
                 let q = world.xz;
                 let day = cells((q + (vec2<f32>(noise(q * 0.5), noise(q * 0.5 + 30.0)) - 0.5) * 2.2) * 0.105);
@@ -404,14 +483,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c *= 0.72 + 0.55 * noise(vec2<f32>(q.x * 1.3 + q.y * 0.5, q.y * 7.0 - q.x * 2.5));
                 c = mix(mix(bare, vec3<f32>(0.34, 0.065, 0.030), line * 0.85), c, laid);
                 c = mix(c, c * vec3<f32>(0.70, 0.50, 0.46), line * laid * 0.45);
-                if (mood.dial.x == 4.0) {
+                if (look == 4) {
                     // secchiate d'acqua: poche pozze che riflettono i fari
                     let wet = smoothstep(0.60, 0.68, noise(q * 0.30 + 3.0) * 0.7 + noise(q * 1.1) * 0.3);
                     c *= mix(1.0, 0.45, wet);
                     ro = mix(ro, 0.13, wet);
                     t.push *= mix(1.0, 0.12, wet);
                 }
-            } else if (mood.dial.x == 2.0) {
+            } else if (look == 2) {
                 // chiazze lavate: scure e lucide, prendono la luce dei fari
                 let wet = smoothstep(0.46, 0.60, noise(world.xz * 0.22 + 3.0) * 0.65 + noise(world.xz * 0.9) * 0.35);
                 c *= mix(1.0, 0.42, wet);
@@ -456,7 +535,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let paint = mix(vec3<f32>(0.10, 0.75, 0.32), vec3<f32>(1.0, 0.22, 0.03), smoothstep(0.45, 0.55, which));
                 c = r.color.rgb * (0.6 + 0.8 * t.tint) + paint * (ring * 0.55 + spray * 0.8 + wipe * 0.16);
                 ro = 0.25;
-            } else if (mood.dial.x == 3.0) {
+            } else if (look == 3) {
                 // terreno a campitura, con poche pennellate secche
                 let q = world.xz;
                 let dry = noise(vec2<f32>(q.x * 0.5 + q.y * 0.25, q.y * 4.2 - q.x * 1.4));
@@ -465,7 +544,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let q = world.xz;
                 let side = vec2<f32>(-run.y, run.x);
                 let away = distance(world, view.world_position);
-                let close = 1.0 - smoothstep(18.0, 46.0, away);
+                let close = 1.0 - smoothstep(9.0, 26.0, away);
                 // le onde della sabbia righerebbero di scuro strade e prati
                 t.push *= 0.25;
                 t.height = mix(0.52, t.height, 0.25);
@@ -473,20 +552,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     // solchi: creste chiare, fondo umido, zolle
                     let u = dot(q, side) / 0.8 + (noise(q * 0.7) - 0.5) * 0.25;
                     let h = abs(fract(u) - 0.5) * 2.0;
-                    let dirt = cells(q * 3.7);
+                    var dirt = vec2<f32>(0.0);
+                    if (close > 0.0) { dirt = cells(q * 3.7); }
                     let lift = smoothstep(0.20, 0.75, h) * (0.75 + 0.35 * dirt.y);
                     c *= mix(0.80, mix(0.50, 1.20, lift), close);
                     let lean = sign(fract(u) - 0.5) * smoothstep(0.08, 0.4, h) * (1.0 - smoothstep(0.7, 0.95, h));
                     t.push += vec3<f32>(side.x, 0.0, side.y) * lean * 0.7 * close;
                 } else if (patch_id == LITTER) {
                     // foglie cadute: ognuna una scheggia di colore, a chiazze il muschio
-                    let a = cells(q * 3.1 + noise(q * 0.9) * 2.0);
+                    var a = vec2<f32>(0.0);
+                    if (close > 0.0) { a = cells(q * 3.1 + noise(q * 0.9) * 2.0); }
                     let b = cells(q * 5.3 + 40.0);
                     let hue = mix(vec3<f32>(0.62, 0.50, 0.42), vec3<f32>(1.45, 1.10, 0.62), step(0.5, a.y));
                     let leaf = mix(vec3<f32>(1.0), hue * (0.7 + 0.6 * b.y) * mix(0.55, 1.0, smoothstep(0.02, 0.16, a.x)), close);
                     c *= leaf;
                     let moss = smoothstep(0.54, 0.62, noise(q * 0.21 + 11.0) * 0.7 + noise(q * 1.7) * 0.3);
                     c = mix(c, table[GRASS].color.rgb * (0.55 + 0.5 * t.tint) * (0.8 + 0.4 * b.y), moss * 0.8);
+                } else if (patch_id == COBBLE && close <= 0.0) {
+                    c *= 0.82;
                 } else if (patch_id == COBBLE) {
                     // ciottoli tondi, ognuno con la sua tinta; tra l'uno e l'altro terra scura
                     let s = cells(q * 3.3);
@@ -562,7 +645,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);
-        if (mood.dial.x == 4.0 && torn * hard > 0.02) {
+        if (look == 4 && torn * hard > 0.02) {
             // rotto, il colore salta: sotto c'è l'intonaco col disegno
             let bare = vec3<f32>(0.60, 0.51, 0.39) * (0.60 + 0.65 * crack.tint);
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
@@ -570,7 +653,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         if (ids[k] >= 53u && ids[k] <= 55u) {
             // fogliame: ciocche che si accavallano, ognuna girata a modo suo. Da lontano resta la massa
-            let near = 1.0 - smoothstep(22.0, 48.0, distance(in.world_position.xyz, view.world_position));
+            let near = 1.0 - smoothstep(12.0, 30.0, distance(in.world_position.xyz, view.world_position));
             var q = p.xy;
             if (w.x > w.y && w.x > w.z) { q = p.zy; } else if (w.y > w.z) { q = p.xz; }
             let big = cells(q * 1.5 + noise(q * 2.1) * 0.7);
@@ -637,9 +720,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.metallic = 0.0;
         pbr.material.perceptual_roughness = 1.0;
     }
-    let real = apply_pbr_lighting(pbr);
+    @if(SPENTA) let real = vec4<f32>(0.4, 0.4, 0.4, 1.0);
+    @if(SEMPLICE && !SPENTA) let real = plain_light(pbr);
+    @if(!SEMPLICE && !SPENTA) let real = apply_pbr_lighting(pbr);
     var c = real.rgb;
-    if (mood.dial.x == 1.0 || mood.dial.x == 3.0) {
+    if (look == 1 || look == 3) {
         // si tiene quanta luce arriva, si butta come: due tinte scelte e un passaggio deciso
         let base = max(color, vec3<f32>(0.004));
         let got = lum(c) / max(lum(base), 0.012);
@@ -648,7 +733,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let t = smoothstep(mood.dial.w - mood.dial.z, mood.dial.w + mood.dial.z, x);
         let dark = (base * mood.shade.rgb + mood.shade.rgb * mood.shade.w) * mix(0.55, 1.0, open);
         // dentro la luce resta un po' di modellato vero
-        let bright = base * mood.lit.rgb * mix(1.0, clamp(got / 3.6, 0.45, 1.35), select(0.0, 0.7, mood.dial.x == 1.0));
+        let bright = base * mood.lit.rgb * mix(1.0, clamp(got / 3.6, 0.45, 1.35), select(0.0, 0.7, look == 1));
         c = mix(dark, bright, t);
         // il lucido resta: è ciò che fa sembrare bagnata la carne
         c += max(real.rgb - base * 4.6, vec3<f32>(0.0)) * 0.55;
@@ -733,6 +818,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, mix(high, vec3<f32>(1.0), 0.25) * lamp, line * thin * mood.lit.y * (1.0 - smoothstep(18.0, 40.0, away)) * (1.0 - swell));
             }
         }
+    }
+    if (mood.lit.x > 0.9 && ids.y == 57u && ids.x != 57u && ids.x != 59u) {
+        // l'erba è lo sfondo dei nemici: da qualche metro in là si spegne e si accosta alla terra, così stacca chi ci cammina sopra
+        c = mix(c, vivid(c, 0.92) * 0.66, smoothstep(5.0, 16.0, distance(in.world_position.xyz, view.world_position)));
     }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {

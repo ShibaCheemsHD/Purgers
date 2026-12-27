@@ -39,9 +39,11 @@ mod style;
 mod suit;
 mod supply;
 mod thin;
+mod tier;
 mod tools;
 mod tumble;
 mod ui;
+mod weigh;
 
 use crate::sim::Mode;
 use crate::sim::depot;
@@ -83,6 +85,8 @@ pub struct View {
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
+    /// I nemici non si disegnano: serve alla scena `pesi`.
+    hidden: bool,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
     ground: Option<Vec<Option<Mesh>>>,
@@ -259,6 +263,7 @@ impl Plugin for ViewPlugin {
             twins: default(),
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
+            hidden: false,
             fresh: vec![],
             ground: None,
             dirt: None,
@@ -318,6 +323,8 @@ impl Plugin for ViewPlugin {
             )
                 .chain(),
         )
+        .init_resource::<tier::Rows>()
+        .init_resource::<tier::Trial>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
         .add_plugins((pace::plugin, day::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
@@ -325,14 +332,14 @@ impl Plugin for ViewPlugin {
         .add_systems(
             Update,
             (
-                (opts::apply, opts::detail, style::switch, day::run, style::wear, scene::dress, scene::mini).chain(),
+                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, style::wear, tier::ways, scene::dress, scene::mini).chain(),
                 plunge,
                 (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
                 (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, tools::trail).chain(),
+                (angel::animate, angel::fit, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
@@ -723,6 +730,7 @@ fn sync(
     mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
     look: Res<Look>,
     opts: Res<Opts>,
+    rows: Res<tier::Rows>,
     mut pace: ResMut<pace::Pace>,
 ) {
     if pace.stop.1 {
@@ -733,7 +741,8 @@ fn sync(
     let eye = look.eye();
     // chi mira ingrandisce: da vicino così non si vede il cambio
     // e con meno dettaglio ogni cosa conta come se fosse più lontana
-    let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
+    // e disegnata con meno punti
+    let zoom = (1.0 - 0.28 * look.aim_t) * tier::tier(&opts).hurry * rows.coarse();
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     // nel deposito i cubetti servono solo agli urti: si vede `furnish`
@@ -782,7 +791,7 @@ fn sync(
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
             let far = b.id < u32::MAX - 4096 && mid.distance(eye) > sight(r) + r;
-            seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
+            seen.set_if_neq(if far || view.hidden && s.foe { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;
             let moved = !(was.distance(eye) + place.distance(mid) < 0.5 && (close - zoom).abs() < 0.05);
