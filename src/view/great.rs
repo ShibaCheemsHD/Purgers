@@ -34,9 +34,10 @@ pub fn star(
         let side = (eye - p).cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(eye - p).normalize_or(Vec3::Y);
         for (x, y) in [(side * big, up * big), (side * big * 0.45, up * big * 0.45)] {
-            c.cards.push(Card { kind: Kind::Glow, at: p, x, y, color: gold(0.7 + k, 0.9), age: 0.0, heat: 0.0, seed: 0.0 });
+            c.cards.push(Card { kind: Kind::Glow, at: p, x, y, color: gold((0.7 + k) * (1.0 - 0.8 * fall), 0.9), age: 0.0, heat: 0.0, seed: 0.0 });
         }
-        let ray = big * (1.6 + 0.3 * (s.t * 9.0).sin());
+        // quando cade non è più una stella ma un sasso che brucia: la croce si spegne
+        let ray = big * (1.0 - fall * 6.0).max(0.0) * (1.6 + 0.3 * (s.t * 9.0).sin());
         for d in [side, up] {
             strip(&mut c, eye, Kind::Beam, p, p + d * ray, big * 0.13, gold(1.6, 1.0), 0.25);
             strip(&mut c, eye, Kind::Beam, p, p - d * ray, big * 0.13, gold(1.6, 1.0), 0.25);
@@ -44,21 +45,29 @@ pub fn star(
         if fall > 0.0 {
             // la scia: dove è passata nell'ultimo mezzo secondo
             let up = (s.place(s.t - 0.1) - s.place(s.t)).normalize_or(Vec3::Y);
-            for (back, wide, much) in [(0.75, 5.0, 0.35), (0.40, 2.6, 0.9)] {
-                let tail = s.place(s.t - back) + (Vec3::Y * 12.0 - s.dir * 7.0) * (1.0 - fall);
-                strip(&mut c, eye, Kind::Beam, p + up * 2.0, tail, wide, gold(much, 0.9), 0.15);
+            let tail = s.place(s.t - 0.75) + (Vec3::Y * 12.0 - s.dir * 7.0) * (1.0 - fall);
+            strip(&mut c, eye, Kind::Beam, p + up * 9.0, tail, 3.0, vec4(1.5, 0.55, 0.14, 0.8), 0.15);
+            // l'aria che si incendia: lingue che nascono dai fianchi della roccia, si allargano e si strappano dietro
+            let side = up.cross(eye - p).normalize_or(Vec3::X);
+            for (k, (off, out, wide, long, color)) in [
+                (0.0, 0.3, 1.9, 23.0, vec4(2.2, 0.55, 0.09, 1.0)),
+                (-1.15, -2.9, 1.25, 12.0, vec4(2.6, 0.72, 0.12, 1.0)),
+                (1.15, 2.6, 1.25, 14.0, vec4(2.6, 0.72, 0.12, 1.0)),
+                (-0.55, -1.0, 1.15, 16.0, vec4(3.4, 1.20, 0.22, 1.0)),
+                (0.55, 0.9, 1.15, 10.0, vec4(3.6, 1.45, 0.30, 1.0)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let long = long * (1.0 + 0.10 * (s.t * 23.0 + k as f32 * 2.1).sin());
+                let (from, to) = (p + up * 0.2 + side * off, p + up * long + side * out);
+                let (at, x) = ((from + to) * 0.5, (to - from) * 0.5);
+                let y = x.cross(eye - at).normalize_or(side) * wide;
+                c.cards.push(Card { kind: Kind::Blaze, at, x, y, color, age: 0.0, heat: x.length() / wide, seed: 0.13 + 0.19 * k as f32 });
             }
-            // l'aria che si incendia: lingue che partono dal muso, abbracciano la roccia e si chiudono dietro
-            let x = up.any_orthonormal_vector();
-            let y = up.cross(x);
-            for k in 0..9 {
-                let a = k as f32 / 9.0 * std::f32::consts::TAU + s.t * 2.2;
-                let f = 1.0 + 0.35 * (s.t * 31.0 + k as f32 * 2.1).sin();
-                let out = x * a.cos() + y * a.sin();
-                let (from, mid, to) = (p - up * 1.4 + out * 1.0, p + up * 1.2 + out * 1.9, p + up * (7.0 + 3.0 * f) + out * 0.8);
-                strip(&mut c, eye, Kind::Beam, from, mid, 0.50 * f, vec4(4.6, 1.7, 0.35, 0.8), 0.1);
-                strip(&mut c, eye, Kind::Beam, mid, to, 0.62 * f, vec4(3.4, 1.0, 0.18, 0.8), 0.1);
-            }
+            // il muso rovente
+            let hot = p - up * 1.0;
+            c.cards.push(Card { kind: Kind::Glow, at: hot, x: side * 5.0, y: up * 5.0, color: vec4(2.4, 0.75, 0.14, 0.9), age: 0.0, heat: 0.0, seed: 0.0 });
             // e ciò che perde per strada: fuoco, poi fumo che resta nel cielo
             let last = s.body.prev.translation;
             for k in 0..4 {
