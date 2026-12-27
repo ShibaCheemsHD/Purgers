@@ -98,6 +98,7 @@ const LITTER: u32 = 62u;
 const COBBLE: u32 = 63u;
 const GRASS: u32 = 64u;
 const WATER: u32 = 65u;
+const ASH: u32 = 66u;
 // nel terzo materiale di un vertice, a peso zero (vedi `real.rs`): foglie e penne vere, muro di sassi sotto l'intonaco
 const LEAFY: u32 = 200u;
 const RUBBLE: u32 = 201u;
@@ -471,6 +472,11 @@ fn mixed(all: ptr<function, array<f32, 7>>, id: u32, much: f32, dry: f32, worn: 
         // dove non si passa la terra ha coperto i ciottoli, e sopra ci è cresciuta l'erba
         (*all)[DIRT] += much * 1.05 * smoothstep(0.10, 0.9, worn);
         (*all)[LUSH] += much * 0.95 * (1.0 - smoothstep(0.05, 0.5, dry)) * smoothstep(0.3, 0.9, stony) * (1.0 - worn);
+    } else if (id == ASH) {
+        // attorno ai nidi: terra riarsa, zolle e stoppie morte
+        (*all)[DIRT] += much * mix(1.0, 0.55, stony);
+        (*all)[CLODS] += much * 0.75 * smoothstep(0.2, 0.8, stony);
+        (*all)[DRY] += much * 0.70 * (1.0 - worn) * smoothstep(0.3, 0.9, dry);
     } else if (id == 0u || id == GRASS) {
         (*all)[LUSH] += much * (1.0 - dry) * (1.0 - worn);
         (*all)[DRY] += much * dry * (1.0 - worn);
@@ -493,6 +499,7 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     let some = noise(g * 0.13 + 70.0) * 0.55 + noise(g * 0.52 + 8.0) * 0.45 + rag;
     let stony = smoothstep(0.35, 0.65, noise(g * 0.19 + 21.0) * 0.6 + noise(g * 0.9 + 33.0) * 0.4);
     var all: array<f32, 7>;
+    var burnt = 0.0;
     // la mappa ha caselle di mezzo metro: si sfumano tra loro, e dove si toccano decide il rilievo
     let size = vec2<i32>(textureDimensions(paint));
     if (size.x > 1) {
@@ -505,6 +512,7 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
             let much = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
             let id = u32(textureLoad(paint, clamp(i + o, vec2<i32>(0), size - 1), 0).r * 255.0 + 0.5);
             let lush = select(0.0, 0.08, id == GRASS);
+            burnt += select(0.0, much, id == ASH);
             mixed(&all, id, much, smoothstep(0.42, 0.66, wide - lush), smoothstep(0.57, 0.70, some - lush), stony);
         }
     } else {
@@ -602,6 +610,9 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     // macchie larghe di tinta: un prato non è mai tutto dello stesso verde
     let mood_a = noise(g * 0.047 + 90.0) * 0.6 + noise(g * 0.23 + 55.0) * 0.4;
     out.color *= mix(vec3<f32>(0.80, 0.84, 0.86), vec3<f32>(1.20, 1.12, 0.98), smoothstep(0.25, 0.75, mood_a));
+    // il nido guasta la terra: più scura e spenta, ma si legge ancora
+    let gray = dot(out.color, vec3<f32>(0.30, 0.59, 0.11));
+    out.color = mix(out.color, mix(vec3<f32>(gray), out.color, 0.55) * vec3<f32>(0.66, 0.53, 0.48), burnt);
     return out;
 }
 
@@ -662,8 +673,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 
-    // nella resa naturale il terreno ha le sue trame (acqua e cenere no)
-    let real_floor = look == 7 && mood.shade.w > 1.5 && ids.x == GROUND && patch_id <= GRASS;
+    // nella resa naturale il terreno ha le sue trame (l'acqua no)
+    let real_floor = look == 7 && mood.shade.w > 1.5 && ids.x == GROUND && (patch_id <= GRASS || patch_id == ASH);
     var ground: Floor;
     var side = vec3<f32>(1.0, 0.0, 0.0);
     var up = vec3<f32>(0.0, 0.0, 1.0);
