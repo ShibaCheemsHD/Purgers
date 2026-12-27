@@ -78,7 +78,8 @@ struct Reel(Mutex<Mixer>, Vec<i16>);
 fn roll(mut reel: ResMut<Reel>, script: Res<super::prova::Script>) {
     let Reel(mix, tape) = &mut *reel;
     let mix = mix.get_mut().unwrap();
-    for _ in 0..RATE as usize / 60 {
+    // quanto dura un fotogramma di questo filmato
+    for _ in 0..RATE as usize / if super::prova::brisk() { 30 } else { 60 } {
         tape.extend(mix.frame().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
     }
     let (path, over) = script.reel();

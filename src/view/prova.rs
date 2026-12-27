@@ -268,7 +268,7 @@ fn from() -> u32 {
     a.iter().position(|x| x == "--da").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0) / 2 * 2
 }
 /// `--svelto`: ogni fotogramma disegnato vale un trentesimo di secondo. Con `--ogni 1` un video costa la metà.
-fn brisk() -> bool {
+pub fn brisk() -> bool {
     std::env::args().any(|a| a == "--svelto")
 }
 /// `--ogni n`: quanti fotogrammi saltare; di solito due, così un video va a trenta al secondo.
