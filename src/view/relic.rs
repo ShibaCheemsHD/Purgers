@@ -321,8 +321,10 @@ fn arm(p: Vec3) -> Shape {
     let t = core - flare - 0.10 * keel(part, 0.16);
     let edge = cut((part.abs() - half) * wide * 1.4, 1.95 - p.z, 0.04);
     let slot = groove((part.abs() - 0.24 * (half / 0.44)) * wide * 1.5, 0.06, 0.05) * ((p.z - 2.6) * 3.0).clamp(0.0, 1.0);
-    o = add(o, mat::ARMOR, cut(shell(t, 0.02, 0.20) + slot, edge, 0.03));
-    o = roll(o, mat::STEEL, t, 0.20, edge, 0.085);
+    // ferro nudo col filo d'ottone: smaltate di bianco, in pieno sole parevano gesso
+    let red = part.abs() < 0.10 * (half / 0.44) && p.z > 2.8;
+    o = add(o, if red { mat::SUIT } else { mat::STEEL }, cut(shell(t, 0.02, 0.20) + slot, edge, 0.03));
+    o = roll(o, mat::BRASS, t, 0.20, edge, 0.085);
     // due cinghie di cuoio che le tengono
     for z in [3.75f32, 5.05] {
         o = add(o, mat::LEATHER, cut(shell(core, 0.0, 0.14), (p.z - z).abs() - 0.17, 0.02));
