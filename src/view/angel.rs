@@ -256,6 +256,9 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
         if let Some(m) = made.remove(0) {
             wear(cmd, e, m, meshes, mats);
         }
+        if let Some(m) = super::real::plumage(l).filter(|_| crate::sim::model::real() > 0) {
+            wear(cmd, e, sizes(m), meshes, mats);
+        }
         at.insert(l as u8, e);
     }
     let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();

@@ -76,14 +76,16 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     if !cam.is_active {
         return;
     }
-    let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    let real = crate::sim::model::real();
+    let cell = if tints.0 && style.0 == INKED && real < 3 { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
     let (old, before) = was.replace((*t, f.clip_from_world)).unwrap_or((*t, f.clip_from_world));
     f.clip_before = before;
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
     // un salto da 0,6 in su è uno stacco: del fotogramma prima non resta niente di buono
-    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
+    // nel campione realista restano i quadretti ma non i gradini di chiaro
+    f.cell = vec4(cell, if real >= 2 { STEPS * 6.0 } else { STEPS }, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
 }
 
 struct Set {
@@ -720,8 +722,20 @@ pub fn wear(
             s.finish.low = vec4(1.0, 1.0, 1.04, 1.06);
             s.finish.high = vec4(1.02, 1.0, 0.96, 1.22);
         }
+        // il campione realista: dal secondo grado la luce sfuma, le trame si vedono e il tratto si assottiglia; al terzo
+        // la luce è quella vera e il tratto non c'è più
+        let real = crate::sim::model::real();
+        s.mood.shade.w = real as f32;
+        if real >= 2 {
+            s.mood.shade.x = 0.0;
+            s.mood.lit = vec4(0.30, 0.0, 0.001, s.mood.lit.w);
+            s.finish.dial = vec4(0.0, 0.22, 0.03, 7.0);
+            s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
+            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.10 } else { 1.0 });
+        }
+        let (dark, light) = [(dark, light), (dark, light), (dark * 0.42, light * 0.42), (0.0, 0.0)][real.min(3)];
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, tints.0 as u8 as f32), dents: m.dents };
+            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

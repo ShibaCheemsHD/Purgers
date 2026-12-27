@@ -96,6 +96,10 @@ const LITTER: u32 = 62u;
 const COBBLE: u32 = 63u;
 const GRASS: u32 = 64u;
 const WATER: u32 = 65u;
+// nel terzo materiale di un vertice, a peso zero (vedi `real.rs`): foglie e penne vere, muro di sassi sotto l'intonaco
+const LEAFY: u32 = 200u;
+const RUBBLE: u32 = 201u;
+const BARK: u32 = 202u;
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(100000));
@@ -389,7 +393,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else {
             tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
         }
-        if (near > 0.01 && look < 5 && ids[k] != GROUND && d.x != 8.0) {
+        if (near > 0.01 && (look < 5 || mood.shade.w > 1.5) && ids[k] != GROUND && d.x != 8.0) {
             let f = d.y * 3.3;
             let fine = sample(p.zxy * f, dx.zxy * f, dy.zxy * f, w.zxy, i32(d.x));
             tex[k].push += fine.push.yzx * 0.55 * near;
@@ -637,7 +641,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     c = mix(c, c * (0.45 + 0.95 * round * (0.55 + 0.75 * s.y)), bed);
                 }
                 // crepe sul bordo delle pozze, dove il fango si ritira
-                let shore = smoothstep(0.47, 0.53, damp) * (1.0 - smoothstep(0.60, 0.63, damp)) * flat * close;
+                let shore = smoothstep(0.47, 0.53, damp) * (1.0 - smoothstep(0.60, 0.63, damp)) * flat * close * select(1.0, 0.0, mood.shade.w > 1.5);
                 if (shore > 0.0) {
                     let s = cells((q + vec2<f32>(noise(q * 1.1), noise(q * 1.1 + 17.0)) * 1.1 + noise(q * 5.0) * 0.12) * 0.95);
                     let split = 0.010 + 0.030 * noise(q * 0.8 + 50.0);
@@ -648,7 +652,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let mud = smoothstep(0.55, 0.61, damp) * flat;
                 let pool = smoothstep(0.625, 0.640, damp) * flat;
                 c *= mix(1.0, 0.62, mud) * mix(1.0, 0.55, pool);
-                ro = mix(mix(ro, 0.48, mud), 0.09, pool);
+                ro = mix(mix(ro, 0.48, mud), select(0.09, 0.42, mood.shade.w > 2.5), pool);
                 t.push *= mix(1.0, 0.55, mud) * mix(1.0, 0.06, pool);
             }
         }
@@ -656,7 +660,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (ids[k] != STONE && ids[k] != GROUND) {
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
             let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
-            c *= mix(1.0, 0.62 + 0.70 * spot, mood.dial.y);
+            // un intonaco vero ha macchie larghe e leggere
+            let plastered = mood.shade.w > 1.5 && ids[k] >= 49u && ids[k] <= 52u;
+            c *= mix(1.0, select(0.62 + 0.70 * spot, 0.90 + 0.16 * noise(p.xy * 0.9 + p.z * 0.7) + 0.06 * spot, plastered), mood.dial.y);
             // osso e corazza ingialliti e bruciati a chiazze
             if (r.detail.x == 0.0) {
                 c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
@@ -673,7 +679,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
             c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
         }
-        if (ids[k] >= 53u && ids[k] <= 55u) {
+        if (ids.z == RUBBLE && ids[k] == 10u) {
+            // sassi di ogni misura, murati a calce: ognuno col suo colore, tondo, e la calce rientra
+            let q = select(p.xy, p.zy, w.x > w.z) * vec2<f32>(2.6, 4.2);
+            let s = cells(q + noise(q * 1.3) * 0.35);
+            let round = smoothstep(0.03, 0.20, s.x);
+            c = mix(vec3<f32>(0.42, 0.37, 0.29) * (0.7 + 0.5 * t.tint), c * mix(vec3<f32>(0.62, 0.60, 0.60), vec3<f32>(1.35, 1.24, 1.05), s.y), round);
+            let e = 0.05;
+            let lean = vec2<f32>(cells(q + vec2<f32>(e, 0.0) + noise(q * 1.3) * 0.35).x, cells(q + vec2<f32>(0.0, e) + noise(q * 1.3) * 0.35).x) - s.x;
+            let far_off = 1.0 - smoothstep(14.0, 40.0, distance(in.world_position.xyz, view.world_position));
+            t.push -= select(vec3<f32>(lean, 0.0), vec3<f32>(0.0, lean.y, lean.x), w.x > w.z) / e * 0.35 * (1.0 - round) * far_off;
+        }
+        if (ids.z == BARK && k == 0) {
+            // corteccia di quercia: placche lunghe e strette, con spacchi scuri in mezzo
+            let q = vec2<f32>(select(p.x, p.z, w.x > w.z) + 0.10 * noise(vec2<f32>(p.y * 2.3, 4.0)), p.y * 0.26) * 11.0;
+            let bent_q = q + noise(q * 0.8) * 0.5;
+            let s = cells(bent_q);
+            let plate = smoothstep(0.02, 0.26, s.x);
+            let away = 1.0 - smoothstep(10.0, 30.0, distance(in.world_position.xyz, view.world_position));
+            c *= mix(1.0, mix(0.34, 1.0, plate) * (0.78 + 0.44 * s.y), away);
+            let e = 0.06;
+            let lean = vec2<f32>(cells(bent_q + vec2<f32>(e, 0.0)).x, cells(bent_q + vec2<f32>(0.0, e)).x) - s.x;
+            t.push -= select(vec3<f32>(lean.x, lean.y * 0.3, 0.0), vec3<f32>(0.0, lean.y * 0.3, lean.x), w.x > w.z) / e * 0.30 * (1.0 - plate) * away;
+        }
+        if (ids[k] >= 53u && ids[k] <= 55u && ids.z != LEAFY) {
             // fogliame: ciocche che si accavallano, ognuna girata a modo suo. Da lontano resta la massa
             let near = 1.0 - smoothstep(12.0, 30.0, distance(in.world_position.xyz, view.world_position));
             if (near > 0.0) {
@@ -726,7 +755,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (look == 7) {
         // a fasce nette anche un rilievo minuscolo cambia colore: da lontano si spiana
         let calm = mix(1.0, select(0.45, 0.03, ids.x == GROUND) * (1.0 - smoothstep(6.0, 22.0, distance(in.world_position.xyz, view.world_position))), step(0.9, mood.lit.x));
-        bent = normalize(n + push * 0.55 * (1.0 - swell) * calm);
+        let ground_calm = select(1.0, 0.22, mood.shade.w > 1.5 && ids.x == GROUND);
+        bent = normalize(n + push * 0.55 * (1.0 - swell) * calm * ground_calm);
     }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
     pbr.material.base_color = vec4<f32>(color, 1.0);
@@ -746,7 +776,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.specular_occlusion = open * open;
 
     var out: FragmentOutput;
-    if (look >= 5) {
+    if (look >= 5 && mood.shade.w < 2.5) {
         // qui serve solo quanta luce arriva: il colore lo mette lo stile
         pbr.material.base_color = vec4<f32>(0.5, 0.5, 0.5, 1.0);
         pbr.material.metallic = 0.0;
@@ -755,7 +785,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     @if(SPENTA) let real = vec4<f32>(0.4, 0.4, 0.4, 1.0);
     @if(SEMPLICE && !SPENTA) let real = plain_light(pbr);
     @if(!SEMPLICE && !SPENTA) let real = apply_pbr_lighting(pbr);
-    var c = real.rgb;
+    var c = real.rgb * select(1.0, 0.78, mood.shade.w > 2.5);
     if (look == 1 || look == 3) {
         // si tiene quanta luce arriva, si butta come: due tinte scelte e un passaggio deciso
         let base = max(color, vec3<f32>(0.004));
@@ -774,7 +804,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let own = base / max(lum(base), 0.0001);
         c *= mix(vec3<f32>(1.0), clamp(grey / own, vec3<f32>(0.35), vec3<f32>(2.2)), 0.35);
     }
-    if (look >= 5) {
+    if (look >= 5 && mood.shade.w < 2.5) {
         let eye = normalize(view.world_position - in.world_position.xyz);
         let side = max(dot(pbr.N, eye), 0.0);
         let gloss = 1.0 - smoothstep(0.12, 0.95, rough);
@@ -810,7 +840,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hand = noise(lie * 3.1) * 0.65 + noise(lie * 9.0 + 17.0) * 0.35 - 0.5;
             let x = log2(max(got, 0.01)) * 1.25 + hand * 0.35;
             let tone = floor(x) + smoothstep(0.22, 0.78, fract(x));
-            let steps = exp2(mix(x, tone, 0.75) / 1.25);
+            // nel campione realista la luce scorre quasi continua, e il chiaro non brucia
+            let soft_light = mood.shade.w > 1.5;
+            var steps = exp2(mix(x, tone, select(0.75, 0.18, soft_light)) / 1.25);
+            if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
             c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (1.0 + 0.16 * hand);
             if (mood.lit.x > 0.9) { c = scale(x - mood.lit.w * select(0.3, 1.0, ids.x == GROUND), hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, mix(0.45, 1.0, smoothstep(1.0, 1.4, mood.lit.w))), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
@@ -819,7 +852,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let shine = smoothstep(0.86, 0.90, r.y) * gloss * mix(1.0, 0.25, smoothstep(0.6, 0.85, abs(normalize(in.world_normal).y)));
                 c = mix(c, high * clamp(steps, 0.0, 0.7), shine * 0.55);
             } else {
-                c += hue * smoothstep(0.70, 0.92, r.y) * gloss * steps * mood.lit.x;
+                c += hue * smoothstep(select(0.70, 0.84, soft_light), select(0.92, 0.99, soft_light), r.y) * gloss * steps * mood.lit.x * select(1.0, 0.45, soft_light);
             }
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
@@ -878,7 +911,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far));
             // da lontano il corpo è una tinta sola e accesa: luci e ombre dentro pochi punti lo mimetizzerebbero
             let day = smoothstep(0.05, 0.45, lum(fog.base_color.rgb));
-            c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), 0.85 * smoothstep(14.0, 45.0, far));
+            c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), select(0.85, 0.30, mood.shade.w > 1.5) * smoothstep(14.0, 45.0, far));
         }
         let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
         // fasce via via più larghe: a trecento metri una ogni sei metri sarebbe una riga per punto

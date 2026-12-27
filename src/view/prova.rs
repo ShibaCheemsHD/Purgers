@@ -306,6 +306,8 @@ pub fn from_args() -> Option<Script> {
             vec![40, 46, 52, 58, 100, 104, 108, 112, 116, 120, 126, 156, 184, 212, 218, 226, 262, 270, 310, 330]
         }
         "campo" => vec![40, 46],
+        // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
+        "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
@@ -503,6 +505,13 @@ pub fn plugin(app: &mut App) {
                     v.enter(sim);
                     v.warm = super::warm();
                     l.yaw = a;
+                }
+                "campione" => {
+                    v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
+                    v.sim.spawn_flayed(FOE + vec3(-13.0, 0.0, 9.0), 2.2, Mode::Dummy);
+                    v.sim.spawn_flayed(FOE + vec3(-17.0, 0.0, 5.0), 2.5, Mode::Dummy);
+                    let p = &mut v.sim.players[0];
+                    (p.pos, p.prev) = (HERO, HERO);
                 }
                 "scorticato" | "giro" => v.sim.spawn_flayed(vec3(0.0, 0.0, 1.0), std::f32::consts::PI, Mode::Dummy),
                 "tremolio" => {
@@ -788,6 +797,7 @@ pub fn plugin(app: &mut App) {
                                 | "effetti"
                                 | "angelo"
                                 | "figura"
+                                | "campione"
                                 | "corazza"
                                 | "ferri"
                                 | "moto"
@@ -880,6 +890,9 @@ pub fn plugin(app: &mut App) {
             ui.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
         });
     }
+    if scene().as_deref() == Some("campione") {
+        app.add_systems(PostStartup, sample);
+    }
     if std::env::args().any(|a| a == "ferri") {
         app.add_systems(PostStartup, forge).add_systems(PostUpdate, bench);
     }
@@ -905,6 +918,48 @@ fn forge(
         let back = Transform::from_translation(hook(k) - Vec3::Z * 0.6);
         cmd.spawn((Mesh3d(sheet.clone()), MeshMaterial3d(key.clone()), super::style::Bare, back));
     }
+}
+/// Dove stanno i quattro soggetti del campione, e da dove si guardano: posto, bersaglio, apertura.
+const FOE: Vec3 = vec3(60.0, 0.0, 62.0);
+const HERO: Vec3 = vec3(64.5, 0.0, 60.0);
+const HOME: Vec3 = vec3(52.0, 0.0, 44.0);
+const TREE: Vec3 = vec3(67.0, 0.0, 47.0);
+const SAMPLE: [(Vec3, Vec3, f32); 10] = [
+    (vec3(58.0, 1.30, 64.7), vec3(60.0, 0.62, 62.0), 0.72),
+    (vec3(60.55, 0.72, 63.95), vec3(60.05, 0.58, 62.4), 0.75),
+    (vec3(62.4, 1.75, 57.0), vec3(64.5, 1.30, 60.0), 0.72),
+    (vec3(66.0, 1.90, 63.0), vec3(64.5, 1.35, 60.0), 0.72),
+    (vec3(59.5, 1.9, 58.5), vec3(52.3, 3.4, 44.0), 0.95),
+    (vec3(53.5, 1.7, 51.6), vec3(51.3, 2.9, 47.7), 0.95),
+    (vec3(71.0, 1.7, 59.5), vec3(67.0, 3.9, 47.0), 0.95),
+    (vec3(68.6, 1.6, 50.8), vec3(67.0, 3.3, 47.0), 1.0),
+    (vec3(63.0, 2.2, 74.0), vec3(60.0, 3.0, 50.0), 0.95),
+    (vec3(66.0, 3.5, 104.0), vec3(60.0, 3.5, 50.0), 0.60),
+];
+/// Mette nel mondo casa e albero: quelli di sempre, o quelli nuovi.
+fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::Mats>) {
+    use crate::sim::{flora::Kind, voxel::mat};
+    let real = crate::sim::model::real() > 0;
+    let mut put = |m: Mesh, at: Vec3, turn: f32, bare: bool| {
+        println!("campione: {} triangoli", super::real::weight(&m));
+        let t = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(turn));
+        let e = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), t)).id();
+        if bare {
+            cmd.entity(e).insert(super::style::Bare);
+        }
+    };
+    let trees = [(vec3(0.0, 0.0, 0.0), 0.4), (vec3(9.0, 0.0, -14.0), 2.0), (vec3(-31.0, 0.0, -8.0), 1.0), (vec3(-6.0, 0.0, -17.0), 1.0)];
+    for (s, (off, turn)) in (0..).zip(trees) {
+        if real {
+            let (wood, green) = super::real::oak(s, 0);
+            put(wood, TREE + off, turn, false);
+            put(green, TREE + off, turn, true);
+        } else {
+            put(super::mesh::build(&Kind::Oak.grid(s), false).unwrap(), TREE + off, turn, false);
+        }
+    }
+    let home = if real { super::real::house(super::real::Plan(8.6, 8.0, 2), 3, mat::PLASTER, 0) } else { super::mesh::build(&Kind::House(1).grid(0), false).unwrap() };
+    put(home, HOME, 0.35, false);
 }
 /// Luce da banco: di taglio dall'alto a sinistra, un filo di freddo da destra, niente nebbia né grana.
 fn bench(
@@ -2254,6 +2309,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             };
             l.fixed = (o != Vec3::ZERO).then(|| (Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.72));
             target = c + vec3(0.6, 0.1, -9.0);
+        }
+        "campione" => {
+            // con `--nido` si vede un posto solo, e la camera ci sta da subito
+            let one = std::env::args().any(|a| a == "--nido");
+            let k = if one { nest() } else { (f.saturating_sub(31) / 10) as usize };
+            let (from, to, fov) = SAMPLE[k.min(SAMPLE.len() - 1)];
+            l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
         }
         "pustole" => {
             let (o, to) = match f {

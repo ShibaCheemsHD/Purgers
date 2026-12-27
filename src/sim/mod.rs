@@ -7,6 +7,7 @@ pub mod bot;
 pub mod deck;
 pub mod depot;
 pub mod flayed;
+pub mod skinned;
 pub mod flea;
 pub mod flora;
 pub mod gait;
