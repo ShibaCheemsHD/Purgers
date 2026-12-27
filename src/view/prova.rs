@@ -105,45 +105,75 @@ enum Take {
     /// La telecamera va da un punto all'altro, e così il suo bersaglio.
     Dolly([Vec3; 2], [Vec3; 2]),
     /// Chi gioca corre di punto in punto, con la sua telecamera.
-    Run(&'static [Vec3]),
+    Run(Vec<Vec3>),
     /// Chi gioca spara da fermo.
     Fire(Vec3, Vec3),
+    /// Lei muore, vista da fuori.
+    Die([Vec3; 2], [Vec3; 2]),
 }
 use Take::*;
-const TAKES: [(Take, u32); 11] = [
-    (Dolly([vec3(-85.0, 5.0, -165.0), vec3(-60.0, 5.0, -170.0)], [vec3(-6.0, 24.0, -60.0), vec3(-6.0, 24.0, -70.0)]), 150),
-    (Dolly([vec3(-96.0, 3.0, 40.0), vec3(-96.0, 3.0, 10.0)], [vec3(-30.0, 22.0, 0.0), vec3(-30.0, 26.0, -20.0)]), 150),
-    (Dolly([vec3(75.0, 34.0, -125.0), vec3(60.0, 40.0, -132.0)], [vec3(0.0, 24.0, -50.0), vec3(0.0, 30.0, -20.0)]), 120),
-    (Run(&[vec3(20.5, 0.0, 145.0), vec3(13.0, 0.0, 123.0), vec3(7.0, 0.0, 104.0), vec3(0.0, 0.0, 66.0)]), 200),
-    (Run(&[vec3(0.0, 0.0, -148.0), vec3(0.0, 0.0, -60.0)]), 170),
-    (Run(&[vec3(0.0, 12.0, -70.0), vec3(0.0, 14.0, -30.0)]), 170),
-    (Dolly([vec3(-15.0, 17.0, 32.0), vec3(-15.0, 18.0, 36.0)], [vec3(8.0, 18.0, 24.0), vec3(14.0, 20.0, 34.0)]), 90),
-    (Fire(vec3(-9.0, 14.0, 38.0), vec3(-22.0, 18.0, 33.0)), 150),
-    (Dolly([vec3(-4.0, 38.0, 14.0), vec3(-5.0, 39.0, 11.0)], [vec3(3.0, 41.0, 7.0), vec3(3.0, 41.5, 7.0)]), 60),
-    (Fire(vec3(-4.0, 36.0, 12.0), vec3(3.0, 41.0, 8.0)), 210),
-    (Dolly([vec3(-92.0, 6.0, -100.0), vec3(-98.0, 8.0, -104.0)], [vec3(0.0, 26.0, -20.0), vec3(0.0, 16.0, -20.0)]), 240),
-];
-/// Occhio e bersaglio nelle misure della creatura (davanti è -z), e se l'occhio sta ad altezza d'uomo dal pavimento.
-const HULK: [(Vec3, Vec3, bool); 18] = [
-    (vec3(-105.0, 0.0, -150.0), vec3(0.0, 26.0, -10.0), true),
-    (vec3(-190.0, 60.0, 20.0), vec3(0.0, 22.0, 10.0), false),
-    (vec3(-14.0, 0.0, -176.0), vec3(0.0, 14.0, -100.0), true),
-    (vec3(100.0, 0.0, -70.0), vec3(30.0, 28.0, 10.0), true),
-    (vec3(56.0, 0.0, 196.0), vec3(5.0, 22.0, 60.0), true),
-    (vec3(4.0, 70.0, 72.0), vec3(0.0, 58.0, -30.0), true),
-    (vec3(0.0, 8.0, -112.0), vec3(0.0, 13.0, -60.0), true),
-    (vec3(0.0, 16.0, -22.0), vec3(0.0, 20.0, -50.0), true),
-    (vec3(-20.0, 19.0, 9.0), vec3(-28.0, 21.0, -8.0), true),
-    (vec3(-10.0, 15.0, 46.0), vec3(8.0, 18.0, 24.0), true),
-    (vec3(-35.0, 25.0, -24.0), vec3(-27.0, 32.0, -35.0), true),
-    (vec3(-14.0, 39.0, -13.0), vec3(-7.0, 43.0, -24.0), true),
-    (vec3(16.0, 38.0, 41.0), vec3(6.0, 41.0, 27.0), true),
-    (vec3(-5.0, 36.5, 12.0), vec3(3.0, 41.0, 7.0), true),
-    (vec3(-90.0, 0.0, -60.0), vec3(-30.0, 26.0, -30.0), true),
-    (vec3(0.0, 250.0, 10.0), vec3(0.0, 0.0, 9.0), false),
-    (vec3(-120.0, 70.0, -150.0), vec3(0.0, 24.0, -10.0), false),
-    (vec3(12.0, 6.0, 150.0), vec3(0.0, 40.0, 40.0), true),
-];
+use crate::sim::anatomy::{Anatomy, Duct, Hall, Organ};
+fn hall(plan: &Anatomy, o: Organ) -> (usize, Hall) {
+    let k = plan.halls.iter().position(|h| h.organ == o).unwrap();
+    (k, plan.halls[k])
+}
+/// Da dove si guarda una sala: di fronte alla sua gola più grossa, o al suo centro.
+fn within(plan: &Anatomy, o: Organ) -> [Vec3; 2] {
+    let (k, h) = hall(plan, o);
+    let side = plan.brood.iter().find(|b| b.0 == k).map_or(0.6, |b| b.1);
+    let d = vec3(side.cos(), 0.0, side.sin());
+    [h.at - d * h.r * 0.62, h.at + d * h.r * 0.5 + Vec3::Y * h.high * 0.30]
+}
+/// Dove si va: le riprese del filmato, che dentro cambiano strada con la creatura.
+fn takes(plan: &Anatomy) -> Vec<(Take, u32)> {
+    let gullet = &plan.guts[0].line;
+    let mid = gullet.len() / 2;
+    let [stomach, throat] = within(plan, Organ::Stomach);
+    let [womb, nest] = within(plan, Organ::Womb);
+    let [heart, _] = within(plan, Organ::Heart);
+    vec![
+        (Dolly([vec3(-74.0, 5.0, -190.0), vec3(-52.0, 5.0, -194.0)], [vec3(0.0, 24.0, -90.0), vec3(0.0, 24.0, -100.0)]), 150),
+        (Dolly([vec3(-150.0, 3.0, 50.0), vec3(-150.0, 4.0, 10.0)], [vec3(-20.0, 26.0, 10.0), vec3(-20.0, 28.0, -10.0)]), 150),
+        (Dolly([vec3(75.0, 60.0, -165.0), vec3(60.0, 66.0, -172.0)], [vec3(0.0, 30.0, -70.0), vec3(0.0, 36.0, -40.0)]), 120),
+        (Run([&[vec3(0.0, 0.0, -170.0)], &gullet[..4]].concat()), 170),
+        (Run(gullet[mid - 2..].to_vec()), 170),
+        (Fire(stomach, throat), 150),
+        (Dolly([womb + Vec3::Y * 3.0, womb.lerp(nest, 0.25) + Vec3::Y * 3.0], [nest, nest]), 110),
+        (Dolly([heart + Vec3::Y * 2.0, heart.lerp(plan.heart.0, 0.2) + Vec3::Y * 2.0], [plan.heart.0; 2]), 60),
+        (Fire(heart, plan.heart.0), 210),
+        (Die([vec3(-120.0, 8.0, -130.0), vec3(-126.0, 10.0, -134.0)], [vec3(0.0, 30.0, -40.0), vec3(0.0, 18.0, -40.0)]), 240),
+    ]
+}
+/// Le vedute ferme: occhio e bersaglio nelle misure del disegno (davanti è -z), e se l'occhio sta ad altezza d'uomo.
+const HULK: u32 = 18;
+fn sights(plan: &Anatomy) -> Vec<(Vec3, Vec3, bool)> {
+    let gut = |k: usize, t: f32| {
+        let l = &plan.guts[k].line;
+        let i = ((l.len() - 3) as f32 * t) as usize;
+        (l[i], l[i + 2] + Vec3::Y * 3.0, true)
+    };
+    let kind = |d: Duct| plan.guts.iter().position(|g| g.kind == d).unwrap();
+    let mut all = vec![
+        (vec3(-120.0, 0.0, -215.0), vec3(0.0, 28.0, -50.0), true),
+        (vec3(-240.0, 45.0, 10.0), vec3(0.0, 24.0, 14.0), false),
+        (vec3(-46.0, 16.0, -168.0), vec3(0.0, 17.0, -104.0), false),
+        (vec3(14.0, 0.0, -172.0), vec3(0.0, 20.0, -106.0), true),
+        (vec3(-70.0, 22.0, -122.0), vec3(0.0, 20.0, -100.0), false),
+        (vec3(110.0, 70.0, 190.0), vec3(0.0, 24.0, 10.0), false),
+        (vec3(0.0, 70.0, 60.0), vec3(0.0, 60.0, -30.0), true),
+        (vec3(-90.0, 0.0, -20.0), vec3(-34.0, 26.0, -40.0), true),
+        gut(0, 0.0),
+        gut(0, 0.6),
+        gut(kind(Duct::Windpipe), 0.5),
+        gut(kind(Duct::Vein), 0.4),
+    ];
+    for o in [Organ::Stomach, Organ::Lung, Organ::Liver, Organ::Bowel, Organ::Womb] {
+        let [eye, to] = within(plan, o);
+        all.push((eye, to, true));
+    }
+    all.push((within(plan, Organ::Heart)[0], plan.heart.0, true));
+    all
+}
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
 const STAY: u32 = 20;
 /// Lo stesso filmando: chi gioca corre avanti, e dall'alto si vola.
@@ -469,8 +499,7 @@ pub fn from_args() -> Option<Script> {
         // la creatura enorme: da fuori, dal muso alla coda, poi sala per sala fino al nucleo
         "creatura" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
-            let n = HULK.len() as u32;
-            (0..n).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + PAUSE * (k + 1) - 2).collect()
+            (0..HULK).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + PAUSE * (k + 1) - 2).collect()
         }
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -1278,14 +1307,15 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             if film().is_some() {
                 let mut f = f.saturating_sub(300);
-                let Some((take, long)) = TAKES.iter().find(|t| if f < t.1 { true } else { f -= t.1; false }) else { return };
+                let takes = takes(v.sim.soil.hulk.as_ref().unwrap().plan());
+                let Some((take, long)) = takes.iter().find(|t| if f < t.1 { true } else { f -= t.1; false }) else { return };
                 let h = v.sim.soil.hulk.as_ref().unwrap();
                 let at = |p: Vec3| h.point(p.x, p.y, p.z);
                 l.cmd = Input::default();
                 let (spot, look) = match take {
-                    Dolly(eye, to) => {
+                    Dolly(eye, to) | Die(eye, to) => {
                         // l'ultima ripresa è la sua morte, anche se chi spara non ha avuto il tempo di finirla
-                        if f == 20 && *long == 240 {
+                        if f == 20 && matches!(take, Die(..)) {
                             v.sim.soil.hulk.as_mut().unwrap().dying.get_or_insert(0.0);
                             return;
                         }
@@ -1323,8 +1353,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             let k = (f.saturating_sub(300) / PAUSE) as usize;
-            let (eye, to, walk) = HULK[nest_or(k) % HULK.len()];
             let h = v.sim.soil.hulk.as_ref().unwrap();
+            let (eye, to, walk) = sights(h.plan())[nest_or(k) % HULK as usize];
             let [mut eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
             if walk {
                 eye = v.sim.soil.on(eye) + Vec3::Y * 1.7;
