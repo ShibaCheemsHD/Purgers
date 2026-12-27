@@ -10,7 +10,7 @@ use super::voxel::{Grid, hash3, mat};
 use bevy::math::{IVec3, Vec3, vec2, vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
@@ -54,6 +54,8 @@ const HOUSES: [(f32, f32, i32, bool); 7] = [
     (6.6, 8.6, 1, false),
     (8.6, 7.6, 1, true),
 ];
+
+static BORN: std::sync::LazyLock<Mutex<HashMap<usize, (Kind, u32)>>> = std::sync::LazyLock::new(Default::default);
 
 impl Kind {
     pub fn house(luck: f32) -> Kind {
@@ -134,7 +136,28 @@ impl Kind {
         let g = sound(raw).stamp();
         #[cfg(test)]
         assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
-        DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone()
+        let g = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone();
+        // lo stampo resta vivo in `DONE`: il suo indirizzo lo riconosce per sempre
+        if let Some((f, _)) = &g.form {
+            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
+        }
+        g
+    }
+    /// Da che stampo viene un pezzo, anche rotto o staccato.
+    pub fn of(g: &Grid) -> Option<(Kind, u32)> {
+        let (f, _) = g.form.as_ref()?;
+        BORN.lock().unwrap_or_else(|e| e.into_inner()).get(&(Arc::as_ptr(f) as usize)).copied()
+    }
+    /// Misure di una casa: larghezza, profondità, piani, se è crollata e il seme delle sue finestre.
+    pub fn home(self) -> Option<(f32, f32, i32, bool, u32)> {
+        match self {
+            Kind::House(k) => {
+                let (wide, deep, floors, fallen) = HOUSES[k as usize % 7];
+                Some((wide, deep, floors, fallen, k as u32 * 3))
+            }
+            Kind::Farm => Some((16.0, 8.6, 2, false, 77)),
+            _ => None,
+        }
     }
     fn make(self, s: u32) -> Grid {
         match self {

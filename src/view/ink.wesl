@@ -123,7 +123,8 @@ fn vertex(packed: Vertex) -> Out {
     // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini
     if (nib.pen.w > 0.0) { wide = max(wide * 1.27, min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
-    if (abs(v.color.b * 255.0 - 200.0) < 0.5) { wide = 0.0; }
+    // e sull'orlo di un buco la veste è un foglio aperto: il rovescio sarebbe una scheggia nera (`dress.rs`)
+    if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { wide = 0.0; }
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;

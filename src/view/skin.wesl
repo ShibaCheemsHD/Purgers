@@ -377,7 +377,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let near = 1.0 - smoothstep(7.0, 16.0, distance(in.world_position.xyz, view.world_position));
     // sopra uno è una ferita: due sul taglio, e scende allontanandosi (vedi `exact` in mesh.rs)
     let cut = clamp(in.uv_b.x - 1.0, 0.0, 1.0);
-    let torn = select(in.uv_b.x, smoothstep(0.55, 0.95, cut), in.uv_b.x > 1.0);
+    let torn = select(max(in.uv_b.x, 0.0), smoothstep(0.55, 0.95, cut), in.uv_b.x > 1.0);
     var crack: Tex;
     if (torn > 0.02) { crack = sample(p * 2.1 + 0.37, dx * 2.1, dy * 2.1, w, 2); }
 

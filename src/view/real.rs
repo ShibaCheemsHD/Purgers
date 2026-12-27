@@ -1,5 +1,5 @@
 //! Il campione realista: un albero, una casa e le ali dell'angelo fatti pezzo per pezzo, con le misure delle cose vere.
-//! Sono solo da guardare: le forme che si rompono restano quelle di `flora.rs`, da cui vengono misure e proporzioni.
+//! Sono una veste: a rompersi sono i cubetti di `flora.rs`, da cui vengono misure e proporzioni (vedi `dress.rs`).
 use super::mesh::{Buf, pack};
 use crate::sim::soil::lump;
 use crate::sim::voxel::{hash3, mat};
@@ -10,7 +10,7 @@ use std::f32::consts::{PI, TAU};
 /// Lo stesso numero in `skin.wesl`.
 const LEAFY: u8 = 200;
 /// Allo stesso modo: qui sotto l'intonaco c'è un muro di sassi.
-const RUBBLE: u8 = 201;
+pub const RUBBLE: u8 = 201;
 /// Corteccia: creste e spacchi lungo il ramo.
 const BARK: u8 = 202;
 
@@ -284,6 +284,8 @@ pub fn oak(s: u32, less: usize) -> (Mesh, Mesh) {
 pub struct Plan(pub f32, pub f32, pub i32);
 const STOREY: f32 = 3.0;
 const PITCH: f32 = 0.52;
+/// Da questo livello in poi dentro le case non si guarda più: i vani diventano pannelli scuri.
+const FAR: usize = 3;
 
 /// Una casa di paese. `less` = quanto è semplificata per la distanza, da 0 a 5.
 #[allow(non_snake_case)]
@@ -293,20 +295,24 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
     let (hx, hz) = (WIDE * 0.5 - 0.25, DEEP * 0.5 - 0.25);
     let eaves = FLOORS as f32 * STOREY + 0.2;
     let ridge = eaves + hz * PITCH;
-    let n = if WIDE > 12.0 { 5 } else if WIDE > 8.0 { 3 } else { 2 };
+    let n = if WIDE > 8.0 { 3 } else { 2 };
     let step = (WIDE - 1.2) / n as f32;
     for front in [true, false] {
         let s = if front { 1.0 } else { -1.0 };
         let door = if front { -WIDE * 0.16 } else { WIDE * 0.14 };
-        let mut holes: Vec<Rect> = vec![Rect::new(door - 0.62, -1.0, door + 0.62, 2.30)];
+        let mut holes: Vec<Rect> = vec![Rect::new(door - 0.85, -1.0, door + 0.85, 2.74)];
+        let mut open = vec![true];
         for l in 0..FLOORS {
             for k in 0..n {
                 let x = (k as f32 + 0.5 - n as f32 * 0.5) * step;
                 let y = l as f32 * STOREY + 1.75;
-                if l == 0 && (x - door).abs() < 1.75 {
+                // le stesse finestre murate e le stesse persiane chiuse di `flora.rs`
+                let dice = |a: i32, s: u32| hash3(IVec3::new(k, l, a + front as i32), seed + s);
+                if l == 0 && (x - door).abs() < 1.75 || dice(0, 200) < 0.12 {
                     continue;
                 }
-                holes.push(Rect::new(x - 0.42, y - 0.66, x + 0.42, y + 0.66));
+                open.push(dice(7, 210) < 0.7);
+                holes.push(Rect::new(x - 0.46, y - 0.68, x + 0.46, y + 0.68));
             }
         }
         let face = Transform::from_translation(vec3(0.0, 0.0, hz * s)).with_rotation(Quat::from_rotation_y(if front { 0.0 } else { PI }));
@@ -314,7 +320,7 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
         let holes: Vec<Rect> = holes.iter().map(flip).collect();
         wall(&mut w, face, hx, |_| eaves + 0.12, &holes, paint, seed + front as u32);
         for (k, r) in holes.iter().enumerate() {
-            if k == 0 { entry(&mut w, face, *r, &mut d) } else { window(&mut w, face, *r, &mut d) }
+            if k == 0 { entry(&mut w, face, *r, &mut d) } else { window(&mut w, face, *r, open[k], &mut d) }
         }
     }
     for s in [-1.0f32, 1.0] {
@@ -322,11 +328,11 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
         let slits: Vec<Rect> = (0..FLOORS)
             .map(|l| {
                 let c = vec2(-0.8 * s, l as f32 * STOREY + 1.9);
-                Rect::from_center_half_size(c, vec2(0.30, 0.42))
+                Rect::from_center_half_size(c, vec2(0.34, 0.45))
             })
             .collect();
         wall(&mut w, face, hz, |x| ridge - PITCH * x.abs() + 0.12, &slits, paint, seed + 7 + s as i32 as u32 % 3);
-        slits.iter().for_each(|r| window(&mut w, face, *r, &mut d));
+        slits.iter().for_each(|r| window(&mut w, face, *r, true, &mut d));
         // cantonali: conci lunghi e corti, alternati
         for z in [-1.0f32, 1.0] {
             let mut y = -0.3;
@@ -350,7 +356,7 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
             let long = (0.45 + 0.4 * d.f()).min(l - x);
             let mid = x + long * 0.5;
             // davanti alle porte lo zoccolo si apre
-            let open = turn == 0.0 && (mid + WIDE * 0.16).abs() < 0.95 || turn == PI && (mid + WIDE * 0.14).abs() < 0.95;
+            let open = turn == 0.0 && (mid + WIDE * 0.16).abs() < 1.2 || turn == PI && (mid + WIDE * 0.14).abs() < 1.2;
             if !open && long > 0.1 {
                 let t = Transform::from_translation(q * vec3(mid, 0.06, z.abs() - 0.06)).with_rotation(q);
                 w.block(t, vec3(long * 0.5 - 0.006, 0.36 + 0.03 * d.s(), 0.10 + 0.015 * d.f()), [mat::STONE_B, mat::CONCRETE, 0], [d.f() * 0.6, 0.0], d.1 as u32);
@@ -416,8 +422,8 @@ fn wall(w: &mut Work, face: Transform, half: f32, top: impl Fn(f32) -> f32, hole
             w.b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| at[k]));
         }
     }
-    // spessore del muro dentro i buchi
-    for r in holes {
+    // spessore del muro dentro i buchi: da vicino è quello vero, scavato in `flora.rs`
+    for r in holes.iter().filter(|_| less >= FAR) {
         let (a, b) = (r.min, r.max);
         let c = [a, vec2(b.x, a.y), b, vec2(a.x, b.y)];
         for k in 0..4 {
@@ -429,8 +435,8 @@ fn wall(w: &mut Work, face: Transform, half: f32, top: impl Fn(f32) -> f32, hole
     }
 }
 
-/// Finestra: davanzale e architrave di pietra, telaio con la croce, vetri scuri, due persiane a stecche.
-fn window(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
+/// Finestra: davanzale e architrave di pietra, telaio senza più vetri, due persiane a stecche. Ci si passa e ci si spara.
+fn window(w: &mut Work, face: Transform, r: Rect, open: bool, d: &mut Dice) {
     let (c, h) = (r.center(), r.half_size());
     let at = |x: f32, y: f32, z: f32| face * Transform::from_xyz(c.x + x, c.y + y, z);
     let stone = [mat::CONCRETE, mat::STONE_B, 0];
@@ -442,22 +448,20 @@ fn window(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
     }
     let wood = [mat::WOOD, 0, 0];
     let z = -0.17;
-    let w_less = w.less;
-    for s in [-1.0, 1.0] {
-        w.slab(at(s * (h.x - 0.035), 0.0, z), vec3(0.035, h.y, 0.030), wood, [0.0; 2]);
-        w.slab(at(0.0, s * (h.y - 0.035), z), vec3(h.x, 0.035, 0.030), [mat::WOOD_X, 0, 0], [0.0; 2]);
+    let near = w.less < FAR;
+    for s in [-1.0, 1.0].into_iter().filter(|_| near) {
+        w.slab(at(s * (h.x - 0.030), 0.0, z), vec3(0.030, h.y, 0.030), wood, [0.0; 2]);
+        w.slab(at(0.0, s * (h.y - 0.030), z), vec3(h.x, 0.030, 0.030), [mat::WOOD_X, 0, 0], [0.0; 2]);
     }
-    w.slab(at(0.0, 0.0, z), vec3(0.028, h.y, 0.024), wood, [0.0; 2]);
-    for y in [-0.33, 0.33].into_iter().filter(|_| w_less < 3) {
-        w.slab(at(0.0, y * h.y, z), vec3(h.x, 0.014, 0.016), [mat::WOOD_X, 0, 0], [0.0; 2]);
+    if w.less >= FAR {
+        w.slab(at(0.0, 0.0, z - 0.03), vec3(h.x, h.y, 0.004), [mat::DARK, 0, 0], [0.0; 2]);
     }
-    w.slab(at(0.0, 0.0, z - 0.03), vec3(h.x, h.y, 0.004), [mat::DARK, 0, 0], [0.0; 2]);
     if h.x < 0.35 {
         return;
     }
     for s in [-1.0f32, 1.0] {
         // aperte contro il muro, o accostate; qualcuna pende
-        let ajar = if d.f() < 0.22 { 0.25 + 0.5 * d.f() } else { 2.80 + 0.20 * d.f() };
+        let ajar = if open { 2.80 + 0.20 * d.f() } else { 0.06 + 0.10 * d.f() };
         let hang = if d.f() < 0.15 { 0.06 } else { 0.008 * d.s() };
         let hinge = at(s * (h.x + 0.02), 0.0, 0.035) * Transform::from_rotation(Quat::from_rotation_y(s * ajar) * Quat::from_rotation_z(hang));
         let half = h.x * 0.5;
@@ -504,30 +508,39 @@ fn entry(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
             (y, k) = (y + high, k + 1);
         }
     }
-    // architrave in tre conci, quello di mezzo a cuneo
-    for (x, half, up) in [(-0.52, 0.36, 0.0), (0.0, 0.15, 0.05), (0.52, 0.36, 0.0)] {
-        w.block(at(x, top + 0.14 + up * 0.5, -0.015 + up * 0.4), vec3(half, 0.14 + up, 0.08), stone, [0.4 * d.f(), 0.0], d.1 as u32);
+    // arco ribassato: sette conci a cuneo, lo stesso arco del buco vero
+    for k in 0..7 {
+        let x = (k as f32 - 3.0) / 3.5 * (hx + 0.06);
+        let low = 1.75 + (0.98f32.powi(2) - x * x).max(0.49).sqrt();
+        let key = if k == 3 { 0.05 } else { 0.0 };
+        let half = vec3((hx + 0.06) / 7.0 - 0.004, 0.17 + key, 0.085 + key * 0.4);
+        let t = at(x, low + half.y - 0.01, -0.02 + key * 0.3) * Transform::from_rotation(Quat::from_rotation_z(-0.16 * x));
+        w.block(t, half, stone, [0.4 * d.f(), 0.0], d.1 as u32);
     }
-    w.block(at(0.0, 0.02, 0.10), vec3(hx + 0.18, 0.07, 0.24), stone, [0.4, 0.0], 3);
-    let n = 7;
-    for k in 0..n {
-        let x = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * hx;
-        let t = at(x, top * 0.5 + 0.04, -0.20 + 0.006 * d.s());
-        w.slab(t, vec3(hx / n as f32 - 0.004, top * 0.5 - 0.05, 0.022), [mat::WOOD, 0, 0], [0.0; 2]);
+    w.block(at(0.0, -0.10, 0.10), vec3(hx + 0.12, 0.07, 0.24), stone, [0.4, 0.0], 3);
+    if w.less >= FAR {
+        w.slab(at(0.0, 1.2, -0.25), vec3(hx, 1.5, 0.004), [mat::DARK, 0, 0], [0.0; 2]);
+        return;
     }
-    for y in [0.45, 1.20, 1.95] {
-        w.slab(at(-0.08, y, -0.170), vec3(hx - 0.10, 0.028, 0.006), [mat::CAST, 0, 0], [0.0; 2]);
-        for k in 0..5 {
-            w.slab(at(-hx + 0.12 + 0.22 * k as f32, y, -0.160), vec3(0.012, 0.012, 0.008), [mat::CAST, 0, 0], [0.0; 2]);
+    // i battenti stanno spalancati verso dentro, contro lo spessore del muro; qualcuno manca
+    for s in [-1.0f32, 1.0] {
+        if d.f() < 0.25 {
+            continue;
+        }
+        let hinge = at(s * (hx - 0.05), 0.0, -0.44) * Transform::from_rotation(Quat::from_rotation_y(s * (1.50 - 0.25 * d.f())));
+        let half = (hx - 0.04) * 0.5;
+        let on = |x: f32, y: f32, z: f32| hinge * Transform::from_xyz(-s * (half + x), y, z);
+        let n = 5;
+        for k in 0..n {
+            let x = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * half;
+            let low = if d.f() < 0.25 { 0.12 * d.f() } else { 0.0 };
+            w.slab(on(x, 1.19 + low * 0.5, 0.004 * d.s()), vec3(half / n as f32 - 0.003, 1.17 - low * 0.5, 0.022), [mat::WOOD, 0, 0], [0.0; 2]);
+        }
+        for y in [0.35, 1.15, 2.0] {
+            w.slab(on(0.0, y, 0.030), vec3(half - 0.02, 0.055, 0.012), [mat::WOOD_X, 0, 0], [0.0; 2]);
+            w.slab(on(-0.06, y + 0.10, 0.026), vec3(half - 0.10, 0.022, 0.006), [mat::CAST, 0, 0], [0.0; 2]);
         }
     }
-    let ring: Vec<(Vec3, f32)> = (0..=10)
-        .map(|k| {
-            let a = k as f32 / 10.0 * TAU;
-            (at(hx - 0.18 + 0.055 * a.sin(), 1.05 - 0.055 * a.cos(), -0.150).translation, 0.009)
-        })
-        .collect();
-    w.limb(&ring, 5, mat::CAST, 0.0, 0.45);
 }
 
 /// Un coppo: mezza canna di terracotta, più stretta in basso, col suo spessore in testa. `t` ha y verso il colmo e z in fuori.
@@ -795,39 +808,6 @@ pub fn plumage(l: super::angel::Limb) -> Option<Mesh> {
 }
 
 // ------------------------------------------------------------------- nel mondo
-
-/// Le superfici nuove di una struttura intatta, dalla più piena alla più semplice, se per lei esistono già. Le
-/// distanze a cui si cambia sono quelle di `thin.rs`.
-pub fn known(g: &crate::sim::voxel::Grid) -> Option<[Mesh; 6]> {
-    use crate::sim::flora::Kind;
-    use std::collections::HashMap;
-    static ALL: std::sync::LazyLock<HashMap<usize, (Kind, u32)>> = std::sync::LazyLock::new(|| {
-        let oaks = (0..4).map(|s| (Kind::Oak, s));
-        let homes = (0..21).map(|k| (Kind::House(k), 0)).chain([(Kind::Farm, 0)]);
-        oaks.chain(homes).filter_map(|(k, s)| Some((k.grid(s).twin()?, (k, s)))).collect()
-    });
-    if crate::sim::model::real() == 0 {
-        return None;
-    }
-    let (kind, s) = *ALL.get(&g.twin()?)?;
-    let paint = |k: u32| [mat::PLASTER, mat::PLASTER_B, mat::PLASTER_C][(k / 7 + k) as usize % 3];
-    // quelle crollate per ora sono in piedi: il campione serve a scegliere l'aspetto
-    const SIZES: [Plan; 7] =
-        [Plan(7.0, 8.0, 2), Plan(8.6, 8.0, 2), Plan(6.2, 7.4, 3), Plan(9.4, 8.6, 1), Plan(7.4, 8.0, 2), Plan(6.6, 8.6, 1), Plan(8.6, 7.6, 1)];
-    Some(std::array::from_fn(|less| {
-        let mut m = match kind {
-            Kind::House(k) => house(SIZES[k as usize % 7], k as u32 * 3, paint(k as u32), less),
-            Kind::Farm => house(Plan(16.0, 8.6, 2), 77, mat::PLASTER, less),
-            _ => {
-                let (mut a, b) = oak(s, less);
-                _ = a.merge(&b);
-                a
-            }
-        };
-        m = m.translated_by(g.home);
-        m
-    }))
-}
 
 /// Triangoli di una superficie.
 pub fn weight(m: &Mesh) -> usize {

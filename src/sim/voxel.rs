@@ -193,6 +193,10 @@ impl Form {
         let i = (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize;
         (self.dist[i] as f32 * FINE, self.mats[i])
     }
+    /// Quanti cubetti per lato aveva il pezzo intero.
+    pub fn span(&self) -> IVec3 {
+        self.dims / self.res
+    }
     /// Il cubetto `c` quando il pezzo era intero.
     pub fn cell(&self, c: IVec3) -> u8 {
         let d = self.dims / self.res;
