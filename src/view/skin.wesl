@@ -465,7 +465,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let q = world.xz;
                 let side = vec2<f32>(-run.y, run.x);
                 let away = distance(world, view.world_position);
-                let close = 1.0 - smoothstep(18.0, 46.0, away);
+                let close = 1.0 - smoothstep(9.0, 26.0, away);
                 // le onde della sabbia righerebbero di scuro strade e prati
                 t.push *= 0.25;
                 t.height = mix(0.52, t.height, 0.25);
@@ -570,7 +570,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         if (ids[k] >= 53u && ids[k] <= 55u) {
             // fogliame: ciocche che si accavallano, ognuna girata a modo suo. Da lontano resta la massa
-            let near = 1.0 - smoothstep(22.0, 48.0, distance(in.world_position.xyz, view.world_position));
+            let near = 1.0 - smoothstep(12.0, 30.0, distance(in.world_position.xyz, view.world_position));
             var q = p.xy;
             if (w.x > w.y && w.x > w.z) { q = p.zy; } else if (w.y > w.z) { q = p.xz; }
             let big = cells(q * 1.5 + noise(q * 2.1) * 0.7);
@@ -733,6 +733,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, mix(high, vec3<f32>(1.0), 0.25) * lamp, line * thin * mood.lit.y * (1.0 - smoothstep(18.0, 40.0, away)) * (1.0 - swell));
             }
         }
+    }
+    if (mood.lit.x > 0.9 && ids.y == 57u && ids.x != 57u && ids.x != 59u) {
+        // l'erba è lo sfondo dei nemici: da qualche metro in là si spegne e si accosta alla terra, così stacca chi ci cammina sopra
+        c = mix(c, vivid(c, 0.92) * 0.66, smoothstep(5.0, 16.0, distance(in.world_position.xyz, view.world_position)));
     }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {

@@ -574,8 +574,8 @@ pub const PENS: [(&str, f32, f32, f32); 3] =
 /// Colori a scala, filo di luce e fasce, sopra Turno sporco. Tasto N al campo prova, `--tinte 0|1`.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Tints(pub bool);
-/// Quante righe di pixel grossi stanno in altezza: nel video di riferimento sono circa 500 su un'inquadratura più stretta.
-const ROWS: f32 = 360.0;
+/// Quante righe di pixel grossi stanno in altezza: a 1080 fanno quadretti da due. Con 360 (da tre) i nemici lontani si leggevano a fatica.
+const ROWS: f32 = 540.0;
 /// Gradini di chiarezza a ogni raddoppio della luce.
 const STEPS: f32 = 2.2;
 /// Stile che usa il tratto.
