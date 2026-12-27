@@ -688,7 +688,10 @@ impl World {
         splits: u8,
         out: &mut Out,
     ) {
-        let sub = grid.extract(cells);
+        let mut sub = grid.extract(cells);
+        // legni tenuti insieme solo dalle foglie, o che il fuoco ha separato: ognuno cade per conto suo, se no il mezzo del
+        // pezzo sta nel vuoto fra l'uno e l'altro, finisce sotto terra e lui saltella per sempre
+        let loose: Vec<Grid> = sub.limbs().iter().skip(1).map(|c| sub.extract(c)).collect();
         let firm = sub.solid().filter(|&i| matter::firm(sub.cells[i])).count();
         // un tizzone piccolo va in briciole: un albero bruciato ne lasciava più di cento, tutti da far rotolare
         let few = match sub.main() {
@@ -698,14 +701,33 @@ impl World {
         };
         if (if firm == 0 { sub.count } else { firm }) as f32 >= few {
             self.spawn_chunk(sub, pose, vel, ang.clamp_length_max(12.0), splits);
+        } else if sub.count > 0 {
+            out.ev.push(Ev::Voxels {
+                cells: sub.solid().map(|i| (pose.transform_point(sub.center(sub.cell_of(i))), sub.cells[i])).collect(),
+                size: sub.size,
+                dir: vel.normalize_or(Vec3::Y),
+                force: 1.0,
+            });
+        }
+        for mut g in loose {
+            let all: Vec<usize> = g.solid().collect();
+            self.shard(&mut g, &all, pose, (vel, ang), splits, out);
+        }
+    }
+
+    /// Un pezzo che ha finito di bruciare non è più quello di prima: torna in gioco con la forma e il peso di ciò che resta.
+    pub(super) fn burnt(&mut self, id: u32, out: &mut Out) {
+        let Some(k) = self.chunk(id) else { return };
+        let c = &self.chunks[k];
+        if !c.tips.is_empty() || self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == id)) {
             return;
         }
-        out.ev.push(Ev::Voxels {
-            cells: sub.solid().map(|i| (pose.transform_point(sub.center(sub.cell_of(i))), sub.cells[i])).collect(),
-            size: sub.size,
-            dir: vel.normalize_or(Vec3::Y),
-            force: 1.0,
-        });
+        let (pose, splits, mut grid) = (c.body.pose, c.splits, c.body.grid.clone());
+        let b = &self.phys.bodies[c.rb];
+        let go = (b.linvel(), b.angvel());
+        self.remove_chunk(k);
+        let all: Vec<usize> = grid.solid().collect();
+        self.shard(&mut grid, &all, pose, go, splits, out);
     }
 
     /// Strappa le foglie attorno a dove ha toccato, e quelle finite dentro qualcosa.

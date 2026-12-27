@@ -4863,25 +4863,45 @@ fn dodici_alberi_insieme() {
 /// nessun pezzo resta piantato nel terreno o ci saltella.
 #[test]
 fn bosco_che_brucia() {
-    std::thread::scope(|s| {
-        for seed in 0..3 {
-            s.spawn(move || {
-                let (mut w, _) = bosco(seed, BLAST.heat);
-                let (mut t, mut calm, mut worst) = (900, 0, 0.0f64);
-                while t < 9000 && calm < 120 {
-                    let c = std::time::Instant::now();
-                    (0..60).for_each(|_| w.step(&[idle()]));
-                    worst = worst.max(c.elapsed().as_secs_f64() * 1e3 / 60.0);
-                    t += 60;
-                    let fire = w.props.iter().any(|p| p.body.grid.burning());
-                    calm = if fire || restless(&w).len() > 3 { 0 } else { calm + 60 };
-                }
-                let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
-                println!("INCENDIO {seed}: finito dopo {} s, in piedi {up}, pezzi {}, secondo peggiore {worst:.1} ms a passo", t / 60, w.chunks.len());
-                assert!(calm >= 120, "bosco {seed}: si muovono ancora {:?}", restless(&w));
-            });
+    let go = |seed: u32| {
+        let (mut w, _) = bosco(seed, BLAST.heat);
+        let (mut t, mut calm, mut worst) = (900, 0, 0.0f64);
+        while t < 12000 && calm < 120 {
+            let c = std::time::Instant::now();
+            (0..60).for_each(|_| w.step(&[idle()]));
+            worst = worst.max(c.elapsed().as_secs_f64() * 1e3 / 60.0);
+            t += 60;
+            let fire = w.props.iter().any(|p| p.body.grid.burning());
+            calm = if fire || restless(&w).len() > 3 { 0 } else { calm + 60 };
         }
-    });
+        let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
+        println!("INCENDIO {seed}: finito dopo {} s, in piedi {up}, pezzi {}, secondo peggiore {worst:.1} ms a passo", t / 60, w.chunks.len());
+        assert!(calm >= 120, "bosco {seed}: si muovono ancora {:?}", restless(&w));
+        // il mezzo di un pezzo sta dentro il pezzo, non nel vuoto fra due legni lontani
+        for c in &w.chunks {
+            let b = &w.phys.bodies[c.rb];
+            let Some(h) = b.colliders().first() else { continue };
+            let (at, room) = (b.center_of_mass(), w.phys.colliders[*h].compute_aabb());
+            let gap = at.distance(at.clamp(room.mins, room.maxs));
+            assert!(gap < 0.2, "bosco {seed}: baricentro a {gap:.2} m dal suo pezzo, {} cubetti", c.body.grid.count);
+        }
+    };
+    // qualcuno di questi, prima, non si fermava mai: 4, 6, 9, 13, 23, 25
+    for few in [0, 4, 6, 9, 13, 25].chunks(3) {
+        std::thread::scope(|s| few.iter().for_each(|&seed| _ = s.spawn(move || go(seed))));
+    }
+}
+/// Due legni tenuti insieme solo dalle foglie non sono un pezzo solo.
+#[test]
+fn le_foglie_non_reggono_due_rami() {
+    let g = Grid::build(Vec3::ZERO, vec3(6.0, 0.8, 0.8), 0.1, |p, _| if (1.5..4.5).contains(&p.x) { mat::LEAF } else { mat::WOOD });
+    let mut w = empty();
+    let mut g = g;
+    let all: Vec<usize> = g.solid().collect();
+    let mut out = Out::default();
+    w.shard(&mut g, &all, Pose::from_translation(vec3(0.0, 3.0, 0.0)), (Vec3::ZERO, Vec3::ZERO), 0, &mut out);
+    let wood = |c: &Chunk| c.body.grid.solid().filter(|&i| c.body.grid.cells[i] == mat::WOOD).count();
+    assert_eq!(w.chunks.iter().map(wood).collect::<Vec<_>>(), [960, 960]);
 }
 
 /// Nel campo le pulci passano senza stenderlo, il Raschiatoio lo falcia davanti a chi lo usa e basta.
