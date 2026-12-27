@@ -35,6 +35,7 @@ mod pace;
 mod plow;
 pub mod prova;
 mod real;
+mod relic;
 mod rite;
 mod scene;
 mod sheet;
@@ -255,6 +256,9 @@ impl Look {
 pub struct ViewPlugin;
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
+        if prova::scene().is_none() {
+            relic::ahead();
+        }
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
@@ -910,7 +914,10 @@ fn sync(
             (Some(coat), None) => {
                 let at = Transform::from_translation(-home);
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
-                let e = cmd.spawn((at, MeshTag::new(s.foe as u32), NotShadowCaster, ChildOf(s.root))).id();
+                // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
+                let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
+                let tag = if ours { style::ANGEL } else { s.foe as u32 };
+                let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {

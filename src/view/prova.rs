@@ -47,7 +47,7 @@ const GAME: [&str; 18] = [
     "schermate",
     "interfaccia",
 ];
-fn scene() -> Option<String> {
+pub fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
 }
@@ -292,6 +292,7 @@ pub fn from_args() -> Option<Script> {
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
@@ -426,6 +427,9 @@ pub fn from_args() -> Option<Script> {
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
+    // `--scatti 60,235`: solo questi fotogrammi, al posto di quelli della scena
+    let own = a.iter().position(|x| x == "--scatti").and_then(|i| a.get(i + 1));
+    let shots = own.map_or(shots, |l| l.split(',').filter_map(|n| n.parse().ok()).collect());
     let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(every()).collect());
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
@@ -490,6 +494,10 @@ pub fn plugin(app: &mut App) {
                         (sim.soil.on(at), k as f32 * 2.4)
                     });
                     let (at, a) = spots.min_by(|a, b| cost(a.0, a.1).total_cmp(&cost(b.0, b.1))).unwrap();
+                    // il mais arriva alla telecamera: qui si guarda altro
+                    if s.name != "miracolare" {
+                        sim.meadow.mow(at, 34.0, |_| true);
+                    }
                     (sim.pack, sim.fleas, sim.otri) = (vec![], vec![], vec![]);
                     if let Some(s) = &mut sim.shift {
                         (s.next, s.camps) = (1.0e9, vec![true; s.camps.len()]);
@@ -533,6 +541,11 @@ pub fn plugin(app: &mut App) {
                     l.yaw = a;
                 }
                 "campione" => {
+                    if a_reliquie() {
+                        let at = HERO + vec3(12.0, 0.0, 24.0);
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+                        return;
+                    }
                     if a_ferite() {
                         for x in [-4.2, -1.9, 0.7] {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
@@ -1001,6 +1014,57 @@ const IRONS: [(Vec3, Vec3, f32); 6] = [
 fn a_armi() -> bool {
     std::env::args().any(|a| a == "--armi")
 }
+/// Le cose dei miracoli appese per aria, davanti e dietro: `--reliquie`. Scarti da `HERO`.
+const RELICS: [(Vec3, Vec3, f32); 14] = [
+    (vec3(-3.0, 13.0, -22.0), vec3(0.0, 6.0, -33.0), 0.95),
+    (vec3(4.5, 9.5, -31.0), vec3(0.5, 6.5, -35.0), 0.95),
+    (vec3(-6.0, 1.4, -25.0), vec3(0.0, 6.0, -34.0), 0.95),
+    (vec3(-3.6, 2.6, 4.6), vec3(0.0, 1.2, 0.3), 0.75),
+    (vec3(2.7, 2.6, 3.4), vec3(0.0, 1.3, 0.4), 0.75),
+    (vec3(-3.4, 2.3, -4.4), vec3(0.0, 1.25, -0.6), 0.80),
+    (vec3(-10.9, 1.9, 1.6), vec3(-12.0, 1.62, 0.0), 0.75),
+    (vec3(-12.9, 1.7, -1.8), vec3(-12.0, 1.62, 0.0), 0.75),
+    (vec3(-22.0, 2.9, 5.2), vec3(-19.0, 2.8, 0.0), 0.75),
+    (vec3(-28.0, 2.2, 5.0), vec3(-30.0, 1.65, 0.0), 0.75),
+    (vec3(-31.0, 2.6, 2.4), vec3(-30.0, 2.1, 0.0), 0.75),
+    (vec3(-28.6, 2.3, -4.6), vec3(-30.0, 1.65, 0.0), 0.75),
+    (vec3(-29.4, 1.0, 1.8), vec3(-30.0, 0.8, 0.0), 0.75),
+    (vec3(-15.0, 3.0, 17.0), vec3(-15.0, 2.0, 0.0), 0.95),
+];
+fn a_reliquie() -> bool {
+    std::env::args().any(|a| a == "--reliquie")
+}
+/// Ogni pezzo al suo posto, fermo: la Mano di piatto, il Carro, l'Organo, la Stella, il soldato in piedi.
+fn relics() -> Vec<(super::relic::Relic, Transform)> {
+    use super::relic::Relic::*;
+    use crate::sim::hand::{FINGERS, KNUCKLE, S, THUMB, WRIST};
+    let turn = Quat::from_rotation_y;
+    let root = Transform::from_translation(HERO + vec3(0.0, 6.0, -33.0));
+    let mut all = vec![(Hand(0), root), (Hand(11), root * Transform::from_translation(WRIST * S).with_rotation(Quat::from_rotation_x(-0.45)))];
+    let digits = FINGERS.iter().enumerate().map(|(k, f)| (*f, turn(-[-0.17, -0.05, 0.05, 0.17][k]), k + 1, k + 5));
+    for (f, q, a, b) in digits.chain([(THUMB, turn(-0.85) * Quat::from_rotation_z(-0.35), 9, 10)]) {
+        let first = root * Transform::from_translation(f.0 * S).with_rotation(q * Quat::from_rotation_x(-0.25));
+        all.push((Hand(a), first));
+        all.push((Hand(b), first * Transform::from_xyz(0.0, 0.0, -f.1 * KNUCKLE * S).with_rotation(Quat::from_rotation_x(-0.35))));
+    }
+    let at = Transform::from_translation(HERO).with_rotation(turn(0.0));
+    all.push((Car, at));
+    for x in [-1.0f32, 1.0] {
+        let q = if x > 0.0 { Quat::IDENTITY } else { turn(std::f32::consts::PI) };
+        all.push((Wheel, at * Transform::from_xyz(1.28 * x, 1.15, 0.25).with_rotation(q)));
+    }
+    let at = Transform::from_translation(HERO + vec3(-12.0, 1.4, 0.0));
+    all.extend([(Case, at), (Rocket, at * Transform::from_xyz(0.75, 0.2, 0.0))]);
+    all.push((Star, Transform::from_translation(HERO + vec3(-19.0, 2.8, 0.0))));
+    // alto tre metri, con la spada dritta
+    let at = |x: f32, y: f32, z: f32| Transform::from_translation(HERO + vec3(-30.0, 0.0, 0.0) + vec3(x, y, z) * 3.0).with_rotation(turn(std::f32::consts::PI));
+    for (k, x) in [(0, -0.075f32), (1, 0.075)] {
+        all.extend([(Soldier(k), at(x, 0.245, 0.0)), (Soldier(k + 2), at(x, 0.47, 0.0))]);
+        all.extend([(Soldier(k + 5), at(x * 2.29, 0.755, 0.0)), (Soldier(k + 7), at(x * 2.29, 0.60, 0.0).with_rotation(turn(std::f32::consts::PI) * Quat::from_rotation_x(0.5)))]);
+    }
+    all.extend([(Soldier(4), at(0.0, 0.47, 0.0)), (Soldier(9), at(0.0, 0.815, 0.01)), (Soldier(10), at(-0.32, 0.10, 0.10))]);
+    all
+}
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
 }
@@ -1045,6 +1109,15 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
             cmd.entity(e).insert(super::style::Bare);
         }
     };
+    if a_reliquie() {
+        let list = relics();
+        let made: Vec<Mesh> = std::thread::scope(|s| list.iter().map(|(r, _)| s.spawn(|| super::relic::ready(*r, 0.1).0.clone().unwrap())).collect::<Vec<_>>().into_iter().map(|j| j.join().unwrap()).collect());
+        for (m, (r, at)) in made.into_iter().zip(&list) {
+            println!("campione: {r:?}: {} triangoli", super::real::weight(&m));
+            cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), *at));
+        }
+        return;
+    }
     if a_armi() {
         // la bocca verso sinistra
         for (arm, at, roll) in [(Arm::Boiler, vec3(-2.0, 1.3, 0.0), 0.0), (Arm::Punch, vec3(-2.0, 2.0, 0.0), 0.0), (Arm::Scraper, vec3(-2.2, 0.75, 0.0), 1.1)] {
@@ -2692,9 +2765,11 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     v.sim.test_wound(i, bit, off, d, shot);
                 }
             }
-            let k = if a_armi() { (f.saturating_sub(36) / 5) as usize } else { k };
+            let k = if a_reliquie() { (f.saturating_sub(16) / 3) as usize } else if a_armi() { (f.saturating_sub(36) / 5) as usize } else { k };
             let list: &[(Vec3, Vec3, f32)] = if a_armi() {
                 &IRONS
+            } else if a_reliquie() {
+                &RELICS
             } else if a_bestie() {
                 &BEASTS
             } else if a_alberi() {
@@ -2707,7 +2782,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
             if a_alberi() || a_bestie() {
                 (from, to) = (from + FOE, to + FOE);
-            } else if a_armi() {
+            } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
             }
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));

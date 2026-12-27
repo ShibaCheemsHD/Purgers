@@ -24,10 +24,10 @@ pub const R: f32 = 3.6;
 const DEEP: f32 = 0.55;
 const FIST: Shot = Shot { way: Way::Burst, radius: 0.55, wide: 1.0, power: 9.0, force: 9.0, pierce: 3.0, crack: 1.8, heat: 0.3 };
 /// Altezza e posto di ogni canna, da sinistra a destra.
-const HIGH: [f32; PIPES] = [0.66, 0.84, 1.02, 1.20, 1.06, 0.88, 0.70];
-const STEP: f32 = 0.165;
+pub const HIGH: [f32; PIPES] = [0.66, 0.84, 1.02, 1.20, 1.06, 0.88, 0.70];
+pub const STEP: f32 = 0.165;
 /// Il modello è disegnato più grande di quanto si porta: a misura intera copriva mezza visuale.
-const SCALE: f32 = 0.70;
+pub const SCALE: f32 = 0.70;
 
 pub enum Sign {
     Open { at: Vec3 },
@@ -65,7 +65,7 @@ fn ease(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
-fn pipe(k: usize) -> Vec3 {
+pub fn pipe(k: usize) -> Vec3 {
     vec3((k as f32 - 3.0) * STEP, 0.0, 0.0)
 }
 

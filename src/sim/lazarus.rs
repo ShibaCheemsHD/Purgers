@@ -27,7 +27,7 @@ pub const TALL: (f32, f32) = (1.7, 4.5);
 pub const RISE: f32 = 1.7;
 const FALL: f32 = 0.7;
 /// Il modello è scolpito a questa altezza, e ogni soldato lo vede ingrandito o rimpicciolito.
-const MODEL: f32 = 3.0;
+pub const MODEL: f32 = 3.0;
 const FIST: Shot = Shot { way: Way::Burst, radius: 0.6, wide: 1.1, power: 10.0, force: 10.0, pierce: 4.0, crack: 0.6, heat: 0.0 };
 
 pub enum Sign {
@@ -136,7 +136,7 @@ const SHIN: f32 = 0.205;
 const ANKLE: f32 = 0.04;
 const SHOULDER: Vec3 = vec3(0.172, 0.285, 0.0);
 const NECK: Vec3 = vec3(0.0, 0.345, -0.01);
-const ARM: f32 = 0.155;
+pub const ARM: f32 = 0.155;
 /// Piedi e stinchi, cosce, busto, braccia, testa, spada: è anche l'ordine in cui si monta.
 const PARTS: usize = 11;
 const SHINS: usize = 0;
