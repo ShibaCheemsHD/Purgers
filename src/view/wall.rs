@@ -102,14 +102,14 @@ pub fn lay(which: usize, n: usize) -> Bed {
         // pietra squadrata: colpi di scalpello, buchi, licheni
         2 => Bed::new(n, wide, |u, v| {
             let s = u + v;
-            let hit = drawn(s.rem_euclid(1.0), (v - u * 0.0).rem_euclid(1.0), 52, 12, 251) * 0.6 + drawn(s.rem_euclid(1.0), v, 110, 26, 252) * 0.4;
+            let hit = drawn(s.rem_euclid(1.0), (v - u * 0.0).rem_euclid(1.0), 52, 30, 251) * 0.6 + drawn(s.rem_euclid(1.0), v, 110, 64, 252) * 0.4;
             let (big, grit) = (cloud(u, v, 5, 4, 253), cloud(u, v, 90, 3, 255));
             let hole = step(0.76, 0.92, cloud(u, v, 150, 2, 257)) * step(0.40, 0.62, big);
             let lichen = step(0.60, 0.68, cloud(u, v, 7, 5, 259)) * step(0.35, 0.6, grit);
-            let h = 0.0065 + 0.0030 * (big - 0.5) + 0.0026 * (hit - 0.5) + 0.0016 * (grit - 0.5) - 0.0025 * hole;
+            let h = 0.0065 + 0.0030 * (big - 0.5) + 0.0018 * (hit - 0.5) + 0.0016 * (grit - 0.5) - 0.0025 * hole;
             let c = mix([1.04, 1.0, 0.93], [0.93, 0.98, 1.04], step(0.3, 0.7, cloud(u, v, 3, 3, 261)));
             let c = mix(c, [0.80, 0.82, 0.70], lichen * 0.55);
-            (h, neutral(c, (0.98 + 0.30 * (big - 0.5) + 0.22 * (hit - 0.5) + 0.30 * (grit - 0.5)) * (1.0 - 0.45 * hole)), 0.90)
+            (h, neutral(c, (0.98 + 0.30 * (big - 0.5) + 0.10 * (hit - 0.5) + 0.34 * (grit - 0.5)) * (1.0 - 0.45 * hole)), 0.90)
         }),
         // legno vecchio: vena in rilievo, spacchi lunghi, nodi; grigio dove prende il sole
         3 => {
@@ -153,16 +153,16 @@ pub fn lay(which: usize, n: usize) -> Bed {
         // corteccia: placche lunghe che si staccano, spacchi profondi
         5 => Bed::new(n, wide, |u, v| {
             let warp = |s| (cloud(u, v, 7, 4, s) - 0.5) * 0.10;
-            let (edge, id, off) = fitted((u + warp(301)).rem_euclid(1.0), (v + warp(302)).rem_euclid(1.0), wide, [14, 6], 0.85, 0.008, 303);
+            let (edge, id, off) = fitted((u + warp(301)).rem_euclid(1.0), (v + warp(302)).rem_euclid(1.0), wide, [22, 4], 0.95, 0.003, 303);
             let k = |s| hash(id.0, id.1, s);
-            let up = step(0.002, 0.026, edge);
+            let up = step(-0.001, 0.014, edge + 0.010 * (cloud(u, v, 18, 3, 304) - 0.5));
             let (fibre, grit) = (drawn(u, v, 90, 14, 305), cloud(u, v, 40, 4, 307));
             // le placche sono a strati, come sfogliate
             let ply = drawn(u, v, 34, 9, 309 + (k(1) * 3.0) as u32);
             let h = 0.004 + up * (0.014 + 0.008 * k(2) + off.0 * (k(3) - 0.5) * 0.12 + 0.005 * ply) + 0.004 * (fibre - 0.5) + 0.004 * (grit - 0.5);
             let c = mix([0.98, 0.86, 0.74], [1.04, 1.04, 1.02], up * (0.4 + 0.6 * k(4)));
             let c = mix(c, [0.86, 0.98, 0.66], step(0.60, 0.72, cloud(u, v, 4, 4, 311)) * up * 0.6);
-            (h, neutral(c, (0.42 + 0.66 * up) * (0.80 + 0.40 * grit) * (0.86 + 0.28 * fibre) * (0.84 + 0.30 * ply)), 0.95)
+            (h, neutral(c, (0.56 + 0.50 * up) * (0.80 + 0.40 * grit) * (0.86 + 0.28 * fibre) * (0.84 + 0.30 * ply)), 0.95)
         }),
         // muscolo: fasci lungo v, fibre dentro ai fasci, pellicole chiare tra l'uno e l'altro
         6 => Bed::new(n, wide, |u, v| {

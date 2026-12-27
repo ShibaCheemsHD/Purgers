@@ -408,7 +408,7 @@ fn tall(l: i32, q: vec2<f32>, z: vec3<f32>, lod: f32) -> f32 {
 
 // La superficie vera di tutto ciò che non è terreno (vedi wall.rs): quale trama per quale materia, o -1.
 fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
-    if (kind == BARK && k == 0) { return 12; }
+    if ((kind == BARK || kind == 203u) && k == 0) { return 12; }
     if (kind == RUBBLE && id == 10u) { return 8; }
     if (kind == LEAFY || (kind == 200u)) { return -1; }
     if (id >= 49u && id <= 51u) { return 7; }
@@ -700,6 +700,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 } else if (ids[k] == WOOD_Z || ids[k] == MUSCLE_Z) {
                     coats[k] = coat(p.xzy, dx.xzy, dy.xzy, w.xzy, l);
                     coats[k].push = coats[k].push.xzy;
+                } else if (ids.z == 203u) {
+                    // tronchi larghi metri: placche tre volte più grandi
+                    coats[k] = coat(p / 3.0, dx / 3.0, dy / 3.0, w, l);
                 } else {
                     coats[k] = coat(p, dx, dy, w, l);
                 }
@@ -1239,7 +1242,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             var steps = exp2(mix(x, tone, select(0.75, 0.18, soft_light)) / 1.25);
             if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
             var paint = color;
-            if (soft_light) { paint = rich(color, ids.x); }
+            // le trame di muri, legno e tetti hanno già le tinte delle cose vere: appena un velo in più
+            if (soft_light) { paint = mix(rich(color, ids.x), vivid(color, select(0.96, 0.78, ids.z == RUBBLE)), select(0.0, select(0.8, 0.50, ids.x >= 49u && ids.x <= 52u && ids.z != RUBBLE), any(dressed))); }
             c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
             // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }

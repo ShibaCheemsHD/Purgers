@@ -332,10 +332,10 @@ fn cobbles(n: usize, d: &mut Dice) -> Bed {
     let spot = |i: i32, j: i32| {
         let (a, b) = (i.rem_euclid(SIDE), j.rem_euclid(SIDE));
         let slip = if j.rem_euclid(2) == 0 { 0.0 } else { 0.5 };
-        ((i as f32 + slip + 0.5 + (hash(a, b, 1) - 0.5) * 0.52) * cell, (j as f32 + 0.5 + (hash(a, b, 2) - 0.5) * 0.46) * cell, a, b)
+        ((i as f32 + slip + 0.5 + (hash(a, b, 1) - 0.5) * 0.74) * cell, (j as f32 + 0.5 + (hash(a, b, 2) - 0.5) * 0.66) * cell, a, b)
     };
     let hues = [0x8f8472, 0x7f7566, 0x998c76, 0x756d61, 0x8a7862, 0x838079].map(hex);
-    let (joint, moss) = ([hex(0x5a4835), hex(0x33281c)], [hex(0x5c6c30), hex(0x3c4a22)]);
+    let (joint, moss) = ([hex(0x6e5b46), hex(0x4c3e2e)], [hex(0x62693a), hex(0x464d2a)]);
     let mut b = Bed::new(n, WIDE, |u, v| {
         let warp = |s| (cloud(u, v, 24, 3, s) - 0.5) * 0.030;
         let (x, y) = (u * WIDE + warp(7), v * WIDE + warp(8));
@@ -376,7 +376,7 @@ fn cobbles(n: usize, d: &mut Dice) -> Bed {
         }
         let dome = (1.0 - (1.0 - round).powi(2)).sqrt();
         let tilt = (off.0 * (h(3) - 0.5) + off.1 * (h(4) - 0.5)) * 0.12;
-        let high = 0.010 + dome * (0.017 + 0.010 * h(5)) + tilt + (grit - 0.5) * 0.0035;
+        let high = 0.012 + dome * (0.010 + 0.011 * h(5)) + tilt + (grit - 0.5) * 0.0035;
         let c = dim(hues[(h(6) * 5.99) as usize], (0.80 + 0.28 * h(9)) * (0.78 + 0.40 * grit));
         // consumati e chiari in cima, sporchi verso la terra
         (high, dim(mix(joint[0], c, step(0.0, 0.45, dome)), 0.62 + 0.42 * dome), 0.62 + 0.25 * grit)
