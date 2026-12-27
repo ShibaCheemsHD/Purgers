@@ -1,6 +1,6 @@
 //! Com'è fatta la Prima Bozza, fuori e dentro.
 //!
-//! Fuori è sempre la stessa bestia: un rettile tozzo, testa larga col becco d'osso, e costole piatte come le piastre di
+//! Fuori è sempre la stessa bestia: un rettile tozzo, un teschio dalle orbite vuote al posto del muso, e costole piatte come le piastre di
 //! un guscio che non si è mai chiuso. Dentro cambia a ogni partita, ma resta un corpo: dalla bocca la gola porta allo
 //! stomaco, dallo stomaco si va nell'intestino, i polmoni stanno sotto la schiena, il cuore ha la sua corazza. Gli
 //! organi si spostano, si scambiano di lato, e le gallerie che li uniscono si cercano una strada nuova.
@@ -151,13 +151,15 @@ pub fn hide(q: Vec3) -> f32 {
     }
     if q.z < -56.0 { d.min(skull(q).min(jaw(q))) } else { d }
 }
-/// Il cranio: un cuneo largo e basso, le guance gonfie dei muscoli che chiudono il becco.
+/// Il cranio: largo e basso, il muso mozzo, le guance gonfie dei muscoli che chiudono le mascelle.
 fn skull(q: Vec3) -> f32 {
     let mut d = egg(q, vec3(0.0, 24.0, -99.0), vec3(20.5, 12.5, 19.0));
     let a = vec3(q.x.abs(), q.y, q.z);
     d = blend(d, egg(a, vec3(14.0, 20.0, -92.0), vec3(10.0, 12.0, 12.0)), 5.0);
-    let s = vec3(0.80, 1.0, 1.0);
-    d = blend(d, cap(q * s, vec3(0.0, 21.5, -104.0), vec3(0.0, 18.0, -124.0), 11.5, 6.8), 5.0);
+    let s = vec3(0.70, 1.0, 1.0);
+    d = blend(d, cap(q * s, vec3(0.0, 21.5, -104.0), vec3(0.0, 20.5, -120.0), 11.5, 9.4), 5.0);
+    // il muso finisce di netto, come tagliato
+    d = -blend(-d, q.z + 130.0 - 0.10 * (q.y - 20.0), 3.0);
     d = blend(d, cap(q, vec3(0.0, 23.0, -92.0), vec3(0.0, 20.0, -76.0), 14.0, 14.0), 6.0);
     // la fronte è incavata tra gli occhi, e sotto le orbite la testa rientra
     -blend(-d, egg(a, vec3(0.0, 38.5, -109.0), vec3(8.0, 5.0, 14.0)), 4.0)
@@ -165,7 +167,7 @@ fn skull(q: Vec3) -> f32 {
 /// La mandibola: un vomere che ara la terra, largo quanto il cranio.
 fn jaw(q: Vec3) -> f32 {
     let a = vec3(q.x.abs(), q.y, q.z);
-    let mut d = cap(a, vec3(13.5, 3.5, -84.0), vec3(6.5, -1.0, -129.0), 7.5, 5.0);
+    let mut d = cap(a, vec3(13.5, 3.5, -84.0), vec3(8.0, -1.0, -124.0), 7.5, 5.6);
     d = blend(d, egg(q, vec3(0.0, -2.0, -108.0), vec3(13.0, 6.0, 27.0)), 5.0);
     blend(d, egg(a, vec3(14.0, 9.0, -86.0), vec3(8.0, 9.0, 9.0)), 5.0)
 }
@@ -312,7 +314,60 @@ fn arch(q: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
         d.min(cap(q, at(t), at(u), fat(t), fat(u)))
     })
 }
-/// La testa: osso, becco, occhi. Prende la pelle già piegata.
+/// Il bordo di una mascella visto dall'alto: da `u` = 0 all'angolo della bocca fino a 1 in mezzo al muso.
+fn lip(u: f32) -> Vec2 {
+    let t = u * PI * 0.5;
+    vec2(15.5 * t.cos().max(0.0).powf(0.55), -94.0 - 35.0 * t.sin().powf(0.85))
+}
+/// Le due file di denti, metà testa: piede, punta, quanto sono grossi.
+fn teeth() -> &'static [(Vec3, Vec3, f32)] {
+    static DONE: OnceLock<Vec<(Vec3, Vec3, f32)>> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let mut out = vec![];
+        for (row, n) in [(0, 9), (1, 8)] {
+            for k in 0..n {
+                let h = |s| hash3(IVec3::new(k, row, 3), s);
+                let u = 0.16 + 0.80 * (k as f32 + 0.5 + 0.35 * (h(1) - 0.5)) / n as f32;
+                let at = lip(u);
+                // in basso, in mezzo, manca qualche dente: di lì si entra
+                if row == 1 && at.x < 6.0 {
+                    continue;
+                }
+                // le zanne stanno dove il muso gira; uno ogni tanto è spezzato
+                let fang = (1.0 - ((u - 0.62) / 0.13).abs()).max(0.0);
+                let long = (3.6 + 1.6 * h(2) + 3.6 * fang) * if h(3) < 0.14 { 0.5 } else { 1.0 };
+                let (y, way) = if row == 0 { (13.4, -1.0) } else { (3.2, 1.0) };
+                let foot = vec3(at.x, y, at.y + if row == 0 { 0.8 } else { 2.4 });
+                let lean = vec3(-0.10 * at.x / 15.0 + 0.24 * (h(4) - 0.5), way, 0.22 * (h(5) - 0.3));
+                out.push((foot, foot + lean * long, 1.45 + 0.30 * h(6) + if row == 0 { 0.55 } else { 0.15 } * fang));
+            }
+        }
+        out
+    })
+}
+/// Le gengive d'osso, e i denti che ne escono: vengono dopo le caverne, che se no li mangerebbero.
+fn bite(q: Vec3, mut out: (u8, f32)) -> (u8, f32) {
+    if q.z > -86.0 || q.y < -8.0 || q.y > 24.0 {
+        return out;
+    }
+    let a = vec3(q.x.abs(), q.y, q.z);
+    let near = |y: f32, back: f32, n: i32| {
+        (0..n).fold(f32::MAX, |d, k| {
+            let [p, r] = [k, k + 1].map(|k| lip(k as f32 / 14.0));
+            d.min(cap(a, vec3(p.x, y, p.y + back), vec3(r.x, y, r.y + back), 1.7, 1.7))
+        })
+    };
+    let rough = 0.35 * fuzz(q / 1.7, 62) + 0.4 * (q.z * 0.9 + a.x * 0.7).sin();
+    out = add(out, mat::BONE, (near(14.2, 0.8, 14) + rough) * 0.8);
+    // sotto, in mezzo, la gengiva manca: è la soglia da cui si entra
+    out = add(out, mat::BONE, (near(2.6, 2.4, 12) + rough) * 0.8);
+    for (foot, tip, r) in teeth().iter().filter(|t| t.0.distance_squared(a) < 190.0) {
+        let back = Vec3::Z * 0.10 * foot.distance(*tip);
+        out = add(out, mat::BONE, horn(a, *foot, foot.lerp(*tip, 0.6) - back, *tip, *r));
+    }
+    out
+}
+/// La testa: un teschio che esce dalla carne, muso mozzo, orbite vuote. Prende la pelle già piegata.
 fn head(q: Vec3, mut out: (u8, f32)) -> (u8, f32) {
     let a = vec3(q.x.abs(), q.y, q.z);
     let up = skull(q);
@@ -320,51 +375,40 @@ fn head(q: Vec3, mut out: (u8, f32)) -> (u8, f32) {
     // osso vecchio: butterato, e crepato lungo le suture
     let crack = (1.0 - fuzz(q / 7.0, 65).abs() * 11.0).max(0.0);
     let rough = 0.8 * fuzz(q / 3.3, 61) + 0.45 * fuzz(q / 1.3, 62) + 1.7 * crack;
-    // il becco di sopra: tutto il muso davanti agli occhi, col margine frastagliato
-    let edge = -112.0 + 0.55 * (q.y - 15.0).max(0.0) + 1.6 * fuzz(q / 3.0, 63);
-    let beak = (up - 1.5 + 0.4 * rough).max((q.z - edge) * 0.8).max(-up - 3.0);
-    out = add(out, mat::BONE, beak);
-    // il taglio: una lama d'osso lungo tutta la mascella, più bassa al centro, dove scende il gancio
-    let t = ((-q.z - 94.0) / 32.0).clamp(0.0, 1.0);
-    let rim = vec3(15.5 - 9.5 * t * t, 13.3 + 1.0 * (t * 7.0).sin(), q.z.clamp(-127.0, -94.0));
-    let o = a - rim;
-    let blade = vec3(o.x * 1.0, (o.y * 0.42).max(o.y), o.z).length() - 1.9 + 0.3 * rough;
-    out = add(out, mat::BONE, blade * 0.75);
-    // il becco di sotto: un bordo tagliente che al centro lascia un varco
-    let below = (low - 1.6 + 0.4 * rough).max((q.z + 108.0 + 1.6 * fuzz(q / 3.0, 64)) * 0.8).max(-low - 3.0);
+    // l'osso nudo copre il muso e gira attorno alle orbite; dietro ricomincia la carne, col margine strappato
+    let edge = -103.0 + 0.62 * (q.y - 16.0).max(0.0) + 2.6 * fuzz(q / 4.0, 63);
+    let bare = (up - 1.5 + 0.4 * rough).max((q.z - edge) * 0.8).max(-up - 3.0);
+    out = add(out, mat::BONE, bare);
+    let below = (low - 1.6 + 0.4 * rough).max((q.z + 104.0 + 2.4 * fuzz(q / 4.0, 64)) * 0.8).max(-low - 3.0);
     out = add(out, mat::BONE, below);
-    let rim = vec3(15.0 - 7.5 * t * t, 4.6 - 0.8 * t, q.z.clamp(-129.0, -94.0));
-    let o = a - rim;
-    out = add(out, mat::BONE, (vec3(o.x, (o.y * 0.45).min(o.y), o.z).length() - 1.8 + 0.3 * rough) * 0.75);
-    out = add(out, mat::BONE, horn(a, vec3(6.6, 0.0, -128.0), vec3(7.2, 5.0, -134.5), vec3(6.6, 10.5, -133.0), 3.0));
     // la corona sulla nuca, tre creste che si allungano sul collo
     for (x, s) in [(0.0, 1.0), (9.0, 0.9), (17.0, 0.8)] {
         let foot = vec3(x, 35.5 - 0.022 * x * x, -95.0);
         let e = arch(a, foot - vec3(0.0, 2.5, 12.0), foot + vec3(x * 0.12, 7.0 * s, 4.0), foot + vec3(x * 0.25, 5.5 * s, 27.0 * s), 4.6 * s);
         out = add(out, mat::BONE, e + 0.3 * rough);
     }
-    // l'arcata sopra l'occhio, e lo zigomo sotto
-    out = add(out, mat::BONE, arch(a, vec3(8.5, 29.0, -119.0), vec3(19.5, 37.5, -107.0), vec3(20.5, 30.0, -88.0), 3.4) + 0.3 * rough);
-    out = add(out, mat::BONE, arch(a, vec3(9.5, 19.5, -119.0), vec3(22.0, 17.0, -106.0), vec3(23.5, 22.0, -87.0), 2.7) + 0.3 * rough);
-    // narici
-    let nose = egg(a, vec3(3.4, 23.2, -130.5), vec3(1.5, 1.9, 3.6));
-    if -nose > -1.0 {
-        out.1 = out.1.max(-nose);
+    // l'arcata sopra l'orbita, lo zigomo sotto, e il montante che li unisce dietro
+    out = add(out, mat::BONE, arch(a, vec3(8.5, 29.0, -121.0), vec3(20.5, 39.0, -108.0), vec3(20.5, 31.0, -88.0), 3.6) + 0.3 * rough);
+    out = add(out, mat::BONE, arch(a, vec3(10.5, 18.5, -120.0), vec3(23.0, 16.0, -106.0), vec3(23.5, 21.0, -87.0), 3.0) + 0.3 * rough);
+    out = add(out, mat::BONE, cap(a, vec3(19.5, 32.0, -98.5), vec3(21.0, 19.5, -97.5), 2.2, 2.4) + 0.3 * rough);
+    // le narici: due gocce strette e storte che in alto si toccano quasi, come in un teschio
+    let nose = cap(vec3(a.x, a.y, (a.z + 129.0) * 0.3), vec3(3.3, 19.4, 0.0), vec3(1.5, 25.4, 0.0), 1.9, 0.8);
+    // l'orbita: larga fuori, entra storta fin quasi a mezza testa
+    let eye = vec3(17.5, 27.0, -108.5);
+    let deep = vec3(7.6, 26.5, -103.5);
+    let hole = cap(a, eye + vec3(5.0, 0.4, -2.0), deep, 7.4, 3.8) + 0.35 * fuzz(q / 2.2, 67);
+    // dietro il montante, la finestra da cui passava il muscolo
+    let gap = egg(a, vec3(22.0, 25.8, -90.5), vec3(5.0, 3.6, 5.2)) + 0.3 * fuzz(q / 2.0, 68);
+    for (e, dark) in [(nose, a.z + 129.5), (hole, 18.0 - a.x), (gap, 21.0 - a.x)] {
+        if -e > out.1 {
+            out.1 = -e;
+        }
+        // in fondo è nero: ci si deve vedere il vuoto
+        if e < 2.6 && out.0 != mat::AIR {
+            out.0 = if up < -1.8 && dark > 0.8 * fuzz(q / 1.6, 69) { mat::TAR } else { mat::BONE };
+        }
     }
-    // l'orbita e l'occhio, con la pupilla a fessura
-    let eye = vec3(16.6, 26.0, -107.5);
-    let hole = a.distance(eye + vec3(2.0, 0.0, -1.2)) - 4.6;
-    out.1 = out.1.max(-hole);
-    let o = a - eye;
-    let ball = o.length() - 3.9;
-    let side = vec3(0.80, 0.12, -0.59);
-    let flat = o - side * o.dot(side);
-    let slit = flat.dot(vec3(0.59, 0.0, 0.80)).abs() < 0.55 && flat.y.abs() < 2.7;
-    out = add(out, if slit { mat::TAR } else { mat::HEART }, ball);
-    // le palpebre, molli, mezzo chiuse
-    let lid = (o.length() - 4.7).abs() - 0.55;
-    let lid = lid.max(1.5 - o.y - 0.25 * o.dot(vec3(0.59, 0.0, 0.80)).abs()).min(lid.max(o.y + 2.2));
-    add(out, mat::MUSCLE, lid.max(-o.dot(side) - 2.5))
+    out
 }
 /// Ciò che pende tra le mascelle: i muscoli agli angoli e qualche filamento.
 fn strands(q: Vec3, mut out: (u8, f32)) -> (u8, f32) {
@@ -972,7 +1016,7 @@ impl Anatomy {
             if q.z > -92.0 {
                 out = add(out, trim.0, trim.1.hypot(wall + 0.15) - 0.75);
             }
-        } else if smooth < -3.0 && out.0 != mat::AIR && out.0 != mat::BONE {
+        } else if smooth < -3.0 && out.0 != mat::AIR && out.0 != mat::BONE && out.0 != mat::TAR {
             out.0 = mat::FLESH;
         }
         out = self.papillae(q, out);
@@ -1010,9 +1054,7 @@ impl Anatomy {
             let tongue = tongue.max(-126.0 - q.z).max(q.y - y - 1.6);
             out = add(out, mat::MAW, tongue * 0.6);
             out = strands(q, out);
-            // il gancio del becco scende davanti alla bocca: si entra di fianco
-            let hook = horn(q * vec3(0.72, 1.0, 1.0), vec3(0.0, 21.5, -121.0), vec3(0.0, 22.0, -139.5), vec3(0.0, 3.5, -134.0), 6.8);
-            out = add(out, mat::BONE, hook + 0.3 * fuzz(q / 3.0, 66));
+            out = bite(q, out);
         }
         // il nucleo, appeso in mezzo alla sua stanza
         let (c, big) = self.heart;

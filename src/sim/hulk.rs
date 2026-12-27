@@ -864,10 +864,6 @@ impl World {
                 out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
                 out.ev.push(Ev::Burst(at));
                 out.ev.push(Ev::Label("IL NUCLEO È DISTRUTTO".into()));
-                // le gole vivevano di lui
-                for t in self.nests.iter_mut().filter(|n| n.aboard.is_some()).flat_map(|n| &mut n.throats) {
-                    t.starve(out);
-                }
             }
         }
     }
@@ -876,6 +872,12 @@ impl World {
     pub(super) fn run_hulk(&mut self, out: &mut Out) {
         let Some(mut h) = self.soil.hulk.take() else { return };
         h.update(|p| self.soil.bare(vec3(p.x, 0.0, p.y)));
+        if let Some(t) = h.dying {
+            // le gole vivevano del nucleo: si spengono una dopo l'altra
+            let last = (t / 0.2) as usize;
+            let all = self.nests.iter_mut().filter(|n| n.aboard.is_some()).flat_map(|n| &mut n.throats);
+            all.enumerate().filter(|(k, _)| *k + 1 == last && (t / 0.2).fract() * 0.2 < DT).for_each(|(_, g)| g.starve(out));
+        }
         let soil = &self.soil;
         let turn = |d: &Pose| {
             let v = d.rotation * Vec3::NEG_Z;

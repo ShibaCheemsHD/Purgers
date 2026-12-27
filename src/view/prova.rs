@@ -128,25 +128,33 @@ fn within(plan: &Anatomy, o: Organ) -> [Vec3; 2] {
     });
     [h.at - d * h.r * back.unwrap_or(0.1), h.at + d * h.r * 0.5 + Vec3::Y * h.high * 0.30]
 }
-/// Dove si va: le riprese del filmato, che dentro cambiano strada con la creatura.
+/// Le riprese del filmato, che dentro cambiano strada con la creatura. Le durate sono per `--svelto --ogni 1`.
 fn takes(plan: &Anatomy) -> Vec<(Take, u32)> {
     let gullet = &plan.guts[0].line;
     let mid = gullet.len() / 2;
     let [stomach, throat] = within(plan, Organ::Stomach);
     let [womb, nest] = within(plan, Organ::Womb);
-    let [heart, _] = within(plan, Organ::Heart);
+    let h = hall(plan, Organ::Heart).1;
+    let heart = h.at + (h.at - plan.heart.0).with_y(0.0).normalize_or(Vec3::X) * h.r * 0.8;
     vec![
-        (Dolly([vec3(-74.0, 5.0, -190.0), vec3(-52.0, 5.0, -194.0)], [vec3(0.0, 24.0, -90.0), vec3(0.0, 24.0, -100.0)]), 150),
-        (Dolly([vec3(-150.0, 3.0, 50.0), vec3(-150.0, 4.0, 10.0)], [vec3(-20.0, 26.0, 10.0), vec3(-20.0, 28.0, -10.0)]), 150),
-        (Dolly([vec3(75.0, 60.0, -165.0), vec3(60.0, 66.0, -172.0)], [vec3(0.0, 30.0, -70.0), vec3(0.0, 36.0, -40.0)]), 120),
-        (Run([&[vec3(0.0, 0.0, -170.0)], &gullet[..4]].concat()), 170),
-        (Run(gullet[mid - 2..].to_vec()), 170),
-        (Fire(stomach, throat), 150),
-        (Dolly([womb + Vec3::Y * 3.0, womb.lerp(nest, 0.25) + Vec3::Y * 3.0], [nest, nest]), 110),
-        (Dolly([heart + Vec3::Y * 2.0, heart.lerp(plan.heart.0, 0.2) + Vec3::Y * 2.0], [plan.heart.0; 2]), 60),
-        (Fire(heart, plan.heart.0), 210),
-        (Die([vec3(-120.0, 8.0, -130.0), vec3(-126.0, 10.0, -134.0)], [vec3(0.0, 30.0, -40.0), vec3(0.0, 18.0, -40.0)]), 240),
+        (Dolly([vec3(-62.0, 17.0, -176.0), vec3(-44.0, 15.0, -180.0)], [vec3(0.0, 24.0, -90.0), vec3(0.0, 24.0, -100.0)]), 90),
+        (Dolly([vec3(-150.0, 9.0, 50.0), vec3(-150.0, 10.0, 25.0)], [vec3(-20.0, 26.0, 10.0), vec3(-20.0, 28.0, -5.0)]), 80),
+        (Run([&[vec3(0.0, 0.0, -170.0)], &gullet[..4]].concat()), 110),
+        (Run(gullet[mid - 2..].to_vec()), 110),
+        (Fire(stomach, throat), 110),
+        (Dolly([womb + Vec3::Y * 3.0, womb.lerp(nest, 0.25) + Vec3::Y * 3.0], [nest, nest]), 70),
+        (Fire(heart, plan.heart.0), 100),
+        (Die([vec3(-120.0, 10.0, -130.0), vec3(-126.0, 12.0, -134.0)], [vec3(0.0, 30.0, -40.0), vec3(0.0, 20.0, -40.0)]), 160),
     ]
+}
+/// Un branco attorno a `at`, che guarda verso `dir`.
+fn ambush(sim: &mut Sim, at: Vec3, dir: Vec3) {
+    for i in 0..9 {
+        let a = i as f32 * 2.4;
+        let at = sim.soil.on(at + vec3(a.cos(), 0.4, a.sin()) * 1.6 * (i as f32).sqrt());
+        let yaw = (-dir.x).atan2(-dir.z);
+        if i % 4 == 1 { sim.spawn_flayed(at, yaw, Mode::Fight) } else { _ = sim.spawn_flea(at, yaw, Mode::Fight) }
+    }
 }
 /// Le vedute ferme: occhio e bersaglio nelle misure del disegno (davanti è -z), e se l'occhio sta ad altezza d'uomo.
 const HULK: u32 = 18;
@@ -1331,13 +1339,26 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if v.sim.soil.hulk.is_none() {
                 v.sim.rouse_hulk(crate::sim::hulk::ring(0.0, 1.0, 230.0, 3), zone.seed);
             }
-            if film().is_some() || f.saturating_sub(300) % PAUSE == 0 {
+            if film().is_none() && f.saturating_sub(300) % PAUSE == 0 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
             if film().is_some() {
                 let mut f = f.saturating_sub(300);
                 let takes = takes(v.sim.soil.hulk.as_ref().unwrap().plan());
                 let Some((take, long)) = takes.iter().find(|t| if f < t.1 { true } else { f -= t.1; false }) else { return };
+                if f == 0 {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    let (eye, to) = match take {
+                        Fire(eye, to) if v.sim.soil.hulk.as_ref().unwrap().plan().heart.0 != *to => (*eye, *to),
+                        Dolly(eye, to) if eye[0].z > -60.0 && eye[0].x > -60.0 => (eye[0], to[0]),
+                        _ => (Vec3::ZERO, Vec3::ZERO),
+                    };
+                    if eye != to {
+                        let h = v.sim.soil.hulk.as_ref().unwrap();
+                        let [eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
+                        ambush(&mut v.sim, eye.lerp(to, 0.7), (eye - to).with_y(0.0).normalize());
+                    }
+                }
                 let h = v.sim.soil.hulk.as_ref().unwrap();
                 let at = |p: Vec3| h.point(p.x, p.y, p.z);
                 l.cmd = Input::default();
@@ -1400,13 +1421,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
                 // nelle sale, un po' di nemici arrivano all'ultimo: si deve vedere se staccano dalla carne
                 if (12..17).contains(&k) && f.saturating_sub(300) % PAUSE == PAUSE - 24 {
-                    for i in 0..9 {
-                        let a = i as f32 * 2.4;
-                        let at = q + flat * 9.0 + vec3(a.cos(), 0.4, a.sin()) * 1.6 * (i as f32).sqrt();
-                        let at = v.sim.soil.on(at);
-                        let yaw = flat.x.atan2(flat.z);
-                        if i % 4 == 1 { v.sim.spawn_flayed(at, yaw, Mode::Fight) } else { _ = v.sim.spawn_flea(at, yaw, Mode::Fight) }
-                    }
+                    ambush(&mut v.sim, q + flat * 9.0, -flat);
                 }
             }
         }

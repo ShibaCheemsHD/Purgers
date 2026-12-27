@@ -3763,8 +3763,8 @@ mod folla {
     }
     #[test]
     fn folla_ondate() {
-        // tre giri da sei: da un caso all'altro cambia troppo per fidarsi di pochi
-        let all: Vec<_> = (0..3).flat_map(|k| side(|s| waves(s + 6 * k, s % 2 == 0))).collect();
+        // cinque giri da sei: da un caso all'altro cambia troppo per fidarsi di pochi
+        let all: Vec<_> = (0..5).flat_map(|k| side(|s| waves(s + 6 * k, s % 2 == 0))).collect();
         let n = all.len() as f32;
         let (lost, deaths) = all.iter().fold((0.0, 0.0), |a, b| (a.0 + b.0 / n, a.1 + b.1 as f32 / n));
         println!("ONDATE media: danno {lost:.0}, morti {deaths:.2}");

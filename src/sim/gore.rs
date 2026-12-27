@@ -55,7 +55,19 @@ impl World {
 
     pub(super) fn run_gore(&mut self) {
         let mut chunks = std::mem::take(&mut self.chunks);
-        for c in chunks.iter_mut().filter(|c| !c.tips.is_empty()) {
+        let ferry = self.soil.hulk.is_some();
+        for (k, c) in chunks.iter_mut().enumerate().filter(|c| !c.1.tips.is_empty()) {
+            // sulla creatura il motore fisico risveglia tutto a ogni passo, perché si sposta con lei: chi si era fermato e
+            // non ha preso colpi torna dov'era, e solo ogni tanto si guarda se gli manca il pavimento
+            let b = &mut self.phys.bodies[c.rb];
+            let still = ferry && c.rest > 0.4 && b.linvel().length() < 0.3 && b.angvel().length() < 0.6;
+            if still && !b.is_sleeping() && !(self.tick as usize + k).is_multiple_of(30) {
+                b.set_translation(b.translation() - b.linvel() * DT, false);
+                b.set_linvel(Vec3::ZERO, false);
+                b.set_angvel(Vec3::ZERO, false);
+                b.sleep();
+                continue;
+            }
             self.flop(c);
         }
         self.chunks = chunks;
