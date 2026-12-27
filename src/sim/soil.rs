@@ -428,6 +428,10 @@ impl Soil {
     pub fn flesh(&self, p: Vec3) -> Option<u8> {
         self.hulk.as_ref()?.touched(p)
     }
+    /// `p` sta sulla creatura o dentro di lei?
+    pub fn aboard(&self, p: Vec3) -> bool {
+        self.hulk.as_ref().is_some_and(|h| h.holds(p, self.bare(p)))
+    }
     pub fn bare_raycast(&self, o: Vec3, d: Vec3, max: f32) -> Option<f32> {
         if self.high.is_empty() {
             let t = if d.y < -1e-4 { -o.y / d.y } else { -1.0 };
@@ -483,6 +487,15 @@ impl WallProbe for Land<'_> {
     }
     fn ground(&self, p: Vec3) -> f32 {
         self.props.floor(p, self.soil.at(p))
+    }
+    fn what(&self, p: Vec3) -> u8 {
+        if p.y < self.soil.bare(p) {
+            return super::voxel::mat::EARTH;
+        }
+        match &self.soil.hulk {
+            Some(h) if h.dist(p) < 0.0 => h.touched(p).unwrap_or(super::voxel::mat::FLESH),
+            _ => self.props.what(p),
+        }
     }
 }
 

@@ -1096,6 +1096,11 @@ impl Hulk {
         }
         None
     }
+    /// Di quanto si è mosso, in questo passo, il pezzo a cui è attaccato chi sta in `p`.
+    pub fn clings(&self, p: Vec3) -> Option<Pose> {
+        let near = |a: &&Part| a.covers(p, 1.0) && a.vol.dist(a.prev.inverse_transform_point(p)) < 1.2;
+        self.parts.iter().find(near).map(Part::drift)
+    }
     pub fn touched(&self, p: Vec3) -> Option<u8> {
         let near = self.parts.iter().filter(|a| a.covers(p, 0.3) && a.near(p, 0.3));
         let far = near.map(|a| (a, a.pose.inverse_transform_point(p))).map(|(a, q)| (a.vol.dist(q).abs(), a, q));
@@ -1174,7 +1179,7 @@ impl Hulk {
                 let flat = |p: Vec3| p.with_y(0.0).distance(from.with_y(0.0));
                 let near = gates.into_iter().min_by(|a, b| flat(*a).total_cmp(&flat(*b)))?;
                 // sulla soglia si tira dritto, verso l'interno
-                Some(if flat(near) > 6.0 { near } else { near.lerp(self.point(0.0, near.y, 0.0).with_y(near.y), 0.15) })
+                Some(if flat(near) > 6.0 { near } else { near.lerp(self.point(0.0, near.y, 0.0).with_y(near.y), 0.3) })
             }
         }
     }
@@ -1294,13 +1299,15 @@ impl World {
                 l.now.iter_mut().for_each(|n| *n = d * *n);
             }
         }
+        // chi è aggrappato a una parete o a una volta non ha niente sotto i piedi: va con ciò che tocca
+        let cling = |p: Vec3, on: bool| ride(p).or_else(|| if on { h.clings(p) } else { None });
         for f in &mut self.pack {
-            if let Some(d) = ride(f.pos) {
+            if let Some(d) = cling(f.pos, f.grip.on) {
                 f.ferry(&d, turn(&d));
             }
         }
         for f in &mut self.fleas {
-            if let Some(d) = ride(f.pos) {
+            if let Some(d) = cling(f.pos, f.grip.on) {
                 f.ferry(&d, turn(&d));
             }
         }

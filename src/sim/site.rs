@@ -180,6 +180,20 @@ impl Props {
     pub fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         self.near(pos, r).filter_map(|w| w.probe(pos, r, lo, hi)).max_by_key(|h| h.1)
     }
+    /// La materia di cui è fatto un punto, tra le strutture che reggono qualcuno; 0 è aria.
+    pub fn what(&self, p: Vec3) -> u8 {
+        let list = self.grid.get(at(p.x) + at(p.z) * SIDE).map_or(&[][..], |c| &c[..]);
+        let hit = |i: &u32| {
+            let (s, w) = (&self.span[*i as usize], &self.all[*i as usize]);
+            if w.low || w.soft || !(s.0.cmple(p).all() && s.1.cmpge(p).all()) {
+                return None;
+            }
+            let g = &w.body.grid;
+            let q = (w.body.pose.inverse_transform_point(p) - g.origin) / g.size;
+            Some(g.get(q.floor().as_ivec3())).filter(|m| *m != 0)
+        };
+        list.iter().find_map(hit).unwrap_or(0)
+    }
     /// Quota più alta su cui poggiano i piedi, solo tra la roba bassa del nido.
     pub fn floor(&self, p: Vec3, y: f32) -> f32 {
         let on = vec3(p.x, y, p.z);

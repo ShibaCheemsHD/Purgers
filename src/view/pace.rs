@@ -190,7 +190,10 @@ fn close(
     }
     if !super::prova::running() || !pace.leg.is_empty() {
         if pace.file.is_none() {
-            let path = std::env::current_exe().map(|p| p.with_file_name("purgers-prestazioni.txt"));
+            let path = std::env::current_exe().map(|p| {
+                let kind = super::crowd::biome().map_or(String::new(), |b| format!("-{b}"));
+                p.with_file_name(format!("purgers-prestazioni{kind}.txt"))
+            });
             pace.file = path.ok().and_then(|p| std::fs::File::create(p).ok());
             if let (Some(f), Some(c)) = (&mut pace.file, &card) {
                 let (w, h) = (window.physical_width(), window.physical_height());

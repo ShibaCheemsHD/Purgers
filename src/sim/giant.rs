@@ -41,6 +41,8 @@ impl WallProbe for Lens<'_> {
 impl Giant {
     pub fn new(mut f: Flayed) -> Giant {
         f.pool = f.pool.max(0.5) + 0.5;
+        // così grosso non lo tiene nessuna parete
+        f.grip = Default::default();
         Giant { f, k: 1.0, base: Vec3::ZERO, t: 0.0 }
     }
     pub fn foot(&self) -> Vec3 {

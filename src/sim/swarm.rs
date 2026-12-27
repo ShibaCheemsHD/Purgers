@@ -647,7 +647,11 @@ impl World {
                 f.cool = f.cool.min(0.4);
             }
             // tra dentro e fuori di una buca si passa dalla rampa
-            let way = if rival.is_some() { target } else { self.paths.way(&self.soil, f.pos, target, who) };
+            let climbing = rival.is_none() && f.grip.on;
+            let (at, high) = (f.pos, target.y - f.pos.y > 2.2);
+            let way = if rival.is_some() || climbing && !self.soil.aboard(at) { target } else { self.paths.way(&self.soil, at, target, who) };
+            let way = if climbing || !high || rival.is_some() { way } else { self.rung(at, who).unwrap_or(way) };
+            let f = &mut self.fleas[i];
             if way != target && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
@@ -684,7 +688,7 @@ impl World {
             }
             for b in b.iter_mut().filter(|b| !b.airborne()) {
                 let d = flat(b.pos - a.pos);
-                if d.length() < 0.42 {
+                if d.length() < 0.42 && (b.pos.y - a.pos.y).abs() < 0.5 {
                     let push = d.normalize_or(Vec3::X) * (0.42 - d.length()) * 0.25;
                     a.pos -= push;
                     if !b.held() {
@@ -695,7 +699,7 @@ impl World {
             let near = self.players.iter().map(|p| (p.pos, 0.45)).chain(self.pack.iter().map(|f| (f.pos, 0.7)));
             for (p, r) in near {
                 let d = flat(a.pos - p);
-                if d.length() < r {
+                if d.length() < r && (a.pos.y - p.y).abs() < 1.6 {
                     a.pos += d.normalize_or(Vec3::X) * (r - d.length()) * 0.3;
                 }
             }
