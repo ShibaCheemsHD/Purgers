@@ -123,11 +123,12 @@ impl World {
             return;
         }
         if n as f32 * size.powi(3) > 0.2 {
-            // un albero che cede schianta: il rombo di macerie è di ciò che è fatto di pietra. Basta un assaggio
-            let taste = || v.falls.iter().flatten().step_by(n / 256 + 1);
-            let wood = taste().filter(|&&i| matches!(g.matter(i).kind, super::matter::Break::Splinter | super::matter::Break::Tuft)).count();
-            let snd = if wood * 2 > taste().count() { Snd::Wood } else { Snd::Crumble };
-            out.ev.push(Ev::Sound(snd, at, 1.0));
+            // suona la materia di cui è fatto quasi tutto ciò che cade; le foglie non contano
+            let mut much = [0u32; 256];
+            let all = v.falls.iter().flatten().map(|&i| self.props[w].body.grid.cells[i]);
+            all.filter(|&m| super::matter::firm(m)).for_each(|m| much[m as usize] += 1);
+            let main = (0..=255u8).max_by_key(|&m| much[m as usize]).unwrap_or(mat::STONE);
+            out.ev.push(Ev::Sound(Snd::Fall(main), at, 1.0));
             out.ev.push(Ev::Dust(at, 8.0));
         }
         // chi si ribalta parte di lato, tanto più veloce quanto più è in alto
@@ -143,12 +144,11 @@ impl World {
         let lean = if v.lean == Vec3::ZERO { self.props[w].blow } else { v.lean };
         for cells in trunks {
             let side = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.2;
-            out.ev.push(Ev::Sound(Snd::Crack, at, 1.0));
+            out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
             self.fell(w, cells, lean + side, out);
         }
         self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
         self.sync_shape(w);
-        self.wake(at);
         let prop = &mut self.props[w];
         prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);
     }
@@ -159,6 +159,16 @@ impl World {
         let g = &mut prop.body.grid;
         let lost = g.lost();
         let Some(c) = prop.collider else { return };
+        // si sveglia chi ci stava appoggiato, e nessun altro: un albero che brucia cambia forma di continuo, e svegliando
+        // tutto ciò che ha intorno il mucchio ai suoi piedi non dormiva mai
+        if !lost.is_empty() {
+            let pairs = self.phys.narrow_phase.contact_pairs_with(c).filter(|p| p.has_any_active_contact());
+            let on = pairs.map(|p| if p.collider1 == c { p.collider2 } else { p.collider1 });
+            let on: Vec<_> = on.filter_map(|c| self.phys.colliders.get(c)?.parent()).collect();
+            for b in on {
+                self.phys.bodies[b].wake_up(true);
+            }
+        }
         if !lost.is_empty() && self.phys.colliders[c].shape().as_voxels().is_none() {
             match super::crash::planted(g) {
                 Some(s) => self.phys.colliders[c].set_shape(s),

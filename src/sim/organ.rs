@@ -1,10 +1,10 @@
-//! L'Organo: sette canne in spalla, un accordo, sette razzi. Partono da soli uno dopo l'altro verso dove si sta
-//! guardando, e ognuno si cerca un nemico diverso.
+//! L'Organo: due mantici con quindici canne montati sulle spalle. Agganciano da soli i nemici attorno e tirano un razzo a
+//! testa; chi li porta ha le mani libere e continua a sparare. Se non c'è nessuno aspettano, fino a `WAIT` secondi.
 use super::flayed::flat;
-use super::model::{add, both, bx, cap, disc, groove};
+use super::model::{add, both, bx, cap, disc};
 use super::soil::Scar;
 use super::voxel::{Grid, mat};
-use super::{Body, DT, Ev, Input, Out, Shot, Snd, Way, World};
+use super::{Body, DT, Ev, Out, Shot, Snd, Way, World};
 use bevy::math::{Quat, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::collections::BTreeMap;
@@ -12,22 +12,28 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
 
 /// Quante canne, e quanti secondi per montarlo, tra un razzo e l'altro, e per farlo sparire.
-pub const PIPES: usize = 7;
-pub const RAISE: f32 = 0.75;
-const EACH: f32 = 0.13;
+pub const PIPES: usize = 15;
+pub const RAISE: f32 = 0.70;
+const EACH: f32 = 0.11;
 const FOLD: f32 = 0.45;
-/// Quanto lontano dal punto guardato un razzo va a cercarsi un nemico.
-const SEEK: f32 = 11.0;
+/// Per quanto resta in spalla ad aspettare bersagli.
+const WAIT: f32 = 12.0;
+/// Fin dove aggancia, ogni quanto prende un nemico nuovo, e da quanto deve averlo preso per tirargli.
+const REACH: f32 = 46.0;
+const CATCH: f32 = 0.05;
+const SURE: f32 = 0.30;
 /// Fin dove uno scoppio uccide, e fin dove ferisce.
 const CORE: f32 = 1.9;
 pub const R: f32 = 3.6;
 const DEEP: f32 = 0.55;
 const FIST: Shot = Shot { way: Way::Burst, radius: 0.55, wide: 1.0, power: 9.0, force: 9.0, pierce: 3.0, crack: 1.8, heat: 0.3 };
-/// Altezza e posto di ogni canna, da sinistra a destra.
-const HIGH: [f32; PIPES] = [0.66, 0.84, 1.02, 1.20, 1.06, 0.88, 0.70];
-const STEP: f32 = 0.165;
-/// Il modello è disegnato più grande di quanto si porta: a misura intera copriva mezza visuale.
-const SCALE: f32 = 0.70;
+/// Le canne dalla testa verso fuori, quelle dietro e quelle davanti.
+const HIGH: [[f32; 4]; 2] = [[1.06, 0.94, 0.82, 0.70], [0.80, 0.70, 0.60, 0.50]];
+pub const STEP: f32 = 0.170;
+/// Il modello è disegnato più grande di quanto si porta.
+pub const SCALE: f32 = 0.62;
+/// Dove sta il mantice destro, da chi lo porta; il sinistro è il suo specchio.
+const SEAT: Vec3 = vec3(0.50, 1.60, 0.24);
 
 pub enum Sign {
     Open { at: Vec3 },
@@ -37,36 +43,55 @@ pub enum Sign {
 pub struct Rocket {
     pub k: usize,
     pub vel: Vec3,
-    t: f32,
+    pub t: f32,
     /// Chi sta inseguendo, e dove va se non c'è più.
     prey: Option<u32>,
-    goal: Vec3,
+    pub goal: Vec3,
     pub body: Body,
+}
+/// Un nemico agganciato: chi è, e da quanti secondi.
+pub struct Lock {
+    pub id: u32,
+    pub at: Vec3,
+    pub t: f32,
 }
 pub struct Organ {
     pub who: usize,
     pub t: f32,
-    /// Quanti ne sono partiti.
+    /// Quanti ne sono partiti, e quando il prossimo può andare.
     pub gone: usize,
-    pub case: Body,
+    next: f32,
+    catch: f32,
+    /// Da quando si sta ripiegando.
+    fold: Option<f32>,
+    pub locks: Vec<Lock>,
+    pub racks: [Body; 2],
     /// Quelli ancora nelle canne e quelli in volo.
     pub rockets: Vec<Rocket>,
 }
 impl Organ {
-    fn end() -> f32 {
-        RAISE + EACH * PIPES as f32 + FOLD
-    }
-    /// Finché sta in spalla non si usano altre armi.
     pub fn held(&self) -> bool {
-        self.t < Self::end()
+        self.fold.is_none_or(|f| self.t < f + FOLD)
     }
 }
 fn ease(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
-fn pipe(k: usize) -> Vec3 {
-    vec3((k as f32 - 3.0) * STEP, 0.0, 0.0)
+/// Le canne di un mantice (0 destro con sette, 1 sinistro con otto): piede e altezza.
+pub fn pipes(side: usize) -> impl Iterator<Item = (Vec3, f32)> {
+    let s = if side == 0 { 1.0 } else { -1.0 };
+    (0..7 + side).map(move |j| {
+        let (row, n) = (j / 4, j % 4);
+        let x = (n as f32 - 1.5 + if row == 1 && side == 0 { 0.5 } else { 0.0 }) * STEP;
+        (vec3(x * s, 0.0, if row == 0 { -0.085 } else { 0.085 }), HIGH[row][n])
+    })
+}
+/// Il razzo `k` in che mantice sta, e in quale canna: partono uno per parte.
+fn slot(k: usize) -> (usize, Vec3, f32) {
+    let side = 1 - k % 2;
+    let (at, high) = pipes(side).nth(k / 2).unwrap();
+    (side, at, high)
 }
 
 fn small(lo: Vec3, hi: Vec3, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
@@ -76,36 +101,24 @@ fn small(lo: Vec3, hi: Vec3, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     };
     Grid::sculpt(lo * SCALE, hi * SCALE, 0.024, shape).stamp()
 }
-/// La cassa con le canne, le bocche verso l'alto (+y) e la tastiera dietro.
-pub fn case() -> &'static Grid {
-    static ONE: OnceLock<Grid> = OnceLock::new();
+/// I due mantici, le bocche verso l'alto (+y).
+pub fn racks() -> &'static [Grid; 2] {
+    static ONE: OnceLock<[Grid; 2]> = OnceLock::new();
     ONE.get_or_init(|| {
-        let shape = |p: Vec3| {
-            let mut o = add((0, 9.0), mat::CAST, bx(p, vec3(0.0, -0.08, 0.0), vec3(0.66, 0.16, 0.17), 0.04));
-            o = add(o, mat::BRASS, bx(p, vec3(0.0, 0.10, 0.0), vec3(0.70, 0.03, 0.20), 0.02));
-            o = add(o, mat::ARMOR, bx(p, vec3(0.0, -0.08, -0.17), vec3(0.50, 0.10, 0.03), 0.02));
-            for (k, high) in HIGH.iter().enumerate() {
-                let q = p - pipe(k);
-                let l = vec2(q.x, q.z).length();
-                let tube = both((l - 0.068).abs() - 0.018, (q.y - high * 0.5).abs() - high * 0.5);
-                // la bocca da organo: un taglio sul davanti, col labbro sotto
-                let lip = both(both(q.z + 0.03, (q.y - 0.30).abs() - 0.05), q.x.abs() - 0.045);
-                o = add(o, if k % 2 == 1 { mat::STEEL } else { mat::BRASS }, tube.max(-lip) + groove(q.y - high * 0.72, 0.02, 0.01));
-                o = add(o, mat::BRASS, both((l - 0.085).abs() - 0.022, (q.y - high).abs() - 0.025));
-            }
-            // la fascia che le tiene insieme, a punta come un frontone
-            let top = 0.62 - p.x.abs() * 0.34;
-            o = add(o, mat::BRASS, both((p.y - top).abs() - 0.045, both(p.x.abs() - 0.60, (p.z.abs() - 0.095).abs() - 0.02)));
-            // chi lo porta lo vede da sotto: uno sfiato per canna, acceso dentro
-            for k in 0..PIPES {
-                let q = p - pipe(k) + Vec3::Y * 0.27;
-                let l = vec2(q.x, q.z).length();
-                o = add(o, mat::BRASS, both((l - 0.056).abs() - 0.016, q.y.abs() - 0.055));
-                o = add(o, mat::FIRE, both(l - 0.042, (q.y - 0.02).abs() - 0.02));
-            }
-            add(o, mat::HIDE, cap(p, vec3(-0.40, -0.17, 0.17), vec3(0.40, -0.17, 0.17), 0.06, 0.06))
-        };
-        small(vec3(-0.80, -0.40, -0.30), vec3(0.80, 1.32, 0.30), shape)
+        [0, 1].map(|side| {
+            let shape = move |p: Vec3| {
+                let mut o = add((0, 9.0), mat::CAST, bx(p, vec3(0.0, -0.08, 0.0), vec3(0.37, 0.13, 0.19), 0.04));
+                o = add(o, mat::BRASS, bx(p, vec3(0.0, 0.07, 0.0), vec3(0.40, 0.03, 0.21), 0.02));
+                for (k, (at, high)) in pipes(side).enumerate() {
+                    let q = p - at;
+                    let l = vec2(q.x, q.z).length();
+                    let tube = both((l - 0.068).abs() - 0.018, (q.y - high * 0.5).abs() - high * 0.5);
+                    o = add(o, if k % 2 == 1 { mat::STEEL } else { mat::BRASS }, tube);
+                }
+                add(o, mat::HIDE, bx(p, vec3(0.0, -0.27, 0.0), vec3(0.30, 0.08, 0.15), 0.05))
+            };
+            small(vec3(-0.48, -0.42, -0.30), vec3(0.48, 1.16, 0.30), shape)
+        })
     })
 }
 /// Un razzo, la punta verso +y: una candela d'ottone con la testa accesa.
@@ -128,7 +141,7 @@ pub fn rocket() -> &'static Grid {
 }
 
 impl World {
-    /// Monta l'Organo in spalla. Uno alla volta per ciascuno.
+    /// Monta l'Organo sulle spalle. Uno alla volta per ciascuno.
     pub fn call_organ(&mut self, who: usize) -> bool {
         if self.organs.iter().any(|o| o.who == who) {
             return false;
@@ -138,86 +151,100 @@ impl World {
             self.ids += 1;
             Body::new(self.ids, g.clone(), Pose::from_translation(at))
         };
-        let case = body(case());
+        let racks = [0, 1].map(|k| body(&racks()[k]));
         let rockets = (0..PIPES)
             .map(|k| Rocket { k, vel: Vec3::ZERO, t: 0.0, prey: None, goal: at, body: body(rocket()) })
             .collect();
-        let mut o = Organ { who, t: 0.0, gone: 0, case, rockets };
+        let mut o = Organ { who, t: 0.0, gone: 0, next: RAISE, catch: RAISE - SURE, fold: None, locks: vec![], racks, rockets };
         self.hoist(&mut o);
-        o.case.prev = o.case.pose;
+        o.racks.iter_mut().for_each(|b| b.prev = b.pose);
         o.rockets.iter_mut().for_each(|r| r.body.prev = r.body.pose);
         self.organs.push(o);
         self.ev.push(Ev::Organ(Sign::Open { at }));
         true
     }
-    /// Lo tiene sulla spalla destra, puntato in avanti e in su; cresce da dietro la schiena e ci torna.
+    /// Un mantice per spalla, puntati in avanti e in su; salgono da dietro la schiena e ci tornano.
     fn hoist(&self, o: &mut Organ) {
         let p = &self.players[o.who];
-        let out = ease(o.t / 0.40) * (1.0 - ease((o.t - Organ::end() + FOLD) / FOLD));
-        // ogni razzo che parte lo spinge indietro
-        let beat = ((o.t - RAISE).max(0.0) / EACH).fract();
-        let kick = if o.gone > 0 && o.gone < PIPES { 0.10 * (1.0 - beat).powi(2) } else { 0.0 };
+        let out = ease(o.t / 0.40) * (1.0 - o.fold.map_or(0.0, |f| ease((o.t - f) / FOLD)));
         let turn = Quat::from_rotation_y(p.yaw);
-        let lean = -FRAC_PI_2 + 0.60 + p.pitch.clamp(-0.4, 0.8) * 0.7 + (1.0 - out) * 1.7 + kick;
-        let rot = turn * Quat::from_rotation_z(-0.12) * Quat::from_rotation_x(lean);
-        let at = p.pos + turn * vec3(0.62, 1.60 - 0.5 * (1.0 - out), 0.30 + 0.25 * (1.0 - out) + kick);
-        o.case.prev = o.case.pose;
-        o.case.pose = Pose::from_parts(at, rot);
+        let mut set = [(Vec3::ZERO, Quat::IDENTITY); 2];
+        for (side, b) in o.racks.iter_mut().enumerate() {
+            let s = if side == 0 { 1.0 } else { -1.0 };
+            // ogni razzo che parte spinge indietro la sua spalla
+            let last = o.gone > 0 && slot(o.gone - 1).0 == side;
+            let kick = if last { 0.13 * (1.0 - (o.t - o.next + EACH) / 0.20).clamp(0.0, 1.0).powi(2) } else { 0.0 };
+            let lean = -FRAC_PI_2 + 0.86 + p.pitch.clamp(-0.4, 0.8) * 0.4 + (1.0 - out) * 1.5 + kick;
+            let rot = turn * Quat::from_rotation_z(-0.16 * s) * Quat::from_rotation_x(lean);
+            let at = p.pos + turn * (SEAT * vec3(s, 1.0, 1.0) + vec3(-0.25 * s, -0.55, 0.22) * (1.0 - out) + Vec3::Z * kick);
+            b.prev = b.pose;
+            b.pose = Pose::from_parts(at, rot);
+            set[side] = (at, rot);
+        }
         for r in o.rockets.iter_mut().filter(|r| r.k >= o.gone) {
+            let (side, at, high) = slot(r.k);
+            let (from, rot) = set[side];
             r.body.prev = r.body.pose;
-            r.body.pose = Pose::from_parts(at + rot * (pipe(r.k) + Vec3::Y * (HIGH[r.k] - 0.18)) * SCALE, rot);
+            r.body.pose = Pose::from_parts(from + rot * (at + Vec3::Y * (high - 0.18)) * SCALE, rot);
         }
     }
-    /// Con l'Organo in spalla: parte un razzo per canna verso dove si guarda. Vero finché lo si porta.
-    pub(super) fn play_organ(&mut self, i: usize, inp: &Input, out: &mut Out) -> bool {
-        let Some(n) = self.organs.iter().position(|o| o.who == i && o.held()) else { return false };
-        let o = &self.organs[n];
-        let k = o.gone;
-        if k >= PIPES || o.t < RAISE + EACH * k as f32 {
-            return true;
+    /// Aggancia e tira da solo: prima chi è vicino e davanti, un razzo a testa.
+    fn aim_organ(&self, o: &mut Organ) {
+        let p = &self.players[o.who];
+        let left = PIPES - o.gone;
+        o.locks.iter_mut().for_each(|l| l.t += DT);
+        o.locks.retain_mut(|l| self.foe(l.id).map(|f| l.at = f.at).is_some());
+        if o.t < o.catch || o.locks.len() >= left {
+            return;
         }
-        let far = self.players[i].pos + inp.ray_d * 40.0;
-        let at = self.sight(i, inp.ray_o, inp.ray_d).map_or(self.soil.on(far), |s| s.0);
-        // ognuno il suo: prima chi è più vicino al mirino e non ha già un razzo addosso
-        let taken: Vec<u32> = o.rockets.iter().filter(|r| r.k < k).filter_map(|r| r.prey).collect();
-        // vale tutta la linea dello sguardo: chi mira appena sopra le teste non deve tirare al prato dietro
-        let eye = self.players[i].pos + Vec3::Y * 1.6;
-        let line = at - eye;
-        let off = |p: Vec3| {
-            let u = ((p - eye).dot(line) / line.length_squared().max(1.0)).clamp(0.12, 1.0);
-            p.distance(eye + line * u)
+        o.catch = o.t + CATCH;
+        let eye = p.pos + Vec3::Y * 1.6;
+        let front = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
+        let fly = || o.rockets.iter().filter(|r| r.vel != Vec3::ZERO);
+        let taken = |id: u32| o.locks.iter().any(|l| l.id == id) || fly().any(|r| r.prey == Some(id));
+        // chi sta già sotto lo scoppio di un altro razzo viene per ultimo
+        let shared = |p: Vec3| o.locks.iter().map(|l| l.at).chain(fly().map(|r| r.goal)).any(|g| g.distance(p) < R * 0.9);
+        let worth = |at: Vec3| {
+            let d = at - eye;
+            let side = 1.0 - flat(d).normalize_or(front).dot(front);
+            d.length() * (1.0 + 0.8 * side) + if shared(at) { 100.0 } else { 0.0 }
         };
-        // e allargandosi: chi sta già sotto lo scoppio di un altro razzo viene per ultimo, i più vicini a te per primi
-        let goals: Vec<Vec3> = o.rockets.iter().filter(|r| r.k < k).map(|r| r.goal).collect();
-        let worth = |p: Vec3| {
-            let shared = goals.iter().any(|g| g.distance(p) < R);
-            off(p) + 0.25 * p.distance(eye) + if shared { 100.0 } else { 0.0 }
-        };
-        let near = self.foes().into_iter().filter(|f| off(f.at) < SEEK && !taken.contains(&f.id));
-        let prey = near.min_by(|a, b| worth(a.at).total_cmp(&worth(b.at)));
-        let a = k as f32 * 2.4;
-        let spot = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.5 * (k as f32).sqrt());
-        let o = &mut self.organs[n];
-        o.gone += 1;
-        let r = o.rockets.iter_mut().find(|r| r.k == k).unwrap();
-        let dir = r.body.pose.rotation * Vec3::Y;
-        (r.prey, r.goal, r.vel) = (prey.map(|f| f.id), prey.map_or(spot, |f| f.at), dir * 17.0);
-        out.ev.push(Ev::Organ(Sign::Shot { at: r.body.pose.translation, dir, k }));
-        true
+        // addosso a chi lo porta no: scoppierebbe in faccia
+        let near = self.foes().into_iter().filter(|f| (4.0..REACH).contains(&f.at.distance(eye)) && !taken(f.id));
+        if let Some(f) = near.min_by(|a, b| worth(a.at).total_cmp(&worth(b.at))) {
+            o.locks.push(Lock { id: f.id, at: f.at, t: 0.0 });
+        }
     }
 
     pub(super) fn run_organs(&mut self, out: &mut Out) {
         for mut o in std::mem::take(&mut self.organs) {
             o.t += DT;
+            let dead = self.players[o.who].hp <= 0.0;
+            if o.fold.is_none() {
+                self.aim_organ(&mut o);
+                if o.gone >= PIPES && o.t > o.next + 0.15 || o.t > WAIT || dead {
+                    o.fold = Some(o.t);
+                    o.locks.clear();
+                }
+            }
             self.hoist(&mut o);
+            if o.t >= o.next && o.locks.first().is_some_and(|l| l.t > SURE) {
+                let l = o.locks.remove(0);
+                let k = o.gone;
+                o.gone += 1;
+                o.next = o.t + EACH;
+                let r = o.rockets.iter_mut().find(|r| r.k == k).unwrap();
+                let dir = r.body.pose.rotation * Vec3::Y;
+                (r.prey, r.goal, r.vel) = (Some(l.id), l.at, dir * 17.0);
+                out.ev.push(Ev::Organ(Sign::Shot { at: r.body.pose.translation, dir, k }));
+            }
             let gone = o.gone;
             for mut r in std::mem::take(&mut o.rockets) {
                 if r.k >= gone || self.fly(&mut r, out) {
                     o.rockets.push(r);
                 }
             }
-            if self.players[o.who].hp <= 0.0 {
-                o.t = o.t.max(Organ::end());
+            if !o.held() {
                 o.rockets.retain(|r| r.k < gone);
             }
             if o.held() || !o.rockets.is_empty() {

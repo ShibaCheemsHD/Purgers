@@ -2,6 +2,8 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
+use crate::sim::boon::State;
+use crate::sim::places::Place;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::gloom;
@@ -9,7 +11,7 @@ use crate::sim::deck::{CARDS, Card, Deck, Wonder};
 use crate::sim::otre::Act;
 use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
-use crate::sim::voxel::{hash3, mat};
+use crate::sim::voxel::{Grid, hash3, mat};
 use crate::sim::{Arm, BLAST, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
@@ -27,10 +29,11 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 22] = [
+const GAME: [&str; 23] = [
     "ali",
     "schianti",
     "regia",
+    "doni",
     "grano",
     "confine",
     "biomi",
@@ -51,7 +54,7 @@ const GAME: [&str; 22] = [
     "interfaccia",
     "calma",
 ];
-fn scene() -> Option<String> {
+pub fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--prova").and_then(|i| a.get(i + 1).cloned())
 }
@@ -214,6 +217,24 @@ fn casts() -> &'static Card {
     &CARDS[nest() % CARDS.len()]
 }
 
+/// Un posto sgombro di piante in mezzo al terreno `m`, e da che parte guardarlo: contro il sole ma di lato.
+fn plain(sim: &Sim, m: u8, sun: Vec3) -> (Vec3, Vec3) {
+    use crate::sim::soil::{GRAIN, HALF, PATCHES};
+    let clear = |i: usize, r: i32| {
+        let (x, z) = ((i % PATCHES) as i32, (i / PATCHES) as i32);
+        (-r..=r).step_by(2).all(|a| {
+            (-r..=r).step_by(2).all(|b| {
+                let (x, z) = (x + a, z + b);
+                let j = (x + z * PATCHES as i32) as usize;
+                sim.soil.paint.get(j).is_some_and(|p| p[0] == m) && sim.meadow.cells.get(j).is_none_or(|c| *c == 0)
+            })
+        })
+    };
+    let all: Vec<usize> = (0..sim.soil.paint.len()).step_by(97).filter(|i| sim.soil.paint[*i][0] == m).collect();
+    let i = [14, 8, 4, 2, 0].iter().find_map(|r| all.iter().skip(all.len() / 3).find(|i| clear(**i, *r))).copied().unwrap_or(0);
+    let at = vec2((i % PATCHES) as f32, (i / PATCHES) as f32) * GRAIN - HALF;
+    (sim.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(0.9) * sun.with_y(0.0).normalize())
+}
 /// Inquadrature della scena `nidi`: nido, stanza (o soglia, o dall'alto), angolo da cui si guarda.
 fn spots() -> Vec<(usize, Spot, f32)> {
     let rooms = [(0, 7), (1, 4), (2, 3)];
@@ -296,14 +317,17 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
-        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
         // i punti deboli da vicino: scorticato, rigattiere, portale
+        "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
@@ -432,6 +456,8 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == k / 4)).map(|k| 330 + 20 * k).collect()
         }
+        // ciò che si ottiene in un luogo unico: `--nido` sceglie quale, nel bioma scelto
+        "doni" => vec![330, 350, 375, 400, 430, 460, 480, 500, 530, 560, 580, 600],
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
         // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
@@ -441,6 +467,9 @@ pub fn from_args() -> Option<Script> {
         _ => vec![30],
     };
     // `--film n`: un fotogramma sì e uno no fino a n, e il sonoro in un file accanto
+    // `--scatti 60,235`: solo questi fotogrammi, al posto di quelli della scena
+    let own = a.iter().position(|x| x == "--scatti").and_then(|i| a.get(i + 1));
+    let shots = own.map_or(shots, |l| l.split(',').filter_map(|n| n.parse().ok()).collect());
     let shots = film().map_or(shots, |n| (from().max(4)..=n).step_by(every()).collect());
     let end = shots.last().unwrap() + 8;
     Some(Script { name, dir, frame: 0, shots, end })
@@ -505,6 +534,10 @@ pub fn plugin(app: &mut App) {
                         (sim.soil.on(at), k as f32 * 2.4)
                     });
                     let (at, a) = spots.min_by(|a, b| cost(a.0, a.1).total_cmp(&cost(b.0, b.1))).unwrap();
+                    // il mais arriva alla telecamera: qui si guarda altro
+                    if s.name != "miracolare" {
+                        sim.meadow.mow(at, 34.0, |_| true);
+                    }
                     (sim.pack, sim.fleas, sim.otri) = (vec![], vec![], vec![]);
                     if let Some(s) = &mut sim.shift {
                         (s.next, s.camps) = (1.0e9, vec![true; s.camps.len()]);
@@ -548,6 +581,11 @@ pub fn plugin(app: &mut App) {
                     l.yaw = a;
                 }
                 "campione" => {
+                    if a_reliquie() {
+                        let at = HERO + vec3(12.0, 0.0, 24.0);
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+                        return;
+                    }
                     if a_ferite() {
                         for x in [-4.2, -1.9, 0.7] {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
@@ -1024,12 +1062,91 @@ const IRONS: [(Vec3, Vec3, f32); 6] = [
 fn a_armi() -> bool {
     std::env::args().any(|a| a == "--armi")
 }
+/// Le cose dei miracoli appese per aria, davanti e dietro: `--reliquie`. Scarti da `HERO`.
+const RELICS: [(Vec3, Vec3, f32); 14] = [
+    (vec3(-3.0, 13.0, -22.0), vec3(0.0, 6.0, -33.0), 0.95),
+    (vec3(4.5, 9.5, -31.0), vec3(0.5, 6.5, -35.0), 0.95),
+    (vec3(-2.5, 0.2, -28.0), vec3(0.2, 6.0, -34.2), 0.95),
+    (vec3(-3.6, 2.6, 4.6), vec3(0.0, 1.2, 0.3), 0.75),
+    (vec3(2.7, 2.6, 3.4), vec3(0.0, 1.3, 0.4), 0.75),
+    (vec3(-3.4, 2.3, -4.4), vec3(0.0, 1.25, -0.6), 0.80),
+    (vec3(-10.9, 1.9, 1.6), vec3(-12.0, 1.62, 0.0), 0.75),
+    (vec3(-12.9, 1.7, -1.8), vec3(-12.0, 1.62, 0.0), 0.75),
+    (vec3(-21.0, 2.2, 6.6), vec3(-19.0, 2.9, 0.0), 0.75),
+    (vec3(-28.4, 1.9, 5.6), vec3(-30.0, 1.60, 0.0), 0.75),
+    (vec3(-30.9, 2.3, 2.7), vec3(-30.0, 2.05, 0.0), 0.75),
+    (vec3(-27.2, 2.6, -4.6), vec3(-30.0, 1.75, 0.0), 0.75),
+    (vec3(-40.5, 2.2, 9.5), vec3(-40.8, 1.70, 0.0), 1.05),
+    (vec3(-15.0, 3.0, 17.0), vec3(-15.0, 2.0, 0.0), 0.95),
+];
+fn a_reliquie() -> bool {
+    std::env::args().any(|a| a == "--reliquie")
+}
+/// Ogni pezzo al suo posto, fermo: la Mano di piatto, il Carro, l'Organo, la Stella, il soldato in piedi.
+fn relics() -> Vec<(super::relic::Relic, Transform)> {
+    use super::relic::Relic::*;
+    use crate::sim::hand::{FINGERS, KNUCKLE, S, THUMB, WRIST};
+    let turn = Quat::from_rotation_y;
+    let root = Transform::from_translation(HERO + vec3(0.0, 6.0, -33.0));
+    let mut all = vec![(Hand(0), root), (Hand(11), root * Transform::from_translation(WRIST * S).with_rotation(Quat::from_rotation_x(-0.45)))];
+    let digits = FINGERS.iter().enumerate().map(|(k, f)| (*f, turn(-[-0.17, -0.05, 0.05, 0.17][k]), k + 1, k + 5));
+    for (f, q, a, b) in digits.chain([(THUMB, turn(-0.85) * Quat::from_rotation_z(-0.35), 9, 10)]) {
+        let first = root * Transform::from_translation(f.0 * S).with_rotation(q * Quat::from_rotation_x(-0.25));
+        all.push((Hand(a), first));
+        all.push((Hand(b), first * Transform::from_xyz(0.0, 0.0, -f.1 * KNUCKLE * S).with_rotation(Quat::from_rotation_x(-0.35))));
+    }
+    let at = Transform::from_translation(HERO).with_rotation(turn(0.0));
+    all.push((Car, at));
+    for x in [-1.0f32, 1.0] {
+        let q = if x > 0.0 { Quat::IDENTITY } else { turn(std::f32::consts::PI) };
+        all.push((Wheel, at * Transform::from_xyz(1.28 * x, 1.15, 0.25).with_rotation(q)));
+    }
+    let at = Transform::from_translation(HERO + vec3(-12.0, 1.4, 0.0));
+    all.extend([(Case(0), at * Transform::from_xyz(0.45, 0.0, 0.0)), (Case(1), at * Transform::from_xyz(-0.45, 0.0, 0.0)), (Rocket, at * Transform::from_xyz(1.0, 0.2, 0.0))]);
+    all.push((Star, Transform::from_translation(HERO + vec3(-19.0, 2.8, 0.0)).with_rotation(Quat::from_rotation_x(0.5) * Quat::from_rotation_z(-0.95))));
+    // alto tre metri: fermo, nel passo, e nei due colpi
+    for (x, yaw, beat, pace, blow) in [(-30.0, 2.75, 0.0, 0.0, None), (-36.0, 2.6, 1.2, 1.0, None), (-42.0, 2.9, 0.0, 0.0, Some((0, 0.47))), (-49.0, 2.4, 0.0, 0.0, Some((2, 0.36)))] {
+        let foot = Transform::from_translation(HERO + vec3(x, 0.0, 0.0)).with_rotation(turn(yaw));
+        for (k, (at, q)) in crate::sim::lazarus::still(beat, pace, blow).into_iter().enumerate() {
+            all.push((Soldier(k), foot * Transform::from_translation(at * 3.0).with_rotation(q)));
+        }
+    }
+    all
+}
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
+}
+/// `--opera mulino,ara,tombe:3`: le strutture dei luoghi da sole, in mezzo al prato, una lontana dall'altra. Dopo i due punti
+/// c'è quale delle varianti. `at` è il posto della prima nel mondo.
+fn a_opera() -> Vec<(Vec3, Grid)> {
+    let a: Vec<String> = std::env::args().collect();
+    let Some(list) = a.iter().position(|x| x == "--opera").and_then(|i| a.get(i + 1)) else { return vec![] };
+    let one = |(k, x): (usize, &str)| {
+        let (name, seed) = x.split_once(':').unwrap_or((x, "0"));
+        Some((FOE - Vec3::Z * 60.0 * k as f32, crate::sim::places::sample(name, seed.parse().unwrap_or(0))?))
+    };
+    list.split(',').enumerate().filter_map(one).collect()
+}
+/// `--occhio x,y,z,x,y,z`: da dove e verso cosa si guarda ogni `--opera`, invece delle quattro vedute.
+fn a_occhio() -> Option<(Vec3, Vec3)> {
+    let a: Vec<String> = std::env::args().collect();
+    let v: Vec<f32> = a.get(a.iter().position(|x| x == "--occhio")? + 1)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    (v.len() == 6).then(|| (Vec3::from_slice(&v), Vec3::from_slice(&v[3..])))
+}
+static WORKS: std::sync::LazyLock<Vec<(Vec3, Grid)>> = std::sync::LazyLock::new(a_opera);
+fn a_crollate() -> bool {
+    std::env::args().any(|a| a == "--crollate")
 }
 fn a_alberi() -> bool {
     std::env::args().any(|a| a == "--alberi")
 }
+/// Le case nate crollate, davanti, dal lato aperto e da dentro: `--crollate`. Scarti da `FOE`.
+const RUINS: [(Vec3, Vec3, f32); 4] = [
+    (vec3(-1.5, 1.8, 11.0), vec3(-6.0, 2.8, 0.0), 0.95),
+    (vec3(0.5, 2.2, 6.5), vec3(-6.0, 3.0, 0.5), 0.95),
+    (vec3(-5.5, 1.8, 1.5), vec3(-10.0, 3.4, -1.0), 1.15),
+    (vec3(13.5, 1.8, 8.5), vec3(7.5, 1.6, 0.0), 0.95),
+];
 const SAMPLE: [(Vec3, Vec3, f32); 10] = [
     (vec3(58.0, 1.30, 64.7), vec3(60.0, 0.62, 62.0), 0.72),
     (vec3(60.55, 0.72, 63.95), vec3(60.05, 0.58, 62.4), 0.75),
@@ -1068,6 +1185,15 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
             cmd.entity(e).insert(super::style::Bare);
         }
     };
+    if a_reliquie() {
+        let list = relics();
+        let made: Vec<Mesh> = std::thread::scope(|s| list.iter().map(|(r, _)| s.spawn(|| super::relic::ready(*r, 0.1).0.clone().unwrap())).collect::<Vec<_>>().into_iter().map(|j| j.join().unwrap()).collect());
+        for (m, (r, at)) in made.into_iter().zip(&list) {
+            println!("campione: {r:?}: {} triangoli", super::real::weight(&m));
+            cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), *at));
+        }
+        return;
+    }
     if a_armi() {
         // la bocca verso sinistra
         for (arm, at, roll) in [(Arm::Boiler, vec3(-2.0, 1.3, 0.0), 0.0), (Arm::Punch, vec3(-2.0, 2.0, 0.0), 0.0), (Arm::Scraper, vec3(-2.2, 0.75, 0.0), 1.1)] {
@@ -1078,6 +1204,19 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
                 let t = Transform::from_translation(HERO + at + off).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(roll));
                 cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), t));
             }
+        }
+        return;
+    }
+    let works = a_opera();
+    if !works.is_empty() {
+        for (at, g) in works {
+            put(super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap(), at, 0.0, false);
+        }
+        return;
+    }
+    if a_crollate() {
+        for (k, x, turn) in [(4, -7.0, 0.0), (6, 7.0, 0.0), (4, -21.0, 2.6)] {
+            put(worn(Kind::House(k), 0), FOE + vec3(x, 0.0, 0.0), turn, false);
         }
         return;
     }
@@ -1344,6 +1483,21 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 8 => (on(v, zone.land) + mother.cross(Vec3::Y) * 22.0, 2.4, to.with_y(0.0).normalize().with_y(0.10)),
                 _ => (on(v, zone.lift) - to.with_y(0.0) * 16.0, 2.6, to.with_y(0.0).cross(Vec3::Y).with_y(0.05)),
             };
+            // con `--suolo`, ogni terreno della zona due volte: come lo vede chi gioca, e a un passo
+            let soils = std::env::args().any(|a| a == "--suolo");
+            let (at, up, dir) = if soils && f > 300 {
+                let kinds: Vec<u8> = [mat::COBBLE, mat::GRASS, mat::TRACK, mat::PLOW, mat::LITTER, 0]
+                    .into_iter()
+                    .filter(|m| v.sim.soil.paint.iter().filter(|p| p[0] == *m).count() > 900)
+                    .collect();
+                let (at, flat) = plain(&v.sim, kinds[k / 2 % kinds.len()], to);
+                if f % 12 == 1 {
+                    println!("SUOLO {} in {at} fra {kinds:?}", kinds[k / 2 % kinds.len()]);
+                }
+                if k % 2 == 0 { (at, 2.3, flat.with_y(-0.32)) } else { (at, 1.5, flat.with_y(-1.1)) }
+            } else {
+                (at, up, dir)
+            };
             v.sim.players[0].hp = 100.0;
             if nest() == 8 && f == 300 {
                 let mother = to.with_y(0.0).normalize();
@@ -1492,7 +1646,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 l.yaw = if f < 320 { yaw } else { l.yaw + turn.clamp(-0.05, 0.05) };
                 l.pitch = -0.12;
                 l.arm = Arm::Boiler;
-                l.cmd = Input { mv: vec2(0.35, if f % 90 < 45 { -0.6 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 340 && f % 50 < 34, ..default() };
+                l.cmd = Input { mv: vec2(0.0, if f % 90 < 45 { -0.6 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 340 && f % 50 < 34, ..default() };
                 return;
             }
             (l.yaw, l.pitch) = (yaw, -0.10);
@@ -1682,6 +1836,119 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                         v.sim.strike(w, at + Vec3::Y * 0.8 + dir.cross(Vec3::Y) * s, dir, &BLAST);
                     }
                 }
+            }
+        }
+        "doni" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let t = f.saturating_sub(300);
+            let k = nest().min(v.sim.shift.as_ref().unwrap().boons.len() - 1);
+            let (place, at, mid, yaw, state) = {
+                let b = &v.sim.shift.as_ref().unwrap().boons[k];
+                (b.place, b.at, b.mid, b.yaw, b.state)
+            };
+            let q = Quat::from_rotation_y(yaw);
+            // da dove si arriva
+            let from = match place {
+                Place::Mill => mid + q * vec3(-1.5, 6.7, -4.2),
+                Place::Hollow => v.sim.soil.on(mid + q * vec3(0.0, 0.0, 6.0)),
+                Place::Market => v.sim.soil.on(mid + q * vec3(0.0, 0.0, 7.5)),
+                Place::Graves => v.sim.soil.on(mid + q * vec3(0.0, 0.0, -4.5)),
+                _ => v.sim.soil.on(mid + q * vec3(0.0, 0.0, 7.0)),
+            };
+            let put = |v: &mut View, to: Vec3| {
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (to, to, false, Vec3::ZERO);
+            };
+            if f <= 300 {
+                v.sim.shift.as_mut().unwrap().camps.fill(true);
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                put(v, from);
+                let p = &mut v.sim.players[0];
+                p.hp = if place == Place::Hollow { 34.0 } else { 100.0 };
+                (p.kit.spare_tank, p.kit.spare_drum) = (160, 6);
+                if place == Place::Henge {
+                    (p.halo.grace, p.halo.wait) = (6.0, [58.0, 7.0, 21.0, 34.0]);
+                }
+            }
+            if place != Place::Hollow {
+                v.sim.players[0].hp = 100.0;
+            }
+            let me = v.sim.players[0].pos;
+            let look = |l: &mut Look, to: Vec3| {
+                let d = to - me - Vec3::Y * 1.6;
+                l.yaw = (-d.x).atan2(-d.z);
+                l.pitch = d.y.atan2(d.with_y(0.0).length()).clamp(-0.5, 0.4);
+            };
+            l.cmd = Input::default();
+            let far = (at - me).with_y(0.0).length();
+            // si arriva a piedi, ci si ferma lì davanti, si usa
+            if matches!(state, State::Fresh) {
+                look(l, at + Vec3::Y * 1.0);
+                l.cmd.mv = Vec2::Y * (far > 1.7) as i32 as f32;
+            }
+            l.hand |= t >= 75 && far < 1.8 && matches!(state, State::Fresh);
+            // chi filma guarda di lato: alle spalle, così vicino, si vedrebbe solo l'armatura
+            let see = match (place, state) {
+                (Place::Mill, _) => Some((vec3(5.6, 9.4, -10.4), vec3(0.9, 7.5, -4.2))),
+                (Place::Market, _) => Some((vec3(-4.6, 2.3, 3.6), vec3(0.4, 1.2, 0.6))),
+                (Place::Hollow, _) => Some((vec3(-2.3, 2.5, -0.9), vec3(1.4, 0.9, 0.3))),
+                (Place::Henge, _) => None,
+                (_, State::Fresh) => Some((vec3(3.4, 2.7, -4.6), vec3(0.0, 1.7, -10.6))),
+                (_, State::Busy(_)) => Some((vec3(6.0, 4.8, -13.0), vec3(-0.5, 0.8, 0.0))),
+                (_, State::Ripe(_)) => Some((vec3(0.5, 3.2, -6.4), vec3(0.0, 1.3, -13.0))),
+                _ => None,
+            };
+            l.fixed = see.map(|(eye, to)| (Transform::from_translation(mid + q * eye).looking_at(mid + q * to, Vec3::Y), 1.0));
+            match place {
+                Place::Mill => l.map = t > 105,
+                Place::Henge if t > 80 => l.yaw += 0.012,
+                Place::Graves if t > 80 && !matches!(state, State::Fresh) => {
+                    // chi filma non combatte: dopo un po' cadono da soli
+                    match state {
+                        State::Busy(_) => {
+                            look(l, mid + Vec3::Y);
+                            l.fire = t % 6 == 0;
+                            if t > 170 {
+                                v.sim.cull(me, (t - 170) as f32 * 0.7);
+                            }
+                        }
+                        State::Ripe(_) => {
+                            look(l, at + Vec3::Y * 1.4);
+                            if far > 5.5 {
+                                put(v, from);
+                            }
+                            l.cmd.mv = Vec2::Y * (far > 1.3) as i32 as f32;
+                            l.hand |= far < 1.6;
+                        }
+                        _ => {
+                            // fuori, verso chi arriva dal cancello
+                            static TOOK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+                            let since = t - *TOOK.get_or_init(|| t);
+                            let goal = v.sim.soil.on(mid + q * vec3(0.0, 0.0, 22.0));
+                            if since == 30 {
+                                put(v, v.sim.soil.on(mid + q * vec3(0.0, 0.0, 2.0)));
+                                for i in 0..16 {
+                                    let a = i as f32 * 2.4;
+                                    let p = v.sim.soil.on(goal + vec3(a.cos(), 0.0, a.sin()) * 0.9 * (i as f32).sqrt());
+                                    if i % 4 == 0 {
+                                        v.sim.spawn_flayed(p, yaw + std::f32::consts::PI, Mode::Dummy);
+                                    } else {
+                                        v.sim.spawn_flea(p, yaw + std::f32::consts::PI, Mode::Dummy);
+                                    }
+                                }
+                            }
+                            if since >= 30 {
+                                look(l, goal);
+                            }
+                            l.halo |= since == 45;
+                            l.digit = if since == 60 { 5 } else { 0 };
+                            l.fire = since == 85;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         "grano" => {
@@ -1906,9 +2173,14 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     (w.hp, w.kit.tank) = (17.0, 6);
                 }
                 480 => l.cmd.halo = true,
-                481..=514 => v.sim.players[0].hp = 60.0,
+                481..=514 => {
+                    // con la corteccia addosso e un quinto miracolo in prestito
+                    let w = &mut v.sim.players[0];
+                    (w.hp, w.bark, w.halo.loan) = (60.0, 25.0, true);
+                }
                 515 => {
                     v.sim.players[0].hp = 100.0;
+                    (v.sim.players[0].bark, v.sim.players[0].halo.loan) = (0.0, false);
                     // fuori dal lancio, a fiato mezzo speso: come si vede mentre si combatte
                     (v.sim.players[0].kit.breath, v.sim.players[0].kit.tank) = (0.5, 130);
                     l.cmd.halo = true;
@@ -2158,7 +2430,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let ahead = if s.name == "carro" { 110.0 } else { 38.0 };
             target = if organ { on(&v, 0.0, 20.0) } else { on(&v, 0.0, ahead) + Vec3::Y * 1.5 };
             arm = Arm::Boiler;
-            fire = (60..if star { 320 } else { 150 }).contains(&f);
+            // con l'Organo sulle spalle si continua a sparare
+            fire = (60..if star { 320 } else { 150 }).contains(&f) || organ && f > 185;
             if beside {
                 let far = if star { 1.7 } else { 1.0 };
                 let at = Transform::from_translation(on(&v, -20.0 * far, 25.0) + Vec3::Y * 7.0 * far)
@@ -2950,11 +3223,15 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     v.sim.test_wound(i, bit, off, d, shot);
                 }
             }
-            let k = if a_armi() { (f.saturating_sub(36) / 5) as usize } else { k };
+            let k = if a_reliquie() { (f.saturating_sub(16) / 3) as usize } else if a_armi() { (f.saturating_sub(36) / 5) as usize } else { k };
             let list: &[(Vec3, Vec3, f32)] = if a_armi() {
                 &IRONS
+            } else if a_reliquie() {
+                &RELICS
             } else if a_bestie() {
                 &BEASTS
+            } else if a_crollate() {
+                &RUINS
             } else if a_alberi() {
                 &GROVE
             } else if hurt {
@@ -2963,9 +3240,27 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &SAMPLE
             };
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
-            if a_alberi() || a_bestie() {
+            let works = &*WORKS;
+            if !works.is_empty() {
+                let k = (f.saturating_sub(37) / 4) as usize;
+                let (at, g) = &works[(k / 4).min(works.len() - 1)];
+                // davanti, dietro, da vicino, e da dentro
+                let hi = g.origin + g.home + g.dims.as_vec3() * g.size;
+                let (r, h) = (vec2(hi.x, hi.z).length(), hi.y);
+                (from, to) = [
+                    (vec3(r * 1.3, h * 0.15 + 1.2, r * 1.9), vec3(0.0, h * 0.42, 0.0)),
+                    (vec3(-r * 1.1, h * 0.35 + 1.2, -r * 1.2), vec3(0.0, h * 0.42, 0.0)),
+                    (vec3(r * 0.35, 1.8, -r * 1.0), vec3(0.0, h * 0.18, 0.0)),
+                    (vec3(1.5, 1.7, -1.2), vec3(-1.5, 3.4, 1.0)),
+                ][k % 4];
+                (from, to) = a_occhio().unwrap_or((from, to));
+                (from, to) = (from + at, to + at);
+            }
+
+            if !works.is_empty() {
+            } else if a_alberi() || a_bestie() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
-            } else if a_armi() {
+            } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
             }
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
@@ -2976,6 +3271,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 7..=9 => (vec3(4.4, 2.5, 4.3), vec3(5.0, 0.95, 1.2)),
                 _ => (vec3(-9.2, 1.5, 5.6), vec3(-10.0, 1.55, 1.0)),
             };
+            let c = vec3(-10.0, 0.0, 1.0);
+            let (o, to) = a_occhio().map_or((o, to), |(a, b)| (c + a, c + b));
             l.fixed = Some((Transform::from_translation(o).looking_at(to, Vec3::Y), 0.80));
         }
         "scorticato" => {

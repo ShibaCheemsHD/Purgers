@@ -4,6 +4,7 @@
 //!
 //! La mira resta esatta: il raggio parte da dove si guarda davvero, e qui non si tocca mai il verso dello sguardo.
 use super::motion::{Spring, span};
+use crate::sim::chariot::Phase;
 use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Player, RUN, WALK, World, wrap};
 use bevy::math::{EulerRot, Quat, Vec2, Vec3, vec2, vec3};
@@ -24,6 +25,8 @@ const DASH: Shot = Shot { right: 0.80, up: 0.30, back: 4.2, wide: 0.10 };
 const FIGHT: Shot = Shot { right: 1.10, up: 0.38, back: 2.55, wide: -0.03 };
 /// La lama ha bisogno di aria attorno.
 const BLADE: Shot = Shot { right: 0.75, up: 0.85, back: 4.3, wide: 0.04 };
+/// Sul carro di fuoco: deve starci tutto, cavalli compresi.
+const RIDE: Shot = Shot { right: 0.98, up: 1.14, back: 7.3, wide: 0.06 };
 /// Con tanti nemici addosso, o uno enorme, si vede più attorno.
 const CROWD: (f32, f32) = (0.9, 0.20);
 impl Shot {
@@ -56,6 +59,7 @@ pub struct Rig {
     fight: f32,
     blade: f32,
     crowd: f32,
+    ride: f32,
     cut: f32,
     yaw: f32,
     /// Il corpo parte e si ferma prima di chi lo guarda.
@@ -98,6 +102,9 @@ impl Rig {
         let spin = wrap(yaw - self.yaw);
         self.yaw = yaw;
         let busy = busy(p);
+        // comincia ad allontanarsi appena si chiama il carro, e torna quando se ne va
+        let ride = sim.chariots.iter().any(|c| c.who == 0 && c.phase != Phase::Away);
+        self.ride += (ride as i32 as f32 - self.ride) * ease(if ride { 7.0 } else { 3.5 });
 
         // ---- il corpo
         self.turn = wrap(self.turn - spin);
@@ -109,7 +116,7 @@ impl Rig {
             // indietro si cammina senza dare le spalle ai nemici; di corsa ci si volta davvero
             let back = way.abs() > 1.9 && sp < (WALK + RUN) * 0.5;
             let way = if back { wrap(way + PI) } else { way };
-            let want = way + SLANT * (1.0 - 0.5 * span(sp, WALK, RUN)) * way.cos().max(0.0);
+            let want = way + SLANT * (1.0 - self.ride) * (1.0 - 0.5 * span(sp, WALK, RUN)) * way.cos().max(0.0);
             self.turn = wrap(self.turn + wrap(want - self.turn) * ease(8.0));
         } else if p.limp.is_none() {
             let far = self.turn - self.turn.clamp(SLACK.0, SLACK.1);
@@ -128,7 +135,7 @@ impl Rig {
         let big = sim.hoard.iter().any(|h| close(h.pos, 13.0));
         self.crowd += ((foes as f32 / 7.0 + big as i32 as f32 * 0.8).min(1.0) - self.crowd) * ease(1.6);
         let soft = |x: f32| x * x * (3.0 - 2.0 * x);
-        let shot = CALM.mix(DASH, soft(self.run)).mix(FIGHT, soft(self.fight)).mix(BLADE, soft(self.blade));
+        let shot = CALM.mix(DASH, soft(self.run)).mix(FIGHT, soft(self.fight)).mix(BLADE, soft(self.blade)).mix(RIDE, self.ride);
         let out = 1.0 - aim;
         self.wide = shot.wide * out;
 
@@ -142,7 +149,7 @@ impl Rig {
         self.high = self.high.clamp(eye.y - 0.45, eye.y + 0.45);
         let tread = self.tread.to(Vec2::ZERO, 150.0, 15.0, dt).clamp(vec2(-0.14, -0.02), vec2(0.05, 0.02));
         let side = Quat::from_rotation_y(yaw) * Vec3::X;
-        let bank = -vel.dot(side) / RUN * 0.014 + (spin / dt.max(1e-4)).clamp(-4.0, 4.0) * 0.008 * self.run;
+        let bank = -(vel.dot(side) / RUN).clamp(-1.6, 1.6) * 0.014 + (spin / dt.max(1e-4)).clamp(-4.0, 4.0) * 0.008 * self.run;
         self.bank += (bank - self.bank) * ease(5.0);
         self.roll = (self.bank + tread.y) * out * shake.min(1.0);
 
@@ -172,7 +179,10 @@ impl Rig {
         // un muro la spinge avanti subito, ma tornare indietro è un movimento
         self.room = if room < self.room { room } else { self.room + (room - self.room) * ease(if aim > 0.0 { 30.0 } else { 4.5 }) };
         let at = pivot + behind * self.room;
-        self.inside = aim < 0.5 && (at - eye).with_y(0.0).length() < 0.75 && (at.y - eye.y).abs() < 0.9;
+        // con un muro alle spalle gli occhi finiscono tra le piume: aperte arrivano più indietro che chiuse
+        let wings = if p.grounded && p.kit.since_wing > 0.7 { 0.95 } else { 1.45 };
+        let near = (at - eye).with_y(0.0).length();
+        self.inside = aim < 0.5 && near < wings + if self.inside { 0.15 } else { 0.0 } && (at.y - eye.y).abs() < 1.1;
         at
     }
 
@@ -184,7 +194,7 @@ impl Rig {
         }
         let d = way / far;
         let mut free = far;
-        let big = sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
+        let big = sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400 && self.ride < 0.1);
         let walls = sim.props.along(from, d, far + GAP).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
         for w in walls.chain(big) {
             if let Some(h) = raycast_world(&w.grid, &w.pose, from, d, far + GAP) {

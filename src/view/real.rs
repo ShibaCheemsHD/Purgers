@@ -34,8 +34,8 @@ impl Dice {
 /// Dove si mettono i vertici.
 #[derive(Default)]
 pub struct Work {
-    b: Buf,
-    less: usize,
+    pub(super) b: Buf,
+    pub(super) less: usize,
 }
 impl Work {
     pub fn at(less: usize) -> Work {
@@ -44,14 +44,14 @@ impl Work {
     pub fn done(self) -> Mesh {
         self.b.mesh().unwrap()
     }
-    fn put(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, thick: f32) -> u32 {
+    pub(super) fn put(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, thick: f32) -> u32 {
         let k = self.b.pos.len() as u32;
         self.b.vertex(p, n, m, w, occl, 0.0);
         self.b.torn.last_mut().unwrap()[1] = pack(n, thick);
         k
     }
     /// Quadrilatero piatto, col verso dato.
-    fn quad(&mut self, p: [Vec3; 4], n: Vec3, m: [u8; 3], w: [f32; 2], occl: [f32; 4], thick: f32) {
+    pub(super) fn quad(&mut self, p: [Vec3; 4], n: Vec3, m: [u8; 3], w: [f32; 2], occl: [f32; 4], thick: f32) {
         let k = p.map(|_| 0);
         let mut at = k;
         for i in 0..4 {
@@ -62,7 +62,7 @@ impl Work {
         self.b.idx.extend(t.map(|i| at[i]));
     }
     /// Scatola a spigoli vivi, girata e spostata da `t`.
-    fn slab(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2]) {
+    pub(super) fn slab(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2]) {
         let thick = h.min_element() * 2.0;
         for a in 0..3 {
             for s in [-1.0f32, 1.0] {
@@ -79,7 +79,7 @@ impl Work {
         }
     }
     /// Blocco cavato a mano: spigoli smussati, facce appena storte.
-    fn block(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2], seed: u32) {
+    pub(super) fn block(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2], seed: u32) {
         let e = 0.018f32.min(h.min_element() * 0.4);
         let mut d = Dice(seed, 0);
         // otto angoli, tre vertici per angolo: uno per faccia
@@ -170,12 +170,21 @@ pub struct Plan(pub f32, pub f32, pub i32);
 const STOREY: f32 = 3.0;
 const PITCH: f32 = 0.52;
 /// Da questo livello in poi dentro le case non si guarda più: i vani diventano pannelli scuri.
-const FAR: usize = 3;
+pub(super) const FAR: usize = 3;
 
 /// Una casa di paese. `less` = quanto è semplificata per la distanza, da 0 a 5.
 #[allow(non_snake_case)]
 pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) -> Mesh {
+    ruin(Plan(WIDE, DEEP, FLOORS), seed, paint, less, None).remove(0).0
+}
+/// La stessa casa, nata crollata se c'è `gone` (quanto un punto sta oltre la rottura, in metri). Torna i pezzi da tagliare, e
+/// di quanto ognuno arriva prima della rottura (sopra zero) o dopo: l'intonaco si ferma prima, e scopre le pietre.
+#[allow(non_snake_case)]
+pub fn ruin(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize, gone: Option<&dyn Fn(Vec3) -> f32>) -> Vec<(Mesh, f32)> {
     let mut w = Work { less, ..default() };
+    let mut skin = Work { less, ..default() };
+    let mut bones = Work { less, ..default() };
+    let there = |p: Vec3| gone.is_none_or(|g| g(p) < 0.0);
     let mut d = Dice(seed + 400, 0);
     let (hx, hz) = (WIDE * 0.5 - 0.25, DEEP * 0.5 - 0.25);
     let eaves = FLOORS as f32 * STOREY + 0.2;
@@ -203,7 +212,11 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
         let face = Transform::from_translation(vec3(0.0, 0.0, hz * s)).with_rotation(Quat::from_rotation_y(if front { 0.0 } else { PI }));
         let flip = |r: &Rect| if front { *r } else { Rect::new(-r.max.x, r.min.y, -r.min.x, r.max.y) };
         let holes: Vec<Rect> = holes.iter().map(flip).collect();
-        wall(&mut w, face, hx, |_| eaves + 0.12, &holes, paint, seed + front as u32);
+        let to = if gone.is_some() { &mut skin } else { &mut w };
+        wall(to, face, hx, |_| eaves + 0.12, &holes, paint, seed + front as u32);
+        if let Some(g) = gone {
+            masonry(&mut bones, face, hx, &|_| eaves + 0.05, &holes, g, seed + front as u32 * 7);
+        }
         for (k, r) in holes.iter().enumerate() {
             if k == 0 { entry(&mut w, face, *r, &mut d) } else { window(&mut w, face, *r, open[k], &mut d) }
         }
@@ -216,7 +229,11 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
                 Rect::from_center_half_size(c, vec2(0.34, 0.45))
             })
             .collect();
-        wall(&mut w, face, hz, |x| ridge - PITCH * x.abs() + 0.12, &slits, paint, seed + 7 + s as i32 as u32 % 3);
+        let to = if gone.is_some() { &mut skin } else { &mut w };
+        wall(to, face, hz, |x| ridge - PITCH * x.abs() + 0.12, &slits, paint, seed + 7 + s as i32 as u32 % 3);
+        if let Some(g) = gone {
+            masonry(&mut bones, face, hz - 0.42, &|x| ridge - PITCH * x.abs() + 0.05, &slits, g, seed + 20 + s as i32 as u32 % 3);
+        }
         slits.iter().for_each(|r| window(&mut w, face, *r, true, &mut d));
         // cantonali: conci lunghi e corti, alternati
         for z in [-1.0f32, 1.0] {
@@ -228,7 +245,12 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
                 let half = vec3(a + 0.03 * d.s(), high * 0.5 - 0.008, b + 0.03 * d.s());
                 let at = vec3((hx + 0.030) * s, y + high * 0.5, (hz + 0.030) * z) - vec3(half.x * s, 0.0, half.z * z);
                 let t = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(0.012 * d.s()));
-                w.block(t, half, [mat::CONCRETE, mat::STONE_B, 0], [0.5 * d.f(), 0.0], seed + k + 40);
+                let moss = 0.5 * d.f();
+                if gone.is_none() {
+                    w.block(t, half, [mat::CONCRETE, mat::STONE_B, 0], [moss, 0.0], seed + k + 40);
+                } else if there(at) {
+                    bones.block(t, half, [mat::CONCRETE, mat::STONE_B, 0], [moss, 0.0], seed + k + 40);
+                }
                 (y, k) = (y + high, k + 1);
             }
         }
@@ -244,18 +266,156 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
             let open = turn == 0.0 && (mid + WIDE * 0.16).abs() < 1.2 || turn == PI && (mid + WIDE * 0.14).abs() < 1.2;
             if !open && long > 0.1 {
                 let t = Transform::from_translation(q * vec3(mid, 0.06, z.abs() - 0.06)).with_rotation(q);
-                w.block(t, vec3(long * 0.5 - 0.006, 0.36 + 0.03 * d.s(), 0.10 + 0.015 * d.f()), [mat::STONE_B, mat::CONCRETE, 0], [d.f() * 0.6, 0.0], d.1 as u32);
+                let to = if gone.is_some() { &mut bones } else { &mut w };
+                let there = there(t.translation);
+                let half = vec3(long * 0.5 - 0.006, 0.36 + 0.03 * d.s(), 0.10 + 0.015 * d.f());
+                let moss = d.f() * 0.6;
+                if there {
+                    to.block(t, half, [mat::STONE_B, mat::CONCRETE, 0], [moss, 0.0], d.1 as u32);
+                }
             }
             x += long;
         }
     }
-    roof(&mut w, hx, hz, eaves, ridge, &mut d);
+    let Some(g) = gone else {
+        roof(&mut w, (hx, hz), (eaves, ridge, PITCH), &mut d, |_| true);
+        chimney(&mut w, vec3(hx * 0.55, ridge, -hz * 0.35), &mut d);
+        return vec![(w.done(), 0.0)];
+    };
+    let mut top = Work { less, ..default() };
+    roof(&mut top, (hx, hz), (eaves, ridge, PITCH), &mut d, |p| g(vec3(p.x, ridge + 0.2 - PITCH * p.y.abs(), p.y)) + 0.10 * (p.x * 9.0).sin() < 0.0);
     chimney(&mut w, vec3(hx * 0.55, ridge, -hz * 0.35), &mut d);
-    w.done()
+    if WIDE > 7.2 {
+        // il muro in mezzo, con la sua porta
+        let face = Transform::from_xyz(0.12 * WIDE + 0.2, 0.0, 0.0).with_rotation(Quat::from_rotation_y(PI * 0.5));
+        masonry(&mut bones, face, hz - 0.44, &|_| eaves - 0.05, &[Rect::new(-1.45, -0.05, 0.25, 2.45)], g, seed + 31);
+    }
+    floors(&mut bones, (hx - 0.42, hz - 0.42), FLOORS, g, seed);
+    vec![(w.done(), 0.0), (skin.done(), 0.24), (top.done(), -0.35), (bones.done(), -9.0)]
+}
+
+/// Le pietre che spuntano dove un muro si è rotto: due paramenti di corsi sfalsati, ogni pietra intera, e la malta che manca.
+/// Prendono il posto della superficie scavata da un po' prima della rottura (`dress.rs`).
+fn masonry(w: &mut Work, face: Transform, half: f32, top: &dyn Fn(f32) -> f32, holes: &[Rect], gone: &dyn Fn(Vec3) -> f32, seed: u32) {
+    const THICK: f32 = 0.42;
+    let mut d = Dice(seed + 900, 0);
+    for leaf in 0..2 {
+        if leaf == 1 && w.less > 3 {
+            continue;
+        }
+        let mut y = -0.6;
+        while y < top(0.0) {
+            let high = 0.19 + 0.09 * d.f();
+            let mut x = -half - 0.3 * d.f();
+            while x < half {
+                let long = 0.26 + 0.30 * d.f();
+                let c = vec2(x + long * 0.5, y + high * 0.5);
+                x += long;
+                let z = if leaf == 0 { -0.030 - THICK * 0.24 } else { -THICK * 0.75 + 0.015 };
+                let at = face * c.extend(z);
+                let far = gone(at);
+                // ogni pietra tiene o cade per conto suo
+                let edge = 0.20 * (d.f() - 0.35);
+                let (r, tilt, moss) = (d.s(), d.s(), 0.55 * d.f());
+                if far < -0.85 || far > edge || c.x.abs() > half - 0.05 || c.y + high * 0.5 > top(c.x) || holes.iter().any(|h| h.inflate(0.04).contains(c)) {
+                    continue;
+                }
+                // verso l'orlo si sono smosse
+                let loose = ((far + 0.35) / 0.4).clamp(0.0, 1.0);
+                let t = face * Transform::from_translation(c.extend(z + 0.012 * r - 0.012)).with_rotation(Quat::from_rotation_z(0.05 * tilt * loose) * Quat::from_rotation_y(0.07 * r * loose));
+                let h = vec3(long * 0.5 - 0.007, high * 0.5 - 0.007, THICK * 0.25 + 0.008);
+                let m = match (d.f() * 5.0) as u32 {
+                    0 => [mat::CONCRETE, mat::STONE_B, 0],
+                    1 => [mat::ROCK, mat::CONCRETE, 0],
+                    _ => [mat::STONE_B, mat::CONCRETE, 0],
+                };
+                if w.less < 2 { w.block(t, h, m, [moss, 0.0], d.1 as u32) } else { w.slab(t, h, m, [moss, 0.0]) }
+            }
+            y += high;
+        }
+    }
+}
+/// I solai spezzati: assi che finiscono ognuna a modo suo, e i travetti sotto che sporgono un po' di più.
+fn floors(w: &mut Work, (hx, hz): (f32, f32), count: i32, gone: &dyn Fn(Vec3) -> f32, seed: u32) {
+    let mut d = Dice(seed + 950, 0);
+    // da dove a dove si vede: dal principio della rottura fino al bordo, scheggiato
+    let mut run = |w: &mut Work, at: &dyn Fn(f32) -> Vec3, half: f32, over: f32, h: Vec3, along: usize, m: u8| {
+        let n = 60;
+        let x = |k: i32| (k as f32 / n as f32 * 2.0 - 1.0) * half;
+        let end = over + 0.34 * (d.f() - 0.4);
+        let mut from = None;
+        for k in 0..=n {
+            let far = gone(at(x(k)));
+            let on = k < n && far > -1.0 && far < end;
+            match (on, from) {
+                (true, None) => from = Some(x(k)),
+                (false, Some(a)) => {
+                    let b = x(k);
+                    let mut h = h;
+                    h[along] = (b - a) * 0.5;
+                    let bow = Quat::from_rotation_y(0.010 * d.s());
+                    w.slab(Transform::from_translation(at((a + b) * 0.5)).with_rotation(bow), h, [m, 0, 0], [0.0; 2]);
+                    // la punta scheggiata: tre stecche di lunghezza diversa
+                    let tip = if gone(at(b)) > gone(at(a)) { b } else { a };
+                    let out = (tip - (a + b) * 0.5).signum();
+                    let across = if along == 0 { 2 } else { 0 };
+                    for j in 0..3 {
+                        let long = 0.05 + 0.14 * d.f();
+                        let mut s = h;
+                        (s[along], s[across], s.y) = (long, h[across] * 0.30, h.y * (0.4 + 0.5 * d.f()));
+                        let mut off = Vec3::ZERO;
+                        off[across] = h[across] * 0.66 * (j as f32 - 1.0);
+                        off.y = (h.y - s.y) * d.s();
+                        w.slab(Transform::from_translation(at(tip + out * long * 0.6) + off), s, [m, 0, 0], [0.0; 2]);
+                    }
+                    from = None;
+                }
+                _ => {}
+            }
+        }
+    };
+    for l in 1..=count {
+        let y = l as f32 * STOREY - 0.05;
+        for k in 0..(hz * 2.0 / 0.21) as i32 {
+            let z = -hz + 0.105 + k as f32 * 0.21;
+            for (up, half) in [(0.055, 0.058), (-0.075, 0.040)] {
+                run(w, &|x| vec3(x, y + up, z), hx + 0.05, 0.0, vec3(0.0, half, 0.100), 0, mat::WOOD_X);
+            }
+        }
+        for k in -5..=5 {
+            // gli stessi passi di `flora.rs`
+            let x = 0.65 + k as f32 * 1.3 - 40.0 % 1.3;
+            if x.abs() < hx {
+                run(w, &|z| vec3(x, y - 0.2, z), hz + 0.05, 0.22, vec3(0.125, 0.15, 0.0), 2, mat::WOOD_Z);
+            }
+        }
+    }
 }
 
 /// Un muro intonacato, fatto a caselle larghe una spanna: dove l'intonaco è caduto si vede la pietra. `top` dice fin dove sale.
 fn wall(w: &mut Work, face: Transform, half: f32, top: impl Fn(f32) -> f32, holes: &[Rect], paint: u8, seed: u32) {
+    bent(w, |p| (face * p, face.rotation), half, top, holes, (paint, mat::STONE_B), seed);
+    // spessore del muro dentro i buchi: da vicino è quello vero, scavato in `flora.rs`
+    if w.less >= FAR {
+        reveals(w, |p| (face * p, face.rotation), 0.42, holes, paint);
+    }
+}
+/// Lo spessore di un muro dentro i suoi buchi.
+pub(super) fn reveals(w: &mut Work, on: impl Fn(Vec3) -> (Vec3, Quat), deep: f32, holes: &[Rect], m: u8) {
+    for r in holes {
+        let (a, b) = (r.min, r.max);
+        let c = [a, vec2(b.x, a.y), b, vec2(a.x, b.y)];
+        for k in 0..4 {
+            let (p, q) = (c[k], c[(k + 1) % 4]);
+            let n = on(r.center().extend(0.0)).1 * (r.center() - (p + q) * 0.5).normalize().extend(0.0);
+            let at = |p: Vec2, z: f32| on(p.extend(z)).0;
+            w.quad([at(p, 0.0), at(q, 0.0), at(q, -deep), at(p, -deep)], n, [m, 0, 0], [0.0; 2], [0.50, 0.50, 0.68, 0.68], 0.4);
+        }
+    }
+}
+/// Il muro di `wall` su una superficie qualunque: `on` porta (lungo, alto, in fuori) nello spazio, col suo verso. `skin` =
+/// l'intonaco, e quello che c'è sotto.
+pub(super) fn bent(w: &mut Work, on: impl Fn(Vec3) -> (Vec3, Quat), half: f32, top: impl Fn(f32) -> f32, holes: &[Rect], (paint, under): (u8, u8), seed: u32) {
     let less = w.less;
     // le righe passano per i bordi dei buchi
     let cuts = |lo: f32, hi: f32, edges: Vec<f32>| {
@@ -299,29 +459,19 @@ fn wall(w: &mut Work, face: Transform, half: f32, top: impl Fn(f32) -> f32, hole
                 let deep = 0.022 * b - 0.010 * (lump(p * 0.8, seed + 9) - 0.5);
                 let e = 0.08;
                 let slope = vec2(bare(p.x + e, p.y) - bare(p.x - e, p.y), bare(p.x, p.y + e) - bare(p.x, p.y - e)) * 0.022 / (2.0 * e);
-                let n = face.rotation * vec3(slope.x, slope.y, 1.0).normalize();
+                let (at, turn) = on(vec3(p.x, p.y, -deep));
+                let n = turn * vec3(slope.x, slope.y, 1.0).normalize();
                 // sotto la gronda l'aria è chiusa
                 let shut = 0.10 * (1.0 - (top(p.x) - p.y) / 0.7).clamp(0.0, 1.0);
-                w.put(face * vec3(p.x, p.y, -deep), n, [paint, mat::STONE_B, RUBBLE], [b, 0.0], 0.50 + shut, 0.5)
+                w.put(at, n, [paint, under, RUBBLE], [b, 0.0], 0.50 + shut, 0.5)
             });
             w.b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| at[k]));
-        }
-    }
-    // spessore del muro dentro i buchi: da vicino è quello vero, scavato in `flora.rs`
-    for r in holes.iter().filter(|_| less >= FAR) {
-        let (a, b) = (r.min, r.max);
-        let c = [a, vec2(b.x, a.y), b, vec2(a.x, b.y)];
-        for k in 0..4 {
-            let (p, q) = (c[k], c[(k + 1) % 4]);
-            let n = face.rotation * (r.center() - (p + q) * 0.5).normalize().extend(0.0);
-            let at = |p: Vec2, z: f32| face * p.extend(z);
-            w.quad([at(p, 0.0), at(q, 0.0), at(q, -0.42), at(p, -0.42)], n, [paint, 0, 0], [0.0; 2], [0.50, 0.50, 0.68, 0.68], 0.4);
         }
     }
 }
 
 /// Finestra: davanzale e architrave di pietra, telaio senza più vetri, due persiane a stecche. Ci si passa e ci si spara.
-fn window(w: &mut Work, face: Transform, r: Rect, open: bool, d: &mut Dice) {
+pub(super) fn window(w: &mut Work, face: Transform, r: Rect, open: bool, d: &mut Dice) {
     let (c, h) = (r.center(), r.half_size());
     let at = |x: f32, y: f32, z: f32| face * Transform::from_xyz(c.x + x, c.y + y, z);
     let stone = [mat::CONCRETE, mat::STONE_B, 0];
@@ -458,19 +608,42 @@ fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], und
     }
 }
 
-fn roof(w: &mut Work, hx: f32, hz: f32, eaves: f32, ridge: f32, d: &mut Dice) {
+/// Tetto a due falde coi suoi coppi, le grondaie e i travetti. `keep` = lì, visto da sopra, c'è ancora.
+pub(super) fn roof(w: &mut Work, (hx, hz): (f32, f32), (eaves, ridge, pitch): (f32, f32, f32), d: &mut Dice, keep: impl Fn(Vec2) -> bool) {
     let (ox, oz) = (hx + 0.38, hz + 0.55);
-    let run = vec3(0.0, PITCH, -1.0).normalize();
-    let long = (vec2(oz, oz * PITCH)).length();
+    let run = vec3(0.0, pitch, -1.0).normalize();
+    let long = (vec2(oz, oz * pitch)).length();
     for s in [-1.0f32, 1.0] {
         // assi della falda: y verso il colmo, z in fuori
         let up = vec3(0.0, run.y, run.z * s);
         let out = vec3(0.0, -run.z, run.y * s);
         let q = Quat::from_mat3(&Mat3::from_cols(up.cross(out), up, out));
-        let foot = vec3(0.0, ridge + 0.22 - PITCH * oz, oz * s);
+        let foot = vec3(0.0, ridge + 0.22 - pitch * oz, oz * s);
         let at = |x: f32, y: f32, z: f32| Transform::from_translation(foot + up * y + out * z + Vec3::X * x).with_rotation(q);
         // tavolato e travetti che sporgono dalla gronda
-        w.slab(at(0.0, long * 0.5, -0.045), vec3(ox, long * 0.5, 0.018), [mat::WOOD_X, 0, 0], [0.0; 2]);
+        let whole = (0..24).all(|k| keep(vec2(ox * (k as f32 / 11.5 - 1.0), oz * 0.5 * s)));
+        if whole {
+            w.slab(at(0.0, long * 0.5, -0.045), vec3(ox, long * 0.5, 0.018), [mat::WOOD_X, 0, 0], [0.0; 2]);
+        } else {
+            // dove il tetto è sfondato le tavole finiscono una per una
+            for i in 0..(long / 0.24) as i32 {
+                let y = (i as f32 + 0.5) * 0.24;
+                let there = |x: f32| keep(vec2(x, (foot + up * y).z));
+                let mut from = None;
+                for k in 0..=64 {
+                    let x = ox * (k as f32 / 32.0 - 1.0);
+                    match (k < 64 && there(x + 0.05), from) {
+                        (true, None) => from = Some(x),
+                        (false, Some(a)) => {
+                            let end = x + if k < 64 { 0.35 * d.f() } else { 0.0 };
+                            w.slab(at((a + end) * 0.5, y, -0.045), vec3((end - a) * 0.5, 0.115, 0.018), [mat::WOOD_X, 0, 0], [0.0; 2]);
+                            from = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         let n = 13;
         for k in 0..n {
             let x = (k as f32 / (n - 1) as f32 * 2.0 - 1.0) * (ox - 0.08);
@@ -499,6 +672,9 @@ fn roof(w: &mut Work, hx: f32, hz: f32, eaves: f32, ridge: f32, d: &mut Dice) {
                     let c = d.f();
                     if c < 0.22 { ([mat::TILE, mat::PLASTER, 0], [0.55, 0.0]) } else if c < 0.40 { ([mat::TILE, mat::CRUST, 0], [0.45, 0.0]) } else { ([mat::TILE, 0, 0], [0.0; 2]) }
                 };
+                if !keep(vec2(x, (foot + up * y).z)) {
+                    continue;
+                }
                 // il canale sotto
                 let half = ox / (cols + 1) as f32;
                 if i < cols {

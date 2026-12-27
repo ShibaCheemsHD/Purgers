@@ -275,20 +275,22 @@ impl Mixer {
         }
         let far = self.room.run(send);
         let n = self.ahead.len();
-        let new: [f32; 2] = std::array::from_fn(|c| (out[c] + far[c]) * self.volume);
+        let new: [f32; 2] = std::array::from_fn(|c| (out[c] + far[c]) * self.volume * DRIVE);
         let slot = self.i % n;
         let old = std::mem::replace(&mut self.ahead[slot], new);
         self.i = (self.i + 1) % (n * BLOCK as usize);
         // il limitatore vede il picco tre millesimi prima che esca
         let top = new[0].abs().max(new[1].abs());
         let want = if top > 0.86 { 0.86 / top } else { 1.0 };
-        self.limit += (want - self.limit) * if want < self.limit { 0.045 } else { 0.00014 };
+        self.limit += (want - self.limit) * if want < self.limit { 0.045 } else { 0.0005 };
         old.map(|x| {
             let y = x * self.limit;
             if y.abs() > 0.87 { y.signum() * (0.87 + 0.12 * ((y.abs() - 0.87) / 0.12).tanh()) } else { y }
         })
     }
 }
+/// Spinta prima del limitatore. Uno sparo vero è quasi tutto nel primo millesimo: tenuta giù la punta, il resto si sente.
+const DRIVE: f32 = 1.45;
 /// Ogni quanti fotogrammi si leggono gli ordini.
 const BLOCK: i64 = 64;
 

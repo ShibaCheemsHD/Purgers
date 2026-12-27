@@ -36,7 +36,7 @@ const THREATS: usize = 3;
 /// Nidi segnati in alto a sinistra.
 const NESTS: usize = 8;
 /// Segni sulla mappa.
-const DOTS: usize = 40;
+const DOTS: usize = 110;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tag {
@@ -424,6 +424,8 @@ const SEAT: f32 = 62.0;
 const GAP: f32 = 15.0;
 const PICK: f32 = 1.24;
 const TUBES: usize = 20;
+/// La corteccia che copre la vita.
+const MOSS: Color = Color::srgb(0.56, 0.86, 0.36);
 fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let wide = SEAT * DECK as f32 + GAP * (DECK as f32 - 1.0);
     let at = across(|n| (n.bottom, n.column_gap, n.align_items) = (px(12), px(10), AlignItems::End));
@@ -431,10 +433,11 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
         let side = |end| Node { width: px(56), justify_content: end, ..default() };
         b.group(p, None, side(JustifyContent::End), |b, p| b.key(p, b.opts.say(Do::Halo), 25.0));
         b.group(p, None, Node { width: px(wide), ..column(7.0) }, |b, p| {
-            b.group(p, None, row(GAP), |b, p| {
-                for k in 0..DECK {
+            b.group(p, None, Node { justify_content: JustifyContent::Center, ..row(GAP) }, |b, p| {
+                // la quinta, per un miracolo in prestito, c'è solo quando serve
+                for k in 0..=DECK {
                     let skin = b.skin(Panel::socket());
-                    b.group(p, Some(Tag::Seat(k)), (skin, middle(SEAT, SEAT), UiTransform::IDENTITY), |b, p| {
+                    b.group(p, Some(Tag::Seat(k)), (skin, Node { flex_shrink: 0.0, ..middle(SEAT, SEAT) }, UiTransform::IDENTITY), |b, p| {
                         b.figure(p, Tag::SeatFigure(k), 38.0, GRACE);
                         let over = Node { position_type: PositionType::Absolute, ..middle(SEAT, SEAT) };
                         b.group(p, None, over, |b, p| b.head(p, Tag::SeatWait(k), 27.0, BONE));
@@ -742,7 +745,7 @@ pub struct Brief {
     /// Cartuccia che non si è potuta lanciare, e da quanto.
     empty: (usize, f32),
     /// Da quanto ogni cartuccia è tornata pronta.
-    fresh: [f32; DECK],
+    fresh: [f32; DECK + 1],
     /// Si è appena sparato a vuoto, o preso una scorta.
     dry: f32,
     fill: f32,
@@ -832,7 +835,7 @@ pub fn update(
     let sim = &view.sim;
     let p = &sim.players[0];
     if b.epoch != view.epoch {
-        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; DECK], ..default() };
+        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; DECK + 1], ..default() };
     }
     let live = flow.live();
     let down = sim.shift.as_ref().and_then(|s| s.down);
@@ -934,12 +937,15 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
         if p.hp > b.life || p.since_hurt > 0.5 { b.life + (p.hp - b.life) * (1.0 - (-6.0 * dt).exp()) } else { b.life };
     let hp = p.hp / 100.0;
     let was = b.life.max(p.hp) / 100.0;
-    let low = ((0.38 - hp) / 0.06).clamp(0.0, 1.0);
+    let low = if p.bark > 0.0 { 0.0 } else { ((0.38 - hp) / 0.06).clamp(0.0, 1.0) };
     c.skin(Tag::Quills, |s| {
         (s.dial.y, s.dial.z, s.more.x, s.more.y) = (hp, was, p.since_hurt.min(9.0), low);
+        s.base = if p.bark > 0.0 { MOSS } else { BONE }.to_linear().to_vec4();
     });
     // al colpo il numero sobbalza
-    c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), if low > 0.0 { ALARM } else { BONE });
+    // la corteccia si somma: finché c'è, numero e penne sono verdi
+    let tone = if p.bark > 0.0 { MOSS } else if low > 0.0 { ALARM } else { BONE };
+    c.say(Tag::Life, format!("{:.0}", (p.hp + p.bark).ceil()), tone);
     c.pose(Tag::Life, UiTransform::from_scale(Vec2::splat(1.0 + 0.22 * (b.flash / 0.35).powi(2))));
     // a secco resta rossa finché non si può di nuovo correre
     let (breath, spent) = (p.kit.breath, p.kit.spent);
@@ -1037,8 +1043,8 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
             c.say(Tag::Mag, s.mag.to_string(), tone);
             let (rest, tone) = match s.spare {
                 None => (String::new(), COLD),
-                Some(n) if b.fill > 0.0 => (format!("/ {n}"), LAMP),
-                Some(n) => (format!("/ {n}"), if n == 0 { ALARM } else { COLD }),
+                Some(n) if b.fill > 0.0 => (format!("/{n}"), LAMP),
+                Some(n) => (format!("/{n}"), if n == 0 { ALARM } else { COLD }),
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {
@@ -1099,9 +1105,10 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
     // scelto un miracolo, lampeggia ciò che costa
     let cost = if open && h.ready(h.pick) { h.cost(h.pick) / 100.0 } else { 0.0 };
     c.skin(Tag::Halo, |s| (s.dial.y, s.dial.z) = (h.grace / 100.0, cost));
-    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { LAMP });
-    for k in 0..DECK {
-        let wait = h.wait[k];
+    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.left(b.empty.0) <= 0.0 { ALARM } else { LAMP });
+    c.keep(Tag::Seat(DECK), h.loan);
+    for k in 0..h.seats() {
+        let wait = h.left(k);
         let ready = h.ready(k);
         b.fresh[k] = if ready { b.fresh[k] + dt } else { 0.0 };
         let done = 1.0 - (wait / h.rest(k)).clamp(0.0, 1.0);
@@ -1126,7 +1133,7 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
             _ => COLD.with_alpha(0.16),
         };
         let tone = if refused { ALARM } else { tone };
-        let w = h.deck.0[k];
+        let w = h.at(k);
         c.figure(Tag::SeatFigure(k), w, tone);
         c.say(Tag::SeatWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
         // nel lancio quello scelto cresce verso l'alto: non tocca la Grazia né i vicini
@@ -1137,16 +1144,16 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
     }
     let k = h.pick;
     let (say, tone) = match () {
-        _ if no && h.wait[b.empty.0] > 0.0 => ("ANCORA IN RICARICA".into(), ALARM),
+        _ if no && h.left(b.empty.0) > 0.0 => ("ANCORA IN RICARICA".into(), ALARM),
         _ if no && h.grace < h.cost(b.empty.0) => ("GRAZIA INSUFFICIENTE".into(), ALARM),
-        _ if no && h.deck.0[b.empty.0] == Wonder::Lazarus => ("SERVONO PIÙ RESTI".into(), ALARM),
+        _ if no && h.at(b.empty.0) == Wonder::Lazarus => ("SERVONO PIÙ RESTI".into(), ALARM),
         _ if no => ("LÌ NON SI PUÒ".into(), ALARM),
         _ if p.leap.is_some_and(|l| l.aloft().is_some()) => {
             let left = p.leap.and_then(|l| l.aloft()).unwrap_or(0.0);
             (format!("CLICCA DOVE CADERE  {:.0}", left.min(PERCH).ceil()), LAMP)
         }
         _ if !open => (String::new(), BONE),
-        _ if h.wait[k] > 0.0 => (format!("{}  TRA {:.0} S", h.chosen().card().name, h.wait[k].ceil()), COLD),
+        _ if h.left(k) > 0.0 => (format!("{}  TRA {:.0} S", h.chosen().card().name, h.left(k).ceil()), COLD),
         _ if h.chosen() == Wonder::Lazarus && h.ready(k) => match sim.muster(0) {
             Some((_, tall)) => (format!("SOLDATO DI {:.1} METRI  {:.0}", tall, h.cost(k)).replace('.', ","), BONE),
             None => ("PASSA SUI RESTI DEI NEMICI".into(), LAMP),
@@ -1425,8 +1432,13 @@ fn feed(c: &mut Canvas, b: &Brief, cast: bool) {
 fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let far = |s: &crate::sim::shift::Shift| vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
     let near = sim.near_box(0).filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).map(|k| sim.boxes[k].station);
-    let full = p.kit.spare_tank == SPARE_TANK && p.kit.spare_drum == SPARE_DRUM;
+    let full = p.kit.spare_tank >= SPARE_TANK && p.kit.spare_drum >= SPARE_DRUM;
+    let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
     let (key, say, warn) = match (flow.stage, &sim.shift) {
+        _ if let Some(b) = boon => {
+            let (say, warn) = b.say();
+            (true, say, warn)
+        }
         _ if near == Some(true) && full && p.hp >= 100.0 => {
             (true, "Stazione", "Scorte e vita piene: resta qui, torna dopo")
         }

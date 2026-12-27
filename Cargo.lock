@@ -4196,6 +4196,7 @@ name = "purgers"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "miniz_oxide 0.8.9",
  "rapier3d",
 ]
 

@@ -19,6 +19,10 @@ pub struct Smith {
 }
 
 impl Smith {
+    /// Comincia con le coordinate spostate, girate o ingrandite di `at`.
+    pub fn on(at: Transform) -> Smith {
+        Smith { at, ..default() }
+    }
     pub fn done(self) -> Mesh {
         self.b.mesh().unwrap()
     }
@@ -302,6 +306,32 @@ impl Smith {
                 let (a, b, side) = (a - l, b + l, l.perp() * 1.25);
                 let p = [a - side, b - side, b + side, a + side].map(|q| o + q.extend(0.0));
                 self.poly(&p, &[Vec3::Z], &[Vec3::Z], 0.0, m, FLAT);
+            }
+        }
+    }
+    /// Lama o penna di lamiera: a ogni punto quanto è larga per parte. La sezione è un rombo spesso `h`, di piatto verso `n`.
+    pub fn blade(&mut self, path: &[(Vec3, f32)], n: Vec3, h: f32, m: u8) {
+        let last = path.len() - 1;
+        let most = path.iter().map(|p| p.1).fold(1e-4, f32::max);
+        let rows: Vec<[Vec3; 4]> = (0..=last)
+            .map(|k| {
+                let (c, w) = path[k];
+                let u = (path[(k + 1).min(last)].0 - path[k.saturating_sub(1)].0).normalize();
+                let n = n.reject_from(u).normalize();
+                let (side, up) = (u.cross(n) * w, n * h * 0.5 * (0.25 + 0.75 * w / most));
+                [c + side, c + up, c - side, c - up]
+            })
+            .collect();
+        for k in 0..last {
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                let p = [rows[k][i], rows[k][j], rows[k + 1][j], rows[k + 1][i]];
+                let mid = (path[k].0 + path[k + 1].0) * 0.5;
+                let c = p.iter().sum::<Vec3>() * 0.25 - mid;
+                let flat = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(c.normalize_or(Vec3::Y));
+                let flat = if flat.dot(c) < 0.0 { -flat } else { flat };
+                let out = [p[0] - path[k].0, p[1] - path[k].0, p[2] - path[k + 1].0, p[3] - path[k + 1].0].map(|o| o.normalize_or(flat));
+                self.poly(&p, &[flat], &out, h, m, if i % 2 == 0 { FLAT } else { 0.42 });
             }
         }
     }

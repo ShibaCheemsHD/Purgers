@@ -30,6 +30,8 @@ const SWAY: f32 = 2.0;
 const TEAR: f32 = 6.0e4;
 /// Oltre questi cubetti una struttura non è più una trave: le restano crateri e crepe.
 const BEAM: usize = 12_000;
+/// Metri cubi sotto i quali un pezzo di legno bruciato non è più un pezzo.
+const CINDER: f32 = 0.2;
 /// Capsule con cui la fisica vede un pezzo di legno.
 const CAPS: usize = 10;
 const NONE: u32 = u32::MAX;
@@ -378,6 +380,29 @@ pub fn heft(g: &Grid) -> MassProperties {
     MassProperties::with_inertia_matrix(com, mass, lag)
 }
 
+/// Le capsule raccontano il pezzo, o ne lasciano fuori troppo: un ramo bruciato e contorto, visto solo in parte, col peso
+/// da un'altra parte affondava nel terreno e ne saltava fuori di continuo.
+fn tells(g: &Grid, caps: &[(Vec3, Vec3, f32)]) -> bool {
+    let firm: Vec<usize> = g.solid().filter(|&i| matter::firm(g.cells[i])).collect();
+    let some = firm.iter().step_by(firm.len() / 200 + 1).map(|&i| g.center(g.cell_of(i)));
+    let held = |p: &Vec3| {
+        caps.iter().any(|&(a, b, r)| {
+            let d = b - a;
+            let t = ((*p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            p.distance(a + d * t) < r + g.size * 1.5
+        })
+    };
+    // e arrivano da un capo all'altro: una punta scoperta affonda, e il peso ci va dietro
+    let ends = |v: Vec3| {
+        let far = firm.iter().map(|&i| g.center(g.cell_of(i)).dot(v)).fold(f32::MIN, f32::max);
+        let cap = caps.iter().map(|&(a, b, r)| a.dot(v).max(b.dot(v)) + r).fold(f32::MIN, f32::max);
+        cap > far - g.size * 2.0
+    };
+    let all = firm.len().div_ceil(firm.len() / 200 + 1);
+    some.filter(held).count() * 4 >= all * 3
+        && [Vec3::X, Vec3::Y, Vec3::Z].into_iter().all(|v| ends(v) && ends(-v))
+}
+
 /// Con che forma la fisica vede un pezzo duro, e quanti metri cubi ha senza le foglie. Niente se è fatto solo di quelle.
 pub fn shape(g: &Grid) -> Option<(ColliderBuilder, f32)> {
     let vol = g.solid().filter(|&i| matter::firm(g.cells[i])).count() as f32 * g.size.powi(3);
@@ -385,9 +410,12 @@ pub fn shape(g: &Grid) -> Option<(ColliderBuilder, f32)> {
         return None;
     }
     let mut parts = vec![];
-    if g.matter_of_main().kind == Break::Splinter {
+    // il carbone di un tronco è ancora un tronco
+    if g.matter_of_main().kind == Break::Splinter || g.main() == mat::COAL {
         let caps = Frame::new(g, vec![]).caps();
-        parts.extend(caps.into_iter().map(|(a, b, r)| (Pose::IDENTITY, SharedShape::capsule(a, b, r))));
+        if tells(g, &caps) {
+            parts.extend(caps.into_iter().map(|(a, b, r)| (Pose::IDENTITY, SharedShape::capsule(a, b, r))));
+        }
     }
     if parts.is_empty() {
         let fit = |(c, h): (Vec3, Vec3)| {
@@ -546,10 +574,15 @@ impl World {
         let soft = c.leafy;
         let time = |t: &Touch| matter::of(t.own).give + matter::of(t.with).give + if soft { 0.008 } else { 0.0 };
 
-        // chi è stato colpito
+        // chi è stato colpito: si sente la sua materia, non solo quella che gli cade addosso
+        let mut heard = vec![];
         for t in touches.iter().filter(|t| t.push * t.speed * 0.5 > DENT) {
             let Other::Prop(w) = t.other else { continue };
             let e = t.push * t.speed * 0.5;
+            if !heard.contains(&t.with) {
+                heard.push(t.with);
+                out.ev.push(Ev::Sound(Snd::Fall(t.with), t.at, (e / 5000.0).cbrt().clamp(0.2, 0.94)));
+            }
             let mut shot = ram(e, t.speed, t.with, t.own);
             if self.beam(w) {
                 // un tronco vivo si sbuccia: se cede lo decide la leva, non lo scavo
@@ -587,7 +620,7 @@ impl World {
         self.remove_chunk(k);
         let at = touches[0].at;
         if mt.kind == Break::Splinter {
-            out.ev.push(Ev::Sound(Snd::Crack, at, (h.weight / 400.0).clamp(0.3, 1.0)));
+            out.ev.push(Ev::Sound(Snd::Wood, at, (h.weight / 400.0).clamp(0.3, 1.0)));
         }
         for cells in parts {
             // chi non ha toccato niente va avanti com'era; chi ha preso la botta segue il rimbalzo
@@ -623,7 +656,7 @@ impl World {
             return;
         }
         let parts = f.split(g, &cuts[..1]);
-        out.ev.push(Ev::Sound(Snd::Crack, at, 0.9));
+        out.ev.push(Ev::Sound(Snd::Wood, at, 0.9));
         let v = push.normalize_or_zero();
         self.props[w].blow = v.with_y(0.0).normalize_or_zero();
         for cells in parts.into_iter().skip(1) {
@@ -657,7 +690,12 @@ impl World {
     ) {
         let sub = grid.extract(cells);
         let firm = sub.solid().filter(|&i| matter::firm(sub.cells[i])).count();
-        let few = if firm == 0 { 0.10 / sub.size.powi(3) } else { min_cells(sub.size, sub.matter_of_main().kind) as f32 };
+        // un tizzone piccolo va in briciole: un albero bruciato ne lasciava più di cento, tutti da far rotolare
+        let few = match sub.main() {
+            _ if firm == 0 => 0.10 / sub.size.powi(3),
+            mat::COAL | mat::EMBER => CINDER / sub.size.powi(3),
+            _ => min_cells(sub.size, sub.matter_of_main().kind) as f32,
+        };
         if (if firm == 0 { sub.count } else { firm }) as f32 >= few {
             self.spawn_chunk(sub, pose, vel, ang.clamp_length_max(12.0), splits);
             return;

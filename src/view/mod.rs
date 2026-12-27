@@ -23,6 +23,8 @@ mod lighten;
 mod load;
 mod mesh;
 mod gloom;
+pub mod ground;
+mod wall;
 mod hand;
 mod great;
 mod miracle;
@@ -37,6 +39,10 @@ mod plow;
 pub mod prova;
 mod real;
 mod rig;
+mod works;
+mod golem;
+mod relic;
+mod relic_bank;
 mod rite;
 mod scene;
 mod sheet;
@@ -113,7 +119,7 @@ fn warm() -> Vec<Body> {
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
     // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
     use crate::sim::{chariot, organ, star};
-    let great = [star::grid(), organ::case(), organ::rocket()].into_iter().chain(chariot::grids()).cloned().zip(340..);
+    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).cloned().zip(340..);
     samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {
@@ -208,7 +214,6 @@ pub struct Look {
     /// Quanto il corpo incassa: chi guarda scende un poco con lui.
     pub sink: f32,
     /// Sul Carro di fuoco si guarda da più lontano, 0..1.
-    ride: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
@@ -267,6 +272,9 @@ impl Look {
 pub struct ViewPlugin;
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
+        if prova::scene().is_none() {
+            relic::ahead();
+        }
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
@@ -274,6 +282,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
+        embedded_asset!(app, "gullet.wesl");
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         app.add_plugins((
@@ -284,6 +293,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
+            MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
         ))
@@ -333,7 +343,6 @@ impl Plugin for ViewPlugin {
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
             muzzle: None,
             sink: 0.0,
-            ride: 0.0,
             fixed: None,
             orda: None,
             orda_way: None,
@@ -394,7 +403,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::chariot, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -517,7 +526,7 @@ fn controls(
     look.halo |= keys.just_pressed(opts.key(Do::Halo)) && armed;
     let ring = view.sim.players[0].halo.busy();
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
-    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
     let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
@@ -692,10 +701,6 @@ fn camera(
     look.fov_kick *= (-12.0 * dt).exp();
     look.trauma = (look.trauma - 1.7 * dt).max(0.0);
 
-    // comincia ad allontanarsi appena lo si chiama, e torna quando se ne va
-    let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    look.ride += (ride as i32 as f32 - look.ride) * (1.0 - (-dt * if ride { 7.0 } else { 3.5 }).exp());
-
     let p = &view.sim.players[0];
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
@@ -708,10 +713,6 @@ fn camera(
     if soar > 0.001 {
         let far = look.soar.chase(&view.sim, p, eye, yaw, pitch, dt);
         at = fly::clear(&view.sim, eye, at.lerp(far, soar * soar * (3.0 - 2.0 * soar) * (1.0 - t)));
-    }
-    // sul Carro la camera si allontana e sale
-    if look.ride > 0.001 {
-        at = fly::clear(&view.sim, eye, at + rot * vec3(0.0, 0.9, 4.4) * look.ride * (1.0 - t));
     }
     let drop = flow.stage == Stage::Drop;
     if !drop {
@@ -927,7 +928,10 @@ fn sync(
             (Some(coat), None) => {
                 let at = Transform::from_translation(-home);
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
-                let e = cmd.spawn((at, MeshTag::new(s.foe as u32), NotShadowCaster, ChildOf(s.root))).id();
+                // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
+                let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
+                let tag = if ours { style::ANGEL } else { s.foe as u32 };
+                let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {

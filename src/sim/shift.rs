@@ -332,6 +332,9 @@ pub struct Shift {
     pub seen: Vec<bool>,
     /// Quanta vita resta da dare alla fonte di ogni sacello; zero per tutto il resto.
     pub wells: Vec<f32>,
+    /// Ciò che offrono i luoghi unici, e da dove si è già guardata la zona.
+    pub boons: Vec<super::boon::Boon>,
+    pub scouted: Vec<Vec2>,
     /// Le pattuglie che non si sono ancora incontrate.
     pub bands: Vec<Band>,
     /// Secondi al prossimo gruppo che arriva da fuori.
@@ -434,6 +437,7 @@ impl World {
             p.kit.endless = false;
         }
         let bands = zone.bands();
+        let boons = w.endow(&zone);
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
             seen: vec![false; zone.yards.len()],
@@ -441,6 +445,8 @@ impl World {
             zone,
             phase: Phase::Work,
             bands,
+            boons,
+            scouted: vec![],
             next: 0.0,
             spares: SPARES,
             down: None,
@@ -562,6 +568,7 @@ impl World {
                 p.fly = None;
                 // il ricambio arriva con le scorte piene
                 p.kit = Kit::default();
+                p.bark = 0.0;
                 p.kit.endless = false;
             }
         }

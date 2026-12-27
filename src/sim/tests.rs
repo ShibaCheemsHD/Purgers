@@ -2447,6 +2447,122 @@ fn si_sale_sul_mulino() {
     }
     let p = w.players[0].pos;
     assert!(k == 48 && p.y > 6.0, "si ferma alla tappa {k}, in {p}");
+    let glass = places::Place::Mill.boon().unwrap().0;
+    assert!(p.distance(glass) < 1.5, "dal ballatoio non si arriva al cannocchiale: {p}");
+}
+
+/// Una zona di quel bioma senza nemici, con chi gioca accanto a ciò che offre `place`; e quale `boon` è.
+fn doni(biome: scape::Biome, place: places::Place) -> (World, usize) {
+    let mut w = World::shift(shift::Zone::of(3, biome), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    let s = w.shift.as_mut().unwrap();
+    s.camps.fill(true);
+    let k = s.boons.iter().position(|b| b.place == place).unwrap();
+    (w.players[0].drop, w.players[0].grounded) = (false, true);
+    accanto(&mut w, k);
+    (w, k)
+}
+/// Porta chi gioca in un punto libero da cui si arriva alla cosa `k`.
+fn accanto(w: &mut World, k: usize) {
+    let at = w.shift.as_ref().unwrap().boons[k].at;
+    let free = (0..64).map(|i| at + bevy::math::Quat::from_rotation_y(i as f32 * 0.7) * Vec3::Z * (0.3 + 0.03 * i as f32));
+    let q = free.into_iter().find(|q| w.props.probe(*q, 0.35, 0.3, 1.8).is_none()).expect("nessuno può starci accanto");
+    (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    assert_eq!(w.shift.as_ref().unwrap().near_boon(q), Some(k));
+}
+fn premi() -> Input {
+    Input { hand: true, ..Default::default() }
+}
+
+#[test]
+fn doni_campagna_e_borgo() {
+    use boon::State;
+    use places::Place;
+    let (mut w, k) = doni(scape::Biome::Fields, Place::Mill);
+    w.step(&[premi()]);
+    let s = w.shift.as_ref().unwrap();
+    assert!(s.boons[k].state == State::Spent && s.scouted.len() == 1 && s.boons.len() == 1);
+
+    let (mut w, k) = doni(scape::Biome::Town, Place::Market);
+    w.players[0].kit.spare_tank = 3;
+    w.step(&[premi()]);
+    assert_eq!(w.players[0].kit.spare_tank, 2 * arms::SPARE_TANK);
+    // una cassa qualunque non toglie quello che si ha in più
+    assert_eq!(w.players[0].kit.stock(400, 16), (0, 0));
+
+    // il cimitero: la porta chiude, si apre a ondata finita, e il miracolo si lancia una volta sola senza Grazia
+    assert_eq!(w.shift.as_ref().unwrap().boons[k].state, State::Spent);
+    let k = w.shift.as_ref().unwrap().boons.iter().position(|b| b.place == Place::Graves).unwrap();
+    accanto(&mut w, k);
+    let state = |w: &World| w.shift.as_ref().unwrap().boons[k].state;
+    let n = w.props.len();
+    w.step(&[premi()]);
+    assert!(matches!(state(&w), State::Busy(_)) && w.due.len() + w.alive() >= 36);
+    for _ in 0..240 {
+        w.players[0].hp = 100.0;
+        w.step(&[Input::default()]);
+    }
+    assert!(matches!(state(&w), State::Busy(_)), "si è aperta con l'ondata ancora in piedi");
+    let c = w.shift.as_ref().unwrap().boons[k].mid;
+    for _ in 0..300 {
+        w.cull(c, 70.0);
+        w.step(&[Input::default()]);
+        if let State::Ripe(_) = state(&w) {
+            break;
+        }
+    }
+    let State::Ripe(gift) = state(&w) else { panic!("non si apre: {:?}", state(&w)) };
+    assert!(w.players[0].halo.deck.seat(gift).is_none() && w.props.len() <= n);
+    // si entra a piedi dal viale, anche coi pezzi della porta per terra
+    let (at, yaw) = { let b = &w.shift.as_ref().unwrap().boons[k]; (b.at, b.yaw) };
+    let q = w.soil.on(c + bevy::math::Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -5.0));
+    (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    for _ in 0..480 {
+        w.players[0].hp = 100.0;
+        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+        if w.players[0].pos.distance(at) < 1.6 {
+            break;
+        }
+    }
+    let me = w.players[0].pos;
+    assert_eq!(w.shift.as_ref().unwrap().near_boon(me), Some(k), "resta fuori dalla cappella: {me}, {at}");
+    w.step(&[premi()]);
+    let h = &mut w.players[0].halo;
+    assert!(h.loan && h.at(4) == gift && h.seats() == 5);
+    h.grace = 0.0;
+    assert!(h.ready(4) && !h.ready(0));
+}
+
+#[test]
+fn doni_foresta() {
+    use boon::State;
+    use places::Place;
+    let (mut w, k) = doni(scape::Biome::Wood, Place::Hollow);
+    w.players[0].hp = 20.0;
+    w.step(&[premi()]);
+    assert!(w.players[0].hp > 99.0 && w.players[0].bark == boon::BARK);
+    let state = |w: &World, k: usize| w.shift.as_ref().unwrap().boons[k].state;
+    assert_eq!(state(&w, k), State::Spent);
+
+    let k = w.shift.as_ref().unwrap().boons.iter().position(|b| b.place == Place::Henge).unwrap();
+    accanto(&mut w, k);
+    let h = &mut w.players[0].halo;
+    (h.grace, h.wait[0]) = (0.0, 60.0);
+    w.step(&[premi()]);
+    let mut seen = 0;
+    for _ in 0..(10.5 / DT) as usize {
+        w.players[0].hp = 100.0;
+        w.step(&[Input::default()]);
+        seen = seen.max(w.alive() + w.due.len());
+    }
+    let h = &w.players[0].halo;
+    assert!(h.grace > 50.0 && h.wait[0] < 1.0, "Grazia {}, attesa {}", h.grace, h.wait[0]);
+    assert!(seen >= 14, "non è arrivato nessuno: {seen}");
+    // fuori dal cerchio il tempo si ferma
+    let c = w.shift.as_ref().unwrap().boons[k].mid;
+    w.players[0].pos = w.soil.on(c + Vec3::X * 20.0);
+    let was = state(&w, k);
+    w.step(&[Input::default()]);
+    assert_eq!(state(&w, k), was);
 }
 
 #[test]
@@ -3775,27 +3891,45 @@ fn stella_uccide_dentro_e_lascia_il_cratere() {
     check(&w);
 }
 
-/// I sette razzi si dividono i nemici, e finché l'Organo è in spalla le armi tacciono.
+/// L'Organo aggancia da solo, un razzo a testa anche se chi lo porta guarda altrove, e intanto le armi sparano.
 #[test]
 fn organo_un_razzo_a_testa() {
     let mut w = chapel(Wonder::Organ);
-    for k in 0..7 {
-        dummy(&mut w, k as f32 * 4.0 - 12.0, -24.0);
+    for k in 0..15 {
+        dummy(&mut w, (k % 5) as f32 * 5.0 - 10.0, -16.0 - (k / 5) as f32 * 5.0);
     }
-    let mid = vec3(0.0, 1.0, -24.0);
+    let away = vec3(-30.0, 1.0, -10.0);
     assert!(w.call_organ(0) && !w.call_organ(0));
-    let inp = Input { fire: true, ..sight(&w, mid) };
-    let ammo = w.players[0].cd;
-    for _ in 0..40 {
+    let mut shot = false;
+    for _ in 0..60 {
+        let inp = Input { fire: true, ..sight(&w, away) };
         w.step(&[inp]);
+        shot |= w.players[0].cd > 0.0;
     }
-    assert!(w.players[0].cd <= ammo, "l'arma non spara");
+    assert!(shot, "con l'Organo in spalla l'arma deve sparare");
+    assert!(w.organs[0].locks.len() + w.organs[0].gone >= 5, "non aggancia");
     for _ in 0..300 {
-        w.step(&[sight(&w, mid)]);
+        w.step(&[sight(&w, away)]);
     }
-    println!("ORGANO: {} su 7", w.kills);
-    assert!(w.kills >= 5, "ne prende {}", w.kills);
+    println!("ORGANO: {} su 15", w.kills);
+    assert!(w.kills >= 13, "ne prende {}", w.kills);
     assert!(w.organs.is_empty() && w.players[0].hp > 90.0);
+    check(&w);
+}
+/// Con un nemico solo ne tira pochi e tiene gli altri per chi arriva; poi si ripiega.
+#[test]
+fn organo_non_spreca() {
+    let mut w = chapel(Wonder::Organ);
+    dummy(&mut w, 0.0, -20.0);
+    let far = vec3(0.0, 1.0, -20.0);
+    assert!(w.call_organ(0));
+    (0..240).for_each(|_| w.step(&[sight(&w, far)]));
+    assert!(w.kills == 1 && w.organs[0].gone <= 2, "{} razzi per un nemico", w.organs[0].gone);
+    dummy(&mut w, 6.0, -18.0);
+    (0..150).for_each(|_| w.step(&[sight(&w, far)]));
+    assert!(w.kills == 2, "non prende chi arriva dopo");
+    (0..500).for_each(|_| w.step(&[sight(&w, far)]));
+    assert!(w.organs.is_empty(), "non si ripiega");
     check(&w);
 }
 
@@ -4665,22 +4799,19 @@ fn chi_viene_colpito_si_rompe_a_modo_suo() {
     println!("VETRO su roccia: persi {}, pezzi di vetro {}", glass.0, glass.1);
 }
 
-/// Dodici alberi tagliati insieme in un bosco fitto: quanto costa un passo.
-#[test]
-fn dodici_alberi_insieme() {
+/// Dodici alberi tagliati insieme in un bosco fitto, uno ogni cinque passi. `heat` = quanto scalda lo scoppio che li taglia.
+fn bosco(seed: u32, heat: f32) -> (World, [f64; 3]) {
     use flora::Kind::*;
-    if let Ok(n) = std::env::var("SALTO") {
-        (0..n.parse().unwrap()).for_each(|_| _ = empty().add(Vec3::ZERO, 0.0, Oak.grid(1)));
-    }
     let mut w = empty();
     w.players[0].pos = vec3(40.0, 0.0, 40.0);
-    let spots: Vec<Vec3> = (0..36).map(|k| vec3((k % 6) as f32 * 3.6 - 9.0, -0.3, (k / 6) as f32 * -3.6)).collect();
+    let off = |k: u32, s: u32| voxel::hash3(IVec3::new(k as i32, seed as i32, 7), s) - 0.5;
+    let spot = |k: u32| vec3((k % 6) as f32 * 3.6 - 9.0 + off(k, 1), -0.3, (k / 6) as f32 * -3.6 + off(k, 2));
+    let spots: Vec<Vec3> = (0..36).map(spot).collect();
     for (k, p) in spots.iter().enumerate() {
-        w.add(*p, k as f32, [Beech, Oak, Fir][k % 3].grid(k as u32));
+        w.add(*p, k as f32 + seed as f32, [Beech, Oak, Fir][k % 3].grid(k as u32 + seed));
     }
     let ids: Vec<u32> = w.props.iter().map(|p| p.body.id).collect();
     let mut all = vec![];
-    let mut most = 0;
     for t in 0..900 {
         if t < 60 && t % 5 == 0 {
             let k = t / 5 * 3;
@@ -4688,7 +4819,7 @@ fn dodici_alberi_insieme() {
             for _ in 0..12 {
                 for s in [-0.4, 0.0, 0.4] {
                     if let Some(i) = w.props.iter().position(|p| p.body.id == ids[k]) {
-                        w.hit_prop(i, spots[k] + vec3(s, 0.9, 0.0), Vec3::NEG_Z, &BLAST, &mut out);
+                        w.hit_prop(i, spots[k] + vec3(s, 0.9, 0.0), Vec3::NEG_Z, &Shot { heat, ..BLAST }, &mut out);
                     }
                 }
             }
@@ -4697,18 +4828,60 @@ fn dodici_alberi_insieme() {
         let c = std::time::Instant::now();
         w.step(&[idle()]);
         all.push(c.elapsed().as_secs_f64() * 1e3);
-        most = most.max(w.chunks.len());
     }
     let mean = all.iter().sum::<f64>() / all.len() as f64;
     all.sort_by(f64::total_cmp);
-    println!("BOSCO dodici alberi: passo medio {mean:.2} ms, 99% sotto {:.1}, peggiore {:.1}, pezzi max {most}, fine {}", all[890], all[899], w.chunks.len());
-    for c in w.chunks.iter().filter(|c| w.phys.bodies[c.rb].linvel().length() > 0.4) {
-        println!("BOSCO si muove: {} cubetti a {:.1} m/s in {}", c.body.grid.count, w.phys.bodies[c.rb].linvel().length(), c.body.pose.translation);
+    (w, [mean, all[890], all[899]])
+}
+/// I pezzi svegli, cioè quelli che per la fisica si muovono ancora.
+fn restless(w: &World) -> Vec<String> {
+    let up = w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping());
+    let say = |c: &Chunk| format!("{} cubetti a {:.2} m/s in {:.1}", c.body.grid.count, c.vel.length(), c.body.pose.translation);
+    up.map(say).collect()
+}
+/// Nove boschi diversi: dopo quindici secondi tutto dorme, e gli altri alberi sono ancora in piedi.
+#[test]
+fn dodici_alberi_insieme() {
+    let nine: Vec<u32> = (0..9).collect();
+    for few in nine.chunks(3) {
+        std::thread::scope(|s| {
+            for &seed in few {
+                s.spawn(move || {
+                    let (w, ms) = bosco(seed, 0.0);
+                    let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
+                    let moving = restless(&w);
+                    println!("BOSCO {seed}: ms medio, 99%, peggiore {ms:.2?}, pezzi {}, in piedi {up}, svegli {moving:?}", w.chunks.len());
+                    assert!(moving.len() <= 3, "bosco {seed}: si muovono ancora {moving:?}");
+                    assert!(w.chunks.iter().all(|c| c.vel.length() < 1.0), "bosco {seed}: {moving:?}");
+                    assert!(up >= 18, "bosco {seed} viene giù come un domino: ne restano {up} su 24");
+                });
+            }
+        });
     }
-    let fast = w.chunks.iter().map(|c| w.phys.bodies[c.rb].linvel().length()).fold(0.0, f32::max);
-    assert!(fast < 1.5, "qualcosa si muove ancora a {fast}");
-    let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
-    assert!(up >= 18, "il bosco viene giù come un domino: ne restano {up} su 24");
+}
+/// Lo stesso bosco preso dal fuoco: gli alberi cadono uno dopo l'altro per un minuto. Alla fine tutto dorme, e nel frattempo
+/// nessun pezzo resta piantato nel terreno o ci saltella.
+#[test]
+fn bosco_che_brucia() {
+    std::thread::scope(|s| {
+        for seed in 0..3 {
+            s.spawn(move || {
+                let (mut w, _) = bosco(seed, BLAST.heat);
+                let (mut t, mut calm, mut worst) = (900, 0, 0.0f64);
+                while t < 9000 && calm < 120 {
+                    let c = std::time::Instant::now();
+                    (0..60).for_each(|_| w.step(&[idle()]));
+                    worst = worst.max(c.elapsed().as_secs_f64() * 1e3 / 60.0);
+                    t += 60;
+                    let fire = w.props.iter().any(|p| p.body.grid.burning());
+                    calm = if fire || restless(&w).len() > 3 { 0 } else { calm + 60 };
+                }
+                let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
+                println!("INCENDIO {seed}: finito dopo {} s, in piedi {up}, pezzi {}, secondo peggiore {worst:.1} ms a passo", t / 60, w.chunks.len());
+                assert!(calm >= 120, "bosco {seed}: si muovono ancora {:?}", restless(&w));
+            });
+        }
+    });
 }
 
 /// Nel campo le pulci passano senza stenderlo, il Raschiatoio lo falcia davanti a chi lo usa e basta.
