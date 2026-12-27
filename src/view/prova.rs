@@ -260,7 +260,7 @@ fn nest_or(k: usize) -> usize {
 }
 /// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`.
 pub fn bare() -> bool {
-    film().is_some() && !std::env::args().any(|a| a == "--scritte")
+    std::env::args().any(|a| a == "--nudo") || film().is_some() && !std::env::args().any(|a| a == "--scritte")
 }
 /// `--da n`: il primo fotogramma da filmare.
 fn from() -> u32 {
@@ -420,7 +420,10 @@ pub fn from_args() -> Option<Script> {
         // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
         "confine" => (314..=914).step_by(50).collect(),
         // un bioma (`--bioma`) posto per posto, ad altezza d'occhio e dall'alto
-        "biomi" if a.iter().any(|x| x == "--scontro") => (0..7).map(|k| 340 + 12 * k).collect(),
+        "biomi" if a.iter().any(|x| x == "--scontro") => {
+            // con `--nudo` c'è anche un filmato: avanza, spara, si gira
+            (0..7).map(|k| 340 + 12 * k).collect()
+        }
         "biomi" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
@@ -1405,7 +1408,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let o = eye + fore * 7.0;
             let spot = |v: &View, x: f32, z: f32, up: f32| v.sim.soil.on(o + right * x + fore * z) + Vec3::Y * up;
             let yaw = (-fore.x).atan2(-fore.z);
-            if f % 12 == 5 || f < 306 {
+            let reel = film().is_some();
+            if f < 306 || f % 12 == 5 && !reel {
                 // si rimettono al loro posto a ogni veduta: la simulazione intanto va avanti
                 let q = spot(v, 0.0, 0.0, 0.0);
                 let p = &mut v.sim.players[0];
@@ -1415,20 +1419,22 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
             }
             if f == 302 {
+                // nel filmato sono vivi, e gli vengono addosso
+                let mode = |m| if reel { m } else { Mode::Dummy };
                 for (x, z, t) in [(-1.7, 6.2, 0.3), (2.6, 7.6, -0.4), (-4.6, 10.5, 0.5)] {
                     let q = spot(v, x, z, 0.0);
-                    v.sim.spawn_flayed(q, yaw + std::f32::consts::PI + t, Mode::Dummy);
+                    v.sim.spawn_flayed(q, yaw + std::f32::consts::PI + t, mode(Mode::Fight));
                 }
                 for (x, z, t) in [(1.1, 3.6, -0.3), (-0.9, 4.0, 0.5), (3.4, 5.0, -0.7), (-3.2, 5.4, 0.6), (0.7, 6.4, 0.0)] {
                     let q = spot(v, x, z, 0.0);
-                    _ = v.sim.spawn_flea(q, yaw + std::f32::consts::PI + t, Mode::Dummy);
+                    _ = v.sim.spawn_flea(q, yaw + std::f32::consts::PI + t, mode(Mode::Fight));
                 }
                 let q = spot(v, 1.0, 11.5, 0.0);
-                v.sim.spawn_hoarder(q, yaw + std::f32::consts::PI, Mode::Dummy);
+                v.sim.spawn_hoarder(q, yaw + std::f32::consts::PI, mode(Mode::Fight));
                 let q = spot(v, -2.6, 9.0, 0.0);
-                v.sim.spawn_otre(q, Mode::Dummy);
+                v.sim.spawn_otre(q, mode(Mode::Fight));
             }
-            if (306..330).contains(&f) {
+            if (306..330).contains(&f) && !reel {
                 // il secondo scorticato e il Rigattiere portano già i segni
                 let k = f - 306;
                 let j = |n: f32| ((k as f32 * n).sin()) * 0.28;
@@ -1442,7 +1448,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (vec3(1.5, 1.35, 2.7), vec3(0.0, 1.30, 0.0), 0.80),
                 (vec3(1.5, 2.1, -2.6), vec3(0.0, 1.05, 7.0), 0.95),
                 (vec3(-1.4, 1.55, 7.6), vec3(1.0, 1.0, 11.5), 0.90),
-                (vec3(8.5, 2.0, 3.6), vec3(0.0, 1.05, 4.6), 0.85),
+                (vec3(-1.2, 1.7, 9.4), vec3(0.4, 1.0, 2.0), 0.80),
                 (vec3(1.9, 0.75, 1.9), vec3(-0.5, 0.55, 5.4), 0.85),
                 (vec3(-1.9, 1.9, -1.9), vec3(0.2, 1.35, 1.0), 0.80),
             ][k.min(6)];
@@ -1450,6 +1456,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let (a, b) = (spot(v, at.x, at.z, at.y), spot(v, to.x, to.z, to.y));
                 (Transform::from_translation(a).looking_at(b, Vec3::Y), fov)
             });
+            if reel {
+                // la camera è quella del gioco: spara al più vicino e arretra
+                l.fixed = None;
+                let me = v.sim.players[0].pos;
+                let near = v.sim.pack.iter().filter(|b| b.alive).map(|b| b.pos).chain(v.sim.hoard.iter().map(|b| b.pos));
+                let to = near.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me + fore * 9.0) - me;
+                let want = (-to.x).atan2(-to.z);
+                let turn = (want - l.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                l.yaw = if f < 320 { yaw } else { l.yaw + turn.clamp(-0.05, 0.05) };
+                l.pitch = -0.12;
+                l.arm = Arm::Boiler;
+                l.cmd = Input { mv: vec2(0.35, if f % 90 < 45 { -0.6 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 340 && f % 50 < 34, ..default() };
+                return;
+            }
             (l.yaw, l.pitch) = (yaw, -0.10);
             l.arm = if k == 5 { Arm::Punch } else { Arm::Boiler };
             l.cmd = Input { yaw, pitch: -0.10, arm: l.arm, fire: k == 2, ..default() };

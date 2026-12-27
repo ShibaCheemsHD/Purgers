@@ -155,9 +155,10 @@ fn cells(p: vec2<f32>) -> vec2<f32> {
 fn facet(n: vec3<f32>, k: f32) -> vec3<f32> { return normalize(round(n * k)); }
 fn vivid(c: vec3<f32>, k: f32) -> vec3<f32> { return max(mix(vec3<f32>(lum(c)), c, k), vec3<f32>(0.0)); }
 // I colori della resa naturale: chi è spento si accende di più, chi è già carico appena, così niente diventa finto. La carne
-// e l'osso restano com'erano: la prima è secca apposta, perché si leggano le ferite, il secondo diventerebbe giallo.
+// e l'osso restano com'erano: la prima è secca apposta, perché si leggano le ferite, il secondo diventerebbe giallo,
+// e con lui lo smalto chiaro della corazza e le penne (13).
 fn rich(c: vec3<f32>, m: u32) -> vec3<f32> {
-    if (m == 1u || m == 3u || m == 4u || m == 8u || (m >= 32u && m <= 34u)) { return c; }
+    if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || (m >= 32u && m <= 34u)) { return c; }
     let top = max(c.r, max(c.g, c.b));
     let full = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
     // il verde è quello che scappa per primo
