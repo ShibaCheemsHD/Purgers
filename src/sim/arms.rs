@@ -560,7 +560,6 @@ impl World {
         let d = (across * 2.0 + Vec3::Y * (high(2.0) - o.y)).normalize_or(across);
         let (t, target, n, m) = self.raycast(o, d, REACH);
         let key = |t: &Target| match t {
-            Target::Giant(k, _) => Some((self.miracles.giants[*k].f.id, 2)),
             Target::Portal(k) => Some((u32::MAX - 400 - *k as u32, 2)),
             Target::Throat(.., id) => Some((*id, 2)),
             Target::Prop(k) => Some((u32::MAX - 1000 - *k as u32, 3)),
@@ -604,7 +603,6 @@ impl World {
             // quanto è spesso ciò che ha appena bucato, e quanto lo rallenta
             let (deep, slow) = match last {
                 Target::Flayed(..) => (1.1, 0.92),
-                Target::Giant(..) => (2.4, 0.8),
                 Target::Flea(..) => (0.4, 1.0),
                 Target::Chunk(_) => (0.5, 0.8),
                 Target::Prop(_) => (0.35, 0.8),

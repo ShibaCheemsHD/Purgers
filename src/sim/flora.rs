@@ -42,6 +42,8 @@ pub enum Kind {
     Barn,
     Church,
     Belfry,
+    /// Una struttura dei luoghi (`places.rs`), col nome che ha in `outpost::kept`.
+    Named(&'static str),
 }
 
 /// Le forme delle case: larghezza, profondità, piani, e se il tetto è crollato.
@@ -181,6 +183,7 @@ impl Kind {
     pub fn grid(self, seed: u32) -> Grid {
         let seed = seed % self.many();
         match self {
+            Kind::Named(n) => return outpost::known(n, seed),
             Kind::Snag => return outpost::snag(seed),
             Kind::Mossy => return lair::boulder(seed),
             _ => {}
@@ -199,15 +202,19 @@ impl Kind {
         assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
         let g = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone();
         // lo stampo resta vivo in `DONE`: il suo indirizzo lo riconosce per sempre
-        if let Some((f, _)) = &g.form {
-            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
-        }
+        self.born(seed, &g);
         g
     }
     /// Da che stampo viene un pezzo, anche rotto o staccato.
     pub fn of(g: &Grid) -> Option<(Kind, u32)> {
         let (f, _) = g.form.as_ref()?;
         BORN.lock().unwrap_or_else(|e| e.into_inner()).get(&(Arc::as_ptr(f) as usize)).copied()
+    }
+    /// Da adesso i pezzi di `g` si riconoscono. Lo stampo deve restare vivo per sempre: è il suo indirizzo che conta.
+    pub(super) fn born(self, seed: u32, g: &Grid) {
+        if let Some((f, _)) = &g.form {
+            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
+        }
     }
     /// Misure di una casa: larghezza, profondità, piani, se è crollata e il seme delle sue finestre.
     pub fn home(self) -> Option<(f32, f32, i32, bool, u32)> {
@@ -219,6 +226,10 @@ impl Kind {
             Kind::Farm => Some((16.0, 8.6, 2, false, 77)),
             _ => None,
         }
+    }
+    /// Nelle case nate crollate: quanto `p` sta oltre la rottura, in metri. Sotto zero la casa c'è ancora.
+    pub fn fallen(self, p: Vec3) -> Option<f32> {
+        self.home().filter(|h| h.3).map(|(wide, _, floors, _, seed)| fall(p, wide, floors, seed))
     }
     fn make(self, s: u32) -> Grid {
         match self {
@@ -245,7 +256,7 @@ impl Kind {
             Kind::Barn => barn(),
             Kind::Church => church(),
             Kind::Belfry => belfry(),
-            Kind::Snag | Kind::Mossy => unreachable!(),
+            Kind::Snag | Kind::Mossy | Kind::Named(_) => unreachable!(),
         }
     }
 }
@@ -562,6 +573,12 @@ struct Build {
 const STOREY: f32 = 3.0;
 const THICK: f32 = 0.42;
 
+/// Un angolo intero manca: si vedono i solai.
+fn fall(p: Vec3, wide: f32, floors: i32, seed: u32) -> f32 {
+    let (hx, eaves) = (wide * 0.5 - 0.25, floors as f32 * STOREY + 0.2);
+    let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
+    vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite
+}
 impl Build {
     fn eaves(&self) -> f32 {
         self.floors as f32 * STOREY + 0.2
@@ -657,10 +674,7 @@ impl Build {
         o = add(o, mat::STONE, bx(p, c, vec3(0.38, 1.0, 0.32), 0.03));
         o = add(o, mat::TILE, bx(p, c + Vec3::Y * 1.1, vec3(0.50, 0.09, 0.44), 0.02));
         if self.fallen {
-            // un angolo intero manca: si vedono i solai
-            let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, self.seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
-            let cut = vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite;
-            o.1 = both(o.1, cut);
+            o.1 = both(o.1, fall(p, self.wide, self.floors, self.seed));
         }
         o
     }

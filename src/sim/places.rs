@@ -237,6 +237,14 @@ impl Place {
     }
 }
 
+/// Un pezzo solo, chiamato per nome: per guardarlo nelle prove.
+pub fn sample(name: &str, seed: u32) -> Option<Grid> {
+    Some(match name {
+        "mulino" => mill(),
+        _ => return None,
+    })
+}
+
 /// Quanto è consumata una superficie, 0..1.
 fn worn(p: Vec3, n: f32, seed: u32) -> f32 {
     lump(vec2(p.x + p.z, p.y) * n, seed) * 0.65 + lump(vec2(p.x - p.z, p.y) * n * 3.0, seed + 1) * 0.35

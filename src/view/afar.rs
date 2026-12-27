@@ -77,8 +77,19 @@ impl Raw {
             })
             .collect();
         let pos: Vec<Vec3> = spots.iter().map(|s| s.pos / s.n).collect();
+        let kind: Vec<([f32; 3], f32)> = spots
+            .iter()
+            .map(|s| {
+                let k = s.kinds.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+                ([k.1[0], k.1[1], k.1[2]], k.1[3] / k.2)
+            })
+            .collect();
         let mut done = std::collections::HashSet::new();
         let (mut idx, mut nor) = (vec![], vec![Vec3::ZERO; pos.len()]);
+        // il materiale è un numero: fra due punti diversi la scheda video passerebbe per tutti quelli in mezzo, e la
+        // faccia si riempirebbe di righe colorate. Ogni faccia ne ha uno solo, e il punto sul confine si raddoppia.
+        let mut ends: Vec<(u32, [f32; 3])> = vec![];
+        let mut end: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
         for t in self.idx.as_chunks::<3>().0 {
             let t = t.map(|i| to[i as usize]);
             let mut key = t;
@@ -89,13 +100,22 @@ impl Raw {
             let [a, b, c] = t.map(|i| pos[i as usize]);
             let n = (b - a).cross(c - a);
             t.iter().for_each(|i| nor[*i as usize] += n);
-            idx.extend(t);
+            let [a, b, c] = t.map(|i| kind[i as usize].0);
+            let one = if b == c { b } else { a };
+            idx.extend(t.map(|i| {
+                *end.entry((i, one.map(f32::to_bits))).or_insert_with(|| {
+                    ends.push((i, one));
+                    ends.len() as u32 - 1
+                })
+            }));
         }
-        let col = spots.iter().map(|s| {
-            let k = s.kinds.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
-            [k.1[0], k.1[1], k.1[2], k.1[3] / k.2]
-        });
-        Raw { nor: nor.iter().map(|n| n.normalize_or(Vec3::Y)).collect(), col: col.collect(), pos, idx }
+        let at = |e: &(u32, [f32; 3])| e.0 as usize;
+        Raw {
+            nor: ends.iter().map(|e| nor[at(e)].normalize_or(Vec3::Y)).collect(),
+            col: ends.iter().map(|e| [e.1[0], e.1[1], e.1[2], kind[at(e)].1]).collect(),
+            pos: ends.iter().map(|e| pos[at(e)]).collect(),
+            idx,
+        }
     }
     fn add(&self, b: &mut Buf, body: &Body) {
         let k = b.pos.len() as u32;
@@ -446,4 +466,20 @@ pub fn herd(
             }
         }
     }
+}
+
+/// Una faccia, un materiale: mischiarne due riempie di righe colorate le strutture lontane.
+#[test]
+fn da_lontano_ogni_faccia_ha_un_materiale_solo() {
+    let mut w = Sim::new(1);
+    w.clear();
+    w.spawn_flayed(Vec3::ZERO, 0.0, Mode::Dummy);
+    let mut mixed = 0;
+    for body in w.beasts() {
+        let Some(r) = mesh::build(&body.grid, false).and_then(|m| Raw::of(&m)) else { continue };
+        let r = r.coarse(Vec3::ZERO, Vec3::splat(0.24));
+        let id = |i: u32| r.col[i as usize][..3].to_vec();
+        mixed += r.idx.as_chunks::<3>().0.iter().filter(|t| id(t[0]) != id(t[1]) || id(t[1]) != id(t[2])).count();
+    }
+    assert_eq!(mixed, 0);
 }
