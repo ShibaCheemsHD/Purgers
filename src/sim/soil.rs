@@ -437,6 +437,9 @@ impl WallProbe for Land<'_> {
     fn ground(&self, p: Vec3) -> f32 {
         self.props.floor(p, self.soil.at(p))
     }
+    fn what(&self, p: Vec3) -> u8 {
+        if p.y < self.soil.at(p) { super::voxel::mat::EARTH } else { self.props.what(p) }
+    }
 }
 
 impl Soil {

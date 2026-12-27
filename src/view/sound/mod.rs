@@ -78,7 +78,8 @@ struct Reel(Mutex<Mixer>, Vec<i16>);
 fn roll(mut reel: ResMut<Reel>, script: Res<super::prova::Script>) {
     let Reel(mix, tape) = &mut *reel;
     let mix = mix.get_mut().unwrap();
-    for _ in 0..RATE as usize / 60 {
+    // quanto dura un fotogramma di questo filmato
+    for _ in 0..RATE as usize / if super::prova::brisk() { 30 } else { 60 } {
         tape.extend(mix.frame().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
     }
     let (path, over) = script.reel();
@@ -191,11 +192,15 @@ pub struct Memory {
     took: HashMap<Cue, usize>,
     /// Quando è suonato l'ultimo su ogni filo: vedi `cue::line`.
     crowd: HashMap<u8, f32>,
+    /// Quando si è rotto l'ultimo ostacolo volando.
+    wreck: HashMap<Cue, f32>,
     /// L'ultima volta che gli angeli hanno cantato un elemento.
     sung: f32,
     /// L'ultimo colpo rimbalzato sul ferro.
     clang: f32,
     halo: bool,
+    /// L'ultimo battito d'ala sentito.
+    stroke: u32,
     fire: (f32, Vec3),
     hiss: f32,
     /// Quanto sta grattando la lama, dove, e quanto è grosso il rotolo.
@@ -229,6 +234,7 @@ pub fn play(
 
     let mut all: Vec<Say> = vec![];
     let wing = view.pending.iter().any(|e| matches!(e, Ev::Wing(_)));
+    let crash = view.pending.iter().any(|e| matches!(e, Ev::Crash { .. }));
     let pure = view.pending.iter().any(|e| matches!(e, Ev::Purified(_)));
     for e in &view.pending {
         match e {
@@ -262,6 +268,17 @@ pub fn play(
             Ev::Step(p, _) => all.push(at(Cue::Dirt, *p, 0.10).speed(1.5)),
             Ev::Hurt => all.push(here(Cue::Thud, 1.0).speed(0.8)),
             Ev::Wing(p) => all.push(at(Cue::Wing, *p + Vec3::Y, 1.0)),
+            Ev::Unfurl { at: p, .. } => all.push(at(Cue::Unfurl, *p + Vec3::Y, 0.8)),
+            // il colpo sulla materia lo dice già `Impact`: qui c'è ciò che cede tutto insieme
+            Ev::Smash { at: p, m, .. } => match matter::of(*m).kind {
+                Break::Tuft | Break::Pulp => all.push(at(Cue::Leaf, *p, 1.0)),
+                Break::Splinter => all.push(at(Cue::Splinter, *p, 0.65)),
+                _ => all.push(at(Cue::Crumble, *p, 0.9)),
+            },
+            Ev::Crash { at: p, .. } => {
+                all.push(at(Cue::Crumble, *p, 1.4).speed(0.85));
+                all.push(at(Cue::Meat, *p, 0.5));
+            }
             Ev::Purified(p) => all.push(at(Cue::Purify, *p + Vec3::Y, 1.6)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {
@@ -290,6 +307,11 @@ pub fn play(
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
+            // chi vola si avvita con le ali, non con una spada; e chi si pianta contro un muro non esplode
+            Ev::Sound(Snd::Whoosh, p, vol) if sim.players[0].fly.is_some() => {
+                all.push(at(Cue::Wing, *p, 1.3 * vol).speed(1.15))
+            }
+            Ev::Sound(Snd::Boom, ..) if crash => {}
             Ev::Sound(Snd::Bell, ..) if pure => {}
             Ev::Sound(s, p, vol) => {
                 let cue = match s {
@@ -339,6 +361,11 @@ pub fn play(
         all.push(here(Cue::HaloOpen, 1.0));
     }
     mem.halo = halo;
+    // ogni battito si sente, forte in partenza; a tutta velocità resta il vento
+    let (nth, hard) = look.soar.stroke();
+    if std::mem::replace(&mut mem.stroke, nth) != nth && me.fly.is_some() && hard > 0.15 {
+        all.push(here(Cue::Wing, 0.55 * hard));
+    }
     // nelle scene di prova si ascolta da dove si guarda
     let ear = look.view();
     let place = |p: Vec3| {
@@ -386,6 +413,14 @@ pub fn play(
             // che li prende: il primo si sente intero, gli altri stanno sotto
             roll = if line == 1 { late.clamp(0.25, 1.0).powf(0.3) } else { late.clamp(0.12, 1.0).sqrt() };
         }
+        if matches!(s.cue, Cue::Splinter | Cue::Crumble | Cue::Collapse) {
+            // volando se ne sfondano tre al secondo: interi diventano un rombo solo, e non si distingue più un albero
+            // dall'altro
+            let last = mem.wreck.insert(s.cue, now).unwrap_or(-9.0);
+            if sim.players[0].fly.is_some() {
+                roll *= ((now - last) / 0.8).clamp(0.15, 1.0);
+            }
+        }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
         let gain = cue::gain(s.cue) * s.vol * far * roll;
         if gain < 0.004 {
@@ -419,6 +454,9 @@ pub fn play(
     let press = if me.arm == Arm::Boiler && me.hp > 0.0 { me.kit.press } else { 0.0 };
     mem.hiss += (press - mem.hiss) * (6.0 * dt).min(1.0);
     hold(1, Cue::LoopHiss, 0.075 * mem.hiss * mem.hiss, 0.15, 0.75 + 0.55 * mem.hiss);
+    // il vento addosso: più si va forte più è pieno
+    let wind = look.soar.k * (0.25 + 0.75 * look.soar.rush);
+    hold(6, Cue::LoopWind, 0.40 * wind * wind, look.soar.bank * 0.4, 0.75 + 0.4 * look.soar.rush);
     // la lama gratta: più il rotolo è grosso, più è grave
     mem.scrape.0 = (mem.scrape.0 - 6.0 * dt).max(0.0);
     let (far, pan, _) = place(mem.scrape.1);

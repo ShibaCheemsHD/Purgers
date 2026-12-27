@@ -6,6 +6,7 @@
 //!
 //! Le zampe si piantano dove toccano e il corpo ci passa sopra: un osso spezzato diventa una zampa più corta,
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
+use super::climb::{self, Grip, Hold};
 use super::gait::{self, Ache, Step, dice, drift};
 use super::mind::{Mind, Mood, Order};
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
@@ -36,6 +37,14 @@ const WRENCH: f32 = 0.62;
 const COIL: f32 = 0.30;
 /// Quanto le punte entrano nel terreno.
 const SINK: f32 = 0.05 * SIZE;
+/// In parete va più piano che in piano.
+const UPHILL: f32 = 0.72;
+/// Con meno zampe di così non si tiene.
+const CLIMB: f32 = 0.60;
+/// Quanto più in alto di lui può stare chi raggiunge con un balzo da terra.
+const HIGH: f32 = 2.4;
+/// Velocità d'impatto oltre cui una caduta gli costa.
+const FALL: f32 = 9.0;
 const JAW: Vec3 = Vec3::new(0.0, -0.09 * SIZE, -0.20 * SIZE);
 
 /// Una zampa: dove si attacca, dove appoggia a riposo, quanto sono lunghi i due pezzi.
@@ -403,6 +412,9 @@ pub struct Flayed {
     since_reel: f32,
     pub y: f32,
     y_v: f32,
+    pub grip: Grip,
+    /// Dove attaccarsi per salire da chi sta in alto.
+    pub rung: Option<Vec3>,
     /// x rollio (positivo = alza il fianco destro), y beccheggio (positivo = alza il davanti).
     tilt: Vec2,
     tilt_v: Vec2,
@@ -490,6 +502,8 @@ impl Flayed {
             since_reel: 9.0,
             y: TALL,
             y_v: 0.0,
+            grip: Grip::default(),
+            rung: None,
             tilt: Vec2::ZERO,
             tilt_v: Vec2::ZERO,
             roll: 0.0,
@@ -549,7 +563,8 @@ impl Flayed {
         self.bits[b.id()].as_ref().map(|p| &p.body)
     }
     pub fn center(&self) -> Vec3 {
-        self.pos + Vec3::Y * self.y
+        let high = self.y.min(TALL);
+        self.pos + self.grip.n * (self.y - high) + self.grip.show * Vec3::Y * high
     }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0.0, -self.yaw.cos())
@@ -569,7 +584,7 @@ impl Flayed {
     pub(super) fn leaping(&self) -> bool {
         matches!(self.act, Act::Coil | Act::Leap { .. })
     }
-    fn airborne(&self) -> bool {
+    pub fn airborne(&self) -> bool {
         matches!(self.act, Act::Leap { .. } | Act::Toss(_))
     }
     fn set(&mut self, a: Act) {
@@ -629,7 +644,7 @@ impl Flayed {
         // ognuno sta un po' più largo o più stretto; una zampa che duole si tiene sotto il corpo
         let near = (0.45 + 0.55 * self.leg(k)) * (1.0 - 0.24 * self.ache.limb[k]) * (1.0 + 0.07 * self.trait_of(0));
         let hip = vec3(l.hip.x, 0.0, l.hip.z);
-        self.pos + Quat::from_rotation_y(self.yaw) * (hip + (l.rest - hip) * near)
+        self.pos + self.grip.lay * Quat::from_rotation_y(self.yaw) * (hip + (l.rest - hip) * near)
     }
 
     // ------------------------------------------------------------------ danni
@@ -1202,6 +1217,18 @@ impl Flayed {
             return;
         }
         self.bodies_mut().for_each(|b| b.prev = b.pose);
+        let wall = self.grip.wall();
+        if self.grip.on && (self.still > 0.0 || self.airborne() || wall && self.down()) {
+            self.let_go(walls);
+        } else if wall && (self.legs() < CLIMB || self.kb.length() > 2.0 || self.numb > 0.72) {
+            // colpito in parete non può barcollare: gli spuntoni si sfilano e viene giù
+            self.say(out, "Perde la presa e precipita");
+            out.ev.push(Ev::Sound(Snd::Crack, self.center(), 0.8));
+            let v = self.kb + self.grip.n * 2.2;
+            self.let_go(walls);
+            self.toss(v + Vec3::Y * 1.5, rng, out);
+        }
+        self.grip.settle(dt);
         if self.still > 0.0 {
             return self.stand_still(dt, walls);
         }
@@ -1218,9 +1245,16 @@ impl Flayed {
         let time = self.t + self.seed;
 
         // con un ordine la meta non è chi gioca, e non attacca
-        let order = self.order;
-        let to = flat(order.map_or(player, |o| o.go) - self.pos);
-        let dist = to.length();
+        // in parete non si gira attorno a nessuno: si sale
+        let order = self.order.filter(|_| !self.grip.on);
+        let rung = self.rung.filter(|_| order.is_none() && !self.grip.on);
+        let goal = order.map_or(rung.unwrap_or(player), |o| o.go);
+        let climbing = self.grip.wall();
+        let to = if self.grip.on { self.grip.steer(self.pos, goal) } else { flat(goal - self.pos) };
+        let dist = to.length().max(if rung.is_some() { 1.5 } else { 0.0 });
+        // quanto sta più in alto di lui chi gioca: da sotto un tetto non si morde nessuno
+        let rise = player.y - self.pos.y;
+        let level = !climbing && rung.is_none() && (-1.6..1.5).contains(&rise);
         let legs = self.legs();
         let fwd = self.forward();
         let blades = [self.leg(0), self.leg(1)];
@@ -1243,11 +1277,19 @@ impl Flayed {
                 }
             }
             Act::Run => {
+                let trapped = if self.grip.on { self.grip.trapped(self.pos, goal) } else { 0.0 };
                 if self.mode == Mode::Dummy {
                     self.set(Act::Idle);
+                } else if trapped > if climbing { 3.0 } else { 1.2 } {
+                    self.force(player, walls, out);
                 } else if order.is_some() {
                     gape = if top > 3.2 { 0.45 } else { 0.18 + 0.12 * (time * 2.3).sin().max(0.0) };
-                } else if dist < reach && self.cool <= 0.0 {
+                } else if climbing {
+                    gape = 0.35 + 0.15 * (time * 2.9).sin();
+                    if self.grip.done(self.pos, goal, walls) {
+                        self.spring(player, walls, out);
+                    }
+                } else if dist < reach && level && self.cool <= 0.0 {
                     let one = blades[0] > 0.0 && blades[1] > 0.0 && rng.f() < 0.55;
                     let s = match (blades[0] > 0.0, blades[1] > 0.0) {
                         (true, true) if one => rng.s().signum(),
@@ -1257,6 +1299,8 @@ impl Flayed {
                     };
                     self.set(Act::Raise(s));
                 } else if (3.2..5.6).contains(&dist)
+                    && rise < HIGH
+                    && (rung.is_none() || rise < 1.5)
                     && !self.queue
                     && legs > 0.8
                     && self.cool <= 0.0
@@ -1272,11 +1316,16 @@ impl Flayed {
                 gape = 0.15 + 0.6 * (self.t / COIL);
                 if self.t > COIL {
                     self.set(Act::Leap { hit: false });
-                    self.y_v = 4.4;
+                    // chi sta più in alto lo si raggiunge con un balzo più lungo
+                    self.y_v = if rise > 0.8 { (26.0 * (rise + 0.3)).sqrt() } else { 4.4 };
+                    let air = if rise > 0.8 { self.y_v / 13.0 + 0.15 } else { 0.62 };
                     // punta dove la preda sta andando, chi più chi meno: con una corazza pesante si schiva camminando di lato
                     // solo se il salto non indovina sempre
                     let to = to + self.prey.clamp_length_max(3.6) * 0.62 * (0.50 + 0.45 * (self.seed * 5.1).sin());
-                    self.vel = (to / 0.62).clamp_length_max(8.0);
+                    self.vel = (to / air).clamp_length_max(8.0);
+                    if self.grip.on {
+                        self.let_go(walls);
+                    }
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.6));
                 }
             }
@@ -1371,10 +1420,13 @@ impl Flayed {
         }
 
         pace *= 1.0 - self.numb;
+        if climbing {
+            pace *= UPHILL;
+        }
 
         // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
         let mut dir = to.normalize_or(fwd);
-        if dist > 2.5 && order.is_none_or(|o| o.pace > 3.2) {
+        if dist > 2.5 && !climbing && order.is_none_or(|o| o.pace > 3.2) {
             let a = ((self.seed * 7.3).sin() * 0.5 + (time * 0.9).sin() * 0.25) * (dist / 9.0).min(1.0);
             dir = Quat::from_rotation_y(a) * dir;
         }
@@ -1408,11 +1460,19 @@ impl Flayed {
         };
         self.vel += (want - self.vel) * damp(grip, dt);
         self.kb *= 1.0 - damp(6.0, dt);
-        self.pos += (self.vel + self.kb) * dt;
+        if self.grip.on {
+            self.crawl(dt, walls);
+        } else {
+            self.pos += (self.vel + self.kb) * dt;
+        }
 
         // muri: ci scivola lungo; se è fermo contro, gira al largo
         self.stuck = (self.stuck - 0.5 * dt).max(0.0);
-        if let Some((push, solid)) = walls.probe(self.pos, 0.55 * SIZE, 0.12, 1.1 * SIZE) {
+        let foot = self.pos + Vec3::Y * if self.airborne() { (self.y - TALL).max(0.0) } else { 0.0 };
+        let hit = if self.grip.on { None } else { walls.probe(foot, 0.55 * SIZE, 0.12, 1.1 * SIZE) };
+        if let Some((push, solid)) = hit
+            && !self.climbs(goal, foot, dir, flat(push), solid, walls)
+        {
             self.pos += push;
             self.stuck = (self.stuck + 1.5 * dt).min(3.0);
             let n = flat(push).normalize_or_zero();
@@ -1450,8 +1510,11 @@ impl Flayed {
             }
         }
 
-        let soil = walls.ground(self.pos);
-        super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+        if !self.grip.on {
+            self.perch(walls);
+            let soil = walls.ground(self.pos);
+            super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+        }
         let whole: [f32; 6] = std::array::from_fn(|k| self.leg(k));
         self.ache.heal(|k| whole[k], dt);
         self.settle(dt, rng, out);
@@ -1460,6 +1523,111 @@ impl Flayed {
         self.gape_v += ((gape - self.gape) * 160.0 - self.gape_v * 11.0) * dt;
         self.gape = (self.gape + self.gape_v * dt).clamp(-0.05, 1.1);
         self.place();
+    }
+
+    /// Un passo aggrappato alla superficie.
+    fn crawl(&mut self, dt: f32, walls: &dyn WallProbe) {
+        let step = (self.grip.lay * self.vel + self.kb) * dt;
+        match self.grip.crawl(&mut self.pos, step, 0.62 * SIZE, dt, walls) {
+            Hold::Kept => {}
+            Hold::Ground => {
+                self.vel = flat(self.grip.lay * self.vel);
+                self.grip.free(&mut self.yaw);
+            }
+            Hold::Lost => {
+                self.let_go(walls);
+                self.set(Act::Leap { hit: true });
+            }
+        }
+    }
+    /// Lascia la superficie: da qui in poi decide la gravità.
+    fn let_go(&mut self, walls: &dyn WallProbe) {
+        if !self.grip.on {
+            return;
+        }
+        let high = self.y.min(TALL);
+        let foot = self.pos + self.grip.n * (self.y - high);
+        if !self.airborne() {
+            self.vel = flat(self.grip.lay * self.vel);
+            self.y_v = self.y_v.min(0.0);
+        }
+        self.grip.free(&mut self.yaw);
+        self.pos = foot.with_y(walls.ground(foot));
+        self.y = foot.y - self.pos.y + high;
+    }
+    /// Contro una parete: ci pianta gli spuntoni, se è da quella parte che deve andare.
+    fn climbs(&mut self, goal: Vec3, foot: Vec3, dir: Vec3, push: Vec3, solid: usize, walls: &dyn WallProbe) -> bool {
+        let into = -push.normalize_or_zero();
+        let fly = matches!(self.act, Act::Leap { .. }) && self.y_v < 2.0;
+        if !(fly || self.act == Act::Run) || self.legs() < CLIMB || dir.dot(into) < 0.25 || !self.mind.aware() {
+            return false;
+        }
+        let rise = goal.y - foot.y;
+        let want = solid == 0 || rise > 1.2 || !fly && self.stuck > 1.1 && climb::worth(foot, into, rise, walls);
+        if !want {
+            return false;
+        }
+        if fly {
+            // al volo: si pianta dove ha sbattuto
+            if !self.grip.grab(foot + Vec3::Y * 0.5 * SIZE, 0.62 * SIZE, &mut self.yaw, walls) {
+                return false;
+            }
+            (self.pos, self.y, self.y_v, self.vel) = (foot + Vec3::Y * 0.5 * SIZE, TALL * 0.8, 0.0, Vec3::ZERO);
+            self.set(Act::Run);
+        } else if solid == 0 {
+            self.grip.start();
+        } else {
+            self.grip.lean(into);
+        }
+        (self.stuck, self.detour.1) = (0.0, 0.0);
+        true
+    }
+    /// Cadendo trova sotto qualcosa che non è il terreno: ci atterra.
+    fn perch(&mut self, walls: &dyn WallProbe) {
+        if !self.airborne() || self.y_v >= 0.0 || self.y < 1.2 * TALL {
+            return;
+        }
+        let foot = self.pos + Vec3::Y * (self.y - 0.8 * TALL);
+        if walls.what(foot) == 0 {
+            return;
+        }
+        if let Some(p) = (0..10).map(|k| foot + Vec3::Y * 0.08 * k as f32).find(|p| walls.what(*p) == 0) {
+            self.y -= p.y - self.pos.y;
+            self.pos = p;
+            self.grip.start();
+        }
+    }
+    /// Da qui non si sale più: se sopra c'è aria ci salta, se c'è un soffitto lo apre a colpi di lama.
+    fn force(&mut self, player: Vec3, walls: &dyn WallProbe, out: &mut Out) {
+        let n = self.grip.n;
+        let d = player - self.pos;
+        let high = d.y.min(3.6) + 0.4;
+        if n.y > 0.3 && climb::sky(self.pos + n * 0.4, high, walls) > high - 0.3 {
+            self.let_go(walls);
+            self.y_v = (26.0 * high).sqrt();
+            self.vel = flat(d) / (self.y_v / 13.0 + 0.15);
+            self.set(Act::Leap { hit: false });
+            out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.5));
+            return;
+        }
+        let dir = if n.y < -0.4 { -n } else { Vec3::Y };
+        let up = climb::sky(self.pos + n * 0.4, 2.0, walls);
+        out.smash.push((self.pos + n * 0.4 + dir * (up + 0.3), dir, 5.0));
+        out.ev.push(Ev::Sound(Snd::Crack, self.pos, 0.8));
+        self.sway.vel += self.grip.lay.inverse() * dir * 3.0;
+        self.grip.retry(if self.grip.wall() { 1.5 } else { 0.5 });
+    }
+    /// Si stacca dalla parete e si butta su chi sta sotto.
+    fn spring(&mut self, player: Vec3, walls: &dyn WallProbe, out: &mut Out) {
+        let d = flat(player - self.pos);
+        let away = flat(self.grip.n).normalize_or(Vec3::X);
+        self.let_go(walls);
+        let fall = (2.0 * self.y.max(0.3) / 13.0).sqrt() + 0.25;
+        self.vel = (d / fall).clamp_length_max(6.5) + away * 1.2;
+        self.yaw = (-d.x).atan2(-d.z);
+        self.set(Act::Leap { hit: false });
+        self.y_v = 2.4;
+        out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.5));
     }
 
     /// Quanto è allo stremo: 0 fino a poco più di metà riserva, 1 quando sta per cedere.
@@ -1553,6 +1721,15 @@ impl Flayed {
                 self.y = floor;
                 self.y_v = 0.0;
                 out.ev.push(Ev::Thud(self.pos, hard));
+                if hard > FALL {
+                    // da una parete alta la caduta la paga
+                    self.pool -= 0.055 * (hard - FALL);
+                    self.sway.vel.y -= hard * 0.2;
+                    self.shed(Vec3::Y, 1.0, Way::Pierce, rng, out);
+                    if !self.alive {
+                        return;
+                    }
+                }
                 out.ev.push(Ev::Sound(Snd::Thud, self.pos, (hard / 6.0).min(1.0)));
                 match self.act {
                     Act::Toss(_) if wrap(self.roll).abs() > 1.4 => {
@@ -1587,10 +1764,11 @@ impl Flayed {
         self.phase = (self.phase + rate * dt).fract();
         let rate = if speed > 0.4 { rate } else { 0.0 };
         let time = self.t + self.seed * 3.0;
+        let climbing = self.grip.wall();
         let root = Pose::from_parts(self.center(), self.spin());
         let (id, nth, whet) = (self.id, self.nth, self.whet());
         let lifted = self.feet.iter().filter(|f| f.up).count();
-        let lead = self.vel * (0.25 / rate.max(1.3));
+        let lead = self.grip.lay * self.vel * (0.25 / rate.max(1.3));
         for k in 0..6 {
             let l = limb(k);
             let rest = self.rest(k);
@@ -1614,12 +1792,14 @@ impl Flayed {
                     let far = self.pos
                         + (self.forward() * (1.62 + 0.08 * d(0)) + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1)))
                             * SIZE;
-                    Some((vec3(far.x, walls.ground(far) + 0.02, far.z), 42.0))
+                    let at = if self.grip.on { self.grip.land(far, 0.8 * SIZE, walls) } else { far.with_y(walls.ground(far)) };
+                    Some((at + Vec3::Y * 0.02, 42.0))
                 }
                 // resta piantata dov'è entrata, finché non la strappa
                 Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < WRENCH - 0.08 => {
                     let at = self.feet[k].at;
-                    Some((vec3(at.x, walls.ground(at) - 0.10 * SIZE, at.z), 20.0))
+                    let at = if self.grip.on { self.grip.land(at, 0.8 * SIZE, walls) } else { at.with_y(walls.ground(at)) };
+                    Some((at - Vec3::Y * 0.10 * SIZE, 20.0))
                 }
                 // a ogni salto le zampe si raccolgono in un altro modo
                 Act::Leap { .. } => {
@@ -1649,7 +1829,8 @@ impl Flayed {
                 _ => None,
             };
             let turn = (self.phase - l.beat).rem_euclid(1.0) < 0.5;
-            let away = flat(self.feet[k].at - rest).length() / (0.62 * SIZE);
+            let gap = self.grip.lay.inverse() * (self.feet[k].at - rest);
+            let away = flat(gap).length() / (0.62 * SIZE);
             let foot = &mut self.feet[k];
             if let Some((p, pull)) = free {
                 foot.at += (p - foot.at) * damp(pull, dt);
@@ -1661,7 +1842,9 @@ impl Flayed {
             // fuori turno si alza solo se ne restano abbastanza a terra
             let off = if lifted < 4 { away } else { away.min(0.9) };
             let air = foot.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
-            let stray = Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
+            let stray = self.grip.lay
+                * Quat::from_rotation_y(self.yaw)
+                * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
             if let Some(u) = air {
                 if !foot.up {
                     foot.up = true;
@@ -1670,18 +1853,39 @@ impl Flayed {
                 // scatto: quasi tutto il movimento nella prima metà
                 let e = 1.0 - (1.0 - u).powi(3);
                 let lift = if is_blade(k) { 0.34 } else { 0.24 } * SIZE * foot.step.lift;
-                foot.at = foot.from.lerp(rest + lead + stray, e);
-                foot.at.y = foot.from.y + (walls.ground(foot.at) - foot.from.y) * e + (u * PI).sin() * lift;
+                let up = (u * PI).sin() * lift;
+                if self.grip.on {
+                    // la zampa cerca la parete dove si poserà, e ci arriva dall'alto
+                    let to = self.grip.land(rest + lead + stray, 0.8 * SIZE, walls);
+                    foot.at = foot.from.lerp(to, e) + self.grip.n * up;
+                } else {
+                    foot.at = foot.from.lerp(rest + lead + stray, e);
+                    foot.at.y = foot.from.y + (walls.ground(foot.at) - foot.from.y) * e + up;
+                }
             } else {
                 if foot.up {
                     foot.up = false;
                     if speed > 1.0 && is_blade(k) && foot.left > 0.3 * SIZE {
                         out.ev.push(Ev::Step(foot.at, 0.35));
                     }
+                    if climbing && foot.left > 0.3 * SIZE {
+                        // lo spuntone entra: saltano schegge di ciò che scala
+                        let m = walls.what(foot.at - self.grip.n * 0.12);
+                        if m != 0 {
+                            let chip = |j: u32| foot.at + self.grip.lay * vec3(dice(id, k, nth, 40 + j), 0.6, dice(id, k, nth, 50 + j)) * 0.09;
+                            let cells = (0..3).map(|j| (chip(j), m)).collect();
+                            out.ev.push(Ev::Voxels { cells, size: VOX, dir: self.grip.n, force: 1.4 });
+                        }
+                    }
                 }
                 // una zampa che fa male, da fermo, sta appena sollevata
                 let tuck = if speed < 0.4 { (pain - 0.35).max(0.0) * 0.30 * SIZE } else { 0.0 };
-                foot.at.y += (walls.ground(foot.at) - SINK + tuck - foot.at.y) * damp(30.0, dt);
+                if self.grip.on {
+                    let to = self.grip.land(foot.at, 0.8 * SIZE, walls) + self.grip.n * (tuck - SINK * 1.6);
+                    foot.at += (to - foot.at) * damp(30.0, dt);
+                } else {
+                    foot.at.y += (walls.ground(foot.at) - SINK + tuck - foot.at.y) * damp(30.0, dt);
+                }
             }
         }
     }
@@ -1689,7 +1893,8 @@ impl Flayed {
     fn spin(&self) -> Quat {
         // tranquillo gira il muso di qua e di là; ferito si torce via dal colpo
         let look = if self.calm() { 0.22 * drift((self.t + self.seed) * 0.8, 11.0) } else { 0.0 };
-        Quat::from_rotation_y(self.yaw + self.twist.x + look + 0.16 * self.ache.side.x)
+        self.grip.show
+            * Quat::from_rotation_y(self.yaw + self.twist.x + look + 0.16 * self.ache.side.x)
             * Quat::from_rotation_z(self.tilt.x + self.roll)
             * Quat::from_rotation_x(self.tilt.y)
     }

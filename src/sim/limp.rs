@@ -141,6 +141,7 @@ impl World {
         if p.limp.is_some() || p.drop || p.leap.is_some() {
             return;
         }
+        p.fly = None;
         let bones = stance(p);
         let lead = push.clamp_length_max(9.0);
         let vel = p.vel.clamp_length_max(13.0);

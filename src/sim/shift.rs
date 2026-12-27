@@ -448,7 +448,7 @@ impl World {
         });
         // la prima ricerca delle strade guarda tutta la zona: meglio qui che al primo passo
         let start = w.soil.on(vec3(zone_land.x, 0.0, zone_land.y));
-        w.paths.update([start].into_iter(), &w.props, 0);
+        w.paths.update([start].into_iter(), 1, &w.props, 0);
         (!quit()).then_some(w)
     }
 
@@ -559,6 +559,7 @@ impl World {
                 p.pos.y += HIGH;
                 (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);
                 (p.hp, p.drop, p.grounded, p.since_hurt) = (100.0, true, false, 99.0);
+                p.fly = None;
                 // il ricambio arriva con le scorte piene
                 p.kit = Kit::default();
                 p.kit.endless = false;

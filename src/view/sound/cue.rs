@@ -15,7 +15,6 @@ pub enum Cue {
     Heave,
     Wing,
     /// Le ali che si spalancano per volare.
-    #[allow(dead_code, reason = "la usa il volo")]
     Unfurl,
     // ciò che viene colpito
     Flesh,
@@ -83,7 +82,6 @@ pub enum Cue {
     /// La lama che spinge lo sporco.
     LoopScrape,
     /// Il vento addosso a chi vola.
-    #[allow(dead_code, reason = "la usa il volo")]
     LoopWind,
 }
 
