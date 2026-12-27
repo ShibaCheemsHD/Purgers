@@ -849,7 +849,7 @@ pub fn update(
         weapon(&mut c, p, &look, &b, &opts);
         station(&mut c, sim);
         streak(&mut c, sim, p, &b);
-        rounds(&mut c, p, &mut b, dt);
+        rounds(&mut c, sim, p, &mut b, dt);
         cross(&mut c, p, &look, &b, &opts);
     }
     goals(&mut c, sim, &flow, p);
@@ -1061,7 +1061,7 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
     });
 }
 
-fn rounds(c: &mut Canvas, p: &Player, b: &mut Brief, dt: f32) {
+fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
     let h = &p.halo;
     let open = h.open.is_some();
     let no = b.empty.1 > 0.0;
@@ -1107,6 +1107,7 @@ fn rounds(c: &mut Canvas, p: &Player, b: &mut Brief, dt: f32) {
     let (say, tone) = match () {
         _ if no && h.wait[b.empty.0] > 0.0 => ("ANCORA IN RICARICA".into(), ALARM),
         _ if no && h.grace < h.cost(b.empty.0) => ("GRAZIA INSUFFICIENTE".into(), ALARM),
+        _ if no && h.deck.0[b.empty.0] == Wonder::Lazarus => ("SERVONO PIÙ RESTI".into(), ALARM),
         _ if no => ("LÌ NON SI PUÒ".into(), ALARM),
         _ if p.leap.is_some_and(|l| l.aloft().is_some()) => {
             let left = p.leap.and_then(|l| l.aloft()).unwrap_or(0.0);
@@ -1114,6 +1115,10 @@ fn rounds(c: &mut Canvas, p: &Player, b: &mut Brief, dt: f32) {
         }
         _ if !open => (String::new(), BONE),
         _ if h.wait[k] > 0.0 => (format!("{}  TRA {:.0} S", h.chosen().card().name, h.wait[k].ceil()), COLD),
+        _ if h.chosen() == Wonder::Lazarus && h.ready(k) => match sim.muster(0) {
+            Some((_, tall)) => (format!("SOLDATO DI {:.1} METRI  {:.0}", tall, h.cost(k)).replace('.', ","), BONE),
+            None => ("PASSA SUI RESTI DEI NEMICI".into(), LAMP),
+        },
         _ => (format!("{}  {:.0}", h.chosen().card().name, h.cost(k)), if h.ready(k) { BONE } else { ALARM }),
     };
     c.say(Tag::Beat, say, tone);

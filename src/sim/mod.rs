@@ -5,6 +5,7 @@
 pub mod arms;
 pub mod bot;
 pub mod chariot;
+pub mod lazarus;
 pub mod deck;
 pub mod depot;
 pub mod flayed;
@@ -287,6 +288,7 @@ pub enum Ev {
     Star(star::Sign),
     Organ(organ::Sign),
     Chariot(chariot::Sign),
+    Lazarus(lazarus::Sign),
 }
 
 /// Come un colpo lascia il corpo che uccide.
@@ -576,6 +578,7 @@ pub struct World {
     pub stars: Vec<star::Star>,
     pub organs: Vec<organ::Organ>,
     pub chariots: Vec<chariot::Chariot>,
+    pub soldiers: Vec<lazarus::Soldier>,
     /// Colture, erba e sottobosco.
     pub meadow: meadow::Meadow,
     pub soil: Soil,
@@ -703,6 +706,7 @@ impl World {
             stars: vec![],
             organs: vec![],
             chariots: vec![],
+            soldiers: vec![],
             meadow: Default::default(),
             shells: Default::default(),
             soil: Soil::default(),
@@ -975,6 +979,7 @@ impl World {
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
             .chain(self.stars.iter().map(|s| &s.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
+            .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
             .chain(self.organs.iter().filter(|o| o.held()).map(|o| &o.case))
             .chain(self.organs.iter().flat_map(|o| &o.rockets).map(|r| &r.body))
     }
@@ -1011,6 +1016,7 @@ impl World {
         self.run_stars(&mut out);
         self.run_organs(&mut out);
         self.run_chariots(&mut out);
+        self.run_soldiers(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);

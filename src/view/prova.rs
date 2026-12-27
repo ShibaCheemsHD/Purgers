@@ -365,6 +365,7 @@ pub fn from_args() -> Option<Script> {
         // un miracolo, scelto con `--nido n`: l'aureola che si stringe, il lancio, ciò che resta
         // la Mano in una zona vera: da chi la chiama, poi di fianco
         "miracolare" => vec![70, 120, 175, 300, 345, 395, 460, 530, 560, 590, 620, 665, 725, 800, 900, 990, 1010, 1060],
+        "lazzaro" | "lazzarolato" => vec![30, 70, 100, 140, 168, 185, 200, 215, 235, 330, 360, 372, 384, 396, 408, 420, 440, 480],
         "carro" | "carrolato" => vec![44, 54, 64, 72, 80, 88, 96, 104, 112, 120, 130, 140, 150, 170, 200],
         "organo" | "organolato" => vec![50, 62, 75, 88, 92, 98, 104, 110, 116, 122, 130, 140, 150, 170, 200],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
@@ -450,7 +451,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "miracolare" => {
+                "miracolare" | "lazzaro" | "lazzarolato" => {
                     // un prato aperto e piatto: davanti a chi lancia non c'è niente per 34 metri
                     let mut sim = Sim::shift(zone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
                     let all: Vec<Vec3> = sim.props.iter().map(|q| q.body.pose.translation).collect();
@@ -1475,6 +1476,60 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             halo = matches!(f, 40 | 230 | 425 | 450 | 700);
             fire = matches!(f, 135 | 310 | 360 | 410 | 640 | 745 | 960);
             turns = matches!(f, 245 | 485 | 715) as i8;
+        }
+        // i resti si illuminano sotto il mirino, si alza il soldato e gli arriva addosso l'orda
+        "lazzaro" | "lazzarolato" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let (back, beside) = (yaw + std::f32::consts::PI, s.name.ends_with("lato"));
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            let p = &mut v.sim.players[0];
+            (p.hp, p.halo.grace) = (100.0, 100.0);
+            // con --nido si decide quanti morti: da uno a tanti
+            let dead = [9, 1, 4][nest().min(2)];
+            if f == 2 {
+                opts.deck = Deck([Wonder::Lazarus, Wonder::Wall, Wonder::Swap, Wonder::Dive]);
+                for k in 0..dead {
+                    let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
+                    let p = on(&v, a * 9.0, 8.0 + b * 6.0);
+                    v.sim.spawn_flayed(p, back, Mode::Dummy);
+                    let p = on(&v, b * 9.0 - 4.5, 7.5 - a * 5.0);
+                    v.sim.spawn_flea(p, back, Mode::Dummy);
+                }
+            }
+            if f == 8 {
+                let mid = on(&v, 0.0, 9.0);
+                v.sim.cull(mid, 14.0);
+            }
+            if f == 210 {
+                for k in 0..110 {
+                    let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
+                    let p = on(&v, a * 40.0, 30.0 + b * 24.0);
+                    if k % 5 == 0 {
+                        v.sim.spawn_flayed(p, back, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(p, back, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            let stops = [(0, 0.0, 14.0), (60, -5.5, 9.0), (90, 5.5, 7.5), (120, 5.0, 11.5), (150, -5.0, 11.5), (175, 0.0, 14.0), (230, 0.0, 20.0)];
+            let k = stops.iter().rposition(|s| s.0 <= f).unwrap_or(0);
+            let (a, b) = (stops[k], stops[(k + 1).min(stops.len() - 1)]);
+            let u = ((f - a.0) as f32 / (b.0 - a.0).max(1) as f32).min(1.0);
+            target = on(&v, a.1 + (b.1 - a.1) * u, a.2 + (b.2 - a.2) * u);
+            arm = Arm::Boiler;
+            (halo, fire) = (f == 40 || f == 200, f == 170);
+            if let Some(s) = v.sim.soldiers.first() {
+                if f > 230 {
+                    target = s.center();
+                }
+                if beside {
+                    let mid = s.pos + turn * vec3(-1.9 * s.h, 0.55 * s.h, -0.9 * s.h);
+                    l.fixed = Some((Transform::from_translation(mid).looking_at(s.center(), Vec3::Y), 1.0));
+                }
+            }
         }
         "mano" | "manolato" | "stella" | "stellalato" | "organo" | "organolato" | "carro" | "carrolato" => {
             static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();

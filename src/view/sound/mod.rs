@@ -264,6 +264,7 @@ pub fn play(
             Ev::Star(s) => star(s, &mut all),
             Ev::Organ(s) => organ(s, &mut all),
             Ev::Chariot(s) => chariot(s, &mut all),
+            Ev::Lazarus(s) => lazarus(s, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
@@ -488,6 +489,29 @@ fn chariot(s: &crate::sim::chariot::Sign, all: &mut Vec<Say>) {
         Sign::Leave { at: p, .. } => {
             all.push(at(Cue::Swish, p, 1.4).speed(0.4));
             all.push(at(Cue::Thud, p, 1.0));
+        }
+    }
+}
+fn lazarus(s: &crate::sim::lazarus::Sign, all: &mut Vec<Say>) {
+    use crate::sim::lazarus::Sign;
+    // più è alto più è grave
+    let deep = |h: f32| 1.25 - 0.16 * h;
+    match *s {
+        Sign::Call { at: p, h } => {
+            all.push(at(Cue::Pulse, p, 1.2).speed(0.8));
+            all.push(at(Cue::Groan, p, 1.1).speed(0.7 * deep(h)));
+        }
+        Sign::Join { at: p } => all.push(at(Cue::Flesh, p, 0.6).speed(0.9)),
+        Sign::Up { at: p, h } => {
+            all.push(at(Cue::HaloFull, p, 1.2).speed(0.5));
+            all.push(at(Cue::Slam, p, 1.0).speed(deep(h)));
+        }
+        Sign::Step { at: p, h } => all.push(at(Cue::Thud, p, 0.25 + 0.15 * h).speed(deep(h))),
+        Sign::Swing { at: p, h } => all.push(at(Cue::Swish, p, 1.2).speed(0.8 * deep(h))),
+        Sign::Slam { at: p, r } => all.push(at(Cue::Slam, p, 0.7 + 0.3 * r).speed(1.1 - 0.2 * r)),
+        Sign::Fall { at: p, h } => {
+            all.push(at(Cue::Collapse, p, 1.0).speed(deep(h)));
+            all.push(at(Cue::Flesh, p, 1.2).speed(0.6));
         }
     }
 }

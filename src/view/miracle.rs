@@ -405,7 +405,7 @@ impl Canvas<'_> {
             }
         }
         match (w.card().make, w.card().print) {
-            (Make::Cast(..) | Make::Curse(_), _) => {}
+            (Make::Cast(..) | Make::Curse(_) | Make::Lazarus, _) => {}
             // su, e da lì si sceglie
             (Make::Dive, _) => {
                 self.circle(p, me, 0.9, 0.04);
@@ -422,6 +422,13 @@ impl Canvas<'_> {
             }
             _ => self.target(p, at, 1.0),
         }
+    }
+    /// Dove si alzerà il soldato, e quanto alto: un cerchio ai piedi e l'aureola sopra la testa.
+    fn stature(&mut self, at: Vec3, tall: f32, ready: bool) {
+        let p = Paint::Sight(if ready { Hue::Pale } else { Hue::Grey });
+        self.circle(p, at, 0.26 * tall, 0.04);
+        self.ring(p, at + Vec3::Y * tall, Vec3::X, Vec3::Z, 0.13 * tall, 0.035, 0.0);
+        self.rod(p, at + Vec3::Y * 0.3, at + Vec3::Y * (tall - 0.2), 0.02);
     }
     /// Il bersaglio a terra: il bordo di ciò che verrà colpito, e il centro.
     fn target(&mut self, p: Paint, at: Vec3, r: f32) {
@@ -1034,6 +1041,11 @@ pub fn update(
         let me = p.prev.lerp(p.pos, view.alpha);
         if let Some((at, prey)) = sim.mark(0, w, ray.0, ray.1) {
             c.aim(w, &sim.preview(w.card().make, me, at), me, at, h.ready(h.pick));
+            if w == Wonder::Lazarus
+                && let Some((at, tall)) = sim.muster(0)
+            {
+                c.stature(at, tall, h.ready(h.pick));
+            }
             if let Some(f) = prey.and_then(|id| sim.foes().into_iter().find(|f| f.id == id)) {
                 // chi è nel mirino: il miracolo gli andrà dietro
                 let turn = Quat::from_rotation_x(0.5) * Quat::from_rotation_y(now * 2.0);

@@ -154,7 +154,7 @@ impl Plague {
 }
 
 /// L'aureola: porta i quattro miracoli, e li lancia.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Halo {
     pub deck: Deck,
     /// Quanta Grazia resta, da 0 a `GRACE`.
@@ -167,6 +167,8 @@ pub struct Halo {
     pub pick: usize,
     /// L'ultimo lancio: quale posto, da quanto.
     pub last: Option<(usize, f32)>,
+    /// I resti che Lazzaro ha raccolto finora: gli `id` dei pezzi.
+    pub heap: Vec<u32>,
     /// I due clic al passo prima.
     keys: [bool; 2],
     /// Il clic che ha lanciato non deve anche sparare: vale finché non si lascia.
@@ -175,7 +177,7 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (wait, keys) = ([0.0; SEATS], [false; 2]);
-        Halo { deck: Deck::default(), grace: GRACE, wait, open: None, pick: 0, last: None, keys, mute: false }
+        Halo { deck: Deck::default(), grace: GRACE, wait, open: None, pick: 0, last: None, heap: vec![], keys, mute: false }
     }
 }
 impl Halo {
@@ -558,6 +560,8 @@ enum Who {
     Flea(usize),
     Otre(usize),
     Hoarder(usize),
+    /// Il soldato di Lazzaro: i nemici lo attaccano, i miracoli non lo vedono.
+    Soldier(usize),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Foe {
@@ -717,7 +721,17 @@ impl World {
             Who::Flea(i) => self.fleas[i].die(dir, force.max(2.0), r, out),
             Who::Otre(i) => self.otri[i].smite(by * 3.0, dir, force, r, out),
             Who::Hoarder(i) => self.hoard[i].smite(by * 0.3, dir, force, r, out),
+            Who::Soldier(_) => {}
         }
+    }
+    /// Ammazza adesso chi sta entro `r` metri: serve a scene e prove che cominciano a cose fatte.
+    pub fn cull(&mut self, at: Vec3, r: f32) {
+        let mut out = Out::default();
+        for f in self.foes().into_iter().filter(|f| f.at.distance(at) < r) {
+            self.harm(f, 3.0, flat(f.at - at).normalize_or(Vec3::X), 2.0, &mut out);
+        }
+        self.queue.extend(out.groups);
+        self.ev.append(&mut out.ev);
     }
     pub(super) fn fling(&mut self, foe: Foe, v: Vec3, out: &mut Out) {
         let r = &mut self.rng;
@@ -728,6 +742,7 @@ impl World {
             Who::Flea(_) => {}
             Who::Otre(i) => self.otri[i].vel += v,
             Who::Hoarder(i) => self.hoard[i].shove(v * 0.6),
+            Who::Soldier(_) => {}
         }
     }
     fn ignite(&mut self, foe: Foe, out: &mut Out) {
@@ -737,6 +752,7 @@ impl World {
             // il fuoco e il sale lo fanno scoppiare subito: è solo pelle
             Who::Otre(i) => self.otri[i].die(Vec3::Y, 2.0, &mut self.rng, out),
             Who::Hoarder(i) => self.hoard[i].light(),
+            Who::Soldier(_) => return,
         }
         self.miracles.marks.entry(foe.id).or_default().burn = 2.2;
     }
@@ -746,6 +762,7 @@ impl World {
             Who::Flea(i) => self.fleas[i].petrify(secs),
             Who::Otre(i) => self.otri[i].pool = 0.01,
             Who::Hoarder(i) => self.hoard[i].petrify(secs),
+            Who::Soldier(_) => return,
         }
         let m = self.miracles.marks.entry(foe.id).or_default();
         (m.state, m.burn) = (Some((Element::Salt, secs)), 0.0);
@@ -782,6 +799,12 @@ impl World {
             }
         } else if inp.halo && !leaping {
             h.open = Some(0.0);
+        }
+        let h = &mut self.players[i].halo;
+        if h.open.is_some() && h.deck.0[h.pick].card().make == Make::Lazarus {
+            self.glean(i, inp.ray_o, inp.ray_d);
+        } else {
+            h.heap.clear();
         }
         let both = [self.aloft(i, fire, &inp, out), self.play_organ(i, &inp, out), self.players[i].halo.busy()];
         if both.contains(&true) {
@@ -825,7 +848,7 @@ impl World {
             Make::Star => self.call_star(i, at),
             Make::Organ => self.call_organ(i),
             Make::Chariot => self.call_chariot(i, at),
-            Make::Lazarus => false,
+            Make::Lazarus => self.call_lazarus(i),
         });
         if !done {
             // si resta nel lancio: si può scegliere altro o spostare la mira
@@ -1216,7 +1239,7 @@ impl World {
     fn pool_of(&self, f: Foe) -> f32 {
         match f.who {
             Who::Flayed(i) => self.pack[i].pool,
-            Who::Flea(_) | Who::Otre(_) => 1.0,
+            Who::Flea(_) | Who::Otre(_) | Who::Soldier(_) => 1.0,
             Who::Hoarder(i) => self.hoard[i].pool,
         }
     }
@@ -1630,16 +1653,23 @@ impl World {
         }
     }
 
-    /// Chi ha la Zizzania ce l'ha coi suoi: chi è il più vicino, e dov'è.
+    /// Con chi ce l'ha, se non con chi gioca. Chi ha la Zizzania ce l'ha coi suoi; gli altri col soldato di Lazzaro,
+    /// quando gli sta più vicino di chiunque giochi.
     pub(super) fn rival(&self, id: u32, at: Vec3) -> Option<Foe> {
-        if self.miracles.marks.is_empty() || self.miracles.marks.get(&id).is_none_or(|m| m.tares <= 0.0) {
-            return None;
+        if self.miracles.marks.get(&id).is_none_or(|m| m.tares <= 0.0) {
+            let (i, s) = self.soldiers.iter().enumerate().find(|(_, s)| s.standing() && s.pos.distance(at) < 7.0 + s.h)?;
+            let me = self.players[self.nearest(at)].pos;
+            return (s.pos.distance(at) < me.distance(at)).then(|| Foe { id: 0, who: Who::Soldier(i), at: s.pos, r: s.h * 0.2 });
         }
         self.close(at, 30.0, id).into_iter().min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)))
     }
     /// Le ferite che avrebbe fatto a chi gioca le prende un altro nemico.
     pub(super) fn betray(&mut self, who: Foe, out: &mut Out) {
         for (push, dmg) in std::mem::take(&mut out.hurt) {
+            if let Who::Soldier(i) = who.who {
+                self.soldiers[i].wound(dmg);
+                continue;
+            }
             let Some(f) = self.foe(who.id) else { return };
             self.sign(Sign::Plague { a: f.at, b: f.at, what: Plague::Tares }, out);
             self.harm(f, dmg * 0.045, push.normalize_or(Vec3::Y), 3.4, out);

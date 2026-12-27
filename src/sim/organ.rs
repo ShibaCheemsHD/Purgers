@@ -164,8 +164,15 @@ impl World {
         let at = self.sight(i, inp.ray_o, inp.ray_d).map_or(self.soil.on(far), |s| s.0);
         // ognuno il suo: prima chi è più vicino al mirino e non ha già un razzo addosso
         let taken: Vec<u32> = o.rockets.iter().filter(|r| r.k < k).filter_map(|r| r.prey).collect();
-        let near = self.foes().into_iter().filter(|f| f.at.distance(at) < SEEK && !taken.contains(&f.id));
-        let prey = near.min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)));
+        // vale tutta la linea dello sguardo: chi mira appena sopra le teste non deve tirare al prato dietro
+        let eye = self.players[i].pos + Vec3::Y * 1.6;
+        let line = at - eye;
+        let off = |p: Vec3| {
+            let u = ((p - eye).dot(line) / line.length_squared().max(1.0)).clamp(0.12, 1.0);
+            p.distance(eye + line * u)
+        };
+        let near = self.foes().into_iter().filter(|f| off(f.at) < SEEK && !taken.contains(&f.id));
+        let prey = near.min_by(|a, b| off(a.at).total_cmp(&off(b.at)));
         let a = k as f32 * 2.4;
         let spot = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.5 * (k as f32).sqrt());
         let o = &mut self.organs[n];

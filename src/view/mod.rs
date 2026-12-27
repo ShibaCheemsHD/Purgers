@@ -93,8 +93,16 @@ fn warm() -> Vec<Body> {
     let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
     let hand = crate::sim::hand::grids().iter().cloned().zip(300..);
-    samples().into_iter().chain(throats.chain(hand).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
+    samples().into_iter().chain(throats.chain(hand).chain(soldier).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
+impl View {
+    /// Gli oggetti che disegnano il pezzo `id`.
+    pub fn surfaces(&self, id: u32) -> impl Iterator<Item = Entity> + '_ {
+        self.shown.get(&id).into_iter().flat_map(|s| s.parts.values().map(|p| p.e))
+    }
+}
+
 struct Shown {
     root: Entity,
     /// Superfici per blocco e tipo: opaca o vetro.
@@ -337,7 +345,7 @@ impl Plugin for ViewPlugin {
                 (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::chariot, burst::weave).chain(),
-                style::outline,
+                (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
             )

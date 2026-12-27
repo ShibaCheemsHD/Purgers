@@ -651,6 +651,7 @@ pub fn spawn(
             Ev::Star(s) => star(&mut spray, &mut look, s),
             Ev::Organ(s) => organ(&mut spray, &mut look, s),
             Ev::Chariot(s) => chariot(&mut spray, &mut look, s),
+            Ev::Lazarus(s) => lazarus(&mut spray, &mut look, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
@@ -809,6 +810,53 @@ fn chariot(spray: &mut Spray, look: &mut Look, s: &crate::sim::chariot::Sign) {
         spray.c.fire(at + Vec3::Y * 0.6, v, size, life, fire());
     }
     look.shake_at(at, 1.2 * big);
+}
+
+/// Lazzaro: carne che si chiude con uno schiocco, passi pesanti, e alla fine tutto torna a terra.
+fn lazarus(spray: &mut Spray, look: &mut Look, s: &crate::sim::lazarus::Sign) {
+    use crate::sim::lazarus::Sign;
+    let gold = vec4(5.0, 3.4, 1.5, 1.0);
+    let blood = vec4(0.42, 0.02, 0.03, 1.0);
+    let up = Vec3::Y;
+    match *s {
+        Sign::Call { at, h } => {
+            spray.light(at + up, Color::srgb(1.0, 0.86, 0.62), 1_500_000.0 * h, 0.5);
+            spray.c.embers(at, 0.5 * h, 40, 3.0, gold);
+        }
+        Sign::Join { at } => {
+            spray.c.blood(at, up, 7, 3.0, blood);
+            spray.c.star(at, 0.35, 0.06, gold);
+        }
+        Sign::Up { at, h } => {
+            spray.light(at + up * h * 0.7, Color::srgb(1.0, 0.86, 0.60), 3_000_000.0 * h, 0.35);
+            spray.c.star(at + up * h * 0.95, 0.5 * h, 0.14, gold);
+            spray.c.ring(at + up * 0.2, up, 1.1 * h, 0.35, gold * 0.5);
+            spray.skirt(at, (8.0 * h) as usize, 2.5 * h, 0.5 * h, dust());
+            look.shake_at(at, 0.35 * h);
+        }
+        Sign::Step { at, h } => {
+            spray.skirt(at, 4 + h as usize, 1.6, 0.16 * h, dust());
+            look.shake_at(at, 0.05 * h);
+        }
+        Sign::Swing { .. } => {}
+        Sign::Slam { at, r } => {
+            spray.skirt(at, (10.0 * r) as usize, 4.5 * r, 0.8 * r, dust());
+            spray.c.ring(at + up * 0.2, up, 1.3 * r, 0.22, vec4(1.6, 1.3, 0.8, 1.0));
+            for _ in 0..(8.0 * r) as usize {
+                let v = spray.s().with_y(0.0) * 3.0 * r + up * (3.0 + 5.0 * spray.r());
+                let (size, life) = (0.06 + 0.2 * spray.r().powi(2), 0.8 + 0.6 * spray.r());
+                spray.bit(at + up * 0.2, mat::ROCK, v, size, life);
+            }
+            look.shake_at(at, 0.5 * r);
+        }
+        Sign::Fall { at, h } => {
+            let mid = at + up * h * 0.5;
+            spray.light(mid, Color::srgb(1.0, 0.84, 0.56), 1_800_000.0 * h, 0.4);
+            spray.c.embers(mid, 0.4 * h, 70, 5.0, gold);
+            spray.c.blood(mid, up, (16.0 * h) as usize, 4.0, blood);
+            spray.skirt(at, (8.0 * h) as usize, 5.0, 0.5 * h, dust());
+        }
+    }
 }
 
 /// Lampi, fiamme e pezzi dei miracoli; le forme che durano le disegna `miracle.rs`.

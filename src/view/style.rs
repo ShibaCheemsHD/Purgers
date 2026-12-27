@@ -365,6 +365,7 @@ pub fn setup(
     mut inks: ResMut<Assets<Ink>>,
 ) {
     cmd.insert_resource(Nib(inks.add(Ink::default())));
+    cmd.insert_resource(Chalk(inks.add(Ink::default()), vec![]));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let airs = (0..NAMES.len()).map(|k| {
         let (c, v) = set(k).air;
@@ -589,6 +590,9 @@ pub struct Line(Entity);
 pub struct Bare;
 #[derive(Resource)]
 pub struct Nib(pub Handle<Ink>);
+/// Il tratto bianco di ciò che il mirino ha raccolto, e chi ce l'ha adesso.
+#[derive(Resource)]
+pub struct Chalk(Handle<Ink>, Vec<Entity>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
 const REACH: f32 = 48.0;
@@ -614,6 +618,39 @@ pub fn outline(
     if style.is_changed() {
         lines.iter_mut().for_each(|mut v| *v = show);
     }
+}
+
+/// I resti raccolti per Lazzaro: il loro contorno passa da nero a bianco.
+pub fn chalk(
+    mut cmd: Commands,
+    view: Res<super::View>,
+    nib: Res<Nib>,
+    mut chalk: ResMut<Chalk>,
+    mut inks: ResMut<Assets<Ink>>,
+    lines: Query<&Line>,
+) {
+    let heap = &view.sim.players[0].halo.heap;
+    if heap.is_empty() && chalk.1.is_empty() {
+        return;
+    }
+    if chalk.1.is_empty()
+        && let Some(black) = inks.get(&nib.0).cloned()
+        && let Some(mut m) = inks.get_mut(&chalk.0)
+    {
+        // z zero: il tratto non varia, e `ink.wesl` lo tiene largo anche sui pezzi piccoli
+        *m = Ink { ink: vec4(2.4, 2.3, 2.0, 1.0), pen: vec4(6.5, 6.5, 0.0, black.pen.w), dents: black.dents };
+    }
+    let now: Vec<Entity> = heap.iter().flat_map(|id| view.surfaces(*id)).filter_map(|e| lines.get(e).ok()).map(|l| l.0).collect();
+    for e in chalk.1.iter().filter(|e| !now.contains(e)) {
+        // può essere sparito insieme al pezzo
+        if let Ok(mut e) = cmd.get_entity(*e) {
+            e.try_insert(MeshMaterial3d(nib.0.clone()));
+        }
+    }
+    for e in now.iter().filter(|e| !chalk.1.contains(e)) {
+        cmd.entity(*e).try_insert(MeshMaterial3d(chalk.0.clone()));
+    }
+    chalk.1 = now;
 }
 
 /// V passa allo stile dopo.

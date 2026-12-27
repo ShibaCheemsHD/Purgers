@@ -1970,9 +1970,9 @@ fn dummy(w: &mut World, x: f32, z: f32) -> u32 {
     w.spawn_flayed(vec3(x, 0.0, z), PI, Mode::Dummy);
     w.pack.last().unwrap().id
 }
-/// Quelli che una forma ce l'hanno già.
+/// Quelli che partono puntando e basta: Lazzaro vuole prima i resti.
 fn built() -> impl Iterator<Item = Wonder> {
-    CARDS.iter().filter(|c| matches!(c.make, Make::Cast(..) | Make::Curse(_) | Make::Dive | Make::Hand)).map(|c| c.wonder)
+    CARDS.iter().filter(|c| c.make != Make::Lazarus).map(|c| c.wonder)
 }
 
 /// Ogni miracolo finito, in mezzo a nemici di ogni taglia e a una struttura: parte, finisce e non lascia niente di storto.
@@ -1989,7 +1989,8 @@ fn miracoli_ognuno_parte_e_finisce() {
         w.players[0].hp = 1e6;
         let t = std::time::Instant::now();
         let at = w.pack[1].center();
-        cast(&mut w, at, 14.0);
+        // un Muro resta in piedi più a lungo di tutto il resto
+        cast(&mut w, at, if wonder == Wonder::Wall { 22.0 } else { 14.0 });
         let ms = t.elapsed().as_secs_f32() * 1000.0 / 843.0;
         println!("{ms:5.1} ms {:<18} uccisi {} pulci {}", wonder.card().name, w.kills, w.squashed);
         assert!(w.miracles.casts.is_empty() && w.miracles.wires.is_empty(), "{wonder:?} non finisce");
@@ -2188,12 +2189,13 @@ fn miracoli_le_difese_difendono() {
     // il Muro: struttura vera, resta aperto il lancio e se ne piazza subito un altro
     let mut w = chapel(Wonder::Wall);
     cast(&mut w, vec3(0.0, 0.0, -10.0), 0.5);
-    assert_eq!(w.props.len(), 1);
+    let one = w.props.len();
+    assert!(one > 0);
     assert!(w.players[0].halo.open.is_some(), "dopo un muro si resta nel lancio");
     let inp = sight(&w, vec3(-9.0, 0.0, -9.0));
     w.step(&[Input { fire: true, ..inp }]);
     run(&mut w, 0.5);
-    assert_eq!(w.props.len(), 2, "basta un altro clic");
+    assert_eq!(w.props.len(), one * 2, "basta un altro clic");
     assert!(w.players[0].halo.grace <= GRACE - 2.0 * Wonder::Wall.card().cost + 1.0);
 
     // il Cerchio cura anche mentre si viene colpiti
@@ -2228,7 +2230,8 @@ fn miracoli_i_movimenti_portano() {
     cast(&mut w, vec3(0.0, 0.0, -20.0), 0.6);
     let p = w.players[0].pos;
     assert!((p.z + 11.0).abs() < 0.6 && w.players[0].leap.is_none(), "arrivato a {p}");
-    assert!(w.pack.iter().find(|f| f.id == id).is_none_or(|f| f.pool < 1.0), "travolto");
+    let far = |f: &Flayed| f.pos.distance(vec3(0.2, 0.0, -5.0));
+    assert!(w.pack.iter().find(|f| f.id == id).is_none_or(|f| far(f) > 2.0), "scagliato via");
     assert_eq!(w.miracles.wires.len(), 1);
     // contro un muro ci si ferma prima
     let mut w = chapel(Wonder::Rush);
@@ -3673,6 +3676,121 @@ fn mano_parte_dal_lancio() {
     w.players[0].halo.grace = GRACE;
     beat(&mut w, 3, at);
     assert!(w.hands.len() == 1 && w.players[0].halo.grace > GRACE - 1.0);
+}
+
+/// La Stella uccide tutto dentro il cratere, chi l'ha chiamata compreso, e nessuno fuori.
+#[test]
+fn stella_uccide_dentro_e_lascia_il_cratere() {
+    let mut w = chapel(Wonder::Star);
+    let at = vec3(0.0, 0.0, -26.0);
+    for (x, z) in [(0.0, -26.0), (4.0, -22.0), (-5.0, -30.0), (0.0, -52.0)] {
+        dummy(&mut w, x, z);
+    }
+    w.spawn_otre(at + vec3(1.0, 0.0, 1.0), Mode::Dummy);
+    assert!(w.call_star(0, at));
+    run(&mut w, 1.0);
+    assert_eq!(w.pack.len(), 4, "prima si accende e basta");
+    run(&mut w, 6.0);
+    assert!(w.pack.len() == 1 && w.otri.is_empty(), "restano {}", w.pack.len());
+    assert!(w.soil.at(at) < -2.0, "cratere {}", w.soil.at(at));
+    assert!(w.players[0].hp > 50.0 && w.stars.is_empty());
+    let me = w.players[0].pos;
+    assert!(w.call_star(0, me));
+    run(&mut w, 6.0);
+    // fuori da un turno non si muore: si resta a uno
+    assert!(w.players[0].hp <= 1.0, "chi ci resta sotto muore");
+    check(&w);
+}
+
+/// I sette razzi si dividono i nemici, e finché l'Organo è in spalla le armi tacciono.
+#[test]
+fn organo_un_razzo_a_testa() {
+    let mut w = chapel(Wonder::Organ);
+    for k in 0..7 {
+        dummy(&mut w, k as f32 * 4.0 - 12.0, -24.0);
+    }
+    let mid = vec3(0.0, 1.0, -24.0);
+    assert!(w.call_organ(0) && !w.call_organ(0));
+    let inp = Input { fire: true, ..sight(&w, mid) };
+    let ammo = w.players[0].cd;
+    for _ in 0..40 {
+        w.step(&[inp]);
+    }
+    assert!(w.players[0].cd <= ammo, "l'arma non spara");
+    for _ in 0..300 {
+        w.step(&[sight(&w, mid)]);
+    }
+    println!("ORGANO: {} su 7", w.kills);
+    assert!(w.kills >= 5, "ne prende {}", w.kills);
+    assert!(w.organs.is_empty() && w.players[0].hp > 90.0);
+    check(&w);
+}
+
+/// Il carro porta chi lo chiama fin dove ha mirato, travolge chi c'è in mezzo e passa dai muri.
+#[test]
+fn carro_porta_e_travolge() {
+    let mut w = chapel(Wonder::Chariot);
+    w.add(vec3(0.0, 0.0, -16.0), 0.0, prop::brick_wall(6.0, 3.2, &[], 8));
+    for z in [-8.0, -12.0, -22.0, -28.0] {
+        dummy(&mut w, 0.6, z);
+    }
+    dummy(&mut w, 9.0, -20.0);
+    assert!(w.call_chariot(0, vec3(0.0, 0.0, -34.0)));
+    run(&mut w, 5.0);
+    let p = &w.players[0];
+    println!("CARRO: arrivo {} vita {} uccisi {}", p.pos, p.hp, w.kills);
+    assert!(p.leap.is_none() && (p.pos.z + 34.0).abs() < 6.0 && p.hp > 90.0);
+    assert!(w.pack.iter().filter(|f| f.pool > 0.0).count() == 1, "restano {}", w.pack.len());
+    assert!(w.chariots.is_empty());
+    check(&w);
+}
+
+/// Il mirino raccoglie i resti, il clic ne fa un soldato alto quanto la materia, che combatte e poi la restituisce.
+#[test]
+fn lazzaro_piu_materia_piu_grande() {
+    let mut tall = vec![];
+    for n in [0, 1, 4, 10] {
+        let mut w = chapel(Wonder::Lazarus);
+        for k in 0..n {
+            dummy(&mut w, (k % 4) as f32 * 1.6 - 2.4, -8.0 - (k / 4) as f32 * 1.6);
+        }
+        w.cull(vec3(0.0, 0.0, -9.0), 12.0);
+        run(&mut w, 1.0);
+        let bulk: f32 = w.chunks.iter().map(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) * 1000.0).sum();
+        w.step(&[Input { halo: true, ..sight(&w, vec3(0.0, 0.0, -9.0)) }]);
+        // il mirino passa su tutto il prato davanti
+        for z in 0..8 {
+            for x in -8..=8 {
+                w.step(&[sight(&w, vec3(x as f32 * 0.6, 0.1, -6.0 - z as f32))]);
+            }
+        }
+        let before = w.chunks.len();
+        let heap = w.players[0].halo.heap.len();
+        let inp = Input { fire: true, ..sight(&w, vec3(0.0, 0.0, -9.0)) };
+        w.step(&[inp]);
+        println!("LAZZARO: {n} morti, {bulk:.0} litri, {heap} pezzi su {before}, alto {:?}", w.soldiers.first().map(|s| s.h));
+        if n == 0 {
+            assert!(w.soldiers.is_empty() && w.players[0].halo.grace > GRACE - 1.0, "senza resti non parte e non costa");
+            continue;
+        }
+        tall.push(w.soldiers[0].h);
+        assert!(w.chunks.len() < before);
+        run(&mut w, 2.0);
+        assert!(w.soldiers[0].standing());
+        for k in 0..12 {
+            w.spawn_flayed(vec3(k as f32 * 1.5 - 9.0, 0.0, -20.0), 0.0, Mode::Fight);
+        }
+        w.rouse();
+        w.players[0].hp = 1e6;
+        let kills = w.kills;
+        run(&mut w, 14.0);
+        println!("   in 14 s ne uccide {} su 12, gli resta {:?}", w.kills - kills, w.soldiers.first().map(|s| s.life));
+        assert!(w.kills > kills + 2, "non combatte");
+        run(&mut w, 40.0);
+        assert!(w.soldiers.is_empty(), "non finisce mai");
+        check(&w);
+    }
+    assert!(tall[0] < tall[1] && tall[1] < tall[2], "{tall:?}");
 }
 
 /// Quanto pesa con un'orda vera: `cargo test --release misura_mano -- --ignored --nocapture`.
