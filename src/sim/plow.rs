@@ -213,7 +213,7 @@ impl World {
         // muri, telai, portali: ci si spacca contro
         let mid = r.at + Vec3::Y * g.max(0.3);
         let (t, target, n, m) = self.raycast(mid, r.dir, g + step);
-        let hard = matches!(target, Target::Prop(_) | Target::Portal(_) | Target::Giant(..));
+        let hard = matches!(target, Target::Prop(_) | Target::Portal(_));
         let next = self.soil.on(r.at + r.dir * step);
         // un gradino troppo alto o un salto nel vuoto lo fermano
         let bump = next.y - r.at.y;

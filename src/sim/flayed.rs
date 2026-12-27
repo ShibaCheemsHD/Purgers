@@ -436,8 +436,6 @@ pub struct Flayed {
     since_trip: f32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
-    /// Secondi in cui resta bagnato: va più piano.
-    pub wet: f32,
     pub mind: Mind,
     /// Cosa gli ha detto la testa in questo passo; senza ordini va all'attacco.
     pub order: Option<Order>,
@@ -515,7 +513,6 @@ impl Flayed {
             over: 0.0,
             since_trip: 9.0,
             still: 0.0,
-            wet: 0.0,
             mind: Mind::default(),
             order: None,
             haste: 0.0,
@@ -969,16 +966,6 @@ impl Flayed {
     }
 
     /// Lanciato in aria da un'esplosione o da un inciampo.
-    /// Lo sposta di colpo in un altro posto, zampe comprese. Restituisce dov'era.
-    pub fn warp(&mut self, to: Vec3) -> Vec3 {
-        let was = std::mem::replace(&mut self.pos, to);
-        for f in &mut self.feet {
-            f.at += to - was;
-            f.from += to - was;
-        }
-        (self.vel, self.kb) = (Vec3::ZERO, Vec3::ZERO);
-        was
-    }
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng, out: &mut Out) {
         if !self.alive {
             return;
@@ -1207,17 +1194,6 @@ impl Flayed {
         }
     }
 
-    /// Spostato di peso, senza che se ne accorga.
-    pub fn carry(&mut self, by: Vec3) {
-        self.pos += by;
-        for f in &mut self.feet {
-            f.at += by;
-            f.from += by;
-        }
-        self.place();
-        self.bodies_mut().for_each(|b| b.prev = b.pose);
-    }
-
     // ------------------------------------------------------ mente e movimento
 
     /// `player`: posizione di chi insegue. Le ferite che gli fa finiscono in `out.hurt`.
@@ -1395,10 +1371,6 @@ impl Flayed {
         }
 
         pace *= 1.0 - self.numb;
-        self.wet = (self.wet - dt).max(0.0);
-        if self.wet > 0.0 {
-            pace *= super::spring::SLOW;
-        }
 
         // verso la preda, ognuno da un lato un po' diverso; chi trova un ostacolo lo costeggia
         let mut dir = to.normalize_or(fwd);

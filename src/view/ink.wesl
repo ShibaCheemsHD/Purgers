@@ -128,6 +128,8 @@ fn vertex(packed: Vertex) -> Out {
     let least = min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade;
     if (nib.pen.w > 0.0 || bold > 1.0) { wide = max(wide * 1.27, least); }
     else if (nib.ink.w > 1.0) { wide = max(wide, least * 0.55); }
+    // il tratto bianco di ciò che si raccoglie si deve vedere sempre
+    if (nib.pen.z == 0.0) { wide = max(wide, 5.0 * clamp(12.0 / away, 0.5, 1.0)); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
     // e sull'orlo di un buco la veste è un foglio aperto: il rovescio sarebbe una scheggia nera (`dress.rs`)
     if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { return Out(vec4<f32>(at.xy, -abs(at.w), at.w), away); }
