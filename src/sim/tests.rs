@@ -4707,3 +4707,30 @@ fn tempi_volo() {
         up as f32 / 12.0, all[all.len() * 99 / 100], all[all.len() - 1], all.iter().filter(|t| **t > 16.0).count()
     );
 }
+/// Un bosco fitto attraversato in linea retta: quanto costa ogni passo, e quanti tronchi cadono insieme.
+#[test]
+#[ignore = "misura"]
+fn tempi_volo_bosco() {
+    let (mut w, hold) = sky();
+    let kinds = [flora::Kind::Fir, flora::Kind::Beech, flora::Kind::Fir, flora::Kind::Oak];
+    for k in 0..90 {
+        let (row, col) = (k / 6, k % 6);
+        let at = vec3(-13.0 + 5.2 * col as f32 + 1.3 * (row % 3) as f32, -0.3, 22.0 - 5.0 * row as f32);
+        w.add(at, 0.0, kinds[(k * 7 + row) % 4].grid(k as u32 % 3));
+    }
+    let mut all = vec![];
+    let beat = std::time::Duration::from_secs_f32(DT);
+    for k in 0..600 {
+        w.players[0].since_hurt = 99.0;
+        let t = std::time::Instant::now();
+        w.step(&[Input { wings: k % 60 > 10 && w.players[0].fly.is_none(), ..hold }]);
+        all.push(t.elapsed().as_secs_f64() * 1e3);
+        std::thread::sleep(beat.saturating_sub(t.elapsed()));
+        w.ev.clear();
+        if k % 40 == 39 {
+            let a = &all[k - 39..];
+            println!("  {:.1} s, z {:.0}, pezzi {}: media {:.1} ms, peggiore {:.1}", k as f32 / 60.0, w.players[0].pos.z, w.chunks.len(),
+                a.iter().sum::<f64>() / 40.0, a.iter().cloned().fold(0.0, f64::max));
+        }
+    }
+}

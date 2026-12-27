@@ -642,21 +642,38 @@ fn camera(
     let soar = look.soar.k * look.soar.k * (3.0 - 2.0 * look.soar.k);
     let gap = look.soar.tight * soar;
     let high = 0.24 + soar * (1.05 - 1.40 * look.soar.tight);
-    let shoulder = eye + rot * vec3(0.98 * (1.0 - soar), high, 0.0) * (1.0 - t);
+    let mut off = rot * vec3(0.98 * (1.0 - soar), high, 0.0) * (1.0 - t);
+    // con un muro accanto la spalla ci finirebbe dentro, e si vedrebbe nero
+    let far = off.length();
+    if far > 0.01 {
+        let d = off / far;
+        for (_, w) in view.sim.props.along(eye, d, far + 0.25).filter(|p| !p.1.soft) {
+            if let Some(h) = raycast_world(&w.body.grid, &w.body.pose, eye, d, far + 0.25) {
+                off = d * off.length().min((h.t - 0.25).max(0.0));
+            }
+        }
+    }
+    let shoulder = eye + off;
     let back = rot * Vec3::Z;
     let mut dist = (2.9 + (1.3 + 0.9 * look.soar.rush) * soar - 1.6 * gap) * (1.0 - t);
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
     // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
-    // passando in un varco a tutta velocità i bordi la farebbero sobbalzare avanti e indietro
-    let flying = p.fly.is_some();
-    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft && !flying).map(|p| &p.body);
-    for w in walls.chain(big.filter(|_| !flying)) {
+    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
+    for w in walls.chain(big) {
         if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
         }
     }
     if let Some(t) = view.sim.soil.raycast(shoulder, back, dist + 0.25) {
         dist = dist.min((t - 0.25).max(0.2));
+    }
+    // passando in un varco a tutta velocità i bordi la farebbero sobbalzare: in volo si avvicina e si allontana piano
+    if p.fly.is_some() {
+        let room = &mut look.soar.room;
+        *room += (dist.max(1.6) - *room) * (1.0 - (-if dist < *room { 45.0 } else { 3.5 } * dt).exp());
+        dist = *room;
+    } else {
+        look.soar.room = dist;
     }
     let mut at = shoulder + back * dist;
     let drop = flow.stage == Stage::Drop;

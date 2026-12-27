@@ -27,6 +27,8 @@ pub struct Soar {
     pub off: f32,
     /// 1 quando si passa in un varco: la telecamera ci si deve infilare dietro.
     pub tight: f32,
+    /// Quanto sta indietro la telecamera, addolcito.
+    pub room: f32,
     climb: f32,
     t: f32,
 }
