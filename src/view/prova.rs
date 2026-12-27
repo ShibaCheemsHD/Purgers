@@ -1350,6 +1350,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
                 p.gloom = 0.0;
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                // `--nemici`: a otto distanze, per vedere se si staccano da quello che hanno dietro
+                if std::env::args().any(|a| a == "--nemici") {
+                    for (k, far) in [9.0f32, 14.0, 20.0, 28.0, 38.0, 50.0, 70.0, 95.0].into_iter().enumerate() {
+                        for (n, x) in [-0.42f32, -0.24, -0.08, 0.10, 0.26].into_iter().enumerate() {
+                            let x = x + (k as f32 * 0.618).fract() * 0.14 - 0.07;
+                            let q = v.sim.soil.on(eye + flat * far + flat.cross(Vec3::Y) * x * far);
+                            if (k * 5 + n) % 3 == 0 {
+                                v.sim.spawn_flayed(q, 0.6, Mode::Dummy);
+                            } else {
+                                v.sim.spawn_flea(q, 0.6, Mode::Dummy);
+                            }
+                        }
+                    }
+                }
             }
         }
         "luoghi" => {

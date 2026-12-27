@@ -159,6 +159,7 @@ fn short(d: f32) -> i16 {
 }
 
 /// La forma vera di un pezzo, più fine dei cubetti: i cubetti dicono cosa è rotto, questa com'era fatto.
+#[derive(Clone)]
 pub struct Form {
     dims: IVec3,
     /// Quanti punti ha lungo il lato di un cubetto: di solito `RES`, di più per chi ha dettagli sottili.
@@ -381,6 +382,23 @@ impl Grid {
         g.form = Some((Arc::new(Form { dims, res, dist: dist.into(), mats: mats.into(), cells: g.cells.clone() }), IVec3::ZERO));
         g.mint = true;
         g
+    }
+
+    /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma
+    /// sporge da lui restano i cubetti propri, se no lì ci sarebbe un buco.
+    pub fn weighing(mut self, sim: &Grid) -> Grid {
+        assert_eq!(self.dims, sim.dims);
+        for i in 0..self.cells.len() {
+            if sim.cells[i] != 0 {
+                self.cells[i] = sim.cells[i];
+                self.dens[i] = sim.dens[i];
+            }
+        }
+        self.count = self.cells.iter().filter(|c| **c != 0).count();
+        if let Some((f, _)) = &mut self.form {
+            Arc::make_mut(f).cells = self.cells.clone();
+        }
+        self
     }
 
     /// Rifinisce la superficie di un pezzo fatto a cubetti, senza cambiare un solo cubetto: peso, urti e rotture restano
