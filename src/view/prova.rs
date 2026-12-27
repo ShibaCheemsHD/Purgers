@@ -1166,6 +1166,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 }
                 v.sim.rouse();
             }
+            let ranks = std::env::args().any(|a| a == "--file");
             let turn = if stay && k != 8 { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
             let dir = Quat::from_rotation_y(-turn) * dir;
             if (f % 12 == 1 || f == 309) && f > 300 {
@@ -1174,6 +1175,22 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(at + flat * 6.0 + flat.cross(Vec3::Y) * 2.4);
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                // con `--file`, un gruppo di nemici a 30, 60, 100, 200 e 300 metri: si distinguono?
+                if ranks {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    for i in 0..60 {
+                        let r = [30.0, 60.0, 100.0, 200.0, 300.0][i / 12] + (i % 3) as f32 * 1.5;
+                        // ogni gruppo un po' più a destra, a ventaglio: nessuno copre quello dietro
+                        let side = r * (0.13 * (i / 12) as f32 - 0.42) + (i % 12) as f32 * 1.6 - 8.0;
+                        let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
+                        let yaw = flat.x.atan2(flat.z);
+                        if i % 3 == 0 {
+                            v.sim.spawn_flayed(q, yaw, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(q, yaw, Mode::Fight);
+                        }
+                    }
+                }
                 // con `--orda`, sessanta nemici davanti, metà lontani: si leggono?
                 if std::env::args().any(|a| a == "--orda") {
                     (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
@@ -1190,8 +1207,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     }
                 }
             }
+            let up = if ranks { 9.0 } else { up };
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
-            l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
+            l.fixed = Some((Transform::from_translation(eye).looking_to(if ranks { dir.with_y(-0.03) } else { dir }, Vec3::Y), 1.15));
         }
         "confine" => {
             if v.sim.players[0].drop && f < 300 {
