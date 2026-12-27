@@ -1193,7 +1193,7 @@ pub struct Buf {
     pub pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
     /// I tre materiali e la pienezza attorno.
-    col: Vec<[f32; 4]>,
+    pub col: Vec<[f32; 4]>,
     /// Peso del secondo e del terzo materiale.
     uv: Vec<[f32; 2]>,
     /// x quanto è rotto, y verso in cui si gonfia il tratto nero.

@@ -989,8 +989,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (mood.shade.w > 1.5) {
                 // coi colori naturali la carne è scura quanto un tronco: da lontano diventa carne viva, che in un bosco, in
                 // un campo o fra le case non c'è. Un po' d'ombra resta, o sarebbe una macchia piatta
-                let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.55, 1.5);
-                c = mix(c, vec3<f32>(0.60, 0.055, 0.035) * mix(0.30, 1.0, day) * form, 0.80 * smoothstep(4.0, 26.0, far));
+                let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.40, 1.8);
+                c = mix(c, vec3<f32>(0.48, 0.040, 0.026) * mix(0.70, 1.0, day) * form, 0.80 * smoothstep(4.0, 30.0, far));
                 // e un orlo di luce bagnata, che la stacca anche da vicino
                 let rim = 1.0 - max(dot(normalize(in.world_normal), normalize(-off)), 0.0);
                 c += vec3<f32>(1.0, 0.52, 0.34) * mix(0.10, 0.34, day) * pow(rim, 3.0) * (1.0 - smoothstep(30.0, 60.0, far)) * (1.0 - min(wound, 1.0));

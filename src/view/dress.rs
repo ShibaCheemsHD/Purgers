@@ -17,6 +17,8 @@ const WIDE: f32 = 0.55;
 const NOBODY: u32 = u32::MAX;
 /// Al posto di una materia: il muro rotto dentro è di sassi, l'intonaco sta solo fuori.
 const CORE: u8 = 250;
+/// Al posto di una materia: legno con la corteccia.
+const RIND: u8 = 251;
 
 /// Una superficie smontata, da cui prendere i triangoli che servono.
 #[derive(Default)]
@@ -155,6 +157,8 @@ impl<'a> Pick<'a> {
                 let mut uv = r.uv[i];
                 if now == CORE {
                     (col[0], col[1], col[2], uv) = (mat::STONE_B as f32 / 255.0, 0.0, real::RUBBLE as f32 / 255.0, [0.0; 2]);
+                } else if now == RIND {
+                    (col[2], uv) = (real::BARK as f32 / 255.0, [uv[0], 0.0]);
                 } else if now != 0 {
                     let id = now as f32 / 255.0;
                     (col[0], col[1], col[2], uv) = (id, id, id, [0.0; 2]);
@@ -188,7 +192,7 @@ pub fn suited(g: &Grid) -> Option<(Kind, u32)> {
     if crate::sim::model::real() == 0 {
         return None;
     }
-    Kind::of(g).filter(|(k, _)| matches!(k, Kind::Oak | Kind::House(_) | Kind::Farm))
+    Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k))
 }
 fn dress(g: &Grid, who: (Kind, u32)) -> Arc<Dress> {
     let lock = || HANGER.lock().unwrap_or_else(|e| e.into_inner());
@@ -213,11 +217,7 @@ fn make((kind, s): (Kind, u32), less: usize) -> Mesh {
             let paint = if kind == Kind::Farm { mat::PLASTER } else { [mat::PLASTER, mat::PLASTER_B, mat::PLASTER_C][(k / 7 + k) as usize % 3] };
             real::house(Plan(wide, deep, floors), seed, paint, less)
         }
-        None => {
-            let (mut wood, green) = real::oak(s, less);
-            _ = wood.merge(&green);
-            wood
-        }
+        None => super::trees::tree(kind, s, less),
     }
 }
 
@@ -324,6 +324,10 @@ impl Dress {
         if !matches!(self.kind, Kind::House(_) | Kind::Farm) && (53..=55).contains(&m) {
             return true;
         }
+        // il tronco del patriarca ha una nicchia in cui si entra: resta il suo, con la corteccia (`wear`)
+        if self.kind == Kind::Elder && p.y < 6.0 {
+            return false;
+        }
         let q = (p - self.low) / self.size;
         if self.deep(form, p) {
             return false;
@@ -373,7 +377,7 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let broken = d.deep(form, p);
                 if !d.hides(form, p, n, m) || !fresh && !(53..=55).contains(&m) && d.gone(g, p - n * g.size * 0.3).is_some_and(|x| x > -0.3) {
                     let core = matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C) && broken;
-                    pick.add(&mut b, t, if core { CORE } else { 0 }, broken || !fresh && !d.inside(p));
+                    pick.add(&mut b, t, if core { CORE } else if who.0 == Kind::Elder && m == mat::WOOD { RIND } else { 0 }, broken || !fresh && !d.inside(p));
                 }
             }
             b.mesh()
@@ -487,7 +491,7 @@ mod tests {
     /// Intatta la veste c'è tutta; dove si spara un buco si apre anche lei, e altrove non si muove niente.
     #[test]
     fn la_veste_si_rompe_coi_cubetti() {
-        for kind in [Kind::House(1), Kind::Oak] {
+        for kind in [Kind::House(1), Kind::Oak, Kind::Fir, Kind::Cypress] {
             let mut g = kind.grid(0);
             let who = suited(&g).expect("senza veste");
             let (form, start) = g.form.clone().unwrap();
@@ -516,7 +520,7 @@ mod tests {
                 let _ = v;
                 d.levels[0].0.idx.iter().filter(|t| d.levels[0].0.mid(t).distance(p) < r).count()
             };
-            let p = if kind == Kind::Oak { vec3(0.0, 1.2, 0.0) } else { vec3(2.0, 4.0, 3.9) };
+            let p = if kind.home().is_none() { vec3(0.0, 1.2, 0.0) } else { vec3(2.0, 4.0, 3.9) };
             assert!(near(&[], p, 0.8) > 0);
             for _ in 0..12 {
                 g.carve(p, 0.7, 30.0);

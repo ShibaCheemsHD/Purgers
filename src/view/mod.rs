@@ -45,6 +45,7 @@ mod supply;
 mod thin;
 mod tier;
 mod tools;
+mod trees;
 mod tumble;
 mod ui;
 mod weigh;

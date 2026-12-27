@@ -308,7 +308,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
-        "campione" if a.iter().any(|x| x == "--ferite") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi") => vec![40, 50, 60, 70],
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -949,6 +949,16 @@ const WOUNDS: [(Vec3, Vec3, f32); 4] = [
     (vec3(60.0, 2.2, 72.5), vec3(59.0, 0.6, 62.0), 0.42),
     (vec3(60.0, 2.4, 86.0), vec3(60.0, 1.1, 62.0), 0.50),
 ];
+/// Con `--alberi`: uno per specie, in fila; poi la stessa fila da lontano.
+const GROVE: [(Vec3, Vec3, f32); 4] = [
+    (vec3(-13.0, 2.0, 21.0), vec3(-14.0, 5.6, 0.0), 1.05),
+    (vec3(14.0, 2.0, 21.0), vec3(13.0, 5.6, 0.0), 1.05),
+    (vec3(-19.0, 1.7, 8.0), vec3(-21.5, 3.0, 0.0), 1.10),
+    (vec3(4.0, 3.0, 62.0), vec3(0.0, 6.0, 0.0), 0.72),
+];
+fn a_alberi() -> bool {
+    std::env::args().any(|a| a == "--alberi")
+}
 const SAMPLE: [(Vec3, Vec3, f32); 10] = [
     (vec3(58.0, 1.30, 64.7), vec3(60.0, 0.62, 62.0), 0.72),
     (vec3(60.55, 0.72, 63.95), vec3(60.05, 0.58, 62.4), 0.75),
@@ -963,7 +973,7 @@ const SAMPLE: [(Vec3, Vec3, f32); 10] = [
 ];
 /// Mette nel mondo casa e albero: quelli di sempre, o quelli nuovi.
 fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::Mats>) {
-    use crate::sim::{flora::Kind, voxel::mat};
+    use crate::sim::flora::Kind;
     let real = crate::sim::model::real() > 0;
     let worn = |k: Kind, s: u32| {
         let mut g = k.grid(s);
@@ -987,6 +997,16 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
             cmd.entity(e).insert(super::style::Bare);
         }
     };
+    if a_alberi() {
+        use Kind::*;
+        let row = [(Fir, 0, -23.0), (Fir, 1, -17.5), (Cypress, 0, -13.5), (Bush, 0, -20.2), (Hedge, 0, -11.0), (Poplar, 0, -8.5), (Beech, 0, -3.0), (Rust, 1, 4.5), (Olive, 0, 9.5), (Bush, 1, 12.0), (Elder, 0, 18.5), (Cypress, 1, 26.0)];
+        for (k, s, x) in row {
+            let m = if real { worn(k, s) } else { super::mesh::build(&k.grid(s), false).unwrap() };
+            println!("campione: {k:?}");
+            put(m, FOE + vec3(x, 0.0, if matches!(k, Bush | Hedge) { 4.0 } else { 0.0 }), 0.7, false);
+        }
+        return;
+    }
     let trees = [(vec3(0.0, 0.0, 0.0), 0.4), (vec3(9.0, 0.0, -14.0), 2.0), (vec3(-31.0, 0.0, -8.0), 1.0), (vec3(-6.0, 0.0, -17.0), 1.0)];
     for (s, (off, turn)) in (0..).zip(trees) {
         if real {
@@ -2428,8 +2448,17 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     v.sim.test_wound(i, bit, off, d, shot);
                 }
             }
-            let list: &[(Vec3, Vec3, f32)] = if hurt { &WOUNDS } else { &SAMPLE };
-            let (from, to, fov) = list[k.min(list.len() - 1)];
+            let list: &[(Vec3, Vec3, f32)] = if a_alberi() {
+                &GROVE
+            } else if hurt {
+                &WOUNDS
+            } else {
+                &SAMPLE
+            };
+            let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
+            if a_alberi() {
+                (from, to) = (from + FOE, to + FOE);
+            }
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
         }
         "pustole" => {
