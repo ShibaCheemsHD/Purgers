@@ -67,7 +67,7 @@ fn angel(w: &mut Work, s: &mut Smith, less: usize) {
     let top = |x: f32, z: f32| 3.50 + 0.30 * x + 0.12 * (lump(vec2(x, z) * 7.0, 91) - 0.5);
     let n = [uvec2(72, 26), uvec2(72, 26), uvec2(36, 14), uvec2(16, 7), uvec2(10, 4), uvec2(8, 3)][less];
     let skin = |p: Vec3| {
-        let moss = ((lump(vec2(p.x + p.z, p.y) * 2.2, 92) - 0.55) * 3.0).clamp(0.0, 0.45);
+        let moss = ((lump(vec2(p.x + p.z, p.y) * 2.2, 92) - 0.55) * 1.6).clamp(0.0, 0.20);
         (STONE, [0.25 * lump(vec2(p.x - p.z, p.y) * 5.0, 93), moss])
     };
     let from = w.b.idx.len();

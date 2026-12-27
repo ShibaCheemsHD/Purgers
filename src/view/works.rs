@@ -3,6 +3,7 @@
 mod aqueduct;
 mod church;
 mod farm;
+mod gifts;
 mod graves;
 mod hollow;
 mod market;
@@ -33,7 +34,7 @@ pub fn name(k: Kind) -> Option<&'static str> {
     })
 }
 fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -57,6 +58,10 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "catasta" => timber::logs(seed, less),
         "assi" => timber::planks(less),
         "gru" => timber::crane(less),
+        "riserva" => gifts::hoard(seed == 1, less),
+        "linfa" => gifts::sap(seed == 1, less),
+        "porta" => gifts::door(less),
+        "aureola" => gifts::relic(less),
         "chiesa" => church::church(less),
         "campanile" => church::belfry(less),
         "fienile" => church::barn(less),

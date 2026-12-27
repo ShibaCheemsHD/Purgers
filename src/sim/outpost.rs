@@ -216,6 +216,13 @@ pub(super) fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -
     };
     done.get_or_insert_default().entry((name, seed)).or_insert_with(new).clone()
 }
+/// Come `kept`, per una forma già scolpita a cui non va tolto niente.
+pub(super) fn keep(name: &'static str, seed: u32, g: Grid) -> Grid {
+    let g = g.stamp();
+    super::flora::Kind::Named(name).born(seed, &g);
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert((name, seed), g.clone());
+    g
+}
 /// Una forma già fatta da `kept`.
 pub(super) fn known(name: &'static str, seed: u32) -> Grid {
     DONE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|d| d.get(&(name, seed))).expect("forma mai scolpita").clone()

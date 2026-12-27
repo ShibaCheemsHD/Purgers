@@ -602,6 +602,11 @@ pub fn plugin(app: &mut App) {
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + vec3(3.0, 0.0, 0.0), HERO + vec3(3.0, 0.0, 0.0));
                         return;
                     }
+                    // davanti a una struttura non deve starci nessuno
+                    if !WORKS.is_empty() {
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + Vec3::X * 40.0, HERO + Vec3::X * 40.0);
+                        return;
+                    }
                     v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-13.0, 0.0, 9.0), 2.2, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-17.0, 0.0, 5.0), 2.5, Mode::Dummy);

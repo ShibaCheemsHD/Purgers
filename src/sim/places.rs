@@ -280,6 +280,10 @@ pub fn sample(name: &str, seed: u32) -> Option<Grid> {
         "pozzo" => Kind::Well.grid(0),
         "bancarella" => Kind::Stall.grid(seed),
         "balla" => Kind::Bale.grid(0),
+        "riserva" => super::boon::hoard(seed == 1).clone(),
+        "linfa" => super::boon::sap(seed == 1).clone(),
+        "porta" => super::boon::door().clone(),
+        "aureola" => super::boon::relic().clone(),
         _ => return None,
     })
 }
