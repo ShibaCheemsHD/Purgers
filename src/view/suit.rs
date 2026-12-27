@@ -1095,3 +1095,15 @@ fn peso_del_modello() {
     println!("in tutto {before} -> {sum} triangoli, {verts} vertici, {:?}", t.elapsed());
     assert!(sum < 500_000, "{sum} triangoli");
 }
+
+/// Quanti triangoli restano fondendo ciò che cade nella stessa casella.
+#[test]
+#[ignore]
+fn misura_peso_a_tolleranze() {
+    let raw: Vec<Mesh> = super::angel::LIMBS.iter().filter_map(|(l, _)| made(*l)).collect();
+    for cell in [0.0, 0.006, 0.009, 0.012, 0.018, 0.026, 0.05] {
+        let n = |m: &Mesh| m.indices().unwrap().len() / 3;
+        let all: Vec<usize> = raw.iter().map(|m| (cell > 0.0).then(|| super::thin::coarse(m, cell, true)).flatten().map_or(n(m), |m| n(&m))).collect();
+        println!("PESO {:.0} mm: {} triangoli {:?}", cell * 1e3, all.iter().sum::<usize>(), if cell == 0.0 { all } else { vec![] });
+    }
+}

@@ -1,7 +1,8 @@
-//! `--prova folla [--nemici n] [--tappa secondi] [--dettaglio 0..2]`: misura quanto corre il gioco con tanti nemici addosso, in tempo vero e senza salvare immagini.
+//! `--prova folla [--bioma campagna|foresta|borgo] [--nemici n] [--tappa secondi] [--dettaglio 0..2]`: misura quanto corre il gioco con tanti nemici addosso, in tempo vero e senza salvare immagini.
 //!
 //! Va a tappe: prima cresce il numero dei nemici, poi, con lo stesso numero, si spegne una cosa alla volta. La differenza
 //! tra due tappe dice quanto pesa quella cosa. I numeri finiscono in `purgers-prestazioni.txt`, accanto al gioco.
+//! Senza bioma si sta in un nido solo; col bioma in una zona intera (`--seme`), e il file prende anche il suo nome.
 use super::opts::Opts;
 use super::pace::Pace;
 use super::skin::Ink;
@@ -20,9 +21,10 @@ enum Off {
     Smooth,
     World,
     Skins,
+    Rough,
 }
 /// Quanti nemici rispetto a quelli chiesti, cosa si spegne, e come si chiama la tappa nel registro.
-const LEGS: [(f32, Off, &str); 10] = [
+const LEGS: [(f32, Off, &str); 11] = [
     (0.0, Off::Nothing, "nessun nemico"),
     (0.33, Off::Nothing, "un terzo"),
     (1.0, Off::Nothing, "tutti"),
@@ -31,11 +33,17 @@ const LEGS: [(f32, Off, &str); 10] = [
     (1.0, Off::Suns, "senza ombre"),
     (1.0, Off::Pen, "senza contorni neri"),
     (1.0, Off::Smooth, "senza bordi morbidi (MSAA)"),
+    (1.0, Off::Rough, "dettaglio basso"),
     (1.0, Off::World, "mondo fermo"),
     (1.0, Off::Skins, "mondo fermo e superfici ferme"),
 ];
+/// Il bioma chiesto, se c'è.
+pub(super) fn biome() -> Option<String> {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--bioma").and_then(|i| a.get(i + 1).cloned())
+}
 /// Un numero scritto dopo il suo nome, all'avvio.
-fn asked(name: &str, usual: f32) -> f32 {
+pub(super) fn asked(name: &str, usual: f32) -> f32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(usual)
 }
@@ -45,12 +53,18 @@ pub fn plugin(app: &mut App) {
         .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(super::flow::run));
 }
 
-fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
+pub(super) fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
     l.grabbed = true;
     l.help = false;
     // il monitor non deve frenare la misura
     opts.put("sincronia", 0);
     opts.put("dettaglio", asked("--dettaglio", 1.0) as i32);
+    if biome().is_some() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let sim = Sim::shift(super::prova::zone(), 1, &stop).unwrap();
+        v.enter_baked(super::load::bake(sim, &stop).unwrap());
+        return;
+    }
     let mut sim = Sim::new(1);
     sim.clear();
     sim.spawn_nest(Kind::Womb, Vec3::ZERO, Vec3::Z);
@@ -76,7 +90,15 @@ fn drive(
 ) {
     let (now, leg, n) = &mut *clock;
     // il primo caricamento non conta
-    if *n < 30 {
+    if *n < asked("--avvio", if biome().is_some() { 240.0 } else { 30.0 }) as u32 {
+        if *n == 0 && biome().is_some() {
+            // un posto fitto della zona, ad altezza d'occhio
+            let (eye, dir) = super::prova::stops(&v.sim, &super::prova::zone())[0];
+            let p = v.sim.soil.on(eye);
+            let me = &mut v.sim.players[0];
+            (me.pos, me.prev, me.drop, me.vel) = (p, p, false, Vec3::ZERO);
+            (l.yaw, l.pitch) = ((-dir.x).atan2(-dir.z), -0.12);
+        }
         *n += 1;
         return;
     }
@@ -92,6 +114,7 @@ fn drive(
         *leg = next;
         pace.leg = name;
         pace.stop = (off == Off::World || off == Off::Skins, off == Off::Skins);
+        opts.put("dettaglio", if off == Off::Rough { 0 } else { asked("--dettaglio", 1.0) as i32 });
         opts.put("ombre", (off != Off::Suns) as i32);
         for mut s in &mut suns {
             // il controluce non ne ha mai

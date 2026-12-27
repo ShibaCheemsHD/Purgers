@@ -36,8 +36,28 @@ pub struct Row {
     deep: Vec4,
     high: Vec4,
 }
+/// Con quali pezzi si compila lo shader della pelle: ognuno è un ramo che la scheda video non deve nemmeno leggere.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Reflect)]
+pub struct Ways(pub u8);
+impl Ways {
+    /// Solo lo stile del gioco, senza quelli di confronto.
+    pub const OURS: u8 = 1;
+    /// Meno trame e luce più semplice, per le schede video deboli.
+    pub const LEAN: u8 = 2;
+    /// Per la scena `pesi`: un colore solo, e tutto tranne la luce.
+    pub const BARE: u8 = 4;
+    pub const DARK: u8 = 8;
+    const DEFS: [(u8, &str); 4] = [(Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+}
+impl From<&Surface> for Ways {
+    fn from(s: &Surface) -> Ways {
+        s.ways
+    }
+}
 #[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
+#[bind_group_data(Ways)]
 pub struct Surface {
+    pub ways: Ways,
     #[uniform(100)]
     table: [Row; ROWS],
     #[texture(101, dimension = "2d_array")]
@@ -110,6 +130,18 @@ impl MaterialExtension for Surface {
     }
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/skin.wesl".into()
+    }
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        desc: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(f) = &mut desc.fragment {
+            let on = Ways::DEFS.iter().filter(|d| key.bind_group_data.0 & d.0 != 0);
+            f.shader_defs.extend(on.map(|d| d.1.into()));
+        }
+        Ok(())
     }
 }
 
@@ -245,6 +277,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
     ExtendedMaterial {
         base: StandardMaterial::default(),
         extension: Surface {
+            ways: Ways::default(),
             table: std::array::from_fn(|m| row(m as u8, 0)),
             grain: images.add(textures()),
             mood: default(),

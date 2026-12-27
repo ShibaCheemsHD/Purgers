@@ -579,7 +579,7 @@ const ROWS: f32 = 540.0;
 /// Gradini di chiarezza a ogni raddoppio della luce.
 const STEPS: f32 = 2.2;
 /// Stile che usa il tratto.
-const INKED: usize = 7;
+pub const INKED: usize = 7;
 
 /// La pelle nera di un oggetto; segue la sua mesh.
 #[derive(Component)]
@@ -595,15 +595,20 @@ const REACH: f32 = 48.0;
 
 /// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
 #[allow(clippy::type_complexity)]
+/// La forma più semplice su cui passa il tratto, per chi ne ha una.
+#[derive(Component)]
+pub struct Rough(pub Mesh3d);
+
 pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line) in &new {
+    for (e, mesh, line, rough) in &new {
+        let mesh = rough.map_or(mesh, |r| &r.0);
         if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
         } else {

@@ -189,7 +189,7 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     let raw = textureSampleLevel(img, smp, in.uv, 0.0);
     var c = raw.rgb;
     var keep = vec4<f32>(0.0);
-    if (fin.cell.x > 1.0) {
+    if (fin.cell.x > 0.5) {
         let k = chunk(in.position.xy);
         c = k.color;
         keep = k.keep;
