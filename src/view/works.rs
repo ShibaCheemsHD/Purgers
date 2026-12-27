@@ -1,9 +1,12 @@
 //! Le strutture dei luoghi (`sim/places.rs`) fatte pezzo per pezzo, come le case di `real.rs`: stesse misure, assi, pietre
 //! e lamiere vere. Sono la veste di `dress.rs`: a rompersi sono i cubetti sotto.
+mod aqueduct;
+mod farm;
 mod graves;
 mod hollow;
 mod market;
 mod stones;
+mod timber;
 
 use super::real::{Dice, FAR, Work, bent, reveals, window};
 use super::smith::Smith;
@@ -13,7 +16,7 @@ use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 pub fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -28,6 +31,15 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "trilite" => stones::trilith(seed, less),
         "ara" => stones::altar(less),
         "cavo" => hollow::hollow(less),
+        "silo" => farm::silo(seed, less),
+        "elevatore" => farm::elevator(less),
+        "mietitrebbia" => farm::harvester(less),
+        "arcate" => aqueduct::arches(seed, less),
+        "concio" => aqueduct::block(seed, less),
+        "segheria" => timber::sawmill(less),
+        "catasta" => timber::logs(seed, less),
+        "assi" => timber::planks(less),
+        "gru" => timber::crane(less),
         _ => unreachable!("{name}"),
     }
 }
@@ -100,6 +112,28 @@ fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)>
         (2..ring.len()).for_each(|k| b.idx.extend([ring[0], ring[k - 1], ring[k]]));
     }
     rim
+}
+/// Foglio liscio di `n` caselle: `at` dà il punto da due coordinate tra 0 e 1. La faccia guarda u × v, o al contrario se `flip`.
+fn grid(w: &mut Work, n: UVec2, at: impl Fn(Vec2) -> Vec3, flip: bool, thick: f32, m: impl Fn(Vec3) -> ([u8; 3], [f32; 2])) {
+    let first = w.b.pos.len() as u32;
+    let (step, s) = (1.0 / n.as_vec2(), if flip { -1.0 } else { 1.0 });
+    for j in 0..=n.y {
+        for i in 0..=n.x {
+            let q = vec2(i as f32, j as f32) * step;
+            let (a, b) = (step.with_y(0.0) * 0.4, step.with_x(0.0) * 0.4);
+            let p = at(q);
+            let nor = ((at(q + a) - at(q - a)).cross(at(q + b) - at(q - b)) * s).normalize_or(Vec3::Y);
+            let (m, k) = m(p);
+            w.put(p, nor, m, k, 0.48, thick);
+        }
+    }
+    for j in 0..n.y {
+        for i in 0..n.x {
+            let a = first + i + j * (n.x + 1);
+            let [b, c, d] = [a + 1, a + n.x + 2, a + n.x + 1];
+            w.b.idx.extend(if flip { [a, c, b, a, d, c] } else { [a, b, c, a, c, d] });
+        }
+    }
 }
 /// La pelle di `boulder` sopra `q`, un punto della sua scatola.
 fn skin(t: &Transform, h: Vec3, round: f32, cut: &impl Fn(Vec3) -> f32, q: Vec3) -> Vec3 {
