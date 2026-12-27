@@ -1300,6 +1300,10 @@ impl Shape {
     pub fn size(&self) -> f32 {
         self.grid.size
     }
+    /// Il blocco che si vede è ancora quello di prima del colpo.
+    pub fn late(&self, k: usize) -> bool {
+        self.wait.get(k) == Some(&true) || self.busy.iter().any(|b| b.0 == k)
+    }
 }
 /// Una superficie nuova: pezzo, blocco, vetro, mesh (niente se il blocco è rimasto vuoto).
 pub struct Fresh {
@@ -1316,7 +1320,10 @@ pub struct Fresh {
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
-/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
+/// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
+const BULKY: usize = 1500;
+/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
+/// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
     bodies: impl Iterator<Item = &'a Body>,
     seen: &mut HashMap<u32, Shape>,
@@ -1328,6 +1335,7 @@ pub fn refresh<'a>(
     let mut copies = vec![];
     let mut jobs = vec![];
     let mut suits = vec![];
+    let mut relics = vec![];
     for b in bodies {
         let g = &b.grid;
         let still = |o: &Shape| {
@@ -1400,6 +1408,12 @@ pub fn refresh<'a>(
             }));
             continue;
         }
+        if let Some(r) = super::relic::of(g).filter(|_| fresh) {
+            // la superficie è una sola, qualunque sia la sua griglia: sta tutta nel primo blocco
+            o.wait.fill(false);
+            relics.push((b.id, r, g.size, twin, list.len()));
+            continue;
+        }
         if let Some(who) = super::dress::suited(g) {
             let id = b.id;
             let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
@@ -1431,7 +1445,7 @@ pub fn refresh<'a>(
                 let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
                 Fresh { id, block: k, glass, mesh, less, twin, copy: false }
             };
-            if !fresh {
+            if !fresh || time > 0.0 && twin.is_none() && g.count > BULKY {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
                     continue;
                 }
@@ -1451,6 +1465,19 @@ pub fn refresh<'a>(
             for (g, who, new, twin) in suits {
                 let all = vec![true; blocks(g).len()];
                 s.spawn(async move { new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin) });
+            }
+        })
+        .into_iter()
+        .flatten(),
+    );
+    out.extend(
+        pool.scope(|s| {
+            for (id, r, size, twin, n) in relics {
+                s.spawn(async move {
+                    let (mesh, less) = super::relic::ready(r, size).clone();
+                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false });
+                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false }).chain(none).collect::<Vec<_>>()
+                });
             }
         })
         .into_iter()

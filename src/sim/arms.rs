@@ -170,7 +170,7 @@ impl Kit {
     pub(super) fn plow(&mut self) {
         self.toil(PLOW * DT);
     }
-    fn breathe(&mut self) {
+    pub(super) fn breathe(&mut self) {
         self.rest += DT;
         if self.rest > CATCH {
             self.breath = (self.breath + BREATH * DT).min(1.0);
@@ -188,7 +188,7 @@ impl Kit {
     }
     /// Raccoglie colpi fin dove ci stanno; dice quanti ne ha presi.
     pub fn stock(&mut self, tank: u32, drum: u32) -> (u32, u32) {
-        let (a, b) = (tank.min(SPARE_TANK - self.spare_tank), drum.min(SPARE_DRUM - self.spare_drum));
+        let (a, b) = (tank.min(SPARE_TANK.saturating_sub(self.spare_tank)), drum.min(SPARE_DRUM.saturating_sub(self.spare_drum)));
         (self.spare_tank, self.spare_drum) = (self.spare_tank + a, self.spare_drum + b);
         (a, b)
     }

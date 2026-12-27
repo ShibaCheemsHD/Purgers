@@ -201,6 +201,7 @@ impl World {
                     // chi intanto è morto o è già per aria lo perde: il carro passa e se ne va
                     let on = p.hp > 0.0 && p.leap.is_none() && flat(p.pos - c.from).length() < 6.0;
                     if on {
+                        p.fly = None;
                         p.leap = Some(Leap::Ride { seat });
                         out.ev.push(Ev::Chariot(Sign::Mount { at: seat, dir: c.dir }));
                     }

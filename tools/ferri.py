@@ -11,6 +11,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+import penne
+
 HOME = pathlib.Path(__file__).resolve().parent.parent
 GREEN = np.array([173.5, 232.5, 125.0])  # il telo, come esce dallo schermo
 EDGE, KEEP, SCALE = 0.16, 0.06, 200  # bordo in unità, quanto se ne tiene, pixel per unità
@@ -54,6 +56,7 @@ def main():
         print(f"const {name.upper()}: vec4<f32> = vec4<f32>({x}.0, {y}.0, {im.width}.0, {im.height}.0);")
     sheet.save(HOME / "assets/ferri.png", optimize=True)
     print("foglio", sheet.size)
+    penne.paste()
 
 
 main()

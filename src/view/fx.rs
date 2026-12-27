@@ -625,6 +625,31 @@ pub fn spawn(
                 spray.c.ring(*p + Vec3::Y * 0.10, Vec3::Y, 1.9, 0.24, vec4(1.2, 1.1, 0.9, 0.7));
                 look.shake(0.12);
             }
+            Ev::Unfurl { at, dir } => {
+                // il primo battito schiaccia l'aria a terra
+                spray.skirt(*at + Vec3::Y * 0.1, 16, 9.0, 0.75, dust());
+                spray.c.ring(*at + Vec3::Y * 0.12, Vec3::Y, 3.4, 0.30, vec4(1.6, 1.4, 1.1, 0.8));
+                spray.c.ring(*at + Vec3::Y * 1.1 + *dir, *dir, 2.0, 0.22, vec4(1.6, 1.5, 1.3, 0.7));
+                look.shake(0.35);
+            }
+            Ev::Smash { at, dir, m } => {
+                // la polvere si apre ai lati e resta dietro: chi vola deve vedere dove va
+                let side = dir.cross(Vec3::Y);
+                for k in 0..6 {
+                    let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+                    let v = side * s * (6.0 + 6.0 * spray.r()) + *dir * 6.0 * spray.r() + Vec3::Y * (0.3 + 2.0 * spray.r());
+                    let (size, life) = (0.5 + 0.4 * spray.r(), 0.45 + 0.4 * spray.r());
+                    spray.c.smoke(*at + side * s * 1.3, v, size, life, powder(*m) * vec4(1.0, 1.0, 1.0, 0.7));
+                }
+                spray.c.star(*at, 1.1, 0.06, vec4(2.6, 2.3, 1.9, 1.0));
+                look.shake(0.40);
+            }
+            Ev::Crash { at, dir } => {
+                spray.skirt(*at - Vec3::Y * 0.8, 14, 7.0, 0.9, dust());
+                spray.c.ring(*at - *dir * 0.2, *dir, 2.4, 0.22, vec4(1.8, 1.6, 1.3, 0.9));
+                spray.c.sparks(*at, -*dir, 22, 7.0, 6.0, spark());
+                look.shake(1.0);
+            }
             Ev::Purified(p) => {
                 let gold = vec4(3.4, 2.2, 0.8, 1.0);
                 spray.light(*p + Vec3::Y * 2.0, Color::srgb(1.0, 0.86, 0.55), 5_000_000.0, 1.2);
@@ -784,7 +809,8 @@ fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
                 let v = -dir * (3.0 + k as f32) + spray.s() * 0.8;
                 spray.c.smoke(at - dir * 0.8, v, 0.5, 0.7, dust());
             }
-            look.kick(0.10, 0.35);
+            // chi lo porta sta mirando con la sua arma: niente rinculo della visuale
+            look.shake(0.05);
         }
         Sign::Burst { at } => {
             let up = Vec3::Y;
@@ -1074,6 +1100,7 @@ pub fn update(
     mut cmd: Commands,
     time: Res<Time>,
     view: Res<View>,
+    look: Res<Look>,
     mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
     mut flashes: Query<(Entity, &mut Flash, &mut PointLight)>,
 ) {
@@ -1100,7 +1127,7 @@ pub fn update(
         if b.spin != Vec3::ZERO {
             t.rotate(Quat::from_scaled_axis(b.spin * dt));
         }
-        t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0));
+        t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0) * look.veil(t.translation));
     }
     for (e, mut f, mut l) in &mut flashes {
         f.life += dt;

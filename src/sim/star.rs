@@ -1,7 +1,7 @@
 //! La Stella: si stacca dal cielo, cade dove si è mirato e al suo posto resta un cratere. Uccide chiunque, anche chi
 //! l'ha chiamata.
 use super::flayed::flat;
-use super::model::{add, cap, ell};
+use super::model::{add, ell};
 use super::soil::Scar;
 use super::voxel::{Grid, mat};
 use super::{BLAST, Body, DT, Ev, Out, Shot, Snd, Way, World};
@@ -61,29 +61,17 @@ fn ease(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-/// Una mazza ferrata caduta dal cielo: ghisa spaccata che brucia dentro, con quattordici raggi d'ottone.
+/// Un masso caduto dal cielo, il muso fuso verso -y. Com'è spaccato si vede in `view/relic.rs`.
 pub fn grid() -> &'static Grid {
     static ONE: OnceLock<Grid> = OnceLock::new();
     ONE.get_or_init(|| {
-        let mut rays: Vec<Vec3> = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().flat_map(|v| [v, -v]).collect();
-        for k in 0..8 {
-            let s = |b: i32| if k & b == 0 { 1.0 } else { -1.0 };
-            rays.push(vec3(s(1), s(2), s(4)).normalize());
-        }
-        let shape = move |p: Vec3| {
-            let lumps = 0.10 * ((p.x * 3.1).sin() + (p.y * 3.7 + 1.0).sin() + (p.z * 2.9 + 2.0).sin());
-            let core = ell(p, Vec3::ZERO, Vec3::splat(1.35)) + lumps;
-            // crepe: la pelle di ghisa si apre sul fuoco
+        let shape = |p: Vec3| {
+            let lumps = 0.12 * ((p.x * 3.1).sin() + (p.y * 2.7 + 1.0).sin() + (p.z * 2.9 + 2.0).sin());
             let split = ((p.x * 2.3 + p.y * 1.7).sin() * (p.z * 2.6 - p.x * 1.1).sin()).abs() < 0.16;
-            let mut o = add((0, 9.0), if split { mat::FIRE } else { mat::CAST }, core);
-            for (k, d) in rays.iter().enumerate() {
-                let long = if k < 6 { 2.6 } else { 1.95 };
-                o = add(o, mat::BRASS, cap(p, *d * 1.0, *d * long, 0.34, 0.06));
-                o = add(o, mat::STEEL, cap(p, *d * 1.15, *d * 1.32, 0.46, 0.42));
-            }
-            o
+            let m = if split || p.y < -1.0 { mat::FIRE } else { mat::SCORCH };
+            add((0, 9.0), m, ell(p, Vec3::ZERO, vec3(1.40, 1.85, 1.30)) + lumps)
         };
-        Grid::sculpt(Vec3::splat(-2.8), Vec3::splat(2.8), 0.10, shape).stamp()
+        Grid::sculpt(vec3(-2.1, -2.4, -2.1), vec3(2.1, 2.4, 2.1), 0.10, shape).stamp()
     })
 }
 
@@ -111,7 +99,9 @@ impl World {
             let was = s.t;
             s.t += DT;
             s.body.prev = s.body.pose;
-            let turn = Quat::from_axis_angle(s.dir.cross(Vec3::Y).normalize_or(Vec3::X), -s.t * 5.0);
+            // il muso fuso in avanti, e gira su sé stessa mentre cade
+            let back = (Vec3::Y * SKY.0 - s.dir * SKY.1).normalize();
+            let turn = Quat::from_rotation_arc(Vec3::Y, back) * Quat::from_rotation_y(s.t * 2.2);
             s.body.pose = Pose::from_parts(s.place(s.t), turn);
             if was < CALL - 0.7 && s.t >= CALL - 0.7 {
                 out.ev.push(Ev::Sound(Snd::Whoosh, s.at + Vec3::Y * 10.0, 2.5));

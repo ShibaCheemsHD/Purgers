@@ -65,16 +65,16 @@ fn paint(c: Color, w: f32) -> Vec4 {
 #[derive(Clone, Copy)]
 enum Form {
     Plate,
-    Furnace,
+    Quills,
     Halo,
-    Dial,
+    Tubes,
     Bar,
     Edges,
     Compass,
     Sign,
     Socket,
     Arc,
-    Pipes,
+    Sight,
     Rod,
     Sash,
     Figure,
@@ -117,10 +117,6 @@ impl Panel {
         p.more = vec4(n as f32, r, half, above);
         p
     }
-    /// Una canna d'organo per caricatore.
-    pub fn pipes() -> Panel {
-        Panel::of(Form::Pipes, IRON, 1.0, LAMP)
-    }
     /// La figura di un miracolo: la sagoma color `ink`, la forza che agisce color `force`.
     pub fn figure(w: Wonder, ink: Color, force: Color) -> Panel {
         Panel::of(Form::Figure, ink, 1.0, force).level(w as u8 as f32)
@@ -138,14 +134,22 @@ impl Panel {
         (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);
         p
     }
-    pub fn furnace() -> Panel {
-        Panel::of(Form::Furnace, Color::srgb(0.62, 0.58, 0.50), 1.0, LAMP)
+    /// La vita: un'ala chiusa di dieci penne, che cadono dalla punta.
+    pub fn quills() -> Panel {
+        Panel::of(Form::Quills, BONE, 1.0, LAMP).level(1.0)
+    }
+    /// La Grazia: una fila dritta di `n` tubi al neon.
+    pub fn tubes(n: usize) -> Panel {
+        let mut p = Panel::of(Form::Tubes, IRON, 1.0, GRACE);
+        p.more.x = n as f32;
+        p
+    }
+    /// Due archi attorno al mirino: a sinistra la vita, a destra i colpi.
+    pub fn sight() -> Panel {
+        Panel::of(Form::Sight, BONE, 0.0, LAMP)
     }
     pub fn halo(glow: Color) -> Panel {
         Panel::of(Form::Halo, Color::srgb(0.14, 0.15, 0.14), 1.0, glow)
-    }
-    pub fn dial() -> Panel {
-        Panel::of(Form::Dial, Color::srgb(0.55, 0.36, 0.16), 1.0, LAMP)
     }
     /// Una barra, con `cells` tacche.
     pub fn bar(glow: Color, cells: usize) -> Panel {
@@ -332,7 +336,7 @@ impl Sign for Arm {
 }
 /// Il tasto che sceglie il miracolo del posto `k`.
 pub fn trigger(k: usize) -> &'static str {
-    ["1", "2", "3", "4"][k]
+    ["1", "2", "3", "4", "5"][k]
 }
 pub fn free(f: impl FnOnce(&mut Node)) -> Node {
     let mut n = Node { position_type: PositionType::Absolute, ..default() };

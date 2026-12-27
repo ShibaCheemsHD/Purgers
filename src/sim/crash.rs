@@ -1,0 +1,783 @@
+//! Urti: che cosa si rompe quando due cose si scontrano.
+//!
+//! Il motore fisico dice dove si toccano e con che spinta; qui si decide il resto, con le stesse regole per ogni materia.
+//!
+//! - Chi è lungo si piega. Un pezzo è uno scheletro di sezioni (`Frame`): l'urto fa leva su ognuna, e cede quella in cui
+//!   lo sforzo supera ciò che la materia regge. Un ramo sottile si spezza dove uno grosso tiene, senza regole apposta.
+//! - Chi è fragile si frantuma se la botta è abbastanza secca: contro la terra lo è meno che contro la pietra.
+//! - Chi viene colpito si scava secondo l'energia dell'urto e secondo chi dei due è più duro.
+//!
+//! Le chiome non si urtano con niente: nella fisica un albero è fatto solo del suo legno, e le foglie si strappano.
+use super::matter::{self, Break};
+use super::voxel::{DIRS, Grid, hash3, mat};
+use super::{Chunk, DT, Ev, Out, Shot, Snd, Way, World, min_cells};
+use bevy::math::{IVec3, Mat3, Vec3};
+use rapier3d::prelude::{ColliderBuilder, ColliderHandle, MassProperties, Pose, SharedShape};
+
+/// Urti risolti in un passo: gli altri, più deboli, fanno solo rumore.
+const MOST: usize = 5;
+/// Sezioni che possono cedere nello stesso urto.
+const CUTS: usize = 3;
+/// Quante volte può spezzarsi ciò che si piega, e ciò che si frantuma.
+const SNAPS: u8 = 4;
+const SPLITS: u8 = 2;
+/// Joule sotto i quali chi viene colpito non se ne accorge.
+const DENT: f32 = 350.0;
+/// Chi è piantato oscilla invece di prendere tutta la botta: quante volte la fa durare di più.
+const SWAY: f32 = 2.0;
+/// Joule per metro quadro che ci vogliono a strappare una sezione piantata: un albero che cade ne spende, e il bosco non
+/// viene giù come un domino.
+const TEAR: f32 = 6.0e4;
+/// Oltre questi cubetti una struttura non è più una trave: le restano crateri e crepe.
+const BEAM: usize = 12_000;
+/// Metri cubi sotto i quali un pezzo di legno bruciato non è più un pezzo.
+const CINDER: f32 = 0.2;
+/// Capsule con cui la fisica vede un pezzo di legno.
+const CAPS: usize = 10;
+const NONE: u32 = u32::MAX;
+
+/// Una sezione del pezzo.
+struct Knot {
+    mid: Vec3,
+    /// Metri quadri, e come sono sparsi attorno al mezzo.
+    area: f32,
+    spread: Mat3,
+    /// Sforzo che regge, in Pa.
+    flex: f32,
+    /// Peso, chiome comprese, e il suo centro.
+    mass: f32,
+    com: Vec3,
+    /// La sezione da cui viene; `tied` se ci si arriva anche per un'altra strada, e tagliare lì non stacca niente.
+    up: u32,
+    tied: bool,
+}
+/// Una spinta su un pezzo, in newton, nel suo sistema di riferimento.
+pub struct Load {
+    at: Vec3,
+    push: Vec3,
+}
+
+/// Lo scheletro di un pezzo.
+pub struct Frame {
+    knots: Vec<Knot>,
+    /// Di quale sezione è ogni cubetto; le foglie seguono il ramo più vicino.
+    of: Vec<u32>,
+}
+
+/// Distanza in passi da `seeds`, solo attraverso ciò che è solido, e l'ordine in cui ci si arriva.
+fn sweep(g: &Grid, seeds: Vec<usize>, far: &mut [u32]) -> Vec<usize> {
+    let mut line = seeds;
+    line.iter().for_each(|&i| far[i] = 0);
+    let mut k = 0;
+    while k < line.len() {
+        let i = line[k];
+        k += 1;
+        let c = g.cell_of(i);
+        for d in DIRS {
+            if let Some(j) = g.idx(c + d).filter(|&j| far[j] == NONE && matter::firm(g.cells[j])) {
+                far[j] = far[i] + 1;
+                line.push(j);
+            }
+        }
+    }
+    line
+}
+
+impl Frame {
+    /// `roots`: dove è piantato; vuoto per un pezzo sciolto, che si legge da una punta all'altra.
+    pub fn new(g: &Grid, roots: Vec<usize>) -> Frame {
+        let mut far = vec![NONE; g.cells.len()];
+        let mut order = vec![];
+        let mut seeds = roots;
+        let mut from = 0;
+        loop {
+            if seeds.is_empty() {
+                let Some(s) = (from..g.cells.len()).find(|&i| far[i] == NONE && matter::firm(g.cells[i])) else { break };
+                from = s;
+                // la punta più lontana da un punto qualsiasi, e attorno a lei quanto basta a coprire tutta la sezione
+                let mut test = far.clone();
+                let line = sweep(g, vec![s], &mut test);
+                let tip = *line.last().unwrap();
+                let long = test[tip].max(1) as f32 / 1.4;
+                let r = (line.len() as f32 / long / std::f32::consts::PI).sqrt() * g.size * 1.1;
+                let end = g.center(g.cell_of(tip));
+                seeds = line.into_iter().filter(|&i| g.center(g.cell_of(i)).distance(end) <= r).collect();
+            }
+            order.extend(sweep(g, std::mem::take(&mut seeds), &mut far));
+        }
+        let mut f = Frame { knots: vec![], of: vec![NONE; g.cells.len()] };
+        let band = (0.2 / g.size).round().max(1.0) as u32;
+        for &s in &order {
+            if f.of[s] == NONE {
+                f.grow(g, s, &far, band);
+            }
+        }
+        f.dress(g, order);
+        f
+    }
+
+    /// Una sezione nuova: i cubetti alla stessa distanza che si toccano.
+    fn grow(&mut self, g: &Grid, s: usize, far: &[u32], band: u32) {
+        let id = self.knots.len() as u32;
+        let level = far[s] / band;
+        self.of[s] = id;
+        let (mut part, mut k, mut up, mut tied) = (vec![s], 0, NONE, false);
+        while k < part.len() {
+            let c = g.cell_of(part[k]);
+            k += 1;
+            for n in 0..27 {
+                let d = IVec3::new(n % 3, n / 3 % 3, n / 9) - 1;
+                let Some(j) = g.idx(c + d).filter(|&j| far[j] != NONE) else { continue };
+                if far[j] / band == level && self.of[j] == NONE {
+                    self.of[j] = id;
+                    part.push(j);
+                } else if d.abs().element_sum() == 1 && far[j] / band + 1 == level && self.of[j] != up {
+                    let other = self.of[j];
+                    if up == NONE {
+                        up = other;
+                    } else {
+                        tied = true;
+                        self.tie(up, other);
+                    }
+                }
+            }
+        }
+        let n = part.len() as f32;
+        let mid = part.iter().map(|&i| g.center(g.cell_of(i))).sum::<Vec3>() / n;
+        let mut spread = Mat3::from_diagonal(Vec3::splat(g.size * g.size / 12.0));
+        for &i in &part {
+            let d = g.center(g.cell_of(i)) - mid;
+            spread += Mat3::from_cols(d * d.x, d * d.y, d * d.z) * (1.0 / n);
+        }
+        // un ramo in diagonale ha più cubetti per sezione di quanti ne conti davvero: vale la distanza tra due sezioni
+        let step = band as f32 * g.size;
+        let long = self.knots.get(up as usize).map_or(step, |u| u.mid.distance(mid)).clamp(step * 0.58, step);
+        // niente si spezza due volte allo stesso modo
+        let luck = 0.8 + 0.4 * hash3(g.cell_of(s), 51);
+        let flex = part.iter().map(|&i| g.matter(i).flex * (1.0 - 0.6 * g.wear[i].min(1.0))).sum::<f32>() / n * luck;
+        let area = n * g.size.powi(3) / long;
+        self.knots.push(Knot { mid, area, spread, flex, mass: 0.0, com: Vec3::ZERO, up, tied });
+    }
+    /// Due sezioni si ricongiungono: in mezzo c'è un anello, e nessun taglio solo lo apre.
+    fn tie(&mut self, mut a: u32, mut b: u32) {
+        while a != b && a != NONE && b != NONE {
+            let k = if a > b { &mut a } else { &mut b };
+            let knot = &mut self.knots[*k as usize];
+            knot.tied = true;
+            *k = knot.up;
+        }
+    }
+    /// Le foglie seguono il ramo più vicino, e ogni sezione prende il suo peso.
+    fn dress(&mut self, g: &Grid, mut line: Vec<usize>) {
+        let mut k = 0;
+        while k < line.len() {
+            let i = line[k];
+            k += 1;
+            let c = g.cell_of(i);
+            for d in DIRS {
+                if let Some(j) = g.idx(c + d).filter(|&j| g.cells[j] != 0 && self.of[j] == NONE) {
+                    self.of[j] = self.of[i];
+                    line.push(j);
+                }
+            }
+        }
+        let vol = g.size.powi(3);
+        for i in line {
+            let (m, n) = (g.matter(i).density * vol, &mut self.knots[self.of[i] as usize]);
+            n.mass += m;
+            n.com += g.center(g.cell_of(i)) * m;
+        }
+        self.knots.iter_mut().for_each(|n| n.com /= n.mass.max(1e-6));
+    }
+
+    fn at(&self, p: Vec3) -> usize {
+        let d = |k: &usize| self.knots[*k].mid.distance_squared(p);
+        (0..self.knots.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap()
+    }
+
+    /// Dove cede sotto queste spinte: le sezioni più sforzate, la peggiore per prima. `free` = niente lo tiene fermo.
+    pub fn yields(&self, loads: &[Load], free: bool) -> Vec<usize> {
+        let n = self.knots.len();
+        if n < 2 {
+            return vec![];
+        }
+        // come accelera ogni punto di un corpo rigido spinto così: da lì viene lo sforzo che passa in ogni sezione
+        let mass: f32 = self.knots.iter().map(|k| k.mass).sum();
+        let com = self.knots.iter().map(|k| k.com * k.mass).sum::<Vec3>() / mass;
+        let mut lag = Mat3::ZERO;
+        for k in &self.knots {
+            let r = k.com - com;
+            let own = 2.0 * k.mass * k.area / std::f32::consts::TAU;
+            lag += (Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z)) * k.mass
+                + Mat3::from_diagonal(Vec3::splat(own));
+        }
+        let push: Vec3 = loads.iter().map(|l| l.push).sum();
+        let turn: Vec3 = loads.iter().map(|l| (l.at - com).cross(l.push)).sum();
+        let (line, spin) = if free { (push / mass, lag.inverse() * turn) } else { (Vec3::ZERO, Vec3::ZERO) };
+        let mut sum: Vec<(Vec3, Vec3)> = self
+            .knots
+            .iter()
+            .map(|k| {
+                let p = (line + spin.cross(k.com - com)) * k.mass;
+                (p, k.com.cross(p))
+            })
+            .collect();
+        for l in loads {
+            let s = &mut sum[self.at(l.at)];
+            s.0 -= l.push;
+            s.1 -= l.at.cross(l.push);
+        }
+        let mut worst: Vec<(f32, usize)> = vec![];
+        for i in (0..n).rev() {
+            let (k, (p, l)) = (&self.knots[i], sum[i]);
+            let Some(u) = self.knots.get(k.up as usize) else { continue };
+            let up = &mut sum[k.up as usize];
+            (up.0, up.1) = (up.0 + p, up.1 + l);
+            if k.tied {
+                continue;
+            }
+            let along = (u.mid - k.mid).normalize_or(Vec3::Y);
+            let bend = l - ((k.mid + u.mid) * 0.5).cross(p);
+            let bend = bend - along * bend.dot(along);
+            let side = bend.cross(along).normalize_or(Vec3::X);
+            let thin = if k.area < u.area { k } else { u };
+            // 1,9 volte lo scarto è la fibra più lontana dal mezzo, per una sezione tonda come per una rettangolare
+            let deep = (thin.spread * side).dot(side).max(1e-6).sqrt();
+            let stress = 1.9 * bend.length() / (thin.area * deep) + p.dot(along).abs() / thin.area;
+            let ratio = stress / k.flex.max(1.0);
+            if ratio > 1.0 {
+                worst.push((ratio, i));
+            }
+        }
+        worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut cuts: Vec<usize> = vec![];
+        for (_, i) in worst {
+            let k = &self.knots[i];
+            // lì vicino si è già rotto: lo sforzo si è scaricato
+            let apart = |c: &usize| self.knots[*c].mid.distance(k.mid) > (3.0 * k.area.sqrt()).max(0.8);
+            if cuts.iter().all(apart) {
+                cuts.push(i);
+                if cuts.len() == CUTS {
+                    break;
+                }
+            }
+        }
+        cuts
+    }
+
+    /// I pezzi in cui lo dividono questi tagli; il primo è quello della radice.
+    pub fn split(&self, g: &Grid, cuts: &[usize]) -> Vec<Vec<usize>> {
+        let mut part = vec![0usize; self.knots.len()];
+        // sezioni appena oltre un taglio: lì il legno si strappa a schegge
+        let mut edge = vec![(0u32, 0usize); self.knots.len()];
+        for i in 0..self.knots.len() {
+            let up = self.knots[i].up as usize;
+            if let Some(c) = cuts.iter().position(|c| *c == i) {
+                part[i] = c + 1;
+                edge[i] = (2, part[up]);
+            } else if up < i {
+                part[i] = part[up];
+                edge[i] = (edge[up].0.saturating_sub(1), edge[up].1);
+            }
+        }
+        let mut out = vec![vec![]; cuts.len() + 1];
+        for i in g.solid().filter(|&i| self.of[i] != NONE) {
+            let k = self.of[i] as usize;
+            let (near, back) = edge[k];
+            let torn = near > 0 && g.matter(i).kind == Break::Splinter && {
+                let up = &self.knots[self.knots[k].up as usize % self.knots.len()];
+                let along = (self.knots[k].mid - up.mid).normalize_or(Vec3::Y);
+                let off = g.center(g.cell_of(i)) - self.knots[k].mid;
+                let fibre = ((off - along * off.dot(along)) / g.size).round().as_ivec3();
+                hash3(fibre, 52) * 2.0 > 2.4 - near as f32 * 0.7
+            };
+            out[if torn { back } else { part[k] }].push(i);
+        }
+        out.retain(|p| !p.is_empty());
+        out
+    }
+
+    /// Capsule lungo tronco e rami; vuoto se il pezzo non è fatto di rami ma di lastre.
+    fn caps(&self) -> Vec<(Vec3, Vec3, f32)> {
+        let r = |k: &Knot| (k.area / std::f32::consts::PI).sqrt();
+        // una sezione tonda è raccolta attorno al suo mezzo, quella di una lastra no
+        let round = |k: &&Knot| {
+            let s = k.spread;
+            s.x_axis.x + s.y_axis.y + s.z_axis.z < 3.0 * k.area / std::f32::consts::TAU
+        };
+        let all: f32 = self.knots.iter().map(|k| k.area).sum();
+        if self.knots.iter().filter(round).map(|k| k.area).sum::<f32>() < 0.6 * all {
+            return vec![];
+        }
+        let mut seen = vec![false; self.knots.len()];
+        let mut out: Vec<(Vec3, Vec3, f32)> = vec![];
+        for i in (0..self.knots.len()).rev() {
+            let (mut path, mut k) = (vec![], i);
+            while !std::mem::replace(&mut seen[k], true) {
+                path.push(k);
+                match self.knots[k].up {
+                    NONE => break,
+                    u => k = u as usize,
+                }
+            }
+            let joint = !path.is_empty() && *path.last().unwrap() != k;
+            if joint {
+                path.push(k);
+            }
+            if path.len() < 2 && !(self.knots.len() == 1) {
+                continue;
+            }
+            let wide = path.iter().map(|&k| r(&self.knots[k])).sum::<f32>() / path.len().max(1) as f32;
+            let long = self.knots[path[0]].mid.distance(self.knots[*path.last().unwrap()].mid);
+            // un bozzo, non un ramo
+            if joint && long < wide * 1.5 {
+                continue;
+            }
+            let mut todo = vec![(0, path.len() - 1)];
+            while let Some((a, b)) = todo.pop() {
+                let (p, q) = (self.knots[path[a]].mid, self.knots[path[b]].mid);
+                let d = (q - p).normalize_or(Vec3::Y);
+                let off = |k: usize| (self.knots[path[k]].mid - p).reject_from(d).length();
+                let bow = (a + 1..b).max_by(|x, y| off(*x).total_cmp(&off(*y)));
+                if let Some(m) = bow.filter(|&m| off(m) > wide * 0.6) {
+                    todo.extend([(a, m), (m, b)]);
+                    continue;
+                }
+                let r = path[a..=b].iter().map(|&k| r(&self.knots[k])).sum::<f32>() / (b + 1 - a) as f32 * 0.92;
+                // la punta tonda non deve uscire dal pezzo: al nascere si troverebbe dentro il ceppo da cui si è staccato
+                let trim = |end: bool| if end { r.min(p.distance(q) * 0.45) } else { 0.0 };
+                out.push((p + d * trim(a == 0), q - d * trim(b == path.len() - 1 && !joint), r));
+            }
+        }
+        out.sort_by(|a, b| {
+            let v = |c: &(Vec3, Vec3, f32)| c.2 * c.2 * (c.0.distance(c.1) + c.2);
+            v(b).total_cmp(&v(a))
+        });
+        out.truncate(CAPS);
+        out
+    }
+}
+
+/// Peso, baricentro e inerzia veri: la sagoma con cui si urta è solo un'approssimazione. Le foglie contano solo se non
+/// c'è altro: un ramo che posa a terra le ha anche sottoterra, e il suo mezzo deve restare nel legno.
+pub fn heft(g: &Grid) -> MassProperties {
+    let (vol, mut mass, mut com) = (g.size.powi(3), 0.0, Vec3::ZERO);
+    let mut dens = [0.0f32; 256];
+    (0..=255u8).for_each(|m| dens[m as usize] = matter::of(m).density * vol);
+    let bare = !g.solid().any(|i| matter::firm(g.cells[i]));
+    let all = g.solid().filter(|&i| bare || matter::firm(g.cells[i]));
+    let all: Vec<(Vec3, f32)> = all.map(|i| (g.center(g.cell_of(i)), dens[g.cells[i] as usize])).collect();
+    for (p, m) in &all {
+        mass += m;
+        com += *p * *m;
+    }
+    com /= mass.max(1e-6);
+    let mut lag = Mat3::from_diagonal(Vec3::splat(mass * g.size * g.size / 6.0));
+    for (p, m) in &all {
+        let r = *p - com;
+        lag += (Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z)) * *m;
+    }
+    MassProperties::with_inertia_matrix(com, mass, lag)
+}
+
+/// Le capsule raccontano il pezzo, o ne lasciano fuori troppo: un ramo bruciato e contorto, visto solo in parte, col peso
+/// da un'altra parte affondava nel terreno e ne saltava fuori di continuo.
+fn tells(g: &Grid, caps: &[(Vec3, Vec3, f32)]) -> bool {
+    let firm: Vec<usize> = g.solid().filter(|&i| matter::firm(g.cells[i])).collect();
+    let some = firm.iter().step_by(firm.len() / 200 + 1).map(|&i| g.center(g.cell_of(i)));
+    let held = |p: &Vec3| {
+        caps.iter().any(|&(a, b, r)| {
+            let d = b - a;
+            let t = ((*p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            p.distance(a + d * t) < r + g.size * 1.5
+        })
+    };
+    // e arrivano da un capo all'altro: una punta scoperta affonda, e il peso ci va dietro
+    let ends = |v: Vec3| {
+        let far = firm.iter().map(|&i| g.center(g.cell_of(i)).dot(v)).fold(f32::MIN, f32::max);
+        let cap = caps.iter().map(|&(a, b, r)| a.dot(v).max(b.dot(v)) + r).fold(f32::MIN, f32::max);
+        cap > far - g.size * 2.0
+    };
+    let all = firm.len().div_ceil(firm.len() / 200 + 1);
+    some.filter(held).count() * 4 >= all * 3
+        && [Vec3::X, Vec3::Y, Vec3::Z].into_iter().all(|v| ends(v) && ends(-v))
+}
+
+/// Con che forma la fisica vede un pezzo duro, e quanti metri cubi ha senza le foglie. Niente se è fatto solo di quelle.
+pub fn shape(g: &Grid) -> Option<(ColliderBuilder, f32)> {
+    let vol = g.solid().filter(|&i| matter::firm(g.cells[i])).count() as f32 * g.size.powi(3);
+    if vol == 0.0 {
+        return None;
+    }
+    let mut parts = vec![];
+    // il carbone di un tronco è ancora un tronco
+    if g.matter_of_main().kind == Break::Splinter || g.main() == mat::COAL {
+        let caps = Frame::new(g, vec![]).caps();
+        if tells(g, &caps) {
+            parts.extend(caps.into_iter().map(|(a, b, r)| (Pose::IDENTITY, SharedShape::capsule(a, b, r))));
+        }
+    }
+    if parts.is_empty() {
+        let fit = |(c, h): (Vec3, Vec3)| {
+            let h = h * 0.94;
+            (Pose::from_translation(c), SharedShape::cuboid(h.x, h.y, h.z))
+        };
+        parts.extend(g.tight(6).into_iter().map(fit));
+    }
+    Some((ColliderBuilder::compound(parts).mass_properties(heft(g)), vol))
+}
+
+fn branchy(g: &Grid) -> bool {
+    g.matter_of_main().kind == Break::Splinter && g.solid().filter(|&i| matter::firm(g.cells[i])).count() <= BEAM
+}
+/// Con che forma la fisica vede una struttura ferma. Un albero sono poche capsule: contro i suoi cubetti uno per uno, un
+/// tronco che gli rotola addosso costava decine di contatti. Il resto è fatto dei suoi cubetti.
+pub fn planted(g: &Grid) -> Option<SharedShape> {
+    let caps = if branchy(g) { Frame::new(g, vec![]).caps() } else { vec![] };
+    if !caps.is_empty() {
+        let part = |(a, b, r)| (Pose::IDENTITY, SharedShape::capsule(a - g.origin, b - g.origin, r));
+        return Some(SharedShape::compound(caps.into_iter().map(part).collect()));
+    }
+    let cells: Vec<IVec3> = g.solid().filter(|&i| matter::firm(g.cells[i])).map(|i| g.cell_of(i)).collect();
+    (!cells.is_empty()).then(|| SharedShape::voxels(Vec3::splat(g.size), &cells))
+}
+
+/// Che cosa c'è dall'altra parte di un contatto.
+#[derive(Clone, Copy, PartialEq)]
+enum Other {
+    Ground,
+    Prop(usize),
+    Chunk,
+}
+struct Touch {
+    at: Vec3,
+    /// Verso dove è spinto il pezzo, con quanta forza per secondo, e a che velocità ci è arrivato.
+    n: Vec3,
+    push: f32,
+    speed: f32,
+    other: Other,
+    /// Le due materie che si toccano.
+    own: u8,
+    with: u8,
+}
+
+/// Un pezzo che ha appena preso una botta, e come andava un passo prima.
+pub struct Knock {
+    pub id: u32,
+    pub vel: Vec3,
+    pub spin: Vec3,
+    pub jerk: f32,
+    pub weight: f32,
+}
+
+/// Quanto scava un urto di `e` joule: un colpo come gli altri, largo quanto la materia permette.
+fn ram(e: f32, speed: f32, with: u8, by: u8) -> Shot {
+    let (a, b) = (matter::of(with), matter::of(by));
+    // il legno si strappa a fibre e la lamiera si piega: costano molto più che sbriciolare
+    let stiff = match a.kind {
+        Break::Splinter => 6.0,
+        Break::Bend => 8.0,
+        _ => 1.0,
+    };
+    let wide = (e / (a.tough * stiff * 2.2e5) * 0.24).cbrt().clamp(0.05, 1.3);
+    Shot {
+        way: Way::Pierce,
+        radius: wide * 0.8,
+        wide,
+        power: 2.2 * a.tough,
+        force: (speed * 0.6).min(8.0),
+        // chi è più tenero entra lo stesso, se pesa abbastanza
+        pierce: b.hard * (1.0 + (e / 2.0e4).sqrt()).min(3.0),
+        crack: wide * 2.4,
+        heat: 0.0,
+    }
+}
+
+impl World {
+    /// Gli urti di questo passo, dal più forte.
+    pub(super) fn run_crash(&mut self, mut hits: Vec<Knock>, out: &mut Out) {
+        hits.sort_by(|a, b| (b.weight * b.jerk).total_cmp(&(a.weight * a.jerk)));
+        for h in hits.into_iter().take(MOST) {
+            self.crash(h, out);
+        }
+    }
+
+    fn touches(&self, c: &Chunk, h: &Knock) -> Vec<Touch> {
+        let b = &self.phys.bodies[c.rb];
+        let com = b.center_of_mass();
+        let mut all = vec![];
+        for own in b.colliders() {
+            for pair in self.phys.narrow_phase.contact_pairs_with(*own) {
+                let (sign, far) =
+                    if pair.collider1 == *own { (-1.0, pair.collider2) } else { (1.0, pair.collider1) };
+                for m in pair.solver_manifolds() {
+                    let push: f32 = m.points.iter().map(|p| p.data.impulse).sum();
+                    let s = &m.data.solver_contacts;
+                    if push <= 0.0 || s.is_empty() {
+                        continue;
+                    }
+                    let spots = s.iter().map(|s| {
+                        let (a, b) = m.data.solver_contact_world_points(s, &self.phys.bodies);
+                        (a + b) * 0.5
+                    });
+                    let at = spots.sum::<Vec3>() / s.len() as f32;
+                    all.push((at, m.data.normal * sign, push, far));
+                }
+            }
+        }
+        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+        all.truncate(6);
+        let face = |b: &super::Body, at: Vec3, d: Vec3| {
+            let g = &b.grid;
+            let p = b.pose.inverse_transform_point(at);
+            let d = b.pose.rotation.inverse() * d;
+            (0..5).map(|k| g.get(((p + d * g.size * k as f32 * 0.7 - g.origin) / g.size).floor().as_ivec3())).find(|m| matter::firm(*m))
+        };
+        let sort = |(at, n, push, far): (Vec3, Vec3, f32, ColliderHandle)| {
+            // può essersi già spezzato in questo stesso passo
+            let co = self.phys.colliders.get(far)?;
+            let (other, with) = if co.parent().is_some() {
+                let c = self.chunks.iter().find(|c| Some(c.rb) == co.parent());
+                (Other::Chunk, c.map_or(mat::FLESH, |c| face(&c.body, at, -n).unwrap_or(c.main)))
+            } else if let Some(w) = self.props.touched(at, 0.3).into_iter().find(|w| self.props[*w].collider == Some(far)) {
+                (Other::Prop(w), face(&self.props[w].body, at, -n).unwrap_or(mat::STONE))
+            } else {
+                (Other::Ground, mat::EARTH)
+            };
+            let speed = -(h.vel + h.spin.cross(at - com)).dot(n);
+            Some(Touch { at, n, push, speed: speed.max(0.0), other, own: face(&c.body, at, n).unwrap_or(c.main), with })
+        };
+        let mut all: Vec<Touch> = all.into_iter().filter_map(sort).collect();
+        // la frenata (`brake`) e i passi del motore si mangiano parte della spinta, a seconda di quanto mancava al contatto:
+        // la riporto a quella che ha cambiato davvero la corsa, se no lo stesso ramo dalla stessa altezza a volte si spezza e a volte no
+        let push: Vec3 = all.iter().map(|t| t.n * t.push).sum();
+        let (dir, len) = push.normalize_and_length();
+        let real = b.mass() * (b.linvel() - h.vel).dot(dir);
+        if len > 0.0 && real > len {
+            all.iter_mut().for_each(|t| t.push *= real / len);
+        }
+        all
+    }
+
+    fn crash(&mut self, h: Knock, out: &mut Out) {
+        let Some(k) = self.chunk(h.id) else { return };
+        let touches = self.touches(&self.chunks[k], &h);
+        if touches.is_empty() {
+            return;
+        }
+        self.chunks[k].numb = self.chunks[k].age + 3.5 * DT;
+        let c = &self.chunks[k];
+        let b = &self.phys.bodies[c.rb];
+        let (pose, com, vel, spin) = (c.body.pose, b.center_of_mass(), b.linvel(), b.angvel());
+        let (splits, mt) = (c.splits, matter::of(c.main));
+        // quanto dura l'urto: la terra e le chiome lo ammorbidiscono, la pietra no
+        let soft = c.leafy;
+        let time = |t: &Touch| matter::of(t.own).give + matter::of(t.with).give + if soft { 0.008 } else { 0.0 };
+
+        // chi è stato colpito: si sente la sua materia, non solo quella che gli cade addosso
+        let mut heard = vec![];
+        for t in touches.iter().filter(|t| t.push * t.speed * 0.5 > DENT) {
+            let Other::Prop(w) = t.other else { continue };
+            let e = t.push * t.speed * 0.5;
+            if !heard.contains(&t.with) {
+                heard.push(t.with);
+                out.ev.push(Ev::Sound(Snd::Fall(t.with), t.at, (e / 5000.0).cbrt().clamp(0.2, 0.94)));
+            }
+            let mut shot = ram(e, t.speed, t.with, t.own);
+            if self.beam(w) {
+                // un tronco vivo si sbuccia: se cede lo decide la leva, non lo scavo
+                (shot.wide, shot.crack) = (shot.wide * 0.6, 0.0);
+            }
+            self.strain(w, t.at, -t.n * t.push / (time(t) * SWAY), e, out);
+            self.hit_prop(w, t.at - t.n * 0.05, -t.n, &shot, out);
+        }
+
+        // e chi ha colpito
+        let k = self.chunk(h.id).unwrap();
+        let inv = pose.rotation.inverse();
+        let hard = touches.iter().map(|t| 0.012 / time(t)).fold(0.0, f32::max).clamp(0.4, 1.3);
+        let g = &self.chunks[k].body.grid;
+        let tied = self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == h.id));
+        let mut parts = vec![];
+        if !tied && splits < SPLITS && h.jerk * hard > mt.jolt && mt.kind != Break::Splinter {
+            parts = g.fracture(&g.solid().collect::<Vec<_>>(), true);
+        } else if !tied && splits < SNAPS && g.count < 4 * BEAM {
+            let loads = touches
+                .iter()
+                .map(|t| Load { at: pose.inverse_transform_point(t.at), push: inv * t.n * t.push / time(t) })
+                .collect::<Vec<_>>();
+            let f = Frame::new(g, vec![]);
+            let cuts = f.yields(&loads, true);
+            if !cuts.is_empty() {
+                parts = f.split(g, &cuts);
+            }
+        }
+        if parts.len() < 2 {
+            self.pluck(k, &touches, h.jerk, out);
+            return;
+        }
+        let mut grid = self.chunks[k].body.grid.clone();
+        self.remove_chunk(k);
+        let at = touches[0].at;
+        if mt.kind == Break::Splinter {
+            out.ev.push(Ev::Sound(Snd::Wood, at, (h.weight / 400.0).clamp(0.3, 1.0)));
+        }
+        for cells in parts {
+            // chi non ha toccato niente va avanti com'era; chi ha preso la botta segue il rimbalzo
+            let p = |i: usize| pose.transform_point(grid.center(grid.cell_of(i)));
+            let mid = cells.iter().map(|&i| p(i)).sum::<Vec3>() / cells.len() as f32;
+            let near = cells.iter().any(|&i| p(i).distance(at) < grid.size * 2.0);
+            let (v, w) = if near { (vel, spin) } else { (h.vel * 0.92, h.spin * 0.92) };
+            let v = v + w.cross(mid - com);
+            let burst = if mt.kind == Break::Splinter { 0.0 } else { 0.8 };
+            let v = v + (mid - com) * burst;
+            self.shard(&mut grid, &cells, pose, (v, w), splits + 1, out);
+        }
+    }
+
+    /// È fatta di travi o di rami, e non troppo grande per leggerne lo scheletro.
+    fn beam(&self, w: usize) -> bool {
+        branchy(&self.props[w].body.grid)
+    }
+
+    /// Una struttura fatta di travi o di rami, spinta in un punto: cede la sezione che non regge la leva.
+    fn strain(&mut self, w: usize, at: Vec3, push: Vec3, e: f32, out: &mut Out) {
+        if !self.beam(w) {
+            return;
+        }
+        let p = &self.props[w];
+        let g = &p.body.grid;
+        let f = Frame::new(g, p.feet());
+        let pose = p.body.pose;
+        let load = Load { at: pose.inverse_transform_point(at), push: pose.rotation.inverse() * push };
+        let mut cuts = f.yields(&[load], false);
+        cuts.retain(|&c| f.knots[c].area * TEAR < e);
+        if cuts.is_empty() {
+            return;
+        }
+        let parts = f.split(g, &cuts[..1]);
+        out.ev.push(Ev::Sound(Snd::Wood, at, 0.9));
+        let v = push.normalize_or_zero();
+        self.props[w].blow = v.with_y(0.0).normalize_or_zero();
+        for cells in parts.into_iter().skip(1) {
+            self.fell(w, cells, v.with_y(0.0) * 1.2, out);
+        }
+        self.ask(w, at);
+    }
+
+    /// Stacca da una struttura un pezzo lungo: non scivola via dritto, si ribalta attorno al piede.
+    pub(super) fn fell(&mut self, w: usize, cells: Vec<usize>, lean: Vec3, out: &mut Out) {
+        let pose = self.props[w].body.pose;
+        let g = &self.props[w].body.grid;
+        let low = cells.iter().filter(|&&i| matter::firm(g.cells[i])).min_by_key(|&&i| g.cell_of(i).y);
+        let foot = low.map_or(pose.translation, |&i| pose.transform_point(g.center(g.cell_of(i))));
+        let mid = cells.iter().map(|&i| pose.transform_point(g.center(g.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+        let ang = Vec3::Y.cross(lean) * 0.4;
+        let mut grid = std::mem::replace(&mut self.props[w].body.grid, Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0));
+        self.shard(&mut grid, &cells, pose, (ang.cross(mid - foot), ang), 0, out);
+        self.props[w].body.grid = grid;
+    }
+
+    /// Un gruppo di cubetti diventa un pezzo a sé: solido, ciuffo che plana, o briciole.
+    pub(super) fn shard(
+        &mut self,
+        grid: &mut Grid,
+        cells: &[usize],
+        pose: Pose,
+        (vel, ang): (Vec3, Vec3),
+        splits: u8,
+        out: &mut Out,
+    ) {
+        let mut sub = grid.extract(cells);
+        // legni tenuti insieme solo dalle foglie, o che il fuoco ha separato: ognuno cade per conto suo, se no il mezzo del
+        // pezzo sta nel vuoto fra l'uno e l'altro, finisce sotto terra e lui saltella per sempre
+        let loose: Vec<Grid> = sub.limbs().iter().skip(1).map(|c| sub.extract(c)).collect();
+        let firm = sub.solid().filter(|&i| matter::firm(sub.cells[i])).count();
+        // un tizzone piccolo va in briciole: un albero bruciato ne lasciava più di cento, tutti da far rotolare
+        let few = match sub.main() {
+            _ if firm == 0 => 0.10 / sub.size.powi(3),
+            mat::COAL | mat::EMBER => CINDER / sub.size.powi(3),
+            _ => min_cells(sub.size, sub.matter_of_main().kind) as f32,
+        };
+        if (if firm == 0 { sub.count } else { firm }) as f32 >= few {
+            self.spawn_chunk(sub, pose, vel, ang.clamp_length_max(12.0), splits);
+        } else if sub.count > 0 {
+            out.ev.push(Ev::Voxels {
+                cells: sub.solid().map(|i| (pose.transform_point(sub.center(sub.cell_of(i))), sub.cells[i])).collect(),
+                size: sub.size,
+                dir: vel.normalize_or(Vec3::Y),
+                force: 1.0,
+            });
+        }
+        for mut g in loose {
+            let all: Vec<usize> = g.solid().collect();
+            self.shard(&mut g, &all, pose, (vel, ang), splits, out);
+        }
+    }
+
+    /// Un pezzo che ha finito di bruciare non è più quello di prima: torna in gioco con la forma e il peso di ciò che resta.
+    pub(super) fn burnt(&mut self, id: u32, out: &mut Out) {
+        let Some(k) = self.chunk(id) else { return };
+        let c = &self.chunks[k];
+        if !c.tips.is_empty() || self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == id)) {
+            return;
+        }
+        let (pose, splits, mut grid) = (c.body.pose, c.splits, c.body.grid.clone());
+        let b = &self.phys.bodies[c.rb];
+        let go = (b.linvel(), b.angvel());
+        self.remove_chunk(k);
+        let all: Vec<usize> = grid.solid().collect();
+        self.shard(&mut grid, &all, pose, go, splits, out);
+    }
+
+    /// Strappa le foglie attorno a dove ha toccato, e quelle finite dentro qualcosa.
+    fn pluck(&mut self, k: usize, touches: &[Touch], jerk: f32, out: &mut Out) {
+        let c = &self.chunks[k];
+        if !c.leafy || c.age < c.plucked + 0.35 {
+            return;
+        }
+        let (pose, g) = (c.body.pose, &c.body.grid);
+        let r = (0.5 + 0.12 * jerk).min(1.8);
+        let gone: Vec<(usize, Vec3)> = g
+            .solid()
+            .filter(|&i| !matter::firm(g.cells[i]))
+            .filter_map(|i| {
+                let cell = g.cell_of(i);
+                let p = pose.transform_point(g.center(cell));
+                let near = touches.iter().map(|t| t.at.distance(p)).fold(f32::MAX, f32::min);
+                let luck = hash3(cell, 53);
+                (near < r * (0.6 + 0.6 * luck) || p.y < self.soil.at(p) - 0.15).then_some((i, p))
+            })
+            .collect();
+        let c = &mut self.chunks[k];
+        c.plucked = c.age;
+        if gone.is_empty() {
+            return;
+        }
+        let g = &mut c.body.grid;
+        let cells = gone.into_iter().map(|(i, p)| (p, g.remove(i))).collect();
+        c.leafy = g.solid().any(|i| !matter::firm(g.cells[i]));
+        out.ev.push(Ev::Voxels { cells, size: g.size, dir: Vec3::Y, force: 3.2 });
+    }
+}
+
+// ------------------------------------------------------------------ per le prove
+
+/// Un blocco pieno, con lo zero nell'angolo.
+pub fn block(m: u8, size: Vec3) -> Grid {
+    Grid::build(Vec3::ZERO, size, 0.08, |_, _| m)
+}
+/// Una lastra di `m` su due spalle di cemento.
+pub fn table(m: u8) -> Grid {
+    Grid::build(Vec3::ZERO, bevy::math::vec3(2.2, 1.28, 1.6), 0.08, |p, _| {
+        let slab = p.y > 1.12;
+        if slab { m } else if p.x < 0.32 || p.x > 1.88 { mat::CONCRETE } else { mat::AIR }
+    })
+}
+impl World {
+    /// Lascia cadere un pezzo da fermo, col suo mezzo in `at`.
+    pub fn release(&mut self, grid: Grid, at: Vec3, ang: Vec3) {
+        let pose = Pose::from_translation(at - grid.centroid());
+        self.spawn_chunk(grid, pose, Vec3::ZERO, ang, 0);
+    }
+}

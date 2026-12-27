@@ -778,7 +778,7 @@ pub fn fittings(l: Limb, f: &dyn Fn(Vec3) -> f32) -> Option<Mesh> {
 }
 
 /// Un occhio piccolo che guarda in su: bulbo, iride accesa, pupilla, e due palpebre di metallo. Mezza larghezza `r`.
-fn peep(s: &mut Smith, r: f32) {
+pub(super) fn peep(s: &mut Smith, r: f32) {
     let ball = |a: f32, b: f32, lift: f32| -> Vec<Vec2> {
         (0..=3).map(|k| a + (b - a) * k as f32 / 3.0).map(|w| vec2(w, (1.0 - w * w).max(0.0).sqrt() * 0.62 - 0.30 + lift) * r).collect()
     };

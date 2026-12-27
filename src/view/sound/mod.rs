@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-/// Un sedicesimo a 128,6 battute: la cadenza della Caldaia a freddo, e il tempo di tutto ciò che nella banca ha un ritmo.
+/// Secondi tra un colpo e l'altro della Caldaia a freddo: chi arriva più fitto suona più piano.
 const BEAT: f32 = 0.11667;
 /// Secondi che gli angeli aspettano prima di ricantare un elemento.
 const CHOIR: f32 = 0.9;
@@ -78,7 +78,8 @@ struct Reel(Mutex<Mixer>, Vec<i16>);
 fn roll(mut reel: ResMut<Reel>, script: Res<super::prova::Script>) {
     let Reel(mix, tape) = &mut *reel;
     let mix = mix.get_mut().unwrap();
-    for _ in 0..RATE as usize / 60 {
+    // quanto dura un fotogramma di questo filmato
+    for _ in 0..RATE as usize / if super::prova::brisk() { 30 } else { 60 } {
         tape.extend(mix.frame().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
     }
     let (path, over) = script.reel();
@@ -144,13 +145,14 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
     let heavy = force > 3.2;
     let cue = match matter::of(m).kind {
         Break::Shatter if m == mat::SALT => Cue::Salt,
+        Break::Shatter if m == mat::TILE => Cue::Tile,
         Break::Shatter => Cue::Glass,
         Break::Splinter => Cue::Wood,
         Break::Bend => Cue::Metal,
         Break::Pulp if m == mat::FILTH || m == mat::VEIN || m == mat::GLUE => Cue::Goo,
         Break::Pulp if heavy => Cue::Meat,
         Break::Pulp => Cue::Flesh,
-        Break::Tuft => Cue::Dirt,
+        Break::Tuft => Cue::Leaf,
         Break::Crumble => Cue::Dirt,
         Break::Chunk if m == mat::PLATE || m == mat::BONE || m == mat::SCORCH => Cue::Bone,
         Break::Chunk if m == mat::CRUST || m == mat::MORTAR => Cue::Dirt,
@@ -158,7 +160,26 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
         Break::Chunk => Cue::Stone,
     };
     // un colpo più forte suona più grosso, non solo più alto
-    (cue, if heavy && cue != Cue::Meat { 0.80 } else { 1.0 })
+    (cue, if heavy && cue != Cue::Meat { 0.86 } else { 1.0 })
+}
+
+/// Un pezzo che cade: se è grosso non prende solo un colpo, si rompe.
+fn fall(m: u8, vol: f32) -> Cue {
+    match knock(m, 1.0).0 {
+        Cue::Stone | Cue::Concrete if vol >= 0.95 => Cue::Collapse,
+        Cue::Stone | Cue::Concrete => Cue::Crumble,
+        // intonaco, crosta dei nidi, terra: un pezzetto fa un soffio, un pezzo grosso frana
+        Cue::Dirt if vol >= 0.5 => Cue::Crumble,
+        Cue::Glass if vol >= 0.7 => Cue::Shatter,
+        Cue::Wood if vol >= 0.7 => Cue::Splinter,
+        Cue::Flesh if vol >= 0.7 => Cue::Meat,
+        c => c,
+    }
+}
+
+/// Un numero a caso tra 0 e 65535, sempre lo stesso per lo stesso `n`: così un filmato rifatto suona uguale.
+fn hash(n: u32) -> u32 {
+    (n.wrapping_mul(0x9E37_79B9) ^ (n >> 5)).wrapping_mul(0x85EB_CA6B) >> 16
 }
 
 /// Cosa resta in mente da un fotogramma all'altro.
@@ -166,14 +187,20 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
 pub struct Memory {
     /// Ultima volta di ogni suono, e quante di fila.
     last: HashMap<Cue, (f32, u8)>,
-    turn: usize,
-    /// Quando è partito l'ultimo colpo della Caldaia, e quando la raffica.
-    riff: (f32, f32),
+    turn: u32,
+    /// L'ultima registrazione presa per ogni suono.
+    took: HashMap<Cue, usize>,
     /// Quando è suonato l'ultimo su ogni filo: vedi `cue::line`.
     crowd: HashMap<u8, f32>,
+    /// Quando si è rotto l'ultimo ostacolo volando.
+    wreck: HashMap<Cue, f32>,
     /// L'ultima volta che gli angeli hanno cantato un elemento.
     sung: f32,
+    /// L'ultimo colpo rimbalzato sul ferro.
+    clang: f32,
     halo: bool,
+    /// L'ultimo battito d'ala sentito.
+    stroke: u32,
     fire: (f32, Vec3),
     hiss: f32,
     /// Quanto sta grattando la lama, dove, e quanto è grosso il rotolo.
@@ -207,6 +234,7 @@ pub fn play(
 
     let mut all: Vec<Say> = vec![];
     let wing = view.pending.iter().any(|e| matches!(e, Ev::Wing(_)));
+    let crash = view.pending.iter().any(|e| matches!(e, Ev::Crash { .. }));
     let pure = view.pending.iter().any(|e| matches!(e, Ev::Purified(_)));
     for e in &view.pending {
         match e {
@@ -224,13 +252,13 @@ pub fn play(
             Ev::Impact { at: p, m, force, foe, .. } => {
                 let (cue, speed) = knock(*m, *force);
                 all.push(at(cue, *p, if *foe { 1.0 } else { 0.85 }).speed(speed));
-                // chi colpisce forte sente anche la botta sotto la materia
-                if *force > 6.0 && cue != Cue::Meat {
-                    all.push(at(Cue::Thud, *p, 0.8).speed(1.25));
+                // il ferro è l'unico che rimbalza, e a raffica una volta ogni tanto basta
+                if cue == Cue::Metal && now - mem.clang > 0.25 {
+                    mem.clang = now;
+                    all.push(at(Cue::Ricochet, *p, 0.8));
                 }
             }
             Ev::Dry => all.push(here(Cue::Latch, 0.7).speed(1.7)),
-            Ev::Sparks(p, _) => all.push(at(Cue::Ricochet, *p, 0.8)),
             Ev::Severed(p) => all.push(at(Cue::Snap, *p, 0.75)),
             // scoppia solo ciò che un'esplosione fa scoppiare: gli altri si aprono e basta
             Ev::Died(p, true) => all.push(at(Cue::Gore, *p, 1.0)),
@@ -240,6 +268,17 @@ pub fn play(
             Ev::Step(p, _) => all.push(at(Cue::Dirt, *p, 0.10).speed(1.5)),
             Ev::Hurt => all.push(here(Cue::Thud, 1.0).speed(0.8)),
             Ev::Wing(p) => all.push(at(Cue::Wing, *p + Vec3::Y, 1.0)),
+            Ev::Unfurl { at: p, .. } => all.push(at(Cue::Unfurl, *p + Vec3::Y, 0.8)),
+            // il colpo sulla materia lo dice già `Impact`: qui c'è ciò che cede tutto insieme
+            Ev::Smash { at: p, m, .. } => match matter::of(*m).kind {
+                Break::Tuft | Break::Pulp => all.push(at(Cue::Leaf, *p, 1.0)),
+                Break::Splinter => all.push(at(Cue::Splinter, *p, 0.65)),
+                _ => all.push(at(Cue::Crumble, *p, 0.9)),
+            },
+            Ev::Crash { at: p, .. } => {
+                all.push(at(Cue::Crumble, *p, 1.4).speed(0.85));
+                all.push(at(Cue::Meat, *p, 0.5));
+            }
             Ev::Purified(p) => all.push(at(Cue::Purify, *p + Vec3::Y, 1.6)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {
@@ -268,9 +307,16 @@ pub fn play(
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
+            // chi vola si avvita con le ali, non con una spada; e chi si pianta contro un muro non esplode
+            Ev::Sound(Snd::Whoosh, p, vol) if sim.players[0].fly.is_some() => {
+                all.push(at(Cue::Wing, *p, 1.3 * vol).speed(1.15))
+            }
+            Ev::Sound(Snd::Boom, ..) if crash => {}
             Ev::Sound(Snd::Bell, ..) if pure => {}
             Ev::Sound(s, p, vol) => {
                 let cue = match s {
+                    Snd::Hit(m) => knock(*m, 1.0).0,
+                    Snd::Fall(m) => fall(*m, *vol),
                     Snd::Plate => Cue::Bone,
                     Snd::Flesh => Cue::Flesh,
                     Snd::Stone => Cue::Stone,
@@ -315,7 +361,13 @@ pub fn play(
         all.push(here(Cue::HaloOpen, 1.0));
     }
     mem.halo = halo;
-    let ear = look.cam;
+    // ogni battito si sente, forte in partenza; a tutta velocità resta il vento
+    let (nth, hard) = look.soar.stroke();
+    if std::mem::replace(&mut mem.stroke, nth) != nth && me.fly.is_some() && hard > 0.15 {
+        all.push(here(Cue::Wing, 0.55 * hard));
+    }
+    // nelle scene di prova si ascolta da dove si guarda
+    let ear = look.view();
     let place = |p: Vec3| {
         let to = p - ear.translation;
         let d = to.length();
@@ -349,27 +401,32 @@ pub fn play(
         let Some(list) = clips.get(&format!("{:?}", s.cue)) else { continue };
         mem.turn += 1;
         let n = mem.turn;
-        let (mut pick, mut roll) = (n * 7 % list.len(), 1.0);
-        if let Cue::Boiler(_) = s.cue {
-            // una raffica suona un giro di basso. A freddo è una nota per colpo; quando accelera il giro resta a tempo e
-            // la stessa nota rulla. Chi si ferma lo ricomincia
-            let (last, start) = mem.riff;
-            let start = if now - last < 0.25 { start } else { now };
-            mem.riff = (now, start);
-            pick = ((now - start) / BEAT).round() as usize % list.len();
-            // tre volte i colpi non deve voler dire tre volte il volume
-            roll = ((now - last) / BEAT).clamp(0.25, 1.0).powf(0.3);
-        } else if let (line @ 1.., _) = cue::line(s.cue) {
-            // trenta corpi al secondo coprirebbero l'arma che li prende: il primo si sente intero, gli altri stanno sotto
+        // mai due volte di fila la stessa registrazione
+        let pick =
+            (hash(n) as usize % (list.len() - 1).max(1) + 1 + mem.took.get(&s.cue).copied().unwrap_or(0)) % list.len();
+        mem.took.insert(s.cue, pick);
+        let mut roll = 1.0;
+        if let (line @ 1.., _) = cue::line(s.cue) {
             let last = mem.crowd.insert(line, now).unwrap_or(-9.0);
-            roll = ((now - last) / BEAT).clamp(0.12, 1.0).sqrt();
+            let late = (now - last) / BEAT;
+            // tre volte i colpi non deve voler dire tre volte il volume. E trenta corpi al secondo coprirebbero l'arma
+            // che li prende: il primo si sente intero, gli altri stanno sotto
+            roll = if line == 1 { late.clamp(0.25, 1.0).powf(0.3) } else { late.clamp(0.12, 1.0).sqrt() };
+        }
+        if matches!(s.cue, Cue::Splinter | Cue::Crumble | Cue::Collapse) {
+            // volando se ne sfondano tre al secondo: interi diventano un rombo solo, e non si distingue più un albero
+            // dall'altro
+            let last = mem.wreck.insert(s.cue, now).unwrap_or(-9.0);
+            if sim.players[0].fly.is_some() {
+                roll *= ((now - last) / 0.8).clamp(0.15, 1.0);
+            }
         }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
         let gain = cue::gain(s.cue) * s.vol * far * roll;
         if gain < 0.004 {
             continue;
         }
-        let slide = if cue::tuned(s.cue) { 1.0 } else { 0.988 + 0.004 * (n * 5 % 7) as f32 };
+        let slide = 1.0 + cue::sway(s.cue) * (hash(n + 7919) as f32 / 32_768.0 - 1.0);
         send(Order::Play(Play {
             clip: list[pick].clone(),
             gain,
@@ -397,6 +454,9 @@ pub fn play(
     let press = if me.arm == Arm::Boiler && me.hp > 0.0 { me.kit.press } else { 0.0 };
     mem.hiss += (press - mem.hiss) * (6.0 * dt).min(1.0);
     hold(1, Cue::LoopHiss, 0.075 * mem.hiss * mem.hiss, 0.15, 0.75 + 0.55 * mem.hiss);
+    // il vento addosso: più si va forte più è pieno
+    let wind = look.soar.k * (0.25 + 0.75 * look.soar.rush);
+    hold(6, Cue::LoopWind, 0.40 * wind * wind, look.soar.bank * 0.4, 0.75 + 0.4 * look.soar.rush);
     // la lama gratta: più il rotolo è grosso, più è grave
     mem.scrape.0 = (mem.scrape.0 - 6.0 * dt).max(0.0);
     let (far, pan, _) = place(mem.scrape.1);
@@ -425,25 +485,23 @@ pub fn play(
     hold(4, Cue::LoopHum, 0.12 * beds[2].0, beds[2].1, 1.0);
 }
 
-/// La Mano: suoni che ci sono già, scesi di un'ottava e mezza.
+/// La Mano: i bassi del coro la annunciano, e quando cala è il suolo a parlare.
 fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
     use crate::sim::hand::Sign;
     match *s {
         Sign::Call { at: p } => {
-            all.push(here(Cue::Bell, 1.0).speed(0.42));
-            all.push(here(Cue::Bell, 0.8).speed(0.315).wait(0.75));
-            all.push(here(Cue::Bell, 1.0).speed(0.42).wait(1.5));
+            all.push(here(Cue::Bell, 1.1).speed(0.75));
             all.push(at(Cue::Groan, p, 1.0).speed(0.35));
         }
         Sign::Slam { at: p, .. } => {
-            all.push(here(Cue::Boom, 1.3).speed(0.45));
-            all.push(at(Cue::Boom, p, 1.4).speed(0.75));
-            all.push(at(Cue::Collapse, p, 1.4).speed(0.6));
+            all.push(here(Cue::Boom, 0.7).speed(0.55));
+            all.push(at(Cue::Boom, p, 1.2).speed(0.85));
+            all.push(at(Cue::Collapse, p, 1.2).speed(0.75).wait(0.1));
             all.push(at(Cue::Slam, p, 1.2).speed(0.5));
         }
         Sign::Lift { at: p } => {
             all.push(at(Cue::Swish, p, 1.4).speed(0.4));
-            all.push(here(Cue::Bell, 0.7).speed(0.42));
+            all.push(here(Cue::Bell, 0.6).speed(0.75));
         }
     }
 }
@@ -455,21 +513,23 @@ fn star(s: &crate::sim::star::Sign, all: &mut Vec<Say>) {
             all.push(at(Cue::Groan, p, 1.0).speed(0.25).wait(CALL - FALL - 0.6));
         }
         Sign::Slam { at: p, .. } => {
-            all.push(here(Cue::Boom, 1.6).speed(0.34));
-            all.push(at(Cue::Boom, p, 1.6).speed(0.6));
-            all.push(at(Cue::Collapse, p, 1.6).speed(0.5));
-            all.push(at(Cue::El(Element::Light as u8, true), p, 1.2).speed(0.75).wait(0.08));
+            // uno schianto secco e poi la coda che si spegne: se resta forte per tre secondi diventa solo un ronzio di bassi
+            all.push(here(Cue::Boom, 0.75).speed(0.5));
+            all.push(at(Cue::Boom, p, 1.4).speed(0.85));
+            all.push(at(Cue::Collapse, p, 1.2).speed(0.75).wait(0.12));
+            all.push(here(Cue::El(Element::Light as u8, true), 1.0).speed(0.75).wait(0.35));
         }
     }
 }
-/// Ogni canna la sua nota: insieme fanno l'accordo, e resta sospeso finché arrivano i colpi.
+/// Ogni canna la sua nota, di una scala: insieme fanno l'accordo, e resta sospeso finché arrivano i colpi. Mai più in
+/// alto del coro vero, o le voci diventano di topo.
 fn organ(s: &crate::sim::organ::Sign, all: &mut Vec<Say>) {
     use crate::sim::organ::Sign;
-    const NOTES: [f32; 7] = [0.5, 0.63, 0.75, 1.0, 1.26, 1.5, 2.0];
+    const NOTES: [f32; 7] = [0.5, 0.561, 0.667, 0.749, 0.841, 0.891, 1.0];
     match *s {
         Sign::Open { .. } => all.push(here(Cue::Latch, 1.0).speed(0.6)),
         Sign::Shot { at: p, k, .. } => {
-            all.push(here(Cue::HaloFull, 0.9).speed(NOTES[k]));
+            all.push(here(Cue::HaloFull, 0.9).speed(NOTES[k * 3 % 7]));
             all.push(at(Cue::Swish, p, 1.0).speed(0.8));
         }
         Sign::Burst { .. } => {}
