@@ -1263,7 +1263,7 @@ fn nidi_ogni_gola_si_raggiunge() {
     for kind in KINDS {
         let mut w = nest(kind);
         let door = w.doorstep(0).0;
-        w.paths.update([door].into_iter(), &w.props, 0);
+        w.paths.update([door].into_iter(), 0, &w.props, 0);
         for (k, l) in w.nests[0].throats.iter().enumerate() {
             let at = l.at + l.out * 3.2 * l.size;
             let d = w.paths.left(at, 0);
@@ -1285,7 +1285,7 @@ fn girato(kind: Kind) {
         w.phys.detect_collisions(&(), &());
         let bad = w.props.iter().map(|p| p.check()).filter(|c| !c.loose.is_empty() || !c.crushed.is_empty()).count();
         let door = w.doorstep(0).0;
-        w.paths.update([door].into_iter(), &w.props, 0);
+        w.paths.update([door].into_iter(), 0, &w.props, 0);
         let far = |l: &throat::Throat| w.paths.left(l.at + l.out * 3.2 * l.size, 0);
         let lost: Vec<_> =
             w.nests[0].throats.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 330.0)).collect();
@@ -2324,7 +2324,7 @@ fn vedi_strade() {
         let door = w.doorstep(0).0;
         for bare in [true, false] {
             let none = super::site::Props::default();
-            w.paths.update([door].into_iter(), if bare { &none } else { &w.props }, 0);
+            w.paths.update([door].into_iter(), 0, if bare { &none } else { &w.props }, 0);
             println!("{kind:?} porta {door} senza strutture {bare}");
             let r = w.nests[0].reach as i32 / 2 + 2;
             for z in -r..=r {
@@ -3505,7 +3505,7 @@ mod folla {
         // arrivano insieme e fanno male; nessuno, o quasi, resta incastrato all'uscita
         assert!(most >= 18 && lost > 30.0, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
         let c = w.players[0].pos;
-        let stuck = w.pack.iter().filter(|f| f.pos.distance(c) > 100.0).count();
+        let stuck = w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).filter(|p| p.distance(c) > 30.0).count();
         assert!(stuck <= 2, "nido {k} da {a}: {stuck} incastrati");
     }
     #[test]
@@ -4730,4 +4730,284 @@ fn il_raschiatoio_falcia_il_grano() {
     println!("TAGLIO {cut:?}, girato {}", w.players[0].yaw);
     assert!(w.meadow.at(me + Vec3::NEG_Z * 1.8) & CUT != 0, "davanti è tagliato");
     assert!(w.meadow.at(me + Vec3::Z * 2.2) & CUT == 0, "dietro no");
+}
+
+/// Chi si arrampica: nessun posto in alto è al sicuro.
+mod scala {
+    use super::super::mind::Mind;
+    use super::super::voxel::Grid;
+    use super::super::flora::Kind;
+    use super::super::{Mode, World, prop};
+    use super::{check, idle};
+    use crate::sim::DT;
+    use crate::sim::soil;
+    use bevy::math::{Vec3, vec3};
+
+    /// Il punto più alto di una struttura messa in mezzo a un campo vuoto.
+    fn stage(g: Grid) -> (World, Vec3) {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+        w.add(-half, 0.0, g);
+        let mut top = Vec3::ZERO;
+        for i in 0..900 {
+            let q = vec3((i % 30) as f32 - 15.0, 0.0, (i / 30) as f32 - 15.0) * 0.4;
+            // un posto dove sta in piedi, non la punta di un palo
+            let near = [Vec3::ZERO, Vec3::X * 0.3, Vec3::NEG_X * 0.3, Vec3::Z * 0.3, Vec3::NEG_Z * 0.3];
+            let high = near.map(|d| w.props[0].floor(q + d, 0.1, -9.0, 60.0).unwrap_or(0.0));
+            let y = high.iter().copied().fold(f32::MAX, f32::min);
+            if y > top.y + 0.2 {
+                top = q.with_y(y);
+            }
+        }
+        w.players[0].pos = top;
+        (w, top)
+    }
+    /// Quanto ci mettono a ferire chi sta lassù, e quanto in alto arrivano.
+    fn hunt(name: &str, w: &mut World, at: Vec3, flayed: usize, fleas: usize, secs: f32) -> Option<f32> {
+        for k in 0..flayed + fleas {
+            let a = k as f32 * 2.4;
+            let q = w.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * (13.0 + (k % 3) as f32));
+            if k < flayed {
+                w.spawn_flayed(q, 0.0, Mode::Fight);
+                w.pack.last_mut().unwrap().mind = Mind::sent();
+            } else {
+                let i = w.spawn_flea(q, 0.0, Mode::Fight);
+                w.fleas[i].mind = Mind::sent();
+            }
+        }
+        let (mut first, mut high, mut hung) = (None, 0.0f32, 0);
+        for n in 0..(secs / DT) as u32 {
+            w.calm = 9.0;
+            w.players[0].hp = 100.0;
+            // resta lassù qualunque cosa succeda
+            (w.players[0].pos, w.players[0].vel) = (at, Vec3::ZERO);
+            w.step(&[idle()]);
+            for c in w.pack.iter().map(|f| f.center()).chain(w.fleas.iter().filter(|f| !f.held()).map(|f| f.center())) {
+                assert!(c.y > -0.3, "{name}: un corpo sotto terra, {c}");
+            }
+            check(w);
+            hung += w.pack.iter().filter(|f| f.grip.on).count() + w.fleas.iter().filter(|f| f.grip.on).count();
+            high = w.pack.iter().map(|f| f.pos.y).chain(w.fleas.iter().map(|f| f.pos.y + f.y)).fold(high, f32::max);
+            if w.players[0].hp < 100.0 && first.is_none() {
+                first = Some(n as f32 * DT);
+            }
+            for f in &w.pack {
+                assert!(f.pos.is_finite() && f.center().y < at.y + 9.0, "{name}: scorticato in {}", f.pos);
+            }
+            if std::env::var("TRACCIA").is_ok() && n % 60 == 0 {
+                let p: Vec<String> = w.pack.iter().map(|f| format!("{:.1?} {} {:?} n{:.1?} ord{} rung{:.1?} st{:.1} v{:.1}", f.pos.to_array(), f.grip.on, f.act, f.grip.n.to_array(), f.order.is_some(), f.rung.map(|r| r.to_array()), f.blocked(), f.vel.length())).collect();
+                let q: Vec<String> = w.fleas.iter().map(|f| format!("{:.1?}+{:.1} {} n{:.1?} {:?} j{:.1}", f.pos.to_array(), f.y, f.grip.on, f.grip.n.to_array(), f.goal, f.jam.1)).collect();
+                println!("  {:.0}s {p:?} {q:?}", n as f32 * DT);
+            }
+        }
+        println!(
+            "SCALA {name} alto {:.1} m, {flayed}+{fleas}: primo morso {first:?}, arrivano a {high:.1} m, appesi in media {:.1}",
+            at.y,
+            hung as f32 / (secs / DT)
+        );
+        first
+    }
+    fn tops() -> Vec<(&'static str, Grid)> {
+        let only = std::env::var("SOLO").unwrap_or_default();
+        let all = vec![("tettoia", prop::shed()), ("serra", prop::greenhouse()), ("torre", prop::tower()), ("sacchi", prop::sandbox())];
+        let all = all.into_iter().chain([
+            ("casa", Kind::House(0).grid(0)),
+            ("casa alta", Kind::House(4).grid(0)),
+            ("fienile", Kind::Barn.grid(0)),
+            ("campanile", Kind::Belfry.grid(0)),
+            ("quercia", Kind::Oak.grid(0)),
+            ("albero vecchio", Kind::Elder.grid(0)),
+            ("masso", Kind::Mossy.grid(0)),
+        ]);
+        all.into_iter().filter(|a| a.0.contains(&only)).collect()
+    }
+    /// Ogni struttura per conto suo; `few` giri con branchi diversi, e si guarda in quanti qualcuno arriva a ferirlo.
+    fn all_tops(flayed: usize, fleas: usize) {
+        let few = std::env::var("GIRI").map_or(2, |s| s.parse().unwrap());
+        let done: Vec<(&str, Vec<Option<f32>>)> = std::thread::scope(|s| {
+            let each = |(n, g): (&'static str, Grid)| {
+                // tra i rami si sale a tentativi
+                let secs = if n == "albero vecchio" { 60.0 } else { 35.0 };
+                let one = move |k: u32| {
+                    let (mut w, at) = stage(g.clone());
+                    // il carattere di ciascuno viene dal suo numero
+                    (0..k * 7).for_each(|_| w.spawn_flayed(Vec3::X * 40.0, 0.0, Mode::Dummy));
+                    w.pack.clear();
+                    hunt(n, &mut w, at, flayed, fleas, secs)
+                };
+                (n, s.spawn(move || (0..few).map(one).collect()))
+            };
+            tops().into_iter().map(each).collect::<Vec<_>>().into_iter().map(|(n, j)| (n, j.join().unwrap())).collect()
+        });
+        for (n, t) in &done {
+            let got: Vec<f32> = t.iter().flatten().copied().collect();
+            let mean = got.iter().sum::<f32>() / got.len().max(1) as f32;
+            println!("TUTTI {n}: {} su {}, in media dopo {mean:.0} s", got.len(), t.len());
+        }
+        for (n, t) in &done {
+            assert!(t.iter().flatten().count() * 2 >= t.len(), "{n}: non ci arrivano, {t:?}");
+        }
+    }
+    #[test]
+    fn scala_pulci() {
+        all_tops(0, 10);
+    }
+    #[test]
+    fn scala_scorticati() {
+        all_tops(4, 0);
+    }
+    /// Dal fondo di una buca dalle pareti a picco escono da ogni parte, senza cercare la rampa.
+    #[test]
+    fn scala_buca() {
+        for (flayed, fleas) in [(4, 0), (0, 10)] {
+            let mut w = World::new(1);
+            w.clear();
+            w.pack.clear();
+            w.fleas.clear();
+            let at = bevy::math::vec2(30.0, 0.0);
+            w.soil.dig(&[soil::Dig::Room { at, r: 9.0, deep: 6.0 }], |_| true);
+            // chi gioca sta sul bordo, loro in mezzo
+            let me = w.soil.on(vec3(16.0, 0.0, 0.0));
+            w.players[0].pos = me;
+            for k in 0..flayed + fleas {
+                let q = w.soil.on(vec3(30.0 + (k as f32 * 2.4).cos() * 3.0, 0.0, (k as f32 * 2.4).sin() * 3.0));
+                if k < flayed {
+                    w.spawn_flayed(q, 0.0, Mode::Fight);
+                    w.pack.last_mut().unwrap().mind = Mind::sent();
+                } else {
+                    let i = w.spawn_flea(q, 0.0, Mode::Fight);
+                    w.fleas[i].mind = Mind::sent();
+                }
+            }
+            let low = w.soil.at(vec3(30.0, 0.0, 0.0));
+            assert!(me.y - low > 4.0, "buca di {:.1} m", me.y - low);
+            let mut first = None;
+            for n in 0..(25.0 / DT) as u32 {
+                w.players[0].hp = 100.0;
+                (w.players[0].pos, w.players[0].vel) = (me, Vec3::ZERO);
+                w.step(&[idle()]);
+                check(&w);
+                if w.players[0].hp < 100.0 && first.is_none() {
+                    first = Some(n as f32 * DT);
+                }
+            }
+            println!("SCALA buca {flayed}+{fleas}: primo morso {first:?}");
+            assert!(first.is_some(), "restano nella buca");
+        }
+    }
+    /// Un colpo forte a chi sta appeso lo stacca, e la caduta gli costa.
+    #[test]
+    fn scala_cade() {
+        let (mut w, at) = stage(Kind::Belfry.grid(0));
+        for k in 0..4 {
+            let a = k as f32 * 1.57 + 0.4;
+            w.spawn_flayed(at.with_y(0.0) + vec3(a.cos(), 0.0, a.sin()) * 8.0, 0.0, Mode::Fight);
+            w.pack.last_mut().unwrap().mind = Mind::sent();
+        }
+        let (mut shot, mut fell) = (vec![], 0);
+        for _ in 0..(40.0 / DT) as u32 {
+            w.players[0].hp = 100.0;
+            (w.players[0].pos, w.players[0].vel) = (at, Vec3::ZERO);
+            w.step(&[idle()]);
+            check(&w);
+            for f in &mut w.pack {
+                if f.grip.wall() && f.pos.y > 8.0 && !shot.iter().any(|s: &(u32, f32)| s.0 == f.id) {
+                    shot.push((f.id, f.pool));
+                    let n = f.grip.n;
+                    f.shove(n * 4.0);
+                }
+            }
+            for f in w.pack.iter().filter(|f| !f.grip.on && !f.airborne()) {
+                if let Some(k) = shot.iter().position(|s| s.0 == f.id && s.1 > 0.0) {
+                    assert!(f.pool < shot[k].1 - 0.1, "la caduta non gli costa niente");
+                    shot[k].1 = 0.0;
+                    fell += 1;
+                }
+            }
+        }
+        let gone = shot.iter().filter(|s| s.1 > 0.0 && !w.pack.iter().any(|f| f.id == s.0)).count();
+        println!("SCALA cade: colpiti {}, a terra {fell}, morti di caduta {gone}", shot.len());
+        assert!(!shot.is_empty() && fell + gone >= shot.len().min(2));
+    }
+    /// Sulla mappa vera: chi gioca si mette nei punti più alti attorno a sé, e aspetta. A mano: BIOMA=0..2.
+    #[test]
+    #[ignore = "lenta: genera una mappa intera"]
+    fn scala_mappa() {
+        let b = std::env::var("BIOMA").map_or(2, |s| s.parse().unwrap());
+        let zone = crate::sim::shift::Zone::of(3, crate::sim::scape::Biome::ALL[b]);
+        let mut w = World::shift(zone, 1, &Default::default()).unwrap();
+        let from = w.players[0].pos;
+        // i posti più alti dove si sta in piedi, lontani tra loro
+        let mut spots: Vec<(f32, Vec3)> = vec![];
+        for i in 0..160 * 160 {
+            let q = from + vec3((i % 160) as f32 - 80.0, 0.0, (i / 160) as f32 - 80.0) * 1.5;
+            let g = w.soil.at(q);
+            let up = w.props.near(q, 0.3).filter(|p| !p.low).filter_map(|p| p.floor(q.with_y(g), 0.3, 0.0, 30.0));
+            let y = up.fold(g, f32::max);
+            spots.push((y - g, q.with_y(y)));
+        }
+        spots.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut picks: Vec<Vec3> = vec![];
+        for (h, p) in &spots {
+            if *h > 1.5 && crate::sim::gloom::depth(bevy::math::vec2(p.x, p.z)) < -30.0 && picks.len() < 24 && picks.iter().all(|q| q.distance(*p) > 14.0) {
+                picks.push(*p);
+            }
+        }
+        // e le cime dei pendii più ripidi
+        let mut steep: Vec<(f32, Vec3)> = spots
+            .iter()
+            .filter(|s| s.0 < 0.1 && crate::sim::gloom::depth(bevy::math::vec2(s.1.x, s.1.z)) < -30.0)
+            .map(|s| ((0..8).map(|k| s.1.y - w.soil.at(s.1 + bevy::math::Quat::from_rotation_y(k as f32 * 0.785) * Vec3::X * 5.0)).fold(0.0, f32::max), s.1))
+            .collect();
+        steep.sort_by(|a, b| b.0.total_cmp(&a.0));
+        picks.extend(steep.iter().step_by(40).take(8).map(|s| s.1));
+        let (mut bad, all) = (0, picks.len());
+        for at in picks {
+            w.pack.clear();
+            w.fleas.clear();
+            w.hoard.clear();
+            w.otri.clear();
+            for _ in 0..40 {
+                (w.players[0].pos, w.players[0].vel, w.players[0].hp) = (at, Vec3::ZERO, 100.0);
+                w.step(&[idle()]);
+            }
+            w.pack.clear();
+            w.fleas.clear();
+            let (mut first, mut spent, mut worst) = (None, 0.0f64, 0.0f64);
+            for k in 0..24 {
+                let a = k as f32 * 2.4;
+                let q = w.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * (18.0 + (k % 5) as f32));
+                if k < 6 {
+                    w.spawn_flayed(q, 0.0, Mode::Fight);
+                    w.pack.last_mut().unwrap().mind = Mind::sent();
+                } else {
+                    let i = w.spawn_flea(q, 0.0, Mode::Fight);
+                    w.fleas[i].mind = Mind::sent();
+                }
+            }
+            for n in 0..(30.0 / DT) as u32 {
+                (w.players[0].pos, w.players[0].vel, w.players[0].hp) = (at, Vec3::ZERO, 100.0);
+                let t = std::time::Instant::now();
+                w.step(&[idle()]);
+                let t = t.elapsed().as_secs_f64() * 1000.0;
+                (spent, worst) = (spent + t, worst.max(t));
+                if w.players[0].hp < 100.0 {
+                    first = Some(n as f32 * DT);
+                    break;
+                }
+            }
+            bad += first.is_none() as usize;
+            let near = w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).map(|p| p.distance(at)).fold(99.0, f32::min);
+            println!(
+                "MAPPA {at:.1} alto {:.1} su {}: morso {first:?}, il piu vicino a {near:.1}, {:.2} ms a passo, massimo {worst:.1}",
+                at.y - w.soil.at(at),
+                w.props.near(at, 0.4).map(|p| p.body.grid.main().to_string()).collect::<Vec<_>>().join(","),
+                spent / (first.unwrap_or(30.0) / DT).max(1.0) as f64
+            );
+        }
+        println!("MAPPA non raggiunti {bad} su {all}");
+    }
 }
