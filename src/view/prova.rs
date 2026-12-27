@@ -2,6 +2,8 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
+use crate::sim::boon::State;
+use crate::sim::places::Place;
 use crate::sim::Mode;
 use crate::sim::flayed::Bit;
 use crate::sim::gloom;
@@ -27,7 +29,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 18] = [
+const GAME: [&str; 19] = [
+    "doni",
     "grano",
     "confine",
     "biomi",
@@ -410,6 +413,8 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == k / 4)).map(|k| 330 + 20 * k).collect()
         }
+        // ciò che si ottiene in un luogo unico: `--nido` sceglie quale, nel bioma scelto
+        "doni" => vec![330, 350, 375, 400, 430, 460, 480, 500, 530, 560, 580, 600],
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
@@ -1301,6 +1306,119 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let a = if on_film { -0.75 + 1.35 * t as f32 / TOUR as f32 } else { t as f32 / TOUR as f32 * 1.57 + 0.5 };
             let eye = v.sim.soil.on(front(a.sin() * far, a.cos() * far)) + Vec3::Y * (2.4 + high * 0.35);
             l.fixed = Some((Transform::from_translation(eye).looking_at(c + Vec3::Y * high, Vec3::Y), 1.1));
+        }
+        "doni" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let t = f.saturating_sub(300);
+            let k = nest().min(v.sim.shift.as_ref().unwrap().boons.len() - 1);
+            let (place, at, mid, yaw, state) = {
+                let b = &v.sim.shift.as_ref().unwrap().boons[k];
+                (b.place, b.at, b.mid, b.yaw, b.state)
+            };
+            let q = Quat::from_rotation_y(yaw);
+            // da dove si arriva
+            let from = match place {
+                Place::Mill => mid + q * vec3(-1.5, 6.7, -4.2),
+                Place::Hollow => v.sim.soil.on(mid + q * vec3(0.0, 0.0, 6.0)),
+                Place::Market => v.sim.soil.on(mid + q * vec3(0.0, 0.0, 7.5)),
+                Place::Graves => v.sim.soil.on(mid + q * vec3(0.0, 0.0, -4.5)),
+                _ => v.sim.soil.on(mid + q * vec3(0.0, 0.0, 7.0)),
+            };
+            let put = |v: &mut View, to: Vec3| {
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (to, to, false, Vec3::ZERO);
+            };
+            if f <= 300 {
+                v.sim.shift.as_mut().unwrap().camps.fill(true);
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                put(v, from);
+                let p = &mut v.sim.players[0];
+                p.hp = if place == Place::Hollow { 34.0 } else { 100.0 };
+                (p.kit.spare_tank, p.kit.spare_drum) = (160, 6);
+                if place == Place::Henge {
+                    (p.halo.grace, p.halo.wait) = (6.0, [58.0, 7.0, 21.0, 34.0]);
+                }
+            }
+            if place != Place::Hollow {
+                v.sim.players[0].hp = 100.0;
+            }
+            let me = v.sim.players[0].pos;
+            let look = |l: &mut Look, to: Vec3| {
+                let d = to - me - Vec3::Y * 1.6;
+                l.yaw = (-d.x).atan2(-d.z);
+                l.pitch = d.y.atan2(d.with_y(0.0).length()).clamp(-0.5, 0.4);
+            };
+            l.cmd = Input::default();
+            let far = (at - me).with_y(0.0).length();
+            // si arriva a piedi, ci si ferma lì davanti, si usa
+            if t < 90 && matches!(state, State::Fresh) {
+                look(l, at + Vec3::Y * 1.0);
+                l.cmd.mv = Vec2::Y * (far > 1.7) as i32 as f32;
+            }
+            l.hand |= t == 75;
+            // chi filma guarda di lato: alle spalle, così vicino, si vedrebbe solo l'armatura
+            let see = match (place, state) {
+                (Place::Mill, _) => Some((vec3(5.6, 9.4, -10.4), vec3(0.9, 7.5, -4.2))),
+                (Place::Market, _) => Some((vec3(-4.6, 2.3, 3.6), vec3(0.4, 1.2, 0.6))),
+                (Place::Hollow, _) => Some((vec3(-2.3, 2.5, -0.9), vec3(1.4, 0.9, 0.3))),
+                (Place::Henge, _) => None,
+                (_, State::Fresh) => Some((vec3(3.4, 2.7, -4.6), vec3(0.0, 1.7, -10.6))),
+                (_, State::Busy(_)) => Some((vec3(6.0, 4.8, -13.0), vec3(-0.5, 0.8, 0.0))),
+                (_, State::Ripe(_)) => Some((vec3(2.2, 2.6, -6.6), vec3(0.0, 1.6, -13.0))),
+                _ => None,
+            };
+            l.fixed = see.map(|(eye, to)| (Transform::from_translation(mid + q * eye).looking_at(mid + q * to, Vec3::Y), 1.0));
+            match place {
+                Place::Mill => l.map = t > 105,
+                Place::Henge if t > 80 => l.yaw += 0.012,
+                Place::Graves if t > 80 => {
+                    // chi filma non combatte: dopo un po' cadono da soli
+                    match state {
+                        State::Busy(_) => {
+                            look(l, mid + Vec3::Y);
+                            l.fire = t % 6 == 0;
+                            if t > 170 {
+                                v.sim.cull(me, (t - 170) as f32 * 0.7);
+                            }
+                        }
+                        State::Ripe(_) => {
+                            look(l, at + Vec3::Y * 1.4);
+                            if far > 5.5 {
+                                put(v, from);
+                            }
+                            l.cmd.mv = Vec2::Y * (far > 1.3) as i32 as f32;
+                            l.hand |= far < 1.6;
+                        }
+                        _ => {
+                            // fuori, verso chi arriva dal cancello
+                            static TOOK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+                            let since = t - *TOOK.get_or_init(|| t);
+                            let goal = v.sim.soil.on(mid + q * vec3(0.0, 0.0, 22.0));
+                            if since == 30 {
+                                put(v, v.sim.soil.on(mid + q * vec3(0.0, 0.0, 2.0)));
+                                for i in 0..16 {
+                                    let a = i as f32 * 2.4;
+                                    let p = v.sim.soil.on(goal + vec3(a.cos(), 0.0, a.sin()) * 0.9 * (i as f32).sqrt());
+                                    if i % 4 == 0 {
+                                        v.sim.spawn_flayed(p, yaw + std::f32::consts::PI, Mode::Dummy);
+                                    } else {
+                                        v.sim.spawn_flea(p, yaw + std::f32::consts::PI, Mode::Dummy);
+                                    }
+                                }
+                            }
+                            if since >= 30 {
+                                look(l, goal);
+                            }
+                            l.halo |= since == 45;
+                            l.digit = if since == 60 { 5 } else { 0 };
+                            l.fire = since == 85;
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         "grano" => {
             if v.sim.players[0].drop && f < 300 {

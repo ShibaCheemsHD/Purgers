@@ -392,7 +392,7 @@ fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
             b.pen(p, Tag::ArmPost, 18.0);
         });
         let right = free(|n| {
-            (n.right, n.top) = (px(24), px(8));
+            (n.right, n.top) = (px(16), px(8));
             (n.align_items, n.column_gap) = (AlignItems::Baseline, px(6));
         });
         b.group(p, None, right, |b, p| {
@@ -1012,8 +1012,8 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
             c.say(Tag::Mag, s.mag.to_string(), tone);
             let (rest, tone) = match s.spare {
                 None => (String::new(), SOOT),
-                Some(n) if b.fill > 0.0 => (format!("/ {n}"), RUST),
-                Some(n) => (format!("/ {n}"), if n == 0 { BLOOD } else { SOOT }),
+                Some(n) if b.fill > 0.0 => (format!("/{n}"), RUST),
+                Some(n) => (format!("/{n}"), if n == 0 { BLOOD } else { SOOT }),
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {

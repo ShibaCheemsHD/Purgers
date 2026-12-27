@@ -944,8 +944,8 @@ fn hollow() -> Grid {
                     }
                 }
             }
-            // funghi accesi, a mensola, dentro e fuori
-            for k in 0..16 {
+            // funghi accesi, a mensola, dentro e fuori; il primo cadrebbe sulla linfa
+            for k in 1..16 {
                 let b = k as f32 * 2.4 + 0.2;
                 let y = 0.9 + 0.42 * k as f32;
                 let inside = k % 2 == 0;

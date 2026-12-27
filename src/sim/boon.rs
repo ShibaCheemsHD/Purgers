@@ -131,12 +131,12 @@ pub fn sap(dry: bool) -> &'static Grid {
                 // il ceppo si allarga in cima, e sopra è scavato
                 let wide = 0.42 + 0.34 * (p.y / 0.95).clamp(0.0, 1.0).powi(2) + 0.18 * (1.0 - p.y / 0.3).max(0.0);
                 let stump = both(far - wide - bark, p.y - 0.98);
-                let bowl = both(far - 0.56, 0.62 - p.y);
+                let bowl = both(far - 0.54, 0.74 - p.y);
                 let mut o = (mat::WOOD, both(stump, -bowl));
                 // la radice sale lungo il muro, da lì cola
                 o = add(o, mat::WOOD, cap(p, vec3(0.95, 0.0, 0.0), vec3(0.98, 2.4, 0.1), 0.26, 0.18) + bark * 0.6);
                 if !dry {
-                    o = add(o, mat::HALO, both(far - 0.60, (p.y - 0.80).abs() - 0.10));
+                    o = add(o, mat::HALO, both(far - 0.58, (p.y - 0.82).abs() - 0.10));
                     let drip = cap(p, vec3(0.80, 2.1, 0.05), vec3(0.62, 1.0, 0.0), 0.06, 0.11);
                     o = add(o, mat::HALO, drip);
                     o = add(o, mat::HALO, p.distance(vec3(0.78, 1.95, 0.05)) - 0.17);
