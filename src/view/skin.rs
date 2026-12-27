@@ -70,6 +70,10 @@ pub struct Surface {
     /// Di che cosa è fatto il terreno, casella per casella: solo per le zone.
     #[texture(105)]
     pub paint: Option<Handle<Image>>,
+    /// Dove e quanto le piante sono piegate da chi passa (vedi `wake.rs`).
+    #[texture(106)]
+    #[sampler(107)]
+    pub wake: Handle<Image>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -283,6 +287,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             mood: default(),
             dents: default(),
             paint: None,
+            wake: images.add(super::wake::blank()),
         },
     }
 }

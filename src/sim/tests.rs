@@ -4566,3 +4566,30 @@ fn pezzi_di_nido_restano_viola() {
     println!("{} pezzi", w.chunks.len());
     assert!(!w.chunks.is_empty() && w.chunks.iter().all(|c| c.body.grid.lair));
 }
+
+/// Nel campo le pulci passano senza stenderlo, il Raschiatoio lo falcia davanti a chi lo usa e basta.
+#[test]
+fn il_raschiatoio_falcia_il_grano() {
+    use super::meadow::{CUT, Crop, FLAT, Meadow};
+    let (mut w, inp) = armed(Arm::Scraper);
+    let n = super::soil::PATCHES;
+    w.meadow = Meadow::new(vec![Crop::Wheat as u8; n * n]);
+    let me = w.players[0].pos;
+    for k in 0..6 {
+        w.spawn_flea(me + vec3(k as f32 - 3.0, 0.0, -20.0), 0.0, Mode::Fight);
+    }
+    w.rouse();
+    steps(&mut w, inp, 60);
+    assert!(w.meadow.cells.iter().all(|c| c & (FLAT | CUT) == 0), "il campo resta in piedi");
+    w.fleas.clear();
+    let far = me + vec3(0.0, 1.0, -10.0);
+    steps(&mut w, Input { fire: true, ..look(inp, far) }, 60);
+    let me = w.players[0].pos;
+    let cut: Vec<_> = (0..16).filter(|k| {
+        let a = *k as f32 * TAU / 16.0;
+        w.meadow.at(me + vec3(-a.sin(), 0.0, -a.cos()) * 1.8) & CUT != 0
+    }).collect();
+    println!("TAGLIO {cut:?}, girato {}", w.players[0].yaw);
+    assert!(w.meadow.at(me + Vec3::NEG_Z * 1.8) & CUT != 0, "davanti è tagliato");
+    assert!(w.meadow.at(me + Vec3::Z * 2.2) & CUT == 0, "dietro no");
+}

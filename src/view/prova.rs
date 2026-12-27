@@ -27,7 +27,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 16] = [
+const GAME: [&str; 17] = [
+    "grano",
     "confine",
     "biomi",
     "arredi",
@@ -417,6 +418,8 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
         }
+        // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
+        "grano" => (310..=600).step_by(24).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
         _ => vec![30],
@@ -1238,6 +1241,45 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 p.gloom = 0.0;
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
+        }
+        "grano" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            v.sim.players[0].hp = 100.0;
+            let (eye, dir) = stops(&v.sim, &zone)[1];
+            let d = dir.with_y(0.0).normalize_or(Vec3::Z);
+            if f <= 300 {
+                let q = v.sim.soil.on(eye);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            if f == 300 {
+                for k in 0..18 {
+                    let side = ((k as f32 * 0.618).fract() - 0.5) * 26.0;
+                    let q = v.sim.soil.on(eye + d * (17.0 + (k % 5) as f32 * 4.0) + d.cross(Vec3::Y) * side);
+                    if k % 9 == 4 {
+                        v.sim.spawn_flayed(q, 0.0, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(q, 0.0, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            // il resto della scena è solo lama e grano
+            if f == 490 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            let me = v.sim.players[0].pos;
+            let foes = v.sim.fleas.iter().map(|f| f.pos).filter(|p| p.distance(me) < 4.0);
+            let to = foes.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).map_or(d, |p| p - me);
+            let want = (-to.x).atan2(-to.z);
+            let turn = std::f32::consts::PI;
+            l.yaw = if f <= 300 { want } else { l.yaw + ((want - l.yaw + turn).rem_euclid(2.0 * turn) - turn) * 0.14 };
+            l.pitch = -0.16;
+            l.arm = Arm::Scraper;
+            l.cmd = Input { fire: f > 400 && (f < 500 || f % 45 < 16), mv: vec2(0.0, if f > 500 { 0.7 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, ..default() };
         }
         "avamposti" => {
             let k = (f.saturating_sub(301) / 12) as usize;
