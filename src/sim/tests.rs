@@ -4669,6 +4669,9 @@ fn chi_viene_colpito_si_rompe_a_modo_suo() {
 #[test]
 fn dodici_alberi_insieme() {
     use flora::Kind::*;
+    if let Ok(n) = std::env::var("SALTO") {
+        (0..n.parse().unwrap()).for_each(|_| _ = empty().add(Vec3::ZERO, 0.0, Oak.grid(1)));
+    }
     let mut w = empty();
     w.players[0].pos = vec3(40.0, 0.0, 40.0);
     let spots: Vec<Vec3> = (0..36).map(|k| vec3((k % 6) as f32 * 3.6 - 9.0, -0.3, (k / 6) as f32 * -3.6)).collect();
@@ -4699,6 +4702,9 @@ fn dodici_alberi_insieme() {
     let mean = all.iter().sum::<f64>() / all.len() as f64;
     all.sort_by(f64::total_cmp);
     println!("BOSCO dodici alberi: passo medio {mean:.2} ms, 99% sotto {:.1}, peggiore {:.1}, pezzi max {most}, fine {}", all[890], all[899], w.chunks.len());
+    for c in w.chunks.iter().filter(|c| w.phys.bodies[c.rb].linvel().length() > 0.4) {
+        println!("BOSCO si muove: {} cubetti a {:.1} m/s in {}", c.body.grid.count, w.phys.bodies[c.rb].linvel().length(), c.body.pose.translation);
+    }
     let fast = w.chunks.iter().map(|c| w.phys.bodies[c.rb].linvel().length()).fold(0.0, f32::max);
     assert!(fast < 1.5, "qualcosa si muove ancora a {fast}");
     let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
