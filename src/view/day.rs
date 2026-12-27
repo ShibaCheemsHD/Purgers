@@ -159,6 +159,12 @@ impl Day {
                 c.air = grey(c.air, 0.45);
             }
         }
+        if crate::sim::model::real() >= 2 {
+            // coi colori naturali il cielo e la foschia danno la tinta a tutto: smorti loro, smorto il resto
+            for v in [&mut c.haze, &mut c.middle, &mut c.zenith] {
+                *v = grey(*v, -0.35).max(Vec3::ZERO);
+            }
+        }
         c
     }
     /// Colore della foschia guardando verso il sole.
@@ -179,7 +185,7 @@ impl Day {
             middle: c.middle.extend((self.weather == Storm) as u32 as f32),
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
             nests: [Vec4::ZERO; 3],
-            live: vec4(0.0, 0.0, 0.0, (self.seed % 997) as f32),
+            live: vec4((crate::sim::model::real() >= 2) as u32 as f32, 0.0, 0.0, (self.seed % 997) as f32),
         }
     }
 }
@@ -201,7 +207,7 @@ pub struct Dome {
     pub shade: Vec4,
     /// Dove sono i nidi; w quanto fumano.
     pub nests: [Vec4; 3],
-    /// y giro della volta, z lampo, w numero.
+    /// x 1 = bordi sfumati (campione realista), y giro della volta, z lampo, w numero.
     pub live: Vec4,
 }
 

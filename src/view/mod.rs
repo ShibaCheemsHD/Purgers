@@ -6,11 +6,14 @@ mod burst;
 mod chart;
 mod crowd;
 mod day;
+mod dress;
 mod dent;
 mod flow;
 mod forge;
 mod furnish;
 mod fx;
+mod gunsmith;
+mod harness;
 mod hud;
 mod human;
 mod icons;
@@ -20,6 +23,7 @@ mod load;
 mod mesh;
 mod gloom;
 mod hand;
+mod great;
 mod miracle;
 mod motion;
 mod meadow;
@@ -30,13 +34,13 @@ mod otre;
 mod pace;
 mod plow;
 pub mod prova;
+mod real;
 mod rig;
 mod rite;
 mod scene;
 mod sheet;
 mod skin;
 mod sound;
-mod spring;
 mod smith;
 mod style;
 mod suit;
@@ -44,6 +48,7 @@ mod supply;
 mod thin;
 mod tier;
 mod tools;
+mod trees;
 mod tumble;
 mod ui;
 mod weigh;
@@ -101,8 +106,19 @@ fn warm() -> Vec<Body> {
     let throats = crate::sim::throat::samples().into_iter().zip(60..);
     let far = Pose::from_translation(Vec3::Y * -20.0);
     let hand = crate::sim::hand::grids().iter().cloned().zip(300..);
-    samples().into_iter().chain(throats.chain(hand).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
+    // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
+    use crate::sim::{chariot, organ, star};
+    let great = [star::grid(), organ::case(), organ::rocket()].into_iter().chain(chariot::grids()).cloned().zip(340..);
+    samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
+impl View {
+    /// Gli oggetti che disegnano il pezzo `id`.
+    pub fn surfaces(&self, id: u32) -> impl Iterator<Item = Entity> + '_ {
+        self.shown.get(&id).into_iter().flat_map(|s| s.parts.values().map(|p| p.e))
+    }
+}
+
 struct Shown {
     root: Entity,
     /// Superfici per blocco e tipo: opaca o vetro.
@@ -187,6 +203,7 @@ pub struct Look {
     pub muzzle: Option<Vec3>,
     /// Quanto il corpo incassa: chi guarda scende un poco con lui.
     pub sink: f32,
+    /// Sul Carro di fuoco si guarda da più lontano, 0..1.
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
@@ -209,6 +226,8 @@ pub struct Look {
     call: bool,
     /// Cartuccia premuta, 1-4, finché un passo non la legge.
     digit: u8,
+    /// Scatti di rotella che scelgono il miracolo.
+    turn: i8,
     /// Il clic o il tasto appena usati in un menu non valgono nel gioco finché non si lasciano.
     hush: bool,
     cmd: Input,
@@ -318,6 +337,7 @@ impl Plugin for ViewPlugin {
             hand: false,
             call: false,
             digit: 0,
+            turn: 0,
             hush: false,
             cmd: Input::default(),
             fov_kick: 0.0,
@@ -360,8 +380,8 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
-                style::outline,
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::chariot, burst::weave).chain(),
+                (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
             )
@@ -482,13 +502,15 @@ fn controls(
     let armed = flow.stage != Stage::Depot;
     look.halo |= keys.just_pressed(opts.key(Do::Halo)) && armed;
     let ring = view.sim.players[0].halo.busy();
-    // vicino a un pezzo da montare i numeri scelgono la cartuccia
+    // nel lancio rotella e numeri scelgono il miracolo, non l'arma
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
-    let round = armed && view.sim.near_find(0).is_some();
+    let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
     }
-    if wheel.delta.y.abs() > 0.1 {
+    if round && wheel.delta.y.abs() > 0.1 {
+        look.turn += if wheel.delta.y < 0.0 { 1 } else { -1 };
+    } else if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
         let now = Arm::KIT.iter().position(|a| *a == look.arm).unwrap_or(0);
         look.arm = Arm::KIT[(now + step) % 3];
@@ -514,7 +536,7 @@ fn controls(
     look.reload |= keys.just_pressed(opts.key(Do::Reload));
     // col Raschiatoio il tasto destro non mira: carica la leva
     let held = mouse.pressed(MouseButton::Right) && armed;
-    // mentre l'aureola si stringe il destro lancia, e non deve portare in prima persona
+    // nel lancio il destro esce, e non deve portare in prima persona
     let right = held && !ring;
     let blade = look.arm == Arm::Scraper;
     look.cmd = Input {
@@ -530,6 +552,10 @@ fn controls(
 
 /// I tasti del campo prova: far comparire nemici, fermarli, ricominciare.
 fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut View) {
+    // qui i miracoli si provano uno dietro l'altro
+    let h = &mut view.sim.players[0].halo;
+    h.grace = crate::sim::miracle::GRACE;
+    h.wait = h.wait.map(|w| w.min(1.5));
     if keys.just_pressed(KeyCode::F1) {
         look.mode = Mode::Dummy;
         view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
@@ -596,12 +622,13 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
         call: look.call || look.cmd.call,
         arm: look.arm,
         digit: look.digit.max(look.cmd.digit),
+        turn: look.turn + look.cmd.turn,
         ray_o: look.cam.translation,
         ray_d: Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0) * Vec3::NEG_Z,
         ..look.cmd
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
-    (look.right, look.halo, look.call) = (false, false, false);
+    (look.right, look.halo, look.call, look.turn) = (false, false, false, 0);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     let t = std::time::Instant::now();

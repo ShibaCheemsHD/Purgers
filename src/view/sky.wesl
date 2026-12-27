@@ -433,11 +433,13 @@ fn plume(d: vec3<f32>, nest: vec4<f32>) -> vec4<f32> {
     let big = puffs(p, floor(nest.x), 1.1);
     let small = puffs(p * 2.3, floor(nest.x) + 5.0, 2.5);
     let body = big.x + small.x * 0.35 - 0.5 * smoothstep(0.8, 1.35, abs(x));
-    let solid = smoothstep(0.28, 0.32, body) * (1.0 - smoothstep(170.0, 460.0, y));
+    let mild = sky.live.x;
+    let ragged = body + mild * 0.45 * (fbm(p * 5.0 + nest.x) - 0.5);
+    let solid = smoothstep(mix(0.28, 0.12, mild), mix(0.32, 0.62, mild), ragged) * (1.0 - smoothstep(170.0, 460.0, y));
     // luce di lato: ogni sbuffo ha la sua parte accesa e la sua ombra
     let out = -(big.yz + small.yz * 0.45);
     let tone = clamp(0.42 + 0.62 * dot(out, vec2<f32>(0.8 * sunny, 0.55)) / sqrt(dot(out, out) + 2.2) + 0.16 * x * sunny, 0.0, 1.0);
-    let step3 = floor(tone * 3.99) / 3.0;
+    let step3 = mix(floor(tone * 3.99) / 3.0, clamp(tone + 0.35 * (fbm(p * 4.0 + 20.0) - 0.5), 0.0, 1.0), mild);
     let dark = vec3<f32>(0.070, 0.018, 0.016) + sky.haze.rgb * vec3<f32>(0.10, 0.05, 0.05);
     let fair = (sky.beam.rgb * 0.4 + sky.haze.rgb * 0.3 + 0.18) * vec3<f32>(0.62, 0.38, 0.27);
     var c = mix(dark, fair, step3);
@@ -457,11 +459,12 @@ fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
     let night = sky.sun.w;
     // l'aria attorno è bruciata, a cerchi come una macchia che si asciuga
     let edge = r + 0.05 * (fbm(p * 6.0 + 3.0) - 0.5);
+    let mild = sky.live.x;
     var burn = 0.0;
-    burn += 0.10 * (1.0 - smoothstep(1.30, 1.31, edge));
-    burn += 0.14 * (1.0 - smoothstep(0.80, 0.81, edge));
-    burn += 0.20 * (1.0 - smoothstep(0.52, 0.53, edge));
-    burn += 0.24 * (1.0 - smoothstep(0.31, 0.32, edge));
+    burn += 0.10 * (1.0 - smoothstep(mix(1.30, 1.05, mild), mix(1.31, 1.55, mild), edge));
+    burn += 0.14 * (1.0 - smoothstep(mix(0.80, 0.6, mild), mix(0.81, 1.0, mild), edge));
+    burn += 0.20 * (1.0 - smoothstep(mix(0.52, 0.36, mild), mix(0.53, 0.68, mild), edge));
+    burn += 0.24 * (1.0 - smoothstep(mix(0.31, 0.2, mild), mix(0.32, 0.42, mild), edge));
     var c = c0 * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.16, 0.08), burn);
     // la sagoma: il disco e le colature, fuse
     let size = 0.180 * (1.0 + 0.05 * sin(a * 3.0 + globals.time * 0.2) + 0.04 * sin(a * 5.0 - 1.0));
@@ -498,6 +501,17 @@ fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
         let core = length(q) + 0.075 * (fbm(q * 11.0 + 1.0 + globals.time * 0.01) - 0.5);
         if (core < 0.132) { c = sore; }
         if (core < 0.108) { c = gone; }
+        if (mild > 0.5) {
+            // il tuorlo vero è più chiaro dove è sottile, e il marcio ci si allarga dentro
+            c = mix(rim * 0.85, flesh, smoothstep(0.0, 0.040, body)) * (0.86 + 0.28 * fbm(p * 26.0 + 5.0));
+            c = mix(c, sore, 1.0 - smoothstep(0.112, 0.158, core));
+            c = mix(c, gone, 1.0 - smoothstep(0.082, 0.124, core));
+        }
+    }
+    if (mild > 0.5) {
+        // niente filo disegnato attorno: solo un alone, e il bordo che si fonde con l'aria
+        let glow = bare + flesh * 0.42 * exp(-max(-body, 0.0) * 16.0);
+        c = mix(glow, c, smoothstep(-0.003, 0.008, body));
     }
     // dietro la pioggia è una brace
     return mix(c, mix(bare, c * mix(vec3<f32>(0.42, 0.26, 0.20), vec3<f32>(1.0, 0.72, 0.45), night), 0.85), sky.middle.w * step(-0.010, body));
@@ -513,9 +527,10 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     // la volta è macchiata come un soffitto dove è passata l'acqua: aloni larghi, più scuri sull'orlo
     let q = r.xz / (0.35 + max(r.y, 0.0)) * 1.15 + sky.live.w;
     let damp = fbm(q) * 0.75 + fbm(q * 2.7 + 9.0) * 0.25;
-    let inside = smoothstep(0.50, 0.515, damp);
-    let brim = inside * (1.0 - smoothstep(0.515, 0.575, damp));
-    let old = smoothstep(0.60, 0.612, damp);
+    let mild = sky.live.x;
+    let inside = smoothstep(mix(0.50, 0.40, mild), mix(0.515, 0.62, mild), damp);
+    let brim = inside * (1.0 - smoothstep(0.515, mix(0.575, 0.70, mild), damp));
+    let old = smoothstep(mix(0.60, 0.52, mild), mix(0.612, 0.72, mild), damp);
     let grime = inside * 0.10 + brim * 0.16 + old * 0.10;
     c *= mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.26, 0.20), grime);
     c = yolk(d, c);

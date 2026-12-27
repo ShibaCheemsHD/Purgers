@@ -26,6 +26,7 @@ pub struct Finish {
     pub clip_from_world: Mat4,
     pub world_from_clip: Mat4,
     pub cell: Vec4,
+    pub clip_before: Mat4,
 }
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -65,7 +66,7 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<(Transform, Mat4)>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
@@ -75,13 +76,16 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     if !cam.is_active {
         return;
     }
-    let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    let real = crate::sim::model::real();
+    let cell = if tints.0 && style.0 == INKED && real < 3 { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
-    let old = was.replace(*t).unwrap_or(*t);
+    let (old, before) = was.replace((*t, f.clip_from_world)).unwrap_or((*t, f.clip_from_world));
+    f.clip_before = before;
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
     // un salto da 0,6 in su è uno stacco: del fotogramma prima non resta niente di buono
-    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
+    // nel campione realista restano i quadretti ma non i gradini di chiaro
+    f.cell = vec4(cell, if real >= 2 { STEPS * 6.0 } else { STEPS }, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
 }
 
 struct Set {
@@ -257,7 +261,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (1, mat::FLESH) => (0x8c1614, 0x300410),
         (1, mat::MUSCLE | mat::MUSCLE_Z) => (0x941f16, 0x340612),
         (1, mat::SINEW) => (0xe0a284, 0x7a2a28),
-        (1, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x9a6a38, 0x3c2420),
+        (1, mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM) => (0x9a6a38, 0x3c2420),
         (1, mat::IRON) => (0x6f86a0, 0x2c3048),
         (1, mat::SUIT) => (0x1c3f8c, 0x0a1440),
         (1, mat::ARMOR) => (0xc4b89e, 0x4c4050),
@@ -281,7 +285,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (4, mat::MUSCLE | mat::MUSCLE_Z) => (0x7c1a14, 0x1e0408),
         (4, mat::SUIT) => (0xb84a08, 0x2c1004),
         (4, mat::STRIPE) => (0xd8c020, 0x3a3008),
-        (4, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a6840, 0x2e2014),
+        (4, mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM) => (0x8a6840, 0x2e2014),
         // inchiostro: pochi colori piatti
         (3, GROUND) => (0xb39c78, 0x6a4a38),
         (3, ROCK) => (0x9a7a50, 0x2a1810),
@@ -293,7 +297,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (3, mat::FLESH) => (0xc8141a, 0x3a0410),
         (3, mat::MUSCLE | mat::MUSCLE_Z) => (0xcc1c18, 0x4a0612),
         (3, mat::SINEW) => (0xf0b48c, 0x8a1c1c),
-        (3, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0xa85a24, 0x34140c),
+        (3, mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM) => (0xa85a24, 0x34140c),
         (3, mat::IRON) => (0x5e8896, 0x142830),
         (3, mat::SUIT) => (0x14505c, 0x061c22),
         (3, mat::ARMOR) => (0xf0ead6, 0x3a3440),
@@ -309,7 +313,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (5, mat::FLESH) => (0xe41008, 0x480004),
         (5, mat::MUSCLE | mat::MUSCLE_Z) => (0xec180a, 0x520006),
         (5, mat::SINEW) => (0xffa27a, 0xa01830),
-        (5, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a2a10, 0x280806),
+        (5, mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM) => (0x8a2a10, 0x280806),
         (5, mat::EARTH) => (0xd89a20, 0x6a2c06),
         (5, mat::IRON | mat::STEEL) => (0x3a4048, 0x0a0a0e),
         (5, mat::SUIT) => (0x0c7284, 0x04202c),
@@ -321,7 +325,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (6, ROCK) => (0x141028, 0x05040c),
         (6, mat::STONE | mat::STONE_B | mat::MORTAR) => (0x1c1838, 0x080614),
         (6, mat::CONCRETE) => (0x24224a, 0x0a0818),
-        (6, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x2a1a3c, 0x0a0614),
+        (6, mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM) => (0x2a1a3c, 0x0a0614),
         (6, mat::EARTH) => (0x2e1e44, 0x0c0818),
         (6, mat::IRON | mat::STEEL) => (0x2a2c58, 0x080814),
         (6, mat::GLASS) => (0x28e0a0, 0x0a5040),
@@ -345,7 +349,7 @@ pub fn tint(m: u8, style: usize) -> Option<(u32, u32)> {
         (7, mat::FLESH) => (0xb01c18, 0x38080a),
         (7, mat::MUSCLE | mat::MUSCLE_Z) => (0xb4241a, 0x3c080a),
         (7, mat::SINEW) => (0xd09a70, 0x6a2c20),
-        (7, mat::WOOD | mat::WOOD_X | mat::WOOD_Z) => (0x8a6234, 0x342010),
+        (7, mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM) => (0x8a6234, 0x342010),
         (7, mat::IRON) => (0x566a68, 0x4a2a18),
         (7, mat::STEEL) => (0x7c8a86, 0x4a2a18),
         (7, mat::SUIT | mat::PAINT) => (0xd05a0c, 0x4a1c06),
@@ -366,6 +370,7 @@ pub fn setup(
     mut inks: ResMut<Assets<Ink>>,
 ) {
     cmd.insert_resource(Nib(inks.add(Ink::default())));
+    cmd.insert_resource(Chalk(inks.add(Ink::default()), vec![]));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let airs = (0..NAMES.len()).map(|k| {
         let (c, v) = set(k).air;
@@ -590,11 +595,17 @@ pub struct Line(Entity);
 pub struct Bare;
 #[derive(Resource)]
 pub struct Nib(pub Handle<Ink>);
+/// Il tratto bianco di ciò che il mirino ha raccolto, e chi ce l'ha adesso.
+#[derive(Resource)]
+pub struct Chalk(Handle<Ink>, Vec<Entity>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
 pub const REACH: f32 = 48.0;
 /// Attorno ai nemici arriva più lontano: è ciò che li stacca dallo sfondo.
 pub const REACH_FOE: f32 = 130.0;
+
+/// Il `MeshTag` dell'angelo e delle sue armi: con i nemici (1) è l'unico a tenere il tratto pieno nella resa naturale.
+pub const ANGEL: u32 = 3;
 
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]
@@ -636,6 +647,39 @@ pub fn outline(
     if style.is_changed() {
         lines.iter_mut().for_each(|mut v| *v = show);
     }
+}
+
+/// I resti raccolti per Lazzaro: il loro contorno passa da nero a bianco.
+pub fn chalk(
+    mut cmd: Commands,
+    view: Res<super::View>,
+    nib: Res<Nib>,
+    mut chalk: ResMut<Chalk>,
+    mut inks: ResMut<Assets<Ink>>,
+    lines: Query<&Line>,
+) {
+    let heap = &view.sim.players[0].halo.heap;
+    if heap.is_empty() && chalk.1.is_empty() {
+        return;
+    }
+    if chalk.1.is_empty()
+        && let Some(black) = inks.get(&nib.0).cloned()
+        && let Some(mut m) = inks.get_mut(&chalk.0)
+    {
+        // z zero: il tratto non varia, e `ink.wesl` lo tiene largo anche sui pezzi piccoli
+        *m = Ink { ink: vec4(2.4, 2.3, 2.0, 1.0), pen: vec4(6.5, 6.5, 0.0, black.pen.w), dents: black.dents };
+    }
+    let now: Vec<Entity> = heap.iter().flat_map(|id| view.surfaces(*id)).filter_map(|e| lines.get(e).ok()).map(|l| l.0).collect();
+    for e in chalk.1.iter().filter(|e| !now.contains(e)) {
+        // può essere sparito insieme al pezzo
+        if let Ok(mut e) = cmd.get_entity(*e) {
+            e.try_insert(MeshMaterial3d(nib.0.clone()));
+        }
+    }
+    for e in now.iter().filter(|e| !chalk.1.contains(e)) {
+        cmd.entity(*e).try_insert(MeshMaterial3d(chalk.0.clone()));
+    }
+    chalk.1 = now;
 }
 
 /// V passa allo stile dopo.
@@ -718,8 +762,22 @@ pub fn wear(
             s.finish.low = vec4(1.0, 1.0, 1.04, 1.06);
             s.finish.high = vec4(1.02, 1.0, 0.96, 1.22);
         }
+        // il campione realista: dal secondo grado la luce sfuma, le trame si vedono e il tratto si assottiglia; al terzo
+        // la luce è quella vera e il tratto non c'è più
+        let real = crate::sim::model::real();
+        s.mood.shade.w = real as f32;
+        if real >= 2 {
+            s.mood.shade.x = 0.0;
+            s.mood.lit = vec4(0.30, 0.0, 0.001, s.mood.lit.w);
+            s.finish.dial = vec4(0.0, 0.22, 0.03, 7.0);
+            s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
+            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.32 } else { 1.0 });
+        }
+        const THIN: f32 = 0.60;
+        let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
+        let bold = if real == 2 { 1.0 / THIN } else { 1.0 };
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, tints.0 as u8 as f32), dents: m.dents };
+            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

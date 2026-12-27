@@ -1,17 +1,16 @@
 //! L'angelo in scena: di che pezzi è fatto, come sono attaccati, e a ognuno la posa calcolata in `motion.rs`. Le forme sono
 //! in `suit.rs`.
-use super::lighten::lighten;
 use super::opts::Opts;
 use super::style::Rough;
 use super::motion::{Cue, Gait, blend};
 use super::suit::{ARM, HUB, PALM};
 use super::tools::{self, Held, PARTS, Part};
-use super::{Look, Mats, View, mesh, suit};
-use crate::sim::voxel::Grid;
+use super::{Look, Mats, View, suit};
 use crate::sim::voxel::mat;
 use crate::sim::{Arm, Ev, World as Sim};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -165,13 +164,11 @@ pub(super) fn seat(l: Limb) -> Vec3 {
     }
 }
 
-fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
-    let Some(m) = mesh::build(&g, false) else { return };
-    let m = lighten(m, suit::SLACK);
+fn attach(cmd: &mut Commands, e: Entity, m: Mesh, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
     if shadow {
         wear(cmd, e, sizes(m), meshes, mats);
     } else {
-        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e), NotShadowCaster));
+        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), ChildOf(e), NotShadowCaster));
     }
 }
 
@@ -200,7 +197,7 @@ fn wear(cmd: &mut Commands, e: Entity, all: Sizes, meshes: &mut Assets<Mesh>, ma
     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES));
     cmd.spawn((Mesh3d(all[CELLS.len()].clone()), look, ChildOf(e)));
     let pen = Rough(Mesh3d(all[2].clone()));
-    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), NotShadowCaster, ChildOf(e), Worn(all)));
+    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), NotShadowCaster, ChildOf(e), Worn(all)));
 }
 
 /// Sceglie la versione: il suo dettaglio più fine deve restare sotto pochi punti dello schermo.
@@ -256,6 +253,9 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
         if let Some(m) = made.remove(0) {
             wear(cmd, e, m, meshes, mats);
         }
+        if let Some(m) = super::real::plumage(l).filter(|_| crate::sim::model::real() > 0) {
+            wear(cmd, e, sizes(m), meshes, mats);
+        }
         at.insert(l as u8, e);
     }
     let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();
@@ -268,9 +268,9 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
 /// I pezzi dell'arma, ognuno per conto suo.
 fn arm_parts(cmd: &mut Commands, e: Entity, arm: Arm, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
     for k in 0..PARTS {
-        let Some(g) = tools::piece(arm, k) else { continue };
+        let Some(m) = tools::made(arm, k) else { continue };
         let part = cmd.spawn((Part(arm, k), Transform::default(), Visibility::default(), ChildOf(e))).id();
-        attach(cmd, part, g, meshes, mats, shadow);
+        attach(cmd, part, m, meshes, mats, shadow);
     }
 }
 
@@ -294,7 +294,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
                 let e =
                     cmd.spawn((Bare { arm, side, fore }, Transform::default(), Visibility::default(), ChildOf(h))).id();
                 if let Some(m) = suit::made(l) {
-                    cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e), NotShadowCaster));
+                    cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), ChildOf(e), NotShadowCaster));
                 }
             }
         }

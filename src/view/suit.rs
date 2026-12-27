@@ -50,21 +50,21 @@ pub fn clear(p: Vec3) -> f32 {
 pub fn hull(p: Vec3) -> f32 {
     // petto, vita e bacino, come stanno da fermo
     let q = p / GIRTH;
-    [body(q), waist(q), hips(q + Vec3::Y * PELVIS)].into_iter().filter(|s| s.0 != mat::AIR).map(|s| s.1).fold(9.0, f32::min)
+    [slim(Body, q), slim(Waist, q), slim(Hips, q + Vec3::Y * PELVIS)].into_iter().filter(|s| s.0 != mat::AIR).map(|s| s.1).fold(9.0, f32::min)
 }
 
-type Shape = (u8, f32);
-const NONE: Shape = (mat::AIR, 9.0);
+pub(super) type Shape = (u8, f32);
+pub(super) const NONE: Shape = (mat::AIR, 9.0);
 
 fn mir(p: Vec3) -> Vec3 {
     vec3(p.x.abs(), p.y, p.z)
 }
 /// Lastra che segue una forma: va da `a` a `b` fuori dalla superficie.
-fn shell(d: f32, a: f32, b: f32) -> f32 {
+pub(super) fn shell(d: f32, a: f32, b: f32) -> f32 {
     both(d - b, a - d)
 }
 /// Taglio netto con uno smusso di `c`: lo spigolo di una lastra d'acciaio, non di una saponetta.
-fn cut(a: f32, b: f32) -> f32 {
+pub(super) fn cut(a: f32, b: f32) -> f32 {
     a.max(b).max((a + b) * std::f32::consts::FRAC_1_SQRT_2 + 0.0035)
 }
 /// Solido a facce piane: ogni faccia col suo verso e quanto dista dall'origine.
@@ -82,7 +82,7 @@ fn mail(p: Vec3, a: f32) -> f32 {
 }
 
 /// Occhio incassato in una palpebra di metallo, centro `c`, rivolto verso `n`, mezza larghezza `r`.
-fn eye(mut o: Shape, p: Vec3, c: Vec3, n: Vec3, r: f32) -> Shape {
+pub(super) fn eye(mut o: Shape, p: Vec3, c: Vec3, n: Vec3, r: f32) -> Shape {
     let q = p - c;
     if q.length() > r * 2.6 {
         return o;
@@ -109,7 +109,7 @@ fn eye(mut o: Shape, p: Vec3, c: Vec3, n: Vec3, r: f32) -> Shape {
 }
 
 /// Il corpo sotto la corazza: petto enorme, vita stretta.
-fn trunk(p: Vec3) -> f32 {
+pub(super) fn trunk(p: Vec3) -> f32 {
     let chest = ell(p, vec3(0.0, 0.31, 0.0), vec3(0.330, 0.265, 0.235));
     let yoke = cap(p, vec3(-0.25, 0.43, 0.01), vec3(0.25, 0.43, 0.01), 0.140, 0.140);
     let belly = ell(p, vec3(0.0, 0.05, -0.005), vec3(0.225, 0.20, 0.185));
@@ -118,12 +118,12 @@ fn trunk(p: Vec3) -> f32 {
 }
 
 /// Sesto acuto largo `w` per parte, dalla soglia `low` in su; le due curve partono da `y`.
-fn arch(x: f32, v: f32, low: f32, y: f32, w: f32) -> f32 {
+pub(super) fn arch(x: f32, v: f32, low: f32, y: f32, w: f32) -> f32 {
     let side = if v > y { vec2(x.abs() + w * 0.6, v - y).length() - w * 1.6 } else { x.abs() - w };
     side.max(low - v)
 }
 /// Sporco rappreso: vero sotto un orlo irregolare attorno all'altezza `y`.
-fn caked(p: Vec3, y: f32) -> bool {
+pub(super) fn caked(p: Vec3, y: f32) -> bool {
     let n = (p.x * 31.0 + 1.0).sin() + (p.z * 27.0 + p.x * 11.0).sin() + 0.6 * (p.x * 67.0 - p.z * 53.0).sin();
     p.y < y + 0.022 * n
 }
@@ -201,6 +201,12 @@ fn body(p: Vec3) -> Shape {
     o = add(o, mat::CAST, ring(-0.016, 0.010));
     o = add(o, mat::ARMOR, cut(ring(0.0, 0.022), p.y - top + 0.040));
     o = add(o, mat::BRASS, cut(shell(wall, -0.024, 0.024), (p.y - top + 0.008).abs() - 0.013));
+    rear(o, p)
+}
+/// La schiena: canne d'organo, l'occhio, le rotaie delle ali. Uguale nei due disegni.
+pub(super) fn rear(mut o: Shape, p: Vec3) -> Shape {
+    let q = mir(p);
+    let front = p.z < 0.0;
     // canne d'organo sulla schiena: gli scarichi del vapore. Le due esterne salgono ai lati dell'occhio, come attorno a un
     // rosone; ogni canna ha il piede a cono e la bocca accesa
     if !front {
@@ -284,6 +290,10 @@ fn hips(p: Vec3) -> Shape {
     o = add(o, mat::BRASS, disc(p, b, Vec3::Z, 0.070, 0.026, 0.006));
     let sign = bx(p, b, vec3(0.010, 0.046, 0.034), 0.002).min(bx(p, b, vec3(0.046, 0.010, 0.034), 0.002));
     o = add(o, mat::CAST, sign);
+    hung(o, p)
+}
+/// Ciò che pende dalla cintura.
+pub(super) fn hung(mut o: Shape, p: Vec3) -> Shape {
     // appesa a sinistra, la spazzola: è pur sempre una squadra di pulizie
     let e = p - vec3(-0.318, 0.000, 0.045);
     o = add(o, mat::WOOD, bx(e, Vec3::ZERO, vec3(0.016, 0.085, 0.040), 0.006));
@@ -427,7 +437,7 @@ fn head(p: Vec3) -> Shape {
         o = add(o, mat::STEEL, both(shell(d, -0.03, 0.022), (slit - 0.012).abs() - 0.016));
         if slit < 0.0 {
             let turn = p.y.atan2(p.x);
-            let ray = 0.005 * (turn * 11.0).sin();
+            let ray = if crate::sim::model::real() > 0 { 0.0012 } else { 0.005 } * (turn * 11.0).sin();
             let cross = (p.x.abs() - 0.011).max(p.y.abs() - 0.056).min((p.y.abs() - 0.010).max(p.x.abs() - 0.036));
             let m = if cross < 0.0 {
                 mat::DARK
@@ -465,8 +475,8 @@ fn flame(p: Vec3) -> Shape {
 }
 
 /// Occhio, aureola e ruote sono disegnati grandi e rimpiccioliti tutti insieme di questo fattore.
-const CROWN: f32 = 0.66;
-const HOOP: f32 = 0.255;
+pub(super) const CROWN: f32 = 0.66;
+pub(super) const HOOP: f32 = 0.255;
 /// Raggio dell'aureola in testa.
 pub const RIM: f32 = HOOP * CROWN;
 fn halo(p: Vec3) -> Shape {
@@ -825,6 +835,10 @@ fn toe(p: Vec3) -> Shape {
 /// Una lama dell'ala: rachide in mezzo, filo dritto, punta tagliata in diagonale, più spessa da un lato così ognuna fa
 /// gradino sulla vicina.
 fn feather(p: Vec3, at: Vec2, dir: Vec2, len: f32, w: f32, thick: f32) -> f32 {
+    // nel campione realista le lame sono penne vere (vedi `real.rs`): qui resta il braccio che le regge
+    if crate::sim::model::real() > 0 {
+        return 9.0;
+    }
     let e = p.xy() - at;
     let (u, v) = (e.dot(dir), e.dot(vec2(-dir.y, dir.x)));
     if u < -0.10 || u > len + 0.10 || v.abs() > w + 0.10 {
@@ -923,6 +937,9 @@ fn shape(l: Limb, p: Vec3) -> Shape {
     (o.0, o.1 * k.min_element())
 }
 fn slim(l: Limb, p: Vec3) -> Shape {
+    if let Some(o) = (crate::sim::model::real() > 0).then(|| super::harness::slim(l, p)).flatten() {
+        return o;
+    }
     match l {
         Body => body(p),
         Head | Halo | Wheel | Rim => {
@@ -1017,7 +1034,11 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
         HemL | HemR => side(vec3(-0.14, -0.10, -0.06), vec3(0.42, 0.74, 0.06), 0.013, l == HemL),
     };
     let k = girth(l);
-    (lo * k, hi * k, v * k.max_element().sqrt())
+    let fine = if crate::sim::model::real() > 0 { super::harness::finer(l) } else { 1.0 };
+    // le lamiere nuove sporgono qualche millimetro in più
+    let more = Vec3::splat(if fine != 1.0 { 0.016 } else { 0.0 });
+    let (lo, hi) = (lo - more, hi + more);
+    (lo * k, hi * k, v * fine * k.max_element().sqrt())
 }
 /// Di quanto si può spostare la superficie alleggerendola, in metri.
 pub const SLACK: f32 = 0.0024;
@@ -1050,19 +1071,30 @@ pub fn coarse(lo: Vec3, hi: Vec3, v: f32, shape: impl Fn(Vec3) -> Shape + Sync) 
 }
 /// Il pezzo pronto da disegnare: spigoli vivi dov'è lamiera, e metà dei triangoli.
 pub fn made(l: Limb) -> Option<Mesh> {
+    if let Some(m) = (crate::sim::model::real() > 0).then(|| super::harness::rings(l)).flatten() {
+        return Some(m);
+    }
     let g = limb(l);
     let soft = matches!(l, Flame | Tail | Train | ApronL | ApronR | FlapL | FlapR);
     let f = |p: Vec3| shape(l, p).1;
-    Some(super::lighten::lighten(if soft { super::mesh::build(&g, false)? } else { super::mesh::forged(&g, &f)? }, SLACK))
+    let real = crate::sim::model::real() > 0;
+    let slack = if real { SLACK * 1.38 } else { SLACK };
+    let mut m = super::lighten::lighten(if soft { super::mesh::build(&g, false)? } else { super::mesh::forged(&g, &f)? }, slack);
+    if let Some(extra) = real.then(|| super::harness::fittings(l, &f)).flatten() {
+        m.merge(&extra).ok()?;
+    }
+    Some(m)
 }
 
 #[test]
 fn ogni_pezzo_e_intero_e_ci_sta() {
+    let mut bad = 0;
     for (l, _) in super::angel::LIMBS {
         let g = limb(l);
         let parts = g.components();
         assert!(parts[0].len() * 100 > g.count * 97, "{l:?}: {} pezzi", parts.len());
         // niente tagliato dal bordo della scatola
+        let mut out = 0.0f32;
         let (lo, hi, v) = bounds(l);
         for k in 0..60 {
             for j in 0..60 {
@@ -1071,12 +1103,18 @@ fn ogni_pezzo_e_intero_e_ci_sta() {
                     let w = [t, t.zxy(), t.yzx()][a];
                     for side in [Vec3::ZERO, Vec3::AXES[(a + 2) % 3]] {
                         let p = lo + (hi - lo) * (w + side);
-                        assert!(shape(l, p).1 > -v * 0.5, "{l:?} esce dalla scatola in {p}");
+                        let d = shape(l, p).1 + v * 0.5;
+                        if d < out {
+                            println!("{l:?} esce dalla scatola in {p}: {d}");
+                            out = d;
+                        }
                     }
                 }
             }
         }
+        bad += (out < 0.0) as usize;
     }
+    assert_eq!(bad, 0);
 }
 
 #[test]

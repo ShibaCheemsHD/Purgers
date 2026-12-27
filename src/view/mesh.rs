@@ -133,7 +133,7 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         Some(_) if g.cells.contains(&mat::EARTH) => broken(g, IVec3::ZERO, g.dims),
         Some(_) => broken(g, lo - reach(g), hi + reach(g)),
     };
-    surface(g, glass, lo, hi, if fine { RES } else { 1 }, None)
+    surface(g, glass, lo, hi, if fine { g.form.as_ref().map_or(RES, |f| f.0.res()) } else { 1 }, None)
 }
 
 /// Come `build` per un pezzo di `Grid::sculpt` che non si rompe mai: la distanza `f` dice dove passano davvero le facce, e
@@ -497,7 +497,8 @@ fn carved(
     skin: &mut [u8],
 ) -> bool {
     let own = |m: u8| !matches!(m, 0 | mat::EARTH) && (m == mat::GLASS) == glass;
-    let s = IVec3::splat(RES);
+    let res = form.res();
+    let s = IVec3::splat(res);
     // quanto resta di ogni cubetto: 1 = intatto
     const PAD: i32 = 4;
     let lo = base.div_euclid(s) - PAD;
@@ -552,7 +553,7 @@ fn carved(
         for y in 0..n.y {
             for x in 0..n.x {
                 let c = base + IVec3::new(x, y, z);
-                let (d, k) = form.at(c + start * RES);
+                let (d, k) = form.at(c + start * res);
                 let whole = if d > 0.0 && !own(k) { 0.0 } else { d * 0.25 + 0.5 };
                 if whole > 0.0 {
                     let b = c.div_euclid(s);
@@ -564,7 +565,7 @@ fn carved(
                     };
                     // fuori non c'è niente da togliere
                     dens[i] = if whole > 0.5 && near[id(b - lo)] {
-                        let q = (c.as_vec3() + 0.5) / RES as f32;
+                        let q = (c.as_vec3() + 0.5) / res as f32;
                         let cut =
                             grain(form.cell(b + start), q + start.as_vec3()).clamp(Vec3::splat(-1.5), Vec3::splat(1.5));
                         // una scheggia deve sembrare spessa, non di carta
@@ -672,7 +673,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
     let torn = around.iter().map(|c| (g.hurt(*c) * 3.0).min(1.0)).sum::<f32>() / 8.0;
     let sand = around.iter().any(|c| g.get(*c) == mat::EARTH);
     let hard = around.iter().enumerate().any(|(k, c)| {
-        let m = form.at(cell + corner(k) + start * RES).1;
+        let m = form.at(cell + corner(k) + start * form.res()).1;
         g.get(*c) != 0 && (made(m) || matches!(m, mat::PLATE | mat::BONE))
     });
     let whole = torn < 0.02 && !sand;
@@ -682,7 +683,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
         (_, true) => (0.35, 0.45),
         _ => (0.55, if sand { -0.3 } else { 0.10 }),
     };
-    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / RES as f32;
+    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / form.res() as f32;
     // l'ammaccatura sfuma da un cubetto all'altro
     let bend = if around.iter().any(|c| g.bent(*c) != Vec3::ZERO) {
         let part = |f: &dyn Fn(IVec3) -> f32| mix(at - 0.5, f);
@@ -690,6 +691,22 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
         Vec3::from_array([0, 1, 2].map(|a| part(&|c| g.bent(c)[a]))) / full
     } else {
         Vec3::ZERO
+    };
+    // era dentro la forma intera? Allora è un taglio: sopra uno, `torn` dice quanto è aperta la carne
+    let deep = (0..8).map(|k| form.at(cell + corner(k) + start * form.res()).0.max(-0.5)).sum::<f32>() / 8.0;
+    let cut = ((deep - 0.45) / 1.0).clamp(0.0, 1.0);
+    let raw = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::BONE | mat::MAW);
+    let torn = if around.iter().any(|c| raw(form.cell(*c + start))) {
+        // attorno al buco la carne è aperta anche in superficie: conta quanto dista il cubetto perso più vicino
+        let c = at.floor().as_ivec3();
+        let gap = block(-2, 2)
+            .filter(|o| raw(form.cell(c + *o + start)) && g.get(c + *o) == 0)
+            .map(|o| at.distance((c + o).as_vec3() + 0.5) - 0.5)
+            .fold(f32::MAX, f32::min);
+        let open = if gap < 2.0 { cut.max(1.0 - gap.max(0.0) / 2.0) } else { 0.0 };
+        if open > 0.0 { 1.0 + open } else { torn }
+    } else {
+        torn
     };
     Vert { pos: g.origin + (at + bend) * g.size, cell, soft, sand, crease, torn }
 }
@@ -786,6 +803,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
         }
     };
     let c = b - base - 1;
+    let res = IVec3::splat(g.form.as_ref().map_or(RES, |f| f.0.res()));
     for z in 0..4 {
         for y in 0..4 {
             let row = (c.x + n.x * (c.y + y + n.y * (c.z + z))) as usize;
@@ -796,7 +814,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
                 }
                 let w = W[x as usize] * W[y as usize] * W[z as usize];
                 let blood = if matches!(m, mat::PLATE | mat::TAR | mat::BONE) {
-                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(IVec3::splat(RES))).min(0.75)
+                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(res)).min(0.75)
                 } else {
                     0.0
                 };
@@ -805,7 +823,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
             }
         }
     }
-    if out[0].0 == 0 { blend(g, b.div_euclid(IVec3::splat(RES))) } else { out }
+    if out[0].0 == 0 { blend(g, b.div_euclid(res)) } else { out }
 }
 
 /// I quattro materiali più presenti attorno a un vertice; `b` è il primo degli otto cubetti.
@@ -1175,7 +1193,7 @@ pub struct Buf {
     pub pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
     /// I tre materiali e la pienezza attorno.
-    col: Vec<[f32; 4]>,
+    pub col: Vec<[f32; 4]>,
     /// Peso del secondo e del terzo materiale.
     uv: Vec<[f32; 2]>,
     /// x quanto è rotto, y verso in cui si gonfia il tratto nero.
@@ -1225,6 +1243,15 @@ impl Buf {
         self.uv.push(w);
         self.torn.push([torn, pack(n, THICK)]);
     }
+    /// Un vertice copiato com'è da un'altra superficie.
+    pub fn raw(&mut self, p: Vec3, n: Vec3, col: [f32; 4], uv: [f32; 2], torn: [f32; 2]) -> u32 {
+        self.pos.push(p.to_array());
+        self.nor.push(n.to_array());
+        self.col.push(col);
+        self.uv.push(uv);
+        self.torn.push(torn);
+        self.pos.len() as u32 - 1
+    }
     /// Un vertice con i materiali già scritti, preso da un'altra superficie.
     pub fn like(&mut self, p: Vec3, n: Vec3, col: [f32; 4]) {
         self.pos.push(p.to_array());
@@ -1263,6 +1290,8 @@ pub struct Shape {
     busy: Vec<(usize, u32, Task<Vec<Fresh>>)>,
     /// Quando.
     time: f32,
+    /// Disegnato in un pezzo solo, con la sua veste (`dress.rs`): alla prima rottura si divide in blocchi.
+    joined: bool,
 }
 impl Shape {
     pub fn home(&self) -> Vec3 {
@@ -1298,6 +1327,7 @@ pub fn refresh<'a>(
     let mut out = vec![];
     let mut copies = vec![];
     let mut jobs = vec![];
+    let mut suits = vec![];
     for b in bodies {
         let g = &b.grid;
         let still = |o: &Shape| {
@@ -1315,6 +1345,7 @@ pub fn refresh<'a>(
             turn: vec![],
             busy: vec![],
             time,
+            joined: false,
         });
         if fresh {
             // chi cambia taglia riparte da qui: senza, sembrerebbe nuovo a ogni fotogramma. I blocchi in più spariscono
@@ -1357,6 +1388,7 @@ pub fn refresh<'a>(
         let twin = g.twin().filter(|_| fresh);
         if twin.is_some_and(|t| !known.insert(t)) {
             o.wait.fill(false);
+            o.joined = super::dress::suited(g).is_some();
             copies.extend((0..list.len()).map(|k| Fresh {
                 id: b.id,
                 block: k,
@@ -1366,6 +1398,25 @@ pub fn refresh<'a>(
                 twin,
                 copy: true,
             }));
+            continue;
+        }
+        if let Some(who) = super::dress::suited(g) {
+            let id = b.id;
+            let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
+                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false }).collect()
+            };
+            if fresh {
+                o.wait.fill(false);
+                o.joined = twin.is_some();
+                suits.push((g, who, new, twin));
+            } else if o.busy.is_empty() && o.wait.contains(&true) {
+                // uno alla volta: chi arriva tardi coprirebbe un risultato più nuovo
+                let ask = if std::mem::take(&mut o.joined) { vec![true; list.len()] } else { o.wait.clone() };
+                let g = o.grid.clone();
+                let task = async move { new(super::dress::wear(&g, who, Some(&ask)), None) };
+                o.busy.push((0, o.turn[0], AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task)));
+                o.wait.fill(false);
+            }
             continue;
         }
         for (k, (lo, hi)) in list.into_iter().enumerate() {
@@ -1395,6 +1446,16 @@ pub fn refresh<'a>(
             o.turn[k] += 1;
         }
     }
+    out.extend(
+        pool.scope(|s| {
+            for (g, who, new, twin) in suits {
+                let all = vec![true; blocks(g).len()];
+                s.spawn(async move { new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin) });
+            }
+        })
+        .into_iter()
+        .flatten(),
+    );
     out.extend(pool.scope(|s| {
         for (g, make, glass) in jobs {
             s.spawn(async move { make(g, glass) });
