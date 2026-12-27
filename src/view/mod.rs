@@ -40,6 +40,9 @@ pub mod prova;
 mod real;
 mod rig;
 mod works;
+mod golem;
+mod relic;
+mod relic_bank;
 mod rite;
 mod scene;
 mod sheet;
@@ -116,7 +119,7 @@ fn warm() -> Vec<Body> {
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
     // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
     use crate::sim::{chariot, organ, star};
-    let great = [star::grid(), organ::case(), organ::rocket()].into_iter().chain(chariot::grids()).cloned().zip(340..);
+    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).cloned().zip(340..);
     samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {
@@ -269,6 +272,9 @@ impl Look {
 pub struct ViewPlugin;
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
+        if prova::scene().is_none() {
+            relic::ahead();
+        }
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
@@ -397,7 +403,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::chariot, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -922,7 +928,10 @@ fn sync(
             (Some(coat), None) => {
                 let at = Transform::from_translation(-home);
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
-                let e = cmd.spawn((at, MeshTag::new(s.foe as u32), NotShadowCaster, ChildOf(s.root))).id();
+                // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
+                let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
+                let tag = if ours { style::ANGEL } else { s.foe as u32 };
+                let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {

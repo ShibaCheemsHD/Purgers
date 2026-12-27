@@ -25,7 +25,7 @@ const RISE: f32 = 4.0;
 const DEEP: f32 = 1.7;
 const RIM: f32 = 0.7;
 /// Le misure della forma qui sotto valgono per una mano di 11 metri: questa è la mano vera.
-const S: f32 = 1.2;
+pub const S: f32 = 1.2;
 /// Le distanze attorno alla mano sono state trovate a 1,5: crescono con lei.
 pub const R: f32 = S / 1.5;
 /// Danno del palmo: 1 è uno scorticato intero.
@@ -40,16 +40,16 @@ const RUSH: f32 = 60.0;
 const MOST: usize = 8;
 
 /// Dove nasce ogni dito nel palmo, quanto è lungo, quanto è grosso.
-const FINGERS: [(Vec3, f32, f32); 4] = [
+pub const FINGERS: [(Vec3, f32, f32); 4] = [
     (vec3(-2.02, 0.05, -2.10), 3.7, 0.60),
     (vec3(-0.70, 0.12, -2.45), 4.7, 0.68),
     (vec3(0.68, 0.12, -2.50), 5.0, 0.70),
     (vec3(2.02, 0.05, -2.25), 4.3, 0.66),
 ];
-const THUMB: (Vec3, f32, f32) = (vec3(2.35, -0.15, 1.05), 3.9, 0.76);
-const WRIST: Vec3 = vec3(0.0, 0.10, 2.55);
+pub const THUMB: (Vec3, f32, f32) = (vec3(2.35, -0.15, 1.05), 3.9, 0.76);
+pub const WRIST: Vec3 = vec3(0.0, 0.10, 2.55);
 /// Quanta parte del dito è la prima falange.
-const KNUCKLE: f32 = 0.54;
+pub const KNUCKLE: f32 = 0.54;
 
 pub enum Sign {
     Call { at: Vec3 },

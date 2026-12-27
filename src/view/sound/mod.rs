@@ -528,7 +528,7 @@ fn organ(s: &crate::sim::organ::Sign, all: &mut Vec<Say>) {
     match *s {
         Sign::Open { .. } => all.push(here(Cue::Latch, 1.0).speed(0.6)),
         Sign::Shot { at: p, k, .. } => {
-            all.push(here(Cue::HaloFull, 0.9).speed(NOTES[k]));
+            all.push(here(Cue::HaloFull, 0.9).speed(NOTES[k * 3 % 7]));
             all.push(at(Cue::Swish, p, 1.0).speed(0.8));
         }
         Sign::Burst { .. } => {}

@@ -1335,6 +1335,7 @@ pub fn refresh<'a>(
     let mut copies = vec![];
     let mut jobs = vec![];
     let mut suits = vec![];
+    let mut relics = vec![];
     for b in bodies {
         let g = &b.grid;
         let still = |o: &Shape| {
@@ -1407,6 +1408,12 @@ pub fn refresh<'a>(
             }));
             continue;
         }
+        if let Some(r) = super::relic::of(g).filter(|_| fresh) {
+            // la superficie è una sola, qualunque sia la sua griglia: sta tutta nel primo blocco
+            o.wait.fill(false);
+            relics.push((b.id, r, g.size, twin, list.len()));
+            continue;
+        }
         if let Some(who) = super::dress::suited(g) {
             let id = b.id;
             let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
@@ -1458,6 +1465,19 @@ pub fn refresh<'a>(
             for (g, who, new, twin) in suits {
                 let all = vec![true; blocks(g).len()];
                 s.spawn(async move { new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin) });
+            }
+        })
+        .into_iter()
+        .flatten(),
+    );
+    out.extend(
+        pool.scope(|s| {
+            for (id, r, size, twin, n) in relics {
+                s.spawn(async move {
+                    let (mesh, less) = super::relic::ready(r, size).clone();
+                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false });
+                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false }).chain(none).collect::<Vec<_>>()
+                });
             }
         })
         .into_iter()

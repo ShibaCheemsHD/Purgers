@@ -825,7 +825,7 @@ impl World {
         } else {
             h.heap.clear();
         }
-        let both = [self.aloft(i, fire, &inp, out), self.play_organ(i, &inp, out), self.players[i].halo.busy()];
+        let both = [self.aloft(i, fire, &inp, out), self.players[i].halo.busy()];
         if both.contains(&true) {
             // gambe e ali restano di chi gioca: solo l'arma tace
             (inp.fire, inp.aim, inp.heavy) = (false, false, false);
