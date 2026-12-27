@@ -10,7 +10,7 @@
 //! Le chiome non si urtano con niente: nella fisica un albero è fatto solo del suo legno, e le foglie si strappano.
 use super::matter::{self, Break};
 use super::voxel::{DIRS, Grid, hash3, mat};
-use super::{Chunk, Ev, Out, Shot, Snd, Way, World, min_cells};
+use super::{Chunk, DT, Ev, Out, Shot, Snd, Way, World, min_cells};
 use bevy::math::{IVec3, Mat3, Vec3};
 use rapier3d::prelude::{ColliderBuilder, ColliderHandle, MassProperties, Pose, SharedShape};
 
@@ -519,7 +519,16 @@ impl World {
             let speed = -(h.vel + h.spin.cross(at - com)).dot(n);
             Some(Touch { at, n, push, speed: speed.max(0.0), other, own: face(&c.body, at, n).unwrap_or(c.main), with })
         };
-        all.into_iter().filter_map(sort).collect()
+        let mut all: Vec<Touch> = all.into_iter().filter_map(sort).collect();
+        // la frenata (`brake`) e i passi del motore si mangiano parte della spinta, a seconda di quanto mancava al contatto:
+        // la riporto a quella che ha cambiato davvero la corsa, se no lo stesso ramo dalla stessa altezza a volte si spezza e a volte no
+        let push: Vec3 = all.iter().map(|t| t.n * t.push).sum();
+        let (dir, len) = push.normalize_and_length();
+        let real = b.mass() * (b.linvel() - h.vel).dot(dir);
+        if len > 0.0 && real > len {
+            all.iter_mut().for_each(|t| t.push *= real / len);
+        }
+        all
     }
 
     fn crash(&mut self, h: Knock, out: &mut Out) {
@@ -528,6 +537,7 @@ impl World {
         if touches.is_empty() {
             return;
         }
+        self.chunks[k].numb = self.chunks[k].age + 3.5 * DT;
         let c = &self.chunks[k];
         let b = &self.phys.bodies[c.rb];
         let (pose, com, vel, spin) = (c.body.pose, b.center_of_mass(), b.linvel(), b.angvel());
@@ -688,5 +698,26 @@ impl World {
         let cells = gone.into_iter().map(|(i, p)| (p, g.remove(i))).collect();
         c.leafy = g.solid().any(|i| !matter::firm(g.cells[i]));
         out.ev.push(Ev::Voxels { cells, size: g.size, dir: Vec3::Y, force: 3.2 });
+    }
+}
+
+// ------------------------------------------------------------------ per le prove
+
+/// Un blocco pieno, con lo zero nell'angolo.
+pub fn block(m: u8, size: Vec3) -> Grid {
+    Grid::build(Vec3::ZERO, size, 0.08, |_, _| m)
+}
+/// Una lastra di `m` su due spalle di cemento.
+pub fn table(m: u8) -> Grid {
+    Grid::build(Vec3::ZERO, bevy::math::vec3(2.2, 1.28, 1.6), 0.08, |p, _| {
+        let slab = p.y > 1.12;
+        if slab { m } else if p.x < 0.32 || p.x > 1.88 { mat::CONCRETE } else { mat::AIR }
+    })
+}
+impl World {
+    /// Lascia cadere un pezzo da fermo, col suo mezzo in `at`.
+    pub fn release(&mut self, grid: Grid, at: Vec3, ang: Vec3) {
+        let pose = Pose::from_translation(at - grid.centroid());
+        self.spawn_chunk(grid, pose, Vec3::ZERO, ang, 0);
     }
 }
