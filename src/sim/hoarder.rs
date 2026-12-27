@@ -4,6 +4,7 @@
 //! strappando pezzi dalle strutture o raccogliendoli da terra e sbattendoseli sulla schiena, dove la colla li tiene.
 //! Ogni pezzo resta della sua materia e si rompe come quella: vedi `matter`. Il fuoco scioglie anche la colla.
 //! Spogliato fa l'eccezione alla regola della specie: scappa a cercare altra roba. Se non ce n'è, torna ad avanzare.
+use super::carnal;
 use super::flayed::{along, bend, damp, flat, meat, rows, strands};
 use super::gait::{self, Ache, Step, dice, drift};
 use super::matter::{self, Break};
@@ -165,8 +166,9 @@ fn hide(p: Vec3, d: f32, sole: f32) -> (u8, f32) {
     (m, d)
 }
 /// Bolla di colla che affiora dalla schiena.
-fn glue(out: (u8, f32), p: Vec3, c: Vec3, r: f32) -> (u8, f32) {
-    let d = ell(p, c, vec3(r, r * 0.45, r));
+fn glue(out: (u8, f32), p: Vec3, c: Vec3, r: f32, new: bool) -> (u8, f32) {
+    // vera: una colata sbavata che segue i solchi dei muscoli
+    let d = if new { carnal::ooze(p, c, r) } else { ell(p, c, vec3(r, r * 0.45, r)) };
     let mut out = (if d < 0.0 && out.1 > -0.03 { mat::GLUE } else { out.0 }, out.1);
     out.1 = blend(out.1, d, 0.03);
     if out.1 < 0.0 && out.0 == mat::AIR {
@@ -180,23 +182,28 @@ fn hook(out: (u8, f32), q: Vec3, a: Vec3, l: f32) -> (u8, f32) {
     add(out, mat::BONE, horn(q, a, a + n * l * 0.8, a + n * l + Vec3::Z * l * 0.6, l * 0.22))
 }
 
-fn chest(p: Vec3) -> (u8, f32) {
+fn chest(p: Vec3, new: bool) -> (u8, f32) {
     let q = vec3(p.x.abs(), p.y, p.z);
     let trunk = ell(p, vec3(0.0, 0.02, 0.04), vec3(0.58, 0.53, 0.58));
     let lump = ell(q, vec3(0.42, 0.20, -0.12), vec3(0.29, 0.31, 0.33));
     // il davanti finisce in un cappuccio molle, senza faccia
     let hood = ell(p, vec3(0.0, -0.06, -0.46), vec3(0.34, 0.30, 0.28));
     let d = blend(blend(trunk, lump, 0.10), hood, 0.10);
-    let mut out = hide(p, d, -0.34);
+    let mut out = if new { carnal::ox_chest(p) } else { hide(p, d, -0.34) };
     // cornetti da lumaca, corti e ciechi
     let stalk = cap(q, vec3(0.13, 0.12, -0.60), vec3(0.21, 0.36, -0.82), 0.062, 0.040);
     let stalk = stalk.min(q.distance(vec3(0.21, 0.37, -0.83)) - 0.058);
-    out.1 = blend(out.1, stalk, 0.05);
+    if !new {
+        out.1 = blend(out.1, stalk, 0.05);
+    }
     if out.1 < 0.0 && out.0 == mat::AIR {
         out.0 = if q.z < -0.76 { mat::SINEW } else { mat::MUSCLE };
     }
     for (x, y, z, r) in [(0.0, 0.52, 0.10, 0.19), (0.36, 0.46, -0.06, 0.15), (0.24, 0.47, 0.34, 0.11)] {
-        out = glue(out, q, vec3(x, y, z), r);
+        out = glue(out, if new { p } else { q }, vec3(x, y, z), r, new);
+        if new && x > 0.0 {
+            out = glue(out, p, vec3(-x, y, z + 0.05), r * 0.9, new);
+        }
     }
     for (a, l) in [(vec3(0.20, 0.48, -0.14), 0.15), (vec3(0.56, 0.38, 0.06), 0.17), (vec3(0.40, 0.38, 0.34), 0.13)] {
         out = hook(out, q, a, l);
@@ -204,13 +211,16 @@ fn chest(p: Vec3) -> (u8, f32) {
     out
 }
 
-fn belly(p: Vec3) -> (u8, f32) {
+fn belly(p: Vec3, new: bool) -> (u8, f32) {
     let q = vec3(p.x.abs(), p.y, p.z);
     let d = ell(p, vec3(0.0, 0.0, 0.40), vec3(0.57, 0.52, 0.66));
     let d = blend(d, ell(q, vec3(0.30, -0.24, 0.42), vec3(0.30, 0.24, 0.52)), 0.08);
-    let mut out = hide(p, d, -0.36);
+    let mut out = if new { carnal::ox_belly(p) } else { hide(p, d, -0.36) };
     for (x, y, z, r) in [(0.30, 0.43, 0.20, 0.13), (0.34, 0.40, 0.62, 0.14), (0.50, 0.16, 0.40, 0.15)] {
-        out = glue(out, q, vec3(x, y, z), r);
+        out = glue(out, if new { p } else { q }, vec3(x, y, z), r, new);
+        if new && x > 0.0 {
+            out = glue(out, p, vec3(-x, y, z + 0.05), r * 0.9, new);
+        }
     }
     // ghiandola: un bulbo acceso stretto in un anello di tendine, da cui la colla cola lungo la schiena
     for k in 0..6 {
@@ -228,16 +238,19 @@ fn belly(p: Vec3) -> (u8, f32) {
     out
 }
 
-fn tail(p: Vec3) -> (u8, f32) {
+fn tail(p: Vec3, new: bool) -> (u8, f32) {
     let q = vec3(p.x.abs(), p.y, p.z);
     let t = (p.z / 1.10).clamp(0.0, 1.0);
     let mid = -0.16 * t * t;
     let r = 0.45 * (1.0 - t).powf(0.55) + 0.05;
     let e = vec2(p.x, (p.y - mid) * 1.18).length() - r;
     let d = (e * 0.85).max(-p.z - 0.30).max(p.z - 1.12);
-    let mut out = hide(p, d, -0.24 + mid);
+    let mut out = if new { carnal::ox_tail(p) } else { hide(p, d, -0.24 + mid) };
     for (x, y, z, r) in [(0.0, 0.36, 0.26, 0.15), (0.33, 0.12, 0.34, 0.12)] {
-        out = glue(out, q, vec3(x, y, z), r);
+        out = glue(out, if new { p } else { q }, vec3(x, y, z), r, new);
+        if new && x > 0.0 {
+            out = glue(out, p, vec3(-x, y, z + 0.05), r * 0.9, new);
+        }
     }
     hook(out, q, vec3(0.20, 0.27, 0.42), 0.12)
 }
@@ -262,14 +275,23 @@ fn flex(out: (u8, f32), (d, m): (f32, u8)) -> (u8, f32) {
     (if d < 0.0 && d < out.1 { m } else { out.0 }, blend(out.1, d, 0.012))
 }
 
+/// Come `flex`, ma due muscoli vicini restano divisi da un solco scuro.
+fn crease(out: (u8, f32), (d, m): (f32, u8)) -> (u8, f32) {
+    let seam = (1.0 - (out.1 - d).abs() / 0.022).clamp(0.0, 1.0);
+    let o = if d < out.1 { (if d < 0.0 { m } else { out.0 }, d) } else { out };
+    (if seam > 0.5 && o.1 < 0.0 && o.0 != mat::BONE { mat::FLESH } else { o.0 }, o.1 + 0.014 * seam)
+}
+
 /// Braccio: da 0 a -UP lungo y, x = verso l'esterno.
-fn upper(p: Vec3) -> (u8, f32) {
+fn upper(p: Vec3, new: bool) -> (u8, f32) {
+    let pull = |p, a, b, r, n| if new { carnal::thew(p, a, b, r, n) } else { thew(p, a, b, r, n) };
+    let flex = |out: (u8, f32), t: (f32, u8)| if new { crease(out, t) } else { flex(out, t) };
     let mut out: (u8, f32) = (mat::AIR, 9.0);
     // spalla, bicipite davanti, due capi del tricipite dietro
-    out = flex(out, thew(p, vec3(-0.02, 0.10, 0.0), vec3(0.06, -0.40, 0.0), 0.205, 7.0));
-    out = flex(out, thew(p, vec3(0.0, -0.08, -0.07), vec3(0.01, -UP + 0.03, -0.075), 0.150, 5.0));
-    out = flex(out, thew(p, vec3(0.03, -0.06, 0.09), vec3(0.03, -UP + 0.04, 0.085), 0.145, 5.0));
-    out = flex(out, thew(p, vec3(-0.06, -0.04, 0.04), vec3(-0.04, -UP + 0.05, 0.03), 0.135, 5.0));
+    out = flex(out, pull(p, vec3(-0.02, 0.10, 0.0), vec3(0.06, -0.40, 0.0), 0.205, 7.0));
+    out = flex(out, pull(p, vec3(0.0, -0.08, -0.07), vec3(0.01, -UP + 0.03, -0.075), 0.150, 5.0));
+    out = flex(out, pull(p, vec3(0.03, -0.06, 0.09), vec3(0.03, -UP + 0.04, 0.085), 0.145, 5.0));
+    out = flex(out, pull(p, vec3(-0.06, -0.04, 0.04), vec3(-0.04, -UP + 0.05, 0.03), 0.135, 5.0));
     if out.1 < 0.0 && out.0 == mat::AIR {
         out.0 = mat::MUSCLE;
     }
@@ -285,7 +307,9 @@ fn upper(p: Vec3) -> (u8, f32) {
 }
 
 /// Avambraccio smisurato: due ossa che bucano la carne e un pugno con le nocche nude. Poggia in (0, -FORE, 0).
-fn fore(p: Vec3) -> (u8, f32) {
+fn fore(p: Vec3, new: bool) -> (u8, f32) {
+    let pull = |p, a, b, r, n| if new { carnal::thew(p, a, b, r, n) } else { thew(p, a, b, r, n) };
+    let flex = |out: (u8, f32), t: (f32, u8)| if new { crease(out, t) } else { flex(out, t) };
     let mut out: (u8, f32) = (mat::AIR, 9.0);
     // le due ossa, scoperte vicino al polso
     let wrist = -FORE + 0.27;
@@ -295,9 +319,9 @@ fn fore(p: Vec3) -> (u8, f32) {
         out = add(out, mat::BONE, p.distance(vec3(0.045, wrist + 0.02, z * 1.25)) - 0.062);
     }
     // estensori fuori, flessori dentro, e il ventre grosso davanti
-    out = flex(out, thew(p, vec3(0.05, 0.03, 0.05), vec3(0.075, -0.52, 0.07), 0.165, 6.0));
-    out = flex(out, thew(p, vec3(0.03, 0.02, -0.07), vec3(0.055, -0.50, -0.085), 0.170, 6.0));
-    out = flex(out, thew(p, vec3(-0.05, 0.02, 0.0), vec3(-0.060, -0.58, 0.0), 0.175, 6.0));
+    out = flex(out, pull(p, vec3(0.05, 0.03, 0.05), vec3(0.075, -0.52, 0.07), 0.165, 6.0));
+    out = flex(out, pull(p, vec3(0.03, 0.02, -0.07), vec3(0.055, -0.50, -0.085), 0.170, 6.0));
+    out = flex(out, pull(p, vec3(-0.05, 0.02, 0.0), vec3(-0.060, -0.58, 0.0), 0.175, 6.0));
     // tendini tesi dal muscolo alle nocche
     for k in 0..4 {
         let z = k as f32 - 1.5;
@@ -342,7 +366,7 @@ fn fore(p: Vec3) -> (u8, f32) {
 pub(super) fn shapes() -> &'static [Grid; 5] {
     static MODEL: OnceLock<[Grid; 5]> = OnceLock::new();
     MODEL.get_or_init(|| {
-        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 5] = [
+        let jobs: [(Vec3, Vec3, fn(Vec3, bool) -> (u8, f32)); 5] = [
             (vec3(-0.84, -0.60, -0.96), vec3(0.84, 0.76, 0.72), chest),
             (vec3(-0.76, -0.60, -0.36), vec3(0.76, 0.76, 1.12), belly),
             (vec3(-0.56, -0.56, -0.32), vec3(0.56, 0.52, 1.16), tail),
@@ -350,11 +374,16 @@ pub(super) fn shapes() -> &'static [Grid; 5] {
             (vec3(-0.32, -0.92, -0.32), vec3(0.44, 0.24, 0.32), fore),
         ];
         std::thread::scope(|s| {
-            jobs.map(|(lo, hi, f)| s.spawn(move || Grid::sculpt(lo, hi, VOX, f))).map(|j| {
-                let mut g = j.join().unwrap();
-                g.tidy();
-                g
+            jobs.map(|(lo, hi, f)| {
+                s.spawn(move || {
+                    let new = |p| {
+                        let (m, d) = f(p, true);
+                        (m, if m == mat::BONE { d + carnal::chipped(p) } else { d })
+                    };
+                    Grid::creature((lo, hi, VOX), 3, |p| f(p, false), new)
+                })
             })
+            .map(|j| j.join().unwrap())
         })
     })
 }

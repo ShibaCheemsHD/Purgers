@@ -9,6 +9,7 @@ use super::nest::Kind;
 use super::flora;
 use super::meadow::Meadow;
 use super::outpost::{MIX, Spot};
+use super::places::Place;
 use super::scape::{Biome, CORE, Plan, Ring};
 use super::voxel::mat;
 use super::gloom::{LINE, depth, hold};
@@ -42,6 +43,8 @@ pub(super) const SQUAD: (usize, usize) = (4, 17);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
 const BANDS: usize = 72;
 const MARCH: f32 = 1.5;
+/// Fin dove uno sparo dà corpo a una pattuglia o alle guardie di un posto.
+const RANGE: f32 = 170.0;
 const MEET: f32 = 62.0;
 /// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
 const SIZES: [(usize, usize); 3] = [(5, 19), (9, 36), (14, 56)];
@@ -193,6 +196,26 @@ impl Zone {
             full.push((p, FLAT));
             yards.push((p, r.f() * TAU + k as f32, s));
         }
+        // i tre luoghi che ha solo questo bioma, il più ingombrante per primo
+        for (k, p) in Place::of(biome).into_iter().enumerate() {
+            let (near, far) = p.off();
+            let mut best: Option<(f32, Vec2)> = None;
+            for _ in 0..400 {
+                let at = if far < f32::MAX { town + Vec2::from_angle(r.f() * TAU) * (near + (far - near) * r.f()) } else { spot(&mut r) * 0.92 };
+                // il mercato sta fra le case: del cerchio che tiene libero il borgo non gli importa
+                let skip = (p == Place::Market) as usize;
+                let free = (gap(&[(at, 0.0)], &full[skip..]) - p.room()).min(50.0);
+                if free > 5.0 && depth(at) + p.room() < -14.0 && best.is_none_or(|(b, _)| free > b) {
+                    best = Some((free, at));
+                }
+            }
+            let (_, at) = best?;
+            full.push((at, p.room() + 3.0));
+            // il mercato guarda la piazza, il cimitero ha il cancello verso il borgo
+            let to = town - at;
+            let turn = if far < f32::MAX { to.x.atan2(to.y) } else { r.f() * TAU + k as f32 };
+            yards.push((at, turn, Spot::Only(p)));
+        }
         let mut hills = vec![];
         let (many, steep) = biome.hills();
         for _ in 0..2400 {
@@ -207,7 +230,7 @@ impl Zone {
     /// I posti che il paesaggio lascia liberi.
     pub fn rings(&self) -> Vec<Ring> {
         let foul = self.nests.iter().flat_map(footprint).map(|(at, r)| Ring { at, r, foul: true });
-        let rest = self.yards.iter().map(|y| (y.0, 6.5)).chain([(self.land, 7.0), (self.lift, 8.0)]);
+        let rest = self.yards.iter().map(|y| (y.0, y.2.room())).chain([(self.land, 7.0), (self.lift, 8.0)]);
         foul.chain(rest.map(|(at, r)| Ring { at, r, foul: false })).collect()
     }
     /// Strade, campi, boschi e case. Costa qualche centesimo di secondo: la disegna anche la mappa.
@@ -215,13 +238,21 @@ impl Zone {
         let stops = [self.land, self.lift].into_iter().chain(self.yards.iter().map(|y| y.0));
         let gates = self.nests.iter().map(|n| n.at + n.dir * (n.kind.plan().reach() + 16.0));
         let stops: Vec<Vec2> = stops.chain(gates).filter(|p| depth(*p) < -4.0).collect();
-        Plan::new(self.biome, self.seed, &self.rings(), &stops, self.town)
+        let mut plan = Plan::new(self.biome, self.seed, &self.rings(), &stops, self.town);
+        for (at, _, s) in &self.yards {
+            if let Spot::Only(p) = s
+                && let Some((skin, r)) = p.floor()
+            {
+                plan.roads.push(super::scape::Road { line: vec![*at - Vec2::X * 0.1, *at + Vec2::X * 0.1], wide: 2.0 * r, skin });
+            }
+        }
+        plan
     }
     /// Quanto il terreno deve restare in piano in un punto, 0..1: nidi, punti di interesse, atterraggio e montacarichi.
     fn calm(&self) -> impl Fn(Vec2) -> f32 {
         let mut round: Vec<(Vec2, f32, f32)> = vec![(self.land, 7.0, 10.0), (self.lift, 9.0, 12.0)];
         round.extend(self.nests.iter().flat_map(footprint).map(|(p, r)| (p, r + 7.0, 22.0)));
-        round.extend(self.yards.iter().map(|y| (y.0, FLAT, 9.0)));
+        round.extend(self.yards.iter().map(|y| (y.0, FLAT.max(y.2.room() + 2.0), 9.0)));
         // una griglia rada dice quali cerchi contano dove: sono centinaia, e i punti più di un milione
         const S: f32 = 24.0;
         let near = move |c: (i32, i32)| -> Vec<(Vec2, f32, f32)> {
@@ -311,6 +342,16 @@ pub struct Shift {
     pub time: f32,
 }
 impl Shift {
+    /// Chi c'è laggiù ma non ha ancora un corpo: il centro del gruppo, dove va, quanti grossi e quanti piccoli.
+    pub fn distant(&self) -> impl Iterator<Item = (Vec2, Option<Vec2>, (usize, usize))> {
+        let camps = self.zone.yards.iter().enumerate().filter(|(k, _)| !self.camps[*k]).map(|(k, (at, turn, spot))| {
+            let (big, small, _) = spot.guards(k);
+            let yard = spot.yard();
+            let d = Quat::from_rotation_y(*turn) * vec3(yard.x, 0.0, yard.y);
+            (*at + vec2(d.x, d.z), None, (big, small))
+        });
+        self.bands.iter().map(|b| (b.at, Some(b.to), b.many)).chain(camps)
+    }
     /// Quota della piattaforma sopra il terreno.
     pub fn deck(&self) -> f32 {
         match self.phase {
@@ -473,6 +514,12 @@ impl World {
         let here = self.players[0].pos;
         let far = (here - lift).with_y(0.0).length();
         let hand = inputs.first().is_some_and(|i| i.hand);
+        // da lontano si vedono già: chi spara verso di loro deve trovarli veri
+        let gun = inputs.first().filter(|i| i.fire).map(|i| vec3(-i.yaw.sin(), 0.0, -i.yaw.cos()));
+        let shot = |at: Vec3| {
+            let to = (at - here).with_y(0.0);
+            gun.is_some_and(|d| (0.0..RANGE).contains(&to.dot(d)) && (to - d * to.dot(d)).length() < 9.0)
+        };
 
         // a terra: si torna giù dal cielo nello stesso punto, finché ci sono ricambi
         if self.players[0].hp <= 0.0 && s.down.is_none() {
@@ -523,25 +570,27 @@ impl World {
             let (at, turn, spot) = s.zone.yards[k];
             let near = at.distance(vec2(here.x, here.z));
             let at = self.soil.on(vec3(at.x, 0.0, at.y));
-            if !s.camps[k] && near < WAKE && here.y - at.y < 14.0 {
+            if !s.camps[k] && (near < WAKE + spot.room() - 6.5 && here.y - at.y < 14.0 || shot(at)) {
                 s.camps[k] = true;
                 let (flayed, fleas, junk) = spot.guards(k);
+                let yard = spot.yard();
                 let front = Quat::from_rotation_y(turn) * Vec3::Z;
+                let meet = at + Quat::from_rotation_y(turn) * vec3(yard.x, 0.0, yard.y);
                 // il rigattiere sta dove c'è roba da portarsi via
                 for _ in 0..junk {
-                    let p = self.clear_spot(self.soil.on(at + front * 4.4));
+                    let p = self.clear_spot(self.soil.on(meet + front * 1.4));
                     self.spawn_hoarder(p, turn, Mode::Fight);
                 }
                 if flayed + fleas > 0 {
                     self.gather_at(
-                        at + front * if spot == Spot::Gorge { 7.0 } else { 3.0 },
+                        meet,
                         flayed,
                         fleas,
                         Mind::default(),
                     );
                 }
             }
-            if near > SEEN || s.down.is_some() || (here.y - at.y).abs() > 6.0 {
+            if near > SEEN.max(spot.room()) || s.down.is_some() || (here.y - at.y).abs() > 6.0 {
                 continue;
             }
             if !s.seen[k] {
@@ -571,7 +620,7 @@ impl World {
             b.at += d.normalize_or_zero() * MARCH * DT;
         }
         let me = vec2(here.x, here.z);
-        if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET)
+        if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET || shot(vec3(b.at.x, here.y, b.at.y)))
             && self.due.is_empty()
         {
             let b = &s.bands[k];

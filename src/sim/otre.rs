@@ -2,6 +2,7 @@
 //! attorno alto nel cielo, in cerchi sempre più stretti, si gonfia, fa luce e schizza verso il nido più vicino: se ci
 //! arriva, da lì parte un'orda. Se non c'è più un nido da avvisare, cade in picchiata su chi gioca e scoppia.
 
+use super::carnal;
 use super::flayed::{damp, flat, strands};
 use super::gait::{dice, drift};
 use super::mind::Mind;
@@ -66,7 +67,7 @@ fn web(p: Vec3) -> f32 {
     two - one
 }
 /// La vescica: gobba e raggrinzita da sgonfia, tesa e quasi trasparente da piena, stretta in un pugno di tendini.
-fn sack(p: Vec3, k: f32) -> (u8, f32) {
+fn sack(p: Vec3, k: f32, new: bool) -> (u8, f32) {
     // da 0 sgonfia a 1 tesa
     let full = (k - 1.0) / 0.85;
     let up = 0.10 * k;
@@ -90,9 +91,15 @@ fn sack(p: Vec3, k: f32) -> (u8, f32) {
     d -= ridge.sqrt() * 0.010 + fold * 0.008;
     let glow = ridge == 0.0 && q.y > -0.02;
     let skin = if glow { mat::BLISTER } else { mat::MUSCLE };
+    let vein = if new { carnal::veins(q * 13.0) } else { 0.0 };
+    d -= vein * 0.007 * k.min(1.4);
+    let skin = if vein > 0.35 { mat::FLESH } else { skin };
     let mut out = (if d < 0.0 { skin } else { mat::AIR }, d);
+    if new {
+        out = carnal::straps(p, k, out);
+    }
     // il pugno: tendini di lunghezza diversa che la tengono da sotto e si diramano salendo
-    for i in 0..7 {
+    for i in 0..if new { 0 } else { 7 } {
         let h = |s| hash3(IVec3::new(i, 5, 2), s);
         let b = i as f32 * TAU / 7.0 + 0.5 * h(1);
         let turn = |y: f32, r: f32, w: f32| vec3((b + w).cos() * r, y, (b + w).sin() * r);
@@ -148,7 +155,7 @@ pub(super) fn shapes() -> &'static [Grid; 6] {
                         let k = SIZES[i];
                         let w = 0.20 * k + 0.09;
                         let (lo, hi) = (vec3(-w, -0.25, -w), vec3(w, 0.27 * k + 0.12, w));
-                        Grid::sculpt(lo * BIG, hi * BIG, VOX, move |p| grown(&|p| sack(p, k), p))
+                        Grid::creature((lo * BIG, hi * BIG, VOX), 4, |p| grown(&|p| sack(p, k, false), p), |p| grown(&|p| sack(p, k, true), p))
                     } else {
                         let (lo, hi) = (vec3(-0.07, -ARM - 0.05, -0.07), vec3(0.07, 0.04, 0.07));
                         Grid::sculpt(lo * BIG, hi * BIG, VOX, move |p| grown(&string, p))
@@ -617,9 +624,15 @@ impl World {
             self.due.push((p, i < big, mind.clone()));
         }
     }
+    /// Chi sta per comparire: dove, e se è uno grosso.
+    pub fn coming(&self) -> impl Iterator<Item = (Vec3, bool)> {
+        self.due.iter().map(|d| (d.0, d.1))
+    }
     /// Uno nuovo in `at`, con in testa `mind`.
     fn join(&mut self, at: Vec3, big: bool, mind: Mind) {
         let d = self.players[0].pos - at;
+        // chi è in marcia guarda dove va: da lontano si vedeva già così
+        let d = mind.bound().map_or(d, |to| to - at);
         let yaw = (-d.x).atan2(-d.z);
         if big {
             self.spawn_flayed(at, yaw, Mode::Fight);

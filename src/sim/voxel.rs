@@ -74,6 +74,8 @@ pub mod mat {
     pub const WATER: u8 = 65;
     pub const ASH: u8 = 66;
     pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
+    pub const BEAM: u8 = 68; // travi e assi lunghe: si vedono come legno, ma attraversano una stanza
+    pub const ASHLAR: u8 = 69; // conci squadrati: archi e pilastri di pietra
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -157,8 +159,11 @@ fn short(d: f32) -> i16 {
 }
 
 /// La forma vera di un pezzo, più fine dei cubetti: i cubetti dicono cosa è rotto, questa com'era fatto.
+#[derive(Clone)]
 pub struct Form {
     dims: IVec3,
+    /// Quanti punti ha lungo il lato di un cubetto: di solito `RES`, di più per chi ha dettagli sottili.
+    res: i32,
     /// Distanza dalla superficie, in punti: positiva dentro, tra -2 e 2. Vuota se il pezzo è fatto di blocchi squadrati.
     /// Sono la parte più grossa di una zona: a numeri corti (`short`) ne occupano la metà.
     dist: Shared<i16>,
@@ -167,6 +172,9 @@ pub struct Form {
     cells: Shared<u8>,
 }
 impl Form {
+    pub fn res(&self) -> i32 {
+        self.res
+    }
     /// Fatto di blocchi squadrati: la forma vera sono i cubetti stessi.
     pub fn boxy(&self) -> bool {
         self.dist.is_empty()
@@ -180,15 +188,19 @@ impl Form {
             return (-2.0, 0);
         }
         if self.boxy() {
-            let m = self.cell(c / RES);
+            let m = self.cell(c / self.res);
             return (if m == 0 { -0.5 } else { 0.5 }, m);
         }
         let i = (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize;
         (self.dist[i] as f32 * FINE, self.mats[i])
     }
+    /// Quanti cubetti per lato aveva il pezzo intero.
+    pub fn span(&self) -> IVec3 {
+        self.dims / self.res
+    }
     /// Il cubetto `c` quando il pezzo era intero.
     pub fn cell(&self, c: IVec3) -> u8 {
-        let d = self.dims / RES;
+        let d = self.dims / self.res;
         if c.cmplt(IVec3::ZERO).any() || c.cmpge(d).any() {
             return 0;
         }
@@ -288,7 +300,7 @@ impl Grid {
         };
         g.dens = (0..n).map(edge).collect::<Vec<_>>().into();
         g.form = Some((
-            Arc::new(Form { dims: g.dims * RES, dist: vec![].into(), mats: vec![].into(), cells: g.cells.clone() }),
+            Arc::new(Form { dims: g.dims * RES, res: RES, dist: vec![].into(), mats: vec![].into(), cells: g.cells.clone() }),
             IVec3::ZERO,
         ));
         g
@@ -296,15 +308,19 @@ impl Grid {
 
     /// Come `build`, ma `f` dà anche la distanza dalla superficie (negativa dentro): la forma vera resta con il pezzo.
     pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        Grid::sculpt_fine(min, max, size, RES, f)
+    }
+    /// Come `sculpt`, con `res` punti per lato di cubetto: i cubetti, e quindi peso e danni, non cambiano.
+    pub fn sculpt_fine(min: Vec3, max: Vec3, size: f32, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
         let mut g = Grid::build(min, max, size, |p, _| f(p).0);
-        let dims = g.dims * RES;
-        let step = size / RES as f32;
+        let dims = g.dims * res;
+        let step = size / res as f32;
         let n = (dims.x * dims.y * dims.z) as usize;
         let (mut dist, mut mats) = (Vec::with_capacity(n), Vec::with_capacity(n));
         // a strati su più processori; un cubetto vuoto e lontano da tutto non si guarda da vicino
         let flat = (dims.x * dims.y) as usize;
         let work = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-        let tall = (dims.z as usize).div_ceil(work).next_multiple_of(RES as usize);
+        let tall = (dims.z as usize).div_ceil(work).next_multiple_of(res as usize);
         let parts: Vec<(Vec<i16>, Vec<u8>)> = std::thread::scope(|s| {
             let (g, f) = (&g, &f);
             let jobs: Vec<_> = (0..n)
@@ -317,13 +333,13 @@ impl Grid {
                         let (mut dist, mut mats) = (Vec::with_capacity(to - from), Vec::with_capacity(to - from));
                         for i in from..to {
                             let c = cell_at(dims, i);
-                            if i % flat == 0 && c.z % RES == 0 {
+                            if i % flat == 0 && c.z % res == 0 {
                                 for (k, e) in far.iter_mut().enumerate() {
-                                    let c = IVec3::new(k as i32 % g.dims.x, k as i32 / g.dims.x, c.z / RES);
+                                    let c = IVec3::new(k as i32 % g.dims.x, k as i32 / g.dims.x, c.z / res);
                                     *e = g.get(c) == 0 && f(min + (c.as_vec3() + 0.5) * size).1 > size * 2.5;
                                 }
                             }
-                            if far[(c.x / RES + c.y / RES * g.dims.x) as usize] {
+                            if far[(c.x / res + c.y / res * g.dims.x) as usize] {
                                 dist.push(short(-2.0));
                                 mats.push(0);
                                 continue;
@@ -345,9 +361,9 @@ impl Grid {
         // le punte più sottili di un cubetto non passano per nessun centro, ma si devono poter colpire
         for i in 0..g.cells.len() {
             if g.cells[i] == 0 {
-                let c = g.cell_of(i) * RES;
-                let mut tips = (0..RES.pow(3)).map(|k| {
-                    let q = c + cell_at(IVec3::splat(RES), k as usize);
+                let c = g.cell_of(i) * res;
+                let mut tips = (0..res.pow(3)).map(|k| {
+                    let q = c + cell_at(IVec3::splat(res), k as usize);
                     mats[(q.x + dims.x * (q.y + dims.y * q.z)) as usize]
                 });
                 if tips.any(|m| m == mat::BONE) {
@@ -358,14 +374,48 @@ impl Grid {
         }
         // le scaglie lontane da ogni cubetto si vedrebbero senza poterle colpire
         for i in 0..n {
-            let c = cell_at(dims, i) / RES;
+            let c = cell_at(dims, i) / res;
             if mats[i] != 0 && (0..27).all(|k| g.get(c + cell_at(IVec3::splat(3), k) - 1) == 0) {
                 (dist[i], mats[i]) = (short(-2.0), 0);
             }
         }
-        g.form = Some((Arc::new(Form { dims, dist: dist.into(), mats: mats.into(), cells: g.cells.clone() }), IVec3::ZERO));
+        g.form = Some((Arc::new(Form { dims, res, dist: dist.into(), mats: mats.into(), cells: g.cells.clone() }), IVec3::ZERO));
         g.mint = true;
         g
+    }
+
+    /// Un pezzo di nemico: i cubetti di `old`, che decidono peso e danni, e da vedere la forma `new`, con `res` punti
+    /// per lato di cubetto. Col vecchio aspetto (`--reale 0`) solo la prima.
+    pub fn creature(
+        (lo, hi, size): (Vec3, Vec3, f32),
+        res: i32,
+        old: impl Fn(Vec3) -> (u8, f32) + Sync,
+        new: impl Fn(Vec3) -> (u8, f32) + Sync,
+    ) -> Grid {
+        let mut g = Grid::sculpt(lo, hi, size, old);
+        g.tidy();
+        if super::model::real() == 0 {
+            return g;
+        }
+        let mut g = Grid::sculpt_fine(lo, hi, size, res, new).weighing(&g);
+        g.tidy();
+        g
+    }
+    /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma
+    /// sporge da lui restano i cubetti propri, se no lì ci sarebbe un buco.
+    pub fn weighing(mut self, sim: &Grid) -> Grid {
+        assert_eq!(self.dims, sim.dims);
+        for i in 0..self.cells.len() {
+            if sim.cells[i] != 0 {
+                self.cells[i] = sim.cells[i];
+                self.dens[i] = sim.dens[i];
+            }
+        }
+        self.count = self.cells.iter().filter(|c| **c != 0).count();
+        if let Some((f, _)) = &mut self.form {
+            Arc::make_mut(f).cells = self.cells.clone();
+        }
+        self
     }
 
     /// Rifinisce la superficie di un pezzo fatto a cubetti, senza cambiare un solo cubetto: peso, urti e rotture restano
@@ -410,7 +460,7 @@ impl Grid {
                 m
             });
         }
-        self.form = Some((Arc::new(Form { dims, dist: dist.into(), mats: mats.into(), cells: self.cells.clone() }), IVec3::ZERO));
+        self.form = Some((Arc::new(Form { dims, res: RES, dist: dist.into(), mats: mats.into(), cells: self.cells.clone() }), IVec3::ZERO));
         self
     }
 
@@ -434,7 +484,7 @@ impl Grid {
         (g.size, g.origin, g.home) = (g.size * k, g.origin * k, g.home * k);
         // uno stampo suo: la superficie non è quella dell'originale
         g.form = g.form.map(|(f, at)| {
-            (Arc::new(Form { dims: f.dims, dist: f.dist.clone(), mats: f.mats.clone(), cells: f.cells.clone() }), at)
+            (Arc::new(Form { dims: f.dims, res: f.res, dist: f.dist.clone(), mats: f.mats.clone(), cells: f.cells.clone() }), at)
         });
         g
     }

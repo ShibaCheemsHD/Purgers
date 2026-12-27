@@ -55,7 +55,7 @@ pub fn thin(m: &Mesh, size: f32) -> Less {
 
 /// Fonde i vertici che cadono nella stessa casella. Sul bordo si attacca il blocco accanto, e spostarne uno solo aprirebbe
 /// una fessura: restano dove sono, oppure con `snap` vanno al centro di una casella più piccola, la stessa per i due blocchi.
-fn coarse(m: &Mesh, cell: f32, snap: bool) -> Option<Mesh> {
+pub fn coarse(m: &Mesh, cell: f32, snap: bool) -> Option<Mesh> {
     let floats = |a| m.attribute(a).and_then(Values::as_float3);
     let (pos, nor) = (floats(Mesh::ATTRIBUTE_POSITION)?, floats(Mesh::ATTRIBUTE_NORMAL)?);
     let Some(Values::Float32x4(col)) = m.attribute(Mesh::ATTRIBUTE_COLOR) else { return None };
