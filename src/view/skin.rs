@@ -294,7 +294,7 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::STEEL => (0x80868a, 0x2a2622),
         mat::ARMOR => (0xb6b1a2, 0x4a443a),
         mat::SUIT | mat::PAINT => (0x9c3a1a, 0x30140a),
-        mat::GRASS => (0x6c7440, 0x30361e),
+        mat::GRASS => (0x66793a, 0x2c381c),
         GROUND => (0x7a7052, 0x3a3422),
         ROCK => (0x787264, 0x302c26),
         mat::EARTH => (0x8a7658, 0x46382a),

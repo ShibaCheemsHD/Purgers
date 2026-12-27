@@ -154,6 +154,15 @@ fn cells(p: vec2<f32>) -> vec2<f32> {
 // Smussa in piani netti, come intagliato: quante facce lo dice k.
 fn facet(n: vec3<f32>, k: f32) -> vec3<f32> { return normalize(round(n * k)); }
 fn vivid(c: vec3<f32>, k: f32) -> vec3<f32> { return max(mix(vec3<f32>(lum(c)), c, k), vec3<f32>(0.0)); }
+// I colori della resa naturale: chi è spento si accende di più, chi è già carico appena, così niente diventa finto. La carne
+// e l'osso restano com'erano: la prima è secca apposta, perché si leggano le ferite, il secondo diventerebbe giallo.
+fn rich(c: vec3<f32>, m: u32) -> vec3<f32> {
+    if (m == 1u || m == 3u || m == 4u || m == 8u || (m >= 32u && m <= 34u)) { return c; }
+    let top = max(c.r, max(c.g, c.b));
+    let full = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
+    // il verde è quello che scappa per primo
+    return vivid(c, mix(1.75, 1.20, smoothstep(0.35, 0.90, full)) - select(0.0, 0.32, c.g > max(c.r, c.b)));
+}
 // Ciò che la lacca riflette: orizzonte acceso, taglio nero, pannelli di luce in alto.
 fn studio(r: vec3<f32>) -> vec3<f32> {
     let e = r.y;
@@ -369,7 +378,7 @@ fn turf(world: vec3<f32>, lush: f32) -> Turf {
     let foot = away * 0.0011 / clamp(abs(off.y) / max(away, 0.01), 0.12, 1.0);
     let wide = noise(q * 0.021 + 40.0) * 0.45 + noise(q * 0.083 + 3.0) * 0.35 + noise(q * 0.37 + 14.0) * 0.20;
     let ragged = (noise(q * 2.3 + 9.0) - 0.5) * 0.22 * kept(2.3, foot) + (noise(q * 7.0) - 0.5) * 0.16 * kept(7.0, foot);
-    let dry = smoothstep(0.36, 0.62, wide + ragged - lush * 0.10);
+    let dry = smoothstep(0.42, 0.70, wide + ragged - lush * 0.10);
     let worn = smoothstep(0.56, 0.66, noise(q * 0.13 + 70.0) * 0.55 + noise(q * 0.52 + 8.0) * 0.45 + ragged - lush * 0.10);
     let h = sward(q, foot);
     let grass = mix(table[GRASS].color.rgb * vec3<f32>(0.86, 0.90, 0.80), vec3<f32>(0.36, 0.285, 0.145), dry);
@@ -917,7 +926,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let soft_light = mood.shade.w > 1.5;
             var steps = exp2(mix(x, tone, select(0.75, 0.18, soft_light)) / 1.25);
             if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
-            c = color * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.6, soft_light)) * (1.0 + 0.16 * hand);
+            var paint = color;
+            if (soft_light) { paint = rich(color, ids.x); }
+            c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
+            // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
+            if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }
             if (mood.lit.x > 0.9) { c = scale(x - mood.lit.w * select(0.3, 1.0, ids.x == GROUND), hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, mix(0.45, 1.0, smoothstep(1.0, 1.4, mood.lit.w))), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
             if (mood.lit.x > 0.9) {
