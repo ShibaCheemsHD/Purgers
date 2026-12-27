@@ -5,7 +5,7 @@ use super::deck::Wonder;
 use super::mind::Mind;
 use super::miracle::GRACE;
 use super::model::{add, both, bx, cap, disc, groove};
-use super::outpost::{Spot, carve, keep};
+use super::outpost::{Spot, carve, shelf};
 use super::places::Place;
 use super::shift::{Shift, Zone};
 use super::voxel::{Grid, mat};
@@ -85,7 +85,7 @@ impl Shift {
 
 /// Scolpisce una di queste forme e le dà il nome con cui chi disegna trova la sua veste.
 fn shaped(name: &'static str, seed: u32, lo: Vec3, hi: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
-    keep(name, seed, carve(lo, hi, size, f))
+    shelf(name, seed, || carve(lo, hi, size, f))
 }
 /// La riserva del mercato: due file di serbatoi in piedi e i tamburi sopra, dentro una gabbia di ferro.
 pub fn hoard(open: bool) -> &'static Grid {

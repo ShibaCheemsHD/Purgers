@@ -11,6 +11,7 @@ mod market;
 mod stones;
 mod timber;
 mod village;
+mod yard;
 
 use super::real::{Dice, FAR, Work, bent, reveals, window};
 use super::smith::Smith;
@@ -36,7 +37,7 @@ pub fn name(k: Kind) -> Option<&'static str> {
     })
 }
 fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero" | "tettoia" | "portale" | "serra" | "cassone" | "serbatoio" | "cassa" | "muro")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -70,6 +71,13 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "condotta" => camp::culvert(seed, less),
         "torre" => camp::mast(less),
         "albero" => camp::snag(seed, less),
+        "tettoia" => yard::shed(less),
+        "portale" => yard::portal(less),
+        "serra" => yard::greenhouse(less),
+        "cassone" => yard::sandbox(less),
+        "serbatoio" => yard::tower(less),
+        "cassa" => yard::container(less),
+        "muro" => yard::wall(&crate::sim::prop::wall(seed), less),
         "chiesa" => church::church(less),
         "campanile" => church::belfry(less),
         "fienile" => church::barn(less),
