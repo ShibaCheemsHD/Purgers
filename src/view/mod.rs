@@ -944,14 +944,11 @@ fn sync(
                 if !full && !view.shapes.get(&b.id).is_some_and(|s| s.late(k)) {
                     continue;
                 }
-                // una chioma sparisce intera: a toglierne un blocco si vedrebbe il nero di dentro
+                // una chioma sparisce intera: a toglierne un blocco si vedrebbe il nero di dentro. Di un muro non si toglie niente
                 if full || g.solid().any(|i| g.matter(i).kind == Break::Tuft) {
                     hide.extend((0..n.element_product() as usize).map(|k| (b.id, (k, false))));
-                    break;
                 }
-                if !hide.contains(&(b.id, (k, false))) {
-                    hide.push((b.id, (k, false)));
-                }
+                break;
             }
         }
     }

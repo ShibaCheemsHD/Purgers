@@ -309,7 +309,7 @@ impl World {
             out.ev.push(Ev::Sound(knock(m, false), at, 0.6));
             return self.sync_shape(w);
         }
-        let force = if hard { 5.9 } else { 4.0 };
+        let force = if hard { 5.3 } else { 4.0 };
         out.ev.push(Ev::Smash { at, dir, m });
         out.ev.push(Ev::Impact { at, n: -dir, dir, m, force, foe: false });
         // ciò che resta sopra e non si regge cade nel verso di chi è passato
