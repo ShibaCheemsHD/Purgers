@@ -23,6 +23,9 @@ const FAR: f32 = 320.0;
 /// Quanto pesa passare dove c'è una struttura, e buttarsi giù da una parete.
 const CROWD: f32 = 5.0;
 const JUMP: f32 = 3.0;
+/// Quanto costa ogni metro di parete da scalare, e decidersi a farlo: con una rampa vicina si preferisce la rampa.
+const CLIMB: f32 = 2.4;
+const HOLD: f32 = 2.0;
 /// Quanto lontano punta chi segue una strada: se la tappa fosse vicina, morderebbe l'aria.
 const AHEAD: f32 = 7.0;
 
@@ -47,6 +50,8 @@ struct Field {
     left: Vec<f32>,
     /// Da dove è partita l'ultima onda, e com'era allora la zona.
     from: Option<(usize, u32)>,
+    /// Ci si può arrampicare per arrivarci.
+    climb: bool,
     /// L'onda in corso: a che passo si legge.
     wave: Option<(u32, Mutex<Receiver<Vec<f32>>>)>,
 }
@@ -100,7 +105,7 @@ impl Paths {
         while let Some(i) = edge.pop() {
             for d in AROUND {
                 let long = Vec2::new(d.0 as f32, d.1 as f32).length() * CELL;
-                if let Some(b) = beside(i, d).filter(|b| !seen[*b] && self.land.step(*b, i, long).is_some()) {
+                if let Some(b) = beside(i, d).filter(|b| !seen[*b] && self.land.step(*b, i, long, false).is_some()) {
                     seen[b] = true;
                     edge.push(b);
                 }
@@ -133,8 +138,9 @@ impl Land {
         };
         self.bars[lo] & 1 << k != 0
     }
-    /// Si passa da `a` alla casella accanto `b`? Quanto costa in più. Giù da una parete ci si butta, su no.
-    fn step(&self, a: usize, b: usize, long: f32) -> Option<f32> {
+    /// Si passa da `a` alla casella accanto `b`? Quanto costa in più. Giù da una parete ci si butta, su ci va solo chi
+    /// si arrampica.
+    fn step(&self, a: usize, b: usize, long: f32, climb: bool) -> Option<f32> {
         let rise = self.high[b] - self.high[a];
         let walk = rise.abs() < STEEP * 0.95 * long && !self.steep[b] && !self.steep[a] && !self.barred(a, b);
         let base = if walk {
@@ -144,13 +150,15 @@ impl Land {
         } else if rise < 0.22 && !self.steep[b] {
             // ai piedi di una parete
             0.2
+        } else if climb {
+            HOLD * long + CLIMB * rise.max(0.0)
         } else {
             return None;
         };
         Some(base + if self.crowd[b] > 0 { CROWD * long } else { 0.0 })
     }
     /// Metri di strada da ogni casella fino a `goal`.
-    fn spread(&self, goal: usize) -> Vec<f32> {
+    fn spread(&self, goal: usize, climb: bool) -> Vec<f32> {
         let mut left = vec![f32::MAX; SIDE * SIDE];
         let mut edge = BinaryHeap::from([Reverse((0, goal as u32))]);
         left[goal] = 0.0;
@@ -163,7 +171,7 @@ impl Land {
                 // chi insegue va da `j` a `i`
                 let Some(j) = beside(i, a) else { continue };
                 let long = if a.0 != 0 && a.1 != 0 { CELL * 1.414 } else { CELL };
-                let Some(more) = self.step(j, i, long) else { continue };
+                let Some(more) = self.step(j, i, long, climb) else { continue };
                 let t = d + long + more;
                 if t < left[j] - 1e-3 && t < FAR {
                     left[j] = t;
@@ -263,7 +271,8 @@ impl Paths {
         }
     }
 
-    pub fn update(&mut self, goals: impl Iterator<Item = Vec3>, props: &Props, tick: u32) {
+    /// Le prime `hunted` mete sono prede: verso di loro ci si può anche arrampicare.
+    pub fn update(&mut self, goals: impl Iterator<Item = Vec3>, hunted: usize, props: &Props, tick: u32) {
         if self.land.high.is_empty() {
             return;
         }
@@ -277,6 +286,7 @@ impl Paths {
                 self.fields.push(Field::default());
             }
             let f = &mut self.fields[k];
+            f.climb = k < hunted;
             if let Some((_, end)) = f.wave.take_if(|w| w.0 <= tick) {
                 f.left = end.into_inner().unwrap().recv().unwrap();
             }
@@ -288,16 +298,16 @@ impl Paths {
             let (land, goal) = (self.land.clone(), now.unwrap().0);
             if f.left.is_empty() {
                 // la prima volta si aspetta: senza numeri nessuno sa dove andare
-                f.left = land.spread(goal);
+                f.left = land.spread(goal, k < hunted);
                 continue;
             }
             let (tx, end) = channel();
-            post().send(Box::new(move || _ = tx.send(land.spread(goal)))).unwrap();
+            post().send(Box::new(move || _ = tx.send(land.spread(goal, k < hunted)))).unwrap();
             f.wave = Some((tick + WAIT, Mutex::new(end)));
         }
     }
-    fn step(&self, a: usize, b: usize, long: f32) -> Option<f32> {
-        self.land.step(a, b, long)
+    fn step(&self, a: usize, b: usize, long: f32, climb: bool) -> Option<f32> {
+        self.land.step(a, b, long, climb)
     }
 
     /// Ci si va dritti, camminando, senza niente in mezzo?
@@ -312,7 +322,7 @@ impl Paths {
             let Some(c) = cell(from + d * (k as f32 / n)) else { return true };
             let slant = c % SIDE != last % SIDE && c / SIDE != last / SIDE;
             let long = if slant { CELL * 1.414 } else { CELL };
-            let ok = c == last || self.step(last, c, long).is_some_and(|m| m == 0.0);
+            let ok = c == last || self.step(last, c, long, false).is_some_and(|m| m == 0.0);
             last = c;
             ok
         })
@@ -337,7 +347,7 @@ impl Paths {
                     let j = beside(at, a)?;
                     let long = if a.0 != 0 && a.1 != 0 { CELL * 1.414 } else { CELL };
                     // spinto contro una parete, riparte dalla casella buona più vicina
-                    let more = if f.left[at] == f32::MAX { 0.0 } else { self.step(at, j, long)? };
+                    let more = if f.left[at] == f32::MAX { 0.0 } else { self.step(at, j, long, f.climb)? };
                     Some((f.left[j] + long + more, j))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));

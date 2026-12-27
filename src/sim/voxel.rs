@@ -553,10 +553,13 @@ impl Grid {
     pub fn matter(&self, i: usize) -> Matter {
         matter::of(self.cells[i])
     }
-    /// La materia più presente.
+    /// La materia più presente; un albero è di legno, anche se ha più foglie.
     pub fn main(&self) -> u8 {
         let mut n = [0usize; 256];
         self.solid().for_each(|i| n[self.cells[i] as usize] += 1);
+        if (1..=255u8).any(|m| n[m as usize] > 0 && matter::firm(m)) {
+            (1..=255u8).filter(|&m| !matter::firm(m)).for_each(|m| n[m as usize] = 0);
+        }
         (1..256).max_by_key(|&m| n[m]).unwrap() as u8
     }
     pub fn matter_of_main(&self) -> Matter {
@@ -1189,6 +1192,64 @@ impl Grid {
             j.map(|j| g.fire.push((j, t))).is_none()
         });
         g
+    }
+
+    /// Come `boxes`, ma ogni parallelepipedo si stringe attorno a ciò che contiene, e se il pezzo è troppo sottile per
+    /// quella misura se ne usa una più fine. Un pezzo più largo di come si vede nasce dentro i vicini e schizza via.
+    pub fn tight(&self, fine: i32) -> Vec<(Vec3, Vec3)> {
+        let firm = |c: IVec3| matter::firm(self.get(c));
+        let all = self.solid().filter(|&i| matter::firm(self.cells[i])).count();
+        let mut s = ((self.dims.max_element() + fine - 1) / fine).max(1);
+        loop {
+            let d = (self.dims + s - 1) / s;
+            let id = |c: IVec3| (c.x + d.x * (c.y + d.y * c.z)) as usize;
+            let n = (d.x * d.y * d.z) as usize;
+            // di ogni casella: quanti cubetti ha e fin dove arrivano
+            let mut fill = vec![(0i32, IVec3::MAX, IVec3::MIN); n];
+            for i in self.solid() {
+                let c = self.cell_of(i);
+                if firm(c) {
+                    let f = &mut fill[id(c / s)];
+                    *f = (f.0 + 1, f.1.min(c), f.2.max(c + 1));
+                }
+            }
+            let mut out = vec![];
+            let mut held = 0;
+            for f in &fill {
+                let room = (f.2.saturating_sub(f.1)).max(IVec3::ZERO).element_product();
+                if f.0 > 0 && f.0 * 100 >= room * 40 && f.0 * 25 >= s * s {
+                    held += f.0 as usize;
+                    out.push((f.1, f.2));
+                }
+            }
+            if held * 10 >= all * 7 || s == 1 {
+                if out.is_empty() {
+                    out.extend(fill.iter().filter(|f| f.0 > 0).map(|f| (f.1, f.2)));
+                }
+                self.merge(&mut out);
+                let place = |(a, b): (IVec3, IVec3)| {
+                    let (a, b) = (a.as_vec3() * self.size, b.as_vec3() * self.size);
+                    (self.origin + (a + b) * 0.5, (b - a) * 0.5)
+                };
+                return out.into_iter().map(place).collect();
+            }
+            s = (s / 2).max(1);
+        }
+    }
+    /// Unisce le scatole che combaciano faccia contro faccia.
+    fn merge(&self, all: &mut Vec<(IVec3, IVec3)>) {
+        for ax in [0, 1, 2] {
+            let (u, v) = ((ax + 1) % 3, (ax + 2) % 3);
+            all.sort_by_key(|(a, b)| (a[u], b[u], a[v], b[v], a[ax]));
+            let mut out: Vec<(IVec3, IVec3)> = Vec::with_capacity(all.len());
+            for (a, b) in all.drain(..) {
+                match out.last_mut() {
+                    Some(l) if l.1[ax] == a[ax] && [u, v].iter().all(|&k| l.0[k] == a[k] && l.1[k] == b[k]) => l.1[ax] = b[ax],
+                    _ => out.push((a, b)),
+                }
+            }
+            *all = out;
+        }
     }
 
     /// Pochi parallelepipedi che approssimano la forma, per la fisica: al massimo `fine` per lato.

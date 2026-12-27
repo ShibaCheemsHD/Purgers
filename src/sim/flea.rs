@@ -1,9 +1,10 @@
 //! La pulce: il piccolo da sciame della Carne.
 //!
-//! Alta al ginocchio, un colpo e muore: è pericolosa perché sono tante. Non si arrampica: gira attorno
-//! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
+//! Alta al ginocchio, un colpo e muore: è pericolosa perché sono tante. Gira attorno alla preda e le salta attraverso;
+//! se la preda sta in alto ci arriva a saltelli su per la parete (vedi `climb`), e le salta addosso da lì. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
 use super::carnal;
+use super::climb::{self, Grip, Hold};
 use super::flayed::{along, bend, damp, flat, meat, strands};
 use super::gait::{dice, drift};
 use super::mind::Mind;
@@ -34,6 +35,11 @@ const HELD: f32 = -TIP.y - BURIED;
 const G: f32 = 13.0;
 /// Salto più lungo, in metri.
 const JUMP: f32 = 4.2;
+/// Quanto è largo ciò che assaggia attorno a sé quando si arrampica.
+const FEEL: f32 = 0.30;
+/// Quanto in alto arriva con un balzo da terra, e da che altezza sopra di lei la preda va raggiunta arrampicandosi.
+const REACH: f32 = 2.6;
+const ABOVE: f32 = 0.9;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bit {
@@ -236,6 +242,7 @@ pub struct Flea {
     pub jam: (Vec3, f32),
     /// Dove ha già provato a liberarsi, e quante volte: ogni volta salta da un'altra parte.
     pub snag: (Vec3, usize),
+    pub grip: Grip,
     /// Nel salto con cui esce da una fessura le pareti non la fermano, finché non tocca terra.
     pub loose: bool,
 }
@@ -251,6 +258,7 @@ impl Flea {
             jam: (pos, 0.0),
             snag: (pos, 0),
             loose: false,
+            grip: Grip::default(),
             nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,
@@ -297,6 +305,7 @@ impl Flea {
     }
     /// Scagliata fuori dal portale.
     pub fn burst_out(&mut self, y: f32, vel: Vec3) {
+        self.grip = Grip::default();
         (self.y, self.y_v, self.vel) = (y, vel.y, flat(vel));
         self.mind = Mind::awake();
         self.set(Act::Hop { bite: false });
@@ -314,7 +323,15 @@ impl Flea {
         self.bits[b.id()].as_ref()
     }
     pub fn center(&self) -> Vec3 {
-        self.pos + Vec3::Y * (self.y + self.high + 0.05)
+        self.root() + self.up() * 0.05
+    }
+    /// Da che parte è il suo sopra: in parete è di lato.
+    fn up(&self) -> Vec3 {
+        self.grip.show * Vec3::Y
+    }
+    fn root(&self) -> Vec3 {
+        // il salto va lungo la superficie da cui è partita, il corpo si raddrizza per conto suo
+        self.pos + self.grip.n * self.y + self.up() * self.high
     }
     pub fn has_leg(&self, k: usize) -> bool {
         self.bits[Bit::Shin(k).id()].is_some()
@@ -350,7 +367,7 @@ impl Flea {
     fn stand(&self, k: usize) -> Vec3 {
         // non atterra mai due volte con le zampe messe uguali
         let d = |what| dice(self.id, k, self.nth / 4, what) * 0.055;
-        self.pos + Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * (rest(k) + vec3(d(0), 0.0, d(1)))
+        self.pos + self.grip.lay * (Vec3::Y * self.y + Quat::from_rotation_y(self.yaw) * (rest(k) + vec3(d(0), 0.0, d(1))))
     }
 
     // ------------------------------------------------------------------ danni
@@ -610,6 +627,11 @@ impl Flea {
             return;
         }
         self.bodies_mut().for_each(|b| b.prev = b.pose);
+        // chi viene sbalzata, o diventa di sale, perde la presa
+        if self.grip.on && (self.still > 0.0 || matches!(self.act, Act::Tumble(_) | Act::Spring)) {
+            self.let_go(walls);
+        }
+        self.grip.settle(dt);
         if self.still > 0.0 {
             self.still -= dt;
             let soil = walls.ground(self.pos);
@@ -667,7 +689,15 @@ impl Flea {
                     {
                         high *= 0.62;
                     }
-                    if legs == 0 {
+                    if self.grip.on && legs == 0 {
+                        self.let_go(walls);
+                        self.toss(Vec3::Y, rng);
+                    } else if self.grip.on {
+                        // sulla parete non si ferma a pensare; su un tetto sì
+                        if self.t > if self.grip.wall() { 0.05 } else { rest } {
+                            self.scale(player, walls, rng, out);
+                        }
+                    } else if legs == 0 {
                         // senza zampe: scatti di pancia
                         let u = (time * 2.2).fract();
                         let go = if u > 0.5 { ((u - 0.5) * 2.0 * PI).sin() * 1.5 } else { 0.0 };
@@ -744,9 +774,16 @@ impl Flea {
                 tilt.1 += (self.t * 34.0).sin() * 0.13 * u * dice(self.id, 0, self.nth, 20).signum();
                 if self.t > rest {
                     let d = flat(to - self.pos);
+                    // se la preda sta più in alto il balzo è più alto: deve arrivarle ai fianchi
+                    let rise = if bite { (player.y - self.pos.y).clamp(0.0, REACH) } else { 0.0 };
                     let fly = 0.34 + 0.065 * d.length();
-                    self.vel = d / fly;
-                    self.y_v = G * fly * 0.5;
+                    (self.vel, self.y_v) = if rise > 0.5 {
+                        let v = (2.0 * G * (rise + 0.7)).sqrt();
+                        // la incontra quando sta già scendendo
+                        (d / (v / G + 0.2), v)
+                    } else {
+                        (d / fly, G * fly * 0.5)
+                    };
                     self.set(Act::Hop { bite });
                     if bite {
                         out.ev.push(Ev::Sound(Snd::Whoosh, self.pos, 0.35));
@@ -814,16 +851,38 @@ impl Flea {
                 out.ev.push(Ev::Step(self.pos, 0.3));
             }
         }
-        self.pos += self.vel * dt;
         self.loose &= self.airborne();
-        let wall = if self.loose { None } else { walls.probe(self.pos + Vec3::Y * self.y, 0.20, 0.05, 0.45) };
-        if let Some((push, _)) = wall {
-            self.pos += flat(push);
-            let n = flat(push).normalize_or_zero();
-            self.vel -= n * self.vel.dot(n).min(0.0);
+        if self.grip.on {
+            let step = self.grip.lay * self.vel * dt;
+            let roof = !self.grip.wall();
+            match self.grip.crawl(&mut self.pos, step, FEEL, dt, walls) {
+                Hold::Ground => {
+                    self.vel = flat(self.grip.lay * self.vel);
+                    self.grip.free(&mut self.yaw);
+                }
+                Hold::Lost => self.let_go(walls),
+                // saltava su un tetto e il tetto è finito: continua per aria
+                Hold::Kept if roof && self.airborne() && self.grip.wall() && self.y > 0.12 => self.let_go(walls),
+                Hold::Kept => {}
+            }
+        } else {
+            self.pos += self.vel * dt;
+            let foot = self.pos + Vec3::Y * self.y;
+            let wall = if self.loose { None } else { walls.probe(foot, 0.20, 0.05, 0.45) };
+            if let Some((push, solid)) = wall {
+                let n = flat(push).normalize_or_zero();
+                if !self.climbs(player, foot, -n, solid, walls) {
+                    self.pos += flat(push);
+                    self.vel -= n * self.vel.dot(n).min(0.0);
+                }
+            } else if self.airborne() && !self.loose && self.y_v < 0.0 && self.y > 0.15 && walls.what(foot) != 0 {
+                self.perch(foot, walls);
+            }
         }
-        let soil = walls.ground(self.pos);
-        super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+        if !self.grip.on {
+            let soil = walls.ground(self.pos);
+            super::follow(&mut self.pos.y, &mut self.y, soil, dt);
+        }
         if !matches!(self.act, Act::Tumble(_)) {
             self.pitch += (tilt.0 - self.pitch) * damp(16.0, dt);
         }
@@ -833,10 +892,119 @@ impl Flea {
         self.place();
     }
 
+    /// Lascia la parete: da qui in poi cade.
+    fn let_go(&mut self, walls: &dyn WallProbe) {
+        if !self.grip.on {
+            return;
+        }
+        let foot = self.pos + self.grip.n * self.y;
+        let v = self.grip.lay * (self.vel + Vec3::Y * self.y_v);
+        if self.airborne() && !matches!(self.act, Act::Tumble(_)) {
+            (self.vel, self.y_v) = (flat(v), v.y);
+        }
+        self.grip.free(&mut self.yaw);
+        self.pos = foot.with_y(walls.ground(foot));
+        self.y = (foot.y - self.pos.y).max(0.02);
+        if !self.airborne() {
+            (self.vel, self.y_v) = (Vec3::ZERO, 0.0);
+            self.set(Act::Hop { bite: false });
+        }
+    }
+    /// Contro una parete: ci si attacca, se è da quella parte che deve andare.
+    fn climbs(&mut self, player: Vec3, foot: Vec3, into: Vec3, solid: usize, walls: &dyn WallProbe) -> bool {
+        let rise = player.y - foot.y;
+        let push = self.vel.dot(into) > 0.3;
+        let busy = matches!(self.act, Act::Tumble(_) | Act::Spring | Act::Held);
+        if busy || !push || self.legs() < 2 || !self.mind.aware() || matches!(self.goal, Goal::Graze(_) | Goal::Stake(_)) {
+            return false;
+        }
+        // un pendio si sale sempre; un muro solo se la preda sta in alto, o se da un po' non trova da che parte passare
+        let want = solid == 0 || rise > ABOVE || self.jam.1 > 0.9 && climb::worth(foot, into, rise, walls);
+        if !want || !self.grip.grab(foot + Vec3::Y * 0.1, FEEL, &mut self.yaw, walls) {
+            return false;
+        }
+        (self.pos, self.y, self.y_v, self.vel) = (foot, 0.0, 0.0, Vec3::ZERO);
+        self.wait = 0.05;
+        self.set(Act::Sit);
+        true
+    }
+    /// Atterra su qualcosa che non è il terreno.
+    fn perch(&mut self, foot: Vec3, walls: &dyn WallProbe) {
+        let up = (0..9).map(|k| foot + Vec3::Y * 0.06 * k as f32).find(|p| walls.what(*p) == 0);
+        if let Some(p) = up {
+            (self.pos, self.y) = (p, 0.0);
+            self.grip.start();
+        }
+    }
+    /// Il prossimo salto di chi sta aggrappata, o su un tetto.
+    fn scale(&mut self, player: Vec3, walls: &dyn WallProbe, rng: &mut Rng, out: &mut Out) {
+        let wall = self.grip.wall();
+        let foot = self.pos + self.grip.n * 0.15;
+        let d = player + Vec3::Y * 0.7 - foot;
+        // le salta addosso anche da appesa, se non c'è la parete in mezzo
+        let near = d.length() < if wall { 5.5 } else { JUMP } && d.y < 1.6;
+        let hot = self.goal == Goal::Strike || self.cool < if wall { 0.0 } else { -1.5 };
+        if near && hot && (!wall || d.dot(self.grip.n) > 0.3) {
+            let ahead = self.prey.clamp_length_max(3.6) * 0.4;
+            self.let_go(walls);
+            let go = flat(d + ahead);
+            let fly = (go.length() / 7.5).clamp(0.28, 0.75);
+            (self.vel, self.y_v) = (go / fly, d.y / fly + G * fly * 0.5);
+            self.yaw = (-go.x).atan2(-go.z);
+            self.mind.pass = 2.4;
+            self.cool = 2.2 + 2.6 * rng.f();
+            self.set(Act::Hop { bite: true });
+            out.ev.push(Ev::Sound(Snd::Whoosh, self.pos, 0.4));
+            return;
+        }
+        let lost = self.grip.trapped(self.pos, player) > 4.0;
+        if lost || self.grip.done(self.pos, player, walls) {
+            // scavalcato: si butta di sotto
+            let away = flat(self.grip.n).normalize_or(Vec3::X) * 1.6 + flat(player - self.pos).clamp_length_max(2.4);
+            self.let_go(walls);
+            (self.vel, self.y_v) = (away, 1.2);
+            self.set(Act::Hop { bite: false });
+            return;
+        }
+        let goal = match self.goal {
+            Goal::Ring(p) | Goal::Dart(p) | Goal::Lurk(p) | Goal::Graze(p) if !wall => {
+                // un tetto è piccolo: gli gira attorno da vicino, o cadrebbe di sotto
+                player + flat(p - player).clamp_length_max(2.2)
+            }
+            _ => player,
+        };
+        let to = self.grip.steer(self.pos, goal);
+        let rise = player.y - self.pos.y;
+        if !wall && rise > 1.2 && flat(player - self.pos).length() < 1.6 {
+            // chi cerca gli sta sopra la testa: un salto in su, dove c'è qualcosa a cui attaccarsi
+            let high = climb::sky(foot, rise.min(3.2) + 0.5, walls);
+            self.let_go(walls);
+            self.y_v = (2.0 * G * high.max(0.4)).sqrt();
+            self.vel = flat(player - self.pos) / (self.y_v / G + 0.1) + vec3(rng.s(), 0.0, rng.s()) * 0.5;
+            return self.set(Act::Hop { bite: false });
+        }
+        if !wall && to.length() < 0.7 {
+            self.wait = 0.5 + 0.5 * rng.f();
+            return self.set(Act::Sit);
+        }
+        // mai due saltelli uguali, e mai dritta
+        let go = Quat::from_rotation_y(rng.s() * 0.55) * to.normalize_or(Vec3::NEG_Z);
+        let (far, fly) = if wall {
+            (0.55 + 0.35 * rng.f(), 0.17 + 0.05 * rng.f())
+        } else {
+            let far = to.length().min(1.4 + 1.2 * rng.f());
+            (far, 0.30 + 0.05 * far)
+        };
+        (self.vel, self.y_v) = (go * far / fly, G * fly * 0.5);
+        self.yaw = (-go.x).atan2(-go.z);
+        self.wait = if wall { 0.05 } else { 0.10 + 0.12 * rng.f() };
+        self.set(Act::Hop { bite: false });
+    }
+
     /// Piedi: piantati a terra, stesi all'indietro nello slancio, raccolti davanti per l'atterraggio.
     fn walk(&mut self, dt: f32, time: f32) {
         let q = self.turn();
-        let root = self.pos + Vec3::Y * (self.y + self.high);
+        let root = self.root();
         for k in 0..2 {
             let s = side(k);
             let d = |what: u32| dice(self.id, k, self.nth, 10 + what);
@@ -863,19 +1031,19 @@ impl Flea {
             };
             // in volo i piedi viaggiano col corpo
             if self.airborne() {
-                self.feet[k] += (self.vel + Vec3::Y * self.y_v) * dt;
+                self.feet[k] += self.grip.lay * (self.vel + Vec3::Y * self.y_v) * dt;
             }
             self.feet[k] += (p - self.feet[k]) * damp(pull, dt);
         }
     }
 
     fn turn(&self) -> Quat {
-        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(self.roll) * Quat::from_rotation_x(self.pitch)
+        self.grip.show * Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(self.roll) * Quat::from_rotation_x(self.pitch)
     }
 
     fn place(&mut self) {
         let q = self.turn();
-        let root = Pose::from_parts(self.pos + Vec3::Y * (self.y + self.high), q);
+        let root = Pose::from_parts(self.root(), q);
         // il palo resta dritto anche se il corpo si contorce
         let level = Quat::from_rotation_y(self.yaw);
         let mut set = |b: Bit, p: Pose| {

@@ -28,6 +28,8 @@ pub struct Prop {
     pub weak: Vec<usize>,
     /// Da che parte si sta ribaltando.
     pub lean: Vec3,
+    /// Verso dell'ultimo colpo, in piano: da quella parte cade ciò che è alto e stretto.
+    pub blow: Vec3,
     /// C'è sabbia che scorre.
     pub flowing: bool,
     /// Cubetti piantati nel terreno più in alto della base: il bordo di una volta sopra una buca.
@@ -62,6 +64,7 @@ impl Prop {
             strain: 0.0,
             weak: vec![],
             lean: Vec3::ZERO,
+            blow: Vec3::ZERO,
             flowing: false,
             roots: vec![],
             low: false,
@@ -113,7 +116,7 @@ impl Prop {
                 if dist > r {
                     continue;
                 }
-                let col = (y0.max(0)..y1.min(g.dims.y)).filter(|&y| g.get(IVec3::new(x, y, z)) != 0).count();
+                let col = (y0.max(0)..y1.min(g.dims.y)).filter(|&y| matter::firm(g.get(IVec3::new(x, y, z)))).count();
                 if col > 0 {
                     n += col;
                     push += d.normalize_or(Vec3::Z) * (r - dist);
@@ -138,12 +141,20 @@ impl Prop {
             for z in a.z.max(0)..b.z.min(g.dims.z) {
                 let c = (IVec3::new(x, 0, z).as_vec3() + 0.5) * g.size;
                 if vec3(p.x - c.x, 0.0, p.z - c.z).length() < r {
-                    let high = (y0.max(0)..y1.min(g.dims.y)).rev().find(|&y| g.get(IVec3::new(x, y, z)) != 0);
+                    let high = (y0.max(0)..y1.min(g.dims.y)).rev().find(|&y| matter::firm(g.get(IVec3::new(x, y, z))));
                     top = top.max(high);
                 }
             }
         }
         top.map(|y| pos.y - p.y + (y + 1) as f32 * g.size)
+    }
+
+    /// Dove tocca terra: da lì in su lavora come una mensola.
+    pub fn feet(&self) -> Vec<usize> {
+        let g = &self.body.grid;
+        let low = g.solid().filter(|&i| g.cell_of(i).y == 0);
+        let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);
+        low.chain(roots).filter(|&i| matter::firm(g.cells[i])).collect()
     }
 
     /// Una copia leggera, per fare i conti altrove mentre il gioco va avanti.
