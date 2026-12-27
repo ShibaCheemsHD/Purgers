@@ -11,15 +11,9 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt
 
-from xilo import GAP, INK, N, U, at, cell, cut, dot, feather, fill, flip, line, move, press, turn
+from xilo import GAP, INK, N, U, at, cell, cut, dot, feather, fill, flip, line, move, press, tooth, turn
 
 SIDE = 192
-
-
-def tooth(x, y, r, deg, w=4.0, c=INK):
-    """Uno spuntone: la base in (x, y), la punta a `r`."""
-    a, b, t = at(x, y, w, deg - 90), at(x, y, w, deg + 90), at(x, y, r, deg)
-    return fill(f"M{a[0]:.2f} {a[1]:.2f}L{t[0]:.2f} {t[1]:.2f}L{b[0]:.2f} {b[1]:.2f}Z", c)
 
 
 # ---- armi, come sono modellate in src/view/tools.rs
@@ -110,14 +104,6 @@ def drop():
     return o + line("M10 59H90", 4, GAP, cap="butt") + line("M50 64V93M37 75H63", 6.5, GAP, cap="butt")
 
 
-def halo():
-    """L'Anello: un'aureola coi suoi raggi."""
-    o = "".join(tooth(50 + 41 * np.sin(a), 54 - 19 * np.cos(a), r, np.degrees(a), 4.6) for a, r in ((-1.15, 17), (-0.62, 24), (0, 30), (0.62, 24), (1.15, 17)))
-    o += '<ellipse cx="50" cy="58" rx="47" ry="26" fill="%s"/><ellipse cx="50" cy="58" rx="45" ry="24" fill="%s"/>' % (GAP, INK)
-    o += '<ellipse cx="50" cy="56" rx="31" ry="11.5" fill="%s"/>' % GAP
-    return turn(o, -10)
-
-
 # ---- nemici
 def flayed():
     """Lo Scorticato di fronte: la bocca, e le ossa su cui cammina."""
@@ -197,7 +183,7 @@ def clock():
 
 
 CARVED = [
-    halo, crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
+    crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
     wing, check, lambda: mouse(True), lambda: mouse(False), clock,
 ]
 
@@ -229,5 +215,5 @@ if __name__ == "__main__":
     for k, draw in enumerate(CARVED):
         body, none = cell(lambda: move(draw(), 6, 6, 0.88))
         for row, rich in enumerate((True, False)):
-            sheet.paste(plate(press(fit(body), none, k + 40, rich, False)[0]), (SIDE * k, SIDE * row))
+            sheet.paste(plate(press(fit(body), none, k + 41, rich, False)[0]), (SIDE * k, SIDE * row))
     sheet.save("assets/icone.png")
