@@ -1776,11 +1776,11 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             l.cmd = Input::default();
             let far = (at - me).with_y(0.0).length();
             // si arriva a piedi, ci si ferma lì davanti, si usa
-            if t < 90 && matches!(state, State::Fresh) {
+            if matches!(state, State::Fresh) {
                 look(l, at + Vec3::Y * 1.0);
                 l.cmd.mv = Vec2::Y * (far > 1.7) as i32 as f32;
             }
-            l.hand |= t == 75;
+            l.hand |= t >= 75 && far < 1.8 && matches!(state, State::Fresh);
             // chi filma guarda di lato: alle spalle, così vicino, si vedrebbe solo l'armatura
             let see = match (place, state) {
                 (Place::Mill, _) => Some((vec3(5.6, 9.4, -10.4), vec3(0.9, 7.5, -4.2))),
@@ -1796,7 +1796,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             match place {
                 Place::Mill => l.map = t > 105,
                 Place::Henge if t > 80 => l.yaw += 0.012,
-                Place::Graves if t > 80 => {
+                Place::Graves if t > 80 && !matches!(state, State::Fresh) => {
                     // chi filma non combatte: dopo un po' cadono da soli
                     match state {
                         State::Busy(_) => {
