@@ -32,8 +32,10 @@ enum Act {
     NoGrass,
     NoGlow,
     NoFoes,
+    /// Solo il lavoro del processore: la camera non guarda.
+    Blind,
 }
-const LEGS: [(Act, &str); 21] = [
+const LEGS: [(Act, &str); 22] = [
     (Act::Nothing, "com'è"),
     (Act::NoInk, "senza contorni neri"),
     (Act::NoSun, "senza ombre del sole"),
@@ -55,6 +57,7 @@ const LEGS: [(Act, &str); 21] = [
     (Act::Set(0, 0), "basso, un terzo"),
     (Act::Shader(Ways::BARE), "un colore solo, di nuovo"),
     (Act::Nothing, "com'è, alla fine"),
+    (Act::Blind, "senza disegnare il mondo"),
 ];
 
 pub fn plugin(app: &mut App) {
@@ -67,6 +70,7 @@ struct Run {
     leg: usize,
     n: usize,
     times: Vec<f32>,
+    busy: Vec<f32>,
     text: String,
     first: f32,
 }
@@ -75,7 +79,7 @@ fn drive(
     mut cmd: Commands,
     (mut v, mut l, mut pace, mut opts, mut trial): (ResMut<View>, ResMut<Look>, ResMut<Pace>, ResMut<Opts>, ResMut<Trial>),
     (time, rows, card): (Res<Time<Real>>, Res<Rows>, Option<Res<RenderAdapterInfo>>),
-    cam: Single<(Entity, &mut Bloom), With<Cam>>,
+    cam: Single<(Entity, &mut Bloom, &mut Camera), With<Cam>>,
     mut suns: Query<(&mut DirectionalLight, &Lamp)>,
     mut seen: ParamSet<(
         Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
@@ -98,6 +102,8 @@ fn drive(
         return;
     }
     let act = LEGS[run.leg].0;
+    // senza disegno i fotogrammi volano: se ne guardano di più
+    let count = if act == Act::Blind { count * 10 } else { count };
     // chi si vede lo decidono altri a ogni fotogramma: qui si ripete
     let hide = |on: bool| if on { Visibility::Hidden } else { Visibility::Inherited };
     seen.p0().iter_mut().for_each(|mut v| _ = v.set_if_neq(hide(act == Act::NoInk)));
@@ -111,13 +117,15 @@ fn drive(
         for (mut s, _) in suns.iter_mut().filter(|s| s.1.0 == 0) {
             s.shadow_maps_enabled = act != Act::NoSun;
         }
-        let (cam, mut bloom) = cam.into_inner();
+        let (cam, mut bloom, mut eye) = cam.into_inner();
+        eye.is_active = act != Act::Blind;
         bloom.intensity = if act == Act::NoGlow { 0.0 } else { 0.1 };
         cmd.entity(cam).insert(if act == Act::NoSmooth { Msaa::Off } else { tier(&opts).msaa });
         // da morto l'angelo non si disegna
         v.sim.players[0].hp = if act == Act::NoAngel { 0.0 } else { 100.0 };
         v.hidden = act == Act::NoFoes;
         run.times.clear();
+        run.busy.clear();
         return;
     }
     let rest = if count < 20 { 3 } else { 20 };
@@ -126,17 +134,19 @@ fn drive(
         return;
     }
     run.times.push(time.delta_secs() * 1e3);
+    run.busy.push(pace.last * 1e3);
     if run.times.len() < count {
         return;
     }
     run.times.sort_by(f32::total_cmp);
-    let mid = run.times[count / 2];
+    run.busy.sort_by(f32::total_cmp);
+    let (mid, busy) = (run.times[count / 2], run.busy[count / 2]);
     if run.leg == 0 {
         run.first = mid;
         let card = card.map_or(String::new(), |c| c.name.clone());
         _ = writeln!(run.text, "{} | {card} | {}\n", super::NAMED, biome().unwrap_or("nido".into()));
     }
-    let row = format!("{:>8.2} ms  {:>6.0}%  {:>4.0} righe  {}", mid, mid / run.first * 100.0, rows.count, LEGS[run.leg].1);
+    let row = format!("{:>8.2} ms  {:>6.0}%  processore {:>5.1} ms  {:>4.0} righe  {}", mid, mid / run.first * 100.0, busy, rows.count, LEGS[run.leg].1);
     println!("PESO {row}");
     _ = writeln!(run.text, "{row}");
     if let Some(f) = std::env::current_exe().ok().map(|p| p.with_file_name(format!("purgers-pesi-{}.txt", biome().unwrap_or("nido".into())))) {

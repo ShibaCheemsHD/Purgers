@@ -47,6 +47,8 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> dents: Dents;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var paint: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var wake_sampler: sampler;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -291,6 +293,7 @@ fn vertex(packed: Vertex) -> VertexOutput {
     var out: VertexOutput;
     var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
     var n = mesh_functions::mesh_normal_local_to_world(v.normal, packed.instance_index);
+    var fold = 0.0;
     if (dents.count.x > 0.0) {
         let much = soft(v.color.r * 255.0);
         if (much > 0.0) {
@@ -313,13 +316,25 @@ fn vertex(packed: Vertex) -> VertexOutput {
         let wave = sin(at.x * 0.55 + at.y * 0.35 - globals.time * 2.3);
         let bend = v.uv_b.y * v.uv_b.y * (0.05 + 0.10 * gust + 0.045 * wave);
         world += vec4<f32>(bend, -bend * 0.25, bend * 0.6, 0.0);
+        // chi passa le piega e le fa tremare: la mappa copre 96 metri attorno a chi guarda e si ripete (vedi `wake.rs`)
+        let away = abs(at - view.world_position.xz);
+        if (v.uv_b.y > 0.0 && max(away.x, away.y) < 47.0) {
+            let w = textureSampleLevel(wake, wake_sampler, at / 96.0, 0.0);
+            let tall = min(v.uv_b.y, 1.2);
+            let way = (w.xy - vec2<f32>(0.502)) * 2.0;
+            let jolt = sin(globals.time * 17.0 + at.x * 2.3 + at.y * 1.7) * w.a * 0.16 * tall;
+            let push = way * w.b * tall * 0.55 + vec2<f32>(jolt, jolt * 0.7);
+            world += vec4<f32>(push.x, -w.b * tall * 0.62, push.y, 0.0);
+            // piegate mostrano gli steli in ombra: la scia scura si legge nel giallo anche da lontano
+            fold = clamp(w.b * 1.25 + max(w.a - 0.35, 0.0) * 0.5, 0.0, 1.0) * smoothstep(0.1, 0.5, tall);
+        }
     }
     out.world_position = world;
     out.world_normal = n;
     out.position = position_world_to_clip(world.xyz);
     out.uv = v.uv;
     out.uv_b = v.uv_b;
-    out.color = v.color;
+    out.color = vec4<f32>(v.color.rgb, mix(v.color.a, 0.84, fold));
     out.instance_index = packed.instance_index;
     return out;
 }
