@@ -1910,9 +1910,10 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 515 => {
                     v.sim.players[0].hp = 100.0;
                     // fuori dal lancio, a fiato mezzo speso: come si vede mentre si combatte
-                    v.sim.players[0].kit.breath = 0.5;
+                    (v.sim.players[0].kit.breath, v.sim.players[0].kit.tank) = (0.5, 130);
                     l.cmd.halo = true;
                 }
+                518..=530 => l.cmd.fire = true,
                 540 => v.sim.players[0].hp = 0.0,
                 _ => {}
             }

@@ -1,7 +1,9 @@
 //! Ciò che si vede mentre si gioca: vita, armi, miracoli, mirino, bussola, obiettivi, avvisi, mappa.
 //!
-//! A riposo restano lo sportello della vita, i colpi e la bussola, piccoli e ai bordi. Il resto entra quando serve ed esce
-//! da sé (vedi `Drawer`); ciò che si vuole rileggere con calma sta sulla mappa.
+//! Ogni cosa si nota per la forma e per i numeri grandi, non per il pannello che ha attorno: niente targhe, solo strisce
+//! basse lungo i bordi. A sinistra il corpo (vita, fiato, ali), in mezzo i miracoli, a destra armi e scorte, in alto dove
+//! andare. Ciò che cambia mentre si spara si vede anche attorno al mirino (`Sight`); i pezzi che servono di rado entrano
+//! ed escono da sé (`Drawer`).
 //!
 //! Ogni nodo che cambia ha un nome (`Tag`); `Canvas` lo ritrova e lo aggiorna solo se è diverso da prima.
 use super::chart::{self, Place};
@@ -31,6 +33,8 @@ const PINS: usize = 5;
 const LINES: usize = 2;
 const STAND: f32 = 3.5;
 const THREATS: usize = 3;
+/// Nidi segnati in alto a sinistra.
+const NESTS: usize = 8;
 /// Segni sulla mappa.
 const DOTS: usize = 40;
 
@@ -46,9 +50,14 @@ pub enum Tag {
     StationIcon,
     StationText,
     // vita
-    Furnace,
+    Quills,
     Life,
     WingBar,
+    WingIcon,
+    WingWait,
+    Spare(usize),
+    /// Vita e colpi attorno al mirino.
+    Sight,
     // armi
     Mag,
     Reserve,
@@ -57,7 +66,6 @@ pub enum Tag {
     Racks,
     /// La pressione della Caldaia.
     Press,
-    Arch,
     SeatKey(usize),
     Mandate,
     MapTask,
@@ -102,6 +110,8 @@ pub enum Tag {
     // cosa c'è da fare
     Title,
     Task,
+    NestDots,
+    NestDot(usize),
     NestBox,
     NestIcon,
     Brood,
@@ -317,9 +327,9 @@ pub fn setup(
         b.group(p, Some(Tag::Fight), (full(), Visibility::Hidden), |b, p| {
             // in basso si scurisce appena: i numeri si leggono anche con la carne chiara dei nemici dietro
             let dark = |a: f32, at: f32| ColorStop::new(Color::srgba(0.004, 0.006, 0.005, a), percent(at));
-            let fall = LinearGradient::to_top(vec![dark(0.50, 0.0), dark(0.24, 50.0), dark(0.0, 100.0)]);
+            let fall = LinearGradient::to_top(vec![dark(0.55, 0.0), dark(0.26, 50.0), dark(0.0, 100.0)]);
             p.spawn((
-                free(|n| (n.bottom, n.width, n.height) = (px(0), percent(100), px(84))),
+                free(|n| (n.bottom, n.width, n.height) = (px(0), percent(100), px(120))),
                 BackgroundGradient::from(fall),
             ));
             life(b, p);
@@ -333,9 +343,9 @@ pub fn setup(
             hands(b, p);
         });
         b.group(p, Some(Tag::Drill), (full(), Visibility::Hidden), |b, p| {
-            let node = free(|n| (n.right, n.top, n.width) = (px(20), px(70), px(330)));
-            b.group(p, None, node, |b, p| b.say(p, Tag::DrillText, 15.0, BONE));
-            b.group(p, None, across(|n| n.bottom = px(104)), |b, p| b.say(p, Tag::Matter, 15.0, BONE));
+            let node = free(|n| (n.right, n.top, n.width) = (px(24), px(110), px(330)));
+            b.group(p, None, node, |b, p| b.say(p, Tag::DrillText, 17.0, BONE));
+            b.group(p, None, across(|n| n.bottom = px(150)), |b, p| b.say(p, Tag::Matter, 18.0, BONE));
         });
         b.group(p, None, free(|n| (n.right, n.top) = (px(12), px(6))), |b, p| b.say(p, Tag::Fps, 16.0, COLD));
         chart_page(&mut b, p);
@@ -343,109 +353,106 @@ pub fn setup(
     });
 }
 
-/// In basso a sinistra: lo sportello della fornace. Il numero e il fiato ci sono solo quando mancano.
+/// In basso a sinistra, il corpo: la vita è un'ala chiusa di dieci penne che cadono dalla punta; sotto il fiato, le ali e
+/// i ricambi.
 fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    let skin = b.skin(Panel::furnace());
-    let door = free(|n| (n.left, n.bottom, n.width, n.height) = (px(18), px(14), px(42), px(57.5)));
-    b.put(p, Tag::Furnace, (skin, door));
+    let at = free(|n| (n.left, n.bottom, n.width, n.justify_content) = (px(16), px(28), px(92), JustifyContent::End));
+    b.group(p, None, at, |b, p| b.head(p, Tag::Life, 56.0, BONE));
     let at = free(|n| {
-        (n.left, n.bottom) = (px(68), px(17));
-        (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(4));
+        (n.left, n.bottom, n.width, n.column_gap) = (px(120), px(14), px(322), px(8));
+        n.align_items = AlignItems::Center;
     });
     b.group(p, None, at, |b, p| {
-        b.head(p, Tag::Life, 28.0, BONE);
+        b.icon(p, Tag::WingIcon, Icon::Wing, 26.0, SKY);
         // il fiato: una tacca per ogni scatto che ci sta dentro
         let skin = b.skin(Panel::bar(SKY, 4));
-        b.put(p, Tag::WingBar, (skin, Node { width: px(104), height: px(11), ..default() }));
+        b.put(p, Tag::WingBar, (skin, Node { width: px(184), height: px(12), ..default() }));
+        b.head(p, Tag::WingWait, 20.0, COLD);
+        let node = Node { margin: UiRect::left(auto()), column_gap: px(1), ..default() };
+        b.group(p, None, node, |b, p| {
+            for k in 0..crate::sim::shift::SPARES as usize {
+                b.icon(p, Tag::Spare(k), Icon::Spare, 24.0, BONE);
+            }
+        });
     });
-    let at = free(|n| (n.left, n.bottom, n.column_gap, n.align_items) = (px(18), px(82), px(5), AlignItems::Center));
-    b.group(p, Some(Tag::Station), at, |b, p| {
-        b.key(p, b.opts.say(Do::Supply), 20.0);
-        b.icon(p, Tag::StationIcon, Icon::Drop, 20.0, COLD);
-        b.say(p, Tag::StationText, 15.0, COLD);
-    });
+    // sopra il fiato c'è lo spazio in cui le penne cadono
+    let skin = b.skin(Panel::quills());
+    let wing = free(|n| (n.left, n.bottom, n.width, n.height) = (px(116), px(0), px(340), px(88)));
+    b.put(p, Tag::Quills, (skin, wing));
 }
 
-/// In basso a destra: l'arma in mano e i colpi. Le altre due entrano dal bordo quando si cambia.
+/// In basso a destra: l'arma in mano e i colpi, e le scorte che si possono chiamare. Le altre armi entrano dal bordo
+/// quando si cambia.
 fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let at = free(|n| {
-        (n.right, n.bottom) = (px(20), px(15));
-        (n.flex_direction, n.align_items, n.row_gap) = (FlexDirection::Column, AlignItems::End, px(3));
+        (n.right, n.bottom) = (px(24), px(9));
+        (n.flex_direction, n.align_items, n.row_gap) = (FlexDirection::Column, AlignItems::End, px(4));
     });
     b.group(p, None, at, |b, p| {
-        b.group(p, None, row(9.0), |b, p| {
-            b.icon(p, Tag::ArmIcon, Icon::Boiler, 32.0, BONE);
-            b.group(p, None, Node { align_items: AlignItems::Baseline, column_gap: px(5), ..default() }, |b, p| {
-                b.head(p, Tag::Mag, 32.0, BONE);
-                b.head(p, Tag::Reserve, 16.0, COLD);
+        b.group(p, Some(Tag::Racks), (row(5.0), UiTransform::IDENTITY), |b, p| {
+            for (k, arm) in Arm::KIT.into_iter().enumerate() {
+                let skin = b.skin(Panel::sign(1.0));
+                let node = Node { column_gap: px(6), ..middle(66.0, 33.0) };
+                b.group(p, Some(Tag::Rack(k)), (skin, node), |b, p| {
+                    b.ink(p, Tag::RackKey(k), 17.0);
+                    b.icon(p, Tag::RackIcon(k), arm.icon(), 29.0, COAL);
+                });
+            }
+        });
+        b.group(p, Some(Tag::Station), row(7.0), |b, p| {
+            b.key(p, b.opts.say(Do::Supply), 23.0);
+            b.icon(p, Tag::StationIcon, Icon::Drop, 24.0, COLD);
+            b.say(p, Tag::StationText, 18.0, COLD);
+        });
+        b.group(p, None, row(14.0), |b, p| {
+            b.icon(p, Tag::ArmIcon, Icon::Boiler, 58.0, BONE);
+            b.group(p, None, Node { align_items: AlignItems::Baseline, column_gap: px(8), ..default() }, |b, p| {
+                b.head(p, Tag::Mag, 62.0, BONE);
+                b.head(p, Tag::Reserve, 30.0, COLD);
             });
         });
-        for (t, c, h) in [(Tag::ArmBar, LAMP, 9.0), (Tag::Press, ALARM, 7.0)] {
+        for (t, c, h) in [(Tag::ArmBar, LAMP, 15.0), (Tag::Press, ALARM, 9.0)] {
             let skin = b.skin(Panel::bar(c, 0));
-            b.put(p, t, (skin, Node { width: px(128), height: px(h), ..default() }));
-        }
-    });
-    let at = free(|n| (n.right, n.bottom, n.column_gap) = (px(20), px(80), px(4)));
-    b.group(p, Some(Tag::Racks), (at, UiTransform::IDENTITY), |b, p| {
-        for (k, arm) in Arm::KIT.into_iter().enumerate() {
-            let skin = b.skin(Panel::sign(1.0));
-            let node = Node { column_gap: px(4), ..middle(48.0, 25.0) };
-            b.group(p, Some(Tag::Rack(k)), (skin, node), |b, p| {
-                b.ink(p, Tag::RackKey(k), 12.0);
-                b.icon(p, Tag::RackIcon(k), arm.icon(), 21.0, COAL);
-            });
+            b.put(p, t, (skin, Node { width: px(250), height: px(h), ..default() }));
         }
     });
 }
 
-/// L'aureola sale dall'orlo basso dello schermo quando c'è da combattere o da lanciare: un arco di tubi al neon, e sotto
-/// le quattro sedi. Centro del cerchio sotto lo schermo, raggio dei tubi, raggio delle sedi, mezza apertura in gradi,
-/// tubi. `TALL` è quanto è alta, e quindi di quanto scende per sparire.
-const DEEP: f32 = 147.0;
-const NEON: f32 = 244.0;
-const SEATS: f32 = 204.0;
-const WIDE: f32 = 30.0;
+/// I miracoli in fila, e sotto la Grazia larga quanto loro: lato di una sede, spazio tra due (quella scelta cresce di
+/// `PICK` e non deve toccare le vicine), tubi.
+const SEAT: f32 = 62.0;
+const GAP: f32 = 15.0;
+const PICK: f32 = 1.24;
 const TUBES: usize = 20;
-const TALL: f32 = 116.0;
-/// Un nodo largo `w` e alto `h` centrato sul cerchio, ad `a` gradi dalla cima e `down` più in basso.
-fn around(r: f32, a: f32, down: f32, w: f32, h: f32) -> Node {
-    let (s, c) = a.to_radians().sin_cos();
-    Node {
-        left: percent(50),
-        bottom: px(r * c - DEEP - down - h * 0.5),
-        margin: UiRect::left(px(r * s - w * 0.5)),
-        position_type: PositionType::Absolute,
-        ..middle(w, h)
-    }
-}
 fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    let at = free(|n| (n.bottom, n.width, n.height) = (px(0), percent(100), px(TALL)));
-    b.group(p, Some(Tag::Arch), (at, UiTransform::IDENTITY), |b, p| {
-        let (above, w, h) = (12.0, 280.0, 60.0);
-        let skin = b.skin(Panel::arc(TUBES, NEON, WIDE.to_radians(), above));
-        b.put(p, Tag::Halo, (skin, around(NEON + above - h * 0.5, 0.0, 0.0, w, h)));
-        for k in 0..DECK {
-            let a = (k as f32 - (DECK as f32 - 1.0) * 0.5) * 13.2;
-            let skin = b.skin(Panel::socket());
-            let at = (skin, around(SEATS, a, 0.0, 56.0, 56.0), UiTransform::IDENTITY);
-            b.group(p, Some(Tag::Seat(k)), at, |b, p| {
-                b.figure(p, Tag::SeatFigure(k), 33.0, GRACE);
-                b.group(p, None, Node { position_type: PositionType::Absolute, ..middle(56.0, 56.0) }, |b, p| {
-                    b.head(p, Tag::SeatWait(k), 20.0, BONE)
-                });
+    let wide = SEAT * DECK as f32 + GAP * (DECK as f32 - 1.0);
+    let at = across(|n| (n.bottom, n.column_gap, n.align_items) = (px(12), px(10), AlignItems::End));
+    b.group(p, None, at, |b, p| {
+        let side = |end| Node { width: px(56), justify_content: end, ..default() };
+        b.group(p, None, side(JustifyContent::End), |b, p| b.key(p, b.opts.say(Do::Halo), 25.0));
+        b.group(p, None, Node { width: px(wide), ..column(7.0) }, |b, p| {
+            b.group(p, None, row(GAP), |b, p| {
+                for k in 0..DECK {
+                    let skin = b.skin(Panel::socket());
+                    b.group(p, Some(Tag::Seat(k)), (skin, middle(SEAT, SEAT), UiTransform::IDENTITY), |b, p| {
+                        b.figure(p, Tag::SeatFigure(k), 38.0, GRACE);
+                        let over = Node { position_type: PositionType::Absolute, ..middle(SEAT, SEAT) };
+                        b.group(p, None, over, |b, p| b.head(p, Tag::SeatWait(k), 27.0, BONE));
+                        // il tasto che lo sceglie, all'orlo
+                        let node = free(|n| (n.left, n.top) = (px(0), px(-6)));
+                        let text = (b.kit.head(ui::trigger(k), 20.0, LAMP), ui::shade(), node);
+                        b.put(p, Tag::SeatKey(k), text);
+                    });
+                }
             });
-            // i tasti e il numero della Grazia si vedono solo nel lancio
-            let at = around(SEATS, a, 25.0, 60.0, 17.0);
-            b.group(p, Some(Tag::SeatKey(k)), at, |b, p| {
-                let text = (b.kit.head(ui::trigger(k), 15.0, BONE), ui::shade());
-                p.spawn(text);
-            });
-        }
-        b.group(p, None, around(NEON, 36.0, 0.0, 50.0, 24.0), |b, p| b.head(p, Tag::Grace, 19.0, LAMP));
+            let skin = b.skin(Panel::tubes(TUBES));
+            b.put(p, Tag::Halo, (skin, Node { width: px(wide), height: px(21), ..default() }));
+        });
+        b.group(p, None, side(JustifyContent::Start), |b, p| b.head(p, Tag::Grace, 28.0, LAMP));
     });
-    // nel lancio, sotto il mirino: il nome e la Grazia di quello che partirebbe. Quale dei quattro lo dice l'arco
-    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(58))), |b, p| {
-        b.head(p, Tag::Beat, 21.0, BONE)
+    // nel lancio, sotto il mirino: il nome e la Grazia di quello che partirebbe
+    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(74))), |b, p| {
+        b.head(p, Tag::Beat, 27.0, BONE)
     });
 }
 fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
@@ -457,38 +464,41 @@ fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
     for k in 0..4 {
         b.put(p, Tag::Hit(k), (mid(), BackgroundColor(Color::NONE), UiTransform::IDENTITY));
     }
-    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(56))), |b, p| {
+    let skin = b.skin(Panel::sight());
+    let ring = Node { margin: UiRect::new(px(-66), px(0), px(-66), px(0)), ..mid() };
+    b.put(p, Tag::Sight, (skin, Node { width: px(132), height: px(132), ..ring }));
+    b.group(p, None, across(|n| (n.top, n.margin.top) = (percent(50), px(74))), |b, p| {
         // sulla carne chiara dei nidi l'arancio da solo non si legge
         let skin = b.skin(Panel::plate(0.80));
-        let node = Node { padding: UiRect::new(px(9), px(10), px(1), px(3)), ..default() };
-        b.group(p, Some(Tag::LowBox), (skin, node), |b, p| b.head(p, Tag::Low, 15.0, ALARM));
+        let node = Node { padding: UiRect::new(px(12), px(13), px(2), px(5)), ..default() };
+        b.group(p, Some(Tag::LowBox), (skin, node), |b, p| b.head(p, Tag::Low, 21.0, ALARM));
     });
     // le chiazze chiuse di fila, e quanto resta per la prossima
     let at = free(|n| {
-        (n.right, n.top) = (px(26), px(40));
+        (n.right, n.top) = (px(30), px(60));
         (n.flex_direction, n.align_items) = (FlexDirection::Column, AlignItems::End);
     });
     b.group(p, Some(Tag::Streak), (at, Visibility::Hidden, UiTransform::IDENTITY), |b, p| {
-        b.head(p, Tag::StreakText, 36.0, BONE);
-        let say = b.kit.head("DI FILA", 14.0, LAMP);
+        b.head(p, Tag::StreakText, 54.0, BONE);
+        let say = b.kit.head("DI FILA", 20.0, LAMP);
         p.spawn((say, ui::shade()));
         let skin = b.skin(Panel::bar(LAMP, 0));
-        b.put(p, Tag::StreakBar, (skin, Node { width: px(58), height: px(8), ..default() }));
+        b.put(p, Tag::StreakBar, (skin, Node { width: px(84), height: px(11), ..default() }));
     });
 }
 
 /// In alto a sinistra: il mandato entra quando cambia e se ne va; nel nido resta solo quanto manca.
 fn tasks(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let at = free(|n| {
-        (n.left, n.top, n.width) = (px(18), px(16), px(270));
-        (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(6));
+        (n.left, n.top, n.width) = (px(22), px(18), px(400));
+        (n.flex_direction, n.row_gap) = (FlexDirection::Column, px(9));
     });
     b.group(p, None, at, |b, p| {
         // scritto sulla stola, che entra dal bordo dello schermo
         b.group(p, Some(Tag::Mandate), (column(2.0), UiTransform::IDENTITY), |b, p| {
             let skin = b.skin(Panel::sash());
             let node = Node {
-                height: px(42),
+                height: px(52),
                 align_self: AlignSelf::Start,
                 align_items: AlignItems::Center,
                 margin: UiRect::left(px(-40)),
@@ -497,82 +507,88 @@ fn tasks(b: &mut Build, p: &mut ChildSpawnerCommands) {
                 ..default()
             };
             b.group(p, None, (skin, node), |b, p| {
-                let text = (b.kit.head("", 18.0, COAL), TextLayout::no_wrap());
+                let text = (b.kit.head("", 23.0, COAL), TextLayout::no_wrap());
                 b.put(p, Tag::Title, text);
             });
-            b.say(p, Tag::Task, 15.0, BONE);
+            b.say(p, Tag::Task, 18.0, BONE);
+        });
+        // i nidi della zona: spenti quelli ancora da pulire
+        b.group(p, Some(Tag::NestDots), row(5.0), |b, p| {
+            for k in 0..NESTS {
+                b.icon(p, Tag::NestDot(k), Icon::Womb, 29.0, COLD);
+            }
         });
         // il nido in cui si è: le gole che restano, e lo sporco fino alla tacca che basta
-        b.group(p, Some(Tag::NestBox), row(7.0), |b, p| {
-            b.icon(p, Tag::NestIcon, Icon::Womb, 30.0, chart::FOUL);
+        b.group(p, Some(Tag::NestBox), row(10.0), |b, p| {
+            b.icon(p, Tag::NestIcon, Icon::Womb, 46.0, chart::FOUL);
             b.group(p, None, column(3.0), |b, p| {
                 for (bar, text, c) in [
                     (Tag::BroodBar, Tag::Brood, chart::FOUL),
                     (Tag::FilthBar, Tag::Filth, Color::srgb(0.62, 0.30, 0.20)),
                 ] {
-                    b.group(p, None, row(6.0), |b, p| {
+                    b.group(p, None, row(8.0), |b, p| {
                         let skin = b.skin(Panel::bar(c, 0));
-                        b.put(p, bar, (skin, Node { width: px(126), height: px(9), ..default() }));
-                        b.say(p, text, 14.0, BONE);
+                        b.put(p, bar, (skin, Node { width: px(180), height: px(13), ..default() }));
+                        b.say(p, text, 18.0, BONE);
                     });
                 }
             });
         });
         let skin = b.skin(Panel::plate(0.80));
-        let node = Node { max_width: px(262), padding: UiRect::new(px(10), px(11), px(5), px(8)), ..default() };
-        b.group(p, Some(Tag::Tip), (skin, node), |b, p| b.say(p, Tag::TipText, 14.5, BONE));
+        let node = Node { max_width: px(320), padding: UiRect::new(px(13), px(14), px(7), px(10)), ..default() };
+        b.group(p, Some(Tag::Tip), (skin, node), |b, p| b.say(p, Tag::TipText, 17.5, BONE));
     });
 }
 
 fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    b.group(p, Some(Tag::Compass), (across(|n| n.top = px(6)), Visibility::Hidden), |b, p| {
-        b.group(p, None, Node { width: px(TAPE), height: px(24), ..default() }, |b, p| {
+    b.group(p, Some(Tag::Compass), (across(|n| n.top = px(8)), Visibility::Hidden), |b, p| {
+        b.group(p, None, Node { width: px(TAPE), height: px(38), ..default() }, |b, p| {
             let skin = b.skin(Panel::compass());
-            b.put(p, Tag::CompassSkin, (skin, free(|n| (n.width, n.height, n.top) = (percent(100), px(22), px(0)))));
+            b.put(p, Tag::CompassSkin, (skin, free(|n| (n.width, n.height, n.top) = (percent(100), px(34), px(0)))));
             for k in 0..4 {
-                let id = b.kit.say(["N", "O", "S", "E"][k], 12.0, BONE);
-                b.put(p, Tag::Point(k), (id, ui::shade(), free(|n| n.top = px(3))));
+                let id = b.kit.say(["N", "O", "S", "E"][k], 16.0, BONE);
+                b.put(p, Tag::Point(k), (id, ui::shade(), free(|n| n.top = px(6))));
             }
             for k in 0..MARKS {
-                let icon = b.kit.icon(Icon::Site, 17.0, BONE);
+                let icon = b.kit.icon(Icon::Site, 24.0, BONE);
                 let id = b.put(p, Tag::Mark(k), icon);
-                p.commands().entity(id).insert(free(|n| (n.top, n.width, n.height) = (px(2), px(17), px(17))));
+                p.commands().entity(id).insert(free(|n| (n.top, n.width, n.height) = (px(4), px(24), px(24))));
             }
             // appeso alla rotaia: ciò che si sta guardando
-            b.group(p, None, across(|n| n.top = px(24)), |b, p| b.say(p, Tag::MarkText, 14.0, BONE));
+            b.group(p, None, across(|n| n.top = px(35)), |b, p| b.say(p, Tag::MarkText, 19.0, BONE));
         });
     });
     // sotto la bussola: il montacarichi in arrivo, poi i nemici speciali, poi gli avvisi
     let at = across(|n| {
-        (n.top, n.align_items, n.flex_direction) = (px(48), AlignItems::Center, FlexDirection::Column);
-        (n.row_gap, n.justify_content) = (px(4), JustifyContent::Start);
+        (n.top, n.align_items, n.flex_direction) = (px(74), AlignItems::Center, FlexDirection::Column);
+        (n.row_gap, n.justify_content) = (px(6), JustifyContent::Start);
     });
     b.group(p, None, at, |b, p| {
         b.group(p, Some(Tag::LiftBox), Node { align_items: AlignItems::Center, ..column(1.0) }, |b, p| {
             b.group(p, None, row(6.0), |b, p| {
-                let icon = b.kit.icon(Icon::Lift, 21.0, SKY);
+                let icon = b.kit.icon(Icon::Lift, 31.0, SKY);
                 p.spawn(icon);
-                b.head(p, Tag::LiftTime, 20.0, SKY);
+                b.head(p, Tag::LiftTime, 32.0, SKY);
                 let skin = b.skin(Panel::bar(SKY, 0));
-                b.put(p, Tag::LiftBar, (skin, Node { width: px(110), height: px(9), ..default() }));
+                b.put(p, Tag::LiftBar, (skin, Node { width: px(170), height: px(13), ..default() }));
             });
-            b.say(p, Tag::LiftSay, 14.0, BONE);
+            b.say(p, Tag::LiftSay, 19.0, BONE);
         });
         for k in 0..THREATS {
             b.group(p, Some(Tag::Threat(k)), row(6.0), |b, p| {
-                b.icon(p, Tag::ThreatIcon(k), Icon::Hoarder, 21.0, chart::FOUL);
+                b.icon(p, Tag::ThreatIcon(k), Icon::Hoarder, 32.0, chart::FOUL);
                 b.group(p, None, column(0.0), |b, p| {
-                    b.say(p, Tag::ThreatName(k), 14.0, BONE);
+                    b.say(p, Tag::ThreatName(k), 18.5, BONE);
                     let skin = b.skin(Panel::bar(chart::FOUL, 0));
-                    b.put(p, Tag::ThreatBar(k), (skin, Node { width: px(150), height: px(8), ..default() }));
+                    b.put(p, Tag::ThreatBar(k), (skin, Node { width: px(240), height: px(12), ..default() }));
                 });
             });
         }
         for k in 0..LINES {
             let skin = b.skin(Panel::plate(0.80));
-            let node = Node { padding: UiRect::new(px(11), px(11), px(2), px(4)), max_width: px(620), ..default() };
+            let node = Node { padding: UiRect::new(px(15), px(15), px(3), px(6)), max_width: px(720), ..default() };
             b.group(p, Some(Tag::Line(k)), (skin, node, UiTransform::IDENTITY), |b, p| {
-                b.head(p, Tag::LineText(k), 16.0, BONE)
+                b.head(p, Tag::LineText(k), 20.5, BONE)
             });
         }
     });
@@ -581,22 +597,22 @@ fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
             (n.width, n.flex_direction, n.align_items) = (px(80), FlexDirection::Column, AlignItems::Center);
         });
         b.group(p, Some(Tag::Pin(k)), (node, Visibility::Hidden), |b, p| {
-            b.icon(p, Tag::PinIcon(k), Icon::Site, 20.0, BONE);
-            b.say(p, Tag::PinText(k), 13.0, BONE);
+            b.icon(p, Tag::PinIcon(k), Icon::Site, 27.0, BONE);
+            b.say(p, Tag::PinText(k), 16.5, BONE);
         });
     }
 }
 
 /// Ciò che si può fare qui: il tasto da premere, o il pezzo che si ha davanti.
 fn hands(b: &mut Build, p: &mut ChildSpawnerCommands) {
-    b.group(p, None, across(|n| n.bottom = px(112)), |b, p| {
+    b.group(p, None, across(|n| n.bottom = px(150)), |b, p| {
         let skin = b.skin(Panel::plate(0.88));
-        let node = Node { padding: UiRect::new(px(9), px(13), px(5), px(7)), ..row(8.0) };
+        let node = Node { padding: UiRect::new(px(12), px(17), px(8), px(10)), ..row(11.0) };
         b.group(p, Some(Tag::Prompt), (skin, node), |b, p| {
-            b.group(p, Some(Tag::PromptKey), Node::default(), |b, p| b.key(p, b.opts.say(Do::Use), 24.0));
+            b.group(p, Some(Tag::PromptKey), Node::default(), |b, p| b.key(p, b.opts.say(Do::Use), 31.0));
             b.group(p, None, column(0.0), |b, p| {
-                b.head(p, Tag::PromptText, 17.0, BONE);
-                b.say(p, Tag::PromptWarn, 14.0, COLD);
+                b.head(p, Tag::PromptText, 22.0, BONE);
+                b.say(p, Tag::PromptWarn, 17.5, COLD);
             });
         });
     });
@@ -741,16 +757,14 @@ pub struct Brief {
     done: Option<(usize, f32)>,
     /// Suggerimento in corso, e da quanto.
     tip: (usize, f32),
-    /// Da quanto non si combatte.
-    calm: f32,
-    arch: Drawer,
     racks: Drawer,
-    call: Drawer,
+    /// Gli archi attorno al mirino: vita e colpi.
+    hurt: Drawer,
+    shot: Drawer,
     mandate: Drawer,
-    /// Com'erano l'arma in mano, il mandato e la stazione, per accorgersi che cambiano.
+    /// Com'erano l'arma in mano e il mandato, per accorgersi che cambiano.
     held: Option<Arm>,
     told: String,
-    ready: bool,
 }
 
 /// Un pezzo dell'HUD che entra quando serve, resta un poco e poi esce dal bordo.
@@ -818,7 +832,7 @@ pub fn update(
     let sim = &view.sim;
     let p = &sim.players[0];
     if b.epoch != view.epoch {
-        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; DECK], calm: 99.0, ..default() };
+        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; DECK], ..default() };
     }
     let live = flow.live();
     let down = sim.shift.as_ref().and_then(|s| s.down);
@@ -850,7 +864,7 @@ pub fn update(
     if fight {
         body(&mut c, p, &look, &mut b, dt);
         weapon(&mut c, p, &look, &mut b, &opts, dt);
-        station(&mut c, sim, p, &mut b, dt);
+        station(&mut c, sim);
         streak(&mut c, sim, p, &b);
         rounds(&mut c, sim, p, &mut b, dt);
         cross(&mut c, p, &look, &b, &opts);
@@ -879,7 +893,6 @@ fn events(view: &View, b: &mut Brief, dt: f32) {
     for t in [&mut b.hit, &mut b.kill, &mut b.flash, &mut b.empty.1, &mut b.dry, &mut b.fill, &mut b.patch] {
         *t = (*t - dt).max(0.0);
     }
-    b.calm += dt;
     for l in &mut b.lines {
         l.2 += dt;
     }
@@ -899,16 +912,12 @@ fn events(view: &View, b: &mut Brief, dt: f32) {
             Ev::Tracer { hit: true, .. } | Ev::Cut(_) => b.hit = 0.12,
             Ev::Severed(_) => b.hit = 0.25,
             Ev::Died(..) => b.kill = 0.40,
-            Ev::Hurt => (b.flash, b.calm) = (0.35, 0.0),
+            Ev::Hurt => b.flash = 0.35,
             Ev::Dry => b.dry = 0.6,
             Ev::Patch { .. } => b.patch = 0.25,
             Ev::Supplied(_) => b.fill = 1.2,
             _ => {}
         }
-    }
-    // colpire un nemico è già combattere
-    if b.hit > 0.0 || b.kill > 0.0 {
-        b.calm = 0.0;
     }
 }
 
@@ -925,17 +934,29 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
         if p.hp > b.life || p.since_hurt > 0.5 { b.life + (p.hp - b.life) * (1.0 - (-6.0 * dt).exp()) } else { b.life };
     let hp = p.hp / 100.0;
     let was = b.life.max(p.hp) / 100.0;
-    let flash = b.flash / 0.35;
-    c.skin(Tag::Furnace, |s| (s.dial.y, s.dial.z, s.more.x) = (hp, was, flash));
-    let tone = if p.hp < 35.0 { ALARM } else { BONE };
-    c.keep(Tag::Life, p.hp < 99.5);
-    c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), tone);
+    let low = ((0.38 - hp) / 0.06).clamp(0.0, 1.0);
+    c.skin(Tag::Quills, |s| {
+        (s.dial.y, s.dial.z, s.more.x, s.more.y) = (hp, was, p.since_hurt.min(9.0), low);
+    });
+    // al colpo il numero sobbalza
+    c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), if low > 0.0 { ALARM } else { BONE });
+    c.pose(Tag::Life, UiTransform::from_scale(Vec2::splat(1.0 + 0.22 * (b.flash / 0.35).powi(2))));
     // a secco resta rossa finché non si può di nuovo correre
     let (breath, spent) = (p.kit.breath, p.kit.spent);
-    c.keep(Tag::WingBar, breath < 0.995);
     c.skin(Tag::WingBar, |s| {
         s.dial.y = breath;
         s.hue(if spent { ALARM } else { SKY });
+    });
+    // l'ala accesa vuol dire che si può volare; se no, tra quanto
+    let left = (crate::sim::fly::PEACE - p.since_hurt).ceil();
+    c.icon(Tag::WingIcon, Icon::Wing, if left > 0.0 { COLD.with_alpha(0.55) } else { LAMP });
+    c.say(Tag::WingWait, if left > 0.0 { format!("{left:.0}") } else { String::new() }, COLD);
+    // attorno al mirino la vita si vede quando cala, e resta finché è poca
+    let see = b.hurt.pull(p.since_hurt < 0.3 || low > 0.0, 2.2, dt);
+    let see = if p.halo.open.is_some() { 0.0 } else { see };
+    c.skin(Tag::Sight, |s| {
+        (s.dial.z, s.more.y) = (hp, see);
+        s.base = if low > 0.0 { ALARM } else { BONE }.to_linear().to_vec4();
     });
     let right = Quat::from_rotation_y(look.yaw) * Vec3::X;
     let fwd = Quat::from_rotation_y(look.yaw) * Vec3::NEG_Z;
@@ -955,24 +976,16 @@ fn supply(sim: &Sim) -> (String, Color) {
         Some((_, t)) => (format!("Cade tra {:.0}", t.ceil()), ALARM),
         None if s.wait > 0.0 => {
             let t = s.wait.ceil() as u32;
-            (format!("Stazione tra {}:{:02}", t / 60, t % 60), COLD)
+            (format!("{}:{:02}", t / 60, t % 60), COLD)
         }
-        None => ("Chiama la stazione".into(), LAMP),
+        None => ("Pronta".into(), LAMP),
     }
 }
-/// Si fa viva quando torna pronta, quando cade, e quando mancano i colpi o la vita. Per il resto sta sulla mappa.
-fn station(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
-    let s = &sim.station;
-    let ready = s.coming.is_none() && s.wait <= 0.0;
-    let back = ready && !b.ready;
-    b.ready = ready;
-    let poor = p.hp < 35.0 || [Arm::Boiler, Arm::Punch].iter().any(|a| stock(p, *a).is_some_and(|s| s.spare == Some(0)));
-    b.call.pull(back || ready && poor || s.coming.is_some(), 5.0, dt);
-    c.keep(Tag::Station, sim.shift.is_some() && b.call.at > 0.0);
+fn station(c: &mut Canvas, sim: &Sim) {
+    c.keep(Tag::Station, sim.shift.is_some());
     let (say, tone) = supply(sim);
     c.icon(Tag::StationIcon, Icon::Drop, tone);
     c.say(Tag::StationText, say, tone);
-    slide(c, Tag::Station, b.call.at, vec2(-260.0, 0.0));
 }
 /// Le chiazze di sporco chiuse una dopo l'altra: si vede dalla seconda, e si spegne quando scade il tempo.
 fn streak(c: &mut Canvas, sim: &Sim, p: &Player, b: &Brief) {
@@ -1001,11 +1014,12 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     }
     // le altre armi si vedono quando si cambia, e quando quella in mano è a secco
     let new = b.held.replace(arm) != Some(arm);
-    slide(c, Tag::Racks, b.racks.pull(new || next.is_some(), 1.8, dt), vec2(200.0, 0.0));
+    let at = b.racks.pull(new || next.is_some(), 1.8, dt);
+    slide(c, Tag::Racks, at, vec2(280.0, 0.0));
     let busy = k.reload > 0.0;
     c.icon(Tag::ArmIcon, arm.icon(), if busy { LAMP } else { BONE });
     // la pressione conta solo quando sale
-    c.keep(Tag::Press, !matches!(arm, Arm::Punch | Arm::Scraper) && k.press > 0.03);
+    c.show(Tag::Press, !matches!(arm, Arm::Punch | Arm::Scraper) && k.press > 0.03);
     c.skin(Tag::Press, |s| {
         s.dial.y = k.press;
         s.hue(if k.press > 0.75 { ALARM } else { LAMP });
@@ -1064,6 +1078,14 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
         _ => (0.0, 0, SKY),
     };
     c.keep(Tag::ArmBar, left.is_some() || roll.is_some());
+    // attorno al mirino: i colpi mentre si spara, la ricarica mentre si carica
+    let want = busy || roll.is_some() || left.is_some() && (p.cd > 0.0 || b.dry > 0.0 || v <= 0.25);
+    let see = if p.halo.open.is_some() { 0.0 } else { b.shot.pull(want, 1.2, dt) };
+    let tone = if !busy && left.is_some() && v <= 0.25 { ALARM } else { color };
+    c.skin(Tag::Sight, |s| {
+        (s.dial.y, s.more.x) = (v, see);
+        s.hue(tone);
+    });
     c.skin(Tag::ArmBar, |s| {
         (s.dial.y, s.more.x) = (v, cells as f32);
         s.hue(color);
@@ -1074,7 +1096,9 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
     let h = &p.halo;
     let open = h.open.is_some();
     let no = b.empty.1 > 0.0;
-    c.skin(Tag::Halo, |s| s.dial.y = h.grace / 100.0);
+    // scelto un miracolo, lampeggia ciò che costa
+    let cost = if open && h.ready(h.pick) { h.cost(h.pick) / 100.0 } else { 0.0 };
+    c.skin(Tag::Halo, |s| (s.dial.y, s.dial.z) = (h.grace / 100.0, cost));
     c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { LAMP });
     for k in 0..DECK {
         let wait = h.wait[k];
@@ -1084,8 +1108,9 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
         let just = h.last.is_some_and(|l| l.0 == k && l.1 < 0.35);
         let refused = no && b.empty.0 == k;
         c.skin(Tag::Seat(k), |s| {
-            // pronta = accesa, con un lampo quando torna. In ricarica un quadrante che si riempie
-            s.dial.y = if wait > 0.0 { done } else { 0.0 };
+            // pronta = accesa, con un lampo quando torna. Se no un quadrante che si riempie: in ricarica coi secondi, e
+            // senza secondi è la Grazia che manca
+            s.dial.y = if wait > 0.0 { done } else { (h.grace / h.cost(k)).min(0.998) };
             s.glow.w = if ready { 1.0 } else { 0.0 };
             s.more.x = match () {
                 _ if refused || just => 0.5,
@@ -1104,21 +1129,12 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
         let w = h.deck.0[k];
         c.figure(Tag::SeatFigure(k), w, tone);
         c.say(Tag::SeatWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
-        // nel lancio quello scelto esce dall'arco, gli altri si fanno da parte
-        let (size, up) = match () {
-            _ if !open => (1.0, 0.0),
-            _ if h.pick == k => (1.35, -17.0),
-            _ => (0.90, 2.0),
-        };
-        c.show(Tag::SeatKey(k), open);
+        // nel lancio quello scelto cresce verso l'alto: non tocca la Grazia né i vicini
+        let on = open && h.pick == k;
+        let (size, up) = if on { (PICK, SEAT * (1.0 - PICK) * 0.5) } else { (1.0, 0.0) };
         c.pose(Tag::Seat(k), UiTransform { scale: Vec2::splat(size), ..UiTransform::from_translation(Val2::px(0.0, up)) });
+        c.show(Tag::SeatKey(k), open);
     }
-    // l'arco c'è in combattimento, nel lancio, e quando un miracolo torna pronto
-    let back = b.fresh.iter().any(|t| *t > 0.0 && *t < 0.5);
-    let want = open || no || back || b.calm < 1.0 || h.last.is_some_and(|l| l.1 < 0.5);
-    slide(c, Tag::Arch, b.arch.pull(want, 4.0, dt), vec2(0.0, TALL + 20.0));
-    // in calma basta un'occhiata alla mappa; il numero della Grazia serve solo mentre si sceglie
-    c.show(Tag::Grace, open || no);
     let k = h.pick;
     let (say, tone) = match () {
         _ if no && h.wait[b.empty.0] > 0.0 => ("ANCORA IN RICARICA".into(), ALARM),
@@ -1228,6 +1244,19 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
     let at = b.mandate.pull(stay, 6.0, dt);
     c.keep(Tag::Mandate, at > 0.0);
     slide(c, Tag::Mandate, at, vec2(-330.0, 0.0));
+    c.keep(Tag::NestDots, flow.stage == Stage::Shift);
+    for k in 0..NESTS {
+        let n = sim.nests.get(k).filter(|n| !n.lone());
+        c.keep(Tag::NestDot(k), n.is_some());
+        if let Some(n) = n {
+            c.icon(Tag::NestDot(k), n.kind.icon(), if n.pure.is_some() { GRACE } else { COLD });
+        }
+    }
+    for k in 0..crate::sim::shift::SPARES as usize {
+        let left = sim.shift.as_ref().map_or(0, |s| s.spares as usize);
+        c.keep(Tag::Spare(k), sim.shift.is_some());
+        c.icon(Tag::Spare(k), Icon::Spare, if k < left { BONE } else { COLD.with_alpha(0.25) });
+    }
     let n = here(sim, p);
     c.keep(Tag::NestBox, n.is_some());
     if let Some(n) = n {
@@ -1246,7 +1275,7 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
 
 /// Quanti giri di orizzonte stanno nel nastro.
 const SPAN: f32 = 0.42;
-const TAPE: f32 = 330.0;
+const TAPE: f32 = 480.0;
 
 /// Di quanto girarsi per guardare un punto, in radianti, positivo a destra.
 fn off(p: &Player, look: &Look, at: Vec3) -> f32 {
@@ -1264,8 +1293,8 @@ fn compass(c: &mut Canvas, all: &[Place], p: &Player, look: &Look, opts: &Opts, 
     for k in 0..4 {
         let a = crate::sim::wrap(look.yaw - k as f32 * PI * 0.5);
         let x = put(a);
-        c.show(Tag::Point(k), (18.0..TAPE - 24.0).contains(&x));
-        c.node(Tag::Point(k), |n| n.left = px(x - 3.5));
+        c.show(Tag::Point(k), (26.0..TAPE - 34.0).contains(&x));
+        c.node(Tag::Point(k), |n| n.left = px(x - 5.0));
     }
     let mut near: Option<(f32, String)> = None;
     let seen: Vec<&Place> = all.iter().filter(|q| q.at.distance(p.pos) < q.seen).take(MARKS).collect();
@@ -1278,11 +1307,11 @@ fn compass(c: &mut Canvas, all: &[Place], p: &Player, look: &Look, opts: &Opts, 
         c.show(Tag::Mark(k), far > q.near);
         let a = off(p, look, q.at);
         // chi è fuori dal nastro resta appoggiato al bordo dalla parte giusta
-        let x = put(a).clamp(20.0, TAPE - 20.0);
+        let x = put(a).clamp(28.0, TAPE - 28.0);
         let edge = put(a) != x;
         c.node(Tag::Mark(k), |n| {
-            let s = if edge { 12.0 } else { 17.0 };
-            (n.left, n.top, n.width, n.height) = (px(x - s * 0.5), px(if edge { 5.0 } else { 2.0 }), px(s), px(s));
+            let s = if edge { 18.0 } else { 24.0 };
+            (n.left, n.top, n.width, n.height) = (px(x - s * 0.5), px(if edge { 7.0 } else { 4.0 }), px(s), px(s));
         });
         c.icon(Tag::Mark(k), q.icon, if edge { q.color.with_alpha(0.75) } else { q.color });
         if far > q.near && a.abs() < 0.16 && near.as_ref().is_none_or(|n| a.abs() < n.0) {
@@ -1299,7 +1328,7 @@ fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform,
     let tan = cam.clip_from_view().y_axis.y.recip();
     let mut taken: Vec<Vec2> = vec![];
     // durante un lancio i segni lasciano libero il mirino e ciò che ci sta sotto
-    let clear = if p.halo.open.is_some() { 130.0 } else { 46.0 };
+    let clear = if p.halo.open.is_some() { 150.0 } else { 74.0 };
     let mut all = all.iter().filter(|q| !off && !q.done);
     for k in 0..PINS {
         let spot = all.find_map(|q| {
@@ -1310,10 +1339,10 @@ fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform,
             let high = if q.near > 6.0 { 5.0 } else { 2.0 };
             let v = at.rotation.inverse() * (q.at + Vec3::Y * high - at.translation);
             let s = vec2(v.x, -v.y) / (-v.z).max(0.1) / tan * half.y;
-            let s = vec2(s.x, s.y.clamp(-half.y + 110.0, half.y - 130.0));
+            let s = vec2(s.x, s.y.clamp(-half.y + 150.0, half.y - 160.0));
             // non sopra la bussola, non sopra il mirino
             let open = v.z < 0.0 && s.x.abs() < half.x - 80.0 && s.length() > clear;
-            (open && taken.iter().all(|t| (t.x - s.x).abs() > 54.0 || (t.y - s.y).abs() > 40.0)).then_some((q, s, far))
+            (open && taken.iter().all(|t| (t.x - s.x).abs() > 66.0 || (t.y - s.y).abs() > 50.0)).then_some((q, s, far))
         });
         c.show(Tag::Pin(k), spot.is_some());
         let Some((q, s, far)) = spot else { continue };
@@ -1321,7 +1350,7 @@ fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform,
         let dim = if far > 90.0 { 0.65 } else { 1.0 };
         c.icon(Tag::PinIcon(k), q.icon, q.color.with_alpha(dim));
         c.say(Tag::PinText(k), format!("{far:.0} m"), q.color.with_alpha(dim));
-        c.node(Tag::Pin(k), |n| (n.left, n.top) = (px(half.x + s.x - 40.0), px(half.y + s.y - 18.0)));
+        c.node(Tag::Pin(k), |n| (n.left, n.top) = (px(half.x + s.x - 40.0), px(half.y + s.y - 24.0)));
     }
 }
 
@@ -1604,7 +1633,7 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
     let Some(s) = &sim.shift else { return };
     let pct = |at: Vec3| chart::spot(vec2(at.x, at.z)) * 100.0;
     c.say(Tag::MapTitle, format!("Zona {:04}", s.zone.seed % 10_000), BONE);
-    let task = format!("{told}. Nidi puliti: {} di {GOAL}. {}", sim.cleansed(), supply(sim).0);
+    let task = format!("{told}. Nidi puliti: {} di {GOAL}", sim.cleansed());
     c.say(Tag::MapTask, task, LAMP);
     for k in 0..crate::sim::shift::SPARES as usize {
         c.icon(Tag::MapSpare(k), Icon::Spare, if k < s.spares as usize { BONE } else { COLD.with_alpha(0.30) });

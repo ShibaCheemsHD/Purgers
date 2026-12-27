@@ -65,15 +65,17 @@ fn paint(c: Color, w: f32) -> Vec4 {
 #[derive(Clone, Copy)]
 enum Form {
     Plate,
-    Furnace,
+    Quills,
     Halo,
-    Bar = 4,
+    Tubes,
+    Bar,
     Edges,
     Compass,
     Sign,
     Socket,
     Arc,
-    Rod = 11,
+    Sight,
+    Rod,
     Sash,
     Figure,
     Print,
@@ -132,8 +134,19 @@ impl Panel {
         (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);
         p
     }
-    pub fn furnace() -> Panel {
-        Panel::of(Form::Furnace, Color::srgb(0.62, 0.58, 0.50), 1.0, LAMP)
+    /// La vita: un'ala chiusa di dieci penne, che cadono dalla punta.
+    pub fn quills() -> Panel {
+        Panel::of(Form::Quills, BONE, 1.0, LAMP).level(1.0)
+    }
+    /// La Grazia: una fila dritta di `n` tubi al neon.
+    pub fn tubes(n: usize) -> Panel {
+        let mut p = Panel::of(Form::Tubes, IRON, 1.0, GRACE);
+        p.more.x = n as f32;
+        p
+    }
+    /// Due archi attorno al mirino: a sinistra la vita, a destra i colpi.
+    pub fn sight() -> Panel {
+        Panel::of(Form::Sight, BONE, 0.0, LAMP)
     }
     pub fn halo(glow: Color) -> Panel {
         Panel::of(Form::Halo, Color::srgb(0.14, 0.15, 0.14), 1.0, glow)

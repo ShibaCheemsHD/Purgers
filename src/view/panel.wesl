@@ -28,9 +28,9 @@ const CINGHIA: vec4<f32> = vec4<f32>(622.0, 748.0, 664.0, 184.0);
 const TARGA: vec4<f32> = vec4<f32>(828.0, 0.0, 664.0, 464.0);
 const CARTELLINO: vec4<f32> = vec4<f32>(0.0, 748.0, 302.0, 344.0);
 const FASCIA: vec4<f32> = vec4<f32>(0.0, 1096.0, 904.0, 172.0);
-const SPORTELLO: vec4<f32> = vec4<f32>(1496.0, 0.0, 324.0, 444.0);
 const SEDE: vec4<f32> = vec4<f32>(394.0, 748.0, 224.0, 224.0);
-const CANNA: vec4<f32> = vec4<f32>(306.0, 748.0, 84.0, 254.0);
+// la prima delle quattro penne in fila, che le mette lì `tools/penne.py`
+const PENNA: vec4<f32> = vec4<f32>(832.0, 468.0, 56.0, 160.0);
 const STECCA: vec4<f32> = vec4<f32>(0.0, 1384.0, 1004.0, 84.0);
 const ROTAIA: vec4<f32> = vec4<f32>(0.0, 1272.0, 1224.0, 108.0);
 
@@ -153,6 +153,19 @@ fn socket(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     return over(out, vec4<f32>(col, smoothstep(1.0, 1.0 - edge, l)));
 }
 
+// ---- la Grazia: more.x tubi in fila, dial.y quanti accesi, dial.z quanto costa il miracolo scelto
+fn tubes(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let n = panel.more.x;
+    let wide = size / u - vec2<f32>(8.0);
+    let t = (p.x / u - 4.0) / wide.x * n;
+    let k = clamp(floor(t), 0.0, n - 1.0);
+    let full = panel.dial.y * n;
+    var lit = step(k + 0.5, full);
+    // ciò che si spenderebbe lampeggia
+    lit *= 1.0 - 0.6 * step(full - panel.dial.z * n, k + 0.5) * step(0.001, panel.dial.z) * (0.5 + 0.5 * sin(globals.time * 9.0));
+    return tube((t - k - 0.5) * wide.x / n, (p.y - size.y * 0.5) / u, wide.x / n, wide.y * 0.5, lit, u);
+}
+
 // ---- i tubi al neon dell'aureola: `x` lungo l'arco e `y` di traverso, in unità; `on_` acceso o no
 fn tube(x: f32, y: f32, long: f32, wide: f32, lit: f32, u: f32) -> vec4<f32> {
     let gap = 1.6;
@@ -183,37 +196,62 @@ fn arc(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     return tube((t - k - 0.5) * long, r - l, long, 6.5, lit, u);
 }
 
-// ---- lo sportello della fornace: a sesto acuto, con la grata; il fuoco arriva fin dove arriva la vita
-fn ogive(p: vec2<f32>, w: f32, low: f32, spring: f32) -> f32 {
-    let arc = length(vec2<f32>(abs(p.x) + w * 0.6, p.y - spring)) - w * 1.6;
-    return max(select(abs(p.x) - w, arc, p.y < spring), p.y - low);
+// ---- la vita: un'ala chiusa di dieci penne, dieci punti l'una. dial.y quanta ne resta, dial.z com'era un attimo fa,
+// more.x secondi dall'ultima ferita, more.y quanto è bassa
+const QUILLS: i32 = 10;
+fn quills(p: vec2<f32>, u: f32) -> vec4<f32> {
+    var out = vec4<f32>(0.0);
+    // la più vicina alla spalla sta sopra a tutte
+    for (var i = QUILLS - 1; i >= 0; i--) {
+        let t = f32(i) / f32(QUILLS - 1);
+        let have = clamp(panel.dial.y * f32(QUILLS) - f32(i), 0.0, 1.0);
+        let had = clamp(panel.dial.z * f32(QUILLS) - f32(i), 0.0, 1.0);
+        let long = 74.0 + 14.0 * t;
+        let wide = 34.0 - 6.0 * t;
+        let root = vec2<f32>(4.0 + t * 236.0, 14.0 + 6.0 * t);
+        let a = radians(103.0 - 9.0 * t);
+        let which = vec4<f32>(PENNA.x + f32(i % 4) * PENNA.z, PENNA.yzw);
+        // sotto c'è l'ombra di quella che manca
+        for (var k = 0; k < 2; k++) {
+            let fall = k == 1;
+            if fall && had - have < 0.02 { continue; }
+            // quella persa si stacca, gira e cade come brace
+            let s = select(0.0, panel.more.x, fall);
+            let b = a + s * (1.6 + 0.5 * hash(vec2<f32>(f32(i), 7.0)));
+            let q = p / u - root - vec2<f32>(16.0 * s, 95.0 * s * s);
+            let along = dot(q, vec2<f32>(sin(b), -cos(b))) / long;
+            let across = dot(q, vec2<f32>(cos(b), sin(b))) / wide + 0.5;
+            if along <= 0.0 || along >= 1.0 || across <= 0.0 || across >= 1.0 { continue; }
+            let c = take(which, vec2<f32>(across, 1.0 - along) * PENNA.zw);
+            // la vita entra dal calamo, che da solo si vede poco
+            let lit = select(step(along, 0.12 + 0.88 * have) * step(0.001, have), 1.0, fall);
+            let pulse = 0.75 + 0.25 * sin(globals.time * 7.0);
+            let alive = mix(panel.base.rgb, vec3<f32>(1.0, 0.075, 0.03) * pulse, panel.more.y);
+            let ink = mix(vec3<f32>(0.022, 0.024, 0.021), select(alive, vec3<f32>(1.0, 0.22, 0.04), fall), lit);
+            out = over(out, vec4<f32>(mix(INK, ink, c.r), c.a * select(mix(0.72, 1.0, lit), max(1.0 - s * 1.7, 0.0), fall)));
+        }
+    }
+    return out;
 }
-fn furnace(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    // in centesimi di unità del pezzo: la luce dello sportello va da 208 in basso alla punta a 55
-    let q = p / size * SPORTELLO.zw * 0.5 - vec2<f32>(81.0, 0.0);
-    let low = 208.0;
-    let top = 60.0;
-    let hole = ogive(q, 52.0, low, 121.0);
-    let life = panel.dial.y;
-    let t = globals.time;
-    let h = (low - q.y) / (low - top);
-    let lick = soft(vec2<f32>(q.x / 15.0, q.y / 28.0 + t * 2.6)) * 0.62 + soft(vec2<f32>(q.x / 7.0 + 9.0, q.y / 15.0 + t * 4.4)) * 0.38;
-    let reach = life * 1.04 + (lick - 0.55) * 0.42 * smoothstep(0.0, 0.25, life);
-    // tre tinte piatte e una bianca, come una fiamma dipinta
-    let d = reach - h;
-    let w = 0.018;
-    var fire = vec3<f32>(0.012, 0.004, 0.003);
-    // la vita persa da poco resta un attimo come brace
-    fire = mix(fire, vec3<f32>(0.40, 0.05, 0.03), step(h, panel.dial.z) * step(reach, h) * 0.6);
-    fire = mix(fire, vec3<f32>(0.46, 0.022, 0.003), smoothstep(-w, w, d));
-    fire = mix(fire, vec3<f32>(0.90, 0.14, 0.008), smoothstep(-w, w, d - 0.13 - 0.10 * lick));
-    fire = mix(fire, vec3<f32>(1.0, 0.42, 0.03), smoothstep(-w, w, d - 0.34 - 0.20 * lick));
-    fire = mix(fire, vec3<f32>(1.0, 0.86, 0.46), smoothstep(-w, w, d - 0.62 - 0.30 * lick));
-    fire *= mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.40, 0.35), smoothstep(0.4, 0.15, life));
-    fire += panel.more.x * vec3<f32>(0.6, 0.55, 0.45);
-    let c = take(SPORTELLO, p / size * SPORTELLO.zw);
-    return over(vec4<f32>(fire, step(hole, 0.0)), c);
+
+// ---- due archi attorno al mirino, che si vedono quando cambiano: a sinistra la vita (dial.z, visibile more.y), a destra
+// i colpi o la ricarica (dial.y, visibile more.x)
+fn sight(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
+    let q = (p - size * 0.5) / u;
+    let r = size.x / u * 0.5 - 5.0;
+    let right = q.x > 0.0;
+    let half = radians(38.0);
+    // da sotto in su
+    let a = atan2(-q.y, abs(q.x));
+    let body = max(abs(length(q) - r) - 2.4, (abs(a) - half) * r);
+    let v = select(panel.dial.z, panel.dial.y, right);
+    let c = select(panel.base.rgb, panel.glow.rgb, right);
+    let full = on(((a + half) / (2.0 * half) - v) * 2.0 * half * r * u);
+    let see = select(panel.more.y, panel.more.x, right);
+    let ink = vec4<f32>(INK, on((body - 1.6) * u) * 0.75 * see);
+    return over(ink, vec4<f32>(mix(vec3<f32>(0.03), c, full), on(body * u) * see * mix(0.6, 1.0, full)));
 }
+
 
 // ---- l'aureola della Grazia: gira in senso orario da in alto. dial.z = quanta ne serve per ciò che si sta scegliendo
 fn halo(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
@@ -373,14 +411,16 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     var out = vec4<f32>(0.0);
     switch kind {
         case 0: { out = hide(p, size, u); }
-        case 1: { out = furnace(p, size, u); }
+        case 1: { out = quills(p, u); }
         case 2: { out = halo(p, size, u); }
+        case 3: { out = tubes(p, size, u); }
         case 4: { out = bar(p, size, u); }
         case 5: { out = edges(p, size, u); }
         case 6: { out = compass(p, size, u); }
         case 7: { out = sign(p, size, u); }
         case 8: { out = socket(p, size, u); }
         case 9: { out = arc(p, size, u); }
+        case 10: { out = sight(p, size, u); }
         case 11: { out = slice(STECCA, p, size, STECCA.w / size.y, vec2<f32>(90.0, 40.0), vec2<f32>(90.0, 40.0)); }
         case 12: { out = sash(p, size, panel.dial.y); }
         case 13: { out = figure(p, size); }
