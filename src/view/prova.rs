@@ -10,7 +10,7 @@ use crate::sim::otre::Act;
 use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
 use crate::sim::voxel::{hash3, mat};
-use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
+use crate::sim::{Arm, BLAST, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
@@ -27,8 +27,9 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 17] = [
+const GAME: [&str; 18] = [
     "ali",
+    "schianti",
     "confine",
     "biomi",
     "arredi",
@@ -1262,6 +1263,75 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
         }
+        "schianti" => {
+            use crate::sim::flora::Kind;
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            // `--nido 0`: un albero cade fra gli altri. 1: cade su una casa
+            static PICK: std::sync::OnceLock<(Vec3, Vec3, Vec3)> = std::sync::OnceLock::new();
+            if f < 280 {
+                return;
+            }
+            let (at, dir, eye) = *PICK.get_or_init(|| {
+                let tree = |k: Kind| matches!(k, Kind::Beech | Kind::Fir | Kind::Oak | Kind::Rust);
+                let plan = zone.plan();
+                let inside = plan.items.iter().filter(|i| gloom::depth(i.at) < -80.0);
+                let spots: Vec<(Vec2, Vec2)> = if nest() == 0 {
+                    let near = |p: Vec2| plan.items.iter().filter(move |i| tree(i.kind) && (3.5..7.0).contains(&i.at.distance(p)));
+                    inside.filter(|i| i.kind == Kind::Beech).filter_map(|i| near(i.at).next().map(|n| (i.at, (n.at - i.at).normalize()))).take(150).collect()
+                } else {
+                    let homes = inside.filter(|i| matches!(i.kind, Kind::Farm | Kind::House(_)));
+                    homes.flat_map(|i| [1.0, -1.0].map(|s| {
+                        let d = Vec2::from_angle(-i.turn).rotate(Vec2::Y * s);
+                        (i.at + d * (i.kind.plot().1 * 0.5 + 3.0), -d)
+                    })).take(80).collect()
+                };
+                let mut best = (f32::MIN, (Vec3::ZERO, Vec3::X, Vec3::ZERO));
+                for (p, d) in spots {
+                    let (at, dir) = (v.sim.soil.on(vec3(p.x, 0.0, p.y)), vec3(d.x, 0.0, d.y));
+                    for k in 0..24 {
+                        let away = Quat::from_rotation_y(k as f32 * 0.262) * dir;
+                        let eye = v.sim.soil.on(at + dir * 3.5 + away * 13.0) + Vec3::Y * 2.4;
+                        // quanto si vede: il piede, il tronco, dove arriva, e da quanto vicino comincia il primo ostacolo
+                        let look = [at + Vec3::Y, at + Vec3::Y * 4.0, at + Vec3::Y * 7.0, at + dir * 4.0 + Vec3::Y * 2.0, at + dir * 7.0 + Vec3::Y];
+                        let seen = look.map(|q| {
+                            let far = q.distance(eye) - 1.4;
+                            (v.sim.raycast(eye, (q - eye).normalize(), far).0 / far).powi(2)
+                        });
+                        let score = seen.iter().sum::<f32>() - away.dot(dir).abs() * 1.2;
+                        if score > best.0 {
+                            best = (score, (at, dir, eye));
+                        }
+                    }
+                }
+                println!("SCHIANTO visibile {:.2} a {}", best.0, best.1.0);
+                best.1
+            });
+            if f == 280 && nest() == 1 {
+                v.sim.add(at - Vec3::Y * 0.3, 0.4, Kind::Beech.grid(1));
+            }
+            l.fixed = still(eye, at + dir * 3.0 + Vec3::Y * 3.2, 1.1);
+            if f <= 296 {
+                let p = &mut v.sim.players[0];
+                let q = eye.lerp(at, -0.4);
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                p.pos = v.sim.soil.on(p.pos);
+            }
+            l.cmd = Input::default();
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if f >= 320 && f % 4 == 0 && f < 420 {
+                let foot = |b: &crate::sim::Body| b.pose.translation.with_y(0.0).distance(at.with_y(0.0));
+                let w = (0..v.sim.props.len()).min_by(|a, b| foot(&v.sim.props[*a].body).total_cmp(&foot(&v.sim.props[*b].body))).unwrap();
+                let up = v.sim.props[w].body.grid.count > 4000;
+                for s in [-0.35, 0.0, 0.35] {
+                    if up {
+                        v.sim.strike(w, at + Vec3::Y * 0.8 + dir.cross(Vec3::Y) * s, dir, &BLAST);
+                    }
+                }
+            }
+        }
         "avamposti" => {
             let k = (f.saturating_sub(301) / 12) as usize;
             v.sim.players[0].hp = 100.0;
@@ -1930,6 +2000,33 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 s.strike(10, vec3(0.7, 1.5, -8.62), Vec3::NEG_Z, &SLUG);
                 s.strike(13, vec3(13.2, 0.8, -8.36), Vec3::NEG_Z, &SLUG);
             }
+        }
+        // la stessa roccia su cinque materie, poi tre travi di spessore diverso su uno spigolo
+        "materie" => {
+            use crate::sim::crash;
+            if f == 1 {
+                v.sim.players[0].pos = vec3(0.0, 0.0, 14.0);
+                for (k, m) in [mat::GLASS, mat::PLASTER, mat::WOOD_X, mat::CONCRETE, mat::IRON].into_iter().enumerate() {
+                    let x = -6.4 + 3.2 * k as f32;
+                    v.sim.add(vec3(x - 1.1, 0.0, -13.0), 0.0, crash::table(m));
+                }
+                for k in 0..3 {
+                    v.sim.add(vec3(-5.2 + 5.0 * k as f32, 0.0, -31.0), 0.0, crash::block(mat::CONCRETE, vec3(0.4, 1.0, 2.0)));
+                }
+            }
+            for k in 0..5 {
+                if f == 30 + 40 * k {
+                    let at = vec3(-6.4 + 3.2 * k as f32, 5.0, -12.2);
+                    v.sim.release(crash::block(mat::ROCK, Vec3::splat(0.6)), at, vec3(0.5, 0.0, 0.3));
+                }
+            }
+            if f == 290 {
+                for (k, t) in [0.16, 0.32, 0.64].into_iter().enumerate() {
+                    v.sim.release(crash::block(mat::WOOD_X, vec3(4.0, t, t)), vec3(-5.0 + 5.0 * k as f32, 4.2 + t * 0.5, -30.0), Vec3::ZERO);
+                }
+            }
+            let (eye, to) = if f < 270 { (vec3(0.0, 3.4, -2.6), vec3(0.0, 1.0, -12.2)) } else { (vec3(0.0, 3.0, -20.6), vec3(0.0, 1.4, -30.0)) };
+            l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 0.95));
         }
         "sabbia" => {
             // cassa sfondata e campione scavato, due secondi dopo

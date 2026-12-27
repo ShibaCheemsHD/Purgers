@@ -1,4 +1,5 @@
 use super::*;
+use bevy::math::IVec3;
 
 fn idle() -> Input {
     Input { ray_d: Vec3::NEG_Z, ..Default::default() }
@@ -4823,6 +4824,11 @@ fn si_spezza_secondo_spessore_e_materia() {
     println!("TRAVE si spezza da (m): legno {wood:?}, roccia {stone:?}, ferro {iron:?}, osso {bone:?}");
     assert!(wood[0] < wood[2] && wood[0] <= wood[1] && wood[1] <= wood[2], "il ramo grosso regge di più");
     assert!(stone[1] < wood[1] && iron.iter().all(|h| *h > 50.0), "la roccia è fragile, il ferro no");
+    // la stessa caduta finisce sempre allo stesso modo, anche se tocca terra a metà di un passo
+    for (t, pieces) in [(0.16, 2), (0.32, 2), (0.64, 1)] {
+        let all: Vec<usize> = (0..8).map(|k| beam(mat::WOOD_X, t, 3.0 + k as f32 * 0.05)).collect();
+        assert!(all.iter().all(|n| *n == pieces), "trave da {t}: {all:?}");
+    }
 }
 
 /// Mezza tonnellata di roccia cade da quattro metri: chi la riceve si rompe secondo la sua materia.

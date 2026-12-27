@@ -4,7 +4,7 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
 pub mod bot;
-mod crash;
+pub mod crash;
 pub mod deck;
 pub mod depot;
 pub mod flayed;
@@ -45,7 +45,7 @@ pub mod voxel;
 #[cfg(test)]
 mod tests;
 
-use bevy::math::{IVec3, Vec2, Vec3, vec3};
+use bevy::math::{Vec2, Vec3, vec3};
 use flayed::{Flayed, SIZE};
 use flea::Flea;
 use hoarder::Hoarder;
@@ -442,6 +442,10 @@ pub struct Chunk {
     /// Ha foglie, e quando gliene sono state strappate l'ultima volta.
     leafy: bool,
     plucked: f32,
+    /// Frenato a un passo dal muro (`brake`): come andava, come va, e da quando. La botta vera arriva dopo.
+    held: Option<(Vec3, Vec3, f32)>,
+    /// Fino a quando non conta altre botte: quella appena presa si smaltisce in più passi.
+    numb: f32,
     /// Materia più presente: decide suono, attrito e come si spezza.
     main: u8,
     splits: u8,
@@ -1176,7 +1180,7 @@ impl World {
         self.ids += 1;
         let tips = gore::tips(&grid, main);
         let body = Body::new(self.ids, grid, pose);
-        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, main, splits, age: 0.0, tips, rest: 0.0 });
+        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, main, splits, age: 0.0, tips, rest: 0.0 });
         self.ids
     }
 
@@ -1205,7 +1209,7 @@ impl World {
     /// Un pezzo tanto veloce da saltare un muro in un passo solo perde la spinta che ce lo porterebbe dentro.
     /// Contro il terreno non serve: chi ci finisce sotto lo riporta su `settle_chunks`.
     fn brake(&mut self) {
-        for c in &self.chunks {
+        for c in &mut self.chunks {
             let b = &self.phys.bodies[c.rb];
             let (o, v) = (b.center_of_mass(), b.linvel());
             let far = v.length() * DT;
@@ -1225,7 +1229,9 @@ impl World {
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((t, n)) = hit {
                 let into = v.dot(n).min(0.0);
-                self.phys.bodies[c.rb].set_linvel(v - n * into * (1.0 - t / far), true);
+                let slow = v - n * into * (1.0 - t / far);
+                self.phys.bodies[c.rb].set_linvel(slow, true);
+                c.held = Some((c.held.map_or(v, |h| h.0), slow, c.age));
             }
         }
     }
@@ -1248,11 +1254,19 @@ impl World {
             c.body.pose = *b.position();
             c.age += DT;
             let v = b.linvel();
+            // appena frenato e non ancora arrivato: la botta è rimandata, non sparita
+            if let Some((full, slow, since)) = c.held {
+                if c.age < since + 3.5 * DT && (v - slow).length() < 1.0 {
+                    (c.vel, c.spin) = (full, b.angvel());
+                    continue;
+                }
+                c.held = None;
+            }
             let jerk = (v - c.vel).length();
             let was = (std::mem::replace(&mut c.vel, v), std::mem::replace(&mut c.spin, b.angvel()));
             // un tronco lungo può battere una punta e girare, senza che il suo mezzo se ne accorga
             let swing = (b.angvel() - was.1).length() * c.body.grid.dims.max_element() as f32 * c.body.grid.size * 0.3;
-            let hard = c.tips.is_empty() && c.age > 0.05 && jerk.max(swing) > 1.5;
+            let hard = c.tips.is_empty() && c.age > c.numb.max(0.05) && jerk.max(swing) > 1.5;
             if hard && !b.colliders().is_empty() {
                 let (id, weight) = (c.body.id, b.mass());
                 knocks.push(crash::Knock { id, vel: was.0, spin: was.1, jerk: jerk.max(swing), weight });
