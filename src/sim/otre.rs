@@ -622,9 +622,15 @@ impl World {
             self.due.push((p, i < big, mind.clone()));
         }
     }
+    /// Chi sta per comparire: dove, e se è uno grosso.
+    pub fn coming(&self) -> impl Iterator<Item = (Vec3, bool)> {
+        self.due.iter().map(|d| (d.0, d.1))
+    }
     /// Uno nuovo in `at`, con in testa `mind`.
     fn join(&mut self, at: Vec3, big: bool, mind: Mind) {
         let d = self.players[0].pos - at;
+        // chi è in marcia guarda dove va: da lontano si vedeva già così
+        let d = mind.bound().map_or(d, |to| to - at);
         let yaw = (-d.x).atan2(-d.z);
         if big {
             self.spawn_flayed(at, yaw, Mode::Fight);

@@ -1,4 +1,5 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
+mod afar;
 mod angel;
 mod bench;
 mod burst;
@@ -90,6 +91,8 @@ pub struct View {
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
     ground: Option<Vec<Option<Mesh>>>,
+    /// Il paesaggio lontano, già fuso.
+    afar: afar::Afar,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
@@ -147,9 +150,10 @@ pub fn lit() -> RenderLayers {
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
-/// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano.
+/// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano. Il sesto è
+/// per il paesaggio lontano: tinte piatte.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -266,6 +270,7 @@ impl Plugin for ViewPlugin {
             hidden: false,
             fresh: vec![],
             ground: None,
+            afar: default(),
             dirt: None,
         })
         .insert_resource(Flow::new(prova::running(), prova::old()))
@@ -325,6 +330,7 @@ impl Plugin for ViewPlugin {
         )
         .init_resource::<tier::Rows>()
         .init_resource::<tier::Trial>()
+        .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
         .add_plugins((pace::plugin, day::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
@@ -336,7 +342,7 @@ impl Plugin for ViewPlugin {
                 plunge,
                 (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
-                sync,
+                (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail).chain(),
@@ -378,7 +384,7 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin));
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin));
     let cam = cmd
         .spawn((
             Cam,
@@ -694,11 +700,16 @@ fn camera(
     }
 }
 
-/// Oltre questi metri la nebbia ha già coperto tutto. Le cose piccole spariscono prima.
-const SIGHT: f32 = 170.0;
-/// Fin dove si vede una cosa di raggio `r`: un albero si perde nella nebbia prima di una chiesa.
+/// Più in là di così non c'è più mappa.
+const SIGHT: f32 = 700.0;
+/// Fin dove si vede una cosa di raggio `r`: quando sarebbe un paio di punti sullo schermo sparisce. Le strutture intatte
+/// smettono prima, dove comincia il paesaggio di `afar.rs`.
 fn sight(r: f32) -> f32 {
-    SIGHT.min(35.0 + r * 90.0).min(80.0 + r * 9.0)
+    SIGHT.min(35.0 + r * 90.0)
+}
+/// I nemici si vedono sempre da più lontano: sono la cosa da non perdere d'occhio.
+fn spotted(r: f32) -> f32 {
+    sight(r).max(320.0)
 }
 
 /// Ciò che si disegna solo entro questi metri.
@@ -731,6 +742,7 @@ fn sync(
     look: Res<Look>,
     opts: Res<Opts>,
     rows: Res<tier::Rows>,
+    split: Res<afar::Split>,
     mut pace: ResMut<pace::Pace>,
 ) {
     if pace.stop.1 {
@@ -754,7 +766,7 @@ fn sync(
         let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
         let d = b.pose.translation.distance(eye) - r;
         let far = sight(r) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
-        if d < far || b.grid.twin().is_none() {
+        if b.grid.twin().is_none() || d < far && split.real(b.pose.translation) {
             stage.push(b);
         }
     }
@@ -790,7 +802,7 @@ fn sync(
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
-            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > sight(r) + r;
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > if s.foe { spotted(r) } else { sight(r) } + r;
             seen.set_if_neq(if far || view.hidden && s.foe { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;

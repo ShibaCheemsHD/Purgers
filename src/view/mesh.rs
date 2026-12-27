@@ -1144,7 +1144,7 @@ fn id(m: u8) -> f32 {
 }
 /// La stessa superficie in 32 byte per vertice invece di 56, pronta per la scheda video. I punti restano interi:
 /// arrotondarli aprirebbe fessure tra un blocco e l'altro.
-fn pressed(mut m: Mesh) -> Mesh {
+pub fn pressed(mut m: Mesh) -> Mesh {
     use bevy::mesh::{VertexAttributeValues as Values, VertexFormat};
     let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     let half = |x: f32| (x.clamp(0.0, 1.0) * 65535.0).round() as u16;
@@ -1224,6 +1224,14 @@ impl Buf {
         self.col.push([a, b, c, occl]);
         self.uv.push(w);
         self.torn.push([torn, pack(n, THICK)]);
+    }
+    /// Un vertice con i materiali già scritti, preso da un'altra superficie.
+    pub fn like(&mut self, p: Vec3, n: Vec3, col: [f32; 4]) {
+        self.pos.push(p.to_array());
+        self.nor.push(n.to_array());
+        self.col.push(col);
+        self.uv.push([0.0; 2]);
+        self.torn.push([0.0, pack(n, THICK)]);
     }
     /// Il vertice `i` andrebbe bene anche qui? Stesso punto, cambiano solo luce e materiali.
     fn is(&self, i: u32, n: Vec3, m: [u8; 3]) -> bool {

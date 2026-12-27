@@ -7,6 +7,7 @@ use super::{Cam, Look, Mats, View, mesh};
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::light::NotShadowCaster;
 use bevy::post_process::bloom::Bloom;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
@@ -592,6 +593,8 @@ pub struct Nib(pub Handle<Ink>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
 const REACH: f32 = 48.0;
+/// Attorno ai nemici arriva più lontano: è ciò che li stacca dallo sfondo.
+const REACH_FOE: f32 = 130.0;
 
 /// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
 #[allow(clippy::type_complexity)]
@@ -603,16 +606,18 @@ pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>, Option<&MeshTag>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line, rough) in &new {
+    for (e, mesh, line, rough, tag) in &new {
         let mesh = rough.map_or(mesh, |r| &r.0);
         if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
         } else {
-            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, super::within(REACH), ChildOf(e))).id();
+            let tag = tag.map_or(0, |t| t.value);
+            let far = super::within(if tag == 1 { REACH_FOE } else { REACH });
+            let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), MeshTag::new(tag), NotShadowCaster, show, far, ChildOf(e))).id();
             cmd.entity(e).insert(Line(l));
         }
     }
@@ -735,6 +740,13 @@ pub fn wear(
     }
     if let Some(mut m) = skins.get_mut(&mats.0) {
         m.extension.wear(style.0, s.mood, None);
+    }
+    if let Some(mut m) = skins.get_mut(&mats.5) {
+        m.extension.wear(style.0, s.mood, None);
+        if style.0 == INKED {
+            // laggiù la carne è solo quella dei nidi
+            m.extension.dim();
+        }
     }
     if let Some(mut m) = skins.get_mut(&mats.4) {
         m.extension.wear(style.0, s.mood, None);

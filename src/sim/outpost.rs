@@ -83,6 +83,10 @@ impl Spot {
             _ => 0,
         }
     }
+    /// Quanto davanti al posto stanno le guardie.
+    pub fn front(self) -> f32 {
+        if self == Spot::Gorge { 7.0 } else { 3.0 }
+    }
     /// Chi ci sta di guardia: scorticati, pulci, rigattieri.
     pub fn guards(self, k: usize) -> (usize, usize, usize) {
         match self {
