@@ -343,6 +343,57 @@ fn vertex(packed: Vertex) -> VertexOutput {
     return out;
 }
 
+// Quanto si vede ancora di una trama che si ripete `f` volte al metro, se un punto dello schermo copre `foot` metri.
+fn kept(f: f32, foot: f32) -> f32 { return 1.0 - smoothstep(0.25, 0.9, f * foot); }
+// Altezza dell'erba corta: ciuffi, steli stesi dal vento, fili.
+fn sward(q: vec2<f32>, foot: f32) -> f32 {
+    // steli: creste sottili, piegate in due versi che si incrociano
+    let one = vec2<f32>(q.x * 0.92 + q.y * 0.40, q.y * 0.92 - q.x * 0.40) + noise(q * 3.0) * 0.25;
+    let two = vec2<f32>(q.x * 0.80 - q.y * 0.60, q.y * 0.80 + q.x * 0.60);
+    let a = 1.0 - abs(noise(vec2<f32>(one.x * 26.0, one.y * 11.0)) * 2.0 - 1.0);
+    let b = 1.0 - abs(noise(vec2<f32>(two.x * 31.0, two.y * 13.0) + 40.0) * 2.0 - 1.0);
+    let blade = max(a, b);
+    return 0.5 + (noise(q * 1.7 + 5.0) - 0.5) * 0.6 * kept(1.7, foot)
+        + (noise(q * 6.0 + 12.0) - 0.5) * 0.6 * kept(6.0, foot)
+        // ciuffi interi, che si leggono anche quando gli steli non si vedono più
+        + (0.5 - abs(noise(vec2<f32>(one.x * 8.5, one.y * 5.5) + 9.0) * 2.0 - 1.0)) * 0.45 * kept(9.0, foot)
+        + (blade * blade - 0.55) * 0.75 * kept(20.0, foot);
+}
+struct Turf { color: vec3<f32>, push: vec3<f32> }
+// Il prato vero: erba verde, erba secca e terra nuda a chiazze di ogni misura. Le trame svaniscono quando diventano più
+// fini di un punto, non a una distanza fissa, così il prato resta un prato fino in fondo e non sfarfalla.
+fn turf(world: vec3<f32>, lush: f32) -> Turf {
+    let q = world.xz;
+    let off = view.world_position - world;
+    let away = length(off);
+    let foot = away * 0.0011 / clamp(abs(off.y) / max(away, 0.01), 0.12, 1.0);
+    let wide = noise(q * 0.021 + 40.0) * 0.45 + noise(q * 0.083 + 3.0) * 0.35 + noise(q * 0.37 + 14.0) * 0.20;
+    let ragged = (noise(q * 2.3 + 9.0) - 0.5) * 0.22 * kept(2.3, foot) + (noise(q * 7.0) - 0.5) * 0.16 * kept(7.0, foot);
+    let dry = smoothstep(0.36, 0.62, wide + ragged - lush * 0.10);
+    let worn = smoothstep(0.56, 0.66, noise(q * 0.13 + 70.0) * 0.55 + noise(q * 0.52 + 8.0) * 0.45 + ragged - lush * 0.10);
+    let h = sward(q, foot);
+    let grass = mix(table[GRASS].color.rgb * vec3<f32>(0.86, 0.90, 0.80), vec3<f32>(0.36, 0.285, 0.145), dry);
+    var c = grass * mix(0.42, 1.45, clamp(h, 0.0, 1.0));
+    var push = vec3<f32>(0.0);
+    @if(!SEMPLICE) {
+        let e = 0.02;
+        push = vec3<f32>(h - sward(q + vec2<f32>(e, 0.0), foot), 0.0, h - sward(q + vec2<f32>(0.0, e), foot)) / e * 0.05;
+    }
+    if (worn > 0.0) {
+        // terra battuta e sassolini
+        var soil = vec3<f32>(0.215, 0.160, 0.105) * (0.72 + 0.56 * noise(q * 1.1 + 31.0));
+        let grit = kept(6.0, foot);
+        if (grit > 0.0) {
+            let s = cells(q * 6.0);
+            let stone = smoothstep(0.05, 0.22, s.x) * step(0.62, s.y);
+            soil = mix(soil, mix(soil * (0.80 + 0.4 * s.y), vec3<f32>(0.30, 0.265, 0.215) * (0.6 + 0.6 * s.y), stone), grit);
+        }
+        c = mix(c, soil, worn);
+        push *= 1.0 - 0.6 * worn;
+    }
+    return Turf(c, push);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     @if(NUDA) {
@@ -569,6 +620,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let q = world.xz;
                 let dry = noise(vec2<f32>(q.x * 0.5 + q.y * 0.25, q.y * 4.2 - q.x * 1.4));
                 c = r.color.rgb * mix(1.0, 0.70, smoothstep(0.66, 0.69, dry)) * mix(1.0, 0.80, smoothstep(0.52, 0.54, big));
+            } else if (look == 7 && mood.shade.w > 1.5 && (patch_id == 0u || patch_id == GRASS)) {
+                let t2 = turf(world, select(0.0, 1.0, patch_id == GRASS));
+                c = t2.color;
+                t.push = t.push * 0.3 + t2.push;
+                ro = 0.95;
             } else if (look == 7 && patch_id >= PLOW) {
                 let q = world.xz;
                 let side = vec2<f32>(-run.y, run.x);
@@ -772,7 +828,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (look == 7) {
         // a fasce nette anche un rilievo minuscolo cambia colore: da lontano si spiana
         let calm = mix(1.0, select(0.45, 0.03, ids.x == GROUND) * (1.0 - smoothstep(6.0, 22.0, distance(in.world_position.xyz, view.world_position))), step(0.9, mood.lit.x));
-        let ground_calm = select(1.0, 0.22, mood.shade.w > 1.5 && ids.x == GROUND);
+        let ground_calm = select(1.0, 0.5, mood.shade.w > 1.5 && ids.x == GROUND);
         bent = normalize(n + push * 0.55 * (1.0 - swell) * calm * ground_calm);
     }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
@@ -861,7 +917,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let soft_light = mood.shade.w > 1.5;
             var steps = exp2(mix(x, tone, select(0.75, 0.18, soft_light)) / 1.25);
             if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
-            c = color * steps * mix(vec3<f32>(1.0), hue, 0.8) * (1.0 + 0.16 * hand);
+            c = color * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.6, soft_light)) * (1.0 + 0.16 * hand);
             if (mood.lit.x > 0.9) { c = scale(x - mood.lit.w * select(0.3, 1.0, ids.x == GROUND), hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, mix(0.45, 1.0, smoothstep(1.0, 1.4, mood.lit.w))), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
             if (mood.lit.x > 0.9) {
@@ -869,7 +925,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let shine = smoothstep(0.86, 0.90, r.y) * gloss * mix(1.0, 0.25, smoothstep(0.6, 0.85, abs(normalize(in.world_normal).y)));
                 c = mix(c, high * clamp(steps, 0.0, 0.7), shine * 0.55);
             } else {
-                c += hue * smoothstep(select(0.70, 0.84, soft_light), select(0.92, 0.99, soft_light), r.y) * gloss * steps * mood.lit.x * select(1.0, 0.45, soft_light);
+                c += select(hue, mix(hue * 0.35, color * 2.2, 0.6), soft_light) * smoothstep(select(0.70, 0.84, soft_light), select(0.92, 0.99, soft_light), r.y) * gloss * steps * mood.lit.x * select(1.0, 0.45, soft_light);
             }
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
