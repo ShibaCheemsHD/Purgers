@@ -9,6 +9,7 @@ mod day;
 mod dress;
 mod dent;
 mod flow;
+mod fly;
 mod forge;
 mod furnish;
 mod fx;
@@ -38,6 +39,8 @@ mod real;
 mod golem;
 mod relic;
 mod relic_bank;
+mod rig;
+mod works;
 mod rite;
 mod scene;
 mod sheet;
@@ -57,8 +60,8 @@ mod weigh;
 
 use crate::sim::Mode;
 use crate::sim::depot;
+use crate::sim::matter::Break;
 use crate::sim::swarm::samples;
-use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
@@ -92,6 +95,8 @@ pub struct View {
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
     twins: HashMap<(usize, usize), Coat>,
+    /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
+    veiled: Vec<(u32, (usize, bool))>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -207,7 +212,6 @@ pub struct Look {
     /// Quanto il corpo incassa: chi guarda scende un poco con lui.
     pub sink: f32,
     /// Sul Carro di fuoco si guarda da più lontano, 0..1.
-    ride: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
@@ -236,11 +240,19 @@ pub struct Look {
     hush: bool,
     cmd: Input,
     fov_kick: f32,
+    /// Quanto e come sta volando.
+    pub soar: fly::Soar,
+    /// L'inquadratura in terza persona, e di quanto il corpo è girato rispetto allo sguardo.
+    pub rig: rig::Rig,
 }
 impl Look {
     /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
     pub fn view(&self) -> Transform {
         self.fixed.map_or(self.cam, |f| f.0)
+    }
+    /// In volo ciò che passa tra gli occhi e l'angelo sparisce: a quella velocità coprirebbe la strada.
+    pub fn veil(&self, at: Vec3) -> f32 {
+        1.0 - self.soar.k * (1.0 - motion::span(at.distance(self.view().translation), 2.5, 5.5))
     }
     pub fn kick(&mut self, up: f32, shake: f32) {
         self.recoil += up;
@@ -268,6 +280,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
+        embedded_asset!(app, "gullet.wesl");
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         app.add_plugins((
@@ -278,6 +291,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
+            MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
         ))
@@ -302,6 +316,7 @@ impl Plugin for ViewPlugin {
             shown: default(),
             shapes: default(),
             twins: default(),
+            veiled: vec![],
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
             hidden: false,
@@ -326,7 +341,6 @@ impl Plugin for ViewPlugin {
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
             muzzle: None,
             sink: 0.0,
-            ride: 0.0,
             fixed: None,
             orda: None,
             orda_way: None,
@@ -347,6 +361,8 @@ impl Plugin for ViewPlugin {
             hush: false,
             cmd: Input::default(),
             fov_kick: 0.0,
+            soar: default(),
+            rig: default(),
         })
         .add_systems(
             Startup,
@@ -384,7 +400,7 @@ impl Plugin for ViewPlugin {
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, angel::fit, tools::trail).chain(),
+                (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
@@ -508,7 +524,7 @@ fn controls(
     look.halo |= keys.just_pressed(opts.key(Do::Halo)) && armed;
     let ring = view.sim.players[0].halo.busy();
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
-    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
     let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
@@ -550,6 +566,7 @@ fn controls(
         aim: right && !blade,
         heavy: right && blade,
         fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
+        wings: keys.pressed(opts.key(Do::Wing)),
         right: held,
         ..default()
     };
@@ -682,29 +699,19 @@ fn camera(
     look.fov_kick *= (-12.0 * dt).exp();
     look.trauma = (look.trauma - 1.7 * dt).max(0.0);
 
-    // comincia ad allontanarsi appena lo si chiama, e torna quando se ne va
-    let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    look.ride += (ride as i32 as f32 - look.ride) * (1.0 - (-dt * if ride { 7.0 } else { 3.5 }).exp());
-
     let p = &view.sim.players[0];
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
-    let shoulder = eye + rot * vec3(0.98, 0.24 + 0.9 * look.ride, 0.0) * (1.0 - t);
-    let back = rot * Vec3::Z;
-    let mut dist = (2.9 + 4.4 * look.ride) * (1.0 - t);
-    let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400 && look.ride < 0.1);
-    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
-    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
-    for w in walls.chain(big) {
-        if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
-            dist = dist.min((h.t - 0.25).max(0.2));
-        }
+    let (yaw, pitch) = (look.yaw, look.pitch + look.recoil);
+    let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, t, opts.shake(), dt);
+    // in volo la telecamera è un'altra: da una all'altra si passa scivolando
+    look.soar.run(&view.sim, p, yaw, dt);
+    let soar = look.soar.shift;
+    if soar > 0.001 {
+        let far = look.soar.chase(&view.sim, p, eye, yaw, pitch, dt);
+        at = fly::clear(&view.sim, eye, at.lerp(far, soar * soar * (3.0 - 2.0 * soar) * (1.0 - t)));
     }
-    if let Some(t) = view.sim.soil.raycast(shoulder, back, dist + 0.25) {
-        dist = dist.min((t - 0.25).max(0.2));
-    }
-    let mut at = shoulder + back * dist;
     let drop = flow.stage == Stage::Drop;
     if !drop {
         at.y = at.y.max(view.sim.soil.at(at) + 0.15);
@@ -737,12 +744,15 @@ fn camera(
         ((c * 1.3).cos() + (c * 2.1).sin()) * 0.013 * s,
         (c * 0.9).sin() * 0.022 * s,
     );
-    *cam.0 = look.cam.with_rotation(rot * shake);
+    // l'orizzonte si piega con chi vola, e a tutta velocità l'aria fa tremare chi guarda. Il raggio di mira non lo sa
+    let (roll, buffet) = look.soar.unrest(opts.shake());
+    let roll = Quat::from_rotation_z(look.rig.roll * (1.0 - soar) + roll) * buffet;
+    *cam.0 = look.cam.with_rotation(rot * roll * shake);
     // chi guarda incassa col corpo, ma il raggio di mira resta fermo
     cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
         let calm = matches!(flow.stage, Stage::Menu);
-        q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };
+        q.fov = if calm { 0.98 } else { (opts.fov() + look.rig.wide * (1.0 - soar)) * (1.0 - 0.28 * t) + (look.fov_kick * 0.6 + look.soar.wide()) * opts.shake() };
         if let Some((t, fov)) = look.fixed {
             *cam.0 = t;
             q.fov = fov;
@@ -944,6 +954,59 @@ fn sync(
             }
         }
     }
+    // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
+    // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
+    let mut hide = vec![];
+    if look.soar.k > 0.3 || look.soar.rubble(view.sim.players[0].fly.is_some()) {
+        let cam = look.view();
+        let to = view.sim.players[0].prev.lerp(view.sim.players[0].pos, view.alpha) + Vec3::Y * 1.1;
+        let (ahead, far) = (cam.forward(), (cam.translation.distance(to) - 0.8).max(0.5));
+        let wide = [Vec3::ZERO, *cam.right(), *cam.left(), *cam.up(), *cam.down()];
+        // attorno agli occhi si guarda più largo: dentro una chioma si vedrebbe solo il suo contorno nero
+        let round = [1.0, 1.8].into_iter().flat_map(|d| wide.map(|o| cam.translation + o * d));
+        let spots: Vec<Vec3> = (0..=(far / 0.25) as usize)
+            .flat_map(|k| wide.map(|o| cam.translation + ahead * (k as f32 * 0.25) + o * 0.45))
+            .chain(round)
+            .collect();
+        let line = spots.len() - 10;
+        let chunks: HashSet<u32> = view.sim.chunks.iter().map(|c| c.body.id).collect();
+        for b in stage.iter().skip(foes) {
+            let g = &b.grid;
+            let r = g.dims.as_vec3().length() * g.size * 0.5;
+            let mid = b.pose.transform_point(g.origin + g.dims.as_vec3() * g.size * 0.5);
+            if mid.distance(cam.translation) > r + far + 0.5 {
+                continue;
+            }
+            let (n, loose) = ((g.dims + mesh::BLOCK - 1) / mesh::BLOCK, chunks.contains(&b.id));
+            for (at, q) in spots.iter().enumerate() {
+                let c = ((b.pose.inverse_transform_point(*q) - g.origin) / g.size).floor().as_ivec3();
+                let Some(i) = g.idx(c) else { continue };
+                let k = c / mesh::BLOCK;
+                let k = (k.x + n.x * (k.y + n.y * k.z)) as usize;
+                let leaf = g.cells[i] != 0 && g.matter(i).kind == Break::Tuft;
+                let full = leaf || loose && g.cells[i] != 0;
+                if at >= line && !leaf {
+                    continue;
+                }
+                if !full && !view.shapes.get(&b.id).is_some_and(|s| s.late(k)) {
+                    continue;
+                }
+                // una chioma sparisce intera: a toglierne un blocco si vedrebbe il nero di dentro. Di un muro non si toglie niente
+                if full || g.solid().any(|i| g.matter(i).kind == Break::Tuft) {
+                    hide.extend((0..n.element_product() as usize).map(|k| (b.id, (k, false))));
+                }
+                break;
+            }
+        }
+    }
+    let gone = view.veiled.iter().filter(|x| !hide.contains(x)).map(|x| (x, Visibility::Inherited));
+    // si ripete ogni volta: la superficie di un pezzo appena staccato può arrivare dopo
+    for ((id, key), to) in gone.chain(hide.iter().map(|x| (x, Visibility::Hidden))) {
+        if let Some(p) = view.shown.get(id).and_then(|s| s.parts.get(key)) {
+            cmd.entity(p.e).insert(to);
+        }
+    }
+    view.veiled = hide;
     pace.bodies = alive.len();
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());

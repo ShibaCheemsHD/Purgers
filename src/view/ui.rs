@@ -332,7 +332,7 @@ impl Sign for Arm {
 }
 /// Il tasto che sceglie il miracolo del posto `k`.
 pub fn trigger(k: usize) -> &'static str {
-    ["1", "2", "3", "4"][k]
+    ["1", "2", "3", "4", "5"][k]
 }
 pub fn free(f: impl FnOnce(&mut Node)) -> Node {
     let mut n = Node { position_type: PositionType::Absolute, ..default() };

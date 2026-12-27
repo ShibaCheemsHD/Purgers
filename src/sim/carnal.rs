@@ -299,3 +299,112 @@ pub fn veins(p: Vec3) -> f32 {
     let q = p + 0.35 * vec3(rough(p * 1.7, 85), rough(p * 1.7 + 9.0, 86), rough(p * 1.7 + 21.0, 87));
     (1.0 - rough(q, 88).abs() / 0.045).max(0.0).max(0.6 * (1.0 - rough(q * 2.3 + 4.0, 89).abs() / 0.05).max(0.0))
 }
+
+// ---------------------------------------------------------------------- portale
+
+/// Quante funi di muscolo si attorcigliano nell'anello, e quanti giri fanno.
+const ROPES: f32 = 7.0;
+/// Vertebre lungo l'anello.
+const BEADS: f32 = 22.0;
+
+/// Una spina dorsale piegata a cerchio: funi di muscolo attorcigliate attorno, le vertebre fuori, le zanne verso il
+/// buco. Le pustole le mette chi chiama. `on` dà il punto dell'anello all'angolo `a` contato dalla cima.
+pub fn portal(p: Vec3, mid: Vec3, size: (f32, f32), on: impl Fn(f32) -> Vec3) -> Shape {
+    let q = p - mid;
+    let a = (q.x / size.0).atan2(q.y / size.1);
+    let out = |a: f32| vec3(a.sin(), a.cos(), 0.0);
+    let (u, v) = ((p - on(a)).dot(out(a)), p.z);
+    let l = vec2(u, v).length();
+    // in basso è più grosso: è da lì che è cresciuto
+    let r = 0.150 + 0.022 * (a * 3.0 + 0.6).sin() + 0.055 * (-a.cos()).max(0.0);
+    let core = l - r * 0.80;
+    if core > 0.75 {
+        return (mat::AIR, core - 0.55);
+    }
+    let mut o = (if core < 0.0 { mat::FLESH } else { mat::AIR }, core);
+    if core < 0.20 {
+        // la fune più vicina, e le due accanto: dove si toccano resta il solco
+        let e = v.atan2(u);
+        let turn = e / TAU * ROPES + a / TAU * ROPES * 2.0;
+        let (mut best, mut next, mut fat, mut round) = (f32::MAX, f32::MAX, 0.0, 0.0);
+        for k in -1..=1 {
+            let n = turn.round() + k as f32;
+            let i = (n as i32).rem_euclid(ROPES as i32);
+            // ogni fune si gonfia e si assottiglia per conto suo
+            let belly = 0.5 + 0.5 * (a * (3.0 + (i % 3) as f32) + i as f32 * 2.4).sin();
+            let w = r * (0.22 + 0.27 * belly);
+            let g = vec2(l - r * (0.80 + 0.16 * belly), (turn - n) / ROPES * TAU * l.max(r * 0.5));
+            let d = g.length() - w;
+            if d < best {
+                (next, best, fat, round) = (best, d, belly, g.y.atan2(g.x));
+            } else {
+                next = next.min(d);
+            }
+        }
+        let wave = strands(round, a * 2.6, 5.0);
+        let seam = (1.0 - (next - best) / 0.018).clamp(0.0, 1.0);
+        let d = (best - 0.009 * wave - 0.004 * strands(round + 0.4, a * 4.0, 10.0) + 0.014 * seam) * 0.8;
+        let dry = 0.30 * rough(p * 11.0, 40) - 0.14 * wave;
+        let m = if seam > 0.55 {
+            mat::FLESH
+        } else if fat + dry < 0.10 {
+            mat::SINEW
+        } else {
+            mat::MUSCLE
+        };
+        o = over(o, (m, d));
+    }
+    // tendini che lo tengono al terreno, ognuno finisce in un artiglio piantato
+    let f = vec3(q.x.abs(), p.y, p.z.abs());
+    for (x, z, w) in [(0.62, 0.36, 0.085), (0.98, 0.40, 0.075), (1.36, 0.17, 0.090)] {
+        let (from, to) = (vec3(0.50 + x * 0.42, 0.42, 0.05), vec3(x, 0.02, z));
+        let t = ((f - from).dot(to - from) / (to - from).length_squared()).clamp(0.0, 1.0);
+        let c = from.lerp(to, t) + vec3(0.0, 0.05 * (t * PI).sin(), 0.0);
+        let g = f - c;
+        let root = g.length() - w * (1.0 - 0.55 * t) - 0.007 * strands(g.z.atan2(g.x + g.y), t * 0.9, 4.0);
+        let m = if t > 0.55 + 0.5 * rough(p * 9.0, 41) { mat::SINEW } else { mat::MUSCLE };
+        o = (if root < 0.0 && root < o.1 { m } else { o.0 }, blend(o.1, root, 0.035));
+        let side = vec3(x * 0.22, 0.0, z * 0.5).normalize();
+        let claw = horn(f, to - side * 0.04 + Vec3::Y * 0.05, to + side * 0.10 + Vec3::Y * 0.08, to + side * 0.17 - Vec3::Y * 0.16, 0.042);
+        o = add(o, mat::BONE, claw + worn(p) * 0.6);
+    }
+    // vertebre sul filo di fuori: corpo, due ali e una spina, più lunga verso la cima
+    let n = (a / TAU * BEADS).round();
+    let b = n * TAU / BEADS;
+    let i = (n as i32).rem_euclid(BEADS as i32);
+    let (w, along) = (out(b), vec3(b.cos(), -b.sin(), 0.0));
+    let from = on(b) + w * r * 1.30;
+    let g = p - from;
+    let g = vec3(g.z, g.dot(w), g.dot(along));
+    if g.length() < 0.70 && b.cos() > -0.93 {
+        let m = vec3(g.x.abs(), g.y, g.z);
+        let body = ell(m, vec3(0.0, 0.0, 0.0), vec3(0.088, 0.078, 0.076));
+        let wing = cap(m, vec3(0.02, 0.0, 0.0), vec3(0.185, -0.085, 0.030 * h(i, 60)), 0.036, 0.017);
+        let bone = blend(body, wing, 0.030);
+        let long = (0.15 + 0.18 * (0.5 + 0.5 * h(i, 61)) + if i % 3 == 0 { 0.16 } else { 0.0 }) * (0.62 + 0.38 * b.cos());
+        // piegate tutte dallo stesso verso, come squame
+        let fin = horn(g, vec3(0.0, 0.02, 0.0), vec3(0.03 * h(i, 62), long * 0.55, long * 0.10), vec3(0.09 * h(i, 63), long, long * 0.48), 0.046);
+        o = add(o, mat::BONE, blend(bone, fin, 0.022) + worn(p) * 0.8);
+        // il disco tra una vertebra e l'altra
+        let disc = ell(vec3(g.x, g.y, g.z.abs()), vec3(0.0, -0.010, TAU * 0.5 / BEADS * 1.25), vec3(0.062, 0.055, 0.090));
+        o = add(o, mat::SINEW, disc);
+    }
+    // gengiva e zanne, su due file storte
+    let gum = vec2(u + r * 1.18, v * 0.60).length() - 0.050 - 0.010 * (a * 34.0).sin();
+    o = over(o, (mat::FLESH, gum));
+    for (row, many) in [(0, 26.0f32), (1, 19.0)] {
+        let n = (a / TAU * many).round();
+        let i = (n as i32).rem_euclid(many as i32) + row * 40;
+        let b = (n + 0.32 * h(i, 64)) * TAU / many;
+        let w = out(b);
+        let z = if row == 0 { 0.045 } else { -0.055 } + 0.025 * h(i, 65);
+        let base = on(b) - w * r * 1.16 + Vec3::Z * z;
+        let long = (if row == 0 { 0.21 } else { 0.15 }) * (1.0 + 0.45 * h(i, 66));
+        let lean = vec3(b.cos(), -b.sin(), 0.0) * 0.05 * h(i, 67) + Vec3::Z * z * 0.9;
+        o = add(o, mat::BONE, horn(p, base, base - w * long * 0.55 + lean, base - w * long + lean * 0.3, 0.032) + worn(p) * 0.5);
+    }
+    if o.1 >= 0.0 {
+        o.0 = mat::AIR;
+    }
+    o
+}

@@ -51,6 +51,8 @@ pub enum Kind {
     Twist,
     /// Un pezzo della scia di una lama: y va dal centro del giro al filo, `age` e `heat` da dove a dove nella coda.
     Slash,
+    /// Un pezzo dell'aria staccata da un'ala: y va verso la punta, `age` e `heat` come in `Slash`.
+    Wake,
 }
 
 /// Come sta girato.
@@ -412,6 +414,9 @@ pub fn weave(
             let near = |a: Vec3, (p, c): &(Vec3, Vec3)| a + *c / (0.6 + p.distance_squared(m.at));
             let glow = lit.iter().fold(Vec3::ZERO, near).min(Vec3::splat(2.5));
             color = (color.truncate() * (Vec3::ONE + glow * 2.0)).extend(color.w);
+        }
+        if m.kind == Kind::Smoke {
+            color.w *= look.veil(m.at);
         }
         let floor = if matches!(m.kind, Kind::Smoke | Kind::Fire | Kind::Glow) { soil.at(m.at) } else { -999.0 };
         let c = Card { kind: m.kind, at: m.at, x, y, color, age: k, heat: m.heat, seed: m.seed };

@@ -3,6 +3,7 @@
 use super::icons::Icon;
 use super::ui::{ALARM, BONE, COLD, GRACE, SKY, Sign};
 use crate::sim::arms::{SPARE_DRUM, SPARE_TANK};
+use crate::sim::boon::SCOUT;
 use crate::sim::flora::Kind;
 use crate::sim::meadow::Crop;
 use crate::sim::scape::{Biome, Plan};
@@ -73,6 +74,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         done: false,
         seen: f32::MAX,
     });
+    let scouted = |p: Vec2| s.scouted.iter().any(|q| q.distance(p) < SCOUT);
     // a corto di colpi le casse si vedono da più lontano
     let kit = &sim.players[0].kit;
     let short = kit.spare_tank * 3 < SPARE_TANK || kit.spare_drum * 3 < SPARE_DRUM;
@@ -82,7 +84,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         name: if b.station { "Stazione" } else { "Cassa di colpi" }.into(),
         color: BONE,
         near: 2.5,
-        drawn: false,
+        drawn: scouted(vec2(b.at.x, b.at.z)),
         done: false,
         seen: match b.station {
             true => f32::MAX,
@@ -100,6 +102,17 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         drawn: false,
         done: false,
         seen: f32::MAX,
+    }));
+    // dal cannocchiale del mulino si vedono anche i branchi, e li si segue mentre marciano
+    out.extend(s.bands.iter().filter(|b| scouted(b.at)).map(|b| Place {
+        at: sim.soil.on(vec3(b.at.x, 0.0, b.at.y)),
+        icon: Icon::Flayed,
+        name: "Branco".into(),
+        color: ALARM,
+        near: 0.0,
+        drawn: true,
+        done: false,
+        seen: 0.0,
     }));
     // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
     out.extend(s.zone.yards.iter().zip(&s.seen).map(|(y, been)| Place {

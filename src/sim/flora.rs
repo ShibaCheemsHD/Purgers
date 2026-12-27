@@ -42,6 +42,8 @@ pub enum Kind {
     Barn,
     Church,
     Belfry,
+    /// Una struttura dei luoghi (`places.rs`), col nome che ha in `outpost::kept`.
+    Named(&'static str),
 }
 
 /// Le forme delle case: larghezza, profondità, piani, e se il tetto è crollato.
@@ -179,6 +181,9 @@ impl Kind {
     }
     /// La forma, con lo zero in altezza dove tocca terra.
     pub fn grid(self, seed: u32) -> Grid {
+        if let Kind::Named(n) = self {
+            return outpost::known(n, seed);
+        }
         let seed = seed % self.many();
         match self {
             Kind::Snag => return outpost::snag(seed),
@@ -199,15 +204,19 @@ impl Kind {
         assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
         let g = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone();
         // lo stampo resta vivo in `DONE`: il suo indirizzo lo riconosce per sempre
-        if let Some((f, _)) = &g.form {
-            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
-        }
+        self.born(seed, &g);
         g
     }
     /// Da che stampo viene un pezzo, anche rotto o staccato.
     pub fn of(g: &Grid) -> Option<(Kind, u32)> {
         let (f, _) = g.form.as_ref()?;
         BORN.lock().unwrap_or_else(|e| e.into_inner()).get(&(Arc::as_ptr(f) as usize)).copied()
+    }
+    /// Da adesso i pezzi di `g` si riconoscono. Lo stampo deve restare vivo per sempre: è il suo indirizzo che conta.
+    pub(super) fn born(self, seed: u32, g: &Grid) {
+        if let Some((f, _)) = &g.form {
+            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
+        }
     }
     /// Misure di una casa: larghezza, profondità, piani, se è crollata e il seme delle sue finestre.
     pub fn home(self) -> Option<(f32, f32, i32, bool, u32)> {
@@ -219,6 +228,10 @@ impl Kind {
             Kind::Farm => Some((16.0, 8.6, 2, false, 77)),
             _ => None,
         }
+    }
+    /// Nelle case nate crollate: quanto `p` sta oltre la rottura, in metri. Sotto zero la casa c'è ancora.
+    pub fn fallen(self, p: Vec3) -> Option<f32> {
+        self.home().filter(|h| h.3).map(|(wide, _, floors, _, seed)| fall(p, wide, floors, seed))
     }
     fn make(self, s: u32) -> Grid {
         match self {
@@ -245,7 +258,7 @@ impl Kind {
             Kind::Barn => barn(),
             Kind::Church => church(),
             Kind::Belfry => belfry(),
-            Kind::Snag | Kind::Mossy => unreachable!(),
+            Kind::Snag | Kind::Mossy | Kind::Named(_) => unreachable!(),
         }
     }
 }
@@ -282,6 +295,10 @@ fn tufts(p: Vec3, step: f32, s: u32) -> f32 {
     let b = lump(vec2(q.y * 1.3 + q.x * 0.3, q.z + q.x * 0.6), s + 1);
     (a + b - 1.0) * step
 }
+/// Una chioma attorno al legno: dentro le foglie i rami continuano, se no cadendo l'albero non avrebbe ossa.
+fn clad(wood: (u8, f32), m: u8, leaf: f32) -> (u8, f32) {
+    if wood.1 < 0.0 { (wood.0, wood.1.min(leaf)) } else { add(wood, m, leaf) }
+}
 /// Un albero: i limiti li danno le palle della chioma, così nessuna resta tagliata.
 fn tree(low: f32, balls: &[(Vec3, f32)], step: f32, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     let pad = |r: f32| Vec3::splat(r + 0.62 * step);
@@ -314,7 +331,7 @@ fn cypress(s: u32) -> Grid {
         let a = (p.z - c.y).atan2(p.x - c.x);
         let flame = 0.07 * (a * 6.0 + p.y * 1.4).sin() + 0.35 * tufts(p, 0.55, s + 3);
         let leaf = ((vec2(p.x, p.z) - c).length() - r + flame).max(0.8 - p.y).max(p.y - tall);
-        add((mat::WOOD, trunk(p, Vec3::Y * 4.0, Vec3::ZERO, 0.20)), mat::LEAF_B, leaf)
+        clad((mat::WOOD, trunk(p, Vec3::Y * 4.0, Vec3::ZERO, 0.20)), mat::LEAF_B, leaf)
     })
 }
 fn poplar(s: u32) -> Grid {
@@ -324,7 +341,7 @@ fn poplar(s: u32) -> Grid {
         let r = 1.45 * (t * PI * 0.92 + 0.22).sin().max(0.0).powf(0.75);
         let c = vec2(0.22 * (p.y * 0.5 + s as f32).sin(), 0.2 * (p.y * 0.43).cos());
         let leaf = ((vec2(p.x, p.z) - c).length() - r + 0.8 * tufts(p, 0.95, s + 3)).max(2.5 - p.y).max(p.y - tall);
-        add((mat::WOOD, trunk(p, Vec3::Y * 8.0, Vec3::ZERO, 0.27)), mat::LEAF, leaf * 0.9)
+        clad((mat::WOOD, trunk(p, Vec3::Y * 8.0, Vec3::ZERO, 0.27)), mat::LEAF, leaf * 0.9)
     })
 }
 /// Rami che escono dal tronco verso le palle della chioma.
@@ -340,7 +357,7 @@ fn oak(s: u32) -> Grid {
     let Canopy { fork, balls, bend, thick, arm } = Kind::Oak.canopy(s).unwrap();
     tree(-0.4, &balls, 0.95, 0.20, |p| {
         let wood = trunk(p, fork, bend, thick).min(limbs(p, fork - Vec3::Y * 0.2, &balls, arm));
-        add((mat::WOOD, wood), mat::LEAF, crown(p, &balls, 0.95, s + 31))
+        clad((mat::WOOD, wood), mat::LEAF, crown(p, &balls, 0.95, s + 31))
     })
 }
 fn olive(s: u32) -> Grid {
@@ -351,7 +368,7 @@ fn olive(s: u32) -> Grid {
         let twist = vec3(a.cos(), 0.0, a.sin()) * 0.11;
         let split = trunk(p - twist, fork, vec3(0.2, 0.0, -0.15), 0.30).min(trunk(p + twist, fork, vec3(-0.1, 0.0, 0.2), 0.26));
         let wood = split.min(limbs(p, fork - Vec3::Y * 0.1, &balls, 0.21));
-        add((mat::WOOD, wood), mat::LEAF_B, crown(p, &balls, 0.55, s + 61))
+        clad((mat::WOOD, wood), mat::LEAF_B, crown(p, &balls, 0.55, s + 61))
     })
 }
 fn fir(s: u32) -> Grid {
@@ -372,7 +389,7 @@ fn fir(s: u32) -> Grid {
             let cone = (far - (r + scallop) * (1.0 - u).powf(0.9)) * 0.75;
             leaf = leaf.min(cone.max(base - 0.12 * far - p.y).max(p.y - base - high));
         }
-        add((mat::WOOD, trunk(p, Vec3::Y * (tall - 1.0), Vec3::ZERO, 0.34)), mat::LEAF_B, leaf + 0.25 * tufts(p, 0.6, s + 74))
+        clad((mat::WOOD, trunk(p, Vec3::Y * (tall - 1.0), Vec3::ZERO, 0.34)), mat::LEAF_B, leaf + 0.25 * tufts(p, 0.6, s + 74))
     })
 }
 /// Albero da bosco: tronco lungo e nudo, chioma in alto. Sotto si cammina e si spara.
@@ -380,7 +397,7 @@ fn beech(s: u32, m: u8) -> Grid {
     let Canopy { fork, balls, bend, thick, arm } = woodland(s, m == mat::LEAF_C);
     tree(-0.4, &balls, 0.9, 0.20, |p| {
         let wood = trunk(p, fork, bend, thick).min(limbs(p, fork - Vec3::Y * 0.3, &balls, arm));
-        add((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
+        clad((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
     })
 }
 fn woodland(s: u32, sick: bool) -> Canopy {
@@ -417,7 +434,7 @@ fn elder(s: u32) -> Grid {
         let leaf = crown(p, &balls, 1.4, s + 141);
         // muschio sul lato in ombra
         let bark = if p.x > 0.3 && p.y < 4.5 && lump(vec2(a * 3.0, p.y), 9) > 0.45 { mat::LEAF_B } else { mat::WOOD };
-        add((bark, wood), mat::LEAF, leaf)
+        clad((bark, wood), mat::LEAF, leaf)
     })
 }
 fn bush(s: u32, r: Vec3) -> Grid {
@@ -428,7 +445,7 @@ fn bush(s: u32, r: Vec3) -> Grid {
         let d = if r.z < 0.8 { bx(p, c, r - vec3(0.0, r.y * 0.35, 0.0), 0.28) } else { ell(p, c, r * vec3(1.0, 0.8, 1.0)) };
         let stem = cap(p, -Vec3::Y * 0.2, Vec3::Y * r.y * 0.6, 0.12, 0.05);
         let leaf = d + 0.75 * tufts(p, 0.5, s + 150);
-        add((mat::WOOD, stem), if s.is_multiple_of(3) { mat::LEAF_B } else { mat::LEAF }, leaf)
+        clad((mat::WOOD, stem), if s.is_multiple_of(3) { mat::LEAF_B } else { mat::LEAF }, leaf)
     })
 }
 fn log(s: u32) -> Grid {
@@ -562,6 +579,12 @@ struct Build {
 const STOREY: f32 = 3.0;
 const THICK: f32 = 0.42;
 
+/// Un angolo intero manca: si vedono i solai.
+fn fall(p: Vec3, wide: f32, floors: i32, seed: u32) -> f32 {
+    let (hx, eaves) = (wide * 0.5 - 0.25, floors as f32 * STOREY + 0.2);
+    let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
+    vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite
+}
 impl Build {
     fn eaves(&self) -> f32 {
         self.floors as f32 * STOREY + 0.2
@@ -657,10 +680,7 @@ impl Build {
         o = add(o, mat::STONE, bx(p, c, vec3(0.38, 1.0, 0.32), 0.03));
         o = add(o, mat::TILE, bx(p, c + Vec3::Y * 1.1, vec3(0.50, 0.09, 0.44), 0.02));
         if self.fallen {
-            // un angolo intero manca: si vedono i solai
-            let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, self.seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
-            let cut = vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite;
-            o.1 = both(o.1, cut);
+            o.1 = both(o.1, fall(p, self.wide, self.floors, self.seed));
         }
         o
     }

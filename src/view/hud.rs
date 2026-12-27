@@ -28,7 +28,7 @@ const PINS: usize = 8;
 const LINES: usize = 3;
 const THREATS: usize = 3;
 /// Segni sulla mappa.
-const DOTS: usize = 40;
+const DOTS: usize = 110;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tag {
@@ -38,6 +38,9 @@ pub enum Tag {
     Drill,
     Edges,
     RackKey(usize),
+    Soar,
+    SoarIcon,
+    SoarText,
     Station,
     StationIcon,
     StationText,
@@ -62,6 +65,7 @@ pub enum Tag {
     Grace,
     /// I quattro posti: la sede, il segno, i secondi che mancano.
     Seat(usize),
+    GuestKey,
     /// La figura del miracolo, che col mazzo prende il posto del segno: lo stesso accanto al mirino e sulla mappa.
     SeatFigure(usize),
     SeatWait(usize),
@@ -363,6 +367,11 @@ fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
             let skin = b.skin(Panel::bar(SKY, 4));
             b.put(p, Tag::WingBar, (skin, Node { width: px(250), height: px(22), ..default() }));
         });
+        b.group(p, Some(Tag::Soar), Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
+            b.key(p, b.opts.say(Do::Wing), 26.0);
+            b.icon(p, Tag::SoarIcon, Icon::Wing, 26.0, COLD);
+            b.say(p, Tag::SoarText, 21.0, COLD);
+        });
         b.group(p, Some(Tag::Station), Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
             b.key(p, b.opts.say(Do::Supply), 26.0);
             b.icon(p, Tag::StationIcon, Icon::Drop, 26.0, COLD);
@@ -391,7 +400,7 @@ fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
             b.pen(p, Tag::ArmPost, 18.0);
         });
         let right = free(|n| {
-            (n.right, n.top) = (px(24), px(8));
+            (n.right, n.top) = (px(16), px(8));
             (n.align_items, n.column_gap) = (AlignItems::Baseline, px(6));
         });
         b.group(p, None, right, |b, p| {
@@ -422,6 +431,7 @@ fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
 /// L'aureola è posata sull'orlo basso dello schermo: un arco di tubi al neon, e sotto le quattro sedi. Centro del
 /// cerchio sotto lo schermo, raggio dei tubi, raggio delle sedi, mezza apertura in gradi, tubi.
 const DEEP: f32 = 290.0;
+const MOSS: Color = Color::srgb(0.10, 0.36, 0.12);
 const NEON: f32 = 484.0;
 const SEATS: f32 = 406.0;
 const WIDE: f32 = 31.0;
@@ -441,17 +451,19 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let (above, w, h) = (22.0, 560.0, 118.0);
     let skin = b.skin(Panel::arc(TUBES, NEON, WIDE.to_radians(), above));
     b.put(p, Tag::Halo, (skin, around(NEON + above - h * 0.5, 0.0, 0.0, w, h)));
-    for k in 0..DECK {
-        let a = (k as f32 - (DECK as f32 - 1.0) * 0.5) * 12.4;
+    // la quinta, per un miracolo in prestito, sta sopra l'arco: c'è solo quando serve
+    for k in 0..=DECK {
+        let guest = k == DECK;
+        let (r, a) = if guest { (NEON + 92.0, 0.0) } else { (SEATS, (k as f32 - (DECK as f32 - 1.0) * 0.5) * 12.4) };
         let skin = b.skin(Panel::socket());
-        let at = (skin, around(SEATS, a, 0.0, 108.0, 108.0), UiTransform::IDENTITY);
+        let at = (skin, around(r, a, 0.0, 108.0, 108.0), UiTransform::IDENTITY);
         b.group(p, Some(Tag::Seat(k)), at, |b, p| {
             b.figure(p, Tag::SeatFigure(k), 62.0, GRACE);
             b.group(p, None, Node { position_type: PositionType::Absolute, ..middle(108.0, 108.0) }, |b, p| {
                 b.head(p, Tag::SeatWait(k), 34.0, BONE)
             });
         });
-        b.group(p, None, around(SEATS, a, 63.0, 100.0, 28.0), |b, p| b.key(p, ui::trigger(k), 27.0));
+        b.group(p, guest.then_some(Tag::GuestKey), around(r, a, 63.0, 100.0, 28.0), |b, p| b.key(p, ui::trigger(k), 27.0));
     }
     b.group(p, None, around(NEON, -34.6, 6.0, 60.0, 34.0), |b, p| b.key(p, b.opts.say(Do::Halo), 32.0));
     b.group(p, None, around(NEON, 35.0, 0.0, 80.0, 40.0), |b, p| b.head(p, Tag::Grace, 34.0, LAMP));
@@ -747,7 +759,7 @@ pub struct Brief {
     /// Cartuccia che non si è potuta lanciare, e da quanto.
     empty: (usize, f32),
     /// Da quanto ogni cartuccia è tornata pronta.
-    fresh: [f32; DECK],
+    fresh: [f32; DECK + 1],
     /// Si è appena sparato a vuoto, o preso una scorta.
     dry: f32,
     fill: f32,
@@ -807,7 +819,7 @@ pub fn update(
     let sim = &view.sim;
     let p = &sim.players[0];
     if b.epoch != view.epoch {
-        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; DECK], ..default() };
+        *b = Brief { epoch: view.epoch, life: p.hp, was: p.pos, fresh: [9.0; DECK + 1], ..default() };
     }
     let live = flow.live();
     let down = sim.shift.as_ref().and_then(|s| s.down);
@@ -839,6 +851,7 @@ pub fn update(
     if fight {
         body(&mut c, p, &look, &mut b, dt);
         weapon(&mut c, p, &look, &b, &opts);
+        soar(&mut c, sim, p);
         station(&mut c, sim);
         streak(&mut c, sim, p, &b);
         rounds(&mut c, sim, p, &mut b, dt);
@@ -904,8 +917,9 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     let was = b.life.max(p.hp) / 100.0;
     let flash = b.flash / 0.35;
     c.skin(Tag::Furnace, |s| (s.dial.y, s.dial.z, s.more.x) = (hp, was, flash));
-    let tone = if p.hp < 35.0 { BLOOD } else { COAL };
-    c.say(Tag::Life, format!("{:.0}", p.hp.ceil()), tone);
+    // la corteccia si somma: finché c'è, il numero è verde
+    let tone = if p.bark > 0.0 { MOSS } else if p.hp < 35.0 { BLOOD } else { COAL };
+    c.say(Tag::Life, format!("{:.0}", (p.hp + p.bark).ceil()), tone);
     // a secco resta rossa finché non si può di nuovo correre; sotto uno scatto si spegne il segno dell'ala
     let (breath, spent) = (p.kit.breath, p.kit.spent);
     c.skin(Tag::WingBar, |s| {
@@ -926,6 +940,19 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
         s.dial.z = ((0.38 - hp) / 0.38).clamp(0.0, 1.0);
         s.more = vec4(side.x, side.y, if side.length() > 0.1 { near } else { 0.0 }, 0.0);
     });
+}
+
+/// Il volo: quanto manca a poter aprire le ali, e quando sono pronte.
+fn soar(c: &mut Canvas, sim: &Sim, p: &Player) {
+    c.keep(Tag::Soar, sim.shift.is_some() && !p.drop && p.hp > 0.0);
+    let left = (crate::sim::fly::PEACE - p.since_hurt).ceil();
+    let (say, tone) = match () {
+        _ if p.fly.is_some() => ("In volo".into(), BONE),
+        _ if left > 0.0 => (format!("Ali tra {left:.0}"), COLD),
+        _ => ("Tieni premuto: voli".into(), LAMP),
+    };
+    c.icon(Tag::SoarIcon, Icon::Wing, tone);
+    c.say(Tag::SoarText, say, tone);
 }
 
 /// La stazione di rifornimento: tra quanto la si può chiamare, e quando arriva.
@@ -1007,8 +1034,8 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
             c.say(Tag::Mag, s.mag.to_string(), tone);
             let (rest, tone) = match s.spare {
                 None => (String::new(), SOOT),
-                Some(n) if b.fill > 0.0 => (format!("/ {n}"), RUST),
-                Some(n) => (format!("/ {n}"), if n == 0 { BLOOD } else { SOOT }),
+                Some(n) if b.fill > 0.0 => (format!("/{n}"), RUST),
+                Some(n) => (format!("/{n}"), if n == 0 { BLOOD } else { SOOT }),
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {
@@ -1058,9 +1085,11 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
     let open = h.open.is_some();
     let no = b.empty.1 > 0.0;
     c.skin(Tag::Halo, |s| s.dial.y = h.grace / 100.0);
-    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.wait[b.empty.0] <= 0.0 { ALARM } else { LAMP });
-    for k in 0..DECK {
-        let wait = h.wait[k];
+    c.say(Tag::Grace, format!("{:.0}", h.grace.floor()), if no && h.left(b.empty.0) <= 0.0 { ALARM } else { LAMP });
+    c.show(Tag::Seat(DECK), h.loan);
+    c.show(Tag::GuestKey, h.loan);
+    for k in 0..h.seats() {
+        let wait = h.left(k);
         let ready = h.ready(k);
         b.fresh[k] = if ready { b.fresh[k] + dt } else { 0.0 };
         let done = 1.0 - (wait / h.rest(k)).clamp(0.0, 1.0);
@@ -1084,7 +1113,7 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
             _ => COLD.with_alpha(0.16),
         };
         let tone = if refused { ALARM } else { tone };
-        let w = h.deck.0[k];
+        let w = h.at(k);
         c.figure(Tag::SeatFigure(k), w, tone);
         c.say(Tag::SeatWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
         // nel lancio quello scelto esce dall'arco, gli altri si fanno da parte
@@ -1097,16 +1126,16 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
     }
     let k = h.pick;
     let (say, tone) = match () {
-        _ if no && h.wait[b.empty.0] > 0.0 => ("ANCORA IN RICARICA".into(), ALARM),
+        _ if no && h.left(b.empty.0) > 0.0 => ("ANCORA IN RICARICA".into(), ALARM),
         _ if no && h.grace < h.cost(b.empty.0) => ("GRAZIA INSUFFICIENTE".into(), ALARM),
-        _ if no && h.deck.0[b.empty.0] == Wonder::Lazarus => ("SERVONO PIÙ RESTI".into(), ALARM),
+        _ if no && h.at(b.empty.0) == Wonder::Lazarus => ("SERVONO PIÙ RESTI".into(), ALARM),
         _ if no => ("LÌ NON SI PUÒ".into(), ALARM),
         _ if p.leap.is_some_and(|l| l.aloft().is_some()) => {
             let left = p.leap.and_then(|l| l.aloft()).unwrap_or(0.0);
             (format!("CLICCA DOVE CADERE  {:.0}", left.min(PERCH).ceil()), LAMP)
         }
         _ if !open => (String::new(), BONE),
-        _ if h.wait[k] > 0.0 => (format!("{}  TRA {:.0} S", h.chosen().card().name, h.wait[k].ceil()), COLD),
+        _ if h.left(k) > 0.0 => (format!("{}  TRA {:.0} S", h.chosen().card().name, h.left(k).ceil()), COLD),
         _ if h.chosen() == Wonder::Lazarus && h.ready(k) => match sim.muster(0) {
             Some((_, tall)) => (format!("SOLDATO DI {:.1} METRI  {:.0}", tall, h.cost(k)).replace('.', ","), BONE),
             None => ("PASSA SUI RESTI DEI NEMICI".into(), LAMP),
@@ -1375,8 +1404,13 @@ fn feed(c: &mut Canvas, b: &Brief, cast: bool) {
 fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let far = |s: &crate::sim::shift::Shift| vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
     let near = sim.near_box(0).filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).map(|k| sim.boxes[k].station);
-    let full = p.kit.spare_tank == SPARE_TANK && p.kit.spare_drum == SPARE_DRUM;
+    let full = p.kit.spare_tank >= SPARE_TANK && p.kit.spare_drum >= SPARE_DRUM;
+    let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
     let (key, say, warn) = match (flow.stage, &sim.shift) {
+        _ if let Some(b) = boon => {
+            let (say, warn) = b.say();
+            (true, say, warn)
+        }
         _ if near == Some(true) && full && p.hp >= 100.0 => {
             (true, "Stazione", "Scorte e vita piene: resta qui, torna dopo")
         }
@@ -1425,7 +1459,7 @@ fn tips(
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
-    let all: [(bool, bool, String); 11] = [
+    let all: [(bool, bool, String); 12] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1483,6 +1517,11 @@ fn tips(
             "Col Raschiatoio tieni premuto il clic destro: carichi, raschi e spingi via tutti. Lascia e lanci il rotolo".into(),
         ),
         (shift && dirty && look.arm != Arm::Scraper, p.aim, "Il clic destro mira in prima persona".into()),
+        (
+            shift && !dirty && p.since_hurt > crate::sim::fly::PEACE && b.walked > 60.0,
+            p.fly.is_some(),
+            format!("Lontano dai guai tieni premuto {}: voli e sfondi muri e alberi. In volo, premilo con un lato: ti avviti", k(Do::Wing)),
+        ),
     ];
     // ciò che si è fatto da soli non si spiega più
     let mut read = opts.tips;
