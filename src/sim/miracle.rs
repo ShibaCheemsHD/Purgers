@@ -1437,7 +1437,7 @@ impl World {
         let at = self.clear_spot(at);
         self.miracles.finds.push(Find { at, gift });
     }
-    /// Mette i pezzi in una zona: un attacco vicino a dove si atterra, un pezzo di ogni ruolo in fondo ai nidi, e
+    /// Mette i pezzi in una zona: un attacco vicino a dove si atterra, gli altri in fondo ai nidi e nella creatura, e
     /// le Piaghe negli altri cantieri.
     pub(super) fn stash(&mut self, zone: &super::shift::Zone) {
         let mut r = Rng::new(zone.seed as u64 + 77);
@@ -1450,7 +1450,7 @@ impl World {
             v
         }
         let [hit, guard, run] = [Role::Attack, Role::Guard, Role::Move].map(|k| mix(&mut r, k.pieces()));
-        // due per nido, coi cinque nidi di una zona: quattro attacchi, tre difese, tre movimenti
+        // due per nido e gli altri dentro la creatura: quattro attacchi, tre difese, tre movimenti
         let some = |v: &[Piece], from: usize, n: usize| (from..from + n).map(|k| v[k % v.len()]).collect::<Vec<_>>();
         let rest = mix(&mut r, [some(&hit, 1, 4), some(&guard, 0, 3), some(&run, 0, 3)].concat().into_iter());
         // davanti al punto di interesse, dove lo si vede arrivando
@@ -1483,6 +1483,16 @@ impl World {
             let mut deep = n.nooks.clone();
             deep.sort_by(|a, b| b.distance(gate).total_cmp(&a.distance(gate)));
             spots.extend(deep.into_iter().take(2));
+        }
+        // e nelle sale della creatura dove non passa chi va dritto al nucleo
+        if let Some(h) = &self.soil.hulk {
+            use super::anatomy::Organ;
+            for organ in [Organ::Liver, Organ::Bowel, Organ::Womb, Organ::Lung] {
+                let (k, hall) = h.plan().halls.iter().enumerate().find(|a| a.1.organ == organ).unwrap();
+                let busy = h.plan().brood.iter().find(|b| b.0 == k).map_or(0.0, |b| b.1);
+                let p = hall.at + Quat::from_rotation_y(-busy - 2.4) * Vec3::X * hall.r * 0.45 + Vec3::Y;
+                spots.push(self.soil.on(h.point(p.x, p.y, p.z)));
+            }
         }
         for (k, at) in spots.into_iter().enumerate() {
             self.leave(at, Gift::Piece(rest[k % rest.len()]));

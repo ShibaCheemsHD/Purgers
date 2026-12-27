@@ -696,7 +696,7 @@ impl Hulk {
     /// Le luci dentro: dove, fin dove arrivano, quanto forti, di che colore. Verso il nucleo diventano d'ambra.
     pub fn lamps(&self) -> Vec<(Vec3, f32, f32, [f32; 3])> {
         const COLD: [f32; 3] = [0.62, 0.42, 1.0];
-        const SICK: [f32; 3] = [0.75, 0.95, 0.45];
+        const SICK: [f32; 3] = [0.92, 0.88, 0.52];
         const WARM: [f32; 3] = [1.0, 0.50, 0.20];
         // morta, resta un barlume: chi è dentro deve poter uscire
         let live = self.dying.map_or(1.0, |t| (1.0 - t / 4.0).max(0.35));
@@ -710,8 +710,8 @@ impl Hulk {
             let n = if h.r > 14.5 { 3 } else { 2 };
             for i in 0..n {
                 let a = (i as f32 + 0.3 * k as f32) * TAU / n as f32;
-                let p = h.at + vec3(a.cos() * h.r * 0.5, h.high * 0.5, a.sin() * h.r * 0.5);
-                out.push((self.point(p.x, p.y, p.z), 10.0 + h.r * 1.1, 0.17 * h.r * live, tone));
+                let p = h.at + vec3(a.cos() * h.r * 0.45, h.high * 0.34, a.sin() * h.r * 0.45);
+                out.push((self.point(p.x, p.y, p.z), 12.0 + h.r * 1.4, 0.20 * h.r * live, tone));
             }
         }
         for g in self.plan().guts.iter().filter(|g| g.kind != Duct::Gash) {
@@ -1073,6 +1073,16 @@ mod tests {
             let long: f32 = p.guts.iter().flat_map(|g| g.line.windows(2)).map(|s| s[0].distance(s[1])).sum();
             println!("{:2}: stomaco {} nucleo {} gallerie {} per {long:.0}", p.seed(), at(Organ::Stomach), at(Organ::Heart), p.guts.len());
         }
+        // con `POSE=cartella` scrive anche le piante, per disegnarle
+        if let Ok(dir) = std::env::var("POSE") {
+            let dot = |p: &Vec3, r: f32| format!("{:.1},{:.1},{:.1},{r:.1}", p.x, p.y, p.z);
+            let rows = all.iter().map(|a| {
+                let halls: Vec<_> = a.halls.iter().map(|h| format!("{}:{}", h.name, dot(&h.at, h.r))).collect();
+                let guts: Vec<_> = a.guts.iter().map(|g| g.line.iter().map(|p| dot(p, g.r)).collect::<Vec<_>>().join(" ")).collect();
+                format!("{}|{}", halls.join(";"), guts.join(";"))
+            });
+            std::fs::write(format!("{dir}/piante.txt"), rows.collect::<Vec<_>>().join("\n")).unwrap();
+        }
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 // quanto distano le gallerie dell'una da quelle dell'altra, in media
@@ -1363,7 +1373,7 @@ mod tests {
         while !w.won() {
             shoot_heart(&mut w);
         }
-        run(&mut w, 480);
+        (0..8).for_each(|_| run(&mut w, 60));
     }
 
     /// Chi nasce in una sala trova la strada per un'altra, e chi è a terra trova la bocca.

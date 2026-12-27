@@ -171,6 +171,10 @@ impl Mind {
     pub fn patrol(from: Vec3, to: Vec3) -> Mind {
         Mind { roams: true, home: Some(to), beat: Some([to, from]), t: 9.0, ..Default::default() }
     }
+    /// Dove sta andando una pattuglia.
+    pub fn bound(&self) -> Option<Vec3> {
+        self.beat.map(|b| b[0])
+    }
     pub fn turn(&mut self, m: Mood) {
         if self.mood != m {
             (self.mood, self.t) = (m, 0.0);

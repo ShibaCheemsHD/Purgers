@@ -36,8 +36,30 @@ pub struct Row {
     deep: Vec4,
     high: Vec4,
 }
+/// Con quali pezzi si compila lo shader della pelle: ognuno è un ramo che la scheda video non deve nemmeno leggere.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Reflect)]
+pub struct Ways(pub u8);
+impl Ways {
+    /// Solo lo stile del gioco, senza quelli di confronto.
+    pub const OURS: u8 = 1;
+    /// Meno trame e luce più semplice, per le schede video deboli.
+    pub const LEAN: u8 = 2;
+    /// Per la scena `pesi`: un colore solo, e tutto tranne la luce.
+    pub const BARE: u8 = 4;
+    pub const DARK: u8 = 8;
+    /// Il paesaggio lontano: nessuna trama, solo tinte.
+    pub const AFAR: u8 = 16;
+    const DEFS: [(u8, &str); 5] = [(Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+}
+impl From<&Surface> for Ways {
+    fn from(s: &Surface) -> Ways {
+        s.ways
+    }
+}
 #[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
+#[bind_group_data(Ways)]
 pub struct Surface {
+    pub ways: Ways,
     #[uniform(100)]
     table: [Row; ROWS],
     #[texture(101, dimension = "2d_array")]
@@ -72,18 +94,18 @@ impl Surface {
         self.table = std::array::from_fn(|m| row(only.unwrap_or(m as u8), style));
         self.mood = mood;
     }
-    /// La carne dei nidi: viola scuro invece che rossa, col rosso pieno lasciato a nemici e gole.
+    /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
-        let raw = (0x44224e, 0x140820, 0x100830, 0x80487c);
+        let raw = (0x5c0e14, 0x180406, 0x1c0424, 0xb02a30);
         for (m, (color, dirt, deep, high)) in [
             (mat::FLESH, raw),
             (mat::MUSCLE, raw),
             (mat::MUSCLE_Z, raw),
-            (mat::MAW, (0x24102e, 0x08040e, 0x0a0620, 0x6a3a70)),
-            (mat::SINEW, (0x88688a, 0x382242, 0x241646, 0xc89cb0)),
-            (mat::FILTH, (0x361a3e, 0x100618, 0x0c0828, 0x6c3c6c)),
+            (mat::MAW, (0x26080c, 0x080203, 0x100420, 0x742030)),
+            (mat::SINEW, (0x8a5c50, 0x34100f, 0x3a1238, 0xd49a80)),
+            (mat::FILTH, (0x4a0c10, 0x1a0405, 0x180420, 0x942426)),
             // le arterie portano alle gole: si devono vedere, ma non sembrare un nemico
-            (mat::VEIN, (0x5a1230, 0x1c0414, 0x1c0628, 0xa03c54)),
+            (mat::VEIN, (0x6c100c, 0x1c0404, 0x240428, 0xc03a20)),
         ] {
             let r = &mut self.table[m as usize];
             r.color = lin(color).extend(r.color.w);
@@ -110,6 +132,18 @@ impl MaterialExtension for Surface {
     }
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/skin.wesl".into()
+    }
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        desc: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(f) = &mut desc.fragment {
+            let on = Ways::DEFS.iter().filter(|d| key.bind_group_data.0 & d.0 != 0);
+            f.shader_defs.extend(on.map(|d| d.1.into()));
+        }
+        Ok(())
     }
 }
 
@@ -245,6 +279,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
     ExtendedMaterial {
         base: StandardMaterial::default(),
         extension: Surface {
+            ways: Ways::default(),
             table: std::array::from_fn(|m| row(m as u8, 0)),
             grain: images.add(textures()),
             mood: default(),

@@ -1,0 +1,212 @@
+//! Quanto lavora la scheda video: i tre gradi della voce "Dettaglio", il mondo disegnato con meno punti della finestra, e
+//! chi abbassa da solo l'uno e l'altro quando il gioco non sta al passo. Il numero dei nemici mai: quello è il gioco.
+use super::flow::{Flow, Stage};
+use super::opts::Opts;
+use super::pace::Pace;
+use super::prova;
+use super::skin::{Skin, Ways};
+use super::style::{INKED, Lamp, Style};
+use super::{Cam, Look, Mats};
+use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::image::ImageSampler;
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, ShadowFilteringMethod};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use bevy::render::renderer::RenderAdapterInfo;
+use bevy::window::{PrimaryWindow, WindowRef};
+
+/// Ciò che cambia da un grado all'altro.
+#[derive(Clone, Copy)]
+pub struct Tier {
+    /// Lato di ogni mappa delle ombre del sole, quante sono, e fin dove arrivano.
+    map: usize,
+    cascades: usize,
+    far: f32,
+    smooth: ShadowFilteringMethod,
+    /// Solo niente o quattro: due campioni non tutte le schede li sanno fare, e il gioco si chiuderebbe.
+    pub msaa: Msaa,
+    /// Materiali semplici.
+    pub lean: bool,
+    /// Quanti punti dello schermo può essere grande il dettaglio più fine di un pezzo vicino.
+    pub fine: f32,
+    /// Quanto prima passano alle versioni ridotte le cose del mondo.
+    pub hurry: f32,
+    /// Fin dove cresce l'erba, rispetto al solito.
+    pub grass: f32,
+}
+const TIERS: [Tier; 3] = [
+    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6 },
+    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0 },
+    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0 },
+];
+pub fn tier(opts: &Opts) -> Tier {
+    TIERS[opts.detail()]
+}
+
+/// Le forme delle ombre del sole.
+fn cascades(t: &Tier) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder { num_cascades: t.cascades, first_cascade_far_bound: 10.0, maximum_distance: t.far, ..default() }.build()
+}
+
+/// Porta nella scena il grado scelto.
+pub fn wear(
+    opts: Res<Opts>,
+    mut map: ResMut<DirectionalLightShadowMap>,
+    cam: Single<Entity, With<Cam>>,
+    suns: Query<(Entity, &Lamp)>,
+    mut cmd: Commands,
+    mut now: Local<Option<usize>>,
+) {
+    let k = opts.detail();
+    if now.replace(k) == Some(k) {
+        return;
+    }
+    let t = tier(&opts);
+    map.size = t.map;
+    cmd.entity(*cam).insert((t.msaa, t.smooth));
+    for (e, _) in suns.iter().filter(|(_, l)| l.0 == 0) {
+        cmd.entity(e).insert(cascades(&t));
+    }
+}
+
+/// I rami dello shader spenti per prova dalla scena `pesi`.
+#[derive(Resource, Default)]
+pub struct Trial(pub u8);
+
+/// Compila la pelle solo coi pezzi che servono: allo stile del gioco, e al grado scelto.
+pub fn ways(opts: Res<Opts>, style: Res<Style>, trial: Res<Trial>, mats: Res<Mats>, mut skins: ResMut<Assets<Skin>>) {
+    let ours = if style.0 == INKED { Ways::OURS } else { 0 };
+    let want = Ways(ours | if tier(&opts).lean { Ways::LEAN } else { 0 } | trial.0);
+    for h in [&mats.0, &mats.2, &mats.4] {
+        if skins.get(h).is_some_and(|m| m.extension.ways != want)
+            && let Some(mut m) = skins.get_mut(h)
+        {
+            m.extension.ways = want;
+        }
+    }
+    let want = Ways(ours | Ways::LEAN | Ways::AFAR);
+    if skins.get(&mats.5).is_some_and(|m| m.extension.ways != want)
+        && let Some(mut m) = skins.get_mut(&mats.5)
+    {
+        m.extension.ways = want;
+    }
+}
+
+// ---------------------------------------------------------------------- punti
+
+/// Il mondo disegnato in piccolo: una ogni quante righe della finestra, e quante ne vengono.
+#[derive(Resource, Default)]
+pub struct Rows {
+    pub each: u32,
+    pub count: f32,
+}
+impl Rows {
+    /// Quanto è più grande un punto rispetto a uno schermo da 1080 righe: con meno righe i dettagli fini non si vedono.
+    pub fn coarse(&self) -> f32 {
+        (1080.0 / self.count.max(1.0)).clamp(1.0, 2.2)
+    }
+}
+/// La camera e il telo che riportano l'immagine piccola a tutta finestra.
+#[derive(Component)]
+pub struct Cloth;
+
+/// Con meno punti il mondo si disegna su un'immagine, e quella si ingrandisce a quadretti interi: niente sfocature, e
+/// scritte e segni restano nitidi perché vanno sulla finestra.
+pub fn weave(
+    opts: Res<Opts>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    cam: Single<(Entity, &mut RenderTarget), With<Cam>>,
+    mut images: ResMut<Assets<Image>>,
+    old: Query<Entity, With<Cloth>>,
+    mut rows: ResMut<Rows>,
+    mut now: Local<(UVec2, u32)>,
+    mut cmd: Commands,
+) {
+    let full = uvec2(window.physical_width(), window.physical_height()).max(UVec2::ONE);
+    // su uno schermo piccolo dimezzare ancora renderebbe il gioco illeggibile
+    let each = opts.each().min((full.y / 360).max(1));
+    if *now == (full, each) {
+        return;
+    }
+    *now = (full, each);
+    *rows = Rows { each, count: (full.y / each) as f32 };
+    old.iter().for_each(|e| cmd.entity(e).despawn());
+    let (_, mut target) = cam.into_inner();
+    if each == 1 {
+        *target = RenderTarget::Window(WindowRef::Primary);
+        return;
+    }
+    // arrotondato per eccesso: ogni quadretto copre punti interi, e l'avanzo esce dal bordo
+    let size = (full + each - 1) / each;
+    let extent = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
+    let mut img = Image::new_uninit(extent, TextureDimension::D2, TextureFormat::Bgra8UnormSrgb, super::mesh::usage());
+    img.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+    img.sampler = ImageSampler::nearest();
+    let img = images.add(img);
+    let scale = window.scale_factor();
+    *target = RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: scale / each as f32 });
+    cmd.spawn((Cloth, Camera2d, Camera { order: 1, ..default() }, Msaa::Off, IsDefaultUiCamera));
+    // in parti di finestra: i pixel dell'interfaccia hanno una scala loro
+    let side = |n: u32, of: u32| Val::Percent((n * each) as f32 / of as f32 * 100.0);
+    cmd.spawn((
+        Cloth,
+        ImageNode::new(img),
+        Node { position_type: PositionType::Absolute, left: Val::ZERO, top: Val::ZERO, width: side(size.x, full.x), height: side(size.y, full.y), ..default() },
+        GlobalZIndex(i32::MIN),
+    ));
+}
+
+// ---------------------------------------------------------------------- da solo
+
+/// Un gradino per volta: tetto al dettaglio, e una riga ogni quante almeno.
+pub const STAIRS: [(usize, u32); 5] = [(2, 1), (1, 1), (1, 2), (0, 2), (0, 3)];
+/// Oltre questi secondi a fotogramma il gioco non sta al passo.
+const SLOW: f32 = 1.0 / 50.0;
+/// Per quanto deve durare prima di scendere.
+const LONG: f32 = 4.0;
+
+/// Se per qualche secondo i fotogrammi non arrivano in tempo per colpa della scheda video, scende di un gradino. Non risale
+/// da solo: andare su e giù si noterebbe più di un'immagine meno fine.
+pub fn ease(
+    mut opts: ResMut<Opts>,
+    flow: Res<Flow>,
+    pace: Res<Pace>,
+    look: Res<Look>,
+    time: Res<Time<Real>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    card: Option<Res<RenderAdapterInfo>>,
+    mut told: Local<(bool, f32, f32, f32)>,
+) {
+    if prova::running() {
+        return;
+    }
+    let (met, clock, slow, busy) = &mut *told;
+    if !*met {
+        *met = true;
+        // una scheda dentro il processore parte già dal basso: i primi minuti non devono andare a scatti
+        if card.is_some_and(|c| matches!(format!("{:?}", c.device_type).as_str(), "IntegratedGpu" | "VirtualGpu" | "Cpu")) {
+            opts.bypass_change_detection().ease = 3;
+        }
+    }
+    if !opts.eases() || flow.stage != Stage::Shift || !window.focused || !look.grabbed {
+        (*clock, *slow, *busy) = default();
+        return;
+    }
+    let dt = time.delta_secs().min(0.1);
+    *clock += dt;
+    *slow += if dt > SLOW { dt } else { 0.0 };
+    // se è il processore a non farcela, togliere punti non serve
+    *busy += if pace.last > SLOW { dt } else { 0.0 };
+    if *clock < LONG {
+        return;
+    }
+    let late = *slow > *clock * 0.6 && *busy < *clock * 0.4;
+    (*clock, *slow, *busy) = default();
+    if late {
+        let was = (opts.detail(), opts.each());
+        // un gradino che non cambia niente, perché chi gioca aveva già scelto di meno, si salta
+        while opts.ease + 1 < STAIRS.len() && (opts.detail(), opts.each()) == was {
+            opts.ease += 1;
+        }
+    }
+}

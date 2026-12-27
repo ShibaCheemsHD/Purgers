@@ -2353,6 +2353,10 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     for f in finds {
         assert!(!w.props.iter().any(|p| p.probe(f.at, 0.4, 0.2, 1.4).is_some()), "{f:?} dentro qualcosa");
     }
+    let hulk = w.soil.hulk.as_ref().unwrap();
+    let aboard: Vec<_> = finds.iter().filter(|f| w.soil.aboard(f.at)).collect();
+    assert_eq!(aboard.len(), 4, "quattro pezzi dentro la creatura");
+    assert!(aboard.iter().all(|f| hulk.probe(f.at, 0.4, 0.4, 1.4).is_none()), "{aboard:?} dentro la carne");
     for n in w.nests.iter().filter(|n| !n.lone()) {
         assert!(finds.iter().any(|f| n.inside(f.at) > 0.0), "{} senza attacco", n.kind.name());
     }

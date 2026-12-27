@@ -81,7 +81,7 @@ pub struct Anatomy {
     /// Le gole che ci crescono: sala, verso, quanto lontano dal centro, taglia.
     pub brood: Vec<(usize, f32, f32, f32)>,
     /// Colonne di carne: sala e posto.
-    pillars: Vec<(usize, Vec2)>,
+    pub pillars: Vec<(usize, Vec2)>,
     /// Uova: centro e raggio.
     eggs: Vec<(Vec3, f32)>,
     /// La stanza del nucleo.

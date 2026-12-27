@@ -122,7 +122,11 @@ fn within(plan: &Anatomy, o: Organ) -> [Vec3; 2] {
     let (k, h) = hall(plan, o);
     let side = plan.brood.iter().find(|b| b.0 == k).map_or(0.6, |b| b.1);
     let d = vec3(side.cos(), 0.0, side.sin());
-    [h.at - d * h.r * 0.62, h.at + d * h.r * 0.5 + Vec3::Y * h.high * 0.30]
+    let back = [0.62, 0.45, 0.3, 0.75].into_iter().find(|t| {
+        let p = h.at - d * h.r * t;
+        plan.pillars.iter().all(|c| c.0 != k || c.1.distance(vec2(p.x, p.z)) > 5.0)
+    });
+    [h.at - d * h.r * back.unwrap_or(0.1), h.at + d * h.r * 0.5 + Vec3::Y * h.high * 0.30]
 }
 /// Dove si va: le riprese del filmato, che dentro cambiano strada con la creatura.
 fn takes(plan: &Anatomy) -> Vec<(Take, u32)> {
@@ -171,7 +175,8 @@ fn sights(plan: &Anatomy) -> Vec<(Vec3, Vec3, bool)> {
         let [eye, to] = within(plan, o);
         all.push((eye, to, true));
     }
-    all.push((within(plan, Organ::Heart)[0], plan.heart.0, true));
+    let h = hall(plan, Organ::Heart).1;
+    all.push((h.at + (h.at - plan.heart.0).with_y(0.0).normalize_or(Vec3::X) * h.r * 0.8, plan.heart.0, true));
     all
 }
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
@@ -333,9 +338,9 @@ pub fn film() -> Option<u32> {
 fn nest_or(k: usize) -> usize {
     if std::env::args().any(|a| a == "--nido") { nest() } else { k }
 }
-/// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`.
+/// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`, o in ogni scena con `--nudo`.
 pub fn bare() -> bool {
-    film().is_some() && !std::env::args().any(|a| a == "--scritte")
+    std::env::args().any(|a| a == "--nudo") || film().is_some() && !std::env::args().any(|a| a == "--scritte")
 }
 /// `--da n`: il primo fotogramma da filmare.
 fn from() -> u32 {
@@ -515,6 +520,10 @@ pub fn plugin(app: &mut App) {
     // questa misura il tempo vero: niente orologio finto e niente immagini
     if scene().is_some_and(|s| s == "folla") {
         app.add_plugins(super::crowd::plugin);
+        return;
+    }
+    if scene().is_some_and(|s| s == "pesi") {
+        app.add_plugins(super::weigh::plugin);
         return;
     }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(if brisk() { 1.0 / 30.0 } else { 1.0 / 60.0 })))
@@ -1252,6 +1261,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 }
                 v.sim.rouse();
             }
+            let ranks = std::env::args().any(|a| a == "--file");
             let turn = if stay && k != 8 { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
             let dir = Quat::from_rotation_y(-turn) * dir;
             if (f % 12 == 1 || f == 309) && f > 300 {
@@ -1260,11 +1270,27 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(at + flat * 6.0 + flat.cross(Vec3::Y) * 2.4);
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
-                // con `--orda`, trenta nemici davanti: si staccano dalle pareti?
+                // con `--file`, un gruppo di nemici a 30, 60, 100, 200 e 300 metri: si distinguono?
+                if ranks {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    for i in 0..60 {
+                        let r = [30.0, 60.0, 100.0, 200.0, 300.0][i / 12] + (i % 3) as f32 * 1.5;
+                        // ogni gruppo un po' più a destra, a ventaglio: nessuno copre quello dietro
+                        let side = r * (0.13 * (i / 12) as f32 - 0.42) + (i % 12) as f32 * 1.6 - 8.0;
+                        let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
+                        let yaw = flat.x.atan2(flat.z);
+                        if i % 3 == 0 {
+                            v.sim.spawn_flayed(q, yaw, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(q, yaw, Mode::Fight);
+                        }
+                    }
+                }
+                // con `--orda`, sessanta nemici davanti, metà lontani: si leggono?
                 if std::env::args().any(|a| a == "--orda") {
                     (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
-                    for i in 0..30 {
-                        let r = 8.0 + (i % 6) as f32 * 2.2;
+                    for i in 0..60 {
+                        let r = if i < 30 { 8.0 + (i % 6) as f32 * 2.2 } else { 24.0 + (i % 10) as f32 * 2.2 };
                         let side = ((i * 7) % 15) as f32 - 7.0;
                         let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
                         let yaw = flat.x.atan2(flat.z);
@@ -1276,8 +1302,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     }
                 }
             }
+            let up = if ranks { 9.0 } else { up };
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
-            l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
+            l.fixed = Some((Transform::from_translation(eye).looking_to(if ranks { dir.with_y(-0.03) } else { dir }, Vec3::Y), 1.15));
         }
         "confine" => {
             if v.sim.players[0].drop && f < 300 {
@@ -1304,7 +1331,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if v.sim.soil.hulk.is_none() {
                 v.sim.rouse_hulk(crate::sim::hulk::ring(0.0, 1.0, 230.0, 3), zone.seed);
             }
-            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if film().is_some() || f.saturating_sub(300) % PAUSE == 0 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
             if film().is_some() {
                 let mut f = f.saturating_sub(300);
                 let takes = takes(v.sim.soil.hulk.as_ref().unwrap().plan());
@@ -1354,7 +1383,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             let k = (f.saturating_sub(300) / PAUSE) as usize;
             let h = v.sim.soil.hulk.as_ref().unwrap();
-            let (eye, to, walk) = sights(h.plan())[nest_or(k) % HULK as usize];
+            let k = nest_or(k) % HULK as usize;
+            let (eye, to, walk) = sights(h.plan())[k];
             let [mut eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
             if walk {
                 eye = v.sim.soil.on(eye) + Vec3::Y * 1.7;
@@ -1368,6 +1398,16 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(eye - Vec3::Y * 0.8 + flat * 6.0 + flat.cross(Vec3::Y) * 1.8);
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
+                // nelle sale, un po' di nemici arrivano all'ultimo: si deve vedere se staccano dalla carne
+                if (12..17).contains(&k) && f.saturating_sub(300) % PAUSE == PAUSE - 24 {
+                    for i in 0..9 {
+                        let a = i as f32 * 2.4;
+                        let at = q + flat * 9.0 + vec3(a.cos(), 0.4, a.sin()) * 1.6 * (i as f32).sqrt();
+                        let at = v.sim.soil.on(at);
+                        let yaw = flat.x.atan2(flat.z);
+                        if i % 4 == 1 { v.sim.spawn_flayed(at, yaw, Mode::Fight) } else { _ = v.sim.spawn_flea(at, yaw, Mode::Fight) }
+                    }
+                }
             }
         }
         "biomi" => {
