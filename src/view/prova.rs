@@ -328,6 +328,7 @@ pub fn from_args() -> Option<Script> {
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
+        "portale" if a_occhio().is_some() => vec![96],
         "portale" => {
             vec![60, 80, 100, 120, 140, 160, 178, 186, 200, 262]
         }
@@ -3065,6 +3066,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let to = vec3(-10.0, 1.2, 1.0);
             let o = if s.name == "portale" { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
             l.fixed = Some((Transform::from_translation(p + o + Vec3::Y).looking_at(to, Vec3::Y), 0.95));
+            if let Some((a, b)) = a_occhio() {
+                l.fixed = Some((Transform::from_translation(vec3(-10.0, 0.0, 1.0) + a).looking_at(vec3(-10.0, 0.0, 1.0) + b, Vec3::Y), 0.80));
+            }
             if let Some(q) = v.sim.portals.first() {
                 target = q.mid();
             }

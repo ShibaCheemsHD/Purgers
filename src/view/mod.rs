@@ -263,6 +263,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
+        embedded_asset!(app, "gullet.wesl");
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         app.add_plugins((
@@ -273,6 +274,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
+            MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
         ))
