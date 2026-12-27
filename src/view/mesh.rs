@@ -869,7 +869,7 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
         _ => vec3(1.0, 0.7, 0.5),
     };
     let round = match of(m).kind {
-        Break::Crumble | Break::Pulp => 1.0,
+        Break::Crumble | Break::Pulp | Break::Tuft => 1.0,
         Break::Chunk => 0.6,
         _ => 0.0,
     };
@@ -897,7 +897,7 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
 /// Il terreno: rilievo e sabbia li fa lo shader. Dove è piatto basta un riquadro, dove ci sono buche e colline
 /// segue la stessa griglia della simulazione, a zone, così si disegna solo ciò che si vede e scavando se ne rifanno
 /// poche; le pareti ripide sono di roccia, e dove dice `raw` di carne viva. Prima il contorno piatto, poi le zone.
-pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<Option<Mesh>> {
+pub fn ground(size: f32, soil: &Soil) -> Vec<Option<Mesh>> {
     let mut b = Buf::default();
     let far = size * 0.5;
     if soil.flat() {
@@ -910,16 +910,50 @@ pub fn ground(size: f32, soil: &Soil, raw: impl Fn(Vec3) -> f32 + Sync) -> Vec<O
     b.slab(HALF, -HALF, far, HALF);
     let mut all = vec![b.mesh()];
     let zones: Vec<usize> = (0..ZONES * ZONES).collect();
-    let raw = &raw;
     all.extend(std::thread::scope(|s| {
         let jobs: Vec<_> = zones
             .chunks(zones.len().div_ceil(16))
-            .map(|part| s.spawn(move || part.iter().map(|&k| plot(soil, raw, k)).collect::<Vec<_>>()))
+            .map(|part| s.spawn(move || part.iter().map(|&k| rough(soil, k)).collect::<Vec<_>>()))
             .collect();
         jobs.into_iter().flat_map(|j| j.join().unwrap()).collect::<Vec<_>>()
     }));
     all
 }
+/// Una zona vista da lontano: un punto ogni due metri, e un orlo che scende a chiudere le fessure con quelle accanto.
+fn rough(soil: &Soil, zone: usize) -> Option<Mesh> {
+    const STEP: f32 = 2.0;
+    let n = (ZONE / STEP) as i32;
+    let from = corner_of(zone);
+    let mut b = Buf::default();
+    for k in 0..(n + 1) * (n + 1) {
+        let p = soil.on(vec3(from.x + (k % (n + 1)) as f32 * STEP, 0.0, from.y + (k / (n + 1)) as f32 * STEP));
+        let e = STEP * 0.5;
+        let d = |a: Vec3| (soil.at(p + a * e) - soil.at(p - a * e)) / STEP;
+        let slope = vec3(d(Vec3::X), 0.0, d(Vec3::Z));
+        let wall = ((slope.length() - 0.75) / 0.9).clamp(0.0, 1.0);
+        b.vertex(p, (Vec3::Y - slope).normalize(), [GROUND, ROCK, mat::MUSCLE], [wall, 0.0], 0.5, 0.0);
+    }
+    for k in 0..n * n {
+        let i = (k % n + k / n * (n + 1)) as u32;
+        let w = n as u32 + 1;
+        b.idx.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
+    }
+    let w = n as u32 + 1;
+    let m = n as u32;
+    b.skirt((0..=m).map(|k| k));
+    b.skirt((0..=m).rev().map(|k| k + m * w));
+    b.skirt((0..=m).rev().map(|k| k * w));
+    b.skirt((0..=m).map(|k| k * w + m));
+    b.mesh()
+}
+/// L'angolo di una zona, e il suo centro.
+fn corner_of(zone: usize) -> Vec2 {
+    vec2((zone % ZONES) as f32, (zone / ZONES) as f32) * ZONE - HALF
+}
+pub fn middle(zone: usize) -> Vec2 {
+    corner_of(zone) + ZONE * 0.5
+}
+pub const PLOTS: usize = ZONES * ZONES;
 /// Le zone di terreno toccate da un rettangolo: la superficie di una zona dipende anche da poco fuori.
 pub fn plots(lo: Vec2, hi: Vec2) -> impl Iterator<Item = usize> {
     let at = |v: f32| (((v + HALF) / ZONE).max(0.0) as usize).min(ZONES - 1);
@@ -944,7 +978,7 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
         let deep = r + (f - r) * flesh;
         (p - soil.normal(p) * deep * wall, wall, flesh, deep)
     };
-    let from = vec2((zone % ZONES) as f32, (zone / ZONES) as f32) * ZONE - HALF;
+    let from = corner_of(zone);
     let per = (ZONE / side) as usize;
     let tiles: Vec<(f32, f32)> =
         (0..per * per).map(|t| (from.x + (t % per) as f32 * side, from.y + (t / per) as f32 * side)).collect();
@@ -1005,6 +1039,18 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
                 b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| v[k]));
             }
         }
+        // sul bordo della zona, un orlo verso quelle lontane che hanno meno punti
+        let edge = |at: f32, end: f32| (at - end).abs() < 0.01;
+        let mut hem = |on: bool, f: &dyn Fn(usize) -> (usize, usize)| {
+            if on {
+                let line: Vec<u32> = (0..M).map(f).map(|(i, j)| ids[i + j * M]).filter(|v| *v != u32::MAX).collect();
+                b.skirt(line.into_iter());
+            }
+        };
+        hem(edge(z, from.y), &|k| (k, 0));
+        hem(edge(z + side, from.y + ZONE), &|k| (M - 1 - k, M - 1));
+        hem(edge(x, from.x), &|k| (0, M - 1 - k));
+        hem(edge(x + side, from.x + ZONE), &|k| (M - 1, k));
     }
     b.mesh()
 }
@@ -1145,6 +1191,24 @@ impl Buf {
             self.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
         }
         self.idx.extend([0, 1, 2, 0, 2, 3].map(|i| k + i));
+    }
+    /// Una striscia che scende dai vertici di un bordo.
+    fn skirt(&mut self, line: impl Iterator<Item = u32>) {
+        let mut last: Option<(u32, u32)> = None;
+        for top in line {
+            let i = top as usize;
+            let low = self.pos.len() as u32;
+            let [x, y, z] = self.pos[i];
+            self.pos.push([x, y - 1.3, z]);
+            self.nor.push(self.nor[i]);
+            self.col.push(self.col[i]);
+            self.uv.push(self.uv[i]);
+            self.torn.push(self.torn[i]);
+            if let Some((a, b)) = last {
+                self.idx.extend([a, top, low, a, low, b]);
+            }
+            last = Some((top, low));
+        }
     }
     fn pane(&mut self, p: Vec3, n: Vec3) {
         self.pos.push(p.to_array());
@@ -1402,14 +1466,13 @@ mod tests {
             );
         }
         w.blast(vec3(10.0, 1.0, -9.0), &mut Out::default());
-        // chi non è cambiato dal passo prima ha la stessa superficie: si guarda una volta sola
-        let mut seen: HashMap<u32, Vec<u8>> = default();
+        let mut seen = std::collections::HashSet::new();
         for s in 0..6 {
-            let new: Vec<_> = w.bodies().filter(|b| seen.get(&b.id).is_none_or(|c| c[..] != b.grid.cells[..])).collect();
-            new.iter().for_each(|b| _ = seen.insert(b.id, b.grid.cells.to_vec()));
+            // chi non è cambiato dal giro prima, o è la copia di uno già visto, ha la stessa superficie
+            let all: Vec<_> = w.bodies().filter(|b| seen.insert(b.grid.twin().map_or((b.id as usize, b.grid.rev as usize), |t| (t, usize::MAX)))).collect();
             let next = std::sync::atomic::AtomicUsize::new(0);
             let look = || {
-                while let Some(b) = new.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                while let Some(b) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     for m in [build(&b.grid, false), build(&b.grid, true)].into_iter().flatten() {
                         for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
                             for v in m.attribute(a).unwrap().as_float3().unwrap() {
@@ -1422,9 +1485,7 @@ mod tests {
                     }
                 }
             };
-            let t = std::time::Instant::now();
-            std::thread::scope(|s| (0..4).for_each(|_| _ = s.spawn(look)));
-            println!("passo {s}: {} superfici in {:.0} s", new.len(), t.elapsed().as_secs_f32());
+            std::thread::scope(|t| (0..4).for_each(|_| _ = t.spawn(look)));
             for _ in 0..30 {
                 w.step(&[Input::default()]);
             }

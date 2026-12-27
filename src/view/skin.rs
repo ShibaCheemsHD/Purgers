@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 50;
+pub const ROWS: usize = 68;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -47,6 +47,17 @@ pub struct Surface {
     pub mood: Mood,
     #[uniform(104)]
     pub dents: Dents,
+    /// Di che cosa è fatto il terreno, casella per casella: solo per le zone.
+    #[texture(105)]
+    pub paint: Option<Handle<Image>>,
+}
+/// Le caselle del terreno come immagine: materia e verso dei solchi.
+pub fn map(paint: &[[u8; 2]]) -> Image {
+    let n = crate::sim::soil::PATCHES as u32;
+    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rg8Unorm, super::mesh::usage());
+    img.data = Some(paint.as_flattened().to_vec());
+    img
 }
 /// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
@@ -160,6 +171,24 @@ fn row(m: u8, style: usize) -> Row {
         mat::BLISTER => (0xb8280c, 0x4a0a06, 0.14, 0.0, 1.5, FLESH, 2.2, 0.9, 0.0),
         mat::PAINT => (0xb84a08, 0x2c1004, 0.44, 0.20, 0.0, METAL, 1.1, 0.35, 0.6),
         mat::TAPE => (0xe8e6d6, 0x6a6452, 0.30, 0.0, 0.16, CLOTH, 5.0, 0.3, 0.2),
+        mat::PLASTER => (0xc88a44, 0x5a3420, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_B => (0xbc6a4c, 0x542a24, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_C => (0xc9bd9c, 0x5c4c3c, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::TILE => (0xb04c28, 0x4a1a16, 0.80, 0.0, 0.0, ROCK_TEX, 2.0, 0.7, 0.35),
+        mat::LEAF => (0x66782a, 0x283414, 0.85, 0.0, 0.0, HIDE, 1.6, 1.4, 0.15),
+        mat::LEAF_B => (0x3c5a30, 0x14241c, 0.85, 0.0, 0.0, FIBRE, 1.4, 1.4, 0.15),
+        mat::LEAF_C => (0x9c6a22, 0x40221a, 0.88, 0.0, 0.0, HIDE, 1.6, 1.4, 0.15),
+        mat::HAY => (0xd0a044, 0x6a4420, 0.95, 0.0, 0.0, FIBRE, 2.2, 1.2, 0.2),
+        mat::WHEAT => (0xdca638, 0x7a4c1c, 0.95, 0.0, 0.0, FIBRE, 3.0, 0.4, 0.0),
+        mat::STALK => (0x6c8030, 0x2c3a18, 0.95, 0.0, 0.0, FIBRE, 3.0, 0.4, 0.0),
+        mat::PETAL => (0xf2aa14, 0x8a4410, 0.90, 0.0, 0.0, FIBRE, 3.0, 0.3, 0.0),
+        mat::TRACK => (0xb0936a, 0x5a4634, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
+        mat::PLOW => (0x7a5236, 0x38221c, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
+        mat::LITTER => (0x86562c, 0x3a2018, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
+        mat::COBBLE => (0x8c7e6c, 0x3a302c, 0.80, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
+        mat::GRASS => (0x747e3a, 0x343c1c, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
+        mat::WATER => (0x3a5a52, 0x12201e, 0.06, 0.0, 0.0, SAND, 0.55, 0.0, 0.0),
+        mat::ASH => (0x2c2624, 0x0e0a0a, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
@@ -198,6 +227,16 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE => (0x1e2650, 0xe6d8a8),
         GROUND => (0x123c44, 0xe6cc78),
         ROCK => (0x0e2c52, 0xb8bca0),
+        mat::PLASTER | mat::PLASTER_B => (0x4a1c3c, 0xffd68a),
+        mat::PLASTER_C => (0x3c3058, 0xfff2cc),
+        mat::TILE => (0x3c0c30, 0xff9a50),
+        mat::LEAF | mat::STALK | mat::GRASS => (0x0c2c44, 0xd0cc5c),
+        mat::LEAF_B => (0x08203c, 0x8cb060),
+        mat::LEAF_C | mat::LITTER => (0x360e30, 0xf0a840),
+        mat::HAY | mat::WHEAT | mat::PETAL => (0x6a2a20, 0xffe884),
+        mat::TRACK | mat::COBBLE => (0x342848, 0xf0d8a0),
+        mat::PLOW | mat::ASH => (0x260c2c, 0xd09468),
+        mat::WATER => (0x081c34, 0xd8d49c),
         _ => (0x100c2c, 0x8c8ca8),
     }
 }
@@ -210,6 +249,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             grain: images.add(textures()),
             mood: default(),
             dents: default(),
+            paint: None,
         },
     }
 }
@@ -271,6 +311,28 @@ impl Material for Beam {
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+    fn specialize(
+        _: &MaterialPipeline,
+        desc: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        keep_distance(desc);
+        desc.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+/// Il buio al bordo della zona: cortine e braccia d'ombra.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
+pub struct Shroud {}
+impl Material for Shroud {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/gloom.wesl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
     }
     fn specialize(
         _: &MaterialPipeline,

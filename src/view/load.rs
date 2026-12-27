@@ -77,7 +77,10 @@ fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
     let pool = TaskPoolBuilder::new().num_threads(work).build();
     let (mut shapes, mut known) = (HashMap::new(), HashSet::new());
     let extra = warm();
-    let fresh = mesh::refresh(sim.bodies().chain(&extra), &mut shapes, &mut known, 0.0, &pool);
+    // di ogni stampo se ne prepara uno: gli altri lo copiano quando ci si avvicina
+    let mut once = HashSet::new();
+    let still = sim.props.iter().map(|p| &p.body).filter(|b| b.grid.twin().is_none_or(|t| once.insert(t)));
+    let fresh = mesh::refresh(sim.movers().chain(still).chain(&extra), &mut shapes, &mut known, 0.0, &pool);
     if quit() {
         return None;
     }

@@ -143,7 +143,7 @@ impl Flow {
             sheet: if range { Sheet::None } else { Sheet::Main },
             from: Sheet::Main,
             t: 0.0,
-            zone: Zone::roll(if scripted { 3 } else { next_seed(now) }),
+            zone: if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) },
             picked: 0.0,
             range: false,
             glide: false,

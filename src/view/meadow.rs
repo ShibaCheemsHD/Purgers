@@ -1,0 +1,482 @@
+//! Ciò che cresce per terra, disegnato a riquadri di otto metri attorno a chi guarda. Da vicino ogni pianta è la sua,
+//! più in là ce n'è una ogni due, e in fondo resta la massa del campo. Un riquadro si rifà quando qualcosa lo calpesta.
+use super::mesh::Buf;
+use super::skin::Skin;
+use super::{Look, Mats, View, style};
+use crate::sim::World as Sim;
+use crate::sim::meadow::{BURNT, CUT, Crop, FLAT, TILE, TILES};
+use crate::sim::soil::{GRAIN, HALF, PATCHES};
+use crate::sim::voxel::{hash3, mat};
+use bevy::light::NotShadowCaster;
+use bevy::prelude::*;
+use bevy::tasks::ComputeTaskPool;
+use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
+
+/// Metri entro cui vale ogni dettaglio; oltre l'ultimo la nebbia ha già coperto tutto.
+const REACH: [f32; 3] = [30.0, 60.0, 112.0];
+/// Prima di cambiare dettaglio si aspetta di essersi allontanati un po' di più.
+const SLACK: f32 = 5.0;
+const SIDE: f32 = TILE as f32 * GRAIN;
+
+#[derive(Component)]
+pub struct Tuft;
+
+#[derive(Default)]
+pub struct Sown {
+    epoch: Option<u32>,
+    /// Ogni riquadro in vista: dettaglio, revisione, oggetto.
+    tiles: HashMap<usize, (usize, u32, Option<Entity>)>,
+    age: u32,
+}
+
+pub fn grow(
+    mut cmd: Commands,
+    view: Res<View>,
+    look: Res<Look>,
+    mats: Res<Mats>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut sown: Local<Sown>,
+    old: Query<Entity, With<Tuft>>,
+) {
+    if sown.epoch != Some(view.epoch) {
+        *sown = Sown { epoch: Some(view.epoch), ..default() };
+        old.iter().for_each(|e| cmd.entity(e).despawn());
+    }
+    let sim = &view.sim;
+    if sim.meadow.cells.is_empty() {
+        return;
+    }
+    sown.age += 1;
+    let eye = look.eye().xz();
+    let away = |k: usize| {
+        let c = (vec2((k % TILES) as f32, (k / TILES) as f32) + 0.5) * SIDE - HALF;
+        c.distance(eye)
+    };
+    let sown = &mut *sown;
+    sown.tiles.retain(|k, t| {
+        let keep = away(*k) < REACH[2] + 2.0 * SLACK;
+        if let Some(e) = t.2.filter(|_| !keep) {
+            cmd.entity(e).despawn();
+        }
+        keep
+    });
+    // chi manca, chi è cambiato, chi va visto meglio o peggio: prima i più vicini
+    let at = |v: f32| (((v + HALF) / SIDE).floor().max(0.0) as usize).min(TILES - 1);
+    let mut todo: Vec<(f32, usize, usize)> = vec![];
+    for z in at(eye.y - REACH[2])..=at(eye.y + REACH[2]) {
+        for x in at(eye.x - REACH[2])..=at(eye.x + REACH[2]) {
+            let k = x + z * TILES;
+            let d = away(k);
+            if d > REACH[2] {
+                continue;
+            }
+            let want = REACH.iter().filter(|r| d > **r).count();
+            match sown.tiles.get(&k) {
+                None => todo.push((d, k, want)),
+                Some((now, rev, _)) => {
+                    let far = want > *now && d < REACH[*now] + SLACK;
+                    let level = if far { *now } else { want };
+                    // una scia lontana può aspettare
+                    let new = *rev != sim.meadow.revs[k];
+                    if level != *now || new {
+                        todo.push((d + if new { 0.0 } else { 20.0 }, k, level));
+                    }
+                }
+            }
+        }
+    }
+    todo.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // appena arrivati si riempie tutto, poi un poco per volta
+    todo.truncate(if sown.age < 150 { 24 } else { 5 });
+    if todo.is_empty() {
+        return;
+    }
+    let made = ComputeTaskPool::get_or_init(default).scope(|s| {
+        for (_, k, level) in &todo {
+            s.spawn(async move { tile(sim, *k, *level) });
+        }
+    });
+    for ((_, k, level), m) in todo.into_iter().zip(made) {
+        let was = sown.tiles.get(&k).and_then(|t| t.2);
+        let e = match (m, was) {
+            (Some(m), Some(e)) => {
+                cmd.entity(e).insert(Mesh3d(meshes.add(m)));
+                Some(e)
+            }
+            (Some(m), None) => {
+                let look = MeshMaterial3d::<Skin>(mats.0.clone());
+                Some(cmd.spawn((Tuft, Mesh3d(meshes.add(m)), look, style::Bare, NotShadowCaster, Transform::default())).id())
+            }
+            (None, Some(e)) => {
+                cmd.entity(e).despawn();
+                None
+            }
+            (None, None) => None,
+        };
+        sown.tiles.insert(k, (level, sim.meadow.revs[k], e));
+    }
+}
+
+/// Un riquadro intero.
+fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
+    let mut b = Buf::default();
+    let (x0, z0) = (k % TILES * TILE, k / TILES * TILE);
+    let cell = |x: usize, z: usize| {
+        if x < PATCHES && z < PATCHES { sim.meadow.cells[x + z * PATCHES] } else { 0 }
+    };
+    for z in z0..z0 + TILE {
+        for x in x0..x0 + TILE {
+            let c = cell(x, z);
+            if c == 0 {
+                continue;
+            }
+            let crop = Crop::of(c);
+            let mid = vec2(x as f32 + 0.5, z as f32 + 0.5) * GRAIN - HALF;
+            let h = |s: u32| hash3(IVec3::new(x as i32, z as i32, 7), s);
+            if c & BURNT != 0 {
+                if level < 2 {
+                    let p = sim.soil.on(vec3(mid.x + h(1) * 0.3 - 0.15, 0.0, mid.y + h(2) * 0.3 - 0.15));
+                    spikes(&mut b, p, 0.10 + 0.16 * h(3), 0.05, mat::SCORCH, 2, h(4) * TAU, 0.5);
+                }
+                continue;
+            }
+            let run = sim.soil.paint[x + z * PATCHES][1] as f32 / 256.0 * PI;
+            let side = Vec2::from_angle(run).perp();
+            // chi sta in fila si mette proprio sulla fila
+            let step = crop.rows();
+            let mid = if step > 0.0 {
+                let s = mid.dot(side);
+                mid + side * (((s / step).floor() + 0.5) * step - s)
+            } else {
+                mid
+            };
+            let p = sim.soil.on(vec3(mid.x, 0.0, mid.y));
+            let flat = c & FLAT != 0;
+            if c & CUT != 0 {
+                if level < 2 {
+                    let m = if matches!(crop, Crop::Wheat | Crop::Stubble | Crop::Dead) { mat::WHEAT } else { mat::STALK };
+                    spikes(&mut b, p, 0.13, 0.05, m, 3 - level, h(4) * TAU, 0.3);
+                }
+                continue;
+            }
+            match crop {
+                Crop::Wheat => {
+                    mass(&mut b, sim, x, z, crop, mat::WHEAT, 0.66, &cell);
+                    if level < 2 && !flat {
+                        for i in 0..if level == 0 { 4 } else { 1 } {
+                            let q = p + vec3(h(10 + i) - 0.5, 0.0, h(20 + i) - 0.5) * 0.55;
+                            ear(&mut b, q, 0.86 + 0.22 * h(30 + i), h(40 + i) * TAU, if level == 0 { 1.0 } else { 1.7 });
+                        }
+                    }
+                }
+                Crop::Grass | Crop::Fern | Crop::Dead => {
+                    let m = match crop {
+                        Crop::Dead => mat::HAY,
+                        _ => mat::STALK,
+                    };
+                    // ogni due caselle, e oltre la metà campo solo le più alte
+                    if level == 2 && h(5) < 0.72 || level == 1 && h(5) < 0.35 {
+                        continue;
+                    }
+                    let k: f32 = [1.0, 1.35, 1.9][level];
+                    let tall = crop.tall() * (0.7 + 0.6 * h(3)) * if flat { 0.3 } else { 1.0 };
+                    let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.4;
+                    if crop == Crop::Fern {
+                        fronds(&mut b, q, tall * k.min(1.2), h(4) * TAU, if level == 0 { 6 } else { 4 }, k);
+                    } else {
+                        spikes(&mut b, q, tall, 0.055 * k * 1.3, m, [5, 4, 3][level], h(4) * TAU, if flat { 1.3 } else { 0.42 });
+                    }
+                }
+                Crop::Stubble => {
+                    if level < 2 {
+                        spikes(&mut b, p, 0.17, 0.045 * [1.0, 1.8][level], mat::WHEAT, 3 - level, h(4) * TAU, 0.25);
+                    }
+                }
+                Crop::Corn => {
+                    if level == 2 && h(5) < 0.4 {
+                        continue;
+                    }
+                    let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.16;
+                    corn(&mut b, q, crop.tall() * (0.86 + 0.22 * h(3)), h(4) * TAU, level, flat);
+                }
+                Crop::Sun => {
+                    if h(5) < [0.12, 0.12, 0.45][level] {
+                        continue;
+                    }
+                    let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.18;
+                    // tutti voltati dalla stessa parte, come sempre
+                    let face = 0.6 + sim.shift.as_ref().map_or(0.0, |s| s.zone.seed as f32) + 0.35 * (h(6) - 0.5);
+                    sunflower(&mut b, q, crop.tall() * (0.84 + 0.26 * h(3)), face, level, flat);
+                }
+                Crop::Vine => {
+                    let along = Vec2::from_angle(run);
+                    vine(&mut b, sim, mid, along, level, flat, &h);
+                }
+                Crop::Greens => {
+                    if level == 2 && h(5) < 0.5 {
+                        continue;
+                    }
+                    cabbage(&mut b, p, 0.21 + 0.06 * h(3), h(4) * TAU, level, flat);
+                }
+                Crop::Reed => {
+                    let tall = crop.tall() * (0.75 + 0.45 * h(3)) * if flat { 0.25 } else { 1.0 };
+                    spikes(&mut b, p, tall, 0.05 * [1.0, 1.5, 2.3][level], mat::STALK, [5, 3, 2][level], h(4) * TAU, if flat { 1.4 } else { 0.22 });
+                    if level < 2 && !flat && h(6) > 0.5 {
+                        rod(&mut b, p + Vec3::Y * tall * 0.86, p + vec3(0.05, tall * 0.86 + 0.26, 0.0), 0.035, mat::LEATHER, 1.0);
+                    }
+                }
+                Crop::None | Crop::Olives => {}
+            }
+        }
+    }
+    b.mesh()
+}
+
+/// Un vertice di pianta. La seconda materia non si vede: dice allo shader che qui passa il vento. Scura alla base, e più in alto è più il vento la muove.
+fn put(b: &mut Buf, p: Vec3, n: Vec3, m: u8, u: f32, sway: f32) -> u32 {
+    let i = b.pos.len() as u32;
+    b.vertex(p, n, [m, mat::WHEAT, 0], [0.0; 2], 0.86 - 0.46 * u, 0.0);
+    b.torn[i as usize][1] = sway;
+    i
+}
+fn face(b: &mut Buf, v: [u32; 3]) {
+    // le foglie si vedono da tutte e due le parti
+    b.idx.extend(v);
+    b.idx.extend([v[0], v[2], v[1]]);
+}
+/// Ciuffo di lame larghe che si aprono da un punto.
+fn spikes(b: &mut Buf, p: Vec3, tall: f32, half: f32, m: u8, n: usize, turn: f32, open: f32) {
+    for k in 0..n {
+        let a = turn + k as f32 * 2.4;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        let s = d.cross(Vec3::Y) * half;
+        let high = tall * (1.0 - 0.13 * (k % 3) as f32);
+        let up = (Vec3::Y * 1.3 + d * 0.35).normalize();
+        let foot = p + d * 0.03 - Vec3::Y * 0.03;
+        let l = put(b, foot - s, up, m, 0.0, 0.0);
+        let r = put(b, foot + s, up, m, 0.0, 0.0);
+        let t = put(b, foot + d * open * high + Vec3::Y * high, up, m, 1.0, high.min(1.2));
+        face(b, [l, r, t]);
+    }
+}
+/// Una spiga: stelo e testa grossa che pende.
+fn ear(b: &mut Buf, p: Vec3, tall: f32, turn: f32, k: f32) {
+    let d = vec3(turn.cos(), 0.0, turn.sin());
+    let top = p + Vec3::Y * tall + d * 0.10;
+    for s in [d.cross(Vec3::Y), d] {
+        let w = s * 0.045 * k;
+        let n = (Vec3::Y + s * 0.3).normalize();
+        let v = [
+            put(b, top - Vec3::Y * 0.34, n, mat::WHEAT, 0.35, tall * 0.7),
+            put(b, top - Vec3::Y * 0.14 + w, n, mat::WHEAT, 0.8, tall),
+            put(b, top + d * 0.05 + Vec3::Y * 0.05, n, mat::WHEAT, 1.0, tall),
+            put(b, top - Vec3::Y * 0.14 - w, n, mat::WHEAT, 0.8, tall),
+        ];
+        face(b, [v[0], v[1], v[2]]);
+        face(b, [v[0], v[2], v[3]]);
+    }
+}
+/// La massa di un campo fitto: un tetto all'altezza delle spighe, coi fianchi dove il campo finisce o è calpestato.
+#[allow(clippy::too_many_arguments)]
+fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32, cell: &impl Fn(usize, usize) -> u8) {
+    // quanto è alto il campo in un angolo di casella: la media di chi ci si affaccia
+    let level = |c: u8| {
+        if Crop::of(c) != crop || c & (CUT | BURNT) != 0 {
+            None
+        } else if c & FLAT != 0 {
+            Some(0.16)
+        } else {
+            Some(crop.tall() * part)
+        }
+    };
+    let Some(mine) = level(cell(x, z)) else { return };
+    let corner = |i: usize, j: usize| {
+        let at = vec2((x + i) as f32, (z + j) as f32) * GRAIN - HALF;
+        let (cx, cz) = ((x + i) as i32, (z + j) as i32);
+        let mut sum = (0.0, 0.0);
+        for (dx, dz) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+            if cx + dx >= 0
+                && cz + dz >= 0
+                && let Some(h) = level(cell((cx + dx) as usize, (cz + dz) as usize))
+            {
+                sum = (sum.0 + h, sum.1 + 1.0);
+            }
+        }
+        let bump = 0.14 * (hash3(IVec3::new(cx, cz, 3), 5) - 0.5);
+        let h = if sum.1 > 0.0 { sum.0 / sum.1 } else { mine };
+        let p = sim.soil.on(vec3(at.x, 0.0, at.y));
+        (p, h + if h > 0.3 { bump } else { 0.0 })
+    };
+    let q = [corner(0, 0), corner(0, 1), corner(1, 1), corner(1, 0)];
+    let n = (q[1].0 + Vec3::Y * q[1].1 - q[3].0 - Vec3::Y * q[3].1).cross(q[2].0 + Vec3::Y * q[2].1 - q[0].0 - Vec3::Y * q[0].1);
+    let n = (n.normalize_or(Vec3::Y) * n.y.signum() + Vec3::Y).normalize();
+    let v = q.map(|(p, h)| put(b, p + Vec3::Y * h, n, m, 0.55 + 0.35 * hash3((p * 2.0).as_ivec3(), 6), h * 0.8));
+    b.idx.extend([v[0], v[1], v[2], v[0], v[2], v[3]]);
+    let beside = [(x.wrapping_sub(1), z, 0, 1), (x, z + 1, 1, 2), (x + 1, z, 2, 3), (x, z.wrapping_sub(1), 3, 0)];
+    for (i, j, a, c) in beside {
+        let other = if i < PATCHES && j < PATCHES { level(cell(i, j)) } else { None };
+        if other.is_some() {
+            continue;
+        }
+        let out = (q[a].0 - q[c].0).cross(Vec3::Y).normalize_or(Vec3::Y);
+        let mid = (q[0].0 + q[2].0) * 0.5;
+        let out = if out.dot(q[a].0 - mid) < 0.0 { -out } else { out };
+        let n = (out + Vec3::Y * 0.8).normalize();
+        let e = [
+            put(b, q[a].0, n, m, 0.0, 0.0),
+            put(b, q[c].0, n, m, 0.0, 0.0),
+            put(b, q[c].0 + Vec3::Y * q[c].1, n, m, 0.7, q[c].1 * 0.8),
+            put(b, q[a].0 + Vec3::Y * q[a].1, n, m, 0.7, q[a].1 * 0.8),
+        ];
+        face(b, [e[0], e[1], e[2]]);
+        face(b, [e[0], e[2], e[3]]);
+    }
+}
+/// Un'asta a quattro facce.
+fn rod(b: &mut Buf, a: Vec3, c: Vec3, r: f32, m: u8, bend: f32) {
+    let d = (c - a).normalize_or(Vec3::Y);
+    let s = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
+    let t = s.cross(d);
+    let ring = [s, t, -s, -t];
+    let v: Vec<[u32; 2]> = ring
+        .iter()
+        .map(|o| {
+            let n = (*o + Vec3::Y * 0.4).normalize();
+            [put(b, a + *o * r, n, m, 0.2, 0.0), put(b, c + *o * r, n, m, 0.8, bend)]
+        })
+        .collect();
+    for k in 0..4 {
+        let (p, q) = (v[k], v[(k + 1) % 4]);
+        face(b, [p[0], p[1], q[1]]);
+        face(b, [p[0], q[1], q[0]]);
+    }
+}
+/// Foglia che sale e ricade: due pezzi.
+#[allow(clippy::too_many_arguments)]
+fn leaf(b: &mut Buf, from: Vec3, d: Vec3, long: f32, half: f32, rise: f32, m: u8, sway: f32) {
+    let s = d.cross(Vec3::Y).normalize_or(Vec3::X) * half;
+    let knee = from + d * long * 0.5 + Vec3::Y * rise;
+    let tip = from + d * long + Vec3::Y * (rise * 0.25);
+    let n = (Vec3::Y + d * 0.3).normalize();
+    let v = [
+        put(b, from, n, m, 0.35, sway * 0.8),
+        put(b, knee - s, n, m, 0.85, sway),
+        put(b, knee + s, n, m, 0.85, sway),
+        put(b, tip, n, m, 1.0, sway),
+    ];
+    face(b, [v[0], v[1], v[2]]);
+    face(b, [v[1], v[3], v[2]]);
+}
+fn fronds(b: &mut Buf, p: Vec3, tall: f32, turn: f32, n: usize, k: f32) {
+    for i in 0..n {
+        let a = turn + i as f32 * TAU / n as f32;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        leaf(b, p, d, 0.62 * k.min(1.4), 0.12 * k, tall * (0.8 + 0.2 * (i % 2) as f32), mat::STALK, tall * 0.7);
+    }
+}
+fn corn(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: bool) {
+    if flat {
+        // spezzata a terra
+        let d = vec3(turn.cos(), 0.0, turn.sin());
+        rod(b, p, p + d * 1.1 + Vec3::Y * 0.16, 0.035, mat::STALK, 0.0);
+        leaf(b, p + d * 0.4 + Vec3::Y * 0.1, d.cross(Vec3::Y), 0.6, 0.08, 0.12, mat::STALK, 0.0);
+        return;
+    }
+    let n = [6, 4, 3][level];
+    let k = [1.0, 1.4, 2.0][level];
+    if level < 2 {
+        rod(b, p - Vec3::Y * 0.05, p + Vec3::Y * tall * 0.92, 0.032 * k, mat::STALK, tall * 0.55);
+    }
+    for i in 0..n {
+        let a = turn + i as f32 * 2.7;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        let y = tall * (0.14 + 0.66 * i as f32 / n as f32);
+        leaf(b, p + Vec3::Y * y, d, 0.72, 0.085 * k, 0.34 * k.min(1.5), mat::STALK, (y / tall) * 1.2);
+    }
+    if level < 2 {
+        let c = p + vec3(turn.sin() * 0.06, tall * 0.52, turn.cos() * 0.06);
+        rod(b, c, c + Vec3::Y * 0.24, 0.05, mat::WHEAT, 0.7);
+    }
+    spikes(b, p + Vec3::Y * tall * 0.88, 0.32, 0.04 * k, mat::WHEAT, 3 - level.min(1), turn, 0.5);
+}
+fn sunflower(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: bool) {
+    let d = vec3(turn.cos(), 0.0, turn.sin());
+    let k = [1.0, 1.12, 1.5][level];
+    let head = if flat { p + d * 0.9 + Vec3::Y * 0.18 } else { p + Vec3::Y * tall + d * 0.10 };
+    let sway = if flat { 0.0 } else { 1.2 };
+    if level < 2 {
+        rod(b, p - Vec3::Y * 0.05, head - d * 0.05, 0.034 * k, mat::STALK, sway * 0.8);
+    } else if !flat {
+        spikes(b, p, tall * 0.92, 0.10, mat::STALK, 2, turn, 0.1);
+    }
+    for i in 0..[5, 3, 1][level] {
+        let a = turn + 1.3 + i as f32 * 2.4;
+        let y = if flat { 0.12 } else { tall * (0.25 + 0.13 * i as f32) };
+        leaf(b, p + Vec3::Y * y, vec3(a.cos(), 0.0, a.sin()), 0.46 * k, 0.15 * k, 0.13, mat::STALK, sway * 0.5);
+    }
+    // la testa: petali a corona e un disco scuro davanti
+    let look = (d + Vec3::Y * if flat { 2.0 } else { 0.35 }).normalize();
+    let (s, t) = (look.cross(Vec3::Y).normalize_or(Vec3::X), look.cross(Vec3::Y).normalize_or(Vec3::X).cross(look));
+    let n = [9, 6, 4][level];
+    let c = put(b, head, look, mat::PETAL, 0.4, sway);
+    let rim: Vec<u32> = (0..n * 2)
+        .map(|i| {
+            let a = i as f32 * PI / n as f32;
+            let r = if i % 2 == 0 { 0.30 } else { 0.19 } * k;
+            put(b, head + (s * a.cos() + t * a.sin()) * r - look * 0.03, look, mat::PETAL, 1.0, sway)
+        })
+        .collect();
+    for i in 0..n * 2 {
+        face(b, [c, rim[i], rim[(i + 1) % (n * 2)]]);
+    }
+    let m = if level == 2 { 4 } else { 6 };
+    let c = put(b, head + look * 0.045, look, mat::LEATHER, 0.9, sway);
+    let rim: Vec<u32> = (0..m)
+        .map(|i| {
+            let a = i as f32 * TAU / m as f32;
+            put(b, head + (s * a.cos() + t * a.sin()) * 0.145 * k + look * 0.02, look, mat::LEATHER, 0.5, sway)
+        })
+        .collect();
+    for i in 0..m {
+        b.idx.extend([c, rim[i], rim[(i + 1) % m]]);
+        b.idx.extend([c, rim[(i + 1) % m], rim[i]]);
+    }
+}
+/// Mezzo metro di filare: pali, fili, foglie e grappoli.
+fn vine(b: &mut Buf, sim: &Sim, at: Vec2, along: Vec2, level: usize, flat: bool, h: &impl Fn(u32) -> f32) {
+    let p = sim.soil.on(vec3(at.x, 0.0, at.y));
+    let d = vec3(along.x, 0.0, along.y);
+    let post = ((at.dot(along) / 4.0).rem_euclid(1.0) * 8.0) as i32 == 0;
+    if post && level < 2 {
+        rod(b, p - Vec3::Y * 0.1, p + Vec3::Y * 1.78, 0.05, mat::HAY, 0.0);
+    }
+    if h(5) < [0.0, 0.0, 0.35][level] {
+        return;
+    }
+    if level == 0 {
+        rod(b, p - d * 0.27 + Vec3::Y * 1.45, p + d * 0.27 + Vec3::Y * 1.45, 0.012, mat::DARK, 0.0);
+        if h(6) < 0.55 {
+            rod(b, p, p + d * 0.1 + Vec3::Y * 0.85, 0.045, mat::LEATHER, 0.0);
+        }
+    }
+    let k = [1.0, 1.5, 2.3][level];
+    for i in 0..[16, 7, 4][level] {
+        let a = h(110 + i) * TAU;
+        let out = vec3(a.cos(), 0.0, a.sin());
+        let q = p + d * (h(130 + i) - 0.5) * 0.6 + Vec3::Y * (0.62 + 1.15 * h(150 + i)) + d.cross(Vec3::Y) * (h(170 + i) - 0.5) * 0.50;
+        leaf(b, q - out * 0.12 * k, out, 0.34 * k, 0.17 * k, 0.05 * k, if h(190 + i) < 0.12 { mat::LEAF_C } else { mat::STALK }, if flat { 0.0 } else { 0.35 });
+    }
+    if level == 0 && h(7) < 0.5 {
+        let g = p + Vec3::Y * (0.72 + 0.3 * h(8)) + d.cross(Vec3::Y) * 0.13;
+        rod(b, g, g - Vec3::Y * 0.21, 0.055, mat::GRIME, 0.0);
+    }
+}
+fn cabbage(b: &mut Buf, p: Vec3, r: f32, turn: f32, level: usize, flat: bool) {
+    let n = [7, 5, 3][level];
+    for i in 0..n {
+        let a = turn + i as f32 * TAU / n as f32;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        leaf(b, p, d, r * 1.5, r * 0.62, if flat { 0.04 } else { r * (0.75 + 0.35 * (i % 2) as f32) }, mat::STALK, 0.0);
+    }
+}

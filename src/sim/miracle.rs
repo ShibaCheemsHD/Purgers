@@ -1450,7 +1450,9 @@ impl World {
             v
         }
         let [hit, guard, run] = [Role::Attack, Role::Guard, Role::Move].map(|k| mix(&mut r, k.pieces()));
-        let rest = mix(&mut r, [guard[0], run[0], hit[1], hit[2], guard[1], run[1]].into_iter());
+        // due per nido, coi cinque nidi di una zona: quattro attacchi, tre difese, tre movimenti
+        let some = |v: &[Piece], from: usize, n: usize| (from..from + n).map(|k| v[k % v.len()]).collect::<Vec<_>>();
+        let rest = mix(&mut r, [some(&hit, 1, 4), some(&guard, 0, 3), some(&run, 0, 3)].concat().into_iter());
         // davanti al punto di interesse, dove lo si vede arrivando
         use super::outpost::Spot;
         let mut yards: Vec<(Vec3, Spot)> = zone

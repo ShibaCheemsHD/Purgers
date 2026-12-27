@@ -616,7 +616,7 @@ impl World {
             let (row, col) = ((i / 4) as f32, (i % 4) as f32 - 1.5);
             let j = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.4;
             let mut at = c + front * (vec3(col * 1.3 + row * 0.5, 0.0, -11.0 - row * 1.5) + j);
-            at = vec3(at.x, 0.0, at.z).clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            at = super::gloom::hold(vec3(at.x, 0.0, at.z), 0.0);
             for _ in 0..12 {
                 match self.props.probe(at, 0.4, 0.05, 0.6) {
                     Some((push, _)) => at += push + front * vec3(0.0, 0.0, 0.4),
@@ -669,7 +669,7 @@ impl World {
             }
             let f = &mut self.fleas[i];
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
-            f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            f.pos = super::gloom::hold(f.pos, 0.0);
             match rival {
                 Some(r) => self.betray(r, out),
                 None => self.wound(who, out),

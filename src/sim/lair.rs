@@ -23,6 +23,7 @@ fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
 /// Scolpisce in parallelo le forme, così il campo prova nasce prima.
 pub fn warm(lids: Vec<Lid>) {
     let jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![
+        Box::new(super::supply::warm),
         Box::new(|| _ = great_skull()),
         Box::new(|| _ = super::throat::samples()),
         Box::new(|| (0..3).for_each(|k| _ = great_bay(k))),
@@ -91,7 +92,7 @@ fn grown(name: &'static str, seed: u32, s: f32, make: impl FnOnce() -> Grid) -> 
 pub fn tusk(tall: f32, seed: u32) -> (Grid, Vec3) {
     let s = (tall / 4.0).max(1.0);
     let s = (s * 2.0).round() / 2.0;
-    let short = (tall / s * 4.0).round() / 4.0;
+    let short = (tall / s * 2.0).round() / 2.0;
     let key = seed * 1000 + (short * 100.0) as u32;
     if s <= 1.0 { (rib(short, seed), RIB_FOOT) } else { (grown("zanna", key, s, || rib(short, seed)), RIB_FOOT * s) }
 }

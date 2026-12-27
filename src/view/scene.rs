@@ -10,7 +10,7 @@ use crate::sim::outpost::Spot;
 use crate::sim::shift::{DECK, Phase, Zone};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::{Grid, hash3, mat};
-use crate::sim::{ARENA, Arm, World as Sim};
+use crate::sim::{ARENA, Arm};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -375,7 +375,8 @@ pub fn mini(
     ));
 }
 fn model(z: &Zone) -> Vec<Pole> {
-    let k = 0.0029;
+    // il plastico sta tutto dentro il tavolo, quanto grande sia la zona
+    let k = 0.83 / ARENA;
     let on = |p: Vec2, y: f32| vec3(p.x * k, y, p.y * k);
     let base = 0.045;
     let mut out = vec![slab(Vec3::Y * 0.022, vec3(ARENA * k, 0.022, ARENA * k), mat::EARTH)];
@@ -408,9 +409,9 @@ fn model(z: &Zone) -> Vec<Pole> {
     }
     for (p, turn, _) in &z.yards {
         for i in 0..4 {
-            let off = Quat::from_rotation_y(turn + i as f32 * 1.7) * vec3(0.026, 0.0, 0.0);
-            let tall = 0.03 + 0.016 * ((i * 7 + 3) % 4) as f32;
-            out.push(slab(on(*p, base + tall * 0.5) + off, vec3(0.013, tall * 0.5, 0.011), mat::STEEL));
+            let off = Quat::from_rotation_y(turn + i as f32 * 1.7) * vec3(0.017, 0.0, 0.0);
+            let tall = 0.02 + 0.011 * ((i * 7 + 3) % 4) as f32;
+            out.push(slab(on(*p, base + tall * 0.5) + off, vec3(0.009, tall * 0.5, 0.008), mat::STEEL));
         }
     }
     // dove si cade e da dove si riparte
