@@ -100,6 +100,27 @@ impl Surface {
     }
     /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
+        if crate::sim::model::real() >= 2 {
+            // carne vera al buio: rossa ancora, ma verso il bruno, e i tendini color grasso
+            let raw = (0x4e1512, 0x180705);
+            for (m, (color, dirt)) in [
+                (mat::FLESH, raw),
+                (mat::MUSCLE, (0x561b14, 0x1a0806)),
+                (mat::MUSCLE_Z, (0x561b14, 0x1a0806)),
+                (mat::MAW, (0x26090a, 0x080303)),
+                (mat::SINEW, (0x7a5846, 0x33190f)),
+                (mat::FILTH, (0x3e100d, 0x160605)),
+                (mat::VEIN, (0x64140c, 0x1c0604)),
+            ] {
+                let r = &mut self.table[m as usize];
+                r.color = lin(color).extend(r.color.w);
+                r.dirt = lin(dirt).extend(r.dirt.w);
+                if m == mat::VEIN {
+                    r.glow = (lin(color) * 0.3).extend(0.0);
+                }
+            }
+            return;
+        }
         let raw = (0x5c0e14, 0x180406, 0x1c0424, 0xb02a30);
         for (m, (color, dirt, deep, high)) in [
             (mat::FLESH, raw),
@@ -274,6 +295,18 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::SUIT | mat::PAINT => (0x9c3a1a, 0x30140a),
         mat::GRASS => (0x6c7440, 0x30361e),
         GROUND => (0x7a7052, 0x3a3422),
+        ROCK => (0x787264, 0x302c26),
+        mat::EARTH => (0x8a7658, 0x46382a),
+        mat::HAY => (0xa48c58, 0x54402a),
+        mat::WHEAT => (0xa88c54, 0x57432a),
+        mat::STALK => (0x5a6636, 0x282e1a),
+        mat::PETAL => (0xb8862c, 0x603a18),
+        mat::TRACK => (0x86745a, 0x463a2c),
+        mat::PLOW => (0x5a4432, 0x2a1f19),
+        mat::LITTER => (0x664c34, 0x2e2119),
+        mat::COBBLE => (0x7a7164, 0x37322c),
+        mat::WATER => (0x3c4a42, 0x141c1a),
+        mat::FILTH => (0x46120f, 0x190706),
         _ => return None,
     })
 }

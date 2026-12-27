@@ -179,7 +179,7 @@ impl Day {
             middle: c.middle.extend((self.weather == Storm) as u32 as f32),
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
             nests: [Vec4::ZERO; 3],
-            live: vec4(0.0, 0.0, 0.0, (self.seed % 997) as f32),
+            live: vec4((crate::sim::model::real() >= 2) as u32 as f32, 0.0, 0.0, (self.seed % 997) as f32),
         }
     }
 }
@@ -201,7 +201,7 @@ pub struct Dome {
     pub shade: Vec4,
     /// Dove sono i nidi; w quanto fumano.
     pub nests: [Vec4; 3],
-    /// y giro della volta, z lampo, w numero.
+    /// x 1 = bordi sfumati (campione realista), y giro della volta, z lampo, w numero.
     pub live: Vec4,
 }
 
