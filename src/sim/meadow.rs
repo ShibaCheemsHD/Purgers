@@ -133,6 +133,13 @@ impl Meadow {
     fn center(i: usize) -> Vec2 {
         vec2((i % PATCHES) as f32 + 0.5, (i / PATCHES) as f32 + 0.5) * GRAIN - HALF
     }
+    /// Qualcosa di enorme ci striscia sopra: non resta nemmeno lo stelo.
+    pub fn plough(&mut self, p: Vec3) {
+        if let Some(i) = Soil::patch(vec2(p.x, p.z)).filter(|i| self.cells.get(*i).is_some_and(|c| *c != 0)) {
+            self.cells[i] = 0;
+            self.mark(i, 0);
+        }
+    }
     /// Ci si cammina sopra. Le vigne hanno il filo: restano su.
     pub fn tread(&mut self, p: Vec3, r: f32) {
         for i in self.round(p, r) {

@@ -12,6 +12,7 @@ pub mod flora;
 pub mod gait;
 pub mod gloom;
 pub mod giant;
+mod burrow;
 mod gore;
 pub mod hand;
 pub mod hoarder;
@@ -899,7 +900,7 @@ impl World {
             if let Some(v) = flee {
                 (f.order, f.prey, f.haste) = (None, v, 0.9);
             }
-            let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
+            let target = rival.map_or_else(|| self.paths.way(&self.soil, f.pos, target, who), |r| r.at);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = gloom::hold(f.pos, 0.0);
             match rival {

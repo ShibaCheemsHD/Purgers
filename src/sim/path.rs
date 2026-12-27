@@ -78,9 +78,9 @@ fn beside(i: usize, d: (i32, i32)) -> Option<usize> {
     (c.x > 0 && c.y > 0 && c.x < n - 1 && c.y < n - 1).then(|| (c.x + c.y * n) as usize)
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+pub(super) type Job = Box<dyn FnOnce() + Send>;
 /// Chi fa correre le onde: uno solo, sempre acceso.
-fn post() -> &'static Sender<Job> {
+pub(super) fn post() -> &'static Sender<Job> {
     static POST: OnceLock<Sender<Job>> = OnceLock::new();
     POST.get_or_init(|| {
         let (tx, rx) = channel::<Job>();
@@ -301,7 +301,13 @@ impl Paths {
     }
 
     /// Ci si va dritti, camminando, senza niente in mezzo?
-    pub fn clear(&self, from: Vec3, to: Vec3) -> bool {
+    pub fn clear(&self, soil: &Soil, from: Vec3, to: Vec3) -> bool {
+        if let Some(h) = soil.hulk.as_ref().filter(|h| h.holds(from, soil.bare(from))) {
+            return h.nav.clear(h.local(from), h.local(to));
+        }
+        self.open(from, to)
+    }
+    fn open(&self, from: Vec3, to: Vec3) -> bool {
         if self.land.high.is_empty() {
             return true;
         }
@@ -318,13 +324,23 @@ impl Paths {
         })
     }
     /// Metri di strada fino alla preda `who`, se la si può raggiungere.
-    pub fn left(&self, from: Vec3, who: usize) -> Option<f32> {
+    pub fn left(&self, soil: &Soil, from: Vec3, who: usize) -> Option<f32> {
+        if let Some(h) = soil.hulk.as_ref().filter(|h| h.holds(from, soil.bare(from))) {
+            return h.nav.left(h.local(from), Some(who));
+        }
         let f = self.fields.get(who)?;
         f.left.get(cell(from)?).copied().filter(|d| *d < f32::MAX)
     }
     /// Dove puntare per andare da `from` alla preda `who`, che sta in `to`.
-    pub fn way(&self, from: Vec3, to: Vec3, who: usize) -> Vec3 {
-        if self.land.high.is_empty() || flat(to - from).length() < 15.0 && self.clear(from, to) {
+    pub fn way(&self, soil: &Soil, from: Vec3, to: Vec3, who: usize) -> Vec3 {
+        if let Some(aim) = soil.hulk.as_ref().and_then(|h| h.way(from, to, who, |p| soil.bare(p))) {
+            return aim;
+        }
+        self.plain(from, to, who)
+    }
+    /// La stessa cosa quando si resta per terra.
+    fn plain(&self, from: Vec3, to: Vec3, who: usize) -> Vec3 {
+        if self.land.high.is_empty() || flat(to - from).length() < 15.0 && self.open(from, to) {
             return to;
         }
         let Some(f) = self.fields.get(who).filter(|f| !f.left.is_empty()) else { return to };
@@ -345,7 +361,7 @@ impl Paths {
             if f.left[at] < f32::MAX && f.left[j] >= f.left[at] || d == f32::MAX {
                 break;
             }
-            if k > 1 && !self.clear(from, center(j)) {
+            if k > 1 && !self.open(from, center(j)) {
                 break;
             }
             (at, aim) = (j, Some(center(j)));

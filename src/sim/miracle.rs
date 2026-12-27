@@ -2425,7 +2425,7 @@ impl World {
             let who = self.nearest(g.f.pos);
             let foot = g.foot();
             let rival = self.rival(g.f.id, foot);
-            let target = rival.map_or_else(|| self.paths.way(foot, self.players[who].pos, who), |r| r.at);
+            let target = rival.map_or_else(|| self.paths.way(&self.soil, foot, self.players[who].pos, who), |r| r.at);
             g.update(target, &self.props, &self.soil, &mut self.rng, out);
             match rival {
                 Some(r) => self.betray(r, out),

@@ -17,7 +17,7 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
     let nest = &w.nests[k];
     let foe = near(&mut w.pack.iter().map(|f| f.center()).chain(w.hoard.iter().map(|h| h.center())));
     let throat = near(&mut nest.throats.iter().filter(|s| s.alive).map(|s| s.center()));
-    let goal = w.paths.way(p, spot, w.players.len());
+    let goal = w.paths.way(&w.soil, p, spot, w.players.len());
     // un po' ai nemici, un po' alle gole, un po' dove capita: terreno, volta, costole
     let any = p + vec3(h(4, 20) * 8.0 - 4.0, h(14, 20) * 4.0 - 0.5, h(5, 20) * 8.0 - 4.0);
     let to = match h(3, 40) {

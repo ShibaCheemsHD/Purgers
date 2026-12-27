@@ -1263,7 +1263,7 @@ fn nidi_ogni_gola_si_raggiunge() {
         w.paths.update([door].into_iter(), &w.props, 0);
         for (k, l) in w.nests[0].throats.iter().enumerate() {
             let at = l.at + l.out * 3.2 * l.size;
-            let d = w.paths.left(at, 0);
+            let d = w.paths.left(&w.soil, at, 0);
             println!("NIDO {kind:?} gola {k} a {d:?} m di strada");
             assert!(d.is_some_and(|d| d < 300.0), "NIDO {kind:?} gola {k} in {at}");
         }
@@ -1283,7 +1283,7 @@ fn girato(kind: Kind) {
         let bad = w.props.iter().map(|p| p.check()).filter(|c| !c.loose.is_empty() || !c.crushed.is_empty()).count();
         let door = w.doorstep(0).0;
         w.paths.update([door].into_iter(), &w.props, 0);
-        let far = |l: &throat::Throat| w.paths.left(l.at + l.out * 3.2 * l.size, 0);
+        let far = |l: &throat::Throat| w.paths.left(&w.soil, l.at + l.out * 3.2 * l.size, 0);
         let lost: Vec<_> =
             w.nests[0].throats.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 330.0)).collect();
         println!("GIRATO {kind:?} {deg}: {bad} instabili, irraggiungibili {lost:?}, fatto in {made:.1} s");
@@ -1333,7 +1333,7 @@ fn nidi_inseguono_tra_le_stanze() {
             }
             if t % 300 == 299 && near[0].is_none() {
                 let q = w.pack[0].pos;
-                println!("  scorticato in {q}, mancano {:?}, punta {}", w.paths.left(q, 0), w.paths.way(q, b, 0));
+                println!("  scorticato in {q}, mancano {:?}, punta {}", w.paths.left(&w.soil, q, 0), w.paths.way(&w.soil, q, b, 0));
                 for p in &w.props {
                     if let Some(h) = p.probe(q, 1.1, 0.2, 1.3) {
                         println!(
@@ -2651,7 +2651,7 @@ fn vedi_strade() {
                     let p = vec3(x as f32 * 2.0, 0.0, z as f32 * 2.0);
                     let near = |l: &throat::Throat| (l.at + l.out * 3.2 * l.size).distance(p.with_y(l.at.y)) < 1.5;
                     let deep = w.soil.at(p) < -1.0;
-                    match w.paths.left(p, 0) {
+                    match w.paths.left(&w.soil, p, 0) {
                         _ if w.nests[0].throats.iter().any(near) => 'G',
                         None => {
                             if deep {

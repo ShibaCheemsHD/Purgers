@@ -599,15 +599,19 @@ pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&bevy::mesh::MeshTag>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line) in &new {
+    for (e, mesh, line, tag) in &new {
         if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
         } else {
             let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), NotShadowCaster, show, super::within(REACH), ChildOf(e))).id();
+            // la creatura enorme esce dalla nebbia: il suo tratto con lei
+            if tag.is_some_and(|t| **t == 2) {
+                cmd.entity(l).insert(bevy::mesh::MeshTag::new(2));
+            }
             cmd.entity(e).insert(Line(l));
         }
     }

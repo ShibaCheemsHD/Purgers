@@ -5,6 +5,8 @@
 //! vedono senza saperlo. Chi le sta sopra o dentro viene portato con lei: vedi `World::run_hulk`.
 //!
 //! La carne si scava con tutto, l'osso solo coi colpi pesanti, le placche con niente di ciò che c'è ora.
+use super::burrow::{Burrow, GATES};
+use super::throat::{GREAT, PLAIN, SMALL};
 use super::flayed::along;
 use super::model::{add, blend, cap, horn};
 use super::voxel::{hash3, mat};
@@ -24,7 +26,7 @@ const CUBE: usize = (SIDE * SIDE * SIDE) as usize;
 const UNIT: f32 = 60.0;
 pub const FAR: f32 = 127.0 / UNIT;
 /// Quanto sopra i piedi si cerca il pavimento: i gradini più bassi di così si salgono.
-const KNEE: f32 = 0.9;
+pub const KNEE: f32 = 0.9;
 
 // ------------------------------------------------------------------------ il volume
 
@@ -830,6 +832,10 @@ pub struct Hulk {
     pub dying: Option<f32>,
     /// Piedi che hanno toccato terra in questo passo.
     pub stomps: Vec<Vec3>,
+    /// Le strade dentro e sopra di lei.
+    pub nav: Burrow,
+    /// La prossima casella di terra da spianare.
+    rake: usize,
     /// Le strutture che le stanno addosso: si spostano con lei, e col corpo.
     pub riders: Vec<u32>,
     /// A quale struttura è arrivata cercando cosa schiacciare.
@@ -874,6 +880,8 @@ impl Hulk {
             heart: 1.0,
             dying: None,
             stomps: vec![],
+            nav: Burrow::new(&c.body),
+            rake: 0,
             riders: vec![],
             turn: 0,
         };
@@ -939,6 +947,7 @@ impl Hulk {
         for k in 0..self.legs.len() {
             let since = (self.phase - self.legs[k].beat).rem_euclid(1.0);
             let stand = self.stand(k) + self.ahead() * PACE * ROUND * (1.0 - LIFT) * 0.5;
+            let ahead = self.ahead();
             let l = &mut self.legs[k];
             if since < LIFT && slow > 0.0 {
                 if l.swing >= 1.0 && since < 0.05 {
@@ -947,7 +956,7 @@ impl Hulk {
                 if l.swing < 1.0 {
                     let left = (LIFT - since) * ROUND;
                     // dove sarà il corpo quando il piede tocca
-                    let to = stand + self.pos.with_y(0.0) * 0.0 + (Quat::from_rotation_y(self.yaw) * Vec3::NEG_Z) * PACE * left;
+                    let to = stand + ahead * PACE * left;
                     l.to = vec3(to.x, ground(vec2(to.x, to.z)), to.z);
                     l.swing = (since / LIFT).max(l.swing);
                 }
@@ -1054,7 +1063,10 @@ impl Hulk {
                     continue;
                 }
                 let out = part.pose.rotation * part.vol.normal(q);
-                // un soffitto o un pavimento non spingono di lato
+                // un soffitto o un pavimento non spingono di lato, nemmeno se è in salita: ci si cammina sopra
+                if out.y > 0.64 {
+                    continue;
+                }
                 let side = out.with_y(0.0);
                 let l = side.length();
                 if l > 0.35 {
@@ -1107,7 +1119,7 @@ impl Hulk {
             for i in 0..n {
                 let a = (i as f32 + 0.3 * k as f32) * TAU / n as f32;
                 let p = h.at + vec3(a.cos() * h.r * 0.5, h.high * 0.5, a.sin() * h.r * 0.5);
-                out.push((self.point(p.x, p.y, p.z), 10.0 + h.r * 1.1, 0.10 * h.r * live, tone));
+                out.push((self.point(p.x, p.y, p.z), 10.0 + h.r * 1.1, 0.17 * h.r * live, tone));
             }
         }
         for (k, (line, _)) in GUTS.iter().enumerate().filter(|g| g.0 != 8) {
@@ -1120,7 +1132,7 @@ impl Hulk {
                     let l = s[0].distance(s[1]);
                     if left <= l {
                         let p = s[0].lerp(s[1], left / l) + Vec3::Y * 4.0;
-                        out.push((self.point(p.x, p.y, p.z), 15.0, 0.45 * live, tone));
+                        out.push((self.point(p.x, p.y, p.z), 17.0, 0.8 * live, tone));
                         break;
                     }
                     left -= l;
@@ -1139,20 +1151,47 @@ impl Hulk {
         self.parts[0].pose.transform_point(HEART.0 * SIZE)
     }
     /// Un punto del corpo, dalle misure del disegno al mondo.
+    /// Un punto del mondo visto dal corpo.
+    pub fn local(&self, p: Vec3) -> Vec3 {
+        self.parts[0].pose.inverse_transform_point(p)
+    }
+    /// `p` sta sulla creatura o dentro di lei, e non per terra?
+    pub fn holds(&self, p: Vec3, soil: f32) -> bool {
+        self.over(p, 0.0) && self.floor(p).is_some_and(|y| y > soil && p.y > soil - 0.5 && p.y - y < 12.0)
+    }
+    /// Dove puntare per andare da `from` a chi sta in `to`, se almeno uno dei due è a bordo.
+    pub fn way(&self, from: Vec3, to: Vec3, who: usize, soil: impl Fn(Vec3) -> f32) -> Option<Vec3> {
+        match (self.holds(from, soil(from)), self.holds(to, soil(to))) {
+            (false, false) => None,
+            (true, there) => {
+                let (a, b) = (self.local(from), self.local(to));
+                let aim = self.nav.way(a, b, there.then_some(who));
+                Some(if aim == b { to } else { self.parts[0].pose.transform_point(aim) })
+            }
+            // da terra si va alla porta più comoda; da lì in poi ci pensa la strada di dentro
+            (false, true) => {
+                let gates = GATES.map(|g| self.point(g.x, g.y, g.z));
+                let flat = |p: Vec3| p.with_y(0.0).distance(from.with_y(0.0));
+                let near = gates.into_iter().min_by(|a, b| flat(*a).total_cmp(&flat(*b)))?;
+                // sulla soglia si tira dritto, verso l'interno
+                Some(if flat(near) > 6.0 { near } else { near.lerp(self.point(0.0, near.y, 0.0).with_y(near.y), 0.15) })
+            }
+        }
+    }
     pub fn point(&self, x: f32, y: f32, z: f32) -> Vec3 {
         self.parts[0].pose.transform_point(vec3(x, y, z) * SIZE)
     }
     /// Scava attorno a un punto del mondo. `bite` riceve la distanza dal centro e la materia.
     pub fn carve(&mut self, at: Vec3, r: f32, bite: impl Fn(f32, u8) -> f32) -> (f32, Vec<(Vec3, u8)>) {
         let (mut much, mut bits) = (0.0, vec![]);
-        for part in self.parts.iter_mut().filter(|a| a.near(at, r)) {
+        for (k, part) in self.parts.iter_mut().enumerate().filter(|a| a.1.near(at, r)) {
             let c = part.pose.inverse_transform_point(at);
+            if k == 0 {
+                self.nav.dug(c, r);
+            }
             let (n, b) = part.vol.carve(c, r, |p, m| bite(p.distance(c), m));
             much += n;
             bits.extend(b.into_iter().map(|(p, m)| (part.pose.transform_point(p), m)));
-        }
-        if bits.iter().any(|b| b.1 == mat::HEART) {
-            self.heart = self.parts[0].vol.count(mat::HEART) as f32 / cast().heart as f32;
         }
         (much, bits)
     }
@@ -1178,10 +1217,30 @@ fn erode(shot: &Shot, far: f32, m: u8) -> f32 {
     };
     deep * hard * (1.0 - (far / r).powi(2)).max(0.0)
 }
+/// La vita del nucleo: circa trecento colpi di Caldaia, cento di Punzone, una decina di scoppi.
+const TOUGH: f32 = 430.0;
+fn cells_of_heart(bits: &[(Vec3, u8)]) -> bool {
+    bits.iter().any(|b| b.1 == mat::HEART)
+}
 /// Quanto lontano arriva il morso.
 fn reach(shot: &Shot) -> f32 {
     if shot.way == Way::Burst { 3.4 } else { 0.75 + 0.05 * shot.force }
 }
+
+/// Le gole nate dentro di lei: sala, angolo, quanto lontano dal centro (1 = la parete), taglia.
+const BROOD: [(usize, f32, f32, f32); 11] = [
+    (0, 0.5, 0.66, PLAIN),
+    (0, 2.6, 0.66, SMALL),
+    (1, 3.1, 0.55, SMALL),
+    (2, 0.0, 0.55, SMALL),
+    (3, 0.35, 0.62, GREAT),
+    (3, 2.5, 0.66, PLAIN),
+    (3, 4.6, 0.66, SMALL),
+    (4, 3.4, 0.50, PLAIN),
+    (5, 1.4, 0.50, PLAIN),
+    (6, 2.4, 0.62, SMALL),
+    (6, 5.4, 0.62, SMALL),
+];
 
 impl World {
     /// Un colpo arriva sulla creatura.
@@ -1197,6 +1256,11 @@ impl World {
         }
         let n = h.face(at).unwrap_or(-dir);
         let m = h.touched(at).unwrap_or(mat::FLESH);
+        // il nucleo ha una vita sua: conta quanto colpisce l'arma, non quanta materia ne viene via
+        if m == mat::HEART || cells_of_heart(&bits) {
+            let much = shot.power * (1.0 + 0.1 * shot.force) * if shot.way == Way::Burst { 4.0 } else { 1.0 };
+            h.heart = (h.heart - much / TOUGH).max(0.0);
+        }
         let many = if shot.way == Way::Burst { 46 } else if shot.force > 4.0 { 16 } else { 5 };
         // schizza ciò che è venuto via; se la buca è appena cominciata, un po' della superficie
         let step = (bits.len() / many).max(1);
@@ -1207,7 +1271,7 @@ impl World {
         out.ev.push(Ev::Voxels { cells, size, dir, force: 1.5 + shot.force * 0.5 });
         if h.heart < was && h.dying.is_none() {
             out.ev.push(Ev::Sound(Snd::Groan, at, 1.0));
-            if h.heart < 0.35 {
+            if h.heart <= 0.0 {
                 h.dying = Some(0.0);
             }
         }
@@ -1277,6 +1341,13 @@ impl World {
                 self.phys.colliders[c].set_position(d * pose);
             }
         }
+        for n in self.nests.iter_mut().filter(|n| n.aboard.is_some()) {
+            n.at = d.transform_point(n.at);
+            n.throats.iter_mut().for_each(|t| t.ferry(&d));
+        }
+        let preys = self.players.iter().map(|p| h.holds(p.pos, self.soil.bare(p.pos)).then(|| h.local(p.pos))).collect();
+        let Hulk { nav, parts, .. } = &mut *h;
+        nav.update(&parts[0].vol, preys, self.tick);
         for p in &h.stomps {
             out.ev.push(Ev::Thud(*p, 26.0));
             out.ev.push(Ev::Sound(Snd::Boom, *p, 1.0));
@@ -1285,6 +1356,7 @@ impl World {
                 out.ev.push(Ev::Dust(*p + vec3(a.cos(), 0.05, a.sin()) * 13.0, 14.0));
             }
         }
+        self.rake_up(&mut h, 1500);
         // ciò che incontra lo sfonda: si guarda un po' per volta, tanto è lenta
         let n = self.props.len();
         let mut hit = None;
@@ -1315,11 +1387,58 @@ impl World {
         self.soil.hulk = Some(h);
     }
 
+    /// Dove il ventre, il muso o un piede toccano terra non cresce più niente: ne guarda `n` caselle per volta.
+    fn rake_up(&mut self, h: &mut Hulk, n: usize) {
+        let lo = h.parts.iter().fold(Vec3::MAX, |a, p| a.min(p.lo));
+        let hi = h.parts.iter().fold(Vec3::MIN, |a, p| a.max(p.hi));
+        let (wide, deep) = (((hi.x - lo.x) / 0.5) as usize + 1, ((hi.z - lo.z) / 0.5) as usize + 1);
+        for _ in 0..n {
+            // un passo primo rispetto alla griglia: presto o tardi le tocca tutte, senza far vedere una fila
+            h.rake = (h.rake + 7919) % (wide * deep);
+            let p = vec3(lo.x + (h.rake % wide) as f32 * 0.5, 0.0, lo.z + (h.rake / wide) as f32 * 0.5);
+            if self.meadow.at(p) == 0 {
+                continue;
+            }
+            let p = p.with_y(self.soil.bare(p));
+            if h.dist(p + Vec3::Y * 0.4) < 0.5 || h.dist(p + Vec3::Y * 1.4) < 0.3 {
+                self.meadow.plough(p);
+            }
+        }
+    }
+
+    /// Le gole che le crescono dentro: un covo per sala, attorno a dove si passa.
+    fn breed(&mut self) {
+        for (k, hall) in HALLS.iter().enumerate() {
+            let h = self.soil.hulk.as_ref().unwrap();
+            let throats: Vec<_> = BROOD
+                .iter()
+                .filter(|b| b.0 == k)
+                .map(|&(_, turn, far, size)| {
+                    let o = vec3(turn.cos(), 0.0, turn.sin()) * hall.r * far;
+                    let at = h.point(hall.at.x + o.x, hall.at.y + 1.0, hall.at.z + o.z);
+                    let mid = h.point(hall.at.x, hall.at.y + 1.0, hall.at.z);
+                    (self.soil.on(at), (mid - at).with_y(0.0).normalize_or(Vec3::Z), size)
+                })
+                .collect();
+            if throats.is_empty() {
+                continue;
+            }
+            let at = self.soil.on(h.point(hall.at.x, hall.at.y + 1.0, hall.at.z));
+            let throats = throats.into_iter().enumerate();
+            let throats: Vec<_> = throats.map(|(i, (at, dir, size))| self.add_throat(at, dir, size, k + 3 * i)).collect();
+            self.soil.hulk.as_mut().unwrap().riders.extend(throats.iter().map(|t| t.prop));
+            self.nests.push(super::nest::Nest::aboard(k, at, hall.r * SIZE, throats));
+        }
+    }
+
     /// Mette al mondo la creatura, su un giro di punti.
     pub fn rouse_hulk(&mut self, route: Vec<Vec2>) {
         let soil = &self.soil;
         let h = Hulk::new(route, |p| soil.bare(vec3(p.x, 0.0, p.y)));
-        self.soil.hulk = Some(Box::new(h));
+        let mut h = Box::new(h);
+        self.rake_up(&mut h, 400_000);
+        self.soil.hulk = Some(h);
+        self.breed();
     }
 }
 
@@ -1454,6 +1573,100 @@ mod tests {
             w.gore_hulk(at, Vec3::ZERO, &crate::sim::BLAST, &mut out);
         }
         assert_eq!(plates, w.soil.hulk.as_ref().unwrap().parts[0].vol.count(mat::PLATE));
+    }
+
+    #[test]
+    fn creatura_sonda() {
+        let mut w = World::new(1);
+        w.clear();
+        w.rouse_hulk(ring(Vec2::ZERO, 200.0, 3));
+        let p = w.soil.on(w.soil.hulk.as_ref().unwrap().point(-2.0, 36.0, 12.0));
+        (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (p, p, Vec3::ZERO);
+        w.step(&[Default::default()]);
+        let me = w.players[0].pos;
+        let h = w.soil.hulk.as_ref().unwrap();
+        for (x0, y0, z0) in [(15, 13, 44), (19, 36, 23), (27, 31, 24)] {
+            for z in (z0 - 5..z0 + 6).rev() {
+                let row: String = (x0 - 7..x0 + 8)
+                    .map(|x| {
+                        let p = h.point(x as f32, y0 as f32 + 1.5, z as f32);
+                        let Some(y) = h.floor(p) else { return "   --  ".into() };
+                        let p = p.with_y(y);
+                        let hit = h.probe(p, 0.55, 0.12, 1.1).is_some();
+                        let left = h.nav.left(h.local(p), Some(0)).unwrap_or(-1.0);
+                        let aim = h.way(p, me, 0, |p| w.soil.bare(p)).unwrap();
+                        let d = h.local(aim) - h.local(p);
+                        let way = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][((d.x.atan2(d.z) / TAU * 8.0).round() as i32).rem_euclid(8) as usize];
+                        format!("{:4.1}{}{:3.0}{way} ", h.local(p).y / SIZE, if hit { '#' } else { ' ' }, left)
+                    })
+                    .collect();
+                println!("{z:3} {row}");
+            }
+            println!();
+        }
+    }
+
+    /// Chi nasce in una sala trova la strada per un'altra, e chi è a terra trova la bocca.
+    #[test]
+    fn creatura_nemici_trovano_la_strada() {
+        let t = std::time::Instant::now();
+        let v = &cast().body;
+        println!("scolpita {:.1} s", t.elapsed().as_secs_f32());
+        let t = std::time::Instant::now();
+        Burrow::new(v);
+        println!("strade lette in {:.0} ms", t.elapsed().as_secs_f32() * 1e3);
+        for (name, a, b, most) in [
+            ("covata, stomaco", vec3(0.0, 14.0, 34.0), vec3(0.0, 15.0, -36.0), 45.0),
+            ("stomaco, nucleo", vec3(3.0, 15.0, -36.0), vec3(-2.0, 36.0, 12.0), 95.0),
+            ("bocca, covata", vec3(-6.0, 1.0, -165.0), vec3(3.0, 14.0, 34.0), 95.0),
+        ] {
+            let mut w = World::new(1);
+            w.clear();
+            w.rouse_hulk(ring(Vec2::ZERO, 200.0, 3));
+            w.nests.clear();
+            let at = |w: &World, p: Vec3| w.soil.on(w.soil.hulk.as_ref().unwrap().point(p.x, p.y, p.z));
+            let p = at(&w, b);
+            (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (p, p, Vec3::ZERO);
+            for k in 0..4 {
+                let p = at(&w, a + vec3(k as f32 - 1.5, 0.0, 0.0));
+                w.spawn_flea(p, 0.0, crate::sim::Mode::Fight);
+                if k < 2 {
+                    w.spawn_flayed(p + Vec3::Z * 3.0, 0.0, crate::sim::Mode::Fight);
+                }
+            }
+            let mut came: Option<f32> = None;
+            let t = std::time::Instant::now();
+            for i in 0..(most * 60.0) as usize {
+                w.rouse();
+                w.players[0].hp = 100.0;
+                w.step(&[Default::default()]);
+                let me = w.players[0].pos;
+                let all: Vec<Vec3> = w.fleas.iter().map(|f| f.pos).chain(w.pack.iter().map(|f| f.pos)).collect();
+                let near = all.iter().filter(|p| p.distance(me) < 9.0).count();
+                if i % 600 == 0 {
+                    let h = w.soil.hulk.as_ref().unwrap();
+                    let l: Vec<_> = all.iter().map(|p| (h.local(*p) / SIZE).as_ivec3().to_string()).collect();
+                    println!("  {:3} s: {} vicini di {}; {}", i / 60, near, all.len(), l.join(" "));
+                }
+                if name.starts_with("stomaco") && (3000..3060).contains(&i) && i % 4 == 0 {
+                    let f = &w.fleas[0];
+                    let h = w.soil.hulk.as_ref().unwrap();
+                    let g = match f.goal {
+                        crate::sim::flea::Goal::Ring(p) => h.local(p) / SIZE,
+                        _ => Vec3::ZERO,
+                    };
+                    let q = &w.pack[1];
+                    let a = w.paths.way(&w.soil, q.pos, me, 0);
+                    println!("     {:.2} y {:.2} aside {} verso {:.1} act {:?} | {:.2} verso {:.1} act {:?} vel {:.1}", h.local(f.pos) / SIZE, f.y, f.mind.aside, g, f.act, h.local(q.pos) / SIZE, h.local(a) / SIZE, q.act, q.vel);
+                }
+                if near >= 4 {
+                    came = Some(i as f32 / 60.0);
+                    break;
+                }
+            }
+            println!("{name}: arrivano in {came:?} s, {:.2} ms a passo", t.elapsed().as_secs_f32() * 1e3 / (came.unwrap_or(most) * 60.0));
+            assert!(came.is_some(), "{name}: persi per strada");
+        }
     }
 
     /// Dal muso al nucleo si arriva camminando, senza scavare.

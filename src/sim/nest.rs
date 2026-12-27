@@ -106,6 +106,24 @@ fn spread<T: Send>(side: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 
 impl Filth {
+    /// Nessuno sporco, per `n` gole.
+    fn none(n: usize) -> Filth {
+        Filth {
+            at: Vec3::ZERO,
+            tiles: 0,
+            side: 0,
+            now: vec![],
+            full: vec![],
+            low: vec![],
+            total: 1.0,
+            sum: 0.0,
+            owner: vec![],
+            room: vec![DRY; n],
+            patch: vec![],
+            stock: vec![],
+            revs: vec![],
+        }
+    }
     fn new(mid: Vec3, plan: &Plan, throats: &[Throat], soil: &Soil, seed: u32) -> Filth {
         let tiles = ((plan.reach() + 3.0) * 2.0 / (TILE as f32 * CELL)).ceil() as usize;
         let side = tiles * TILE;
@@ -453,6 +471,8 @@ pub struct Nest {
     pub at: Vec3,
     /// Dal centro al punto più lontano.
     pub reach: f32,
+    /// La sala della creatura in cui sta, se è cresciuto dentro di lei: si muove con lei.
+    pub aboard: Option<usize>,
     pub plan: Plan,
     pub filth: Filth,
     pub throats: Vec<Throat>,
@@ -471,6 +491,29 @@ pub struct Nest {
     t: f32,
 }
 impl Nest {
+    /// Le gole di una sala della creatura. La carne è sua: niente sporco da raschiare, basta chiuderle.
+    pub(super) fn aboard(hall: usize, at: Vec3, r: f32, throats: Vec<Throat>) -> Nest {
+        let yard = Room { at: Vec2::ZERO, r, deep: 0.0, lid: None };
+        let plan = Plan { rooms: vec![yard], ways: vec![], throats: vec![], free: vec![], hills: vec![], spin: 0.0 };
+        Nest {
+            kind: Kind::Womb,
+            at,
+            reach: r,
+            aboard: Some(hall),
+            plan,
+            filth: Filth::none(throats.len()),
+            throats,
+            cords: vec![],
+            lamps: vec![],
+            nooks: vec![],
+            dens: vec![],
+            awake: false,
+            pure: None,
+            ribs: vec![],
+            vaults: vec![],
+            t: 0.0,
+        }
+    }
     pub fn alive(&self) -> usize {
         self.throats.iter().filter(|s| s.alive).count()
     }
@@ -479,10 +522,17 @@ impl Nest {
         self.plan.ways.is_empty()
     }
     pub fn name(&self) -> &'static str {
-        if self.lone() { "Gola isolata" } else { self.kind.name() }
+        match self.aboard {
+            Some(k) => super::hulk::Hulk::halls().nth(k).map_or("", |h| h.name),
+            None if self.lone() => "Gola isolata",
+            None => self.kind.name(),
+        }
     }
     /// Metri dal bordo del nido, positivi dentro.
     pub fn inside(&self, p: Vec3) -> f32 {
+        if self.aboard.is_some() && !(-4.0..self.reach).contains(&(p.y - self.at.y)) {
+            return -99.0;
+        }
         self.plan.inside(vec2(p.x - self.at.x, p.z - self.at.z)).0
     }
 }
@@ -1030,6 +1080,7 @@ impl World {
             kind,
             at,
             reach: plan.reach(),
+            aboard: None,
             plan,
             filth,
             throats,
@@ -1156,7 +1207,9 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Roar, n.at, 1.0));
             let k = n.throats.len();
             out.ev.push(Ev::Label(match k {
-                1 => "Una gola cresciuta da sola: chiudila".into(),
+                1 if n.aboard.is_none() => "Una gola cresciuta da sola: chiudila".into(),
+                1 => format!("{}: una gola da chiudere", n.name()),
+                _ if n.aboard.is_some() => format!("{}: {k} gole da chiudere", n.name()),
                 _ => format!("{}: il nido si è svegliato, chiudi le {k} gole", n.name()),
             }));
         }
@@ -1198,6 +1251,7 @@ impl World {
         let n = &self.nests[i];
         let (at, size) = (n.throats[k].at, n.throats[k].size);
         out.ev.push(Ev::Label(match n.alive() {
+            0 if n.aboard.is_some() => format!("{}: sala libera", n.name()),
             0 => "Ultima gola chiusa: ora ripulisci".into(),
             1 => "Gola chiusa: ne resta una".to_string(),
             n => format!("Gola chiusa: ne restano {n}"),
@@ -1212,7 +1266,7 @@ impl World {
             n.pure = Some(0.0);
             out.ev.push(Ev::Purified(n.at));
             out.ev.push(Ev::Sound(Snd::Bell, n.at, 1.0));
-            out.ev.push(Ev::Label(if n.lone() { "Gola estirpata" } else { "ZONA PURIFICATA" }.into()));
+            out.ev.push(Ev::Label(if n.lone() { "Gole estirpate" } else { "ZONA PURIFICATA" }.into()));
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
         }
         // l'onda attraversa tutto il nido in cinque secondi

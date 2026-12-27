@@ -51,6 +51,7 @@ fn give(p: vec3<f32>) -> vec3<f32> {
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) away: f32,
+    @location(1) mist: f32,
 }
 
 fn hash(p: vec3<f32>) -> f32 {
@@ -122,13 +123,15 @@ fn vertex(packed: Vertex) -> Out {
     // (dietro chi guarda il passo vale zero, se no le facce lunghe che gli passano accanto finiscono davanti a tutto)
     let ahead = max(at.w, 0.0);
     at.z *= ahead / (ahead + 0.035 + 0.004 * away);
-    return Out(at, away);
+    // la creatura enorme esce dalla nebbia, e il tratto con lei: gli stessi numeri di skin.wesl
+    let huge = mesh_functions::get_tag(packed.instance_index) == 2u;
+    return Out(at, away, select(away, min(away, 14.0 + max(away - 14.0, 0.0) * 0.045), huge));
 }
 
 @fragment
 fn fragment(in: Out) -> @location(0) vec4<f32> {
     // nella nebbia l'inchiostro sbiadisce con ciò che contorna
-    let x = in.away * fog.be.x;
+    let x = in.mist * fog.be.x;
     let c = mix(fog.base_color.rgb, nib.ink.rgb, exp(-x * x));
     return vec4<f32>(c, 2.0 + in.away + nib.pen.w * 4096.0);
 }

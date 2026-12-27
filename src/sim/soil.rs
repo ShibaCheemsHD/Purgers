@@ -364,11 +364,19 @@ impl Soil {
     }
     /// Verso della salita: metri di quota per metro.
     pub fn slope(&self, p: Vec3) -> Vec3 {
-        if !self.hulk.as_ref().is_some_and(|h| h.over(p, 1.0)) {
+        let Some(h) = self.hulk.as_ref().filter(|h| h.over(p, 1.0) && h.floor(p).is_some_and(|y| y > self.bare(p))) else {
             return self.bare_slope(p);
-        }
-        let e = GRAIN * 0.5;
-        let d = |a: Vec3| (self.at(p + a * e) - self.at(p - a * e)) / (2.0 * e);
+        };
+        // sulla carne si sale un gradino alla volta: la pendenza si misura larga quanto un passo, e le pareti non contano
+        const E: f32 = 0.7;
+        let here = self.at(p);
+        let high = |q: Vec3| if h.dist(q + Vec3::Y * super::hulk::KNEE) < 0.0 { None } else { Some(self.at(q)) };
+        let d = |a: Vec3| match (high(p + a * E), high(p - a * E)) {
+            (Some(x), Some(y)) => (x - y) / (2.0 * E),
+            (Some(x), None) => (x - here) / E,
+            (None, Some(y)) => (here - y) / E,
+            _ => 0.0,
+        };
         vec3(d(Vec3::X), 0.0, d(Vec3::Z))
     }
     pub fn bare_slope(&self, p: Vec3) -> Vec3 {
@@ -468,6 +476,8 @@ pub struct Land<'a> {
 impl WallProbe for Land<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         let walls = self.props.near(pos, r).filter(|w| !w.low).filter_map(|w| w.probe(pos, r, lo, hi));
+        // nella carne si sale su qualunque gradino basso: conta solo ciò che arriva sopra il ginocchio
+        let (lo, hi) = (lo.max(0.5), hi.max(0.8));
         let flesh = || self.soil.hulk.as_ref()?.probe(pos, r, lo, hi).map(|s| (s, 0));
         walls.max_by_key(|h| h.1).or_else(flesh).or_else(|| self.soil.slip(pos).map(|s| (s, 0)))
     }

@@ -100,6 +100,29 @@ pub fn zone() -> crate::sim::shift::Zone {
 
 /// Fotogrammi su ogni veduta della scena `creatura`: servono a farne le mesh.
 const PAUSE: u32 = 60;
+/// Una ripresa della scena `creatura`, e quanti fotogrammi dura.
+enum Take {
+    /// La telecamera va da un punto all'altro, e così il suo bersaglio.
+    Dolly([Vec3; 2], [Vec3; 2]),
+    /// Chi gioca corre di punto in punto, con la sua telecamera.
+    Run(&'static [Vec3]),
+    /// Chi gioca spara da fermo.
+    Fire(Vec3, Vec3),
+}
+use Take::*;
+const TAKES: [(Take, u32); 11] = [
+    (Dolly([vec3(-85.0, 5.0, -165.0), vec3(-60.0, 5.0, -170.0)], [vec3(-6.0, 24.0, -60.0), vec3(-6.0, 24.0, -70.0)]), 150),
+    (Dolly([vec3(-96.0, 3.0, 40.0), vec3(-96.0, 3.0, 10.0)], [vec3(-30.0, 22.0, 0.0), vec3(-30.0, 26.0, -20.0)]), 150),
+    (Dolly([vec3(75.0, 34.0, -125.0), vec3(60.0, 40.0, -132.0)], [vec3(0.0, 24.0, -50.0), vec3(0.0, 30.0, -20.0)]), 120),
+    (Run(&[vec3(20.5, 0.0, 145.0), vec3(13.0, 0.0, 123.0), vec3(7.0, 0.0, 104.0), vec3(0.0, 0.0, 66.0)]), 200),
+    (Run(&[vec3(0.0, 0.0, -148.0), vec3(0.0, 0.0, -60.0)]), 170),
+    (Run(&[vec3(0.0, 12.0, -70.0), vec3(0.0, 14.0, -30.0)]), 170),
+    (Dolly([vec3(-15.0, 17.0, 32.0), vec3(-15.0, 18.0, 36.0)], [vec3(8.0, 18.0, 24.0), vec3(14.0, 20.0, 34.0)]), 90),
+    (Fire(vec3(-9.0, 14.0, 38.0), vec3(-22.0, 18.0, 33.0)), 150),
+    (Dolly([vec3(-4.0, 38.0, 14.0), vec3(-5.0, 39.0, 11.0)], [vec3(3.0, 41.0, 7.0), vec3(3.0, 41.5, 7.0)]), 60),
+    (Fire(vec3(-4.0, 36.0, 12.0), vec3(3.0, 41.0, 8.0)), 210),
+    (Dolly([vec3(-92.0, 6.0, -100.0), vec3(-98.0, 8.0, -104.0)], [vec3(0.0, 26.0, -20.0), vec3(0.0, 16.0, -20.0)]), 240),
+];
 /// Occhio e bersaglio nelle misure della creatura (davanti è -z), e se l'occhio sta ad altezza d'uomo dal pavimento.
 const HULK: [(Vec3, Vec3, bool); 18] = [
     (vec3(-105.0, 0.0, -150.0), vec3(0.0, 26.0, -10.0), true),
@@ -1242,6 +1265,52 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 v.sim.rouse_hulk(crate::sim::hulk::ring(Vec2::ZERO, 230.0, 3));
             }
             (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if film().is_some() {
+                let mut f = f.saturating_sub(300);
+                let Some((take, long)) = TAKES.iter().find(|t| if f < t.1 { true } else { f -= t.1; false }) else { return };
+                let h = v.sim.soil.hulk.as_ref().unwrap();
+                let at = |p: Vec3| h.point(p.x, p.y, p.z);
+                l.cmd = Input::default();
+                let (spot, look) = match take {
+                    Dolly(eye, to) => {
+                        // l'ultima ripresa è la sua morte, anche se chi spara non ha avuto il tempo di finirla
+                        if f == 20 && *long == 240 {
+                            v.sim.soil.hulk.as_mut().unwrap().dying.get_or_insert(0.0);
+                            return;
+                        }
+                        let t = f as f32 / *long as f32;
+                        let [eye, to] = [eye, to].map(|p| at(p[0].lerp(p[1], t)));
+                        l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.15));
+                        return;
+                    }
+                    Run(line) => {
+                        // il punto verso cui andare: il primo che non si è ancora lasciato alle spalle
+                        let p = v.sim.players[0].pos;
+                        let z = |q: &Vec3| at(*q);
+                        let k = (1..line.len()).find(|k| {
+                            let (a, b) = (z(&line[k - 1]).with_y(0.0), z(&line[*k]).with_y(0.0));
+                            (p.with_y(0.0) - b).dot(b - a) < 0.0
+                        });
+                        let goal = if f == 0 { 1 } else { k.unwrap_or(line.len() - 1) };
+                        let from = if f == 0 { v.sim.soil.on(z(&line[0]) + Vec3::Y) } else { p };
+                        l.cmd = Input { mv: vec2(0.0, 1.0), sprint: true, ..default() };
+                        (from, (z(&line[goal]) - from).with_y(0.0).normalize() - Vec3::Y * 0.06)
+                    }
+                    Fire(from, to) => {
+                        let from = if f == 0 { v.sim.soil.on(at(*from) + Vec3::Y) } else { v.sim.players[0].pos };
+                        l.cmd = Input { fire: f > 15, aim: true, ..default() };
+                        (from, (at(*to) - from - Vec3::Y * 1.7).normalize())
+                    }
+                };
+                l.fixed = None;
+                (l.yaw, l.pitch) = ((-look.x).atan2(-look.z), look.y.asin());
+                (l.cmd.yaw, l.cmd.pitch) = (l.yaw, l.pitch);
+                let p = &mut v.sim.players[0];
+                if f == 0 {
+                    (p.pos, p.prev, p.drop, p.vel) = (spot, spot, false, Vec3::ZERO);
+                }
+                return;
+            }
             let k = (f.saturating_sub(300) / PAUSE) as usize;
             let (eye, to, walk) = HULK[nest_or(k) % HULK.len()];
             let h = v.sim.soil.hulk.as_ref().unwrap();
