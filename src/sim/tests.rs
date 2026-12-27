@@ -2447,6 +2447,122 @@ fn si_sale_sul_mulino() {
     }
     let p = w.players[0].pos;
     assert!(k == 48 && p.y > 6.0, "si ferma alla tappa {k}, in {p}");
+    let glass = places::Place::Mill.boon().unwrap().0;
+    assert!(p.distance(glass) < 1.5, "dal ballatoio non si arriva al cannocchiale: {p}");
+}
+
+/// Una zona di quel bioma senza nemici, con chi gioca accanto a ciò che offre `place`; e quale `boon` è.
+fn doni(biome: scape::Biome, place: places::Place) -> (World, usize) {
+    let mut w = World::shift(shift::Zone::of(3, biome), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    let s = w.shift.as_mut().unwrap();
+    s.camps.fill(true);
+    let k = s.boons.iter().position(|b| b.place == place).unwrap();
+    (w.players[0].drop, w.players[0].grounded) = (false, true);
+    accanto(&mut w, k);
+    (w, k)
+}
+/// Porta chi gioca in un punto libero da cui si arriva alla cosa `k`.
+fn accanto(w: &mut World, k: usize) {
+    let at = w.shift.as_ref().unwrap().boons[k].at;
+    let free = (0..64).map(|i| at + bevy::math::Quat::from_rotation_y(i as f32 * 0.7) * Vec3::Z * (0.3 + 0.03 * i as f32));
+    let q = free.into_iter().find(|q| w.props.probe(*q, 0.35, 0.3, 1.8).is_none()).expect("nessuno può starci accanto");
+    (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    assert_eq!(w.shift.as_ref().unwrap().near_boon(q), Some(k));
+}
+fn premi() -> Input {
+    Input { hand: true, ..Default::default() }
+}
+
+#[test]
+fn doni_campagna_e_borgo() {
+    use boon::State;
+    use places::Place;
+    let (mut w, k) = doni(scape::Biome::Fields, Place::Mill);
+    w.step(&[premi()]);
+    let s = w.shift.as_ref().unwrap();
+    assert!(s.boons[k].state == State::Spent && s.scouted.len() == 1 && s.boons.len() == 1);
+
+    let (mut w, k) = doni(scape::Biome::Town, Place::Market);
+    w.players[0].kit.spare_tank = 3;
+    w.step(&[premi()]);
+    assert_eq!(w.players[0].kit.spare_tank, 2 * arms::SPARE_TANK);
+    // una cassa qualunque non toglie quello che si ha in più
+    assert_eq!(w.players[0].kit.stock(400, 16), (0, 0));
+
+    // il cimitero: la porta chiude, si apre a ondata finita, e il miracolo si lancia una volta sola senza Grazia
+    assert_eq!(w.shift.as_ref().unwrap().boons[k].state, State::Spent);
+    let k = w.shift.as_ref().unwrap().boons.iter().position(|b| b.place == Place::Graves).unwrap();
+    accanto(&mut w, k);
+    let state = |w: &World| w.shift.as_ref().unwrap().boons[k].state;
+    let n = w.props.len();
+    w.step(&[premi()]);
+    assert!(matches!(state(&w), State::Busy(_)) && w.due.len() + w.alive() >= 36);
+    for _ in 0..240 {
+        w.players[0].hp = 100.0;
+        w.step(&[Input::default()]);
+    }
+    assert!(matches!(state(&w), State::Busy(_)), "si è aperta con l'ondata ancora in piedi");
+    let c = w.shift.as_ref().unwrap().boons[k].mid;
+    for _ in 0..300 {
+        w.cull(c, 70.0);
+        w.step(&[Input::default()]);
+        if let State::Ripe(_) = state(&w) {
+            break;
+        }
+    }
+    let State::Ripe(gift) = state(&w) else { panic!("non si apre: {:?}", state(&w)) };
+    assert!(w.players[0].halo.deck.seat(gift).is_none() && w.props.len() <= n);
+    // si entra a piedi dal viale, anche coi pezzi della porta per terra
+    let (at, yaw) = { let b = &w.shift.as_ref().unwrap().boons[k]; (b.at, b.yaw) };
+    let q = w.soil.on(c + bevy::math::Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -5.0));
+    (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    for _ in 0..480 {
+        w.players[0].hp = 100.0;
+        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+        if w.players[0].pos.distance(at) < 1.6 {
+            break;
+        }
+    }
+    let me = w.players[0].pos;
+    assert_eq!(w.shift.as_ref().unwrap().near_boon(me), Some(k), "resta fuori dalla cappella: {me}, {at}");
+    w.step(&[premi()]);
+    let h = &mut w.players[0].halo;
+    assert!(h.loan && h.at(4) == gift && h.seats() == 5);
+    h.grace = 0.0;
+    assert!(h.ready(4) && !h.ready(0));
+}
+
+#[test]
+fn doni_foresta() {
+    use boon::State;
+    use places::Place;
+    let (mut w, k) = doni(scape::Biome::Wood, Place::Hollow);
+    w.players[0].hp = 20.0;
+    w.step(&[premi()]);
+    assert!(w.players[0].hp > 99.0 && w.players[0].bark == boon::BARK);
+    let state = |w: &World, k: usize| w.shift.as_ref().unwrap().boons[k].state;
+    assert_eq!(state(&w, k), State::Spent);
+
+    let k = w.shift.as_ref().unwrap().boons.iter().position(|b| b.place == Place::Henge).unwrap();
+    accanto(&mut w, k);
+    let h = &mut w.players[0].halo;
+    (h.grace, h.wait[0]) = (0.0, 60.0);
+    w.step(&[premi()]);
+    let mut seen = 0;
+    for _ in 0..(10.5 / DT) as usize {
+        w.players[0].hp = 100.0;
+        w.step(&[Input::default()]);
+        seen = seen.max(w.alive() + w.due.len());
+    }
+    let h = &w.players[0].halo;
+    assert!(h.grace > 50.0 && h.wait[0] < 1.0, "Grazia {}, attesa {}", h.grace, h.wait[0]);
+    assert!(seen >= 14, "non è arrivato nessuno: {seen}");
+    // fuori dal cerchio il tempo si ferma
+    let c = w.shift.as_ref().unwrap().boons[k].mid;
+    w.players[0].pos = w.soil.on(c + Vec3::X * 20.0);
+    let was = state(&w, k);
+    w.step(&[Input::default()]);
+    assert_eq!(state(&w, k), was);
 }
 
 #[test]

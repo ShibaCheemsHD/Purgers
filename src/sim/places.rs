@@ -70,15 +70,15 @@ impl Place {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Mill => "Il mulino: dal ballatoio si domina la piana",
+            Mill => "Il mulino: dal ballatoio si vede tutta la piana",
             Silos => "I silos",
             Harvester => "Mietitrebbia abbandonata",
-            Graves => "Il cimitero",
-            Market => "Il mercato coperto",
+            Graves => "Il cimitero: la cappella è sbarrata",
+            Market => "Il mercato coperto: c'è ancora la riserva",
             Aqueduct => "Il vecchio acquedotto",
             Sawmill => "La segheria",
-            Henge => "Il cerchio di pietre",
-            Hollow => "L'albero cavo",
+            Henge => "Il cerchio di pietre: l'ara è spenta",
+            Hollow => "L'albero cavo: dentro cola ancora la linfa",
         }
     }
     pub fn short(self) -> &'static str {
@@ -129,12 +129,26 @@ impl Place {
             Mill => const { &[v(1.0, 1.6), v(-5.6, -3.0)] },
             Silos => const { &[v(2.6, 3.6), v(-7.8, -5.0)] },
             Harvester => const { &[v(3.4, -1.0)] },
-            Graves => const { &[v(0.0, -7.6), v(12.6, 9.6)] },
+            Graves => const { &[v(5.4, -8.0), v(12.6, 9.6)] },
             Market => const { &[v(5.4, 0.0), v(-5.4, 0.0)] },
             Aqueduct => const { &[v(-12.0, -2.4), v(9.0, 2.6)] },
             Sawmill => const { &[v(4.4, -4.4), v(-9.6, 5.4)] },
-            Henge => const { &[v(0.0, -2.8)] },
-            Hollow => const { &[v(-0.6, -0.8)] },
+            Henge => const { &[v(4.6, -4.4)] },
+            Hollow => const { &[v(-1.7, -0.6)] },
+        }
+    }
+    /// Dalla cappella: dove sta la porta, e il coperchio del sarcofago.
+    pub const DOOR: Vec3 = vec3(0.0, 0.36, -11.35);
+    pub const TABLE: Vec3 = vec3(0.0, 1.55, -13.6);
+    /// Dove si usa ciò che il luogo offre, rispetto al centro, e girato di quanto. Gli altri per ora hanno solo casse.
+    pub fn boon(self) -> Option<(Vec3, f32)> {
+        match self {
+            Mill => Some((vec3(1.3, 6.6, -4.2), 0.0)),
+            Market => Some((Vec3::ZERO, 0.0)),
+            Hollow => Some((vec3(1.75, 0.0, 0.0), 0.0)),
+            Graves => Some((vec3(0.0, 0.5, -10.2), 0.0)),
+            Henge => Some((Vec3::ZERO, 0.0)),
+            _ => None,
         }
     }
     /// Dove si raduna chi ci sta: un posto sgombro.
@@ -302,6 +316,10 @@ fn mill() -> Grid {
             o = add(o, mat::BEAM, both(both((far - r - 1.2).abs() - 0.11, (p.y - LOFT - 1.05).abs() - 0.11), back));
             let strut = both(both(spoke - 0.13, ((far - r) - (p.y - LOFT + 1.5) * 0.9).abs() - 0.16), (p.y - LOFT + 0.8).abs() - 0.8);
             o = add(o, mat::BEAM, both(strut, back));
+            // il cannocchiale, sul parapetto di dietro
+            let glass = vec3(1.5, LOFT, -4.5);
+            o = add(o, mat::IRON, cap(p, glass, glass + Vec3::Y * 1.35, 0.13, 0.13));
+            o = add(o, mat::BRASS, cap(p, glass + vec3(-0.1, 1.35, 0.55), glass + vec3(0.25, 1.75, -0.95), 0.16, 0.24));
             // la cuffia di scandole
             let slope = 3.75 * (1.0 - (p.y - 11.2) / 3.9);
             let shingle = 0.10 * ((p.y * 2.0).fract() - 0.5);
@@ -926,8 +944,8 @@ fn hollow() -> Grid {
                     }
                 }
             }
-            // funghi accesi, a mensola, dentro e fuori
-            for k in 0..16 {
+            // funghi accesi, a mensola, dentro e fuori; il primo cadrebbe sulla linfa
+            for k in 1..16 {
                 let b = k as f32 * 2.4 + 0.2;
                 let y = 0.9 + 0.42 * k as f32;
                 let inside = k % 2 == 0;

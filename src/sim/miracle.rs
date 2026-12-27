@@ -161,6 +161,9 @@ pub struct Halo {
     pub grace: f32,
     /// Secondi che mancano a ogni miracolo.
     pub wait: [f32; SEATS],
+    /// Un quinto in prestito, da lanciare una volta sola senza Grazia; `guest` resta l'ultimo prestato.
+    pub guest: Wonder,
+    pub loan: bool,
     /// Secondi da quando si è entrati nel lancio.
     pub open: Option<f32>,
     /// Quale si sta per lanciare: resta quello dell'ultima volta.
@@ -177,30 +180,46 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (wait, keys) = ([0.0; SEATS], [false; 2]);
-        Halo { deck: Deck::default(), grace: GRACE, wait, open: None, pick: 0, last: None, heap: vec![], keys, mute: false }
+        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, heap: vec![], keys, mute: false }
     }
 }
 impl Halo {
     /// Carico, e con abbastanza Grazia.
     pub fn ready(&self, k: usize) -> bool {
-        self.wait[k] <= 0.0 && self.grace >= self.cost(k)
+        if k == SEATS { self.loan } else { self.wait[k] <= 0.0 && self.grace >= self.cost(k) }
+    }
+    /// Quanti se ne possono scegliere adesso.
+    pub fn seats(&self) -> usize {
+        SEATS + self.loan as usize
+    }
+    /// Il miracolo del posto `k`: dopo i quattro del mazzo viene quello in prestito.
+    pub fn at(&self, k: usize) -> Wonder {
+        self.deck.0.get(k).copied().unwrap_or(self.guest)
+    }
+    /// Secondi che mancano al posto `k`.
+    pub fn left(&self, k: usize) -> f32 {
+        self.wait.get(k).copied().unwrap_or(0.0)
     }
     /// Grazia che consuma il posto `k`, e secondi per riaverlo.
     pub fn cost(&self, k: usize) -> f32 {
-        self.deck.0[k].card().cost
+        if k == SEATS { 0.0 } else { self.at(k).card().cost }
     }
     pub fn rest(&self, k: usize) -> f32 {
-        self.deck.0[k].card().wait
+        self.at(k).card().wait
     }
     /// Il miracolo che partirebbe adesso.
     pub fn chosen(&self) -> Wonder {
-        self.deck.0[self.pick]
+        self.at(self.pick)
     }
     fn pay(&mut self, k: usize) {
+        self.last = Some((k, 0.0));
+        if k == SEATS {
+            (self.loan, self.pick) = (false, 0);
+            return self.shut();
+        }
         self.wait[k] = self.rest(k);
         self.grace -= self.cost(k);
-        self.last = Some((k, 0.0));
-        if !self.deck.0[k].stays() {
+        if !self.at(k).stays() {
             self.shut();
         }
     }
@@ -789,9 +808,9 @@ impl World {
         if let Some(t) = &mut h.open {
             *t += DT;
             if inp.digit > 0 {
-                h.pick = (inp.digit as usize - 1).min(SEATS - 1);
+                h.pick = (inp.digit as usize - 1).min(h.seats() - 1);
             }
-            h.pick = (h.pick as i32 + inp.turn as i32).rem_euclid(SEATS as i32) as usize;
+            h.pick = (h.pick as i32 + inp.turn as i32).rem_euclid(h.seats() as i32) as usize;
             if inp.halo || right || leaping {
                 h.shut();
             } else if fire {
@@ -801,7 +820,7 @@ impl World {
             h.open = Some(0.0);
         }
         let h = &mut self.players[i].halo;
-        if h.open.is_some() && h.deck.0[h.pick].card().make == Make::Lazarus {
+        if h.open.is_some() && h.chosen().card().make == Make::Lazarus {
             self.glean(i, inp.ray_o, inp.ray_d);
         } else {
             h.heap.clear();
@@ -829,7 +848,7 @@ impl World {
     }
     /// Lancia il miracolo del posto `k`.
     fn launch(&mut self, i: usize, k: usize, inp: &Input, out: &mut Out) {
-        let w = self.players[i].halo.deck.0[k];
+        let w = self.players[i].halo.at(k);
         let mark = self.mark(i, w, inp.ray_o, inp.ray_d).filter(|_| self.players[i].halo.ready(k));
         let done = mark.is_some_and(|(at, who)| match w.card().make {
             make @ (Make::Cast(..) | Make::Curse(_)) => {

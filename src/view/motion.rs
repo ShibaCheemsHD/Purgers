@@ -696,7 +696,7 @@ impl Gait {
         // ---- miracoli: la sinistra lascia l'arma, si alza verso il mirino e lancia
         let open = p.halo.open.is_some();
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
-        let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (p.halo.deck.0[l.0].card().sort, l.1));
+        let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (p.halo.at(l.0).card().sort, l.1));
         let sign = gesture(self.raised, cast, c.pitch);
         let lunge = if blade && sign.lunge == 0.0 { low.lunge } else { sign.lunge };
         let drive = lunge * (1.0 - self.go) * (1.0 - air);

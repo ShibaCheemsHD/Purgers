@@ -156,6 +156,7 @@ pub(super) fn warm() {
     std::thread::scope(|s| {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
+        s.spawn(super::boon::warm);
         s.spawn(super::swarm::warm);
         s.spawn(super::otre::warm);
         s.spawn(super::miracle::warm);
@@ -219,7 +220,14 @@ impl World {
             if self.players[i].hp <= 0.0 {
                 continue;
             }
+            let at = self.players[i].pos;
             if inp.hand
+                && let Some(k) = self.shift.as_ref().and_then(|s| s.near_boon(at))
+            {
+                let mut s = self.shift.take().unwrap();
+                self.use_boon(&mut s, i, k, out);
+                self.shift = Some(s);
+            } else if inp.hand
                 && let Some(k) = self.near_box(i)
             {
                 self.open_box(i, k, out);
@@ -227,6 +235,10 @@ impl World {
             if inp.call {
                 self.call_station(i, out);
             }
+        }
+        if let Some(mut s) = self.shift.take() {
+            self.run_boons(&mut s, out);
+            self.shift = Some(s);
         }
         self.station.wait = (self.station.wait - DT).max(0.0);
         self.drop_station(out);
@@ -238,7 +250,7 @@ impl World {
             (b.at, b.station, b.yaw, b.prop)
         };
         let p = &mut self.players[i];
-        let full = p.kit.spare_tank == SPARE_TANK && p.kit.spare_drum == SPARE_DRUM;
+        let full = p.kit.spare_tank >= SPARE_TANK && p.kit.spare_drum >= SPARE_DRUM;
         if full && (!station || p.hp >= 100.0) {
             out.ev.push(Ev::Label("Scorte già piene: la cassa resta qui".into()));
             return;

@@ -3,6 +3,7 @@
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
+pub mod boon;
 pub mod bot;
 pub mod carnal;
 pub mod chariot;
@@ -539,6 +540,8 @@ pub struct Player {
     pub limp: Option<limp::Limp>,
     /// Secondi per cui una botta non lo butta giù di nuovo.
     steady: f32,
+    /// Corteccia dell'albero cavo: danni che assorbe prima della vita.
+    pub bark: f32,
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
     /// Sta volando: vedi `fly`. E da quanto tiene premuto il tasto.
@@ -709,6 +712,7 @@ impl World {
                     since_hurt: 99.0,
                     limp: None,
                     steady: 0.0,
+                    bark: 0.0,
                     bite: Vec3::ZERO,
                     gloom: 0.0,
                     grounded: true,
@@ -905,7 +909,10 @@ impl World {
                 p.grounded = false;
                 p.pos.y += 0.05;
             }
-            p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
+            // la corteccia si strappa prima della pelle
+            let soak = p.bark.min(dmg);
+            p.bark -= soak;
+            p.hp = (p.hp - dmg + soak).max(least); // si muore solo durante un turno
             p.since_hurt = 0.0;
             p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);

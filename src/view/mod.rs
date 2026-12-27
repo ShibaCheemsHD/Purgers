@@ -515,7 +515,7 @@ fn controls(
     look.halo |= keys.just_pressed(opts.key(Do::Halo)) && armed;
     let ring = view.sim.players[0].halo.busy();
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
-    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
     let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
