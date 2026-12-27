@@ -384,6 +384,23 @@ impl Grid {
         g
     }
 
+    /// Un pezzo di nemico: i cubetti di `old`, che decidono peso e danni, e da vedere la forma `new`, con `res` punti
+    /// per lato di cubetto. Col vecchio aspetto (`--reale 0`) solo la prima.
+    pub fn creature(
+        (lo, hi, size): (Vec3, Vec3, f32),
+        res: i32,
+        old: impl Fn(Vec3) -> (u8, f32) + Sync,
+        new: impl Fn(Vec3) -> (u8, f32) + Sync,
+    ) -> Grid {
+        let mut g = Grid::sculpt(lo, hi, size, old);
+        g.tidy();
+        if super::model::real() == 0 {
+            return g;
+        }
+        let mut g = Grid::sculpt_fine(lo, hi, size, res, new).weighing(&g);
+        g.tidy();
+        g
+    }
     /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma
     /// sporge da lui restano i cubetti propri, se no lì ci sarebbe un buco.
     pub fn weighing(mut self, sim: &Grid) -> Grid {

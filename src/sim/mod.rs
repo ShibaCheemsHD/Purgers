@@ -4,6 +4,7 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
 pub mod bot;
+pub mod carnal;
 pub mod deck;
 pub mod depot;
 pub mod flayed;
@@ -1819,6 +1820,15 @@ impl World {
     }
 
     /// Un colpo solo su una struttura, da test e prove automatiche.
+    /// Uno sparo da `eye` a `to`, che prende la prima cosa che incontra: per le prove con immagini.
+    pub fn try_shot(&mut self, eye: Vec3, to: Vec3, shot: &Shot) {
+        let d = (to - eye).normalize();
+        let (t, target, n, m) = self.raycast(eye, d, 60.0);
+        let mut out = Out::default();
+        self.land(target, eye + d * t, d, n, m, shot, &mut out);
+        self.absorb(&mut out);
+        self.ev.append(&mut out.ev);
+    }
     pub fn strike(&mut self, w: usize, at: Vec3, dir: Vec3, shot: &Shot) {
         let mut out = Out::default();
         if self.chisel(w, at, dir, shot, &mut out) {

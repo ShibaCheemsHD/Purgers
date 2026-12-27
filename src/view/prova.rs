@@ -309,6 +309,7 @@ pub fn from_args() -> Option<Script> {
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -519,6 +520,15 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_bestie() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        v.sim.spawn_flea(FOE + vec3(-4.3, 0.0, 0.0), BACK + 0.6, Mode::Dummy);
+                        v.sim.spawn_flea(FOE + vec3(-3.6, 0.0, -0.1), BACK - 0.5, Mode::Dummy);
+                        v.sim.spawn_hoarder(FOE, BACK + 0.5, Mode::Dummy);
+                        v.sim.spawn_otre(FOE + vec3(3.9, 0.0, 0.0), Mode::Dummy);
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + vec3(3.0, 0.0, 0.0), HERO + vec3(3.0, 0.0, 0.0));
                         return;
                     }
                     v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
@@ -956,6 +966,21 @@ const GROVE: [(Vec3, Vec3, f32); 4] = [
     (vec3(-19.0, 1.7, 8.0), vec3(-21.5, 3.0, 0.0), 1.10),
     (vec3(4.0, 3.0, 62.0), vec3(0.0, 6.0, 0.0), 0.72),
 ];
+/// Con `--bestie`: pulce, rigattiere e otre, interi e feriti.
+const BEASTS: [(Vec3, Vec3, f32); 9] = [
+    (vec3(-3.7, 0.75, 1.55), vec3(-4.05, 0.32, 0.0), 0.62),
+    (vec3(-5.0, 0.60, 1.2), vec3(-4.05, 0.32, 0.0), 0.62),
+    (vec3(-1.6, 1.9, 4.6), vec3(0.0, 0.95, 0.0), 0.72),
+    (vec3(-3.4, 2.1, -2.2), vec3(0.1, 0.95, 0.2), 0.72),
+    (vec3(-1.6, 1.9, 4.6), vec3(0.0, 0.95, 0.0), 0.72),
+    (vec3(-2.9, 1.0, 1.9), vec3(-3.7, 0.2, 0.0), 0.72),
+    (vec3(3.0, 1.9, 4.4), vec3(3.9, 2.6, 0.0), 0.80),
+    (vec3(0.0, 2.2, 9.5), vec3(0.2, 1.0, 0.0), 0.75),
+    (vec3(0.0, 2.4, 25.0), vec3(0.0, 1.0, 0.0), 0.55),
+];
+fn a_bestie() -> bool {
+    std::env::args().any(|a| a == "--bestie")
+}
 fn a_alberi() -> bool {
     std::env::args().any(|a| a == "--alberi")
 }
@@ -2420,6 +2445,32 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let one = std::env::args().any(|a| a == "--nido");
             let k = if one { nest() } else { (f.saturating_sub(31) / 10) as usize };
             let hurt = a_ferite();
+            if a_bestie() && (62..80).contains(&f) {
+                // le ferite arrivano dopo le prime tre vedute, un colpo per fotogramma, dal punto da cui si guarda
+                let (eye, _, _) = BEASTS[2];
+                let hits: [(Vec3, &crate::sim::Shot); 17] = [
+                    (vec3(-3.6, 0.32, 0.0), &BURST),
+                    (vec3(0.05, 1.05, 0.0), &BURST),
+                    (vec3(-0.25, 1.15, 0.0), &BURST),
+                    (vec3(0.30, 0.95, 0.0), &BURST),
+                    (vec3(-0.70, 0.95, 0.1), &BURST),
+                    (vec3(-0.75, 0.80, 0.1), &BURST),
+                    (vec3(-0.50, 1.25, 0.0), &SLUG),
+                    (vec3(-0.45, 1.20, 0.0), &SLUG),
+                    (vec3(0.15, 1.25, 0.0), &SLUG),
+                    (vec3(0.70, 0.90, 0.1), &BURST),
+                    (vec3(-0.10, 0.85, 0.0), &BURST),
+                    (vec3(-0.05, 0.75, 0.0), &BURST),
+                    (vec3(0.0, 0.80, 0.0), &SLUG),
+                    (vec3(-0.30, 0.95, 0.0), &BURST),
+                    (vec3(-0.90, 0.60, 0.3), &BURST),
+                    (vec3(0.45, 1.20, 0.0), &BURST),
+                    (vec3(0.50, 1.15, 0.0), &BURST),
+                ];
+                if let Some((to, shot)) = hits.get(f as usize - 62) {
+                    v.sim.try_shot(FOE + eye, FOE + *to, shot);
+                }
+            }
             if hurt && f == 12 {
                 use crate::sim::SLUG;
                 // il primo resta intero, il secondo prende una raffica, il terzo è ridotto male
@@ -2448,7 +2499,9 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     v.sim.test_wound(i, bit, off, d, shot);
                 }
             }
-            let list: &[(Vec3, Vec3, f32)] = if a_alberi() {
+            let list: &[(Vec3, Vec3, f32)] = if a_bestie() {
+                &BEASTS
+            } else if a_alberi() {
                 &GROVE
             } else if hurt {
                 &WOUNDS
@@ -2456,7 +2509,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 &SAMPLE
             };
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
-            if a_alberi() {
+            if a_alberi() || a_bestie() {
                 (from, to) = (from + FOE, to + FOE);
             }
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));

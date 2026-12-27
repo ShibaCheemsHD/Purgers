@@ -6,13 +6,13 @@ use super::voxel::{hash3, mat};
 use bevy::math::{IVec3, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
-type Shape = (u8, f32);
+pub(super) type Shape = (u8, f32);
 
-fn h(k: i32, s: u32) -> f32 {
+pub(super) fn h(k: i32, s: u32) -> f32 {
     hash3(IVec3::new(k, 5, 0), s) - 0.5
 }
 /// Rumore liscio in tre dimensioni, da -0,5 a 0,5.
-fn rough(p: Vec3, s: u32) -> f32 {
+pub(super) fn rough(p: Vec3, s: u32) -> f32 {
     let b = p.floor();
     let t = p - b;
     let t = t * t * (3.0 - 2.0 * t);
@@ -27,16 +27,17 @@ fn rough(p: Vec3, s: u32) -> f32 {
 }
 
 /// Un muscolo: fuso da `a` a `b`, largo `r` alla pancia, schiacciato `flat` volte lungo `n`. Ai capi diventa tendine.
-struct Muscle {
-    a: Vec3,
-    b: Vec3,
-    n: Vec3,
-    r: f32,
-    flat: f32,
+#[derive(Clone, Copy)]
+pub(super) struct Muscle {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub n: Vec3,
+    pub r: f32,
+    pub flat: f32,
     /// Fasci visibili attorno.
-    many: f32,
+    pub many: f32,
 }
-const fn muscle(a: Vec3, b: Vec3, n: Vec3, r: f32, flat: f32, many: f32) -> Muscle {
+pub(super) const fn muscle(a: Vec3, b: Vec3, n: Vec3, r: f32, flat: f32, many: f32) -> Muscle {
     Muscle { a, b, n, r, flat, many }
 }
 impl Muscle {
@@ -80,7 +81,7 @@ impl Muscle {
     }
 }
 /// Tanti muscoli uno accanto all'altro: si toccano ma non si fondono, e dove si toccano resta il solco.
-fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
+pub(super) fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
     let mut o = (mat::AIR, f32::MAX);
     let mut next = f32::MAX;
     for m in list {
@@ -104,7 +105,7 @@ fn long(p: Vec3, a: Vec3, b: Vec3, r: f32, head: f32) -> f32 {
     q.length() - r - (head - r) * end + 0.10 * r * (q.x.atan2(q.z) * 3.0).cos()
 }
 /// Graffi, pori e scheggiature dell'osso.
-fn worn(p: Vec3) -> f32 {
+pub(super) fn worn(p: Vec3) -> f32 {
     0.0030 * rough(p * vec3(34.0, 7.0, 34.0), 51) + 0.004 * (rough(p * 21.0, 52) - 0.24).max(0.0) * 4.0
 }
 
