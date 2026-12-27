@@ -94,7 +94,10 @@ fn warm() -> Vec<Body> {
     let far = Pose::from_translation(Vec3::Y * -20.0);
     let hand = crate::sim::hand::grids().iter().cloned().zip(300..);
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
-    samples().into_iter().chain(throats.chain(hand).chain(soldier).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
+    // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
+    use crate::sim::{chariot, organ, star};
+    let great = [star::grid(), organ::case(), organ::rocket()].into_iter().chain(chariot::grids()).cloned().zip(340..);
+    samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {
     /// Gli oggetti che disegnano il pezzo `id`.

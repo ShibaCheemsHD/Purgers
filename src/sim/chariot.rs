@@ -111,7 +111,7 @@ fn wheel() -> Grid {
     };
     Grid::sculpt(vec3(-0.75, -1.22, -1.22), vec3(0.75, 1.22, 1.22), 0.05, shape).stamp()
 }
-fn grids() -> &'static [Grid; 2] {
+pub fn grids() -> &'static [Grid; 2] {
     static ALL: OnceLock<[Grid; 2]> = OnceLock::new();
     ALL.get_or_init(|| {
         std::thread::scope(|s| {

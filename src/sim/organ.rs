@@ -77,7 +77,7 @@ fn small(lo: Vec3, hi: Vec3, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     Grid::sculpt(lo * SCALE, hi * SCALE, 0.024, shape).stamp()
 }
 /// La cassa con le canne, le bocche verso l'alto (+y) e la tastiera dietro.
-fn case() -> &'static Grid {
+pub fn case() -> &'static Grid {
     static ONE: OnceLock<Grid> = OnceLock::new();
     ONE.get_or_init(|| {
         let shape = |p: Vec3| {
@@ -109,7 +109,7 @@ fn case() -> &'static Grid {
     })
 }
 /// Un razzo, la punta verso +y: una candela d'ottone con la testa accesa.
-fn rocket() -> &'static Grid {
+pub fn rocket() -> &'static Grid {
     static ONE: OnceLock<Grid> = OnceLock::new();
     ONE.get_or_init(|| {
         let shape = |p: Vec3| {
