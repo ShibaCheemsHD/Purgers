@@ -27,10 +27,11 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 17] = [
+const GAME: [&str; 18] = [
     "grano",
     "confine",
     "biomi",
+    "luoghi",
     "arredi",
     "avamposti",
     "paesaggio",
@@ -307,6 +308,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
+        "campione" if a.iter().any(|x| x == "--ferite") => vec![40, 50, 60, 70],
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -420,6 +422,11 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
         }
+        // i tre luoghi che ha solo il bioma scelto, girandoci attorno
+        "luoghi" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..12).filter(|k| one.is_none_or(|n| n == k / 4)).map(|k| 330 + 20 * k).collect()
+        }
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
@@ -507,6 +514,13 @@ pub fn plugin(app: &mut App) {
                     l.yaw = a;
                 }
                 "campione" => {
+                    if a_ferite() {
+                        for x in [-4.2, -1.9, 0.7] {
+                            v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
+                        }
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
                     v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-13.0, 0.0, 9.0), 2.2, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-17.0, 0.0, 5.0), 2.5, Mode::Dummy);
@@ -924,6 +938,17 @@ const FOE: Vec3 = vec3(60.0, 0.0, 62.0);
 const HERO: Vec3 = vec3(64.5, 0.0, 60.0);
 const HOME: Vec3 = vec3(52.0, 0.0, 44.0);
 const TREE: Vec3 = vec3(67.0, 0.0, 47.0);
+/// Il campione coi nemici feriti: `--ferite`.
+fn a_ferite() -> bool {
+    std::env::args().any(|a| a == "--ferite")
+}
+/// Le stesse ferite da vicino, a dieci metri e a distanza di tiro.
+const WOUNDS: [(Vec3, Vec3, f32); 4] = [
+    (vec3(59.7, 1.75, 64.6), vec3(58.2, 0.55, 62.1), 0.62),
+    (vec3(62.4, 1.75, 64.5), vec3(60.8, 0.55, 62.1), 0.62),
+    (vec3(60.0, 2.2, 72.5), vec3(59.0, 0.6, 62.0), 0.42),
+    (vec3(60.0, 2.4, 86.0), vec3(60.0, 1.1, 62.0), 0.50),
+];
 const SAMPLE: [(Vec3, Vec3, f32); 10] = [
     (vec3(58.0, 1.30, 64.7), vec3(60.0, 0.62, 62.0), 0.72),
     (vec3(60.55, 0.72, 63.95), vec3(60.05, 0.58, 62.4), 0.75),
@@ -1314,6 +1339,40 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 p.gloom = 0.0;
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             }
+        }
+        "luoghi" => {
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            // in un filmato ogni luogo dura `TOUR` fotogrammi, se no quattro lati fermi
+            const TOUR: u32 = 130;
+            let on_film = film().is_some();
+            let (k, t) = if on_film {
+                (f.saturating_sub(300) / TOUR, f.saturating_sub(300) % TOUR)
+            } else {
+                (f.saturating_sub(311) / 80, f.saturating_sub(311) / 20 % 4 * TOUR)
+            };
+            let k = nest_or(k as usize) % 3;
+            let all = zone.yards.iter().filter_map(|y| if let outpost::Spot::Only(p) = y.2 { Some((y.0, y.1, p)) } else { None });
+            let (at, turn, place) = all.clone().nth(k).unwrap();
+            let (c, q) = (on(v, at), Quat::from_rotation_y(turn));
+            let front = |x: f32, z: f32| c + q * vec3(x, 0.0, z);
+            let first = if on_film { t == 0 } else { (f + 80 - 311) % 80 == 0 } || f == 301;
+            if first {
+                let yard = place.yard();
+                let p = &mut v.sim.players[0];
+                let to = v.sim.soil.on(front(yard.x + 2.0, yard.y));
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (to, to, false, Vec3::ZERO, turn);
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                if !on_film {
+                    v.sim.shift.as_mut().unwrap().camps.fill(true);
+                }
+            }
+            let (high, far) = place.view();
+            let a = if on_film { -0.75 + 1.35 * t as f32 / TOUR as f32 } else { t as f32 / TOUR as f32 * 1.57 + 0.5 };
+            let eye = v.sim.soil.on(front(a.sin() * far, a.cos() * far)) + Vec3::Y * (2.4 + high * 0.35);
+            l.fixed = Some((Transform::from_translation(eye).looking_at(c + Vec3::Y * high, Vec3::Y), 1.1));
         }
         "grano" => {
             if v.sim.players[0].drop && f < 300 {
@@ -2314,7 +2373,37 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             // con `--nido` si vede un posto solo, e la camera ci sta da subito
             let one = std::env::args().any(|a| a == "--nido");
             let k = if one { nest() } else { (f.saturating_sub(31) / 10) as usize };
-            let (from, to, fov) = SAMPLE[k.min(SAMPLE.len() - 1)];
+            let hurt = a_ferite();
+            if hurt && f == 12 {
+                use crate::sim::SLUG;
+                // il primo resta intero, il secondo prende una raffica, il terzo è ridotto male
+                let hits: [(usize, Vec3, &crate::sim::Shot); 13] = [
+                    (1, vec3(0.12, 0.66, 0.0), &BURST),
+                    (1, vec3(-0.22, 0.60, 0.0), &BURST),
+                    (1, vec3(-0.18, 0.68, 0.0), &BURST),
+                    (1, vec3(0.36, 0.64, 0.0), &BURST),
+                    (2, vec3(-0.16, 0.66, 0.0), &SLUG),
+                    (2, vec3(0.12, 0.70, 0.0), &BURST),
+                    (2, vec3(0.20, 0.62, 0.0), &BURST),
+                    (2, vec3(0.15, 0.66, 0.0), &BURST),
+                    (2, vec3(0.40, 0.64, 0.0), &BURST),
+                    (2, vec3(0.38, 0.62, 0.0), &BURST),
+                    (2, vec3(-0.40, 0.62, 0.0), &BURST),
+                    (2, vec3(0.02, 0.50, 0.0), &BURST),
+                    (2, vec3(-0.05, 0.72, 0.0), &BURST),
+                ];
+                // colpi veri: dritti dagli occhi di chi sta a dieci metri
+                let eye = vec3(60.0, 1.75, 72.0);
+                for (i, to, shot) in hits {
+                    let e = &v.sim.pack[i];
+                    let d = (e.pos + to - eye).normalize();
+                    let Some((t, bit, ..)) = e.raycast(eye, d, 40.0) else { continue };
+                    let off = e.part(bit).unwrap().pose.inverse_transform_point(eye + d * t);
+                    v.sim.test_wound(i, bit, off, d, shot);
+                }
+            }
+            let list: &[(Vec3, Vec3, f32)] = if hurt { &WOUNDS } else { &SAMPLE };
+            let (from, to, fov) = list[k.min(list.len() - 1)];
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
         }
         "pustole" => {

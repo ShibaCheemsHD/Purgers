@@ -133,7 +133,7 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         Some(_) if g.cells.contains(&mat::EARTH) => broken(g, IVec3::ZERO, g.dims),
         Some(_) => broken(g, lo - reach(g), hi + reach(g)),
     };
-    surface(g, glass, lo, hi, if fine { RES } else { 1 }, None)
+    surface(g, glass, lo, hi, if fine { g.form.as_ref().map_or(RES, |f| f.0.res()) } else { 1 }, None)
 }
 
 /// Come `build` per un pezzo di `Grid::sculpt` che non si rompe mai: la distanza `f` dice dove passano davvero le facce, e
@@ -497,7 +497,8 @@ fn carved(
     skin: &mut [u8],
 ) -> bool {
     let own = |m: u8| !matches!(m, 0 | mat::EARTH) && (m == mat::GLASS) == glass;
-    let s = IVec3::splat(RES);
+    let res = form.res();
+    let s = IVec3::splat(res);
     // quanto resta di ogni cubetto: 1 = intatto
     const PAD: i32 = 4;
     let lo = base.div_euclid(s) - PAD;
@@ -552,7 +553,7 @@ fn carved(
         for y in 0..n.y {
             for x in 0..n.x {
                 let c = base + IVec3::new(x, y, z);
-                let (d, k) = form.at(c + start * RES);
+                let (d, k) = form.at(c + start * res);
                 let whole = if d > 0.0 && !own(k) { 0.0 } else { d * 0.25 + 0.5 };
                 if whole > 0.0 {
                     let b = c.div_euclid(s);
@@ -564,7 +565,7 @@ fn carved(
                     };
                     // fuori non c'è niente da togliere
                     dens[i] = if whole > 0.5 && near[id(b - lo)] {
-                        let q = (c.as_vec3() + 0.5) / RES as f32;
+                        let q = (c.as_vec3() + 0.5) / res as f32;
                         let cut =
                             grain(form.cell(b + start), q + start.as_vec3()).clamp(Vec3::splat(-1.5), Vec3::splat(1.5));
                         // una scheggia deve sembrare spessa, non di carta
@@ -672,7 +673,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
     let torn = around.iter().map(|c| (g.hurt(*c) * 3.0).min(1.0)).sum::<f32>() / 8.0;
     let sand = around.iter().any(|c| g.get(*c) == mat::EARTH);
     let hard = around.iter().enumerate().any(|(k, c)| {
-        let m = form.at(cell + corner(k) + start * RES).1;
+        let m = form.at(cell + corner(k) + start * form.res()).1;
         g.get(*c) != 0 && (made(m) || matches!(m, mat::PLATE | mat::BONE))
     });
     let whole = torn < 0.02 && !sand;
@@ -682,7 +683,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
         (_, true) => (0.35, 0.45),
         _ => (0.55, if sand { -0.3 } else { 0.10 }),
     };
-    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / RES as f32;
+    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / form.res() as f32;
     // l'ammaccatura sfuma da un cubetto all'altro
     let bend = if around.iter().any(|c| g.bent(*c) != Vec3::ZERO) {
         let part = |f: &dyn Fn(IVec3) -> f32| mix(at - 0.5, f);
@@ -690,6 +691,22 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
         Vec3::from_array([0, 1, 2].map(|a| part(&|c| g.bent(c)[a]))) / full
     } else {
         Vec3::ZERO
+    };
+    // era dentro la forma intera? Allora è un taglio: sopra uno, `torn` dice quanto è aperta la carne
+    let deep = (0..8).map(|k| form.at(cell + corner(k) + start * form.res()).0.max(-0.5)).sum::<f32>() / 8.0;
+    let cut = ((deep - 0.45) / 1.0).clamp(0.0, 1.0);
+    let raw = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::BONE | mat::MAW);
+    let torn = if around.iter().any(|c| raw(form.cell(*c + start))) {
+        // attorno al buco la carne è aperta anche in superficie: conta quanto dista il cubetto perso più vicino
+        let c = at.floor().as_ivec3();
+        let gap = block(-2, 2)
+            .filter(|o| raw(form.cell(c + *o + start)) && g.get(c + *o) == 0)
+            .map(|o| at.distance((c + o).as_vec3() + 0.5) - 0.5)
+            .fold(f32::MAX, f32::min);
+        let open = if gap < 2.0 { cut.max(1.0 - gap.max(0.0) / 2.0) } else { 0.0 };
+        if open > 0.0 { 1.0 + open } else { torn }
+    } else {
+        torn
     };
     Vert { pos: g.origin + (at + bend) * g.size, cell, soft, sand, crease, torn }
 }
@@ -786,6 +803,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
         }
     };
     let c = b - base - 1;
+    let res = IVec3::splat(g.form.as_ref().map_or(RES, |f| f.0.res()));
     for z in 0..4 {
         for y in 0..4 {
             let row = (c.x + n.x * (c.y + y + n.y * (c.z + z))) as usize;
@@ -796,7 +814,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
                 }
                 let w = W[x as usize] * W[y as usize] * W[z as usize];
                 let blood = if matches!(m, mat::PLATE | mat::TAR | mat::BONE) {
-                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(IVec3::splat(RES))).min(0.75)
+                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(res)).min(0.75)
                 } else {
                     0.0
                 };
@@ -805,7 +823,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
             }
         }
     }
-    if out[0].0 == 0 { blend(g, b.div_euclid(IVec3::splat(RES))) } else { out }
+    if out[0].0 == 0 { blend(g, b.div_euclid(res)) } else { out }
 }
 
 /// I quattro materiali più presenti attorno a un vertice; `b` è il primo degli otto cubetti.

@@ -41,7 +41,7 @@ struct Mood {
     // scala un poco i gradini (oltre 1 è notte, e il terreno prende tutto il colore della luna), o dossi e ombre delle nuvole finirebbero tutti nello stesso
     lit: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 68>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 70>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -426,10 +426,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // da vicino si aggiunge una grana più fine; le rotture hanno in più la loro
     let near = 1.0 - smoothstep(7.0, 16.0, distance(in.world_position.xyz, view.world_position));
-    let torn = in.uv_b.x;
+    // sopra uno è una ferita: due sul taglio, e scende allontanandosi (vedi `exact` in mesh.rs)
+    let cut = clamp(in.uv_b.x - 1.0, 0.0, 1.0);
+    let torn = select(in.uv_b.x, smoothstep(0.55, 0.95, cut), in.uv_b.x > 1.0);
     var crack: Tex;
     if (torn > 0.02) { crack = sample(p * 2.1 + 0.37, dx * 2.1, dy * 2.1, w, 2); }
 
+    var wound = 0.0;
     var tex: array<Tex, 3>;
     for (var k = 0; k < 3; k++) {
         if (share[k] < 0.01) { share[k] = 0.0; continue; }
@@ -729,6 +732,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);
+        if (mood.shade.w > 1.5 && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || (ids[k] >= 32u && ids[k] <= 34u))) {
+            // tutto il corpo è carne: una ferita si legge solo se quella intatta è secca e scura e quella aperta è viva.
+            // Dal fuori al dentro: sangue che cola, un orlo chiaro di grasso strappato, polpa fresca e bagnata
+            let rag = (noise(p.xy * 24.0 + p.z * 17.0) - 0.5) * 0.24 + (t.height - 0.5) * 0.08;
+            let e = cut + rag * smoothstep(0.02, 0.20, cut);
+            let blood = smoothstep(0.05, 0.30, e);
+            c = mix(c, vec3<f32>(0.100, 0.004, 0.004), blood * 0.9);
+            let lip = smoothstep(0.40, 0.50, e) * (1.0 - smoothstep(0.56, 0.68, e));
+            c = mix(c, vec3<f32>(0.52, 0.27, 0.15) * (0.70 + 0.6 * t.tint), lip);
+            wound = max(wound, smoothstep(0.58, 0.70, e) * share[k]);
+            let pulp = mix(vec3<f32>(0.36, 0.020, 0.014), vec3<f32>(0.11, 0.004, 0.004), smoothstep(0.40, 0.75, noise(p.xy * 15.0 + p.z * 11.0) * 0.5 + (1.0 - t.height) * 0.5));
+            c = mix(c, pulp, smoothstep(0.58, 0.70, e));
+            ro = mix(ro, 0.22, blood);
+        }
         if (look == 4 && torn * hard > 0.02) {
             // rotto, il colore salta: sotto c'è l'intonaco col disegno
             let bare = vec3<f32>(0.60, 0.51, 0.39) * (0.60 + 0.65 * crack.tint);
@@ -953,6 +970,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let away = distance(in.world_position.xyz, view.world_position);
         c = mix(c, vec3<f32>(1.0, 0.46, 0.16) * 0.95, smoothstep(0.66 - e, 0.66 + e, rim) * 0.85 * (1.0 - smoothstep(25.0, 45.0, away)));
     }
+    // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
+    if (wound > 0.0) { c = max(c, color * 0.55 * wound); }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {
         // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta

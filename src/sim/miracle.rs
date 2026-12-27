@@ -1459,7 +1459,7 @@ impl World {
             .yards
             .iter()
             .map(|(p, turn, s)| {
-                let front = Quat::from_rotation_y(*turn) * Vec3::Z * 3.2;
+                let front = Quat::from_rotation_y(*turn) * Vec3::Z * if let Spot::Only(p) = s { p.room() } else { 3.2 };
                 (vec3(p.x, 0.0, p.y) + front, *s)
             })
             .collect();

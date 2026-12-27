@@ -26,6 +26,7 @@ pub mod miracle;
 pub mod model;
 pub mod nest;
 pub mod outpost;
+pub mod places;
 pub mod path;
 pub mod plan;
 pub mod plow;
@@ -807,7 +808,7 @@ impl World {
             None => made(),
         };
         let col = ColliderBuilder::new(shell)
-            .position(prop.body.pose)
+            .position(prop.body.pose * Pose::from_translation(g.origin))
             .friction(0.8)
             .collision_groups(groups(G_STATIC, G_DEBRIS | G_LIMP));
         prop.collider = Some(self.phys.insert_collider(col, None));

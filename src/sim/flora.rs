@@ -524,7 +524,7 @@ impl Build {
         let door = if front { -self.wide * 0.16 } else { self.wide * 0.14 };
         let hole = both(both((p.x - door).abs() - 0.85, p.y - 2.45), -0.15 - p.y);
         let arch = both((vec2(p.x - door, p.y - 1.75).length() - 0.98).max(p.y - 2.75), (p.x - door).abs() - 0.85);
-        let gate = both(hole.min(arch), 0.35 - p.z.abs() + hz - THICK);
+        let gate = both(hole.min(arch), hz - THICK - 0.35 - p.z.abs());
         shell = both(shell, -gate);
         // finestre, a file, con davanzale e persiane
         let n = if self.wide > 8.0 { 3 } else { 2 };
@@ -539,7 +539,7 @@ impl Build {
         let mut o = (self.paint, shell);
         if !clash && !blind {
             let win = both((p.x - wx).abs() - 0.46, (p.y - wy).abs() - 0.68);
-            o.1 = both(o.1, -both(win, 0.7 - p.z.abs() + hz - THICK));
+            o.1 = both(o.1, -both(win, hz - THICK - 0.35 - p.z.abs()));
             let sill = bx(vec3(p.x - wx, p.y - wy + 0.76, out), Vec3::ZERO, vec3(0.62, 0.09, 0.14), 0.02);
             o = add(o, mat::CONCRETE, sill);
             let open = hash3(IVec3::new(k as i32, level as i32, 7 + front as i32), self.seed + 210) < 0.7;

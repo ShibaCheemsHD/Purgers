@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 68;
+pub const ROWS: usize = 70;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -202,6 +202,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
+        mat::ASHLAR => (0x9a8a6e, 0x38302a, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.2, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
         mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.3, 0.5),
         mat::STRIPE => (0xa8501a, 0x2a1408, 0.46, 0.15, 0.0, METAL, 2.2, 0.8, 0.6),
@@ -211,7 +212,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::VISOR => (0xff9a40, 0x702808, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::EARTH => (0x9c7f58, 0x5a4630, 0.96, 0.0, 0.0, SAND, 1.3, 0.8, 0.0),
         mat::CONCRETE => (0x8b8d8c, 0x3a3a38, 0.90, 0.0, 0.0, ROCK_TEX, 1.7, 0.9, 0.3),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => (0x766049, 0x2a1c12, 0.78, 0.0, 0.0, TIMBER, 1.5, 1.2, 0.35),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM => (0x766049, 0x2a1c12, 0.78, 0.0, 0.0, TIMBER, 1.5, 1.2, 0.35),
         mat::GLASS => (0xb8d4cc, 0x6f8f88, 0.08, 0.0, 0.0, METAL, 1.0, 0.1, 0.4),
         mat::IRON => (0x9aa0a6, 0x5a4030, 0.40, 0.60, 0.0, METAL, 0.8, 0.5, 0.5),
         mat::COAL => (0x141210, 0x050404, 0.95, 0.0, 0.0, ROCK_TEX, 3.0, 1.4, 0.0),
@@ -274,8 +275,8 @@ fn row(m: u8, style: usize) -> Row {
 /// I colori delle cose vere, per il campione realista: meno accesi, e lo sporco è terra e non inchiostro.
 fn natural(m: u8) -> Option<(u32, u32)> {
     Some(match m {
-        mat::FLESH => (0x561010, 0x1a0505),
-        mat::MUSCLE | mat::MUSCLE_Z => (0x5e221b, 0x200806),
+        mat::FLESH => (0x4a1614, 0x180606),
+        mat::MUSCLE | mat::MUSCLE_Z => (0x54302a, 0x1c0c0a),
         mat::SINEW => (0x84594a, 0x401c16),
         mat::PLATE | mat::BONE => (0xa89878, 0x46331f),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),
@@ -321,9 +322,9 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::STEEL | mat::IRON | mat::CAST => (0x12244a, 0xc4f0e4),
         mat::ARMOR | mat::TAPE | mat::WASHED | mat::GLASS => (0x34386c, 0xfff6dc),
         mat::SUIT | mat::PAINT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::EARTH => (0x34122c, 0xe8b060),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM | mat::EARTH => (0x34122c, 0xe8b060),
         mat::CRUST => (0x260c30, 0xc8886c),
-        mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE => (0x1e2650, 0xe6d8a8),
+        mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE | mat::ASHLAR => (0x1e2650, 0xe6d8a8),
         GROUND => (0x123c44, 0xe6cc78),
         ROCK => (0x0e2c52, 0xb8bca0),
         mat::PLASTER | mat::PLASTER_B => (0x4a1c3c, 0xffd68a),

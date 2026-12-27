@@ -304,16 +304,16 @@ fn shapes() -> &'static [Grid; 6] {
             |p| skinned::blade(p, limb(0).low / SIZE),
             |p| skinned::spike(p, limb(2).low / SIZE),
         ];
-        // il campione realista si scolpisce due volte più fitto: è da guardare, non ancora da giocare
+        // le forme anatomiche hanno solchi e denti sottili: stessi cubetti, il doppio dei punti
         let (jobs, fine) = if model::real() > 0 {
-            (std::array::from_fn(|k| (jobs[k].0, jobs[k].1, real[k])), VOX * 0.5)
+            (std::array::from_fn(|k| (jobs[k].0, jobs[k].1, real[k])), 4)
         } else {
-            (jobs, VOX)
+            (jobs, super::voxel::RES)
         };
         std::thread::scope(|s| {
             jobs.map(|(lo, hi, f)| {
                 s.spawn(move || {
-                    Grid::sculpt(lo * SIZE, hi * SIZE, fine, |p| {
+                    Grid::sculpt_fine(lo * SIZE, hi * SIZE, VOX, fine, |p| {
                         let (m, d) = f(p / SIZE);
                         (m, d * SIZE)
                     })
