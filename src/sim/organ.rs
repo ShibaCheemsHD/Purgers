@@ -43,7 +43,7 @@ pub enum Sign {
 pub struct Rocket {
     pub k: usize,
     pub vel: Vec3,
-    t: f32,
+    pub t: f32,
     /// Chi sta inseguendo, e dove va se non c'è più.
     prey: Option<u32>,
     pub goal: Vec3,

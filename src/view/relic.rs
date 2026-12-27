@@ -223,13 +223,13 @@ fn back(p: Vec3) -> f32 {
 }
 /// I due cuscini in fondo al palmo: sotto il pollice e sotto il mignolo. Centro e mezze misure.
 const MOUNDS: [(Vec2, Vec2); 2] = [(vec2(1.62, 1.42), vec2(0.86, 1.02)), (vec2(-1.50, 1.46), vec2(0.86, 0.98))];
-/// Fin dove arrivano le otto lame attorno all'occhiello.
-const STAR: f32 = 1.98;
+/// Fin dove arrivano gli otto conci attorno all'occhiello.
+const STAR: f32 = 1.62;
 fn cushion(k: usize) -> (Vec2, Vec2) {
     let f = hand::FINGERS[k].0;
-    (vec2(f.x * 0.98, f.z + 0.66), vec2(0.56, 0.54))
+    (vec2(f.x * 0.98, f.z + 0.66), vec2(0.56, 0.47))
 }
-/// Il palmo è una suola: è con quello che schiaccia. Otto lame d'acciaio attorno all'occhiello con la luce che filtra in
+/// Il palmo è una suola: è con quello che schiaccia. Otto conci d'acciaio attorno all'occhiello con la luce che filtra in
 /// mezzo, un cuscino chiodato sotto ogni dito, e due toppe cucite in fondo, consumate.
 fn sole(mut o: Shape, p: Vec3) -> Shape {
     let t = glove(p);
@@ -242,18 +242,20 @@ fn sole(mut o: Shape, p: Vec3) -> Shape {
     let a = at.y.atan2(at.x) / TAU * 8.0;
     let side = ((a + 0.5).rem_euclid(1.0) - 0.5) * TAU / 8.0 * l;
     let n = (a + 0.5).floor().rem_euclid(8.0);
-    // verso le dita le lame si fermano prima dei cuscini
-    let far = STAR - 0.10 * (n * 2.3).sin() - (0.62 * (-at.y / l.max(0.1)).max(0.0)).powi(2);
-    let half = TAU / 16.0 * l - 0.065;
+    let half = TAU / 16.0 * l - 0.060;
     if l < STAR + 0.2 {
-        o = add(o, mat::FIRE, cut(shell(t, -0.05, 0.012), cut(half - side.abs() + 0.015, cut(l - far + 0.12, 1.02 - l, 0.01), 0.01), 0.01));
-        // a punta di lancia, una lunga e una corta
-        let far = far - 0.20 * (n as i32 % 2) as f32;
-        let point = (l - far + 1.05 * side.abs()) * 0.70;
-        let edge = cut(side.abs() - half, cut(point, 1.00 - l, 0.03), 0.05);
-        let lift = 0.135 - 0.05 * ((l - 1.0) / 0.9).clamp(0.0, 1.0) + 0.090 * keel(side, 0.20);
+        // otto conci d'acciaio imbullonati ad anello: lo stampo che resta nel terreno. Uno sì e uno no è più largo
+        let far = STAR - 0.16 * (n as i32 % 2) as f32;
+        o = add(o, mat::FIRE, cut(shell(t, -0.05, 0.030), cut(half - side.abs() + 0.015, cut(l - far + 0.05, 0.98 - l, 0.01), 0.01), 0.01));
+        let edge = cut(side.abs() - half, cut(l - far, 0.98 - l, 0.04), 0.05);
+        // il bordo di fuori è rialzato e il piano in mezzo è scavato
+        let sunk = 0.055 * ease(((-edge - 0.075) / 0.03).clamp(0.0, 1.0));
         let dent = 0.05 * (rough(p * 1.7, 62) - 0.10).max(0.0) + 0.010 * rough(p * vec3(9.0, 3.0, 3.0), 63);
-        o = add(o, mat::STEEL, cut(shell(t, -0.04, lift) + dent, edge, 0.035));
+        o = add(o, mat::STEEL, cut(shell(t, -0.04, 0.19 - sunk) + dent, edge, 0.03));
+        let bolt = vec2(side, l - 0.5 * (far + 0.98)).length();
+        if bolt < 0.3 {
+            o = add(o, mat::BRASS, cut(shell(t, -0.04, 0.215 - 0.9 * bolt * bolt), bolt - 0.125, 0.02));
+        }
     }
     for k in 0..4 {
         let (c, r) = cushion(k);
@@ -272,8 +274,10 @@ fn sole(mut o: Shape, p: Vec3) -> Shape {
             continue;
         }
         // pieghe di chi stringe da sempre lo stesso manico
-        let fold = groove((at.y * 3.1 + 0.9 * (at.x * 1.7).sin() + 1.2 * wear).sin(), 0.30, 0.045);
-        o = add(o, mat::LEATHER, cut(shell(t, -0.05, 0.085 + 0.030 * wear) + fold + groove(edge + 0.10, 0.030, 0.030), edge, 0.035));
+        let fold = groove((at.y * 4.2 + 1.1 * (at.x * 1.7).sin() + 1.2 * wear).sin(), 0.34, 0.085);
+        // sul colmo la tinta è andata via a forza di colpi
+        let skin = if edge < -0.17 && wear + 0.35 * fold.min(0.05) > 0.02 && fold < 0.02 { mat::HIDE } else { mat::LEATHER };
+        o = add(o, skin, cut(shell(t, -0.05, 0.085 + 0.030 * wear) + fold + groove(edge + 0.10, 0.030, 0.030), edge, 0.035));
     }
     o
 }
@@ -917,8 +921,12 @@ mod tests {
         let mut all: Vec<Relic> = list().into_iter().map(|(_, r)| r).collect();
         all.sort_by_key(|r| place(*r));
         all.dedup_by_key(|r| place(*r));
+        // SOLO=0,23 rifà quei pezzi e lascia gli altri com'erano
+        let only: Option<Vec<usize>> = std::env::var("SOLO").ok().map(|s| s.split(',').map(|k| k.parse().unwrap()).collect());
+        let (all, kept): (Vec<Relic>, Vec<Relic>) = all.into_iter().partition(|r| only.as_ref().is_none_or(|o| o.contains(&place(*r))));
         // tre alla volta: ognuna usa già tutti i processori, e tutte insieme riempiono la memoria
-        let mut made: Vec<(usize, Mesh)> = vec![];
+        let mut made: Vec<(usize, Mesh)> =
+            kept.iter().map(|r| (place(*r), super::super::relic_bank::read(place(*r)).unwrap())).collect();
         for two in all.chunks(3) {
             made.extend(std::thread::scope(|s| {
                 let jobs: Vec<_> = two.iter().map(|r| s.spawn(move || (place(*r), super::made(*r).unwrap_or_else(|| panic!("{r:?} vuoto"))))).collect();

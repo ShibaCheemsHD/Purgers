@@ -84,8 +84,10 @@ pub fn rockets(view: Res<View>, look: Res<Look>, mut c: ResMut<Cloud>) {
         let p = r.body.prev.translation.lerp(r.body.pose.translation, view.alpha);
         let d = r.vel.normalize_or(Vec3::Y);
         let tail = p - d * 0.25;
-        strip(&mut c, eye, Kind::Beam, tail, tail - d * 3.4, 0.30, vec4(4.2, 1.9, 0.5, 0.9), 0.1);
-        strip(&mut c, eye, Kind::Beam, tail, tail - d * 1.3, 0.14, vec4(6.0, 4.6, 2.4, 1.0), 0.0);
+        // appena uscito la scia non è più lunga della strada fatta
+        let run = r.vel.length() * r.t;
+        strip(&mut c, eye, Kind::Beam, tail, tail - d * run.min(3.4), 0.30, vec4(4.2, 1.9, 0.5, 0.9), 0.1);
+        strip(&mut c, eye, Kind::Beam, tail, tail - d * run.min(1.3), 0.14, vec4(6.0, 4.6, 2.4, 1.0), 0.0);
         let side = (eye - tail).cross(Vec3::Y).normalize_or(Vec3::X) * 0.45;
         let up = Vec3::Y * 0.45;
         c.cards.push(Card { kind: Kind::Glow, at: tail, x: side, y: up, color: vec4(3.0, 1.7, 0.6, 0.9), age: 0.0, heat: 0.0, seed: 0.0 });
@@ -99,13 +101,15 @@ pub fn locks(view: Res<View>, look: Res<Look>, mut c: ResMut<Cloud>) {
         let side = (eye - at).cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(eye - at).normalize_or(Vec3::Y);
         let far = eye.distance(at);
+        // davanti al corpo, se no gli angoli bassi ci spariscono dentro
+        let at = at + (eye - at).normalize_or(Vec3::Y) * 1.3_f32.min(far * 0.3) + Vec3::Y * 0.1;
         // da lontano resta grande abbastanza da vedersi
-        let big = 0.75_f32.max(far * 0.026) * (1.0 + 1.6 * (1.0 - t / 0.22).max(0.0).powi(2));
-        let color = if hot { vec4(5.0, 1.5, 0.3, 1.0) } else { vec4(4.4, 3.4, 1.6, 1.0) };
+        let big = 0.62_f32.max(far * 0.022) * (1.0 + 1.6 * (1.0 - t / 0.22).max(0.0).powi(2));
+        let color = if hot { vec4(6.0, 0.9, 0.2, 1.0) } else { vec4(5.5, 4.4, 2.2, 1.0) };
         for (x, y) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
             let p = at + (side * x + up * y) * big;
             for d in [side * x, up * y] {
-                strip(&mut c, eye, Kind::Beam, p, p - d * big * 0.55, 0.028_f32.max(far * 0.0016), color, 0.0);
+                strip(&mut c, eye, Kind::Beam, p, p - d * big * 0.55, 0.055_f32.max(far * 0.0034), color, 0.0);
             }
         }
     };

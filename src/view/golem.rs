@@ -447,6 +447,20 @@ pub fn made(k: usize) -> Option<Mesh> {
             tendon(&mut s, &f, &[front(-0.13, 0.13), front(0.0, 0.105), front(0.14, 0.135)], 0.0056);
             tendon(&mut s, &f, &[rear(-0.16, 0.28), rear(0.0, 0.31), rear(0.17, 0.27)], 0.0062);
             tendon(&mut s, &f, &[rear(-0.13, 0.10), rear(0.0, 0.12), rear(0.13, 0.06)], 0.0056);
+            // l'aureola, spezzata da un lato: larga e piantata dietro la gobba tra le lame, perché da ogni parte lo si
+            // guardi si capisca subito che questo è dei nostri
+            let r = 0.235;
+            let t = Transform::from_xyz(0.006, 0.505, 0.275).with_rotation(Quat::from_rotation_z(0.13) * Quat::from_rotation_x(FRAC_PI_2 - 0.24));
+            let arc: Vec<Vec3> = (0..=48).map(|k| 0.35 + k as f32 / 48.0 * (TAU - 0.50)).map(|a| t * vec3(a.cos() * r, 0.0, a.sin() * r)).collect();
+            s.wire(&arc, 0.0125, 8, mat::HALO);
+            for k in 0..11 {
+                let a = 0.50 + k as f32 / 11.0 * (TAU - 0.58);
+                let l = [0.060, 0.098, 0.050, 0.080, 0.046, 0.090, 0.066, 0.054, 0.084, 0.048, 0.074][k];
+                s.within(t * Transform::from_rotation(Quat::from_rotation_y(-a)) * Transform::from_xyz(r, 0.0, 0.0).with_rotation(Quat::from_rotation_z(-FRAC_PI_2)), |s| {
+                    lathe(s, default(), &[(0.0165, 0.0), (0.0180, l * 0.3), (0.0, l)], 4, mat::BRASS);
+                    ring(s, default(), (0.006, 0.0215), (-0.014, 0.010), 8, mat::BRASS);
+                });
+            }
             joined(m, s)
         }
         5 | 6 => {
@@ -480,22 +494,7 @@ pub fn made(k: usize) -> Option<Mesh> {
             nail(&mut s, &f, vec3(0.02, -0.235, -0.25), Z, 0.016);
             joined(m, s)
         }
-        9 => {
-            let m = bake(Q, (vec3(-0.17, -0.12, -0.20), vec3(0.17, 0.20, 0.12), 0.0066), slack, &skull)?;
-            // l'aureola: storta, spezzata da un lato, tenuta da due ferri
-            let t = Transform::from_xyz(0.006, 0.112, 0.030).with_rotation(Quat::from_rotation_z(0.16) * Quat::from_rotation_x(FRAC_PI_2 - 0.18));
-            let arc: Vec<Vec3> = (0..=36).map(|k| 0.35 + k as f32 / 36.0 * (TAU - 0.55)).map(|a| t * vec3(a.cos() * 0.128, 0.0, a.sin() * 0.128)).collect();
-            s.wire(&arc, 0.0074, 8, mat::HALO);
-            for k in 0..9 {
-                let a = 0.55 + k as f32 / 9.0 * (TAU - 0.60);
-                let l = [0.040, 0.066, 0.034, 0.052, 0.030, 0.060, 0.044, 0.036, 0.056][k];
-                s.within(t * Transform::from_rotation(Quat::from_rotation_y(-a)) * Transform::from_xyz(0.128, 0.0, 0.0).with_rotation(Quat::from_rotation_z(-FRAC_PI_2)), |s| {
-                    lathe(s, default(), &[(0.0100, 0.0), (0.0110, l * 0.3), (0.0, l)], 4, mat::BRASS);
-                    ring(s, default(), (0.004, 0.0135), (-0.008, 0.006), 8, mat::BRASS);
-                });
-            }
-            joined(m, s)
-        }
+        9 => bake(Q, (vec3(-0.17, -0.12, -0.20), vec3(0.17, 0.20, 0.12), 0.0066), slack, &skull),
         _ => {
             // la mandibola di uno scorticato, com'è
             let j = Piece::new(Vec3::ZERO, FACE, Y, 0.80);
