@@ -315,9 +315,9 @@ fn lay(which: usize, n: usize) -> Bed {
         }
         // zolle
         _ => {
-            let mut b = soil(n, hex(0x5e4630), hex(0x34261a), 0.022, 63);
-            stones(&mut b, 5200, [0.008, 0.030], &[0x5c4530, 0x4a3726, 0x6b5238], 0.30, d);
-            stones(&mut b, 620, [0.025, 0.075], &[0x614932, 0x503c29, 0x6e553b], 0.42, d);
+            let mut b = soil(n, hex(0x74604a), hex(0x4a3a2c), 0.022, 63);
+            stones(&mut b, 5200, [0.008, 0.030], &[0x725c46, 0x5c4a38, 0x806a52], 0.30, d);
+            stones(&mut b, 620, [0.025, 0.075], &[0x766048, 0x64503c, 0x866e54], 0.42, d);
             stones(&mut b, 90, [0.008, 0.026], &[0x968a78, 0x7e7464], 0.45, d);
             straws(&mut b, 420, [0.04, 0.13], 0.005, &[0xa8925c, 0x86703f], d);
             b

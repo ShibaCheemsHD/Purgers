@@ -188,8 +188,10 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
                     let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.4;
                     if crop == Crop::Fern {
                         fronds(&mut b, q, tall * k.min(1.2), h(4) * TAU, if level == 0 { 6 } else { 4 }, k);
+                    } else if level == 0 && !flat {
+                        blades(&mut b, q, tall, 0.013, m, 7, h(4) * TAU);
                     } else {
-                        spikes(&mut b, q, tall, 0.055 * k * 1.3, m, [5, 4, 3][level], h(4) * TAU, if flat { 1.3 } else { 0.42 });
+                        spikes(&mut b, q, tall, 0.034 * k * 1.3, m, [5, 5, 3][level], h(4) * TAU, if flat { 1.3 } else { 0.42 });
                     }
                 }
                 Crop::Stubble => {
@@ -279,17 +281,17 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize) {
         let rim = (1.0 - (some - 0.58).abs() / 0.06).max(0.0);
         let tall = 0.055 + 0.085 * h(4) * h(5) + 0.07 * rim * h(6);
         let m = if wide > 0.54 { mat::HAY } else { mat::STALK };
-        blades(b, sim.soil.on(vec3(at.x, 0.0, at.y)), tall, m, 6 + (h(7) * 4.0) as usize, h(8) * TAU);
+        blades(b, sim.soil.on(vec3(at.x, 0.0, at.y)), tall, 0.0065, m, 6 + (h(7) * 4.0) as usize, h(8) * TAU);
     }
 }
 /// Fili sottili e curvi, a ventaglio.
-fn blades(b: &mut Buf, p: Vec3, tall: f32, m: u8, n: usize, turn: f32) {
+fn blades(b: &mut Buf, p: Vec3, tall: f32, half: f32, m: u8, n: usize, turn: f32) {
     for k in 0..n {
         let a = turn + k as f32 * 2.4;
         let d = vec3(a.cos(), 0.0, a.sin());
-        let (s, high) = (d.cross(Vec3::Y) * 0.0065, tall * (1.0 - 0.10 * (k % 4) as f32));
+        let (s, high) = (d.cross(Vec3::Y) * half, tall * (1.0 - 0.10 * (k % 4) as f32));
         let up = (Vec3::Y * 1.5 + d * 0.3).normalize();
-        let foot = p + d * 0.012 * (k % 3) as f32 - Vec3::Y * 0.01;
+        let foot = p + d * half * 2.0 * (k % 3) as f32 - Vec3::Y * 0.01;
         let bend = foot + d * high * 0.22 + Vec3::Y * high * 0.62;
         let v = [
             put(b, foot - s, up, m, 0.0, 0.0),

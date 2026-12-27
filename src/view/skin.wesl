@@ -389,6 +389,8 @@ fn bed(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Bed 
         return bed_of(textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy), vec4<f32>(0.5, 0.5, 0.9, 0.9));
     }
     @if(!SEMPLICE && !LONTANO) {
+        // il selciato no: un ciottolo a cavallo di due zone verrebbe doppio
+        if (l == PAVED) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, q, l * 2 + 1, dx, dy)); }
         let one = q + slip(z.x);
         let two = q + slip(z.y);
         if (z.z < 0.25) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, one, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, one, l * 2 + 1, dx, dy)); }
@@ -400,6 +402,7 @@ fn bed(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Bed 
     }
 }
 fn tall(l: i32, q: vec2<f32>, z: vec3<f32>, lod: f32) -> f32 {
+    if (l == PAVED) { return textureSampleLevel(floor_tex, grain_sampler, q, l * 2, lod).a; }
     return textureSampleLevel(floor_tex, grain_sampler, q + slip(select(z.x, z.y, z.z > 0.5)), l * 2, lod).a;
 }
 
@@ -413,12 +416,16 @@ fn mixed(all: ptr<function, array<f32, 7>>, id: u32, much: f32, dry: f32, worn: 
     } else if (id == PLOW) {
         (*all)[CLODS] += much;
     } else if (id == LITTER) {
-        (*all)[LEAVES] += much * (1.0 - 0.95 * smoothstep(0.35, 0.75, 1.0 - dry));
-        (*all)[LUSH] += much * smoothstep(0.35, 0.75, 1.0 - dry);
+        // le foglie sono il fondo; il muschio e l'erba solo dove arriva luce
+        let moss = (1.0 - smoothstep(0.0, 0.25, dry)) * smoothstep(0.45, 0.95, stony);
+        (*all)[LEAVES] += much * (1.0 - 0.75 * moss);
+        (*all)[LUSH] += much * 0.85 * moss;
         (*all)[DIRT] += much * 0.75 * worn;
     } else if (id == COBBLE) {
         (*all)[PAVED] += much;
-        (*all)[DIRT] += much * 0.70 * smoothstep(0.35, 1.0, worn);
+        // dove non si passa la terra ha coperto i ciottoli, e sopra ci è cresciuta l'erba
+        (*all)[DIRT] += much * 1.05 * smoothstep(0.10, 0.9, worn);
+        (*all)[LUSH] += much * 0.95 * (1.0 - smoothstep(0.05, 0.5, dry)) * smoothstep(0.3, 0.9, stony) * (1.0 - worn);
     } else if (id == 0u || id == GRASS) {
         (*all)[LUSH] += much * (1.0 - dry) * (1.0 - worn);
         (*all)[DRY] += much * dry * (1.0 - worn);
@@ -544,8 +551,8 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     if (furrow > 0.05) {
         let across = vec2<f32>(-run.y, run.x);
         let u = (dot(g, across) / 0.8 + (noise(g * 0.7) - 0.5) * 0.25) * 6.2831853;
-        out.color *= mix(1.0, 0.80 + 0.30 * cos(u), min(furrow, 1.0));
-        out.lean += vec2<f32>(dot(vec3<f32>(across.x, 0.0, across.y), side), dot(vec3<f32>(across.x, 0.0, across.y), up)) * sin(u) * 0.55 * min(furrow, 1.0);
+        out.color *= mix(1.0, 1.08 + 0.24 * cos(u), min(furrow, 1.0));
+        out.lean += vec2<f32>(dot(vec3<f32>(across.x, 0.0, across.y), side), dot(vec3<f32>(across.x, 0.0, across.y), up)) * sin(u) * 0.34 * min(furrow, 1.0);
     }
     // macchie larghe di tinta: un prato non è mai tutto dello stesso verde
     let mood_a = noise(g * 0.047 + 90.0) * 0.6 + noise(g * 0.23 + 55.0) * 0.4;
