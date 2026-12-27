@@ -414,6 +414,8 @@ pub fn from_args() -> Option<Script> {
         "confine" => (314..=914).step_by(50).collect(),
         // il volo: si parte da fermi e si attraversa la zona cercando qualcosa da sfondare
         "ali" => (304..=700).step_by(12).collect(),
+        // l'albero tagliato: in piedi, mentre cade, a terra
+        "schianti" => (316..=640).step_by(spaced(36)).collect(),
         // un bioma (`--bioma`) posto per posto, ad altezza d'occhio e dall'alto
         "biomi" if a.iter().any(|x| x == "--scontro") => {
             // con `--nudo` c'è anche un filmato: avanza, spara, si gira
