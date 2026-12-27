@@ -1078,7 +1078,7 @@ pub fn made(l: Limb) -> Option<Mesh> {
     let soft = matches!(l, Flame | Tail | Train | ApronL | ApronR | FlapL | FlapR);
     let f = |p: Vec3| shape(l, p).1;
     let real = crate::sim::model::real() > 0;
-    let slack = if real { SLACK * 1.32 } else { SLACK };
+    let slack = if real { SLACK * 1.38 } else { SLACK };
     let mut m = super::lighten::lighten(if soft { super::mesh::build(&g, false)? } else { super::mesh::forged(&g, &f)? }, slack);
     if let Some(extra) = real.then(|| super::harness::fittings(l, &f)).flatten() {
         m.merge(&extra).ok()?;
