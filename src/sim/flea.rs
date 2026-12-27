@@ -225,8 +225,6 @@ pub struct Flea {
     pub seed: f32,
     /// Secondi che le restano da statua di sale.
     pub still: f32,
-    /// Secondi in cui resta bagnato: va più piano.
-    pub wet: f32,
     pub mind: Mind,
     /// Sono abbastanza da farsi sotto.
     pub bold: bool,
@@ -281,7 +279,6 @@ impl Flea {
             slot: 0.0,
             seed: rng.f() * 50.0,
             still: 0.0,
-            wet: 0.0,
             mind: Mind::default(),
             bold: false,
             rush: 0.0,
@@ -482,12 +479,6 @@ impl Flea {
         self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
     }
 
-    /// La sposta di colpo in un altro posto. Restituisce dov'era.
-    pub fn warp(&mut self, to: Vec3) -> Vec3 {
-        let was = std::mem::replace(&mut self.pos, to);
-        self.feet.iter_mut().for_each(|f| *f += to - was);
-        was
-    }
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng) {
         self.vel = flat(v);
         self.y_v = v.y;
@@ -646,9 +637,7 @@ impl Flea {
         let mut high = if legs == 2 { STAND } else { 0.17 };
         let mut tilt = (0.0, if legs == 1 { side(self.has_leg(0) as usize) * 0.45 } else { 0.0 });
 
-        self.wet = (self.wet - dt).max(0.0);
-        // bagnata salta meno spesso
-        let rest = if self.wet > 0.0 { self.wait / super::spring::SLOW + 0.25 } else { self.wait };
+        let rest = self.wait;
         match self.act {
             Act::Alarm => {
                 self.vel *= 1.0 - damp(16.0, dt);

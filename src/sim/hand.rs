@@ -474,7 +474,7 @@ impl World {
         let (at, dir) = (h.at, h.dir);
         let right = Vec3::Y.cross(dir);
         let on = move |p: Vec3| vec2((p - at).dot(right), (p - at).dot(dir));
-        let (was, front) = ((h.t - DT) * RUSH, h.t * RUSH);
+        let front = h.t * RUSH;
         self.reap(
             &mut h.seen,
             MOST,
@@ -493,14 +493,7 @@ impl World {
             },
             out,
         );
-        for c in 0..self.chunks.len() {
-            let d = flat(self.chunks[c].body.pose.translation - at);
-            let l = d.length();
-            if l < WAVE && l >= was && l < front {
-                let k = 1.0 - l / WAVE;
-                self.kick(c, d.normalize_or(Vec3::X) * 7.0 * k + Vec3::Y * (2.0 + 4.0 * k));
-            }
-        }
+        self.gust(at, front, WAVE, (7.0, 4.0));
     }
 
     // ------------------------------------------------- usabile da ogni miracolo gigante
@@ -530,13 +523,24 @@ impl World {
         }
         n
     }
+    /// L'onda è arrivata a `front` metri: i detriti che ha appena raggiunto volano via, meno forte verso `far`.
+    pub(super) fn gust(&mut self, at: Vec3, front: f32, far: f32, (side, up): (f32, f32)) {
+        for c in 0..self.chunks.len() {
+            let d = flat(self.chunks[c].body.pose.translation - at);
+            let l = d.length();
+            if l < far && l >= front - RUSH * DT && l < front {
+                let k = 1.0 - l / far;
+                self.kick(c, d.normalize_or(Vec3::X) * side * k + Vec3::Y * (up * 0.5 + up * k));
+            }
+        }
+    }
     /// Lancia un detrito.
     pub(super) fn kick(&mut self, c: usize, v: Vec3) {
         let c = &mut self.chunks[c];
         self.phys.bodies[c.rb].set_linvel(v, true);
         c.vel = v;
     }
-    fn bruise(&mut self, i: usize, push: Vec3, dmg: f32, out: &mut Out) {
+    pub(super) fn bruise(&mut self, i: usize, push: Vec3, dmg: f32, out: &mut Out) {
         out.hurt.push((push, dmg));
         self.wound(i, out);
         out.hurt.clear();
@@ -553,26 +557,37 @@ impl World {
         let throats: Vec<u32> = self.nests.iter().flat_map(|n| &n.throats).filter(|g| g.alive).map(|g| g.prop).collect();
         let near: Vec<u32> = self.props.near(at, r).map(|p| p.body.id).filter(|id| !throats.contains(id)).collect();
         for id in near {
-            let Some(w) = self.props.iter().position(|p| p.body.id == id) else { continue };
-            let b = &self.props[w].body;
-            let g = &b.grid;
-            let pose = b.pose;
-            let cells: Vec<usize> =
-                g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
-            if cells.is_empty() {
-                continue;
-            }
-            // pezzi grossi: tanti blocchetti non li vedrebbe nessuno e peserebbero
-            let blocks = g.fracture(&cells, cells.len() < 1500);
-            self.drop(w, blocks, out, |c, r| vel(c) + vec3(r.s(), r.f(), r.s()) * 2.5);
-            self.props[w].flowing = true;
-            if self.props[w].body.grid.count == 0 {
-                self.crumble(w, out);
-            } else {
-                self.ask(w, at);
-            }
+            self.carve(id, at, &inside, &vel, out);
         }
         self.wake(at);
+    }
+    /// Lo stesso, su una struttura sola.
+    pub(super) fn carve(
+        &mut self,
+        id: u32,
+        at: Vec3,
+        inside: &impl Fn(Vec3) -> bool,
+        vel: &impl Fn(Vec3) -> Vec3,
+        out: &mut Out,
+    ) {
+        let Some(w) = self.props.iter().position(|p| p.body.id == id) else { return };
+        let b = &self.props[w].body;
+        let g = &b.grid;
+        let pose = b.pose;
+        let cells: Vec<usize> =
+            g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
+        if cells.is_empty() {
+            return;
+        }
+        // pezzi grossi: tanti blocchetti non li vedrebbe nessuno e peserebbero
+        let blocks = g.fracture(&cells, cells.len() < 1500);
+        self.drop(w, blocks, out, |c, r| vel(c) + vec3(r.s(), r.f(), r.s()) * 2.5);
+        self.props[w].flowing = true;
+        if self.props[w].body.grid.count == 0 {
+            self.crumble(w, out);
+        } else {
+            self.ask(w, at);
+        }
     }
     /// Scava la terra attorno a `at` e aggiorna tutto ciò che la legge: fisica, strade, sporco, ciò che ci sta sopra.
     pub(super) fn gash(&mut self, scar: &mut Scar, at: Vec3, r: f32, f: impl Fn(Vec2) -> (f32, f32)) {
@@ -596,9 +611,6 @@ impl World {
         }
         let near = |p: Vec3| p.x > lo.x && p.x < hi.x && p.z > lo.y && p.z < hi.y;
         for b in self.boxes.iter_mut().filter(|b| near(b.at)) {
-            b.at.y = self.soil.at(b.at);
-        }
-        for b in self.miracles.finds.iter_mut().filter(|b| near(b.at)) {
             b.at.y = self.soil.at(b.at);
         }
     }
