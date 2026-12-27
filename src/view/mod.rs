@@ -46,6 +46,7 @@ mod ui;
 
 use crate::sim::Mode;
 use crate::sim::depot;
+use crate::sim::matter::Break;
 use crate::sim::swarm::samples;
 use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
@@ -81,6 +82,8 @@ pub struct View {
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
     twins: HashMap<(usize, usize), Coat>,
+    /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
+    veiled: Vec<(u32, (usize, bool))>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -264,6 +267,7 @@ impl Plugin for ViewPlugin {
             shown: default(),
             shapes: default(),
             twins: default(),
+            veiled: vec![],
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
             fresh: vec![],
@@ -659,10 +663,15 @@ fn camera(
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
     // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso. In volo sì: verrebbero addosso
     let flying = p.fly.is_some();
-    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| flying || !p.soft).map(|p| &p.body);
-    for w in walls.chain(big) {
-        if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
-            dist = dist.min((h.t - 0.25).max(0.2));
+    // e non basta che passi un filo: una fronda di lato copre metà schermo
+    let wide = [Vec3::ZERO, rot * Vec3::X, rot * Vec3::NEG_X, rot * Vec3::Y, rot * Vec3::NEG_Y];
+    let big: Vec<_> = big.collect();
+    for from in wide.into_iter().take(if flying { 5 } else { 1 }).map(|o| shoulder + o * 0.6) {
+        let walls = view.sim.props.along(from, back, dist + 0.25).map(|p| p.1).filter(|p| flying || !p.soft).map(|p| &p.body);
+        for w in walls.chain(big.iter().copied()) {
+            if let Some(h) = raycast_world(&w.grid, &w.pose, from, back, dist + 0.25) {
+                dist = dist.min((h.t - 0.25).max(0.2));
+            }
         }
     }
     if let Some(t) = view.sim.soil.raycast(shoulder, back, dist + 0.25) {
@@ -671,7 +680,7 @@ fn camera(
     // passando in un varco a tutta velocità i bordi la farebbero sobbalzare: in volo si avvicina e si allontana piano
     if p.fly.is_some() {
         let room = &mut look.soar.room;
-        *room += (dist.max(1.6) - *room) * (1.0 - (-if dist < *room { 45.0 } else { 3.5 } * dt).exp());
+        *room += (dist.max(2.1) - *room) * (1.0 - (-if dist < *room { 45.0 } else { 3.5 } * dt).exp());
         dist = *room;
     } else {
         look.soar.room = dist;
@@ -898,6 +907,62 @@ fn sync(
             }
         }
     }
+    // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
+    // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
+    let mut hide = vec![];
+    if look.soar.k > 0.3 {
+        let cam = look.view();
+        let to = view.sim.players[0].prev.lerp(view.sim.players[0].pos, view.alpha) + Vec3::Y * 1.1;
+        let (ahead, far) = (cam.forward(), (cam.translation.distance(to) - 0.8).max(0.5));
+        let wide = [Vec3::ZERO, *cam.right(), *cam.left(), *cam.up(), *cam.down()];
+        // attorno agli occhi si guarda più largo: dentro una chioma si vedrebbe solo il suo contorno nero
+        let round = [1.0, 1.8].into_iter().flat_map(|d| wide.map(|o| cam.translation + o * d));
+        let spots: Vec<Vec3> = (0..=(far / 0.25) as usize)
+            .flat_map(|k| wide.map(|o| cam.translation + ahead * (k as f32 * 0.25) + o * 0.45))
+            .chain(round)
+            .collect();
+        let line = spots.len() - 10;
+        let chunks: HashSet<u32> = view.sim.chunks.iter().map(|c| c.body.id).collect();
+        for b in stage.iter().skip(foes) {
+            let g = &b.grid;
+            let r = g.dims.as_vec3().length() * g.size * 0.5;
+            let mid = b.pose.transform_point(g.origin + g.dims.as_vec3() * g.size * 0.5);
+            if mid.distance(cam.translation) > r + far + 0.5 {
+                continue;
+            }
+            let (n, loose) = ((g.dims + mesh::BLOCK - 1) / mesh::BLOCK, chunks.contains(&b.id));
+            for (at, q) in spots.iter().enumerate() {
+                let c = ((b.pose.inverse_transform_point(*q) - g.origin) / g.size).floor().as_ivec3();
+                let Some(i) = g.idx(c) else { continue };
+                let k = c / mesh::BLOCK;
+                let k = (k.x + n.x * (k.y + n.y * k.z)) as usize;
+                let leaf = g.cells[i] != 0 && g.matter(i).kind == Break::Tuft;
+                let full = leaf || loose && g.cells[i] != 0;
+                if at >= line && !leaf {
+                    continue;
+                }
+                if !full && !view.shapes.get(&b.id).is_some_and(|s| s.late(k)) {
+                    continue;
+                }
+                // una chioma sparisce intera: a toglierne un blocco si vedrebbe il nero di dentro
+                if full || g.solid().any(|i| g.matter(i).kind == Break::Tuft) {
+                    hide.extend((0..n.element_product() as usize).map(|k| (b.id, (k, false))));
+                    break;
+                }
+                if !hide.contains(&(b.id, (k, false))) {
+                    hide.push((b.id, (k, false)));
+                }
+            }
+        }
+    }
+    let gone = view.veiled.iter().filter(|x| !hide.contains(x)).map(|x| (x, Visibility::Inherited));
+    // si ripete ogni volta: la superficie di un pezzo appena staccato può arrivare dopo
+    for ((id, key), to) in gone.chain(hide.iter().map(|x| (x, Visibility::Hidden))) {
+        if let Some(p) = view.shown.get(id).and_then(|s| s.parts.get(key)) {
+            cmd.entity(p.e).insert(to);
+        }
+    }
+    view.veiled = hide;
     pace.bodies = alive.len();
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());

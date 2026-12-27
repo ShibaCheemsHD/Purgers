@@ -29,6 +29,8 @@ const LOW: (f32, f32, f32) = (0.75, 0.45, 8.0);
 const WIDE: f32 = 1.05;
 const TALL: f32 = 1.15;
 const BORE: f32 = 2.1;
+/// Le fronde si aprono più larghe del corpo: di là deve passare anche lo sguardo di chi segue.
+const LEAFY: f32 = 1.75;
 /// Se non c'è niente entro questi metri non si scava ancora: così un muro si apre in un colpo solo.
 const NOSE: f32 = 1.1;
 /// Velocità che costa ogni tonnellata sfondata, in m/s.
@@ -73,7 +75,7 @@ fn swept(g: &Grid, pose: &Pose, from: Vec3, dir: Vec3) -> (Vec<usize>, f32) {
     let (a, d) = (pose.inverse_transform_point(from), q * dir);
     let b = a + d * BORE;
     // l'orlo del varco è strappato, non tornito
-    let slack = vec3(WIDE, TALL, WIDE) * 1.12;
+    let slack = vec3(WIDE, TALL, WIDE) * 1.12 * LEAFY;
     let lo = ((a.min(b) - slack - g.origin) / g.size).floor().as_ivec3().max(IVec3::ZERO);
     let hi = ((a.max(b) + slack - g.origin) / g.size).ceil().as_ivec3().min(g.dims);
     let (mut cells, mut first) = (vec![], f32::MAX);
@@ -89,7 +91,8 @@ fn swept(g: &Grid, pose: &Pose, from: Vec3, dir: Vec3) -> (Vec<usize>, f32) {
                 }
                 let side = r - d * l;
                 let far = vec2(side.with_y(0.0).length() / WIDE, side.y / TALL).length();
-                if far < 0.94 + 0.18 * hash3(c, 21) {
+                let open = if g.matter(i).kind == Break::Tuft { LEAFY } else { 1.0 };
+                if far < (0.94 + 0.18 * hash3(c, 21)) * open {
                     first = first.min(l);
                     cells.push(i);
                 }

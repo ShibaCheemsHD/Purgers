@@ -1263,6 +1263,10 @@ impl Shape {
     pub fn size(&self) -> f32 {
         self.grid.size
     }
+    /// Il blocco che si vede è ancora quello di prima del colpo.
+    pub fn late(&self, k: usize) -> bool {
+        self.wait.get(k) == Some(&true) || self.busy.iter().any(|b| b.0 == k)
+    }
 }
 /// Una superficie nuova: pezzo, blocco, vetro, mesh (niente se il blocco è rimasto vuoto).
 pub struct Fresh {
@@ -1279,7 +1283,10 @@ pub struct Fresh {
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
-/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
+/// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
+const BULKY: usize = 1500;
+/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
+/// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
     bodies: impl Iterator<Item = &'a Body>,
     seen: &mut HashMap<u32, Shape>,
@@ -1372,7 +1379,7 @@ pub fn refresh<'a>(
                 let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
                 Fresh { id, block: k, glass, mesh, less, twin, copy: false }
             };
-            if !fresh {
+            if !fresh || time > 0.0 && twin.is_none() && g.count > BULKY {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
                     continue;
                 }

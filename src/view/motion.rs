@@ -1160,6 +1160,8 @@ impl Gait {
                 let low = hold(vec3(0.13, 0.05, -0.49), 0.80 + 0.06 * swing, -0.45 + 0.04 * swing.abs(), 0.0);
                 (vec3(0.12, 0.10, -0.555), low)
             };
+            // disteso in volo la canna va verso la testa: se no spunta tra i piedi
+            let low = blend(low, hold(vec3(0.12, 0.02, -0.52), 0.75, 0.70, 0.0), soar);
             // metà la porta il busto che dondola, metà la tengono ferma le braccia
             let still = vec3(0.0, suit::WAIST, 0.0) + turn(face, 0.0, 0.0) * seat + carried * vec3(0.8, 0.75, 0.6);
             let at = chest.transform_point(seat).lerp(still, 0.5);
