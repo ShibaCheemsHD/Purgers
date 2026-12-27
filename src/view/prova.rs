@@ -299,6 +299,7 @@ pub fn from_args() -> Option<Script> {
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
         // i punti deboli da vicino: scorticato, rigattiere, portale
+        "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
         "rotture" => vec![50, 100, 108, 114, 150],
         "crolli" => vec![60, 130, 220, 226],
@@ -328,7 +329,6 @@ pub fn from_args() -> Option<Script> {
         "pulce" => vec![48, 54, 60, 66, 72],
         "sciame" => vec![150, 180, 210, 240, 270, 296, 310, 330],
         "rito" => vec![130, 240, 300, 360, 400],
-        "portale" if a_occhio().is_some() => vec![96],
         "portale" => {
             vec![60, 80, 100, 120, 140, 160, 178, 186, 200, 262]
         }
@@ -2781,6 +2781,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 7..=9 => (vec3(4.4, 2.5, 4.3), vec3(5.0, 0.95, 1.2)),
                 _ => (vec3(-9.2, 1.5, 5.6), vec3(-10.0, 1.55, 1.0)),
             };
+            let c = vec3(-10.0, 0.0, 1.0);
+            let (o, to) = a_occhio().map_or((o, to), |(a, b)| (c + a, c + b));
             l.fixed = Some((Transform::from_translation(o).looking_at(to, Vec3::Y), 0.80));
         }
         "scorticato" => {
@@ -3066,9 +3068,6 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let to = vec3(-10.0, 1.2, 1.0);
             let o = if s.name == "portale" { vec3(-2.4, 0.4, -2.2) } else { vec3(-1.6, 0.2, -3.0) };
             l.fixed = Some((Transform::from_translation(p + o + Vec3::Y).looking_at(to, Vec3::Y), 0.95));
-            if let Some((a, b)) = a_occhio() {
-                l.fixed = Some((Transform::from_translation(vec3(-10.0, 0.0, 1.0) + a).looking_at(vec3(-10.0, 0.0, 1.0) + b, Vec3::Y), 0.80));
-            }
             if let Some(q) = v.sim.portals.first() {
                 target = q.mid();
             }

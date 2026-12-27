@@ -27,18 +27,14 @@ pub struct Gullet {
     state: Vec4,
 }
 impl Material for Gullet {
-    fn vertex_shader() -> ShaderRef {
-        "embedded://purgers/view/gullet.wesl".into()
-    }
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/gullet.wesl".into()
     }
     fn enable_prepass() -> bool {
         false
     }
-    fn specialize(_: &MaterialPipeline, desc: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, desc: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         desc.primitive.cull_mode = None;
-        desc.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?];
         Ok(())
     }
 }
