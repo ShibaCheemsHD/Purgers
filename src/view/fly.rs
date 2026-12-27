@@ -43,7 +43,7 @@ impl Soar {
         // si abbassa prima di arrivarci: guarda avanti quanto si fa in un quarto di secondo
         let wall = p.fly.as_ref().is_some_and(|f| {
             let ahead = p.pos + Vec3::Y * 1.05 + f.dir() * (2.0 + 0.12 * f.speed);
-            f.since < 0.35 || sim.props.touched(ahead, 1.6).iter().any(|&w| !sim.props[w].soft)
+            f.since < 0.35 || !sim.props.touched(ahead, 1.6).is_empty()
         });
         self.tight += (wall as i32 as f32 - self.tight) * ease(if wall { 16.0 } else { 4.0 });
         self.rush += (rush - self.rush) * ease(4.0);

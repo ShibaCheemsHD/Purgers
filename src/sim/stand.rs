@@ -111,7 +111,6 @@ impl World {
         v.falls.retain(|c| !c.is_empty());
         let (size, base) = (g.size, prop.body.pose.translation.y);
         prop.lean = v.lean;
-        let swept = std::mem::take(&mut prop.swept);
         if v.weak.is_empty() {
             prop.strain = 0.0;
         } else if prop.strain == 0.0 {
@@ -128,7 +127,22 @@ impl World {
             out.ev.push(Ev::Dust(at, 8.0));
         }
         // chi si ribalta parte di lato, tanto più veloce quanto più è in alto
-        self.drop(w, v.falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + (v.lean * 0.8 + swept * 0.25) * (c.y - base));
+        let g = &self.props[w].body.grid;
+        let tall = |c: &Vec<usize>| {
+            let rows = c.iter().filter(|&&i| super::matter::firm(g.cells[i])).map(|&i| g.cell_of(i).y);
+            let (lo, hi) = rows.fold((i32::MAX, i32::MIN), |a, y| (a.0.min(y), a.1.max(y)));
+            let wood = c.iter().any(|&i| super::matter::of(g.cells[i]).kind == super::Break::Splinter);
+            wood && (hi - lo) as f32 * size > 2.0 && c.len() < 60_000
+        };
+        // un tronco non scivola via: si ribalta attorno al piede, dalla parte in cui l'ultimo colpo lo spingeva
+        let (trunks, falls): (Vec<_>, Vec<_>) = v.falls.into_iter().partition(tall);
+        let lean = if v.lean == Vec3::ZERO { self.props[w].blow } else { v.lean };
+        for cells in trunks {
+            let side = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.2;
+            out.ev.push(Ev::Sound(Snd::Crack, at, 1.0));
+            self.fell(w, cells, lean + side, out);
+        }
+        self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
         self.sync_shape(w);
         self.wake(at);
         let prop = &mut self.props[w];
@@ -140,6 +154,14 @@ impl World {
         let prop = &mut self.props[w];
         let g = &mut prop.body.grid;
         let lost = g.lost();
+        let Some(c) = prop.collider else { return };
+        if !lost.is_empty() && self.phys.colliders[c].shape().as_voxels().is_none() {
+            match super::crash::planted(g) {
+                Some(s) => self.phys.colliders[c].set_shape(s),
+                None => _ = prop.collider.take().and_then(|c| self.phys.remove_collider(c)),
+            }
+            return;
+        }
         if let Some(v) = prop.collider.and_then(|c| self.phys.colliders[c].shape_mut().as_voxels_mut()) {
             for i in lost {
                 if g.cells[i as usize] == 0 {

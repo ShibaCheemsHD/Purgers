@@ -647,7 +647,7 @@ fn camera(
     let far = off.length();
     if far > 0.01 {
         let d = off / far;
-        for (_, w) in view.sim.props.along(eye, d, far + 0.25).filter(|p| !p.1.soft) {
+        for (_, w) in view.sim.props.along(eye, d, far + 0.25).filter(|q| p.fly.is_some() || !q.1.soft) {
             if let Some(h) = raycast_world(&w.body.grid, &w.body.pose, eye, d, far + 0.25) {
                 off = d * off.length().min((h.t - 0.25).max(0.0));
             }
@@ -657,8 +657,9 @@ fn camera(
     let back = rot * Vec3::Z;
     let mut dist = (2.9 + (1.3 + 0.9 * look.soar.rush) * soar - 1.6 * gap) * (1.0 - t);
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
-    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
-    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
+    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso. In volo sì: verrebbero addosso
+    let flying = p.fly.is_some();
+    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| flying || !p.soft).map(|p| &p.body);
     for w in walls.chain(big) {
         if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));

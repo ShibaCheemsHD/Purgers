@@ -232,7 +232,7 @@ impl World {
             }
         }
         if !self.mow_down(i, dir, out) || !self.breach(i, dir, out) {
-            self.crash(i, dir, out);
+            self.slam(i, dir, out);
         }
     }
 
@@ -310,7 +310,7 @@ impl World {
         out.ev.push(Ev::Smash { at, dir, m });
         out.ev.push(Ev::Impact { at, n: -dir, dir, m, force, foe: false });
         // ciò che resta sopra e non si regge cade nel verso di chi è passato
-        self.props[w].swept = dir * (speed * 0.10);
+        self.props[w].blow = dir;
         self.ask(w, at);
     }
 
@@ -374,7 +374,7 @@ impl World {
     }
 
     /// Ci si è piantato contro: un cratere, un rinculo, e si è a piedi.
-    fn crash(&mut self, i: usize, dir: Vec3, out: &mut Out) {
+    fn slam(&mut self, i: usize, dir: Vec3, out: &mut Out) {
         let p = &mut self.players[i];
         let from = p.pos + Vec3::Y * 1.05;
         let speed = p.fly.take().map_or(0.0, |f| f.speed);
