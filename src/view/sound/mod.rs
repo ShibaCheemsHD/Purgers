@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-/// Un sedicesimo a 128,6 battute: la cadenza della Caldaia a freddo, e il tempo di tutto ciò che nella banca ha un ritmo.
+/// Secondi tra un colpo e l'altro della Caldaia a freddo: chi arriva più fitto suona più piano.
 const BEAT: f32 = 0.11667;
 /// Secondi che gli angeli aspettano prima di ricantare un elemento.
 const CHOIR: f32 = 0.9;
@@ -159,7 +159,7 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
         Break::Chunk => Cue::Stone,
     };
     // un colpo più forte suona più grosso, non solo più alto
-    (cue, if heavy && cue != Cue::Meat { 0.80 } else { 1.0 })
+    (cue, if heavy && cue != Cue::Meat { 0.86 } else { 1.0 })
 }
 
 /// Un pezzo che cade: se è grosso non prende solo un colpo, si rompe.
@@ -176,14 +176,19 @@ fn fall(m: u8, vol: f32) -> Cue {
     }
 }
 
+/// Un numero a caso tra 0 e 65535, sempre lo stesso per lo stesso `n`: così un filmato rifatto suona uguale.
+fn hash(n: u32) -> u32 {
+    (n.wrapping_mul(0x9E37_79B9) ^ (n >> 5)).wrapping_mul(0x85EB_CA6B) >> 16
+}
+
 /// Cosa resta in mente da un fotogramma all'altro.
 #[derive(Default)]
 pub struct Memory {
     /// Ultima volta di ogni suono, e quante di fila.
     last: HashMap<Cue, (f32, u8)>,
-    turn: usize,
-    /// Quando è partito l'ultimo colpo della Caldaia, e quando la raffica.
-    riff: (f32, f32),
+    turn: u32,
+    /// L'ultima registrazione presa per ogni suono.
+    took: HashMap<Cue, usize>,
     /// Quando è suonato l'ultimo su ogni filo: vedi `cue::line`.
     crowd: HashMap<u8, f32>,
     /// L'ultima volta che gli angeli hanno cantato un elemento.
@@ -245,10 +250,6 @@ pub fn play(
                 if cue == Cue::Metal && now - mem.clang > 0.25 {
                     mem.clang = now;
                     all.push(at(Cue::Ricochet, *p, 0.8));
-                }
-                // chi colpisce forte sente anche la botta sotto la materia
-                if *force > 6.0 && cue != Cue::Meat {
-                    all.push(at(Cue::Thud, *p, 0.8).speed(1.25));
                 }
             }
             Ev::Dry => all.push(here(Cue::Latch, 0.7).speed(1.7)),
@@ -373,27 +374,24 @@ pub fn play(
         let Some(list) = clips.get(&format!("{:?}", s.cue)) else { continue };
         mem.turn += 1;
         let n = mem.turn;
-        let (mut pick, mut roll) = (n * 7 % list.len(), 1.0);
-        if let Cue::Boiler(_) = s.cue {
-            // una raffica suona un giro di basso. A freddo è una nota per colpo; quando accelera il giro resta a tempo e
-            // la stessa nota rulla. Chi si ferma lo ricomincia
-            let (last, start) = mem.riff;
-            let start = if now - last < 0.25 { start } else { now };
-            mem.riff = (now, start);
-            pick = ((now - start) / BEAT).round() as usize % list.len();
-            // tre volte i colpi non deve voler dire tre volte il volume
-            roll = ((now - last) / BEAT).clamp(0.25, 1.0).powf(0.3);
-        } else if let (line @ 1.., _) = cue::line(s.cue) {
-            // trenta corpi al secondo coprirebbero l'arma che li prende: il primo si sente intero, gli altri stanno sotto
+        // mai due volte di fila la stessa registrazione
+        let pick =
+            (hash(n) as usize % (list.len() - 1).max(1) + 1 + mem.took.get(&s.cue).copied().unwrap_or(0)) % list.len();
+        mem.took.insert(s.cue, pick);
+        let mut roll = 1.0;
+        if let (line @ 1.., _) = cue::line(s.cue) {
             let last = mem.crowd.insert(line, now).unwrap_or(-9.0);
-            roll = ((now - last) / BEAT).clamp(0.12, 1.0).sqrt();
+            let late = (now - last) / BEAT;
+            // tre volte i colpi non deve voler dire tre volte il volume. E trenta corpi al secondo coprirebbero l'arma
+            // che li prende: il primo si sente intero, gli altri stanno sotto
+            roll = if line == 1 { late.clamp(0.25, 1.0).powf(0.3) } else { late.clamp(0.12, 1.0).sqrt() };
         }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
         let gain = cue::gain(s.cue) * s.vol * far * roll;
         if gain < 0.004 {
             continue;
         }
-        let slide = 1.0 + cue::sway(s.cue) * ((n * 5 % 7) as f32 / 3.0 - 1.0);
+        let slide = 1.0 + cue::sway(s.cue) * (hash(n + 7919) as f32 / 32_768.0 - 1.0);
         send(Order::Play(Play {
             clip: list[pick].clone(),
             gain,
@@ -449,14 +447,12 @@ pub fn play(
     hold(4, Cue::LoopHum, 0.12 * beds[2].0, beds[2].1, 1.0);
 }
 
-/// La Mano: suoni che ci sono già, scesi di un'ottava e mezza.
+/// La Mano: i bassi del coro la annunciano, e quando cala è il suolo a parlare.
 fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
     use crate::sim::hand::Sign;
     match *s {
         Sign::Call { at: p } => {
-            all.push(here(Cue::Bell, 1.0).speed(0.42));
-            all.push(here(Cue::Bell, 0.8).speed(0.315).wait(0.75));
-            all.push(here(Cue::Bell, 1.0).speed(0.42).wait(1.5));
+            all.push(here(Cue::Bell, 1.1).speed(0.75));
             all.push(at(Cue::Groan, p, 1.0).speed(0.35));
         }
         Sign::Slam { at: p, .. } => {
@@ -467,7 +463,7 @@ fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
         }
         Sign::Lift { at: p } => {
             all.push(at(Cue::Swish, p, 1.4).speed(0.4));
-            all.push(here(Cue::Bell, 0.7).speed(0.42));
+            all.push(here(Cue::Bell, 0.6).speed(0.75));
         }
     }
 }
@@ -486,10 +482,11 @@ fn star(s: &crate::sim::star::Sign, all: &mut Vec<Say>) {
         }
     }
 }
-/// Ogni canna la sua nota: insieme fanno l'accordo, e resta sospeso finché arrivano i colpi.
+/// Ogni canna la sua nota, di una scala: insieme fanno l'accordo, e resta sospeso finché arrivano i colpi. Mai più in
+/// alto del coro vero, o le voci diventano di topo.
 fn organ(s: &crate::sim::organ::Sign, all: &mut Vec<Say>) {
     use crate::sim::organ::Sign;
-    const NOTES: [f32; 7] = [0.5, 0.63, 0.75, 1.0, 1.26, 1.5, 2.0];
+    const NOTES: [f32; 7] = [0.5, 0.561, 0.667, 0.749, 0.841, 0.891, 1.0];
     match *s {
         Sign::Open { .. } => all.push(here(Cue::Latch, 1.0).speed(0.6)),
         Sign::Shot { at: p, k, .. } => {

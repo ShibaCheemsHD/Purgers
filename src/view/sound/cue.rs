@@ -14,6 +14,9 @@ pub enum Cue {
     Swish,
     Heave,
     Wing,
+    /// Le ali che si spalancano per volare.
+    #[allow(dead_code, reason = "la usa il volo")]
+    Unfurl,
     // ciò che viene colpito
     Flesh,
     Meat,
@@ -56,7 +59,6 @@ pub enum Cue {
     // miracoli
     HaloOpen,
     HaloFull,
-    HaloWeak,
     HaloEmpty,
     /// Un elemento che arriva: numero di `Element`, e se è il colpo grosso.
     El(u8, bool),
@@ -64,11 +66,9 @@ pub enum Cue {
     Blast(u8),
     React,
     Parry,
-    Gulp,
     Swarm,
     Caw,
     Pulse,
-    Found,
     Purify,
     /// Una chiazza di sporco che salta via.
     Pop,
@@ -82,6 +82,9 @@ pub enum Cue {
     LoopHum,
     /// La lama che spinge lo sporco.
     LoopScrape,
+    /// Il vento addosso a chi vola.
+    #[allow(dead_code, reason = "la usa il volo")]
+    LoopWind,
 }
 
 /// Volume nel gioco. Nella banca tutti arrivano alla stessa forza.
@@ -91,10 +94,10 @@ pub fn gain(c: Cue) -> f32 {
         El(_, true) => 1.05,
         Blast(_) => 0.85,
         El(_, false) => 0.50,
-        LoopFire | LoopHiss | LoopArc | LoopHum | LoopScrape => 0.50,
+        LoopFire | LoopHiss | LoopArc | LoopHum | LoopScrape | LoopWind => 0.50,
         Boom => 1.20,
         Punch | Purify => 1.10,
-        React | Gulp => 1.00,
+        React => 1.00,
         Gore | Slam | Collapse | HaloFull => 0.95,
         // più forti dei sassi che le sfondano: si deve capire cosa ha ceduto
         Splinter | Shatter => 0.90,
@@ -102,13 +105,13 @@ pub fn gain(c: Cue) -> f32 {
         Stone | Splash | Roar | Bell | Call => 0.80,
         Boiler(2) => 0.78,
         Meat | Salt => 0.75,
-        Found | Metal => 0.70,
+        Metal => 0.70,
         Boiler(1) => 0.68,
         Snap => 0.65,
         Boiler(0) => 0.62,
-        Concrete | Heave | Vent | Wing | Pop | Groan | Winch | Crumble | Tile => 0.60,
+        Concrete | Heave | Vent | Wing | Unfurl | Pop | Groan | Winch | Crumble | Tile => 0.60,
         Wood => 0.58,
-        Bone | HaloWeak => 0.55,
+        Bone => 0.55,
         Glass | Thud | Caw => 0.50,
         Flesh | Dirt | Leaf | Swish | HaloOpen | HaloEmpty => 0.45,
         Grunt | Trill => 0.42,
@@ -121,7 +124,7 @@ pub fn gain(c: Cue) -> f32 {
 /// Quanto un suono fa abbassare tutti gli altri per un istante: è ciò che lo fa sembrare enorme.
 pub fn weight(c: Cue) -> f32 {
     match c {
-        Cue::Boom | Cue::Gulp | Cue::Collapse | Cue::Purify => 0.75,
+        Cue::Boom | Cue::Collapse | Cue::Purify => 0.75,
         Cue::El(_, true) | Cue::React | Cue::HaloFull => 0.65,
         Cue::Gore | Cue::Parry | Cue::Slam => 0.52,
         Cue::Punch => 0.45,
@@ -130,21 +133,23 @@ pub fn weight(c: Cue) -> f32 {
         _ => 0.0,
     }
 }
-/// Quanto manda nella stanza. Poco: un suono arcade è asciutto, e chi ha voce o scoppio la coda ce l'ha già dentro.
+/// Quanto manda nella stanza. Gli spari, gli scoppi e il coro la loro eco ce l'hanno già dentro, registrata.
 pub fn wet(c: Cue) -> f32 {
     match c {
-        Cue::Boiler(_) => 0.05,
-        Cue::Punch | Cue::Boom | Cue::Collapse | Cue::Slam => 0.14,
-        Cue::Roar | Cue::Groan | Cue::Call => 0.22,
-        Cue::El(..) | Cue::HaloFull | Cue::HaloOpen | Cue::React | Cue::Purify | Cue::Bell | Cue::Found => 0.04,
-        _ => 0.09,
+        Cue::Boiler(_) | Cue::Punch | Cue::Boom | Cue::Wing | Cue::Unfurl => 0.03,
+        Cue::El(..) | Cue::HaloFull | Cue::HaloOpen | Cue::React | Cue::Purify | Cue::Bell => 0.02,
+        Cue::Collapse | Cue::Slam | Cue::Splinter => 0.12,
+        Cue::Roar | Cue::Groan | Cue::Call => 0.14,
+        _ => 0.08,
     }
 }
 /// Il filo su cui suona, e quanti ce ne stanno insieme: vedi `Play::line`. Serve a chi arriva a raffica.
 pub fn line(c: Cue) -> (u8, usize) {
     use Cue::*;
     match c {
-        Boiler(_) => (1, 1),
+        // le code restano una sull'altra, come in una raffica vera
+        Boiler(2) => (1, 3),
+        Boiler(_) => (1, 4),
         Flesh => (2, 2),
         Bone | Snap => (3, 2),
         Stone | Concrete | Dirt | Salt => (4, 2),
@@ -156,16 +161,13 @@ pub fn line(c: Cue) -> (u8, usize) {
         _ => (0, 0),
     }
 }
-/// Di quanto cambia velocità da una volta all'altra. Chi ha una nota giusta niente, o il giro di basso e gli accordi
-/// stonano. Le materie tanto: due sassi non suonano mai uguali, e lo stesso rumore ripetuto stanca.
+/// Di quanto cambia velocità da una volta all'altra: nel vero due suoni uguali non esistono. Chi canta non cambia.
 pub fn sway(c: Cue) -> f32 {
     use Cue::*;
     match c {
-        Boiler(_) | HaloOpen | HaloFull | HaloWeak | HaloEmpty => 0.0,
-        El(_, true) | React | Parry | Found | Purify | Bell | Winch => 0.0,
-        Thud | Splash | Ricochet | Trill => 0.07,
-        _ if line(c).0 > 1 => 0.07,
-        _ => 0.012,
+        HaloOpen | HaloFull | HaloEmpty | El(_, true) | React | Parry | Purify | Bell => 0.0,
+        Boiler(_) | Punch => 0.025,
+        _ => 0.06,
     }
 }
 
@@ -184,6 +186,7 @@ pub const ALL: &[Cue] = {
         Swish,
         Heave,
         Wing,
+        Unfurl,
         Flesh,
         Meat,
         Bone,
@@ -215,15 +218,12 @@ pub const ALL: &[Cue] = {
         Call,
         HaloOpen,
         HaloFull,
-        HaloWeak,
         HaloEmpty,
         React,
         Parry,
-        Gulp,
         Swarm,
         Caw,
         Pulse,
-        Found,
         Purify,
         Pop,
         Flame,
@@ -234,5 +234,6 @@ pub const ALL: &[Cue] = {
         LoopArc,
         LoopHum,
         LoopScrape,
+        LoopWind,
     ]
 };

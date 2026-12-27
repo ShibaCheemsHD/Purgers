@@ -3,8 +3,8 @@
     python3 tools/suoni/fai.py [Nome ...]
 
 Con dei nomi (Stone, 'El(2, true)') rifà solo quelli e lascia gli altri come stanno. Le registrazioni stanno in
-`fonti/` (da dove vengono è in FONTI.md), le ricette in `kits.py` e `materie.py`, gli attrezzi in `dsp.py`.
-Servono numpy, scipy, ffmpeg, cc e fluidsynth coi suoi strumenti (`apt install fluidsynth fluid-soundfont-gm`).
+`fonti/` (da dove vengono è in FONTI.md), le ricette in `kits.py`, gli attrezzi in `dsp.py`.
+Servono numpy, scipy e ffmpeg.
 """
 import multiprocessing, os, struct, sys, zlib
 import numpy as np
