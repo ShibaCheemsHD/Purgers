@@ -29,6 +29,8 @@ pub struct Soar {
     pub tight: f32,
     /// Quanto sta indietro la telecamera, addolcito.
     pub room: f32,
+    /// Da quanto si è smesso di volare, in secondi.
+    since: f32,
     climb: f32,
     t: f32,
 }
@@ -36,6 +38,7 @@ impl Soar {
     pub fn run(&mut self, sim: &World, p: &Player, yaw: f32, dt: f32) {
         let ease = |k: f32| 1.0 - (-k * dt).exp();
         let up = p.fly.is_some();
+        self.since = if up { 0.0 } else { self.since + dt };
         self.k += (up as i32 as f32 - self.k) * ease(if up { 5.5 } else { 8.0 });
         let (rush, bank, off, climb) = p.fly.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| {
             (f.rush(), f.bank, wrap(f.way - yaw), (p.vel.y / f.speed.max(1.0)).atan())
@@ -51,6 +54,10 @@ impl Soar {
         self.off += (off - self.off) * ease(if up { 16.0 } else { 10.0 });
         self.climb += (climb - self.climb) * ease(7.0);
         self.t = p.fly.as_ref().map_or(self.t + dt, |f| f.t);
+    }
+    /// Appena ci si pianta contro qualcosa crolla tutto addosso: per un momento le macerie non devono coprire l'angelo.
+    pub fn rubble(&self, flying: bool) -> bool {
+        !flying && self.since < 1.2
     }
     /// Il corpo intero disteso e piegato in curva, nello spazio dell'angelo.
     pub fn lie(&self) -> Transform {

@@ -665,7 +665,7 @@ fn camera(
     let flying = p.fly.is_some();
     // e non basta che passi un filo: una fronda di lato copre metà schermo
     let wide = [Vec3::ZERO, rot * Vec3::X, rot * Vec3::NEG_X, rot * Vec3::Y, rot * Vec3::NEG_Y];
-    let big: Vec<_> = big.collect();
+    let big: Vec<_> = if look.soar.rubble(flying) { vec![] } else { big.collect() };
     for from in wide.into_iter().take(if flying { 5 } else { 1 }).map(|o| shoulder + o * 0.6) {
         let walls = view.sim.props.along(from, back, dist + 0.25).map(|p| p.1).filter(|p| flying || !p.soft).map(|p| &p.body);
         for w in walls.chain(big.iter().copied()) {
@@ -910,7 +910,7 @@ fn sync(
     // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
     // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
     let mut hide = vec![];
-    if look.soar.k > 0.3 {
+    if look.soar.k > 0.3 || look.soar.rubble(view.sim.players[0].fly.is_some()) {
         let cam = look.view();
         let to = view.sim.players[0].prev.lerp(view.sim.players[0].pos, view.alpha) + Vec3::Y * 1.1;
         let (ahead, far) = (cam.forward(), (cam.translation.distance(to) - 0.8).max(0.5));
