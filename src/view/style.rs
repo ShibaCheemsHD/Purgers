@@ -734,7 +734,7 @@ pub fn wear(
             s.mood.lit = vec4(0.30, 0.0, 0.001, s.mood.lit.w);
             s.finish.dial = vec4(0.0, 0.22, 0.03, 7.0);
             s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
-            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.32 } else { 1.0 });
+            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { if day.is_some_and(|d| d.hour == day::Hour::Night) { 1.10 } else { 1.32 } } else { 1.0 });
         }
         const THIN: f32 = 0.60;
         let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
