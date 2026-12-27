@@ -3,6 +3,7 @@
 //! Alta al ginocchio, un colpo e muore: è pericolosa perché sono tante. Non si arrampica: gira attorno
 //! alla preda e le salta attraverso. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
+use super::carnal;
 use super::flayed::{along, bend, damp, flat, meat, strands};
 use super::gait::{dice, drift};
 use super::mind::Mind;
@@ -132,17 +133,14 @@ fn shin(p: Vec3) -> (u8, f32) {
 fn shapes() -> &'static [Grid; 3] {
     static MODEL: OnceLock<[Grid; 3]> = OnceLock::new();
     MODEL.get_or_init(|| {
-        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 3] = [
-            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body),
-            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh),
-            (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin),
+        type Form = fn(Vec3) -> (u8, f32);
+        let jobs: [(Vec3, Vec3, Form, Form); 3] = [
+            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body, carnal::flea),
+            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh, |p| carnal::flea_thigh(p, THIGH)),
+            (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin, |p| carnal::flea_shin(p, SHIN)),
         ];
         std::thread::scope(|s| {
-            jobs.map(|(lo, hi, f)| s.spawn(move || Grid::sculpt(lo, hi, VOX, f))).map(|j| {
-                let mut g = j.join().unwrap();
-                g.tidy();
-                g
-            })
+            jobs.map(|(lo, hi, f, new)| s.spawn(move || Grid::creature((lo, hi, VOX), 3, f, new))).map(|j| j.join().unwrap())
         })
     })
 }

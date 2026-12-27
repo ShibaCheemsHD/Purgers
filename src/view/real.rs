@@ -8,23 +8,23 @@ use std::f32::consts::{PI, TAU};
 
 /// Nel terzo materiale di un vertice, a peso zero: qui la trama della materia non serve, la forma è già quella vera.
 /// Lo stesso numero in `skin.wesl`.
-const LEAFY: u8 = 200;
+pub const LEAFY: u8 = 200;
 /// Allo stesso modo: qui sotto l'intonaco c'è un muro di sassi.
 pub const RUBBLE: u8 = 201;
 /// Corteccia: creste e spacchi lungo il ramo.
-const BARK: u8 = 202;
+pub const BARK: u8 = 202;
 
-struct Dice(u32, i32);
+pub struct Dice(pub u32, pub i32);
 impl Dice {
-    fn f(&mut self) -> f32 {
+    pub fn f(&mut self) -> f32 {
         self.1 += 1;
         hash3(IVec3::new(self.1, 3, 11), self.0)
     }
     /// Da -1 a 1.
-    fn s(&mut self) -> f32 {
+    pub fn s(&mut self) -> f32 {
         self.f() * 2.0 - 1.0
     }
-    fn way(&mut self) -> Vec3 {
+    pub fn way(&mut self) -> Vec3 {
         let (y, a) = (self.s(), self.f() * TAU);
         let r = (1.0 - y * y).sqrt();
         vec3(a.cos() * r, y, a.sin() * r)
@@ -38,6 +38,9 @@ pub struct Work {
     less: usize,
 }
 impl Work {
+    pub fn at(less: usize) -> Work {
+        Work { less, ..default() }
+    }
     pub fn done(self) -> Mesh {
         self.b.mesh().unwrap()
     }
@@ -111,7 +114,7 @@ impl Work {
         }
     }
     /// Ramo: un tubo che segue `path`, col raggio di ogni punto. `ridge` = quanto è solcata la corteccia.
-    fn limb(&mut self, path: &[(Vec3, f32)], n: usize, m: u8, ridge: f32, occl: f32) {
+    pub fn limb(&mut self, path: &[(Vec3, f32)], n: usize, m: u8, ridge: f32, occl: f32) {
         let last = path.len() - 1;
         let mut side = Vec3::X;
         let mut row: Vec<u32> = vec![];
@@ -139,8 +142,14 @@ impl Work {
             row = next;
         }
     }
+    /// La massa scura dentro una chioma fitta: un tubo di foglie, senza tratto.
+    pub fn heart(&mut self, path: &[(Vec3, f32)], n: usize, m: u8, occl: f32) {
+        let from = self.b.col.len();
+        self.limb(path, n, m, 0.0, occl);
+        self.b.col[from..].iter_mut().for_each(|c| c[2] = LEAFY as f32 / 255.0);
+    }
     /// Una foglia piegata lungo la nervatura: due triangoli per lato. La luce la prende con la chioma, non da sola.
-    fn leaf(&mut self, at: Vec3, dir: Vec3, up: Vec3, l: f32, wide: f32, soft: Vec3, m: [u8; 3], w: f32, occl: f32) {
+    pub fn leaf(&mut self, at: Vec3, dir: Vec3, up: Vec3, l: f32, wide: f32, soft: Vec3, m: [u8; 3], w: f32, occl: f32) {
         let side = dir.cross(up).normalize_or(dir.any_orthonormal_vector());
         let n = (soft * 0.75 + side.cross(dir) * 0.40).normalize_or(Vec3::Y);
         let mid = at + dir * l * 0.45;
@@ -151,130 +160,6 @@ impl Work {
         // si vede da tutte e due le parti
         self.b.idx.extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(|i| at[i]));
     }
-}
-
-// ---------------------------------------------------------------------- albero
-
-/// Una quercia adulta: tronco e rami in un pezzo, foglie in un altro (il tratto nero e la luce le trattano a parte).
-/// Le masse sono quelle di `flora::oak`, `s` la stessa variante.
-pub fn oak(s: u32, less: usize) -> (Mesh, Mesh) {
-    // allontanandosi: meno foglie e più grandi, poi via i rametti e i rami secondi. La massa resta la stessa
-    let keep = [11, 7, 4, 2, 1, 1][less];
-    let grow = [1.0, 1.25, 1.6, 2.2, 3.1, 3.4][less];
-    let round = |n: usize| [n, n * 3 / 4, n / 2, n / 3, n / 4, 3][less].max(3);
-    let h = |k: i32| hash3(IVec3::new(k, 17, 5), s + 20);
-    let fork = vec3(0.3 * h(1), 2.7 + 0.5 * h(2), 0.3 * h(3));
-    let balls: Vec<(Vec3, f32)> = (0..8)
-        .map(|k| {
-            let a = k as f32 * 2.4 + h(4);
-            let out = if k == 0 { 0.0 } else { 1.5 + 0.8 * h(k + 5) };
-            let c = fork + vec3(a.cos() * out, if k == 0 { 3.0 } else { 0.9 + 1.7 * h(k + 15) }, a.sin() * out);
-            (c, 1.35 + 0.45 * h(k + 25))
-        })
-        .collect();
-    let mut d = Dice(s + 900, 0);
-    let (mut wood, mut green) = (Work::default(), Work::default());
-    // tronco: si allarga a terra, si torce salendo
-    let trunk: Vec<(Vec3, f32)> = (0..=14)
-        .map(|k| {
-            let t = k as f32 / 14.0;
-            let y = -0.4 + (fork.y + 0.4) * t;
-            let bend = vec3(0.16 * (t * PI).sin() + 0.04 * (t * 9.0).sin(), 0.0, 0.07 * (t * 5.0).sin());
-            (fork.with_y(0.0) * t + bend + Vec3::Y * y, 0.33 - 0.07 * t + 0.28 * (1.0 - t * 3.2).max(0.0).powi(2))
-        })
-        .collect();
-    wood.limb(&trunk, round(24), mat::WOOD, 0.34, 0.50);
-    // radici che affiorano
-    for k in 0..6 {
-        let a = k as f32 * TAU / 6.0 + 0.5 * d.s();
-        let o = vec3(a.cos(), 0.0, a.sin());
-        let l = 0.75 + 0.5 * d.f();
-        let path: Vec<(Vec3, f32)> = (0..=5)
-            .map(|i| {
-                let t = i as f32 / 5.0;
-                let side = o.cross(Vec3::Y) * 0.14 * (t * 4.0 + a).sin() * t;
-                (o * (0.18 + l * t) + side + Vec3::Y * (0.42 * (1.0 - t).powi(3) - 0.10 * t), 0.15 * (1.0 - 0.75 * t))
-            })
-            .collect();
-        if less < 4 {
-            wood.limb(&path, round(9), mat::WOOD, 0.25, 0.50);
-        }
-    }
-    // da ogni punto della chioma un rametto va al ramo più vicino
-    for (i, (c, r)) in balls.iter().enumerate() {
-        let from = trunk[if i == 0 { 14 } else { 11 + i % 4 }].0;
-        let span = *c - from;
-        let sag = Vec3::NEG_Y * 0.10 * span.length();
-        let kink = d.way() * 0.16;
-        let main: Vec<(Vec3, f32)> = (0..=7)
-            .map(|k| {
-                let t = k as f32 / 7.0;
-                let p = from + span * 1.12 * t + sag * (t * PI).sin() + kink * (t * 7.0).sin() + d.way() * 0.045 * t;
-                (p, (if i == 0 { 0.20 } else { 0.155 }) * (1.0 - 0.84 * t))
-            })
-            .collect();
-        wood.limb(&main, round(9), mat::WOOD, 0.20, 0.50);
-        // rami secondi: partono dalla metà in fuori, vanno verso il guscio della chioma
-        let mut ends: Vec<Vec3> = main[4..].iter().map(|m| m.0).collect();
-        for _ in 0..8 {
-            let k = 2 + (d.f() * 5.0) as usize;
-            let way = (d.way() + span.normalize() * 0.35 + Vec3::Y * 0.15).normalize();
-            let to = *c + way * r * 0.80;
-            let a = main[k].0;
-            let bow = d.way() * 0.14;
-            let path: Vec<(Vec3, f32)> = (0..=4)
-                .map(|j| {
-                    let t = j as f32 / 4.0;
-                    (a.lerp(to, t) + bow * (t * PI).sin(), main[k].1 * 0.55 * (1.0 - 0.80 * t) + 0.006)
-                })
-                .collect();
-            ends.extend(path[1..].iter().map(|p| p.0));
-            if less < 3 {
-                wood.limb(&path, [5, 4, 3][less], mat::WOOD, 0.0, 0.54);
-            }
-        }
-        // ciuffi: fitti sul guscio, radi dentro, e buchi dove passa il cielo
-        let many = (r * r * 78.0) as i32;
-        for k in 0..many {
-            let y = 1.0 - 2.0 * (k as f32 + 0.5) / many as f32;
-            let a = k as f32 * 2.39996;
-            let flat = (1.0 - y * y).sqrt();
-            let way = vec3(a.cos() * flat, y * 0.82, a.sin() * flat);
-            let hole = lump(vec2(way.x * 2.3 + way.y * 1.7, way.z * 2.3) + i as f32 * 3.0, s + 5);
-            let deep = if k % 4 == 0 { 0.62 } else { 0.90 + 0.22 * (hole - 0.4) } + 0.07 * d.s();
-            let at = *c + way * r * deep;
-            let inside = balls.iter().enumerate().any(|(j, b)| j != i && at.distance(b.0) < b.1 * 0.70);
-            if inside || hole < 0.24 || y < -0.72 {
-                continue;
-            }
-            let near = ends.iter().copied().min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at))).unwrap();
-            let stem = (at - near).normalize_or(way);
-            if less == 0 {
-                wood.limb(&[(near, 0.016), (near.lerp(at, 0.5) + d.way() * 0.05, 0.010), (at, 0.005)], 3, mat::WOOD, 0.0, 0.56);
-            }
-            // la luce segue la massa intera della chioma, con un po' della palla
-            let whole = (at - fork - Vec3::Y * 1.6).normalize_or(Vec3::Y);
-            let soft = (way * 0.6 + whole * 0.6 + Vec3::Y * 0.25).normalize();
-            let tone = (0.5 + 0.55 * d.s()).clamp(0.0, 1.0) * 0.55;
-            let shade = 0.56 - 0.10 * way.y - 0.16 * (deep - 0.75);
-            for j in 0..11 {
-                let turn = d.way();
-                let dir = (stem * 0.55 + turn * 0.85 - Vec3::Y * 0.28).normalize();
-                let base = at - stem * 0.16 * d.f() + turn * 0.10;
-                let l = 0.17 + 0.08 * d.f();
-                // qualche foglia è già secca
-                let dry = j == 0 && k % 5 == 0;
-                let m = [mat::LEAF, if dry { mat::LEAF_C } else { mat::LEAF_B }, LEAFY];
-                let up = d.way();
-                if j >= keep || less == 5 && k % 2 == 0 {
-                    continue;
-                }
-                let l = l * grow;
-                green.leaf(base, dir, up, l, l * 0.30, soft, m, if dry { 0.8 } else { tone }, shade + 0.04 * d.s());
-            }
-        }
-    }
-    (wood.done(), green.done())
 }
 
 // ---------------------------------------------------------------------- casa

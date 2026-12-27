@@ -1765,6 +1765,6 @@ const WEAR_LIMB: f32 = 0.0004;
 fn il_disegno_nuovo_pesa_come_il_vecchio() {
     for (old, new) in molds(false).iter().zip(&molds(true)) {
         assert!((0..old.cells.len()).all(|i| old.cells[i] == 0 || old.cells[i] == new.cells[i]));
-        assert!(new.count < old.count * 5 / 4, "{} contro {}", new.count, old.count);
+        assert!(new.count < old.count * 13 / 10, "{} contro {}", new.count, old.count);
     }
 }

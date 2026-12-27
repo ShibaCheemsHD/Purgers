@@ -157,11 +157,12 @@ fn cells(p: vec2<f32>) -> vec2<f32> {
 fn facet(n: vec3<f32>, k: f32) -> vec3<f32> { return normalize(round(n * k)); }
 fn vivid(c: vec3<f32>, k: f32) -> vec3<f32> { return max(mix(vec3<f32>(lum(c)), c, k), vec3<f32>(0.0)); }
 // I colori della resa naturale: chi è spento si accende di più, chi è già carico appena, così niente diventa finto. La carne
-// e l'osso restano com'erano: la prima è secca apposta, perché si leggano le ferite, il secondo diventerebbe giallo.
+// e l'osso restano com'erano: la prima è secca apposta, perché si leggano le ferite, il secondo diventerebbe giallo,
+// e con lui lo smalto chiaro della corazza e le penne (13).
 fn rich(c: vec3<f32>, m: u32) -> vec3<f32> {
     // le trame del terreno nascono già coi loro colori
     if (m == GROUND) { return vivid(c, 0.88); }
-    if (m == 1u || m == 3u || m == 4u || m == 8u || (m >= 32u && m <= 34u)) { return c; }
+    if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || (m >= 32u && m <= 34u)) { return c; }
     let top = max(c.r, max(c.g, c.b));
     let full = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
     // il verde è quello che scappa per primo
@@ -971,6 +972,45 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             t.push += (vec3<f32>(hash(vec2<f32>(small.y * 991.0, 3.0)), small.y, big.y) - 0.5) * 1.5 * near;
             }
         }
+        // (le penne hanno 200 come terzo materiale, e restano pulite)
+        // il metallo dell'angelo e delle armi ha lavorato: vernice che salta, unto che cola, ottone annerito
+        @if(!SEMPLICE)
+        if (look == 7 && mood.shade.w > 1.5 && ids.z != 200u && (ids[k] == 13u || ids[k] == 14u || ids[k] == 16u || ids[k] == 43u || ids[k] == 44u || ids[k] == 67u)) {
+            let away = 1.0 - smoothstep(9.0, 24.0, distance(in.world_position.xyz, view.world_position));
+            if (away > 0.0) {
+                let q = vec2<f32>(p.x + p.z * 0.83, p.y - p.z * 0.37);
+                let broad = noise(q * 7.0 + 3.0);
+                let mid = noise(q * 23.0 + 11.0);
+                let fine = noise(q * 71.0 + 5.0);
+                let rubbed = clamp((0.47 - occl) * 5.0, 0.0, 1.0);
+                // l'unto scende: strisce strette e lunghe
+                let run = noise(vec2<f32>(q.x * 38.0, p.y * 4.5));
+                c *= mix(1.0, mix(0.62, 1.10, broad * 0.6 + mid * 0.4), away);
+                c = mix(c, r.dirt.rgb * 1.3, smoothstep(0.58, 0.82, run) * 0.50 * away);
+                if (ids[k] == 67u || ids[k] == 13u || ids[k] == 14u) {
+                    // sotto la vernice c'è il ferro, attorno alla scheggia un filo di fondo chiaro
+                    let gone = broad * 0.34 + mid * 0.36 + fine * 0.30 + rubbed * 0.22 - select(0.0, 0.035, ids[k] == 13u);
+                    let chip = smoothstep(0.600, 0.625, gone);
+                    let lip = smoothstep(0.575, 0.598, gone) * (1.0 - chip);
+                    c = mix(c, r.color.rgb * 1.25 + 0.02, lip * 0.6 * away);
+                    c = mix(c, mix(vec3<f32>(0.060, 0.052, 0.046), vec3<f32>(0.092, 0.048, 0.028), smoothstep(0.45, 0.7, fine)), chip * away);
+                    ro = mix(ro, 0.75, chip * away);
+                    t.push *= 1.0 + chip * away;
+                } else if (ids[k] == 44u) {
+                    let patina = smoothstep(0.42, 0.66, broad * 0.5 + mid * 0.3 + t.height * 0.3 - rubbed * 0.4);
+                    c = mix(c, mix(vec3<f32>(0.052, 0.036, 0.018), vec3<f32>(0.060, 0.082, 0.056), smoothstep(0.55, 0.75, mid)), patina * 0.75 * away);
+                    ro = mix(ro, 0.7, patina * away);
+                } else {
+                    // graffi sottili in due versi e qualche fiore di ruggine
+                    let s1 = smoothstep(0.80, 0.92, noise(vec2<f32>(q.x * 9.0 + q.y * 5.0, q.y * 260.0 - q.x * 190.0)));
+                    let s2 = smoothstep(0.84, 0.94, noise(vec2<f32>(q.x * 240.0 + q.y * 210.0, q.y * 11.0 - q.x * 6.0)));
+                    c = mix(c, r.color.rgb * 1.7 + 0.03, max(s1, s2) * 0.26 * away);
+                    let rust = smoothstep(0.60, 0.72, broad * 0.45 + fine * 0.30 + mid * 0.25);
+                    c = mix(c, vec3<f32>(0.100, 0.052, 0.030), rust * 0.42 * away);
+                    ro = mix(ro, 0.85, rust * away);
+                }
+            }
+        }
         let pus = ids[k] == 35u;
         if (pus) {
             swell += share[k];
@@ -1181,8 +1221,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (mood.shade.w > 1.5) {
                 // coi colori naturali la carne è scura quanto un tronco: da lontano diventa carne viva, che in un bosco, in
                 // un campo o fra le case non c'è. Un po' d'ombra resta, o sarebbe una macchia piatta
-                let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.55, 1.5);
-                c = mix(c, vec3<f32>(0.60, 0.055, 0.035) * mix(0.30, 1.0, day) * form, 0.80 * smoothstep(4.0, 26.0, far));
+                let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.35, 1.15);
+                c = mix(c, vec3<f32>(0.235, 0.048, 0.036) * mix(0.85, 1.0, day) * form, 0.60 * (1.0 - min(wound, 1.0)) * smoothstep(8.0, 40.0, far));
                 // e un orlo di luce bagnata, che la stacca anche da vicino
                 let rim = 1.0 - max(dot(normalize(in.world_normal), normalize(-off)), 0.0);
                 c += vec3<f32>(1.0, 0.52, 0.34) * mix(0.10, 0.34, day) * pow(rim, 3.0) * (1.0 - smoothstep(30.0, 60.0, far)) * (1.0 - min(wound, 1.0));
