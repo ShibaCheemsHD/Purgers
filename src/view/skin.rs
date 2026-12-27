@@ -76,6 +76,9 @@ pub struct Surface {
     #[texture(106)]
     #[sampler(107)]
     pub wake: Handle<Image>,
+    /// Le trame del terreno (vedi `ground.rs`), poi quelle di muri, legno e carne (`wall.rs`): due strati ciascuna.
+    #[texture(108, dimension = "2d_array")]
+    pub floor: Handle<Image>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -282,9 +285,9 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),
         mat::CONCRETE => (0x9c968a, 0x48433a),
         mat::WOOD | mat::WOOD_X | mat::WOOD_Z => (0x6e5c48, 0x261c14),
-        mat::PLASTER => (0xa8977c, 0x5a4a3a),
-        mat::PLASTER_B => (0xb58a6e, 0x5c4032),
-        mat::PLASTER_C => (0xc9bfa8, 0x6a6050),
+        mat::PLASTER => (0xb29668, 0x5c4a36),
+        mat::PLASTER_B => (0xb98262, 0x5e3e2e),
+        mat::PLASTER_C => (0xcbbfa4, 0x6a6050),
         mat::TILE => (0xa4603f, 0x4c2c20),
         mat::CRUST => (0x5e463a, 0x241a16),
         mat::LEAF => (0x62702f, 0x222c14),
@@ -359,6 +362,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             dents: default(),
             paint: None,
             wake: images.add(super::wake::blank()),
+            floor: images.add(floor()),
         },
     }
 }
@@ -606,6 +610,22 @@ fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
             (0.55 * step(0.0, 0.25, e) + 0.2 * (1.0 - a.min(1.0)) + 0.25 * fbm(p, 6, 5, 133), fbm(p, 4, 5, 134))
         }
     }
+}
+
+/// Le trame del terreno e dei muri in una sola immagine a strati.
+fn floor() -> Image {
+    use super::ground::{self, bake};
+    const LAYERS: usize = ground::LAYERS + super::wall::LAYERS;
+    const N: usize = 1024;
+    let all: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..LAYERS).map(|l| s.spawn(move || bake(l, N))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: LAYERS as u32 * 2 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, super::mesh::usage());
+    img.texture_descriptor.mip_level_count = all[0].1;
+    img.data = Some(all.into_iter().flat_map(|l| l.0).flatten().collect());
+    img
 }
 
 /// Per ogni trama: inclinazione in x e y, altezza, tinta. Con le copie rimpicciolite per la distanza.

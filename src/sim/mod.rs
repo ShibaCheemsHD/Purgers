@@ -162,6 +162,9 @@ impl Body {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Snd {
+    /// Una materia colpita, o un suo pezzo che cade.
+    Hit(u8),
+    Fall(u8),
     Shot,
     Slug,
     Plate,
@@ -662,19 +665,9 @@ pub struct World {
     pub ev: Vec<Ev>,
 }
 
-/// Che suono fa una materia: colpita, o quando cade a terra.
+/// Che suono fa una materia: colpita, o quando cade a terra. Come suona ognuna lo decide `view/sound`.
 fn knock(m: u8, fall: bool) -> Snd {
-    match matter::of(m).kind {
-        Break::Shatter => Snd::Glass,
-        Break::Splinter => Snd::Wood,
-        Break::Bend => Snd::Metal,
-        Break::Pulp => Snd::Flesh,
-        Break::Tuft => Snd::Wood,
-        Break::Crumble => Snd::Thud,
-        Break::Chunk if m == mat::PLATE || m == mat::BONE => Snd::Plate,
-        Break::Chunk if fall => Snd::Crumble,
-        Break::Chunk => Snd::Stone,
-    }
+    if fall { Snd::Fall(m) } else { Snd::Hit(m) }
 }
 
 /// Sposta l'origine di un pezzo nel suo baricentro, senza muoverlo.
@@ -1052,7 +1045,7 @@ impl World {
             .chain(self.stars.iter().map(|s| &s.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
             .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
-            .chain(self.organs.iter().filter(|o| o.held()).map(|o| &o.case))
+            .chain(self.organs.iter().filter(|o| o.held()).flat_map(|o| &o.racks))
             .chain(self.organs.iter().flat_map(|o| &o.rockets).map(|r| &r.body))
     }
 
@@ -1356,7 +1349,9 @@ impl World {
             }
             if jerk > 2.5 && c.age > 0.05 {
                 let at = b.center_of_mass();
-                let vol = (c.body.grid.count as f32 / 900.0).min(1.0) * (jerk / 8.0).min(1.0);
+                // conta quanto è grosso o quanto pesa: un masso di pochi cubetti non cade in silenzio
+                let bulk = (c.body.grid.count as f32 / 900.0).min(1.0).max((b.mass() / 500.0).sqrt().min(0.9));
+                let vol = bulk * (jerk / 8.0).min(1.0);
                 if vol > 0.08 {
                     out.ev.push(Ev::Sound(knock(c.main, true), at, vol));
                     // un corpo che cade non alza polvere: i cubetti dei nemici sono fini, quelli dei muri no
@@ -2100,7 +2095,7 @@ impl World {
                     if let Some(&i) = c.get(t as usize % c.len().max(1)) {
                         let g = &prop.body.grid;
                         let at = pose.transform_point(g.center(g.cell_of(i)));
-                        out.ev.push(Ev::Sound(Snd::Crack, at, 0.5));
+                        out.ev.push(Ev::Sound(knock(g.cells[i], false), at, 0.5));
                         out.ev.push(Ev::Dust(at, 3.0));
                     }
                 }

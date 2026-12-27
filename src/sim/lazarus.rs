@@ -1,9 +1,9 @@
 //! Lazzaro: nel lancio si passa il mirino sui resti dei nemici e si raccolgono, sospesi a mezz'aria; il clic li fa volare insieme, e la
-//! materia si rimonta in un soldato. Più ce n'è, più è alto. Combatte da solo, si tira addosso i nemici che ha vicino
+//! materia si rimonta in un golem gobbo dalle braccia enormi. Più ce n'è, più è alto. Combatte da solo, si tira addosso i nemici che ha vicino
 //! e quando ha finito ridà a terra gli stessi resti.
 use super::flayed::flat;
 use super::gloom;
-use super::model::{add, both, bx, cap, ell, groove, hoop};
+use super::model::{add, both, cap, ell};
 use super::voxel::{Grid, mat};
 use super::{ARENA, Body, Chunk, DT, Ev, Group, Out, Shot, Snd, Way, World};
 use bevy::math::{Mat3, Quat, Vec3, vec2, vec3};
@@ -27,7 +27,7 @@ pub const TALL: (f32, f32) = (1.7, 4.5);
 pub const RISE: f32 = 1.7;
 const FALL: f32 = 0.7;
 /// Il modello è scolpito a questa altezza, e ogni soldato lo vede ingrandito o rimpicciolito.
-const MODEL: f32 = 3.0;
+pub const MODEL: f32 = 3.0;
 const FIST: Shot = Shot { way: Way::Burst, radius: 0.6, wide: 1.1, power: 10.0, force: 10.0, pierce: 4.0, crack: 0.6, heat: 0.0 };
 
 pub enum Sign {
@@ -130,14 +130,18 @@ pub fn height(bulk: f32) -> f32 {
 
 // ------------------------------------------------------------------ il modello, alto 1
 
-const HIP: f32 = 0.075;
-const THIGH: f32 = 0.225;
-const SHIN: f32 = 0.205;
-const ANKLE: f32 = 0.04;
-const SHOULDER: Vec3 = vec3(0.172, 0.285, 0.0);
-const NECK: Vec3 = vec3(0.0, 0.345, -0.01);
-const ARM: f32 = 0.155;
-/// Piedi e stinchi, cosce, busto, braccia, testa, spada: è anche l'ordine in cui si monta.
+pub const HIP: f32 = 0.090;
+pub const THIGH: f32 = 0.185;
+pub const SHIN: f32 = 0.165;
+const ANKLE: f32 = 0.045;
+/// Le spalle stanno avanti: è gobbo.
+pub const SHOULDER: Vec3 = vec3(0.225, 0.385, -0.075);
+pub const NECK: Vec3 = vec3(0.0, 0.390, -0.185);
+/// Dove si apre la mandibola, dal collo.
+pub const HINGE: Vec3 = vec3(0.0, -0.006, -0.040);
+pub const ARM: f32 = 0.225;
+pub const FORE: f32 = 0.235;
+/// Piedi e stinchi, cosce, busto, braccia, avambracci con la mano, testa, mandibola: è anche l'ordine in cui si monta.
 const PARTS: usize = 11;
 const SHINS: usize = 0;
 const THIGHS: usize = 2;
@@ -145,8 +149,9 @@ const TRUNK: usize = 4;
 const ARMS: usize = 5;
 const HANDS: usize = 7;
 const HEAD: usize = 9;
-const SWORD: usize = 10;
+const JAW: usize = 10;
 
+// Qui c'è solo la massa di ogni pezzo: com'è fatta la carne si vede in `view/golem.rs`.
 fn part(lo: Vec3, hi: Vec3, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     let shape = |p: Vec3| {
         let (m, d) = f(p / MODEL);
@@ -154,144 +159,100 @@ fn part(lo: Vec3, hi: Vec3, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     };
     Grid::sculpt(lo * MODEL, hi * MODEL, 0.040, shape).stamp()
 }
-/// Lo stinco: uno schinchiere d'osso con la cresta, e il piede che è un artiglio.
 fn shin() -> Grid {
-    part(vec3(-0.08, -0.26, -0.15), vec3(0.08, 0.07, 0.09), |p| {
-        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, vec3(0.0, 0.0, 0.004), vec3(0.0, -SHIN, 0.0), 0.040, 0.026));
-        o = add(o, mat::MUSCLE, ell(p, vec3(0.0, -0.065, 0.022), vec3(0.036, 0.065, 0.034)));
-        let plate = (cap(p, vec3(0.0, 0.0, -0.014), vec3(0.0, -0.17, -0.012), 0.046, 0.034)).max(p.z + 0.004);
-        o = add(o, mat::PLATE, plate - 0.010 * (1.0 - p.x.abs() / 0.02).max(0.0));
-        o = add(o, mat::BONE, cap(p, vec3(0.0, 0.020, -0.035), vec3(0.0, 0.058, -0.052), 0.026, 0.006));
-        o = add(o, mat::BONE, cap(p, vec3(0.0, -0.215, 0.03), vec3(0.0, -0.222, -0.03), 0.032, 0.026));
-        for x in [-0.030f32, 0.0, 0.030] {
-            o = add(o, mat::PLATE, cap(p, vec3(x * 0.7, -0.222, -0.03), vec3(x * 1.4, -0.236, -0.115), 0.021, 0.007));
+    part(vec3(-0.10, -0.24, -0.17), vec3(0.10, 0.07, 0.10), |p| {
+        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -SHIN, 0.0), 0.050, 0.036));
+        o = add(o, mat::BONE, ell(p, vec3(0.0, 0.0, -0.040), vec3(0.036, 0.038, 0.026)));
+        o = add(o, mat::MUSCLE, ell(p, vec3(0.0, -SHIN - 0.018, -0.030), vec3(0.055, 0.028, 0.075)));
+        for x in [-0.038f32, 0.0, 0.038] {
+            o = add(o, mat::BONE, cap(p, vec3(x, -SHIN - 0.020, -0.085), vec3(x * 1.4, -SHIN - 0.040, -0.140), 0.018, 0.006));
         }
         o
     })
 }
 fn thigh() -> Grid {
-    part(vec3(-0.09, -0.26, -0.10), vec3(0.09, 0.06, 0.09), |p| {
-        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -THIGH, 0.0), 0.060, 0.042));
-        o = add(o, mat::SINEW, hoop(p, vec3(0.0, -0.19, 0.0), Vec3::Y, 0.044, 0.008));
-        let plate = ell(p, vec3(0.0, -0.10, -0.028), vec3(0.058, 0.100, 0.050)).max(p.z + 0.012);
-        add(o, mat::PLATE, plate + groove(p.y + 0.10 + p.x.abs() * 0.5, 0.007, 0.006))
-    })
+    part(vec3(-0.11, -0.24, -0.11), vec3(0.11, 0.08, 0.11), |p| add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -THIGH, 0.0), 0.078, 0.052)))
 }
-/// Il busto: carne viva dentro una gabbia di costole che fa da corazza, e la luce che si vede in mezzo.
+/// Il busto: una gobba di corpi, le costole aperte sul davanti e la luce in mezzo.
 fn trunk() -> Grid {
-    part(vec3(-0.22, -0.18, -0.16), vec3(0.22, 0.40, 0.19), |p| {
-        let mut o = add((0, 9.0), mat::MUSCLE, ell(p, vec3(0.0, 0.215, 0.0), vec3(0.150, 0.150, 0.095)));
-        o = add(o, mat::MUSCLE, cap(p, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.16, 0.0), 0.070, 0.082));
-        o = add(o, mat::MUSCLE, ell(p, vec3(0.0, 0.0, 0.0), vec3(0.108, 0.060, 0.074)));
-        o = add(o, mat::MUSCLE, cap(p, vec3(-0.15, 0.295, 0.01), vec3(0.15, 0.295, 0.01), 0.052, 0.052));
-        o = add(o, mat::SINEW, cap(p, vec3(0.0, 0.28, 0.0), vec3(0.0, 0.36, -0.01), 0.055, 0.042));
-        // le costole girano attorno e si aprono sul petto
-        let l = vec3(p.x / 0.168, (p.y - 0.215) / 0.172, p.z / 0.116).length();
-        for k in 0..5 {
-            let y = 0.105 + 0.046 * k as f32 + p.x.abs() * 0.22;
-            let rib = both((l - 1.0).abs() * 0.11 - 0.016, (p.y - y).abs() - 0.015);
-            o = add(o, mat::PLATE, rib.max(0.020 - p.x.abs().max(p.z * 9.0)));
+    part(vec3(-0.36, -0.14, -0.26), vec3(0.36, 0.72, 0.36), |p| {
+        let mut o = add((0, 9.0), mat::MUSCLE, ell(p, vec3(0.0, 0.330, -0.010), vec3(0.200, 0.170, 0.140)));
+        o = add(o, mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, 0.20, 0.0), 0.110, 0.130));
+        o = add(o, mat::MUSCLE, ell(p, vec3(0.03, 0.450, 0.050), vec3(0.200, 0.110, 0.140)));
+        for x in [-1.0f32, 1.0] {
+            o = add(o, mat::MUSCLE, ell(p, SHOULDER * vec3(x, 1.0, 1.0), vec3(0.080, 0.090, 0.085)));
         }
-        // lo sterno a croce, col fuoco dietro
-        o = add(o, mat::FIRE, ell(p, vec3(0.0, 0.215, -0.085), vec3(0.030, 0.090, 0.028)));
-        o = add(o, mat::BRASS, bx(p, vec3(0.0, 0.215, -0.116), vec3(0.011, 0.105, 0.010), 0.003));
-        o = add(o, mat::BRASS, bx(p, vec3(0.0, 0.258, -0.116), vec3(0.055, 0.011, 0.010), 0.003));
-        // la schiena: vertebre con la punta
-        for k in 0..6 {
-            let y = 0.02 + 0.055 * k as f32;
-            let z = 0.066 + 0.036 * (k as f32 / 5.0 * PI).sin();
-            o = add(o, mat::BONE, cap(p, vec3(0.0, y, z), vec3(0.0, y - 0.018, z + 0.055), 0.022, 0.005));
-        }
-        // la cinta, e tre lame d'osso davanti e dietro al posto della tunica
-        o = add(o, mat::BRASS, both((vec2(p.x / 0.112, p.z / 0.084).length() - 1.0).abs() * 0.09 - 0.012, (p.y - 0.045).abs() - 0.017));
-        for (x, z, long) in [(0.0f32, -0.080f32, 0.165f32), (-0.072, -0.058, 0.115), (0.072, -0.058, 0.115), (0.0, 0.080, 0.15)] {
-            let q = p - vec3(x, 0.03, z);
-            let wide = 0.036 * (1.0 + q.y / long).max(0.0).sqrt();
-            let blade = both(both(q.x.abs() - wide, (q.z - q.y * 0.18 * z.signum()).abs() - 0.010), (q.y + long * 0.5).abs() - long * 0.5);
-            o = add(o, mat::PLATE, blade + groove(q.x, 0.006, 0.005));
+        o = add(o, mat::FIRE, ell(p, vec3(0.0, 0.250, -0.120), vec3(0.060, 0.080, 0.045)));
+        for (a, b) in [
+            (vec3(0.16, 0.46, 0.10), vec3(0.27, 0.68, 0.24)),
+            (vec3(-0.10, 0.46, 0.12), vec3(-0.18, 0.70, 0.28)),
+            (vec3(0.05, 0.36, 0.14), vec3(0.08, 0.52, 0.34)),
+        ] {
+            o = add(o, mat::BONE, cap(p, a, b, 0.028, 0.008));
         }
         o
     })
 }
-/// Il braccio, con lo spallaccio: un guscio d'osso orlato d'ottone.
 fn arm() -> Grid {
-    part(vec3(-0.12, -0.19, -0.12), vec3(0.12, 0.13, 0.12), |p| {
-        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -ARM, 0.0), 0.046, 0.034));
-        let q = p - vec3(0.0, 0.004, 0.0);
-        // tre lamine, ognuna un po' più larga di quella sopra
-        let step = 0.010 * ((0.070 - q.y) / 0.030).floor().clamp(0.0, 3.0);
-        let wide = 0.072 + step;
-        let shell = (vec3(q.x / wide, q.y / 0.074, q.z / wide).length() - 1.0) * 0.072;
-        o = add(o, mat::PLATE, both(shell, -q.y - 0.022));
-        o = add(o, mat::BRASS, both(shell.abs() - 0.009, (q.y + 0.020).abs() - 0.010));
-        for z in [-0.045f32, 0.045] {
-            o = add(o, mat::BONE, cap(p, vec3(0.0, 0.055, z), vec3(0.0, 0.112, z * 1.7), 0.020, 0.004));
+    part(vec3(-0.13, -0.30, -0.13), vec3(0.13, 0.13, 0.13), |p| {
+        let o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -ARM, 0.0), 0.088, 0.052));
+        add(o, mat::BONE, cap(p, vec3(0.0, -ARM, 0.02), vec3(0.0, -ARM + 0.02, 0.095), 0.024, 0.006))
+    })
+}
+/// L'avambraccio destro finisce in quattro lame, il sinistro in una mazza d'ossa.
+fn claw() -> Grid {
+    part(vec3(-0.14, -0.52, -0.16), vec3(0.14, 0.08, 0.16), |p| {
+        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -FORE, 0.0), 0.058, 0.056));
+        o = add(o, mat::MUSCLE, ell(p, vec3(0.0, -FORE - 0.02, 0.0), vec3(0.046, 0.052, 0.082)));
+        for k in 0..3 {
+            let z = -0.062 + 0.062 * k as f32;
+            let (a, b, c) = (vec3(0.0, -FORE - 0.03, z), vec3(0.040, -FORE - 0.13, z * 1.4), vec3(-0.010, -FORE - 0.25, z * 1.6));
+            o = add(o, mat::BONE, cap(p, a, b, 0.024, 0.022).min(cap(p, b, c, 0.022, 0.005)));
+        }
+        add(o, mat::BONE, cap(p, vec3(-0.03, -FORE, -0.03), vec3(-0.09, -FORE - 0.13, -0.05), 0.022, 0.006))
+    })
+}
+fn maul() -> Grid {
+    part(vec3(-0.15, -0.44, -0.16), vec3(0.15, 0.08, 0.16), |p| {
+        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -FORE, 0.0), 0.060, 0.074));
+        o = add(o, mat::BONE, ell(p, vec3(0.0, -FORE - 0.060, 0.0), vec3(0.090, 0.095, 0.105)));
+        for (x, z) in [(0.06f32, -0.07f32), (0.07, 0.05), (-0.06, -0.06), (-0.05, 0.07)] {
+            let c = vec3(x, -FORE - 0.09, z);
+            o = add(o, mat::BONE, cap(p, c, c + vec3(x, -0.06, z) * 0.8, 0.022, 0.006));
         }
         o
     })
 }
-fn hand() -> Grid {
-    part(vec3(-0.07, -0.22, -0.08), vec3(0.07, 0.06, 0.07), |p| {
-        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -ARM, 0.0), 0.034, 0.026));
-        let guard = cap(p, vec3(0.0, -0.01, 0.0), vec3(0.0, -0.125, 0.0), 0.047, 0.036);
-        o = add(o, mat::PLATE, guard.max(p.z - 0.012) + groove(p.y + 0.07, 0.007, 0.006));
-        o = add(o, mat::BONE, cap(p, vec3(0.0, 0.0, 0.02), vec3(0.0, 0.035, 0.052), 0.020, 0.005));
-        // il pugno, chiuso su un'impugnatura che va da dietro in avanti
-        o = add(o, mat::BONE, bx(p, vec3(0.0, -ARM - 0.012, 0.0), vec3(0.034, 0.034, 0.036), 0.014));
-        for z in [-0.024f32, -0.008, 0.008, 0.024] {
-            o = add(o, mat::PLATE, cap(p, vec3(-0.030, -ARM - 0.036, z), vec3(0.024, -ARM - 0.044, z), 0.010, 0.009));
-        }
-        o
-    })
-}
-/// L'elmo d'osso con la feritoia a croce, e l'aureola dietro con i suoi raggi.
 fn head() -> Grid {
-    part(vec3(-0.18, -0.03, -0.13), vec3(0.18, 0.30, 0.12), |p| {
-        let mut o = add((0, 9.0), mat::SINEW, cap(p, vec3(0.0, -0.01, 0.0), vec3(0.0, 0.05, 0.0), 0.040, 0.044));
-        let c = p - vec3(0.0, 0.085, -0.008);
-        let bone = ell(c, Vec3::ZERO, vec3(0.068, 0.086, 0.080)) - 0.010 * (1.0 - c.x.abs() / 0.014).max(0.0);
-        // il mento a punta
-        let jaw = cap(c, vec3(0.0, -0.03, -0.035), vec3(0.0, -0.085, -0.062), 0.044, 0.012);
-        let slit = both(c.x.abs() - 0.044, (c.y - 0.006).abs() - 0.010).min(both(c.x.abs() - 0.008, (c.y + 0.020).abs() - 0.050)).max(c.z + 0.03);
-        o = add(o, mat::FIRE, ell(c, vec3(0.0, -0.01, -0.012), vec3(0.052, 0.060, 0.064)));
-        o = add(o, mat::PLATE, bone.min(jaw).max(-slit));
-        o = add(o, mat::BRASS, both((bone).abs() - 0.008, (c.y - 0.040).abs() - 0.008));
-        // l'aureola
-        let q = p - vec3(0.0, 0.135, 0.075);
+    part(vec3(-0.15, -0.08, -0.20), vec3(0.15, 0.27, 0.08), |p| {
+        let mut o = add((0, 9.0), mat::MUSCLE, cap(p, vec3(0.0, 0.0, 0.03), vec3(0.0, 0.03, -0.03), 0.062, 0.050));
+        o = add(o, mat::BONE, ell(p, vec3(0.0, 0.045, -0.050), vec3(0.064, 0.054, 0.078)));
+        o = add(o, mat::BONE, ell(p, vec3(0.0, 0.015, -0.115), vec3(0.046, 0.036, 0.052)));
+        for x in [-0.030f32, 0.030] {
+            o = add(o, mat::FIRE, ell(p, vec3(x, 0.044, -0.112), Vec3::splat(0.016)));
+        }
+        let q = p - vec3(0.0, 0.110, 0.030);
         let r = vec2(q.x, q.y).length();
-        o = add(o, mat::HALO, both((r - 0.108).abs() - 0.012, q.z.abs() - 0.010));
-        let a = ((q.y.atan2(q.x) / TAU * 12.0).fract() + 1.0).fract() - 0.5;
-        let ray = both((a * r * TAU / 12.0).abs() - 0.011 * (1.0 - (r - 0.118) / 0.045).clamp(0.0, 1.0), q.z.abs() - 0.007);
-        o = add(o, mat::BRASS, both(ray, both(r - 0.160, 0.112 - r)));
-        add(o, mat::BRASS, cap(p, vec3(0.0, 0.10, 0.05), vec3(0.0, 0.135, 0.075), 0.014, 0.012).max(-0.09 + r))
+        add(o, mat::HALO, both((r - 0.125).abs() - 0.012, q.z.abs() - 0.010))
     })
 }
-/// Uno spadone d'osso, la punta verso +y: una spina dorsale affilata con un filo di luce dentro.
-fn sword() -> Grid {
-    part(vec3(-0.12, -0.11, -0.03), vec3(0.12, 0.80, 0.03), |p| {
-        let mut o = add((0, 9.0), mat::HIDE, cap(p, vec3(0.0, -0.075, 0.0), vec3(0.0, 0.055, 0.0), 0.013, 0.013));
-        o = add(o, mat::BRASS, ell(p, vec3(0.0, -0.088, 0.0), vec3(0.021, 0.018, 0.021)));
-        o = add(o, mat::BRASS, cap(p, vec3(-0.095, 0.082, 0.0), vec3(0.0, 0.062, 0.0), 0.010, 0.017));
-        o = add(o, mat::BRASS, cap(p, vec3(0.095, 0.082, 0.0), vec3(0.0, 0.062, 0.0), 0.010, 0.017));
-        let y = p.y - 0.07;
-        // denti radi lungo il filo, più fitti verso la guardia
-        let tooth = ((y / 0.085).fract() - 0.35).abs() * 0.016;
-        let tip = ((0.72 - y) / 0.16).clamp(0.0, 1.0).sqrt();
-        let wide = (0.056 - tooth) * tip;
-        let thick = 0.018 * (1.0 - (p.x.abs() / wide.max(0.001)).min(1.0) * 0.85);
-        let blade = both(both(p.x.abs() - wide, p.z.abs() - thick), (y - 0.36).abs() - 0.36);
-        o = add(o, mat::PLATE, blade);
-        add(o, mat::FIRE, both(both(p.x.abs() - 0.008, p.z.abs() - 0.021), (y - 0.29).abs() - 0.25))
+fn jaw() -> Grid {
+    part(vec3(-0.09, -0.07, -0.15), vec3(0.09, 0.05, 0.04), |p| {
+        let q = vec3(p.x.abs(), p.y, p.z);
+        let o = add((0, 9.0), mat::BONE, cap(q, vec3(0.060, 0.0, 0.0), vec3(0.044, -0.020, -0.090), 0.012, 0.012));
+        add(o, mat::BONE, cap(q, vec3(0.044, -0.020, -0.090), vec3(0.0, -0.022, -0.120), 0.012, 0.012))
     })
 }
 /// I pezzi nell'ordine di `PARTS`.
 pub fn grids() -> &'static [Grid; PARTS] {
     static ALL: OnceLock<[Grid; PARTS]> = OnceLock::new();
     ALL.get_or_init(|| {
-        let [a, b, c, d, e, f, g] = std::thread::scope(|s| {
-            [shin, thigh, trunk, arm, hand, head, sword].map(|f| s.spawn(f)).map(|j| j.join().unwrap())
+        let [a, b, c, d, e, f, g, h] = std::thread::scope(|s| {
+            [shin, thigh, trunk, arm, claw, maul, head, jaw].map(|f| s.spawn(f)).map(|j| j.join().unwrap())
         });
-        [a.clone(), a, b.clone(), b, c, d.clone(), d, e.clone(), e, f, g]
+        // le braccia sono diverse, le gambe no
+        let left = arm();
+        [a.clone(), a, b.clone(), b, c, d, left, e, f, g, h]
     })
 }
 
@@ -311,30 +272,18 @@ fn bend(a: Vec3, b: Vec3, (l, m): (f32, f32), pole: Vec3) -> (Vec3, Vec3) {
     let out = (pole - d * pole.dot(d)).normalize_or(Vec3::X);
     (a + d * x + out * (l * l - x * x).max(0.0).sqrt(), a + d * far)
 }
-/// Dove sta la mano della spada, e dove punta la lama, a `u` del colpo.
-fn guard(blow: Option<(Kind, f32)>, sway: f32) -> (Vec3, Vec3, f32, f32) {
-    // a riposo lo spadone sta in spalla
-    let rest = (vec3(0.200, 0.600 + 0.010 * sway, -0.130), vec3(0.10, 0.62, 0.62).normalize());
-    let Some((kind, u)) = blow else { return (rest.0, rest.1, 0.0, 0.0) };
+/// Quanto il colpo è entrato in posa (0..1), e a che angolo sono le braccia: di lato 0 è davanti e cresce verso
+/// destra, dall'alto 0 è sopra la testa e cresce in avanti.
+fn guard(kind: Kind, u: f32) -> (f32, f32) {
     // si carica piano, parte di scatto, finisce oltre e torna
     let go = ((u - 0.38) / 0.20).clamp(0.0, 1.0);
-    let go = go * go * (3.0 - 2.0 * go) + 0.10 * ease((u - 0.55) / 0.2);
+    let go = go * go * (3.0 - 2.0 * go) + 0.08 * ease((u - 0.55) / 0.2);
     let hold = ease(u / 0.30) * (1.0 - ease((u - 0.78) / 0.22));
-    let (hand, dir, twist, lean) = match kind {
-        Kind::Left | Kind::Right => {
-            let s = if kind == Kind::Left { 1.0 } else { -1.0 };
-            let a = s * (1.95 - 3.6 * go);
-            let low = -0.42 + 0.35 * (go * 2.0 - 1.0).abs();
-            let d = vec3(a.sin(), low, -a.cos()).normalize();
-            (vec3(0.06, 0.60, -0.08) + d * 0.22, d, -a * 0.42, 0.16)
-        }
-        Kind::Down => {
-            let a = -0.75 + 2.85 * go;
-            let d = vec3(0.10 - 0.10 * go, a.cos(), -a.sin()).normalize();
-            (vec3(0.06, 0.66, -0.10) + d * 0.20, d, 0.0, -0.18 + 0.75 * go)
-        }
-    };
-    (rest.0.lerp(hand, hold), (rest.1.lerp(dir, hold)).normalize_or(dir), twist * hold, lean * hold)
+    match kind {
+        Kind::Left => (hold, 1.95 - 3.6 * go),
+        Kind::Right => (hold, 3.6 * go - 1.95),
+        Kind::Down => (hold, -0.60 + 3.0 * go),
+    }
 }
 
 struct Stance {
@@ -351,11 +300,18 @@ fn pose(s: &Stance) -> [(Vec3, Quat); PARTS] {
     let mut all = [(Vec3::ZERO, Quat::IDENTITY); PARTS];
     let beat = s.stride;
     let sway = beat.sin() * s.pace;
-    let (hand, blade, twist, lean) = guard(s.blow, (beat * 2.0).sin() * s.pace);
+    let (hold, swing) = s.blow.map_or((0.0, 0.0), |(k, u)| guard(k, u));
+    let kind = s.blow.map(|b| b.0);
+    // di quanto il busto si gira e si china nel colpo
+    let (twist, lean) = match kind {
+        Some(Kind::Down) => (0.0, (-0.30 + 0.34 * (swing + 0.60)) * hold),
+        Some(_) => (-0.42 * swing * hold, 0.16 * hold),
+        None => (0.0, 0.0),
+    };
     let sunk = s.ground[0].min(s.ground[1]);
-    let bob = 0.014 * (beat * 2.0).cos() * s.pace - 0.03 * s.pace;
-    let hips = vec3(0.012 * sway, 0.455 + bob + sunk - 0.20 * s.low - 0.10 * lean.max(0.0), 0.03 * lean.max(0.0));
-    let turn = Quat::from_rotation_y(twist * 0.35 + 0.10 * sway);
+    let bob = 0.018 * (beat * 2.0).cos() * s.pace - 0.012 * s.pace;
+    let hips = vec3(0.026 * sway, 0.340 + bob + sunk - 0.17 * s.low - 0.11 * lean.max(0.0), 0.04 * lean.max(0.0));
+    let turn = Quat::from_rotation_y(twist * 0.35 + 0.14 * sway);
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let x = (beat / TAU + if k == 0 { 0.0 } else { 0.5 }).rem_euclid(1.0);
         // sei decimi del passo il piede sta fermo a terra, poi va avanti sollevato
@@ -365,47 +321,59 @@ fn pose(s: &Stance) -> [(Vec3, Quat); PARTS] {
             let u = (x - 0.6) / 0.4;
             (1.0 - 2.0 * ease(u), (u * PI).sin())
         };
-        let plant = if s.blow.is_some() { 0.10 * side } else { 0.0 };
+        let plant = if s.blow.is_some() { 0.10 * side } else { 0.03 * side };
         let ball = vec3(
-            side * (HIP + 0.025 + 0.02 * s.low),
-            ANKLE + s.ground[k] + up * 0.085 * s.pace,
-            z * 0.17 * s.pace + plant * (1.0 - s.pace) - 0.02 + if side < 0.0 { -0.10 * s.low } else { 0.10 * s.low },
+            side * (HIP + 0.045 + 0.02 * s.low),
+            ANKLE + s.ground[k] + up * 0.080 * s.pace,
+            z * 0.17 * s.pace + plant * (1.0 - s.pace) - 0.01 + 0.08 * side * s.low,
         );
         let hip = hips + turn * vec3(side * HIP, 0.0, 0.0);
-        let (knee, ankle) = bend(hip, ball, (THIGH, SHIN), vec3(side * 0.25, 0.0, -1.0));
+        let (knee, ankle) = bend(hip, ball, (THIGH, SHIN), vec3(side * 0.45, 0.0, -1.0));
         all[THIGHS + k] = (hip, along(knee - hip, Vec3::NEG_Z));
-        all[SHINS + k] = (knee, along(ankle - knee, Vec3::NEG_Z));
+        all[SHINS + k] = (knee, along(ankle - knee, vec3(side * 0.25, 0.0, -1.0)));
     }
-    let tilt = 0.10 * s.pace + 0.45 * s.low + lean;
-    let chest = Quat::from_rotation_y(twist - 0.12 * sway) * Quat::from_rotation_x(-tilt) * Quat::from_rotation_z(0.03 * sway);
+    let tilt = 0.06 + 0.12 * s.pace + 0.55 * s.low + lean;
+    // dondola pesante, da una gamba all'altra
+    let chest = Quat::from_rotation_y(twist - 0.14 * sway) * Quat::from_rotation_x(-tilt) * Quat::from_rotation_z(0.075 * sway);
     all[TRUNK] = (hips, chest);
-    let level = Quat::from_rotation_y(twist * 0.3);
-    all[HEAD] = (hips + chest * NECK, level * Quat::from_rotation_x(-tilt * 0.35));
-    // la mano segue il busto quando si china
-    let down = hips - Vec3::Y * 0.455;
-    let grip = hand + down;
-    let left = {
-        let swing = vec3(-0.235, 0.43, -0.05 - 0.10 * sway);
-        let open = vec3(-0.27, 0.60, 0.10);
-        swing.lerp(open, if s.blow.is_some() { 1.0 } else { 0.0 }) + down
-    };
-    for (k, (side, to)) in [(1.0f32, grip), (-1.0, left)].into_iter().enumerate() {
+    let face = Quat::from_rotation_y(twist * 0.3) * Quat::from_rotation_x(-tilt * 0.30) * Quat::from_rotation_z(-0.04 * sway);
+    let neck = hips + chest * NECK;
+    all[HEAD] = (neck, face);
+    // spalanca la bocca mentre mena, e quando si alza
+    let open = 0.16 + 0.05 * (beat * 2.0).sin() * s.pace + 0.42 * hold + 0.35 * (s.low * PI).sin().max(0.0);
+    all[JAW] = (neck + face * HINGE, face * Quat::from_rotation_x(-open));
+    let down = hips - Vec3::Y * 0.340;
+    for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let from = hips + chest * (SHOULDER * vec3(side, 1.0, 1.0));
-        let pole = vec3(side * 0.8, -0.7, 0.55);
-        let (elbow, fist) = bend(from, to, (ARM, ARM + 0.012), pole);
+        // a riposo le braccia pendono fin quasi a terra, e nel passo vanno al contrario delle gambe
+        let rest = vec3(side * 0.330, 0.275 + 0.015 * sway * side, -0.120 + 0.130 * sway * side) + down;
+        let (to, front, much) = match kind {
+            Some(Kind::Down) => {
+                let d = vec3(0.0, swing.cos(), -swing.sin());
+                (vec3(side * 0.110, 0.640, -0.080) + down + d * 0.46, Vec3::X * -side, hold)
+            }
+            Some(q) if (q == Kind::Left) == (k == 0) => {
+                let low = -0.42 + 0.30 * (swing / 1.8).abs().min(1.0);
+                let d = vec3(swing.sin(), low, -swing.cos()).normalize();
+                (vec3(0.0, 0.640, -0.060) + down + d * 0.50, Vec3::Y, hold)
+            }
+            // l'altro braccio si allarga dietro a fare da contrappeso
+            Some(_) => (vec3(side * 0.40, 0.42, 0.14) + down, Vec3::NEG_Z, hold),
+            None => (rest, Vec3::NEG_Z, 0.0),
+        };
+        let to = rest.lerp(to, much);
+        let pole = vec3(side * 0.9, -0.1 + 0.5 * much, 0.65);
+        let (elbow, wrist) = bend(from, to, (ARM, FORE), pole);
         all[ARMS + k] = (from, along(elbow - from, Vec3::NEG_Z));
-        // il dorso della mano guarda da dove viene la lama
-        let face = if k == 0 { blade } else { Vec3::NEG_Z };
-        all[HANDS + k] = (elbow, along(fist - elbow, face));
-        if k == 0 {
-            let y = blade;
-            let x = y.cross(Vec3::Y).cross(y).normalize_or(Vec3::X);
-            // il filo della lama va nel verso del colpo
-            let edge = if matches!(s.blow, Some((Kind::Down, _)) | None) { x } else { x.cross(y) };
-            all[SWORD] = (fist, Quat::from_mat3(&Mat3::from_cols(edge, y, edge.cross(y))));
-        }
+        all[HANDS + k] = (elbow, along(wrist - elbow, Vec3::NEG_Z.lerp(front, much)));
     }
     all
+}
+
+/// I pezzi in una posa scelta: `beat` è il passo, `blow` che colpo (0 da destra, 1 da sinistra, 2 dall'alto) e a che punto.
+pub fn still(beat: f32, pace: f32, blow: Option<(usize, f32)>) -> Vec<(Vec3, Quat)> {
+    let blow = blow.map(|(k, u)| ([Kind::Left, Kind::Right, Kind::Down][k], u));
+    pose(&Stance { stride: beat, pace, blow, low: 0.0, ground: [0.0; 2] }).to_vec()
 }
 
 // ------------------------------------------------------------------ nel mondo
@@ -675,7 +643,7 @@ impl World {
         }
         s.pos += s.vel * DT;
         // i muri lo fermano, e lui li butta giù
-        let r = 0.17 * s.h;
+        let r = 0.20 * s.h;
         match self.props.probe(s.pos, r, 0.22 * s.h, 0.9 * s.h) {
             Some((push, _)) => {
                 s.stuck += DT;

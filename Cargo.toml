@@ -12,6 +12,8 @@ bevy = { version = "=0.20.1", default-features = false, features = [
   "3d_bevy_render", "ui_api", "ui_bevy_render", "bevy_audio", "wav",
 ] }
 rapier3d = "=0.36.1"
+# Per le superfici già scolpite in assets/reliquie.bin. È già dentro Bevy: non aggiunge niente da scaricare.
+miniz_oxide = "0.8.9"
 
 [profile.dev]
 opt-level = 1
