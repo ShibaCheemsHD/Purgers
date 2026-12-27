@@ -494,9 +494,9 @@ fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
             all.push(at(Cue::Groan, p, 1.0).speed(0.35));
         }
         Sign::Slam { at: p, .. } => {
-            all.push(here(Cue::Boom, 1.3).speed(0.45));
-            all.push(at(Cue::Boom, p, 1.4).speed(0.75));
-            all.push(at(Cue::Collapse, p, 1.4).speed(0.6));
+            all.push(here(Cue::Boom, 0.7).speed(0.55));
+            all.push(at(Cue::Boom, p, 1.2).speed(0.85));
+            all.push(at(Cue::Collapse, p, 1.2).speed(0.75).wait(0.1));
             all.push(at(Cue::Slam, p, 1.2).speed(0.5));
         }
         Sign::Lift { at: p } => {
@@ -513,10 +513,11 @@ fn star(s: &crate::sim::star::Sign, all: &mut Vec<Say>) {
             all.push(at(Cue::Groan, p, 1.0).speed(0.25).wait(CALL - FALL - 0.6));
         }
         Sign::Slam { at: p, .. } => {
-            all.push(here(Cue::Boom, 1.6).speed(0.34));
-            all.push(at(Cue::Boom, p, 1.6).speed(0.6));
-            all.push(at(Cue::Collapse, p, 1.6).speed(0.5));
-            all.push(at(Cue::El(Element::Light as u8, true), p, 1.2).speed(0.75).wait(0.08));
+            // uno schianto secco e poi la coda che si spegne: se resta forte per tre secondi diventa solo un ronzio di bassi
+            all.push(here(Cue::Boom, 0.75).speed(0.5));
+            all.push(at(Cue::Boom, p, 1.4).speed(0.85));
+            all.push(at(Cue::Collapse, p, 1.2).speed(0.75).wait(0.12));
+            all.push(here(Cue::El(Element::Light as u8, true), 1.0).speed(0.75).wait(0.35));
         }
     }
 }
