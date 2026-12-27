@@ -76,6 +76,9 @@ pub struct Surface {
     #[texture(106)]
     #[sampler(107)]
     pub wake: Handle<Image>,
+    /// Le trame del terreno (vedi `ground.rs`): due strati ciascuna.
+    #[texture(108, dimension = "2d_array")]
+    pub floor: Handle<Image>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -352,6 +355,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             dents: default(),
             paint: None,
             wake: images.add(super::wake::blank()),
+            floor: images.add(floor()),
         },
     }
 }
@@ -599,6 +603,21 @@ fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
             (0.55 * step(0.0, 0.25, e) + 0.2 * (1.0 - a.min(1.0)) + 0.25 * fbm(p, 6, 5, 133), fbm(p, 4, 5, 134))
         }
     }
+}
+
+/// Le trame del terreno in una sola immagine a strati.
+fn floor() -> Image {
+    use super::ground::{LAYERS, bake};
+    const N: usize = 1024;
+    let all: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..LAYERS).map(|l| s.spawn(move || bake(l, N))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: LAYERS as u32 * 2 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, super::mesh::usage());
+    img.texture_descriptor.mip_level_count = all[0].1;
+    img.data = Some(all.into_iter().flat_map(|l| l.0).flatten().collect());
+    img
 }
 
 /// Per ogni trama: inclinazione in x e y, altezza, tinta. Con le copie rimpicciolite per la distanza.

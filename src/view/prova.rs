@@ -226,6 +226,24 @@ fn casts() -> (Element, Vec<Piece>, Option<Plague>) {
     all[nest() % all.len()].clone()
 }
 
+/// Un posto sgombro di piante in mezzo al terreno `m`, e da che parte guardarlo: contro il sole ma di lato.
+fn plain(sim: &Sim, m: u8, sun: Vec3) -> (Vec3, Vec3) {
+    use crate::sim::soil::{GRAIN, HALF, PATCHES};
+    let clear = |i: usize, r: i32| {
+        let (x, z) = ((i % PATCHES) as i32, (i / PATCHES) as i32);
+        (-r..=r).step_by(2).all(|a| {
+            (-r..=r).step_by(2).all(|b| {
+                let (x, z) = (x + a, z + b);
+                let j = (x + z * PATCHES as i32) as usize;
+                sim.soil.paint.get(j).is_some_and(|p| p[0] == m) && sim.meadow.cells.get(j).is_none_or(|c| *c == 0)
+            })
+        })
+    };
+    let all: Vec<usize> = (0..sim.soil.paint.len()).step_by(97).filter(|i| sim.soil.paint[*i][0] == m).collect();
+    let i = [14, 8, 4, 2, 0].iter().find_map(|r| all.iter().skip(all.len() / 3).find(|i| clear(**i, *r))).copied().unwrap_or(0);
+    let at = vec2((i % PATCHES) as f32, (i / PATCHES) as f32) * GRAIN - HALF;
+    (sim.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(0.9) * sun.with_y(0.0).normalize())
+}
 /// Inquadrature della scena `nidi`: nido, stanza (o soglia, o dall'alto), angolo da cui si guarda.
 fn spots() -> Vec<(usize, Spot, f32)> {
     let rooms = [(0, 7), (1, 4), (2, 3)];
@@ -1243,6 +1261,21 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 // un'orda che arriva dalla nebbia: serve a vedere da quanto lontano si legge
                 8 => (on(v, zone.land) + mother.cross(Vec3::Y) * 22.0, 2.4, to.with_y(0.0).normalize().with_y(0.10)),
                 _ => (on(v, zone.lift) - to.with_y(0.0) * 16.0, 2.6, to.with_y(0.0).cross(Vec3::Y).with_y(0.05)),
+            };
+            // con `--suolo`, ogni terreno della zona due volte: come lo vede chi gioca, e a un passo
+            let soils = std::env::args().any(|a| a == "--suolo");
+            let (at, up, dir) = if soils && f > 300 {
+                let kinds: Vec<u8> = [mat::COBBLE, mat::GRASS, mat::TRACK, mat::PLOW, mat::LITTER, 0]
+                    .into_iter()
+                    .filter(|m| v.sim.soil.paint.iter().filter(|p| p[0] == *m).count() > 900)
+                    .collect();
+                let (at, flat) = plain(&v.sim, kinds[k / 2 % kinds.len()], to);
+                if f % 12 == 1 {
+                    println!("SUOLO {} in {at} fra {kinds:?}", kinds[k / 2 % kinds.len()]);
+                }
+                if k % 2 == 0 { (at, 2.3, flat.with_y(-0.32)) } else { (at, 1.5, flat.with_y(-1.1)) }
+            } else {
+                (at, up, dir)
             };
             v.sim.players[0].hp = 100.0;
             if nest() == 8 && f == 300 {
