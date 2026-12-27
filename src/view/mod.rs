@@ -177,6 +177,8 @@ pub struct Look {
     pub muzzle: Option<Vec3>,
     /// Quanto il corpo incassa: chi guarda scende un poco con lui.
     pub sink: f32,
+    /// Sul Carro di fuoco si guarda da più lontano, 0..1.
+    ride: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
@@ -289,6 +291,7 @@ impl Plugin for ViewPlugin {
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
             muzzle: None,
             sink: 0.0,
+            ride: 0.0,
             fixed: None,
             orda: None,
             orda_way: None,
@@ -641,14 +644,18 @@ fn camera(
     look.fov_kick *= (-12.0 * dt).exp();
     look.trauma = (look.trauma - 1.7 * dt).max(0.0);
 
+    // comincia ad allontanarsi appena lo si chiama, e torna quando se ne va
+    let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
+    look.ride += (ride as i32 as f32 - look.ride) * (1.0 - (-dt * if ride { 7.0 } else { 3.5 }).exp());
+
     let p = &view.sim.players[0];
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
-    let shoulder = eye + rot * vec3(0.98, 0.24, 0.0) * (1.0 - t);
+    let shoulder = eye + rot * vec3(0.98, 0.24 + 0.9 * look.ride, 0.0) * (1.0 - t);
     let back = rot * Vec3::Z;
-    let mut dist = 2.9 * (1.0 - t);
-    let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
+    let mut dist = (2.9 + 4.4 * look.ride) * (1.0 - t);
+    let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400 && look.ride < 0.1);
     // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
     let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
     for w in walls.chain(big) {

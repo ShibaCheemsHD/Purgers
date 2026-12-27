@@ -166,7 +166,9 @@ impl World {
     }
     /// Mette cassa e ruote al loro posto, `up` metri sopra la terra.
     fn roll_on(&self, c: &mut Chariot, up: f32) {
-        let on = |s: f32| self.soil.on(c.from + c.dir * s);
+        // arriva da destra curvando: dritto da dietro passerebbe in faccia a chi guarda
+        let side = c.dir.cross(Vec3::Y);
+        let on = |s: f32| self.soil.on(c.from + c.dir * s + side * 7.0 * ((-s - 1.6).max(0.0) / RUN).powi(2));
         let (nose, tail) = (on(c.far + 1.6), on(c.far - 1.6));
         let lift = if c.phase == Phase::Away { 0.85 * (c.t / AWAY).min(1.0) } else { 0.0 };
         let z = -((nose - tail).normalize_or(c.dir) + Vec3::Y * lift).normalize_or(c.dir);

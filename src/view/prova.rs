@@ -1578,7 +1578,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     _ => v.sim.call_hand(0, to),
                 };
             }
-            target = if organ { on(&v, 0.0, 24.0) } else { on(&v, 0.0, 38.0) + Vec3::Y * 1.5 };
+            let ahead = if s.name == "carro" { 110.0 } else { 38.0 };
+            target = if organ { on(&v, 0.0, 24.0) } else { on(&v, 0.0, ahead) + Vec3::Y * 1.5 };
             arm = Arm::Boiler;
             fire = (60..if star { 320 } else { 150 }).contains(&f);
             if beside {
