@@ -119,7 +119,7 @@ pub struct Kit {
     pub(super) held: f32,
     /// Il destro era già premuto, e per quanto vale ancora la pressione.
     right: bool,
-    eager: f32,
+    pub(super) eager: f32,
     /// Da che lato è partito l'ultimo colpo.
     side: f32,
     /// Fiato, 0..1: corsa, colpo d'ala e carica. Secondi dall'ultimo sforzo, e se si è rimasti a secco.
@@ -407,7 +407,10 @@ impl World {
         // una pressione a colpo quasi finito vale per il prossimo; prima no, o la lama andrebbe avanti da sola
         k.tap |= inp.fire && k.held <= 0.0 && k.swing.as_ref().is_none_or(|s| s.t > BLOW.edge.1);
         k.held = if inp.fire { k.held + DT } else { 0.0 };
-        k.eager -= DT;
+        // in aria la pressione aspetta: si parte appena si tocca terra
+        if p.grounded {
+            k.eager -= DT;
+        }
         if !std::mem::replace(&mut k.right, inp.heavy) && inp.heavy {
             k.eager = EAGER;
         }

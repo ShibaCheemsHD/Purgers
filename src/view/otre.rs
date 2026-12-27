@@ -11,11 +11,20 @@ const FAR: f32 = 60.0;
 
 #[derive(Component)]
 pub struct Lamp(usize);
-/// L'alone attorno e la coda dietro, che la foschia non nasconde.
+/// Le luci che la foschia non nasconde.
 #[derive(Component)]
 pub struct Glow {
     of: usize,
-    tail: bool,
+    what: Part,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// L'alone attorno.
+    Halo,
+    /// La brace dentro la vescica: contro il cielo nero è lei che si vede.
+    Core,
+    /// La scia di chi vola via o cade.
+    Tail,
 }
 
 pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: ResMut<Assets<Beam>>) {
@@ -23,9 +32,9 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut beams: Res
     let tail = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(28).without_caps());
     for of in 0..LAMPS {
         cmd.spawn((Lamp(of), PointLight { intensity: 0.0, range: 1.0, ..default() }, Transform::default()));
-        for (mesh, is_tail) in [(&ball, false), (&tail, true)] {
+        for (mesh, what) in [(&ball, Part::Halo), (&ball, Part::Core), (&tail, Part::Tail)] {
             cmd.spawn((
-                Glow { of, tail: is_tail },
+                Glow { of, what },
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(beams.add(Beam { color: Vec4::ZERO })),
                 NotShadowCaster,
@@ -55,7 +64,9 @@ pub fn update(
     // quanto splende: un lume da sgonfio, che batte sempre più in fretta mentre si gonfia
     let power = |o: &Otre| {
         let beat = 0.5 + 0.5 * (sim.time * (3.0 + 22.0 * o.full) + o.id as f32).sin();
-        0.10 + o.full * (0.75 + 0.25 * beat) + if o.awake() { 0.10 * beat } else { 0.0 }
+        // in cerchio è alto e contro il buio: deve leggersi già lì, non solo quando si gonfia
+        let up = if o.awake() { (0.50 + 0.20 * beat) * (1.0 - o.full) } else { 0.0 };
+        0.10 + o.full * (0.75 + 0.25 * beat) + up
     };
     let hue = |o: &Otre| if o.live { vec3(1.0, 0.16, 0.08) } else { vec3(1.0, 0.36, 0.12) };
     for (lamp, mut t, mut l) in &mut lamps {
@@ -64,7 +75,12 @@ pub fn update(
             continue;
         };
         let (k, c) = (power(o), hue(o));
-        t.translation = at(o) - Vec3::Y * 0.9;
+        // da bomba la luce sta a terra, dove cadrà: chi gioca non guarda il cielo
+        t.translation = match o.act {
+            Act::Dive(to) => to + Vec3::Y * 1.2,
+            Act::Swell if o.live => me + Vec3::Y * 1.9,
+            _ => at(o) - Vec3::Y * 1.3,
+        };
         (l.color, l.intensity, l.range) = (Color::srgb(c.x, c.y + 0.12, c.z), 900_000.0 * k, 9.0 + 26.0 * o.full);
     }
     for (g, mut t, mut v, m) in &mut glows {
@@ -73,21 +89,31 @@ pub fn update(
             continue;
         };
         let fast = matches!(o.act, Act::Flee(_) | Act::Dive(_));
-        *v = if g.tail && !fast { Visibility::Hidden } else { Visibility::Inherited };
+        let off = match g.what {
+            Part::Halo => false,
+            Part::Core => !o.awake(),
+            Part::Tail => !fast,
+        };
+        *v = if off { Visibility::Hidden } else { Visibility::Inherited };
         let k = power(o);
         // da lontano l'alone cresce, se no diventa un puntino
-        let far = 1.0 + (o.pos.distance(me) / 40.0).min(3.0) * o.full;
-        if g.tail {
+        let far = 1.0 + (o.pos.distance(me) / 40.0).min(3.0) * if o.awake() { o.full.max(0.4) } else { 0.0 };
+        if g.what == Part::Tail {
             let back = (-o.vel).normalize_or(Vec3::Y);
             let long = 0.36 * o.vel.length() * far.sqrt();
             *t = Transform::from_translation(at(o) + back * long * 0.5)
-                .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, back))
+                .with_rotation(Quat::from_rotation_arc(Vec3::Y, back))
                 .with_scale(vec3(0.30 * far, long, 0.30 * far));
         } else {
-            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat((1.3 + 2.4 * o.full) * far));
+            let wide = if g.what == Part::Core { o.girth() * (1.5 + 0.5 * k) } else { 1.3 + 2.4 * o.full };
+            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat(wide * far));
         }
         if let Some(mut b) = beams.get_mut(&m.0) {
-            b.color = if g.tail { (hue(o) * k * 1.3).extend(0.0) } else { (hue(o) * k * 0.5).extend(4.0) };
+            b.color = match g.what {
+                Part::Tail => (hue(o) * k * 1.3).extend(0.0),
+                Part::Halo => (hue(o) * k * 0.5).extend(4.0),
+                Part::Core => (hue(o) * (0.4 + 1.3 * k)).extend(2.0),
+            };
         }
     }
 }

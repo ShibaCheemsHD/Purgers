@@ -422,7 +422,7 @@ fn surface(
 
 /// Verso e spessore del pezzo (metri) chiusi in un numero solo, da riaprire in `ink.wesl`:
 /// ottaedro spianato, 9 bit per lato, e 6 bit di spessore.
-fn pack(n: Vec3, thick: f32) -> f32 {
+pub fn pack(n: Vec3, thick: f32) -> f32 {
     let p = n / (n.x.abs() + n.y.abs() + n.z.abs());
     let e = if p.z < 0.0 {
         vec2((1.0 - p.y.abs()) * p.x.signum(), (1.0 - p.x.abs()) * p.y.signum())
@@ -1125,16 +1125,16 @@ fn pressed(mut m: Mesh) -> Mesh {
 }
 
 #[derive(Default)]
-struct Buf {
-    pos: Vec<[f32; 3]>,
+pub struct Buf {
+    pub pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
     /// I tre materiali e la pienezza attorno.
     col: Vec<[f32; 4]>,
     /// Peso del secondo e del terzo materiale.
     uv: Vec<[f32; 2]>,
     /// x quanto è rotto, y verso in cui si gonfia il tratto nero.
-    torn: Vec<[f32; 2]>,
-    idx: Vec<u32>,
+    pub torn: Vec<[f32; 2]>,
+    pub idx: Vec<u32>,
 }
 impl Buf {
     /// Vertice di vetro: qui il colore è un colore vero.
@@ -1153,7 +1153,7 @@ impl Buf {
         self.uv.push([0.0; 2]);
         self.torn.push([0.0; 2]);
     }
-    fn vertex(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, torn: f32) {
+    pub fn vertex(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, torn: f32) {
         self.pos.push(p.to_array());
         self.nor.push(n.to_array());
         let [a, b, c] = m.map(id);
@@ -1167,7 +1167,7 @@ impl Buf {
         let [a, b, c, _] = self.col[i];
         [a, b, c] == m.map(id) && Vec3::from(self.nor[i]).dot(n) > 0.9995
     }
-    fn mesh(self) -> Option<Mesh> {
+    pub fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {
             Mesh::new(PrimitiveTopology::TriangleList, usage())
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
@@ -1402,19 +1402,29 @@ mod tests {
             );
         }
         w.blast(vec3(10.0, 1.0, -9.0), &mut Out::default());
+        // chi non è cambiato dal passo prima ha la stessa superficie: si guarda una volta sola
+        let mut seen: HashMap<u32, Vec<u8>> = default();
         for s in 0..6 {
-            for b in w.bodies() {
-                for m in [build(&b.grid, false), build(&b.grid, true)].into_iter().flatten() {
-                    for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
-                        for v in m.attribute(a).unwrap().as_float3().unwrap() {
-                            let v = Vec3::from(*v);
-                            let ok =
-                                v.is_finite() && (a.id != Mesh::ATTRIBUTE_NORMAL.id || (v.length() - 1.0).abs() < 0.01);
-                            assert!(ok, "passo {s}, pezzo {} ({:?}): {} {v}", b.id, b.grid.main(), a.name);
+            let new: Vec<_> = w.bodies().filter(|b| seen.get(&b.id).is_none_or(|c| c[..] != b.grid.cells[..])).collect();
+            new.iter().for_each(|b| _ = seen.insert(b.id, b.grid.cells.to_vec()));
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let look = || {
+                while let Some(b) = new.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    for m in [build(&b.grid, false), build(&b.grid, true)].into_iter().flatten() {
+                        for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                            for v in m.attribute(a).unwrap().as_float3().unwrap() {
+                                let v = Vec3::from(*v);
+                                let ok = v.is_finite()
+                                    && (a.id != Mesh::ATTRIBUTE_NORMAL.id || (v.length() - 1.0).abs() < 0.01);
+                                assert!(ok, "passo {s}, pezzo {} ({:?}): {} {v}", b.id, b.grid.main(), a.name);
+                            }
                         }
                     }
                 }
-            }
+            };
+            let t = std::time::Instant::now();
+            std::thread::scope(|s| (0..4).for_each(|_| _ = s.spawn(look)));
+            println!("passo {s}: {} superfici in {:.0} s", new.len(), t.elapsed().as_secs_f32());
             for _ in 0..30 {
                 w.step(&[Input::default()]);
             }

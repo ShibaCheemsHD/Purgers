@@ -53,6 +53,7 @@ pub mod mat {
     pub const GRIME: u8 = 46; // sozzura rappresa sulla tenuta
     pub const WASHED: u8 = 47; // pavimento appena pulito
     pub const BLISTER: u8 = 48; // membrana dell'otre: accesa da dentro
+    pub const PAINT: u8 = 49; // lamiera verniciata d'arancio
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -201,6 +202,8 @@ pub struct Grid {
     mint: bool,
     /// I cubetti tolti da quando qualcuno li conta: servono alla sagoma fisica delle strutture.
     lost: Option<Vec<u32>>,
+    /// Viene da una struttura, non da un nemico: la sua carne è viola, anche quando se ne stacca un pezzo.
+    pub lair: bool,
     pub count: usize,
     /// Cambia a ogni modifica: la grafica ricostruisce la mesh solo se serve.
     pub rev: u32,
@@ -236,6 +239,7 @@ impl Grid {
             form: None,
             mint: false,
             lost: None,
+            lair: false,
             count: 0,
             rev: 1,
             soot: 0,
@@ -901,6 +905,7 @@ impl Grid {
             fire: vec![],
             form: None,
             lost: None,
+            lair: false,
             origin: self.origin,
             home: self.home,
             dims: self.dims,
@@ -1067,6 +1072,7 @@ impl Grid {
             fire: vec![],
             mint: false,
             lost: None,
+            lair: self.lair,
             count: 0,
             rev: 1,
             soot: 0,

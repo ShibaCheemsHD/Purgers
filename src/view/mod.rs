@@ -8,6 +8,7 @@ mod day;
 mod dent;
 mod flow;
 mod forge;
+mod furnish;
 mod fx;
 mod hud;
 mod human;
@@ -31,6 +32,7 @@ mod sheet;
 mod skin;
 mod sound;
 mod spring;
+mod smith;
 mod style;
 mod suit;
 mod supply;
@@ -99,6 +101,8 @@ struct Shown {
     judged: (Vec3, Vec3, f32),
     /// È una statua di sale?
     salt: bool,
+    /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
+    lair: bool,
     /// È un nemico in piedi.
     foe: bool,
 }
@@ -137,9 +141,9 @@ pub fn lit() -> RenderLayers {
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
-/// diventato di sale: la stessa superficie, tutta bianca.
+/// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -363,7 +367,7 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin), dull.add(StandardMaterial::default()));
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin));
     let cam = cmd
         .spawn((
             Cam,
@@ -712,8 +716,10 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
+    // nel deposito i cubetti servono solo agli urti: si vede `furnish`
+    let depot = view.sim.fence.is_some();
     let foes = view.sim.beasts().count();
-    for (n, b) in view.sim.bodies().chain(&warm).enumerate() {
+    for (n, b) in view.sim.bodies().filter(|_| !depot).chain(&warm).enumerate() {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
@@ -727,12 +733,13 @@ fn sync(
             parts: default(),
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
             salt: false,
+            lair: b.grid.lair,
             foe: false,
         });
         s.foe = n < foes;
         if s.salt != b.salt {
             s.salt = b.salt;
-            let skin = if b.salt { &mats.2 } else { &mats.0 };
+            let skin = if b.salt { &mats.2 } else if s.lair { &mats.4 } else { &mats.0 };
             for (_, p) in s.parts.iter().filter(|p| !p.0.1) {
                 cmd.entity(p.e).insert(MeshMaterial3d(skin.clone()));
             }
@@ -765,7 +772,7 @@ fn sync(
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
-    fresh.extend(mesh::refresh(view.sim.bodies().chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    fresh.extend(mesh::refresh(view.sim.bodies().filter(|_| !depot).chain(&warm), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
@@ -807,7 +814,7 @@ fn sync(
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {
-                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else { mats.0.clone() }));
+                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else if s.lair { mats.4.clone() } else { mats.0.clone() }));
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;

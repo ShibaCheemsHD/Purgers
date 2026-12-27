@@ -1,6 +1,6 @@
 //! L'otre: una vescica di carne che galleggia sopra i gruppi più grossi. Quando si accorge di chi gioca gli ronza
-//! attorno in cerchi sempre più stretti, si gonfia, fa luce e schizza verso il nido più vicino: se ci arriva, da lì parte
-//! un'orda. Se non c'è più un nido da avvisare, si butta addosso a chi gioca e scoppia.
+//! attorno alto nel cielo, in cerchi sempre più stretti, si gonfia, fa luce e schizza verso il nido più vicino: se ci
+//! arriva, da lì parte un'orda. Se non c'è più un nido da avvisare, cade in picchiata su chi gioca e scoppia.
 
 use super::flayed::{damp, flat, strands};
 use super::gait::{dice, drift};
@@ -13,9 +13,9 @@ use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
-/// Quanto è grande rispetto alle misure con cui è disegnato: deve leggersi a venti metri.
-const BIG: f32 = 1.6;
-const VOX: f32 = model::VOX * 0.65;
+/// Quanto è grande rispetto alle misure con cui è disegnato: deve leggersi a trenta metri, contro il cielo.
+const BIG: f32 = 2.5;
+const VOX: f32 = model::VOX;
 /// Attivi insieme oltre i quali gli altri restano a galleggiare.
 pub const BUSY: usize = 2;
 /// L'orda che parte dal nido: scorticati e pulci. E i nemici svegli oltre i quali se ne tagliano.
@@ -25,16 +25,23 @@ pub const FULL: usize = 100;
 const SIGHT: f32 = 24.0;
 const NEAR: f32 = 15.0;
 /// I cerchi, dal più largo al più stretto, e quanto di ognuno percorre, in giri.
-const RINGS: [f32; 4] = [11.0, 8.0, 5.6, 3.8];
-const TURNS: f32 = 0.72;
+const RINGS: [f32; 4] = [25.0, 20.0, 15.5, 11.5];
+const TURNS: f32 = 0.60;
+/// Quanto sta in alto mentre gira. Sotto un soffitto gira basso e stretto.
+const SKY: f32 = 15.0;
+const LOW: f32 = 2.2;
 /// Metri al secondo: in cerchio, verso il nido, in picchiata.
-const BUZZ: f32 = 7.5;
-const FLY: f32 = 17.0;
-const DIVE: f32 = 19.0;
+const BUZZ: f32 = 13.5;
+const FLY: f32 = 13.0;
+const DIVE: f32 = 40.0;
+/// In cima si rovescia a testa in giù: il bersaglio è già scelto, e chi guarda ha il tempo di spostarsi.
+const TIP: f32 = 0.30;
+/// Un colpo che non lo scoppia lo ferma a mezz'aria per tanto così.
+const DAZE: f32 = 0.45;
 /// Quanto ci mette a gonfiarsi: in quel tempo è quasi fermo, e si vede da lontano.
 pub const SWELL: f32 = 1.7;
 /// Quanto sale prima di puntare il nido.
-const HIGH: f32 = 15.0;
+const HIGH: f32 = 21.0;
 /// Lo scoppio addosso a chi gioca: raggio, danno al centro.
 const BURST: (f32, f32) = (3.6, 48.0);
 /// L'orda non compare mai più vicina di così a chi gioca.
@@ -187,10 +194,16 @@ pub struct Otre {
     pub alive: bool,
     /// Scoppiando fa danno: se era già gonfio per buttarsi addosso a qualcuno.
     pub live: bool,
+    /// Secondi per cui resta bagnato: vola più piano.
+    pub wet: f32,
     pub mode: Mode,
     home: Vec3,
     way: f32,
     seed: f32,
+    /// Quanto cielo ha sopra chi gioca: 1 all'aperto, 0 sotto un soffitto.
+    sky: f32,
+    /// Colpito mentre scappa: per quanto resta fermo.
+    daze: f32,
 }
 impl Otre {
     fn new(pos: Vec3, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Otre {
@@ -213,10 +226,13 @@ impl Otre {
             pool: 1.0,
             alive: true,
             live: false,
+            wet: 0.0,
             mode,
             home: pos,
             way: if rng.f() < 0.5 { -1.0 } else { 1.0 },
             seed: rng.f() * 50.0,
+            sky: 1.0,
+            daze: 0.0,
         };
         o.place(1.0);
         o.bodies_mut().for_each(|b| b.prev = b.pose);
@@ -246,7 +262,9 @@ impl Otre {
         let c = self.center();
         let along = (c - o).dot(d);
         let miss = (o + d * along.max(0.0)).distance(c);
-        if miss > 1.4 || along < 0.0 {
+        // in fuga è una luce lontana: chi mira alla luce la prende, a qualunque distanza
+        let ease = if matches!(self.act, Act::Flee(_)) { 0.012 * along } else { 0.0 };
+        if miss > 1.4 + ease || along < 0.0 {
             return None;
         }
         let b = self.sack.as_ref()?;
@@ -254,7 +272,7 @@ impl Otre {
             return Some((h.t, b.pose.rotation * h.normal, b.grid.get(h.cell)));
         }
         // è piccolo e non sta mai fermo: un colpo che lo sfiora vale come preso
-        (miss < self.girth() + 0.12 && along < max).then_some((along, -d, mat::MUSCLE))
+        (miss < self.girth() + 0.12 + ease && along < max).then_some((along, -d, mat::MUSCLE))
     }
 
     pub fn damage(&mut self, dir: Vec3, shot: &Shot, rng: &mut Rng, out: &mut Out) {
@@ -270,6 +288,7 @@ impl Otre {
         if self.pool <= 0.0 {
             self.die(dir, force, rng, out);
         } else {
+            self.daze = DAZE;
             out.ev.push(Ev::Sound(Snd::Flesh, self.pos, 0.6));
         }
     }
@@ -308,6 +327,14 @@ impl Otre {
             + vec3((t * 41.0).sin(), 0.0, (t * 37.0).cos()) * shake
             + vec3(drift(t * 0.7, self.seed), 0.0, drift(t * 0.6, self.seed + 9.0)) * 0.10)
             .normalize();
+        // chi scappa si allunga nella corsa, chi cade in picchiata va giù di testa
+        let ahead = self.vel.normalize_or(up);
+        let up = match self.act {
+            Act::Flee(_) => up.lerp(ahead, 0.55),
+            Act::Dive(to) => up.lerp((to - self.pos).normalize_or(ahead), smooth(self.t / TIP)),
+            _ => up,
+        }
+        .normalize_or(Vec3::Y);
         let q = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(self.seed + t * 0.5 * self.way);
         let root = Pose::from_parts(self.pos, q);
         if let Some(b) = &mut self.sack {
@@ -337,6 +364,11 @@ impl Otre {
             self.size = want;
         }
     }
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }
 
 /// Che cosa fa l'`i`-esimo dell'orda che va verso `to`: metà si ferma davanti, al limite della vista, e due ali girano
@@ -390,7 +422,7 @@ impl World {
             o.t += DT;
             let far = flat(o.pos - c).length();
             // dove vuole andare, con che fretta, e quanto si gonfia
-            let (want, mut pull): (Vec3, f32);
+            let (mut want, mut pull): (Vec3, f32);
             pull = 3.0;
             let mut swell = 0.0;
             match o.act {
@@ -417,15 +449,18 @@ impl World {
                 }
                 Act::Buzz(gone) => {
                     let k = ((gone / TURNS) as usize).min(RINGS.len() - 1);
-                    let r = RINGS[k];
+                    // dentro una stanza o sotto un ponte non c'è cielo: ci gira basso
+                    let roof = self.props.blocks(c + Vec3::Y * 2.2, Vec3::Y, SKY + 2.0);
+                    o.sky += (!roof as u32 as f32 - o.sky) * damp(1.2, DT);
+                    let r = RINGS[k] * (0.33 + 0.67 * o.sky);
                     // un cerchio alla volta: il successivo è più stretto
                     let d = flat(o.pos - c);
                     let a = d.z.atan2(d.x) + o.way * (0.35 + 1.2 / r);
-                    let high = c.y + 2.0 + 0.7 * (time * 2.1).sin() + 0.3 * k as f32;
+                    let high = c.y + LOW + (SKY - LOW) * o.sky + (0.7 + 0.8 * o.sky) * (time * 2.1).sin();
                     let to = c + vec3(a.cos(), 0.0, a.sin()) * r;
                     let quick = if far > r + 6.0 { BUZZ * 1.5 } else { BUZZ };
                     want = flat(to - o.pos).normalize_or_zero() * quick
-                        + Vec3::Y * (high.max(floor + 1.2) - o.pos.y) * 3.0
+                        + Vec3::Y * ((high.max(floor + 1.2) - o.pos.y) * 3.0).clamp(-9.0, 9.0)
                         + vec3((time * 9.0).sin(), (time * 7.0).cos(), (time * 8.0).sin()) * 0.9;
                     pull = 5.0;
                     swell = 0.18 * k as f32 / (RINGS.len() - 1) as f32;
@@ -446,8 +481,13 @@ impl World {
                     }
                 }
                 Act::Swell => {
-                    // da bomba resta basso, all'altezza dei suoi: scoppiarlo lì conviene
-                    want = Vec3::Y * if o.live { 0.0 } else { 1.6 };
+                    want = if o.live {
+                        // si porta quasi sopra chi gioca e sale: da lì cade
+                        let over = c + flat(o.pos - c).clamp_length_max(5.0) + Vec3::Y * (LOW + (SKY + 3.0 - LOW) * o.sky);
+                        ((over - o.pos) * 2.5).clamp_length_max(13.0)
+                    } else {
+                        Vec3::Y * 1.6
+                    };
                     swell = 0.2 + 0.8 * (o.t / SWELL).min(1.0);
                     if o.t > SWELL {
                         match self.hive(o.pos) {
@@ -469,6 +509,11 @@ impl World {
                     let high = if d.length() < 16.0 { to.y + d.length() } else { floor.max(c.y) + HIGH };
                     want = d.normalize_or_zero() * FLY * climb + Vec3::Y * (high - o.pos.y).clamp(-FLY, 11.0);
                     pull = 4.0;
+                    if o.daze > 0.0 {
+                        // colpito: si ferma, sbanda e perde quota
+                        o.daze -= DT;
+                        (want, pull) = (Vec3::NEG_Y * 2.5, 8.0);
+                    }
                     if d.length() < 4.0 {
                         o.alive = false;
                         arrived.push(to);
@@ -477,13 +522,17 @@ impl World {
                 Act::Dive(to) => {
                     swell = 1.0;
                     let d = to - o.pos;
-                    want = d.normalize_or(Vec3::NEG_Y) * DIVE;
-                    pull = 9.0;
+                    // un attimo fermo in cima, poi giù sempre più forte
+                    let fall = o.t - TIP;
+                    want = d.normalize_or(Vec3::NEG_Y) * if fall < 0.0 { 0.0 } else { (14.0 + 90.0 * fall).min(DIVE) };
+                    pull = if fall < 0.0 { 9.0 } else { 16.0 };
                     if d.length() < 0.9 || o.pos.y < floor + 0.25 || o.t > 2.5 {
                         o.die(Vec3::Y, 4.0, &mut self.rng, out);
                     }
                 }
             }
+            o.wet = (o.wet - DT).max(0.0);
+            let want = if o.wet > 0.0 { want * super::spring::SLOW } else { want };
             o.vel += (want - o.vel) * damp(pull, DT);
             o.pos += o.vel * DT;
             if !matches!(o.act, Act::Flee(_)) {

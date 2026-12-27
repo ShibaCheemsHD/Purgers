@@ -22,6 +22,8 @@ const FRONT: (f32, f32) = (2.1, 1.35);
 /// Quanto forte partono pulci e scorticati, e secondi prima che lo stesso riprenda un'altra botta.
 const FLING: (f32, f32) = (11.5, 9.0);
 const AGAIN: f32 = 0.55;
+/// Secondi staccati da terra oltre i quali la lama non raschia più: un sobbalzo su un corpo non conta.
+const LEAP: f32 = 0.30;
 /// Fiato che costa ogni corpo spostato: pulce, scorticato, Rigattiere.
 const WEIGHT: (f32, f32, f32) = (0.004, 0.018, 0.12);
 /// Rotolo lanciato: velocità, strada che fa da vuoto e da pieno.
@@ -78,7 +80,11 @@ impl World {
         let (pos, pace) = (p.pos, p.vel.dot(ahead).max(0.0));
         p.since_shot = 0.0;
         p.kit.plow();
-        let halt = !inp.heavy || p.kit.tap || p.kit.spent || p.air > 0.15;
+        let halt = !inp.heavy || p.kit.tap || p.kit.spent || p.air > LEAP;
+        if p.air > LEAP {
+            // un salto la interrompe soltanto: col tasto ancora giù riparte dove si atterra
+            p.kit.eager = LEAP;
+        }
         let k = p.kit.push.as_mut().unwrap();
         k.t += DT;
         k.since += DT;

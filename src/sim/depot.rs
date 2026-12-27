@@ -1,4 +1,5 @@
 //! Il deposito: la stanza da cui si parte. Qui non si spara e non c'è nessun nemico.
+//! Gli arredi a cubetti servono agli urti: ciò che si vede è `view::furnish`, da cambiare insieme.
 use super::soil::lump;
 use super::voxel::{Grid, hash3, mat};
 use super::{World, model, prop};
@@ -10,7 +11,7 @@ pub const HALF: Vec3 = Vec3::new(11.0, 0.0, 8.0);
 /// La botola: ci si butta dentro, e il turno comincia. Il bordo è abbastanza alto da doverlo saltare.
 pub const HATCH: Vec3 = Vec3::new(0.0, 0.0, -3.4);
 pub const HATCH_R: f32 = 1.75;
-const CURB: f32 = 0.62;
+pub const CURB: f32 = 0.62;
 
 /// Ciò che si può usare o guardare da vicino.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -293,6 +294,18 @@ fn crate_(s: f32) -> Grid {
     })
 }
 
+/// Le casse sparse: dove, giro, lato.
+pub fn crates() -> [(Vec3, f32, f32); 6] {
+    [
+        (vec3(-9.6, 0.0, 4.9), 0.2, 1.1),
+        (vec3(-9.5, 0.0, 6.3), -0.1, 0.9),
+        (vec3(-8.3, 0.0, 6.4), 0.5, 0.7),
+        (vec3(9.4, 0.0, -6.6), 0.3, 1.1),
+        (vec3(8.0, 0.0, -6.9), -0.2, 0.75),
+        (vec3(9.6, 0.0, 6.7), 0.1, 0.9),
+    ]
+}
+
 impl World {
     pub fn depot(players: usize) -> World {
         let mut w = World::new(players);
@@ -305,15 +318,8 @@ impl World {
         w.add(stop(Stop::Range), 0.0, gate());
         w.add(vec3(-8.6, 0.0, -7.7), 0.0, lockers(6));
         w.add(vec3(4.4, 0.0, -7.7), 0.0, lockers(4));
-        for (at, yaw, s) in [
-            (vec2(-9.6, 4.9), 0.2, 1.1),
-            (vec2(-9.5, 6.3), -0.1, 0.9),
-            (vec2(-8.3, 6.4), 0.5, 0.7),
-            (vec2(9.4, -6.6), 0.3, 1.1),
-            (vec2(8.0, -6.9), -0.2, 0.75),
-            (vec2(9.6, 6.7), 0.1, 0.9),
-        ] {
-            w.add(vec3(at.x, 0.0, at.y), yaw, crate_(s));
+        for (at, yaw, s) in crates() {
+            w.add(at, yaw, crate_(s));
         }
         w.add(vec3(-9.7, 0.0, 2.6), FRAC_PI_2 + 0.1, prop::container());
         for (i, p) in w.players.iter_mut().enumerate() {

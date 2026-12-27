@@ -74,6 +74,7 @@ impl World {
         self.pack.iter_mut().filter(|f| under(f.pos)).for_each(|f| f.wet = SOAK);
         self.fleas.iter_mut().filter(|f| under(f.pos)).for_each(|f| f.wet = SOAK);
         self.hoard.iter_mut().filter(|f| under(f.pos)).for_each(|f| f.wet = SOAK);
+        self.otri.iter_mut().filter(|f| under(f.pos)).for_each(|f| f.wet = SOAK);
         if self.tick.is_multiple_of(6) {
             let (r, a) = (WET * 0.9 * self.rng.f().sqrt(), self.rng.f() * std::f32::consts::TAU);
             let p = self.soil.on(s.at + vec3(a.cos(), 0.0, a.sin()) * r);
