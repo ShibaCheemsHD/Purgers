@@ -144,13 +144,14 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
     let heavy = force > 3.2;
     let cue = match matter::of(m).kind {
         Break::Shatter if m == mat::SALT => Cue::Salt,
+        Break::Shatter if m == mat::TILE => Cue::Tile,
         Break::Shatter => Cue::Glass,
         Break::Splinter => Cue::Wood,
         Break::Bend => Cue::Metal,
         Break::Pulp if m == mat::FILTH || m == mat::VEIN || m == mat::GLUE => Cue::Goo,
         Break::Pulp if heavy => Cue::Meat,
         Break::Pulp => Cue::Flesh,
-        Break::Tuft => Cue::Dirt,
+        Break::Tuft => Cue::Leaf,
         Break::Crumble => Cue::Dirt,
         Break::Chunk if m == mat::PLATE || m == mat::BONE || m == mat::SCORCH => Cue::Bone,
         Break::Chunk if m == mat::CRUST || m == mat::MORTAR => Cue::Dirt,
@@ -159,6 +160,20 @@ fn knock(m: u8, force: f32) -> (Cue, f32) {
     };
     // un colpo più forte suona più grosso, non solo più alto
     (cue, if heavy && cue != Cue::Meat { 0.80 } else { 1.0 })
+}
+
+/// Un pezzo che cade: se è grosso non prende solo un colpo, si rompe.
+fn fall(m: u8, vol: f32) -> Cue {
+    match knock(m, 1.0).0 {
+        Cue::Stone | Cue::Concrete if vol >= 0.95 => Cue::Collapse,
+        Cue::Stone | Cue::Concrete => Cue::Crumble,
+        // intonaco, crosta dei nidi, terra: un pezzetto fa un soffio, un pezzo grosso frana
+        Cue::Dirt if vol >= 0.5 => Cue::Crumble,
+        Cue::Glass if vol >= 0.7 => Cue::Shatter,
+        Cue::Wood if vol >= 0.7 => Cue::Splinter,
+        Cue::Flesh if vol >= 0.7 => Cue::Meat,
+        c => c,
+    }
 }
 
 /// Cosa resta in mente da un fotogramma all'altro.
@@ -173,6 +188,8 @@ pub struct Memory {
     crowd: HashMap<u8, f32>,
     /// L'ultima volta che gli angeli hanno cantato un elemento.
     sung: f32,
+    /// L'ultimo colpo rimbalzato sul ferro.
+    clang: f32,
     halo: bool,
     fire: (f32, Vec3),
     hiss: f32,
@@ -224,13 +241,17 @@ pub fn play(
             Ev::Impact { at: p, m, force, foe, .. } => {
                 let (cue, speed) = knock(*m, *force);
                 all.push(at(cue, *p, if *foe { 1.0 } else { 0.85 }).speed(speed));
+                // il ferro è l'unico che rimbalza, e a raffica una volta ogni tanto basta
+                if cue == Cue::Metal && now - mem.clang > 0.25 {
+                    mem.clang = now;
+                    all.push(at(Cue::Ricochet, *p, 0.8));
+                }
                 // chi colpisce forte sente anche la botta sotto la materia
                 if *force > 6.0 && cue != Cue::Meat {
                     all.push(at(Cue::Thud, *p, 0.8).speed(1.25));
                 }
             }
             Ev::Dry => all.push(here(Cue::Latch, 0.7).speed(1.7)),
-            Ev::Sparks(p, _) => all.push(at(Cue::Ricochet, *p, 0.8)),
             Ev::Severed(p) => all.push(at(Cue::Snap, *p, 0.75)),
             // scoppia solo ciò che un'esplosione fa scoppiare: gli altri si aprono e basta
             Ev::Died(p, true) => all.push(at(Cue::Gore, *p, 1.0)),
@@ -268,6 +289,8 @@ pub fn play(
             Ev::Sound(Snd::Bell, ..) if pure => {}
             Ev::Sound(s, p, vol) => {
                 let cue = match s {
+                    Snd::Hit(m) => knock(*m, 1.0).0,
+                    Snd::Fall(m) => fall(*m, *vol),
                     Snd::Plate => Cue::Bone,
                     Snd::Flesh => Cue::Flesh,
                     Snd::Stone => Cue::Stone,
@@ -312,7 +335,8 @@ pub fn play(
         all.push(here(Cue::HaloOpen, 1.0));
     }
     mem.halo = halo;
-    let ear = look.cam;
+    // nelle scene di prova si ascolta da dove si guarda
+    let ear = look.view();
     let place = |p: Vec3| {
         let to = p - ear.translation;
         let d = to.length();
@@ -366,7 +390,7 @@ pub fn play(
         if gain < 0.004 {
             continue;
         }
-        let slide = if cue::tuned(s.cue) { 1.0 } else { 0.988 + 0.004 * (n * 5 % 7) as f32 };
+        let slide = 1.0 + cue::sway(s.cue) * ((n * 5 % 7) as f32 / 3.0 - 1.0);
         send(Order::Play(Play {
             clip: list[pick].clone(),
             gain,

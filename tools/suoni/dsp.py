@@ -333,6 +333,18 @@ def midi(prog, notes, dur, vel=110, chan=0, tail=2.0):
     return x / (abs(x).max() + 1e-9)
 
 
+def spento(x, db=7.0, da=220):
+    "toglie le note: ogni riga che spunta sulle frequenze vicine torna in mezzo a loro. Resta il rumore della materia"
+    from scipy.ndimage import median_filter
+
+    n = len(x)
+    f, _, S = sg.stft(np.concatenate([x, np.zeros(2048)]), R, nperseg=1024, noverlap=768)
+    P = abs(S) ** 2 + 1e-12
+    k = np.minimum(1, np.sqrt(10 ** (db / 10) * median_filter(P, size=(25, 1)) / P))
+    k[f < da] = 1
+    return sg.istft(S * k, R, nperseg=1024, noverlap=768)[1][:n]
+
+
 def grains(names, n, span, sp=(0.8, 1.6), fall=0.4, dur=0.05, seed=0):
     r = np.random.default_rng(seed)
     return mix(

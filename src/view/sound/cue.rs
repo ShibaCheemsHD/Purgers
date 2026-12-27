@@ -21,16 +21,20 @@ pub enum Cue {
     Stone,
     Concrete,
     Glass,
+    /// Tegole e terracotta.
+    Tile,
     Wood,
     Metal,
     Salt,
     Dirt,
+    /// Foglie, fieno, erba.
+    Leaf,
     Goo,
     /// Il rotolo di sporco che si spacca.
     Splash,
     /// La lama calata a terra.
     Slam,
-    /// Rimbalzo di un colpo che non entra.
+    /// Un colpo sul ferro: lamiera graffiata e scintille.
     Ricochet,
     // ciò che si rompe
     Snap,
@@ -45,7 +49,7 @@ pub enum Cue {
     Roar,
     Grunt,
     Groan,
-    /// Tacche d'osso sfregate: una pulce che avvisa le altre.
+    /// Una pulce che avvisa le altre.
     Trill,
     /// Il richiamo di chi chiama il branco.
     Call,
@@ -92,19 +96,21 @@ pub fn gain(c: Cue) -> f32 {
         Punch | Purify => 1.10,
         React | Gulp => 1.00,
         Gore | Slam | Collapse | HaloFull => 0.95,
+        // più forti dei sassi che le sfondano: si deve capire cosa ha ceduto
+        Splinter | Shatter => 0.90,
         Parry => 0.85,
         Stone | Splash | Roar | Bell | Call => 0.80,
         Boiler(2) => 0.78,
         Meat | Salt => 0.75,
-        Splinter | Shatter | Found => 0.70,
+        Found | Metal => 0.70,
         Boiler(1) => 0.68,
         Snap => 0.65,
         Boiler(0) => 0.62,
-        Concrete | Heave | Vent | Wing | Pop | Groan | Winch => 0.60,
+        Concrete | Heave | Vent | Wing | Pop | Groan | Winch | Crumble | Tile => 0.60,
         Wood => 0.58,
         Bone | HaloWeak => 0.55,
-        Glass | Metal | Thud | Crumble | Caw => 0.50,
-        Flesh | Dirt | Swish | HaloOpen | HaloEmpty => 0.45,
+        Glass | Thud | Caw => 0.50,
+        Flesh | Dirt | Leaf | Swish | HaloOpen | HaloEmpty => 0.45,
         Grunt | Trill => 0.42,
         Goo | Pulse | Swarm => 0.40,
         Drum | Ricochet => 0.35,
@@ -142,30 +148,25 @@ pub fn line(c: Cue) -> (u8, usize) {
         Flesh => (2, 2),
         Bone | Snap => (3, 2),
         Stone | Concrete | Dirt | Salt => (4, 2),
-        Glass | Metal | Wood => (5, 2),
+        Glass | Tile | Metal | Wood | Leaf => (5, 2),
         Goo | Pop => (6, 2),
         Meat => (7, 2),
+        Crumble | Collapse => (8, 3),
+        Splinter | Shatter => (9, 3),
         _ => (0, 0),
     }
 }
-/// Chi ha una nota giusta: niente variazioni di velocità a caso, o il giro di basso e gli accordi stonano.
-pub fn tuned(c: Cue) -> bool {
+/// Di quanto cambia velocità da una volta all'altra. Chi ha una nota giusta niente, o il giro di basso e gli accordi
+/// stonano. Le materie tanto: due sassi non suonano mai uguali, e lo stesso rumore ripetuto stanca.
+pub fn sway(c: Cue) -> f32 {
     use Cue::*;
-    matches!(
-        c,
-        Boiler(_)
-            | HaloOpen
-            | HaloFull
-            | HaloWeak
-            | HaloEmpty
-            | El(_, true)
-            | React
-            | Parry
-            | Found
-            | Purify
-            | Bell
-            | Winch
-    )
+    match c {
+        Boiler(_) | HaloOpen | HaloFull | HaloWeak | HaloEmpty => 0.0,
+        El(_, true) | React | Parry | Found | Purify | Bell | Winch => 0.0,
+        Thud | Splash | Ricochet | Trill => 0.07,
+        _ if line(c).0 > 1 => 0.07,
+        _ => 0.012,
+    }
 }
 
 /// Tutti tranne quelli degli elementi: serve a controllare che la banca li abbia.
@@ -189,10 +190,12 @@ pub const ALL: &[Cue] = {
         Stone,
         Concrete,
         Glass,
+        Tile,
         Wood,
         Metal,
         Salt,
         Dirt,
+        Leaf,
         Goo,
         Splash,
         Slam,

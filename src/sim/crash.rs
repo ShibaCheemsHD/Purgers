@@ -546,10 +546,15 @@ impl World {
         let soft = c.leafy;
         let time = |t: &Touch| matter::of(t.own).give + matter::of(t.with).give + if soft { 0.008 } else { 0.0 };
 
-        // chi è stato colpito
+        // chi è stato colpito: si sente la sua materia, non solo quella che gli cade addosso
+        let mut heard = vec![];
         for t in touches.iter().filter(|t| t.push * t.speed * 0.5 > DENT) {
             let Other::Prop(w) = t.other else { continue };
             let e = t.push * t.speed * 0.5;
+            if !heard.contains(&t.with) {
+                heard.push(t.with);
+                out.ev.push(Ev::Sound(Snd::Fall(t.with), t.at, (e / 5000.0).cbrt().clamp(0.2, 0.94)));
+            }
             let mut shot = ram(e, t.speed, t.with, t.own);
             if self.beam(w) {
                 // un tronco vivo si sbuccia: se cede lo decide la leva, non lo scavo
@@ -587,7 +592,7 @@ impl World {
         self.remove_chunk(k);
         let at = touches[0].at;
         if mt.kind == Break::Splinter {
-            out.ev.push(Ev::Sound(Snd::Crack, at, (h.weight / 400.0).clamp(0.3, 1.0)));
+            out.ev.push(Ev::Sound(Snd::Wood, at, (h.weight / 400.0).clamp(0.3, 1.0)));
         }
         for cells in parts {
             // chi non ha toccato niente va avanti com'era; chi ha preso la botta segue il rimbalzo
@@ -623,7 +628,7 @@ impl World {
             return;
         }
         let parts = f.split(g, &cuts[..1]);
-        out.ev.push(Ev::Sound(Snd::Crack, at, 0.9));
+        out.ev.push(Ev::Sound(Snd::Wood, at, 0.9));
         let v = push.normalize_or_zero();
         self.props[w].blow = v.with_y(0.0).normalize_or_zero();
         for cells in parts.into_iter().skip(1) {

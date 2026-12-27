@@ -17,6 +17,7 @@
   `b_*` = `75-cc0-breaking-falling-hit-sfx` · `bang_*`, `cannon_*`, `fw_*` = `25-CC0-bang-sfx` · `mud_*` = `25-CC0-mud-sfx` ·
   `slime_*`, `splash_*`, `bubble_*` = `40-cc0-water-splash-slime-sfx` · `cr_*` = `80-CC0-creature-SFX` e `80-CC0-creature-sfx-2` ·
   `v2_*` = `100-cc0-sfx-2` · `wm_*` = `100-CC0-wood-metal-SFX` · `door_*`, `glass_*`, `hit_*`, `metal_*`, `slam_*` = `100-CC0-SFX`.
+- `rp_*` = `80-CC0-RPG-SFX` · `pot_*` = `100-CC0-SFX`, stessa raccolta.
 - `pc-38`: Versilian Community Sample Library. `fo-*`, `im-*`: Kenney (https://www.kenney.nl).
 - `sp-misc_crow`: Freesound, dal pacchetto Ubuntu `sonic-pi-samples`.
 
