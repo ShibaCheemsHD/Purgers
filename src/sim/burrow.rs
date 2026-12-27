@@ -8,7 +8,7 @@ use bevy::math::{IVec2, Vec2, Vec3, ivec3, vec2, vec3};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// Lato di una colonna, in metri, e pavimenti che può avere uno sopra l'altro.
 const CELL: f32 = 1.0;
@@ -37,7 +37,7 @@ impl Floor {
     }
 }
 #[derive(Clone)]
-struct Map {
+pub struct Map {
     lo: Vec2,
     dims: IVec2,
     floors: Vec<[Floor; FLOORS]>,
@@ -45,7 +45,7 @@ struct Map {
     tight: Vec<[u8; FLOORS]>,
 }
 impl Map {
-    fn read(v: &Volume) -> Map {
+    pub fn read(v: &Volume) -> Map {
         let dims = vec2(v.dims.x as f32, v.dims.z as f32) * super::hulk::SIDE as f32 * STEP / CELL;
         let dims = dims.as_ivec2();
         let mut m = Map { lo: vec2(v.lo.x, v.lo.z), dims, floors: vec![], tight: vec![] };
@@ -148,6 +148,23 @@ impl Map {
         .flat_map(|(i, long)| (0..FLOORS).map(move |k| (i * FLOORS + k, long)))
         .filter(|(m, _)| self.get(*m).is_some())
     }
+    /// Da `from` si arriva a piedi, e si torna, vicino a tutti questi punti?
+    pub fn joins(&self, from: Vec3, to: impl Iterator<Item = Vec3>) -> bool {
+        let Some(start) = self.find(from) else { return false };
+        let mut seen = vec![false; self.floors.len() * FLOORS];
+        let mut todo = vec![start];
+        seen[start] = true;
+        while let Some(i) = todo.pop() {
+            for (j, long) in self.nexts(i) {
+                let flat = (self.spot(i).y - self.spot(j).y).abs() <= RISE * long;
+                if !seen[j] && flat && self.step(i, j, long).is_some() {
+                    seen[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+        to.into_iter().all(|p| self.find(p).is_some_and(|i| seen[i]))
+    }
     /// Metri di strada da ogni pavimento fino al più vicino dei traguardi.
     fn spread(&self, goals: &[usize]) -> Vec<f32> {
         let mut left = vec![f32::MAX; self.floors.len() * FLOORS];
@@ -204,9 +221,6 @@ impl Wave {
     }
 }
 
-/// Le vie d'entrata, nelle misure del disegno: la bocca, lo squarcio nel fianco, la coda.
-pub const GATES: [Vec3; 3] = [vec3(0.0, -4.0, -128.0), vec3(46.0, 12.0, 28.5), vec3(20.5, 1.0, 144.0)];
-
 pub struct Burrow {
     map: Arc<Map>,
     age: u32,
@@ -217,10 +231,7 @@ pub struct Burrow {
     dirty: Option<(Vec2, Vec2)>,
 }
 impl Burrow {
-    /// La creatura appena nata è sempre la stessa: le sue strade si leggono una volta sola.
-    pub fn new(v: &Volume) -> Burrow {
-        static FRESH: OnceLock<Arc<Map>> = OnceLock::new();
-        let map = FRESH.get_or_init(|| Arc::new(Map::read(v))).clone();
+    pub fn new(map: Arc<Map>) -> Burrow {
         Burrow { map, age: 0, preys: vec![], out: Wave::default(), dirty: None }
     }
     /// Scavato attorno a `at`.
@@ -229,7 +240,7 @@ impl Burrow {
         self.dirty = Some(self.dirty.map_or((lo, hi), |d| (d.0.min(lo), d.1.max(hi))));
     }
     /// `preys`: dove sta chi gioca, visto dal corpo; niente se è a terra.
-    pub fn update(&mut self, v: &Volume, preys: Vec<Option<Vec3>>, tick: u32) {
+    pub fn update(&mut self, v: &Volume, preys: Vec<Option<Vec3>>, gates: &[Vec3], tick: u32) {
         if tick.is_multiple_of(20)
             && let Some((lo, hi)) = self.dirty.take()
         {
@@ -260,7 +271,7 @@ impl Burrow {
             }
             w.update(&self.map, self.age, goal, tick);
         }
-        let gates = GATES.iter().filter_map(|g| self.map.find(*g * SIZE)).collect();
+        let gates = gates.iter().filter_map(|g| self.map.find(*g * SIZE)).collect();
         self.out.update(&self.map, self.age, gates, tick);
     }
     /// Ci si va dritti, senza pareti né salti in mezzo?

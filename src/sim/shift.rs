@@ -19,9 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Il giro della creatura attorno alla zona, e quanto spazio le serve da ogni parte: lì non cresce nessun nido, e non si
 /// atterra né si riparte.
-pub const TRACK: (f32, f32) = (230.0, 92.0);
+pub const TRACK: (f32, f32) = (230.0, 94.0);
 /// Quanto lontano da chi atterra comincia il suo giro, in radianti: se ne vede la sagoma appena giù.
-const LEAD: f32 = 1.15;
+const LEAD: f32 = 0.75;
 /// Quante volte si può essere rimandati giù dopo essere caduti.
 pub const SPARES: u32 = 3;
 /// Secondi tra la chiamata e l'arrivo del montacarichi, e da che distanza si può chiamare.
@@ -348,7 +348,8 @@ impl World {
         let mut w = World::new(players);
         w.clear();
         // la creatura si scolpisce mentre nasce il resto
-        std::thread::spawn(super::hulk::warm);
+        let seed = zone.seed;
+        std::thread::spawn(move || super::hulk::warm(seed));
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
         w.soil.roll(zone.seed % 5000 + 40, zone.biome.lay(), zone.calm());
         for (at, wide, high) in &zone.hills {
@@ -393,7 +394,7 @@ impl World {
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
         w.lay();
-        w.rouse_hulk(zone.route.clone());
+        w.rouse_hulk(zone.route.clone(), zone.seed);
         w.stash(&zone);
         super::supply::warm();
         w.stock(&zone);

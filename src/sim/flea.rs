@@ -247,6 +247,8 @@ pub struct Flea {
     /// Dove ha già provato a liberarsi, e quante volte: ogni volta salta da un'altra parte.
     pub snag: (Vec3, usize),
     pub grip: Grip,
+    /// A che quota porta la strada dentro la creatura: lì non basta che la preda stia in alto per salire una parete.
+    pub road: Option<f32>,
     /// Nel salto con cui esce da una fessura le pareti non la fermano, finché non tocca terra.
     pub loose: bool,
 }
@@ -281,6 +283,7 @@ impl Flea {
             snag: (pos, 0),
             loose: false,
             grip: Grip::default(),
+            road: None,
             nth: 0,
             id: bits[0].as_ref().unwrap().id,
             bits,
@@ -943,7 +946,7 @@ impl Flea {
     }
     /// Contro una parete: ci si attacca, se è da quella parte che deve andare.
     fn climbs(&mut self, player: Vec3, foot: Vec3, into: Vec3, solid: usize, walls: &dyn WallProbe) -> bool {
-        let rise = player.y - foot.y;
+        let rise = self.road.unwrap_or(player.y) - foot.y;
         let push = self.vel.dot(into) > 0.3;
         let busy = matches!(self.act, Act::Tumble(_) | Act::Spring | Act::Held);
         if busy || !push || self.legs() < 2 || !self.mind.aware() || matches!(self.goal, Goal::Graze(_) | Goal::Stake(_)) {

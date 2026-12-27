@@ -472,7 +472,7 @@ pub struct Nest {
     /// Dal centro al punto più lontano.
     pub reach: f32,
     /// La sala della creatura in cui sta, se è cresciuto dentro di lei: si muove con lei.
-    pub aboard: Option<usize>,
+    pub aboard: Option<&'static str>,
     pub plan: Plan,
     pub filth: Filth,
     pub throats: Vec<Throat>,
@@ -492,7 +492,7 @@ pub struct Nest {
 }
 impl Nest {
     /// Le gole di una sala della creatura. La carne è sua: niente sporco da raschiare, basta chiuderle.
-    pub(super) fn aboard(hall: usize, at: Vec3, r: f32, throats: Vec<Throat>) -> Nest {
+    pub(super) fn aboard(hall: &'static str, at: Vec3, r: f32, throats: Vec<Throat>) -> Nest {
         let yard = Room { at: Vec2::ZERO, r, deep: 0.0, lid: None };
         let plan = Plan { rooms: vec![yard], ways: vec![], throats: vec![], free: vec![], hills: vec![], spin: 0.0 };
         Nest {
@@ -523,7 +523,7 @@ impl Nest {
     }
     pub fn name(&self) -> &'static str {
         match self.aboard {
-            Some(k) => super::hulk::Hulk::halls().nth(k).map_or("", |h| h.name),
+            Some(name) => name,
             None if self.lone() => "Gola isolata",
             None => self.kind.name(),
         }
@@ -1299,7 +1299,8 @@ impl World {
             }
         }
         fallen.sort_by_key(|f| std::cmp::Reverse(f.1));
-        let big = self.props.iter().map(|p| p.body.grid.mass()).fold(0.0, f32::max) * 0.15;
+        // pesare costa: si guarda solo ciò che cade adesso
+        let big = fallen.iter().map(|f| self.props[f.1].body.grid.mass()).fold(0.0, f32::max) * 0.15;
         for (k, w) in fallen {
             let heavy = self.props[w].body.grid.mass() > big;
             if self.chunks.len() < 90 && (heavy || k % 3 == 0) {

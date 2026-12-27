@@ -480,9 +480,10 @@ pub struct Land<'a> {
 impl WallProbe for Land<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         let walls = self.props.near(pos, r).filter(|w| !w.low).filter_map(|w| w.probe(pos, r, lo, hi));
+        // è una parete, non un pendio: ci si arrampica solo se serve
         // nella carne si sale su qualunque gradino basso: conta solo ciò che arriva sopra il ginocchio
         let (lo, hi) = (lo.max(0.5), hi.max(0.8));
-        let flesh = || self.soil.hulk.as_ref()?.probe(pos, r, lo, hi).map(|s| (s, 0));
+        let flesh = || self.soil.hulk.as_ref()?.probe(pos, r, lo, hi).map(|s| (s, 1));
         walls.max_by_key(|h| h.1).or_else(flesh).or_else(|| self.soil.slip(pos).map(|s| (s, 0)))
     }
     fn ground(&self, p: Vec3) -> f32 {

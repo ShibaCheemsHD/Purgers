@@ -650,8 +650,10 @@ impl World {
             let climbing = rival.is_none() && f.grip.on;
             let (at, high) = (f.pos, target.y - f.pos.y > 2.2);
             let way = if rival.is_some() || climbing && !self.soil.aboard(at) { target } else { self.paths.way(&self.soil, at, target, who) };
-            let way = if climbing || !high || rival.is_some() { way } else { self.rung(at, who).unwrap_or(way) };
+            let road = way != target && self.soil.aboard(at);
+            let way = if climbing || !high || rival.is_some() || road { way } else { self.rung(at, who).unwrap_or(way) };
             let f = &mut self.fleas[i];
+            f.road = road.then_some(way.y);
             if way != target && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
@@ -672,7 +674,8 @@ impl World {
                 }
             }
             let f = &mut self.fleas[i];
-            f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
+            let aim = if road && f.grip.on { way } else { target };
+            f.update(DT, aim, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = super::gloom::hold(f.pos, 0.0);
             match rival {
                 Some(r) => self.betray(r, out),

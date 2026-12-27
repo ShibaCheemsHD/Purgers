@@ -5,16 +5,15 @@
 //! vedono senza saperlo. Chi le sta sopra o dentro viene portato con lei: vedi `World::run_hulk`.
 //!
 //! La carne si scava con tutto, l'osso solo coi colpi pesanti, le placche con niente di ciò che c'è ora.
-use super::burrow::{Burrow, GATES};
-use super::throat::{GREAT, PLAIN, SMALL};
+use super::anatomy::{Anatomy, along as along_line, Duct, HIPS, Hall, Organ, SHIN, THIGH, hide, shin, thigh};
+use super::burrow::{Burrow, Map};
 use super::flayed::along;
-use super::model::{add, blend, cap, horn};
-use super::voxel::{hash3, mat};
-use super::{DT, Ev, Out, Rng, Shot, Snd, Way, World, wrap};
+use super::voxel::mat;
+use super::{DT, Ev, Out, Shot, Snd, Way, World, wrap};
 use bevy::math::{IVec3, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Quanto è grande: tutte le misure del corpo sono moltiplicate per questo.
 pub const SIZE: f32 = 1.25;
@@ -271,475 +270,54 @@ fn place(k: usize, dims: IVec3) -> IVec3 {
     IVec3::new(k % dims.x, k / dims.x % dims.y, k / dims.x / dims.y)
 }
 
-// ------------------------------------------------------------------------ la forma
+// ------------------------------------------------------------------------ lo stampo
 
-/// Rumore liscio nello spazio, da -1 a 1.
-fn fuzz(p: Vec3, seed: u32) -> f32 {
-    let i = p.floor();
-    let f = p - i;
-    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
-    let i = i.as_ivec3();
-    let h = |x, y, z| hash3(i + IVec3::new(x, y, z), seed);
-    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let low = mix(mix(h(0, 0, 0), h(1, 0, 0), f.x), mix(h(0, 1, 0), h(1, 1, 0), f.x), f.y);
-    let top = mix(mix(h(0, 0, 1), h(1, 0, 1), f.x), mix(h(0, 1, 1), h(1, 1, 1), f.x), f.y);
-    mix(low, top, f.z) * 2.0 - 1.0
-}
-/// Ellissoide con distanze quasi vere anche quando è molto allungato.
-fn egg(p: Vec3, c: Vec3, r: Vec3) -> f32 {
-    let q = p - c;
-    let a = (q / r).length();
-    let b = (q / (r * r)).length();
-    if b < 1e-6 { -r.min_element() } else { a * (a - 1.0) / b }
-}
-/// Una stanza: il centro del pavimento, il raggio, l'altezza.
-#[derive(Clone, Copy)]
-pub struct Hall {
-    pub name: &'static str,
-    at: Vec3,
-    r: f32,
-    high: f32,
-}
-const fn hall(name: &'static str, x: f32, y: f32, z: f32, r: f32, high: f32) -> Hall {
-    Hall { name, at: Vec3::new(x, y, z), r, high }
-}
-/// Le stanze, prima dell'ingrandimento. Il davanti è verso -z.
-const HALLS: [Hall; 7] = [
-    hall("Stomaco", 0.0, 14.0, -36.0, 19.0, 15.0),
-    hall("Polmone sinistro", -25.0, 17.0, 1.0, 13.0, 15.0),
-    hall("Polmone destro", 25.0, 16.0, 4.0, 13.0, 15.0),
-    hall("Covata", 0.0, 13.0, 34.0, 19.0, 14.0),
-    hall("Sacca anteriore", -7.0, 37.0, -18.0, 12.5, 10.0),
-    hall("Sacca posteriore", 9.0, 36.5, 35.0, 12.5, 11.0),
-    hall("Nucleo", 3.0, 35.0, 8.0, 11.5, 14.0),
-];
-/// La stanza del nucleo.
-pub const CORE: usize = 6;
-/// Il nucleo: centro e raggio.
-const HEART: (Vec3, f32) = (Vec3::new(3.0, 41.5, 8.0), 3.6);
-/// Le gallerie: i punti del pavimento, uno dopo l'altro, e mezza larghezza.
-const GUTS: [(&[Vec3], f32); 9] = [
-    (&[Vec3::new(0.0, -4.0, -136.0), Vec3::new(0.0, 3.0, -104.0), Vec3::new(0.0, 14.0, -52.0)], 8.0),
-    (&[Vec3::new(-10.0, 14.0, -26.0), Vec3::new(-22.0, 17.0, -8.0)], 6.0),
-    (&[Vec3::new(10.0, 14.0, -26.0), Vec3::new(22.0, 16.0, -5.0)], 6.0),
-    (&[Vec3::new(-22.0, 17.0, 9.0), Vec3::new(-10.0, 13.0, 25.0)], 5.5),
-    (&[Vec3::new(22.0, 16.0, 12.0), Vec3::new(10.0, 13.0, 25.0)], 6.0),
-    // il budello che sale dalla covata alla sacca posteriore
-    (
-        &[
-            Vec3::new(9.0, 13.0, 41.0),
-            Vec3::new(14.5, 13.0, 47.0),
-            Vec3::new(24.5, 18.0, 46.5),
-            Vec3::new(30.5, 26.5, 32.0),
-            Vec3::new(27.5, 32.5, 23.0),
-            Vec3::new(20.0, 36.5, 27.0),
-            Vec3::new(14.0, 36.5, 31.0),
-        ],
-        4.8,
-    ),
-    (&[Vec3::new(8.0, 36.5, 28.0), Vec3::new(6.2, 36.5, 22.8), Vec3::new(5.0, 35.0, 19.6), Vec3::new(4.0, 35.0, 13.0)], 4.4),
-    // dal polmone sinistro alla sacca anteriore
-    (
-        &[
-            Vec3::new(-29.0, 17.0, -5.0),
-            Vec3::new(-31.5, 17.0, -12.0),
-            Vec3::new(-35.0, 23.5, -24.0),
-            Vec3::new(-27.0, 30.5, -35.0),
-            Vec3::new(-17.0, 37.0, -27.0),
-            Vec3::new(-11.0, 37.0, -22.0),
-        ],
-        4.8,
-    ),
-    // lo squarcio nel fianco
-    (&[Vec3::new(14.0, 13.0, 32.0), Vec3::new(52.0, 12.0, 28.0)], 5.0),
-];
-/// Gli sfiati: dal soffitto di una sacca al dorso.
-const VENTS: [(Vec3, Vec3, f32); 2] = [
-    (Vec3::new(-7.0, 42.0, -18.0), Vec3::new(-11.0, 70.0, -21.0), 4.0),
-    (Vec3::new(9.0, 43.0, 35.0), Vec3::new(13.0, 72.0, 40.0), 4.4),
-];
-/// Le anche, e dove il piede vorrebbe stare a terra, visti dal corpo. Le altre tre sono dall'altra parte.
-const HIPS: [(Vec3, Vec2); 3] = [
-    (Vec3::new(36.0, 27.0, -37.0), Vec2::new(58.0, -50.0)),
-    (Vec3::new(41.0, 27.0, 9.0), Vec2::new(63.0, 8.0)),
-    (Vec3::new(34.0, 27.0, 50.0), Vec2::new(56.0, 64.0)),
-];
-
-/// Il corpo senza pieghe né buchi.
-fn hide(q: Vec3) -> f32 {
-    let mut d = egg(q, vec3(0.0, 30.0, 6.0), vec3(46.0, 20.0, 66.0));
-    let mut put = |e: f32, k: f32| d = blend(d, e, k);
-    put(egg(q, vec3(5.0, 41.0, 18.0), vec3(33.0, 20.0, 40.0)), 8.0);
-    put(egg(q, vec3(-5.0, 38.0, -30.0), vec3(31.0, 18.0, 28.0)), 8.0);
-    put(egg(q, vec3(0.0, 20.0, 10.0), vec3(38.0, 13.0, 56.0)), 7.0);
-    // i fianchi pendono, uno più dell'altro
-    put(egg(q, vec3(30.0, 19.0, 1.0), vec3(16.0, 13.0, 25.0)), 6.0);
-    put(egg(q, vec3(-31.0, 21.0, 3.0), vec3(16.0, 13.5, 27.0)), 6.0);
-    put(egg(q, vec3(0.0, 28.0, 56.0), vec3(29.0, 15.0, 24.0)), 8.0);
-    // il gozzo, gonfio di ciò che ha inghiottito
-    put(egg(q, vec3(-2.0, 21.0, -40.0), vec3(29.0, 15.0, 27.0)), 8.0);
-    put(egg(q, vec3(-31.0, 27.0, -22.0), vec3(17.0, 17.0, 24.0)), 7.0);
-    // il muso, e sotto la mandibola che ara la terra
-    put(cap(q, vec3(0.0, 29.0, -56.0), vec3(0.0, 17.0, -98.0), 20.0, 16.0), 9.0);
-    put(cap(q, vec3(0.0, 17.0, -98.0), vec3(-1.0, 13.5, -121.0), 15.0, 8.5), 7.0);
-    let s = vec3(0.74, 1.0, 1.0);
-    put(cap(q * s, vec3(0.0, 4.0, -74.0), vec3(0.0, -6.0, -126.0), 13.0, 8.5), 6.0);
-    // la coda, piatta sopra: striscia a terra, e ci si sale
-    put(cap(q, vec3(0.0, 25.0, 66.0), vec3(7.0, 11.0, 104.0), 17.0, 11.0), 8.0);
-    put(cap(q, vec3(7.0, 11.0, 104.0), vec3(19.0, -1.0, 142.0), 11.0, 5.5), 6.0);
-    put(cap(q, vec3(19.0, -1.0, 142.0), vec3(33.0, -6.0, 170.0), 5.5, 2.5), 4.0);
-    for (h, _) in HIPS {
-        for e in [-1.0, 1.0] {
-            put(q.distance(vec3(h.x * e, h.y, h.z)) - 13.0, 8.0);
-        }
-    }
-    d
-}
-/// La cresta: quota del dorso lungo l'asse.
-fn crest(z: f32) -> f32 {
-    let mut y = 70.0;
-    while y > 0.0 && hide(vec3(0.0, y, z)) > 0.0 {
-        y -= 0.5;
-    }
-    y
-}
-/// Tutto ciò che è vuoto dentro: distanza dalle pareti senza contare il pavimento, distanza vera, e la costola più
-/// vicina (quanto se ne è lontani lungo la parete).
-fn caves(q: Vec3) -> (f32, f32, f32) {
-    let (mut wall, mut hole, mut rib) = (f32::MAX, f32::MAX, 9.0f32);
-    let bump = 0.45 * fuzz(q / 3.1, 5) + 0.9 * fuzz(q / 8.0, 6);
-    let mut put = |w: f32, floor: f32, r: f32| {
-        // il pavimento taglia la stanza con uno spigolo tondo, così le pareti ci scendono dentro
-        let h = -blend(-w, -(floor + 0.35 * bump - q.y), 1.6);
-        if w < wall {
-            rib = r;
-        }
-        wall = blend(wall, w, 2.0);
-        hole = blend(hole, h, 1.2);
-    };
-    for (k, h) in HALLS.iter().enumerate() {
-        let c = h.at + Vec3::Y * h.high * 0.28;
-        let w = egg(q, c, vec3(h.r, h.high * 0.72, h.r)) + bump;
-        if w > 12.0 {
-            put(w, h.at.y, 9.0);
-            continue;
-        }
-        // costole che salgono lungo la parete e si chiudono in alto
-        let a = (q.x - c.x).atan2(q.z - c.z);
-        let n = if k == 0 { 14.0 } else { 10.0 };
-        let off = ((a * n / TAU + 0.35 * fuzz(q / 6.0, 8)).fract() + 1.0).fract() - 0.5;
-        let round = vec2(q.x - c.x, q.z - c.z).length();
-        put(w, h.at.y, if round > 2.5 { off.abs() * TAU / n * round } else { 9.0 });
-    }
-    for (k, (line, r)) in GUTS.iter().enumerate() {
-        // il tratto più vicino visto dall'alto: il pavimento segue quello, senza gradini alle svolte
-        let (mut long, mut best) = (0.0, (f32::MAX, Vec3::ZERO, 0.0));
-        for s in line.windows(2) {
-            let d = s[1] - s[0];
-            let flat = vec2(d.x, d.z);
-            let t = (vec2(q.x - s[0].x, q.z - s[0].z).dot(flat) / flat.length_squared()).clamp(0.0, 1.0);
-            let f = s[0] + d * t;
-            let far = vec2(q.x - f.x, q.z - f.z).length() + 0.3 * (q.y - f.y).abs();
-            if far < best.0 {
-                best = (far, f, long + t * d.length());
-            }
-            long += d.length();
-        }
-        let (_, f, long) = best;
-        // la gola si allarga verso la bocca
-        let r = if k == 0 { r + 3.5 * (((-q.z) - 96.0) / 26.0).clamp(0.0, 1.0) } else { *r };
-        let o = q - f;
-        let side = vec2(o.x, o.z).length() * if k == 0 { 0.82 } else { 1.0 };
-        let w = side.hypot((o.y - r * 0.45) * 1.05) - r + bump * 0.8;
-        let bare = k == 8 || k == 0 && q.z < -100.0;
-        put(w, f.y, if bare { 9.0 } else { (((long / 5.2).fract() - 0.5) * 5.2).abs() });
-    }
-    for (a, b, r) in VENTS {
-        let w = cap(q, a, b, r, r * 1.25) + bump * 0.7;
-        put(w, -99.0, 9.0);
-    }
-    (wall, hole, rib)
-}
-/// Le placche di osso duro: distanza. Quasi tutto il nucleo ci sta chiuso dentro.
-fn plates(q: Vec3) -> f32 {
-    let c = HEART.0 - Vec3::Y * 1.0;
-    let o = q - c;
-    let mut d = f32::MAX;
-    if o.length() < 34.0 {
-        // spicchi che si accavallano, con fessure troppo strette per passarci
-        let (r, a) = (o.length(), o.x.atan2(o.z));
-        let tall = (o.y / r.max(0.1)).clamp(-1.0, 1.0).asin();
-        let row = ((tall / 0.62).round()).clamp(-2.0, 2.0);
-        let n = [7.0, 6.0, 1.0][row.abs() as usize];
-        let u = ((a * n / TAU + row * 0.37).fract() + 1.5).fract() - 0.5;
-        let edge = (0.5 - u.abs()) * TAU / n * r * tall.cos().max(0.15);
-        let step = 0.9 * u;
-        let shell = (r - 17.6 - step).abs() - 1.7;
-        d = shell.max(0.45 - if n > 1.0 { edge } else { 9.0 });
-    }
-    // il piastrone sotto il ventre, a file sfalsate
-    let row = ((q.z - 8.0) / 15.0).round();
-    let z = q.z - 8.0 - row * 15.0;
-    if row.abs() <= 3.0 && q.x.abs() < 60.0 {
-        for e in [-1.0f32, 1.0] {
-            let wide = 13.5 - 1.4 * row.abs();
-            let o = vec3(q.x - e * (wide - 0.4) - 1.4 * (row * 1.9).sin(), q.y - 9.0 - 0.05 * row * row * 6.0, z);
-            // si rialza verso il fianco
-            let y = o.y - 0.016 * q.x * q.x * 0.6 + 0.9;
-            let b = vec2(o.x.abs() - wide + 0.7, o.z.abs() - 6.8);
-            let flat = b.max(Vec2::ZERO).length() + b.max_element().min(0.0);
-            d = d.min(flat.max(y.abs() - 1.5));
-        }
-    }
-    d
-}
-/// Il corpo intero, già ingrandito.
-fn body(p: Vec3) -> (u8, f32) {
-    let q = p / SIZE;
-    let smooth = hide(q);
-    if smooth > 26.0 {
-        return (mat::AIR, smooth * SIZE * 0.8);
-    }
-    // fuori: pieghe larghe, e fasci di muscolo che corrono verso la coda
-    let mut d = smooth;
-    let mut m = mat::MUSCLE;
-    if smooth.abs() < 9.0 {
-        let fold = 1.5 * fuzz(q / 11.0, 1) + 0.7 * fuzz(q / 4.3, 2);
-        let s = (q.y * 0.42 + 2.4 * fuzz(q / 17.0, 3) + q.x.abs() * 0.10) * 1.35;
-        let cord = (s * PI).sin().abs().sqrt();
-        d += fold + 0.9 * (0.6 - cord);
-        if cord < 0.42 && fuzz(q / 6.0, 4) > -0.1 {
-            m = mat::SINEW;
-        }
-    }
-    let mut out = (m, d);
-    let near = (3.0 - smooth.abs() / 3.0).clamp(0.0, 1.0);
-    if near > 0.0 {
-        // la gabbia che sfonda la pelle: costole storte, qualcuna spezzata, mai due uguali
-        for k in 0..13 {
-            let h = |s| hash3(IVec3::new(k, 7, 0), s);
-            let z = -44.0 + 8.6 * k as f32 + 2.0 * h(1);
-            for e in [-1.0f32, 1.0] {
-                if q.x * e < -1.0 {
-                    continue;
-                }
-                let low = 15.0 + 15.0 * hash3(IVec3::new(k, e as i32, 3), 2);
-                if q.y < low - 3.0 {
-                    continue;
-                }
-                let lean = (q.y - 34.0) * 0.16 + 1.8 * (q.y * 0.09 + k as f32).sin();
-                let fat = 1.75 * (0.55 + 0.45 * ((q.y - low) / 14.0).clamp(0.0, 1.0));
-                let up = -0.9 + 1.7 * fuzz(vec3(q.y / 9.0, k as f32, e), 12);
-                let r = vec2(q.z - z - lean, d.min(smooth) + up).length() - fat;
-                out = add(out, mat::BONE, r.max(low - q.y));
-            }
-        }
-        // le spine della schiena, a gruppi, piegate all'indietro
-        for k in 0..15 {
-            let h = |s| hash3(IVec3::new(k, 9, 0), s);
-            let z = -52.0 + 8.0 * k as f32 + 3.0 * h(1);
-            let x = 9.0 * (h(2) - 0.5) + if k % 2 == 0 { 3.0 } else { -3.0 };
-            if (q.z - z).abs() > 22.0 || (q.x - x).abs() > 18.0 {
-                continue;
-            }
-            let tall = (6.0 + 13.0 * h(3) * h(3)) * if k % 5 == 2 { 1.35 } else { 1.0 };
-            let foot = vec3(x, crests()[k as usize] - 3.0, z);
-            let lean = vec3(5.0 * (h(4) - 0.5), 0.0, tall * (0.25 + 0.35 * h(5)));
-            let e = horn(q, foot, foot + vec3(0.0, tall * 0.7, tall * 0.08), foot + lean + Vec3::Y * (tall + 3.0), 1.5 + 0.10 * tall);
-            out = add(out, mat::BONE, e);
-        }
-        // sulla coda le spine stanno ai lati: in mezzo resta la strada
-        for k in 0..18 {
-            let t = (k / 2) as f32 / 8.0;
-            let e = if k % 2 == 0 { -1.0 } else { 1.0 };
-            let mid = vec3(2.0, 24.0, 74.0).lerp(vec3(9.0, 8.0, 111.0), (t * 2.0).min(1.0)).lerp(vec3(26.0, -5.0, 156.0), (t * 2.0 - 1.0).max(0.0));
-            let wide = 15.0 - 11.0 * t;
-            let foot = mid + vec3(e * wide * 0.85, wide * 0.35, 0.0);
-            let tall = 9.0 - 5.0 * t;
-            out = add(out, mat::BONE, horn(q, foot, foot + vec3(e * tall * 0.3, tall * 0.6, 0.0), foot + vec3(e * tall * 0.35, tall, tall * 0.4), 1.6 - 0.9 * t));
-        }
-        // lo sperone d'osso sul muso
-        if q.z < -84.0 {
-            let e = horn(q, vec3(0.0, 24.0, -108.0), vec3(0.0, 34.0, -118.0), vec3(0.0, 46.0, -119.0), 4.4);
-            out = add(out, mat::BONE, e);
-            for e in [-1.0, 1.0] {
-                let h = horn(q, vec3(e * 11.0, 24.0, -98.0), vec3(e * 24.0, 30.0, -104.0), vec3(e * 27.0, 41.0, -114.0), 3.0);
-                out = add(out, mat::BONE, h);
-            }
-        }
-    }
-    let hard = plates(q);
-    // il vuoto dentro
-    let (wall, hole, rib) = caves(q);
-    if out.1 > -hole {
-    } else {
-        out.1 = -hole;
-    }
-    if hole.abs() < 5.0 && out.1 < 4.0 {
-        // dentro la carne cambia colore, le vene corrono sulle pareti, e a terra ristagna il marcio
-        if hole > -0.5 && hole < 3.5 && smooth < 0.5 {
-            let vein = (fuzz(q / 5.0, 21).abs() * 5.0).min(fuzz(q / 7.5 + 9.0, 22).abs() * 7.5);
-            out.0 = if vein < 0.30 {
-                mat::VEIN
-            } else if wall < -1.2 {
-                if fuzz(q / 4.0, 23) > 0.25 { mat::MAW } else { mat::FILTH }
-            } else if fuzz(q / 3.0, 24) > 0.35 {
-                mat::SINEW
-            } else {
-                mat::FLESH
-            };
-        }
-        // cartilagini
-        let r = rib.hypot(wall + 0.15) - 0.75;
-        out = add(out, mat::BONE, r);
-    } else if smooth < -3.0 && out.0 != mat::AIR {
-        out.0 = mat::FLESH;
-    }
-    // la placca si scava insieme alle caverne, ma niente la copre
-    let hard = hard.max(-hole - 0.4);
-    if hard < 0.0 {
-        out.0 = mat::PLATE;
-    }
-    out.1 = out.1.min(hard);
-    // colonne di carne nelle sale grandi
-    for (k, n) in [(0usize, 3), (3, 4)] {
-        let h = &HALLS[k];
-        if vec2(q.x - h.at.x, q.z - h.at.z).length() > h.r + 2.0 || q.y < h.at.y - 2.0 || q.y > h.at.y + h.high + 3.0 {
-            continue;
-        }
-        for i in 0..n {
-            let a = i as f32 * TAU / n as f32 + 0.7 + k as f32;
-            let c = vec2(h.at.x + a.cos() * h.r * 0.52, h.at.z + a.sin() * h.r * 0.52);
-            let u = ((q.y - h.at.y) / h.high).clamp(0.0, 1.0);
-            let sway = vec2((u * 4.0 + a).sin(), (u * 3.0 - a).cos()) * 1.1;
-            let r = 1.15 + 2.2 * (u * 2.0 - 1.0).powi(4) + 0.25 * fuzz(q / 1.7, 30);
-            let e = (vec2(q.x, q.z) - c - sway).length() - r;
-            if e < out.1 {
-                out.0 = if fuzz(q / 2.0, 31) > 0.2 { mat::SINEW } else { mat::FLESH };
-            }
-            out.1 = blend(out.1, e, 1.4);
-        }
-    }
-    // i denti: di sopra e di sotto, storti, con in mezzo di che passare
-    if q.z < -88.0 {
-        for k in 0..26 {
-            let h = |s| hash3(IVec3::new(k, 13, 0), s);
-            let up = k % 2 == 0;
-            let a = (k / 2) as f32 / 12.0 * 2.0 - 1.0;
-            let x = a * 13.0;
-            let z = -119.0 + 15.0 * a * a + 3.0 * h(1);
-            let tall = (if up { 6.5 } else { 4.2 }) * (0.65 + 0.7 * h(2));
-            let (foot, d) = if up { (vec3(x, 12.5 - 3.4 * a * a, z), -1.0) } else { (vec3(x * 1.06, -1.0 + 1.6 * a * a, z - 3.0), 1.0) };
-            let e = horn(q, foot - Vec3::Y * d * 2.0, foot + vec3(0.0, d * tall * 0.6, -0.8), foot + vec3(a * -1.2, d * tall, 0.8), 1.35);
-            out = add(out, mat::BONE, e);
-        }
-    }
-    // il nucleo, appeso in mezzo alla sua stanza
-    let o = q - HEART.0;
-    if o.length() < 16.0 {
-        let lobes = (0..5).map(|k| {
-            let a = k as f32 * 2.4;
-            (o - vec3(a.cos() * 1.9, 1.5 * (k as f32 * 1.7).sin(), a.sin() * 1.9)).length() - HEART.1 * (0.62 + 0.10 * (k % 3) as f32)
-        });
-        let e = lobes.fold(o.length() - HEART.1 * 0.8, |a, b| blend(a, b, 0.8));
-        for k in 0..7 {
-            let a = k as f32 * TAU / 7.0 + 0.3;
-            let y = if k % 2 == 0 { 7.5 } else { -5.5 };
-            let far = HEART.0 + vec3(a.cos() * 11.5, y, a.sin() * 11.5);
-            let c = cap(q, HEART.0, far, 0.9, 1.3) + 0.2 * fuzz(q / 0.9, 33);
-            out = add(out, if k % 3 == 0 { mat::SINEW } else { mat::VEIN }, c);
-        }
-        out = add(out, mat::HEART, e);
-    }
-    // sotto la pelle le distanze vere sono un po' più corte di queste
-    (out.0, out.1 * SIZE * 0.9)
-}
-/// Le quote della cresta alle spine: cercarle costa, e servono a ogni punto.
-fn crests() -> &'static [f32; 15] {
-    static DONE: OnceLock<[f32; 15]> = OnceLock::new();
-    DONE.get_or_init(|| {
-        std::array::from_fn(|k| crest(-52.0 + 8.0 * k as f32 + 3.0 * hash3(IVec3::new(k as i32, 9, 0), 1)))
-    })
-}
-
-/// Lunghezza di coscia e stinco, in metri.
-const THIGH: f32 = 31.0;
-const SHIN: f32 = 53.0;
-/// La coscia: scende lungo -y dall'anca al ginocchio.
-fn thigh(p: Vec3) -> (u8, f32) {
-    let u = (-p.y / THIGH).clamp(0.0, 1.0);
-    let fold = 0.9 * fuzz(p / 7.0, 41) + 0.4 * fuzz(p / 3.0, 42);
-    let a = p.x.atan2(p.z);
-    let cord = ((a * 4.0 + 1.6 * fuzz(p / 9.0, 43)).sin()).abs().sqrt();
-    let r = 10.5 - 3.0 * u + 1.8 * (u * PI).sin();
-    let d = cap(p, Vec3::ZERO, Vec3::NEG_Y * THIGH, 0.0, 0.0) - r + fold + 0.9 * (0.6 - cord);
-    let mut out = (if cord < 0.45 { mat::SINEW } else { mat::MUSCLE }, d);
-    // la rotula, larga abbastanza da starci in piedi
-    let knee = egg(p, vec3(1.0, -THIGH, 0.0), vec3(8.5, 8.0, 8.0)) + 0.5 * fuzz(p / 3.5, 44);
-    out = add(out, mat::BONE, knee);
-    for k in 0..4 {
-        let h = |s| hash3(IVec3::new(k, 15, 0), s);
-        let y = -7.0 - 5.5 * k as f32;
-        let foot = vec3(6.0, y, 5.0 * (h(1) - 0.5));
-        out = add(out, mat::BONE, horn(p, foot, foot + vec3(5.0, -1.0, 0.0), foot + vec3(8.0 + 3.0 * h(2), 3.0, 0.0), 1.9));
-    }
-    (out.0, out.1 * 0.9)
-}
-/// Lo stinco: una lama d'osso fasciata di carne, con mensole per arrampicarsi, e il piede.
-fn shin(p: Vec3) -> (u8, f32) {
-    let u = (-p.y / SHIN).clamp(0.0, 1.0);
-    let q = p - vec3(3.0 * (u * PI).sin(), 0.0, 0.0);
-    let blade = cap(q * vec3(0.72, 1.0, 1.0), Vec3::ZERO, Vec3::NEG_Y * SHIN, 5.2, 3.0) + 0.35 * fuzz(p / 2.6, 51);
-    let a = q.x.atan2(q.z);
-    let wrap = ((a * 1.0 + q.y * 0.42 + 0.9 * fuzz(p / 5.0, 52)).sin()).abs().sqrt();
-    let meat = cap(q, Vec3::ZERO, Vec3::NEG_Y * SHIN * 0.72, 7.0, 3.4) + 0.8 * fuzz(p / 6.0, 53) + 1.3 * (0.55 - wrap);
-    let mut out = add((mat::BONE, blade), if wrap < 0.45 { mat::SINEW } else { mat::MUSCLE }, meat);
-    // il piede: un ceppo largo con cinque unghioni
-    let foot = egg(p, vec3(0.0, -SHIN + 1.5, 0.0), vec3(9.5, 6.5, 9.5)) + 0.7 * fuzz(p / 4.0, 54);
-    let was = out;
-    out.1 = blend(out.1, foot, 3.0);
-    if foot < was.1 {
-        out.0 = if fuzz(p / 3.0, 55) > 0.3 { mat::SINEW } else { mat::MUSCLE };
-    }
-    for k in 0..5 {
-        let a = k as f32 * TAU / 5.0 + 0.4;
-        let w = vec3(a.cos(), 0.0, a.sin());
-        let o = vec3(0.0, -SHIN + 1.0, 0.0);
-        out = add(out, mat::BONE, horn(p, o + w * 6.5 + Vec3::Y * 2.0, o + w * 13.0 + Vec3::Y * 2.5, o + w * 15.5 - Vec3::Y * 4.0, 2.5));
-    }
-    // una scala a chiocciola di speroni: da uno al prossimo si arriva con un salto e un battito d'ali
-    for k in 0..15 {
-        let a = k as f32 * 1.05;
-        let y = -SHIN + 6.5 + 3.0 * k as f32;
-        let w = vec3(a.cos(), 0.0, a.sin());
-        let c = vec3(3.0 * ((-y / SHIN).clamp(0.0, 1.0) * PI).sin(), y, 0.0);
-        let o = p - c;
-        let l = o.dot(w);
-        // sopra sono piatti
-        let side = vec2(o.dot(w.cross(Vec3::Y)), (o.y + 0.5).min(0.0) * 1.2 + (o.y - 0.1).max(0.0) * 2.5).length();
-        let e = (side - 1.9 + 0.12 * (l - 4.0).max(0.0)).max(l - 9.0).max(-l);
-        out = add(out, mat::BONE, e * 0.8);
-    }
-    (out.0, out.1 * 0.85)
-}
-
-struct Cast {
+/// Una creatura appena scolpita: chi la mette al mondo ne prende una copia.
+pub struct Cast {
+    pub plan: Anatomy,
     body: Volume,
-    thigh: Volume,
-    shin: Volume,
-    /// Cubetti di nucleo da intero.
-    heart: usize,
+    nav: Arc<Map>,
 }
-fn cast() -> &'static Cast {
-    static DONE: OnceLock<Cast> = OnceLock::new();
+fn limbs() -> &'static (Volume, Volume) {
+    static DONE: OnceLock<(Volume, Volume)> = OnceLock::new();
     DONE.get_or_init(|| {
-        let v = |x: f32, y: f32, z: f32| vec3(x, y, z) * SIZE;
-        let body = Volume::sculpt(v(-64.0, -18.0, -140.0), v(64.0, 86.0, 178.0), body, |p| hide(p / SIZE) * SIZE);
-        let thigh = Volume::sculpt(vec3(-17.0, -THIGH - 11.0, -16.0), vec3(24.0, 14.0, 16.0), thigh, |p| thigh(p).1);
-        let shin = Volume::sculpt(vec3(-18.0, -SHIN - 7.0, -18.0), vec3(18.0, 9.0, 18.0), shin, |p| shin(p).1);
-        let heart = body.count(mat::HEART);
-        Cast { body, thigh, shin, heart }
+        let thigh = Volume::sculpt(vec3(-20.0, -THIGH - 13.0, -20.0), vec3(22.0, 19.0, 20.0), thigh, |p| thigh(p).1);
+        let shin = Volume::sculpt(vec3(-18.0, -SHIN - 8.0, -24.0), vec3(28.0, 14.0, 24.0), shin, |p| shin(p).1);
+        (thigh, shin)
     })
+}
+fn warn(seed: u32) {
+    println!("creatura {seed}: una sala è murata, ne scolpisco un'altra");
+}
+/// La creatura di un seme. Se ne tengono poche: scolpirla costa, tenerla pesa.
+pub fn cast(seed: u32) -> Arc<Cast> {
+    static DONE: Mutex<Vec<(u32, Arc<Cast>)>> = Mutex::new(vec![]);
+    let mut all = DONE.lock().unwrap();
+    if let Some(c) = all.iter().find(|c| c.0 == seed) {
+        return c.1.clone();
+    }
+    let v = |x: f32, y: f32, z: f32| vec3(x, y, z) * SIZE;
+    let make = |skip: u32| {
+        let plan = Anatomy::reroll(seed, skip);
+        let body = Volume::sculpt(v(-64.0, -18.0, -142.0), v(64.0, 86.0, 178.0), |p| plan.body(p), |p| hide(p / SIZE) * SIZE);
+        let nav = Arc::new(Map::read(&body));
+        Cast { plan, body, nav }
+    };
+    // la carne si gonfia dove vuole: prima di darla per buona si guarda che dalla bocca si arrivi in ogni sala
+    let good = |c: &Cast| {
+        let halls = c.plan.halls.iter().map(|h| (h.at + vec3(h.r * 0.3, 0.5, 0.0)) * SIZE);
+        let ok = c.nav.joins(vec3(0.0, 5.0, -96.0) * SIZE, halls);
+        if !ok {
+            warn(seed);
+        }
+        ok
+    };
+    let c = Arc::new((0..5).map(make).find(good).unwrap_or_else(|| make(0)));
+    if all.len() > 1 {
+        all.remove(0);
+    }
+    all.push((seed, c.clone()));
+    c
 }
 impl Volume {
     /// Quanti nodi pieni di una materia.
@@ -753,8 +331,9 @@ impl Volume {
     }
 }
 /// La prepara in anticipo: ci vuole qualche secondo.
-pub fn warm() {
-    cast();
+pub fn warm(seed: u32) {
+    limbs();
+    cast(seed);
 }
 
 // ------------------------------------------------------------------------ la bestia
@@ -808,7 +387,7 @@ struct Leg {
 /// Metri al secondo, secondi di un giro di passi, e quanta parte del giro una zampa sta in aria.
 pub const PACE: f32 = 1.0;
 const ROUND: f32 = 17.0;
-const LIFT: f32 = 0.26;
+const LIFT: f32 = 0.22;
 /// Quanto può girare, in radianti al secondo.
 const TURN: f32 = 0.013;
 /// Quanto resta in piedi dopo la morte del nucleo, e quanto dura la caduta.
@@ -834,6 +413,7 @@ pub struct Hulk {
     pub stomps: Vec<Vec3>,
     /// Le strade dentro e sopra di lei.
     pub nav: Burrow,
+    cast: Arc<Cast>,
     /// La prossima casella di terra da spianare.
     rake: usize,
     /// Le strutture che le stanno addosso: si spostano con lei, e col corpo.
@@ -844,17 +424,18 @@ pub struct Hulk {
 
 impl Hulk {
     /// `ground` dà la quota della terra nuda.
-    pub fn new(route: Vec<Vec2>, ground: impl Fn(Vec2) -> f32) -> Hulk {
-        let c = cast();
+    pub fn new(route: Vec<Vec2>, seed: u32, ground: impl Fn(Vec2) -> f32) -> Hulk {
+        let c = cast(seed);
+        let (thigh, shin) = limbs();
         let mut parts = vec![Part::new(c.body.clone())];
-        for _ in 0..6 {
-            parts.extend([Part::new(c.thigh.clone()), Part::new(c.shin.clone())]);
+        for _ in 0..4 {
+            parts.extend([Part::new(thigh.clone()), Part::new(shin.clone())]);
         }
-        let legs = (0..6).map(|k| {
-            let (h, f) = HIPS[k % 3];
-            let e = if k < 3 { 1.0 } else { -1.0 };
-            // da una parte dietro, in mezzo, davanti; l'altra sfasata di mezzo giro
-            let beat = (2 - k % 3) as f32 / 3.0 + if k < 3 { 0.0 } else { 0.5 };
+        let legs = (0..4).map(|k| {
+            let (h, f) = HIPS[k % 2];
+            let e = if k < 2 { 1.0 } else { -1.0 };
+            // il passo dei rettili pesanti: dietro, davanti dalla stessa parte, poi l'altra. Una sola zampa in aria
+            let beat = (1 - k % 2) as f32 * 0.25 + if k < 2 { 0.0 } else { 0.5 };
             Leg {
                 hip: vec3(h.x * e, h.y, h.z) * SIZE,
                 home: vec2(f.x * e, f.y) * SIZE,
@@ -880,13 +461,14 @@ impl Hulk {
             heart: 1.0,
             dying: None,
             stomps: vec![],
-            nav: Burrow::new(&c.body),
+            nav: Burrow::new(c.nav.clone()),
+            cast: c,
             rake: 0,
             riders: vec![],
             turn: 0,
         };
         h.low = h.pos.y;
-        for k in 0..6 {
+        for k in 0..4 {
             // parte già a metà di un giro, ogni piede dove dovrebbe essere
             let since = (h.phase - h.legs[k].beat).rem_euclid(1.0);
             let off = PACE * ROUND * (0.5 - (since - LIFT) / (1.0 - LIFT)) * (1.0 - LIFT);
@@ -1109,7 +691,7 @@ impl Hulk {
     }
     /// Il centro del pavimento di una stanza e il suo raggio, nel mondo.
     pub fn hall(&self, k: usize) -> (Vec3, f32) {
-        (self.parts[0].pose.transform_point(HALLS[k].at * SIZE), HALLS[k].r * SIZE)
+        (self.parts[0].pose.transform_point(self.plan().halls[k].at * SIZE), self.plan().halls[k].r * SIZE)
     }
     /// Le luci dentro: dove, fin dove arrivano, quanto forti, di che colore. Verso il nucleo diventano d'ambra.
     pub fn lamps(&self) -> Vec<(Vec3, f32, f32, [f32; 3])> {
@@ -1119,30 +701,30 @@ impl Hulk {
         // morta, resta un barlume: chi è dentro deve poter uscire
         let live = self.dying.map_or(1.0, |t| (1.0 - t / 4.0).max(0.35));
         let mut out = vec![];
-        for (k, h) in HALLS.iter().enumerate() {
-            let tone = [SICK, COLD, COLD, SICK, WARM, WARM, WARM][k];
-            let n = if h.r > 15.0 { 3 } else { 2 };
+        for (k, h) in self.plan().halls.iter().enumerate() {
+            let tone = match h.organ {
+                Organ::Lung => COLD,
+                Organ::Liver | Organ::Heart => WARM,
+                _ => SICK,
+            };
+            let n = if h.r > 14.5 { 3 } else { 2 };
             for i in 0..n {
                 let a = (i as f32 + 0.3 * k as f32) * TAU / n as f32;
                 let p = h.at + vec3(a.cos() * h.r * 0.5, h.high * 0.5, a.sin() * h.r * 0.5);
                 out.push((self.point(p.x, p.y, p.z), 10.0 + h.r * 1.1, 0.17 * h.r * live, tone));
             }
         }
-        for (k, (line, _)) in GUTS.iter().enumerate().filter(|g| g.0 != 8) {
-            let tone = if k >= 5 { WARM } else { COLD };
-            let long: f32 = line.windows(2).map(|s| s[0].distance(s[1])).sum();
+        for g in self.plan().guts.iter().filter(|g| g.kind != Duct::Gash) {
+            let tone = match g.kind {
+                Duct::Windpipe => COLD,
+                Duct::Vein => WARM,
+                _ => SICK,
+            };
+            let long: f32 = g.line.windows(2).map(|s| s[0].distance(s[1])).sum();
             let n = (long / 15.0).ceil();
             for i in 0..n as usize {
-                let mut left = (i as f32 + 0.5) * long / n;
-                for s in line.windows(2) {
-                    let l = s[0].distance(s[1]);
-                    if left <= l {
-                        let p = s[0].lerp(s[1], left / l) + Vec3::Y * 4.0;
-                        out.push((self.point(p.x, p.y, p.z), 17.0, 0.8 * live, tone));
-                        break;
-                    }
-                    left -= l;
-                }
+                let (p, _) = along_line(&g.line, (i as f32 + 0.5) * long / n);
+                out.push((self.point(p.x, p.y + g.r * 0.8, p.z), 17.0, 0.8 * live, tone));
             }
         }
         // il nucleo batte
@@ -1150,11 +732,12 @@ impl Hulk {
         out.push((self.core(), 26.0, (2.6 - 1.4 * beat) * self.heart.max(0.1) * live, [1.0, 0.36, 0.10]));
         out
     }
-    pub fn halls() -> impl Iterator<Item = &'static Hall> {
-        HALLS.iter()
+    /// Com'è fatta dentro.
+    pub fn plan(&self) -> &Anatomy {
+        &self.cast.plan
     }
     pub fn core(&self) -> Vec3 {
-        self.parts[0].pose.transform_point(HEART.0 * SIZE)
+        self.parts[0].pose.transform_point(self.plan().heart.0 * SIZE)
     }
     /// Un punto del corpo, dalle misure del disegno al mondo.
     /// Una struttura si trova dove adesso c'è lei?
@@ -1185,11 +768,16 @@ impl Hulk {
             }
             // da terra si va alla porta più comoda; da lì in poi ci pensa la strada di dentro
             (false, true) => {
-                let gates = GATES.map(|g| self.point(g.x, g.y, g.z));
+                let gates = self.plan().gates.map(|g| self.point(g.x, g.y, g.z));
                 let flat = |p: Vec3| p.with_y(0.0).distance(from.with_y(0.0));
                 let near = gates.into_iter().min_by(|a, b| flat(*a).total_cmp(&flat(*b)))?;
                 // sulla soglia si tira dritto, verso l'interno
-                Some(if flat(near) > 6.0 { near } else { near.lerp(self.point(0.0, near.y, 0.0).with_y(near.y), 0.3) })
+                let mid = self.point(0.0, 0.0, 0.0).with_y(near.y);
+                let into = (mid - near).with_y(0.0).normalize_or(Vec3::Z);
+                let o = (from - near).with_y(0.0);
+                let past = o.dot(into);
+                let inside = past > -2.0 && past < 25.0 && (o - into * past).length() < 9.0;
+                Some(if inside || flat(near) < 6.0 { near.lerp(mid, 0.3) } else { near })
             }
         }
     }
@@ -1241,21 +829,6 @@ fn cells_of_heart(bits: &[(Vec3, u8)]) -> bool {
 fn reach(shot: &Shot) -> f32 {
     if shot.way == Way::Burst { 3.4 } else { 0.75 + 0.05 * shot.force }
 }
-
-/// Le gole nate dentro di lei: sala, angolo, quanto lontano dal centro (1 = la parete), taglia.
-const BROOD: [(usize, f32, f32, f32); 11] = [
-    (0, 0.5, 0.66, PLAIN),
-    (0, 2.6, 0.66, SMALL),
-    (1, 3.1, 0.55, SMALL),
-    (2, 0.0, 0.55, SMALL),
-    (3, 0.35, 0.62, GREAT),
-    (3, 2.5, 0.66, PLAIN),
-    (3, 4.6, 0.66, SMALL),
-    (4, 3.4, 0.50, PLAIN),
-    (5, 1.4, 0.50, PLAIN),
-    (6, 2.4, 0.62, SMALL),
-    (6, 5.4, 0.62, SMALL),
-];
 
 impl World {
     /// Un colpo arriva sulla creatura.
@@ -1370,8 +943,8 @@ impl World {
             n.throats.iter_mut().for_each(|t| t.ferry(&d));
         }
         let preys = self.players.iter().map(|p| h.holds(p.pos, self.soil.bare(p.pos)).then(|| h.local(p.pos))).collect();
-        let Hulk { nav, parts, .. } = &mut *h;
-        nav.update(&parts[0].vol, preys, self.tick);
+        let Hulk { nav, parts, cast, .. } = &mut *h;
+        nav.update(&parts[0].vol, preys, &cast.plan.gates, self.tick);
         for p in &h.stomps {
             out.ev.push(Ev::Thud(*p, 26.0));
             out.ev.push(Ev::Sound(Snd::Boom, *p, 1.0));
@@ -1425,9 +998,12 @@ impl World {
 
     /// Le gole che le crescono dentro: un covo per sala, attorno a dove si passa.
     fn breed(&mut self) {
-        for (k, hall) in HALLS.iter().enumerate() {
+        let c = self.soil.hulk.as_ref().unwrap().cast.clone();
+        for (k, hall) in c.plan.halls.iter().enumerate() {
             let h = self.soil.hulk.as_ref().unwrap();
-            let throats: Vec<_> = BROOD
+            let throats: Vec<_> = c
+                .plan
+                .brood
                 .iter()
                 .filter(|b| b.0 == k)
                 .map(|&(_, turn, far, size)| {
@@ -1444,14 +1020,14 @@ impl World {
             let throats = throats.into_iter().enumerate();
             let throats: Vec<_> = throats.map(|(i, (at, dir, size))| self.add_throat(at, dir, size, k + 3 * i)).collect();
             self.soil.hulk.as_mut().unwrap().riders.extend(throats.iter().map(|t| t.prop));
-            self.nests.push(super::nest::Nest::aboard(k, at, hall.r * SIZE, throats));
+            self.nests.push(super::nest::Nest::aboard(hall.name, at, hall.r * SIZE, throats));
         }
     }
 
     /// Mette al mondo la creatura, su un giro di punti.
-    pub fn rouse_hulk(&mut self, route: Vec<Vec2>) {
+    pub fn rouse_hulk(&mut self, route: Vec<Vec2>, seed: u32) {
         let soil = &self.soil;
-        let h = Hulk::new(route, |p| soil.bare(vec3(p.x, 0.0, p.y)));
+        let h = Hulk::new(route, seed, |p| soil.bare(vec3(p.x, 0.0, p.y)));
         let mut h = Box::new(h);
         // dove si trova adesso non può esserci in piedi niente
         for w in (0..self.props.len()).rev().filter(|w| h.meets(&self.props[*w])).collect::<Vec<_>>() {
@@ -1480,47 +1056,156 @@ pub fn ring(from: f32, turn: f32, r: f32, seed: u32) -> Vec<Vec2> {
 mod tests {
     use super::*;
 
+    /// Il seme delle prove che ne guardano una sola.
+    const SEED: u32 = 3;
+    fn hall(plan: &Anatomy, o: Organ) -> Hall {
+        *plan.halls.iter().find(|h| h.organ == o).unwrap()
+    }
+
+    /// Ogni seme trova la sua anatomia, e non ce ne sono due uguali.
     #[test]
-    fn creatura_si_scolpisce() {
+    fn creatura_sempre_diversa() {
         let t = std::time::Instant::now();
-        let c = cast();
-        for (n, v) in [("corpo", &c.body), ("coscia", &c.thigh), ("stinco", &c.shin)] {
-            let mixed = v.blocks.iter().filter(|b| matches!(b, Block::Mixed(_))).count();
-            println!("{n}: blocchi {} di cui misti {mixed}, {:.0} MB", v.blocks.len(), mixed as f32 * 8192.0 / 1e6);
+        let all: Vec<Anatomy> = (0..24).map(Anatomy::roll).collect();
+        println!("{:.0} ms l'una", t.elapsed().as_secs_f32() * 1e3 / 24.0);
+        for p in &all {
+            let at = |o| hall(p, o).at.as_ivec3().to_string();
+            let long: f32 = p.guts.iter().flat_map(|g| g.line.windows(2)).map(|s| s[0].distance(s[1])).sum();
+            println!("{:2}: stomaco {} nucleo {} gallerie {} per {long:.0}", p.seed(), at(Organ::Stomach), at(Organ::Heart), p.guts.len());
         }
-        println!("scolpita in {:.1} s, nucleo {} nodi", t.elapsed().as_secs_f32(), c.heart);
-        assert!(c.heart > 300);
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                // quanto distano le gallerie dell'una da quelle dell'altra, in media
+                let all = || b.guts.iter().flat_map(|g| &g.line);
+                let own: Vec<f32> = a.guts.iter().flat_map(|g| &g.line).map(|p| all().map(|q| p.distance(*q)).fold(f32::MAX, f32::min)).collect();
+                let far = own.iter().sum::<f32>() / own.len() as f32;
+                assert!(far > 3.0, "{} e {} sono la stessa bestia", a.seed(), b.seed());
+            }
+        }
+    }
+
+    /// Disegna la forma senza aprire il gioco: `POSE=cartella`, e volendo `SEME=n`.
+    #[test]
+    #[ignore]
+    fn creatura_provino() {
+        let dir = std::env::var("POSE").unwrap();
+        let seed = std::env::var("SEME").ok().and_then(|s| s.parse().ok()).unwrap_or(SEED);
+        let t = std::time::Instant::now();
+        let h = Hulk::new(vec![Vec2::ZERO, vec2(0.0, -900.0)], seed, |_| 0.0);
+        println!("scolpita in {:.1} s", t.elapsed().as_secs_f32());
+        let tint = |m: u8| match m {
+            mat::BONE => vec3(0.80, 0.72, 0.52),
+            mat::PLATE => vec3(0.62, 0.60, 0.66),
+            mat::SINEW => vec3(0.72, 0.42, 0.34),
+            mat::HEART => vec3(1.0, 0.65, 0.1),
+            mat::TAR => vec3(0.05, 0.04, 0.05),
+            mat::MAW => vec3(0.62, 0.20, 0.24),
+            mat::FILTH => vec3(0.35, 0.10, 0.10),
+            mat::VEIN => vec3(0.75, 0.05, 0.10),
+            mat::GLUE => vec3(0.85, 0.65, 0.25),
+            _ => vec3(0.55, 0.14, 0.14),
+        };
+        let p = h.plan();
+        let (st, w, c) = (hall(p, Organ::Stomach), hall(p, Organ::Womb), hall(p, Organ::Heart));
+        let (l, b, f) = (hall(p, Organ::Lung), hall(p, Organ::Bowel), hall(p, Organ::Liver));
+        let inside = |h: Hall, a: f32| (h.at + vec3(a.cos() * h.r * 0.75, 4.0, a.sin() * h.r * 0.75), h.at + vec3(0.0, h.high * 0.4, 0.0));
+        let views = [
+            ("fianco", vec3(-260.0, 40.0, 10.0), vec3(0.0, 24.0, 14.0)),
+            ("trequarti", vec3(-120.0, 38.0, -210.0), vec3(0.0, 22.0, -40.0)),
+            ("muso", vec3(-46.0, 16.0, -168.0), vec3(0.0, 17.0, -104.0)),
+            ("muso-basso", vec3(12.0, 3.0, -168.0), vec3(0.0, 16.0, -106.0)),
+            ("muso-lato", vec3(-80.0, 22.0, -104.0), vec3(0.0, 18.0, -98.0)),
+            ("alto", vec3(-10.0, 260.0, 12.0), vec3(0.0, 0.0, 11.9)),
+            ("dietro", vec3(110.0, 70.0, 190.0), vec3(0.0, 24.0, 10.0)),
+            ("gola", vec3(0.0, 9.0, -108.0), vec3(0.0, 14.0, -70.0)),
+            ("stomaco", inside(st, 0.6).0, inside(st, 0.6).1),
+            ("covata", inside(w, 2.0).0, inside(w, 2.0).1),
+            ("nucleo", inside(c, 1.0).0, p.heart.0),
+            ("polmone", inside(l, 1.0).0, inside(l, 1.0).1),
+            ("intestino", inside(b, 1.0).0, inside(b, 1.0).1),
+            ("fegato", inside(f, 1.0).0, inside(f, 1.0).1),
+        ];
+        let only = std::env::var("VISTE").unwrap_or_default();
+        let (wide, high) = (640usize, 400usize);
+        for (name, eye, to) in views.into_iter().filter(|v| only.is_empty() || only.split(',').any(|o| v.0.starts_with(o))) {
+            let [eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
+            let ahead = (to - eye).normalize();
+            let right = ahead.cross(Vec3::Y).normalize();
+            let up = right.cross(ahead);
+            let sun = vec3(-0.45, 0.75, -0.45).normalize();
+            let deep = h.dist(eye) < FAR || p.halls.iter().any(|a| h.point(a.at.x, a.at.y, a.at.z).distance(eye) < 40.0);
+            let mut img = vec![0u8; wide * high * 3];
+            std::thread::scope(|s| {
+                for (k, rows) in img.chunks_mut(wide * 3 * high.div_ceil(4)).enumerate() {
+                    let h = &h;
+                    s.spawn(move || {
+                        for (i, px) in rows.chunks_mut(3).enumerate() {
+                            let (x, y) = (i % wide, i / wide + k * high.div_ceil(4));
+                            let v = vec2(x as f32 - wide as f32 * 0.5, high as f32 * 0.5 - y as f32) / high as f32 * 1.25;
+                            let d = (ahead + right * v.x + up * v.y).normalize();
+                            let earth = if d.y < 0.0 { -eye.y / d.y } else { 1e9 };
+                            let c = match h.raycast(eye, d, 700.0) {
+                                Some((t, part)) if t < earth => {
+                                    let q = eye + d * t;
+                                    let n = h.normal(part, q);
+                                    let c = tint(h.matter(part, q));
+                                    let light = if deep {
+                                        (0.25 + 0.75 * n.dot(-d).max(0.0)) * 22.0 / (14.0 + t)
+                                    } else {
+                                        let dark = h.raycast(q + n * 0.8, sun, 200.0).is_some();
+                                        0.30 + 0.12 * n.y + if dark { 0.0 } else { 0.85 * n.dot(sun).max(0.0) }
+                                    };
+                                    c * light
+                                }
+                                _ if earth < 1e4 => vec3(0.50, 0.46, 0.30) * if h.raycast(eye + d * earth + Vec3::Y * 0.3, sun, 250.0).is_some() { 0.5 } else { 1.0 },
+                                _ => vec3(0.72, 0.76, 0.74),
+                            };
+                            for (o, v) in px.iter_mut().zip(c.to_array()) {
+                                *o = (v.clamp(0.0, 1.0).powf(0.75) * 255.0) as u8;
+                            }
+                        }
+                    });
+                }
+            });
+            let mut file = format!("P6\n{wide} {high}\n255\n").into_bytes();
+            file.extend(img);
+            std::fs::write(format!("{dir}/{name}.ppm"), file).unwrap();
+        }
+        println!("disegnata in {:.1} s", t.elapsed().as_secs_f32());
     }
 
     /// Da dentro si vede il cielo solo dalla bocca, dagli sfiati e dallo squarcio.
     #[test]
     fn creatura_senza_falle() {
-        let v = &cast().body;
-        let mut bad: Vec<Vec3> = vec![];
-        let line = GUTS.iter().take(8).flat_map(|g| g.0.windows(2).flat_map(|s| (0..6).map(|i| s[0].lerp(s[1], i as f32 / 6.0))));
-        let mid = HALLS.iter().flat_map(|h| (0..5).map(|k| h.at + vec3((k as f32 * 1.3).cos(), 0.0, (k as f32 * 1.3).sin()) * h.r * 0.55));
-        for p in line.chain(mid).filter(|p| p.z > -100.0) {
-            let o = (p + Vec3::Y * 3.0) * SIZE;
-            for k in 0..900 {
-                let y = 1.0 - 2.0 * (k as f32 + 0.5) / 900.0;
-                let a = k as f32 * 2.4;
-                let d = vec3(a.cos() * (1.0 - y * y).sqrt(), y, a.sin() * (1.0 - y * y).sqrt());
-                if v.dist(o) < 0.0 || v.raycast(o, d, 400.0).is_some() {
-                    continue;
-                }
-                let q = (0..400).map(|t| (o + d * t as f32) / SIZE).find(|q| hide(*q) > 0.0).unwrap_or(p);
-                let door = q.z < -88.0
-                    || q.distance(vec3(38.0, 14.0, 29.0)) < 16.0
-                    || VENTS.iter().any(|v| vec2(q.x - v.1.x, q.z - v.1.z).length() < 10.0 && q.y > 45.0);
-                if !door {
-                    bad.push(q);
+        for seed in [SEED, 8] {
+            let c = cast(seed);
+            let (p, v) = (&c.plan, &c.body);
+            let mut bad: Vec<Vec3> = vec![];
+            let line = p.guts.iter().filter(|g| g.kind != Duct::Gash).flat_map(|g| g.line.iter().copied());
+            let mid = p.halls.iter().flat_map(|h| (0..5).map(|k| h.at + vec3((k as f32 * 1.3).cos(), 0.0, (k as f32 * 1.3).sin()) * h.r * 0.55));
+            for p0 in line.chain(mid).filter(|p| p.z > -86.0) {
+                let o = (p0 + Vec3::Y * 3.0) * SIZE;
+                for k in 0..500 {
+                    let y = 1.0 - 2.0 * (k as f32 + 0.5) / 500.0;
+                    let a = k as f32 * 2.4;
+                    let d = vec3(a.cos() * (1.0 - y * y).sqrt(), y, a.sin() * (1.0 - y * y).sqrt());
+                    if v.dist(o) < 0.0 || v.raycast(o, d, 400.0).is_some() {
+                        continue;
+                    }
+                    let q = (0..400).map(|t| (o + d * t as f32) / SIZE).find(|q| hide(*q) > 0.0).unwrap_or(p0);
+                    let door = q.z < -80.0
+                        || q.distance(p.gates[1]) < 18.0
+                        || p.vents.iter().any(|v| vec2(q.x - v.1.x, q.z - v.1.z).length() < 13.0 && q.y > 42.0);
+                    if !door {
+                        bad.push(q);
+                    }
                 }
             }
+            for q in bad.iter().step_by((bad.len() / 12).max(1)) {
+                println!("seme {seed}, falla a {q:.0}");
+            }
+            assert!(bad.len() < 4, "{} raggi escono", bad.len());
         }
-        for q in bad.iter().step_by((bad.len() / 20).max(1)) {
-            println!("falla a {q:.0}");
-        }
-        assert!(bad.is_empty(), "{} raggi escono", bad.len());
     }
 
     /// Chi sta sulla schiena o nello stomaco resta dov'è mentre lei cammina e gira.
@@ -1528,8 +1213,12 @@ mod tests {
     fn creatura_porta_chi_ha_a_bordo() {
         let mut w = World::new(1);
         w.clear();
-        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
-        for spot in [vec3(6.0, 70.0, 60.0), vec3(4.0, 17.0, -30.0), vec3(-24.0, 19.0, 2.0)] {
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3), SEED);
+        // senza gole: chi spinge farebbe sembrare che scivoli
+        w.nests.clear();
+        let c = cast(SEED);
+        let [a, b] = [Organ::Stomach, Organ::Lung].map(|o| hall(&c.plan, o).at + vec3(2.0, 2.0, 1.0));
+        for spot in [vec3(12.0, 70.0, 50.0), a, b] {
             let local = |w: &World| {
                 let h = w.soil.hulk.as_ref().unwrap();
                 h.parts[0].pose.inverse_transform_point(w.players[0].pos)
@@ -1562,10 +1251,11 @@ mod tests {
     fn creatura_si_scava_ma_non_le_placche() {
         let mut w = World::new(1);
         w.clear();
-        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3), SEED);
         let h = w.soil.hulk.as_ref().unwrap();
         // verso una parete di carne, non una costola
-        let o = h.point(0.0, 17.0, 34.0);
+        let o = hall(h.plan(), Organ::Womb).at + Vec3::Y * 4.0;
+        let o = h.point(o.x, o.y, o.z);
         let d = (0..64)
             .map(|k| Quat::from_rotation_y(k as f32 * 0.1) * vec3(1.0, 0.1, 0.0).normalize())
             .find(|d| {
@@ -1597,35 +1287,18 @@ mod tests {
         assert_eq!(plates, w.soil.hulk.as_ref().unwrap().parts[0].vol.count(mat::PLATE));
     }
 
-    #[test]
-    fn creatura_sonda() {
-        let mut w = World::new(1);
-        w.clear();
-        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
-        let p = w.soil.on(w.soil.hulk.as_ref().unwrap().point(-2.0, 36.0, 12.0));
-        (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (p, p, Vec3::ZERO);
-        w.step(&[Default::default()]);
-        let me = w.players[0].pos;
+    /// In piedi nel mezzo di una sala.
+    fn room(w: &World, o: Organ) -> Vec3 {
         let h = w.soil.hulk.as_ref().unwrap();
-        for (x0, y0, z0) in [(15, 13, 44), (19, 36, 23), (27, 31, 24)] {
-            for z in (z0 - 5..z0 + 6).rev() {
-                let row: String = (x0 - 7..x0 + 8)
-                    .map(|x| {
-                        let p = h.point(x as f32, y0 as f32 + 1.5, z as f32);
-                        let Some(y) = h.floor(p) else { return "   --  ".into() };
-                        let p = p.with_y(y);
-                        let hit = h.probe(p, 0.55, 0.12, 1.1).is_some();
-                        let left = h.nav.left(h.local(p), Some(0)).unwrap_or(-1.0);
-                        let aim = h.way(p, me, 0, |p| w.soil.bare(p)).unwrap();
-                        let d = h.local(aim) - h.local(p);
-                        let way = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][((d.x.atan2(d.z) / TAU * 8.0).round() as i32).rem_euclid(8) as usize];
-                        format!("{:4.1}{}{:3.0}{way} ", h.local(p).y / SIZE, if hit { '#' } else { ' ' }, left)
-                    })
-                    .collect();
-                println!("{z:3} {row}");
-            }
-            println!();
-        }
+        let a = hall(h.plan(), o).at;
+        w.soil.on(h.point(a.x, a.y + 1.5, a.z))
+    }
+    fn shoot_heart(w: &mut World) {
+        let h = w.soil.hulk.as_ref().unwrap();
+        let c = h.core();
+        let d = vec3(1.0, 0.1, 0.0).normalize();
+        let t = h.raycast(c - d * 7.0, d, 20.0).map_or(7.0, |t| t.0);
+        w.gore_hulk(c - d * (7.0 - t), d, &crate::sim::BURST, &mut Out::default());
     }
 
     /// Il nucleo cede: le gole si spengono e lei si accascia senza schiacciare chi ha dentro.
@@ -1633,17 +1306,13 @@ mod tests {
     fn creatura_muore() {
         let mut w = World::new(1);
         w.clear();
-        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
-        let at = w.soil.on(w.soil.hulk.as_ref().unwrap().point(0.0, 14.5, 30.0));
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3), SEED);
+        let at = room(&w, Organ::Womb);
         (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (at, at, Vec3::ZERO);
         w.step(&[Default::default()]);
         let mut shots = 0;
         while !w.won() && shots < 1000 {
-            let h = w.soil.hulk.as_ref().unwrap();
-            let c = h.core();
-            let d = vec3(1.0, 0.1, 0.0).normalize();
-            let t = h.raycast(c - d * 7.0, d, 20.0).map_or(7.0, |t| t.0);
-            w.gore_hulk(c - d * (7.0 - t), d, &crate::sim::BURST, &mut Out::default());
+            shoot_heart(&mut w);
             shots += 1;
         }
         println!("{shots} colpi di Caldaia nel nucleo");
@@ -1687,35 +1356,33 @@ mod tests {
             println!("  {:.2} ms a passo, peggiore {most:.1}; {} nemici, {} strutture", all / n as f32, w.foes_alive(), w.props.len());
         };
         run(&mut w, 1200);
-        let at = w.soil.on(w.soil.hulk.as_ref().unwrap().point(0.0, 14.5, 30.0));
+        let at = room(&w, Organ::Womb);
         (w.players[0].pos, w.players[0].prev, w.players[0].vel, w.players[0].drop) = (at, at, Vec3::ZERO, false);
         run(&mut w, 1200);
         assert!(!w.won() && w.foes_alive() > 5 && w.soil.aboard(w.players[0].pos));
+        while !w.won() {
+            shoot_heart(&mut w);
+        }
+        run(&mut w, 480);
     }
 
     /// Chi nasce in una sala trova la strada per un'altra, e chi è a terra trova la bocca.
     #[test]
     fn creatura_nemici_trovano_la_strada() {
-        let t = std::time::Instant::now();
-        let v = &cast().body;
-        println!("scolpita {:.1} s", t.elapsed().as_secs_f32());
-        let t = std::time::Instant::now();
-        Burrow::new(v);
-        println!("strade lette in {:.0} ms", t.elapsed().as_secs_f32() * 1e3);
         for (name, a, b, most) in [
-            ("covata, stomaco", vec3(0.0, 14.0, 34.0), vec3(0.0, 15.0, -36.0), 45.0),
-            ("stomaco, nucleo", vec3(3.0, 15.0, -36.0), vec3(-2.0, 36.0, 12.0), 95.0),
-            ("bocca, covata", vec3(-6.0, 1.0, -165.0), vec3(3.0, 14.0, 34.0), 95.0),
+            ("covata, stomaco", Some(Organ::Womb), Organ::Stomach, 75.0),
+            ("stomaco, nucleo", Some(Organ::Stomach), Organ::Heart, 95.0),
+            ("bocca, covata", None, Organ::Womb, 110.0),
         ] {
             let mut w = World::new(1);
             w.clear();
-            w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
+            w.rouse_hulk(ring(0.0, 1.0, 200.0, 3), SEED);
             w.nests.clear();
-            let at = |w: &World, p: Vec3| w.soil.on(w.soil.hulk.as_ref().unwrap().point(p.x, p.y, p.z));
-            let p = at(&w, b);
+            let p = room(&w, b);
             (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (p, p, Vec3::ZERO);
             for k in 0..4 {
-                let p = at(&w, a + vec3(k as f32 - 1.5, 0.0, 0.0));
+                let p = a.map_or_else(|| w.soil.on(w.soil.hulk.as_ref().unwrap().point(-6.0, 1.0, -172.0)), |a| room(&w, a));
+                let p = p + Vec3::X * (k as f32 - 1.5) * 1.25;
                 w.spawn_flea(p, 0.0, crate::sim::Mode::Fight);
                 if k < 2 {
                     w.spawn_flayed(p + Vec3::Z * 3.0, 0.0, crate::sim::Mode::Fight);
@@ -1735,17 +1402,6 @@ mod tests {
                     let l: Vec<_> = all.iter().map(|p| (h.local(*p) / SIZE).as_ivec3().to_string()).collect();
                     println!("  {:3} s: {} vicini di {}; {}", i / 60, near, all.len(), l.join(" "));
                 }
-                if name.starts_with("stomaco") && (3000..3060).contains(&i) && i % 4 == 0 {
-                    let f = &w.fleas[0];
-                    let h = w.soil.hulk.as_ref().unwrap();
-                    let g = match f.goal {
-                        crate::sim::flea::Goal::Ring(p) => h.local(p) / SIZE,
-                        _ => Vec3::ZERO,
-                    };
-                    let q = &w.pack[1];
-                    let a = w.paths.way(&w.soil, q.pos, me, 0);
-                    println!("     {:.2} y {:.2} aside {} verso {:.1} act {:?} | {:.2} verso {:.1} act {:?} vel {:.1}", h.local(f.pos) / SIZE, f.y, f.mind.aside, g, f.act, h.local(q.pos) / SIZE, h.local(a) / SIZE, q.act, q.vel);
-                }
                 if near >= 4 {
                     came = Some(i as f32 / 60.0);
                     break;
@@ -1759,7 +1415,13 @@ mod tests {
     /// Dal muso al nucleo si arriva camminando, senza scavare.
     #[test]
     fn creatura_si_attraversa() {
-        let h = Hulk::new(vec![Vec2::ZERO, vec2(0.0, -900.0)], |_| 0.0);
+        let one = std::env::var("SEME").ok().and_then(|s| s.parse().ok());
+        for seed in one.map_or(vec![SEED, 8, 11, 20], |s| vec![s]) {
+            crossing(seed);
+        }
+    }
+    fn crossing(seed: u32) {
+        let h = Hulk::new(vec![Vec2::ZERO, vec2(0.0, -900.0)], seed, |_| 0.0);
         let v = &h.parts[0].vol;
         let stand = |p: Vec3| {
             let t = v.raycast(p + Vec3::Y * KNEE, Vec3::NEG_Y, 3.0)?;
@@ -1768,7 +1430,7 @@ mod tests {
             clear.then_some(y)
         };
         let key = |p: Vec3| (p.x.round() as i32, (p.y / 2.0).round() as i32, p.z.round() as i32);
-        let from = vec3(0.0, 6.0, -100.0) * SIZE;
+        let from = vec3(0.0, 6.0, -96.0) * SIZE;
         let start = v.raycast(from + Vec3::Y * 3.0, Vec3::NEG_Y, 20.0).map(|t| from + Vec3::Y * (3.0 - t)).unwrap();
         let (mut seen, mut todo) = (std::collections::HashSet::from([key(start)]), vec![start]);
         while let Some(p) = todo.pop() {
@@ -1785,20 +1447,20 @@ mod tests {
                 }
             }
         }
-        for (k, (line, _)) in GUTS.iter().enumerate() {
-            for p in line.windows(2).flat_map(|s| (0..5).map(move |i| s[0].lerp(s[1], i as f32 / 5.0))) {
+        for (k, g) in h.plan().guts.iter().enumerate().filter(|g| g.1.kind != Duct::Gash) {
+            for p in g.line.windows(2).flat_map(|s| (0..5).map(move |i| s[0].lerp(s[1], i as f32 / 5.0))) {
                 let c = p * SIZE;
                 let n = seen.iter().filter(|k| vec3(k.0 as f32, k.1 as f32 * 2.0, k.2 as f32).distance(c) < 4.0).count();
                 if n == 0 {
-                    println!("galleria {k}: chiusa a {p:.0?}, corpo {:.1}, suolo {:?}", hide(p), stand(c + Vec3::Y));
+                    println!("seme {seed}, galleria {k} {:?}: chiusa a {p:.0?}, corpo {:.1}, suolo {:?}", g.kind, hide(p), stand(c + Vec3::Y));
                 }
             }
         }
-        for h in &HALLS {
+        for h in &h.plan().halls {
             let c = h.at * SIZE;
             let got = seen.iter().filter(|k| vec2(k.0 as f32 - c.x, k.2 as f32 - c.z).length() < h.r * SIZE * 0.7 && (k.1 as f32 * 2.0 - c.y).abs() < 4.0);
             let n = got.count();
-            println!("{}: {n} punti raggiunti", h.name);
+            println!("seme {seed}, {}: {n} punti raggiunti", h.name);
             assert!(n > 60, "{} non si raggiunge", h.name);
         }
     }

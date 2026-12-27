@@ -19,6 +19,7 @@ pub mod hand;
 pub mod hoarder;
 pub mod hulk;
 pub mod otre;
+pub mod anatomy;
 pub mod lair;
 pub mod limp;
 pub mod matter;
@@ -915,12 +916,15 @@ impl World {
             }
             let climbing = f.grip.on && rival.is_none();
             let at = f.pos;
-            let rung = if climbing || rival.is_some() { None } else { self.rung(at, who) };
+            let to = target;
             let target = match rival {
                 Some(r) => r.at,
                 None if climbing && !self.soil.aboard(at) => target,
                 None => self.paths.way(&self.soil, at, target, who),
             };
+            // dentro la creatura, se c'è una strada, si segue quella
+            let road = target != to && self.soil.aboard(at);
+            let rung = if climbing || rival.is_some() || road { None } else { self.rung(at, who) };
             let f = &mut self.pack[i];
             f.rung = rung;
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);

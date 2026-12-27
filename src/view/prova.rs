@@ -1273,7 +1273,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             if v.sim.soil.hulk.is_none() {
-                v.sim.rouse_hulk(crate::sim::hulk::ring(0.0, 1.0, 230.0, 3));
+                v.sim.rouse_hulk(crate::sim::hulk::ring(0.0, 1.0, 230.0, 3), zone.seed);
             }
             (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             if film().is_some() {
