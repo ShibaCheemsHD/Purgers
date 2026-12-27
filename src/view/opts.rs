@@ -257,13 +257,15 @@ impl Opts {
         self.list[at(key)] = v;
     }
     pub fn load() -> Opts {
-        let mut o = file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Opts::default(), |t| Opts::parse(&t));
-        // per confrontare le immagini delle scene di prova ai vari gradi
+        file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Opts::default(), |t| Opts::parse(&t))
+    }
+    /// Quelle di fabbrica per le scene di prova, salvo `--dettaglio 0..2` e `--punti 0..2`.
+    pub fn tried() -> Opts {
+        let mut o = Opts::default();
         let a: Vec<String> = std::env::args().collect();
         for key in ["dettaglio", "punti"] {
-            let said = a.iter().position(|x| x.strip_prefix("--") == Some(key)).and_then(|i| a.get(i + 1)?.parse().ok());
-            if let Some(n) = said.filter(|_| super::prova::running()) {
-                o.put(key, n);
+            if let Some(n) = a.iter().position(|x| x.strip_prefix("--") == Some(key)).and_then(|i| a.get(i + 1)?.parse::<i32>().ok()) {
+                o.put(key, n.clamp(0, 2));
             }
         }
         o

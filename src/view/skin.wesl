@@ -120,6 +120,10 @@ fn gloom(p: vec2<f32>) -> f32 {
     return r - 506.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
 }
 
+// La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
+// sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
+fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Tratto fatto a mano: spessore e forza cambiano lungo la linea.
 fn stroke(d: f32, w: f32, p: vec2<f32>) -> f32 {
@@ -243,6 +247,9 @@ struct Tex {
 }
 
 // Una trama vista dai tre lati, pesati su dove guarda la superficie.
+@if(LONTANO)
+fn sample(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>, layer: i32) -> Tex { return Tex(vec3<f32>(0.0), 0.5, 0.5); }
+@if(!LONTANO)
 fn sample(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>, layer: i32) -> Tex {
     var t: Tex;
     if (w.x > 0.02) {
@@ -669,12 +676,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (ids[k] >= 53u && ids[k] <= 55u) {
             // fogliame: ciocche che si accavallano, ognuna girata a modo suo. Da lontano resta la massa
             let near = 1.0 - smoothstep(12.0, 30.0, distance(in.world_position.xyz, view.world_position));
+            if (near > 0.0) {
             var q = p.xy;
             if (w.x > w.y && w.x > w.z) { q = p.zy; } else if (w.y > w.z) { q = p.xz; }
             let big = cells(q * 1.5 + noise(q * 2.1) * 0.7);
             let small = cells(q * 4.2 + noise(q * 5.0) * 0.6);
             c *= mix(1.0, (0.70 + 0.55 * big.y) * (0.78 + 0.45 * small.y) * mix(0.55, 1.0, smoothstep(0.02, 0.20, small.x)), near);
             t.push += (vec3<f32>(hash(vec2<f32>(small.y * 991.0, 3.0)), small.y, big.y) - 0.5) * 1.5 * near;
+            }
         }
         let pus = ids[k] == 35u;
         if (pus) {
@@ -724,7 +733,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
     pbr.material.metallic = clamp(metal, 0.0, 1.0);
     pbr.material.emissive = vec4<f32>(0.0);
-    let open = clamp(1.0 - (occl - 0.50) * 2.6, 0.12, 1.0) * cavity;
+    var open = clamp(1.0 - (occl - 0.50) * 2.6, 0.12, 1.0) * cavity;
+    if (ids.y == 57u && ids.x >= 57u && ids.x <= 59u) {
+        // un filo d'erba lontano è più sottile di un punto: acceso in cima e scuro sotto sfarfalla. Prende la luce del prato
+        // su cui sta, e il suo colore
+        let lay = smoothstep(7.0, 28.0, distance(in.world_position.xyz, view.world_position));
+        pbr.N = normalize(mix(pbr.N, vec3<f32>(0.0, 1.0, 0.0), lay * 0.9));
+        open = mix(open, 0.85, lay * 0.9);
+        if (ids.x == 58u) { color = mix(color, table[GRASS].color.rgb, lay * 0.8); }
+    }
     pbr.diffuse_occlusion = vec3<f32>(open);
     pbr.specular_occlusion = open * open;
 
@@ -838,6 +855,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // l'erba è lo sfondo dei nemici: da qualche metro in là si spegne e si accosta alla terra, così stacca chi ci cammina sopra
         c = mix(c, vivid(c, 0.92) * 0.66, smoothstep(5.0, 16.0, distance(in.world_position.xyz, view.world_position)));
     }
+    if (look == 7 && mood.lit.x > 0.9 && mesh_functions::get_tag(in.instance_index) == 1u) {
+        // i nemici sono rossi come la carne dei nidi: non affondano mai nel buio, e hanno un filo caldo lungo tutto l'orlo,
+        // che nient'altro nel gioco ha. Col contorno nero fa un doppio bordo, che stacca anche rosso su rosso
+        c = max(c, vivid(color, 1.25) * 0.26);
+        let rim = 1.0 - max(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)), 0.0);
+        let e = max(fwidth(rim), 0.03);
+        let away = distance(in.world_position.xyz, view.world_position);
+        c = mix(c, vec3<f32>(1.0, 0.46, 0.16) * 0.95, smoothstep(0.66 - e, 0.66 + e, rim) * 0.85 * (1.0 - smoothstep(25.0, 45.0, away)));
+    }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {
         // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta
@@ -849,15 +875,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var d = mix(far, far * thick, smoothstep(5.0, 25.0, far));
         // chi attacca si deve vedere arrivare: la nebbia lo copre meno, e di giorno da lontano è una sagoma scura
         if (mesh_functions::get_tag(in.instance_index) == 1u) {
-            d *= mix(1.0, 0.50, smoothstep(12.0, 40.0, far));
-            c *= mix(1.0, 0.16, smoothstep(14.0, 48.0, far) * smoothstep(0.08, 0.30, lum(fog.base_color.rgb)));
+            d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far));
+            // da lontano il corpo è una tinta sola e accesa: luci e ombre dentro pochi punti lo mimetizzerebbero
+            let day = smoothstep(0.05, 0.45, lum(fog.base_color.rgb));
+            c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), 0.85 * smoothstep(14.0, 45.0, far));
         }
         let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
-        let q = max(d + wave - 4.0, 0.0) / 6.0;
+        // fasce via via più larghe: a trecento metri una ogni sei metri sarebbe una riga per punto
+        let q = log2(1.0 + max(d + wave - 4.0, 0.0) / 24.0) * 4.5;
         let f = fract(q);
         let e = clamp(fwidth(q), 0.02, 0.5);
-        let shelf = (floor(q) + smoothstep(1.0 - e, 1.0, f)) * 6.0 + 4.0;
-        let at = select(d, mix(d, shelf, mood.lit.z), d > 4.0);
+        let shelf = (exp2((floor(q) + smoothstep(1.0 - e, 1.0, f)) / 4.5) - 1.0) * 24.0 + 4.0;
+        let at = veiled(select(d, mix(d, shelf, mood.lit.z), d > 4.0));
         pbr.world_position = vec4<f32>(view.world_position + off * (at / max(far, 0.001)), 1.0);
     }
     out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));

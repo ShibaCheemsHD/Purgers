@@ -43,6 +43,8 @@ pub(super) const SQUAD: (usize, usize) = (4, 17);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
 const BANDS: usize = 72;
 const MARCH: f32 = 1.5;
+/// Fin dove uno sparo dà corpo a una pattuglia o alle guardie di un posto.
+const RANGE: f32 = 170.0;
 const MEET: f32 = 62.0;
 /// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
 const SIZES: [(usize, usize); 3] = [(5, 19), (9, 36), (14, 56)];
@@ -340,6 +342,16 @@ pub struct Shift {
     pub time: f32,
 }
 impl Shift {
+    /// Chi c'è laggiù ma non ha ancora un corpo: il centro del gruppo, dove va, quanti grossi e quanti piccoli.
+    pub fn distant(&self) -> impl Iterator<Item = (Vec2, Option<Vec2>, (usize, usize))> {
+        let camps = self.zone.yards.iter().enumerate().filter(|(k, _)| !self.camps[*k]).map(|(k, (at, turn, spot))| {
+            let (big, small, _) = spot.guards(k);
+            let yard = spot.yard();
+            let d = Quat::from_rotation_y(*turn) * vec3(yard.x, 0.0, yard.y);
+            (*at + vec2(d.x, d.z), None, (big, small))
+        });
+        self.bands.iter().map(|b| (b.at, Some(b.to), b.many)).chain(camps)
+    }
     /// Quota della piattaforma sopra il terreno.
     pub fn deck(&self) -> f32 {
         match self.phase {
@@ -504,6 +516,12 @@ impl World {
         let here = self.players[0].pos;
         let far = (here - lift).with_y(0.0).length();
         let hand = inputs.first().is_some_and(|i| i.hand);
+        // da lontano si vedono già: chi spara verso di loro deve trovarli veri
+        let gun = inputs.first().filter(|i| i.fire).map(|i| vec3(-i.yaw.sin(), 0.0, -i.yaw.cos()));
+        let shot = |at: Vec3| {
+            let to = (at - here).with_y(0.0);
+            gun.is_some_and(|d| (0.0..RANGE).contains(&to.dot(d)) && (to - d * to.dot(d)).length() < 9.0)
+        };
 
         // a terra: si torna giù dal cielo nello stesso punto, finché ci sono ricambi
         if self.players[0].hp <= 0.0 && s.down.is_none() {
@@ -554,7 +572,7 @@ impl World {
             let (at, turn, spot) = s.zone.yards[k];
             let near = at.distance(vec2(here.x, here.z));
             let at = self.soil.on(vec3(at.x, 0.0, at.y));
-            if !s.camps[k] && near < WAKE + spot.room() - 6.5 && here.y - at.y < 14.0 {
+            if !s.camps[k] && (near < WAKE + spot.room() - 6.5 && here.y - at.y < 14.0 || shot(at)) {
                 s.camps[k] = true;
                 let (flayed, fleas, junk) = spot.guards(k);
                 let yard = spot.yard();
@@ -604,7 +622,7 @@ impl World {
             b.at += d.normalize_or_zero() * MARCH * DT;
         }
         let me = vec2(here.x, here.z);
-        if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET)
+        if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET || shot(vec3(b.at.x, here.y, b.at.y)))
             && self.due.is_empty()
         {
             let b = &s.bands[k];
