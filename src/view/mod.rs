@@ -662,10 +662,12 @@ fn camera(
     let mut dist = (2.9 + (1.3 + 0.9 * look.soar.rush) * soar - 1.6 * gap) * (1.0 - t);
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
     // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso. In volo sì: verrebbero addosso
-    let flying = p.fly.is_some();
+    // appena ci si pianta vale ancora: se no salterebbe indietro di colpo, oltre i muri del varco appena fatto
+    let rubble = look.soar.rubble(p.fly.is_some());
+    let flying = p.fly.is_some() || rubble;
     // e non basta che passi un filo: una fronda di lato copre metà schermo
     let wide = [Vec3::ZERO, rot * Vec3::X, rot * Vec3::NEG_X, rot * Vec3::Y, rot * Vec3::NEG_Y];
-    let big: Vec<_> = if look.soar.rubble(flying) { vec![] } else { big.collect() };
+    let big: Vec<_> = if rubble { vec![] } else { big.collect() };
     for from in wide.into_iter().take(if flying { 5 } else { 1 }).map(|o| shoulder + o * 0.6) {
         let walls = view.sim.props.along(from, back, dist + 0.25).map(|p| p.1).filter(|p| flying || !p.soft).map(|p| &p.body);
         for w in walls.chain(big.iter().copied()) {
@@ -678,9 +680,9 @@ fn camera(
         dist = dist.min((t - 0.25).max(0.2));
     }
     // passando in un varco a tutta velocità i bordi la farebbero sobbalzare: in volo si avvicina e si allontana piano
-    if p.fly.is_some() {
+    if flying {
         let room = &mut look.soar.room;
-        *room += (dist.max(2.1) - *room) * (1.0 - (-if dist < *room { 45.0 } else { 3.5 } * dt).exp());
+        *room += (dist.max(if rubble { 0.9 } else { 2.1 }) - *room) * (1.0 - (-if dist < *room { 45.0 } else { 3.5 } * dt).exp());
         dist = *room;
     } else {
         look.soar.room = dist;
