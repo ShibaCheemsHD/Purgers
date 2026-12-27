@@ -19,7 +19,7 @@ const SIDE: usize = (HALF * 2.0 / CELL) as usize;
 /// Passi tra quando un'onda parte e quando si legge.
 const WAIT: u32 = 24;
 /// Oltre questa strada, in metri, non si cerca.
-const FAR: f32 = 400.0;
+const FAR: f32 = 320.0;
 /// Quanto pesa passare dove c'è una struttura, e buttarsi giù da una parete.
 const CROWD: f32 = 5.0;
 const JUMP: f32 = 3.0;
@@ -87,6 +87,27 @@ fn post() -> &'static Sender<Job> {
         std::thread::spawn(move || rx.into_iter().for_each(|j| j()));
         tx
     })
+}
+
+#[cfg(test)]
+impl Paths {
+    /// Da quali punti si arriva a `goal`, senza limite di strada.
+    pub fn reach(&self, goal: Vec3) -> impl Fn(Vec3) -> bool {
+        let from = cell(goal).unwrap();
+        let mut seen = vec![false; SIDE * SIDE];
+        let mut edge = vec![from];
+        seen[from] = true;
+        while let Some(i) = edge.pop() {
+            for d in AROUND {
+                let long = Vec2::new(d.0 as f32, d.1 as f32).length() * CELL;
+                if let Some(b) = beside(i, d).filter(|b| !seen[*b] && self.land.step(*b, i, long).is_some()) {
+                    seen[b] = true;
+                    edge.push(b);
+                }
+            }
+        }
+        move |p| cell(p).is_some_and(|i| seen[i])
+    }
 }
 
 impl Land {
@@ -215,12 +236,19 @@ impl Paths {
                 keep
             });
         }
-        for _ in 0..if all { props.len() } else { 1.min(props.len()) } {
+        // se ne guardano tante, ma quelle cambiate da ricontare una per volta: contare costa, guardare no
+        let mut redone = 0;
+        for _ in 0..if all { props.len() } else { 300.min(props.len()) } {
             self.turn += 1;
             let p = &props[self.turn % props.len()];
             let (id, rev) = (p.body.id, p.body.grid.rev);
             if self.held.get(&id).is_some_and(|h| h.0 == rev) {
                 continue;
+            }
+            redone += 1;
+            if !all && redone > 1 {
+                self.turn -= 1;
+                break;
             }
             let now = self.count(p);
             // quasi sempre un buco in una struttura non cambia da che parte si passa

@@ -30,11 +30,12 @@ struct Mood {
     // scala un poco i gradini (oltre 1 è notte, e il terreno prende tutto il colore della luna), o dossi e ombre delle nuvole finirebbero tutti nello stesso
     lit: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 50>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 68>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> dents: Dents;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var paint: texture_2d<f32>;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -76,6 +77,12 @@ const WOOD_X: u32 = 25u;
 const WOOD_Z: u32 = 26u;
 const EMBER: u32 = 30u;
 const MUSCLE_Z: u32 = 33u;
+const TRACK: u32 = 60u;
+const PLOW: u32 = 61u;
+const LITTER: u32 = 62u;
+const COBBLE: u32 = 63u;
+const GRASS: u32 = 64u;
+const WATER: u32 = 65u;
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(100000));
@@ -90,6 +97,14 @@ fn noise(p: vec2<f32>) -> f32 {
     let a = mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), f.x);
     let b = mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), f.x);
     return mix(a, b, f.y);
+}
+
+// Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
+fn gloom(p: vec2<f32>) -> f32 {
+    let a = abs(p) / 576.0;
+    let b = a * a * a * a;
+    let r = pow(dot(b, b), 0.125) * 576.0;
+    return r - 506.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
 }
 
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
@@ -215,6 +230,14 @@ fn vertex(packed: Vertex) -> VertexOutput {
             world += vec4<f32>(g, 0.0);
         }
     }
+    if (abs(v.color.g * 255.0 - 57.0) < 0.5) {
+        // spighe e steli: il vento passa a onde larghe, e muove solo le cime
+        let at = world.xz;
+        let gust = sin(at.x * 0.11 + at.y * 0.07 - globals.time * 1.1) * 0.5 + 0.5;
+        let wave = sin(at.x * 0.55 + at.y * 0.35 - globals.time * 2.3);
+        let bend = v.uv_b.y * v.uv_b.y * (0.05 + 0.10 * gust + 0.045 * wave);
+        world += vec4<f32>(bend, -bend * 0.25, bend * 0.6, 0.0);
+    }
     out.world_position = world;
     out.world_normal = n;
     out.position = position_world_to_clip(world.xyz);
@@ -280,6 +303,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     share = max(share - top, vec3<f32>(0.0));
     share /= share.x + share.y + share.z;
 
+    // che cosa c'è per terra qui: strada, solchi, foglie, acqua. I bordi sono mossi, mai a quadretti
+    var patch_id = 0u;
+    var run = vec2<f32>(1.0, 0.0);
+    if (ids.x == GROUND) {
+        let size = vec2<i32>(textureDimensions(paint));
+        if (size.x > 1) {
+            let q = in.world_position.xz;
+            let hand = (vec2<f32>(noise(q * 1.3), noise(q * 1.3 + 31.0)) - 0.5) * 0.9 + (vec2<f32>(noise(q * 5.0), noise(q * 5.0 + 17.0)) - 0.5) * 0.4;
+            let at = vec2<i32>(floor((q + hand) * 2.0)) + size / 2;
+            if (all(at >= vec2<i32>(0)) && all(at < size)) {
+                let got = textureLoad(paint, at, 0).rg * 255.0;
+                patch_id = u32(got.r + 0.5);
+                run = vec2<f32>(cos(got.g * 0.01227185), sin(got.g * 0.01227185));
+            }
+        }
+    }
+
     var color = vec3<f32>(0.0);
     var shadow = vec3<f32>(0.0);
     var high = vec3<f32>(0.0);
@@ -292,7 +332,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var swell = 0.0;
     for (var k = 0; k < 3; k++) {
         if (share[k] <= 0.0) { continue; }
-        let r = table[ids[k]];
+        var row_id = ids[k];
+        if (row_id == GROUND && patch_id != 0u) { row_id = patch_id; }
+        let r = table[row_id];
         var t = tex[k];
         var c = r.color.rgb * mix(1.0, 0.62 + 0.76 * t.tint, mood.dial.y);
         var ro = r.color.a + (0.5 - t.height) * 0.25;
@@ -419,6 +461,62 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let q = world.xz;
                 let dry = noise(vec2<f32>(q.x * 0.5 + q.y * 0.25, q.y * 4.2 - q.x * 1.4));
                 c = r.color.rgb * mix(1.0, 0.70, smoothstep(0.66, 0.69, dry)) * mix(1.0, 0.80, smoothstep(0.52, 0.54, big));
+            } else if (look == 7 && patch_id >= PLOW) {
+                let q = world.xz;
+                let side = vec2<f32>(-run.y, run.x);
+                let away = distance(world, view.world_position);
+                let close = 1.0 - smoothstep(18.0, 46.0, away);
+                // le onde della sabbia righerebbero di scuro strade e prati
+                t.push *= 0.25;
+                t.height = mix(0.52, t.height, 0.25);
+                if (patch_id == PLOW) {
+                    // solchi: creste chiare, fondo umido, zolle
+                    let u = dot(q, side) / 0.8 + (noise(q * 0.7) - 0.5) * 0.25;
+                    let h = abs(fract(u) - 0.5) * 2.0;
+                    let dirt = cells(q * 3.7);
+                    let lift = smoothstep(0.20, 0.75, h) * (0.75 + 0.35 * dirt.y);
+                    c *= mix(0.80, mix(0.50, 1.20, lift), close);
+                    let lean = sign(fract(u) - 0.5) * smoothstep(0.08, 0.4, h) * (1.0 - smoothstep(0.7, 0.95, h));
+                    t.push += vec3<f32>(side.x, 0.0, side.y) * lean * 0.7 * close;
+                } else if (patch_id == LITTER) {
+                    // foglie cadute: ognuna una scheggia di colore, a chiazze il muschio
+                    let a = cells(q * 3.1 + noise(q * 0.9) * 2.0);
+                    let b = cells(q * 5.3 + 40.0);
+                    let hue = mix(vec3<f32>(0.62, 0.50, 0.42), vec3<f32>(1.45, 1.10, 0.62), step(0.5, a.y));
+                    let leaf = mix(vec3<f32>(1.0), hue * (0.7 + 0.6 * b.y) * mix(0.55, 1.0, smoothstep(0.02, 0.16, a.x)), close);
+                    c *= leaf;
+                    let moss = smoothstep(0.54, 0.62, noise(q * 0.21 + 11.0) * 0.7 + noise(q * 1.7) * 0.3);
+                    c = mix(c, table[GRASS].color.rgb * (0.55 + 0.5 * t.tint) * (0.8 + 0.4 * b.y), moss * 0.8);
+                } else if (patch_id == COBBLE) {
+                    // ciottoli tondi, ognuno con la sua tinta; tra l'uno e l'altro terra scura
+                    let s = cells(q * 3.3);
+                    let round = smoothstep(0.05, 0.24, s.x);
+                    c = mix(c * 0.82, mix(r.dirt.rgb * 0.9, c * (0.70 + 0.62 * s.y), round), close);
+                    ro = mix(ro, 0.55, round * close);
+                    // bombati: il bordo di ogni ciottolo prende o perde il sole
+                    let e = 0.03;
+                    let dome = vec2<f32>(cells((q + vec2<f32>(e, 0.0)) * 3.3).x, cells((q + vec2<f32>(0.0, e)) * 3.3).x) - s.x;
+                    t.push -= vec3<f32>(dome.x, 0.0, dome.y) / e * 0.10 * (1.0 - round) * close;
+                } else if (patch_id == GRASS) {
+                    // ciuffi stesi, e larghe zone bruciate dal sole
+                    let blade = noise(vec2<f32>(q.x * 7.0 + q.y * 2.0, q.y * 2.6 - q.x * 1.2));
+                    let tuft = smoothstep(0.40, 0.62, noise(q * 1.5 + 5.0) * 0.6 + blade * 0.4);
+                    c *= mix(1.0, mix(0.70, 1.22, tuft), close);
+                    c = mix(c, c * vec3<f32>(1.55, 1.12, 0.72), smoothstep(0.45, 0.65, noise(q * 0.07 + 20.0) * 0.7 + noise(q * 0.6) * 0.3));
+                } else if (patch_id == WATER) {
+                    // l'acqua scorre nel verso del letto: strisce lunghe e nette, schiuma dove si stringe
+                    let along = dot(q, run);
+                    let over = dot(q, side);
+                    let w1 = noise(vec2<f32>(along * 0.55 - globals.time * 0.7, over * 3.2));
+                    let w2 = noise(vec2<f32>(along * 1.3 - globals.time * 1.1, over * 5.5 + 9.0));
+                    let line = w1 * 0.65 + w2 * 0.35;
+                    c = r.color.rgb * mix(0.55, 1.0, smoothstep(0.42, 0.46, line));
+                    c = mix(c, r.high.rgb * 0.8, smoothstep(0.68, 0.71, line) * mix(0.35, 0.9, close));
+                    ro = 0.05;
+                    t.push = vec3<f32>(0.0);
+                } else {
+                    c *= 0.6 + 0.7 * noise(q * 2.3);
+                }
             } else if (look == 7) {
                 // terra vera: fango secco che si crepa, ghiaia, e nelle conche pozze scure
                 let q = world.xz;
@@ -469,6 +567,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let bare = vec3<f32>(0.60, 0.51, 0.39) * (0.60 + 0.65 * crack.tint);
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
             c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
+        }
+        if (ids[k] >= 53u && ids[k] <= 55u) {
+            // fogliame: ciocche che si accavallano, ognuna girata a modo suo. Da lontano resta la massa
+            let near = 1.0 - smoothstep(22.0, 48.0, distance(in.world_position.xyz, view.world_position));
+            var q = p.xy;
+            if (w.x > w.y && w.x > w.z) { q = p.zy; } else if (w.y > w.z) { q = p.xz; }
+            let big = cells(q * 1.5 + noise(q * 2.1) * 0.7);
+            let small = cells(q * 4.2 + noise(q * 5.0) * 0.6);
+            c *= mix(1.0, (0.70 + 0.55 * big.y) * (0.78 + 0.45 * small.y) * mix(0.55, 1.0, smoothstep(0.02, 0.20, small.x)), near);
+            t.push += (vec3<f32>(hash(vec2<f32>(small.y * 991.0, 3.0)), small.y, big.y) - 0.5) * 1.5 * near;
         }
         let pus = ids[k] == 35u;
         if (pus) {
@@ -614,7 +722,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let e = max(fwidth(facing), 0.03);
                 let line = smoothstep(0.80 - e, 0.80 + e, facing) * (1.0 - smoothstep(0.50, 0.56, abs(seen.z)))
                     // i piani visti di striscio non sono un bordo
-                    * (1.0 - smoothstep(0.80, 0.90, normalize(in.world_normal).y));
+                    * (1.0 - smoothstep(0.80, 0.90, normalize(in.world_normal).y))
+                    // foglie, paglia, intonaco ed erba non luccicano
+                    * (1.0 - step(48.5, f32(ids.x)) * step(f32(ids.x), 59.5));
                 // su una gobba larga un metro non sarebbe più un filo ma una chiazza: conta quanto curva
                 let thin = smoothstep(1.5, 3.0, fwidth(facing) / max(length(fwidth(in.world_position.xyz)), 0.0001));
                 let away = distance(in.world_position.xyz, view.world_position);
@@ -647,6 +757,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.world_position = vec4<f32>(view.world_position + off * (at / max(far, 0.001)), 1.0);
     }
     out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));
+    // il buio al bordo: annerisce ciò che ci sta dentro, e stringe attorno a chi ci entra
+    let me = gloom(view.world_position.xz);
+    if (me > -170.0) {
+        let far = distance(in.world_position.xyz, view.world_position);
+        let there = gloom(in.world_position.xz) + (noise(in.world_position.xz * 0.35) - 0.5) * 6.0 - max(in.world_position.y - 2.0, 0.0) * 0.5;
+        let shut = smoothstep(0.0, 24.0, there) * exp(-pow(far / 105.0, 2.0));
+        let round = smoothstep(2.0, 24.0, me) * smoothstep(2.5, 13.0, far);
+        // a gradini, come il resto della resa
+        let k = floor((1.0 - (1.0 - shut) * (1.0 - round)) * 6.0 + noise(in.world_position.xz * 1.9) * 0.7) / 6.0;
+        out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(0.007, 0.003, 0.008), clamp(k, 0.0, 1.0)), 1.0);
+    }
     // la distanza viaggia nell'alfa: la passata finale ci disegna i contorni
     out.color.a = 2.0 + distance(in.world_position.xyz, view.world_position);
     return out;

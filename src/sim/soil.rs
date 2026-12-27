@@ -9,7 +9,7 @@ use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
 pub const GRAIN: f32 = 0.5;
-pub const HALF: f32 = 288.0;
+pub const HALF: f32 = 576.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
 /// Passi di griglia per lato di un riquadro della fisica, e quanti riquadri per lato.
 const SLAB: usize = 64;
@@ -93,6 +93,17 @@ impl Dig {
     }
 }
 
+/// Com'è mossa la terra aperta, in metri.
+#[derive(Clone, Copy, Debug)]
+pub struct Lay {
+    /// Le ondulazioni larghe: ogni quanto e quanto alte.
+    pub broad: (f32, f32),
+    pub knolls: f32,
+    /// Profondità dei letti asciutti.
+    pub beds: f32,
+    pub rough: f32,
+}
+
 #[derive(Default)]
 pub struct Soil {
     /// Quote dei nodi; vuoto finché è tutto piatto.
@@ -104,7 +115,12 @@ pub struct Soil {
     pub cuts: Vec<(Vec2, Vec2)>,
     /// Terra rivoltata mentre si gioca, nodo per nodo, 0..1: ha un altro colore.
     fresh: std::collections::HashMap<u32, f32>,
+    /// Di che cosa è fatta la superficie, casella per casella (`PATCHES` per lato), e da che parte vanno i solchi, in
+    /// 256esimi di mezzo giro. Vuoto dove è terra e basta.
+    pub paint: Vec<[u8; 2]>,
 }
+/// Caselle di superficie per lato: una ogni passo della griglia.
+pub const PATCHES: usize = NODES - 1;
 
 /// Uno scavo fatto mentre si gioca, a passate. Ogni nodo si ricorda com'era: ripassarci sopra non scava due volte.
 #[derive(Default, Clone, Debug)]
@@ -141,6 +157,82 @@ impl Soil {
                 *h = f(vec2(x as f32, z as f32) * GRAIN - HALF, *h);
                 self.top = self.top.max(*h);
             }
+        }
+        self.rev += 1;
+    }
+    /// Come `change`, ma a strisce su più processori: per quando si rifà tutta la zona.
+    fn sweep(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32 + Sync) {
+        if self.high.is_empty() {
+            self.high = vec![0.0; NODES * NODES];
+        }
+        let cell = |v: f32| (((v + HALF) / GRAIN).max(0.0) as usize).min(NODES - 1);
+        let (x, z) = ((cell(lo.x), cell(hi.x)), (cell(lo.y), cell(hi.y)));
+        let work = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let rows = &mut self.high[z.0 * NODES..(z.1 + 1) * NODES];
+        let part = (z.1 + 1 - z.0).div_ceil(work);
+        let tops = std::thread::scope(|s| {
+            let f = &f;
+            let jobs: Vec<_> = rows
+                .chunks_mut(part * NODES)
+                .enumerate()
+                .map(|(k, rows)| {
+                    s.spawn(move || {
+                        let mut top = 0.0f32;
+                        for (j, row) in rows.chunks_mut(NODES).enumerate() {
+                            let pz = (z.0 + k * part + j) as f32 * GRAIN - HALF;
+                            for i in x.0..=x.1 {
+                                row[i] = f(vec2(i as f32 * GRAIN - HALF, pz), row[i]);
+                                top = top.max(row[i]);
+                            }
+                        }
+                        top
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).fold(0.0, f32::max)
+        });
+        self.top = self.top.max(tops);
+        self.rev += 1;
+    }
+    /// La casella di superficie in cui cade un punto.
+    pub fn patch(p: Vec2) -> Option<usize> {
+        let q = ((p + HALF) / GRAIN).floor();
+        let ok = |v: f32| v >= 0.0 && v < PATCHES as f32;
+        (ok(q.x) && ok(q.y)).then(|| q.x as usize + q.y as usize * PATCHES)
+    }
+    /// Di che cosa è fatta la terra in un punto; zero se è terra e basta.
+    pub fn skin(&self, p: Vec3) -> u8 {
+        Soil::patch(vec2(p.x, p.z)).and_then(|i| self.paint.get(i)).map_or(0, |c| c[0])
+    }
+    /// Fossi e torrenti: ogni linea col suo fondo e la sua profondità, le sponde che salgono dolci. Dove due si
+    /// incontrano vale il più profondo.
+    pub fn trench<'a>(&mut self, lines: impl Iterator<Item = (&'a [Vec2], f32, f32)>, free: impl Fn(Vec2) -> f32 + Sync) {
+        let mut cut: std::collections::HashMap<u32, f32> = Default::default();
+        let cell = |v: f32| (((v + HALF) / GRAIN).max(0.0) as usize).min(NODES - 1);
+        for (line, wide, deep) in lines {
+            let r = wide * 0.5 + deep * 1.6;
+            for w in line.windows(2) {
+                let (lo, hi, d) = (w[0].min(w[1]) - r, w[0].max(w[1]) + r, w[1] - w[0]);
+                for z in cell(lo.y)..=cell(hi.y) {
+                    for x in cell(lo.x)..=cell(hi.x) {
+                        let p = vec2(x as f32, z as f32) * GRAIN - HALF;
+                        let t = ((p - w[0]).dot(d) / d.length_squared().max(1e-3)).clamp(0.0, 1.0);
+                        let off = p.distance(w[0] + d * t) - wide * 0.5;
+                        let k = deep * (1.0 - soft(off / (deep * 1.6)));
+                        if k > 0.0 {
+                            let e = cut.entry((x + z * NODES) as u32).or_insert(0.0);
+                            *e = e.max(k);
+                        }
+                    }
+                }
+            }
+        }
+        if self.high.is_empty() {
+            self.high = vec![0.0; NODES * NODES];
+        }
+        for (i, k) in cut {
+            let p = vec2((i as usize % NODES) as f32, (i as usize / NODES) as f32) * GRAIN - HALF;
+            self.high[i as usize] -= k * free(p);
         }
         self.rev += 1;
     }
@@ -188,9 +280,9 @@ impl Soil {
         mix(mix(at(0.0, 0.0), at(1.0, 0.0), f.x), mix(at(0.0, 1.0), at(1.0, 1.0), f.x), f.y)
     }
     /// Scava un nido intero. Attorno agli scavi scoperti resta un argine di terra smossa.
-    pub fn dig(&mut self, digs: &[Dig], open: impl Fn(usize) -> bool) {
+    pub fn dig(&mut self, digs: &[Dig], open: impl Fn(usize) -> bool + Sync) {
         let (lo, hi) = digs.iter().map(Dig::bounds).fold((Vec2::MAX, Vec2::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-        self.change(lo - 8.0, hi + 8.0, |p, h| {
+        self.sweep(lo - 8.0, hi + 8.0, |p, h| {
             let d = digs.iter().map(|d| d.depth(p)).fold(0.0, f32::max);
             if d > 0.0 {
                 // il fondo non è una pista: gobbe basse
@@ -220,19 +312,19 @@ impl Soil {
     }
 
     /// Il terreno aperto: ondulazioni larghe, dossi e solchi d'acqua. `calm` dice quanto restare piatti, 0..1.
-    pub fn roll(&mut self, seed: u32, calm: impl Fn(Vec2) -> f32) {
-        self.change(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
-            // al bordo torna in piano: fuori comincia la lastra
-            let edge = soft((HALF - 4.0 - p.abs().max_element()) / 14.0);
-            let free = (1.0 - calm(p)).clamp(0.0, 1.0) * edge;
+    pub fn roll(&mut self, seed: u32, lay: Lay, calm: impl Fn(Vec2) -> f32 + Sync) {
+        self.sweep(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
+            // oltre la linea si scende nel buio
+            let h = h - super::gloom::FALL * soft((super::gloom::depth(p) + 4.0) / 52.0);
+            let free = (1.0 - calm(p)).clamp(0.0, 1.0);
             if free <= 0.0 {
                 return h;
             }
-            let wide = 5.0 * (lump(p / 46.0, seed) - 0.42) + 1.7 * (lump(p / 17.0, seed + 1) - 0.5);
+            let wide = lay.broad.1 * (lump(p / lay.broad.0, seed) - 0.42) + lay.knolls * (lump(p / 17.0, seed + 1) - 0.5);
             // letti asciutti: una linea che serpeggia, scavata
             let bed = (lump(p / 38.0, seed + 2) - 0.5).abs() * 38.0 / 1.6;
-            let dry = -1.5 * soft(1.0 - bed / 4.2);
-            h + free * (wide + dry + 0.22 * (lump(p / 4.2, seed + 3) - 0.5))
+            let dry = -lay.beds * soft(1.0 - bed / 4.2);
+            h + free * (wide + dry + lay.rough * (lump(p / 4.2, seed + 3) - 0.5))
         });
     }
 

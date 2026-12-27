@@ -113,17 +113,40 @@ impl Props {
     /// Il posto nell'elenco delle strutture il cui ingombro arriva entro `r` da `p`.
     pub fn touched(&self, p: Vec3, r: f32) -> Vec<usize> {
         let hit = |s: &(Vec3, Vec3)| (s.0 - r).cmplt(p).all() && (s.1 + r).cmpgt(p).all();
+        if r <= PAD {
+            let list = self.grid.get(at(p.x) + at(p.z) * SIDE).map_or(&[][..], |c| &c[..]);
+            return list.iter().map(|i| *i as usize).filter(|i| hit(&self.span[*i])).collect();
+        }
         self.span.iter().enumerate().filter(|s| hit(s.1)).map(|s| s.0).collect()
     }
     /// Le strutture il cui ingombro è attraversato dal raggio, con il loro posto nell'elenco.
     pub fn along(&self, o: Vec3, d: Vec3, max: f32) -> impl Iterator<Item = (usize, &Prop)> {
+        // casella per casella lungo il raggio: ogni ingombro si guarda una volta sola
+        let mut seen: Vec<u32> = vec![];
+        if !self.grid.is_empty() && max.is_finite() {
+            let long = max.min(4.0 * HALF);
+            let (a, b) = (o, o + d * long);
+            // le caselle sono allargate di `PAD`: a passi di tre metri non se ne salta nessuna
+            let n = ((b - a).with_y(0.0).length() / (2.0 * PAD)).ceil().max(1.0);
+            let mut last = usize::MAX;
+            for k in 0..=n as usize {
+                let p = a.lerp(b, k as f32 / n);
+                let c = at(p.x) + at(p.z) * SIDE;
+                if c != last {
+                    seen.extend(&self.grid[c]);
+                    last = c;
+                }
+            }
+            seen.sort_unstable();
+            seen.dedup();
+        }
         let inv = d.map(|v| if v.abs() < 1e-7 { 1e7_f32.copysign(v) } else { 1.0 / v });
         let hit = move |s: &(Vec3, Vec3)| {
             // un filo di margine: dentro la struttura il conto si fa in un altro sistema di riferimento
             let (a, b) = ((s.0 - 0.01 - o) * inv, (s.1 + 0.01 - o) * inv);
             a.min(b).max_element().max(0.0) <= a.max(b).min_element().min(max)
         };
-        self.span.iter().enumerate().filter(move |s| hit(s.1)).map(|(i, _)| (i, &self.all[i]))
+        seen.into_iter().map(|i| i as usize).filter(move |i| hit(&self.span[*i])).map(|i| (i, &self.all[i]))
     }
     /// C'è una struttura fra `o` e `o + d * max`?
     pub fn blocks(&self, o: Vec3, d: Vec3, max: f32) -> bool {

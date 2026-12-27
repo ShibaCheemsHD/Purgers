@@ -9,7 +9,7 @@ use super::gait::{self, Ache, Step, dice, drift};
 use super::matter::{self, Break};
 use super::model::{self, add, blend, boil, cap, disc, ell, fester, horn};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, BLAST, Body, DT, Ev, Firm, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
+use super::{BLAST, Body, DT, Ev, Firm, Group, Out, Rng, Shot, Snd, WallProbe, World, knock, min_cells, pivot};
 use super::{Mode, wrap};
 use bevy::math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
@@ -1806,7 +1806,7 @@ impl World {
             h.update(DT, target, home, clear, &Firm { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             // è largo: le spalle stanno fuori dalle pareti di terra
             h.pos += self.soil.berth(h.pos, GIRTH) * 4.0 * DT;
-            h.pos = h.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            h.pos = super::gloom::hold(h.pos, 1.0);
             // il ventre striscia: segue il terreno senza scatti
             h.pos.y += (self.soil.at(h.pos) - h.pos.y) * 0.25;
             if let Some(b) = h.thrown.take() {

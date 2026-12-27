@@ -6,9 +6,13 @@ use super::arms::Kit;
 use super::otre;
 use super::mind::Mind;
 use super::nest::Kind;
+use super::flora;
+use super::meadow::Meadow;
 use super::outpost::{MIX, Spot};
+use super::scape::{Biome, CORE, Plan, Ring};
 use super::voxel::mat;
-use super::{ARENA, DT, Ev, Input, Mode, Out, Rng, Snd, World, lair};
+use super::gloom::{LINE, depth, hold};
+use super::{DT, Ev, Input, Mode, Out, Rng, Snd, World, lair};
 use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +40,7 @@ pub const DOWN: f32 = 2.8;
 pub(super) const SIEGE: (usize, f32) = (60, 6.0);
 pub(super) const SQUAD: (usize, usize) = (4, 17);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
-const BANDS: usize = 24;
+const BANDS: usize = 72;
 const MARCH: f32 = 1.5;
 const MEET: f32 = 62.0;
 /// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
@@ -61,6 +65,9 @@ pub struct Site {
 #[derive(Clone, Debug)]
 pub struct Zone {
     pub seed: u32,
+    pub biome: Biome,
+    /// Il centro del borgo: conta solo se il bioma è quello.
+    pub town: Vec2,
     pub nests: Vec<Site>,
     /// I punti di interesse tra un nido e l'altro: dove, girati di quanto, che cosa.
     pub yards: Vec<(Vec2, f32, Spot)>,
@@ -69,6 +76,10 @@ pub struct Zone {
     pub land: Vec2,
     pub lift: Vec2,
 }
+
+/// I nidi di una zona, dal più grande. E quante volte si ripete l'elenco dei punti di interesse.
+const NESTS: [Kind; 5] = [Kind::Womb, Kind::Crypt, Kind::Ossuary, Kind::Crypt, Kind::Ossuary];
+const MORE: usize = 2;
 
 /// I cerchi che un nido occupa, per tenergli lontano il resto.
 fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
@@ -85,31 +96,49 @@ fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
 fn gap(a: &[(Vec2, f32)], b: &[(Vec2, f32)]) -> f32 {
     a.iter().flat_map(|(p, r)| b.iter().map(move |(q, s)| p.distance(*q) - r - s)).fold(f32::MAX, f32::min)
 }
-fn inside(a: &[(Vec2, f32)], edge: f32) -> bool {
-    a.iter().all(|(p, r)| p.abs().max_element() + r < edge)
+fn inside(a: &[(Vec2, f32)]) -> bool {
+    a.iter().all(|(p, r)| depth(*p) + r < -6.0)
 }
 
 impl Zone {
     pub fn roll(seed: u32) -> Zone {
         // qualche pianta non riesce: si riprova, sempre nello stesso modo per lo stesso seme
-        (0..50).find_map(|k| Zone::attempt(seed, seed as u64 * 64 + k)).expect("nessuna pianta possibile")
+        Zone::of(seed, Biome::ALL[seed as usize % 3])
     }
-    fn attempt(seed: u32, luck: u64) -> Option<Zone> {
+    pub fn of(seed: u32, biome: Biome) -> Zone {
+        (0..50).find_map(|k| Zone::attempt(seed, biome, seed as u64 * 64 + k)).expect("nessuna pianta possibile")
+    }
+    fn attempt(seed: u32, biome: Biome, luck: u64) -> Option<Zone> {
         let mut r = Rng::new(luck + 1);
         (0..8).for_each(|_| _ = r.f());
-        let spot = |r: &mut Rng| vec2(r.s(), r.s()) * (ARENA - 8.0);
+        // tutto quello che serve a giocare sta prima del buio
+        let spot = |r: &mut Rng| {
+            let mut p = Vec2::ZERO;
+            for _ in 0..12 {
+                p = vec2(r.s(), r.s()) * LINE;
+                if depth(p) < -14.0 {
+                    break;
+                }
+            }
+            p
+        };
         // il Grembo, che è il più grande, e gli altri due attorno
         let mut nests: Vec<Site> = vec![];
         let mut full: Vec<(Vec2, f32)> = vec![];
-        for kind in [Kind::Womb, Kind::Crypt, Kind::Ossuary] {
+        // il borgo sta verso il mezzo, e i nidi gli crescono attorno
+        let town = vec2(r.s(), r.s()) * 150.0;
+        if biome == Biome::Town {
+            full.push((town, CORE));
+        }
+        for kind in NESTS {
             let mut best: Option<(f32, Site, Vec<(Vec2, f32)>)> = None;
             for _ in 0..160 {
                 let s = Site { kind, at: spot(&mut r), dir: Vec2::from_angle(r.f() * TAU) };
                 let f = footprint(&s);
-                if !inside(&f, ARENA - 6.0) {
+                if !inside(&f) {
                     continue;
                 }
-                let free = gap(&f, &full).min(90.0);
+                let free = gap(&f, &full).min(150.0);
                 // lontani, ma non sempre il più lontano possibile: se no le zone si somigliano
                 let score = free + 26.0 * r.f();
                 if free > 34.0 && best.as_ref().is_none_or(|(b, ..)| score > *b) {
@@ -125,7 +154,7 @@ impl Zone {
         let mut ends: Option<(f32, Vec2, Vec2)> = None;
         for _ in 0..600 {
             let (a, b) = (spot(&mut r), spot(&mut r));
-            let ok = away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 260.0;
+            let ok = away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 520.0;
             let far = a.distance(b) + 40.0 * r.f();
             if ok && ends.as_ref().is_none_or(|(d, ..)| far > *d) {
                 ends = Some((far, a, b));
@@ -136,7 +165,7 @@ impl Zone {
         // i punti di interesse: ognuno nel posto più isolato fra qualche tentativo, così riempiono i vuoti
         let mut yards: Vec<(Vec2, f32, Spot)> = vec![];
         let list =
-            MIX.iter().flat_map(|(s, n)| (0..*n).map(move |k| if let Spot::Yard(_) = s { Spot::Yard(k) } else { *s }));
+            MIX.iter().flat_map(|(s, n)| (0..if *s == Spot::Pod { *n } else { n * MORE }).map(move |k| if let Spot::Yard(_) = s { Spot::Yard(k) } else { *s }));
         // uno vicino a dove si atterra, con dentro il primo pezzo da trovare
         let mut near = Some(land);
         for (k, s) in list.enumerate() {
@@ -146,8 +175,8 @@ impl Zone {
                     Some(c) => c + Vec2::from_angle(r.f() * TAU) * (28.0 + 26.0 * r.f()),
                     None => spot(&mut r) * 0.97,
                 };
-                let free = gap(&[(p, 0.0)], &full).min(60.0);
-                if free > FLAT + 4.0 && p.abs().max_element() < ARENA - 16.0 && best.is_none_or(|(b, _)| free > b) {
+                let free = gap(&[(p, 0.0)], &full).min(80.0);
+                if free > FLAT + 4.0 && depth(p) < -14.0 && best.is_none_or(|(b, _)| free > b) {
                     best = Some((free, p));
                 }
             }
@@ -165,14 +194,28 @@ impl Zone {
             yards.push((p, r.f() * TAU + k as f32, s));
         }
         let mut hills = vec![];
-        for _ in 0..900 {
+        let (many, steep) = biome.hills();
+        for _ in 0..2400 {
             let (p, wide) = (spot(&mut r), 9.0 + 16.0 * r.f());
-            if hills.len() < 34 && away(p, wide + 3.0, &full) {
+            if hills.len() < many && away(p, wide + 3.0, &full) {
                 full.push((p, wide));
-                hills.push((p, wide, 0.9 + 0.17 * wide * (0.6 + 0.7 * r.f())));
+                hills.push((p, wide, steep * (0.9 + 0.17 * wide * (0.6 + 0.7 * r.f()))));
             }
         }
-        (yards.len() > 14).then_some(Zone { seed, nests, yards, hills, land, lift })
+        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, land, lift })
+    }
+    /// I posti che il paesaggio lascia liberi.
+    pub fn rings(&self) -> Vec<Ring> {
+        let foul = self.nests.iter().flat_map(footprint).map(|(at, r)| Ring { at, r, foul: true });
+        let rest = self.yards.iter().map(|y| (y.0, 6.5)).chain([(self.land, 7.0), (self.lift, 8.0)]);
+        foul.chain(rest.map(|(at, r)| Ring { at, r, foul: false })).collect()
+    }
+    /// Strade, campi, boschi e case. Costa qualche centesimo di secondo: la disegna anche la mappa.
+    pub fn plan(&self) -> Plan {
+        let stops = [self.land, self.lift].into_iter().chain(self.yards.iter().map(|y| y.0));
+        let gates = self.nests.iter().map(|n| n.at + n.dir * (n.kind.plan().reach() + 16.0));
+        let stops: Vec<Vec2> = stops.chain(gates).filter(|p| depth(*p) < -4.0).collect();
+        Plan::new(self.biome, self.seed, &self.rings(), &stops, self.town)
     }
     /// Quanto il terreno deve restare in piano in un punto, 0..1: nidi, punti di interesse, atterraggio e montacarichi.
     fn calm(&self) -> impl Fn(Vec2) -> f32 {
@@ -202,9 +245,9 @@ impl Zone {
         for _ in 0..4000 {
             let (from, to, t) = (pick(&mut r), pick(&mut r), r.f());
             let at = from.lerp(to, t);
-            if (50.0..220.0).contains(&from.distance(to)) && at.distance(self.land) > MEET + 20.0 {
+            if (50.0..260.0).contains(&from.distance(to)) && at.distance(self.land) > MEET + 20.0 {
                 let many = SIZES[(all.len() % 5).min(4) / 2];
-                // uno ogni tre: otto in tutta la mappa
+                // uno ogni tre
                 all.push(Band { at, from, to, many, otre: all.len() % 3 == 2 });
             }
             if all.len() == BANDS {
@@ -292,20 +335,27 @@ impl World {
         let mut w = World::new(players);
         w.clear();
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
-        w.soil.roll(zone.seed % 5000 + 40, zone.calm());
+        w.soil.roll(zone.seed % 5000 + 40, zone.biome.lay(), zone.calm());
         for (at, wide, high) in &zone.hills {
             w.soil.raise(*at, *wide, *high);
         }
-        for n in &zone.nests {
+        let (plan, rings) = (zone.plan(), zone.rings());
+        {
+            let calm = zone.calm();
+            w.soil.trench(plan.water.iter().map(|b| (&b.line[..], b.wide, b.deep)), |p| (1.0 - calm(p) * 1.6).max(0.0));
+        }
+        w.meadow = Meadow::new(plan.paint(&mut w.soil, zone.biome, zone.seed, &rings));
+        flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
+        for n in zone.nests.iter() {
             if quit() {
                 return None;
             }
-            w.spawn_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
+            w.raise_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
         }
-        for (at, turn, spot) in &zone.yards {
+        for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (vec3(at.x, 0.0, at.y), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
-                w.lone_throat(mid, q * Vec3::Z, super::throat::PLAIN);
+                w.raise_throat(mid, q * Vec3::Z, super::throat::PLAIN);
             }
             for (off, yaw, g) in spot.build(zone.seed % 1000) {
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
@@ -313,6 +363,19 @@ impl World {
                 let foot = (g.origin + half).with_y(0.0);
                 w.add(mid + q * vec3(off.x, 0.0, off.y) - Quat::from_rotation_y(yaw) * foot, yaw, g);
             }
+        }
+        for (k, i) in plan.items.iter().enumerate() {
+            if quit() {
+                return None;
+            }
+            let g = i.kind.grid(k as u32 % 60);
+            let foot = i.kind.sunk() - 0.05;
+            // le forme fatte altrove hanno lo zero alla base, queste a terra: qui conta solo dove tocca
+            let at = w.soil.on(vec3(i.at.x, 0.0, i.at.y));
+            let at = if g.origin.y < -0.01 { at } else { at - Vec3::Y * foot };
+            let n = w.add(at, i.turn, g);
+            let p = &mut w.props[n];
+            (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
         w.lay();
         w.stash(&zone);
@@ -375,7 +438,7 @@ impl World {
         (0..30).find_map(|_| {
             let a = side.map_or(self.rng.f() * TAU, |a| a + 0.5 * self.rng.s());
             let p = self.soil.on(c + vec3(a.cos(), 0.0, a.sin()) * (50.0 + 14.0 * self.rng.f()));
-            let ok = p.x.abs().max(p.z.abs()) < ARENA - 4.0
+            let ok = depth(vec2(p.x, p.z)) < -4.0
                 && self.nests.iter().all(|n| n.pure.is_some() || n.inside(p) < -5.0)
                 && self.soil.slope(p).length() < 0.45
                 && self.props.probe(p, 2.5, 0.1, 1.2).is_none();
@@ -417,13 +480,17 @@ impl World {
         if self.players[0].hp <= 0.0 && s.down.is_none() {
             s.down = Some(DOWN);
             let c = here + Vec3::Y;
-            for (m, up) in [(mat::SUIT, 0.0), (mat::ARMOR, 0.3), (mat::STRIPE, -0.3), (mat::STEEL, 0.5)] {
+            let gulped = self.players[0].gloom >= 1.0;
+            for (m, up) in [(mat::SUIT, 0.0), (mat::ARMOR, 0.3), (mat::STRIPE, -0.3), (mat::STEEL, 0.5)].into_iter().filter(|_| !gulped) {
                 let cells = (0..16).map(|k| (c + vec3((k as f32).sin() * 0.3, up, (k as f32).cos() * 0.3), m));
                 out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.07, dir: Vec3::Y, force: 7.0 });
             }
-            out.ev.push(Ev::Burst(c));
-            out.ev.push(Ev::Sound(Snd::Glass, c, 1.0));
+            if !gulped {
+                out.ev.push(Ev::Burst(c));
+                out.ev.push(Ev::Sound(Snd::Glass, c, 1.0));
+            }
             out.ev.push(Ev::Label(match s.spares {
+                n if gulped => format!("Le ombre ti hanno inghiottito. Ricambi: {n}"),
                 0 => "Eri l'ultimo ricambio".into(),
                 1 => "Sei a pezzi: arriva l'ultimo ricambio".into(),
                 n => format!("Sei a pezzi: arriva un ricambio, ne restano {}", n - 1),
@@ -441,6 +508,9 @@ impl World {
                 self.unlimb(0);
                 self.players[0].limp = None;
                 let p = &mut self.players[0];
+                // chi è finito nel buio ricomincia da questa parte
+                p.pos = self.soil.on(hold(p.pos, if p.gloom > 0.0 { 24.0 } else { 0.0 }));
+                p.gloom = 0.0;
                 p.pos.y += HIGH;
                 (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);
                 (p.hp, p.drop, p.grounded, p.since_hurt) = (100.0, true, false, 99.0);

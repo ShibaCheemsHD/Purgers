@@ -3,12 +3,17 @@
 use super::icons::Icon;
 use super::ui::{ALARM, BONE, COLD, GRACE, LAMP, SKY, Sign};
 use crate::sim::arms::{SPARE_DRUM, SPARE_TANK};
+use crate::sim::flora::Kind;
+use crate::sim::meadow::Crop;
+use crate::sim::scape::{Biome, Plan};
 use crate::sim::shift::Zone;
+use crate::sim::voxel::mat;
+use crate::sim::gloom::depth;
 use crate::sim::{ARENA, World as Sim, nest::Nest};
 use bevy::prelude::*;
 
 /// Lato dell'immagine in pixel.
-pub const SIDE: u32 = 512;
+pub const SIDE: u32 = 1024;
 
 /// Nido ancora sporco.
 pub const FOUL: Color = Color::srgb(1.0, 0.42, 0.34);
@@ -135,32 +140,105 @@ fn hash(x: i32, y: i32) -> f32 {
     ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
 }
 
+type Dab<'a> = dyn FnMut(Vec2, &mut Vec3) + 'a;
+/// Campi, acqua, strade, case e alberi.
+fn land_on(land: &Plan, metre: f32, each: &mut dyn FnMut(Vec2, f32, &mut Dab)) {
+    for f in &land.plots {
+        let c = f.edge.iter().sum::<Vec2>() / f.edge.len() as f32;
+        let r = f.edge.iter().map(|p| p.distance(c)).fold(0.0, f32::max);
+        let color = match f.crop {
+            Crop::Wheat => vec3(96.0, 78.0, 36.0),
+            Crop::Stubble => vec3(74.0, 64.0, 38.0),
+            Crop::Sun => vec3(104.0, 74.0, 24.0),
+            Crop::Corn => vec3(44.0, 62.0, 28.0),
+            Crop::Vine => vec3(60.0, 50.0, 40.0),
+            Crop::Greens => vec3(52.0, 70.0, 38.0),
+            _ if f.skin == mat::PLOW => vec3(58.0, 44.0, 36.0),
+            _ => vec3(44.0, 54.0, 34.0),
+        };
+        let side = Vec2::from_angle(f.run).perp();
+        let rows = f.crop.rows() > 0.0 || f.skin == mat::PLOW;
+        each(c, r, &mut |p, px| {
+            let n = f.edge.len();
+            let deep = (0..n).map(|k| {
+                let (a, b) = (f.edge[k], f.edge[(k + 1) % n]);
+                (b - a).normalize_or(Vec2::X).perp_dot(p - a)
+            });
+            if deep.fold(f32::MAX, f32::min) > 0.8 {
+                let line = rows && (p.dot(side) / 5.0).rem_euclid(1.0) < 0.42;
+                *px = color * if line { 0.78 } else { 1.0 };
+            }
+        });
+    }
+    let mut line = |l: &[Vec2], half: f32, c: Vec3| {
+        for w in l.windows(2) {
+            let d = w[1] - w[0];
+            each((w[0] + w[1]) * 0.5, d.length() * 0.5 + half, &mut |p, px| {
+                let t = ((p - w[0]).dot(d) / d.length_squared().max(1e-3)).clamp(0.0, 1.0);
+                if p.distance(w[0] + d * t) < half {
+                    *px = c;
+                }
+            });
+        }
+    };
+    for w in &land.water {
+        line(&w.line, (w.wide * 0.5 + 0.4).max(metre * 0.75), vec3(52.0, 92.0, 92.0));
+    }
+    for w in &land.roads {
+        let c = if w.skin == mat::COBBLE { vec3(104.0, 98.0, 86.0) } else { vec3(112.0, 98.0, 76.0) };
+        line(&w.line, (w.wide * 0.5).max(metre * 0.7), c);
+    }
+    for i in &land.items {
+        let (w, d) = i.kind.plot();
+        if i.kind.solid() && w > 3.0 {
+            let half = vec2(w, d) * 0.5;
+            each(i.at, half.length() + 1.4, &mut |p, px| {
+                let q = Vec2::from_angle(i.turn).rotate(p - i.at).abs() - half;
+                if q.max_element() < 0.0 {
+                    *px = vec3(156.0, 88.0, 60.0);
+                } else if q.max_element() < 1.1 {
+                    *px *= 0.55;
+                }
+            });
+        } else if !i.kind.solid() {
+            let r = match i.kind {
+                Kind::Elder => 6.0,
+                Kind::Hedge | Kind::Drywall => 1.0,
+                _ => 1.7,
+            };
+            let c = if i.kind == Kind::Snag || i.kind == Kind::Rust { vec3(92.0, 62.0, 40.0) } else { vec3(38.0, 66.0, 36.0) };
+            each(i.at, r, &mut |p, px| {
+                if p.distance(i.at) < r {
+                    *px = c * if i.kind == Kind::Elder { 1.35 } else { 1.0 };
+                }
+            });
+        }
+    }
+}
+
 /// La pianta come immagine: terreno, curve delle colline, cantieri, nidi stanza per stanza.
 pub fn draw(z: &Zone) -> Vec<u8> {
     let n = SIDE as i32;
     let metre = 2.0 * ARENA / n as f32;
     let mut px = vec![Vec3::ZERO; (n * n) as usize];
-    let ground = vec3(30.0, 38.0, 34.0);
+    let ground = match z.biome {
+        Biome::Wood => vec3(33.0, 34.0, 28.0),
+        _ => vec3(36.0, 42.0, 32.0),
+    };
+    let land = z.plan();
     for y in 0..n {
         for x in 0..n {
             let p = (vec2(x as f32, y as f32) + 0.5) * metre - ARENA;
             let mut c = ground * (0.92 + 0.16 * hash(x, y));
-            // un riquadro ogni quaranta metri
-            let g = ((p / 40.0 + 0.5).fract_gl() - 0.5).abs() * 40.0;
+            // un riquadro ogni ottanta metri
+            let g = ((p / 80.0 + 0.5).fract_gl() - 0.5).abs() * 80.0;
             if g.min_element() < metre * 0.55 {
                 c = c * 1.45;
-            }
-            let high: f32 = z.hills.iter().map(|(at, w, h)| h * (1.0 - (at.distance(p) / w).min(1.0).powi(2))).sum();
-            if high > 0.05 {
-                c += Vec3::splat(9.0) * (high / 0.8).floor();
-                if (high / 0.8).fract() < 0.16 {
-                    c = vec3(88.0, 98.0, 86.0);
-                }
             }
             px[(y * n + x) as usize] = c;
         }
     }
-    let mut each = |at: Vec2, r: f32, f: &mut dyn FnMut(Vec2, &mut Vec3)| {
+    let mut each = |at: Vec2, r: f32, f: &mut Dab| {
         let lo = ((at - r + ARENA) / metre).floor().as_ivec2().max(IVec2::ZERO);
         let hi = ((at + r + ARENA) / metre).ceil().as_ivec2().min(IVec2::splat(n - 1));
         for y in lo.y..=hi.y {
@@ -169,6 +247,18 @@ pub fn draw(z: &Zone) -> Vec<u8> {
             }
         }
     };
+    for (at, w, h) in &z.hills {
+        each(*at, *w, &mut |p, c| {
+            let high = h * (1.0 - (at.distance(p) / w).min(1.0).powi(2));
+            if high > 0.05 {
+                *c += Vec3::splat(6.0) * (high / 0.8).floor();
+                if (high / 0.8).fract() < 0.16 {
+                    *c = vec3(70.0, 78.0, 68.0);
+                }
+            }
+        });
+    }
+    land_on(&land, metre, &mut each);
     for (at, turn, _) in &z.yards {
         let q = Vec2::from_angle(*turn);
         for (k, off) in [vec2(-3.5, -2.5), vec2(3.0, 1.0), vec2(-1.0, 4.0)].into_iter().enumerate() {
@@ -197,5 +287,54 @@ pub fn draw(z: &Zone) -> Vec<u8> {
             });
         }
     }
+    // oltre la linea è tutto buio, a gradini
+    for y in 0..n {
+        for x in 0..n {
+            let p = (vec2(x as f32, y as f32) + 0.5) * metre - ARENA;
+            let d = depth(p);
+            if d > -16.0 {
+                let c = &mut px[(y * n + x) as usize];
+                let k = ((d + 16.0) / 9.0 + 0.8 * hash(x / 2, y / 2)).floor().clamp(0.0, 4.0) / 4.0;
+                *c = c.lerp(vec3(9.0, 4.0, 9.0), k);
+            }
+        }
+    }
     px.iter().flat_map(|c| [c.x as u8, c.y as u8, c.z as u8, 255]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Disegna in /tmp/piante la pianta di qualche zona per bioma, e dice quanto ci mette.
+    #[test]
+    #[ignore]
+    fn vedi_piante() {
+        std::fs::create_dir_all("/tmp/piante").unwrap();
+        std::thread::scope(|s| {
+            for (k, b) in Biome::ALL.into_iter().enumerate() {
+                s.spawn(move || {
+                    for seed in [3, 8] {
+                        let t = std::time::Instant::now();
+                        let z = Zone::of(seed, b);
+                        let (zone, t) = (t.elapsed(), std::time::Instant::now());
+                        let plan = z.plan();
+                        let (lay, t) = (t.elapsed(), std::time::Instant::now());
+                        let px = draw(&z);
+                        let mut out = format!("P6 {SIDE} {SIDE} 255\n").into_bytes();
+                        out.extend(px.chunks(4).flat_map(|c| [c[0], c[1], c[2]]));
+                        std::fs::write(format!("/tmp/piante/{k}-{seed}.ppm"), out).unwrap();
+                        let mut kinds = std::collections::BTreeMap::<String, usize>::new();
+                        plan.items.iter().for_each(|i| *kinds.entry(format!("{:?}", i.kind)).or_default() += 1);
+                        println!(
+                            "PIANTA {b:?} {seed}: zona {zone:?}, paesaggio {lay:?}, disegno {:?}, {} cose, {} posti, {kinds:?}",
+                            t.elapsed(),
+                            plan.items.len(),
+                            z.yards.len()
+                        );
+                    }
+                });
+            }
+        });
+    }
 }

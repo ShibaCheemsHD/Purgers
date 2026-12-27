@@ -8,7 +8,9 @@ pub mod deck;
 pub mod depot;
 pub mod flayed;
 pub mod flea;
+pub mod flora;
 pub mod gait;
+pub mod gloom;
 pub mod giant;
 mod gore;
 pub mod hand;
@@ -17,6 +19,7 @@ pub mod otre;
 pub mod lair;
 pub mod limp;
 pub mod matter;
+pub mod meadow;
 pub mod mind;
 pub mod miracle;
 pub mod model;
@@ -26,6 +29,7 @@ pub mod path;
 pub mod plan;
 pub mod plow;
 pub mod prop;
+pub mod scape;
 pub mod shift;
 pub mod site;
 pub mod soil;
@@ -474,6 +478,8 @@ pub struct Player {
     pub since_hurt: f32,
     /// Verso dove sta chi l'ha colpito per ultimo, in piano; zero se non si sa.
     pub bite: Vec3,
+    /// Quanto le ombre al bordo della zona l'hanno già preso, 0..1.
+    pub gloom: f32,
     pub grounded: bool,
     /// Sta scendendo dal deposito: toccando terra fa un cratere.
     pub drop: bool,
@@ -564,7 +570,11 @@ pub struct World {
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
     pub springs: Vec<spring::Spring>,
+    /// Colture, erba e sottobosco.
+    pub meadow: meadow::Meadow,
     pub soil: Soil,
+    /// La sagoma fisica di ogni stampo: le copie intatte ne usano una sola.
+    shells: std::collections::HashMap<usize, SharedShape>,
     pub paths: path::Paths,
     /// Meta del giocatore automatico: le strade portano anche lì.
     pub beacon: Option<Vec3>,
@@ -602,6 +612,7 @@ fn knock(m: u8, fall: bool) -> Snd {
         Break::Splinter => Snd::Wood,
         Break::Bend => Snd::Metal,
         Break::Pulp => Snd::Flesh,
+        Break::Tuft => Snd::Wood,
         Break::Crumble => Snd::Thud,
         Break::Chunk if m == mat::PLATE || m == mat::BONE => Snd::Plate,
         Break::Chunk if fall => Snd::Crumble,
@@ -651,6 +662,7 @@ impl World {
                     limp: None,
                     steady: 0.0,
                     bite: Vec3::ZERO,
+                    gloom: 0.0,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -683,6 +695,8 @@ impl World {
             fence: None,
             hands: vec![],
             springs: vec![],
+            meadow: Default::default(),
+            shells: Default::default(),
             soil: Soil::default(),
             paths: Default::default(),
             beacon: None,
@@ -783,8 +797,15 @@ impl World {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
         let g = &prop.body.grid;
-        let cells: Vec<IVec3> = g.solid().map(|i| g.cell_of(i)).collect();
-        let col = ColliderBuilder::voxels(Vec3::splat(g.size), &cells)
+        let made = || {
+            let cells: Vec<IVec3> = g.solid().map(|i| g.cell_of(i)).collect();
+            SharedShape::voxels(Vec3::splat(g.size), &cells)
+        };
+        let shell = match g.twin() {
+            Some(t) => self.shells.entry(t).or_insert_with(made).clone(),
+            None => made(),
+        };
+        let col = ColliderBuilder::new(shell)
             .position(prop.body.pose)
             .friction(0.8)
             .collision_groups(groups(G_STATIC, G_DEBRIS | G_LIMP));
@@ -879,7 +900,7 @@ impl World {
             }
             let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
-            f.pos = f.pos.clamp(Vec3::splat(-ARENA), Vec3::splat(ARENA));
+            f.pos = gloom::hold(f.pos, 0.0);
             match rival {
                 Some(r) => self.betray(r, out),
                 None => self.wound(who, out),
@@ -943,10 +964,13 @@ impl World {
             .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
+        self.movers().chain(self.props.iter().map(|w| &w.body))
+    }
+    /// Tutti i pezzi tranne le strutture ferme; comincia da `beasts`.
+    pub fn movers(&self) -> impl Iterator<Item = &Body> {
         self.beasts()
             .chain(self.portals.iter().flat_map(|p| p.bodies()))
             .chain(self.nests.iter().flat_map(|n| &n.throats).flat_map(|t| t.bodies()))
-            .chain(self.props.iter().map(|w| &w.body))
             .chain(self.chunks.iter().map(|c| &c.body))
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
@@ -966,6 +990,9 @@ impl World {
         let mut out = Out::default();
         for (i, inp) in inputs.iter().enumerate().take(self.players.len()) {
             if self.sprawl(i, inp.yaw, inp.pitch, &mut out) {
+                continue;
+            }
+            if self.players[i].gloom >= 1.0 {
                 continue;
             }
             if self.players[i].hp <= 0.0 || self.shift.as_ref().is_some_and(|s| s.riding()) {
@@ -990,6 +1017,7 @@ impl World {
         self.run_otri(&mut out);
         self.run_flung(&mut out);
         self.run_nests(&mut out);
+        self.run_gloom(&mut out);
         self.run_shift(inputs, &mut out);
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
@@ -1276,7 +1304,7 @@ impl World {
             WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
         };
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
-        let speed = speed * mud * (1.0 - 0.6 * p.jar);
+        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         let want = dir * speed;
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
@@ -1687,7 +1715,7 @@ impl World {
                 self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
             }
-            Target::Ground if shot.heat > 0.0 => {}
+            Target::Ground if shot.heat > 0.0 => self.meadow.kindle(at, 0.4),
             Target::Ground if self.dirt(at) > 0.0 => {
                 // il getto lava: più è largo il colpo, più ne porta via
                 let r = 0.30 + shot.wide * 1.7;
@@ -1695,14 +1723,20 @@ impl World {
                 let got = self.scour(at, r, dir.reflect(n), shot.force * 0.8 + 1.0, f, out);
                 self.reward(got.shut);
             }
-            Target::Ground => out.ev.push(Ev::Voxels {
-                cells: (0..if shot.force > 4.0 { 14 } else { 4 })
-                    .map(|_| (at + n * 0.05, voxel::mat::MORTAR))
-                    .collect(),
-                size: 0.05,
-                dir: dir.reflect(n),
-                force: shot.force * 0.6,
-            }),
+            Target::Ground => {
+                self.cut_grass(at, 0.3 + shot.wide, dir.reflect(n), shot.force * 0.6, |_| true, out);
+                // schizza ciò di cui è fatta la terra in quel punto
+                let m = match self.soil.skin(at) {
+                    0 => voxel::mat::MORTAR,
+                    m => m,
+                };
+                out.ev.push(Ev::Voxels {
+                    cells: (0..if shot.force > 4.0 { 14 } else { 4 }).map(|_| (at + n * 0.05, m)).collect(),
+                    size: 0.05,
+                    dir: dir.reflect(n),
+                    force: shot.force * 0.6,
+                });
+            }
             Target::Nothing => {}
         }
     }
@@ -1722,7 +1756,8 @@ impl World {
     pub fn blast(&mut self, at: Vec3, out: &mut Out) {
         out.ev.push(Ev::Blast(at));
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.0));
-        for w in 0..self.props.len() {
+        self.meadow.kindle(at, 1.1);
+        for w in self.props.touched(at, BLAST.crack) {
             let b = &self.props[w].body;
             let p = b.pose.inverse_transform_point(at);
             let far = b.grid.origin + b.grid.dims.as_vec3() * b.grid.size;
@@ -1965,6 +2000,10 @@ impl World {
             g.inside(out, |f, out| flames = f.blaze(DT * 6.0, &mut self.rng, out));
             let (k, base) = g.f.bodies().next().and_then(|b| b.lens).unwrap_or((1.0, Vec3::ZERO));
             out.ev.push(Ev::Fire(flames.iter().map(|p| *p * k + base).collect()));
+        }
+        let grass = self.run_meadow();
+        for f in grass.chunks(3) {
+            hot.push((u32::MAX, f.to_vec()));
         }
         for f in self.pack.iter_mut().filter(|f| turn(f.id, t)) {
             let flames = f.blaze(DT * 6.0, &mut self.rng, out);

@@ -487,6 +487,15 @@ impl World {
         // chi viene preso va dalla parte in cui gira la lama
         let fling = (across * 0.35 + sweep * 0.94).normalize();
 
+        // spighe e steli sotto la lama
+        let (from, mid) = (bevy::math::vec2(pos.x, pos.z), dir_of((lo + hi) * 0.5));
+        let wedge = |p: bevy::math::Vec2| {
+            let d = p - from;
+            let a = wrap(yaw - (-d.x).atan2(-d.y));
+            a >= lo - 0.1 && a <= hi + 0.1
+        };
+        self.cut_grass(pos, REACH, mid * 0.4 + sweep + Vec3::Y * 0.4, 3.0, wedge, out);
+
         // l'otre passa basso apposta: la lama ci arriva
         self.prick(|c| (passes(c, 0.35) && c.y < pos.y + 2.9).then_some((1.0, fling)), out);
         for k in 0..self.fleas.len() {

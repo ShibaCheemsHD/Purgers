@@ -1772,19 +1772,63 @@ mod turno {
     fn le_zone_sono_sparse_e_diverse() {
         let all: Vec<Zone> = (0..60).map(Zone::roll).collect();
         for z in &all {
-            assert!(z.nests.len() == 3 && z.nests.len() > GOAL && z.land.distance(z.lift) > 260.0, "{z:?}");
+            assert!(z.nests.len() == 5 && z.nests.len() > GOAL && z.land.distance(z.lift) > 520.0, "{z:?}");
             for (i, a) in z.nests.iter().enumerate() {
                 for p in [z.land, z.lift].into_iter().chain(z.yards.iter().map(|y| y.0)) {
                     assert!(a.kind.plan().turn(a.dir).inside(p - a.at).0 < -8.0, "seme {} nido {i}", z.seed);
                 }
-                let edge = ARENA - a.at.abs().max_element();
-                assert!(edge > 10.0);
+                assert!(gloom::depth(a.at) < -10.0);
             }
         }
         // stesso seme stessa zona, seme diverso zona diversa
         assert_eq!(format!("{:?}", Zone::roll(5)), format!("{:?}", all[5]));
         for w in all.windows(2) {
             assert!(w[0].nests[0].at.distance(w[1].nests[0].at) > 1.0 || w[0].lift.distance(w[1].lift) > 1.0);
+        }
+    }
+
+    #[test]
+    fn nel_buio_si_muore_e_si_torna() {
+        let mut w = zone(4);
+        idle(&mut w, 240);
+        let out = w.players[0].pos.with_y(0.0).normalize();
+        // tanti metri oltre la linea, andando dritti in fuori
+        let past = |d: f32| (0..1400).map(|k| out * k as f32 * 0.5).find(|p| gloom::depth(Vec2::new(p.x, p.z)) >= d).unwrap();
+        // un passo appena oltre e poi indietro: solo un avvertimento
+        w.players[0].pos = w.soil.on(past(2.0));
+        idle(&mut w, 60);
+        let p = &w.players[0];
+        assert!(p.gloom > 0.0 && p.hp == 100.0, "{} {} {} {}", p.pos, p.gloom, p.hp, p.drop);
+        w.players[0].pos = w.soil.on(past(-12.0));
+        idle(&mut w, 120);
+        assert_eq!(w.players[0].gloom, 0.0);
+        w.players[0].pos = w.soil.on(past(14.0));
+        let dead = (0..600).find(|_| {
+            quiet(&mut w);
+            idle(&mut w, 1);
+            w.players[0].hp <= 0.0
+        });
+        let dead = dead.expect("il buio non uccide") as f32 * DT;
+        assert!((3.0..8.0).contains(&dead), "{dead} s");
+        idle(&mut w, 600);
+        let p = &w.players[0];
+        assert!(p.hp == 100.0 && p.gloom == 0.0 && gloom::depth(Vec2::new(p.pos.x, p.pos.z)) < -10.0, "{:?}", p.pos);
+    }
+
+    /// In ogni bioma chi insegue può arrivare dovunque serva andare.
+    #[test]
+    #[ignore]
+    fn si_arriva_dappertutto() {
+        for b in scape::Biome::ALL {
+            let z = Zone::of(3, b);
+            let w = World::shift(z.clone(), 1, &AtomicBool::new(false)).unwrap();
+            let flat = |p: Vec2| w.soil.on(vec3(p.x, 0.0, p.y));
+            let left = w.paths.reach(flat(z.land));
+            let doors = z.nests.iter().map(|n| n.at + n.dir * (n.kind.plan().reach() + 4.0));
+            let all: Vec<Vec2> = z.yards.iter().map(|y| y.0).chain(doors).chain([z.lift]).collect();
+            let lost: Vec<&Vec2> = all.iter().filter(|p| !left(flat(**p))).collect();
+            println!("{b:?}: {} posti, isolati {lost:?}, strutture {}", all.len(), w.props.len());
+            assert!(lost.is_empty());
         }
     }
 
@@ -2291,7 +2335,7 @@ fn miracoli_in_zona_si_trova_il_secondo_attacco() {
     let w = World::shift(zone, 1, &quit).unwrap();
     let finds = &w.miracles.finds;
     let pieces = |r: Role| finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == r)).count();
-    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (3, 2, 2));
+    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (5, 3, 3));
     let sick = finds.iter().filter(|f| matches!(f.gift, Gift::Plague(_))).count();
     println!("ZONA Piaghe {sick}");
     assert!((1..=3).contains(&sick));
@@ -4407,6 +4451,59 @@ fn una_botta_forte_butta_a_terra() {
     w.floor_him(0, vec3(0.0, 0.0, 3.0));
     run(&mut w, 6.0);
     assert!(w.players[0].limp.as_ref().is_some_and(|l| l.rise.is_none()), "da morto resta a terra");
+}
+
+/// Quanto costa preparare una zona, passo per passo, e poi farla girare. `BIOMA=0..2`.
+#[test]
+#[ignore]
+fn tempi_zona() {
+    let b = std::env::var("BIOMA").map_or(0, |s| s.parse().unwrap());
+    let zone = shift::Zone::of(3, super::scape::Biome::ALL[b]);
+    let t = std::time::Instant::now();
+    let mut w = World::shift(zone, 1, &Default::default()).unwrap();
+    println!("tutto {:.1} s, strutture {}", t.elapsed().as_secs_f32(), w.props.len());
+    let mut worst = 0.0f64;
+    let t = std::time::Instant::now();
+    for _ in 0..600 {
+        let t = std::time::Instant::now();
+        w.step(&[Input::default()]);
+        worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+    }
+    println!("passo medio {:.2} ms, peggiore {worst:.1}", t.elapsed().as_secs_f64() * 1e3 / 600.0);
+}
+
+/// Alberi, case e muretti stanno in piedi da soli e non sono tagliati dai limiti della loro griglia.
+#[test]
+fn piante_e_case_reggono() {
+    use flora::Kind::*;
+    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Farm, Barn, Church, Belfry];
+    let kinds: Vec<_> = kinds.into_iter().chain((0..21).map(House)).collect();
+    flora::warm(kinds.iter().copied());
+    let mut bad = vec![];
+    let each = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s)));
+    for (k, seed) in each {
+        let mut w = World::new(1);
+        w.clear();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = k.grid(seed);
+        let (dims, count) = (g.dims, g.count);
+        // facce piatte di cubetti contro i limiti: la forma è stata tagliata
+        let cut = g.solid().filter(|&i| {
+            let c = g.cell_of(i);
+            c.x == 0 || c.z == 0 || c.x == dims.x - 1 || c.z == dims.z - 1 || c.y == dims.y - 1
+        });
+        let cut = cut.count();
+        w.add(Vec3::Y * -(k.sunk() - 0.05), 0.0, g);
+        w.lay();
+        let c = w.props[0].check();
+        run(&mut w, 1.0);
+        let left: usize = w.props.iter().map(|p| p.body.grid.count).sum();
+        println!("FORMA {k:?} {seed}: {dims}, {count} cubetti, al limite {cut}, sciolti {}, schiacciati {}, restano {left}", c.loose.len(), c.crushed.len());
+        if !c.loose.is_empty() || !c.crushed.is_empty() || left < count {
+            bad.push((k, seed));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// Un pezzo staccato da una struttura del nido resta del nido: se no tornerebbe rosso come un nemico.

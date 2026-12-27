@@ -78,7 +78,18 @@ impl Prop {
             let p = pose.transform_point(g.center(g.cell_of(i)));
             p.y < ground(p)
         };
-        self.roots = g.solid().filter(|&i| g.cell_of(i).y > 0 && deep(i)).collect();
+        // sopra il punto più alto del terreno lì sotto non può esserci niente di piantato
+        let (lo, side) = (g.origin, g.dims.as_vec3() * g.size);
+        let high = (0..49).map(|k| {
+            let q = lo + vec3(side.x * (k % 7) as f32 / 6.0, 0.0, side.z * (k / 7) as f32 / 6.0);
+            ground(pose.transform_point(q))
+        });
+        let high = high.fold(f32::MIN, f32::max) + side.with_y(0.0).max_element() / 6.0 * 0.8;
+        let top = (((high - pose.translation.y - lo.y) / g.size).ceil() as i32).clamp(0, g.dims.y);
+        let cells = (0..g.dims.z).flat_map(|z| {
+            (1..top).flat_map(move |y| (0..g.dims.x).map(move |x| (x + g.dims.x * (y + g.dims.y * z)) as usize))
+        });
+        self.roots = cells.filter(|&i| g.cells[i] != 0 && deep(i)).collect();
     }
 
     /// Quanto e verso dove spingere un cilindro fuori dalla struttura, e quanti cubetti tocca.

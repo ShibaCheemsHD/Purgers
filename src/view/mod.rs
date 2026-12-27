@@ -17,9 +17,11 @@ mod last;
 mod lighten;
 mod load;
 mod mesh;
+mod gloom;
 mod hand;
 mod miracle;
 mod motion;
+mod meadow;
 mod nest;
 mod opts;
 mod otre;
@@ -118,9 +120,9 @@ struct Part {
     home: Vec3,
 }
 impl Part {
-    /// La forma che fa ombra. Quella dei pezzi piccoli e lontani non si distingue più.
+    /// La forma che fa ombra. Quella dei pezzi lontani non si distingue più.
     fn dark(&self, small: bool) -> Option<Handle<Mesh>> {
-        (!small || self.level < 4).then(|| self.coat.at((self.level + 1).min(thin::LESS)))
+        (self.level < if small { 4 } else { thin::LESS }).then(|| self.coat.at((self.level + if small { 1 } else { 2 }).min(thin::LESS)))
     }
     /// Mette alle entità la versione scelta.
     fn wear(&self, cmd: &mut Commands, small: bool) {
@@ -218,6 +220,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
+        embedded_asset!(app, "gloom.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
@@ -228,6 +231,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<Sky>::default(),
             MaterialPlugin::<Plain>::default(),
             MaterialPlugin::<skin::Beam>::default(),
+            MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
@@ -323,11 +327,11 @@ impl Plugin for ViewPlugin {
             (
                 (opts::apply, opts::detail, style::switch, day::run, style::wear, scene::dress, scene::mini).chain(),
                 plunge,
-                camera,
+                (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 sync,
                 dent::update,
-                (rite::update, nest::floor, nest::update, supply::update, otre::update, plow::update).chain(),
+                (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
@@ -410,8 +414,16 @@ fn setup(
         Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
         MeshMaterial3d(skies.add(Sky::default())),
         NotShadowCaster,
+        Dome,
     ));
     cmd.insert_resource(m);
+}
+
+/// La volta del cielo: sta sempre attorno a chi guarda, o dal bordo della zona se ne vedrebbe la fine.
+#[derive(Component)]
+struct Dome;
+fn dome(cam: Single<&Transform, (With<Cam>, Without<Dome>)>, mut sky: Single<&mut Transform, With<Dome>>) {
+    sky.translation = cam.translation;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -619,7 +631,9 @@ fn camera(
     let back = rot * Vec3::Z;
     let mut dist = 2.9 * (1.0 - t);
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
-    for w in view.sim.props.iter().map(|p| &p.body).chain(big) {
+    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
+    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
+    for w in walls.chain(big) {
         if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
         }
@@ -675,6 +689,10 @@ fn camera(
 
 /// Oltre questi metri la nebbia ha già coperto tutto. Le cose piccole spariscono prima.
 const SIGHT: f32 = 170.0;
+/// Fin dove si vede una cosa di raggio `r`: un albero si perde nella nebbia prima di una chiesa.
+fn sight(r: f32) -> f32 {
+    SIGHT.min(35.0 + r * 90.0).min(80.0 + r * 9.0)
+}
 
 /// Ciò che si disegna solo entro questi metri.
 pub fn within(far: f32) -> VisibilityRange {
@@ -691,7 +709,9 @@ fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: 
     let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
     let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
     let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
-    thin::level(now, b.grid.size, d * zoom / big)
+    // alberi e case hanno cubetti grossi e forme larghe: reggono prima le versioni leggere
+    let broad = (b.grid.size / 0.13).clamp(1.0, 1.6);
+    thin::level(now, b.grid.size, d * zoom / big * broad)
 }
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
@@ -716,10 +736,21 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
+    // una zona ha migliaia di strutture intatte: quelle lontane non esistono nemmeno, e rinascono dal loro stampo
+    let mut stage: Vec<&Body> = view.sim.movers().chain(&warm).collect();
     // nel deposito i cubetti servono solo agli urti: si vede `furnish`
     let depot = view.sim.fence.is_some();
+    for p in view.sim.props.iter().filter(|_| !depot) {
+        let b = &p.body;
+        let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+        let d = b.pose.translation.distance(eye) - r;
+        let far = sight(r) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
+        if d < far || b.grid.twin().is_none() {
+            stage.push(b);
+        }
+    }
     let foes = view.sim.beasts().count();
-    for (n, b) in view.sim.bodies().filter(|_| !depot).chain(&warm).enumerate() {
+    for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
         let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
             .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
@@ -750,7 +781,7 @@ fn sync(
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
-            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > SIGHT.min(35.0 + r * 90.0) + r;
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > sight(r) + r;
             seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;
@@ -772,7 +803,7 @@ fn sync(
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
-    fresh.extend(mesh::refresh(view.sim.bodies().filter(|_| !depot).chain(&warm), &mut view.shapes, &mut view.known, time, pool));
+    fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
     for f in fresh {
         let key = (f.block, f.glass);
