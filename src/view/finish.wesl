@@ -117,13 +117,27 @@ struct Chunk {
     color: vec3<f32>,
     // da ricordare per il fotogramma dopo
     keep: vec4<f32>,
-    // la distanza della cosa più vicina lì attorno
-    away: f32,
 }
 // La distanza scritta nell'alfa, anche sotto il tratto. Un punto a metà tra tratto e sfondo non dice niente: conta lontanissimo.
 fn deep(a: f32) -> f32 {
     if (a > INK) { return a - INK - 2.0; }
     return select(a - 2.0, 9999.0, a <= 1.001 || a > SKY + 1.0);
+}
+// La distanza della cosa più vicina in un quadretto. Un bordo vicino contro lo sfondo è cosa vicina: si guarda anche
+// appena fuori.
+fn nearest(at: vec2<f32>) -> f32 {
+    let k = i32(fin.cell.x);
+    let size = vec2<i32>(textureDimensions(img));
+    let base = vec2<i32>(at) / k * k;
+    var away = 9999.0;
+    for (var j = 0; j < 4; j++) {
+        let o = vec2<i32>(select(-1, k, j % 2 == 1), select(-1, k, j > 1));
+        away = min(away, deep(textureLoad(img, clamp(base + o, vec2<i32>(0), size - 1), 0).a));
+    }
+    for (var j = 0; j < k * k; j++) {
+        away = min(away, deep(textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0).a));
+    }
+    return away;
 }
 // Un pixel grosso. Decide la maggioranza di ciò che c'è dentro, non il punto al centro; e chi c'era già resta
 // finché ne rimane almeno un quarto: un bordo che gli passa vicino lo cambia una volta sola.
@@ -143,17 +157,10 @@ fn chunk(at: vec2<f32>) -> Chunk {
     var pen = vec4<f32>(0.0);
     var same = vec4<f32>(0.0);
     let n = k * k;
-    // un bordo vicino contro lo sfondo è cosa vicina: si guarda anche appena fuori dal quadretto
-    var away = 9999.0;
-    for (var j = 0; j < 4; j++) {
-        let o = vec2<i32>(select(-1, k, j % 2 == 1), select(-1, k, j > 1));
-        away = min(away, deep(textureLoad(img, clamp(base + o, vec2<i32>(0), size - 1), 0).a));
-    }
     for (var j = 0; j < n; j++) {
         let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
         let part = clamp((s.a - SKY) / (INK - SKY), 0.0, 1.0);
         ink += part;
-        away = min(away, deep(s.a));
         if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
         // le scintille non devono accendere un quadretto intero
         let c = clamp(s.rgb, vec3<f32>(0.0), vec3<f32>(8.0));
@@ -164,7 +171,7 @@ fn chunk(at: vec2<f32>) -> Chunk {
         if (had && w > 0.6 && apart(c, old.rgb) < 0.022) { same += vec4<f32>(c, 1.0); }
     }
     let most = f32(n);
-    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, vec4<f32>(pen.rgb, 1.0), away); }
+    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, vec4<f32>(pen.rgb, 1.0)); }
     mean /= max(much, 0.001);
     var c = mean;
     if (same.w >= most * mix(0.22, 0.60, fin.cell.z)) {
@@ -192,7 +199,7 @@ fn chunk(at: vec2<f32>) -> Chunk {
         step = was;
         next = min(age + 0.0625, 0.9375);
     }
-    return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0 + next), away);
+    return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0 + next));
 }
 
 const FINE: f32 = 0.25;
@@ -246,22 +253,25 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     var c = raw.rgb;
     var keep = vec4<f32>(0.0);
     if (fin.cell.x > 0.5) {
-        let k = chunk(in.position.xy);
-        keep = k.keep;
         // vicino i bordi sono a quadretti; allontanandosi si affinano, perché una cosa lontana è fatta di pochi quadretti e si perde
-        // le tinte restano a gradini anche là, col bordo del gradino morbido invece che a scaletta
-        let lost = smoothstep(12.0, 26.0, k.away);
+        let away = nearest(in.position.xy);
+        let lost = smoothstep(12.0, 26.0, away);
         var fine = min(raw.rgb, vec3<f32>(8.0));
-        if (lost == 1.0) {
-            let still = calm(in.uv, vec2<i32>(in.position.xy), raw, k.away);
+        if (lost < 1.0) {
+            let k = chunk(in.position.xy);
+            c = k.color;
+            keep = k.keep;
+        } else {
+            let still = calm(in.uv, vec2<i32>(in.position.xy), raw, away);
             fine = still.shown;
             keep = vec4<f32>(still.kept, FINE);
         }
+        // le tinte restano a gradini anche là, col bordo del gradino morbido invece che a scaletta
         let l = max(lum(fine), 0.0002);
         let u = log2(l) * fin.cell.y;
         let e = clamp(fwidth(u), 0.02, 0.5);
         let flat_u = floor(u) + smoothstep(0.5 - e, 0.5 + e, fract(u));
-        c = mix(k.color, fine * exp2(flat_u / fin.cell.y) / l, lost);
+        c = mix(c, fine * exp2(flat_u / fin.cell.y) / l, lost);
     }
     if (fin.wet.x > 0.0 && raw.a > 2.0 && raw.a < 80.0) {
         let m = mirror(in.uv, raw.a - 2.0);
