@@ -737,6 +737,22 @@ fn star(spray: &mut Spray, look: &mut Look, s: &crate::sim::star::Sign) {
                 let far = 4.0 + 6.0 * spray.r();
                 spray.c.smoke(at + out * far, v, size, life, earth * (0.6 + 0.5 * tall));
             }
+            // la palla di fuoco: larga alla base, poi una colonna che sale e si spegne in fumo nero
+            for k in 0..38 {
+                let high = k as f32 / 38.0;
+                let out = spray.s().with_y(0.0) * (6.5 - 4.5 * high);
+                let v = out * (1.7 - 1.2 * high) + up * (5.0 + 27.0 * high);
+                let (size, life) = (3.2 + 2.6 * spray.r(), 0.55 + 0.75 * high + 0.25 * spray.r());
+                spray.c.fire(at + out * 0.6 + up * (1.0 + 2.0 * high), v, size, life, fire());
+            }
+            for k in 0..18 {
+                let high = k as f32 / 18.0;
+                let out = spray.s().with_y(0.0) * 3.0;
+                let v = out * 0.8 + up * (9.0 + 17.0 * high);
+                let soot = dust() * vec4(0.42, 0.36, 0.33, 1.0);
+                let size = 3.4 + 2.2 * spray.r();
+                spray.c.smoke(at + out + up * 2.0, v, size, 2.2 + 1.4 * high, soot);
+            }
             for _ in 0..110 {
                 let out = spray.s().with_y(0.0).normalize_or(dir);
                 let v = out * (6.0 + 14.0 * spray.r()) + up * (9.0 + 15.0 * spray.r());
