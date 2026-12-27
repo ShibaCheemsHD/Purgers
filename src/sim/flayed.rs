@@ -1308,7 +1308,7 @@ impl Flayed {
                 let trapped = if self.grip.on { self.grip.trapped(self.pos, goal) } else { 0.0 };
                 if self.mode == Mode::Dummy {
                     self.set(Act::Idle);
-                } else if trapped > if climbing { 2.2 } else { 1.2 } {
+                } else if trapped > if climbing { 3.0 } else { 1.2 } {
                     self.force(player, walls, out);
                 } else if order.is_some() {
                     gape = if top > 3.2 { 0.45 } else { 0.18 + 0.12 * (time * 2.3).sin().max(0.0) };

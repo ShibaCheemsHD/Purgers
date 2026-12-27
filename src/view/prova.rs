@@ -2256,7 +2256,13 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 (me.pos, me.vel) = (spot, Vec3::ZERO);
             }
             let p = me.pos;
-            l.fixed = Some((Transform::from_translation(eye).looking_at(p - Vec3::Y * (p.y - eye.y).max(2.0) * 0.45, Vec3::Y), 1.0));
+            let f = if brisk() { f * 2 } else { f };
+            // largo mentre arrivano, poi si stringe su chi sale
+            let u = ((f as f32 - 130.0) / 170.0).clamp(0.0, 1.0);
+            let u = u * u * (3.0 - 2.0 * u);
+            let from = eye.lerp(spot + (eye - spot) * if nest() == 1 { 0.78 } else { 0.55 }, u);
+            let look = spot - Vec3::Y * (spot.y - eye.y).max(2.0) * if nest() == 1 { 0.32 } else { 0.45 - 0.05 * u };
+            l.fixed = Some((Transform::from_translation(from).looking_at(look, Vec3::Y), 1.0));
             let foes = v.sim.pack.iter().map(|e| (e.center(), e.grip.wall())).chain(v.sim.fleas.iter().map(|e| (e.center(), false)));
             // prima li lascia salire, poi stacca dalla parete chi è più vicino
             let near = foes.filter(|q| f > 420 && (q.1 || q.0.distance(p) < 4.0)).map(|q| q.0);
@@ -2634,7 +2640,11 @@ fn heights(which: usize) -> (Sim, Vec3) {
         let c = vec2(top.x, top.z);
         sim.quarry(c, 11.0, 8.5);
         let d = round(3);
-        top = sim.soil.on(vec3(c.x, 0.0, c.y) - d * 15.5);
+        // sul ciglio, dove si vede
+        let mid = vec3(c.x, 0.0, c.y);
+        let level = sim.soil.at(mid - d * 18.0);
+        let r = (80..180).map(|k| k as f32 * 0.1).find(|r| sim.soil.at(mid - d * *r) > level - 0.25).unwrap_or(15.0);
+        top = sim.soil.on(mid - d * (r + 0.2));
         eye = sim.soil.on(vec3(c.x, 0.0, c.y) + d * 5.0) + Vec3::Y * 3.6;
     }
     (sim.pack, sim.fleas) = (vec![], vec![]);
