@@ -4614,6 +4614,23 @@ fn volo_un_tocco_e_solo_un_colpo_d_ala() {
     assert!(w.players[0].fly.is_none());
 }
 #[test]
+fn volo_l_avvitamento_sposta_di_lato_senza_chiudere_le_ali() {
+    for side in [-1.0f32, 1.0] {
+        let (mut w, hold) = sky();
+        steps(&mut w, hold, 240);
+        let hold = Input { wings: false, ..hold };
+        let (x, v) = (w.players[0].pos.x, w.players[0].vel.length());
+        steps(&mut w, Input { mv: Vec2::new(side, 1.0), dash: true, ..hold }, 1);
+        steps(&mut w, hold, 70);
+        let p = &w.players[0];
+        println!("VOLO: avvitamento di {:.1} m, da {v:.1} a {:.1} m/s", p.pos.x - x, p.vel.length());
+        assert!(p.fly.is_some() && (2.5..6.0).contains(&((p.pos.x - x) * side)));
+        // senza un lato, lo stesso tasto chiude
+        steps(&mut w, Input { dash: true, ..hold }, 1);
+        assert!(w.players[0].fly.is_none());
+    }
+}
+#[test]
 fn volo_sfonda_muri_e_alberi_e_si_pianta_nella_roccia() {
     let (mut w, hold) = sky();
     w.add(vec3(-4.4, 0.0, 0.0), 0.0, prop::brick_wall(8.8, 3.6, &[], 3));
@@ -4891,4 +4908,31 @@ fn dodici_alberi_insieme() {
     assert!(fast < 1.5, "qualcosa si muove ancora a {fast}");
     let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
     assert!(up >= 18, "il bosco viene giù come un domino: ne restano {up} su 24");
+}
+
+/// Nel campo le pulci passano senza stenderlo, il Raschiatoio lo falcia davanti a chi lo usa e basta.
+#[test]
+fn il_raschiatoio_falcia_il_grano() {
+    use super::meadow::{CUT, Crop, FLAT, Meadow};
+    let (mut w, inp) = armed(Arm::Scraper);
+    let n = super::soil::PATCHES;
+    w.meadow = Meadow::new(vec![Crop::Wheat as u8; n * n]);
+    let me = w.players[0].pos;
+    for k in 0..6 {
+        w.spawn_flea(me + vec3(k as f32 - 3.0, 0.0, -20.0), 0.0, Mode::Fight);
+    }
+    w.rouse();
+    steps(&mut w, inp, 60);
+    assert!(w.meadow.cells.iter().all(|c| c & (FLAT | CUT) == 0), "il campo resta in piedi");
+    w.fleas.clear();
+    let far = me + vec3(0.0, 1.0, -10.0);
+    steps(&mut w, Input { fire: true, ..look(inp, far) }, 60);
+    let me = w.players[0].pos;
+    let cut: Vec<_> = (0..16).filter(|k| {
+        let a = *k as f32 * TAU / 16.0;
+        w.meadow.at(me + vec3(-a.sin(), 0.0, -a.cos()) * 1.8) & CUT != 0
+    }).collect();
+    println!("TAGLIO {cut:?}, girato {}", w.players[0].yaw);
+    assert!(w.meadow.at(me + Vec3::NEG_Z * 1.8) & CUT != 0, "davanti è tagliato");
+    assert!(w.meadow.at(me + Vec3::Z * 2.2) & CUT == 0, "dietro no");
 }

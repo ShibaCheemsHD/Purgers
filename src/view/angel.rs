@@ -1,6 +1,8 @@
 //! L'angelo in scena: di che pezzi è fatto, come sono attaccati, e a ognuno la posa calcolata in `motion.rs`. Le forme sono
 //! in `suit.rs`.
 use super::lighten::lighten;
+use super::opts::Opts;
+use super::style::Rough;
 use super::motion::{Cue, Gait, blend};
 use super::suit::{ARM, HUB, PALM};
 use super::tools::{self, Held, PARTS, Part};
@@ -8,6 +10,7 @@ use super::{Look, Mats, View, mesh, suit};
 use crate::sim::voxel::Grid;
 use crate::sim::voxel::mat;
 use crate::sim::{Arm, Ev, World as Sim};
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -165,9 +168,63 @@ pub(super) fn seat(l: Limb) -> Vec3 {
 fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
     let Some(m) = mesh::build(&g, false) else { return };
     let m = lighten(m, suit::SLACK);
-    let c = cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e))).id();
-    if !shadow {
-        cmd.entity(c).insert(NotShadowCaster);
+    if shadow {
+        wear(cmd, e, sizes(m), meshes, mats);
+    } else {
+        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e), NotShadowCaster));
+    }
+}
+
+/// Quanto è grande il dettaglio più fine di ogni versione ridotta, in metri. L'ultima serve solo alle ombre.
+const CELLS: [f32; 3] = [0.009, 0.018, 0.050];
+type Sizes = [Option<Mesh>; CELLS.len() + 1];
+/// Un pezzo e le sue versioni ridotte.
+fn sizes(m: Mesh) -> Sizes {
+    let less = CELLS.map(|c| super::thin::coarse(&m, c, true));
+    let [a, b, c] = less;
+    [Some(m), a, b, c]
+}
+/// Le versioni di un pezzo dell'angelo: quella piena sta sempre per prima.
+#[derive(Component)]
+pub struct Worn([Handle<Mesh>; CELLS.len() + 1]);
+
+/// Il pezzo che si vede e, su un piano a parte, quello che fa ombra. Il tratto nero passa su una versione ridotta.
+fn wear(cmd: &mut Commands, e: Entity, all: Sizes, meshes: &mut Assets<Mesh>, mats: &Mats) {
+    let mut last = Handle::default();
+    let all = all.map(|m| {
+        if let Some(m) = m {
+            last = meshes.add(m);
+        }
+        last.clone()
+    });
+    let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES));
+    cmd.spawn((Mesh3d(all[CELLS.len()].clone()), look, ChildOf(e)));
+    let pen = Rough(Mesh3d(all[2].clone()));
+    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), NotShadowCaster, ChildOf(e), Worn(all)));
+}
+
+/// Sceglie la versione: il suo dettaglio più fine deve restare sotto pochi punti dello schermo.
+pub fn fit(
+    look: Res<Look>,
+    opts: Res<Opts>,
+    rows: Res<super::tier::Rows>,
+    roots: Query<&Transform, With<Angel>>,
+    mut parts: Query<(&Worn, &mut Mesh3d, &mut Rough)>,
+    mut now: Local<usize>,
+) {
+    // dal busto, meno mezzo corpo: le ali vengono incontro a chi guarda
+    let far = roots.iter().map(|t| (t.translation + Vec3::Y * 1.3).distance(look.cam.translation) - 0.9).fold(f32::MAX, f32::min);
+    let point = 2.0 * far.max(0.3) * (opts.fov() * 0.5).tan() / rows.count.max(360.0);
+    let fine = point * super::tier::tier(&opts).fine;
+    // sulla soglia resta quella che c'è
+    let want = CELLS[..2].iter().enumerate().filter(|(k, c)| fine > **c * if *now > *k { 0.9 } else { 1.0 }).count();
+    if *now == want && parts.iter().all(|p| p.1.0 == p.0.0[want]) {
+        return;
+    }
+    *now = want;
+    for (w, mut m, mut r) in &mut parts {
+        r.0 = Mesh3d(w.0[(want + 1).min(2)].clone());
+        m.set_if_neq(Mesh3d(w.0[want].clone()));
     }
 }
 
@@ -175,8 +232,8 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
     let root = cmd.spawn((Angel(player), Transform::default(), Visibility::default())).id();
     let mut at = std::collections::HashMap::new();
     // i pezzi si scolpiscono tutti insieme, uno per processore
-    let mut made: Vec<Option<Mesh>> = std::thread::scope(|s| {
-        let jobs = LIMBS.map(|(l, _)| s.spawn(move || suit::made(l)));
+    let mut made: Vec<Option<Sizes>> = std::thread::scope(|s| {
+        let jobs = LIMBS.map(|(l, _)| s.spawn(move || suit::made(l).map(sizes)));
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
     for (l, _) in LIMBS {
@@ -197,7 +254,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
         };
         let e = cmd.spawn((l, Transform::from_translation(seat(l)), Visibility::default(), ChildOf(parent))).id();
         if let Some(m) = made.remove(0) {
-            cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e)));
+            wear(cmd, e, m, meshes, mats);
         }
         at.insert(l as u8, e);
     }
@@ -271,7 +328,9 @@ pub fn animate(
     let sim: &Sim = &view.sim;
     // a terra ci si guarda da fuori
     let first = look.aim_t > 0.72 && view.sim.players.first().is_none_or(|p| p.limp.is_none());
-    let (yaw, lie) = (look.yaw + look.soar.off, look.soar.lie());
+    // il corpo non è incollato allo sguardo: vedi `rig.rs`. In volo guarda la rotta
+    let turn = look.rig.turn * (1.0 - look.soar.k) + look.soar.off;
+    let (yaw, lie) = (look.yaw + turn, look.soar.lie());
     for (a, mut t, mut v) in &mut bits.p5() {
         let Some(p) = sim.players.get(a.0) else { continue };
         t.translation = p.prev.lerp(p.pos, view.alpha);
@@ -279,7 +338,7 @@ pub fn animate(
         // in volo il corpo si stende tutto insieme
         *t = *t * lie;
         // da morto resta il corpo, finché non arriva il ricambio
-        *v = if first || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
+        *v = if first || look.rig.inside || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
@@ -300,6 +359,7 @@ pub fn animate(
     // passi, atterraggi e bossoli diventano polvere, tonfi e pezzi veri
     for (at, hard) in &pose.steps {
         view.pending.push(Ev::Step(*at, *hard));
+        look.rig.step(*hard);
     }
     if moves.load > tools::SPILL && *load <= tools::SPILL {
         let drum = moves.parts[2] * Transform::from_translation(tools::DRUMS);
@@ -349,7 +409,7 @@ pub fn animate(
                 // il corpo sotto ondeggia, lei resta in piano
                 t.translation += float + Vec3::Z * kick * 0.03;
                 let g = glance(now * 0.7 + 40.0) * 0.22 * (1.0 - moves.look) + pose.gaze;
-                pose.chest.rotation.inverse() * chin * Quat::from_euler(EulerRot::YXZ, g.x, look.pitch * 0.85 + 0.05 + g.y, 0.0)
+                pose.chest.rotation.inverse() * chin * Quat::from_euler(EulerRot::YXZ, g.x - (look.rig.turn * (1.0 - soar)).clamp(-1.2, 1.2), look.pitch * 0.85 + 0.05 + g.y, 0.0)
             }
             Limb::Halo => {
                 t.translation += float;
@@ -407,7 +467,7 @@ pub fn animate(
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
                 // aperte per portare un corpo di ferro devono essere più grandi di quelle che tiene chiuse
-                t.scale = Vec3::splat(1.0 + 0.70 * soar);
+                t.scale = Vec3::splat(1.0 + 0.70 * soar.max(look.soar.brake));
                 // il busto si gira, le ali lo seguono solo in parte: da dietro restano pari
                 Quat::from_rotation_y(-face * 0.75)
                     * Quat::from_euler(
@@ -415,7 +475,8 @@ pub fn animate(
                         // a tutta velocità le punte vanno indietro
                         -side * (0.95 - spread * 0.88 + 0.30 * soar * look.soar.rush),
                         0.10 + clap * 0.18,
-                        side * (0.12 + spread * 0.26 - clap * 0.75 + side * pose.sway * 0.02),
+                        // in curva l'ala esterna si alza e quella interna si tende: è lei che porta il peso
+                        side * (0.12 + spread * 0.26 - clap * 0.75 + side * pose.sway * 0.02 - side * look.soar.bank * 0.16),
                     )
             }
             Limb::CrestL | Limb::CrestR => {

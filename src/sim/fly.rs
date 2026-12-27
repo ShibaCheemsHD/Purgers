@@ -7,9 +7,10 @@
 use super::flayed::flat;
 use super::matter::{self, Break};
 use super::voxel::{Grid, hash3, mat};
-use super::{ARENA, DT, Ev, Input, Out, RAM, Shot, Snd, World, gloom, knock, wrap};
+use super::{ARENA, DT, Ev, Input, Out, Player, RAM, Shot, Snd, World, gloom, knock, wrap};
 use bevy::math::{IVec3, Vec3, vec2, vec3};
 use rapier3d::prelude::Pose;
+use std::f32::consts::PI;
 
 /// Secondi senza ferite prima di potersi alzare in volo.
 pub const PEACE: f32 = 10.0;
@@ -40,6 +41,11 @@ const SHARDS: usize = 5;
 /// Metri tra una falciata e l'altra nell'erba.
 const SWATH: f32 = 1.3;
 
+/// Un avvitamento: quanto dura, quanto sposta di lato (m), e ogni quanto se ne può fare uno.
+pub const TWIRL: f32 = 0.66;
+const DODGE: f32 = 4.2;
+const AGAIN: f32 = 0.95;
+
 /// Chi sta volando.
 #[derive(Clone)]
 pub struct Fly {
@@ -51,6 +57,8 @@ pub struct Fly {
     pub bank: f32,
     /// Secondi dall'ultima cosa sfondata.
     pub since: f32,
+    /// L'ultimo avvitamento: da che parte (1 a destra), e da quanto è cominciato.
+    pub twirl: (f32, f32),
     /// Metri fatti dall'ultima falciata.
     swath: f32,
     /// Chi ha già travolto.
@@ -114,6 +122,13 @@ fn heft(g: &Grid, cells: &[usize]) -> f32 {
     cells.iter().map(each).sum::<f32>() * g.size.powi(3) / 1000.0
 }
 
+impl Player {
+    /// Tiene il tasto e sta per alzarsi: si raccoglie sulle gambe.
+    pub fn gathering(&self) -> bool {
+        self.fly.is_none() && self.grounded && !self.drop && self.since_hurt >= PEACE && (HOLD * 0.3..HOLD * 2.0).contains(&self.hold)
+    }
+}
+
 impl World {
     /// Quanto manca a poter volare: 1 quando le ali sono pronte.
     pub fn wings(&self, i: usize) -> f32 {
@@ -155,16 +170,23 @@ impl World {
         };
         let t = f.t;
         // il tasto che lo ha fatto partire può essere ancora giù: conta solo premerlo di nuovo
+        // col tasto delle ali e un lato ci si avvita da quella parte, senza chiudere le ali
+        let aside = inp.mv.x.abs() > 0.3;
         let halt = p.since_hurt < PEACE
             || p.hp <= 0.0
             || inp.mv.y < -0.1
             || inp.fire
             || inp.right
             || inp.halo
-            || t > 0.35 && (inp.dash || inp.jump);
+            || t > 0.35 && (inp.dash && !aside || inp.jump);
         if halt || self.grounded_here(here) {
             self.fold(i, inp.jump);
             return false;
+        }
+        let p = &mut self.players[i];
+        if let Some(f) = p.fly.as_mut().filter(|f| inp.dash && aside && f.twirl.1 > AGAIN) {
+            f.twirl = (inp.mv.x.signum(), 0.0);
+            out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y, 1.0));
         }
         self.glide(i, inp, out);
         true
@@ -175,7 +197,7 @@ impl World {
         // si parte dove si sta andando; da fermi, dove si guarda
         let go = flat(p.vel);
         let way = if go.length() > 3.0 { (-go.x).atan2(-go.z) } else { inp.yaw };
-        p.fly = Some(Fly { t: 0.0, way, speed: go.length().max(TAKEOFF), bank: 0.0, since: 9.0, swath: SWATH, hit: vec![] });
+        p.fly = Some(Fly { t: 0.0, way, speed: go.length().max(TAKEOFF), bank: 0.0, since: 9.0, twirl: (0.0, 9.0), swath: SWATH, hit: vec![] });
         (p.kit.swing, p.kit.push) = (None, None);
         (p.grounded, p.air, p.aim) = (false, 1.0, false);
         out.ev.push(Ev::Unfurl { at: p.pos, dir: ahead(way) });
@@ -197,6 +219,7 @@ impl World {
         let f = p.fly.as_mut().unwrap();
         f.t += DT;
         f.since += DT;
+        f.twirl.1 += DT;
         // lassù si riprende fiato
         p.kit.breathe();
         p.kit.since_wing += DT;
@@ -215,7 +238,10 @@ impl World {
         let high = LOW.0 + if up > 0.0 { (LOW.2 - LOW.0) * up } else { (LOW.0 - LOW.1) * up };
         let climb = ((floor + high - p.pos.y) * 5.0).clamp(-11.0, 18.0);
         let vy = p.vel.y + (climb - p.vel.y) * (1.0 - (-10.0 * DT).exp());
-        p.vel = dir * speed + Vec3::Y * vy;
+        // avvitandosi scivola di lato: parte e finisce piano
+        let (side, t) = f.twirl;
+        let slip = if t < TWIRL { (t / TWIRL * PI).sin() * side * DODGE * PI / (2.0 * TWIRL) } else { 0.0 };
+        p.vel = dir * speed + dir.cross(Vec3::Y) * slip + Vec3::Y * vy;
         let was = p.pos;
         p.pos += p.vel * DT;
         p.pos = p.pos.clamp(vec3(-ARENA, -20.0, -ARENA), vec3(ARENA, 80.0, ARENA));

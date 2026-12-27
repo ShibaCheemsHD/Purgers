@@ -27,9 +27,11 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 18] = [
+const GAME: [&str; 20] = [
     "ali",
     "schianti",
+    "regia",
+    "grano",
     "confine",
     "biomi",
     "arredi",
@@ -99,6 +101,8 @@ pub fn zone() -> crate::sim::shift::Zone {
     crate::sim::shift::Zone::of(seed, after("--bioma").and_then(named).unwrap_or(Biome::ALL[seed as usize % 3]))
 }
 
+/// I momenti della scena `regia` che dicono di più: fermo, passo, corsa, giro, di lato, Caldaia, Punzone, Raschiatoio, salto.
+const REGIA: [u32; 12] = [20, 90, 170, 215, 282, 350, 440, 500, 570, 640, 690, 760];
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
 const STAY: u32 = 20;
 /// Lo stesso filmando: chi gioca corre avanti, e dall'alto si vola.
@@ -421,6 +425,10 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
         }
+        // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
+        "grano" => (310..=600).step_by(24).collect(),
+        // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
+        "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
         _ => vec![30],
@@ -435,6 +443,10 @@ pub fn plugin(app: &mut App) {
     // questa misura il tempo vero: niente orologio finto e niente immagini
     if scene().is_some_and(|s| s == "folla") {
         app.add_plugins(super::crowd::plugin);
+        return;
+    }
+    if scene().is_some_and(|s| s == "pesi") {
+        app.add_plugins(super::weigh::plugin);
         return;
     }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(if brisk() { 1.0 / 30.0 } else { 1.0 / 60.0 })))
@@ -766,12 +778,12 @@ pub fn plugin(app: &mut App) {
         // l'interfaccia nasce anche dopo l'avvio: mentre si filma resta nascosta
         .add_systems(
             Update,
-            (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
+            (|mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>, Without<super::tier::Cloth>)>| {
                 ui.iter_mut().for_each(|mut v| _ = v.set_if_neq(Visibility::Hidden));
             })
             .run_if(bare),
         )
-        .add_systems(Update, |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>)>| {
+        .add_systems(Update, |mut cmd: Commands, s: Res<Script>, ui: Query<Entity, (With<Node>, Without<ChildOf>, Without<super::tier::Cloth>)>| {
             // l'interfaccia nasce nei primi fotogrammi
             if s.frame < 25
                 && (bare()
@@ -873,7 +885,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Last, (tell, capture, count));
     // immagini pulite: tutta l'interfaccia resta viva ma non si vede
     if std::env::args().any(|a| a == "ferri" || a == "--pulito") {
-        app.add_systems(PostUpdate, |mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>| {
+        app.add_systems(PostUpdate, |mut ui: Query<&mut Visibility, (With<Node>, Without<ChildOf>, Without<super::tier::Cloth>)>| {
             ui.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
         });
     }
@@ -1163,6 +1175,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 }
                 v.sim.rouse();
             }
+            let ranks = std::env::args().any(|a| a == "--file");
             let turn = if stay && k != 8 { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
             let dir = Quat::from_rotation_y(-turn) * dir;
             if (f % 12 == 1 || f == 309) && f > 300 {
@@ -1171,11 +1184,27 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(at + flat * 6.0 + flat.cross(Vec3::Y) * 2.4);
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
-                // con `--orda`, trenta nemici davanti: si staccano dalle pareti?
+                // con `--file`, un gruppo di nemici a 30, 60, 100, 200 e 300 metri: si distinguono?
+                if ranks {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    for i in 0..60 {
+                        let r = [30.0, 60.0, 100.0, 200.0, 300.0][i / 12] + (i % 3) as f32 * 1.5;
+                        // ogni gruppo un po' più a destra, a ventaglio: nessuno copre quello dietro
+                        let side = r * (0.13 * (i / 12) as f32 - 0.42) + (i % 12) as f32 * 1.6 - 8.0;
+                        let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
+                        let yaw = flat.x.atan2(flat.z);
+                        if i % 3 == 0 {
+                            v.sim.spawn_flayed(q, yaw, Mode::Fight);
+                        } else {
+                            v.sim.spawn_flea(q, yaw, Mode::Fight);
+                        }
+                    }
+                }
+                // con `--orda`, sessanta nemici davanti, metà lontani: si leggono?
                 if std::env::args().any(|a| a == "--orda") {
                     (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
-                    for i in 0..30 {
-                        let r = 8.0 + (i % 6) as f32 * 2.2;
+                    for i in 0..60 {
+                        let r = if i < 30 { 8.0 + (i % 6) as f32 * 2.2 } else { 24.0 + (i % 10) as f32 * 2.2 };
                         let side = ((i * 7) % 15) as f32 - 7.0;
                         let q = v.sim.soil.on(at + flat * r + flat.cross(Vec3::Y) * side);
                         let yaw = flat.x.atan2(flat.z);
@@ -1187,8 +1216,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     }
                 }
             }
+            let up = if ranks { 9.0 } else { up };
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
-            l.fixed = Some((Transform::from_translation(eye).looking_to(dir, Vec3::Y), 1.15));
+            l.fixed = Some((Transform::from_translation(eye).looking_to(if ranks { dir.with_y(-0.03) } else { dir }, Vec3::Y), 1.15));
         }
         "confine" => {
             if v.sim.players[0].drop && f < 300 {
@@ -1228,8 +1258,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let t = f.saturating_sub(300) as f32 / if brisk() { 30.0 } else { 60.0 };
             let up = if t > 5.0 && t < 6.6 { 0.42 } else { -0.03 };
             l.pitch += (up - l.pitch) * 0.08;
+            // in campagna, dove c'è spazio: due curve larghe, un avvitamento, e alla fine si posa
+            let open = zone.biome == crate::sim::scape::Biome::Fields;
+            let bend = match t {
+                _ if !open => 0.0,
+                2.6..3.6 => 0.05,
+                3.6..5.0 => -0.05,
+                _ => 0.0,
+            };
+            l.yaw += bend;
+            let twirl = (t * 30.0).round() as i32 == if open { 222 } else { 118 };
             let go = (vec2(0.0, 1.0), t > 0.9 && (p.fly.is_none() && f % 30 != 0 || p.fly.is_some()));
-            l.cmd = Input { mv: go.0, sprint: true, wings: go.1, yaw: l.yaw, pitch: l.pitch, ..default() };
+            let mv = if open && t > 8.6 { vec2(0.0, if p.fly.is_some() { -1.0 } else { 0.0 }) } else { go.0 + Vec2::X * twirl as i32 as f32 };
+            let wings = go.1 && !(open && t > 8.5);
+            l.cmd = Input { mv, dash: twirl, sprint: true, wings, yaw: l.yaw, pitch: l.pitch, ..default() };
         }
         "biomi" => {
             v.sim.players[0].hp = 100.0;
@@ -1331,6 +1373,120 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     }
                 }
             }
+        }
+        "grano" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            v.sim.players[0].hp = 100.0;
+            let (eye, dir) = stops(&v.sim, &zone)[1];
+            let d = dir.with_y(0.0).normalize_or(Vec3::Z);
+            if f <= 300 {
+                let q = v.sim.soil.on(eye);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            if f == 300 {
+                for k in 0..18 {
+                    let side = ((k as f32 * 0.618).fract() - 0.5) * 26.0;
+                    let q = v.sim.soil.on(eye + d * (17.0 + (k % 5) as f32 * 4.0) + d.cross(Vec3::Y) * side);
+                    if k % 9 == 4 {
+                        v.sim.spawn_flayed(q, 0.0, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(q, 0.0, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            // il resto della scena è solo lama e grano
+            if f == 490 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            let me = v.sim.players[0].pos;
+            let foes = v.sim.fleas.iter().map(|f| f.pos).filter(|p| p.distance(me) < 4.0);
+            let to = foes.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).map_or(d, |p| p - me);
+            let want = (-to.x).atan2(-to.z);
+            let turn = std::f32::consts::PI;
+            l.yaw = if f <= 300 { want } else { l.yaw + ((want - l.yaw + turn).rem_euclid(2.0 * turn) - turn) * 0.14 };
+            l.pitch = -0.16;
+            l.arm = Arm::Scraper;
+            l.cmd = Input { fire: f > 400 && (f < 500 || f % 45 < 16), mv: vec2(0.0, if f > 500 { 0.7 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "regia" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            v.sim.players[0].hp = v.sim.players[0].hp.max(70.0);
+            let all = stops(&v.sim, &zone);
+            let (eye, dir) = all[nest() % all.len()];
+            let d = dir.with_y(0.0).normalize_or(Vec3::Z);
+            let home = (-d.x).atan2(-d.z);
+            if f <= 300 {
+                let q = v.sim.soil.on(eye);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                (l.yaw, l.pitch, l.arm) = (home, -0.04, Arm::Boiler);
+            }
+            let t = f.saturating_sub(300);
+            let me = v.sim.players[0].pos;
+            if t == 380 {
+                for k in 0..14 {
+                    let side = ((k as f32 * 0.618).fract() - 0.5) * 16.0;
+                    let q = v.sim.soil.on(me + d * (15.0 + (k % 5) as f32 * 3.0) + d.cross(Vec3::Y) * side);
+                    if k % 3 == 1 {
+                        v.sim.spawn_flayed(q, 0.0, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(q, 0.0, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            if t == 650 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            // chi combatte guarda il più vicino
+            let near = v.sim.fleas.iter().map(|f| f.pos + Vec3::Y * 0.3).chain(v.sim.pack.iter().map(|f| f.pos + Vec3::Y * 0.7));
+            let to = near.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).filter(|p| p.distance(me) < 40.0).map(|p| p - l.cam.translation);
+            let (mut yaw, mut pitch) = (home, -0.04);
+            let mut c = Input::default();
+            match t {
+                0..=39 | 191..=229 => {}
+                40..=109 => c.mv = Vec2::Y,
+                110..=190 => {
+                    (c.mv, c.sprint) = (Vec2::Y, true);
+                    yaw += (t as f32 - 110.0) / 80.0 * 0.35;
+                }
+                // fermo, ci si guarda attorno
+                230..=309 => yaw += 0.35 + ((t as f32 - 230.0) / 79.0 * std::f32::consts::TAU).sin() * 0.95,
+                310..=379 => (c.mv, yaw) = (Vec2::X, home + 0.35 * (1.0 - (t as f32 - 310.0) / 70.0)),
+                380..=459 => {
+                    c.fire = t > 392;
+                    c.mv = vec2(-0.6, 0.0);
+                }
+                460..=524 => {
+                    l.arm = Arm::Punch;
+                    c.fire = t % 30 < 3 && t > 480;
+                    c.mv = vec2(0.0, -0.8);
+                }
+                525..=649 => {
+                    l.arm = Arm::Scraper;
+                    c.fire = t > 545;
+                }
+                650..=739 => {
+                    l.arm = Arm::Boiler;
+                    (c.mv, c.sprint, c.jump, c.dash) = (Vec2::Y, true, t == 680, t == 712);
+                }
+                // e in alto, a guardare qualcosa di enorme
+                _ => pitch = 0.42,
+            }
+            if (380..650).contains(&t) && let Some(q) = to {
+                (yaw, pitch) = ((-q.x).atan2(-q.z), (q.y / q.with_y(0.0).length().max(0.5)).atan().clamp(-0.5, 0.3));
+            }
+            l.yaw += crate::sim::wrap(yaw - l.yaw) * 0.11;
+            l.pitch += (pitch - l.pitch) * 0.10;
+            l.cmd = Input { yaw: l.yaw, pitch: l.pitch, ..c };
         }
         "avamposti" => {
             let k = (f.saturating_sub(301) / 12) as usize;
@@ -2186,6 +2342,20 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                             (jump, dash) = (f == 110 || f == 285, f == 170);
                         }
                     }
+                }
+                // 20 = Caldaia, 21 = Punzone, come li vede chi gioca: fermo, al passo, di lato, di corsa, sparando, ricaricando
+                if clip >= 20 {
+                    l.fixed = None;
+                    arm = if clip == 20 { Arm::Boiler } else { Arm::Punch };
+                    (jump, dash, halo, heavy) = (false, false, false, false);
+                    (mv, sprint) = match f {
+                        40..=99 => (Vec2::Y, false),
+                        100..=149 => (Vec2::X, false),
+                        150..=209 => (Vec2::Y, true),
+                        _ => (Vec2::ZERO, false),
+                    };
+                    fire = (240..300).contains(&f) && (clip == 20 || f % 30 < 3);
+                    reload = f == 330;
                 }
                 if clip == 12 {
                     fire = (50..=66).contains(&f) || (100..=150).contains(&f);

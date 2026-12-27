@@ -86,6 +86,10 @@ fn open(code: f32) -> vec4<f32> {
 // Verso l'ombra sullo schermo: in basso a destra, sempre lo stesso come in una tavola a fumetti.
 const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
 
+// La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
+// sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
+fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+
 @vertex
 fn vertex(packed: Vertex) -> Out {
     let v = decompress_vertex(packed, packed.instance_index);
@@ -107,14 +111,17 @@ fn vertex(packed: Vertex) -> Out {
     let tip = smoothstep(0.04, 0.40, v.color.a);
     let hurt = 1.0 - 0.60 * v.uv_b.x;
     let near = clamp(7.0 / away, 0.30, 1.3);
+    // attorno ai nemici si vede da più lontano, ma sempre più fine: su una pulce a cento metri coprirebbe tutto
+    let foe = mesh_functions::get_tag(packed.instance_index) == 1u;
+    let fade = select(1.0 - smoothstep(32.0, 46.0, away), 1.0 - 0.45 * smoothstep(30.0, 60.0, away) - 0.55 * smoothstep(100.0, 128.0, away), foe);
     // il segno è sempre una piccola parte di ciò che contorna: una zampa sottile o un mostro lontano hanno un filo
     let seen_thick = shape.w * view.clip_from_view[1][1] * 450.0 / max(at.w, 0.05);
     let most = max(seen_thick * mix(0.055, 0.19, turn), mix(0.6, 1.0, turn));
     var wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near, most) * tip * hurt
         // lontano svanisce, così smettere di disegnarlo non si nota
-        * (1.0 - smoothstep(34.0, 46.0, away));
+        * fade;
     // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini
-    if (nib.pen.w > 0.0) { wide = max(wide * 1.55, min(mix(3.8, 7.6 * near, turn), max(seen_thick * 0.46, 2.9)) * mix(0.55, 1.0, tip) * hurt * (1.0 - smoothstep(30.0, 46.0, away))); }
+    if (nib.pen.w > 0.0) { wide = max(wide * 1.27, min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade); }
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;
@@ -128,7 +135,7 @@ fn vertex(packed: Vertex) -> Out {
 @fragment
 fn fragment(in: Out) -> @location(0) vec4<f32> {
     // nella nebbia l'inchiostro sbiadisce con ciò che contorna
-    let x = in.away * fog.be.x;
+    let x = veiled(in.away) * fog.be.x;
     let c = mix(fog.base_color.rgb, nib.ink.rgb, exp(-x * x));
     return vec4<f32>(c, 2.0 + in.away + nib.pen.w * 4096.0);
 }

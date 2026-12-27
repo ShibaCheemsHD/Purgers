@@ -1,4 +1,5 @@
 //! Grafica, comandi e telecamera. Legge la simulazione, non decide niente.
+mod afar;
 mod angel;
 mod bench;
 mod burst;
@@ -23,12 +24,14 @@ mod hand;
 mod miracle;
 mod motion;
 mod meadow;
+mod wake;
 mod nest;
 mod opts;
 mod otre;
 mod pace;
 mod plow;
 pub mod prova;
+mod rig;
 mod rite;
 mod scene;
 mod sheet;
@@ -40,15 +43,16 @@ mod style;
 mod suit;
 mod supply;
 mod thin;
+mod tier;
 mod tools;
 mod tumble;
 mod ui;
+mod weigh;
 
 use crate::sim::Mode;
 use crate::sim::depot;
 use crate::sim::matter::Break;
 use crate::sim::swarm::samples;
-use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
@@ -87,9 +91,13 @@ pub struct View {
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
+    /// I nemici non si disegnano: serve alla scena `pesi`.
+    hidden: bool,
     /// Superfici, terreno e sporco già pronti, se il mondo è stato costruito in sottofondo.
     fresh: Vec<mesh::Fresh>,
     ground: Option<Vec<Option<Mesh>>>,
+    /// Il paesaggio lontano, già fuso.
+    afar: afar::Afar,
     dirt: Option<Vec<Option<Mesh>>>,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
@@ -118,6 +126,8 @@ struct Part {
     /// Chi fa ombra al suo posto: una versione più semplice, che la telecamera non vede.
     shade: Option<Entity>,
     coat: Coat,
+    /// È abbastanza vicino da avere il tratto?
+    inked: bool,
     /// Quale versione si vede: da lontano una più leggera.
     level: usize,
     /// Il centro del pezzo quando è stata messa al suo posto.
@@ -129,13 +139,20 @@ impl Part {
         (self.level < if small { 4 } else { thin::LESS }).then(|| self.coat.at((self.level + if small { 1 } else { 2 }).min(thin::LESS)))
     }
     /// Mette alle entità la versione scelta.
-    fn wear(&self, cmd: &mut Commands, small: bool) {
-        cmd.entity(self.e).insert(Mesh3d(self.coat.at(self.level)));
-        if let Some(e) = self.shade {
-            match self.dark(small) {
-                Some(m) => cmd.entity(e).insert(Mesh3d(m)),
-                None => cmd.entity(e).remove::<Mesh3d>(),
-            };
+    fn wear(&mut self, cmd: &mut Commands, small: bool, glass: bool, root: Entity, dark: &Handle<StandardMaterial>) {
+        cmd.entity(self.e).insert((Mesh3d(self.coat.at(self.level)), style::Stroke(self.inked)));
+        // chi non fa ombra non ha nemmeno l'oggetto che la farebbe
+        match (self.dark(small).filter(|_| !glass), self.shade) {
+            (Some(m), Some(e)) => _ = cmd.entity(e).insert(Mesh3d(m)),
+            (Some(m), None) => {
+                let look = (Mesh3d(m), MeshMaterial3d(dark.clone()), RenderLayers::layer(SHADES));
+                self.shade = Some(cmd.spawn((Transform::from_translation(-self.home), look, ChildOf(root))).id());
+            }
+            (None, Some(e)) => {
+                cmd.entity(e).despawn();
+                self.shade = None;
+            }
+            (None, None) => {}
         }
     }
 }
@@ -147,9 +164,10 @@ pub fn lit() -> RenderLayers {
 }
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
-/// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano.
+/// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano. Il sesto è
+/// per il paesaggio lontano: tinte piatte.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -201,6 +219,8 @@ pub struct Look {
     fov_kick: f32,
     /// Quanto e come sta volando.
     pub soar: fly::Soar,
+    /// L'inquadratura in terza persona, e di quanto il corpo è girato rispetto allo sguardo.
+    pub rig: rig::Rig,
 }
 impl Look {
     /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
@@ -249,6 +269,7 @@ impl Plugin for ViewPlugin {
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
+        .init_resource::<scene::Rocks>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
@@ -270,12 +291,14 @@ impl Plugin for ViewPlugin {
             veiled: vec![],
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
+            hidden: false,
             fresh: vec![],
             ground: None,
+            afar: default(),
             dirt: None,
         })
         .insert_resource(Flow::new(prova::running(), prova::old()))
-        .insert_resource(if prova::running() { Opts::default() } else { Opts::load() })
+        .insert_resource(if prova::running() { Opts::tried() } else { Opts::load() })
         .insert_resource(Look {
             yaw: 0.0,
             pitch: 0.0,
@@ -310,6 +333,7 @@ impl Plugin for ViewPlugin {
             cmd: Input::default(),
             fov_kick: 0.0,
             soar: default(),
+            rig: default(),
         })
         .add_systems(
             Startup,
@@ -330,21 +354,24 @@ impl Plugin for ViewPlugin {
             )
                 .chain(),
         )
+        .init_resource::<tier::Rows>()
+        .init_resource::<tier::Trial>()
+        .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_plugins((pace::plugin, day::plugin))
+        .add_plugins((pace::plugin, day::plugin, wake::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
             Update,
             (
-                (opts::apply, opts::detail, style::switch, day::run, style::wear, scene::dress, scene::mini).chain(),
+                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
                 plunge,
                 (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
-                sync,
+                (afar::update, afar::herd, sync).chain(),
                 dent::update,
-                (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, tools::trail, fly::wake).chain(),
+                (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
@@ -383,7 +410,7 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin));
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin));
     let cam = cmd
         .spawn((
             Cam,
@@ -640,54 +667,15 @@ fn camera(
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
-    let yaw = look.yaw;
+    let (yaw, pitch) = (look.yaw, look.pitch + look.recoil);
+    let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, t, opts.shake(), dt);
+    // in volo la telecamera è un'altra: da una all'altra si passa scivolando
     look.soar.run(&view.sim, p, yaw, dt);
-    // in volo si sta più indietro, più in alto e in mezzo: si guarda la strada, non la spalla
-    let soar = look.soar.k * look.soar.k * (3.0 - 2.0 * look.soar.k);
-    let gap = look.soar.tight * soar;
-    let high = 0.24 + soar * (1.05 - 1.40 * look.soar.tight);
-    let mut off = rot * vec3(0.98 * (1.0 - soar), high, 0.0) * (1.0 - t);
-    // con un muro accanto la spalla ci finirebbe dentro, e si vedrebbe nero
-    let far = off.length();
-    if far > 0.01 {
-        let d = off / far;
-        for (_, w) in view.sim.props.along(eye, d, far + 0.25).filter(|q| p.fly.is_some() || !q.1.soft) {
-            if let Some(h) = raycast_world(&w.body.grid, &w.body.pose, eye, d, far + 0.25) {
-                off = d * off.length().min((h.t - 0.25).max(0.0));
-            }
-        }
+    let soar = look.soar.shift;
+    if soar > 0.001 {
+        let far = look.soar.chase(&view.sim, p, eye, yaw, pitch, dt);
+        at = fly::clear(&view.sim, eye, at.lerp(far, soar * soar * (3.0 - 2.0 * soar) * (1.0 - t)));
     }
-    let shoulder = eye + off;
-    let back = rot * Vec3::Z;
-    let mut dist = (2.9 + (1.3 + 0.9 * look.soar.rush) * soar - 1.6 * gap) * (1.0 - t);
-    let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
-    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso. In volo sì: verrebbero addosso
-    // appena ci si pianta vale ancora: se no salterebbe indietro di colpo, oltre i muri del varco appena fatto
-    let rubble = look.soar.rubble(p.fly.is_some());
-    let flying = p.fly.is_some() || rubble;
-    // e non basta che passi un filo: una fronda di lato copre metà schermo
-    let wide = [Vec3::ZERO, rot * Vec3::X, rot * Vec3::NEG_X, rot * Vec3::Y, rot * Vec3::NEG_Y];
-    let big: Vec<_> = if rubble { vec![] } else { big.collect() };
-    for from in wide.into_iter().take(if flying { 5 } else { 1 }).map(|o| shoulder + o * 0.6) {
-        let walls = view.sim.props.along(from, back, dist + 0.25).map(|p| p.1).filter(|p| flying || !p.soft).map(|p| &p.body);
-        for w in walls.chain(big.iter().copied()) {
-            if let Some(h) = raycast_world(&w.grid, &w.pose, from, back, dist + 0.25) {
-                dist = dist.min((h.t - 0.25).max(0.2));
-            }
-        }
-    }
-    if let Some(t) = view.sim.soil.raycast(shoulder, back, dist + 0.25) {
-        dist = dist.min((t - 0.25).max(0.2));
-    }
-    // passando in un varco a tutta velocità i bordi la farebbero sobbalzare: in volo si avvicina e si allontana piano
-    if flying {
-        let room = &mut look.soar.room;
-        *room += (dist.max(if rubble { 0.9 } else { 2.1 }) - *room) * (1.0 - (-if dist < *room { 45.0 } else { 3.5 } * dt).exp());
-        dist = *room;
-    } else {
-        look.soar.room = dist;
-    }
-    let mut at = shoulder + back * dist;
     let drop = flow.stage == Stage::Drop;
     if !drop {
         at.y = at.y.max(view.sim.soil.at(at) + 0.15);
@@ -720,14 +708,15 @@ fn camera(
         ((c * 1.3).cos() + (c * 2.1).sin()) * 0.013 * s,
         (c * 0.9).sin() * 0.022 * s,
     );
-    // in curva l'orizzonte si inclina appena
-    let roll = Quat::from_rotation_z(-look.soar.bank * 0.07 * soar * opts.shake().min(1.0));
+    // l'orizzonte si piega con chi vola, e a tutta velocità l'aria fa tremare chi guarda. Il raggio di mira non lo sa
+    let (roll, buffet) = look.soar.unrest(opts.shake());
+    let roll = Quat::from_rotation_z(look.rig.roll * (1.0 - soar) + roll) * buffet;
     *cam.0 = look.cam.with_rotation(rot * roll * shake);
     // chi guarda incassa col corpo, ma il raggio di mira resta fermo
     cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
         let calm = matches!(flow.stage, Stage::Menu);
-        q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + (look.fov_kick * 0.6 + 0.20 * look.soar.rush * soar) * opts.shake() };
+        q.fov = if calm { 0.98 } else { (opts.fov() + look.rig.wide * (1.0 - soar)) * (1.0 - 0.28 * t) + (look.fov_kick * 0.6 + look.soar.wide()) * opts.shake() };
         if let Some((t, fov)) = look.fixed {
             *cam.0 = t;
             q.fov = fov;
@@ -735,11 +724,16 @@ fn camera(
     }
 }
 
-/// Oltre questi metri la nebbia ha già coperto tutto. Le cose piccole spariscono prima.
-const SIGHT: f32 = 170.0;
-/// Fin dove si vede una cosa di raggio `r`: un albero si perde nella nebbia prima di una chiesa.
+/// Più in là di così non c'è più mappa.
+const SIGHT: f32 = 700.0;
+/// Fin dove si vede una cosa di raggio `r`: quando sarebbe un paio di punti sullo schermo sparisce. Le strutture intatte
+/// smettono prima, dove comincia il paesaggio di `afar.rs`.
 fn sight(r: f32) -> f32 {
-    SIGHT.min(35.0 + r * 90.0).min(80.0 + r * 9.0)
+    SIGHT.min(35.0 + r * 90.0)
+}
+/// I nemici si vedono sempre da più lontano: sono la cosa da non perdere d'occhio.
+fn spotted(r: f32) -> f32 {
+    sight(r).max(320.0)
 }
 
 /// Ciò che si disegna solo entro questi metri.
@@ -751,7 +745,8 @@ pub fn between(near: f32, far: f32) -> VisibilityRange {
 }
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
-fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize) -> usize {
+/// E se è abbastanza vicino da avere il tratto.
+fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize, foe: bool) -> (usize, bool) {
     let (n, side) = ((b.grid.dims + mesh::BLOCK - 1) / mesh::BLOCK, mesh::BLOCK as f32 * b.grid.size);
     let k = k as i32;
     let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
@@ -759,7 +754,7 @@ fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: 
     let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
     // alberi e case hanno cubetti grossi e forme larghe: reggono prima le versioni leggere
     let broad = (b.grid.size / 0.13).clamp(1.0, 1.6);
-    thin::level(now, b.grid.size, d * zoom / big * broad)
+    (thin::level(now, b.grid.size, d * zoom / big * broad), d < if foe { style::REACH_FOE } else { style::REACH } + 1.0)
 }
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
@@ -771,6 +766,8 @@ fn sync(
     mut tr: Query<(&mut Transform, &mut Visibility), Without<Cam>>,
     look: Res<Look>,
     opts: Res<Opts>,
+    rows: Res<tier::Rows>,
+    split: Res<afar::Split>,
     mut pace: ResMut<pace::Pace>,
 ) {
     if pace.stop.1 {
@@ -781,7 +778,8 @@ fn sync(
     let eye = look.eye();
     // chi mira ingrandisce: da vicino così non si vede il cambio
     // e con meno dettaglio ogni cosa conta come se fosse più lontana
-    let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
+    // e disegnata con meno punti
+    let zoom = (1.0 - 0.28 * look.aim_t) * tier::tier(&opts).hurry * rows.coarse();
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
     // nel deposito i cubetti servono solo agli urti: si vede `furnish`
@@ -793,15 +791,21 @@ fn sync(
         let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
         let d = b.pose.translation.distance(eye) - r;
         let far = sight(r) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
-        if d < far || b.grid.twin().is_none() {
+        if b.grid.twin().is_none() || d < far && split.real(b.pose.translation) {
             stage.push(b);
         }
     }
     let foes = view.sim.beasts().count();
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
-        let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
-            .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
+        // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
+        // fotogramma mille strutture sembrerebbero in moto
+        let mut t = if b.prev == b.pose {
+            Transform::from_translation(b.pose.translation).with_rotation(b.pose.rotation)
+        } else {
+            Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
+                .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
+        };
         // un gigante si muove nella sua misura: qui torna grande
         let big = b.lens.map_or(1.0, |l| l.0);
         if let Some((k, base)) = b.lens {
@@ -829,8 +833,8 @@ fn sync(
             // oltre la nebbia non si vede niente: inutile disegnarlo, e i nidi sono fatti di centinaia di pezzi
             let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
             let mid = t.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
-            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > sight(r) + r;
-            seen.set_if_neq(if far { Visibility::Hidden } else { Visibility::Inherited });
+            let far = b.id < u32::MAX - 4096 && mid.distance(eye) > if s.foe { spotted(r) } else { sight(r) } + r;
+            seen.set_if_neq(if far || view.hidden && s.foe { Visibility::Hidden } else { Visibility::Inherited });
             // le versioni si riscelgono solo dopo mezzo metro
             let (was, place, close) = s.judged;
             let moved = !(was.distance(eye) + place.distance(mid) < 0.5 && (close - zoom).abs() < 0.05);
@@ -838,10 +842,10 @@ fn sync(
                 s.judged = (eye, mid, zoom);
                 let small = thin::small(b.grid.size);
                 for (key, p) in &mut s.parts {
-                    let level = near(b, &t, big, key.0, eye, zoom, p.level);
-                    if level != p.level {
-                        p.level = level;
-                        p.wear(&mut cmd, small);
+                    let (level, inked) = near(b, &t, big, key.0, eye, zoom, p.level, s.foe);
+                    if (level, inked) != (p.level, p.inked) {
+                        (p.level, p.inked) = (level, inked);
+                        p.wear(&mut cmd, small, key.1, s.root, &mats.3);
                     }
                 }
             }
@@ -853,6 +857,7 @@ fn sync(
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
+    let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
     for f in fresh {
         let key = (f.block, f.glass);
         let coat = match (f.mesh, f.twin) {
@@ -873,7 +878,7 @@ fn sync(
         match (coat, s.parts.get_mut(&key)) {
             (Some(m), Some(p)) => {
                 p.coat = m;
-                p.wear(&mut cmd, small);
+                p.wear(&mut cmd, small, f.glass, s.root, &mats.3);
                 // chi cambia taglia può avere il centro altrove
                 if p.home != home {
                     p.home = home;
@@ -886,10 +891,6 @@ fn sync(
                 let at = Transform::from_translation(-home);
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
                 let e = cmd.spawn((at, MeshTag::new(s.foe as u32), NotShadowCaster, ChildOf(s.root))).id();
-                let shade = (!f.glass).then(|| {
-                    let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
-                    cmd.spawn((at, look, ChildOf(s.root))).id()
-                });
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {
@@ -897,8 +898,13 @@ fn sync(
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;
-                let p = Part { e, shade, coat, level: 0, home };
-                p.wear(&mut cmd, small);
+                let mut p = Part { e, shade: None, coat, inked: true, level: 0, home };
+                if let Some(b) = by.get(&f.id) {
+                    // subito nella versione giusta: nascere pieno per un fotogramma costa più di tutto il resto
+                    let t = Transform::from_translation(b.pose.translation).with_rotation(b.pose.rotation);
+                    (p.level, p.inked) = if b.lens.is_none() { near(b, &t, 1.0, f.block, eye, zoom, 0, s.foe) } else { (0, true) };
+                }
+                p.wear(&mut cmd, small, f.glass, s.root, &mats.3);
                 s.parts.insert(key, p);
             }
             (None, _) => {

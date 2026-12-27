@@ -802,7 +802,7 @@ impl World {
     }
 
     /// Mette nella fisica il terreno com'è ora.
-    fn lay(&mut self) {
+    pub(crate) fn lay(&mut self) {
         self.paths.lay(&self.soil);
         for c in std::mem::take(&mut self.floor) {
             self.phys.remove_collider(c);

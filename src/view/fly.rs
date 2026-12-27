@@ -2,9 +2,10 @@
 //! Quando si vola e che cosa si sfonda lo decide `sim/fly.rs`.
 use super::angel::Limb;
 use super::burst::{Cloud, Kind};
-use super::motion::span;
+use super::motion::{Spring, span};
 use super::{Look, View};
-use crate::sim::voxel::hash3;
+use crate::sim::fly::TWIRL;
+use crate::sim::voxel::{hash3, raycast_world};
 use crate::sim::{Player, World, wrap};
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -14,6 +15,15 @@ const HUB: f32 = 1.05;
 const PRONE: f32 = 1.12;
 /// Battiti d'ala al secondo.
 const FLAPS: f32 = 1.7;
+/// A tutta velocità si plana, e ogni tanto si danno due battiti pieni: ogni quanti secondi.
+const STROKE: f32 = 3.2;
+/// Quanto si piega il corpo in curva.
+const LEAN: f32 = 1.12;
+/// L'avvitamento con cui si rompe l'aria, arrivati a tutta velocità.
+const BREAK: f32 = 0.80;
+/// Lo spazio tenuto libero attorno agli occhi, e il minimo tra loro e chi vola.
+const GAP: f32 = 0.25;
+const NEAR: f32 = 2.1;
 
 /// Il volo addolcito tra un fotogramma e l'altro.
 #[derive(Clone, Copy, Default)]
@@ -27,33 +37,173 @@ pub struct Soar {
     pub off: f32,
     /// 1 quando si passa in un varco: la telecamera ci si deve infilare dietro.
     pub tight: f32,
-    /// Quanto sta indietro la telecamera, addolcito.
-    pub room: f32,
-    /// Da quanto si è smesso di volare, in secondi.
-    since: f32,
+    /// Prima di partire si raccoglie sulle gambe, le ali su.
+    pub crouch: f32,
+    /// Ali chiuse e spalla avanti: sta per sfondare qualcosa.
+    pub ram: f32,
+    /// Ali strette addosso, per una spallata, un avvitamento o una picchiata.
+    pub tuck: f32,
+    /// Appena passato di là: le ali si riaprono di scatto.
+    pub burst: f32,
+    /// Frena a terra: ali spalancate, corpo all'indietro.
+    pub brake: f32,
+    /// Quanto sta passando dalla telecamera a piedi a quella in volo.
+    pub shift: f32,
+    /// Le gambe arrivano dopo il resto del corpo: di lato e in alto.
+    pub legs: Vec2,
     climb: f32,
     t: f32,
+    /// Il corpo pesa: si piega, si alza e si avvita con un po' di ritardo, e un poco oltre.
+    pitch: Spring<f32>,
+    roll: Spring<f32>,
+    tail: Spring<Vec2>,
+    /// L'avvitamento in corso: da che parte e a che punto è, 0..1.
+    twirl: (f32, f32),
+    /// Quello con cui si rompe l'aria: da quanto dura, e se in questo volo c'è già stato.
+    feat: Option<f32>,
+    done: bool,
+    stuck: bool,
+    /// La spalla con cui sfonda: una volta l'una, una volta l'altra.
+    side: f32,
+    was: f32,
+    /// Quanto sta indietro la telecamera, addolcito.
+    room: f32,
+    /// La velocità che la telecamera crede ancora di avere.
+    pace: f32,
+    /// Di quanto gira attorno a chi vola, e di quanto sta di lato e sopra.
+    swing: f32,
+    drift: Spring<Vec2>,
+    tilt: Spring<f32>,
+    punch: Spring<f32>,
+    /// Da quanto si è smesso di volare, in secondi.
+    since: f32,
 }
+fn soft(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+/// Quanta strada libera c'è verso `d`, al massimo `far`. `leaves`: contano anche i cespugli. `loose`: anche i pezzi che cadono.
+fn reach(sim: &World, from: Vec3, d: Vec3, far: f32, leaves: bool, loose: bool) -> f32 {
+    let big = sim.chunks.iter().map(|c| &c.body).filter(|b| loose && b.grid.count > 400);
+    let walls = sim.props.along(from, d, far + GAP).map(|w| w.1).filter(|w| leaves || !w.soft).map(|w| &w.body);
+    walls.chain(big).filter_map(|w| raycast_world(&w.grid, &w.pose, from, d, far + GAP)).fold(far, |a, h| a.min((h.t - GAP).max(0.0)))
+}
+/// A metà strada tra due telecamere può esserci un muro: ci si ferma prima.
+pub fn clear(sim: &World, eye: Vec3, at: Vec3) -> Vec3 {
+    let long = eye.distance(at);
+    if long < 0.05 { at } else { eye.lerp(at, reach(sim, eye, (at - eye) / long, long, false, false) / long) }
+}
+/// Sotto questa distanza le fronde non spingono più chi guarda.
+const LEAFY: f32 = 2.6;
+
 impl Soar {
     pub fn run(&mut self, sim: &World, p: &Player, yaw: f32, dt: f32) {
         let ease = |k: f32| 1.0 - (-k * dt).exp();
+        let toward = |x: &mut f32, goal: f32, up: f32, down: f32| *x += (goal - *x) * ease(if goal > *x { up } else { down });
         let up = p.fly.is_some();
+        let fresh = up && self.since > 0.0;
+        if fresh {
+            // si parte: chi guarda resta indietro di colpo
+            (self.done, self.feat) = (false, None);
+            self.side = if self.side > 0.0 { -1.0 } else { 1.0 };
+            self.pace = 0.0;
+            self.punch.v += 1.5;
+        }
         self.since = if up { 0.0 } else { self.since + dt };
         self.k += (up as i32 as f32 - self.k) * ease(if up { 5.5 } else { 8.0 });
-        let (rush, bank, off, climb) = p.fly.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| {
-            (f.rush(), f.bank, wrap(f.way - yaw), (p.vel.y / f.speed.max(1.0)).atan())
-        });
+        // `slam` rimbalza indietro: quello non è frenare
+        let ahead = p.vel.dot(vec3(-yaw.sin(), 0.0, -yaw.cos())) > 1.0;
+        toward(&mut self.brake, (!up && self.since < 0.42 && self.t > 0.0 && ahead) as i32 as f32, 18.0, 7.0);
+        // chi si è piantato contro un muro ha addosso il varco che ha fatto: per un momento si resta dietro di lui
+        self.stuck = if up { false } else { self.stuck || self.since < 0.1 && !ahead };
+        toward(&mut self.shift, (up || self.stuck && self.since < 0.8) as i32 as f32, 5.0, 3.2);
+        if self.shift < 0.002 && !up {
+            self.shift = 0.0;
+        }
+        toward(&mut self.crouch, p.gathering() as i32 as f32, 16.0, 12.0);
+
+        let lean = -self.bank * 0.21 - self.twirl.0 * 0.10 * self.curl();
+        self.tilt.to(if up { lean } else { 0.0 }, 38.0, 8.5, dt);
+        self.punch.to(0.0, 60.0, 9.0, dt);
+        let Some(f) = &p.fly else {
+            self.pace = p.vel.with_y(0.0).length();
+            for x in [&mut self.rush, &mut self.bank, &mut self.off, &mut self.climb, &mut self.ram, &mut self.tight] {
+                *x *= 1.0 - ease(7.0);
+            }
+            self.burst *= 1.0 - ease(4.0);
+            self.tuck *= 1.0 - ease(14.0);
+            self.twirl = (0.0, 0.0);
+            // chi frena si impenna, poi torna dritto con un colpo di reni
+            self.pitch.to(0.42 * self.brake, 85.0, 12.5, dt);
+            self.roll.to(0.0, 90.0, 14.0, dt);
+            self.legs = self.tail.to(Vec2::ZERO, 90.0, 11.0, dt);
+            self.t += dt;
+            return;
+        };
+        self.t = f.t;
         // si abbassa prima di arrivarci: guarda avanti quanto si fa in un quarto di secondo
-        let wall = p.fly.as_ref().is_some_and(|f| {
-            let ahead = p.pos + Vec3::Y * 1.05 + f.dir() * (2.0 + 0.12 * f.speed);
-            f.since < 0.35 || !sim.props.touched(ahead, 1.6).is_empty()
-        });
-        self.tight += (wall as i32 as f32 - self.tight) * ease(if wall { 16.0 } else { 4.0 });
-        self.rush += (rush - self.rush) * ease(4.0);
-        self.bank += (bank - self.bank) * ease(9.0);
-        self.off += (off - self.off) * ease(if up { 16.0 } else { 10.0 });
-        self.climb += (climb - self.climb) * ease(7.0);
-        self.t = p.fly.as_ref().map_or(self.t + dt, |f| f.t);
+        let near = |d: f32, r: f32| {
+            let at = p.pos + Vec3::Y * 1.05 + p.vel.normalize_or(f.dir()) * d;
+            sim.props.touched(at, r).into_iter().any(|w| !sim.props[w].soft)
+        };
+        let wall = f.since < 0.35 || near(2.0 + 0.12 * f.speed, 1.6);
+        toward(&mut self.tight, wall as i32 as f32, 16.0, 4.0);
+        toward(&mut self.ram, (near(1.6 + 0.16 * f.speed, 0.9) || f.since < 0.05) as i32 as f32, 20.0, 6.5);
+        if f.since < self.was {
+            // di là: le ali si spalancano, chi guarda sente la botta
+            if self.was > 0.5 {
+                self.side = -self.side;
+            }
+            self.burst = 1.0;
+            self.punch.v += 0.9;
+        }
+        self.was = f.since;
+        self.burst *= 1.0 - ease(3.4);
+        self.rush += (f.rush() - self.rush) * ease(4.0);
+        self.bank += (f.bank - self.bank) * ease(9.0);
+        self.off += (wrap(f.way - yaw) - self.off) * ease(16.0);
+        self.climb += ((p.vel.y / f.speed.max(1.0)).atan() - self.climb) * ease(7.0);
+
+        // ---- avvitamenti: quelli chiesti, e quello con cui si arriva a tutta velocità se la strada è libera
+        if !self.done && self.rush > 0.80 {
+            self.done = true;
+            if self.ram < 0.2 && self.bank.abs() < 0.45 && f.twirl.1 > 0.9 {
+                self.feat = Some(0.0);
+                self.punch.v += 1.3;
+            }
+        } else {
+            self.feat = self.feat.map(|t| t + dt).filter(|t| *t < BREAK);
+        }
+        self.twirl = match self.feat {
+            _ if f.twirl.1 < TWIRL => (f.twirl.0, f.twirl.1 / TWIRL),
+            Some(t) => (self.side, t / BREAK),
+            None => (0.0, 0.0),
+        };
+        let curl = self.curl();
+        let stoop = 0.55 * span(-self.climb, 0.06, 0.25);
+        let tuck = self.ram.max(curl * 0.80).max(stoop) * (1.0 - self.burst * 0.8);
+        toward(&mut self.tuck, tuck, 24.0, 16.0);
+
+        // ---- il corpo. Prima si inarca all'indietro, poi si butta avanti
+        let rear = 1.0 - span(f.t, 0.10, 0.26);
+        let lie = -PRONE + self.climb * 0.95 + 0.26 * self.ram + 0.12 * self.burst;
+        let was = (self.pitch.x, self.roll.x);
+        self.pitch.to(lie * (1.0 - rear) + 0.30 * rear, 75.0, 11.5, dt);
+        // in curva si piega; nella spallata gira una spalla avanti; planando dondola appena
+        let sway = (self.t * 0.9).sin() * 0.07 * self.rush;
+        self.roll.to(-self.bank * LEAN - self.side * 0.62 * self.ram * (1.0 - 0.7 * self.burst) + sway, 80.0, 11.0, dt);
+        // le gambe restano dov'erano
+        let turn = vec2(self.roll.x - was.1, self.pitch.x - was.0) / dt.max(1e-4);
+        self.tail.v += vec2(-turn.x * 0.35, turn.y * 0.30).clamp_length_max(4.0) * dt * 9.0;
+        self.legs = self.tail.to(vec2(0.0, -0.05 * self.clap()), 70.0, 7.5, dt).clamp_length_max(0.35);
+    }
+    /// Quanto è nel mezzo di un avvitamento.
+    fn curl(&self) -> f32 {
+        (self.twirl.1 * TAU * 0.5).sin().max(0.0)
+    }
+    /// Si sta avvitando da solo, arrivato a tutta velocità: qui si vede l'aria rompersi.
+    fn breaking(&self) -> bool {
+        self.feat == Some(0.0)
     }
     /// Appena ci si pianta contro qualcosa crolla tutto addosso: per un momento le macerie non devono coprire l'angelo.
     pub fn rubble(&self, flying: bool) -> bool {
@@ -61,22 +211,94 @@ impl Soar {
     }
     /// Il corpo intero disteso e piegato in curva, nello spazio dell'angelo.
     pub fn lie(&self) -> Transform {
-        if self.k < 0.002 {
+        if self.k < 0.002 && self.pitch.x.abs() < 0.004 && self.roll.x.abs() < 0.004 {
             return Transform::IDENTITY;
         }
-        let pitch = -PRONE * self.k + self.climb * 0.8 * self.k;
-        let q = Quat::from_rotation_z(-self.bank * 0.75 * self.k) * Quat::from_rotation_x(pitch);
+        let q = Quat::from_rotation_z(self.roll.x) * Quat::from_rotation_x(self.pitch.x);
+        // l'avvitamento è attorno alla schiena: da qualunque parte punti
+        let q = Quat::from_rotation_z(-self.twirl.0 * TAU * soft(self.twirl.1)) * q;
         let hub = Vec3::Y * HUB;
-        Transform::from_translation(hub - q * hub).with_rotation(q)
+        // ogni battito lo solleva, e girando su se stesso sta più alto: le ali non toccano terra
+        let lift = 0.09 * self.clap() * self.k + 0.35 * self.curl();
+        Transform::from_translation(hub + Vec3::Y * lift - q * hub).with_rotation(q)
     }
-    /// Il battito: grande in partenza, a tutta velocità le ali quasi non si muovono. Positivo quando spinge giù.
+    /// Quanto sono forti i battiti adesso.
+    fn beat(&self) -> f32 {
+        let at = self.t.rem_euclid(STROKE) * FLAPS;
+        let power = if self.t > STROKE && at < 2.0 { (at * 0.5 * TAU * 0.5).sin() * 0.75 } else { 0.0 };
+        let much = (1.0 - 0.90 * self.rush).max(power).max(span(self.climb, 0.06, 0.30));
+        much * (1.0 - self.tuck) * span(self.k, 0.1, 0.6)
+    }
+    /// Il battito: grande in partenza e in salita, planando le ali quasi non si muovono. Positivo quando spinge giù.
     pub fn clap(&self) -> f32 {
-        let much = (1.0 - 0.86 * self.rush) * span(self.k, 0.1, 0.6);
-        (self.t * FLAPS * TAU).sin() * 0.62 * much
+        // riaprendosi sbattono una volta, tutte e due insieme
+        (self.t * FLAPS * TAU).sin() * 0.72 * self.beat() + 0.55 * self.burst * (1.0 - self.burst) * 4.0 - 0.55 * self.crouch - 0.45 * self.brake
     }
     /// Quale battito è, e quanto è forte: serve a chi lo deve far sentire.
     pub fn stroke(&self) -> (u32, f32) {
-        ((self.t * FLAPS + 0.25) as u32, (1.0 - self.rush) * self.k)
+        ((self.t * FLAPS + 0.25) as u32, self.beat())
+    }
+
+    // ------------------------------------------------------------------ la telecamera
+
+    /// Da dove si guarda chi vola. Non sta incollata: resta indietro quando accelera e gli finisce quasi addosso quando un
+    /// muro lo rallenta; in curva gli gira attorno e se ne vede il fianco; se sale lo guarda da sotto, contro il cielo.
+    pub fn chase(&mut self, sim: &World, p: &Player, eye: Vec3, yaw: f32, pitch: f32, dt: f32) -> Vec3 {
+        let ease = |k: f32| 1.0 - (-k * dt).exp();
+        let flying = p.fly.is_some();
+        let rubble = self.rubble(flying);
+        let speed = p.fly.as_ref().map_or(p.vel.with_y(0.0).length(), |f| f.speed);
+        self.pace += (speed - self.pace) * ease(2.0);
+        let late = ((speed - self.pace) * 0.22).clamp(-1.3, 3.2);
+        let open = 1.0 - self.tight;
+        self.swing += (self.off.clamp(-0.9, 0.9) * 0.55 * open - self.swing) * ease(4.5);
+        // dritto per dritto scivola piano da una parte all'altra; in curva sta all'interno, e lascia vedere dove si va
+        let wander = vec2((self.t * 0.55).sin() * 0.85, (self.t * 0.83).sin() * 0.16) * self.rush;
+        let low = 1.0 - span(p.fly.as_ref().map_or(9.0, |f| f.t), 0.15, 0.95);
+        let want = vec2(
+            (wander.x + self.bank * 1.15) * open,
+            // più giù di così chi vola esce dal quadro
+            (0.80 + 0.25 * self.rush + wander.y - 1.75 * low * open - 2.6 * self.climb.clamp(-0.25, 0.55) * open - 0.95 * self.tight).max(-0.85),
+        );
+        let side = self.drift.to(want, 34.0, 9.5, dt);
+        let rot = Quat::from_euler(EulerRot::YXZ, yaw + self.swing, pitch, 0.0);
+        // con un muro accanto finirebbe dentro, e si vedrebbe nero
+        let mut off = rot * side.extend(0.0);
+        let reach = |from: Vec3, d: Vec3, far: f32, leaves: bool| reach(sim, from, d, far, leaves, !rubble);
+        let long = off.length();
+        if long > 0.01 {
+            off *= reach(eye, off / long, long, false) / long;
+        }
+        let from = eye + off;
+        let back = rot * Vec3::Z;
+        let mut dist = 3.5 + 0.7 * self.rush + late - 1.9 * self.tight + 0.7 * self.curl();
+        // non basta che passi un filo: una fronda di lato copre metà schermo
+        for o in [Vec3::ZERO, rot * Vec3::X, rot * Vec3::NEG_X, rot * Vec3::Y, rot * Vec3::NEG_Y] {
+            let from = from + o * 0.6;
+            // le chiome fanno avvicinare, ma mai fino addosso: quelle che restano in mezzo non si disegnano
+            dist = dist.min(reach(from, back, dist, true).max(LEAFY)).min(reach(from, back, dist, false).max(0.2));
+        }
+        if let Some(t) = sim.soil.raycast(from, back, dist + GAP) {
+            dist = dist.min((t - GAP).max(0.2));
+        }
+        // passando in un varco a tutta velocità i bordi la farebbero sobbalzare: si avvicina subito, si allontana piano
+        if self.room < 0.1 {
+            self.room = dist;
+        }
+        self.room += (dist.max(if rubble { 0.9 } else { NEAR }) - self.room) * ease(if dist < self.room { 30.0 } else { 5.0 });
+        from + back * self.room
+    }
+    /// Quanto si inclina l'orizzonte, e il tremito dell'aria. `much` è l'opzione degli scossoni.
+    pub fn unrest(&self, much: f32) -> (f32, Quat) {
+        let k = self.shift * much.min(1.0);
+        let gust = k * (0.0022 * self.rush * self.rush + 0.0050 * self.crouch);
+        let t = self.t * 11.0;
+        let shiver = Quat::from_euler(EulerRot::YXZ, (t.sin() + (t * 1.83).sin()) * gust, ((t * 1.31).cos() + (t * 2.3).sin()) * gust, 0.0);
+        (self.tilt.x * k, shiver)
+    }
+    /// Quanto si allarga lo sguardo: a tutta velocità molto, a ogni strappo un colpo in più, raccogliendosi si stringe.
+    pub fn wide(&self) -> f32 {
+        0.25 * self.rush * self.shift + self.punch.x - 0.07 * self.crouch
     }
 }
 
@@ -84,6 +306,7 @@ impl Soar {
 pub fn wake(
     view: Res<View>,
     look: Res<Look>,
+    time: Res<Time>,
     wings: Query<(&Limb, &GlobalTransform)>,
     mut cloud: ResMut<Cloud>,
     mut last: Local<Option<[Vec3; 2]>>,
@@ -105,19 +328,37 @@ pub fn wake(
             _ => {}
         }
     }
+    // le punte si leggono dal fotogramma prima: a questa velocità la scia resterebbe staccata di un metro
+    let tips = tips.map(|t| t + p.vel * time.delta_secs());
     let k = s.rush * s.k;
     if let Some(was) = *last {
         for (a, b) in was.into_iter().zip(tips) {
             // da un fotogramma all'altro si salda col pezzo prima
             if k > 0.25 && a.distance(b) < 3.0 {
-                cloud.trace(Kind::Beam, a, b, 0.040, 0.20, vec4(1.0, 0.98, 0.90, 0.60) * k);
+                // più forza fanno le ali più restano: in curva e avvitandosi disegnano la strada
+                let hard = s.bank.abs().max(s.curl());
+                let (r, life) = (0.036 + 0.022 * hard, 0.18 + 0.45 * hard);
+                cloud.trace(Kind::Beam, a, b, r, life, vec4(1.0, 0.98, 0.90, 0.55 + 0.25 * hard) * k);
             }
         }
     }
     *last = Some(tips);
+    // piegato in curva a pelo d'erba, l'ala bassa gratta terra
+    for q in tips {
+        let ground = view.sim.soil.on(q);
+        if k > 0.3 && q.y - ground.y < 0.30 && n.is_multiple_of(2) {
+            cloud.smoke(ground + Vec3::Y * 0.1, Vec3::Y * 2.2 + f.dir() * 5.0, 0.45, 0.8, vec4(0.21, 0.175, 0.135, 0.55));
+            cloud.sparks(ground + Vec3::Y * 0.05, (Vec3::Y * 0.7 - f.dir()).normalize(), 2, 6.0, 3.0, vec4(3.2, 1.7, 0.6, 1.0));
+        }
+    }
+    // l'aria si rompe: anelli che restano indietro mentre lui ci passa in mezzo
+    if s.breaking() {
+        let at = p.pos + Vec3::Y * HUB + f.dir() * 1.6;
+        cloud.ring(at, f.dir(), 2.6, 0.30, vec4(1.3, 1.25, 1.15, 0.45));
+    }
     let r = |k: i32| hash3(IVec3::new(*n as i32, k, 3), 77);
     let (dir, eye) = (f.dir(), look.cam.translation);
-    if k > 0.35 && n.is_multiple_of(2) {
+    if k > 0.35 {
         // lontane dal centro dello schermo: danno la velocità senza coprire la strada
         let a = r(1) * TAU;
         let side = dir.cross(Vec3::Y) * a.cos() * (2.6 + 2.0 * r(2)) + Vec3::Y * (a.sin().abs() * 2.4 + 0.1);

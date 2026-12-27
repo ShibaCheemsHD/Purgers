@@ -1609,7 +1609,7 @@ fn tips(
         (
             shift && !dirty && p.since_hurt > crate::sim::fly::PEACE && b.walked > 60.0,
             p.fly.is_some(),
-            format!("Lontano dai guai tieni premuto {}: voli raso terra e sfondi muri e alberi", k(Do::Wing)),
+            format!("Lontano dai guai tieni premuto {}: voli e sfondi muri e alberi. In volo, premilo con un lato: ti avviti", k(Do::Wing)),
         ),
     ];
     // ciò che si è fatto da soli non si spiega più

@@ -85,15 +85,15 @@ pub struct Pose {
 
 /// Una molla smorzata.
 #[derive(Clone, Copy, Default)]
-struct Spring<T> {
-    x: T,
-    v: T,
+pub(super) struct Spring<T> {
+    pub x: T,
+    pub v: T,
 }
 impl<T> Spring<T>
 where
     T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T>,
 {
-    fn to(&mut self, goal: T, stiff: f32, brake: f32, dt: f32) -> T {
+    pub fn to(&mut self, goal: T, stiff: f32, brake: f32, dt: f32) -> T {
         // a passi corti: con un fotogramma lungo una molla dura scapperebbe
         let n = (dt / 0.008).ceil().max(1.0);
         let h = dt / n;
@@ -992,7 +992,7 @@ impl Gait {
         let tip = tilt(gait.hips[1], gait.hips[2] * 1.10);
         let hip_yaw = self.hips * go - gait.hips[0] * 1.5 * full * fw.signum() + (low.twist * 0.62 + wrench * 0.5) * (1.0 - go)
             + self.trail * 0.55 * (1.0 - go) + wrung * 0.35;
-        let dip = 0.034 + 0.020 * ready + 0.055 * dig * (1.0 - 0.6 * go) + 0.030 * trot * 0.5 * go - squash
+        let dip = 0.17 * c.soar.crouch + 0.034 + 0.020 * ready + 0.055 * dig * (1.0 - 0.6 * go) + 0.030 * trot * 0.5 * go - squash
             + duck
             + low.dip * (1.0 - air)
             + beat * 0.03
@@ -1053,7 +1053,12 @@ impl Gait {
                 + Vec3::Y * ANKLE;
             // in volo: distese dietro, una appena più raccolta dell'altra, e a ogni battito d'ala vanno giù insieme
             let trail = vec3(0.13 * side, 0.03 + 0.06 * n as f32 + 0.03 * c.soar.clap(), 0.05 + 0.09 * n as f32) + Vec3::Y * ANKLE;
+            // in curva la gamba interna si raccoglie; tutte e due arrivano dopo il corpo, come una coda
+            let bent = span(c.soar.bank * side, 0.15, 0.9).max(0.75 * c.soar.ram * (n == 0) as i32 as f32);
+            let trail = trail + vec3(c.soar.legs.x, 0.20 * bent, c.soar.legs.y - 0.16 * bent);
             let fly = fly.lerp(trail, soar);
+            // frenando i piedi vanno avanti a cercare terra
+            let fly = fly.lerp(vec3(0.24 * side, 0.10 + 0.08 * n as f32, -0.38 + 0.16 * n as f32) + Vec3::Y * ANKLE, c.soar.brake);
             let at = ankles[n].lerp(fly, air);
             let tilt = f.now.1 * (1.0 - air) - mix(mix(0.12, 0.60, rise) + 0.35 * launch, 0.95, soar) * air;
             let yaw = wrap(f.yaw - c.yaw).clamp(-1.0, 1.0) * (1.0 - air) - 0.10 * side * air;
@@ -1075,7 +1080,8 @@ impl Gait {
         let mut moves = tools::moves(shown, k, p.since_shot, now);
         let square = match shown {
             Arm::Scraper => 0.0,
-            Arm::Punch => mix(-0.05, 0.16, ready) - 0.40 * moves.look,
+            // di fianco, come al tiro a segno: il braccio esce dalla sagoma e la pistola si vede da dietro
+            Arm::Punch => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
             _ => mix(-0.35, -0.80, ready),
         };
         // in volo le spalle stanno in squadra: le due ali devono portare lo stesso peso
@@ -1156,9 +1162,9 @@ impl Gait {
                     hold(vec3(0.62, -0.18 + 0.03 * swing.abs(), -0.24 - 0.14 * swing), 0.08, -0.80 + 0.22 * swing, 0.15);
                 (vec3(0.39, 0.33, -0.70), low)
             } else {
-                // di traverso davanti alla pancia, la canna in basso a sinistra
-                let low = hold(vec3(0.13, 0.05, -0.49), 0.80 + 0.06 * swing, -0.45 + 0.04 * swing.abs(), 0.0);
-                (vec3(0.12, 0.10, -0.555), low)
+                // al fianco destro, la canna in avanti e un poco in basso: così spunta dal corpo anche per chi lo segue da dietro
+                let low = hold(vec3(0.30, 0.02, -0.45), 0.25 + 0.06 * swing, -0.30 + 0.04 * swing.abs(), 0.0);
+                (vec3(0.30, 0.14, -0.66), low)
             };
             // disteso in volo la canna va verso la testa: se no spunta tra i piedi
             let low = blend(low, hold(vec3(0.12, 0.02, -0.52), 0.75, 0.70, 0.0), soar);
@@ -1198,7 +1204,7 @@ impl Gait {
             Arm::Punch => 1.0 - moves.left.1,
             _ => 0.0,
         };
-        self.loose += (one.max(stow) - self.loose) * ease(16.0);
+        self.loose += (one.max(stow).max(soar) - self.loose) * ease(16.0);
         let left = blend(grip[1], moves.left.0, moves.left.1);
         // prima l'arma intera esce dal busto, con tutto ciò che la tiene
         let mine = to_chest(gun);
@@ -1246,6 +1252,13 @@ impl Gait {
         let guard = Transform::from_translation(vec3(-0.44, 0.06, -0.46)).with_rotation(turn(-0.45, 1.05, 0.0));
         let poised = if shown == Arm::Punch { ready * (1.0 - stow) } else { 0.0 };
         let dangle = blend(dangle, guard, poised);
+        // in volo la sinistra sta lungo il fianco, tirata indietro dal vento; davanti a un muro sale a fare da scudo; frenando si apre
+        let wind = (now * 9.0).sin() * 0.012 * c.soar.rush;
+        let swept = Transform::from_translation(hung + vec3(-0.10 + wind, 0.05, 0.06 - wind)).with_rotation(turn(-0.10, 0.0, -0.25));
+        let shield = Transform::from_translation(vec3(-0.30, 0.42, -0.50)).with_rotation(turn(-0.75, 1.20, 0.0));
+        let wide = Transform::from_translation(vec3(-0.86, 0.02, -0.22)).with_rotation(turn(-0.15, 0.55, -0.10));
+        let dangle = blend(dangle, blend(swept, shield, c.soar.ram), soar);
+        let dangle = blend(dangle, wide, c.soar.brake);
         let belt = Transform::from_translation(vec3(-0.42, -0.12, -0.32)).with_rotation(turn(-0.5, 0.5, 0.2));
         // una mano libera segue l'avambraccio, tranne quando mostra il palmo
         let mix_in = |h: Hold, at: Transform, free: f32, wrap: f32, bend: f32, k: f32| Hold {
@@ -1406,7 +1419,7 @@ impl Gait {
         let ruffle = quirk(1) * (now * 23.0).sin() * 0.12;
         let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
         // in volo si aprono del tutto e battono da sole
-        let flare = mix(flare, 1.05, soar);
+        let flare = mix(flare, 1.05, soar.max(c.soar.brake)).max(0.75 * c.soar.crouch) * (1.0 - 0.80 * c.soar.tuck);
         let clap = clap + c.soar.clap();
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
@@ -1808,6 +1821,48 @@ mod tests {
         assert!(suit::hull(vec3(0.0, 0.3, 0.0)) < -0.1 && suit::hull(vec3(0.0, 0.3, -0.5)) > 0.1);
         for (d, s) in worst {
             assert!(d < if s.starts_with("presa") { 0.035 } else { 0.01 }, "{d:.3} {s}");
+        }
+    }
+
+    /// In volo: partenza, curve, avvitamenti da tutte e due le parti, un muro sfondato, salita e frenata.
+    #[test]
+    fn in_volo_le_braccia_restano_fuori_dal_corpo() {
+        for arm in Arm::KIT {
+            let mut w = World::new(1);
+            w.clear();
+            w.lay();
+            (w.players[0].pos, w.players[0].prev) = (vec3(0.0, 0.0, 40.0), vec3(0.0, 0.0, 40.0));
+            w.add(vec3(-4.4, 0.0, -20.0), 0.0, crate::sim::prop::brick_wall(8.8, 3.6, &[], 3));
+            let (mut g, mut soar) = (Gait::default(), super::super::fly::Soar::default());
+            let (mut bad, mut ram, mut rolls) = ([(0.0f32, 0usize); 5], 0.0f32, 0);
+            for n in 0..660 {
+                let yaw = if n > 330 { ((n - 330) as f32 * 0.035).sin() * 0.9 } else { 0.0 };
+                let pitch = if n > 480 { 0.45 } else { 0.0 };
+                let roll = [(260, -1.0), (400, 1.0)].iter().find(|r| (r.0..r.0 + 40).contains(&n)).map_or(0.0, |r| r.1);
+                let mut i = Input { mv: vec2(roll, 1.0), arm, yaw, pitch, wings: n < 200, dash: n == 260 || n == 400, ..Default::default() };
+                if n > 590 {
+                    i.mv = vec2(0.0, -1.0);
+                }
+                w.step(&[i]);
+                let p = &w.players[0];
+                soar.run(&w, p, yaw, DT);
+                rolls += p.fly.as_ref().is_some_and(|f| f.twirl.0 != 0.0 && f.twirl.1 < DT * 1.5) as i32;
+                ram = ram.max(soar.ram);
+                let soil = |_: Vec3| 0.0;
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw, pitch, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: soar.clone() });
+                for (k, f) in faults(&o).iter().enumerate() {
+                    if f.0 > bad[k].0 {
+                        bad[k] = (f.0, n);
+                    }
+                }
+                assert!(o.legs.iter().all(|l| l.2.translation.is_finite()), "{arm:?} {n}");
+                assert!((100..590).contains(&n) == p.fly.is_some() || !(100..590).contains(&n), "{arm:?} {n}: non vola");
+            }
+            println!("IN VOLO {arm:?}: {bad:.3?} spallata {ram:.2} avvitamenti {rolls}");
+            assert!(ram > 0.5 && rolls >= 2, "{arm:?}: la prova non passa da tutte le pose");
+            for (k, (d, n)) in bad.into_iter().enumerate() {
+                assert!(d < if k == 4 { 0.035 } else { 0.01 }, "{arm:?} {k}: {d:.3} al passo {n}");
+            }
         }
     }
 }

@@ -13,8 +13,8 @@ use bevy::tasks::ComputeTaskPool;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
-/// Metri entro cui vale ogni dettaglio; oltre l'ultimo la nebbia ha già coperto tutto.
-const REACH: [f32; 3] = [30.0, 60.0, 112.0];
+/// Metri entro cui vale ogni dettaglio; oltre l'ultimo la nebbia ha già coperto tutto. Al dettaglio basso si accorciano.
+const FULL: [f32; 3] = [30.0, 60.0, 112.0];
 /// Prima di cambiare dettaglio si aspetta di essersi allontanati un po' di più.
 const SLACK: f32 = 5.0;
 const SIDE: f32 = TILE as f32 * GRAIN;
@@ -33,7 +33,7 @@ pub struct Sown {
 pub fn grow(
     mut cmd: Commands,
     view: Res<View>,
-    look: Res<Look>,
+    (look, opts): (Res<Look>, Res<super::opts::Opts>),
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut sown: Local<Sown>,
@@ -48,6 +48,7 @@ pub fn grow(
         return;
     }
     sown.age += 1;
+    let reach = FULL.map(|r| r * super::tier::tier(&opts).grass);
     let eye = look.eye().xz();
     let away = |k: usize| {
         let c = (vec2((k % TILES) as f32, (k / TILES) as f32) + 0.5) * SIDE - HALF;
@@ -55,7 +56,7 @@ pub fn grow(
     };
     let sown = &mut *sown;
     sown.tiles.retain(|k, t| {
-        let keep = away(*k) < REACH[2] + 2.0 * SLACK;
+        let keep = away(*k) < reach[2] + 2.0 * SLACK;
         if let Some(e) = t.2.filter(|_| !keep) {
             cmd.entity(e).despawn();
         }
@@ -64,18 +65,18 @@ pub fn grow(
     // chi manca, chi è cambiato, chi va visto meglio o peggio: prima i più vicini
     let at = |v: f32| (((v + HALF) / SIDE).floor().max(0.0) as usize).min(TILES - 1);
     let mut todo: Vec<(f32, usize, usize)> = vec![];
-    for z in at(eye.y - REACH[2])..=at(eye.y + REACH[2]) {
-        for x in at(eye.x - REACH[2])..=at(eye.x + REACH[2]) {
+    for z in at(eye.y - reach[2])..=at(eye.y + reach[2]) {
+        for x in at(eye.x - reach[2])..=at(eye.x + reach[2]) {
             let k = x + z * TILES;
             let d = away(k);
-            if d > REACH[2] {
+            if d > reach[2] {
                 continue;
             }
-            let want = REACH.iter().filter(|r| d > **r).count();
+            let want = reach.iter().filter(|r| d > **r).count();
             match sown.tiles.get(&k) {
                 None => todo.push((d, k, want)),
                 Some((now, rev, _)) => {
-                    let far = want > *now && d < REACH[*now] + SLACK;
+                    let far = want > *now && d < reach[*now] + SLACK;
                     let level = if far { *now } else { want };
                     // una scia lontana può aspettare
                     let new = *rev != sim.meadow.revs[k];
@@ -162,7 +163,7 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
             }
             match crop {
                 Crop::Wheat => {
-                    mass(&mut b, sim, x, z, crop, mat::WHEAT, 0.66, &cell);
+                    mass(&mut b, sim, x, z, crop, mat::WHEAT, 0.66, level, &cell);
                     if level < 2 && !flat {
                         for i in 0..if level == 0 { 4 } else { 1 } {
                             let q = p + vec3(h(10 + i) - 0.5, 0.0, h(20 + i) - 0.5) * 0.55;
@@ -279,7 +280,7 @@ fn ear(b: &mut Buf, p: Vec3, tall: f32, turn: f32, k: f32) {
 }
 /// La massa di un campo fitto: un tetto all'altezza delle spighe, coi fianchi dove il campo finisce o è calpestato.
 #[allow(clippy::too_many_arguments)]
-fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32, cell: &impl Fn(usize, usize) -> u8) {
+fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32, fine: usize, cell: &impl Fn(usize, usize) -> u8) {
     // quanto è alto il campo in un angolo di casella: la media di chi ci si affaccia
     let level = |c: u8| {
         if Crop::of(c) != crop || c & (CUT | BURNT) != 0 {
@@ -295,16 +296,26 @@ fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32
         let at = vec2((x + i) as f32, (z + j) as f32) * GRAIN - HALF;
         let (cx, cz) = ((x + i) as i32, (z + j) as i32);
         let mut sum = (0.0, 0.0);
+        let mut to = Vec2::ZERO;
         for (dx, dz) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
             if cx + dx >= 0
                 && cz + dz >= 0
                 && let Some(h) = level(cell((cx + dx) as usize, (cz + dz) as usize))
             {
                 sum = (sum.0 + h, sum.1 + 1.0);
+                to += vec2(dx as f32 + 0.5, dz as f32 + 0.5) * GRAIN;
             }
         }
         let bump = 0.14 * (hash3(IVec3::new(cx, cz, 3), 5) - 0.5);
         let h = if sum.1 > 0.0 { sum.0 / sum.1 } else { mine };
+        // dove il campo finisce i gradini delle caselle si smussano, e il bordo non è mai dritto
+        let soft = match sum.1 as u32 {
+            1 => to * 0.5,
+            3 => to * -0.5,
+            _ => Vec2::ZERO,
+        };
+        let rough = if sum.1 < 3.5 { vec2(hash3(IVec3::new(cx, cz, 4), 6), hash3(IVec3::new(cx, cz, 4), 7)) - 0.5 } else { Vec2::ZERO };
+        let at = at + soft + rough * 0.16;
         let p = sim.soil.on(vec3(at.x, 0.0, at.y));
         (p, h + if h > 0.3 { bump } else { 0.0 })
     };
@@ -331,6 +342,22 @@ fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32
         ];
         face(b, [e[0], e[1], e[2]]);
         face(b, [e[0], e[2], e[3]]);
+        // davanti alla massa una fila di steli veri: di taglio si vedono spighe, non un muro
+        let many = [5, 2, 0][fine];
+        for i in 0..many {
+            let h = |s: u32| hash3(IVec3::new((x * 4 + a) as i32, z as i32, i), s);
+            let t = (i as f32 + 0.2 + 0.6 * h(1)) / many as f32;
+            let foot = q[a].0.lerp(q[c].0, t) + out * (0.02 + 0.07 * h(2)) - Vec3::Y * 0.03;
+            let high = (q[a].1 + (q[c].1 - q[a].1) * t) * (0.95 + 0.5 * h(3));
+            let half = (q[c].0 - q[a].0).normalize_or(Vec3::X) * [0.045, 0.09, 0.0][fine];
+            let top = foot + Vec3::Y * high + out * 0.10 * h(4) + half * 2.0 * (h(5) - 0.5);
+            let v = [put(b, foot - half * 0.5, n, m, 0.0, 0.0), put(b, foot + half * 0.5, n, m, 0.0, 0.0)];
+            let w = [put(b, foot.lerp(top, 0.66) - half, n, m, 0.75, high * 0.66), put(b, foot.lerp(top, 0.66) + half, n, m, 0.75, high * 0.66)];
+            let tip = put(b, top, n, m, 1.0, high);
+            face(b, [v[0], v[1], w[1]]);
+            face(b, [v[0], w[1], w[0]]);
+            face(b, [w[0], w[1], tip]);
+        }
     }
 }
 /// Un'asta a quattro facce.
