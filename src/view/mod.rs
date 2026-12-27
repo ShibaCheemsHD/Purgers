@@ -30,6 +30,7 @@ mod otre;
 mod pace;
 mod plow;
 pub mod prova;
+mod rig;
 mod rite;
 mod scene;
 mod sheet;
@@ -50,7 +51,6 @@ mod weigh;
 use crate::sim::Mode;
 use crate::sim::depot;
 use crate::sim::swarm::samples;
-use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
 use bevy::camera::Hdr;
@@ -213,6 +213,8 @@ pub struct Look {
     hush: bool,
     cmd: Input,
     fov_kick: f32,
+    /// L'inquadratura in terza persona, e di quanto il corpo è girato rispetto allo sguardo.
+    pub rig: rig::Rig,
 }
 impl Look {
     /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
@@ -319,6 +321,7 @@ impl Plugin for ViewPlugin {
             hush: false,
             cmd: Input::default(),
             fov_kick: 0.0,
+            rig: default(),
         })
         .add_systems(
             Startup,
@@ -651,21 +654,8 @@ fn camera(
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
-    let shoulder = eye + rot * vec3(0.98, 0.24, 0.0) * (1.0 - t);
-    let back = rot * Vec3::Z;
-    let mut dist = 2.9 * (1.0 - t);
-    let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
-    // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
-    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
-    for w in walls.chain(big) {
-        if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
-            dist = dist.min((h.t - 0.25).max(0.2));
-        }
-    }
-    if let Some(t) = view.sim.soil.raycast(shoulder, back, dist + 0.25) {
-        dist = dist.min((t - 0.25).max(0.2));
-    }
-    let mut at = shoulder + back * dist;
+    let (yaw, pitch) = (look.yaw, look.pitch + look.recoil);
+    let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, t, opts.shake(), dt);
     let drop = flow.stage == Stage::Drop;
     if !drop {
         at.y = at.y.max(view.sim.soil.at(at) + 0.15);
@@ -698,12 +688,12 @@ fn camera(
         ((c * 1.3).cos() + (c * 2.1).sin()) * 0.013 * s,
         (c * 0.9).sin() * 0.022 * s,
     );
-    *cam.0 = look.cam.with_rotation(rot * shake);
+    *cam.0 = look.cam.with_rotation(rot * Quat::from_rotation_z(look.rig.roll) * shake);
     // chi guarda incassa col corpo, ma il raggio di mira resta fermo
     cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
         let calm = matches!(flow.stage, Stage::Menu);
-        q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };
+        q.fov = if calm { 0.98 } else { (opts.fov() + look.rig.wide) * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };
         if let Some((t, fov)) = look.fixed {
             *cam.0 = t;
             q.fov = fov;

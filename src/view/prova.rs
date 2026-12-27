@@ -27,7 +27,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 17] = [
+const GAME: [&str; 18] = [
+    "regia",
     "grano",
     "confine",
     "biomi",
@@ -98,6 +99,8 @@ pub fn zone() -> crate::sim::shift::Zone {
     crate::sim::shift::Zone::of(seed, after("--bioma").and_then(named).unwrap_or(Biome::ALL[seed as usize % 3]))
 }
 
+/// I momenti della scena `regia` che dicono di più: fermo, passo, corsa, giro, di lato, Caldaia, Punzone, Raschiatoio, salto.
+const REGIA: [u32; 12] = [20, 90, 170, 215, 282, 350, 440, 500, 570, 640, 690, 760];
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
 const STAY: u32 = 20;
 /// Lo stesso filmando: chi gioca corre avanti, e dall'alto si vola.
@@ -420,6 +423,8 @@ pub fn from_args() -> Option<Script> {
         }
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
+        // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
+        "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
         _ => vec![30],
@@ -1299,6 +1304,81 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             l.arm = Arm::Scraper;
             l.cmd = Input { fire: f > 400 && (f < 500 || f % 45 < 16), mv: vec2(0.0, if f > 500 { 0.7 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, ..default() };
         }
+        "regia" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            v.sim.players[0].hp = v.sim.players[0].hp.max(70.0);
+            let all = stops(&v.sim, &zone);
+            let (eye, dir) = all[nest() % all.len()];
+            let d = dir.with_y(0.0).normalize_or(Vec3::Z);
+            let home = (-d.x).atan2(-d.z);
+            if f <= 300 {
+                let q = v.sim.soil.on(eye);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                (l.yaw, l.pitch, l.arm) = (home, -0.04, Arm::Boiler);
+            }
+            let t = f.saturating_sub(300);
+            let me = v.sim.players[0].pos;
+            if t == 380 {
+                for k in 0..14 {
+                    let side = ((k as f32 * 0.618).fract() - 0.5) * 16.0;
+                    let q = v.sim.soil.on(me + d * (15.0 + (k % 5) as f32 * 3.0) + d.cross(Vec3::Y) * side);
+                    if k % 3 == 1 {
+                        v.sim.spawn_flayed(q, 0.0, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(q, 0.0, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            if t == 650 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            // chi combatte guarda il più vicino
+            let near = v.sim.fleas.iter().map(|f| f.pos + Vec3::Y * 0.3).chain(v.sim.pack.iter().map(|f| f.pos + Vec3::Y * 0.7));
+            let to = near.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).filter(|p| p.distance(me) < 40.0).map(|p| p - l.cam.translation);
+            let (mut yaw, mut pitch) = (home, -0.04);
+            let mut c = Input::default();
+            match t {
+                0..=39 | 191..=229 => {}
+                40..=109 => c.mv = Vec2::Y,
+                110..=190 => {
+                    (c.mv, c.sprint) = (Vec2::Y, true);
+                    yaw += (t as f32 - 110.0) / 80.0 * 0.35;
+                }
+                // fermo, ci si guarda attorno
+                230..=309 => yaw += 0.35 + ((t as f32 - 230.0) / 79.0 * std::f32::consts::TAU).sin() * 0.95,
+                310..=379 => (c.mv, yaw) = (Vec2::X, home + 0.35 * (1.0 - (t as f32 - 310.0) / 70.0)),
+                380..=459 => {
+                    c.fire = t > 392;
+                    c.mv = vec2(-0.6, 0.0);
+                }
+                460..=524 => {
+                    l.arm = Arm::Punch;
+                    c.fire = t % 30 < 3 && t > 480;
+                    c.mv = vec2(0.0, -0.8);
+                }
+                525..=649 => {
+                    l.arm = Arm::Scraper;
+                    c.fire = t > 545;
+                }
+                650..=739 => {
+                    l.arm = Arm::Boiler;
+                    (c.mv, c.sprint, c.jump, c.dash) = (Vec2::Y, true, t == 680, t == 712);
+                }
+                // e in alto, a guardare qualcosa di enorme
+                _ => pitch = 0.42,
+            }
+            if (380..650).contains(&t) && let Some(q) = to {
+                (yaw, pitch) = ((-q.x).atan2(-q.z), (q.y / q.with_y(0.0).length().max(0.5)).atan().clamp(-0.5, 0.3));
+            }
+            l.yaw += crate::sim::wrap(yaw - l.yaw) * 0.11;
+            l.pitch += (pitch - l.pitch) * 0.10;
+            l.cmd = Input { yaw: l.yaw, pitch: l.pitch, ..c };
+        }
         "avamposti" => {
             let k = (f.saturating_sub(301) / 12) as usize;
             v.sim.players[0].hp = 100.0;
@@ -2126,6 +2206,20 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                             (jump, dash) = (f == 110 || f == 285, f == 170);
                         }
                     }
+                }
+                // 20 = Caldaia, 21 = Punzone, come li vede chi gioca: fermo, al passo, di lato, di corsa, sparando, ricaricando
+                if clip >= 20 {
+                    l.fixed = None;
+                    arm = if clip == 20 { Arm::Boiler } else { Arm::Punch };
+                    (jump, dash, halo, heavy) = (false, false, false, false);
+                    (mv, sprint) = match f {
+                        40..=99 => (Vec2::Y, false),
+                        100..=149 => (Vec2::X, false),
+                        150..=209 => (Vec2::Y, true),
+                        _ => (Vec2::ZERO, false),
+                    };
+                    fire = (240..300).contains(&f) && (clip == 20 || f % 30 < 3);
+                    reload = f == 330;
                 }
                 if clip == 12 {
                     fire = (50..=66).contains(&f) || (100..=150).contains(&f);

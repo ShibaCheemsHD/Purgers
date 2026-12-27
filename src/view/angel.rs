@@ -328,29 +328,32 @@ pub fn animate(
     let sim: &Sim = &view.sim;
     // a terra ci si guarda da fuori
     let first = look.aim_t > 0.72 && view.sim.players.first().is_none_or(|p| p.limp.is_none());
+    // il corpo non è incollato allo sguardo: vedi `rig.rs`
+    let yaw = look.yaw + look.rig.turn;
     for (a, mut t, mut v) in &mut bits.p5() {
         let Some(p) = sim.players.get(a.0) else { continue };
         t.translation = p.prev.lerp(p.pos, view.alpha);
-        t.rotation = Quat::from_rotation_y(look.yaw);
+        t.rotation = Quat::from_rotation_y(yaw);
         // da morto resta il corpo, finché non arriva il ricambio
-        *v = if first || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
+        *v = if first || look.rig.inside || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
     let now = time.elapsed_secs();
     let at = p.prev.lerp(p.pos, view.alpha);
     let soil = |q: Vec3| sim.soil.at(q);
-    let cue = Cue { dt: time.delta_secs(), now, yaw: look.yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil };
+    let cue = Cue { dt: time.delta_secs(), now, yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil };
     let pose = gait.pose(&cue);
     let (kick, spread, clap, beat, face) = (pose.kick, pose.spread, pose.clap, pose.beat, pose.face);
     let moves = &pose.moves;
-    let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(look.yaw));
+    let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
     let gun = root * pose.gun;
     look.muzzle = Some(gun.transform_point(tools::tip(pose.shown)));
     look.sink = pose.sink;
     // passi, atterraggi e bossoli diventano polvere, tonfi e pezzi veri
     for (at, hard) in &pose.steps {
         view.pending.push(Ev::Step(*at, *hard));
+        look.rig.step(*hard);
     }
     if moves.load > tools::SPILL && *load <= tools::SPILL {
         let drum = moves.parts[2] * Transform::from_translation(tools::DRUMS);
@@ -400,7 +403,7 @@ pub fn animate(
                 // il corpo sotto ondeggia, lei resta in piano
                 t.translation += float + Vec3::Z * kick * 0.03;
                 let g = glance(now * 0.7 + 40.0) * 0.22 * (1.0 - moves.look) + pose.gaze;
-                pose.chest.rotation.inverse() * Quat::from_euler(EulerRot::YXZ, g.x, look.pitch * 0.85 + 0.05 + g.y, 0.0)
+                pose.chest.rotation.inverse() * Quat::from_euler(EulerRot::YXZ, g.x - look.rig.turn.clamp(-1.2, 1.2), look.pitch * 0.85 + 0.05 + g.y, 0.0)
             }
             Limb::Halo => {
                 t.translation += float;

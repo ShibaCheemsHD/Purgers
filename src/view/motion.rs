@@ -83,15 +83,15 @@ pub struct Pose {
 
 /// Una molla smorzata.
 #[derive(Clone, Copy, Default)]
-struct Spring<T> {
-    x: T,
-    v: T,
+pub(super) struct Spring<T> {
+    pub x: T,
+    pub v: T,
 }
 impl<T> Spring<T>
 where
     T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T>,
 {
-    fn to(&mut self, goal: T, stiff: f32, brake: f32, dt: f32) -> T {
+    pub fn to(&mut self, goal: T, stiff: f32, brake: f32, dt: f32) -> T {
         // a passi corti: con un fotogramma lungo una molla dura scapperebbe
         let n = (dt / 0.008).ceil().max(1.0);
         let h = dt / n;
@@ -1067,7 +1067,8 @@ impl Gait {
         let mut moves = tools::moves(shown, k, p.since_shot, now);
         let square = match shown {
             Arm::Scraper => 0.0,
-            Arm::Punch => mix(-0.05, 0.16, ready) - 0.40 * moves.look,
+            // di fianco, come al tiro a segno: il braccio esce dalla sagoma e la pistola si vede da dietro
+            Arm::Punch => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
             _ => mix(-0.35, -0.80, ready),
         };
         let square = mix(square, square * 0.35, self.raised.max(stow * 0.5));
@@ -1147,9 +1148,9 @@ impl Gait {
                     hold(vec3(0.62, -0.18 + 0.03 * swing.abs(), -0.24 - 0.14 * swing), 0.08, -0.80 + 0.22 * swing, 0.15);
                 (vec3(0.39, 0.33, -0.70), low)
             } else {
-                // di traverso davanti alla pancia, la canna in basso a sinistra
-                let low = hold(vec3(0.13, 0.05, -0.49), 0.80 + 0.06 * swing, -0.45 + 0.04 * swing.abs(), 0.0);
-                (vec3(0.12, 0.10, -0.555), low)
+                // al fianco destro, la canna in avanti e un poco in basso: così spunta dal corpo anche per chi lo segue da dietro
+                let low = hold(vec3(0.30, 0.02, -0.45), 0.25 + 0.06 * swing, -0.30 + 0.04 * swing.abs(), 0.0);
+                (vec3(0.30, 0.14, -0.66), low)
             };
             // metà la porta il busto che dondola, metà la tengono ferma le braccia
             let still = vec3(0.0, suit::WAIST, 0.0) + turn(face, 0.0, 0.0) * seat + carried * vec3(0.8, 0.75, 0.6);
