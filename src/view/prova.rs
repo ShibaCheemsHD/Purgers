@@ -308,7 +308,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
-        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
@@ -998,9 +998,19 @@ fn a_armi() -> bool {
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
 }
+fn a_crollate() -> bool {
+    std::env::args().any(|a| a == "--crollate")
+}
 fn a_alberi() -> bool {
     std::env::args().any(|a| a == "--alberi")
 }
+/// Le case nate crollate, davanti, dal lato aperto e da dentro: `--crollate`. Scarti da `FOE`.
+const RUINS: [(Vec3, Vec3, f32); 4] = [
+    (vec3(-1.5, 1.8, 11.0), vec3(-6.0, 2.8, 0.0), 0.95),
+    (vec3(0.5, 2.2, 6.5), vec3(-6.0, 3.0, 0.5), 0.95),
+    (vec3(-5.5, 1.8, 1.5), vec3(-10.0, 3.4, -1.0), 1.15),
+    (vec3(13.5, 1.8, 8.5), vec3(7.5, 1.6, 0.0), 0.95),
+];
 const SAMPLE: [(Vec3, Vec3, f32); 10] = [
     (vec3(58.0, 1.30, 64.7), vec3(60.0, 0.62, 62.0), 0.72),
     (vec3(60.55, 0.72, 63.95), vec3(60.05, 0.58, 62.4), 0.75),
@@ -1049,6 +1059,12 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
                 let t = Transform::from_translation(HERO + at + off).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(roll));
                 cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), t));
             }
+        }
+        return;
+    }
+    if a_crollate() {
+        for (k, x, turn) in [(4, -7.0, 0.0), (6, 7.0, 0.0), (4, -21.0, 2.6)] {
+            put(worn(Kind::House(k), 0), FOE + vec3(x, 0.0, 0.0), turn, false);
         }
         return;
     }
@@ -1467,7 +1483,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 l.yaw = if f < 320 { yaw } else { l.yaw + turn.clamp(-0.05, 0.05) };
                 l.pitch = -0.12;
                 l.arm = Arm::Boiler;
-                l.cmd = Input { mv: vec2(0.35, if f % 90 < 45 { -0.6 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 340 && f % 50 < 34, ..default() };
+                l.cmd = Input { mv: vec2(0.0, if f % 90 < 45 { -0.6 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 340 && f % 50 < 34, ..default() };
                 return;
             }
             (l.yaw, l.pitch) = (yaw, -0.10);
@@ -2624,6 +2640,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 &IRONS
             } else if a_bestie() {
                 &BEASTS
+            } else if a_crollate() {
+                &RUINS
             } else if a_alberi() {
                 &GROVE
             } else if hurt {
@@ -2632,7 +2650,7 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                 &SAMPLE
             };
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
-            if a_alberi() || a_bestie() {
+            if a_alberi() || a_bestie() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() {
                 (from, to) = (from + HERO, to + HERO);

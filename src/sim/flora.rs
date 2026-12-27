@@ -220,6 +220,10 @@ impl Kind {
             _ => None,
         }
     }
+    /// Nelle case nate crollate: quanto `p` sta oltre la rottura, in metri. Sotto zero la casa c'è ancora.
+    pub fn fallen(self, p: Vec3) -> Option<f32> {
+        self.home().filter(|h| h.3).map(|(wide, _, floors, _, seed)| fall(p, wide, floors, seed))
+    }
     fn make(self, s: u32) -> Grid {
         match self {
             Kind::Cypress => cypress(s),
@@ -562,6 +566,12 @@ struct Build {
 const STOREY: f32 = 3.0;
 const THICK: f32 = 0.42;
 
+/// Un angolo intero manca: si vedono i solai.
+fn fall(p: Vec3, wide: f32, floors: i32, seed: u32) -> f32 {
+    let (hx, eaves) = (wide * 0.5 - 0.25, floors as f32 * STOREY + 0.2);
+    let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
+    vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite
+}
 impl Build {
     fn eaves(&self) -> f32 {
         self.floors as f32 * STOREY + 0.2
@@ -657,10 +667,7 @@ impl Build {
         o = add(o, mat::STONE, bx(p, c, vec3(0.38, 1.0, 0.32), 0.03));
         o = add(o, mat::TILE, bx(p, c + Vec3::Y * 1.1, vec3(0.50, 0.09, 0.44), 0.02));
         if self.fallen {
-            // un angolo intero manca: si vedono i solai
-            let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, self.seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
-            let cut = vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite;
-            o.1 = both(o.1, cut);
+            o.1 = both(o.1, fall(p, self.wide, self.floors, self.seed));
         }
         o
     }
