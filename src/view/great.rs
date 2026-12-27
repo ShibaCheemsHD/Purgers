@@ -3,7 +3,7 @@
 use super::burst::{Card, Cloud, Kind};
 use super::hand::strip;
 use super::{Look, View};
-use crate::sim::star::{CALL, FALL, R};
+use crate::sim::star::{CALL, FALL};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -48,13 +48,7 @@ pub fn star(
                 strip(&mut c, eye, Kind::Beam, p, tail, wide, gold(much, 0.9), 0.15);
             }
         }
-        // il cerchio fermo dice dove non stare, quello che si stringe quanto manca
-        let mid = view.sim.soil.on(s.at) + Vec3::Y * 0.3;
-        for (r, much) in [(R, 2.4), (R * (1.0 - 0.92 * k), 1.5 + 3.0 * k)] {
-            let (x, y, color) = (Vec3::X * r, Vec3::Z * r, gold(much, 0.95));
-            c.cards.push(Card { kind: Kind::Ring, at: mid, x, y, color, age: 0.9, heat: 0.0, seed: 0.2 });
-        }
-        at.translation = p.lerp(s.at, 0.0);
+        at.translation = p;
         light.intensity = 3.0e7 * k * k + 2.2e8 * fall;
     }
 }

@@ -1031,6 +1031,13 @@ pub fn update(
     brief.retain(|b| now - b.0 < 0.45);
     let mut c = Canvas { list: vec![], cards: vec![], now, eye: look.eye(), soil: &sim.soil };
 
+    // dove cadrà la Stella: uccide anche chi l'ha chiamata, quindi il cerchio si vede sopra il grano
+    for s in sim.stars.iter().filter(|s| s.dread() > 0.0) {
+        use crate::sim::star::R;
+        let warn = Paint::Sight(el(Element::Fire));
+        c.circle(warn, s.at, R, 0.10);
+        c.circle(warn, s.at, R * s.dread().max(0.05), 0.06);
+    }
     let p = &sim.players[0];
     let h = &p.halo;
     let ago = view.alpha * DT;
