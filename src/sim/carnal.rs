@@ -332,8 +332,8 @@ pub fn portal(p: Vec3, mid: Vec3, size: (f32, f32), on: impl Fn(f32) -> Vec3) ->
             let i = (n as i32).rem_euclid(ROPES as i32);
             // ogni fune si gonfia e si assottiglia per conto suo
             let belly = 0.5 + 0.5 * (a * (3.0 + (i % 3) as f32) + i as f32 * 2.4).sin();
-            let w = r * (0.27 + 0.20 * belly);
-            let g = vec2(l - r * (0.86 + 0.10 * belly), (turn - n) / ROPES * TAU * l.max(r * 0.5));
+            let w = r * (0.22 + 0.27 * belly);
+            let g = vec2(l - r * (0.80 + 0.16 * belly), (turn - n) / ROPES * TAU * l.max(r * 0.5));
             let d = g.length() - w;
             if d < best {
                 (next, best, fat, round) = (best, d, belly, g.y.atan2(g.x));
@@ -373,24 +373,24 @@ pub fn portal(p: Vec3, mid: Vec3, size: (f32, f32), on: impl Fn(f32) -> Vec3) ->
     let b = n * TAU / BEADS;
     let i = (n as i32).rem_euclid(BEADS as i32);
     let (w, along) = (out(b), vec3(b.cos(), -b.sin(), 0.0));
-    let from = on(b) + w * r;
+    let from = on(b) + w * r * 1.30;
     let g = p - from;
     let g = vec3(g.z, g.dot(w), g.dot(along));
     if g.length() < 0.70 && b.cos() > -0.93 {
         let m = vec3(g.x.abs(), g.y, g.z);
-        let body = ell(m, vec3(0.0, 0.0, 0.0), vec3(0.070, 0.062, 0.066));
-        let wing = cap(m, vec3(0.02, 0.0, 0.0), vec3(0.150, -0.050, 0.030 * h(i, 60)), 0.030, 0.015);
+        let body = ell(m, vec3(0.0, 0.0, 0.0), vec3(0.088, 0.078, 0.076));
+        let wing = cap(m, vec3(0.02, 0.0, 0.0), vec3(0.185, -0.085, 0.030 * h(i, 60)), 0.036, 0.017);
         let bone = blend(body, wing, 0.030);
-        let long = (0.13 + 0.17 * (0.5 + 0.5 * h(i, 61)) + if i % 3 == 0 { 0.16 } else { 0.0 }) * (0.62 + 0.38 * b.cos());
+        let long = (0.15 + 0.18 * (0.5 + 0.5 * h(i, 61)) + if i % 3 == 0 { 0.16 } else { 0.0 }) * (0.62 + 0.38 * b.cos());
         // piegate tutte dallo stesso verso, come squame
-        let fin = horn(g, vec3(0.0, 0.02, 0.0), vec3(0.03 * h(i, 62), long * 0.55, long * 0.10), vec3(0.09 * h(i, 63), long, long * 0.48), 0.038);
+        let fin = horn(g, vec3(0.0, 0.02, 0.0), vec3(0.03 * h(i, 62), long * 0.55, long * 0.10), vec3(0.09 * h(i, 63), long, long * 0.48), 0.046);
         o = add(o, mat::BONE, blend(bone, fin, 0.022) + worn(p) * 0.8);
         // il disco tra una vertebra e l'altra
-        let disc = ell(vec3(g.x, g.y, g.z.abs()), vec3(0.0, -0.010, TAU * 0.5 / BEADS * 1.25), vec3(0.050, 0.046, 0.090));
+        let disc = ell(vec3(g.x, g.y, g.z.abs()), vec3(0.0, -0.010, TAU * 0.5 / BEADS * 1.25), vec3(0.062, 0.055, 0.090));
         o = add(o, mat::SINEW, disc);
     }
     // gengiva e zanne, su due file storte
-    let gum = vec2(u + r * 0.98, v * 0.60).length() - 0.044 - 0.010 * (a * 34.0).sin();
+    let gum = vec2(u + r * 1.18, v * 0.60).length() - 0.050 - 0.010 * (a * 34.0).sin();
     o = over(o, (mat::FLESH, gum));
     for (row, many) in [(0, 26.0f32), (1, 19.0)] {
         let n = (a / TAU * many).round();
@@ -398,10 +398,10 @@ pub fn portal(p: Vec3, mid: Vec3, size: (f32, f32), on: impl Fn(f32) -> Vec3) ->
         let b = (n + 0.32 * h(i, 64)) * TAU / many;
         let w = out(b);
         let z = if row == 0 { 0.045 } else { -0.055 } + 0.025 * h(i, 65);
-        let base = on(b) - w * r * 0.92 + Vec3::Z * z;
+        let base = on(b) - w * r * 1.16 + Vec3::Z * z;
         let long = (if row == 0 { 0.21 } else { 0.15 }) * (1.0 + 0.45 * h(i, 66));
         let lean = vec3(b.cos(), -b.sin(), 0.0) * 0.05 * h(i, 67) + Vec3::Z * z * 0.9;
-        o = add(o, mat::BONE, horn(p, base, base - w * long * 0.55 + lean, base - w * long + lean * 0.3, 0.027) + worn(p) * 0.5);
+        o = add(o, mat::BONE, horn(p, base, base - w * long * 0.55 + lean, base - w * long + lean * 0.3, 0.032) + worn(p) * 0.5);
     }
     if o.1 >= 0.0 {
         o.0 = mat::AIR;
