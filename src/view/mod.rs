@@ -12,6 +12,7 @@ mod flow;
 mod forge;
 mod furnish;
 mod fx;
+mod harness;
 mod hud;
 mod human;
 mod icons;

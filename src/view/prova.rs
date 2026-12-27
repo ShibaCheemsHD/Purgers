@@ -298,7 +298,7 @@ pub fn from_args() -> Option<Script> {
         "moto" => {
             (30..=if nest() == 14 { 555 } else { 330 }).step_by(spaced(10)).collect()
         }
-        "angelo" => vec![60, 66, 72, 78],
+        "angelo" => vec![60, 66, 72, 78, 84, 90, 96, 102],
         // il modello dell'angelo da ogni lato, fermo, poi da vicino
         "corazza" => (1..=8).map(|k| 40 + k * 6).collect(),
         // il personaggio: fermo da ogni lato, come si vede in gioco, un ciclo di corsa, di lato, in salto, colpo d'ala,
@@ -2174,10 +2174,21 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
         "angelo" => {
             let c = v.sim.players[0].pos + Vec3::Y * 1.20;
             let o = match f {
-                ..=60 => vec3(0.9, 0.5, 2.6),
-                61..=66 => vec3(-1.4, 0.3, -2.4),
-                67..=72 => vec3(2.8, 0.2, 0.0),
-                _ => vec3(0.5, 2.4, 1.6),
+                ..=60 => vec3(0.7, 0.4, 2.0),
+                61..=66 => vec3(-1.1, 0.2, -1.8),
+                67..=72 => vec3(2.2, 0.2, 0.0),
+                73..=78 => vec3(0.7, 0.2, -2.0),
+                // da vicino: petto, spalla e braccio, gambe, schiena
+                79..=84 => vec3(0.15, 0.5, -1.15),
+                85..=90 => vec3(-1.05, 0.35, -0.55),
+                91..=96 => vec3(-0.5, -0.45, -1.15),
+                _ => vec3(0.45, 0.55, 1.15),
+            };
+            let c = c + match f {
+                79..=90 => Vec3::Y * 0.30,
+                91..=96 => Vec3::NEG_Y * 0.65,
+                97.. => Vec3::Y * 0.25,
+                _ => Vec3::ZERO,
             };
             l.fixed = Some((Transform::from_translation(c + o).looking_at(c, Vec3::Y), 0.98));
         }
