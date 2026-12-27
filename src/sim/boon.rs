@@ -11,7 +11,7 @@ use super::shift::{Shift, Zone};
 use super::voxel::{Grid, mat};
 use super::{DT, Ev, Out, Rng, Snd, World};
 use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
-use rapier3d::prelude::Pose;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Da che distanza si usa, e quanto più in alto o in basso si può stare.
@@ -310,17 +310,32 @@ impl World {
                 let mut r = Rng::new(s.zone.seed as u64 + 131);
                 (0..4).for_each(|_| _ = r.f());
                 b.state = State::Ripe(new[(r.f() * new.len() as f32) as usize % new.len()]);
-                // le ante cadono in fuori
+                // la porta va in frantumi verso fuori: un'anta intera restava ritta tra le colonne, e non si entrava più
                 let q = Quat::from_rotation_y(yaw);
-                let hinge = mid + q * Place::DOOR;
-                let was = b.prop.take().filter(|id| self.props.iter().any(|w| w.body.id == *id));
+                let door = b.prop.take();
                 let table = mid + q * Place::TABLE;
                 b.at = table.with_y(mid.y + 0.5);
-                b.prop = self.trade(was, table, yaw, Some(relic()));
-                if was.is_some() {
-                    let pose = Pose::from_parts(hinge + q * vec3(0.0, 0.05, 0.25), q);
-                    self.spawn_chunk(door().clone(), pose, q * vec3(0.0, 0.6, 3.0), q * vec3(2.4, 0.0, 0.0), 2);
+                if let Some(w) = self.props.iter().position(|w| Some(w.body.id) == door) {
+                    // pezzi da calciare via, sotto `LIGHT`; uno su nove resta per terra, gli altri sono schegge
+                    let mut grid = self.props[w].body.grid.clone();
+                    let pose = self.props[w].body.pose;
+                    let mut bits: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+                    for i in grid.solid() {
+                        let c = grid.cell_of(i) / 2;
+                        bits.entry((c.y, c.x)).or_default().push(i);
+                    }
+                    let mut dust = vec![];
+                    for (n, (_, bit)) in bits.into_iter().enumerate() {
+                        if n % 9 == 0 {
+                            self.piece(&mut grid, &bit, pose, 2, out, |_, r| q * vec3(r.s() * 1.5, 1.0 + 1.5 * r.f(), 3.0 + 2.5 * r.f()));
+                        } else {
+                            dust.extend(bit.iter().map(|&i| (pose.transform_point(grid.center(grid.cell_of(i))), grid.cells[i])));
+                        }
+                    }
+                    out.ev.push(Ev::Voxels { cells: dust, size: grid.size, dir: q * vec3(0.0, 0.3, 1.0), force: 1.6 });
                 }
+                let relic = self.trade(door, table, yaw, Some(relic()));
+                s.boons[k].prop = relic;
                 out.ev.push(Ev::Label("La cappella è aperta".into()));
                 out.ev.push(Ev::Thud(at, 9.0));
                 out.ev.push(Ev::Sound(Snd::Metal, at, 1.0));

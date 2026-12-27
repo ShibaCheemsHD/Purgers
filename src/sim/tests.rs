@@ -2511,7 +2511,19 @@ fn doni_campagna_e_borgo() {
     }
     let State::Ripe(gift) = state(&w) else { panic!("non si apre: {:?}", state(&w)) };
     assert!(w.players[0].halo.deck.seat(gift).is_none() && w.props.len() <= n);
-    accanto(&mut w, k);
+    // si entra a piedi dal viale, anche coi pezzi della porta per terra
+    let (at, yaw) = { let b = &w.shift.as_ref().unwrap().boons[k]; (b.at, b.yaw) };
+    let q = w.soil.on(c + bevy::math::Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -5.0));
+    (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    for _ in 0..480 {
+        w.players[0].hp = 100.0;
+        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+        if w.players[0].pos.distance(at) < 1.6 {
+            break;
+        }
+    }
+    let me = w.players[0].pos;
+    assert_eq!(w.shift.as_ref().unwrap().near_boon(me), Some(k), "resta fuori dalla cappella: {me}, {at}");
     w.step(&[premi()]);
     let h = &mut w.players[0].halo;
     assert!(h.loan && h.at(4) == gift && h.seats() == 5);

@@ -1366,7 +1366,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (Place::Henge, _) => None,
                 (_, State::Fresh) => Some((vec3(3.4, 2.7, -4.6), vec3(0.0, 1.7, -10.6))),
                 (_, State::Busy(_)) => Some((vec3(6.0, 4.8, -13.0), vec3(-0.5, 0.8, 0.0))),
-                (_, State::Ripe(_)) => Some((vec3(2.2, 2.6, -6.6), vec3(0.0, 1.6, -13.0))),
+                (_, State::Ripe(_)) => Some((vec3(0.5, 3.2, -6.4), vec3(0.0, 1.3, -13.0))),
                 _ => None,
             };
             l.fixed = see.map(|(eye, to)| (Transform::from_translation(mid + q * eye).looking_at(mid + q * to, Vec3::Y), 1.0));
