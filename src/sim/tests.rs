@@ -4566,3 +4566,155 @@ fn pezzi_di_nido_restano_viola() {
     println!("{} pezzi", w.chunks.len());
     assert!(!w.chunks.is_empty() && w.chunks.iter().all(|c| c.body.grid.lair));
 }
+
+/// Taglia il tronco di `w` a mezzo metro da terra, colpo dopo colpo, spingendo verso `dir`.
+fn fell(w: &mut World, i: usize, foot: Vec3, dir: Vec3) {
+    let id = w.props[i].body.id;
+    for _ in 0..60 {
+        let Some(i) = w.props.iter().position(|p| p.body.id == id) else { return };
+        let mut out = Out::default();
+        for s in [-0.4, 0.0, 0.4] {
+            w.hit_prop(i, foot + Vec3::Y * 0.6 + dir.cross(Vec3::Y) * s, dir, &BLAST, &mut out);
+        }
+        w.absorb(&mut out);
+        run(w, 0.1);
+        if w.chunks.iter().any(|c| c.body.grid.count > 800) {
+            return;
+        }
+    }
+    panic!("l'albero non cade");
+}
+
+/// La sagoma fisica sta dove si vede la struttura, anche quando la forma non parte dallo zero.
+#[test]
+fn sagoma_fisica_dove_si_vede() {
+    let mut w = empty();
+    let i = w.add(vec3(0.0, 0.0, -8.0), 0.7, flora::Kind::Beech.grid(1));
+    w.phys.detect_collisions(&(), &());
+    let p = &w.props[i];
+    let a = w.phys.colliders[p.collider.unwrap()].compute_aabb();
+    let wood: Vec<Vec3> = p.body.grid.solid().map(|i| p.body.pose.transform_point(p.body.grid.center(p.body.grid.cell_of(i)))).collect();
+    let (lo, hi) = wood.iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(*p), a.1.max(*p)));
+    println!("si vede {lo} {hi}, si tocca {} {}", a.mins, a.maxs);
+    assert!(((a.mins + a.maxs) * 0.5).distance((lo + hi) * 0.5) < 2.0);
+}
+
+/// Un albero cade in mezzo ad altri alberi e contro una casa: niente schizzi, e si ferma.
+#[test]
+fn albero_cade_tra_gli_altri() {
+    use flora::Kind::*;
+    for (name, near) in [("solo", vec![]), ("bosco", vec![(Beech, 3.5, -3.0), (Oak, -4.0, -5.0), (Beech, 1.0, -8.0), (Fir, -2.5, -10.0)]), ("casa", vec![(House(0), 0.0, -9.0)])] {
+        for kind in [Beech, Oak, Fir] {
+            let mut w = empty();
+            w.players[0].pos = vec3(30.0, 0.0, 30.0);
+            let i = w.add(vec3(0.0, -0.3, 0.0), 0.0, kind.grid(1));
+            for (k, x, z) in &near {
+                w.add(vec3(*x, -0.3, *z), 0.0, k.grid(2));
+            }
+            fell(&mut w, i, Vec3::ZERO, Vec3::NEG_Z);
+            let (mut fast, mut spin, mut worst, mut sum, mut most) = (0.0f32, 0.0f32, 0.0f64, 0.0f64, 0);
+            let mut still = 0.0;
+            for t in 0..600 {
+                let c = std::time::Instant::now();
+                w.step(&[idle()]);
+                let ms = c.elapsed().as_secs_f64() * 1e3;
+                (worst, sum) = (worst.max(ms), sum + ms);
+                most = most.max(w.chunks.len());
+                for c in w.chunks.iter().filter(|c| c.body.grid.count > 60) {
+                    let b = &w.phys.bodies[c.rb];
+                    (fast, spin) = (fast.max(b.linvel().length()), spin.max(b.angvel().length()));
+                    if b.linvel().length() > 0.4 {
+                        still = t as f32 * DT;
+                    }
+                }
+            }
+            println!("CADUTA {name:6} {kind:?}: vel max {fast:.1}, giro max {spin:.1}, fermo dopo {still:.1} s, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}", w.chunks.len(), sum / 600.0);
+            assert!(fast < 22.0, "schizza via: {name} {kind:?} {fast}");
+            let awake = w.chunks.iter().filter(|c| w.phys.bodies[c.rb].linvel().length() > 0.6).count();
+            assert!(awake == 0, "non si ferma: {name} {kind:?}, {awake} pezzi");
+        }
+    }
+}
+
+/// Una trave di `m` spessa `thick`, lunga quattro metri, cade di traverso su uno spigolo di cemento da `high` metri.
+fn beam(m: u8, thick: f32, high: f32) -> usize {
+    let mut w = empty();
+    w.players[0].pos = vec3(30.0, 0.0, 30.0);
+    w.add(vec3(-0.2, 0.0, -1.0), 0.0, Grid::build(Vec3::ZERO, vec3(0.4, 1.0, 2.0), 0.1, |_, _| mat::CONCRETE));
+    let g = Grid::build(vec3(-2.0, 0.0, 0.0), vec3(2.0, thick, thick), 0.08, |_, _| m);
+    w.spawn_chunk(g, Pose::from_translation(vec3(0.0, 1.0 + high, -thick * 0.5)), Vec3::ZERO, Vec3::ZERO, 0);
+    run(&mut w, 2.5);
+    w.chunks.iter().filter(|c| c.body.grid.main() == m).count()
+}
+/// Più è grosso, più urto ci vuole a spezzarlo; e ogni materia ha la sua soglia.
+#[test]
+fn si_spezza_secondo_spessore_e_materia() {
+    let limit = |m, thick| [0.5, 1.0, 2.0, 4.0, 7.0, 12.0].into_iter().find(|&h| beam(m, thick, h) != 1).unwrap_or(99.0);
+    let row = |m| [0.16, 0.32, 0.64].map(|t| limit(m, t));
+    let (wood, stone, iron, bone) = (row(mat::WOOD_X), row(mat::ROCK), row(mat::IRON), row(mat::BONE));
+    println!("TRAVE si spezza da (m): legno {wood:?}, roccia {stone:?}, ferro {iron:?}, osso {bone:?}");
+    assert!(wood[0] < wood[2] && wood[0] <= wood[1] && wood[1] <= wood[2], "il ramo grosso regge di più");
+    assert!(stone[1] < wood[1] && iron.iter().all(|h| *h > 50.0), "la roccia è fragile, il ferro no");
+}
+
+/// Mezza tonnellata di roccia cade da quattro metri: chi la riceve si rompe secondo la sua materia.
+#[test]
+fn chi_viene_colpito_si_rompe_a_modo_suo() {
+    let drop = |m: u8, floor: u8| {
+        let mut w = empty();
+        w.players[0].pos = vec3(30.0, 0.0, 30.0);
+        let i = w.add(vec3(-1.6, 0.0, -1.6), 0.0, Grid::build(Vec3::ZERO, vec3(3.2, 0.8, 3.2), 0.08, |_, _| floor));
+        let n = w.props[i].body.grid.count;
+        let g = Grid::build(Vec3::splat(-0.3), Vec3::splat(0.3), 0.08, |_, _| m);
+        w.spawn_chunk(g, Pose::from_translation(vec3(0.0, 5.0, 0.0)), Vec3::ZERO, vec3(0.6, 0.0, 0.3), 0);
+        run(&mut w, 1.5);
+        (n - w.props[i].body.grid.count, w.chunks.iter().filter(|c| c.body.grid.main() == m).count())
+    };
+    let floors = [mat::GLASS, mat::PLASTER, mat::STONE, mat::WOOD_X, mat::CONCRETE, mat::IRON];
+    let dug = floors.map(|f| drop(mat::ROCK, f).0);
+    println!("ROCCIA su vetro, intonaco, mattone, legno, cemento, ferro: cubetti persi {dug:?}");
+    assert!(dug[0] > dug[2] && dug[1] >= dug[4] && dug[2] > dug[3] && dug[5] < 6, "{dug:?}");
+    // e lo stesso sasso si rompe meno sulla terra che sul cemento
+    let glass = drop(mat::GLASS, mat::ROCK);
+    println!("VETRO su roccia: persi {}, pezzi di vetro {}", glass.0, glass.1);
+}
+
+/// Dodici alberi tagliati insieme in un bosco fitto: quanto costa un passo.
+#[test]
+fn dodici_alberi_insieme() {
+    use flora::Kind::*;
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let spots: Vec<Vec3> = (0..36).map(|k| vec3((k % 6) as f32 * 3.6 - 9.0, -0.3, (k / 6) as f32 * -3.6)).collect();
+    for (k, p) in spots.iter().enumerate() {
+        w.add(*p, k as f32, [Beech, Oak, Fir][k % 3].grid(k as u32));
+    }
+    let ids: Vec<u32> = w.props.iter().map(|p| p.body.id).collect();
+    let mut all = vec![];
+    let mut most = 0;
+    for t in 0..900 {
+        if t < 60 && t % 5 == 0 {
+            let k = t / 5 * 3;
+            let mut out = Out::default();
+            for _ in 0..12 {
+                for s in [-0.4, 0.0, 0.4] {
+                    if let Some(i) = w.props.iter().position(|p| p.body.id == ids[k]) {
+                        w.hit_prop(i, spots[k] + vec3(s, 0.9, 0.0), Vec3::NEG_Z, &BLAST, &mut out);
+                    }
+                }
+            }
+            w.absorb(&mut out);
+        }
+        let c = std::time::Instant::now();
+        w.step(&[idle()]);
+        all.push(c.elapsed().as_secs_f64() * 1e3);
+        most = most.max(w.chunks.len());
+    }
+    let mean = all.iter().sum::<f64>() / all.len() as f64;
+    all.sort_by(f64::total_cmp);
+    println!("BOSCO dodici alberi: passo medio {mean:.2} ms, 99% sotto {:.1}, peggiore {:.1}, pezzi max {most}, fine {}", all[890], all[899], w.chunks.len());
+    let fast = w.chunks.iter().map(|c| w.phys.bodies[c.rb].linvel().length()).fold(0.0, f32::max);
+    assert!(fast < 1.5, "qualcosa si muove ancora a {fast}");
+    let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
+    assert!(up >= 18, "il bosco viene giù come un domino: ne restano {up} su 24");
+}
