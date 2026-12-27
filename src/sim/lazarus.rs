@@ -3,7 +3,7 @@
 //! e quando ha finito ridà a terra gli stessi resti.
 use super::flayed::flat;
 use super::gloom;
-use super::model::{add, both, bx, cap, disc, ell, groove, hoop};
+use super::model::{add, both, bx, cap, ell, groove, hoop};
 use super::voxel::{Grid, mat};
 use super::{ARENA, Body, Chunk, DT, Ev, Group, Out, Shot, Snd, Way, World};
 use bevy::math::{Mat3, Quat, Vec3, vec2, vec3};

@@ -17,7 +17,7 @@ pub const RAISE: f32 = 0.75;
 const EACH: f32 = 0.13;
 const FOLD: f32 = 0.45;
 /// Quanto lontano dal punto guardato un razzo va a cercarsi un nemico.
-const SEEK: f32 = 9.0;
+const SEEK: f32 = 11.0;
 /// Fin dove uno scoppio uccide, e fin dove ferisce.
 const CORE: f32 = 1.9;
 pub const R: f32 = 3.6;
@@ -187,8 +187,14 @@ impl World {
             let u = ((p - eye).dot(line) / line.length_squared().max(1.0)).clamp(0.12, 1.0);
             p.distance(eye + line * u)
         };
+        // e allargandosi: chi sta già sotto lo scoppio di un altro razzo viene per ultimo, i più vicini a te per primi
+        let goals: Vec<Vec3> = o.rockets.iter().filter(|r| r.k < k).map(|r| r.goal).collect();
+        let worth = |p: Vec3| {
+            let shared = goals.iter().any(|g| g.distance(p) < R);
+            off(p) + 0.25 * p.distance(eye) + if shared { 100.0 } else { 0.0 }
+        };
         let near = self.foes().into_iter().filter(|f| off(f.at) < SEEK && !taken.contains(&f.id));
-        let prey = near.min_by(|a, b| off(a.at).total_cmp(&off(b.at)));
+        let prey = near.min_by(|a, b| worth(a.at).total_cmp(&worth(b.at)));
         let a = k as f32 * 2.4;
         let spot = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.5 * (k as f32).sqrt());
         let o = &mut self.organs[n];
