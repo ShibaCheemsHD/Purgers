@@ -23,6 +23,8 @@ mod lighten;
 mod load;
 mod mesh;
 mod gloom;
+pub mod ground;
+mod wall;
 mod hand;
 mod great;
 mod miracle;
