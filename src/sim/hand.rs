@@ -474,7 +474,7 @@ impl World {
         let (at, dir) = (h.at, h.dir);
         let right = Vec3::Y.cross(dir);
         let on = move |p: Vec3| vec2((p - at).dot(right), (p - at).dot(dir));
-        let (was, front) = ((h.t - DT) * RUSH, h.t * RUSH);
+        let front = h.t * RUSH;
         self.reap(
             &mut h.seen,
             MOST,
@@ -493,14 +493,7 @@ impl World {
             },
             out,
         );
-        for c in 0..self.chunks.len() {
-            let d = flat(self.chunks[c].body.pose.translation - at);
-            let l = d.length();
-            if l < WAVE && l >= was && l < front {
-                let k = 1.0 - l / WAVE;
-                self.kick(c, d.normalize_or(Vec3::X) * 7.0 * k + Vec3::Y * (2.0 + 4.0 * k));
-            }
-        }
+        self.gust(at, front, WAVE, (7.0, 4.0));
     }
 
     // ------------------------------------------------- usabile da ogni miracolo gigante
@@ -530,13 +523,24 @@ impl World {
         }
         n
     }
+    /// L'onda è arrivata a `front` metri: i detriti che ha appena raggiunto volano via, meno forte verso `far`.
+    pub(super) fn gust(&mut self, at: Vec3, front: f32, far: f32, (side, up): (f32, f32)) {
+        for c in 0..self.chunks.len() {
+            let d = flat(self.chunks[c].body.pose.translation - at);
+            let l = d.length();
+            if l < far && l >= front - RUSH * DT && l < front {
+                let k = 1.0 - l / far;
+                self.kick(c, d.normalize_or(Vec3::X) * side * k + Vec3::Y * (up * 0.5 + up * k));
+            }
+        }
+    }
     /// Lancia un detrito.
     pub(super) fn kick(&mut self, c: usize, v: Vec3) {
         let c = &mut self.chunks[c];
         self.phys.bodies[c.rb].set_linvel(v, true);
         c.vel = v;
     }
-    fn bruise(&mut self, i: usize, push: Vec3, dmg: f32, out: &mut Out) {
+    pub(super) fn bruise(&mut self, i: usize, push: Vec3, dmg: f32, out: &mut Out) {
         out.hurt.push((push, dmg));
         self.wound(i, out);
         out.hurt.clear();
@@ -596,9 +600,6 @@ impl World {
         }
         let near = |p: Vec3| p.x > lo.x && p.x < hi.x && p.z > lo.y && p.z < hi.y;
         for b in self.boxes.iter_mut().filter(|b| near(b.at)) {
-            b.at.y = self.soil.at(b.at);
-        }
-        for b in self.miracles.finds.iter_mut().filter(|b| near(b.at)) {
             b.at.y = self.soil.at(b.at);
         }
     }

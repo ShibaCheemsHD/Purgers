@@ -477,8 +477,6 @@ pub struct Hoarder {
     pub id: u32,
     /// Secondi che gli restano da statua di sale.
     pub still: f32,
-    /// Secondi in cui resta bagnato: va più piano.
-    pub wet: f32,
     pub mind: super::mind::Mind,
     /// Secondi prima di poter scagliare un altro pezzo, e il pezzo che parte in questo passo.
     sling: f32,
@@ -486,16 +484,6 @@ pub struct Hoarder {
 }
 
 impl Hoarder {
-    /// Lo sposta di colpo in un altro posto, braccia comprese. Restituisce dov'era.
-    pub fn warp(&mut self, to: Vec3) -> Vec3 {
-        let was = std::mem::replace(&mut self.pos, to);
-        for h in &mut self.hands {
-            h.at += to - was;
-            h.from += to - was;
-        }
-        (self.vel, self.kb) = (Vec3::ZERO, Vec3::ZERO);
-        was
-    }
     pub fn new(pos: Vec3, yaw: f32, mode: Mode, ids: &mut u32, rng: &mut Rng) -> Hoarder {
         let bits = BITS.map(|b| {
             *ids += 1;
@@ -539,7 +527,6 @@ impl Hoarder {
             seed: rng.f() * 50.0,
             id: *ids,
             still: 0.0,
-            wet: 0.0,
             mind: Default::default(),
             sling: 2.0,
             thrown: None,
@@ -1304,10 +1291,6 @@ impl Hoarder {
         // a ogni appoggio di nocche il corpo viene tirato avanti di peso
         let beat = 0.62 + 0.76 * (self.phase * TAU).sin().abs();
         let go = if goal.length() < near { 0.0 } else { fwd.dot(dir).clamp(0.12, 1.0) };
-        self.wet = (self.wet - dt).max(0.0);
-        if self.wet > 0.0 {
-            pace *= super::spring::SLOW;
-        }
         self.vel += (fwd * pace * beat * go - self.vel) * damp(6.0 - 2.5 * full, dt);
         self.kb *= 1.0 - damp(6.0, dt);
         self.pos += (self.vel + self.kb) * dt;

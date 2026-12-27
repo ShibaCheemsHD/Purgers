@@ -10,7 +10,7 @@ use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
 use super::tools::{self, Moves, Stance};
 use super::tumble::{self, Frame};
 use crate::sim::arms::{self, SWAP};
-use crate::sim::miracle::{ROLES, Role};
+use crate::sim::deck::Sort;
 use crate::sim::{Arm, CREEP, Player, RUN, WALK, wrap};
 use bevy::math::{EulerRot, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use bevy::prelude::Transform;
@@ -691,7 +691,7 @@ impl Gait {
         // ---- miracoli: la sinistra lascia l'arma, si alza verso il mirino e lancia
         let open = p.halo.open.is_some();
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
-        let cast = p.halo.last.filter(|l| l.2 < CAST).map(|l| (ROLES[l.0], l.2));
+        let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (p.halo.deck.0[l.0].card().sort, l.1));
         let sign = gesture(self.raised, cast, c.pitch);
         let lunge = if blade && sign.lunge == 0.0 { low.lunge } else { sign.lunge };
         let drive = lunge * (1.0 - self.go) * (1.0 - air);
@@ -734,9 +734,9 @@ impl Gait {
         if let Some((role, t)) = cast {
             if passed(if self.call > t { 0.0 } else { self.call }, t, 0.17) {
                 let (spin, fall, bow) = match role {
-                    Role::Attack => (-2.2, 0.7, 1.2),
-                    Role::Guard => (-0.5, 1.5, 1.6),
-                    Role::Move => (2.2, 0.8, 0.6),
+                    Sort::Attack => (-2.2, 0.7, 1.2),
+                    Sort::Guard => (-0.5, 1.5, 1.6),
+                    Sort::Help => (2.2, 0.8, 0.6),
                 };
                 self.twist.v += spin;
                 self.squash.v -= fall;
@@ -1483,7 +1483,7 @@ struct Sign {
 
 /// Chiamando alza la mano aperta e apre il petto; poi ogni ruolo ha il suo colpo, dato con le gambe: si carica in un
 /// decimo di secondo, perché il miracolo parte subito, ma il peso ci mette molto di più a tornare indietro.
-fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
+fn gesture(raised: f32, cast: Option<(Sort, f32)>, pitch: f32) -> Sign {
     // dove sta la mano, dove puntano le dita, dove guarda il palmo
     let at = |p: Vec3, tips: Vec3, palm: Vec3| {
         let y = -tips.normalize();
@@ -1500,21 +1500,21 @@ fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
     let back = span(t, 0.62, CAST);
     let (cock, strike, load, blow) = match role {
         // tutto il corpo dietro il palmo: affondo in avanti
-        Role::Attack => (
+        Sort::Attack => (
             at(vec3(-0.70, 0.36, -0.24), vec3(0.0, 0.85, -0.50), vec3(0.1, 0.2, -1.0)),
             at(vec3(-0.34, 0.50 + pitch * 0.4, -0.84), vec3(0.0, 0.86, -0.50), vec3(0.0, 0.0, -1.0)),
             [0.07, -0.08, 0.42, -0.6],
             [0.13, 0.20, -0.62, 1.0],
         ),
         // il pugno in cielo, poi a terra con le ginocchia che cedono
-        Role::Guard => (
+        Sort::Guard => (
             at(vec3(-0.54, 1.04, -0.26), vec3(0.10, 1.0, 0.05), vec3(0.30, 0.0, -1.0)),
             at(vec3(-0.40, -0.14, -0.62), vec3(0.15, -0.30, -1.0), vec3(0.0, -1.0, 0.30)),
             [-0.02, -0.18, 0.18, 0.0],
             [0.24, 0.44, -0.24, 0.8],
         ),
         // raccoglie davanti e spazza indietro, come chi si dà la spinta
-        Role::Move => (
+        Sort::Help => (
             at(vec3(-0.26, 0.30, -0.62), vec3(0.75, 0.25, -0.60), vec3(0.55, 0.0, 0.80)),
             at(vec3(-0.92, 0.04, 0.20), vec3(-0.55, -0.75, 0.35), vec3(-0.30, 0.25, 0.90)),
             [0.05, 0.06, -0.40, 0.4],
@@ -1527,13 +1527,14 @@ fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
     };
     let hand = blend(blend(call, cock, a), strike, b);
     let lunge = if t > 0.55 { 0.0 } else { body(3) };
-    let flex = if role == Role::Move { 0.45 } else { mix(0.45, 1.05, b) };
+    let flex = if role == Sort::Help { 0.45 } else { mix(0.45, 1.05, b) };
     Sign { hand, w: 1.0 - span(t, 0.60, 0.98), flex, duck: body(0), bow: body(1), wrench: body(2), lunge }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::deck::{Deck, Wonder};
     use crate::sim::{DT, Input, World};
 
     /// I pezzi principali al loro posto, nello spazio dell'angelo.
@@ -1622,7 +1623,9 @@ mod tests {
             } else if clip == 7 {
                 // tre miracoli: attacco, difesa, movimento
                 i.halo = f == 40 || f == 140 || f == 240;
-                (i.fire, i.jump, i.dash) = (f == 73, f == 173, f == 273);
+                i.digit = [(60, 2), (160, 3), (260, 4)].iter().find(|d| d.0 == f).map_or(0, |d| d.1);
+                i.fire = f == 73 || f == 173 || f == 273;
+                w.players[0].halo.deck = Deck([Wonder::Hand, Wonder::Pillar, Wonder::Circle, Wonder::Rush]);
                 w.players[0].halo.wait = [0.0; 4];
                 w.players[0].halo.grace = 100.0;
             } else if clip == 5 {

@@ -31,26 +31,27 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
     let (s, c) = yaw.sin_cos();
     let arm = Arm::KIT[(h(6, 150) * 2.99) as usize];
     let blade = arm == Arm::Scraper;
-    // ogni tanto un miracolo: si stacca l'aureola e circa mezzo secondo dopo si preme uno dei quattro tasti
+    // ogni tanto un miracolo: si entra nel lancio, se ne sceglie uno dei quattro e poco dopo si clicca
     let (beat, wonder) = (t % 60, h(15, 60) < 0.2);
     let ring = wonder && beat < 50;
-    let key = |k: u32| ring && beat == 28 + (h(17, 60) * 14.0) as u32 && (h(16, 60) * 3.99) as u32 == k;
+    let cast = ring && beat == 28 + (h(17, 60) * 14.0) as u32;
     Input {
         mv: Vec2::new(d.x * c - d.z * s, -d.x * s - d.z * c),
         yaw,
         pitch: ray_d.y.asin(),
-        jump: if ring { key(2) } else { h(8, 1) < 0.02 },
+        jump: h(8, 1) < 0.02,
         sprint: h(7, 60) < 0.5,
         aim: !ring && !blade && h(13, 80) < 0.3,
-        fire: if ring { key(0) } else { h(11, 30) < 0.85 },
-        right: key(1),
+        fire: if ring { cast } else { h(11, 30) < 0.85 },
+        right: !ring && h(16, 90) < 0.1,
         heavy: blade && h(12, 60) < 0.4,
         reload: h(10, 1) < 0.004,
-        dash: if ring { key(3) } else { h(9, 1) < 0.01 },
+        dash: h(9, 1) < 0.01,
         hand: h(19, 1) < 0.02,
         call: h(20, 1) < 0.002,
         halo: wonder && beat == 0,
-        digit: if t % 90 == 5 { 1 + (h(18, 90) * 3.99) as u8 } else { 0 },
+        digit: if beat == 5 { 1 + (h(18, 60) * 3.99) as u8 } else { 0 },
+        turn: (beat == 12 && h(14, 60) < 0.3) as i8,
         arm,
         ray_o: eye,
         ray_d,

@@ -4,6 +4,7 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
 pub mod bot;
+pub mod chariot;
 pub mod deck;
 pub mod depot;
 pub mod flayed;
@@ -11,10 +12,10 @@ pub mod flea;
 pub mod flora;
 pub mod gait;
 pub mod gloom;
-pub mod giant;
 mod gore;
 pub mod hand;
 pub mod hoarder;
+pub mod organ;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -33,7 +34,7 @@ pub mod scape;
 pub mod shift;
 pub mod site;
 pub mod soil;
-pub mod spring;
+pub mod star;
 mod stand;
 pub mod supply;
 pub mod swarm;
@@ -283,7 +284,9 @@ pub enum Ev {
     Miracle(miracle::Sign),
     /// La Mano, e gli altri miracoli giganti.
     Hand(hand::Sign),
-    Spring(spring::Sign),
+    Star(star::Sign),
+    Organ(organ::Sign),
+    Chariot(chariot::Sign),
 }
 
 /// Come un colpo lascia il corpo che uccide.
@@ -453,12 +456,14 @@ pub struct Input {
     pub hand: bool,
     /// Chiama la stazione di rifornimento: appena premuto.
     pub call: bool,
-    /// Tasto destro premuto, qualunque cosa faccia l'arma in mano: serve all'aureola.
+    /// Tasto destro premuto, qualunque cosa faccia l'arma in mano: esce dal lancio.
     pub right: bool,
-    /// Stacca l'aureola dalla testa: appena premuto.
+    /// Entra nel lancio dei miracoli, o ne esce: appena premuto.
     pub halo: bool,
     /// Tasto 1-4 appena premuto, o zero.
     pub digit: u8,
+    /// Scatti di rotella in questo passo, in giù positivi.
+    pub turn: i8,
     pub arm: Arm,
     /// Raggio di mira: parte dalla telecamera di chi gioca.
     pub ray_o: Vec3,
@@ -528,7 +533,6 @@ pub enum Target {
     Nothing,
     Flayed(usize, flayed::Bit),
     /// Uno scorticato cresciuto con Golia.
-    Giant(usize, flayed::Bit),
     Flea(usize, flea::Bit),
     Otre(usize),
     Hoarder(usize, hoarder::Hit),
@@ -569,7 +573,9 @@ pub struct World {
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
-    pub springs: Vec<spring::Spring>,
+    pub stars: Vec<star::Star>,
+    pub organs: Vec<organ::Organ>,
+    pub chariots: Vec<chariot::Chariot>,
     /// Colture, erba e sottobosco.
     pub meadow: meadow::Meadow,
     pub soil: Soil,
@@ -694,7 +700,9 @@ impl World {
             shift: None,
             fence: None,
             hands: vec![],
-            springs: vec![],
+            stars: vec![],
+            organs: vec![],
+            chariots: vec![],
             meadow: Default::default(),
             shells: Default::default(),
             soil: Soil::default(),
@@ -757,14 +765,6 @@ impl World {
         lair::warm(lids.map(|l| l.2).collect());
         for (kind, at, dir) in NESTS {
             w.spawn_nest(kind, at, dir);
-        }
-        // accanto a dove si compare c'è tutto ciò che si può montare: un ruolo per fila, poi Piaghe e Anelli
-        use miracle::{Find, Gift, Plague, Role};
-        let rows = [Role::Attack, Role::Guard, Role::Move].map(|r| r.pieces().map(Gift::Piece).collect::<Vec<_>>());
-        let plagues = Plague::ALL.map(Gift::Plague).to_vec();
-        for (n, row) in rows.into_iter().chain([plagues, vec![Gift::Ring; 4]]).enumerate() {
-            let at = |k: usize| vec3(-7.5 - 2.0 * n as f32, 0.0, 2.4 + 1.6 * k as f32);
-            w.miracles.finds.extend(row.into_iter().enumerate().map(|(k, gift)| Find { at: at(k), gift }));
         }
         w.lay();
         w
@@ -961,7 +961,6 @@ impl World {
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.otri.iter().flat_map(|o| o.bodies()))
-            .chain(self.miracles.giants.iter().flat_map(|g| g.f.bodies()))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.movers().chain(self.props.iter().map(|w| &w.body))
@@ -974,6 +973,10 @@ impl World {
             .chain(self.chunks.iter().map(|c| &c.body))
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
+            .chain(self.stars.iter().map(|s| &s.body))
+            .chain(self.chariots.iter().flat_map(|c| &c.bodies))
+            .chain(self.organs.iter().filter(|o| o.held()).map(|o| &o.case))
+            .chain(self.organs.iter().flat_map(|o| &o.rockets).map(|r| &r.body))
     }
 
     // ---------------------------------------------------------------- passo
@@ -1005,7 +1008,9 @@ impl World {
         }
         self.run_miracles(&mut out);
         self.run_hands(&mut out);
-        self.run_springs(&mut out);
+        self.run_stars(&mut out);
+        self.run_organs(&mut out);
+        self.run_chariots(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
         self.paths.update(goals, &self.props, self.tick);
@@ -1360,13 +1365,6 @@ impl World {
                 p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
             }
         }
-        for g in &self.miracles.giants {
-            let d = (p.pos - g.foot()).with_y(0.0);
-            let r = 0.45 * g.k;
-            if d.length() < r {
-                p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.4;
-            }
-        }
         for (c, r) in self.hoard.iter().flat_map(|h| h.girth()) {
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
             if d.length() < r && p.pos.y < c.y + 1.3 {
@@ -1509,11 +1507,6 @@ impl World {
                 best = (t, Target::Flayed(i, b), n, m);
             }
         }
-        for (i, g) in self.miracles.giants.iter().enumerate() {
-            if let Some((t, b, n, m)) = g.raycast(o, d, best.0) {
-                best = (t, Target::Giant(i, b), n, m);
-            }
-        }
         for (i, f) in self.fleas.iter().enumerate() {
             if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
                 best = (t, Target::Flea(i, b), n, m);
@@ -1625,7 +1618,6 @@ impl World {
                 hit: matches!(
                     target,
                     Target::Flayed(..)
-                        | Target::Giant(..)
                         | Target::Flea(..)
                         | Target::Otre(_)
                         | Target::Hoarder(..)
@@ -1657,7 +1649,7 @@ impl World {
         if shot.heat == 0.0 && target != Target::Nothing {
             let foe = matches!(
                 target,
-                Target::Flayed(..) | Target::Giant(..) | Target::Flea(..) | Target::Otre(_) | Target::Hoarder(..) | Target::Portal(_)
+                Target::Flayed(..) | Target::Flea(..) | Target::Otre(_) | Target::Hoarder(..) | Target::Portal(_)
             );
             // a terra lo sporco si sente e schizza come sporco
             let m = if target == Target::Ground && self.dirt(at) > 0.0 { voxel::mat::FILTH } else { m };
@@ -1667,10 +1659,6 @@ impl World {
             Target::Flayed(i, b) => {
                 self.touch(self.pack[i].id);
                 self.pack[i].damage(b, at, dir, shot, &mut self.rng, out);
-            }
-            Target::Giant(i, b) => {
-                self.touch(self.miracles.giants[i].f.id);
-                self.miracles.giants[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Otre(i) => {
                 self.touch(self.otri[i].id);
@@ -1994,12 +1982,6 @@ impl World {
         }
         for k in spent.into_iter().rev() {
             self.remove_chunk(k);
-        }
-        for g in self.miracles.giants.iter_mut().filter(|_| t % 6 == 0) {
-            let mut flames = vec![];
-            g.inside(out, |f, out| flames = f.blaze(DT * 6.0, &mut self.rng, out));
-            let (k, base) = g.f.bodies().next().and_then(|b| b.lens).unwrap_or((1.0, Vec3::ZERO));
-            out.ev.push(Ev::Fire(flames.iter().map(|p| *p * k + base).collect()));
         }
         let grass = self.run_meadow();
         for f in grass.chunks(3) {

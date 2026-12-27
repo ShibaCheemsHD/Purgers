@@ -378,7 +378,6 @@ impl World {
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
         w.lay();
-        w.stash(&zone);
         super::supply::warm();
         w.stock(&zone);
         // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra
@@ -426,7 +425,6 @@ impl World {
         // chi non sa niente non conta: non sta dando fastidio a nessuno
         let busy = |m: &Mind| m.aware();
         self.pack.iter().filter(|f| busy(&f.mind)).count()
-            + self.miracles.giants.len()
             + self.hoard.iter().filter(|h| busy(&h.mind)).count() * 3
             + self.fleas.iter().filter(|f| busy(&f.mind)).count()
     }

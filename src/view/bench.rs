@@ -14,8 +14,12 @@ fn spot(x: f32, y: f32, w: f32, h: f32) -> Node {
     free(|n| (n.left, n.top, n.width, n.height) = (px(x), px(y), px(w), px(h)))
 }
 fn figure(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &Card, size: f32, ink: Color, force: Color) {
-    let skin = l.skin(Panel::figure(c.wonder, ink, force));
-    p.spawn((skin, Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }));
+    if ui::engraved(c.wonder).is_some() {
+        let skin = l.skin(Panel::figure(c.wonder, ink, force));
+        p.spawn((skin, Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }));
+    } else {
+        p.spawn(l.kit.icon(ui::Sign::icon(&c.wonder), size, ink));
+    }
 }
 /// Una targa di cuoio appesa in un punto preciso.
 fn hide(l: &mut Leaf, p: &mut ChildSpawnerCommands, at: Node) {
@@ -42,7 +46,7 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         p.spawn(Node { row_gap: px(2), flex_direction: FlexDirection::Column, ..spot(38.0, 158.0, 560.0, 60.0) })
             .with_children(|p| {
                 p.spawn((l.kit.say("Ne porti quattro, di qualunque tipo.", 25.0, BONE), ui::shade()));
-                let say = format!("{} accende l'aureola, poi ogni posto ha il suo tasto.", halo(l));
+                let say = format!("{} ti fa entrare nel lancio: scegli con 1-4 o la rotella, poi clicca.", halo(l));
                 p.spawn((l.kit.say(say, 20.0, COLD), ui::shade()));
             });
         let (cx, cy, r) = (1085.0, 900.0, 858.0);
@@ -66,7 +70,7 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 top: px(y + 60.0),
                 ..middle(120.0, 32.0)
             };
-            p.spawn(at).with_children(|p| l.key(p, ui::trigger(k, l.opts), 30.0));
+            p.spawn(at).with_children(|p| l.key(p, ui::trigger(k), 30.0));
         }
         let (wide, step, top) = (478.0, 503.0, 276.0);
         for k in 0..Sort::ALL.len() {
@@ -131,20 +135,11 @@ fn sign(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &'static Card, high: f32,
                     padding: UiRect::new(px(12), px(26), px(0), px(1)),
                     ..default()
                 };
-                p.spawn((skin, node)).with_child(l.kit.head(plain(ui::trigger(s, l.opts)), 17.0, COAL));
+                p.spawn((skin, node)).with_child(l.kit.head(ui::trigger(s), 17.0, COAL));
             }
         });
     });
 }
-/// Il nome di un tasto in parole, dove il disegno del mouse non ci sta.
-fn plain(key: &'static str) -> &'static str {
-    match key {
-        "CLIC SIN" => "CLIC SINISTRO",
-        "CLIC DES" => "CLIC DESTRO",
-        k => k,
-    }
-}
-
 /// La pagina di un miracolo: a sinistra la figura dentro l'aureola e i quattro posti, a destra che cosa fa, quanto
 /// costa, e il segno che lascia.
 pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
@@ -169,8 +164,7 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         };
         p.spawn((disc, BackgroundGradient::from(ember)));
         p.spawn((ring, spot(cx - r, cy - r, r * 2.0, r * 2.0)));
-        let big = l.skin(Panel::figure(c.wonder, BONE, LAMP));
-        p.spawn((big, spot(cx - 172.0, cy - 172.0, 344.0, 344.0)));
+        p.spawn(spot(cx - 172.0, cy - 172.0, 344.0, 344.0)).with_children(|p| figure(l, p, c, 344.0, BONE, LAMP));
 
         // i quattro posti: chi c'è adesso, e il tasto
         let at = Node { justify_content: JustifyContent::Center, ..spot(84.0, 628.0, 640.0, 32.0) };
@@ -190,7 +184,7 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 l.hot(p, Act::Mount(k), node, 1.0, mine, |l, p, i| {
                     figure(l, p, w.card(), 76.0, COAL, RUST);
                     l.hot_say(p, i, w.card().name, 18.0, COAL);
-                    let key = plain(ui::trigger(k, l.opts));
+                    let key = ui::trigger(k);
                     l.hot_head(p, i, key, if key.len() > 8 { 15.0 } else { 17.0 }, SOOT);
                 });
             }

@@ -4,9 +4,10 @@
 //! stola arancio = ciò che conta adesso, cuoio = il fondo, ottone e fuoco = ciò che si consuma.
 use super::icons::{self, Icon, Ink};
 use crate::sim::deck::{Print, Wonder};
-use crate::sim::miracle::{Element, Gift, Piece, Plague};
+use crate::sim::miracle::{Element, Piece, Plague};
+use crate::sim::deck::Make;
 use crate::sim::nest::Kind;
-use crate::sim::{Arm, miracle::Role};
+use crate::sim::Arm;
 use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::prelude::*;
@@ -124,7 +125,7 @@ impl Panel {
     }
     /// La figura di un miracolo: la sagoma color `ink`, la forza che agisce color `force`.
     pub fn figure(w: Wonder, ink: Color, force: Color) -> Panel {
-        Panel::of(Form::Figure, ink, 1.0, force).level(w as u8 as f32)
+        Panel::of(Form::Figure, ink, 1.0, force).level(engraved(w).unwrap_or(0) as f32)
     }
     /// Il segno che un miracolo lascia, visto dall'alto e in scala.
     pub fn print(p: Print) -> Panel {
@@ -133,7 +134,6 @@ impl Panel {
             Print::Crater(r) => (1.0, r * 2.0, r * 2.0),
             Print::Cone(l, w) => (2.0, l, w),
             Print::Wall(w, d) => (3.0, w, d),
-            Print::Cross(l) => (4.0, l * 2.0, l * 2.0),
             Print::Rain(r) => (5.0, r * 2.0, r * 2.0),
         };
         let mut p = Panel::of(Form::Print, COAL, 1.0, RUST);
@@ -353,19 +353,30 @@ impl Sign for Plague {
             Plague::Stigmata => Icon::Stigmata,
             Plague::Crows => Icon::Crows,
             Plague::Blood => Icon::Blood,
-            Plague::Goliath => Icon::Goliath,
-            Plague::Whale => Icon::Whale,
         }
     }
 }
-impl Sign for Gift {
+impl Sign for Wonder {
     fn icon(&self) -> Icon {
-        match self {
-            Gift::Piece(p) => p.icon(),
-            Gift::Plague(p) => p.icon(),
-            Gift::Ring => Icon::Ring,
+        match self.card().make {
+            Make::Cast(p, _) => p.icon(),
+            Make::Curse(p) => p.icon(),
+            Make::Dive => Icon::Dive,
+            // questi hanno la loro figura: vedi `engraved`
+            Make::Hand | Make::Star | Make::Lazarus | Make::Organ | Make::Chariot => Icon::Empty,
         }
     }
+}
+/// La colonna della figura in `segni.png`, per i miracoli che ce l'hanno.
+pub fn engraved(w: Wonder) -> Option<u8> {
+    Some(match w {
+        Wonder::Hand => 0,
+        Wonder::Star => 1,
+        Wonder::Lazarus => 5,
+        Wonder::Organ => 6,
+        Wonder::Chariot => 7,
+        _ => return None,
+    })
 }
 impl Sign for Kind {
     fn icon(&self) -> Icon {
@@ -385,32 +396,10 @@ impl Sign for Arm {
         }
     }
 }
-/// Il tasto che lancia la cartuccia `k`, e a cosa serve.
-pub fn trigger(k: usize, opts: &super::opts::Opts) -> &'static str {
-    use super::opts::Do;
-    match k {
-        0 => "CLIC SIN",
-        1 => "CLIC DES",
-        2 => opts.say(Do::Jump),
-        _ => opts.say(Do::Wing),
-    }
+/// Il tasto che sceglie il miracolo del posto `k`.
+pub fn trigger(k: usize) -> &'static str {
+    ["1", "2", "3", "4"][k]
 }
-/// Come si chiama la cartuccia `k` per chi gioca.
-pub fn title(k: usize) -> &'static str {
-    ["Attacco 1", "Attacco 2", "Difesa", "Movimento"][k]
-}
-pub fn role(r: Role) -> &'static str {
-    match r {
-        Role::Attack => "pezzo d'attacco",
-        Role::Guard => "pezzo di difesa",
-        Role::Move => "pezzo di movimento",
-    }
-}
-/// I Corvi sono quasi neri: a schermo si schiariscono.
-pub fn sick(p: Plague) -> Color {
-    if p == Plague::Crows { Color::srgb(0.62, 0.66, 0.78) } else { super::miracle::sore(p).mix(&Color::WHITE, 0.25) }
-}
-
 pub fn free(f: impl FnOnce(&mut Node)) -> Node {
     let mut n = Node { position_type: PositionType::Absolute, ..default() };
     f(&mut n);
