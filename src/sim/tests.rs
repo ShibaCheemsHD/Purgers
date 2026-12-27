@@ -3719,7 +3719,9 @@ mod folla {
         let mut line = vec![];
         while t < 90.0 && (t < 3.0 || w.pack.len() + w.fleas.len() > 0) {
             w.calm = 9.0;
-            let inp = Input { mv: Vec2::ZERO, ..hand.play(&w, t) };
+            // fermo e senza scatti: il tiratore finto scatta sempre nell'istante giusto, e con quattro scatti a volte non si
+            // faceva toccare mai. Qui conta se l'orda arriva e morde
+            let inp = Input { mv: Vec2::ZERO, dash: false, ..hand.play(&w, t) };
             let hp = w.players[0].hp;
             w.step(&[inp]);
             t += DT;

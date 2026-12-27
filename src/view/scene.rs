@@ -409,9 +409,9 @@ fn model(z: &Zone) -> Vec<Pole> {
     }
     for (p, turn, _) in &z.yards {
         for i in 0..4 {
-            let off = Quat::from_rotation_y(turn + i as f32 * 1.7) * vec3(0.026, 0.0, 0.0);
-            let tall = 0.03 + 0.016 * ((i * 7 + 3) % 4) as f32;
-            out.push(slab(on(*p, base + tall * 0.5) + off, vec3(0.013, tall * 0.5, 0.011), mat::STEEL));
+            let off = Quat::from_rotation_y(turn + i as f32 * 1.7) * vec3(0.017, 0.0, 0.0);
+            let tall = 0.02 + 0.011 * ((i * 7 + 3) % 4) as f32;
+            out.push(slab(on(*p, base + tall * 0.5) + off, vec3(0.009, tall * 0.5, 0.008), mat::STEEL));
         }
     }
     // dove si cade e da dove si riparte
