@@ -26,6 +26,7 @@ pub struct Finish {
     pub clip_from_world: Mat4,
     pub world_from_clip: Mat4,
     pub cell: Vec4,
+    pub clip_before: Mat4,
 }
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -65,7 +66,7 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<(Transform, Mat4)>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
@@ -77,7 +78,8 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     }
     let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
-    let old = was.replace(*t).unwrap_or(*t);
+    let (old, before) = was.replace((*t, f.clip_from_world)).unwrap_or((*t, f.clip_from_world));
+    f.clip_before = before;
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
     // un salto da 0,6 in su è uno stacco: del fotogramma prima non resta niente di buono
