@@ -250,6 +250,15 @@ pub fn sample(name: &str, seed: u32) -> Option<Grid> {
         "trilite" => trilith(seed),
         "ara" => altar(),
         "cavo" => hollow(),
+        "silo" => silo(seed),
+        "elevatore" => elevator(),
+        "mietitrebbia" => harvester(),
+        "arcate" => arches(seed),
+        "concio" => block(seed),
+        "segheria" => sawmill(),
+        "catasta" => logs(seed),
+        "assi" => planks(),
+        "gru" => crane(),
         _ => return None,
     })
 }

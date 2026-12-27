@@ -87,6 +87,13 @@ impl Smith {
             }
         }
     }
+    /// Piatto da `a` a `b`: mezze misure lungo x e di traverso.
+    pub fn bx_from(&mut self, a: Vec3, b: Vec3, h: Vec2, m: u8) {
+        let y = (b - a).normalize_or(Vec3::Y);
+        let x = (Vec3::X - y * y.x).normalize_or(y.any_orthonormal_vector());
+        let t = Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))));
+        self.within(t, |s| s.bx(Vec3::ZERO, vec3(h.x, a.distance(b) * 0.5, h.y), h.min_element() * 0.3, m));
+    }
     /// Sezione convessa nel piano (u, v) tirata lungo u × v da `from` a `to`; `lean` inclina i due tagli.
     pub fn pull(&mut self, o: Vec3, (u, v): (Vec3, Vec3), shape: &[Vec2], (from, to): (f32, f32), lean: Vec2, m: u8) {
         let w = u.cross(v);
