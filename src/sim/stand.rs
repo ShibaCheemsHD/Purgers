@@ -148,7 +148,6 @@ impl World {
         }
         self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
         self.sync_shape(w);
-        self.wake(at);
         let prop = &mut self.props[w];
         prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);
     }
@@ -159,6 +158,16 @@ impl World {
         let g = &mut prop.body.grid;
         let lost = g.lost();
         let Some(c) = prop.collider else { return };
+        // si sveglia chi ci stava appoggiato, e nessun altro: un albero che brucia cambia forma di continuo, e svegliando
+        // tutto ciò che ha intorno il mucchio ai suoi piedi non dormiva mai
+        if !lost.is_empty() {
+            let pairs = self.phys.narrow_phase.contact_pairs_with(c).filter(|p| p.has_any_active_contact());
+            let on = pairs.map(|p| if p.collider1 == c { p.collider2 } else { p.collider1 });
+            let on: Vec<_> = on.filter_map(|c| self.phys.colliders.get(c)?.parent()).collect();
+            for b in on {
+                self.phys.bodies[b].wake_up(true);
+            }
+        }
         if !lost.is_empty() && self.phys.colliders[c].shape().as_voxels().is_none() {
             match super::crash::planted(g) {
                 Some(s) => self.phys.colliders[c].set_shape(s),

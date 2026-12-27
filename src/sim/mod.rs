@@ -111,6 +111,12 @@ const FADE: [f32; 2] = [1.8, 9.0];
 /// La carne resta di più, se no il mucchio sparisce mentre si forma.
 const FADE_GORE: [f32; 2] = [14.0, 40.0];
 
+/// Dopo quanti secondi un pezzo che pesa meno di questi chili dorme anche se si muove ancora un poco.
+const CALM: f32 = 3.0;
+const TWIG: f32 = 400.0;
+/// E dopo quanti secondi vale per tutti, con più prudenza.
+const OLD: f32 = 8.0;
+
 fn min_cells(size: f32, kind: Break) -> usize {
     let vol = match kind {
         Break::Shatter => 0.0008,
@@ -1287,15 +1293,34 @@ impl World {
         }
     }
 
+    /// Quanto sta sotto terra il mezzo della parte più bassa di un pezzo sciolto.
+    fn buried(&self, c: &rapier3d::prelude::Collider) -> f32 {
+        let Some(parts) = c.shape().as_compound() else { return 0.0 };
+        let deep = |p: Vec3| {
+            let p = c.position().transform_point(p);
+            self.soil.at(p) - p.y
+        };
+        let part = |(at, s): &(Pose, rapier3d::prelude::SharedShape)| match s.as_capsule() {
+            Some(c) => deep(at.transform_point(c.segment.a)).max(deep(at.transform_point(c.segment.b))),
+            None => deep(at.translation),
+        };
+        parts.shapes().iter().map(part).fold(0.0, f32::max)
+    }
+
     fn settle_chunks(&mut self, out: &mut Out) {
-        // uno scoppio forte può cacciare un pezzo sotto il terreno: lo riporto su
+        // uno scoppio forte può cacciare un pezzo sotto il terreno: lo riporto su. Il terreno è una pelle senza spessore, e a
+        // chi ci cade dentro in fretta con mezzo corpo non dà più appoggio: restava piantato a tremare, e scuoteva i vicini
         for c in &self.chunks {
-            let b = &mut self.phys.bodies[c.rb];
+            let b = &self.phys.bodies[c.rb];
             let p = b.center_of_mass();
-            let y = self.soil.at(p);
-            if p.y < y - 0.15 {
-                let at = b.translation() + Vec3::Y * (y + 0.15 - p.y);
-                b.set_translation(at, true);
+            let mut deep = self.soil.at(p) - p.y;
+            if c.tips.is_empty() && !b.is_sleeping() && turn(c.body.id, self.tick) {
+                let low = b.colliders().iter().map(|c| self.buried(&self.phys.colliders[*c])).fold(0.0, f32::max);
+                deep = deep.max(low.min(0.6));
+            }
+            if deep > 0.15 {
+                let b = &mut self.phys.bodies[c.rb];
+                b.set_translation(b.translation() + Vec3::Y * (deep + 0.15), true);
                 b.set_linvel(b.linvel() * vec3(0.5, 0.0, 0.5), true);
             }
         }
@@ -1304,6 +1329,13 @@ impl World {
             let b = &self.phys.bodies[c.rb];
             c.body.pose = *b.position();
             c.age += DT;
+            // un ramo tondo su un prato piano rotola pian piano per sempre, e basta lui a tenere sveglio il mucchio che
+            // tocca: dopo un po' anche così è fermo. Il motore guarda la punta più veloce, e lascia passare il doppio
+            let calm = if c.age > CALM && b.mass() < TWIG { 0.9 } else if c.age > OLD { 0.6 } else { 0.0 };
+            if c.tips.is_empty() && b.activation().normalized_linear_threshold < calm {
+                self.phys.bodies[c.rb].activation_mut().normalized_linear_threshold = calm;
+            }
+            let b = &self.phys.bodies[c.rb];
             let v = b.linvel();
             // appena frenato e non ancora arrivato: la botta è rimandata, non sparita
             if let Some((full, slow, since)) = c.held {
