@@ -18,6 +18,8 @@ fn check(w: &World) {
         // e una gola ha il pozzo sotto terra: lì aspetta il bolo, e lì resta ciò che avanza di una morta
         let rising = rising
             || w.nests.iter().flat_map(|n| &n.throats).any(|t| t.prop == b.id || t.bodies().any(|q| q.id == b.id));
+        // la Mano e la Stella entrano nel terreno apposta: dove il fondo è ripido un dito finisce dentro la parete
+        let rising = rising || w.hands.iter().flat_map(|h| &h.bodies).chain(w.stars.iter().map(|s| &s.body)).any(|q| q.id == b.id);
         // un Rigattiere addossato alla parete di un nido ci affonda una spalla: conta dove posa i piedi
         let leaning = w.hoard.iter().any(|h| h.pos.y > w.soil.at(h.pos) - 1.0 && h.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
