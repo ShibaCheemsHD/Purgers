@@ -231,7 +231,7 @@ pub fn suited(g: &Grid) -> Option<(Kind, u32)> {
     if crate::sim::model::real() == 0 {
         return None;
     }
-    Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k) || matches!(k, Kind::Named(n) if super::works::has(n)))
+    Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k) || super::works::name(*k).is_some())
 }
 fn dress(g: &Grid, who: (Kind, u32)) -> Arc<Dress> {
     let lock = || HANGER.lock().unwrap_or_else(|e| e.into_inner());
@@ -259,9 +259,9 @@ fn make((kind, s): (Kind, u32), less: usize) -> Vec<(Mesh, f32)> {
             let gone: Option<&dyn Fn(Vec3) -> f32> = if kind.fallen(Vec3::ZERO).is_some() { Some(&gone) } else { None };
             real::ruin(Plan(wide, deep, floors), seed, paint, less, gone)
         }
-        None => match kind {
-            Kind::Named(n) => vec![(super::works::make(n, s, less), 0.0)],
-            _ => vec![(super::trees::tree(kind, s, less), 0.0)],
+        None => match super::works::name(kind) {
+            Some(n) => vec![(super::works::make(n, s, less), 0.0)],
+            None => vec![(super::trees::tree(kind, s, less), 0.0)],
         },
     }
 }
@@ -286,7 +286,7 @@ impl Dress {
         near.sort_by_key(|o| o.length_squared());
         near.retain(|o| o.length_squared() <= 11);
         // costruito da mani d'uomo, non cresciuto
-        let home = who.0.home().is_some() || matches!(who.0, Kind::Named(_));
+        let home = who.0.home().is_some() || super::works::name(who.0).is_some();
         // il pezzo di una casa deve stare quasi a contatto, o resterebbe sospeso dove il tetto è già crollato
         let reach = near.iter().take_while(|o| o.length_squared() <= if who.0.home().is_some() { 4 } else { 11 }).count();
         let mut worn = vec![false; (span.x * span.y * span.z) as usize];
@@ -405,7 +405,7 @@ impl Dress {
     /// La superficie scavata in `p` è nascosta dalla veste?
     fn hides(&self, form: &Form, p: Vec3, n: Vec3, m: u8) -> bool {
         // la massa delle foglie non si vede mai: ci sono quelle vere
-        let built = matches!(self.kind, Kind::House(_) | Kind::Farm) || matches!(self.kind, Kind::Named(n) if n != "cavo");
+        let built = matches!(self.kind, Kind::House(_) | Kind::Farm) || super::works::name(self.kind).is_some_and(|n| n != "cavo");
         if !built && (53..=55).contains(&m) {
             return true;
         }
@@ -462,7 +462,7 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let (p, m) = (r.mid(t), id(r.col[t[0] as usize][0]));
                 let broken = d.deep(form, p);
                 // le strutture dei luoghi sono vestite tutte: dove nessuno ha rotto niente, sotto non c'è niente da vedere
-                if !home && broken && (d.crumbs(g, p) || matches!(who.0, Kind::Named(n) if n != "cavo") && d.quiet(g, p)) {
+                if !home && broken && (d.crumbs(g, p) || super::works::name(who.0).is_some_and(|n| n != "cavo") && d.quiet(g, p)) {
                     continue;
                 }
                 // la rottura con cui la casa è nata è fatta di pietre e assi intere, finché nessuno la tocca

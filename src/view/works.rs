@@ -1,21 +1,38 @@
 //! Le strutture dei luoghi (`sim/places.rs`) fatte pezzo per pezzo, come le case di `real.rs`: stesse misure, assi, pietre
 //! e lamiere vere. Sono la veste di `dress.rs`: a rompersi sono i cubetti sotto.
 mod aqueduct;
+mod church;
 mod farm;
 mod graves;
 mod hollow;
 mod market;
 mod stones;
 mod timber;
+mod village;
 
 use super::real::{Dice, FAR, Work, bent, reveals, window};
 use super::smith::Smith;
+use crate::sim::flora::Kind;
 use crate::sim::soil::lump;
 use crate::sim::voxel::mat;
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
-pub fn has(name: &str) -> bool {
+/// Il nome di ciò che si veste qui, tra i luoghi e le cose dei borghi.
+pub fn name(k: Kind) -> Option<&'static str> {
+    Some(match k {
+        Kind::Named(n) if has(n) => n,
+        Kind::Church => "chiesa",
+        Kind::Belfry => "campanile",
+        Kind::Barn => "fienile",
+        Kind::Fountain => "fontana",
+        Kind::Well => "pozzo",
+        Kind::Stall => "bancarella",
+        Kind::Bale => "balla",
+        _ => return None,
+    })
+}
+fn has(name: &str) -> bool {
     matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
@@ -40,6 +57,13 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "catasta" => timber::logs(seed, less),
         "assi" => timber::planks(less),
         "gru" => timber::crane(less),
+        "chiesa" => church::church(less),
+        "campanile" => church::belfry(less),
+        "fienile" => church::barn(less),
+        "fontana" => village::fountain(less),
+        "pozzo" => village::well(less),
+        "bancarella" => village::stall(seed, less),
+        "balla" => village::bale(less),
         _ => unreachable!("{name}"),
     }
 }

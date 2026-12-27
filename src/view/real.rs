@@ -13,6 +13,8 @@ pub const LEAFY: u8 = 200;
 pub const RUBBLE: u8 = 201;
 /// Corteccia: creste e spacchi lungo il ramo.
 pub const BARK: u8 = 202;
+/// La stessa corteccia a placche tre volte più grandi, per i tronchi larghi metri.
+pub const OLD: u8 = 203;
 
 pub struct Dice(pub u32, pub i32);
 impl Dice {
@@ -579,7 +581,7 @@ fn entry(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
 }
 
 /// Un coppo: mezza canna di terracotta, più stretta in basso, col suo spessore in testa. `t` ha y verso il colmo e z in fuori.
-fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], under: bool) {
+pub(super) fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], under: bool) {
     let n = [5, 4, 3, 3, 2, 2][w.less];
     let s = if under { -1.0 } else { 1.0 };
     let at = |i: usize, y: f32, r: f32| {

@@ -749,7 +749,7 @@ fn church() -> Grid {
         let q = vec2(p.x, p.z + hz);
         let apse = both(both((q.length() - 1.6).abs() - 0.35, p.z + hz), both(p.y - 5.0, -1.0 - p.y));
         // lesene
-        let rib = both(both((p.z - k - 2.0).abs() - 0.35, (p.x.abs() - hx - 0.1).abs() - 0.28), both(p.y - 7.4, -1.0 - p.y));
+        let rib = both(both((p.z - k - 2.0).abs() - 0.35, (p.x.abs() - hx - 0.1).abs() - 0.28), both(p.y - 7.4, if p.z < -4.0 { 3.0 } else { -1.0 } - p.y));
         let bare = lump(vec2(p.x + p.z, p.y) * 0.5, 12) * 0.7 + lump(vec2(p.x - p.z, p.y) * 1.8, 13) * 0.3;
         let skin = if p.y < 0.9 + bare || bare > 0.68 || rose < 1.75 && p.z > hz - 1.0 { mat::STONE } else { mat::PLASTER_C };
         let mut o = (skin, wall.min(apse));
