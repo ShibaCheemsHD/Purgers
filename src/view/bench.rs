@@ -2,7 +2,7 @@
 //! `deck::CARDS`.
 use super::flow::Act;
 use super::sheet::Leaf;
-use super::ui::{self, BONE, COAL, COLD, GRACE, LAMP, Panel, RUST, SOOT, column, free, middle, row};
+use super::ui::{self, BONE, COAL, COLD, GRACE, LAMP, Panel, RUST, SOOT, free, middle};
 use crate::sim::deck::{CARDS, Card, SEATS, Sort};
 use bevy::prelude::*;
 
@@ -14,12 +14,8 @@ fn spot(x: f32, y: f32, w: f32, h: f32) -> Node {
     free(|n| (n.left, n.top, n.width, n.height) = (px(x), px(y), px(w), px(h)))
 }
 fn figure(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &Card, size: f32, ink: Color, force: Color) {
-    if ui::engraved(c.wonder).is_some() {
-        let skin = l.skin(Panel::figure(c.wonder, ink, force));
-        p.spawn((skin, Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }));
-    } else {
-        p.spawn(l.kit.icon(ui::Sign::icon(&c.wonder), size, ink));
-    }
+    let skin = l.skin(Panel::figure(c.wonder, ink, force));
+    p.spawn((skin, Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }));
 }
 /// Una targa di cuoio appesa in un punto preciso.
 fn hide(l: &mut Leaf, p: &mut ChildSpawnerCommands, at: Node) {
@@ -45,8 +41,8 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         p.spawn(spot(38.0, 36.0, 900.0, 108.0)).with_children(|p| l.sash(p, "MIRACOLI", 56.0, 460.0));
         p.spawn(Node { row_gap: px(2), flex_direction: FlexDirection::Column, ..spot(38.0, 158.0, 560.0, 60.0) })
             .with_children(|p| {
-                p.spawn((l.kit.say("Ne porti quattro, di qualunque tipo.", 25.0, BONE), ui::shade()));
-                let say = format!("{} ti fa entrare nel lancio: scegli con 1-4 o la rotella, poi clicca.", halo(l));
+                l.hint(p, 26.0, BONE);
+                let say = format!("Ne porti quattro. In zona: {}, scegli con 1-4 o la rotella, e clicca.", halo(l));
                 p.spawn((l.kit.say(say, 20.0, COLD), ui::shade()));
             });
         let (cx, cy, r) = (1085.0, 900.0, 858.0);
@@ -73,24 +69,30 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             p.spawn(at).with_children(|p| l.key(p, ui::trigger(k), 30.0));
         }
         let (wide, step, top) = (478.0, 503.0, 276.0);
-        for k in 0..Sort::ALL.len() {
-            hide(l, p, spot(58.0 + step * k as f32, top, wide, 566.0));
+        let lots = |sort| CARDS.iter().filter(move |c| c.sort == sort);
+        // tre per fila; se diventano di più, si stringono
+        let rows = |sort| lots(sort).count().div_ceil(3) as f32;
+        let most = Sort::ALL.into_iter().map(rows).fold(1.0, f32::max);
+        let high = (492.0 / most - 8.0).min(156.0);
+        for (k, sort) in Sort::ALL.into_iter().enumerate() {
+            hide(l, p, spot(58.0 + step * k as f32, top, wide, 92.0 + rows(sort) * (high + 8.0)));
         }
         let rod = l.skin(Panel::rod());
         p.spawn((rod, spot(34.0, top - 22.0, 1532.0, 42.0)));
         for (k, sort) in Sort::ALL.into_iter().enumerate() {
+            let x = 58.0 + step * k as f32;
+            let at = Node { justify_content: JustifyContent::Center, ..spot(x, top + 24.0, wide, 40.0) };
+            p.spawn(at).with_children(|p| l.head(p, sort.name(), 30.0, BONE));
             let at = Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(6),
-                ..spot(58.0 + step * k as f32, top + 28.0, wide, 520.0)
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                align_content: AlignContent::FlexStart,
+                column_gap: px(8),
+                row_gap: px(8),
+                ..spot(x + 20.0, top + 66.0, wide - 40.0, 500.0)
             };
             p.spawn(at).with_children(|p| {
-                l.head(p, sort.name(), 32.0, BONE);
-                let mine: Vec<_> = CARDS.iter().filter(|c| c.sort == sort).collect();
-                // se diventano di più, si stringono
-                let high = (446.0 / mine.len() as f32 - 6.0).min(146.0);
-                for c in mine {
+                for c in lots(sort) {
                     sign(l, p, c, high, deck.seat(c.wonder));
                 }
             });
@@ -107,37 +109,26 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 fn halo(l: &Leaf) -> &'static str {
     l.opts.say(super::opts::Do::Halo)
 }
-/// Un cartello dell'elenco: la figura, il nome, che cosa fa in una riga, e il tasto se è montato.
+/// Un cartello dell'elenco: la figura, il nome, e il tasto se è montato. Che cosa fa lo dice la riga in alto.
 fn sign(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &'static Card, high: f32, seat: Option<usize>) {
     let node = Node {
-        width: px(420),
-        height: px(high),
-        padding: UiRect::new(px(14), px(18), px(0), px(0)),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(4),
+        padding: UiRect::bottom(px(4)),
         flex_shrink: 0.0,
-        ..row(14.0)
+        ..middle(132.0, high)
     };
     l.hot(p, Act::Card(c.wonder), node, 1.0, 0.0, |l, p, k| {
-        figure(l, p, c, high - 34.0, COAL, RUST);
-        p.spawn(Node { flex_grow: 1.0, flex_basis: px(0), ..column(3.0) }).with_children(|p| {
-            p.spawn(Node { justify_content: JustifyContent::SpaceBetween, height: px(30), ..row(4.0) }).with_children(
-                |p| {
-                    l.hot_head(p, k, c.name, 23.0, COAL);
-                },
-            );
-            l.hot_say(p, k, c.brief, 20.0, SOOT);
-            if let Some(s) = seat {
-                let skin = l.skin(Panel::sash());
-                let node = Node {
-                    height: px(31),
-                    align_self: AlignSelf::Start,
-                    align_items: AlignItems::Center,
-                    margin: UiRect::top(px(3)),
-                    padding: UiRect::new(px(12), px(26), px(0), px(1)),
-                    ..default()
-                };
-                p.spawn((skin, node)).with_child(l.kit.head(ui::trigger(s), 17.0, COAL));
-            }
-        });
+        figure(l, p, c, high - 52.0, COAL, RUST);
+        l.hot_head(p, k, c.name, 16.0, COAL);
+        if let Some(s) = seat {
+            let skin = l.skin(Panel::sash());
+            let at = free(|n| {
+                (n.left, n.top, n.height) = (px(-5), px(8), px(30));
+                (n.align_items, n.padding) = (AlignItems::Center, UiRect::new(px(13), px(22), px(0), px(1)));
+            });
+            p.spawn((skin, at)).with_child(l.kit.head(ui::trigger(s), 17.0, COAL));
+        }
     });
 }
 /// La pagina di un miracolo: a sinistra la figura dentro l'aureola e i quattro posti, a destra che cosa fa, quanto

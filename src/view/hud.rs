@@ -62,7 +62,6 @@ pub enum Tag {
     Grace,
     /// I quattro posti: la sede, il segno, i secondi che mancano.
     Seat(usize),
-    SeatIcon(usize),
     /// La figura del miracolo, che col mazzo prende il posto del segno: lo stesso accanto al mirino e sulla mappa.
     SeatFigure(usize),
     SeatWait(usize),
@@ -135,7 +134,6 @@ pub enum Tag {
     MapDot(usize),
     MapRound(usize),
     MapRoundWhat(usize),
-    MapRoundIcon(usize),
     MapFigure(usize),
 }
 /// Dove sta ogni nodo.
@@ -190,15 +188,11 @@ impl Canvas<'_, '_> {
             alter(&mut self.panels, &h.0, f);
         }
     }
-    /// Un miracolo: la sua figura se è già incisa, altrimenti il segno.
-    fn figure(&mut self, icon: Tag, t: Tag, w: Wonder, c: Color) {
-        let col = ui::engraved(w);
-        self.keep(icon, col.is_none());
-        self.keep(t, col.is_some());
-        let Some(col) = col else { return self.icon(icon, w.icon(), c) };
+    /// Un miracolo: la sua figura.
+    fn figure(&mut self, t: Tag, w: Wonder, c: Color) {
         self.skin(t, |s| {
             let l = c.to_linear();
-            (s.base, s.dial.y) = (vec4(l.red, l.green, l.blue, l.alpha), col as f32);
+            (s.base, s.dial.y) = (vec4(l.red, l.green, l.blue, l.alpha), w as u8 as f32);
         });
     }
     fn icon(&mut self, t: Tag, i: Icon, c: Color) {
@@ -452,7 +446,6 @@ fn halo(b: &mut Build, p: &mut ChildSpawnerCommands) {
         let skin = b.skin(Panel::socket());
         let at = (skin, around(SEATS, a, 0.0, 108.0, 108.0), UiTransform::IDENTITY);
         b.group(p, Some(Tag::Seat(k)), at, |b, p| {
-            b.icon(p, Tag::SeatIcon(k), Icon::Pillar, 54.0, BONE);
             b.figure(p, Tag::SeatFigure(k), 62.0, GRACE);
             b.group(p, None, Node { position_type: PositionType::Absolute, ..middle(108.0, 108.0) }, |b, p| {
                 b.head(p, Tag::SeatWait(k), 34.0, BONE)
@@ -660,7 +653,6 @@ fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
                 b.head(p, Tag::MapTitle, 34.0, BONE);
                 for k in 0..DECK {
                     b.group(p, None, Node { align_items: AlignItems::Start, ..row(12.0) }, |b, p| {
-                        b.icon(p, Tag::MapRoundIcon(k), Icon::Fire, 44.0, BONE);
                         b.figure(p, Tag::MapFigure(k), 58.0, LAMP);
                         b.group(p, None, Node { width: px(340), ..column(0.0) }, |b, p| {
                             b.head(p, Tag::MapRound(k), 21.0, BONE);
@@ -1093,7 +1085,7 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
         };
         let tone = if refused { ALARM } else { tone };
         let w = h.deck.0[k];
-        c.figure(Tag::SeatIcon(k), Tag::SeatFigure(k), w, tone);
+        c.figure(Tag::SeatFigure(k), w, tone);
         c.say(Tag::SeatWait(k), if wait > 0.0 { format!("{:.0}", wait.ceil()) } else { String::new() }, BONE);
         // nel lancio quello scelto esce dall'arco, gli altri si fanno da parte
         let (size, up) = match () {
@@ -1598,7 +1590,7 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
     for k in 0..DECK {
         let w = p.halo.deck.0[k];
         let q = w.card();
-        c.figure(Tag::MapRoundIcon(k), Tag::MapFigure(k), w, BONE);
+        c.figure(Tag::MapFigure(k), w, BONE);
         c.say(Tag::MapRound(k), q.name, BONE);
         c.say(Tag::MapRoundWhat(k), format!("{}. Consumo {:.0}, ricarica {:.0} s", q.brief, q.cost, q.wait), COLD);
     }

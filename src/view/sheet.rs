@@ -221,9 +221,13 @@ pub fn draw(
     }
 }
 
-/// Cosa fa la voce scelta, scritto sotto l'elenco.
+/// Cosa fa la voce scelta.
 fn explain(act: Option<&Act>) -> &'static str {
-    if let Some(Act::Turn(k)) = act { LIST[*k].what } else { "" }
+    match act {
+        Some(Act::Turn(k)) => LIST[*k].what,
+        Some(Act::Card(w)) => w.card().brief,
+        _ => "",
+    }
 }
 
 fn clock(t: f32) -> String {

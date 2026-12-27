@@ -4,8 +4,6 @@
 //! stola arancio = ciò che conta adesso, cuoio = il fondo, ottone e fuoco = ciò che si consuma.
 use super::icons::{self, Icon, Ink};
 use crate::sim::deck::{Print, Wonder};
-use crate::sim::miracle::{Element, Piece, Plague};
-use crate::sim::deck::Make;
 use crate::sim::nest::Kind;
 use crate::sim::Arm;
 use bevy::asset::{RenderAssetUsages, uuid_handle};
@@ -125,7 +123,7 @@ impl Panel {
     }
     /// La figura di un miracolo: la sagoma color `ink`, la forza che agisce color `force`.
     pub fn figure(w: Wonder, ink: Color, force: Color) -> Panel {
-        Panel::of(Form::Figure, ink, 1.0, force).level(engraved(w).unwrap_or(0) as f32)
+        Panel::of(Form::Figure, ink, 1.0, force).level(w as u8 as f32)
     }
     /// Il segno che un miracolo lascia, visto dall'alto e in scala.
     pub fn print(p: Print) -> Panel {
@@ -211,7 +209,7 @@ impl FromWorld for Kit {
             let (data, n) = icons::printed(i, how, (&wood, wide));
             images.add(shrinking(data, n))
         };
-        let icons = icons::every().map(|i| [Ink::Rimmed, Ink::Bare, Ink::Shaded].map(|h| print(i, h))).collect();
+        let icons = (0..Icon::COUNT).map(|i| [Ink::Rimmed, Ink::Bare, Ink::Shaded].map(|h| print(i, h))).collect();
         Kit { head, body, icons }
     }
 }
@@ -313,70 +311,6 @@ impl Kit {
 
 pub trait Sign {
     fn icon(&self) -> Icon;
-}
-impl Sign for Element {
-    fn icon(&self) -> Icon {
-        match self {
-            Element::Bolt => Icon::Bolt,
-            Element::Salt => Icon::Salt,
-            Element::Fire => Icon::Fire,
-            Element::Water => Icon::Water,
-            Element::Wind => Icon::Wind,
-            Element::Rock => Icon::Rock,
-            Element::Acid => Icon::Acid,
-            Element::Light => Icon::Light,
-        }
-    }
-}
-impl Sign for Piece {
-    fn icon(&self) -> Icon {
-        match self {
-            Piece::Pillar => Icon::Pillar,
-            Piece::Ray => Icon::Ray,
-            Piece::Rubble => Icon::Rubble,
-            Piece::Wire => Icon::Wire,
-            Piece::Spill => Icon::Spill,
-            Piece::Wall => Icon::Wall,
-            Piece::Circle => Icon::Circle,
-            Piece::Shield => Icon::Shield,
-            Piece::Dive => Icon::Dive,
-            Piece::Rush => Icon::Rush,
-            Piece::Swap => Icon::Swap,
-        }
-    }
-}
-impl Sign for Plague {
-    fn icon(&self) -> Icon {
-        match self {
-            Plague::Locusts => Icon::Locusts,
-            Plague::Tares => Icon::Tares,
-            Plague::Stigmata => Icon::Stigmata,
-            Plague::Crows => Icon::Crows,
-            Plague::Blood => Icon::Blood,
-        }
-    }
-}
-impl Sign for Wonder {
-    fn icon(&self) -> Icon {
-        match self.card().make {
-            Make::Cast(p, _) => p.icon(),
-            Make::Curse(p) => p.icon(),
-            Make::Dive => Icon::Dive,
-            // questi hanno la loro figura: vedi `engraved`
-            Make::Hand | Make::Star | Make::Lazarus | Make::Organ | Make::Chariot => Icon::Empty,
-        }
-    }
-}
-/// La colonna della figura in `segni.png`, per i miracoli che ce l'hanno.
-pub fn engraved(w: Wonder) -> Option<u8> {
-    Some(match w {
-        Wonder::Hand => 0,
-        Wonder::Star => 1,
-        Wonder::Lazarus => 5,
-        Wonder::Organ => 6,
-        Wonder::Chariot => 7,
-        _ => return None,
-    })
 }
 impl Sign for Kind {
     fn icon(&self) -> Icon {
