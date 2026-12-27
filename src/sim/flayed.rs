@@ -9,6 +9,7 @@
 use super::climb::{self, Grip, Hold};
 use super::gait::{self, Ache, Step, dice, drift};
 use super::mind::{Mind, Mood, Order};
+use super::skinned;
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe, Way};
@@ -304,10 +305,24 @@ fn shapes() -> &'static [Grid; 6] {
             (vec3(-0.12, -1.28, -0.12), vec3(0.36, 0.12, 0.12), |p| blade(p, limb(0).low / SIZE)),
             (vec3(-0.12, -0.96, -0.12), vec3(0.20, 0.12, 0.12), |p| spike(p, limb(2).low / SIZE)),
         ];
+        let real: [fn(Vec3) -> (u8, f32); 6] = [
+            skinned::body,
+            skinned::jaw,
+            |p| skinned::upper(p, limb(0).up / SIZE, 0.105),
+            |p| skinned::upper(p, limb(2).up / SIZE, 0.082),
+            |p| skinned::blade(p, limb(0).low / SIZE),
+            |p| skinned::spike(p, limb(2).low / SIZE),
+        ];
+        // il campione realista si scolpisce due volte più fitto: è da guardare, non ancora da giocare
+        let (jobs, fine) = if model::real() > 0 {
+            (std::array::from_fn(|k| (jobs[k].0, jobs[k].1, real[k])), VOX * 0.5)
+        } else {
+            (jobs, VOX)
+        };
         std::thread::scope(|s| {
             jobs.map(|(lo, hi, f)| {
                 s.spawn(move || {
-                    Grid::sculpt(lo * SIZE, hi * SIZE, VOX, |p| {
+                    Grid::sculpt(lo * SIZE, hi * SIZE, fine, |p| {
                         let (m, d) = f(p / SIZE);
                         (m, d * SIZE)
                     })

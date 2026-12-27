@@ -1140,7 +1140,8 @@ impl World {
         f: impl Fn(Vec3) -> f32,
         out: &mut Out,
     ) -> Swept {
-        self.cut_grass(at, r, dir, force.max(1.5), |_| true, out);
+        // si falcia solo dove passa davvero la lama: `f` è la sua forma
+        self.cut_grass(at, r, dir, force.max(1.5), |p| f(Vec3::new(p.x, at.y, p.y)) > 0.0, out);
         let mut got = Swept::default();
         for n in self.nests.iter_mut().filter(|n| flat(n.at - at).length() < n.reach + 4.0 + r) {
             let mut one = n.filth.change(at, r, |p| -f(p).max(0.0));

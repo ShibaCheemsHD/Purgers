@@ -24,12 +24,14 @@ mod hand;
 mod miracle;
 mod motion;
 mod meadow;
+mod wake;
 mod nest;
 mod opts;
 mod otre;
 mod pace;
 mod plow;
 pub mod prova;
+mod real;
 mod rite;
 mod scene;
 mod sheet;
@@ -122,6 +124,8 @@ struct Part {
     /// Chi fa ombra al suo posto: una versione più semplice, che la telecamera non vede.
     shade: Option<Entity>,
     coat: Coat,
+    /// È abbastanza vicino da avere il tratto?
+    inked: bool,
     /// Quale versione si vede: da lontano una più leggera.
     level: usize,
     /// Il centro del pezzo quando è stata messa al suo posto.
@@ -133,13 +137,20 @@ impl Part {
         (self.level < if small { 4 } else { thin::LESS }).then(|| self.coat.at((self.level + if small { 1 } else { 2 }).min(thin::LESS)))
     }
     /// Mette alle entità la versione scelta.
-    fn wear(&self, cmd: &mut Commands, small: bool) {
-        cmd.entity(self.e).insert(Mesh3d(self.coat.at(self.level)));
-        if let Some(e) = self.shade {
-            match self.dark(small) {
-                Some(m) => cmd.entity(e).insert(Mesh3d(m)),
-                None => cmd.entity(e).remove::<Mesh3d>(),
-            };
+    fn wear(&mut self, cmd: &mut Commands, small: bool, glass: bool, root: Entity, dark: &Handle<StandardMaterial>) {
+        cmd.entity(self.e).insert((Mesh3d(self.coat.at(self.level)), style::Stroke(self.inked)));
+        // chi non fa ombra non ha nemmeno l'oggetto che la farebbe
+        match (self.dark(small).filter(|_| !glass), self.shade) {
+            (Some(m), Some(e)) => _ = cmd.entity(e).insert(Mesh3d(m)),
+            (Some(m), None) => {
+                let look = (Mesh3d(m), MeshMaterial3d(dark.clone()), RenderLayers::layer(SHADES));
+                self.shade = Some(cmd.spawn((Transform::from_translation(-self.home), look, ChildOf(root))).id());
+            }
+            (None, Some(e)) => {
+                cmd.entity(e).despawn();
+                self.shade = None;
+            }
+            (None, None) => {}
         }
     }
 }
@@ -248,6 +259,7 @@ impl Plugin for ViewPlugin {
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
+        .init_resource::<scene::Rocks>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
@@ -275,7 +287,7 @@ impl Plugin for ViewPlugin {
             dirt: None,
         })
         .insert_resource(Flow::new(prova::running(), prova::old()))
-        .insert_resource(if prova::running() { Opts::default() } else { Opts::load() })
+        .insert_resource(if prova::running() { Opts::tried() } else { Opts::load() })
         .insert_resource(Look {
             yaw: 0.0,
             pitch: 0.0,
@@ -333,19 +345,19 @@ impl Plugin for ViewPlugin {
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_plugins((pace::plugin, day::plugin))
+        .add_plugins((pace::plugin, day::plugin, wake::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
             Update,
             (
-                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, style::wear, tier::ways, scene::dress, scene::mini).chain(),
+                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
                 plunge,
                 (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
-                (hulk::update, rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (hulk::update, rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
@@ -722,7 +734,8 @@ pub fn between(near: f32, far: f32) -> VisibilityRange {
 }
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
-fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize) -> usize {
+/// E se è abbastanza vicino da avere il tratto.
+fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize, foe: bool) -> (usize, bool) {
     let (n, side) = ((b.grid.dims + mesh::BLOCK - 1) / mesh::BLOCK, mesh::BLOCK as f32 * b.grid.size);
     let k = k as i32;
     let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
@@ -730,7 +743,7 @@ fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: 
     let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
     // alberi e case hanno cubetti grossi e forme larghe: reggono prima le versioni leggere
     let broad = (b.grid.size / 0.13).clamp(1.0, 1.6);
-    thin::level(now, b.grid.size, d * zoom / big * broad)
+    (thin::level(now, b.grid.size, d * zoom / big * broad), d < if foe { style::REACH_FOE } else { style::REACH } + 1.0)
 }
 
 /// Allinea le entità ai pezzi della simulazione e ricostruisce solo le mesh cambiate.
@@ -774,8 +787,14 @@ fn sync(
     let foes = view.sim.beasts().count();
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
-        let mut t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
-            .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha));
+        // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
+        // fotogramma mille strutture sembrerebbero in moto
+        let mut t = if b.prev == b.pose {
+            Transform::from_translation(b.pose.translation).with_rotation(b.pose.rotation)
+        } else {
+            Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha))
+                .with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
+        };
         // un gigante si muove nella sua misura: qui torna grande
         let big = b.lens.map_or(1.0, |l| l.0);
         if let Some((k, base)) = b.lens {
@@ -812,10 +831,10 @@ fn sync(
                 s.judged = (eye, mid, zoom);
                 let small = thin::small(b.grid.size);
                 for (key, p) in &mut s.parts {
-                    let level = near(b, &t, big, key.0, eye, zoom, p.level);
-                    if level != p.level {
-                        p.level = level;
-                        p.wear(&mut cmd, small);
+                    let (level, inked) = near(b, &t, big, key.0, eye, zoom, p.level, s.foe);
+                    if (level, inked) != (p.level, p.inked) {
+                        (p.level, p.inked) = (level, inked);
+                        p.wear(&mut cmd, small, key.1, s.root, &mats.3);
                     }
                 }
             }
@@ -827,6 +846,7 @@ fn sync(
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
+    let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
     for f in fresh {
         let key = (f.block, f.glass);
         let coat = match (f.mesh, f.twin) {
@@ -847,7 +867,7 @@ fn sync(
         match (coat, s.parts.get_mut(&key)) {
             (Some(m), Some(p)) => {
                 p.coat = m;
-                p.wear(&mut cmd, small);
+                p.wear(&mut cmd, small, f.glass, s.root, &mats.3);
                 // chi cambia taglia può avere il centro altrove
                 if p.home != home {
                     p.home = home;
@@ -860,10 +880,6 @@ fn sync(
                 let at = Transform::from_translation(-home);
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
                 let e = cmd.spawn((at, MeshTag::new(s.foe as u32), NotShadowCaster, ChildOf(s.root))).id();
-                let shade = (!f.glass).then(|| {
-                    let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(SHADES));
-                    cmd.spawn((at, look, ChildOf(s.root))).id()
-                });
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {
@@ -871,8 +887,13 @@ fn sync(
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;
-                let p = Part { e, shade, coat, level: 0, home };
-                p.wear(&mut cmd, small);
+                let mut p = Part { e, shade: None, coat, inked: true, level: 0, home };
+                if let Some(b) = by.get(&f.id) {
+                    // subito nella versione giusta: nascere pieno per un fotogramma costa più di tutto il resto
+                    let t = Transform::from_translation(b.pose.translation).with_rotation(b.pose.rotation);
+                    (p.level, p.inked) = if b.lens.is_none() { near(b, &t, 1.0, f.block, eye, zoom, 0, s.foe) } else { (0, true) };
+                }
+                p.wear(&mut cmd, small, f.glass, s.root, &mats.3);
                 s.parts.insert(key, p);
             }
             (None, _) => {

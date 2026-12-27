@@ -825,6 +825,10 @@ fn toe(p: Vec3) -> Shape {
 /// Una lama dell'ala: rachide in mezzo, filo dritto, punta tagliata in diagonale, più spessa da un lato così ognuna fa
 /// gradino sulla vicina.
 fn feather(p: Vec3, at: Vec2, dir: Vec2, len: f32, w: f32, thick: f32) -> f32 {
+    // nel campione realista le lame sono penne vere (vedi `real.rs`): qui resta il braccio che le regge
+    if crate::sim::model::real() > 0 {
+        return 9.0;
+    }
     let e = p.xy() - at;
     let (u, v) = (e.dot(dir), e.dot(vec2(-dir.y, dir.x)));
     if u < -0.10 || u > len + 0.10 || v.abs() > w + 0.10 {

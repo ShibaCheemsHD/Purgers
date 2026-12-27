@@ -1363,6 +1363,7 @@ pub fn refresh<'a>(
             (o.grid, o.time) = (Arc::new(g.clone()), time);
         }
         let kinds = if panes { 2 } else { 1 };
+        let b_id = b.id;
         // i gemelli intatti condividono la superficie: un branco intero costa come uno solo
         let twin = g.twin().filter(|_| fresh);
         if twin.is_some_and(|t| !known.insert(t)) {
@@ -1376,6 +1377,13 @@ pub fn refresh<'a>(
                 twin,
                 copy: true,
             }));
+            continue;
+        }
+        if let Some([m, a, b, c, d, e]) = Some(g).filter(|_| fresh && twin.is_some()).and_then(super::real::known) {
+            // il campione realista: tutta la struttura sta nel primo blocco
+            o.wait.fill(false);
+            let less = [a, b, c, d, e].map(|m| Some(pressed(m)));
+            out.push(Fresh { id: b_id, block: 0, glass: false, mesh: Some(pressed(m)), less, twin, copy: false });
             continue;
         }
         for (k, (lo, hi)) in list.into_iter().enumerate() {

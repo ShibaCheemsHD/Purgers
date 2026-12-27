@@ -224,12 +224,12 @@ impl World {
         if got.is_empty() {
             return;
         }
-        let step = (got.len() / 18).max(1);
+        let step = (got.len() / 22).max(1);
         let cells = got.iter().step_by(step).flat_map(|(p, c)| {
             let foot = self.soil.bare_on(vec3(p.x, 0.0, p.y));
-            (0..2).map(move |k| (foot + Vec3::Y * c.tall() * (0.35 + 0.4 * k as f32), c.chaff()))
+            (0..3).map(move |k| (foot + Vec3::Y * c.tall() * (0.3 + 0.3 * k as f32), c.chaff()))
         });
-        out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.05, dir, force });
+        out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.065, dir, force });
     }
 
     /// Passi nell'erba alta, e il fuoco che cammina da solo. Ritorna dove ci sono fiamme.
@@ -239,11 +239,9 @@ impl World {
         }
         let t = self.tick;
         let m = &mut self.meadow;
+        // chi pesa poco le piega soltanto (`view/wake.rs`): se le stendesse, dopo un'orda il campo non nasconderebbe più niente
         let mine = |k: usize| (k as u32 + t).is_multiple_of(8);
-        let feet = self.players.iter().filter(|p| p.grounded).map(|p| (p.pos, 0.35));
-        let feet = feet.chain(self.pack.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 0.6)));
-        let feet = feet.chain(self.fleas.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 0.3)));
-        let feet = feet.chain(self.hoard.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 1.3)));
+        let feet = self.hoard.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 1.3));
         for (p, r) in feet {
             if p.y - self.soil.bare(p) < 0.5 {
                 m.tread(p, r);

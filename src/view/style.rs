@@ -26,6 +26,7 @@ pub struct Finish {
     pub clip_from_world: Mat4,
     pub world_from_clip: Mat4,
     pub cell: Vec4,
+    pub clip_before: Mat4,
 }
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -65,7 +66,7 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 }
 
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<Transform>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<(Transform, Mat4)>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
@@ -75,13 +76,16 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
     if !cam.is_active {
         return;
     }
-    let cell = if tints.0 && style.0 == INKED { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    let real = crate::sim::model::real();
+    let cell = if tints.0 && style.0 == INKED && real < 3 { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
-    let old = was.replace(*t).unwrap_or(*t);
+    let (old, before) = was.replace((*t, f.clip_from_world)).unwrap_or((*t, f.clip_from_world));
+    f.clip_before = before;
     let turn = old.rotation.angle_between(t.rotation) + old.translation.distance(t.translation) / 8.0;
     let run = turn * cam.clip_from_view().y_axis.y * high * 0.5 / cell.max(1.0);
     // un salto da 0,6 in su è uno stacco: del fotogramma prima non resta niente di buono
-    f.cell = vec4(cell, STEPS, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
+    // nel campione realista restano i quadretti ma non i gradini di chiaro
+    f.cell = vec4(cell, if real >= 2 { STEPS * 6.0 } else { STEPS }, ((run - 0.5) / 2.0).clamp(0.0, 1.0), (turn > 0.6) as u8 as f32);
 }
 
 struct Set {
@@ -592,25 +596,37 @@ pub struct Bare;
 pub struct Nib(pub Handle<Ink>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
-const REACH: f32 = 48.0;
+pub const REACH: f32 = 48.0;
 /// Attorno ai nemici arriva più lontano: è ciò che li stacca dallo sfondo.
-const REACH_FOE: f32 = 130.0;
+pub const REACH_FOE: f32 = 130.0;
 
-/// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
-#[allow(clippy::type_complexity)]
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]
 pub struct Rough(pub Mesh3d);
 
+/// Chi può allontanarsi dice qui se il tratto gli serve adesso: oltre `REACH` non si vedrebbe, e tenerlo in vita costa
+/// quanto un oggetto vero.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct Stroke(pub bool);
+
+/// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
+#[allow(clippy::type_complexity)]
 pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>, Option<&MeshTag>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>, Option<&Stroke>, Option<&MeshTag>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Or<(Changed<Mesh3d>, Changed<Stroke>)>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line, rough, tag) in &new {
+    for (e, mesh, line, rough, stroke, tag) in &new {
+        if stroke.is_some_and(|s| !s.0) {
+            if let Some(l) = line {
+                cmd.entity(l.0).despawn();
+                cmd.entity(e).remove::<Line>();
+            }
+            continue;
+        }
         let mesh = rough.map_or(mesh, |r| &r.0);
         if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());
@@ -706,8 +722,20 @@ pub fn wear(
             s.finish.low = vec4(1.0, 1.0, 1.04, 1.06);
             s.finish.high = vec4(1.02, 1.0, 0.96, 1.22);
         }
+        // il campione realista: dal secondo grado la luce sfuma, le trame si vedono e il tratto si assottiglia; al terzo
+        // la luce è quella vera e il tratto non c'è più
+        let real = crate::sim::model::real();
+        s.mood.shade.w = real as f32;
+        if real >= 2 {
+            s.mood.shade.x = 0.0;
+            s.mood.lit = vec4(0.30, 0.0, 0.001, s.mood.lit.w);
+            s.finish.dial = vec4(0.0, 0.22, 0.03, 7.0);
+            s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
+            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.10 } else { 1.0 });
+        }
+        let (dark, light) = [(dark, light), (dark, light), (dark * 0.42, light * 0.42), (0.0, 0.0)][real.min(3)];
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, tints.0 as u8 as f32), dents: m.dents };
+            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

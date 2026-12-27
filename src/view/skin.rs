@@ -72,6 +72,10 @@ pub struct Surface {
     /// Di che cosa è fatto il terreno, casella per casella: solo per le zone.
     #[texture(105)]
     pub paint: Option<Handle<Image>>,
+    /// Dove e quanto le piante sono piegate da chi passa (vedi `wake.rs`).
+    #[texture(106)]
+    #[sampler(107)]
+    pub wake: Handle<Image>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -228,6 +232,7 @@ fn row(m: u8, style: usize) -> Row {
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
     };
     let (c, d) = super::style::tint(m, style).unwrap_or((c, d));
+    let (c, d) = natural(m).filter(|_| style == super::style::INKED && crate::sim::model::real() >= 2).unwrap_or((c, d));
     let hue = match m {
         mat::HEART => vec3(1.0, 0.52, 0.01),
         mat::EYE => vec3(1.0, 0.13, 0.02),
@@ -244,6 +249,33 @@ fn row(m: u8, style: usize) -> Row {
         deep: lin(deep).extend(0.0),
         high: lin(high).extend(0.0),
     }
+}
+/// I colori delle cose vere, per il campione realista: meno accesi, e lo sporco è terra e non inchiostro.
+fn natural(m: u8) -> Option<(u32, u32)> {
+    Some(match m {
+        mat::FLESH => (0x561010, 0x1a0505),
+        mat::MUSCLE | mat::MUSCLE_Z => (0x5e221b, 0x200806),
+        mat::SINEW => (0x84594a, 0x401c16),
+        mat::PLATE | mat::BONE => (0xa89878, 0x46331f),
+        mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),
+        mat::CONCRETE => (0x9c968a, 0x48433a),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => (0x6e5c48, 0x261c14),
+        mat::PLASTER => (0xa8977c, 0x5a4a3a),
+        mat::PLASTER_B => (0xb58a6e, 0x5c4032),
+        mat::PLASTER_C => (0xc9bfa8, 0x6a6050),
+        mat::TILE => (0xa4603f, 0x4c2c20),
+        mat::CRUST => (0x5e463a, 0x241a16),
+        mat::LEAF => (0x62702f, 0x222c14),
+        mat::LEAF_B => (0x475a2a, 0x1a2612),
+        mat::LEAF_C => (0x8c6c36, 0x3a2a18),
+        mat::CAST => (0x46524c, 0x1a1e1a),
+        mat::STEEL => (0x80868a, 0x2a2622),
+        mat::ARMOR => (0xb6b1a2, 0x4a443a),
+        mat::SUIT | mat::PAINT => (0x9c3a1a, 0x30140a),
+        mat::GRASS => (0x6c7440, 0x30361e),
+        GROUND => (0x7a7052, 0x3a3422),
+        _ => return None,
+    })
 }
 /// Dove finisce il colore di una materia nell'ombra e nella luce: cambia tinta, non solo chiarezza.
 fn ramp(m: u8) -> (u32, u32) {
@@ -285,6 +317,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             mood: default(),
             dents: default(),
             paint: None,
+            wake: images.add(super::wake::blank()),
         },
     }
 }

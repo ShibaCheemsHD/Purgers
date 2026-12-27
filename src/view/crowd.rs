@@ -122,7 +122,7 @@ fn drive(
                 s.shadow_maps_enabled = off != Off::Suns;
             }
         }
-        cmd.entity(*cam).insert(if off == Off::Smooth { Msaa::Off } else { Msaa::Sample4 });
+        cmd.entity(*cam).insert(if off == Off::Smooth { Msaa::Off } else { super::tier::tier(&opts).msaa });
     }
     let show = if off == Off::Pen { Visibility::Hidden } else { Visibility::Inherited };
     lines.iter_mut().for_each(|mut v| _ = v.set_if_neq(show));
