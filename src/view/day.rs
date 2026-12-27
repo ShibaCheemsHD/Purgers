@@ -8,6 +8,7 @@ use super::flow::{Flow, Stage};
 use super::skin::{Beam, Sky};
 use super::style::{Finish, Halo, Style};
 use super::{Cam, Look, View, prova};
+use crate::sim::shift::Zone;
 use crate::sim::voxel::hash3;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::core_pipeline::schedule::camera_driver;
@@ -50,6 +51,8 @@ const WEATHERS: [(Weather, f32); 4] = [(Clear, 4.0), (Cloudy, 3.0), (Haze, 1.0),
 pub struct Day {
     pub hour: Hour,
     pub weather: Weather,
+    /// Da che parte sta il sole, in radianti.
+    way: f32,
     seed: u32,
 }
 /// Luci e colori che ne escono; tutti lineari.
@@ -75,11 +78,17 @@ fn pick<T: Copy>(list: &[(T, f32)], roll: f32) -> T {
 impl Day {
     pub fn roll(seed: u32) -> Day {
         let h = |s| hash3(IVec3::new(seed as i32, 5, 1), s);
-        Day { hour: pick(&HOURS, h(11)), weather: pick(&WEATHERS, h(12)), seed }
+        Day { hour: pick(&HOURS, h(11)), weather: pick(&WEATHERS, h(12)), way: hash3(IVec3::new(seed as i32, 9, 2), 1) * TAU, seed }
+    }
+    /// Il cielo di una zona: chi atterra guarda verso il montacarichi, e il sole marcio lo vede subito, un po' di lato.
+    pub fn over(zone: &Zone) -> Day {
+        let day = Day::roll(zone.seed);
+        let side = if day.turn(1) < TAU * 0.5 { 1.0 } else { -1.0 };
+        Day { way: (zone.lift - zone.land).to_angle() + 0.5 * side, ..day }
     }
     /// Il campo prova ha sempre la stessa luce: serve a confrontare.
     pub fn plain() -> Day {
-        Day { hour: Noon, weather: Clear, seed: 7 }
+        Day { hour: Noon, weather: Clear, way: 0.6, seed: 7 }
     }
     /// Come si dice a chi gioca.
     pub fn name(&self) -> String {
@@ -106,18 +115,16 @@ impl Day {
         hash3(IVec3::new(self.seed as i32, 9, 2), s) * TAU
     }
     pub fn cast(&self) -> Cast {
-        // altezza, forza, colore del sole; zenit, mezzo cielo, orizzonte; luce d'ombra e quanta
+        // il sole marcio è il protagonista: sta basso, dove lo si vede. Altezza, forza, colore del sole; zenit, mezzo cielo, orizzonte; luce d'ombra e quanta
         let (high, lux, sun, zenith, middle, haze, air, lift) = match self.hour {
-            Dawn => (14.0f32, 10_500.0, [1.0, 0.64, 0.42], [0.34, 0.22, 0.20], [0.76, 0.44, 0.33], [0.98, 0.64, 0.46], [0.62, 0.49, 0.50], 1600.0),
-            Morning => (29.0, 12_500.0, [1.0, 0.92, 0.70], [0.33, 0.42, 0.24], [0.66, 0.72, 0.44], [0.90, 0.90, 0.64], [0.56, 0.60, 0.50], 1650.0),
-            Noon => (44.0, 14_500.0, [1.0, 0.89, 0.60], [0.48, 0.39, 0.13], [0.94, 0.73, 0.30], [1.06, 0.89, 0.53], [0.62, 0.58, 0.46], 1700.0),
-            Sunset => (13.0, 12_000.0, [1.0, 0.46, 0.17], [0.20, 0.060, 0.055], [0.66, 0.20, 0.075], [0.98, 0.40, 0.14], [0.56, 0.36, 0.42], 1700.0),
-            Night => (40.0, 3_400.0, [0.74, 0.84, 0.58], [0.007, 0.011, 0.008], [0.026, 0.033, 0.016], [0.076, 0.088, 0.040], [0.38, 0.46, 0.40], 1500.0),
+            Dawn => (18.0f32, 10_500.0, [1.0, 0.64, 0.42], [0.34, 0.22, 0.20], [0.76, 0.44, 0.33], [0.98, 0.64, 0.46], [0.62, 0.49, 0.50], 1600.0),
+            Morning => (27.0, 12_500.0, [1.0, 0.92, 0.70], [0.33, 0.42, 0.24], [0.66, 0.72, 0.44], [0.90, 0.90, 0.64], [0.56, 0.60, 0.50], 1650.0),
+            Noon => (29.0, 14_500.0, [1.0, 0.89, 0.60], [0.48, 0.39, 0.13], [0.94, 0.73, 0.30], [1.06, 0.89, 0.53], [0.62, 0.58, 0.46], 1700.0),
+            Sunset => (18.0, 12_000.0, [1.0, 0.46, 0.17], [0.20, 0.060, 0.055], [0.66, 0.20, 0.075], [0.98, 0.40, 0.14], [0.56, 0.36, 0.42], 1700.0),
+            Night => (27.0, 3_400.0, [0.74, 0.84, 0.58], [0.007, 0.011, 0.008], [0.026, 0.033, 0.016], [0.076, 0.088, 0.040], [0.38, 0.46, 0.40], 1500.0),
         };
         let v = Vec3::from_array;
-        // il sole marcio è il protagonista: sta dove lo si vede
-        let high = if matches!(rot(), 1 | 4) { high.min(27.0) } else { high };
-        let (a, h) = (self.turn(1), high.to_radians());
+        let (a, h) = (self.way, high.to_radians());
         let mut c = Cast {
             to: vec3(a.cos() * h.cos(), h.sin(), a.sin() * h.cos()),
             lux,
@@ -172,16 +179,11 @@ impl Day {
             middle: c.middle.extend((self.weather == Storm) as u32 as f32),
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
             nests: [Vec4::ZERO; 3],
-            live: vec4(rot() as f32, 0.0, 0.0, (self.seed % 997) as f32),
+            live: vec4(0.0, 0.0, 0.0, (self.seed % 997) as f32),
         }
     }
 }
 
-/// Quale corruzione, scelta con `--marcio`: 1 sole marcio, 2 cappa di fumo, 3 muffa, 4 sole e cappa.
-fn rot() -> u32 {
-    let a: Vec<String> = std::env::args().collect();
-    a.iter().position(|x| x == "--marcio").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
-}
 /// Numero di stile che `sky.wesl` riconosce come cielo di giornata.
 pub const DAY: usize = 8;
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
@@ -199,7 +201,7 @@ pub struct Dome {
     pub shade: Vec4,
     /// Dove sono i nidi; w quanto fumano.
     pub nests: [Vec4; 3],
-    /// x quale corruzione, y giro della volta, z lampo, w numero.
+    /// y giro della volta, z lampo, w numero.
     pub live: Vec4,
 }
 
@@ -315,7 +317,7 @@ pub fn run(
     mut style: ResMut<Style>,
 ) {
     let plain = flow.range || prova::old();
-    let mut want = if plain { Day::plain() } else { Day::roll(flow.zone.seed) };
+    let mut want = if plain { Day::plain() } else { Day::over(&flow.zone) };
     if let Some((hour, weather)) = now.asked {
         want = Day { hour, weather, ..want };
     }
@@ -519,7 +521,7 @@ mod tests {
     #[test]
     fn cielo_mai_azzurro() {
         for (d, (h, w)) in HOURS.iter().flat_map(|h| WEATHERS.map(|w| (h.0, w.0))).enumerate() {
-            let c = Day { hour: h, weather: w, seed: d as u32 }.cast();
+            let c = Day { hour: h, weather: w, way: 0.0, seed: d as u32 }.cast();
             for v in [c.zenith, c.middle, c.haze] {
                 assert!(v.z <= v.x.max(v.y), "{h:?} {w:?}: {v}");
             }

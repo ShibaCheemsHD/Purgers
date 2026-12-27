@@ -990,7 +990,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
         }
         "paesaggio" => {
-            let day = super::day::Day::roll(zone.seed);
+            let day = super::day::Day::over(&zone);
             let to = day.cast().to;
             let mother = (v.sim.nests[0].at - on(v, zone.land)).with_y(0.0).normalize();
             let room = |v: &View, n: usize, k: usize| v.sim.nests[n].at + place(&v.sim, n, k);
@@ -1010,11 +1010,12 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 5 => (room(v, 2, 0) + mother * -10.0, 2.6, mother.with_y(0.05)),
                 6 => (on(v, zone.lift) - mother * 40.0, 34.0, mother.with_y(-0.18)),
                 // un'orda che arriva dalla nebbia: serve a vedere da quanto lontano si legge
-                8 => (on(v, zone.land) + mother.cross(Vec3::Y) * 22.0, 2.4, mother.with_y(0.02)),
+                8 => (on(v, zone.land) + mother.cross(Vec3::Y) * 22.0, 2.4, to.with_y(0.0).normalize().with_y(0.10)),
                 _ => (on(v, zone.lift) - to.with_y(0.0) * 16.0, 2.6, to.with_y(0.0).cross(Vec3::Y).with_y(0.05)),
             };
             v.sim.players[0].hp = 100.0;
             if nest() == 8 && f == 300 {
+                let mother = to.with_y(0.0).normalize();
                 for k in 0..30 {
                     let (far, side) = (20.0 + 1.7 * k as f32, (k * 7 % 11) as f32 * 3.4 - 17.0);
                     let at = v.sim.soil.on(at + mother * far + mother.cross(Vec3::Y) * side);
