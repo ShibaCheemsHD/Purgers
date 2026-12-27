@@ -291,7 +291,7 @@ pub fn blade(p: Vec3, l: f32) -> Shape {
     // dorso tondo e spesso, filo sottile e sbeccato
     let back = (e.x / wide).max(0.0);
     let keen = (-e.x / wide).max(0.0);
-    let chip = 0.40 * (rough(vec3(p.y * 17.0, 3.0, 0.0), 71) - 0.24).max(0.0) * keen * 2.0;
+    let chip = 0.18 * (rough(vec3(p.y * 17.0, 3.0, 0.0), 71) - 0.24).max(0.0) * keen * 2.0;
     let d = (keen + back.powi(2) + (e.y / thick).abs().powf(1.35) - 1.0 + chip) * k * 0.85;
     // un canale lungo la faccia, dove passavano i vasi
     let vein = 0.006 * (1.0 - ((e.x + 0.004) / 0.012).powi(2)).max(0.0) * (1.0 - t);

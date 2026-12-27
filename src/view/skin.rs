@@ -254,8 +254,8 @@ fn row(m: u8, style: usize) -> Row {
 /// I colori delle cose vere, per il campione realista: meno accesi, e lo sporco è terra e non inchiostro.
 fn natural(m: u8) -> Option<(u32, u32)> {
     Some(match m {
-        mat::FLESH => (0x561010, 0x1a0505),
-        mat::MUSCLE | mat::MUSCLE_Z => (0x5e221b, 0x200806),
+        mat::FLESH => (0x4a1614, 0x180606),
+        mat::MUSCLE | mat::MUSCLE_Z => (0x54302a, 0x1c0c0a),
         mat::SINEW => (0x84594a, 0x401c16),
         mat::PLATE | mat::BONE => (0xa89878, 0x46331f),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),

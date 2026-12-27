@@ -308,6 +308,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
+        "campione" if a.iter().any(|x| x == "--ferite") => vec![40, 50, 60, 70],
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -513,6 +514,13 @@ pub fn plugin(app: &mut App) {
                     l.yaw = a;
                 }
                 "campione" => {
+                    if a_ferite() {
+                        for x in [-4.2, -1.9, 0.7] {
+                            v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
+                        }
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
                     v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-13.0, 0.0, 9.0), 2.2, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-17.0, 0.0, 5.0), 2.5, Mode::Dummy);
@@ -930,6 +938,17 @@ const FOE: Vec3 = vec3(60.0, 0.0, 62.0);
 const HERO: Vec3 = vec3(64.5, 0.0, 60.0);
 const HOME: Vec3 = vec3(52.0, 0.0, 44.0);
 const TREE: Vec3 = vec3(67.0, 0.0, 47.0);
+/// Il campione coi nemici feriti: `--ferite`.
+fn a_ferite() -> bool {
+    std::env::args().any(|a| a == "--ferite")
+}
+/// Le stesse ferite da vicino, a dieci metri e a distanza di tiro.
+const WOUNDS: [(Vec3, Vec3, f32); 4] = [
+    (vec3(59.7, 1.75, 64.6), vec3(58.2, 0.55, 62.1), 0.62),
+    (vec3(62.4, 1.75, 64.5), vec3(60.8, 0.55, 62.1), 0.62),
+    (vec3(60.0, 2.2, 72.5), vec3(59.0, 0.6, 62.0), 0.42),
+    (vec3(60.0, 2.4, 86.0), vec3(60.0, 1.1, 62.0), 0.50),
+];
 const SAMPLE: [(Vec3, Vec3, f32); 10] = [
     (vec3(58.0, 1.30, 64.7), vec3(60.0, 0.62, 62.0), 0.72),
     (vec3(60.55, 0.72, 63.95), vec3(60.05, 0.58, 62.4), 0.75),
@@ -2354,7 +2373,37 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             // con `--nido` si vede un posto solo, e la camera ci sta da subito
             let one = std::env::args().any(|a| a == "--nido");
             let k = if one { nest() } else { (f.saturating_sub(31) / 10) as usize };
-            let (from, to, fov) = SAMPLE[k.min(SAMPLE.len() - 1)];
+            let hurt = a_ferite();
+            if hurt && f == 12 {
+                use crate::sim::SLUG;
+                // il primo resta intero, il secondo prende una raffica, il terzo è ridotto male
+                let hits: [(usize, Vec3, &crate::sim::Shot); 13] = [
+                    (1, vec3(0.12, 0.66, 0.0), &BURST),
+                    (1, vec3(-0.22, 0.60, 0.0), &BURST),
+                    (1, vec3(-0.18, 0.68, 0.0), &BURST),
+                    (1, vec3(0.36, 0.64, 0.0), &BURST),
+                    (2, vec3(-0.16, 0.66, 0.0), &SLUG),
+                    (2, vec3(0.12, 0.70, 0.0), &BURST),
+                    (2, vec3(0.20, 0.62, 0.0), &BURST),
+                    (2, vec3(0.15, 0.66, 0.0), &BURST),
+                    (2, vec3(0.40, 0.64, 0.0), &BURST),
+                    (2, vec3(0.38, 0.62, 0.0), &BURST),
+                    (2, vec3(-0.40, 0.62, 0.0), &BURST),
+                    (2, vec3(0.02, 0.50, 0.0), &BURST),
+                    (2, vec3(-0.05, 0.72, 0.0), &BURST),
+                ];
+                // colpi veri: dritti dagli occhi di chi sta a dieci metri
+                let eye = vec3(60.0, 1.75, 72.0);
+                for (i, to, shot) in hits {
+                    let e = &v.sim.pack[i];
+                    let d = (e.pos + to - eye).normalize();
+                    let Some((t, bit, ..)) = e.raycast(eye, d, 40.0) else { continue };
+                    let off = e.part(bit).unwrap().pose.inverse_transform_point(eye + d * t);
+                    v.sim.test_wound(i, bit, off, d, shot);
+                }
+            }
+            let list: &[(Vec3, Vec3, f32)] = if hurt { &WOUNDS } else { &SAMPLE };
+            let (from, to, fov) = list[k.min(list.len() - 1)];
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
         }
         "pustole" => {
