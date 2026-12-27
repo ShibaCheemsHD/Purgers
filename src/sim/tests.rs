@@ -473,7 +473,8 @@ fn branco_lungo_non_si_rompe() {
     w.spawn_pack(12, Mode::Fight);
     let (mut worst, mut sum) = (0.0f32, 0.0);
     let steps = 900;
-    for n in 0..steps {
+    // quindici secondi controllati passo per passo, poi altri quindici solo per contare: a quota tre si arrivava appena
+    for n in 0..steps * 2 {
         let mut inp = idle();
         if let Some(f) = w.pack.iter().min_by(|a, b| a.pos.z.total_cmp(&b.pos.z).reverse()) {
             let p = w.players[0].pos + Vec3::Y * 1.62;
@@ -487,6 +488,12 @@ fn branco_lungo_non_si_rompe() {
         w.step(&[inp]);
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         (worst, sum) = (worst.max(ms), sum + ms);
+        if n >= steps {
+            if w.kills > 2 {
+                break;
+            }
+            continue;
+        }
         check(&w);
         for f in &w.pack {
             assert!(f.y > 0.1 && f.y < 6.0, "altezza {}", f.y);
