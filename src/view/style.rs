@@ -736,7 +736,7 @@ pub fn wear(
             s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
             s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.10 } else { 1.0 });
         }
-        const THIN: f32 = 0.42;
+        const THIN: f32 = 0.60;
         let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
         let bold = if real == 2 { 1.0 / THIN } else { 1.0 };
         if let Some(mut m) = inks.get_mut(&nib.0) {
