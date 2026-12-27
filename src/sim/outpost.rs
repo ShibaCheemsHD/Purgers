@@ -391,7 +391,8 @@ pub fn culvert(seed: u32) -> Grid {
             let ring = both(far - 1.72 - lip, 1.45 - far);
             let torn = half - 0.55 + 0.75 * lump(vec2(a * 1.6, seed as f32), 9) - 0.18 * (a * 3.0).sin();
             let d = both(both(ring, p.x - torn), -half - p.x);
-            let mut o = (mat::CONCRETE, d + 0.03 * lump(vec2(p.x, a) * 3.0, 10));
+            // di cemento semplice la volta cederebbe appena nata: non sa di essere un anello
+            let mut o = (mat::ASHLAR, d + 0.03 * lump(vec2(p.x, a) * 3.0, 10));
             // i ferri dell'armatura che spuntano
             let k = (a / TAU * 14.0).round();
             let b = k / 14.0 * TAU;
@@ -429,7 +430,7 @@ pub fn mast() -> Grid {
                 let (a, b) = (half(n * F), half((n + 1.0) * F));
                 let e = if n as i32 % 2 == 0 { 1.0 } else { -1.0 };
                 let s = vec3(u * e, p.y, v);
-                o = add(o, mat::STEEL, cap(s, vec3(-a, n * F, a), vec3(b, (n + 1.0) * F, b), 0.06, 0.06));
+                o = add(o, mat::STEEL, cap(s, vec3(-a, n * F, a), vec3(b, (n + 1.0) * F, b), 0.09, 0.09));
             }
             // piedi di cemento
             o = add(o, mat::CONCRETE, bx(q, vec3(1.25, 0.12, 1.25), vec3(0.32, 0.22, 0.32), 0.03));

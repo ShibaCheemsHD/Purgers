@@ -9,8 +9,26 @@ use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 /// Un giro di punti, chiuso.
-fn hoop(c: Vec3, u: Vec3, v: Vec3, r: f32, n: usize) -> Vec<Vec3> {
+pub(super) fn hoop(c: Vec3, u: Vec3, v: Vec3, r: f32, n: usize) -> Vec<Vec3> {
     (0..=n).map(|i| i % n).map(|i| Vec2::from_angle(i as f32 * TAU / n as f32) * r).map(|q| c + u * q.x + v * q.y).collect()
+}
+
+/// Un serbatoio in piedi, alto 75 centimetri: piede, pancia, spalla tonda, due cerchi. Vuoto gli manca la valvola.
+pub(super) fn tank(s: &mut Smith, body: u8, less: usize, spent: bool) {
+    let n = [20, 20, 14, 10, 8, 6][less];
+    let shape = [vec2(0.0, 0.0), vec2(0.13, 0.0), vec2(0.13, 0.04), vec2(0.165, 0.07), vec2(0.17, 0.10), vec2(0.17, 0.60), vec2(0.155, 0.67), vec2(0.12, 0.72), vec2(0.06, 0.745), vec2(0.0, 0.75)];
+    s.turn(Vec3::ZERO, &shape, (0.0, TAU), n, true, 0.0, body);
+    for y in [0.17, 0.52] {
+        s.turn(Vec3::Y * y, &[vec2(0.168, -0.022), vec2(0.180, -0.016), vec2(0.180, 0.016), vec2(0.168, 0.022)], (0.0, TAU), n, true, 0.0, mat::STEEL);
+    }
+    if spent {
+        return s.rod(Vec3::Y * 0.73, Vec3::Y * 0.775, 0.030, 10, mat::CAST);
+    }
+    s.rod(Vec3::Y * 0.73, Vec3::Y * 0.80, 0.034, 10, mat::BRASS);
+    if less < FAR {
+        s.wire(&hoop(Vec3::Y * 0.805, Vec3::X, Vec3::Z, 0.055, 12), 0.011, 6, mat::BRASS);
+        s.rod(Vec3::Y * 0.77, vec3(0.0, 0.77, 0.075), 0.014, 8, mat::BRASS);
+    }
 }
 
 pub fn hoard(open: bool, less: usize) -> Mesh {
@@ -55,21 +73,9 @@ pub fn hoard(open: bool, less: usize) -> Mesh {
             }
             let c = vec3(-0.86 + 0.43 * i as f32, 0.20, -0.3 + 0.6 * j as f32);
             let body = if open { mat::SUIT } else { mat::ARMOR };
-            // il serbatoio: piede, pancia, spalla tonda, due cerchi
-            let shape = [vec2(0.0, 0.0), vec2(0.13, 0.0), vec2(0.13, 0.04), vec2(0.165, 0.07), vec2(0.17, 0.10), vec2(0.17, 0.60), vec2(0.155, 0.67), vec2(0.12, 0.72), vec2(0.06, 0.745), vec2(0.0, 0.75)];
-            s.turn(c, &shape, (0.0, TAU), n, true, 0.0, body);
-            for y in [0.17, 0.52] {
-                s.turn(c + Vec3::Y * y, &[vec2(0.168, -0.022), vec2(0.180, -0.016), vec2(0.180, 0.016), vec2(0.168, 0.022)], (0.0, TAU), n, true, 0.0, mat::STEEL);
-            }
+            s.within(Transform::from_translation(c), |s| tank(s, body, less, open));
             if open {
-                // vuoto: la valvola è saltata, resta il collo
-                s.rod(c + Vec3::Y * 0.73, c + Vec3::Y * 0.775, 0.030, 10, mat::CAST);
                 continue;
-            }
-            s.rod(c + Vec3::Y * 0.73, c + Vec3::Y * 0.80, 0.034, 10, mat::BRASS);
-            if less < FAR {
-                s.wire(&hoop(c + Vec3::Y * 0.805, Vec3::X, Vec3::Z, 0.055, 12), 0.011, 6, mat::BRASS);
-                s.rod(c + vec3(0.0, 0.77, 0.0), c + vec3(0.0, 0.77, 0.075), 0.014, 8, mat::BRASS);
             }
             // il tamburo dei colpi sul ripiano: coste tutt'attorno e il vetro in cima
             let c = c.with_y(1.066);

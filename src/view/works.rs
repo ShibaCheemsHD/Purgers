@@ -1,6 +1,7 @@
 //! Le strutture dei luoghi (`sim/places.rs`) fatte pezzo per pezzo, come le case di `real.rs`: stesse misure, assi, pietre
 //! e lamiere vere. Sono la veste di `dress.rs`: a rompersi sono i cubetti sotto.
 mod aqueduct;
+mod camp;
 mod church;
 mod farm;
 mod gifts;
@@ -30,11 +31,12 @@ pub fn name(k: Kind) -> Option<&'static str> {
         Kind::Well => "pozzo",
         Kind::Stall => "bancarella",
         Kind::Bale => "balla",
+        Kind::Snag => "albero",
         _ => return None,
     })
 }
 fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -62,6 +64,12 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "linfa" => gifts::sap(seed == 1, less),
         "porta" => gifts::door(less),
         "aureola" => gifts::relic(less),
+        "cisterna" => camp::cistern(less),
+        "capsula" => camp::pod(less),
+        "sacello" => camp::shrine(less),
+        "condotta" => camp::culvert(seed, less),
+        "torre" => camp::mast(less),
+        "albero" => camp::snag(seed, less),
         "chiesa" => church::church(less),
         "campanile" => church::belfry(less),
         "fienile" => church::barn(less),
