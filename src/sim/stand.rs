@@ -123,7 +123,11 @@ impl World {
             return;
         }
         if n as f32 * size.powi(3) > 0.2 {
-            out.ev.push(Ev::Sound(Snd::Crumble, at, 1.0));
+            // un albero che cede schianta: il rombo di macerie è di ciò che è fatto di pietra. Basta un assaggio
+            let taste = || v.falls.iter().flatten().step_by(n / 256 + 1);
+            let wood = taste().filter(|&&i| matches!(g.matter(i).kind, super::matter::Break::Splinter | super::matter::Break::Tuft)).count();
+            let snd = if wood * 2 > taste().count() { Snd::Wood } else { Snd::Crumble };
+            out.ev.push(Ev::Sound(snd, at, 1.0));
             out.ev.push(Ev::Dust(at, 8.0));
         }
         // chi si ribalta parte di lato, tanto più veloce quanto più è in alto

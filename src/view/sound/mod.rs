@@ -172,6 +172,8 @@ pub struct Memory {
     riff: (f32, f32),
     /// Quando è suonato l'ultimo su ogni filo: vedi `cue::line`.
     crowd: HashMap<u8, f32>,
+    /// Quando è suonato l'ultimo schianto e l'ultimo crollo.
+    wreck: HashMap<Cue, f32>,
     /// L'ultima volta che gli angeli hanno cantato un elemento.
     sung: f32,
     halo: bool,
@@ -248,10 +250,15 @@ pub fn play(
                 all.push(at(Cue::Slam, *p, 0.45).speed(1.1));
             }
             // la materia la dice già `Impact`: qui c'è il peso di ciò che cede tutto insieme
-            Ev::Smash { at: p, .. } => {
-                all.push(at(Cue::Slam, *p, 0.9));
-                all.push(at(Cue::Collapse, *p, 0.45).speed(1.2));
-            }
+            Ev::Smash { at: p, m, .. } => match matter::of(*m).kind {
+                Break::Tuft | Break::Pulp => {}
+                // un tronco si spezza secco: il rombo di macerie è dei muri
+                Break::Splinter => all.push(at(Cue::Slam, *p, 0.6).speed(1.15)),
+                _ => {
+                    all.push(at(Cue::Slam, *p, 0.9));
+                    all.push(at(Cue::Collapse, *p, 0.45).speed(1.2));
+                }
+            },
             Ev::Crash { at: p, .. } => all.push(at(Cue::Slam, *p, 1.3).speed(0.8)),
             Ev::Purified(p) => all.push(at(Cue::Purify, *p + Vec3::Y, 1.6)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
@@ -378,6 +385,14 @@ pub fn play(
             // trenta corpi al secondo coprirebbero l'arma che li prende: il primo si sente intero, gli altri stanno sotto
             let last = mem.crowd.insert(line, now).unwrap_or(-9.0);
             roll = ((now - last) / BEAT).clamp(0.12, 1.0).sqrt();
+        }
+        if matches!(s.cue, Cue::Slam | Cue::Collapse) {
+            // volando se ne sfondano tre al secondo, e un crollo dura due secondi: interi diventano un rombo solo,
+            // e non si distingue più un albero dall'altro
+            let last = mem.wreck.insert(s.cue, now).unwrap_or(-9.0);
+            if sim.players[0].fly.is_some() {
+                roll *= ((now - last) / 1.6).clamp(0.08, 1.0);
+            }
         }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
         let gain = cue::gain(s.cue) * s.vol * far * roll;
