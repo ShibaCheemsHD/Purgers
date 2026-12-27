@@ -1,4 +1,4 @@
-//! Le cose dei miracoli nel grado 2: la Mano, il Carro, l'Organo, la Stella e il soldato di Lazzaro. Stessi pezzi, stesse
+//! Le cose dei miracoli nel grado 2: la Mano, il Carro, l'Organo, la Stella (il golem di Lazzaro sta in `golem.rs`). Stessi pezzi, stesse
 //! giunture e stessi ingombri dei modelli in `sim/`, che restano ciò che urta e pesa: qui c'è solo ciò che si vede.
 //! Non si rompono mai, quindi la superficie si fa una volta sola, quando si carica la partita.
 use super::harness::peep;
@@ -6,8 +6,8 @@ use super::mesh::{forged, pressed};
 use super::smith::{Smith, cut as eight};
 use super::suit::eye;
 use super::thin::{Less, thin};
-use crate::sim::model::{add, blend, bx, cap, ell, groove, hoop, horn};
-use crate::sim::skinned::{Muscle, Shape, bundle, muscle, rough, worn};
+use crate::sim::model::{add, blend, bx, cap, ell, groove, hoop};
+use crate::sim::skinned::{Shape, rough};
 use crate::sim::voxel::{Grid, mat};
 use crate::sim::{chariot, hand, lazarus, organ, star};
 use bevy::platform::collections::HashMap;
@@ -21,7 +21,7 @@ pub enum Relic {
     Hand(usize),
     Soldier(usize),
     Star,
-    Case,
+    Case(usize),
     Rocket,
     Car,
     Wheel,
@@ -42,29 +42,33 @@ fn list() -> Vec<(&'static Grid, Relic)> {
     let hands = hand::grids().iter().enumerate().map(|(k, g)| (g, Relic::Hand(k)));
     let bones = lazarus::grids().iter().enumerate().map(|(k, g)| (g, Relic::Soldier(k)));
     let [car, wheel] = chariot::grids();
-    let rest = [(star::grid(), Relic::Star), (organ::case(), Relic::Case), (organ::rocket(), Relic::Rocket), (car, Relic::Car), (wheel, Relic::Wheel)];
+    let rest = [(star::grid(), Relic::Star), (&organ::racks()[0], Relic::Case(0)), (&organ::racks()[1], Relic::Case(1)), (organ::rocket(), Relic::Rocket), (car, Relic::Car), (wheel, Relic::Wheel)];
     hands.chain(bones).chain(rest).collect()
 }
 /// La superficie pronta da disegnare e le sue versioni ridotte, per una griglia con cubetti di `size`. Si fa una volta sola.
 pub fn ready(r: Relic, size: f32) -> &'static (Option<Mesh>, Less) {
     const ONE: OnceLock<(Option<Mesh>, Less)> = OnceLock::new();
-    static ALL: [OnceLock<(Option<Mesh>, Less)>; 28] = [ONE; 28];
-    let k = match r {
-        Relic::Hand(k) => k,
-        // destro e sinistro sono lo stesso pezzo
-        Relic::Soldier(k @ (1 | 3 | 6 | 8)) => 11 + k,
-        Relic::Soldier(k) => 12 + k,
-        Relic::Star => 23,
-        Relic::Case => 24,
-        Relic::Rocket => 25,
-        Relic::Car => 26,
-        Relic::Wheel => 27,
-    };
+    static ALL: [OnceLock<(Option<Mesh>, Less)>; 29] = [ONE; 29];
+    let k = place(r);
     ALL[k].get_or_init(|| {
-        let m = made(r);
+        // già fatte, nell'eseguibile; scolpirle qui è solo un rimedio
+        let m = super::relic_bank::read(k).or_else(|| made(r));
         let less = m.as_ref().map_or(default(), |m| thin(m, size));
         (m.map(pressed), less.map(|m| m.map(pressed)))
     })
+}
+/// Il numero del pezzo; le due gambe del golem sono lo stesso.
+fn place(r: Relic) -> usize {
+    match r {
+        Relic::Hand(k) => k,
+        Relic::Soldier(k @ (1 | 3)) => 11 + k,
+        Relic::Soldier(k) => 12 + k,
+        Relic::Star => 23,
+        Relic::Case(k) => 24 + k,
+        Relic::Rocket => 26,
+        Relic::Car => 27,
+        Relic::Wheel => 28,
+    }
 }
 /// Comincia a prepararle tutte in sottofondo, un processore solo: mentre si sta nel menu non se ne accorge nessuno, e il
 /// caricamento della partita le trova fatte.
@@ -77,9 +81,9 @@ pub fn ahead() {
 pub fn made(r: Relic) -> Option<Mesh> {
     match r {
         Relic::Hand(k) => palm_or_finger(k),
-        Relic::Soldier(k) => bone(k),
+        Relic::Soldier(k) => super::golem::made(k),
         Relic::Star => meteor(),
-        Relic::Case => Some(pipes()),
+        Relic::Case(k) => Some(rack(k)),
         Relic::Rocket => Some(candle()),
         Relic::Car => car(),
         Relic::Wheel => Some(wheel()),
@@ -88,10 +92,10 @@ pub fn made(r: Relic) -> Option<Mesh> {
 
 // ---------------------------------------------------------------------- arnesi
 
-const NONE: Shape = (0, 9.0);
+pub(super) const NONE: Shape = (0, 9.0);
 
 /// Scolpisce `f`, disegnata in unità grandi `k` metri: spigoli vivi, e solo i triangoli che servono.
-fn bake(k: f32, (lo, hi, v): (Vec3, Vec3, f32), slack: f32, f: &(impl Fn(Vec3) -> Shape + Sync)) -> Option<Mesh> {
+pub(super) fn bake(k: f32, (lo, hi, v): (Vec3, Vec3, f32), slack: f32, f: &(impl Fn(Vec3) -> Shape + Sync)) -> Option<Mesh> {
     let real = |p: Vec3| {
         let (m, d) = f(p / k);
         (m, d * k)
@@ -99,12 +103,12 @@ fn bake(k: f32, (lo, hi, v): (Vec3, Vec3, f32), slack: f32, f: &(impl Fn(Vec3) -
     let g = Grid::sculpt(lo * k, hi * k, v * k, real);
     Some(super::lighten::lighten(forged(&g, &|p| real(p).1)?, slack * k))
 }
-fn joined(mut m: Mesh, s: Smith) -> Option<Mesh> {
+pub(super) fn joined(mut m: Mesh, s: Smith) -> Option<Mesh> {
     m.merge(&s.done()).ok()?;
     Some(m)
 }
 /// Taglio netto, con lo smusso largo `c`.
-fn cut(a: f32, b: f32, c: f32) -> f32 {
+pub(super) fn cut(a: f32, b: f32, c: f32) -> f32 {
     a.max(b).max((a + b) * std::f32::consts::FRAC_1_SQRT_2 + c)
 }
 fn shell(d: f32, a: f32, b: f32) -> f32 {
@@ -123,15 +127,15 @@ fn ease(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 /// Spostato in `c`, con l'asse y lungo `d`.
-fn along(c: Vec3, d: Vec3) -> Transform {
+pub(super) fn along(c: Vec3, d: Vec3) -> Transform {
     Transform::from_translation(c).with_rotation(Quat::from_rotation_arc(Vec3::Y, d.normalize()))
 }
-fn lathe(s: &mut Smith, t: Transform, p: &[(f32, f32)], n: usize, m: u8) {
+pub(super) fn lathe(s: &mut Smith, t: Transform, p: &[(f32, f32)], n: usize, m: u8) {
     let p: Vec<Vec2> = p.iter().map(|(r, y)| vec2(*r, *y)).collect();
     s.within(t, |s| s.turn(Vec3::ZERO, &p, (0.0, TAU), n, n > 6, 0.0, m));
 }
 /// Fascia smussata: raggio dentro e fuori, da `a` a `b` lungo l'asse.
-fn ring(s: &mut Smith, t: Transform, (r, q): (f32, f32), (a, b): (f32, f32), n: usize, m: u8) {
+pub(super) fn ring(s: &mut Smith, t: Transform, (r, q): (f32, f32), (a, b): (f32, f32), n: usize, m: u8) {
     let e = ((q - r) * 0.35).min((b - a) * 0.3);
     lathe(s, t, &[(r, a), (q - e, a), (q, a + e), (q, b - e), (q - e, b), (r, b), (r, a)], n, m);
 }
@@ -148,7 +152,7 @@ fn bend(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
     (0..=n).map(|k| k as f32 / n as f32).map(|t| a.lerp(b, t).lerp(b.lerp(c, t), t)).collect()
 }
 /// Il punto della superficie che si incontra partendo da `from` verso `way`, e dove guarda.
-fn land(f: &dyn Fn(Vec3) -> f32, from: Vec3, way: Vec3, reach: f32) -> Option<(Vec3, Vec3)> {
+pub(super) fn land(f: &dyn Fn(Vec3) -> f32, from: Vec3, way: Vec3, reach: f32) -> Option<(Vec3, Vec3)> {
     let (way, mut p, near) = (way.normalize(), from, reach * 0.001);
     for _ in 0..160 {
         let d = f(p);
@@ -217,6 +221,70 @@ fn back(p: Vec3) -> f32 {
     let crown = 0.24 * (1.0 - (x / 2.7).powi(2)).max(0.0) * ((p.y + 0.1) / 0.8).clamp(0.0, 1.0);
     bx(vec3(x, p.y, p.z), vec3(0.0, 0.0, 0.05), vec3(2.64, 0.90, 2.62), 0.72) - crown
 }
+/// I due cuscini in fondo al palmo: sotto il pollice e sotto il mignolo. Centro e mezze misure.
+const MOUNDS: [(Vec2, Vec2); 2] = [(vec2(1.62, 1.42), vec2(0.86, 1.02)), (vec2(-1.50, 1.46), vec2(0.86, 0.98))];
+/// Fin dove arrivano le otto lame attorno all'occhiello.
+const STAR: f32 = 1.98;
+fn cushion(k: usize) -> (Vec2, Vec2) {
+    let f = hand::FINGERS[k].0;
+    (vec2(f.x * 0.98, f.z + 0.66), vec2(0.56, 0.54))
+}
+/// Il palmo è una suola: è con quello che schiaccia. Otto lame d'acciaio attorno all'occhiello con la luce che filtra in
+/// mezzo, un cuscino chiodato sotto ogni dito, e due toppe cucite in fondo, consumate.
+fn sole(mut o: Shape, p: Vec3) -> Shape {
+    let t = glove(p);
+    if t > 0.40 {
+        return o;
+    }
+    let at = vec2(p.x, p.z);
+    let l = at.length();
+    let wear = rough(p * vec3(2.2, 2.2, 5.0), 61);
+    let a = at.y.atan2(at.x) / TAU * 8.0;
+    let side = ((a + 0.5).rem_euclid(1.0) - 0.5) * TAU / 8.0 * l;
+    let n = (a + 0.5).floor().rem_euclid(8.0);
+    // verso le dita le lame si fermano prima dei cuscini
+    let far = STAR - 0.10 * (n * 2.3).sin() - (0.62 * (-at.y / l.max(0.1)).max(0.0)).powi(2);
+    let half = TAU / 16.0 * l - 0.065;
+    if l < STAR + 0.2 {
+        o = add(o, mat::FIRE, cut(shell(t, -0.05, 0.012), cut(half - side.abs() + 0.015, cut(l - far + 0.12, 1.02 - l, 0.01), 0.01), 0.01));
+        // a punta di lancia, una lunga e una corta
+        let far = far - 0.20 * (n as i32 % 2) as f32;
+        let point = (l - far + 1.05 * side.abs()) * 0.70;
+        let edge = cut(side.abs() - half, cut(point, 1.00 - l, 0.03), 0.05);
+        let lift = 0.135 - 0.05 * ((l - 1.0) / 0.9).clamp(0.0, 1.0) + 0.090 * keel(side, 0.20);
+        let dent = 0.05 * (rough(p * 1.7, 62) - 0.10).max(0.0) + 0.010 * rough(p * vec3(9.0, 3.0, 3.0), 63);
+        o = add(o, mat::STEEL, cut(shell(t, -0.04, lift) + dent, edge, 0.035));
+    }
+    for k in 0..4 {
+        let (c, r) = cushion(k);
+        let e = (at - c) / r;
+        let edge = ((e.x.powi(4) + e.y.powi(4)).powf(0.25) - 1.0) * r.y;
+        if edge > 0.3 {
+            continue;
+        }
+        let puff = 0.13 + 0.05 * (1.0 - e.length_squared()).max(0.0) + 0.018 * wear;
+        o = add(o, mat::LEATHER, cut(shell(t, -0.05, puff) + groove(edge + 0.075, 0.030, 0.035), edge, 0.05));
+    }
+    for (c, r) in MOUNDS {
+        let e = (at - c) / r;
+        let edge = cut((e.length() - 1.0) * r.x, STAR + 0.10 - l, 0.04);
+        if edge > 0.3 {
+            continue;
+        }
+        // pieghe di chi stringe da sempre lo stesso manico
+        let fold = groove((at.y * 3.1 + 0.9 * (at.x * 1.7).sin() + 1.2 * wear).sin(), 0.30, 0.045);
+        o = add(o, mat::LEATHER, cut(shell(t, -0.05, 0.085 + 0.030 * wear) + fold + groove(edge + 0.10, 0.030, 0.030), edge, 0.035));
+    }
+    o
+}
+/// Un punto di filo grosso sulla superficie, lungo `run`.
+fn stitch(s: &mut Smith, f: &dyn Fn(Vec3) -> f32, from: Vec3, way: Vec3, run: Vec3, (long, r): (f32, f32)) {
+    if let Some((p, n)) = land(f, from, way, 2.0) {
+        let z = run.reject_from(n).normalize_or(Vec3::X);
+        let t = Transform::from_translation(p).with_rotation(Quat::from_mat3(&Mat3::from_cols(n.cross(z), n, z)));
+        s.within(t, |s| s.wire(&[vec3(0.0, -r, -long), vec3(0.0, r * 0.7, -long * 0.6), vec3(0.0, r * 0.7, long * 0.6), vec3(0.0, -r, long)], r, 5, mat::TAPE));
+    }
+}
 fn palm(p: Vec3) -> Shape {
     let mut o = add(NONE, mat::HIDE, glove(p));
     // il chiodo è passato da qui: un occhiello d'ottone ribattuto, dentro la luce
@@ -227,7 +295,7 @@ fn palm(p: Vec3) -> Shape {
         o = (if p.y > -0.60 { mat::FIRE } else { mat::AIR }, (-0.60 - p.y).max(l - 0.72).max(-0.1));
     }
     if p.y < -0.25 {
-        return o;
+        return sole(o, p);
     }
     // il dorso: sotto, una lama d'acciaio che fa da fondo
     let t = back(p);
@@ -275,6 +343,16 @@ fn phalanx(p: Vec3, long: f32, r: f32, last: bool) -> Shape {
     let mut o = add(NONE, mat::HIDE, core + folds + 0.02 * rough(p * 4.0, 22));
     // cucitura lungo il fianco
     o.1 += groove(p.y + r * 0.10, 0.045, 0.035) * (core.abs() < 0.2) as i32 as f32;
+    // sotto, due cuscinetti di cuoio spesso: è lì che fa presa
+    if p.y < -r * 0.2 {
+        for (from, to) in [(0.16f32, 0.50f32), (0.57, if last { 0.86 } else { 0.92 })] {
+            let (c, h) = (-long * (from + to) * 0.5, long * (to - from) * 0.5);
+            let e = vec2(p.x / (r * 0.62), (p.z - c) / h);
+            let edge = ((e.x.powi(4) + e.y.powi(4)).powf(0.25) - 1.0) * h.min(r * 0.62);
+            let grip = groove((p.z * 14.0).sin(), 0.35, 0.025) * (edge < -0.10) as i32 as f32;
+            o = add(o, mat::LEATHER, cut(shell(core, -0.05, 0.085 + 0.02 * rough(p * 5.0, 23)) + grip + groove(edge + 0.06, 0.025, 0.025), edge, 0.035));
+        }
+    }
     // le lamine: sempre più strette verso la punta, ognuna col suo orlo
     let t = core - 0.09 * keel(p.x, r * 0.55) * (p.y > 0.0) as i32 as f32;
     let n = if last { 3 } else { 4 };
@@ -372,6 +450,34 @@ fn palm_or_finger(k: usize) -> Option<Mesh> {
                 stud(&mut s, &f, vec3(e.x, 2.4, -0.45 + e.y), Vec3::NEG_Y, 3.0, 0.065, mat::STEEL);
             }
         }
+        // le bullette dei cuscini, le cuciture delle toppe, i ribattini delle lame
+        let low = |v: Vec2| vec3(v.x, -2.0, v.y);
+        for k in 0..4 {
+            let (c, r) = cushion(k);
+            for (x, z) in [(0.0, 0.0), (-0.52, -0.46), (0.52, -0.46), (-0.52, 0.46), (0.52, 0.46), (0.0, -0.62), (0.0, 0.62)] {
+                stud(&mut s, &f, low(c + r * vec2(x, z)), Vec3::Y, 2.0, 0.085, mat::STEEL);
+            }
+            for j in 0..18 {
+                let v = Vec2::from_angle(j as f32 / 18.0 * TAU);
+                let e = v / (v.x.powi(4) + v.y.powi(4)).powf(0.25);
+                stitch(&mut s, &f, low(c + r * e * 0.87), Vec3::Y, vec3(-v.y, 0.0, v.x), (0.055, 0.016));
+            }
+        }
+        for (c, r) in MOUNDS {
+            for j in 0..30 {
+                let v = Vec2::from_angle(j as f32 / 30.0 * TAU);
+                let at = c + r * v * 0.90;
+                if at.length() > STAR + 0.22 {
+                    stitch(&mut s, &f, low(at), Vec3::Y, vec3(-v.y * r.x, 0.0, v.x * r.y), (0.070, 0.018));
+                }
+            }
+        }
+        for k in 0..8 {
+            let v = Vec2::from_angle(k as f32 / 8.0 * TAU);
+            for (l, x) in [(1.22f32, 0.24f32), (1.22, -0.24)] {
+                stud(&mut s, &f, low(v * l + v.perp() * x), Vec3::Y, 2.0, 0.060, mat::BRASS);
+            }
+        }
         return joined(m, s);
     }
     if k == 11 {
@@ -409,6 +515,10 @@ fn palm_or_finger(k: usize) -> Option<Mesh> {
     let g = |p: Vec3| f(p).1;
     for x in [-1.0f32, 1.0] {
         stud(&mut s, &g, vec3(x * r * 2.2, r * 0.16, 0.0), Vec3::NEG_X * x, 2.0, 0.13, mat::BRASS);
+        for j in 0..14 {
+            let u = 0.12 + 0.78 * j as f32 / 13.0;
+            stitch(&mut s, &g, vec3(x * r * 0.80, -r * 2.2, -long * u), Vec3::Y, Vec3::Z, (0.050, 0.014));
+        }
         for u in [0.35f32, 0.60, 0.85] {
             stud(&mut s, &g, vec3(x * r * 2.2, r * 0.30, -long * u), Vec3::NEG_X * x, 2.0, 0.055, mat::STEEL);
         }
@@ -418,165 +528,153 @@ fn palm_or_finger(k: usize) -> Option<Mesh> {
 
 // ---------------------------------------------------------------------- la Stella
 
-/// Le punte: prima le sei lunghe, poi le otto corte.
-fn rays() -> Vec<(Vec3, f32)> {
-    let long = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().flat_map(|v| [(v, 2.6), (-v, 2.6)]);
-    let short = (0..8).map(|k| {
-        let s = |b: i32| if k & b == 0 { 1.0 } else { -1.0 };
-        (vec3(s(1), s(2), s(4)).normalize(), 1.95)
-    });
-    long.chain(short).collect()
-}
-/// Una palla di ghisa andata in pezzi e rimasta insieme: zolle a facce piane, e in mezzo il fuoco.
+/// Un pezzo di cielo che brucia, il muso verso -y: roccia spaccata e scavata dal calore, fusa davanti, con le colate che
+/// corrono indietro e le schegge che le vengono dietro.
 fn meteor() -> Option<Mesh> {
-    let mut seeds: Vec<(Vec3, f32)> = rays().iter().map(|(d, l)| (*d, if *l > 2.0 { 1.42 } else { 1.38 })).collect();
-    for k in 0..26 {
-        let y = 1.0 - (k as f32 + 0.5) / 13.0;
+    let ball = |k: usize, n: usize| {
+        let y = 1.0 - (k as f32 + 0.5) / n as f32 * 2.0;
         let a = k as f32 * 2.399 + 0.4;
-        let r = (1.0 - y * y).sqrt();
-        let d = (vec3(a.cos() * r, y, a.sin() * r) + 0.16 * vec3((a * 3.0).sin(), (a * 5.0).cos(), (a * 7.0).sin())).normalize();
-        if seeds.iter().all(|s| s.0.distance(d) > 0.40) {
-            seeds.push((d, 1.34 + 0.12 * (a * 11.0).sin()));
-        }
-    }
-    let shape = move |p: Vec3| {
-        let l = p.length();
-        if l > 1.9 || l < 0.6 {
-            return (if l < 1.0 { mat::SCORCH } else { mat::AIR }, l - 1.5);
-        }
-        let d = p / l + 0.10 * vec3(rough(p * 2.2, 31), rough(p * 2.2, 32), rough(p * 2.2, 33));
-        let (mut a, mut b) = ((9.0f32, 0), 9.0f32);
-        for (k, s) in seeds.iter().enumerate() {
-            let e = s.0.distance(d);
-            if e < a.0 {
-                b = a.0;
-                a = (e, k);
-            } else {
-                b = b.min(e);
-            }
-        }
-        let gap = b - a.0;
-        let (n, high) = seeds[a.1];
-        // la faccia è quasi piana, con l'orlo smangiato
-        let face = p.dot(n) * 0.72 + l * 0.28 - high + 0.05 * rough(p * 3.6, 34) + 0.03 * rough(p * 9.0, 35);
-        let clod = cut(face, (0.075 - gap) * 0.9, 0.035);
-        add(add(NONE, mat::FIRE, l - 1.20 - 0.05 * rough(p * 4.0, 36)), mat::SCORCH, clod)
+        vec3(a.cos() * (1.0 - y * y).sqrt(), y, a.sin() * (1.0 - y * y).sqrt())
     };
-    let m = bake(1.0, (Vec3::splat(-1.7), Vec3::splat(1.7), 0.060), 0.008, &shape)?;
-    let mut s = Smith::default();
-    for (k, (d, long)) in rays().into_iter().enumerate() {
-        let big = if long > 2.0 { 1.0 } else { 0.82 };
-        s.within(along(d * 1.22, d) * Transform::from_rotation(Quat::from_rotation_y(k as f32 * 0.7)), |s| {
-            let y = long - 1.22;
-            // chiodo da fabbro: base quadra, collo, e la punta a quattro facce
-            let p = [(0.36, 0.02), (0.36, 0.20), (0.27, 0.27), (0.22, 0.34), (0.27, 0.42), (0.20, y * 0.62), (0.075, y * 0.94), (0.0, y)];
-            lathe(s, default(), &p.map(|(r, h)| (r * big, h)), 4, mat::STEEL);
-            ring(s, default(), (0.24 * big, 0.47 * big), (0.06, 0.17), 16, mat::BRASS);
-            for j in 0..4 {
-                let a = Vec2::from_angle((j as f32 + 0.5) * FRAC_PI_2) * 0.40 * big;
-                s.within(Transform::from_xyz(a.x, 0.165, a.y), |s| dome(s, 0.060 * big, mat::STEEL));
+    let long = vec3(1.40, 1.85, 1.30);
+    // tagli netti, dove si è spezzata; e le ditate che lascia l'aria rovente
+    let faces: Vec<(Vec3, f32)> = (0..11).map(|k| (ball(k * 7 % 11, 11), k)).map(|(d, k)| (d, (d * long).length() * (0.84 + 0.05 * (k as f32 * 1.7).sin()))).collect();
+    let dents: Vec<(Vec3, f32)> = (0..46).map(|k| (ball(k, 46), 0.30 + 0.20 * ((k * 37 % 17) as f32 / 17.0))).map(|(d, r)| (d * long * (0.96 + r * 0.52), r)).collect();
+    let rock = move |p: Vec3| {
+        let q = p + 0.22 * vec3(rough(p * 0.9, 31), rough(p * 0.9, 32), rough(p * 0.9, 33));
+        let mut d = ell(q, Vec3::ZERO, long) + 0.34 * rough(p * 0.95, 34);
+        if d > 0.7 {
+            return d - 0.25;
+        }
+        d = faces.iter().fold(d, |d, (n, h)| -blend(-d, h - q.dot(*n), 0.06));
+        d = dents.iter().fold(d, |d, (c, r)| -blend(-d, p.distance(*c) - r, 0.05));
+        d + 0.07 * rough(p * 3.4, 35) + 0.035 * rough(p * 8.0, 36)
+    };
+    let shard = |p: Vec3| {
+        (0..9).fold(9.0f32, |d, k| {
+            let a = k as f32 * 2.4;
+            let r = 0.17 + 0.17 * ((k * 5 % 9) as f32 / 9.0);
+            let c = vec3(a.cos() * (0.95 - 0.05 * k as f32), 1.75 + 0.20 * k as f32, a.sin() * (0.90 - 0.05 * k as f32));
+            let q = p - c;
+            if q.length() > r * 2.6 {
+                return d.min(q.length() - r * 1.6);
             }
-        });
-    }
-    joined(m, s)
+            let u = vec3((a * 3.0).sin(), (a * 5.0).cos(), (a * 7.0).sin()).normalize_or(Vec3::X);
+            let slab = ell(q, Vec3::ZERO, vec3(r, r * 1.5, r)).max(q.dot(u).abs() - r * 0.55).max(q.dot(u.any_orthonormal_vector()) - r * 0.62);
+            d.min(slab + 0.10 * r * rough(p * 6.0, 37))
+        })
+    };
+    let shape = move |p: Vec3| {
+        let flake = shard(p);
+        let mut o = add(NONE, if rough(p * 5.0, 38) > 0.20 { mat::FIRE } else { mat::SCORCH }, flake);
+        let d = rock(p);
+        if d > 0.30 {
+            return add(o, mat::SCORCH, d);
+        }
+        // tre spaccature che la attraversano, e le crepe piccole, più fitte verso il muso
+        let bent = p + 0.55 * vec3(rough(p * 1.2, 41), rough(p * 1.2, 42), rough(p * 1.2, 43));
+        let front = ((0.5 - p.y) / 2.0).clamp(0.0, 1.0);
+        let deep = [(vec3(0.82, 0.30, 0.48), 0.20), (vec3(-0.35, 0.25, 0.90), -0.34), (vec3(0.25, 0.93, -0.28), 0.30)];
+        let split = deep.iter().map(|(n, h)| (bent.dot(n.normalize()) - h).abs() - 0.055 - 0.05 * front).fold(9.0, f32::min);
+        let web = (rough(p * 1.9, 44).abs().min(rough(p * 1.9 + 9.0, 45).abs()) - 0.012 - 0.030 * front) * 0.5;
+        // il muso è fuso: la roccia si scioglie in colate che l'aria spinge all'indietro
+        let a = p.z.atan2(p.x);
+        let run = rough(vec3(a.cos() * 3.4, p.y * 0.55, a.sin() * 3.4), 46) + 0.35 * rough(vec3(a.cos() * 9.0, p.y * 0.9, a.sin() * 9.0), 47);
+        let melt = p.y + 0.95 - 1.9 * run;
+        o = add(o, mat::FIRE, d + 0.10);
+        let crust = cut(cut(d, -split, 0.03), -web, 0.015);
+        o = add(o, mat::SCORCH, cut(crust, -melt, 0.04));
+        // la colata sta sopra la crosta, tonda ai bordi
+        let glow = d + 0.020 - 0.045 * (-melt / 0.18).clamp(0.0, 1.0).sqrt();
+        add(o, mat::FIRE, glow.max(melt))
+    };
+    bake(1.0, (vec3(-2.1, -2.4, -2.1), vec3(2.1, 3.9, 2.1), 0.056), 0.009, &shape)
 }
 
 // ---------------------------------------------------------------------- l'Organo
 
-/// La cassa con le sette canne: canne vere, col piede a cono, la bocca col labbro e il bordo arrotolato.
-fn pipes() -> Mesh {
-    let mut s = Smith::on(Transform::from_scale(Vec3::splat(organ::SCALE)));
+/// Una canna vera: il piede a cono, la bocca col labbro verso `face`, il giunto saldato e il bordo svasato.
+fn pipe(s: &mut Smith, h: f32, m: u8, face: f32) {
     let up = Transform::default();
-    // il somiere: ghisa, cantonali d'acciaio, una targa di smalto rosso
-    s.bx(vec3(0.0, -0.08, 0.0), vec3(0.655, 0.150, 0.160), 0.02, mat::CAST);
-    s.bx(vec3(0.0, 0.085, 0.0), vec3(0.690, 0.020, 0.190), 0.010, mat::STEEL);
-    s.bx(vec3(0.0, 0.112, 0.0), vec3(0.670, 0.010, 0.172), 0.006, mat::BRASS);
+    let r = 0.070;
+    ring(s, up, (0.0, 0.066), (0.08, 0.120), 14, mat::CAST);
+    lathe(s, up, &[(0.030, 0.11), (0.036, 0.13), (r, 0.215), (r, 0.235)], 18, m);
+    // dentro è nera, e davanti ha la bocca
+    lathe(s, up, &[(r - 0.008, 0.215), (r - 0.008, 0.340)], 14, mat::DARK);
+    let mid = FRAC_PI_2 * face;
+    let wall = [vec2(r - 0.007, 0.23), vec2(r, 0.23), vec2(r, 0.32), vec2(r - 0.007, 0.32), vec2(r - 0.007, 0.23)];
+    s.turn(Vec3::ZERO, &wall, (mid + 0.62, TAU + mid - 0.62), 14, true, 0.0, m);
+    for (y, tilt) in [(0.215f32, -0.20f32), (0.340, 0.24)] {
+        let t = Transform::from_xyz(0.0, y, r * 0.93 * face).with_rotation(Quat::from_rotation_x(tilt * face));
+        s.within(t, |s| s.bx(Vec3::ZERO, vec3(0.040, 0.022, 0.005), 0.003, m));
+    }
+    for x in [-1.0f32, 1.0] {
+        s.bx(vec3(x * 0.045, 0.277, r * 0.92 * face), vec3(0.005, 0.052, 0.014), 0.003, m);
+    }
+    lathe(s, up, &[(r, 0.315), (r, h - 0.075), (r + 0.006, h - 0.07), (r + 0.006, h - 0.05), (r, h - 0.045), (r + 0.003, h - 0.02), (r + 0.016, h + 0.010)], 18, m);
+    lathe(s, up, &[(r + 0.010, h + 0.012), (r - 0.006, h - 0.02), (r - 0.008, h - 0.26)], 18, mat::DARK);
+    let lip: Vec<Vec3> = (0..=18).map(|k| Vec2::from_angle((k % 18) as f32 / 18.0 * TAU) * (r + 0.013)).map(|v| vec3(v.x, h + 0.012, v.y)).collect();
+    s.wire(&lip, 0.0085, 6, mat::BRASS);
+}
+/// Il mantice di una spalla: la cassa col soffietto di cuoio sotto, le canne in due file che salgono verso la testa, la
+/// giostra che lo fa ruotare e il tubo dell'aria che arriva dalla schiena. `side` 0 è il destro.
+fn rack(side: usize) -> Mesh {
+    let mut s = Smith::on(Transform::from_scale(Vec3::splat(organ::SCALE)));
+    let out = if side == 0 { 1.0 } else { -1.0 };
+    // il somiere: ghisa, cantonali d'acciaio, coperchio d'ottone
+    s.bx(vec3(0.0, -0.06, 0.0), vec3(0.370, 0.110, 0.185), 0.02, mat::CAST);
+    s.bx(vec3(0.0, 0.062, 0.0), vec3(0.400, 0.018, 0.212), 0.010, mat::STEEL);
+    s.bx(vec3(0.0, 0.086, 0.0), vec3(0.384, 0.010, 0.198), 0.006, mat::BRASS);
     for x in [-1.0f32, 1.0] {
         for z in [-1.0f32, 1.0] {
-            s.pull(vec3(x * 0.640, -0.08, z * 0.147), (Vec3::Z, Vec3::X), &eight(Vec2::splat(0.026), 0.007), (-0.158, 0.158), Vec2::ZERO, mat::STEEL);
-            for y in [-0.19, -0.08, 0.03] {
-                nut(&mut s, vec3(x * 0.640, y, z * 0.172), Vec3::Z * z, 0.013, 0.008, mat::STEEL);
+            s.pull(vec3(x * 0.358, -0.06, z * 0.174), (Vec3::Z, Vec3::X), &eight(Vec2::splat(0.024), 0.007), (-0.116, 0.116), Vec2::ZERO, mat::STEEL);
+            for y in [-0.14, 0.02] {
+                nut(&mut s, vec3(x * 0.358, y, z * 0.197), Vec3::Z * z, 0.013, 0.008, mat::STEEL);
             }
         }
-        // il tubo dell'aria che entra di fianco, con la ghiera
-        let path = bend(vec3(x * 0.655, -0.06, 0.03), vec3(x * 0.80, -0.06, 0.03), vec3(x * 0.78, 0.13, 0.05), 6);
-        s.wire(&path, 0.030, 10, mat::BRASS);
-        s.wire(&bend(vec3(x * 0.78, 0.13, 0.05), vec3(x * 0.77, 0.32, 0.03), vec3(x * 0.55, 0.32, 0.0), 7), 0.030, 10, mat::BRASS);
-        ring(&mut s, along(vec3(x * 0.575, 0.32, 0.0), Vec3::X), (0.028, 0.044), (-0.014, 0.014), 12, mat::STEEL);
-        nut(&mut s, vec3(x * 0.655, -0.06, 0.03), Vec3::X * x, 0.052, 0.030, mat::STEEL);
-        ring(&mut s, along(vec3(x * 0.78, 0.13, 0.05), Vec3::Y), (0.028, 0.044), (-0.018, 0.018), 12, mat::STEEL);
     }
-    s.bx(vec3(0.0, -0.08, -0.163), vec3(0.500, 0.098, 0.010), 0.005, mat::PAINT);
-    s.bx(vec3(0.0, -0.08, -0.170), vec3(0.150, 0.066, 0.008), 0.004, mat::BRASS);
-    s.bx(vec3(0.0, -0.08, -0.176), vec3(0.136, 0.053, 0.006), 0.003, mat::ARMOR);
-    for x in [-0.460f32, -0.200, 0.200, 0.460] {
-        for y in [-0.155, -0.005] {
-            s.within(along(vec3(x, y, -0.172), Vec3::NEG_Z), |s| dome(s, 0.012, mat::BRASS));
-        }
+    // verso chi guarda da dietro: una targa smaltata, e i pomelli dei registri
+    s.bx(vec3(0.0, -0.06, 0.190), vec3(0.310, 0.074, 0.008), 0.004, mat::PAINT);
+    s.bx(vec3(0.0, -0.06, 0.197), vec3(0.290, 0.056, 0.005), 0.003, mat::CAST);
+    for k in 0..5 {
+        let c = vec3((k as f32 - 2.0) * 0.112, -0.06, 0.198);
+        s.within(along(c, Vec3::Z), |s| {
+            lathe(s, default(), &[(0.030, 0.0), (0.030, 0.008), (0.012, 0.012), (0.012, 0.030), (0.026, 0.036), (0.028, 0.052), (0.020, 0.062), (0.0, 0.064)], 12, if k % 2 == 0 { mat::ARMOR } else { mat::BRASS });
+        });
     }
-    // la tastiera, dalla parte di chi lo porta
-    s.bx(vec3(0.0, -0.055, 0.190), vec3(0.440, 0.020, 0.050), 0.006, mat::STEEL);
-    for k in 0..21 {
-        let x = (k as f32 - 10.0) * 0.040;
-        s.bx(vec3(x, -0.028, 0.196), vec3(0.018, 0.010, 0.044), 0.004, mat::TAPE);
-        if ![2, 6, 9, 13, 16, 20].contains(&k) {
-            s.bx(vec3(x + 0.020, -0.012, 0.180), vec3(0.010, 0.010, 0.026), 0.004, mat::DARK);
-        }
+    // il soffietto: pieghe di cuoio tra due tavole
+    for k in 0..5 {
+        let y = -0.200 - 0.034 * k as f32;
+        s.bx(vec3(0.0, y, 0.0), vec3(0.330 - 0.012 * k as f32, 0.0155, 0.165 - 0.008 * k as f32), 0.012, mat::HIDE);
+        s.bx(vec3(0.0, y - 0.017, 0.0), vec3(0.296 - 0.012 * k as f32, 0.010, 0.135 - 0.008 * k as f32), 0.004, mat::DARK);
     }
-    for (k, high) in organ::HIGH.iter().enumerate() {
-        let r = 0.070;
+    s.bx(vec3(0.0, -0.376, 0.0), vec3(0.285, 0.016, 0.140), 0.006, mat::STEEL);
+    // la giostra: un perno grosso verso la schiena, col braccio che lo porta
+    let hub = vec3(-out * 0.30, -0.42, 0.02);
+    lathe(&mut s, Transform::from_translation(hub), &[(0.0, -0.09), (0.080, -0.09), (0.092, -0.07), (0.092, -0.01), (0.070, 0.0), (0.070, 0.045)], 18, mat::STEEL);
+    ring(&mut s, Transform::from_translation(hub), (0.088, 0.106), (-0.058, -0.022), 18, mat::BRASS);
+    s.wire(&bend(hub + vec3(0.0, -0.04, 0.0), hub + vec3(-out * 0.02, -0.30, 0.04), hub + vec3(-out * 0.26, -0.40, 0.10), 6), 0.048, 10, mat::CAST);
+    // l'aria: un tubo d'ottone che gira di fuori ed entra nella cassa
+    let path = bend(vec3(out * 0.10, -0.30, 0.16), vec3(out * 0.52, -0.36, 0.24), vec3(out * 0.50, -0.06, 0.04), 9);
+    s.wire(&path, 0.034, 10, mat::BRASS);
+    s.wire(&[vec3(out * 0.50, -0.06, 0.04), vec3(out * 0.36, -0.06, 0.04)], 0.034, 10, mat::BRASS);
+    ring(&mut s, along(vec3(out * 0.395, -0.06, 0.04), Vec3::X), (0.030, 0.054), (-0.018, 0.018), 12, mat::STEEL);
+    for (k, (at, high)) in organ::pipes(side).enumerate() {
         let m = if k % 2 == 1 { mat::STEEL } else { mat::BRASS };
-        s.within(Transform::from_translation(organ::pipe(k)), |s| {
-            ring(s, up, (0.0, 0.066), (0.10, 0.140), 16, mat::CAST);
-            // il piede, a cono
-            lathe(s, up, &[(0.030, 0.13), (0.036, 0.15), (r, 0.255), (r, 0.275)], 20, m);
-            // dentro è nera, e davanti ha la bocca
-            lathe(s, up, &[(r - 0.008, 0.255), (r - 0.008, 0.400)], 16, mat::DARK);
-            let wall = [vec2(r - 0.007, 0.27), vec2(r, 0.27), vec2(r, 0.37), vec2(r - 0.007, 0.37), vec2(r - 0.007, 0.27)];
-            s.turn(Vec3::ZERO, &wall, (-FRAC_PI_2 + 0.62, TAU - FRAC_PI_2 - 0.62), 16, true, 0.0, m);
-            // i due labbri, piatti e battuti
-            for (y, tilt) in [(0.255f32, 0.20f32), (0.395, -0.24)] {
-                let t = Transform::from_xyz(0.0, y, -r * 0.93).with_rotation(Quat::from_rotation_x(tilt));
-                s.within(t, |s| s.bx(Vec3::ZERO, vec3(0.040, 0.026, 0.005), 0.003, m));
-            }
-            for x in [-1.0f32, 1.0] {
-                s.bx(vec3(x * 0.045, 0.325, -r * 0.92), vec3(0.005, 0.060, 0.014), 0.003, m);
-            }
-            // la canna, col giunto saldato e la bocca svasata
-            let h = *high;
-            lathe(s, up, &[(r, 0.365), (r, h - 0.075), (r + 0.006, h - 0.07), (r + 0.006, h - 0.05), (r, h - 0.045), (r + 0.003, h - 0.02), (r + 0.016, h + 0.010)], 20, m);
-            lathe(s, up, &[(r + 0.010, h + 0.012), (r - 0.006, h - 0.02), (r - 0.008, h - 0.30)], 20, mat::DARK);
-            let lip: Vec<Vec3> = (0..=20).map(|k| Vec2::from_angle((k % 20) as f32 / 20.0 * TAU) * (r + 0.013)).map(|v| vec3(v.x, h + 0.012, v.y)).collect();
-            s.wire(&lip, 0.0085, 6, mat::BRASS);
-            // chi lo porta la vede da sotto: uno sfiato per canna, acceso dentro
-            let low = Transform::from_xyz(0.0, -0.225, 0.0).with_rotation(Quat::from_rotation_x(PI));
-            lathe(s, low, &[(0.070, 0.0), (0.070, 0.018), (0.046, 0.026), (0.044, 0.050), (0.062, 0.100), (0.056, 0.100), (0.036, 0.055)], 16, mat::BRASS);
-            lathe(s, low, &[(0.044, 0.060), (0.0, 0.062)], 12, mat::FIRE);
-        });
+        s.within(Transform::from_translation(at), |s| pipe(s, high, m, if k < 4 { -1.0 } else { 1.0 }));
     }
-    // il frontone: due bracci a sbalzo davanti e dietro, imbullonati
-    for z in [-0.098f32, 0.098] {
-        for x in [-1.0f32, 1.0] {
-            let (a, b) = (vec3(0.0, 0.640, z), vec3(x * 0.600, 0.430, z));
-            let d = (b - a).normalize();
-            s.pull(a, (Vec3::Z, d.cross(Vec3::Z)), &eight(vec2(0.010, 0.034), 0.004), (0.0, a.distance(b)), Vec2::ZERO, mat::BRASS);
-            s.pull(a, (Vec3::Z, d.cross(Vec3::Z)), &eight(vec2(0.014, 0.012), 0.004), (0.0, a.distance(b)), Vec2::ZERO, mat::STEEL);
-            for k in 0..4 {
-                let p = a.lerp(b, (k as f32 * organ::STEP) / 0.600) + Vec3::Z * z.signum() * 0.012;
-                nut(&mut s, p, Vec3::Z * z.signum(), 0.016, 0.010, mat::STEEL);
-            }
+    // due fasce che stringono le canne, in salita verso la testa
+    for (z, y0, y1) in [(-0.172f32, 0.62f32, 0.42f32), (0.172, 0.50, 0.34)] {
+        let (a, b) = (vec3(-out * 0.37, y0, z), vec3(out * 0.37, y1, z));
+        let d = (b - a).normalize();
+        s.pull(a, (Vec3::Z, d.cross(Vec3::Z)), &eight(vec2(0.009, 0.030), 0.004), (0.0, a.distance(b)), Vec2::ZERO, mat::BRASS);
+        for k in 0..4 {
+            let p = a.lerp(b, 0.12 + 0.76 * k as f32 / 3.0) + Vec3::Z * z.signum() * 0.009;
+            nut(&mut s, p, Vec3::Z * z.signum(), 0.014, 0.010, mat::STEEL);
         }
-        s.within(along(vec3(0.0, 0.655, z), Vec3::Z * z.signum()), |s| {
-            lathe(s, up, &[(0.050, 0.0), (0.050, 0.016), (0.040, 0.024), (0.0, 0.026)], 16, mat::BRASS);
-        });
-    }
-    // il cuscino e le cinghie
-    s.rod(vec3(-0.42, -0.185, 0.17), vec3(0.42, -0.185, 0.17), 0.058, 14, mat::HIDE);
-    for x in [-0.30f32, 0.0, 0.30] {
-        ring(&mut s, along(vec3(x, -0.185, 0.17), Vec3::X), (0.050, 0.064), (-0.024, 0.024), 14, mat::LEATHER);
-    }
-    for x in [-0.44f32, 0.44] {
-        ring(&mut s, along(vec3(x, -0.185, 0.17), Vec3::X), (0.0, 0.050), (-0.018, 0.018), 14, mat::STEEL);
+        for (p, x) in [(a, -out), (b, out)] {
+            s.rod(p, vec3(x * 0.37, p.y, 0.0), 0.012, 6, mat::STEEL);
+        }
     }
     s.done()
 }
@@ -808,397 +906,52 @@ fn wheel() -> Mesh {
     s.done()
 }
 
-// ---------------------------------------------------------------------- il soldato di Lazzaro
-
-/// Le misure qui sotto sono per un soldato alto 1; carne e graffi sono grandi come quelli dei nemici da cui viene.
-const Q: f32 = lazarus::MODEL;
-const fn mu(a: Vec3, b: Vec3, n: Vec3, r: f32, flat: f32, many: f32) -> Muscle {
-    muscle(vec3(a.x * Q, a.y * Q, a.z * Q), vec3(b.x * Q, b.y * Q, b.z * Q), n, r * Q, flat, many)
-}
-fn flesh(o: Shape, p: Vec3, list: &[Muscle]) -> Shape {
-    // lontano da tutti basta la distanza dalla scatola che li contiene
-    let (lo, hi) = list.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), m| {
-        let r = Vec3::splat(m.r * 1.4);
-        (lo.min(m.a.min(m.b) - r), hi.max(m.a.max(m.b) + r))
-    });
-    let far = (p * Q - (p * Q).clamp(lo, hi)).length() / Q;
-    if far > 0.015 {
-        return add(o, mat::MUSCLE, far);
-    }
-    let (m, d) = bundle(p * Q, list);
-    // carne già bruciata, e nei solchi la luce che la tiene insieme: dai nemici da cui viene si distingue subito
-    let m = match m {
-        mat::FLESH => mat::FIRE,
-        mat::MUSCLE | mat::MUSCLE_Z => mat::SCORCH,
-        m => m,
-    };
-    let d = d / Q;
-    if d < o.1 { (if d < 0.0 { m } else { o.0 }, d) } else { o }
-}
-fn scar(p: Vec3) -> f32 {
-    worn(p * Q) / Q
-}
-/// Una piastra d'osso cresciuta sopra la carne: spessa, scheggiata sull'orlo, con le crepe.
-fn slab(o: Shape, p: Vec3, t: f32, lift: f32, thick: f32, edge: f32) -> Shape {
-    let d = shell(t, lift - thick, lift).max(edge - 0.012);
-    if d > 0.020 {
-        return add(o, mat::PLATE, d);
-    }
-    // cresce a strati, come un guscio, e l'orlo si scheggia
-    let chip = 0.013 * rough(p * Q * 7.0, 81) + 0.014 * (rough(p * Q * 15.0, 82) - 0.12).max(0.0);
-    let crack = groove(rough(p * Q * vec3(4.0, 2.2, 4.0), 83), 0.022, 0.005);
-    let rings = 0.0050 * (rough(p * Q * vec3(1.6, 13.0, 1.6), 85) * 2.0).abs();
-    let d = shell(t, lift - thick, lift) + scar(p) + crack + rings - 0.0015;
-    // dove esce dalla carne resta macchiata
-    let m = if edge > -0.009 + 0.016 * rough(p * Q * 5.0, 86) { mat::SINEW } else { mat::PLATE };
-    add(o, m, cut(d, edge + chip, 0.0025))
-}
-fn thorn(o: Shape, p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32) -> Shape {
-    let far = cap(p, a, c, r + 0.004, r) - b.distance((a + c) * 0.5);
-    if far > 0.012 {
-        return add(o, mat::BONE, far);
-    }
-    add(o, mat::BONE, horn(p * Q, a * Q, b * Q, c * Q, r * Q) / Q + 0.002 + scar(p))
-}
-
-const X: Vec3 = Vec3::X;
-const Z: Vec3 = Vec3::Z;
-/// Lo stinco: tibia, polpaccio, uno schinchiere in due lame con la cresta, e il piede ad artiglio.
-fn shin(p: Vec3) -> Shape {
-    const FLESH: [Muscle; 5] = [
-        mu(vec3(0.020, 0.010, 0.020), vec3(0.006, -0.185, 0.016), Z, 0.030, 1.15, 5.0),
-        mu(vec3(-0.020, 0.010, 0.020), vec3(-0.006, -0.180, 0.016), Z, 0.029, 1.15, 5.0),
-        mu(vec3(0.028, 0.000, -0.006), vec3(0.014, -0.195, -0.004), X, 0.022, 1.2, 4.0),
-        mu(vec3(-0.028, 0.000, -0.006), vec3(-0.014, -0.195, -0.004), X, 0.022, 1.2, 4.0),
-        mu(vec3(0.000, 0.020, 0.030), vec3(0.000, -0.215, 0.030), Z, 0.018, 1.3, 3.0),
-    ];
-    let mut o = add(NONE, mat::BONE, cap(p, vec3(0.0, 0.015, -0.006), vec3(0.0, -0.205, -0.004), 0.022, 0.018) + scar(p));
-    o = flesh(o, p, &FLESH);
-    let t = cap(p, vec3(0.0, 0.0, -0.004), vec3(0.0, -0.190, -0.004), 0.044, 0.030) - 0.010 * keel(p.x, 0.022);
-    let face = p.z + 0.006 + 0.25 * p.x.abs();
-    o = slab(o, p, t, 0.004, 0.010, cut(face, (p.y + 0.150).abs() - 0.056, 0.004));
-    o = slab(o, p, t, 0.011, 0.011, cut(face, (p.y + 0.052).abs() - 0.066 + 0.5 * p.x.abs(), 0.004));
-    // il ginocchio: rotula e uno sperone
-    let cop = ell(p, vec3(0.0, 0.012, -0.040), vec3(0.036, 0.034, 0.022));
-    o = add(o, mat::PLATE, cop + scar(p));
-    o = thorn(o, p, vec3(0.0, 0.014, -0.045), vec3(0.0, 0.034, -0.066), vec3(0.0, 0.074, -0.066), 0.017);
-    // tallone e tre artigli, con le nocche
-    o = add(o, mat::BONE, blend(cap(p, vec3(0.0, -0.200, 0.0), vec3(0.0, -0.222, 0.044), 0.024, 0.017), ell(p, vec3(0.0, -0.212, -0.018), vec3(0.034, 0.022, 0.036)), 0.02) + scar(p));
-    for x in [-1.0f32, 0.0, 1.0] {
-        let (a, b, c) = (vec3(x * 0.020, -0.212, -0.034), vec3(x * 0.034, -0.206, -0.072), vec3(x * 0.044, -0.238, -0.126));
-        o = add(o, mat::BONE, cap(p, a, b, 0.014, 0.013) + scar(p));
-        o = add(o, mat::BONE, ell(p, b, vec3(0.017, 0.016, 0.017)) + scar(p));
-        o = thorn(o, p, b, b.lerp(c, 0.5) + Vec3::Y * 0.012, c, 0.0135);
-    }
-    o = thorn(o, p, vec3(0.0, -0.222, 0.040), vec3(0.0, -0.222, 0.062), vec3(0.0, -0.238, 0.078), 0.012);
-    o
-}
-fn thigh(p: Vec3) -> Shape {
-    const FLESH: [Muscle; 7] = [
-        mu(vec3(0.004, 0.030, -0.030), vec3(0.002, -0.215, -0.024), Vec3::NEG_Z, 0.036, 1.1, 6.0),
-        mu(vec3(0.044, 0.015, -0.010), vec3(0.020, -0.205, -0.018), X, 0.036, 1.1, 6.0),
-        mu(vec3(-0.040, 0.005, -0.012), vec3(-0.018, -0.210, -0.020), X, 0.034, 1.1, 6.0),
-        mu(vec3(0.026, 0.020, 0.030), vec3(0.018, -0.215, 0.022), Z, 0.034, 1.1, 5.0),
-        mu(vec3(-0.026, 0.020, 0.030), vec3(-0.018, -0.215, 0.022), Z, 0.034, 1.1, 5.0),
-        mu(vec3(0.060, 0.030, 0.012), vec3(0.036, -0.170, 0.006), X, 0.020, 1.4, 3.0),
-        mu(vec3(-0.036, 0.030, 0.010), vec3(-0.030, -0.130, 0.004), X, 0.032, 1.2, 4.0),
-    ];
-    let mut o = add(NONE, mat::BONE, cap(p, Vec3::ZERO, vec3(0.0, -0.225, 0.0), 0.024, 0.026) + scar(p));
-    o = flesh(o, p, &FLESH);
-    // tre lame d'osso sul davanti, ognuna sopra quella sotto
-    let t = cap(p, vec3(0.0, 0.0, -0.004), vec3(0.0, -0.205, -0.008), 0.062, 0.043) - 0.008 * keel(p.x, 0.03);
-    let face = p.z + 0.012 + 0.22 * p.x.abs();
-    for k in 0..3 {
-        let y = -0.150 + 0.052 * k as f32;
-        o = slab(o, p, t, 0.004 + 0.006 * k as f32 + 0.05 * (y - p.y), 0.010, cut(face + 0.004 * k as f32, (p.y - y).abs() - 0.034 + 0.35 * p.x.abs(), 0.004));
-    }
-    o
-}
-/// Il busto: la carne che si vede, la cassa di costole cresciuta fuori a fare da corazza, e la luce in mezzo.
-fn trunk(p: Vec3) -> Shape {
-    const FLESH: [Muscle; 15] = [
-        // pettorali, a due fasci
-        mu(vec3(0.012, 0.225, -0.075), vec3(0.150, 0.300, -0.030), Vec3::NEG_Z, 0.050, 1.4, 7.0),
-        mu(vec3(0.012, 0.180, -0.075), vec3(0.150, 0.275, -0.040), Vec3::NEG_Z, 0.044, 1.4, 6.0),
-        // addome a quadri
-        mu(vec3(0.026, 0.150, -0.070), vec3(0.024, 0.095, -0.068), Vec3::NEG_Z, 0.036, 1.3, 3.0),
-        mu(vec3(0.024, 0.100, -0.066), vec3(0.022, 0.045, -0.064), Vec3::NEG_Z, 0.034, 1.3, 3.0),
-        mu(vec3(0.022, 0.050, -0.062), vec3(0.018, -0.020, -0.056), Vec3::NEG_Z, 0.034, 1.3, 3.0),
-        // obliqui e dentati
-        mu(vec3(0.112, 0.160, -0.030), vec3(0.050, 0.010, -0.045), X, 0.038, 1.3, 6.0),
-        mu(vec3(0.105, 0.150, 0.020), vec3(0.085, 0.000, 0.010), X, 0.040, 1.3, 6.0),
-        mu(vec3(0.130, 0.215, -0.020), vec3(0.095, 0.120, -0.050), X, 0.028, 1.4, 4.0),
-        // gran dorsale, trapezio, lombari
-        mu(vec3(0.150, 0.285, 0.025), vec3(0.030, 0.050, 0.060), Z, 0.056, 1.6, 7.0),
-        mu(vec3(0.020, 0.345, 0.015), vec3(0.155, 0.305, 0.010), Vec3::Y, 0.040, 1.3, 5.0),
-        mu(vec3(0.012, 0.300, 0.070), vec3(0.120, 0.285, 0.050), Z, 0.044, 1.6, 6.0),
-        mu(vec3(0.026, 0.230, 0.066), vec3(0.028, -0.010, 0.052), Z, 0.032, 1.3, 4.0),
-        // anche
-        mu(vec3(0.030, 0.035, 0.045), vec3(0.105, -0.045, 0.018), Z, 0.046, 1.2, 6.0),
-        mu(vec3(0.095, 0.045, -0.010), vec3(0.090, -0.050, -0.012), X, 0.040, 1.2, 5.0),
-        mu(vec3(0.020, -0.010, -0.040), vec3(0.090, -0.045, -0.020), Vec3::NEG_Z, 0.036, 1.3, 4.0),
-    ];
-    let q = vec3(p.x.abs(), p.y, p.z);
-    let old = scar(p);
-    let mut o = add(NONE, mat::MAW, ell(p, vec3(0.0, 0.205, 0.0), vec3(0.128, 0.135, 0.072)));
-    o = add(o, mat::MAW, cap(p, vec3(0.0, -0.01, 0.0), vec3(0.0, 0.14, 0.0), 0.070, 0.060));
-    o = flesh(o, q, &FLESH);
-    // il collo
-    o = add(o, mat::SINEW, cap(q, vec3(0.020, 0.290, 0.004), vec3(0.012, 0.365, -0.010), 0.024, 0.020));
-    // la luce dietro lo sterno: si vede tra le costole
-    let heart = ell(p, vec3(0.0, 0.212, -0.086), vec3(0.046, 0.080, 0.040));
-    o = add(o, mat::FIRE, if heart.abs() < 0.02 { heart + 0.004 * rough(p * Q * 9.0, 84) } else { heart });
-    // costole vere: girano attorno, scendono sul davanti e si allargano verso lo sterno
-    let e = vec2(p.x / 0.178, p.z / 0.122);
-    let round = (e.length() - 1.0) * 0.122;
-    for k in 0..6 {
-        let y0 = 0.108 + 0.037 * k as f32;
-        let front = (-p.z / 0.12).clamp(-1.0, 1.0);
-        let y = p.y - y0 + 0.042 * front - 0.014 * (p.x.abs() / 0.17) - 0.006 * (k as f32 * 2.7).sin();
-        let egg = 0.022 * ((p.y - 0.20) / 0.10).powi(2);
-        let w = 0.0088 + 0.0050 * front.max(0.0) * (q.x / 0.12).min(1.0);
-        let d = vec2((round + egg) * 1.35, y).length() - w;
-        // davanti si fermano prima dello sterno: lì passa la luce
-        let open = if p.z < 0.0 { 0.034 - q.x } else { -1.0 };
-        o = add(o, mat::BONE, cut(d, open, 0.004) + old);
-    }
-    // la croce d'ottone, sopra lo sterno
-    let bar = bx(p, vec3(0.0, 0.210, -0.132), vec3(0.0105, 0.108, 0.009), 0.003).min(bx(p, vec3(0.0, 0.252, -0.132), vec3(0.058, 0.0105, 0.009), 0.003));
-    let bead = [vec3(0.0, 0.318, -0.132), vec3(0.0, 0.102, -0.132), vec3(0.058, 0.252, -0.132)].iter().map(|c| ell(q, *c, Vec3::splat(0.0165))).fold(9.0, f32::min);
-    o = add(o, mat::BRASS, bar.min(bead));
-    // clavicole, e due lame d'osso a coprire i pettorali alti
-    o = add(o, mat::BONE, cap(q, vec3(0.016, 0.322, -0.070), vec3(0.155, 0.328, -0.020), 0.013, 0.015) + old);
-    // la spina, una vertebra dopo l'altra
-    for k in 0..8 {
-        let y = 0.005 + 0.043 * k as f32;
-        let z = 0.066 + 0.034 * (k as f32 / 7.0 * PI).sin();
-        let c = vec3(0.0, y, z);
-        if p.distance(c) > 0.12 {
-            continue;
-        }
-        let bead = blend(ell(p, c, vec3(0.017, 0.017, 0.016)), cap(q, c, c + vec3(0.034, -0.004, 0.004), 0.008, 0.005), 0.008);
-        o = add(o, mat::BONE, bead + old);
-        let l = if k % 2 == 1 { 0.066 } else { 0.036 };
-        o = thorn(o, p, c, c + vec3(0.0, 0.006, l * 0.6), c + vec3(0.0, -0.014, l), 0.0125);
-    }
-    // il cinturone: cuoio, fibbia, e le falde d'osso appese
-    let belt = (vec2(p.x / 0.118, p.z / 0.088).length() - 1.0) * 0.088;
-    o = add(o, mat::LEATHER, cut(shell(belt, -0.02, 0.006), (p.y - 0.040).abs() - 0.021, 0.003));
-    o = add(o, mat::BRASS, cut(shell(belt, 0.0, 0.011), ((q.x.max((p.y - 0.040).abs() * 1.05)) - 0.024).abs() - 0.006, 0.002).max(p.z));
-    if p.y > 0.055 {
-        return o;
-    }
-    for (a, long, w) in [(0.0f32, 0.165f32, 0.036f32), (0.62, 0.130, 0.034), (1.25, 0.110, 0.034), (1.85, 0.115, 0.034), (2.5, 0.135, 0.034), (PI, 0.150, 0.036)] {
-        for s in [-1.0f32, 1.0] {
-            let turn = Quat::from_rotation_y(a * s);
-            let out = vec3(-(a * s).sin() * 0.120, 0.020, -(a * s).cos() * 0.090);
-            let e = turn.inverse() * (p - out);
-            // un po' aperta in fuori, e concava
-            let z = e.z - 0.16 * e.y - 1.6 * e.x * e.x + 0.004;
-            let wide = w * ((1.0 + e.y / long).max(0.0) * 1.7).min(1.0).powf(0.8);
-            let edge = cut((e.x.abs() - wide) * 0.8, (e.y + long * 0.5).abs() - long * 0.5, 0.003);
-            o = slab(o, p, z.abs() - 0.0085 + 0.004 * keel(e.x, 0.012) * -1.0, 0.0, 0.05, edge);
-        }
-    }
-    o
-}
-/// Il braccio sotto lo spallaccio: tre lame d'osso che scendono, orlate di schegge, e due corna.
-fn upper(p: Vec3) -> Shape {
-    const FLESH: [Muscle; 6] = [
-        mu(vec3(0.030, 0.030, 0.0), vec3(0.010, -0.075, 0.0), X, 0.040, 1.1, 6.0),
-        mu(vec3(0.004, 0.030, -0.030), vec3(0.006, -0.075, -0.012), Vec3::NEG_Z, 0.036, 1.1, 5.0),
-        mu(vec3(0.004, 0.030, 0.030), vec3(0.006, -0.075, 0.012), Z, 0.036, 1.1, 5.0),
-        mu(vec3(0.0, 0.005, -0.020), vec3(0.0, -0.160, -0.014), Vec3::NEG_Z, 0.031, 1.05, 5.0),
-        mu(vec3(0.012, 0.005, 0.022), vec3(0.002, -0.155, 0.014), Z, 0.029, 1.05, 5.0),
-        mu(vec3(-0.012, 0.005, 0.020), vec3(-0.002, -0.155, 0.014), Z, 0.029, 1.05, 5.0),
-    ];
-    let mut o = add(NONE, mat::BONE, cap(p, Vec3::ZERO, vec3(0.0, -0.155, 0.0), 0.018, 0.022) + scar(p));
-    o = flesh(o, p, &FLESH);
-    let egg = |g: f32| ell(p, vec3(0.0, -0.006, 0.0), vec3(0.076 + g, 0.084 + g * 0.6, 0.082 + g)) - 0.008 * keel(p.z, 0.030);
-    for k in 0..3 {
-        let y = -0.044 + 0.034 * k as f32;
-        let t = egg(0.012 - 0.006 * k as f32);
-        let high = if k == 2 { -9.0 } else { p.y - y - 0.044 };
-        o = slab(o, p, t, 0.0, 0.010, cut(y - 0.030 * keel(p.z, 0.05) - p.y, high, 0.003));
-    }
-    for z in [-1.0f32, 1.0] {
-        o = thorn(o, p, vec3(0.004, 0.056, z * 0.036), vec3(0.004, 0.092, z * 0.050), vec3(-0.002, 0.120, z * 0.092), 0.019);
-    }
-    o = thorn(o, p, vec3(0.010, 0.066, 0.0), vec3(0.014, 0.092, 0.0), vec3(0.012, 0.122, 0.006), 0.017);
-    o
-}
-fn fist(p: Vec3) -> Shape {
-    const FLESH: [Muscle; 5] = [
-        mu(vec3(0.022, 0.006, 0.0), vec3(0.008, -0.140, 0.0), X, 0.024, 1.1, 4.0),
-        mu(vec3(-0.020, 0.006, 0.004), vec3(-0.008, -0.140, 0.0), X, 0.024, 1.1, 4.0),
-        mu(vec3(0.004, 0.006, -0.022), vec3(0.002, -0.140, -0.010), Vec3::NEG_Z, 0.023, 1.1, 4.0),
-        mu(vec3(0.004, 0.006, 0.022), vec3(0.002, -0.140, 0.010), Z, 0.023, 1.1, 4.0),
-        mu(vec3(0.014, 0.000, 0.016), vec3(0.006, -0.130, 0.008), Z, 0.019, 1.2, 3.0),
-    ];
-    let mut o = flesh(NONE, p, &FLESH);
-    let t = cap(p, vec3(0.0, 0.0, 0.0), vec3(0.0, -0.130, 0.0), 0.042, 0.031) - 0.006 * keel(p.z, 0.02) * (p.x > 0.0) as i32 as f32;
-    let face = p.z - 0.010;
-    o = slab(o, p, t, 0.004, 0.010, cut(face, (p.y + 0.102).abs() - 0.030, 0.003));
-    o = slab(o, p, t, 0.011, 0.010, cut(face, (p.y + 0.040).abs() - 0.046, 0.003));
-    o = thorn(o, p, vec3(0.0, 0.002, 0.024), vec3(0.0, 0.020, 0.046), vec3(0.0, 0.052, 0.060), 0.014);
-    // il pugno: dita d'osso chiuse sull'impugnatura, una falange dopo l'altra
-    let y = -lazarus::ARM;
-    o = add(o, mat::SINEW, bx(p, vec3(0.004, y - 0.004, 0.0), vec3(0.026, 0.026, 0.034), 0.014));
-    for k in 0..4 {
-        let z = -0.027 + 0.018 * k as f32;
-        let path = [vec3(0.026, y + 0.004, z), vec3(0.030, y - 0.028, z), vec3(0.004, y - 0.046, z), vec3(-0.022, y - 0.036, z), vec3(-0.018, y - 0.014, z)];
-        for w in path.windows(2) {
-            o = add(o, mat::BONE, cap(p, w[0], w[1], 0.0088, 0.0074) + scar(p) * 0.6);
-        }
-        for c in &path[..4] {
-            o = add(o, mat::BONE, ell(p, *c, Vec3::splat(0.0108)) + scar(p) * 0.6);
-        }
-    }
-    o = add(o, mat::BONE, cap(p, vec3(-0.004, y + 0.010, -0.030), vec3(-0.026, y - 0.020, -0.034), 0.0105, 0.0085).min(cap(p, vec3(-0.026, y - 0.020, -0.034), vec3(-0.030, y - 0.034, -0.012), 0.0088, 0.0070)));
-    o
-}
-/// L'elmo: un teschio diventato celata, con la feritoia a croce accesa. L'aureola è tornita a parte.
-fn helm(p: Vec3) -> Shape {
-    let q = vec3(p.x.abs(), p.y, p.z);
-    let mut o = add(NONE, mat::SINEW, cap(p, vec3(0.0, -0.01, 0.0), vec3(0.0, 0.05, 0.0), 0.034, 0.038));
-    let c = q - vec3(0.0, 0.085, -0.008);
-    let egg = blend(ell(c, vec3(0.0, 0.012, 0.010), vec3(0.066, 0.078, 0.076)), ell(c, vec3(0.0, -0.030, -0.020), vec3(0.050, 0.056, 0.056)), 0.02);
-    let crest = 0.012 * keel(c.x, 0.016) * ((c.y + 0.02) / 0.05).clamp(0.0, 1.0);
-    // la fronte sporge sopra gli occhi, le guance sono scavate
-    let brow = 0.010 * (1.0 - ((c.y - 0.026) / 0.016).powi(2)).max(0.0) * (-c.z / 0.06).clamp(0.0, 1.0);
-    let cheek = 0.010 * (1.0 - vec2((c.y + 0.040) / 0.030, (c.z + 0.030) / 0.030).length()).max(0.0) * (c.x / 0.04).clamp(0.0, 1.0);
-    let bone = egg - crest - brow + cheek;
-    let slit = (c.x - 0.050).max((c.y - 0.006 + 0.10 * c.x).abs() - 0.0085).min((c.x - 0.0065).max((c.y + 0.024).abs() - 0.050)).max(c.z + 0.03);
-    o = add(o, mat::FIRE, egg + 0.012);
-    // calotta e visiera sono due pezzi, col giunto
-    let joint = groove(c.y - 0.044 - 0.25 * (c.z + 0.05), 0.005, 0.006);
-    o = add(o, mat::PLATE, cut(shell(bone, -0.011, 0.0), -slit, 0.002) + scar(p) + joint);
-    // il mento a becco, con le fessure per respirare
-    let jaw = cap(c, vec3(0.0, -0.034, -0.040), vec3(0.0, -0.090, -0.064), 0.040, 0.012);
-    let gill = groove((c.y * 80.0 + c.x * 30.0).rem_euclid(1.0) - 0.5, 0.22, 0.005) * (c.x > 0.014) as i32 as f32 * (c.y < -0.030) as i32 as f32;
-    o = add(o, mat::PLATE, cut(jaw.max(c.y + 0.020) + gill, -slit, 0.002) + scar(p));
-    // corna corte che girano indietro
-    thorn(o, q, vec3(0.056, 0.120, -0.010), vec3(0.092, 0.146, 0.004), vec3(0.094, 0.186, 0.040), 0.014)
-}
-/// Lo spadone: una lama d'osso cresciuta storta e affilata, con un filo di luce dentro e i denti rimasti nel dorso.
-fn sword(p: Vec3) -> Shape {
-    let y = p.y - 0.07;
-    let t = (y / 0.72).clamp(0.0, 1.0);
-    let tip = ((0.72 - y) / 0.17).clamp(0.0, 1.0).sqrt();
-    let nick = 0.010 * (rough(vec3(p.y * Q * 9.0, 2.0, p.x.signum()), 91) - 0.10).max(0.0) * 2.0;
-    let wide = ((0.050 - 0.010 * (t * PI).sin()) * tip - nick).max(0.001);
-    let u = (p.x.abs() / wide).min(1.0);
-    // mezzeria spessa, due sgusci, filo sottile
-    let thick = 0.019 * (1.0 - u.powf(1.4) * 0.90) - 0.006 * (1.0 - ((u - 0.42) / 0.20).powi(2)).max(0.0) * (1.0 - t);
-    let blade = ((p.x.abs() - wide) * 0.8).max((p.z.abs() - thick) * 0.9).max((y - 0.36).abs() - 0.36);
-    let mut o = add(NONE, mat::PLATE, blade + scar(p) * 0.8);
-    let glow = (p.x.abs() - 0.0060 * (1.0 - t * 0.5)).max(p.z.abs() - 0.0215).max((y - 0.29).abs() - 0.25);
-    o = add(o, mat::FIRE, glow.max(rough(vec3(p.y * Q * 5.0, 7.0, 1.0), 92) * 0.02 - 0.004));
-    for k in 0..7 {
-        let s = if k % 2 == 0 { 1.0 } else { -1.0 };
-        let y = 0.120 + 0.078 * k as f32;
-        let x = s * 0.040;
-        o = thorn(o, p, vec3(x, y, 0.0), vec3(x + s * 0.016, y + 0.004, 0.0), vec3(x + s * 0.026, y + 0.026, 0.0), 0.0095);
-    }
-    o
-}
-fn bone(k: usize) -> Option<Mesh> {
-    let mut s = Smith::on(Transform::from_scale(Vec3::splat(Q)));
-    let slack = 0.0011;
-    match k {
-        0 | 1 => bake(Q, (vec3(-0.09, -0.26, -0.15), vec3(0.09, 0.09, 0.09), 0.0072), slack, &shin),
-        2 | 3 => bake(Q, (vec3(-0.10, -0.27, -0.11), vec3(0.10, 0.08, 0.09), 0.0078), slack, &thigh),
-        4 => {
-            let m = bake(Q, (vec3(-0.23, -0.19, -0.18), vec3(0.23, 0.40, 0.19), 0.0088), slack, &trunk)?;
-            let f = |p: Vec3| trunk(p).1;
-            for k in 0..14 {
-                let a = (k as f32 + 0.5) / 14.0 * TAU;
-                let d = vec3(a.cos(), 0.0, a.sin());
-                stud(&mut s, &f, d * 0.24 + Vec3::Y * 0.040, -d, 0.2, 0.0062, mat::BRASS);
-            }
-            joined(m, s)
-        }
-        5 | 6 => bake(Q, (vec3(-0.13, -0.19, -0.13), vec3(0.13, 0.14, 0.13), 0.0072), slack, &upper),
-        7 | 8 => bake(Q, (vec3(-0.07, -0.22, -0.08), vec3(0.07, 0.07, 0.08), 0.0062), slack, &fist),
-        9 => {
-            let m = bake(Q, (vec3(-0.13, -0.05, -0.12), vec3(0.13, 0.21, 0.10), 0.0062), slack, &helm)?;
-            // l'aureola: un tondino acceso dentro una gola d'ottone, coi raggi martellati
-            let t = Transform::from_xyz(0.0, 0.135, 0.075).with_rotation(Quat::from_rotation_x(FRAC_PI_2));
-            let hoop: Vec<Vec3> = (0..=40).map(|k| Vec2::from_angle((k % 40) as f32 / 40.0 * TAU) * 0.108).map(|v| t * vec3(v.x, 0.0, v.y)).collect();
-            s.wire(&hoop, 0.0072, 8, mat::HALO);
-            ring(&mut s, t, (0.114, 0.124), (-0.009, 0.009), 40, mat::BRASS);
-            ring(&mut s, t, (0.093, 0.101), (-0.008, 0.008), 40, mat::BRASS);
-            for k in 0..12 {
-                let a = Quat::from_rotation_y(k as f32 / 12.0 * TAU);
-                let l = if k % 3 == 0 { 0.062 } else { 0.040 };
-                s.within(t * Transform::from_rotation(a) * Transform::from_xyz(0.120, 0.0, 0.0).with_rotation(Quat::from_rotation_z(-FRAC_PI_2)), |s| {
-                    lathe(s, default(), &[(0.0085, 0.0), (0.0105, l * 0.30), (0.0, l)], 4, mat::BRASS);
-                });
-            }
-            for x in [-1.0f32, 1.0] {
-                s.rod(vec3(x * 0.030, 0.10, 0.050), vec3(x * 0.066, 0.135 - 0.066, 0.075), 0.0050, 6, mat::BRASS);
-            }
-            joined(m, s)
-        }
-        _ => {
-            let m = bake(Q, (vec3(-0.09, 0.05, -0.04), vec3(0.09, 0.82, 0.04), 0.0066), slack, &sword)?;
-            // elsa e pomo d'ottone, impugnatura di cuoio fasciata
-            let up = Transform::default();
-            lathe(&mut s, up, &[(0.0115, -0.080), (0.0115, 0.058)], 10, mat::HIDE);
-            let wrap: Vec<Vec3> = (0..=72).map(|k| k as f32 / 72.0).map(|u| (Vec2::from_angle(u * TAU * 8.0) * 0.0118).extend(u)).map(|v| vec3(v.x, -0.076 + 0.130 * v.z, v.y)).collect();
-            s.wire(&wrap, 0.0028, 4, mat::LEATHER);
-            lathe(&mut s, up, &[(0.0, -0.112), (0.012, -0.109), (0.021, -0.098), (0.021, -0.088), (0.013, -0.078)], 12, mat::BRASS);
-            lathe(&mut s, up, &[(0.012, 0.046), (0.022, 0.052), (0.026, 0.064), (0.022, 0.078), (0.012, 0.084)], 12, mat::BRASS);
-            for x in [-1.0f32, 1.0] {
-                let path = bend(vec3(0.0, 0.062, 0.0), vec3(x * 0.060, 0.056, 0.0), vec3(x * 0.100, 0.088, 0.0), 6);
-                s.wire(&path, 0.0098, 8, mat::BRASS);
-                s.within(Transform::from_translation(path[6]), |s| {
-                    s.turn(Vec3::ZERO, &[vec2(0.0, -0.015), vec2(0.011, -0.010), vec2(0.015, 0.0), vec2(0.011, 0.010), vec2(0.0, 0.015)], (0.0, TAU), 10, true, 0.0, mat::BRASS);
-                });
-            }
-            joined(m, s)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Ogni pezzo si disegna, sta nel suo ingombro e non pesa troppo per ciò che è.
+    /// Scolpisce tutto e lo salva: da lanciare quando cambia una forma.
+    #[test]
+    #[ignore]
+    fn reliquie_da_salvare() {
+        let mut all: Vec<Relic> = list().into_iter().map(|(_, r)| r).collect();
+        all.sort_by_key(|r| place(*r));
+        all.dedup_by_key(|r| place(*r));
+        // tre alla volta: ognuna usa già tutti i processori, e tutte insieme riempiono la memoria
+        let mut made: Vec<(usize, Mesh)> = vec![];
+        for two in all.chunks(3) {
+            made.extend(std::thread::scope(|s| {
+                let jobs: Vec<_> = two.iter().map(|r| s.spawn(move || (place(*r), super::made(*r).unwrap_or_else(|| panic!("{r:?} vuoto"))))).collect();
+                jobs.into_iter().map(|j| j.join().unwrap()).collect::<Vec<_>>()
+            }));
+        }
+        super::super::relic_bank::tests::save(&made);
+    }
+    /// Quelle salvate sono le ultime, sono intere, e non pesano troppo per ciò che sono.
     #[test]
     fn reliquie_intere_e_leggere() {
-        let all = list();
-        let mut seen = vec![];
-        let sums: Vec<(Relic, usize)> = std::thread::scope(|s| {
-            let jobs: Vec<_> = all
-                .into_iter()
-                .map(|(g, r)| {
-                    s.spawn(move || {
-                        let from = std::time::Instant::now();
-                        // destro e sinistro escono dallo stesso stampo
-                        assert!(of(g).is_some());
-                        let m = made(r).unwrap_or_else(|| panic!("{r:?} vuoto"));
-                        let bevy::mesh::VertexAttributeValues::Float32x3(p) = m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() else { panic!() };
-                        let (lo, hi) = p.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(Vec3::from(*p)), b.max(Vec3::from(*p))));
-                        assert!(p.iter().all(|p| Vec3::from(*p).is_finite()), "{r:?}: punti non validi");
-                        println!("{r:?}: {} triangoli, da {lo:.2} a {hi:.2}, {:.1} s", super::super::real::weight(&m), from.elapsed().as_secs_f32());
-                        (r, super::super::real::weight(&m))
-                    })
-                })
-                .collect();
-            jobs.into_iter().map(|j| j.join().unwrap()).collect()
-        });
+        assert!(
+            super::super::relic_bank::tests::fresh(),
+            "una forma è cambiata: `cargo test --release reliquie_da_salvare -- --ignored`, poi ricompilare"
+        );
+        let mut sums = vec![];
+        for (g, r) in list() {
+            assert!(of(g).is_some());
+            let m = super::super::relic_bank::read(place(r)).unwrap_or_else(|| panic!("{r:?} manca"));
+            let bevy::mesh::VertexAttributeValues::Float32x3(p) = m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() else { panic!() };
+            assert!(p.iter().all(|p| Vec3::from(*p).is_finite()), "{r:?}: punti non validi");
+            println!("{r:?}: {} triangoli", super::super::real::weight(&m));
+            sums.push((r, super::super::real::weight(&m)));
+        }
         for (name, most, pick) in [
-            ("Mano", 420_000, (|r| matches!(r, Relic::Hand(_))) as fn(Relic) -> bool),
-            ("soldato", 420_000, |r| matches!(r, Relic::Soldier(_))),
+            ("Mano", 460_000, (|r| matches!(r, Relic::Hand(_))) as fn(Relic) -> bool),
+            ("golem", 450_000, |r| matches!(r, Relic::Soldier(_))),
             ("Carro", 260_000, |r| matches!(r, Relic::Car | Relic::Wheel)),
-            ("Organo", 60_000, |r| matches!(r, Relic::Case | Relic::Rocket)),
+            ("Organo", 90_000, |r| matches!(r, Relic::Case(_) | Relic::Rocket)),
             ("Stella", 120_000, |r| r == Relic::Star),
         ] {
             let n: usize = sums.iter().filter(|(r, _)| pick(*r)).map(|(_, n)| n).sum();
             println!("{name}: {n} triangoli");
-            seen.push(n);
             assert!(n < most, "{name}: {n} triangoli");
         }
     }

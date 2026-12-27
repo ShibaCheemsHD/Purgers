@@ -784,7 +784,8 @@ fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
                 let v = -dir * (3.0 + k as f32) + spray.s() * 0.8;
                 spray.c.smoke(at - dir * 0.8, v, 0.5, 0.7, dust());
             }
-            look.kick(0.10, 0.35);
+            // chi lo porta sta mirando con la sua arma: niente rinculo della visuale
+            look.shake(0.05);
         }
         Sign::Burst { at } => {
             let up = Vec3::Y;

@@ -1018,17 +1018,17 @@ fn a_armi() -> bool {
 const RELICS: [(Vec3, Vec3, f32); 14] = [
     (vec3(-3.0, 13.0, -22.0), vec3(0.0, 6.0, -33.0), 0.95),
     (vec3(4.5, 9.5, -31.0), vec3(0.5, 6.5, -35.0), 0.95),
-    (vec3(-6.0, 1.4, -25.0), vec3(0.0, 6.0, -34.0), 0.95),
+    (vec3(-2.5, 0.2, -28.0), vec3(0.2, 6.0, -34.2), 0.95),
     (vec3(-3.6, 2.6, 4.6), vec3(0.0, 1.2, 0.3), 0.75),
     (vec3(2.7, 2.6, 3.4), vec3(0.0, 1.3, 0.4), 0.75),
     (vec3(-3.4, 2.3, -4.4), vec3(0.0, 1.25, -0.6), 0.80),
     (vec3(-10.9, 1.9, 1.6), vec3(-12.0, 1.62, 0.0), 0.75),
     (vec3(-12.9, 1.7, -1.8), vec3(-12.0, 1.62, 0.0), 0.75),
-    (vec3(-22.0, 2.9, 5.2), vec3(-19.0, 2.8, 0.0), 0.75),
-    (vec3(-28.0, 2.2, 5.0), vec3(-30.0, 1.65, 0.0), 0.75),
-    (vec3(-31.0, 2.6, 2.4), vec3(-30.0, 2.1, 0.0), 0.75),
-    (vec3(-28.6, 2.3, -4.6), vec3(-30.0, 1.65, 0.0), 0.75),
-    (vec3(-29.4, 1.0, 1.8), vec3(-30.0, 0.8, 0.0), 0.75),
+    (vec3(-21.0, 2.2, 6.6), vec3(-19.0, 2.9, 0.0), 0.75),
+    (vec3(-28.4, 1.9, 5.6), vec3(-30.0, 1.60, 0.0), 0.75),
+    (vec3(-30.9, 2.3, 2.7), vec3(-30.0, 2.05, 0.0), 0.75),
+    (vec3(-27.2, 2.6, -4.6), vec3(-30.0, 1.75, 0.0), 0.75),
+    (vec3(-40.5, 2.2, 9.5), vec3(-40.8, 1.70, 0.0), 1.05),
     (vec3(-15.0, 3.0, 17.0), vec3(-15.0, 2.0, 0.0), 0.95),
 ];
 fn a_reliquie() -> bool {
@@ -1054,15 +1054,15 @@ fn relics() -> Vec<(super::relic::Relic, Transform)> {
         all.push((Wheel, at * Transform::from_xyz(1.28 * x, 1.15, 0.25).with_rotation(q)));
     }
     let at = Transform::from_translation(HERO + vec3(-12.0, 1.4, 0.0));
-    all.extend([(Case, at), (Rocket, at * Transform::from_xyz(0.75, 0.2, 0.0))]);
-    all.push((Star, Transform::from_translation(HERO + vec3(-19.0, 2.8, 0.0))));
-    // alto tre metri, con la spada dritta
-    let at = |x: f32, y: f32, z: f32| Transform::from_translation(HERO + vec3(-30.0, 0.0, 0.0) + vec3(x, y, z) * 3.0).with_rotation(turn(std::f32::consts::PI));
-    for (k, x) in [(0, -0.075f32), (1, 0.075)] {
-        all.extend([(Soldier(k), at(x, 0.245, 0.0)), (Soldier(k + 2), at(x, 0.47, 0.0))]);
-        all.extend([(Soldier(k + 5), at(x * 2.29, 0.755, 0.0)), (Soldier(k + 7), at(x * 2.29, 0.60, 0.0).with_rotation(turn(std::f32::consts::PI) * Quat::from_rotation_x(0.5)))]);
+    all.extend([(Case(0), at * Transform::from_xyz(0.45, 0.0, 0.0)), (Case(1), at * Transform::from_xyz(-0.45, 0.0, 0.0)), (Rocket, at * Transform::from_xyz(1.0, 0.2, 0.0))]);
+    all.push((Star, Transform::from_translation(HERO + vec3(-19.0, 2.8, 0.0)).with_rotation(Quat::from_rotation_x(0.5) * Quat::from_rotation_z(-0.95))));
+    // alto tre metri: fermo, nel passo, e nei due colpi
+    for (x, yaw, beat, pace, blow) in [(-30.0, 2.75, 0.0, 0.0, None), (-36.0, 2.6, 1.2, 1.0, None), (-42.0, 2.9, 0.0, 0.0, Some((0, 0.47))), (-49.0, 2.4, 0.0, 0.0, Some((2, 0.36)))] {
+        let foot = Transform::from_translation(HERO + vec3(x, 0.0, 0.0)).with_rotation(turn(yaw));
+        for (k, (at, q)) in crate::sim::lazarus::still(beat, pace, blow).into_iter().enumerate() {
+            all.push((Soldier(k), foot * Transform::from_translation(at * 3.0).with_rotation(q)));
+        }
     }
-    all.extend([(Soldier(4), at(0.0, 0.47, 0.0)), (Soldier(9), at(0.0, 0.815, 0.01)), (Soldier(10), at(-0.32, 0.10, 0.10))]);
     all
 }
 fn a_bestie() -> bool {
@@ -2014,7 +2014,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let ahead = if s.name == "carro" { 110.0 } else { 38.0 };
             target = if organ { on(&v, 0.0, 20.0) } else { on(&v, 0.0, ahead) + Vec3::Y * 1.5 };
             arm = Arm::Boiler;
-            fire = (60..if star { 320 } else { 150 }).contains(&f);
+            // con l'Organo sulle spalle si continua a sparare
+            fire = (60..if star { 320 } else { 150 }).contains(&f) || organ && f > 185;
             if beside {
                 let far = if star { 1.7 } else { 1.0 };
                 let at = Transform::from_translation(on(&v, -20.0 * far, 25.0) + Vec3::Y * 7.0 * far)

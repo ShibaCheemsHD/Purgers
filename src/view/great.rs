@@ -43,10 +43,34 @@ pub fn star(
         }
         if fall > 0.0 {
             // la scia: dove è passata nell'ultimo mezzo secondo
-            for (back, wide, much) in [(0.75, 5.0, 0.35), (0.40, 2.6, 1.2)] {
+            let up = (s.place(s.t - 0.1) - s.place(s.t)).normalize_or(Vec3::Y);
+            for (back, wide, much) in [(0.75, 5.0, 0.35), (0.40, 2.6, 0.9)] {
                 let tail = s.place(s.t - back) + (Vec3::Y * 12.0 - s.dir * 7.0) * (1.0 - fall);
-                strip(&mut c, eye, Kind::Beam, p, tail, wide, gold(much, 0.9), 0.15);
+                strip(&mut c, eye, Kind::Beam, p + up * 2.0, tail, wide, gold(much, 0.9), 0.15);
             }
+            // l'aria che si incendia: lingue che partono dal muso, abbracciano la roccia e si chiudono dietro
+            let x = up.any_orthonormal_vector();
+            let y = up.cross(x);
+            for k in 0..9 {
+                let a = k as f32 / 9.0 * std::f32::consts::TAU + s.t * 2.2;
+                let f = 1.0 + 0.35 * (s.t * 31.0 + k as f32 * 2.1).sin();
+                let out = x * a.cos() + y * a.sin();
+                let (from, mid, to) = (p - up * 1.4 + out * 1.0, p + up * 1.2 + out * 1.9, p + up * (7.0 + 3.0 * f) + out * 0.8);
+                strip(&mut c, eye, Kind::Beam, from, mid, 0.50 * f, vec4(4.6, 1.7, 0.35, 0.8), 0.1);
+                strip(&mut c, eye, Kind::Beam, mid, to, 0.62 * f, vec4(3.4, 1.0, 0.18, 0.8), 0.1);
+            }
+            // e ciò che perde per strada: fuoco, poi fumo che resta nel cielo
+            let last = s.body.prev.translation;
+            for k in 0..4 {
+                let at = last.lerp(p, k as f32 / 4.0) + up * 2.5;
+                let v = c.s() * 3.0 + up * 6.0;
+                c.fire(at + v * 0.1, v, 2.6, 0.45, vec4(3.4, 1.3, 0.35, 1.0));
+                if k % 2 == 0 {
+                    let v = c.s() * 1.6;
+                    c.smoke(at + up * 3.0, v, 3.2, 1.8, vec4(0.16, 0.13, 0.12, 0.8));
+                }
+            }
+            c.sparks(p, up, 3, 26.0, 9.0, vec4(6.0, 3.0, 0.8, 1.0));
         }
         at.translation = p;
         light.intensity = 3.0e7 * k * k + 2.2e8 * fall;
@@ -65,6 +89,29 @@ pub fn rockets(view: Res<View>, look: Res<Look>, mut c: ResMut<Cloud>) {
         let side = (eye - tail).cross(Vec3::Y).normalize_or(Vec3::X) * 0.45;
         let up = Vec3::Y * 0.45;
         c.cards.push(Card { kind: Kind::Glow, at: tail, x: side, y: up, color: vec4(3.0, 1.7, 0.6, 0.9), age: 0.0, heat: 0.0, seed: 0.0 });
+    }
+}
+
+/// I nemici agganciati dall'Organo: quattro angoli che si stringono addosso, e restano finché il razzo arriva.
+pub fn locks(view: Res<View>, look: Res<Look>, mut c: ResMut<Cloud>) {
+    let eye = look.eye();
+    let mut mark = |at: Vec3, t: f32, hot: bool| {
+        let side = (eye - at).cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(eye - at).normalize_or(Vec3::Y);
+        let far = eye.distance(at);
+        // da lontano resta grande abbastanza da vedersi
+        let big = 0.75_f32.max(far * 0.026) * (1.0 + 1.6 * (1.0 - t / 0.22).max(0.0).powi(2));
+        let color = if hot { vec4(5.0, 1.5, 0.3, 1.0) } else { vec4(4.4, 3.4, 1.6, 1.0) };
+        for (x, y) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            let p = at + (side * x + up * y) * big;
+            for d in [side * x, up * y] {
+                strip(&mut c, eye, Kind::Beam, p, p - d * big * 0.55, 0.028_f32.max(far * 0.0016), color, 0.0);
+            }
+        }
+    };
+    for o in &view.sim.organs {
+        o.locks.iter().for_each(|l| mark(l.at, l.t, false));
+        o.rockets.iter().filter(|r| r.vel != Vec3::ZERO).for_each(|r| mark(r.goal, 1.0, true));
     }
 }
 

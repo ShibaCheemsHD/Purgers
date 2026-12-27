@@ -3774,27 +3774,45 @@ fn stella_uccide_dentro_e_lascia_il_cratere() {
     check(&w);
 }
 
-/// I sette razzi si dividono i nemici, e finché l'Organo è in spalla le armi tacciono.
+/// L'Organo aggancia da solo, un razzo a testa anche se chi lo porta guarda altrove, e intanto le armi sparano.
 #[test]
 fn organo_un_razzo_a_testa() {
     let mut w = chapel(Wonder::Organ);
-    for k in 0..7 {
-        dummy(&mut w, k as f32 * 4.0 - 12.0, -24.0);
+    for k in 0..15 {
+        dummy(&mut w, (k % 5) as f32 * 5.0 - 10.0, -16.0 - (k / 5) as f32 * 5.0);
     }
-    let mid = vec3(0.0, 1.0, -24.0);
+    let away = vec3(-30.0, 1.0, -10.0);
     assert!(w.call_organ(0) && !w.call_organ(0));
-    let inp = Input { fire: true, ..sight(&w, mid) };
-    let ammo = w.players[0].cd;
-    for _ in 0..40 {
+    let mut shot = false;
+    for _ in 0..60 {
+        let inp = Input { fire: true, ..sight(&w, away) };
         w.step(&[inp]);
+        shot |= w.players[0].cd > 0.0;
     }
-    assert!(w.players[0].cd <= ammo, "l'arma non spara");
+    assert!(shot, "con l'Organo in spalla l'arma deve sparare");
+    assert!(w.organs[0].locks.len() + w.organs[0].gone >= 5, "non aggancia");
     for _ in 0..300 {
-        w.step(&[sight(&w, mid)]);
+        w.step(&[sight(&w, away)]);
     }
-    println!("ORGANO: {} su 7", w.kills);
-    assert!(w.kills >= 5, "ne prende {}", w.kills);
+    println!("ORGANO: {} su 15", w.kills);
+    assert!(w.kills >= 13, "ne prende {}", w.kills);
     assert!(w.organs.is_empty() && w.players[0].hp > 90.0);
+    check(&w);
+}
+/// Con un nemico solo ne tira pochi e tiene gli altri per chi arriva; poi si ripiega.
+#[test]
+fn organo_non_spreca() {
+    let mut w = chapel(Wonder::Organ);
+    dummy(&mut w, 0.0, -20.0);
+    let far = vec3(0.0, 1.0, -20.0);
+    assert!(w.call_organ(0));
+    (0..240).for_each(|_| w.step(&[sight(&w, far)]));
+    assert!(w.kills == 1 && w.organs[0].gone <= 2, "{} razzi per un nemico", w.organs[0].gone);
+    dummy(&mut w, 6.0, -18.0);
+    (0..150).for_each(|_| w.step(&[sight(&w, far)]));
+    assert!(w.kills == 2, "non prende chi arriva dopo");
+    (0..500).for_each(|_| w.step(&[sight(&w, far)]));
+    assert!(w.organs.is_empty(), "non si ripiega");
     check(&w);
 }
 
