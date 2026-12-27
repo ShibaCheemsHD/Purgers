@@ -114,6 +114,17 @@ impl Work {
                 }
             }
         }
+        if self.less > 1 {
+            return;
+        }
+        // la punta di ogni angolo
+        for k in 0..8usize {
+            let p = [0, 1, 2].map(|a| corner(k, a));
+            let n = [0, 1, 2].map(|a| axis(a, (k >> a & 1) as f32 * 2.0 - 1.0)).iter().sum::<Vec3>().normalize();
+            let at = p.map(|p| self.put(p, n, m, w, 0.36, thick));
+            let turned = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0;
+            self.b.idx.extend(if turned { [at[0], at[2], at[1]] } else { at });
+        }
     }
     /// Ramo: un tubo che segue `path`, col raggio di ogni punto. `ridge` = quanto è solcata la corteccia.
     pub fn limb(&mut self, path: &[(Vec3, f32)], n: usize, m: u8, ridge: f32, occl: f32) {

@@ -20,7 +20,11 @@ pub struct Smith {
 
 impl Smith {
     pub fn done(self) -> Mesh {
-        self.b.mesh().unwrap()
+        self.mesh().unwrap()
+    }
+    /// `None` se non si è fatto niente: da lontano i pezzi piccoli spariscono tutti.
+    pub fn mesh(self) -> Option<Mesh> {
+        self.b.mesh()
     }
     /// Le stesse coordinate spostate di `t` finché dura `f`.
     pub fn within(&mut self, t: Transform, f: impl FnOnce(&mut Smith)) {

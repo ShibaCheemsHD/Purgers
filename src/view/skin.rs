@@ -309,7 +309,7 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         GROUND => (0x7a7052, 0x3a3422),
         ROCK => (0x787264, 0x302c26),
         mat::EARTH => (0x8a7658, 0x46382a),
-        mat::HAY => (0xa48c58, 0x54402a),
+        mat::HAY => (0x9c8c68, 0x54442e),
         mat::WHEAT => (0xa88c54, 0x57432a),
         mat::STALK => (0x5a6636, 0x282e1a),
         mat::PETAL => (0xb8862c, 0x603a18),

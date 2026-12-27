@@ -77,7 +77,7 @@ fn angel(w: &mut Work, s: &mut Smith, less: usize) {
         let t = (y - 2.2) / 1.4;
         let body = 0.40 - 0.16 * (t * 2.0).min(1.0) + 0.13 * ((t - 0.55) * 2.6).clamp(0.0, 1.0);
         let wrap = a * 7.0 + 1.4 * (a * 2.0).sin() + 2.6 * t;
-        let fold = 0.045 * wrap.sin() * (1.15 - t).clamp(0.15, 1.0) + 0.014 * (wrap * 2.3).sin();
+        let fold = 0.070 * wrap.sin() * (1.15 - t).clamp(0.15, 1.0) + 0.014 * (wrap * 2.3).sin();
         let belt = if (0.42..0.50).contains(&t) { -0.035 } else { 0.0 };
         let c = vec3(0.07 * t, 0.0, 0.03 * (t * 3.0).sin());
         c + vec3(a.cos() * (body + fold + belt) * 1.08, y, a.sin() * (body + fold + belt) * 0.86)
@@ -108,7 +108,7 @@ fn angel(w: &mut Work, s: &mut Smith, less: usize) {
             }
         }
         let tip = if e > 0.0 { 5 } else { 10 };
-        let arm: Vec<(Vec3, f32)> = (0..=tip).map(|i| { let t = i as f32 / 10.0; (vec3(e * (0.10 + 0.84 * t), 3.28 + 0.64 * (t * PI * 0.55).sin(), -0.24 - 0.05 * t), 0.085 - 0.035 * t) }).collect();
+        let arm: Vec<(Vec3, f32)> = (0..=tip).map(|i| { let t = i as f32 / 10.0; (vec3(e * (0.10 + 0.84 * t), 3.28 + 0.64 * (t * PI * 0.55).sin(), -0.24 - 0.05 * t), if i == tip { 0.004 } else { 0.085 - 0.035 * t }) }).collect();
         w.limb(&arm, 8, mat::CONCRETE, 0.0, 0.48);
     }
 }
@@ -124,7 +124,7 @@ pub fn well(less: usize) -> Mesh {
             let y = -0.22 + 0.262 * j as f32;
             let r = 1.0 + 0.012 * d.s();
             let t = Transform::from_translation(way(a) * r + Vec3::Y * y).with_rotation(Quat::from_rotation_y(PI * 0.5 - a) * Quat::from_rotation_z(0.03 * d.s()));
-            let moss = ((lump(vec2(a * 2.0, y * 2.0), 94) - 0.5) * 3.0).clamp(0.0, 0.5);
+            let moss = ((lump(vec2(a * 2.0, y * 2.0), 94) - 0.5) * 1.6 + 0.10 * (0.4 - y)).clamp(0.0, 0.24);
             w.block(t, vec3(0.262 + 0.01 * d.s(), 0.127, 0.17), [mat::ROCK, mat::STONE_B, mat::LEAF], [0.5 * d.f(), moss], (j * 13 + k) as u32);
         }
     }
@@ -327,7 +327,7 @@ pub fn bale(less: usize) -> Mesh {
             let p = round(a, half) - c;
             let lip = if less < 4 { 0.030 * (turn * PI).sin() } else { 0.0 };
             c + vec3(p.x * t, p.y * t, e * (half + lip * (1.0 - t.powi(12)) - 0.02 + 0.02 * (lump(vec2(a.cos(), a.sin()) * t * 4.0, 14) - 0.5)))
-        }, e < 0.0, 0.4, m);
+        }, e > 0.0, 0.4, m);
     }
     for z in [-0.42f32, -0.14, 0.15, 0.44] {
         let ring: Vec<Vec3> = (0..=32).map(|i| { let a = i as f32 / 32.0 * TAU; c + (round(a, z) - c) * vec3(1.008, 1.008, 1.0) }).collect();

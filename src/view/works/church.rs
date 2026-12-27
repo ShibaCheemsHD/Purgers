@@ -579,7 +579,8 @@ pub fn barn(less: usize) -> Mesh {
     let mut d = Dice(2301, 0);
     let (hx, hz) = (6.0f32, 3.6f32);
     let slope = |z: f32| 7.2 - 0.58 * z.abs();
-    let brick = |d: &mut Dice| ([mat::TILE, mat::STONE_B, 0], [0.30 + 0.45 * d.f(), 0.0]);
+    // cotti diversi, e ogni tanto uno coperto di calce
+    let brick = |d: &mut Dice| ([mat::PLASTER_B, mat::TILE, mat::STONE_B], if d.f() < 0.09 { [0.0, 0.60] } else { [0.75 * d.f(), 0.0] });
     // i pilastri di mattoni, a corsi incrociati, su un dado di pietra
     let big = [1.0f32, 1.0, 1.0, 2.0, 3.0, 6.0][less];
     for x in [-6.0f32, -2.0, 2.0, 6.0] {
@@ -591,8 +592,7 @@ pub fn barn(less: usize) -> Mesh {
             while y < slope(hz) - 0.50 {
                 let high = (0.165 * big).min(slope(hz) - 0.48 - y);
                 for i in 0..3 {
-                    for (long, side) in [(true, -1.0f32), (true, 1.0)] {
-                        let _ = long;
+                    for side in [-1.0f32, 1.0] {
                         let a = (i as f32 - 1.0) * 0.305;
                         let b = side * 0.23;
                         let v = if j % 2 == 0 { vec3(a, 0.0, b) } else { vec3(b, 0.0, a) };
@@ -637,7 +637,7 @@ pub fn barn(less: usize) -> Mesh {
             }
         }
     } else {
-        w.slab(Transform::from_xyz(0.0, 3.0, -hz), vec3(hx, 1.4, 0.18), [mat::TILE, mat::DARK, 0], [0.4, 0.0]);
+        w.slab(Transform::from_xyz(0.0, 3.0, -hz), vec3(hx, 1.4, 0.18), [mat::PLASTER_B, mat::DARK, 0], [0.4, 0.0]);
     }
     // l'ossatura: ritti in mezzo, catene, banchine, puntoni e saette
     for x in [-6.0f32, -2.0, 2.0, 6.0] {

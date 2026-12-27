@@ -96,9 +96,13 @@ fn cloth(w: &mut Work, n: UVec2, m: u8, at: impl Fn(Vec2) -> Vec3, keep: impl Fn
 }
 /// Unisce le due officine: `Work` per ciò che è di legno e pietra, `Smith` per ciò che è esatto.
 fn both(w: Work, s: Smith) -> Mesh {
-    let mut m = w.done();
-    m.merge(&s.done()).unwrap();
-    m
+    match (w.b.mesh(), s.mesh()) {
+        (Some(mut m), Some(o)) => {
+            m.merge(&o).unwrap();
+            m
+        }
+        (m, o) => m.or(o).unwrap(),
+    }
 }
 /// Toglie dai triangoli messi da `from` in poi ciò che sta dove `f` è positiva, tagliando sul filo. Gli orli del taglio, in
 /// coppie, per chi deve chiuderli.

@@ -548,13 +548,14 @@ fn fountain() -> Grid {
         o = add(o, mat::CONCRETE, both(side - 2.6, (p.y + 0.10).abs() - 0.20));
         o = add(o, mat::WATER, both(side - 2.40, (p.y - 0.36).abs() - 0.16));
         o = add(o, mat::CONCRETE, both(far - (0.42 + 0.10 * (p.y * 3.0).sin()), (p.y - 1.2).abs() - 1.3));
-        let cup = both((far - (0.35 + 1.0 * ((p.y - 1.9) / 0.6).clamp(0.0, 1.0).sqrt())).abs() - 0.14, (p.y - 2.2).abs() - 0.32);
-        o = add(o, mat::CONCRETE, cup);
+        let cup = both((p.y - 2.04 - 0.47 * ((far - 0.3).max(0.0) / 1.1).powi(2)).abs() - 0.21, far - 1.46);
+        // tazza e angelo sporgono: di pietra squadrata, se no l'orlo cade appena nato
+        o = add(o, mat::ASHLAR, cup);
         // sopra c'era un angelo: resta fino al petto
-        o = add(o, mat::CONCRETE, both(cap(p, vec3(0.0, 2.4, 0.0), vec3(0.1, 3.5, 0.0), 0.36, 0.30), p.y - 3.5 - 0.3 * p.x));
+        o = add(o, mat::ASHLAR, both(cap(p, vec3(0.0, 2.4, 0.0), vec3(0.1, 3.5, 0.0), 0.36, 0.30), p.y - 3.5 - 0.3 * p.x));
         for s in [-1.0f32, 1.0] {
-            let wing = ell(p, vec3(s * 0.62, 3.2, -0.25), vec3(0.42, 0.82, 0.14));
-            o = add(o, mat::CONCRETE, if s > 0.0 { wing.max(p.y - 3.3 - 0.4 * p.z) } else { wing });
+            let wing = ell(p, vec3(s * 0.62, 3.2, -0.25), vec3(0.46, 0.82, 0.17));
+            o = add(o, mat::ASHLAR, if s > 0.0 { wing.max(p.y - 3.3 - 0.4 * p.z) } else { wing });
         }
         o
     })
@@ -758,8 +759,9 @@ fn church() -> Grid {
         // capriate e tetto
         let truss = both((p.z - k).abs() - 0.18, both(inner - 0.3, (p.y - 7.9).abs() - 0.22));
         let king = both(both((p.z - k).abs() - 0.16, p.x.abs() - 0.18), both(7.8 - p.y, p.y - slope));
-        o = add(o, mat::WOOD_X, truss);
-        o = add(o, mat::WOOD, king);
+        // lunghe dieci metri: di legno comune cederebbero in mezzo appena nate
+        o = add(o, mat::BEAM, truss);
+        o = add(o, mat::BEAM, king);
         let over = both(p.x.abs() - hx - 0.6, both(p.z - hz + 0.6, -hz - 0.5 - p.z));
         let tile = 0.06 * (p.z * TAU / 0.6).cos();
         o = add(o, mat::TILE, both(((p.y - slope) * 0.81 - 0.2 - tile).abs() - 0.20, over));
