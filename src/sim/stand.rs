@@ -123,11 +123,12 @@ impl World {
             return;
         }
         if n as f32 * size.powi(3) > 0.2 {
-            // un albero che cede schianta: il rombo di macerie è di ciò che è fatto di pietra. Basta un assaggio
-            let taste = || v.falls.iter().flatten().step_by(n / 256 + 1);
-            let wood = taste().filter(|&&i| matches!(g.matter(i).kind, super::matter::Break::Splinter | super::matter::Break::Tuft)).count();
-            let snd = if wood * 2 > taste().count() { Snd::Wood } else { Snd::Crumble };
-            out.ev.push(Ev::Sound(snd, at, 1.0));
+            // suona la materia di cui è fatto quasi tutto ciò che cade; le foglie non contano
+            let mut much = [0u32; 256];
+            let all = v.falls.iter().flatten().map(|&i| self.props[w].body.grid.cells[i]);
+            all.filter(|&m| super::matter::firm(m)).for_each(|m| much[m as usize] += 1);
+            let main = (0..=255u8).max_by_key(|&m| much[m as usize]).unwrap_or(mat::STONE);
+            out.ev.push(Ev::Sound(Snd::Fall(main), at, 1.0));
             out.ev.push(Ev::Dust(at, 8.0));
         }
         // chi si ribalta parte di lato, tanto più veloce quanto più è in alto
@@ -143,7 +144,7 @@ impl World {
         let lean = if v.lean == Vec3::ZERO { self.props[w].blow } else { v.lean };
         for cells in trunks {
             let side = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.2;
-            out.ev.push(Ev::Sound(Snd::Crack, at, 1.0));
+            out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
             self.fell(w, cells, lean + side, out);
         }
         self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
