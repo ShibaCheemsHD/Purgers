@@ -600,6 +600,9 @@ pub const REACH: f32 = 48.0;
 /// Attorno ai nemici arriva più lontano: è ciò che li stacca dallo sfondo.
 pub const REACH_FOE: f32 = 130.0;
 
+/// Il `MeshTag` dell'angelo e delle sue armi: con i nemici (1) è l'unico a tenere il tratto pieno nella resa naturale.
+pub const ANGEL: u32 = 3;
+
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]
 pub struct Rough(pub Mesh3d);
@@ -733,9 +736,11 @@ pub fn wear(
             s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
             s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.10 } else { 1.0 });
         }
-        let (dark, light) = [(dark, light), (dark, light), (dark * 0.42, light * 0.42), (0.0, 0.0)][real.min(3)];
+        const THIN: f32 = 0.42;
+        let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
+        let bold = if real == 2 { 1.0 / THIN } else { 1.0 };
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink, pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
+            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

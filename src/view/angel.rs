@@ -12,6 +12,7 @@ use crate::sim::voxel::mat;
 use crate::sim::{Arm, Ev, World as Sim};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -171,7 +172,7 @@ fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mat
     if shadow {
         wear(cmd, e, sizes(m), meshes, mats);
     } else {
-        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e), NotShadowCaster));
+        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), ChildOf(e), NotShadowCaster));
     }
 }
 
@@ -200,7 +201,7 @@ fn wear(cmd: &mut Commands, e: Entity, all: Sizes, meshes: &mut Assets<Mesh>, ma
     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES));
     cmd.spawn((Mesh3d(all[CELLS.len()].clone()), look, ChildOf(e)));
     let pen = Rough(Mesh3d(all[2].clone()));
-    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), NotShadowCaster, ChildOf(e), Worn(all)));
+    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), NotShadowCaster, ChildOf(e), Worn(all)));
 }
 
 /// Sceglie la versione: il suo dettaglio più fine deve restare sotto pochi punti dello schermo.
@@ -297,7 +298,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
                 let e =
                     cmd.spawn((Bare { arm, side, fore }, Transform::default(), Visibility::default(), ChildOf(h))).id();
                 if let Some(m) = suit::made(l) {
-                    cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), ChildOf(e), NotShadowCaster));
+                    cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), ChildOf(e), NotShadowCaster));
                 }
             }
         }
