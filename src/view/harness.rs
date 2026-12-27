@@ -61,14 +61,14 @@ fn body(p: Vec3) -> Shape {
         let side = cut(p.z + 0.030, -hole + 0.012);
         let breast = cut(cut(throat, side), cut(0.110 - p.y, -door - 0.004));
         o = plate(o, mat::ARMOR, t, 0.016, breast);
-        o = roll(o, mat::STEEL, t, 0.018, cut(throat, side), 0.0105);
+        o = roll(o, mat::STEEL, t, 0.018, cut(cut(throat, side), 0.110 - p.y), 0.0105);
         // la panziera sale sul petto e abbraccia lo sportello con due punte, scanalata a ventaglio dalla vita
         let ray = q.x.atan2(p.y + 0.16) * 9.5;
         let rise = p.y - 0.150 - 0.235 * (-((q.x - 0.092).max(0.0) / 0.055)).exp();
         let belly = cut(cut(rise, side), cut(0.026 - p.y, -door - 0.004));
         let lift = 0.029 - flute(ray, 0.007) * (1.0 - (door / 0.02).clamp(0.0, 1.0) * 0.0);
         o = plate(o, mat::ARMOR, t, lift, belly);
-        o = roll(o, mat::STEEL, t, 0.029, rise.max(side).max(-door - 0.004), 0.0065);
+        o = roll(o, mat::STEEL, t, 0.029, rise.max(side).max(-door - 0.004).max(0.030 - p.y), 0.0065);
         // lo sportello: telaio di ghisa, un filo d'ottone, sbarre
         o = add(o, mat::CAST, cut(shell(t, -0.052, 0.037), (door - 0.012).abs() - 0.012));
         o = add(o, mat::BRASS, vec2(t - 0.037, door - 0.012).length() - 0.0065);
@@ -109,7 +109,7 @@ fn body(p: Vec3) -> Shape {
     } else if o.1 < 0.0 && pit < 0.022 {
         o.0 = mat::CAST;
     }
-    let top = 0.648 + 0.42 * c.z.max(-0.065) + 0.10 * (c.x.abs() - 0.10).max(0.0);
+    let top = 0.648 + 0.42 * c.z.clamp(-0.065, 0.170) + 0.10 * (c.x.abs() - 0.10).max(0.0);
     for (k, (y, out)) in [(0.535, 0.022), (0.568, 0.010), (0.0, 0.0)].into_iter().enumerate() {
         let wall = (r - 0.166 - out - 0.34 * (p.y - 0.47)) * 0.95;
         let high = if k == 2 { p.y - top } else { p.y - y - 0.026 - 0.35 * c.z.max(-0.06) };
@@ -129,7 +129,7 @@ fn waist(p: Vec3) -> Shape {
         let v = (p.y - y) / 0.022;
         let lift = 0.013 - 0.006 * v;
         let edge = (p.y - y).abs() - 0.023;
-        o = add(o, if k % 2 == 0 { mat::STEEL } else { mat::CAST }, cut(shell(t, lift - 0.018, lift), edge));
+        o = add(o, if k % 2 == 0 { mat::STEEL } else { mat::CAST }, cut(shell(t, -0.030, lift), edge));
         o = add(o, mat::STEEL, vec2(t - 0.018, p.y - y + 0.020).length() - 0.0060);
     }
     o
@@ -149,7 +149,7 @@ fn hips(p: Vec3) -> Shape {
         let y = 0.036 - 0.034 * k as f32;
         let cone = (round - 0.206 - 0.011 * k as f32 - (y - p.y) * 0.50) * 0.86;
         let edge = cut((p.y - y).abs() - 0.024, gap);
-        o = add(o, if k == 3 { mat::ARMOR } else { mat::STEEL }, cut(shell(cone, -0.012, 0.0), edge));
+        o = add(o, if k == 3 { mat::ARMOR } else { mat::STEEL }, cut(shell(cone, -0.024, 0.0), edge));
         o = add(o, mat::STEEL, vec2(cone, cut(edge, y - 0.016 - p.y).max(p.y - y + 0.020)).length().max(gap) - 0.006);
     }
     // cinturone
@@ -782,18 +782,18 @@ fn peep(s: &mut Smith, r: f32) {
     let ball = |a: f32, b: f32, lift: f32| -> Vec<Vec2> {
         (0..=3).map(|k| a + (b - a) * k as f32 / 3.0).map(|w| vec2(w, (1.0 - w * w).max(0.0).sqrt() * 0.62 - 0.30 + lift) * r).collect()
     };
-    s.turn(Vec3::ZERO, &[vec2(1.25, -0.5) * r, vec2(1.25, 0.02) * r, vec2(1.12, 0.12) * r, vec2(0.90, 0.08) * r], (0.0, TAU), 14, true, 0.0, mat::STEEL);
-    s.turn(Vec3::ZERO, &ball(0.98, 0.50, 0.0), (0.0, TAU), 14, true, 0.0, mat::TAPE);
-    s.turn(Vec3::ZERO, &ball(0.52, 0.20, 0.02), (0.0, TAU), 12, true, 0.0, mat::VISOR);
+    s.turn(Vec3::ZERO, &[vec2(1.25, -0.5) * r, vec2(1.25, 0.02) * r, vec2(1.12, 0.12) * r, vec2(0.90, 0.08) * r], (0.0, TAU), 10, true, 0.0, mat::STEEL);
+    s.turn(Vec3::ZERO, &ball(0.98, 0.50, 0.0), (0.0, TAU), 10, true, 0.0, mat::TAPE);
+    s.turn(Vec3::ZERO, &ball(0.52, 0.20, 0.02), (0.0, TAU), 10, true, 0.0, mat::VISOR);
     s.turn(Vec3::ZERO, &ball(0.22, 0.0, 0.03), (0.0, TAU), 8, true, 0.0, mat::DARK);
     for side in [-1.0f32, 1.0] {
         // due file: l'orlo della palpebra e la piega dietro
         for (open, high, w) in [(0.50, 0.30, 0.13), (0.78, 0.17, 0.17)] {
-            let path: Vec<Vec3> = (0..=8)
-                .map(|k| k as f32 / 4.0 - 1.0)
+            let path: Vec<Vec3> = (0..=6)
+                .map(|k| k as f32 / 3.0 - 1.0)
                 .map(|u| vec3(u * 1.06, 0.06 + high * (1.0 - u * u), side * open * (1.0 - u * u)) * r)
                 .collect();
-            s.wire(&path, w * r, 6, mat::STEEL);
+            s.wire(&path, w * r, 4, mat::STEEL);
         }
     }
 }
@@ -831,10 +831,10 @@ pub fn rings(l: Limb) -> Option<Mesh> {
         _ => return None,
     };
     // il cerchione: due guance e un canale scavato fuori e dentro
-    ring(&mut s, r, &[(0.004, -0.040), (0.004, 0.040), (-0.004, 0.040), (-0.004, -0.040)], 80, mat::CAST);
+    ring(&mut s, r, &[(0.004, -0.040), (0.004, 0.040), (-0.004, 0.040), (-0.004, -0.040)], 60, mat::CAST);
     for y in [-0.040, 0.040] {
         let p: Vec<(f32, f32)> = [(0.014, -0.006), (0.014, 0.004), (0.010, 0.008), (-0.010, 0.008), (-0.014, 0.004), (-0.014, -0.006), (-0.010, -0.009), (0.010, -0.009)].map(|(a, b)| (a, b + y)).to_vec();
-        ring(&mut s, r, &p, 80, mat::STEEL);
+        ring(&mut s, r, &p, 60, mat::STEEL);
     }
     for i in 0..n {
         let a = i as f32 * TAU / n as f32;
@@ -859,12 +859,12 @@ pub fn rings(l: Limb) -> Option<Mesh> {
 /// Quanto sono fitti i cubetti rispetto al disegno di prima: orli e lame sottili ne chiedono di più.
 pub fn finer(l: Limb) -> f32 {
     match l {
-        Body | PadL | PadR | Hips | Waist => 0.68,
-        HandL | HandR | PalmL => 0.62,
-        Tail | Train | ApronL | ApronR | FlapL | FlapR => 0.72,
-        LegL | LegR | ShinL | ShinR | ArmL | ArmR | ForeL | ForeR => 0.60,
-        Head => 0.52,
-        WingL | WingR => 0.55,
-        _ => 0.70,
+        Body | PadL | PadR | Hips | Waist => 0.98,
+        HandL | HandR | PalmL => 0.90,
+        Tail | Train | ApronL | ApronR | FlapL | FlapR => 0.80,
+        LegL | LegR | ShinL | ShinR | ArmL | ArmR | ForeL | ForeR => 0.90,
+        Head => 0.80,
+        WingL | WingR => 0.65,
+        _ => 0.90,
     }
 }

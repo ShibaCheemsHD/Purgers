@@ -8,7 +8,7 @@ import bevy_pbr::render::{
 };
 
 struct Nib {
-    // rgb inchiostro
+    // rgb inchiostro; w quante volte più spesso è attorno a nemici e angelo
     ink: vec4<f32>,
     // in pixel a 900 righe: x lato in ombra, y lato in luce; z quanto varia la pressione della mano; w 1 = bordi a quadretti
     pen: vec4<f32>,
@@ -112,16 +112,22 @@ fn vertex(packed: Vertex) -> Out {
     let hurt = 1.0 - 0.60 * v.uv_b.x;
     let near = clamp(7.0 / away, 0.30, 1.3);
     // attorno ai nemici si vede da più lontano, ma sempre più fine: su una pulce a cento metri coprirebbe tutto
-    let foe = mesh_functions::get_tag(packed.instance_index) == 1u;
+    let who = mesh_functions::get_tag(packed.instance_index);
+    let foe = who == 1u;
+    // nella resa naturale il mondo ha un segno più fine: quello pieno resta a chi si muove (vedi `ANGEL` in style.rs)
+    let bold = select(1.0, nib.ink.w, foe || who == 3u);
     let fade = select(1.0 - smoothstep(32.0, 46.0, away), 1.0 - 0.10 * smoothstep(30.0, 60.0, away) - 0.90 * smoothstep(100.0, 128.0, away), foe);
     // il segno è sempre una piccola parte di ciò che contorna: una zampa sottile o un mostro lontano hanno un filo
     let seen_thick = shape.w * view.clip_from_view[1][1] * 450.0 / max(at.w, 0.05);
     let most = max(seen_thick * mix(0.055, 0.19, turn), mix(0.6, 1.0, turn));
-    var wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near, most) * tip * hurt
+    var wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near * bold, most) * tip * hurt
         // lontano svanisce, così smettere di disegnarlo non si nota
         * fade;
-    // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini
-    if (nib.pen.w > 0.0) { wide = max(wide * 1.27, min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade); }
+    // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini; attorno a chi si muove resta così
+    // anche senza quadretti, e sul resto del mondo è circa la metà: si vede, ma i nemici vengono prima
+    let least = min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade;
+    if (nib.pen.w > 0.0 || bold > 1.0) { wide = max(wide * 1.27, least); }
+    else if (nib.ink.w > 1.0) { wide = max(wide, least * 0.55); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
     // e sull'orlo di un buco la veste è un foglio aperto: il rovescio sarebbe una scheggia nera (`dress.rs`)
     if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { return Out(vec4<f32>(at.xy, -abs(at.w), at.w), away); }

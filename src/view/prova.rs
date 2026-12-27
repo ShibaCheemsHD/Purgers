@@ -420,6 +420,7 @@ pub fn from_args() -> Option<Script> {
         // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
         "confine" => (314..=914).step_by(50).collect(),
         // un bioma (`--bioma`) posto per posto, ad altezza d'occhio e dall'alto
+        "biomi" if a.iter().any(|x| x == "--scontro") => (0..7).map(|k| 340 + 12 * k).collect(),
         "biomi" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
@@ -1390,6 +1391,68 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (l.yaw, l.pitch) = ((-gate.x).atan2(-gate.y), -0.05);
             }
             l.cmd = Input { mv: vec2(0.0, if f > 300 { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        // tutto insieme: l'angelo con la Caldaia in mezzo alla zona, e davanti a lui ogni nemico, intero e ferito
+        "biomi" if std::env::args().any(|a| a == "--scontro") => {
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let all = stops(&v.sim, &zone);
+            let (eye, dir) = all[nest_or(0) % all.len()];
+            let fore = dir.with_y(0.0).normalize_or(Vec3::Z);
+            let right = fore.cross(Vec3::Y);
+            let o = eye + fore * 7.0;
+            let spot = |v: &View, x: f32, z: f32, up: f32| v.sim.soil.on(o + right * x + fore * z) + Vec3::Y * up;
+            let yaw = (-fore.x).atan2(-fore.z);
+            if f % 12 == 5 || f < 306 {
+                // si rimettono al loro posto a ogni veduta: la simulazione intanto va avanti
+                let q = spot(v, 0.0, 0.0, 0.0);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel, p.yaw, p.gloom) = (q, q, false, Vec3::ZERO, yaw, 0.0);
+            }
+            if f == 300 || f == 301 {
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+            }
+            if f == 302 {
+                for (x, z, t) in [(-1.7, 6.2, 0.3), (2.6, 7.6, -0.4), (-4.6, 10.5, 0.5)] {
+                    let q = spot(v, x, z, 0.0);
+                    v.sim.spawn_flayed(q, yaw + std::f32::consts::PI + t, Mode::Dummy);
+                }
+                for (x, z, t) in [(1.1, 3.6, -0.3), (-0.9, 4.0, 0.5), (3.4, 5.0, -0.7), (-3.2, 5.4, 0.6), (0.7, 6.4, 0.0)] {
+                    let q = spot(v, x, z, 0.0);
+                    _ = v.sim.spawn_flea(q, yaw + std::f32::consts::PI + t, Mode::Dummy);
+                }
+                let q = spot(v, 1.0, 11.5, 0.0);
+                v.sim.spawn_hoarder(q, yaw + std::f32::consts::PI, Mode::Dummy);
+                let q = spot(v, -2.6, 9.0, 0.0);
+                v.sim.spawn_otre(q, Mode::Dummy);
+            }
+            if (306..330).contains(&f) {
+                // il secondo scorticato e il Rigattiere portano già i segni
+                let k = f - 306;
+                let j = |n: f32| ((k as f32 * n).sin()) * 0.28;
+                let to = if k < 9 { spot(v, 2.6 + j(2.1), 7.6, 0.62 + j(3.3) * 0.3) } else { spot(v, 1.0 + j(2.1) * 2.6, 11.5, 1.05 + j(3.7)) };
+                let from = spot(v, 0.6, 1.0, 1.5);
+                v.sim.try_shot(from, to, if k % 3 == 0 { &SLUG } else { &BURST });
+            }
+            let k = (f.saturating_sub(329) / 12) as usize;
+            let (at, to, fov) = [
+                (Vec3::ZERO, Vec3::ZERO, 0.0),
+                (vec3(1.5, 1.35, 2.7), vec3(0.0, 1.30, 0.0), 0.80),
+                (vec3(1.5, 2.1, -2.6), vec3(0.0, 1.05, 7.0), 0.95),
+                (vec3(-1.4, 1.55, 7.6), vec3(1.0, 1.0, 11.5), 0.90),
+                (vec3(8.5, 2.0, 3.6), vec3(0.0, 1.05, 4.6), 0.85),
+                (vec3(1.9, 0.75, 1.9), vec3(-0.5, 0.55, 5.4), 0.85),
+                (vec3(-1.9, 1.9, -1.9), vec3(0.2, 1.35, 1.0), 0.80),
+            ][k.min(6)];
+            l.fixed = (fov > 0.0).then(|| {
+                let (a, b) = (spot(v, at.x, at.z, at.y), spot(v, to.x, to.z, to.y));
+                (Transform::from_translation(a).looking_at(b, Vec3::Y), fov)
+            });
+            (l.yaw, l.pitch) = (yaw, -0.10);
+            l.arm = if k == 5 { Arm::Punch } else { Arm::Boiler };
+            l.cmd = Input { yaw, pitch: -0.10, arm: l.arm, fire: k == 2, ..default() };
         }
         "biomi" => {
             v.sim.players[0].hp = 100.0;

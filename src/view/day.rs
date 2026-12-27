@@ -159,6 +159,12 @@ impl Day {
                 c.air = grey(c.air, 0.45);
             }
         }
+        if crate::sim::model::real() >= 2 {
+            // coi colori naturali il cielo e la foschia danno la tinta a tutto: smorti loro, smorto il resto
+            for v in [&mut c.haze, &mut c.middle, &mut c.zenith] {
+                *v = grey(*v, -0.35).max(Vec3::ZERO);
+            }
+        }
         c
     }
     /// Colore della foschia guardando verso il sole.

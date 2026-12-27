@@ -1035,6 +1035,9 @@ fn bounds(l: Limb) -> (Vec3, Vec3, f32) {
     };
     let k = girth(l);
     let fine = if crate::sim::model::real() > 0 { super::harness::finer(l) } else { 1.0 };
+    // le lamiere nuove sporgono qualche millimetro in più
+    let more = Vec3::splat(if fine != 1.0 { 0.016 } else { 0.0 });
+    let (lo, hi) = (lo - more, hi + more);
     (lo * k, hi * k, v * fine * k.max_element().sqrt())
 }
 /// Di quanto si può spostare la superficie alleggerendola, in metri.
@@ -1075,7 +1078,7 @@ pub fn made(l: Limb) -> Option<Mesh> {
     let soft = matches!(l, Flame | Tail | Train | ApronL | ApronR | FlapL | FlapR);
     let f = |p: Vec3| shape(l, p).1;
     let real = crate::sim::model::real() > 0;
-    let slack = if real { SLACK * 0.5 } else { SLACK };
+    let slack = if real { SLACK * 1.32 } else { SLACK };
     let mut m = super::lighten::lighten(if soft { super::mesh::build(&g, false)? } else { super::mesh::forged(&g, &f)? }, slack);
     if let Some(extra) = real.then(|| super::harness::fittings(l, &f)).flatten() {
         m.merge(&extra).ok()?;
@@ -1085,11 +1088,13 @@ pub fn made(l: Limb) -> Option<Mesh> {
 
 #[test]
 fn ogni_pezzo_e_intero_e_ci_sta() {
+    let mut bad = 0;
     for (l, _) in super::angel::LIMBS {
         let g = limb(l);
         let parts = g.components();
         assert!(parts[0].len() * 100 > g.count * 97, "{l:?}: {} pezzi", parts.len());
         // niente tagliato dal bordo della scatola
+        let mut out = 0.0f32;
         let (lo, hi, v) = bounds(l);
         for k in 0..60 {
             for j in 0..60 {
@@ -1098,12 +1103,18 @@ fn ogni_pezzo_e_intero_e_ci_sta() {
                     let w = [t, t.zxy(), t.yzx()][a];
                     for side in [Vec3::ZERO, Vec3::AXES[(a + 2) % 3]] {
                         let p = lo + (hi - lo) * (w + side);
-                        assert!(shape(l, p).1 > -v * 0.5, "{l:?} esce dalla scatola in {p}");
+                        let d = shape(l, p).1 + v * 0.5;
+                        if d < out {
+                            println!("{l:?} esce dalla scatola in {p}: {d}");
+                            out = d;
+                        }
                     }
                 }
             }
         }
+        bad += (out < 0.0) as usize;
     }
+    assert_eq!(bad, 0);
 }
 
 #[test]
