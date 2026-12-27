@@ -736,10 +736,10 @@ fn sync(
     let zoom = (1.0 - 0.28 * look.aim_t) * [1.6, 1.0, 0.65][opts.detail()];
     let mut alive = Vec::new();
     let warm = std::mem::take(&mut view.warm);
-    // una zona ha migliaia di strutture intatte: quelle lontane non esistono nemmeno, e rinascono dal loro stampo
-    let mut stage: Vec<&Body> = view.sim.movers().chain(&warm).collect();
     // nel deposito i cubetti servono solo agli urti: si vede `furnish`
     let depot = view.sim.fence.is_some();
+    // una zona ha migliaia di strutture intatte: quelle lontane non esistono nemmeno, e rinascono dal loro stampo
+    let mut stage: Vec<&Body> = view.sim.movers().filter(|_| !depot).chain(&warm).collect();
     for p in view.sim.props.iter().filter(|_| !depot) {
         let b = &p.body;
         let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;

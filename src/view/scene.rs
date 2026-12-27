@@ -375,7 +375,8 @@ pub fn mini(
     ));
 }
 fn model(z: &Zone) -> Vec<Pole> {
-    let k = 0.0029;
+    // il plastico sta tutto dentro il tavolo, quanto grande sia la zona
+    let k = 0.83 / ARENA;
     let on = |p: Vec2, y: f32| vec3(p.x * k, y, p.y * k);
     let base = 0.045;
     let mut out = vec![slab(Vec3::Y * 0.022, vec3(ARENA * k, 0.022, ARENA * k), mat::EARTH)];

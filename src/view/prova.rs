@@ -28,9 +28,9 @@ pub struct Script {
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
 const GAME: [&str; 16] = [
-    "arredi",
     "confine",
     "biomi",
+    "arredi",
     "avamposti",
     "paesaggio",
     "scorte",
