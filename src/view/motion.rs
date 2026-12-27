@@ -1747,6 +1747,8 @@ mod tests {
                         for (name, act) in acts {
                             let mut w = World::new(1);
                             w.players[0].pos = Vec3::ZERO;
+                            // qui si guarda il gesto: la Mano, chiamata sui propri piedi, farebbe rotolare chi lancia
+                            w.players[0].halo.deck = Deck([Wonder::Circle, Wonder::Pillar, Wonder::Wall, Wonder::Swap]);
                             let mut g = Gait::default();
                             let mut bad = [(0.0f32, 0usize); 5];
                             let mut say = [const { String::new() }; 5];
