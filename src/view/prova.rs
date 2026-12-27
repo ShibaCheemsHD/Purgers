@@ -367,7 +367,8 @@ pub fn from_args() -> Option<Script> {
         "miracolare" => vec![70, 120, 175, 300, 345, 395, 460, 530, 560, 590, 620, 665, 725, 800, 900, 990, 1010, 1060],
         "lazzaro" | "lazzarolato" => vec![30, 70, 100, 140, 168, 185, 200, 215, 235, 330, 360, 372, 384, 396, 408, 420, 440, 480],
         "carro" | "carrolato" => vec![44, 56, 64, 74, 82, 90, 98, 106, 116, 126, 140, 170],
-        "organo" | "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
+        "organo" => vec![160, 190, 215, 230, 245, 260, 275, 300],
+        "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
         "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
@@ -1568,7 +1569,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 }
                 v.sim.rouse();
             }
-            if f == 40 {
+            // l'Organo aspetta che siano vicini: i razzi si devono vedere arrivare
+            if f == if s.name == "organo" { 170 } else { 40 } {
                 let to = on(&v, 0.0, if beside { 21.0 } else { 23.0 });
                 let far = on(&v, 0.0, 40.0);
                 match s.name.as_str() {
@@ -1579,7 +1581,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 };
             }
             let ahead = if s.name == "carro" { 110.0 } else { 38.0 };
-            target = if organ { on(&v, 0.0, 24.0) } else { on(&v, 0.0, ahead) + Vec3::Y * 1.5 };
+            target = if organ { on(&v, 0.0, 20.0) } else { on(&v, 0.0, ahead) + Vec3::Y * 1.5 };
             arm = Arm::Boiler;
             fire = (60..if star { 320 } else { 150 }).contains(&f);
             if beside {
