@@ -275,6 +275,18 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let alpha = max(f * 0.80, b) * ends * in.color.a;
             o = vec4<f32>(mix(c * lit, ink, line * 0.75) * alpha, alpha);
         }
+        case 17: { // aria staccata dalla punta di un'ala
+            let k = mix(age, extra, uv.x * 0.5 + 0.5);
+            let y = uv.y * 0.5 + 0.5;
+            // sfilacciata: fili lunghi che si aprono andando indietro
+            let hair = fbm(vec2<f32>(k * 5.0 + seed * 40.0, y * 9.0));
+            let line = smoothstep(0.80 - 0.12 * k, 0.90, y) * smoothstep(1.0, 0.96, y);
+            let sheer = y * y * smoothstep(0.42 + 0.35 * k, 0.75 + 0.2 * k, hair) * 0.34;
+            // vicino agli occhi si dirada, o taglia lo schermo in due
+            let live = pow(1.0 - k, 1.4) * smoothstep(0.7, 2.6, far) * in.color.a;
+            glow = c * (line + sheer) * live;
+            o = vec4<f32>(0.0, 0.0, 0.0, 0.30 * line * live);
+        }
         case 16: { // scia della lama
             let t = mix(age, extra, uv.x * 0.5 + 0.5);
             let r = uv.y * 0.5 + 0.5;

@@ -6,6 +6,7 @@ pub mod arms;
 pub mod bot;
 pub mod carnal;
 pub mod chariot;
+pub mod crash;
 pub mod lazarus;
 pub mod deck;
 pub mod depot;
@@ -13,6 +14,7 @@ pub mod flayed;
 pub mod skinned;
 pub mod flea;
 pub mod flora;
+pub mod fly;
 pub mod gait;
 pub mod gloom;
 mod gore;
@@ -48,7 +50,7 @@ pub mod voxel;
 #[cfg(test)]
 mod tests;
 
-use bevy::math::{IVec3, Vec2, Vec3, vec3};
+use bevy::math::{Vec2, Vec3, vec3};
 use flayed::{Flayed, SIZE};
 use flea::Flea;
 use hoarder::Hoarder;
@@ -282,6 +284,20 @@ pub enum Ev {
     },
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
+    /// Il volo: le ali si aprono, sfonda qualcosa di materia `m`, ci si pianta contro.
+    Unfurl {
+        at: Vec3,
+        dir: Vec3,
+    },
+    Smash {
+        at: Vec3,
+        dir: Vec3,
+        m: u8,
+    },
+    Crash {
+        at: Vec3,
+        dir: Vec3,
+    },
     Purified(Vec3),
     /// Chi gioca arriva dal cielo e tocca terra.
     Landed(Vec3),
@@ -430,6 +446,14 @@ pub struct Chunk {
     pub body: Body,
     rb: RigidBodyHandle,
     vel: Vec3,
+    spin: Vec3,
+    /// Ha foglie, e quando gliene sono state strappate l'ultima volta.
+    leafy: bool,
+    plucked: f32,
+    /// Frenato a un passo dal muro (`brake`): come andava, come va, e da quando. La botta vera arriva dopo.
+    held: Option<(Vec3, Vec3, f32)>,
+    /// Fino a quando non conta altre botte: quella appena presa si smaltisce in più passi.
+    numb: f32,
     /// Materia più presente: decide suono, attrito e come si spezza.
     main: u8,
     splits: u8,
@@ -455,8 +479,10 @@ pub struct Input {
     /// Tasto destro col Raschiatoio in mano: finché è premuto si carica.
     pub heavy: bool,
     pub reload: bool,
-    /// Colpo d'ala.
+    /// Colpo d'ala: appena premuto.
     pub dash: bool,
+    /// Lo stesso tasto finché resta giù: tenendolo si vola.
+    pub wings: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
     /// Chiama la stazione di rifornimento: appena premuto.
@@ -510,6 +536,9 @@ pub struct Player {
     steady: f32,
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
+    /// Sta volando: vedi `fly`. E da quanto tiene premuto il tasto.
+    pub fly: Option<fly::Fly>,
+    hold: f32,
 }
 
 /// Passo, corsa e passo in mira di chi gioca, in m/s: una corazza che pesa. Deep Rock Galactic sta a 3 e 4,35.
@@ -686,6 +715,8 @@ impl World {
                     kit: Default::default(),
                     halo: Default::default(),
                     leap: None,
+                    fly: None,
+                    hold: 0.0,
                 })
                 .collect(),
             pack: vec![],
@@ -778,7 +809,7 @@ impl World {
     }
 
     /// Mette nella fisica il terreno com'è ora.
-    fn lay(&mut self) {
+    pub(crate) fn lay(&mut self) {
         self.paths.lay(&self.soil);
         for c in std::mem::take(&mut self.floor) {
             self.phys.remove_collider(c);
@@ -804,14 +835,13 @@ impl World {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
         let g = &prop.body.grid;
-        let made = || {
-            let cells: Vec<IVec3> = g.solid().map(|i| g.cell_of(i)).collect();
-            SharedShape::voxels(Vec3::splat(g.size), &cells)
-        };
+        let made = || crash::planted(g).unwrap_or_else(|| SharedShape::ball(0.01));
         let shell = match g.twin() {
             Some(t) => self.shells.entry(t).or_insert_with(made).clone(),
             None => made(),
         };
+        // i cubetti della sagoma contano da zero, la forma comincia dove vuole: senza questo spostamento ogni albero aveva
+        // un doppione invisibile qualche metro più in là
         let col = ColliderBuilder::new(shell)
             .position(prop.body.pose * Pose::from_translation(g.origin))
             .friction(0.8)
@@ -1094,13 +1124,25 @@ impl World {
         }
     }
 
-    fn collider(grid: &Grid) -> ColliderBuilder {
-        let gore = matches!(grid.matter_of_main().kind, Break::Pulp);
+    /// Come la fisica vede un pezzo sciolto; niente se è solo un ciuffo di foglie.
+    fn collider(grid: &Grid) -> Option<ColliderBuilder> {
+        let mt = grid.matter_of_main();
+        if mt.kind != Break::Pulp {
+            let slick = matches!(mt.kind, Break::Shatter | Break::Bend);
+            let (shape, vol) = crash::shape(grid)?;
+            // le schegge non si urtano tra loro: sono tante, e in un mucchio non si nota
+            let with = if vol < RUBBLE * 2.0 { G_STATIC | G_BODY | G_LIMP } else { G_STATIC | G_DEBRIS | G_BODY | G_LIMP };
+            return Some(
+                shape
+                    .friction(if slick { 0.45 } else { 0.8 })
+                    .restitution(0.08)
+                    .collision_groups(groups(G_DEBRIS, with))
+                    .active_collision_types(ActiveCollisionTypes::default()),
+            );
+        }
         // la carne tocca terra e muri a modo suo: vedi `gore`
-        let (fine, with) = if gore { (3, G_DEBRIS | G_BODY) } else { (6, G_STATIC | G_DEBRIS | G_BODY | G_LIMP) };
-        let boxes = grid.boxes(fine);
+        let boxes = grid.boxes(3);
         let vol: f32 = 8.0 * boxes.iter().map(|(_, h)| (*h * 0.94).element_product()).sum::<f32>();
-        let slick = matches!(grid.matter_of_main().kind, Break::Shatter | Break::Bend);
         let parts = boxes
             .into_iter()
             .map(|(c, h)| {
@@ -1108,13 +1150,14 @@ impl World {
                 (Pose::from_translation(c), SharedShape::cuboid(h.x, h.y, h.z))
             })
             .collect();
-        ColliderBuilder::compound(parts)
+        let c = ColliderBuilder::compound(parts)
             .density(grid.mass() / vol.max(1e-5))
             // molle e appiccicosa: è così che resta in mucchio
-            .friction(if gore { 1.4 } else if slick { 0.45 } else { 0.8 })
-            .restitution(if gore { 0.0 } else { 0.08 })
-            .collision_groups(groups(G_DEBRIS, with))
-            .active_collision_types(ActiveCollisionTypes::default())
+            .friction(1.4)
+            .restitution(0.0)
+            .collision_groups(groups(G_DEBRIS, G_DEBRIS | G_BODY))
+            .active_collision_types(ActiveCollisionTypes::default());
+        Some(c)
     }
 
     /// Il pezzo nuovo ha l'origine nel suo baricentro: ruota attorno a sé e non a un punto lontano.
@@ -1122,19 +1165,36 @@ impl World {
         let main = grid.main();
         let hard = !matches!(matter::of(main).kind, Break::Pulp);
         pivot(&mut grid, &mut pose);
-        let mut rb = RigidBodyBuilder::dynamic()
-            .pose(pose)
-            .linear_damping(0.08)
-            .angular_damping(if hard { 0.3 } else { 1.2 })
-            .build();
-        rb.set_angvel(ang, true);
-        let (rb, _) = self.phys.insert(rb, Self::collider(&grid));
+        let shape = Self::collider(&grid);
+        let leafy = grid.solid().any(|i| !matter::firm(grid.cells[i]));
+        // un ciuffo senza legno plana e non tocca niente; una chioma frena un poco la caduta
+        let (slow, turn) = match shape {
+            None => (3.6, 2.0),
+            _ if leafy => (0.12, 0.5),
+            // un tronco non rotola all'infinito
+            _ if matter::of(main).kind == Break::Splinter => (0.08, 0.7),
+            _ => (0.08, if hard { 0.3 } else { 1.2 }),
+        };
+        let mut rb = RigidBodyBuilder::dynamic().pose(pose).linear_damping(slow).angular_damping(turn);
+        if shape.is_none() {
+            rb = rb.additional_mass_properties(crash::heft(&grid));
+        }
+        let rb = self.phys.insert_body(rb.build());
+        if let Some(s) = shape {
+            self.phys.insert_collider(s, Some(rb));
+        }
+        self.phys.bodies[rb].recompute_mass_properties_from_colliders(&self.phys.colliders);
+        self.phys.bodies[rb].set_angvel(ang, true);
+        if hard {
+            // fermo per mezzo secondo, dorme: di norma ce ne mette due
+            self.phys.bodies[rb].activation_mut().time_until_sleep = 0.5;
+        }
         // la velocità vale per il baricentro, non per l'origine del pezzo
         self.phys.bodies[rb].set_linvel(vel.clamp_length_max(24.0), true);
         self.ids += 1;
         let tips = gore::tips(&grid, main);
         let body = Body::new(self.ids, grid, pose);
-        self.chunks.push(Chunk { body, rb, vel, main, splits, age: 0.0, tips, rest: 0.0 });
+        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, main, splits, age: 0.0, tips, rest: 0.0 });
         self.ids
     }
 
@@ -1163,7 +1223,7 @@ impl World {
     /// Un pezzo tanto veloce da saltare un muro in un passo solo perde la spinta che ce lo porterebbe dentro.
     /// Contro il terreno non serve: chi ci finisce sotto lo riporta su `settle_chunks`.
     fn brake(&mut self) {
-        for c in &self.chunks {
+        for c in &mut self.chunks {
             let b = &self.phys.bodies[c.rb];
             let (o, v) = (b.center_of_mass(), b.linvel());
             let far = v.length() * DT;
@@ -1177,12 +1237,15 @@ impl World {
                 .along(o, d, far)
                 .filter_map(|(_, p)| {
                     let h = voxel::raycast_world(&p.body.grid, &p.body.pose, o, d, far)?;
-                    Some((h.t, p.body.pose.rotation * h.normal))
+                    // le chiome si attraversano
+                    matter::firm(p.body.grid.get(h.cell)).then(|| (h.t, p.body.pose.rotation * h.normal))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((t, n)) = hit {
                 let into = v.dot(n).min(0.0);
-                self.phys.bodies[c.rb].set_linvel(v - n * into * (1.0 - t / far), true);
+                let slow = v - n * into * (1.0 - t / far);
+                self.phys.bodies[c.rb].set_linvel(slow, true);
+                c.held = Some((c.held.map_or(v, |h| h.0), slow, c.age));
             }
         }
     }
@@ -1199,14 +1262,29 @@ impl World {
                 b.set_linvel(b.linvel() * vec3(0.5, 0.0, 0.5), true);
             }
         }
-        let mut breaking = Vec::new();
-        for (k, c) in self.chunks.iter_mut().enumerate() {
+        let mut knocks = Vec::new();
+        for c in self.chunks.iter_mut() {
             let b = &self.phys.bodies[c.rb];
             c.body.pose = *b.position();
             c.age += DT;
             let v = b.linvel();
+            // appena frenato e non ancora arrivato: la botta è rimandata, non sparita
+            if let Some((full, slow, since)) = c.held {
+                if c.age < since + 3.5 * DT && (v - slow).length() < 1.0 {
+                    (c.vel, c.spin) = (full, b.angvel());
+                    continue;
+                }
+                c.held = None;
+            }
             let jerk = (v - c.vel).length();
-            c.vel = v;
+            let was = (std::mem::replace(&mut c.vel, v), std::mem::replace(&mut c.spin, b.angvel()));
+            // un tronco lungo può battere una punta e girare, senza che il suo mezzo se ne accorga
+            let swing = (b.angvel() - was.1).length() * c.body.grid.dims.max_element() as f32 * c.body.grid.size * 0.3;
+            let hard = c.tips.is_empty() && c.age > c.numb.max(0.05) && jerk.max(swing) > 1.5;
+            if hard && !b.colliders().is_empty() {
+                let (id, weight) = (c.body.id, b.mass());
+                knocks.push(crash::Knock { id, vel: was.0, spin: was.1, jerk: jerk.max(swing), weight });
+            }
             if jerk > 2.5 && c.age > 0.05 {
                 let at = b.center_of_mass();
                 let vol = (c.body.grid.count as f32 / 900.0).min(1.0) * (jerk / 8.0).min(1.0);
@@ -1218,30 +1296,9 @@ impl World {
                         out.ev.push(Ev::Dust(at, jerk * 0.5));
                     }
                 }
-                if c.splits < 2 && jerk > matter::of(c.main).jolt {
-                    breaking.push(k);
-                }
             }
         }
-        breaking.reverse();
-        for k in breaking {
-            let c = &self.chunks[k];
-            let (pose, vel, splits) = (c.body.pose, c.vel, c.splits + 1);
-            let ang = self.phys.bodies[c.rb].angvel();
-            let mut grid = c.body.grid.clone();
-            let all: Vec<usize> = grid.solid().collect();
-            let pieces = grid.fracture(&all, true);
-            if pieces.len() < 2 {
-                continue;
-            }
-            self.remove_chunk(k);
-            let com = pose.transform_point(grid.centroid());
-            for cells in pieces {
-                self.piece(&mut grid, &cells, pose, splits, out, |c, r| {
-                    vel * 0.5 + ang.cross(c - com) + (c - com) * 0.8 + vec3(r.s(), r.f(), r.s()) * 0.5
-                });
-            }
-        }
+        self.run_crash(knocks, out);
     }
 
     /// Un gruppo di cubetti diventa pezzo fisico, o polvere se è troppo piccolo.
@@ -1255,20 +1312,10 @@ impl World {
         out: &mut Out,
         vel: impl Fn(Vec3, &mut Rng) -> Vec3,
     ) {
-        let sub = grid.extract(cells);
-        let c = pose.transform_point(sub.centroid());
-        let v = vel(c, &mut self.rng);
-        if sub.count < min_cells(sub.size, sub.matter_of_main().kind) {
-            out.ev.push(Ev::Voxels {
-                cells: sub.solid().map(|i| (pose.transform_point(sub.center(sub.cell_of(i))), sub.cells[i])).collect(),
-                size: sub.size,
-                dir: v.normalize_or(Vec3::Y),
-                force: 1.0,
-            });
-        } else {
-            let ang = vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 0.8;
-            self.spawn_chunk(sub, pose, v, ang, splits);
-        }
+        let c = cells.iter().map(|&i| grid.center(grid.cell_of(i))).sum::<Vec3>() / cells.len() as f32;
+        let v = vel(pose.transform_point(c), &mut self.rng);
+        let ang = vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 0.8;
+        self.shard(grid, cells, pose, (v, ang), splits, out);
     }
 
     // ------------------------------------------------------------ giocatore
@@ -1299,6 +1346,10 @@ impl World {
         if p.since_hurt > 3.0 {
             p.hp = (p.hp + 25.0 * DT).min(100.0);
         }
+        if self.soar(i, inp, out) {
+            return;
+        }
+        let p = &mut self.players[i];
         let (s, c) = inp.yaw.sin_cos();
         let mut mv = inp.mv.clamp_length_max(1.0);
         if push.is_some() {
@@ -1850,6 +1901,7 @@ impl World {
         if far > (shot.wide * 3.0).max(shot.crack) + g.size {
             return false;
         }
+        prop.blow = dir.with_y(0.0).normalize_or(prop.blow);
         if shot.heat > 0.0 {
             g.warm(p, shot.wide * 3.0, shot.heat);
         }
@@ -1893,12 +1945,20 @@ impl World {
     fn dissolve(&mut self, out: &mut Out) {
         for k in (0..self.chunks.len()).rev() {
             let c = &self.chunks[k];
-            let vol = c.body.grid.count as f32 * c.body.grid.size.powi(3);
+            // le foglie non fanno un pezzo: conta il legno che c'è sotto
+            let bulk = |g: &Grid| g.solid().map(|i| if matter::firm(g.cells[i]) { 1.0 } else { 0.03 }).sum::<f32>();
+            let n = if c.leafy { bulk(&c.body.grid) } else { c.body.grid.count as f32 };
+            let vol = n * c.body.grid.size.powi(3);
             let wait = if c.tips.is_empty() { FADE } else { FADE_GORE }[(vol >= SCRAP) as usize];
             let tied = self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == c.body.id));
             // chi non si ferma mai (in bilico, spinto) va via lo stesso, più tardi
             let still = c.vel.length() < 0.5 || c.age > wait * 3.0;
-            if vol >= RUBBLE || c.age < wait || tied || !still {
+            // un ciuffo si disfa appena tocca terra
+            let tuft = self.phys.bodies[c.rb].colliders().is_empty() && {
+                let p = c.body.pose.translation;
+                c.age > 4.0 || p.y < self.soil.at(p) + 0.6
+            };
+            if !tuft && (vol >= RUBBLE || c.age < wait || tied || !still) {
                 continue;
             }
             let b = self.remove_chunk(k);
@@ -2146,7 +2206,14 @@ impl World {
             }
         }
         let c = &mut self.chunks[k];
-        self.phys.insert_collider(Self::collider(&grid), Some(c.rb));
+        match Self::collider(&grid) {
+            Some(s) => _ = self.phys.insert_collider(s, Some(c.rb)),
+            None => {
+                let b = &mut self.phys.bodies[c.rb];
+                b.set_additional_mass_properties(crash::heft(&grid), true);
+                b.set_linear_damping(3.6);
+            }
+        }
         c.tips = gore::tips(&grid, c.main);
         c.body.grid = grid;
     }

@@ -170,7 +170,7 @@ impl Kit {
     pub(super) fn plow(&mut self) {
         self.toil(PLOW * DT);
     }
-    fn breathe(&mut self) {
+    pub(super) fn breathe(&mut self) {
         self.rest += DT;
         if self.rest > CATCH {
             self.breath = (self.breath + BREATH * DT).min(1.0);

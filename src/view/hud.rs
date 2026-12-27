@@ -38,6 +38,9 @@ pub enum Tag {
     Drill,
     Edges,
     RackKey(usize),
+    Soar,
+    SoarIcon,
+    SoarText,
     Station,
     StationIcon,
     StationText,
@@ -362,6 +365,11 @@ fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
             b.icon(p, Tag::WingIcon, Icon::Wing, 34.0, SKY);
             let skin = b.skin(Panel::bar(SKY, 4));
             b.put(p, Tag::WingBar, (skin, Node { width: px(250), height: px(22), ..default() }));
+        });
+        b.group(p, Some(Tag::Soar), Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
+            b.key(p, b.opts.say(Do::Wing), 26.0);
+            b.icon(p, Tag::SoarIcon, Icon::Wing, 26.0, COLD);
+            b.say(p, Tag::SoarText, 21.0, COLD);
         });
         b.group(p, Some(Tag::Station), Node { margin: UiRect::left(px(20)), ..row(6.0) }, |b, p| {
             b.key(p, b.opts.say(Do::Supply), 26.0);
@@ -839,6 +847,7 @@ pub fn update(
     if fight {
         body(&mut c, p, &look, &mut b, dt);
         weapon(&mut c, p, &look, &b, &opts);
+        soar(&mut c, sim, p);
         station(&mut c, sim);
         streak(&mut c, sim, p, &b);
         rounds(&mut c, sim, p, &mut b, dt);
@@ -926,6 +935,19 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
         s.dial.z = ((0.38 - hp) / 0.38).clamp(0.0, 1.0);
         s.more = vec4(side.x, side.y, if side.length() > 0.1 { near } else { 0.0 }, 0.0);
     });
+}
+
+/// Il volo: quanto manca a poter aprire le ali, e quando sono pronte.
+fn soar(c: &mut Canvas, sim: &Sim, p: &Player) {
+    c.keep(Tag::Soar, sim.shift.is_some() && !p.drop && p.hp > 0.0);
+    let left = (crate::sim::fly::PEACE - p.since_hurt).ceil();
+    let (say, tone) = match () {
+        _ if p.fly.is_some() => ("In volo".into(), BONE),
+        _ if left > 0.0 => (format!("Ali tra {left:.0}"), COLD),
+        _ => ("Tieni premuto: voli".into(), LAMP),
+    };
+    c.icon(Tag::SoarIcon, Icon::Wing, tone);
+    c.say(Tag::SoarText, say, tone);
 }
 
 /// La stazione di rifornimento: tra quanto la si può chiamare, e quando arriva.
@@ -1425,7 +1447,7 @@ fn tips(
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
-    let all: [(bool, bool, String); 11] = [
+    let all: [(bool, bool, String); 12] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1483,6 +1505,11 @@ fn tips(
             "Col Raschiatoio tieni premuto il clic destro: carichi, raschi e spingi via tutti. Lascia e lanci il rotolo".into(),
         ),
         (shift && dirty && look.arm != Arm::Scraper, p.aim, "Il clic destro mira in prima persona".into()),
+        (
+            shift && !dirty && p.since_hurt > crate::sim::fly::PEACE && b.walked > 60.0,
+            p.fly.is_some(),
+            format!("Lontano dai guai tieni premuto {}: voli e sfondi muri e alberi. In volo, premilo con un lato: ti avviti", k(Do::Wing)),
+        ),
     ];
     // ciò che si è fatto da soli non si spiega più
     let mut read = opts.tips;

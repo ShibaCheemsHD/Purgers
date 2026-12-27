@@ -282,6 +282,10 @@ fn tufts(p: Vec3, step: f32, s: u32) -> f32 {
     let b = lump(vec2(q.y * 1.3 + q.x * 0.3, q.z + q.x * 0.6), s + 1);
     (a + b - 1.0) * step
 }
+/// Una chioma attorno al legno: dentro le foglie i rami continuano, se no cadendo l'albero non avrebbe ossa.
+fn clad(wood: (u8, f32), m: u8, leaf: f32) -> (u8, f32) {
+    if wood.1 < 0.0 { (wood.0, wood.1.min(leaf)) } else { add(wood, m, leaf) }
+}
 /// Un albero: i limiti li danno le palle della chioma, così nessuna resta tagliata.
 fn tree(low: f32, balls: &[(Vec3, f32)], step: f32, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     let pad = |r: f32| Vec3::splat(r + 0.62 * step);
@@ -314,7 +318,7 @@ fn cypress(s: u32) -> Grid {
         let a = (p.z - c.y).atan2(p.x - c.x);
         let flame = 0.07 * (a * 6.0 + p.y * 1.4).sin() + 0.35 * tufts(p, 0.55, s + 3);
         let leaf = ((vec2(p.x, p.z) - c).length() - r + flame).max(0.8 - p.y).max(p.y - tall);
-        add((mat::WOOD, trunk(p, Vec3::Y * 4.0, Vec3::ZERO, 0.20)), mat::LEAF_B, leaf)
+        clad((mat::WOOD, trunk(p, Vec3::Y * 4.0, Vec3::ZERO, 0.20)), mat::LEAF_B, leaf)
     })
 }
 fn poplar(s: u32) -> Grid {
@@ -324,7 +328,7 @@ fn poplar(s: u32) -> Grid {
         let r = 1.45 * (t * PI * 0.92 + 0.22).sin().max(0.0).powf(0.75);
         let c = vec2(0.22 * (p.y * 0.5 + s as f32).sin(), 0.2 * (p.y * 0.43).cos());
         let leaf = ((vec2(p.x, p.z) - c).length() - r + 0.8 * tufts(p, 0.95, s + 3)).max(2.5 - p.y).max(p.y - tall);
-        add((mat::WOOD, trunk(p, Vec3::Y * 8.0, Vec3::ZERO, 0.27)), mat::LEAF, leaf * 0.9)
+        clad((mat::WOOD, trunk(p, Vec3::Y * 8.0, Vec3::ZERO, 0.27)), mat::LEAF, leaf * 0.9)
     })
 }
 /// Rami che escono dal tronco verso le palle della chioma.
@@ -340,7 +344,7 @@ fn oak(s: u32) -> Grid {
     let Canopy { fork, balls, bend, thick, arm } = Kind::Oak.canopy(s).unwrap();
     tree(-0.4, &balls, 0.95, 0.20, |p| {
         let wood = trunk(p, fork, bend, thick).min(limbs(p, fork - Vec3::Y * 0.2, &balls, arm));
-        add((mat::WOOD, wood), mat::LEAF, crown(p, &balls, 0.95, s + 31))
+        clad((mat::WOOD, wood), mat::LEAF, crown(p, &balls, 0.95, s + 31))
     })
 }
 fn olive(s: u32) -> Grid {
@@ -351,7 +355,7 @@ fn olive(s: u32) -> Grid {
         let twist = vec3(a.cos(), 0.0, a.sin()) * 0.11;
         let split = trunk(p - twist, fork, vec3(0.2, 0.0, -0.15), 0.30).min(trunk(p + twist, fork, vec3(-0.1, 0.0, 0.2), 0.26));
         let wood = split.min(limbs(p, fork - Vec3::Y * 0.1, &balls, 0.21));
-        add((mat::WOOD, wood), mat::LEAF_B, crown(p, &balls, 0.55, s + 61))
+        clad((mat::WOOD, wood), mat::LEAF_B, crown(p, &balls, 0.55, s + 61))
     })
 }
 fn fir(s: u32) -> Grid {
@@ -372,7 +376,7 @@ fn fir(s: u32) -> Grid {
             let cone = (far - (r + scallop) * (1.0 - u).powf(0.9)) * 0.75;
             leaf = leaf.min(cone.max(base - 0.12 * far - p.y).max(p.y - base - high));
         }
-        add((mat::WOOD, trunk(p, Vec3::Y * (tall - 1.0), Vec3::ZERO, 0.34)), mat::LEAF_B, leaf + 0.25 * tufts(p, 0.6, s + 74))
+        clad((mat::WOOD, trunk(p, Vec3::Y * (tall - 1.0), Vec3::ZERO, 0.34)), mat::LEAF_B, leaf + 0.25 * tufts(p, 0.6, s + 74))
     })
 }
 /// Albero da bosco: tronco lungo e nudo, chioma in alto. Sotto si cammina e si spara.
@@ -380,7 +384,7 @@ fn beech(s: u32, m: u8) -> Grid {
     let Canopy { fork, balls, bend, thick, arm } = woodland(s, m == mat::LEAF_C);
     tree(-0.4, &balls, 0.9, 0.20, |p| {
         let wood = trunk(p, fork, bend, thick).min(limbs(p, fork - Vec3::Y * 0.3, &balls, arm));
-        add((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
+        clad((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
     })
 }
 fn woodland(s: u32, sick: bool) -> Canopy {
@@ -417,7 +421,7 @@ fn elder(s: u32) -> Grid {
         let leaf = crown(p, &balls, 1.4, s + 141);
         // muschio sul lato in ombra
         let bark = if p.x > 0.3 && p.y < 4.5 && lump(vec2(a * 3.0, p.y), 9) > 0.45 { mat::LEAF_B } else { mat::WOOD };
-        add((bark, wood), mat::LEAF, leaf)
+        clad((bark, wood), mat::LEAF, leaf)
     })
 }
 fn bush(s: u32, r: Vec3) -> Grid {
@@ -428,7 +432,7 @@ fn bush(s: u32, r: Vec3) -> Grid {
         let d = if r.z < 0.8 { bx(p, c, r - vec3(0.0, r.y * 0.35, 0.0), 0.28) } else { ell(p, c, r * vec3(1.0, 0.8, 1.0)) };
         let stem = cap(p, -Vec3::Y * 0.2, Vec3::Y * r.y * 0.6, 0.12, 0.05);
         let leaf = d + 0.75 * tufts(p, 0.5, s + 150);
-        add((mat::WOOD, stem), if s.is_multiple_of(3) { mat::LEAF_B } else { mat::LEAF }, leaf)
+        clad((mat::WOOD, stem), if s.is_multiple_of(3) { mat::LEAF_B } else { mat::LEAF }, leaf)
     })
 }
 fn log(s: u32) -> Grid {

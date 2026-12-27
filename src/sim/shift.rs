@@ -559,6 +559,7 @@ impl World {
                 p.pos.y += HIGH;
                 (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);
                 (p.hp, p.drop, p.grounded, p.since_hurt) = (100.0, true, false, 99.0);
+                p.fly = None;
                 // il ricambio arriva con le scorte piene
                 p.kit = Kit::default();
                 p.kit.endless = false;
