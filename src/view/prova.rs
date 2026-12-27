@@ -27,7 +27,7 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 21] = [
+const GAME: [&str; 22] = [
     "ali",
     "schianti",
     "regia",
@@ -49,6 +49,7 @@ const GAME: [&str; 21] = [
     "rapporto",
     "schermate",
     "interfaccia",
+    "calma",
 ];
 fn scene() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
@@ -396,7 +397,8 @@ pub fn from_args() -> Option<Script> {
             (first.min(last)..=last).map(|k| 58 + 20 * k + if k == last { 80 } else { 0 }).collect()
         }
         // l'HUD in zona: arrivo, montacarichi chiamato, nido, mischia, mappa, vita bassa, aureola, reperto, caduta
-        "interfaccia" => vec![150, 268, 320, 380, 420, 440, 470, 500, 530, 575],
+        "calma" => vec![860],
+        "interfaccia" => vec![150, 255, 268, 320, 380, 420, 440, 470, 500, 530, 575],
         "giri" => vec![1_000_000],
         // i pezzi dell'interfaccia, uno per immagine, su un verde da togliere (vedi `forge`)
         "ferri" => {
@@ -1862,6 +1864,16 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             (l.yaw, l.pitch, l.arm, l.cmd) = (inp.yaw, inp.pitch, inp.arm, inp);
             l.jump |= inp.jump;
         }
+        // da soli in un prato, quando gli avvisi dell'arrivo se ne sono andati: l'HUD a riposo
+        "calma" => {
+            let to = v.sim.nests[0].at - v.sim.players[0].pos;
+            (l.yaw, l.pitch) = ((-to.x).atan2(-to.z), -0.05);
+            if f == 260 {
+                let c = on(v, zone.lift + vec2(14.0, 0.0));
+                let w = &mut v.sim.players[0];
+                (w.pos, w.prev, w.drop, w.vel) = (c, c, false, Vec3::ZERO);
+            }
+        }
         "interfaccia" => {
             let to = v.sim.nests[0].at - v.sim.players[0].pos;
             l.yaw = (-to.x).atan2(-to.z);
@@ -1897,6 +1909,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 481..=514 => v.sim.players[0].hp = 60.0,
                 515 => {
                     v.sim.players[0].hp = 100.0;
+                    // fuori dal lancio, a fiato mezzo speso: come si vede mentre si combatte
+                    v.sim.players[0].kit.breath = 0.5;
+                    l.cmd.halo = true;
                 }
                 540 => v.sim.players[0].hp = 0.0,
                 _ => {}

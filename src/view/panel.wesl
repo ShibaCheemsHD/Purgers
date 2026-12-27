@@ -153,28 +153,6 @@ fn socket(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     return over(out, vec4<f32>(col, smoothstep(1.0, 1.0 - edge, l)));
 }
 
-// ---- le canne: more.x quante, dial.y quante sono piene
-fn pipes(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    let n = max(panel.more.x, 1.0);
-    let wide = size.y * CANNA.z / CANNA.w;
-    let step_ = select(0.0, (size.x - wide) / (n - 1.0), n > 1.5);
-    var out = vec4<f32>(0.0);
-    for (var i = 0; i < i32(n); i++) {
-        let mid = abs(f32(i) - (n - 1.0) * 0.5) / max((n - 1.0) * 0.5, 1.0);
-        let q = vec2<f32>(p.x - f32(i) * step_, p.y - mid * mid * size.y * 0.10);
-        if (q.x < 0.0 || q.x > wide || q.y < 0.0) { continue; }
-        let t = q / vec2<f32>(wide, size.y);
-        var c = take(CANNA, t * CANNA.zw);
-        let full = clamp(panel.dial.y - f32(i), 0.0, 1.0);
-        // dentro la bocca c'è il fuoco: è il buio che si vede nel riquadro
-        let dark = smoothstep(0.05, 0.015, max(c.r, c.g)) * step(abs(t.x - 0.5), 0.17) * step(abs(t.y - 0.617), 0.068);
-        c = vec4<f32>(mix(c.rgb * vec3<f32>(0.05, 0.05, 0.055), c.rgb, step(0.001, full)), c.a);
-        c = vec4<f32>(mix(c.rgb, vec3<f32>(1.0, 0.42, 0.05), dark * step(0.001, full)), c.a);
-        out = over(out, c);
-    }
-    return out;
-}
-
 // ---- i tubi al neon dell'aureola: `x` lungo l'arco e `y` di traverso, in unità; `on_` acceso o no
 fn tube(x: f32, y: f32, long: f32, wide: f32, lit: f32, u: f32) -> vec4<f32> {
     let gap = 1.6;
@@ -248,33 +226,6 @@ fn halo(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     return tube((t - k - 0.5) * long, r - length(q), long, clamp(r * 0.045, 4.0, 8.0), step(k + 0.5, panel.dial.y * n), u);
 }
 
-// ---- il manometro della Caldaia: quadrante di smalto chiaro, zona rossa, lancetta
-fn gauge(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
-    let q = p - size * 0.5;
-    let r = size.x * 0.375 + 4.0 * u;
-    let l = length(q);
-    var out = take(SEDE, p / size * SEDE.zw);
-    let v = panel.dial.y;
-    let worn = soft(p / (3.0 * u)) * 0.10;
-    let face = vec3<f32>(0.80, 0.74, 0.62) * (1.0 - worn) * (1.0 - 0.22 * l / r);
-    out = over(out, vec4<f32>(mix(face, vec3<f32>(1.0, 0.36, 0.14), smoothstep(0.72, 1.0, v) * 0.55), on(l - r + 4.0 * u)));
-    // da -135 a +135 gradi
-    let a = atan2(q.x, -q.y) / (TAU * 0.75) + 0.5;
-    let inside = step(0.0, a) * step(a, 1.0);
-    let band = on(abs(l - r + 9.0 * u) - 2.6 * u) * inside;
-    out = over(out, vec4<f32>(mix(vec3<f32>(0.10), vec3<f32>(0.72, 0.03, 0.02), step(0.72, a)), band * select(0.0, 1.0, a > 0.72)));
-    let tick = abs(fract(a * 8.0 + 0.5) - 0.5) / 8.0 * TAU * 0.75 * l - 0.8 * u;
-    out = over(out, vec4<f32>(INK, on(max(tick, abs(l - r + 9.0 * u) - 3.2 * u)) * inside));
-    // la lancetta trema quando la pressione è alta
-    let shake = (soft(vec2<f32>(globals.time * 24.0, 3.0)) - 0.5) * 0.10 * smoothstep(0.6, 1.0, v);
-    let t = (v + shake - 0.5) * TAU * 0.75;
-    let d = vec2<f32>(sin(t), -cos(t));
-    let along = clamp(dot(q, d), -6.0 * u, r - 8.0 * u);
-    let hand = length(q - d * along) - mix(2.6, 0.9, clamp(along / (r - 8.0 * u), 0.0, 1.0)) * u;
-    out = over(out, vec4<f32>(vec3<f32>(0.02), on(hand)));
-    return over(out, vec4<f32>(vec3<f32>(0.10, 0.08, 0.06), on(l - 4.2 * u)));
-}
-
 // ---- una barra: dial.y quanto è piena, dial.z com'era un attimo fa, more.x tacche, more.y dove sta il segno da passare
 fn bar(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     let half = size * 0.5 - vec2<f32>(3.0, 3.0) * u;
@@ -309,9 +260,9 @@ fn edges(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     let c = p - size * 0.5;
     let l = length(c);
     let side = dot(c / max(l, 1.0), panel.more.xy);
-    let wide = 13.0 * u * smoothstep(0.80, 1.0, side);
-    let arc = on(abs(l - 150.0 * u) - wide) * step(0.80, side) * panel.more.z;
-    let halo = on(abs(l - 150.0 * u) - wide - 2.5 * u) * step(0.79, side) * panel.more.z;
+    let wide = 6.5 * u * smoothstep(0.80, 1.0, side);
+    let arc = on(abs(l - 112.0 * u) - wide) * step(0.80, side) * panel.more.z;
+    let halo = on(abs(l - 112.0 * u) - wide - 2.0 * u) * step(0.79, side) * panel.more.z;
     let red = vec4<f32>(0.42, 0.012, 0.010, clamp(low * 0.80 + hurt * 0.75, 0.0, 0.85));
     return over(over(red, vec4<f32>(INK, halo * 0.7)), vec4<f32>(1.0, 0.22, 0.08, arc));
 }
@@ -329,8 +280,8 @@ fn compass(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     let tick = max(on(max(small - 1.1 * u, max(y - 7.0 * u, -y))), 0.0) * step(2.5 * u, big);
     let inside = step(20.0 * u, p.x) * step(p.x, size.x - 20.0 * u);
     // la tacca di dove si guarda
-    let nib = on(abs(p.x - size.x * 0.5) + p.y - 13.0 * u);
-    let ink = on(abs(p.x - size.x * 0.5 - 1.0 * u) + p.y - 17.0 * u);
+    let nib = on(abs(p.x - size.x * 0.5) + p.y - 10.0 * u);
+    let ink = on(abs(p.x - size.x * 0.5 - 1.0 * u) + p.y - 14.0 * u);
     var out = over(rail, vec4<f32>(panel.glow.rgb * 0.6, tick * inside));
     out = over(out, vec4<f32>(INK, ink));
     return over(out, vec4<f32>(1.0, 0.42, 0.05, nib));
@@ -424,14 +375,12 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         case 0: { out = hide(p, size, u); }
         case 1: { out = furnace(p, size, u); }
         case 2: { out = halo(p, size, u); }
-        case 3: { out = gauge(p, size, u); }
         case 4: { out = bar(p, size, u); }
         case 5: { out = edges(p, size, u); }
         case 6: { out = compass(p, size, u); }
         case 7: { out = sign(p, size, u); }
         case 8: { out = socket(p, size, u); }
         case 9: { out = arc(p, size, u); }
-        case 10: { out = pipes(p, size, u); }
         case 11: { out = slice(STECCA, p, size, STECCA.w / size.y, vec2<f32>(90.0, 40.0), vec2<f32>(90.0, 40.0)); }
         case 12: { out = sash(p, size, panel.dial.y); }
         case 13: { out = figure(p, size); }

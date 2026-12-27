@@ -67,15 +67,13 @@ enum Form {
     Plate,
     Furnace,
     Halo,
-    Dial,
-    Bar,
+    Bar = 4,
     Edges,
     Compass,
     Sign,
     Socket,
     Arc,
-    Pipes,
-    Rod,
+    Rod = 11,
     Sash,
     Figure,
     Print,
@@ -117,10 +115,6 @@ impl Panel {
         p.more = vec4(n as f32, r, half, above);
         p
     }
-    /// Una canna d'organo per caricatore.
-    pub fn pipes() -> Panel {
-        Panel::of(Form::Pipes, IRON, 1.0, LAMP)
-    }
     /// La figura di un miracolo: la sagoma color `ink`, la forza che agisce color `force`.
     pub fn figure(w: Wonder, ink: Color, force: Color) -> Panel {
         Panel::of(Form::Figure, ink, 1.0, force).level(w as u8 as f32)
@@ -143,9 +137,6 @@ impl Panel {
     }
     pub fn halo(glow: Color) -> Panel {
         Panel::of(Form::Halo, Color::srgb(0.14, 0.15, 0.14), 1.0, glow)
-    }
-    pub fn dial() -> Panel {
-        Panel::of(Form::Dial, Color::srgb(0.55, 0.36, 0.16), 1.0, LAMP)
     }
     /// Una barra, con `cells` tacche.
     pub fn bar(glow: Color, cells: usize) -> Panel {
