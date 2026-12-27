@@ -1057,6 +1057,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (near > 0.0) {
             var q = p.xy;
             if (w.x > w.y && w.x > w.z) { q = p.zy; } else if (w.y > w.z) { q = p.xz; }
+            // come muschio, sopra un'altra materia, i cuscini sono piccoli
+            if (k > 0 && (ids[0] < 53u || ids[0] > 55u)) { q *= 4.5; }
             let big = cells(q * 1.5 + noise(q * 2.1) * 0.7);
             let small = cells(q * 4.2 + noise(q * 5.0) * 0.6);
             c *= mix(1.0, (0.70 + 0.55 * big.y) * (0.78 + 0.45 * small.y) * mix(0.55, 1.0, smoothstep(0.02, 0.20, small.x)), near);

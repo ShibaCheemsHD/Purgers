@@ -308,7 +308,8 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
-        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate" || x == "--opera") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
@@ -1022,13 +1023,24 @@ fn a_armi() -> bool {
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
 }
-/// `--opera mulino`: una struttura dei luoghi da sola, in mezzo al prato.
-fn a_opera() -> Option<Grid> {
+/// `--opera mulino,ara,tombe:3`: le strutture dei luoghi da sole, in mezzo al prato, una lontana dall'altra. Dopo i due punti
+/// c'è quale delle varianti. `at` è il posto della prima nel mondo.
+fn a_opera() -> Vec<(Vec3, Grid)> {
     let a: Vec<String> = std::env::args().collect();
-    let name = a.iter().position(|x| x == "--opera").and_then(|i| a.get(i + 1))?;
-    let seed = nest() as u32 * a.iter().any(|x| x == "--nido") as u32;
-    crate::sim::places::sample(name, seed)
+    let Some(list) = a.iter().position(|x| x == "--opera").and_then(|i| a.get(i + 1)) else { return vec![] };
+    let one = |(k, x): (usize, &str)| {
+        let (name, seed) = x.split_once(':').unwrap_or((x, "0"));
+        Some((FOE - Vec3::Z * 60.0 * k as f32, crate::sim::places::sample(name, seed.parse().unwrap_or(0))?))
+    };
+    list.split(',').enumerate().filter_map(one).collect()
 }
+/// `--occhio x,y,z,x,y,z`: da dove e verso cosa si guarda ogni `--opera`, invece delle quattro vedute.
+fn a_occhio() -> Option<(Vec3, Vec3)> {
+    let a: Vec<String> = std::env::args().collect();
+    let v: Vec<f32> = a.get(a.iter().position(|x| x == "--occhio")? + 1)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    (v.len() == 6).then(|| (Vec3::from_slice(&v), Vec3::from_slice(&v[3..])))
+}
+static WORKS: std::sync::LazyLock<Vec<(Vec3, Grid)>> = std::sync::LazyLock::new(a_opera);
 fn a_crollate() -> bool {
     std::env::args().any(|a| a == "--crollate")
 }
@@ -1093,8 +1105,11 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
         }
         return;
     }
-    if let Some(g) = a_opera() {
-        put(super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap(), FOE, 0.0, false);
+    let works = a_opera();
+    if !works.is_empty() {
+        for (at, g) in works {
+            put(super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap(), at, 0.0, false);
+        }
         return;
     }
     if a_crollate() {
@@ -2767,7 +2782,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &SAMPLE
             };
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
-            if let Some(g) = a_opera() {
+            let works = &*WORKS;
+            if !works.is_empty() {
+                let k = (f.saturating_sub(37) / 4) as usize;
+                let (at, g) = &works[(k / 4).min(works.len() - 1)];
                 // davanti, dietro, da vicino, e da dentro
                 let hi = g.origin + g.home + g.dims.as_vec3() * g.size;
                 let (r, h) = (vec2(hi.x, hi.z).length(), hi.y);
@@ -2776,11 +2794,12 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     (vec3(-r * 1.1, h * 0.35 + 1.2, -r * 1.2), vec3(0.0, h * 0.42, 0.0)),
                     (vec3(r * 0.35, 1.8, -r * 1.0), vec3(0.0, h * 0.18, 0.0)),
                     (vec3(1.5, 1.7, -1.2), vec3(-1.5, 3.4, 1.0)),
-                ][k.min(3)];
-                (from, to) = (from + FOE, to + FOE);
+                ][k % 4];
+                (from, to) = a_occhio().unwrap_or((from, to));
+                (from, to) = (from + at, to + at);
             }
 
-            if a_opera().is_some() {
+            if !works.is_empty() {
             } else if a_alberi() || a_bestie() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() {

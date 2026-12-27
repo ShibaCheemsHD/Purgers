@@ -241,6 +241,15 @@ impl Place {
 pub fn sample(name: &str, seed: u32) -> Option<Grid> {
     Some(match name {
         "mulino" => mill(),
+        "mercato" => market(),
+        "carretto" => cart(),
+        "tombe" => graves(seed),
+        "sepolcro" => tomb(),
+        "cancellata" => fence(seed),
+        "ingresso" => gate(),
+        "trilite" => trilith(seed),
+        "ara" => altar(),
+        "cavo" => hollow(),
         _ => return None,
     })
 }

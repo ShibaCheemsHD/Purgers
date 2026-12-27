@@ -249,7 +249,7 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
             x += long;
         }
     }
-    roof(&mut w, hx, hz, eaves, ridge, &mut d);
+    roof(&mut w, (hx, hz), (eaves, ridge, PITCH), &mut d, |_| true);
     chimney(&mut w, vec3(hx * 0.55, ridge, -hz * 0.35), &mut d);
     w.done()
 }
@@ -470,19 +470,42 @@ fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], und
     }
 }
 
-fn roof(w: &mut Work, hx: f32, hz: f32, eaves: f32, ridge: f32, d: &mut Dice) {
+/// Tetto a due falde coi suoi coppi, le grondaie e i travetti. `keep` = lì, visto da sopra, c'è ancora.
+pub(super) fn roof(w: &mut Work, (hx, hz): (f32, f32), (eaves, ridge, pitch): (f32, f32, f32), d: &mut Dice, keep: impl Fn(Vec2) -> bool) {
     let (ox, oz) = (hx + 0.38, hz + 0.55);
-    let run = vec3(0.0, PITCH, -1.0).normalize();
-    let long = (vec2(oz, oz * PITCH)).length();
+    let run = vec3(0.0, pitch, -1.0).normalize();
+    let long = (vec2(oz, oz * pitch)).length();
     for s in [-1.0f32, 1.0] {
         // assi della falda: y verso il colmo, z in fuori
         let up = vec3(0.0, run.y, run.z * s);
         let out = vec3(0.0, -run.z, run.y * s);
         let q = Quat::from_mat3(&Mat3::from_cols(up.cross(out), up, out));
-        let foot = vec3(0.0, ridge + 0.22 - PITCH * oz, oz * s);
+        let foot = vec3(0.0, ridge + 0.22 - pitch * oz, oz * s);
         let at = |x: f32, y: f32, z: f32| Transform::from_translation(foot + up * y + out * z + Vec3::X * x).with_rotation(q);
         // tavolato e travetti che sporgono dalla gronda
-        w.slab(at(0.0, long * 0.5, -0.045), vec3(ox, long * 0.5, 0.018), [mat::WOOD_X, 0, 0], [0.0; 2]);
+        let whole = (0..24).all(|k| keep(vec2(ox * (k as f32 / 11.5 - 1.0), oz * 0.5 * s)));
+        if whole {
+            w.slab(at(0.0, long * 0.5, -0.045), vec3(ox, long * 0.5, 0.018), [mat::WOOD_X, 0, 0], [0.0; 2]);
+        } else {
+            // dove il tetto è sfondato le tavole finiscono una per una
+            for i in 0..(long / 0.24) as i32 {
+                let y = (i as f32 + 0.5) * 0.24;
+                let there = |x: f32| keep(vec2(x, (foot + up * y).z));
+                let mut from = None;
+                for k in 0..=64 {
+                    let x = ox * (k as f32 / 32.0 - 1.0);
+                    match (k < 64 && there(x + 0.05), from) {
+                        (true, None) => from = Some(x),
+                        (false, Some(a)) => {
+                            let end = x + if k < 64 { 0.35 * d.f() } else { 0.0 };
+                            w.slab(at((a + end) * 0.5, y, -0.045), vec3((end - a) * 0.5, 0.115, 0.018), [mat::WOOD_X, 0, 0], [0.0; 2]);
+                            from = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         let n = 13;
         for k in 0..n {
             let x = (k as f32 / (n - 1) as f32 * 2.0 - 1.0) * (ox - 0.08);
@@ -511,6 +534,9 @@ fn roof(w: &mut Work, hx: f32, hz: f32, eaves: f32, ridge: f32, d: &mut Dice) {
                     let c = d.f();
                     if c < 0.22 { ([mat::TILE, mat::PLASTER, 0], [0.55, 0.0]) } else if c < 0.40 { ([mat::TILE, mat::CRUST, 0], [0.45, 0.0]) } else { ([mat::TILE, 0, 0], [0.0; 2]) }
                 };
+                if !keep(vec2(x, (foot + up * y).z)) {
+                    continue;
+                }
                 // il canale sotto
                 let half = ox / (cols + 1) as f32;
                 if i < cols {
