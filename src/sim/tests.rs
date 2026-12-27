@@ -4448,7 +4448,7 @@ fn sorgente_chi_e_bagnato_rallenta() {
     }
 }
 
-/// Quanto costa preparare una zona, passo per passo, e poi farla girare. `BIOMA=0..2`.
+/// Quanto costa preparare una zona, passo per passo, e poi farla girare, con `ORDA` nemici addosso. `BIOMA=0..2`.
 #[test]
 #[ignore]
 fn tempi_zona() {
@@ -4457,14 +4457,36 @@ fn tempi_zona() {
     let t = std::time::Instant::now();
     let mut w = World::shift(zone, 1, &Default::default()).unwrap();
     println!("tutto {:.1} s, strutture {}", t.elapsed().as_secs_f32(), w.props.len());
+    let n: usize = std::env::var("ORDA").map_or(0, |s| s.parse().unwrap());
+    let from = w.players[0].pos;
+    for k in 0..n {
+        let (a, b) = ((k as f32 * 0.618).fract() * TAU, (k as f32 * 0.381).fract());
+        let mut p = from + vec3(a.cos(), 0.0, a.sin()) * (18.0 + 40.0 * b);
+        p.y = w.soil.at(p);
+        if k % 6 == 0 {
+            w.spawn_flayed(p, 0.0, Mode::Fight);
+        } else {
+            w.spawn_flea(p, 0.0, Mode::Fight);
+        }
+    }
+    w.rouse();
+    let (mut all, mut hurt) = (vec![], 0.0);
     let mut worst = 0.0f64;
     let t = std::time::Instant::now();
     for _ in 0..600 {
         let t = std::time::Instant::now();
+        w.players[0].hp = 100.0;
         w.step(&[Input::default()]);
-        worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+        hurt += 100.0 - w.players[0].hp;
+        all.push(t.elapsed().as_secs_f64() * 1e3);
+        worst = worst.max(*all.last().unwrap());
     }
-    println!("passo medio {:.2} ms, peggiore {worst:.1}", t.elapsed().as_secs_f64() * 1e3 / 600.0);
+    let mean = t.elapsed().as_secs_f64() * 1e3 / 600.0;
+    let me = w.players[0].pos;
+    let close = w.fleas.iter().map(|f| f.pos).chain(w.pack.iter().map(|f| f.pos)).filter(|p| p.distance(me) < 12.0).count();
+    println!("addosso {close}, spostamento {:.1}, a terra {:?}, colpi {:.0}", me.distance(from), w.shift.as_ref().unwrap().down, hurt);
+    all.sort_by(f64::total_cmp);
+    println!("orda {n}: passo medio {mean:.2} ms, 99% sotto {:.1}, peggiore {worst:.1}, oltre 16 ms {}; restano {}", all[594], all.iter().filter(|t| **t > 16.0).count(), w.pack.len() + w.fleas.iter().count());
 }
 
 /// Alberi, case e muretti stanno in piedi da soli e non sono tagliati dai limiti della loro griglia.
