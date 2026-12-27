@@ -82,9 +82,9 @@ const BILE: u32 = 0x3a0710;
 fn powder(m: u8) -> Vec4 {
     match m {
         mat::SALT | mat::GLASS => vec4(0.62, 0.60, 0.55, 0.62),
-        mat::STONE | mat::STONE_B => vec4(0.30, 0.170, 0.115, 0.66),
+        mat::STONE | mat::STONE_B | mat::ASHLAR => vec4(0.30, 0.170, 0.115, 0.66),
         mat::CONCRETE => vec4(0.30, 0.30, 0.285, 0.80),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => vec4(0.24, 0.165, 0.095, 0.62),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM => vec4(0.24, 0.165, 0.095, 0.62),
         mat::PLASTER | mat::PLASTER_B => vec4(0.36, 0.24, 0.13, 0.72),
         mat::PLASTER_C => vec4(0.42, 0.38, 0.30, 0.75),
         mat::TILE => vec4(0.32, 0.14, 0.08, 0.60),
