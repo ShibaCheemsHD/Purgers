@@ -591,23 +591,35 @@ pub struct Bare;
 pub struct Nib(pub Handle<Ink>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
-const REACH: f32 = 48.0;
+pub const REACH: f32 = 48.0;
 
-/// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
-#[allow(clippy::type_complexity)]
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]
 pub struct Rough(pub Mesh3d);
 
+/// Chi può allontanarsi dice qui se il tratto gli serve adesso: oltre `REACH` non si vedrebbe, e tenerlo in vita costa
+/// quanto un oggetto vero.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct Stroke(pub bool);
+
+/// Ogni oggetto con la nostra pelle ha il suo tratto, con la stessa mesh.
+#[allow(clippy::type_complexity)]
 pub fn outline(
     mut cmd: Commands,
     nib: Res<Nib>,
     style: Res<Style>,
-    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Changed<Mesh3d>)>,
+    new: Query<(Entity, &Mesh3d, Option<&Line>, Option<&Rough>, Option<&Stroke>), (With<MeshMaterial3d<Skin>>, Without<Bare>, Or<(Changed<Mesh3d>, Changed<Stroke>)>)>,
     mut lines: Query<&mut Visibility, With<MeshMaterial3d<Ink>>>,
 ) {
     let show = if style.0 == INKED { Visibility::Inherited } else { Visibility::Hidden };
-    for (e, mesh, line, rough) in &new {
+    for (e, mesh, line, rough, stroke) in &new {
+        if stroke.is_some_and(|s| !s.0) {
+            if let Some(l) = line {
+                cmd.entity(l.0).despawn();
+                cmd.entity(e).remove::<Line>();
+            }
+            continue;
+        }
         let mesh = rough.map_or(mesh, |r| &r.0);
         if let Some(l) = line {
             cmd.entity(l.0).insert(mesh.clone());

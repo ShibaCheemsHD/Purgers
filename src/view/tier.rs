@@ -95,9 +95,10 @@ pub struct Rows {
     pub count: f32,
 }
 impl Rows {
-    /// Quanto è più grande un punto rispetto a uno schermo da 1080 righe: con meno righe i dettagli fini non si vedono.
+    /// Quanto è più grande un punto rispetto a uno schermo da 1080 righe: con meno righe i dettagli
+    /// fini non si vedono. Smorzato: preso per intero, i muri a quindici metri uscivano sbreccati.
     pub fn coarse(&self) -> f32 {
-        (1080.0 / self.count.max(1.0)).clamp(1.0, 2.2)
+        (1080.0 / self.count.max(1.0)).sqrt().clamp(1.0, 1.5)
     }
 }
 /// La camera e il telo che riportano l'immagine piccola a tutta finestra.
@@ -159,6 +160,26 @@ const SLOW: f32 = 1.0 / 50.0;
 /// Per quanto deve durare prima di scendere.
 const LONG: f32 = 4.0;
 
+/// Quanto è durato di recente il ritardo: secondi guardati, passati in ritardo, e in ritardo per colpa del processore.
+#[derive(Default)]
+pub struct Strain(f32, f32, f32);
+impl Strain {
+    /// Un fotogramma in più, e quanto ci ha lavorato il processore. Vero se è ora di scendere.
+    fn feel(&mut self, dt: f32, busy: f32) -> bool {
+        // se è il processore a non farcela, togliere punti non serve
+        let guilty = busy > SLOW && busy > dt * 0.7;
+        let dt = dt.min(0.1);
+        self.0 += dt;
+        self.1 += if dt > SLOW { dt } else { 0.0 };
+        self.2 += if guilty { dt } else { 0.0 };
+        if self.0 < LONG {
+            return false;
+        }
+        let Strain(all, slow, busy) = std::mem::take(self);
+        slow > all * 0.6 && busy < all * 0.4
+    }
+}
+
 /// Se per qualche secondo i fotogrammi non arrivano in tempo per colpa della scheda video, scende di un gradino. Non risale
 /// da solo: andare su e giù si noterebbe più di un'immagine meno fine.
 pub fn ease(
@@ -169,12 +190,13 @@ pub fn ease(
     time: Res<Time<Real>>,
     window: Single<&Window, With<PrimaryWindow>>,
     card: Option<Res<RenderAdapterInfo>>,
-    mut told: Local<(bool, f32, f32, f32)>,
+    (mut met, mut strain): (Local<bool>, Local<Strain>),
 ) {
-    if prova::running() {
+    // nelle prove il grado deve restare quello chiesto, salvo `--regola`
+    let tried = prova::running();
+    if tried && !std::env::args().any(|a| a == "--regola") {
         return;
     }
-    let (met, clock, slow, busy) = &mut *told;
     if !*met {
         *met = true;
         // una scheda dentro il processore parte già dal basso: i primi minuti non devono andare a scatti
@@ -182,25 +204,45 @@ pub fn ease(
             opts.bypass_change_detection().ease = 3;
         }
     }
-    if !opts.eases() || flow.stage != Stage::Shift || !window.focused || !look.grabbed {
-        (*clock, *slow, *busy) = default();
+    if !opts.eases() || (!tried && (flow.stage != Stage::Shift || !window.focused || !look.grabbed)) {
+        *strain = default();
         return;
     }
-    let dt = time.delta_secs().min(0.1);
-    *clock += dt;
-    *slow += if dt > SLOW { dt } else { 0.0 };
-    // se è il processore a non farcela, togliere punti non serve
-    *busy += if pace.last > SLOW { dt } else { 0.0 };
-    if *clock < LONG {
-        return;
-    }
-    let late = *slow > *clock * 0.6 && *busy < *clock * 0.4;
-    (*clock, *slow, *busy) = default();
-    if late {
+    if strain.feel(time.delta_secs(), pace.last) {
         let was = (opts.detail(), opts.each());
         // un gradino che non cambia niente, perché chi gioca aveva già scelto di meno, si salta
         while opts.ease + 1 < STAIRS.len() && (opts.detail(), opts.each()) == was {
             opts.ease += 1;
         }
+        if (opts.detail(), opts.each()) != was {
+            println!("REGOLA gradino {}: dettaglio {}, una riga ogni {}", opts.ease, opts.detail(), opts.each());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Quante volte scende in trenta secondi fatti tutti uguali.
+    fn falls(dt: f32, busy: f32) -> usize {
+        let mut s = Strain::default();
+        (0..(30.0 / dt) as usize).filter(|_| s.feel(dt, busy)).count()
+    }
+
+    #[test]
+    fn scende_solo_se_la_scheda_non_sta_al_passo() {
+        assert_eq!(falls(1.0 / 60.0, 0.005), 0, "a sessanta non si tocca niente");
+        assert!(falls(1.0 / 30.0, 0.005) >= 5);
+        assert_eq!(falls(1.0 / 30.0, 0.030), 0, "colpa del processore");
+        assert!(falls(1.0 / 15.0, 0.025) >= 5, "lenti tutti e due, ma di più la scheda");
+        // uno scatto ogni tanto non basta
+        let mut s = Strain::default();
+        assert!(!(0..3000).any(|k| s.feel(if k % 30 == 0 { 0.1 } else { 1.0 / 60.0 }, 0.004)));
+    }
+
+    #[test]
+    fn i_gradini_scendono_sempre() {
+        assert!(STAIRS.windows(2).all(|w| w[1].0 <= w[0].0 && w[1].1 >= w[0].1 && w[0] != w[1]));
     }
 }
