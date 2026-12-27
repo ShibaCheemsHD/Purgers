@@ -214,7 +214,7 @@ pub fn suited(g: &Grid) -> Option<(Kind, u32)> {
     if crate::sim::model::real() == 0 {
         return None;
     }
-    Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k))
+    Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k) || matches!(k, Kind::Named(n) if super::works::has(n)))
 }
 fn dress(g: &Grid, who: (Kind, u32)) -> Arc<Dress> {
     let lock = || HANGER.lock().unwrap_or_else(|e| e.into_inner());
@@ -239,7 +239,10 @@ fn make((kind, s): (Kind, u32), less: usize) -> Mesh {
             let paint = if kind == Kind::Farm { mat::PLASTER } else { [mat::PLASTER, mat::PLASTER_B, mat::PLASTER_C][(k / 7 + k) as usize % 3] };
             real::house(Plan(wide, deep, floors), seed, paint, less)
         }
-        None => super::trees::tree(kind, s, less),
+        None => match kind {
+            Kind::Named(n) => super::works::make(n, s, less),
+            _ => super::trees::tree(kind, s, less),
+        },
     }
 }
 
@@ -262,9 +265,10 @@ impl Dress {
         let mut near: Vec<IVec3> = (-3..=3).flat_map(|z| (-3..=3).flat_map(move |y| (-3..=3).map(move |x| IVec3::new(x, y, z)))).collect();
         near.sort_by_key(|o| o.length_squared());
         near.retain(|o| o.length_squared() <= 11);
-        let home = who.0.home().is_some();
+        // costruito da mani d'uomo, non cresciuto
+        let home = who.0.home().is_some() || matches!(who.0, Kind::Named(_));
         // il pezzo di una casa deve stare quasi a contatto, o resterebbe sospeso dove il tetto è già crollato
-        let reach = near.iter().take_while(|o| o.length_squared() <= if home { 4 } else { 11 }).count();
+        let reach = near.iter().take_while(|o| o.length_squared() <= if who.0.home().is_some() { 4 } else { 11 }).count();
         let mut worn = vec![false; (span.x * span.y * span.z) as usize];
         let at = |c: IVec3| (c.x + span.x * (c.y + span.y * c.z)) as usize;
         let levels = std::array::from_fn(|less| {
@@ -355,7 +359,7 @@ impl Dress {
     /// La superficie scavata in `p` è nascosta dalla veste?
     fn hides(&self, form: &Form, p: Vec3, n: Vec3, m: u8) -> bool {
         // la massa delle foglie non si vede mai: ci sono quelle vere
-        if !matches!(self.kind, Kind::House(_) | Kind::Farm) && (53..=55).contains(&m) {
+        if !matches!(self.kind, Kind::House(_) | Kind::Farm | Kind::Named(_)) && (53..=55).contains(&m) {
             return true;
         }
         // il tronco del patriarca ha una nicchia in cui si entra: resta il suo, con la corteccia (`wear`)

@@ -34,8 +34,8 @@ impl Dice {
 /// Dove si mettono i vertici.
 #[derive(Default)]
 pub struct Work {
-    b: Buf,
-    less: usize,
+    pub(super) b: Buf,
+    pub(super) less: usize,
 }
 impl Work {
     pub fn at(less: usize) -> Work {
@@ -44,14 +44,14 @@ impl Work {
     pub fn done(self) -> Mesh {
         self.b.mesh().unwrap()
     }
-    fn put(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, thick: f32) -> u32 {
+    pub(super) fn put(&mut self, p: Vec3, n: Vec3, m: [u8; 3], w: [f32; 2], occl: f32, thick: f32) -> u32 {
         let k = self.b.pos.len() as u32;
         self.b.vertex(p, n, m, w, occl, 0.0);
         self.b.torn.last_mut().unwrap()[1] = pack(n, thick);
         k
     }
     /// Quadrilatero piatto, col verso dato.
-    fn quad(&mut self, p: [Vec3; 4], n: Vec3, m: [u8; 3], w: [f32; 2], occl: [f32; 4], thick: f32) {
+    pub(super) fn quad(&mut self, p: [Vec3; 4], n: Vec3, m: [u8; 3], w: [f32; 2], occl: [f32; 4], thick: f32) {
         let k = p.map(|_| 0);
         let mut at = k;
         for i in 0..4 {
@@ -62,7 +62,7 @@ impl Work {
         self.b.idx.extend(t.map(|i| at[i]));
     }
     /// Scatola a spigoli vivi, girata e spostata da `t`.
-    fn slab(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2]) {
+    pub(super) fn slab(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2]) {
         let thick = h.min_element() * 2.0;
         for a in 0..3 {
             for s in [-1.0f32, 1.0] {
@@ -79,7 +79,7 @@ impl Work {
         }
     }
     /// Blocco cavato a mano: spigoli smussati, facce appena storte.
-    fn block(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2], seed: u32) {
+    pub(super) fn block(&mut self, t: Transform, h: Vec3, m: [u8; 3], w: [f32; 2], seed: u32) {
         let e = 0.018f32.min(h.min_element() * 0.4);
         let mut d = Dice(seed, 0);
         // otto angoli, tre vertici per angolo: uno per faccia
@@ -170,7 +170,7 @@ pub struct Plan(pub f32, pub f32, pub i32);
 const STOREY: f32 = 3.0;
 const PITCH: f32 = 0.52;
 /// Da questo livello in poi dentro le case non si guarda più: i vani diventano pannelli scuri.
-const FAR: usize = 3;
+pub(super) const FAR: usize = 3;
 
 /// Una casa di paese. `less` = quanto è semplificata per la distanza, da 0 a 5.
 #[allow(non_snake_case)]
@@ -256,6 +256,28 @@ pub fn house(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize) 
 
 /// Un muro intonacato, fatto a caselle larghe una spanna: dove l'intonaco è caduto si vede la pietra. `top` dice fin dove sale.
 fn wall(w: &mut Work, face: Transform, half: f32, top: impl Fn(f32) -> f32, holes: &[Rect], paint: u8, seed: u32) {
+    bent(w, |p| (face * p, face.rotation), half, top, holes, (paint, mat::STONE_B), seed);
+    // spessore del muro dentro i buchi: da vicino è quello vero, scavato in `flora.rs`
+    if w.less >= FAR {
+        reveals(w, |p| (face * p, face.rotation), 0.42, holes, paint);
+    }
+}
+/// Lo spessore di un muro dentro i suoi buchi.
+pub(super) fn reveals(w: &mut Work, on: impl Fn(Vec3) -> (Vec3, Quat), deep: f32, holes: &[Rect], m: u8) {
+    for r in holes {
+        let (a, b) = (r.min, r.max);
+        let c = [a, vec2(b.x, a.y), b, vec2(a.x, b.y)];
+        for k in 0..4 {
+            let (p, q) = (c[k], c[(k + 1) % 4]);
+            let n = on(r.center().extend(0.0)).1 * (r.center() - (p + q) * 0.5).normalize().extend(0.0);
+            let at = |p: Vec2, z: f32| on(p.extend(z)).0;
+            w.quad([at(p, 0.0), at(q, 0.0), at(q, -deep), at(p, -deep)], n, [m, 0, 0], [0.0; 2], [0.50, 0.50, 0.68, 0.68], 0.4);
+        }
+    }
+}
+/// Il muro di `wall` su una superficie qualunque: `on` porta (lungo, alto, in fuori) nello spazio, col suo verso. `skin` =
+/// l'intonaco, e quello che c'è sotto.
+pub(super) fn bent(w: &mut Work, on: impl Fn(Vec3) -> (Vec3, Quat), half: f32, top: impl Fn(f32) -> f32, holes: &[Rect], (paint, under): (u8, u8), seed: u32) {
     let less = w.less;
     // le righe passano per i bordi dei buchi
     let cuts = |lo: f32, hi: f32, edges: Vec<f32>| {
@@ -299,29 +321,19 @@ fn wall(w: &mut Work, face: Transform, half: f32, top: impl Fn(f32) -> f32, hole
                 let deep = 0.022 * b - 0.010 * (lump(p * 0.8, seed + 9) - 0.5);
                 let e = 0.08;
                 let slope = vec2(bare(p.x + e, p.y) - bare(p.x - e, p.y), bare(p.x, p.y + e) - bare(p.x, p.y - e)) * 0.022 / (2.0 * e);
-                let n = face.rotation * vec3(slope.x, slope.y, 1.0).normalize();
+                let (at, turn) = on(vec3(p.x, p.y, -deep));
+                let n = turn * vec3(slope.x, slope.y, 1.0).normalize();
                 // sotto la gronda l'aria è chiusa
                 let shut = 0.10 * (1.0 - (top(p.x) - p.y) / 0.7).clamp(0.0, 1.0);
-                w.put(face * vec3(p.x, p.y, -deep), n, [paint, mat::STONE_B, RUBBLE], [b, 0.0], 0.50 + shut, 0.5)
+                w.put(at, n, [paint, under, RUBBLE], [b, 0.0], 0.50 + shut, 0.5)
             });
             w.b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| at[k]));
-        }
-    }
-    // spessore del muro dentro i buchi: da vicino è quello vero, scavato in `flora.rs`
-    for r in holes.iter().filter(|_| less >= FAR) {
-        let (a, b) = (r.min, r.max);
-        let c = [a, vec2(b.x, a.y), b, vec2(a.x, b.y)];
-        for k in 0..4 {
-            let (p, q) = (c[k], c[(k + 1) % 4]);
-            let n = face.rotation * (r.center() - (p + q) * 0.5).normalize().extend(0.0);
-            let at = |p: Vec2, z: f32| face * p.extend(z);
-            w.quad([at(p, 0.0), at(q, 0.0), at(q, -0.42), at(p, -0.42)], n, [paint, 0, 0], [0.0; 2], [0.50, 0.50, 0.68, 0.68], 0.4);
         }
     }
 }
 
 /// Finestra: davanzale e architrave di pietra, telaio senza più vetri, due persiane a stecche. Ci si passa e ci si spara.
-fn window(w: &mut Work, face: Transform, r: Rect, open: bool, d: &mut Dice) {
+pub(super) fn window(w: &mut Work, face: Transform, r: Rect, open: bool, d: &mut Dice) {
     let (c, h) = (r.center(), r.half_size());
     let at = |x: f32, y: f32, z: f32| face * Transform::from_xyz(c.x + x, c.y + y, z);
     let stone = [mat::CONCRETE, mat::STONE_B, 0];

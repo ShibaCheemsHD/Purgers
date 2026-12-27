@@ -42,6 +42,8 @@ pub enum Kind {
     Barn,
     Church,
     Belfry,
+    /// Una struttura dei luoghi (`places.rs`), col nome che ha in `outpost::kept`.
+    Named(&'static str),
 }
 
 /// Le forme delle case: larghezza, profondità, piani, e se il tetto è crollato.
@@ -181,6 +183,7 @@ impl Kind {
     pub fn grid(self, seed: u32) -> Grid {
         let seed = seed % self.many();
         match self {
+            Kind::Named(n) => return outpost::known(n, seed),
             Kind::Snag => return outpost::snag(seed),
             Kind::Mossy => return lair::boulder(seed),
             _ => {}
@@ -199,15 +202,19 @@ impl Kind {
         assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
         let g = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone();
         // lo stampo resta vivo in `DONE`: il suo indirizzo lo riconosce per sempre
-        if let Some((f, _)) = &g.form {
-            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
-        }
+        self.born(seed, &g);
         g
     }
     /// Da che stampo viene un pezzo, anche rotto o staccato.
     pub fn of(g: &Grid) -> Option<(Kind, u32)> {
         let (f, _) = g.form.as_ref()?;
         BORN.lock().unwrap_or_else(|e| e.into_inner()).get(&(Arc::as_ptr(f) as usize)).copied()
+    }
+    /// Da adesso i pezzi di `g` si riconoscono. Lo stampo deve restare vivo per sempre: è il suo indirizzo che conta.
+    pub(super) fn born(self, seed: u32, g: &Grid) {
+        if let Some((f, _)) = &g.form {
+            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
+        }
     }
     /// Misure di una casa: larghezza, profondità, piani, se è crollata e il seme delle sue finestre.
     pub fn home(self) -> Option<(f32, f32, i32, bool, u32)> {
@@ -249,7 +256,7 @@ impl Kind {
             Kind::Barn => barn(),
             Kind::Church => church(),
             Kind::Belfry => belfry(),
-            Kind::Snag | Kind::Mossy => unreachable!(),
+            Kind::Snag | Kind::Mossy | Kind::Named(_) => unreachable!(),
         }
     }
 }

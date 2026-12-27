@@ -206,10 +206,19 @@ impl Spot {
     }
 }
 
+static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
 pub(super) fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
-    static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
     let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
-    done.get_or_insert_default().entry((name, seed)).or_insert_with(|| lair::sound(make()).stamp()).clone()
+    let new = || {
+        let g = lair::sound(make()).stamp();
+        super::flora::Kind::Named(name).born(seed, &g);
+        g
+    };
+    done.get_or_insert_default().entry((name, seed)).or_insert_with(new).clone()
+}
+/// Una forma già fatta da `kept`.
+pub(super) fn known(name: &'static str, seed: u32) -> Grid {
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|d| d.get(&(name, seed))).expect("forma mai scolpita").clone()
 }
 
 /// Scolpisce una forma: fuori dalla superficie è aria.

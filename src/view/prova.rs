@@ -9,7 +9,7 @@ use crate::sim::deck::{CARDS, Card, Deck, Wonder};
 use crate::sim::otre::Act;
 use crate::sim::outpost::{self, MIX};
 use crate::sim::throat;
-use crate::sim::voxel::{hash3, mat};
+use crate::sim::voxel::{Grid, hash3, mat};
 use crate::sim::{Arm, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
@@ -290,7 +290,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
-        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate" || x == "--opera") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
@@ -1004,6 +1004,13 @@ fn a_armi() -> bool {
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
 }
+/// `--opera mulino`: una struttura dei luoghi da sola, in mezzo al prato.
+fn a_opera() -> Option<Grid> {
+    let a: Vec<String> = std::env::args().collect();
+    let name = a.iter().position(|x| x == "--opera").and_then(|i| a.get(i + 1))?;
+    let seed = nest() as u32 * a.iter().any(|x| x == "--nido") as u32;
+    crate::sim::places::sample(name, seed)
+}
 fn a_crollate() -> bool {
     std::env::args().any(|a| a == "--crollate")
 }
@@ -1066,6 +1073,10 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
                 cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), t));
             }
         }
+        return;
+    }
+    if let Some(g) = a_opera() {
+        put(super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap(), FOE, 0.0, false);
         return;
     }
     if a_crollate() {
@@ -2723,7 +2734,21 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &SAMPLE
             };
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
-            if a_alberi() || a_bestie() || a_crollate() {
+            if let Some(g) = a_opera() {
+                // davanti, dietro, da vicino, e da dentro
+                let hi = g.origin + g.home + g.dims.as_vec3() * g.size;
+                let (r, h) = (vec2(hi.x, hi.z).length(), hi.y);
+                (from, to) = [
+                    (vec3(r * 1.3, h * 0.15 + 1.2, r * 1.9), vec3(0.0, h * 0.42, 0.0)),
+                    (vec3(-r * 1.1, h * 0.35 + 1.2, -r * 1.2), vec3(0.0, h * 0.42, 0.0)),
+                    (vec3(r * 0.35, 1.8, -r * 1.0), vec3(0.0, h * 0.18, 0.0)),
+                    (vec3(1.5, 1.7, -1.2), vec3(-1.5, 3.4, 1.0)),
+                ][k.min(3)];
+                (from, to) = (from + FOE, to + FOE);
+            }
+
+            if a_opera().is_some() {
+            } else if a_alberi() || a_bestie() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() {
                 (from, to) = (from + HERO, to + HERO);
