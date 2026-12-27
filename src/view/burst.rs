@@ -51,6 +51,8 @@ pub enum Kind {
     Twist,
     /// Un pezzo della scia di una lama: y va dal centro del giro al filo, `age` e `heat` da dove a dove nella coda.
     Slash,
+    /// Un pezzo dell'aria staccata da un'ala: y va verso la punta, `age` e `heat` come in `Slash`.
+    Wake,
 }
 
 /// Come sta girato.

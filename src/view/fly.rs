@@ -1,7 +1,7 @@
 //! Il volo visto da fuori: come si stende il corpo, dove va la telecamera, le scie d'aria sulle punte delle ali.
 //! Quando si vola e che cosa si sfonda lo decide `sim/fly.rs`.
 use super::angel::Limb;
-use super::burst::{Cloud, Kind};
+use super::burst::{Card, Cloud, Kind};
 use super::motion::{Spring, span};
 use super::{Look, View};
 use crate::sim::fly::TWIRL;
@@ -304,47 +304,82 @@ impl Soar {
     }
 }
 
+/// Quanto resta in aria la scia di un'ala, in secondi: dritto, e tirando forte.
+const TRAIL: (f32, f32) = (0.22, 0.55);
+/// Un punto da cui è passata un'ala: la punta, il verso della piuma, quando, quanto forte.
+type Past = (Vec3, Vec3, f32, f32);
+
+/// Il nastro d'aria dietro una punta. I punti sono pochi, in mezzo si va di curva: a dritto si vedrebbero gli angoli.
+fn ribbon(cloud: &mut Cloud, past: &[Past], now: f32, seed: f32) {
+    const CUTS: usize = 3;
+    let on = |k: usize, u: f32| {
+        let q = |i: isize| &past[(k as isize + i).clamp(0, past.len() as isize - 1) as usize];
+        let (a, b, c, d) = (q(-1), q(0), q(1), q(2));
+        let at = CubicCardinalSpline::new_catmull_rom([a.0, b.0, c.0, d.0]).to_curve().map_or(b.0.lerp(c.0, u), |s| s.position(1.0 + u));
+        let hard = b.3 + (c.3 - b.3) * u;
+        let age = (now - (b.2 + (c.2 - b.2) * u)) / (TRAIL.0 + (TRAIL.1 - TRAIL.0) * hard);
+        (at, b.1.lerp(c.1, u) * (0.22 + 0.50 * hard), age.clamp(0.0, 1.0), hard)
+    };
+    for k in 0..past.len().saturating_sub(1) {
+        for c in 0..CUTS {
+            let (p, q) = (on(k, (c + 1) as f32 / CUTS as f32), on(k, c as f32 / CUTS as f32));
+            if p.2 >= 1.0 || q.2 >= 1.0 {
+                continue;
+            }
+            let y = (p.1 + q.1) * 0.25;
+            cloud.cards.push(Card {
+                kind: Kind::Wake,
+                at: (p.0 + q.0) * 0.5 - y,
+                x: (q.0 - p.0) * 0.5,
+                y,
+                color: vec4(1.25, 1.22, 1.12, 0.45 + 0.45 * p.3),
+                age: p.2,
+                heat: q.2,
+                seed,
+            });
+        }
+    }
+}
+
 /// L'aria strappata: due nastri dalle punte delle ali, e strie che scorrono ai lati di chi guarda.
 pub fn wake(
     view: Res<View>,
     look: Res<Look>,
     time: Res<Time>,
-    wings: Query<(&Limb, &GlobalTransform)>,
+    wings: Query<(Entity, &Limb)>,
+    real: TransformHelper,
     mut cloud: ResMut<Cloud>,
-    mut last: Local<Option<[Vec3; 2]>>,
+    mut past: Local<[Vec<Past>; 2]>,
     mut n: Local<u32>,
 ) {
     let p = &view.sim.players[0];
-    let Some(f) = p.fly.as_ref().filter(|_| p.limp.is_none()) else {
-        *last = None;
-        return;
-    };
-    *n = n.wrapping_add(1);
     let s = &look.soar;
-    // la punta vera, dov'era un fotogramma fa: a un trentesimo di secondo non si vede
-    let mut tips = [Vec3::ZERO; 2];
-    for (l, t) in &wings {
-        match l {
-            Limb::TipL => tips[1] = t.transform_point(vec3(-1.12, 0.02, 0.0)),
-            Limb::TipR => tips[0] = t.transform_point(vec3(1.12, 0.02, 0.0)),
-            _ => {}
-        }
-    }
-    // le punte si leggono dal fotogramma prima: a questa velocità la scia resterebbe staccata di un metro
-    let tips = tips.map(|t| t + p.vel * time.delta_secs());
+    let now = time.elapsed_secs();
+    let fly = p.fly.as_ref().filter(|_| p.limp.is_none());
     let k = s.rush * s.k;
-    if let Some(was) = *last {
-        for (a, b) in was.into_iter().zip(tips) {
-            // da un fotogramma all'altro si salda col pezzo prima
-            if k > 0.25 && a.distance(b) < 3.0 {
-                // più forza fanno le ali più restano: in curva e avvitandosi disegnano la strada
-                let hard = s.bank.abs().max(s.curl());
-                let (r, life) = (0.036 + 0.022 * hard, 0.18 + 0.45 * hard);
-                cloud.trace(Kind::Beam, a, b, r, life, vec4(1.0, 0.98, 0.90, 0.55 + 0.25 * hard) * k);
-            }
+    let mut tips = [Vec3::ZERO; 2];
+    for (e, l) in &wings {
+        let (i, side) = match l {
+            Limb::TipR => (0, 1.0),
+            Limb::TipL => (1, -1.0),
+            _ => continue,
+        };
+        let Ok(t) = real.compute_global_transform(e) else { continue };
+        tips[i] = t.transform_point(vec3(1.12 * side, 0.02, 0.0));
+        let past = &mut past[i];
+        past.retain(|q| now - q.2 < TRAIL.1);
+        if past.last().is_some_and(|q| q.0.distance(tips[i]) > 6.0) {
+            past.clear();
         }
+        if fly.is_some() && k > 0.2 {
+            // più forza fanno le ali più resta: in curva e avvitandosi disegnano la strada
+            let hard = (s.bank.abs() * 0.8).max(s.curl()).min(1.0);
+            past.push((tips[i], t.affine().transform_vector3(Vec3::X * side).normalize_or(Vec3::Y), now, hard));
+        }
+        ribbon(&mut cloud, past, now, 0.21 + 0.4 * i as f32);
     }
-    *last = Some(tips);
+    let Some(f) = fly else { return };
+    *n = n.wrapping_add(1);
     // piegato in curva a pelo d'erba, l'ala bassa gratta terra
     for q in tips {
         let ground = view.sim.soil.on(q);
