@@ -76,7 +76,7 @@ pub struct Surface {
     #[texture(106)]
     #[sampler(107)]
     pub wake: Handle<Image>,
-    /// Le trame del terreno (vedi `ground.rs`): due strati ciascuna.
+    /// Le trame del terreno (vedi `ground.rs`), poi quelle di muri, legno e carne (`wall.rs`): due strati ciascuna.
     #[texture(108, dimension = "2d_array")]
     pub floor: Handle<Image>,
 }
@@ -612,9 +612,10 @@ fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
     }
 }
 
-/// Le trame del terreno in una sola immagine a strati.
+/// Le trame del terreno e dei muri in una sola immagine a strati.
 fn floor() -> Image {
-    use super::ground::{LAYERS, bake};
+    use super::ground::{self, bake};
+    const LAYERS: usize = ground::LAYERS + super::wall::LAYERS;
     const N: usize = 1024;
     let all: Vec<_> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..LAYERS).map(|l| s.spawn(move || bake(l, N))).collect();

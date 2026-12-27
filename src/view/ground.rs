@@ -8,17 +8,17 @@ pub const LAYERS: usize = 7;
 /// Quanto è alto il rilievo di ogni terreno, in metri, da zero a uno nell'immagine. In `skin.wesl` c'è la stessa riga.
 pub const TALL: [f32; LAYERS] = [0.060, 0.035, 0.022, 0.030, 0.040, 0.035, 0.075];
 
-type Rgb = [f32; 3];
+pub(super) type Rgb = [f32; 3];
 
-struct Dice(u32);
+pub(super) struct Dice(pub u32);
 impl Dice {
-    fn roll(&mut self) -> f32 {
+    pub fn roll(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
         (self.0 >> 8) as f32 / 16_777_216.0
     }
-    fn span(&mut self, a: f32, b: f32) -> f32 {
+    pub fn span(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.roll()
     }
     fn pick<T: Copy>(&mut self, of: &[T]) -> T {
@@ -26,7 +26,7 @@ impl Dice {
     }
 }
 
-fn hash(x: i32, y: i32, s: u32) -> f32 {
+pub(super) fn hash(x: i32, y: i32, s: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263) ^ s.wrapping_mul(2_246_822_519);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     ((h ^ (h >> 16)) & 65_535) as f32 / 65_535.0
@@ -41,7 +41,7 @@ fn noise(u: f32, v: f32, per: i32, s: u32) -> f32 {
     let (a, b) = (at(0, 0) * (1.0 - f) + at(1, 0) * f, at(0, 1) * (1.0 - f) + at(1, 1) * f);
     a * (1.0 - g) + b * g
 }
-fn cloud(u: f32, v: f32, per: i32, many: u32, s: u32) -> f32 {
+pub(super) fn cloud(u: f32, v: f32, per: i32, many: u32, s: u32) -> f32 {
     let (mut sum, mut w, mut all) = (0.0, 1.0, 0.0);
     for k in 0..many {
         sum += noise(u, v, per << k, s + k * 17) * w;
@@ -50,22 +50,22 @@ fn cloud(u: f32, v: f32, per: i32, many: u32, s: u32) -> f32 {
     }
     sum / all
 }
-fn step(a: f32, b: f32, x: f32) -> f32 {
+pub(super) fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
-fn dim(a: Rgb, k: f32) -> Rgb {
+pub(super) fn dim(a: Rgb, k: f32) -> Rgb {
     a.map(|v| v * k)
 }
 /// Da esadecimale a luce vera.
-fn hex(h: u32) -> Rgb {
+pub(super) fn hex(h: u32) -> Rgb {
     [16, 8, 0].map(|s| ((h >> s & 255) as f32 / 255.0).powf(2.2))
 }
 
-struct Bed {
+pub(super) struct Bed {
     n: usize,
     /// Metri per punto.
     m: f32,
@@ -74,8 +74,8 @@ struct Bed {
     rough: Vec<f32>,
 }
 impl Bed {
-    fn new(n: usize, f: impl Fn(f32, f32) -> (f32, Rgb, f32)) -> Bed {
-        let mut b = Bed { n, m: WIDE / n as f32, high: vec![], color: vec![], rough: vec![] };
+    pub fn new(n: usize, wide: f32, f: impl Fn(f32, f32) -> (f32, Rgb, f32)) -> Bed {
+        let mut b = Bed { n, m: wide / n as f32, high: vec![], color: vec![], rough: vec![] };
         for i in 0..n * n {
             let (h, c, r) = f((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
             b.high.push(h);
@@ -199,7 +199,7 @@ impl Bed {
 }
 
 fn soil(n: usize, light: Rgb, dark: Rgb, lift: f32, s: u32) -> Bed {
-    Bed::new(n, move |u, v| {
+    Bed::new(n, WIDE, move |u, v| {
         let big = cloud(u, v, 5, 4, s);
         let fine = cloud(u, v, 60, 4, s + 90);
         let crumb = noise(u, v, 330, s + 40);
@@ -266,7 +266,7 @@ fn lay(which: usize, n: usize) -> Bed {
         0 => {
             let mut b = soil(n, hex(0x4a3c28), hex(0x2a2118), 0.012, 3);
             straws(&mut b, 900, [0.05, 0.13], 0.005, &[0xa08a52, 0x7c6a3e], d);
-            sward(&mut b, 21_000, [0.07, 0.17], 0.050, &[0x74883c, 0x8a9848, 0x5c7434, 0xa0a454, 0x6a8040], d);
+            sward(&mut b, 21_000, [0.07, 0.17], 0.050, &[0x72803f, 0x868e4b, 0x5f7038, 0x9c9a58, 0x6b7842], d);
             b
         }
         // erba secca, con la terra che si vede
@@ -334,9 +334,9 @@ fn cobbles(n: usize, d: &mut Dice) -> Bed {
         let slip = if j.rem_euclid(2) == 0 { 0.0 } else { 0.5 };
         ((i as f32 + slip + 0.5 + (hash(a, b, 1) - 0.5) * 0.52) * cell, (j as f32 + 0.5 + (hash(a, b, 2) - 0.5) * 0.46) * cell, a, b)
     };
-    let hues = [0x9a8f7e, 0x857b6d, 0xa99c86, 0x777065, 0x938069, 0x8b8a84].map(hex);
+    let hues = [0x8f8472, 0x7f7566, 0x998c76, 0x756d61, 0x8a7862, 0x838079].map(hex);
     let (joint, moss) = ([hex(0x5a4835), hex(0x33281c)], [hex(0x5c6c30), hex(0x3c4a22)]);
-    let mut b = Bed::new(n, |u, v| {
+    let mut b = Bed::new(n, WIDE, |u, v| {
         let warp = |s| (cloud(u, v, 24, 3, s) - 0.5) * 0.030;
         let (x, y) = (u * WIDE + warp(7), v * WIDE + warp(8));
         let (i, j) = ((x / cell) as i32, (y / cell) as i32);
@@ -377,7 +377,7 @@ fn cobbles(n: usize, d: &mut Dice) -> Bed {
         let dome = (1.0 - (1.0 - round).powi(2)).sqrt();
         let tilt = (off.0 * (h(3) - 0.5) + off.1 * (h(4) - 0.5)) * 0.12;
         let high = 0.010 + dome * (0.017 + 0.010 * h(5)) + tilt + (grit - 0.5) * 0.0035;
-        let c = dim(hues[(h(6) * 5.99) as usize], (0.72 + 0.50 * h(9)) * (0.80 + 0.40 * grit));
+        let c = dim(hues[(h(6) * 5.99) as usize], (0.80 + 0.28 * h(9)) * (0.78 + 0.40 * grit));
         // consumati e chiari in cima, sporchi verso la terra
         (high, dim(mix(joint[0], c, step(0.0, 0.45, dome)), 0.62 + 0.42 * dome), 0.62 + 0.25 * grit)
     });
@@ -395,10 +395,9 @@ fn cobbles(n: usize, d: &mut Dice) -> Bed {
     b
 }
 
-/// Le due immagini di un terreno, con le copie rimpicciolite in fila. Restituisce anche quante sono.
+/// Le due immagini di una trama (dopo quelle del terreno vengono quelle di `wall.rs`), con le copie rimpicciolite in fila. Restituisce anche quante sono.
 pub fn bake(which: usize, n: usize) -> ([Vec<u8>; 2], u32) {
-    let b = lay(which, n);
-    let tall = TALL[which];
+    let (b, tall) = if which < LAYERS { (lay(which, n), TALL[which]) } else { (super::wall::lay(which - LAYERS, n), super::wall::TALL[which - LAYERS]) };
     let (small, wide) = (b.blur(n / 256 + 1), b.blur(n / 64 + 1));
     let g = |x: usize, y: usize| b.high[(y % n) * n + x % n];
     let mut px: Vec<[f32; 8]> = (0..n * n)

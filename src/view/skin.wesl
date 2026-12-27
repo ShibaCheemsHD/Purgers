@@ -390,7 +390,7 @@ fn bed(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Bed 
     }
     @if(!SEMPLICE && !LONTANO) {
         // il selciato no: un ciottolo a cavallo di due zone verrebbe doppio
-        if (l == PAVED) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, q, l * 2 + 1, dx, dy)); }
+        if (l == PAVED || (l > BEDS && l != 9 && l != 11)) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, q, l * 2 + 1, dx, dy)); }
         let one = q + slip(z.x);
         let two = q + slip(z.y);
         if (z.z < 0.25) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, one, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, one, l * 2 + 1, dx, dy)); }
@@ -404,6 +404,51 @@ fn bed(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Bed 
 fn tall(l: i32, q: vec2<f32>, z: vec3<f32>, lod: f32) -> f32 {
     if (l == PAVED) { return textureSampleLevel(floor_tex, grain_sampler, q, l * 2, lod).a; }
     return textureSampleLevel(floor_tex, grain_sampler, q + slip(select(z.x, z.y, z.z > 0.5)), l * 2, lod).a;
+}
+
+// La superficie vera di tutto ciò che non è terreno (vedi wall.rs): quale trama per quale materia, o -1.
+fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
+    if (kind == BARK && k == 0) { return 12; }
+    if (kind == RUBBLE && id == 10u) { return 8; }
+    if (kind == LEAFY || (kind == 200u)) { return -1; }
+    if (id >= 49u && id <= 51u) { return 7; }
+    if ((id >= 9u && id <= 11u) || id == CONCRETE || id == 69u) { return 9; }
+    if ((id >= 24u && id <= 26u) || id == 68u) { return 10; }
+    if (id == 52u) { return 11; }
+    if (id == 3u || (id >= 32u && id <= 34u)) { return 13; }
+    if (id == 1u || id == 4u) { return 14; }
+    return -1;
+}
+// metri di un riquadro
+fn coat_wide(l: i32) -> f32 {
+    if (l <= 8) { return 2.5; }
+    if (l == 9) { return 1.6; }
+    if (l == 12) { return 1.2; }
+    if (l >= 13) { return 0.5; }
+    return 1.0;
+}
+struct Coat { color: vec3<f32>, push: vec3<f32>, height: f32, open: f32, rough: f32 }
+fn coat(p0: vec3<f32>, dx0: vec3<f32>, dy0: vec3<f32>, w: vec3<f32>, l: i32) -> Coat {
+    let many = 1.0 / coat_wide(l);
+    let p = p0 * many;
+    let dx = dx0 * many;
+    let dy = dy0 * many;
+    var c = Coat(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0);
+    // i lati che contano poco si saltano, e gli altri tornano a fare uno
+    let v = select(vec3<f32>(0.0), w, w > vec3<f32>(0.12)) / max(dot(select(vec3<f32>(0.0), w, w > vec3<f32>(0.12)), vec3<f32>(1.0)), 0.001);
+    if (v.x > 0.0) {
+        let b = bed(l, p.zy, zone(p0.zy), dx.zy, dy.zy);
+        c = Coat(c.color + b.color * v.x, c.push + vec3<f32>(0.0, b.lean.y, b.lean.x) * v.x, c.height + b.height * v.x, c.open + b.open * v.x, c.rough + b.rough * v.x);
+    }
+    if (v.y > 0.0) {
+        let b = bed(l, p.xz, zone(p0.xz), dx.xz, dy.xz);
+        c = Coat(c.color + b.color * v.y, c.push + vec3<f32>(b.lean.x, 0.0, b.lean.y) * v.y, c.height + b.height * v.y, c.open + b.open * v.y, c.rough + b.rough * v.y);
+    }
+    if (v.z > 0.0) {
+        let b = bed(l, p.xy, zone(p0.xy), dx.xy, dy.xy);
+        c = Coat(c.color + b.color * v.z, c.push + vec3<f32>(b.lean.x, b.lean.y, 0.0) * v.z, c.height + b.height * v.z, c.open + b.open * v.z, c.rough + b.rough * v.z);
+    }
+    return c;
 }
 
 // Che trame ci sono in una casella della mappa: ogni terreno è un miscuglio, mai una tinta sola.
@@ -635,12 +680,34 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var wound = 0.0;
     var tex: array<Tex, 3>;
+    var coats: array<Coat, 3>;
+    var dressed = vec3<bool>(false);
     for (var k = 0; k < 3; k++) {
         if (share[k] < 0.01) { share[k] = 0.0; continue; }
         if (real_floor && ids[k] == GROUND) {
             tex[k] = Tex(vec3<f32>(0.0), ground.height, 0.5);
             share[k] = share[k] + (ground.height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
             continue;
+        }
+        @if(!LONTANO)
+        if (look == 7 && mood.shade.w > 1.5) {
+            let l = coat_of(ids[k], ids.z, k);
+            if (l >= 0) {
+                // vena del legno e fibre seguono il verso del pezzo
+                if (ids[k] == WOOD_X) {
+                    coats[k] = coat(p.yxz, dx.yxz, dy.yxz, w.yxz, l);
+                    coats[k].push = coats[k].push.yxz;
+                } else if (ids[k] == WOOD_Z || ids[k] == MUSCLE_Z) {
+                    coats[k] = coat(p.xzy, dx.xzy, dy.xzy, w.xzy, l);
+                    coats[k].push = coats[k].push.xzy;
+                } else {
+                    coats[k] = coat(p, dx, dy, w, l);
+                }
+                dressed[k] = true;
+                tex[k] = Tex(vec3<f32>(0.0), 0.5, 0.5);
+                share[k] = share[k] + (coats[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
+                continue;
+            }
         }
         let d = table[ids[k]].detail;
         // la vena del legno segue il verso della trave
@@ -695,6 +762,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var ro = r.color.a + (0.5 - t.height) * 0.25;
         var me = r.dirt.a;
         var pit = 1.0;
+        if (dressed[k]) {
+            let s = coats[k];
+            // il muro di sassi ha i colori suoi, le altre trame prendono quello della materia
+            c = select(r.color.rgb * s.color * 4.0, s.color * 1.15, ids.z == RUBBLE && ids[k] == 10u);
+            ro = clamp(s.rough + (r.color.a - 0.9) * 0.25, 0.1, 1.0);
+            t.push = s.push * 2.3 / max(r.detail.z, 0.05);
+            pit = mix(0.45, 1.0, s.open);
+            c *= mix(0.72, 1.0, s.open);
+            // il tempo: macchie larghe metri, e l'acqua che scende lascia righe scure
+            let q = vec2<f32>(p.x + p.z * 0.83, p.y);
+            if (r.detail.x == 2.0) {
+                let wide = noise(q * 0.55 + 3.0) * 0.6 + noise(q * 1.7 + 19.0) * 0.4;
+                let run = noise(vec2<f32>(q.x * 3.1, q.y * 0.28)) * 0.6 + noise(vec2<f32>(q.x * 9.0, q.y * 0.6 + 7.0)) * 0.4;
+                c *= mix(0.86, 1.10, wide);
+                c = mix(c, c * vec3<f32>(0.62, 0.60, 0.54), smoothstep(0.56, 0.80, run) * 0.60);
+            }
+        }
 
         if (ids[k] == STONE) {
             let b = brick(p.xy);
@@ -723,7 +807,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             ro = mix(ro, 0.93, rust);
             me = mix(me, 0.0, rust);
         }
-        if (look == 7 && ids[k] == CONCRETE) {
+        if (look == 7 && ids[k] == CONCRETE && !dressed[k]) {
             // acqua che cola, basi umide e muffa
             let q = vec2<f32>(p.x + p.z * 0.8, p.y);
             let run = noise(vec2<f32>(q.x * 5.0, q.y * 0.5)) * 0.7 + noise(q * 2.1 + 5.0) * 0.3;
@@ -908,7 +992,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
 
-        if (ids[k] != STONE && ids[k] != GROUND) {
+        if (ids[k] != STONE && ids[k] != GROUND && !dressed[k]) {
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
             let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
             // un intonaco vero ha macchie larghe e leggere
@@ -944,7 +1028,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
             c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
         }
-        if (ids.z == RUBBLE && ids[k] == 10u) {
+        if (ids.z == RUBBLE && ids[k] == 10u && !dressed[k]) {
             // sassi di ogni misura, murati a calce: ognuno col suo colore, tondo, e la calce rientra
             let q = select(p.xy, p.zy, w.x > w.z) * vec2<f32>(2.6, 4.2);
             let s = cells(q + noise(q * 1.3) * 0.35);
@@ -955,7 +1039,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let far_off = 1.0 - smoothstep(14.0, 40.0, distance(in.world_position.xyz, view.world_position));
             t.push -= select(vec3<f32>(lean, 0.0), vec3<f32>(0.0, lean.y, lean.x), w.x > w.z) / e * 0.35 * (1.0 - round) * far_off;
         }
-        if (ids.z == BARK && k == 0) {
+        if (ids.z == BARK && k == 0 && !dressed[k]) {
             // corteccia di quercia: placche lunghe e strette, con spacchi scuri in mezzo
             let q = vec2<f32>(select(p.x, p.z, w.x > w.z) + 0.10 * noise(vec2<f32>(p.y * 2.3, 4.0)), p.y * 0.26) * 11.0;
             let bent_q = q + noise(q * 0.8) * 0.5;
