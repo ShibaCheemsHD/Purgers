@@ -309,6 +309,7 @@ pub fn from_args() -> Option<Script> {
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
@@ -978,6 +979,18 @@ const BEASTS: [(Vec3, Vec3, f32); 9] = [
     (vec3(0.0, 2.2, 9.5), vec3(0.2, 1.0, 0.0), 0.75),
     (vec3(0.0, 2.4, 25.0), vec3(0.0, 1.0, 0.0), 0.55),
 ];
+/// Le armi appese per aria, girate di fianco: `--armi`. Scarti da `HERO`.
+const IRONS: [(Vec3, Vec3, f32); 6] = [
+    (vec3(-1.75, 1.55, 1.15), vec3(-2.15, 1.30, 0.0), 0.75),
+    (vec3(-1.45, 1.60, -0.75), vec3(-1.95, 1.33, 0.0), 0.75),
+    (vec3(-3.10, 1.50, 0.70), vec3(-2.65, 1.28, 0.0), 0.75),
+    (vec3(-2.15, 2.10, 0.55), vec3(-2.12, 2.03, 0.0), 0.75),
+    (vec3(-1.70, 2.20, -0.42), vec3(-2.02, 2.02, 0.0), 0.75),
+    (vec3(-3.6, 1.3, 1.4), vec3(-3.3, 0.78, 0.0), 0.75),
+];
+fn a_armi() -> bool {
+    std::env::args().any(|a| a == "--armi")
+}
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
 }
@@ -1022,6 +1035,19 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
             cmd.entity(e).insert(super::style::Bare);
         }
     };
+    if a_armi() {
+        // la bocca verso sinistra
+        for (arm, at, roll) in [(Arm::Boiler, vec3(-2.0, 1.3, 0.0), 0.0), (Arm::Punch, vec3(-2.0, 2.0, 0.0), 0.0), (Arm::Scraper, vec3(-2.2, 0.75, 0.0), 1.1)] {
+            for k in 0..super::tools::PARTS {
+                let Some(m) = super::tools::made(arm, k) else { continue };
+                println!("campione: {arm:?} {k}: {} triangoli", super::real::weight(&m));
+                let off = if arm == Arm::Punch && k == 4 { vec3(-0.75, 0.0, 0.0) } else { Vec3::ZERO };
+                let t = Transform::from_translation(HERO + at + off).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(roll));
+                cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), t));
+            }
+        }
+        return;
+    }
     if a_alberi() {
         use Kind::*;
         let row = [(Fir, 0, -23.0), (Fir, 1, -17.5), (Cypress, 0, -13.5), (Bush, 0, -20.2), (Hedge, 0, -11.0), (Poplar, 0, -8.5), (Beech, 0, -3.0), (Rust, 1, 4.5), (Olive, 0, 9.5), (Bush, 1, 12.0), (Elder, 0, 18.5), (Cypress, 1, 26.0)];
@@ -2510,7 +2536,10 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
                     v.sim.test_wound(i, bit, off, d, shot);
                 }
             }
-            let list: &[(Vec3, Vec3, f32)] = if a_bestie() {
+            let k = if a_armi() { (f.saturating_sub(36) / 5) as usize } else { k };
+            let list: &[(Vec3, Vec3, f32)] = if a_armi() {
+                &IRONS
+            } else if a_bestie() {
                 &BEASTS
             } else if a_alberi() {
                 &GROVE
@@ -2522,6 +2551,8 @@ fn drive(mut s: ResMut<Script>, mut v: ResMut<View>, mut l: ResMut<Look>, mut fl
             let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
             if a_alberi() || a_bestie() {
                 (from, to) = (from + FOE, to + FOE);
+            } else if a_armi() {
+                (from, to) = (from + HERO, to + HERO);
             }
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
         }

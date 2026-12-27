@@ -352,7 +352,7 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     // le armi sulla rastrelliera
     let rack = depot::stop(Stop::Rack);
     for (arm, y, z) in [(Arm::Boiler, 2.12, 0.15), (Arm::Punch, 1.55, 0.15), (Arm::Scraper, 1.0, 0.55)] {
-        for m in tools::model(arm).filter_map(|g| mesh::build(&g, false)) {
+        for m in (0..tools::PARTS).filter(|k| arm != Arm::Punch || *k < 4).filter_map(|k| tools::made(arm, k)) {
             // il Raschiatoio sta di taglio contro il pannello
             let lean = if arm == Arm::Scraper { FRAC_PI_2 } else { 0.0 };
             let at = Transform::from_translation(rack + vec3(-0.06, y, z)).with_rotation(Quat::from_rotation_z(lean));

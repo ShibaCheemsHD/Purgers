@@ -1,13 +1,11 @@
 //! L'angelo in scena: di che pezzi è fatto, come sono attaccati, e a ognuno la posa calcolata in `motion.rs`. Le forme sono
 //! in `suit.rs`.
-use super::lighten::lighten;
 use super::opts::Opts;
 use super::style::Rough;
 use super::motion::{Cue, Gait, blend};
 use super::suit::{ARM, HUB, PALM};
 use super::tools::{self, Held, PARTS, Part};
-use super::{Look, Mats, View, mesh, suit};
-use crate::sim::voxel::Grid;
+use super::{Look, Mats, View, suit};
 use crate::sim::voxel::mat;
 use crate::sim::{Arm, Ev, World as Sim};
 use bevy::camera::visibility::RenderLayers;
@@ -165,9 +163,7 @@ pub(super) fn seat(l: Limb) -> Vec3 {
     }
 }
 
-fn attach(cmd: &mut Commands, e: Entity, g: Grid, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
-    let Some(m) = mesh::build(&g, false) else { return };
-    let m = lighten(m, suit::SLACK);
+fn attach(cmd: &mut Commands, e: Entity, m: Mesh, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
     if shadow {
         wear(cmd, e, sizes(m), meshes, mats);
     } else {
@@ -271,9 +267,9 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
 /// I pezzi dell'arma, ognuno per conto suo.
 fn arm_parts(cmd: &mut Commands, e: Entity, arm: Arm, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
     for k in 0..PARTS {
-        let Some(g) = tools::piece(arm, k) else { continue };
+        let Some(m) = tools::made(arm, k) else { continue };
         let part = cmd.spawn((Part(arm, k), Transform::default(), Visibility::default(), ChildOf(e))).id();
-        attach(cmd, part, g, meshes, mats, shadow);
+        attach(cmd, part, m, meshes, mats, shadow);
     }
 }
 

@@ -57,7 +57,7 @@ fn body(p: Vec3) -> Shape {
     };
     if front {
         // il petto: una piastra sola, bombata, che si ferma alla gola e gira sotto le braccia
-        let throat = p.y - 0.455 - 0.42 * (q.x - 0.10).max(0.0).min(0.12);
+        let throat = p.y - 0.440 - 0.42 * (q.x - 0.10).max(0.0).min(0.12);
         let side = cut(p.z + 0.030, -hole + 0.012);
         let breast = cut(cut(throat, side), cut(0.110 - p.y, -door - 0.004));
         o = plate(o, mat::ARMOR, t, 0.016, breast);
@@ -98,8 +98,19 @@ fn body(p: Vec3) -> Shape {
     // la gorgiera: tre lame tonde che si allargano, ne esce la fiamma
     let c = vec3(p.x, p.y, p.z + 0.015);
     let r = vec2(c.x * 0.97, c.z).length();
-    let top = 0.600 + 0.42 * c.z.max(-0.10) + 0.10 * (c.x.abs() - 0.10).max(0.0);
-    for (k, (y, out)) in [(0.455, 0.026), (0.505, 0.012), (0.0, 0.0)].into_iter().enumerate() {
+    // il colletto largo appoggiato sulle spalle, sotto le lame
+    let yoke = cut(vec2(c.x * 0.86, c.z).length() - 0.228 + 0.02 * keel(p.x, 0.10), 0.40 - p.y);
+    o = plate(o, mat::ARMOR, t, 0.020, yoke);
+    o = roll(o, mat::STEEL, t, 0.021, yoke, 0.0085);
+    // il pozzo del collo, da cui sale il fuoco
+    let pit = cut(vec2(c.x * 0.97, c.z).length() - 0.152, 0.450 - p.y);
+    if pit < 0.0 {
+        o = (mat::AIR, -pit);
+    } else if o.1 < 0.0 && pit < 0.022 {
+        o.0 = mat::CAST;
+    }
+    let top = 0.648 + 0.42 * c.z.max(-0.065) + 0.10 * (c.x.abs() - 0.10).max(0.0);
+    for (k, (y, out)) in [(0.535, 0.022), (0.568, 0.010), (0.0, 0.0)].into_iter().enumerate() {
         let wall = (r - 0.166 - out - 0.34 * (p.y - 0.47)) * 0.95;
         let high = if k == 2 { p.y - top } else { p.y - y - 0.026 - 0.35 * c.z.max(-0.06) };
         let ring = cut(shell(wall, -0.012, 0.006), cut(high, 0.41 - p.y));
@@ -244,7 +255,7 @@ fn upper(p: Vec3, s: f32) -> Shape {
         o = plate(o, mat::STEEL, round, 0.010 - 0.10 * (p.y - y), (p.y - y).abs() - 0.018);
     }
     let long = (p.y + 0.205).abs() - 0.060;
-    let t = round - 0.007 * keel(q.z, 0.05) * (q.x > 0.0) as i32 as f32;
+    let t = round - 0.012 * keel(q.z, 0.06) * (q.x > 0.0) as i32 as f32;
     o = plate(o, mat::ARMOR, t, 0.010, cut(long, -0.045 - q.x));
     o = plate(o, mat::STEEL, round, 0.004, long);
     roll(o, mat::STEEL, t, 0.011, long, 0.0068)
@@ -257,7 +268,13 @@ fn pad(p: Vec3, s: f32) -> Shape {
     let c = vec3(0.020, -0.045, 0.0);
     let e = q - c;
     // più lungo che largo, spiovente in fuori
-    let form = ell(q, c, vec3(0.200, 0.205, 0.198)) * 0.96 - 0.008 * keel(q.z, 0.05);
+    // un uovo tagliato da falde: la spalla spiove in fuori, davanti e dietro è quasi piana
+    let soft = |a: f32, b: f32| -blend(-a, -b, 0.075);
+    let egg = ell(q, c, vec3(0.212, 0.216, 0.214)) * 0.96;
+    let slope = e.dot(vec3(0.72, 0.69, 0.0)) - 0.176;
+    let wall = e.x - 0.183;
+    let flank = vec2(e.z.abs(), e.y * 0.30 + e.x * 0.25).dot(vec2(0.96, 1.0)) - 0.188;
+    let form = soft(soft(egg, slope), soft(wall, flank)) - 0.016 * keel(q.z, 0.075);
     let inner = -0.105 - q.x + 0.10 * (q.z.abs() - 0.10).max(0.0) - 0.55 * (-q.z - 0.08).max(0.0);
     let mut o = NONE;
     // dal basso in su: ognuna sta sotto quella che la precede
@@ -270,14 +287,18 @@ fn pad(p: Vec3, s: f32) -> Shape {
         o = add(o, mat::STEEL, vec2(form - lift, cut(low - q.y, inner + 0.012 * (3 - k) as f32) + 0.004).length() - 0.0070);
     }
     let brim = -0.055 + 0.34 * (q.x - 0.10) - 0.030 * keel(q.z, 0.14) - q.y;
+    // la piastra di mezzo spunta da sotto quella alta
+    let base = if s > 0.0 { mat::ARMOR } else { mat::PAINT };
+    let mid = cut(brim, inner + 0.006);
+    o = add(o, base, cut(shell(form, -0.024, -0.007), mid));
+    o = add(o, mat::STEEL, vec2(form + 0.006, mid + 0.004).length() - 0.0085);
+    let brim = brim + 0.062 - 0.05 * keel(q.z, 0.10);
     let edge = cut(brim, inner);
-    let base = if s > 0.0 { mat::ARMOR } else { mat::SUIT };
     // scanalature a ventaglio dalla punta della spalla
     let ray = q.z.atan2(q.y + 0.20) * 9.0;
-    let far = ((brim + 0.030) / -0.05).clamp(0.0, 1.0);
-    o = add(o, base, cut(shell(form + flute(ray, 0.005) * (1.0 - far), -0.020, 0.0), edge));
-    o = add(o, mat::STEEL, vec2(form - 0.001, edge + 0.004).length() - 0.0105);
-    o = add(o, mat::BRASS, vec2(form - 0.001, edge + 0.030).length() - 0.0040);
+    let far = ((-brim - 0.016) / 0.016).clamp(0.0, 1.0) * ((0.17 - e.x.hypot(e.z) * -1.0 - 0.17) / 0.10).clamp(0.0, 1.0);
+    o = add(o, base, cut(shell(form + flute(ray, 0.0075) * far, -0.020, 0.0), edge));
+    o = add(o, mat::STEEL, vec2(form - 0.001, edge + 0.004).length() - 0.0090);
     // la buffa: una lama curva in piedi, bassa davanti e alta dietro
     let lean = q.x + 0.072 + 0.22 * (q.y - 0.13) - 0.9 * q.z * q.z;
     let r = vec2(q.y - 0.085, q.z - 0.020).length() - 0.150;
@@ -286,9 +307,9 @@ fn pad(p: Vec3, s: f32) -> Shape {
     o = add(o, mat::STEEL, vec2(lean, r).length().max(0.110 - q.y) - 0.0085);
     if s > 0.0 {
         let gaze = vec3(0.80, 0.16, 0.58).normalize();
-        let at = c + gaze * 0.190;
-        o = eye(o, q, at, gaze, 0.070);
-        o = add(o, mat::BRASS, hoop(q, at - gaze * 0.004, gaze, 0.098, 0.0055));
+        let at = c + gaze * 0.186;
+        o = eye(o, q, at, gaze, 0.062);
+        o = add(o, mat::BRASS, hoop(q, at - gaze * 0.004, gaze, 0.086, 0.0050));
     } else {
         // la targa del reparto, il settimo: smalto su lamiera, fermata ai quattro angoli
         let (u, v) = (q.z, e.y - 0.060);
@@ -304,7 +325,7 @@ fn pad(p: Vec3, s: f32) -> Shape {
 /// La cubitiera: una coppa bombata con lo spigolo, una lama sopra e una sotto, e l'ala che copre la piega del braccio.
 fn elbow(p: Vec3, s: f32) -> Shape {
     let q = vec3(p.x * s, p.y, p.z);
-    let cup = ell(q, vec3(0.0, 0.0, 0.004), vec3(0.092, 0.086, 0.098)) - 0.007 * keel(q.x, 0.04) * (q.z > 0.0) as i32 as f32;
+    let cup = ell(q, vec3(0.0, 0.0, 0.004), vec3(0.092, 0.086, 0.098)) - 0.014 * keel(q.x, 0.055) * (q.z > 0.0) as i32 as f32;
     let back = 0.004 - q.z - 0.10 * q.x;
     let mut o = NONE;
     for y in [-0.076, 0.076] {
@@ -335,13 +356,13 @@ fn fore(p: Vec3, s: f32) -> Shape {
     let form = (p.xz().length() - r) * 0.96;
     let long = cut(p.y + 0.062, -0.232 - p.y);
     o = plate(o, mat::STEEL, form, 0.0, cut(long, q.x - 0.006));
-    let top = form - 0.007 * keel(q.z, 0.045);
+    let top = form - 0.013 * keel(q.z, 0.055);
     o = plate(o, mat::ARMOR, top, 0.006, cut(long, -0.004 - q.x));
     o = roll(o, mat::STEEL, form, 0.007, long, 0.0068);
     let bell = (p.xz().length() - 0.080 - 0.30 * (p.y + 0.262).max(0.0) - 0.10 * (-0.262 - p.y).max(0.0)) * 0.94;
     let cuff = cut(p.y + 0.196, -0.284 - p.y);
-    o = add(o, mat::ARMOR, cut(shell(bell, -0.004, 0.0085), cut(cuff, -0.010 - q.x)));
-    o = add(o, mat::STEEL, cut(shell(bell, -0.006, 0.0065), cuff));
+    o = add(o, mat::STEEL, cut(shell(bell, -0.006, 0.0050), cuff));
+    o = add(o, mat::ARMOR, cut(shell(bell, -0.004, 0.0095), cut(cuff, -0.010 - q.x)));
     add(o, mat::STEEL, vec2(bell - 0.005, p.y + 0.198).length() - 0.0070)
 }
 
@@ -431,7 +452,7 @@ fn thigh(p: Vec3, s: f32) -> Shape {
     let muscle = ell(p, vec3(0.012 * s, -0.175, -0.022), vec3(0.128, 0.250, 0.128));
     let form = blend(leg - 0.006, muscle, 0.03);
     let top = p.y + 0.085 - 0.55 * q.x + 0.35 * (p.z + 0.06).max(0.0);
-    let t = form - 0.012 * keel(p.x, 0.07) * (p.z < 0.0) as i32 as f32;
+    let t = form - 0.022 * keel(p.x, 0.085) * (p.z < 0.0) as i32 as f32;
     // di fianco e dietro
     let side = cut(cut(top + 0.020, -0.330 - p.y), cut(p.z - 0.070, 0.020 - q.x));
     o = plate(o, mat::STEEL, form, 0.007, side);
@@ -458,7 +479,7 @@ fn thigh(p: Vec3, s: f32) -> Shape {
 /// La ginocchiera: coppa a punta dolce, due lame per parte, l'ala fuori.
 fn knee(p: Vec3, s: f32) -> Shape {
     let q = vec3(p.x * s, p.y, p.z);
-    let cup = ell(p, vec3(0.0, 0.0, -0.002), vec3(0.098, 0.104, 0.110)) - 0.012 * keel(p.x, 0.045) * keel(p.y, 0.12);
+    let cup = ell(p, vec3(0.0, 0.0, -0.002), vec3(0.098, 0.104, 0.110)) - 0.020 * keel(p.x, 0.060) * keel(p.y, 0.14) + flute((p.y.abs() - 0.045) / 0.05, 0.003);
     let back = p.z + 0.006;
     let mut o = NONE;
     for (y, lift) in [(-0.082, 0.004), (0.082, 0.004)] {
@@ -488,7 +509,7 @@ fn shin(p: Vec3) -> Shape {
     let long = cut(p.y + 0.070 - 0.10 * (-p.z).max(0.0), -0.415 - p.y);
     let m = |y: f32, m: u8| if caked(p, y) { mat::GRIME } else { m };
     o = plate(o, m(-0.300, mat::STEEL), form, 0.004, cut(long, 0.002 - p.z));
-    let t = form - 0.013 * keel(p.x, 0.055) * (p.z < 0.0) as i32 as f32;
+    let t = form - 0.022 * keel(p.x, 0.070) * (p.z < 0.0) as i32 as f32;
     let face = cut(long, p.z + 0.004);
     o = plate(o, m(-0.310, mat::ARMOR), t, 0.011, face);
     o = roll(o, m(-0.330, mat::STEEL), t, 0.012, face, 0.0070);
@@ -537,6 +558,33 @@ fn toe(p: Vec3) -> Shape {
     add(o, mat::DARK, sole)
 }
 
+/// Il braccio dell'ala: un osso di ferro battuto coi suoi snodi e un pistone sottile; le penne sono in `real.rs`.
+fn wing(p: Vec3, s: f32) -> Shape {
+    let p = vec3(p.x * s, p.y, p.z);
+    let end = super::suit::WRIST.extend(0.0);
+    let n = vec3(-0.42, 0.907, 0.0);
+    // appena arcuato, più grosso alle due teste
+    let (d, u) = tube(p, Vec3::ZERO, end * 0.5 + n * 0.030, end, 0.021, 0.018);
+    let mut o = add(NONE, mat::CAST, d - 0.009 * (2.0 * u - 1.0).powi(4));
+    // tre fasce che lo stringono, coi penduncoli del pistone
+    for k in [0.24, 0.52, 0.78] {
+        o = add(o, mat::STEEL, cut(d - 0.006, (u - k).abs() * 0.31 - 0.008));
+    }
+    let (a, b) = (end * 0.16 + n * 0.052, end * 0.82 + n * 0.056);
+    o = add(o, mat::STEEL, cap(p, a, a.lerp(b, 0.58), 0.0125, 0.0125));
+    o = add(o, mat::BRASS, cap(p, a.lerp(b, 0.5), b, 0.0065, 0.0065));
+    for (q, k) in [(a, 0.16), (b, 0.82)] {
+        o = add(o, mat::STEEL, cap(p, end * k, q, 0.0100, 0.0090));
+        o = add(o, mat::BRASS, disc(p, q, Vec3::Z, 0.0140, 0.0170, 0.004));
+    }
+    // gli snodi: due dischi col perno; quello del polso è un occhio
+    o = add(o, mat::STEEL, disc(p, Vec3::ZERO, Vec3::Z, 0.040, 0.030, 0.006));
+    o = add(o, mat::BRASS, disc(p, Vec3::ZERO, Vec3::Z, 0.018, 0.036, 0.004));
+    o = add(o, mat::STEEL, disc(p, end, Vec3::Z, 0.056, 0.030, 0.008));
+    o = add(o, mat::BRASS, hoop(p, end + Vec3::Z * 0.030, Vec3::Z, 0.052, 0.0050));
+    eye(o, p, end + Vec3::Z * 0.026, Vec3::Z, 0.040)
+}
+
 /// La forma di un pezzo nel grado 2; niente per quelli che restano come sono (testa, ali, fiamma, turibolo).
 pub fn slim(l: Limb, p: Vec3) -> Option<Shape> {
     Some(match l {
@@ -569,6 +617,8 @@ pub fn slim(l: Limb, p: Vec3) -> Option<Shape> {
         LegR => thigh(p, 1.0),
         ShinL | ShinR => shin(p),
         FootL | FootR => foot(p),
+        WingL => wing(p, -1.0),
+        WingR => wing(p, 1.0),
         _ => return None,
     })
 }
@@ -727,6 +777,85 @@ pub fn fittings(l: Limb, f: &dyn Fn(Vec3) -> f32) -> Option<Mesh> {
     Some(s.done())
 }
 
+/// Un occhio piccolo che guarda in su: bulbo, iride accesa, pupilla, e due palpebre di metallo. Mezza larghezza `r`.
+fn peep(s: &mut Smith, r: f32) {
+    let ball = |a: f32, b: f32, lift: f32| -> Vec<Vec2> {
+        (0..=3).map(|k| a + (b - a) * k as f32 / 3.0).map(|w| vec2(w, (1.0 - w * w).max(0.0).sqrt() * 0.62 - 0.30 + lift) * r).collect()
+    };
+    s.turn(Vec3::ZERO, &[vec2(1.25, -0.5) * r, vec2(1.25, 0.02) * r, vec2(1.12, 0.12) * r, vec2(0.90, 0.08) * r], (0.0, TAU), 14, true, 0.0, mat::STEEL);
+    s.turn(Vec3::ZERO, &ball(0.98, 0.50, 0.0), (0.0, TAU), 14, true, 0.0, mat::TAPE);
+    s.turn(Vec3::ZERO, &ball(0.52, 0.20, 0.02), (0.0, TAU), 12, true, 0.0, mat::VISOR);
+    s.turn(Vec3::ZERO, &ball(0.22, 0.0, 0.03), (0.0, TAU), 8, true, 0.0, mat::DARK);
+    for side in [-1.0f32, 1.0] {
+        // due file: l'orlo della palpebra e la piega dietro
+        for (open, high, w) in [(0.50, 0.30, 0.13), (0.78, 0.17, 0.17)] {
+            let path: Vec<Vec3> = (0..=8)
+                .map(|k| k as f32 / 4.0 - 1.0)
+                .map(|u| vec3(u * 1.06, 0.06 + high * (1.0 - u * u), side * open * (1.0 - u * u)) * r)
+                .collect();
+            s.wire(&path, w * r, 6, mat::STEEL);
+        }
+    }
+}
+/// Ruote e aureola: anelli torniti, troppo sottili per i cubetti. Le misure sono quelle di `suit.rs`.
+pub fn rings(l: Limb) -> Option<Mesh> {
+    use super::suit::{CROWN, HOOP};
+    let mut s = Smith::default();
+    let k = CROWN;
+    // un profilo chiuso, percorso in senso antiorario
+    let ring = |s: &mut Smith, r: f32, p: &[(f32, f32)], n: usize, m: u8| {
+        let mut p: Vec<Vec2> = p.iter().map(|(x, y)| vec2(r + x, *y) * k).collect();
+        p.push(p[0]);
+        s.turn(Vec3::ZERO, &p, (0.0, TAU), n, true, 0.0, m);
+    };
+    let round = |w: f32| -> Vec<(f32, f32)> { (0..8).map(|i| Vec2::from_angle(i as f32 * TAU / 8.0) * w).map(|v| (v.x, v.y)).collect() };
+    let spin = |a: f32| Quat::from_rotation_y(-a);
+    let (r, n, size) = match l {
+        Wheel => (0.335, 8, 0.030),
+        Rim => (0.420, 10, 0.031),
+        Halo => {
+            ring(&mut s, HOOP, &round(0.0125), 72, mat::HALO);
+            for i in 0..4 {
+                let a = (i as f32 + 0.5) * TAU / 4.0;
+                let t = Transform::from_rotation(spin(a)) * Transform::from_xyz(HOOP * k, 0.0, 0.0);
+                s.within(t, |s| {
+                    for z in [-0.034, 0.034] {
+                        s.bx(vec3(0.004, 0.0, z) * k, vec3(0.032, 0.027, 0.008) * k, 0.004, mat::STEEL);
+                    }
+                    s.bx(vec3(-0.018, 0.0, 0.0) * k, vec3(0.009, 0.022, 0.044) * k, 0.003, mat::CAST);
+                    s.rod(vec3(0.026, 0.0, -0.052) * k, vec3(0.026, 0.0, 0.052) * k, 0.018 * k, 12, mat::DARK);
+                });
+            }
+            return Some(s.done());
+        }
+        _ => return None,
+    };
+    // il cerchione: due guance e un canale scavato fuori e dentro
+    ring(&mut s, r, &[(0.004, -0.040), (0.004, 0.040), (-0.004, 0.040), (-0.004, -0.040)], 80, mat::CAST);
+    for y in [-0.040, 0.040] {
+        let p: Vec<(f32, f32)> = [(0.014, -0.006), (0.014, 0.004), (0.010, 0.008), (-0.010, 0.008), (-0.014, 0.004), (-0.014, -0.006), (-0.010, -0.009), (0.010, -0.009)].map(|(a, b)| (a, b + y)).to_vec();
+        ring(&mut s, r, &p, 80, mat::STEEL);
+    }
+    for i in 0..n {
+        let a = i as f32 * TAU / n as f32;
+        for (side, big) in [(1.0f32, 1.0), (-1.0, 0.85)] {
+            // il bulbo guarda in fuori (o verso il centro), la mandorla segue il cerchio
+            let t = Transform::from_rotation(spin(a)) * Transform::from_xyz((r + side * 0.006) * k, 0.0, 0.0);
+            let up = Transform::from_rotation(Quat::from_mat3(&Mat3::from_cols(Vec3::Z * side, Vec3::X * side, Vec3::Y)));
+            s.within(t * up, |s| peep(s, size * big * k));
+        }
+        // tra un occhio e l'altro, una staffa chiodata
+        let t = Transform::from_rotation(spin(a + PI / n as f32)) * Transform::from_xyz(r * k, 0.0, 0.0);
+        s.within(t, |s| {
+            s.bx(Vec3::ZERO, vec3(0.017, 0.052, 0.010) * k, 0.003, mat::STEEL);
+            for y in [-0.022, 0.022] {
+                s.rod(vec3(-0.021, y, 0.0) * k, vec3(0.021, y, 0.0) * k, 0.0055 * k, 7, mat::BRASS);
+            }
+        });
+    }
+    Some(s.done())
+}
+
 /// Quanto sono fitti i cubetti rispetto al disegno di prima: orli e lame sottili ne chiedono di più.
 pub fn finer(l: Limb) -> f32 {
     match l {
@@ -734,7 +863,8 @@ pub fn finer(l: Limb) -> f32 {
         HandL | HandR | PalmL => 0.62,
         Tail | Train | ApronL | ApronR | FlapL | FlapR => 0.72,
         LegL | LegR | ShinL | ShinR | ArmL | ArmR | ForeL | ForeR => 0.60,
-        Head => 0.75,
+        Head => 0.52,
+        WingL | WingR => 0.55,
         _ => 0.70,
     }
 }

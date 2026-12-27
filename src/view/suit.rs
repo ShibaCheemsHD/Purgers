@@ -437,7 +437,7 @@ fn head(p: Vec3) -> Shape {
         o = add(o, mat::STEEL, both(shell(d, -0.03, 0.022), (slit - 0.012).abs() - 0.016));
         if slit < 0.0 {
             let turn = p.y.atan2(p.x);
-            let ray = 0.005 * (turn * 11.0).sin();
+            let ray = if crate::sim::model::real() > 0 { 0.0012 } else { 0.005 } * (turn * 11.0).sin();
             let cross = (p.x.abs() - 0.011).max(p.y.abs() - 0.056).min((p.y.abs() - 0.010).max(p.x.abs() - 0.036));
             let m = if cross < 0.0 {
                 mat::DARK
@@ -475,8 +475,8 @@ fn flame(p: Vec3) -> Shape {
 }
 
 /// Occhio, aureola e ruote sono disegnati grandi e rimpiccioliti tutti insieme di questo fattore.
-const CROWN: f32 = 0.66;
-const HOOP: f32 = 0.255;
+pub(super) const CROWN: f32 = 0.66;
+pub(super) const HOOP: f32 = 0.255;
 /// Raggio dell'aureola in testa.
 pub const RIM: f32 = HOOP * CROWN;
 fn halo(p: Vec3) -> Shape {
@@ -1068,6 +1068,9 @@ pub fn coarse(lo: Vec3, hi: Vec3, v: f32, shape: impl Fn(Vec3) -> Shape + Sync) 
 }
 /// Il pezzo pronto da disegnare: spigoli vivi dov'è lamiera, e metà dei triangoli.
 pub fn made(l: Limb) -> Option<Mesh> {
+    if let Some(m) = (crate::sim::model::real() > 0).then(|| super::harness::rings(l)).flatten() {
+        return Some(m);
+    }
     let g = limb(l);
     let soft = matches!(l, Flame | Tail | Train | ApronL | ApronR | FlapL | FlapR);
     let f = |p: Vec3| shape(l, p).1;
