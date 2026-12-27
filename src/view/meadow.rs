@@ -130,6 +130,9 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
         for x in x0..x0 + TILE {
             let c = cell(x, z);
             if c == 0 {
+                if level == 0 {
+                    wild(&mut b, sim, x, z);
+                }
                 continue;
             }
             let crop = Crop::of(c);
@@ -185,8 +188,10 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
                     let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.4;
                     if crop == Crop::Fern {
                         fronds(&mut b, q, tall * k.min(1.2), h(4) * TAU, if level == 0 { 6 } else { 4 }, k);
+                    } else if level == 0 && !flat {
+                        blades(&mut b, q, tall, 0.013, m, 7, h(4) * TAU);
                     } else {
-                        spikes(&mut b, q, tall, 0.055 * k * 1.3, m, [5, 4, 3][level], h(4) * TAU, if flat { 1.3 } else { 0.42 });
+                        spikes(&mut b, q, tall, 0.034 * k * 1.3, m, [5, 5, 3][level], h(4) * TAU, if flat { 1.3 } else { 0.42 });
                     }
                 }
                 Crop::Stubble => {
@@ -232,6 +237,73 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
         }
     }
     b.mesh()
+}
+
+/// Quanto è secco e quanto è nudo il prato in un punto: gli stessi conti di `floor_at` in `skin.wesl`, così il ciuffo è del
+/// colore dell'erba che ha sotto e sulla terra nuda non cresce.
+fn bare(g: Vec2) -> (f32, f32) {
+    let hash = |x: f32, y: f32| {
+        let (x, y) = ((x as i32 + 100_000) as u32, (y as i32 + 100_000) as u32);
+        let mut h = x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263);
+        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+        ((h ^ (h >> 16)) & 65_535) as f32 / 65_535.0
+    };
+    let noise = |p: Vec2| {
+        let i = p.floor();
+        let f = p - i;
+        let f = f * f * (3.0 - 2.0 * f);
+        let row = |y: f32| hash(i.x, i.y + y) * (1.0 - f.x) + hash(i.x + 1.0, i.y + y) * f.x;
+        row(0.0) * (1.0 - f.y) + row(1.0) * f.y
+    };
+    let rag = (noise(g * 1.9 + 9.0) - 0.5) * 0.17;
+    let wide = noise(g * 0.021 + 40.0) * 0.45 + noise(g * 0.083 + 3.0) * 0.33 + noise(g * 0.41 + 14.0) * 0.22;
+    (wide + rag, noise(g * 0.13 + 70.0) * 0.55 + noise(g * 0.52 + 8.0) * 0.45 + rag)
+}
+/// Erba bassa dove non è seminato niente: ciuffi sul prato, qualcuno ai bordi delle strade e tra le foglie.
+fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize) {
+    let often = match sim.soil.paint[x + z * PATCHES][0] {
+        mat::GRASS | 0 => 0.62,
+        mat::LITTER => 0.16,
+        mat::TRACK => 0.07,
+        _ => return,
+    };
+    for i in 0..2 {
+        let h = |s: u32| hash3(IVec3::new(x as i32, z as i32, 9 + i), s);
+        if h(1) > often {
+            continue;
+        }
+        let at = (vec2(x as f32 + h(2), z as f32 + h(3))) * GRAIN - HALF;
+        let (wide, some) = bare(at);
+        // sull'orlo di una chiazza di terra l'erba è più alta: è lì che nessuno la calpesta
+        if some > 0.64 {
+            continue;
+        }
+        let rim = (1.0 - (some - 0.58).abs() / 0.06).max(0.0);
+        let tall = 0.055 + 0.085 * h(4) * h(5) + 0.07 * rim * h(6);
+        let m = if wide > 0.54 { mat::HAY } else { mat::STALK };
+        blades(b, sim.soil.on(vec3(at.x, 0.0, at.y)), tall, 0.0065, m, 6 + (h(7) * 4.0) as usize, h(8) * TAU);
+    }
+}
+/// Fili sottili e curvi, a ventaglio.
+fn blades(b: &mut Buf, p: Vec3, tall: f32, half: f32, m: u8, n: usize, turn: f32) {
+    for k in 0..n {
+        let a = turn + k as f32 * 2.4;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        let (s, high) = (d.cross(Vec3::Y) * half, tall * (1.0 - 0.10 * (k % 4) as f32));
+        let up = (Vec3::Y * 1.5 + d * 0.3).normalize();
+        let foot = p + d * half * 2.0 * (k % 3) as f32 - Vec3::Y * 0.01;
+        let bend = foot + d * high * 0.22 + Vec3::Y * high * 0.62;
+        let v = [
+            put(b, foot - s, up, m, 0.0, 0.0),
+            put(b, foot + s, up, m, 0.0, 0.0),
+            put(b, bend - s * 0.8, up, m, 0.7, high * 0.6),
+            put(b, bend + s * 0.8, up, m, 0.7, high * 0.6),
+            put(b, foot + d * high * 0.62 + Vec3::Y * high, up, m, 1.0, high),
+        ];
+        face(b, [v[0], v[1], v[2]]);
+        face(b, [v[1], v[3], v[2]]);
+        face(b, [v[2], v[3], v[4]]);
+    }
 }
 
 /// Un vertice di pianta. La seconda materia non si vede: dice allo shader che qui passa il vento. Scura alla base, e più in alto è più il vento la muove.
