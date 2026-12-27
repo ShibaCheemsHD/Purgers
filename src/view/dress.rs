@@ -27,6 +27,9 @@ struct Raw {
     uv: Vec<[f32; 2]>,
     torn: Vec<[f32; 2]>,
     idx: Vec<[u32; 3]>,
+    /// I triangoli prima di dividerli, e da dove a dove stanno i loro pezzi in `idx`: finché ci sono tutti si disegna
+    /// quello intero.
+    whole: Vec<([u32; 3], usize, usize)>,
 }
 impl Raw {
     fn of(m: &Mesh) -> Raw {
@@ -44,6 +47,7 @@ impl Raw {
             uv: v2(Mesh::ATTRIBUTE_UV_0),
             torn: v2(Mesh::ATTRIBUTE_UV_1),
             idx: idx.as_chunks::<3>().0.to_vec(),
+            whole: vec![],
         }
     }
     fn mid(&self, t: &[u32; 3]) -> Vec3 {
@@ -51,7 +55,14 @@ impl Raw {
     }
     /// Taglia a metà il lato più lungo finché ogni triangolo non sta attorno al suo cubetto.
     fn split(&mut self) {
-        let mut todo = std::mem::take(&mut self.idx);
+        for whole in std::mem::take(&mut self.idx) {
+            let from = self.idx.len();
+            self.split_one(whole);
+            self.whole.push((whole, from, self.idx.len()));
+        }
+    }
+    fn split_one(&mut self, whole: [u32; 3]) {
+        let mut todo = vec![whole];
         while let Some(t) = todo.pop() {
             let p = t.map(|i| self.pos[i as usize]);
             let long = |k: usize| p[k].distance(p[(k + 1) % 3]);
@@ -164,6 +175,8 @@ pub struct Dress {
     levels: [(Raw, Vec<u32>); LESS + 1],
     /// I cubetti che hanno qualcosa addosso, e quelli accanto.
     worn: Vec<bool>,
+    /// I cubetti che lo stampo ha ma la struttura no: non reggevano, e sono stati tolti alla nascita (`flora.rs`).
+    never: Vec<u32>,
 }
 
 /// Le vesti fatte di recente: un paese usa pochi stampi, e tenerle tutte costerebbe memoria.
@@ -261,9 +274,22 @@ impl Dress {
             let c = IVec3::new(i3 % span.x, i3 / span.x % span.y, i3 / (span.x * span.y));
             worn[i] |= crate::sim::voxel::DIRS.iter().map(|d| c + *d).any(|c| c.cmpge(IVec3::ZERO).all() && c.cmplt(span).all() && old[at(c)]);
         }
-        Dress { kind: who.0, low, size: g.size, levels, worn }
+        let born = who.0.grid(who.1);
+        let never = (0..worn.len() as i32)
+            .filter(|i| {
+                let c = IVec3::new(i % span.x, i / span.x % span.y, i / (span.x * span.y));
+                form.cell(c) != 0 && born.form.as_ref().is_some_and(|(_, s)| born.get(c - *s) == 0)
+            })
+            .map(|i| i as u32)
+            .collect();
+        Dress { kind: who.0, low, size: g.size, levels, worn, never }
     }
 
+    /// Nella struttura intatta qui c'era un cubetto?
+    fn was(&self, form: &Form, c: IVec3) -> bool {
+        let s = form.span();
+        form.cell(c) != 0 && self.never.binary_search(&((c.x + s.x * (c.y + s.y * c.z)) as u32)).is_err()
+    }
     /// Quanto è rotto attorno a `p`: sotto zero la veste c'è ancora. Segue la stessa curva della superficie scavata,
     /// con un po' di sbriciolatura. `None` = qui attorno non c'è mai stato niente.
     fn gone(&self, g: &Grid, p: Vec3) -> Option<f32> {
@@ -274,7 +300,7 @@ impl Dress {
         for k in 0..8 {
             let o = IVec3::new(k & 1, k >> 1 & 1, k >> 2);
             let c = lo.as_ivec3() + o;
-            if form.cell(c) != 0 {
+            if self.was(form, c) {
                 let w = o.as_vec3() * f + (1.0 - o.as_vec3()) * (1.0 - f);
                 let w = w.x * w.y * w.z;
                 all += w;
@@ -283,6 +309,10 @@ impl Dress {
         }
         let crumb = (p.x * 13.1 + p.y * 7.3).sin() * (p.y * 11.7 - p.z * 9.1).sin() + 0.6 * (p.x * 29.0 - p.z * 31.0 + p.y * 23.0).sin();
         (all > 0.04).then(|| lost / all - 0.5 + crumb * 0.13)
+    }
+    /// `p` guarda una stanza? Lì la superficie di sempre è chiusa, e il tratto ci sta.
+    fn inside(&self, p: Vec3) -> bool {
+        self.kind.home().is_some_and(|(w, deep, ..)| p.x.abs() < w * 0.5 - 0.35 && p.z.abs() < deep * 0.5 - 0.35)
     }
     /// `p` stava dentro la materia? Allora è una rottura.
     fn deep(&self, form: &Form, p: Vec3) -> bool {
@@ -341,9 +371,9 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let n = t.iter().map(|i| r.nor[*i as usize]).sum::<Vec3>().normalize_or(Vec3::Y);
                 let (p, m) = (r.mid(t), id(r.col[t[0] as usize][0]));
                 let broken = d.deep(form, p);
-                if !d.hides(form, p, n, m) || !fresh && d.gone(g, p - n * g.size * 0.3).is_some_and(|x| x > -0.3) {
+                if !d.hides(form, p, n, m) || !fresh && !(53..=55).contains(&m) && d.gone(g, p - n * g.size * 0.3).is_some_and(|x| x > -0.3) {
                     let core = matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C) && broken;
-                    pick.add(&mut b, t, if core { CORE } else { 0 }, broken);
+                    pick.add(&mut b, t, if core { CORE } else { 0 }, broken || !fresh && !d.inside(p));
                 }
             }
             b.mesh()
@@ -354,10 +384,11 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let less = thin::thin(&m, g.size);
                 let mut last = Raw::of(&m);
                 std::array::from_fn(|k| {
-                    if k > 0 && let Some(m) = &less[k - 1] {
+                    // le stanze si vedono dalle finestre: da dieci metri basta la forma dei muri
+                    if k > 0 && let Some(m) = &less[k + 1] {
                         last = Raw::of(m);
                     }
-                    Some(Raw { pos: last.pos.clone(), nor: last.nor.clone(), col: last.col.clone(), uv: last.uv.clone(), torn: last.torn.clone(), idx: last.idx.clone() })
+                    Some(Raw { pos: last.pos.clone(), nor: last.nor.clone(), col: last.col.clone(), uv: last.uv.clone(), torn: last.torn.clone(), idx: last.idx.clone(), whole: vec![] })
                 })
             }
         });
@@ -367,11 +398,42 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
         let mut n = 0;
         (0..list.len()).map(|k| ask(k).then(|| (n, n += 1).0)).collect()
     };
-    let ring: Vec<IVec3> = (-1..=1).flat_map(|z| (-1..=1).flat_map(move |y| (-1..=1).map(move |x| IVec3::new(x, y, z)))).collect();
+    // quanto è vicina una rottura a ogni cubetto dello stampo: 2 = lo tocca, 1 = poco più in là
+    let mut hurt = vec![0u8; if fresh { 0 } else { (span.x * span.y * span.z) as usize }];
+    for k in 0..hurt.len() as i32 {
+        let c = IVec3::new(k % span.x, k / span.x % span.y, k / (span.x * span.y));
+        if !d.was(form, c) || g.get(c - *start) != 0 {
+            continue;
+        }
+        for o in 0..125 {
+            let o = IVec3::new(o % 5, o / 5 % 5, o / 25) - 2;
+            let q = c + o;
+            if q.cmpge(IVec3::ZERO).all() && q.cmplt(span).all() {
+                let h = &mut hurt[(q.x + span.x * (q.y + span.y * q.z)) as usize];
+                *h = (*h).max(if o.abs().max_element() < 2 { 2 } else { 1 });
+            }
+        }
+    }
     for level in 0..=LESS {
         let (r, hold) = &d.levels[level];
         let mut bufs: Vec<(Buf, Pick)> = out.iter().map(|_| (Buf::default(), Pick::new(r))).collect();
-        for (t, h) in r.idx.iter().zip(hold) {
+        let alive = |h: u32| {
+            let h = h as i32;
+            let c = IVec3::new(h % span.x, h / span.x % span.y, h / (span.x * span.y));
+            h as u32 != NOBODY && (fresh || hurt[h as usize] == 0) && g.get(c - *start) == form.cell(c)
+        };
+        let one = [([0; 3], 0, r.idx.len())];
+        let groups = if r.whole.is_empty() { &one[..] } else { &r.whole[..] };
+        let mut todo: Vec<(&[u32; 3], u32)> = Vec::with_capacity(r.idx.len());
+        for (t, from, to) in groups {
+            if !r.whole.is_empty() && to - from > 1 && hold[*from..*to].iter().all(|h| alive(*h)) {
+                todo.push((t, hold[*from]));
+            } else {
+                todo.extend(r.idx[*from..*to].iter().zip(hold[*from..*to].iter().copied()));
+            }
+        }
+        for (t, h) in &todo {
+            let t = *t;
             if *h == NOBODY {
                 continue;
             }
@@ -394,7 +456,7 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
             let (b, pick) = &mut bufs[s];
             // le foglie cadono intere, il resto si spezza dove passa la rottura
             let leaf = (53..=55).contains(&id(r.col[t[0] as usize][0]));
-            if !leaf && !fresh && ring.iter().any(|o| form.cell(whole + *o) != 0 && g.get(c + *o) == 0) {
+            if !leaf && !fresh && hurt[*h as usize] == 2 {
                 let tips = t.map(|i| {
                     let i = i as usize;
                     Tip { pos: r.pos[i], nor: r.nor[i], col: r.col[i], uv: r.uv[i], torn: r.torn[i] }
@@ -402,7 +464,7 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let blank = if now == 0 { 1.0 } else { -1.0 };
                 cut(b, tips, (level == 0) as u8, &|p| d.gone(g, p).unwrap_or(blank));
             } else if now != 0 {
-                pick.add(b, t, if now == form.cell(whole) { 0 } else { now }, false);
+                pick.add(b, t, if now == form.cell(whole) { 0 } else { now }, !leaf && !fresh && hurt[*h as usize] > 0);
             }
         }
         for (s, (mut b, _)) in bufs.into_iter().enumerate() {
@@ -442,6 +504,13 @@ mod tests {
             let t = std::time::Instant::now();
             let whole = size(&wear(&g, who, None));
             let first = t.elapsed();
+            for k in 0..kind.many() {
+                let g = kind.grid(k);
+                let v = wear(&g, suited(&g).unwrap(), None).remove(0);
+                let n: Vec<usize> = std::iter::once(&v.1).chain(v.2.iter()).map(|m| m.as_ref().map_or(0, real::weight) / 1000).collect();
+                let d = dress(&g, suited(&g).unwrap());
+                println!("VESTE {kind:?} {k}: livelli {n:?}, di cui veste {:?}", d.levels.each_ref().map(|l| l.0.idx.len() / 1000));
+            }
             let near = |v: &[(usize, Option<Mesh>, Less)], p: Vec3, r: f32| -> usize {
                 let d = dress(&kind.grid(0), who);
                 let _ = v;
