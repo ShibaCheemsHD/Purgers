@@ -250,6 +250,8 @@ pub struct RayHit {
     pub normal: Vec3,
 }
 
+/// Scatole con cui la fisica vede al massimo un pezzo sciolto.
+const BOXES: usize = 40;
 pub const DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 impl Grid {
@@ -1196,6 +1198,7 @@ impl Grid {
 
     /// Come `boxes`, ma ogni parallelepipedo si stringe attorno a ciò che contiene, e se il pezzo è troppo sottile per
     /// quella misura se ne usa una più fine. Un pezzo più largo di come si vede nasce dentro i vicini e schizza via.
+    /// Un pezzo tutto buchi ne vorrebbe centinaia: bastano le più grosse, prese un po' dappertutto.
     pub fn tight(&self, fine: i32) -> Vec<(Vec3, Vec3)> {
         let firm = |c: IVec3| matter::firm(self.get(c));
         let all = self.solid().filter(|&i| matter::firm(self.cells[i])).count();
@@ -1227,6 +1230,16 @@ impl Grid {
                     out.extend(fill.iter().filter(|f| f.0 > 0).map(|f| (f.1, f.2)));
                 }
                 self.merge(&mut out);
+                if out.len() > BOXES {
+                    out.sort_by_key(|(a, b)| -(*b - *a).element_product());
+                    // prima la più grossa di ognuna delle ventisette zone del pezzo, poi le altre: così non resta un lato scoperto
+                    let mut seen = [false; 27];
+                    out.sort_by_cached_key(|(a, b)| {
+                        let z = ((*a + *b) * 3 / (self.dims * 2)).min(IVec3::splat(2));
+                        std::mem::replace(&mut seen[(z.x + 3 * (z.y + 3 * z.z)) as usize], true)
+                    });
+                    out.truncate(BOXES);
+                }
                 let place = |(a, b): (IVec3, IVec3)| {
                     let (a, b) = (a.as_vec3() * self.size, b.as_vec3() * self.size);
                     (self.origin + (a + b) * 0.5, (b - a) * 0.5)

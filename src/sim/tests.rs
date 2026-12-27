@@ -4665,22 +4665,19 @@ fn chi_viene_colpito_si_rompe_a_modo_suo() {
     println!("VETRO su roccia: persi {}, pezzi di vetro {}", glass.0, glass.1);
 }
 
-/// Dodici alberi tagliati insieme in un bosco fitto: quanto costa un passo.
-#[test]
-fn dodici_alberi_insieme() {
+/// Dodici alberi tagliati insieme in un bosco fitto, uno ogni cinque passi. `heat` = quanto scalda lo scoppio che li taglia.
+fn bosco(seed: u32, heat: f32) -> (World, [f64; 3]) {
     use flora::Kind::*;
-    if let Ok(n) = std::env::var("SALTO") {
-        (0..n.parse().unwrap()).for_each(|_| _ = empty().add(Vec3::ZERO, 0.0, Oak.grid(1)));
-    }
     let mut w = empty();
     w.players[0].pos = vec3(40.0, 0.0, 40.0);
-    let spots: Vec<Vec3> = (0..36).map(|k| vec3((k % 6) as f32 * 3.6 - 9.0, -0.3, (k / 6) as f32 * -3.6)).collect();
+    let off = |k: u32, s: u32| voxel::hash3(IVec3::new(k as i32, seed as i32, 7), s) - 0.5;
+    let spot = |k: u32| vec3((k % 6) as f32 * 3.6 - 9.0 + off(k, 1), -0.3, (k / 6) as f32 * -3.6 + off(k, 2));
+    let spots: Vec<Vec3> = (0..36).map(spot).collect();
     for (k, p) in spots.iter().enumerate() {
-        w.add(*p, k as f32, [Beech, Oak, Fir][k % 3].grid(k as u32));
+        w.add(*p, k as f32 + seed as f32, [Beech, Oak, Fir][k % 3].grid(k as u32 + seed));
     }
     let ids: Vec<u32> = w.props.iter().map(|p| p.body.id).collect();
     let mut all = vec![];
-    let mut most = 0;
     for t in 0..900 {
         if t < 60 && t % 5 == 0 {
             let k = t / 5 * 3;
@@ -4688,7 +4685,7 @@ fn dodici_alberi_insieme() {
             for _ in 0..12 {
                 for s in [-0.4, 0.0, 0.4] {
                     if let Some(i) = w.props.iter().position(|p| p.body.id == ids[k]) {
-                        w.hit_prop(i, spots[k] + vec3(s, 0.9, 0.0), Vec3::NEG_Z, &BLAST, &mut out);
+                        w.hit_prop(i, spots[k] + vec3(s, 0.9, 0.0), Vec3::NEG_Z, &Shot { heat, ..BLAST }, &mut out);
                     }
                 }
             }
@@ -4697,18 +4694,60 @@ fn dodici_alberi_insieme() {
         let c = std::time::Instant::now();
         w.step(&[idle()]);
         all.push(c.elapsed().as_secs_f64() * 1e3);
-        most = most.max(w.chunks.len());
     }
     let mean = all.iter().sum::<f64>() / all.len() as f64;
     all.sort_by(f64::total_cmp);
-    println!("BOSCO dodici alberi: passo medio {mean:.2} ms, 99% sotto {:.1}, peggiore {:.1}, pezzi max {most}, fine {}", all[890], all[899], w.chunks.len());
-    for c in w.chunks.iter().filter(|c| w.phys.bodies[c.rb].linvel().length() > 0.4) {
-        println!("BOSCO si muove: {} cubetti a {:.1} m/s in {}", c.body.grid.count, w.phys.bodies[c.rb].linvel().length(), c.body.pose.translation);
+    (w, [mean, all[890], all[899]])
+}
+/// I pezzi svegli, cioè quelli che per la fisica si muovono ancora.
+fn restless(w: &World) -> Vec<String> {
+    let up = w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping());
+    let say = |c: &Chunk| format!("{} cubetti a {:.2} m/s in {:.1}", c.body.grid.count, c.vel.length(), c.body.pose.translation);
+    up.map(say).collect()
+}
+/// Nove boschi diversi: dopo quindici secondi tutto dorme, e gli altri alberi sono ancora in piedi.
+#[test]
+fn dodici_alberi_insieme() {
+    let nine: Vec<u32> = (0..9).collect();
+    for few in nine.chunks(3) {
+        std::thread::scope(|s| {
+            for &seed in few {
+                s.spawn(move || {
+                    let (w, ms) = bosco(seed, 0.0);
+                    let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
+                    let moving = restless(&w);
+                    println!("BOSCO {seed}: ms medio, 99%, peggiore {ms:.2?}, pezzi {}, in piedi {up}, svegli {moving:?}", w.chunks.len());
+                    assert!(moving.len() <= 3, "bosco {seed}: si muovono ancora {moving:?}");
+                    assert!(w.chunks.iter().all(|c| c.vel.length() < 1.0), "bosco {seed}: {moving:?}");
+                    assert!(up >= 18, "bosco {seed} viene giù come un domino: ne restano {up} su 24");
+                });
+            }
+        });
     }
-    let fast = w.chunks.iter().map(|c| w.phys.bodies[c.rb].linvel().length()).fold(0.0, f32::max);
-    assert!(fast < 1.5, "qualcosa si muove ancora a {fast}");
-    let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
-    assert!(up >= 18, "il bosco viene giù come un domino: ne restano {up} su 24");
+}
+/// Lo stesso bosco preso dal fuoco: gli alberi cadono uno dopo l'altro per un minuto. Alla fine tutto dorme, e nel frattempo
+/// nessun pezzo resta piantato nel terreno o ci saltella.
+#[test]
+fn bosco_che_brucia() {
+    std::thread::scope(|s| {
+        for seed in 0..3 {
+            s.spawn(move || {
+                let (mut w, _) = bosco(seed, BLAST.heat);
+                let (mut t, mut calm, mut worst) = (900, 0, 0.0f64);
+                while t < 9000 && calm < 120 {
+                    let c = std::time::Instant::now();
+                    (0..60).for_each(|_| w.step(&[idle()]));
+                    worst = worst.max(c.elapsed().as_secs_f64() * 1e3 / 60.0);
+                    t += 60;
+                    let fire = w.props.iter().any(|p| p.body.grid.burning());
+                    calm = if fire || restless(&w).len() > 3 { 0 } else { calm + 60 };
+                }
+                let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
+                println!("INCENDIO {seed}: finito dopo {} s, in piedi {up}, pezzi {}, secondo peggiore {worst:.1} ms a passo", t / 60, w.chunks.len());
+                assert!(calm >= 120, "bosco {seed}: si muovono ancora {:?}", restless(&w));
+            });
+        }
+    });
 }
 
 /// Nel campo le pulci passano senza stenderlo, il Raschiatoio lo falcia davanti a chi lo usa e basta.
