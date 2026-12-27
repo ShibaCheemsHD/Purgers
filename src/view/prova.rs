@@ -1254,7 +1254,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             // in un filmato ogni luogo dura `TOUR` fotogrammi, se no quattro lati fermi
-            const TOUR: u32 = 270;
+            const TOUR: u32 = 130;
             let on_film = film().is_some();
             let (k, t) = if on_film {
                 (f.saturating_sub(300) / TOUR, f.saturating_sub(300) % TOUR)
@@ -1273,8 +1273,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let to = v.sim.soil.on(front(yard.x + 2.0, yard.y));
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (to, to, false, Vec3::ZERO, turn);
                 (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
-                let n = v.sim.shift.as_ref().map_or(0, |s| s.camps.len());
-                v.sim.shift.as_mut().unwrap().camps = vec![true; n];
+                if !on_film {
+                    v.sim.shift.as_mut().unwrap().camps.fill(true);
+                }
             }
             let (high, far) = place.view();
             let a = if on_film { -0.75 + 1.35 * t as f32 / TOUR as f32 } else { t as f32 / TOUR as f32 * 1.57 + 0.5 };

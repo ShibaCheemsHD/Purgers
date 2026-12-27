@@ -65,7 +65,7 @@ impl Place {
             Aqueduct => (5.5, 27.0),
             Sawmill => (2.8, 20.0),
             Henge => (2.4, 19.0),
-            Hollow => (7.0, 22.0),
+            Hollow => (6.0, 15.0),
         }
     }
     pub fn name(self) -> &'static str {
@@ -830,7 +830,7 @@ fn crane() -> Grid {
             o = add(o, mat::BEAM, cap(p, vec3(0.0, 7.4, 0.0), vec3(2.9, 6.4, 0.0), 0.16, 0.16));
             o = add(o, mat::IRON, cap(p, vec3(0.0, 7.9, 0.0), vec3(5.5, 8.4, 0.0), 0.10, 0.10));
             o = add(o, mat::IRON, disc(p, vec3(5.6, 8.1, 0.0), Vec3::Z, 0.38, 0.26, 0.03));
-            o = add(o, mat::PAINT, cap(p, vec3(5.6, 8.0, 0.0), vec3(5.6, 4.4, 0.0), 0.12, 0.12));
+            o = add(o, mat::BEAM, cap(p, vec3(5.6, 8.0, 0.0), vec3(5.6, 4.4, 0.0), 0.12, 0.12));
             // il contrappeso
             o = add(o, mat::BEAM, cap(p, vec3(0.0, 7.5, 0.0), vec3(-2.6, 7.2, 0.0), 0.17, 0.17));
             o = add(o, mat::ASHLAR, bx(p, vec3(-2.7, 6.9, 0.0), vec3(0.50, 0.55, 0.50), 0.06));
@@ -860,7 +860,7 @@ fn trilith(seed: u32) -> Grid {
             let mark = both((lump(vec2(p.x * 1.2 + seed as f32 * 5.0, p.y * 1.2), 113) - 0.5).abs() * 0.8 - 0.045, 0.3 - p.z);
             let moss = worn(p, 0.8, 114 + seed) > if seed == 3 { 0.44 } else { 0.57 };
             let m = if moss && !(4.0..4.9).contains(&p.y) && d > -0.2 { mat::LEAF_B } else { mat::ROCK };
-            (if mark < 0.0 && p.y > 1.0 && p.y < 4.0 { mat::STONE } else { m }, d)
+            (if mark < 0.0 && p.y > 1.0 && p.y < 4.0 { mat::CONCRETE } else { m }, d)
         })
     })
 }
