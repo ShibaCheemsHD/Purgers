@@ -104,7 +104,7 @@ const TAKE: u32 = 60;
 /// Quali posti si filmano, bioma per bioma.
 const REEL: [[usize; 6]; 3] = [[0, 2, 5, 6, 8, 9], [1, 3, 2, 5, 7, 9], [1, 2, 4, 0, 6, 9]];
 /// I posti da guardare in un bioma: occhio e verso.
-fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
+pub(super) fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec3)> {
     use crate::sim::flora::Kind;
     use crate::sim::meadow::Crop;
     use crate::sim::scape::{Biome, along};

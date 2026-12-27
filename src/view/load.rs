@@ -67,7 +67,7 @@ impl Job {
     }
 }
 
-fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
+pub(super) fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
     let quit = || stop.load(Ordering::Relaxed);
     if quit() {
         return None;
