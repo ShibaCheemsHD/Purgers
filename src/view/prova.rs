@@ -965,6 +965,20 @@ const SAMPLE: [(Vec3, Vec3, f32); 10] = [
 fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::Mats>) {
     use crate::sim::{flora::Kind, voxel::mat};
     let real = crate::sim::model::real() > 0;
+    let worn = |k: Kind, s: u32| {
+        let mut g = k.grid(s);
+        if std::env::args().any(|a| a == "--rotti") {
+            let hits: &[(Vec3, f32)] = if k == Kind::Oak {
+                &[(vec3(0.1, 1.4, 0.35), 0.35), (vec3(1.6, 5.2, 1.5), 0.9)]
+            } else {
+                &[(vec3(-3.2, 4.6, 3.8), 1.1), (vec3(1.2, 1.4, 3.8), 0.8), (vec3(1.4, 7.4, 2.0), 1.2), (vec3(4.0, 2.6, 2.6), 0.9)]
+            };
+            for (p, r) in hits {
+                (0..10).for_each(|_| _ = g.carve(*p, *r, 40.0));
+            }
+        }
+        super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap()
+    };
     let mut put = |m: Mesh, at: Vec3, turn: f32, bare: bool| {
         println!("campione: {} triangoli", super::real::weight(&m));
         let t = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(turn));
@@ -976,14 +990,12 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
     let trees = [(vec3(0.0, 0.0, 0.0), 0.4), (vec3(9.0, 0.0, -14.0), 2.0), (vec3(-31.0, 0.0, -8.0), 1.0), (vec3(-6.0, 0.0, -17.0), 1.0)];
     for (s, (off, turn)) in (0..).zip(trees) {
         if real {
-            let (wood, green) = super::real::oak(s, 0);
-            put(wood, TREE + off, turn, false);
-            put(green, TREE + off, turn, true);
+            put(worn(Kind::Oak, s), TREE + off, turn, false);
         } else {
             put(super::mesh::build(&Kind::Oak.grid(s), false).unwrap(), TREE + off, turn, false);
         }
     }
-    let home = if real { super::real::house(super::real::Plan(8.6, 8.0, 2), 3, mat::PLASTER, 0) } else { super::mesh::build(&Kind::House(1).grid(0), false).unwrap() };
+    let home = if real { worn(Kind::House(1), 0) } else { super::mesh::build(&Kind::House(1).grid(0), false).unwrap() };
     put(home, HOME, 0.35, false);
 }
 /// Luce da banco: di taglio dall'alto a sinistra, un filo di freddo da destra, niente nebbia né grana.
@@ -1338,6 +1350,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
                 p.gloom = 0.0;
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                // `--nemici`: a otto distanze, per vedere se si staccano da quello che hanno dietro
+                if std::env::args().any(|a| a == "--nemici") {
+                    for (k, far) in [9.0f32, 14.0, 20.0, 28.0, 38.0, 50.0, 70.0, 95.0].into_iter().enumerate() {
+                        for (n, x) in [-0.42f32, -0.24, -0.08, 0.10, 0.26].into_iter().enumerate() {
+                            let x = x + (k as f32 * 0.618).fract() * 0.14 - 0.07;
+                            let q = v.sim.soil.on(eye + flat * far + flat.cross(Vec3::Y) * x * far);
+                            if (k * 5 + n) % 3 == 0 {
+                                v.sim.spawn_flayed(q, 0.6, Mode::Dummy);
+                            } else {
+                                v.sim.spawn_flea(q, 0.6, Mode::Dummy);
+                            }
+                        }
+                    }
+                }
             }
         }
         "luoghi" => {

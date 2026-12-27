@@ -8,8 +8,8 @@
 //! e l'andatura zoppa nasce da lì, non da un'animazione.
 use super::gait::{self, Ache, Step, dice, drift};
 use super::mind::{Mind, Mood, Order};
-use super::skinned;
 use super::model::{self, add, blend, both, bx, cap, disc, ell, groove, horn};
+use super::skinned;
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, Ev, Group, Out, Rng, Shot, Snd, WallProbe, Way};
 use super::{Mode, wrap};
@@ -56,13 +56,7 @@ fn limb(k: usize) -> Limb {
         _ => (vec3(0.28, 0.0, 0.42), vec3(0.78, 0.0, 0.86), 0.40, 0.90),
     };
     let flip = vec3(s, 1.0, 1.0) * SIZE;
-    Limb {
-        hip: hip * flip,
-        rest: rest * flip,
-        up: up * SIZE,
-        low: low * SIZE,
-        beat: ((k / 2 + k % 2) % 2) as f32 * 0.5,
-    }
+    Limb { hip: hip * flip, rest: rest * flip, up: up * SIZE, low: low * SIZE, beat: ((k / 2 + k % 2) % 2) as f32 * 0.5 }
 }
 fn side(k: usize) -> f32 {
     if k % 2 == 0 { -1.0 } else { 1.0 }
@@ -185,10 +179,8 @@ pub(super) fn body(p: Vec3) -> (u8, f32) {
         out = add(out, mat::BONE, cap(q, c.with_x(0.02), c + vec3(0.105, -0.022, 0.030), 0.020, 0.012));
     }
     // due punte minori per spalla
-    for (a, c, r) in [
-        (vec3(0.33, 0.20, -0.34), vec3(0.52, 0.40, -0.24), 0.038),
-        (vec3(0.38, 0.15, -0.16), vec3(0.58, 0.27, -0.02), 0.032),
-    ] {
+    for (a, c, r) in [(vec3(0.33, 0.20, -0.34), vec3(0.52, 0.40, -0.24), 0.038), (vec3(0.38, 0.15, -0.16), vec3(0.58, 0.27, -0.02), 0.032)]
+    {
         out = add(out, mat::BONE, horn(q, a, a.lerp(c, 0.5) + Vec3::Y * 0.05, c, r));
     }
     out
@@ -287,43 +279,44 @@ fn spike(p: Vec3, l: f32) -> (u8, f32) {
 /// Le sei forme diverse; destra e sinistra sono la stessa, girata.
 fn shapes() -> &'static [Grid; 6] {
     static MODEL: OnceLock<[Grid; 6]> = OnceLock::new();
-    MODEL.get_or_init(|| {
-        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 6] = [
-            (vec3(-0.64, -0.32, -0.80), vec3(0.64, 0.64, 0.76), body),
-            (vec3(-0.36, -0.20, -0.60), vec3(0.36, 0.20, 0.12), jaw),
-            (vec3(-0.16, -0.84, -0.16), vec3(0.24, 0.16, 0.16), |p| upper(p, limb(0).up / SIZE, 0.105)),
-            (vec3(-0.16, -0.64, -0.16), vec3(0.20, 0.12, 0.16), |p| upper(p, limb(2).up / SIZE, 0.082)),
-            (vec3(-0.12, -1.28, -0.12), vec3(0.36, 0.12, 0.12), |p| blade(p, limb(0).low / SIZE)),
-            (vec3(-0.12, -0.96, -0.12), vec3(0.20, 0.12, 0.12), |p| spike(p, limb(2).low / SIZE)),
-        ];
-        let real: [fn(Vec3) -> (u8, f32); 6] = [
-            skinned::body,
-            skinned::jaw,
-            |p| skinned::upper(p, limb(0).up / SIZE, 0.105),
-            |p| skinned::upper(p, limb(2).up / SIZE, 0.082),
-            |p| skinned::blade(p, limb(0).low / SIZE),
-            |p| skinned::spike(p, limb(2).low / SIZE),
-        ];
-        // le forme anatomiche hanno solchi e denti sottili: stessi cubetti, il doppio dei punti
-        let (jobs, fine) = if model::real() > 0 {
-            (std::array::from_fn(|k| (jobs[k].0, jobs[k].1, real[k])), 4)
-        } else {
-            (jobs, super::voxel::RES)
-        };
-        std::thread::scope(|s| {
-            jobs.map(|(lo, hi, f)| {
-                s.spawn(move || {
-                    Grid::sculpt_fine(lo * SIZE, hi * SIZE, VOX, fine, |p| {
+    MODEL.get_or_init(|| molds(model::real() > 0))
+}
+fn molds(real_look: bool) -> [Grid; 6] {
+    let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 6] = [
+        (vec3(-0.64, -0.32, -0.80), vec3(0.64, 0.64, 0.76), body),
+        (vec3(-0.36, -0.20, -0.60), vec3(0.36, 0.20, 0.12), jaw),
+        (vec3(-0.16, -0.84, -0.16), vec3(0.24, 0.16, 0.16), |p| upper(p, limb(0).up / SIZE, 0.105)),
+        (vec3(-0.16, -0.64, -0.16), vec3(0.20, 0.12, 0.16), |p| upper(p, limb(2).up / SIZE, 0.082)),
+        (vec3(-0.12, -1.28, -0.12), vec3(0.36, 0.12, 0.12), |p| blade(p, limb(0).low / SIZE)),
+        (vec3(-0.12, -0.96, -0.12), vec3(0.20, 0.12, 0.12), |p| spike(p, limb(2).low / SIZE)),
+    ];
+    let real: [fn(Vec3) -> (u8, f32); 6] = [
+        skinned::body,
+        skinned::jaw,
+        |p| skinned::upper(p, limb(0).up / SIZE, 0.105),
+        |p| skinned::upper(p, limb(2).up / SIZE, 0.082),
+        |p| skinned::blade(p, limb(0).low / SIZE),
+        |p| skinned::spike(p, limb(2).low / SIZE),
+    ];
+    // le forme anatomiche hanno solchi e denti sottili: stessi cubetti, il doppio dei punti
+    std::thread::scope(|s| {
+        std::array::from_fn::<_, 6, _>(|k| {
+            let ((lo, hi, plain), fine) = (jobs[k], real[k]);
+            s.spawn(move || {
+                let make = |f: fn(Vec3) -> (u8, f32), res| {
+                    Grid::sculpt_fine(lo * SIZE, hi * SIZE, VOX, res, |p| {
                         let (m, d) = f(p / SIZE);
                         (m, d * SIZE)
                     })
-                })
+                };
+                let old = make(plain, super::voxel::RES);
+                if real_look { make(fine, 4).weighing(&old) } else { old }
             })
-            .map(|j| {
-                let mut g = j.join().unwrap();
-                g.tidy();
-                g
-            })
+        })
+        .map(|j| {
+            let mut g = j.join().unwrap();
+            g.tidy();
+            g
         })
     })
 }
@@ -624,9 +617,7 @@ impl Flayed {
     }
     /// Fermo e tranquillo.
     fn calm(&self) -> bool {
-        matches!(self.act, Act::Idle | Act::Run)
-            && matches!(self.mind.mood, Mood::Calm | Mood::Alert)
-            && flat(self.vel).length() < 0.4
+        matches!(self.act, Act::Idle | Act::Run) && matches!(self.mind.mood, Mood::Calm | Mood::Alert) && flat(self.vel).length() < 0.4
     }
     /// Ogni tanto, tranquillo, si affila le lame una contro l'altra: 0..1 mentre lo fa.
     fn whet(&self) -> f32 {
@@ -750,10 +741,7 @@ impl Flayed {
 
     /// Perde l'attacco che stava preparando e si piega per un attimo.
     fn reel(&mut self, secs: f32, why: &str, out: &mut Out) {
-        if !matches!(
-            self.act,
-            Act::Run | Act::Alarm | Act::Coil | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle
-        ) {
+        if !matches!(self.act, Act::Run | Act::Alarm | Act::Coil | Act::Raise(_) | Act::Stab { .. } | Act::Rise | Act::Idle) {
             return;
         }
         (self.poise, self.since_reel) = (0.0, 0.0);
@@ -853,9 +841,7 @@ impl Flayed {
         // chi resta senza attacco segue
         for k in 0..6 {
             let hip = limb(k).hip;
-            let hold = |g: &Grid| {
-                g.around(hip, 0.15 * SIZE).filter(|&i| g.center(g.cell_of(i)).distance(hip) < 0.15 * SIZE).count()
-            };
+            let hold = |g: &Grid| g.around(hip, 0.15 * SIZE).filter(|&i| g.center(g.cell_of(i)).distance(hip) < 0.15 * SIZE).count();
             let held = |s: &Self| s.bits[0].as_ref().map_or(0, |b| hold(&b.body.grid));
             let torn = hurt && held(self) * 100 < hold(shape(Bit::Body)) * 35;
             if self.bits[Bit::Up(k).id()].is_none() || torn {
@@ -966,10 +952,7 @@ impl Flayed {
         let hip = |f: &Flayed, k: usize| f.bits[Bit::Up(k).id()].as_ref().map(|p| p.body.pose.translation);
         let leg = match bit {
             Bit::Up(k) | Bit::Low(k) if hip(self, k).is_some() => Some(k),
-            _ => (0..6)
-                .filter_map(|k| hip(self, k).map(|h| (h.distance(at), k)))
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|x| x.1),
+            _ => (0..6).filter_map(|k| hip(self, k).map(|h| (h.distance(at), k))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1),
         };
         self.pool -= 0.16;
         let Some(p) = leg.and_then(|k| self.bits[Bit::Up(k).id()].as_mut()) else {
@@ -1126,8 +1109,7 @@ impl Flayed {
         let pose = body.pose;
         let (g, along) = (&mut body.grid, vec3(rng.s() * 0.35, 0.0, 1.0).normalize());
         let mid = g.centroid();
-        let cut: Vec<usize> =
-            g.solid().filter(|&i| (g.center(g.cell_of(i)) - mid).dot(along).abs() < VOX * 0.95).collect();
+        let cut: Vec<usize> = g.solid().filter(|&i| (g.center(g.cell_of(i)) - mid).dot(along).abs() < VOX * 0.95).collect();
         let cells = cut.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.cells[i])).collect();
         cut.into_iter().for_each(|i| _ = g.remove(i));
         let parts: Vec<Vec<usize>> = g.components().into_iter().filter(|c| c.len() > 60).collect();
@@ -1270,8 +1252,7 @@ impl Flayed {
         // ogni osso in meno costa, e il primo spezzato lo fa già zoppicare; ma non arriva mai a zero
         let lame = (0..6).filter(|k| self.leg(*k) < 0.8).count().min(2) as i32;
         let top = order.map_or(PACE + self.haste, |o| o.pace);
-        let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame))
-            * if self.burning { 1.25 } else { 1.0 };
+        let mut pace = (0.55 * (top / PACE).min(1.0) + top * legs.powf(1.4) * 0.76f32.powi(lame)) * if self.burning { 1.25 } else { 1.0 };
         let mut turn = 3.2 + 3.0 * legs;
         let mut grip = 7.0;
         let mut gape = 0.28 + 0.10 * (time * 9.0).sin() * (self.mode == Mode::Fight) as i32 as f32;
@@ -1659,8 +1640,7 @@ impl Flayed {
                 }
                 Act::Stab { blade: b, .. } if is_blade(k) && (b == 0.0 || b == s) && self.t < BITE + 0.06 => {
                     let far = self.pos
-                        + (self.forward() * (1.62 + 0.08 * d(0))
-                            + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1)))
+                        + (self.forward() * (1.62 + 0.08 * d(0)) + Quat::from_rotation_y(self.yaw) * Vec3::X * (s * 0.16 + 0.10 * d(1)))
                             * SIZE;
                     Some((vec3(far.x, walls.ground(far) + 0.02, far.z), 42.0))
                 }
@@ -1671,21 +1651,15 @@ impl Flayed {
                 }
                 // a ogni salto le zampe si raccolgono in un altro modo
                 Act::Leap { .. } => {
-                    let p = loose
-                        + if is_blade(k) {
-                            vec3(s * 0.42, 0.18, -1.45) * SIZE
-                        } else {
-                            l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE
-                        };
+                    let p =
+                        loose + if is_blade(k) { vec3(s * 0.42, 0.18, -1.45) * SIZE } else { l.rest + vec3(-s * 0.25, -0.38, 0.45) * SIZE };
                     Some((root.transform_point(p), 14.0))
                 }
                 Act::Toss(_) | Act::Flipped => {
                     // ognuna annaspa col suo ritmo; quella ferita si muove poco
                     let w = time * (16.0 + 5.0 * d(3)) + f * 1.9;
                     let p = l.rest
-                        + (1.0 - 0.6 * pain)
-                            * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22)
-                            * SIZE;
+                        + (1.0 - 0.6 * pain) * vec3(w.sin() * 0.16, (w * (1.3 + 0.3 * d(1))).cos() * 0.22 - 0.55, w.cos() * 0.22) * SIZE;
                     Some((root.transform_point(p), 18.0))
                 }
                 Act::Fall(_) => {
@@ -1715,8 +1689,7 @@ impl Flayed {
             // fuori turno si alza solo se ne restano abbastanza a terra
             let off = if lifted < 4 { away } else { away.min(0.9) };
             let air = foot.step.run(&gait::Cue { id, limb: k, turn, rate, off, pain }, dt);
-            let stray =
-                Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
+            let stray = Quat::from_rotation_y(self.yaw) * vec3(foot.step.stray.x, 0.0, foot.step.stray.y) * 0.085 * SIZE;
             if let Some(u) = air {
                 if !foot.up {
                     foot.up = true;
@@ -1785,3 +1758,13 @@ const REEL: f32 = 1.6;
 /// Quanta vita costa ogni cubetto perso, dal corpo e dalle zampe.
 const WEAR_BODY: f32 = 0.0011;
 const WEAR_LIMB: f32 = 0.0004;
+
+/// Il disegno nuovo non tocca il gioco: ogni cubetto di prima c'è ancora, della stessa materia.
+#[cfg(test)]
+#[test]
+fn il_disegno_nuovo_pesa_come_il_vecchio() {
+    for (old, new) in molds(false).iter().zip(&molds(true)) {
+        assert!((0..old.cells.len()).all(|i| old.cells[i] == 0 || old.cells[i] == new.cells[i]));
+        assert!(new.count < old.count * 5 / 4, "{} contro {}", new.count, old.count);
+    }
+}

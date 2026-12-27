@@ -129,7 +129,8 @@ fn vertex(packed: Vertex) -> Out {
     if (nib.pen.w > 0.0 || bold > 1.0) { wide = max(wide * 1.27, least); }
     else if (nib.ink.w > 1.0) { wide = max(wide, least * 0.55); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
-    if (abs(v.color.b * 255.0 - 200.0) < 0.5) { wide = 0.0; }
+    // e sull'orlo di un buco la veste è un foglio aperto: il rovescio sarebbe una scheggia nera (`dress.rs`)
+    if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { return Out(vec4<f32>(at.xy, -abs(at.w), at.w), away); }
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;

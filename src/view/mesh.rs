@@ -1243,6 +1243,15 @@ impl Buf {
         self.uv.push(w);
         self.torn.push([torn, pack(n, THICK)]);
     }
+    /// Un vertice copiato com'è da un'altra superficie.
+    pub fn raw(&mut self, p: Vec3, n: Vec3, col: [f32; 4], uv: [f32; 2], torn: [f32; 2]) -> u32 {
+        self.pos.push(p.to_array());
+        self.nor.push(n.to_array());
+        self.col.push(col);
+        self.uv.push(uv);
+        self.torn.push(torn);
+        self.pos.len() as u32 - 1
+    }
     /// Un vertice con i materiali già scritti, preso da un'altra superficie.
     pub fn like(&mut self, p: Vec3, n: Vec3, col: [f32; 4]) {
         self.pos.push(p.to_array());
@@ -1281,6 +1290,8 @@ pub struct Shape {
     busy: Vec<(usize, u32, Task<Vec<Fresh>>)>,
     /// Quando.
     time: f32,
+    /// Disegnato in un pezzo solo, con la sua veste (`dress.rs`): alla prima rottura si divide in blocchi.
+    joined: bool,
 }
 impl Shape {
     pub fn home(&self) -> Vec3 {
@@ -1316,6 +1327,7 @@ pub fn refresh<'a>(
     let mut out = vec![];
     let mut copies = vec![];
     let mut jobs = vec![];
+    let mut suits = vec![];
     for b in bodies {
         let g = &b.grid;
         let still = |o: &Shape| {
@@ -1333,6 +1345,7 @@ pub fn refresh<'a>(
             turn: vec![],
             busy: vec![],
             time,
+            joined: false,
         });
         if fresh {
             // chi cambia taglia riparte da qui: senza, sembrerebbe nuovo a ogni fotogramma. I blocchi in più spariscono
@@ -1371,11 +1384,11 @@ pub fn refresh<'a>(
             (o.grid, o.time) = (Arc::new(g.clone()), time);
         }
         let kinds = if panes { 2 } else { 1 };
-        let b_id = b.id;
         // i gemelli intatti condividono la superficie: un branco intero costa come uno solo
         let twin = g.twin().filter(|_| fresh);
         if twin.is_some_and(|t| !known.insert(t)) {
             o.wait.fill(false);
+            o.joined = super::dress::suited(g).is_some();
             copies.extend((0..list.len()).map(|k| Fresh {
                 id: b.id,
                 block: k,
@@ -1387,11 +1400,23 @@ pub fn refresh<'a>(
             }));
             continue;
         }
-        if let Some([m, a, b, c, d, e]) = Some(g).filter(|_| fresh && twin.is_some()).and_then(super::real::known) {
-            // il campione realista: tutta la struttura sta nel primo blocco
-            o.wait.fill(false);
-            let less = [a, b, c, d, e].map(|m| Some(pressed(m)));
-            out.push(Fresh { id: b_id, block: 0, glass: false, mesh: Some(pressed(m)), less, twin, copy: false });
+        if let Some(who) = super::dress::suited(g) {
+            let id = b.id;
+            let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
+                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false }).collect()
+            };
+            if fresh {
+                o.wait.fill(false);
+                o.joined = twin.is_some();
+                suits.push((g, who, new, twin));
+            } else if o.busy.is_empty() && o.wait.contains(&true) {
+                // uno alla volta: chi arriva tardi coprirebbe un risultato più nuovo
+                let ask = if std::mem::take(&mut o.joined) { vec![true; list.len()] } else { o.wait.clone() };
+                let g = o.grid.clone();
+                let task = async move { new(super::dress::wear(&g, who, Some(&ask)), None) };
+                o.busy.push((0, o.turn[0], AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task)));
+                o.wait.fill(false);
+            }
             continue;
         }
         for (k, (lo, hi)) in list.into_iter().enumerate() {
@@ -1421,6 +1446,16 @@ pub fn refresh<'a>(
             o.turn[k] += 1;
         }
     }
+    out.extend(
+        pool.scope(|s| {
+            for (g, who, new, twin) in suits {
+                let all = vec![true; blocks(g).len()];
+                s.spawn(async move { new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin) });
+            }
+        })
+        .into_iter()
+        .flatten(),
+    );
     out.extend(pool.scope(|s| {
         for (g, make, glass) in jobs {
             s.spawn(async move { make(g, glass) });

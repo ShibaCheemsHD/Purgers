@@ -6,6 +6,7 @@ mod burst;
 mod chart;
 mod crowd;
 mod day;
+mod dress;
 mod dent;
 mod flow;
 mod forge;

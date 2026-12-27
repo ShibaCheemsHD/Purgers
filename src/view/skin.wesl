@@ -428,7 +428,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let near = 1.0 - smoothstep(7.0, 16.0, distance(in.world_position.xyz, view.world_position));
     // sopra uno è una ferita: due sul taglio, e scende allontanandosi (vedi `exact` in mesh.rs)
     let cut = clamp(in.uv_b.x - 1.0, 0.0, 1.0);
-    let torn = select(in.uv_b.x, smoothstep(0.55, 0.95, cut), in.uv_b.x > 1.0);
+    let torn = select(max(in.uv_b.x, 0.0), smoothstep(0.55, 0.95, cut), in.uv_b.x > 1.0);
     var crack: Tex;
     if (torn > 0.02) { crack = sample(p * 2.1 + 0.37, dx * 2.1, dy * 2.1, w, 2); }
 
@@ -986,7 +986,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far));
             // da lontano il corpo è una tinta sola e accesa: luci e ombre dentro pochi punti lo mimetizzerebbero
             let day = smoothstep(0.05, 0.45, lum(fog.base_color.rgb));
-            c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), select(0.85, 0.30, mood.shade.w > 1.5) * smoothstep(14.0, 45.0, far));
+            if (mood.shade.w > 1.5) {
+                // coi colori naturali la carne è scura quanto un tronco: da lontano diventa carne viva, che in un bosco, in
+                // un campo o fra le case non c'è. Un po' d'ombra resta, o sarebbe una macchia piatta
+                let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.55, 1.5);
+                c = mix(c, vec3<f32>(0.60, 0.055, 0.035) * mix(0.30, 1.0, day) * form, 0.80 * smoothstep(4.0, 26.0, far));
+                // e un orlo di luce bagnata, che la stacca anche da vicino
+                let rim = 1.0 - max(dot(normalize(in.world_normal), normalize(-off)), 0.0);
+                c += vec3<f32>(1.0, 0.52, 0.34) * mix(0.10, 0.34, day) * pow(rim, 3.0) * (1.0 - smoothstep(30.0, 60.0, far)) * (1.0 - min(wound, 1.0));
+            } else {
+                c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), 0.85 * smoothstep(14.0, 45.0, far));
+            }
         }
         let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
         // fasce via via più larghe: a trecento metri una ogni sei metri sarebbe una riga per punto
