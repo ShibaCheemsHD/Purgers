@@ -57,7 +57,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let halo = smoothstep(0.02 - e, 0.02 + e, body);
     // davanti agli occhi di chi ci passa attraverso si apre
     let near = smoothstep(1.0, 7.0, away);
-    var c = mix(vec3<f32>(0.050, 0.012, 0.034), vec3<f32>(0.006, 0.003, 0.007), dark);
+    var c = mix(vec3<f32>(0.016, 0.005, 0.013), vec3<f32>(0.006, 0.003, 0.007), dark);
     let look = eyes(q + vec2<f32>(0.0, -0.6)) * dark;
     c = mix(c, vec3<f32>(5.0, 1.1, 0.35), look);
     return vec4<f32>(c, max(halo * 0.55, dark * 0.97) * near * seen);
