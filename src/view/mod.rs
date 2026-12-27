@@ -7,6 +7,7 @@ mod crowd;
 mod day;
 mod dent;
 mod flow;
+mod fly;
 mod forge;
 mod furnish;
 mod fx;
@@ -195,11 +196,17 @@ pub struct Look {
     hush: bool,
     cmd: Input,
     fov_kick: f32,
+    /// Quanto e come sta volando.
+    pub soar: fly::Soar,
 }
 impl Look {
     /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
     pub fn view(&self) -> Transform {
         self.fixed.map_or(self.cam, |f| f.0)
+    }
+    /// In volo ciò che passa tra gli occhi e l'angelo sparisce: a quella velocità coprirebbe la strada.
+    pub fn veil(&self, at: Vec3) -> f32 {
+        1.0 - self.soar.k * (1.0 - motion::span(at.distance(self.view().translation), 2.5, 5.5))
     }
     pub fn kick(&mut self, up: f32, shake: f32) {
         self.recoil += up;
@@ -298,6 +305,7 @@ impl Plugin for ViewPlugin {
             hush: false,
             cmd: Input::default(),
             fov_kick: 0.0,
+            soar: default(),
         })
         .add_systems(
             Startup,
@@ -332,7 +340,7 @@ impl Plugin for ViewPlugin {
                 sync,
                 dent::update,
                 (rite::update, nest::floor, meadow::grow, gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, tools::trail).chain(),
+                (angel::animate, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, hand::show, spring::show, burst::weave).chain(),
                 style::outline,
                 sound::play,
@@ -496,6 +504,7 @@ fn controls(
         aim: right && !blade,
         heavy: right && blade,
         fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
+        wings: keys.pressed(opts.key(Do::Wing)),
         right: held,
         ..default()
     };
@@ -627,13 +636,21 @@ fn camera(
     let eye = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.62;
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
-    let shoulder = eye + rot * vec3(0.98, 0.24, 0.0) * (1.0 - t);
+    let yaw = look.yaw;
+    look.soar.run(&view.sim, p, yaw, dt);
+    // in volo si sta più indietro, più in alto e in mezzo: si guarda la strada, non la spalla
+    let soar = look.soar.k * look.soar.k * (3.0 - 2.0 * look.soar.k);
+    let gap = look.soar.tight * soar;
+    let high = 0.24 + soar * (1.05 - 1.40 * look.soar.tight);
+    let shoulder = eye + rot * vec3(0.98 * (1.0 - soar), high, 0.0) * (1.0 - t);
     let back = rot * Vec3::Z;
-    let mut dist = 2.9 * (1.0 - t);
+    let mut dist = (2.9 + (1.3 + 0.9 * look.soar.rush) * soar - 1.6 * gap) * (1.0 - t);
     let big = view.sim.chunks.iter().map(|c| &c.body).filter(|b| b.grid.count > 400);
     // cespugli e chiome non spingono avanti la camera: ci si guarda attraverso
-    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft).map(|p| &p.body);
-    for w in walls.chain(big) {
+    // passando in un varco a tutta velocità i bordi la farebbero sobbalzare avanti e indietro
+    let flying = p.fly.is_some();
+    let walls = view.sim.props.along(shoulder, back, dist + 0.25).map(|p| p.1).filter(|p| !p.soft && !flying).map(|p| &p.body);
+    for w in walls.chain(big.filter(|_| !flying)) {
         if let Some(h) = raycast_world(&w.grid, &w.pose, shoulder, back, dist + 0.25) {
             dist = dist.min((h.t - 0.25).max(0.2));
         }
@@ -674,12 +691,14 @@ fn camera(
         ((c * 1.3).cos() + (c * 2.1).sin()) * 0.013 * s,
         (c * 0.9).sin() * 0.022 * s,
     );
-    *cam.0 = look.cam.with_rotation(rot * shake);
+    // in curva l'orizzonte si inclina appena
+    let roll = Quat::from_rotation_z(-look.soar.bank * 0.07 * soar * opts.shake().min(1.0));
+    *cam.0 = look.cam.with_rotation(rot * roll * shake);
     // chi guarda incassa col corpo, ma il raggio di mira resta fermo
     cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
         let calm = matches!(flow.stage, Stage::Menu);
-        q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + look.fov_kick * 0.6 * opts.shake() };
+        q.fov = if calm { 0.98 } else { opts.fov() * (1.0 - 0.28 * t) + (look.fov_kick * 0.6 + 0.20 * look.soar.rush * soar) * opts.shake() };
         if let Some((t, fov)) = look.fixed {
             *cam.0 = t;
             q.fov = fov;

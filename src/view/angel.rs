@@ -271,10 +271,13 @@ pub fn animate(
     let sim: &Sim = &view.sim;
     // a terra ci si guarda da fuori
     let first = look.aim_t > 0.72 && view.sim.players.first().is_none_or(|p| p.limp.is_none());
+    let (yaw, lie) = (look.yaw + look.soar.off, look.soar.lie());
     for (a, mut t, mut v) in &mut bits.p5() {
         let Some(p) = sim.players.get(a.0) else { continue };
         t.translation = p.prev.lerp(p.pos, view.alpha);
-        t.rotation = Quat::from_rotation_y(look.yaw);
+        t.rotation = Quat::from_rotation_y(yaw);
+        // in volo il corpo si stende tutto insieme
+        *t = *t * lie;
         // da morto resta il corpo, finché non arriva il ricambio
         *v = if first || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
@@ -283,11 +286,14 @@ pub fn animate(
     let now = time.elapsed_secs();
     let at = p.prev.lerp(p.pos, view.alpha);
     let soil = |q: Vec3| sim.soil.at(q);
-    let cue = Cue { dt: time.delta_secs(), now, yaw: look.yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil };
+    let cue = Cue { dt: time.delta_secs(), now, yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil, soar: look.soar };
     let pose = gait.pose(&cue);
     let (kick, spread, clap, beat, face) = (pose.kick, pose.spread, pose.clap, pose.beat, pose.face);
     let moves = &pose.moves;
-    let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(look.yaw));
+    let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)) * lie;
+    // disteso, la testa si rialza a guardare la strada: tutto il collo che ha, non di più
+    let chin = Quat::IDENTITY.slerp(lie.rotation.inverse() * Quat::from_rotation_y(-look.soar.off), 0.82);
+    let soar = look.soar.k;
     let gun = root * pose.gun;
     look.muzzle = Some(gun.transform_point(tools::tip(pose.shown)));
     look.sink = pose.sink;
@@ -343,7 +349,7 @@ pub fn animate(
                 // il corpo sotto ondeggia, lei resta in piano
                 t.translation += float + Vec3::Z * kick * 0.03;
                 let g = glance(now * 0.7 + 40.0) * 0.22 * (1.0 - moves.look) + pose.gaze;
-                pose.chest.rotation.inverse() * Quat::from_euler(EulerRot::YXZ, g.x, look.pitch * 0.85 + 0.05 + g.y, 0.0)
+                pose.chest.rotation.inverse() * chin * Quat::from_euler(EulerRot::YXZ, g.x, look.pitch * 0.85 + 0.05 + g.y, 0.0)
             }
             Limb::Halo => {
                 t.translation += float;
@@ -400,11 +406,14 @@ pub fn animate(
             Limb::Censer => Quat::from_euler(EulerRot::ZXY, pose.censer.y, pose.censer.x, -face),
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
+                // aperte per portare un corpo di ferro devono essere più grandi di quelle che tiene chiuse
+                t.scale = Vec3::splat(1.0 + 0.70 * soar);
                 // il busto si gira, le ali lo seguono solo in parte: da dietro restano pari
                 Quat::from_rotation_y(-face * 0.75)
                     * Quat::from_euler(
                         EulerRot::YXZ,
-                        -side * (0.95 - spread * 0.88),
+                        // a tutta velocità le punte vanno indietro
+                        -side * (0.95 - spread * 0.88 + 0.30 * soar * look.soar.rush),
                         0.10 + clap * 0.18,
                         side * (0.12 + spread * 0.26 - clap * 0.75 + side * pose.sway * 0.02),
                     )

@@ -174,6 +174,8 @@ pub struct Memory {
     /// L'ultima volta che gli angeli hanno cantato un elemento.
     sung: f32,
     halo: bool,
+    /// L'ultimo battito d'ala sentito.
+    stroke: u32,
     fire: (f32, Vec3),
     hiss: f32,
     /// Quanto sta grattando la lama, dove, e quanto è grosso il rotolo.
@@ -240,6 +242,16 @@ pub fn play(
             Ev::Step(p, _) => all.push(at(Cue::Dirt, *p, 0.10).speed(1.5)),
             Ev::Hurt => all.push(here(Cue::Thud, 1.0).speed(0.8)),
             Ev::Wing(p) => all.push(at(Cue::Wing, *p + Vec3::Y, 1.0)),
+            Ev::Unfurl { at: p, .. } => {
+                all.push(at(Cue::Wing, *p + Vec3::Y, 1.4).speed(0.72));
+                all.push(at(Cue::Slam, *p, 0.45).speed(1.1));
+            }
+            // la materia la dice già `Impact`: qui c'è il peso di ciò che cede tutto insieme
+            Ev::Smash { at: p, .. } => {
+                all.push(at(Cue::Slam, *p, 0.9));
+                all.push(at(Cue::Collapse, *p, 0.45).speed(1.2));
+            }
+            Ev::Crash { at: p, .. } => all.push(at(Cue::Slam, *p, 1.3).speed(0.8)),
             Ev::Purified(p) => all.push(at(Cue::Purify, *p + Vec3::Y, 1.6)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {
@@ -312,6 +324,11 @@ pub fn play(
         all.push(here(Cue::HaloOpen, 1.0));
     }
     mem.halo = halo;
+    // ogni battito si sente, forte in partenza; a tutta velocità resta il vento
+    let (nth, hard) = look.soar.stroke();
+    if std::mem::replace(&mut mem.stroke, nth) != nth && me.fly.is_some() && hard > 0.15 {
+        all.push(here(Cue::Wing, 0.55 * hard).speed(0.85));
+    }
     let ear = look.cam;
     let place = |p: Vec3| {
         let to = p - ear.translation;
@@ -394,6 +411,9 @@ pub fn play(
     let press = if me.arm == Arm::Boiler && me.hp > 0.0 { me.kit.press } else { 0.0 };
     mem.hiss += (press - mem.hiss) * (6.0 * dt).min(1.0);
     hold(1, Cue::LoopHiss, 0.075 * mem.hiss * mem.hiss, 0.15, 0.75 + 0.55 * mem.hiss);
+    // il vento nelle orecchie: lo stesso soffio della Caldaia, molto più grave
+    let wind = look.soar.k * (0.25 + 0.75 * look.soar.rush);
+    hold(6, Cue::LoopHiss, 0.13 * wind * wind, look.soar.bank * 0.4, 0.36 + 0.16 * look.soar.rush);
     // la lama gratta: più il rotolo è grosso, più è grave
     mem.scrape.0 = (mem.scrape.0 - 6.0 * dt).max(0.0);
     let (far, pan, _) = place(mem.scrape.1);

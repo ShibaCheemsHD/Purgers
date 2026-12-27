@@ -4566,3 +4566,144 @@ fn pezzi_di_nido_restano_viola() {
     println!("{} pezzi", w.chunks.len());
     assert!(!w.chunks.is_empty() && w.chunks.iter().all(|c| c.body.grid.lair));
 }
+
+// ------------------------------------------------------------------------ volo
+
+/// Un prato vuoto e chi gioca che guarda verso -Z, col tasto delle ali premuto.
+fn sky() -> (World, Input) {
+    let mut w = World::new(1);
+    w.clear();
+    w.lay();
+    (w.players[0].pos, w.players[0].prev) = (vec3(0.0, 0.0, 40.0), vec3(0.0, 0.0, 40.0));
+    (w, Input { mv: Vec2::Y, wings: true, arm: Arm::Boiler, ..Default::default() })
+}
+#[test]
+fn volo_solo_dopo_dieci_secondi_senza_ferite() {
+    let (mut w, hold) = sky();
+    w.players[0].since_hurt = 4.0;
+    steps(&mut w, hold, 5 * 60);
+    assert!(w.players[0].fly.is_none(), "troppo presto");
+    // chi tiene premuto parte appena le ali sono pronte
+    steps(&mut w, hold, 90);
+    assert!(w.players[0].fly.is_some());
+    steps(&mut w, Input { wings: false, ..hold }, 240);
+    let p = &w.players[0];
+    println!("VOLO: dopo 4 s va a {:.1} m/s, a {:.1} m da terra", p.vel.length(), p.pos.y);
+    assert!(p.vel.length() > 24.0 && (0.4..1.5).contains(&p.pos.y));
+    // un morso lo mette a piedi
+    let mut out = Out { hurt: vec![(Vec3::X, 4.0)], ..Default::default() };
+    w.wound(0, &mut out);
+    steps(&mut w, hold, 90);
+    let p = &w.players[0];
+    assert!(p.fly.is_none() && p.grounded && p.vel.length() < 7.0, "ancora in volo");
+}
+#[test]
+fn volo_un_tocco_e_solo_un_colpo_d_ala() {
+    let (mut w, hold) = sky();
+    steps(&mut w, Input { dash: true, ..hold }, 1);
+    steps(&mut w, hold, 6);
+    steps(&mut w, Input { wings: false, ..hold }, 60);
+    assert!(w.players[0].fly.is_none());
+    // si chiude ripremendo il tasto, e tenendolo giù non riparte
+    steps(&mut w, hold, 60);
+    assert!(w.players[0].fly.is_some());
+    steps(&mut w, Input { wings: false, ..hold }, 30);
+    steps(&mut w, Input { dash: true, ..hold }, 1);
+    steps(&mut w, hold, 120);
+    assert!(w.players[0].fly.is_none());
+}
+#[test]
+fn volo_sfonda_muri_e_alberi_e_si_pianta_nella_roccia() {
+    let (mut w, hold) = sky();
+    w.add(vec3(-4.4, 0.0, 0.0), 0.0, prop::brick_wall(8.8, 3.6, &[], 3));
+    w.add(vec3(0.0, -0.3, -25.0), 0.0, flora::Kind::Oak.grid(0));
+    let rock = |_: Vec3, _: IVec3| mat::ROCK;
+    w.add(vec3(-4.0, 0.0, -80.0), 0.0, Grid::build(Vec3::ZERO, vec3(8.0, 6.0, 8.0), 0.2, rock));
+    let (wall, oak) = (w.props[0].body.grid.count, w.props[1].body.grid.count);
+    let mut slow = [0.0f32; 2];
+    let mut worst = 0.0f64;
+    let mut far = 0.0f32;
+    for _ in 0..420 {
+        let was = w.players[0].fly.as_ref().map(|f| f.speed);
+        let t = std::time::Instant::now();
+        w.step(&[hold]);
+        worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+        let p = &w.players[0];
+        if let (Some(a), Some(f)) = (was, &p.fly) {
+            slow[(p.pos.z < -12.0) as usize] += (a - f.speed).max(0.0);
+        }
+        far = far.min(p.pos.z);
+    }
+    println!(
+        "VOLO: muro da {wall} a {} cubetti ({:.1} m/s persi), quercia da {oak} a {} ({:.1}), fermo a {far:.1}, passo peggiore {worst:.1} ms",
+        w.props[0].body.grid.count, slow[0], w.props[1].body.grid.count, slow[1]
+    );
+    assert!(w.props[0].body.grid.count < wall && w.props[1].body.grid.count < oak / 4, "la quercia doveva cadere");
+    assert!(w.players[0].fly.is_none() && (-72.5..-65.0).contains(&far), "la rupe doveva fermarlo");
+}
+#[test]
+fn volo_travolge_le_pulci_e_il_rigattiere_lo_ferma() {
+    let (mut w, hold) = sky();
+    for k in 0..6 {
+        w.spawn_flea(vec3(0.4 - 0.15 * k as f32, 0.0, 10.0 - 2.0 * k as f32), 0.0, Mode::Dummy);
+    }
+    w.spawn_flayed(vec3(0.2, 0.0, -14.0), 0.0, Mode::Dummy);
+    w.spawn_hoarder(vec3(0.0, 0.0, -40.0), 0.0, Mode::Dummy);
+    steps(&mut w, hold, 300);
+    println!("VOLO: pulci rimaste {}, fermo a {:.1}", w.fleas.len(), w.players[0].pos.z);
+    assert!(w.fleas.is_empty() && w.players[0].fly.is_none() && w.players[0].pos.z > -40.0);
+}
+/// Quanto costa volare a zigzag in una zona vera, sfondando quello che capita. `BIOMA=0..2`.
+#[test]
+#[ignore]
+fn tempi_volo() {
+    let b = std::env::var("BIOMA").map_or(1, |s| s.parse().unwrap());
+    let mut w = World::shift(shift::Zone::of(3, super::scape::Biome::ALL[b]), 1, &Default::default()).unwrap();
+    run(&mut w, 6.0);
+    let (mut all, mut smash, mut crash, mut up, mut most, mut road) = (vec![], 0, 0, 0, 0, 0.0);
+    let mut yaw = 0.3f32;
+    // a tempo vero: le strade si calcolano in un altro processore mentre il gioco va avanti, e qui hanno lo stesso tempo
+    let beat = std::time::Duration::from_secs_f32(DT);
+    for k in 0..1200 {
+        let p = &mut w.players[0];
+        (p.hp, p.since_hurt) = (100.0, 99.0);
+        let was = p.pos;
+        // dal bordo si torna verso il centro
+        if gloom::depth(bevy::math::vec2(p.pos.x, p.pos.z)) > -60.0 {
+            yaw = p.pos.x.atan2(p.pos.z);
+        }
+        // e dai nidi, dove non si vola, ci si allontana
+        let (at, dir) = (w.players[0].pos, |a: f32| vec3(-a.sin(), 0.0, -a.cos()));
+        let den = |q: Vec3| w.nests.iter().any(|n| !n.lone() && n.inside(q) > -10.0);
+        if (1..6).any(|d| den(at + dir(yaw) * d as f32 * 9.0)) {
+            yaw += 0.06;
+        }
+        let p = &w.players[0];
+        let turn = yaw + 0.8 * (k as f32 * 0.012).sin();
+        let on = p.fly.is_some();
+        let inp = Input { mv: Vec2::Y, wings: !on && k % 60 > 10, sprint: true, yaw: turn, ..Default::default() };
+        let t = std::time::Instant::now();
+        w.step(&[inp]);
+        all.push(t.elapsed().as_secs_f64() * 1e3);
+        std::thread::sleep(beat.saturating_sub(t.elapsed()));
+        if on && w.players[0].fly.is_none() {
+            let p = &w.players[0];
+            let nest = w.nests.iter().map(|n| if n.lone() { -999.0 } else { n.inside(p.pos) }).fold(f32::MIN, f32::max);
+            let stuck = w.ev.iter().any(|e| matches!(e, Ev::Crash { .. }));
+            let edge = gloom::depth(bevy::math::vec2(p.pos.x, p.pos.z));
+            println!("  passo {k}: a piedi in {:.0}, bordo {edge:.0}, nido {nest:.0}, piantato {stuck}", p.pos);
+        }
+        smash += w.ev.iter().filter(|e| matches!(e, Ev::Smash { .. })).count();
+        crash += w.ev.iter().filter(|e| matches!(e, Ev::Crash { .. })).count();
+        w.ev.clear();
+        up += on as usize;
+        most = most.max(w.chunks.len());
+        road += w.players[0].pos.distance(was);
+    }
+    let mean = all.iter().sum::<f64>() / all.len() as f64;
+    all.sort_by(f64::total_cmp);
+    println!(
+        "bioma {b}: in volo {:.0}%, {road:.0} m in 20 s, sfondate {smash}, piantato {crash}, pezzi al massimo {most}; passo medio {mean:.2} ms, 99% sotto {:.1}, peggiore {:.1}, oltre 16 ms {}",
+        up as f32 / 12.0, all[all.len() * 99 / 100], all[all.len() - 1], all.iter().filter(|t| **t > 16.0).count()
+    );
+}

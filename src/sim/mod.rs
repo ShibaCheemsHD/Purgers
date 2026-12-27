@@ -9,6 +9,7 @@ pub mod depot;
 pub mod flayed;
 pub mod flea;
 pub mod flora;
+pub mod fly;
 pub mod gait;
 pub mod gloom;
 pub mod giant;
@@ -277,6 +278,20 @@ pub enum Ev {
     },
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
+    /// Il volo: le ali si aprono, sfonda qualcosa di materia `m`, ci si pianta contro.
+    Unfurl {
+        at: Vec3,
+        dir: Vec3,
+    },
+    Smash {
+        at: Vec3,
+        dir: Vec3,
+        m: u8,
+    },
+    Crash {
+        at: Vec3,
+        dir: Vec3,
+    },
     Purified(Vec3),
     /// Chi gioca arriva dal cielo e tocca terra.
     Landed(Vec3),
@@ -447,8 +462,10 @@ pub struct Input {
     /// Tasto destro col Raschiatoio in mano: finché è premuto si carica.
     pub heavy: bool,
     pub reload: bool,
-    /// Colpo d'ala.
+    /// Colpo d'ala: appena premuto.
     pub dash: bool,
+    /// Lo stesso tasto finché resta giù: tenendolo si vola.
+    pub wings: bool,
     /// Tasto per usare ciò che si ha davanti.
     pub hand: bool,
     /// Chiama la stazione di rifornimento: appena premuto.
@@ -500,6 +517,9 @@ pub struct Player {
     steady: f32,
     /// Il salto di una Caduta: finché dura non comanda chi gioca, e niente lo ferisce.
     pub leap: Option<miracle::Leap>,
+    /// Sta volando: vedi `fly`. E da quanto tiene premuto il tasto.
+    pub fly: Option<fly::Fly>,
+    hold: f32,
 }
 
 /// Passo, corsa e passo in mira di chi gioca, in m/s: una corazza che pesa. Deep Rock Galactic sta a 3 e 4,35.
@@ -674,6 +694,8 @@ impl World {
                     kit: Default::default(),
                     halo: Default::default(),
                     leap: None,
+                    fly: None,
+                    hold: 0.0,
                 })
                 .collect(),
             pack: vec![],
@@ -1285,6 +1307,10 @@ impl World {
         if p.since_hurt > 3.0 {
             p.hp = (p.hp + 25.0 * DT).min(100.0);
         }
+        if self.soar(i, inp, out) {
+            return;
+        }
+        let p = &mut self.players[i];
         let (s, c) = inp.yaw.sin_cos();
         let mut mv = inp.mv.clamp_length_max(1.0);
         if push.is_some() {

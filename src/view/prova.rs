@@ -27,7 +27,8 @@ pub struct Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 16] = [
+const GAME: [&str; 17] = [
+    "ali",
     "confine",
     "biomi",
     "arredi",
@@ -412,6 +413,8 @@ pub fn from_args() -> Option<Script> {
         }
         // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
         "confine" => (314..=914).step_by(50).collect(),
+        // il volo: si parte da fermi e si attraversa la zona cercando qualcosa da sfondare
+        "ali" => (304..=700).step_by(12).collect(),
         // un bioma (`--bioma`) posto per posto, ad altezza d'occhio e dall'alto
         "biomi" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
@@ -1202,6 +1205,30 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (l.yaw, l.pitch) = ((-gate.x).atan2(-gate.y), -0.05);
             }
             l.cmd = Input { mv: vec2(0.0, if f > 300 { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "ali" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            if f == 300 {
+                let to = v.sim.soil.on(pad(&v.sim));
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (to, to, false, Vec3::ZERO);
+                l.yaw = to.x.atan2(to.z);
+            }
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            v.sim.players[0].since_hurt = 60.0;
+            v.sim.players[0].hp = 100.0;
+            let p = &v.sim.players[0];
+            let want = if f > 300 { pilot(&v.sim, p.pos, l.yaw) } else { l.yaw };
+            // un polso umano: gira piano
+            l.yaw += (crate::sim::wrap(want - l.yaw) * 0.07).clamp(-0.030, 0.030);
+            // ogni tanto si alza sopra tutto
+            let t = f.saturating_sub(300) as f32 / if brisk() { 30.0 } else { 60.0 };
+            let up = if t > 5.0 && t < 6.6 { 0.42 } else { -0.03 };
+            l.pitch += (up - l.pitch) * 0.08;
+            let go = (vec2(0.0, 1.0), t > 0.9 && (p.fly.is_none() && f % 30 != 0 || p.fly.is_some()));
+            l.cmd = Input { mv: go.0, sprint: true, wings: go.1, yaw: l.yaw, pitch: l.pitch, ..default() };
         }
         "biomi" => {
             v.sim.players[0].hp = 100.0;
@@ -2702,4 +2729,38 @@ fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, 
     if s.frame > s.end && busy.is_empty() {
         exit.write(AppExit::Success);
     }
+}
+
+/// Dove guarda chi vola cercando cose da sfondare: la rotta con più strutture davanti, lontano da nidi e bordo.
+fn pilot(sim: &Sim, at: Vec3, yaw: f32) -> f32 {
+    let worth = |a: f32| {
+        let dir = vec3(-a.sin(), 0.0, -a.cos());
+        let mut sum = -(a - yaw).abs() * 1.2;
+        for d in [9.0, 15.0, 21.0, 28.0, 36.0, 45.0] {
+            let q = sim.soil.on(at + dir * d) + Vec3::Y * 1.2;
+            sum += 0.8 * sim.props.touched(q, 1.2).len().min(2) as f32;
+            let nest = sim.nests.iter().any(|n| !n.lone() && n.inside(q) > -12.0);
+            sum -= if nest || gloom::depth(vec2(q.x, q.z)) > -40.0 { 6.0 } else { 0.0 };
+            // una salita ripida è una rupe
+            sum -= (sim.soil.at(q) - at.y - 0.35 * d).max(0.0) * 2.0;
+        }
+        sum
+    };
+    (-8..=8).map(|k| yaw + 0.13 * k as f32).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap()
+}
+/// Da dove parte: il posto con più strutture sfondabili attorno, tra quelli sparsi per la zona.
+fn pad(sim: &Sim) -> Vec3 {
+    let spots = (0..400).map(|k| {
+        let (r, a) = (60.0 + 0.9 * k as f32, k as f32 * 2.4);
+        sim.soil.on(vec3(a.cos() * r, 0.0, a.sin() * r))
+    });
+    let free = |q: &Vec3| {
+        sim.props.touched(*q + Vec3::Y, 2.5).is_empty() && sim.nests.iter().all(|n| n.inside(*q) < -40.0)
+    };
+    let rich = |q: &Vec3| {
+        let way = q.x.atan2(q.z);
+        let dir = vec3(-way.sin(), 0.0, -way.cos());
+        (2..14).map(|d| sim.props.touched(sim.soil.on(*q + dir * d as f32 * 6.0) + Vec3::Y, 2.0).len().min(2)).sum::<usize>()
+    };
+    spots.filter(free).max_by_key(rich).unwrap_or(Vec3::ZERO)
 }

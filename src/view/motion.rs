@@ -30,6 +30,8 @@ pub struct Cue<'a> {
     pub at: Vec3,
     /// Altezza del terreno in un punto.
     pub soil: &'a dyn Fn(Vec3) -> f32,
+    /// Il volo: il corpo intero lo stende chi disegna, qui cambiano gambe, braccia e ali.
+    pub soar: super::fly::Soar,
 }
 
 /// La posa di un fotogramma, nello spazio dell'angelo (piedi nell'origine, sguardo verso -z).
@@ -506,7 +508,10 @@ impl Gait {
         }
         let mut steps = vec![];
         let home = Quat::from_rotation_y(-c.yaw);
+        // in volo il corpo non corre: della velocità gli resta il vento addosso
+        let soar = c.soar.k;
         let vel = if down { Vec3::ZERO } else { home * vec3(p.vel.x, 0.0, p.vel.z) };
+        let vel = vel.clamp_length_max(mix(30.0, 3.0, span(soar, 0.0, 0.3)));
         let sp = vel.length();
         let spin = wrap(c.yaw - self.yaw).clamp(-0.5, 0.5);
         self.yaw = c.yaw;
@@ -1046,8 +1051,11 @@ impl Gait {
             };
             let fly = land.lerp(top, rise).lerp(off, launch) - slow.with_y(0.0).clamp_length_max(9.0) * 0.045 * beat
                 + Vec3::Y * ANKLE;
+            // in volo: distese dietro, una appena più raccolta dell'altra, e a ogni battito d'ala vanno giù insieme
+            let trail = vec3(0.13 * side, 0.03 + 0.06 * n as f32 + 0.03 * c.soar.clap(), 0.05 + 0.09 * n as f32) + Vec3::Y * ANKLE;
+            let fly = fly.lerp(trail, soar);
             let at = ankles[n].lerp(fly, air);
-            let tilt = f.now.1 * (1.0 - air) - (mix(0.12, 0.60, rise) + 0.35 * launch) * air;
+            let tilt = f.now.1 * (1.0 - air) - mix(mix(0.12, 0.60, rise) + 0.35 * launch, 0.95, soar) * air;
             let yaw = wrap(f.yaw - c.yaw).clamp(-1.0, 1.0) * (1.0 - air) - 0.10 * side * air;
             if air > 0.3 {
                 let w = c.at + root * at;
@@ -1070,7 +1078,8 @@ impl Gait {
             Arm::Punch => mix(-0.05, 0.16, ready) - 0.40 * moves.look,
             _ => mix(-0.35, -0.80, ready),
         };
-        let square = mix(square, square * 0.35, self.raised.max(stow * 0.5));
+        // in volo le spalle stanno in squadra: le due ali devono portare lo stesso peso
+        let square = mix(square, square * 0.35, self.raised.max(stow * 0.5)) * (1.0 - soar);
         let steady = 1.0 - 0.45 * ready;
         let sway = side * 25.0 * go;
         let face = square + stance.twist * mix(0.25, 1.0, ready) + self.trail + wrench + self.hips * go * 0.30 * (1.0 - ready) + wrung
@@ -1394,6 +1403,9 @@ impl Gait {
         };
         let ruffle = quirk(1) * (now * 23.0).sin() * 0.12;
         let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
+        // in volo si aprono del tutto e battono da sole
+        let flare = mix(flare, 1.05, soar);
+        let clap = clap + c.soar.clap();
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
         self.wing.v -= jolt.y * dt * 0.10;
@@ -1649,7 +1661,7 @@ mod tests {
             w.step(&[i]);
             let p = &w.players[0];
             let soil = |_: Vec3| 0.0;
-            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil });
+            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default() });
             let all = placed(&o);
             write!(out, "{} {} {}", p.pos.x, p.pos.y, p.pos.z).unwrap();
             for (_, t) in &all {
@@ -1761,7 +1773,7 @@ mod tests {
                                 let p = &w.players[0];
                                 let soil = |_: Vec3| 0.0;
                                 let now = n as f32 * DT;
-                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil });
+                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default() });
                                 for (k, f) in faults(&o).iter().enumerate() {
                                     if f.0 > bad[k].0 {
                                         bad[k] = (f.0, n);

@@ -413,6 +413,9 @@ pub fn weave(
             let glow = lit.iter().fold(Vec3::ZERO, near).min(Vec3::splat(2.5));
             color = (color.truncate() * (Vec3::ONE + glow * 2.0)).extend(color.w);
         }
+        if m.kind == Kind::Smoke {
+            color.w *= look.veil(m.at);
+        }
         let floor = if matches!(m.kind, Kind::Smoke | Kind::Fire | Kind::Glow) { soil.at(m.at) } else { -999.0 };
         let c = Card { kind: m.kind, at: m.at, x, y, color, age: k, heat: m.heat, seed: m.seed };
         // le macchie stanno sotto a tutto il resto

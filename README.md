@@ -15,7 +15,7 @@ Le opzioni stanno in `purgers-opzioni.txt`, accanto all'eseguibile.
 | Tasto | Cosa fa |
 | --- | --- |
 | WASD, Shift, Spazio | muoviti, corri (consuma fiato), salta |
-| Ctrl | colpo d'ala: scatto dove vai, da fermo in alto; costa un quarto del fiato |
+| Ctrl | colpo d'ala: scatto dove vai, da fermo in alto; costa un quarto del fiato. **Tenuto premuto**, dopo 10 secondi senza ferite: volo raso terra, si va dove si guarda e si sfonda ciò che si ha davanti; un colpo preso, S, un clic o Ctrl lo chiudono |
 | 1 / 2 / 3 o rotella | Caldaia / Punzone / Raschiatoio |
 | Q, poi un tasto a tempo | l'aureola lascia la testa e si stringe sul mirino; quando si chiude: clic sinistro o destro = attacchi, Spazio = difesa, Ctrl = movimento. A tempo il miracolo è pieno e torna parte della Grazia, fuori tempo esce più debole |
 | 1 / 2 / 3 / 4 vicino a un pezzo, a una Piaga o a un Anello | lo monta in quella cartuccia (1 e 2 attacco, 3 difesa, 4 movimento) |

@@ -31,7 +31,7 @@ pub const KEYS: [(Do, &str, &str, KeyCode); DOS] = [
     (Do::Right, "destra", "A destra", KeyCode::KeyD),
     (Do::Run, "corri", "Corri", KeyCode::ShiftLeft),
     (Do::Jump, "salta", "Salta", KeyCode::Space),
-    (Do::Wing, "ala", "Colpo d'ala", KeyCode::ControlLeft),
+    (Do::Wing, "ala", "Colpo d'ala; tenuto: volo", KeyCode::ControlLeft),
     (Do::Reload, "ricarica", "Ricarica", KeyCode::KeyR),
     (Do::Halo, "aureola", "Aureola: lancia un miracolo", KeyCode::KeyQ),
     (Do::Use, "usa", "Usa, apri, chiama il montacarichi", KeyCode::KeyE),

@@ -28,6 +28,8 @@ pub struct Prop {
     pub weak: Vec<usize>,
     /// Da che parte si sta ribaltando.
     pub lean: Vec3,
+    /// Verso di chi l'ha appena sfondata in volo: ciò che cade ci va dietro.
+    pub swept: Vec3,
     /// C'è sabbia che scorre.
     pub flowing: bool,
     /// Cubetti piantati nel terreno più in alto della base: il bordo di una volta sopra una buca.
@@ -62,6 +64,7 @@ impl Prop {
             strain: 0.0,
             weak: vec![],
             lean: Vec3::ZERO,
+            swept: Vec3::ZERO,
             flowing: false,
             roots: vec![],
             low: false,

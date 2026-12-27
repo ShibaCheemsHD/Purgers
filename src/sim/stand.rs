@@ -111,6 +111,7 @@ impl World {
         v.falls.retain(|c| !c.is_empty());
         let (size, base) = (g.size, prop.body.pose.translation.y);
         prop.lean = v.lean;
+        let swept = std::mem::take(&mut prop.swept);
         if v.weak.is_empty() {
             prop.strain = 0.0;
         } else if prop.strain == 0.0 {
@@ -127,7 +128,7 @@ impl World {
             out.ev.push(Ev::Dust(at, 8.0));
         }
         // chi si ribalta parte di lato, tanto più veloce quanto più è in alto
-        self.drop(w, v.falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
+        self.drop(w, v.falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + (v.lean * 0.8 + swept * 0.25) * (c.y - base));
         self.sync_shape(w);
         self.wake(at);
         let prop = &mut self.props[w];
