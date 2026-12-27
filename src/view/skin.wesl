@@ -411,7 +411,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // il confine tra due materiali segue il rilievo invece della griglia
         share[k] = share[k] + (tex[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
     }
-    let top = max(share.x, max(share.y, share.z)) - 0.13;
+    // sulla creatura una carne sfuma nell'altra, senza bordi da mimetica
+    let top = max(share.x, max(share.y, share.z)) - select(0.13, 0.55, giant && mood.shade.w > 1.5);
     share = max(share - top, vec3<f32>(0.0));
     share /= share.x + share.y + share.z;
 
@@ -686,12 +687,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c *= mix(vec3<f32>(1.16, 1.12, 1.04), vec3<f32>(0.52, 0.41, 0.31), smoothstep(0.42, 0.70, blot * 0.65 + (1.0 - big) * 0.35));
                 c = mix(c, vec3<f32>(0.15, 0.035, 0.022), smoothstep(0.58, 0.74, round_noise(p * 0.21 + 77.0, w)) * smoothstep(0.40, 0.62, blot) * 0.5);
             } else if (ids[k] != MUSCLE && ids[k] != MUSCLE_Z && ids[k] != SINEW) {
-                // mucosa: lividi larghi, grani di grasso, capillari sottili
+                // mucosa: lividi larghi e capillari sottili
                 let blot = round_noise(p * 0.8 + 20.0, w) * 0.6 + round_noise(p * 2.7, w) * 0.4;
                 c *= mix(vec3<f32>(0.66, 0.56, 0.66), vec3<f32>(1.32, 1.22, 1.10), big * 0.5 + blot * 0.5);
                 let thin = abs(round_noise(p * 0.9 + 31.0, w) - 0.5) + 0.35 * abs(round_noise(p * 3.1 + 11.0, w) - 0.5);
                 c = mix(c, vec3<f32>(0.10, 0.016, 0.030), (1.0 - smoothstep(0.012, 0.050, thin)) * 0.55);
-                c = mix(c, vec3<f32>(0.42, 0.27, 0.13), smoothstep(0.66, 0.80, blot) * 0.35);
             } else {
                 // fibre lunghe nel verso del muscolo, grasso tra un fascio e l'altro, lividi larghi
                 let lay = select(vec3<f32>(1.0, 0.06, 1.0), vec3<f32>(1.0, 1.0, 0.06), ids[k] == MUSCLE_Z);

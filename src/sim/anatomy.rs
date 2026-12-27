@@ -1017,8 +1017,10 @@ impl Anatomy {
                     mat::VEIN
                 } else if wall < -1.2 {
                     if fuzz(q / 4.0, 23) > 0.25 { mat::MAW } else { mat::FILTH }
-                } else if web(q) > 0.80 {
+                } else if web(q) > 0.93 {
                     mat::SINEW
+                } else if web(q) > 0.45 {
+                    mat::MUSCLE
                 } else if web(q) < 0.02 && fuzz(q / 3.0, 26) > 0.42 {
                     mat::MAW
                 } else {

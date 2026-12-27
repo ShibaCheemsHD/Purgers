@@ -104,12 +104,12 @@ impl Surface {
         if crate::sim::model::real() >= 2 {
             // carne vera: il muscolo è bruno rosso, il tendine quasi bianco, e dentro è tutto più scuro dei nemici
             for (m, color, dirt) in [
-                (mat::MUSCLE, 0x8c3c30, 0x260a08),
-                (mat::MUSCLE_Z, 0x8c3c30, 0x260a08),
-                (mat::FLESH, 0x6e2621, 0x1c0606),
+                (mat::MUSCLE, 0x8e4437, 0x260a08),
+                (mat::MUSCLE_Z, 0x8e4437, 0x260a08),
+                (mat::FLESH, 0x74382f, 0x1e0a08),
                 (mat::SINEW, 0xa88470, 0x4a2620),
-                (mat::MAW, 0x3e1618, 0x0a0304),
-                (mat::FILTH, 0x5c261c, 0x180806),
+                (mat::MAW, 0x4a2422, 0x0a0304),
+                (mat::FILTH, 0x5c3226, 0x180806),
                 (mat::VEIN, 0x5a1a2c, 0x1c0606),
             ] {
                 let r = &mut self.table[m as usize];
