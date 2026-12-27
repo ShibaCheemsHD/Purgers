@@ -1090,6 +1090,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             flow.tally = Some(Tally {
                 end: End::Left,
                 pure: 2,
+                won: true,
                 nests: vec![(Kind::Womb, true), (Kind::Ossuary, true), (Kind::Crypt, false), (Kind::Ossuary, false)],
                 flayed: 143,
                 fleas: 512,
@@ -1272,7 +1273,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             if v.sim.soil.hulk.is_none() {
-                v.sim.rouse_hulk(crate::sim::hulk::ring(Vec2::ZERO, 230.0, 3));
+                v.sim.rouse_hulk(crate::sim::hulk::ring(0.0, 1.0, 230.0, 3));
             }
             (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
             if film().is_some() {

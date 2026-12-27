@@ -596,6 +596,13 @@ impl Throat {
             out.ev.push(Ev::Label("Ucciso mentre saliva: un'altra volta e la gola soffoca".into()));
         }
     }
+    /// Ciò di cui viveva è morto.
+    pub(super) fn starve(&mut self, out: &mut Out) {
+        if self.alive && !matches!(self.phase, Phase::Dying(_)) {
+            self.phase = Phase::Dying(0.0);
+            out.ev.push(Ev::Sound(Snd::Groan, self.center(), 0.7));
+        }
+    }
     fn fail(&mut self, why: &str, out: &mut Out) {
         self.phase = Phase::Dying(0.0);
         out.ev.push(Ev::Label(why.into()));

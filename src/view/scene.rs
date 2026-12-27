@@ -407,6 +407,21 @@ fn model(z: &Zone) -> Vec<Pole> {
             }
         }
     }
+    // la creatura, da dove comincia il suo giro
+    if let [at, next, ..] = z.route[..] {
+        let d = (next - at).normalize();
+        let side = d.perp();
+        let spot = |f: f32, s: f32, y: f32| on(at + d * f + side * s, base + y);
+        out.push((spot(-70.0, 0.0, 0.055), spot(75.0, 0.0, 0.05), vec2(48.0 * k, 0.022), mat::MUSCLE));
+        out.push((spot(75.0, 0.0, 0.045), spot(150.0, 0.0, 0.022), vec2(20.0 * k, 0.014), mat::MUSCLE));
+        out.push((spot(-70.0, 0.0, 0.04), spot(-190.0, 0.0, 0.01), vec2(12.0 * k, 0.01), mat::MUSCLE));
+        for f in [-60.0, 0.0, 60.0] {
+            out.push((spot(f, -52.0, 0.076), spot(f, 52.0, 0.076), vec2(4.0 * k, 0.006), mat::BONE));
+            for s in [-70.0, 70.0] {
+                out.push((spot(f, s, 0.0), spot(f, s, 0.06), vec2(9.0 * k, 9.0 * k), mat::BONE));
+            }
+        }
+    }
     for (p, turn, _) in &z.yards {
         for i in 0..4 {
             let off = Quat::from_rotation_y(turn + i as f32 * 1.7) * vec3(0.017, 0.0, 0.0);

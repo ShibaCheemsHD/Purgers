@@ -1758,7 +1758,7 @@ fn campo_intero_si_costruisce_in_fretta() {
 // ---------------------------------------------------------------------- turno
 
 mod turno {
-    use super::super::shift::{End, GOAL, Phase, SPARES, WAIT, Zone};
+    use super::super::shift::{End, Phase, SPARES, WAIT, Zone};
     use super::super::*;
     use std::sync::atomic::AtomicBool;
 
@@ -1779,7 +1779,7 @@ mod turno {
     fn le_zone_sono_sparse_e_diverse() {
         let all: Vec<Zone> = (0..60).map(Zone::roll).collect();
         for z in &all {
-            assert!(z.nests.len() == 5 && z.nests.len() > GOAL && z.land.distance(z.lift) > 520.0, "{z:?}");
+            assert!(z.nests.len() == 3 && z.land.distance(z.lift) > 520.0, "{z:?}");
             for (i, a) in z.nests.iter().enumerate() {
                 for p in [z.land, z.lift].into_iter().chain(z.yards.iter().map(|y| y.0)) {
                     assert!(a.kind.plan().turn(a.dir).inside(p - a.at).0 < -8.0, "seme {} nido {i}", z.seed);

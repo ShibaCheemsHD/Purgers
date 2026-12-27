@@ -10,7 +10,7 @@ use crate::sim::deck::LIVE;
 use crate::sim::arms::{DRUM, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::miracle::{Element, Loadout, ROLES, ROUNDS};
 use crate::sim::nest::Kind;
-use crate::sim::shift::{End, GOAL, SPARES};
+use crate::sim::shift::{End, SPARES};
 use bevy::prelude::*;
 use bevy::ui_render::prelude::MaterialNode;
 
@@ -495,7 +495,14 @@ fn table(l: &mut Leaf, p: &mut ChildSpawnerCommands, chart: &Chart) {
                 }
             });
             p.spawn(Node { width: px(400), ..column(12.0) }).with_children(|p| {
-                l.say(p, format!("Purificane {GOAL}, poi torna col montacarichi. Gli altri sono in più."), 21.0, BONE);
+                l.say(p, "Entra nella Prima Bozza e distruggi il nucleo, poi torna col montacarichi. I nidi sono in più.", 21.0, BONE);
+                p.spawn(row(12.0)).with_children(|p| {
+                    p.spawn(l.kit.icon(Icon::Beast, 52.0, chart::FOUL));
+                    p.spawn(column(0.0)).with_children(|p| {
+                        l.head(p, "La Prima Bozza", 25.0, BONE);
+                        l.say(p, "Cammina in tondo. Si entra dalla bocca o si sale dalla coda", 18.0, COLD);
+                    });
+                });
                 for (kind, one, many, what) in [
                     (Kind::Womb, "grembo", "grembi", "Stanze e gallerie scavate, è il più grande"),
                     (Kind::Ossuary, "ossario", "ossari", "La carcassa di una bestia, in superficie"),
@@ -816,7 +823,7 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let Some(t) = l.flow.tally.clone() else { return };
     let (title, say, tone) = match t.end {
         End::Lost => ("TURNO FALLITO", "Sei caduto senza più ricambi", ALARM),
-        _ if t.pure >= GOAL => ("TURNO COMPLETATO", "La zona è a posto", GRACE),
+        _ if t.won => ("TURNO COMPLETATO", "La Prima Bozza è morta", GRACE),
         _ => ("TURNO INTERROTTO", "Sei tornato su prima di finire", BONE),
     };
     let node = Node { width: px(760), padding: UiRect::new(px(50), px(54), px(36), px(48)), ..column(12.0) };

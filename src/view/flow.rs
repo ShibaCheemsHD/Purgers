@@ -79,6 +79,8 @@ pub enum Act {
 pub struct Tally {
     pub end: End,
     pub pure: usize,
+    /// La creatura è morta.
+    pub won: bool,
     /// Ogni nido, e se è stato purificato.
     pub nests: Vec<(Kind, bool)>,
     pub flayed: usize,
@@ -525,6 +527,7 @@ pub fn run(
         flow.tally = Some(Tally {
             end,
             pure: view.sim.cleansed(),
+            won: view.sim.won(),
             nests: view.sim.nests.iter().filter(|n| !n.lone()).map(|n| (n.kind, n.pure.is_some())).collect(),
             flayed: view.sim.kills,
             fleas: view.sim.squashed,

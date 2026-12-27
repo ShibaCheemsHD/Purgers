@@ -1116,7 +1116,8 @@ impl Hulk {
         const COLD: [f32; 3] = [0.62, 0.42, 1.0];
         const SICK: [f32; 3] = [0.75, 0.95, 0.45];
         const WARM: [f32; 3] = [1.0, 0.50, 0.20];
-        let live = self.dying.map_or(1.0, |t| (1.0 - t / 3.0).max(0.0));
+        // morta, resta un barlume: chi è dentro deve poter uscire
+        let live = self.dying.map_or(1.0, |t| (1.0 - t / 4.0).max(0.35));
         let mut out = vec![];
         for (k, h) in HALLS.iter().enumerate() {
             let tone = [SICK, COLD, COLD, SICK, WARM, WARM, WARM][k];
@@ -1156,6 +1157,15 @@ impl Hulk {
         self.parts[0].pose.transform_point(HEART.0 * SIZE)
     }
     /// Un punto del corpo, dalle misure del disegno al mondo.
+    /// Una struttura si trova dove adesso c'è lei?
+    fn meets(&self, p: &super::prop::Prop) -> bool {
+        let b = &p.body;
+        let half = b.grid.dims.as_vec3() * b.grid.size * 0.5;
+        let mid = b.pose.transform_point(b.grid.origin + half);
+        self.over(mid, half.x.max(half.z))
+            && !self.riders.contains(&b.id)
+            && (0..5).any(|k| self.dist(mid + Vec3::Y * half.y * (k as f32 * 0.45 - 0.9)) < 0.4)
+    }
     /// Un punto del mondo visto dal corpo.
     pub fn local(&self, p: Vec3) -> Vec3 {
         self.parts[0].pose.inverse_transform_point(p)
@@ -1278,6 +1288,13 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Groan, at, 1.0));
             if h.heart <= 0.0 {
                 h.dying = Some(0.0);
+                out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
+                out.ev.push(Ev::Burst(at));
+                out.ev.push(Ev::Label("IL NUCLEO È DISTRUTTO".into()));
+                // le gole vivevano di lui
+                for t in self.nests.iter_mut().filter(|n| n.aboard.is_some()).flat_map(|n| &mut n.throats) {
+                    t.starve(out);
+                }
             }
         }
     }
@@ -1369,14 +1386,7 @@ impl World {
         let mut hit = None;
         for _ in 0..(n / 16).max(40).min(n) {
             h.turn = (h.turn + 1) % n;
-            let b = &self.props[h.turn].body;
-            let half = b.grid.dims.as_vec3() * b.grid.size * 0.5;
-            let mid = b.pose.transform_point(b.grid.origin + half);
-            if !h.over(mid, half.x.max(half.z)) || h.riders.contains(&b.id) {
-                continue;
-            }
-            let inside = |p: Vec3| h.dist(p) < 0.4;
-            if (0..5).any(|k| inside(mid + Vec3::Y * half.y * (k as f32 * 0.45 - 0.9))) {
+            if h.meets(&self.props[h.turn]) {
                 hit = Some(h.turn);
                 break;
             }
@@ -1443,20 +1453,25 @@ impl World {
         let soil = &self.soil;
         let h = Hulk::new(route, |p| soil.bare(vec3(p.x, 0.0, p.y)));
         let mut h = Box::new(h);
+        // dove si trova adesso non può esserci in piedi niente
+        for w in (0..self.props.len()).rev().filter(|w| h.meets(&self.props[*w])).collect::<Vec<_>>() {
+            let p = self.props.remove(w);
+            if let Some(c) = p.collider {
+                self.phys.remove_collider(c);
+            }
+        }
         self.rake_up(&mut h, 400_000);
         self.soil.hulk = Some(h);
         self.breed();
     }
 }
 
-/// Un giro attorno alla zona: un ovale mosso, mai due volte uguale.
-pub fn ring(mid: Vec2, r: f32, seed: u32) -> Vec<Vec2> {
-    let mut rng = Rng::new(seed as u64 + 91);
-    let (a, k) = (rng.f() * TAU, 0.12 * rng.f());
+/// Un giro attorno al centro della zona, a partire dall'angolo `from` e nel verso `turn`: un ovale appena mosso.
+pub fn ring(from: f32, turn: f32, r: f32, seed: u32) -> Vec<Vec2> {
     (0..28)
         .map(|i| {
-            let t = a + i as f32 * TAU / 28.0;
-            mid + Vec2::from_angle(t) * r * (1.0 + k * (t * 2.0 + a).sin())
+            let t = from + turn * i as f32 * TAU / 28.0;
+            Vec2::from_angle(t) * r * (1.0 + 0.03 * (t * 2.0 + seed as f32).sin())
         })
         .collect()
 }
@@ -1513,7 +1528,7 @@ mod tests {
     fn creatura_porta_chi_ha_a_bordo() {
         let mut w = World::new(1);
         w.clear();
-        w.rouse_hulk(ring(Vec2::ZERO, 200.0, 3));
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
         for spot in [vec3(6.0, 70.0, 60.0), vec3(4.0, 17.0, -30.0), vec3(-24.0, 19.0, 2.0)] {
             let local = |w: &World| {
                 let h = w.soil.hulk.as_ref().unwrap();
@@ -1547,7 +1562,7 @@ mod tests {
     fn creatura_si_scava_ma_non_le_placche() {
         let mut w = World::new(1);
         w.clear();
-        w.rouse_hulk(ring(Vec2::ZERO, 200.0, 3));
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
         let h = w.soil.hulk.as_ref().unwrap();
         // verso una parete di carne, non una costola
         let o = h.point(0.0, 17.0, 34.0);
@@ -1586,7 +1601,7 @@ mod tests {
     fn creatura_sonda() {
         let mut w = World::new(1);
         w.clear();
-        w.rouse_hulk(ring(Vec2::ZERO, 200.0, 3));
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
         let p = w.soil.on(w.soil.hulk.as_ref().unwrap().point(-2.0, 36.0, 12.0));
         (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (p, p, Vec3::ZERO);
         w.step(&[Default::default()]);
@@ -1613,6 +1628,71 @@ mod tests {
         }
     }
 
+    /// Il nucleo cede: le gole si spengono e lei si accascia senza schiacciare chi ha dentro.
+    #[test]
+    fn creatura_muore() {
+        let mut w = World::new(1);
+        w.clear();
+        w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
+        let at = w.soil.on(w.soil.hulk.as_ref().unwrap().point(0.0, 14.5, 30.0));
+        (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (at, at, Vec3::ZERO);
+        w.step(&[Default::default()]);
+        let mut shots = 0;
+        while !w.won() && shots < 1000 {
+            let h = w.soil.hulk.as_ref().unwrap();
+            let c = h.core();
+            let d = vec3(1.0, 0.1, 0.0).normalize();
+            let t = h.raycast(c - d * 7.0, d, 20.0).map_or(7.0, |t| t.0);
+            w.gore_hulk(c - d * (7.0 - t), d, &crate::sim::BURST, &mut Out::default());
+            shots += 1;
+        }
+        println!("{shots} colpi di Caldaia nel nucleo");
+        assert!(w.won() && (200..500).contains(&shots));
+        let high = w.soil.hulk.as_ref().unwrap().pos.y;
+        let mut most = 0.0f32;
+        for k in 0..600 {
+            w.players[0].hp = 100.0;
+            let t = std::time::Instant::now();
+            w.step(&[Default::default()]);
+            most = most.max(t.elapsed().as_secs_f32() * 1e3);
+            if k % 60 == 0 {
+                println!("{k}: peggiore {most:.1} ms");
+            }
+            w.ev.clear();
+        }
+        let h = w.soil.hulk.as_ref().unwrap();
+        println!("scende di {:.1} m", high - h.pos.y);
+        assert!(high - h.pos.y > 6.0 && w.soil.aboard(w.players[0].pos));
+        assert!(w.nests.iter().filter(|n| n.aboard.is_some()).all(|n| n.alive() == 0));
+    }
+
+    /// Nella zona vera: cammina, sfonda ciò che incontra, e le gole si svegliano a chi entra.
+    #[test]
+    fn creatura_turno() {
+        let t = std::time::Instant::now();
+        let mut w = World::shift(crate::sim::shift::Zone::roll(3), 1, &Default::default()).unwrap();
+        println!("zona pronta in {:.1} s", t.elapsed().as_secs_f32());
+        let far = w.soil.hulk.as_ref().unwrap().pos.distance(w.players[0].pos);
+        println!("parte a {far:.0} m da chi atterra");
+        let run = |w: &mut World, n: usize| {
+            let (mut all, mut most) = (0.0, 0.0f32);
+            for _ in 0..n {
+                w.players[0].hp = 100.0;
+                let t = std::time::Instant::now();
+                w.step(&[Default::default()]);
+                let ms = t.elapsed().as_secs_f32() * 1e3;
+                (all, most) = (all + ms, most.max(ms));
+                w.ev.clear();
+            }
+            println!("  {:.2} ms a passo, peggiore {most:.1}; {} nemici, {} strutture", all / n as f32, w.foes_alive(), w.props.len());
+        };
+        run(&mut w, 1200);
+        let at = w.soil.on(w.soil.hulk.as_ref().unwrap().point(0.0, 14.5, 30.0));
+        (w.players[0].pos, w.players[0].prev, w.players[0].vel, w.players[0].drop) = (at, at, Vec3::ZERO, false);
+        run(&mut w, 1200);
+        assert!(!w.won() && w.foes_alive() > 5 && w.soil.aboard(w.players[0].pos));
+    }
+
     /// Chi nasce in una sala trova la strada per un'altra, e chi è a terra trova la bocca.
     #[test]
     fn creatura_nemici_trovano_la_strada() {
@@ -1629,7 +1709,7 @@ mod tests {
         ] {
             let mut w = World::new(1);
             w.clear();
-            w.rouse_hulk(ring(Vec2::ZERO, 200.0, 3));
+            w.rouse_hulk(ring(0.0, 1.0, 200.0, 3));
             w.nests.clear();
             let at = |w: &World, p: Vec3| w.soil.on(w.soil.hulk.as_ref().unwrap().point(p.x, p.y, p.z));
             let p = at(&w, b);

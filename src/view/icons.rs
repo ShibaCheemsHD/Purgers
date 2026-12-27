@@ -46,6 +46,7 @@ pub enum Icon {
     Punch,
     Scraper,
     // luoghi
+    Beast,
     Womb,
     Ossuary,
     Crypt,
@@ -369,6 +370,23 @@ fn outline(i: Icon, p: Vec2) -> f32 {
             };
             man(vec2(0.18, 0.0), 0.95).min(man(vec2(-0.68, -0.58), 0.34))
         }
+        Icon::Beast => {
+            // di profilo: il dorso con gli spuntoni, il muso basso, tre zampe a colonna
+            let back = disc((p - vec2(0.12, 0.16)) / vec2(1.45, 1.0), Vec2::ZERO, 0.42);
+            let leg = |x: f32| rod(p, vec2(x, 0.1), vec2(x - 0.05, -0.68), 0.15, 0.12);
+            let spike = |x: f32, y: f32| rod(p, vec2(x, y), vec2(x + 0.10, y + 0.34), 0.10, 0.015);
+            all(&[
+                back,
+                rod(p, vec2(-0.35, 0.12), vec2(-0.86, -0.22), 0.26, 0.13),
+                rod(p, vec2(0.55, 0.05), vec2(0.96, -0.40), 0.20, 0.03),
+                leg(-0.28),
+                leg(0.14),
+                leg(0.52),
+                spike(-0.24, 0.46),
+                spike(0.06, 0.54),
+                spike(0.36, 0.48),
+            ])
+        }
         Icon::Whale => {
             // due file di denti che si chiudono
             let jaw = |p: Vec2| {
@@ -422,7 +440,7 @@ const TABLE: [Icon; Icon::COUNT] = {
     [
         Bolt, Salt, Fire, Water, Wind, Rock, Acid, Light, Pillar, Ray, Rubble, Wire, Spill, Wall, Circle, Shield, Dive,
         Rush, Swap, Locusts, Tares, Stigmata, Crows, Blood, Goliath, Whale, Ring, Crate, Drop, Boiler, Punch, Scraper,
-        Womb, Ossuary, Crypt, Lift, Site, Me, Flayed, Flea, Hoarder, Portal, Spare, Wing, Check, Empty, MouseLeft,
+        Beast, Womb, Ossuary, Crypt, Lift, Site, Me, Flayed, Flea, Hoarder, Portal, Spare, Wing, Check, Empty, MouseLeft,
         MouseRight, Clock,
     ]
 };

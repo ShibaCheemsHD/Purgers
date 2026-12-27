@@ -12,7 +12,7 @@ use crate::sim::deck::{LIVE, Wonder};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{Gift, Piece, ROUNDS, SLOTS, Sign as Mark};
 use crate::sim::nest::{ENOUGH, Nest, STREAK};
-use crate::sim::shift::{GOAL, Phase, REACH, STAY, WAIT};
+use crate::sim::shift::{Phase, REACH, STAY, WAIT};
 use crate::sim::swarm::BREAK;
 use crate::sim::{Arm, Ev, Mode, Player, Target, World as Sim, matter};
 use bevy::ecs::system::SystemParam;
@@ -1239,11 +1239,15 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let (title, task) = match (flow.stage, &sim.shift) {
         (Stage::Depot, _) => ("Deposito", format!("Prossimo turno: {}, {}", flow.title(), flow.sky())),
         (Stage::Shift, Some(s)) => {
-            let far = format!("{pure} di {GOAL} fatti, {}", flow.title());
+            let heart = sim.soil.hulk.as_ref().map_or(0.0, |h| h.heart);
+            let aboard = sim.soil.aboard(p.pos);
             match s.phase {
-                Phase::Work if pure == 0 => ("Purifica i nidi", far),
-                Phase::Work if pure < GOAL => ("Purifica un altro nido", far),
-                Phase::Work => ("Chiama il montacarichi", "Turno compiuto. Se vuoi, pulisci anche gli altri".into()),
+                Phase::Work if sim.won() => {
+                    ("Chiama il montacarichi", format!("La Prima Bozza è morta. Nidi in più: {pure} su {}", s.zone.nests.len()))
+                }
+                Phase::Work if heart < 1.0 => ("Distruggi il nucleo", format!("Gli resta il {:.0}%", (heart * 100.0).ceil())),
+                Phase::Work if aboard => ("Trova il nucleo", "La carne si scava, le placche no".into()),
+                Phase::Work => ("Uccidi la Prima Bozza", "Entra dalla bocca o sali dalla coda".into()),
                 Phase::Called(_) if vec2(p.pos.x, p.pos.z).distance(s.zone.lift) > STAY => {
                     ("Torna alla piazzola", String::new())
                 }
@@ -1278,6 +1282,9 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         c.say(Tag::Brood, say, if alive > 0 { BONE } else { COLD });
         c.skin(Tag::BroodBar, |s| (s.dial.y, s.more.x) = (alive as f32 / all.max(1) as f32, all as f32));
         let left = n.filth.left();
+        // dentro la creatura non c'è sporco da raschiare: basta chiudere le gole
+        c.keep(Tag::Filth, n.aboard.is_none());
+        c.keep(Tag::FilthBar, n.aboard.is_none());
         let say = format!("Raschia lo sporco: {:.0}%, basta il {:.0}%", left * 100.0, ENOUGH * 100.0);
         c.say(Tag::Filth, say, if alive > 0 { COLD } else { BONE });
         c.skin(Tag::FilthBar, |s| (s.dial.y, s.more.y) = (left, ENOUGH));
@@ -1458,7 +1465,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
             None => (false, "", ""),
         },
         (Stage::Shift, Some(s)) if s.phase == Phase::Work && far(s) < REACH && s.down.is_none() => {
-            let less = sim.cleansed() < GOAL;
+            let less = !sim.won();
             let warn = if less {
                 "Il turno non è finito: varrà come interrotto"
             } else {
@@ -1663,10 +1670,10 @@ fn drop_page(c: &mut Canvas, flow: &Flow) {
         return;
     }
     let wait = flow.t > 4.0;
-    let (title, say) = match flow.range {
+    let (title, say): (String, String) = match flow.range {
         true => ("Campo prova".into(), "Un attimo che lo preparo".into()),
         false if wait => (flow.title(), "La zona si sta ancora formando".into()),
-        false => (flow.title(), format!("Purifica {GOAL} nidi e torna al montacarichi")),
+        false => (flow.title(), "Trova il nucleo della Prima Bozza e torna al montacarichi".into()),
     };
     c.say(Tag::DropTitle, title, BONE);
     c.say(Tag::DropSay, say, BONE);

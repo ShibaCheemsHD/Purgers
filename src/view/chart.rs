@@ -64,6 +64,18 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             seen: f32::MAX,
         })
         .collect();
+    if let Some(h) = &sim.soil.hulk {
+        out.push(Place {
+            at: h.point(0.0, 34.0, 0.0),
+            icon: Icon::Beast,
+            name: "La Prima Bozza".into(),
+            color: if h.dying.is_some() { GRACE } else { FOUL },
+            near: 95.0,
+            drawn: false,
+            done: h.dying.is_some(),
+            seen: f32::MAX,
+        });
+    }
     out.push(Place {
         at: sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y)),
         icon: Icon::Lift,
@@ -131,7 +143,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
 /// Ciò che una zona non ancora costruita fa già vedere.
 pub fn plan(z: &Zone) -> Vec<(Vec2, Icon, Color)> {
     let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), FOUL));
-    nests.chain([(z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
+    nests.chain([(z.route[0], Icon::Beast, FOUL), (z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
 }
 
 fn hash(x: i32, y: i32) -> f32 {
