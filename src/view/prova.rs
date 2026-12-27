@@ -1009,7 +1009,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             let turn = if stay && k != 8 { (f as f32 - 370.0) * 0.0032 } else { 0.0 };
             let dir = Quat::from_rotation_y(-turn) * dir;
-            if f % 12 == 1 && f > 300 {
+            if (f % 12 == 1 || f == 309) && f > 300 {
                 // chi gioca sta davanti, di lato: dà la misura di quello che c'è intorno
                 let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
                 let q = v.sim.soil.on(at + flat * 6.0 + flat.cross(Vec3::Y) * 2.4);

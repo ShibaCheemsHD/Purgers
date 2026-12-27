@@ -441,8 +441,130 @@ fn plume(d: vec3<f32>, nest: vec4<f32>) -> vec4<f32> {
     let dark = vec3<f32>(0.070, 0.018, 0.016) + sky.haze.rgb * vec3<f32>(0.10, 0.05, 0.05);
     let fair = (sky.beam.rgb * 0.4 + sky.haze.rgb * 0.3 + 0.18) * vec3<f32>(0.62, 0.38, 0.27);
     var c = mix(dark, fair, step3);
+    // sotto la cappa la colonna si fa scura come il soffitto in cui finisce
+    if (sky.live.x == 2.0 || sky.live.x == 4.0) { c = mix(c, c * vec3<f32>(0.34, 0.26, 0.24), floor(smoothstep(15.0, 125.0, y) * 4.99) / 4.0); }
     c = mix(c, sky.haze.rgb, 1.0 - exp(-t / 800.0) * smoothstep(-10.0, 70.0, y));
     return vec4<f32>(c, solid * smoothstep(20.0, 75.0, t) * nest.w);
+}
+// SOLE MARCIO: un tuorlo andato a male. Gonfio, il cuore nero, e cola piano verso l'orizzonte.
+fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
+    let s = sky.sun.xyz;
+    let ahead = dot(d, s);
+    if (ahead < 0.2) { return c0; }
+    let side = normalize(vec3<f32>(-s.z, 0.0, s.x));
+    let over = cross(s, side);
+    let p = vec2<f32>(dot(d, side), dot(d, over) * select(-1.0, 1.0, over.y > 0.0)) / ahead;
+    let r = length(p);
+    let a = atan2(p.y, p.x);
+    let night = sky.sun.w;
+    // l'aria attorno è bruciata, a cerchi come una macchia che si asciuga
+    let edge = r + 0.05 * (fbm(p * 6.0 + 3.0) - 0.5);
+    var burn = 0.0;
+    burn += 0.16 * (1.0 - smoothstep(0.80, 0.81, edge));
+    burn += 0.20 * (1.0 - smoothstep(0.52, 0.53, edge));
+    burn += 0.24 * (1.0 - smoothstep(0.31, 0.32, edge));
+    var c = c0 * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.16, 0.08), burn);
+    // la sagoma: il disco e le colature, fuse
+    let size = 0.180 * (1.0 + 0.05 * sin(a * 3.0 + globals.time * 0.2) + 0.04 * sin(a * 5.0 - 1.0));
+    var body = size - r;
+    for (var k = 0; k < 6; k++) {
+        let h = hash(vec2<f32>(f32(k), 5.0 + sky.live.w));
+        let x = (f32(k) - 2.5) * 0.056 + 0.020 * (h - 0.5);
+        let long = 0.05 + 0.42 * h * h + 0.012 * sin(globals.time * 0.25 + f32(k) * 2.0);
+        let top = -sqrt(max(0.0324 - x * x, 0.0)) * 0.75;
+        let y = clamp(p.y, top - long, top);
+        // il filo si stringe e finisce in una goccia
+        let down = (top - y) / long;
+        let wide = mix(0.040, 0.013, smoothstep(0.0, 0.55, down)) + 0.012 * smoothstep(0.80, 1.0, down) * (0.6 + h);
+        let one = wide - length(p - vec2<f32>(x + 0.004 * sin(y * 40.0 + f32(k)), y));
+        // si fondono dove si toccano
+        let m = clamp(0.5 + 0.5 * (one - body) / 0.040, 0.0, 1.0);
+        body = mix(body, one, m) + 0.040 * m * (1.0 - m);
+    }
+    let rim = mix(vec3<f32>(3.0, 2.3, 1.0), vec3<f32>(0.75, 0.85, 0.42), night);
+    let flesh = mix(vec3<f32>(2.0, 0.82, 0.14), vec3<f32>(0.36, 0.42, 0.16), night);
+    let sore = mix(vec3<f32>(0.80, 0.14, 0.04), vec3<f32>(0.14, 0.12, 0.05), night);
+    let gone = vec3<f32>(0.030, 0.006, 0.008);
+    if (body > -0.010) { c = mix(c, sore * 0.45, 0.75); }
+    if (body > 0.0) {
+        c = rim;
+        if (body > 0.006) { c = flesh; }
+        // il cuore è spostato in alto e sbocconcellato
+        let q = p - vec2<f32>(0.012, 0.020);
+        let core = length(q) + 0.075 * (fbm(q * 11.0 + 1.0 + globals.time * 0.01) - 0.5);
+        if (core < 0.132) { c = sore; }
+        if (core < 0.108) { c = gone; }
+    }
+    return c;
+}
+// CAPPA: il fumo dei nidi, arrivato in alto, si allarga in un soffitto. Colore e quanto copre.
+fn lid(d: vec3<f32>) -> vec4<f32> {
+    if (d.y < 0.03) { return vec4<f32>(0.0); }
+    let eye = view_bindings::view.world_position;
+    let far = 240.0 / d.y;
+    let at = eye.xz + d.xz * far;
+    let wind = vec2<f32>(0.80, 0.60);
+    var much = 0.0;
+    var hot = 0.0;
+    for (var n = 0; n < 3; n++) {
+        let nest = sky.nests[n];
+        let o = at - nest.xz - wind * 130.0;
+        let near = length(o - wind * clamp(dot(o, wind), 0.0, 260.0));
+        much += nest.w * (1.0 - smoothstep(60.0, 520.0, near));
+        hot += nest.w * (1.0 - smoothstep(30.0, 260.0, near));
+    }
+    let q = at / 105.0 - wind * globals.time * 0.010;
+    let w = q + 0.5 * (vec2<f32>(noise(q * 1.7), noise(q * 1.7 + 31.0)) - 0.5);
+    let big = puffs(w, 11.0, 1000.0);
+    let small = puffs(w * 2.4, 23.0, 1000.0);
+    let body = much * 1.5 - 0.55 + (big.x - 0.8) * 0.35 + (small.x - 0.8) * 0.12 + (fbm(q * 0.5) - 0.5) * 0.8;
+    let solid = step(0.0, body);
+    let out = -(big.yz + small.yz * 0.4);
+    let tone = clamp(0.40 + 0.55 * dot(out, normalize(sky.sun.xz + 0.001)) / sqrt(dot(out, out) + 2.2) - 0.25 * smoothstep(0.0, 0.8, body) + 0.30 * (1.0 - smoothstep(0.0, 0.10, body)), 0.0, 1.0);
+    let step4 = floor(tone * 3.99) / 3.0;
+    let dark = vec3<f32>(0.040, 0.018, 0.014) + sky.haze.rgb * vec3<f32>(0.05, 0.032, 0.026);
+    let fair = (sky.beam.rgb * 0.35 + sky.haze.rgb * 0.25 + 0.08) * vec3<f32>(0.44, 0.28, 0.19);
+    var c = mix(dark, fair, step4);
+    // sopra i nidi la pancia è accesa dal basso
+    let glow = floor(clamp(hot, 0.0, 1.0) * 3.99) / 3.0;
+    c += vec3<f32>(0.46, 0.13, 0.025) * glow * mix(0.35, 1.0, step4) * mix(1.0, 0.35, sky.sun.w);
+    c = mix(c, sky.haze.rgb, smoothstep(700.0, 2600.0, far) * 0.85);
+    return vec4<f32>(c, solid * smoothstep(0.05, 0.10, d.y));
+}
+// MUFFA: il cielo è andato a male come il pane. Colonie tonde a cerchi, e al centro l'ha mangiato.
+fn mould(r: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
+    let q0 = r.xz / (0.42 + max(r.y, 0.0)) * 1.55 + sky.live.w * 0.37;
+    let q = q0 + 0.42 * (vec2<f32>(fbm(q0 * 2.6), fbm(q0 * 2.6 + 50.0)) - 0.5);
+    var best = 9.0;
+    var id = 0.0;
+    for (var s = 0; s < 2; s++) {
+        let k = select(1.0, 2.6, s == 1);
+        let g = floor(q * k);
+        for (var b = -1; b <= 1; b++) {
+            for (var a = -1; a <= 1; a++) {
+                let i = g + vec2<f32>(f32(a), f32(b));
+                let h = hash(i + 91.0 * f32(s));
+                // a grappoli, col cielo pulito in mezzo
+                if (h > smoothstep(0.36, 0.62, noise(i / k * 0.8 + 4.0)) * select(1.2, 0.9, s == 1)) { continue; }
+                let at = i + 0.2 + 0.6 * vec2<f32>(hash(i + 7.0), hash(i + 13.0));
+                let size = 0.30 + 0.45 * hash(i + 29.0);
+                let t = length(q * k - at) / size;
+                if (t < best) { best = t; id = h; }
+            }
+        }
+    }
+    if (best > 1.0) { return c0; }
+    // peluria chiara sull'orlo, poi verde nero, un cerchio pallido, e il buco
+    let hair = noise(q0 * 70.0);
+    var c = c0 * vec3<f32>(0.80, 0.76, 0.66);
+    if (best + 0.10 * hair < 0.95) { c = c0 * vec3<f32>(1.22, 1.22, 1.35); }
+    if (best + 0.06 * hair < 0.82) { c = c0 * vec3<f32>(0.46, 0.50, 0.42); }
+    if (best < 0.62) { c = c0 * vec3<f32>(0.33, 0.33, 0.30); }
+    if (best < 0.50) { c = c0 * vec3<f32>(0.19, 0.17, 0.17); }
+    if (best < 0.34 && id < 0.36) { c = vec3<f32>(0.045, 0.010, 0.012); }
+    // granelli di spore
+    if (best < 0.80 && hash(q0 * 130.0) > 0.93) { c *= 1.7; }
+    return c;
 }
 fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let to = acos(clamp(dot(d, sky.sun.xyz), -1.0, 1.0));
@@ -464,7 +586,9 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let size = mix(0.040, 0.046, night);
     let disc = 1.0 - smoothstep(size * 0.96, size, to);
     let face = mix(vec3<f32>(3.6, 3.3, 2.7), vec3<f32>(0.95, 0.98, 0.62) * (0.75 + 0.4 * fbm(d.xz * 60.0)), night) * mix(vec3<f32>(1.0), sky.beam.rgb, 0.5);
-    c = mix(c, face, disc * sky.beam.w);
+    let rot = i32(sky.live.x + 0.5);
+    if ((rot == 1 || rot == 4) && sky.beam.w > 0.0) { c = yolk(d, c); } else { c = mix(c, face, disc * sky.beam.w); }
+    if (rot == 3) { c = mould(r, c); }
 
     var k = textureSampleLevel(clouds, smooth_edge, uv, 0.0);
     // il lampo accende le nuvole da dentro, un pezzo di cielo per volta
@@ -476,10 +600,15 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     }
     // la nebbia si mangia le nuvole basse e vela le altre
     k *= smoothstep(0.02, 0.34, d.y) * 0.92;
+    if (rot == 1 || rot == 4) { k *= smoothstep(0.28, 0.46, to); }
     c = c * (1.0 - k.a) + k.rgb;
     let low = mix(sky.haze.rgb, c, smoothstep(-0.02, 0.36, d.y));
     c = mix(low, c, 0.25 * smoothstep(0.0, 0.1, d.y));
 
+    if (rot == 2 || rot == 4) {
+        let roof = lid(d);
+        c = mix(c, roof.rgb, roof.a);
+    }
     for (var n = 0; n < 3; n++) {
         if (sky.nests[n].w <= 0.0) { continue; }
         let smoke = plume(d, sky.nests[n]);

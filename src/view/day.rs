@@ -115,6 +115,8 @@ impl Day {
             Night => (40.0, 3_400.0, [0.74, 0.84, 0.58], [0.007, 0.011, 0.008], [0.026, 0.033, 0.016], [0.076, 0.088, 0.040], [0.38, 0.46, 0.40], 1500.0),
         };
         let v = Vec3::from_array;
+        // il sole marcio è il protagonista: sta dove lo si vede
+        let high = if matches!(rot(), 1 | 4) { high.min(27.0) } else { high };
         let (a, h) = (self.turn(1), high.to_radians());
         let mut c = Cast {
             to: vec3(a.cos() * h.cos(), h.sin(), a.sin() * h.cos()),
@@ -170,11 +172,16 @@ impl Day {
             middle: c.middle.extend((self.weather == Storm) as u32 as f32),
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
             nests: [Vec4::ZERO; 3],
-            live: vec4(0.0, 0.0, 0.0, (self.seed % 997) as f32),
+            live: vec4(rot() as f32, 0.0, 0.0, (self.seed % 997) as f32),
         }
     }
 }
 
+/// Quale corruzione, scelta con `--marcio`: 1 sole marcio, 2 cappa di fumo, 3 muffa, 4 sole e cappa.
+fn rot() -> u32 {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--marcio").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+}
 /// Numero di stile che `sky.wesl` riconosce come cielo di giornata.
 pub const DAY: usize = 8;
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
@@ -192,7 +199,7 @@ pub struct Dome {
     pub shade: Vec4,
     /// Dove sono i nidi; w quanto fumano.
     pub nests: [Vec4; 3],
-    /// y giro della volta, z lampo, w numero.
+    /// x quale corruzione, y giro della volta, z lampo, w numero.
     pub live: Vec4,
 }
 
