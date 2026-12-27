@@ -275,8 +275,10 @@ impl Soar {
         // non basta che passi un filo: una fronda di lato copre metà schermo
         for o in [Vec3::ZERO, rot * Vec3::X, rot * Vec3::NEG_X, rot * Vec3::Y, rot * Vec3::NEG_Y] {
             let from = from + o * 0.6;
+            // un tronco di lato non è addosso: basta stringere un poco
+            let least = if o == Vec3::ZERO { 0.2 } else { 2.2 };
             // le chiome fanno avvicinare, ma mai fino addosso: quelle che restano in mezzo non si disegnano
-            dist = dist.min(reach(from, back, dist, true).max(LEAFY)).min(reach(from, back, dist, false).max(0.2));
+            dist = dist.min(reach(from, back, dist, true).max(LEAFY)).min(reach(from, back, dist, false).max(least));
         }
         if let Some(t) = sim.soil.raycast(from, back, dist + GAP) {
             dist = dist.min((t - GAP).max(0.2));

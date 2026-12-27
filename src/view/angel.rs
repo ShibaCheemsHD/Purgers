@@ -338,7 +338,7 @@ pub fn animate(
         // in volo il corpo si stende tutto insieme
         *t = *t * lie;
         // da morto resta il corpo, finché non arriva il ricambio
-        *v = if first || look.rig.inside || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
+        *v = if first || look.rig.inside && look.soar.shift < 0.5 || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
