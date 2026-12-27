@@ -695,9 +695,9 @@ impl Hulk {
     }
     /// Le luci dentro: dove, fin dove arrivano, quanto forti, di che colore. Verso il nucleo diventano d'ambra.
     pub fn lamps(&self) -> Vec<(Vec3, f32, f32, [f32; 3])> {
-        const COLD: [f32; 3] = [0.62, 0.42, 1.0];
-        const SICK: [f32; 3] = [0.92, 0.88, 0.52];
-        const WARM: [f32; 3] = [1.0, 0.50, 0.20];
+        const COLD: [f32; 3] = [0.72, 0.62, 1.0];
+        const SICK: [f32; 3] = [1.0, 0.82, 0.58];
+        const WARM: [f32; 3] = [1.0, 0.60, 0.34];
         // morta, resta un barlume: chi è dentro deve poter uscire
         let live = self.dying.map_or(1.0, |t| (1.0 - t / 4.0).max(0.35));
         let mut out = vec![];
@@ -711,7 +711,7 @@ impl Hulk {
             for i in 0..n {
                 let a = (i as f32 + 0.3 * k as f32) * TAU / n as f32;
                 let p = h.at + vec3(a.cos() * h.r * 0.45, h.high * 0.34, a.sin() * h.r * 0.45);
-                out.push((self.point(p.x, p.y, p.z), 12.0 + h.r * 1.4, 0.20 * h.r * live, tone));
+                out.push((self.point(p.x, p.y, p.z), 12.0 + h.r * 1.4, 0.36 * h.r * live, tone));
             }
         }
         for g in self.plan().guts.iter().filter(|g| g.kind != Duct::Gash) {
@@ -724,7 +724,7 @@ impl Hulk {
             let n = (long / 15.0).ceil();
             for i in 0..n as usize {
                 let (p, _) = along_line(&g.line, (i as f32 + 0.5) * long / n);
-                out.push((self.point(p.x, p.y + g.r * 0.8, p.z), 17.0, 0.8 * live, tone));
+                out.push((self.point(p.x, p.y + g.r * 0.8, p.z), 18.0, 1.5 * live, tone));
             }
         }
         // il nucleo batte
@@ -1106,16 +1106,17 @@ mod tests {
         let h = Hulk::new(vec![Vec2::ZERO, vec2(0.0, -900.0)], seed, |_| 0.0);
         println!("scolpita in {:.1} s", t.elapsed().as_secs_f32());
         let tint = |m: u8| match m {
-            mat::BONE => vec3(0.80, 0.72, 0.52),
+            mat::BONE => vec3(0.66, 0.60, 0.47),
             mat::PLATE => vec3(0.62, 0.60, 0.66),
-            mat::SINEW => vec3(0.72, 0.42, 0.34),
+            mat::SINEW => vec3(0.52, 0.35, 0.29),
             mat::HEART => vec3(1.0, 0.65, 0.1),
             mat::TAR => vec3(0.05, 0.04, 0.05),
             mat::MAW => vec3(0.62, 0.20, 0.24),
             mat::FILTH => vec3(0.35, 0.10, 0.10),
             mat::VEIN => vec3(0.75, 0.05, 0.10),
             mat::GLUE => vec3(0.85, 0.65, 0.25),
-            _ => vec3(0.55, 0.14, 0.14),
+            mat::FLESH => vec3(0.30, 0.06, 0.06),
+            _ => vec3(0.42, 0.14, 0.11),
         };
         let p = h.plan();
         let (st, w, c) = (hall(p, Organ::Stomach), hall(p, Organ::Womb), hall(p, Organ::Heart));
@@ -1127,6 +1128,10 @@ mod tests {
             ("muso", vec3(-46.0, 16.0, -168.0), vec3(0.0, 17.0, -104.0)),
             ("muso-basso", vec3(12.0, 3.0, -168.0), vec3(0.0, 16.0, -106.0)),
             ("muso-lato", vec3(-80.0, 22.0, -104.0), vec3(0.0, 18.0, -98.0)),
+            ("spalla", vec3(-105.0, 34.0, -70.0), vec3(-30.0, 24.0, -36.0)),
+            ("costato", vec3(-120.0, 30.0, 4.0), vec3(0.0, 27.0, 6.0)),
+            ("anca", vec3(-105.0, 38.0, 90.0), vec3(-22.0, 22.0, 52.0)),
+            ("zampa", vec3(-108.0, 14.0, -88.0), vec3(-48.0, 12.0, -44.0)),
             ("alto", vec3(-10.0, 260.0, 12.0), vec3(0.0, 0.0, 11.9)),
             ("dietro", vec3(110.0, 70.0, 190.0), vec3(0.0, 24.0, 10.0)),
             ("gola", vec3(0.0, 9.0, -108.0), vec3(0.0, 14.0, -70.0)),

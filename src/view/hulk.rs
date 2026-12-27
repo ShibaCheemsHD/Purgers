@@ -15,7 +15,7 @@ use std::collections::HashMap;
 /// Il cubo più largo è un blocco raddoppiato tante volte.
 const TOP: u8 = 3;
 /// Entro questi metri un cubo di quel livello si divide in otto.
-const SPLIT: [f32; TOP as usize + 1] = [0.0, 30.0, 74.0, 170.0];
+const SPLIT: [f32; TOP as usize + 1] = [0.0, 34.0, 110.0, 280.0];
 /// Le ombre le fa questo livello, un po' più magro della forma vera.
 const SHADE: u8 = 2;
 const THIN: f32 = 0.9;
@@ -104,9 +104,10 @@ impl Sample {
     fn occl(&self, q: Vec3, n: Vec3) -> f32 {
         let free = |far: f32| {
             let c = (q + n * far / self.step).round().as_ivec3();
-            (self.d(c) / 60.0 / far).clamp(-0.2, 1.0)
+            // oltre i due metri le distanze non sono scritte
+            (self.d(c) / 60.0 / far.min(2.0)).clamp(-0.2, 1.0)
         };
-        (0.5 + 0.20 * (1.0 - free(0.9)) + 0.26 * (1.0 - free(1.9))).clamp(0.3, 0.95)
+        (0.47 + 0.16 * (1.0 - free(0.9)) + 0.20 * (1.0 - free(1.9)) + 0.20 * (1.0 - free(3.6))).clamp(0.3, 0.95)
     }
     fn mesh(&self, thin: f32) -> Option<Mesh> {
         let near: [IVec3; 8] = std::array::from_fn(|k| IVec3::new(k as i32 & 1, k as i32 >> 1 & 1, k as i32 >> 2));

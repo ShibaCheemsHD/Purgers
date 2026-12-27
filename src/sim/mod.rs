@@ -14,6 +14,7 @@ pub mod flora;
 pub mod gait;
 pub mod gloom;
 pub mod giant;
+pub mod brawn;
 mod burrow;
 mod gore;
 pub mod hand;

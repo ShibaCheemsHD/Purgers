@@ -101,6 +101,23 @@ impl Surface {
     /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
         let raw = (0x5c0e14, 0x180406, 0x1c0424, 0xb02a30);
+        if crate::sim::model::real() >= 2 {
+            // carne vera: il muscolo è bruno rosso, il tendine quasi bianco, e dentro è tutto più scuro dei nemici
+            for (m, color, dirt) in [
+                (mat::MUSCLE, 0x8c3c30, 0x260a08),
+                (mat::MUSCLE_Z, 0x8c3c30, 0x260a08),
+                (mat::FLESH, 0x6e2621, 0x1c0606),
+                (mat::SINEW, 0xa88470, 0x4a2620),
+                (mat::MAW, 0x3e1618, 0x0a0304),
+                (mat::FILTH, 0x5c261c, 0x180806),
+                (mat::VEIN, 0x5a1a2c, 0x1c0606),
+            ] {
+                let r = &mut self.table[m as usize];
+                r.color = lin(color).extend(r.color.w);
+                r.dirt = lin(dirt).extend(r.dirt.w);
+            }
+            return;
+        }
         for (m, (color, dirt, deep, high)) in [
             (mat::FLESH, raw),
             (mat::MUSCLE, raw),

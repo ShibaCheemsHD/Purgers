@@ -5,6 +5,7 @@
 //! stomaco, dallo stomaco si va nell'intestino, i polmoni stanno sotto la schiena, il cuore ha la sua corazza. Gli
 //! organi si spostano, si scambiano di lato, e le gallerie che li uniscono si cercano una strada nuova.
 use super::Rng;
+use super::brawn::{self, worn};
 use super::hulk::SIZE;
 use super::model::{add, blend, cap, horn};
 use super::throat::{GREAT, PLAIN, SMALL};
@@ -102,6 +103,14 @@ pub fn fuzz(p: Vec3, seed: u32) -> f32 {
     let low = mix(mix(h(0, 0, 0), h(1, 0, 0), f.x), mix(h(0, 1, 0), h(1, 1, 0), f.x), f.y);
     let top = mix(mix(h(0, 0, 1), h(1, 0, 1), f.x), mix(h(0, 1, 1), h(1, 1, 1), f.x), f.y);
     mix(low, top, f.z) * 2.0 - 1.0
+}
+/// I cordoni sulle pareti di dentro: 1 in mezzo a uno, 0 dove non ce ne sono.
+fn web(q: Vec3) -> f32 {
+    (1.0 - fuzz(q / 5.5, 24).abs() * 5.5).max(0.0)
+}
+/// Quanto è lontana la vena più vicina, in proporzione a quanto è grossa.
+fn vein(q: Vec3) -> f32 {
+    (fuzz(q / 5.0, 21).abs() * 5.0).min(fuzz(q / 7.5 + 9.0, 22).abs() * 7.5)
 }
 /// Ellissoide con distanze quasi vere anche quando è molto allungato.
 fn egg(p: Vec3, c: Vec3, r: Vec3) -> f32 {
@@ -262,7 +271,8 @@ fn bones(q: Vec3, smooth: f32, d: f32, mut out: (u8, f32)) -> (u8, f32) {
             let end = -left * 34.0;
             let box2 = vec2(side.max(end), flat);
             let e = box2.max(Vec2::ZERO).length() + box2.max_element().min(0.0) - 0.3;
-            out = add(out, mat::BONE, e * 0.85);
+            let grain = worn(q, vec3(a.cos() * q.x.signum(), -a.sin(), 0.0));
+            out = add(out, mat::BONE, (e + grain) * 0.8);
             if r.out != Vec3::ZERO {
                 let foot = r.tip - r.out * 0.4;
                 out = add(out, mat::BONE, horn(q, foot, r.tip + r.out * 0.55 + Vec3::Y * 0.8, r.tip + r.out - Vec3::Y * 2.0, 2.6));
@@ -275,7 +285,8 @@ fn bones(q: Vec3, smooth: f32, d: f32, mut out: (u8, f32)) -> (u8, f32) {
         }
         // il corpo della vertebra affiora come una piastra, la spina è piegata all'indietro
         let o = q - s.foot - Vec3::Y * 0.2;
-        let body = egg(o, Vec3::ZERO, vec3(5.2, 2.2, 3.5)) + 0.3 * fuzz(q / 1.9, 14);
+        let grain = worn(q, Vec3::Y);
+        let body = egg(o, Vec3::ZERO, vec3(5.2, 2.2, 3.5)) + 0.3 * fuzz(q / 1.9, 14) + grain;
         out = add(out, mat::BONE, body);
         let e = horn(
             q,
@@ -284,7 +295,7 @@ fn bones(q: Vec3, smooth: f32, d: f32, mut out: (u8, f32)) -> (u8, f32) {
             s.foot + vec3(0.0, s.tall, s.tall * 0.55),
             1.7 + 0.10 * s.tall,
         );
-        out = add(out, mat::BONE, e);
+        out = add(out, mat::BONE, e + grain * 0.7);
     }
     // sulla coda le creste stanno ai lati, come nei coccodrilli: in mezzo resta la strada
     if q.z > 60.0 {
@@ -374,12 +385,12 @@ fn head(q: Vec3, mut out: (u8, f32)) -> (u8, f32) {
     let low = jaw(q);
     // osso vecchio: butterato, e crepato lungo le suture
     let crack = (1.0 - fuzz(q / 7.0, 65).abs() * 11.0).max(0.0);
-    let rough = 0.8 * fuzz(q / 3.3, 61) + 0.45 * fuzz(q / 1.3, 62) + 1.7 * crack;
+    let rough = 0.8 * fuzz(q / 3.3, 61) + 0.45 * fuzz(q / 1.3, 62) + 1.7 * crack + 1.6 * worn(q, Vec3::Z);
     // l'osso nudo copre il muso e gira attorno alle orbite; dietro ricomincia la carne, col margine strappato
     let edge = -103.0 + 0.62 * (q.y - 16.0).max(0.0) + 2.6 * fuzz(q / 4.0, 63);
     let bare = (up - 1.5 + 0.4 * rough).max((q.z - edge) * 0.8).max(-up - 3.0);
     out = add(out, mat::BONE, bare);
-    let below = (low - 1.6 + 0.4 * rough).max((q.z + 104.0 + 2.4 * fuzz(q / 4.0, 64)) * 0.8).max(-low - 3.0);
+    let below = (low - 1.6 + 0.4 * rough).max((q.z + 100.0 + 0.9 * (q.y - 2.0) + 5.0 * fuzz(q / 6.0, 64)) * 0.7).max(-low - 3.0);
     out = add(out, mat::BONE, below);
     // la corona sulla nuca, tre creste che si allungano sul collo
     for (x, s) in [(0.0, 1.0), (9.0, 0.9), (17.0, 0.8)] {
@@ -813,7 +824,10 @@ impl Anatomy {
     fn caves(&self, q: Vec3) -> (f32, f32, (u8, f32)) {
         let (mut wall, mut hole, mut trim) = (f32::MAX, f32::MAX, (mat::BONE, 9.0f32));
         let bump = 0.45 * fuzz(q / 3.1, 5) + 0.9 * fuzz(q / 8.0, 6);
+        // le pareti non sono lisce: cordoni grossi che si intrecciano, grinze in mezzo, e le vene in rilievo
+        let relief = 1.1 * web(q).powi(2) + 0.45 * (1.0 - fuzz(q / 2.0, 25).abs() * 4.0).max(0.0) - 0.45 + 0.7 * (1.0 - vein(q) / 0.5).max(0.0);
         let mut put = |w: f32, floor: f32, t: (u8, f32)| {
+            let w = w + relief;
             // il pavimento taglia la stanza con uno spigolo tondo, così le pareti ci scendono dentro
             let h = -blend(-w, -(floor + 0.35 * bump - q.y), 1.6);
             if w < wall {
@@ -961,25 +975,23 @@ impl Anatomy {
         let mut d = smooth;
         let mut m = mat::MUSCLE;
         if smooth.abs() < 9.0 {
-            // pieghe larghe, e fasci di muscolo che corrono verso la coda; sul collo la pelle si raggrinza ad anelli
-            let fold = 1.4 * fuzz(q / 11.0, 1) + 0.6 * fuzz(q / 4.3, 2);
-            let neck = ease(-44.0, -56.0, q.z) * ease(-94.0, -84.0, q.z);
-            let s = (q.y * 0.42 + 4.2 * fuzz(q / 19.0, 3) + q.x.abs() * 0.10) * 0.72;
-            let cord = (s * PI).sin().abs().sqrt() * 0.75 + 0.25 * (s * 3.3 * PI + 3.0 * fuzz(q / 8.0, 13)).sin().abs().sqrt();
+            // i muscoli, uno per uno, tesi sulle ossa; verso il muso si spianano sotto il teschio
+            let fold = 0.9 * fuzz(q / 11.0, 1) + 0.35 * fuzz(q / 4.3, 2);
+            let calm = 1.0 - if q.y > 11.0 { ease(-90.0, -99.0, q.z) } else { ease(-101.0, -108.0, q.z) };
+            let (kind, dressed) = brawn::trunk().dress(q, smooth);
             // bubboni, qua e là
-            let boil = 3.4 * (fuzz(q / 5.2, 15) - 0.42).max(0.0);
-            let ring = ((q.z * 0.23 + 0.5 * fuzz(q / 9.0, 7) + 0.02 * q.y) * PI).sin().abs().sqrt();
-            let deep = cord + (ring - cord) * neck;
-            let calm = 1.0 - 0.6 * ease(-88.0, -98.0, q.z);
-            d += (fold + (1.5 + 0.6 * neck) * (0.6 - deep)) * calm - boil;
+            let boil = 3.4 * (fuzz(q / 5.2, 15) - 0.50).max(0.0);
+            d += fold * (0.4 + 0.6 * calm) + (dressed - smooth) * calm - boil;
+            // brandelli di fascia rimasti attaccati
+            m = match kind {
+                mat::MUSCLE | mat::MUSCLE_Z if fuzz(q / vec3(3.0, 3.0, 9.0), 4) > 0.58 + 0.25 * fuzz(q / 1.3, 5) => mat::SINEW,
+                _ => kind,
+            };
             for (a, b, r) in &self.vents {
                 // le labbra degli sfiati
                 let t = ((q - *a).dot(*b - *a) / a.distance_squared(*b)).clamp(0.0, 1.0);
                 let ring = q.distance(a.lerp(*b, t)) - r * 1.2 - 1.4;
                 d = blend(d, ring.hypot(smooth - 0.4) - 1.7, 1.6);
-            }
-            if deep < 0.42 && fuzz(q / 6.0, 4) > -0.1 {
-                m = mat::SINEW;
             }
         }
         let mut out = (m, d);
@@ -1001,13 +1013,14 @@ impl Anatomy {
             // dentro la carne cambia colore, le vene corrono sulle pareti, e a terra ristagna il marcio
             if hole > -0.5 && hole < 3.5 && smooth < 0.5 {
                 let near = self.pull(q);
-                let vein = (fuzz(q / 5.0, 21).abs() * 5.0).min(fuzz(q / 7.5 + 9.0, 22).abs() * 7.5);
-                out.0 = if vein < 0.16 + 0.75 * near * near {
+                out.0 = if vein(q) < 0.16 + 0.75 * near * near {
                     mat::VEIN
                 } else if wall < -1.2 {
                     if fuzz(q / 4.0, 23) > 0.25 { mat::MAW } else { mat::FILTH }
-                } else if fuzz(q / 3.0, 24) > 0.35 {
+                } else if web(q) > 0.80 {
                     mat::SINEW
+                } else if web(q) < 0.02 && fuzz(q / 3.0, 26) > 0.42 {
+                    mat::MAW
                 } else {
                     mat::FLESH
                 };
@@ -1139,20 +1152,20 @@ pub const SHIN: f32 = 53.0;
 /// La coscia: scende lungo -y dall'anca al ginocchio.
 pub fn thigh(p: Vec3) -> (u8, f32) {
     let u = (-p.y / THIGH).clamp(0.0, 1.0);
-    let fold = 0.9 * fuzz(p / 7.0, 41) + 0.4 * fuzz(p / 3.0, 42);
-    let a = p.x.atan2(p.z);
-    let cord = ((a * 4.0 + 1.6 * fuzz(p / 9.0, 43)).sin()).abs().sqrt();
-    let r = 14.5 - 3.8 * u + 2.4 * (u * PI).sin();
-    let d = cap(p, Vec3::ZERO, Vec3::NEG_Y * THIGH, 0.0, 0.0) - r + fold + 0.9 * (0.6 - cord);
-    let mut out = (if cord < 0.45 { mat::SINEW } else { mat::MUSCLE }, d);
+    let r = brawn::thick(u);
+    let flat = cap(p, Vec3::ZERO, Vec3::NEG_Y * THIGH, 0.0, 0.0) - r;
+    let (m, d) = if flat.abs() < 8.0 { brawn::thigh().dress(p, flat) } else { (mat::MUSCLE, flat) };
+    let mut out = (m, d + 0.5 * fuzz(p / 7.0, 41));
+    let grain = worn(p, Vec3::Y);
     // la rotula, larga abbastanza da starci in piedi
-    let knee = egg(p, vec3(1.5, -THIGH, 0.0), vec3(11.5, 10.0, 11.0)) + 0.5 * fuzz(p / 3.5, 44);
+    let side = vec3(p.x, p.y, p.z.abs());
+    let knee = blend(egg(p, vec3(4.0, -THIGH + 1.0, 0.0), vec3(10.0, 9.0, 7.0)), egg(side, vec3(0.5, -THIGH, 5.6), vec3(10.0, 9.8, 5.8)), 1.6) + 0.5 * fuzz(p / 3.5, 44) + grain;
     out = add(out, mat::BONE, knee);
     // scudi d'osso sul davanti, uno sopra l'altro come tegole
     for k in 0..4 {
         let y = -5.0 - 6.2 * k as f32;
         let c = vec3(r * 0.86, y, 0.0);
-        let e = egg(p, c, vec3(2.8, 4.3, 6.5 - 0.6 * k as f32)) + 0.4 * fuzz(p / 2.4, 45);
+        let e = egg(p, c, vec3(2.8, 4.3, 6.5 - 0.6 * k as f32)) + 0.4 * fuzz(p / 2.4, 45) + grain;
         out = add(out, mat::BONE, e);
     }
     (out.0, out.1 * 0.9)
@@ -1160,12 +1173,13 @@ pub fn thigh(p: Vec3) -> (u8, f32) {
 /// Lo stinco: una lama d'osso fasciata di carne, con mensole per arrampicarsi, e il piede.
 pub fn shin(p: Vec3) -> (u8, f32) {
     let u = (-p.y / SHIN).clamp(0.0, 1.0);
-    let q = p - vec3(3.0 * (u * PI).sin(), 0.0, 0.0);
-    let blade = cap(q * vec3(0.72, 1.0, 1.0), Vec3::ZERO, Vec3::NEG_Y * SHIN, 7.5, 6.4) + 0.35 * fuzz(p / 2.6, 51);
-    let a = q.x.atan2(q.z);
-    let wrap = ((a * 3.0 + q.y * 0.07 + 1.8 * fuzz(p / 9.0, 52)).sin()).abs().sqrt();
-    let meat = cap(q, Vec3::ZERO, Vec3::NEG_Y * SHIN * 0.88, 11.5, 8.0) + 1.1 * fuzz(p / 6.0, 53) + 1.3 * (0.55 - wrap);
-    let mut out = add((mat::BONE, blade), if wrap < 0.45 { mat::SINEW } else { mat::MUSCLE }, meat);
+    let q = p - vec3(brawn::bow(u), 0.0, 0.0);
+    let grain = worn(p, Vec3::Y);
+    let blade = cap(q * vec3(0.72, 1.0, 1.0), Vec3::ZERO, Vec3::NEG_Y * SHIN, 7.5, 6.4) + 0.35 * fuzz(p / 2.6, 51) + grain;
+    let flat = cap(q, Vec3::ZERO, Vec3::NEG_Y * SHIN, 0.0, 0.0) - brawn::lean(u);
+    let (m, meat) = if flat.abs() < 8.0 { brawn::shin().dress(p, flat) } else { (mat::MUSCLE, flat) };
+    // davanti la tibia affiora nuda tra il tibiale e il polpaccio
+    let mut out = add((mat::BONE, blade), m, meat + 0.4 * fuzz(p / 6.0, 53));
     // il piede: largo, tozzo, con cinque dita aperte in avanti
     let sole = vec3(1.5, -SHIN + 1.5, 0.0);
     let foot = egg(p, sole, vec3(12.5, 7.5, 12.0)) + 0.7 * fuzz(p / 4.0, 54);
@@ -1176,10 +1190,15 @@ pub fn shin(p: Vec3) -> (u8, f32) {
         let long = if k == 2 { 13.0 } else { 11.5 };
         meat = blend(meat, cap(p, sole + w * 5.0, sole + w * long - Vec3::Y * 1.0, 4.8, 3.6), 1.2);
     }
+    // sul dorso del piede le corde vanno ognuna al suo dito
+    let fan = (p.z).atan2(p.x - 1.0 + 6.0);
+    let cord = (fan / 0.40 * PI).cos().abs().sqrt();
+    let top = ease(-SHIN + 1.0, -SHIN + 5.0, p.y);
+    meat += (0.9 * (0.6 - cord) + 0.25 * (0.5 - (fan / 0.13 * PI).cos().abs())) * top;
     let was = out;
     out.1 = blend(out.1, meat, 3.0);
     if meat < was.1 {
-        out.0 = if fuzz(p / 3.0, 55) > 0.3 { mat::SINEW } else { mat::MUSCLE };
+        out.0 = if cord * top > 0.90 { mat::SINEW } else if cord < 0.35 || fuzz(p / 4.0, 55) > 0.5 { mat::FLESH } else { mat::MUSCLE };
     }
     for k in 0..5 {
         let a = (k as f32 - 2.0) * 0.55;
@@ -1198,8 +1217,10 @@ pub fn shin(p: Vec3) -> (u8, f32) {
         let l = o.dot(w);
         // sopra sono piatti
         let side = vec2(o.dot(w.cross(Vec3::Y)), (o.y + 0.5).min(0.0) * 1.2 + (o.y - 0.1).max(0.0) * 2.5).length();
-        let e = (side - 1.9 + 0.12 * (l - 8.5).max(0.0)).max(l - 14.0).max(-l);
-        out = add(out, mat::BONE, e * 0.8);
+        // larghi alla radice, spezzati in punta: osso cresciuto dove non doveva
+        let tip = 13.6 + 1.2 * fuzz(p / 1.6, 56);
+        let e = (side - 3.0 + 0.16 * (l - 5.0).max(0.0) + 0.4 * fuzz(p / 1.8, 57) + 0.6 * grain).max(l - tip).max(-l);
+        out = add(out, mat::BONE, e * 0.75);
     }
     (out.0, out.1 * 0.85)
 }
