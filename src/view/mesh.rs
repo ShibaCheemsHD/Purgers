@@ -1191,11 +1191,11 @@ pub fn pressed(mut m: Mesh) -> Mesh {
 #[derive(Default)]
 pub struct Buf {
     pub pos: Vec<[f32; 3]>,
-    nor: Vec<[f32; 3]>,
+    pub nor: Vec<[f32; 3]>,
     /// I tre materiali e la pienezza attorno.
     pub col: Vec<[f32; 4]>,
     /// Peso del secondo e del terzo materiale.
-    uv: Vec<[f32; 2]>,
+    pub uv: Vec<[f32; 2]>,
     /// x quanto è rotto, y verso in cui si gonfia il tratto nero.
     pub torn: Vec<[f32; 2]>,
     pub idx: Vec<u32>,
