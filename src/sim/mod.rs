@@ -4,6 +4,7 @@
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
 pub mod bot;
+mod climb;
 pub mod deck;
 pub mod depot;
 pub mod flayed;
@@ -44,7 +45,7 @@ pub mod voxel;
 mod tests;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
-use flayed::{Flayed, SIZE};
+use flayed::{Flayed, SIZE, flat};
 use flea::Flea;
 use hoarder::Hoarder;
 use matter::Break;
@@ -406,6 +407,10 @@ pub trait WallProbe {
     fn ground(&self, _p: Vec3) -> f32 {
         0.0
     }
+    /// Di che materia è fatto un punto; 0 è aria.
+    fn what(&self, _p: Vec3) -> u8 {
+        0
+    }
 }
 
 /// Tiene la base di un corpo sul terreno. Se il terreno manca di colpo il corpo resta in aria e scende.
@@ -576,6 +581,8 @@ pub struct World {
     /// La sagoma fisica di ogni stampo: le copie intatte ne usano una sola.
     shells: std::collections::HashMap<usize, SharedShape>,
     pub paths: path::Paths,
+    /// Dove si sale a prendere ciascun giocatore, quando sta in cima a qualcosa.
+    rungs: Vec<climb::Rungs>,
     /// Meta del giocatore automatico: le strade portano anche lì.
     pub beacon: Option<Vec3>,
     /// Le lastre del terreno nella fisica.
@@ -699,6 +706,7 @@ impl World {
             shells: Default::default(),
             soil: Soil::default(),
             paths: Default::default(),
+            rungs: vec![],
             beacon: None,
             floor: vec![],
             flung: vec![],
@@ -873,6 +881,11 @@ impl World {
         }
     }
 
+    /// Chi gioca sta in cima a qualcosa, e chi lo cerca da `at` è abbastanza vicino: dove attaccarsi per salire.
+    fn rung(&self, at: Vec3, who: usize) -> Option<Vec3> {
+        let r = self.rungs.get(who)?.near(at)?;
+        (flat(r - at).length() < 15.0 && self.players[who].pos.y - at.y > 1.2).then(|| r.with_y(self.players[who].pos.y))
+    }
     fn nearest(&self, at: Vec3) -> usize {
         let d = |i: &usize| self.players[*i].pos.distance(at);
         (0..self.players.len()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(0)
@@ -898,7 +911,16 @@ impl World {
             if let Some(v) = flee {
                 (f.order, f.prey, f.haste) = (None, v, 0.9);
             }
-            let target = rival.map_or_else(|| self.paths.way(f.pos, target, who), |r| r.at);
+            let climbing = f.grip.on && rival.is_none();
+            let at = f.pos;
+            let rung = if climbing || rival.is_some() { None } else { self.rung(at, who) };
+            let target = match rival {
+                Some(r) => r.at,
+                None if climbing => target,
+                None => self.paths.way(at, target, who),
+            };
+            let f = &mut self.pack[i];
+            f.rung = rung;
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = gloom::hold(f.pos, 0.0);
             match rival {
@@ -913,6 +935,10 @@ impl World {
             let (a, b) = self.pack.split_at_mut(i + 1);
             let a = &mut a[i];
             for b in b {
+                // in parete o su piani diversi non si toccano
+                if (b.pos.y - a.pos.y).abs() > 1.1 {
+                    continue;
+                }
                 let d = vec3(b.pos.x - a.pos.x, 0.0, b.pos.z - a.pos.z);
                 let l = d.length();
                 // chi è a terra si scavalca, tra chi è in piedi ci si spintona
@@ -1008,7 +1034,11 @@ impl World {
         self.run_springs(&mut out);
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
-        self.paths.update(goals, &self.props, self.tick);
+        self.paths.update(goals, self.players.len(), &self.props, self.tick);
+        self.rungs.resize_with(self.players.len(), Default::default);
+        for (r, p) in self.rungs.iter_mut().zip(&self.players) {
+            r.look(p.pos, self.tick, &Land { props: &self.props, soil: &self.soil });
+        }
         self.sense(&mut out);
         self.lead(&mut out);
         self.run_pack(&mut out);
@@ -1023,7 +1053,7 @@ impl World {
         self.run_rolls(&mut out);
         self.run_bores(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
-            for w in 0..self.props.len() {
+            for w in self.props.touched(at, 2.0) {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
             }
         }
@@ -1356,7 +1386,7 @@ impl World {
         for f in &self.pack {
             let c = f.center();
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
-            if d.length() < near && p.pos.y < c.y + 0.2 {
+            if d.length() < near && p.pos.y < c.y + 0.2 && c.y < p.pos.y + 2.2 {
                 p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
             }
         }
