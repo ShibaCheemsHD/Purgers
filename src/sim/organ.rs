@@ -26,6 +26,8 @@ const FIST: Shot = Shot { way: Way::Burst, radius: 0.55, wide: 1.0, power: 9.0, 
 /// Altezza e posto di ogni canna, da sinistra a destra.
 const HIGH: [f32; PIPES] = [0.66, 0.84, 1.02, 1.20, 1.06, 0.88, 0.70];
 const STEP: f32 = 0.165;
+/// Il modello è disegnato più grande di quanto si porta: a misura intera copriva mezza visuale.
+const SCALE: f32 = 0.70;
 
 pub enum Sign {
     Open { at: Vec3 },
@@ -67,6 +69,13 @@ fn pipe(k: usize) -> Vec3 {
     vec3((k as f32 - 3.0) * STEP, 0.0, 0.0)
 }
 
+fn small(lo: Vec3, hi: Vec3, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+    let shape = |p: Vec3| {
+        let (m, d) = f(p / SCALE);
+        (m, d * SCALE)
+    };
+    Grid::sculpt(lo * SCALE, hi * SCALE, 0.024, shape).stamp()
+}
 /// La cassa con le canne, le bocche verso l'alto (+y) e la tastiera dietro.
 fn case() -> &'static Grid {
     static ONE: OnceLock<Grid> = OnceLock::new();
@@ -87,9 +96,16 @@ fn case() -> &'static Grid {
             // la fascia che le tiene insieme, a punta come un frontone
             let top = 0.62 - p.x.abs() * 0.34;
             o = add(o, mat::BRASS, both((p.y - top).abs() - 0.045, both(p.x.abs() - 0.60, (p.z.abs() - 0.095).abs() - 0.02)));
-            add(o, mat::HIDE, cap(p, vec3(-0.45, -0.24, 0.0), vec3(0.45, -0.24, 0.0), 0.07, 0.07))
+            // chi lo porta lo vede da sotto: uno sfiato per canna, acceso dentro
+            for k in 0..PIPES {
+                let q = p - pipe(k) + Vec3::Y * 0.27;
+                let l = vec2(q.x, q.z).length();
+                o = add(o, mat::BRASS, both((l - 0.056).abs() - 0.016, q.y.abs() - 0.055));
+                o = add(o, mat::FIRE, both(l - 0.042, (q.y - 0.02).abs() - 0.02));
+            }
+            add(o, mat::HIDE, cap(p, vec3(-0.40, -0.17, 0.17), vec3(0.40, -0.17, 0.17), 0.06, 0.06))
         };
-        Grid::sculpt(vec3(-0.80, -0.40, -0.30), vec3(0.80, 1.32, 0.30), 0.032, shape).stamp()
+        small(vec3(-0.80, -0.40, -0.30), vec3(0.80, 1.32, 0.30), shape)
     })
 }
 /// Un razzo, la punta verso +y: una candela d'ottone con la testa accesa.
@@ -107,7 +123,7 @@ fn rocket() -> &'static Grid {
             }
             add(o, mat::FIRE, disc(p, vec3(0.0, -0.25, 0.0), Vec3::Y, 0.05, 0.03, 0.01))
         };
-        Grid::sculpt(vec3(-0.22, -0.32, -0.22), vec3(0.22, 0.36, 0.22), 0.03, shape).stamp()
+        small(vec3(-0.22, -0.32, -0.22), vec3(0.22, 0.36, 0.22), shape)
     })
 }
 
@@ -144,12 +160,12 @@ impl World {
         let turn = Quat::from_rotation_y(p.yaw);
         let lean = -FRAC_PI_2 + 0.60 + p.pitch.clamp(-0.4, 0.8) * 0.7 + (1.0 - out) * 1.7 + kick;
         let rot = turn * Quat::from_rotation_z(-0.12) * Quat::from_rotation_x(lean);
-        let at = p.pos + turn * vec3(0.52, 1.62 - 0.5 * (1.0 - out), 0.42 + 0.25 * (1.0 - out) + kick);
+        let at = p.pos + turn * vec3(0.62, 1.60 - 0.5 * (1.0 - out), 0.30 + 0.25 * (1.0 - out) + kick);
         o.case.prev = o.case.pose;
         o.case.pose = Pose::from_parts(at, rot);
         for r in o.rockets.iter_mut().filter(|r| r.k >= o.gone) {
             r.body.prev = r.body.pose;
-            r.body.pose = Pose::from_parts(at + rot * (pipe(r.k) + Vec3::Y * (HIGH[r.k] - 0.18)), rot);
+            r.body.pose = Pose::from_parts(at + rot * (pipe(r.k) + Vec3::Y * (HIGH[r.k] - 0.18)) * SCALE, rot);
         }
     }
     /// Con l'Organo in spalla: parte un razzo per canna verso dove si guarda. Vero finché lo si porta.

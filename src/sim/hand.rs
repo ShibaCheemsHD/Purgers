@@ -557,26 +557,37 @@ impl World {
         let throats: Vec<u32> = self.nests.iter().flat_map(|n| &n.throats).filter(|g| g.alive).map(|g| g.prop).collect();
         let near: Vec<u32> = self.props.near(at, r).map(|p| p.body.id).filter(|id| !throats.contains(id)).collect();
         for id in near {
-            let Some(w) = self.props.iter().position(|p| p.body.id == id) else { continue };
-            let b = &self.props[w].body;
-            let g = &b.grid;
-            let pose = b.pose;
-            let cells: Vec<usize> =
-                g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
-            if cells.is_empty() {
-                continue;
-            }
-            // pezzi grossi: tanti blocchetti non li vedrebbe nessuno e peserebbero
-            let blocks = g.fracture(&cells, cells.len() < 1500);
-            self.drop(w, blocks, out, |c, r| vel(c) + vec3(r.s(), r.f(), r.s()) * 2.5);
-            self.props[w].flowing = true;
-            if self.props[w].body.grid.count == 0 {
-                self.crumble(w, out);
-            } else {
-                self.ask(w, at);
-            }
+            self.carve(id, at, &inside, &vel, out);
         }
         self.wake(at);
+    }
+    /// Lo stesso, su una struttura sola.
+    pub(super) fn carve(
+        &mut self,
+        id: u32,
+        at: Vec3,
+        inside: &impl Fn(Vec3) -> bool,
+        vel: &impl Fn(Vec3) -> Vec3,
+        out: &mut Out,
+    ) {
+        let Some(w) = self.props.iter().position(|p| p.body.id == id) else { return };
+        let b = &self.props[w].body;
+        let g = &b.grid;
+        let pose = b.pose;
+        let cells: Vec<usize> =
+            g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
+        if cells.is_empty() {
+            return;
+        }
+        // pezzi grossi: tanti blocchetti non li vedrebbe nessuno e peserebbero
+        let blocks = g.fracture(&cells, cells.len() < 1500);
+        self.drop(w, blocks, out, |c, r| vel(c) + vec3(r.s(), r.f(), r.s()) * 2.5);
+        self.props[w].flowing = true;
+        if self.props[w].body.grid.count == 0 {
+            self.crumble(w, out);
+        } else {
+            self.ask(w, at);
+        }
     }
     /// Scava la terra attorno a `at` e aggiorna tutto ciò che la legge: fisica, strade, sporco, ciò che ci sta sopra.
     pub(super) fn gash(&mut self, scar: &mut Scar, at: Vec3, r: f32, f: impl Fn(Vec2) -> (f32, f32)) {

@@ -366,8 +366,8 @@ pub fn from_args() -> Option<Script> {
         // la Mano in una zona vera: da chi la chiama, poi di fianco
         "miracolare" => vec![70, 120, 175, 300, 345, 395, 460, 530, 560, 590, 620, 665, 725, 800, 900, 990, 1010, 1060],
         "lazzaro" | "lazzarolato" => vec![30, 70, 100, 140, 168, 185, 200, 215, 235, 330, 360, 372, 384, 396, 408, 420, 440, 480],
-        "carro" | "carrolato" => vec![44, 54, 64, 72, 80, 88, 96, 104, 112, 120, 130, 140, 150, 170, 200],
-        "organo" | "organolato" => vec![50, 62, 75, 88, 92, 98, 104, 110, 116, 122, 130, 140, 150, 170, 200],
+        "carro" | "carrolato" => vec![44, 56, 64, 74, 82, 90, 98, 106, 116, 126, 140, 170],
+        "organo" | "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
         "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
@@ -451,7 +451,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "miracolare" | "lazzaro" | "lazzarolato" => {
+                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" => {
                     // un prato aperto e piatto: davanti a chi lancia non c'è niente per 34 metri
                     let mut sim = Sim::shift(zone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
                     let all: Vec<Vec3> = sim.props.iter().map(|q| q.body.pose.translation).collect();
@@ -478,7 +478,7 @@ pub fn plugin(app: &mut App) {
                     v.warm = super::warm();
                     l.yaw = a;
                 }
-                "mano" | "manolato" | "stella" | "stellalato" | "organo" | "organolato" | "carro" | "carrolato" => {
+                "mano" | "manolato" | "stellalato" | "organolato" | "carrolato" => {
                     use crate::sim::outpost::Spot;
                     let zone = crate::sim::shift::Zone::roll(1 + nest() as u32);
                     let stop = std::sync::atomic::AtomicBool::new(false);
@@ -1505,7 +1505,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             if f == 210 {
                 for k in 0..110 {
                     let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
-                    let p = on(&v, a * 40.0, 30.0 + b * 24.0);
+                    let p = on(&v, a * 34.0, 26.0 + b * 22.0);
                     if k % 5 == 0 {
                         v.sim.spawn_flayed(p, back, Mode::Fight);
                     } else {
@@ -1520,13 +1520,13 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let u = ((f - a.0) as f32 / (b.0 - a.0).max(1) as f32).min(1.0);
             target = on(&v, a.1 + (b.1 - a.1) * u, a.2 + (b.2 - a.2) * u);
             arm = Arm::Boiler;
-            (halo, fire) = (f == 40 || f == 200, f == 170);
+            (halo, fire) = (f == 40, f == 170);
             if let Some(s) = v.sim.soldiers.first() {
                 if f > 230 {
                     target = s.center();
                 }
                 if beside {
-                    let mid = s.pos + turn * vec3(-1.9 * s.h, 0.55 * s.h, -0.9 * s.h);
+                    let mid = s.pos + turn * vec3(-1.5 * s.h, 0.75 * s.h, -1.5 * s.h);
                     l.fixed = Some((Transform::from_translation(mid).looking_at(s.center(), Vec3::Y), 1.0));
                 }
             }
@@ -1542,6 +1542,21 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             v.sim.players[0].hp = 100.0;
             // l'orda corre incontro a chi chiama
             if f == 2 {
+                // nel prato non c'è niente da sfondare: due muri per il carro, una baracca sotto la stella
+                use crate::sim::prop;
+                let wall = |k| prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], k);
+                if s.name == "carro" {
+                    for (k, (x, z)) in [(0.0, 15.0), (0.6, 27.0)].into_iter().enumerate() {
+                        let p = on(&v, x, z);
+                        v.sim.add(p, yaw, wall(k as u32 + 3));
+                    }
+                }
+                if s.name == "stella" {
+                    for (x, z, g) in [(-4.0, 25.0, prop::shed()), (5.0, 28.0, wall(5))] {
+                        let p = on(&v, x, z);
+                        v.sim.add(p, yaw + 0.4, g);
+                    }
+                }
                 for k in 0..200 {
                     let (a, b) = ((k as f32 * 0.618).fract() - 0.5, (k as f32 * 0.381).fract());
                     let p = on(&v, a * 56.0, 24.0 + b * 40.0);

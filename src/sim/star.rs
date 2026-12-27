@@ -25,6 +25,8 @@ const RIM: f32 = 1.1;
 const SKY: (f32, f32) = (120.0, 70.0);
 const RUSH: f32 = 60.0;
 const MOST: usize = 8;
+/// Quante strutture tocca in un passo.
+const PER: usize = 2;
 const FIST: Shot = Shot { way: Way::Pierce, radius: 1.4, wide: 1.6, power: 60.0, force: 16.0, pierce: 12.0, crack: 0.0, heat: 0.4 };
 
 pub enum Sign {
@@ -39,6 +41,8 @@ pub struct Star {
     base: f32,
     scar: Scar,
     seen: BTreeMap<u32, u32>,
+    /// Le strutture che l'urto deve ancora toccare, dalla più lontana alla più vicina.
+    left: Vec<u32>,
     pub body: Body,
 }
 impl Star {
@@ -94,7 +98,7 @@ impl World {
         self.ids += 1;
         let body = Body::new(self.ids, grid().clone(), Pose::from_translation(at + Vec3::Y * SKY.0));
         let scar = Scar { deep: DEEP, rim: RIM, ..Default::default() };
-        let mut s = Star { t: 0.0, at, dir, base: at.y, scar, seen: BTreeMap::new(), body };
+        let mut s = Star { t: 0.0, at, dir, base: at.y, scar, seen: BTreeMap::new(), left: vec![], body };
         let from = Pose::from_translation(s.place(0.0));
         (s.body.pose, s.body.prev) = (from, from);
         self.stars.push(s);
@@ -117,8 +121,9 @@ impl World {
             }
             if s.t >= CALL {
                 self.gale(&mut s, out);
+                self.raze(&mut s, out);
             }
-            if s.t < CALL + WAVE / RUSH + 0.25 {
+            if s.t < CALL + WAVE / RUSH + 0.25 || !s.left.is_empty() {
                 self.stars.push(s);
             }
         }
@@ -135,17 +140,11 @@ impl World {
             let l = q.length() * (1.0 + 0.05 * (a * 3.0 + 1.0).sin() + 0.03 * (a * 7.0).sin());
             (ease((R - 2.0 - l) / 7.5), ease((l - R + 3.5) / 2.0) * ease((R + 2.2 - l) / 3.0))
         });
-        let mid = at + Vec3::Y * 1.0;
-        let base = s.base;
-        let inside = move |p: Vec3| p.distance(mid) < CORE && p.y > base - DEEP - 0.5;
-        self.gouge(at, CORE + 2.0, inside, |c| (c - at).normalize_or(Vec3::Y) * 13.0 + Vec3::Y * 6.0, out);
-        // più in là le strutture restano in piedi, ma se la sentono
-        for w in self.props.touched(at, R + 4.0) {
-            let c = self.props[w].body.pose.translation;
-            let d = flat(c - at);
-            let hit = at + d.clamp_length_max(R + 2.0) + Vec3::Y * 1.2;
-            self.hit_prop(w, hit, d.normalize_or(Vec3::X), &BLAST, out);
-        }
+        let throats: Vec<u32> = self.nests.iter().flat_map(|n| &n.throats).filter(|g| g.alive).map(|g| g.prop).collect();
+        let near = self.props.near(at, R + 4.0).filter(|p| !throats.contains(&p.body.id));
+        let mut near: Vec<(f32, u32)> = near.map(|p| (p.body.pose.translation.distance(at), p.body.id)).collect();
+        near.sort_by(|a, b| b.0.total_cmp(&a.0));
+        s.left = near.into_iter().map(|n| n.1).collect();
         self.scour(at, R, Vec3::Y, 9.0, |_| 3.0, out);
         self.meadow.kindle(at, R * 0.7);
         self.maul_throats(at, CORE, &FIST, 14, out);
@@ -163,6 +162,23 @@ impl World {
                 self.bruise(i, push, hurt, out);
             }
         }
+    }
+    /// Una struttura alla volta, dal centro in fuori: tutte nello stesso passo sarebbero uno scatto.
+    fn raze(&mut self, s: &mut Star, out: &mut Out) {
+        let (at, base) = (s.at, s.base);
+        let mid = at + Vec3::Y * 1.0;
+        let inside = move |p: Vec3| p.distance(mid) < CORE && p.y > base - DEEP - 0.5;
+        let away = |c: Vec3| (c - at).normalize_or(Vec3::Y) * 13.0 + Vec3::Y * 6.0;
+        for _ in 0..PER {
+            let Some(id) = s.left.pop() else { return };
+            self.carve(id, at, &inside, &away, out);
+            // ciò che resta in piedi se la sente
+            let Some(w) = self.props.iter().position(|p| p.body.id == id) else { continue };
+            let d = flat(self.props[w].body.pose.translation - at);
+            let hit = at + d.clamp_length_max(R + 2.0) + Vec3::Y * 1.2;
+            self.hit_prop(w, hit, d.normalize_or(Vec3::X), &BLAST, out);
+        }
+        self.wake(at);
     }
     /// L'onda corre fuori dal cratere: dentro si muore, fuori si vola.
     fn gale(&mut self, s: &mut Star, out: &mut Out) {

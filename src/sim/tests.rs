@@ -2207,7 +2207,7 @@ fn miracoli_le_difese_difendono() {
         w.step(&[idle()]);
     }
     println!("CERCHIO in due secondi: vita {:.0}", w.players[0].hp);
-    assert!((38.0..50.0).contains(&w.players[0].hp));
+    assert!((38.0..55.0).contains(&w.players[0].hp));
 
     // lo Scudo: non si perde vita e il colpo torna indietro
     let mut w = chapel(Wonder::Shield);

@@ -1,4 +1,4 @@
-//! Lazzaro: nel lancio si passa il mirino sui resti dei nemici e si raccolgono; il clic li fa volare insieme, e la
+//! Lazzaro: nel lancio si passa il mirino sui resti dei nemici e si raccolgono, sospesi a mezz'aria; il clic li fa volare insieme, e la
 //! materia si rimonta in un soldato. Più ce n'è, più è alto. Combatte da solo, si tira addosso i nemici che ha vicino
 //! e quando ha finito ridà a terra gli stessi resti.
 use super::flayed::flat;
@@ -19,6 +19,8 @@ const NEAR: f32 = 0.55;
 const ONE: f32 = 240.0;
 const LEAST: f32 = 0.4;
 const MOST: f32 = 13.0;
+/// A che altezza restano sospesi i resti raccolti.
+const HOVER: f32 = 1.5;
 /// Alto quanto, al minimo e al massimo.
 pub const TALL: (f32, f32) = (1.7, 4.5);
 /// Secondi per montarsi, e per disfarsi. Quelli per cui combatte crescono con la taglia.
@@ -216,8 +218,11 @@ fn arm() -> Grid {
     part(vec3(-0.12, -0.19, -0.12), vec3(0.12, 0.13, 0.12), |p| {
         let mut o = add((0, 9.0), mat::MUSCLE, cap(p, Vec3::ZERO, vec3(0.0, -ARM, 0.0), 0.046, 0.034));
         let q = p - vec3(0.0, 0.004, 0.0);
-        let shell = (vec3(q.x / 0.094, q.y / 0.082, q.z / 0.094).length() - 1.0) * 0.082;
-        o = add(o, mat::PLATE, both(shell, -q.y - 0.022) + groove(q.y - 0.030, 0.008, 0.007));
+        // tre lamine, ognuna un po' più larga di quella sopra
+        let step = 0.010 * ((0.070 - q.y) / 0.030).floor().clamp(0.0, 3.0);
+        let wide = 0.072 + step;
+        let shell = (vec3(q.x / wide, q.y / 0.074, q.z / wide).length() - 1.0) * 0.072;
+        o = add(o, mat::PLATE, both(shell, -q.y - 0.022));
         o = add(o, mat::BRASS, both(shell.abs() - 0.009, (q.y + 0.020).abs() - 0.010));
         for z in [-0.045f32, 0.045] {
             o = add(o, mat::BONE, cap(p, vec3(0.0, 0.055, z), vec3(0.0, 0.112, z * 1.7), 0.020, 0.004));
@@ -454,6 +459,14 @@ impl World {
             let Some(c) = self.chunk(id) else { continue };
             sum += bulk(&self.chunks[c].body.grid);
             heap.push(id);
+        }
+        // ciò che è raccolto si stacca da terra e resta sospeso: nel grano alto non si vedrebbe
+        for c in self.chunks.iter().filter(|c| heap.contains(&c.body.id)) {
+            let at = c.body.pose.translation;
+            let up = self.soil.at(at) + HOVER + 0.15 * (self.time * 2.0 + c.body.id as f32).sin() - at.y;
+            let b = &mut self.phys.bodies[c.rb];
+            b.set_linvel(vec3(0.0, (up * 5.0).clamp(-2.0, 3.5), 0.0), true);
+            b.set_angvel(b.angvel() * 0.9, true);
         }
         self.players[i].halo.heap = heap;
     }
