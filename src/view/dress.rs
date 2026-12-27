@@ -271,6 +271,9 @@ impl Dress {
         let reach = near.iter().take_while(|o| o.length_squared() <= if who.0.home().is_some() { 4 } else { 11 }).count();
         let mut worn = vec![false; (span.x * span.y * span.z) as usize];
         let at = |c: IVec3| (c.x + span.x * (c.y + span.y * c.z)) as usize;
+        // le briciole tolte appena scolpita la forma (`lair::sound`) non reggono niente
+        let born = who.0.grid(who.1);
+        let solid = |c: IVec3| form.cell(c) != 0 && born.form.as_ref().is_none_or(|(_, s)| born.get(c - *s) != 0);
         let levels = std::array::from_fn(|less| {
             let mut r = Raw::of(&make(who, less));
             if home {
@@ -285,8 +288,8 @@ impl Dress {
                     let mid = jamb(who.0, r.mid(t)).unwrap_or(r.mid(t) - n * g.size * 0.35);
                     let c = ((mid - low) / g.size).floor().as_ivec3();
                     let bark = !home && !(53..=55).contains(&id(r.col[t[0] as usize][0]));
-                    let wood = || near[..reach.min(33)].iter().map(|o| c + *o).find(|c| form.cell(*c) == mat::WOOD);
-                    let any = || near[..reach].iter().map(|o| c + *o).find(|c| form.cell(*c) != 0);
+                    let wood = || near[..reach.min(33)].iter().map(|o| c + *o).find(|c| form.cell(*c) == mat::WOOD && solid(*c));
+                    let any = || near[..reach].iter().map(|o| c + *o).find(|c| solid(*c));
                     let c = if bark { wood().or_else(any) } else { any() };
                     c.map_or(NOBODY, |c| at(c) as u32)
                 })
@@ -312,11 +315,10 @@ impl Dress {
             let c = IVec3::new(i3 % span.x, i3 / span.x % span.y, i3 / (span.x * span.y));
             worn[i] |= crate::sim::voxel::DIRS.iter().map(|d| c + *d).any(|c| c.cmpge(IVec3::ZERO).all() && c.cmplt(span).all() && old[at(c)]);
         }
-        let born = who.0.grid(who.1);
         let never = (0..worn.len() as i32)
             .filter(|i| {
                 let c = IVec3::new(i % span.x, i / span.x % span.y, i / (span.x * span.y));
-                form.cell(c) != 0 && born.form.as_ref().is_some_and(|(_, s)| born.get(c - *s) == 0)
+                form.cell(c) != 0 && !solid(c)
             })
             .map(|i| i as u32)
             .collect();
@@ -352,6 +354,18 @@ impl Dress {
     fn inside(&self, p: Vec3) -> bool {
         self.kind.home().is_some_and(|(w, deep, ..)| p.x.abs() < w * 0.5 - 0.35 && p.z.abs() < deep * 0.5 - 0.35)
     }
+    /// Attorno a `p` mancano solo le briciole tolte alla nascita: non è una rottura.
+    fn crumbs(&self, g: &Grid, p: Vec3) -> bool {
+        let (form, start) = g.form.as_ref().unwrap();
+        let c = ((p - self.low) / self.size).floor().as_ivec3();
+        let mut some = false;
+        let near = (0..27).map(|k| c + IVec3::new(k % 3, k / 3 % 3, k / 9) - 1).filter(|c| form.cell(*c) != 0);
+        !self.never.is_empty() && near.into_iter().all(|c| {
+            let lost = !self.was(form, c);
+            some |= lost;
+            lost || g.get(c - *start) != 0
+        }) && some
+    }
     /// `p` stava dentro la materia, o sta dove la casa era già crollata? Allora è una rottura.
     fn deep(&self, form: &Form, p: Vec3) -> bool {
         self.kind.fallen(p).is_some_and(|d| d.abs() < 0.07) || form.at(((p - self.low) / self.size * form.res() as f32).floor().as_ivec3()).0 > 0.9
@@ -359,7 +373,8 @@ impl Dress {
     /// La superficie scavata in `p` è nascosta dalla veste?
     fn hides(&self, form: &Form, p: Vec3, n: Vec3, m: u8) -> bool {
         // la massa delle foglie non si vede mai: ci sono quelle vere
-        if !matches!(self.kind, Kind::House(_) | Kind::Farm | Kind::Named(_)) && (53..=55).contains(&m) {
+        let built = matches!(self.kind, Kind::House(_) | Kind::Farm) || matches!(self.kind, Kind::Named(n) if n != "cavo");
+        if !built && (53..=55).contains(&m) {
             return true;
         }
         // il tronco del patriarca ha una nicchia in cui si entra: resta il suo, con la corteccia (`wear`)
@@ -401,6 +416,7 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
     let count = (g.dims + mesh::BLOCK - 1) / mesh::BLOCK;
     let ask = |k: usize| apart.is_none_or(|a| a[k]);
     let fresh = g.twin().is_some();
+    let home = who.0.home().is_some();
     // la parte scavata
     let mut inner: Vec<[Option<Raw>; DEEP]> = vec![];
     for (k, (lo, hi)) in list.iter().enumerate() {
@@ -413,6 +429,9 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let n = t.iter().map(|i| r.nor[*i as usize]).sum::<Vec3>().normalize_or(Vec3::Y);
                 let (p, m) = (r.mid(t), id(r.col[t[0] as usize][0]));
                 let broken = d.deep(form, p);
+                if !home && broken && d.crumbs(g, p) {
+                    continue;
+                }
                 if !d.hides(form, p, n, m) || !fresh && !(53..=55).contains(&m) && d.gone(g, p - n * g.size * 0.3).is_some_and(|x| x > -0.3) {
                     let core = matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C) && broken;
                     pick.add(&mut b, t, if core { CORE } else if who.0 == Kind::Elder && m == mat::WOOD { RIND } else { 0 }, broken || !fresh && !d.inside(p));

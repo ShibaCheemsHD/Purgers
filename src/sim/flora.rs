@@ -181,9 +181,11 @@ impl Kind {
     }
     /// La forma, con lo zero in altezza dove tocca terra.
     pub fn grid(self, seed: u32) -> Grid {
+        if let Kind::Named(n) = self {
+            return outpost::known(n, seed);
+        }
         let seed = seed % self.many();
         match self {
-            Kind::Named(n) => return outpost::known(n, seed),
             Kind::Snag => return outpost::snag(seed),
             Kind::Mossy => return lair::boulder(seed),
             _ => {}

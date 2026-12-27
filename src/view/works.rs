@@ -1,5 +1,10 @@
 //! Le strutture dei luoghi (`sim/places.rs`) fatte pezzo per pezzo, come le case di `real.rs`: stesse misure, assi, pietre
 //! e lamiere vere. Sono la veste di `dress.rs`: a rompersi sono i cubetti sotto.
+mod graves;
+mod hollow;
+mod market;
+mod stones;
+
 use super::real::{Dice, FAR, Work, bent, reveals, window};
 use super::smith::Smith;
 use crate::sim::soil::lump;
@@ -8,12 +13,21 @@ use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 pub fn has(name: &str) -> bool {
-    matches!(name, "mulino")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
-pub fn make(name: &str, _seed: u32, less: usize) -> Mesh {
+pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
     match name {
         "mulino" => mill(less),
+        "mercato" => market::market(less),
+        "carretto" => market::cart(less),
+        "tombe" => graves::graves(seed, less),
+        "sepolcro" => graves::tomb(less),
+        "cancellata" => graves::fence(seed, less),
+        "ingresso" => graves::gate(less),
+        "trilite" => stones::trilith(seed, less),
+        "ara" => stones::altar(less),
+        "cavo" => hollow::hollow(less),
         _ => unreachable!("{name}"),
     }
 }
@@ -40,6 +54,89 @@ fn cloth(w: &mut Work, n: UVec2, m: u8, at: impl Fn(Vec2) -> Vec3, keep: impl Fn
             let flat = (p[1] - p[0]).cross(p[3] - p[0]).normalize_or(Vec3::Z);
             for s in [-1.0, 1.0] {
                 w.quad(p.map(|p| p + flat * 0.006 * s), flat * s, [m, 0, 0], [0.0; 2], [0.47; 4], 0.012);
+            }
+        }
+    }
+}
+/// Unisce le due officine: `Work` per ciò che è di legno e pietra, `Smith` per ciò che è esatto.
+fn both(w: Work, s: Smith) -> Mesh {
+    let mut m = w.done();
+    m.merge(&s.done()).unwrap();
+    m
+}
+/// Toglie dai triangoli messi da `from` in poi ciò che sta dove `f` è positiva, tagliando sul filo. Gli orli del taglio, in
+/// coppie, per chi deve chiuderli.
+fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)> {
+    let b = &mut w.b;
+    let old = b.idx.split_off(from);
+    let mut rim = vec![];
+    for t in old.as_chunks::<3>().0 {
+        let g = t.map(|i| f(Vec3::from(b.pos[i as usize])));
+        if g.iter().all(|g| *g <= 0.0) {
+            b.idx.extend(t);
+            continue;
+        }
+        let mut ring: Vec<u32> = vec![];
+        let mut edge = vec![];
+        for k in 0..3 {
+            let j = (k + 1) % 3;
+            if g[k] <= 0.0 {
+                ring.push(t[k]);
+            }
+            if (g[k] <= 0.0) != (g[j] <= 0.0) {
+                let (p, q, x) = (t[k] as usize, t[j] as usize, g[k] / (g[k] - g[j]));
+                let pos = Vec3::from(b.pos[p]).lerp(Vec3::from(b.pos[q]), x);
+                let nor = Vec3::from(b.nor[p]).lerp(Vec3::from(b.nor[q]), x).normalize_or(Vec3::Y);
+                let mut col = b.col[p];
+                col[3] += (b.col[q][3] - col[3]) * x;
+                let uv = [0, 1].map(|i| b.uv[p][i] + (b.uv[q][i] - b.uv[p][i]) * x);
+                ring.push(b.raw(pos, nor, col, uv, b.torn[p]));
+                edge.push(pos);
+            }
+        }
+        if let [p, q] = edge[..] {
+            rim.push((p, q));
+        }
+        (2..ring.len()).for_each(|k| b.idx.extend([ring[0], ring[k - 1], ring[k]]));
+    }
+    rim
+}
+/// La pelle di `boulder` sopra `q`, un punto della sua scatola.
+fn skin(t: &Transform, h: Vec3, round: f32, cut: &impl Fn(Vec3) -> f32, q: Vec3) -> Vec3 {
+    let core = (h - round).max(Vec3::ZERO);
+    let c = q.clamp(-core, core);
+    let n = (q - c).normalize_or(q.normalize_or(Vec3::Y));
+    let p = c + n * (h - core).min_element();
+    *t * (p + n * cut(*t * p))
+}
+/// Pietra grezza: una scatola tonda `round`, scavata dal tempo. `cut` = quanto entra o esce in un punto, `m` = la materia.
+fn boulder(w: &mut Work, t: Transform, h: Vec3, round: f32, step: f32, cut: impl Fn(Vec3) -> f32, m: impl Fn(Vec3, Vec3) -> ([u8; 3], [f32; 2])) {
+    let step = step * [1.0, 1.0, 1.6, 2.6, 4.0, 6.0][w.less];
+    for a in 0..3 {
+        let (u, v) = ((a + 1) % 3, (a + 2) % 3);
+        let (nu, nv) = (((h[u] * 2.0 / step).ceil() as i32).max(1), ((h[v] * 2.0 / step).ceil() as i32).max(1));
+        for s in [-1.0f32, 1.0] {
+            let at = |i: f32, j: f32| {
+                let mut q = Vec3::ZERO;
+                (q[a], q[u], q[v]) = (s * h[a], h[u] * (i / nu as f32 * 2.0 - 1.0), h[v] * (j / nv as f32 * 2.0 - 1.0));
+                skin(&t, h, round, &cut, q)
+            };
+            let first = w.b.pos.len() as u32;
+            for j in 0..=nv {
+                for i in 0..=nu {
+                    let (x, y) = (i as f32, j as f32);
+                    let (p, e) = (at(x, y), 0.35);
+                    let n = ((at(x + e, y) - at(x - e, y)).cross(at(x, y + e) - at(x, y - e)) * s).normalize_or(Vec3::Y);
+                    let (m, k) = m(p, n);
+                    w.put(p, n, m, k, 0.48, h.min_element());
+                }
+            }
+            for j in 0..nv as u32 {
+                for i in 0..nu as u32 {
+                    let k = first + i + j * (nu as u32 + 1);
+                    let [a, b, c, d] = [k, k + 1, k + nu as u32 + 2, k + nu as u32 + 1];
+                    w.b.idx.extend(if s > 0.0 { [a, b, c, a, c, d] } else { [a, c, b, a, d, c] });
+                }
             }
         }
     }
@@ -335,7 +432,5 @@ fn mill(less: usize) -> Mesh {
             });
         }
     }
-    let mut m = w.done();
-    m.merge(&s.done()).unwrap();
-    m
+    both(w, s)
 }
