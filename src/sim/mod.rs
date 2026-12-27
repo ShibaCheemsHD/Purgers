@@ -2120,7 +2120,7 @@ impl World {
                 }
             }
         }
-        let mut spent = vec![];
+        let (mut spent, mut out_of_fire) = (vec![], vec![]);
         for (k, c) in self.chunks.iter_mut().enumerate() {
             if c.body.grid.burning() && turn(c.body.id, t) {
                 let (flames, _) =
@@ -2130,11 +2130,16 @@ impl World {
                 hot.push((c.body.id, flames));
                 if c.body.grid.count < min_cells(c.body.grid.size, Break::Splinter) {
                     spent.push(k);
+                } else if !c.body.grid.burning() {
+                    out_of_fire.push(c.body.id);
                 }
             }
         }
         for k in spent.into_iter().rev() {
             self.remove_chunk(k);
+        }
+        for id in out_of_fire {
+            self.burnt(id, out);
         }
         let grass = self.run_meadow();
         for f in grass.chunks(3) {

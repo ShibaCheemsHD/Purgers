@@ -992,6 +992,16 @@ impl Grid {
         }
     }
 
+    /// Come `components`, ma contando solo ciò che regge: le foglie non tengono insieme due rami.
+    pub fn limbs(&self) -> Vec<Vec<usize>> {
+        if self.solid().all(|i| matter::firm(self.cells[i])) {
+            return self.components();
+        }
+        let mut g = self.bones();
+        g.solid().filter(|&i| !matter::firm(g.cells[i])).collect::<Vec<_>>().into_iter().for_each(|i| _ = g.remove(i));
+        g.components()
+    }
+
     /// Gruppi di cubetti attaccati per una faccia, dal più grande.
     pub fn components(&self) -> Vec<Vec<usize>> {
         // si uniscono file intere di cubetti pieni, non un cubetto per volta: è il conto che ogni colpo rifà
