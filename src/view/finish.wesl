@@ -198,32 +198,40 @@ fn chunk(at: vec2<f32>) -> Chunk {
 const FINE: f32 = 0.25;
 // Lontano: niente quadretti, ma i fili più sottili di un punto si accenderebbero e spegnerebbero a ogni passo. Ogni punto
 // cerca dov'era nel fotogramma prima e ne tiene gran parte, purché quel colore ci sia ancora lì attorno.
-fn calm(uv: vec2<f32>, at: vec2<i32>, raw: vec4<f32>, away: f32) -> vec3<f32> {
+struct Calm {
+    // da mostrare: un po' più nitido di ciò che si ricorda, perché ricordare ammorbidisce
+    shown: vec3<f32>,
+    kept: vec3<f32>,
+}
+fn calm(uv: vec2<f32>, at: vec2<i32>, raw: vec4<f32>, away: f32) -> Calm {
     let size = vec2<i32>(textureDimensions(img));
     let now = min(raw.rgb, vec3<f32>(8.0));
-    if (fin.cell.w > 0.5) { return now; }
+    if (fin.cell.w > 0.5) { return Calm(now, now); }
     let w = fin.world_from_clip * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     let own = deep(raw.a);
     let p = fin.eye.xyz + normalize(w.xyz / w.w - fin.eye.xyz) * min(select(own, away, own > 9000.0), 800.0);
     let q = fin.clip_before * vec4<f32>(p, 1.0);
     let old = vec2<f32>(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5) * vec2<f32>(size) - 0.5;
-    if (q.w <= 0.0 || any(old < vec2<f32>(0.0)) || any(old > vec2<f32>(size - 2))) { return now; }
+    if (q.w <= 0.0 || any(old < vec2<f32>(0.0)) || any(old > vec2<f32>(size - 2))) { return Calm(now, now); }
     let i = vec2<i32>(floor(old));
     let f = fract(old);
     let a = textureLoad(past, i, 0);
     let b = textureLoad(past, i + vec2<i32>(1, 0), 0);
     let c = textureLoad(past, i + vec2<i32>(0, 1), 0);
     let d = textureLoad(past, i + vec2<i32>(1, 1), 0);
-    if (max(max(a.w, b.w), max(c.w, d.w)) != FINE) { return now; }
+    if (max(max(a.w, b.w), max(c.w, d.w)) != FINE) { return Calm(now, now); }
     var low = now;
     var high = now;
+    var mean = vec3<f32>(0.0);
     for (var j = 0; j < 9; j++) {
         let s = min(textureLoad(img, clamp(at + vec2<i32>(j % 3 - 1, j / 3 - 1), vec2<i32>(0), size - 1), 0).rgb, vec3<f32>(8.0));
         low = min(low, s);
         high = max(high, s);
+        mean += s / 9.0;
     }
     let was = clamp(mix(mix(a.rgb, b.rgb, f.x), mix(c.rgb, d.rgb, f.x), f.y), low, high);
-    return mix(was, now, 0.2);
+    let kept = mix(was, now, 0.2);
+    return Calm(clamp(kept + (kept - mean) * 0.45, low, high), kept);
 }
 
 struct Out {
@@ -245,8 +253,9 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
         let lost = smoothstep(12.0, 26.0, k.away);
         var fine = min(raw.rgb, vec3<f32>(8.0));
         if (lost == 1.0) {
-            fine = calm(in.uv, vec2<i32>(in.position.xy), raw, k.away);
-            keep = vec4<f32>(fine, FINE);
+            let still = calm(in.uv, vec2<i32>(in.position.xy), raw, k.away);
+            fine = still.shown;
+            keep = vec4<f32>(still.kept, FINE);
         }
         let l = max(lum(fine), 0.0002);
         let u = log2(l) * fin.cell.y;

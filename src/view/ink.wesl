@@ -113,7 +113,7 @@ fn vertex(packed: Vertex) -> Out {
     let near = clamp(7.0 / away, 0.30, 1.3);
     // attorno ai nemici si vede da più lontano, ma sempre più fine: su una pulce a cento metri coprirebbe tutto
     let foe = mesh_functions::get_tag(packed.instance_index) == 1u;
-    let fade = select(1.0 - smoothstep(32.0, 46.0, away), 1.0 - 0.45 * smoothstep(30.0, 60.0, away) - 0.55 * smoothstep(100.0, 128.0, away), foe);
+    let fade = select(1.0 - smoothstep(32.0, 46.0, away), 1.0 - 0.10 * smoothstep(30.0, 60.0, away) - 0.90 * smoothstep(100.0, 128.0, away), foe);
     // il segno è sempre una piccola parte di ciò che contorna: una zampa sottile o un mostro lontano hanno un filo
     let seen_thick = shape.w * view.clip_from_view[1][1] * 450.0 / max(at.w, 0.05);
     let most = max(seen_thick * mix(0.055, 0.19, turn), mix(0.6, 1.0, turn));
