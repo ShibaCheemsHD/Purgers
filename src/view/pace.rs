@@ -26,6 +26,8 @@ pub struct Pace {
     pub skin: Cost,
     /// Dall'inizio alla fine del lavoro del processore, scheda video esclusa.
     main: Cost,
+    /// Lo stesso, solo dell'ultimo fotogramma, in secondi.
+    pub last: f32,
     begun: Instant,
     /// Triangoli di ogni superficie: dopo averla mandata alla scheda video il gioco non la tiene più.
     size: HashMap<AssetId<Mesh>, u32>,
@@ -62,6 +64,7 @@ impl Default for Pace {
             sim: default(),
             skin: default(),
             main: default(),
+            last: 0.0,
             begun: Instant::now(),
             size: default(),
             file: None,
@@ -147,6 +150,7 @@ fn close(
     }
     let begun = pace.begun;
     pace.main.add(begun);
+    pace.last = begun.elapsed().as_secs_f32();
     pace.frames.push(time.delta_secs() * 1e3);
     pace.foes = pace.foes.max(view.sim.foes_alive());
     pace.clock += time.delta_secs();

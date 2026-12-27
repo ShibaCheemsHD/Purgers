@@ -88,7 +88,7 @@ pub struct Laid {
     read: usize,
     stale: Vec<usize>,
 }
-/// Oltre questi metri dal centro di una zona di terreno resta solo il colore della nebbia.
+/// Fin dove il terreno fa ombra.
 const FOG: f32 = 170.0;
 /// Entro questi metri il terreno è pieno, e si torna alla versione da lontano solo un po' più in là.
 const FINE_LAND: (f32, f32) = (72.0, 92.0);
@@ -108,11 +108,22 @@ pub fn floor(
     mut meshes: ResMut<Assets<Mesh>>,
     mut laid: Local<Laid>,
     old: Query<Entity, With<Floor>>,
+    split: Res<super::afar::Split>,
+    mut hide: Query<&mut Visibility, With<Floor>>,
 ) {
     let laid = &mut *laid;
     let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
+    // dove si vede il paesaggio lontano il terreno vero si spegne
+    for (k, e) in laid.zones.iter().enumerate().skip(1) {
+        let on = split.real(mesh::middle(k - 1).extend(0.0).xzy());
+        for e in e.iter().flatten() {
+            if let Ok(mut v) = hide.get_mut(*e) {
+                v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+            }
+        }
+    }
     let put = |cmd: &mut Commands, m: Handle<Mesh>| {
-        let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster, super::within(FOG));
+        let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster);
         let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
         [
             cmd.spawn((Floor, Mesh3d(m.clone()), look)).id(),
@@ -123,9 +134,12 @@ pub fn floor(
         *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
-        if let Some(mut s) = skins.get_mut(&mats.0) {
-            let paint = &view.sim.soil.paint;
-            s.extension.paint = (!paint.is_empty()).then(|| images.add(super::skin::map(paint)));
+        let paint = &view.sim.soil.paint;
+        let map = (!paint.is_empty()).then(|| images.add(super::skin::map(paint)));
+        for h in [&mats.0, &mats.5] {
+            if let Some(mut s) = skins.get_mut(h) {
+                s.extension.paint = map.clone();
+            }
         }
         // il deposito è sospeso nel vuoto
         if view.sim.fence.is_some() {

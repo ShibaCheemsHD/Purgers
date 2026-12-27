@@ -19,6 +19,8 @@ fn check(w: &World) {
         // e una gola ha il pozzo sotto terra: lì aspetta il bolo, e lì resta ciò che avanza di una morta
         let rising = rising
             || w.nests.iter().flat_map(|n| &n.throats).any(|t| t.prop == b.id || t.bodies().any(|q| q.id == b.id));
+        // la Mano e la Stella entrano nel terreno apposta: dove il fondo è ripido un dito finisce dentro la parete
+        let rising = rising || w.hands.iter().flat_map(|h| &h.bodies).chain(w.stars.iter().map(|s| &s.body)).any(|q| q.id == b.id);
         // un Rigattiere addossato alla parete di un nido ci affonda una spalla: conta dove posa i piedi
         let leaning = w.hoard.iter().any(|h| h.pos.y > w.soil.at(h.pos) - 1.0 && h.bodies().any(|q| q.id == b.id));
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
@@ -1936,184 +1938,119 @@ mod turno {
 
 // -------------------------------------------------------------------- miracoli
 
-use super::miracle::{CLOSE, Element, Find, Form, GRACE, Gift, Loadout, Piece, Plague, Reaction, Role, Round, SLOTS};
+use super::deck::{CARDS, Make, Wonder};
+use super::miracle::{Element, Form, GRACE, Leap, PERCH, Piece};
 
-/// Un mondo piano con chi gioca nell'origine che guarda verso -z.
-fn chapel(el: Element, pieces: &[Piece], plague: Option<Plague>) -> World {
+/// Un mondo piano con chi gioca nell'origine che guarda verso -z, e un miracolo al primo posto.
+fn chapel(first: Wonder) -> World {
     let mut w = World::new(1);
     w.clear();
     (w.players[0].pos, w.players[0].prev) = (Vec3::ZERO, Vec3::ZERO);
-    let mut slots = [None; SLOTS];
-    pieces.iter().enumerate().for_each(|(k, p)| slots[k] = Some(*p));
-    let other = if el == Element::Light { Element::Acid } else { Element::Light };
-    let set = &mut w.players[0].halo.set;
-    set.elements = [el, other];
-    set.rounds = [Round { second: false, slots, open: SLOTS, plague }; 4];
+    w.players[0].halo.deck.put(0, first);
     w
 }
-/// Il tasto della cartuccia `k`, da 1 a 4.
-fn key(k: u8, inp: Input) -> Input {
-    let on = |n| k == n;
-    Input { fire: on(1), right: on(2), jump: on(3), dash: on(4), ..inp }
-}
-/// Q, poi il tasto della cartuccia `k` dopo `t` secondi, mirando a un punto.
-fn beat(w: &mut World, k: u8, at: Vec3, t: f32) {
+fn sight(w: &World, at: Vec3) -> Input {
     let o = w.players[0].pos + Vec3::Y * 1.62;
-    let inp = Input { ray_o: o, ray_d: (at - o).normalize(), ..idle() };
-    w.step(&[Input { halo: true, ..inp }]);
-    for _ in 0..(t / DT) as usize {
-        w.step(&[inp]);
-    }
-    w.step(&[key(k, inp)]);
+    Input { ray_o: o, ray_d: (at - o).normalize(), ..idle() }
 }
-/// Lancia a tempo la cartuccia `k` verso un punto e aspetta che finisca.
-fn cast(w: &mut World, k: u8, at: Vec3, secs: f32) {
-    w.players[0].halo.grace = GRACE;
-    beat(w, k, at, CLOSE);
+/// Q, il tasto del posto `k` da 1 a 4, e il clic mirando a un punto.
+fn beat(w: &mut World, k: u8, at: Vec3) {
+    let inp = sight(w, at);
+    for i in [Input { halo: true, ..inp }, Input { digit: k, ..inp }, Input { fire: true, ..inp }] {
+        w.step(&[i]);
+    }
+}
+/// Lancia il miracolo del primo posto verso un punto e aspetta che finisca.
+fn cast(w: &mut World, at: Vec3, secs: f32) {
+    let h = &mut w.players[0].halo;
+    (h.grace, h.wait) = (GRACE, [0.0; 4]);
+    beat(w, 1, at);
     let p = &w.players[0];
-    let (last, wait) = (p.halo.last, p.halo.wait[k as usize - 1]);
-    assert!(wait > 0.0 && last.is_some_and(|l| l.0 == k as usize - 1 && l.1), "non è partito: {last:?} da {}", p.pos);
+    assert!(p.halo.wait[0] > 0.0 && p.halo.last.is_some_and(|l| l.0 == 0), "non è partito: {:?} da {}", p.halo.last, p.pos);
     run(w, secs);
 }
 fn dummy(w: &mut World, x: f32, z: f32) -> u32 {
     w.spawn_flayed(vec3(x, 0.0, z), PI, Mode::Dummy);
     w.pack.last().unwrap().id
 }
-
-#[test]
-fn miracoli_la_scelta_si_salva() {
-    let mut l = Loadout::default();
-    assert_eq!(Loadout::load(&l.save()), Some(l));
-    l.elements = [Element::Light, Element::Rock];
-    l.rounds[1].slots[0] = Some(Piece::Wire);
-    l.rounds[3].slots[0] = Some(Piece::Swap);
-    assert_eq!(Loadout::load(&l.save()), Some(l));
-    // la seconda è di una prova vecchia, l'ultima ha un attacco al posto della difesa
-    for bad in ["", "1 0 0 1 2 0 0 1 1 0 0 1 2 3", "1 1 0 0 0 0 0 5 0 8", "1 2 3", "a b", "1 0 0 0 0 0 0 0 0 8"] {
-        assert!(Loadout::load(bad).is_none(), "accettato: {bad}");
-    }
-    let n = Element::ALL.iter().flat_map(|a| Element::ALL.map(|b| Reaction::of(*a, b))).flatten().count();
-    assert_eq!(n, 20, "dieci reazioni, uguali nei due versi");
+/// Quelli che partono puntando e basta: Lazzaro vuole prima i resti.
+fn built() -> impl Iterator<Item = Wonder> {
+    CARDS.iter().filter(|c| c.make != Make::Lazarus).map(|c| c.wonder)
 }
 
+/// Ogni miracolo finito, in mezzo a nemici di ogni taglia e a una struttura: parte, finisce e non lascia niente di storto.
 #[test]
-fn miracoli_ogni_attacco_parte_da_quello_prima() {
-    let w = chapel(Element::Bolt, &[Piece::Pillar], None);
-    let see = |p: &[Piece]| w.preview(p, Element::Bolt, Vec3::ZERO, vec3(0.0, 0.0, -10.0), 1.0);
-    let count = |p: &[Piece], f: fn(&Form) -> bool| see(p).iter().filter(|a| f(&a.form)).count();
-    let pillar = |f: &Form| matches!(f, Form::Pillar { .. });
-    assert_eq!(count(&[Piece::Pillar], pillar), 1);
-    assert_eq!(count(&[Piece::Wire, Piece::Pillar], pillar), 2);
-    assert_eq!(count(&[Piece::Ray, Piece::Pillar], pillar), 3);
-    assert_eq!(count(&[Piece::Pillar, Piece::Ray, Piece::Pillar], pillar), 1 + 4);
-    assert_eq!(count(&[Piece::Ray, Piece::Dive], |f| matches!(f, Form::Dive { .. })), 3);
-    // scambiando l'ordine non viene la stessa cosa
-    assert_ne!(see(&[Piece::Ray, Piece::Wire]).len(), see(&[Piece::Wire, Piece::Ray]).len());
-    for a in Piece::ALL {
-        for b in Piece::ALL {
-            let acts = see(&[a, b, Piece::Rubble, Piece::Spill]);
-            assert!(acts.iter().all(|x| x.t.is_finite() && x.t < 9.0), "{a:?} {b:?}");
-            assert!(acts.len() < 26, "{a:?} {b:?}: {} forme", acts.len());
-        }
-    }
-}
-
-/// Tutte le coppie di pezzi dello stesso ruolo, girando elementi e Piaghe, in mezzo a nemici di ogni taglia e a una struttura.
-fn every_pair(part: usize) {
-    let mut worst = 0.0f32;
-    for (n, (a, b)) in Piece::ALL.iter().flat_map(|a| a.role().pieces().map(|b| (*a, b))).enumerate() {
-        if n % 3 != part {
-            continue;
-        }
-        let el = Element::ALL[n % 8];
-        let plague = Plague::ALL[(n / 2) % 7];
-        let mut w = chapel(el, &[a, b], Some(plague));
+fn miracoli_ognuno_parte_e_finisce() {
+    for wonder in built() {
+        let mut w = chapel(wonder);
         w.add(vec3(-3.0, 0.0, -12.5), 0.0, prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], 8));
         for k in 0..4 {
             w.spawn_flayed(vec3(k as f32 * 1.8 - 2.7, 0.0, -9.0), PI, Mode::Fight);
             w.spawn_flea(vec3(k as f32 * 0.9 - 1.3, 0.0, -7.6), PI, Mode::Fight);
         }
         w.spawn_hoarder(vec3(4.5, 0.0, -10.0), PI, Mode::Fight);
-        // il secondo colpo trova addosso l'altro elemento
-        w.players[0].halo.set.elements[1] = Element::ALL[(n + 1 + n / 8) % 8];
-        w.players[0].halo.set.rounds[1].second = true;
         w.players[0].hp = 1e6;
         let t = std::time::Instant::now();
         let at = w.pack[1].center();
-        cast(&mut w, 1, at, 3.0);
-        // chi sta ancora cadendo sull'ultimo punto non può sparare
-        while w.players[0].leap.is_some() {
-            run(&mut w, 0.1);
-        }
-        (w.players[0].hp, w.players[0].since_hurt) = (100.0, 0.0);
-        let there = w.players[0].pos + vec3(0.5, 0.0, -6.0);
-        cast(&mut w, 2, there, 11.0);
-        let ms = t.elapsed().as_secs_f32() * 1000.0 / 756.0;
-        worst = worst.max(ms);
-        assert!(w.miracles.casts.is_empty() && w.miracles.mouths.is_empty() && w.miracles.giants.is_empty());
-        assert!(w.players[0].leap.is_none() && w.players[0].pos.is_finite());
-        println!(
-            "{ms:5.1} ms {:<8} {:<8} {:<8} {:<9} uccisi {} pulci {}",
-            el.name(),
-            a.name(),
-            b.name(),
-            plague.name(),
-            w.kills,
-            w.squashed
-        );
+        // un Muro resta in piedi più a lungo di tutto il resto
+        cast(&mut w, at, if wonder == Wonder::Wall { 22.0 } else { 14.0 });
+        let ms = t.elapsed().as_secs_f32() * 1000.0 / 843.0;
+        println!("{ms:5.1} ms {:<18} uccisi {} pulci {}", wonder.card().name, w.kills, w.squashed);
+        assert!(w.miracles.casts.is_empty() && w.miracles.wires.is_empty(), "{wonder:?} non finisce");
+        assert!(w.players[0].leap.is_none() && w.players[0].pos.is_finite(), "{wonder:?}");
     }
-    println!("passo medio peggiore {worst:.2} ms");
 }
+
+/// L'anteprima mostra ciò che partirà davvero: stesso punto, stessa forma.
 #[test]
-fn miracoli_ogni_coppia_a() {
-    every_pair(0)
-}
-#[test]
-fn miracoli_ogni_coppia_b() {
-    every_pair(1)
-}
-#[test]
-fn miracoli_ogni_coppia_c() {
-    every_pair(2)
+fn miracoli_l_anteprima_dice_il_vero() {
+    for wonder in built().filter(|w| matches!(w.card().make, Make::Cast(..) | Make::Curse(_))) {
+        let mut w = chapel(wonder);
+        let at = vec3(1.0, 0.0, -9.0);
+        let inp = sight(&w, at);
+        let (aim, _) = w.mark(0, wonder, inp.ray_o, inp.ray_d).unwrap();
+        let see = w.preview(wonder.card().make, w.players[0].pos, aim);
+        w.players[0].halo.grace = GRACE;
+        beat(&mut w, 1, at);
+        // gli attacchi si piantano dopo il volo dall'aureola
+        run(&mut w, 0.25);
+        let real = &w.miracles.casts.first().unwrap_or_else(|| panic!("{wonder:?} non è partito")).acts;
+        assert_eq!(see.len(), real.len(), "{wonder:?}");
+        let spot = |f: &Form| match f {
+            Form::Pillar { at, .. } | Form::Circle { at, .. } | Form::Curse { at, .. } => *at,
+            Form::Rubble { mid, .. } => *mid,
+            Form::Ray { to, .. } | Form::Rush { to, .. } | Form::Swap { to, .. } | Form::Dive { to, .. } => *to,
+            Form::Wire { a, b } => (*a + *b) * 0.5,
+            Form::Spill { path, .. } => path[path.len() - 1],
+            Form::Wall { slabs } => slabs[2].0,
+            Form::Shield => Vec3::ZERO,
+        };
+        let (a, b) = (spot(&see[0].form), spot(&real[0].form));
+        assert!(a.distance(b) < 0.3, "{wonder:?}: anteprima in {a}, partito in {b}");
+    }
 }
 
 #[test]
-fn miracoli_la_folgore_uccide_e_si_ricarica() {
-    let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
+fn miracoli_la_colonna_uccide_e_si_ricarica() {
+    let mut w = chapel(Wonder::Pillar);
     dummy(&mut w, 0.0, -10.0);
     dummy(&mut w, 8.0, -10.0);
-    cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 2.0);
-    assert_eq!((w.kills, w.pack.len()), (1, 1), "muore solo chi è sotto la colonna");
-    let left = w.players[0].halo.wait[0];
-    let wait = w.players[0].halo.set.wait(0);
-    assert!((left - (wait - 2.0)).abs() < 0.1, "ricarica {wait}, ne restano {left}");
-    assert!(w.players[0].halo.grace < 94.0, "un miracolo non si paga da solo");
-    run(&mut w, wait - 1.9);
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 3.0);
+    assert!(w.pack.iter().all(|f| f.pos.x > 4.0 && f.pool > 0.95), "chi sta lontano non si fa niente");
+    let (left, card) = (w.players[0].halo.wait[0], Wonder::Pillar.card());
+    assert!((left - (card.wait - 3.0)).abs() < 0.1, "ricarica {}, ne restano {left}", card.wait);
+    assert!(w.players[0].halo.grace <= GRACE - card.cost + 2.0, "un miracolo non si paga da solo");
+    run(&mut w, card.wait - 2.9);
     assert_eq!(w.players[0].halo.wait[0], 0.0);
 }
 
 #[test]
-fn miracoli_ogni_pezzo_costa_e_le_armi_ripagano() {
-    let mut l = Loadout::default();
-    // ogni pezzo in più alza consumo e ricarica, qualunque sia
-    for el in Element::ALL {
-        l.elements = [el, Element::ALL[(el as usize + 1) % 8]];
-        l.rounds[0] = Round { second: false, slots: [None; SLOTS], open: SLOTS, plague: None };
-        for a in Piece::ALL {
-            l.rounds[0].slots = [Some(a), None, None, None];
-            let one = (l.cost(0), l.wait(0));
-            l.rounds[0].slots[1] = Some(a);
-            let two = (l.cost(0), l.wait(0));
-            l.rounds[0].plague = Some(Plague::Stigmata);
-            assert!(one.0 < two.0 && one.1 < two.1 && two.0 < l.cost(0) && two.1 < l.wait(0));
-            l.rounds[0].plague = None;
-        }
-    }
-    // senza Grazia non parte
-    let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
+fn miracoli_senza_grazia_non_partono_e_le_armi_ripagano() {
+    let mut w = chapel(Wonder::Pillar);
     w.players[0].halo.grace = 2.0;
-    beat(&mut w, 1, vec3(0.0, 0.0, -9.0), CLOSE);
-    assert!(w.miracles.casts.is_empty() && w.players[0].halo.wait[0] == 0.0);
+    beat(&mut w, 1, vec3(0.0, 0.0, -9.0));
+    let h = &w.players[0].halo;
+    assert!(w.miracles.casts.is_empty() && h.wait[0] == 0.0 && h.open.is_some(), "si resta nel lancio a sceglierne un altro");
     // uno Scorticato abbattuto con la Caldaia rende
     let (mut w, inp) = armed(Arm::Boiler);
     w.spawn_flayed(vec3(0.0, 0.0, -5.0), PI, Mode::Dummy);
@@ -2129,71 +2066,18 @@ fn miracoli_ogni_pezzo_costa_e_le_armi_ripagano() {
 }
 
 #[test]
-fn miracoli_statue_di_sale_in_frantumi_a_catena() {
-    let mut w = chapel(Element::Salt, &[Piece::Pillar, Piece::Pillar], None);
-    let set = &mut w.players[0].halo.set;
-    set.elements[1] = Element::Bolt;
-    set.rounds[1].second = true;
-    for x in [-1.2, 1.2] {
-        dummy(&mut w, x, -10.0);
-    }
-    cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 1.4);
-    assert!(w.pack.iter().all(|f| f.still > 0.0), "tutti di sale");
-    assert_eq!(w.kills, 0);
-    cast(&mut w, 2, vec3(-2.6, 0.0, -10.0), 1.2);
-    assert_eq!(w.kills, 2, "uno preso, l'altro a catena");
-    assert!(w.chunks.iter().any(|c| c.body.grid.main() == mat::SALT));
-}
-
-#[test]
-fn miracoli_golia_cresce_e_torna_normale_o_schiaccia() {
-    let mut w = chapel(Element::Bolt, &[Piece::Pillar], Some(Plague::Goliath));
-    dummy(&mut w, 0.0, -14.0);
-    w.pack[0].mode = Mode::Fight;
-    let at = w.pack[0].center();
-    cast(&mut w, 1, at, 2.4);
-    assert_eq!((w.miracles.giants.len(), w.pack.len()), (1, 0));
-    let g = &w.miracles.giants[0];
-    let high = g.center().y;
-    println!("GOLIA alto {high:.2}, ingrandito {:.2}", g.k);
-    assert!(high > 1.4 && g.k > 3.0);
-    // un colpo d'arma lo trova dove si vede
-    let (o, d) = (g.center() + vec3(0.0, 0.0, 12.0), Vec3::NEG_Z);
-    assert!(matches!(w.raycast(o, d, 20.0).1, Target::Giant(..)));
-    run(&mut w, 6.0);
-    assert_eq!((w.miracles.giants.len(), w.pack.len()), (0, 1), "passato il tempo torna com'era");
-    assert!(w.pack[0].bodies().all(|b| b.lens.is_none()));
-
-    // chi lo abbatte da grande fa strage
-    let mut w = chapel(Element::Bolt, &[Piece::Pillar], Some(Plague::Goliath));
-    dummy(&mut w, 0.0, -10.0);
-    cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 1.8);
-    dummy(&mut w, 3.0, -10.0);
-    dummy(&mut w, -2.8, -10.5);
-    w.miracles.giants[0].f.pool = 0.01;
-    let c = w.miracles.giants[0].center();
-    let mut out = Out::default();
-    let (t, target, n, m) = w.raycast(c + vec3(0.0, 0.0, 9.0), Vec3::NEG_Z, 12.0);
-    w.land(target, c + vec3(0.0, 0.0, 9.0 - t), Vec3::NEG_Z, n, m, &SLUG, &mut out);
-    w.absorb(&mut out);
-    run(&mut w, 1.0);
-    println!("GOLIA morto: uccisi {}", w.kills);
-    assert_eq!(w.kills, 3);
-}
-
-#[test]
 fn miracoli_locuste_e_stigmate_passano() {
-    let mut w = chapel(Element::Wind, &[Piece::Pillar], Some(Plague::Locusts));
+    let mut w = chapel(Wonder::Locusts);
     for k in 0..4 {
         dummy(&mut w, k as f32 * 3.2, -10.0);
     }
-    cast(&mut w, 1, vec3(0.0, 0.4, -10.0), 9.0);
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 9.0);
     println!("LOCUSTE uccisi {}", w.kills);
     assert!(w.kills >= 3, "divorato il primo passano agli altri: {}", w.kills);
 
-    let mut w = chapel(Element::Water, &[Piece::Wire, Piece::Pillar], Some(Plague::Stigmata));
-    let ids = [-3.4, 3.4].map(|x| dummy(&mut w, x, -10.0));
-    cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 2.0);
+    let mut w = chapel(Wonder::Stigmata);
+    let ids = [-1.4, 1.4].map(|x| dummy(&mut w, x, -10.0));
+    cast(&mut w, vec3(0.0, 0.0, -10.0), 1.0);
     let before = w.pack[1].pool;
     let mut out = Out::default();
     let mut r = Rng::new(3);
@@ -2208,94 +2092,163 @@ fn miracoli_locuste_e_stigmate_passano() {
 fn miracoli_zizzania_li_mette_contro() {
     // il carattere cambia con l'id: deve valere per tutti, non per quello che capita
     for _ in 0..8 {
-        let mut w = chapel(Element::Water, &[Piece::Pillar], Some(Plague::Tares));
+        let mut w = chapel(Wonder::Tares);
         for k in 0..3 {
             dummy(&mut w, k as f32 * 2.0 - 2.0, -14.0);
             w.pack[k].mode = Mode::Fight;
         }
-        let at = w.pack[0].center();
-        cast(&mut w, 1, at, 7.0);
+        let at = w.pack[1].center();
+        cast(&mut w, at, 7.0);
         let lost: f32 = w.pack.iter().map(|f| 1.0 - f.pool).sum::<f32>() + w.kills as f32;
         println!("ZIZZANIA vita persa tra loro {lost:.2}");
         assert!(lost > 0.3, "si devono ferire tra loro: {lost}");
     }
 }
 
+/// Cinque secondi in cielo, o meno se si clicca; poi giù sul punto scelto, mai oltre venti metri.
 #[test]
-fn miracoli_la_balena_inghiotte() {
-    let mut w = chapel(Element::Water, &[Piece::Wire], Some(Plague::Whale));
-    dummy(&mut w, -3.4, -10.0);
-    cast(&mut w, 1, vec3(0.0, 0.0, -10.0), 1.0);
-    assert_eq!(w.miracles.mouths.len(), 1, "una bocca sola");
-    let at = w.miracles.mouths[0].at;
-    w.pack[0].pos = at;
-    run(&mut w, 2.5);
-    assert_eq!(w.kills, 1);
-}
-
-#[test]
-fn miracoli_la_caduta_porta_chi_lancia() {
-    let mut w = chapel(Element::Rock, &[Piece::Dive], None);
+fn miracoli_la_caduta_aspetta_in_cielo_e_scende_dove_si_sceglie() {
+    let mut w = chapel(Wonder::Dive);
     dummy(&mut w, 0.0, -14.0);
-    cast(&mut w, 1, vec3(0.0, 0.4, -14.0), 2.4);
+    cast(&mut w, vec3(6.0, 0.4, -14.0), 1.5);
     let p = &w.players[0];
-    assert!(p.pos.distance(vec3(0.0, 0.0, -14.0)) < 1.5, "atterra sul bersaglio: {}", p.pos);
+    assert!(p.pos.y > 9.0 && matches!(p.leap, Some(Leap::Perch { .. })), "sta su: {}", p.pos);
+    let inp = sight(&w, vec3(0.0, 0.4, -14.0));
+    w.step(&[Input { fire: true, ..inp }]);
+    run(&mut w, 1.6);
+    let p = &w.players[0];
+    assert!(p.pos.distance(vec3(0.0, 0.0, -14.0)) < 1.5, "atterra dove si clicca: {}", p.pos);
     assert!(p.leap.is_none() && p.hp == 100.0);
     assert!(w.kills == 1 && !w.props.is_empty(), "la roccia resta");
+    // senza cliccare scende da sola, e chi guarda lontano si ferma a venti metri
+    let mut w = chapel(Wonder::Dive);
+    let far = vec3(0.0, 0.0, -45.0);
+    cast(&mut w, far, 0.0);
+    let mut t = 0.0;
+    while w.players[0].leap.is_some() && t < 9.0 {
+        let inp = sight(&w, far);
+        w.step(&[inp]);
+        t += DT;
+    }
+    let away = w.players[0].pos.with_y(0.0).length();
+    println!("CADUTA da sola dopo {t:.1} s, a {away:.1} m");
+    assert!((PERCH..PERCH + 1.6).contains(&t) && (18.0..21.0).contains(&away));
 }
 
 #[test]
 fn miracoli_le_gole_cedono() {
-    for (el, piece, at) in [
-        (Element::Bolt, Piece::Pillar, vec3(0.0, 0.0, -9.0)),
-        (Element::Fire, Piece::Spill, vec3(3.0, 0.0, -3.0)),
-        (Element::Light, Piece::Ray, vec3(0.0, 0.0, -5.0)),
+    for (wonder, at) in [
+        (Wonder::Pillar, vec3(0.0, 0.0, -9.0)),
+        (Wonder::Spill, vec3(3.0, 0.0, -3.0)),
+        (Wonder::Ray, vec3(0.0, 0.0, -5.0)),
     ] {
-        let mut w = chapel(el, &[piece], None);
+        let mut w = chapel(wonder);
         w.lone_throat(vec3(0.0, 0.0, -9.0), Vec3::Z, 1.0);
         let mut n = 0;
         while w.nests[0].alive() > 0 && n < 6 {
             n += 1;
-            w.players[0].halo.wait = [0.0; 4];
             (w.players[0].pos, w.players[0].hp) = (Vec3::ZERO, 100.0);
-            cast(&mut w, 1, at, 3.0);
+            cast(&mut w, at, 3.0);
         }
-        println!("GOLA {} {}: {n} miracoli", el.name(), piece.name());
-        assert!(w.nests[0].alive() == 0 && n <= 3, "{piece:?}: {n}");
+        println!("GOLA {}: {n} miracoli", wonder.card().name);
+        assert!(w.nests[0].alive() == 0 && n <= 3, "{wonder:?}: {n}");
     }
 }
 
+/// Q entra e basta: ci si resta finché non si lancia o non si esce, e intanto ci si muove come sempre.
 #[test]
-fn miracoli_i_pezzi_trovati_si_montano() {
-    let mut w = chapel(Element::Fire, &[Piece::Ray], None);
-    w.players[0].halo.set = Loadout::default();
-    let here = w.players[0].pos;
-    let find = |g| Find { at: here + vec3(1.0, 0.0, 0.0), gift: g };
-    let press = |w: &mut World, k: u8| w.step(&[Input { digit: k, ..idle() }]);
-    w.miracles.finds.push(find(Gift::Piece(Piece::Wire)));
-    press(&mut w, 2);
-    assert_eq!(w.players[0].halo.set.rounds[1].pieces(), [Piece::Ray, Piece::Wire]);
-    assert!(w.miracles.finds.is_empty());
-    // piena: scambia l'ultimo, che resta a terra
-    w.miracles.finds.push(find(Gift::Piece(Piece::Spill)));
-    press(&mut w, 2);
-    assert_eq!(w.players[0].halo.set.rounds[1].pieces(), [Piece::Ray, Piece::Spill]);
-    assert_eq!(w.miracles.finds[0].gift, Gift::Piece(Piece::Wire));
-    // l'Anello apre un posto, e adesso il Filo ci sta
-    w.miracles.finds.insert(0, Find { at: here, gift: Gift::Ring });
-    press(&mut w, 2);
-    press(&mut w, 2);
-    assert_eq!(w.players[0].halo.set.rounds[1].pieces(), [Piece::Ray, Piece::Spill, Piece::Wire]);
-    // ogni pezzo va solo nelle cartucce del suo ruolo; le Piaghe in tutte
-    w.miracles.finds.push(find(Gift::Piece(Piece::Shield)));
-    [1, 2, 4].into_iter().for_each(|k| press(&mut w, k));
-    assert_eq!(w.miracles.finds.len(), 1);
-    press(&mut w, 3);
-    assert_eq!(w.players[0].halo.set.rounds[2].pieces(), [Piece::Circle, Piece::Shield]);
-    w.miracles.finds.push(find(Gift::Plague(Plague::Blood)));
-    press(&mut w, 4);
-    assert_eq!(w.players[0].halo.set.rounds[3].plague, Some(Plague::Blood));
-    assert!(w.miracles.finds.is_empty());
+fn miracoli_q_apre_il_lancio_e_ci_si_resta() {
+    let mut w = chapel(Wonder::Pillar);
+    let inp = Input { fire: true, ..sight(&w, vec3(0.0, 0.0, -10.0)) };
+    let rest = Input { fire: false, ..inp };
+    w.step(&[inp]);
+    w.step(&[Input { halo: true, ..inp }]);
+    let tank = w.players[0].kit.tank;
+    (0..600).for_each(|_| w.step(&[inp]));
+    let p = &w.players[0];
+    assert!(p.halo.open.is_some() && p.halo.last.is_none(), "il grilletto già premuto non lancia, e il tempo non chiude niente");
+    assert_eq!(p.kit.tank, tank, "nel lancio l'arma tace");
+    // si salta e ci si sposta
+    w.step(&[Input { jump: true, ..rest }]);
+    assert!(w.players[0].vel.y > 3.0 && w.players[0].halo.open.is_some());
+    run(&mut w, 1.5);
+    // la rotella gira in tondo, i numeri scelgono
+    for (turn, digit, pick) in [(1, 0, 1), (-2, 0, 3), (1, 0, 0), (0, 3, 2)] {
+        w.step(&[Input { turn, digit, ..rest }]);
+        assert_eq!(w.players[0].halo.pick, pick);
+    }
+    // il destro esce, Q pure
+    w.step(&[Input { right: true, ..rest }]);
+    assert!(w.players[0].halo.open.is_none());
+    w.step(&[Input { halo: true, ..rest }]);
+    assert!(w.players[0].halo.open.is_some());
+    w.step(&[Input { halo: true, ..rest }]);
+    let h = &w.players[0].halo;
+    assert!(h.open.is_none() && h.grace == GRACE && w.miracles.casts.is_empty(), "uscire non costa niente");
+}
+
+#[test]
+fn miracoli_le_difese_difendono() {
+    // il Muro: struttura vera, resta aperto il lancio e se ne piazza subito un altro
+    let mut w = chapel(Wonder::Wall);
+    cast(&mut w, vec3(0.0, 0.0, -10.0), 0.5);
+    let one = w.props.len();
+    assert!(one > 0);
+    assert!(w.players[0].halo.open.is_some(), "dopo un muro si resta nel lancio");
+    let inp = sight(&w, vec3(-9.0, 0.0, -9.0));
+    w.step(&[Input { fire: true, ..inp }]);
+    run(&mut w, 0.5);
+    assert_eq!(w.props.len(), one * 2, "basta un altro clic");
+    assert!(w.players[0].halo.grace <= GRACE - 2.0 * Wonder::Wall.card().cost + 1.0);
+
+    // il Cerchio cura anche mentre si viene colpiti
+    let mut w = chapel(Wonder::Circle);
+    w.players[0].hp = 10.0;
+    cast(&mut w, vec3(0.0, 0.0, -10.0), 0.2);
+    for _ in 0..120 {
+        w.players[0].since_hurt = 0.0;
+        w.step(&[idle()]);
+    }
+    println!("CERCHIO in due secondi: vita {:.0}", w.players[0].hp);
+    assert!((38.0..55.0).contains(&w.players[0].hp));
+
+    // lo Scudo: non si perde vita e il colpo torna indietro
+    let mut w = chapel(Wonder::Shield);
+    dummy(&mut w, 0.0, -1.3);
+    cast(&mut w, vec3(0.0, 0.0, -10.0), 0.2);
+    let blow = || Out { hurt: vec![(Vec3::Z * 3.0, 20.0)], ..Default::default() };
+    w.wound(0, &mut blow());
+    assert_eq!(w.players[0].hp, 100.0);
+    assert!(w.pack.iter().all(|f| f.pool < 0.9), "non ha restituito niente");
+    run(&mut w, 5.5);
+    w.wound(0, &mut blow());
+    assert!(w.players[0].hp < 100.0, "finito il tempo si torna a prenderle");
+}
+
+#[test]
+fn miracoli_i_movimenti_portano() {
+    // Slancio: si travolge chi c'è in mezzo e resta la scia
+    let mut w = chapel(Wonder::Rush);
+    let id = dummy(&mut w, 0.2, -5.0);
+    cast(&mut w, vec3(0.0, 0.0, -20.0), 0.6);
+    let p = w.players[0].pos;
+    assert!((p.z + 11.0).abs() < 0.6 && w.players[0].leap.is_none(), "arrivato a {p}");
+    let far = |f: &Flayed| f.pos.distance(vec3(0.2, 0.0, -5.0));
+    assert!(w.pack.iter().find(|f| f.id == id).is_none_or(|f| far(f) > 2.0), "scagliato via");
+    assert_eq!(w.miracles.wires.len(), 1);
+    // contro un muro ci si ferma prima
+    let mut w = chapel(Wonder::Rush);
+    w.add(vec3(-3.0, 0.0, -6.0), 0.0, prop::brick_wall(6.0, 3.2, &[], 8));
+    cast(&mut w, vec3(0.0, 0.0, -20.0), 0.8);
+    println!("SLANCIO contro un muro: fermo a {}", w.players[0].pos);
+    assert!((-5.9..-3.5).contains(&w.players[0].pos.z));
+
+    // Varco: si arriva dove si guarda, cioè dove stava la sagoma
+    let mut w = chapel(Wonder::Swap);
+    let at = vec3(4.0, 0.0, -13.0);
+    cast(&mut w, at, 0.3);
+    println!("VARCO arrivo in {}", w.players[0].pos);
+    assert!(w.players[0].pos.distance(at) < 0.6);
 }
 
 /// Qualunque zona esca, il primo attacco sta a pochi passi da dove si atterra.
@@ -2333,279 +2286,6 @@ fn rigattiere_sta_fuori_dalle_pareti() {
         println!("PARETE {k}: il pezzo più dentro da {was:.2} a {now:.2} m sotto la terra");
         assert!(now < 0.15, "{now}");
     }
-}
-
-#[test]
-fn miracoli_in_zona_si_trova_il_secondo_attacco() {
-    let quit = std::sync::atomic::AtomicBool::new(false);
-    let zone = super::shift::Zone::roll(3);
-    let land = zone.land;
-    let w = World::shift(zone, 1, &quit).unwrap();
-    let finds = &w.miracles.finds;
-    let pieces = |r: Role| finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == r)).count();
-    assert_eq!((pieces(Role::Attack), pieces(Role::Guard), pieces(Role::Move)), (5, 3, 3));
-    let sick = finds.iter().filter(|f| matches!(f.gift, Gift::Plague(_))).count();
-    println!("ZONA Piaghe {sick}");
-    assert!((1..=3).contains(&sick));
-    let hits = finds.iter().filter(|f| matches!(f.gift, Gift::Piece(p) if p.role() == Role::Attack));
-    let near = hits.map(|f| bevy::math::vec2(f.at.x, f.at.z).distance(land)).fold(f32::MAX, f32::min);
-    println!("ZONA primo attacco a {near:.0} m da dove si atterra");
-    assert!(near < 70.0, "il primo deve stare vicino: {near}");
-    for f in finds {
-        assert!(!w.props.iter().any(|p| p.probe(f.at, 0.4, 0.2, 1.4).is_some()), "{f:?} dentro qualcosa");
-    }
-    for n in w.nests.iter().filter(|n| !n.lone()) {
-        assert!(finds.iter().any(|f| n.inside(f.at) > 0.0), "{} senza attacco", n.kind.name());
-    }
-}
-
-#[test]
-fn miracoli_il_tempo_decide_la_forza() {
-    let shot = |t: f32| {
-        let mut w = chapel(Element::Bolt, &[Piece::Pillar], None);
-        beat(&mut w, 1, vec3(0.0, 0.0, -10.0), t);
-        let r = match w.miracles.casts.first() {
-            Some(_) => {
-                run(&mut w, 0.2);
-                let Form::Pillar { r, .. } = w.miracles.casts[0].acts[0].form else { unreachable!() };
-                r
-            }
-            None => 0.0,
-        };
-        (r, w.players[0].halo.grace, w.players[0].halo.last.map(|l| l.1))
-    };
-    let (full, early, late, never) = (shot(CLOSE), shot(0.2), shot(CLOSE + 0.3), shot(CLOSE + 1.2));
-    println!("TEMPO pieno {full:?}, presto {early:?}, tardi {late:?}, mai {never:?}");
-    assert_eq!((full.2, early.2, late.2, never.2), (Some(true), Some(false), Some(false), None));
-    assert!(full.0 > early.0 * 1.2 && early.0 == late.0 && late.0 > 0.0, "fuori tempo esce, ma più debole");
-    assert!(full.1 > early.1 + 2.0 && never.1 == GRACE);
-}
-
-#[test]
-fn miracoli_l_aureola_si_prende_i_tasti() {
-    // il tasto che lancia non spara, non salta e non scatta; quelli già premuti prima non contano
-    let mut w = chapel(Element::Bolt, &[Piece::Shield], None);
-    let (o, held) = (Vec3::Y * 1.62, Input { fire: true, ray_d: Vec3::NEG_Z, ..idle() });
-    let held = Input { ray_o: o, ..held };
-    w.step(&[held]);
-    w.step(&[Input { halo: true, ..held }]);
-    let tank = w.players[0].kit.tank;
-    (0..20).for_each(|_| w.step(&[held]));
-    assert!(w.players[0].halo.open.is_some(), "il grilletto già premuto non deve lanciare");
-    assert_eq!(w.players[0].kit.tank, tank, "mentre si stringe le armi tacciono");
-    w.step(&[Input { jump: true, ..held }]);
-    assert!(w.players[0].halo.open.is_none() && w.players[0].vel.y <= 0.01, "Spazio lancia e non salta");
-    w.step(&[idle()]);
-    w.step(&[Input { jump: true, ..idle() }]);
-    assert!(w.players[0].vel.y > 3.0, "poi Spazio torna a saltare");
-}
-
-#[test]
-fn miracoli_le_difese_difendono() {
-    // il Muro: struttura vera, chi la tocca prende l'elemento, le armi la rompono, poi va via da sola
-    let mut w = chapel(Element::Bolt, &[Piece::Wall], None);
-    dummy(&mut w, 0.0, -4.2);
-    cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.5);
-    assert_eq!(w.props.len(), 5);
-    assert!(w.pack.is_empty() || w.pack[0].pool < 0.9, "chi tocca il muro prende la folgore");
-    let mut out = Out::default();
-    let at = w.props[0].body.pose.translation + Vec3::Y * 0.8;
-    (0..6).for_each(|_| w.hit_prop(0, at, Vec3::NEG_Z, &SLUG, &mut out));
-    println!("MURO dopo sei colpi di Punzone: {} lastre", w.props.len());
-    run(&mut w, 14.0);
-    assert!(w.props.is_empty() && w.miracles.wires.is_empty(), "restano {} lastre", w.props.len());
-    // due Muri: davanti e dietro
-    let mut w = chapel(Element::Rock, &[Piece::Wall, Piece::Wall], None);
-    cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.6);
-    let ahead = w.props.iter().filter(|p| p.body.pose.translation.z < 0.0).count();
-    assert_eq!((ahead, w.props.len()), (5, 10));
-
-    // il Cerchio cura anche mentre si viene colpiti, l'Acqua di più
-    let heal = |el| {
-        let mut w = chapel(el, &[Piece::Circle], None);
-        w.players[0].hp = 10.0;
-        cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.2);
-        for _ in 0..120 {
-            w.players[0].since_hurt = 0.0;
-            w.step(&[idle()]);
-        }
-        w.players[0].hp
-    };
-    let (fire, water) = (heal(Element::Fire), heal(Element::Water));
-    println!("CERCHIO in due secondi: Fuoco {fire:.0}, Acqua {water:.0}");
-    assert!(fire > 38.0 && water > fire + 15.0);
-
-    // lo Scudo: non si perde vita e il colpo torna indietro
-    for el in Element::ALL {
-        let mut w = chapel(el, &[Piece::Shield], None);
-        dummy(&mut w, 0.0, -1.3);
-        cast(&mut w, 3, vec3(0.0, 0.0, -10.0), 0.2);
-        let mut out = Out { hurt: vec![(Vec3::Z * 3.0, 20.0)], ..Default::default() };
-        w.wound(0, &mut out);
-        assert_eq!(w.players[0].hp, 100.0);
-        assert!(w.pack.iter().all(|f| f.pool < 0.9), "{}: non ha restituito niente", el.name());
-        run(&mut w, 5.5);
-        let mut out = Out { hurt: vec![(Vec3::Z * 3.0, 20.0)], ..Default::default() };
-        w.wound(0, &mut out);
-        assert!(w.players[0].hp < 100.0, "finito il tempo si torna a prenderle");
-    }
-}
-
-#[test]
-fn miracoli_i_movimenti_portano() {
-    // Slancio: si travolge chi c'è in mezzo e resta la scia
-    let mut w = chapel(Element::Fire, &[Piece::Rush], None);
-    dummy(&mut w, 0.2, -5.0);
-    cast(&mut w, 4, vec3(0.0, 0.0, -20.0), 0.6);
-    let p = w.players[0].pos;
-    assert!((p.z + 11.0).abs() < 0.6 && w.players[0].leap.is_none(), "arrivato a {p}");
-    let burnt = |w: &World| w.pack.iter().all(|f| w.miracles.marks.get(&f.id).is_some_and(|m| m.burn > 0.0));
-    assert!(burnt(&w), "travolto e scottato");
-    assert_eq!(w.miracles.wires.len(), 1);
-    // contro un muro ci si ferma prima; il Vento porta più lontano
-    let mut w = chapel(Element::Bolt, &[Piece::Rush], None);
-    w.add(vec3(-3.0, 0.0, -6.0), 0.0, prop::brick_wall(6.0, 3.2, &[], 8));
-    cast(&mut w, 4, vec3(0.0, 0.0, -20.0), 0.8);
-    println!("SLANCIO contro un muro: fermo a {}", w.players[0].pos);
-    assert!((-5.9..-3.5).contains(&w.players[0].pos.z));
-    let mut w = chapel(Element::Wind, &[Piece::Rush], None);
-    cast(&mut w, 4, vec3(0.0, 0.0, -20.0), 1.0);
-    assert!(w.players[0].pos.z < -15.0);
-
-    // Varco: ci si scambia, ognuno intero al posto dell'altro
-    let mut w = chapel(Element::Water, &[Piece::Swap], None);
-    dummy(&mut w, 1.0, -12.0);
-    let at = w.pack[0].center();
-    cast(&mut w, 4, at, 0.12);
-    let (p, f) = (w.players[0].pos, w.pack[0].pos);
-    println!("VARCO chi gioca in {p}, il nemico in {f}");
-    assert!(p.distance(vec3(1.0, 0.0, -12.0)) < 0.8 && f.length() < 1.6);
-    assert!(w.pack[0].bodies().all(|b| b.pose.translation.distance(f) < 2.5), "un pezzo è rimasto indietro");
-    // il secondo riporta indietro
-    let mut w = chapel(Element::Light, &[Piece::Swap, Piece::Swap], None);
-    cast(&mut w, 4, vec3(0.0, 0.0, -14.0), 0.25);
-    assert!(w.players[0].pos.z < -13.0);
-    run(&mut w, 0.6);
-    assert!(w.players[0].pos.length() < 1.0, "tornato a {}", w.players[0].pos);
-}
-
-/// Quanto vale un miracolo contro un gruppo che attacca: vita tolta in 10 secondi, contata in Scorticati, e colpi
-/// presi da chi gioca. Senza cartuccia dà il termine di paragone.
-fn worth(round: Option<(Element, &[Piece], Option<Plague>)>, layout: u64, armed: bool) -> (f32, f32) {
-    let (el, pieces, plague) = round.unwrap_or((Element::Bolt, &[Piece::Pillar], None));
-    let mut w = chapel(el, pieces, plague);
-    let mut r = Rng::new(layout + 40);
-    // fitti, larghi, in fila
-    let wide = [(3.5, 3.0), (8.0, 5.0), (2.0, 9.0)][layout as usize % 3];
-    // chi spara ha bisogno di più bersagli, se no finiscono prima del tempo
-    let many = if armed { 14 } else { 8 };
-    let mut spot = || vec3(r.s() * wide.0, 0.0, -14.0 + r.s() * wide.1);
-    (0..many).for_each(|_| w.spawn_flayed(spot(), PI, Mode::Fight));
-    (0..many).for_each(|_| _ = w.spawn_flea(spot(), PI, Mode::Fight));
-    w.spawn_hoarder(spot(), PI, Mode::Fight);
-    const FLEA: f32 = 0.2;
-    const HOARDER: f32 = 6.0;
-    let life = |w: &World| {
-        let big = |g: &super::giant::Giant| g.f.pool.max(0.0);
-        w.pack.iter().map(|f| f.pool.max(0.0)).sum::<f32>()
-            + w.miracles.giants.iter().map(big).sum::<f32>()
-            + w.fleas.len() as f32 * FLEA
-            + w.hoard.iter().map(|h| h.pool.max(0.0)).sum::<f32>() * HOARDER
-    };
-    let full = life(&w);
-    if round.is_some() {
-        let mid = vec3(0.0, 0.4, -14.0);
-        let near = w.pack.iter().map(|f| f.center()).min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)));
-        // le difese servono quando li si ha addosso
-        let guard = pieces[0].role() == Role::Guard;
-        while guard && w.pack.iter().all(|f| f.pos.length() > 4.0) {
-            w.step(&[idle()]);
-        }
-        cast(&mut w, if guard { 3 } else { 1 }, near.unwrap(), 0.0);
-    }
-    let mut hurt = 0.0;
-    for _ in 0..600 {
-        w.players[0].hp = 100.0;
-        let aim = armed.then(|| w.pack.iter().map(|f| f.center()).chain(w.miracles.giants.iter().map(|g| g.center())));
-        let o = w.players[0].pos + Vec3::Y * 1.62;
-        let aim = aim.and_then(|a| a.min_by(|a, b| a.distance(o).total_cmp(&b.distance(o))));
-        let inp = match aim {
-            Some(at) => Input { arm: Arm::Boiler, fire: true, ray_o: o, ray_d: (at - o).normalize(), ..idle() },
-            None => idle(),
-        };
-        w.step(&[inp]);
-        hurt += 100.0 - w.players[0].hp.min(100.0);
-    }
-    (full - life(&w), hurt)
-}
-
-/// Non è una prova: stampa la tabella da cui vengono i costi in `miracle.rs`. Si lancia a mano, con `--ignored`.
-#[test]
-#[ignore]
-fn misura_quanto_valgono_i_miracoli() {
-    let mut jobs: Vec<(Element, Vec<Piece>, Option<Plague>, bool)> = vec![];
-    for el in Element::ALL {
-        for a in Role::Attack.pieces() {
-            jobs.push((el, vec![a], None, false));
-            Plague::ALL.iter().for_each(|p| jobs.push((el, vec![a], Some(*p), false)));
-            Role::Attack.pieces().for_each(|b| jobs.push((el, vec![a, b], None, false)));
-            if matches!(el, Element::Bolt | Element::Water | Element::Rock) {
-                jobs.push((el, vec![a], None, true));
-                Plague::ALL.iter().for_each(|p| jobs.push((el, vec![a], Some(*p), true)));
-            }
-        }
-    }
-    let (next, rows) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
-    std::thread::scope(|s| {
-        for _ in 0..4 {
-            s.spawn(|| {
-                while let Some((el, p, plague, armed)) =
-                    jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-                {
-                    let v: Vec<_> = (0..3).map(|k| worth(Some((*el, p, *plague)), k, *armed)).collect();
-                    let names = p.iter().map(|p| p.name()).collect::<Vec<_>>().join("+");
-                    let mut row =
-                        format!("{},{},{names},{}", *armed as u8, el.name(), plague.map_or("-", |p| p.name()));
-                    v.iter().for_each(|(k, h)| row += &format!(",{k:.2},{h:.0}"));
-                    rows.lock().unwrap().push(row);
-                }
-            });
-        }
-    });
-    for armed in [false, true] {
-        let still: Vec<_> = (0..3).map(|k| worth(None, k, armed)).collect();
-        println!(
-            "RIGA {},-,-,-{}",
-            armed as u8,
-            still.iter().map(|(k, h)| format!(",{k:.2},{h:.0}")).collect::<String>()
-        );
-    }
-    rows.into_inner().unwrap().iter().for_each(|r| println!("RIGA {r}"));
-}
-
-/// Come sopra, per difese e movimenti: quanta vita tolgono e quanti colpi risparmiano in 10 secondi.
-#[test]
-#[ignore]
-fn misura_difese_e_movimenti() {
-    let still: Vec<_> = (0..3).map(|k| worth(None, k, false)).collect();
-    println!("RIGA niente {still:.1?}");
-    std::thread::scope(|s| {
-        for p in Role::Guard.pieces().chain(Role::Move.pieces()) {
-            s.spawn(move || {
-                for el in Element::ALL {
-                    let v: Vec<_> = (0..3).map(|k| worth(Some((el, &[p], None)), k, false)).collect();
-                    let mean = |f: fn(&(f32, f32)) -> f32| v.iter().map(f).sum::<f32>() / 3.0;
-                    println!(
-                        "RIGA {:<8} {:<8} vita {:5.2} colpi {:5.0}",
-                        p.name(),
-                        el.name(),
-                        mean(|x| x.0),
-                        mean(|x| x.1)
-                    );
-                }
-            });
-        }
-    });
 }
 
 /// Qualunque materia si prenda a colpi, non devono restare né lamelle attaccate né briciole a terra.
@@ -2676,7 +2356,8 @@ fn vedi_strade() {
 #[ignore]
 fn vedi_avamposti() {
     std::fs::create_dir_all("/tmp/forme").unwrap();
-    for (spot, _) in outpost::MIX {
+    let only = scape::Biome::ALL.into_iter().flat_map(places::Place::of).map(outpost::Spot::Only);
+    for spot in only {
         for (k, (_, _, g)) in spot.build(0).into_iter().enumerate() {
             const N: usize = 420;
             let size = g.dims.as_vec3() * g.size;
@@ -2712,11 +2393,80 @@ fn vedi_avamposti() {
     }
 }
 
+/// Dalle porte di case, chiesa e luoghi si entra davvero.
+#[test]
+fn si_entra_dalle_porte() {
+    use flora::Kind::*;
+    let grave = places::Place::Graves.build(0).swap_remove(0).2;
+    let all = [House(0), House(1), House(2), House(4), Church, Belfry, Farm].map(|k| (format!("{k:?}"), k.grid(0), k.plot()));
+    for (name, g, (wide, deep)) in all.into_iter().chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
+        let mut w = World::new(1);
+        w.clear();
+        w.add(Vec3::ZERO, 0.0, g);
+        w.lay();
+        // la porta delle case sta un po' di lato
+        let x = if name.starts_with("House") || name == "Farm" { -(if name == "Farm" { 16.0 } else { wide }) * 0.16 } else { 0.0 };
+        w.players[0].pos = vec3(x, 0.05, deep * 0.5 + 1.5);
+        (0..240).for_each(|_| w.step(&[Input { mv: Vec2::Y, ..Default::default() }]));
+        let z = w.players[0].pos.z;
+        assert!(z < deep * 0.5 - 1.4, "{name}: resta fuori, a {z}");
+    }
+}
+
+/// La scala del mulino si sale a piedi, dalla porta al ballatoio.
+#[test]
+fn si_sale_sul_mulino() {
+    let mut w = World::new(1);
+    w.clear();
+    let g = places::Place::Mill.build(0).swap_remove(0).2;
+    let foot = (g.origin + g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    w.add(-foot, 0.0, g);
+    w.lay();
+    w.players[0].pos = vec3(0.0, 0.05, -6.5);
+    let goal = |k: i32| {
+        // dentro, poi in tondo lungo il muro, poi fuori dalla porta di sopra
+        let a = -PI * 0.5 + 0.35 + 0.12 * (k - 1) as f32;
+        match k {
+            0 => vec3(0.0, 0.0, -3.0),
+            1..=46 => vec3(a.cos(), 0.0, a.sin()) * 2.85,
+            _ => vec3(0.0, 0.0, -4.6),
+        }
+    };
+    let mut k = 0;
+    for _ in 0..1500 {
+        let p = w.players[0].pos;
+        let d = (goal(k) - p).with_y(0.0);
+        if d.length() < 0.35 {
+            k += 1;
+            if k == 48 {
+                break;
+            }
+        }
+        let yaw = (-d.x).atan2(-d.z);
+        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+    }
+    let p = w.players[0].pos;
+    assert!(k == 48 && p.y > 6.0, "si ferma alla tappa {k}, in {p}");
+}
+
+#[test]
+#[ignore]
+fn conta_luoghi() {
+    for p in scape::Biome::ALL.into_iter().flat_map(places::Place::of) {
+        for (k, (_, _, g)) in p.build(0).into_iter().enumerate() {
+            let mut n = std::collections::BTreeMap::new();
+            g.solid().for_each(|i| *n.entry(g.cells[i]).or_insert(0) += 1);
+            println!("{p:?} {k}: {} {:?} {n:?}", g.dims, g.origin);
+        }
+    }
+}
+
 /// I punti di interesse: ogni struttura è un pezzo solo e resta in piedi, anche su terreno mosso.
 #[test]
 fn avamposti_reggono() {
     let mut bad = vec![];
-    for (spot, n) in outpost::MIX {
+    let only = scape::Biome::ALL.into_iter().flat_map(places::Place::of).map(|p| (outpost::Spot::Only(p), 1));
+    for (spot, n) in outpost::MIX.into_iter().chain(only) {
         for k in 0..if spot == outpost::Spot::Yard(0) { n } else { 1 } {
             let spot = if let outpost::Spot::Yard(_) = spot { outpost::Spot::Yard(k) } else { spot };
             let mut w = World::new(1);
@@ -3984,31 +3734,136 @@ fn mano_schiaccia_solo_sotto_il_palmo() {
     assert!(w.players[0].hp < 30.0);
 }
 
-/// I quattro posti partono con l'aureola: pagano Grazia e ricarica, e chi non è pronto non consuma niente.
+/// La Mano parte dal lancio come gli altri: paga Grazia e ricarica, e finché ricarica non riparte.
 #[test]
-fn mazzo_parte_con_l_aureola() {
-    use super::deck::{Deck, Wonder};
+fn mano_parte_dal_lancio() {
     let mut w = world();
     w.clear();
-    let deck = Deck([Wonder::Spring, Wonder::Ark, Wonder::Hand, Wonder::Organ]);
-    w.players[0].halo.deck = Some(deck);
+    w.players[0].halo.deck.put(2, Wonder::Hand);
     let at = w.players[0].pos + vec3(0.0, 0.0, -25.0);
-    beat(&mut w, 1, at, CLOSE);
-    assert_eq!(w.springs.len(), 1);
+    beat(&mut w, 3, at);
+    let card = Wonder::Hand.card();
     let h = &w.players[0].halo;
-    let card = Wonder::Spring.card();
-    assert!(h.wait[0] > card.wait - 1.0 && h.grace > GRACE - card.cost && h.grace < GRACE, "a tempo costa meno");
+    assert!(w.hands.len() == 1 && h.wait[2] > card.wait - 1.0 && h.grace <= GRACE - card.cost + 1.0);
     steps(&mut w, idle(), 20);
     w.players[0].halo.grace = GRACE;
-    // fuori tempo parte lo stesso e costa tutto
-    beat(&mut w, 3, at, 0.1);
-    assert_eq!(w.hands.len(), 1);
-    assert!(w.players[0].halo.grace <= GRACE - Wonder::Hand.card().cost + 1.0);
-    // in ricarica: niente
-    steps(&mut w, idle(), 20);
-    w.players[0].halo.grace = GRACE;
-    beat(&mut w, 1, at, CLOSE);
-    assert!(w.springs.len() == 1 && w.players[0].halo.grace > GRACE - 1.0);
+    beat(&mut w, 3, at);
+    assert!(w.hands.len() == 1 && w.players[0].halo.grace > GRACE - 1.0);
+}
+
+/// La Stella uccide tutto dentro il cratere, chi l'ha chiamata compreso, e nessuno fuori.
+#[test]
+fn stella_uccide_dentro_e_lascia_il_cratere() {
+    let mut w = chapel(Wonder::Star);
+    let at = vec3(0.0, 0.0, -26.0);
+    for (x, z) in [(0.0, -26.0), (4.0, -22.0), (-5.0, -30.0), (0.0, -52.0)] {
+        dummy(&mut w, x, z);
+    }
+    w.spawn_otre(at + vec3(1.0, 0.0, 1.0), Mode::Dummy);
+    assert!(w.call_star(0, at));
+    run(&mut w, 1.0);
+    assert_eq!(w.pack.len(), 4, "prima si accende e basta");
+    run(&mut w, 6.0);
+    assert!(w.pack.len() == 1 && w.otri.is_empty(), "restano {}", w.pack.len());
+    assert!(w.soil.at(at) < -2.0, "cratere {}", w.soil.at(at));
+    assert!(w.players[0].hp > 50.0 && w.stars.is_empty());
+    let me = w.players[0].pos;
+    assert!(w.call_star(0, me));
+    run(&mut w, 6.0);
+    // fuori da un turno non si muore: si resta a uno
+    assert!(w.players[0].hp <= 1.0, "chi ci resta sotto muore");
+    check(&w);
+}
+
+/// I sette razzi si dividono i nemici, e finché l'Organo è in spalla le armi tacciono.
+#[test]
+fn organo_un_razzo_a_testa() {
+    let mut w = chapel(Wonder::Organ);
+    for k in 0..7 {
+        dummy(&mut w, k as f32 * 4.0 - 12.0, -24.0);
+    }
+    let mid = vec3(0.0, 1.0, -24.0);
+    assert!(w.call_organ(0) && !w.call_organ(0));
+    let inp = Input { fire: true, ..sight(&w, mid) };
+    let ammo = w.players[0].cd;
+    for _ in 0..40 {
+        w.step(&[inp]);
+    }
+    assert!(w.players[0].cd <= ammo, "l'arma non spara");
+    for _ in 0..300 {
+        w.step(&[sight(&w, mid)]);
+    }
+    println!("ORGANO: {} su 7", w.kills);
+    assert!(w.kills >= 5, "ne prende {}", w.kills);
+    assert!(w.organs.is_empty() && w.players[0].hp > 90.0);
+    check(&w);
+}
+
+/// Il carro porta chi lo chiama fin dove ha mirato, travolge chi c'è in mezzo e passa dai muri.
+#[test]
+fn carro_porta_e_travolge() {
+    let mut w = chapel(Wonder::Chariot);
+    w.add(vec3(0.0, 0.0, -16.0), 0.0, prop::brick_wall(6.0, 3.2, &[], 8));
+    for z in [-8.0, -12.0, -22.0, -28.0] {
+        dummy(&mut w, 0.6, z);
+    }
+    dummy(&mut w, 9.0, -20.0);
+    assert!(w.call_chariot(0, vec3(0.0, 0.0, -34.0)));
+    run(&mut w, 5.0);
+    let p = &w.players[0];
+    println!("CARRO: arrivo {} vita {} uccisi {}", p.pos, p.hp, w.kills);
+    assert!(p.leap.is_none() && (p.pos.z + 34.0).abs() < 6.0 && p.hp > 90.0);
+    assert!(w.pack.iter().filter(|f| f.pool > 0.0).count() == 1, "restano {}", w.pack.len());
+    assert!(w.chariots.is_empty());
+    check(&w);
+}
+
+/// Il mirino raccoglie i resti, il clic ne fa un soldato alto quanto la materia, che combatte e poi la restituisce.
+#[test]
+fn lazzaro_piu_materia_piu_grande() {
+    let mut tall = vec![];
+    for n in [0, 1, 4, 10] {
+        let mut w = chapel(Wonder::Lazarus);
+        for k in 0..n {
+            dummy(&mut w, (k % 4) as f32 * 1.6 - 2.4, -8.0 - (k / 4) as f32 * 1.6);
+        }
+        w.cull(vec3(0.0, 0.0, -9.0), 12.0);
+        run(&mut w, 1.0);
+        let bulk: f32 = w.chunks.iter().map(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) * 1000.0).sum();
+        w.step(&[Input { halo: true, ..sight(&w, vec3(0.0, 0.0, -9.0)) }]);
+        // il mirino passa su tutto il prato davanti
+        for z in 0..8 {
+            for x in -8..=8 {
+                w.step(&[sight(&w, vec3(x as f32 * 0.6, 0.1, -6.0 - z as f32))]);
+            }
+        }
+        let before = w.chunks.len();
+        let heap = w.players[0].halo.heap.len();
+        let inp = Input { fire: true, ..sight(&w, vec3(0.0, 0.0, -9.0)) };
+        w.step(&[inp]);
+        println!("LAZZARO: {n} morti, {bulk:.0} litri, {heap} pezzi su {before}, alto {:?}", w.soldiers.first().map(|s| s.h));
+        if n == 0 {
+            assert!(w.soldiers.is_empty() && w.players[0].halo.grace > GRACE - 1.0, "senza resti non parte e non costa");
+            continue;
+        }
+        tall.push(w.soldiers[0].h);
+        assert!(w.chunks.len() < before);
+        run(&mut w, 2.0);
+        assert!(w.soldiers[0].standing());
+        for k in 0..12 {
+            w.spawn_flayed(vec3(k as f32 * 1.5 - 9.0, 0.0, -20.0), 0.0, Mode::Fight);
+        }
+        w.rouse();
+        w.players[0].hp = 1e6;
+        let kills = w.kills;
+        run(&mut w, 14.0);
+        println!("   in 14 s ne uccide {} su 12, gli resta {:?}", w.kills - kills, w.soldiers.first().map(|s| s.life));
+        assert!(w.kills > kills + 2, "non combatte");
+        run(&mut w, 40.0);
+        assert!(w.soldiers.is_empty(), "non finisce mai");
+        check(&w);
+    }
+    assert!(tall[0] < tall[1] && tall[1] < tall[2], "{tall:?}");
 }
 
 /// Quanto pesa con un'orda vera: `cargo test --release misura_mano -- --ignored --nocapture`.
@@ -4044,66 +3899,6 @@ fn misura_mano() {
         let (worst, ..) = mano(&mut w);
         let left = w.pack.iter().filter(|f| f.pool > 0.0).count() + w.fleas.iter().count();
         println!("MANO con {n} nemici: passo peggiore prima {calm:.1} ms, durante {worst:.1} ms; ne restano {left}");
-    }
-}
-
-#[test]
-fn sorgente_cura_e_bagna_senza_toccare_la_terra() {
-    let mut w = world();
-    w.clear();
-    (w.pack, w.fleas) = (vec![], vec![]);
-    let at = w.players[0].pos;
-    w.players[0].hp = 20.0;
-    for k in 0..8 {
-        let a = k as f32 * 0.785;
-        w.spawn_flayed(at + vec3(a.sin(), 0.0, a.cos()) * 6.0, 0.0, Mode::Dummy);
-    }
-    w.spawn_flayed(at + Vec3::X * 25.0, 0.0, Mode::Dummy);
-    w.spawn_otre(at + Vec3::Z * 9.0, Mode::Dummy);
-    let was: Vec<f32> = (-20..20).map(|k| w.soil.at(at + Vec3::X * k as f32)).collect();
-    w.call_spring(at);
-    let mut high = 0.0f32;
-    steps(&mut w, idle(), (60.0 * spring::SWELL) as usize + 40);
-    assert_eq!(w.pack.iter().filter(|f| f.wet > 0.0).count(), 8, "bagna chi sta sotto, non chi è lontano");
-    assert!(w.otri[0].wet > 0.0, "bagna anche chi vola");
-    for _ in 0..(60.0 * spring::POOL) as usize {
-        w.step(&[idle()]);
-        high = w.pack.iter().map(|f| f.pos.y).fold(high.max(w.players[0].pos.y), f32::max);
-    }
-    assert!(high < 0.5, "nessuno vola: {high}");
-    assert!(w.pack.len() == 9 && w.pack.iter().all(|f| f.wet <= 0.0), "nessuno muore, e tutti si asciugano");
-    assert!(w.players[0].hp > 90.0, "vita {}", w.players[0].hp);
-    assert!((-20..20).all(|k| w.soil.at(at + Vec3::X * k as f32) == was[(k + 20) as usize]), "la terra non si muove");
-    assert!(w.springs.is_empty());
-    check(&w);
-}
-
-/// Bagnato va più piano: la stessa corsa, asciutto e bagnato.
-#[test]
-fn sorgente_chi_e_bagnato_rallenta() {
-    let run = |wet: f32, flea: bool| {
-        let mut w = world();
-        w.clear();
-        (w.pack, w.fleas) = (vec![], vec![]);
-        let from = w.players[0].pos + vec3(0.0, 0.0, -30.0);
-        if flea {
-            (0..8).for_each(|k| _ = w.spawn_flea(from + Vec3::X * (k as f32 - 4.0) * 2.0, 0.0, Mode::Fight));
-        } else {
-            (0..8).for_each(|k| _ = w.spawn_flayed(from + Vec3::X * (k as f32 - 4.0) * 2.0, 0.0, Mode::Fight));
-        }
-        w.rouse();
-        for _ in 0..150 {
-            w.pack.iter_mut().for_each(|f| f.wet = wet);
-            w.fleas.iter_mut().for_each(|f| f.wet = wet);
-            w.step(&[idle()]);
-        }
-        let all: Vec<f32> = w.pack.iter().map(|f| f.pos.z).chain(w.fleas.iter().map(|f| f.pos.z)).collect();
-        all.iter().sum::<f32>() / all.len() as f32 - from.z
-    };
-    for flea in [false, true] {
-        let (dry, wet) = (run(0.0, flea), run(5.0, flea));
-        println!("BAGNATO pulce {flea}: asciutto {dry:.1} m, bagnato {wet:.1} m");
-        assert!(wet < dry * 0.8, "asciutto {dry}, bagnato {wet}");
     }
 }
 
@@ -4723,4 +4518,31 @@ fn dodici_alberi_insieme() {
     assert!(fast < 1.5, "qualcosa si muove ancora a {fast}");
     let up = w.props.iter().filter(|p| p.body.grid.solid().any(|i| p.body.grid.cell_of(i).y > 20)).count();
     assert!(up >= 18, "il bosco viene giù come un domino: ne restano {up} su 24");
+}
+
+/// Nel campo le pulci passano senza stenderlo, il Raschiatoio lo falcia davanti a chi lo usa e basta.
+#[test]
+fn il_raschiatoio_falcia_il_grano() {
+    use super::meadow::{CUT, Crop, FLAT, Meadow};
+    let (mut w, inp) = armed(Arm::Scraper);
+    let n = super::soil::PATCHES;
+    w.meadow = Meadow::new(vec![Crop::Wheat as u8; n * n]);
+    let me = w.players[0].pos;
+    for k in 0..6 {
+        w.spawn_flea(me + vec3(k as f32 - 3.0, 0.0, -20.0), 0.0, Mode::Fight);
+    }
+    w.rouse();
+    steps(&mut w, inp, 60);
+    assert!(w.meadow.cells.iter().all(|c| c & (FLAT | CUT) == 0), "il campo resta in piedi");
+    w.fleas.clear();
+    let far = me + vec3(0.0, 1.0, -10.0);
+    steps(&mut w, Input { fire: true, ..look(inp, far) }, 60);
+    let me = w.players[0].pos;
+    let cut: Vec<_> = (0..16).filter(|k| {
+        let a = *k as f32 * TAU / 16.0;
+        w.meadow.at(me + vec3(-a.sin(), 0.0, -a.cos()) * 1.8) & CUT != 0
+    }).collect();
+    println!("TAGLIO {cut:?}, girato {}", w.players[0].yaw);
+    assert!(w.meadow.at(me + Vec3::NEG_Z * 1.8) & CUT != 0, "davanti è tagliato");
+    assert!(w.meadow.at(me + Vec3::Z * 2.2) & CUT == 0, "dietro no");
 }

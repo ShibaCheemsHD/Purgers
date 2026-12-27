@@ -88,6 +88,10 @@ pub fn of(m: u8) -> Matter {
         mat::CONCRETE =>                 r("cemento",          Chunk,    1.5,  1.9,   2400.0, 1.3,  90e3,     0.34, 6.0,  0.0, 0.0, 7.0,   2.0),
         mat::WOOD | mat::WOOD_X | mat::WOOD_Z =>
                                          r("legno",            Splinter, 0.6,  1.1,   600.0,  2.6,  44e3,     0.24, 8.0,  5.0, 1.0, 20.0,  6.0),
+        mat::BEAM =>                     r("trave",            Splinter, 0.6,  1.1,   600.0,  16.0, 90e3,     0.24, 8.0,  5.0, 1.0, 20.0,  6.0),
+        // spinge sui fianchi: un arco intero sta su, uno tagliato in chiave no
+        mat::ASHLAR =>                   r("conci",            Chunk,    1.1,  1.2,   2000.0, 6.0,  160e3,    0.60, 4.4,  0.0, 0.0, 5.0,   2.0),
+        mat::PAINT =>                    r("lamiera",          Bend,     1.6,  1.2,   900.0,  12.0, 40e3,     9.0,  99.0, 0.0, 0.0, 300.0, 3.0),
         mat::GLASS =>                    r("vetro",            Shatter,  0.4,  0.30,  2500.0, 1.4,  14e3,     0.20, 1.6,  0.0, 0.0, 30.0,  1.5),
         mat::IRON =>                     r("ferro",            Bend,     3.0,  2.2,   2600.0, 5.0,  40e3,     9.0,  99.0, 0.0, 0.0, 900.0, 3.0),
         mat::COAL =>                     r("carbone",          Crumble,  0.1,  0.15,  400.0,  0.5,  3e3,      0.20, 2.0,  0.0, 0.0, 0.6,   6.0),

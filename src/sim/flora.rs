@@ -10,7 +10,7 @@ use super::voxel::{Grid, hash3, mat};
 use bevy::math::{IVec3, Vec3, vec2, vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
@@ -54,6 +54,21 @@ const HOUSES: [(f32, f32, i32, bool); 7] = [
     (6.6, 8.6, 1, false),
     (8.6, 7.6, 1, true),
 ];
+
+/// L'ossatura di un albero a chioma tonda: la usano i cubetti e la veste (`view/trees.rs`).
+pub struct Canopy {
+    /// Dove il tronco si apre nei rami.
+    pub fork: Vec3,
+    /// Le masse di foglie, una in cima a ogni ramo.
+    pub balls: Vec<(Vec3, f32)>,
+    /// Quanto il tronco si piega a metà altezza.
+    pub bend: Vec3,
+    pub thick: f32,
+    /// Spessore dei rami grossi.
+    pub arm: f32,
+}
+
+static BORN: std::sync::LazyLock<Mutex<HashMap<usize, (Kind, u32)>>> = std::sync::LazyLock::new(Default::default);
 
 impl Kind {
     pub fn house(luck: f32) -> Kind {
@@ -114,6 +129,54 @@ impl Kind {
             _ => 1,
         }
     }
+    /// Alto quanto: abeti, cipressi e pioppi non sono tutti uguali.
+    pub fn tall(self, s: u32) -> f32 {
+        match self {
+            Kind::Fir => 12.0 + 3.0 * rnd(1, s + 70),
+            Kind::Cypress => 8.4 + 1.4 * rnd(1, s),
+            Kind::Poplar => 11.0 + 1.8 * rnd(1, s),
+            _ => 0.0,
+        }
+    }
+    pub fn canopy(self, s: u32) -> Option<Canopy> {
+        Some(match self {
+            Kind::Oak => {
+                let h = |k| rnd(k, s + 20);
+                let fork = vec3(0.3 * h(1), 2.7 + 0.5 * h(2), 0.3 * h(3));
+                let balls = (0..8).map(|k| {
+                    let a = k as f32 * 2.4 + h(4);
+                    let out = if k == 0 { 0.0 } else { 1.5 + 0.8 * h(k + 5) };
+                    let c = fork + vec3(a.cos() * out, if k == 0 { 3.0 } else { 0.9 + 1.7 * h(k + 15) }, a.sin() * out);
+                    (c, 1.35 + 0.45 * h(k + 25))
+                });
+                Canopy { fork, balls: balls.collect(), bend: vec3(0.25, 0.0, 0.1), thick: 0.40, arm: 0.27 }
+            }
+            Kind::Olive => {
+                let h = |k| rnd(k, s + 50);
+                let fork = vec3(0.5 * h(1) - 0.2, 1.35, 0.5 * h(3) - 0.2);
+                let balls = (0..6).map(|k| {
+                    let a = k as f32 * 2.4 + h(4) * 3.0;
+                    let out = 0.65 + 0.8 * h(k + 5);
+                    (fork + vec3(a.cos() * out, 1.15 + 0.8 * h(k + 15), a.sin() * out), 0.72 + 0.32 * h(k + 25))
+                });
+                Canopy { fork, balls: balls.collect(), bend: vec3(0.05, 0.0, 0.02), thick: 0.30, arm: 0.21 }
+            }
+            Kind::Beech => woodland(s, false),
+            Kind::Rust => woodland(s + 10, true),
+            Kind::Elder => {
+                let h = |k| rnd(k, s + 130);
+                let fork = vec3(0.4, 6.4, 0.2);
+                let balls = (0..11).map(|k| {
+                    let a = k as f32 * 2.4 + h(4);
+                    let out = if k < 2 { 0.8 } else { 3.0 + 1.6 * h(k + 5) };
+                    let up = if k < 2 { 6.5 + k as f32 } else { 1.8 + 4.6 * h(k + 15) };
+                    (fork + vec3(a.cos() * out, up, a.sin() * out), 2.0 + 0.9 * h(k + 25))
+                });
+                Canopy { fork, balls: balls.collect(), bend: Vec3::ZERO, thick: 1.15, arm: 0.55 }
+            }
+            _ => return None,
+        })
+    }
     /// La forma, con lo zero in altezza dove tocca terra.
     pub fn grid(self, seed: u32) -> Grid {
         let seed = seed % self.many();
@@ -134,7 +197,28 @@ impl Kind {
         let g = sound(raw).stamp();
         #[cfg(test)]
         assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
-        DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone()
+        let g = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone();
+        // lo stampo resta vivo in `DONE`: il suo indirizzo lo riconosce per sempre
+        if let Some((f, _)) = &g.form {
+            BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
+        }
+        g
+    }
+    /// Da che stampo viene un pezzo, anche rotto o staccato.
+    pub fn of(g: &Grid) -> Option<(Kind, u32)> {
+        let (f, _) = g.form.as_ref()?;
+        BORN.lock().unwrap_or_else(|e| e.into_inner()).get(&(Arc::as_ptr(f) as usize)).copied()
+    }
+    /// Misure di una casa: larghezza, profondità, piani, se è crollata e il seme delle sue finestre.
+    pub fn home(self) -> Option<(f32, f32, i32, bool, u32)> {
+        match self {
+            Kind::House(k) => {
+                let (wide, deep, floors, fallen) = HOUSES[k as usize % 7];
+                Some((wide, deep, floors, fallen, k as u32 * 3))
+            }
+            Kind::Farm => Some((16.0, 8.6, 2, false, 77)),
+            _ => None,
+        }
     }
     fn make(self, s: u32) -> Grid {
         match self {
@@ -225,7 +309,7 @@ fn trunk(p: Vec3, top: Vec3, bend: Vec3, r: f32) -> f32 {
 }
 
 fn cypress(s: u32) -> Grid {
-    let tall = 8.4 + 1.4 * rnd(1, s);
+    let tall = Kind::Cypress.tall(s);
     carve(vec3(-1.3, -0.4, -1.3), vec3(1.3, tall + 0.4, 1.3), 0.16, |p| {
         let t = ((p.y - 0.8) / (tall - 0.8)).clamp(0.0, 1.0);
         // un fuso: pancia bassa, punta lunga
@@ -238,7 +322,7 @@ fn cypress(s: u32) -> Grid {
     })
 }
 fn poplar(s: u32) -> Grid {
-    let tall = 11.0 + 1.8 * rnd(1, s);
+    let tall = Kind::Poplar.tall(s);
     carve(vec3(-1.9, -0.4, -1.9), vec3(1.9, tall + 0.5, 1.9), 0.19, |p| {
         let t = ((p.y - 2.6) / (tall - 2.6)).clamp(0.0, 1.0);
         let r = 1.45 * (t * PI * 0.92 + 0.22).sin().max(0.0).powf(0.75);
@@ -257,31 +341,14 @@ fn limbs(p: Vec3, from: Vec3, balls: &[(Vec3, f32)], r: f32) -> f32 {
     balls.iter().map(|(c, _)| arm(c)).fold(f32::MAX, f32::min)
 }
 fn oak(s: u32) -> Grid {
-    let h = |k| rnd(k, s + 20);
-    let fork = vec3(0.3 * h(1), 2.7 + 0.5 * h(2), 0.3 * h(3));
-    let balls: Vec<(Vec3, f32)> = (0..8)
-        .map(|k| {
-            let a = k as f32 * 2.4 + h(4);
-            let out = if k == 0 { 0.0 } else { 1.5 + 0.8 * h(k + 5) };
-            let c = fork + vec3(a.cos() * out, if k == 0 { 3.0 } else { 0.9 + 1.7 * h(k + 15) }, a.sin() * out);
-            (c, 1.35 + 0.45 * h(k + 25))
-        })
-        .collect();
+    let Canopy { fork, balls, bend, thick, arm } = Kind::Oak.canopy(s).unwrap();
     tree(-0.4, &balls, 0.95, 0.20, |p| {
-        let wood = trunk(p, fork, vec3(0.25, 0.0, 0.1), 0.40).min(limbs(p, fork - Vec3::Y * 0.2, &balls, 0.27));
+        let wood = trunk(p, fork, bend, thick).min(limbs(p, fork - Vec3::Y * 0.2, &balls, arm));
         clad((mat::WOOD, wood), mat::LEAF, crown(p, &balls, 0.95, s + 31))
     })
 }
 fn olive(s: u32) -> Grid {
-    let h = |k| rnd(k, s + 50);
-    let fork = vec3(0.5 * h(1) - 0.2, 1.35, 0.5 * h(3) - 0.2);
-    let balls: Vec<(Vec3, f32)> = (0..6)
-        .map(|k| {
-            let a = k as f32 * 2.4 + h(4) * 3.0;
-            let out = 0.65 + 0.8 * h(k + 5);
-            (fork + vec3(a.cos() * out, 1.15 + 0.8 * h(k + 15), a.sin() * out), 0.72 + 0.32 * h(k + 25))
-        })
-        .collect();
+    let Canopy { fork, balls, .. } = Kind::Olive.canopy(s).unwrap();
     tree(-0.4, &balls, 0.55, 0.14, |p| {
         // tronco contorto, spaccato in due
         let a = p.y * 2.2;
@@ -292,7 +359,7 @@ fn olive(s: u32) -> Grid {
     })
 }
 fn fir(s: u32) -> Grid {
-    let tall = 12.0 + 3.0 * rnd(1, s + 70);
+    let tall = Kind::Fir.tall(s);
     let floors = 6;
     carve(vec3(-2.7, -0.4, -2.7), vec3(2.7, tall + 0.3, 2.7), 0.20, |p| {
         let far = vec2(p.x, p.z).length();
@@ -314,8 +381,14 @@ fn fir(s: u32) -> Grid {
 }
 /// Albero da bosco: tronco lungo e nudo, chioma in alto. Sotto si cammina e si spara.
 fn beech(s: u32, m: u8) -> Grid {
+    let Canopy { fork, balls, bend, thick, arm } = woodland(s, m == mat::LEAF_C);
+    tree(-0.4, &balls, 0.9, 0.20, |p| {
+        let wood = trunk(p, fork, bend, thick).min(limbs(p, fork - Vec3::Y * 0.3, &balls, arm));
+        clad((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
+    })
+}
+fn woodland(s: u32, sick: bool) -> Canopy {
     let h = |k| rnd(k, s + 90);
-    let sick = m == mat::LEAF_C;
     let fork = vec3(1.2 * h(1) - 0.6, 5.6 + 1.6 * h(2), 1.2 * h(3) - 0.6);
     let balls: Vec<(Vec3, f32)> = (0..if sick { 5 } else { 7 })
         .map(|k| {
@@ -328,25 +401,13 @@ fn beech(s: u32, m: u8) -> Grid {
     // la chioma pesa in mezzo al tronco, o l'albero si rovescia da solo
     let heavy: f32 = balls.iter().map(|b| b.1.powi(3)).sum();
     let off = (balls.iter().map(|b| (b.0 - fork) * b.1.powi(3)).sum::<Vec3>() / heavy).with_y(0.0);
-    let balls: Vec<(Vec3, f32)> = balls.into_iter().map(|(c, r)| (c - off, r)).collect();
+    let balls = balls.into_iter().map(|(c, r)| (c - off, r)).collect();
     let bend = vec3(0.8 * h(6) - 0.4, 0.0, 0.8 * h(7) - 0.4);
-    tree(-0.4, &balls, 0.9, 0.20, |p| {
-        let wood = trunk(p, fork, bend, 0.42 + 0.08 * h(8) + if sick { 0.05 } else { 0.0 }).min(limbs(p, fork - Vec3::Y * 0.3, &balls, 0.27));
-        clad((mat::WOOD, wood), m, crown(p, &balls, 0.9, s + 101))
-    })
+    Canopy { fork, balls, bend, thick: 0.42 + 0.08 * h(8) + if sick { 0.05 } else { 0.0 }, arm: 0.27 }
 }
 /// Il patriarca: tronco che tre persone non abbracciano, radici come muri, chioma larga dodici metri.
 fn elder(s: u32) -> Grid {
-    let h = |k| rnd(k, s + 130);
-    let fork = vec3(0.4, 6.4, 0.2);
-    let balls: Vec<(Vec3, f32)> = (0..11)
-        .map(|k| {
-            let a = k as f32 * 2.4 + h(4);
-            let out = if k < 2 { 0.8 } else { 3.0 + 1.6 * h(k + 5) };
-            let up = if k < 2 { 6.5 + k as f32 } else { 1.8 + 4.6 * h(k + 15) };
-            (fork + vec3(a.cos() * out, up, a.sin() * out), 2.0 + 0.9 * h(k + 25))
-        })
-        .collect();
+    let Canopy { fork, balls, arm, .. } = Kind::Elder.canopy(s).unwrap();
     tree(-0.6, &balls, 1.4, 0.30, |p| {
         let a = p.z.atan2(p.x);
         let far = vec2(p.x, p.z).length();
@@ -356,7 +417,7 @@ fn elder(s: u32) -> Grid {
         let body = far - (1.15 - 0.055 * p.y) - 1.9 * foot * fin;
         let body = body.max(p.y - fork.y).max(-0.6 - p.y) * 0.7;
         let hollow = ell(p, vec3(0.0, 1.4, 1.5), vec3(0.62, 1.15, 1.2));
-        let wood = both(body, -hollow).min(limbs(p, fork - Vec3::Y * 0.6, &balls, 0.55));
+        let wood = both(body, -hollow).min(limbs(p, fork - Vec3::Y * 0.6, &balls, arm));
         let leaf = crown(p, &balls, 1.4, s + 141);
         // muschio sul lato in ombra
         let bark = if p.x > 0.3 && p.y < 4.5 && lump(vec2(a * 3.0, p.y), 9) > 0.45 { mat::LEAF_B } else { mat::WOOD };
@@ -528,7 +589,7 @@ impl Build {
         let door = if front { -self.wide * 0.16 } else { self.wide * 0.14 };
         let hole = both(both((p.x - door).abs() - 0.85, p.y - 2.45), -0.15 - p.y);
         let arch = both((vec2(p.x - door, p.y - 1.75).length() - 0.98).max(p.y - 2.75), (p.x - door).abs() - 0.85);
-        let gate = both(hole.min(arch), 0.35 - p.z.abs() + hz - THICK);
+        let gate = both(hole.min(arch), hz - THICK - 0.35 - p.z.abs());
         shell = both(shell, -gate);
         // finestre, a file, con davanzale e persiane
         let n = if self.wide > 8.0 { 3 } else { 2 };
@@ -543,7 +604,7 @@ impl Build {
         let mut o = (self.paint, shell);
         if !clash && !blind {
             let win = both((p.x - wx).abs() - 0.46, (p.y - wy).abs() - 0.68);
-            o.1 = both(o.1, -both(win, 0.7 - p.z.abs() + hz - THICK));
+            o.1 = both(o.1, -both(win, hz - THICK - 0.35 - p.z.abs()));
             let sill = bx(vec3(p.x - wx, p.y - wy + 0.76, out), Vec3::ZERO, vec3(0.62, 0.09, 0.14), 0.02);
             o = add(o, mat::CONCRETE, sill);
             let open = hash3(IVec3::new(k as i32, level as i32, 7 + front as i32), self.seed + 210) < 0.7;

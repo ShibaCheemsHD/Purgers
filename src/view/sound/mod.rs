@@ -282,7 +282,10 @@ pub fn play(
             Ev::Patch { at: p, .. } => all.push(at(Cue::Pop, *p, 1.0)),
             Ev::Miracle(s) => wonder(s, &mut all),
             Ev::Hand(s) => palm(s, &mut all),
-            Ev::Spring(s) => gush(s, &mut all),
+            Ev::Star(s) => star(s, &mut all),
+            Ev::Organ(s) => organ(s, &mut all),
+            Ev::Chariot(s) => chariot(s, &mut all),
+            Ev::Lazarus(s) => lazarus(s, &mut all),
             // lo sparo suona col lampo, l'ala e il nido con il loro segno
             Ev::Sound(Snd::Shot | Snd::Slug, ..) => {}
             Ev::Sound(Snd::Whoosh, ..) if wing => {}
@@ -446,25 +449,6 @@ pub fn play(
     hold(4, Cue::LoopHum, 0.12 * beds[2].0, beds[2].1, 1.0);
 }
 
-/// I suoni dei miracoli.
-/// La Sorgente: la terra che brontola, il tappo che salta, l'acqua.
-fn gush(s: &crate::sim::spring::Sign, all: &mut Vec<Say>) {
-    use crate::sim::spring::Sign;
-    match *s {
-        Sign::Call { .. } => {
-            all.push(here(Cue::Bell, 0.9).speed(0.84));
-        }
-        Sign::Burst { at: p } => {
-            all.push(at(Cue::Boom, p, 0.6).speed(1.1));
-            all.push(at(Cue::Gulp, p, 1.4).speed(0.5));
-            all.push(at(Cue::El(Element::Water as u8, true), p, 1.5).speed(0.6));
-            for k in 1..6 {
-                let wait = k as f32 * 1.0;
-                all.push(at(Cue::El(Element::Water as u8, false), p, 0.8 - 0.1 * k as f32).speed(0.7).wait(wait));
-            }
-        }
-    }
-}
 /// La Mano: suoni che ci sono già, scesi di un'ottava e mezza.
 fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
     use crate::sim::hand::Sign;
@@ -487,10 +471,78 @@ fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
         }
     }
 }
+fn star(s: &crate::sim::star::Sign, all: &mut Vec<Say>) {
+    use crate::sim::star::{CALL, FALL, Sign};
+    match *s {
+        Sign::Call { at: p } => {
+            all.push(here(Cue::El(Element::Light as u8, true), 0.8).speed(0.5));
+            all.push(at(Cue::Groan, p, 1.0).speed(0.25).wait(CALL - FALL - 0.6));
+        }
+        Sign::Slam { at: p, .. } => {
+            all.push(here(Cue::Boom, 1.6).speed(0.34));
+            all.push(at(Cue::Boom, p, 1.6).speed(0.6));
+            all.push(at(Cue::Collapse, p, 1.6).speed(0.5));
+            all.push(at(Cue::El(Element::Light as u8, true), p, 1.2).speed(0.75).wait(0.08));
+        }
+    }
+}
+/// Ogni canna la sua nota: insieme fanno l'accordo, e resta sospeso finché arrivano i colpi.
+fn organ(s: &crate::sim::organ::Sign, all: &mut Vec<Say>) {
+    use crate::sim::organ::Sign;
+    const NOTES: [f32; 7] = [0.5, 0.63, 0.75, 1.0, 1.26, 1.5, 2.0];
+    match *s {
+        Sign::Open { .. } => all.push(here(Cue::Latch, 1.0).speed(0.6)),
+        Sign::Shot { at: p, k, .. } => {
+            all.push(here(Cue::HaloFull, 0.9).speed(NOTES[k]));
+            all.push(at(Cue::Swish, p, 1.0).speed(0.8));
+        }
+        Sign::Burst { .. } => {}
+    }
+}
+fn chariot(s: &crate::sim::chariot::Sign, all: &mut Vec<Say>) {
+    use crate::sim::chariot::Sign;
+    match *s {
+        Sign::Call { at: p, .. } => {
+            all.push(at(Cue::El(Element::Fire as u8, true), p, 1.3).speed(0.7));
+            all.push(at(Cue::Winch, p, 1.0).speed(1.6));
+        }
+        Sign::Mount { at: p, .. } => {
+            all.push(at(Cue::Latch, p, 1.2).speed(0.7));
+            all.push(here(Cue::Swish, 1.2).speed(0.5));
+        }
+        Sign::Leave { at: p, .. } => {
+            all.push(at(Cue::Swish, p, 1.4).speed(0.4));
+            all.push(at(Cue::Thud, p, 1.0));
+        }
+    }
+}
+fn lazarus(s: &crate::sim::lazarus::Sign, all: &mut Vec<Say>) {
+    use crate::sim::lazarus::Sign;
+    // più è alto più è grave
+    let deep = |h: f32| 1.25 - 0.16 * h;
+    match *s {
+        Sign::Call { at: p, h } => {
+            all.push(at(Cue::Pulse, p, 1.2).speed(0.8));
+            all.push(at(Cue::Groan, p, 1.1).speed(0.7 * deep(h)));
+        }
+        Sign::Join { at: p } => all.push(at(Cue::Flesh, p, 0.6).speed(0.9)),
+        Sign::Up { at: p, h } => {
+            all.push(at(Cue::HaloFull, p, 1.2).speed(0.5));
+            all.push(at(Cue::Slam, p, 1.0).speed(deep(h)));
+        }
+        Sign::Step { at: p, h } => all.push(at(Cue::Thud, p, 0.25 + 0.15 * h).speed(deep(h))),
+        Sign::Swing { at: p, h } => all.push(at(Cue::Swish, p, 1.2).speed(0.8 * deep(h))),
+        Sign::Slam { at: p, r } => all.push(at(Cue::Slam, p, 0.7 + 0.3 * r).speed(1.1 - 0.2 * r)),
+        Sign::Fall { at: p, h } => {
+            all.push(at(Cue::Collapse, p, 1.0).speed(deep(h)));
+            all.push(at(Cue::Flesh, p, 1.2).speed(0.6));
+        }
+    }
+}
+/// I suoni dei miracoli.
 fn wonder(s: &Sign, all: &mut Vec<Say>) {
     match *s {
-        Sign::Cast { full: true, .. } => all.push(here(Cue::HaloFull, 1.0)),
-        Sign::Cast { .. } => all.push(here(Cue::HaloWeak, 1.0)),
+        Sign::Cast { .. } => all.push(here(Cue::HaloFull, 1.0)),
         Sign::Hit { at: p, r, el, first: true } => {
             all.push(at(Cue::El(el as u8, true), p, 0.85 + 0.1 * r.min(3.0)));
         }
@@ -499,19 +551,13 @@ fn wonder(s: &Sign, all: &mut Vec<Say>) {
             all.push(at(Cue::Parry, a, 1.0));
             all.push(at(Cue::El(el as u8, false), a, 1.0));
         }
-        Sign::React { at: p, .. } => all.push(at(Cue::React, p, 1.0)),
-        Sign::Link { a, el, .. } => all.push(at(Cue::El(el as u8, false), a, 0.6).speed(1.2)),
+        Sign::Curse { at: p, .. } => all.push(at(Cue::React, p, 1.0)),
         Sign::Plague { a, what, .. } => all.push(match what {
             Plague::Locusts => at(Cue::Swarm, a, 0.8),
             Plague::Crows => at(Cue::Caw, a, 0.9),
-            Plague::Goliath => at(Cue::Roar, a, 1.0).speed(0.6),
-            Plague::Whale => at(Cue::Gulp, a, 0.6),
             Plague::Tares => at(Cue::Wood, a, 0.5).speed(0.8),
             Plague::Blood | Plague::Stigmata => at(Cue::Pulse, a, 0.8),
         }),
-        Sign::Gulp(p) => all.push(at(Cue::Gulp, p, 1.1)),
-        Sign::Crush(p) => all.push(at(Cue::Collapse, p, 1.2)),
-        Sign::Found { at: p } => all.push(at(Cue::Found, p, 1.4)),
         Sign::Empty(_) => all.push(here(Cue::HaloEmpty, 1.0)),
     }
 }

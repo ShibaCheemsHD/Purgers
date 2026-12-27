@@ -1,7 +1,5 @@
 //! Le opzioni di chi gioca, salvate in un file di testo accanto al gioco.
 use crate::sim::deck::Deck;
-use crate::sim::miracle::Loadout;
-use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, WindowMode};
 use std::path::PathBuf;
@@ -105,11 +103,12 @@ pub fn pressed(keys: &ButtonInput<KeyCode>) -> Option<KeyCode> {
 pub struct Opts {
     pub list: [i32; LIST.len()],
     pub keys: [KeyCode; DOS],
-    pub set: Loadout,
-    /// I quattro miracoli giganti scelti al banco.
+    /// I quattro miracoli scelti al banco.
     pub deck: Deck,
     /// Un bit per ogni suggerimento già seguito.
     pub tips: u32,
+    /// Di quanti gradini si è abbassato da solo: vale finché il gioco è aperto. Vedi `tier.rs`.
+    pub ease: usize,
 }
 /// Ogni voce è un numero intero tra un minimo e un massimo; gli interruttori vanno da 0 a 1.
 pub struct Entry {
@@ -134,7 +133,7 @@ const fn entry(
 ) -> Entry {
     Entry { key, name, what, group, min: range.0, max: range.1, step: range.2, usual }
 }
-pub const LIST: [Entry; 15] = [
+pub const LIST: [Entry; 17] = [
     entry("mouse", "Sensibilità", "Quanto gira la visuale muovendo il mouse", "MOUSE", (1, 20, 1), 10),
     entry("mira", "Sensibilità in mira", "Lo stesso, mentre miri in prima persona", "MOUSE", (1, 20, 1), 10),
     entry("inverti", "Inverti su e giù", "Spingendo il mouse in avanti si guarda in basso", "MOUSE", (0, 1, 1), 0),
@@ -156,6 +155,22 @@ pub const LIST: [Entry; 15] = [
         "Abbassalo se il gioco va a scatti: ombre, bordi e cose lontane più semplici",
         "SCHERMO",
         (0, 2, 1),
+        1,
+    ),
+    entry(
+        "punti",
+        "Risoluzione del mondo",
+        "Con meno punti il gioco corre molto di più. Scritte e segni restano nitidi",
+        "SCHERMO",
+        (0, 2, 1),
+        2,
+    ),
+    entry(
+        "regola",
+        "Si regola da solo",
+        "Se la scheda video non sta al passo abbassa risoluzione e dettaglio, finché non chiudi il gioco",
+        "SCHERMO",
+        (0, 1, 1),
         1,
     ),
     entry("ombre", "Ombre dei fari", "Spegnile se il gioco va a scatti", "SCHERMO", (0, 1, 1), 1),
@@ -185,13 +200,12 @@ fn at(key: &str) -> usize {
 }
 
 /// Nomi nel file delle righe che non sono voci.
-const ROUNDS: &str = "miracoli";
 const DECK: &str = "mazzo";
 const TIPS: &str = "letti";
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { list: std::array::from_fn(|k| LIST[k].usual), keys: KEYS.map(|k| k.3), set: Loadout::default(), deck: Deck::default(), tips: 0 }
+        Opts { list: std::array::from_fn(|k| LIST[k].usual), keys: KEYS.map(|k| k.3), deck: Deck::default(), tips: 0, ease: 0 }
     }
 }
 fn file() -> Option<PathBuf> {
@@ -205,7 +219,6 @@ impl Opts {
             let Some((k, v)) = l.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
             match k {
-                ROUNDS => o.set = Loadout::load(v).unwrap_or_default(),
                 DECK => o.deck = Deck::load(v).unwrap_or_default(),
                 TIPS => o.tips = v.parse().unwrap_or(0),
                 _ => {}
@@ -228,7 +241,7 @@ impl Opts {
     fn write(&self) -> String {
         let list = LIST.iter().zip(self.list).map(|(e, v)| format!("{} = {v}\n", e.key));
         let keys = KEYS.iter().zip(self.keys).map(|(e, k)| format!("{} = {}\n", e.1, name(k)));
-        let set = [(ROUNDS, self.set.save()), (DECK, self.deck.save()), (TIPS, self.tips.to_string())];
+        let set = [(DECK, self.deck.save()), (TIPS, self.tips.to_string())];
         let rest = set.map(|(k, v)| format!("{k} = {v}\n"));
         list.chain(keys).chain(rest).collect()
     }
@@ -241,6 +254,17 @@ impl Opts {
     }
     pub fn load() -> Opts {
         file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Opts::default(), |t| Opts::parse(&t))
+    }
+    /// Quelle di fabbrica per le scene di prova, salvo `--dettaglio 0..2` e `--punti 0..2`.
+    pub fn tried() -> Opts {
+        let mut o = Opts::default();
+        let a: Vec<String> = std::env::args().collect();
+        for key in ["dettaglio", "punti"] {
+            if let Some(n) = a.iter().position(|x| x.strip_prefix("--") == Some(key)).and_then(|i| a.get(i + 1)?.parse::<i32>().ok()) {
+                o.put(key, n.clamp(0, 2));
+            }
+        }
+        o
     }
     pub fn save(&self) {
         // in una cartella protetta non si può scrivere: le opzioni valgono solo finché il gioco è aperto
@@ -285,6 +309,7 @@ impl Opts {
             "visuale" => format!("{v}°"),
             "scritte" => format!("{v}%"),
             "dettaglio" => ["basso", "medio", "alto"][v as usize].into(),
+            "punti" => ["un terzo", "metà", "piena"][v as usize].into(),
             "mirino" => ["osso", "azzurro", "verde", "rosa"][v as usize].into(),
             _ if e.max == 1 => if v == 1 { "sì" } else { "no" }.into(),
             _ => v.to_string(),
@@ -309,9 +334,19 @@ impl Opts {
         // l'orecchio sente a gradini, non in proporzione
         (self.get("volume") as f32 / 8.0).powi(2)
     }
-    /// 0 basso, 1 medio, 2 alto.
+    /// 0 basso, 1 medio, 2 alto: quello scelto, o meno se il gioco si è dovuto regolare.
     pub fn detail(&self) -> usize {
-        self.get("dettaglio") as usize
+        (self.get("dettaglio") as usize).min(self.stair().0)
+    }
+    /// Il mondo si disegna con un punto ogni quanti della finestra, per lato.
+    pub fn each(&self) -> u32 {
+        (3 - self.get("punti") as u32).max(self.stair().1)
+    }
+    pub fn eases(&self) -> bool {
+        self.on("regola")
+    }
+    fn stair(&self) -> (usize, u32) {
+        super::tier::STAIRS[if self.eases() { self.ease } else { 0 }]
     }
     pub fn shades(&self) -> bool {
         self.on("ombre")
@@ -341,21 +376,6 @@ impl Opts {
     }
 }
 
-/// Ombre e bordi seguono il dettaglio scelto. Il numero dei nemici mai: quello è il gioco.
-pub fn detail(
-    opts: Res<Opts>,
-    mut map: ResMut<DirectionalLightShadowMap>,
-    cam: Single<Entity, With<super::Cam>>,
-    mut cmd: Commands,
-    mut now: Local<Option<usize>>,
-) {
-    let k = opts.detail();
-    if now.replace(k) != Some(k) {
-        map.size = if k == 0 { 2048 } else { 4096 };
-        cmd.entity(*cam).insert(if k == 0 { Msaa::Sample2 } else { Msaa::Sample4 });
-    }
-}
-
 /// Porta nella finestra le opzioni appena cambiate.
 pub fn apply(opts: Res<Opts>, script: Option<Res<super::prova::Script>>, mut window: Single<&mut Window>) {
     if !opts.is_changed() || script.is_some() {
@@ -381,7 +401,7 @@ fn le_opzioni_si_salvano_e_si_rileggono() {
     o.turn(0, 1);
     o.turn(at("visuale"), -1);
     o.turn(at("schermo"), 1);
-    o.set.rounds[0].second = !o.set.rounds[0].second;
+    o.deck.put(1, crate::sim::deck::Wonder::Tares);
     o.bind(Do::Wing as usize, KeyCode::KeyF);
     o.tips = 5;
     assert_eq!(Opts::parse(&o.write()), o);

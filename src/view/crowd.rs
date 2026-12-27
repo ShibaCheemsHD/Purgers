@@ -43,7 +43,7 @@ pub(super) fn biome() -> Option<String> {
     a.iter().position(|x| x == "--bioma").and_then(|i| a.get(i + 1).cloned())
 }
 /// Un numero scritto dopo il suo nome, all'avvio.
-fn asked(name: &str, usual: f32) -> f32 {
+pub(super) fn asked(name: &str, usual: f32) -> f32 {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(usual)
 }
@@ -53,7 +53,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(super::flow::run));
 }
 
-fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
+pub(super) fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<Opts>) {
     l.grabbed = true;
     l.help = false;
     // il monitor non deve frenare la misura
@@ -90,7 +90,7 @@ fn drive(
 ) {
     let (now, leg, n) = &mut *clock;
     // il primo caricamento non conta
-    if *n < if biome().is_some() { 240 } else { 30 } {
+    if *n < asked("--avvio", if biome().is_some() { 240.0 } else { 30.0 }) as u32 {
         if *n == 0 && biome().is_some() {
             // un posto fitto della zona, ad altezza d'occhio
             let (eye, dir) = super::prova::stops(&v.sim, &super::prova::zone())[0];
@@ -122,7 +122,7 @@ fn drive(
                 s.shadow_maps_enabled = off != Off::Suns;
             }
         }
-        cmd.entity(*cam).insert(if off == Off::Smooth { Msaa::Off } else { Msaa::Sample4 });
+        cmd.entity(*cam).insert(if off == Off::Smooth { Msaa::Off } else { super::tier::tier(&opts).msaa });
     }
     let show = if off == Off::Pen { Visibility::Hidden } else { Visibility::Inherited };
     lines.iter_mut().for_each(|mut v| _ = v.set_if_neq(show));

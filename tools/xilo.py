@@ -86,6 +86,12 @@ def ray(x, y, near, away, deg, w):
     return fill("M" + "L".join(f"{a:.2f} {b:.2f}" for a, b in p) + "Z", FORCE)
 
 
+def tooth(x, y, r, deg, w=4.0, c=INK):
+    """Uno spuntone: la base in (x, y), la punta a `r`."""
+    a, b, t = at(x, y, w, deg - 90), at(x, y, w, deg + 90), at(x, y, r, deg)
+    return fill(f"M{a[0]:.2f} {a[1]:.2f}L{t[0]:.2f} {t[1]:.2f}L{b[0]:.2f} {b[1]:.2f}Z", c)
+
+
 def face(x, y, s):
     """Un volto da intaglio: palpebre pesanti, naso e sopracciglio in un taglio solo, le ombre sulla guancia."""
     o = fill("M0 -10Q8.4 -9.6 8.6 -1Q8.2 7.6 0 11.4Q-8.2 7.6 -8.6 -1Q-8.4 -9.6 0 -10Z", GAP)

@@ -12,6 +12,7 @@ use crate::sim::soil::Soil;
 use crate::sim::voxel::{Grid, hash3, mat};
 use crate::sim::{ARENA, Arm};
 use bevy::light::NotShadowCaster;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -60,6 +61,7 @@ pub fn dress(
     }
     *epoch = Some(view.epoch);
     old.iter().for_each(|e| cmd.entity(e).despawn());
+    cmd.insert_resource(Rocks::default());
     let sim = &view.sim;
     let mut lamps = vec![];
     if sim.fence.is_some() {
@@ -76,7 +78,7 @@ pub fn dress(
     } else if let Some(s) = &sim.shift {
         let z = &s.zone;
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
-        rocks(&mut cmd, &mut meshes, &mats, &sim.soil, ARENA * 2.0 + 30.0, 4200);
+        rocks(&mut cmd, &mut meshes, &sim.soil, ARENA * 2.0 + 30.0, 4200);
         // di giorno la luce è quella del cielo; di notte restano accesi solo i posti da ritrovare
         if now.day.dark() {
             lamps.push(lamp(on(z.land, 10.0) + vec3(3.0, 0.0, 3.0), on(z.land, 0.0), WARM, 22.0e6, true));
@@ -88,7 +90,7 @@ pub fn dress(
         }
         lift(&mut cmd, &mut meshes, &mut beams, &mats, on(z.lift, 0.0));
     } else {
-        rocks(&mut cmd, &mut meshes, &mats, &sim.soil, 180.0, 700);
+        rocks(&mut cmd, &mut meshes, &sim.soil, 180.0, 700);
     }
     for b in lamps {
         style::beacon(&mut cmd, &kit, &mut plain, &mut beams, b);
@@ -98,8 +100,54 @@ pub fn dress(
 fn lamp(at: Vec3, to: Vec3, color: [f32; 3], power: f32, shade: bool) -> Beacon {
     Beacon { at, to, color, power, shade }
 }
+/// I sassi della zona: le forme, ognuna in tre versioni, e dove sta ogni sasso. Esistono solo quelli attorno a chi guarda.
+#[derive(Resource, Default)]
+pub struct Rocks {
+    shapes: Vec<Option<[Handle<Mesh>; 3]>>,
+    all: Vec<(usize, Transform)>,
+    /// I vicini: quale versione, quale oggetto.
+    near: HashMap<usize, (usize, Entity)>,
+    /// Da dove li ho scelti.
+    eye: Option<Vec3>,
+}
+/// Fin dove si vede ogni versione dei sassi.
+const PEBBLE: [f32; 3] = [9.0, 26.0, 110.0];
+
+/// Tiene in scena solo i sassi vicini, ognuno nella versione giusta.
+pub fn pebbles(mut cmd: Commands, look: Res<Look>, mats: Res<Mats>, mut rocks: ResMut<Rocks>) {
+    let eye = look.eye();
+    if rocks.all.is_empty() || rocks.eye.is_some_and(|e| e.distance(eye) < 1.5) {
+        return;
+    }
+    let rocks = &mut *rocks;
+    rocks.eye = Some(eye);
+    for (i, (shape, at)) in rocks.all.iter().enumerate() {
+        let d = at.translation.distance(eye);
+        let was = rocks.near.get(&i).copied();
+        let Some(k) = PEBBLE.iter().position(|r| d < *r) else {
+            if let Some((_, e)) = was {
+                cmd.entity(e).despawn();
+                rocks.near.remove(&i);
+            }
+            continue;
+        };
+        if was.is_some_and(|w| w.0 == k) {
+            continue;
+        }
+        let Some(m) = &rocks.shapes[*shape] else { continue };
+        let e = was.map_or_else(|| cmd.spawn((Scene, MeshMaterial3d(mats.0.clone()), *at)).id(), |w| w.1);
+        cmd.entity(e).insert((Mesh3d(m[k].clone()), style::Stroke(d < style::REACH)));
+        if k == 2 {
+            cmd.entity(e).insert(NotShadowCaster);
+        } else {
+            cmd.entity(e).remove::<NotShadowCaster>();
+        }
+        rocks.near.insert(i, (k, e));
+    }
+}
+
 /// Sassi sparsi, solo scenografia: niente urti.
-fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil, wide: f32, count: i32) {
+fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, soil: &Soil, wide: f32, count: i32) {
     let shapes: Vec<_> = (0..6u32)
         .map(|k| {
             let r = 0.10 + 0.05 * k as f32;
@@ -127,6 +175,7 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
             })
         })
         .collect();
+    let mut all = vec![];
     for i in 0..count {
         let h = |s| hash3(IVec3::new(i, 7, 0), s);
         let at = soil.on(vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * wide);
@@ -135,16 +184,10 @@ fn rocks(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats, soil: &Soil
             continue;
         }
         // molti piccoli, pochi grandi
-        let Some(m) = &shapes[(h(3) * h(3) * 6.0) as usize] else { continue };
         let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(h(4) * TAU));
-        for (m, (from, to)) in m.iter().zip([(0.0, 9.0), (9.0, 26.0), (26.0, 110.0)]) {
-            let skin = MeshMaterial3d(mats.0.clone());
-            let mut e = cmd.spawn((Scene, Mesh3d(m.clone()), skin, super::between(from, to), at));
-            if from > 9.0 {
-                e.insert(NotShadowCaster);
-            }
-        }
+        all.push(((h(3) * h(3) * 6.0) as usize, at));
     }
+    cmd.insert_resource(Rocks { shapes, all, ..default() });
 }
 
 // --------------------------------------------------------------------- deposito
@@ -309,7 +352,7 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     // le armi sulla rastrelliera
     let rack = depot::stop(Stop::Rack);
     for (arm, y, z) in [(Arm::Boiler, 2.12, 0.15), (Arm::Punch, 1.55, 0.15), (Arm::Scraper, 1.0, 0.55)] {
-        for m in tools::model(arm).filter_map(|g| mesh::build(&g, false)) {
+        for m in (0..tools::PARTS).filter(|k| arm != Arm::Punch || *k < 4).filter_map(|k| tools::made(arm, k)) {
             // il Raschiatoio sta di taglio contro il pannello
             let lean = if arm == Arm::Scraper { FRAC_PI_2 } else { 0.0 };
             let at = Transform::from_translation(rack + vec3(-0.06, y, z)).with_rotation(Quat::from_rotation_z(lean));

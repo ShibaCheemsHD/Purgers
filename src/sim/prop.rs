@@ -104,7 +104,9 @@ impl Prop {
         let p = self.body.pose.inverse_transform_point(pos);
         let a = ((p - g.origin - r) / g.size).floor().as_ivec3();
         let b = ((p - g.origin + r) / g.size).ceil().as_ivec3();
-        let (y0, y1) = (((p.y + lo) / g.size) as i32, ((p.y + hi) / g.size) as i32);
+        // la forma può cominciare sotto terra: senza contarlo, le fondamenta chiudevano le porte
+        let y = p.y - g.origin.y;
+        let (y0, y1) = (((y + lo) / g.size).floor() as i32, ((y + hi) / g.size).floor() as i32);
         let (mut n, mut deep, mut push) = (0, 0.0_f32, Vec3::ZERO);
         for x in a.x.max(0)..b.x.min(g.dims.x) {
             for z in a.z.max(0)..b.z.min(g.dims.z) {

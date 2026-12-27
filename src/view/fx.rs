@@ -82,9 +82,9 @@ const BILE: u32 = 0x3a0710;
 fn powder(m: u8) -> Vec4 {
     match m {
         mat::SALT | mat::GLASS => vec4(0.62, 0.60, 0.55, 0.62),
-        mat::STONE | mat::STONE_B => vec4(0.30, 0.170, 0.115, 0.66),
+        mat::STONE | mat::STONE_B | mat::ASHLAR => vec4(0.30, 0.170, 0.115, 0.66),
         mat::CONCRETE => vec4(0.30, 0.30, 0.285, 0.80),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => vec4(0.24, 0.165, 0.095, 0.62),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM => vec4(0.24, 0.165, 0.095, 0.62),
         mat::PLASTER | mat::PLASTER_B => vec4(0.36, 0.24, 0.13, 0.72),
         mat::PLASTER_C => vec4(0.42, 0.38, 0.30, 0.75),
         mat::TILE => vec4(0.32, 0.14, 0.08, 0.60),
@@ -648,28 +648,16 @@ pub fn spawn(
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
             Ev::Hand(s) => palm(&mut spray, &mut look, s),
-            Ev::Spring(s) => gush(&mut spray, &mut look, s),
+            Ev::Star(s) => star(&mut spray, &mut look, s),
+            Ev::Organ(s) => organ(&mut spray, &mut look, s),
+            Ev::Chariot(s) => chariot(&mut spray, &mut look, s),
+            Ev::Lazarus(s) => lazarus(&mut spray, &mut look, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
                 spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
             }
             Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
-        }
-    }
-}
-
-/// La Sorgente: l'acqua che sbuca, senza toccare la terra.
-fn gush(spray: &mut Spray, look: &mut Look, s: &crate::sim::spring::Sign) {
-    use crate::sim::spring::{Sign, WET};
-    let up = Vec3::Y;
-    match *s {
-        Sign::Call { at } => spray.c.ring(at + up * 0.1, up, WET, 0.6, vec4(0.3, 1.0, 1.1, 1.0)),
-        Sign::Burst { at } => {
-            spray.light(at + up * 3.0, Color::srgb(0.62, 0.95, 1.0), 5_000_000.0, 0.5);
-            spray.c.ring(at + up * 0.3, up, WET, 0.6, vec4(0.5, 1.4, 1.5, 1.0));
-            spray.skirt(at, 18, 13.0, 1.6, vapour() * 1.2);
-            look.shake_at(at, 0.35);
         }
     }
 }
@@ -721,20 +709,184 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
     }
 }
 
+fn star(spray: &mut Spray, look: &mut Look, s: &crate::sim::star::Sign) {
+    use crate::sim::star::{R, Sign, WAVE};
+    let earth = dust() * vec4(0.95, 0.78, 0.60, 1.0);
+    let gold = vec4(6.0, 3.8, 1.5, 1.0);
+    match *s {
+        Sign::Call { at } => {
+            spray.c.ring(at + Vec3::Y * 0.1, Vec3::Y, R, 0.9, gold * 0.3);
+        }
+        Sign::Slam { at, dir } => {
+            let up = Vec3::Y;
+            spray.light(at + up * 6.0, Color::srgb(1.0, 0.82, 0.52), 90_000_000.0, 0.9);
+            spray.c.glow(at + up * 3.0, 26.0, 0.16, vec4(4.0, 3.2, 1.9, 1.0));
+            spray.c.glow(at + up * 4.0, 13.0, 0.55, vec4(3.0, 1.6, 0.5, 1.0));
+            for (r, life) in [(R, 0.22), (WAVE, 0.45), (WAVE * 1.7, 0.85)] {
+                spray.c.ring(at + up * 0.6, up, r, life, vec4(1.6, 1.1, 0.6, 1.0));
+            }
+            spray.skirt(at, 44, 34.0, 3.4, earth);
+            spray.skirt(at, 24, 18.0, 4.2, earth);
+            // la terra del cratere sale come una corona, e in mezzo il fuoco
+            for k in 0..46 {
+                let a = k as f32 / 46.0 * TAU;
+                let out = vec3(a.cos(), 0.0, a.sin());
+                let tall = spray.r();
+                let v = (out * (4.0 + 9.0 * spray.r()) + dir * 3.0) + up * (10.0 + 24.0 * tall * tall);
+                let (size, life) = (1.8 + 2.6 * spray.r(), 1.3 + 1.6 * spray.r());
+                let far = 4.0 + 6.0 * spray.r();
+                spray.c.smoke(at + out * far, v, size, life, earth * (0.6 + 0.5 * tall));
+            }
+            // la palla di fuoco: larga alla base, poi una colonna che sale e si spegne in fumo nero
+            for k in 0..38 {
+                let high = k as f32 / 38.0;
+                let out = spray.s().with_y(0.0) * (6.5 - 4.5 * high);
+                let v = out * (1.7 - 1.2 * high) + up * (5.0 + 27.0 * high);
+                let (size, life) = (3.2 + 2.6 * spray.r(), 0.55 + 0.75 * high + 0.25 * spray.r());
+                spray.c.fire(at + out * 0.6 + up * (1.0 + 2.0 * high), v, size, life, fire());
+            }
+            for k in 0..18 {
+                let high = k as f32 / 18.0;
+                let out = spray.s().with_y(0.0) * 3.0;
+                let v = out * 0.8 + up * (9.0 + 17.0 * high);
+                let soot = dust() * vec4(0.42, 0.36, 0.33, 1.0);
+                let size = 3.4 + 2.2 * spray.r();
+                spray.c.smoke(at + out + up * 2.0, v, size, 2.2 + 1.4 * high, soot);
+            }
+            for _ in 0..110 {
+                let out = spray.s().with_y(0.0).normalize_or(dir);
+                let v = out * (6.0 + 14.0 * spray.r()) + up * (9.0 + 15.0 * spray.r());
+                let (size, life) = (0.12 + 0.95 * spray.r().powi(3), 2.2 + 1.8 * spray.r());
+                let m = if spray.r() < 0.7 { mat::ROCK } else { mat::COAL };
+                spray.bit(at + out * 7.0 + up * 0.6, m, v, size, life);
+            }
+            spray.c.embers(at + up * 2.0, 8.0, 120, 11.0, gold);
+            spray.c.sparks(at + up, up, 90, 24.0, 16.0, spark());
+            look.shake(2.6);
+        }
+    }
+}
+
+fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
+    use crate::sim::organ::{R, Sign};
+    let gold = vec4(5.0, 3.1, 1.2, 1.0);
+    match *s {
+        Sign::Open { at } => {
+            spray.c.embers(at + Vec3::Y * 0.8, 0.7, 30, 2.6, gold);
+            spray.c.star(at + Vec3::Y, 0.7, 0.10, gold);
+        }
+        Sign::Shot { at, dir, .. } => {
+            // la canna soffia da sotto e da sopra
+            spray.light(at, Color::srgb(1.0, 0.80, 0.45), 1_600_000.0, 0.12);
+            spray.c.star(at, 0.8, 0.07, gold);
+            spray.c.sparks(at, dir, 16, 14.0, 4.0, gold);
+            for k in 0..5 {
+                let v = -dir * (3.0 + k as f32) + spray.s() * 0.8;
+                spray.c.smoke(at - dir * 0.8, v, 0.5, 0.7, dust());
+            }
+            look.kick(0.10, 0.35);
+        }
+        Sign::Burst { at } => {
+            let up = Vec3::Y;
+            let earth = dust() * vec4(1.0, 0.82, 0.62, 1.0);
+            spray.light(at + up, Color::srgb(1.0, 0.70, 0.34), 7_000_000.0, 0.28);
+            spray.c.glow(at + up * 0.5, 4.2, 0.12, vec4(3.4, 2.4, 1.2, 1.0));
+            spray.c.ring(at + up * 0.3, up, R, 0.22, vec4(1.5, 1.0, 0.5, 1.0));
+            for _ in 0..9 {
+                let v = spray.s() * 3.4 + up * (2.0 + 4.0 * spray.r());
+                let (size, life) = (1.1 + 0.9 * spray.r(), 0.35 + 0.35 * spray.r());
+                spray.c.fire(at + up * 0.5, v, size, life, fire());
+            }
+            spray.skirt(at, 12, 9.0, 1.5, earth);
+            for _ in 0..12 {
+                let out = spray.s().with_y(0.0).normalize_or(up);
+                let v = out * (2.0 + 6.0 * spray.r()) + up * (5.0 + 7.0 * spray.r());
+                let (size, life) = (0.08 + 0.3 * spray.r().powi(2), 1.2 + spray.r());
+                spray.bit(at + up * 0.3, mat::ROCK, v, size, life);
+            }
+            look.shake_at(at, 0.8);
+        }
+    }
+}
+
+fn chariot(spray: &mut Spray, look: &mut Look, s: &crate::sim::chariot::Sign) {
+    use crate::sim::chariot::Sign;
+    let gold = vec4(5.0, 3.1, 1.2, 1.0);
+    let (at, dir, big) = match *s {
+        Sign::Call { at, dir } => (at, dir, 1.0),
+        Sign::Mount { at, dir } => (at, dir, 0.6),
+        Sign::Leave { at, dir } => (at, dir, 0.8),
+    };
+    spray.light(at + Vec3::Y * 1.5, Color::srgb(1.0, 0.66, 0.30), 9_000_000.0 * big, 0.35);
+    spray.c.embers(at + Vec3::Y, 1.6, (60.0 * big) as usize, 6.0, gold);
+    spray.skirt(at, (22.0 * big) as usize, 9.0, 1.9, dust());
+    for _ in 0..(16.0 * big) as usize {
+        let v = dir * (4.0 + 7.0 * spray.r()) + spray.s() * 2.5 + Vec3::Y * 2.5;
+        let (size, life) = (1.2 + spray.r(), 0.35 + 0.4 * spray.r());
+        spray.c.fire(at + Vec3::Y * 0.6, v, size, life, fire());
+    }
+    look.shake_at(at, 1.2 * big);
+}
+
+/// Lazzaro: carne che si chiude con uno schiocco, passi pesanti, e alla fine tutto torna a terra.
+fn lazarus(spray: &mut Spray, look: &mut Look, s: &crate::sim::lazarus::Sign) {
+    use crate::sim::lazarus::Sign;
+    let gold = vec4(5.0, 3.4, 1.5, 1.0);
+    let blood = vec4(0.42, 0.02, 0.03, 1.0);
+    let up = Vec3::Y;
+    match *s {
+        Sign::Call { at, h } => {
+            spray.light(at + up, Color::srgb(1.0, 0.86, 0.62), 1_500_000.0 * h, 0.5);
+            spray.c.embers(at, 0.5 * h, 40, 3.0, gold);
+        }
+        Sign::Join { at } => {
+            spray.c.blood(at, up, 7, 3.0, blood);
+            spray.c.star(at, 0.35, 0.06, gold);
+        }
+        Sign::Up { at, h } => {
+            spray.light(at + up * h * 0.7, Color::srgb(1.0, 0.86, 0.60), 3_000_000.0 * h, 0.35);
+            spray.c.star(at + up * h * 0.95, 0.5 * h, 0.14, gold);
+            spray.c.ring(at + up * 0.2, up, 1.1 * h, 0.35, gold * 0.5);
+            spray.skirt(at, (8.0 * h) as usize, 2.5 * h, 0.5 * h, dust());
+            look.shake_at(at, 0.35 * h);
+        }
+        Sign::Step { at, h } => {
+            spray.skirt(at, 4 + h as usize, 1.6, 0.16 * h, dust());
+            look.shake_at(at, 0.05 * h);
+        }
+        Sign::Swing { .. } => {}
+        Sign::Slam { at, r } => {
+            spray.skirt(at, (10.0 * r) as usize, 4.5 * r, 0.8 * r, dust());
+            spray.c.ring(at + up * 0.2, up, 1.3 * r, 0.22, vec4(1.6, 1.3, 0.8, 1.0));
+            for _ in 0..(8.0 * r) as usize {
+                let v = spray.s().with_y(0.0) * 3.0 * r + up * (3.0 + 5.0 * spray.r());
+                let (size, life) = (0.06 + 0.2 * spray.r().powi(2), 0.8 + 0.6 * spray.r());
+                spray.bit(at + up * 0.2, mat::ROCK, v, size, life);
+            }
+            look.shake_at(at, 0.5 * r);
+        }
+        Sign::Fall { at, h } => {
+            let mid = at + up * h * 0.5;
+            spray.light(mid, Color::srgb(1.0, 0.84, 0.56), 1_800_000.0 * h, 0.4);
+            spray.c.embers(mid, 0.4 * h, 70, 5.0, gold);
+            spray.c.blood(mid, up, (16.0 * h) as usize, 4.0, blood);
+            spray.skirt(at, (8.0 * h) as usize, 5.0, 0.5 * h, dust());
+        }
+    }
+}
+
 /// Lampi, fiamme e pezzi dei miracoli; le forme che durano le disegna `miracle.rs`.
 fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
     let soil = &view.sim.soil;
     match *s {
-        Sign::Cast { player, full } => {
+        Sign::Cast { player } => {
             let p = &view.sim.players[player];
             let from = p.pos + Vec3::Y * 1.95;
             let gold = vec4(5.5, 3.4, 1.1, 1.0);
-            spray.c.embers(from, 0.35, if full { 26 } else { 6 }, 2.4, gold);
-            if full {
-                spray.c.star(from, 0.55, 0.08, gold);
-                spray.light(from, Color::srgb(1.0, 0.80, 0.45), 900_000.0, 0.16);
-            }
-            look.kick(0.0, if full { 0.45 } else { 0.15 });
+            spray.c.embers(from, 0.35, 26, 2.4, gold);
+            spray.c.star(from, 0.55, 0.08, gold);
+            spray.light(from, Color::srgb(1.0, 0.80, 0.45), 900_000.0, 0.16);
+            look.kick(0.0, 0.45);
         }
         Sign::Parry { a, b, el } => {
             let at = a.lerp(b, (1.0 / a.distance(b).max(1.0)).min(1.0));
@@ -747,40 +899,16 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             look.shake_at(at, 0.35);
         }
         Sign::Hit { at, r, el, first } => element(spray, look, view, at, r, el, first),
-        Sign::React { at, .. } => {
-            let gold = vec4(3.6, 2.4, 1.0, 1.0);
+        Sign::Curse { at, r, what } => {
+            let c = super::miracle::sore(what).mix(&Color::WHITE, 0.15).to_linear();
+            let tone = vec4(c.red, c.green, c.blue, 1.0) * 3.0;
             let n = soil.normal(at);
-            spray.light(at + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_800_000.0, 0.35);
-            spray.c.star(at + Vec3::Y * 0.6, 2.0, 0.10, gold * 1.3);
-            spray.c.ring(soil.on(at) + n * 0.1, n, 4.4, 0.36, gold);
-            spray.c.ring(at + Vec3::Y * 0.7, *look.cam.back(), 2.8, 0.26, gold * 0.7);
-            spray.c.sparks(at + Vec3::Y * 0.5, Vec3::Y, 44, 9.0, 9.0, gold * 2.5);
-            look.shake_at(at, 0.6);
+            spray.c.ring(soil.on(at) + n * 0.1, n, r, 0.40, tone);
+            spray.c.embers(at + Vec3::Y * 0.8, r * 0.7, 40, 3.0, tone);
+            spray.light(at + Vec3::Y * 1.5, super::miracle::sore(what), 1_200_000.0, 0.3);
+            look.shake_at(at, 0.3);
         }
-        Sign::Gulp(at) => {
-            spray.skirt(at, 26, 9.0, 1.1, dust());
-            spray.gore(view, at + Vec3::Y, 1.3);
-            for _ in 0..30 {
-                let v = spray.c.any() * 5.0 + Vec3::Y * 6.0;
-                let (size, life) = (0.06 + 0.12 * spray.r(), 2.0 + spray.r());
-                spray.bit(at + Vec3::Y * 0.3, mat::CONCRETE, v, size, life);
-            }
-            look.shake_at(at, 1.1);
-        }
-        Sign::Crush(at) => {
-            let n = soil.normal(at);
-            spray.skirt(at, 34, 14.0, 1.5, dust());
-            spray.c.ring(soil.on(at) + n * 0.1, n, 8.0, 0.50, vec4(2.4, 1.3, 0.5, 1.0));
-            spray.c.stamp(Kind::Crack, soil.on(at), n, 4.2, 30.0, vec4(2.0, 0.9, 0.3, 1.0));
-            look.shake_at(at, 1.6);
-        }
-        Sign::Found { at } => {
-            let gold = vec4(3.4, 2.1, 0.7, 1.0);
-            spray.c.embers(at + Vec3::Y * 0.6, 0.6, 36, 2.6, gold * 2.0);
-            spray.c.ring(at + Vec3::Y * 0.1, Vec3::Y, 1.8, 0.35, gold);
-            spray.light(at + Vec3::Y, Color::srgb(1.0, 0.72, 0.38), 400_000.0, 0.3);
-        }
-        Sign::Link { .. } | Sign::Plague { .. } | Sign::Empty(_) => {}
+        Sign::Plague { .. } | Sign::Empty(_) => {}
     }
 }
 /// Il colore di un elemento, abbastanza acceso da fare luce.
