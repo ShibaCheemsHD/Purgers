@@ -172,7 +172,10 @@ impl Rig {
         // un muro la spinge avanti subito, ma tornare indietro è un movimento
         self.room = if room < self.room { room } else { self.room + (room - self.room) * ease(if aim > 0.0 { 30.0 } else { 4.5 }) };
         let at = pivot + behind * self.room;
-        self.inside = aim < 0.5 && (at - eye).with_y(0.0).length() < 0.75 && (at.y - eye.y).abs() < 0.9;
+// con un muro alle spalle gli occhi finiscono tra le piume: aperte arrivano più indietro che chiuse
+        let wings = if p.grounded && p.kit.since_wing > 0.7 { 0.95 } else { 1.45 };
+        let near = (at - eye).with_y(0.0).length();
+        self.inside = aim < 0.5 && near < wings + if self.inside { 0.15 } else { 0.0 } && (at.y - eye.y).abs() < 1.1;
         at
     }
 
