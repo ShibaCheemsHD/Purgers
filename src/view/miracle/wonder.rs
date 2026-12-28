@@ -8,7 +8,8 @@ use crate::view::flock::{Model, Poise, Wings};
 
 const SPARK: Vec4 = vec4(9.0, 4.2, 1.1, 1.0);
 const SOOT: Vec4 = vec4(0.050, 0.042, 0.040, 0.92);
-const DUST: Vec4 = vec4(0.36, 0.245, 0.125, 0.88);
+/// Rada: sopra 0,85 diventa piena e col contorno, e da vicino copre tutto.
+const DUST: Vec4 = vec4(0.27, 0.200, 0.120, 0.82);
 const ACID: Vec4 = vec4(0.33, 0.47, 0.03, 1.0);
 const HOLY: Vec4 = vec4(4.6, 2.9, 0.85, 1.0);
 const STORM: Vec4 = vec4(1.1, 2.3, 4.6, 1.0);
@@ -29,8 +30,10 @@ const BLAZING: Vec4 = vec4(1.25, 0.15, 0.015, 1.0);
 const BILE: Vec4 = vec4(0.36, 0.92, 0.05, 1.0);
 /// Lo stesso quando scoppia: verde acceso, un poco più freddo dell'erba e del cielo o ci si perde dentro.
 const TOXIN: Vec4 = vec4(0.92, 1.70, 0.02, 1.0);
-/// L'oro delle aureole: tinta piatta, non luce.
-const GILT: Vec4 = vec4(1.70, 0.74, 0.05, 1.0);
+/// Le fiamme basse che la lancia lascia nel solco.
+const GILT: Vec4 = vec4(2.7, 1.15, 0.10, 1.0);
+/// Le penne dell'angelo.
+const PENNA: Vec4 = vec4(0.92, 0.88, 0.78, 1.0);
 /// Il rosso degli occhi e degli schianti dei Corvi.
 const OMEN: Vec4 = vec4(4.6, 0.34, 0.12, 1.0);
 
@@ -102,7 +105,7 @@ impl Canvas<'_> {
     }
     /// Una penna che cade, o che sale se `fall` è negativo.
     fn plume(&mut self, at: Vec3, vel: Vec3, size: f32, life: f32, fall: f32, color: Vec4) {
-        let m = Cloud::plain(Kind::Wing, at, vel, (size, size), life, color);
+        let m = Cloud::plain(Kind::Quill, at, vel, (size * 1.7, size * 1.7), life, color);
         self.cloud.add(Mote { lay: Lay::Along(0.0), drag: 1.6, fall, ..m });
     }
     fn halo_at(&mut self, at: Vec3, r: f32, color: Vec4) {
@@ -140,17 +143,6 @@ impl Canvas<'_> {
             self.skirt(foot, (r * 3.5) as usize, r * 2.4, 0.18 * r.min(6.0), dirt);
         }
     }
-    /// Il segno che è un miracolo e non una bomba: l'aureola si apre dietro lo scoppio e i raggi bucano il fumo.
-    fn glory(&mut self, at: Vec3, r: f32, life: f32, n: usize) {
-        let back = (at - self.eye).normalize_or(Vec3::Z);
-        self.cloud.gloria(at + back * r * 0.42, r, life, n, GILT);
-        for k in 0..n {
-            let a = k as f32 * 2.4 + self.r();
-            let d = vec3(a.cos(), 0.10 + 1.6 * self.r(), a.sin()).normalize();
-            let (long, life) = (r * (0.65 + 0.55 * self.r()), 0.14 + 0.18 * self.r());
-            self.cloud.trace(Kind::Beam, at + d * r * 0.12, at + d * long, 0.028 * r, life, HOLY * 0.7);
-        }
-    }
     /// Pezzi scagliati ad arco tutt'attorno, ognuno con la sua coda, `u` secondi fa. Chi tocca terra scoppietta.
     fn hurl(&mut self, what: Chunk, at: Vec3, u: f32, n: i32, (out, up): (f32, f32), size: f32, seed: i32) {
         if u < 0.0 {
@@ -182,7 +174,9 @@ impl Canvas<'_> {
                 Chunk::Acid => self.strip(Kind::Drop, on(u - 0.10) - go * size, p + go * size, size * 0.8, TOXIN, 0.0, 0.0),
                 Chunk::Rock => {
                     let turn = Quat::from_euler(EulerRot::XYZ, u * 9.0 * h(5) + h(6) * 6.0, u * 7.0, h(7) * 6.0);
-                    self.inked(Shape::Gem, Paint::Stone, p, turn, vec3(1.0, 0.75, 1.25) * size, 0.018);
+                    // chi passa davanti agli occhi non deve riempire lo schermo
+                    let size = size * ease((p.distance(self.eye) - 0.8) / 2.6);
+                    self.inked(Shape::Rock, Paint::Stone, p, turn, vec3(1.15, 0.85, 1.4) * size, 0.018);
                     if self.few(22.0) > 0 {
                         self.puff(p, v * 0.08, size * 1.5, 0.7, DUST);
                     }
@@ -260,7 +254,6 @@ impl Canvas<'_> {
             self.lamp(foot + up * 2.5, Color::srgb(1.0, 0.50, 0.16), 1.6e7, 0.9);
             self.cloud.flare(foot + up * 1.6, r * 3.4, 0.10, CORE);
             self.thump(foot, r * 4.2, FLAME * 1.4, SOOT);
-            self.glory(foot + up * 4.6, r * 5.2, 0.95, 16);
             self.jolt(foot, 0.9);
             for k in 0..26 {
                 // la vampa che corre raso terra
@@ -269,11 +262,11 @@ impl Canvas<'_> {
                 let v = (d + up * 0.14) * (12.0 + 9.0 * self.r());
                 self.cloud.fire(foot + d * r * 0.6 + up * 0.5, v, size, life, FLAME);
             }
-            // lo scoppio al piede: una palla grande, due lobi, la terra che schizza e la colonna di fumo che resta
-            self.cloud.fireball(foot + up * 1.6, up * 5.0, r * 2.1, 4.6, SMUT);
+            // lo scoppio al piede: una palla grande, due lobi stretti a lei, la terra che schizza e la colonna di fumo che resta
+            self.cloud.fireball(foot + up * 1.6, up * 5.0, r * 2.2, 5.2, SMUT);
             for w in [-1.0, 1.0] {
                 let d = self.across(foot) * w + up * 0.3;
-                self.cloud.fireball(foot + d * r * 0.8 + up, d * 7.0, r * 1.15, 3.2, SMUT);
+                self.cloud.fireball(foot + d * r * 0.75 + up, d * 1.6, r * 1.6, 3.8, SMUT);
             }
             self.cloud.eject(foot, 19.0, 0.35, 1.7, LOAM * vec4(0.6, 0.55, 0.5, 1.0));
             self.cloud.plume(foot, (r * 0.9, r * 1.7), 15.0, 5.5, SMUT, 1.0);
@@ -281,6 +274,20 @@ impl Canvas<'_> {
             self.cloud.embers(foot, r * 1.6, 110, 9.0, SPARK);
             let n = self.soil.normal(at);
             self.cloud.stamp(Kind::Scorch, foot, n, r * 2.4, 18.0, FLAME * 1.5);
+        }
+        for k in 0..5 {
+            // collari di fuoco che le salgono addosso uno dopo l'altro, e ognuno sbotta in fuori
+            if self.just(u - 0.09 * k as f32) {
+                let q = foot + up * (2.2 + 3.4 * k as f32);
+                let wide = r * (2.5 - 0.22 * k as f32);
+                self.cloud.ring(q, up, wide * 1.5, 0.34, FLAME * 1.3);
+                for n in 0..12 {
+                    let d = dir((n as f32 + self.r()) / 12.0 * TAU);
+                    let (size, life) = (0.8 + 0.6 * self.r(), 0.26 + 0.22 * self.r());
+                    let v = d * (9.0 + 5.0 * self.r()) + up * 2.0;
+                    self.cloud.fire(q + d * r * 1.1, v, size, life, FLAME);
+                }
+            }
         }
         self.hurl(Chunk::Fire, foot + up * 0.8, u, 13, (8.5, 11.0), 0.34, 5);
         self.hurl(Chunk::Fire, foot + up * 3.0, u - 0.16, 8, (6.0, 9.0), 0.26, 6);
@@ -429,7 +436,6 @@ impl Canvas<'_> {
                         self.cloud.fireball(foot + d * big + Vec3::Y * 0.8, v, (1.15 + 0.2 * w) * big, 2.4, MURK);
                     }
                     self.cloud.shock(foot + Vec3::Y, 9.0, 0.36, 0.9);
-                    self.glory(foot + Vec3::Y * 2.6, 6.4, 0.75, 14);
                 } else {
                     self.cloud.fireball(foot + Vec3::Y * 0.9, Vec3::Y * 4.0, 1.9 * big, 1.7, MURK);
                 }
@@ -516,7 +522,13 @@ impl Canvas<'_> {
             if b.y - end.y < 3.0 {
                 self.thump(end, 6.0, HOLY * 1.2, DUST);
                 self.cloud.flare(b, 2.6, 0.11, HOLY * 1.8);
-                self.glory(b + Vec3::Y * 0.8, 4.6, 0.60, 14);
+                for k in 0..11 {
+                    // la lancia si spezza: schegge di luce dritte, più lunghe nel verso in cui andava
+                    let out = (self.cloud.any() + d * 0.9 + Vec3::Y * 0.5).normalize_or(d);
+                    let (from, long) = (0.5 + 0.7 * self.r(), 2.2 + 4.2 * self.r());
+                    let life = 0.16 + 0.03 * k as f32;
+                    self.cloud.trace(Kind::Beam, b + out * from, b + out * (from + long), 0.09, life, HOLY * 0.8);
+                }
                 if self.airy() {
                     self.cloud.gold = true;
                     self.cloud.fireball(b, d * 5.0 + Vec3::Y * 3.0, 2.0, 1.7, SMUT);
@@ -539,6 +551,18 @@ impl Canvas<'_> {
             }
         }
         let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
+        for k in 0..(long / 0.75) as i32 {
+            // il solco resta acceso: lingue basse d'oro che si spengono da chi l'ha lanciata verso il fondo
+            let l = 1.2 + k as f32 * 0.75;
+            let q = a + d * l;
+            let g = self.soil.on(q + side * 0.5 * (h(k, 66) - 0.5));
+            let t = u - l * 0.0045 - 0.05;
+            let die = ease((t - 0.45 - 0.02 * l - 0.25 * h(k, 67)) / 0.45);
+            if q.y - g.y < 2.6 && t > 0.0 && die < 1.0 {
+                let tall = (0.7 + 1.1 * h(k, 68)) * (t / 0.08).min(1.0);
+                self.strip(Kind::Blaze, g - Vec3::Y * 0.1, g + Vec3::Y * tall, 0.30, GILT, die, h(k, 69));
+            }
+        }
         for k in 0..(long / 0.9) as i32 {
             let l = 0.6 + k as f32 * 0.9;
             let q = a + d * l;
@@ -590,7 +614,7 @@ impl Canvas<'_> {
                 let up = 0.5 + 6.5 * ((self.now * 0.7 + h(n, 72)).fract()) * on;
                 let q = foot + dir(a) * (0.9 + up * 0.32) + Vec3::Y * up;
                 let turn = Quat::from_euler(EulerRot::XYZ, a * 1.7, a, n as f32);
-                self.put(Shape::Gem, Paint::Stone, q, turn, vec3(0.09, 0.07, 0.11) * (0.6 + 1.4 * h(n, 73)));
+                self.put(Shape::Rock, Paint::Stone, q, turn, vec3(0.09, 0.07, 0.11) * (0.6 + 1.4 * h(n, 73)));
             }
         }
         for (k, q) in at.iter().enumerate() {
@@ -1490,12 +1514,6 @@ impl Canvas<'_> {
             self.lamp(foot + Vec3::Y * 1.5, Color::srgb(1.0, 0.72, 0.38), 9.0e6, 0.35);
             self.cloud.flare(foot + Vec3::Y * 0.8, 2.3, 0.085, vec4(6.0, 4.0, 2.0, 1.0));
             self.skirt(foot, 14, 15.0, 1.0, DUST);
-            for _ in 0..13 {
-                let v = self.cloud.s() * 2.5 + Vec3::Y * (6.0 + 10.0 * self.r());
-                let (size, life) = (0.7 + 0.7 * self.r(), 0.8 + 0.8 * self.r());
-                let q = foot + self.spot(r * 0.7);
-                self.puff(q, v, size, life, DUST);
-            }
             self.cloud.embers(foot, r, 40, 6.0, SPARK);
             let n = self.soil.normal(to);
             self.cloud.stamp(Kind::Crack, foot, n, 4.8, 20.0, c * 1.5);
@@ -1504,7 +1522,14 @@ impl Canvas<'_> {
             self.cloud.gold = true;
             self.cloud.fireball(foot + Vec3::Y * 0.8, Vec3::Y * 3.0, 3.0, 3.0, SMUT);
             self.cloud.gold = false;
-            self.glory(foot + Vec3::Y * 2.6, 7.0, 0.80, 12);
+            for k in 0..30 {
+                // atterra un angelo: le penne saltano su con l'urto e poi scendono piano
+                let d = dir(k as f32 * 2.4 + self.r());
+                let v = d * (3.0 + 8.0 * self.r()) + Vec3::Y * (6.0 + 9.0 * self.r());
+                let (size, life) = (0.16 + 0.16 * self.r(), 2.2 + 1.8 * self.r());
+                let m = Cloud::plain(Kind::Quill, foot + d * 1.4 + Vec3::Y * 0.8, v, (size, size), life, PENNA);
+                self.cloud.add(Mote { lay: Lay::Along(0.0), drag: 1.6, fall: 1.7, ..m });
+            }
             self.cloud.eject(foot, 18.0, 0.20, 1.6, LOAM);
             self.cloud.surge(foot, 9.5, 1.6, 2.2, DUST.with_w(0.75));
             self.cloud.shock(foot + Vec3::Y, 13.0, 0.40, 1.1);
@@ -1588,7 +1613,6 @@ impl Canvas<'_> {
         }
         if self.just(u) {
             self.cloud.fireball(foot + up * 0.8, up * 5.0, 2.3, 2.2, SMUT);
-            self.glory(foot + up * 2.2, 5.2, 0.65, 10);
             self.cloud.shimmer(foot + up * 2.0, 3.2, 2.5);
             self.jolt(foot, 0.7);
             self.thump(foot, 5.5, FLAME, DUST.with_w(0.7));

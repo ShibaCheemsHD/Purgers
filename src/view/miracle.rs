@@ -65,11 +65,35 @@ pub enum Shape {
     Cone,
     /// Cristallo a otto facce, raggio 1.
     Gem,
+    /// Sasso spaccato, raggio circa 1.
+    Rock,
     Torus,
     Cube,
 }
-const SHAPES: [Shape; 8] =
-    [Shape::Ball, Shape::Rod, Shape::Hoop, Shape::Disc, Shape::Cone, Shape::Gem, Shape::Torus, Shape::Cube];
+const SHAPES: [Shape; 9] =
+    [Shape::Ball, Shape::Rod, Shape::Hoop, Shape::Disc, Shape::Cone, Shape::Gem, Shape::Rock, Shape::Torus, Shape::Cube];
+/// Una palla tagliata da piani a caso: facce larghe e spigoli vivi, come pietra rotta.
+fn boulder() -> Mesh {
+    let mut m = Sphere::new(1.0).mesh().ico(3).expect("poche facce");
+    let cut: Vec<(Vec3, f32)> = (0..13)
+        .map(|n| {
+            let (y, a) = (1.0 - 2.0 * (n as f32 + 0.5) / 13.0, n as f32 * 2.4 + h(n, 230));
+            (vec3((1.0 - y * y).sqrt() * a.cos(), y, (1.0 - y * y).sqrt() * a.sin()), 0.56 + 0.30 * h(n, 231))
+        })
+        .collect();
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) = m.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        for p in at {
+            let mut v = Vec3::from(*p);
+            for (n, far) in &cut {
+                v *= (far / v.dot(*n).max(*far)).min(1.0);
+            }
+            *p = v.into();
+        }
+    }
+    m.duplicate_vertices();
+    m.compute_flat_normals();
+    m
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Hue {
@@ -127,6 +151,7 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: Res
             Shape::Disc => Circle::new(1.0).mesh().resolution(40).build().rotated_by(Quat::from_rotation_x(-PI / 2.0)),
             Shape::Cone => up(Cone { radius: 1.0, height: 1.0 }.mesh().resolution(7).build()),
             Shape::Gem => Sphere::new(1.0).mesh().uv(4, 2),
+            Shape::Rock => boulder(),
             Shape::Torus => Torus { minor_radius: 0.16, major_radius: 1.0 }.mesh().minor_resolution(10).build(),
             Shape::Cube => Cuboid::from_length(1.0).into(),
         })
@@ -177,7 +202,7 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: Res
     };
     paints.insert(Paint::Steel, plain.add(veil(lit(0x8d9296, 0.35, 0.6))));
     paints.insert(Paint::Iron, plain.add(veil(lit(0x3a3634, 0.45, 0.55))));
-    paints.insert(Paint::Stone, plain.add(veil(lit(0x75695a, 0.95, 0.0))));
+    paints.insert(Paint::Stone, plain.add(veil(lit(0x5a5147, 1.0, 0.0))));
     paints.insert(Paint::Bone, plain.add(veil(lit(0xe6dcbc, 0.5, 0.0))));
     paints.insert(Paint::Hide, plain.add(veil(lit(0x35506a, 0.35, 0.0))));
     paints.insert(Paint::Dark, plain.add(veil(StandardMaterial { base_color: Color::srgb(0.03, 0.01, 0.02), ..bare })));

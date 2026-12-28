@@ -245,6 +245,12 @@ impl Air {
         }
         self.puffs.push(p);
     }
+    /// L'ultima nuvola aggiunta aspetta un poco prima di aprirsi: la seconda vampa di uno scoppio grande.
+    pub fn delay(&mut self, wait: f32) {
+        if let Some(p) = self.puffs.last_mut() {
+            p.wait = wait;
+        }
+    }
     /// Nella polvere che c'è già ne arriva altra: si allarga quella, o un muro che viene giù riempirebbe l'aria di nuvole.
     fn join(&mut self, at: Vec3, r: f32, tone: Vec4) -> bool {
         let near = self.puffs.iter_mut().find(|p| {

@@ -137,7 +137,8 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             // come i volumi: tinte piatte, orlo netto, e per sparire si consuma invece di sbiadire
             let rim = body + 0.06 - mix(-0.06, 0.95, pow(age, 1.4)) - (1.0 - min(in.color.a, 1.0)) * 0.16;
             let near = step(0.7, far);
-            let a = smoothstep(0.0, 0.03, rim) * near;
+            // davanti agli occhi si consuma: uno sbuffo da solo riempiva lo schermo
+            let a = smoothstep(0.0, 0.03, rim - 0.75 * smoothstep(4.5, 1.2, far)) * near;
             if (a <= 0.0) { discard; }
             let side = dot(face, sheet.sun.xyz) * 0.5 + 0.5;
             let lit = 0.42 * step(0.36, side) + 0.58 * step(0.62, side);
@@ -705,32 +706,21 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             o = vec4<f32>(vec3<f32>(0.05, 0.10, 0.24) * (1.0 - rim), 0.82) * live;
             glow = (heat(0.9, c) * rim * 0.75 + c * flash_ * 0.8 + c * 0.10) * live;
         }
-        case 36: { // aureola: cerchio d'oro e raggi dritti che scattano fuori, poi volano via dalla radice
-            if (d > 1.0) { discard; }
-            let open = 1.0 - pow(1.0 - min(age * 5.0, 1.0), 3.0);
-            let late = smoothstep(0.42, 1.0, age);
-            let r0 = 0.48 * open + 0.06 * late;
-            let thick = 0.046 * open * (1.0 - late);
-            // il cerchio
-            var e = thick - abs(d - r0);
-            // i raggi: uno lungo, uno corto, larghi alla base
-            let turn = atan2(uv.y, uv.x) / 6.28318 * extra + seed * 7.0 + age * 0.25;
-            let k = floor(turn + extra);
-            let odd = k - 2.0 * floor(k * 0.5);
-            let long = open * mix(0.98, 0.76, odd) * (0.90 + 0.10 * hash(vec2<f32>(k % extra, seed * 31.0)));
-            let root = mix(r0 + 0.085, long, late * late);
-            let t = (d - root) / max(long - root, 0.001);
-            let half_ = mix(0.36, 0.26, odd) * (1.0 - t) * step(0.0, t) * (1.0 - late * 0.6);
-            let side = abs(fract(turn) - 0.5);
-            let ray = min((half_ - side) * 6.28318 * d / extra, (d - root) * 0.8);
-            e = max(e, ray);
-            let a = smoothstep(0.0, 0.006, e);
-            let line = 1.0 - smoothstep(0.014, 0.020, e);
-            // due tinte: orlo d'oro, anima chiara
-            let pale = c + vec3<f32>(0.20, 0.52, 0.16) * max(c.r, max(c.g, c.b));
-            let fill = mix(c, pale, step(0.031, e));
-            let disk = (1.0 - late) * open * (1.0 - smoothstep(r0 - 0.02, r0, d)) * 0.16;
-            o = vec4<f32>(mix(fill, ink * 0.5, line), 1.0) * a + vec4<f32>(c * disk, disk * 0.4) * (1.0 - a);
+        case 36: { // penna: x dal calamo alla punta, il vessillo più largo da una parte e con qualche barba staccata
+            let h = uv.x * 0.5 + 0.5;
+            let mid = 0.10 * sin(h * 2.6 + seed * 2.0);
+            let y = uv.y - mid;
+            let side = select(0.20, 0.30, y > 0.0);
+            let vane = side * smoothstep(0.10, 0.34, h) * sqrt(max(1.0 - h * h * h * h, 0.0));
+            let barb = (h - abs(y) * 0.9) * 9.0 + seed * 9.0;
+            let gap = step(0.80, hash(vec2<f32>(floor(barb), seed + step(0.0, y)))) * smoothstep(0.3, 1.0, abs(y) / max(vane, 0.01));
+            let quill = 0.022 * step(0.01, h);
+            let e = max(vane - abs(y) - gap * 0.12, quill - abs(y));
+            let a = smoothstep(0.0, 0.012, e) * (1.0 - smoothstep(0.80, 1.0, age)) * smoothstep(1.4, 3.0, far);
+            if (a < 0.02) { discard; }
+            let lit = select(0.62, 1.0, y > 0.0) * (0.85 + 0.25 * sheet.gold.r / max(sheet.gold.r + 0.5, 0.1));
+            let line = max(1.0 - smoothstep(0.018, 0.034, e), 0.45 * step(abs(y), 0.014));
+            o = vec4<f32>(mix(c * lit, ink, line) * a, a);
         }
         default: { // vento
             let x = (uv.x + 1.0) * extra * 0.5;

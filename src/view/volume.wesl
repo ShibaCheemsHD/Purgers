@@ -303,7 +303,9 @@ fn cut_out(uv: vec2<f32>, wall: f32) -> Whole {
     let at = uv * vec2<f32>(small) - 0.5;
     let base = vec2<i32>(round(at));
     var c = vec3<f32>(0.0);
+    // distanza, sole, calore; l'acido e l'oro si contano a parte, o fra una nuvola d'oro e una no spuntava un filo bianco
     var deep_ = vec3<f32>(0.0);
+    var kin = vec2<f32>(0.0);
     var cover = 0.0;
     var sum = 0.0;
     var full = 0.0;
@@ -321,7 +323,9 @@ fn cut_out(uv: vec2<f32>, wall: f32) -> Whole {
         thin += max(v.a - 1.0, 0.0) * k;
         sum += w;
         c += v.rgb * k;
-        deep_ += d.yzw * k;
+        let own = vec2<f32>(step(d.w, -0.0001), step(2.0, d.w));
+        deep_ += vec3<f32>(d.yz, select(abs(d.w), max(d.w - 4.5, 0.0), own.y > 0.5)) * k;
+        kin += own * k;
         full += k;
     }
     cover /= sum;
@@ -331,9 +335,9 @@ fn cut_out(uv: vec2<f32>, wall: f32) -> Whole {
     thin /= full;
     let away = min(deep_.x, wall);
     let sun = deep_.y;
-    let toxic = deep_.z < 0.0;
-    let gold = deep_.z > 2.0;
-    let hot = select(abs(deep_.z), max(deep_.z - 4.5, 0.0), gold);
+    let toxic = kin.x > 0.5 * full;
+    let gold = kin.y > 0.5 * full;
+    let hot = deep_.z;
     var a = smoothstep(0.56, 0.68, cover);
     // l'ombra non è mai nera, e la luce piena è solo una falce: se no sembrano macchie su un lenzuolo
     var lit = 0.13 + 0.25 * band(sun, 0.34) + 0.52 * band(sun, 0.72);

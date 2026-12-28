@@ -89,8 +89,8 @@ pub enum Kind {
     Fissure,
     /// Scheggia di vetro che gira su se stessa.
     Shard,
-    /// L'aureola degli scoppi sacri: cerchio d'oro e raggi dritti, a tinte piatte; `heat` è quanti raggi.
-    Gloria,
+    /// Una penna sola: x dal calamo alla punta.
+    Quill,
 }
 
 /// Come sta girato.
@@ -216,11 +216,6 @@ impl Cloud {
     /// Il lampo dei miracoli: più largo della stella e fitto di raggi.
     pub fn flare(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
         self.add(Self::plain(Kind::Flare, at, Vec3::ZERO, (size * 1.1, size * 1.6), life, color));
-    }
-    /// L'aureola che si apre dietro lo scoppio di un miracolo, e solo di un miracolo. `n` raggi, metà lunghi e metà corti.
-    pub fn gloria(&mut self, at: Vec3, size: f32, life: f32, n: usize, color: Vec4) {
-        let m = Self::plain(Kind::Gloria, at, Vec3::Y * 0.12 * size, (size, size), life, color);
-        self.add(Mote { heat: n as f32, ..m });
     }
     pub fn glow(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
         self.add(Self::plain(Kind::Glow, at, Vec3::ZERO, (size, size * 0.8), life, color));
