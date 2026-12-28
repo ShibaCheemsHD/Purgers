@@ -330,9 +330,7 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
-        "campione" if a.iter().any(|x| x == "--mantice") => (0..MANTICI.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--macina") => (0..MACINE.len() as u32).map(|k| 40 + 10 * k).collect(),
-        "campione" if a.iter().any(|x| x == "--sterno") => (0..STERNI.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
@@ -361,6 +359,7 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
+        "macina" => (30..2400).step_by(spaced(60)).collect(),
         "aquilone" => (30..2400).step_by(spaced(60)).collect(),
         "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
@@ -535,6 +534,7 @@ pub fn plugin(app: &mut App) {
                     | "nidi"
                     | "otre"
                     | "aquilone"
+                    | "macina"
                     | "volo"
                     | "partita"
                     | "gioco"
@@ -619,16 +619,6 @@ pub fn plugin(app: &mut App) {
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
                         return;
                     }
-                    if a_mantice() {
-                        const BACK: f32 = std::f32::consts::PI;
-                        v.sim.show_mantice(FOE + vec3(6.0, 0.0, 0.0), BACK + 0.5, 1.0);
-                        v.sim.show_mantice(FOE + vec3(30.0, 0.0, 3.0), BACK + 0.5, 0.0);
-                        v.sim.spawn_flayed(FOE + vec3(-1.0, 0.0, 9.0), BACK + 0.2, Mode::Dummy);
-                        v.sim.spawn_flayed(FOE + vec3(13.0, 0.0, 9.5), BACK, Mode::Dummy);
-                        let at = v.sim.soil.on(FOE + vec3(1.0, 0.0, 13.5));
-                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
-                        return;
-                    }
                     if a_macina() {
                         const BACK: f32 = std::f32::consts::PI;
                         v.sim.show_macina(FOE, BACK - 0.60, false, 0);
@@ -636,25 +626,6 @@ pub fn plugin(app: &mut App) {
                         v.sim.spawn_flayed(FOE + vec3(-4.0, 0.0, 2.0), BACK + 0.2, Mode::Dummy);
                         v.sim.spawn_flayed(FOE + vec3(-5.5, 0.0, 0.5), BACK, Mode::Dummy);
                         let at = v.sim.soil.on(FOE + vec3(-2.6, 0.0, 6.0));
-                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
-                        return;
-                    }
-                    if a_sterno() {
-                        const BACK: f32 = std::f32::consts::PI;
-                        v.sim.show_sterno(FOE, BACK + 0.25, &[]);
-                        v.sim.show_sterno(FOE + vec3(4.6, 0.0, 0.0), BACK - 0.2, &[2, 3, 5]);
-                        // dietro lo scudo, chi ne approfitta
-                        v.sim.spawn_flayed(FOE + vec3(-0.6, 0.0, -2.6), BACK + 0.2, Mode::Dummy);
-                        v.sim.spawn_flayed(FOE + vec3(1.2, 0.0, -3.0), BACK, Mode::Dummy);
-                        v.sim.spawn_flea(FOE + vec3(0.4, 0.0, -1.9), BACK, Mode::Dummy);
-                        // una fila, come starebbe in testa a un'orda
-                        for k in 0..5 {
-                            let at = FOE + vec3(16.0 + 2.9 * k as f32, 0.0, 0.5 * (k % 2) as f32);
-                            v.sim.show_sterno(at, BACK + 0.12 * (k as f32 - 2.0), &[]);
-                            v.sim.spawn_flayed(at + vec3(0.8, 0.0, -2.8), BACK, Mode::Dummy);
-                            v.sim.spawn_flea(at + vec3(-0.7, 0.0, -2.2), BACK, Mode::Dummy);
-                        }
-                        let at = v.sim.soil.on(FOE + vec3(-3.0, 0.0, 0.6));
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
                         return;
                     }
@@ -854,7 +825,7 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
-                "otre" | "aquilone" => {
+                "otre" | "aquilone" | "macina" => {
                     let s = &mut v.sim;
                     (s.pack, s.fleas) = (vec![], vec![]);
                     // un posto aperto a una quarantina di metri dal bordo di un nido, con la visuale libera
@@ -874,6 +845,19 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, yaw);
                     s.players[0].kit.endless = true;
                     l.yaw = yaw;
+                    if self::wheel() {
+                        let at = s.soil.on(p + d * 62.0);
+                        s.spawn_wheel(at, Mode::Fight);
+                        // una casa e qualche compagno sulla sua strada
+                        let g = crate::sim::flora::Kind::House(0).grid(0);
+                        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+                        s.add(s.soil.on(p + d * 36.0) - half, 0.0, g);
+                        for k in 0..5 {
+                            let q = p + d * (22.0 + 2.0 * k as f32) + d.cross(Vec3::Y) * (k as f32 * 2.4).sin();
+                            s.spawn_flea(s.soil.on(q), yaw, Mode::Fight);
+                        }
+                        return;
+                    }
                     if self::kite() {
                         let k = d.cross(Vec3::Y);
                         s.spawn_kite(p + d * 34.0 + k * 16.0, Mode::Fight);
@@ -1213,18 +1197,6 @@ const KITES: [(Vec3, Vec3, f32); 8] = [
     (vec3(-0.9, 4.0, 2.4), vec3(0.4, 5.6, 1.0), 0.85),
     (vec3(-0.6, 7.6, 2.6), vec3(0.3, 5.7, 0.7), 0.85),
 ];
-/// Con `--mantice`: gonfio di tre quarti, la gola, da dietro; poi quello vuoto; poi i due insieme, da vicino e da lontano.
-const MANTICI: [(Vec3, Vec3, f32); 6] = [
-    (vec3(-3.0, 2.4, 21.0), vec3(5.4, 4.6, 0.0), 0.85),
-    (vec3(7.0, 5.2, 15.5), vec3(8.2, 6.4, 5.0), 0.80),
-    (vec3(15.0, 5.0, -13.0), vec3(6.0, 3.8, 0.0), 0.85),
-    (vec3(23.0, 2.4, 21.0), vec3(29.4, 3.6, 3.0), 0.85),
-    (vec3(18.0, 5.0, 33.0), vec3(17.0, 4.0, 2.0), 0.85),
-    (vec3(18.0, 3.0, 105.0), vec3(17.0, 5.0, 2.0), 0.45),
-];
-fn a_mantice() -> bool {
-    std::env::args().any(|a| a == "--mantice")
-}
 /// Con `--macina`: la ruota di tre quarti, il mozzo, di fronte; poi quella srotolata; poi da lontano.
 const MACINE: [(Vec3, Vec3, f32); 8] = [
     (vec3(5.0, 2.2, 14.5), vec3(-0.8, 4.7, 0.0), 0.80),
@@ -1239,21 +1211,14 @@ const MACINE: [(Vec3, Vec3, f32); 8] = [
 fn a_macina() -> bool {
     std::env::args().any(|a| a == "--macina")
 }
-/// Con `--sterno`: davanti, di tre quarti, da dietro, di lato, quello rotto, poi una fila in testa all'orda.
-const STERNI: [(Vec3, Vec3, f32); 6] = [
-    (vec3(-1.6, 1.5, 5.2), vec3(-0.6, 0.75, 0.0), 0.75),
-    (vec3(1.9, 1.3, 2.6), vec3(0.0, 0.70, 0.1), 0.80),
-    (vec3(2.6, 1.9, -3.0), vec3(0.0, 0.65, 0.0), 0.75),
-    (vec3(3.9, 1.5, 4.0), vec3(4.6, 0.70, 0.0), 0.75),
-    (vec3(15.0, 1.7, 9.5), vec3(21.0, 1.0, 0.0), 0.85),
-    (vec3(20.0, 2.0, 42.0), vec3(21.0, 1.5, 0.0), 0.45),
-];
-fn a_sterno() -> bool {
-    std::env::args().any(|a| a == "--sterno")
-}
 /// La scena `aquilone`: gira, tira e manca, tira e prende, il tendine tagliato, la pelle bucata, la stecca rotta, la fine.
 fn kite() -> bool {
     std::env::args().any(|a| a == "aquilone")
+}
+/// La scena `macina`: arriva sfondando, la si schiva, i tre nodi, si apre, si richiude; poi il budello reciso, o col
+/// `--stomaco` un miracolo.
+fn wheel() -> bool {
+    std::env::args().any(|a| a == "macina")
 }
 fn a_aquilone() -> bool {
     std::env::args().any(|a| a == "--aquilone")
@@ -3417,12 +3382,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &IRONS
             } else if a_reliquie() {
                 &RELICS
-            } else if a_mantice() {
-                &MANTICI
             } else if a_macina() {
                 &MACINE
-            } else if a_sterno() {
-                &STERNI
             } else if a_aquilone() {
                 &KITES
             } else if a_bestie() {
@@ -3455,7 +3416,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
 
             if !works.is_empty() {
-            } else if a_alberi() || a_bestie() || a_aquilone() || a_sterno() || a_macina() || a_mantice() || a_crollate() {
+            } else if a_alberi() || a_bestie() || a_aquilone() || a_macina() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
@@ -3674,6 +3635,60 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             } else if f > 200 && l.orda_from < 100 {
                 l.orda_from = 100;
                 println!("AQUILONE {f}: morto");
+            }
+        }
+        "macina" => {
+            use crate::sim::wheel::Act;
+            let p = v.sim.players[0].pos;
+            (v.sim.calm, v.sim.due) = (9.0, vec![]);
+            v.sim.players[0].hp = v.sim.players[0].hp.max(60.0);
+            arm = Arm::Boiler;
+            let sim = &mut v.sim;
+            if let Some(m) = sim.wheels.first() {
+                let d = flat_of(m.pos - p);
+                let gap = d.length();
+                let side = vec3(m.way.cos(), 0.0, -m.way.sin());
+                target = m.pos;
+                match m.act {
+                    Act::Roll => {
+                        // di lato all'ultimo, poi le spara nei fianchi
+                        let near = gap < 15.0 && d.dot(vec3(m.way.sin(), 0.0, m.way.cos())) < 0.0;
+                        (mv, dash) = if near { (vec2(1.0, 0.0), gap < 9.0) } else { (mv, dash) };
+                        let s = if (p - m.pos).dot(side) > 0.0 { 0 } else { 1 };
+                        if let Some(n) = (0..3).find(|n| m.knot[*n] > 0.0) {
+                            target = m.on_knot(n, s);
+                            fire = f > 420 && gap < 32.0;
+                        }
+                    }
+                    Act::Coil | Act::Clamp | Act::Rise if m.rounds > 0 => {
+                        target = m.on_cord(0.5);
+                        fire = m.act != Act::Coil || m.t > 1.2;
+                    }
+                    _ => {}
+                }
+                // la si guarda di lato, abbastanza da tenerci dentro lei e chi gioca
+                let calm = matches!(m.act, Act::Daze | Act::Flip | Act::Seek | Act::Coil | Act::Clamp | Act::Rise);
+                let subject = if calm { m.gut.lerp(m.pos, 0.4) } else { m.pos };
+                let look = l.orda.unwrap_or(subject).lerp(subject, 0.10);
+                l.orda = Some(look);
+                let dir = flat_of(look - p).normalize_or(Vec3::Z);
+                let dir = l.eye.unwrap_or(dir).lerp(dir, 0.05).normalize_or(dir);
+                l.eye = Some(dir);
+                let across = dir.cross(Vec3::Y);
+                let (at, to, wide) = if calm {
+                    (look - dir * 13.0 + across * 6.0 + Vec3::Y * 6.5, look + Vec3::Y * 0.6, 0.85)
+                } else {
+                    let far = p - dir * 9.0 + across * 3.4 + Vec3::Y * 2.6;
+                    (far, far + (p + Vec3::Y * 1.6 - far).normalize() + (look - far).normalize() * 1.4, 0.85)
+                };
+                let at = at.with_y(at.y.max(sim.soil.at(at) + 1.4));
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), wide));
+                if f % 30 == 0 {
+                    println!("MACINA {f}: {:?} {:.1}s a {gap:.1} m, {:.1} m/s, nodi {:?}, teso {:.2}, chi gioca {:.0}", m.act, m.t, m.speed, m.knot, m.sinew, sim.players[0].hp);
+                }
+            } else if f > 200 && l.orda_from < 100 {
+                l.orda_from = 100;
+                println!("MACINA {f}: morta");
             }
         }
         "pustola" => {
@@ -4313,4 +4328,8 @@ fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
         .unwrap();
     let eye = at((to + dir * 13.0).xz()) + Vec3::Y * 3.2;
     (eye.with_y(eye.y.max(to.y + 1.6)), to + Vec3::Y * 0.5)
+}
+
+fn flat_of(v: Vec3) -> Vec3 {
+    v.with_y(0.0)
 }

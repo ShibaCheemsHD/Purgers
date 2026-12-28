@@ -579,6 +579,7 @@ enum Who {
     Flea(usize),
     Otre(usize),
     Kite(usize),
+    Wheel(usize),
     Hoarder(usize),
     /// Il soldato di Lazzaro: i nemici lo attaccano, i miracoli non lo vedono.
     Soldier(usize),
@@ -728,7 +729,12 @@ impl World {
         let otri = otri.map(|(i, o)| Foe { id: o.id, who: Who::Otre(i), at: o.center(), r: o.girth() });
         let kites = self.kites.iter().enumerate().filter(|k| k.1.alive);
         let kites = kites.map(|(i, k)| Foe { id: k.id, who: Who::Kite(i), at: k.center(), r: 1.2 });
-        pack.chain(fleas).chain(otri).chain(kites).chain(hoard).collect()
+        let wheels = self.wheels.iter().enumerate().filter(|w| w.1.end.is_none());
+        let wheels = wheels.map(|(i, w)| {
+            let (at, r) = w.target();
+            Foe { id: w.id, who: Who::Wheel(i), at, r }
+        });
+        pack.chain(fleas).chain(otri).chain(kites).chain(wheels).chain(hoard).collect()
     }
     pub(super) fn foe(&self, id: u32) -> Option<Foe> {
         self.foes().into_iter().find(|f| f.id == id)
@@ -743,6 +749,7 @@ impl World {
             Who::Flea(i) => self.fleas[i].die(dir, force.max(2.0), r, out),
             Who::Otre(i) => self.otri[i].smite(by * 3.0, dir, force, r, out),
             Who::Kite(i) => self.kites[i].smite(by * 0.8, dir, force, r, out),
+            Who::Wheel(i) => self.wheels[i].smite(by, dir, r, out),
             Who::Hoarder(i) => self.hoard[i].smite(by * 0.3, dir, force, r, out),
             Who::Soldier(_) => {}
         }
@@ -765,6 +772,8 @@ impl World {
             Who::Flea(_) => {}
             Who::Otre(i) => self.otri[i].vel += v,
             Who::Kite(i) => self.kites[i].vel += v * 0.6,
+            // pesa troppo
+            Who::Wheel(_) => {}
             Who::Hoarder(i) => self.hoard[i].shove(v * 0.6),
             Who::Soldier(_) => {}
         }
@@ -776,6 +785,7 @@ impl World {
             // il fuoco e il sale lo fanno scoppiare subito: è solo pelle
             Who::Otre(i) => self.otri[i].die(Vec3::Y, 2.0, &mut self.rng, out),
             Who::Kite(i) => self.kites[i].ignite(out),
+            Who::Wheel(_) => {}
             Who::Hoarder(i) => self.hoard[i].light(),
             Who::Soldier(_) => return,
         }
@@ -789,6 +799,14 @@ impl World {
             Who::Kite(i) => {
                 let mut out = Out::default();
                 self.kites[i].petrify(secs, &mut out);
+                self.queue.extend(out.groups);
+                self.ev.append(&mut out.ev);
+            }
+            // si pianta un istante, e il sale le spacca un tendine
+            Who::Wheel(i) => {
+                let mut out = Out::default();
+                self.wheels[i].speed *= 0.4;
+                self.wheels[i].smite(0.5, Vec3::Y, &mut self.rng, &mut out);
                 self.queue.extend(out.groups);
                 self.ev.append(&mut out.ev);
             }
@@ -1272,6 +1290,7 @@ impl World {
             Who::Flayed(i) => self.pack[i].pool,
             Who::Flea(_) | Who::Otre(_) | Who::Soldier(_) => 1.0,
             Who::Kite(i) => self.kites[i].pool,
+            Who::Wheel(i) => self.wheels[i].pool,
             Who::Hoarder(i) => self.hoard[i].pool,
         }
     }
@@ -1572,7 +1591,7 @@ impl World {
                 let left = m.locusts - DT;
                 self.miracles.marks.get_mut(id).unwrap().locusts = left.max(1e-3);
                 if left <= 0.0 {
-                    self.harm(f, 9.0 * if matches!(f.who, Who::Hoarder(_)) { 0.13 } else { 1.0 }, Vec3::Y, 2.0, out);
+                    self.harm(f, 9.0 * if matches!(f.who, Who::Hoarder(_) | Who::Wheel(_)) { 0.13 } else { 1.0 }, Vec3::Y, 2.0, out);
                     self.miracles.marks.get_mut(id).unwrap().locusts = 0.0;
                     self.pass_on(*id, f.at, out);
                 }

@@ -15,11 +15,11 @@ use std::sync::OnceLock;
 
 /// Vertebre in tutto, testa e coda comprese, e quanto ne separa due.
 pub(super) const LINKS: usize = 17;
-const PITCH: f32 = 1.42;
+pub(super) const PITCH: f32 = 1.42;
 /// Raggio della ruota dove passano le vertebre: fuori sporgono ancora le spine, per circa un metro.
 pub(super) const RING: f32 = LINKS as f32 * PITCH / TAU;
 /// Quanto sta alta da terra la spina quando cammina srotolata.
-const WALK: f32 = 2.05;
+pub(super) const WALK: f32 = 2.05;
 
 /// Quanto è lunga la piastra lungo la spina: ognuna copre l'orlo di quella dietro anche quando la ruota è chiusa, che
 /// fuori le vertebre stanno più larghe che al centro.
@@ -154,7 +154,7 @@ fn link(p: Vec3, kind: usize, gap: bool) -> Shape {
 }
 
 /// Dove sta il nodo di destra sulla sua vertebra.
-const KNOT: Vec3 = Vec3::new(1.12, 0.02, 0.52);
+pub(super) const KNOT: Vec3 = Vec3::new(1.12, 0.02, 0.52);
 /// Il nodo che tiene in tensione la ruota: funi di tendine annodate attorno alle pustole, che è dove si colpisce.
 fn knot(p: Vec3, torn: bool) -> Shape {
     let r = vec2(p.y, p.z).length();
@@ -399,8 +399,8 @@ fn mill(p: Vec3) -> Shape {
 
 /// Tre vertebre diverse, testa, coda, mozzo, la costa di destra e di sinistra, il budello che tiene lo stomaco, la
 /// vertebra che porta i nodi, il nodo intero e quello strappato, e la mola.
-const KINDS: usize = 13;
-fn shapes() -> &'static [Grid; KINDS] {
+pub(super) const KINDS: usize = 13;
+pub(super) fn shapes() -> &'static [Grid; KINDS] {
     static MODEL: OnceLock<[Grid; KINDS]> = OnceLock::new();
     MODEL.get_or_init(|| {
         let carve = |size: f32, lo: Vec3, hi: Vec3, f: &(dyn Fn(Vec3) -> Shape + Sync)| {
@@ -433,9 +433,9 @@ fn shapes() -> &'static [Grid; KINDS] {
     })
 }
 /// Dove si attacca la costa di destra sulla vertebra.
-const JOINT: Vec3 = Vec3::new(1.0, -0.36, 0.0);
+pub(super) const JOINT: Vec3 = Vec3::new(1.0, -0.36, 0.0);
 /// Le vertebre che portano un nodo per lato. Rotti tutti e tre, il morso cede.
-const KNOTS: [usize; 3] = [3, 8, 13];
+pub(super) const KNOTS: [usize; 3] = [3, 8, 13];
 
 pub struct Macina {
     pub parts: Vec<Body>,

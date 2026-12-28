@@ -369,6 +369,8 @@ pub struct Shift {
     /// Secondi prima di essere rimandati giù.
     pub down: Option<f32>,
     pub time: f32,
+    /// La Macina arriva una volta sola per zona, quando il primo nido è ripulito e se ne va verso il prossimo.
+    pub ground: bool,
 }
 impl Shift {
     /// Chi c'è laggiù ma non ha ancora un corpo: il centro del gruppo, dove va, quanti grossi e quanti piccoli.
@@ -466,6 +468,7 @@ impl World {
             bands,
             boons,
             scouted: vec![],
+            ground: false,
             next: 0.0,
             spares: SPARES,
             down: None,
@@ -676,6 +679,21 @@ impl World {
                 self.gather_at(at, SQUAD.0, SQUAD.1, Mind::awake());
                 out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
             }
+        }
+
+        if !s.ground
+            && matches!(s.phase, Phase::Work)
+            && s.down.is_none()
+            && self.tick % 120 == 0
+            && self.nests.iter().any(|n| !n.lone() && n.pure.is_some())
+            && self.nests.iter().any(|n| !n.lone() && n.pure.is_none())
+            && self.nests.iter().all(|n| n.inside(here) < -20.0)
+            && let Some(at) = self.offstage(None)
+        {
+            s.ground = true;
+            self.spawn_wheel(at, Mode::Fight);
+            out.ev.push(Ev::Sound(Snd::Roar, at, 1.6));
+            out.ev.push(Ev::Label("La Macina".into()));
         }
 
         // il montacarichi

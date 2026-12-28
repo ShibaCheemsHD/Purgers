@@ -5458,3 +5458,178 @@ mod kiting {
         assert!(with - without < 1.0);
     }
 }
+
+/// La Macina: rotola, si apre, si richiude, e i due modi di ucciderla.
+mod wheel {
+    use super::super::wheel::{Act, End, Hit};
+    use super::super::*;
+
+    fn field(far: f32) -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = w.soil.on(Vec3::ZERO);
+        w.spawn_wheel(vec3(0.0, 0.0, far), Mode::Fight);
+        w
+    }
+    fn until(w: &mut World, secs: f32, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            // qui si guarda lei: chi gioca non muore
+            w.players[0].hp = 100.0;
+            w.step(&[Input::default()]);
+            for b in w.wheels.iter().flat_map(|m| m.bodies()) {
+                assert!(b.pose.translation.is_finite() && b.pose.rotation.is_normalized(), "posa rotta");
+            }
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.wheels.first().map(|m| (m.act, m.t, m.pos, m.gut)));
+        t
+    }
+    fn act(a: Act) -> impl Fn(&World) -> bool {
+        move |w| w.wheels.first().is_some_and(|m| m.act == a)
+    }
+    fn hit(w: &mut World, bit: Hit, at: Vec3, n: usize) {
+        let (mut out, mut rng) = (Out::default(), Rng::new(3));
+        for _ in 0..n {
+            w.wheels[0].damage(bit, at, Vec3::X, &BURST, &mut rng, &mut out);
+        }
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+    /// Le toglie tutti i nodi.
+    fn open(w: &mut World) {
+        for n in 0..3 {
+            let at = w.wheels[0].on_knot(n, 0);
+            hit(w, Hit::Knot(n), at, 40);
+        }
+    }
+    /// Quanto salta al massimo una vertebra da un passo all'altro.
+    fn jump(w: &World) -> f32 {
+        // il budello no: allungandosi cambia numero di pezzi
+        let spine = w.wheels[0].bodies().take(17 + 30 + 6 + 3);
+        spine.map(|b| b.pose.translation.distance(b.prev.translation)).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn macina_travolge_chi_sta_fermo() {
+        let mut w = field(-45.0);
+        for _ in 0..4 {
+            w.spawn_flea(vec3(0.0, 0.0, -22.0), 0.0, Mode::Dummy);
+        }
+        let t = until(&mut w, 14.0, |w| w.players[0].hp < 80.0);
+        println!("MACINA arriva in {t:.1} s, a {:.1} m/s, ne ha travolti {}", w.wheels[0].speed, w.wheels[0].eaten);
+        assert!(t > 3.0, "troppo di sorpresa");
+        assert!(w.wheels[0].eaten > 0);
+        let foot = w.wheels[0].pos.y - w.soil.at(w.wheels[0].pos);
+        assert!((3.0..6.0).contains(&foot), "quota {foot}");
+    }
+    #[test]
+    fn macina_si_schiva_di_lato() {
+        let mut w = field(-45.0);
+        until(&mut w, 14.0, |w| w.wheels[0].pos.z > -9.0);
+        w.players[0].pos = w.soil.on(vec3(5.0, 0.0, 0.0));
+        let mut worst = 100.0f32;
+        for _ in 0..180 {
+            w.step(&[Input::default()]);
+            worst = worst.min(w.players[0].hp);
+        }
+        assert!(worst > 99.0, "colpito lo stesso: {worst}");
+        until(&mut w, 25.0, |w| w.players[0].hp < 80.0); // ma poi torna
+    }
+    #[test]
+    fn macina_si_apre_e_si_richiude() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        w.wheels[0].eaten = 4;
+        open(&mut w);
+        assert_eq!(w.wheels[0].act, Act::Snap);
+        let mut worst = (0.0f32, Act::Roll, 0.0);
+        let mut line = vec![(Act::Snap, 0.0)];
+        let mut t = 0.0;
+        while w.wheels[0].rounds == 0 && t < 60.0 {
+            w.players[0].hp = 100.0;
+            w.step(&[Input::default()]);
+            t += DT;
+            let m = &w.wheels[0];
+            if m.act != line.last().unwrap().0 {
+                line.push((m.act, t));
+            }
+            let j = jump(&w);
+            if j > worst.0 {
+                worst = (j, w.wheels[0].act, w.wheels[0].t);
+            }
+        }
+        println!("MACINA fasi {line:.1?}, salto massimo {worst:?}, pulci {}", w.fleas.len());
+        assert_eq!(w.wheels[0].rounds, 1, "non si richiude");
+        assert!(worst.0 < 1.2, "scatta: {worst:?}");
+        assert_eq!(w.wheels[0].broken(), 1, "richiusa ha due nodi");
+        assert!(w.wheels[0].eaten == 0);
+    }
+    #[test]
+    fn macina_un_miracolo_nello_stomaco_la_uccide() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 8.0, act(Act::Daze));
+        let gut = w.wheels[0].gut;
+        // le armi no
+        hit(&mut w, Hit::Gut, gut, 200);
+        hit(&mut w, Hit::Cord, gut, 200);
+        assert!(w.wheels[0].end.is_none());
+        let (mut out, mut rng) = (Out::default(), Rng::new(1));
+        w.wheels[0].smite(1.2, Vec3::Y, &mut rng, &mut out);
+        assert_eq!(w.wheels[0].end, Some(End::Gut));
+        until(&mut w, 4.0, |w| w.wheels.is_empty());
+    }
+    #[test]
+    fn macina_recidere_il_budello_teso_la_uccide() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 25.0, act(Act::Coil));
+        let at = w.wheels[0].on_cord(0.5);
+        let eye = at + vec3(0.0, 6.0, 0.0);
+        let seen = w.wheels[0].raycast(eye, Vec3::NEG_Y, 20.0).map(|h| h.1);
+        assert_eq!(seen, Some(Hit::Cord), "dall'alto il budello si prende");
+        hit(&mut w, Hit::Cord, at, 14);
+        assert_eq!(w.wheels[0].end, Some(End::Cord));
+        until(&mut w, 4.0, |w| w.wheels.is_empty());
+    }
+    #[test]
+    fn macina_nodi_si_colpiscono_di_lato_e_le_zampe_si_spezzano() {
+        let mut w = field(-20.0);
+        until(&mut w, 2.0, |w| w.wheels[0].speed > 2.0);
+        for n in 0..3 {
+            let m = &w.wheels[0];
+            let side = vec3(m.way.cos(), 0.0, -m.way.sin());
+            let seen = [1.0, -1.0].iter().any(|s| {
+                let p = m.on_knot(n, if *s > 0.0 { 0 } else { 1 });
+                m.raycast(p + side * *s * 6.0, side * -*s, 12.0).is_some_and(|h| h.1 == Hit::Knot(n))
+            });
+            assert!(seen, "nodo {n} coperto");
+        }
+        let before = w.wheels[0].bodies().count();
+        let at = w.wheels[0].link(6).unwrap();
+        hit(&mut w, Hit::Leg(12), at, 40);
+        assert_eq!(w.wheels[0].bodies().count(), before - 1);
+    }
+    #[test]
+    fn macina_sfonda_i_muri_e_rallenta() {
+        let mut w = field(-34.0);
+        let g = flora::Kind::House(0).grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+        w.add(vec3(0.0, 0.0, -8.0) - half, 0.0, g);
+        w.players[0].pos = w.soil.on(vec3(0.0, 0.0, 16.0));
+        let mut most = 0.0f32;
+        for _ in 0..900 {
+            w.players[0].hp = 100.0;
+            let t = std::time::Instant::now();
+            w.step(&[Input::default()]);
+            most = most.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("MACINA muri aperti {}, passo più lungo {most:.1} ms", w.wheels[0].rubble);
+        assert!(w.wheels[0].rubble > 0);
+    }
+}

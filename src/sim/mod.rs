@@ -26,8 +26,7 @@ pub mod organ;
 pub mod kite;
 pub mod kiting;
 pub mod macina;
-pub mod mantice;
-pub mod sterno;
+pub mod wheel;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -594,6 +593,7 @@ pub enum Target {
     Flea(usize, flea::Bit),
     Otre(usize),
     Kite(usize, kiting::Hit),
+    Wheel(usize, wheel::Hit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
     /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
@@ -655,10 +655,9 @@ pub struct World {
     pub otri: Vec<otre::Otre>,
     /// Aquiloni, solo i vivi.
     pub kites: Vec<kiting::Kite>,
-    /// Per ora solo da guardare.
-    pub sterni: Vec<sterno::Sterno>,
+    pub wheels: Vec<wheel::Wheel>,
+    /// Solo da guardare, ferme; quella viva sta in `wheels`.
     pub macine: Vec<macina::Macina>,
-    pub mantici: Vec<mantice::Mantice>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
     pub due: Vec<(Vec3, bool, mind::Mind)>,
     /// Quando si chiude l'ultima orda partita da un nido.
@@ -790,9 +789,8 @@ impl World {
             calm: swarm::CALM,
             otri: vec![],
             kites: vec![],
-            sterni: vec![],
+            wheels: vec![],
             macine: vec![],
-            mantici: vec![],
             due: vec![],
             stirred: 0,
             close: -99.0,
@@ -1063,9 +1061,8 @@ impl World {
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.otri.iter().flat_map(|o| o.bodies()))
             .chain(self.kites.iter().flat_map(|k| k.bodies()))
-            .chain(self.sterni.iter().flat_map(|s| &s.parts))
+            .chain(self.wheels.iter().flat_map(|w| w.bodies()))
             .chain(self.macine.iter().flat_map(|s| &s.parts))
-            .chain(self.mantici.iter().flat_map(|s| &s.parts))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.movers().chain(self.props.iter().map(|w| &w.body))
@@ -1089,7 +1086,7 @@ impl World {
 
     /// Quanti nemici ci sono adesso.
     pub fn foes_alive(&self) -> usize {
-        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len() + self.kites.len()
+        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len() + self.kites.len() + self.wheels.len()
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
@@ -1132,6 +1129,7 @@ impl World {
         self.run_hoard(&mut out);
         self.run_otri(&mut out);
         self.run_kites(&mut out);
+        self.run_wheels(&mut out);
         self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_gloom(&mut out);
@@ -1683,6 +1681,11 @@ impl World {
                 best = (t, Target::Kite(i, b), n, m);
             }
         }
+        for (i, w) in self.wheels.iter().enumerate() {
+            if let Some((t, b, n, m)) = w.raycast(o, d, best.0) {
+                best = (t, Target::Wheel(i, b), n, m);
+            }
+        }
         for (i, h) in self.hoard.iter().enumerate() {
             if let Some((t, b, n, m)) = h.raycast(o, d, best.0) {
                 best = (t, Target::Hoarder(i, b), n, m);
@@ -1787,6 +1790,7 @@ impl World {
                         | Target::Flea(..)
                         | Target::Otre(_)
                         | Target::Kite(..)
+                        | Target::Wheel(..)
                         | Target::Hoarder(..)
                         | Target::Portal(_)
                         | Target::Throat(..)
@@ -1820,6 +1824,7 @@ impl World {
                     | Target::Flea(..)
                     | Target::Otre(_)
                     | Target::Kite(..)
+                    | Target::Wheel(..)
                     | Target::Hoarder(..)
                     | Target::Portal(_)
             );
@@ -1839,6 +1844,14 @@ impl World {
             Target::Kite(i, b) => {
                 self.touch(self.kites[i].id);
                 self.kites[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Wheel(i, b) => {
+                // l'osso suona e manda schegge: è così che si capisce dove non serve sparare
+                if matches!(b, wheel::Hit::Shell(_)) {
+                    self.ring(m, at, dir.reflect(n), shot, out);
+                }
+                self.touch(self.wheels[i].id);
+                self.wheels[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 self.touch(self.fleas[i].id);

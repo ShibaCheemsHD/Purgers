@@ -247,6 +247,7 @@ pub fn samples() -> Vec<Body> {
         .chain(super::hoarder::shapes().iter().cloned())
         .chain(super::otre::shapes().iter().cloned())
         .chain(super::kite::shapes().iter().cloned())
+        .chain(super::macina::shapes().iter().cloned())
         .map(|g| Body::new(0, g, far))
         .zip(1..)
         .map(|(b, k)| Body { id: u32::MAX - k, ..b })
