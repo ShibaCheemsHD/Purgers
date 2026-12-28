@@ -295,8 +295,15 @@ impl Spray<'_, '_, '_> {
                 // il gambo che lega la palla a terra
                 let stem = (earth * vec4(0.80, 0.74, 0.68, 1.0)).with_w(1.3);
                 if solid {
-                    self.c.plume(foot, (1.1 * k, 1.5 * k), 4.6 * k, 2.4 * k.sqrt(), stem * vec4(0.6, 0.55, 0.52, 1.0), 0.0);
-                    self.c.surge(foot, 5.4 * k, 0.75 * k, 0.85 * k.sqrt(), (earth * 0.62).with_w(0.65));
+                    self.c.plume(
+                        foot,
+                        (1.1 * k, 1.5 * k),
+                        4.6 * k,
+                        3.0 * k.sqrt(),
+                        stem * vec4(0.8, 0.72, 0.68, 1.0),
+                        0.0,
+                    );
+                    self.c.surge(foot, 5.4 * k, 0.75 * k, 1.15 * k.sqrt(), earth.with_w(0.65));
                 } else {
                     self.c.plume(foot, (1.5 * k, 2.3 * k), 6.0 * k, 4.6 * k.sqrt(), stem, 0.0);
                     self.c.surge(foot, 6.5 * k, 1.25 * k, 2.2 * k.sqrt(), earth.with_w(0.65));

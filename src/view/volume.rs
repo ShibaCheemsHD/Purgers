@@ -141,7 +141,9 @@ impl Puff {
     }
     /// Quanto è già svanito.
     fn worn(&self) -> f32 {
-        (self.age / self.life).clamp(0.0, 1.0).powf(1.6)
+        // scolpita non può sbiadire: comincia prima a consumarsi
+        let late = if *STYLE > 0 && self.heat == 0.0 { 1.0 } else { 1.6 };
+        (self.age / self.life).clamp(0.0, 1.0).powf(late)
     }
     fn body(&self) -> Body {
         let (r, worn, hot) = (self.radius(), self.worn(), self.hot());
@@ -323,6 +325,14 @@ impl Air {
 impl Cloud {
     /// Mette nell'aria una nuvola con un volume. Il seme lo sceglie lei.
     pub fn puff(&mut self, mut p: Puff) {
+        if *STYLE > 0 && p.heat == 0.0 {
+            // piena copre tutto: più scura del terreno chiaro, più piccola, e se ne va prima
+            let ball = matches!(p.form, Form::Ball { .. });
+            p.life *= if ball { 0.55 } else { 0.75 };
+            p.size.1 *= if ball { 0.85 } else { 1.0 };
+            let much = p.tone.truncate().dot(Vec3::splat(0.33));
+            p.tone = (p.tone.truncate() * (0.13 / much.max(0.13)).sqrt()).extend(p.tone.w);
+        }
         p.seed = self.r();
         self.air.add(p);
     }
@@ -330,7 +340,14 @@ impl Cloud {
     pub fn fireball(&mut self, at: Vec3, vel: Vec3, r: f32, life: f32, tone: Vec4) {
         let squash = vec3(1.0, 0.92, 1.0);
         let p = Puff::new(Form::Ball { squash }, at, (r * 0.30, r), life, tone);
-        self.puff(Puff { vel, quick: 9.0 / r.sqrt(), swell: 0.55, heat: 1.0, cool: if *STYLE > 0 { 0.46 } else { 0.36 } * r.sqrt(), ..p });
+        self.puff(Puff {
+            vel,
+            quick: 9.0 / r.sqrt(),
+            swell: 0.55,
+            heat: 1.0,
+            cool: if *STYLE > 0 { 0.46 } else { 0.36 } * r.sqrt(),
+            ..p
+        });
     }
     /// Una nuvola di polvere che si gonfia e resta.
     pub fn dustball(&mut self, at: Vec3, vel: Vec3, r: f32, life: f32, tone: Vec4) {

@@ -95,7 +95,9 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
         let w = vec2<f32>(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a));
         let q = vec3<f32>(q0.x / rho * (0.52 + w.x), w.y, q0.z / rho * (0.52 + w.x));
         let n = textureSampleLevel(billow, tile, q * 0.46 + seed, 0.0);
-        var body = 1.0 - r0 - (1.0 - n.r) * mix(0.60, 0.78, worn) - worn * mix(0.34, 0.85, carved());
+        // scolpita, la polvere è un gruppo di sbuffi e non un masso
+        let loose = carved() * step((*b).way.y, 0.8) * 0.42;
+        var body = 1.0 - r0 - (1.0 - n.r) * (mix(0.60, 0.78, worn) + loose) - worn * mix(0.34, 0.85, carved());
         if (body < -0.12) { return vec3<f32>(0.0, 0.0, -1.0); }
         var f = 0.5;
         if (fine) {
@@ -120,7 +122,7 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
         let k = 1.9 / (0.6 + sqrt(big));
         let curl = vec3<f32>(l.x, l.y - (rho - big) * 0.22, l.z) * k;
         let n = textureSampleLevel(billow, tile, curl * 0.36 + seed, 0.0);
-        var body = e - (1.0 - n.r) * mix(0.85, 1.05, worn) - worn * mix(0.40, 1.0, carved()) + 0.10;
+        var body = e - (1.0 - n.r) * mix(0.85, 1.05, worn) - worn * mix(0.40, 1.35, carved()) + 0.10;
         if (fine && body > -0.12) {
             body -= (1.0 - textureSampleLevel(billow, tile, curl * 1.15 + seed, 0.0).g) * 0.24 * (1.0 - 0.6 * carved());
         }
@@ -477,7 +479,10 @@ fn inked(at: vec2<i32>, c: vec4<f32>) -> vec4<f32> {
         // davanti a me c'è un'altra gobba
         line = max(line, 0.85 * smoothstep(0.035, 0.055, (me.x - q.x) / (far + 3.0)) * step(0.5, q.y));
     }
-    return vec4<f32>(mix(c.rgb, vec3<f32>(0.010, 0.007, 0.012) * me.y, line), c.a);
+    // l'inchiostro prende la tinta di ciò che contorna: attorno alla polvere chiara il nero la faceva sembrare sasso
+    let much = dot(c.rgb, vec3<f32>(0.33));
+    let ink = mix(c.rgb * 0.30, vec3<f32>(0.010, 0.007, 0.012), smoothstep(0.9, 1.6, max(c.r, much)));
+    return vec4<f32>(mix(c.rgb, ink * me.y, line), c.a);
 }
 
 // Quanto le nuvole di fumo tolgono il sole a un punto della scena.

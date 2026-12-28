@@ -2926,14 +2926,15 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (mid, foot) = (vec3(62.0, 0.0, 48.0), vec3(62.0, 0.0, 48.0));
             if f == 1 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
-                let kind = [Kind::Belfry, Kind::House(2), Kind::House(0)][nest().min(2)];
+                let kind = [Kind::Belfry, Kind::House(2), Kind::House(2)][nest().min(2)];
                 let g = kind.grid(0);
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
                 let from = (g.origin + half).with_y(0.0);
                 v.sim.add(mid - from, 0.0, g);
-                let tree = foot + Vec3::Z * (half.z + 5.5);
+                let tree = foot + Vec3::Z * (half.z + 6.5);
                 if nest() == 2 {
-                    v.sim.add(tree - Vec3::Y * 0.3, 0.4, Kind::Beech.grid(1));
+                    let tall = (0..6).map(|k| Kind::Beech.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+                    v.sim.add(tree - Vec3::Y * 0.3, 0.0, tall);
                 }
                 _ = BUILT.set((half, tree));
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(66.0, 0.0, 74.0), vec3(66.0, 0.0, 74.0));
@@ -2941,7 +2942,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (half, tree) = *BUILT.get().unwrap();
             let many = [5, 9, 0][nest().min(2)];
             if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many {
-                let k = ((f - 30) / 14) as f32 / (many - 1) as f32;
+                let k = ((f - 30) / 14) as f32 / 8.0;
                 let from = mid + vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0);
                 let far = v.sim.raycast(from, Vec3::NEG_Z, 20.0).0;
                 let mut out = Out::default();
@@ -2957,9 +2958,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 }
             }
             let (eye, to) = [
-                (vec3(76.0, 1.9, 70.0), vec3(63.0, 6.0, 50.0)),
-                (vec3(74.0, 1.9, 70.0), vec3(62.0, 4.6, 49.0)),
-                (tree + vec3(16.0, 1.9, 5.0), tree + vec3(0.0, 4.4, -4.5)),
+                (vec3(45.0, 1.9, 64.0), vec3(65.0, 6.2, 51.0)),
+                (vec3(50.0, 1.9, 64.0), vec3(62.0, 4.6, 50.0)),
+                (tree + vec3(14.5, 1.9, 1.5), tree + vec3(0.0, 4.8, -4.0)),
             ][nest().min(2)];
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
         }
