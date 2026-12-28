@@ -5344,18 +5344,28 @@ mod kiting {
         let mut w = field();
         w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
         until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
-        let (mut low, mut top, mut near) = (f32::MAX, 0.0f32, f32::MAX);
-        for i in 0..1500 {
+        let (mut low, mut top, mut near, mut far) = (f32::MAX, 0.0f32, f32::MAX, 0.0f32);
+        // non gira come su un binario: ogni pochi secondi cambia quota, passo e inclinazione
+        let (mut still, mut dull, mut fast, mut lean, mut jerk) = ((0.0, 0.0), 0.0f32, (f32::MAX, 0.0f32), 0.0f32, 0.0f32);
+        for i in 0..3600 {
             w.kites[0].rest = 5.0;
+            let was = w.kites[0].vel;
             w.step(&[Input::default()]);
             if i > 200 {
                 let k = &w.kites[0];
                 (low, top) = (low.min(k.pos.y), top.max(k.pos.y));
-                near = near.min((k.pos - w.players[0].pos).with_y(0.0).length());
+                let d = (k.pos - w.players[0].pos).with_y(0.0).length();
+                (near, far) = (near.min(d), far.max(d));
+                fast = (fast.0.min(k.vel.length()), fast.1.max(k.vel.length()));
+                lean = lean.max(k.bank().abs());
+                jerk = jerk.max(k.vel.distance(was) / DT);
+                still = if (k.pos.y - still.1 as f32).abs() < 1.2 { (still.0 + DT, still.1) } else { (0.0, k.pos.y) };
+                dull = dull.max(still.0);
             }
         }
-        println!("AQUILONE quota {low:.1}-{top:.1}, mai più vicino di {near:.1}");
-        assert!(low > 9.0 && top < 17.0 && near > 12.0, "{low} {top} {near}");
+        println!("AQUILONE quota {low:.1}-{top:.1}, distanza {near:.1}-{far:.1}, passo {:.1}-{:.1}, piega {lean:.2}, alla stessa quota al massimo {dull:.1} s, strappo {jerk:.0}", fast.0, fast.1);
+        assert!(low > 4.5 && top < 19.0 && near > 7.0 && far < 40.0, "{low} {top} {near} {far}");
+        assert!(top - low > 5.0 && fast.1 > 1.8 * fast.0 && lean > 0.7 && dull < 4.0 && jerk < 90.0);
         assert!(w.kites[0].lift() > 0.99 && w.kites[0].broken == [false; 4]);
     }
     #[test]

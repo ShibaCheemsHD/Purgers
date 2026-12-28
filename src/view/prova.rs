@@ -3561,7 +3561,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 target = k.pos;
                 let next = match phase {
                     // prima lo si guarda girare
-                    0 => f > 170,
+                    0 => f > 520,
                     // tira: ci si butta di lato appena parte
                     1 => {
                         if matches!(k.act, Act::Throw(_)) {
@@ -3621,16 +3621,17 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 };
                 let far = p - dir * 8.5 + side * 2.6 + Vec3::Y * 1.3;
                 let far = far.with_y(far.y.max(sim.soil.at(far) + 1.0));
-                let look = l.orda.unwrap_or(k.pos).lerp(k.pos, 0.16);
+                // da lontano lo sguardo gli resta indietro: se lo seguisse esatto, sembrerebbe fermo
+                let look = l.orda.unwrap_or(k.pos).lerp(k.pos, if phase == 0 && f < 290 { 0.07 } else { 0.16 });
                 l.orda = Some(look);
                 // quando si guarda come reagisce ai colpi, gli si va sotto; a terra gli si sta di lato
                 let near = look - dir * 10.5 + side * 5.0 - Vec3::Y * if k.grounded() { 0.0 } else { 3.0 };
                 let near = near.with_y(near.y.max(sim.soil.at(near) + 1.5));
-                let plain = if phase > 3 { (near, look, 0.80) } else { (far, far + (p + Vec3::Y * 1.2 - far).normalize() + (look - far).normalize(), 0.66) };
+                let plain = if phase > 3 || phase == 0 && f > 290 { (near, look, 0.80) } else { (far, far + (p + Vec3::Y * 1.2 - far).normalize() + (look - far).normalize(), 0.66) };
                 let (at, to, wide) = close.map_or(plain, |c| (c.0, c.1, 0.85));
                 l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), wide));
                 if f % 30 == 0 {
-                    println!("AQUILONE {f}: fase {phase} {:?} a {:.1} m, quota {:.1}, regge {:.2}, vita {:.2}, chi gioca {:.0}", k.act, k.pos.distance(p), k.pos.y - p.y, k.lift(), k.pool, sim.players[0].hp);
+                    println!("AQUILONE {f}: fase {phase} {:?} {:?} a {:.1} m, quota {:.1}, regge {:.2}, vita {:.2}, chi gioca {:.0}", k.act, k.air, k.pos.distance(p), k.pos.y - p.y, k.lift(), k.pool, sim.players[0].hp);
                 }
             } else if f > 200 && l.orda_from < 100 {
                 l.orda_from = 100;

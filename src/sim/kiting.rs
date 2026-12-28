@@ -66,6 +66,25 @@ pub enum Act {
     Fall,
     Crawl,
 }
+/// Come sta usando l'aria mentre gira. Non sta mai a lungo in un modo solo: sale battendo le ali, plana, si butta e
+/// trasforma la quota in velocità, vira di scatto dall'altra parte, prende una raffica in faccia e si impenna.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Air {
+    Beat,
+    Soar,
+    Stoop,
+    Veer,
+    Gust,
+}
+/// Le ali: quanto alte, quanto raccolte indietro, quanto ampio e quanto rapido il battito.
+#[derive(Clone, Copy)]
+struct Span {
+    up: f32,
+    row: f32,
+    amp: f32,
+    quick: f32,
+}
+const PLAIN: Span = Span { up: 0.10, row: 0.0, amp: 0.11, quick: 1.7 };
 /// Dove prende un colpo.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -99,6 +118,17 @@ pub struct Kite {
     pitch: f32,
     roll: f32,
     turn: f32,
+    pub air: Air,
+    /// Secondi prima di cambiare modo, e quando ha perso l'assetto per una raffica: di quanto, da che parte.
+    left: f32,
+    puff: f32,
+    span: Span,
+    goal: Span,
+    /// A che punto è il battito, in radianti.
+    beat: f32,
+    /// Quanto le ali si flettono sotto il peso, e quanto in fretta: una molla.
+    bend: (f32, f32),
+    was: Vec3,
     /// Posa fissa, per guardarlo.
     tilt: Vec3,
     pub t: f32,
@@ -185,6 +215,14 @@ impl Kite {
             pitch: 0.0,
             roll: 0.0,
             turn: 0.0,
+            air: Air::Soar,
+            left: 1.0,
+            puff: 0.0,
+            span: PLAIN,
+            goal: PLAIN,
+            beat: own(id) * TAU,
+            bend: (0.0, 0.0),
+            was: Vec3::ZERO,
             tilt: Vec3::ZERO,
             t: 0.0,
             age: own(id) * 40.0,
@@ -230,6 +268,10 @@ impl Kite {
     /// L'arpione è fuori dalla guaina, attaccato al suo tendine.
     pub fn out(&self) -> bool {
         matches!(self.act, Act::Throw(_) | Act::Stuck | Act::Hook(_) | Act::Wind)
+    }
+    /// Quanto è inclinato di lato, in radianti.
+    pub fn bank(&self) -> f32 {
+        self.roll
     }
     pub fn grounded(&self) -> bool {
         self.act == Act::Crawl
@@ -597,8 +639,10 @@ impl Kite {
             } else if self.still > 0.0 {
                 0.1
             } else {
-                let beat = (1.7 + 5.0 * need) * t;
-                0.10 + (0.11 + 0.20 * need) * beat.sin() - 0.20 * yank + 0.05 * (self.vel.y * -0.2).clamp(-1.0, 1.5)
+                let w = &self.span;
+                // tutte e due le vele di un lato stanno sulla stessa traversa: raccolte, si chiudono a ventaglio
+                row = w.row * if k < 2 { 1.0 } else { 0.55 };
+                w.up + (w.amp + 0.20 * need) * self.beat.sin() - 0.20 * yank + self.bend.0 + 0.16 * self.puff * side
             };
             let turn = Quat::from_rotation_y(row * side) * Quat::from_rotation_z(up * side);
             // davanti e dietro stanno sulla stessa traversa: dietro si piega attorno a lei, in ritardo, come un alettone
@@ -609,7 +653,7 @@ impl Kite {
             } else if down {
                 0.05
             } else {
-                -0.07 * ((1.7 + 5.0 * need) * t - 1.2).sin() - 0.10 * yank
+                -(0.05 + 0.45 * self.span.amp) * (self.beat - 1.2).sin() - 0.10 * yank - 0.5 * self.bend.0
             };
             let turn = turn * Quat::from_rotation_x(flap);
             hinge[k] = root * Pose::from_parts(KNOT * vec3(side, 1.0, 1.0), turn);
@@ -686,6 +730,96 @@ impl Kite {
         }
         let k = (self.t % BEAT) / YANK;
         if k < 1.0 { (k * std::f32::consts::PI).sin() } else { 0.0 }
+    }
+    /// Un passo di volo attorno a `mid`: decide come usare l'aria, vira come può, e lascia in `vel` dove va.
+    /// Ridà muso e piega.
+    fn cruise(&mut self, mid: Vec3, ring: f32, speed: f32, (base, high): (f32, f32), rng: &mut Rng, out: &mut Out) -> (f32, f32) {
+        self.left -= DT;
+        let d = flat(self.pos - mid);
+        let far = d.length();
+        if self.left < 0.0 {
+            let pick = rng.f();
+            self.air = match self.air {
+                // dalla picchiata si risale sempre: di slancio, poi a colpi d'ala
+                Air::Stoop => Air::Beat,
+                _ if far > ring + 10.0 => if self.air == Air::Beat { Air::Soar } else { Air::Beat },
+                Air::Beat if pick < 0.30 => Air::Stoop,
+                Air::Beat if pick < 0.72 => Air::Veer,
+                Air::Beat => Air::Soar,
+                Air::Soar if pick < 0.45 => Air::Stoop,
+                Air::Soar if pick < 0.75 => Air::Gust,
+                Air::Soar => Air::Veer,
+                Air::Veer if pick < 0.55 => Air::Stoop,
+                Air::Veer => Air::Beat,
+                Air::Gust if pick < 0.65 => Air::Stoop,
+                Air::Gust => Air::Beat,
+            };
+            let (a, b) = match self.air {
+                Air::Beat => (1.5, 2.4),
+                Air::Soar => (1.0, 1.9),
+                Air::Stoop => (1.1, 1.6),
+                Air::Veer => (1.1, 1.5),
+                Air::Gust => (0.8, 1.1),
+            };
+            self.left = a + (b - a) * rng.f();
+            match self.air {
+                Air::Veer => self.side = -self.side,
+                Air::Stoop => out.ev.push(Ev::Sound(Snd::Whoosh, self.pos, 0.7)),
+                Air::Gust => self.puff = if rng.f() < 0.5 { -1.0 } else { 1.0 },
+                _ => {}
+            }
+        }
+        // quanto veloce, quanto largo il giro, quanto più in alto o in basso, quanto stretta la virata
+        let (fast, wide, climb, tight, span) = match self.air {
+            Air::Beat => (1.0, 1.0, 2.6, 1.3, Span { up: 0.14, row: 0.0, amp: 0.46, quick: 8.6 }),
+            Air::Soar => (1.1, 1.05, 0.5, 1.0, Span { up: 0.20, row: 0.0, amp: 0.04, quick: 2.2 }),
+            Air::Stoop => (1.9, 0.62, -6.0, 1.7, Span { up: 0.40, row: -0.62, amp: 0.02, quick: 3.0 }),
+            Air::Veer => (1.25, 0.85, -1.0, 2.7, Span { up: 0.26, row: -0.14, amp: 0.05, quick: 3.0 }),
+            Air::Gust => (0.35, 1.0, 2.4, 0.5, Span { up: 0.48, row: 0.10, amp: 0.10, quick: 21.0 }),
+        };
+        self.goal = span;
+        let a = d.z.atan2(d.x) + self.side * (0.40 + 1.5 / ring);
+        let to = mid + vec3(a.cos(), 0.0, a.sin()) * ring * wide;
+        let to = flat(to - self.pos);
+        // la velocità ha una direzione, e la direzione gira solo di tanto al secondo: niente scivolate
+        let v = flat(self.vel);
+        let now = if v.length() > 0.5 { v.x.atan2(v.z) } else { (-self.yaw.sin()).atan2(-self.yaw.cos()) };
+        let off = wrap(to.x.atan2(to.z) - now);
+        let turn = (off * 2.2).clamp(-tight, tight);
+        let way = now + turn * DT;
+        let quick = v.length() + (speed * fast - v.length()) * damp(if self.air == Air::Gust { 2.6 } else { 1.5 }, DT);
+        // chi ha già perso quota non si butta più giù di quanto gli resta
+        let goal = base + high + climb * (high / HIGH).min(1.0) - self.pos.y;
+        let push = if self.air == Air::Beat { -2.8 * self.beat.cos() } else { 0.0 };
+        let rise = (goal * 1.5).clamp(-9.5, 5.5) + push;
+        let y = self.vel.y + (rise - self.vel.y) * damp(if self.air == Air::Stoop { 3.2 } else { 2.4 }, DT);
+        self.vel = vec3(way.sin() * quick, y, way.cos() * quick);
+        let lead = self.yaw;
+        self.yaw += wrap((-self.vel.x).atan2(-self.vel.z) - self.yaw) * damp(9.0, DT);
+        self.turn = wrap(self.yaw - lead) / DT;
+        // muso lungo la traiettoria; la piega è quella che serve a quella virata, a quella velocità
+        let rear = if self.air == Air::Gust { 0.62 } else { 0.0 };
+        let pitch = (y.atan2(quick.max(4.0)) * 0.9 + rear).clamp(-0.85, 0.85);
+        let bank = (quick * turn / 9.8).atan().clamp(-1.15, 1.15) + 0.55 * self.puff;
+        (pitch, bank)
+    }
+    /// Le ali seguono: battito, piega, e la molla che cede quando il corpo accelera in su.
+    fn flex(&mut self) {
+        let k = damp(6.5, DT);
+        let (s, g) = (&mut self.span, &self.goal);
+        s.up += (g.up - s.up) * k;
+        s.row += (g.row - s.row) * k;
+        s.amp += (g.amp - s.amp) * k;
+        s.quick += (g.quick - s.quick) * k;
+        let need = (1.0 - self.lift()).clamp(0.0, 0.6);
+        self.beat = (self.beat + (self.span.quick + 5.0 * need) * DT) % TAU;
+        self.puff *= 1.0 - damp(1.6, DT);
+        // richiamando dalla picchiata le ali si inarcano in su, poi tornano oscillando
+        let load = ((self.vel.y - self.was.y) / DT / 60.0).clamp(-0.45, 0.45);
+        self.was = self.vel;
+        let pull = 130.0 * (load - self.bend.0) - 7.0 * self.bend.1;
+        self.bend.1 += pull * DT;
+        self.bend.0 += self.bend.1 * DT;
     }
     /// Punta il muso verso `to` e ci si volta.
     fn face(&mut self, to: Vec3, quick: f32) {
@@ -847,6 +981,7 @@ impl World {
         let (mut want, mut pull) = (Vec3::ZERO, 2.0);
         let (mut pitch, mut roll) = ((k.vel.y * 0.05).clamp(-0.35, 0.35), 0.0);
         let mut slack = 1.0;
+        k.goal = PLAIN;
         k.draw += (0.0 - k.draw) * damp(9.0, DT) * (k.act != Act::Aim) as u32 as f32;
         // le due metà non reggono uguale: pende dalla parte bucata
         let lame = (k.sail(0) + k.sail(2) - k.sail(1) - k.sail(3)) * 0.5;
@@ -859,9 +994,8 @@ impl World {
                 if let Some(p) = near.min_by(|a, b| flat(*a - k.pos).length().total_cmp(&flat(*b - k.pos).length())) {
                     k.home = p;
                 }
-                let a = time * 0.4 * k.side;
-                let to = k.home + vec3(a.cos(), 0.0, a.sin()) * 11.0;
-                want = steer(k, to, 5.0, floor.max(k.home.y) + high + 2.0);
+                let base = (floor.max(k.home.y) + 2.0, high);
+                (pitch, roll) = k.cruise(k.home, 13.0, 0.72 * GLIDE, base, &mut self.rng, out);
                 let told = far < 70.0 && self.pack.iter().any(|f| f.mind.aware() && f.pos.distance(k.pos) < 30.0);
                 let seen = far < SIGHT && self.tick % 10 == k.id % 10 && self.sees(k.pos, chest);
                 if hp > 0.0 && away && (told || seen) {
@@ -871,18 +1005,15 @@ impl World {
                 }
             }
             Act::Circle => {
-                let d = flat(k.pos - c);
-                let a = d.z.atan2(d.x) + k.side * (0.40 + 1.5 / RING);
-                let to = c + vec3(a.cos(), 0.0, a.sin()) * RING;
                 let quick = if far > RING + 10.0 { GLIDE * 1.4 } else { GLIDE };
-                want = steer(k, to, quick, floor.max(c.y) + high + 1.1 * (time * 0.6).sin());
+                (pitch, roll) = k.cruise(c, RING, quick, (floor.max(c.y), high), &mut self.rng, out);
                 if hp <= 0.0 || far > 130.0 {
                     (k.home, k.act) = (k.pos, Act::Drift);
                 } else if k.rest < 0.0 && away && self.tick % 6 == k.id % 6 && far < 32.0 && self.sees(k.lips(), chest) {
                     if k.drum.is_none() {
                         k.set(Act::Swoop(c));
                         out.ev.push(Ev::Sound(Snd::Roar, k.pos, 0.8));
-                    } else if k.grown >= 1.0 && far > 8.0 {
+                    } else if k.grown >= 1.0 && far > 8.0 && !matches!(k.air, Air::Stoop | Air::Veer) {
                         k.set(Act::Aim);
                         out.ev.push(Ev::Sound(Snd::Steam, k.pos, 1.3));
                         out.ev.push(Ev::Label("L'aquilone prende la mira".into()));
@@ -1107,24 +1238,31 @@ impl World {
                 self.claw(k, who, 2.3, out);
             }
         }
-        if matches!(k.act, Act::Drift | Act::Circle | Act::Swoop(_)) {
+        let round = matches!(k.act, Act::Drift | Act::Circle);
+        if round {
+            want = k.vel;
+        }
+        if round || matches!(k.act, Act::Swoop(_)) {
             // davanti c'è un muro: ci passa sopra
             let ahead = flat(k.vel).normalize_or_zero();
             if ahead != Vec3::ZERO && self.props.blocks(k.pos - Vec3::Y * 0.6, ahead, 7.0) {
                 want.y = 6.0;
             }
             let v = flat(k.vel);
-            if v.length() > 1.0 {
-                k.face(k.pos + v, 3.0);
+            if !round {
+                if v.length() > 1.0 {
+                    k.face(k.pos + v, 3.0);
+                }
+                // una virata si fa piegandosi dentro
+                roll = (k.turn * 0.55).clamp(-0.75, 0.75);
             }
-            // una virata si fa piegandosi dentro
-            roll = (k.turn * 0.55).clamp(-0.75, 0.75);
         }
         if !matches!(k.act, Act::Fall | Act::Crawl | Act::Reel) {
             roll += (-lame * 0.9).clamp(-0.5, 0.5);
         }
         k.pitch += (pitch - k.pitch) * damp(5.0, DT);
-        k.roll += (roll - k.roll) * damp(3.5, DT);
+        k.roll += (roll - k.roll) * damp(if round { 5.5 } else { 3.5 }, DT);
+        k.flex();
         k.slack += (slack - k.slack) * damp(12.0, DT);
         k.vel += (want - k.vel) * damp(pull, DT);
         k.pos += k.vel * DT;
