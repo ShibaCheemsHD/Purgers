@@ -670,7 +670,8 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 
     // sotto la linea più bassa resta solo l'aria
     c = mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y));
-    return smokes(d, c);
+    // il terreno ci si perde dentro
+    return smokes(d, mix(sky.haze.rgb, c, smoothstep(-0.02, 0.022, d.y)));
 }
 // Davanti a tutto, montagne comprese, i fumi dei nidi.
 fn smokes(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
@@ -678,10 +679,9 @@ fn smokes(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
     for (var n = 0; n < 3; n++) {
         if (sky.nests[n].w <= 0.0) { continue; }
         let smoke = plume(d, sky.nests[n]);
-        c = mix(c, smoke.rgb, smoke.a);
+        c = mix(c, smoke.rgb, smoke.a * smoothstep(-0.02, 0.022, d.y));
     }
-    // il terreno ci si perde dentro
-    return mix(sky.haze.rgb, c, smoothstep(-0.02, 0.022, d.y));
+    return c;
 }
 
 // Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
