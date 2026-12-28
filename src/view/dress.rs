@@ -10,7 +10,8 @@ use bevy::mesh::{Indices, VertexAttributeValues as Values};
 use bevy::prelude::*;
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// Fin qui, allontanandosi, si disegna anche l'interno.
+/// Fin qui, allontanandosi, si disegna anche l'interno di una casa chiusa. In una aperta da un crollo o da un buco
+/// l'interno c'è sempre: senza, dei muri di fondo si vedrebbe il rovescio, nero.
 const DEEP: usize = 3;
 /// Oltre questo lato, in metri, un triangolo della veste si divide prima di decidere chi lo regge.
 const WIDE: f32 = 0.55;
@@ -316,7 +317,12 @@ impl Dress {
                     let bark = !home && !(53..=55).contains(&id(r.col[t[0] as usize][0]));
                     let wood = || near[..reach.min(33)].iter().map(|o| c + *o).find(|c| form.cell(*c) == mat::WOOD && solid(*c));
                     let any = || near[..reach].iter().map(|o| c + *o).find(|c| solid(*c));
-                    let c = if bark { wood().or_else(any) } else { any() };
+                    // le pietre sull'orlo di un crollo sporgono: se la testa non trova chi la regge si vede dentro la pietra, nera
+                    let edge = || {
+                        let brim = who.0.fallen(mid).is_some_and(|f| f > -0.85) && matches!(id(r.col[t[0] as usize][0]), mat::CONCRETE | mat::ROCK | mat::STONE_B);
+                        near[reach..].iter().filter(|_| brim).map(|o| c + *o).find(|c| solid(*c))
+                    };
+                    let c = if bark { wood().or_else(any) } else { any().or_else(edge) };
                     c.map_or(NOBODY, |c| at(c) as u32)
                 })
                 .collect();
@@ -441,6 +447,9 @@ fn id(x: f32) -> u8 {
 /// La superficie di `g`: la veste che regge ancora, più quella scavata dove la veste non c'è. Con `apart` un pezzo per
 /// blocco (`mesh::blocks`), e di questi solo quelli chiesti; se no tutto nel primo.
 pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Option<Mesh>, Less)> {
+    sewn(g, who, apart).into_iter().map(|(k, m, less)| (k, m.map(mesh::pressed), less.map(|m| m.map(mesh::pressed)))).collect()
+}
+fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Option<Mesh>, Less)> {
     let d = dress(g, who);
     let (form, start) = g.form.as_ref().unwrap();
     let span = form.span();
@@ -449,8 +458,9 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
     let ask = |k: usize| apart.is_none_or(|a| a[k]);
     let fresh = g.twin().is_some();
     let home = who.0.home().is_some();
+    let open = !fresh || who.0.fallen(Vec3::ZERO).is_some();
     // la parte scavata
-    let mut inner: Vec<[Option<Raw>; DEEP]> = vec![];
+    let mut inner: Vec<[Option<Raw>; LESS + 1]> = vec![];
     for (k, (lo, hi)) in list.iter().enumerate() {
         let made = if ask(k) { mesh::region(g, false, *lo, *hi) } else { None };
         let kept = made.and_then(|m| {
@@ -478,13 +488,16 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
             b.mesh()
         });
         inner.push(match kept {
-            None => [const { None }; DEEP],
+            None => [const { None }; LESS + 1],
             Some(m) => {
                 let less = thin::thin(&m, g.size);
                 let mut last = Raw::of(&m);
                 std::array::from_fn(|k| {
+                    if k >= DEEP && !open {
+                        return None;
+                    }
                     // le stanze si vedono dalle finestre: da dieci metri basta la forma dei muri
-                    if k > 0 && let Some(m) = &less[k + 1] {
+                    if (1..DEEP).contains(&k) && let Some(m) = &less[k + 1] {
                         last = Raw::of(m);
                     }
                     Some(Raw { pos: last.pos.clone(), nor: last.nor.clone(), col: last.col.clone(), uv: last.uv.clone(), torn: last.torn.clone(), idx: last.idx.clone(), whole: vec![] })
@@ -569,7 +582,7 @@ pub fn wear(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, O
                 let mut pick = Pick::new(r);
                 r.idx.iter().for_each(|t| pick.add(&mut b, t, 0, false));
             }
-            let m = b.mesh().map(mesh::pressed);
+            let m = b.mesh();
             if level == 0 { out[s].1 = m } else { out[s].2[level - 1] = m }
         }
     }
@@ -628,5 +641,96 @@ mod tests {
             println!("VESTE {kind:?}: intera {whole} in {first:?}, rotta {} in {every:?}, un blocco {:?}", size(&hurt), t.elapsed());
             assert!(size(&hurt) > whole / 2);
         }
+    }
+
+    /// Il rovescio di una superficie si vede nero: fuori da una casa, a nessuna distanza deve capitare spesso.
+    #[test]
+    fn nessun_muro_nero() {
+        let mut worst = 0.0f32;
+        for (seed, hole) in [(0, false), (1, false), (2, false), (3, false), (4, false), (5, false), (0, true), (1, true)] {
+            let kind = Kind::House(seed);
+            let Some((wide, deep, floors, ..)) = kind.home() else { continue };
+            let mut g = kind.grid(0);
+            if hole {
+                for k in 0..8 {
+                    (0..12).for_each(|_| _ = g.carve(vec3(k as f32 * 0.6 - 2.0, 4.2, deep * 0.5 - 0.25), 0.9, 30.0));
+                }
+            }
+            let fell = kind.fallen(Vec3::ZERO).is_some();
+            let v = sewn(&g, suited(&g).unwrap(), None).remove(0);
+            let all: Vec<&Mesh> = v.1.iter().collect();
+            let mut show = vec![];
+            for level in 0..=LESS {
+                let m = v.2[..level].iter().rev().flatten().next().unwrap_or(all[0]);
+                show.push(black(&Raw::of(m), vec3(wide * 0.5, floors as f32 * 3.0, deep * 0.5)));
+            }
+            println!("NERO casa {seed} crollata {fell} bucata {hole}: {}", show.iter().map(|x| format!("{:.1}% di {}k", x.0 * 100.0, x.1 / 1000)).collect::<Vec<_>>().join(", "));
+            worst = show.iter().fold(worst, |a, x| a.max(x.0));
+        }
+        assert!(worst < 0.02, "{worst}");
+    }
+
+    /// Quanti sguardi da fuori, fra quelli che toccano la casa, finiscono sul rovescio di qualcosa. E quanti triangoli ha.
+    fn black(r: &Raw, half: Vec3) -> (f32, usize) {
+        // i triangoli per caselle di mezzo metro
+        const C: f32 = 0.5;
+        let mut near: std::collections::HashMap<IVec3, Vec<u32>> = default();
+        for (k, t) in r.idx.iter().enumerate() {
+            let p = t.map(|i| r.pos[i as usize]);
+            let (lo, hi) = ((p[0].min(p[1]).min(p[2]) / C).floor().as_ivec3(), (p[0].max(p[1]).max(p[2]) / C).floor().as_ivec3());
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        near.entry(IVec3::new(x, y, z)).or_default().push(k as u32);
+                    }
+                }
+            }
+        }
+        let (mut hit, mut bad) = (0, 0);
+        for k in 0..4000 {
+            let luck = |s: i32| crate::sim::voxel::hash3(IVec3::new(k, s, 0), 77);
+            let a = luck(0) * std::f32::consts::TAU;
+            let eye = vec3(a.cos() * 25.0, 1.7 + luck(1) * 3.0, a.sin() * 25.0);
+            let to = vec3((luck(2) * 2.0 - 1.0) * half.x, luck(3) * half.y, (luck(4) * 2.0 - 1.0) * half.z);
+            let way = (to - eye).normalize();
+            let mut last = IVec3::MAX;
+            let mut best: Option<(f32, bool)> = None;
+            for s in 0..400 {
+                let c = ((eye + way * s as f32 * 0.1) / C).floor().as_ivec3();
+                if c == last {
+                    continue;
+                }
+                last = c;
+                for t in near.get(&c).into_iter().flatten() {
+                    let t = r.idx[*t as usize];
+                    let [p, q, w] = t.map(|i| r.pos[i as usize]);
+                    let (e, f) = (q - p, w - p);
+                    let h = way.cross(f);
+                    let det = e.dot(h);
+                    if det.abs() < 1e-9 {
+                        continue;
+                    }
+                    let o = eye - p;
+                    let u = o.dot(h) / det;
+                    let q = o.cross(e);
+                    let v = way.dot(q) / det;
+                    let d = f.dot(q) / det;
+                    // dove il tratto non c'è, il rovescio è trasparente
+                    let back = det < 0.0;
+                    let clear = back && r.torn[t[0] as usize][0] < 0.0;
+                    if !clear && u >= 0.0 && v >= 0.0 && u + v <= 1.0 && d > 0.0 && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, back));
+                    }
+                }
+                if best.is_some_and(|b| b.0 < s as f32 * 0.1 - 1.0) {
+                    break;
+                }
+            }
+            if let Some((_, back)) = best {
+                hit += 1;
+                bad += back as usize;
+            }
+        }
+        (bad as f32 / hit.max(1) as f32, r.idx.len())
     }
 }
