@@ -1,4 +1,4 @@
-//! Studio sulla grafica (28/12): nove prove che si accendono una per una con `--studio lettere`. Spente, il gioco è identico.
+//! La direzione della luce e del colore (28/12): nove pezzi, tutti accesi. `--studio lettere` accende solo quelli, `--studio x` nessuno.
 //! s il sole comanda (la luce d'ombra si dimezza) · n ombre delle nuvole · r raggi · l lontananza a quinte ·
 //! c ombra di contatto · p poche tinte · m il male guasta i colori attorno ai nidi, e purificarli li riaccende · v vento sugli alberi
 //! o orlo di sole su chi si muove: contro luce l'angelo e i nemici si staccano dall'ombra
@@ -16,10 +16,12 @@ fn after(name: &str) -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == name).and_then(|i| a.get(i + 1).cloned())
 }
+/// Tutte accese: scelta di Marco del 28/12. `--studio x` le spegne, per i confronti.
+const ALL: &str = "snrlcpmov";
 /// Più prove separate da virgole si danno il cambio nella stessa inquadratura, una ogni `--passo` fotogrammi (8) dal 300 in poi.
 static TURN: AtomicUsize = AtomicUsize::new(0);
 pub fn on(what: char) -> bool {
-    static ON: LazyLock<Vec<String>> = LazyLock::new(|| after("--studio").unwrap_or_default().split(',').map(String::from).collect());
+    static ON: LazyLock<Vec<String>> = LazyLock::new(|| after("--studio").unwrap_or(ALL.into()).split(',').map(String::from).collect());
     ON[TURN.load(Relaxed) % ON.len()].contains(what)
 }
 pub fn turn(script: Option<Res<super::prova::Script>>, mut style: ResMut<super::style::Style>, time: Res<Time<Real>>, mut clock: Local<Clock>) {
@@ -96,7 +98,7 @@ pub fn rim() -> f32 {
     if on('s') { 0.025 } else { 0.10 }
 }
 
-pub fn feed(cam: Single<&mut Finish, With<Cam>>, view: Res<View>, look: Res<Look>, now: Res<Skies>, time: Res<Time>, script: Option<Res<super::prova::Script>>) {
+pub fn feed(cam: Single<&mut Finish, With<Cam>>, view: Res<View>, (look, opts): (Res<Look>, Res<super::opts::Opts>), now: Res<Skies>, time: Res<Time>, script: Option<Res<super::prova::Script>>) {
     let sick = healed(script.as_deref());
     let mut f = cam.into_inner();
     let k = |c| on(c) as u8 as f32;
@@ -112,7 +114,9 @@ pub fn feed(cam: Single<&mut Finish, With<Cam>>, view: Res<View>, look: Res<Look
         Weather::Cloudy => 0.50,
         _ => 0.30,
     };
-    f.art = vec4(k('n') * sun, k('r') * if night { 0.35 } else { sun }, k('l'), k('c'));
+    // al dettaglio basso niente raggi né ombra di contatto: sono i due che leggono lo schermo tante volte
+    let rich = (opts.detail() > 0) as u8 as f32;
+    f.art = vec4(k('n') * sun, rich * k('r') * if night { 0.35 } else { sun }, k('l'), rich * k('c'));
     f.air = vec4(k('p'), k('m') * (1.0 - 0.75 * now.under()), cover, time.elapsed_secs());
     let me = view.sim.players[0].pos;
     f.sun = c.to.extend(night as u8 as f32);

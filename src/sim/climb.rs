@@ -223,6 +223,18 @@ impl Grip {
         let under = self.on && rise > 1.2 && flat(goal - p).length() < 2.5;
         if self.wall() && rise > 0.5 || under { self.peak.1 } else { 0.0 }
     }
+    /// Sta sopra la testa di chi cerca, su una cima, un tetto o appeso sotto un ramo, e da lì non scende più. Da quanti secondi.
+    pub fn over(&self, p: Vec3, goal: Vec3) -> f32 {
+        let near = if !self.wall() { 1.8 } else if self.n.y < CEILING { 3.0 } else { 0.0 };
+        if self.on && goal.y - p.y < -1.6 && flat(goal - p).length() < near { self.peak.1 } else { 0.0 }
+    }
+    /// Da che parte buttarsi giù: il vuoto più vicino a chi sta sotto.
+    pub fn brink(&self, p: Vec3, goal: Vec3, walls: &dyn WallProbe) -> Option<Vec3> {
+        let to = flat(goal - p);
+        let clear = |d: &Vec3| (0..12).all(|k| walls.what(p + *d * 1.3 + Vec3::Y * (0.6 - 0.25 * k as f32)) == 0);
+        let all = (0..12).map(|k| Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / 12.0) * Vec3::X);
+        all.filter(clear).max_by(|a, b| a.dot(to).total_cmp(&b.dot(to)))
+    }
     /// Ha appena aperto un varco: si dà il tempo di passarci.
     pub fn retry(&mut self, wait: f32) {
         self.peak.1 = wait;
