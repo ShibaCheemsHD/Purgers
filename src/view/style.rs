@@ -741,6 +741,7 @@ pub fn wear(
     mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
     now: Res<Skies>,
     mut images: ResMut<Assets<Image>>,
+    mut dome: Local<Option<Handle<Image>>>,
 ) {
     if !style.is_changed() && !pen.is_changed() && !tints.is_changed() {
         return;
@@ -814,7 +815,21 @@ pub fn wear(
             let ground = c.sun * 0.10 * c.lux / 11_500.0 + c.air * 0.22;
             let rgb = |c: Vec3| Color::linear_rgb(c.x, c.y, c.z);
             let side = c.air.lerp(c.haze, 0.35) * 0.72;
-            EnvironmentMapLight::hemispherical_gradient(&mut images, rgb(c.air), rgb(side), rgb(ground)).with_intensity(c.lift)
+            let fresh = EnvironmentMapLight::hemispherical_gradient(&mut images, rgb(c.air), rgb(side), rgb(ground)).with_intensity(c.lift);
+            // una volta nuova arriva alla scheda un fotogramma dopo, e intanto le ombre erano nere: a cielo aperto si
+            // riscrive sempre la stessa
+            match &*dome {
+                Some(old) if old.is_strong() => {
+                    if let Some(i) = images.remove(&fresh.diffuse_map) {
+                        _ = images.insert(old, i);
+                    }
+                    EnvironmentMapLight { diffuse_map: old.clone(), specular_map: old.clone(), ..fresh }
+                }
+                _ => {
+                    *dome = Some(fresh.diffuse_map.clone());
+                    fresh
+                }
+            }
         }
         None => airs.0[style.0].clone(),
     };
