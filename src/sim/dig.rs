@@ -134,7 +134,8 @@ impl World {
         }
         let m = match self.soil.skin(at) {
             0 => mat::MORTAR,
-            m if matter::of(m).kind == Break::Pulp => m,
+            // la carne dei nidi è una pelle: sotto c'è terra
+            m if !under && matter::of(m).kind == Break::Pulp && self.soil.dug(vec2(at.x, at.z)) < 1.2 => m,
             _ => mat::MORTAR,
         };
         let up = (dir.reflect(n) + n * 1.2).normalize_or(n);

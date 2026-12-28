@@ -1473,7 +1473,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (ids.x == 58u) { color = mix(color, table[GRASS].color.rgb * vec3<f32>(0.92, 0.84, 0.90), lay * 0.85); }
     }
     // sotto terra il cielo non arriva: resta quel poco che rimbalza dalle bocche, e le luci di chi ci abita
-    open *= 1.0 - 0.86 * smoothstep(0.6, 4.2, -lift(in.world_position.xyz));
+    open *= 1.0 - 0.78 * smoothstep(0.6, 4.2, -lift(in.world_position.xyz));
     pbr.diffuse_occlusion = vec3<f32>(open);
     pbr.specular_occlusion = open * open;
 

@@ -120,6 +120,9 @@ impl Meadow {
     }
     /// Il terreno sotto è cambiato in questo rettangolo: ciò che ci cresce va rimesso alla sua quota.
     pub fn sink(&mut self, lo: Vec2, hi: Vec2) {
+        if self.revs.is_empty() {
+            return;
+        }
         let at = |v: f32| (((v + HALF) / (GRAIN * TILE as f32)).max(0.0) as usize).min(TILES - 1);
         for (x, z) in (at(lo.y)..=at(hi.y)).flat_map(|z| (at(lo.x)..=at(hi.x)).map(move |x| (x, z))) {
             self.revs[x + z * TILES] += 1;

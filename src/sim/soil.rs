@@ -476,6 +476,11 @@ impl Soil {
     fn node(&self, x: usize, z: usize) -> f32 {
         self.high[x + z * NODES]
     }
+    /// Si è sotto una volta: dal cielo qui non arriva niente.
+    pub fn roofed(&self, p: Vec3) -> bool {
+        let top = self.bare_on(p);
+        p.y < top.y - 1.0 && self.vault.near(p) && self.vault.dist(top - Vec3::Y * 0.3) <= 0.0
+    }
     /// La quota della superficie, senza guardare che cosa c'è sotto.
     pub fn bare(&self, p: Vec3) -> f32 {
         if self.high.is_empty() {

@@ -77,11 +77,11 @@ fn si_attraversa_una_galleria() {
     // sopra la volta
     w.players[0].pos = vec3(0.0, 0.0, -20.0);
     let go = Input { yaw: std::f32::consts::PI, mv: vec2(0.0, 1.0), ..Default::default() };
-    for _ in 0..500 {
+    for _ in 0..720 {
         w.step(&[go.clone()]);
         assert!(w.players[0].pos.y > -0.05, "{}", w.players[0].pos);
     }
-    assert!(w.players[0].pos.z > 10.0);
+    assert!(w.players[0].pos.z > 10.0, "sopra la volta: {}", w.players[0].pos);
 }
 
 /// Chi insegue trova la strada sotto terra.
@@ -209,5 +209,34 @@ fn quanto_costa_scavare() {
         let ms = time(&mut || (0..240).for_each(|_| w.step(&still())));
         println!("passo {what}: {:.2} ms, {} nemici", ms / 240.0, w.foes_alive());
         w.players[0].hp = 100.0;
+    }
+}
+
+/// Un albero cui si scava attorno al piede viene giù, senza toccargli il tronco.
+#[test]
+fn un_albero_senza_terra_cade() {
+    let mut w = burrow();
+    let at = vec3(60.0, 0.0, -60.0);
+    let i = w.add(at, 0.0, super::flora::Kind::Cypress.grid(3));
+    let (id, whole) = (w.props[i].body.id, w.props[i].body.grid.count);
+    let left = |w: &World| w.props.iter().find(|p| p.body.id == id).map_or(0, |p| p.body.grid.count);
+    for k in 0..6 {
+        w.try_shot(vec3(52.0, 1.7, -60.0), at + vec3(-0.6, 0.0, [0.5, -0.5, 0.0][k % 3]), &PUNCH);
+        (0..45).for_each(|_| w.step(&still()));
+    }
+    assert!(left(&w) < whole / 2, "in piedi {} cubetti su {whole}", left(&w));
+}
+
+/// Dal cielo sotto terra non arriva niente: la stazione si rifiuta, la Stella cade sulla volta.
+#[test]
+fn sotto_terra_il_cielo_non_arriva() {
+    let mut w = burrow();
+    let den = vec3(0.0, -7.9, 0.0);
+    assert!(w.soil.roofed(den) && !w.soil.roofed(vec3(0.0, 0.0, 0.0)) && !w.soil.roofed(vec3(30.0, -1.2, 0.0)));
+    let mut out = Out::default();
+    for (at, comes) in [(den, false), (vec3(0.0, 0.0, 30.0), true)] {
+        (w.players[0].pos, w.station.wait) = (at, 0.0);
+        w.call_station(0, &mut out);
+        assert_eq!(w.station.coming.is_some(), comes, "chiamata da {at}");
     }
 }

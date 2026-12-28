@@ -337,7 +337,8 @@ impl World {
         if !self.hands.is_empty() {
             return false;
         }
-        let at = self.soil.on(at);
+        // chi chiama da sotto terra la fa cadere sulla volta
+        let at = if self.soil.roofed(at) { self.soil.bare_on(at) } else { self.soil.on(at) };
         let dir = flat(at - self.players[who].pos).normalize_or(Vec3::NEG_Z);
         let pose = Pose::from_parts(at + Vec3::Y * SKY.0, prone(dir));
         let bodies = grids()

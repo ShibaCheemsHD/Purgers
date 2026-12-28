@@ -1035,9 +1035,9 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
                     soil.bare_normal(p)
                 };
                 let light = (0.5 - (deep - 0.12) * 0.9 * wall).clamp(0.2, 0.7);
-                // la terra rivoltata è più chiara e sassosa di quella calpestata
+                // la terra rivoltata è più sassosa di quella calpestata, e in ombra appena più cupa
                 let new = soil.turned(p) * (1.0 - flesh);
-                let light = light + 0.35 * new;
+                let light = light + 0.06 * new;
                 let mix = [(wall * (1.0 - flesh)).max(new * 0.8), flesh];
                 *id = b.pos.len() as u32;
                 b.vertex(p, nor, [GROUND, ROCK, mat::MUSCLE], mix, light, 0.0);
@@ -1071,6 +1071,8 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
     b.mouths(soil, zone);
     b.mesh()
 }
+/// Di quanto prato e pareti si sovrappongono sull'orlo di una bocca.
+const LAP: f32 = 0.1;
 /// Le pareti di un cubo di vuoto sotto terra, fino a dove esce all'aperto. Con `fine` i punti sono il doppio, e le pareti
 /// hanno rilievo.
 pub fn cave(soil: &Soil, raw: impl Fn(Vec3) -> f32, key: IVec3, fine: bool) -> Option<Mesh> {
@@ -1119,7 +1121,7 @@ pub fn cave(soil: &Soil, raw: impl Fn(Vec3) -> f32, key: IVec3, fine: bool) -> O
             b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| v[k]));
         }
     }
-    b.trim(|p| p.y - soil.bare(p));
+    b.trim(|p| p.y - soil.bare(p) - 0.4 * LAP);
     b.mesh()
 }
 /// Lato di una zona di terreno, in metri.
@@ -1298,7 +1300,8 @@ impl Buf {
         let n = (ZONE / 8.0) as i32 + 1;
         let near = |k: i32| soil.vault.near(vec3(from.x + (k % n) as f32 * 8.0, 0.0, from.y + (k / n) as f32 * 8.0));
         if (0..n * n).any(near) {
-            self.trim(|p| soil.vault.dist(p));
+            // un velo sopra il vuoto: dove la rampa sfiora il prato le due superfici si coprono invece di lasciare fessure
+            self.trim(|p| soil.vault.dist(p - Vec3::Y * LAP));
         }
     }
     /// Toglie ciò che sta dove `f` è positivo, tagliando i triangoli a metà.

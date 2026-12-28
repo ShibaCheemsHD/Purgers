@@ -23,7 +23,10 @@ const TRENCH: f32 = 11.0;
 /// Quanto lontano dalla parete della stanza si riesce fuori.
 const LONG: (f32, f32) = (46.0, 88.0);
 /// La quota di superficie più alta e più bassa dove può aprirsi una bocca.
-const OPEN: (f32, f32) = (-2.5, 8.5);
+const OPEN: (f32, f32) = (-2.5, 1.8);
+/// Sotto questa quota deve stare ogni volta: chi chiede il terreno senza sapere a che altezza sta lo chiede a zero, e
+/// deve trovare la superficie.
+const ROOF: f32 = 0.1;
 
 /// Una galleria sulla pianta, in coordinate del mondo.
 #[derive(Clone, Debug)]
@@ -204,7 +207,7 @@ impl Warren {
             let want: Vec<f32> = (0..n)
                 .map(|i| {
                     let den = run.den.is_some_and(|d| (far[d] - far[i]).abs() < DEN.0 + 3.0);
-                    top[i] - COVER - if den { DEN.1 } else { HIGH }
+                    (top[i] - COVER).min(ROOF) - if den { DEN.1 } else { HIGH }
                 })
                 .collect();
             let low: Vec<f32> = (0..n)
@@ -290,12 +293,12 @@ impl World {
         let mut lamps = vec![];
         let mut lamp = |at: Vec3, far: f32, power: f32| lamps.push(super::nest::Lamp { at, far, power, tone: heart, throats: vec![] });
         for (h, _) in &w.dens {
-            lamp(h.at + Vec3::Y * 3.6, 15.0, 1.1);
+            lamp(h.at + Vec3::Y * 3.6, 17.0, 2.4);
         }
         for t in &w.tubes {
             for (p, _) in t.line.iter().filter(|p| p.1 == HIGH).skip(3).step_by(6) {
                 if w.dens.iter().all(|h| h.0.at.distance(*p) > 11.0) {
-                    lamp(*p + Vec3::Y * 2.7, 10.0, 0.42);
+                    lamp(*p + Vec3::Y * 2.7, 11.0, 0.6);
                 }
             }
         }
