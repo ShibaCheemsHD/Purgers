@@ -34,7 +34,8 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 26] = [
+const GAME: [&str; 27] = [
+    "tempo",
     "ali",
     "schianti",
     "regia",
@@ -441,6 +442,8 @@ pub fn from_args() -> Option<Script> {
         "volo" => (40..=400).collect(),
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
         // la forma della mappa, sempre dagli stessi quattro posti
+        // il cielo che cambia da un punto fermo: con `--passa --corri 900 --svelto` passano ore in pochi fotogrammi
+        "tempo" => (0..20).map(|k| 311 + 2 * k).collect(),
         "rilievo" => (0..4).map(|k| 311 + 12 * k).collect(),
         // il suolo dove è fatto in un certo modo per un motivo: `--nido` sceglie quale
         "suolo" => {
@@ -1491,14 +1494,14 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 _ => {}
             }
         }
-        "suolo" | "rilievo" => {
+        "suolo" | "rilievo" | "tempo" => {
             v.sim.players[0].hp = 100.0;
             if f < 300 {
                 return;
             }
-            let k = ((f - 300) / 12) as usize;
-            if f % 12 == 0 || f == 300 {
-                let (eye, to) = if name == "rilievo" { vistas(&v.sim, k % 4) } else { reasons(&v.sim, k % 8) };
+            let k = if name == "tempo" { nest_or(1) } else { ((f - 300) / 12) as usize };
+            if f % 12 == 0 && name != "tempo" || f == 300 {
+                let (eye, to) = if name != "suolo" { vistas(&v.sim, k % 4) } else { reasons(&v.sim, k % 8) };
                 l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.15));
                 // chi gioca sta nell'inquadratura: dà la misura
                 let d = (to - eye).with_y(0.0).normalize_or(Vec3::Z);

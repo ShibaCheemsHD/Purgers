@@ -522,6 +522,29 @@ pub fn spawn(
                 spray.blast(&view, *p, 1.0);
                 look.shake_at(*p, 1.1);
             }
+            Ev::Bolt(p) => {
+                // scende a gomiti dalle nuvole, coi rami che si perdono; la luce del cielo la fa `day.rs`
+                let hot = vec4(3.4, 3.6, 4.6, 1.0);
+                let far = p.distance(look.cam.translation);
+                let wide = 0.5 + far * 0.010;
+                let (mut a, n) = (*p, 9);
+                for k in 0..n {
+                    let up = 9.0 + 3.0 * k as f32;
+                    let side = spray.c.any().with_y(0.0) * up * 0.42;
+                    let b = a + Vec3::Y * up + side;
+                    spray.c.trace(Kind::Beam, a, b, wide * 0.16, 0.34, hot * 1.6);
+                    spray.c.trace(Kind::Bolt, a, b, wide * 1.6, 0.42, hot * 0.55);
+                    if k > 1 && k < n - 1 {
+                        let c = b + (spray.c.any().with_y(-0.9).normalize_or(Vec3::NEG_Y) + side.normalize_or(Vec3::X) * 0.7) * up * 0.8;
+                        spray.c.trace(Kind::Beam, b, c, wide * 0.07, 0.22, hot);
+                    }
+                    a = b;
+                }
+                spray.blast(&view, *p, 0.8);
+                spray.c.glow(*p, 9.0, 0.35, hot * 0.35);
+                spray.c.sparks(*p, Vec3::Y, 40, 9.0, 10.0, hot);
+                look.shake_at(*p, 0.9);
+            }
             Ev::Shove { at, dir } => {
                 let foot = view.sim.soil.on(*at);
                 spray.skirt(foot, 5, 5.0, 0.35, dust());

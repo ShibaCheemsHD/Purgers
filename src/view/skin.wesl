@@ -41,6 +41,8 @@ struct Mood {
     // Turno sporco: x scala di tinte, y filo di luce, z nebbia a fasce, w luce di troppo: sotto il sole pieno
     // scala un poco i gradini (oltre 1 è notte, e il terreno prende tutto il colore della luna), o dossi e ombre delle nuvole finirebbero tutti nello stesso
     lit: vec4<f32>,
+    // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
+    air: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 70>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
@@ -339,7 +341,9 @@ fn vertex(packed: Vertex) -> VertexOutput {
         let gust = sin(at.x * 0.11 + at.y * 0.07 - globals.time * 1.1) * 0.5 + 0.5;
         let wave = sin(at.x * 0.55 + at.y * 0.35 - globals.time * 2.3);
         let bend = v.uv_b.y * v.uv_b.y * (0.05 + 0.10 * gust + 0.045 * wave);
-        world += vec4<f32>(bend, -bend * 0.25, bend * 0.6, 0.0);
+        // il vento della partita: più è forte più le piega, e da che parte tira si legge sui campi
+        let blow = bend * min(0.35 + mood.air.x, 3.0);
+        world += vec4<f32>(mood.air.z * blow, -blow * 0.25 * min(mood.air.x + 0.4, 1.6), mood.air.w * blow, 0.0);
         // chi passa le piega e le fa tremare: la mappa copre 96 metri attorno a chi guarda e si ripete (vedi `wake.rs`)
         let away = abs(at - view.world_position.xz);
         if (v.uv_b.y > 0.0 && max(away.x, away.y) < 47.0) {
@@ -360,8 +364,10 @@ fn vertex(packed: Vertex) -> VertexOutput {
         let gust = sin(at.x * 0.09 + at.z * 0.06 - globals.time * 1.0) * 0.5 + 0.5;
         let sway = sin(at.x * 0.45 + at.z * 0.38 + at.y * 0.30 - globals.time * 1.9);
         let leaf = sin(at.x * 5.1 + at.z * 4.3 + at.y * 6.0 + globals.time * 6.3);
-        let much = (0.05 + 0.11 * gust) * sway + 0.10 * gust;
-        world += vec4<f32>(much + leaf * 0.020 * (0.4 + gust), leaf * 0.012, much * 0.55, 0.0);
+        let blow = min(0.35 + mood.air.x, 3.0);
+        let much = ((0.05 + 0.11 * gust) * sway + 0.10 * gust) * blow;
+        let shiver = leaf * 0.020 * (0.4 + gust) * min(blow, 1.8);
+        world += vec4<f32>(much * mood.air.z + shiver, leaf * 0.012, much * mood.air.w, 0.0);
     }
     out.world_position = world;
     out.world_normal = n;
@@ -1575,6 +1581,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let line = smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
             c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * hard;
         }
+    }
+    // bagnato: più scuro, e di sbieco rimanda un poco di cielo. Il tratto e la carne viva restano come sono
+    if (look == 7 && mood.air.y > 0.01 && in.world_normal.y > 0.25) {
+        let gaze = normalize(view.world_position - in.world_position.xyz);
+        let slant = pow(1.0 - max(dot(normalize(in.world_normal), gaze), 0.0), 4.0);
+        c = mix(c, c * 0.66 + fog.base_color.rgb * 0.16 * slant, mood.air.y * smoothstep(0.25, 0.7, in.world_normal.y));
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }

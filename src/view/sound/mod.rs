@@ -215,6 +215,7 @@ pub fn play(
     look: Res<Look>,
     opts: Res<Opts>,
     desk: Res<Desk>,
+    skies: Res<super::day::Skies>,
     mut mem: Local<Memory>,
 ) {
     let Some(clips) = desk.clips.get() else { return };
@@ -280,6 +281,13 @@ pub fn play(
                 all.push(at(Cue::Meat, *p, 0.5));
             }
             Ev::Purified(p) => all.push(at(Cue::Purify, *p + Vec3::Y, 1.6)),
+            Ev::Bolt(p) => {
+                // il tuono si sente da ogni parte della zona: conta solo il ritardo
+                let d = *p - look.cam.translation;
+                let far = d.length();
+                let near = look.cam.translation + d.normalize_or(Vec3::Y) * (far * 0.05).min(9.0);
+                all.push(at(Cue::Thunder, near, 1.25 - 0.6 * (far / 210.0).min(1.0)).speed(1.05 - 0.25 * (far / 210.0).min(1.0)).wait(far / 340.0));
+            }
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {
                 if let Some(p) = list.first() {
@@ -457,6 +465,11 @@ pub fn play(
     // il vento addosso: più si va forte più è pieno
     let wind = look.soar.k * (0.25 + 0.75 * look.soar.rush);
     hold(6, Cue::LoopWind, 0.40 * wind * wind, look.soar.bank * 0.4, 0.75 + 0.4 * look.soar.rush);
+    // il tempo che fa: al coperto arriva ovattato
+    let out = if skies.out { 1.0 - 0.65 * skies.under() } else { 0.0 };
+    let blow = skies.air.wind.length();
+    hold(7, Cue::LoopRain, 0.34 * skies.air.rain * out, 0.0, 1.0);
+    hold(8, Cue::LoopGale, 0.26 * ((blow - 0.6) / 1.5).clamp(0.0, 1.2) * out, 0.0, 0.85 + 0.12 * blow.min(2.0));
     // la lama gratta: più il rotolo è grosso, più è grave
     mem.scrape.0 = (mem.scrape.0 - 6.0 * dt).max(0.0);
     let (far, pan, _) = place(mem.scrape.1);

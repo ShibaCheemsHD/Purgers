@@ -367,6 +367,8 @@ pub struct Shift {
     /// Secondi prima di essere rimandati giù.
     pub down: Option<f32>,
     pub time: f32,
+    /// Come cambiano ora e tempo da qui in avanti.
+    pub clime: super::clime::Clime,
 }
 impl Shift {
     /// Chi c'è laggiù ma non ha ancora un corpo: il centro del gruppo, dove va, quanti grossi e quanti piccoli.
@@ -459,6 +461,7 @@ impl World {
             camps: vec![false; zone.yards.len()],
             seen: vec![false; zone.yards.len()],
             wells: zone.yards.iter().map(|y| if y.2 == Spot::Shrine { FONT.0 } else { 0.0 }).collect(),
+            clime: super::clime::Clime::over(zone.seed),
             zone,
             phase: Phase::Work,
             bands,

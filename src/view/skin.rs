@@ -110,6 +110,8 @@ pub struct Mood {
     pub dial: Vec4,
     pub shade: Vec4,
     pub lit: Vec4,
+    /// x quanto tira il vento, y quanto è bagnato, zw verso dove va il vento.
+    pub air: Vec4,
 }
 impl Surface {
     /// Cambia tavolozza e luce tenendo le trame. Con `only` tutto diventa di quella materia sola.
@@ -396,6 +398,9 @@ pub struct Sky {
     #[texture(1)]
     #[sampler(2)]
     pub clouds: Handle<Image>,
+    /// Quelle della tappa che viene: si danno il cambio.
+    #[texture(3)]
+    pub spare: Handle<Image>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {

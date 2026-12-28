@@ -168,7 +168,7 @@ impl Meadow {
         }
     }
     /// Il fuoco avanza. Ritorna dove ci sono fiamme.
-    fn blaze(&mut self, soil: &Soil, tick: u32) -> Vec<Vec3> {
+    fn blaze(&mut self, soil: &Soil, tick: u32, air: &super::clime::Air) -> Vec<Vec3> {
         const EACH: u32 = 6;
         if self.fire.is_empty() || !tick.is_multiple_of(EACH) {
             return vec![];
@@ -185,8 +185,9 @@ impl Meadow {
                     let ok = x > 0 && z > 0 && x < PATCHES as i32 - 1 && z < PATCHES as i32 - 1;
                     if ok {
                         let j = x as usize + z as usize * PATCHES;
-                        // un po' di vento: verso x la fiamma corre di più
-                        let wind = if d.0 > 0 { 1.2 } else { 0.7 };
+                        // il fuoco corre col vento e fatica contro; la pioggia lo spegne
+                        let with = air.wind.dot(vec2(d.0 as f32, d.1 as f32).normalize());
+                        let wind = (0.95 + 0.5 * with).clamp(0.25, 1.75) * (1.0 - 0.9 * air.rain);
                         if hash3(IVec3::new(x, k as i32, z), tick / 97) < Crop::of(self.cells[j]).dry() * wind * 0.55 {
                             next.push(j);
                         }
@@ -240,6 +241,6 @@ impl World {
                 m.tread(p, r);
             }
         }
-        m.blaze(&self.soil, t)
+        m.blaze(&self.soil, t, &self.air)
     }
 }

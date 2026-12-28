@@ -119,6 +119,7 @@ fn set(k: usize) -> Set {
             density: 0.011,
             bloom: 0.10,
             mood: Mood {
+                air: Vec4::ZERO,
                 dial: vec4(1.0, 0.95, 0.75, 0.55),
                 shade: vec4(0.30, 0.36, 0.78, 0.055),
                 lit: vec4(2.35, 1.95, 1.48, 0.9),
@@ -157,6 +158,7 @@ fn set(k: usize) -> Set {
             density: 0.009,
             bloom: 0.05,
             mood: Mood {
+                air: Vec4::ZERO,
                 dial: vec4(3.0, 0.22, 0.10, 0.60),
                 shade: vec4(0.17, 0.12, 0.20, 0.006),
                 lit: vec4(2.7, 2.4, 1.9, 0.55),
@@ -420,6 +422,7 @@ pub struct Beacon {
     pub color: [f32; 3],
     pub power: f32,
     pub shade: bool,
+    pub dusk: bool,
 }
 /// I fari sono aureole accese appese in aria. Ognuno ha un gemello con la lampada ultravioletta.
 pub fn beacon(cmd: &mut Commands, kit: &Kit, plain: &mut Assets<Plain>, beams: &mut Assets<Beam>, b: Beacon) {
@@ -444,6 +447,9 @@ pub fn beacon(cmd: &mut Commands, kit: &Kit, plain: &mut Assets<Plain>, beams: &
         if b.shade {
             cmd.entity(root).insert(Shady);
         }
+        if b.dusk {
+            cmd.entity(root).insert(Dusk);
+        }
         let flat = Transform::from_rotation(Quat::from_rotation_x(TAU / 4.0));
         cmd.spawn((Mesh3d(kit.ring.clone()), MeshMaterial3d(hot), NotShadowCaster, flat, ChildOf(root)));
         let glow = beams.add(Beam { color: vec4(c[0], c[1], c[2], 0.0) * 0.24 });
@@ -454,6 +460,9 @@ pub fn beacon(cmd: &mut Commands, kit: &Kit, plain: &mut Assets<Plain>, beams: &
 /// Si vede solo da vicino: oltre questi metri c'è la nebbia.
 #[derive(Component)]
 pub struct Near(pub f32);
+/// Acceso solo di notte.
+#[derive(Component)]
+pub struct Dusk;
 /// Faro che fa ombra, se le opzioni lo permettono.
 #[derive(Component)]
 pub struct Shady;
@@ -463,12 +472,15 @@ pub fn show(
     style: Res<Style>,
     opts: Res<Opts>,
     look: Res<Look>,
-    mut only: Query<(&Only, Option<&Near>, &Transform, &mut Visibility)>,
+    mut only: Query<(&Only, Option<&Near>, Has<Dusk>, &Transform, &mut Visibility)>,
+    now: Res<Skies>,
     mut spots: Query<(&mut SpotLight, &Transform), With<Shady>>,
 ) {
     let eye = look.eye();
-    for (o, near, t, mut v) in &mut only {
-        let on = o.0.contains(&style.0) && near.is_none_or(|n| t.translation.distance(eye) < n.0);
+    // i fari si accendono quando fa buio
+    let lit = now.night() > 0.45;
+    for (o, near, dusk, t, mut v) in &mut only {
+        let on = (lit || !dusk) && o.0.contains(&style.0) && near.is_none_or(|n| t.translation.distance(eye) < n.0);
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
     for (mut s, t) in &mut spots {
@@ -735,7 +747,7 @@ pub fn wear(
     }
     let mut s = set(style.0);
     // all'aperto comanda il cielo della zona
-    let day = (now.out && style.0 == INKED).then_some(now.day);
+    let day = (now.out && style.0 == INKED).then_some(now.now);
     if let Some(d) = &day {
         let c = d.cast();
         s = Set {
@@ -748,7 +760,7 @@ pub fn wear(
             density: c.density,
             bloom: 0.10,
             // al sole il lucido rimanda il cielo, e basta poco
-            mood: Mood { lit: vec4(0.10, 0.0, 0.0, 0.0), ..s.mood },
+            mood: Mood { lit: vec4(0.10, 0.0, 0.0, 0.0), air: now.weather(), ..s.mood },
             finish: day::finish(d, s.finish.ink),
         };
     }
@@ -757,12 +769,10 @@ pub fn wear(
         s.mood.shade.x = fill;
         if tints.0 {
             // col sole basso il terreno ne prende già poca
-            let extra = day.map_or(0.0, |d| match d.hour {
-                day::Hour::Night => 1.7,
-                _ => {
-                    let c = d.cast();
-                    ((c.lux - 3_400.0) / 6_600.0).clamp(0.0, 1.0) * ((c.to.y - 0.2) / 0.25).clamp(0.0, 1.0)
-                }
+            let extra = day.map_or(0.0, |d| {
+                let c = d.cast();
+                let high = ((c.lux - 3_400.0) / 6_600.0).clamp(0.0, 1.0) * ((c.to.y - 0.2) / 0.25).clamp(0.0, 1.0);
+                high + (1.7 - high) * d.night()
             });
             s.mood.lit = vec4(1.0, 1.0, 1.0, extra * 0.9);
             // la grana e la tinta verde spegnevano i colori
@@ -781,7 +791,7 @@ pub fn wear(
             s.mood.lit = vec4(0.30, 0.0, 0.001, s.mood.lit.w);
             s.finish.dial = vec4(0.0, 0.22, 0.03, 7.0);
             s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);
-            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { if day.is_some_and(|d| d.hour == day::Hour::Night) { 1.10 } else { 1.32 } } else { 1.0 });
+            s.finish.high = vec4(1.03, 1.0, 0.96, if real == 2 { 1.32 - 0.22 * day.map_or(0.0, |d| d.night()) } else { 1.0 });
         }
         const THIN: f32 = 0.60;
         let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];

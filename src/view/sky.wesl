@@ -9,12 +9,14 @@ struct Dome {
     zenith: vec4<f32>,
     middle: vec4<f32>,
     shade: vec4<f32>,
-    nests: array<vec4<f32>, 3>,
+    nests: array<vec4<f32>, 8>,
     live: vec4<f32>,
+    turn: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Dome;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var clouds: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var smooth_edge: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var clouds_next: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -537,12 +539,12 @@ fn speck(q: vec2<f32>, size: f32, wide: f32) -> f32 {
     return mix(0.5, noise(q / size), smoothstep(2.0, 5.0, size / wide));
 }
 // Le montagne oltre la zona (`ranges.rs`). Colore dei vertici: con alfa 0 è terreno (cavità, genere, ferita), con 1 una cosa
-// costruita, con 2 una finestra. In `uv` il sole che arriva più dieci volte l'aria, e quanto è fitto il bosco.
+// costruita, con 2 una finestra. In `uv` il sole che arriva e quanto è fitto il bosco.
 fn mountain(p: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tint: vec4<f32>, d: vec3<f32>) -> vec3<f32> {
     let eye = view_bindings::view.world_position;
     let far = distance(p, eye);
-    let thick = floor(uv.x * 0.1) * 0.1;
-    let open = clamp(uv.x - floor(uv.x * 0.1) * 10.0, 0.0, 1.0);
+    let thick = sky.turn.y;
+    let open = clamp(uv.x, 0.0, 1.0);
     let night = sky.sun.w;
     var n = normalize(normal);
     var c = tint.rgb;
@@ -652,7 +654,8 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     c *= mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.26, 0.20), grime);
     c = yolk(d, c);
 
-    var k = textureSampleLevel(clouds, smooth_edge, uv, 0.0);
+    // due fogli: quello di adesso e quello del tempo che arriva
+    var k = mix(textureSampleLevel(clouds, smooth_edge, uv, 0.0), textureSampleLevel(clouds_next, smooth_edge, uv, 0.0), sky.turn.x);
     // il lampo accende le nuvole da dentro, un pezzo di cielo per volta
     if (sky.live.z > 0.001) {
         let at = floor(globals.time / 3.0);
@@ -676,7 +679,7 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 // Davanti a tutto, montagne comprese, i fumi dei nidi.
 fn smokes(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
     var c = c0;
-    for (var n = 0; n < 3; n++) {
+    for (var n = 0; n < 8; n++) {
         if (sky.nests[n].w <= 0.0) { continue; }
         let smoke = plume(d, sky.nests[n]);
         c = mix(c, smoke.rgb, smoke.a * smoothstep(-0.02, 0.022, d.y));

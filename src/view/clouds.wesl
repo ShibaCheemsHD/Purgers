@@ -7,8 +7,9 @@ struct Dome {
     zenith: vec4<f32>,
     middle: vec4<f32>,
     shade: vec4<f32>,
-    nests: array<vec4<f32>, 3>,
+    nests: array<vec4<f32>, 8>,
     live: vec4<f32>,
+    turn: vec4<f32>,
 }
 @group(0) @binding(0) var sheet: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(1) var<uniform> dome: Dome;

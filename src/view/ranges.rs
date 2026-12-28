@@ -532,12 +532,8 @@ fn wood(land: &Land, p: Vec2, high: f32) -> f32 {
 fn build(day: Day) -> Vec<Mesh> {
     let land = Land::new(day.seed);
     let sun = day.cast().to;
-    let air = match day.weather {
-        Weather::Clear => 0.0,
-        Weather::Cloudy => 30.0,
-        Weather::Haze => 100.0,
-        Weather::Storm => 70.0,
-    };
+    // l'aria la mette `Dome`: cambia durante la partita
+    let air = 0.0;
     let mut crew = Crew { land: &land, sun, air, form: default() };
     let turn = TAU * crew.dice(0, 70);
     for k in 0..6 {
@@ -653,10 +649,10 @@ pub fn show(
     if !now.out {
         return;
     }
-    if shown.day != Some(now.day) {
-        shown.day = Some(now.day);
+    if shown.day.is_none_or(|d| d.seed != now.now.from.seed) {
+        shown.day = Some(now.now.from);
         let (tx, rx) = channel();
-        let day = now.day;
+        let day = now.now.from;
         std::thread::spawn(move || _ = tx.send(build(day)));
         shown.work = Some(Mutex::new(rx));
     }
