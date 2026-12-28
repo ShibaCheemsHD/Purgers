@@ -816,7 +816,8 @@ impl Canvas<'_> {
         }
         let tall = 11.0 * rise;
         let wide = |x: f32| r * (0.30 + 0.75 * x * x) * (1.0 + 1.1 * fade);
-        let sway = |x: f32| dir(self.now * 2.6) * 0.9 * x * x;
+        let turn = dir(self.now * 2.6) * 0.9;
+        let sway = |x: f32| turn * x * x;
         let dark = vec4(0.050, 0.038, 0.010, 1.25);
         let low = foot - up * 0.2;
         self.strip(Kind::Twist, low, low + up * tall + sway(1.0), r * 1.15 * (1.0 + 0.8 * fade), dark, fade, 0.1);
