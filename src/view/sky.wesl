@@ -516,6 +516,46 @@ fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
     // dietro la pioggia è una brace
     return mix(c, mix(bare, c * mix(vec3<f32>(0.42, 0.26, 0.20), vec3<f32>(1.0, 0.72, 0.45), night), 0.85), sky.middle.w * step(-0.010, body));
 }
+// Le montagne oltre la zona: tre catene una dietro l'altra, sempre più alte e più slavate. Stanno a una distanza vera, così
+// camminando scorrono piano l'una sull'altra. Rende il colore e quanto copre.
+fn ranges(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
+    if (d.y > 0.24 || d.y < -0.03) { return c0; }
+    var c = c0;
+    let eye = view_bindings::view.world_position;
+    let side = max(length(d.xz), 0.001);
+    let ahead = d.xz / side;
+    let rise = d.y / side;
+    let seed = vec2<f32>(sky.live.w * 7.3, sky.live.w * 3.1);
+    // quanto lontano, quanto alta, quanto larga una cima, quanto si perde nell'aria
+    var all = array<vec4<f32>, 3>(vec4<f32>(4300.0, 900.0, 900.0, 0.52), vec4<f32>(2500.0, 340.0, 560.0, 0.42), vec4<f32>(1400.0, 120.0, 300.0, 0.34));
+    let toward = dot(ahead, normalize(sky.sun.xz + vec2<f32>(0.0001, 0.0)));
+    for (var k = 0; k < 3; k++) {
+        let r = all[k];
+        let g = (eye.xz + ahead * r.x) / r.z + seed + f32(k) * 23.0;
+        // grandi masse con dei varchi in mezzo, e sopra creste spezzate; la catena vicina è fatta di colline tonde
+        let mass = smoothstep(0.22, 0.78, noise(g * 0.42 + 5.0));
+        // la cima è smussata: a spigolo vivo verrebbero tante piramidi
+        let half = noise(g + 0.35 * noise(g * 3.3 + 40.0)) * 2.0 - 1.0;
+        let crest = 1.10 - sqrt(half * half + 0.035);
+        let teeth = (1.0 - abs(noise(g * 2.7 + 11.0) * 2.0 - 1.0)) * 0.30 + noise(g * 7.1 + 3.0) * 0.12 + noise(g * 19.0) * 0.035;
+        let sharp = select(crest * 0.62 + teeth, noise(g) * 0.8 + noise(g * 2.3 + 11.0) * 0.17 + noise(g * 34.0) * 0.030, k == 2);
+        let top = (r.y * (0.16 + 0.84 * mass) * sharp - (eye.y - 6.0)) / r.x;
+        let wide = max(fwidth(rise - top), 0.0006);
+        let cover = smoothstep(-wide, wide, top - rise);
+        if (cover <= 0.0) { continue; }
+        let low = clamp(rise / max(top, 0.001), 0.0, 1.0);
+        // coste e canaloni: una faccia prende il sole, l'altra no
+        let rib = noise(vec2<f32>(dot(g, vec2<f32>(3.1, 2.3)) * 2.6 + low * 1.7, low * 2.2 + f32(k) * 9.0)) * 0.65 + noise(vec2<f32>(dot(g, vec2<f32>(2.3, 3.1)) * 7.0 - low * 2.0, low * 6.0)) * 0.35;
+        let rock = mix(vec3<f32>(0.36, 0.40, 0.44), vec3<f32>(0.62, 0.60, 0.52), smoothstep(0.35, 0.65, rib));
+        let wood = mix(vec3<f32>(0.20, 0.27, 0.15), vec3<f32>(0.36, 0.42, 0.22), smoothstep(0.35, 0.65, rib));
+        let body = select(mix(wood * 1.2, rock, smoothstep(0.15, 0.6, low)), wood, k == 2) * (lum3(sky.haze.rgb) * 1.05 + 0.002);
+        // l'aria riempie i piedi, e verso il sole si accende
+        let air = clamp(r.w + (1.0 - low) * 0.30 + 0.16 * max(toward, 0.0) + 0.25 * sky.middle.w, 0.0, 0.97);
+        c = mix(c, mix(body, sky.haze.rgb, air), cover);
+    }
+    return c;
+}
+fn lum3(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let to = acos(clamp(dot(d, sky.sun.xyz), -1.0, 1.0));
     let turn = sky.live.y;
@@ -551,13 +591,15 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let low = mix(sky.haze.rgb, c, smoothstep(-0.02, 0.36, d.y));
     c = mix(low, c, 0.25 * smoothstep(0.0, 0.1, d.y));
 
+    // sotto la linea più bassa resta solo l'aria
+    c = ranges(d, mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y)));
     for (var n = 0; n < 3; n++) {
         if (sky.nests[n].w <= 0.0) { continue; }
         let smoke = plume(d, sky.nests[n]);
         c = mix(c, smoke.rgb, smoke.a);
     }
     // il terreno ci si perde dentro
-    return mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y));
+    return mix(sky.haze.rgb, c, smoothstep(-0.02, 0.022, d.y));
 }
 
 // Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
