@@ -28,11 +28,6 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 const SHOWN: usize = 24;
 const LAMPS: usize = 6;
 const WAVES: usize = 8;
-/// Come si disegnano fumo e fuoco: 0 vapore vero, 1 fumetto, 2 pixel, 3 sacro. Gli stessi numeri sono in `volume.wesl`.
-pub static STYLE: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| {
-    let a: Vec<String> = std::env::args().collect();
-    a.iter().position(|x| x == "--fumo").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(1)
-});
 /// Quanti ne vivono: oltre, il più consumato lascia il posto.
 const ALIVE: usize = 40;
 
@@ -141,8 +136,8 @@ impl Puff {
     }
     /// Quanto è già svanito.
     fn worn(&self) -> f32 {
-        // scolpita non può sbiadire: comincia prima a consumarsi
-        let late = if *STYLE > 0 && self.heat == 0.0 { 1.0 } else { 1.6 };
+        // ha sagome piene e non può sbiadire: la polvere comincia subito a consumarsi
+        let late = if self.heat == 0.0 { 1.0 } else { 1.6 };
         (self.age / self.life).clamp(0.0, 1.0).powf(late)
     }
     fn body(&self) -> Body {
@@ -325,7 +320,7 @@ impl Air {
 impl Cloud {
     /// Mette nell'aria una nuvola con un volume. Il seme lo sceglie lei.
     pub fn puff(&mut self, mut p: Puff) {
-        if *STYLE > 0 && p.heat == 0.0 {
+        if p.heat == 0.0 {
             // piena copre tutto: più scura del terreno chiaro, più piccola, e se ne va prima
             let ball = matches!(p.form, Form::Ball { .. });
             p.life *= if ball { 0.55 } else { 0.75 };
@@ -333,7 +328,8 @@ impl Cloud {
             let much = p.tone.truncate().dot(Vec3::splat(0.33));
             p.tone = (p.tone.truncate() * (0.13 / much.max(0.13)).sqrt()).extend(p.tone.w);
         }
-        p.seed = self.r();
+        // l'oro viaggia nel seme: vedi `Body` in `volume.wesl`
+        p.seed = self.r() + if self.gold { 10.0 } else { 0.0 };
         self.air.add(p);
     }
     /// Una palla di fuoco che si fa fumo e sale. `r` è il raggio da aperta.
@@ -345,7 +341,7 @@ impl Cloud {
             quick: 9.0 / r.sqrt(),
             swell: 0.55,
             heat: 1.0,
-            cool: if *STYLE > 0 { 0.46 } else { 0.36 } * r.sqrt(),
+            cool: 0.46 * r.sqrt(),
             ..p
         });
     }
@@ -425,7 +421,7 @@ pub fn show(
         .is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air != flat_air)
         && let Some(mut m) = sheets.get_mut(&paper.0)
     {
-        (m.sun, m.gold, m.air) = (c.to.extend(*STYLE as f32), flat_gold, flat_air);
+        (m.sun, m.gold, m.air) = (c.to.extend(0.0), flat_gold, flat_air);
     }
     if super::prova::tally() {
         // quanto è durato davvero il fotogramma, per misurare quanto pesano
@@ -440,7 +436,7 @@ pub fn show(
     s.gold = gold.extend(0.62 * open * (c.lux / 9000.0).min(1.0));
     s.air = air.extend(0.0);
     s.haze = c.haze.extend(0.0);
-    s.clock = vec4(time.elapsed_secs_wrapped(), *STYLE as f32, 0.0, 0.0);
+    s.clock = vec4(time.elapsed_secs_wrapped(), 0.0, 0.0, 0.0);
 
     let mut seen: Vec<(f32, Body)> = (cloud.air.puffs.iter())
         .filter(|p| p.wait <= 0.0)
