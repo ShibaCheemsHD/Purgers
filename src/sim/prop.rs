@@ -22,20 +22,12 @@ const ARCH: f32 = 0.35;
 const SOUND: f32 = 1.15;
 /// Metri cubi e metri di altezza da cui un pezzo che si stacca resta intero: si sbriciola quando batte, non in aria.
 const WHOLE: (f32, f32) = (1.2, 1.6);
-/// Secondi di scricchiolio prima che una sezione sovraccarica ceda.
-pub const CREAK: f32 = 0.6;
 
 pub struct Prop {
     pub body: Body,
     pub collider: Option<ColliderHandle>,
     #[cfg(test)]
     pub n0: usize,
-    /// Da quanto una sezione è sovraccarica, 0..CREAK.
-    pub strain: f32,
-    /// I cubetti di quella sezione.
-    pub weak: Vec<usize>,
-    /// Da che parte si sta ribaltando.
-    pub lean: Vec3,
     /// Verso dell'ultimo colpo, in piano: da quella parte cade ciò che è alto e stretto.
     pub blow: Vec3,
     /// Verso dove si piega ciò che stava sopra la sezione che ha appena ceduto.
@@ -73,9 +65,6 @@ impl Prop {
             n0,
             body,
             collider: None,
-            strain: 0.0,
-            weak: vec![],
-            lean: Vec3::ZERO,
             blow: Vec3::ZERO,
             tilt: Vec3::ZERO,
             flowing: false,

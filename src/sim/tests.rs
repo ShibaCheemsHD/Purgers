@@ -1855,7 +1855,7 @@ mod turno {
         assert!(w.players[0].hp == 100.0);
         // le strutture reggono da sole
         idle(&mut w, 300);
-        let fallen = w.props.iter().filter(|p| p.strain > 0.0).count();
+        let fallen = w.props.iter().filter(|p| !p.check().crushed.is_empty()).count();
         assert_eq!(fallen, 0);
         let lift = w.shift.as_ref().unwrap().zone.lift;
         // da lontano non si chiama
@@ -5320,6 +5320,34 @@ impl Strip {
         }
         std::fs::write(format!("/tmp/{name}.ppm"), out).unwrap();
     }
+}
+
+/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove in due decimi di secondo, e prende velocità finché batte.
+#[test]
+fn la_torre_non_aspetta() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = flora::Kind::Belfry.grid(0);
+    let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    let from = (g.origin + half).with_y(0.0);
+    let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+    let whole = w.props[i].body.grid.count;
+    let mut bent = vec![];
+    for t in 0..170 {
+        if t % 14 == 0 && t < 70 {
+            let mut out = Out::default();
+            let from = vec3(half.x * (0.7 - 0.175 * (t / 14) as f32), 0.9, half.z + 4.0);
+            let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
+            w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+            w.absorb(&mut out);
+        }
+        w.step(&[idle()]);
+        let big = w.chunks.iter().find(|c| c.body.grid.count * 2 > whole);
+        bent.extend(big.map(|c| (t, (c.body.pose.rotation * Vec3::Y).angle_between(Vec3::Y).to_degrees())));
+    }
+    let when = |deg: f32| bent.iter().find(|b| b.1 > deg).map_or(999, |b| b.0 - 56);
+    println!("dall'ultima carica: parte a {}, 5 gradi a {}, 30 a {}", when(0.2), when(5.0), when(30.0));
+    assert!(when(0.2) <= 12 && when(30.0) <= 90, "la torre aspetta");
 }
 
 /// Da guardare, non da superare: `CHI=torre,casa cargo test --release crolli_da_guardare -- --ignored --nocapture`.

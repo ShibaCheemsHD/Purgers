@@ -1383,6 +1383,7 @@ impl World {
             }
         }
         self.run_crash(knocks, out);
+        self.hasten();
         self.sag(out);
     }
 
@@ -2107,34 +2108,6 @@ impl World {
                     self.ask(w, mid);
                 }
                 hot.push((id, flames));
-            }
-            let prop = &mut self.props[w];
-            if prop.strain > 0.0 {
-                if t % 10 == 0 {
-                    // avviso: polvere e scricchiolii dalla sezione che sta per cedere
-                    let c = &prop.weak;
-                    if let Some(&i) = c.get(t as usize % c.len().max(1)) {
-                        let g = &prop.body.grid;
-                        let at = pose.transform_point(g.center(g.cell_of(i)));
-                        out.ev.push(Ev::Sound(knock(g.cells[i], false), at, 0.5));
-                        out.ev.push(Ev::Dust(at, 3.0));
-                    }
-                }
-                prop.strain += DT;
-                if prop.strain > prop::CREAK {
-                    prop.strain = 0.0;
-                    let crushed = std::mem::take(&mut prop.weak);
-                    prop.tilt = prop.lean;
-                    let g = &mut prop.body.grid;
-                    let mut cells = vec![];
-                    for i in crushed.into_iter().filter(|&i| g.cells[i] != 0).collect::<Vec<_>>() {
-                        cells.push((pose.transform_point(g.center(g.cell_of(i))), g.remove(i)));
-                    }
-                    let at = cells.first().map_or(mid, |c| c.0);
-                    let size = g.size;
-                    out.ev.push(Ev::Voxels { cells, size, dir: Vec3::Y, force: 2.0 });
-                    self.ask(w, at);
-                }
             }
         }
         let (mut spent, mut out_of_fire) = (vec![], vec![]);
