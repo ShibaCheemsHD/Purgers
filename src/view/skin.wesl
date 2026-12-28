@@ -656,7 +656,9 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     // rilievo, così i sassi alti restano fuori
     let low = 0.5 - out.height;
     let pool = smoothstep(0.80, 0.98, why.x) * soft * smoothstep(0.955, 0.985, n.y) * (1.0 - cut);
-    let deep = max(river - 0.52 + low * 0.28, (pool - 0.72 + low * 1.1 + (some - 0.5) * 0.5) * 0.5 * step(0.02, pool));
+    // dove il letto scende ripido l'acqua non sta ferma a specchio: passa in rivoli fra i sassi
+    let level = smoothstep(0.93, 0.985, n.y);
+    let deep = max(river - mix(1.02, 0.52, level) + low * mix(1.3, 0.28, level), (pool - 0.72 + low * 1.1 + (some - 0.5) * 0.5) * 0.5 * step(0.02, pool));
     out.water = smoothstep(0.0, 0.05, deep);
     // la terra bagnata è scura e lucida, e il rilievo si chiude
     let wet = max(smoothstep(0.45, 0.92, why.x) * (1.0 - 0.7 * smoothstep(0.3, 0.9, all[LUSH])) * soft, smoothstep(0.05, 0.45, river));
@@ -1357,7 +1359,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 @if(!SEMPLICE) {
                     if (lights.n_directional_lights > 0u) {
                         let hot = pow(max(dot(back, lights.directional_lights[0].direction_to_light.xyz), 0.0), 220.0);
-                        c += hue * hot * 1.6 * ground.water * min(steps, 1.0);
+                        c += hue * hot * 0.8 * ground.water * min(steps, 1.0);
                     }
                 }
             }
