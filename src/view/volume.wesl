@@ -57,6 +57,7 @@ const INK: f32 = 4096.0;
 const SKY: f32 = 802.0;
 fn deep(a: f32) -> f32 {
     if (a > INK) { return a - INK - 2.0; }
+    if (a < -1.0) { return -a - 2.0; }
     return select(a - 2.0, 800.0, a <= 1.001 || a > SKY + 1.0);
 }
 fn ray_of(uv: vec2<f32>) -> vec3<f32> {
@@ -341,8 +342,9 @@ fn lay(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn mark(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let d = textureLoad(half_deep, vec2<i32>(in.position.xy), 0);
-    if (d.y < 0.55) { discard; }
-    return vec4<f32>(0.0, 0.0, 0.0, d.x);
+    if (d.y < 0.70) { discard; }
+    // Negativa: così finish.wesl sa che è fumo e non ci cerca angoli in ombra né contorni a quadretti
+    return vec4<f32>(0.0, 0.0, 0.0, -d.x);
 }
 
 // L'aria che si piega: l'onda d'urto è una lente che si allarga, sopra il fuoco l'aria trema.

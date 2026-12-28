@@ -317,7 +317,12 @@ impl Material for Sheet {
 
 #[derive(Component)]
 pub struct Paper;
-pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut sheets: ResMut<Assets<Sheet>>, billow: Res<super::volume::Billow>) {
+pub fn setup(
+    mut cmd: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut sheets: ResMut<Assets<Sheet>>,
+    billow: Res<super::volume::Billow>,
+) {
     let mesh = meshes.add(sheet(&[], Vec3::ZERO));
     let look = sheets.add(Sheet { ink: vec4(0.010, 0.007, 0.010, 1.0), billow: billow.0.clone(), ..default() });
     cmd.spawn((

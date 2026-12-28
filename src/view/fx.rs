@@ -248,7 +248,7 @@ impl Spray<'_, '_, '_> {
         // con l'aria già piena se ne aggiunge meno: il lampo e le scintille restano, il fumo si divide
         let room = 1.0 - self.c.air.full();
         let earth = dust();
-        self.burn(at + Vec3::Y * 0.7 * k, 2_600_000.0 * k, 0.95 * k.sqrt(), 2.2 * k);
+        self.burn(at + Vec3::Y * 0.7 * k, 5_200_000.0 * k, 1.15 * k.sqrt(), 2.2 * k);
         self.c.star(at, 2.3 * k, 0.05, muzzle_hue());
         self.c.glow(at, 5.5 * k, 0.16, vec4(3.4, 1.9, 0.8, 1.0));
         let soot = vec4(0.215, 0.180, 0.155, 1.1);
@@ -278,7 +278,13 @@ impl Spray<'_, '_, '_> {
         }
         if low {
             if room > 0.25 {
-                self.c.eject(foot, 18.5 * k.sqrt(), 0.40, 1.6 * k.sqrt(), (earth * vec4(0.55, 0.46, 0.38, 1.0)).with_w(1.6));
+                self.c.eject(
+                    foot,
+                    18.5 * k.sqrt(),
+                    0.40,
+                    1.6 * k.sqrt(),
+                    (earth * vec4(0.55, 0.46, 0.38, 1.0)).with_w(1.6),
+                );
                 // il gambo che lega la palla a terra
                 let stem = (earth * vec4(0.80, 0.74, 0.68, 1.0)).with_w(1.3);
                 self.c.plume(foot, (1.5 * k, 2.3 * k), 6.0 * k, 4.6 * k.sqrt(), stem, 0.0);
@@ -551,7 +557,13 @@ pub fn spawn(
             Ev::Thud(p, v) => {
                 let k = (*v * 0.12).clamp(0.4, 1.6);
                 if *v > 5.5 {
-                    spray.c.surge(view.sim.soil.on(*p), 1.6 + 2.6 * k, 0.45 + 0.35 * k, 1.1 + 0.5 * k, dust().with_w(0.7));
+                    spray.c.surge(
+                        view.sim.soil.on(*p),
+                        1.6 + 2.6 * k,
+                        0.45 + 0.35 * k,
+                        1.1 + 0.5 * k,
+                        dust().with_w(0.7),
+                    );
                 }
                 spray.skirt(*p, 6 + (6.0 * k) as usize, 2.6 + 3.0 * k, 0.45 + 0.35 * k, dust());
                 if *v > 6.0 {
@@ -737,7 +749,8 @@ pub fn spawn(
                 let side = dir.cross(Vec3::Y);
                 for k in 0..6 {
                     let s = if k % 2 == 0 { 1.0 } else { -1.0 };
-                    let v = side * s * (6.0 + 6.0 * spray.r()) + *dir * 6.0 * spray.r() + Vec3::Y * (0.3 + 2.0 * spray.r());
+                    let v =
+                        side * s * (6.0 + 6.0 * spray.r()) + *dir * 6.0 * spray.r() + Vec3::Y * (0.3 + 2.0 * spray.r());
                     let (size, life) = (0.5 + 0.4 * spray.r(), 0.45 + 0.4 * spray.r());
                     spray.c.smoke(*at + side * s * 1.3, v, size, life, powder(*m) * vec4(1.0, 1.0, 1.0, 0.7));
                 }

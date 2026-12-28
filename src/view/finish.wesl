@@ -136,6 +136,8 @@ struct Chunk {
 // La distanza scritta nell'alfa, anche sotto il tratto. Un punto a metà tra tratto e sfondo non dice niente: conta lontanissimo.
 fn deep(a: f32) -> f32 {
     if (a > INK) { return a - INK - 2.0; }
+    // il fumo di volume.wesl la scrive negativa
+    if (a < -1.0) { return -a - 2.0; }
     return select(a - 2.0, 9999.0, a <= 1.001 || a > SKY + 1.0);
 }
 // La distanza della cosa più vicina in un quadretto. Un bordo vicino contro lo sfondo è cosa vicina: si guarda anche
@@ -178,8 +180,11 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
         let part = clamp((s.a - SKY) / (INK - SKY), 0.0, 1.0);
         let d = deep(s.a);
-        front = min(front, d);
-        back = max(back, d);
+        // il bordo di una nuvola non è una sagoma
+        if (s.a > -1.0) {
+            front = min(front, d);
+            back = max(back, d);
+        }
         ink += part;
         if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
         far_of[j] = d;
@@ -283,6 +288,7 @@ fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0,
 fn still(px: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715)))); }
 // Angoli e piedi delle cose: quanto il punto sta in fondo rispetto a coppie di punti opposti. 1/distanza è dritta lungo un
 // piano, quindi un muro o una strada visti di striscio non si sporcano.
+fn solid(a: f32) -> f32 { return select(deep(a), 9999.0, a < -1.0); }
 fn nook(uv: vec2<f32>, d: f32) -> f32 {
     let size = vec2<f32>(textureDimensions(img));
     let one = 1.0 / d;
@@ -292,8 +298,8 @@ fn nook(uv: vec2<f32>, d: f32) -> f32 {
         let px = clamp(wide / d * size.y * 0.75, 1.5, size.y * 0.09);
         let t = f32(k) * 0.5236 + 0.26;
         let o = vec2<f32>(cos(t), sin(t)) * px / size;
-        let a = deep(textureSampleLevel(img, smp, uv + o, 0.0).a);
-        let b = deep(textureSampleLevel(img, smp, uv - o, 0.0).a);
+        let a = solid(textureSampleLevel(img, smp, uv + o, 0.0).a);
+        let b = solid(textureSampleLevel(img, smp, uv - o, 0.0).a);
         // chi sta molto più avanti è un'altra cosa, e non fa ombra qui
         let ka = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(a - d));
         let kb = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(b - d));
@@ -327,10 +333,11 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
     var c = c0;
     let ray = ray_of(uv);
     let sky = d > 700.0;
+    let smoke = textureSampleLevel(img, smp, uv, 0.0).a < -1.0;
     let at = fin.eye.xyz + ray * d;
     let air = 1.0 - exp(-pow(veiled(d) * 0.020, 2.0));
     if (!sky) {
-        if (fin.art.w > 0.0 && d < 70.0) {
+        if (fin.art.w > 0.0 && d < 70.0 && !smoke) {
             let dark = nook(uv, d) * (1.0 - smoothstep(40.0, 70.0, d)) * fin.art.w;
             // ciò che brucia di luce sua non ha ombre
             c *= mix(vec3<f32>(1.0), vec3<f32>(0.30, 0.31, 0.38), dark * (1.0 - smoothstep(0.7, 1.5, lum(c))));
@@ -403,7 +410,7 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
     if (fin.art.y > 0.0) {
         // guardando in giù dall'alto non c'è polvere fra l'occhio e la terra
         let glow = shafts(uv, px) * fin.art.y * smoothstep(-0.30, -0.04, ray.y);
-        c += fin.gold.rgb * vec3<f32>(1.0, 0.82, 0.55) * glow * 0.55 * select(mix(0.12, 1.0, smoothstep(4.0, 60.0, d)), 0.0, sky);
+        c += fin.gold.rgb * vec3<f32>(1.0, 0.82, 0.55) * glow * 0.55 * select(mix(0.12, 1.0, smoothstep(4.0, 60.0, d)), 0.0, sky || smoke);
     }
     return c;
 }

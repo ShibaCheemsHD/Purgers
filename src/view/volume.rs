@@ -12,7 +12,9 @@ use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d
 use bevy::core_pipeline::{Core3dSystems, FullscreenShader, schedule::Core3d};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin};
+use bevy::render::extract_component::{
+    ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin,
+};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_3d, uniform_buffer};
@@ -106,7 +108,22 @@ pub struct Puff {
 }
 impl Puff {
     pub fn new(form: Form, at: Vec3, size: (f32, f32), life: f32, tone: Vec4) -> Puff {
-        Puff { form, at, vel: Vec3::ZERO, size, quick: 5.0, swell: 0.0, life, tone, heat: 0.0, cool: 0.4, shade: 0.7, wait: 0.0, age: 0.0, seed: 0.0 }
+        Puff {
+            form,
+            at,
+            vel: Vec3::ZERO,
+            size,
+            quick: 5.0,
+            swell: 0.0,
+            life,
+            tone,
+            heat: 0.0,
+            cool: 0.4,
+            shade: 0.7,
+            wait: 0.0,
+            age: 0.0,
+            seed: 0.0,
+        }
     }
     fn radius(&self) -> f32 {
         let open = self.size.0 + (self.size.1 - self.size.0) * (1.0 - (-self.quick * self.age).exp());
@@ -144,14 +161,28 @@ impl Puff {
                 let grow = 0.45 + 0.55 * (r / self.size.1);
                 let (w, h) = (wide * grow, high * grow);
                 let out = r + w;
-                made(self.at + Vec3::Y * h * 0.45, vec3(out, h * 0.75, out), 1.0, 0.0, 5.0 / w.min(h * 2.0), vec3(w, h, 0.0))
+                made(
+                    self.at + Vec3::Y * h * 0.45,
+                    vec3(out, h * 0.75, out),
+                    1.0,
+                    0.0,
+                    5.0 / w.min(h * 2.0),
+                    vec3(w, h, 0.0),
+                )
             }
             Form::Column { tall, lean, rise } => {
                 let h = tall * (1.0 - (-self.quick * self.age * 0.5).exp()).max(0.05);
                 let bend = lean * (h / tall);
                 let wide = self.size.1 * 1.25;
                 let half = vec3(wide + bend.x.abs() * 0.5, h * 0.5, wide + bend.z.abs() * 0.5);
-                made((self.at + bend.with_y(0.0) * 0.5).with_y(self.at.y + h * 0.5), half, 2.0, rise, 4.5 / self.size.1, vec3(bend.x, self.size.1, bend.z))
+                made(
+                    (self.at + bend.with_y(0.0) * 0.5).with_y(self.at.y + h * 0.5),
+                    half,
+                    2.0,
+                    rise,
+                    4.5 / self.size.1,
+                    vec3(bend.x, self.size.1, bend.z),
+                )
             }
             Form::Jet { speed, tight } => {
                 let run = (1.0 - (-1.1 * self.age).exp()) / 1.1;
@@ -160,7 +191,14 @@ impl Puff {
                 // sotto terra non serve
                 let top = far - 4.4 * self.age * self.age * 0.6;
                 let half = vec3(wide, top.max(0.4) * 0.5 + 0.2, wide);
-                let mut b = made(self.at + Vec3::Y * (half.y - 0.2), half, 3.0, 0.0, 3.2 / (0.5 + wide * 0.5), vec3(speed, tight, 0.0));
+                let mut b = made(
+                    self.at + Vec3::Y * (half.y - 0.2),
+                    half,
+                    3.0,
+                    0.0,
+                    3.2 / (0.5 + wide * 0.5),
+                    vec3(speed, tight, 0.0),
+                );
                 b.at.w = wide * 0.6;
                 b
             }
@@ -198,7 +236,8 @@ impl Air {
             return;
         }
         if self.puffs.len() >= ALIVE
-            && let Some(k) = (0..self.puffs.len()).max_by(|a, b| self.puffs[*a].worn().total_cmp(&self.puffs[*b].worn()))
+            && let Some(k) =
+                (0..self.puffs.len()).max_by(|a, b| self.puffs[*a].worn().total_cmp(&self.puffs[*b].worn()))
         {
             self.puffs.swap_remove(k);
         }
@@ -338,7 +377,8 @@ pub fn show(
     sky: Res<Skies>,
     look: Res<Look>,
     opts: Res<Opts>,
-    (time, real): (Res<Time>, Res<Time<Real>>),
+    time: Res<Time>,
+    mut last: Local<Option<std::time::Instant>>,
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
     paper: Single<&MeshMaterial3d<Sheet>, With<Paper>>,
     mut sheets: ResMut<Assets<Sheet>>,
@@ -346,7 +386,9 @@ pub fn show(
     let (mut s, f) = cam.into_inner();
     let eye = look.view().translation;
     let ahead = *look.view().forward();
+    let grade = opts.detail();
     s.many = Vec4::ZERO;
+    s.sun.w = [0.0, 1.0, 2.0][grade];
     let c = sky.day.cast();
     let open = if sky.out { 1.0 - 0.85 * sky.under() } else { 0.0 };
     // la stessa esposizione delle superfici: lux * 1/998 / pi
@@ -354,19 +396,21 @@ pub fn show(
     let air = if sky.out { c.air * c.lift * 0.00095 } else { Vec3::splat(0.9) };
     // i foglietti hanno colori scelti a occhio, più chiari di quelli veri: a loro ne va meno
     let (flat_gold, flat_air) = ((gold * 0.46).extend(0.0), (air * 0.42).extend(0.0));
-    if sheets.get(&paper.0).is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air != flat_air)
+    if sheets
+        .get(&paper.0)
+        .is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air != flat_air)
         && let Some(mut m) = sheets.get_mut(&paper.0)
     {
         (m.sun, m.gold, m.air) = (c.to.extend(0.0), flat_gold, flat_air);
     }
     if super::prova::tally() {
         // quanto è durato davvero il fotogramma, per misurare quanto pesano
-        eprintln!("volumi {} in {:.0} ms", cloud.air.puffs.len(), real.delta_secs() * 1e3);
+        let took = last.replace(std::time::Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1e3);
+        eprintln!("volumi {} in {took:.0} ms", cloud.air.puffs.len());
     }
     if !cloud.air.busy() && cloud.air.shocks.is_empty() {
         return;
     }
-    let grade = opts.detail();
     (s.eye, s.clip_from_world, s.world_from_clip) = (f.eye, f.clip_from_world, f.world_from_clip);
     s.sun = c.to.extend([0.0, 1.0, 2.0][grade]);
     s.gold = gold.extend(0.62 * open * (c.lux / 9000.0).min(1.0));
@@ -386,7 +430,7 @@ pub fn show(
         .collect();
     // se sono troppe restano quelle che occupano più schermo
     seen.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    seen.truncate(SHOWN);
+    seen.truncate([10, 18, SHOWN][grade]);
     let n = seen.len();
     for (to, (_, b)) in s.bodies.iter_mut().zip(seen) {
         *to = b;
@@ -396,7 +440,10 @@ pub fn show(
         .map(|(l, t)| {
             let c = l.color.to_linear();
             let k = l.intensity * 3.2e-6;
-            let lamp = Lamp { at: t.translation.extend(l.range), color: (vec3(c.red, c.green, c.blue) * k).min(Vec3::splat(60.0)).extend(0.0) };
+            let lamp = Lamp {
+                at: t.translation.extend(l.range),
+                color: (vec3(c.red, c.green, c.blue) * k).min(Vec3::splat(60.0)).extend(0.0),
+            };
             (l.intensity / (20.0 + t.translation.distance_squared(eye)), lamp)
         })
         .collect();
@@ -414,10 +461,18 @@ pub fn show(
             Wave { at: w.at.extend(w.size), how: vec4(0.0, 0.030 * (1.0 - k) * (k * 8.0).min(1.0), 1.0, 0.0) }
         } else {
             let r = w.size * (1.0 - (1.0 - k).powi(2)).max(0.02);
-            Wave { at: w.at.extend(r), how: vec4(0.10 * w.size * (0.4 + k), 0.030 * w.force * (1.0 - k).powf(1.3) / far, 0.0, 0.30 * w.force.min(1.0) * (1.0 - k).powi(2)) }
+            Wave {
+                at: w.at.extend(r),
+                how: vec4(
+                    0.10 * w.size * (0.4 + k),
+                    0.030 * w.force * (1.0 - k).powf(1.3) / far,
+                    0.0,
+                    0.30 * w.force.min(1.0) * (1.0 - k).powi(2),
+                ),
+            }
         };
     }
-    s.many = vec4(n as f32, many as f32, (shocks.len() - from) as f32, [13.0, 20.0, 28.0][grade]);
+    s.many = vec4(n as f32, many as f32, (shocks.len() - from) as f32, [12.0, 20.0, 28.0][grade]);
 }
 
 // ------------------------------------------------------------------ la trama
@@ -429,7 +484,10 @@ pub struct Billow(pub Handle<Image>);
 
 const SIDE: usize = 64;
 fn chance(x: i32, y: i32, z: i32, s: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263) ^ (z as u32).wrapping_mul(2147483647) ^ s.wrapping_mul(974634777);
+    let mut h = (x as u32).wrapping_mul(374761393)
+        ^ (y as u32).wrapping_mul(668265263)
+        ^ (z as u32).wrapping_mul(2147483647)
+        ^ s.wrapping_mul(974634777);
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     h = (h ^ (h >> 16)).wrapping_mul(2654435769);
     ((h ^ (h >> 15)) >> 8) as f32 / (1 << 24) as f32
@@ -491,9 +549,17 @@ fn weave_billow() -> Image {
         v.sort_unstable_by(f32::total_cmp);
         (v[v.len() / 100], v[v.len() - 1 - v.len() / 100])
     });
-    let data = all.iter().flat_map(|x| std::array::from_fn::<u8, 4, _>(|c| ((x[c] - span[c].0) / (span[c].1 - span[c].0) * 255.0).clamp(0.0, 255.0) as u8)).collect();
+    let data = all
+        .iter()
+        .flat_map(|x| {
+            std::array::from_fn::<u8, 4, _>(|c| {
+                ((x[c] - span[c].0) / (span[c].1 - span[c].0) * 255.0).clamp(0.0, 255.0) as u8
+            })
+        })
+        .collect();
     let size = Extent3d { width: SIDE as u32, height: SIDE as u32, depth_or_array_layers: SIDE as u32 };
-    let mut image = Image::new(size, TextureDimension::D3, data, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
+    let mut image =
+        Image::new(size, TextureDimension::D3, data, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     let turn = ImageAddressMode::Repeat;
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: turn,
@@ -538,15 +604,27 @@ struct Fresh {
 pub fn plugin(app: &mut App) {
     let billow = app.world_mut().resource_mut::<Assets<Image>>().add(weave_billow());
     app.insert_resource(Billow(billow));
-    app.add_plugins((ExtractResourcePlugin::<Billow>::default(), ExtractComponentPlugin::<Smog>::default(), UniformComponentPlugin::<Smog>::default()));
+    app.add_plugins((
+        ExtractResourcePlugin::<Billow>::default(),
+        ExtractComponentPlugin::<Smog>::default(),
+        UniformComponentPlugin::<Smog>::default(),
+    ));
     let Some(app) = app.get_sub_app_mut(RenderApp) else { return };
     app.add_systems(RenderStartup, setup)
         .add_systems(Render, prepare.in_set(RenderSystems::Prepare))
-        .add_systems(Core3d, draw.in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d))
+        .add_systems(
+            Core3d,
+            draw.in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d),
+        )
         .add_systems(Core3d, bend.in_set(Core3dSystems::EarlyPostProcess));
 }
 
-fn pipe(pass: (&BindGroupLayoutDescriptor, &FullscreenShader, &Handle<Shader>), entry: &'static str, targets: Vec<ColorTargetState>, samples: u32) -> RenderPipelineDescriptor {
+fn pipe(
+    pass: (&BindGroupLayoutDescriptor, &FullscreenShader, &Handle<Shader>),
+    entry: &'static str,
+    targets: Vec<ColorTargetState>,
+    samples: u32,
+) -> RenderPipelineDescriptor {
     RenderPipelineDescriptor {
         label: Some(entry.into()),
         layout: vec![pass.0.clone()],
@@ -565,7 +643,13 @@ fn plain(format: TextureFormat) -> ColorTargetState {
     ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL }
 }
 
-fn setup(mut cmd: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>, full: Res<FullscreenShader>, cache: Res<PipelineCache>) {
+fn setup(
+    mut cmd: Commands,
+    device: Res<RenderDevice>,
+    assets: Res<AssetServer>,
+    full: Res<FullscreenShader>,
+    cache: Res<PipelineCache>,
+) {
     let sharp = || texture_2d(TextureSampleType::Float { filterable: false });
     let layout = BindGroupLayoutDescriptor::new(
         "volume",
@@ -586,7 +670,11 @@ fn setup(mut cmd: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>,
     let kit = (&layout, &*full, &shader);
     let march = cache.queue_render_pipeline(pipe(kit, "march", vec![plain(SOFT), plain(DEEP)], 1));
     let join = cache.queue_render_pipeline(pipe(kit, "join", vec![plain(SOFT), plain(SEEN)], 1));
-    let sampler = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..default() });
+    let sampler = device.create_sampler(&SamplerDescriptor {
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        ..default()
+    });
     cmd.insert_resource(Pass { march, join, sampler, full: full.clone(), layout, shader });
 }
 
@@ -599,9 +687,7 @@ fn prepare(
     views: Query<(Entity, &Smog, &ViewTarget, &Msaa, Option<&Fresh>)>,
 ) {
     for (e, smog, target, msaa, old) in &views {
-        if smog.many.x + smog.many.z < 0.5 {
-            continue;
-        }
+        // pronti da subito anche senza fumo: il primo scoppio non deve aspettare che la scheda si prepari
         let full = target.main_texture().size();
         let (size, format, samples) = (uvec2(full.width, full.height), target.main_texture_format(), msaa.samples());
         // il dettaglio più basso guarda un punto su nove invece che uno su quattro
@@ -623,7 +709,11 @@ fn prepare(
             t.create_view(&default())
         };
         let kit = (&pass.layout, &pass.full, &pass.shader);
-        let over = ColorTargetState { format, blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: ColorWrites::COLOR };
+        let over = ColorTargetState {
+            format,
+            blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: ColorWrites::COLOR,
+        };
         let deep = ColorTargetState { format, blend: None, write_mask: ColorWrites::ALPHA };
         cmd.entity(e).insert(Fresh {
             size,
@@ -649,7 +739,12 @@ fn tie(kit: &Kit, img: &TextureView, sheets: &[TextureView; 2]) -> BindGroup {
         &BindGroupEntries::sequential((img, &pass.sampler, data.clone(), *billow, *tile, &sheets[0], &sheets[1])),
     )
 }
-fn paint(ctx: &mut RenderContext, onto: &[Option<RenderPassColorAttachment>], jobs: &[(&RenderPipeline, &BindGroup)], at: u32) {
+fn paint(
+    ctx: &mut RenderContext,
+    onto: &[Option<RenderPassColorAttachment>],
+    jobs: &[(&RenderPipeline, &BindGroup)],
+    at: u32,
+) {
     let mut p = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("volume"),
         color_attachments: onto,
@@ -684,7 +779,9 @@ fn draw(
         return;
     }
     let get = |id| cache.get_render_pipeline(id);
-    let (Some(march), Some(join), Some(lay), Some(mark)) = (get(pass.march), get(pass.join), get(fresh.lay), get(fresh.mark)) else {
+    let (Some(march), Some(join), Some(lay), Some(mark)) =
+        (get(pass.march), get(pass.join), get(fresh.lay), get(fresh.mark))
+    else {
         return;
     };
     let (Some(data), Some(tile)) = (data.uniforms().binding(), images.get(&billow.0)) else { return };
@@ -727,7 +824,9 @@ fn la_trama_del_fumo_si_ripete_senza_salti() {
     let data = image.data.unwrap();
     let at = |x: usize, y: usize, z: usize| data[(z * SIDE * SIDE + y * SIDE + x) * 4] as i32;
     // fra l'ultima fetta e la prima lo scarto è quello di due fette vicine qualunque
-    let gap = |a: usize, b: usize| (0..SIDE * SIDE).map(|i| (at(a, i % SIDE, i / SIDE) - at(b, i % SIDE, i / SIDE)).abs()).sum::<i32>();
+    let gap = |a: usize, b: usize| {
+        (0..SIDE * SIDE).map(|i| (at(a, i % SIDE, i / SIDE) - at(b, i % SIDE, i / SIDE)).abs()).sum::<i32>()
+    };
     assert!(gap(SIDE - 1, 0) < gap(30, 31) * 2, "{} {}", gap(SIDE - 1, 0), gap(30, 31));
 }
 #[test]
