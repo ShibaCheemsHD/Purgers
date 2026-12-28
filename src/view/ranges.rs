@@ -21,7 +21,7 @@ const NEAR: f32 = 760.0;
 const FAR: f32 = 5300.0;
 /// Spicchi: si disegnano solo quelli che si guardano.
 const SLICES: usize = 16;
-const ROUND: usize = 1536;
+const ROUND: usize = 1280;
 const DEEP: usize = 176;
 /// La pianta su cui scorre l'acqua: caselle per lato, e quanti metri è larga una.
 const PLAN: usize = 1024;
