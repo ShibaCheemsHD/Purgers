@@ -25,7 +25,7 @@ const BLAZING: Vec4 = vec4(1.25, 0.15, 0.015, 1.0);
 /// L'acido quando schizza: più acceso di quello che resta a terra.
 const BILE: Vec4 = vec4(0.36, 0.92, 0.05, 1.0);
 /// Lo stesso quando scoppia: verde acceso, un poco più freddo dell'erba e del cielo o ci si perde dentro.
-const TOXIN: Vec4 = vec4(0.62, 1.70, 0.03, 1.0);
+const TOXIN: Vec4 = vec4(0.92, 1.70, 0.02, 1.0);
 /// Il rosso degli occhi e degli schianti dei Corvi.
 const OMEN: Vec4 = vec4(4.6, 0.34, 0.12, 1.0);
 
@@ -163,7 +163,7 @@ impl Canvas<'_> {
                         self.cloud.soot(on(u - 0.12), v * 0.1, size * 1.3, life, SOOT, 0.9);
                     }
                 }
-                Chunk::Acid => self.strip(Kind::Drop, on(u - 0.10) - go * size, p + go * size, size, BILE, 0.0, 0.0),
+                Chunk::Acid => self.strip(Kind::Drop, on(u - 0.10) - go * size, p + go * size, size * 0.8, TOXIN, 0.0, 0.0),
                 Chunk::Rock => {
                     let turn = Quat::from_euler(EulerRot::XYZ, u * 9.0 * h(5) + h(6) * 6.0, u * 7.0, h(7) * 6.0);
                     self.inked(Shape::Gem, Paint::Stone, p, turn, vec3(1.0, 0.75, 1.25) * size, 0.018);
