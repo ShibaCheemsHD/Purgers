@@ -407,10 +407,11 @@ impl Farm<'_> {
         let turn = -run;
         // ogni cascina è diversa anche dalle altre della stessa zona
         let farm = super::home::farm(self.whole, out.items.len() as u32);
+        let barn = self.whole.wrapping_mul(31) ^ out.items.len() as u32;
         out.roads.push(Road { line: vec![at(-13.0, 0.0), at(13.0, 0.0)], wide: 17.0, skin: mat::TRACK });
         let mut put = |x, z, turn, kind| out.items.push(Item { at: at(x, z), turn, kind });
         put(0.0, -13.0, turn, farm);
-        put(-13.5, 6.0, turn + PI * 0.5, Kind::Barn);
+        put(-13.5, 6.0, turn + PI * 0.5, Kind::Barn(barn));
         put(9.0, 3.5, 0.3, Kind::Well);
         for k in 0..6 {
             put(11.0 + (k % 3) as f32 * 1.9, 11.0 + (k / 3) as f32 * 1.9, turn + 0.1 * k as f32, Kind::Bale);
@@ -642,8 +643,11 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &m
     let gate = ray(rays[1], 34.0);
     let u = Vec2::from_angle(gate);
     let face = |d: Vec2| (-d.x).atan2(-d.y);
-    put(c + u * 34.0, face(u), Kind::Church);
-    put(c + u * 27.0 + u.perp() * 11.5, face(u), Kind::Belfry);
+    let church = Kind::Church(seed);
+    let long = church.plot().1;
+    // la facciata resta sempre allo stesso posto, sulla piazza
+    put(c + u * (22.0 + long * 0.5), face(u), church);
+    put(c + u * 27.0 + u.perp() * 11.5, face(u), Kind::Belfry(seed));
     put(c, 0.4, Kind::Fountain);
     for k in 0..7 {
         let a = gate + PI + (k as f32 - 3.0) * 0.42;

@@ -261,7 +261,11 @@ fn make((kind, s): (Kind, u32), less: usize) -> Vec<(Mesh, f32)> {
     match kind.home() {
         Some(d) => super::house::build(d, less),
         None => match super::works::name(kind) {
-            Some(n) => vec![(super::works::make(n, s, less), 0.0)],
+            Some(n) => {
+                // chiese e fienili portano nel nome quale sono
+                let s = if let Kind::Church(n) | Kind::Belfry(n) | Kind::Barn(n) = kind { n } else { s };
+                vec![(super::works::make(n, s, less), 0.0)]
+            }
             None => vec![(super::trees::tree(kind, s, less), 0.0)],
         },
     }
@@ -680,6 +684,35 @@ mod tests {
             println!("VESTE {kind:?}: intera {whole} in {first:?}, rotta {} in {every:?}, un blocco {:?}", size(&hurt), t.elapsed());
             assert!(size(&hurt) > whole / 2);
         }
+    }
+
+    /// Quanto costa una casa nuova, passo per passo, su un processore solo.
+    #[test]
+    #[ignore = "solo misura"]
+    fn costo_di_una_casa() {
+        use crate::sim::home;
+        let mut sum = [0.0f32; 4];
+        let n = 8;
+        for k in 0..n {
+            let kind = if k < 7 { home::house(991, k) } else { home::farm(991, k) };
+            let mut t = std::time::Instant::now();
+            let mut lap = |i: usize| {
+                sum[i] += t.elapsed().as_secs_f32();
+                t = std::time::Instant::now();
+            };
+            let raw = kind.home().unwrap().grid();
+            lap(0);
+            let g = kind.grid(0);
+            lap(1);
+            let d = dress(&g, suited(&g).unwrap());
+            lap(2);
+            let v = wear(&g, suited(&g).unwrap(), None);
+            lap(3);
+            let bytes = |m: &Mesh| m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, |b| b.len());
+            let mb: Vec<f32> = v.iter().flat_map(|x| x.1.iter().chain(x.2.iter().flatten())).map(|m| bytes(m) as f32 / 1e6).collect();
+            println!("CASA {kind:?}: {} cubetti, {} caselle, {}k triangoli, MB {mb:.1?}", raw.count, raw.cells.len(), d.levels[0].0.idx.len() / 1000);
+        }
+        println!("COSTO medio: forma {:.2} s, forma e tenuta {:.2} s, veste {:.2} s, maglie {:.2} s", sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32, sum[3] / n as f32);
     }
 
     /// Il rovescio di una superficie si vede nero: fuori da una casa, a nessuna distanza deve capitare spesso.

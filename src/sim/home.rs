@@ -27,19 +27,19 @@ pub const BALCONY: f32 = 0.95;
 pub const PARAPET: f32 = 0.95;
 
 /// Un dado che dà sempre gli stessi numeri allo stesso seme.
-struct Luck(u32, i32);
+pub(super) struct Luck(pub u32, pub i32);
 impl Luck {
-    fn f(&mut self) -> f32 {
+    pub fn f(&mut self) -> f32 {
         self.1 += 1;
         hash3(IVec3::new(self.1, 41, 7), self.0)
     }
-    fn on(&mut self, a: f32, b: f32) -> f32 {
+    pub fn on(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.f()
     }
-    fn yes(&mut self, p: f32) -> bool {
+    pub fn yes(&mut self, p: f32) -> bool {
         self.f() < p
     }
-    fn of<T: Copy>(&mut self, v: &[T]) -> T {
+    pub fn of<T: Copy>(&mut self, v: &[T]) -> T {
         v[((self.f() * v.len() as f32) as usize).min(v.len() - 1)]
     }
     /// Una misura a passi di un cubetto: i muri cadono sempre allo stesso modo nella griglia.
@@ -842,7 +842,8 @@ impl Design {
         let side = if (p.x.abs() - hx) > (p.z.abs() - hz) { if p.x > 0.0 { 1 } else { 3 } } else if p.z > 0.0 { 0 } else { 2 };
         let q = w.onto(side, p);
         let mut frame = false;
-        for h in self.holes.iter().filter(|h| (h.wing, h.side) == (k, side)) {
+        let near = q.z > -1.2 && q.z < 0.8 && p.y < slope + 0.6;
+        for h in self.holes.iter().filter(|h| near && (h.wing, h.side) == (k, side) && (q.x - h.at.center().x).abs() < h.at.half_size().x * 2.2 + 0.8) {
             let gap = h.gap(q.truncate());
             o.1 = both(o.1, -both(gap, -THICK - 0.35 - q.z));
             frame |= matches!(h.cut, Cut::Door | Cut::Gate | Cut::Loggia) && gap < 0.35;
@@ -871,8 +872,9 @@ impl Design {
             }
         }
         // solai di legno sulle travi
-        for l in 1..=w.floors {
-            let y = l as f32 * STOREY - 0.05;
+        // basta il solaio più vicino
+        {
+            let y = ((p.y + 0.15) / STOREY).round().clamp(1.0, w.floors as f32) * STOREY - 0.05;
             let beam = both(((p.x + 40.0) % 1.3 - 0.65).abs() - 0.12, (p.y - y + 0.2).abs() - 0.14);
             let slab = both(beam.min((p.y - y).abs() - 0.10), inner - 0.12);
             // la botola della scala
@@ -897,6 +899,9 @@ impl Design {
         }
         // coppi a file su tavole, che sporgono
         let run = p.y - slope;
+        if run.abs() > 2.0 {
+            return (o, (mat::TILE, run.abs() * 0.88 - 0.6));
+        }
         let eave = w.over();
         let over = both(p.x.abs() - hx - eave.x, p.z.abs() - hz - eave.y);
         let tile = 0.05 * (p.x * TAU / 0.45).cos() + 0.03 * ((p.z.abs() * 2.2).fract() - 0.5);
@@ -918,7 +923,7 @@ impl Design {
         // a passi interi: la griglia cade sempre uguale rispetto ai muri
         let x = ((half.x + 0.5 + out * 0.6) / 0.2).ceil() * 0.2;
         let z = ((half.y + 0.6 + out * 0.6) / 0.2).ceil() * 0.2;
-        Grid::sculpt(vec3(-x, -1.0, -z), vec3(x, high, z), 0.20, |p| {
+        Grid::sculpt_quick(vec3(-x, -1.0, -z), vec3(x, high, z), 0.20, |p| {
             let (m, d) = self.form(p);
             (if d < 0.0 { m } else { mat::AIR }, d)
         })

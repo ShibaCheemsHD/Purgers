@@ -2414,7 +2414,7 @@ fn si_entra_dalle_porte() {
         })
     };
     let homes = (0..6).map(|n| home::house(3, n)).chain((0..3).map(|n| home::farm(3, n)));
-    let all = homes.chain([Church, Belfry]).map(|k| (format!("{k:?}"), k.grid(0), door(k).map_or((0.0, k.plot().1), |p| (p.x, p.z * 2.0))));
+    let all = homes.chain((0..4).flat_map(|n| [Church(n), Belfry(n)])).map(|k| (format!("{k:?}"), k.grid(0), door(k).map_or((0.0, k.plot().1), |p| (p.x, p.z * 2.0))));
     for (name, g, (x, deep)) in all.chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
         let mut w = World::new(1);
         w.clear();
@@ -4458,8 +4458,8 @@ fn tempi_zona() {
 #[test]
 fn piante_e_case_reggono() {
     use flora::Kind::*;
-    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Barn, Church, Belfry];
-    let kinds: Vec<_> = kinds.into_iter().chain((0..12).flat_map(|z| (0..12).map(move |n| home::house(z * 977 + 3, n))).chain((0..24).map(|z| home::farm(z * 131 + 7, z)))).collect();
+    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Barn(0), Church(0), Belfry(0)];
+    let kinds: Vec<_> = kinds.into_iter().chain((0..12).flat_map(|z| (0..12).map(move |n| home::house(z * 977 + 3, n))).chain((0..24).map(|z| home::farm(z * 131 + 7, z))).chain((1..25).flat_map(|n| [Barn(n), Church(n), Belfry(n)]))).collect();
     flora::warm(kinds.iter().copied());
     let mut bad = vec![];
     let each = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s)));
@@ -5029,8 +5029,8 @@ mod scala {
         let all = all.into_iter().chain([
             ("casa", Kind::House(0).grid(0)),
             ("casa alta", Kind::House(4).grid(0)),
-            ("fienile", Kind::Barn.grid(0)),
-            ("campanile", Kind::Belfry.grid(0)),
+            ("fienile", Kind::Barn(0).grid(0)),
+            ("campanile", Kind::Belfry(0).grid(0)),
             ("quercia", Kind::Oak.grid(0)),
             ("albero vecchio", Kind::Elder.grid(0)),
             ("masso", Kind::Mossy.grid(0)),
@@ -5114,7 +5114,7 @@ mod scala {
     /// Un colpo forte a chi sta appeso lo stacca, e la caduta gli costa.
     #[test]
     fn scala_cade() {
-        let (mut w, at) = stage(Kind::Belfry.grid(0));
+        let (mut w, at) = stage(Kind::Belfry(0).grid(0));
         for k in 0..4 {
             let a = k as f32 * 1.57 + 0.4;
             w.spawn_flayed(at.with_y(0.0) + vec3(a.cos(), 0.0, a.sin()) * 8.0, 0.0, Mode::Fight);
@@ -5332,4 +5332,47 @@ fn case_sempre_diverse_reggono() {
     bad.iter().for_each(|b| println!("{b}"));
     assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
     assert!(forms.into_inner().unwrap().len() * 100 >= kinds.len() * 99);
+}
+
+/// Chiese, campanili e fienili di tante zone: niente che cada da solo, e poco da togliere.
+#[test]
+fn chiese_e_fienili_sempre_diversi_reggono() {
+    use flora::Kind::*;
+    let kinds: Vec<_> = (0..24u32).flat_map(|n| [Church(n * 37), Belfry(n * 37), Barn(n * 37)]).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let (raw, plan) = match *k {
+                        Church(n) => (parish::Church::of(n).grid(), format!("{:?}", parish::Church::of(n))),
+                        Belfry(n) => (parish::Belfry::of(n).grid(), format!("{:?}", parish::Belfry::of(n))),
+                        Barn(n) => (parish::Barn::of(n).grid(), format!("{:?}", parish::Barn::of(n))),
+                        _ => unreachable!(),
+                    };
+                    let g = lair::sound(raw.clone());
+                    let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
+                    let lost = 1.0 - g.count as f32 / raw.count as f32;
+                    let cut = g.solid().filter(|&i| {
+                        let c = g.cell_of(i);
+                        c.x == 0 || c.z == 0 || c.x == g.dims.x - 1 || c.z == g.dims.z - 1 || c.y == g.dims.y - 1
+                    });
+                    let cut = cut.count();
+                    if lost > 0.027 || c.crushed.len() + c.loose.len() > 0 || cut > 0 {
+                        let (mut lo, mut hi, mut what) = (Vec3::MAX, Vec3::MIN, std::collections::BTreeMap::new());
+                        raw.solid().filter(|&i| g.cells[i] == 0).chain(c.crushed.iter().copied()).for_each(|i| {
+                            let p = g.origin + (g.cell_of(i).as_vec3() + 0.5) * g.size;
+                            (lo, hi) = (lo.min(p), hi.max(p));
+                            *what.entry(raw.cells[i]).or_insert(0) += 1;
+                        });
+                        bad.lock().unwrap().push(format!("BRUTTO persi {:.1}% al limite {cut} sciolti {} schiacciati {} {lo:.1} {hi:.1} {what:?} {plan}", lost * 100.0, c.loose.len(), c.crushed.len()));
+                    }
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    bad.iter().for_each(|b| println!("{b}"));
+    assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
 }

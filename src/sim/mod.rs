@@ -26,6 +26,7 @@ mod gore;
 pub mod hand;
 pub mod hoarder;
 pub mod home;
+pub mod parish;
 pub mod organ;
 pub mod otre;
 pub mod lair;

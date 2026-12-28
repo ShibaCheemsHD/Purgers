@@ -6,6 +6,7 @@ use super::home::Design;
 use super::lair::{self, sound};
 use super::model::{add, both, bx, cap, disc, ell, groove, horn, tube};
 use super::outpost;
+use super::parish::{Barn, Belfry, Church};
 use super::prop::Prop;
 use super::soil::lump;
 use super::voxel::{Grid, hash3, mat};
@@ -41,9 +42,10 @@ pub enum Kind {
     /// Le case del borgo e le cascine: quale progetto (`home.rs`).
     House(u32),
     Farm(u32),
-    Barn,
-    Church,
-    Belfry,
+    /// Fienile, chiesa e campanile: il numero sceglie le misure (`parish.rs`).
+    Barn(u32),
+    Church(u32),
+    Belfry(u32),
     /// Una struttura dei luoghi (`places.rs`), col nome che ha in `outpost::kept`.
     Named(&'static str),
     /// Una traccia di chi c'era (`traces.rs`): quale, e in che stato.
@@ -70,9 +72,9 @@ impl Kind {
     pub fn plot(self) -> (f32, f32) {
         match self {
             Kind::House(_) | Kind::Farm(_) => Design::of(self).unwrap().plot.into(),
-            Kind::Barn => (13.0, 8.0),
-            Kind::Church => (13.0, 24.0),
-            Kind::Belfry => (5.6, 5.6),
+            Kind::Barn(n) => Barn::of(n).plot(),
+            Kind::Church(n) => Church::of(n).plot(),
+            Kind::Belfry(n) => Belfry::of(n).plot(),
             Kind::Fountain => (6.0, 6.0),
             Kind::Elder => (6.0, 6.0),
             Kind::Well => (2.4, 2.4),
@@ -93,7 +95,7 @@ impl Kind {
     pub fn solid(self) -> bool {
         matches!(
             self,
-            Kind::House(_) | Kind::Farm(_) | Kind::Barn | Kind::Church | Kind::Belfry | Kind::Fountain | Kind::Well | Kind::Stall | Kind::Bale
+            Kind::House(_) | Kind::Farm(_) | Kind::Barn(_) | Kind::Church(_) | Kind::Belfry(_) | Kind::Fountain | Kind::Well | Kind::Stall | Kind::Bale
         )
     }
     /// Ci si passa in mezzo come niente.
@@ -107,7 +109,7 @@ impl Kind {
     /// Quanto affonda nel terreno, per non restare sospesa su un pendio.
     pub fn sunk(self) -> f32 {
         match self {
-            Kind::House(_) | Kind::Farm(_) | Kind::Barn | Kind::Church | Kind::Belfry => 1.0,
+            Kind::House(_) | Kind::Farm(_) | Kind::Barn(_) | Kind::Church(_) | Kind::Belfry(_) => 1.0,
             Kind::Drywall | Kind::Fountain | Kind::Well => 0.3,
             Kind::Hedge | Kind::Bush | Kind::Log | Kind::Mossy => 0.2,
             Kind::Bale | Kind::Stall | Kind::Snag | Kind::Scarecrow | Kind::Trace(..) => 0.05,
@@ -196,7 +198,7 @@ impl Kind {
         let whole = raw.count;
         let mut g = sound(raw);
         // le case sono sempre diverse e nessuno le ha guardate prima: ciò che si schiaccerebbe si leva finché stanno in piedi
-        for _ in 0..if self.home().is_some() { 3 } else { 0 } {
+        for _ in 0..if self.own() { 3 } else { 0 } {
             let weak = Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check().crushed;
             if weak.is_empty() {
                 break;
@@ -222,6 +224,10 @@ impl Kind {
         if let Some((f, _)) = &g.form {
             BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
         }
+    }
+    /// Di quelli che ogni zona si fa da sé.
+    pub fn own(self) -> bool {
+        matches!(self, Kind::House(_) | Kind::Farm(_) | Kind::Barn(_) | Kind::Church(_) | Kind::Belfry(_))
     }
     /// Il progetto, se è una casa.
     pub fn home(self) -> Option<&'static Design> {
@@ -252,9 +258,9 @@ impl Kind {
             Kind::Stall => stall(s),
             Kind::Fountain => fountain(),
             Kind::House(_) | Kind::Farm(_) => self.home().unwrap().grid(),
-            Kind::Barn => barn(),
-            Kind::Church => church(),
-            Kind::Belfry => belfry(),
+            Kind::Barn(n) => Barn::of(n).grid(),
+            Kind::Church(n) => Church::of(n).grid(),
+            Kind::Belfry(n) => Belfry::of(n).grid(),
             Kind::Snag | Kind::Mossy | Kind::Named(_) | Kind::Trace(..) => unreachable!(),
         }
     }
@@ -269,7 +275,7 @@ fn forget(keep: &[(Kind, u32)]) {
     let mut born = BORN.lock().unwrap_or_else(|e| e.into_inner());
     done.get_or_insert_default().retain(|who, g| {
         let Some((f, _)) = &g.form else { return true };
-        let stay = !matches!(who.0, Kind::House(_) | Kind::Farm(_)) || keep.contains(who) || Arc::strong_count(f) > 1;
+        let stay = !who.0.own() || keep.contains(who) || Arc::strong_count(f) > 1;
         if !stay {
             born.remove(&(Arc::as_ptr(f) as usize));
         }
@@ -580,128 +586,3 @@ fn fountain() -> Grid {
     })
 }
 
-// ------------------------------------------------------------ fienile e chiesa
-
-/// Fienile: pilastri di mattoni, tetto, e il fieno dentro fino al soffitto.
-fn barn() -> Grid {
-    let (hx, hz) = (6.0, 3.6);
-    carve(vec3(-6.9, -1.0, -4.5), vec3(6.9, 8.2, 4.5), 0.20, |p| {
-        let slope = 7.2 - 0.58 * p.z.abs();
-        let px = ((p.x / 4.0).round().clamp(-1.0, 1.0) * 4.0 + p.x.signum() * 2.0).clamp(-hx, hx);
-        let post = both(both((p.x - px).abs() - 0.46, (p.z.abs() - hz).abs() - 0.46), both(p.y - slope, -1.0 - p.y));
-        let back = both(both((p.z + hz).abs() - 0.22, p.x.abs() - hx), both(p.y - slope, -1.0 - p.y));
-        // muro a gelosia: mattoni un sì e un no
-        let lattice = both(((p.x * 2.5).rem_euclid(1.0) - 0.5).abs() * 0.4 - 0.11, ((p.y * 2.5).rem_euclid(1.0) - 0.5).abs() * 0.4 - 0.11);
-        let back = if (1.6..4.4).contains(&p.y) { both(back, -lattice) } else { back };
-        let mut o = (mat::STONE, post.min(back));
-        for y in [4.75f32] {
-            o = add(o, mat::WOOD_X, both(both((p.y - y).abs() - 0.17, (p.z.abs() - hz).abs() - 0.18), p.x.abs() - hx - 0.2));
-        }
-        // il colmo sta a più di tre metri dai pilastri: senza ritti in mezzo cadrebbe
-        for x in [-6.0f32, -2.0, 2.0, 6.0] {
-            o = add(o, mat::WOOD_Z, both(both((p.x - x).abs() - 0.16, (p.y - 4.8).abs() - 0.18), p.z.abs() - hz - 0.1));
-            o = add(o, mat::WOOD, both(bx(p, vec3(x, 3.2, 0.0), vec3(0.16, 4.2, 0.16), 0.0), p.y - slope));
-        }
-        let over = both(p.x.abs() - hx - 0.6, p.z.abs() - hz - 0.7);
-        let tile = 0.05 * (p.x * TAU / 0.45).cos();
-        o = add(o, mat::TILE, both(((p.y - slope) * 0.9 - 0.16 - tile).abs() - 0.16, over));
-        o = add(o, mat::WOOD_X, both(((p.y - slope) * 0.9 + 0.08).abs() - 0.12, both(over, ((p.z.abs() + 0.4) % 1.2 - 0.6).abs() - 0.12)));
-        let heap = 3.3 - 0.8 * lump(vec2(p.x, p.z) * 0.7, 7) - 0.10 * (p.z + 3.2).powi(2);
-        add(o, mat::HAY, both(both((p.x + 1.9).abs() - 3.6, (p.z + 1.6).abs() - 1.9), both(p.y - heap, -1.0 - p.y)))
-    })
-}
-/// Chiesa di campagna: navata alta, facciata a capanna, rosone, portone e abside. Dentro è vuota e grande.
-fn church() -> Grid {
-    let (hx, hz) = (5.6, 10.4);
-    carve(vec3(-6.4, -1.0, -11.8), vec3(6.4, 14.4, 11.4), 0.25, |p| {
-        let slope = 12.0 - 0.72 * p.x.abs();
-        let outer = both(p.x.abs() - hx, p.z.abs() - hz);
-        let inner = both(p.x.abs() - hx + 0.65, p.z.abs() - hz + 0.65);
-        // la facciata sale sopra il tetto
-        let lift = if p.z > hz - 0.8 { 0.9 } else { 0.0 };
-        let mut wall = both(both(outer, -inner), both(-1.0 - p.y, (p.y - slope - lift) * 0.8));
-        let door = both(p.x.abs() - 1.35, p.y - 3.0).min(vec2(p.x, p.y - 3.0).length() - 1.35);
-        wall = both(wall, -both(both(door, hz - 1.4 - p.z), -0.15 - p.y));
-        let rose = vec2(p.x, p.y - 7.4).length();
-        let spokes = (p.x.atan2(p.y - 7.4) * 4.0).cos().abs() * rose - 0.10;
-        let eye = both(both(rose - 1.35, hz - 1.4 - p.z), -(spokes.min(rose - 0.3)));
-        wall = both(wall, -eye);
-        // finestre alte sui fianchi, e una porta laterale
-        let k = ((p.z / 4.0).round()).clamp(-2.0, 2.0) * 4.0;
-        let tall = both((p.z - k).abs() - 0.5, (p.y - 5.4).abs() - 1.6).min(vec2(p.z - k, p.y - 7.0).length() - 0.5);
-        wall = both(wall, -both(tall, hx - 1.4 - p.x.abs()));
-        let side = both(both((p.z + 6.0).abs() - 0.9, p.y - 2.5), both(-0.15 - p.y, hx - 1.4 - p.x.abs()));
-        wall = both(wall, -side);
-        // abside tonda
-        let q = vec2(p.x, p.z + hz);
-        let apse = both(both((q.length() - 1.6).abs() - 0.35, p.z + hz), both(p.y - 5.0, -1.0 - p.y));
-        // lesene
-        let rib = both(both((p.z - k - 2.0).abs() - 0.35, (p.x.abs() - hx - 0.1).abs() - 0.28), both(p.y - 7.4, if p.z < -4.0 { 3.0 } else { -1.0 } - p.y));
-        let bare = lump(vec2(p.x + p.z, p.y) * 0.5, 12) * 0.7 + lump(vec2(p.x - p.z, p.y) * 1.8, 13) * 0.3;
-        let skin = if p.y < 0.9 + bare || bare > 0.68 || rose < 1.75 && p.z > hz - 1.0 { mat::STONE } else { mat::PLASTER_C };
-        let mut o = (skin, wall.min(apse));
-        o = add(o, mat::CONCRETE, rib);
-        o = add(o, mat::CONCRETE, both(both((p.z - hz).abs() - 0.35, (door - 0.25).abs() - 0.25), both(-1.0 - p.y, p.y - 4.8)));
-        // capriate e tetto
-        let truss = both((p.z - k).abs() - 0.18, both(inner - 0.3, (p.y - 7.9).abs() - 0.22));
-        let king = both(both((p.z - k).abs() - 0.16, p.x.abs() - 0.18), both(7.8 - p.y, p.y - slope));
-        // lunghe dieci metri: di legno comune cederebbero in mezzo appena nate
-        o = add(o, mat::BEAM, truss);
-        o = add(o, mat::BEAM, king);
-        let over = both(p.x.abs() - hx - 0.6, both(p.z - hz + 0.6, -hz - 0.5 - p.z));
-        let tile = 0.06 * (p.z * TAU / 0.6).cos();
-        o = add(o, mat::TILE, both(((p.y - slope) * 0.81 - 0.2 - tile).abs() - 0.20, over));
-        if o.1 > 0.0 {
-            o = add(o, mat::WOOD_X, both(((p.y - slope) * 0.81 + 0.10).abs() - 0.14, both(over, ((p.z + 40.0) % 1.6 - 0.8).abs() - 0.14)));
-        }
-        // croce sulla facciata
-        o = add(o, mat::IRON, bx(p, vec3(0.0, 13.4, hz - 0.35), vec3(0.13, 0.95, 0.13), 0.0));
-        o = add(o, mat::IRON, bx(p, vec3(0.0, 13.6, hz - 0.35), vec3(0.5, 0.13, 0.13), 0.0));
-        // banchi
-        if o.1 > 0.0 && p.z < 6.5 && p.z > -4.5 {
-            let z = (p.z + 40.0) % 1.7 - 0.85;
-            let seat = both((p.y - 0.5).abs() - 0.10, z.abs() - 0.28).min(both((p.y - 0.75).abs() - 0.40, (z + 0.28).abs() - 0.09));
-            let legs = both((p.x.abs() - 2.6).abs() - 1.5, both(z.abs() - 0.28, (p.y - 0.15).abs() - 0.4));
-            let ends = both(((p.x.abs() - 2.6).abs() - 1.4).abs() - 0.12, legs);
-            o = add(o, mat::WOOD_X, both(seat, (p.x.abs() - 2.6).abs() - 1.5).min(ends));
-        }
-        o
-    })
-}
-/// Campanile: ventisei metri. Da lontano è l'unica cosa che esce dalla nebbia.
-fn belfry() -> Grid {
-    carve(vec3(-3.1, -1.0, -3.1), vec3(3.1, 27.4, 3.1), 0.25, |p| {
-        let half = 2.5 - 0.012 * p.y;
-        let far = p.x.abs().max(p.z.abs());
-        let shell = both(both(far - half, half - 0.7 - far), both(-1.0 - p.y, p.y - 21.6));
-        // la cella delle campane: archi sui quattro lati
-        let (u, v) = if p.x.abs() > p.z.abs() { (p.z, p.x) } else { (p.x, p.z) };
-        let arch = both(u.abs() - 1.05, (p.y - 18.2).abs() - 1.5).min(vec2(u, p.y - 19.7).length() - 1.05);
-        let mut wall = both(shell, -both(arch, half - 1.2 - v.abs()));
-        let slit = both(u.abs() - 0.22, ((p.y - 1.5).rem_euclid(5.0) - 2.5).abs() - 0.7);
-        wall = both(wall, -both(both(slit, half - 1.2 - v.abs()), both(p.y - 15.0, 3.5 - p.y)));
-        let door = both(both(p.x.abs() - 0.75, p.y - 2.4), both(-0.15 - p.y, half - 1.2 - p.z));
-        wall = both(wall, -door);
-        let bare = lump(vec2(p.x + p.z, p.y) * 0.45, 22) * 0.65 + lump(vec2(p.x - p.z, p.y) * 1.6, 23) * 0.35;
-        let mut o = (if p.y < 5.0 + 3.0 * bare || bare > 0.66 { mat::ROCK } else { mat::PLASTER }, wall);
-        // cornici
-        for y in [5.4f32, 10.6, 15.8, 21.6] {
-            o = add(o, mat::CONCRETE, both(both(far - half - 0.22, half - 0.6 - far), (p.y - y).abs() - 0.22));
-        }
-        // cuspide a quattro falde
-        let r = (2.75 * (1.0 - (p.y - 21.8) / 4.6)).max(0.0);
-        let roof = both(far - r, both(21.7 - p.y, p.y - 26.2)) * 0.85;
-        o = add(o, mat::TILE, both(roof, -(roof + 0.45)));
-        for y in [5.4f32, 10.6, 15.9] {
-            let plank = both((p.y - y).abs() - 0.13, both(far - half + 0.5, -both((p.x - 1.0).abs() - 0.6, (p.z - 1.0).abs() - 0.6)));
-            o = add(o, mat::WOOD_X, plank);
-        }
-        // la campana, appesa a una trave
-        o = add(o, mat::WOOD_X, both(both((p.y - 20.3).abs() - 0.18, p.z.abs() - 0.18), p.x.abs() - half + 0.4));
-        let b = vec2(p.x, p.z).length();
-        let lip = 0.42 + 0.42 * ((20.0 - p.y) / 1.7).clamp(0.0, 1.0).powi(2);
-        o = add(o, mat::BRASS, both(both((b - lip).abs() - 0.14, (p.y - 19.2).abs() - 0.95), -9.0).min(both(b - 0.45, (p.y - 20.05).abs() - 0.15)));
-        o = add(o, mat::IRON, cap(p, vec3(0.0, 25.9, 0.0), vec3(0.0, 27.2, 0.0), 0.12, 0.12));
-        o
-    })
-}

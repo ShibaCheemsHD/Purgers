@@ -165,7 +165,7 @@ pub(super) fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec
                 plot(Crop::Corn, 8.0, 2.4, 0.02),
                 plot(Crop::Vine, 10.0, 2.5, -0.02),
                 item(&|k| matches!(k, Kind::Farm(_)), vec2(9.0, 21.0), 2.6, 0.06),
-                item(&|k| k == Kind::Barn, vec2(4.0, 13.0), 2.4, 0.08),
+                item(&|k| matches!(k, Kind::Barn(_)), vec2(4.0, 13.0), 2.4, 0.08),
                 plot(Crop::Stubble, 16.0, 2.6, 0.0),
                 plan.water.first().map_or(up(b, e, 2.6, 0.0), |w| {
                     let (p, d) = along(&w.line, 3.0)[8];
@@ -200,7 +200,7 @@ pub(super) fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec
         }
         Biome::Town => {
             let c = plan.town.unwrap();
-            let church = plan.items.iter().find(|i| i.kind == Kind::Church).map_or(Vec2::X, |i| (i.at - c).normalize());
+            let church = plan.items.iter().find(|i| matches!(i.kind, Kind::Church(_))).map_or(Vec2::X, |i| (i.at - c).normalize());
             let mut ways = plan.roads.iter().filter(|r| r.skin == mat::COBBLE && r.wide < 16.0);
             let ray = along(&ways.next().unwrap().line, 3.0);
             let rings: Vec<_> = ways.skip(7).collect();
@@ -213,7 +213,7 @@ pub(super) fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec
                 up(ring(2).0, ring(2).1, 2.5, 0.06),
                 up(ring(11).0, ring(11).1, 2.5, 0.06),
                 up(ring(20).0, ring(20).1, 2.5, 0.06),
-                item(&|k| k == Kind::Belfry, vec2(6.0, 17.0), 2.4, 0.25),
+                item(&|k| matches!(k, Kind::Belfry(_)), vec2(6.0, 17.0), 2.4, 0.25),
                 up(ray.last().unwrap().0, -ray.last().unwrap().1, 2.8, 0.05),
                 up(c - church * 70.0, church, 26.0, -0.25),
                 item(&|k| k == Kind::Olive, vec2(3.0, 8.0), 2.4, 0.0),
@@ -328,6 +328,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
+        "campione" if a_schiera().is_some() => vec![40],
         "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
@@ -1161,9 +1162,19 @@ fn a_opera() -> Vec<(Vec3, Grid)> {
     let Some(list) = a.iter().position(|x| x == "--opera").and_then(|i| a.get(i + 1)) else { return vec![] };
     let one = |(k, x): (usize, &str)| {
         let (name, seed) = x.split_once(':').unwrap_or((x, "0"));
-        Some((FOE - Vec3::Z * 60.0 * k as f32, crate::sim::places::sample(name, seed.parse().unwrap_or(0))?))
+        // `--schiera n,x,z`: in file da n, invece che lontane una dall'altra
+        let off = a_schiera().map_or(-Vec3::Z * 60.0 * k as f32, |v| {
+            let n = v[0] as usize;
+            vec3(((k % n) as f32 - (n - 1) as f32 * 0.5) * v[1], 0.0, -((k / n) as f32) * v[2])
+        });
+        Some((FOE + off, crate::sim::places::sample(name, seed.parse().unwrap_or(0))?))
     };
     list.split(',').enumerate().filter_map(one).collect()
+}
+fn a_schiera() -> Option<Vec<f32>> {
+    let a: Vec<String> = std::env::args().collect();
+    let v: Vec<f32> = a.get(a.iter().position(|x| x == "--schiera")? + 1)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    (v.len() == 3 && v[0] >= 1.0).then_some(v)
 }
 /// `--occhio x,y,z,x,y,z`: da dove e verso cosa si guarda ogni `--opera`, invece delle quattro vedute.
 fn a_occhio() -> Option<(Vec3, Vec3)> {
@@ -3416,6 +3427,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     (vec3(1.5, 1.7, -1.2), vec3(-1.5, 3.4, 1.0)),
                 ][k % 4];
                 (from, to) = a_occhio().unwrap_or((from, to));
+                let at = if a_schiera().is_some() { FOE } else { *at };
                 (from, to) = (from + at, to + at);
             }
 
@@ -3826,7 +3838,7 @@ fn heights(which: usize) -> (Sim, Vec3) {
         0 => matches!(k, Kind::House(_) if k.home().unwrap().fall.is_none()),
         1 => matches!(k, Kind::Bale),
         2 => matches!(k, Kind::Elder | Kind::Beech),
-        _ => matches!(k, Kind::Church),
+        _ => matches!(k, Kind::Church(_)),
     };
     let far = plan.items.iter().filter(|i| good(i.kind) && gloom::depth(i.at) < -70.0);
     let mut far: Vec<Vec2> = far.map(|i| i.at).collect();

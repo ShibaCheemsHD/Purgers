@@ -265,6 +265,10 @@ pub const DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IV
 impl Grid {
     /// Riempie il volume min..max (metri, locali) chiedendo il materiale al centro di ogni cubetto.
     pub fn build(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> u8) -> Grid {
+        Grid::filled(min, max, size, |p, c| (f(p, c), 0.0), false)
+    }
+    /// `quick`: quanto è pieno un cubetto sul bordo si ricava dalla distanza che dà `f`, invece che da ventisette assaggi.
+    fn filled(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> (u8, f32), quick: bool) -> Grid {
         let dims = ((max - min) / size).ceil().as_ivec3().max(IVec3::ONE);
         let n = (dims.x * dims.y * dims.z) as usize;
         let mut g = Grid {
@@ -286,7 +290,7 @@ impl Grid {
             rev: 1,
             soot: 0,
         };
-        let cells: Vec<u8> = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).collect();
+        let (cells, away): (Vec<u8>, Vec<f32>) = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).unzip();
         g.count = cells.iter().filter(|m| **m != 0).count();
         g.cells = cells.into();
         // Dove passa il bordo conto quanti punti attorno sono pieni: la superficie cade tra un cubetto e l'altro.
@@ -295,11 +299,13 @@ impl Grid {
             let c = g.cell_of(i);
             let solid = g.cells[i] != 0;
             let mixed = (0..27).any(|k| (g.get(c + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)) != 0) != solid);
-            let v = if mixed {
+            let v = if mixed && quick {
+                (0.5 - away[i] / (size * 1.6)).clamp(0.0, 1.0)
+            } else if mixed {
                 let full = (0..27)
                     .filter(|&k| {
                         let p = g.center(c) + Vec3::new(step(k), step(k / 3), step(k / 9)) * size;
-                        f(p, ((p - min) / size).floor().as_ivec3()) != 0
+                        f(p, ((p - min) / size).floor().as_ivec3()).0 != 0
                     })
                     .count();
                 full as f32 / 27.0
@@ -320,9 +326,16 @@ impl Grid {
     pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
         Grid::sculpt_fine(min, max, size, RES, f)
     }
+    /// Come `sculpt`, in metà tempo: per le forme che nascono a decine a ogni zona, con distanze che non mentono.
+    pub fn sculpt_quick(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        Grid::sculpt_on(Grid::filled(min, max, size, |p, _| f(p), true), RES, f)
+    }
     /// Come `sculpt`, con `res` punti per lato di cubetto: i cubetti, e quindi peso e danni, non cambiano.
     pub fn sculpt_fine(min: Vec3, max: Vec3, size: f32, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
-        let mut g = Grid::build(min, max, size, |p, _| f(p).0);
+        Grid::sculpt_on(Grid::build(min, max, size, |p, _| f(p).0), res, f)
+    }
+    fn sculpt_on(mut g: Grid, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        let (min, size) = (g.origin, g.size);
         let dims = g.dims * res;
         let step = size / res as f32;
         let n = (dims.x * dims.y * dims.z) as usize;
