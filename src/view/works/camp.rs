@@ -401,7 +401,7 @@ pub fn culvert(seed: u32, less: usize) -> Mesh {
     }, true, 0.27, m);
     let rim = clip(&mut w, from, past);
     // la frattura: ghiaia nella pasta, non cemento liscio
-    lip(&mut w, &rim, |p| { let a = angle(p); on(p.x - 0.05 * lump(vec2(a * 9.0, 4.0), 325), a, 1.45) }, |_| Vec3::X, [mat::STONE_B, mat::CONCRETE, 0], [0.45, 0.0]);
+    lip(&mut w, &rim, |p| { let a = angle(p); on(p.x - 0.05 * lump(vec2(a * 9.0, 4.0), 325), a, 1.45) }, |p| slope(past, p), [mat::STONE_B, mat::CONCRETE, 0], [0.45, 0.0]);
     let from = w.b.idx.len();
     grid(&mut w, uvec2(along, around), |q| {
         let (x, a) = (-half + (half * 2.0 + 0.2) * q.x, -PI + q.y * TAU);
@@ -433,7 +433,7 @@ pub fn culvert(seed: u32, less: usize) -> Mesh {
     grid(&mut w, uvec2(along, [16, 16, 8, 4, 2, 2][less]), |q| {
         let p = vec2(-half + 0.02 + 2.0 * half * q.x, (q.y * 2.0 - 1.0) * 0.72);
         vec3(p.x, deep(p), p.y)
-    }, true, 0.1, |p| ([mat::LITTER, mat::GRIME, 0], [0.50 * lump(vec2(p.x, p.z) * 2.2, 328), 0.0]));
+    }, true, 0.1, |p| ([mat::ROCK, mat::GRIME, 0], [0.62 * lump(vec2(p.x, p.z) * 2.2, 328), 0.0]));
     clip(&mut w, from, |p| past(p) + 0.12);
     let mut d = Dice(3301 + seed, 0);
     for _ in 0..[60, 60, 20, 0, 0, 0][less] {
