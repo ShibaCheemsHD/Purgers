@@ -104,6 +104,8 @@ fn bleeds(m: u8) -> Option<Vec4> {
         mat::FILTH | mat::VEIN | mat::TAR => BILE,
         mat::HEART => 0xd08a08,
         mat::GLUE => 0x6b4a1c,
+        // campi, erba, strade e acqua non sono carne, anche se non hanno una riga in `matter::of`
+        mat::WHEAT..=mat::ASH => return None,
         _ if matter::of(m).kind == Break::Pulp => GORE,
         _ => return None,
     };
