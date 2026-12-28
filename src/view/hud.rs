@@ -1461,6 +1461,9 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
             };
             (true, "Chiama il montacarichi", warn)
         }
+        (Stage::Shift, Some(_)) if let (Some(k), Some(b)) = (sim.near_beast(0), sim.fauna.breed) => {
+            (true, b.stroke(), if sim.fauna.beasts[k].fond > 0.0 { "Ti viene dietro" } else { "" })
+        }
         _ => (false, "", ""),
     };
     c.show(Tag::Prompt, key);

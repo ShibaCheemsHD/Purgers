@@ -335,6 +335,8 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--macina") => (0..MACINE.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -362,6 +364,8 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
+        "macina" => (30..2400).step_by(spaced(60)).collect(),
+        "aquilone" => (30..2400).step_by(spaced(60)).collect(),
         "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
@@ -538,6 +542,8 @@ pub fn plugin(app: &mut App) {
                     | "spinta"
                     | "nidi"
                     | "otre"
+                    | "aquilone"
+                    | "macina"
                     | "volo"
                     | "partita"
                     | "gioco"
@@ -620,6 +626,27 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_macina() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        v.sim.show_macina(FOE, BACK - 0.60, false, 0);
+                        v.sim.show_macina(FOE + vec3(36.0, 0.0, 15.0), BACK + 1.0, true, 3);
+                        v.sim.spawn_flayed(FOE + vec3(-4.0, 0.0, 2.0), BACK + 0.2, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(-5.5, 0.0, 0.5), BACK, Mode::Dummy);
+                        let at = v.sim.soil.on(FOE + vec3(-2.6, 0.0, 6.0));
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+                        return;
+                    }
+                    if a_aquilone() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        let floor = v.sim.soil.on(FOE + vec3(12.0, 0.0, 4.6));
+                        v.sim.show_kite(FOE + vec3(0.0, 5.4, 0.0), BACK + 0.35, vec3(0.34, 0.0, 0.12), None);
+                        v.sim.show_kite(FOE + vec3(16.5, 6.6, -3.0), BACK + 0.55, vec3(0.30, 0.0, -0.16), Some(floor));
+                        v.sim.spawn_flayed(FOE + vec3(16.0, 0.0, 1.5), BACK - 0.4, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(3.0, 0.0, -1.0), BACK + 0.4, Mode::Dummy);
+                        let at = v.sim.soil.on(FOE + vec3(11.2, 0.0, 4.2));
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
                         return;
                     }
                     if a_bestie() {
@@ -807,7 +834,7 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
-                "otre" => {
+                "otre" | "aquilone" | "macina" => {
                     let s = &mut v.sim;
                     (s.pack, s.fleas) = (vec![], vec![]);
                     // un posto aperto a una quarantina di metri dal bordo di un nido, con la visuale libera
@@ -827,6 +854,26 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, yaw);
                     s.players[0].kit.endless = true;
                     l.yaw = yaw;
+                    if self::wheel() {
+                        let at = s.soil.on(p + d * 62.0);
+                        s.spawn_wheel(at, Mode::Fight);
+                        // una casa e qualche compagno sulla sua strada
+                        let g = crate::sim::flora::Kind::House(0).grid(0);
+                        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+                        s.add(s.soil.on(p + d * 36.0) - half, 0.0, g);
+                        for k in 0..5 {
+                            let q = p + d * (22.0 + 2.0 * k as f32) + d.cross(Vec3::Y) * (k as f32 * 2.4).sin();
+                            s.spawn_flea(s.soil.on(q), yaw, Mode::Fight);
+                        }
+                        return;
+                    }
+                    if self::kite() {
+                        let k = d.cross(Vec3::Y);
+                        s.spawn_kite(p + d * 34.0 + k * 16.0, Mode::Fight);
+                        s.kites[0].rest = 99.0;
+                        s.kites[0].act = crate::sim::kiting::Act::Circle;
+                        return;
+                    }
                     s.spawn_otre(p + d * 5.6, Mode::Fight);
                     s.otri[0].pos = p + d * 24.0 + Vec3::Y * 15.0;
                     s.otri[0].act = Act::Buzz(0.75);
@@ -1151,6 +1198,44 @@ fn relics() -> Vec<(super::relic::Relic, Transform)> {
         }
     }
     all
+}
+/// Con `--aquilone`: uno in quota visto da sotto, da sopra e da vicino; un altro con l'arpione piantato; poi da lontano.
+const KITES: [(Vec3, Vec3, f32); 8] = [
+    (vec3(-4.2, 1.7, 8.0), vec3(0.0, 4.6, 0.0), 0.85),
+    (vec3(1.6, 1.7, 3.0), vec3(0.0, 5.3, -0.2), 1.00),
+    (vec3(3.4, 10.4, -4.4), vec3(0.0, 5.3, -0.4), 0.85),
+    (vec3(-1.9, 4.6, 3.0), vec3(0.0, 5.1, 0.2), 0.75),
+    (vec3(9.2, 1.0, 9.4), vec3(13.6, 3.7, 0.0), 0.95),
+    (vec3(10.0, 2.2, 48.0), vec3(8.0, 5.0, 0.0), 0.50),
+    // la cucitura in mezzo, da sotto e da sopra
+    (vec3(-0.9, 4.0, 2.4), vec3(0.4, 5.6, 1.0), 0.85),
+    (vec3(-0.6, 7.6, 2.6), vec3(0.3, 5.7, 0.7), 0.85),
+];
+/// Con `--macina`: la ruota di tre quarti, il mozzo, di fronte; poi quella srotolata; poi da lontano.
+const MACINE: [(Vec3, Vec3, f32); 8] = [
+    (vec3(5.0, 2.2, 14.5), vec3(-0.8, 4.7, 0.0), 0.80),
+    (vec3(4.6, 5.4, 4.2), vec3(0.0, 4.7, 0.0), 0.70),
+    (vec3(2.4, 5.8, 8.2), vec3(-1.2, 4.9, 3.6), 0.70),
+    (vec3(-5.6, 2.2, 12.5), vec3(0.0, 4.4, 0.0), 0.75),
+    (vec3(38.5, 2.6, 22.5), vec3(34.6, 2.0, 14.0), 0.85),
+    (vec3(27.0, 9.0, 29.0), vec3(19.0, 1.0, 4.0), 0.95),
+    (vec3(9.0, 2.6, 9.0), vec3(14.5, 1.6, 0.5), 0.85),
+    (vec3(20.0, 4.0, 85.0), vec3(8.0, 4.0, 0.0), 0.45),
+];
+fn a_macina() -> bool {
+    std::env::args().any(|a| a == "--macina")
+}
+/// La scena `aquilone`: gira, tira e manca, tira e prende, il tendine tagliato, la pelle bucata, la stecca rotta, la fine.
+fn kite() -> bool {
+    std::env::args().any(|a| a == "aquilone")
+}
+/// La scena `macina`: arriva sfondando, la si schiva, i tre nodi, si apre, si richiude; poi il budello reciso, o col
+/// `--stomaco` un miracolo.
+fn wheel() -> bool {
+    std::env::args().any(|a| a == "macina")
+}
+fn a_aquilone() -> bool {
+    std::env::args().any(|a| a == "--aquilone")
 }
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
@@ -1556,6 +1641,18 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             let k = nest_or(0);
+            if k == 7 {
+                squished(v, l, f, &zone);
+                return;
+            }
+            if k >= 4 {
+                // la carezza: 4 di lato, 5 come la vede chi gioca
+                caress(v, l, f, k >= 5);
+                if k == 6 {
+                    blessed(v, l, f);
+                }
+                return;
+            }
             let put = |v: &mut View, q: Vec3, d: Vec3| {
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
@@ -3401,6 +3498,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &IRONS
             } else if a_reliquie() {
                 &RELICS
+            } else if a_macina() {
+                &MACINE
+            } else if a_aquilone() {
+                &KITES
             } else if a_bestie() {
                 &BEASTS
             } else if a_crollate() {
@@ -3432,7 +3533,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
 
             if !works.is_empty() {
-            } else if a_alberi() || a_bestie() || a_crollate() {
+            } else if a_alberi() || a_bestie() || a_aquilone() || a_macina() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
@@ -3563,6 +3664,161 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     l.orda = Some(target);
                     fire = target.distance(near) < 2.0;
                 }
+            }
+        }
+        "aquilone" => {
+            use crate::sim::kiting::Act;
+            let p = v.sim.players[0].pos;
+            (v.sim.calm, v.sim.due) = (9.0, vec![]);
+            arm = Arm::Boiler;
+            let phase = l.orda_from;
+            let eye = p + Vec3::Y * 1.62;
+            let sim = &mut v.sim;
+            if let Some(k) = sim.kites.first_mut() {
+                target = k.pos;
+                let next = match phase {
+                    // prima lo si guarda girare
+                    0 => f > 170,
+                    // tira: ci si butta di lato appena parte
+                    1 => {
+                        if matches!(k.act, Act::Throw(_)) {
+                            (mv, dash) = (vec2(1.0, 0.0), k.t < 0.04);
+                        }
+                        k.act == Act::Wind && k.t > 0.7
+                    }
+                    // fermi: aggancia, trascina, e dopo un po' gli si taglia il tendine
+                    2 => {
+                        if matches!(k.act, Act::Hook(_)) && k.t > 3.3 {
+                            target = k.on_line(0.45);
+                            fire = true;
+                        }
+                        k.act == Act::Reel
+                    }
+                    3 => k.act == Act::Circle && k.t > 0.4,
+                    4 => {
+                        let n = (f / 7) as usize;
+                        target = k.on_skin(n % 4, 0.55 + 0.1 * (n / 4 % 4) as f32, (0.15 + 0.31 * (n / 4) as f32).fract()) + k.vel * 0.02;
+                        fire = true;
+                        k.lift() < 0.80
+                    }
+                    5 => {
+                        k.pos.y < sim.soil.at(k.pos) + 10.3 && f % 90 == 0
+                    }
+                    6 => {
+                        target = k.on_wing(0, 0.35) + k.vel * 0.02;
+                        fire = true;
+                        matches!(k.act, Act::Fall)
+                    }
+                    7 => k.grounded() && k.t > 5.0,
+                    _ => {
+                        fire = true;
+                        false
+                    }
+                };
+                l.orda_from += next as u32;
+                // si decide qui quando può tirare
+                match (phase, k.act) {
+                    (1, Act::Circle) => k.rest = k.rest.min(0.0),
+                    (2, Act::Circle) => k.rest = k.rest.min(0.4),
+                    (0 | 3..=6, Act::Circle) => k.rest = 9.0,
+                    _ => {}
+                }
+                let d = (k.pos - p).with_y(0.0).normalize_or(Vec3::Z);
+                let was = l.eye.unwrap_or(d);
+                let dir = was.lerp(d, 0.06).normalize_or(d);
+                l.eye = Some(dir);
+                let side = dir.cross(Vec3::Y);
+                // da vicino mentre prende la mira, e mentre l'artiglio fa girare il rocchetto
+                let close = match k.act {
+                    Act::Aim => Some((k.pos + (eye - k.pos).normalize() * 3.6 + side * 3.0 - Vec3::Y * 0.9, k.pos - Vec3::Y * 0.3)),
+                    Act::Hook(_) if (1.0..2.6).contains(&k.t) => {
+                        Some((k.pos + (eye - k.pos).normalize() * 2.0 + side * 3.0 - Vec3::Y * 1.3, k.pos - Vec3::Y * 0.35))
+                    }
+                    _ => None,
+                };
+                let far = p - dir * 8.5 + side * 2.6 + Vec3::Y * 1.3;
+                let far = far.with_y(far.y.max(sim.soil.at(far) + 1.0));
+                let look = l.orda.unwrap_or(k.pos).lerp(k.pos, 0.16);
+                l.orda = Some(look);
+                // quando si guarda come reagisce ai colpi, gli si va sotto; a terra gli si sta di lato
+                let near = look - dir * 10.5 + side * 5.0 - Vec3::Y * if k.grounded() { 0.0 } else { 3.0 };
+                let near = near.with_y(near.y.max(sim.soil.at(near) + 1.5));
+                let plain = if phase > 3 { (near, look, 0.80) } else { (far, far + (p + Vec3::Y * 1.2 - far).normalize() + (look - far).normalize(), 0.66) };
+                let (at, to, wide) = close.map_or(plain, |c| (c.0, c.1, 0.85));
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), wide));
+                if f % 30 == 0 {
+                    println!("AQUILONE {f}: fase {phase} {:?} a {:.1} m, quota {:.1}, regge {:.2}, vita {:.2}, chi gioca {:.0}", k.act, k.pos.distance(p), k.pos.y - p.y, k.lift(), k.pool, sim.players[0].hp);
+                }
+            } else if f > 200 && l.orda_from < 100 {
+                l.orda_from = 100;
+                println!("AQUILONE {f}: morto");
+            }
+        }
+        "macina" => {
+            use crate::sim::wheel::Act;
+            let p = v.sim.players[0].pos;
+            (v.sim.calm, v.sim.due) = (9.0, vec![]);
+            v.sim.players[0].hp = v.sim.players[0].hp.max(60.0);
+            arm = Arm::Boiler;
+            let sim = &mut v.sim;
+            if let Some(m) = sim.wheels.first() {
+                let d = flat_of(m.pos - p);
+                let gap = d.length();
+                let side = vec3(m.way.cos(), 0.0, -m.way.sin());
+                target = m.pos;
+                match m.act {
+                    Act::Roll => {
+                        // di lato all'ultimo, poi le spara nei fianchi
+                        let near = gap < 15.0 && d.dot(vec3(m.way.sin(), 0.0, m.way.cos())) < 0.0;
+                        (mv, dash) = if near { (vec2(1.0, 0.0), gap < 9.0) } else { (mv, dash) };
+                        let s = if (p - m.pos).dot(side) > 0.0 { 0 } else { 1 };
+                        if let Some(n) = (0..3).find(|n| m.knot[*n] > 0.0) {
+                            target = m.on_knot(n, s);
+                            fire = f > 255 && gap < 32.0;
+                        }
+                    }
+                    Act::Coil | Act::Clamp | Act::Rise if m.rounds > 0 => {
+                        target = m.on_cord(0.5);
+                        fire = m.act != Act::Coil || m.t > 1.2;
+                    }
+                    _ => {}
+                }
+                // la si guarda di lato, abbastanza da tenerci dentro lei e chi gioca
+                let calm = matches!(m.act, Act::Burst | Act::Daze | Act::Flip | Act::Seek | Act::Coil | Act::Clamp | Act::Rise | Act::Dying);
+                let subject = if calm { m.gut.lerp(m.pos, 0.4) } else { m.pos };
+                let look = l.orda.unwrap_or(subject).lerp(subject, 0.10);
+                l.orda = Some(look);
+                let dir = flat_of(look - p).normalize_or(Vec3::Z);
+                let dir = l.eye.unwrap_or(dir).lerp(dir, 0.05).normalize_or(dir);
+                l.eye = Some(dir);
+                let across = dir.cross(Vec3::Y);
+                let (at, to, wide) = if calm {
+                    // di fianco alla spina, ferma: si deve vedere tutta, e lo stomaco davanti
+                    let (at, to) = *l.still.get_or_insert_with(|| {
+                        let s = if (p - m.pos).dot(side) > 0.0 { side } else { -side };
+                        let ahead = vec3(m.way.sin(), 0.0, m.way.cos());
+                        let c = sim.soil.on(m.pos + ahead * 4.0);
+                        (c + s * 21.0 + ahead * 5.0 + Vec3::Y * 8.5, c + Vec3::Y * 0.8)
+                    });
+                    // poi si stringe attorno allo stomaco
+                    let k = if matches!(m.act, Act::Daze | Act::Flip) { 0.0 } else { (l.close + 1.0 / 90.0).min(1.0) };
+                    l.close = k;
+                    let k = k * k * (3.0 - 2.0 * k);
+                    let near = m.gut + (at - m.gut).with_y(0.0).normalize_or(side) * 12.5 + Vec3::Y * 6.0;
+                    (at.lerp(near, k), to.lerp(m.gut + Vec3::Y * 1.2, k), 0.85)
+                } else {
+                    (l.still, l.close) = (None, 0.0);
+                    let far = p - dir * 9.0 + across * 3.4 + Vec3::Y * 2.6;
+                    (far, far + (p + Vec3::Y * 1.6 - far).normalize() + (look - far).normalize() * 1.4, 0.85)
+                };
+                let at = at.with_y(at.y.max(sim.soil.at(at) + 1.4));
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), wide));
+                if f % 30 == 0 {
+                    println!("MACINA {f}: {:?} {:.1}s a {gap:.1} m, {:.1} m/s, nodi {:?}, teso {:.2}, chi gioca {:.0}", m.act, m.t, m.speed, m.knot, m.sinew, sim.players[0].hp);
+                }
+            } else if f > 200 && l.orda_from < 100 {
+                l.orda_from = 100;
+                println!("MACINA {f}: morta");
             }
         }
         "pustola" => {
@@ -4208,4 +4464,125 @@ fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
         .unwrap();
     let eye = at((to + dir * 13.0).xz()) + Vec3::Y * 3.2;
     (eye.with_y(eye.y.max(to.y + 1.6)), to + Vec3::Y * 0.5)
+}
+
+/// La stessa bestia prende una raffica di Caldaia, che non le fa niente, e poi un colpo di lama: sale in cielo.
+fn blessed(v: &mut View, l: &mut Look, f: u32) {
+    l.hand = false;
+    l.arm = if f < 366 { Arm::Boiler } else { Arm::Scraper };
+    // da lì in poi si guarda in su, a vederla andare
+    let up = ((f.max(400) - 400) as f32 / 40.0).min(1.0);
+    (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2 - 0.12, -0.30 + 0.75 * up * up * (3.0 - 2.0 * up));
+    let fire = (316..352).contains(&f) || (394..398).contains(&f);
+    l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire, ..default() };
+    if f % 20 == 0 {
+        let near = v.sim.fauna.beasts.iter().filter(|b| b.down.is_some()).map(|b| (b.down, b.at.distance(v.sim.players[0].pos))).collect::<Vec<_>>();
+        println!("CIELO f {f}: {near:?}");
+    }
+}
+/// Quattro bestie davanti a una casa che viene giù.
+fn squished(v: &mut View, l: &mut Look, f: u32, zone: &crate::sim::shift::Zone) {
+    use crate::sim::flora::Kind;
+    static PICK: std::sync::OnceLock<(Vec3, Vec3, Vec3)> = std::sync::OnceLock::new();
+    let (at, dir, eye) = *PICK.get_or_init(|| {
+        let plan = zone.plan();
+        let homes = plan.items.iter().filter(|i| matches!(i.kind, Kind::Farm(_) | Kind::House(_)) && gloom::depth(i.at) < -80.0);
+        let mut best = (f32::MIN, (Vec3::ZERO, Vec3::X, Vec3::ZERO));
+        for (i, s) in homes.flat_map(|i| [(i, 1.0), (i, -1.0)]) {
+            let d = Vec2::from_angle(-i.turn).rotate(Vec2::Y * s);
+            let p = i.at + d * i.kind.plot().1 * 0.5;
+            let (at, dir) = (v.sim.soil.on(vec3(p.x, 0.0, p.y)), vec3(d.x, 0.0, d.y));
+            for a in [-0.9f32, -0.6, 0.6, 0.9] {
+                let eye = v.sim.soil.on(at + Quat::from_rotation_y(a) * dir * 9.5) + Vec3::Y * 2.0;
+                let look = [at + dir * 2.0 + Vec3::Y * 0.8, at + dir * 4.0 + Vec3::Y * 0.8, at + dir + Vec3::Y * 4.0];
+                let seen = look.map(|q| (v.sim.raycast(eye, (q - eye).normalize(), q.distance(eye)).0 / q.distance(eye)).powi(2));
+                let score = seen.iter().sum::<f32>() - v.sim.soil.slope(at + dir * 3.0).length() * 2.0;
+                if score > best.0 {
+                    best = (score, (at, dir, eye));
+                }
+            }
+        }
+        println!("CROLLO visibile {:.2} a {}", best.0, best.1.0);
+        best.1
+    });
+    let sim = &mut v.sim;
+    (sim.pack, sim.fleas, sim.hoard) = (vec![], vec![], vec![]);
+    let across = dir.cross(Vec3::Y);
+    if f <= 318 {
+        for k in 0..5.min(sim.fauna.beasts.len()) {
+            let q = sim.soil.on(at + dir * (1.1 + 0.7 * (k % 2) as f32) + across * (k as f32 - 2.0) * 1.3);
+            let b = &mut sim.fauna.beasts[k];
+            (b.at, b.prev, b.yaw) = (q, q, k as f32 * 1.7);
+        }
+        let q = sim.soil.on(eye + (eye - at).with_y(0.0).normalize() * 1.5);
+        let p = &mut sim.players[0];
+        (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+    }
+    let h = sim.fauna.beasts[0].herd;
+    sim.fauna.herds[h].at = Vec2::new(at.x + dir.x * 2.0, at.z + dir.z * 2.0);
+    // non scappano: qui si guarda solo che cosa gli cade addosso
+    sim.fauna.herds.iter_mut().for_each(|h| h.fear = 0.0);
+    l.fixed = Some((Transform::from_translation(eye).looking_at(at + dir * 1.5 + Vec3::Y * 2.4, Vec3::Y), 1.0));
+    l.cmd = Input::default();
+    if f >= 322 && f % 2 == 0 && f < 372 {
+        let foot = |b: &crate::sim::Body| b.pose.translation.with_y(0.0).distance(at.with_y(0.0));
+        let w = (0..sim.props.len()).filter(|w| sim.props[*w].body.grid.count > 4000).min_by(|a, b| foot(&sim.props[*a].body).total_cmp(&foot(&sim.props[*b].body))).unwrap();
+        // tutto il piede della facciata, da un capo all'altro
+        for s in 0..9 {
+            sim.strike(w, at + Vec3::Y * 0.8 + across * ((s as f32 - 4.0) * 1.7 + (f % 5) as f32 * 0.34), -dir, &BLAST);
+        }
+    }
+    if f % 10 == 0 {
+        println!("CROLLO f {f}: {:?} pezzi {}", sim.fauna.beasts.iter().take(5).map(|b| b.down).collect::<Vec<_>>(), sim.chunks.len());
+    }
+}
+/// Una bestia davanti a chi gioca: la accarezza, poi si allontana e lei gli va dietro.
+fn caress(v: &mut View, l: &mut Look, f: u32, own: bool) {
+    let sim = &mut v.sim;
+    if f == 300 {
+        let land = sim.players[0].pos;
+        let far = |b: &crate::sim::fauna::Beast| b.at.distance(land);
+        // quella col posto più libero e più piano attorno
+        let open = |sim: &crate::sim::World, p: Vec3| (0..12).filter(|i| sim.raycast(p + Vec3::Y * 0.9, Quat::from_rotation_y(*i as f32 * 0.52) * Vec3::Z, 9.0).0 > 8.0).count() as f32 - sim.soil.slope(p).length() * 20.0;
+        let k = (0..sim.fauna.beasts.len())
+            .map(|k| (k, open(sim, sim.fauna.beasts[k].at) - far(&sim.fauna.beasts[k]) * 0.004))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0;
+        let at = sim.fauna.beasts[k].at;
+        // il sole di fianco, se no si vede solo la sagoma
+        let d = Vec3::X;
+        sim.fauna.beasts[k].yaw = (d.x).atan2(d.z);
+        let h = sim.fauna.beasts[k].herd;
+        sim.fauna.herds[h].fear = 0.0;
+        let q = sim.soil.on(at - d * 2.0);
+        let p = &mut sim.players[0];
+        (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
+        (l.yaw, l.pitch) = (p.yaw, -0.22);
+        if !own {
+            let mid = sim.soil.on(at - d * 1.0) + Vec3::Y * 1.05;
+            let eye = sim.soil.on(at + d * 0.9 + d.cross(Vec3::Y) * 3.6) + Vec3::Y * 1.7;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(mid, Vec3::Y), 0.85));
+        }
+        println!("CAREZZA {k} a {at}: {:?}", sim.fauna.breed);
+    }
+    // qui niente deve spaventarle
+    sim.hoard.clear();
+    if let Some(s) = &mut sim.shift {
+        s.bands.clear();
+    }
+    sim.fauna.herds.iter_mut().for_each(|h| h.fear = 0.0);
+    (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2, -0.22);
+    // qualche pacca con calma, poi a raffica, poi camminando
+    l.hand |= matches!(f, 318 | 340 | 358) || (374..470).contains(&f) && f % 5 == 0;
+    l.cmd = Input { mv: vec2(0.0, (f > 446) as i32 as f32), yaw: l.yaw, pitch: l.pitch, arm: l.arm, ..default() };
+    if f > 446 {
+        (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2 - 1.9 * ((f - 446) as f32 / 40.0).min(1.0), -0.12);
+    }
+    if f > 318 && f % 30 == 0 {
+        println!("CAREZZA f {f}: {:?}", sim.fauna.pet.map(|p| (p.beast, p.combo, sim.fauna.beasts[p.beast].squash.0)));
+    }
+}
+fn flat_of(v: Vec3) -> Vec3 {
+    v.with_y(0.0)
 }

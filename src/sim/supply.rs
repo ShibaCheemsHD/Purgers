@@ -159,6 +159,8 @@ pub(super) fn warm() {
         s.spawn(super::boon::warm);
         s.spawn(super::swarm::warm);
         s.spawn(super::otre::warm);
+        s.spawn(super::kite::shapes);
+        s.spawn(super::macina::shapes);
         s.spawn(super::miracle::warm);
         // e i tre nemici: il primo Rigattiere incontrato costava un secondo fermo
         s.spawn(|| super::hoarder::Hoarder::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
@@ -231,6 +233,11 @@ impl World {
                 && let Some(k) = self.near_box(i)
             {
                 self.open_box(i, k, out);
+            } else if inp.hand
+                && !self.shift.as_ref().is_some_and(|s| s.lift_near(at))
+                && let Some(k) = self.near_beast(i)
+            {
+                self.pat(k, out);
             }
             if inp.call {
                 self.call_station(i, out);

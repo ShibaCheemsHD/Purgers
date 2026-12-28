@@ -81,6 +81,7 @@ pub mod mat {
     pub const PLASTER_F: u8 = 72;
     pub const GREEN: u8 = 73; // legno dipinto: persiane verdi e azzurre
     pub const BLUE: u8 = 74;
+    pub const SAIL: u8 = 75; // pelle tesa dell'aquilone: pergamena, non carne viva
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

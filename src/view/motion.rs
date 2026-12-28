@@ -32,6 +32,8 @@ pub struct Cue<'a> {
     pub soil: &'a dyn Fn(Vec3) -> f32,
     /// Il volo: il corpo intero lo stende chi disegna, qui cambiano gambe, braccia e ali.
     pub soar: super::fly::Soar,
+    /// La carezza: il punto sul pelo e da che parte è fuori, nel mondo.
+    pub pet: Option<(Vec3, Vec3)>,
 }
 
 /// La posa di un fotogramma, nello spazio dell'angelo (piedi nell'origine, sguardo verso -z).
@@ -215,6 +217,9 @@ pub struct Gait {
     /// Polsi del fotogramma prima, nello spazio del busto, e la loro velocità: braccia e arma pesano, e il busto le sente.
     wrists: Option<[(Vec3, Vec3); 2]>,
     raised: f32,
+    /// Quanto la sinistra accarezza, e dove era l'ultima volta (nello spazio dell'angelo).
+    fond: f32,
+    fur: Option<(Vec3, Vec3)>,
     /// A che punto erano il colpo di Raschiatoio e il gesto del miracolo nel fotogramma prima.
     blow: f32,
     call: f32,
@@ -697,7 +702,19 @@ impl Gait {
         let open = p.halo.open.is_some();
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
         let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (p.halo.at(l.0).card().sort, l.1));
-        let sign = gesture(self.raised, cast, c.pitch);
+        let mut sign = gesture(self.raised, cast, c.pitch);
+        // ---- la pacca: solo la sinistra, che scatta sul pelo e torna; il corpo fa quello che stava facendo
+        self.fond += (c.pet.is_some() as i32 as f32 - self.fond) * ease(if c.pet.is_some() { 30.0 } else { 13.0 });
+        if let Some((at, up)) = c.pet {
+            let q = Quat::from_rotation_y(-c.yaw);
+            let (at, up) = (q * (at - c.at), q * up);
+            let was = self.fur.filter(|_| self.fond > 0.3).unwrap_or((at, up));
+            self.fur = Some((was.0.lerp(at, ease(34.0)), was.1.lerp(up, ease(34.0))));
+        }
+        let pat = span(self.fond, 0.0, 1.0);
+        // un accenno di spalla in avanti, se no la mano non arriva a una pecora
+        sign.bow += 0.14 * pat;
+        sign.wrench -= 0.22 * pat;
         let lunge = if blade && sign.lunge == 0.0 { low.lunge } else { sign.lunge };
         let drive = lunge * (1.0 - self.go) * (1.0 - air);
 
@@ -1215,7 +1232,7 @@ impl Gait {
         let grasp = self.grasp;
         let wrists_at = [0, 1].map(|n| hands[n].wrist(grasp[n]));
 
-        let held = 1.0 - self.loose.max(sign_w).max(moves.belt);
+        let held = 1.0 - self.loose.max(sign_w).max(moves.belt).max(pat);
         let mut solid = vec![(hands[0].at.translation, GIRTH.2), (wrists_at[0], GIRTH.2)];
         for (at, r) in tools::bulk(shown) {
             solid.push((mine.transform_point(*at), *r));
@@ -1270,6 +1287,12 @@ impl Gait {
         let mut l = mix_in(hands[1], dangle, 1.2, 0.8, 0.22, self.loose);
         l = mix_in(l, belt, 1.0, 0.6, 0.45, moves.belt);
         l = mix_in(l, sign, 0.25, 0.30, flex, sign_w);
+        if let Some((fur, up)) = self.fur.filter(|_| pat > 0.0) {
+            // il palmo sul pelo, le dita in avanti
+            let tips = vec3(0.12, -0.25, -1.0);
+            let flat = laid(fur + up * 0.055, tips - up * tips.dot(up), -up);
+            l = mix_in(l, to_chest(flat), 0.5, 0.45, 1.05, pat);
+        }
         let own = eject(&[(l.at.translation, GIRTH.2), (l.wrist(grasp[1]), GIRTH.2)], &[(l.wrist(grasp[1]), -1.0)]);
         l.at.translation += own;
         let targets = [hands[0], l];
@@ -1434,7 +1457,7 @@ impl Gait {
             waist,
             toes,
             elbows,
-            open: sign_w > 0.35 && !down,
+            open: sign_w.max(pat) > 0.35 && !down,
             knees,
             pads,
             tassets,
@@ -1508,15 +1531,16 @@ struct Sign {
     lunge: f32,
 }
 
+/// Una mano aperta: dove sta, dove puntano le dita, dove guarda il palmo.
+fn laid(p: Vec3, tips: Vec3, palm: Vec3) -> Transform {
+    let y = -tips.normalize();
+    let x = (palm - y * palm.dot(y)).normalize();
+    Transform::from_translation(p).with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))))
+}
 /// Chiamando alza la mano aperta e apre il petto; poi ogni ruolo ha il suo colpo, dato con le gambe: si carica in un
 /// decimo di secondo, perché il miracolo parte subito, ma il peso ci mette molto di più a tornare indietro.
 fn gesture(raised: f32, cast: Option<(Sort, f32)>, pitch: f32) -> Sign {
-    // dove sta la mano, dove puntano le dita, dove guarda il palmo
-    let at = |p: Vec3, tips: Vec3, palm: Vec3| {
-        let y = -tips.normalize();
-        let x = (palm - y * palm.dot(y)).normalize();
-        Transform::from_translation(p).with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))))
-    };
+    let at = laid;
     // la mano aperta accanto alla testa, il gomito piegato, il palmo verso il mirino e il mento in su
     let call = at(vec3(-0.60, 0.86 + pitch * 0.12, -0.40), vec3(-0.05, 0.94, -0.32), vec3(0.20, -0.20, -1.0));
     let ask = Sign { hand: call, w: raised, flex: 0.45, duck: 0.035 * raised, bow: -0.09 * raised, wrench: -0.24 * raised, lunge: 0.0 };
@@ -1679,7 +1703,7 @@ mod tests {
             w.step(&[i]);
             let p = &w.players[0];
             let soil = |_: Vec3| 0.0;
-            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default() });
+            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None });
             let all = placed(&o);
             write!(out, "{} {} {}", p.pos.x, p.pos.y, p.pos.z).unwrap();
             for (_, t) in &all {
@@ -1793,7 +1817,7 @@ mod tests {
                                 let p = &w.players[0];
                                 let soil = |_: Vec3| 0.0;
                                 let now = n as f32 * DT;
-                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default() });
+                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None });
                                 for (k, f) in faults(&o).iter().enumerate() {
                                     if f.0 > bad[k].0 {
                                         bad[k] = (f.0, n);
@@ -1854,7 +1878,7 @@ mod tests {
                 rolls += p.fly.as_ref().is_some_and(|f| f.twirl.0 != 0.0 && f.twirl.1 < DT * 1.5) as i32;
                 ram = ram.max(soar.ram);
                 let soil = |_: Vec3| 0.0;
-                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw, pitch, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: soar.clone() });
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw, pitch, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: soar.clone(), pet: None });
                 for (k, f) in faults(&o).iter().enumerate() {
                     if f.0 > bad[k].0 {
                         bad[k] = (f.0, n);
