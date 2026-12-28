@@ -5262,13 +5262,20 @@ fn vedi_suolo() {
         println!("{:?}: {:.2} s", zone.biome, t.elapsed().as_secs_f32());
         let n = erode::CAUSES;
         let (mut shade, mut why) = (vec![], vec![]);
+        let play: Vec<Vec3> = (0..n * n / 16).map(|i| vec3((i % (n / 4) * 4) as f32 - soil::HALF, 0.0, (i / (n / 4) * 4) as f32 - soil::HALF)).filter(|p| gloom::depth(bevy::math::vec2(p.x, p.z)) < 0.0).collect();
+        let mut tall: Vec<f32> = play.iter().map(|p| s.at(*p)).collect();
+        tall.sort_by(f32::total_cmp);
+        let part = |k: f32| tall[(k * (tall.len() - 1) as f32) as usize];
+        let hill = play.iter().map(|p| { let near = (0..16).map(|k| s.at(*p + bevy::math::Quat::from_rotation_y(k as f32 * 0.3927) * Vec3::X * if k % 2 == 0 { 60.0 } else { 30.0 })); let (a, b) = near.fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h))); b - a });
+        let pend = play.iter().map(|p| s.slope(*p).length()).sum::<f32>() / play.len() as f32;
+        println!("quote: min {:.1} 10% {:.1} media {:.1} 90% {:.1} max {:.1}; dislivello entro 60 m: {:.1}; pendenza media {pend:.2}", tall[0], part(0.1), part(0.5), part(0.9), part(1.0), hill.sum::<f32>() / play.len() as f32);
         let mut steep = 0;
         for i in 0..n * n {
             let p = vec3((i % n) as f32 + 0.5 - soil::HALF, 0.0, (i / n) as f32 + 0.5 - soil::HALF);
             let g = s.slope(p);
             steep += (g.length() > soil::STEEP) as usize;
             let l = 0.62 - 0.45 * (g.x + g.z);
-            let h = 0.75 + 0.02 * s.at(p);
+            let h = 0.62 + 0.013 * s.at(p);
             let grown = crop[(i % n) * 2 + (i / n) * 2 * soil::PATCHES] & 15 != 0;
             let tint = match s.skin(p) {
                 m if m == voxel::mat::WATER => [0.3, 0.5, 1.0],
@@ -5286,5 +5293,143 @@ fn vedi_suolo() {
             out.extend(px);
             std::fs::write(format!("{dir}/{b}-{name}.ppm"), out).unwrap();
         }
+    }
+}
+
+// ------------------------------------------------------------------ crolli
+
+/// Disegna di lato ciò che c'è nel mondo, senza scheda video: un fotogramma ogni `each` passi, in un foglio solo.
+struct Strip {
+    wide: usize,
+    high: usize,
+    from: Vec3,
+    zoom: f32,
+    shots: Vec<Vec<[u8; 3]>>,
+    turn: f32,
+}
+impl Strip {
+    fn shot(&mut self, w: &World) {
+        let n = self.wide * self.high;
+        let (mut px, mut far) = (vec![[205u8, 215, 225]; n], vec![f32::MIN; n]);
+        // tre quarti, così si vedono due facce
+        let turn = bevy::math::Quat::from_rotation_y(self.turn);
+        let bodies = w.props.iter().map(|p| (&p.body, 1.0)).chain(w.chunks.iter().map(|c| (&c.body, 0.75)));
+        for (b, tone) in bodies {
+            let g = &b.grid;
+            let r = (g.size * self.zoom * 0.7).ceil() as i32;
+            for i in g.solid() {
+                let p = turn * (b.pose.transform_point(g.center(g.cell_of(i))) - self.from);
+                let (x, y) = ((p.x * self.zoom) as i32 + self.wide as i32 / 2, self.high as i32 - 8 - (p.y * self.zoom) as i32);
+                let m = g.cells[i] as u32;
+                let edge = if tone < 1.0 && (b.id + i as u32 / 7) % 2 == 0 { 0.9 } else { 1.0 };
+                let k = tone * edge * (0.8 + 0.2 * ((p.x * 0.7).sin()));
+                let tint = [90 + (m * 37 % 120) as u8, 80 + (m * 61 % 110) as u8, 60 + (m * 23 % 100) as u8].map(|c| (c as f32 * k) as u8);
+                for dy in 0..r {
+                    for dx in 0..r {
+                        let (x, y) = (x + dx, y - dy);
+                        if x >= 0 && y >= 0 && (x as usize) < self.wide && (y as usize) < self.high {
+                            let j = x as usize + self.wide * y as usize;
+                            if p.z > far[j] {
+                                (far[j], px[j]) = (p.z, tint);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.shots.push(px);
+    }
+    fn save(&self, name: &str, cols: usize) {
+        let rows = self.shots.len().div_ceil(cols);
+        let mut out = format!("P6 {} {} 255\n", self.wide * cols, self.high * rows).into_bytes();
+        for y in 0..self.high * rows {
+            for x in 0..self.wide * cols {
+                let s = self.shots.get(x / self.wide + cols * (y / self.high));
+                out.extend(s.map_or([0; 3], |s| s[x % self.wide + self.wide * (y % self.high)]));
+            }
+        }
+        std::fs::write(format!("/tmp/{name}.ppm"), out).unwrap();
+    }
+}
+
+/// Da guardare, non da superare: `CHI=torre,casa cargo test --release crolli_da_guardare -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn alberi_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("quercia,faggio,piano".into());
+    // quanto dista dal muro, in altezze dell'albero: l'ultimo ci si appoggia appena
+    for (name, kind, home, far) in [("quercia", Oak, House(0), 0.55), ("faggio", Beech, House(2), 0.5), ("piano", Beech, House(0), 0.15)] {
+        if !who.split(',').any(|w| w == name) {
+            continue;
+        }
+        let g = (0..6).map(|k| kind.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+        let (h, tall) = (home.grid(0), g.dims.y as f32 * g.size);
+        let z = h.origin.z + h.dims.z as f32 * h.size + tall * far;
+        println!("{name}: alto {tall:.1}, casa alta {:.1}, legno {:.0} kg", h.dims.y as f32 * h.size, g.mass());
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let house = w.add(vec3(0.0, -0.3, 0.0), 0.0, h);
+        let i = w.add(vec3(0.0, -0.3, z), 0.0, g);
+        fell(&mut w, i, vec3(0.0, 0.0, z), Vec3::NEG_Z);
+        let mut s = Strip { wide: 420, high: 300, from: vec3(0.0, 0.0, 4.0), zoom: 18.0, shots: vec![], turn: -1.35 };
+        let (mut worst, mut fast) = (0.0f64, 0.0f32);
+        for t in 0..32 * 12 {
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            worst = worst.max(c.elapsed().as_secs_f64() * 1e3);
+            for c in w.chunks.iter().filter(|c| c.body.grid.count > 60) {
+                fast = fast.max(w.phys.bodies[c.rb].linvel().length());
+            }
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        let p = &w.props[house];
+        println!("ALBERO {name}: casa {:.2}, velocità {fast:.1}, pezzi {}, peggiore {worst:.1} ms", p.body.grid.count as f32 / p.n0 as f32, w.chunks.len());
+        s.save(name, 8);
+    }
+}
+#[test]
+#[ignore]
+fn crolli_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("torre,casa,alta,albero".into());
+    let all = [("torre", Belfry, 24, 60.0), ("casa", House(2), 40, 60.0), ("alta", House(4), 40, 60.0), ("chiesa", Church, 24, 60.0)];
+    for (name, kind, frames, _) in all.into_iter().filter(|a| who.split(',').any(|w| w == a.0)) {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let tall = g.dims.y as f32 * g.size;
+        let from = (g.origin + half).with_y(0.0);
+        let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+        assert!(w.props[i].check().loose.is_empty() && w.props[i].check().crushed.is_empty(), "{name} intera non regge: {} {}", w.props[i].check().loose.len(), w.props[i].check().crushed.len());
+        let hits: usize = std::env::var("COLPI").map_or(5, |c| c.parse().unwrap());
+        println!("  {name}: intera {:.2}", w.props[i].check().load);
+        let mut s = Strip { wide: 300, high: 330, from: Vec3::ZERO, zoom: 300.0 / (tall * 1.15), shots: vec![], turn: -0.6 };
+        s.shot(&w);
+        let (mut worst, mut sum, mut most) = (0.0f64, 0.0f64, 0);
+        for t in 0..frames * 12 {
+            // cariche una dopo l'altra lungo la facciata, come chi ci spara sul serio
+            if t < 12 * hits && t % 12 == 0 {
+                let mut out = Out::default();
+                let x = half.x * (0.7 - 1.4 * (t / 12) as f32 / (hits - 1) as f32);
+                let from = vec3(x, 0.9, half.z + 4.0);
+                let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
+                w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+                println!("  {name}: {} colpi, carico {:.2}", t / 12 + 1, w.props[i].check().load);
+            }
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            let ms = c.elapsed().as_secs_f64() * 1e3;
+            (worst, sum, most) = (worst.max(ms), sum + ms, most.max(w.chunks.len()));
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
+        s.save(name, 8);
     }
 }

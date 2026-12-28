@@ -251,8 +251,14 @@ impl Spray<'_, '_, '_> {
         self.burn(at + Vec3::Y * 0.7 * k, 5_200_000.0 * k, 1.15 * k.sqrt(), 2.2 * k);
         self.c.star(at, 2.3 * k, 0.05, muzzle_hue());
         self.c.glow(at, 5.5 * k, 0.16, vec4(3.4, 1.9, 0.8, 1.0));
-        let soot = vec4(0.215, 0.180, 0.155, 1.1);
-        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 2.0 * k.sqrt(), 2.9 * k, 5.4 * k.sqrt(), soot);
+        if *super::volume::STYLE == 3 {
+            return self.glory(view, at, k);
+        }
+        // scolpito, il fumo ha sagome piene: ne basta meno, più scuro, e la terra non deve coprire il fuoco
+        let solid = *super::volume::STYLE > 0;
+        let soot = if solid { vec4(0.105, 0.080, 0.078, 1.1) } else { vec4(0.215, 0.180, 0.155, 1.1) };
+        let last = if solid { 3.4 } else { 5.4 };
+        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 2.0 * k.sqrt(), 2.9 * k, last * k.sqrt(), soot);
         if room > 0.45 {
             // due lobi più piccoli: la sagoma non è mai una palla sola
             for _ in 0..2 {
@@ -278,17 +284,30 @@ impl Spray<'_, '_, '_> {
         }
         if low {
             if room > 0.25 {
+                let (fast, tight, long) = if solid { (12.5, 0.62, 1.0) } else { (18.5, 0.40, 1.6) };
                 self.c.eject(
                     foot,
-                    18.5 * k.sqrt(),
-                    0.40,
-                    1.6 * k.sqrt(),
+                    fast * k.sqrt(),
+                    tight,
+                    long * k.sqrt(),
                     (earth * vec4(0.55, 0.46, 0.38, 1.0)).with_w(1.6),
                 );
                 // il gambo che lega la palla a terra
                 let stem = (earth * vec4(0.80, 0.74, 0.68, 1.0)).with_w(1.3);
-                self.c.plume(foot, (1.5 * k, 2.3 * k), 6.0 * k, 4.6 * k.sqrt(), stem, 0.0);
-                self.c.surge(foot, 6.5 * k, 1.25 * k, 2.2 * k.sqrt(), earth.with_w(0.65));
+                if solid {
+                    self.c.plume(
+                        foot,
+                        (1.1 * k, 1.5 * k),
+                        4.6 * k,
+                        3.0 * k.sqrt(),
+                        stem * vec4(0.8, 0.72, 0.68, 1.0),
+                        0.0,
+                    );
+                    self.c.surge(foot, 5.4 * k, 0.75 * k, 1.15 * k.sqrt(), earth.with_w(0.65));
+                } else {
+                    self.c.plume(foot, (1.5 * k, 2.3 * k), 6.0 * k, 4.6 * k.sqrt(), stem, 0.0);
+                    self.c.surge(foot, 6.5 * k, 1.25 * k, 2.2 * k.sqrt(), earth.with_w(0.65));
+                }
             } else {
                 self.skirt(foot, (12.0 * k) as usize, 9.0 * k, 0.8 * k, earth);
             }
@@ -298,6 +317,34 @@ impl Spray<'_, '_, '_> {
                 let (size, life) = ((0.03 + 0.08 * self.r().powi(2)) * k.sqrt(), 1.6 + 1.4 * self.r());
                 self.bit(foot + Vec3::Y * 0.1, mat::PLOW, v, size, life);
             }
+        }
+    }
+    /// Lo scoppio sacro: un lampo a raggi, l'aureola che si allarga, fontane d'oro e poco fumo chiaro.
+    fn glory(&mut self, view: &View, at: Vec3, k: f32) {
+        let soil = &view.sim.soil;
+        let (n, foot) = (soil.normal(at), soil.on(at));
+        let low = at.y - foot.y < 1.6 * k;
+        let gold = vec4(3.2, 1.55, 0.22, 1.0);
+        let pale = vec4(0.30, 0.235, 0.20, 1.0);
+        self.c.flare(at, 5.0 * k, 0.24, vec4(3.8, 2.9, 1.5, 1.0));
+        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 2.4 * k.sqrt(), 2.5 * k, 2.3 * k.sqrt(), pale);
+        for i in 0..(11.0 * k) as usize {
+            // raggi dritti, più lunghi verso l'alto
+            let a = i as f32 * 2.4 + self.r();
+            let d = vec3(a.cos(), 0.15 + 1.5 * self.r(), a.sin()).normalize();
+            let long = (4.0 + 5.0 * self.r()) * k * (0.6 + 0.6 * d.y);
+            let life = 0.20 + 0.22 * self.r();
+            self.c.trace(Kind::Beam, at + d * 0.8 * k, at + d * long, 0.22 * k, life, gold * 0.8);
+        }
+        self.c.sparks(at, Vec3::Y, (70.0 * k) as usize, 15.0, 11.0, gold);
+        self.c.sparks(at, Vec3::Y, (50.0 * k) as usize, 7.0, 19.0, gold);
+        self.c.embers(at + Vec3::Y * 0.8 * k, 2.0 * k, (60.0 * k) as usize, 3.6, gold * 0.8);
+        self.c.shock(at, 9.0 * k, 0.34, 1.0);
+        self.c.ring(at + Vec3::Y * 1.6 * k, Vec3::Y, 5.5 * k, 0.75, gold * 1.4);
+        self.c.ring(at + Vec3::Y * 3.2 * k, Vec3::Y, 3.4 * k, 1.1, gold * 1.4);
+        if low {
+            self.c.surge(foot, 5.4 * k, 0.7 * k, 1.0 * k.sqrt(), pale.with_w(0.65));
+            self.c.stamp(Kind::Scorch, foot, n, 2.4 * k, 24.0, vec4(2.6, 1.5, 0.30, 1.0));
         }
     }
     /// La luce di un incendio: bianca, poi arancio, poi rossa, e intanto sale con la palla.

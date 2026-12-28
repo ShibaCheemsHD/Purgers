@@ -114,7 +114,8 @@ impl World {
         if v.weak.is_empty() {
             prop.strain = 0.0;
         } else if prop.strain == 0.0 {
-            prop.strain = 1e-3;
+            // quando ha cominciato a cedere non si ferma più a pensarci
+            prop.strain = if prop.tilt == Vec3::ZERO { 1e-3 } else { super::prop::CREAK * 0.6 };
         }
         prop.weak = v.weak;
         let n: usize = v.falls.iter().map(|c| c.len()).sum();
@@ -147,7 +148,14 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
             self.fell(w, cells, lean + side, out);
         }
-        self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
+        // un pezzo di muro intero gira attorno al piede dalla parte che ha ceduto, o scende dritto; le briciole cadono e basta
+        let tilt = if v.lean == Vec3::ZERO { self.props[w].tilt } else { v.lean };
+        let g = &self.props[w].body.grid;
+        let (walls, falls): (Vec<_>, Vec<_>) = falls.into_iter().partition(|c| c.len() as f32 * g.size.powi(3) > super::crash::SLAB);
+        for cells in walls {
+            self.tumble(w, cells, tilt, out);
+        }
+        self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + tilt * (c.y - base) * 0.3);
         self.sync_shape(w);
         let prop = &mut self.props[w];
         prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);

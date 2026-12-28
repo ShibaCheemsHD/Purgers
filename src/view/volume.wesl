@@ -38,7 +38,7 @@ struct Smog {
     haze: vec4<f32>,
     // x corpi, y luci, z onde, w passi per attraversare un corpo
     many: vec4<f32>,
-    // x secondi
+    // x secondi; y stile: 0 vapore vero, 1 fumetto, 2 pixel, 3 sacro
     clock: vec4<f32>,
     bodies: array<Body, 24>,
     lamps: array<Lamp, 6>,
@@ -74,6 +74,9 @@ fn blaze(t: f32) -> vec3<f32> {
     return mix(c, vec3<f32>(13.0, 9.0, 4.2), smoothstep(0.78, 1.0, t));
 }
 
+// Uno se il fumo è scolpito in gobbe piene, zero se è vapore.
+fn carved() -> f32 { return step(0.5, smog.clock.y); }
+
 // Quanta materia (x), quanto calda (y), quanto è addentro (z, sotto zero è fuori) in un punto. `fine` spento = solo la forma grossa, per l'ombra che si fa da sé.
 fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
     let kind = i32((*b).half.w + 0.5);
@@ -92,12 +95,14 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
         let w = vec2<f32>(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a));
         let q = vec3<f32>(q0.x / rho * (0.52 + w.x), w.y, q0.z / rho * (0.52 + w.x));
         let n = textureSampleLevel(billow, tile, q * 0.46 + seed, 0.0);
-        var body = 1.0 - r0 - (1.0 - n.r) * mix(0.60, 0.78, worn) - worn * 0.34;
+        // scolpita, la polvere è un gruppo di sbuffi e non un masso
+        let loose = carved() * step((*b).way.y, 0.8) * 0.42;
+        var body = 1.0 - r0 - (1.0 - n.r) * (mix(0.60, 0.78, worn) + loose) - worn * mix(0.34, 0.85, carved());
         if (body < -0.12) { return vec3<f32>(0.0, 0.0, -1.0); }
         var f = 0.5;
         if (fine) {
             f = textureSampleLevel(billow, tile, q * 1.55 + seed + vec3<f32>(0.0, -age * 0.05, 0.0), 0.0).g;
-            body -= (1.0 - f) * mix(0.16, 0.34, worn);
+            body -= (1.0 - f) * mix(0.16, 0.34, worn) * (1.0 - 0.6 * carved());
         }
         let hot = (*b).fire.x;
         // il fuoco si vede nelle pieghe fra una gobba e l'altra, e per ultimo nel cuore
@@ -117,9 +122,9 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
         let k = 1.9 / (0.6 + sqrt(big));
         let curl = vec3<f32>(l.x, l.y - (rho - big) * 0.22, l.z) * k;
         let n = textureSampleLevel(billow, tile, curl * 0.36 + seed, 0.0);
-        var body = e - (1.0 - n.r) * mix(0.85, 1.05, worn) - worn * 0.40 + 0.10;
+        var body = e - (1.0 - n.r) * mix(0.85, 1.05, worn) - worn * mix(0.40, 1.35, carved()) + 0.10;
         if (fine && body > -0.12) {
-            body -= (1.0 - textureSampleLevel(billow, tile, curl * 1.15 + seed, 0.0).g) * 0.24;
+            body -= (1.0 - textureSampleLevel(billow, tile, curl * 1.15 + seed, 0.0).g) * 0.24 * (1.0 - 0.6 * carved());
         }
         return vec3<f32>(smoothstep(0.0, 0.32, body), 0.0, body);
     }
@@ -136,9 +141,9 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
         let q = vec3<f32>(l.x - bend.x, l.y - age * (*b).fire.z, l.z - bend.y) / (0.55 * (*b).way.y + 0.45 * r);
         let n = textureSampleLevel(billow, tile, q * 0.25 + seed, 0.0);
         let ends = smoothstep(1.0, 0.55, h);
-        var body = e - (1.0 - n.r) * 0.85 - worn * mix(0.75, 0.35, h) + 0.16 - (1.0 - ends) * 0.45;
+        var body = e - (1.0 - n.r) * 0.85 - worn * mix(mix(0.75, 0.35, h), 1.0, carved()) + 0.16 - (1.0 - ends) * 0.45;
         if (fine && body > -0.12) {
-            body -= (1.0 - textureSampleLevel(billow, tile, q * 0.90 + seed, 0.0).g) * 0.26;
+            body -= (1.0 - textureSampleLevel(billow, tile, q * 0.90 + seed, 0.0).g) * 0.26 * (1.0 - 0.6 * carved());
         }
         let hot = (*b).fire.x;
         let t = hot * (1.35 - h * 1.7) + (0.55 - n.r) * 0.7;
@@ -205,6 +210,7 @@ fn march(in: FullscreenVertexOutput) -> Half {
     }
     if (n == 0) { return Half(vec4<f32>(0.0), vec4<f32>(wall, wall, 0.0, 0.0)); }
 
+    if (carved() > 0.5) { return carve(eye, ray, wall, hits, n, t); }
     let roll = still(in.position.xy);
     let toward = max(dot(ray, smog.sun.xyz), 0.0);
     let phase = 0.72 + 0.9 * pow(toward, 6.0);
@@ -283,6 +289,202 @@ fn march(in: FullscreenVertexOutput) -> Half {
     return Half(vec4<f32>(light, a), vec4<f32>(wall, away, 0.0, 0.0));
 }
 
+// Il fumo scolpito: si cerca la prima gobba e di quella si guardano la luce e il calore. Costa meno del vapore, perché ci si ferma lì.
+// Esce la luce del cielo sulla materia, e a parte quanto sole prende e quanto scotta: le tinte piatte le fa `join`, a punti interi.
+fn carve(eye: vec3<f32>, ray: vec3<f32>, wall: f32, hits: array<vec4<f32>, 8>, n: i32, start: f32) -> Half {
+    var spans = hits;
+    var t = start;
+    var best = -1.0;
+    var here = -1;
+    var last = t;
+    var dot_ = 1.0 / f32(textureDimensions(img).y);
+    for (var k = 0; k < 72; k++) {
+        if (t >= wall) { break; }
+        var next = 1e9;
+        var hop = 1e9;
+        for (var j = 0; j < n; j++) {
+            if (t < spans[j].x) { next = min(next, spans[j].x); continue; }
+            if (t >= spans[j].y) { continue; }
+            var b = smog.bodies[i32(spans[j].z)];
+            let m = inside(&b, eye + ray * t, t, true).z;
+            let wide = scale(&b);
+            // quanto manca alla superficie, contato in punti dello schermo
+            best = max(best, m * wide / (t * dot_ * 3.0));
+            if (m > 0.0) { here = i32(spans[j].z); break; }
+            hop = min(hop, select(clamp(-m * wide * 0.7, spans[j].w * 0.16, spans[j].w), spans[j].w * 0.6, m <= -0.9));
+        }
+        if (here >= 0) { break; }
+        if (hop > 1e8) {
+            if (next > 1e8) { break; }
+            t = next + 0.0001;
+            last = t;
+            continue;
+        }
+        last = t;
+        t += min(hop * (1.0 + t * 0.004), max(next - t, 0.001));
+    }
+    if (here < 0) { return Half(vec4<f32>(0.0, 0.0, 0.0, clamp(0.5 + best, 0.0, 0.5)), vec4<f32>(wall, wall, 0.0, 0.0)); }
+    var b = smog.bodies[here];
+    for (var k = 0; k < 4; k++) {
+        let half = (last + t) * 0.5;
+        if (inside(&b, eye + ray * half, half, true).z > 0.0) { t = half; } else { last = half; }
+    }
+    let p = eye + ray * t;
+    let wide = scale(&b);
+    // la faccia della gobba, senza le grinze
+    let e = wide * 0.07;
+    let o = matter(&b, p, false).z;
+    let up = vec3<f32>(matter(&b, p + vec3<f32>(e, 0.0, 0.0), false).z, matter(&b, p + vec3<f32>(0.0, e, 0.0), false).z, matter(&b, p + vec3<f32>(0.0, 0.0, e), false).z) - o;
+    let face = normalize(clamp(-up, vec3<f32>(-0.3), vec3<f32>(0.3)) + vec3<f32>(0.00001));
+    var sun = dot(face, smog.sun.xyz) * 0.5 + 0.5;
+    // la gobba davanti fa ombra a quella dietro
+    if (smog.sun.w > 0.5) { sun *= 1.0 - 0.60 * smoothstep(0.0, 0.16, matter(&b, p + smog.sun.xyz * wide * 0.42, false).z); }
+    var l = smog.air.rgb * (0.62 + 0.38 * face.y);
+    for (var i = 0; i < i32(smog.many.y); i++) {
+        let away = smog.lamps[i].at.xyz - p;
+        let q = dot(away, away);
+        let toward = dot(away / sqrt(q + 0.01), face) * 0.5 + 0.5;
+        l += smog.lamps[i].color.rgb / (1.2 + q) * smoothstep(1.0, 0.4, sqrt(q) / smog.lamps[i].at.w) * step(0.45, toward) * 0.7;
+    }
+    let toxic = step(b.tone.r * 1.7, b.tone.g);
+    let hot = matter(&b, p + ray * wide * 0.06, false).y - 0.06 + (dot(face, -ray) - 0.55) * 0.45 * step(0.05, b.fire.x);
+    return Half(vec4<f32>(b.tone.rgb * l, 1.0), vec4<f32>(wall, t, sun, clamp(hot, 0.0, 1.2) * mix(1.0, -1.0, toxic)));
+}
+// Quanti metri vale un'unità di "quanto si è addentro".
+fn scale(b: ptr<function, Body>) -> f32 {
+    let kind = (*b).half.w;
+    if (kind == 0.0) { return (*b).at.w; }
+    if (kind == 1.0) { return min((*b).way.x, (*b).way.y); }
+    if (kind == 2.0) { return mix((*b).at.w, (*b).way.y, 0.5); }
+    return (*b).at.w * 0.5;
+}
+// Come `matter`, ma il fumo si apre davanti agli occhi e la polvere rada è fatta di gobbe più piccole.
+fn inside(b: ptr<function, Body>, p: vec3<f32>, t: f32, fine: bool) -> vec3<f32> {
+    var m = matter(b, p, fine);
+    if (m.z > -0.9) { m.z -= (1.0 - smoothstep(1.2, 5.0, t)) * 0.9 + (1.0 - min((*b).tone.w * (*b).half.y * 0.2, 1.0)) * 0.10; }
+    return m;
+}
+
+// Le tinte piatte. `step_` ammorbidisce di un niente il salto, che la scala non si veda.
+fn band(x: f32, at: f32) -> f32 { return smoothstep(at - 0.018, at + 0.018, x); }
+fn bayer(p: vec2<i32>) -> f32 {
+    let x = p.x & 3;
+    let y = p.y & 3;
+    let q = x ^ y;
+    return f32(((q & 1) << 3) | ((y & 1) << 2) | (q & 2) | ((y & 2) >> 1)) / 16.0 + 0.03;
+}
+fn chunk() -> i32 { return max(2, i32(round(f32(textureDimensions(img).y) / 270.0))); }
+fn flat_fire(t: f32, look: i32) -> vec4<f32> {
+    if (look == 3) {
+        var c = vec3<f32>(1.1, 0.26, 0.03);
+        c = mix(c, vec3<f32>(2.3, 0.85, 0.07), band(t, 0.32));
+        c = mix(c, vec3<f32>(3.8, 2.2, 0.35), band(t, 0.56));
+        c = mix(c, vec3<f32>(6.5, 5.4, 2.6), band(t, 0.84));
+        return vec4<f32>(c, band(t, 0.16));
+    }
+    var c = vec3<f32>(0.60, 0.085, 0.014);
+    c = mix(c, vec3<f32>(1.9, 0.33, 0.02), band(t, 0.28));
+    c = mix(c, vec3<f32>(3.2, 1.25, 0.06), band(t, 0.52));
+    c = mix(c, vec3<f32>(6.0, 4.4, 1.5), band(t, 0.84));
+    return vec4<f32>(c, band(t, 0.16));
+}
+fn cut_out(uv: vec2<f32>, where_: vec2<f32>, wall: f32) -> Whole {
+    let look = i32(smog.clock.y + 0.5);
+    let small = vec2<i32>(textureDimensions(half_color));
+    var spot = uv;
+    var grain = 0.0;
+    if (look == 2) {
+        let p = vec2<i32>(where_) / chunk();
+        spot = (vec2<f32>(p) + 0.5) * f32(chunk()) / vec2<f32>(textureDimensions(img));
+        grain = bayer(p) - 0.5;
+    }
+    let at = spot * vec2<f32>(small) - 0.5;
+    let base = vec2<i32>(round(at));
+    var c = vec3<f32>(0.0);
+    var deep_ = vec3<f32>(0.0);
+    var cover = 0.0;
+    var sum = 0.0;
+    var full = 0.0;
+    for (var j = 0; j < 9; j++) {
+        let q = clamp(base + vec2<i32>(j % 3 - 1, j / 3 - 1), vec2<i32>(0), small - 1);
+        let o = (vec2<f32>(q) - at) / 1.6;
+        let d = textureLoad(half_deep, q, 0);
+        let v = textureLoad(half_color, q, 0);
+        let apart = abs(d.x - wall) / (0.04 * wall + 0.10);
+        let front = step(d.y + 0.2, min(d.x, wall));
+        let w = max(1.0 - dot(o, o), 0.02) * max(1.0 / (1.0 + apart * apart * 4.0), front * 0.8) + 0.00001;
+        let k = w * step(0.75, v.a);
+        cover += v.a * w;
+        sum += w;
+        c += v.rgb * k;
+        deep_ += d.yzw * k;
+        full += k;
+    }
+    cover /= sum;
+    if (full <= 0.0) { return Whole(vec4<f32>(0.0), vec4<f32>(wall + 2.0, 0.0, 0.0, 0.0)); }
+    c /= full;
+    deep_ /= full;
+    let away = min(deep_.x, wall);
+    let sun = deep_.y;
+    let toxic = deep_.z < 0.0;
+    let hot = abs(deep_.z);
+    var a = smoothstep(0.56, 0.68, cover);
+    var lit = 0.0;
+    var t = hot;
+    if (look == 2) {
+        a = step(0.60, cover);
+        lit = 0.10 + 0.90 * clamp(floor((sun + grain * 0.14) * 4.6 - 0.6) / 3.0, 0.0, 1.0);
+        t = hot + grain * 0.16;
+    } else if (look == 3) {
+        lit = 0.16 + 0.34 * band(sun, 0.40) + 0.50 * band(sun, 0.70);
+    } else {
+        // l'ombra non è mai nera, e la luce piena è solo una falce: se no sembrano macchie su un lenzuolo
+        lit = 0.13 + 0.25 * band(sun, 0.34) + 0.52 * band(sun, 0.72);
+    }
+    let sky = max(smog.air.rgb, vec3<f32>(0.02));
+    c *= vec3<f32>(0.85, 0.80, 1.0) * mix(1.0, 0.7, lit) + smog.gold.rgb / sky * lit;
+    var f = flat_fire(t, look);
+    if (toxic) { f = vec4<f32>(f.grb * vec3<f32>(1.0, 1.0, 0.8), f.a); }
+    c = mix(c, f.rgb, f.a);
+    let fog = (1.0 - exp(-max(away - 25.0, 0.0) / 260.0)) * 0.8;
+    c = mix(c, smog.haze.rgb, fog);
+    return Whole(vec4<f32>(c * a, a), vec4<f32>(away + 2.0, a, 0.0, 0.0));
+}
+// Il tratto: dove il fumo finisce e dove una gobba ne copre un'altra. Più grosso dal lato in ombra, come sul resto.
+fn inked(at: vec2<i32>, c: vec4<f32>) -> vec4<f32> {
+    let me = textureLoad(half_deep, at, 0);
+    let look = i32(smog.clock.y + 0.5);
+    if (me.y < 0.5 || look == 3) { return c; }
+    let size = vec2<i32>(textureDimensions(half_deep));
+    let tall = f32(size.y);
+    var line = 0.0;
+    if (look == 2) {
+        let g = chunk();
+        for (var i = 0; i < 4; i++) {
+            let o = array<vec2<i32>, 4>(vec2<i32>(g, 0), vec2<i32>(-g, 0), vec2<i32>(0, g), vec2<i32>(0, -g))[i];
+            line = max(line, 1.0 - textureLoad(half_deep, clamp(at + o, vec2<i32>(0), size - 1), 0).y);
+        }
+        return vec4<f32>(c.rgb * mix(1.0, 0.40, step(0.5, line)), c.a);
+    }
+    let far = me.x - 2.0;
+    let r = clamp(tall * 0.0026 * (22.0 / (far + 10.0) + 0.35), 0.9, tall * 0.0042);
+    let to = smog.clip_from_world * vec4<f32>(smog.sun.xyz, 0.0);
+    let tilt = vec2<f32>(to.x, -to.y) / max(length(to.xy), 0.001);
+    for (var i = 0; i < 12; i++) {
+        let a = f32(i) * 0.5236;
+        let d = vec2<f32>(cos(a), sin(a));
+        let o = d * r * (1.0 - 0.55 * dot(d, tilt));
+        let q = textureLoad(half_deep, clamp(at + vec2<i32>(round(o)), vec2<i32>(0), size - 1), 0);
+        line = max(line, 1.0 - q.y);
+        // davanti a me c'è un'altra gobba
+        line = max(line, 0.85 * smoothstep(0.035, 0.055, (me.x - q.x) / (far + 3.0)) * step(0.5, q.y));
+    }
+    // l'inchiostro prende la tinta di ciò che contorna: attorno alla polvere chiara il nero la faceva sembrare sasso
+    let much = dot(c.rgb, vec3<f32>(0.33));
+    let ink = mix(c.rgb * 0.30, vec3<f32>(0.010, 0.007, 0.012), smoothstep(0.9, 1.6, max(c.r, much)));
+    return vec4<f32>(mix(c.rgb, ink * me.y, line), c.a);
+}
+
 // Quanto le nuvole di fumo tolgono il sole a un punto della scena.
 fn shaded(p: vec3<f32>) -> f32 {
     var sum = 0.0;
@@ -307,6 +509,14 @@ struct Whole {
 @fragment
 fn join(in: FullscreenVertexOutput) -> Whole {
     let wall = deep(textureLoad(img, vec2<i32>(in.position.xy), 0).a);
+    var shade = 1.0;
+    if (wall < 200.0 && smog.gold.w > 0.0) {
+        shade = mix(1.0, shaded(smog.eye.xyz + ray_of(in.uv) * wall), smog.gold.w);
+    }
+    if (carved() > 0.5) {
+        let o = cut_out(in.uv, in.position.xy, wall);
+        return Whole(vec4<f32>(o.color.rgb, 1.0 - (1.0 - o.color.a) * shade), o.deep);
+    }
     let small = vec2<i32>(textureDimensions(half_color));
     let at = in.uv * vec2<f32>(small) - 0.5;
     let base = vec2<i32>(round(at));
@@ -327,17 +537,15 @@ fn join(in: FullscreenVertexOutput) -> Whole {
     }
     c /= sum;
     away = min(away / sum, wall);
-    var shade = 1.0;
-    if (wall < 200.0 && smog.gold.w > 0.0) {
-        shade = mix(1.0, shaded(smog.eye.xyz + ray_of(in.uv) * wall), smog.gold.w);
-    }
     return Whole(vec4<f32>(c.rgb, 1.0 - (1.0 - c.a) * shade), vec4<f32>(away + 2.0, c.a, 0.0, 0.0));
 }
 
 // Le due stesure sull'immagine vera: prima il colore, poi la distanza dove il fumo copre davvero.
 @fragment
 fn lay(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    return textureLoad(half_color, vec2<i32>(in.position.xy), 0);
+    let c = textureLoad(half_color, vec2<i32>(in.position.xy), 0);
+    if (carved() < 0.5) { return c; }
+    return inked(vec2<i32>(in.position.xy), c);
 }
 @fragment
 fn mark(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {

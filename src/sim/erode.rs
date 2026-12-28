@@ -182,7 +182,70 @@ fn at_metre(list: &[f32], u: f32) -> f32 {
     list[i] + (b - list[i]) * u.fract()
 }
 
+/// Metri tra due punti dei rilievi grandi, e punti per lato.
+const WIDE: f32 = 4.0;
+const FEW: usize = (HALF * 2.0 / WIDE) as usize + 1;
+
 impl Soil {
+    /// Colline e valli vere. `low` sono i cerchi che stanno a quota zero, cioè nidi e gole: attorno il terreno sale, e
+    /// dal crinale si vede dentro. I torrenti stanno nelle valli perché le valli le hanno fatte loro. Il borgo sta in alto.
+    pub fn hills(&mut self, plan: &Plan, (wide, tall, ridge): (f32, f32, f32), low: &[(Vec2, f32)], town: Option<Vec2>, seed: u32) {
+        let streams: Vec<Vec<Vec2>> =
+            plan.water.iter().filter(|b| b.wide > 2.0).map(|b| along(&b.line, 6.0).into_iter().map(|p| p.0).collect()).collect();
+        let at = |i: usize| {
+            let p = vec2((i % FEW) as f32, (i / FEW) as f32) * WIDE - HALF;
+            let q = p + (vec2(lump(p / 90.0, seed + 11), lump(p / 90.0, seed + 12)) - 0.5) * 70.0;
+            let turn = |a: f32, w: f32| Vec2::from_angle(a).rotate(q) / w;
+            let dome = 0.68 * lump(turn(0.8, wide), seed + 13) + 0.32 * lump(turn(2.2, wide * 0.47), seed + 14);
+            let crest = 1.0 - (2.0 * lump(turn(1.4, wide * 1.15), seed + 15) - 1.0).abs();
+            let crest = crest * (0.75 + 0.5 * lump(turn(0.3, wide * 0.4), seed + 16));
+            let mut h = soft((dome - 0.28) / 0.46) * (1.0 - ridge) + crest * crest * ridge;
+            if let Some(c) = town {
+                h += (0.62 - h) * (1.0 - soft((p.distance(c) - 95.0) / 110.0));
+            }
+            let brook = streams.iter().flatten().map(|q| q.distance(p)).fold(f32::MAX, f32::min);
+            // il più vicino, ma sfumato: dove due nidi sono alla pari non resta uno spigolo
+            let nest = -14.0 * low.iter().map(|(c, r)| (-(c.distance(p) - r) / 14.0).min(60.0).exp()).sum::<f32>().max(1e-30).ln();
+            // oltre la linea si torna a zero, al buio. Come `gloom::depth`, ma senza salti verso l'interno
+            let four = |v: f32| (v / HALF).powi(8);
+            let edge = (four(p.x) + four(p.y)).powf(0.125) * HALF - super::gloom::LINE;
+            tall * h * soft((brook - 8.0) / 105.0) * soft((nest - 4.0) / 120.0) * soft((44.0 - edge) / 110.0)
+        };
+        let work = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let mut big = vec![0.0f32; FEW * FEW];
+        std::thread::scope(|s| {
+            for (k, part) in big.chunks_mut((FEW * FEW).div_ceil(work)).enumerate() {
+                let at = &at;
+                let from = k * (FEW * FEW).div_ceil(work);
+                s.spawn(move || part.iter_mut().enumerate().for_each(|(j, h)| *h = at(from + j)));
+            }
+        });
+        for _ in 0..7 {
+            let from = big.clone();
+            for z in 1..FEW - 1 {
+                for x in 1..FEW - 1 {
+                    let i = x + z * FEW;
+                    // dove deve stare a zero ci resta
+                    if from[i] > 0.0 {
+                        big[i] = from[i] * 0.4 + (from[i - 1] + from[i + 1] + from[i - FEW] + from[i + FEW]) * 0.15;
+                    }
+                }
+            }
+        }
+        self.sweep(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
+            // sedici punti attorno, non quattro: in controluce si vedrebbero i riquadri
+            let q = ((p + HALF) / WIDE).clamp(Vec2::splat(1.0), Vec2::splat(FEW as f32 - 2.001));
+            let (i, f) = (q.floor(), q - q.floor());
+            let four = |t: f32| {
+                let (a, t2, t3) = (1.0 - t, t * t, t * t * t);
+                [a * a * a, 3.0 * t3 - 6.0 * t2 + 4.0, 3.0 * (t + t2 - t3) + 1.0, t3].map(|v| v / 6.0)
+            };
+            let (u, v) = (four(f.x), four(f.y));
+            let from = i.x as usize - 1 + (i.y as usize - 1) * FEW;
+            h + (0..16).map(|k| big[from + k % 4 + k / 4 * FEW] * u[k % 4] * v[k / 4]).sum::<f32>()
+        });
+    }
+
     /// Tutte le forme, in ordine: roccia, valli dei torrenti, canaletti, letti, terrazze, strade.
     pub fn erode(&mut self, plan: &Plan, biome: Biome, seed: u32, calm: impl Fn(Vec2) -> f32 + Sync) {
         // il fianco che scende nel buio resta com'è
@@ -198,16 +261,36 @@ impl Soil {
         if biome == Biome::Town {
             self.terraces(plan, &land);
         }
+        // ogni casa ha il suo spiazzo: su un colle il paese sale a gradoni
+        let homes = plan.items.iter().filter(|i| i.kind.solid() && i.kind.plot().0 > 3.0);
+        let (mut farms, mut town): (Vec<(Vec2, f32)>, Vec<_>) = (vec![], vec![]);
+        for i in homes {
+            let h = (i.at, vec2(i.kind.plot().0, i.kind.plot().1).length() * 0.5 + 0.6);
+            if !matches!(i.kind, Kind::Farm | Kind::Barn) {
+                town.push(h);
+                continue;
+            }
+            // cascina, fienile e aia stanno sullo stesso piano
+            match farms.iter_mut().find(|f| f.0.distance(h.0) < 34.0) {
+                Some(f) => {
+                    let r = ((f.0.distance(h.0) + f.1 + h.1) * 0.5).max(f.1).max(h.1);
+                    *f = (f.0 + (h.0 - f.0).normalize_or_zero() * (r - f.1), r);
+                }
+                None => farms.push(h),
+            }
+        }
+        self.benches(&town, 9.0);
+        self.benches(&farms, 20.0);
         self.grade(plan, biome, &free);
     }
 
     /// Dove il pendio è forte la terra è scivolata via, e sotto ci sono strati di roccia.
     fn ledges(&mut self, biome: Biome, seed: u32, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let slope = slopes(&high(self));
-        let least = [0.20, 0.24, 0.26][biome as usize];
+        let least = [0.40, 0.44, 0.42][biome as usize];
         self.sweep(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
             let s = read(&slope, p);
-            let much = soft((s - least) / 0.10) * soft((lump(p / 46.0, seed) - 0.30) / 0.14) * free(p).min(1.0);
+            let much = soft((s - least) / 0.12) * soft((lump(p / 46.0, seed) - 0.42) / 0.14) * free(p).min(1.0);
             if much <= 0.0 {
                 return h;
             }
@@ -218,14 +301,13 @@ impl Soil {
     }
 
     /// Mette in piano dei cerchi, ognuno alla quota media di dove si trova.
-    pub fn benches(&mut self, list: &[(Vec2, f32)]) {
-        const SIDE: f32 = 15.0;
+    pub fn benches(&mut self, list: &[(Vec2, f32)], side: f32) {
         let mut to: std::collections::HashMap<u32, [f32; 3]> = Default::default();
         for (at, r) in list {
             let ring = (0..60).map(|k| *at + Vec2::from_angle(k as f32 * 2.4) * r * (k as f32 / 60.0).sqrt());
             let level = ring.map(|p| self.at(vec3(p.x, 0.0, p.y))).sum::<f32>() / 60.0;
-            beside(&[*at, *at + vec2(0.01, 0.0)], r + SIDE, |i, off, _| {
-                let much = 1.0 - soft((off.abs() - r) / SIDE);
+            beside(&[*at, *at + vec2(0.01, 0.0)], r + side, |i, off, _| {
+                let much = 1.0 - soft((off.abs() - r) / side);
                 // dentro il proprio cerchio la quota è quella e basta, anche se il vicino è attaccato
                 let k = much * much / (1.0001 - much);
                 let e = to.entry(i as u32).or_insert([0.0; 3]);
@@ -327,13 +409,13 @@ impl Soil {
     /// Ulivi, viti e orti sui pendii stanno su terrazze.
     fn terraces(&mut self, plan: &Plan, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let slope = slopes(&high(self));
-        let plots = plan.plots.iter().filter(|f| matches!(f.crop, Crop::Olives | Crop::Vine | Crop::Greens | Crop::Grass));
+        let plots = plan.plots.iter().filter(|f| matches!(f.crop, Crop::Olives | Crop::Vine));
         for f in plots {
             let lo = f.edge.iter().fold(Vec2::MAX, |a, b| a.min(*b));
             let hi = f.edge.iter().fold(Vec2::MIN, |a, b| a.max(*b));
             self.change(lo, hi, |p, h| {
                 let s = read(&slope, p);
-                let much = soft((super::scape::inside(&f.edge, p) - 1.0) / 3.5) * soft((s - 0.07) / 0.05) * free(p).min(1.0);
+                let much = soft((super::scape::inside(&f.edge, p) - 1.0) / 3.5) * soft((s - 0.13) / 0.05) * free(p).min(1.0);
                 if much <= 0.0 { h } else { h + (stairs(h, s, 1.15, 1.0) - h) * much }
             });
         }
@@ -343,7 +425,7 @@ impl Soil {
     fn grade(&mut self, plan: &Plan, biome: Biome, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let mut to: std::collections::HashMap<u32, [f32; 3]> = Default::default();
         for w in plan.roads.iter().filter(|w| w.wide < 16.0 && w.line.len() > 1) {
-            let level = profile(self, &w.line, 6);
+            let level = profile(self, &w.line, 11);
             if level.is_empty() {
                 continue;
             }
@@ -351,12 +433,19 @@ impl Soil {
             let sunk = if !track { 0.02 } else if biome == Biome::Wood { 0.26 } else { 0.14 };
             let half = w.wide * 0.5;
             let reach = half + 2.6;
+            // di ogni punto conta il tratto più vicino, o in salita si vedrebbe ogni giuntura
+            let mut side: std::collections::HashMap<u32, (f32, f32)> = Default::default();
             beside(&w.line, reach, |i, off, u| {
-                let off = off.abs();
+                let e = side.entry(i as u32).or_insert((f32::MAX, 0.0));
+                if off.abs() < e.0 {
+                    *e = (off.abs(), u);
+                }
+            });
+            side.into_iter().for_each(|(i, (off, u))| {
                 let much = 1.0 - soft((off - half) / 2.6);
                 // i due solchi delle ruote
                 let rut = if track && w.wide > 2.4 { 0.09 * (1.0 - ((off - 0.85).abs() / 0.55).min(1.0)) } else { 0.0 };
-                let e = to.entry(i as u32).or_insert([0.0; 3]);
+                let e = to.entry(i).or_insert([0.0; 3]);
                 let k = much * much;
                 (e[0], e[1], e[2]) = (e[0] + (at_metre(&level, u) - sunk * much - rut) * k, e[1] + k, e[2].max(much));
             });
@@ -441,7 +530,7 @@ impl Soil {
                         let rag = 0.24 * (lump(p / 3.0, seed + 5) - 0.5);
                         // l'erba tiene su quasi tutti i pendii: la roccia spunta solo sui salti, e a chiazze
                         let bare = 0.55 * (lump(p / 13.0, seed + 6) - 0.5) + 0.25 * (lump(p / 4.5, seed + 7) - 0.5);
-                        let rock = soft((s + bare - 0.60) / 0.28) * (1.0 - 0.8 * wet);
+                        let rock = soft((s + bare - 0.92) / 0.24) * (1.0 - 0.8 * wet);
                         let rich = damp.min(1.0 - soft((damp - 0.6) / 0.35)) * 2.0 * (1.0 - soft((s - 0.15) / 0.3));
                         *c = [damp + rag * damp, rock, trod + rag * trod, rich].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
                     }

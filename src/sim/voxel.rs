@@ -822,6 +822,34 @@ impl Grid {
         map.into_values().collect()
     }
 
+    /// Divide i cubetti indicati in blocchi grossi circa `side` metri, dalle facce storte; ognuno è tutto attaccato.
+    pub fn split_by(&self, cells: &[usize], side: f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 3], Vec<usize>> = Default::default();
+        for &i in cells {
+            let b = voronoi((self.center(self.cell_of(i)) + self.home) / side, 78);
+            map.entry(b.to_array()).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// I gruppi attaccati per una faccia fra i soli cubetti indicati.
+    pub fn extract_parts(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+        let mut inside: std::collections::HashSet<usize> = cells.iter().copied().collect();
+        let mut out = vec![];
+        for &s in cells {
+            if !inside.remove(&s) {
+                continue;
+            }
+            let (mut comp, mut k) = (vec![s], 0);
+            while k < comp.len() {
+                let c = self.cell_of(comp[k]);
+                k += 1;
+                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| inside.remove(j))));
+            }
+            out.push(comp);
+        }
+        out
+    }
+
     // ------------------------------------------------------------- scorrere
 
     /// La sabbia scende di un cubetto. Restituisce gli spostamenti (da, a): vuoto quando si è fermata.
