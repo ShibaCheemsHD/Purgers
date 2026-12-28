@@ -20,6 +20,17 @@ struct Finish {
     cell: vec4<f32>,
     // da dove si guardava nel fotogramma prima
     clip_before: mat4x4<f32>,
+    // ---- studio.rs: quanto valgono x ombre di nuvole, y raggi, z lontananza, w ombra di contatto
+    art: vec4<f32>,
+    // x poche tinte, y il male attorno ai nidi, z quante nuvole, w secondi
+    air: vec4<f32>,
+    // verso il sole; w 1 = notte
+    sun: vec4<f32>,
+    // colori del sole e della foschia; nei w, dove sta l'angelo (x e z)
+    gold: vec4<f32>,
+    haze: vec4<f32>,
+    // xy dove, z fin dove guasta, w raggio dell'onda che lo ha guarito (0 = è vivo)
+    nests: array<vec4<f32>, 8>,
 }
 @group(0) @binding(0) var img: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
@@ -115,6 +126,8 @@ fn apart(a: vec3<f32>, b: vec3<f32>) -> f32 {
 }
 struct Chunk {
     color: vec3<f32>,
+    // quanto è lontano ciò di cui si è preso il colore
+    away: f32,
     // da ricordare per il fotogramma dopo
     keep: vec4<f32>,
     // 1 = ci passa un bordo di colore o il tratto, 0 = dentro è tutto uguale
@@ -151,9 +164,11 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     let had_ink = old.w == 1.0 && !cut;
     let had = old.w > 1.5 && !cut;
     var all: array<vec4<f32>, 36>;
+    var far_of: array<f32, 36>;
     var mean = vec3<f32>(0.0);
     var much = 0.0;
     var ink = 0.0;
+    var own = 9999.0;
     var front = 9999.0;
     var back = 0.0;
     var pen = vec4<f32>(0.0);
@@ -167,6 +182,7 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         back = max(back, d);
         ink += part;
         if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
+        far_of[j] = d;
         // le scintille non devono accendere un quadretto intero
         let c = clamp(s.rgb, vec3<f32>(0.0), vec3<f32>(8.0));
         let w = 1.0 - part;
@@ -176,18 +192,23 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         if (had && w > 0.6 && apart(c, old.rgb) < 0.022) { same += vec4<f32>(c, 1.0); }
     }
     let most = f32(n);
-    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, vec4<f32>(pen.rgb, 1.0), 1.0); }
+    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, nearest(at, k), vec4<f32>(pen.rgb, 1.0), 1.0); }
     mean /= max(much, 0.001);
     var c = mean;
     if (same.w >= most * mix(0.22, 0.60, fin.cell.z)) {
         c = same.rgb / same.w;
+        var least = 1e9;
+        for (var j = 0; j < n; j++) {
+            let d = apart(all[j].rgb, c) + (1.0 - all[j].w);
+            if (d < least) { least = d; own = far_of[j]; }
+        }
     } else {
         // il campione più simile agli altri: sui bordi vince un colore o l'altro, mai una via di mezzo
         var least = 1e9;
         for (var j = 0; j < n; j++) {
             if (all[j].w < 0.6) { continue; }
             let d = apart(all[j].rgb, mean);
-            if (d < least) { least = d; c = all[j].rgb; }
+            if (d < least) { least = d; c = all[j].rgb; own = far_of[j]; }
         }
     }
     var rough = 0.0;
@@ -210,7 +231,7 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         step = was;
         next = min(age + 0.0625, 0.9375);
     }
-    return Chunk(c * exp2(step / fin.cell.y) / l, vec4<f32>(c, step + 100.0 + next), edge);
+    return Chunk(c * exp2(step / fin.cell.y) / l, own, vec4<f32>(c, step + 100.0 + next), edge);
 }
 
 const FINE: f32 = 0.25;
@@ -252,6 +273,141 @@ fn calm(uv: vec2<f32>, at: vec2<i32>, raw: vec4<f32>, away: f32) -> Calm {
     return Calm(clamp(kept + (kept - mean) * 0.45, low, high), kept);
 }
 
+// ------------------------------------------------------------------ lo studio sulla grafica (studio.rs)
+// Lavora sull'immagine finita, dove di ogni punto si sa dov'è nel mondo: costa uguale con dieci nemici o con duecento.
+fn ray_of(uv: vec2<f32>) -> vec3<f32> {
+    let w = fin.world_from_clip * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
+    return normalize(w.xyz / w.w - fin.eye.xyz);
+}
+fn veiled(d: f32) -> f32 { return 43.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn still(px: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715)))); }
+// Angoli e piedi delle cose: quanto il punto sta in fondo rispetto a coppie di punti opposti. 1/distanza è dritta lungo un
+// piano, quindi un muro o una strada visti di striscio non si sporcano.
+fn nook(uv: vec2<f32>, d: f32) -> f32 {
+    let size = vec2<f32>(textureDimensions(img));
+    let one = 1.0 / d;
+    var sum = 0.0;
+    for (var k = 0; k < 6; k++) {
+        let wide = select(0.16, 0.55, k % 2 == 1);
+        let px = clamp(wide / d * size.y * 0.75, 1.5, size.y * 0.09);
+        let t = f32(k) * 0.5236 + 0.26;
+        let o = vec2<f32>(cos(t), sin(t)) * px / size;
+        let a = deep(textureSampleLevel(img, smp, uv + o, 0.0).a);
+        let b = deep(textureSampleLevel(img, smp, uv - o, 0.0).a);
+        // chi sta molto più avanti è un'altra cosa, e non fa ombra qui
+        let ka = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(a - d));
+        let kb = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(b - d));
+        let in_deep = ((1.0 / a + 1.0 / b) * 0.5 - one) * d * d;
+        sum += clamp(in_deep / (wide * 0.42) - 0.08, 0.0, 1.0) * ka * kb;
+    }
+    return clamp(sum / 6.0 * 1.7, 0.0, 1.0);
+}
+// Fasci di luce: quanto cielo acceso c'è fra qui e il sole.
+fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
+    let s = fin.clip_from_world * vec4<f32>(fin.eye.xyz + fin.sun.xyz * 100.0, 1.0);
+    if (s.w <= 0.0) { return 0.0; }
+    let to = vec2<f32>(s.x / s.w * 0.5 + 0.5, 0.5 - s.y / s.w * 0.5);
+    let off = (to - uv) * 0.92;
+    var sum = 0.0;
+    var much = 0.0;
+    let start = still(px);
+    for (var k = 0; k < 20; k++) {
+        let t = (f32(k) + start) / 20.0;
+        let q = uv + off * t;
+        let w = 1.0 - 0.55 * t;
+        much += w;
+        if (any(q < vec2<f32>(0.0)) || any(q > vec2<f32>(1.0))) { sum += w * 0.35; continue; }
+        sum += w * step(SKY - 2.0, textureSampleLevel(img, smp, q, 0.0).a) ;
+    }
+    let ray = ray_of(uv);
+    let side = max(dot(ray, fin.sun.xyz), 0.0);
+    return pow(sum / much, 1.6) * (0.75 * pow(side, 5.0) + 0.45 * pow(side, 24.0));
+}
+fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
+    var c = c0;
+    let ray = ray_of(uv);
+    let sky = d > 700.0;
+    let at = fin.eye.xyz + ray * d;
+    let air = 1.0 - exp(-pow(veiled(d) * 0.020, 2.0));
+    if (!sky) {
+        if (fin.art.w > 0.0 && d < 70.0) {
+            let dark = nook(uv, d) * (1.0 - smoothstep(40.0, 70.0, d)) * fin.art.w;
+            // ciò che brucia di luce sua non ha ombre
+            c *= mix(vec3<f32>(1.0), vec3<f32>(0.30, 0.31, 0.38), dark * (1.0 - smoothstep(0.7, 1.5, lum(c))));
+        }
+        if (fin.air.y > 0.0) {
+            // il male: attorno a un nido vivo i colori marciscono; quando muore un'onda li riaccende, più vivi di prima
+            var ill = 0.0;
+            var well = 0.0;
+            var edge = 0.0;
+            let rag = (soft(at.xz * 0.045) - 0.5) * 34.0 + (soft(at.xz * 0.21) - 0.5) * 9.0;
+            for (var k = 0; k < 8; k++) {
+                let n = fin.nests[k];
+                if (n.z <= 0.0) { continue; }
+                let r = distance(at.xz, n.xy) + rag;
+                let here = 1.0 - smoothstep(n.z * 0.55, n.z, r);
+                if (n.w <= 0.0) { ill = max(ill, here); continue; }
+                let past = 1.0 - smoothstep(n.w - 6.0, n.w, r);
+                ill = max(ill, here * (1.0 - past));
+                well = max(well, past * (1.0 - smoothstep(n.z * 0.9, n.z * 1.5, r)));
+                edge = max(edge, (1.0 - smoothstep(0.0, 7.0, abs(r - n.w))) * step(r, n.z * 1.5));
+            }
+            // chi purifica porta con sé un cerchio di colore: attorno all'angelo la terra morta riprende vita
+            ill *= fin.air.y * mix(0.12, 1.0, smoothstep(1.2, 6.5, distance(at.xz, vec2<f32>(fin.gold.w, fin.haze.w))));
+            well *= fin.air.y;
+            let l = lum(c);
+            // il rosso della carne e l'oro restano: marcisce ciò che era vivo e verde, e il resto si spegne
+            let red = smoothstep(0.35, 0.75, (c.r - max(c.g, c.b)) / max(c.r, 0.001));
+            let rot = mix(vec3<f32>(l), c, 0.22) * vec3<f32>(0.80, 0.66, 0.68);
+            c = mix(c, rot, ill * 0.92 * (1.0 - red) * (1.0 - smoothstep(0.9, 2.0, l)));
+            c = mix(c, max(mix(vec3<f32>(l), c, 1.28), vec3<f32>(0.0)) * vec3<f32>(1.16, 1.13, 1.02), well);
+            c += fin.gold.rgb * vec3<f32>(1.0, 0.85, 0.5) * edge * 0.55 * (1.0 - air);
+        }
+        if (fin.air.x > 0.0) {
+            // poche tinte: i verdi fanno un passo verso il freddo e scendono di chiaro, così il cielo caldo stacca dalla terra;
+            // l'arancio dei tetti e il giallo dei campi scendono di un passo, e il rosso acceso resta dei nemici
+            let l = lum(c);
+            let green = clamp((c.g - max(c.r, c.b)) / max(c.g, 0.001) * 3.2, 0.0, 1.0);
+            c = mix(c, vec3<f32>(c.r * 0.62, c.g * 0.80, max(c.b * 0.90, min(c.b * 1.5, c.g * 0.36))), green * fin.air.x);
+            let warm = clamp((c.r - c.b) / max(c.r, 0.001) * 1.5 - 0.55, 0.0, 1.0) * smoothstep(0.32, 0.50, c.g / max(c.r, 0.001)) * (1.0 - green);
+            c = mix(c, mix(vec3<f32>(l), c, 0.90) * vec3<f32>(0.94, 0.88, 0.80), warm * fin.air.x * (1.0 - smoothstep(0.8, 1.4, l)));
+        }
+        if (fin.art.x > 0.0) {
+            // le nuvole passano davanti al sole: grandi chiazze d'ombra che camminano sul paesaggio
+            let q = at.xz - fin.sun.xz / max(fin.sun.y, 0.2) * at.y + vec2<f32>(fin.air.w * 4.5, fin.air.w * 2.0);
+            let n = soft(q / 74.0 + 7.0) * 0.62 + soft(q / 31.0 + 50.0) * 0.27 + soft(q / 11.0) * 0.11;
+            let shade = smoothstep(0.0, 0.13, n - 1.0 + fin.air.z + 0.10) * fin.art.x;
+            let lit = smoothstep(0.012, 0.10, lum(c));
+            c *= mix(vec3<f32>(1.0), vec3<f32>(0.48, 0.55, 0.68), shade * lit * (1.0 - air));
+            c *= 1.0 + 0.10 * (1.0 - shade) * lit * fin.art.x * (1.0 - air);
+        }
+        if (fin.art.z > 0.0) {
+            // la lontananza a quinte: la foschia riempie i bassi e le cime ne escono; verso il sole è d'oro, dall'altra parte fredda
+            let side = dot(ray, fin.sun.xyz) * 0.5 + 0.5;
+            let l = lum(fin.haze.rgb);
+            let cold = mix(vec3<f32>(l), fin.haze.rgb, 0.35) * vec3<f32>(0.86, 0.95, 1.03) * 0.80;
+            let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
+            let low = exp(-max(at.y + 1.0, 0.0) / 11.0);
+            let far = 1.0 - exp(-max(d - 45.0, 0.0) / 380.0);
+            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.50) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z;
+            c = mix(c, mist * 0.92, k);
+        }
+    } else if (fin.art.z > 0.0) {
+        // l'orizzonte prende la stessa foschia, o le quinte finirebbero contro un cielo d'altra tinta
+        let side = dot(ray, fin.sun.xyz) * 0.5 + 0.5;
+        let l = lum(fin.haze.rgb);
+        let cold = mix(vec3<f32>(l), fin.haze.rgb, 0.35) * vec3<f32>(0.86, 0.95, 1.03) * 0.80;
+        let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
+        c = mix(c, mist * 0.95, (1.0 - smoothstep(-0.01, 0.13, ray.y)) * 0.75 * fin.art.z);
+    }
+    if (fin.art.y > 0.0) {
+        // guardando in giù dall'alto non c'è polvere fra l'occhio e la terra
+        let glow = shafts(uv, px) * fin.art.y * smoothstep(-0.30, -0.04, ray.y);
+        c += fin.gold.rgb * vec3<f32>(1.0, 0.82, 0.55) * glow * 0.55 * select(mix(0.12, 1.0, smoothstep(4.0, 60.0, d)), 0.0, sky);
+    }
+    return c;
+}
+
 struct Out {
     @location(0) color: vec4<f32>,
     @location(1) keep: vec4<f32>,
@@ -263,6 +419,7 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     let raw = textureSampleLevel(img, smp, in.uv, 0.0);
     var c = raw.rgb;
     var keep = vec4<f32>(0.0);
+    var dist = deep(raw.a);
     if (fin.cell.x > 0.5) {
         // vicino i bordi sono a quadretti grossi, poi più piccoli, poi niente: una cosa lontana è fatta di pochi quadretti e si perde
         let big = i32(fin.cell.x);
@@ -275,11 +432,15 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
             // il quadretto si vede solo dove passa un bordo: la trama delle superfici resta fine
             c = mix(fine, k.color, k.edge);
             keep = k.keep;
+            // dentro una superficie si vede il punto vero, e vale la sua distanza
+            dist = select(dist, k.away, k.edge > 0.5);
         } else {
             let still = calm(in.uv, vec2<i32>(in.position.xy), raw, away);
             fine = still.shown;
             keep = vec4<f32>(still.kept, FINE);
         }
+        // un punto a metà fra un bordo e ciò che ha dietro segue il bordo
+        if (dist > away * 1.6 && dist < 780.0) { dist = away; }
         // le tinte restano a gradini anche là, col bordo del gradino morbido invece che a scaletta
         let l = max(lum(fine), 0.0002);
         let u = log2(l) * fin.cell.y;
@@ -287,6 +448,7 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
         let flat_u = floor(u) + smoothstep(0.5 - e, 0.5 + e, fract(u));
         c = mix(c, fine * exp2(flat_u / fin.cell.y) / l, lost);
     }
+    if (dot(fin.art + fin.air.xyxy, vec4<f32>(1.0)) > 0.0) { c = studio(c, in.uv, in.position.xy, dist); }
     if (fin.wet.x > 0.0 && raw.a > 2.0 && raw.a < 80.0) {
         let m = mirror(in.uv, raw.a - 2.0);
         c = mix(c, m.rgb, m.a);

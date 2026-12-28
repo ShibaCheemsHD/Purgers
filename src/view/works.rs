@@ -10,6 +10,7 @@ mod hollow;
 mod market;
 mod stones;
 mod timber;
+mod traces;
 mod village;
 mod yard;
 
@@ -38,7 +39,7 @@ pub fn name(k: Kind) -> Option<&'static str> {
     })
 }
 fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero" | "tettoia" | "portale" | "serra" | "cassone" | "serbatoio" | "cassa" | "muro")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero" | "tettoia" | "portale" | "serra" | "cassone" | "serbatoio" | "cassa" | "muro" | "carro" | "barricata" | "tenda" | "bivacco" | "croci" | "rogo" | "fagotti")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -79,6 +80,13 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "serbatoio" => yard::tower(less),
         "cassa" => yard::container(less),
         "muro" => yard::wall(&crate::sim::prop::wall(seed), less),
+        "carro" => traces::cart(seed, less),
+        "barricata" => traces::barricade(seed, less),
+        "tenda" => traces::tent(seed, less),
+        "bivacco" => traces::fire(less),
+        "croci" => traces::crosses(less),
+        "rogo" => traces::pyre(less),
+        "fagotti" => traces::bundles(seed, less),
         "chiesa" => church::church(less),
         "campanile" => church::belfry(less),
         "fienile" => church::barn(less),

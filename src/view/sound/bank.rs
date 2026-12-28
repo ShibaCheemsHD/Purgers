@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const PACK: &[u8] = include_bytes!("../../../assets/suoni.bin");
+/// Tuoni, pioggia, vento e stormi (`tools/suoni/mondo.py`).
+const WORLD: &[u8] = include_bytes!("../../../assets/suoni-mondo.bin");
 pub const RATE: f32 = 48_000.0;
 
 /// Un suono pronto. Le voci degli angeli sono larghe: hanno un secondo canale.
@@ -15,7 +17,11 @@ pub struct Clip {
 /// Per ogni nome le sue varianti. Il file è una fila di: nome (lunghezza, lettere), quante varianti, e per ognuna
 /// quanti canali, quanti campioni per canale e i canali uno dopo l'altro, a 16 bit e 48 kHz.
 pub fn open() -> HashMap<String, Vec<Clip>> {
-    let mut rest = PACK;
+    let mut all = read(PACK);
+    all.extend(read(WORLD));
+    all
+}
+fn read(mut rest: &'static [u8]) -> HashMap<String, Vec<Clip>> {
     let mut take = |n: usize| {
         let (a, b) = rest.split_at(n.min(rest.len()));
         rest = b;

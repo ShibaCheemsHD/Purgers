@@ -7,6 +7,9 @@ pub mod boon;
 pub mod bot;
 pub mod carnal;
 pub mod chariot;
+pub mod clime;
+pub mod fauna;
+pub mod traces;
 mod climb;
 pub mod crash;
 pub mod lazarus;
@@ -245,6 +248,10 @@ pub enum Ev {
         to: Vec3,
     },
     Blast(Vec3),
+    /// Un fulmine cade in questo punto.
+    Bolt(Vec3),
+    /// Uno stormo si alza da qui.
+    Flock(Vec3),
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
         player: usize,
@@ -613,6 +620,12 @@ pub struct World {
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
     pub miracles: miracle::Miracles,
+    /// Il tempo che fa, i fulmini appena caduti e quando tocca al prossimo.
+    pub air: clime::Air,
+    pub bolts: Vec<clime::Bolt>,
+    brew: f32,
+    /// Corvi e bestie: solo nel turno.
+    pub fauna: fauna::Fauna,
     /// Casse di munizioni, e la stazione che si chiama dal cielo.
     pub boxes: Vec<supply::Crate>,
     /// Rotoli di sporco in corsa.
@@ -685,10 +698,24 @@ fn turn(id: u32, tick: u32) -> bool {
     id.wrapping_add(tick) % 6 == 0
 }
 
+/// Lo sfasamento di ognuno, da sommare a un tempo. Il numero intero è troppo grande per un f32: il tempo ci sparirebbe dentro
+/// e chi ondeggia andrebbe a scatti, sempre peggio a ogni partita.
+pub fn own(id: u32) -> f32 {
+    (id & 0xfff) as f32
+}
+
 /// Ogni mondo numera i suoi pezzi da un punto diverso: passando da uno all'altro la grafica non li confonde.
+#[cfg(not(test))]
 fn block() -> u32 {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     (NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 4000) << 20
+}
+/// Nelle prove ogni filo conta per conto suo: dai numeri dipendono turni e tremolii, e una prova non deve cambiare esito
+/// secondo quali altre sono passate prima. `MONDO=n` parte da un altro numero, per vedere quanto conta la fortuna.
+#[cfg(test)]
+fn block() -> u32 {
+    std::thread_local!(static NEXT: std::cell::Cell<u32> = std::cell::Cell::new(std::env::var("MONDO").map_or(0, |n| n.parse().unwrap())));
+    (NEXT.replace(NEXT.get() + 1) % 4000) << 20
 }
 
 impl World {
@@ -741,6 +768,10 @@ impl World {
             portals: vec![],
             nests: vec![],
             miracles: Default::default(),
+            air: Default::default(),
+            bolts: vec![],
+            brew: 0.0,
+            fauna: Default::default(),
             boxes: vec![],
             rolls: vec![],
             bores: vec![],
@@ -1091,6 +1122,7 @@ impl World {
         for (r, p) in self.rungs.iter_mut().zip(&self.players) {
             r.look(p.pos, self.tick, &Land { props: &self.props, soil: &self.soil });
         }
+        self.run_clime(&mut out);
         self.sense(&mut out);
         self.lead(&mut out);
         self.run_pack(&mut out);
@@ -1104,6 +1136,7 @@ impl World {
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
         self.run_bores(&mut out);
+        self.run_fauna(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in self.props.touched(at, 2.0) {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);

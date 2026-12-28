@@ -431,7 +431,7 @@ impl World {
         // ciò che è raccolto si stacca da terra e resta sospeso: nel grano alto non si vedrebbe
         for c in self.chunks.iter().filter(|c| heap.contains(&c.body.id)) {
             let at = c.body.pose.translation;
-            let up = self.soil.at(at) + HOVER + 0.15 * (self.time * 2.0 + c.body.id as f32).sin() - at.y;
+            let up = self.soil.at(at) + HOVER + 0.15 * (self.time * 2.0 + super::own(c.body.id)).sin() - at.y;
             let b = &mut self.phys.bodies[c.rb];
             b.set_linvel(vec3(0.0, (up * 5.0).clamp(-2.0, 3.5), 0.0), true);
             b.set_angvel(b.angvel() * 0.9, true);

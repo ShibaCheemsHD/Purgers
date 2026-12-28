@@ -41,6 +41,8 @@ struct Mood {
     // Turno sporco: x scala di tinte, y filo di luce, z nebbia a fasce, w luce di troppo: sotto il sole pieno
     // scala un poco i gradini (oltre 1 è notte, e il terreno prende tutto il colore della luna), o dossi e ombre delle nuvole finirebbero tutti nello stesso
     lit: vec4<f32>,
+    // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
+    air: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 70>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
@@ -132,7 +134,7 @@ fn gloom(p: vec2<f32>) -> f32 {
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 43.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
 
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Tratto fatto a mano: spessore e forza cambiano lungo la linea.
@@ -339,7 +341,9 @@ fn vertex(packed: Vertex) -> VertexOutput {
         let gust = sin(at.x * 0.11 + at.y * 0.07 - globals.time * 1.1) * 0.5 + 0.5;
         let wave = sin(at.x * 0.55 + at.y * 0.35 - globals.time * 2.3);
         let bend = v.uv_b.y * v.uv_b.y * (0.05 + 0.10 * gust + 0.045 * wave);
-        world += vec4<f32>(bend, -bend * 0.25, bend * 0.6, 0.0);
+        // il vento della partita: più è forte più le piega, e da che parte tira si legge sui campi
+        let blow = bend * min(0.35 + mood.air.x, 3.0);
+        world += vec4<f32>(mood.air.z * blow, -blow * 0.25 * min(mood.air.x + 0.4, 1.6), mood.air.w * blow, 0.0);
         // chi passa le piega e le fa tremare: la mappa copre 96 metri attorno a chi guarda e si ripete (vedi `wake.rs`)
         let away = abs(at - view.world_position.xz);
         if (v.uv_b.y > 0.0 && max(away.x, away.y) < 47.0) {
@@ -352,6 +356,18 @@ fn vertex(packed: Vertex) -> VertexOutput {
             // piegate mostrano gli steli in ombra: la scia scura si legge nel giallo anche da lontano
             fold = clamp(w.b * 1.25 + max(w.a - 0.35, 0.0) * 0.5, 0.0, 1.0) * smoothstep(0.1, 0.5, tall);
         }
+    }
+    @if(!LONTANO)
+    if (mood.shade.z > 0.5 && abs(v.color.b * 255.0 - 200.0) < 0.5 && v.color.r * 255.0 > 52.5 && v.color.r * 255.0 < 55.5) {
+        // le chiome respirano: una folata larga che le piega tutte insieme e un tremito di ogni ciuffo
+        let at = world.xyz;
+        let gust = sin(at.x * 0.09 + at.z * 0.06 - globals.time * 1.0) * 0.5 + 0.5;
+        let sway = sin(at.x * 0.45 + at.z * 0.38 + at.y * 0.30 - globals.time * 1.9);
+        let leaf = sin(at.x * 5.1 + at.z * 4.3 + at.y * 6.0 + globals.time * 6.3);
+        let blow = min(0.35 + mood.air.x, 3.0);
+        let much = ((0.05 + 0.11 * gust) * sway + 0.10 * gust) * blow;
+        let shiver = leaf * 0.020 * (0.4 + gust) * min(blow, 1.8);
+        world += vec4<f32>(much * mood.air.z + shiver, leaf * 0.012, much * mood.air.w, 0.0);
     }
     out.world_position = world;
     out.world_normal = n;
@@ -546,6 +562,42 @@ fn foot_at(g: vec2<f32>) -> vec4<f32> {
     let a = mix(textureLoad(foot, clamp(i, vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
     let b = mix(textureLoad(foot, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
     return mix(a, b, f.y);
+}
+
+// Da dove viene la luce più forte: nell'elenco il sole può stare dopo la lampada che schiarisce le ombre.
+fn brightest() -> vec3<f32> {
+    var best = 0.0;
+    var to = vec3<f32>(0.0, 1.0, 0.0);
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let much = lum(lights.directional_lights[i].color.rgb);
+        if (much > best) {
+            best = much;
+            to = lights.directional_lights[i].direction_to_light.xyz;
+        }
+    }
+    return to;
+}
+// Oltre le ombre vere: da un punto si risale verso il sole, e a ogni passo si guarda se la collina o ciò che ci sta sopra
+// (quarto canale di `foot`, vedi land.rs) è più alto del raggio. Così le case e gli alberi lontani allungano l'ombra, e gira col sole.
+fn long_shade(at: vec3<f32>, to: vec3<f32>, bias: f32) -> f32 {
+    let size = vec2<i32>(textureDimensions(foot));
+    let flat = length(to.xz);
+    if (size.x < 2 || flat < 0.05 || to.y < 0.0) { return 0.0; }
+    let dir = to.xz / flat;
+    let climb = max(to.y / flat, 0.06);
+    var dark = 0.0;
+    var t = 1.6;
+    for (var k = 0; k < 14; k++) {
+        let q = vec3<f32>(at.x + dir.x * t, at.y + climb * t, at.z + dir.y * t);
+        let i = vec2<i32>(floor(q.xz * 2.0)) + size / 2;
+        if (any(i < vec2<i32>(0)) || any(i >= size)) { break; }
+        let over = textureLoad(foot, i, 0).a * 25.5 - lift(q) - bias;
+        // più è lontano ciò che fa ombra, più il bordo è morbido
+        dark = max(dark, clamp(over / (0.4 + t * 0.05), 0.0, 1.0));
+        if (dark > 0.98) { break; }
+        t += 1.6 + t * 0.16;
+    }
+    return dark;
 }
 
 // La roccia si vede su pareti grandi: da lontano la trama si ripeterebbe a quadretti. Resta il suo colore medio, con strati
@@ -861,6 +913,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 share[k] = share[k] + (coats[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
                 continue;
             }
+        }
+        if (ids.z == LEAFY && ((ids[k] >= 53u && ids[k] <= 55u) || (ids[k] >= 57u && ids[k] <= 59u))) {
+            // una foglia vera è già piegata e sagomata: la trama del cuoio ci farebbe crepe a ragnatela
+            tex[k] = Tex(vec3<f32>(0.0), 0.5, 0.5);
+            continue;
         }
         let d = table[ids[k]].detail;
         // la vena del legno segue il verso della trave
@@ -1393,6 +1450,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.metallic = 0.0;
         pbr.material.perceptual_roughness = 1.0;
     }
+    // una foglia è sottile: chi guarda il rovescio vede la luce che ci passa, non il nero
+    let thin_leaf = (ids.z == LEAFY && ids.x >= 53u && ids.x <= 55u) || (ids.y == 57u && ids.x >= 57u && ids.x <= 59u);
+    var across = 0.0;
+    if ((thin_leaf || ids.y == 57u) && lights.n_directional_lights > 0u) {
+        // la luce rimbalza fra le foglie e le attraversa: di taglio o da dietro ne arriva comunque una buona parte
+        let to = brightest();
+        let facing = dot(pbr.N, to);
+        across = smoothstep(0.10, -0.10, facing);
+        // una chioma intera è spessa: ne passa molto meno che da una foglia sola
+        let crown = ids.x >= 53u && ids.x <= 55u && ids.y != 57u;
+        let much = select(max(abs(facing), 0.29 + 0.34 * abs(facing)), max(facing, 0.10 + 0.10 * max(-facing, 0.0)), crown);
+        let rest = pbr.N - facing * to;
+        pbr.N = normalize(rest * sqrt(1.0 - much * much) / max(length(rest), 0.01) + to * much);
+    }
     @if(SPENTA) let real = vec4<f32>(0.4, 0.4, 0.4, 1.0);
     @if(SEMPLICE && !SPENTA) let real = plain_light(pbr);
     @if(!SEMPLICE && !SPENTA) let real = apply_pbr_lighting(pbr);
@@ -1466,6 +1537,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
             // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }
+            @if(!SEMPLICE || OMBRE) {
+                if (soft_light && lights.n_directional_lights > 0u) {
+                    let to = brightest();
+                    let away = distance(in.world_position.xyz, view.world_position);
+                    if (away > 62.0 && (real_floor || thin_leaf || (ids.y == 0u && in.world_normal.y > 0.5))) {
+                        let dark = long_shade(in.world_position.xyz, to, select(1.2, 0.15, real_floor)) * smoothstep(62.0, 88.0, away) * smoothstep(0.0, 0.10, to.y);
+                        c *= mix(vec3<f32>(1.0), vec3<f32>(0.30, 0.40, 0.66), dark * smoothstep(0.03, 0.25, dot(pbr.N, to) + 0.12));
+                    }
+                    if (thin_leaf) {
+                        // contro il sole si accende di giallo, dal lato del sole no
+                        c *= mix(vec3<f32>(1.0), vec3<f32>(1.02, 0.98, 0.55), across * 0.7);
+                        let through = pow(max(dot(-eye, to), 0.0), 3.0) * smoothstep(0.02, 0.30, steps) * open * select(1.0, 0.12 + 1.1 * pow(1.0 - side, 2.5), ids.y != 57u);
+                        c += vivid(paint, 1.25) * vec3<f32>(1.25, 1.05, 0.45) * mix(vec3<f32>(1.0), hue, 0.5) * through * 0.9;
+                    }
+                }
+            }
             if (mood.lit.x > 0.9) { c = scale(x - mood.lit.w * select(0.3, 1.0, ids.x == GROUND), hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, mix(0.45, 1.0, smoothstep(1.0, 1.4, mood.lit.w))), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
             if (mood.lit.x > 0.9) {
@@ -1492,7 +1579,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, sky, clamp(mirror, 0.0, 0.85) * ground.water);
                 @if(!SEMPLICE) {
                     if (lights.n_directional_lights > 0u) {
-                        let hot = pow(max(dot(back, lights.directional_lights[0].direction_to_light.xyz), 0.0), 220.0);
+                        let hot = pow(max(dot(back, brightest()), 0.0), 220.0);
                         c += hue * hot * 0.8 * ground.water * min(steps, 1.0);
                     }
                 }
@@ -1539,6 +1626,38 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let e = max(fwidth(rim), 0.03);
         let away = distance(in.world_position.xyz, view.world_position);
         c = mix(c, vec3<f32>(1.0, 0.46, 0.16) * 0.95, smoothstep(0.66 - e, 0.66 + e, rim) * 0.85 * (1.0 - smoothstep(25.0, 45.0, away)));
+    }
+    if (look == 7 && mood.shade.y > 0.5) {
+        let who = mesh_functions::get_tag(in.instance_index);
+        if (who == 1u || who == 3u) {
+            if (who == 1u) { c = max(c, vivid(color, 1.15) * 0.46 * (0.6 + 0.4 * open)); }
+            // chi si muove ha sempre un orlo del colore del sole dalla parte del sole, e dall'altra uno freddo appena accennato:
+            // si stacca anche quando tutto attorno è in ombra. Nient'altro nel mondo lo ha
+            let eye = normalize(view.world_position - in.world_position.xyz);
+            let wn = normalize(in.world_normal);
+            let rim = 1.0 - max(dot(wn, eye), 0.0);
+            var warm = vec3<f32>(1.0, 0.72, 0.34);
+            var to = vec3<f32>(0.0, 1.0, 0.0);
+            @if(!SEMPLICE) {
+                if (lights.n_directional_lights > 0u) {
+                    to = lights.directional_lights[0].direction_to_light.xyz;
+                    let l = lights.directional_lights[0].color.rgb;
+                    warm = l / max(max(l.r, max(l.g, l.b)), 0.0001);
+                }
+            }
+            // stoffe, cuoio e penne sono piene di pieghe: lì l'orlo si spezzerebbe in puntini
+            let hard = select(1.0, 0.0, ids.z == LEAFY || (who == 3u && (ids.x == 12u || ids.x == 14u || ids.x == 41u || ids.x == 45u)));
+            let side = smoothstep(-0.35, 0.65, dot(wn, to));
+            let off = distance(in.world_position.xyz, view.world_position);
+            let line = smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
+            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * hard;
+        }
+    }
+    // bagnato: più scuro, e di sbieco rimanda un poco di cielo. Il tratto e la carne viva restano come sono
+    if (look == 7 && mood.air.y > 0.01 && in.world_normal.y > 0.25) {
+        let gaze = normalize(view.world_position - in.world_position.xyz);
+        let slant = pow(1.0 - max(dot(normalize(in.world_normal), gaze), 0.0), 4.0);
+        c = mix(c, c * 0.66 + fog.base_color.rgb * 0.16 * slant, mood.air.y * smoothstep(0.25, 0.7, in.world_normal.y));
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }

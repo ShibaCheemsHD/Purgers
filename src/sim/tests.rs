@@ -26,7 +26,9 @@ fn check(w: &World) {
         // si guarda il baricentro: l'angolo della griglia di un pezzo lungo può stare dentro una parete.
         // Contro una parete ripida pochi centimetri di lato sono metri di dislivello: vale il terreno più basso
         // entro mezzo metro.
-        let c = b.pose.transform_point(b.grid.centroid());
+        // Le foglie non pesano e non reggono: una chioma che batte per terra ci entra per un attimo, il suo tronco no
+        let loose = w.chunks.iter().find(|q| q.body.id == b.id).map(|q| w.phys.bodies[q.rb].center_of_mass());
+        let c = loose.unwrap_or(b.pose.transform_point(b.grid.centroid()));
         let around = (0..8).map(|k| k as f32 * 0.785).map(|a| vec3(a.cos(), 0.0, a.sin()) * 0.5);
         let low = around.chain([Vec3::ZERO]).map(|o| w.soil.at(c + o)).fold(f32::MAX, f32::min);
         // il rigattiere è largo: accostato a una parete di terra un braccio ci entra. Vale il terreno sotto i suoi piedi

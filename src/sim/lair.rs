@@ -72,6 +72,15 @@ pub(super) fn sound(g: Grid) -> Grid {
     p.body.grid
 }
 
+/// Come `sound`, per una forma fatta di pezzi posati ognuno per conto suo: cade solo ciò che non tocca terra.
+pub(super) fn scattered(g: Grid) -> Grid {
+    let mut p = Prop::new(0, Vec3::ZERO, 0.0, g);
+    for i in p.check().loose {
+        p.body.grid.remove(i);
+    }
+    p.body.grid
+}
+
 /// Una forma `s` volte più grande, tenuta da parte come le altre: le copie condividono la superficie.
 fn grown(name: &'static str, seed: u32, s: f32, make: impl FnOnce() -> Grid) -> Grid {
     kept(name, seed * 100 + (s * 10.0).round() as u32, || {

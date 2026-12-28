@@ -8,6 +8,7 @@ mod crowd;
 mod day;
 mod dress;
 mod dent;
+mod fauna;
 mod flow;
 mod fly;
 mod foot;
@@ -55,6 +56,7 @@ mod smith;
 mod style;
 mod suit;
 mod supply;
+mod studio;
 mod thin;
 mod tier;
 mod tools;
@@ -400,14 +402,14 @@ impl Plugin for ViewPlugin {
         .add_systems(
             Update,
             (
-                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
+                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
                 plunge,
                 (camera, dome).chain(),
-                (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
+                (style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(),
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 skin::follow,
-                (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),

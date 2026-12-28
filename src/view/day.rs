@@ -24,27 +24,12 @@ use bevy::render::texture::GpuImage;
 use bevy::render::{RenderApp, RenderStartup};
 use std::borrow::Cow;
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Hour {
-    Dawn,
-    Morning,
-    Noon,
-    Sunset,
-    Night,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Weather {
-    Clear,
-    Cloudy,
-    Haze,
-    Storm,
-}
+pub use crate::sim::clime::{Hour, Weather};
+use crate::sim::clime::{self, Air, Clime};
 use Hour::*;
 use Weather::*;
-/// Quanto spesso capita ognuno: d'estate vince il sereno, notte e temporale restano speciali.
-const HOURS: [(Hour, f32); 5] = [(Dawn, 1.0), (Morning, 2.0), (Noon, 3.0), (Sunset, 2.0), (Night, 1.0)];
-const WEATHERS: [(Weather, f32); 4] = [(Clear, 4.0), (Cloudy, 3.0), (Haze, 1.0), (Storm, 1.5)];
 
 /// Il cielo di una zona.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -54,8 +39,11 @@ pub struct Day {
     /// Da che parte sta il sole, in radianti.
     pub(super) way: f32,
     pub(super) seed: u32,
+    /// A che punto della giornata: ogni tappa ha nuvole sue.
+    pub(super) page: u32,
 }
 /// Luci e colori che ne escono; tutti lineari.
+#[derive(Clone, Copy, Debug)]
 pub struct Cast {
     /// Verso il sole, o verso la luna.
     pub to: Vec3,
@@ -71,14 +59,10 @@ pub struct Cast {
     pub cover: f32,
 }
 
-fn pick<T: Copy>(list: &[(T, f32)], roll: f32) -> T {
-    let mut left = roll * list.iter().map(|x| x.1).sum::<f32>();
-    list.iter().find(|x| (left -= x.1, left < 0.0).1).unwrap_or(&list[0]).0
-}
 impl Day {
     pub fn roll(seed: u32) -> Day {
-        let h = |s| hash3(IVec3::new(seed as i32, 5, 1), s);
-        Day { hour: pick(&HOURS, h(11)), weather: pick(&WEATHERS, h(12)), way: hash3(IVec3::new(seed as i32, 9, 2), 1) * TAU, seed }
+        let (hour, weather) = clime::first(seed);
+        Day { hour, weather, way: hash3(IVec3::new(seed as i32, 9, 2), 1) * TAU, seed, page: 0 }
     }
     /// Il cielo di una zona: chi atterra guarda verso il montacarichi, e il sole marcio lo vede subito, un po' di lato.
     pub fn over(zone: &Zone) -> Day {
@@ -88,7 +72,7 @@ impl Day {
     }
     /// Il campo prova ha sempre la stessa luce: serve a confrontare.
     pub fn plain() -> Day {
-        Day { hour: Noon, weather: Clear, way: 0.6, seed: 7 }
+        Day { hour: Noon, weather: Clear, way: 0.6, seed: 7, page: 0 }
     }
     /// Come si dice a chi gioca.
     pub fn name(&self) -> String {
@@ -106,10 +90,6 @@ impl Day {
             Storm => "temporale",
         };
         format!("{hour} con {weather}")
-    }
-    /// Serve una lampada per vederci.
-    pub fn dark(&self) -> bool {
-        self.hour == Night
     }
     fn turn(&self, s: u32) -> f32 {
         hash3(IVec3::new(self.seed as i32, 9, 2), s) * TAU
@@ -159,6 +139,7 @@ impl Day {
                 c.air = grey(c.air, 0.45);
             }
         }
+        super::studio::sun(&mut c, self.hour, self.weather);
         if crate::sim::model::real() >= 2 && self.hour != Night {
             // coi colori naturali il cielo e la foschia danno la tinta a tutto: smorti loro, smorto il resto. Di notte no: il
             // verde della luna diventerebbe acido
@@ -167,12 +148,6 @@ impl Day {
             }
         }
         c
-    }
-    /// Colore della foschia guardando verso il sole.
-    pub fn glare(&self) -> Vec3 {
-        let c = self.cast();
-        // Bevy la moltiplica per la forza del sole: basta pochissimo
-        c.haze.lerp(c.sun, 0.45) * if self.weather == Storm { 0.0 } else { 0.035 }
     }
     /// I numeri per gli shader; `style` è lo stile del cielo.
     fn dome(&self) -> Dome {
@@ -185,8 +160,9 @@ impl Day {
             zenith: c.zenith.extend(night * if self.weather == Clear { 1.0 } else { 0.6 }),
             middle: c.middle.extend((self.weather == Storm) as u32 as f32),
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
-            nests: [Vec4::ZERO; 3],
-            live: vec4((crate::sim::model::real() >= 2) as u32 as f32, 0.0, 0.0, (self.seed % 997) as f32),
+            nests: [Vec4::ZERO; 8],
+            live: vec4((crate::sim::model::real() >= 2) as u32 as f32, 0.0, 0.0, ((self.seed + 131 * self.page) % 997) as f32),
+            turn: vec4(0.0, thick(self.weather), 0.0, 0.0),
         }
     }
 }
@@ -206,10 +182,107 @@ pub struct Dome {
     pub middle: Vec4,
     /// Luce delle nuvole in ombra; w quante sono.
     pub shade: Vec4,
-    /// Dove sono i nidi; w quanto fumano.
-    pub nests: [Vec4; 3],
+    /// Dove sono i nidi e, dal quinto in poi, i posti che bruciano; w quanto fumano.
+    pub nests: [Vec4; 8],
     /// x 1 = bordi sfumati (campione realista), y giro della volta, z lampo, w numero.
     pub live: Vec4,
+    /// x quanto si vede il secondo foglio di nuvole, y quanto è densa l'aria davanti alle montagne.
+    pub turn: Vec4,
+}
+fn thick(w: Weather) -> f32 {
+    match w {
+        Clear => 0.0,
+        Cloudy => 0.3,
+        Haze => 1.0,
+        Storm => 0.7,
+    }
+}
+/// Il cielo di adesso: due tappe e quanto si è già passati dall'una all'altra.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Mix {
+    pub from: Day,
+    pub to: Day,
+    pub k: f32,
+}
+impl Mix {
+    /// Il sole marcio va sotto e la luna si alza al suo posto: mai tutti e due, e in mezzo c'è solo il chiarore del cielo.
+    fn swap(&self) -> bool {
+        (self.from.hour == Night) != (self.to.hour == Night)
+    }
+    fn blend(&self, f: impl Fn(Day) -> f32) -> f32 {
+        let (a, b) = (f(self.from), f(self.to));
+        a + (b - a) * self.k
+    }
+    /// 0 di giorno, 1 di notte.
+    pub fn night(&self) -> f32 {
+        self.blend(|d| (d.hour == Night) as u8 as f32)
+    }
+    /// Chi c'è in cielo adesso, il sole o la luna.
+    pub fn moon(&self) -> bool {
+        (if self.k < 0.5 { self.from } else { self.to }).hour == Night
+    }
+    pub fn storm(&self) -> f32 {
+        self.blend(|d| (d.weather == Storm) as u8 as f32)
+    }
+    pub fn over(&self, f: impl Fn(Weather) -> f32) -> f32 {
+        self.blend(|d| f(d.weather))
+    }
+    pub fn cast(&self) -> Cast {
+        let (a, b, k) = (self.from.cast(), self.to.cast(), self.k);
+        if k == 0.0 {
+            return a;
+        }
+        let v = |f: fn(&Cast) -> Vec3| f(&a).lerp(f(&b), k);
+        let x = |f: fn(&Cast) -> f32| f(&a) + (f(&b) - f(&a)) * k;
+        let mut c = Cast {
+            to: v(|c| c.to).normalize(),
+            lux: x(|c| c.lux),
+            sun: v(|c| c.sun),
+            zenith: v(|c| c.zenith),
+            middle: v(|c| c.middle),
+            haze: v(|c| c.haze),
+            air: v(|c| c.air),
+            lift: x(|c| c.lift),
+            density: x(|c| c.density),
+            cover: x(|c| c.cover),
+        };
+        if self.swap() {
+            let (own, t) = if k < 0.5 { (&a, k * 2.0) } else { (&b, 2.0 - k * 2.0) };
+            // scende piano e finisce sei gradi sotto l'orizzonte; la luce se ne va prima di lui
+            let high = own.to.y.asin() * (1.0 - t) - 0.105 * t;
+            let flat = own.to.with_y(0.0).normalize();
+            c.to = flat * high.cos() + Vec3::Y * high.sin();
+            c.sun = own.sun;
+            c.lux = own.lux * ((high + 0.02) / 0.16).clamp(0.0, 1.0);
+            // crepuscolo: senza sole né luna resta il chiarore del cielo, e la terra non diventa nera
+            c.lift *= 1.0 + 5.2 * k * (1.0 - k);
+        }
+        c
+    }
+    /// Colore della foschia guardando verso il sole.
+    pub fn glare(&self) -> Vec3 {
+        let c = self.cast();
+        // Bevy la moltiplica per la forza del sole: basta pochissimo
+        c.haze.lerp(c.sun, 0.45) * 0.035 * (1.0 - self.storm())
+    }
+    fn dome(&self) -> Dome {
+        let (a, b, k) = (self.from.dome(), self.to.dome(), self.k);
+        let l = |f: fn(&Dome) -> Vec4| f(&a).lerp(f(&b), k);
+        let c = self.cast();
+        // il disco sbiadisce mentre tocca l'orizzonte, e la luna nasce dallo stesso punto
+        let edge = if self.swap() { ((c.to.y + 0.09) / 0.14).clamp(0.0, 1.0) } else { 1.0 };
+        Dome {
+            haze: c.haze.extend(DAY as f32),
+            sun: c.to.extend(self.moon() as u8 as f32),
+            beam: (c.sun * (c.lux / 11_500.0).powf(0.8)).extend(l(|d| d.beam).w * edge),
+            zenith: l(|d| d.zenith),
+            middle: l(|d| d.middle),
+            shade: l(|d| d.shade),
+            nests: a.nests,
+            live: a.live,
+            turn: l(|d| d.turn),
+        }
+    }
 }
 
 // ------------------------------------------------------------------ chi lo tiene
@@ -217,16 +290,26 @@ pub struct Dome {
 const WIDE: u32 = 4096;
 const TALL: u32 = WIDE / 4;
 const TILE: u32 = 64;
+/// L'ultimo cielo finito di dipingere: lo scrive chi disegna.
+static DONE: AtomicU32 = AtomicU32::new(0);
 /// Riquadri in tutto.
 const ALL: u32 = (WIDE / TILE) * (TALL / TILE);
 
 #[derive(Resource)]
 pub struct Skies {
-    pub day: Day,
+    pub now: Mix,
+    /// Quanto piove adesso, il lampo, e il cielo com'era l'ultima volta che si è rivestito il mondo.
+    pub air: Air,
+    shine: f32,
+    /// Quanto è bagnata la terra: si inzuppa e si asciuga più piano della pioggia.
+    wet: f32,
+    worn: (Mix, f32, f32),
+    rest: f32,
+    /// Di che tappa sono i due fogli di nuvole, e su quale si sta dipingendo.
+    sheets: [Option<Day>; 2],
+    nests: [Vec4; 8],
     /// Siamo all'aperto: il cielo si vede e comanda la luce.
     pub out: bool,
-    /// Chiesto da riga di comando con `--cielo`, per le prove: decine l'ora, unità il tempo.
-    asked: Option<(Hour, Weather)>,
     clock: f32,
     /// Quanto si è al coperto, da 0 a 1, e da dove si guardava.
     roof: f32,
@@ -238,6 +321,9 @@ pub struct Skies {
 pub struct Easel {
     dome: Dome,
     image: Handle<Image>,
+    spare: Handle<Image>,
+    /// Su quale dei due fogli.
+    page: usize,
     /// Cambia a ogni cielo nuovo.
     round: u32,
     /// Riquadri per fotogramma.
@@ -263,7 +349,7 @@ pub fn plugin(app: &mut App) {
 
 /// Un velo di pioggia attorno a chi guarda.
 #[derive(Component)]
-pub struct Rain(f32, bool);
+pub struct Rain(f32, bool, f32);
 
 pub fn setup(
     mut cmd: Commands,
@@ -275,7 +361,7 @@ pub fn setup(
     // tre veli a distanze diverse: i vicini hanno righe larghe e rade
     for (r, cols, glow) in [(1.6, 46.0, 0.07), (4.0, 120.0, 0.065), (9.0, 250.0, 0.06)] {
         cmd.spawn((
-            Rain(r, true),
+            Rain(r, true, glow),
             Mesh3d(meshes.add(Cylinder::new(r, r * 5.0).mesh().without_caps().resolution(48))),
             MeshMaterial3d(beams.add(Beam { color: vec4(0.75 * glow, 0.88 * glow, glow, cols) })),
             NotShadowCaster,
@@ -287,7 +373,7 @@ pub fn setup(
     // e tre di moscerini e cenere, che ci sono quando non piove
     for (r, cols, big) in [(2.2, 26.0, 0.010), (5.0, 60.0, 0.016), (11.0, 110.0, 0.026)] {
         cmd.spawn((
-            Rain(r, false),
+            Rain(r, false, 0.0),
             Mesh3d(meshes.add(Cylinder::new(r, r * 4.0).mesh().without_caps().resolution(48))),
             MeshMaterial3d(beams.add(Beam { color: vec4(r, big, 0.0, -cols) })),
             NotShadowCaster,
@@ -296,21 +382,33 @@ pub fn setup(
             Transform::default(),
         ));
     }
+    let mut paper = || {
     let mut image = Image::new_target_texture(WIDE, TALL, TextureFormat::Rgba16Float, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     image.texture_descriptor.usage |= TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING;
     image.sampler = sampler();
-    let clouds = images.add(image);
+    images.add(image)
+    };
+    let (clouds, spare) = (paper(), paper());
     for (_, s) in skies.iter_mut() {
-        s.clouds = clouds.clone();
+        (s.clouds, s.spare) = (clouds.clone(), spare.clone());
     }
-    let a: Vec<String> = std::env::args().collect();
-    let n: Option<usize> = a.iter().position(|x| x == "--cielo").and_then(|i| a.get(i + 1)?.parse().ok());
-    let asked = n.map(|n| (HOURS[(n / 10).min(4)].0, WEATHERS[(n % 10).min(3)].0));
-    // un numero impossibile: il primo giro lo cambia di sicuro
-    let day = Day { seed: u32::MAX, ..Day::plain() };
-    cmd.insert_resource(Skies { day, out: false, asked, clock: 0.0, roof: 0.0, was: Vec3::ZERO });
-    cmd.insert_resource(Easel { dome: default(), image: clouds, round: 0, pace: 1 });
+    let now = Mix { from: Day::plain(), to: Day::plain(), k: 0.0 };
+    cmd.insert_resource(Skies {
+        now,
+        air: Air::default(),
+        shine: 0.0,
+        wet: 0.0,
+        worn: (now, -1.0, 0.0),
+        rest: 0.0,
+        sheets: [None; 2],
+        nests: [Vec4::ZERO; 8],
+        out: false,
+        clock: 0.0,
+        roof: 0.0,
+        was: Vec3::ZERO,
+    });
+    cmd.insert_resource(Easel { dome: default(), image: clouds, spare, page: 0, round: 0, pace: 1 });
 }
 
 /// Sceglie il cielo del prossimo mondo appena si sa quale sarà, e lo prepara.
@@ -324,22 +422,55 @@ pub fn run(
     mut style: ResMut<Style>,
 ) {
     let plain = flow.range || prova::old();
-    let mut want = if plain { Day::plain() } else { Day::over(&flow.zone) };
-    if let Some((hour, weather)) = now.asked {
-        want = Day { hour, weather, ..want };
-    }
+    let base = if plain { Day::plain() } else { Day::over(&flow.zone) };
+    let air = match &view.sim.shift {
+        _ if plain => Air { wind: view.sim.air.wind, ..Clime::still(0, Noon, Clear).at(0.0) },
+        Some(s) if s.zone.seed == flow.zone.seed => view.sim.air,
+        _ => Clime::over(flow.zone.seed).at(0.0),
+    };
+    // al primo passo della zona l'aria non è ancora stata calcolata
+    let air = if view.sim.shift.is_some() && view.sim.tick == 0 { Clime::over(flow.zone.seed).at(0.0) } else { air };
+    let page = |k: &clime::Key| {
+        let n = view.sim.shift.as_ref().and_then(|s| s.clime.keys.iter().position(|x| std::ptr::eq(x, k) || x == k)).unwrap_or(0);
+        Day { hour: k.hour, weather: k.weather, page: n as u32, ..base }
+    };
+    let want = Mix { from: page(&air.from), to: page(&air.to), k: air.k };
+    now.air = air;
     // su una scheda lenta un riquadro per volta, così il deposito resta fluido; mentre si cade si può correre
     easel.pace = match (prova::running(), flow.stage, time.delta_secs() < 0.0175) {
         (true, ..) => ALL,
         (_, Stage::Drop, _) => 12,
         (.., fast) => 1 + 3 * fast as u32,
     };
-    if want != now.day {
-        now.day = want;
+    if want.from.seed != now.now.from.seed {
         now.clock = 0.0;
-        easel.dome = want.dome();
+    }
+    // il foglio di adesso, e poi con calma quello della tappa che viene: quando comincia a cambiare è già pronto
+    let done = DONE.load(Relaxed) == easel.round;
+    let have = |d: Day, now: &Skies| now.sheets.iter().position(|s| *s == Some(d));
+    let need = if have(want.from, &now).is_none() { Some((want.from, 0)) } else { (done && have(want.to, &now).is_none()).then(|| (want.to, 1 - have(want.from, &now).unwrap())) };
+    if let Some((d, on)) = need {
+        now.sheets[on] = Some(d);
+        if now.sheets[1 - on] == Some(d) {
+            now.sheets[1 - on] = None;
+        }
+        (easel.dome, easel.page) = (d.dome(), on);
         easel.round += 1;
-        // il cielo finto delle prove deve esserci dal primo fotogramma
+        if on == 0 && d == want.from {
+            // il cielo finto delle prove deve esserci dal primo fotogramma
+            style.set_changed();
+        }
+    }
+    now.now = want;
+    let soak = if air.rain > now.wet { 18.0 } else { 70.0 };
+    now.wet = if prova::running() { air.rain } else { now.wet + (air.rain - now.wet).clamp(-1.0, 1.0) * (time.delta_secs() / soak).min(1.0) };
+    // la luce segue il cielo a piccoli passi: due al secondo mentre cambia, e nessuno quando è fermo
+    now.rest += time.delta_secs();
+    let (was, blow, wet) = now.worn;
+    let moved = was != want || (blow - air.wind.length()).abs() > 0.03 || (wet - now.wet).abs() > 0.02;
+    if moved && (now.rest > 0.5 || prova::running() || was.from.seed != want.from.seed) {
+        now.worn = (want, air.wind.length(), now.wet);
+        now.rest = 0.0;
         style.set_changed();
     }
     let out = view.sim.fence.is_none();
@@ -349,14 +480,31 @@ pub fn run(
     }
     if out {
         now.clock += time.delta_secs();
-        let flash = now.flash();
+        let t = view.sim.shift.as_ref().map_or(0.0, |s| s.time);
+        // il lampo di un fulmine vero illumina di più quanto più è vicino
+        let eye = view.sim.players[0].pos;
+        let near = view.sim.bolts.iter().map(|b| strobe(t - b.t) * (1.0 - b.at.distance(eye) / 420.0).max(0.35)).fold(0.0, f32::max);
+        let flash = (now.sheet() * 0.6).max(near * 1.25);
+        now.shine = flash;
+        let veil = now.now.dome();
+        // quanto è pronto il foglio nuovo
+        let next = now.sheets.iter().position(|s| *s == Some(want.to));
+        let k = if done && next.is_some() { want.k } else { 0.0 };
+        let second = if now.sheets[1] == Some(want.from) { 1.0 - k } else { k };
+        for (to, n) in now.nests.iter_mut().zip(&view.sim.nests) {
+            // purificato, il fumo si dirada in mezzo minuto
+            *to = n.at.extend(n.pure.map_or(1.0, |t| (1.0 - t / 30.0).max(0.0)));
+        }
+        // dal quinto in poi i posti che bruciano: oltre 2 è il segno che il fumo è di legna, non di nido
+        for (to, s) in now.nests[5..].iter_mut().zip(view.sim.shift.iter().flat_map(|s| &s.smokes)) {
+            *to = s.1.extend(if s.2 > 0.0 { 2.0 + s.2 } else { 0.0 });
+        }
         for (_, s) in skies.iter_mut() {
             if s.dome.haze.w as usize == DAY {
+                s.dome = Dome { nests: now.nests, ..veil };
                 (s.dome.live.y, s.dome.live.z) = (now.clock * 0.00035, flash);
-                for (to, n) in s.dome.nests.iter_mut().zip(&view.sim.nests) {
-                    // purificato, il fumo si dirada in mezzo minuto
-                    *to = n.at.extend(n.pure.map_or(1.0, |t| (1.0 - t / 30.0).max(0.0)));
-                }
+                s.dome.turn.x = second;
+                (s.dome.turn.z, s.dome.turn.w) = (air.wind.x, air.wind.y);
             }
         }
     }
@@ -369,13 +517,25 @@ pub fn shelter(
     mut now: ResMut<Skies>,
     cam: Single<(&mut DistanceFog, &mut EnvironmentMapLight), With<Cam>>,
     mut halo: Single<&mut PointLight, With<Halo>>,
-    mut rain: Query<(&Rain, &mut Transform, &mut Visibility)>,
+    mut rain: Query<(&Rain, &MeshMaterial3d<Beam>, &mut Transform, &mut Visibility)>,
+    mut beams: ResMut<Assets<Beam>>,
+    mut fell: Local<f32>,
 ) {
     let eye = look.eye();
-    for (r, mut t, mut v) in &mut rain {
+    // la pioggia si infittisce a poco a poco
+    let soak = (*fell - now.air.rain).abs() > 0.015;
+    if soak {
+        *fell = now.air.rain;
+    }
+    for (r, m, mut t, mut v) in &mut rain {
+        if soak && r.1 && let Some(mut b) = beams.get_mut(&m.0) {
+            let glow = r.2 * now.air.rain;
+            b.color = vec4(0.75 * glow, 0.88 * glow, glow, b.color.w);
+        }
         t.translation = eye;
         // sotto una volta piove solo fuori: resta il velo più lontano
-        let on = now.out && (now.day.weather == Storm) == r.1 && (now.roof < 0.5 || r.0 > 8.0 && now.roof < 0.95);
+        let much = if r.1 { now.air.rain } else { 1.0 - 2.0 * now.air.rain };
+        let on = now.out && much > 0.02 && (now.roof < 0.5 || r.0 > 8.0 && now.roof < 0.95);
         v.set_if_neq(if on { Visibility::Visible } else { Visibility::Hidden });
     }
     if !now.out {
@@ -395,42 +555,63 @@ pub fn shelter(
         / n as f32;
     let k = if jump { 1.0 } else { 1.0 - (-time.delta_secs() * 2.2).exp() };
     now.roof += (hit - now.roof) * k;
-    let (c, k) = (now.day.cast(), now.roof);
+    let (c, k) = (now.now.cast(), now.roof);
     let rgb = |c: Vec3| Color::linear_rgb(c.x, c.y, c.z);
     let (mut fog, mut air) = cam.into_inner();
     fog.color = rgb(c.haze.lerp(c.haze * 0.06 + vec3(0.050, 0.018, 0.017), k * 0.92));
-    fog.directional_light_color = rgb(now.day.glare() * (1.0 - k));
+    fog.directional_light_color = rgb(now.now.glare() * (1.0 - k));
     fog.falloff = FogFalloff::ExponentialSquared { density: c.density + (0.017 - c.density) * k };
-    air.intensity = c.lift * (1.0 - 0.45 * k) + 5000.0 * now.flash() * (1.0 - 0.8 * k);
+    air.intensity = c.lift * (1.0 - 0.45 * k) + 5000.0 * now.shine * (1.0 - 0.8 * k);
     // al sole la lampada di chi gioca non si nota: serve di notte e sotto le volte
-    halo.intensity = if now.day.dark() { 420_000.0 } else { 60_000.0 + 300_000.0 * k };
+    let day = 60_000.0 + 300_000.0 * k;
+    halo.intensity = day + (420_000.0 - day) * now.now.night();
 }
 impl Skies {
-    /// Il lampo di adesso: due colpi vicini ogni tanto, solo col temporale.
-    pub fn flash(&self) -> f32 {
-        if self.day.weather != Storm {
+    /// Quanto si è al coperto, da 0 a 1.
+    pub fn under(&self) -> f32 {
+        self.roof
+    }
+    /// Vento e bagnato come li vuole `skin.wesl`.
+    pub fn weather(&self) -> Vec4 {
+        let w = self.air.wind;
+        let d = w.normalize_or(Vec2::X);
+        vec4(w.length(), self.wet, d.x, d.y)
+    }
+    /// Di quanto è buio, 0..1.
+    pub fn night(&self) -> f32 {
+        self.now.night()
+    }
+    /// I lampi lontani dentro le nuvole: due colpi vicini ogni tanto, solo col temporale.
+    fn sheet(&self) -> f32 {
+        if self.air.rain < 0.05 {
             return 0.0;
         }
         const EVERY: f32 = 9.0;
         let k = (self.clock / EVERY).floor();
-        let h = |s| hash3(IVec3::new(k as i32, self.day.seed as i32, 3), s);
+        let h = |s| hash3(IVec3::new(k as i32, self.now.from.seed as i32, 3), s);
         let t = self.clock - k * EVERY - 6.0 * h(1);
-        let hit = |t: f32| if t < 0.0 { 0.0 } else { (-t * 11.0).exp() };
-        hit(t) * 0.7 + hit(t - 0.16 - 0.1 * h(2))
+        (flick(t) * 0.7 + flick(t - 0.16 - 0.1 * h(2))) * self.air.rain
     }
     pub fn dome(&self) -> Dome {
-        self.day.dome()
+        Dome { nests: self.nests, ..self.now.dome() }
     }
+}
+fn flick(t: f32) -> f32 {
+    if t < 0.0 { 0.0 } else { (-t * 11.0).exp() }
+}
+/// Il lampo di un fulmine caduto da `t` secondi: tre colpi, l'ultimo più lungo.
+pub fn strobe(t: f32) -> f32 {
+    (flick(t) + 0.7 * flick(t - 0.09) + 0.9 * flick(t - 0.21)).min(1.0)
 }
 
 /// Come la passata finale tratta la luce del giorno.
-pub fn finish(day: &Day, ink: Vec4) -> Finish {
-    let night = day.hour == Night;
+pub fn finish(now: &Mix, ink: Vec4) -> Finish {
+    let (n, s) = (now.night(), now.storm());
     Finish {
         ink,
-        low: if night { vec4(0.90, 0.98, 1.12, 1.06) } else { vec4(0.94, 0.99, 1.08, 1.06) },
-        high: vec4(1.03, 1.0, 0.95, if day.weather == Storm { 0.92 } else { 1.0 }),
-        dial: vec4(0.0, if night { 0.32 } else { 0.20 }, 0.05, 7.0),
+        low: vec4(0.94, 0.99, 1.08, 1.06).lerp(vec4(0.90, 0.98, 1.12, 1.06), n),
+        high: vec4(1.03, 1.0, 0.95, 1.0 - 0.08 * s),
+        dial: vec4(0.0, 0.20 + 0.12 * n, 0.05, 7.0),
         ..default()
     }
 }
@@ -481,7 +662,7 @@ fn paint(
     if easel.round == 0 || at.1 >= ALL {
         return;
     }
-    let (Some(pipe), Some(image)) = (cache.get_compute_pipeline(brush.pipe), images.get(&easel.image)) else {
+    let (Some(pipe), Some(image)) = (cache.get_compute_pipeline(brush.pipe), images.get([&easel.image, &easel.spare][easel.page])) else {
         return;
     };
     let mut dome = UniformBuffer::from(easel.dome);
@@ -502,6 +683,9 @@ fn paint(
         drop(pass);
         at.1 += 1;
     }
+    if at.1 >= ALL {
+        DONE.store(easel.round, Relaxed);
+    }
 }
 
 #[cfg(test)]
@@ -510,14 +694,14 @@ mod tests {
 
     #[test]
     fn cielo_ogni_zona_il_suo() {
-        let days: Vec<Day> = (0..400).map(Day::roll).collect();
-        for (h, _) in HOURS {
-            for (w, _) in WEATHERS {
+        let days: Vec<Day> = (0..1200).map(Day::roll).collect();
+        for (h, _) in clime::HOURS {
+            for (w, _) in clime::WEATHERS {
                 assert!(days.iter().any(|d| d.hour == h && d.weather == w), "{h:?} {w:?} non capita mai");
             }
         }
         let clear = days.iter().filter(|d| d.weather == Clear).count();
-        assert!((120..220).contains(&clear), "sereni {clear} su 400");
+        assert!((360..660).contains(&clear), "sereni {clear} su 1200");
         for d in &days {
             let c = d.cast();
             assert!(c.to.y > 0.1 && (c.to.length() - 1.0).abs() < 1e-3, "sole sotto terra: {d:?}");
@@ -527,8 +711,8 @@ mod tests {
     /// Marco non vuole cieli azzurri: in nessuna ora e con nessun tempo il blu può vincere.
     #[test]
     fn cielo_mai_azzurro() {
-        for (d, (h, w)) in HOURS.iter().flat_map(|h| WEATHERS.map(|w| (h.0, w.0))).enumerate() {
-            let c = Day { hour: h, weather: w, way: 0.0, seed: d as u32 }.cast();
+        for (d, (h, w)) in clime::HOURS.iter().flat_map(|h| clime::WEATHERS.map(|w| (h.0, w.0))).enumerate() {
+            let c = Day { hour: h, weather: w, way: 0.0, seed: d as u32, page: 0 }.cast();
             for v in [c.zenith, c.middle, c.haze] {
                 assert!(v.z <= v.x.max(v.y), "{h:?} {w:?}: {v}");
             }

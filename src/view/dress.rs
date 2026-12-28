@@ -271,6 +271,19 @@ fn make((kind, s): (Kind, u32), less: usize) -> Vec<(Mesh, f32)> {
     }
 }
 
+/// La veste intera di una struttura ancora intatta, come la si vede da molto lontano: vedi `afar.rs`.
+pub fn plain(g: &Grid, less: usize) -> Option<Vec<Mesh>> {
+    let who = suited(g)?;
+    let parts = make(who, less).into_iter().filter_map(|(m, early)| {
+        let r = Raw::of(&m).fallen(who.0, early);
+        let mut b = Buf::default();
+        let mut pick = Pick::new(&r);
+        r.idx.iter().for_each(|t| pick.add(&mut b, t, 0, false));
+        b.mesh()
+    });
+    Some(parts.collect())
+}
+
 /// Le ante di un portone stanno nel vuoto: le regge lo stipite alla loro altezza, tutte intere, non i cubetti che capita
 /// di avere vicino. `None` = `p` non sta in un portone.
 fn jamb(kind: Kind, p: Vec3) -> Option<Vec3> {
@@ -597,6 +610,22 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
 mod tests {
     use super::*;
 
+    /// Ogni traccia di chi c'era ha la sua veste, e i cubetti sotto la reggono quasi tutta.
+    #[test]
+    fn le_tracce_sono_vestite() {
+        for (name, many, _) in crate::sim::traces::TRACES {
+            for s in 0..many {
+                let g = crate::sim::traces::sample(name, s).unwrap();
+                let who = suited(&g).expect(name);
+                let d = dress(&g, who);
+                let all = d.levels[0].1.len();
+                let lost = d.levels[0].1.iter().filter(|h| **h == NOBODY).count();
+                println!("TRACCIA {name} {s}: {} cubetti, {all} triangoli, {lost} senza sostegno, lontano {}", g.count, d.levels[LESS].1.len());
+                assert!(lost * 7 < all, "{name} {s}: {lost} triangoli su {all} non li regge nessuno");
+                assert!(wear(&g, who, None).remove(0).1.is_some(), "{name} {s} non si vede");
+            }
+        }
+    }
     /// Intatta la veste c'è tutta; dove si spara un buco si apre anche lei, e altrove non si muove niente.
     #[test]
     fn la_veste_si_rompe_coi_cubetti() {

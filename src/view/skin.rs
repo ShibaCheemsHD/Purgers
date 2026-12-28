@@ -49,7 +49,9 @@ impl Ways {
     pub const DARK: u8 = 8;
     /// Il paesaggio lontano: nessuna trama, solo tinte.
     pub const AFAR: u8 = 16;
-    const DEFS: [(u8, &str); 5] = [(Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
+    pub const LONG: u8 = 32;
+    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
@@ -110,6 +112,8 @@ pub struct Mood {
     pub dial: Vec4,
     pub shade: Vec4,
     pub lit: Vec4,
+    /// x quanto tira il vento, y quanto è bagnato, zw verso dove va il vento.
+    pub air: Vec4,
 }
 impl Surface {
     /// Cambia tavolozza e luce tenendo le trame. Con `only` tutto diventa di quella materia sola.
@@ -396,6 +400,14 @@ pub struct Sky {
     #[texture(1)]
     #[sampler(2)]
     pub clouds: Handle<Image>,
+    /// Quelle della tappa che viene: si danno il cambio.
+    #[texture(3)]
+    pub spare: Handle<Image>,
+    /// Le montagne in pianta e dove le tocca il sole: vedi `ranges.rs`.
+    #[texture(4)]
+    pub relief: Option<Handle<Image>>,
+    #[texture(5)]
+    pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
