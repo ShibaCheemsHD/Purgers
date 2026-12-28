@@ -436,7 +436,7 @@ pub fn from_args() -> Option<Script> {
         // il suolo dove è fatto in un certo modo per un motivo: `--nido` sceglie quale
         "suolo" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
-            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 312 + 12 * k).collect()
+            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 311 + 12 * k).collect()
         }
         "paesaggio" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
@@ -3972,7 +3972,8 @@ fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
     };
     let n = (HALF / 3.0) as i32;
     let all = (0..4 * n * n).map(|i| vec2((i % (2 * n) - n) as f32 + 0.4, (i / (2 * n) - n) as f32 + 0.7) * 3.0);
-    let to = all.filter(|p| clear(*p)).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap();
+    let far = |p: Vec2| sim.nests.iter().all(|n| n.inside(at(p)) < -45.0);
+    let to = all.filter(|p| clear(*p) && far(*p)).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap();
     let to = at(to);
     // da valle, dove la vista è libera
     let open = |d: Vec3| (1..=8).filter(|i| sim.props.probe(at((to + d * *i as f32 * 1.7).xz()), 0.5, 0.3, 3.0).is_none()).count() as f32;
