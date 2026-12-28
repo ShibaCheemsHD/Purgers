@@ -5342,12 +5342,34 @@ fn la_torre_non_aspetta() {
             w.absorb(&mut out);
         }
         w.step(&[idle()]);
-        let big = w.chunks.iter().find(|c| c.body.grid.count * 2 > whole);
+        // si spezza mentre cade: conta il troncone più grosso
+        let big = w.chunks.iter().filter(|c| c.body.grid.count * 5 > whole).max_by_key(|c| c.body.grid.count);
         bent.extend(big.map(|c| (t, (c.body.pose.rotation * Vec3::Y).angle_between(Vec3::Y).to_degrees())));
     }
     let when = |deg: f32| bent.iter().find(|b| b.1 > deg).map_or(999, |b| b.0 - 56);
     println!("dall'ultima carica: parte a {}, 5 gradi a {}, 30 a {}", when(0.2), when(5.0), when(30.0));
     assert!(when(0.2) <= 12 && when(30.0) <= 90, "la torre aspetta");
+}
+
+/// Il conto di `bend` contro quello dei libri: una ciminiera che cade si spezza verso un terzo, aprendosi dal lato verso cui
+/// cade, e più è lunga prima cede.
+#[test]
+fn una_ciminiera_si_spezza_verso_un_terzo() {
+    let book = |tall: f32, wide: f32, lean: f32| {
+        let at = |x: f32| {
+            let load = 1800.0 * 9.81 * tall;
+            let bent = load * lean.sin() * tall / wide * 1.5 * x * (1.0 - x).powi(2);
+            let press = load * (1.0 - x) * (lean.cos() - 1.5 * (1.0 - lean.cos()));
+            (bent - press) / (1.6e6 * 0.08)
+        };
+        (10..90).map(|k| at(k as f32 / 100.0)).fold(f32::MIN, f32::max)
+    };
+    for (tall, wide, lean) in [(20.0, 2.0, 0.4), (20.0, 2.0, 0.7), (12.0, 1.0, 0.7)] {
+        let (at, side, over) = crash::falling(tall, wide, lean);
+        let right = book(tall, wide, lean);
+        println!("alta {tall}, piegata {lean}: a {at:.2} dell'altezza, si apre verso {side:.2}, sforzo {over:.2}, dal libro {right:.2}");
+        assert!((0.25..0.5).contains(&at) && side > 0.9 && (over / right - 1.0).abs() < 0.25);
+    }
 }
 
 /// Da guardare, non da superare: `CHI=torre,casa cargo test --release crolli_da_guardare -- --ignored --nocapture`.
@@ -5416,8 +5438,13 @@ fn crolli_da_guardare() {
                 let mut out = Out::default();
                 let x = half.x * (0.7 - 1.4 * (t / 14) as f32 / (hits - 1) as f32);
                 let from = vec3(x, 0.9, half.z + 4.0);
-                let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
-                w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+                // `GIRO=1`: tutt'attorno, per ciò che perdendo la facciata resta in piedi
+                let round = std::env::var("GIRO").is_ok();
+                let turn = bevy::math::Quat::from_rotation_y((t / 14) as f32 / hits as f32 * std::f32::consts::TAU);
+                let from = if round { turn * vec3(0.0, 0.9, half.length() + 4.0) } else { from };
+                let dir = if round { turn * Vec3::NEG_Z } else { Vec3::NEG_Z };
+                let far = w.raycast(from, dir, 40.0).0;
+                w.blast(from + dir * (far - 0.1), &mut out);
                 w.absorb(&mut out);
                 println!("  {name}: {} colpi, carico {:.2}", t / 12 + 1, w.props[i].check().load);
             }

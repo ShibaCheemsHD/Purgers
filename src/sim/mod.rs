@@ -473,6 +473,8 @@ pub struct Chunk {
     held: Option<(Vec3, Vec3, f32)>,
     /// Fino a quando non conta altre botte: quella appena presa si smaltisce in più passi.
     numb: f32,
+    /// Ciò che gli appoggi gli stanno dando, in m/s²: zero in volo libero. Smussato su qualche passo, o conterebbe il tremolio.
+    load: Vec3,
     /// Materia più presente: decide suono, attrito e come si spezza.
     main: u8,
     splits: u8,
@@ -680,6 +682,16 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
     pose.translation = pose.transform_point(c);
     grid.origin -= c;
     grid.home += c;
+}
+
+/// Metri al secondo verso l'alto che può prendere un pezzo appena nato da un crollo.
+const HOP: f32 = 2.0;
+
+/// Molto più sottile che largo.
+fn slabby(g: &Grid) -> bool {
+    let mut d = g.dims.to_array();
+    d.sort();
+    d[0] * 5 < d[1] * 2
 }
 
 /// Il fuoco avanza ogni sei passi; ognuno ha il suo turno, così cento incendi non cadono tutti nello stesso passo.
@@ -1229,6 +1241,8 @@ impl World {
             _ if leafy => (0.12, 0.5),
             // un tronco non rotola all'infinito
             _ if matter::of(main).kind == Break::Splinter => (0.08, 0.7),
+            // una lastra spessa un palmo si corica: a frenarla poco, un pezzo di tetto tagliato tondo rotolava via come una ruota
+            _ if hard && slabby(&grid) => (0.08, 1.1),
             _ => (0.08, if hard { 0.3 } else { 1.2 }),
         };
         let mut rb = RigidBodyBuilder::dynamic().pose(pose).linear_damping(slow).angular_damping(turn);
@@ -1250,7 +1264,7 @@ impl World {
         self.ids += 1;
         let tips = gore::tips(&grid, main);
         let body = Body::new(self.ids, grid, pose);
-        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, main, splits, age: 0.0, tips, rest: 0.0 });
+        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, load: Vec3::ZERO, main, splits, age: 0.0, tips, rest: 0.0 });
         self.ids
     }
 
@@ -1358,8 +1372,16 @@ impl World {
                 }
                 c.held = None;
             }
+            // i pezzi di un crollo nascono a contatto e il motore li spinge via: di lato va bene, ma non devono saltare in aria
+            let leaps = c.splits > 0 && c.age < 1.0 && v.y > HOP;
+            let v = if leaps { v.with_y(HOP) } else { v };
+            if leaps {
+                self.phys.bodies[c.rb].set_linvel(v, true);
+            }
+            let b = &self.phys.bodies[c.rb];
             let jerk = (v - c.vel).length();
             let was = (std::mem::replace(&mut c.vel, v), std::mem::replace(&mut c.spin, b.angvel()));
+            c.load = c.load.lerp((v - was.0) / DT - self.phys.gravity, 0.3);
             // un tronco lungo può battere una punta e girare, senza che il suo mezzo se ne accorga
             let swing = (b.angvel() - was.1).length() * c.body.grid.dims.max_element() as f32 * c.body.grid.size * 0.3;
             let hard = c.tips.is_empty() && c.age > c.numb.max(0.05) && jerk.max(swing) > 1.5;
@@ -1384,6 +1406,7 @@ impl World {
         }
         self.run_crash(knocks, out);
         self.hasten();
+        self.snap(out);
         self.sag(out);
     }
 

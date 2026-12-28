@@ -114,7 +114,7 @@ fn cell_at(dims: IVec3, i: usize) -> IVec3 {
 }
 
 /// Cella irregolare che contiene il punto.
-fn voronoi(p: Vec3, seed: u32) -> IVec3 {
+pub fn voronoi(p: Vec3, seed: u32) -> IVec3 {
     let b = p.floor().as_ivec3();
     let mut best = (f32::MAX, b);
     for k in 0..27 {
