@@ -930,11 +930,13 @@ impl Canvas<'_> {
             self.flat(Kind::Glow, to, r * (0.6 + 0.9 * k), c * k, 0.0, 0.0);
             let up = (body - to).normalize_or(Vec3::Y);
             let low = body - Vec3::Y * 1.4;
-            self.strip(Kind::Pyre, low - up * 0.8, low + up * (3.0 + 9.0 * k), 1.25, c, 0.0, 0.4);
+            // la scia finisce prima di chi guarda da dietro, o gli riempie lo schermo di fuoco
+            let long = (3.0 + 9.0 * k).min(self.eye.distance(low) * 0.42);
+            self.strip(Kind::Pyre, low - up * 0.8, low + up * long, 0.95, c, 0.0, 0.4);
             self.halo_at(low, 2.4, c * k);
             for n in 0..5 {
                 let off = dir(n as f32 * 1.26 + self.now * 9.0) * 0.9;
-                self.strip(Kind::Gust, low + off * 0.4, low + off + up * 7.0, 0.35, AIR.with_w(1.2), 0.2, h(n, 181));
+                self.strip(Kind::Gust, low + off * 0.4, low + off + up * long * 1.1, 0.12, AIR.with_w(0.9), 0.2, h(n, 181));
             }
             return;
         }

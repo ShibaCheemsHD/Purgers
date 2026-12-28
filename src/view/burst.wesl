@@ -499,12 +499,12 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let open_ = (1.0 - age) * 0.62 * pow(max(1.0 - uv.x * uv.x, 0.0), 0.85);
             let e = open_ - abs(uv.y + n * (1.0 - uv.x * uv.x) * 0.6);
             let in_ = smoothstep(0.0, 0.05, e);
-            let rim = (1.0 - smoothstep(0.0, 0.055, abs(e - 0.01))) * step(0.004, open_);
+            let rim = (1.0 - smoothstep(0.0, 0.055, abs(e - 0.01))) * step(0.004, open_) * smoothstep(1.0, 0.92, abs(uv.x));
             // dentro è buio pesto con scie che corrono verso il fondo
             let q = vec2<f32>(uv.x * 7.0, uv.y * 9.0);
             let star = smoothstep(0.93, 0.99, soft(q * 2.3 + vec2<f32>(0.0, t * 7.0) + seed * 30.0));
             let mist = fbm(vec2<f32>(uv.x * 2.0 - t * 1.6, uv.y * 4.0 + seed * 8.0));
-            let halo = pow(max(1.0 - abs(uv.y), 0.0), 3.0) * smoothstep(-0.35, 0.0, e) * (1.0 - in_);
+            let halo = pow(max(1.0 - abs(uv.y), 0.0), 3.0) * smoothstep(-0.35, 0.0, e) * (1.0 - in_) * smoothstep(1.0, 0.70, abs(uv.x));
             glow = (heat(1.0, c) * rim * 0.8 + c * (star * 1.4 + smoothstep(0.52, 0.80, mist) * 0.35) * in_ + c * halo * 0.55) * in.color.a;
             o = vec4<f32>(vec3<f32>(0.004, 0.008, 0.030) * in_, max(in_ * 0.97, halo * 0.4)) * in.color.a;
         }
