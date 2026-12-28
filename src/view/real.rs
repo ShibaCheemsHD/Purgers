@@ -173,6 +173,24 @@ impl Work {
         // si vede da tutte e due le parti
         self.b.idx.extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(|i| at[i]));
     }
+    /// Una foglia da guardare da vicino: due metà piegate sulla nervatura, la punta che ricade, il contorno della sua specie
+    /// (`cut`: a che punto della lunghezza e quanto larga, vicino al gambo e vicino alla punta).
+    #[allow(clippy::too_many_arguments)]
+    pub fn blade(&mut self, at: Vec3, dir: Vec3, up: Vec3, l: f32, wide: f32, cut: [(f32, f32); 2], soft: Vec3, m: [u8; 3], w: f32, occl: f32) {
+        let side = dir.cross(up).normalize_or(dir.any_orthonormal_vector());
+        let top = side.cross(dir);
+        let row = |of: &mut Work, t: f32, s: f32, k: f32| {
+            let p = at + dir * l * t + side * wide * s + top * (wide * 0.42 * s.abs() - l * 0.16 * t * t);
+            let n = (soft * 0.62 + top * 0.55 - side * 0.34 * s.signum() * (s != 0.0) as i32 as f32).normalize_or(Vec3::Y);
+            of.put(p, n, m, [w, 0.0], occl + k, 0.0)
+        };
+        // più scura al gambo e lungo la nervatura, più chiara sul bordo
+        let (a, z) = (row(self, 0.0, 0.0, 0.10), row(self, 1.0, 0.0, -0.02));
+        for s in [-1.0f32, 1.0] {
+            let (b, c) = (row(self, cut[0].0, s * cut[0].1, -0.03), row(self, cut[1].0, s * cut[1].1, -0.05));
+            self.b.idx.extend([a, b, c, a, c, z, a, c, b, a, z, c]);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------- casa

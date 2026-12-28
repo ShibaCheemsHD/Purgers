@@ -326,7 +326,8 @@ pub fn from_args() -> Option<Script> {
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
         "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
-        "campione" if a.iter().any(|x| x == "--ferite" || x == "--alberi" || x == "--crollate") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--ferite" || x == "--crollate") => vec![40, 50, 60, 70],
+        "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
@@ -1057,11 +1058,16 @@ const WOUNDS: [(Vec3, Vec3, f32); 4] = [
     (vec3(60.0, 2.4, 86.0), vec3(60.0, 1.1, 62.0), 0.50),
 ];
 /// Con `--alberi`: uno per specie, in fila; poi la stessa fila da lontano.
-const GROVE: [(Vec3, Vec3, f32); 4] = [
+const GROVE: [(Vec3, Vec3, f32); 8] = [
     (vec3(-13.0, 2.0, 21.0), vec3(-14.0, 5.6, 0.0), 1.05),
     (vec3(14.0, 2.0, 21.0), vec3(13.0, 5.6, 0.0), 1.05),
     (vec3(-19.0, 1.7, 8.0), vec3(-21.5, 3.0, 0.0), 1.10),
     (vec3(4.0, 3.0, 62.0), vec3(0.0, 6.0, 0.0), 0.72),
+    // le foglie da vicino: quercia, ulivo, faggio, pioppo e cipresso
+    (vec3(34.0, 2.2, 7.5), vec3(34.0, 4.6, 0.0), 0.95),
+    (vec3(10.0, 1.9, 3.6), vec3(9.5, 2.6, 0.0), 0.95),
+    (vec3(-3.0, 6.6, 5.2), vec3(-3.0, 8.2, 0.0), 0.95),
+    (vec3(-10.8, 2.0, 5.0), vec3(-10.8, 4.2, 0.0), 1.05),
 ];
 /// Con `--bestie`: pulce, rigattiere e otre, interi e feriti.
 const BEASTS: [(Vec3, Vec3, f32); 9] = [
@@ -1254,10 +1260,10 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
     }
     if a_alberi() {
         use Kind::*;
-        let row = [(Fir, 0, -23.0), (Fir, 1, -17.5), (Cypress, 0, -13.5), (Bush, 0, -20.2), (Hedge, 0, -11.0), (Poplar, 0, -8.5), (Beech, 0, -3.0), (Rust, 1, 4.5), (Olive, 0, 9.5), (Bush, 1, 12.0), (Elder, 0, 18.5), (Cypress, 1, 26.0)];
+        let row = [(Fir, 0, -23.0), (Fir, 1, -17.5), (Cypress, 0, -13.5), (Bush, 0, -20.2), (Hedge, 0, -11.0), (Poplar, 0, -8.5), (Beech, 0, -3.0), (Rust, 1, 4.5), (Olive, 0, 9.5), (Bush, 1, 12.0), (Elder, 0, 18.5), (Cypress, 1, 26.0), (Oak, 0, 34.0)];
         for (k, s, x) in row {
             let m = if real { worn(k, s) } else { super::mesh::build(&k.grid(s), false).unwrap() };
-            println!("campione: {k:?}");
+            println!("campione: {k:?}, {} mila triangoli da vicino, {:?} più lontano", m.indices().unwrap().len() / 3000, [1, 2, 3, 4, 5].map(|l| super::trees::tree(k, s, l).indices().unwrap().len() / 3000));
             put(m, FOE + vec3(x, 0.0, if matches!(k, Bush | Hedge) { 4.0 } else { 0.0 }), 0.7, false);
         }
         return;
