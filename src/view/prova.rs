@@ -27,6 +27,11 @@ pub struct Script {
     shots: Vec<u32>,
     end: u32,
 }
+impl Script {
+    pub fn now(&self) -> u32 {
+        self.frame
+    }
+}
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
 const GAME: [&str; 24] = [
