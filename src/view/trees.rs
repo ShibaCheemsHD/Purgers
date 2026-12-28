@@ -38,12 +38,12 @@ struct Leaf {
     hole: f32,
 }
 fn leaf(k: Kind) -> Leaf {
-    let plain = Leaf { long: 0.17, wide: 0.30, many: 78.0, tuft: 11, tones: (mat::LEAF, mat::LEAF_B), hole: 0.24 };
+    let plain = Leaf { long: 0.17, wide: 0.30, many: 96.0, tuft: 12, tones: (mat::LEAF, mat::LEAF_B), hole: 0.13 };
     match k {
-        Kind::Olive => Leaf { long: 0.12, wide: 0.15, many: 150.0, tones: (mat::LEAF_B, mat::LEAF), hole: 0.30, ..plain },
-        Kind::Beech => Leaf { long: 0.15, wide: 0.36, many: 84.0, ..plain },
-        Kind::Rust => Leaf { long: 0.15, wide: 0.30, many: 60.0, tuft: 9, tones: (mat::LEAF_C, mat::LEAF_C), hole: 0.44 },
-        Kind::Elder => Leaf { long: 0.27, many: 27.0, tuft: 12, ..plain },
+        Kind::Olive => Leaf { long: 0.13, wide: 0.18, many: 180.0, tones: (mat::LEAF_B, mat::LEAF), hole: 0.17, ..plain },
+        Kind::Beech => Leaf { long: 0.15, wide: 0.36, many: 100.0, ..plain },
+        Kind::Rust => Leaf { long: 0.17, wide: 0.34, many: 88.0, tuft: 11, tones: (mat::LEAF_C, mat::LEAF_C), hole: 0.22 },
+        Kind::Elder => Leaf { long: 0.27, many: 33.0, tuft: 13, ..plain },
         _ => plain,
     }
 }
@@ -53,7 +53,7 @@ fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
     let Canopy { fork, balls, bend, thick, arm } = kind.canopy(s).unwrap();
     let f = leaf(kind);
     let keep = [f.tuft, f.tuft * 7 / 11, f.tuft * 4 / 11, 2, 1, 1][less];
-    let grow = [1.0, 1.25, 1.6, 2.2, 3.1, 3.4][less];
+    let grow = [1.0, 1.25, 1.7, 2.45, 3.45, 4.7][less];
     let round = |n: usize| [n, n * 3 / 4, n / 2, n / 3, n / 4, 3][less].max(3);
     let mut d = Dice(s + 900, 0);
     // tronco: si allarga a terra, si torce salendo
@@ -84,21 +84,7 @@ fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
         Kind::Beech => w.limb(&main, round(24), mat::WOOD, 0.12, 0.50),
         _ => w.limb(&main, round(24), mat::WOOD, 0.34, 0.50),
     }
-    // radici che affiorano
-    for k in 0..if kind == Kind::Elder || less > 3 { 0 } else { 6 } {
-        let a = k as f32 * TAU / 6.0 + 0.5 * d.s();
-        let o = vec3(a.cos(), 0.0, a.sin());
-        let big = r0 / 0.33;
-        let l = (0.75 + 0.5 * d.f()) * big;
-        let path: Vec<(Vec3, f32)> = (0..=5)
-            .map(|i| {
-                let t = i as f32 / 5.0;
-                let side = o.cross(Vec3::Y) * 0.14 * (t * 4.0 + a).sin() * t;
-                (o * (0.18 * big + l * t) + side + Vec3::Y * (0.42 * big * (1.0 - t).powi(3) - 0.10 * t), 0.15 * big * (1.0 - 0.75 * t))
-            })
-            .collect();
-        w.limb(&path, round(9), mat::WOOD, 0.25, 0.50);
-    }
+    // le radici, che seguono il pendio vero, stanno in `foot.rs`
     for (i, (c, r)) in balls.iter().enumerate() {
         let from = main[if i == 0 { 14 } else { 11 + i % 4 }].0;
         let span = *c - from;
@@ -251,7 +237,7 @@ fn fir(w: &mut Work, tall: f32, s: u32, less: usize) {
 fn spindle(w: &mut Work, kind: Kind, tall: f32, s: u32, less: usize) {
     let mut d = Dice(s + 2300, 0);
     let slim = kind == Kind::Cypress;
-    let low = if slim { 0.8 } else { 2.6 };
+    let low = if slim { 0.8 } else { 1.8 };
     let seed = s as f32;
     let wide = |y: f32| {
         let t = ((y - low) / (tall - low)).clamp(0.0, 1.0);
@@ -269,7 +255,7 @@ fn spindle(w: &mut Work, kind: Kind, tall: f32, s: u32, less: usize) {
         .collect();
     w.limb(&trunk, round, mat::WOOD, 0.32, 0.50);
     // il cuore: dove i rametti si diradano non si passa da parte a parte
-    let deep = if slim { 0.78 } else { 0.50 };
+    let deep = if slim { 0.78 } else { 0.62 };
     let rows = [14, 12, 10, 8, 6, 5][less];
     let core: Vec<(Vec3, f32)> = (0..=rows)
         .map(|k| {
@@ -293,9 +279,9 @@ fn spindle(w: &mut Work, kind: Kind, tall: f32, s: u32, less: usize) {
         }
     }
     // foglie o squame, su tutto il fuso e un po' dentro
-    let (many, long, fat) = if slim { (9200.0, 0.24, 0.15) } else { (8200.0, 0.17, 0.42) };
+    let (many, long, fat) = if slim { (9200.0, 0.24, 0.15) } else { (10500.0, 0.18, 0.46) };
     let share = [1.0, 0.55, 0.28, 0.13, 0.055, 0.028][less];
-    let grow = 1.0 / f32::sqrt(share) * [1.0, 0.95, 0.9, 0.85, 0.8, 0.8][less];
+    let grow = 1.0 / f32::sqrt(share) * [1.0, 1.0, 0.98, 0.96, 0.95, 0.95][less];
     let n = (many * share) as i32;
     for k in 0..n {
         // più larghi in basso, più foglie in basso
