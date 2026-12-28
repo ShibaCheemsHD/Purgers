@@ -222,6 +222,9 @@ pub struct Look {
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
+    /// La scena `macina`: da dove la si guarda mentre è aperta, e quanto ci si è avvicinati allo stomaco.
+    still: Option<(Vec3, Vec3)>,
+    close: f32,
     orda: Option<Vec3>,
     orda_way: Option<Vec3>,
     orda_from: u32,
@@ -351,6 +354,8 @@ impl Plugin for ViewPlugin {
             fixed: None,
             orda: None,
             orda_way: None,
+            still: None,
+            close: 0.0,
             orda_from: 0,
             eye: None,
             recoil: 0.0,

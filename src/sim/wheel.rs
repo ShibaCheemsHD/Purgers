@@ -22,7 +22,7 @@ const TREAD: f32 = 0.85;
 /// Danni: travolto dalla ruota, frustato dalla spina che si apre, urtato dal millepiedi.
 const PAIN: (f32, f32, f32) = (38.0, 24.0, 12.0);
 /// Vita di un nodo e del budello teso: un colpo pesante, uno di Caldaia, un istante di fiamma.
-const KNOT_HURT: (f32, f32, f32) = (0.40, 0.075, 0.020);
+const KNOT_HURT: (f32, f32, f32) = (0.34, 0.036, 0.012);
 const CORD_HURT: (f32, f32, f32) = (0.50, 0.10, 0.012);
 /// Quanto miracolo serve per strappare un nodo dalla ruota in corsa.
 const JOLT: f32 = 0.9;
@@ -84,6 +84,8 @@ pub struct Wheel {
     legs: Vec<Option<Body>>,
     leg: Vec<f32>,
     knots: Vec<[Body; 2]>,
+    /// Un nodo che cambia forma cambia anche nome, se no chi disegna non se ne accorge.
+    spare: Vec<[u32; 2]>,
     /// Vita di ogni nodo; zero = strappato.
     pub knot: [f32; 3],
     hub: Option<Body>,
@@ -161,6 +163,7 @@ impl Wheel {
             legs: (0..2 * LINKS).map(|k| limb(k).then(|| make(6 + k % 2))).collect(),
             leg: vec![1.0; 2 * LINKS],
             knots: (0..3).map(|_| [make(10), make(10)]).collect(),
+            spare: vec![[0; 2]; 3],
             knot: [1.0; 3],
             hub: Some(make(5)),
             mills: vec![make(12), make(12)],
@@ -196,6 +199,10 @@ impl Wheel {
             sore: 0.0,
             fallen: 0,
         };
+        for s in w.spare.iter_mut().flatten() {
+            *ids += 1;
+            *s = *ids;
+        }
         w.gut = w.pos;
         w.place(&|_| at.y, ids);
         w.bodies_mut().for_each(|b| b.prev = b.pose);
@@ -352,12 +359,18 @@ impl Wheel {
         let all = (2 * LINKS - 4) as f32;
         0.45 + 0.55 * self.legs.iter().flatten().count() as f32 / all
     }
+    fn reshape(&mut self, n: usize, shape: usize) {
+        for (b, s) in self.knots[n].iter_mut().zip(&mut self.spare[n]) {
+            b.grid = shapes()[shape].clone();
+            std::mem::swap(&mut b.id, s);
+        }
+    }
     /// Un nodo si strappa: le funi si sfilacciano, e la ruota lì cede.
     fn untie(&mut self, n: usize, out: &mut Out) {
         self.knot[n] = 0.0;
-        for (s, b) in self.knots[n].iter_mut().enumerate() {
+        self.reshape(n, 11);
+        for (s, b) in self.knots[n].iter().enumerate() {
             let at = b.pose.transform_point(Vec3::X * 0.25);
-            b.grid = shapes()[11].clone();
             out.ev.push(Ev::Severed(at));
             out.ev.push(Ev::Burst(at));
             if s == 0 {
@@ -777,7 +790,7 @@ impl World {
                     w.rounds += 1;
                     for n in 0..3usize.saturating_sub(w.rounds).max(1) {
                         w.knot[n] = 1.0;
-                        w.knots[n].iter_mut().for_each(|b| b.grid = shapes()[10].clone());
+                        w.reshape(n, 10);
                     }
                     (w.sinew, w.speed, w.lean, w.full) = (1.0, 0.0, 0.0, true);
                     w.cord.clear();

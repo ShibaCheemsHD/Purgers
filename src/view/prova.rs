@@ -3667,7 +3667,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     _ => {}
                 }
                 // la si guarda di lato, abbastanza da tenerci dentro lei e chi gioca
-                let calm = matches!(m.act, Act::Daze | Act::Flip | Act::Seek | Act::Coil | Act::Clamp | Act::Rise);
+                let calm = matches!(m.act, Act::Burst | Act::Daze | Act::Flip | Act::Seek | Act::Coil | Act::Clamp | Act::Rise | Act::Dying);
                 let subject = if calm { m.gut.lerp(m.pos, 0.4) } else { m.pos };
                 let look = l.orda.unwrap_or(subject).lerp(subject, 0.10);
                 l.orda = Some(look);
@@ -3676,8 +3676,21 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 l.eye = Some(dir);
                 let across = dir.cross(Vec3::Y);
                 let (at, to, wide) = if calm {
-                    (look - dir * 13.0 + across * 6.0 + Vec3::Y * 6.5, look + Vec3::Y * 0.6, 0.85)
+                    // di fianco alla spina, ferma: si deve vedere tutta, e lo stomaco davanti
+                    let (at, to) = *l.still.get_or_insert_with(|| {
+                        let s = if (p - m.pos).dot(side) > 0.0 { side } else { -side };
+                        let ahead = vec3(m.way.sin(), 0.0, m.way.cos());
+                        let c = sim.soil.on(m.pos + ahead * 7.0);
+                        (c + s * 19.0 - ahead * 2.0 + Vec3::Y * 8.0, c + Vec3::Y * 0.8)
+                    });
+                    // poi si stringe attorno allo stomaco
+                    let k = if matches!(m.act, Act::Daze | Act::Flip) { 0.0 } else { (l.close + 1.0 / 90.0).min(1.0) };
+                    l.close = k;
+                    let k = k * k * (3.0 - 2.0 * k);
+                    let near = m.gut + (at - m.gut).with_y(0.0).normalize_or(side) * 12.5 + Vec3::Y * 6.0;
+                    (at.lerp(near, k), to.lerp(m.gut + Vec3::Y * 1.2, k), 0.85)
                 } else {
+                    (l.still, l.close) = (None, 0.0);
                     let far = p - dir * 9.0 + across * 3.4 + Vec3::Y * 2.6;
                     (far, far + (p + Vec3::Y * 1.6 - far).normalize() + (look - far).normalize() * 1.4, 0.85)
                 };

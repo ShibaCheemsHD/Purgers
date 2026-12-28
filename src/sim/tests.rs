@@ -5578,8 +5578,9 @@ mod wheel {
         hit(&mut w, Hit::Gut, gut, 200);
         hit(&mut w, Hit::Cord, gut, 200);
         assert!(w.wheels[0].end.is_none());
-        let (mut out, mut rng) = (Out::default(), Rng::new(1));
-        w.wheels[0].smite(1.2, Vec3::Y, &mut rng, &mut out);
+        let foe = w.foes().into_iter().find(|f| f.id == w.wheels[0].id).unwrap();
+        assert!(foe.at.distance(gut) < 0.1);
+        w.harm(foe, 1.2, Vec3::Y, 1.0, &mut Out::default());
         assert_eq!(w.wheels[0].end, Some(End::Gut));
         until(&mut w, 4.0, |w| w.wheels.is_empty());
     }
