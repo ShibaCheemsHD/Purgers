@@ -5365,7 +5365,8 @@ impl Strip {
     }
 }
 
-/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove in due decimi di secondo, e prende velocità finché batte.
+/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove subito, e nessuno la spinge: 5 metri li scende col suo peso,
+/// girando sul piede e schiacciandolo.
 #[test]
 fn la_torre_non_aspetta() {
     let mut w = empty();
@@ -5374,9 +5375,9 @@ fn la_torre_non_aspetta() {
     let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
     let from = (g.origin + half).with_y(0.0);
     let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
-    let whole = w.props[i].body.grid.count;
-    let mut bent = vec![];
-    for t in 0..170 {
+    let (whole, tall) = (w.props[i].body.grid.count, w.props[i].body.grid.dims.y as f32 * w.props[i].body.grid.size - 0.3);
+    let mut down = vec![];
+    for t in 0..200 {
         if t % 14 == 0 && t < 70 {
             let mut out = Out::default();
             let from = vec3(half.x * (0.7 - 0.175 * (t / 14) as f32), 0.9, half.z + 4.0);
@@ -5385,13 +5386,14 @@ fn la_torre_non_aspetta() {
             w.absorb(&mut out);
         }
         w.step(&[idle()]);
-        // si spezza mentre cade: conta il troncone più grosso
-        let big = w.chunks.iter().filter(|c| c.body.grid.count * 5 > whole).max_by_key(|c| c.body.grid.count);
-        bent.extend(big.map(|c| (t, (c.body.pose.rotation * Vec3::Y).angle_between(Vec3::Y).to_degrees())));
+        // si piega e si spezza mentre cade: conta quanto è scesa la cima
+        let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size).y;
+        let big = w.chunks.iter().filter(|c| c.body.grid.count * 9 > whole).map(top).fold(0.0, f32::max);
+        down.push((t, if big > 0.0 { tall - big } else { 0.0 }));
     }
-    let when = |deg: f32| bent.iter().find(|b| b.1 > deg).map_or(999, |b| b.0 - 56);
-    println!("dall'ultima carica: parte a {}, 5 gradi a {}, 30 a {}", when(0.2), when(5.0), when(30.0));
-    assert!(when(0.2) <= 12 && when(30.0) <= 90, "la torre aspetta");
+    let when = |m: f32| down.iter().find(|b| b.1 > m).map_or(999, |b| b.0 - 56);
+    println!("dall'ultima carica: la cima scende di 20 cm a {}, di 1 m a {}, di 5 m a {}", when(0.2), when(1.0), when(5.0));
+    assert!(when(0.2) <= 30 && when(1.0) <= 40 && when(5.0) <= 110, "la torre aspetta");
 }
 
 /// Il conto di `bend` contro quello dei libri: una ciminiera che cade si spezza verso un terzo, aprendosi dal lato verso cui
@@ -5466,7 +5468,7 @@ fn crolli_da_guardare() {
         let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
         let tall = g.dims.y as f32 * g.size;
         let from = (g.origin + half).with_y(0.0);
-        let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+        let i = w.add(-from, 0.0, g);
         assert!(w.props[i].check().loose.is_empty() && w.props[i].check().crushed.is_empty(), "{name} intera non regge: {} {}", w.props[i].check().loose.len(), w.props[i].check().crushed.len());
         let hits: usize = std::env::var("COLPI").map_or(5, |c| c.parse().unwrap());
         println!("  {name}: intera {:.2}", w.props[i].check().load);

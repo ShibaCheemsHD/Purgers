@@ -2973,7 +2973,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 }
             }
             let (eye, to) = [
-                (vec3(45.0, 1.9, 64.0), vec3(65.0, 6.2, 51.0)),
+                (vec3(41.5, 1.9, 67.5), vec3(59.0, 7.8, 49.0)),
                 (vec3(50.0, 1.9, 64.0), vec3(62.0, 4.6, 50.0)),
                 (tree + vec3(12.0, 1.9, 7.0), tree + vec3(0.0, 4.6, -4.0)),
                 (vec3(51.5, 1.9, 61.0), vec3(63.0, 4.0, 48.5)),
