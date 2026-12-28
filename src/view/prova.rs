@@ -329,6 +329,7 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -608,6 +609,17 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_aquilone() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        let floor = v.sim.soil.on(FOE + vec3(12.0, 0.0, 4.6));
+                        v.sim.spawn_kite(FOE + vec3(0.0, 5.4, 0.0), BACK + 0.35, vec3(0.34, 0.0, 0.12), None);
+                        v.sim.spawn_kite(FOE + vec3(16.5, 6.6, -3.0), BACK + 0.55, vec3(0.30, 0.0, -0.16), Some(floor));
+                        v.sim.spawn_flayed(FOE + vec3(16.0, 0.0, 1.5), BACK - 0.4, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(3.0, 0.0, -1.0), BACK + 0.4, Mode::Dummy);
+                        let at = v.sim.soil.on(FOE + vec3(11.2, 0.0, 4.2));
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
                         return;
                     }
                     if a_bestie() {
@@ -1134,6 +1146,18 @@ fn relics() -> Vec<(super::relic::Relic, Transform)> {
         }
     }
     all
+}
+/// Con `--aquilone`: uno in quota visto da sotto, da sopra e da vicino; un altro con l'arpione piantato; poi da lontano.
+const KITES: [(Vec3, Vec3, f32); 6] = [
+    (vec3(-4.2, 1.7, 8.0), vec3(0.0, 4.6, 0.0), 0.85),
+    (vec3(1.6, 1.7, 3.0), vec3(0.0, 5.3, -0.2), 1.00),
+    (vec3(3.4, 10.4, -4.4), vec3(0.0, 5.3, -0.4), 0.85),
+    (vec3(-1.9, 4.6, 3.0), vec3(0.0, 5.1, 0.2), 0.75),
+    (vec3(9.2, 1.0, 9.4), vec3(13.6, 3.7, 0.0), 0.95),
+    (vec3(10.0, 2.2, 48.0), vec3(8.0, 5.0, 0.0), 0.50),
+];
+fn a_aquilone() -> bool {
+    std::env::args().any(|a| a == "--aquilone")
 }
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
@@ -3294,6 +3318,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &IRONS
             } else if a_reliquie() {
                 &RELICS
+            } else if a_aquilone() {
+                &KITES
             } else if a_bestie() {
                 &BEASTS
             } else if a_crollate() {
@@ -3324,7 +3350,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
 
             if !works.is_empty() {
-            } else if a_alberi() || a_bestie() || a_crollate() {
+            } else if a_alberi() || a_bestie() || a_aquilone() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);

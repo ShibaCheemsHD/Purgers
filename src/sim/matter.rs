@@ -70,6 +70,7 @@ pub fn of(m: u8) -> Matter {
         mat::FLESH =>                    r("carne",            Pulp,     0.2,  0.6,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.6, 1.0,   30.0),
         mat::MUSCLE | mat::MUSCLE_Z =>   r("muscolo vivo",     Pulp,     0.2,  0.8,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.5, 1.0,   30.0),
         // lavora in trazione: teso tra due appoggi attraversa anche qualche metro
+        mat::SAIL =>                     r("pelle tesa",       Pulp,     0.2,  0.8,   1000.0, 2.0,  9e3,      0.50, 99.0, 5.0, 1.8, 1.0,   30.0),
         mat::SINEW =>                    r("tendine",          Pulp,     0.4,  1.0,   1100.0, 12.0, 9e3,      0.50, 99.0, 5.0, 1.8, 1.0,   30.0),
         mat::MAW =>                      r("fauci",            Pulp,     0.2,  0.75,  1050.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0, 1.0,   30.0),
         mat::HEART =>                    r("nucleo",           Pulp,     0.3,  1.3,   1300.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0, 1.0,   30.0),

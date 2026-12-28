@@ -23,6 +23,7 @@ mod gore;
 pub mod hand;
 pub mod hoarder;
 pub mod organ;
+pub mod kite;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -647,6 +648,7 @@ pub struct World {
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub otri: Vec<otre::Otre>,
+    pub kites: Vec<kite::Kite>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
     pub due: Vec<(Vec3, bool, mind::Mind)>,
     /// Quando si chiude l'ultima orda partita da un nido.
@@ -777,6 +779,7 @@ impl World {
             flung: vec![],
             calm: swarm::CALM,
             otri: vec![],
+            kites: vec![],
             due: vec![],
             stirred: 0,
             close: -99.0,
@@ -1046,6 +1049,7 @@ impl World {
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.otri.iter().flat_map(|o| o.bodies()))
+            .chain(self.kites.iter().flat_map(|k| k.bodies()))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.movers().chain(self.props.iter().map(|w| &w.body))
@@ -1111,6 +1115,7 @@ impl World {
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
         self.run_otri(&mut out);
+        self.run_kites();
         self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_gloom(&mut out);
