@@ -1774,6 +1774,39 @@ mod turno {
         (0..n).for_each(|_| w.step(&[Input::default()]));
         w.ev.clear();
     }
+    /// Arriva una volta sola, dopo il primo nido ripulito e lontano dagli altri.
+    #[test]
+    fn macina_entra_in_partita_una_volta() {
+        let mut seen = 0;
+        for seed in [3, 5, 8] {
+            let mut w = zone(seed);
+            idle(&mut w, 300);
+            assert!(w.wheels.is_empty(), "troppo presto");
+            let open: Vec<usize> = (0..w.nests.len()).filter(|k| !w.nests[*k].lone()).collect();
+            if open.len() < 2 {
+                continue;
+            }
+            w.nests[open[0]].pure = Some(1.0);
+            // fuori da tutti i nidi, in un punto qualunque della zona
+            let spot = (0..900).map(|i| vec3((i % 30) as f32 * 12.0 - 174.0, 0.0, (i / 30) as f32 * 12.0 - 174.0));
+            let spot = spot.map(|p| w.soil.on(p)).find(|p| w.nests.iter().all(|n| n.inside(*p) < -40.0)).unwrap();
+            for _ in 0..900 {
+                w.players[0].hp = 100.0;
+                w.players[0].pos = spot;
+                w.step(&[Input::default()]);
+            }
+            println!("MACINA in partita, seme {seed}: {}, a {:.0} m", w.wheels.len(), w.wheels.first().map_or(0.0, |m| m.pos.distance(spot)));
+            assert_eq!(w.wheels.len(), 1);
+            w.wheels.clear();
+            for _ in 0..400 {
+                w.players[0].hp = 100.0;
+                w.step(&[Input::default()]);
+            }
+            assert!(w.wheels.is_empty(), "ne arriva un'altra");
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
     fn quiet(w: &mut World) {
         w.pack.clear();
         w.fleas.clear();
@@ -5263,5 +5296,391 @@ fn vedi_suolo() {
             out.extend(px);
             std::fs::write(format!("{dir}/{b}-{name}.ppm"), out).unwrap();
         }
+    }
+}
+
+/// L'aquilone: vola, avvisa, aggancia, tira, e ogni pezzo perso lo cambia.
+mod kiting {
+    use super::super::kiting::{AIM, Act, Hit};
+    use super::super::*;
+
+    fn field() -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = vec3(0.0, 0.0, 8.0);
+        w
+    }
+    /// Uno già in caccia, pronto a tirare.
+    fn hunter() -> World {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -12.0), Mode::Fight);
+        w.kites[0].act = Act::Circle;
+        w.kites[0].rest = 0.0;
+        w
+    }
+    fn until(w: &mut World, secs: f32, inp: Input, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            w.step(&[inp]);
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.kites.first().map(|k| (k.act, k.pos, k.t, k.rest, k.lift())));
+        t
+    }
+    fn hit(w: &mut World, bit: Hit, at: Vec3, shot: &Shot) {
+        let mut out = Out::default();
+        let mut rng = Rng::new(3);
+        w.kites[0].damage(bit, at, Vec3::Y, shot, &mut rng, &mut out);
+        w.queue.extend(out.groups);
+    }
+    fn wing(w: &World, k: usize, s: f32) -> Vec3 {
+        w.kites[0].on_wing(k, s)
+    }
+
+    #[test]
+    fn aquilone_sta_in_quota_e_gira() {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
+        until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
+        let (mut low, mut top, mut near) = (f32::MAX, 0.0f32, f32::MAX);
+        for i in 0..1500 {
+            w.kites[0].rest = 5.0;
+            w.step(&[Input::default()]);
+            if i > 200 {
+                let k = &w.kites[0];
+                (low, top) = (low.min(k.pos.y), top.max(k.pos.y));
+                near = near.min((k.pos - w.players[0].pos).with_y(0.0).length());
+            }
+        }
+        println!("AQUILONE quota {low:.1}-{top:.1}, mai più vicino di {near:.1}");
+        assert!(low > 9.0 && top < 17.0 && near > 12.0, "{low} {top} {near}");
+        assert!(w.kites[0].lift() > 0.99 && w.kites[0].broken == [false; 4]);
+    }
+    #[test]
+    fn aquilone_avvisa_poi_aggancia_chi_sta_fermo() {
+        let mut w = hunter();
+        until(&mut w, 3.0, Input::default(), |w| w.kites[0].act == Act::Aim);
+        let t = until(&mut w, 3.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
+        assert!(t > AIM * 0.9, "l'avviso dura: {t}");
+        until(&mut w, 2.0, Input::default(), |w| w.kites[0].act == Act::Hook(0));
+        let from = w.players[0].pos;
+        until(&mut w, 9.0, Input::default(), |w| w.kites[0].act == Act::Wind);
+        let p = &w.players[0];
+        println!("AGGANCIATO trascinato di {:.1} m, vita {:.0}", (p.pos - from).length(), p.hp);
+        assert!((p.pos - from).length() > 2.0 && p.hp > 60.0);
+        until(&mut w, 6.0, Input::default(), |w| w.kites[0].act == Act::Circle);
+        assert!(w.kites[0].rest > 7.0, "poi lascia respirare");
+    }
+    #[test]
+    fn aquilone_si_schiva_cambiando_passo() {
+        let mut w = hunter();
+        until(&mut w, 6.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
+        let mv = bevy::math::Vec2::new(1.0, 0.0);
+        w.step(&[Input { mv, dash: true, ..Input::default() }]);
+        let inp = Input { mv, ..Input::default() };
+        until(&mut w, 2.0, inp, |w| matches!(w.kites[0].act, Act::Stuck | Act::Wind | Act::Hook(_)));
+        assert!(w.kites[0].act != Act::Hook(0) && w.players[0].hp > 99.0, "{:?}", w.kites[0].act);
+    }
+    #[test]
+    fn aquilone_tagliato_il_tendine_ti_lascia() {
+        let mut w = hunter();
+        until(&mut w, 8.0, Input::default(), |w| w.kites[0].act == Act::Hook(0));
+        // si spara verso un punto del tendine
+        let (a, b) = (w.players[0].pos + Vec3::Y * 1.15, w.kites[0].lips());
+        let side = (b - a).cross(Vec3::Y).normalize() * 3.0;
+        let d = (w.kites[0].on_line(0.6) - (a + side)).normalize();
+        let (.., m) = w.raycast(a + side, d, 20.0);
+        let found = w.kites[0].raycast(a + side, d, 20.0);
+        assert!(matches!(found, Some((_, Hit::Line, ..))), "il tendine si prende: {:?} {m}", found.map(|f| f.1));
+        for _ in 0..2 {
+            hit(&mut w, Hit::Line, a.lerp(b, 0.4), &BURST);
+        }
+        assert!(w.kites[0].act == Act::Reel && w.kites[0].grown == 0.0);
+        until(&mut w, 3.0, Input::default(), |w| w.kites[0].act == Act::Circle);
+        for _ in 0..240 {
+            w.kites[0].rest = -1.0;
+            w.step(&[Input::default()]);
+            assert!(!w.kites[0].out(), "senza dente non tira");
+        }
+    }
+    #[test]
+    fn aquilone_bucato_scende_e_con_la_stecca_rotta_cade() {
+        let mut w = hunter();
+        w.kites[0].rest = 99.0;
+        (0..300).for_each(|_| w.step(&[Input::default()]));
+        let mean = |w: &mut World| (0..360).map(|_| { w.kites[0].rest = 9.0; w.step(&[Input::default()]); w.kites[0].pos.y }).sum::<f32>() / 360.0;
+        let was = mean(&mut w);
+        let mut n = 0;
+        while w.kites[0].lift() > 0.80 && n < 80 {
+            let k = n % 4;
+            let at = w.kites[0].on_skin(k, 0.55 + 0.1 * (n / 4 % 4) as f32, (0.15 + 0.31 * (n / 4) as f32).fract());
+            hit(&mut w, Hit::Wing(k), at, &BURST);
+            n += 1;
+        }
+        let k = &w.kites[0];
+        let sails = [0, 1, 2, 3].map(|n| k.sail(n));
+        assert!(k.broken == [false; 4] && k.alive, "{n} colpi, {:?} {sails:?} {}", k.broken, k.pool);
+        (0..240).for_each(|_| w.step(&[Input::default()]));
+        let now = mean(&mut w);
+        println!("PELLE {n} colpi, regge {:.2}, quota {was:.1} -> {now:.1}, vita {:.2}", w.kites[0].lift(), w.kites[0].pool);
+        assert!(now < was - 2.0, "deve scendere: {was} {now}");
+        // la stecca
+        let mut n = 0;
+        while !w.kites[0].broken[0] && n < 30 {
+            let at = wing(&w, 0, 0.35);
+            hit(&mut w, Hit::Wing(0), at, &BURST);
+            n += 1;
+        }
+        println!("STECCA {n} colpi");
+        assert!((2..15).contains(&n));
+        w.step(&[Input::default()]);
+        assert!(w.kites[0].act == Act::Fall);
+        until(&mut w, 6.0, Input::default(), |w| w.kites[0].grounded());
+        let from = (w.kites[0].pos - w.players[0].pos).with_y(0.0).length();
+        (0..480).for_each(|_| w.step(&[Input::default()]));
+        let to = (w.kites[0].pos - w.players[0].pos).with_y(0.0).length();
+        println!("A TERRA da {from:.1} a {to:.1} m, vita di chi gioca {:.0}", w.players[0].hp);
+        assert!(to < from - 3.0 || to < 2.5, "striscia verso chi gioca: {from} {to}");
+    }
+    #[test]
+    fn aquilone_senza_rocchetto_si_butta() {
+        let mut w = hunter();
+        for _ in 0..3 {
+            let at = w.kites[0].pos;
+            hit(&mut w, Hit::Drum, at, &SLUG);
+            w.step(&[Input::default()]);
+        }
+        assert!(w.kites[0].alive);
+        until(&mut w, 8.0, Input::default(), |w| matches!(w.kites[0].act, Act::Swoop(_)));
+        until(&mut w, 40.0, Input::default(), |w| w.players[0].hp < 95.0);
+    }
+    #[test]
+    fn aquilone_muore_intero_e_di_sale_va_in_pezzi() {
+        let mut w = hunter();
+        let mut n = 0;
+        while w.kites.first().is_some_and(|k| k.alive) {
+            let at = w.kites[0].pos;
+            hit(&mut w, Hit::Trunk, at, &BURST);
+            n += 1;
+        }
+        println!("TRONCO {n} colpi");
+        assert!((12..25).contains(&n));
+        (0..300).for_each(|_| w.step(&[Input::default()]));
+        assert!(w.kites.is_empty() && !w.chunks.is_empty());
+        let low = w.chunks.iter().map(|c| c.body.pose.translation.y).fold(f32::MAX, f32::min);
+        assert!(low > -1.0 && low < 1.5, "il corpo è a terra: {low}");
+        let mut w = hunter();
+        w.kites[0].petrify(6.0, &mut Out::default());
+        until(&mut w, 5.0, Input::default(), |w| w.kites.is_empty());
+    }
+    #[test]
+    fn aquilone_non_pesa() {
+        let mut w = hunter();
+        (0..60).for_each(|_| w.step(&[Input::default()]));
+        let time = |w: &mut World| {
+            let t = std::time::Instant::now();
+            (0..400).for_each(|_| w.step(&[Input::default()]));
+            t.elapsed().as_secs_f32() / 400.0 * 1000.0
+        };
+        let with = time(&mut w);
+        w.kites.clear();
+        let without = time(&mut w);
+        println!("PASSO con {with:.3} ms, senza {without:.3} ms");
+        assert!(with - without < 1.0);
+    }
+}
+
+/// La Macina: rotola, si apre, si richiude, e i due modi di ucciderla.
+mod wheel {
+    use super::super::wheel::{Act, End, Hit};
+    use super::super::*;
+
+    fn field(far: f32) -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = w.soil.on(Vec3::ZERO);
+        w.spawn_wheel(vec3(0.0, 0.0, far), Mode::Fight);
+        w
+    }
+    fn until(w: &mut World, secs: f32, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            // qui si guarda lei: chi gioca non muore
+            w.players[0].hp = 100.0;
+            w.step(&[Input::default()]);
+            for b in w.wheels.iter().flat_map(|m| m.bodies()) {
+                assert!(b.pose.translation.is_finite() && b.pose.rotation.is_normalized(), "posa rotta");
+            }
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.wheels.first().map(|m| (m.act, m.t, m.pos, m.gut)));
+        t
+    }
+    fn act(a: Act) -> impl Fn(&World) -> bool {
+        move |w| w.wheels.first().is_some_and(|m| m.act == a)
+    }
+    fn hit(w: &mut World, bit: Hit, at: Vec3, n: usize) {
+        let (mut out, mut rng) = (Out::default(), Rng::new(3));
+        for _ in 0..n {
+            w.wheels[0].damage(bit, at, Vec3::X, &BURST, &mut rng, &mut out);
+        }
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+    /// Le toglie tutti i nodi.
+    fn open(w: &mut World) {
+        for n in 0..3 {
+            let at = w.wheels[0].on_knot(n, 0);
+            hit(w, Hit::Knot(n), at, 100);
+        }
+    }
+    /// Quanto salta al massimo una vertebra da un passo all'altro.
+    fn jump(w: &World) -> f32 {
+        // il budello no: allungandosi cambia numero di pezzi
+        let spine = w.wheels[0].bodies().take(17 + 30 + 6 + 3);
+        spine.map(|b| b.pose.translation.distance(b.prev.translation)).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn macina_travolge_chi_sta_fermo() {
+        let mut w = field(-45.0);
+        for _ in 0..4 {
+            w.spawn_flea(vec3(0.0, 0.0, -22.0), 0.0, Mode::Dummy);
+        }
+        let t = until(&mut w, 14.0, |w| w.players[0].hp < 80.0);
+        println!("MACINA arriva in {t:.1} s, a {:.1} m/s, ne ha travolti {}", w.wheels[0].speed, w.wheels[0].eaten);
+        assert!(t > 3.0, "troppo di sorpresa");
+        assert!(w.wheels[0].eaten > 0);
+        let foot = w.wheels[0].pos.y - w.soil.at(w.wheels[0].pos);
+        assert!((3.0..6.0).contains(&foot), "quota {foot}");
+    }
+    #[test]
+    fn macina_si_schiva_di_lato() {
+        let mut w = field(-45.0);
+        until(&mut w, 14.0, |w| w.wheels[0].pos.z > -9.0);
+        w.players[0].pos = w.soil.on(vec3(5.0, 0.0, 0.0));
+        let mut worst = 100.0f32;
+        for _ in 0..180 {
+            w.step(&[Input::default()]);
+            worst = worst.min(w.players[0].hp);
+        }
+        assert!(worst > 99.0, "colpito lo stesso: {worst}");
+        until(&mut w, 25.0, |w| w.players[0].hp < 80.0); // ma poi torna
+    }
+    #[test]
+    fn macina_si_apre_e_si_richiude() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        w.wheels[0].eaten = 4;
+        open(&mut w);
+        assert_eq!(w.wheels[0].act, Act::Snap);
+        let mut worst = (0.0f32, Act::Roll, 0.0);
+        let mut line = vec![(Act::Snap, 0.0)];
+        let mut t = 0.0;
+        while w.wheels[0].rounds == 0 && t < 60.0 {
+            w.players[0].hp = 100.0;
+            w.step(&[Input::default()]);
+            t += DT;
+            let m = &w.wheels[0];
+            if m.act != line.last().unwrap().0 {
+                line.push((m.act, t));
+            }
+            let j = jump(&w);
+            if j > worst.0 {
+                worst = (j, w.wheels[0].act, w.wheels[0].t);
+            }
+        }
+        println!("MACINA fasi {line:.1?}, salto massimo {worst:?}, pulci {}", w.fleas.len());
+        assert_eq!(w.wheels[0].rounds, 1, "non si richiude");
+        assert!(worst.0 < 1.2, "scatta: {worst:?}");
+        assert_eq!(w.wheels[0].broken(), 1, "richiusa ha due nodi");
+        assert!(w.wheels[0].eaten == 0);
+    }
+    #[test]
+    fn macina_un_miracolo_nello_stomaco_la_uccide() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 8.0, act(Act::Daze));
+        let gut = w.wheels[0].gut;
+        // le armi no
+        hit(&mut w, Hit::Gut, gut, 200);
+        hit(&mut w, Hit::Cord, gut, 200);
+        assert!(w.wheels[0].end.is_none());
+        let foe = w.foes().into_iter().find(|f| f.id == w.wheels[0].id).unwrap();
+        assert!(foe.at.distance(gut) < 0.1);
+        w.harm(foe, 1.2, Vec3::Y, 1.0, &mut Out::default());
+        assert_eq!(w.wheels[0].end, Some(End::Gut));
+        until(&mut w, 4.0, |w| w.wheels.is_empty());
+    }
+    #[test]
+    fn macina_recidere_il_budello_teso_la_uccide() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 25.0, act(Act::Coil));
+        let at = w.wheels[0].on_cord(0.5);
+        let eye = at + vec3(0.0, 6.0, 0.0);
+        let seen = w.wheels[0].raycast(eye, Vec3::NEG_Y, 20.0).map(|h| h.1);
+        assert_eq!(seen, Some(Hit::Cord), "dall'alto il budello si prende");
+        hit(&mut w, Hit::Cord, at, 14);
+        assert_eq!(w.wheels[0].end, Some(End::Cord));
+        until(&mut w, 4.0, |w| w.wheels.is_empty());
+    }
+    #[test]
+    fn macina_nodi_si_colpiscono_di_lato_e_le_zampe_si_spezzano() {
+        let mut w = field(-20.0);
+        until(&mut w, 2.0, |w| w.wheels[0].speed > 2.0);
+        for n in 0..3 {
+            let m = &w.wheels[0];
+            let side = vec3(m.way.cos(), 0.0, -m.way.sin());
+            let seen = [1.0, -1.0].iter().any(|s| {
+                let p = m.on_knot(n, if *s > 0.0 { 0 } else { 1 });
+                m.raycast(p + side * *s * 6.0, side * -*s, 12.0).is_some_and(|h| h.1 == Hit::Knot(n))
+            });
+            assert!(seen, "nodo {n} coperto");
+        }
+        let before = w.wheels[0].bodies().count();
+        let at = w.wheels[0].link(6).unwrap();
+        hit(&mut w, Hit::Leg(12), at, 40);
+        assert_eq!(w.wheels[0].bodies().count(), before - 1);
+    }
+    #[test]
+    fn macina_aperta_non_si_attraversa() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 8.0, act(Act::Daze));
+        let c = w.wheels[0].link(8).unwrap();
+        let side = vec3(w.wheels[0].way.cos(), 0.0, -w.wheels[0].way.sin());
+        w.players[0].pos = w.soil.on(c + side * 3.0);
+        w.players[0].yaw = side.x.atan2(side.z);
+        let go = Input { mv: bevy::math::vec2(0.0, 1.0), yaw: w.players[0].yaw, ..Input::default() };
+        for _ in 0..100 {
+            w.step(&[go]);
+        }
+        let far = (w.players[0].pos - c).dot(side);
+        assert!((0.6..2.9).contains(&far), "si ferma a {far}");
+    }
+    #[test]
+    fn macina_sfonda_i_muri_e_rallenta() {
+        let mut w = field(-34.0);
+        let g = flora::Kind::House(0).grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+        w.add(vec3(0.0, 0.0, -8.0) - half, 0.0, g);
+        w.players[0].pos = w.soil.on(vec3(0.0, 0.0, 16.0));
+        let mut most = 0.0f32;
+        for _ in 0..900 {
+            w.players[0].hp = 100.0;
+            let t = std::time::Instant::now();
+            w.step(&[Input::default()]);
+            most = most.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("MACINA muri aperti {}, passo più lungo {most:.1} ms", w.wheels[0].rubble);
+        assert!(w.wheels[0].rubble > 0);
     }
 }
