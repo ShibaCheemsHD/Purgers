@@ -622,6 +622,16 @@ pub fn plugin(app: &mut App) {
                         const BACK: f32 = std::f32::consts::PI;
                         // tre nidi: le cinque razze di ognuno in fila, una fila per nido
                         let litters: Vec<_> = (0..3).map(|k| crate::sim::breed::litter(nest() as u32 * 3 + k)).collect();
+                        if film().is_some() {
+                            // il filmato: un branco misto arriva da lontano addosso a chi gioca
+                            v.sim.breeds = litters;
+                            for k in 0..15usize {
+                                let at = FOE + vec3(22.0 + 2.8 * (k % 5) as f32 + (k * 5 % 3) as f32 * 0.7, 0.0, -26.0 - 4.2 * (k / 5) as f32 + (k * 7 % 4) as f32 * 0.7);
+                                v.sim.spawn_flayed(at, BACK, Mode::Fight);
+                            }
+                            v.sim.rouse();
+                            return;
+                        }
                         for (n, all) in litters.iter().enumerate() {
                             for (k, kind) in all.iter().enumerate() {
                                 v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
@@ -3375,6 +3385,30 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &SAMPLE
             };
             let (mut from, mut to, mut fov) = list[k.min(list.len() - 1)];
+            if a_razze() && film().is_some() {
+                // di fianco al branco che corre, poi da sopra la spalla dell'angelo che spara
+                let me = FOE + vec3(28.0, 0.0, 8.0);
+                v.sim.players[0].hp = 100.0;
+                if f < 40 {
+                    let at = v.sim.soil.on(me);
+                    let p = &mut v.sim.players[0];
+                    (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
+                }
+                let me = v.sim.players[0].pos;
+                let run: Vec<Vec3> = v.sim.pack.iter().filter(|b| b.alive).map(|b| b.pos).collect();
+                let mid = run.iter().sum::<Vec3>() / run.len().max(1) as f32;
+                let near = run.iter().copied().min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me - Vec3::Z * 9.0);
+                (l.yaw, l.pitch) = ((me.x - near.x).atan2(me.z - near.z), -0.13);
+                l.arm = Arm::Boiler;
+                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 120 && f % 60 < 46, mv: vec2(0.0, if f > 120 { -0.7 } else { 0.0 }), ..default() };
+                let (a, b, fov) = if mid.z < me.z - 13.0 {
+                    (vec3(FOE.x + 37.5, 1.5, mid.z + 6.5), mid + vec3(0.0, 0.6, 1.0), 0.80)
+                } else {
+                    (me + vec3(4.6, 2.5, 3.8), me + vec3(-0.6, 0.7, -4.0), 0.95)
+                };
+                l.fixed = Some((Transform::from_translation(a).looking_at(b, Vec3::Y), fov));
+                return;
+            }
             if a_razze() {
                 let who;
                 (from, to, fov, who) = BREEDS[k.min(BREEDS.len() - 1)];
