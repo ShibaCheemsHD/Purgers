@@ -394,7 +394,8 @@ pub fn spawn(
                     spray.bit(*p, *m, v, sz * 1.5, life);
                 }
                 // ciò che non si vede a pezzi si vede in nuvola: sangue per la carne, polvere per il resto
-                if cells.len() > 90 && bleeds(cells[0].1).is_none() {
+                // (l'osso di un nemico no: i suoi cubetti sono fini, e una nuvola bianca sulla carne stona)
+                if cells.len() > 90 && *size > 0.05 && bleeds(cells[0].1).is_none() {
                     // una parete che cede: la polvere esce da tutta la rottura
                     let mid = cells.iter().map(|c| c.0).sum::<Vec3>() / cells.len() as f32;
                     let r = (cells.len() as f32 * size.powi(3)).cbrt().clamp(0.4, 1.6) * 2.0;

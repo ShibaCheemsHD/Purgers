@@ -746,9 +746,8 @@ impl Canvas<'_> {
                         self.plume(p + Vec3::Y * 0.5, v, 0.10, 1.4, 1.8, CROW);
                     }
                 }
-                Fly::Haul { .. } if c.held.is_some() && self.few(38.0) > 0 => {
-                    let v = c.vel * 0.35 + self.cloud.s() * 0.8;
-                    self.drop(p - Vec3::Y * 0.4, v, 0.040, GORE);
+                Fly::Haul { .. } if c.held.is_some() && self.few(30.0) > 0 => {
+                    self.cloud.blood(p - Vec3::Y * 0.4, Vec3::NEG_Y, 2, 2.5, GORE);
                 }
                 _ => {}
             }
