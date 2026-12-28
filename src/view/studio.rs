@@ -1,4 +1,4 @@
-//! Studio sulla grafica (28/12): sette prove che si accendono una per una con `--studio lettere`. Spente, il gioco è identico.
+//! Studio sulla grafica (28/12): nove prove che si accendono una per una con `--studio lettere`. Spente, il gioco è identico.
 //! s il sole comanda (la luce d'ombra si dimezza) · n ombre delle nuvole · r raggi · l lontananza a quinte ·
 //! c ombra di contatto · p poche tinte · m il male guasta i colori attorno ai nidi, e purificarli li riaccende · v vento sugli alberi
 //! o orlo di sole su chi si muove: contro luce l'angelo e i nemici si staccano dall'ombra
@@ -22,12 +22,48 @@ pub fn on(what: char) -> bool {
     static ON: LazyLock<Vec<String>> = LazyLock::new(|| after("--studio").unwrap_or_default().split(',').map(String::from).collect());
     ON[TURN.load(Relaxed) % ON.len()].contains(what)
 }
-pub fn turn(script: Option<Res<super::prova::Script>>, mut style: ResMut<super::style::Style>) {
-    let Some(s) = script else { return };
-    let each = after("--passo").and_then(|s| s.parse().ok()).unwrap_or(8);
-    let k = (s.now().saturating_sub(300) / each) as usize;
+pub fn turn(script: Option<Res<super::prova::Script>>, mut style: ResMut<super::style::Style>, time: Res<Time<Real>>, mut clock: Local<Clock>) {
+    let k = match script {
+        _ if std::env::args().any(|a| a == "--cronometro") => clock.tick(time.delta_secs() * 1e3),
+        Some(s) => {
+            let each = after("--passo").and_then(|s| s.parse().ok()).unwrap_or(8);
+            (s.now().saturating_sub(300) / each) as usize
+        }
+        None => return,
+    };
     if TURN.swap(k, Relaxed) != k {
         style.set_changed();
+    }
+}
+/// `--prova pesi --cronometro --studio x,s,n --campioni 9999`: quanto dura un fotogramma con ogni prova, a turno, stampato a ogni giro.
+#[derive(Default)]
+pub struct Clock {
+    n: usize,
+    times: Vec<Vec<f32>>,
+}
+impl Clock {
+    fn tick(&mut self, ms: f32) -> usize {
+        const EACH: usize = 4;
+        let list = after("--studio").unwrap_or_default();
+        let names: Vec<&str> = list.split(',').collect();
+        let lead = after("--avvio").and_then(|s| s.parse().ok()).unwrap_or(60) + 6;
+        self.n += 1;
+        self.times.resize(names.len(), vec![]);
+        let Some(n) = self.n.checked_sub(lead) else { return 0 };
+        let k = n / EACH;
+        // i primi due di ogni turno portano ancora il lavoro del turno prima
+        if n % EACH >= 2 {
+            self.times[k % names.len()].push(ms);
+        }
+        if (n + 1) % (EACH * names.len()) == 0 {
+            let row = names.iter().zip(&self.times).map(|(name, t)| {
+                let mut t = t.clone();
+                t.sort_by(f32::total_cmp);
+                format!("{name} {:.0}", t[t.len() / 2])
+            });
+            println!("CRONOMETRO {} {}", self.times[0].len(), row.collect::<Vec<_>>().join(" | "));
+        }
+        k
     }
 }
 /// `--guarito secondi`, anche più d'uno come le prove (0 = ancora vivo): come se il nido più vicino fosse stato purificato da tanto. Solo per le immagini.
