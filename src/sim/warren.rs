@@ -60,7 +60,10 @@ fn curve(a: Vec2, from: Vec2, mid: Vec2, b: Vec2) -> Vec<Vec2> {
         (0..n).map(move |k| {
             let t = k as f32 / n as f32;
             let (u, v) = (1.0 - t, t);
-            p * u * u * u + (p + dp * long * 0.36) * 3.0 * u * u * v + (q - dq * long * 0.36) * 3.0 * u * v * v + q * v * v * v
+            p * u * u * u
+                + (p + dp * long * 0.36) * 3.0 * u * u * v
+                + (q - dq * long * 0.36) * 3.0 * u * v * v
+                + q * v * v * v
         })
     };
     let last = (b - mid).normalize_or(to);
@@ -74,7 +77,8 @@ impl Zone {
         for (k, s) in self.nests.iter().enumerate() {
             let plan = s.kind.plan().turn(s.dir);
             // ciò che sta attorno: gli altri nidi, i posti da visitare, le gallerie già fatte
-            let mut full: Vec<(Vec2, f32)> = self.nests.iter().enumerate().filter(|n| n.0 != k).flat_map(|n| super::shift::footprint(n.1)).collect();
+            let mut full: Vec<(Vec2, f32)> =
+                self.nests.iter().enumerate().filter(|n| n.0 != k).flat_map(|n| super::shift::footprint(n.1)).collect();
             full.extend(self.yards.iter().map(|y| (y.0, y.2.room() + 3.0)));
             full.extend([(self.land, 14.0), (self.lift, 14.0)]);
             full.extend(all.iter().flat_map(|w| &w.runs).flat_map(|r| &r.line).map(|p| (*p, 6.0)));
@@ -104,7 +108,9 @@ fn warren(plan: &Plan, at: Vec2, seed: u32, soil: &Soil, full: &[(Vec2, f32)], w
             && (OPEN.0..OPEN.1).contains(&g.y)
             && outside(p) < -16.0
             && clear(p, 9.0)
-            && (0..8).all(|i| soil.bare_slope(g + Quat::from_rotation_y(i as f32 * TAU / 8.0) * Vec3::X * 5.0).length() < 0.5)
+            && (0..8).all(|i| {
+                soil.bare_slope(g + Quat::from_rotation_y(i as f32 * TAU / 8.0) * Vec3::X * 5.0).length() < 0.5
+            })
             && ways.iter().all(|(a, b, r)| super::traces::near(*a, *b, p) > r + 7.0)
     };
     let mut doors: Vec<(usize, f32)> = vec![];
@@ -167,7 +173,8 @@ fn warren(plan: &Plan, at: Vec2, seed: u32, soil: &Soil, full: &[(Vec2, f32)], w
             let line = curve(a, (b + bend * 2.0 - a).normalize(), a.lerp(b, 0.5) + bend, b);
             let ends = |p: Vec2| p.distance(a).min(p.distance(b));
             let ok = line.iter().all(|p| {
-                let mine = w.runs.iter().flat_map(|r| &r.line).all(|q| ends(*p) < 14.0 || q.distance(*p) > 2.0 * HALF + 4.0);
+                let mine =
+                    w.runs.iter().flat_map(|r| &r.line).all(|q| ends(*p) < 14.0 || q.distance(*p) > 2.0 * HALF + 4.0);
                 mine && outside(*p) < -HALF - 3.0 && clear(*p, 2.0)
             });
             if ok {
@@ -223,7 +230,8 @@ impl Warren {
                 let far = &far;
                 let past = move |i: usize| ((far[i] - far[d]).abs() - DEN.0 - 1.0).max(0.0);
                 let y = (0..n).filter(|i| past(*i) == 0.0).map(|i| low[i]).fold(f32::MAX, f32::min);
-                let least = (first - CLIMB * (far[d] - DEN.0 - 1.0)).max(last - CLIMB * (far[n - 1] - far[d] - DEN.0 - 1.0));
+                let least =
+                    (first - CLIMB * (far[d] - DEN.0 - 1.0)).max(last - CLIMB * (far[n - 1] - far[d] - DEN.0 - 1.0));
                 (y.max(least), past)
             });
             let low: Vec<f32> = match flat {
@@ -291,7 +299,9 @@ impl World {
     pub(super) fn furnish(&mut self, k: usize, w: &Warren) {
         let heart = super::nest::Mood::Heart.tone();
         let mut lamps = vec![];
-        let mut lamp = |at: Vec3, far: f32, power: f32| lamps.push(super::nest::Lamp { at, far, power, tone: heart, throats: vec![] });
+        let mut lamp = |at: Vec3, far: f32, power: f32| {
+            lamps.push(super::nest::Lamp { at, far, power, tone: heart, throats: vec![] })
+        };
         for (h, _) in &w.dens {
             lamp(h.at + Vec3::Y * 3.6, 17.0, 2.4);
         }

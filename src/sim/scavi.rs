@@ -21,7 +21,14 @@ fn burrow() -> World {
     w.nests.clear();
     w.soil = Default::default();
     w.soil.raise(vec2(-300.0, -300.0), 10.0, 1.0);
-    let line = [(-30.0, 0.0, 11.0), (-14.0, -6.1, 11.0), (-9.0, -8.0, 4.4), (9.0, -8.0, 4.4), (15.0, -6.0, 11.0), (34.0, 0.0, 11.0)];
+    let line = [
+        (-30.0, 0.0, 11.0),
+        (-14.0, -6.1, 11.0),
+        (-9.0, -8.0, 4.4),
+        (9.0, -8.0, 4.4),
+        (15.0, -6.0, 11.0),
+        (34.0, 0.0, 11.0),
+    ];
     w.soil.vault.tube(&Tube { line: line.map(|(x, y, h)| (vec3(x, y, 0.0), h)).to_vec(), half: 3.0 });
     w.soil.vault.hall(&Hall { at: vec3(0.0, -8.0, 0.0), r: 6.0, high: 4.6 });
     w.lay();
@@ -163,7 +170,13 @@ fn ogni_nido_ha_gallerie_percorribili() {
         let to = w.paths.reach(w.players[0].pos);
         for (n, r) in w.nests.iter().zip(&w.warrens) {
             let long: f32 = r.tubes.iter().map(|t| t.long()).sum();
-            println!("{biome:?} {:?}: {} gallerie, {} tane, {} bocche, {long:.0} m", n.kind, r.runs.len(), r.dens.len(), r.mouths.len());
+            println!(
+                "{biome:?} {:?}: {} gallerie, {} tane, {} bocche, {long:.0} m",
+                n.kind,
+                r.runs.len(),
+                r.dens.len(),
+                r.mouths.len()
+            );
             assert!(r.dens.len() >= 2 && r.mouths.len() >= 2, "{biome:?} {:?}", n.kind);
             for (h, _) in &r.dens {
                 assert!(to(h.at + Vec3::Y * 0.2), "{biome:?} {:?}: tana isolata a {}", n.kind, h.at);

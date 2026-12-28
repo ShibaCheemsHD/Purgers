@@ -215,7 +215,8 @@ impl Vault {
     /// La superficie sopra è cambiata tra `lo` e `hi`: i cubi lì sotto vanno ridisegnati.
     pub fn nudge(&mut self, lo: Vec2, hi: Vec2) {
         let (a, b) = ((lo / WIDE).floor().as_ivec2(), (hi / WIDE).floor().as_ivec2());
-        let all = (a.y..=b.y).flat_map(|z| (a.x..=b.x).flat_map(move |x| (LOW..LOW + TALL).map(move |y| ivec3(x, y, z))));
+        let all =
+            (a.y..=b.y).flat_map(|z| (a.x..=b.x).flat_map(move |x| (LOW..LOW + TALL).map(move |y| ivec3(x, y, z))));
         for k in all {
             if let Some(i) = self.find(k) {
                 self.blocks[i].rev += 1;
@@ -233,7 +234,9 @@ impl Vault {
         let mut last = self.dist(at(lo as f32 * STEP));
         let mut open = None;
         let col = vec2((p.x + HALF) / WIDE, (p.y + HALF) / WIDE).floor().as_ivec2();
-        let have = |b: i32| (0..4).any(|k| self.find(ivec3(col.x - COLS / 2 + (k & 1), b, col.y - COLS / 2 + (k >> 1))).is_some());
+        let have = |b: i32| {
+            (0..4).any(|k| self.find(ivec3(col.x - COLS / 2 + (k & 1), b, col.y - COLS / 2 + (k >> 1))).is_some())
+        };
         let have: Vec<bool> = (LOW - 1..=LOW + TALL).map(have).collect();
         for y in lo + 1..=hi {
             // un cubo che non c'è è tutto pieno
@@ -303,7 +306,9 @@ impl Vault {
                 for x in 1..=SIDE {
                     let c = ivec3(x, y, z);
                     let air = all[at(c)] > 0;
-                    for (a, u, w) in [(IVec3::X, IVec3::Y, IVec3::Z), (IVec3::Y, IVec3::Z, IVec3::X), (IVec3::Z, IVec3::X, IVec3::Y)] {
+                    for (a, u, w) in
+                        [(IVec3::X, IVec3::Y, IVec3::Z), (IVec3::Y, IVec3::Z, IVec3::X), (IVec3::Z, IVec3::X, IVec3::Y)]
+                    {
                         if air == (all[at(c + a)] > 0) {
                             continue;
                         }
@@ -403,6 +408,8 @@ impl Vault {
     }
     /// Un morso tondo, col bordo sbreccato.
     pub fn bite(&mut self, at: Vec3, r: f32) -> f32 {
-        self.carve(at - r * 1.2, at + r * 1.2, |p| r + 0.35 * r * (lump(vec2(p.x + p.y, p.z - p.y) * 1.3, 64) - 0.5) - p.distance(at))
+        self.carve(at - r * 1.2, at + r * 1.2, |p| {
+            r + 0.35 * r * (lump(vec2(p.x + p.y, p.z - p.y) * 1.3, 64) - 0.5) - p.distance(at)
+        })
     }
 }
