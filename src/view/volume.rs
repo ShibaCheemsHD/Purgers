@@ -227,9 +227,9 @@ impl Air {
         self.puffs.clear();
         self.shocks.clear();
     }
-    /// Quanto è piena l'aria, da 0 a 1: con tante esplosioni insieme ognuna ne aggiunge meno.
+    /// Quanto è piena l'aria, da 0 in su: con tante esplosioni insieme ognuna ne aggiunge meno. Il fumo vecchio conta poco.
     pub fn full(&self) -> f32 {
-        self.puffs.len() as f32 / SHOWN as f32
+        self.puffs.iter().map(|p| 1.0 - p.worn()).sum::<f32>() / SHOWN as f32
     }
     fn add(&mut self, p: Puff) {
         if !p.at.is_finite() || !p.vel.is_finite() {
@@ -263,12 +263,14 @@ impl Air {
     }
     pub fn step(&mut self, soil: &Soil, dt: f32) {
         let wind = self.wind;
+        // quando è affollata il fumo vecchio se ne va prima, e lascia il posto agli scoppi nuovi
+        let rush = 1.0 + (self.puffs.len() as f32 - 12.0).max(0.0) * 0.16;
         self.puffs.retain_mut(|p| {
             if p.wait > 0.0 {
                 p.wait -= dt;
                 return true;
             }
-            p.age += dt;
+            p.age += if p.age > 0.3 * p.life && p.age > 0.9 { dt * rush } else { dt };
             p.vel *= (-1.5 * dt).exp();
             if let Form::Ball { squash } = p.form {
                 // il caldo sale finché è caldo, poi lo porta il vento
@@ -426,9 +428,13 @@ pub fn show(
             let to = b.at.truncate() - eye;
             to.dot(ahead) > -r && to.length() < 260.0 + r
         })
-        .map(|b| ((b.at.truncate().distance(eye) - b.at.w).max(0.5) / b.half.truncate().length(), b))
+        .map(|b| {
+            let far = (b.at.truncate().distance(eye) - b.at.w).max(0.5) / b.half.truncate().length();
+            // il fuoco passa sempre davanti, il fumo quasi svanito aspetta
+            (far * (1.0 + 3.0 * b.fire.y) * if b.fire.x > 0.0 { 0.25 } else { 1.0 }, b)
+        })
         .collect();
-    // se sono troppe restano quelle che occupano più schermo
+    // se sono troppe restano quelle che contano di più
     seen.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     seen.truncate([10, 18, SHOWN][grade]);
     let n = seen.len();
