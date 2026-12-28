@@ -101,6 +101,8 @@ pub struct Lay {
     /// Le ondulazioni larghe: ogni quanto e quanto alte.
     pub broad: (f32, f32),
     pub knolls: f32,
+    /// I rilievi grandi, quelli che chiudono l'orizzonte: larghezza, altezza, e quanto sono a crinale invece che a cupola.
+    pub hills: (f32, f32, f32),
     /// Profondità dei letti asciutti.
     pub beds: f32,
     pub rough: f32,
