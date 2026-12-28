@@ -517,6 +517,11 @@ impl Canvas<'_> {
                 self.thump(end, 6.0, HOLY * 1.2, DUST);
                 self.cloud.flare(b, 2.6, 0.11, HOLY * 1.8);
                 self.glory(b + Vec3::Y * 0.8, 4.6, 0.60, 14);
+                if self.airy() {
+                    self.cloud.gold = true;
+                    self.cloud.fireball(b, d * 5.0 + Vec3::Y * 3.0, 2.0, 1.7, SMUT);
+                    self.cloud.gold = false;
+                }
                 self.cloud.sparks(b, Vec3::Y, 80, 7.0, 14.0, HOLY * 2.2);
                 self.lamp(end + Vec3::Y * 2.0, hue(Element::Light), 7.0e6, 0.5);
             }
@@ -1496,7 +1501,9 @@ impl Canvas<'_> {
             self.cloud.stamp(Kind::Crack, foot, n, 4.8, 20.0, c * 1.5);
             self.cloud.ring(foot + n * 0.3, n, 9.0, 0.45, c);
             self.jolt(foot, 0.9);
+            self.cloud.gold = true;
             self.cloud.fireball(foot + Vec3::Y * 0.8, Vec3::Y * 3.0, 3.0, 3.0, SMUT);
+            self.cloud.gold = false;
             self.glory(foot + Vec3::Y * 2.6, 7.0, 0.80, 12);
             self.cloud.eject(foot, 18.0, 0.20, 1.6, LOAM);
             self.cloud.surge(foot, 9.5, 1.6, 2.2, DUST.with_w(0.75));

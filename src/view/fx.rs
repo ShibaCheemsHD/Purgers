@@ -837,17 +837,17 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
                 spray.c.ring(at + up * 0.4, up, r, life, vec4(1.3, 0.95, 0.55, 1.0));
             }
             // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra
-            spray.skirt(at, 34, 26.0, 2.8, earth);
-            spray.skirt(at, 18, 13.0, 3.4, earth);
-            for k in 0..36 {
-                let a = k as f32 / 36.0 * TAU;
+            spray.skirt(at, 16, 24.0, 1.8, earth);
+            spray.c.eject(at, 21.0, 0.75, 1.9, earth.with_w(1.5));
+            for k in 0..5 {
+                // uno sbuffo fra un dito e l'altro
+                let a = k as f32 / 5.0 * TAU + 0.3;
                 let out = vec3(a.cos(), 0.0, a.sin());
-                let far = 5.0 + 3.0 * spray.r();
-                let tall = spray.r();
-                let v = out * (3.0 + 7.0 * spray.r()) + up * (6.0 + 17.0 * tall * tall);
-                let (size, life) = (1.3 + 1.7 * spray.r(), 1.0 + 1.2 * spray.r());
-                spray.c.smoke(at + out * far, v, size, life, earth * (0.75 + 0.4 * tall));
+                let r = 2.4 + 0.8 * spray.r();
+                spray.c.dustball(at + out * 6.0 + up, out * 6.0 + up * 5.0, r, 1.8, earth.with_w(0.9));
             }
+            spray.c.surge(at, WAVE * 1.2, 2.2, 1.8, earth.with_w(0.8));
+            spray.c.shock(at + up, WAVE * 1.5, 0.42, 1.2);
             for _ in 0..60 {
                 let out = spray.s().with_y(0.0).normalize_or(dir);
                 let v = out * (3.0 + 8.0 * spray.r()) + up * (6.0 + 9.0 * spray.r());
@@ -865,6 +865,8 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
     }
 }
 
+/// Il fumo degli scoppi sacri, prima della luce.
+const SOOTY: Vec4 = vec4(0.20, 0.165, 0.14, 1.1);
 fn star(spray: &mut Spray, look: &mut Look, s: &crate::sim::star::Sign) {
     use crate::sim::star::{R, Sign, WAVE};
     let earth = dust() * vec4(0.95, 0.78, 0.60, 1.0);
@@ -882,33 +884,25 @@ fn star(spray: &mut Spray, look: &mut Look, s: &crate::sim::star::Sign) {
             for (r, life) in [(R, 0.22), (WAVE, 0.45), (WAVE * 1.7, 0.85)] {
                 spray.c.ring(at + up * 0.6, up, r, life, vec4(1.6, 1.1, 0.6, 1.0));
             }
-            spray.skirt(at, 44, 34.0, 3.4, earth);
-            spray.skirt(at, 24, 18.0, 4.2, earth);
-            // la terra del cratere sale come una corona, e in mezzo il fuoco
-            for k in 0..46 {
-                let a = k as f32 / 46.0 * TAU;
-                let out = vec3(a.cos(), 0.0, a.sin());
-                let tall = spray.r();
-                let v = (out * (4.0 + 9.0 * spray.r()) + dir * 3.0) + up * (10.0 + 24.0 * tall * tall);
-                let (size, life) = (1.8 + 2.6 * spray.r(), 1.3 + 1.6 * spray.r());
-                let far = 4.0 + 6.0 * spray.r();
-                spray.c.smoke(at + out * far, v, size, life, earth * (0.6 + 0.5 * tall));
+            spray.skirt(at, 20, 32.0, 2.4, earth);
+            // la terra del cratere sale come una corona, e in mezzo una palla d'oro con tre lobi
+            spray.c.eject(at, 20.0, 0.42, 1.9, earth.with_w(1.5));
+            spray.c.gold = true;
+            spray.c.fireball(at + up * 3.0, up * 8.0 + dir * 2.0, 7.0, 4.6, SOOTY);
+            for k in 0..3 {
+                let a = k as f32 * TAU / 3.0 + 0.6;
+                let d = vec3(a.cos(), 0.35, a.sin());
+                spray.c.fireball(at + d * 3.5 + up * 1.5, d * 11.0, 3.6 + 0.6 * k as f32, 3.0, SOOTY);
             }
-            // la palla di fuoco: larga alla base, poi una colonna che sale e si spegne in fumo nero
-            for k in 0..38 {
-                let high = k as f32 / 38.0;
-                let out = spray.s().with_y(0.0) * (6.5 - 4.5 * high);
-                let v = out * (1.7 - 1.2 * high) + up * (5.0 + 27.0 * high);
-                let (size, life) = (3.2 + 2.6 * spray.r(), 0.55 + 0.75 * high + 0.25 * spray.r());
-                spray.c.fire(at + out * 0.6 + up * (1.0 + 2.0 * high), v, size, life, fire());
-            }
-            for k in 0..18 {
-                let high = k as f32 / 18.0;
-                let out = spray.s().with_y(0.0) * 3.0;
-                let v = out * 0.8 + up * (9.0 + 17.0 * high);
-                let soot = dust() * vec4(0.42, 0.36, 0.33, 1.0);
-                let size = 3.4 + 2.2 * spray.r();
-                spray.c.smoke(at + out + up * 2.0, v, size, 2.2 + 1.4 * high, soot);
+            spray.c.gold = false;
+            spray.c.plume(at, (3.2, 5.0), 17.0, 5.5, SOOTY, 1.0);
+            spray.c.surge(at, WAVE * 1.3, 3.2, 2.4, earth.with_w(0.8));
+            spray.c.shock(at + up * 2.0, WAVE * 1.8, 0.5, 1.4);
+            for k in 0..22 {
+                let a = k as f32 * 2.4;
+                let v = vec3(a.cos(), 0.25 + 0.9 * spray.r(), a.sin()) * (16.0 + 12.0 * spray.r());
+                let (size, life) = (1.4 + 1.2 * spray.r(), 0.35 + 0.35 * spray.r());
+                spray.c.fire(at + up * 2.0 + v * 0.05, v, size, life, gold * 0.45);
             }
             for _ in 0..110 {
                 let out = spray.s().with_y(0.0).normalize_or(dir);
@@ -951,7 +945,13 @@ fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
             spray.c.glow(at + up * 0.5, 4.2, 0.12, vec4(3.4, 2.4, 1.2, 1.0));
             spray.c.ring(at + up * 0.3, up, R, 0.22, vec4(1.5, 1.0, 0.5, 1.0));
             gloria(spray, look, at + up * 1.2, 2.8, 0.42, 8);
-            for _ in 0..9 {
+            // le canne scoppiano una dopo l'altra: finché c'è posto una nuvola piena, poi solo la fiammata
+            if spray.c.air.full() < 0.6 {
+                spray.c.gold = true;
+                spray.c.fireball(at + up * 0.8, up * 3.0, 1.9, 1.5, SOOTY);
+                spray.c.gold = false;
+            }
+            for _ in 0..6 {
                 let v = spray.s() * 3.4 + up * (2.0 + 4.0 * spray.r());
                 let (size, life) = (1.1 + 0.9 * spray.r(), 0.35 + 0.35 * spray.r());
                 spray.c.fire(at + up * 0.5, v, size, life, fire());

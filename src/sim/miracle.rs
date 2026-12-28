@@ -1146,7 +1146,15 @@ impl World {
     fn curse(&mut self, c: &Cast, at: Vec3, r: f32, out: &mut Out) {
         let Make::Curse(what) = c.make else { return };
         self.sign(Sign::Curse { at, r, what }, out);
-        for f in self.close(at + Vec3::Y, r, u32::MAX) {
+        let mut prey = self.close(at + Vec3::Y, r, u32::MAX);
+        if what == Plague::Locusts && prey.len() < 3 {
+            // la marea ci mette un attimo ad arrivare: chi intanto si è spostato lo raggiungono lo stesso
+            let mut near = self.close(at + Vec3::Y, r + 4.5, u32::MAX);
+            near.sort_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)));
+            near.truncate(3);
+            prey.extend(near.into_iter().filter(|f| prey.iter().all(|p| p.id != f.id)).collect::<Vec<_>>());
+        }
+        for f in prey {
             self.miracles.marks.entry(f.id).or_default().by = c.who;
             self.infect(f, what, out);
         }

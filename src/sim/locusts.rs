@@ -18,7 +18,7 @@ pub const AWAY: f32 = 1.1;
 /// Quante lavorano sullo stesso nemico.
 fn room(f: &Foe) -> usize {
     match f.who {
-        Who::Flea(_) => 3,
+        Who::Flea(_) => 2,
         Who::Hoarder(_) => 18,
         Who::Otre(_) => 7,
         _ => 8,
@@ -133,7 +133,9 @@ impl World {
                 let r = &mut self.rng;
                 let a = r.f() * TAU;
                 let p = f.at + vec3(a.cos(), 0.0, a.sin()) * (f.r + 0.7 + 1.3 * r.f());
-                let (size, wait, dur, high) = (1.05 + 0.40 * r.f(), 0.45 * r.f(), 0.26 + 0.10 * r.f(), 0.5 + 0.5 * r.f());
+                // sulle pulci vanno le piccole: grandi le nascondevano
+                let slim = if matches!(f.who, Who::Flea(_)) { 0.62 } else { 1.0 };
+                let (size, wait, dur, high) = ((1.05 + 0.40 * r.f()) * slim, 0.45 * r.f(), 0.26 + 0.10 * r.f(), 0.5 + 0.5 * r.f());
                 let at = self.soil.on(p);
                 let id = (self.tick.wrapping_mul(977)).wrapping_add(all.len() as u32 * 31).wrapping_add(f.id);
                 let act = Bug::Leap { from: at, dur, high };
@@ -168,7 +170,7 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Grunt, f.at, 0.7));
             let mut lost = 0;
             for b in self.miracles.locusts.iter_mut().filter(|b| b.foe == f.id && b.act == Bug::Eat) {
-                if lost < 2 && self.rng.f() < 0.35 {
+                if lost < 2 && self.rng.f() < 0.20 {
                     lost += 1;
                     let v = (flat(b.at - f.at).normalize_or(dir) + dir * 0.4) * (2.6 + 1.6 * self.rng.f());
                     b.vel = v + Vec3::Y * (2.8 + 1.5 * self.rng.f());
