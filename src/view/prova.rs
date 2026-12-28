@@ -1511,6 +1511,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let k = one.unwrap_or(((f - 140) / 12) as usize).min(7);
             if (f - 140) % 12 == 0 {
                 let (eye, to) = footing(&v.sim, k);
+                // `--occhio` guarda un punto preciso della mappa
+                let (eye, to) = a_occhio().unwrap_or((eye, to));
                 l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.0));
                 let p = &mut v.sim.players[0];
                 let q = v.sim.soil.on(eye - (to - eye).with_y(0.0).normalize_or(Vec3::Z) * 6.0);

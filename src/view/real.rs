@@ -557,7 +557,8 @@ fn entry(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
         while y < top - 0.02 {
             let high = (0.32 + 0.08 * d.f()).min(top - y);
             let wide = if k % 2 == 0 { 0.17 } else { 0.11 };
-            w.block(at(s * (hx + wide), y + high * 0.5, -0.02), vec3(wide, high * 0.5 - 0.005, 0.075), stone, [0.5 * d.f(), 0.0], d.1 as u32);
+            // girano dentro lo spessore del muro: più corti, fra loro e il muro scavato restava una fila di fessure nere
+            w.block(at(s * (hx + wide - 0.015), y + high * 0.5, -0.095), vec3(wide, high * 0.5 - 0.005, 0.15), stone, [0.5 * d.f(), 0.0], d.1 as u32);
             (y, k) = (y + high, k + 1);
         }
     }
