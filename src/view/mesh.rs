@@ -922,10 +922,7 @@ pub fn ground(size: f32, soil: &Soil) -> Vec<Option<Mesh>> {
         b.slab(-far, -far, far, far);
         return vec![b.mesh()];
     }
-    b.slab(-far, -far, far, -HALF);
-    b.slab(-far, HALF, far, far);
-    b.slab(-far, -HALF, -HALF, HALF);
-    b.slab(HALF, -HALF, far, HALF);
+    b.outskirts(far, soil);
     let mut all = vec![b.mesh()];
     let zones: Vec<usize> = (0..ZONES * ZONES).collect();
     all.extend(std::thread::scope(|s| {
@@ -1209,6 +1206,38 @@ impl Buf {
             self.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
         }
         self.idx.extend([0, 1, 2, 0, 2, 3].map(|i| k + i));
+    }
+    /// Tutto ciò che sta oltre la mappa: parte dalla quota del suo bordo e digrada fino al piano.
+    fn outskirts(&mut self, far: f32, soil: &Soil) {
+        const STEP: i32 = 8;
+        let side = (HALF * 2.0) as i32 / STEP;
+        let rings = [0.0, 24.0, 70.0, 160.0, 320.0, far - HALF];
+        let first = self.pos.len() as u32;
+        for out in rings {
+            let down = (out / 320.0).min(1.0);
+            let k = 1.0 - down * down * (3.0 - 2.0 * down);
+            for i in 0..4 * side {
+                let t = (i % side) as f32 / side as f32 * 2.0 - 1.0;
+                let q = match i / side {
+                    0 => vec2(t, -1.0),
+                    1 => vec2(1.0, t),
+                    2 => vec2(-t, 1.0),
+                    _ => vec2(-1.0, -t),
+                };
+                let edge = (q * HALF).clamp(Vec2::splat(-HALF + 0.01), Vec2::splat(HALF - 0.01));
+                // il primo giro sta un dito più in basso e più in dentro, o fra i due resterebbe un filo di cielo
+                let (into, low) = if out == 0.0 { (0.5, 0.25) } else { (0.0, 0.0) };
+                let p = q * (HALF + out - into);
+                self.vertex(vec3(p.x, soil.at(vec3(edge.x, 0.0, edge.y)) * k - low, p.y), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
+            }
+        }
+        let n = 4 * side as u32;
+        for r in 0..rings.len() as u32 - 1 {
+            for i in 0..n {
+                let (a, b) = (first + r * n + i, first + r * n + (i + 1) % n);
+                self.idx.extend([a, b, b + n, a, b + n, a + n]);
+            }
+        }
     }
     /// Una striscia che scende dai vertici di un bordo.
     fn skirt(&mut self, line: impl Iterator<Item = u32>) {

@@ -268,21 +268,46 @@ fn land(b: &mut Buf, sim: &Sim, from: Vec2, step: f32) {
         let wall = ((slope.length() - 0.75) / 0.9).clamp(0.0, 1.0);
         let up = (Vec3::Y - slope).normalize();
         match m {
-            Some((m, h)) => b.vertex(p + Vec3::Y * h, up, [m, m, 0], [0.0; 2], 0.62, 0.0),
+            Some((m, h)) => {
+                b.vertex(p + Vec3::Y * h, up, [m, m, 0], [0.0; 2], 0.62, 0.0);
+                // il grano è anche il segno del vento (vedi `put` in meadow.rs): senza questo zero volerebbe via
+                b.torn.last_mut().unwrap()[1] = 0.0;
+            }
             None => b.vertex(p, up, [GROUND, ROCK, 0], [wall, 0.0], 0.5, 0.0),
         }
     };
-    for k in 0..n * n {
-        let (i, j) = (k % n, k / n);
+    let field = |i: i32, j: i32| {
         let mid = from + (vec2(i as f32, j as f32) + 0.5) * step;
         // chi sta in fila lascia vuoti: si guarda in più punti
         let m = [Vec2::ZERO, vec2(0.9, 0.4), vec2(-0.6, 0.8), vec2(0.3, -1.1), vec2(-1.0, -0.5)].iter().filter_map(|o| crop(sim, mid + *o)).collect::<Vec<_>>();
-        let m = (m.len() >= 3).then(|| m[0]);
-        let first = b.pos.len() as u32;
-        for c in [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)] {
-            put(b, spots[c.0 + c.1 * (n + 1)], m);
+        (m.len() >= 3).then(|| m[0])
+    };
+    for k in 0..n * n {
+        let (i, j) = (k % n, k / n);
+        let m = field(i as i32, j as i32);
+        if let Some((_, h)) = m {
+            // dove il campo finisce serve il fianco, o sotto le spighe si vedrebbe il cielo
+            for (di, dj, a, c) in [(-1, 0, (0, 0), (0, 1)), (0, 1, (0, 1), (1, 1)), (1, 0, (1, 1), (1, 0)), (0, -1, (1, 0), (0, 0))] {
+                if field(i as i32 + di, j as i32 + dj).is_some_and(|o| o.1 >= h) {
+                    continue;
+                }
+                let first = b.pos.len() as u32;
+                for c in [a, c] {
+                    let (p, s) = spots[i + c.0 + (j + c.1) * (n + 1)];
+                    put(b, (p, s), m);
+                    put(b, (p - Vec3::Y * (h + 0.4), s), m);
+                }
+                b.idx.extend([0, 1, 3, 0, 3, 2].map(|i| first + i));
+            }
         }
-        b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+        // sotto il campo la terra c'è lo stesso: il riquadro accanto può avere caselle di un'altra misura
+        for m in [Some(None), m.map(Some)].into_iter().flatten() {
+            let first = b.pos.len() as u32;
+            for c in [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)] {
+                put(b, spots[c.0 + c.1 * (n + 1)], m);
+            }
+            b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+        }
     }
     // un orlo che scende: chiude le fessure col terreno vero
     let edge = |b: &mut Buf, line: Vec<usize>| {

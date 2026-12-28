@@ -79,6 +79,9 @@ pub struct Surface {
     /// Le trame del terreno (vedi `ground.rs`), poi quelle di muri, legno e carne (`wall.rs`): due strati ciascuna.
     #[texture(108, dimension = "2d_array")]
     pub floor: Handle<Image>,
+    /// Perché la terra è fatta così: umido, roccia, calpestato, fertile (vedi `erode.rs`).
+    #[texture(111)]
+    pub cause: Option<Handle<Image>>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -86,6 +89,14 @@ pub fn map(paint: &[[u8; 2]]) -> Image {
     let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
     let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rg8Unorm, super::mesh::usage());
     img.data = Some(paint.as_flattened().to_vec());
+    img
+}
+/// La mappa delle cause come immagine, un punto al metro.
+pub fn causes(cause: &[[u8; 4]]) -> Image {
+    let n = crate::sim::erode::CAUSES as u32;
+    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, super::mesh::usage());
+    img.data = Some(cause.as_flattened().to_vec());
     img
 }
 /// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
@@ -362,6 +373,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             mood: default(),
             dents: default(),
             paint: None,
+            cause: None,
             wake: images.add(super::wake::blank()),
             floor: images.add(floor()),
         },

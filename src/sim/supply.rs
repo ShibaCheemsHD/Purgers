@@ -198,7 +198,7 @@ impl World {
         for (k, (at, turn, spot)) in zone.yards.iter().enumerate() {
             for off in spot.crates() {
                 let side = Quat::from_rotation_y(*turn) * vec3(off.x, 0.0, off.y);
-                self.leave_box(vec3(at.x, 0.0, at.y) + side, k as f32 * 1.7);
+                self.leave_box(self.soil.on(vec3(at.x, 0.0, at.y)) + side, k as f32 * 1.7);
             }
         }
     }

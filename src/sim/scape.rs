@@ -29,7 +29,7 @@ impl Biome {
         match self {
             // dossi lunghi e dolci: si vede la strada salire e i campi piegarsi
             Biome::Fields => Lay { broad: (120.0, 13.0), knolls: 0.8, beds: 0.0, rough: 0.10 },
-            Biome::Wood => Lay { broad: (62.0, 11.0), knolls: 2.6, beds: 1.6, rough: 0.35 },
+            Biome::Wood => Lay { broad: (62.0, 11.0), knolls: 2.2, beds: 0.0, rough: 0.30 },
             Biome::Town => Lay { broad: (110.0, 9.0), knolls: 0.7, beds: 0.0, rough: 0.08 },
         }
     }
@@ -123,7 +123,7 @@ pub struct Plan {
     pub town: Option<Vec2>,
 }
 
-fn inside(edge: &[Vec2], p: Vec2) -> f32 {
+pub(super) fn inside(edge: &[Vec2], p: Vec2) -> f32 {
     // metri dal lato più vicino: positivo dentro. I contorni sono sempre convessi e girano nello stesso verso
     let n = edge.len();
     (0..n).map(|k| {
@@ -897,11 +897,15 @@ impl Plan {
         if let Some(c) = self.town {
             stroke(&[c, c + Vec2::X * 0.1], TOWN + 10.0, TOWN + 8.0, Some(mat::GRASS), false);
         }
-        for w in &self.water {
+        // i torrenti si guadano, i fossi passano sotto la strada
+        for w in self.water.iter().filter(|w| w.wide <= 2.0) {
             stroke(&w.line, w.wide * 0.5 + 0.2, w.wide * 0.5 + 0.8, Some(mat::WATER), false);
         }
         for w in &self.roads {
             stroke(&w.line, w.wide * 0.5, w.wide * 0.5 + 0.5, Some(w.skin), w.skin == mat::TRACK && w.wide < 6.0);
+        }
+        for w in self.water.iter().filter(|w| w.wide > 2.0) {
+            stroke(&w.line, w.wide * 0.5 + 0.2, w.wide * 0.5 + 0.8, Some(mat::WATER), false);
         }
         // canne sulle rive
         for w in &self.water {

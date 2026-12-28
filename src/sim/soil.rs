@@ -34,7 +34,7 @@ pub enum Dig {
     },
 }
 
-fn soft(x: f32) -> f32 {
+pub(super) fn soft(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
@@ -107,7 +107,7 @@ pub struct Lay {
 #[derive(Default)]
 pub struct Soil {
     /// Quote dei nodi; vuoto finché è tutto piatto.
-    high: Vec<f32>,
+    pub(super) high: Vec<f32>,
     top: f32,
     /// Cambia a ogni scavo o collina.
     pub rev: usize,
@@ -118,6 +118,8 @@ pub struct Soil {
     /// Di che cosa è fatta la superficie, casella per casella (`PATCHES` per lato), e da che parte vanno i solchi, in
     /// 256esimi di mezzo giro. Vuoto dove è terra e basta.
     pub paint: Vec<[u8; 2]>,
+    /// Perché la terra è fatta così, un valore al metro: umido, roccia, calpestato, fertile (`erode.rs`).
+    pub cause: Vec<[u8; 4]>,
 }
 /// Caselle di superficie per lato: una ogni passo della griglia.
 pub const PATCHES: usize = NODES - 1;
@@ -146,7 +148,7 @@ impl Soil {
         self.high.is_empty()
     }
     /// Cambia le quote nel rettangolo tra `lo` e `hi`.
-    fn change(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32) {
+    pub(super) fn change(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32) {
         if self.high.is_empty() {
             self.high = vec![0.0; NODES * NODES];
         }
@@ -161,7 +163,7 @@ impl Soil {
         self.rev += 1;
     }
     /// Come `change`, ma a strisce su più processori: per quando si rifà tutta la zona.
-    fn sweep(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32 + Sync) {
+    pub(super) fn sweep(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32 + Sync) {
         if self.high.is_empty() {
             self.high = vec![0.0; NODES * NODES];
         }
@@ -311,6 +313,16 @@ impl Soil {
         });
     }
 
+    /// Un dosso naturale, largo al massimo `r`: allungato, storto, senza cima piana.
+    pub fn mound(&mut self, at: Vec2, r: f32, high: f32) {
+        self.change(at - r, at + r, |p, h| {
+            let q = p - at;
+            let a = q.to_angle();
+            let edge = r * (0.80 + 0.13 * (a * 2.0 + at.x).sin() + 0.07 * (a * 3.0 + at.y).sin());
+            let d = q.length() / edge + 0.30 * (lump(p / 6.5, 37) - 0.5);
+            h + high * (1.0 - d * d).max(0.0).powf(1.5) * (0.85 + 0.35 * lump(p / 4.0, 38))
+        });
+    }
     /// Il terreno aperto: ondulazioni larghe, dossi e solchi d'acqua. `calm` dice quanto restare piatti, 0..1.
     pub fn roll(&mut self, seed: u32, lay: Lay, calm: impl Fn(Vec2) -> f32 + Sync) {
         self.sweep(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
@@ -320,7 +332,13 @@ impl Soil {
             if free <= 0.0 {
                 return h;
             }
-            let wide = lay.broad.1 * (lump(p / lay.broad.0, seed) - 0.42) + lay.knolls * (lump(p / 17.0, seed + 1) - 0.5);
+            // la griglia del rumore non si deve vedere: il punto da leggere è spostato, e ogni misura gira di un angolo suo
+            let q = p + (vec2(lump(p / 71.0, seed + 5), lump(p / 71.0, seed + 6)) - 0.5) * 52.0;
+            let turn = |a: f32, wide: f32| Vec2::from_angle(a).rotate(q) / wide;
+            let broad = 0.62 * lump(turn(0.5, lay.broad.0 * 1.15), seed)
+                + 0.26 * lump(turn(1.9, lay.broad.0 * 0.53), seed + 7)
+                + 0.12 * lump(turn(2.7, lay.broad.0 * 0.24), seed + 8);
+            let wide = lay.broad.1 * 1.25 * (broad - 0.44) + lay.knolls * (lump(turn(1.1, 17.0), seed + 1) - 0.5);
             // letti asciutti: una linea che serpeggia, scavata
             let bed = (lump(p / 38.0, seed + 2) - 0.5).abs() * 38.0 / 1.6;
             let dry = -lay.beds * soft(1.0 - bed / 4.2);
