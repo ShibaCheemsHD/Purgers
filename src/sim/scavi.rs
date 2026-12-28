@@ -253,3 +253,20 @@ fn sotto_terra_il_cielo_non_arriva() {
         assert_eq!(w.station.coming.is_some(), comes, "chiamata da {at}");
     }
 }
+
+/// Col Punzone ci si apre la strada sotto terra: si spara avanti, e nel buco ci si passa.
+#[test]
+fn il_punzone_apre_un_passaggio() {
+    let mut w = burrow();
+    w.players[0].pos = vec3(0.0, -7.9, 3.0);
+    for k in 0..12 {
+        let me = w.players[0].pos;
+        let to = me + vec3(0.0, [1.5, 0.5][k % 2], 4.0);
+        w.try_shot(me + vec3(-0.7, 1.9, -1.0), to, &PUNCH);
+        for j in 0..52 {
+            w.step(&[Input { yaw: std::f32::consts::PI, mv: vec2(0.0, 1.0), jump: j == 5, ..Default::default() }]);
+        }
+        println!("dopo {} colpi {}", k + 1, w.players[0].pos);
+    }
+    assert!(w.players[0].pos.z > 9.0, "fermo a {}", w.players[0].pos);
+}

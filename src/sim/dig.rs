@@ -127,7 +127,9 @@ impl World {
         let under = self.soil.vault.near(at) && at.y < top - 0.4;
         // una parete a picco non si abbassa: ci si entra
         let cliff = n.y < 0.62 && self.soil.dug(vec2(at.x, at.z)) < 0.3 && at.y < top + KNEE;
-        if home && (under || cliff) {
+        if under || home && cliff {
+            // e all'ingresso del morso: tra uno e il prossimo non deve restare una strozzatura in cui non si passa
+            self.burrow(at - dir * BITE * 0.35, BITE, out);
             self.burrow(at + dir * BITE * 0.55, BITE, out);
         } else {
             self.crater(at + dir.with_y(0.0) * 0.4, PUNCH, out);

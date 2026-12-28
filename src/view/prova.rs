@@ -4222,7 +4222,7 @@ fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
 
 /// Quanto dura ogni ripresa della scena `scavi`: 0 una bocca da cui esce un branco, 1 la discesa nella galleria, 2 la
 /// tana, 3 le buche del Punzone, 4 un albero a cui si toglie la terra, 5 la Stella sopra una tana, 6 il Punzone che si apre la strada sotto terra.
-const SHOTS: [u32; 7] = [150, 210, 60, 260, 160, 190, 330];
+const SHOTS: [u32; 7] = [150, 210, 60, 260, 260, 190, 330];
 /// La Stella si fa aspettare: si chiama mentre si gira ancora la ripresa prima.
 const EARLY: u32 = 110;
 
@@ -4270,7 +4270,7 @@ fn digging(k: usize, t: u32, v: &mut View, l: &mut Look) {
             star(v);
         }
     }
-    if k == 4 && t + EARLY == SHOTS[4] {
+    if k == 4 && t + EARLY == SHOTS[4] && !std::env::args().any(|x| x == "--nido") {
         star(v);
     }
     match k {
@@ -4320,7 +4320,7 @@ fn digging(k: usize, t: u32, v: &mut View, l: &mut Look) {
             l.arm = Arm::Punch;
             l.cmd.fire = t % 30 == 16 && shot < 8;
             if let Some(at) = hole(v).filter(|p| p.distance(me) < 25.0 && t == 60) {
-                still(l, at + out * 5.5 + side * 7.5 + Vec3::Y * 5.0, at + Vec3::Y * -0.6);
+                still(l, at + out * 4.0 + side * 5.6 + Vec3::Y * 4.4, at + Vec3::Y * -0.8);
             }
         }
         4 => {
@@ -4334,7 +4334,7 @@ fn digging(k: usize, t: u32, v: &mut View, l: &mut Look) {
             if t == 0 {
                 put(v, top(v, foot - d * 8.0));
             }
-            still(l, top(v, foot - d * 9.0 + d.cross(Vec3::Y) * 13.0) + Vec3::Y * 3.0, foot + Vec3::Y * 3.0);
+            still(l, top(v, foot - d * 6.0 + d.cross(Vec3::Y) * 9.0) + Vec3::Y * 3.0, foot + Vec3::Y * 2.6);
             let to = d.cross(Vec3::Y) * [0.5, -0.5, 0.0][(t / 24 % 3) as usize] - d * 0.6;
             aim(l, foot + to);
             l.arm = Arm::Punch;
