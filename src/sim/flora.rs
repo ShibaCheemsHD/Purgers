@@ -337,10 +337,10 @@ fn cypress(s: u32) -> Grid {
 fn poplar(s: u32) -> Grid {
     let tall = Kind::Poplar.tall(s);
     carve(vec3(-1.9, -0.4, -1.9), vec3(1.9, tall + 0.5, 1.9), 0.19, |p| {
-        let t = ((p.y - 2.6) / (tall - 2.6)).clamp(0.0, 1.0);
+        let t = ((p.y - 1.8) / (tall - 1.8)).clamp(0.0, 1.0);
         let r = 1.45 * (t * PI * 0.92 + 0.22).sin().max(0.0).powf(0.75);
         let c = vec2(0.22 * (p.y * 0.5 + s as f32).sin(), 0.2 * (p.y * 0.43).cos());
-        let leaf = ((vec2(p.x, p.z) - c).length() - r + 0.8 * tufts(p, 0.95, s + 3)).max(2.5 - p.y).max(p.y - tall);
+        let leaf = ((vec2(p.x, p.z) - c).length() - r + 0.8 * tufts(p, 0.95, s + 3)).max(1.7 - p.y).max(p.y - tall);
         clad((mat::WOOD, trunk(p, Vec3::Y * 8.0, Vec3::ZERO, 0.27)), mat::LEAF, leaf * 0.9)
     })
 }
@@ -403,12 +403,12 @@ fn beech(s: u32, m: u8) -> Grid {
 fn woodland(s: u32, sick: bool) -> Canopy {
     let h = |k| rnd(k, s + 90);
     let fork = vec3(1.2 * h(1) - 0.6, 5.6 + 1.6 * h(2), 1.2 * h(3) - 0.6);
-    let balls: Vec<(Vec3, f32)> = (0..if sick { 5 } else { 7 })
+    let balls: Vec<(Vec3, f32)> = (0..7)
         .map(|k| {
             let a = k as f32 * 2.4 + h(4) * 4.0;
             let out = if k == 0 { 0.2 } else { 1.2 + 0.9 * h(k + 5) };
             let up = if k == 0 { 3.4 } else { 0.5 + 2.4 * h(k + 15) };
-            (fork + vec3(a.cos() * out, up, a.sin() * out), (1.25 + 0.45 * h(k + 25)) * if sick { 0.72 } else { 1.0 })
+            (fork + vec3(a.cos() * out, up, a.sin() * out), (1.25 + 0.45 * h(k + 25)) * if sick { 0.90 } else { 1.0 })
         })
         .collect();
     // la chioma pesa in mezzo al tronco, o l'albero si rovescia da solo

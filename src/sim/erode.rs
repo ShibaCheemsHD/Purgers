@@ -48,7 +48,7 @@ fn around(i: usize) -> impl Iterator<Item = (usize, f32)> {
     (0..9).filter(|k| *k != 4).filter_map(move |k| {
         let (a, b) = (x + k % 3 - 1, z + k / 3 - 1);
         let far = if k % 2 == 0 { std::f32::consts::SQRT_2 } else { 1.0 };
-        (a >= 0 && b >= 0 && a < N as i32 && b < N as i32).then_some((a as usize + b as usize * N, far * STEP))
+        (a >= 0 && b >= 0 && a < N as i32 && b < N as i32).then(|| (a as usize + b as usize * N, far * STEP))
     })
 }
 /// Pendenza in ogni punto della griglia rada.

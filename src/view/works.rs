@@ -33,6 +33,7 @@ pub fn name(k: Kind) -> Option<&'static str> {
         Kind::Stall => "bancarella",
         Kind::Bale => "balla",
         Kind::Snag => "albero",
+        Kind::Drywall => "secco",
         _ => return None,
     })
 }
@@ -85,6 +86,7 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "pozzo" => village::well(less),
         "bancarella" => village::stall(seed, less),
         "balla" => village::bale(less),
+        "secco" => village::drywall(seed, less),
         _ => unreachable!("{name}"),
     }
 }

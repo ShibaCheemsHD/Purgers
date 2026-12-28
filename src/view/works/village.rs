@@ -348,3 +348,96 @@ pub fn bale(less: usize) -> Mesh {
     }
     both(w, s)
 }
+
+/// Un tratto di muretto a secco: due facce di sassi a corsi storti, i piccoli a zeppa fra i grandi, e in cima lastre messe
+/// di taglio. In basso continua sotto terra.
+pub fn drywall(seed: u32, less: usize) -> Mesh {
+    let mut w = Work::at(less);
+    let mut d = Dice(7300 + seed, 0);
+    let grow = [1.0, 1.0, 1.35, 2.0, 3.0, 5.0][less];
+    let top = |x: f32| 0.66 + 0.14 * (crate::sim::soil::lump(vec2(x * 1.1, seed as f32 * 7.0), 91) - 0.5) - 0.22 * ((crate::sim::soil::lump(vec2(x * 0.7, seed as f32), 92) - 0.70) * 9.0).clamp(0.0, 1.0);
+    // il cuore, scuro, che si vede appena nelle fessure
+    let mut x = -1.42;
+    while x < 1.42 {
+        let l = 0.355;
+        w.slab(Transform::from_xyz(x + l, (top(x + l) - 0.12) * 0.5 - 0.25, 0.0), vec3(l, (top(x + l) - 0.12) * 0.5 + 0.25, 0.20), [mat::ROCK, 0, 0], [0.0; 2]);
+        x += l * 2.0;
+    }
+    for side in [-1.0f32, 1.0] {
+        let mut y = -0.50;
+        while y < 0.80 {
+            let high = (0.12 + 0.11 * d.f()) * grow;
+            let mut x = -1.50 - 0.15 * d.f();
+            while x < 1.46 {
+                let long = (0.16 + 0.30 * d.f() * d.f()) * grow;
+                let (a, b) = (x, (x + long).min(1.52));
+                x = b;
+                let c = (a + b) * 0.5;
+                // le teste del tratto toccano il tratto accanto, e il corso non è mai dritto
+                let y = y + 0.035 * (c * 3.1 + y * 5.0 + side).sin();
+                if y + high * 0.6 > top(c) || b - a < 0.05 {
+                    continue;
+                }
+                let deep = 0.12 + 0.03 * d.f();
+                let thick = 0.30 - 0.06 * y;
+                let t = Transform::from_xyz(c, y + high * 0.5, side * (thick - deep + 0.035 * d.s()))
+                    .with_rotation(Quat::from_rotation_z(0.09 * d.s()) * Quat::from_rotation_y(0.16 * d.s()) * Quat::from_rotation_x(0.10 * d.s()));
+                let h = vec3((b - a) * 0.5 + 0.004, high * 0.5 * (0.90 + 0.14 * d.f()), deep);
+                stone(&mut w, t, h, &mut d);
+            }
+            y += high;
+        }
+    }
+    // la cresta: lastre in piedi, inclinate tutte un po' dalla stessa parte, qualcuna caduta
+    let mut x = -1.46;
+    while x < 1.44 {
+        let thick = (0.05 + 0.06 * d.f()) * grow;
+        let c = x + thick;
+        x += thick * 2.0;
+        if d.f() < 0.12 {
+            continue;
+        }
+        let high = 0.09 + 0.05 * d.f();
+        let t = Transform::from_xyz(c, top(c) + high * 0.45, 0.03 * d.s()).with_rotation(Quat::from_rotation_z(-0.22 + 0.14 * d.s()) * Quat::from_rotation_y(0.12 * d.s()));
+        stone(&mut w, t, vec3(thick, high, 0.23 + 0.05 * d.f()), &mut d);
+    }
+    w.done()
+}
+/// Un sasso non squadrato: un blocco dagli angoli mangiati, ognuno a modo suo.
+fn stone(w: &mut Work, t: Transform, h: Vec3, d: &mut Dice) {
+    let m = [[mat::ROCK, mat::STONE_B, 0], [mat::ROCK, mat::ASHLAR, 0]][(d.f() < 0.3) as usize];
+    let k = [0.55 * d.f(), 0.0];
+    if w.less > 1 {
+        w.slab(t, h, m, k);
+        return;
+    }
+    // otto lati visti di faccia, più larghi in mezzo che davanti e dietro
+    let n = 8;
+    let ring: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let a = (i as f32 + 0.5 + 0.25 * d.s()) / n as f32 * TAU;
+            let q = Vec2::from_angle(a);
+            // fra il cerchio e il quadrato
+            q / (q.x.abs().powi(5) + q.y.abs().powi(5)).powf(0.2) * (1.0 - 0.10 * d.f()) * h.xy()
+        })
+        .collect();
+    let (front, bulge) = (h.z * (0.90 + 0.10 * d.f()), 0.80 + 0.08 * d.f());
+    let thick = h.min_element() * 2.0;
+    for s in [-1.0f32, 1.0] {
+        let nor = t.rotation * Vec3::Z * s;
+        let mid = w.put(t * vec3(0.0, 0.0, s * h.z), nor, m, k, 0.52, thick);
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let face = [a, b].map(|q| w.put(t * (q * bulge).extend(s * front), t.rotation * vec3(q.x / h.x * 0.35, q.y / h.y * 0.35, s).normalize(), m, k, 0.50, thick));
+            w.b.idx.extend(if s > 0.0 { [mid, face[0], face[1]] } else { [mid, face[1], face[0]] });
+            let out = t.rotation * vec3((a.x + b.x) * h.y, (a.y + b.y) * h.x, s * h.x.min(h.y) * 0.9).normalize_or(Vec3::Z);
+            w.quad([t * (a * bulge).extend(s * front), t * (b * bulge).extend(s * front), t * b.extend(s * h.z * 0.62), t * a.extend(s * h.z * 0.62)], out, m, k, [0.48, 0.48, 0.38, 0.38], thick);
+        }
+    }
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let out = t.rotation * vec3((a.x + b.x) * h.y, (a.y + b.y) * h.x, 0.0).normalize_or(Vec3::Y);
+        let z = h.z * 0.62;
+        w.quad([t * a.extend(-z), t * b.extend(-z), t * b.extend(z), t * a.extend(z)], out, m, k, [0.38; 4], thick);
+    }
+}
