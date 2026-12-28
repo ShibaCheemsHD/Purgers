@@ -213,8 +213,9 @@ impl World {
         let (a, b) = (flat(from), flat(to));
         let line = b - a;
         let on = |p: Vec2| {
-            let t = ((p - a).dot(line) / line.length_squared().max(1.0)).clamp(0.0, 1.0);
-            p.distance(a + line * t)
+            // chi sta alle spalle del nido, o oltre chi gioca, l'orda non lo sveglia
+            let t = (p - a).dot(line) / line.length_squared().max(1.0);
+            if (0.05..0.95).contains(&t) { p.distance(a + line * t) } else { f32::MAX }
         };
         // se sulla strada non c'è nessuno, tre dei più lontani e nascosti ci si spostano
         let f = &mut self.fauna;
