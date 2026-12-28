@@ -897,11 +897,15 @@ impl Plan {
         if let Some(c) = self.town {
             stroke(&[c, c + Vec2::X * 0.1], TOWN + 10.0, TOWN + 8.0, Some(mat::GRASS), false);
         }
-        for w in &self.water {
+        // i torrenti si guadano, i fossi passano sotto la strada
+        for w in self.water.iter().filter(|w| w.wide <= 2.0) {
             stroke(&w.line, w.wide * 0.5 + 0.2, w.wide * 0.5 + 0.8, Some(mat::WATER), false);
         }
         for w in &self.roads {
             stroke(&w.line, w.wide * 0.5, w.wide * 0.5 + 0.5, Some(w.skin), w.skin == mat::TRACK && w.wide < 6.0);
+        }
+        for w in self.water.iter().filter(|w| w.wide > 2.0) {
+            stroke(&w.line, w.wide * 0.5 + 0.2, w.wide * 0.5 + 0.8, Some(mat::WATER), false);
         }
         // canne sulle rive
         for w in &self.water {

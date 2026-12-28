@@ -189,10 +189,10 @@ impl Soil {
         let free = |p: Vec2| (1.0 - calm(p) * 1.6).max(0.0);
         let land = |p: Vec2| free(p).min(1.0) * soft(-super::gloom::depth(p) / 14.0);
         let seed = seed % 5000 + 700;
-        self.ledges(biome, seed, &land);
         for b in plan.water.iter().filter(|b| b.wide > 2.0) {
             self.valley(&b.line, b.wide, &land);
         }
+        self.ledges(biome, seed, &land);
         self.gullies(biome, &land);
         self.trench(plan.water.iter().map(|b| (&b.line[..], b.wide, b.deep)), &free);
         if biome == Biome::Town {
@@ -207,7 +207,7 @@ impl Soil {
         let least = [0.20, 0.24, 0.26][biome as usize];
         self.sweep(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
             let s = read(&slope, p);
-            let much = soft((s - least) / 0.12) * soft((lump(p / 46.0, seed) - 0.40) / 0.16) * free(p).min(1.0);
+            let much = soft((s - least) / 0.10) * soft((lump(p / 46.0, seed) - 0.30) / 0.14) * free(p).min(1.0);
             if much <= 0.0 {
                 return h;
             }
@@ -246,8 +246,8 @@ impl Soil {
         let land = profile(self, line, 9);
         let run = |list: &mut dyn Iterator<Item = &f32>| {
             let mut low = f32::MAX;
-            // la gola non è mai più fonda di sette metri: oltre, il torrente risale un poco e non lo si nota
-            list.map(|h| { low = low.min(*h).max(h - 7.0); low }).collect::<Vec<f32>>()
+            // la gola non è mai più fonda di cinque metri e mezzo: oltre, il torrente risale un poco e non lo si nota
+            list.map(|h| { low = low.min(*h).max(h - 5.5); low }).collect::<Vec<f32>>()
         };
         let (mut a, mut b) = (run(&mut land.iter()), run(&mut land.iter().rev()));
         b.reverse();
@@ -256,12 +256,12 @@ impl Soil {
             std::mem::swap(&mut a, &mut b);
         }
         let mut cut: std::collections::HashMap<u32, f32> = Default::default();
-        beside(line, 19.0, |i, off, u| {
+        beside(line, 23.0, |i, off, u| {
             let p = vec2((i % NODES) as f32, (i / NODES) as f32) * GRAIN - HALF;
             // una riva dolce e una ripida, che si scambiano lungo il corso
-            let side = 0.42 + 0.20 * (u / 19.0).sin() * off.signum();
+            let side = 0.36 + 0.15 * (u / 19.0).sin() * off.signum();
             let far = (off.abs() - wide * 0.5 - 1.6 - 2.5 * lump(p / 9.0, 881)).max(0.0);
-            let top = at_metre(&a, u) - 0.35 + far * side + far * far * 0.018;
+            let top = at_metre(&a, u) - 0.35 + far * side + far * far * 0.011;
             let e = cut.entry(i as u32).or_insert(f32::MAX);
             *e = e.min(top);
         });
@@ -361,6 +361,15 @@ impl Soil {
                 (e[0], e[1], e[2]) = (e[0] + (at_metre(&level, u) - sunk * much - rut) * k, e[1] + k, e[2].max(much));
             });
         }
+        // un guado resta un guado: la strada non fa da diga
+        for b in plan.water.iter().filter(|b| b.wide > 2.0) {
+            let half = b.wide * 0.5 + 1.0;
+            beside(&b.line, half + 4.0, |i, off, _| {
+                if let Some(e) = to.get_mut(&(i as u32)) {
+                    e[2] = e[2].min(soft((off.abs() - half) / 4.0));
+                }
+            });
+        }
         for (i, [sum, all, much]) in to {
             let p = vec2((i as usize % NODES) as f32, (i as usize / NODES) as f32) * GRAIN - HALF;
             let h = &mut self.high[i as usize];
@@ -429,7 +438,9 @@ impl Soil {
                         let still = soft((much - 11.5) / 5.5).max(soft(read(&f.pond, p) / 0.30)) * (1.0 - calm(p));
                         let damp = still.max(wet);
                         let rag = 0.24 * (lump(p / 3.0, seed + 5) - 0.5);
-                        let rock = soft((s + rag * 0.6 - 0.46) / 0.30) * (1.0 - 0.8 * wet);
+                        // l'erba tiene su quasi tutti i pendii: la roccia spunta solo sui salti, e a chiazze
+                        let bare = 0.55 * (lump(p / 13.0, seed + 6) - 0.5) + 0.25 * (lump(p / 4.5, seed + 7) - 0.5);
+                        let rock = soft((s + bare - 0.60) / 0.28) * (1.0 - 0.8 * wet);
                         let rich = damp.min(1.0 - soft((damp - 0.6) / 0.35)) * 2.0 * (1.0 - soft((s - 0.15) / 0.3));
                         *c = [damp + rag * damp, rock, trod + rag * trod, rich].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
                     }
