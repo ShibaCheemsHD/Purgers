@@ -34,7 +34,7 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 24] = [
+const GAME: [&str; 25] = [
     "ali",
     "schianti",
     "regia",
@@ -47,6 +47,7 @@ const GAME: [&str; 24] = [
     "avamposti",
     "paesaggio",
     "suolo",
+    "piedi",
     "scorte",
     "giri",
     "banco",
@@ -442,6 +443,11 @@ pub fn from_args() -> Option<Script> {
         "suolo" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 311 + 12 * k).collect()
+        }
+        // dove le strutture entrano nel terreno: casa, quercia, muretto, casa sulla strada, e gli stessi da lontano
+        "piedi" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 152 + 12 * k).collect()
         }
         "paesaggio" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
@@ -1498,6 +1504,25 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
                 println!("SUOLO {k}: {eye}");
+            }
+        }
+        "piedi" => {
+            v.sim.players[0].hp = 100.0;
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if f < 140 {
+                return;
+            }
+            let one = std::env::args().any(|x| x == "--nido").then(nest);
+            let k = one.unwrap_or(((f - 140) / 12) as usize).min(7);
+            if (f - 140) % 12 == 0 {
+                let (eye, to) = footing(&v.sim, k);
+                // `--occhio` guarda un punto preciso della mappa
+                let (eye, to) = a_occhio().unwrap_or((eye, to));
+                l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.0));
+                let p = &mut v.sim.players[0];
+                let q = v.sim.soil.on(eye - (to - eye).with_y(0.0).normalize_or(Vec3::Z) * 6.0);
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                println!("PIEDI {k}: {eye} verso {to}");
             }
         }
         "paesaggio" => {
@@ -3966,6 +3991,43 @@ fn pad(sim: &Sim) -> Vec3 {
 
 /// Dove guardare per vedere una causa: roccia, conca bagnata, canaletto, riva, strada sul fianco, terrazza o gradoni, soglia di
 /// casa, pendio aperto. Restituisce da dove e verso che cosa.
+fn footing(sim: &Sim, k: usize) -> (Vec3, Vec3) {
+    use crate::sim::flora::Kind;
+    let soil = &sim.soil;
+    let hard = |p: Vec3| matches!(soil.skin(p), mat::TRACK | mat::COBBLE);
+    // dal più adatto: su un po' di pendio, con davanti prato o strada, e la vista libera
+    let mut best: Option<(f32, Vec3, Vec3)> = None;
+    for p in sim.props.iter() {
+        let Some((kind, _)) = Kind::of(&p.body.grid) else { continue };
+        let fits = match k % 4 {
+            0 | 3 => kind.home().is_some_and(|h| !h.3),
+            1 => kind == Kind::Oak || kind == Kind::Beech,
+            _ => kind == Kind::Drywall,
+        };
+        let c = p.body.pose.translation;
+        if !fits || crate::sim::gloom::depth(c.xz()) > -40.0 {
+            continue;
+        }
+        let r = kind.home().map_or(0.3, |h| h.1 * 0.5);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            let d = p.body.pose.rotation * vec3(a.cos(), 0.0, a.sin());
+            let to = soil.on(c + d * r);
+            let eye = soil.on(c + d * (r + if k < 4 { 3.4 } else { 9.0 }) + d.cross(Vec3::Y) * 1.6);
+            let free = (1..10).all(|j| sim.props.probe(soil.on(to.lerp(eye, 0.25 + j as f32 * 0.083)), 0.3, 0.3, 2.5).is_none());
+            if !free {
+                continue;
+            }
+            let road = hard(soil.on(c + d * (r + 1.5))) as i32 as f32;
+            let score = if k % 4 == 3 { road * 3.0 } else { -road * 3.0 } + soil.slope(to).length().min(0.35) * 3.0 - c.length() * 0.0005;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, eye + Vec3::Y * if k < 4 { 1.7 } else { 2.2 }, to + Vec3::Y * if k < 4 { 0.35 } else { 0.9 }));
+            }
+        }
+    }
+    let (_, eye, to) = best.unwrap_or((0.0, Vec3::new(5.0, 3.0, 5.0), Vec3::ZERO));
+    (eye, to)
+}
 fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
     use crate::sim::soil::HALF;
     let soil = &sim.soil;

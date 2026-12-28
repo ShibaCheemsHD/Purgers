@@ -52,6 +52,8 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var wake_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var floor_tex: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var cause: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var land: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var foot: texture_2d<f32>;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -438,6 +440,11 @@ fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
     if (id == 1u || id == 4u) { return 17; }
     return -1;
 }
+// Le materie su cui la terra si deposita: pietra, muri, legno, tegole, corteccia, ferro. Non la carne, non le chiome.
+fn earthy(ids: vec3<u32>) -> bool {
+    let l = coat_of(ids.x, ids.z, 0);
+    return ids.x == IRON || (l >= CRAG && l <= 15 && l != PEBBLES);
+}
 // metri di un riquadro
 fn coat_wide(l: i32) -> f32 {
     if (l <= 11) { return 2.5; }
@@ -521,6 +528,36 @@ fn cause_at(g: vec2<f32>) -> vec4<f32> {
     return mix(a, b, f.y);
 }
 
+// Quota di un nodo del terreno: due byte su due canali, gli stessi numeri di `SPAN` in soil.rs.
+fn land_node(i: vec2<i32>, top: vec2<i32>) -> f32 {
+    let c = textureLoad(land, clamp(i, vec2<i32>(0), top), 0).rg;
+    return (c.r * 65280.0 + c.g * 255.0) / 65535.0 * 128.0 - 64.0;
+}
+// Metri sopra il suolo, buche scavate comprese. Fuori dalla zona, e dove non c'è una zona, il suolo è a zero.
+fn lift(p: vec3<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(land));
+    let at = p.xz * 2.0 + f32(size.x / 2);
+    if (size.x < 2 || any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(size - 1))) { return p.y; }
+    let i = vec2<i32>(floor(at));
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(land_node(i, top), land_node(i + vec2<i32>(1, 0), top), f.x);
+    let b = mix(land_node(i + vec2<i32>(0, 1), top), land_node(i + 1, top), f.x);
+    return p.y - mix(a, b, f.y);
+}
+// Che cosa c'è vicino (vedi foot.rs): x muro, 1 a contatto e 0 a un metro e mezzo; y tronco, 0 a due metri; z sotto una chioma.
+fn foot_at(g: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(foot));
+    if (size.x < 2) { return vec4<f32>(0.0); }
+    let at = g * 2.0 - 0.5;
+    let i = vec2<i32>(floor(at)) + size / 2;
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(textureLoad(foot, clamp(i, vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
+    let b = mix(textureLoad(foot, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
+    return mix(a, b, f.y);
+}
+
 // `q` metri sulla superficie, `side` e `up` i suoi due versi nel mondo.
 fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, run: vec2<f32>) -> Floor {
     let g = world.xz;
@@ -567,6 +604,21 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     all[DIRT] += trod * (1.0 - mud) * mix(1.0, 0.5, stony);
     all[GRAVEL] += trod * (1.0 - mud) * 0.6 * stony;
     all[MUD] += mud;
+    // al piede di un muro gocciola e non si taglia: una striscia di terra battuta coi calcinacci, poi l'erba più grassa.
+    // Attorno ai tronchi e sotto le chiome foglie cadute e terra ombrosa
+    var by = foot_at(g);
+    by = clamp(by + vec4<f32>(rag * 1.1, rag * 1.1, rag * 1.4, 0.0) * smoothstep(vec4<f32>(0.0), vec4<f32>(0.2), by), vec4<f32>(0.0), vec4<f32>(1.0));
+    let sill = smoothstep(0.70, 0.90, by.x) * (1.0 - river);
+    // le foglie si diradano a mucchietti, senza un bordo netto
+    let strewn = noise(g * 2.7 + 5.0) * 0.55 + noise(g * 8.3 + 19.0) * 0.45;
+    let shade = max(smoothstep(0.30, 1.05, by.y + (strewn - 0.5) * 1.1 * smoothstep(0.05, 0.4, by.y)), smoothstep(0.35, 0.95, by.z) * 0.55 * smoothstep(0.35, 0.65, some)) * (1.0 - river);
+    for (var k = 0; k < BEDS; k++) { all[k] *= (1.0 - sill * select(0.92, 0.45, k == PAVED)) * (1.0 - shade * select(0.80, 0.2, k == LEAVES || k == PAVED)); }
+    all[DIRT] += sill * mix(0.85, 0.45, stony) + shade * 0.40;
+    all[GRAVEL] += sill * 0.55 * stony;
+    all[LEAVES] += shade * 0.75;
+    let fat = smoothstep(0.15, 0.55, by.x) * (1.0 - sill) * soft * (1.0 - trod);
+    all[LUSH] += all[DRY] * fat;
+    all[DRY] *= 1.0 - fat;
     // sulle pareti ripide l'erba non regge: resta la terra tagliata, o gli strati di roccia. Ai piedi, i sassi caduti
     let steep = 1.0 - smoothstep(0.62, 0.82, n.y + (some - 0.5) * 0.2);
     let rock = max(smoothstep(0.38, 0.62, why.y), steep * smoothstep(0.10, 0.35, why.y)) * soft;
@@ -683,6 +735,8 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
         out.sun = mix(out.sun, 1.0, out.water);
         out.rough = mix(out.rough, 1.0, out.water);
     }
+    // contro un muro o un tronco arriva meno cielo
+    out.color *= 1.0 - 0.42 * max(smoothstep(0.62, 1.0, by.x), 0.8 * smoothstep(0.60, 1.0, by.y));
     // il nido guasta la terra: più scura e spenta, ma si legge ancora
     let gray = dot(out.color, vec3<f32>(0.30, 0.59, 0.11));
     out.color = mix(out.color, mix(vec3<f32>(gray), out.color, 0.55) * vec3<f32>(0.66, 0.53, 0.48), burnt);
@@ -831,6 +885,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var metal = 0.0;
     var cavity = 0.0;
     var swell = 0.0;
+    // quanto la terra ha coperto la materia sotto
+    var settled = 0.0;
     for (var k = 0; k < 3; k++) {
         if (share[k] <= 0.0) { continue; }
         if (real_floor && ids[k] == GROUND) {
@@ -1235,6 +1291,57 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         cavity += pit * mix(0.45, 1.0, smoothstep(0.15, 0.55, t.height)) * share[k];
     }
 
+    // Ciò che sta fermo sul terreno ne porta addosso un po': schizzi di fango in basso, muschio dove è umido o in ombra, polvere
+    // e terra su ciò che guarda in alto. È la terra di quel punto, con la stessa trama: così muri, tronchi e massi nascono da lì
+    @if(!LONTANO)
+    if (look == 7 && mood.shade.w > 1.5 && mesh_functions::get_tag(in.instance_index) == 0u && !real_floor && ids.y != 57u && earthy(ids)) {
+        let at = in.world_position.xyz;
+        let h = lift(at);
+        if (h > -0.6 && h < 2.6) {
+            let wn = normalize(in.world_normal);
+            let why = cause_at(at.xz);
+            let by = foot_at(at.xz);
+            let u = vec2<f32>(at.x + at.z * 0.83, at.y);
+            let rag = noise(u * vec2<f32>(0.9, 0.5)) * 0.50 + noise(u * vec2<f32>(3.7, 2.3) + 9.0) * 0.32 + noise(u * vec2<f32>(13.0, 9.0) + 31.0) * 0.18;
+            // l'acqua del terreno umido fa salire il segno
+            let high = mix(0.16, 0.85, smoothstep(0.25, 0.80, rag)) * mix(0.75, 1.35, why.x);
+            let wall = 1.0 - smoothstep(high * 0.35, high, h);
+            let stain = 1.0 - smoothstep(high * 0.8, high * 2.3, h);
+            let flat = smoothstep(0.55, 0.90, wn.y);
+            let sheet = flat * smoothstep(0.35, 0.60, rag) * (1.0 - smoothstep(0.6, 2.2, h));
+            var ww = pow(abs(wn), vec3<f32>(4.0));
+            ww /= ww.x + ww.y + ww.z;
+            let soaked = why.x > 0.66;
+            // il rilievo della materia trattiene lo sporco: prima negli incavi, poi ovunque
+            let hold = clamp((max(wall, sheet * 0.8) - (cavity - 0.62) * 0.5 - 0.30) * 2.6, 0.0, 1.0);
+            color *= mix(vec3<f32>(1.0), vec3<f32>(0.70, 0.64, 0.56), stain * 0.75);
+            if (hold > 0.01) {
+                let s = coat(at, wdx, wdy, ww, select(DIRT, MUD, soaked));
+                color = mix(color, s.color * 1.25 * mix(0.60, 1.0, s.open), hold);
+                push = mix(push, back * s.push, hold);
+                rough = mix(rough, s.rough, hold);
+            }
+            // il muschio vuole umido, ombra o una chioma sopra; sta sulle facce che guardano in alto e in basso contro terra
+            var green = 0.0;
+            @if(!SEMPLICE) {
+            let damp = max(why.x * 0.9, max(by.z * 0.75, why.w * 0.55)) + select(0.0, 0.16, ids.z == BARK || ids.z == 203u || ids.x == 21u);
+            let where_ = max(1.0 - smoothstep(0.10, 1.0, h / max(high * 1.6, 0.1)), flat * 0.75);
+            green = clamp((damp + where_ * 0.55 + (rag - 0.5) * 1.5 - 0.98 - (cavity - 0.62) * 0.3) * 3.5, 0.0, 1.0) * 0.85;
+            if (green > 0.01) {
+                let s = coat(at * 1.7, wdx * 1.7, wdy * 1.7, ww, LUSH);
+                color = mix(color, s.color * vec3<f32>(0.80, 0.86, 0.72) * mix(0.55, 1.0, s.open), green);
+                push = mix(push, back * s.push * 1.2, green);
+                rough = mix(rough, 0.95, green);
+            }
+            }
+            // nell'ultimo palmo la luce passa piano da quella del muro a quella del suolo
+            let seam = (1.0 - smoothstep(0.0, 0.16, h)) * (1.0 - abs(wn.y));
+            push += back * vec3<f32>(0.0, 1.0, 0.0) * seam * 0.7;
+            cavity *= 1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.35, h));
+            settled = max(hold, green);
+        }
+    }
+
     // la spinta agisce solo lungo la superficie
     push -= n * dot(push, n);
     var bent = normalize(n + push);
@@ -1338,7 +1445,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
             var paint = color;
             // le trame di muri, legno e tetti hanno già le tinte delle cose vere: appena un velo in più
-            if (soft_light) { paint = mix(rich(color, ids.x), vivid(color, select(0.96, 0.78, ids.z == RUBBLE)), select(0.0, select(0.8, 0.50, ids.x >= 49u && ids.x <= 52u && ids.z != RUBBLE), any(dressed))); }
+            if (soft_light) { 
+                // intonaci e tegole restano caldi, ma nella stessa gamma di terra e legno: accesi di più sembravano incollati
+                let painted = ids.x >= 49u && ids.x <= 52u && ids.z != RUBBLE;
+                paint = mix(rich(color, ids.x), vivid(color, select(select(0.96, 0.84, painted), 0.78, ids.z == RUBBLE)), select(0.0, 0.8, any(dressed)));
+                if (settled > 0.0) { paint = mix(paint, rich(color, GROUND), settled); }
+            }
             c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
             // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }

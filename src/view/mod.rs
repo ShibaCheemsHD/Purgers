@@ -10,6 +10,7 @@ mod dress;
 mod dent;
 mod flow;
 mod fly;
+mod foot;
 mod forge;
 mod furnish;
 mod fx;
@@ -31,6 +32,7 @@ mod miracle;
 mod motion;
 mod meadow;
 mod wake;
+mod land;
 mod nest;
 mod opts;
 mod otre;
@@ -392,7 +394,7 @@ impl Plugin for ViewPlugin {
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_plugins((pace::plugin, day::plugin, wake::plugin))
+        .add_plugins((pace::plugin, day::plugin, wake::plugin, land::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
@@ -405,7 +407,7 @@ impl Plugin for ViewPlugin {
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 skin::follow,
-                (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),

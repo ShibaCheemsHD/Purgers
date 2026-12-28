@@ -247,7 +247,7 @@ fn crop(sim: &Sim, at: Vec2) -> Option<(u8, f32)> {
         Crop::Wheat => mat::WHEAT,
         Crop::Dead => mat::HAY,
         Crop::Sun => mat::PETAL,
-        Crop::Corn | Crop::Vine | Crop::Reed => mat::STALK,
+        Crop::Corn | Crop::Reed => mat::STALK,
         _ => return None,
     };
     Some((m, crop.tall() * 0.7))
@@ -269,45 +269,77 @@ fn land(b: &mut Buf, sim: &Sim, from: Vec2, step: f32) {
         let up = (Vec3::Y - slope).normalize();
         match m {
             Some((m, h)) => {
-                b.vertex(p + Vec3::Y * h, up, [m, m, 0], [0.0; 2], 0.62, 0.0);
+                // tra i girasoli si vede il verde delle foglie: tutto petali sarebbe una lastra arancione
+                let leaves = if m == mat::PETAL { 0.48 } else { 0.0 };
+                b.vertex(p + Vec3::Y * h, up, [m, if leaves > 0.0 { mat::STALK } else { m }, 0], [leaves, 0.0], 0.62, 0.0);
                 // il grano è anche il segno del vento (vedi `put` in meadow.rs): senza questo zero volerebbe via
                 b.torn.last_mut().unwrap()[1] = 0.0;
             }
             None => b.vertex(p, up, [GROUND, ROCK, 0], [wall, 0.0], 0.5, 0.0),
         }
     };
-    let field = |i: i32, j: i32| {
-        let mid = from + (vec2(i as f32, j as f32) + 0.5) * step;
-        // chi sta in fila lascia vuoti: si guarda in più punti
-        let m = [Vec2::ZERO, vec2(0.9, 0.4), vec2(-0.6, 0.8), vec2(0.3, -1.1), vec2(-1.0, -0.5)].iter().filter_map(|o| crop(sim, mid + *o)).collect::<Vec<_>>();
-        (m.len() >= 3).then(|| m[0])
+    // che campo c'è in un punto: si guarda nel tondo attorno. Chi sta in fila lascia vuoti, e in mezzo al suo campo ne
+    // copre meno di metà: basta un quinto. Le viti sono così rade che da lontano resta la terra (vedi `crop`)
+    let field = |at: Vec2| {
+        let mut all: Vec<((u8, f32), u32)> = vec![];
+        for k in 0..24 {
+            let o = Vec2::from_angle(k as f32 * 2.4) * 0.45 * (k as f32).sqrt();
+            let Some(m) = crop(sim, at + o) else { continue };
+            match all.iter_mut().find(|a| a.0.0 == m.0) {
+                Some(a) => a.1 += 1,
+                None => all.push((m, 1)),
+            }
+        }
+        all.into_iter().max_by_key(|a| a.1).filter(|a| a.1 >= if a.0.0 == mat::PETAL || a.0.0 == mat::STALK { 5 } else { 12 }).map(|a| a.0)
     };
+    let fields: Vec<_> = spots.iter().map(|s| field(s.0.xz())).collect();
     for k in 0..n * n {
         let (i, j) = (k % n, k / n);
-        let m = field(i as i32, j as i32);
-        if let Some((_, h)) = m {
+        // il bordo passa dove il campo finisce davvero e taglia la casella di traverso: a caselle intere verrebbe a scaletta
+        let ring = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)].map(|c| c.0 + c.1 * (n + 1));
+        for (q, m) in ring.iter().enumerate().filter_map(|(q, r)| Some((q, fields[*r]?))) {
+            if ring[..q].iter().any(|r| fields[*r].is_some_and(|f| f.0 == m.0)) {
+                continue;
+            }
+            let is = |f: Option<(u8, f32)>| f.is_some_and(|f| f.0 == m.0);
+            // i punti in giro, e quali stanno sul bordo
+            let mut line: Vec<((Vec3, Vec3), bool)> = vec![];
+            for q in 0..4 {
+                let (a, c) = (ring[q], ring[(q + 1) % 4]);
+                if is(fields[a]) {
+                    line.push((spots[a], false));
+                }
+                if is(fields[a]) != is(fields[c]) {
+                    let (mut yes, mut no) = if is(fields[a]) { (spots[a].0.xz(), spots[c].0.xz()) } else { (spots[c].0.xz(), spots[a].0.xz()) };
+                    for _ in 0..5 {
+                        let mid = (yes + no) * 0.5;
+                        if is(field(mid)) { yes = mid } else { no = mid }
+                    }
+                    let p = soil.on(vec3(yes.x, 0.0, yes.y));
+                    line.push(((p, normal(p)), true));
+                }
+            }
+            let first = b.pos.len() as u32;
+            line.iter().for_each(|l| put(b, l.0, Some(m)));
+            b.idx.extend((2..line.len() as u32).flat_map(|q| [first, first + q - 1, first + q]));
             // dove il campo finisce serve il fianco, o sotto le spighe si vedrebbe il cielo
-            for (di, dj, a, c) in [(-1, 0, (0, 0), (0, 1)), (0, 1, (0, 1), (1, 1)), (1, 0, (1, 1), (1, 0)), (0, -1, (1, 0), (0, 0))] {
-                if field(i as i32 + di, j as i32 + dj).is_some_and(|o| o.1 >= h) {
+            for q in 0..line.len() {
+                let (a, c) = (line[q], line[(q + 1) % line.len()]);
+                if !(a.1 && c.1) {
                     continue;
                 }
                 let first = b.pos.len() as u32;
-                for c in [a, c] {
-                    let (p, s) = spots[i + c.0 + (j + c.1) * (n + 1)];
-                    put(b, (p, s), m);
-                    put(b, (p - Vec3::Y * (h + 0.4), s), m);
+                for (p, s) in [a.0, c.0] {
+                    put(b, (p, s), Some(m));
+                    put(b, (p - Vec3::Y * (m.1 + 0.4), s), Some(m));
                 }
                 b.idx.extend([0, 1, 3, 0, 3, 2].map(|i| first + i));
             }
         }
         // sotto il campo la terra c'è lo stesso: il riquadro accanto può avere caselle di un'altra misura
-        for m in [Some(None), m.map(Some)].into_iter().flatten() {
-            let first = b.pos.len() as u32;
-            for c in [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)] {
-                put(b, spots[c.0 + c.1 * (n + 1)], m);
-            }
-            b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-        }
+        let first = b.pos.len() as u32;
+        ring.iter().for_each(|r| put(b, spots[*r], None));
+        b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
     }
     // un orlo che scende: chiude le fessure col terreno vero
     let edge = |b: &mut Buf, line: Vec<usize>| {

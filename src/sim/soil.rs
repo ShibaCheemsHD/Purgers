@@ -11,6 +11,8 @@ use std::f32::consts::PI;
 pub const GRAIN: f32 = 0.5;
 pub const HALF: f32 = 576.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
+/// Quota più bassa e altezza totale che la scheda video sa leggere: gli stessi numeri stanno in skin.wesl.
+pub const SPAN: (f32, f32) = (-64.0, 128.0);
 /// Passi di griglia per lato di un riquadro della fisica, e quanti riquadri per lato.
 const SLAB: usize = 64;
 pub const SLABS: usize = (NODES - 1) / SLAB;
@@ -120,6 +122,8 @@ pub struct Soil {
     pub paint: Vec<[u8; 2]>,
     /// Perché la terra è fatta così, un valore al metro: umido, roccia, calpestato, fertile (`erode.rs`).
     pub cause: Vec<[u8; 4]>,
+    /// Che cosa c'è vicino, casella per casella: muro, tronco, chioma (`foot.rs`).
+    pub foot: Vec<[u8; 4]>,
 }
 /// Caselle di superficie per lato: una ogni passo della griglia.
 pub const PATCHES: usize = NODES - 1;
@@ -346,6 +350,12 @@ impl Soil {
         });
     }
 
+    /// Le quote dei nodi tra `lo` e `hi` (in passi di griglia, compresi), in 65536esimi di `SPAN`: per la scheda video.
+    pub fn heights(&self, lo: (usize, usize), hi: (usize, usize)) -> Vec<[u8; 2]> {
+        let row = |z: usize| (lo.0..=hi.0).map(move |x| self.node(x, z));
+        let part = |h: f32| ((h - SPAN.0) / SPAN.1 * 65535.0).clamp(0.0, 65535.0).round() as u16;
+        (lo.1..=hi.1).flat_map(row).map(|h| part(h).to_be_bytes()).collect()
+    }
     fn node(&self, x: usize, z: usize) -> f32 {
         self.high[x + z * NODES]
     }

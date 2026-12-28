@@ -130,6 +130,8 @@ struct Chunk {
     away: f32,
     // da ricordare per il fotogramma dopo
     keep: vec4<f32>,
+    // 1 = ci passa un bordo di colore o il tratto, 0 = dentro è tutto uguale
+    edge: f32,
 }
 // La distanza scritta nell'alfa, anche sotto il tratto. Un punto a metà tra tratto e sfondo non dice niente: conta lontanissimo.
 fn deep(a: f32) -> f32 {
@@ -138,8 +140,7 @@ fn deep(a: f32) -> f32 {
 }
 // La distanza della cosa più vicina in un quadretto. Un bordo vicino contro lo sfondo è cosa vicina: si guarda anche
 // appena fuori.
-fn nearest(at: vec2<f32>) -> f32 {
-    let k = i32(fin.cell.x);
+fn nearest(at: vec2<f32>, k: i32) -> f32 {
     let size = vec2<i32>(textureDimensions(img));
     let base = vec2<i32>(at) / k * k;
     var away = 9999.0;
@@ -154,8 +155,7 @@ fn nearest(at: vec2<f32>) -> f32 {
 }
 // Un pixel grosso. Decide la maggioranza di ciò che c'è dentro, non il punto al centro; e chi c'era già resta
 // finché ne rimane almeno un quarto: un bordo che gli passa vicino lo cambia una volta sola.
-fn chunk(at: vec2<f32>) -> Chunk {
-    let k = i32(fin.cell.x);
+fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     let size = vec2<i32>(textureDimensions(img));
     let base = vec2<i32>(at) / k * k;
     let old = textureLoad(past, min(base, size - 1), 0);
@@ -169,15 +169,20 @@ fn chunk(at: vec2<f32>) -> Chunk {
     var much = 0.0;
     var ink = 0.0;
     var own = 9999.0;
+    var front = 9999.0;
+    var back = 0.0;
     var pen = vec4<f32>(0.0);
     var same = vec4<f32>(0.0);
     let n = k * k;
     for (var j = 0; j < n; j++) {
         let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
         let part = clamp((s.a - SKY) / (INK - SKY), 0.0, 1.0);
+        let d = deep(s.a);
+        front = min(front, d);
+        back = max(back, d);
         ink += part;
         if (part > pen.w) { pen = vec4<f32>(s.rgb, part); }
-        far_of[j] = deep(s.a);
+        far_of[j] = d;
         // le scintille non devono accendere un quadretto intero
         let c = clamp(s.rgb, vec3<f32>(0.0), vec3<f32>(8.0));
         let w = 1.0 - part;
@@ -187,7 +192,7 @@ fn chunk(at: vec2<f32>) -> Chunk {
         if (had && w > 0.6 && apart(c, old.rgb) < 0.022) { same += vec4<f32>(c, 1.0); }
     }
     let most = f32(n);
-    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, nearest(at), vec4<f32>(pen.rgb, 1.0)); }
+    if (ink > most * select(0.26, 0.12, had_ink)) { return Chunk(pen.rgb, nearest(at, k), vec4<f32>(pen.rgb, 1.0), 1.0); }
     mean /= max(much, 0.001);
     var c = mean;
     if (same.w >= most * mix(0.22, 0.60, fin.cell.z)) {
@@ -206,6 +211,12 @@ fn chunk(at: vec2<f32>) -> Chunk {
             if (d < least) { least = d; c = all[j].rgb; own = far_of[j]; }
         }
     }
+    var rough = 0.0;
+    for (var j = 0; j < n; j++) {
+        if (all[j].w > 0.6) { rough = max(rough, apart(all[j].rgb, c)); }
+    }
+    // un salto di distanza è una sagoma e conta sempre; un colore solo se stacca davvero, o erba e fughe dei muri si impastano
+    let edge = select(smoothstep(0.022, 0.060, rough), 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
     // anche le sfumature d'aria, fumo e trame salgono a gradini, così i loro bordi cadono sulla griglia;
     // per cambiare gradino bisogna superarlo di un po'
     let l = max(lum(c), 0.0002);
@@ -220,7 +231,7 @@ fn chunk(at: vec2<f32>) -> Chunk {
         step = was;
         next = min(age + 0.0625, 0.9375);
     }
-    return Chunk(c * exp2(step / fin.cell.y) / l, own, vec4<f32>(c, step + 100.0 + next));
+    return Chunk(c * exp2(step / fin.cell.y) / l, own, vec4<f32>(c, step + 100.0 + next), edge);
 }
 
 const FINE: f32 = 0.25;
@@ -410,17 +421,20 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     var keep = vec4<f32>(0.0);
     var dist = deep(raw.a);
     if (fin.cell.x > 0.5) {
-        // vicino i bordi sono a quadretti; allontanandosi si affinano, perché una cosa lontana è fatta di pochi quadretti e si perde
-        let away = nearest(in.position.xy);
-        let lost = smoothstep(12.0, 26.0, away);
+        // vicino i bordi sono a quadretti grossi, poi più piccoli, poi niente: una cosa lontana è fatta di pochi quadretti e si perde
+        let big = i32(fin.cell.x);
+        let away = nearest(in.position.xy, big);
+        let side = select(big, max(big - 1, 1), away > 16.0);
+        let lost = smoothstep(30.0, 60.0, away);
         var fine = min(raw.rgb, vec3<f32>(8.0));
         if (lost < 1.0) {
-            let k = chunk(in.position.xy);
-            c = k.color;
+            let k = chunk(in.position.xy, side);
+            // il quadretto si vede solo dove passa un bordo: la trama delle superfici resta fine
+            c = mix(fine, k.color, k.edge);
             keep = k.keep;
-            dist = k.away;
+            // dentro una superficie si vede il punto vero, e vale la sua distanza
+            dist = select(dist, k.away, k.edge > 0.5);
         } else {
-
             let still = calm(in.uv, vec2<i32>(in.position.xy), raw, away);
             fine = still.shown;
             keep = vec4<f32>(still.kept, FINE);
