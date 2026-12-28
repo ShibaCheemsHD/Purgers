@@ -409,7 +409,7 @@ impl Plugin for ViewPlugin {
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 skin::follow,
-                (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),

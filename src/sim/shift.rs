@@ -85,7 +85,7 @@ const NESTS: [Kind; 5] = [Kind::Womb, Kind::Crypt, Kind::Ossuary, Kind::Crypt, K
 const MORE: usize = 2;
 
 /// I cerchi che un nido occupa, per tenergli lontano il resto.
-fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
+pub(super) fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
     let p = s.kind.plan().turn(s.dir);
     let rooms = p.rooms.iter().map(|r| (r.at, r.r));
     let hills = p.hills.iter().map(|h| (h.0, h.1));
@@ -449,15 +449,34 @@ impl World {
         let mut w = World::new(players);
         w.clear();
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
-        let (plan, crop) = zone.shape(&mut w.soil);
+        let (mut plan, mut crop) = zone.shape(&mut w.soil);
+        let roads = plan.roads.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5)));
+        let water = plan.water.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5 + 2.0)));
+        let mut warrens = zone.warrens(&w.soil, &roads.chain(water).collect::<Vec<_>>());
+        // sulle bocche non cresce niente
+        let exits: Vec<Vec2> = warrens.iter().flat_map(|w| w.exits().collect::<Vec<_>>()).collect();
+        plan.items.retain(|i| exits.iter().all(|e| i.at.distance(*e) > 7.5));
+        for e in &exits {
+            for (x, z) in (-10..=10).flat_map(|z| (-10..=10).map(move |x| (x, z))) {
+                let d = vec2(x as f32, z as f32) * super::soil::GRAIN;
+                if let Some(c) = super::soil::Soil::patch(*e + d).filter(|_| d.length() < 5.2).and_then(|i| crop.get_mut(i)) {
+                    *c = 0;
+                }
+            }
+        }
         w.meadow = Meadow::new(crop);
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
-        for n in zone.nests.iter() {
+        for (n, run) in zone.nests.iter().zip(&mut warrens) {
             if quit() {
                 return None;
             }
-            w.raise_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
+            let mut plan = n.kind.plan().turn(n.dir);
+            plan.bores = run.runs.iter().filter(|r| r.room.is_some()).map(|r| r.line[0] - n.at).collect();
+            w.build_nest(n.kind, plan, vec3(n.at.x, 0.0, n.at.y), n.dir);
+            run.open(&mut w.soil);
+            w.furnish(w.nests.len() - 1, run);
         }
+        w.warrens = warrens;
         for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (w.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
@@ -581,7 +600,8 @@ impl World {
         let a = i as f32 * 2.4;
         let mut p = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.15 * (i as f32).sqrt());
         for _ in 0..8 {
-            let Some((push, _)) = self.probe_props(p) else { break };
+            let wall = |p: Vec3| self.soil.wall(p, 0.9, 0.3, 1.4).map(|s| (s, 0));
+            let Some((push, _)) = self.probe_props(p).or_else(|| wall(p)) else { break };
             p = self.soil.on(p + push * 1.2);
         }
         p
@@ -705,6 +725,7 @@ impl World {
                 }
             }
         }
+        self.wake_dens(here);
         // i posti che bruciano: ripuliti di chi li teneva, il fumo si dirada
         for (k, at, much) in &mut s.smokes {
             let d = at.distance(here);

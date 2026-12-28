@@ -16,7 +16,7 @@ use std::sync::Arc;
 struct Plot {
     from: (usize, usize),
     size: (usize, usize),
-    data: Vec<[u8; 2]>,
+    data: Vec<[u8; 4]>,
 }
 /// I riquadri di questo fotogramma, da mandare alla scheda video.
 #[derive(Resource, ExtractResource, Clone, Default)]
@@ -57,9 +57,10 @@ fn sheet(n: usize, format: TextureFormat, data: Vec<u8>) -> Image {
     img.data = Some(data);
     img
 }
-/// Le quote di tutti i nodi. Due byte su due canali: le schede deboli non hanno tutte i 16 bit su un canale solo.
+/// Le quote di tutti i nodi. Due byte su due canali: le schede deboli non hanno tutte i 16 bit su un canale solo. Negli
+/// altri due quanto si è scavato e quanto la terra è smossa.
 pub fn image(soil: &Soil) -> Image {
-    sheet(NODES, TextureFormat::Rg8Unorm, soil.heights((0, 0), (NODES - 1, NODES - 1)).into_flattened())
+    sheet(NODES, TextureFormat::Rgba8Unorm, soil.heights((0, 0), (NODES - 1, NODES - 1)).into_flattened())
 }
 /// Quanto è alto un metro di struttura nel quarto canale di `feet`: 255 = 25,5 m.
 const TALL: f32 = 10.0;
@@ -126,7 +127,7 @@ fn send(land: Option<Res<Land>>, images: Res<RenderAssets<GpuImage>>, queue: Res
         queue.write_texture(
             TexelCopyTextureInfo { texture: &image.texture, mip_level: 0, origin, aspect: TextureAspect::All },
             p.data.as_flattened(),
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(2 * w), rows_per_image: Some(h) },
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
             Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
     }

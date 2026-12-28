@@ -551,6 +551,17 @@ fn lift(p: vec3<f32>) -> f32 {
     let b = mix(land_node(i + vec2<i32>(0, 1), top), land_node(i + 1, top), f.x);
     return p.y - mix(a, b, f.y);
 }
+// Quanto si è scavato in un punto, in metri, e quanto la terra è rivoltata (gli altri due canali di `land`).
+fn dug_at(g: vec2<f32>) -> vec2<f32> {
+    let size = vec2<i32>(textureDimensions(land));
+    let at = g * 2.0 + f32(size.x / 2);
+    if (size.x < 2 || any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(size - 1))) { return vec2<f32>(0.0); }
+    let i = vec2<i32>(floor(at));
+    let f = fract(at);
+    let a = mix(textureLoad(land, i, 0).ba, textureLoad(land, i + vec2<i32>(1, 0), 0).ba, f.x);
+    let b = mix(textureLoad(land, i + vec2<i32>(0, 1), 0).ba, textureLoad(land, i + 1, 0).ba, f.x);
+    return mix(a, b, f.y) * vec2<f32>(255.0 / 32.0, 1.0);
+}
 // Che cosa c'è vicino (vedi foot.rs): x muro, 1 a contatto e 0 a un metro e mezzo; y tronco, 0 a due metri; z sotto una chioma.
 fn foot_at(g: vec2<f32>) -> vec4<f32> {
     let size = vec2<i32>(textureDimensions(foot));
@@ -687,6 +698,22 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     all[DIRT] += steep * (1.0 - rock) * 0.55;
     all[CLODS] += steep * (1.0 - rock) * 0.60;
     all[CRAG] += rock;
+    // dove si è scavato, e sulle pareti delle gallerie, si vede com'è fatta la terra: in alto humus scuro, poi zolle, poi
+    // ghiaia, e sotto la crosta la roccia. Gli strati ondeggiano, e non c'è mai una riga dritta
+    let got = dug_at(g);
+    let down = got.x + max(-lift(world) - 0.12, 0.0);
+    let torn = max(smoothstep(0.03, 0.22, down), smoothstep(0.30, 0.62, got.y + rag * 1.4));
+    if (torn > 0.01) {
+        let level = down + (noise(vec2<f32>(g.x + g.y, world.y * 1.7) * 0.55) - 0.5) * 0.9 * smoothstep(0.2, 1.0, down) + rag * 1.6;
+        let loam = 1.0 - smoothstep(0.25, 0.75, level);
+        let stone = smoothstep(2.15, 2.75, level);
+        let grit = smoothstep(1.15, 1.75, level) * (1.0 - stone);
+        for (var k = 0; k < BEDS; k++) { all[k] *= 1.0 - torn; }
+        all[DIRT] += torn * (loam * 0.75 + (1.0 - loam) * (1.0 - stone) * 0.42);
+        all[CLODS] += torn * (loam * 0.30 + (1.0 - loam) * (1.0 - grit) * (1.0 - stone) * 0.80);
+        all[GRAVEL] += torn * (grit * 0.85 + stone * 0.25 * smoothstep(0.75, 0.95, n.y));
+        all[CRAG] += torn * stone * (1.0 - 0.45 * smoothstep(0.75, 0.95, n.y));
+    }
     var first = 0;
     for (var k = 1; k < BEDS; k++) { if (all[k] > all[first]) { first = k; } }
 
@@ -764,7 +791,7 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
         out.rough /= sum;
     }
     // solchi dell'aratro: creste alla luce, fondo umido
-    let furrow = all[CLODS] * (1.0 - steep) * kept(1.25, foot);
+    let furrow = all[CLODS] * (1.0 - steep) * (1.0 - torn) * kept(1.25, foot);
     if (furrow > 0.05) {
         let across = vec2<f32>(-run.y, run.x);
         let u = (dot(g, across) / 0.8 + (noise(g * 0.7) - 0.5) * 0.25) * 6.2831853;
@@ -774,16 +801,21 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     // macchie larghe di tinta: un prato non è mai tutto dello stesso verde
     let mood_a = noise(g * 0.047 + 90.0) * 0.6 + noise(g * 0.23 + 55.0) * 0.4;
     out.color *= mix(vec3<f32>(0.80, 0.84, 0.86), vec3<f32>(1.16, 1.08, 1.02), smoothstep(0.25, 0.75, mood_a));
+    // la terra appena aperta è umida e scura in cima, e si schiarisce scendendo
+    if (torn > 0.01) {
+        let dark = mix(vec3<f32>(0.62, 0.54, 0.46), vec3<f32>(1.02, 0.95, 0.86), smoothstep(0.1, 1.9, down));
+        out.color *= mix(vec3<f32>(1.0), dark, torn);
+    }
     // dove si vede davvero l'acqua: nel letto dei fossi, e in mezzo al fango nelle impronte più fonde. La riva la fa il
     // rilievo, così i sassi alti restano fuori
     let low = 0.5 - out.height;
-    let pool = smoothstep(0.80, 0.98, why.x) * soft * smoothstep(0.955, 0.985, n.y) * (1.0 - cut);
+    let pool = smoothstep(0.80, 0.98, why.x) * soft * smoothstep(0.955, 0.985, n.y) * (1.0 - cut) * (1.0 - torn);
     // dove il letto scende ripido l'acqua non sta ferma a specchio: passa in rivoli fra i sassi
     let level = smoothstep(0.93, 0.985, n.y);
     let deep = max(river - mix(1.02, 0.52, level) + low * mix(1.3, 0.28, level), (pool - 0.72 + low * 1.1 + (some - 0.5) * 0.5) * 0.5 * step(0.02, pool));
     out.water = smoothstep(0.0, 0.05, deep);
     // la terra bagnata è scura e lucida, e il rilievo si chiude
-    let wet = max(smoothstep(0.45, 0.92, why.x) * (1.0 - 0.7 * smoothstep(0.3, 0.9, all[LUSH])) * soft, smoothstep(0.05, 0.45, river));
+    let wet = max(smoothstep(0.45, 0.92, why.x) * (1.0 - 0.7 * smoothstep(0.3, 0.9, all[LUSH])) * soft, smoothstep(0.05, 0.45, river)) * (1.0 - torn);
     out.color *= mix(vec3<f32>(1.0), vec3<f32>(0.58, 0.55, 0.52), wet);
     out.rough = mix(out.rough, 0.30 + 0.35 * out.height, wet);
     if (out.water > 0.0) {
@@ -1440,6 +1472,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         open = mix(open, 0.74, lay * 0.9);
         if (ids.x == 58u) { color = mix(color, table[GRASS].color.rgb * vec3<f32>(0.92, 0.84, 0.90), lay * 0.85); }
     }
+    // sotto terra il cielo non arriva: resta quel poco che rimbalza dalle bocche, e le luci di chi ci abita
+    open *= 1.0 - 0.86 * smoothstep(0.6, 4.2, -lift(in.world_position.xyz));
     pbr.diffuse_occlusion = vec3<f32>(open);
     pbr.specular_occlusion = open * open;
 

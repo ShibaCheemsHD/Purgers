@@ -819,7 +819,7 @@ impl Site<'_> {
 
 /// Di che cosa è piena una stanza.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mood {
+pub(super) enum Mood {
     /// La sala centrale.
     Heart,
     /// Covata: uova ovunque.
@@ -839,7 +839,7 @@ impl Mood {
         [Mood::Hatch, Mood::Bones, Mood::Gut, Mood::Rock][(k + seed as usize / 100) % 4]
     }
     /// Il colore dell'aria di una stanza: da fuori si capisce che cosa c'è dentro.
-    fn tone(self) -> [f32; 3] {
+    pub(super) fn tone(self) -> [f32; 3] {
         match self {
             Mood::Heart => [1.0, 0.36, 0.38],
             Mood::Hatch => [1.0, 0.52, 0.22],
@@ -922,11 +922,12 @@ impl World {
             throats: vec![],
             free: vec![(Vec2::ZERO, face, size)],
             hills: vec![],
+            bores: vec![],
             spin: 0.0,
         };
         self.build_nest(Kind::Womb, plan, at, face);
     }
-    fn build_nest(&mut self, kind: Kind, plan: Plan, at: Vec3, face: Vec2) {
+    pub(super) fn build_nest(&mut self, kind: Kind, plan: Plan, at: Vec3, face: Vec2) {
         let mid = vec2(at.x, at.z);
         let bare = plan.ways.is_empty();
         plan.hills.iter().for_each(|h| self.soil.raise(mid + h.0, h.1, h.2));
@@ -938,6 +939,8 @@ impl World {
         let at = self.soil.on(at);
         let seed = 100 * (kind as u32 + 1);
         let mut s = Site { w: self, at, plan: plan.clone(), ribs: vec![], throats: vec![], taken: vec![], seed };
+        // davanti a una galleria non si mette niente
+        s.taken.extend(plan.bores.iter().map(|q| (*q, 4.6)));
         let mut vaults = vec![];
         for (q, yaw, lid) in plan.lids() {
             let (g, mid) = lair::roof(&lid);
@@ -1048,7 +1051,7 @@ impl World {
     /// Da dove esce all'aperto un'orda del nido `k` diretta verso `to`: punto e verso, dall'uscita più vicina in poi.
     pub fn outlets(&self, k: usize, to: Vec3) -> Vec<(Vec3, Vec3)> {
         let n = &self.nests[k];
-        let on = |q: Vec2| self.soil.on(n.at + vec3(q.x, 0.0, q.y));
+        let on = |q: Vec2| self.soil.on(vec3(n.at.x + q.x, 0.0, n.at.z + q.y));
         let gates = n.plan.ways.iter().filter(|w| matches!(w.to, End::Out(_))).map(|w| {
             let (a, b, _) = n.plan.span(w);
             let d = (b - a).normalize();
@@ -1059,7 +1062,9 @@ impl World {
             let d = (r.at.normalize_or(Vec2::Y) + vec2(to.x - n.at.x, to.z - n.at.z).normalize_or_zero()).normalize_or(Vec2::Y);
             (on(r.at + d * (r.r + 3.0)), vec3(d.x, 0.0, d.y))
         });
-        let mut all: Vec<_> = gates.chain(yards).collect();
+        // le gallerie: dal fondo della rampa, così si vedono uscire dalla terra
+        let holes = self.warrens.get(k).into_iter().flat_map(|w| &w.mouths).copied();
+        let mut all: Vec<_> = gates.chain(yards).chain(holes).collect();
         if all.is_empty() {
             let d = flat(to - n.at).normalize_or(Vec3::Z);
             all.push((self.soil.on(n.at + d * 5.0), d));
@@ -1076,7 +1081,7 @@ impl World {
         let (p, (a, b, _)) = gate.unwrap();
         let d = (b - a).normalize();
         let q = p + d * 8.0;
-        (self.soil.on(n.at + vec3(q.x, 0.0, q.y)), vec3(d.x, 0.0, d.y))
+        (self.soil.on(vec3(n.at.x + q.x, 0.0, n.at.z + q.y)), vec3(d.x, 0.0, d.y))
     }
 
     /// Toglie sporco entro `r` da `at`, tanto quanto dice `f` in quel punto, e lo fa schizzare via.

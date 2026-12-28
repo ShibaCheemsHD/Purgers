@@ -118,6 +118,13 @@ impl Meadow {
         self.cells[i] |= flag;
         self.revs[i % PATCHES / TILE + i / PATCHES / TILE * TILES] += 1;
     }
+    /// Il terreno sotto è cambiato in questo rettangolo: ciò che ci cresce va rimesso alla sua quota.
+    pub fn sink(&mut self, lo: Vec2, hi: Vec2) {
+        let at = |v: f32| (((v + HALF) / (GRAIN * TILE as f32)).max(0.0) as usize).min(TILES - 1);
+        for (x, z) in (at(lo.y)..=at(hi.y)).flat_map(|z| (at(lo.x)..=at(hi.x)).map(move |x| (x, z))) {
+            self.revs[x + z * TILES] += 1;
+        }
+    }
     /// Le caselle entro `r` da un punto.
     fn round(&self, p: Vec3, r: f32) -> impl Iterator<Item = usize> + use<> {
         let q = (vec2(p.x, p.z) + HALF) / GRAIN;

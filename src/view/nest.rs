@@ -5,6 +5,7 @@ use crate::sim::World as Sim;
 use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
 use crate::sim::throat::Phase;
+use crate::sim::vault::Vault;
 use crate::sim::voxel::{hash3, mat};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
@@ -210,6 +211,84 @@ pub fn floor(
     }
 }
 
+/// Le gallerie disegnate: di quale mondo, e per ogni cubo versione, finezza e oggetti.
+#[derive(Default)]
+pub struct Caves {
+    world: Option<(u32, usize)>,
+    done: Vec<(u32, bool, Option<[Entity; 2]>)>,
+}
+/// Da dove si vedono, fin dove le pareti hanno il rilievo, e cubi rifatti al massimo in un fotogramma.
+const CAVES: (f32, f32) = (130.0, 34.0);
+const EACH: usize = 6;
+
+/// Le pareti di gallerie e tane: solo i cubi vicini, e si rifanno quando qualcuno ci scava.
+pub fn caves(
+    mut cmd: Commands,
+    view: Res<View>,
+    mats: Res<Mats>,
+    look: Res<super::Look>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut drawn: Local<Caves>,
+) {
+    let vault = &view.sim.soil.vault;
+    let foul = foul(&view.sim);
+    let now = Some((view.epoch, foul.len()));
+    if drawn.world != now {
+        for e in drawn.done.drain(..).filter_map(|d| d.2).flatten() {
+            cmd.entity(e).despawn();
+        }
+        drawn.world = now;
+    }
+    drawn.done.resize(vault.keys.len(), (0, false, None));
+    let eye = look.eye();
+    let mut todo: Vec<(f32, usize, bool)> = vec![];
+    for (k, key) in vault.keys.iter().enumerate() {
+        let d = (Vault::corner(*key) + Vault::wide() * 0.5).distance(eye);
+        let (rev, fine, all) = &mut drawn.done[k];
+        if d > CAVES.0 + 10.0 {
+            if let Some(e) = all.take() {
+                e.iter().for_each(|e| cmd.entity(*e).despawn());
+            }
+            *rev = 0;
+        } else if d < CAVES.0 {
+            // un poco di margine, o sul confine si rifarebbe di continuo
+            let want = d < CAVES.1 + if *fine { 6.0 } else { 0.0 };
+            if *rev != vault.rev(*key) || *fine != want {
+                todo.push((d, k, want));
+            }
+        }
+    }
+    todo.sort_by(|a, b| a.0.total_cmp(&b.0));
+    todo.truncate(EACH);
+    let soil = &view.sim.soil;
+    let made = bevy::tasks::ComputeTaskPool::get_or_init(default).scope(|s| {
+        for (_, k, fine) in &todo {
+            let foul = &foul;
+            s.spawn(async move { mesh::cave(soil, |p| raw(foul, p), vault.keys[*k], *fine) });
+        }
+    });
+    for ((_, k, fine), m) in todo.into_iter().zip(made) {
+        let d = &mut drawn.done[k];
+        (d.0, d.1) = (vault.rev(vault.keys[k]), fine);
+        match (m.map(|m| meshes.add(m)), d.2) {
+            (Some(m), Some(e)) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
+            (Some(m), None) => {
+                let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster);
+                let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
+                d.2 = Some([
+                    cmd.spawn((Mesh3d(m.clone()), look, Transform::default())).id(),
+                    cmd.spawn((Mesh3d(m), dark, Transform::default())).id(),
+                ]);
+            }
+            (None, Some(e)) => {
+                e.iter().for_each(|e| cmd.entity(*e).despawn());
+                d.2 = None;
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 /// Rumore liscio, 0..1.
 fn noise(p: Vec2, s: u32) -> f32 {
     let (i, f) = (p.floor(), p - p.floor());
@@ -241,8 +320,10 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     let g = |x: f32, y: f32| n.cell((i.x + x) as i32, (i.y + y) as i32);
     let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
     let tube = if mine.is_empty() { 0.0 } else { cord(nest, mine, q + vec2(n.at.x, n.at.z)) };
-    if v <= 0.0 && tube <= 0.0 {
-        return (soil.on(n.at + vec3(q.x, 0.0, q.y)) - Vec3::Y * 0.03, 0.0, 0.5, -0.03);
+    // sopra la bocca di una galleria non c'è niente su cui stare
+    let gone = soil.open(n.at + vec3(q.x, 0.0, q.y));
+    if v <= 0.0 && tube <= 0.0 || gone {
+        return (soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) - Vec3::Y * 0.03, 0.0, 0.5, -0.03);
     }
     // bolle e colate
     let lump = noise(q * 1.6, 3) * 0.6 + noise(q * 4.1, 4) * 0.4;
@@ -250,14 +331,14 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     let bent = q + vec2(noise(q * 1.3, 7), noise(q * 1.3, 8)) * 0.9;
     let vein = ((ridge(bent * 0.75, 5) - 0.90) / 0.09).clamp(0.0, 1.0) * ((v - 0.35) * 3.0).clamp(0.0, 1.0);
     // sulle pareti ne sale appena un orlo
-    let steep = soil.slope(n.at + vec3(q.x, 0.0, q.y)).length();
+    let steep = soil.bare_slope(n.at + vec3(q.x, 0.0, q.y)).length();
     let v = v * (1.0 - (steep - 0.9) / 0.9).clamp(0.0, 1.0);
     // il bordo dello sporco è dove finisce lo sporco: niente chiazzette che spuntano da uno strato sottile
     let mut h = v * (0.07 + 0.26 * lump) - 0.030 * (1.0 - (v * 6.0).min(1.0)) - vein * 0.025 * v.min(0.5);
     // l'arteria sta sopra a tutto, tonda
     let round = tube * tube * (3.0 - 2.0 * tube);
     h += round * (0.24 + 0.05 * lump);
-    let at = soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h.max(-0.05);
+    let at = soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h.max(-0.05);
     (at, (vein * 0.9).max(((tube - 0.12) * 2.4).clamp(0.0, 0.95)), 0.30 + 0.35 * lump + 0.2 * round, h)
 }
 
@@ -283,8 +364,8 @@ fn tile(nest: &Nest, mine: &[u8], soil: &Soil, k: usize) -> Option<Mesh> {
             let (i, f) = (c.floor(), c - c.floor());
             let g = |x: f32, y: f32| n.washed((i.x + x) as i32, (i.y + y) as i32) as i32 as f32;
             let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
-            let h = if v > 0.4 { 0.018 } else { -0.01 };
-            (soil.on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
+            let h = if v > 0.4 && !soil.open(n.at + vec3(q.x, 0.0, q.y)) { 0.018 } else { -0.01 };
+            (soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
         })
     };
     let floor = if any(&|x, z| n.washed(x, z)) { floor() } else { None };

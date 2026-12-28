@@ -598,20 +598,9 @@ impl World {
         if slab {
             return self.lay();
         }
-        for k in super::soil::Soil::slabs(lo, hi) {
-            let new = self.soil.collider(k);
-            if let Some(c) = self.floor.get(k) {
-                self.phys.colliders[*c].set_shape(new.shape.clone());
-            }
-        }
-        self.wake(at);
-        self.paths.dig(lo, hi, &self.soil);
-        for n in &mut self.nests {
-            n.filth.sink(lo, hi, &self.soil);
-        }
-        let near = |p: Vec3| p.x > lo.x && p.x < hi.x && p.z > lo.y && p.z < hi.y;
-        for b in self.boxes.iter_mut().filter(|b| near(b.at)) {
-            b.at.y = self.soil.at(b.at);
-        }
+        let mut out = Out::default();
+        self.resurface(lo, hi, &mut out);
+        self.absorb(&mut out);
+        self.ev.append(&mut out.ev);
     }
 }

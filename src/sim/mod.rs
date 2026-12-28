@@ -15,6 +15,7 @@ pub mod crash;
 pub mod lazarus;
 pub mod deck;
 pub mod depot;
+pub mod dig;
 pub mod flayed;
 pub mod skinned;
 pub mod flea;
@@ -52,10 +53,14 @@ mod stand;
 pub mod supply;
 pub mod swarm;
 pub mod throat;
+pub mod vault;
+pub mod warren;
 pub mod voxel;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod scavi;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use flayed::{Flayed, SIZE, flat};
@@ -654,6 +659,10 @@ pub struct World {
     /// Meta del giocatore automatico: le strade portano anche lì.
     pub beacon: Option<Vec3>,
     /// Le lastre del terreno nella fisica.
+    /// Le gallerie attorno a ogni nido, nello stesso ordine.
+    pub warrens: Vec<warren::Warren>,
+    /// Le pareti delle gallerie.
+    caves: dig::Caves,
     floor: Vec<ColliderHandle>,
     /// Pezzi scagliati dal rigattiere: chi sono e da quanto volano.
     pub flung: Vec<(u32, f32)>,
@@ -790,6 +799,8 @@ impl World {
             paths: Default::default(),
             rungs: vec![],
             beacon: None,
+            warrens: vec![],
+            caves: Default::default(),
             floor: vec![],
             flung: vec![],
             calm: swarm::CALM,
@@ -855,6 +866,7 @@ impl World {
     /// Mette nella fisica il terreno com'è ora.
     pub(crate) fn lay(&mut self) {
         self.paths.lay(&self.soil);
+        self.bury();
         for c in std::mem::take(&mut self.floor) {
             self.phys.remove_collider(c);
         }
@@ -873,6 +885,7 @@ impl World {
             put(ColliderBuilder::cuboid(w, 1.0, h + 2.0 * w).translation(vec3(s * (h + w), -1.0, 0.0)));
             put(ColliderBuilder::cuboid(h, 1.0, w).translation(vec3(0.0, -1.0, s * (h + w))));
         }
+        self.shore();
     }
 
     pub fn add(&mut self, at: Vec3, yaw: f32, grid: Grid) -> usize {
@@ -1627,6 +1640,16 @@ impl World {
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
             to += push;
         }
+        // le gallerie: pareti di lato, e sopra la testa la volta
+        if self.soil.vault.near(to) {
+            for _ in 0..2 {
+                let Some(push) = self.soil.wall(to, 0.42, STEP + 0.02, 1.7) else { break };
+                to += push;
+            }
+            if rising && self.soil.room(to + Vec3::Y * 1.95) < 0.0 {
+                to.y = to.y.min(at.y);
+            }
+        }
         let below = if rising { 0.0 } else { -0.25 };
         let floor =
             self.props.near(to, 0.24).filter_map(|w| w.floor(to, 0.24, below, STEP + 0.02)).max_by(f32::total_cmp);
@@ -1819,6 +1842,9 @@ impl World {
             let m = if target == Target::Ground && self.dirt(at) > 0.0 { voxel::mat::FILTH } else { m };
             out.ev.push(Ev::Impact { at, n, dir, m, force: shot.force, foe });
         }
+        if target == Target::Ground && dig::digs(shot) {
+            self.dig_shot(at, dir, n, out);
+        }
         match target {
             Target::Flayed(i, b) => {
                 self.touch(self.pack[i].id);
@@ -1949,6 +1975,7 @@ impl World {
         self.blast_swarm(at, &BLAST, out);
         self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
+        self.dig_blast(at, out);
         self.blast_hoard(at, out);
         self.prick(|c| (c.distance(at) < 3.4).then(|| (1.0, (c - at).normalize_or(Vec3::Y))), out);
         for i in 0..self.players.len() {
