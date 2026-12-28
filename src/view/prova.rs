@@ -358,6 +358,7 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
+        "aquilone" => (30..2400).step_by(spaced(60)).collect(),
         "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
         "pustola" => vec![40, 70, 100, 130, 160, 190],
@@ -530,6 +531,7 @@ pub fn plugin(app: &mut App) {
                     | "spinta"
                     | "nidi"
                     | "otre"
+                    | "aquilone"
                     | "volo"
                     | "partita"
                     | "gioco"
@@ -810,7 +812,7 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
-                "otre" => {
+                "otre" | "aquilone" => {
                     let s = &mut v.sim;
                     (s.pack, s.fleas) = (vec![], vec![]);
                     // un posto aperto a una quarantina di metri dal bordo di un nido, con la visuale libera
@@ -830,6 +832,13 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, yaw);
                     s.players[0].kit.endless = true;
                     l.yaw = yaw;
+                    if self::kite() {
+                        let k = d.cross(Vec3::Y);
+                        s.spawn_kite(p + d * 34.0 + k * 16.0, Mode::Fight);
+                        s.kites[0].rest = 99.0;
+                        s.kites[0].act = crate::sim::kiting::Act::Circle;
+                        return;
+                    }
                     s.spawn_otre(p + d * 5.6, Mode::Fight);
                     s.otri[0].pos = p + d * 24.0 + Vec3::Y * 15.0;
                     s.otri[0].act = Act::Buzz(0.75);
@@ -1162,6 +1171,10 @@ const KITES: [(Vec3, Vec3, f32); 8] = [
     (vec3(-0.9, 4.0, 2.4), vec3(0.4, 5.6, 1.0), 0.85),
     (vec3(-0.6, 7.6, 2.6), vec3(0.3, 5.7, 0.7), 0.85),
 ];
+/// La scena `aquilone`: gira, tira e manca, tira e prende, il tendine tagliato, la pelle bucata, la stecca rotta, la fine.
+fn kite() -> bool {
+    std::env::args().any(|a| a == "aquilone")
+}
 fn a_aquilone() -> bool {
     std::env::args().any(|a| a == "--aquilone")
 }
@@ -3487,6 +3500,94 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     l.orda = Some(target);
                     fire = target.distance(near) < 2.0;
                 }
+            }
+        }
+        "aquilone" => {
+            use crate::sim::kiting::Act;
+            let p = v.sim.players[0].pos;
+            (v.sim.calm, v.sim.due) = (9.0, vec![]);
+            arm = Arm::Boiler;
+            let phase = l.orda_from;
+            let eye = p + Vec3::Y * 1.62;
+            let sim = &mut v.sim;
+            if let Some(k) = sim.kites.first_mut() {
+                target = k.pos;
+                let next = match phase {
+                    // prima lo si guarda girare
+                    0 => f > 170,
+                    // tira: ci si butta di lato appena parte
+                    1 => {
+                        if matches!(k.act, Act::Throw(_)) {
+                            (mv, dash) = (vec2(1.0, 0.0), k.t < 0.04);
+                        }
+                        k.act == Act::Wind && k.t > 0.7
+                    }
+                    // fermi: aggancia, trascina, e dopo un po' gli si taglia il tendine
+                    2 => {
+                        if matches!(k.act, Act::Hook(_)) && k.t > 3.3 {
+                            target = k.on_line(0.45);
+                            fire = true;
+                        }
+                        k.act == Act::Reel
+                    }
+                    3 => k.act == Act::Circle && k.t > 0.4,
+                    4 => {
+                        let n = (f / 7) as usize;
+                        target = k.on_skin(n % 4, 0.55 + 0.1 * (n / 4 % 4) as f32, (0.15 + 0.31 * (n / 4) as f32).fract()) + k.vel * 0.02;
+                        fire = true;
+                        k.lift() < 0.80
+                    }
+                    5 => {
+                        k.pos.y < sim.soil.at(k.pos) + 10.3 && f % 90 == 0
+                    }
+                    6 => {
+                        target = k.on_wing(0, 0.35) + k.vel * 0.02;
+                        fire = true;
+                        matches!(k.act, Act::Fall)
+                    }
+                    7 => k.grounded() && k.t > 5.0,
+                    _ => {
+                        fire = true;
+                        false
+                    }
+                };
+                l.orda_from += next as u32;
+                // si decide qui quando può tirare
+                match (phase, k.act) {
+                    (1, Act::Circle) => k.rest = k.rest.min(0.0),
+                    (2, Act::Circle) => k.rest = k.rest.min(0.4),
+                    (0 | 3..=6, Act::Circle) => k.rest = 9.0,
+                    _ => {}
+                }
+                let d = (k.pos - p).with_y(0.0).normalize_or(Vec3::Z);
+                let was = l.eye.unwrap_or(d);
+                let dir = was.lerp(d, 0.06).normalize_or(d);
+                l.eye = Some(dir);
+                let side = dir.cross(Vec3::Y);
+                // da vicino mentre prende la mira, e mentre l'artiglio fa girare il rocchetto
+                let close = match k.act {
+                    Act::Aim => Some((k.pos + (eye - k.pos).normalize() * 3.6 + side * 3.0 - Vec3::Y * 0.9, k.pos - Vec3::Y * 0.3)),
+                    Act::Hook(_) if (1.0..2.6).contains(&k.t) => {
+                        Some((k.pos + (eye - k.pos).normalize() * 2.0 + side * 3.0 - Vec3::Y * 1.3, k.pos - Vec3::Y * 0.35))
+                    }
+                    _ => None,
+                };
+                let far = p - dir * 8.5 + side * 2.6 + Vec3::Y * 1.3;
+                let far = far.with_y(far.y.max(sim.soil.at(far) + 1.0));
+                let look = l.orda.unwrap_or(k.pos).lerp(k.pos, 0.16);
+                l.orda = Some(look);
+                // quando si guarda come reagisce ai colpi, gli si va sotto; a terra gli si sta di lato
+                let near = look - dir * 10.5 + side * 5.0 - Vec3::Y * if k.grounded() { 0.0 } else { 3.0 };
+                let near = near.with_y(near.y.max(sim.soil.at(near) + 1.5));
+                let plain = if phase > 3 { (near, look, 0.80) } else { (far, far + (p + Vec3::Y * 1.2 - far).normalize() + (look - far).normalize(), 0.66) };
+                let (at, to, wide) = close.map_or(plain, |c| (c.0, c.1, 0.85));
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), wide));
+                if f % 30 == 0 {
+                    println!("AQUILONE {f}: fase {phase} {:?} a {:.1} m, quota {:.1}, regge {:.2}, vita {:.2}, chi gioca {:.0}", k.act, k.pos.distance(p), k.pos.y - p.y, k.lift(), k.pool, sim.players[0].hp);
+                }
+            } else if f > 200 && l.orda_from < 100 {
+                l.orda_from = 100;
+                println!("AQUILONE {f}: morto");
             }
         }
         "pustola" => {
