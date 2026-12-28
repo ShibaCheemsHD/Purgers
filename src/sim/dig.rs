@@ -5,7 +5,7 @@
 use super::soil::Soil;
 use super::vault::KNEE;
 use super::voxel::mat;
-use super::{Break, Ev, G_DEBRIS, G_LIMP, G_STATIC, Out, Shot, Snd, World, groups, matter};
+use super::{Ev, G_DEBRIS, G_LIMP, G_STATIC, Out, Shot, Snd, World, groups};
 use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::ColliderHandle;
 use std::collections::HashMap;
@@ -134,12 +134,7 @@ impl World {
         } else {
             self.crater(at + dir.with_y(0.0) * 0.4, PUNCH, out);
         }
-        let m = match self.soil.skin(at) {
-            0 => mat::MORTAR,
-            // la carne dei nidi è una pelle: sotto c'è terra
-            m if !under && matter::of(m).kind == Break::Pulp && self.soil.dug(vec2(at.x, at.z)) < 1.2 => m,
-            _ => mat::MORTAR,
-        };
+        let m = if under { mat::MORTAR } else { self.soil.crumb(at) };
         let up = (dir.reflect(n) + n * 1.2).normalize_or(n);
         let cells = (0..34).map(|k| {
             let q = vec3(self.rng.s(), self.rng.s(), self.rng.s()) * 0.5;

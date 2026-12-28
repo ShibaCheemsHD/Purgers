@@ -4,7 +4,7 @@
 use super::WallProbe;
 use super::site::Props;
 use super::vault::{FAR, KNEE, Vault};
-use super::voxel::hash3;
+use super::voxel::{hash3, mat};
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
@@ -220,6 +220,14 @@ impl Soil {
     /// Di che cosa è fatta la terra in un punto; zero se è terra e basta.
     pub fn skin(&self, p: Vec3) -> u8 {
         Soil::patch(vec2(p.x, p.z)).and_then(|i| self.paint.get(i)).map_or(0, |c| c[0])
+    }
+    /// Che cosa schizza se si colpisce la terra lì: campi, prati e strade sono tinte del terreno, non materie con un peso.
+    pub fn crumb(&self, p: Vec3) -> u8 {
+        match self.skin(p) {
+            mat::COBBLE => mat::STONE,
+            0 | mat::GRASS | mat::TRACK | mat::PLOW | mat::LITTER => mat::MORTAR,
+            m => m,
+        }
     }
     /// Fossi e torrenti: ogni linea col suo fondo e la sua profondità, le sponde che salgono dolci. Dove due si
     /// incontrano vale il più profondo.

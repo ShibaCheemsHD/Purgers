@@ -1904,10 +1904,7 @@ impl World {
             Target::Ground => {
                 self.cut_grass(at, 0.3 + shot.wide, dir.reflect(n), shot.force * 0.6, |_| true, out);
                 // schizza ciò di cui è fatta la terra in quel punto
-                let m = match self.soil.skin(at) {
-                    0 => voxel::mat::MORTAR,
-                    m => m,
-                };
+                let m = self.soil.crumb(at);
                 out.ev.push(Ev::Voxels {
                     cells: (0..if shot.force > 4.0 { 14 } else { 4 }).map(|_| (at + n * 0.05, m)).collect(),
                     size: 0.05,
