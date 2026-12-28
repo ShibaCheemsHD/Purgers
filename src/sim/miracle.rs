@@ -694,7 +694,11 @@ fn slab(m: u8, tall: bool, k: usize) -> Grid {
                 };
                 Grid::sculpt(vec3(-1.40, -0.6, -1.15), vec3(1.40, high * 1.45, 1.15), 0.08, |p| {
                     let d = (0..8).map(|i| shard(i, p)).fold(9.0, f32::min).max(-p.y - 0.5);
-                    (if d < 0.0 { m } else { 0 }, d * 0.8)
+                    // crepe ancora roventi, dal piede fin quasi alle punte
+                    let way = 1.6 * (p.y * 3.4 + k as f32).sin() + 0.8 * (p.y * 8.3).sin();
+                    let crack = (p.x * 5.6 + p.z * 2.6 + way + 1.9 * k as f32).sin().abs() < 0.17;
+                    let hot = m == mat::ROCK && crack && p.y < high * (0.45 + 0.35 * (p.x * 3.1).sin());
+                    (if d >= 0.0 { 0 } else if hot { mat::FIRE } else { m }, d * 0.8)
                 })
                 .stamp()
             })

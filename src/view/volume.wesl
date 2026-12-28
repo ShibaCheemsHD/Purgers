@@ -256,9 +256,11 @@ fn march(in: FullscreenVertexOutput) -> Half {
                 l += smog.lamps[i].color.rgb / (1.2 + q) * smoothstep(1.0, 0.4, sqrt(q) / smog.lamps[i].at.w);
             }
             // il fuoco rischiara da dentro il suo fumo
-            l += vec3<f32>(5.5, 1.5, 0.22) * b.fire.x * b.fire.x * (1.0 - 0.6 * m.x);
+            // e se la materia è verde, come l'acido della Colata, brucia verde
+            let toxic = step(b.tone.r * 1.7, b.tone.g);
+            l += mix(vec3<f32>(5.5, 1.5, 0.22), vec3<f32>(1.3, 5.0, 0.20), toxic) * b.fire.x * b.fire.x * (1.0 - 0.6 * m.x);
             let flame = smoothstep(0.02, 0.45, m.y);
-            shine += (b.tone.rgb * l * (1.0 - flame) + blaze(m.y)) * d;
+            shine += (b.tone.rgb * l * (1.0 - flame) + mix(blaze(m.y), blaze(m.y).grb * vec3<f32>(1.0, 1.0, 0.8), toxic)) * d;
             thick += d;
         }
         if (thick > 0.0) {
