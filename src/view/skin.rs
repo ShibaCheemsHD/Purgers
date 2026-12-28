@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 70;
+pub const ROWS: usize = 71;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -49,7 +49,9 @@ impl Ways {
     pub const DARK: u8 = 8;
     /// Il paesaggio lontano: nessuna trama, solo tinte.
     pub const AFAR: u8 = 16;
-    const DEFS: [(u8, &str); 5] = [(Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
+    pub const LONG: u8 = 32;
+    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
@@ -223,6 +225,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
+        mat::SAIL => (0xb0705a, 0x5a2420, 0.46, 0.0, 0.42, HIDE, 1.6, 0.5, 0.1),
         mat::ASHLAR => (0x9a8a6e, 0x38302a, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.2, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
         mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.3, 0.5),
@@ -299,6 +302,7 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::FLESH => (0x4a1614, 0x180606),
         mat::MUSCLE | mat::MUSCLE_Z => (0x54302a, 0x1c0c0a),
         mat::SINEW => (0x84594a, 0x401c16),
+        mat::SAIL => (0xa86852, 0x5a2822),
         mat::PLATE | mat::BONE => (0xa89878, 0x46331f),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),
         mat::CONCRETE => (0x9c968a, 0x48433a),
@@ -401,6 +405,11 @@ pub struct Sky {
     /// Quelle della tappa che viene: si danno il cambio.
     #[texture(3)]
     pub spare: Handle<Image>,
+    /// Le montagne in pianta e dove le tocca il sole: vedi `ranges.rs`.
+    #[texture(4)]
+    pub relief: Option<Handle<Image>>,
+    #[texture(5)]
+    pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {

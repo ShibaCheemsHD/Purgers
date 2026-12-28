@@ -387,6 +387,8 @@ pub fn part(i: usize, to: Vec3, until: f32) -> Mind {
 impl World {
     /// Un colpo che prende chi sta in un punto: `hit` dice quanto fa male e verso dove spinge.
     pub(super) fn prick(&mut self, hit: impl Fn(Vec3) -> Option<(f32, Vec3)>, out: &mut Out) {
+        self.prick_kites(&hit, out);
+        self.prick_wheels(&hit, out);
         for k in 0..self.otri.len() {
             if let Some((by, dir)) = hit(self.otri[k].center()).filter(|_| self.otri[k].alive) {
                 self.otri[k].smite(by, dir, 3.0, &mut self.rng, out);

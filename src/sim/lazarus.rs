@@ -381,7 +381,7 @@ pub fn still(beat: f32, pace: f32, blow: Option<(usize, f32)>) -> Vec<(Vec3, Qua
 /// Un resto di nemico, non una maceria.
 fn flesh(c: &Chunk) -> bool {
     use mat::*;
-    let of = |m| matches!(m, PLATE | TAR | FLESH | BONE | EYE | MAW | SCORCH | MUSCLE | MUSCLE_Z | SINEW | HEART | GLUE | BLISTER);
+    let of = |m| matches!(m, PLATE | TAR | FLESH | BONE | EYE | MAW | SCORCH | MUSCLE | MUSCLE_Z | SINEW | HEART | GLUE | BLISTER | SAIL);
     of(c.main) && !c.body.grid.lair
 }
 /// Quanta materia c'è in un resto, in scorticati interi.

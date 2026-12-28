@@ -357,6 +357,16 @@ impl World {
             }
         }
     }
+    /// Qualcosa di enorme passa sopra alle bestie: la Macina non guarda dove mette i denti.
+    pub(super) fn mangle(&mut self, under: impl Fn(Vec3) -> bool, out: &mut Out) {
+        let f = &mut self.fauna;
+        let breed = f.breed.unwrap_or(Breed::Sheep);
+        for b in f.beasts.iter_mut().filter(|b| b.down.is_none() && under(b.at)) {
+            b.down = Some((End::Crushed, 0.0));
+            f.herds[b.herd].fear = f.herds[b.herd].fear.max(6.0);
+            out.ev.push(Ev::Squish(b.at + Vec3::Y * breed.tall() * 0.8, breed));
+        }
+    }
     /// Un pezzo solido che si muove abbastanza forte da schiacciare qualcuno.
     fn heavy(&self, c: usize) -> bool {
         let c = &self.chunks[c];
@@ -419,7 +429,7 @@ impl World {
         // i pericoli vicini, guardati a turno e solo per chi sta nei paraggi
         let near_foe = |w: &World, p: Vec3, r: f32| -> Option<Vec2> {
             let close = |q: Vec3| q.distance_squared(p) < r * r;
-            let one = w.pack.iter().map(|x| x.pos).chain(w.fleas.iter().map(|x| x.pos)).chain(w.hoard.iter().map(|x| x.pos)).find(|q| close(*q));
+            let one = w.pack.iter().map(|x| x.pos).chain(w.fleas.iter().map(|x| x.pos)).chain(w.hoard.iter().map(|x| x.pos)).chain(w.wheels.iter().map(|x| x.pos.with_y(p.y))).find(|q| close(*q));
             one.map(flat)
         };
         let bands: Vec<Vec2> = self.shift.iter().flat_map(|s| s.bands.iter().map(|b| b.at)).collect();
@@ -716,6 +726,57 @@ mod tests {
             println!("SEGNALI {biome:?}: {birds} stormi, {beasts} bestie, si alzano {:?}, {:.3} ms a passo", ups.iter().map(|u| (u.0 / 60, u.1.distance(me) as i32)).collect::<Vec<_>>(), cost / 540.0);
             assert!(ups.len() >= 3, "{biome:?}: si alzano solo {}", ups.len());
             assert!(w.fauna.beasts.iter().all(|b| b.at.is_finite()) && w.fauna.flocks.iter().all(|o| o.at.is_finite()));
+        }
+    }
+    /// Una pecora sola davanti a chi gioca, in un mondo vuoto.
+    fn alone(gap: f32) -> World {
+        let mut w = crate::sim::tests::empty();
+        w.fauna.breed = Some(Breed::Sheep);
+        let me = w.players[0].pos;
+        let at = w.soil.on(me - Vec3::Z * gap);
+        w.fauna.herds.push(Herd { at: flat(at), fear: 0.0, flee: Vec2::X });
+        w.fauna.beasts.push(Beast { at, prev: at, yaw: 0.0, speed: 0.0, gait: 0.0, down: None, herd: 0, side: 1.0, fond: 0.0, squash: (0.0, 0.0), gaze: false });
+        w
+    }
+    /// Spari e scoppi dell'angelo non fanno niente alle bestie; la lama le manda in cielo; un muro che cade le schiaccia.
+    #[test]
+    fn l_angelo_non_ha_colpe() {
+        use crate::sim::{Arm, voxel::mat};
+        let evs = |w: &mut World| std::mem::take(&mut w.ev);
+        let mut w = alone(3.0);
+        let mut spared = 0;
+        for t in 0..150 {
+            let b = w.fauna.beasts[0].at + Vec3::Y * 0.58;
+            let o = w.players[0].pos + Vec3::Y * 1.6;
+            w.step(&[Input { fire: true, arm: Arm::Boiler, ray_o: o, ray_d: (b - o).normalize(), ..Input::default() }]);
+            if t % 30 == 0 {
+                let mut out = Out::default();
+                w.blast(b, &mut out);
+                w.ev.append(&mut out.ev);
+            }
+            spared += evs(&mut w).iter().filter(|e| matches!(e, Ev::Spared(_))).count();
+        }
+        assert!(w.fauna.beasts[0].down.is_none(), "uccisa da chi gioca");
+        assert!(spared > 0, "nessun colpo l'ha presa");
+
+        let mut w = alone(1.6);
+        for t in 0..60 {
+            w.step(&[Input { fire: t == 5, arm: Arm::Scraper, ..Input::default() }]);
+        }
+        assert!(matches!(w.fauna.beasts[0].down, Some((End::Risen, _))), "la lama: {:?}", w.fauna.beasts[0].down);
+        assert_eq!(evs(&mut w).iter().filter(|e| matches!(e, Ev::Ascend(..))).count(), 1);
+
+        // un blocco di pietra lasciato cadere, e lo stesso posato lì accanto senza cadere
+        for (high, dies) in [(6.0, true), (0.0, false)] {
+            let mut w = alone(6.0);
+            let at = w.fauna.beasts[0].at + if dies { Vec3::new(-0.6, high, -0.6) } else { Vec3::new(0.9, 0.02, -0.6) };
+            crate::sim::tests::rubble(&mut w, Vec3::splat(1.2), mat::STONE, at);
+            for _ in 0..120 {
+                w.fauna.beasts[0].yaw = 0.0;
+                w.step(&[Input::default()]);
+            }
+            let end = w.fauna.beasts[0].down.map(|d| d.0);
+            assert_eq!(end, dies.then_some(End::Crushed), "da {high} m");
         }
     }
     /// Di chi gioca le bestie non hanno paura; se ne accarezza una, gli va dietro; allo sparo scappano tutte.

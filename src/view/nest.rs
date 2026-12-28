@@ -141,7 +141,7 @@ pub fn floor(
         let why = (!cause.is_empty()).then(|| images.add(super::skin::causes(cause)));
         let soil = &view.sim.soil;
         let high = (!soil.flat()).then(|| images.add(super::land::image(soil)));
-        let foot = (!soil.foot.is_empty()).then(|| images.add(super::land::feet(&soil.foot)));
+        let foot = (!soil.foot.is_empty()).then(|| images.add(super::land::feet(&soil.foot, &view.sim.props)));
         *land = super::land::Land::new(high.clone(), land.round);
         for h in [&mats.0, &mats.4, &mats.5] {
             if let Some(mut s) = skins.get_mut(h) {

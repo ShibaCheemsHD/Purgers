@@ -271,6 +271,19 @@ fn make((kind, s): (Kind, u32), less: usize) -> Vec<(Mesh, f32)> {
     }
 }
 
+/// La veste intera di una struttura ancora intatta, come la si vede da molto lontano: vedi `afar.rs`.
+pub fn plain(g: &Grid, less: usize) -> Option<Vec<Mesh>> {
+    let who = suited(g)?;
+    let parts = make(who, less).into_iter().filter_map(|(m, early)| {
+        let r = Raw::of(&m).fallen(who.0, early);
+        let mut b = Buf::default();
+        let mut pick = Pick::new(&r);
+        r.idx.iter().for_each(|t| pick.add(&mut b, t, 0, false));
+        b.mesh()
+    });
+    Some(parts.collect())
+}
+
 /// Le ante di un portone stanno nel vuoto: le regge lo stipite alla loro altezza, tutte intere, non i cubetti che capita
 /// di avere vicino. `None` = `p` non sta in un portone.
 fn jamb(kind: Kind, p: Vec3) -> Option<Vec3> {

@@ -35,6 +35,8 @@ pub const RISE: f32 = 4.0;
 /// Da che altezza e a che velocità si arriva.
 const HIGH: f32 = 46.0;
 const FALL: f32 = -30.0;
+/// L'Aquilone aspetta il sì di Marco: finché è falso non accompagna le pattuglie.
+const KITES: bool = false;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
@@ -322,7 +324,7 @@ impl Zone {
             if (50.0..260.0).contains(&from.distance(to)) && at.distance(self.land) > MEET + 20.0 {
                 let many = SIZES[(all.len() % 5).min(4) / 2];
                 // uno ogni tre
-                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2 });
+                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2, kite: all.len() % 3 == 1 });
             }
             if all.len() == BANDS {
                 break;
@@ -389,6 +391,8 @@ pub struct Band {
     pub many: (usize, usize),
     /// Se sopra ci galleggia un otre.
     pub otre: bool,
+    /// Se ci vola sopra un aquilone.
+    pub kite: bool,
 }
 pub struct Shift {
     pub zone: Zone,
@@ -413,6 +417,8 @@ pub struct Shift {
     pub smokes: Vec<(usize, Vec3, f32)>,
     /// Come cambiano ora e tempo da qui in avanti.
     pub clime: super::clime::Clime,
+    /// La Macina arriva una volta sola per zona, quando il primo nido è ripulito e se ne va verso il prossimo.
+    pub ground: bool,
 }
 impl Shift {
     /// Qui il tasto per usare le cose chiama il montacarichi.
@@ -483,7 +489,20 @@ impl World {
             // le forme fatte altrove hanno lo zero alla base, queste a terra: qui conta solo dove tocca
             let at = w.soil.on(vec3(i.at.x, 0.0, i.at.y));
             let at = if g.origin.y < -0.01 { at } else { at - Vec3::Y * foot };
-            let n = w.add(at, i.turn, g);
+            // chi sta in fila poggia sulle altezze ai due estremi, le stesse del vicino: niente gradini fra un tratto e l'altro
+            let long = match i.kind {
+                flora::Kind::Drywall => 1.5,
+                flora::Kind::Hedge => 1.15,
+                _ => 0.0,
+            };
+            let (at, lean) = if long > 0.0 {
+                let d = Vec2::from_angle(-i.turn) * long;
+                let [a, b] = [i.at - d, i.at + d].map(|q| w.soil.at(vec3(q.x, 0.0, q.y)));
+                (at + Vec3::Y * ((a + b) * 0.5 - w.soil.at(at)), ((b - a) / (2.0 * long)).atan().clamp(-0.6, 0.6))
+            } else {
+                (at, 0.0)
+            };
+            let n = w.add_leaning(at, i.turn, lean, g);
             let p = &mut w.props[n];
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
@@ -523,6 +542,7 @@ impl World {
             smokes,
             boons,
             scouted: vec![],
+            ground: false,
             next: 0.0,
             spares: SPARES,
             down: None,
@@ -736,6 +756,10 @@ impl World {
                 if b.otre {
                     self.spawn_otre(at, Mode::Fight);
                 }
+                // uno alla volta: due che tirano da parti opposte non si potrebbero schivare
+                if KITES && b.kite && self.kites.is_empty() {
+                    self.spawn_kite(at, Mode::Fight);
+                }
             }
         }
         // da fuori arriva solo chi viene chiamato: da un otre che avvisa un nido, o da chi gioca col montacarichi
@@ -749,6 +773,21 @@ impl World {
                 self.gather_at(at, SQUAD.0, SQUAD.1, Mind::awake());
                 out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
             }
+        }
+
+        if !s.ground
+            && matches!(s.phase, Phase::Work)
+            && s.down.is_none()
+            && self.tick % 120 == 0
+            && self.nests.iter().any(|n| !n.lone() && n.pure.is_some())
+            && self.nests.iter().any(|n| !n.lone() && n.pure.is_none())
+            && self.nests.iter().all(|n| n.inside(here) < -20.0)
+            && let Some(at) = self.offstage(None)
+        {
+            s.ground = true;
+            self.spawn_wheel(at, Mode::Fight);
+            out.ev.push(Ev::Sound(Snd::Roar, at, 1.6));
+            out.ev.push(Ev::Label("La Macina".into()));
         }
 
         // il montacarichi
