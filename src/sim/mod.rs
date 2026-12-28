@@ -39,6 +39,7 @@ pub mod plan;
 pub mod plow;
 pub mod prop;
 pub mod erode;
+pub mod foot;
 pub mod scape;
 pub mod shift;
 pub mod site;

@@ -31,6 +31,7 @@ mod miracle;
 mod motion;
 mod meadow;
 mod wake;
+mod land;
 mod nest;
 mod opts;
 mod otre;
@@ -389,7 +390,7 @@ impl Plugin for ViewPlugin {
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
-        .add_plugins((pace::plugin, day::plugin, wake::plugin))
+        .add_plugins((pace::plugin, day::plugin, wake::plugin, land::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
         .add_systems(
