@@ -516,44 +516,121 @@ fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
     // dietro la pioggia è una brace
     return mix(c, mix(bare, c * mix(vec3<f32>(0.42, 0.26, 0.20), vec3<f32>(1.0, 0.72, 0.45), night), 0.85), sky.middle.w * step(-0.010, body));
 }
-// Le montagne oltre la zona: tre catene una dietro l'altra, sempre più alte e più slavate. Stanno a una distanza vera, così
-// camminando scorrono piano l'una sull'altra. Rende il colore e quanto copre.
-fn ranges(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
-    if (d.y > 0.24 || d.y < -0.03) { return c0; }
-    var c = c0;
-    let eye = view_bindings::view.world_position;
-    let side = max(length(d.xz), 0.001);
-    let ahead = d.xz / side;
-    let rise = d.y / side;
-    let seed = vec2<f32>(sky.live.w * 7.3, sky.live.w * 3.1);
-    // quanto lontano, quanto alta, quanto larga una cima, quanto si perde nell'aria
-    var all = array<vec4<f32>, 3>(vec4<f32>(4300.0, 900.0, 900.0, 0.52), vec4<f32>(2500.0, 340.0, 560.0, 0.42), vec4<f32>(1400.0, 120.0, 300.0, 0.34));
-    let toward = dot(ahead, normalize(sky.sun.xz + vec2<f32>(0.0001, 0.0)));
-    for (var k = 0; k < 3; k++) {
-        let r = all[k];
-        let g = (eye.xz + ahead * r.x) / r.z + seed + f32(k) * 23.0;
-        // grandi masse con dei varchi in mezzo, e sopra creste spezzate; la catena vicina è fatta di colline tonde
-        let mass = smoothstep(0.22, 0.78, noise(g * 0.42 + 5.0));
-        // la cima è smussata: a spigolo vivo verrebbero tante piramidi
-        let half = noise(g + 0.35 * noise(g * 3.3 + 40.0)) * 2.0 - 1.0;
-        let crest = 1.10 - sqrt(half * half + 0.035);
-        let teeth = (1.0 - abs(noise(g * 2.7 + 11.0) * 2.0 - 1.0)) * 0.20 + noise(g * 7.1 + 3.0) * 0.12 + noise(g * 19.0) * 0.035;
-        let sharp = select(crest * 0.62 + teeth, noise(g) * 0.8 + noise(g * 2.3 + 11.0) * 0.17 + noise(g * 34.0) * 0.030, k == 2);
-        let top = (r.y * (0.16 + 0.84 * mass) * sharp - (eye.y - 6.0)) / r.x;
-        let wide = max(fwidth(rise - top), 0.0006);
-        let cover = smoothstep(-wide, wide, top - rise);
-        if (cover <= 0.0) { continue; }
-        let low = clamp(rise / max(top, 0.001), 0.0, 1.0);
-        // coste e canaloni: una faccia prende il sole, l'altra no
-        let rib = noise(vec2<f32>(dot(g, vec2<f32>(3.1, 2.3)) * 2.6 + low * 1.7, low * 2.2 + f32(k) * 9.0)) * 0.65 + noise(vec2<f32>(dot(g, vec2<f32>(2.3, 3.1)) * 7.0 - low * 2.0, low * 6.0)) * 0.35;
-        let rock = mix(vec3<f32>(0.36, 0.40, 0.44), vec3<f32>(0.62, 0.60, 0.52), smoothstep(0.35, 0.65, rib));
-        let wood = mix(vec3<f32>(0.20, 0.27, 0.15), vec3<f32>(0.36, 0.42, 0.22), smoothstep(0.35, 0.65, rib));
-        let body = select(mix(wood * 1.2, rock, smoothstep(0.15, 0.6, low)), wood, k == 2) * mix(vec3<f32>(lum3(sky.haze.rgb)), sky.haze.rgb, 0.55) * 0.95;
-        // l'aria riempie i piedi, e verso il sole si accende
-        let air = clamp(r.w + (1.0 - low) * 0.30 + 0.16 * max(toward, 0.0) + 0.25 * sky.middle.w, 0.0, 0.97);
-        c = mix(c, mix(body, sky.haze.rgb, air), cover);
+// Il disegno fine della superficie: quanto sporge un punto. Le ottave più fitte di un pixel spariscono, o sfarfallerebbero.
+fn grit(p: vec3<f32>, wide: f32, cliff: f32) -> f32 {
+    // sui prati si guarda dall'alto, sulle pareti di fianco, con i solchi che scendono
+    let g = mix(p.xz, vec2<f32>(p.x * 0.8 + p.z * 0.6, p.y * 0.35), cliff);
+    var v = 0.0;
+    var size = 64.0;
+    for (var k = 0; k < 5; k++) {
+        let seen = smoothstep(3.0, 7.0, size / wide);
+        if (seen <= 0.0) { break; }
+        // a costole: schiene tonde e solchi stretti, come la roccia spaccata
+        let o = noise(g / size + f32(k) * 17.0) * 2.0 - 1.0;
+        v += (sqrt(o * o + 0.012) - 0.38) * size * 0.26 * seen;
+        size *= 0.47;
     }
-    return c;
+    return v;
+}
+// Rumore largo `size` metri che, quando un pixel lo copre, diventa la sua media.
+fn speck(q: vec2<f32>, size: f32, wide: f32) -> f32 {
+    return mix(0.5, noise(q / size), smoothstep(2.0, 5.0, size / wide));
+}
+// Le montagne oltre la zona (`ranges.rs`). Colore dei vertici: con alfa 0 è terreno (cavità, genere, ferita), con 1 una cosa
+// costruita, con 2 una finestra. In `uv` il sole che arriva più dieci volte l'aria, e quanto è fitto il bosco.
+fn mountain(p: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tint: vec4<f32>, d: vec3<f32>) -> vec3<f32> {
+    let eye = view_bindings::view.world_position;
+    let far = distance(p, eye);
+    let thick = floor(uv.x * 0.1) * 0.1;
+    let open = clamp(uv.x - floor(uv.x * 0.1) * 10.0, 0.0, 1.0);
+    let night = sky.sun.w;
+    var n = normalize(normal);
+    var c = tint.rgb;
+    var glow = vec3<f32>(0.0);
+    var hollow = 0.5;
+    if (tint.a < 0.5) {
+        hollow = tint.r;
+        let kind = tint.g;
+        let mesa = smoothstep(0.55, 0.95, kind);
+        let pale = smoothstep(0.1, 0.45, kind) * (1.0 - mesa);
+        let wide = max(far * 0.0016, 0.5);
+        let steep = 1.0 - n.y;
+        let cliff = smoothstep(0.20, 0.42, steep);
+        // il rilievo fine piega la luce
+        let e = max(wide, 1.5);
+        let v = grit(p, wide, cliff);
+        let bump = vec3<f32>(grit(p + vec3<f32>(e, 0.0, 0.0), wide, cliff) - v, grit(p + vec3<f32>(0.0, e, 0.0), wide, cliff) - v, grit(p + vec3<f32>(0.0, 0.0, e), wide, cliff) - v) / e;
+        n = normalize(n - bump * mix(0.45, 1.5, cliff) / (1.0 + 0.8 * length(bump)));
+        let blot = noise(p.xz / 130.0 + 3.0) * 0.6 + noise(p.xz / 41.0) * 0.4;
+        let near = 1.0 - smoothstep(1500.0, 2100.0, length(p.xz));
+        let lean = steep + 0.10 * (blot - 0.5) - 0.07 * near + 0.05 * (speck(p.xz, 14.0, wide) - 0.5);
+
+        // roccia a strati: bande di spessore diverso, che ondeggiano appena
+        let bed = p.y + dot(p.xz, vec2<f32>(0.10, -0.07)) + 20.0 * noise(p.xz / 300.0) + 4.0 * noise(p.xz / 60.0);
+        let beds = mix(noise(vec2<f32>(bed / 34.0, 3.0)), noise(vec2<f32>(bed / 9.0, 9.0)), 0.5 * smoothstep(1.2, 3.0, 9.0 / wide));
+        // gli strati si interrompono, tranne nei tavolati
+        let band = mix(noise(vec2<f32>(p.x * 0.8 + p.z * 0.6, p.y * 0.3) / 30.0), smoothstep(0.30, 0.66, beds), max(mesa, 0.62 * smoothstep(0.35, 0.6, blot)));
+        var rock = mix(vec3<f32>(0.125, 0.125, 0.135), vec3<f32>(0.33, 0.31, 0.28), band);
+        rock = mix(rock, mix(vec3<f32>(0.30, 0.255, 0.205), vec3<f32>(0.62, 0.55, 0.44), band), pale);
+        rock = mix(rock, mix(vec3<f32>(0.34, 0.13, 0.07), vec3<f32>(0.74, 0.42, 0.22), band), mesa);
+        rock *= clamp(0.98 + 0.045 * v, 0.6, 1.3) * (0.80 + 0.40 * speck(vec2<f32>(p.x * 0.8 + p.z * 0.6, p.y * 0.2), 11.0, wide * 1.5));
+
+        // in piano: prati, campi a pezze, più in alto erba secca
+        var grass = mix(vec3<f32>(0.200, 0.235, 0.085), vec3<f32>(0.330, 0.310, 0.130), blot);
+        grass = mix(grass, vec3<f32>(0.36, 0.30, 0.17), smoothstep(260.0, 520.0, p.y) * 0.7 + mesa * 0.4);
+        let plots = cells(p.xz / 74.0 + 0.25 * noise(p.xz / 60.0));
+        let tilled = near * smoothstep(0.42, 0.52, noise(p.xz / 330.0 + 50.0)) * (1.0 - smoothstep(0.07, 0.14, steep));
+        let row = 0.90 + 0.20 * step(0.5, fract(dot(p.xz, vec2<f32>(cos(plots.y * 6.0), sin(plots.y * 6.0))) / 9.0)) * smoothstep(3.0, 1.2, wide);
+        var crop = vec3<f32>(0.62, 0.47, 0.16);
+        if (plots.y > 0.40) { crop = vec3<f32>(0.27, 0.32, 0.10); }
+        if (plots.y > 0.66) { crop = vec3<f32>(0.33, 0.22, 0.13); }
+        if (plots.y > 0.84) { crop = vec3<f32>(0.42, 0.42, 0.16); }
+        // fra un campo e l'altro una siepe
+        crop = mix(vec3<f32>(0.080, 0.105, 0.040), crop * row, smoothstep(0.03, 0.07, plots.x));
+        c = mix(grass, crop, tilled);
+        // ghiaione ai piedi delle pareti
+        let scree = mix(rock, vec3<f32>(lum3(rock)) * 1.25, 0.5) * (0.85 + 0.3 * speck(p.xz, 6.0, wide * 1.5));
+        c = mix(c, scree, smoothstep(0.13, 0.19, lean) * smoothstep(120.0, 240.0, p.y + 200.0 * mesa + 160.0 * pale));
+        // bosco: ogni chioma ha la sua parte in luce
+        let wood = smoothstep(0.35, 0.65, uv.y + 0.5 * (speck(p.xz, 17.0, wide) - 0.5)) * (1.0 - smoothstep(0.30, 0.42, lean));
+        if (wood > 0.0) {
+            // ciuffi grandi e piccoli, niente celle: da qui le chiome si toccano
+            let q = vec2<f32>(p.x, p.z + p.y * 0.9);
+            let fine = smoothstep(1.0, 2.6, 9.0 / wide);
+            let puff = mix(0.5, noise(q / 9.0) * 0.6 + noise(q / 4.3 + 7.0) * 0.4, fine);
+            let leaf = mix(vec3<f32>(0.050, 0.080, 0.034), vec3<f32>(0.170, 0.185, 0.058), clamp(0.40 + 0.9 * (blot - 0.5) + 0.5 * (noise(q / 23.0) - 0.5), 0.0, 1.0));
+            c = mix(c, leaf * (0.35 + 1.25 * smoothstep(0.15, 0.80, puff)), wood);
+        }
+        c = mix(c, rock, smoothstep(0.23, 0.33, lean));
+        // neve: sulle cime, dove non è troppo ripido, e giù per i canaloni
+        let line = 500.0 + 150.0 * (blot - 0.5) - 260.0 * (hollow - 0.5) + 700.0 * mesa + 130.0 * pale;
+        let snow = smoothstep(-25.0, 60.0, p.y - line) * (1.0 - smoothstep(0.36, 0.46, lean - 0.10 * smoothstep(line, line + 420.0, p.y)));
+        c = mix(c, vec3<f32>(0.80, 0.84, 0.92) * clamp(0.95 + 0.02 * v, 0.85, 1.0), snow);
+        // la ferita: roccia bruciata, e in fondo brace che respira
+        if (tint.b > 0.01) {
+            c = mix(c, vec3<f32>(0.060, 0.022, 0.022), smoothstep(0.10, 0.45, tint.b));
+            let vein = 1.0 - abs(noise(vec2<f32>(p.x + p.z, p.y * 0.7) / 34.0) * 2.0 - 1.0);
+            let hot = smoothstep(0.55, 0.95, tint.b + 0.25 * (vein - 0.5)) + smoothstep(0.88, 0.97, vein) * smoothstep(0.15, 0.4, tint.b) * 0.6;
+            glow = vec3<f32>(1.9, 0.30, 0.055) * hot * (0.8 + 0.2 * sin(globals.time * 0.7 + p.y * 0.02)) * (0.5 + 0.7 * noise(p.xz / 9.0 + p.y / 13.0));
+        }
+    }
+    if (tint.a > 1.5) {
+        c = mix(vec3<f32>(0.05, 0.05, 0.06), vec3<f32>(0.0), night);
+        glow = tint.rgb * 2.2 * max(night, 0.7 * sky.middle.w);
+    }
+    // sole di taglio, cielo dall'alto, un po' di riverbero dal basso
+    let sun = max(dot(n, sky.sun.xyz), 0.0) * open;
+    let hue = mix(vec3<f32>(lum3(sky.haze.rgb)), sky.haze.rgb, 0.45);
+    let cool = mix(vec3<f32>(lum3(sky.middle.rgb)) * vec3<f32>(0.86, 0.98, 1.16), sky.middle.rgb, 0.35);
+    let fill = (cool * (0.55 + 0.45 * n.y) * 0.34 + hue * 0.06) * mix(1.2, 0.40, smoothstep(0.42, 0.80, hollow));
+    c = c * (sky.beam.rgb * sun * mix(1.6, 0.9, sky.middle.w) + fill) + glow;
+    // l'aria: cresce con la distanza, si raccoglie in basso, verso il sole si accende
+    let toward = max(dot(normalize(d.xz), normalize(sky.sun.xz + vec2<f32>(0.0001, 0.0))), 0.0);
+    let reach = mix(11000.0, 1700.0, thick);
+    let foot = exp(-max(p.y + 6.0, 0.0) / mix(19.0, 60.0, thick)) * smoothstep(100.0, 700.0, far);
+    let veil = 1.0 - exp(-far / reach * (1.0 + 0.5 * toward)) * (1.0 - 0.92 * foot);
+    let mist = mix(sky.haze.rgb, mix(sky.haze.rgb, sky.middle.rgb, 0.45), smoothstep(0.0, 0.16, d.y));
+    return mix(c, mist, veil);
 }
 fn lum3(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
@@ -592,7 +669,12 @@ fn day(d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     c = mix(low, c, 0.25 * smoothstep(0.0, 0.1, d.y));
 
     // sotto la linea più bassa resta solo l'aria
-    c = ranges(d, mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y)));
+    c = mix(sky.haze.rgb, c, smoothstep(-0.02, 0.055, d.y));
+    return smokes(d, c);
+}
+// Davanti a tutto, montagne comprese, i fumi dei nidi.
+fn smokes(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
+    var c = c0;
     for (var n = 0; n < 3; n++) {
         if (sky.nests[n].w <= 0.0) { continue; }
         let smoke = plume(d, sky.nests[n]);
@@ -610,6 +692,14 @@ fn gloom(p: vec2<f32>) -> f32 {
     return r - 506.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
 }
 
+// Il cielo, o le montagne: hanno lo stesso materiale e si distinguono dai colori nei vertici.
+@if(VERTEX_COLORS)
+fn air(in: VertexOutput, d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    return smokes(d, mountain(in.world_position.xyz, in.world_normal, in.uv, in.color, d));
+}
+@if(!VERTEX_COLORS)
+fn air(in: VertexOutput, d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> { return day(d, sun); }
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view_bindings::view.world_position);
@@ -626,7 +716,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     else if (kind == 5) { c = lacquer(d, a); }
     else if (kind == 6) { c = blacklight(d, a); }
     else if (kind == 7) { c = smog(d, a); }
-    else if (kind == 8) { c = day(d, sun); }
+    else if (kind == 8) { c = air(in, d, sun); }
     else { c = dusk(d, sun, s, up, a); }
     // da dentro il buio al bordo il cielo si chiude
     c = mix(c, vec3<f32>(0.007, 0.003, 0.008), smoothstep(2.0, 24.0, gloom(view_bindings::view.world_position.xz)));
