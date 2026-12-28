@@ -270,7 +270,7 @@ pub fn crosses(less: usize) -> Mesh {
                     let u = way(a) * r;
                     let y = 0.27 * (1.0 - r * r).max(0.0).sqrt() + 0.07 * (lump(vec2(u.x, u.z) * 5.0 + k as f32 * 3.0, 77) - 0.5) * (1.0 - r) - 0.02 * r;
                     let nn = vec3(u.x * 0.9, 1.0 - 0.6 * r, u.z * 0.5) + vec3(lump(vec2(u.x, u.z) * 9.0, 4) - 0.5, 0.0, lump(vec2(u.z, u.x) * 9.0, 9) - 0.5) * 0.7;
-                    w.put(c + vec3(u.x * 0.48, y, u.z * 0.98), nn.normalize(), [mat::TRACK, 0, 0], [0.0; 2], 0.46, 0.2);
+                    w.put(c + vec3(u.x * 0.48, y, u.z * 0.98), nn.normalize(), [mat::PLOW, 0, 0], [0.0; 2], 0.46, 0.2);
                 }
             }
             for j in 0..n {

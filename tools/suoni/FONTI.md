@@ -20,3 +20,5 @@
   `mi_*` = `metal_interactions` · `mec_*` = `bb - Smol Mechanisms` · `att_*` = `bb - Toolbox Rummaging` ·
   `col_*` = `Micro Pack - Kitchen Knives` · `wf_*` = `warfork-cc0`.
 - `im-*`: Kenney (https://www.kenney.nl). `sp-misc_crow`: Freesound, dal pacchetto Ubuntu `sonic-pi-samples`.
+- La banca `assets/suoni-mondo.bin` (tuoni, stormi, pioggia, vento; `mondo.py`) usa solo `v2_thunder_01`, `bang_*`, `axe-*` e `sp-misc_crow`
+  di qui sopra; pioggia e vento sono calcolati, senza registrazioni.
