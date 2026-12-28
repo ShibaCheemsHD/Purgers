@@ -795,13 +795,20 @@ pub fn between(near: f32, far: f32) -> VisibilityRange {
 }
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
+/// Chi ha una veste (`dress.rs`) la cambia tutta insieme: ogni versione è tagliata fra i blocchi in modo diverso, e due
+/// diverse accostate lasciano buchi a denti.
 /// E se è abbastanza vicino da avere il tratto.
 fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize, foe: bool) -> (usize, bool) {
     let (n, side) = ((b.grid.dims + mesh::BLOCK - 1) / mesh::BLOCK, mesh::BLOCK as f32 * b.grid.size);
     let k = k as i32;
     let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
-    let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
-    let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
+    let d = if dress::suited(&b.grid).is_some() {
+        let (p, half) = (t.compute_affine().inverse().transform_point3(eye) - b.grid.origin, b.grid.dims.as_vec3() * b.grid.size * 0.5);
+        ((p - half).abs() - half).max(Vec3::ZERO).length() * big
+    } else {
+        let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
+        t.transform_point(b.grid.origin + c * side).distance(eye) - half * big
+    };
     // alberi e case hanno cubetti grossi e forme larghe: reggono prima le versioni leggere
     let broad = (b.grid.size / 0.13).clamp(1.0, 1.6);
     (thin::level(now, b.grid.size, d * zoom / big * broad), d < if foe { style::REACH_FOE } else { style::REACH } + 1.0)
@@ -977,7 +984,9 @@ fn sync(
                 if let Some(b) = by.get(&f.id) {
                     // subito nella versione giusta: nascere pieno per un fotogramma costa più di tutto il resto
                     let t = Transform::from_translation(b.pose.translation).with_rotation(b.pose.rotation);
-                    (p.level, p.inked) = if b.lens.is_none() { near(b, &t, 1.0, f.block, eye, zoom, 0, s.foe) } else { (0, true) };
+                    // vicino alla soglia vale la versione che hanno già gli altri blocchi
+                    let now = s.parts.values().next().filter(|_| dress::suited(&b.grid).is_some()).map_or(0, |p| p.level);
+                    (p.level, p.inked) = if b.lens.is_none() { near(b, &t, 1.0, f.block, eye, zoom, now, s.foe) } else { (0, true) };
                 }
                 p.wear(&mut cmd, small, f.glass, s.root, &mats.3);
                 s.parts.insert(key, p);

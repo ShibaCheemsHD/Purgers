@@ -570,7 +570,7 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
         for (t, from, to) in groups {
             let all = &hold[*from..*to];
             // un triangolo grande si disegna intero finché ci sono tutti i suoi pezzi, ma mai a cavallo di due blocchi: il
-            // vicino può essere rimasto quello di prima, o essere più leggero perché lontano, e si aprirebbe un buco a denti
+            // vicino può essere rimasto quello di prima, e si aprirebbe un buco a denti
             let one = || apart.is_none() || all.iter().all(|h| d.block(g, *h) == d.block(g, all[0]));
             if !r.whole.is_empty() && all.len() > 1 && all.iter().all(|h| d.alive(g, &hurt, *h)) && one() {
                 todo.push((t, hold[*from]));
@@ -670,21 +670,26 @@ mod tests {
     /// Colpo dopo colpo si rifanno solo i blocchi toccati: quello che si vede deve restare come a rifarli tutti.
     #[test]
     fn a_blocchi_non_restano_buchi() {
-        for (kind, hits) in [(Kind::House(2), [vec3(0.5, 4.0, 3.9), vec3(1.5, 6.5, 3.9), vec3(-1.5, 2.0, 3.9)]), (Kind::Beech, [vec3(0.2, 1.0, 0.0), vec3(0.0, 2.6, 0.2), vec3(0.0, 3.5, 0.0)])] {
+        let house = [vec3(0.5, 4.0, 0.0), vec3(1.5, 6.5, 0.0), vec3(-1.5, 2.0, 0.0)];
+        let beech = [vec3(0.2, 1.0, 0.0), vec3(0.0, 2.6, 0.0), vec3(0.0, 3.5, 0.0)];
+        for (kind, hits) in [(Kind::House(2), house), (Kind::Beech, beech)] {
             let mut g = kind.grid(1);
             let who = suited(&g).unwrap();
             let all = vec![true; mesh::blocks(&g).len()];
             let area = |m: &Option<Mesh>| -> f32 {
                 let Some(m) = m else { return 0.0 };
                 let r = Raw::of(m);
-                r.idx.iter().map(|t| {
+                let tri = |t: &[u32; 3]| {
                     let p = t.map(|i| r.pos[i as usize]);
                     (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5
-                }).sum()
+                };
+                r.idx.iter().map(tri).sum()
             };
             // sulla faccia davanti, dovunque sia
-            let front = |g: &Grid, p: Vec3| g.solid().map(|i| g.center(g.cell_of(i))).filter(|c| (c.x - p.x).abs() < 0.2 && (c.y - p.y).abs() < 0.2).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(p);
-            let hits = hits.map(|p| front(&g, p));
+            let hits = hits.map(|p| {
+                let near = g.solid().map(|i| g.center(g.cell_of(i))).filter(|c| (c.x - p.x).abs() < 0.2 && (c.y - p.y).abs() < 0.2);
+                near.max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(p)
+            });
             g.carve(hits[0], 0.3, 30.0);
             let mut shown: Vec<f32> = vec![0.0; all.len()];
             sewn(&g, who, Some(&all)).iter().for_each(|x| shown[x.0] = area(&x.1));
@@ -697,11 +702,6 @@ mod tests {
                 let seen: f32 = shown.iter().sum();
                 println!("BLOCCHI {kind:?}: rifatti {} su {}, superficie {seen:.1} contro {whole:.1}", ask.iter().filter(|a| **a).count(), all.len());
                 assert!((seen - whole).abs() < whole * 0.002, "{kind:?}: {seen} contro {whole}");
-                // da lontano ogni blocco sceglie da sé quanto essere leggero
-                let mix: f32 = sewn(&g, who, Some(&all)).iter().map(|x| if x.0 % 2 == 0 { area(&x.1) } else { area(&x.2[0]) }).sum();
-                let light: f32 = sewn(&g, who, Some(&all)).iter().map(|x| area(&x.2[0])).sum();
-                println!("BLOCCHI misti {mix:.1}, tutti leggeri {light:.1}");
-                assert!((mix - (whole + light) * 0.5).abs() < whole * 0.03, "{kind:?} a blocchi misti: {mix} fra {whole} e {light}");
             }
         }
     }

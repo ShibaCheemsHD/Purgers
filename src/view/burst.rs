@@ -147,6 +147,8 @@ pub struct Cloud {
     epoch: u32,
     /// Fumo e fuoco che hanno un volume.
     pub air: super::volume::Air,
+    /// Le nuvole aggiunte adesso bruciano d'oro, col tratto bruno: solo per i miracoli. Chi lo accende poi lo spegne.
+    pub gold: bool,
 }
 pub fn rgb(hex: u32, k: f32) -> Vec4 {
     let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
