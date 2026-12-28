@@ -226,6 +226,11 @@ fn shown() -> Vec<usize> {
     let own = a.iter().position(|x| x == "--elenco").and_then(|i| a.get(i + 1));
     own.map_or((0..CARDS.len()).collect(), |l| l.split(',').filter_map(|n| n.parse().ok()).collect())
 }
+/// `--conti`: quanti foglietti disegnano gli effetti e quanto costano, a ogni fotogramma.
+pub fn tally() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().any(|a| a == "--conti"))
+}
 /// I fotogrammi da salvare, contati dal clic.
 fn moments(k: u32) -> Vec<u32> {
     use crate::sim::deck::Wonder::*;
@@ -255,6 +260,13 @@ fn stage(k: usize) -> Sim {
     }
     for (x, z) in [(-7.4, 0.4), (-5.0, 0.6), (-2.2, -3.8), (-9.4, -4.4)] {
         s.spawn_flea(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
+    }
+    // `--branco n`: altre pulci tutt'attorno al bersaglio
+    let a: Vec<String> = std::env::args().collect();
+    let more = a.iter().position(|x| x == "--branco").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0);
+    for n in 0..more {
+        let (turn, r) = (n as f32 * 2.4, 1.2 + 0.62 * (n as f32).sqrt());
+        s.spawn_flea(vec3(-6.0 + r * turn.cos(), 0.0, (-2.0 + far + r * turn.sin()).min(7.0)), turn, mode);
     }
     s
 }

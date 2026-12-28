@@ -33,6 +33,22 @@ fn vertex(in: In) -> Out {
     return out;
 }
 
+// Impronta della Mano dall'alto, dita verso -y: le stesse misure di `print` in sim/hand.rs.
+fn digit(p: vec2<f32>, a: vec2<f32>, to: vec2<f32>, r: f32) -> f32 {
+    let t = clamp(dot(p - a, to) / dot(to, to), 0.0, 1.0);
+    return distance(p, a + to * t) - r;
+}
+fn print(p: vec2<f32>) -> f32 {
+    let q = abs(p - vec2<f32>(0.0, 0.05)) - vec2<f32>(2.2, 2.1);
+    var d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - 0.5;
+    d = min(d, digit(p, vec2<f32>(-2.02, -2.1), vec2<f32>(-0.63, -3.65), 0.6));
+    d = min(d, digit(p, vec2<f32>(-0.7, -2.45), vec2<f32>(-0.23, -4.69), 0.68));
+    d = min(d, digit(p, vec2<f32>(0.68, -2.5), vec2<f32>(0.25, -4.99), 0.7));
+    d = min(d, digit(p, vec2<f32>(2.02, -2.25), vec2<f32>(0.73, -4.24), 0.66));
+    d = min(d, digit(p, vec2<f32>(2.35, 1.05), vec2<f32>(2.93, -2.57), 0.76));
+    return d;
+}
+
 fn hash(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(100000));
     var h = (q.x * 374761393u) ^ (q.y * 668265263u);
@@ -562,6 +578,19 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let k = side * smoothstep(0.30, 0.75, ray) * smoothstep(1.0, 0.15, h) * (1.0 - age) * in.color.a * smoothstep(1.5, 5.0, far);
             glow = c * k;
             o = vec4<f32>(0.0, 0.0, 0.0, 0.10 * k);
+        }
+        case 31: { // ombra della Mano che scende: il colore porta verso delle dita, misura e quanto è vicina
+            let w = in.world.xz - vec2<f32>(in.more.x, in.more.y);
+            let k = in.color.a;
+            // da lontano è più larga e sfocata
+            let p = vec2<f32>(-w.x * in.color.y + w.y * in.color.x, -dot(w, in.color.xy)) / (in.color.z * mix(1.45, 1.0, k));
+            let e = print(p) * in.color.z;
+            let blur = mix(1.6, 0.10, k);
+            let a = (1.0 - smoothstep(-blur, blur, e)) * mix(0.34, 0.80, k) * (1.0 - age);
+            // l'orlo si accende quando sta per arrivare
+            let edge = (1.0 - smoothstep(0.05, 0.16 + blur * 0.5, abs(e))) * k * k * (0.75 + 0.25 * sin(globals.time * 26.0));
+            glow = vec3<f32>(3.0, 1.75, 0.55) * edge * (1.0 - age);
+            o = vec4<f32>(vec3<f32>(0.035, 0.022, 0.030) * a, a);
         }
         default: { // vento
             let x = (uv.x + 1.0) * extra * 0.5;

@@ -79,6 +79,8 @@ pub enum Kind {
     Lance,
     /// Luce che scende dal cielo, x va dal basso in alto.
     Shaft,
+    /// L'ombra della Mano sul terreno.
+    Palm,
 }
 
 /// Come sta girato.
@@ -383,6 +385,7 @@ pub fn weave(
     paper: Single<&Mesh3d, With<Paper>>,
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
 ) {
+    let clock = std::time::Instant::now();
     let cloud = &mut *cloud;
     if std::mem::replace(&mut cloud.epoch, view.epoch) != view.epoch {
         cloud.motes.clear();
@@ -454,11 +457,15 @@ pub fn weave(
     quads.extend(cloud.cards.drain(..).map(|c| ((c.at - cam).dot(ahead), Quad(c, -999.0))));
     // dal più lontano al più vicino, che si sovrappongano nel verso giusto
     quads.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    let all = quads.len();
     if quads.len() > MOST {
         quads.drain(..quads.len() - MOST);
     }
     let quads: Vec<Quad> = quads.into_iter().map(|q| q.1).collect();
     _ = meshes.insert(&paper.0, sheet(&quads, cam));
+    if super::prova::tally() {
+        eprintln!("fogli {all} in {:.2} ms, luci {}", clock.elapsed().as_secs_f32() * 1e3, lit.len());
+    }
 }
 
 #[test]

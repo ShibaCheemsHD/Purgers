@@ -950,6 +950,7 @@ pub fn update(
     mut born: Local<HashMap<(u32, usize), f32>>,
     mut epoch: Local<(u32, f32)>,
 ) {
+    let clock = std::time::Instant::now();
     let sim: &Sim = &view.sim;
     let now = sim.time + view.alpha * DT;
     if epoch.0 != view.epoch {
@@ -965,7 +966,11 @@ pub fn update(
             Sign::Parry { a, b, el: e } => Trace::Link(a, b, el(e)),
             _ => continue,
         };
-        brief.push((now, t));
+        // da una folla intera passa molto sangue insieme: ne bastano pochi fili, o non si vede più niente
+        let same = |b: &&(f32, Trace)| std::mem::discriminant(&b.1) == std::mem::discriminant(&t);
+        if brief.iter().filter(same).count() < 12 {
+            brief.push((now, t));
+        }
     }
     brief.retain(|b| now - b.0 < 0.45);
     let cloud = &mut *cloud;
@@ -1026,8 +1031,8 @@ pub fn update(
         let foes = sim.foes();
         let mut tied: Vec<Vec3> = vec![];
         let sick = |k: Plague| foes.iter().filter(|f| sim.miracles.marks.get(&f.id).is_some_and(|m| left(m, k) > 0.0)).count();
-        // tanti malati, pochi corvi per uno: in tutto lo stormo resta quello
-        let many = (70 / sick(Plague::Crows).max(1) as i32).clamp(2, 9);
+        // tanti malati, meno roba per uno: in tutto ciò che si vede resta quello
+        let thin = Plague::ALL.map(|p| (8.0 / sick(p).max(1) as f32).min(1.0));
         born.retain(|k, _| sim.miracles.marks.contains_key(&k.0));
         for f in &foes {
             let Some(m) = sim.miracles.marks.get(&f.id) else { continue };
@@ -1041,13 +1046,13 @@ pub fn update(
             }
             let foot = sim.soil.on(f.at);
             c.mark(m, f.at, foot, f.r, f.id);
-            c.sores(&on, f.at, foot, f.r.max(0.35), f.id, many);
+            c.sores(&on, f.at, foot, f.r.max(0.35), f.id, &thin);
             if m.stigmata > 0.0 {
                 tied.push(f.at + Vec3::Y * f.r * 0.6);
             }
         }
         // le Stigmate legano in catena chi divide le ferite
-        for (k, w) in tied.windows(2).enumerate() {
+        for (k, w) in tied.windows(2).take(26).enumerate() {
             c.thread(w[0], w[1], k as i32);
         }
     }
@@ -1087,5 +1092,8 @@ pub fn update(
         }
         used.push(list[*k]);
         *k += 1;
+    }
+    if super::prova::tally() {
+        eprintln!("miracoli: {} pezzi in {:.2} ms", used.len(), clock.elapsed().as_secs_f32() * 1e3);
     }
 }

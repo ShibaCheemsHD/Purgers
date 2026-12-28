@@ -511,8 +511,8 @@ impl Canvas<'_> {
             }
         }
     }
-    fn eaten(&mut self, at: Vec3, r: f32, id: u32, on: f32) {
-        for n in 0..5 {
+    fn eaten(&mut self, at: Vec3, r: f32, id: u32, on: f32, thin: f32) {
+        for n in 0..(5.0 * thin).ceil() as i32 {
             let a = self.now * (2.0 + 0.6 * n as f32) + n as f32 * 1.26 + id as f32;
             let q = at + dir(a) * r * 0.55 + Vec3::Y * r * (0.25 + 0.75 * (self.now * 1.7 + n as f32 * 2.1).sin());
             self.swarm(q, r * (0.95 + 0.18 * n as f32) * on, h(n + id as i32, 106), 0.0);
@@ -547,10 +547,10 @@ impl Canvas<'_> {
             }
         }
     }
-    fn bound(&mut self, at: Vec3, foot: Vec3, r: f32, id: u32, on: f32) {
+    fn bound(&mut self, at: Vec3, foot: Vec3, r: f32, id: u32, on: f32, thin: f32) {
         let grow = on / 0.40;
         let tall = (at.y - foot.y + r * 0.9).clamp(0.6, 6.0);
-        for n in 0..3 {
+        for n in 0..(3.0 * thin).ceil() as i32 {
             let a0 = n as f32 * TAU / 3.0 + id as f32;
             let p = |j: usize| {
                 let u = j as f32 / 4.0;
@@ -568,7 +568,7 @@ impl Canvas<'_> {
             }
         }
         // la testa gli fuma: attacca chi ha vicino
-        for _ in 0..self.few(4.0) {
+        for _ in 0..self.few(4.0 * thin) {
             let q = at + Vec3::Y * r * 0.7 + self.spot(r * 0.4);
             let v = Vec3::Y * (0.9 + self.r());
             self.puff(q, v, 0.30 + 0.25 * r, 1.1, VENOM);
@@ -578,7 +578,9 @@ impl Canvas<'_> {
     // ------------------------------------------------------------------ Stigmate
 
     /// Un chiodo da carpentiere lungo un braccio, piantato dall'alto.
-    fn nailed(&mut self, at: Vec3, r: f32, id: u32, on: f32) {
+    fn nailed(&mut self, at: Vec3, r: f32, id: u32, on: f32, thin: f32) {
+        // in mezzo a una folla lampeggia solo qualcuno, o è un muro bianco
+        let shown = h(id as i32, 125) < thin * 1.2;
         let tilt = Quat::from_rotation_y(id as f32 * 1.9) * Quat::from_rotation_x(0.20 + 0.25 * h(id as i32, 121));
         let up = tilt * Vec3::Y;
         let big = r.clamp(0.45, 1.6);
@@ -586,7 +588,9 @@ impl Canvas<'_> {
         let tip = at + Vec3::Y * r * 0.10 + up * far * 11.0;
         let long = 1.75 * big;
         let w = 0.085 * big;
-        self.inked(Shape::Cone, Paint::Iron, tip + up * long * 0.3, tilt * Quat::from_rotation_x(PI), vec3(w, long * 0.3, w), 0.014);
+        if thin > 0.5 {
+            self.inked(Shape::Cone, Paint::Iron, tip + up * long * 0.3, tilt * Quat::from_rotation_x(PI), vec3(w, long * 0.3, w), 0.014);
+        }
         self.inked(Shape::Rod, Paint::Iron, tip + up * long * 0.3, tilt, vec3(w, long * 0.72, w), 0.014);
         self.inked(Shape::Rod, Paint::Iron, tip + up * long, tilt, vec3(w * 2.7, 0.12 * big, w * 2.7), 0.016);
         if far > 0.0 {
@@ -594,14 +598,18 @@ impl Canvas<'_> {
         }
         if self.just(on - 0.13) {
             let hit = tip + up * long * 0.45;
-            self.cloud.star(hit, 0.55 + 0.4 * big, 0.08, vec4(5.0, 1.0, 0.6, 1.0));
-            self.cloud.blood(hit, up, 26, 4.5, GORE);
+            if shown {
+                self.cloud.star(hit, 0.45 + 0.3 * big, 0.08, vec4(5.0, 1.0, 0.6, 1.0));
+            }
+            self.cloud.blood(hit, up, 6 + (20.0 * thin) as usize, 4.5, GORE);
         }
         // ancora rovente
         let hot = 1.0 - ease((on - 0.13) / 0.9);
         let pulse = 0.35 + 0.25 * (self.now * 6.0).sin();
-        self.halo_at(tip + up * long * 0.55, 0.5 * big, vec4(3.6, 0.35, 0.22, 1.0) * (hot * 1.4 + pulse * 0.6));
-        if self.few(3.0) > 0 {
+        if shown {
+            self.halo_at(tip + up * long * 0.55, 0.5 * big, vec4(3.6, 0.35, 0.22, 1.0) * (hot * 1.4 + pulse * 0.6));
+        }
+        if self.few(3.0 * thin) > 0 {
             let v = self.cloud.s() * 0.6;
             self.drop(tip + up * long * 0.3, v, 0.03, GORE);
         }
@@ -637,14 +645,17 @@ impl Canvas<'_> {
             self.strip(Kind::Vein, q, z, 0.42, GORE, out, h(n, 133));
         }
     }
-    fn bled(&mut self, at: Vec3, r: f32, id: u32) {
-        for n in 0..2 {
+    fn bled(&mut self, at: Vec3, r: f32, id: u32, thin: f32) {
+        if h(id as i32, 137) > thin * 2.0 {
+            return;
+        }
+        for n in 0..(2.0 * thin).ceil() as i32 {
             // il sangue gli esce e sale, come tirato
             let a = self.now * 1.6 + n as f32 * PI + id as f32;
             let (q, z) = (at + dir(a) * r * 0.8, at + dir(a + 1.7) * r * 0.45 + Vec3::Y * (r + 0.65));
             self.strip(Kind::Vein, q, z, 0.22, GORE * 1.4, 0.0, h(n + id as i32, 134));
         }
-        for _ in 0..self.few(3.5) {
+        for _ in 0..self.few(3.5 * thin) {
             let q = at + self.spot(r) + Vec3::Y * r * 0.4;
             self.puff(q, Vec3::Y * 0.8, 0.40, 0.9, GORE.with_w(0.45));
         }
@@ -683,19 +694,19 @@ impl Canvas<'_> {
             }
         }
     }
-    /// Ciò che un nemico ha addosso; `many` corvi per uno.
-    pub(super) fn sores(&mut self, on: &Since, at: Vec3, foot: Vec3, r: f32, id: u32, many: i32) {
+    /// Ciò che un nemico ha addosso; `thin` dice, per ogni Piaga, quanto diradarla quando i malati sono tanti.
+    pub(super) fn sores(&mut self, on: &Since, at: Vec3, foot: Vec3, r: f32, id: u32, thin: &[f32; 5]) {
         for (k, what) in Plague::ALL.into_iter().enumerate() {
-            let t = on[k];
+            let (t, thin) = (on[k], thin[k]);
             if t < 0.0 {
                 continue;
             }
             match what {
-                Plague::Crows => self.pecked(at, r, id, t, many),
-                Plague::Locusts => self.eaten(at, r, id, ease(t / 0.4)),
-                Plague::Tares => self.bound(at, foot, r, id, t),
-                Plague::Stigmata => self.nailed(at, r, id, t),
-                Plague::Blood => self.bled(at, r, id),
+                Plague::Crows => self.pecked(at, r, id, t, (9.0 * thin).ceil().max(2.0) as i32),
+                Plague::Locusts => self.eaten(at, r, id, ease(t / 0.4), thin),
+                Plague::Tares => self.bound(at, foot, r, id, t, thin),
+                Plague::Stigmata => self.nailed(at, r, id, t, thin),
+                Plague::Blood => self.bled(at, r, id, thin),
             }
         }
     }

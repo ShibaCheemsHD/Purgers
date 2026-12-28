@@ -2,7 +2,8 @@
 //! `sync` come ogni altro corpo; polvere, onde e schegge degli urti stanno in `fx.rs`.
 use super::burst::{Card, Cloud, Kind};
 use super::{Look, View};
-use crate::sim::hand::{HARM, Phase, R};
+use crate::sim::hand::{HARM, Phase, R, S};
+use crate::sim::soil::Soil;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -70,14 +71,16 @@ pub fn show(
             Phase::Call | Phase::Fall => {
                 let k = 1.0 - h.dread();
                 // il foro del palmo illumina chi ci sta sotto
-                strip(&mut c, eye, Kind::Beam, palm, soil, 0.5 + 2.2 * k, gold(0.7 + 0.8 * k, 0.8), 0.75 - 0.6 * k);
-                // il cerchio fermo dice dove non stare, quello che si stringe quanto manca
-                for (r, much) in [(HARM, 2.2), (HARM * (1.0 - 0.85 * k), 1.5 + 2.5 * k)] {
-                    let (x, y) = (Vec3::X * r, Vec3::Z * r);
-                    let at = soil + Vec3::Y * 0.12;
-                    let color = gold(much, 0.9);
-                    c.cards.push(Card { kind: Kind::Ring, at, x, y, color, age: 0.85, heat: 0.0, seed: 0.2 });
+                for (off, r) in [(0.0, 1.5), (-0.9, 0.7), (1.0, 0.8)] {
+                    let (low, high) = (soil + wide * off * 1.6, palm + wide * off * 0.5);
+                    strip(&mut c, eye, Kind::Shaft, low, high, r, gold(0.5 + 0.8 * k, 1.0), 0.6 - 0.5 * k);
                 }
+                // la sua ombra si stringe e si fa nera mentre arriva: dice da sola dove cade e quanto manca
+                shadow(&mut c, &view.sim.soil, soil, h.dir, k);
+                // il cerchio fermo dice dove non stare
+                let (at, color) = (soil + Vec3::Y * 0.12, gold(2.2, 0.9));
+                let (x, y) = (Vec3::X * HARM, Vec3::Z * HARM);
+                c.cards.push(Card { kind: Kind::Ring, at, x, y, color, age: 0.85, heat: 0.0, seed: 0.2 });
                 0.4 + 1.6 * k
             }
             Phase::Press => 1.4,
@@ -111,5 +114,24 @@ pub fn show(
         let back = (eye - palm).with_y(0.0).normalize_or(Vec3::Z);
         *high = Transform::from_translation(palm + Vec3::Y * 34.0 + back * 21.0).looking_at(palm, Vec3::Y);
         sun.intensity = 340.0e6;
+    }
+}
+
+/// L'ombra della Mano, stesa sul terreno a piastrelle perché ne segua le gobbe. `k` va da 0 a 1 mentre cade.
+fn shadow(c: &mut Cloud, soil: &Soil, at: Vec3, dir: Vec3, k: f32) {
+    const HALF: f32 = 1.25;
+    let d = dir.with_y(0.0).normalize_or(Vec3::NEG_Z);
+    let far = 9.6 * S;
+    let n = (far / (2.0 * HALF)).ceil() as i32;
+    for (i, j) in (-n..n).flat_map(|i| (-n..n).map(move |j| (i, j))) {
+        let p = at + vec3((i as f32 + 0.5) * 2.0 * HALF, 0.0, (j as f32 + 0.5) * 2.0 * HALF);
+        if (p - at).with_y(0.0).length() > far + HALF {
+            continue;
+        }
+        let on = |x: f32, z: f32| soil.on(p + vec3(x, 0.0, z));
+        let (x, y) = ((on(HALF, 0.0) - on(-HALF, 0.0)) * 0.5, (on(0.0, HALF) - on(0.0, -HALF)) * 0.5);
+        let q = soil.on(p) + Vec3::Y * 0.09;
+        let color = vec4(d.x, d.z, S, k);
+        c.cards.push(Card { kind: Kind::Palm, at: q, x, y, color, age: 0.0, heat: at.z, seed: at.x });
     }
 }
