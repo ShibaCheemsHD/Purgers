@@ -5265,3 +5265,196 @@ fn vedi_suolo() {
         }
     }
 }
+
+/// L'aquilone: vola, avvisa, aggancia, tira, e ogni pezzo perso lo cambia.
+mod kiting {
+    use super::super::kiting::{AIM, Act, Hit};
+    use super::super::*;
+
+    fn field() -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = vec3(0.0, 0.0, 8.0);
+        w
+    }
+    /// Uno già in caccia, pronto a tirare.
+    fn hunter() -> World {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -12.0), Mode::Fight);
+        w.kites[0].act = Act::Circle;
+        w.kites[0].rest = 0.0;
+        w
+    }
+    fn until(w: &mut World, secs: f32, inp: Input, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            w.step(&[inp]);
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.kites.first().map(|k| (k.act, k.pos, k.t, k.rest, k.lift())));
+        t
+    }
+    fn hit(w: &mut World, bit: Hit, at: Vec3, shot: &Shot) {
+        let mut out = Out::default();
+        let mut rng = Rng::new(3);
+        w.kites[0].damage(bit, at, Vec3::Y, shot, &mut rng, &mut out);
+        w.queue.extend(out.groups);
+    }
+    fn wing(w: &World, k: usize, s: f32) -> Vec3 {
+        w.kites[0].on_wing(k, s)
+    }
+
+    #[test]
+    fn aquilone_sta_in_quota_e_gira() {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
+        until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
+        let (mut low, mut top, mut near) = (f32::MAX, 0.0f32, f32::MAX);
+        for i in 0..1500 {
+            w.kites[0].rest = 5.0;
+            w.step(&[Input::default()]);
+            if i > 200 {
+                let k = &w.kites[0];
+                (low, top) = (low.min(k.pos.y), top.max(k.pos.y));
+                near = near.min((k.pos - w.players[0].pos).with_y(0.0).length());
+            }
+        }
+        println!("AQUILONE quota {low:.1}-{top:.1}, mai più vicino di {near:.1}");
+        assert!(low > 9.0 && top < 17.0 && near > 12.0, "{low} {top} {near}");
+        assert!(w.kites[0].lift() > 0.99 && w.kites[0].broken == [false; 4]);
+    }
+    #[test]
+    fn aquilone_avvisa_poi_aggancia_chi_sta_fermo() {
+        let mut w = hunter();
+        until(&mut w, 3.0, Input::default(), |w| w.kites[0].act == Act::Aim);
+        let t = until(&mut w, 3.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
+        assert!(t > AIM * 0.9, "l'avviso dura: {t}");
+        until(&mut w, 2.0, Input::default(), |w| w.kites[0].act == Act::Hook(0));
+        let from = w.players[0].pos;
+        until(&mut w, 9.0, Input::default(), |w| w.kites[0].act == Act::Wind);
+        let p = &w.players[0];
+        println!("AGGANCIATO trascinato di {:.1} m, vita {:.0}", (p.pos - from).length(), p.hp);
+        assert!((p.pos - from).length() > 2.0 && p.hp > 60.0);
+        until(&mut w, 6.0, Input::default(), |w| w.kites[0].act == Act::Circle);
+        assert!(w.kites[0].rest > 7.0, "poi lascia respirare");
+    }
+    #[test]
+    fn aquilone_si_schiva_cambiando_passo() {
+        let mut w = hunter();
+        until(&mut w, 6.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
+        let mv = bevy::math::Vec2::new(1.0, 0.0);
+        w.step(&[Input { mv, dash: true, ..Input::default() }]);
+        let inp = Input { mv, ..Input::default() };
+        until(&mut w, 2.0, inp, |w| matches!(w.kites[0].act, Act::Stuck | Act::Wind | Act::Hook(_)));
+        assert!(w.kites[0].act != Act::Hook(0) && w.players[0].hp > 99.0, "{:?}", w.kites[0].act);
+    }
+    #[test]
+    fn aquilone_tagliato_il_tendine_ti_lascia() {
+        let mut w = hunter();
+        until(&mut w, 8.0, Input::default(), |w| w.kites[0].act == Act::Hook(0));
+        // si spara verso un punto del tendine
+        let (a, b) = (w.players[0].pos + Vec3::Y * 1.15, w.kites[0].lips());
+        let side = (b - a).cross(Vec3::Y).normalize() * 3.0;
+        let d = (w.kites[0].on_line(0.6) - (a + side)).normalize();
+        let (.., m) = w.raycast(a + side, d, 20.0);
+        let found = w.kites[0].raycast(a + side, d, 20.0);
+        assert!(matches!(found, Some((_, Hit::Line, ..))), "il tendine si prende: {:?} {m}", found.map(|f| f.1));
+        for _ in 0..2 {
+            hit(&mut w, Hit::Line, a.lerp(b, 0.4), &BURST);
+        }
+        assert!(w.kites[0].act == Act::Reel && w.kites[0].grown == 0.0);
+        until(&mut w, 3.0, Input::default(), |w| w.kites[0].act == Act::Circle);
+        for _ in 0..240 {
+            w.kites[0].rest = -1.0;
+            w.step(&[Input::default()]);
+            assert!(!w.kites[0].out(), "senza dente non tira");
+        }
+    }
+    #[test]
+    fn aquilone_bucato_scende_e_con_la_stecca_rotta_cade() {
+        let mut w = hunter();
+        w.kites[0].rest = 99.0;
+        (0..300).for_each(|_| w.step(&[Input::default()]));
+        let mean = |w: &mut World| (0..360).map(|_| { w.kites[0].rest = 9.0; w.step(&[Input::default()]); w.kites[0].pos.y }).sum::<f32>() / 360.0;
+        let was = mean(&mut w);
+        let mut n = 0;
+        while w.kites[0].lift() > 0.80 && n < 80 {
+            let k = n % 4;
+            let at = w.kites[0].on_skin(k, 0.55 + 0.1 * (n / 4 % 4) as f32, (0.15 + 0.31 * (n / 4) as f32).fract());
+            hit(&mut w, Hit::Wing(k), at, &BURST);
+            n += 1;
+        }
+        let k = &w.kites[0];
+        let sails = [0, 1, 2, 3].map(|n| k.sail(n));
+        assert!(k.broken == [false; 4] && k.alive, "{n} colpi, {:?} {sails:?} {}", k.broken, k.pool);
+        (0..240).for_each(|_| w.step(&[Input::default()]));
+        let now = mean(&mut w);
+        println!("PELLE {n} colpi, regge {:.2}, quota {was:.1} -> {now:.1}, vita {:.2}", w.kites[0].lift(), w.kites[0].pool);
+        assert!(now < was - 2.0, "deve scendere: {was} {now}");
+        // la stecca
+        let mut n = 0;
+        while !w.kites[0].broken[0] && n < 30 {
+            let at = wing(&w, 0, 0.35);
+            hit(&mut w, Hit::Wing(0), at, &BURST);
+            n += 1;
+        }
+        println!("STECCA {n} colpi");
+        assert!((2..15).contains(&n));
+        w.step(&[Input::default()]);
+        assert!(w.kites[0].act == Act::Fall);
+        until(&mut w, 6.0, Input::default(), |w| w.kites[0].grounded());
+        let from = (w.kites[0].pos - w.players[0].pos).with_y(0.0).length();
+        (0..480).for_each(|_| w.step(&[Input::default()]));
+        let to = (w.kites[0].pos - w.players[0].pos).with_y(0.0).length();
+        println!("A TERRA da {from:.1} a {to:.1} m, vita di chi gioca {:.0}", w.players[0].hp);
+        assert!(to < from - 3.0 || to < 2.5, "striscia verso chi gioca: {from} {to}");
+    }
+    #[test]
+    fn aquilone_senza_rocchetto_si_butta() {
+        let mut w = hunter();
+        for _ in 0..3 {
+            let at = w.kites[0].pos;
+            hit(&mut w, Hit::Drum, at, &SLUG);
+            w.step(&[Input::default()]);
+        }
+        assert!(w.kites[0].alive);
+        until(&mut w, 8.0, Input::default(), |w| matches!(w.kites[0].act, Act::Swoop(_)));
+        until(&mut w, 40.0, Input::default(), |w| w.players[0].hp < 95.0);
+    }
+    #[test]
+    fn aquilone_muore_intero_e_di_sale_va_in_pezzi() {
+        let mut w = hunter();
+        let mut n = 0;
+        while w.kites.first().is_some_and(|k| k.alive) {
+            let at = w.kites[0].pos;
+            hit(&mut w, Hit::Trunk, at, &BURST);
+            n += 1;
+        }
+        println!("TRONCO {n} colpi");
+        assert!((12..25).contains(&n));
+        (0..300).for_each(|_| w.step(&[Input::default()]));
+        assert!(w.kites.is_empty() && !w.chunks.is_empty());
+        let low = w.chunks.iter().map(|c| c.body.pose.translation.y).fold(f32::MAX, f32::min);
+        assert!(low > -1.0 && low < 1.5, "il corpo è a terra: {low}");
+        let mut w = hunter();
+        w.kites[0].petrify(6.0, &mut Out::default());
+        until(&mut w, 5.0, Input::default(), |w| w.kites.is_empty());
+    }
+    #[test]
+    fn aquilone_non_pesa() {
+        let mut w = hunter();
+        (0..60).for_each(|_| w.step(&[Input::default()]));
+        let time = |w: &mut World| {
+            let t = std::time::Instant::now();
+            (0..400).for_each(|_| w.step(&[Input::default()]));
+            t.elapsed().as_secs_f32() / 400.0 * 1000.0
+        };
+        let with = time(&mut w);
+        w.kites.clear();
+        let without = time(&mut w);
+        println!("PASSO con {with:.3} ms, senza {without:.3} ms");
+        assert!(with - without < 1.0);
+    }
+}

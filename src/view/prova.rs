@@ -617,8 +617,8 @@ pub fn plugin(app: &mut App) {
                     if a_aquilone() {
                         const BACK: f32 = std::f32::consts::PI;
                         let floor = v.sim.soil.on(FOE + vec3(12.0, 0.0, 4.6));
-                        v.sim.spawn_kite(FOE + vec3(0.0, 5.4, 0.0), BACK + 0.35, vec3(0.34, 0.0, 0.12), None);
-                        v.sim.spawn_kite(FOE + vec3(16.5, 6.6, -3.0), BACK + 0.55, vec3(0.30, 0.0, -0.16), Some(floor));
+                        v.sim.show_kite(FOE + vec3(0.0, 5.4, 0.0), BACK + 0.35, vec3(0.34, 0.0, 0.12), None);
+                        v.sim.show_kite(FOE + vec3(16.5, 6.6, -3.0), BACK + 0.55, vec3(0.30, 0.0, -0.16), Some(floor));
                         v.sim.spawn_flayed(FOE + vec3(16.0, 0.0, 1.5), BACK - 0.4, Mode::Dummy);
                         v.sim.spawn_flayed(FOE + vec3(3.0, 0.0, -1.0), BACK + 0.4, Mode::Dummy);
                         let at = v.sim.soil.on(FOE + vec3(11.2, 0.0, 4.2));
@@ -1151,13 +1151,16 @@ fn relics() -> Vec<(super::relic::Relic, Transform)> {
     all
 }
 /// Con `--aquilone`: uno in quota visto da sotto, da sopra e da vicino; un altro con l'arpione piantato; poi da lontano.
-const KITES: [(Vec3, Vec3, f32); 6] = [
+const KITES: [(Vec3, Vec3, f32); 8] = [
     (vec3(-4.2, 1.7, 8.0), vec3(0.0, 4.6, 0.0), 0.85),
     (vec3(1.6, 1.7, 3.0), vec3(0.0, 5.3, -0.2), 1.00),
     (vec3(3.4, 10.4, -4.4), vec3(0.0, 5.3, -0.4), 0.85),
     (vec3(-1.9, 4.6, 3.0), vec3(0.0, 5.1, 0.2), 0.75),
     (vec3(9.2, 1.0, 9.4), vec3(13.6, 3.7, 0.0), 0.95),
     (vec3(10.0, 2.2, 48.0), vec3(8.0, 5.0, 0.0), 0.50),
+    // la cucitura in mezzo, da sotto e da sopra
+    (vec3(-0.9, 4.0, 2.4), vec3(0.4, 5.6, 1.0), 0.85),
+    (vec3(-0.6, 7.6, 2.6), vec3(0.3, 5.7, 0.7), 0.85),
 ];
 fn a_aquilone() -> bool {
     std::env::args().any(|a| a == "--aquilone")

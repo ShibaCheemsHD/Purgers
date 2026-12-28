@@ -24,6 +24,7 @@ pub mod hand;
 pub mod hoarder;
 pub mod organ;
 pub mod kite;
+pub mod kiting;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -589,6 +590,7 @@ pub enum Target {
     /// Uno scorticato cresciuto con Golia.
     Flea(usize, flea::Bit),
     Otre(usize),
+    Kite(usize, kiting::Hit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
     /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
@@ -648,7 +650,8 @@ pub struct World {
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub otri: Vec<otre::Otre>,
-    pub kites: Vec<kite::Kite>,
+    /// Aquiloni, solo i vivi.
+    pub kites: Vec<kiting::Kite>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
     pub due: Vec<(Vec3, bool, mind::Mind)>,
     /// Quando si chiude l'ultima orda partita da un nido.
@@ -1073,7 +1076,7 @@ impl World {
 
     /// Quanti nemici ci sono adesso.
     pub fn foes_alive(&self) -> usize {
-        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len()
+        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len() + self.kites.len()
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
@@ -1115,7 +1118,7 @@ impl World {
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
         self.run_otri(&mut out);
-        self.run_kites();
+        self.run_kites(&mut out);
         self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_gloom(&mut out);
@@ -1662,6 +1665,11 @@ impl World {
                 best = (t, Target::Otre(i), n, m);
             }
         }
+        for (i, k) in self.kites.iter().enumerate() {
+            if let Some((t, b, n, m)) = k.raycast(o, d, best.0) {
+                best = (t, Target::Kite(i, b), n, m);
+            }
+        }
         for (i, h) in self.hoard.iter().enumerate() {
             if let Some((t, b, n, m)) = h.raycast(o, d, best.0) {
                 best = (t, Target::Hoarder(i, b), n, m);
@@ -1765,6 +1773,7 @@ impl World {
                     Target::Flayed(..)
                         | Target::Flea(..)
                         | Target::Otre(_)
+                        | Target::Kite(..)
                         | Target::Hoarder(..)
                         | Target::Portal(_)
                         | Target::Throat(..)
@@ -1794,7 +1803,12 @@ impl World {
         if shot.heat == 0.0 && target != Target::Nothing {
             let foe = matches!(
                 target,
-                Target::Flayed(..) | Target::Flea(..) | Target::Otre(_) | Target::Hoarder(..) | Target::Portal(_)
+                Target::Flayed(..)
+                    | Target::Flea(..)
+                    | Target::Otre(_)
+                    | Target::Kite(..)
+                    | Target::Hoarder(..)
+                    | Target::Portal(_)
             );
             // a terra lo sporco si sente e schizza come sporco
             let m = if target == Target::Ground && self.dirt(at) > 0.0 { voxel::mat::FILTH } else { m };
@@ -1808,6 +1822,10 @@ impl World {
             Target::Otre(i) => {
                 self.touch(self.otri[i].id);
                 self.otri[i].damage(dir, shot, &mut self.rng, out);
+            }
+            Target::Kite(i, b) => {
+                self.touch(self.kites[i].id);
+                self.kites[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 self.touch(self.fleas[i].id);

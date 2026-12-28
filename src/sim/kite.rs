@@ -1,34 +1,42 @@
-//! L'aquilone: una pelle tesa su stecche d'osso, legate a croce attorno a una spina. Sotto la pancia porta un rocchetto
-//! del proprio tendine, con in cima un arpione. Per ora è solo il modello, fermo a mezz'aria: si vede nel campione
-//! (`--prova campione --aquilone`) e nessuna partita lo fa comparire.
+//! La forma dell'aquilone; come si muove sta in `kiting`.
+//!
+//! È una pelle tesa su stecche d'osso. Le stecche girano in due coppe ai lati della spina: i muscoli sopra le alzano,
+//! quelli sotto le abbassano. L'arpione è un suo dente: sta in una guaina di muscolo sotto la gabbia, che si stringe e lo
+//! sputa, e la guaina è anche la bocca. Dietro il dente c'è un tendine, avvolto su un rocchetto d'osso fra due braccia;
+//! un artiglio per lato fa girare il rocchetto un dente alla volta, e per questo tira a strattoni. Le briglie portano il
+//! peso di chi è agganciato dalle braccia alle stecche, come in un aquilone vero.
 use super::carnal::{flesh, over, veins};
 use super::flayed::strands;
-use super::gait::drift;
 use super::model::{add, both, cap, ell, horn};
 use super::skinned::{Shape, h, muscle, rough, worn};
 use super::voxel::{Grid, mat};
-use super::{Body, Mode, World};
-use bevy::math::{Quat, Vec3, vec2, vec3};
-use rapier3d::prelude::Pose;
+use bevy::math::{Vec3, vec2, vec3};
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
 const VOX: f32 = 0.05;
 /// Dove si incrociano le stecche.
-const KNOT: Vec3 = Vec3::new(0.13, 0.06, -0.15);
+pub(super) const KNOT: Vec3 = Vec3::new(0.13, 0.06, -0.15);
 /// Il perno del rocchetto.
-const REEL: Vec3 = Vec3::new(0.0, -0.50, -0.30);
-/// Pezzi della coda, e quanto è lungo uno.
-const TAIL: usize = 9;
-const LINK: f32 = 0.34;
+pub(super) const REEL: Vec3 = Vec3::new(0.0, -0.50, -0.30);
+/// La guaina dell'arpione: dal fondo alla bocca.
+const PIT: Vec3 = Vec3::new(0.0, -0.19, -0.28);
+pub(super) const LIPS: Vec3 = Vec3::new(0.0, -0.31, -1.00);
+/// L'occhio d'osso in cui gira il perno: ci si annodano le briglie.
+pub(super) const EYE: f32 = 0.29;
+/// Raggio del tendine avvolto, e denti sul bordo del rocchetto.
+pub(super) const DRUM: f32 = 0.185;
+pub(super) const TEETH: f32 = 14.0;
+/// Quanto è lungo un nodo della coda.
+pub(super) const LINK: f32 = 0.34;
 /// Un tratto del tendine lanciato.
-const CORD: f32 = 0.60;
+pub(super) const CORD: f32 = 0.60;
 
 /// Una stecca: verso dove va (angolo da x a z), quanto è lunga, quanto si inarca.
 #[derive(Clone, Copy)]
-struct Stick {
-    way: f32,
-    long: f32,
+pub(super) struct Stick {
+    pub way: f32,
+    pub long: f32,
     arch: f32,
 }
 const fn stick(way: f32, long: f32, arch: f32) -> Stick {
@@ -37,15 +45,18 @@ const fn stick(way: f32, long: f32, arch: f32) -> Stick {
 /// L'albero verso la prua, la diagonale davanti, la traversa, la diagonale dietro, e la spina verso la coda.
 const PROW: Stick = stick(-1.80, 2.00, 0.03);
 const SLANT: Stick = stick(-0.74, 1.90, 0.28);
-const SPAR: Stick = stick(-0.03, 3.05, 0.60);
-const HIND: Stick = stick(0.80, 2.45, 0.42);
+pub(super) const SPAR: Stick = stick(-0.03, 3.05, 0.60);
+pub(super) const HIND: Stick = stick(0.80, 2.45, 0.42);
 const STERN: Stick = stick(1.72, 1.75, 0.06);
 /// Fin dove arriva la pelle su ognuna: un rombo, un po' più largo dietro.
 const REACH: [f32; 5] = [1.86, 1.64, 2.78, 2.16, 1.52];
 
+/// Dove le briglie si annodano alla traversa e alla diagonale dietro.
+pub(super) const BRIDLE_AT: (f32, f32) = (0.58, 0.62);
+
 impl Stick {
     /// Il punto a `s` della sua lunghezza, contato dal nodo.
-    fn at(self, s: f32) -> Vec3 {
+    pub fn at(self, s: f32) -> Vec3 {
         vec3(self.way.cos() * self.long * s, 2.0 * s * (1.0 - s) * self.arch, self.way.sin() * self.long * s)
     }
     fn bone(self, p: Vec3, r: f32) -> f32 {
@@ -55,8 +66,8 @@ impl Stick {
 }
 
 /// La pelle fra due stecche: si gonfia in mezzo, fa le grinze dove tira, e l'orlo è un festone strappato.
-/// `reach` = fin dove arriva lungo le due stecche.
-fn hide(p: Vec3, a: Stick, b: Stick, reach: (f32, f32), thick: f32, seed: u32) -> Shape {
+/// `reach` = fin dove arriva lungo le due stecche; `tuck` = di quanto passa sotto la prima.
+fn hide(p: Vec3, a: Stick, b: Stick, reach: (f32, f32), tuck: f32, thick: f32, seed: u32) -> Shape {
     let far = vec2(p.x, p.z).length();
     let way = p.z.atan2(p.x);
     let t = (way - a.way) / (b.way - a.way);
@@ -64,14 +75,15 @@ fn hide(p: Vec3, a: Stick, b: Stick, reach: (f32, f32), thick: f32, seed: u32) -
     // dritto da una punta all'altra, come un orlo cucito e non come un'ala
     let (u, v) = (k * (b.way - a.way), (1.0 - k) * (b.way - a.way));
     let edge = reach.0 * reach.1 * (u + v).sin() / (reach.0 * u.sin() + reach.1 * v.sin());
-    let bow = (k * PI).sin();
+    // sul bordo il seno viene appena negativo, e la radice qui sotto non lo perdona
+    let bow = (k * PI).sin().max(0.0);
     let torn = 0.10 * rough(vec3(way * 9.0, 0.0, 0.0), seed)
         + 0.16 * (rough(vec3(way * 23.0, 3.0, 0.0), seed) - 0.12).max(0.0);
     let edge = edge * (1.0 - 0.10 * bow - torn * bow.sqrt());
     let long = a.long + (b.long - a.long) * k;
     let s = (far / long).min(1.0);
     let high = 2.0 * s * (1.0 - s) * (a.arch + (b.arch - a.arch) * k) + 0.20 * bow * s;
-    let side = (a.way - way).max(way - b.way) * far;
+    let side = ((a.way - way) * far - tuck).max((way - b.way) * far);
     let slab = (p.y - high).abs() * 0.88;
     if slab > 0.12 || side > 0.12 || far > edge + 0.12 {
         return (mat::AIR, (slab - thick).max(side).max(far - edge).max(0.02));
@@ -113,10 +125,12 @@ fn lash(o: Shape, p: Vec3, k: Stick, r: f32, from: f32, to: f32) -> Shape {
 /// La vela davanti, a destra: dalla prua alla traversa, con una diagonale in mezzo.
 fn front(p: Vec3, fat: bool) -> Shape {
     let thick = if fat { 0.042 } else { 0.016 };
-    let o = hide(p, PROW, SLANT, (REACH[0], REACH[1]), thick, 21);
-    let mut o = over(o, hide(p, SLANT, SPAR, (REACH[1], REACH[2]), thick, 27));
+    let o = hide(p, PROW, SLANT, (REACH[0], REACH[1]), 0.0, thick, 21);
+    let mut o = over(o, hide(p, SLANT, SPAR, (REACH[1], REACH[2]), 0.0, thick, 27));
     o = add(o, mat::BONE, SPAR.bone(p, 0.082));
+    o = add(o, mat::BONE, ell(p, SPAR.at(BRIDLE_AT.0), Vec3::splat(0.078)) + worn(p));
     o = add(o, mat::BONE, SLANT.bone(p, 0.050));
+    o = add(o, mat::BONE, p.length() - 0.092 + worn(p));
     o = lash(o, p, SPAR, 0.082, 0.38, 0.90);
     o = lash(o, p, SLANT, 0.050, 0.30, 0.86);
     // i muscoli che tirano le stecche: corti, gonfi alla radice, tendine fin quasi a metà
@@ -137,9 +151,11 @@ fn front(p: Vec3, fat: bool) -> Shape {
 /// La vela dietro, a destra: dalla traversa alla spina.
 fn rear(p: Vec3, fat: bool) -> Shape {
     let thick = if fat { 0.042 } else { 0.016 };
-    let o = hide(p, SPAR, HIND, (REACH[2], REACH[3]), thick, 33);
-    let mut o = over(o, hide(p, HIND, STERN, (REACH[3], REACH[4]), thick, 47));
+    let o = hide(p, SPAR, HIND, (REACH[2], REACH[3]), 0.13, thick, 33);
+    let mut o = over(o, hide(p, HIND, STERN, (REACH[3], REACH[4]), 0.0, thick, 47));
     o = add(o, mat::BONE, HIND.bone(p, 0.062));
+    // dove si annoda la briglia l'osso fa un nodo
+    o = add(o, mat::BONE, ell(p, HIND.at(BRIDLE_AT.1), Vec3::splat(0.066)) + worn(p));
     o = lash(o, p, HIND, 0.062, 0.34, 0.86);
     let list = [
         muscle(vec3(-0.02, 0.06, 0.03), HIND.at(0.38) + Vec3::Y * 0.045, Vec3::Y, 0.088, 1.3, 5.0),
@@ -173,20 +189,58 @@ fn trunk(p: Vec3) -> Shape {
         muscle(vec3(0.050, -0.120, 0.05), vec3(0.040, 0.030, 0.98), -Y, 0.070, 1.3, 5.0),
         muscle(vec3(0.080, 0.120, -0.50), vec3(0.030, 0.060, -1.02), Y, 0.070, 1.3, 5.0),
         muscle(vec3(0.080, -0.120, -0.55), vec3(0.030, 0.000, -1.00), -Y, 0.062, 1.3, 5.0),
-        // le due braccia che reggono il rocchetto
-        muscle(vec3(0.120, -0.150, -0.42), vec3(0.235, REEL.y + 0.02, REEL.z), X, 0.066, 1.2, 5.0),
-        muscle(vec3(0.120, -0.150, -0.12), vec3(0.235, REEL.y + 0.02, REEL.z), X, 0.062, 1.2, 5.0),
+        // la carne delle braccia che reggono il rocchetto
+        muscle(vec3(0.130, -0.110, -0.52), vec3(0.262, REEL.y + 0.09, REEL.z - 0.03), X, 0.062, 1.5, 5.0),
+        muscle(vec3(0.130, -0.110, 0.02), vec3(0.262, REEL.y + 0.09, REEL.z + 0.03), X, 0.058, 1.5, 5.0),
+        // e quella che tira l'artiglio
+        muscle(vec3(0.110, -0.090, 0.16), vec3(0.200, -0.300, 0.02), X, 0.044, 1.4, 5.0),
     ];
     o = over(o, flesh(q, 1.0, &list));
-    // il perno è un osso, col tendine avvolto attorno a croce
+    // braccia d'osso: due per lato, si chiudono nell'occhio dove gira il perno
+    let eye = vec3(EYE, REEL.y, REEL.z);
+    for (z, bow) in [(-0.50, -0.10), (0.02, 0.08)] {
+        let from = vec3(0.140, -0.100, z);
+        o = add(o, mat::BONE, horn(q, eye, eye.lerp(from, 0.5) + vec3(0.05, 0.0, bow), from, 0.046) + worn(p));
+    }
     let r = vec2(p.y - REEL.y, p.z - REEL.z).length();
-    let axle = cap(q, REEL, REEL + X * 0.30, 0.040, 0.034).min((q - REEL - X * 0.315).length() - 0.058) + worn(p);
-    o = add(o, mat::BONE, axle);
-    let a = (p.y - REEL.y).atan2(p.z - REEL.z);
-    let wide = (q.x / 0.185).min(1.2);
-    let body = r - 0.185 * (1.0 - 0.30 * wide * wide);
-    let wound = ((p.x * 120.0 + a * 1.3).sin().abs()).max((p.x * 95.0 - a * 2.0 + 0.7).sin().abs() * 0.9);
-    o = add(o, mat::SINEW, both(body - 0.012 * wound, q.x - 0.185));
+    let ring = vec2(r - 0.066, (q.x - EYE) * 0.9).length() - 0.030;
+    o = add(o, mat::BONE, ring + worn(p));
+    // l'artiglio che spinge i denti del rocchetto
+    let claw = vec3(0.205, REEL.y + 0.13, REEL.z + 0.20);
+    o = add(o, mat::BONE, horn(q, vec3(0.205, -0.27, 0.04), vec3(0.215, -0.33, -0.02), claw, 0.034) + worn(p));
+    // la guaina: un tubo di anelli di muscolo, coi denti attorno alla bocca
+    let way = (LIPS - PIT).normalize();
+    let run = (p - PIT).dot(way);
+    let long = LIPS.distance(PIT);
+    let far = (p - PIT - way * run).length();
+    let open = 0.105 + 0.040 * ((run / long - 0.72) / 0.28).clamp(0.0, 1.0).powi(2);
+    let ringed = 0.011 * (run * 62.0 + 0.8 * rough(p * 7.0, 61)).sin();
+    let tube = both(far - open - ringed, (run - long).max(-run - 0.06));
+    if tube < o.1.max(0.02) {
+        let throat = 0.066 - far;
+        let d = both(tube, if run > 0.12 { throat } else { -1.0 });
+        o = add(o, if throat > -0.014 { mat::MAW } else { mat::MUSCLE_Z }, d);
+    }
+    for k in 0..9 {
+        let a = k as f32 * std::f32::consts::TAU / 9.0 + 0.2 * h(k, 71);
+        let out = Vec3::X * a.cos() + way.cross(Vec3::X) * a.sin();
+        let root = LIPS + out * 0.118 - way * 0.03;
+        let tip = LIPS + out * 0.070 + way * (0.11 + 0.05 * h(k, 73));
+        o = add(o, mat::BONE, horn(p, root, root + way * 0.06 + out * 0.012, tip, 0.020) + worn(p) * 0.5);
+    }
+    // la coppa in cui gira la testa delle stecche
+    let cup = (q - KNOT).length();
+    o = add(o, mat::BONE, both((cup - 0.112).abs() - 0.020, q.x - KNOT.x - 0.015) + worn(p));
+    // la pelle è cucita alla spina: una piega in mezzo, davanti e dietro, senza fessure
+    for (a, b, wide, y0, y1) in [(-1.96, -0.50, 0.24, 0.068, 0.088), (0.55, 1.42, 0.20, 0.03, 0.10)] {
+        let t = ((p.z - a) / (b - a)).clamp(0.0, 1.0);
+        let y = y0 + (y1 - y0) * t + 0.10 * q.x * q.x - 0.004 * strands(p.x * 26.0, p.z, 2.0);
+        let side = wide * (0.55 + 0.45 * (t * PI).sin()) + 0.02 * rough(p * 8.0, 67);
+        o = over(o, {
+            let d = both((p.y - y).abs() - 0.030, (q.x - side).max((a - p.z).max(p.z - b)));
+            (if d < 0.0 { mat::FLESH } else { mat::AIR }, d)
+        });
+    }
     let tail = cap(p, vec3(0.0, 0.07, 0.85), vec3(0.0, 0.01, 1.40), 0.075, 0.050);
     o = add(o, mat::MUSCLE_Z, tail - 0.010 * strands(p.y.atan2(p.x), p.z, 5.0));
     // vertebre, coi processi piegati all'indietro
@@ -211,6 +265,23 @@ fn trunk(p: Vec3) -> Shape {
         o = add(o, mat::SINEW, tie);
     }
     if o.1 >= 0.0 { (mat::AIR, o.1) } else { o }
+}
+
+/// Il rocchetto: un osso con due bordi dentati, e il tendine avvolto attorno a croce. Gira attorno a x.
+fn drum(p: Vec3) -> Shape {
+    let q = vec3(p.x.abs(), p.y, p.z);
+    let r = vec2(p.y, p.z).length();
+    let a = p.y.atan2(p.z);
+    let axle = cap(q, Vec3::ZERO, Vec3::X * 0.32, 0.040, 0.036).min((q - Vec3::X * 0.335).length() - 0.056) + worn(p);
+    let mut o = (if axle < 0.0 { mat::BONE } else { mat::AIR }, axle);
+    let wide = (q.x / 0.165).min(1.2);
+    let body = r - DRUM * (1.0 - 0.22 * wide * wide);
+    let wound = ((p.x * 120.0 + a * 1.3).sin().abs()).max((p.x * 95.0 - a * 2.0 + 0.7).sin().abs() * 0.9);
+    o = add(o, mat::SINEW, both(body - 0.012 * wound, q.x - 0.165));
+    // denti piegati da una parte sola: l'artiglio li spinge, e il tendine non può scappare indietro
+    let saw = (a / std::f32::consts::TAU * TEETH).rem_euclid(1.0);
+    let rim = both(r - 0.175 - 0.055 * saw, (q.x - 0.190).abs() - 0.026);
+    add(o, mat::BONE, rim + worn(p))
 }
 
 /// L'arpione, con la punta verso -z e il tendine annodato in coda.
@@ -248,8 +319,8 @@ fn link(p: Vec3, fat: bool) -> Shape {
     add(o, mat::FLESH, both(slab, cap(q, vec3(0.02, -0.06, 0.0), vec3(0.17, -0.09, 0.0), 0.05, 0.04)))
 }
 
-/// Tronco, ali (davanti e dietro, destra e sinistra), arpione, nodo della coda, tendine.
-const PARTS: usize = 8;
+/// Tronco, ali (davanti e dietro, destra e sinistra), arpione, nodo della coda, tendine, rocchetto.
+const PARTS: usize = 9;
 pub(super) fn shapes() -> &'static [Grid; PARTS] {
     static MODEL: OnceLock<[Grid; PARTS]> = OnceLock::new();
     MODEL.get_or_init(|| {
@@ -289,124 +360,7 @@ pub(super) fn shapes() -> &'static [Grid; PARTS] {
             plain(vec3(-0.24, -0.16, -0.80), vec3(0.24, 0.16, 0.38), &harpoon),
             slim(vec3(-0.34, -0.42, -0.12), vec3(0.34, 0.10, 0.12), &link),
             rope(CORD, 0.024),
+            plain(vec3(-0.44, -0.27, -0.27), vec3(0.44, 0.27, 0.27), &drum),
         ]
     })
-}
-/// Dove le briglie si attaccano alle stecche, contate dal nodo.
-const TIES: [(Stick, f32); 2] = [(SPAR, 0.58), (HIND, 0.62)];
-/// Tratti di corda in ogni briglia, e dove cominciano la coda e il tendine lanciato.
-const BRIDLE: usize = 4;
-const TAIL_AT: usize = 6 + 4 * BRIDLE;
-const LINE_AT: usize = TAIL_AT + TAIL;
-
-pub struct Kite {
-    pub id: u32,
-    /// Tronco, quattro ali, arpione, quattro briglie, coda, e il tendine teso se l'arpione è fuori.
-    pub parts: Vec<Body>,
-    pub pos: Vec3,
-    pub yaw: f32,
-    pub tilt: Vec3,
-    pub t: f32,
-    /// Dove si è piantato l'arpione.
-    pub hook: Option<Vec3>,
-    pub mode: Mode,
-}
-impl Kite {
-    fn new(pos: Vec3, yaw: f32, tilt: Vec3, hook: Option<Vec3>, ids: &mut u32) -> Kite {
-        let far = hook.map_or(0.0, |h| h.distance(pos) + 2.0);
-        let mut list = vec![0, 1, 2, 3, 4, 5];
-        list.extend([7; 4 * BRIDLE]);
-        list.extend([6; TAIL]);
-        list.extend(vec![7; (far / CORD) as usize]);
-        let parts: Vec<Body> = list
-            .into_iter()
-            .map(|k| {
-                *ids += 1;
-                Body::new(*ids, shapes()[k].clone(), Pose::identity())
-            })
-            .collect();
-        let mut k = Kite { id: parts[0].id, parts, pos, yaw, tilt, t: pos.x * 3.7, hook, mode: Mode::Dummy };
-        k.place();
-        k.parts.iter_mut().for_each(|b| b.prev = b.pose);
-        k
-    }
-    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        self.parts.iter()
-    }
-    fn place(&mut self) {
-        let t = self.t;
-        let sway = vec3(drift(t * 0.5, 1.0), drift(t * 0.4, 5.0), drift(t * 0.6, 9.0)) * 0.10;
-        let q = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_z(self.tilt.z + sway.x)
-            * Quat::from_rotation_x(self.tilt.x + sway.z);
-        let root = Pose::from_parts(self.pos + Vec3::Y * sway.y * 2.0, q);
-        self.parts[0].pose = root;
-        // la vela pompa piano, e la parte di dietro segue in ritardo
-        let mut hinge = [Pose::identity(); 4];
-        for k in 0..4 {
-            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let late = if k < 2 { 0.0 } else { 0.7 };
-            let lift = 0.10 + 0.11 * (t * 1.7 - late).sin();
-            hinge[k] = root * Pose::from_parts(KNOT * vec3(side, 1.0, 1.0), Quat::from_rotation_z(lift * side));
-            self.parts[1 + k].pose = hinge[k];
-        }
-        let line = |a: Vec3, b: Vec3| {
-            Pose::from_parts(a, Quat::from_rotation_arc(Vec3::NEG_Y, (b - a).normalize_or(Vec3::NEG_Y)))
-        };
-        for k in 0..4 {
-            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let (stick, s) = TIES[k / 2];
-            let to = hinge[k].transform_point(stick.at(s) * vec3(side, 1.0, 1.0));
-            let from = root.transform_point(REEL + Vec3::X * 0.31 * side);
-            for i in 0..BRIDLE {
-                let s = i as f32 / (BRIDLE - 1) as f32 * (1.0 - CORD / from.distance(to)).max(0.0);
-                self.parts[6 + k * BRIDLE + i].pose = line(from.lerp(to, s), to);
-            }
-        }
-        // la coda resta indietro e serpeggia
-        let (mut at, back) = (root.transform_point(vec3(0.0, 0.02, 1.34)), q * Vec3::Z);
-        let side = q * Vec3::X;
-        for k in 0..TAIL {
-            let s = k as f32 / TAIL as f32;
-            let way =
-                back + Vec3::NEG_Y * (0.25 + 0.75 * s) + side * 0.55 * (t * 2.2 - k as f32 * 0.75).sin() * (0.3 + s);
-            let way = way.normalize();
-            self.parts[TAIL_AT + k].pose =
-                Pose::from_parts(at, Quat::from_rotation_arc(Vec3::NEG_Y, way) * Quat::from_rotation_y(0.5 * k as f32));
-            at += way * LINK;
-        }
-        let from = root.transform_point(REEL + vec3(0.0, -0.19, 0.0));
-        match self.hook {
-            None => {
-                self.parts[5].pose =
-                    root * Pose::from_parts(REEL + vec3(0.0, -0.235, -0.14), Quat::from_rotation_x(-0.10))
-            }
-            Some(h) => {
-                let way = (h - from).normalize();
-                self.parts[5].pose = Pose::from_parts(h - way * 0.45, Quat::from_rotation_arc(Vec3::NEG_Z, way));
-                let end = h - way * 0.75;
-                let far = end.distance(from);
-                let n = self.parts.len() - LINE_AT;
-                let used = (far / CORD).ceil().max(1.0);
-                for k in 0..n {
-                    let s = (k as f32 / used).min(1.0 - CORD / far);
-                    self.parts[LINE_AT + k].pose = line(from.lerp(end, s), end);
-                }
-            }
-        }
-    }
-}
-impl World {
-    /// Uno fermo a mezz'aria, per guardarlo.
-    pub fn spawn_kite(&mut self, at: Vec3, yaw: f32, tilt: Vec3, hook: Option<Vec3>) {
-        let k = Kite::new(at, yaw, tilt, hook, &mut self.ids);
-        self.kites.push(k);
-    }
-    pub(super) fn run_kites(&mut self) {
-        for k in &mut self.kites {
-            k.parts.iter_mut().for_each(|b| b.prev = b.pose);
-            k.t += super::DT;
-            k.place();
-        }
-    }
 }

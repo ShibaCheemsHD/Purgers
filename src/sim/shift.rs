@@ -303,7 +303,7 @@ impl Zone {
             if (50.0..260.0).contains(&from.distance(to)) && at.distance(self.land) > MEET + 20.0 {
                 let many = SIZES[(all.len() % 5).min(4) / 2];
                 // uno ogni tre
-                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2 });
+                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2, kite: all.len() % 3 == 1 });
             }
             if all.len() == BANDS {
                 break;
@@ -347,6 +347,8 @@ pub struct Band {
     pub many: (usize, usize),
     /// Se sopra ci galleggia un otre.
     pub otre: bool,
+    /// Se ci vola sopra un aquilone.
+    pub kite: bool,
 }
 pub struct Shift {
     pub zone: Zone,
@@ -656,6 +658,10 @@ impl World {
                 self.gather_at(at, b.many.0, b.many.1, Mind::patrol(from, to));
                 if b.otre {
                     self.spawn_otre(at, Mode::Fight);
+                }
+                // uno alla volta: due che tirano da parti opposte non si potrebbero schivare
+                if b.kite && self.kites.is_empty() {
+                    self.spawn_kite(at, Mode::Fight);
                 }
             }
         }
