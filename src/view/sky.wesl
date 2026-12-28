@@ -637,10 +637,10 @@ fn mountain(p: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tint: vec4<f32>, d: 
     c = c * (sky.beam.rgb * sun * mix(2.0, 0.9, sky.middle.w) + fill) + glow;
     // l'aria: cresce con la distanza, verso il sole si accende, e in basso fra una catena e l'altra resta la nebbia
     let toward = max(dot(normalize(d.xz), normalize(sky.sun.xz + vec2<f32>(0.0001, 0.0))), 0.0);
-    let reach = mix(12000.0, 1700.0, thick);
-    let foot = exp(-max(p.y + 6.0, 0.0) / mix(19.0, 60.0, thick)) * smoothstep(100.0, 700.0, far);
-    let vale = 0.42 * exp(-max(p.y - 20.0, 0.0) / 60.0) * smoothstep(1300.0, 2600.0, far) * (0.5 + noise(p.xz / 420.0 + globals.time * 0.01));
-    let veil = 1.0 - exp(-far / reach * (1.0 + 0.6 * toward)) * (1.0 - 0.92 * foot) * (1.0 - clamp(vale, 0.0, 0.8));
+    let reach = mix(14000.0, 5200.0, thick);
+    let foot = 0.50 * exp(-max(p.y + 6.0, 0.0) / mix(9.0, 20.0, thick)) * smoothstep(500.0, 1500.0, far);
+    let vale = 0.14 * exp(-max(p.y - 20.0, 0.0) / 42.0) * smoothstep(1600.0, 3000.0, far) * (0.5 + noise(p.xz / 420.0 + globals.time * 0.01));
+    let veil = 1.0 - exp(-far / reach * (1.0 + 0.25 * toward)) * (1.0 - 0.92 * foot) * (1.0 - clamp(vale, 0.0, 0.8));
     let mist = mix(sky.haze.rgb, mix(sky.haze.rgb, sky.middle.rgb, 0.45), smoothstep(0.0, 0.16, d.y));
     return mix(c, mist, veil);
 }
@@ -712,6 +712,11 @@ fn air(in: VertexOutput, d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 }
 @if(!VERTEX_COLORS)
 fn air(in: VertexOutput, d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> { return day(d, sun); }
+// La distanza scritta per la passata finale: i monti si distinguono dal cielo, perché la loro foschia l'hanno già.
+@if(VERTEX_COLORS)
+const AWAY: f32 = 812.0;
+@if(!VERTEX_COLORS)
+const AWAY: f32 = 802.0;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -733,5 +738,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     else { c = dusk(d, sun, s, up, a); }
     // da dentro il buio al bordo il cielo si chiude
     c = mix(c, vec3<f32>(0.007, 0.003, 0.008), smoothstep(2.0, 24.0, gloom(view_bindings::view.world_position.xz)));
-    return vec4<f32>(c, 802.0);
+    return vec4<f32>(c, AWAY);
 }

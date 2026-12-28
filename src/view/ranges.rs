@@ -154,7 +154,7 @@ impl Land {
             h += w[2] * (middle * 0.55 + back) * 350.0 * (steps + slope);
         }
         if w[Woods as usize] > 0.0 {
-            h += w[3] * (middle * 230.0 * self.rolls(p / 520.0, 80) + back * (0.4 + 0.6 * pass) * 480.0 * (0.55 * self.rolls(p / 900.0, 83) + 0.45 * self.ridges(p / 1300.0, 86)));
+            h += w[3] * (middle * 230.0 * self.rolls(p / 520.0, 80) + back * (0.4 + 0.6 * pass) * 560.0 * (0.36 * self.rolls(p / 900.0, 83) + 0.72 * self.ridges(p / 1150.0, 86)));
         }
         if w[Wound as usize] > 0.0 {
             let at = self.wound();
@@ -172,7 +172,7 @@ impl Land {
     /// Quanto può essere ripido un fianco prima di franare, e quanto l'acqua riesce a scavarlo.
     fn grain(&self, p: Vec2) -> (f32, f32) {
         let w = self.mix(p);
-        let hold = w[0] * 1.05 + w[1] * 2.6 + w[2] * 2.2 + w[3] * 0.62 + w[4] * 1.2;
+        let hold = w[0] * 1.05 + w[1] * 2.6 + w[2] * 2.2 + w[3] * 0.80 + w[4] * 1.2;
         let soft_ = w[0] + w[1] * 0.45 + w[2] * 0.40 + w[3] * 0.85 + w[4] * 0.9;
         (hold, soft_ * (0.10 + 0.90 * soft(1250.0, 2300.0, p.length())))
     }
@@ -198,6 +198,10 @@ impl Land {
             i == 0 || j == 0 || i == PLAN - 1 || j == PLAN - 1
         };
         for turn in 0..34 {
+            // la roccia si rompe verso la fine: le ultime piogge ci passano dentro e la legano alle valli
+            if turn == 30 {
+                self.carve();
+            }
             // verso dove scende ognuna; chi sta in una conca si riempie fino all'orlo
             let h = &self.high;
             let down: Vec<(u32, f32)> = rows(PLAN, |j| {
@@ -284,6 +288,53 @@ impl Land {
             });
             self.high = next;
         }
+    }
+    /// L'acqua da sola lascia fianchi di cera. Qui la roccia si rompe: cenge dove uno strato è più duro, costole e camini sulle
+    /// pareti, tacche e torrioni sulle creste, spuntoni in mezzo ai boschi. Niente è più fitto di quanto regga la maglia.
+    fn carve(&mut self) {
+        let l = &*self;
+        let next = rows(PLAN, |j| {
+            (0..PLAN)
+                .map(|i| {
+                    let p = cell(i, j);
+                    let h = l.high[j * PLAN + i];
+                    let r = p.length();
+                    if !(NEAR..FAR).contains(&r) {
+                        return h;
+                    }
+                    let (a, b) = (i as isize, j as isize);
+                    let g = |e: isize| vec2(l.get(a + e, b) - l.get(a - e, b), l.get(a, b + e) - l.get(a, b - e)) / (2.0 * e as f32 * CELL);
+                    let steep = g(2).length();
+                    // quanto sporge rispetto a chi ha attorno: positivo sulle creste
+                    let e = 20;
+                    let crest = (h - (l.get(a + e, b) + l.get(a - e, b) + l.get(a, b + e) + l.get(a, b - e)) / 4.0) / (e as f32 * CELL);
+                    let w = l.mix(p);
+                    let deep = soft(1250.0, 2100.0, r);
+                    // certe pareti sono spaccate, altre lisce e intere: se fosse uguale dappertutto sembrerebbe ghiaia
+                    let hard = 0.30 + 0.90 * soft(0.36, 0.62, l.noise(p / 560.0, 150) * 0.7 + l.noise(p / 210.0, 151) * 0.3);
+                    let bare = soft(0.45, 1.05, steep) * deep * hard;
+                    let v = |size: f32, k| 1.0 - (l.waves(p / size, k).powi(2) + 0.004).sqrt() * 1.6;
+                    // costole: in pianta spostano il fianco di qualche metro, in quota tanto più quanto è ripido
+                    let ribs = (v(170.0, 140) - 0.45) * 24.0 + (v(82.0, 141) - 0.45) * 11.0 + (v(43.0, 142) - 0.45) * 5.0;
+                    let mut out = h + ribs * steep.min(2.4) * bare;
+                    // cenge: lo strato duro resta in fuori, il tenero rientra
+                    let tall = 58.0 + 34.0 * l.noise(p / 700.0, 143);
+                    let bed = (out + p.dot(vec2(0.11, -0.07)) + 26.0 * l.waves(p / 260.0, 144)) / tall;
+                    let t = bed - bed.floor();
+                    let ledge = (soft(0.22, 0.78, t) - t) * tall;
+                    out += ledge * bare * (0.75 * w[Crags as usize] + 0.95 * w[Mesas as usize] + 0.55 * (w[Alps as usize] + w[Wound as usize]) + 0.35 * w[Woods as usize]);
+                    // creste: tacche e torrioni
+                    let top = soft(0.10, 0.34, crest) * deep * hard;
+                    let tooth = soft(0.30, 0.75, l.noise(p / 92.0, 145)) - 0.5 + 0.5 * (v(48.0, 146) - 0.45);
+                    out += top * tooth * (46.0 * w[Alps as usize] + 58.0 * w[Crags as usize] + 16.0 * w[Mesas as usize] + 34.0 * w[Woods as usize] + 50.0 * w[Wound as usize]);
+                    // spuntoni di roccia sui dossi e sui fianchi, anche delle colline vicine
+                    let mass = l.noise(p / 150.0, 147) * 0.6 + l.noise(p / 52.0, 148) * 0.4;
+                    let tor = soft(0.60, 0.70, mass + 0.35 * crest.clamp(-0.2, 0.3)) * soft(880.0, 1150.0, r);
+                    out + tor * (0.5 + l.noise(p / 38.0, 149)) * (16.0 + 26.0 * deep * (w[Woods as usize] + w[Alps as usize]))
+                })
+                .collect::<Vec<f32>>()
+        });
+        self.high = next;
     }
     /// Dove arriva il sole, casella per casella: si rifà quando si è spostato.
     fn shade(&self, sun: Vec3) -> Vec<u8> {
@@ -671,26 +722,49 @@ impl Crew<'_> {
             self.form.face(&q, hub - out, OLD);
         }
     }
+    /// Una torre di guardia su uno sperone: mozza, o col tetto e il fuoco acceso.
+    fn watch(&mut self, p: Vec2, k: usize) {
+        let at = self.stand(p, 8.0);
+        let high = 38.0 + 20.0 * self.dice(k, 90);
+        let ruin = self.dice(k, 91) < 0.45;
+        self.form.tower(at, 8.0, high * if ruin { 0.72 } else { 1.0 }, 0.84, OLD);
+        if ruin {
+            // mezza canna ancora in piedi
+            self.form.block(at + Vec3::new(3.6, high * 0.70, 0.0), Vec3::X, vec2(2.6, 5.0), high * 0.34, 0.55, OLD);
+        } else {
+            self.form.tower(at + Vec3::Y * high, 8.4, 5.0, 1.0, LAMP);
+            self.form.tower(at + Vec3::Y * (high + 5.0), 10.5, 13.0, 0.04, SLATE);
+        }
+        // il muro che scendeva lungo la cresta
+        let d = Vec2::from_angle(TAU * self.dice(k, 92));
+        for i in 1..6 {
+            let q = p + d * (i as f32 * 15.0 + 4.0);
+            let a = self.stand(q, 9.0);
+            self.form.block(a, vec3(d.x, 0.0, d.y), vec2(8.2, 2.2), 10.0 + 11.0 * self.dice(k * 9 + i, 93), 0.96, OLD);
+        }
+    }
     /// Una chioma: tonda o a punta.
-    fn tree(&mut self, p: Vec2, k: usize) {
+    fn tree(&mut self, p: Vec2, k: usize, size: f32) {
         let at = self.stand(p, 1.0);
-        let big = 0.62 + 0.6 * self.dice(k, 60);
-        let tone = 0.75 + 0.5 * self.dice(k, 61);
+        let big = (0.62 + 0.6 * self.dice(k, 60)) * size;
+        let tone = 0.75 + 0.9 * self.dice(k, 61);
         let pine = self.land.noise(p / 420.0, 9) > 0.52;
-        let c = if pine { [0.045 * tone, 0.070 * tone, 0.034 * tone, 1.0] } else { [0.080 * tone, 0.105 * tone, 0.036 * tone, 1.0] };
+        let c = if pine { [0.045 * tone, 0.070 * tone, 0.034 * tone, 1.0] } else { [0.105 * tone, 0.125 * tone, 0.040 * tone, 1.0] };
+        // qualche macchia è già d'autunno
+        let c = if !pine && self.land.noise(p / 130.0, 12) + 0.25 * self.dice(k, 63) > 0.74 { [0.150 * tone, 0.112 * tone, 0.040 * tone, 1.0] } else { c };
         let rings: &[(f32, f32)] = if pine { &[(1.0, 3.6), (7.0, 2.6), (15.0, 0.0)] } else { &[(0.8, 2.4), (3.6, 4.4), (6.8, 3.4), (9.4, 0.0)] };
         let start = self.form.pos.len() as u32;
-        const N: u32 = 5;
+        let sides = if size > 1.2 { 4u32 } else { 5 };
         for (y, r) in rings {
-            for g in 0..N {
-                let d = Quat::from_rotation_y((g as f32 / N as f32 + 0.1 * tone) * TAU) * Vec3::X;
+            for g in 0..sides {
+                let d = Quat::from_rotation_y((g as f32 / sides as f32 + 0.1 * tone) * TAU) * Vec3::X;
                 self.form.put(at + (d * *r * (0.62 + 0.75 * self.dice(k * 7 + g as usize + *y as usize * 31, 62)) + Vec3::Y * *y) * big, (d + Vec3::Y * (y / 10.0 - 0.2)).normalize(), c);
             }
         }
         for j in 0..rings.len() as u32 - 1 {
-            for g in 0..N {
-                let (p, q) = (start + j * N + g, start + j * N + (g + 1) % N);
-                self.form.idx.extend([p, q, p + N, q, q + N, p + N]);
+            for g in 0..sides {
+                let (p, q) = (start + j * sides + g, start + j * sides + (g + 1) % sides);
+                self.form.idx.extend([p, q, p + sides, q, q + sides, p + sides]);
             }
         }
     }
@@ -706,37 +780,58 @@ fn wood(land: &Land, p: Vec2, high: f32) -> f32 {
 fn build(land: &Land) -> Vec<Mesh> {
     let mut crew = Crew { land, form: default() };
     let turn = TAU * crew.dice(0, 70);
-    for k in 0..6 {
-        let a = turn + (k as f32 + 0.5 * crew.dice(k, 71)) / 6.0 * TAU;
+    for k in 0..11 {
+        let a = turn + (k as f32 + 0.5 * crew.dice(k, 71)) / 11.0 * TAU;
         let r = if k % 2 == 0 { (930.0, 1250.0) } else { (1250.0, 1900.0) };
-        let p = land.perch(a, 0.5, r, k as u32);
+        let p = land.perch(a, 0.4, r, k as u32);
         crew.village(p, k);
     }
     for k in 0..4 {
         let p = land.perch(turn + 0.5 + k as f32 * 1.6, 0.4, (900.0, 1200.0), 20 + k as u32);
         crew.mill(p, k);
     }
-    crew.castle(land.perch(turn + 0.9, 0.9, (1500.0, 2300.0), 40));
-    crew.carcass(land.perch(turn + 3.6, 0.8, (1150.0, 1700.0), 41));
     for k in 0..2 {
-        let a = turn + 2.2 + 2.7 * k as f32;
-        let r = 1080.0 + 220.0 * k as f32;
+        crew.castle(land.perch(turn + 0.9 + 3.3 * k as f32, 0.9, (1300.0, 2100.0), 40 + 3 * k));
+        crew.carcass(land.perch(turn + 3.6 + 2.7 * k as f32, 0.8, (1050.0, 1500.0), 41 + 3 * k));
+    }
+    for k in 0..9 {
+        let p = land.perch(turn + 0.3 + k as f32 * 0.7, 0.5, if k % 3 == 0 { (1000.0, 1500.0) } else { (1500.0, 2600.0) }, 50 + k as u32);
+        crew.watch(p, k);
+    }
+    for k in 0..3 {
+        let a = turn + 0.8 + 2.1 * k as f32;
+        let r = 1080.0 + 110.0 * k as f32;
         crew.arches(Vec2::from_angle(a) * r, Vec2::from_angle(a + 0.36) * (r + 90.0));
     }
     // gli alberi vicini hanno la loro sagoma
     let mut k = 0;
     for j in 0..58 {
         let r = 830.0 + 13.0 * j as f32;
-        let n = (r * TAU / 10.5) as usize;
+        let n = (r * TAU / 11.0) as usize;
         for i in 0..n {
             k += 1;
             let p = Vec2::from_angle((i as f32 + crew.dice(k, 80)) / n as f32 * TAU) * (r + 13.0 * crew.dice(k, 81));
             // fitti dove è bosco, qualcuno sparso altrove
             let steep = 1.0 - land.normal(p, 8.0).y;
             if steep < 0.27 && crew.dice(k, 82) < 0.02 + 0.66 * wood(land, p, land.at(p)) {
-                crew.tree(p, k);
+                crew.tree(p, k, 1.0);
             }
         }
+    }
+    // più lontano ogni sagoma vale un gruppetto; sulle creste e sotto le pareti si staccano dal cielo e dalla roccia
+    let mut r = 1590.0;
+    while r < 2900.0 {
+        let gap = r * 0.0155;
+        let n = (r * TAU / gap) as usize;
+        for i in 0..n {
+            k += 1;
+            let p = Vec2::from_angle((i as f32 + crew.dice(k, 80)) / n as f32 * TAU) * (r + gap * crew.dice(k, 81));
+            let steep = 1.0 - land.normal(p, 14.0).y;
+            if steep < 0.27 && crew.dice(k, 82) < 0.04 + 0.60 * wood(land, p, land.at(p)) {
+                crew.tree(p, k, 1.45);
+            }
+        }
+        r += gap * 1.15;
     }
     // le cose costruite si dividono fra gli spicchi, secondo dove stanno
     let extra = crew.form;
