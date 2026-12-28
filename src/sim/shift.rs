@@ -246,6 +246,25 @@ impl Zone {
                 plan.roads.push(super::scape::Road { line: vec![*at - Vec2::X * 0.1, *at + Vec2::X * 0.1], wide: 2.0 * r, skin });
             }
         }
+        // chi c'era prima ha lasciato tracce lungo le strade
+        let nests: Vec<Vec2> = self.nests.iter().map(|n| n.at).collect();
+        let mut doors: Vec<(Vec2, f32)> = self.yards.iter().map(|y| (y.0, y.2.room())).chain([(self.land, 7.0), (self.lift, 8.0)]).collect();
+        if self.biome == Biome::Town {
+            doors.push((self.town, super::scape::TOWN - 6.0));
+        }
+        doors.extend(self.nests.iter().map(|n| (n.at + n.dir * (n.kind.plan().reach() + 16.0), 6.0)));
+        let rings = self.rings();
+        let water: Vec<(Vec2, Vec2, f32)> = plan.water.iter().flat_map(|w| w.line.windows(2).map(|s| (s[0], s[1], w.wide * 0.5 + 0.5))).collect();
+        let free = |p: Vec2| {
+            let ring = rings.iter().map(|r| r.at.distance(p) - r.r).fold(f32::MAX, f32::min);
+            water.iter().map(|(a, b, r)| super::traces::near(*a, *b, p) - r).fold(ring, f32::min)
+        };
+        super::traces::lay(&mut plan, self.seed, &nests, &doors, free);
+        for (_, at) in self.burning() {
+            plan.items.retain(|i| i.kind.solid() || i.at.distance(at) > 3.4);
+            plan.items.push(super::scape::Item { at, turn: 0.0, kind: flora::Kind::Trace("rogo", 0) });
+            super::traces::trodden(&mut plan, at, 4.4);
+        }
         plan
     }
     /// I cerchi in piano: centro, raggio, sfumatura, e se stanno alla quota del posto invece che a zero.
@@ -311,6 +330,29 @@ impl Zone {
         }
         all
     }
+    /// I posti sotto attacco: il loro fumo si vede da tutta la zona. Quale punto di interesse, e dove sta il rogo.
+    pub fn burning(&self) -> Vec<(usize, Vec2)> {
+        let h = |k: usize, n: i32| super::voxel::hash3(bevy::math::IVec3::new(k as i32, n, 12), self.seed % 9000 + 31);
+        let mut all: Vec<usize> = (0..self.yards.len()).collect();
+        all.sort_by(|a, b| h(*a, 1).total_cmp(&h(*b, 1)));
+        let mut out: Vec<(usize, Vec2)> = vec![];
+        for k in all {
+            let (at, _, spot) = self.yards[k];
+            let calm = matches!(spot, Spot::Pod | Spot::Gorge | Spot::Carcass) || spot.guards(k).0 < 3;
+            let far = at.distance(self.land) > 130.0 && out.iter().all(|o| o.1.distance(at) > 230.0);
+            if calm || !far || depth(at) > -40.0 {
+                continue;
+            }
+            // il rogo sta appena fuori, dalla parte opposta al nido più vicino
+            let nest = self.nests.iter().map(|n| n.at).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap_or_default();
+            let d = (at - nest).normalize_or(Vec2::X);
+            out.push((k, at + d * (spot.room() + 4.5)));
+            if out.len() == 3 {
+                break;
+            }
+        }
+        out
+    }
     /// Quanti nidi di un tipo.
     pub fn count(&self, kind: Kind) -> usize {
         self.nests.iter().filter(|n| n.kind == kind).count()
@@ -367,6 +409,8 @@ pub struct Shift {
     /// Secondi prima di essere rimandati giù.
     pub down: Option<f32>,
     pub time: f32,
+    /// I posti che bruciano: quale punto di interesse, dove sta il fuoco, e quanto fumo fa ancora, 1..0.
+    pub smokes: Vec<(usize, Vec3, f32)>,
     /// Come cambiano ora e tempo da qui in avanti.
     pub clime: super::clime::Clime,
 }
@@ -448,6 +492,8 @@ impl World {
             w.leave_box(w.soil.on(vec3(at.x, 0.0, at.y)), k as f32 * 2.6 + 0.3);
         }
         w.soil.feet(&w.props);
+        w.populate(&zone);
+        w.watchers();
         let (to, zone_land) = (zone.lift - zone.land, zone.land);
         for (i, p) in w.players.iter_mut().enumerate() {
             p.pos = w.soil.on(vec3(zone.land.x + 1.6 * i as f32, 0.0, zone.land.y)) + Vec3::Y * HIGH;
@@ -456,6 +502,11 @@ impl World {
             p.kit.endless = false;
         }
         let bands = zone.bands();
+        let smokes = zone.burning().into_iter().map(|(k, at)| (k, w.soil.on(vec3(at.x, 0.0, at.y)), 1.0)).collect::<Vec<_>>();
+        for (k, at, _) in &smokes {
+            // chi legge il fumo e ci va trova qualcosa
+            w.leave_box(w.soil.on(*at + vec3(2.6, 0.0, 1.4)), *k as f32);
+        }
         let boons = w.endow(&zone);
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
@@ -465,6 +516,7 @@ impl World {
             zone,
             phase: Phase::Work,
             bands,
+            smokes,
             boons,
             scouted: vec![],
             next: 0.0,
@@ -480,6 +532,7 @@ impl World {
 
     /// Toglie le strutture con cui nasce un mondo.
     pub fn clear(&mut self) {
+        self.fauna = Default::default();
         for p in std::mem::take(&mut self.props) {
             self.phys.remove_collider(p.collider.unwrap());
         }
@@ -637,6 +690,25 @@ impl World {
                 } else if self.tick % 30 == 0 {
                     out.ev.push(Ev::Sound(Snd::Bell, at, 0.15));
                 }
+            }
+        }
+        // i posti che bruciano: ripuliti di chi li teneva, il fumo si dirada
+        for (k, at, much) in &mut s.smokes {
+            let d = at.distance(here);
+            if *much > 0.35 && d < 95.0 && self.tick % 5 == 0 {
+                let mut r = |s: f32| self.rng.s() * s;
+                out.ev.push(Ev::Fire((0..4).map(|_| *at + vec3(r(1.1), 0.9 + r(0.6), r(1.1))).collect()));
+            }
+            let held = |s: &World| {
+                let near = |p: Vec3| p.distance(*at) < 42.0;
+                s.pack.iter().any(|x| near(x.pos)) || s.hoard.iter().any(|x| near(x.pos)) || s.due.iter().any(|x| near(x.0))
+            };
+            if *much == 1.0 && s.camps[*k] && s.seen[*k] && self.tick % 30 == 0 && !held(self) {
+                *much = 0.99;
+                out.ev.push(Ev::Label("Posto ripulito: il fumo si dirada".into()));
+            }
+            if *much < 1.0 {
+                *much = (*much - DT / 40.0).max(0.0);
             }
         }
         // le pattuglie girano per la mappa fin dall'inizio: qui prendono corpo quando si incontrano

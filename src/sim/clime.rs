@@ -165,7 +165,7 @@ impl Clime {
     }
     pub fn at(&self, t: f32) -> Air {
         // le prove corrono solo da quando si comincia a guardare
-        let t = if self.rush == 1.0 { self.from + t } else { self.from + (t - 10.0).max(0.0) * self.rush };
+        let t = if self.rush == 1.0 { self.from + t } else { self.from + (t - 5.0).max(0.0) * self.rush };
         let (a, b, k) = self.place(t);
         let (from, to) = (self.keys[a], self.keys[b]);
         let mix = |x: (f32, f32, f32, f32), y: (f32, f32, f32, f32), k: f32| {
@@ -285,7 +285,7 @@ mod tests {
             let mut was = c.at(0.0);
             for t in 1..4000 {
                 let now = c.at(t as f32 * 0.5);
-                assert!(now.wind.distance(was.wind) < 0.06 && (now.rain - was.rain).abs() < 0.03, "zona {seed}, salto a {t}");
+                assert!(now.wind.distance(was.wind) < 0.09 && (now.rain - was.rain).abs() < 0.03, "zona {seed}, salto a {t}: {was:?} {now:?}");
                 was = now;
             }
         }

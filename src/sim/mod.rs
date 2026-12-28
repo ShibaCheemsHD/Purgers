@@ -8,6 +8,8 @@ pub mod bot;
 pub mod carnal;
 pub mod chariot;
 pub mod clime;
+pub mod fauna;
+pub mod traces;
 mod climb;
 pub mod crash;
 pub mod lazarus;
@@ -248,6 +250,8 @@ pub enum Ev {
     Blast(Vec3),
     /// Un fulmine cade in questo punto.
     Bolt(Vec3),
+    /// Uno stormo si alza da qui.
+    Flock(Vec3),
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
         player: usize,
@@ -620,6 +624,8 @@ pub struct World {
     pub air: clime::Air,
     pub bolts: Vec<clime::Bolt>,
     brew: f32,
+    /// Corvi e bestie: solo nel turno.
+    pub fauna: fauna::Fauna,
     /// Casse di munizioni, e la stazione che si chiama dal cielo.
     pub boxes: Vec<supply::Crate>,
     /// Rotoli di sporco in corsa.
@@ -765,6 +771,7 @@ impl World {
             air: Default::default(),
             bolts: vec![],
             brew: 0.0,
+            fauna: Default::default(),
             boxes: vec![],
             rolls: vec![],
             bores: vec![],
@@ -1129,6 +1136,7 @@ impl World {
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
         self.run_bores(&mut out);
+        self.run_fauna(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in self.props.touched(at, 2.0) {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
