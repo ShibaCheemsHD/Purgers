@@ -52,6 +52,8 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var wake_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var floor_tex: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var cause: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var land: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var foot: texture_2d<f32>;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -508,6 +510,36 @@ fn cause_at(g: vec2<f32>) -> vec4<f32> {
     let top = size - 1;
     let a = mix(textureLoad(cause, clamp(i, vec2<i32>(0), top), 0), textureLoad(cause, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
     let b = mix(textureLoad(cause, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(cause, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
+    return mix(a, b, f.y);
+}
+
+// Quota di un nodo del terreno: due byte su due canali, gli stessi numeri di `SPAN` in soil.rs.
+fn land_node(i: vec2<i32>, top: vec2<i32>) -> f32 {
+    let c = textureLoad(land, clamp(i, vec2<i32>(0), top), 0).rg;
+    return (c.r * 65280.0 + c.g * 255.0) / 65535.0 * 128.0 - 64.0;
+}
+// Metri sopra il suolo, buche scavate comprese. Fuori dalla zona, e dove non c'è una zona, il suolo è a zero.
+fn lift(p: vec3<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(land));
+    let at = p.xz * 2.0 + f32(size.x / 2);
+    if (size.x < 2 || any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(size - 1))) { return p.y; }
+    let i = vec2<i32>(floor(at));
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(land_node(i, top), land_node(i + vec2<i32>(1, 0), top), f.x);
+    let b = mix(land_node(i + vec2<i32>(0, 1), top), land_node(i + 1, top), f.x);
+    return p.y - mix(a, b, f.y);
+}
+// Che cosa c'è vicino (vedi foot.rs): x muro, 1 a contatto e 0 a un metro e mezzo; y tronco, 0 a due metri; z sotto una chioma.
+fn foot_at(g: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(foot));
+    if (size.x < 2) { return vec4<f32>(0.0); }
+    let at = g * 2.0 - 0.5;
+    let i = vec2<i32>(floor(at)) + size / 2;
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(textureLoad(foot, clamp(i, vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
+    let b = mix(textureLoad(foot, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
     return mix(a, b, f.y);
 }
 

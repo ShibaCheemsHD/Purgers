@@ -82,6 +82,11 @@ pub struct Surface {
     /// Perché la terra è fatta così: umido, roccia, calpestato, fertile (vedi `erode.rs`).
     #[texture(111)]
     pub cause: Option<Handle<Image>>,
+    /// La quota del terreno, e che cosa c'è vicino a ogni punto (vedi `land.rs` e `sim/foot.rs`).
+    #[texture(112)]
+    pub land: Option<Handle<Image>>,
+    #[texture(113)]
+    pub foot: Option<Handle<Image>>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -374,6 +379,8 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             dents: default(),
             paint: None,
             cause: None,
+            land: None,
+            foot: None,
             wake: images.add(super::wake::blank()),
             floor: images.add(floor()),
         },
