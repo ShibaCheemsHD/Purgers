@@ -1,4 +1,5 @@
 //! Superfici più leggere per ciò che è lontano: con trenta nemici in vista ogni triangolo più piccolo di un pixel è sprecato.
+use crate::sim::voxel::mat;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
 use bevy::prelude::*;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -16,6 +17,8 @@ const STEPS: [[(f32, f32); LESS]; 2] = [
 const FINE: f32 = 0.041;
 /// Margine per non andare avanti e indietro sulla soglia.
 const EDGE: f32 = 0.8;
+/// Travi e pali sono più sottili delle caselle grandi: ci perderebbero una faccia, e si vedrebbe il rovescio delle altre.
+const BEAM: f32 = 0.11;
 /// Sotto questi vertici non conviene.
 const FEW: usize = 60;
 
@@ -109,7 +112,9 @@ pub fn coarse(m: &Mesh, cell: f32, snap: bool) -> Option<Mesh> {
                 } else {
                     2
                 };
-                (pos[i].map(|x| (x / cell).floor() as i32), axis * 2 + (n[axis as usize] > 0.0) as u32)
+                let wood = matches!((col[i][0] * 255.0).round() as u8, mat::WOOD | mat::BEAM);
+                let (cell, own) = if wood && cell > BEAM { (BEAM, 8) } else { (cell, 0) };
+                (pos[i].map(|x| (x / cell).floor() as i32), own + axis * 2 + (n[axis as usize] > 0.0) as u32)
             };
             let c = *cells.entry(k).or_insert_with(|| {
                 sums.push((Vec3::ZERO, Vec3::ZERO, 0.0));

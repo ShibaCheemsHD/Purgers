@@ -5,7 +5,7 @@ use super::deck::Wonder;
 use super::mind::Mind;
 use super::miracle::GRACE;
 use super::model::{add, both, bx, cap, disc, groove};
-use super::outpost::{Spot, carve};
+use super::outpost::{Spot, carve, shelf};
 use super::places::Place;
 use super::shift::{Shift, Zone};
 use super::voxel::{Grid, mat};
@@ -83,12 +83,16 @@ impl Shift {
 
 // ---------------------------------------------------------------------- forma
 
+/// Scolpisce una di queste forme e le dà il nome con cui chi disegna trova la sua veste.
+fn shaped(name: &'static str, seed: u32, lo: Vec3, hi: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+    shelf(name, seed, || carve(lo, hi, size, f))
+}
 /// La riserva del mercato: due file di serbatoi in piedi e i tamburi sopra, dentro una gabbia di ferro.
 pub fn hoard(open: bool) -> &'static Grid {
     static KEPT: OnceLock<[Grid; 2]> = OnceLock::new();
     let both_ways = KEPT.get_or_init(|| {
         [false, true].map(|open| {
-            carve(vec3(-1.3, 0.0, -0.8), vec3(1.3, 2.1, 0.8), 0.05, |p| {
+            shaped("riserva", open as u32, vec3(-1.3, 0.0, -0.8), vec3(1.3, 2.1, 0.8), 0.05, |p| {
                 let q = p.with_x(p.x.abs()).with_z(p.z.abs());
                 let mut o = (mat::BEAM, bx(p, vec3(0.0, 0.10, 0.0), vec3(1.2, 0.10, 0.7), 0.02) + groove((p.x * 3.4).fract().abs() - 0.5, 0.02, 0.02));
                 o = add(o, mat::STEEL, bx(q, vec3(1.14, 1.0, 0.64), vec3(0.05, 0.95, 0.05), 0.01));
@@ -124,7 +128,7 @@ pub fn sap(dry: bool) -> &'static Grid {
     static KEPT: OnceLock<[Grid; 2]> = OnceLock::new();
     let both_ways = KEPT.get_or_init(|| {
         [false, true].map(|dry| {
-            carve(vec3(-0.9, 0.0, -0.9), vec3(1.2, 2.6, 0.9), 0.06, |p| {
+            shaped("linfa", dry as u32, vec3(-0.9, 0.0, -0.9), vec3(1.2, 2.6, 0.9), 0.06, |p| {
                 let far = vec2(p.x, p.z).length();
                 let a = p.z.atan2(p.x);
                 let bark = 0.05 * (a * 9.0 + p.y * 2.0).sin();
@@ -151,7 +155,7 @@ pub fn sap(dry: bool) -> &'static Grid {
 pub fn door() -> &'static Grid {
     static KEPT: OnceLock<Grid> = OnceLock::new();
     KEPT.get_or_init(|| {
-        carve(vec3(-0.9, 0.0, -0.3), vec3(0.9, 2.9, 0.3), 0.06, |p| {
+        shaped("porta", 0, vec3(-0.9, 0.0, -0.3), vec3(0.9, 2.9, 0.3), 0.06, |p| {
             let slab = bx(p, vec3(0.0, 1.38, 0.0), vec3(0.84, 1.38, 0.12), 0.01);
             let seam = groove(p.x, 0.02, 0.05).max(groove((p.x.abs() - 0.42).abs() - 0.28, 0.02, 0.03));
             let mut o = (mat::IRON, slab + seam);
@@ -167,7 +171,7 @@ pub fn door() -> &'static Grid {
 pub fn relic() -> &'static Grid {
     static KEPT: OnceLock<Grid> = OnceLock::new();
     KEPT.get_or_init(|| {
-        carve(vec3(-0.5, 0.0, -0.3), vec3(0.5, 1.1, 0.3), 0.04, |p| {
+        shaped("aureola", 0, vec3(-0.5, 0.0, -0.3), vec3(0.5, 1.1, 0.3), 0.04, |p| {
             let c = p - Vec3::Y * 0.60;
             let ring = vec2(vec2(c.x, c.y).length() - 0.36, c.z).length() - 0.055;
             let mut o = (mat::HALO, ring);
