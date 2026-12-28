@@ -267,14 +267,15 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let h = uv.x * 0.5 + 0.5;
             let x = uv.y / mix(1.0, 0.55, h);
             let n = fbm(vec2<f32>(x * 1.7 + seed * 40.0, h * extra * 0.9 - globals.time * 5.5));
-            // il piede è tondo, se no sembra un cono appoggiato a terra
-            let foot_ = 1.0 - smoothstep(0.0, 0.20, h);
-            let body = (1.0 - abs(x)) + (n - 0.5) * 1.5 - h * h * 0.85 - foot_ * foot_ * 0.75;
+            // a goccia: stretta al piede, larga a un quarto, sfrangiata in cima; il piede sfuma, se no sembra un cono posato
+            let wide = mix(0.42, 1.05, smoothstep(0.0, 0.28, h));
+            let body = wide - abs(x) + (n - 0.5) * (1.1 + 0.9 * h) - h * h * 0.80;
             let cut = mix(0.22, 1.1, age);
-            let a = smoothstep(cut, cut + 0.08, body) * smoothstep(1.0, 0.9, abs(uv.y)) * smoothstep(0.0, 0.03, h);
+            let root = smoothstep(0.02, 0.24, h + (n - 0.5) * 0.22);
+            let a = smoothstep(cut, cut + 0.08, body) * smoothstep(1.0, 0.9, abs(uv.y)) * root;
             let t = clamp((body - cut) / 0.95, 0.0, 1.0);
             let line = 1.0 - smoothstep(0.02, 0.10, t);
-            o = vec4<f32>(mix(heat(t, c), ink, line * 0.8) * a, a * mix(0.95, 0.5, t)) * in.color.a;
+            o = vec4<f32>(mix(heat(min(t, select(1.0, 0.60, c.g > 1.7 * c.r)), c), ink, line * 0.8) * a, a * mix(0.95, 0.5, t)) * in.color.a;
         }
         case 13: { // getto
             let x = (uv.x + 1.0) * extra * 0.5;
@@ -637,27 +638,20 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             glow = vec3<f32>(3.0, 1.75, 0.55) * edge * (1.0 - age);
             o = vec4<f32>(vec3<f32>(0.035, 0.022, 0.030) * a, a);
         }
-        case 32: { // geyser d'acido: x sale, y attraversa
-            let h = uv.x * 0.5 + 0.5;
-            let long = h * extra;
-            let run = globals.time * 6.5;
-            // sale di colpo, poi si stacca da terra e si sfalda dal basso
-            let top = 1.0 - pow(1.0 - min(age * 4.5, 1.0), 2.5);
-            let foot_ = smoothstep(0.40, 1.0, age);
-            let n = fbm(vec2<f32>(uv.y * 2.1 + seed * 40.0, long * 1.0 - run));
-            let blob = soft(vec2<f32>(uv.y * 5.0 + seed * 21.0, long * 2.5 - run * 1.5));
-            let x = h / max(top, 0.05);
-            let wide = mix(0.46, 0.24, smoothstep(0.0, 0.30, x)) + 0.42 * smoothstep(0.55, 0.92, x);
-            let shape_ = wide - abs(uv.y) + (n - 0.5) * 0.52 + (blob - 0.5) * 0.24;
-            let e = min(shape_, (1.0 - x) * 2.2 + (blob - 0.5) * 0.6) - max(foot_ * 1.25 - h * 0.75, 0.0) - smoothstep(0.55, 1.0, age) * 0.35;
-            let a = smoothstep(0.0, 0.035, e) * smoothstep(1.0, 0.93, abs(uv.y));
-            if (a < 0.01) { discard; }
-            let line = 1.0 - smoothstep(0.035, 0.105, e);
-            // cola scura ai lati, dentro il filo acceso che corre in su
-            let vein = fbm(vec2<f32>(uv.y * 5.5 + seed * 13.0, long * 1.3 - run * 1.25));
-            let t = clamp(e * 1.5, 0.0, 1.0);
-            let s = heat(clamp(t * (0.25 + 1.45 * vein) * (1.0 - 0.35 * age), 0.0, 0.76), c);
-            o = vec4<f32>(mix(s, ink, line * 0.88) * a, a);
+        case 32: { // lampo: tanti raggi sottili e disuguali attorno a un cuore accecante
+            let a_ = atan2(uv.y, uv.x) / 6.2832 + 0.5;
+            let r = d;
+            if (r > 1.0) { discard; }
+            // due giri di raggi, larghi e fini, ognuno lungo a modo suo
+            let k1 = a_ * 13.0 + seed * 7.0; let k2 = a_ * 29.0 + seed * 17.0;
+            let l1 = 0.45 + 0.55 * hash(vec2<f32>(floor(k1) % 13.0, seed * 31.0));
+            let l2 = 0.25 + 0.55 * hash(vec2<f32>(floor(k2) % 29.0, seed * 53.0));
+            let w1 = (1.0 - abs(fract(k1) * 2.0 - 1.0)) - r / l1 * 0.9;
+            let w2 = (1.0 - abs(fract(k2) * 2.0 - 1.0)) - r / l2 * 0.9;
+            let ray = max(smoothstep(0.0, 0.25, w1) * (1.0 - r / l1), smoothstep(0.0, 0.3, w2) * (1.0 - r / l2) * 0.8);
+            let core = exp(-r * r * 26.0) * 1.6 + exp(-r * 4.5) * 0.55 * (1.0 - r);
+            let v = (max(ray, 0.0) + core) * (1.0 - age * age);
+            o = vec4<f32>(mix(c, vec3<f32>(max(c.r, max(c.g, c.b))), min(core, 1.0) * 0.6) * v, 0.0);
         }
         case 33: { // bolla d'acido, si tende prima di scoppiare
             let wob = 1.0 + 0.05 * sin(atan2(uv.y, uv.x) * 3.0 + globals.time * 13.0 + seed * 9.0);

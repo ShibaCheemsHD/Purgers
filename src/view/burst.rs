@@ -81,8 +81,8 @@ pub enum Kind {
     Shaft,
     /// L'ombra della Mano sul terreno.
     Palm,
-    /// Getto d'acido che sfonda la terra, x va dal basso in alto.
-    Geyser,
+    /// Lampo di uno scoppio: tanti raggi sottili e disuguali.
+    Flare,
     /// Bolla d'acido che gonfia fino a scoppiare.
     Bubble,
     /// Spaccatura rovente a terra, x è il verso; `age` 1 è fredda.
@@ -208,6 +208,10 @@ impl Cloud {
     }
     pub fn star(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
         self.add(Self::plain(Kind::Star, at, Vec3::ZERO, (size * 0.75, size), life, color));
+    }
+    /// Il lampo dei miracoli: più largo della stella e fitto di raggi.
+    pub fn flare(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
+        self.add(Self::plain(Kind::Flare, at, Vec3::ZERO, (size * 1.1, size * 1.6), life, color));
     }
     pub fn glow(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
         self.add(Self::plain(Kind::Glow, at, Vec3::ZERO, (size, size * 0.8), life, color));
@@ -489,7 +493,7 @@ pub fn weave(
             color.w *= look.veil(m.at);
         }
         if through < 1.0 {
-            if matches!(m.kind, Kind::Spark | Kind::Glow | Kind::Star | Kind::Beam | Kind::Ring) {
+            if matches!(m.kind, Kind::Spark | Kind::Glow | Kind::Star | Kind::Flare | Kind::Beam | Kind::Ring) {
                 color *= through;
             } else {
                 color.w *= through;
