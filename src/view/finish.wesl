@@ -401,13 +401,6 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
             let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.50) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z;
             c = mix(c, mist * 0.92, k);
         }
-    } else if (fin.art.z > 0.0) {
-        // l'orizzonte prende la stessa foschia, o le quinte finirebbero contro un cielo d'altra tinta
-        let side = dot(ray, fin.sun.xyz) * 0.5 + 0.5;
-        let l = lum(fin.haze.rgb);
-        let cold = mix(vec3<f32>(l), fin.haze.rgb, 0.35) * vec3<f32>(0.86, 0.95, 1.03) * 0.80;
-        let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
-        c = mix(c, mist * 0.95, (1.0 - smoothstep(-0.01, 0.13, ray.y)) * 0.75 * fin.art.z);
     }
     if (fin.art.y > 0.0) {
         // guardando in giù dall'alto non c'è polvere fra l'occhio e la terra

@@ -25,7 +25,7 @@ const BLAZING: Vec4 = vec4(1.25, 0.15, 0.015, 1.0);
 /// L'acido quando schizza: più acceso di quello che resta a terra.
 const BILE: Vec4 = vec4(0.36, 0.92, 0.05, 1.0);
 /// Lo stesso quando scoppia: verde acceso, un poco più freddo dell'erba e del cielo o ci si perde dentro.
-const TOXIN: Vec4 = vec4(0.62, 1.70, 0.03, 1.0);
+const TOXIN: Vec4 = vec4(0.92, 1.70, 0.02, 1.0);
 /// Il rosso degli occhi e degli schianti dei Corvi.
 const OMEN: Vec4 = vec4(4.6, 0.34, 0.12, 1.0);
 
@@ -163,7 +163,7 @@ impl Canvas<'_> {
                         self.cloud.soot(on(u - 0.12), v * 0.1, size * 1.3, life, SOOT, 0.9);
                     }
                 }
-                Chunk::Acid => self.strip(Kind::Drop, on(u - 0.10) - go * size, p + go * size, size, BILE, 0.0, 0.0),
+                Chunk::Acid => self.strip(Kind::Drop, on(u - 0.10) - go * size, p + go * size, size * 0.8, TOXIN, 0.0, 0.0),
                 Chunk::Rock => {
                     let turn = Quat::from_euler(EulerRot::XYZ, u * 9.0 * h(5) + h(6) * 6.0, u * 7.0, h(7) * 6.0);
                     self.inked(Shape::Gem, Paint::Stone, p, turn, vec3(1.0, 0.75, 1.25) * size, 0.018);
@@ -398,11 +398,19 @@ impl Canvas<'_> {
             }
             self.skirt(foot, (9.0 * big) as usize, 6.5 * big, 0.6, vec4(0.26, 0.34, 0.06, 0.75));
             self.jolt(foot, 0.22 * big);
-            if self.airy() {
+            if big > 2.0 || self.airy() {
                 // spruzzi pesanti a punte, e ai più grossi la nube che gonfia accesa da dentro
-                self.cloud.eject(foot, 10.0 * big.sqrt() + 3.0, 0.55, 1.1 + 0.2 * big, MURK * vec4(1.6, 2.0, 0.8, 1.2));
+                if big > 1.0 {
+                    self.cloud.eject(foot, 10.0 * big.sqrt() + 3.0, 0.55, 1.1 + 0.2 * big, MURK * vec4(1.6, 2.0, 0.8, 1.2));
+                }
                 if big > 2.0 {
-                    self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 4.0, 1.9 * big, 3.6, MURK);
+                    // una palla bassa e larga con due lobi: da sola saliva come un cubo
+                    self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 2.6, 2.1 * big, 3.0, MURK);
+                    for w in [-1.0, 1.0] {
+                        let d = self.across(foot) * w;
+                        let v = d * 6.5 + Vec3::Y * (3.6 + 1.6 * w);
+                        self.cloud.fireball(foot + d * big + Vec3::Y * 0.8, v, (1.15 + 0.2 * w) * big, 2.4, MURK);
+                    }
                     self.cloud.shock(foot + Vec3::Y, 9.0, 0.36, 0.9);
                 } else {
                     self.cloud.fireball(foot + Vec3::Y * 0.9, Vec3::Y * 4.0, 1.9 * big, 1.7, MURK);
@@ -418,23 +426,31 @@ impl Canvas<'_> {
         }
         let k = t / 0.72;
         if k < 1.0 {
-            // un ventaglio di vampe verdi che schizza su di colpo e si strappa, con l'anima chiara davanti
+            // il corpo del getto è fuoco verde che sale a ventaglio, poche lingue gli danno l'anima
+            if t < 0.34 {
+                let push = 1.0 - t / 0.45;
+                for _ in 0..self.few(150.0 * big.sqrt()) {
+                    let v = self.spot(3.2 * big.sqrt()) + (Vec3::Y + lean) * (7.0 + 9.0 * self.r()) * big.sqrt() * push;
+                    let (size, life) = ((0.55 + 0.75 * self.r()) * big.sqrt(), 0.34 + 0.34 * self.r());
+                    let off = self.spot(0.35 * big);
+                    self.cloud.fire(foot + off + Vec3::Y * 0.3, v, size, life, TOXIN);
+                }
+            }
             let side = self.across(foot);
             let grow = 1.0 - (1.0 - (t / 0.20).min(1.0)).powi(3);
-            for (n, (x, high, wide)) in
-                [(-0.85, 0.50, 0.62), (0.80, 0.56, 0.62), (-0.34, 0.80, 0.80), (0.38, 0.72, 0.80), (0.03, 1.0, 1.0)]
-                    .into_iter()
-                    .enumerate()
-            {
+            for (n, (x, high)) in [(-0.40, 0.62), (0.44, 0.55), (0.04, 1.0)].into_iter().enumerate() {
                 let seed = h(seed * 5 + n as i32, 217);
                 let q = self.nearer(foot, 0.10 * n as f32) - Vec3::Y * 0.4;
-                let tip = (Vec3::Y + lean + side * x) * 5.6 * big * high * (0.85 + 0.3 * seed) * grow;
-                self.strip(Kind::Blaze, q, q + tip, wide * 1.15 * big, TOXIN, k * k, seed);
+                let tip = (Vec3::Y + lean + side * x) * 4.4 * big * high * (0.85 + 0.3 * seed) * grow;
+                self.strip(Kind::Blaze, q, q + tip, 1.25 * big, TOXIN, (k * 1.5).min(1.0), seed);
             }
-            let q = self.nearer(foot, 0.7);
-            self.strip(Kind::Blaze, q, q + Vec3::Y * 3.4 * big * grow, 0.62 * big, TOXIN * 1.5, k, h(seed, 218));
         }
-        self.hurl(Chunk::Acid, foot + Vec3::Y * 0.6, t, (9.0 * big) as i32, (5.0 * big, 10.5 * big), 0.20 * big, 300 + seed);
+        // schizzi di tre forze, così non salgono tutti alla stessa altezza
+        for (n, k) in [0.55, 0.85, 1.2].into_iter().enumerate() {
+            let size = 0.15 * big.sqrt() * (1.3 - 0.4 * k);
+            let push = (5.5 * big.sqrt() * (1.5 - k), 10.5 * big.sqrt() * k);
+            self.hurl(Chunk::Acid, foot + Vec3::Y * 0.6, t, (4.0 * big) as i32, push, size, 300 + seed + 50 * n as i32);
+        }
     }
 
     /// Orizzontale, di traverso a chi guarda.

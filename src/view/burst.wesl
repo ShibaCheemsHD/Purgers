@@ -81,8 +81,13 @@ fn puff(uv: vec2<f32>, seed: f32, wild: f32) -> f32 {
 // Dal bordo scuro al cuore bianco, passando per il colore dell'elemento.
 fn heat(t: f32, c: vec3<f32>) -> vec3<f32> {
     let deep = c * c * 0.35;
-    let hot = mix(c, vec3<f32>(dot(c, vec3<f32>(0.45, 0.45, 0.25))), 0.22) * 1.5 + 0.12 * c;
-    let white = hot * 1.4 + vec3<f32>(0.55, 0.50, 0.40) * dot(c, vec3<f32>(0.30));
+    var hot = mix(c, vec3<f32>(dot(c, vec3<f32>(0.45, 0.45, 0.25))), 0.22) * 1.5 + 0.12 * c;
+    var white = hot * 1.4 + vec3<f32>(0.55, 0.50, 0.40) * dot(c, vec3<f32>(0.30));
+    // l'acido scalda verso il giallo: sbiancando sembrava ghiaccio
+    if (c.g > 1.7 * c.r && c.g > 3.0 * c.b) {
+        hot = c * 1.15 + vec3<f32>(0.30, 0.06, 0.0) * c.g;
+        white = c * 1.20 + vec3<f32>(0.80, 0.32, 0.02) * c.g;
+    }
     var o = mix(deep, c, smoothstep(0.05, 0.35, t));
     o = mix(o, hot, smoothstep(0.35, 0.65, t));
     return mix(o, white, smoothstep(0.68, 0.95, t));
@@ -275,7 +280,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let a = smoothstep(cut, cut + 0.08, body) * smoothstep(1.0, 0.9, abs(uv.y)) * root;
             let t = clamp((body - cut) / 0.95, 0.0, 1.0);
             let line = 1.0 - smoothstep(0.02, 0.10, t);
-            o = vec4<f32>(mix(heat(min(t, select(1.0, 0.60, c.g > 1.7 * c.r)), c), ink, line * 0.8) * a, a * mix(0.95, 0.5, t)) * in.color.a;
+            o = vec4<f32>(mix(heat(t, c), ink, line * 0.8) * a, a * mix(0.95, 0.5, t)) * in.color.a;
         }
         case 13: { // getto
             let x = (uv.x + 1.0) * extra * 0.5;

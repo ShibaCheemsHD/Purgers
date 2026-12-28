@@ -188,6 +188,8 @@ impl Day {
             shade: (c.middle.lerp(c.zenith, 0.3).lerp(c.haze, 0.35) * 0.95).extend(c.cover),
             nests: [Vec4::ZERO; 3],
             live: vec4((crate::sim::model::real() >= 2) as u32 as f32, 0.0, 0.0, (self.seed % 997) as f32),
+            // gli stessi numeri che `studio::feed` dà alla passata finale
+            low: (c.sun * if self.hour == Night { 0.25 } else { 1.0 }).extend(super::studio::on('l') as u8 as f32),
         }
     }
 }
@@ -211,6 +213,8 @@ pub struct Dome {
     pub nests: [Vec4; 3],
     /// x 1 = bordi sfumati (campione realista), y giro della volta, z lampo, w numero.
     pub live: Vec4,
+    /// Foschia bassa all'orizzonte: colore verso il sole, w quanta.
+    pub low: Vec4,
 }
 
 // ------------------------------------------------------------------ chi lo tiene
