@@ -219,8 +219,15 @@ fn casts() -> &'static Card {
 
 /// Scena `mostra`: i miracoli uno dopo l'altro sullo stesso prato, ognuno da capo. `--elenco 2,3,4` ne sceglie alcuni,
 /// `--fianco` li guarda di lato.
-const SHOW: u32 = 190;
 const CLICK: u32 = 34;
+/// Quanti fotogrammi ha ogni miracolo: `--passo n`.
+fn show() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter().position(|x| x == "--passo").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(190)
+    })
+}
 fn shown() -> Vec<usize> {
     let a: Vec<String> = std::env::args().collect();
     let own = a.iter().position(|x| x == "--elenco").and_then(|i| a.get(i + 1));
@@ -464,7 +471,7 @@ pub fn from_args() -> Option<Script> {
         "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
         "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
-        "mostra" => (0..shown().len() as u32).flat_map(|k| moments(k).into_iter().map(move |m| k * SHOW + CLICK + m)).collect(),
+        "mostra" => (0..shown().len() as u32).flat_map(|k| moments(k).into_iter().map(move |m| k * show() + CLICK + m)).collect(),
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
@@ -2495,8 +2502,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
         }
         "mostra" => {
-            let (all, g) = (shown(), (f - 1) % SHOW);
-            let k = all[(((f - 1) / SHOW) as usize).min(all.len() - 1)];
+            let (all, g) = (shown(), (f - 1) % show());
+            let k = all[(((f - 1) / show()) as usize).min(all.len() - 1)];
             use crate::sim::deck::Wonder;
             let w = CARDS[k].wonder;
             if g == 0 {
