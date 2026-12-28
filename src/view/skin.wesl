@@ -599,7 +599,9 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     var by = foot_at(g);
     by = clamp(by + vec4<f32>(rag * 1.1, rag * 1.1, rag * 1.4, 0.0) * smoothstep(vec4<f32>(0.0), vec4<f32>(0.2), by), vec4<f32>(0.0), vec4<f32>(1.0));
     let sill = smoothstep(0.70, 0.90, by.x) * (1.0 - river);
-    let shade = max(smoothstep(0.45, 0.85, by.y), smoothstep(0.35, 0.95, by.z) * 0.55 * smoothstep(0.35, 0.65, some)) * (1.0 - river);
+    // le foglie si diradano a mucchietti, senza un bordo netto
+    let strewn = noise(g * 2.7 + 5.0) * 0.55 + noise(g * 8.3 + 19.0) * 0.45;
+    let shade = max(smoothstep(0.30, 1.05, by.y + (strewn - 0.5) * 1.1 * smoothstep(0.05, 0.4, by.y)), smoothstep(0.35, 0.95, by.z) * 0.55 * smoothstep(0.35, 0.65, some)) * (1.0 - river);
     for (var k = 0; k < BEDS; k++) { all[k] *= (1.0 - sill * select(0.92, 0.45, k == PAVED)) * (1.0 - shade * select(0.80, 0.2, k == LEAVES || k == PAVED)); }
     all[DIRT] += sill * mix(0.85, 0.45, stony) + shade * 0.40;
     all[GRAVEL] += sill * 0.55 * stony;
