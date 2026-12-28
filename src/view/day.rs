@@ -559,7 +559,7 @@ pub fn shelter(
     let rgb = |c: Vec3| Color::linear_rgb(c.x, c.y, c.z);
     let (mut fog, mut air) = cam.into_inner();
     fog.color = rgb(c.haze.lerp(c.haze * 0.06 + vec3(0.050, 0.018, 0.017), k * 0.92));
-    fog.directional_light_color = rgb(now.now.glare() * (1.0 - k));
+    fog.directional_light_color = rgb(now.now.glare() * 0.6 * (1.0 - k));
     fog.falloff = FogFalloff::ExponentialSquared { density: c.density + (0.017 - c.density) * k };
     air.intensity = c.lift * (1.0 - 0.45 * k) + 5000.0 * now.shine * (1.0 - 0.8 * k);
     // al sole la lampada di chi gioca non si nota: serve di notte e sotto le volte
