@@ -34,7 +34,7 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 25] = [
+const GAME: [&str; 26] = [
     "ali",
     "schianti",
     "regia",
@@ -47,6 +47,7 @@ const GAME: [&str; 25] = [
     "avamposti",
     "paesaggio",
     "suolo",
+    "rilievo",
     "piedi",
     "scorte",
     "giri",
@@ -439,6 +440,8 @@ pub fn from_args() -> Option<Script> {
         // si entra nel nido e lo si attraversa, stanza dopo stanza
         "volo" => (40..=400).collect(),
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
+        // la forma della mappa, sempre dagli stessi quattro posti
+        "rilievo" => (0..4).map(|k| 311 + 12 * k).collect(),
         // il suolo dove è fatto in un certo modo per un motivo: `--nido` sceglie quale
         "suolo" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
@@ -1488,14 +1491,14 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 _ => {}
             }
         }
-        "suolo" => {
+        "suolo" | "rilievo" => {
             v.sim.players[0].hp = 100.0;
             if f < 300 {
                 return;
             }
             let k = ((f - 300) / 12) as usize;
             if f % 12 == 0 || f == 300 {
-                let (eye, to) = reasons(&v.sim, k % 8);
+                let (eye, to) = if name == "rilievo" { vistas(&v.sim, k % 4) } else { reasons(&v.sim, k % 8) };
                 l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.15));
                 // chi gioca sta nell'inquadratura: dà la misura
                 let d = (to - eye).with_y(0.0).normalize_or(Vec3::Z);
@@ -3987,6 +3990,35 @@ fn pad(sim: &Sim) -> Vec3 {
         (2..14).map(|d| sim.props.touched(sim.soil.on(*q + dir * d as f32 * 6.0) + Vec3::Y, 2.0).len().min(2)).sum::<usize>()
     };
     spots.filter(free).max_by_key(rich).unwrap_or(Vec3::ZERO)
+}
+
+/// Dove si vede la forma della mappa: dal basso verso la cima più alta, dalla cima verso il nido più vicino, a volo
+/// d'uccello, e dalla strada che sale di più.
+fn vistas(sim: &Sim, k: usize) -> (Vec3, Vec3) {
+    let zone = &sim.shift.as_ref().unwrap().zone;
+    let at = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
+    let high = |p: Vec2| at(p, 0.0).y;
+    let clear = |p: Vec2, r: f32| sim.props.near(at(p, 1.0), r).all(|w| w.low);
+    let all = (0..220 * 220).map(|i| vec2((i % 220) as f32 - 110.0, (i / 220) as f32 - 110.0) * 4.0);
+    let best = |f: &dyn Fn(Vec2) -> f32, from: &mut dyn Iterator<Item = Vec2>| from.max_by(|a, b| f(*a).total_cmp(&f(*b))).unwrap();
+    let top = best(&high, &mut all.clone().filter(|p| clear(*p, 7.0)));
+    let round = |c: Vec2, r: f32| (0..72).map(move |i| c + Vec2::from_angle(i as f32 * 0.0873) * r);
+    let foot = best(&|p| -high(p) - if clear(p, 9.0) { 0.0 } else { 60.0 }, &mut round(top, 150.0));
+    let nest = zone.nests.iter().map(|n| n.at).min_by(|a, b| a.distance(top).total_cmp(&b.distance(top))).unwrap_or(Vec2::ZERO);
+    match k {
+        0 => (at(foot, 3.0), at(top, 1.0)),
+        1 => (at(top, 3.4), at(nest, 6.0)),
+        2 => {
+            let from = top + (foot - top).normalize() * 300.0;
+            (vec3(from.x, high(top) + 26.0, from.y), at(top, -6.0))
+        }
+        _ => {
+            let road = |p: Vec2| [crate::sim::voxel::mat::TRACK, crate::sim::voxel::mat::COBBLE].contains(&sim.soil.skin(at(p, 0.0)));
+            let rise = |p: Vec2| best(&|q| high(q) - high(p) - if road(q) { 0.0 } else { 90.0 }, &mut round(p, 60.0));
+            let from = best(&|p| high(rise(p)) - high(p), &mut all.clone().filter(|p| road(*p)).step_by(3));
+            (at(from, 3.0), at(rise(from), 2.0))
+        }
+    }
 }
 
 /// Dove guardare per vedere una causa: roccia, conca bagnata, canaletto, riva, strada sul fianco, terrazza o gradoni, soglia di

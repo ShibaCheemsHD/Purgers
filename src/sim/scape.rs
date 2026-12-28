@@ -28,9 +28,9 @@ impl Biome {
     pub fn lay(self) -> Lay {
         match self {
             // dossi lunghi e dolci: si vede la strada salire e i campi piegarsi
-            Biome::Fields => Lay { broad: (120.0, 13.0), knolls: 0.8, beds: 0.0, rough: 0.10 },
-            Biome::Wood => Lay { broad: (62.0, 11.0), knolls: 2.2, beds: 0.0, rough: 0.30 },
-            Biome::Town => Lay { broad: (110.0, 9.0), knolls: 0.7, beds: 0.0, rough: 0.08 },
+            Biome::Fields => Lay { broad: (120.0, 13.0), knolls: 0.8, hills: (215.0, 42.0, 0.25), beds: 0.0, rough: 0.10 },
+            Biome::Wood => Lay { broad: (62.0, 11.0), knolls: 2.2, hills: (180.0, 48.0, 0.60), beds: 0.0, rough: 0.30 },
+            Biome::Town => Lay { broad: (110.0, 9.0), knolls: 0.7, hills: (205.0, 38.0, 0.35), beds: 0.0, rough: 0.08 },
         }
     }
     /// Colline tonde in più: quante e quanto ripide.

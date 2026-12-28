@@ -276,12 +276,15 @@ impl Zone {
     }
     /// Dà forma alla terra e la semina. Restituisce che cosa posarci sopra e che cosa cresce in ogni casella.
     pub fn shape(&self, soil: &mut super::soil::Soil) -> (Plan, Vec<u8>) {
-        soil.roll(self.seed % 5000 + 40, self.biome.lay(), self.calm(false));
+        let (plan, lay) = (self.plan(), self.biome.lay());
+        soil.roll(self.seed % 5000 + 40, lay, self.calm(false));
+        let low: Vec<_> = self.round(true).into_iter().filter(|c| !c.3).map(|c| (c.0, c.1)).collect();
+        soil.hills(&plan, lay.hills, &low, (self.biome == Biome::Town).then_some(self.town), self.seed % 5000 + 40);
         for (at, wide, high) in &self.hills {
             soil.mound(*at, *wide, *high);
         }
-        soil.benches(&self.round(true).into_iter().filter(|c| c.3).map(|c| (c.0, c.1)).collect::<Vec<_>>());
-        let (plan, rings) = (self.plan(), self.rings());
+        soil.benches(&self.round(true).into_iter().filter(|c| c.3).map(|c| (c.0, c.1)).collect::<Vec<_>>(), 26.0);
+        let rings = self.rings();
         soil.erode(&plan, self.biome, self.seed, self.calm(true));
         let mut crop = plan.paint(soil, self.biome, self.seed, &rings);
         soil.explain(&plan, self.seed, self.calm(true));
