@@ -29,7 +29,7 @@ impl Biome {
         match self {
             // dossi lunghi e dolci: si vede la strada salire e i campi piegarsi
             Biome::Fields => Lay { broad: (120.0, 13.0), knolls: 0.8, beds: 0.0, rough: 0.10 },
-            Biome::Wood => Lay { broad: (62.0, 11.0), knolls: 2.6, beds: 1.6, rough: 0.35 },
+            Biome::Wood => Lay { broad: (62.0, 11.0), knolls: 2.2, beds: 0.0, rough: 0.30 },
             Biome::Town => Lay { broad: (110.0, 9.0), knolls: 0.7, beds: 0.0, rough: 0.08 },
         }
     }
