@@ -279,7 +279,7 @@ fn ray_of(uv: vec2<f32>) -> vec3<f32> {
     let w = fin.world_from_clip * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     return normalize(w.xyz / w.w - fin.eye.xyz);
 }
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 47.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
 fn still(px: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715)))); }
 // Angoli e piedi delle cose: quanto il punto sta in fondo rispetto a coppie di punti opposti. 1/distanza è dritta lungo un
 // piano, quindi un muro o una strada visti di striscio non si sporcano.

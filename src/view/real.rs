@@ -180,8 +180,8 @@ impl Work {
 /// Le misure di una casa di `flora.rs`: larghezza, profondità, piani. Porte e finestre negli stessi posti.
 #[derive(Clone, Copy)]
 pub struct Plan(pub f32, pub f32, pub i32);
-const STOREY: f32 = 3.0;
-const PITCH: f32 = 0.52;
+pub(super) const STOREY: f32 = 3.0;
+pub(super) const PITCH: f32 = 0.52;
 /// Da questo livello in poi dentro le case non si guarda più: i vani diventano pannelli scuri.
 pub(super) const FAR: usize = 3;
 

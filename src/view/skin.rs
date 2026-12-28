@@ -49,7 +49,9 @@ impl Ways {
     pub const DARK: u8 = 8;
     /// Il paesaggio lontano: nessuna trama, solo tinte.
     pub const AFAR: u8 = 16;
-    const DEFS: [(u8, &str); 5] = [(Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
+    pub const LONG: u8 = 32;
+    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {

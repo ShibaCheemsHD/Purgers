@@ -134,7 +134,7 @@ fn gloom(p: vec2<f32>) -> f32 {
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 47.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
 
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Tratto fatto a mano: spessore e forza cambiano lungo la linea.
@@ -564,6 +564,29 @@ fn foot_at(g: vec2<f32>) -> vec4<f32> {
     return mix(a, b, f.y);
 }
 
+// Oltre le ombre vere: da un punto si risale verso il sole, e a ogni passo si guarda se la collina o ciò che ci sta sopra
+// (quarto canale di `foot`, vedi land.rs) è più alto del raggio. Così le case e gli alberi lontani allungano l'ombra, e gira col sole.
+fn long_shade(at: vec3<f32>, to: vec3<f32>, bias: f32) -> f32 {
+    let size = vec2<i32>(textureDimensions(foot));
+    let flat = length(to.xz);
+    if (size.x < 2 || flat < 0.05 || to.y < 0.0) { return 0.0; }
+    let dir = to.xz / flat;
+    let climb = max(to.y / flat, 0.06);
+    var dark = 0.0;
+    var t = 1.6;
+    for (var k = 0; k < 14; k++) {
+        let q = vec3<f32>(at.x + dir.x * t, at.y + climb * t, at.z + dir.y * t);
+        let i = vec2<i32>(floor(q.xz * 2.0)) + size / 2;
+        if (any(i < vec2<i32>(0)) || any(i >= size)) { break; }
+        let over = textureLoad(foot, i, 0).a * 25.5 - lift(q) - bias;
+        // più è lontano ciò che fa ombra, più il bordo è morbido
+        dark = max(dark, clamp(over / (0.4 + t * 0.05), 0.0, 1.0));
+        if (dark > 0.98) { break; }
+        t += 1.6 + t * 0.16;
+    }
+    return dark;
+}
+
 // La roccia si vede su pareti grandi: da lontano la trama si ripeterebbe a quadretti. Resta il suo colore medio, con strati
 // larghi e macchie che non si ripetono.
 fn crag_afar(b0: Bed, q: vec2<f32>, world: vec3<f32>, away: f32, foot: f32) -> Bed {
@@ -877,6 +900,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 share[k] = share[k] + (coats[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
                 continue;
             }
+        }
+        if (ids.z == LEAFY && ((ids[k] >= 53u && ids[k] <= 55u) || (ids[k] >= 57u && ids[k] <= 59u))) {
+            // una foglia vera è già piegata e sagomata: la trama del cuoio ci farebbe crepe a ragnatela
+            tex[k] = Tex(vec3<f32>(0.0), 0.5, 0.5);
+            continue;
         }
         let d = table[ids[k]].detail;
         // la vena del legno segue il verso della trave
@@ -1482,6 +1510,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
             // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }
+            @if(!SEMPLICE || OMBRE) {
+                if (soft_light && lights.n_directional_lights > 0u) {
+                    let to = lights.directional_lights[0].direction_to_light.xyz;
+                    let away = distance(in.world_position.xyz, view.world_position);
+                    let plant = (ids.z == LEAFY && ids.x >= 53u && ids.x <= 55u) || (ids.y == 57u && ids.x >= 57u && ids.x <= 59u);
+                    if (away > 62.0 && (real_floor || plant || (ids.y == 0u && in.world_normal.y > 0.5))) {
+                        let dark = long_shade(in.world_position.xyz, to, select(1.2, 0.15, real_floor)) * smoothstep(62.0, 88.0, away) * smoothstep(0.0, 0.10, to.y);
+                        c *= mix(vec3<f32>(1.0), vec3<f32>(0.34, 0.40, 0.58), dark * smoothstep(0.03, 0.25, dot(pbr.N, to) + 0.12));
+                    }
+                    if (plant) {
+                        // una foglia lascia passare la luce: contro il sole si accende di giallo, da dietro no
+                        let through = pow(max(dot(-eye, to), 0.0), 3.0) * smoothstep(0.02, 0.30, steps) * open;
+                        c += vivid(paint, 1.25) * vec3<f32>(1.25, 1.05, 0.45) * mix(vec3<f32>(1.0), hue, 0.5) * through * 1.1;
+                    }
+                }
+            }
             if (mood.lit.x > 0.9) { c = scale(x - mood.lit.w * select(0.3, 1.0, ids.x == GROUND), hand, color, plain, shadow, high, select(hue, mix(vec3<f32>(1.0), hue, mix(0.45, 1.0, smoothstep(1.0, 1.4, mood.lit.w))), ids.x == GROUND), select(0.9, 0.75, ids.x == GROUND) * smoothstep(8.0, 26.0, distance(in.world_position.xyz, view.world_position))); }
             let r = reflect(-eye, pbr.N);
             if (mood.lit.x > 0.9) {

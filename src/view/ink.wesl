@@ -88,7 +88,7 @@ const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 47.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
 
 @vertex
 fn vertex(packed: Vertex) -> Out {
