@@ -537,7 +537,7 @@ fn ranges(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
         // la cima è smussata: a spigolo vivo verrebbero tante piramidi
         let half = noise(g + 0.35 * noise(g * 3.3 + 40.0)) * 2.0 - 1.0;
         let crest = 1.10 - sqrt(half * half + 0.035);
-        let teeth = (1.0 - abs(noise(g * 2.7 + 11.0) * 2.0 - 1.0)) * 0.30 + noise(g * 7.1 + 3.0) * 0.12 + noise(g * 19.0) * 0.035;
+        let teeth = (1.0 - abs(noise(g * 2.7 + 11.0) * 2.0 - 1.0)) * 0.20 + noise(g * 7.1 + 3.0) * 0.12 + noise(g * 19.0) * 0.035;
         let sharp = select(crest * 0.62 + teeth, noise(g) * 0.8 + noise(g * 2.3 + 11.0) * 0.17 + noise(g * 34.0) * 0.030, k == 2);
         let top = (r.y * (0.16 + 0.84 * mass) * sharp - (eye.y - 6.0)) / r.x;
         let wide = max(fwidth(rise - top), 0.0006);
@@ -548,7 +548,7 @@ fn ranges(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
         let rib = noise(vec2<f32>(dot(g, vec2<f32>(3.1, 2.3)) * 2.6 + low * 1.7, low * 2.2 + f32(k) * 9.0)) * 0.65 + noise(vec2<f32>(dot(g, vec2<f32>(2.3, 3.1)) * 7.0 - low * 2.0, low * 6.0)) * 0.35;
         let rock = mix(vec3<f32>(0.36, 0.40, 0.44), vec3<f32>(0.62, 0.60, 0.52), smoothstep(0.35, 0.65, rib));
         let wood = mix(vec3<f32>(0.20, 0.27, 0.15), vec3<f32>(0.36, 0.42, 0.22), smoothstep(0.35, 0.65, rib));
-        let body = select(mix(wood * 1.2, rock, smoothstep(0.15, 0.6, low)), wood, k == 2) * (lum3(sky.haze.rgb) * 1.05 + 0.002);
+        let body = select(mix(wood * 1.2, rock, smoothstep(0.15, 0.6, low)), wood, k == 2) * mix(vec3<f32>(lum3(sky.haze.rgb)), sky.haze.rgb, 0.55) * 0.95;
         // l'aria riempie i piedi, e verso il sole si accende
         let air = clamp(r.w + (1.0 - low) * 0.30 + 0.16 * max(toward, 0.0) + 0.25 * sky.middle.w, 0.0, 0.97);
         c = mix(c, mix(body, sky.haze.rgb, air), cover);
