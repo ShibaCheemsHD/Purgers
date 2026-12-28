@@ -3,7 +3,7 @@ use super::super::mesh::pack;
 use super::super::real::{Dice, FAR, RUBBLE, Work, bent, roof, tile};
 use super::super::smith::Smith;
 use super::{both, clip, plank, way};
-use crate::sim::parish::{Back, Barn, Belfry, Church, DIAL, merlon, over};
+use crate::sim::parish::{Back, Barn, Belfry, Church, DIAL, HUNG, merlon, over};
 use crate::sim::soil::lump;
 use crate::sim::voxel::mat;
 use bevy::prelude::*;
@@ -645,11 +645,15 @@ pub fn belfry(seed: u32, less: usize) -> Mesh {
             let _ = k;
         }
     }
+    let lift = lift + HUNG;
     // il castello: trave, ceppo, ruota, e la campana
     let r = half(20.3 + lift) - 0.45;
-    plank(&mut w, vec3(-r, 20.34 + lift, 0.0), vec3(r, 20.34 + lift, 0.0), Vec3::Y, 0.15, 0.15);
+    for z in [-1.3f32, 1.3] {
+        plank(&mut w, vec3(-r, 20.34 + lift, z), vec3(r, 20.34 + lift, z), Vec3::Y, 0.13, 0.15);
+    }
+    plank(&mut w, vec3(0.0, 20.34 + lift, -1.3), vec3(0.0, 20.34 + lift, 1.3), Vec3::Y, 0.15, 0.15);
     for x in [-0.30, 0.30] {
-        s.bx(vec3(x, 20.26 + lift, 0.0), vec3(0.030, 0.26, 0.17), 0.006, mat::CAST);
+        s.bx(vec3(x * 0.6, 20.26 + lift, 0.0), vec3(0.030, 0.26, 0.17), 0.006, mat::CAST);
     }
     let n = [40, 40, 28, 18, 12, 8][less];
     let shape = [(0.02, 0.0), (0.80, 0.0), (0.86, -0.04), (0.88, 0.02), (0.80, 0.16), (0.70, 0.34), (0.585, 0.66), (0.52, 1.04), (0.49, 1.36), (0.44, 1.56), (0.32, 1.69), (0.14, 1.74), (0.0, 1.75)];

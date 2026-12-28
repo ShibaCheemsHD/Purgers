@@ -328,7 +328,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
-        "campione" if a_schiera().is_some() => vec![40],
+        "campione" if a_schiera().is_some() => vec![14],
         "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),

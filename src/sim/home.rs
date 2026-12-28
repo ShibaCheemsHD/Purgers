@@ -572,8 +572,9 @@ impl Design {
                     let down = r.of(&[-1.0f32, 1.0]);
                     let x = -down * (wide - FLIGHT.3 - 0.45);
                     if self.clear(w, side, Rect::new(x - 0.6, 3.05, x + 0.6, 5.2)) && self.clear(w, side, Rect::new((x - down * 0.1).min(x + down * (run - FLIGHT.3)), 0.0, (x - down * 0.1).max(x + down * (run - FLIGHT.3)), 1.0)) {
-                        self.extras.push((w, side, Extra::Stair { x, down }));
+                        // prima la porta in cima: con la scala già lì, il posto risulterebbe preso
                         self.open(w, side, Rect::new(x - 0.5, 3.05, x + 0.5, 5.2), Cut::French, true);
+                        self.extras.push((w, side, Extra::Stair { x, down }));
                     }
                 }
                 // la porta sta in una colonna di finestre: la facciata resta in ordine

@@ -307,14 +307,20 @@ impl Belfry {
             if let Some(y) = self.dial() {
                 o = add(o, mat::CONCRETE, both(vec2(p.x, p.y - y).length() - DIAL, (p.z - half).abs() - 0.14));
             }
-            // la campana, appesa a una trave
-            o = add(o, mat::WOOD_X, both(both((p.y - 20.3 - l).abs() - 0.18, p.z.abs() - 0.18), p.x.abs() - half + 0.4));
+            // la campana sta appesa a due travi che entrano nel muro di fianco agli archi, non sopra: lì cadrebbe
+            let l = l + HUNG;
+            let (y, reach) = ((p.y - 20.3 - l).abs() - 0.18, half - 0.4);
+            o = add(o, mat::BEAM, both(y, both((p.z.abs() - 1.3).abs() - 0.16, p.x.abs() - reach)));
+            o = add(o, mat::BEAM, both(y, both(p.x.abs() - 0.18, p.z.abs() - 1.3)));
             let b = vec2(p.x, p.z).length();
             let lip = 0.42 + 0.42 * ((20.0 + l - p.y) / 1.7).clamp(0.0, 1.0).powi(2);
-            add(o, mat::BRASS, both((b - lip).abs() - 0.14, (p.y - 19.2 - l).abs() - 0.95).min(both(b - 0.45, (p.y - 20.05 - l).abs() - 0.15)))
+            // di ferro nei conti: l'ottone lì è debole e non starebbe appeso. A vista resta di bronzo
+            add(o, mat::IRON, both((b - lip + 0.05).abs() - 0.20, (p.y - 19.2 - l).abs() - 0.95).min(both(b - 0.45, (p.y - 20.12 - l).abs() - 0.22)))
         })
     }
 }
+/// Quanto la campana sta più su di `lift`.
+pub const HUNG: f32 = 0.70;
 pub const DIAL: f32 = 0.92;
 /// Quanto `u`, lungo il muro, sta fuori dal merlo più vicino: cinque per lato, i due in fondo sugli spigoli.
 pub fn merlon(u: f32, half: f32) -> f32 {

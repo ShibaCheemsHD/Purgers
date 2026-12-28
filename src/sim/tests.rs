@@ -5352,6 +5352,12 @@ fn chiese_e_fienili_sempre_diversi_reggono() {
                         _ => unreachable!(),
                     };
                     let g = lair::sound(raw.clone());
+                    if let Belfry(n) = *k {
+                        let brass = |g: &Grid| g.solid().filter(|&i| g.cells[i] == mat::IRON && (g.origin.y + g.cell_of(i).y as f32 * 0.25 - 19.7 - parish::Belfry::of(n).lift()).abs() < 1.3).count();
+                        if brass(&g) * 10 < brass(&raw) * 8 {
+                            bad.lock().unwrap().push(format!("BRUTTO il campanile {n} perde la campana: {} di {}", brass(&g), brass(&raw)));
+                        }
+                    }
                     let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
                     let lost = 1.0 - g.count as f32 / raw.count as f32;
                     let cut = g.solid().filter(|&i| {
