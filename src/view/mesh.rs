@@ -1493,7 +1493,13 @@ pub fn refresh<'a>(
         pool.scope(|s| {
             for (g, who, new, twin) in suits {
                 let all = vec![true; blocks(g).len()];
-                s.spawn(async move { new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin) });
+                s.spawn(async move {
+                    let mut all = new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin);
+                    if twin.is_some() && who.0.own() {
+                        all.iter_mut().for_each(super::fine::spare);
+                    }
+                    all
+                });
             }
         })
         .into_iter()

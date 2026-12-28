@@ -894,7 +894,8 @@ impl Design {
         if w.cover == Cover::Flat {
             // il battuto sopra l'ultimo solaio, e il copertino del muretto
             let deck = both((p.y - eaves - 0.02).abs() - 0.14, inner - 0.12);
-            let deck = both(deck, -both((p.x + hx - 1.5).abs() - 0.9, (p.z + hz - 1.6).abs() - 0.9));
+            // su un'altana la botola sarebbe più di mezza terrazza: lì non c'è
+            let deck = if hx.min(hz) > 2.6 { both(deck, -both((p.x + hx - 1.5).abs() - 0.9, (p.z + hz - 1.6).abs() - 0.9)) } else { deck };
             let cope = both((p.y - slope).abs() - 0.10, both(outer - 0.08, -inner - 0.08));
             return (o, add((mat::ASHLAR, deck), mat::CONCRETE, cope));
         }

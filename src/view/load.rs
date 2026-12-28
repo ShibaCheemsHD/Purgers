@@ -101,6 +101,7 @@ impl View {
         self.epoch += 1;
         self.shapes.clear();
         self.twins.clear();
+        self.fine.clear();
         self.known.clear();
         self.fresh.clear();
         (self.ground, self.dirt) = (None, None);

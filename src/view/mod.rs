@@ -43,6 +43,7 @@ pub mod prova;
 mod ranges;
 mod real;
 mod rig;
+mod fine;
 mod house;
 mod works;
 mod golem;
@@ -103,6 +104,8 @@ pub struct View {
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
     twins: HashMap<(usize, usize), Coat>,
+    /// Gli edifici vicini, con le loro versioni più fini.
+    fine: HashMap<usize, fine::Fine>,
     /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
     veiled: Vec<(u32, (usize, bool))>,
     known: HashSet<usize>,
@@ -326,6 +329,7 @@ impl Plugin for ViewPlugin {
             shown: default(),
             shapes: default(),
             twins: default(),
+            fine: default(),
             veiled: vec![],
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
@@ -1036,5 +1040,9 @@ fn sync(
         }
         keep
     });
+    if !depot {
+        let now = view.sim.time;
+        fine::tend(&mut cmd, view, &mats, &mut meshes, eye, zoom, now);
+    }
     pace.skin.add(begun);
 }

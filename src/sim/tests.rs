@@ -5382,3 +5382,18 @@ fn chiese_e_fienili_sempre_diversi_reggono() {
     bad.iter().for_each(|b| println!("{b}"));
     assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
 }
+
+/// Quante case diverse ha ogni zona, e quante volte torna la stessa.
+#[test]
+#[ignore = "solo misura"]
+fn conta_le_case() {
+    use scape::Biome;
+    use shift::Zone;
+    for (seed, biome) in (0..6).flat_map(|s| Biome::ALL.map(|b| (s, b))) {
+        let (plan, _) = Zone::of(seed, biome).shape(&mut World::new(1).soil);
+        let own: Vec<_> = plan.items.iter().filter(|i| i.kind.own()).map(|i| i.kind).collect();
+        let once: std::collections::HashSet<_> = own.iter().copied().collect();
+        let farms = once.iter().filter(|k| matches!(k, flora::Kind::Farm(_))).count();
+        println!("ZONA {biome:?} {seed}: {} edifici, {} diversi, di cui cascine {farms}", own.len(), once.len());
+    }
+}
