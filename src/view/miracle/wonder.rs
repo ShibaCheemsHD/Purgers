@@ -398,9 +398,11 @@ impl Canvas<'_> {
             }
             self.skirt(foot, (9.0 * big) as usize, 6.5 * big, 0.6, vec4(0.26, 0.34, 0.06, 0.75));
             self.jolt(foot, 0.22 * big);
-            if self.airy() {
+            if big > 2.0 || self.airy() {
                 // spruzzi pesanti a punte, e ai più grossi la nube che gonfia accesa da dentro
-                self.cloud.eject(foot, 10.0 * big.sqrt() + 3.0, 0.55, 1.1 + 0.2 * big, MURK * vec4(1.6, 2.0, 0.8, 1.2));
+                if big > 1.0 {
+                    self.cloud.eject(foot, 10.0 * big.sqrt() + 3.0, 0.55, 1.1 + 0.2 * big, MURK * vec4(1.6, 2.0, 0.8, 1.2));
+                }
                 if big > 2.0 {
                     self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 4.0, 1.9 * big, 3.6, MURK);
                     self.cloud.shock(foot + Vec3::Y, 9.0, 0.36, 0.9);
@@ -437,7 +439,12 @@ impl Canvas<'_> {
                 self.strip(Kind::Blaze, q, q + tip, 1.25 * big, TOXIN, (k * 1.5).min(1.0), seed);
             }
         }
-        self.hurl(Chunk::Acid, foot + Vec3::Y * 0.6, t, (9.0 * big) as i32, (5.0 * big, 10.5 * big), 0.20 * big, 300 + seed);
+        // schizzi di tre forze, così non salgono tutti alla stessa altezza
+        for (n, k) in [0.55, 0.85, 1.2].into_iter().enumerate() {
+            let size = 0.15 * big.sqrt() * (1.3 - 0.4 * k);
+            let push = (5.5 * big.sqrt() * (1.5 - k), 10.5 * big.sqrt() * k);
+            self.hurl(Chunk::Acid, foot + Vec3::Y * 0.6, t, (4.0 * big) as i32, push, size, 300 + seed + 50 * n as i32);
+        }
     }
 
     /// Orizzontale, di traverso a chi guarda.
