@@ -39,6 +39,13 @@ pub struct Flash {
     power: f32,
 }
 
+/// Un lampo che si raffredda di colore mentre sale di tanto.
+#[derive(Component)]
+pub struct Cooling(f32);
+/// Una scheggia che brucia: quanta strada ha fatto dall'ultimo sbuffo.
+#[derive(Component)]
+pub struct Trail(f32);
+
 /// Qualche scheggia diversa per ogni materiale.
 #[derive(Resource)]
 pub struct BitAssets {
@@ -232,31 +239,82 @@ impl Spray<'_, '_, '_> {
             }
         }
     }
-    /// Uno scoppio di fuoco: lampo, palla, fumo che si porta via la luce, braci, bruciatura.
+    /// Uno scoppio di fuoco: lampo, palla che rotola e si fa fumo, terra scagliata a punte, polvere che corre raso terra,
+    /// l'aria che si piega, sassi ardenti con la scia. `k` è la grandezza: 1 è una carica.
     fn blast(&mut self, view: &View, at: Vec3, k: f32) {
-        let n = view.sim.soil.normal(at);
-        let low = at.y - view.sim.soil.at(at) < 1.6 * k;
-        let foot = view.sim.soil.on(at);
-        self.light(at + Vec3::Y * 0.4, Color::srgb(1.0, 0.62, 0.28), 1_500_000.0 * k, 0.38);
-        self.c.star(at, 1.5 * k, 0.065, muzzle_hue());
-        self.c.glow(at, 3.4 * k, 0.22, vec4(2.6, 1.1, 0.3, 1.0));
-        for _ in 0..(18.0 * k) as usize {
-            let v = self.c.any() * (3.0 + 6.5 * self.r()) * k + Vec3::Y * 1.6;
-            let (size, life) = ((0.65 + 0.75 * self.r()) * k, 0.30 + 0.34 * self.r());
-            self.c.fire(at + v * 0.03, v, size, life, fire());
+        let soil = &view.sim.soil;
+        let (n, foot) = (soil.normal(at), soil.on(at));
+        let low = at.y - foot.y < 1.6 * k;
+        // con l'aria già piena se ne aggiunge meno: il lampo e le scintille restano, il fumo si divide
+        let room = 1.0 - self.c.air.full();
+        let earth = dust();
+        self.burn(at + Vec3::Y * 0.7 * k, 2_600_000.0 * k, 0.95 * k.sqrt(), 2.2 * k);
+        self.c.star(at, 2.3 * k, 0.05, muzzle_hue());
+        self.c.glow(at, 5.5 * k, 0.16, vec4(3.4, 1.9, 0.8, 1.0));
+        let soot = vec4(0.215, 0.180, 0.155, 1.1);
+        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 3.0 * k.sqrt(), 2.9 * k, 5.0 * k.sqrt(), soot);
+        if room > 0.45 {
+            // due lobi più piccoli: la sagoma non è mai una palla sola
+            for _ in 0..2 {
+                let d = (self.c.any() * vec3(1.0, 0.45, 1.0) + Vec3::Y * 0.35).normalize();
+                let r = (1.4 + 0.7 * self.r()) * k;
+                self.c.fireball(at + d * 0.7 * k + Vec3::Y * 0.3 * k, d * 6.0 * k, r, 3.0 * k.sqrt(), soot);
+            }
         }
-        for i in 0..(17.0 * k) as usize {
-            let v = self.c.any() * (1.6 + 4.6 * self.r()) * k + Vec3::Y * (1.0 + 1.6 * self.r());
-            let (size, life) = ((0.75 + 0.95 * self.r()) * k, 1.0 + 1.7 * self.r());
-            self.c.soot(at + v * 0.05, v, size, life, soot(), if i % 3 == 0 { 1.0 } else { 0.35 });
+        for _ in 0..(7.0 * k) as usize {
+            // le lingue che escono dalla palla
+            let v = (self.c.any() + Vec3::Y * 0.4) * (7.0 + 7.0 * self.r()) * k;
+            let (size, life) = ((0.30 + 0.35 * self.r()) * k, 0.16 + 0.16 * self.r());
+            self.c.fire(at + v * 0.04, v, size, life, fire());
         }
-        self.c.sparks(at, Vec3::Y, (46.0 * k) as usize, 8.0, 13.0, spark());
-        self.c.embers(at, 0.7 * k, (18.0 * k) as usize, 2.6, spark() * 0.6);
+        self.c.sparks(at, Vec3::Y, (54.0 * k) as usize, 9.0, 17.0, spark());
+        self.c.embers(at + Vec3::Y * 0.8 * k, 1.1 * k, (22.0 * k) as usize, 3.4, spark() * 0.6);
+        self.c.shock(at, 9.0 * k, 0.34, 1.0);
+        self.c.shimmer(at + Vec3::Y * 1.6 * k, 2.6 * k, 1.6);
+        for _ in 0..(9.0 * k) as usize {
+            let v = (self.c.any() + Vec3::Y * 0.9) * (5.0 + 6.0 * self.r()) * k.sqrt();
+            let (size, life) = ((0.05 + 0.10 * self.r().powi(2)) * k.sqrt(), 1.3 + 1.2 * self.r());
+            self.ember(at + v * 0.03, v, size, life);
+        }
         if low {
-            self.c.ring(foot + n * 0.06, n, 4.2 * k, 0.30, vec4(1.3, 0.62, 0.26, 0.9));
-            self.skirt(foot, (16.0 * k) as usize, 9.0 * k, 0.8 * k, dust());
-            self.c.stamp(Kind::Scorch, foot, n, 1.8 * k, 20.0, vec4(4.0, 1.1, 0.15, 1.0));
+            if room > 0.25 {
+                self.c.eject(foot, 18.5 * k.sqrt(), 0.40, 1.6 * k.sqrt(), (earth * vec4(0.55, 0.46, 0.38, 1.0)).with_w(1.6));
+                // il gambo che lega la palla a terra
+                let stem = (earth * vec4(0.80, 0.74, 0.68, 1.0)).with_w(0.8);
+                self.c.plume(foot, (1.3 * k, 2.0 * k), 6.5 * k, 4.6 * k.sqrt(), stem, 0.0);
+                self.c.surge(foot, 6.5 * k, 1.25 * k, 2.2 * k.sqrt(), earth.with_w(0.65));
+            } else {
+                self.skirt(foot, (12.0 * k) as usize, 9.0 * k, 0.8 * k, earth);
+            }
+            self.c.stamp(Kind::Scorch, foot, n, 2.4 * k, 24.0, vec4(2.6, 0.62, 0.08, 1.0));
+            for _ in 0..(16.0 * k) as usize {
+                let v = (self.s() * 0.9 + Vec3::Y * 1.3) * (3.0 + 5.0 * self.r()) * k.sqrt();
+                let (size, life) = ((0.03 + 0.08 * self.r().powi(2)) * k.sqrt(), 1.6 + 1.4 * self.r());
+                self.bit(foot + Vec3::Y * 0.1, mat::PLOW, v, size, life);
+            }
         }
+    }
+    /// La luce di un incendio: bianca, poi arancio, poi rossa, e intanto sale con la palla.
+    fn burn(&mut self, at: Vec3, power: f32, max: f32, rise: f32) {
+        let lamp = PointLight { color: Color::srgb(1.0, 0.86, 0.62), intensity: power, range: 26.0, ..default() };
+        self.cmd.spawn((Flash { life: 0.0, max, power }, Cooling(rise), lamp, Transform::from_translation(at)));
+    }
+    /// Un sasso ardente: vola come una scheggia e lascia dietro fuoco e fumo.
+    fn ember(&mut self, at: Vec3, vel: Vec3, size: f32, life: f32) {
+        if self.count >= MAX_BITS {
+            return;
+        }
+        self.count += 1;
+        let spin = self.s() * 12.0;
+        let mesh = self.a.shards[mat::EMBER as usize][(self.r() * 2.99) as usize].clone();
+        self.cmd.spawn((
+            Bit { vel, spin, size, life, age: 0.0 },
+            Trail(0.0),
+            Mesh3d(mesh),
+            MeshMaterial3d(self.a.skin.clone()),
+            NotShadowCaster,
+            Transform::from_translation(at).with_scale(Vec3::splat(size)),
+        ));
     }
     /// Un corpo che si apre.
     fn gore(&mut self, view: &View, at: Vec3, k: f32) {
@@ -265,6 +323,10 @@ impl Spray<'_, '_, '_> {
         for _ in 0..(30.0 * k) as usize {
             let (d, speed) = (self.c.any(), 4.0 + 5.0 * self.r());
             self.c.blood(at, d, 1, speed, red);
+        }
+        if k > 1.1 && self.c.air.full() < 0.5 {
+            // chi scoppia lascia una nebbia rossa
+            self.c.dustball(at, Vec3::Y * 0.6, 1.5 * k, 1.1, vec4(0.30, 0.012, 0.016, 0.7));
         }
         for _ in 0..(7.0 * k) as usize {
             let v = self.c.any() * (1.2 + 2.6 * self.r());
@@ -326,6 +388,12 @@ pub fn spawn(
                     spray.bit(*p, *m, v, sz * 1.5, life);
                 }
                 // ciò che non si vede a pezzi si vede in nuvola: sangue per la carne, polvere per il resto
+                if cells.len() > 90 && bleeds(cells[0].1).is_none() {
+                    // una parete che cede: la polvere esce da tutta la rottura
+                    let mid = cells.iter().map(|c| c.0).sum::<Vec3>() / cells.len() as f32;
+                    let r = (cells.len() as f32 * size.powi(3)).cbrt().clamp(0.4, 1.6) * 2.0;
+                    spray.c.fallout(mid - Vec3::Y * r * 0.35, r, powder(cells[cells.len() / 2].1) * vec4(1.0, 1.0, 1.0, 0.8));
+                }
                 let cloudy = cells.first().is_some_and(|c| matter::of(c.1).kind != Break::Bend);
                 let n = if cloudy { (cells.len() as f32).sqrt() * 0.55 } else { 0.0 };
                 for k in 0..(n as usize).min(9) {
@@ -451,12 +519,36 @@ pub fn spawn(
                 }
                 look.shake_at(*p, if *burst { 0.9 } else { 0.12 });
             }
+            Ev::Fell { at, m, bulk } => {
+                let foot = view.sim.soil.on(*at);
+                let puff = powder(*m);
+                if *bulk > 0.26 {
+                    // la polvere sta dove il pezzo ha toccato, non nel suo mezzo
+                    let at = foot.lerp(*at, 0.3);
+                    spray.c.fallout(at, 0.5 + 2.6 * bulk, puff.with_w(0.9 * puff.w));
+                } else {
+                    spray.dust(foot + Vec3::Y * 0.1, 3, 1.4, 0.7, puff);
+                }
+                for _ in 0..(12.0 * bulk) as usize {
+                    let v = spray.s() * (1.5 + 3.0 * bulk) + Vec3::Y * (1.5 + 2.5 * spray.r());
+                    let (size, life) = ((0.03 + 0.07 * spray.r().powi(2)) * (0.7 + bulk), 1.0 + 1.4 * spray.r());
+                    let from = foot + spray.s().with_y(0.1) * *bulk;
+                    spray.bit(from, *m, v, size, life);
+                }
+                look.shake_at(*at, 0.55 * bulk * bulk);
+            }
             Ev::Dust(p, v) => {
+                if *v >= 6.0 && spray.c.air.full() < 0.7 {
+                    spray.c.fallout(*p, 0.35 + 0.12 * v, dust().with_w(0.55));
+                }
                 let n = (*v as usize).clamp(2, 14) / 2 + 1;
                 spray.dust(*p, n, 1.2 + v * 0.16, 0.7, dust());
             }
             Ev::Thud(p, v) => {
                 let k = (*v * 0.12).clamp(0.4, 1.6);
+                if *v > 5.5 {
+                    spray.c.surge(view.sim.soil.on(*p), 1.6 + 2.6 * k, 0.45 + 0.35 * k, 1.1 + 0.5 * k, dust().with_w(0.7));
+                }
                 spray.skirt(*p, 6 + (6.0 * k) as usize, 2.6 + 3.0 * k, 0.45 + 0.35 * k, dust());
                 if *v > 6.0 {
                     let n = view.sim.soil.normal(*p);
@@ -629,7 +721,9 @@ pub fn spawn(
             }
             Ev::Unfurl { at, dir } => {
                 // il primo battito schiaccia l'aria a terra
-                spray.skirt(*at + Vec3::Y * 0.1, 16, 9.0, 0.75, dust());
+                spray.c.surge(view.sim.soil.on(*at), 5.5, 0.7, 1.4, dust().with_w(0.6));
+                spray.c.shock(*at + Vec3::Y, 5.0, 0.30, 0.7);
+                spray.skirt(*at + Vec3::Y * 0.1, 8, 9.0, 0.75, dust());
                 spray.c.ring(*at + Vec3::Y * 0.12, Vec3::Y, 3.4, 0.30, vec4(1.6, 1.4, 1.1, 0.8));
                 spray.c.ring(*at + Vec3::Y * 1.1 + *dir, *dir, 2.0, 0.22, vec4(1.6, 1.5, 1.3, 0.7));
                 look.shake(0.35);
@@ -643,11 +737,17 @@ pub fn spawn(
                     let (size, life) = (0.5 + 0.4 * spray.r(), 0.45 + 0.4 * spray.r());
                     spray.c.smoke(*at + side * s * 1.3, v, size, life, powder(*m) * vec4(1.0, 1.0, 1.0, 0.7));
                 }
+                spray.c.dustball(*at - *dir * 0.5, *dir * 2.5 + Vec3::Y * 0.6, 1.9, 2.6, powder(*m).with_w(0.8));
+                spray.c.shock(*at, 4.0, 0.22, 0.6);
                 spray.c.star(*at, 1.1, 0.06, vec4(2.6, 2.3, 1.9, 1.0));
                 look.shake(0.40);
             }
             Ev::Crash { at, dir } => {
-                spray.skirt(*at - Vec3::Y * 0.8, 14, 7.0, 0.9, dust());
+                let foot = view.sim.soil.on(*at);
+                spray.c.surge(foot, 5.0, 0.9, 1.7, dust().with_w(0.8));
+                spray.c.fallout(foot, 1.6, dust().with_w(0.8));
+                spray.c.shock(*at, 6.0, 0.28, 0.9);
+                spray.skirt(*at - Vec3::Y * 0.8, 8, 7.0, 0.9, dust());
                 spray.c.ring(*at - *dir * 0.2, *dir, 2.4, 0.22, vec4(1.8, 1.6, 1.3, 0.9));
                 spray.c.sparks(*at, -*dir, 22, 7.0, 6.0, spark());
                 look.shake(1.0);
@@ -661,14 +761,18 @@ pub fn spawn(
                     spray.c.ring(*p + n * 0.15, n, 5.0 + 4.0 * k as f32, 0.6 + 0.35 * k as f32, gold);
                 }
                 spray.c.embers(*p + Vec3::Y * 0.3, 5.0, 120, 3.4, gold * 1.6);
-                spray.skirt(*p, 26, 13.0, 1.3, vapour());
+                spray.c.surge(*p, 16.0, 1.6, 3.0, vapour().with_w(0.5));
+                spray.c.shock(*p + Vec3::Y, 22.0, 0.7, 1.4);
+                spray.skirt(*p, 10, 13.0, 1.3, vapour());
                 look.shake_at(*p, 0.8);
             }
             Ev::Landed(p) => {
                 spray.light(*p + Vec3::Y, Color::srgb(1.0, 0.86, 0.55), 2_000_000.0, 0.4);
                 let n = view.sim.soil.normal(*p);
                 spray.c.ring(*p + n * 0.1, n, 5.0, 0.40, vec4(2.2, 1.6, 0.8, 1.0));
-                spray.skirt(*p, 26, 12.0, 1.1, dust());
+                spray.c.surge(*p, 11.0, 1.6, 2.8, dust().with_w(0.8));
+                spray.c.shock(*p + Vec3::Y, 14.0, 0.45, 1.2);
+                spray.skirt(*p, 10, 12.0, 1.1, dust());
                 spray.c.sparks(*p, Vec3::Y, 30, 8.0, 9.0, spark());
                 spray.c.stamp(Kind::Crack, *p, n, 2.2, 30.0, vec4(3.0, 1.8, 0.6, 1.0));
                 look.shake(1.0);
@@ -1097,11 +1201,12 @@ pub fn update(
     time: Res<Time>,
     view: Res<View>,
     look: Res<Look>,
-    mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
-    mut flashes: Query<(Entity, &mut Flash, &mut PointLight)>,
+    mut cloud: ResMut<Cloud>,
+    mut bits: Query<(Entity, &mut Bit, &mut Transform, Option<&mut Trail>)>,
+    mut flashes: Query<(Entity, &mut Flash, &mut PointLight, &mut Transform, Option<&Cooling>), Without<Bit>>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    for (e, mut b, mut t) in &mut bits {
+    for (e, mut b, mut t, trail) in &mut bits {
         b.age += dt;
         if b.age > b.life {
             cmd.entity(e).despawn();
@@ -1124,13 +1229,38 @@ pub fn update(
             t.rotate(Quat::from_scaled_axis(b.spin * dt));
         }
         t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0) * look.veil(t.translation));
+        // la scia: uno sbuffo ogni tanto di strada, non di tempo, così è un filo e non una collana
+        if let Some(mut next) = trail
+            && k < 0.75
+            && b.vel != Vec3::ZERO
+        {
+            let gap = (b.size * 1.5).max(0.07);
+            next.0 += b.vel.length() * dt;
+            for n in 0..((next.0 / gap) as usize).min(4) {
+                let at = t.translation - b.vel.normalize_or(Vec3::Y) * (gap * n as f32);
+                let (wide, v, long) = (b.size * (1.5 + cloud.r()), b.vel * 0.05 + cloud.s() * 0.18, cloud.r());
+                if k < 0.26 {
+                    cloud.fire(at, v, wide * 1.1, 0.12 + 0.12 * long, fire());
+                }
+                let tone = soot() * vec4(2.4, 2.4, 2.4, 0.42 * (1.0 - k));
+                cloud.soot(at, v, wide * 2.4, 0.8 + 0.8 * long, tone, 0.5 * (1.0 - k * 3.0).max(0.0));
+            }
+            next.0 %= gap;
+        }
     }
-    for (e, mut f, mut l) in &mut flashes {
+    for (e, mut f, mut l, mut t, cool) in &mut flashes {
         f.life += dt;
         if f.life >= f.max {
             cmd.entity(e).despawn();
         } else {
-            l.intensity = f.power * (1.0 - f.life / f.max).powi(2);
+            let k = f.life / f.max;
+            l.intensity = f.power * (1.0 - k).powi(2);
+            if let Some(rise) = cool {
+                t.translation.y += rise.0 * dt / f.max;
+                // tremola come ciò che brucia
+                l.intensity *= 1.0 + 0.22 * (f.life * 61.0).sin() * (f.life * 37.0).cos();
+                l.color = Color::srgb(1.0, 0.86 - 0.52 * k.sqrt(), 0.62 - 0.55 * k.sqrt());
+            }
         }
     }
 }

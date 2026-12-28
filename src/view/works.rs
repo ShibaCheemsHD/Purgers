@@ -1,22 +1,44 @@
 //! Le strutture dei luoghi (`sim/places.rs`) fatte pezzo per pezzo, come le case di `real.rs`: stesse misure, assi, pietre
 //! e lamiere vere. Sono la veste di `dress.rs`: a rompersi sono i cubetti sotto.
 mod aqueduct;
+mod camp;
+mod church;
 mod farm;
+mod gifts;
 mod graves;
 mod hollow;
 mod market;
 mod stones;
 mod timber;
+mod village;
+mod yard;
 
 use super::real::{Dice, FAR, Work, bent, reveals, window};
 use super::smith::Smith;
+use crate::sim::flora::Kind;
 use crate::sim::soil::lump;
 use crate::sim::voxel::mat;
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
-pub fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru")
+/// Il nome di ciò che si veste qui, tra i luoghi e le cose dei borghi.
+pub fn name(k: Kind) -> Option<&'static str> {
+    Some(match k {
+        Kind::Named(n) if has(n) => n,
+        Kind::Church => "chiesa",
+        Kind::Belfry => "campanile",
+        Kind::Barn => "fienile",
+        Kind::Fountain => "fontana",
+        Kind::Well => "pozzo",
+        Kind::Stall => "bancarella",
+        Kind::Bale => "balla",
+        Kind::Snag => "albero",
+        Kind::Drywall => "secco",
+        _ => return None,
+    })
+}
+fn has(name: &str) -> bool {
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero" | "tettoia" | "portale" | "serra" | "cassone" | "serbatoio" | "cassa" | "muro")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -40,6 +62,31 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "catasta" => timber::logs(seed, less),
         "assi" => timber::planks(less),
         "gru" => timber::crane(less),
+        "riserva" => gifts::hoard(seed == 1, less),
+        "linfa" => gifts::sap(seed == 1, less),
+        "porta" => gifts::door(less),
+        "aureola" => gifts::relic(less),
+        "cisterna" => camp::cistern(less),
+        "capsula" => camp::pod(less),
+        "sacello" => camp::shrine(less),
+        "condotta" => camp::culvert(seed, less),
+        "torre" => camp::mast(less),
+        "albero" => camp::snag(seed, less),
+        "tettoia" => yard::shed(less),
+        "portale" => yard::portal(less),
+        "serra" => yard::greenhouse(less),
+        "cassone" => yard::sandbox(less),
+        "serbatoio" => yard::tower(less),
+        "cassa" => yard::container(less),
+        "muro" => yard::wall(&crate::sim::prop::wall(seed), less),
+        "chiesa" => church::church(less),
+        "campanile" => church::belfry(less),
+        "fienile" => church::barn(less),
+        "fontana" => village::fountain(less),
+        "pozzo" => village::well(less),
+        "bancarella" => village::stall(seed, less),
+        "balla" => village::bale(less),
+        "secco" => village::drywall(seed, less),
         _ => unreachable!("{name}"),
     }
 }
@@ -72,9 +119,13 @@ fn cloth(w: &mut Work, n: UVec2, m: u8, at: impl Fn(Vec2) -> Vec3, keep: impl Fn
 }
 /// Unisce le due officine: `Work` per ciò che è di legno e pietra, `Smith` per ciò che è esatto.
 fn both(w: Work, s: Smith) -> Mesh {
-    let mut m = w.done();
-    m.merge(&s.done()).unwrap();
-    m
+    match (w.b.mesh(), s.mesh()) {
+        (Some(mut m), Some(o)) => {
+            m.merge(&o).unwrap();
+            m
+        }
+        (m, o) => m.or(o).unwrap(),
+    }
 }
 /// Toglie dai triangoli messi da `from` in poi ciò che sta dove `f` è positiva, tagliando sul filo. Gli orli del taglio, in
 /// coppie, per chi deve chiuderli.

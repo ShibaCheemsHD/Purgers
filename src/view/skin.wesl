@@ -51,6 +51,9 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var wake_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var floor_tex: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var cause: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var land: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var foot: texture_2d<f32>;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -162,7 +165,9 @@ fn vivid(c: vec3<f32>, k: f32) -> vec3<f32> { return max(mix(vec3<f32>(lum(c)), 
 // e con lui lo smalto chiaro della corazza e le penne (13).
 fn rich(c: vec3<f32>, m: u32) -> vec3<f32> {
     // le trame del terreno nascono già coi loro colori
-    if (m == GROUND) { return vivid(c, 0.88); }
+    // il prato al sole diventava acido: solo il verde si calma
+    if (m == GROUND) { return vivid(c, mix(0.92, 0.72, smoothstep(0.02, 0.25, (c.g - max(c.r, c.b)) / max(c.g, 0.001)))); }
+    if (m == 58u) { return vivid(c, 1.12); }
     if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || (m >= 32u && m <= 34u)) { return c; }
     let top = max(c.r, max(c.g, c.b));
     let full = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
@@ -348,6 +353,16 @@ fn vertex(packed: Vertex) -> VertexOutput {
             fold = clamp(w.b * 1.25 + max(w.a - 0.35, 0.0) * 0.5, 0.0, 1.0) * smoothstep(0.1, 0.5, tall);
         }
     }
+    @if(!LONTANO)
+    if (mood.shade.z > 0.5 && abs(v.color.b * 255.0 - 200.0) < 0.5 && v.color.r * 255.0 > 52.5 && v.color.r * 255.0 < 55.5) {
+        // le chiome respirano: una folata larga che le piega tutte insieme e un tremito di ogni ciuffo
+        let at = world.xyz;
+        let gust = sin(at.x * 0.09 + at.z * 0.06 - globals.time * 1.0) * 0.5 + 0.5;
+        let sway = sin(at.x * 0.45 + at.z * 0.38 + at.y * 0.30 - globals.time * 1.9);
+        let leaf = sin(at.x * 5.1 + at.z * 4.3 + at.y * 6.0 + globals.time * 6.3);
+        let much = (0.05 + 0.11 * gust) * sway + 0.10 * gust;
+        world += vec4<f32>(much + leaf * 0.020 * (0.4 + gust), leaf * 0.012, much * 0.55, 0.0);
+    }
     out.world_position = world;
     out.world_normal = n;
     out.position = position_world_to_clip(world.xyz);
@@ -369,13 +384,16 @@ const GRAVEL: i32 = 3;
 const PAVED: i32 = 4;
 const LEAVES: i32 = 5;
 const CLODS: i32 = 6;
-const BEDS: i32 = 7;
+const MUD: i32 = 7;
+const CRAG: i32 = 8;
+const PEBBLES: i32 = 9;
+const BEDS: i32 = 10;
 // metri di un riquadro, e quanto è alto il rilievo di ogni trama: le stesse righe in ground.rs
 const BED_WIDE: f32 = 2.5;
-const BED_TALL: array<f32, 7> = array<f32, 7>(0.060, 0.035, 0.022, 0.030, 0.040, 0.035, 0.075);
+const BED_TALL: array<f32, 10> = array<f32, 10>(0.060, 0.035, 0.022, 0.030, 0.040, 0.035, 0.075, 0.034, 0.080, 0.045);
 
 struct Bed { color: vec3<f32>, height: f32, lean: vec2<f32>, open: f32, rough: f32 }
-struct Floor { color: vec3<f32>, lean: vec2<f32>, height: f32, open: f32, rough: f32, sun: f32 }
+struct Floor { color: vec3<f32>, lean: vec2<f32>, height: f32, open: f32, rough: f32, sun: f32, water: f32 }
 
 // Il riquadro si ripeterebbe a vista d'occhio: a zone se ne prende un pezzo diverso, e dove due zone si toccano vince chi
 // sta più in alto. x e y le due zone, z quanto conta la seconda.
@@ -391,7 +409,7 @@ fn bed(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Bed 
     }
     @if(!SEMPLICE && !LONTANO) {
         // il selciato no: un ciottolo a cavallo di due zone verrebbe doppio
-        if (l == PAVED || (l > BEDS && l != 9 && l != 11)) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, q, l * 2 + 1, dx, dy)); }
+        if (l == PAVED || (l > BEDS && l != 12 && l != 14)) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, q, l * 2 + 1, dx, dy)); }
         let one = q + slip(z.x);
         let two = q + slip(z.y);
         if (z.z < 0.25) { return bed_of(textureSampleGrad(floor_tex, grain_sampler, one, l * 2, dx, dy), textureSampleGrad(floor_tex, grain_sampler, one, l * 2 + 1, dx, dy)); }
@@ -409,23 +427,30 @@ fn tall(l: i32, q: vec2<f32>, z: vec3<f32>, lod: f32) -> f32 {
 
 // La superficie vera di tutto ciò che non è terreno (vedi wall.rs): quale trama per quale materia, o -1.
 fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
-    if ((kind == BARK || kind == 203u) && k == 0) { return 12; }
-    if (kind == RUBBLE && id == 10u) { return 8; }
+    if ((kind == BARK || kind == 203u) && k == 0) { return 15; }
+    if (kind == RUBBLE && id == 10u) { return 11; }
     if (kind == LEAFY || (kind == 200u)) { return -1; }
-    if (id >= 49u && id <= 51u) { return 7; }
-    if ((id >= 9u && id <= 11u) || id == CONCRETE || id == 69u) { return 9; }
-    if ((id >= 24u && id <= 26u) || id == 68u) { return 10; }
-    if (id == 52u) { return 11; }
-    if (id == 3u || (id >= 32u && id <= 34u)) { return 13; }
-    if (id == 1u || id == 4u) { return 14; }
+    // massi e sassi sono della stessa roccia che affiora dal terreno
+    if (id == 21u) { return CRAG; }
+    if (id >= 49u && id <= 51u) { return 10; }
+    if ((id >= 9u && id <= 11u) || id == CONCRETE || id == 69u) { return 12; }
+    if ((id >= 24u && id <= 26u) || id == 68u) { return 13; }
+    if (id == 52u) { return 14; }
+    if (id == 3u || (id >= 32u && id <= 34u)) { return 16; }
+    if (id == 1u || id == 4u) { return 17; }
     return -1;
+}
+// Le materie su cui la terra si deposita: pietra, muri, legno, tegole, corteccia, ferro. Non la carne, non le chiome.
+fn earthy(ids: vec3<u32>) -> bool {
+    let l = coat_of(ids.x, ids.z, 0);
+    return ids.x == IRON || (l >= CRAG && l <= 15 && l != PEBBLES);
 }
 // metri di un riquadro
 fn coat_wide(l: i32) -> f32 {
-    if (l <= 8) { return 2.5; }
-    if (l == 9) { return 1.6; }
-    if (l == 12) { return 1.2; }
-    if (l >= 13) { return 0.5; }
+    if (l <= 11) { return 2.5; }
+    if (l == 12) { return 1.6; }
+    if (l == 15) { return 1.2; }
+    if (l >= 16) { return 0.5; }
     return 1.0;
 }
 struct Coat { color: vec3<f32>, push: vec3<f32>, height: f32, open: f32, rough: f32 }
@@ -453,7 +478,7 @@ fn coat(p0: vec3<f32>, dx0: vec3<f32>, dy0: vec3<f32>, w: vec3<f32>, l: i32) -> 
 }
 
 // Che trame ci sono in una casella della mappa: ogni terreno è un miscuglio, mai una tinta sola.
-fn mixed(all: ptr<function, array<f32, 7>>, id: u32, much: f32, dry: f32, worn: f32, stony: f32) {
+fn mixed(all: ptr<function, array<f32, 10>>, id: u32, much: f32, dry: f32, worn: f32, stony: f32) {
     if (much <= 0.0) { return; }
     if (id == TRACK) {
         (*all)[GRAVEL] += much * mix(0.45, 1.0, stony);
@@ -472,6 +497,9 @@ fn mixed(all: ptr<function, array<f32, 7>>, id: u32, much: f32, dry: f32, worn: 
         // dove non si passa la terra ha coperto i ciottoli, e sopra ci è cresciuta l'erba
         (*all)[DIRT] += much * 1.05 * smoothstep(0.10, 0.9, worn);
         (*all)[LUSH] += much * 0.95 * (1.0 - smoothstep(0.05, 0.5, dry)) * smoothstep(0.3, 0.9, stony) * (1.0 - worn);
+    } else if (id == WATER) {
+        (*all)[PEBBLES] += much * mix(0.55, 1.0, stony);
+        (*all)[MUD] += much * mix(0.80, 0.35, stony);
     } else if (id == ASH) {
         // attorno ai nidi: terra riarsa, zolle e stoppie morte
         (*all)[DIRT] += much * mix(1.0, 0.55, stony);
@@ -487,6 +515,49 @@ fn mixed(all: ptr<function, array<f32, 7>>, id: u32, much: f32, dry: f32, worn: 
     }
 }
 
+// Perché la terra è fatta così (vedi erode.rs): x umida, y roccia, z calpestata, w fertile. Un valore al metro, sfumato.
+fn cause_at(g: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(cause));
+    if (size.x < 2) { return vec4<f32>(0.0); }
+    let at = g - 0.5;
+    let i = vec2<i32>(floor(at)) + size / 2;
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(textureLoad(cause, clamp(i, vec2<i32>(0), top), 0), textureLoad(cause, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
+    let b = mix(textureLoad(cause, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(cause, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
+    return mix(a, b, f.y);
+}
+
+// Quota di un nodo del terreno: due byte su due canali, gli stessi numeri di `SPAN` in soil.rs.
+fn land_node(i: vec2<i32>, top: vec2<i32>) -> f32 {
+    let c = textureLoad(land, clamp(i, vec2<i32>(0), top), 0).rg;
+    return (c.r * 65280.0 + c.g * 255.0) / 65535.0 * 128.0 - 64.0;
+}
+// Metri sopra il suolo, buche scavate comprese. Fuori dalla zona, e dove non c'è una zona, il suolo è a zero.
+fn lift(p: vec3<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(land));
+    let at = p.xz * 2.0 + f32(size.x / 2);
+    if (size.x < 2 || any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(size - 1))) { return p.y; }
+    let i = vec2<i32>(floor(at));
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(land_node(i, top), land_node(i + vec2<i32>(1, 0), top), f.x);
+    let b = mix(land_node(i + vec2<i32>(0, 1), top), land_node(i + 1, top), f.x);
+    return p.y - mix(a, b, f.y);
+}
+// Che cosa c'è vicino (vedi foot.rs): x muro, 1 a contatto e 0 a un metro e mezzo; y tronco, 0 a due metri; z sotto una chioma.
+fn foot_at(g: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(foot));
+    if (size.x < 2) { return vec4<f32>(0.0); }
+    let at = g * 2.0 - 0.5;
+    let i = vec2<i32>(floor(at)) + size / 2;
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(textureLoad(foot, clamp(i, vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
+    let b = mix(textureLoad(foot, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(foot, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
+    return mix(a, b, f.y);
+}
+
 // `q` metri sulla superficie, `side` e `up` i suoi due versi nel mondo.
 fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, run: vec2<f32>) -> Floor {
     let g = world.xz;
@@ -498,8 +569,9 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     let wide = noise(g * 0.021 + 40.0) * 0.45 + noise(g * 0.083 + 3.0) * 0.33 + noise(g * 0.41 + 14.0) * 0.22 + rag;
     let some = noise(g * 0.13 + 70.0) * 0.55 + noise(g * 0.52 + 8.0) * 0.45 + rag;
     let stony = smoothstep(0.35, 0.65, noise(g * 0.19 + 21.0) * 0.6 + noise(g * 0.9 + 33.0) * 0.4);
-    var all: array<f32, 7>;
+    var all: array<f32, 10>;
     var burnt = 0.0;
+    var river = 0.0;
     // la mappa ha caselle di mezzo metro: si sfumano tra loro, e dove si toccano decide il rilievo
     let size = vec2<i32>(textureDimensions(paint));
     if (size.x > 1) {
@@ -513,18 +585,50 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
             let id = u32(textureLoad(paint, clamp(i + o, vec2<i32>(0), size - 1), 0).r * 255.0 + 0.5);
             let lush = select(0.0, 0.08, id == GRASS);
             burnt += select(0.0, much, id == ASH);
+            river += select(0.0, much, id == WATER);
             mixed(&all, id, much, smoothstep(0.42, 0.66, wide - lush), smoothstep(0.57, 0.70, some - lush), stony);
         }
     } else {
         mixed(&all, 0u, 1.0, smoothstep(0.42, 0.66, wide), smoothstep(0.57, 0.70, some), stony);
     }
-    // sulle pareti ripide l'erba non regge: resta la terra tagliata
+    // le cause: dove si passa l'erba sparisce, dove l'acqua si ferma è verde e poi fango, dove è ripido affiora la roccia
+    var why = cause_at(g);
+    why = clamp(why + vec4<f32>(rag * 1.2, rag * 1.8, rag * 2.0, 0.0) * smoothstep(vec4<f32>(0.0), vec4<f32>(0.25), why), vec4<f32>(0.0), vec4<f32>(1.0));
+    let soft = 1.0 - min(all[PAVED] + burnt, 1.0);
+    let lush = smoothstep(0.15, 0.60, max(why.x, why.w)) * soft;
+    all[LUSH] += all[DRY] * lush;
+    all[DRY] *= 1.0 - lush;
+    let trod = smoothstep(0.30, 0.75, why.z) * soft * 0.9;
+    let mud = smoothstep(0.62, 0.86, why.x) * soft * (1.0 - river);
+    for (var k = 0; k < BEDS; k++) { all[k] *= 1.0 - max(select(trod, trod * 0.2, k == GRAVEL || k == PEBBLES), mud); }
+    all[DIRT] += trod * (1.0 - mud) * mix(1.0, 0.5, stony);
+    all[GRAVEL] += trod * (1.0 - mud) * 0.6 * stony;
+    all[MUD] += mud;
+    // al piede di un muro gocciola e non si taglia: una striscia di terra battuta coi calcinacci, poi l'erba più grassa.
+    // Attorno ai tronchi e sotto le chiome foglie cadute e terra ombrosa
+    var by = foot_at(g);
+    by = clamp(by + vec4<f32>(rag * 1.1, rag * 1.1, rag * 1.4, 0.0) * smoothstep(vec4<f32>(0.0), vec4<f32>(0.2), by), vec4<f32>(0.0), vec4<f32>(1.0));
+    let sill = smoothstep(0.70, 0.90, by.x) * (1.0 - river);
+    // le foglie si diradano a mucchietti, senza un bordo netto
+    let strewn = noise(g * 2.7 + 5.0) * 0.55 + noise(g * 8.3 + 19.0) * 0.45;
+    let shade = max(smoothstep(0.30, 1.05, by.y + (strewn - 0.5) * 1.1 * smoothstep(0.05, 0.4, by.y)), smoothstep(0.35, 0.95, by.z) * 0.55 * smoothstep(0.35, 0.65, some)) * (1.0 - river);
+    for (var k = 0; k < BEDS; k++) { all[k] *= (1.0 - sill * select(0.92, 0.45, k == PAVED)) * (1.0 - shade * select(0.80, 0.2, k == LEAVES || k == PAVED)); }
+    all[DIRT] += sill * mix(0.85, 0.45, stony) + shade * 0.40;
+    all[GRAVEL] += sill * 0.55 * stony;
+    all[LEAVES] += shade * 0.75;
+    let fat = smoothstep(0.15, 0.55, by.x) * (1.0 - sill) * soft * (1.0 - trod);
+    all[LUSH] += all[DRY] * fat;
+    all[DRY] *= 1.0 - fat;
+    // sulle pareti ripide l'erba non regge: resta la terra tagliata, o gli strati di roccia. Ai piedi, i sassi caduti
     let steep = 1.0 - smoothstep(0.62, 0.82, n.y + (some - 0.5) * 0.2);
-    if (steep > 0.0) {
-        for (var k = 0; k < BEDS; k++) { all[k] *= 1.0 - steep; }
-        all[DIRT] += steep * 0.55;
-        all[CLODS] += steep * 0.60;
-    }
+    let rock = max(smoothstep(0.38, 0.62, why.y), steep * smoothstep(0.10, 0.35, why.y)) * soft;
+    let scree = smoothstep(0.12, 0.34, why.y) * (1.0 - rock) * soft * smoothstep(0.35, 0.65, stony);
+    let cut = max(steep, rock);
+    for (var k = 0; k < BEDS; k++) { all[k] *= (1.0 - cut) * (1.0 - 0.7 * scree); }
+    all[GRAVEL] += scree * 0.9 * (1.0 - cut);
+    all[DIRT] += steep * (1.0 - rock) * 0.55;
+    all[CLODS] += steep * (1.0 - rock) * 0.60;
+    all[CRAG] += rock;
     var first = 0;
     for (var k = 1; k < BEDS; k++) { if (all[k] > all[first]) { first = k; } }
 
@@ -567,13 +671,13 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     }
 
     // si sommano solo le trame che contano, e dove due si contendono il posto vince la più alta
-    var out = Floor(vec3<f32>(0.0), vec2<f32>(0.0), 0.0, 0.0, 0.0, sun);
+    var out = Floor(vec3<f32>(0.0), vec2<f32>(0.0), 0.0, 0.0, 0.0, sun, 0.0);
     @if(SEMPLICE) {
         let b = bed(first, q, z, ddx, ddy);
-        out = Floor(b.color, vec2<f32>(0.0), b.height, 0.6 + 0.4 * b.height, b.rough, 1.0);
+        out = Floor(b.color, vec2<f32>(0.0), b.height, 0.6 + 0.4 * b.height, b.rough, 1.0, 0.0);
     }
     @if(!SEMPLICE) {
-        var beds: array<Bed, 7>;
+        var beds: array<Bed, 10>;
         var top = 0.0;
         for (var k = 0; k < BEDS; k++) {
             if (all[k] < 0.06) { all[k] = 0.0; continue; }
@@ -609,7 +713,30 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     }
     // macchie larghe di tinta: un prato non è mai tutto dello stesso verde
     let mood_a = noise(g * 0.047 + 90.0) * 0.6 + noise(g * 0.23 + 55.0) * 0.4;
-    out.color *= mix(vec3<f32>(0.80, 0.84, 0.86), vec3<f32>(1.20, 1.12, 0.98), smoothstep(0.25, 0.75, mood_a));
+    out.color *= mix(vec3<f32>(0.80, 0.84, 0.86), vec3<f32>(1.16, 1.08, 1.02), smoothstep(0.25, 0.75, mood_a));
+    // dove si vede davvero l'acqua: nel letto dei fossi, e in mezzo al fango nelle impronte più fonde. La riva la fa il
+    // rilievo, così i sassi alti restano fuori
+    let low = 0.5 - out.height;
+    let pool = smoothstep(0.80, 0.98, why.x) * soft * smoothstep(0.955, 0.985, n.y) * (1.0 - cut);
+    // dove il letto scende ripido l'acqua non sta ferma a specchio: passa in rivoli fra i sassi
+    let level = smoothstep(0.93, 0.985, n.y);
+    let deep = max(river - mix(1.02, 0.52, level) + low * mix(1.3, 0.28, level), (pool - 0.72 + low * 1.1 + (some - 0.5) * 0.5) * 0.5 * step(0.02, pool));
+    out.water = smoothstep(0.0, 0.05, deep);
+    // la terra bagnata è scura e lucida, e il rilievo si chiude
+    let wet = max(smoothstep(0.45, 0.92, why.x) * (1.0 - 0.7 * smoothstep(0.3, 0.9, all[LUSH])) * soft, smoothstep(0.05, 0.45, river));
+    out.color *= mix(vec3<f32>(1.0), vec3<f32>(0.58, 0.55, 0.52), wet);
+    out.rough = mix(out.rough, 0.30 + 0.35 * out.height, wet);
+    if (out.water > 0.0) {
+        // più è fonda meno si vede il letto
+        let murk = mix(0.25, 0.93, smoothstep(0.0, 0.34, deep));
+        out.color = mix(out.color, mix(out.color * vec3<f32>(0.80, 0.84, 0.72), vec3<f32>(0.020, 0.026, 0.015), murk), out.water);
+        out.lean *= 1.0 - out.water;
+        out.open = mix(out.open, 1.0, out.water);
+        out.sun = mix(out.sun, 1.0, out.water);
+        out.rough = mix(out.rough, 1.0, out.water);
+    }
+    // contro un muro o un tronco arriva meno cielo
+    out.color *= 1.0 - 0.42 * max(smoothstep(0.62, 1.0, by.x), 0.8 * smoothstep(0.60, 1.0, by.y));
     // il nido guasta la terra: più scura e spenta, ma si legge ancora
     let gray = dot(out.color, vec3<f32>(0.30, 0.59, 0.11));
     out.color = mix(out.color, mix(vec3<f32>(gray), out.color, 0.55) * vec3<f32>(0.66, 0.53, 0.48), burnt);
@@ -673,8 +800,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 
-    // nella resa naturale il terreno ha le sue trame (l'acqua no)
-    let real_floor = look == 7 && mood.shade.w > 1.5 && ids.x == GROUND && (patch_id <= GRASS || patch_id == ASH);
+    // nella resa naturale il terreno ha le sue trame
+    let real_floor = look == 7 && mood.shade.w > 1.5 && ids.x == GROUND && patch_id <= ASH;
     var ground: Floor;
     var side = vec3<f32>(1.0, 0.0, 0.0);
     var up = vec3<f32>(0.0, 0.0, 1.0);
@@ -758,6 +885,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var metal = 0.0;
     var cavity = 0.0;
     var swell = 0.0;
+    // quanto la terra ha coperto la materia sotto
+    var settled = 0.0;
     for (var k = 0; k < 3; k++) {
         if (share[k] <= 0.0) { continue; }
         if (real_floor && ids[k] == GROUND) {
@@ -779,7 +908,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (dressed[k]) {
             let s = coats[k];
             // il muro di sassi ha i colori suoi, le altre trame prendono quello della materia
-            c = select(r.color.rgb * s.color * 4.0, s.color * 1.15, ids.z == RUBBLE && ids[k] == 10u);
+            c = select(r.color.rgb * s.color * 4.0, s.color * 1.15, (ids.z == RUBBLE && ids[k] == 10u) || ids[k] == 21u);
             ro = clamp(s.rough + (r.color.a - 0.9) * 0.25, 0.1, 1.0);
             t.push = s.push * 2.3 / max(r.detail.z, 0.05);
             pit = mix(0.45, 1.0, s.open);
@@ -1162,6 +1291,57 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         cavity += pit * mix(0.45, 1.0, smoothstep(0.15, 0.55, t.height)) * share[k];
     }
 
+    // Ciò che sta fermo sul terreno ne porta addosso un po': schizzi di fango in basso, muschio dove è umido o in ombra, polvere
+    // e terra su ciò che guarda in alto. È la terra di quel punto, con la stessa trama: così muri, tronchi e massi nascono da lì
+    @if(!LONTANO)
+    if (look == 7 && mood.shade.w > 1.5 && mesh_functions::get_tag(in.instance_index) == 0u && !real_floor && ids.y != 57u && earthy(ids)) {
+        let at = in.world_position.xyz;
+        let h = lift(at);
+        if (h > -0.6 && h < 2.6) {
+            let wn = normalize(in.world_normal);
+            let why = cause_at(at.xz);
+            let by = foot_at(at.xz);
+            let u = vec2<f32>(at.x + at.z * 0.83, at.y);
+            let rag = noise(u * vec2<f32>(0.9, 0.5)) * 0.50 + noise(u * vec2<f32>(3.7, 2.3) + 9.0) * 0.32 + noise(u * vec2<f32>(13.0, 9.0) + 31.0) * 0.18;
+            // l'acqua del terreno umido fa salire il segno
+            let high = mix(0.16, 0.85, smoothstep(0.25, 0.80, rag)) * mix(0.75, 1.35, why.x);
+            let wall = 1.0 - smoothstep(high * 0.35, high, h);
+            let stain = 1.0 - smoothstep(high * 0.8, high * 2.3, h);
+            let flat = smoothstep(0.55, 0.90, wn.y);
+            let sheet = flat * smoothstep(0.35, 0.60, rag) * (1.0 - smoothstep(0.6, 2.2, h));
+            var ww = pow(abs(wn), vec3<f32>(4.0));
+            ww /= ww.x + ww.y + ww.z;
+            let soaked = why.x > 0.66;
+            // il rilievo della materia trattiene lo sporco: prima negli incavi, poi ovunque
+            let hold = clamp((max(wall, sheet * 0.8) - (cavity - 0.62) * 0.5 - 0.30) * 2.6, 0.0, 1.0);
+            color *= mix(vec3<f32>(1.0), vec3<f32>(0.70, 0.64, 0.56), stain * 0.75);
+            if (hold > 0.01) {
+                let s = coat(at, wdx, wdy, ww, select(DIRT, MUD, soaked));
+                color = mix(color, s.color * 1.25 * mix(0.60, 1.0, s.open), hold);
+                push = mix(push, back * s.push, hold);
+                rough = mix(rough, s.rough, hold);
+            }
+            // il muschio vuole umido, ombra o una chioma sopra; sta sulle facce che guardano in alto e in basso contro terra
+            var green = 0.0;
+            @if(!SEMPLICE) {
+            let damp = max(why.x * 0.9, max(by.z * 0.75, why.w * 0.55)) + select(0.0, 0.16, ids.z == BARK || ids.z == 203u || ids.x == 21u);
+            let where_ = max(1.0 - smoothstep(0.10, 1.0, h / max(high * 1.6, 0.1)), flat * 0.75);
+            green = clamp((damp + where_ * 0.55 + (rag - 0.5) * 1.5 - 0.98 - (cavity - 0.62) * 0.3) * 3.5, 0.0, 1.0) * 0.85;
+            if (green > 0.01) {
+                let s = coat(at * 1.7, wdx * 1.7, wdy * 1.7, ww, LUSH);
+                color = mix(color, s.color * vec3<f32>(0.80, 0.86, 0.72) * mix(0.55, 1.0, s.open), green);
+                push = mix(push, back * s.push * 1.2, green);
+                rough = mix(rough, 0.95, green);
+            }
+            }
+            // nell'ultimo palmo la luce passa piano da quella del muro a quella del suolo
+            let seam = (1.0 - smoothstep(0.0, 0.16, h)) * (1.0 - abs(wn.y));
+            push += back * vec3<f32>(0.0, 1.0, 0.0) * seam * 0.7;
+            cavity *= 1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.35, h));
+            settled = max(hold, green);
+        }
+    }
+
     // la spinta agisce solo lungo la superficie
     push -= n * dot(push, n);
     var bent = normalize(n + push);
@@ -1188,8 +1368,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // su cui sta, e il suo colore
         let lay = smoothstep(7.0, 28.0, distance(in.world_position.xyz, view.world_position));
         pbr.N = normalize(mix(pbr.N, vec3<f32>(0.0, 1.0, 0.0), lay * 0.9));
-        open = mix(open, 0.85, lay * 0.9);
-        if (ids.x == 58u) { color = mix(color, table[GRASS].color.rgb, lay * 0.8); }
+        open = mix(open, 0.74, lay * 0.9);
+        if (ids.x == 58u) { color = mix(color, table[GRASS].color.rgb * vec3<f32>(0.92, 0.84, 0.90), lay * 0.85); }
     }
     pbr.diffuse_occlusion = vec3<f32>(open);
     pbr.specular_occlusion = open * open;
@@ -1265,7 +1445,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
             var paint = color;
             // le trame di muri, legno e tetti hanno già le tinte delle cose vere: appena un velo in più
-            if (soft_light) { paint = mix(rich(color, ids.x), vivid(color, select(0.96, 0.78, ids.z == RUBBLE)), select(0.0, select(0.8, 0.50, ids.x >= 49u && ids.x <= 52u && ids.z != RUBBLE), any(dressed))); }
+            if (soft_light) { 
+                // intonaci e tegole restano caldi, ma nella stessa gamma di terra e legno: accesi di più sembravano incollati
+                let painted = ids.x >= 49u && ids.x <= 52u && ids.z != RUBBLE;
+                paint = mix(rich(color, ids.x), vivid(color, select(select(0.96, 0.84, painted), 0.78, ids.z == RUBBLE)), select(0.0, 0.8, any(dressed)));
+                if (settled > 0.0) { paint = mix(paint, rich(color, GROUND), settled); }
+            }
             c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
             // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }
@@ -1277,6 +1462,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, high * clamp(steps, 0.0, 0.7), shine * 0.55);
             } else {
                 c += select(hue, mix(hue * 0.35, color * 2.2, 0.6), soft_light) * smoothstep(select(0.70, 0.84, soft_light), select(0.92, 0.99, soft_light), r.y) * gloss * steps * mood.lit.x * select(1.0, 0.45, soft_light);
+            }
+            if (real_floor && ground.water > 0.0) {
+                // l'acqua è quasi nera vista dall'alto e uno specchio di taglio: il cielo, e in basso la riva di fronte
+                let q = in.world_position.xz;
+                let away = distance(in.world_position.xyz, view.world_position);
+                let calm = 1.0 - smoothstep(6.0, 40.0, away) * 0.8;
+                let a = q * 1.7 - run * globals.time * 0.45;
+                let b = q * 5.3 + vec2<f32>(run.y, -run.x) * 3.0 - run * globals.time * 0.9;
+                let na = noise(a);
+                let nb = noise(b);
+                let tip = vec2<f32>(noise(a + vec2<f32>(0.12, 0.0)) - na, noise(a + vec2<f32>(0.0, 0.12)) - na) * 0.95 + vec2<f32>(noise(b + vec2<f32>(0.15, 0.0)) - nb, noise(b + vec2<f32>(0.0, 0.15)) - nb) * 0.55;
+                let wn = normalize(vec3<f32>(-tip.x * calm, 1.0, -tip.y * calm));
+                let back = reflect(-eye, wn);
+                let mirror = 0.05 + 0.95 * pow(1.0 - max(dot(eye, wn), 0.0), 5.0);
+                let sky = fog.base_color.rgb * mix(vec3<f32>(0.17, 0.18, 0.12), vec3<f32>(0.70, 0.73, 0.74), smoothstep(0.06, 0.34, back.y + (na - 0.5) * 0.10));
+                c = mix(c, sky, clamp(mirror, 0.0, 0.85) * ground.water);
+                @if(!SEMPLICE) {
+                    if (lights.n_directional_lights > 0u) {
+                        let hot = pow(max(dot(back, lights.directional_lights[0].direction_to_light.xyz), 0.0), 220.0);
+                        c += hue * hot * 0.8 * ground.water * min(steps, 1.0);
+                    }
+                }
             }
             if (mood.shade.x > 0.0 && ids.x != GROUND) {
                 // ombra piena sul fianco del tratto grosso: scura ma del suo colore, così la forma si legge
@@ -1320,6 +1527,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let e = max(fwidth(rim), 0.03);
         let away = distance(in.world_position.xyz, view.world_position);
         c = mix(c, vec3<f32>(1.0, 0.46, 0.16) * 0.95, smoothstep(0.66 - e, 0.66 + e, rim) * 0.85 * (1.0 - smoothstep(25.0, 45.0, away)));
+    }
+    if (look == 7 && mood.shade.y > 0.5) {
+        let who = mesh_functions::get_tag(in.instance_index);
+        if (who == 1u || who == 3u) {
+            if (who == 1u) { c = max(c, vivid(color, 1.15) * 0.46 * (0.6 + 0.4 * open)); }
+            // chi si muove ha sempre un orlo del colore del sole dalla parte del sole, e dall'altra uno freddo appena accennato:
+            // si stacca anche quando tutto attorno è in ombra. Nient'altro nel mondo lo ha
+            let eye = normalize(view.world_position - in.world_position.xyz);
+            let wn = normalize(in.world_normal);
+            let rim = 1.0 - max(dot(wn, eye), 0.0);
+            var warm = vec3<f32>(1.0, 0.72, 0.34);
+            var to = vec3<f32>(0.0, 1.0, 0.0);
+            @if(!SEMPLICE) {
+                if (lights.n_directional_lights > 0u) {
+                    to = lights.directional_lights[0].direction_to_light.xyz;
+                    let l = lights.directional_lights[0].color.rgb;
+                    warm = l / max(max(l.r, max(l.g, l.b)), 0.0001);
+                }
+            }
+            // stoffe, cuoio e penne sono piene di pieghe: lì l'orlo si spezzerebbe in puntini
+            let hard = select(1.0, 0.0, ids.z == LEAFY || (who == 3u && (ids.x == 12u || ids.x == 14u || ids.x == 41u || ids.x == 45u)));
+            let side = smoothstep(-0.35, 0.65, dot(wn, to));
+            let off = distance(in.world_position.xyz, view.world_position);
+            let line = smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
+            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * hard;
+        }
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }

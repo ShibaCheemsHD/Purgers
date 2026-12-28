@@ -27,9 +27,14 @@ pub struct Script {
     shots: Vec<u32>,
     end: u32,
 }
+impl Script {
+    pub fn now(&self) -> u32 {
+        self.frame
+    }
+}
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 23] = [
+const GAME: [&str; 25] = [
     "ali",
     "schianti",
     "regia",
@@ -41,6 +46,8 @@ const GAME: [&str; 23] = [
     "arredi",
     "avamposti",
     "paesaggio",
+    "suolo",
+    "piedi",
     "scorte",
     "giri",
     "banco",
@@ -387,6 +394,7 @@ pub fn from_args() -> Option<Script> {
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
+        "scoppi" | "scoppiprato" => [2, 5, 10, 18, 30, 50, 80, 130].map(|k| 40 + k).to_vec(),
         // i punti deboli da vicino: scorticato, rigattiere, portale
         "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
@@ -494,6 +502,16 @@ pub fn from_args() -> Option<Script> {
         // si entra nel nido e lo si attraversa, stanza dopo stanza
         "volo" => (40..=400).collect(),
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
+        // il suolo dove è fatto in un certo modo per un motivo: `--nido` sceglie quale
+        "suolo" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 311 + 12 * k).collect()
+        }
+        // dove le strutture entrano nel terreno: casa, quercia, muretto, casa sulla strada, e gli stessi da lontano
+        "piedi" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..8).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 152 + 12 * k).collect()
+        }
         "paesaggio" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
@@ -580,7 +598,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" => {
+                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" | "scoppiprato" => {
                     // un prato aperto e piatto: davanti a chi lancia non c'è niente per 34 metri
                     let mut sim = Sim::shift(zone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
                     let all: Vec<Vec3> = sim.props.iter().map(|q| q.body.pose.translation).collect();
@@ -662,6 +680,11 @@ pub fn plugin(app: &mut App) {
                         v.sim.spawn_hoarder(FOE, BACK + 0.5, Mode::Dummy);
                         v.sim.spawn_otre(FOE + vec3(3.9, 0.0, 0.0), Mode::Dummy);
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + vec3(3.0, 0.0, 0.0), HERO + vec3(3.0, 0.0, 0.0));
+                        return;
+                    }
+                    // davanti a una struttura non deve starci nessuno
+                    if !WORKS.is_empty() {
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + Vec3::X * 40.0, HERO + Vec3::X * 40.0);
                         return;
                     }
                     v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
@@ -1271,7 +1294,14 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
     }
     let works = a_opera();
     if !works.is_empty() {
-        for (at, g) in works {
+        for (at, mut g) in works {
+            if std::env::args().any(|a| a == "--rotti") {
+                // un colpo sul fianco davanti, uno in cima all'altro capo
+                let (lo, d) = (g.origin, g.dims.as_vec3() * g.size);
+                for (p, r) in [(vec3(0.68, 0.45, 0.92), 0.16), (vec3(0.18, 0.88, 0.70), 0.13)] {
+                    (0..10).for_each(|_| _ = g.carve(lo + d * p, (r * d.length()).clamp(0.3, 1.0), 40.0));
+                }
+            }
             put(super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap(), at, 0.0, false);
         }
         return;
@@ -1519,6 +1549,43 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     l.fixed = still(c + vec3(9.0, 2.6, 10.0), c + Vec3::Y * 2.0, 1.0);
                 }
                 _ => {}
+            }
+        }
+        "suolo" => {
+            v.sim.players[0].hp = 100.0;
+            if f < 300 {
+                return;
+            }
+            let k = ((f - 300) / 12) as usize;
+            if f % 12 == 0 || f == 300 {
+                let (eye, to) = reasons(&v.sim, k % 8);
+                l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.15));
+                // chi gioca sta nell'inquadratura: dà la misura
+                let d = (to - eye).with_y(0.0).normalize_or(Vec3::Z);
+                let q = v.sim.soil.on(eye + d * 7.0 + d.cross(Vec3::Y) * 2.8);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                println!("SUOLO {k}: {eye}");
+            }
+        }
+        "piedi" => {
+            v.sim.players[0].hp = 100.0;
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if f < 140 {
+                return;
+            }
+            let one = std::env::args().any(|x| x == "--nido").then(nest);
+            let k = one.unwrap_or(((f - 140) / 12) as usize).min(7);
+            if (f - 140) % 12 == 0 {
+                let (eye, to) = footing(&v.sim, k);
+                // `--occhio` guarda un punto preciso della mappa
+                let (eye, to) = a_occhio().unwrap_or((eye, to));
+                l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.0));
+                let p = &mut v.sim.players[0];
+                let q = v.sim.soil.on(eye - (to - eye).with_y(0.0).normalize_or(Vec3::Z) * 6.0);
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                println!("PIEDI {k}: {eye} verso {to}");
             }
         }
         "paesaggio" => {
@@ -2846,6 +2913,38 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 v.sim.ev.append(&mut out.ev);
             }
         }
+        // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca
+        "scoppi" | "scoppiprato" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            v.sim.players[0].hp = 100.0;
+            if f == 1 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            if f == 2 {
+                use crate::sim::prop;
+                for (x, z, g) in [(3.0, 26.0, prop::shed()), (-6.0, 24.0, prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], 5))] {
+                    let p = on(&v, x, z);
+                    v.sim.add(p, yaw + 0.4, g);
+                }
+                for (x, z) in [(-2.4, 13.5), (2.2, 12.5), (0.8, 16.0), (-1.0, 17.0)] {
+                    let p = on(&v, x, z);
+                    v.sim.spawn_flea(p, yaw, Mode::Dummy);
+                }
+            }
+            let hits = [(40, 0.0, 14.0), (200, -7.0, 19.0), (209, -3.5, 20.0), (218, 0.0, 21.0), (227, 3.5, 22.0), (330, 3.0, 24.6)];
+            for (_, x, z) in hits.iter().filter(|h| h.0 == f) {
+                let p = on(&v, *x, *z) + Vec3::Y * 0.4;
+                let mut out = Out::default();
+                v.sim.blast(p, &mut out);
+                v.sim.ev.append(&mut out.ev);
+            }
+            let (x, z, far) = if f < 190 { (0.0, 14.0, 9.0) } else { (0.0, 21.5, 15.0) };
+            let eye = on(&v, x - far * 0.55, z - far * 0.85) + Vec3::Y * 1.7;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(on(&v, x, z) + Vec3::Y * 2.1, Vec3::Y), 1.05));
+        }
         "effetti" => {
             l.fixed = Some((Transform::from_xyz(-2.6, 2.0, 9.2).looking_at(vec3(-1.5, 1.2, 0.5), Vec3::Y), 0.95));
             if let Some(e) = v.sim.pack.iter().min_by(|a, b| b.pos.x.total_cmp(&a.pos.x)) {
@@ -4014,4 +4113,82 @@ fn pad(sim: &Sim) -> Vec3 {
         (2..14).map(|d| sim.props.touched(sim.soil.on(*q + dir * d as f32 * 6.0) + Vec3::Y, 2.0).len().min(2)).sum::<usize>()
     };
     spots.filter(free).max_by_key(rich).unwrap_or(Vec3::ZERO)
+}
+
+/// Dove guardare per vedere una causa: roccia, conca bagnata, canaletto, riva, strada sul fianco, terrazza o gradoni, soglia di
+/// casa, pendio aperto. Restituisce da dove e verso che cosa.
+fn footing(sim: &Sim, k: usize) -> (Vec3, Vec3) {
+    use crate::sim::flora::Kind;
+    let soil = &sim.soil;
+    let hard = |p: Vec3| matches!(soil.skin(p), mat::TRACK | mat::COBBLE);
+    // dal più adatto: su un po' di pendio, con davanti prato o strada, e la vista libera
+    let mut best: Option<(f32, Vec3, Vec3)> = None;
+    for p in sim.props.iter() {
+        let Some((kind, _)) = Kind::of(&p.body.grid) else { continue };
+        let fits = match k % 4 {
+            0 | 3 => kind.home().is_some_and(|h| !h.3),
+            1 => kind == Kind::Oak || kind == Kind::Beech,
+            _ => kind == Kind::Drywall,
+        };
+        let c = p.body.pose.translation;
+        if !fits || crate::sim::gloom::depth(c.xz()) > -40.0 {
+            continue;
+        }
+        let r = kind.home().map_or(0.3, |h| h.1 * 0.5);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            let d = p.body.pose.rotation * vec3(a.cos(), 0.0, a.sin());
+            let to = soil.on(c + d * r);
+            let eye = soil.on(c + d * (r + if k < 4 { 3.4 } else { 9.0 }) + d.cross(Vec3::Y) * 1.6);
+            let free = (1..10).all(|j| sim.props.probe(soil.on(to.lerp(eye, 0.25 + j as f32 * 0.083)), 0.3, 0.3, 2.5).is_none());
+            if !free {
+                continue;
+            }
+            let road = hard(soil.on(c + d * (r + 1.5))) as i32 as f32;
+            let score = if k % 4 == 3 { road * 3.0 } else { -road * 3.0 } + soil.slope(to).length().min(0.35) * 3.0 - c.length() * 0.0005;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, eye + Vec3::Y * if k < 4 { 1.7 } else { 2.2 }, to + Vec3::Y * if k < 4 { 0.35 } else { 0.9 }));
+            }
+        }
+    }
+    let (_, eye, to) = best.unwrap_or((0.0, Vec3::new(5.0, 3.0, 5.0), Vec3::ZERO));
+    (eye, to)
+}
+fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
+    use crate::sim::soil::HALF;
+    let soil = &sim.soil;
+    let at = |p: Vec2| soil.on(vec3(p.x, 0.0, p.y));
+    let why = |p: Vec2| soil.why(p);
+    let clear = |p: Vec2| crate::sim::gloom::depth(p) < -40.0;
+    let mean = |p: Vec2, c: usize, r: f32| (0..12).map(|i| why(p + Vec2::from_angle(i as f32 * 2.4) * r * (i as f32 / 12.0).sqrt())[c]).sum::<f32>() / 12.0;
+    let score = |p: Vec2| -> f32 {
+        let s = soil.slope(at(p).with_y(0.0)).length();
+        let skin = soil.skin(at(p));
+        match k {
+            0 => mean(p, 1, 5.0),
+            1 => mean(p, 0, 4.0) - (skin == mat::WATER) as i32 as f32 - s,
+            2 => why(p)[0] - 1.5 * mean(p, 0, 7.0) + s,
+            3 => (skin == mat::WATER) as i32 as f32 + mean(p, 1, 9.0),
+            4 => (skin == mat::TRACK) as i32 as f32 * (0.2 + s) + 0.5 * (at(p + 6.0).y - at(p - 6.0).y).abs().min(3.0),
+            5 => (0..10).map(|i| soil.slope(at(p + Vec2::from_angle(i as f32 * 2.4) * i as f32)).length()).filter(|s| *s > 0.6).count() as f32,
+            6 => mean(p, 2, 4.0) - (matches!(skin, mat::TRACK | mat::COBBLE)) as i32 as f32,
+            _ => (at(p + 14.0).y - at(p - 14.0).y).abs() + 2.0 * mean(p, 3, 8.0),
+        }
+    };
+    let n = (HALF / 3.0) as i32;
+    let all = (0..4 * n * n).map(|i| vec2((i % (2 * n) - n) as f32 + 0.4, (i / (2 * n) - n) as f32 + 0.7) * 3.0);
+    let far = |p: Vec2| sim.nests.iter().all(|n| n.inside(at(p)) < -45.0);
+    let to = all.filter(|p| clear(*p) && far(*p)).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap();
+    let to = at(to);
+    // da valle, dove la vista è libera
+    let open = |d: Vec3| (1..=8).filter(|i| sim.props.probe(at((to + d * *i as f32 * 1.7).xz()), 0.5, 0.3, 3.0).is_none()).count() as f32;
+    let dir = (0..16)
+        .map(|i| Quat::from_rotation_y(i as f32 * 0.3927) * Vec3::X)
+        .max_by(|a, b| {
+            let v = |d: &Vec3| open(*d) - 0.35 * (at((to + *d * 13.0).xz()).y - to.y);
+            v(a).total_cmp(&v(b))
+        })
+        .unwrap();
+    let eye = at((to + dir * 13.0).xz()) + Vec3::Y * 3.2;
+    (eye.with_y(eye.y.max(to.y + 1.6)), to + Vec3::Y * 0.5)
 }

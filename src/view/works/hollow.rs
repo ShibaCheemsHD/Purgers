@@ -1,5 +1,5 @@
 //! L'albero cavo: un tronco di mille anni, morto in piedi, con dentro una stanza. Stesse misure di `places::hollow`.
-use super::super::real::{BARK, Dice, LEAFY, Work};
+use super::super::real::{Dice, LEAFY, OLD, Work};
 use super::super::smith::Smith;
 use super::{both, clip, way};
 use crate::sim::soil::lump;
@@ -83,7 +83,7 @@ pub fn hollow(less: usize) -> Mesh {
                 // il muschio sale dal basso, dal lato in ombra
                 let moss = ((damp - 0.62 + 0.30 * (1.0 - p.y / 4.5).max(-0.4) - 0.10 * u.z) * 4.0).clamp(0.0, 0.66);
                 let deep = 0.50 - 1.5 * ridge(a, p.y);
-                let m = if side > 0.0 { [mat::WOOD, mat::LEAF, BARK] } else { [mat::WOOD, mat::COAL, 0] };
+                let m = if side > 0.0 { [mat::WOOD, mat::LEAF, OLD] } else { [mat::WOOD, mat::COAL, 0] };
                 // dentro è annerito in basso: qualcuno ci ha fatto fuoco
                 let soot = if side > 0.0 { moss } else { (0.55 - p.y / 6.0).clamp(0.0, 0.6) };
                 w.put(p, nor, m, [soot, 0.0], if side > 0.0 { deep.clamp(0.36, 0.80) } else { 0.52 }, 0.8);

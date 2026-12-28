@@ -38,6 +38,8 @@ pub mod path;
 pub mod plan;
 pub mod plow;
 pub mod prop;
+pub mod erode;
+pub mod foot;
 pub mod scape;
 pub mod shift;
 pub mod site;
@@ -220,6 +222,8 @@ pub enum Ev {
     Burst(Vec3),
     Died(Vec3, bool),
     Dust(Vec3, f32),
+    /// Un pezzo di qualcosa è arrivato a terra: di che materia, e quanto conta da 0 a 1.
+    Fell { at: Vec3, m: u8, bulk: f32 },
     Thud(Vec3, f32),
     Step(Vec3, f32),
     Hurt,
@@ -1357,7 +1361,7 @@ impl World {
                     // un corpo che cade non alza polvere: i cubetti dei nemici sono fini, quelli dei muri no
                     let dusty = !matches!(matter::of(c.main).kind, Break::Bend | Break::Shatter | Break::Pulp);
                     if dusty && c.body.grid.size > 0.05 {
-                        out.ev.push(Ev::Dust(at, jerk * 0.5));
+                        out.ev.push(Ev::Fell { at, m: c.main, bulk: vol });
                     }
                 }
             }

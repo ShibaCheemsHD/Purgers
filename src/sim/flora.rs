@@ -337,10 +337,10 @@ fn cypress(s: u32) -> Grid {
 fn poplar(s: u32) -> Grid {
     let tall = Kind::Poplar.tall(s);
     carve(vec3(-1.9, -0.4, -1.9), vec3(1.9, tall + 0.5, 1.9), 0.19, |p| {
-        let t = ((p.y - 2.6) / (tall - 2.6)).clamp(0.0, 1.0);
+        let t = ((p.y - 1.8) / (tall - 1.8)).clamp(0.0, 1.0);
         let r = 1.45 * (t * PI * 0.92 + 0.22).sin().max(0.0).powf(0.75);
         let c = vec2(0.22 * (p.y * 0.5 + s as f32).sin(), 0.2 * (p.y * 0.43).cos());
-        let leaf = ((vec2(p.x, p.z) - c).length() - r + 0.8 * tufts(p, 0.95, s + 3)).max(2.5 - p.y).max(p.y - tall);
+        let leaf = ((vec2(p.x, p.z) - c).length() - r + 0.8 * tufts(p, 0.95, s + 3)).max(1.7 - p.y).max(p.y - tall);
         clad((mat::WOOD, trunk(p, Vec3::Y * 8.0, Vec3::ZERO, 0.27)), mat::LEAF, leaf * 0.9)
     })
 }
@@ -403,12 +403,12 @@ fn beech(s: u32, m: u8) -> Grid {
 fn woodland(s: u32, sick: bool) -> Canopy {
     let h = |k| rnd(k, s + 90);
     let fork = vec3(1.2 * h(1) - 0.6, 5.6 + 1.6 * h(2), 1.2 * h(3) - 0.6);
-    let balls: Vec<(Vec3, f32)> = (0..if sick { 5 } else { 7 })
+    let balls: Vec<(Vec3, f32)> = (0..7)
         .map(|k| {
             let a = k as f32 * 2.4 + h(4) * 4.0;
             let out = if k == 0 { 0.2 } else { 1.2 + 0.9 * h(k + 5) };
             let up = if k == 0 { 3.4 } else { 0.5 + 2.4 * h(k + 15) };
-            (fork + vec3(a.cos() * out, up, a.sin() * out), (1.25 + 0.45 * h(k + 25)) * if sick { 0.72 } else { 1.0 })
+            (fork + vec3(a.cos() * out, up, a.sin() * out), (1.25 + 0.45 * h(k + 25)) * if sick { 0.90 } else { 1.0 })
         })
         .collect();
     // la chioma pesa in mezzo al tronco, o l'albero si rovescia da solo
@@ -552,13 +552,14 @@ fn fountain() -> Grid {
         o = add(o, mat::CONCRETE, both(side - 2.6, (p.y + 0.10).abs() - 0.20));
         o = add(o, mat::WATER, both(side - 2.40, (p.y - 0.36).abs() - 0.16));
         o = add(o, mat::CONCRETE, both(far - (0.42 + 0.10 * (p.y * 3.0).sin()), (p.y - 1.2).abs() - 1.3));
-        let cup = both((far - (0.35 + 1.0 * ((p.y - 1.9) / 0.6).clamp(0.0, 1.0).sqrt())).abs() - 0.14, (p.y - 2.2).abs() - 0.32);
-        o = add(o, mat::CONCRETE, cup);
+        let cup = both((p.y - 2.04 - 0.47 * ((far - 0.3).max(0.0) / 1.1).powi(2)).abs() - 0.21, far - 1.46);
+        // tazza e angelo sporgono: di pietra squadrata, se no l'orlo cade appena nato
+        o = add(o, mat::ASHLAR, cup);
         // sopra c'era un angelo: resta fino al petto
-        o = add(o, mat::CONCRETE, both(cap(p, vec3(0.0, 2.4, 0.0), vec3(0.1, 3.5, 0.0), 0.36, 0.30), p.y - 3.5 - 0.3 * p.x));
+        o = add(o, mat::ASHLAR, both(cap(p, vec3(0.0, 2.4, 0.0), vec3(0.1, 3.5, 0.0), 0.36, 0.30), p.y - 3.5 - 0.3 * p.x));
         for s in [-1.0f32, 1.0] {
-            let wing = ell(p, vec3(s * 0.62, 3.2, -0.25), vec3(0.42, 0.82, 0.14));
-            o = add(o, mat::CONCRETE, if s > 0.0 { wing.max(p.y - 3.3 - 0.4 * p.z) } else { wing });
+            let wing = ell(p, vec3(s * 0.62, 3.2, -0.25), vec3(0.46, 0.82, 0.17));
+            o = add(o, mat::ASHLAR, if s > 0.0 { wing.max(p.y - 3.3 - 0.4 * p.z) } else { wing });
         }
         o
     })
@@ -753,7 +754,7 @@ fn church() -> Grid {
         let q = vec2(p.x, p.z + hz);
         let apse = both(both((q.length() - 1.6).abs() - 0.35, p.z + hz), both(p.y - 5.0, -1.0 - p.y));
         // lesene
-        let rib = both(both((p.z - k - 2.0).abs() - 0.35, (p.x.abs() - hx - 0.1).abs() - 0.28), both(p.y - 7.4, -1.0 - p.y));
+        let rib = both(both((p.z - k - 2.0).abs() - 0.35, (p.x.abs() - hx - 0.1).abs() - 0.28), both(p.y - 7.4, if p.z < -4.0 { 3.0 } else { -1.0 } - p.y));
         let bare = lump(vec2(p.x + p.z, p.y) * 0.5, 12) * 0.7 + lump(vec2(p.x - p.z, p.y) * 1.8, 13) * 0.3;
         let skin = if p.y < 0.9 + bare || bare > 0.68 || rose < 1.75 && p.z > hz - 1.0 { mat::STONE } else { mat::PLASTER_C };
         let mut o = (skin, wall.min(apse));
@@ -762,8 +763,9 @@ fn church() -> Grid {
         // capriate e tetto
         let truss = both((p.z - k).abs() - 0.18, both(inner - 0.3, (p.y - 7.9).abs() - 0.22));
         let king = both(both((p.z - k).abs() - 0.16, p.x.abs() - 0.18), both(7.8 - p.y, p.y - slope));
-        o = add(o, mat::WOOD_X, truss);
-        o = add(o, mat::WOOD, king);
+        // lunghe dieci metri: di legno comune cederebbero in mezzo appena nate
+        o = add(o, mat::BEAM, truss);
+        o = add(o, mat::BEAM, king);
         let over = both(p.x.abs() - hx - 0.6, both(p.z - hz + 0.6, -hz - 0.5 - p.z));
         let tile = 0.06 * (p.z * TAU / 0.6).cos();
         o = add(o, mat::TILE, both(((p.y - slope) * 0.81 - 0.2 - tile).abs() - 0.20, over));

@@ -27,6 +27,13 @@ pub struct Finish {
     pub world_from_clip: Mat4,
     pub cell: Vec4,
     pub clip_before: Mat4,
+    /// Lo studio sulla grafica: vedi `studio.rs`.
+    pub art: Vec4,
+    pub air: Vec4,
+    pub sun: Vec4,
+    pub gold: Vec4,
+    pub haze: Vec4,
+    pub nests: [Vec4; 8],
 }
 /// Stile in uso.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -580,8 +587,9 @@ pub const PENS: [(&str, f32, f32, f32); 3] =
 /// Colori a scala, filo di luce e fasce, sopra Turno sporco. Tasto N al campo prova, `--tinte 0|1`.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Tints(pub bool);
-/// Quante righe di pixel grossi stanno in altezza: a 1080 fanno quadretti da due. Con 360 (da tre) i nemici lontani si leggevano a fatica.
-const ROWS: f32 = 540.0;
+/// Quante righe di pixel grossi stanno in altezza: a 1080 fanno quadretti da tre. Solo sui bordi e solo da vicino:
+/// su tutta l'immagine i nemici lontani si leggevano a fatica (`finish.wesl`).
+const ROWS: f32 = 360.0;
 /// Gradini di chiarezza a ogni raddoppio della luce.
 const STEPS: f32 = 2.2;
 /// Stile che usa il tratto.
@@ -733,7 +741,7 @@ pub fn wear(
         s = Set {
             sun: (c.lux, c.sun.into(), c.to * 10.0),
             // il terreno illuminato rimanda un poco di luce da sotto e di lato
-            rim: (c.lux * 0.10, c.air.into(), vec3(-c.to.x, 0.25, -c.to.z) * 10.0),
+            rim: (c.lux * super::studio::rim(), c.air.into(), vec3(-c.to.x, 0.25, -c.to.z) * 10.0),
             air: s.air,
             haze: c.haze.into(),
             glare: d.glare().into(),
@@ -768,6 +776,8 @@ pub fn wear(
         s.mood.shade.w = real as f32;
         if real >= 2 {
             s.mood.shade.x = 0.0;
+            s.mood.shade.z = super::studio::on('v') as u8 as f32;
+            s.mood.shade.y = super::studio::on('o') as u8 as f32;
             s.mood.lit = vec4(0.30, 0.0, 0.001, s.mood.lit.w);
             s.finish.dial = vec4(0.0, 0.22, 0.03, 7.0);
             s.finish.low = vec4(0.98, 1.0, 1.04, 1.08);

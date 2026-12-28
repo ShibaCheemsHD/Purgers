@@ -79,6 +79,14 @@ pub struct Surface {
     /// Le trame del terreno (vedi `ground.rs`), poi quelle di muri, legno e carne (`wall.rs`): due strati ciascuna.
     #[texture(108, dimension = "2d_array")]
     pub floor: Handle<Image>,
+    /// Perché la terra è fatta così: umido, roccia, calpestato, fertile (vedi `erode.rs`).
+    #[texture(111)]
+    pub cause: Option<Handle<Image>>,
+    /// La quota del terreno, e che cosa c'è vicino a ogni punto (vedi `land.rs` e `sim/foot.rs`).
+    #[texture(112)]
+    pub land: Option<Handle<Image>>,
+    #[texture(113)]
+    pub foot: Option<Handle<Image>>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -86,6 +94,14 @@ pub fn map(paint: &[[u8; 2]]) -> Image {
     let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
     let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rg8Unorm, super::mesh::usage());
     img.data = Some(paint.as_flattened().to_vec());
+    img
+}
+/// La mappa delle cause come immagine, un punto al metro.
+pub fn causes(cause: &[[u8; 4]]) -> Image {
+    let n = crate::sim::erode::CAUSES as u32;
+    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, super::mesh::usage());
+    img.data = Some(cause.as_flattened().to_vec());
     img
 }
 /// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
@@ -309,7 +325,7 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         GROUND => (0x7a7052, 0x3a3422),
         ROCK => (0x787264, 0x302c26),
         mat::EARTH => (0x8a7658, 0x46382a),
-        mat::HAY => (0xa48c58, 0x54402a),
+        mat::HAY => (0x9c8c68, 0x54442e),
         mat::WHEAT => (0xa88c54, 0x57432a),
         mat::STALK => (0x5a6636, 0x282e1a),
         mat::PETAL => (0xb8862c, 0x603a18),
@@ -362,6 +378,9 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             mood: default(),
             dents: default(),
             paint: None,
+            cause: None,
+            land: None,
+            foot: None,
             wake: images.add(super::wake::blank()),
             floor: images.add(floor()),
         },
@@ -381,6 +400,25 @@ pub struct Sky {
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/sky.wesl".into()
+    }
+}
+
+/// La pelle di ciò che è rotto, uguale a quella delle strutture ma da due lati: dove una rottura toglie la faccia davanti si vede
+/// il dietro dell'altra, della sua materia. Con un lato solo ci si vedrebbe il guscio del tratto, che è nero (`Ink`).
+/// Non vale per tutto perché disegnare anche i rovesci costa.
+pub fn both_sides(s: &Skin) -> Skin {
+    let mut s = s.clone();
+    (s.base.double_sided, s.base.cull_mode) = (true, None);
+    s
+}
+/// La pelle a due lati segue quella delle strutture: stile e mappa del terreno.
+pub fn follow(mut news: MessageReader<AssetEvent<Skin>>, mats: Res<super::Mats>, mut skins: ResMut<Assets<Skin>>) {
+    if !news.read().any(|e| e.is_modified(&mats.4)) {
+        return;
+    }
+    let Some(s) = skins.get(&mats.4).map(both_sides) else { return };
+    if let Some(mut m) = skins.get_mut(&mats.6) {
+        *m = s;
     }
 }
 

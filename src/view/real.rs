@@ -13,6 +13,8 @@ pub const LEAFY: u8 = 200;
 pub const RUBBLE: u8 = 201;
 /// Corteccia: creste e spacchi lungo il ramo.
 pub const BARK: u8 = 202;
+/// La stessa corteccia a placche tre volte più grandi, per i tronchi larghi metri.
+pub const OLD: u8 = 203;
 
 pub struct Dice(pub u32, pub i32);
 impl Dice {
@@ -111,6 +113,17 @@ impl Work {
                     self.quad([corner(c, a), corner(c + v, a), corner(c + v, b), corner(c, b)], n, m, w, [0.36; 4], thick);
                 }
             }
+        }
+        if self.less > 1 {
+            return;
+        }
+        // la punta di ogni angolo
+        for k in 0..8usize {
+            let p = [0, 1, 2].map(|a| corner(k, a));
+            let n = [0, 1, 2].map(|a| axis(a, (k >> a & 1) as f32 * 2.0 - 1.0)).iter().sum::<Vec3>().normalize();
+            let at = p.map(|p| self.put(p, n, m, w, 0.36, thick));
+            let turned = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0;
+            self.b.idx.extend(if turned { [at[0], at[2], at[1]] } else { at });
         }
     }
     /// Ramo: un tubo che segue `path`, col raggio di ogni punto. `ridge` = quanto è solcata la corteccia.
@@ -244,11 +257,13 @@ pub fn ruin(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize, g
                 let (a, b) = if k % 2 == 0 { (0.34, 0.20) } else { (0.20, 0.34) };
                 let half = vec3(a + 0.03 * d.s(), high * 0.5 - 0.008, b + 0.03 * d.s());
                 let at = vec3((hx + 0.030) * s, y + high * 0.5, (hz + 0.030) * z) - vec3(half.x * s, 0.0, half.z * z);
+                // il primo continua sotto terra
+                let (at, half) = if k == 0 { (at - Vec3::Y * 0.28, half + Vec3::Y * 0.28) } else { (at, half) };
                 let t = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(0.012 * d.s()));
                 let moss = 0.5 * d.f();
                 if gone.is_none() {
                     w.block(t, half, [mat::CONCRETE, mat::STONE_B, 0], [moss, 0.0], seed + k + 40);
-                } else if there(at) {
+                } else if there(at.with_y(y + high * 0.5)) {
                     bones.block(t, half, [mat::CONCRETE, mat::STONE_B, 0], [moss, 0.0], seed + k + 40);
                 }
                 (y, k) = (y + high, k + 1);
@@ -265,10 +280,13 @@ pub fn ruin(Plan(WIDE, DEEP, FLOORS): Plan, seed: u32, paint: u8, less: usize, g
             // davanti alle porte lo zoccolo si apre
             let open = turn == 0.0 && (mid + WIDE * 0.16).abs() < 1.2 || turn == PI && (mid + WIDE * 0.14).abs() < 1.2;
             if !open && long > 0.1 {
-                let t = Transform::from_translation(q * vec3(mid, 0.06, z.abs() - 0.06)).with_rotation(q);
+                // lastroni che scendono sotto terra anche dove il terreno cala, ognuno assestato a modo suo
+                let mut own = Dice(seed.wrapping_mul(40).wrapping_add_signed((mid * 50.0) as i32), 3);
+                let t = Transform::from_translation(q * vec3(mid, -0.24, z.abs() - 0.055 + 0.022 * own.s()))
+                    .with_rotation(q * Quat::from_rotation_z(0.022 * own.s()) * Quat::from_rotation_x(0.025 * own.s()) * Quat::from_rotation_y(0.02 * own.s()));
                 let to = if gone.is_some() { &mut bones } else { &mut w };
-                let there = there(t.translation);
-                let half = vec3(long * 0.5 - 0.006, 0.36 + 0.03 * d.s(), 0.10 + 0.015 * d.f());
+                let there = there(t.translation.with_y(0.06));
+                let half = vec3(long * 0.5 - 0.006, 0.66 + 0.03 * d.s(), 0.10 + 0.015 * d.f());
                 let moss = d.f() * 0.6;
                 if there {
                     to.block(t, half, [mat::STONE_B, mat::CONCRETE, 0], [moss, 0.0], d.1 as u32);
@@ -539,7 +557,8 @@ fn entry(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
         while y < top - 0.02 {
             let high = (0.32 + 0.08 * d.f()).min(top - y);
             let wide = if k % 2 == 0 { 0.17 } else { 0.11 };
-            w.block(at(s * (hx + wide), y + high * 0.5, -0.02), vec3(wide, high * 0.5 - 0.005, 0.075), stone, [0.5 * d.f(), 0.0], d.1 as u32);
+            // girano dentro lo spessore del muro: più corti, fra loro e il muro scavato restava una fila di fessure nere
+            w.block(at(s * (hx + wide - 0.015), y + high * 0.5, -0.095), vec3(wide, high * 0.5 - 0.005, 0.15), stone, [0.5 * d.f(), 0.0], d.1 as u32);
             (y, k) = (y + high, k + 1);
         }
     }
@@ -579,7 +598,7 @@ fn entry(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
 }
 
 /// Un coppo: mezza canna di terracotta, più stretta in basso, col suo spessore in testa. `t` ha y verso il colmo e z in fuori.
-fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], under: bool) {
+pub(super) fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], under: bool) {
     let n = [5, 4, 3, 3, 2, 2][w.less];
     let s = if under { -1.0 } else { 1.0 };
     let at = |i: usize, y: f32, r: f32| {

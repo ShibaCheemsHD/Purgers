@@ -4,9 +4,9 @@
 
 /// Metri di mondo coperti da un riquadro.
 pub const WIDE: f32 = 2.5;
-pub const LAYERS: usize = 7;
+pub const LAYERS: usize = 10;
 /// Quanto è alto il rilievo di ogni terreno, in metri, da zero a uno nell'immagine. In `skin.wesl` c'è la stessa riga.
-pub const TALL: [f32; LAYERS] = [0.060, 0.035, 0.022, 0.030, 0.040, 0.035, 0.075];
+pub const TALL: [f32; LAYERS] = [0.060, 0.035, 0.022, 0.030, 0.040, 0.035, 0.075, 0.034, 0.080, 0.045];
 
 pub(super) type Rgb = [f32; 3];
 
@@ -313,6 +313,18 @@ fn lay(which: usize, n: usize) -> Bed {
             }
             b
         }
+        7 => mud(n, d),
+        8 => strata(n, d),
+        // greto: sabbia e sassi tondi portati dall'acqua
+        9 => {
+            let mut b = soil(n, hex(0x8c7d64), hex(0x5e5140), 0.010, 93);
+            let hues = [0x8d897f, 0x6f6d68, 0xa79c88, 0x9b8a70, 0x77705f, 0xb8b0a0, 0x7d6a58];
+            stones(&mut b, 6200, [0.005, 0.020], &hues, 0.25, d);
+            stones(&mut b, 900, [0.018, 0.050], &hues, 0.40, d);
+            stones(&mut b, 80, [0.045, 0.088], &hues, 0.52, d);
+            straws(&mut b, 60, [0.05, 0.16], 0.005, &[0x6c5638, 0x86703f], d);
+            b
+        }
         // zolle
         _ => {
             let mut b = soil(n, hex(0x74604a), hex(0x4a3a2c), 0.022, 63);
@@ -323,6 +335,74 @@ fn lay(which: usize, n: usize) -> Bed {
             b
         }
     }
+}
+
+/// Fango bagnato: gobbe lisce, orme piene d'acqua, qualche sasso e qualche filo affondato.
+fn mud(n: usize, d: &mut Dice) -> Bed {
+    const SIDE: i32 = 9;
+    let mut b = Bed::new(n, WIDE, |u, v| {
+        let warp = |s| (cloud(u, v, 14, 3, s) - 0.5) * 0.35;
+        let (x, y) = (u * SIDE as f32 + warp(107), v * SIDE as f32 + warp(108));
+        // le orme: conche allungate col labbro rialzato
+        let (mut dent, mut lip) = (0.0f32, 0.0f32);
+        for k in 0..9 {
+            let (i, j) = (x.floor() as i32 + k % 3 - 1, y.floor() as i32 + k / 3 - 1);
+            let h = |s| hash(i.rem_euclid(SIDE), j.rem_euclid(SIDE), s);
+            if h(103) < 0.70 {
+                continue;
+            }
+            let (dx, dy) = (x - i as f32 - 0.5 - (h(104) - 0.5) * 0.6, y - j as f32 - 0.5 - (h(105) - 0.5) * 0.6);
+            let (s, c) = (h(106) * 6.283).sin_cos();
+            let r = (((dx * c + dy * s) / 0.44).powi(2) + ((dy * c - dx * s) / 0.25).powi(2)).sqrt();
+            dent = dent.max(1.0 - step(0.55, 1.0, r));
+            lip = lip.max((1.0 - (r - 1.12).abs() / 0.28).max(0.0));
+        }
+        let big = cloud(u, v, 5, 3, 101);
+        let fine = cloud(u, v, 40, 4, 102);
+        let h = 0.014 * step(0.2, 0.8, big) + 0.005 * fine + 0.006 * lip * (1.0 - dent) - 0.012 * dent;
+        let c = mix(hex(0x3e3124), hex(0x6e5a44), (0.35 * big + 0.65 * fine) * (1.0 - 0.45 * dent));
+        (h.max(0.0) + 0.002, c, 0.55 + 0.25 * fine)
+    });
+    // zolle spremute fuori, e sassi impastati
+    stones(&mut b, 2600, [0.006, 0.026], &[0x55442f, 0x4a3a2a, 0x614e3a], 0.62, d);
+    stones(&mut b, 420, [0.004, 0.018], &[0x7c6c56, 0x685844, 0x8d8068], 0.55, d);
+    straws(&mut b, 240, [0.03, 0.11], 0.004, &[0x7d6a42, 0x5a462e], d);
+    b
+}
+/// Roccia a strati: lamine sottili dentro banchi grossi, mangiate dalla pioggia dove più dove meno, e qualche spacco.
+fn strata(n: usize, d: &mut Dice) -> Bed {
+    let hues = [0x9c8f78, 0x857a68, 0xa89a7e, 0x766d60, 0x92816a, 0x8a8576].map(hex);
+    let mut b = Bed::new(n, WIDE, |u, v| {
+        let grit = cloud(u, v, 70, 4, 116);
+        let rough = cloud(u, v, 9, 5, 112) - 0.5;
+        // la quota nello strato: ondeggia larga e trema stretta
+        let y = v + (cloud(u, v, 2, 2, 111) - 0.5) * 0.16 + rough * 0.060 + (grit - 0.5) * 0.010;
+        // banchi: ognuno sporge di suo, e il labbro di sopra è consumato
+        let bank = |per: i32, s: u32| {
+            let (i, f) = ((y * per as f32).floor() as i32, (y * per as f32).rem_euclid(1.0));
+            let id = i.rem_euclid(per);
+            // la stessa lamina qui sporge e un metro più in là è già crollata
+            let reach = 0.55 * hash(id, 0, s) + 0.45 * step(0.35, 0.62, noise(u, hash(id, 1, s), 7, s + 1));
+            let lip = (f / 0.30).min(1.0) * ((1.0 - f) / 0.12).min(1.0);
+            (id, reach * (0.45 + 0.55 * lip * (2.0 - lip)))
+        };
+        let (big, a) = bank(7, 113);
+        let (thin, c) = bank(31, 123);
+        // spacchi quasi verticali, solo a tratti
+        let x = u + rough * 0.10;
+        let gap = (noise(x, 0.5, 5, 131) - 0.5).abs();
+        let split = (1.0 - step(0.0, 0.022, gap)) * step(0.58, 0.70, cloud(u, v, 4, 2, 133));
+        let chip = step(0.55, 0.75, cloud(u, v, 18, 3, 117));
+        let h = (0.034 * a + 0.018 * c + 0.016 * (rough + 0.5) + 0.006 * grit - 0.006 * chip - 0.030 * split).max(0.0);
+        let tone = mix(hues[(hash(big, 3, 119) * 5.99) as usize], hues[(hash(thin, 4, 120) * 5.99) as usize], 0.45);
+        let c = dim(tone, (0.62 + 0.62 * grit) * (0.80 + 0.35 * (a * 0.6 + c * 0.4)) * (1.0 - 0.55 * split));
+        // ruggine che cola, licheni chiari, terra nelle rientranze
+        let c = mix(c, dim(hex(0x8f6238), 0.6 + 0.7 * grit), 0.40 * step(0.55, 0.72, noise(u, v, 13, 135) * 0.6 + noise(u, 0.5, 23, 136) * 0.4));
+        let c = mix(c, hex(0xb4b09a), 0.45 * step(0.64, 0.70, cloud(u, v, 14, 4, 121)));
+        (h, mix(hex(0x443628), c, step(0.010, 0.030, h)), 0.90)
+    });
+    stones(&mut b, 420, [0.004, 0.016], &[0x9c9080, 0x857b6c], 0.4, d);
+    b
 }
 
 /// Ciottoli messi a mano: ognuno riempie il posto che ha, tra l'uno e l'altro terra, muschio e fili d'erba.

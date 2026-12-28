@@ -110,6 +110,7 @@ pub fn floor(
     old: Query<Entity, With<Floor>>,
     split: Res<super::afar::Split>,
     mut hide: Query<&mut Visibility, With<Floor>>,
+    mut land: ResMut<super::land::Land>,
 ) {
     let laid = &mut *laid;
     let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
@@ -136,9 +137,17 @@ pub fn floor(
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
         let paint = &view.sim.soil.paint;
         let map = (!paint.is_empty()).then(|| images.add(super::skin::map(paint)));
+        let cause = &view.sim.soil.cause;
+        let why = (!cause.is_empty()).then(|| images.add(super::skin::causes(cause)));
+        let soil = &view.sim.soil;
+        let high = (!soil.flat()).then(|| images.add(super::land::image(soil)));
+        let foot = (!soil.foot.is_empty()).then(|| images.add(super::land::feet(&soil.foot)));
+        *land = super::land::Land::new(high.clone(), land.round);
         for h in [&mats.0, &mats.4, &mats.5] {
             if let Some(mut s) = skins.get_mut(h) {
+                (s.extension.land, s.extension.foot) = (high.clone(), foot.clone());
                 s.extension.paint = map.clone();
+                s.extension.cause = why.clone();
             }
         }
         // il deposito è sospeso nel vuoto
@@ -165,6 +174,7 @@ pub fn floor(
             }
         }
     }
+    land.dig(&view.sim.soil, laid.read);
     laid.read = cuts.len();
     // attorno a chi guarda il terreno è pieno, il resto è la versione leggera
     if laid.zones.len() > 1 {
