@@ -330,6 +330,10 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--razze") => {
+            let only: Option<Vec<u32>> = a.iter().position(|x| x == "--solo").and_then(|i| Some(a.get(i + 1)?.split(',').filter_map(|x| x.parse().ok()).collect()));
+            (0..BREEDS.len() as u32).filter(|k| only.as_ref().is_none_or(|o| o.contains(k))).map(|k| 40 + 10 * k).collect()
+        }
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
@@ -612,6 +616,25 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_razze() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        // tre nidi: le cinque razze di ognuno in fila, una fila per nido
+                        let litters: Vec<_> = (0..3).map(|k| crate::sim::breed::litter(nest() as u32 * 3 + k)).collect();
+                        for (n, all) in litters.iter().enumerate() {
+                            for (k, kind) in all.iter().enumerate() {
+                                v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
+                                v.sim.spawn_flayed(FOE + vec3(3.0 * k as f32 + ROWS[n], 0.0, 0.0), BACK + 0.65, Mode::Dummy);
+                            }
+                        }
+                        // un branco pescato fra tutti e tre
+                        v.sim.breeds = litters;
+                        for k in 0..18usize {
+                            let row = (k / 6) as f32;
+                            let at = FOE + vec3(22.0 + 2.4 * (k % 6) as f32 + 0.9 * row, 0.0, -9.0 - 2.7 * row + 0.8 * (k * 7 % 3) as f32);
+                            v.sim.spawn_flayed(at, BACK + 0.35 * ((k * 5 % 7) as f32 / 3.0 - 1.0), Mode::Dummy);
+                        }
                         return;
                     }
                     if a_bestie() {
@@ -1144,6 +1167,32 @@ fn relics() -> Vec<(super::relic::Relic, Transform)> {
     }
     all
 }
+/// Con `--razze`: le tre file dei nidi con l'angelo accanto, ognuno del primo da vicino, il branco misto da vicino e da
+/// lontano. Il quarto numero è dove sta l'angelo. `--nido n` cambia i nidi.
+const ROWS: [f32; 3] = [0.0, 48.0, 74.0];
+const BREEDS: [(Vec3, Vec3, f32, Vec3); 10] = {
+    const fn row(x: f32) -> (Vec3, Vec3, f32, Vec3) {
+        (vec3(x + 5.0, 2.0, 15.0), vec3(x + 5.0, 1.0, 0.0), 0.62, vec3(x - 2.4, 0.0, 0.4))
+    }
+    const fn near(x: f32) -> (Vec3, Vec3, f32, Vec3) {
+        (vec3(x - 0.4, 1.35, 4.0), vec3(x, 0.72, 0.0), 0.62, vec3(-20.0, 0.0, 0.0))
+    }
+    [
+        row(ROWS[0]),
+        row(ROWS[1]),
+        row(ROWS[2]),
+        near(0.0),
+        near(3.0),
+        near(6.0),
+        near(9.0),
+        near(12.0),
+        (vec3(26.5, 2.0, -0.2), vec3(27.6, 0.9, -11.0), 0.86, vec3(23.6, 0.0, -7.6)),
+        (vec3(29.0, 3.0, 14.0), vec3(26.8, 1.2, -11.0), 0.50, vec3(18.0, 0.0, -8.0)),
+    ]
+};
+fn a_razze() -> bool {
+    std::env::args().any(|a| a == "--razze")
+}
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
 }
@@ -1675,6 +1724,17 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if f == 302 {
                 // nel filmato sono vivi, e gli vengono addosso
                 let mode = |m| if reel { m } else { Mode::Dummy };
+                // `--razze`: solo scorticati, un branco misto
+                let herd = a_razze();
+                for k in 0..if herd { 16 } else { 0 } {
+                    let (x, z) = ((k % 4) as f32 * 2.6 - 4.4 + (k * 5 % 3) as f32 * 0.5, 9.0 + (k / 4) as f32 * 3.4 + (k * 7 % 4) as f32 * 0.6);
+                    let q = spot(v, x, z, 0.0);
+                    v.sim.spawn_flayed(q, yaw + std::f32::consts::PI, mode(Mode::Fight));
+                }
+                if herd {
+                    v.sim.rouse();
+                    return;
+                }
                 for (x, z, t) in [(-1.7, 6.2, 0.3), (2.6, 7.6, -0.4), (-4.6, 10.5, 0.5)] {
                     let q = spot(v, x, z, 0.0);
                     v.sim.spawn_flayed(q, yaw + std::f32::consts::PI + t, mode(Mode::Fight));
@@ -3314,7 +3374,15 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             } else {
                 &SAMPLE
             };
-            let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
+            let (mut from, mut to, mut fov) = list[k.min(list.len() - 1)];
+            if a_razze() {
+                let who;
+                (from, to, fov, who) = BREEDS[k.min(BREEDS.len() - 1)];
+                (from, to) = (from + FOE, to + FOE);
+                let at = v.sim.soil.on(FOE + who);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
+            }
             let works = &*WORKS;
             if !works.is_empty() {
                 let k = (f.saturating_sub(37) / 4) as usize;

@@ -30,7 +30,7 @@ fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
     scaled(p, s, |p| bundle(p, &small[..list.len()]))
 }
 /// Mette `n` sopra `o`: la materia è di chi sta più fuori.
-fn over(o: Shape, n: Shape) -> Shape {
+pub(super) fn over(o: Shape, n: Shape) -> Shape {
     if n.1 < o.1 { (if n.1 < 0.0 { n.0 } else { o.0 }, n.1) } else { o }
 }
 
