@@ -558,6 +558,22 @@ fn foot_at(g: vec2<f32>) -> vec4<f32> {
     return mix(a, b, f.y);
 }
 
+// La roccia si vede su pareti grandi: da lontano la trama si ripeterebbe a quadretti. Resta il suo colore medio, con strati
+// larghi e macchie che non si ripetono.
+fn crag_afar(b0: Bed, q: vec2<f32>, world: vec3<f32>, away: f32, foot: f32) -> Bed {
+    var b = b0;
+    let g = world.xz;
+    let mean = textureSampleLevel(floor_tex, grain_sampler, q, CRAG * 2, 10.0).rgb;
+    let y = world.y + dot(g, vec2<f32>(0.16, -0.10)) + 1.6 * noise(g * 0.09);
+    let layer = noise(vec2<f32>(y * 0.9, 4.0)) * 0.6 + mix(0.5, noise(vec2<f32>(y * 2.9, 8.0)), kept(2.9, foot)) * 0.4;
+    let blot = noise(g * 0.13 + 13.0) * 0.55 + mix(0.5, noise(g * 0.8 + 5.0), kept(0.8, foot)) * 0.45;
+    let much = smoothstep(14.0, 45.0, away) * 0.85;
+    b.color = mix(b.color, mean * mean * (0.40 + 0.62 * layer + 0.58 * blot), much);
+    b.lean *= 1.0 - 0.6 * much;
+    b.height = mix(b.height, 0.25 + 0.5 * blot, much);
+    return b;
+}
+
 // `q` metri sulla superficie, `side` e `up` i suoi due versi nel mondo.
 fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, run: vec2<f32>) -> Floor {
     let g = world.xz;
@@ -673,7 +689,8 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     // si sommano solo le trame che contano, e dove due si contendono il posto vince la più alta
     var out = Floor(vec3<f32>(0.0), vec2<f32>(0.0), 0.0, 0.0, 0.0, sun, 0.0);
     @if(SEMPLICE) {
-        let b = bed(first, q, z, ddx, ddy);
+        var b = bed(first, q, z, ddx, ddy);
+        if (first == CRAG && away > 14.0) { b = crag_afar(b, q, world, away, foot); }
         out = Floor(b.color, vec2<f32>(0.0), b.height, 0.6 + 0.4 * b.height, b.rough, 1.0, 0.0);
     }
     @if(!SEMPLICE) {
@@ -682,6 +699,7 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
         for (var k = 0; k < BEDS; k++) {
             if (all[k] < 0.06) { all[k] = 0.0; continue; }
             beds[k] = bed(k, q, z, ddx, ddy);
+            if (k == CRAG && away > 14.0) { beds[k] = crag_afar(beds[k], q, world, away, foot); }
             all[k] += beds[k].height * 0.55 * smoothstep(0.06, 0.30, all[k]);
             top = max(top, all[k]);
         }
@@ -815,6 +833,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let at = in.world_position.xyz;
         ground = floor_at(at, wn, vec2<f32>(dot(at, side), dot(at, up)), side, up, vec2<f32>(dot(wdx, side), dot(wdx, up)), vec2<f32>(dot(wdy, side), dot(wdy, up)), run);
     }
+
+    // laggiù la roccia la mette già `floor_at`: quella dei vertici sarebbe una lastra liscia col bordo a triangoli
+    @if(LONTANO)
+    if (real_floor && ids.y == 21u) { share.x += share.y; share.y = 0.0; }
 
     var wound = 0.0;
     var tex: array<Tex, 3>;

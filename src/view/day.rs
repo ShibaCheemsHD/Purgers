@@ -52,8 +52,8 @@ pub struct Day {
     pub hour: Hour,
     pub weather: Weather,
     /// Da che parte sta il sole, in radianti.
-    way: f32,
-    seed: u32,
+    pub(super) way: f32,
+    pub(super) seed: u32,
 }
 /// Luci e colori che ne escono; tutti lineari.
 pub struct Cast {
