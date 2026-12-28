@@ -396,7 +396,7 @@ pub fn culvert(seed: u32, less: usize) -> Mesh {
     };
     let from = w.b.idx.len();
     grid(&mut w, uvec2(along, around), |q| {
-        let (x, a) = (-half + 0.45 + (half * 2.0 - 0.25) * q.x, -PI + q.y * TAU);
+        let (x, a) = (-half + 0.45 + (half * 2.0 + 0.05) * q.x, -PI + q.y * TAU);
         on(x, a, 1.72 - form(x, a))
     }, true, 0.27, m);
     let rim = clip(&mut w, from, past);
@@ -404,7 +404,7 @@ pub fn culvert(seed: u32, less: usize) -> Mesh {
     lip(&mut w, &rim, |p| { let a = angle(p); on(p.x - 0.05 * lump(vec2(a * 9.0, 4.0), 325), a, 1.45) }, |p| slope(past, p), [mat::STONE_B, mat::CONCRETE, 0], [0.45, 0.0]);
     let from = w.b.idx.len();
     grid(&mut w, uvec2(along, around), |q| {
-        let (x, a) = (-half + (half * 2.0 + 0.2) * q.x, -PI + q.y * TAU);
+        let (x, a) = (-half + (half * 2.0 + 0.5) * q.x, -PI + q.y * TAU);
         on(x, a, 1.45 + form(x, a))
     }, false, 0.27, |p| (STONE, [(0.62 - 0.45 * p.y + 0.4 * (lump(vec2(p.x * 2.0, p.y * 3.0), 326) - 0.5)).clamp(0.0, 0.6), 0.0]));
     clip(&mut w, from, |p| past(p) + 0.05 * lump(vec2(angle(p) * 9.0, 4.0), 325));
