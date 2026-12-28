@@ -51,8 +51,8 @@ pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
             Model::Crow => crow(&mut s),
             Model::Inner(right) => inner(&mut s, if right { 1.0 } else { -1.0 }),
             Model::Outer(right) => outer(&mut s, if right { 1.0 } else { -1.0 }),
-            Model::Locust => locust(&mut s, false),
-            Model::Flying => locust(&mut s, true),
+            Model::Locust => locust(&mut s, false, true),
+            Model::Flying => locust(&mut s, true, true),
             Model::Heap => {
                 for k in 0..5 {
                     let a = k as f32 * 2.4;
@@ -60,11 +60,15 @@ pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
                     let at = vec3(a.cos() * d, 0.03 * (k % 3) as f32, a.sin() * d * 1.3);
                     let turn = Quat::from_rotation_y(0.5 * (k as f32 * 2.1).sin()) * Quat::from_rotation_x(0.25 * (k as f32 * 1.3).sin());
                     let t = Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(1.10 + 0.10 * (k % 4) as f32));
-                    s.within(t, |s| locust(s, false));
+                    s.within(t, |s| locust(s, false, false));
                 }
             }
         }
-        flock.mesh.insert(m, meshes.add(s.done()));
+        let mesh = s.done();
+        if super::prova::tally() {
+            eprintln!("{m:?}: {} triangoli", mesh.indices().map_or(0, |i| i.len() / 3));
+        }
+        flock.mesh.insert(m, meshes.add(mesh));
     }
 }
 
@@ -148,12 +152,18 @@ fn outer(s: &mut Smith, x: f32) {
     }
 }
 /// Lunga due spanne: gobba a sella, ventre a fasce, cosce da saltatrice più alte della schiena. Muso verso -z, zampe a
-/// terra sull'origine.
-fn locust(s: &mut Smith, open: bool) {
+/// terra sull'origine. Nel mucchio se ne vedono centinaia insieme: `fine` falso tiene solo la sagoma.
+fn locust(s: &mut Smith, open: bool, fine: bool) {
     let mid = 0.085;
     // da qui y va verso la coda
     let along = Transform::from_xyz(0.0, mid, 0.0).with_rotation(Quat::from_rotation_x(PI / 2.0));
     s.within(along, |s| {
+        if !fine {
+            let belly = [vec2(0.0, 0.03), vec2(0.045, 0.04), vec2(0.036, 0.16), vec2(0.0, 0.27)];
+            s.turn(Vec3::ZERO, &belly, (0.0, TAU), 5, true, 0.0, mat::DARK);
+            let hump = [vec2(0.0, -0.085), vec2(0.060, -0.03), vec2(0.0, 0.07)];
+            return s.turn(Vec3::ZERO, &hump, (0.0, TAU), 5, true, 0.0, mat::HAY);
+        }
         let ring = [0.044, 0.046, 0.040, 0.030, 0.016, 0.0];
         for k in 0..5 {
             let y = 0.03 + 0.048 * k as f32;
@@ -167,12 +177,14 @@ fn locust(s: &mut Smith, open: bool) {
     let face = Transform::from_xyz(0.0, mid + 0.020, -0.105).with_rotation(Quat::from_rotation_x(-2.55));
     s.within(face, |s| {
         let shape = [vec2(0.0, -0.040), vec2(0.036, -0.028), vec2(0.040, 0.012), vec2(0.022, 0.075), vec2(0.0, 0.085)];
-        s.turn(Vec3::ZERO, &shape, (0.0, TAU), 6, true, 0.0, mat::BRASS);
+        s.turn(Vec3::ZERO, if fine { &shape } else { &shape[1..4] }, (0.0, TAU), if fine { 6 } else { 4 }, true, 0.0, mat::BRASS);
     });
     for x in [-1.0, 1.0] {
-        s.bx(vec3(x * 0.036, mid + 0.030, -0.120), vec3(0.012, 0.018, 0.014), 0.008, mat::EMBER);
+        s.bx(vec3(x * 0.036, mid + 0.030, -0.120), vec3(0.012, 0.018, 0.014), if fine { 0.008 } else { 0.0 }, mat::EMBER);
         let root = vec3(x * 0.014, mid + 0.050, -0.130);
-        s.blade(&[(root, 0.006), (root + vec3(x * 0.05, 0.075, -0.09), 0.003)], Vec3::X, 0.007, mat::DARK);
+        if fine {
+            s.blade(&[(root, 0.006), (root + vec3(x * 0.05, 0.075, -0.09), 0.003)], Vec3::X, 0.007, mat::DARK);
+        }
         // in volo le cosce restano indietro distese, a terra stanno piegate sopra la schiena
         let hip = vec3(x * 0.050, mid, 0.03);
         let (knee, foot) = if open {
@@ -182,9 +194,9 @@ fn locust(s: &mut Smith, open: bool) {
         };
         s.blade(&[(hip, 0.020), (hip.lerp(knee, 0.35), 0.036), (knee, 0.012)], Vec3::X, 0.034, mat::HAY);
         s.blade(&[(knee, 0.012), (foot, 0.006)], Vec3::X, 0.016, mat::BRASS);
-        for z in [-0.07, 0.0] {
+        for z in if fine { &[-0.07, 0.0][..] } else { &[-0.03] } {
             let elbow = vec3(x * 0.090, mid + 0.010, z - 0.02);
-            s.blade(&[(vec3(x * 0.04, mid - 0.02, z), 0.009), (elbow, 0.010), (vec3(x * 0.125, 0.0, z - 0.05), 0.004)], Vec3::Z, 0.012, mat::BRASS);
+            s.blade(&[(vec3(x * 0.04, mid - 0.02, *z), 0.009), (elbow, 0.010), (vec3(x * 0.125, 0.0, z - 0.05), 0.004)], Vec3::Z, 0.012, mat::BRASS);
         }
         let root = vec3(x * 0.022, mid + 0.055, 0.0);
         if open {
