@@ -317,7 +317,7 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize, level: usize) {
     }
     for i in 0..4 {
         let h = |s: u32| hash3(IVec3::new(x as i32, z as i32, 9 + i), s);
-        if h(1) > often * (0.08 + 0.85 * many) {
+        if h(1) > often * (0.14 + 0.95 * many) {
             continue;
         }
         let at = corner + vec2(h(2), h(3)) * GRAIN;
@@ -330,9 +330,9 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize, level: usize) {
         let p = sim.soil.on(vec3(at.x, 0.0, at.y));
         let dry = wide - 0.2 * rich > 0.54;
         let (turn, kind) = (h(8) * TAU, h(9));
-        let tall = (0.045 + 0.13 * many * h(4) + 0.07 * rim * h(6)) * (1.0 + 0.6 * rich);
+        let tall = (0.065 + 0.21 * many * h(4) + 0.09 * rim * h(6)) * (1.0 + 0.6 * rich);
         if kind < 0.70 {
-            blades(b, p, tall, 0.0055 + 0.003 * h(5), if dry { mat::HAY } else { mat::STALK }, 5 + (h(7) * 5.0) as usize, turn);
+            blades(b, p, tall, 0.006 + 0.004 * h(5), if dry { mat::HAY } else { mat::STALK }, 5 + (h(7) * 5.0) as usize, turn);
         } else if kind < 0.82 {
             // steli alti e sottili con la spiga secca
             stems(b, p, 0.20 + 0.26 * h(4), 2 + (h(7) * 3.0) as usize, turn);
