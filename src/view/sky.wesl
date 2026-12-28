@@ -12,6 +12,7 @@ struct Dome {
     nests: array<vec4<f32>, 8>,
     live: vec4<f32>,
     turn: vec4<f32>,
+    low: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Dome;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var clouds: texture_2d<f32>;
@@ -717,8 +718,12 @@ fn air(in: VertexOutput, d: vec3<f32>, sun: vec3<f32>) -> vec3<f32> { return day
 // La distanza scritta per la passata finale: i monti si distinguono dal cielo, perché la loro foschia l'hanno già.
 @if(VERTEX_COLORS)
 const AWAY: f32 = 812.0;
+@if(VERTEX_COLORS)
+const THIN: f32 = 0.16;
 @if(!VERTEX_COLORS)
 const AWAY: f32 = 802.0;
+@if(!VERTEX_COLORS)
+const THIN: f32 = 0.75;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -740,5 +745,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     else { c = dusk(d, sun, s, up, a); }
     // da dentro il buio al bordo il cielo si chiude
     c = mix(c, vec3<f32>(0.007, 0.003, 0.008), smoothstep(2.0, 24.0, gloom(view_bindings::view.world_position.xz)));
+    if (sky.low.w > 0.0) {
+        // la foschia che riempie i bassi in lontananza (finish.wesl) continua sul cielo, o le quinte finirebbero contro un'altra
+        // tinta. Sta qui e non nella passata finale perché lì copriva anche ciò che vola davanti: corvi, trombe, fiamme
+        let side = dot(d, sky.sun.xyz) * 0.5 + 0.5;
+        let l = dot(sky.haze.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let cold = mix(vec3<f32>(l), sky.haze.rgb, 0.35) * vec3<f32>(0.86, 0.95, 1.03) * 0.80;
+        let mist = mix(cold, sky.haze.rgb * mix(vec3<f32>(1.0), sky.low.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
+        c = mix(c, mist * 0.95, (1.0 - smoothstep(-0.01, 0.13, d.y)) * THIN * sky.low.w);
+    }
     return vec4<f32>(c, AWAY);
 }

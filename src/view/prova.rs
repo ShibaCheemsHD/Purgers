@@ -228,6 +228,68 @@ fn casts() -> &'static Card {
     &CARDS[nest() % CARDS.len()]
 }
 
+/// Scena `mostra`: i miracoli uno dopo l'altro sullo stesso prato, ognuno da capo. `--elenco 2,3,4` ne sceglie alcuni,
+/// `--fianco` li guarda di lato, `--addosso` e `--muso` da vicino e da vicinissimo; `--vivi`: i nemici attaccano.
+const CLICK: u32 = 34;
+/// Quanti fotogrammi ha ogni miracolo: `--passo n`.
+fn show() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter().position(|x| x == "--passo").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(190)
+    })
+}
+fn shown() -> Vec<usize> {
+    let a: Vec<String> = std::env::args().collect();
+    let own = a.iter().position(|x| x == "--elenco").and_then(|i| a.get(i + 1));
+    own.map_or((0..CARDS.len()).collect(), |l| l.split(',').filter_map(|n| n.parse().ok()).collect())
+}
+/// `--conti`: quanti foglietti disegnano gli effetti e quanto costano, a ogni fotogramma.
+pub fn tally() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().any(|a| a == "--conti"))
+}
+/// I fotogrammi da salvare, contati dal clic.
+fn moments(k: u32) -> Vec<u32> {
+    use crate::sim::deck::Wonder::*;
+    let a: Vec<String> = std::env::args().collect();
+    if let Some(l) = a.iter().position(|x| x == "--istanti").and_then(|i| a.get(i + 1)) {
+        return l.split(',').filter_map(|n| n.parse().ok()).collect();
+    }
+    match CARDS[shown()[k as usize]].wonder {
+        Rubble => vec![4, 20, 40, 60, 84, 92, 100, 112, 130],
+        Dive => vec![4, 14, 26, 50, 78, 92, 98, 104, 120],
+        Pillar => vec![4, 12, 24, 34, 38, 42, 48, 58, 80],
+        Crows | Locusts | Tares | Stigmata | Blood => vec![4, 12, 18, 24, 32, 45, 65, 90, 130],
+        _ => vec![4, 9, 14, 20, 27, 35, 48, 70, 110],
+    }
+}
+/// Il prato della mostra, con addosso chi serve a far vedere quel miracolo.
+fn stage(k: usize) -> Sim {
+    use crate::sim::deck::Wonder::*;
+    let mut s = Sim::new(1);
+    let w = CARDS[k].wonder;
+    s.players[0].pos = vec3(-6.0, 0.0, 10.0);
+    s.players[0].prev = s.players[0].pos;
+    let far = if matches!(w, Shield | Blood | Rush) { 5.5 } else { 0.0 };
+    let alive = std::env::args().any(|a| a == "--vivi");
+    let mode = if alive || matches!(w, Shield | Blood | Tares | Circle) { Mode::Fight } else { Mode::Dummy };
+    for (x, z) in [(-6.0, -2.0), (-8.6, -2.6), (-3.3, -1.6), (-6.8, -5.0), (-4.6, -4.6)] {
+        s.spawn_flayed(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
+    }
+    for (x, z) in [(-7.4, 0.4), (-5.0, 0.6), (-2.2, -3.8), (-9.4, -4.4)] {
+        s.spawn_flea(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
+    }
+    // `--branco n`: altre pulci tutt'attorno al bersaglio
+    let a: Vec<String> = std::env::args().collect();
+    let more = a.iter().position(|x| x == "--branco").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0);
+    for n in 0..more {
+        let (turn, r) = (n as f32 * 2.4, 1.2 + 0.62 * (n as f32).sqrt());
+        s.spawn_flea(vec3(-6.0 + r * turn.cos(), 0.0, (-2.0 + far + r * turn.sin()).min(7.0)), turn, mode);
+    }
+    s
+}
+
 /// Un posto sgombro di piante in mezzo al terreno `m`, e da che parte guardarlo: contro il sole ma di lato.
 fn plain(sim: &Sim, m: u8, sun: Vec3) -> (Vec3, Vec3) {
     use crate::sim::soil::{GRAIN, HALF, PATCHES};
@@ -341,6 +403,8 @@ pub fn from_args() -> Option<Script> {
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
+        "frana" => vec![34, 60, 88, 110, 130, 150, 170, 200, 240, 280, 330, 400],
+        "scoppi" | "scoppiprato" => [2, 5, 10, 18, 30, 50, 80, 130].map(|k| 40 + k).to_vec(),
         // i punti deboli da vicino: scorticato, rigattiere, portale
         "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
@@ -427,6 +491,7 @@ pub fn from_args() -> Option<Script> {
         "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
         "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
+        "mostra" => (0..shown().len() as u32).flat_map(|k| moments(k).into_iter().map(move |m| k * show() + CLICK + m)).collect(),
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
@@ -553,7 +618,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" => {
+                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" | "scoppiprato" => {
                     // un prato aperto e piatto: davanti a chi lancia non c'è niente per 34 metri
                     let mut sim = Sim::shift(zone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
                     let all: Vec<Vec3> = sim.props.iter().map(|q| q.body.pose.translation).collect();
@@ -2709,6 +2774,62 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 l.fixed = Some((at, 1.2));
             }
         }
+        "mostra" => {
+            let (all, g) = (shown(), (f - 1) % show());
+            let k = all[(((f - 1) / show()) as usize).min(all.len() - 1)];
+            use crate::sim::deck::Wonder;
+            let w = CARDS[k].wonder;
+            if g == 0 {
+                v.enter(stage(k));
+            }
+            opts.deck.put(0, w);
+            v.sim.players[0].halo.deck = opts.deck;
+            v.sim.players[0].hp = 100.0;
+            // `--mira`: col Muro si sta un pezzo a scegliere dove
+            let slow = w == Wonder::Wall && std::env::args().any(|a| a == "--mira");
+            let near = if matches!(w, Wonder::Shield | Wonder::Blood | Wonder::Rush) { 5.5 } else { 0.0 };
+            target = vec3(-6.0, if w == Wonder::Spill || w == Wonder::Dive { 0.1 } else { 0.8 }, near - 2.0);
+            if w == Wonder::Wall {
+                target = vec3(-6.0 + 5.0 * ((g / 12) as f32 - 2.0).clamp(0.0, 1.0), 0.1, 2.0);
+                if slow {
+                    // si gira a cercare il posto, passa sulle rovine, torna, piazza; poi il secondo dove c'è già il primo e di fianco
+                    let way = [(0, -6.0, 2.0), (50, -6.0, 2.0), (90, -12.0, 3.0), (145, 3.4, -0.6), (185, 3.4, -0.6), (225, -7.0, 2.0), (290, -7.0, 2.0), (340, -1.5, 2.6), (999, -1.5, 2.6)];
+                    let n = way.iter().rposition(|w| w.0 <= g).unwrap_or(0).min(way.len() - 2);
+                    let (a, b) = (way[n], way[n + 1]);
+                    let k = super::motion::span(g as f32, a.0 as f32, b.0 as f32);
+                    target = vec3(a.1 + (b.1 - a.1) * k, 0.1, a.2 + (b.2 - a.2) * k);
+                }
+            }
+            if std::env::args().any(|a| a == "--fianco") {
+                l.fixed = Some((Transform::from_xyz(-16.0, 3.4, 8.5).looking_at(vec3(-6.0, 1.6, 1.5), Vec3::Y), 1.05));
+            }
+            if std::env::args().any(|a| a == "--muso") {
+                // tre passi dal primo, all'altezza dei suoi occhi
+                l.fixed = Some((Transform::from_xyz(-8.4, 1.55, 0.9).looking_at(vec3(-6.1, 0.55, -2.1), Vec3::Y), 0.80));
+            }
+            if std::env::args().any(|a| a == "--addosso") {
+                // un passo dai nemici, per vedere ciò che hanno addosso
+                let z = if matches!(w, Wonder::Shield | Wonder::Blood | Wonder::Rush) { 5.5 } else { 0.0 };
+                l.fixed = Some((Transform::from_xyz(-10.6, 2.5, 4.2 + z).looking_at(vec3(-6.0, 0.9, -2.0 + z), Vec3::Y), 0.95));
+            }
+            if g >= CLICK && matches!(w, Wonder::Swap | Wonder::Rush) {
+                // chi si è spostato continua a guardare avanti
+                target = vec3(-6.0, 1.0, -60.0);
+            }
+            let me = v.sim.players[0].pos;
+            if g > CLICK + 81 && w == Wonder::Dive {
+                // come fa il gioco: cadendo lo sguardo si rialza
+                let k = ((g - CLICK - 81) as f32 / 14.0 - 0.8).clamp(0.0, 1.0);
+                target = me + Vec3::Y * 1.62 + Quat::from_rotation_x(-1.05 + 0.75 * k) * Vec3::NEG_Z * 12.0;
+            }
+            if std::env::args().any(|a| a == "--seguo") {
+                // tre passi di lato, sempre alla sua altezza
+                let at = me + vec3(4.6, 1.5, -2.6);
+                l.fixed = Some((Transform::from_translation(at).looking_at(me + Vec3::Y * 1.1, Vec3::Y), 0.85));
+            }
+            halo = g == 6;
+            fire = if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
+        }
         "miracoli" => {
             opts.deck.put(0, casts().wonder);
             target = vec3(-6.0, 0.8, -2.0);
@@ -3022,6 +3143,95 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 v.sim.blast(vec3(-0.2, 0.5, 0.0), &mut out);
                 v.sim.ev.append(&mut out.ev);
             }
+        }
+        // un campanile e una casa minati alla base: come vengono giù
+        // cariche normali in fila lungo il piede, come le tirerebbe chi gioca. `--nido`: 0 campanile, 1 casa, 2 un albero su una casa, 3 un rudere
+        // alto minato tutt'attorno
+        "frana" => {
+            use crate::sim::flora::Kind;
+            static BUILT: std::sync::OnceLock<(Vec3, Vec3)> = std::sync::OnceLock::new();
+            v.sim.players[0].hp = 100.0;
+            let (mid, foot) = (vec3(62.0, 0.0, 48.0), vec3(62.0, 0.0, 48.0));
+            if f == 1 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                let kind = [Kind::Belfry(0), Kind::House(2), Kind::House(2), Kind::House(4)][nest().min(3)];
+                let g = kind.grid(0);
+                let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+                let from = (g.origin + half).with_y(0.0);
+                v.sim.add(mid - from, 0.0, g);
+                let tree = foot + Vec3::Z * (half.z + 6.5);
+                if nest() == 2 {
+                    let tall = (0..6).map(|k| Kind::Beech.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+                    v.sim.add(tree - Vec3::Y * 0.3, 0.0, tall);
+                }
+                _ = BUILT.set((half, tree));
+                (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(66.0, 0.0, 74.0), vec3(66.0, 0.0, 74.0));
+            }
+            let (half, tree) = *BUILT.get().unwrap();
+            let many = [5, 9, 0, 20][nest().min(3)];
+            if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many {
+                let k = ((f - 30) / 14) as f32 / 8.0;
+                let (mut from, mut dir) = (vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0), Vec3::NEG_Z);
+                if nest() == 3 {
+                    let turn = Quat::from_rotation_y(k * 8.0 / many as f32 * std::f32::consts::TAU);
+                    (from, dir) = (turn * vec3(0.0, 0.9, half.length() + 4.0), turn * dir);
+                }
+                let from = mid + from;
+                let far = v.sim.raycast(from, dir, 40.0).0;
+                let mut out = Out::default();
+                // dove il muro non c'è già più, il colpo andrebbe a scoppiare nel prato
+                if far < 2.0 * half.length() + 5.0 {
+                    v.sim.blast(from + dir * (far - 0.1), &mut out);
+                }
+                v.sim.ev.append(&mut out.ev);
+            }
+            if nest() == 2 && (30..90).contains(&f) && f % 6 == 0 && !v.sim.chunks.iter().any(|c| c.body.grid.count > 800) {
+                // si mangia il piede dal lato della casa
+                if let Some(w) = v.sim.props.touched(tree + Vec3::Y, 0.4).into_iter().next() {
+                    for s in [-0.4, 0.0, 0.4] {
+                        v.sim.strike(w, tree + vec3(s, 0.6, 0.0), Vec3::NEG_Z, &crate::sim::BLAST);
+                    }
+                }
+            }
+            let (eye, to) = [
+                (vec3(45.0, 1.9, 64.0), vec3(65.0, 6.2, 51.0)),
+                (vec3(50.0, 1.9, 64.0), vec3(62.0, 4.6, 50.0)),
+                (tree + vec3(12.0, 1.9, 7.0), tree + vec3(0.0, 4.6, -4.0)),
+                (vec3(51.5, 1.9, 61.0), vec3(63.0, 4.0, 48.5)),
+            ][nest().min(3)];
+            l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
+        }
+        // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca
+        "scoppi" | "scoppiprato" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            v.sim.players[0].hp = 100.0;
+            if f == 1 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            if f == 2 {
+                use crate::sim::prop;
+                for (x, z, g) in [(3.0, 26.0, prop::shed()), (-6.0, 24.0, prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], 5))] {
+                    let p = on(&v, x, z);
+                    v.sim.add(p, yaw + 0.4, g);
+                }
+                for (x, z) in [(-2.4, 13.5), (2.2, 12.5), (0.8, 16.0), (-1.0, 17.0)] {
+                    let p = on(&v, x, z);
+                    v.sim.spawn_flea(p, yaw, Mode::Dummy);
+                }
+            }
+            let hits = [(40, 0.0, 14.0), (200, -7.0, 19.0), (209, -3.5, 20.0), (218, 0.0, 21.0), (227, 3.5, 22.0), (330, 3.0, 24.6)];
+            for (_, x, z) in hits.iter().filter(|h| h.0 == f) {
+                let p = on(&v, *x, *z) + Vec3::Y * 0.4;
+                let mut out = Out::default();
+                v.sim.blast(p, &mut out);
+                v.sim.ev.append(&mut out.ev);
+            }
+            let (x, z, far) = if f < 190 { (0.0, 14.0, 9.0) } else { (0.0, 21.5, 15.0) };
+            let eye = on(&v, x - far * 0.55, z - far * 0.85) + Vec3::Y * 1.7;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(on(&v, x, z) + Vec3::Y * 2.1, Vec3::Y), 1.05));
         }
         "effetti" => {
             l.fixed = Some((Transform::from_xyz(-2.6, 2.0, 9.2).looking_at(vec3(-1.5, 1.2, 0.5), Vec3::Y), 0.95));

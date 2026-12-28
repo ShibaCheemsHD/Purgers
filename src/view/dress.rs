@@ -402,6 +402,53 @@ impl Dress {
         let crumb = (p.x * 13.1 + p.y * 7.3).sin() * (p.y * 11.7 - p.z * 9.1).sin() + 0.6 * (p.x * 29.0 - p.z * 31.0 + p.y * 23.0).sin();
         (all > 0.04).then(|| lost / all - 0.5 + crumb * 0.13)
     }
+    /// Dove sta nello stampo il cubetto numero `h`.
+    fn spot(&self, form: &Form, h: u32) -> IVec3 {
+        let (h, s) = (h as i32, form.span());
+        IVec3::new(h % s.x, h / s.x % s.y, h / (s.x * s.y))
+    }
+    /// Quanto è vicina una rottura a ogni cubetto dello stampo: 2 = lo tocca, 1 = poco più in là. Vuoto se è intatta.
+    fn hurt(&self, g: &Grid) -> Vec<u8> {
+        let (form, start) = g.form.as_ref().unwrap();
+        let span = form.span();
+        let mut hurt = vec![0u8; if g.twin().is_some() { 0 } else { (span.x * span.y * span.z) as usize }];
+        for k in 0..hurt.len() {
+            let c = self.spot(form, k as u32);
+            if !self.was(form, c) || g.get(c - *start) != 0 {
+                continue;
+            }
+            for o in 0..125 {
+                let o = IVec3::new(o % 5, o / 5 % 5, o / 25) - 2;
+                let q = c + o;
+                if q.cmpge(IVec3::ZERO).all() && q.cmplt(span).all() {
+                    let h = &mut hurt[(q.x + span.x * (q.y + span.y * q.z)) as usize];
+                    *h = (*h).max(if o.abs().max_element() < 2 { 2 } else { 1 });
+                }
+            }
+        }
+        hurt
+    }
+    /// Il cubetto `h` c'è ancora, com'era, e nessuna rottura gli è vicina.
+    fn alive(&self, g: &Grid, hurt: &[u8], h: u32) -> bool {
+        let (form, start) = g.form.as_ref().unwrap();
+        if h == NOBODY || hurt.get(h as usize).is_some_and(|x| *x != 0) {
+            return false;
+        }
+        let c = self.spot(form, h);
+        g.get(c - *start) == form.cell(c)
+    }
+    /// Il blocco di `mesh::blocks` che disegna ciò che regge il cubetto `h`. Un pezzo staccato è più piccolo dello stampo:
+    /// chi sta appena fuori appartiene al blocco accanto, chi sta lontano non è suo.
+    fn block(&self, g: &Grid, h: u32) -> Option<usize> {
+        if h == NOBODY {
+            return None;
+        }
+        let (form, start) = g.form.as_ref().unwrap();
+        let c = self.spot(form, h) - *start;
+        let near = c.clamp(IVec3::ZERO, g.dims - 1);
+        let (b, count) = (near / mesh::BLOCK, (g.dims + mesh::BLOCK - 1) / mesh::BLOCK);
+        ((near - c).abs().max_element() < 2).then(|| (b.x + count.x * (b.y + count.y * b.z)) as usize)
+    }
     /// `p` guarda una stanza? Lì la superficie di sempre è chiusa, e il tratto ci sta.
     fn inside(&self, p: Vec3) -> bool {
         self.home.is_some_and(|d| d.wings.iter().any(|w| {
@@ -481,7 +528,6 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
     let (form, start) = g.form.as_ref().unwrap();
     let span = form.span();
     let list = if apart.is_some() { mesh::blocks(g) } else { vec![(IVec3::ZERO, g.dims)] };
-    let count = (g.dims + mesh::BLOCK - 1) / mesh::BLOCK;
     let ask = |k: usize| apart.is_none_or(|a| a[k]);
     let fresh = g.twin().is_some();
     let home = who.0.home().is_some();
@@ -537,35 +583,19 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
         let mut n = 0;
         (0..list.len()).map(|k| ask(k).then(|| (n, n += 1).0)).collect()
     };
-    // quanto è vicina una rottura a ogni cubetto dello stampo: 2 = lo tocca, 1 = poco più in là
-    let mut hurt = vec![0u8; if fresh { 0 } else { (span.x * span.y * span.z) as usize }];
-    for k in 0..hurt.len() as i32 {
-        let c = IVec3::new(k % span.x, k / span.x % span.y, k / (span.x * span.y));
-        if !d.was(form, c) || g.get(c - *start) != 0 {
-            continue;
-        }
-        for o in 0..125 {
-            let o = IVec3::new(o % 5, o / 5 % 5, o / 25) - 2;
-            let q = c + o;
-            if q.cmpge(IVec3::ZERO).all() && q.cmplt(span).all() {
-                let h = &mut hurt[(q.x + span.x * (q.y + span.y * q.z)) as usize];
-                *h = (*h).max(if o.abs().max_element() < 2 { 2 } else { 1 });
-            }
-        }
-    }
+    let hurt = d.hurt(g);
     for level in 0..=LESS {
         let (r, hold) = &d.levels[level];
         let mut bufs: Vec<(Buf, Pick)> = out.iter().map(|_| (Buf::default(), Pick::new(r))).collect();
-        let alive = |h: u32| {
-            let h = h as i32;
-            let c = IVec3::new(h % span.x, h / span.x % span.y, h / (span.x * span.y));
-            h as u32 != NOBODY && (fresh || hurt[h as usize] == 0) && g.get(c - *start) == form.cell(c)
-        };
         let one = [([0; 3], 0, r.idx.len())];
         let groups = if r.whole.is_empty() { &one[..] } else { &r.whole[..] };
         let mut todo: Vec<(&[u32; 3], u32)> = Vec::with_capacity(r.idx.len());
         for (t, from, to) in groups {
-            if !r.whole.is_empty() && to - from > 1 && hold[*from..*to].iter().all(|h| alive(*h)) {
+            let all = &hold[*from..*to];
+            // un triangolo grande si disegna intero finché ci sono tutti i suoi pezzi, ma mai a cavallo di due blocchi: il
+            // vicino può essere rimasto quello di prima, e si aprirebbe un buco a denti
+            let one = || apart.is_none() || all.iter().all(|h| d.block(g, *h) == d.block(g, all[0]));
+            if !r.whole.is_empty() && all.len() > 1 && all.iter().all(|h| d.alive(g, &hurt, *h)) && one() {
                 todo.push((t, hold[*from]));
             } else {
                 todo.extend(r.idx[*from..*to].iter().zip(hold[*from..*to].iter().copied()));
@@ -580,17 +610,7 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
             let whole = IVec3::new(h3 % span.x, h3 / span.x % span.y, h3 / (span.x * span.y));
             let c = whole - *start;
             let now = g.get(c);
-            let k = if apart.is_some() {
-                // un pezzo staccato è più piccolo dello stampo: chi sta appena fuori appartiene al blocco accanto
-                let near = c.clamp(IVec3::ZERO, g.dims - 1);
-                if (near - c).abs().max_element() > 1 {
-                    continue;
-                }
-                let b = near / mesh::BLOCK;
-                (b.x + count.x * (b.y + count.y * b.z)) as usize
-            } else {
-                0
-            };
+            let Some(k) = (if apart.is_some() { d.block(g, *h) } else { Some(0) }) else { continue };
             let Some(s) = slot[k] else { continue };
             let (b, pick) = &mut bufs[s];
             // le foglie cadono intere, il resto si spezza dove passa la rottura
@@ -713,6 +733,44 @@ mod tests {
             println!("CASA {kind:?}: {} cubetti, {} caselle, {}k triangoli, MB {mb:.1?}", raw.count, raw.cells.len(), d.levels[0].0.idx.len() / 1000);
         }
         println!("COSTO medio: forma {:.2} s, forma e tenuta {:.2} s, veste {:.2} s, maglie {:.2} s", sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32, sum[3] / n as f32);
+    }
+    /// Colpo dopo colpo si rifanno solo i blocchi toccati: quello che si vede deve restare come a rifarli tutti.
+    #[test]
+    fn a_blocchi_non_restano_buchi() {
+        let house = [vec3(0.5, 4.0, 0.0), vec3(1.5, 6.5, 0.0), vec3(-1.5, 2.0, 0.0)];
+        let beech = [vec3(0.2, 1.0, 0.0), vec3(0.0, 2.6, 0.0), vec3(0.0, 3.5, 0.0)];
+        for (kind, hits) in [(Kind::House(2), house), (Kind::Beech, beech)] {
+            let mut g = kind.grid(1);
+            let who = suited(&g).unwrap();
+            let all = vec![true; mesh::blocks(&g).len()];
+            let area = |m: &Option<Mesh>| -> f32 {
+                let Some(m) = m else { return 0.0 };
+                let r = Raw::of(m);
+                let tri = |t: &[u32; 3]| {
+                    let p = t.map(|i| r.pos[i as usize]);
+                    (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5
+                };
+                r.idx.iter().map(tri).sum()
+            };
+            // sulla faccia davanti, dovunque sia
+            let hits = hits.map(|p| {
+                let near = g.solid().map(|i| g.center(g.cell_of(i))).filter(|c| (c.x - p.x).abs() < 0.2 && (c.y - p.y).abs() < 0.2);
+                near.max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(p)
+            });
+            g.carve(hits[0], 0.3, 30.0);
+            let mut shown: Vec<f32> = vec![0.0; all.len()];
+            sewn(&g, who, Some(&all)).iter().for_each(|x| shown[x.0] = area(&x.1));
+            for p in &hits[1..] {
+                let old = g.clone();
+                (0..12).for_each(|_| _ = g.carve(*p, 0.8, 30.0));
+                let ask = mesh::stale(&g, &old);
+                sewn(&g, who, Some(&ask)).iter().for_each(|x| shown[x.0] = area(&x.1));
+                let whole: f32 = sewn(&g, who, Some(&all)).iter().map(|x| area(&x.1)).sum();
+                let seen: f32 = shown.iter().sum();
+                println!("BLOCCHI {kind:?}: rifatti {} su {}, superficie {seen:.1} contro {whole:.1}", ask.iter().filter(|a| **a).count(), all.len());
+                assert!((seen - whole).abs() < whole * 0.002, "{kind:?}: {seen} contro {whole}");
+            }
+        }
     }
 
     /// Il rovescio di una superficie si vede nero: fuori da una casa, a nessuna distanza deve capitare spesso.

@@ -163,6 +163,8 @@ impl Day {
             nests: [Vec4::ZERO; 8],
             live: vec4((crate::sim::model::real() >= 2) as u32 as f32, 0.0, 0.0, ((self.seed + 131 * self.page) % 997) as f32),
             turn: vec4(0.0, thick(self.weather), 0.0, 0.0),
+            // gli stessi numeri che `studio::feed` dà alla passata finale
+            low: (c.sun * if self.hour == Night { 0.25 } else { 1.0 }).extend(super::studio::on('l') as u8 as f32),
         }
     }
 }
@@ -188,6 +190,8 @@ pub struct Dome {
     pub live: Vec4,
     /// x quanto si vede il secondo foglio di nuvole, y quanto è densa l'aria davanti alle montagne.
     pub turn: Vec4,
+    /// Foschia bassa all'orizzonte: colore verso il sole, w quanta.
+    pub low: Vec4,
 }
 fn thick(w: Weather) -> f32 {
     match w {
@@ -281,6 +285,7 @@ impl Mix {
             nests: a.nests,
             live: a.live,
             turn: l(|d| d.turn),
+            low: l(|d| d.low),
         }
     }
 }
