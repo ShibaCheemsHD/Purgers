@@ -659,6 +659,8 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
     (look.right, look.halo, look.call, look.turn) = (false, false, false, 0);
+    // anche quelli di una prova: a trenta fotogrammi il secondo passo richiuderebbe il lancio appena aperto
+    (look.cmd.halo, look.cmd.digit, look.cmd.turn) = (false, 0, 0);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     let t = std::time::Instant::now();
@@ -840,6 +842,17 @@ fn sync(
         }
     }
     let foes = view.sim.beasts().count();
+    // i Muri appena chiamati salgono da sotto terra
+    let rising: Vec<(u32, f32)> = view
+        .sim
+        .miracles
+        .wires
+        .iter()
+        .filter_map(|w| match w.what {
+            crate::sim::miracle::Line::Wall(id) if w.sunk() != 0.0 => Some((id, w.sunk())),
+            _ => None,
+        })
+        .collect();
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
         // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
@@ -854,6 +867,9 @@ fn sync(
         let big = b.lens.map_or(1.0, |l| l.0);
         if let Some((k, base)) = b.lens {
             t = t.with_translation(t.translation * k + base).with_scale(Vec3::splat(k));
+        }
+        if let Some((_, k)) = rising.iter().find(|r| r.0 == b.id) {
+            t.translation.y -= 1.9 * k;
         }
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),

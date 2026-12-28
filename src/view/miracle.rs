@@ -4,7 +4,7 @@
 //! Ogni fotogramma si elenca da capo ciò che c'è da mostrare, leggendo la simulazione; le entità si riusano.
 use super::angel::Limb;
 use super::burst::{Card, Cloud, Kind};
-use super::fx::tone;
+use super::fx::{flash, tone};
 use super::skin::{Plain, veil};
 use super::suit::RIM;
 use super::{Look, View};
@@ -18,6 +18,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+
+mod wonder;
+use wonder::{Lamp, Since};
 
 /// L'aureola davanti alla telecamera: a che distanza, e quanto è larga attorno al mirino.
 const FAR: f32 = 0.5;
@@ -97,6 +100,9 @@ pub enum Paint {
     /// La sagoma del Varco: un ritaglio chiaro che cancella i colori di ciò che copia.
     Shade,
     Steel,
+    /// Ferro battuto, scuro.
+    Iron,
+    Stone,
     Bone,
     Hide,
     Dark,
@@ -169,6 +175,8 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: Res
         ..default()
     };
     paints.insert(Paint::Steel, plain.add(veil(lit(0x8d9296, 0.35, 0.6))));
+    paints.insert(Paint::Iron, plain.add(veil(lit(0x3a3634, 0.45, 0.55))));
+    paints.insert(Paint::Stone, plain.add(veil(lit(0x75695a, 0.95, 0.0))));
     paints.insert(Paint::Bone, plain.add(veil(lit(0xe6dcbc, 0.5, 0.0))));
     paints.insert(Paint::Hide, plain.add(veil(lit(0x35506a, 0.35, 0.0))));
     paints.insert(Paint::Dark, plain.add(veil(StandardMaterial { base_color: Color::srgb(0.03, 0.01, 0.02), ..bare })));
@@ -188,8 +196,11 @@ pub struct Stroke;
 /// Ciò che si vede in questo fotogramma: i corpi solidi in `list`, luce, fuoco e acqua in `cards`.
 struct Canvas<'a> {
     list: Vec<(Shape, Paint, Transform)>,
-    cards: Vec<Card>,
+    cloud: &'a mut Cloud,
+    lamps: Vec<Lamp>,
     now: f32,
+    /// Secondi dal fotogramma prima, col gioco fermo zero.
+    dt: f32,
     /// Da dove si guarda: i foglietti lunghi si girano verso di lì.
     eye: Vec3,
     soil: &'a Soil,
@@ -230,14 +241,14 @@ impl Canvas<'_> {
         }
         let side = d.cross(at - self.eye).normalize_or(d.any_orthonormal_vector());
         let heat = d.length() / r;
-        self.cards.push(Card { kind, at, x: d * 0.5, y: side * r, color, age, heat, seed: seed.fract().abs() });
+        self.cloud.cards.push(Card { kind, at, x: d * 0.5, y: side * r, color, age, heat, seed: seed.fract().abs() });
     }
     /// Un foglietto steso a terra.
     fn flat(&mut self, kind: Kind, at: Vec3, r: f32, color: Vec4, age: f32, seed: f32) {
         let n = self.soil.normal(at);
         let x = n.any_orthonormal_vector();
         let (x, y) = (x * r, n.cross(x) * r);
-        self.cards.push(Card { kind, at: at + n * 0.10, x, y, color, age, heat: 0.0, seed: seed.fract().abs() });
+        self.cloud.cards.push(Card { kind, at: at + n * 0.10, x, y, color, age, heat: 0.0, seed: seed.fract().abs() });
     }
     /// Una fiamma in piedi.
     fn blaze(&mut self, at: Vec3, tall: f32, r: f32, e: Element, age: f32, seed: f32) {
@@ -385,9 +396,18 @@ impl Canvas<'_> {
                     self.circle(p, path[path.len() - 1], 1.25, 0.035);
                 }
                 Form::Wall { slabs } => {
-                    for (q, a) in slabs {
-                        let turn = Quat::from_rotation_y(PI * 0.5 - a);
-                        self.put(Shape::Cube, veil, *q + Vec3::Y * 1.1, turn, vec3(1.5, 2.3, 0.5));
+                    // il contorno del muro: ciò che c'è dietro si deve continuare a vedere
+                    for (k, (q, a)) in slabs.iter().enumerate() {
+                        let side = dir(*a).cross(Vec3::Y) * 0.75;
+                        let (l, r, up) = (*q - side, *q + side, Vec3::Y * 2.3);
+                        self.rod(p, self.on(l), self.on(r), 0.045);
+                        self.rod(p, l + up, r + up, 0.035);
+                        if k == 0 {
+                            self.rod(p, l, l + up, 0.035);
+                        }
+                        if k + 1 == slabs.len() {
+                            self.rod(p, r, r + up, 0.035);
+                        }
                     }
                 }
                 Form::Circle { at, r } => self.circle(p, *at, *r, 0.05),
@@ -449,31 +469,41 @@ impl Canvas<'_> {
                 (Make::Curse(p), _) => shine(pl(p)),
                 (_, e) => tone(e.unwrap_or(Element::Light)),
             };
-            self.strip(Kind::Beam, tail, tip, 0.22, tone, 0.0, 0.3);
+            self.strip(Kind::Beam, tail, tip, 0.10, tone, 0.0, 0.3);
             return;
         }
-        let Some(e) = c.el() else { return self.curse(c, t) };
+        let Some(e) = c.el() else { return self.curse(c, t, from) };
         for (n, a) in c.acts.iter().enumerate() {
-            self.act(a, e, t - a.t - a.hit, t - a.t, n as i32);
+            self.act(a, e, t - a.t - a.hit, t - a.t, n as i32, from);
         }
     }
-    /// Una Piaga che scende: il cerchio si chiude su chi c'è, poi resta solo ciò che hanno addosso.
-    fn curse(&mut self, c: &Cast, t: f32) {
+    /// Una Piaga che scende su chi c'è; poi resta solo ciò che hanno addosso.
+    fn curse(&mut self, c: &Cast, t: f32, from: Vec3) {
         let Make::Curse(what) = c.make else { return };
         for a in &c.acts {
-            let Form::Curse { at, r } = &a.form else { continue };
-            let u = t - a.hit;
-            if u < 0.0 {
-                self.circle(Paint::Solid(pl(what)), *at, r * (1.0 - 0.8 * (-u / a.hit)), 0.06);
-            } else if u < 0.5 {
-                self.shock(pl(what), *at, *r, u / 0.5);
+            if let Form::Curse { at, r } = &a.form {
+                self.descend(what, *at, *r, t - a.hit, a.hit, from);
             }
         }
     }
     /// `u` secondi dal colpo, negativi prima; `s` secondi da quando l'attacco è cominciato.
-    fn act(&mut self, a: &Act, e: Element, u: f32, s: f32, seed: i32) {
+    fn act(&mut self, a: &Act, e: Element, u: f32, s: f32, seed: i32, from: Vec3) {
         if s < 0.0 {
             return;
+        }
+        // i miracoli che ci sono oggi hanno ognuno il suo aspetto; il resto serve se tornano gli elementi
+        match (&a.form, e) {
+            (Form::Pillar { at, r }, Element::Fire) => return self.pyre(*at, *r, u, a.hit),
+            (Form::Spill { path, r, .. }, Element::Acid) => return self.surge(path, *r, u),
+            (Form::Ray { from, to, r }, Element::Light) => return self.lance(*from, *to, *r, u, a.hit),
+            (Form::Rubble { mid, at, .. }, Element::Rock) => return self.quarry(*mid, at, u, s, a.hit),
+            (Form::Wire { a: p, b: q }, Element::Bolt) => return self.strike(*p, *q, u, a.hit),
+            (Form::Swap { from, to, .. }, Element::Bolt) => return self.rift(*from, *to, u, a.hit),
+            (Form::Rush { from, to, dur, .. }, Element::Wind) => return self.charge(*from, *to, *dur, s),
+            (Form::Dive { to, r, .. }, _) => return self.meteor(from - Vec3::Y * 0.9, *to, *r, u, a.hit),
+            (Form::Wall { slabs }, _) => return self.upheave(slabs, u),
+            (Form::Circle { .. }, _) => return,
+            _ => {}
         }
         let p = el(e);
         // il cerchio che si stringe dice dove e quando
@@ -546,17 +576,7 @@ impl Canvas<'_> {
                     }
                 }
             }
-            Form::Wall { slabs } => {
-                for (q, _) in slabs.iter().filter(|_| (0.0..0.4).contains(&u)) {
-                    self.shock(p, *q, 1.5, u / 0.4);
-                }
-            }
-            Form::Circle { at, r } => {
-                if (0.0..0.5).contains(&u) {
-                    self.shock(p, *at, r * 1.4, u / 0.5);
-                }
-            }
-            Form::Shield | Form::Curse { .. } => {}
+            Form::Shield | Form::Curse { .. } | Form::Wall { .. } | Form::Circle { .. } | Form::Dive { .. } => {}
             Form::Rush { from, to, dur, r } => {
                 let up = Vec3::Y * 0.9;
                 if s < dur + 0.3 {
@@ -577,15 +597,6 @@ impl Canvas<'_> {
                         self.strip(Kind::Beam, q, q + Vec3::Y * 7.0, 1.1, tone(e), k, 0.2);
                     }
                     self.strip(Kind::Beam, *from + up, *to + up, 0.45, tone(e), k, 0.6);
-                }
-            }
-            Form::Dive { to, r, .. } => {
-                if u < 0.0 {
-                    self.hoop(Paint::Solid(p), *to, close(*r), 0.10);
-                    self.flat(Kind::Glow, *to, r * 1.5, tone(e) * 0.7, 0.0, 0.0);
-                } else if u < 0.55 {
-                    self.shock(p, *to, 4.6, u / 0.55);
-                    self.strip(Kind::Beam, *to, *to + Vec3::Y * 12.0, 1.2, tone(e), u / 0.55, 0.4);
                 }
             }
         }
@@ -714,8 +725,13 @@ impl Canvas<'_> {
         }
         match what {
             Line::Wire => {}
+            Line::Wake if e == Element::Wind => return self.draught(a, b, left),
             Line::Wake => return self.wake(a, b, e, left, seed),
+            Line::Wall(_) if e == Element::Rock => return,
             Line::Wall(_) => return self.rampart(a, b, e, seed),
+        }
+        if e == Element::Bolt {
+            return self.fence(a, b, seed);
         }
         for q in [a, b] {
             self.peg(q - Vec3::Y * 0.1, Vec3::NEG_Y);
@@ -807,119 +823,28 @@ impl Canvas<'_> {
             self.arc(p, q(1.0) + Vec3::Y * 0.1, q(1.0) + Vec3::Y * 1.3, 0.018, seed);
         }
     }
-    /// Cerchio e Scudo. `near` è quanto si guarda in prima persona: lo Scudo lì non deve coprire la vista.
-    fn ward(&mut self, w: &Ward, at: Vec3, near: f32) {
-        let p = el(w.el);
+    /// Cerchio e Scudo. `near` è quanto si guarda in prima persona: lo Scudo lì non deve coprire la vista. `hurt` è
+    /// quanto lo Scudo ha appena parato.
+    fn ward(&mut self, w: &Ward, at: Vec3, near: f32, hurt: f32) {
         if w.left < 1.2 && (w.left * 12.0).fract() < 0.4 {
             return;
         }
-        if w.what == Piece::Circle {
-            self.circle(Paint::Solid(p), at, w.r, 0.07);
-            self.flat(Kind::Glow, at, w.r * 1.4, tone(w.el) * 0.40, 0.0, 0.0);
-            for k in 0..20 {
-                // un orlo di luce che sale, più che un muro
-                let q = self.on(at + dir(k as f32 * TAU / 20.0 + self.now * 0.25) * w.r);
-                let tall = 0.6 + 0.5 * (self.now * 2.3 + k as f32 * 1.9).sin();
-                self.strip(Kind::Beam, q, q + Vec3::Y * tall, 0.10, tone(w.el) * 0.6, 0.3, h(k, 43));
-            }
-            // le croci che salgono dicono che qui si guarisce
-            for k in 0..14 {
-                let up = (self.now * 0.55 + h(k, 41)).fract();
-                let q = at + dir(k as f32 * 2.4) * w.r * (0.25 + 0.65 * h(k, 42)) + Vec3::Y * (0.2 + 1.9 * up);
-                let s = 0.13 * (1.0 - up * up);
-                let turn = Quat::from_rotation_y(self.now + k as f32);
-                for size in [vec3(s, 0.32 * s, 0.32 * s), vec3(0.32 * s, s, 0.32 * s)] {
-                    self.put(Shape::Cube, Paint::Solid(Hue::Gold), q, turn, size * 1.6);
-                }
-            }
-            return;
-        }
-        // sei lastre che girano attorno: chi colpisce prende la sua botta indietro
-        let high = if near > 0.4 { 0.45 } else { 1.0 };
-        let mid = at + Vec3::Y * high;
-        self.ring(Paint::Solid(p), mid, Vec3::X, Vec3::Z, 1.05, 0.016, 0.0);
-        self.hoop(Paint::Ghost(p), at + Vec3::Y * (high - 0.1), 1.05, 0.2);
-        for k in 0..6 {
-            let a = self.now * 2.6 + k as f32 * TAU / 6.0;
-            let turn = Quat::from_rotation_y(-a + PI / 2.0);
-            let size = vec3(0.42, if near > 0.4 { 0.30 } else { 0.62 }, 0.05);
-            self.inked(Shape::Cube, Paint::Solid(p), mid + dir(a) * 1.05, turn, size, 0.03);
+        // due Scudi insieme durano più di uno: è già tutto aperto
+        let on = if w.left > w.span() { 9.0 } else { w.span() - w.left };
+        match w.what {
+            Piece::Circle => self.haven(at, w.r, on, w.left),
+            _ => self.storm(at, on, w.left, near, hurt),
         }
     }
     /// Cosa ha addosso un nemico.
     fn mark(&mut self, m: &Mark, at: Vec3, foot: Vec3, r: f32, id: u32) {
         let now = self.now + id as f32 * 0.37;
         let r = r.max(0.35);
-        if let Some((e, left)) = m.state
-            && e != Element::Salt
-        {
-            let fade = left.min(0.5) * 2.0;
-            self.hoop(Paint::Ghost(el(e)), foot, r * 1.35 * fade, 0.12);
-        }
         if m.acid > 0.0 {
             for k in 0..5 {
                 let fall = (now * 0.9 + k as f32 * 0.2).fract();
                 let q = at + dir(k as f32 * 1.26) * r * 0.8 - Vec3::Y * (fall - 0.3) * r * 1.4;
                 self.ball(Paint::Ghost(el(Element::Acid)), q, 0.10 * (1.2 - fall));
-            }
-        }
-        if m.locusts > 0.0 {
-            for k in 0..16 {
-                let s = k as f32;
-                let a = now * (5.0 + (s * 1.7).sin()) + s * 0.9;
-                let q =
-                    at + dir(a) * r * (0.9 + 0.4 * (now * 3.0 + s).sin()) + Vec3::Y * r * (now * 4.0 + s * 2.1).sin();
-                let turn = Quat::from_rotation_y(-a) * Quat::from_rotation_x(PI / 2.0);
-                self.put(Shape::Gem, Paint::Solid(pl(Plague::Locusts)), q, turn, vec3(0.035, 0.10, 0.05));
-            }
-        }
-        if m.tares > 0.0 {
-            // un tralcio che gli gira attorno, con le spine
-            let mut last = at - Vec3::Y * r;
-            for k in 1..=14 {
-                let u = k as f32 / 14.0;
-                let q = at + dir(u * 11.0 + now * 1.5) * r * 1.05 + Vec3::Y * r * (u * 2.2 - 1.0);
-                self.rod(Paint::Solid(pl(Plague::Tares)), last, q, 0.030);
-                if k % 3 == 0 {
-                    let out = (q - at).with_y(0.0).normalize_or(Vec3::X);
-                    let turn = Quat::from_rotation_arc(Vec3::Y, out);
-                    self.put(Shape::Cone, Paint::Solid(pl(Plague::Tares)), q, turn, vec3(0.04, 0.17, 0.04));
-                }
-                last = q;
-            }
-        }
-        if m.stigmata > 0.0 {
-            let q = at + Vec3::Y * (r + 0.55);
-            let pulse = 1.0 + 0.2 * (now * 7.0).sin();
-            self.rod(Paint::Solid(pl(Plague::Stigmata)), q - Vec3::Y * 0.22 * pulse, q + Vec3::Y * 0.16 * pulse, 0.035);
-            let side = dir(now * 1.3) * 0.14 * pulse;
-            self.rod(Paint::Solid(pl(Plague::Stigmata)), q - side + Vec3::Y * 0.05, q + side + Vec3::Y * 0.05, 0.035);
-        }
-        if m.crows > 0.0 {
-            for k in 0..4 {
-                let a = now * 2.6 + k as f32 * TAU / 4.0;
-                let dive = (now * 1.7 + k as f32 * 0.9).sin();
-                let q = at + dir(a) * r * (1.5 + 0.6 * dive) + Vec3::Y * (r + 0.55 + 0.6 * dive);
-                let go = Quat::from_rotation_y(-a - PI / 2.0 + PI);
-                let flap = 0.7 * (now * 16.0 + k as f32).sin();
-                self.put(Shape::Gem, Paint::Dark, q, go, vec3(0.07, 0.07, 0.24));
-                for s in [-1.0, 1.0] {
-                    let wing = go * Quat::from_rotation_z(s * flap);
-                    self.put(
-                        Shape::Gem,
-                        Paint::Dark,
-                        q + wing * vec3(s * 0.20, 0.0, 0.0),
-                        wing,
-                        vec3(0.24, 0.02, 0.10),
-                    );
-                }
-            }
-        }
-        if m.blood > 0.0 {
-            for k in 0..3 {
-                let a = now * 2.0 + k as f32 * TAU / 3.0;
-                let q = at + dir(a) * r * 1.2 + Vec3::Y * r * 0.8 * (now * 1.7 + k as f32 * 2.0).sin();
-                self.ball(Paint::Solid(pl(Plague::Blood)), q, 0.075);
             }
         }
     }
@@ -995,10 +920,21 @@ pub fn shade(
     left.for_each(|(_, _, mut v)| _ = v.set_if_neq(Visibility::Hidden));
 }
 
+/// Secondi che restano a una Piaga.
+fn left(m: &Mark, p: Plague) -> f32 {
+    match p {
+        Plague::Locusts => m.locusts,
+        Plague::Tares => m.tares,
+        Plague::Stigmata => m.stigmata,
+        Plague::Crows => m.crows,
+        Plague::Blood => m.blood,
+    }
+}
 /// Segni che durano un attimo.
 pub enum Trace {
     Link(Vec3, Vec3, Hue),
-    Wave(Vec3, f32, Hue),
+    /// Una Piaga che passa di mano.
+    Leap(Vec3, Vec3, Plague),
 }
 #[allow(clippy::too_many_arguments)]
 pub fn update(
@@ -1011,25 +947,34 @@ pub fn update(
     mut used: Local<Vec<Entity>>,
     mut strokes: Query<(&mut Transform, &mut Visibility), With<Stroke>>,
     mut brief: Local<Vec<(f32, Trace)>>,
-    mut epoch: Local<u32>,
+    mut born: Local<HashMap<(u32, usize), f32>>,
+    mut epoch: Local<(u32, f32)>,
 ) {
+    let clock = std::time::Instant::now();
     let sim: &Sim = &view.sim;
     let now = sim.time + view.alpha * DT;
-    if std::mem::replace(&mut *epoch, view.epoch) != view.epoch {
+    if epoch.0 != view.epoch {
         brief.clear();
+        born.clear();
+        *epoch = (view.epoch, now);
     }
+    let dt = (now - std::mem::replace(&mut epoch.1, now)).clamp(0.0, 0.1);
     for e in &view.pending {
         let Ev::Miracle(s) = e else { continue };
         let t = match *s {
-            Sign::Plague { a, b, what } if a.distance(b) > 0.3 => Trace::Link(a, b, pl(what)),
-            Sign::Plague { a, what, .. } => Trace::Wave(sim.soil.on(a), 1.3, pl(what)),
+            Sign::Plague { a, b, what } if a.distance(b) > 0.3 => Trace::Leap(a, b, what),
             Sign::Parry { a, b, el: e } => Trace::Link(a, b, el(e)),
             _ => continue,
         };
-        brief.push((now, t));
+        // da una folla intera passa molto sangue insieme: ne bastano pochi fili, o non si vede più niente
+        let same = |b: &&(f32, Trace)| std::mem::discriminant(&b.1) == std::mem::discriminant(&t);
+        if brief.iter().filter(same).count() < 12 {
+            brief.push((now, t));
+        }
     }
     brief.retain(|b| now - b.0 < 0.45);
-    let mut c = Canvas { list: vec![], cards: vec![], now, eye: look.eye(), soil: &sim.soil };
+    let cloud = &mut *cloud;
+    let mut c = Canvas { list: vec![], cloud, lamps: vec![], now, dt, eye: look.eye(), soil: &sim.soil };
 
     // dove cadrà la Stella: uccide anche chi l'ha chiamata, quindi il cerchio si vede sopra il grano
     for s in sim.stars.iter().filter(|s| s.dread() > 0.0) {
@@ -1062,21 +1007,22 @@ pub fn update(
     } else if let Some((_, t)) = h.last {
         c.snap(t + ago, &look.cam);
     }
-    if let Some(Leap::Perch { from, .. }) = p.leap {
+    if let Some(Leap::Perch { from, t }) = p.leap {
+        c.aloft(from, p.prev.lerp(p.pos, view.alpha), t + ago);
         // dal cielo: fin dove si può cadere, e dove si cadrebbe adesso
         let at = sim.landing(0, look.cam.translation, *look.cam.forward());
         c.circle(Paint::Sight(Hue::Pale), from, DROP, 0.07);
         c.target(Paint::Sight(Hue::Pale), at, 2.4 * (1.0 + 0.04 * (now * 5.0).sin()));
-        c.strip(Kind::Beam, at, at + Vec3::Y * 6.0, 0.35, shine(Hue::Pale) * 0.5, 0.2, 0.3);
     }
     for k in &sim.miracles.casts {
         c.cast(k, k.t + ago, head(&sim.players[k.who]));
     }
+    let hurt = brief.iter().filter(|b| matches!(b.1, Trace::Link(..))).fold(0.0f32, |k, b| k.max(1.0 - (now - b.0) / 0.30));
     for w in &sim.miracles.wards {
         let shield = w.what == Piece::Shield;
         let q = &sim.players[w.who];
         let at = if shield { q.prev.lerp(q.pos, view.alpha) } else { w.at };
-        c.ward(w, at, if shield { look.aim_t } else { 0.0 });
+        c.ward(w, at, if shield { look.aim_t } else { 0.0 }, hurt);
     }
     for (k, w) in sim.miracles.wires.iter().enumerate() {
         c.wire(w.what, w.a, w.b, w.el, w.left, k as i32);
@@ -1084,29 +1030,45 @@ pub fn update(
     if !sim.miracles.marks.is_empty() {
         let foes = sim.foes();
         let mut tied: Vec<Vec3> = vec![];
+        let sick = |k: Plague| foes.iter().filter(|f| sim.miracles.marks.get(&f.id).is_some_and(|m| left(m, k) > 0.0)).count();
+        // tanti malati, meno roba per uno: in tutto ciò che si vede resta quello
+        let thin = Plague::ALL.map(|p| (8.0 / sick(p).max(1) as f32).min(1.0));
+        born.retain(|k, _| sim.miracles.marks.contains_key(&k.0));
         for f in &foes {
             let Some(m) = sim.miracles.marks.get(&f.id) else { continue };
-            c.mark(m, f.at, sim.soil.on(f.at), f.r, f.id);
+            let mut on: Since = [-1.0; 5];
+            for (k, p) in Plague::ALL.into_iter().enumerate() {
+                if left(m, p) > 0.0 {
+                    on[k] = now - *born.entry((f.id, k)).or_insert(now);
+                } else {
+                    born.remove(&(f.id, k));
+                }
+            }
+            let foot = sim.soil.on(f.at);
+            c.mark(m, f.at, foot, f.r, f.id);
+            c.sores(&on, f.at, foot, f.r.max(0.35), f.id, &thin);
             if m.stigmata > 0.0 {
-                tied.push(f.at);
+                tied.push(f.at + Vec3::Y * f.r * 0.6);
             }
         }
         // le Stigmate legano in catena chi divide le ferite
-        for w in tied.windows(2) {
-            c.rod(Paint::Ghost(pl(Plague::Stigmata)), w[0], w[1], 0.035);
+        for (k, w) in tied.windows(2).take(26).enumerate() {
+            c.thread(w[0], w[1], k as i32);
         }
     }
-    for (born, t) in brief.iter() {
+    for (n, (born, t)) in brief.iter().enumerate() {
         let k = ((now - born) / 0.45).clamp(0.0, 1.0);
         match t {
-            Trace::Link(a, b, h) if *h == el(Element::Bolt) => c.arc(*h, *a, *b, 0.05 * (1.0 - k), 3),
+            Trace::Link(a, b, h) if *h == el(Element::Bolt) => c.riposte(*a, *b, k, n as i32),
             Trace::Link(a, b, h) => {
                 let (a, b) = (a.lerp(*b, (k * 1.6 - 0.6).max(0.0)), a.lerp(*b, (k * 1.6).min(1.0)));
                 c.strip(Kind::Beam, a, b, 0.22, shine(*h), 0.0, 0.2);
             }
-            Trace::Wave(at, r, h) => c.shock(*h, *at, *r, k),
+            Trace::Leap(a, b, what) => c.leaps(*what, *a, *b, k, (born * 60.0) as i32),
         }
     }
+    let Canvas { list, lamps, .. } = c;
+    lamps.into_iter().for_each(|(at, color, power, max)| flash(&mut cmd, at, color, power, max));
 
     used.iter().for_each(|e| {
         if let Ok((_, mut v)) = strokes.get_mut(*e) {
@@ -1114,9 +1076,8 @@ pub fn update(
         }
     });
     used.clear();
-    cloud.cards.append(&mut c.cards);
     let mut count: HashMap<(Shape, Paint), usize> = HashMap::new();
-    for (s, p, t) in c.list {
+    for (s, p, t) in list {
         let key = (s, p);
         let k = count.entry(key).or_default();
         let list = pool.entry(key).or_default();
@@ -1131,5 +1092,8 @@ pub fn update(
         }
         used.push(list[*k]);
         *k += 1;
+    }
+    if super::prova::tally() {
+        eprintln!("miracoli: {} pezzi in {:.2} ms", used.len(), clock.elapsed().as_secs_f32() * 1e3);
     }
 }

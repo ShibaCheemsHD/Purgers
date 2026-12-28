@@ -224,6 +224,67 @@ fn casts() -> &'static Card {
     &CARDS[nest() % CARDS.len()]
 }
 
+/// Scena `mostra`: i miracoli uno dopo l'altro sullo stesso prato, ognuno da capo. `--elenco 2,3,4` ne sceglie alcuni,
+/// `--fianco` li guarda di lato.
+const CLICK: u32 = 34;
+/// Quanti fotogrammi ha ogni miracolo: `--passo n`.
+fn show() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter().position(|x| x == "--passo").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(190)
+    })
+}
+fn shown() -> Vec<usize> {
+    let a: Vec<String> = std::env::args().collect();
+    let own = a.iter().position(|x| x == "--elenco").and_then(|i| a.get(i + 1));
+    own.map_or((0..CARDS.len()).collect(), |l| l.split(',').filter_map(|n| n.parse().ok()).collect())
+}
+/// `--conti`: quanti foglietti disegnano gli effetti e quanto costano, a ogni fotogramma.
+pub fn tally() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().any(|a| a == "--conti"))
+}
+/// I fotogrammi da salvare, contati dal clic.
+fn moments(k: u32) -> Vec<u32> {
+    use crate::sim::deck::Wonder::*;
+    let a: Vec<String> = std::env::args().collect();
+    if let Some(l) = a.iter().position(|x| x == "--istanti").and_then(|i| a.get(i + 1)) {
+        return l.split(',').filter_map(|n| n.parse().ok()).collect();
+    }
+    match CARDS[shown()[k as usize]].wonder {
+        Rubble => vec![4, 20, 40, 60, 84, 92, 100, 112, 130],
+        Dive => vec![4, 14, 26, 50, 78, 92, 98, 104, 120],
+        Pillar => vec![4, 12, 24, 34, 38, 42, 48, 58, 80],
+        Crows | Locusts | Tares | Stigmata | Blood => vec![4, 12, 18, 24, 32, 45, 65, 90, 130],
+        _ => vec![4, 9, 14, 20, 27, 35, 48, 70, 110],
+    }
+}
+/// Il prato della mostra, con addosso chi serve a far vedere quel miracolo.
+fn stage(k: usize) -> Sim {
+    use crate::sim::deck::Wonder::*;
+    let mut s = Sim::new(1);
+    let w = CARDS[k].wonder;
+    s.players[0].pos = vec3(-6.0, 0.0, 10.0);
+    s.players[0].prev = s.players[0].pos;
+    let far = if matches!(w, Shield | Blood | Rush) { 5.5 } else { 0.0 };
+    let mode = if matches!(w, Shield | Blood | Tares | Circle) { Mode::Fight } else { Mode::Dummy };
+    for (x, z) in [(-6.0, -2.0), (-8.6, -2.6), (-3.3, -1.6), (-6.8, -5.0), (-4.6, -4.6)] {
+        s.spawn_flayed(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
+    }
+    for (x, z) in [(-7.4, 0.4), (-5.0, 0.6), (-2.2, -3.8), (-9.4, -4.4)] {
+        s.spawn_flea(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
+    }
+    // `--branco n`: altre pulci tutt'attorno al bersaglio
+    let a: Vec<String> = std::env::args().collect();
+    let more = a.iter().position(|x| x == "--branco").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0);
+    for n in 0..more {
+        let (turn, r) = (n as f32 * 2.4, 1.2 + 0.62 * (n as f32).sqrt());
+        s.spawn_flea(vec3(-6.0 + r * turn.cos(), 0.0, (-2.0 + far + r * turn.sin()).min(7.0)), turn, mode);
+    }
+    s
+}
+
 /// Un posto sgombro di piante in mezzo al terreno `m`, e da che parte guardarlo: contro il sole ma di lato.
 fn plain(sim: &Sim, m: u8, sun: Vec3) -> (Vec3, Vec3) {
     use crate::sim::soil::{GRAIN, HALF, PATCHES};
@@ -417,6 +478,7 @@ pub fn from_args() -> Option<Script> {
         "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
         "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
+        "mostra" => (0..shown().len() as u32).flat_map(|k| moments(k).into_iter().map(move |m| k * show() + CLICK + m)).collect(),
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
@@ -2504,6 +2566,37 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     .looking_at(on(&v, 0.0, 21.0) + Vec3::Y * if f < 215 { 4.0 } else { 1.5 }, Vec3::Y);
                 l.fixed = Some((at, 1.2));
             }
+        }
+        "mostra" => {
+            let (all, g) = (shown(), (f - 1) % show());
+            let k = all[(((f - 1) / show()) as usize).min(all.len() - 1)];
+            use crate::sim::deck::Wonder;
+            let w = CARDS[k].wonder;
+            if g == 0 {
+                v.enter(stage(k));
+            }
+            opts.deck.put(0, w);
+            v.sim.players[0].halo.deck = opts.deck;
+            v.sim.players[0].hp = 100.0;
+            let near = if matches!(w, Wonder::Shield | Wonder::Blood | Wonder::Rush) { 5.5 } else { 0.0 };
+            target = vec3(-6.0, if w == Wonder::Spill || w == Wonder::Dive { 0.1 } else { 0.8 }, near - 2.0);
+            if w == Wonder::Wall {
+                target = vec3(-6.0 + 5.0 * ((g / 12) as f32 - 2.0).clamp(0.0, 1.0), 0.1, 2.0);
+            }
+            if std::env::args().any(|a| a == "--fianco") {
+                l.fixed = Some((Transform::from_xyz(-16.0, 3.4, 8.5).looking_at(vec3(-6.0, 1.6, 1.5), Vec3::Y), 1.05));
+            }
+            if std::env::args().any(|a| a == "--addosso") {
+                // un passo dai nemici, per vedere ciò che hanno addosso
+                let z = if matches!(w, Wonder::Shield | Wonder::Blood | Wonder::Rush) { 5.5 } else { 0.0 };
+                l.fixed = Some((Transform::from_xyz(-10.6, 2.5, 4.2 + z).looking_at(vec3(-6.0, 0.9, -2.0 + z), Vec3::Y), 0.95));
+            }
+            if g >= CLICK && matches!(w, Wonder::Swap | Wonder::Rush) || g > CLICK + 81 && w == Wonder::Dive {
+                // chi si è spostato continua a guardare avanti
+                target = vec3(-6.0, 1.0, -60.0);
+            }
+            halo = g == 6;
+            fire = g == CLICK - 1 || w == Wonder::Wall && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
         }
         "miracoli" => {
             opts.deck.put(0, casts().wonder);

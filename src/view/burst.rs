@@ -53,6 +53,34 @@ pub enum Kind {
     Slash,
     /// Un pezzo dell'aria staccata da un'ala: y va verso la punta, `age` e `heat` come in `Slash`.
     Wake,
+    /// Colonna di fuoco, x va dal basso in alto.
+    Pyre,
+    /// Onda che avanza: x di traverso, y in alto; `heat` è quante volte è più larga che alta.
+    Surge,
+    /// Pozza che ribolle, a terra.
+    Slick,
+    /// Sciame d'insetti; `heat` è quanti ce ne stanno in mezza larghezza.
+    Swarm,
+    /// Un'ala o una penna: x dal corpo alla punta, y in avanti.
+    Wing,
+    /// Il corpo di un uccello, x è il verso.
+    Bird,
+    /// Il sigillo del Cerchio, disegnato su più piastrelle: vedi `Canvas::seal`.
+    Seal,
+    /// La bolla dello Scudo; `heat` è quanto ha appena preso.
+    Dome,
+    /// Lo strappo del Varco, x va dal basso in alto; `age` 1 è chiuso.
+    Rift,
+    /// Un filo di sangue che scorre, x è il verso.
+    Vein,
+    /// Un rovo, x dalla radice alla punta; `age` è quanto gli manca per essere cresciuto.
+    Thorn,
+    /// La lancia di luce del Raggio, x è il verso.
+    Lance,
+    /// Luce che scende dal cielo, x va dal basso in alto.
+    Shaft,
+    /// L'ombra della Mano sul terreno.
+    Palm,
 }
 
 /// Come sta girato.
@@ -130,7 +158,7 @@ impl Cloud {
         vec3(r * a.cos(), y, r * a.sin())
     }
     fn stain(k: Kind) -> bool {
-        matches!(k, Kind::Splat | Kind::Scorch | Kind::Crack)
+        matches!(k, Kind::Splat | Kind::Scorch | Kind::Crack | Kind::Slick)
     }
     pub fn add(&mut self, mut m: Mote) {
         if !m.at.is_finite() || !m.vel.is_finite() {
@@ -148,7 +176,7 @@ impl Cloud {
         }
         self.motes.push(m);
     }
-    fn plain(kind: Kind, at: Vec3, vel: Vec3, size: (f32, f32), life: f32, color: Vec4) -> Mote {
+    pub fn plain(kind: Kind, at: Vec3, vel: Vec3, size: (f32, f32), life: f32, color: Vec4) -> Mote {
         Mote { kind, lay: Lay::Face, at, vel, size, life, age: 0.0, color, drag: 0.0, fall: 0.0, heat: 0.0, seed: 0.0 }
     }
 
@@ -357,6 +385,7 @@ pub fn weave(
     paper: Single<&Mesh3d, With<Paper>>,
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
 ) {
+    let clock = std::time::Instant::now();
     let cloud = &mut *cloud;
     if std::mem::replace(&mut cloud.epoch, view.epoch) != view.epoch {
         cloud.motes.clear();
@@ -405,7 +434,9 @@ pub fn weave(
                 } else {
                     // mai più corta che larga, e mai sotto il mezzo pixel, o sfarfalla
                     let thick = size.max(to.length() * 0.0011);
-                    (d * (m.vel.length() * s * 0.5 + thick), side * thick)
+                    // una penna è lunga e stretta
+                    let slim = if m.kind == Kind::Wing { 0.42 } else { 1.0 };
+                    (d * (m.vel.length() * s * 0.5 + thick), side * thick * slim)
                 }
             }
         };
@@ -426,11 +457,15 @@ pub fn weave(
     quads.extend(cloud.cards.drain(..).map(|c| ((c.at - cam).dot(ahead), Quad(c, -999.0))));
     // dal più lontano al più vicino, che si sovrappongano nel verso giusto
     quads.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    let all = quads.len();
     if quads.len() > MOST {
         quads.drain(..quads.len() - MOST);
     }
     let quads: Vec<Quad> = quads.into_iter().map(|q| q.1).collect();
     _ = meshes.insert(&paper.0, sheet(&quads, cam));
+    if super::prova::tally() {
+        eprintln!("fogli {all} in {:.2} ms, luci {}", clock.elapsed().as_secs_f32() * 1e3, lit.len());
+    }
 }
 
 #[test]

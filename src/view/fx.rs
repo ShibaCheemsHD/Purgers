@@ -110,6 +110,12 @@ fn bleeds(m: u8) -> Option<Vec4> {
     Some(rgb(hex, 1.0))
 }
 
+/// Un lampo che si spegne in `max` secondi.
+pub fn flash(cmd: &mut Commands, at: Vec3, color: Color, power: f32, max: f32) {
+    let lamp = PointLight { color, intensity: power, range: 16.0, ..default() };
+    cmd.spawn((Flash { life: 0.0, max, power }, lamp, Transform::from_translation(at)));
+}
+
 struct Spray<'a, 'w, 's> {
     cmd: &'a mut Commands<'w, 's>,
     a: &'a BitAssets,
@@ -163,11 +169,7 @@ impl Spray<'_, '_, '_> {
         self.c.smoke(at, vel, size, life, vapour());
     }
     fn light(&mut self, at: Vec3, color: Color, power: f32, max: f32) {
-        self.cmd.spawn((
-            Flash { life: 0.0, max, power },
-            PointLight { color, intensity: power, range: 16.0, ..default() },
-            Transform::from_translation(at),
-        ));
+        flash(self.cmd, at, color, power, max);
     }
     /// Luce del fuoco: corta e senza ombre, tremola perché ne nasce sempre un'altra.
     fn glow(&mut self, at: Vec3, power: f32) {
@@ -920,7 +922,6 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             let d = (b - a).normalize_or(Vec3::Y);
             spray.c.sparks(at, d, 26, 12.0, 5.0, tone * 3.0);
             spray.c.star(at, 0.75, 0.09, tone * 1.6);
-            spray.c.ring(at, d, 1.3, 0.20, tone);
             spray.light(at, hue(el), 900_000.0, 0.14);
             look.shake_at(at, 0.35);
         }
@@ -928,8 +929,6 @@ fn wonder(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
         Sign::Curse { at, r, what } => {
             let c = super::miracle::sore(what).mix(&Color::WHITE, 0.15).to_linear();
             let tone = vec4(c.red, c.green, c.blue, 1.0) * 3.0;
-            let n = soil.normal(at);
-            spray.c.ring(soil.on(at) + n * 0.1, n, r, 0.40, tone);
             spray.c.embers(at + Vec3::Y * 0.8, r * 0.7, 40, 3.0, tone);
             spray.light(at + Vec3::Y * 1.5, super::miracle::sore(what), 1_200_000.0, 0.3);
             look.shake_at(at, 0.3);
@@ -958,9 +957,6 @@ fn element(spray: &mut Spray, look: &mut Look, view: &View, at: Vec3, r: f32, el
     if first {
         spray.light(at + Vec3::Y * 1.2, hue(el), 2_400_000.0, 0.34);
         spray.c.star(at + Vec3::Y * 0.4, 0.9 + 0.5 * r, 0.085, tone * 1.4);
-        if ground {
-            spray.c.ring(foot + n * 0.08, n, r * 2.4 + 0.8, 0.34, tone);
-        }
         look.shake_at(at, 0.25 + 0.2 * r);
     }
     let k = if first { 1.0 } else { 0.28 };
@@ -1035,12 +1031,12 @@ fn element(spray: &mut Spray, look: &mut Look, view: &View, at: Vec3, r: f32, el
             }
         }
         Element::Wind => {
-            spray.skirt(foot, many(16.0), 9.0, 0.7, vec4(0.34, 0.36, 0.28, 0.55));
+            spray.skirt(foot, many(16.0), 9.0, 0.7, vec4(0.36, 0.30, 0.22, 0.55));
             for _ in 0..many(6.0) {
                 let p = spot(spray);
                 let v = (p - at).cross(Vec3::Y) * 4.0 + Vec3::Y * (3.0 + 4.0 * spray.r());
                 let (size, life) = (0.5 + 0.4 * spray.r(), 0.5 + 0.4 * spray.r());
-                spray.c.smoke(p, v, size, life, vec4(0.48, 0.52, 0.40, 0.45));
+                spray.c.smoke(p, v, size, life, vec4(0.52, 0.48, 0.40, 0.45));
             }
         }
         Element::Rock | Element::Salt => {
