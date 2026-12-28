@@ -25,7 +25,7 @@ const BLAZING: Vec4 = vec4(1.25, 0.15, 0.015, 1.0);
 /// L'acido quando schizza: più acceso di quello che resta a terra.
 const BILE: Vec4 = vec4(0.36, 0.92, 0.05, 1.0);
 /// Lo stesso quando scoppia: verde acceso, un poco più freddo dell'erba e del cielo o ci si perde dentro.
-const TOXIN: Vec4 = vec4(0.42, 2.50, 0.16, 1.0);
+const TOXIN: Vec4 = vec4(0.95, 2.45, 0.05, 1.0);
 /// Il rosso degli occhi e degli schianti dei Corvi.
 const OMEN: Vec4 = vec4(4.6, 0.34, 0.12, 1.0);
 
@@ -254,7 +254,7 @@ impl Canvas<'_> {
             let sway = Vec3::X * 0.4 * (self.now * 7.0).sin();
             // si gonfia quando arriva e poi si stringe
             let fat = 1.0 + 0.55 * (1.0 - ease(u / 0.30)) - 0.35 * die;
-            let low = foot - up * 0.5;
+            let low = foot - up * 0.9;
             for (n, (wide, tall, c, by)) in
                 [(2.25, 27.0, BLAZING, 0.0), (1.55, 24.0, FLAME, 0.5), (0.80, 20.0, CORE, 1.0)].into_iter().enumerate()
             {
@@ -278,10 +278,12 @@ impl Canvas<'_> {
         let k = (u / 0.45).min(1.0);
         let far = r * 0.7 + 4.6 * (1.0 - (1.0 - k).powi(3));
         let out = ease((u - 0.75) / 0.55);
-        for n in 0..22 {
-            let q = self.soil.on(at + dir((n as f32 + 0.7 * h(n, 51)) / 22.0 * TAU) * far * (0.80 + 0.3 * h(n, 52)));
-            let tall = (3.0 - 1.5 * k) * (0.5 + 0.8 * h(n, 53));
-            self.blaze(q, tall, 0.60, Element::Fire, out, h(n, 54));
+        for n in 0..38 {
+            // a ciuffi, non in fila come candele
+            let a = n as f32 * 2.4 + 0.5 * (n as f32 * 0.8).sin();
+            let q = self.soil.on(at + dir(a) * far * (0.45 + 0.62 * h(n, 52).sqrt()));
+            let tall = (3.0 - 1.4 * k) * (0.30 + 1.0 * h(n, 53).powi(2));
+            self.blaze(q, tall, 0.45 + 0.5 * h(n, 51), Element::Fire, out, h(n, 54));
         }
         for n in 0..10 {
             let q = self.soil.on(at + dir(n as f32 * 2.4) * r * 1.35 * h(n, 55).sqrt());
@@ -320,7 +322,7 @@ impl Canvas<'_> {
         for k in (0..=last).rev().step_by(2) {
             let t = u - 0.05 * k as f32;
             let end = k == last;
-            let big = if end { 1.65 } else { 0.72 + 0.42 * k as f32 / last.max(1) as f32 };
+            let big = if end { 2.2 } else { 0.72 + 0.42 * k as f32 / last.max(1) as f32 };
             let ahead = (path[(k + 1).min(last)] - path[k.saturating_sub(1)]).with_y(0.0).normalize_or(Vec3::X);
             let w = if k / 2 % 2 == 0 { 1.0 } else { -1.0 };
             let foot = self.soil.on(path[k] + ahead.cross(Vec3::Y) * w * if end { 0.0 } else { 1.15 * r });
@@ -382,7 +384,7 @@ impl Canvas<'_> {
         }
         let k = t / 0.72;
         if k < 1.0 {
-            let tall = 4.8 * big;
+            let tall = 5.0 * big;
             let side = self.across(foot);
             let top = |x: f32| (Vec3::Y + lean + side * x) * tall;
             // due getti storti ai lati e quello dritto davanti
@@ -637,7 +639,7 @@ impl Canvas<'_> {
             let (p, go) = (fly(k), (fly(k + 0.03) - fly(k)).normalize_or(Vec3::NEG_Y));
             self.flat(Kind::Glow, foot, r * (0.6 + 1.2 * k), OMEN * 0.7 * k, 0.0, 0.0);
             let big = ease(k / 0.35);
-            self.titan(p, go, (1.0 - 0.7 * k) * (self.now * 11.0).sin() * 0.55 + 0.20 + 0.30 * k, 4.4 * big);
+            self.titan(p, go, (1.0 - 0.7 * k) * (self.now * 11.0).sin() * 0.55 + 0.20 + 0.30 * k, 5.8 * big);
             // chi non ci sta dentro gli corre dietro
             for n in 0..46 {
                 let late = 0.05 + 0.45 * h(n, 91);
@@ -818,11 +820,11 @@ impl Canvas<'_> {
         let wide = |x: f32| r * (0.30 + 0.75 * x * x) * (1.0 + 1.1 * fade);
         let turn = dir(self.now * 2.6) * 0.9;
         let sway = |x: f32| turn * x * x;
-        let dark = vec4(0.050, 0.038, 0.010, 1.25);
+        let dark = vec4(0.080, 0.056, 0.016, 1.0);
         let low = foot - up * 0.2;
         self.strip(Kind::Twist, low, low + up * tall + sway(1.0), r * 1.15 * (1.0 + 0.8 * fade), dark, fade, 0.1);
         let q = self.nearer(low, 0.4);
-        self.strip(Kind::Twist, q, q + up * tall * 0.75 + sway(0.7), r * 0.80 * (1.0 + 0.8 * fade), dark * 1.6, fade, 0.33);
+        self.strip(Kind::Twist, q, q + up * tall * 0.75 + sway(0.7), r * 0.80 * (1.0 + 0.8 * fade), (dark * 1.6).with_w(1.0), fade, 0.33);
         for n in 0..64 {
             // gli insetti veri le girano attorno, i più vicini uno per uno
             let x = (h(n, 101) + self.now * 0.35 * (0.6 + 0.8 * h(n, 102))).fract();
@@ -977,7 +979,7 @@ impl Canvas<'_> {
         let foot = self.soil.on(at);
         if self.just(u) {
             self.cloud.blood(foot + Vec3::Y * 0.8, Vec3::Y, 90, 7.0, GORE);
-            self.thump(foot, r * 1.8, OMEN * 0.8, GORE.with_w(0.75));
+            self.thump(foot, r * 1.25, OMEN * 0.45, GORE.with_w(0.75));
             self.lamp(foot + Vec3::Y * 1.5, Color::srgb(1.0, 0.12, 0.08), 5.0e6, 0.4);
             self.cloud.star(foot + Vec3::Y * 0.8, 1.6, 0.09, OMEN * 1.2);
             self.jolt(foot, 0.40);

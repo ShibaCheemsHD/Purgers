@@ -333,7 +333,9 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let wide = mix(0.92, 0.60, smoothstep(0.0, 0.22, h)) + 0.05 * sin(long * 2.3 - run * 1.3 + seed * 9.0);
             let n = fbm(vec2<f32>(uv.y * 2.6 + seed * 40.0, long * 1.5 - run));
             let lick = soft(vec2<f32>(uv.y * 8.0 + seed * 17.0, long * 3.6 - run * 1.7));
-            let body = wide - abs(uv.y) + (n - 0.5) * 0.72 + (lick - 0.5) * 0.34;
+            // in basso finisce a lingue tonde, non di netto
+            let foot_ = max(1.0 - long / 0.60, 0.0);
+            let body = wide - abs(uv.y) * (1.0 + 0.6 * foot_) + (n - 0.5) * 0.72 + (lick - 0.5) * 0.34 - foot_ * foot_ * 0.85;
             let cut = age * 1.05;
             let a = smoothstep(cut, cut + 0.05, body) * smoothstep(1.0, 0.94, abs(uv.y)) * smoothstep(1.0, 0.70, h);
             // le fiamme si avvitano salendo
@@ -341,7 +343,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let band = fbm(vec2<f32>((long * 0.8 + round * 0.55) * 1.7 - run * 0.8, round * 0.7 + seed * 11.0));
             let t = clamp((body - cut) / 0.85, 0.0, 1.0) * (0.10 + 1.45 * band);
             let line = 1.0 - smoothstep(0.02, 0.10, body - cut);
-            let vein = smoothstep(0.42, 0.34, band) * 0.60;
+            let vein = smoothstep(0.45, 0.35, band) * 0.78;
             o = vec4<f32>(mix(heat(t, c), ink, max(line * 0.85, vein)) * a, a * mix(1.0, 0.86, t)) * in.color.a;
         }
         case 19: { // onda che avanza: x di traverso, y in alto
