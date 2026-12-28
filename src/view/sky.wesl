@@ -452,8 +452,10 @@ fn plume(d: vec3<f32>, nest: vec4<f32>) -> vec4<f32> {
     let fair = (sky.beam.rgb * 0.4 + sky.haze.rgb * 0.3 + 0.18) * vec3<f32>(0.62, 0.38, 0.27);
     var c = mix(dark, fair, step3);
     if (wood) { c = mix(vec3<f32>(0.020, 0.019, 0.022), sky.beam.rgb * 0.06 + sky.haze.rgb * 0.26 + 0.02, step3); }
-    c = mix(c, sky.haze.rgb, 1.0 - exp(-t / select(800.0, 1500.0, wood)) * smoothstep(-10.0, select(70.0, 8.0, wood), y));
-    return vec4<f32>(c, solid * smoothstep(20.0, 75.0, t) * select(nest.w * mix(0.85, 0.5, smoothstep(200.0, 600.0, t)), (nest.w - 2.0) * 0.86, wood));
+    c = mix(c, sky.haze.rgb, 1.0 - exp(-t / select(800.0, 1500.0, wood)));
+    // in basso si dirada: tinta di foschia, davanti alle montagne sarebbe un muro chiaro
+    let root = smoothstep(-10.0, select(70.0, 8.0, wood), y);
+    return vec4<f32>(c, solid * root * smoothstep(select(50.0, 20.0, wood), select(260.0, 75.0, wood), t) * select(nest.w * mix(0.85, 0.5, smoothstep(200.0, 600.0, t)), (nest.w - 2.0) * 0.86, wood));
 }
 // SOLE MARCIO: un tuorlo andato a male. Gonfio, il cuore nero, e cola piano verso l'orizzonte.
 fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
