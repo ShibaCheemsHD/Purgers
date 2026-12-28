@@ -1224,6 +1224,8 @@ impl World {
         // un ciuffo senza legno plana e non tocca niente; una chioma frena un poco la caduta
         let (slow, turn) = match shape {
             None => (3.6, 2.0),
+            // un albero intero ha dalla sua il peso: l'aria non lo rallenta quasi
+            _ if leafy && matter::of(main).kind != Break::Tuft && grid.mass() > crash::LOG => (0.03, 0.08),
             _ if leafy => (0.12, 0.5),
             // un tronco non rotola all'infinito
             _ if matter::of(main).kind == Break::Splinter => (0.08, 0.7),
@@ -1381,6 +1383,7 @@ impl World {
             }
         }
         self.run_crash(knocks, out);
+        self.sag(out);
     }
 
     /// Un gruppo di cubetti diventa pezzo fisico, o polvere se è troppo piccolo.
@@ -2121,6 +2124,7 @@ impl World {
                 if prop.strain > prop::CREAK {
                     prop.strain = 0.0;
                     let crushed = std::mem::take(&mut prop.weak);
+                    prop.tilt = prop.lean;
                     let g = &mut prop.body.grid;
                     let mut cells = vec![];
                     for i in crushed.into_iter().filter(|&i| g.cells[i] != 0).collect::<Vec<_>>() {

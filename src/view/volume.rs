@@ -28,6 +28,11 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 const SHOWN: usize = 24;
 const LAMPS: usize = 6;
 const WAVES: usize = 8;
+/// Come si disegnano fumo e fuoco: 0 vapore vero, 1 fumetto, 2 pixel, 3 sacro. Gli stessi numeri sono in `volume.wesl`.
+pub static STYLE: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--fumo").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(1)
+});
 /// Quanti ne vivono: oltre, il più consumato lascia il posto.
 const ALIVE: usize = 40;
 
@@ -325,7 +330,7 @@ impl Cloud {
     pub fn fireball(&mut self, at: Vec3, vel: Vec3, r: f32, life: f32, tone: Vec4) {
         let squash = vec3(1.0, 0.92, 1.0);
         let p = Puff::new(Form::Ball { squash }, at, (r * 0.30, r), life, tone);
-        self.puff(Puff { vel, quick: 9.0 / r.sqrt(), swell: 0.55, heat: 1.0, cool: 0.36 * r.sqrt(), ..p });
+        self.puff(Puff { vel, quick: 9.0 / r.sqrt(), swell: 0.55, heat: 1.0, cool: if *STYLE > 0 { 0.46 } else { 0.36 } * r.sqrt(), ..p });
     }
     /// Una nuvola di polvere che si gonfia e resta.
     pub fn dustball(&mut self, at: Vec3, vel: Vec3, r: f32, life: f32, tone: Vec4) {
@@ -403,7 +408,7 @@ pub fn show(
         .is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air != flat_air)
         && let Some(mut m) = sheets.get_mut(&paper.0)
     {
-        (m.sun, m.gold, m.air) = (c.to.extend(0.0), flat_gold, flat_air);
+        (m.sun, m.gold, m.air) = (c.to.extend(*STYLE as f32), flat_gold, flat_air);
     }
     if super::prova::tally() {
         // quanto è durato davvero il fotogramma, per misurare quanto pesano
@@ -418,7 +423,7 @@ pub fn show(
     s.gold = gold.extend(0.62 * open * (c.lux / 9000.0).min(1.0));
     s.air = air.extend(0.0);
     s.haze = c.haze.extend(0.0);
-    s.clock = vec4(time.elapsed_secs_wrapped(), 0.0, 0.0, 0.0);
+    s.clock = vec4(time.elapsed_secs_wrapped(), *STYLE as f32, 0.0, 0.0);
 
     let mut seen: Vec<(f32, Body)> = (cloud.air.puffs.iter())
         .filter(|p| p.wait <= 0.0)
@@ -581,7 +586,7 @@ fn weave_billow() -> Image {
 // ------------------------------------------------------------------ le passate
 
 const SOFT: TextureFormat = TextureFormat::Rgba16Float;
-const DEEP: TextureFormat = TextureFormat::Rg32Float;
+const DEEP: TextureFormat = TextureFormat::Rgba32Float;
 const SEEN: TextureFormat = TextureFormat::Rg16Float;
 
 #[derive(Resource)]

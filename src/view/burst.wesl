@@ -138,6 +138,22 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let face = (view.world_from_view * vec4<f32>(bump, 0.0)).xyz;
             let sun = clamp(dot(face, sheet.sun.xyz) * 0.62 + 0.38, 0.0, 1.0) * mix(0.55, 1.0, f);
             let s = c * (sheet.gold.rgb * sun + sheet.air.rgb * (0.70 + 0.30 * face.y) * mix(0.6, 1.0, n));
+            if (sheet.sun.w > 0.5) {
+                // scolpito come i volumi: tinte piatte, orlo netto, e per sparire si consuma invece di sbiadire
+                let e = body + 0.06 - mix(-0.06, 0.95, pow(age, 1.4)) - (1.0 - min(in.color.a, 1.0)) * 0.16;
+                let near = step(0.7, far);
+                let a = smoothstep(0.0, 0.03, e) * near;
+                if (a <= 0.0) { discard; }
+                let side = dot(face, sheet.sun.xyz) * 0.5 + 0.5;
+                let lit = 0.42 * step(0.36, side) + 0.58 * step(0.62, side);
+                var s = c * (sheet.gold.rgb * lit + sheet.air.rgb * 0.8);
+                let hot = abs(extra) * pow(1.0 - age, 2.0) + (0.55 - n) * step(0.05, abs(extra));
+                let own = select(vec3<f32>(3.0, 0.62, 0.05), c / max(max(c.r, max(c.g, c.b)), 0.01) * 2.2, extra < 0.0);
+                s = mix(s, own, step(0.62, hot));
+                let line = select(0.0, 1.0 - smoothstep(0.035, 0.055, e), sheet.sun.w < 1.5);
+                o = vec4<f32>(mix(s, ink, line) * a, a);
+                break;
+            }
             let hot = max(extra, 0.0) * pow(1.0 - age, 3.0) * smoothstep(0.05, 0.60, body - cut + (0.55 - f) * 0.5);
             let near = smoothstep(0.35, 1.5, far);
             let alpha = a * in.color.a * near * (1.0 - smoothstep(0.55, 1.0, age));
@@ -156,6 +172,13 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let a = smoothstep(cut, cut + 0.16, body);
             let t = clamp((body - cut) / mix(0.55, 0.95, age) + (f - 0.5) * 0.25, 0.0, 1.0);
             let near = smoothstep(0.30, 1.1, far);
+            if (sheet.sun.w > 0.5) {
+                // tre tinte piatte: orlo cupo, corpo, cuore
+                let k = smoothstep(cut + 0.04, cut + 0.07, body) * step(0.6, near) * step(0.1, in.color.a);
+                let v = 0.12 + 0.30 * step(0.16, t) + 0.28 * step(0.36, t) + 0.28 * step(0.60, t);
+                o = vec4<f32>(heat(v, c) * k, k * mix(0.95, 0.75, v));
+                break;
+            }
             let alpha = a * in.color.a * near;
             // somma luce più che coprire: davanti alle cose chiare resta fuoco e non diventa cartone
             o = vec4<f32>(heat(t, c) * alpha, alpha * mix(0.80, 0.55, t));

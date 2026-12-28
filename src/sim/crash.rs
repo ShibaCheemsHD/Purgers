@@ -34,6 +34,24 @@ const BEAM: usize = 12_000;
 const CINDER: f32 = 0.2;
 /// Capsule con cui la fisica vede un pezzo di legno.
 const CAPS: usize = 10;
+/// Metri cubi da cui un pezzo di muro è una lastra: a ogni botta si sbriciola dove tocca, e il resto continua a scendere.
+pub const SLAB: f32 = 1.2;
+/// Quanto della corsa resta a una lastra dopo aver sbriciolato il bordo che ha toccato.
+const KEEP: f32 = 0.90;
+/// Lato, in metri, dei blocchi in cui si spacca una lastra che batte forte.
+const BLOCK: f32 = 2.6;
+/// Fin dove, in metri sopra il bordo sbriciolato, una botta forte apre la lastra in blocchi.
+const SHOCK: f32 = 2.4;
+/// Lato delle pareti in cui si apre una scatola di muri che perde il piede.
+const WALL: f32 = 3.4;
+/// Metri di altezza oltre i quali un muro staccato non resta in piedi.
+const STAND: f32 = 2.2;
+/// Chili da cui un legno è un tronco: ciò che colpisce non lo ferma, lo sfonda se ci arriva abbastanza forte.
+pub const LOG: f32 = 300.0;
+/// Joule, per unità di resistenza, sotto i quali un tronco si ferma contro un muro invece di passarci.
+const HOLD: f32 = 0.7e4;
+/// Quanto è più larga la breccia di un tronco rispetto a quella di un sasso con la stessa forza: preme per tutta la lunghezza.
+const BRUNT: f32 = 8.0;
 const NONE: u32 = u32::MAX;
 
 /// Una sezione del pezzo.
@@ -427,6 +445,11 @@ pub fn shape(g: &Grid) -> Option<(ColliderBuilder, f32)> {
     Some((ColliderBuilder::compound(parts).mass_properties(heft(g)), vol))
 }
 
+/// Un pezzo di muro abbastanza grosso da essere una lastra.
+fn wall(c: &Chunk) -> bool {
+    let g = &c.body.grid;
+    g.count as f32 * g.size.powi(3) >= SLAB && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter)
+}
 fn branchy(g: &Grid) -> bool {
     g.matter_of_main().kind == Break::Splinter && g.solid().filter(|&i| matter::firm(g.cells[i])).count() <= BEAM
 }
@@ -502,6 +525,26 @@ impl World {
         }
     }
 
+    /// Un muro staccato non sta in piedi da solo: se si è fermato ancora alto, il peso gli mangia il piede finché non è a terra.
+    pub(super) fn sag(&mut self, out: &mut Out) {
+        let tall = |c: &Chunk| {
+            let g = &c.body.grid;
+            let half = g.dims.as_vec3() * g.size * 0.5;
+            let up = c.body.pose.rotation.inverse() * Vec3::Y;
+            2.0 * half.dot(up.abs()) > STAND
+        };
+        let slow = |c: &&Chunk| c.age > c.numb.max(0.4) && c.vel.length() < 1.2 && wall(c) && tall(c);
+        // uno per passo: gli altri aspettano il loro turno
+        let Some(c) = self.chunks.iter().filter(slow).max_by_key(|c| c.body.grid.count) else { return };
+        let h = Knock { id: c.body.id, vel: c.vel, spin: c.spin, jerk: 0.0, weight: 0.0 };
+        let touches = self.touches(c, &h);
+        let k = self.chunk(h.id).unwrap();
+        self.chunks[k].numb = self.chunks[k].age + 0.2;
+        if !touches.is_empty() {
+            self.crumple(k, &h, &touches, out);
+        }
+    }
+
     fn touches(&self, c: &Chunk, h: &Knock) -> Vec<Touch> {
         let b = &self.phys.bodies[c.rb];
         let com = b.center_of_mass();
@@ -574,6 +617,12 @@ impl World {
         let soft = c.leafy;
         let time = |t: &Touch| matter::of(t.own).give + matter::of(t.with).give + if soft { 0.008 } else { 0.0 };
 
+        // un tronco preme per il lungo: di traverso alla faccia che tocca e a come sta girando
+        let log = mt.kind == Break::Splinter && b.mass() > LOG;
+        let line = |t: &Touch| t.n.cross(h.spin).normalize_or_zero();
+        // quanto della corsa gli resta dopo aver sfondato
+        let mut keep = 0.0f32;
+
         // chi è stato colpito: si sente la sua materia, non solo quella che gli cade addosso
         let mut heard = vec![];
         for t in touches.iter().filter(|t| t.push * t.speed * 0.5 > DENT) {
@@ -589,11 +638,45 @@ impl World {
                 (shot.wide, shot.crack) = (shot.wide * 0.6, 0.0);
             }
             self.strain(w, t.at, -t.n * t.push / (time(t) * SWAY), e, out);
+            if log && !self.beam(w) {
+                let hold = HOLD * matter::of(t.with).tough;
+                if e > hold {
+                    let big = ram(e * BRUNT, t.speed, t.with, t.own);
+                    let reach = 1.0 + 1.2 * (e / hold / 6.0).min(1.0);
+                    for d in [-1.0, -0.5, 0.5, 1.0] {
+                        let at = t.at + line(t) * d * reach;
+                        if self.props[w].body.grid.count > 0 {
+                            self.hit_prop(w, at - t.n * 0.25, -t.n, &big, out);
+                        }
+                    }
+                    shot = big;
+                    keep = keep.max((1.0 - hold / e).sqrt() * 0.93);
+                    out.ev.push(Ev::Fell { at: t.at, m: t.with, bulk: (0.3 + 0.05 * t.speed).min(0.9) });
+                }
+            }
             self.hit_prop(w, t.at - t.n * 0.05, -t.n, &shot, out);
+        }
+        if log {
+            // a terra batte per tutta la lunghezza, e la polvere si alza lungo il tronco
+            if let Some(t) = touches.iter().find(|t| matches!(t.other, Other::Ground) && t.speed > 4.0) {
+                let bulk = (0.09 * t.speed * (h.weight / 900.0).cbrt()).clamp(0.3, 1.0);
+                for d in [-2.6, 0.0, 2.6] {
+                    out.ev.push(Ev::Fell { at: t.at + line(t) * d, m: mat::EARTH, bulk });
+                }
+            }
+            if keep > 0.0 {
+                let rb = self.chunks[self.chunk(h.id).unwrap()].rb;
+                let b = &mut self.phys.bodies[rb];
+                b.set_linvel(vel.lerp(h.vel, keep), true);
+                b.set_angvel(spin.lerp(h.spin, keep), true);
+            }
         }
 
         // e chi ha colpito
         let k = self.chunk(h.id).unwrap();
+        if self.crumple(k, &h, &touches, out) {
+            return;
+        }
         let inv = pose.rotation.inverse();
         let hard = touches.iter().map(|t| 0.012 / time(t)).fold(0.0, f32::max).clamp(0.4, 1.3);
         let g = &self.chunks[k].body.grid;
@@ -601,7 +684,8 @@ impl World {
         let mut parts = vec![];
         if !tied && splits < SPLITS && h.jerk * hard > mt.jolt && mt.kind != Break::Splinter {
             parts = g.fracture(&g.solid().collect::<Vec<_>>(), true);
-        } else if !tied && splits < SNAPS && g.count < 4 * BEAM {
+        } else if !tied && splits < SNAPS && g.count < 4 * BEAM && keep < 0.5 {
+            // chi sta sfondando resta intero: a spezzarsi è ciò che ha davanti
             let loads = touches
                 .iter()
                 .map(|t| Load { at: pose.inverse_transform_point(t.at), push: inv * t.n * t.push / time(t) })
@@ -633,6 +717,104 @@ impl World {
             let v = v + (mid - com) * burst;
             self.shard(&mut grid, &cells, pose, (v, w), splits + 1, out);
         }
+    }
+
+    /// Una lastra di muro batte: si sbriciola il bordo che ha toccato e il resto prosegue quasi com'era. È così che un
+    /// edificio viene giù, dal basso, e non tutto insieme. Falso se non è una lastra.
+    fn crumple(&mut self, k: usize, h: &Knock, touches: &[Touch], out: &mut Out) -> bool {
+        let c = &self.chunks[k];
+        let g = &c.body.grid;
+        let mt = matter::of(c.main);
+        if !wall(c) {
+            return false;
+        }
+        let mut speed = touches.iter().map(|t| t.speed).fold(0.0, f32::max);
+        if h.jerk == 0.0 {
+            speed = speed.max(2.5);
+        }
+        if speed < 1.0 {
+            return true;
+        }
+        let (pose, splits, main) = (c.body.pose, c.splits, c.main);
+        let com = self.phys.bodies[c.rb].center_of_mass();
+        // quanto ne mangia: più va forte, più ne mangia
+        let deep = (0.30 + 0.13 * speed).min(1.3);
+        let broken = |p: Vec3| {
+            touches.iter().any(|t| {
+                let d = p - t.at;
+                let up = d.dot(t.n);
+                // contro la terra cede tutto il bordo, contro uno spigolo solo lì attorno
+                let wide = if t.other == Other::Ground { 3.5 } else { 0.8 + deep };
+                up < deep && (d - t.n * up).length() < wide
+            })
+        };
+        let (gone, rest): (Vec<usize>, Vec<usize>) =
+            g.solid().partition(|&i| broken(pose.transform_point(g.center(g.cell_of(i)))));
+        if gone.is_empty() {
+            return true;
+        }
+        let mut grid = g.clone();
+        self.remove_chunk(k);
+        let at = touches[0].at;
+        out.ev.push(Ev::Fell { at, m: main, bulk: (0.35 + 0.09 * speed).min(1.0) });
+        out.ev.push(Ev::Sound(Snd::Fall(main), at, (0.5 + 0.08 * speed).min(1.0)));
+        // il bordo esce di lato, spinto dal peso che gli sta sopra
+        let bits = grid.split_by(&gone, mt.block * 1.4);
+        for (n, cells) in bits.into_iter().enumerate() {
+            let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+            let away = (mid - com).with_y(0.0).normalize_or_zero();
+            let luck = self.rng.f();
+            let go = away * speed * (0.15 + 0.4 * luck) + Vec3::Y * speed * 0.12 * self.rng.f();
+            if n % 4 == 0 {
+                // un quarto va in briciole: riempire la terra di massi costa, e un muro vecchio fa soprattutto calcinacci
+                let cells = cells.iter().map(|&i| (pose.transform_point(grid.center(grid.cell_of(i))), grid.remove(i))).collect();
+                out.ev.push(Ev::Voxels { cells, size: grid.size, dir: (away + Vec3::Y * 0.5).normalize(), force: 1.0 + speed * 0.4 });
+                continue;
+            }
+            let ang = Vec3::new(self.rng.s(), self.rng.s(), self.rng.s()) * 2.0;
+            self.shard(&mut grid, &cells, pose, (go, ang), splits.max(1), out);
+        }
+        // una botta forte spacca anche ciò che resta, ma in pezzi grossi che continuano insieme
+        let hard = speed > 1.5 * mt.jolt;
+        // solo vicino alla botta: la cima arriva giù ancora in piedi, e si rompe quando tocca a lei
+        let near = |i: &usize| {
+            let p = pose.transform_point(grid.center(grid.cell_of(*i)));
+            touches.iter().any(|t| (p - t.at).dot(t.n) < deep + SHOCK)
+        };
+        let (shaken, sound): (Vec<usize>, Vec<usize>) = rest.into_iter().partition(|i| hard && near(i));
+        let mut parts = grid.extract_parts(&sound);
+        parts.extend(grid.split_by(&shaken, BLOCK));
+        for cells in parts {
+            let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+            let v = h.vel * KEEP + (h.spin * KEEP).cross(mid - com);
+            self.shard(&mut grid, &cells, pose, (v, h.spin * KEEP), splits, out);
+        }
+        true
+    }
+
+    /// Stacca una lastra di muro: gira attorno al piede verso `tilt`, o scende dritta se nessun lato cede prima.
+    pub(super) fn tumble(&mut self, w: usize, cells: Vec<usize>, tilt: Vec3, out: &mut Out) {
+        let pose = self.props[w].body.pose;
+        let g = &self.props[w].body.grid;
+        let at = |i: usize| pose.transform_point(g.center(g.cell_of(i)));
+        let mid = cells.iter().map(|&i| at(i)).sum::<Vec3>() / cells.len() as f32;
+        let low = cells.iter().map(|&i| at(i).y).fold(f32::MAX, f32::min);
+        let edge = cells.iter().map(|&i| (at(i) - mid).dot(tilt)).fold(0.0, f32::max);
+        let foot = (mid + tilt * edge).with_y(low);
+        out.ev.push(Ev::Dust(foot, 9.0));
+        let ang = Vec3::Y.cross(tilt) * 0.30 + Vec3::new(self.rng.s(), 0.0, self.rng.s()) * 0.03;
+        let mut grid = std::mem::replace(&mut self.props[w].body.grid, Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0));
+        // una torre va giù intera; una casa è una scatola vuota, e si apre in pareti
+        let span = |f: fn(Vec3) -> f32| {
+            let (lo, hi) = cells.iter().map(|&i| f(grid.center(grid.cell_of(i)))).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v), a.1.max(v)));
+            hi - lo
+        };
+        let slim = span(|p| p.y) > 1.8 * span(|p| p.x).max(span(|p| p.z));
+        for cells in if slim { vec![cells] } else { grid.split_by(&cells, WALL) } {
+            let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+            self.shard(&mut grid, &cells, pose, (ang.cross(mid - foot), ang), 0, out);
+        }
+        self.props[w].body.grid = grid;
     }
 
     /// È fatta di travi o di rami, e non troppo grande per leggerne lo scheletro.
