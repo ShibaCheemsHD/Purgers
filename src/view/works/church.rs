@@ -2,7 +2,7 @@
 use super::super::mesh::pack;
 use super::super::real::{Dice, FAR, RUBBLE, Work, bent, roof, tile};
 use super::super::smith::Smith;
-use super::{both, clip, plank, way};
+use super::{both, clip, finer, plank, way};
 use crate::sim::parish::{Back, Barn, Belfry, Church, DIAL, HUNG, merlon, over};
 use crate::sim::soil::lump;
 use crate::sim::voxel::mat;
@@ -44,6 +44,15 @@ fn tunnel(w: &mut Work, face: Transform, path: &[Vec2], (from, to): (f32, f32), 
         let n = side * (mid - v[0]).dot(side).signum();
         let at = |p: Vec2, z: f32| face * p.extend(z);
         w.quad([at(v[0], from), at(v[1], from), at(v[1], to), at(v[0], to)], face.rotation * n.normalize().extend(0.0), m, [0.4, 0.0], [0.46, 0.46, 0.60, 0.60], 0.4);
+    }
+}
+/// Da lontano l'interno non si disegna: quattro pareti scure, se no da un buco si vedrebbe il prato dall'altra parte.
+fn gloom(w: &mut Work, half: Vec2, top: f32) {
+    for k in 0..4 {
+        let turn = Quat::from_rotation_y(k as f32 * PI * 0.5);
+        let (x, z) = if k % 2 == 0 { (half.x, half.y) } else { (half.y, half.x) };
+        let v = [vec2(-x, -0.5), vec2(x, -0.5), vec2(x, top), vec2(-x, top)].map(|p| turn * p.extend(-z));
+        w.quad(v, turn * Vec3::Z, [mat::DARK, 0, 0], [0.0; 2], [0.5; 4], 0.0);
     }
 }
 /// Conci a cuneo attorno a un arco, da `r` a `r + deep`, sporgenti `z` dal muro.
@@ -104,12 +113,17 @@ pub fn church(seed: u32, less: usize) -> Mesh {
         bent(&mut w, |p| (face * p, face.rotation), half, |x| if crown { peak } else { slope(x) }, &[], (paint, mat::STONE_B), own + 201 + back as u32 * 7 + open as u32);
         if open {
             let home = face.compute_affine().inverse();
-            clip(&mut w, from, |p| {
+            let hole = |p: Vec3| {
                 let q = home.transform_point3(p).truncate();
                 let cut = door(q).max(wide - (q - rose).length());
                 if crown { cut.max(sail(q)).max(over(&it, q)) } else { cut }
-            });
+            };
+            finer(&mut w, from, hole);
+            clip(&mut w, from, hole);
         }
+    }
+    if !near {
+        gloom(&mut w, vec2(hx - 0.65, hz - 0.65), it.eave);
     }
     // dietro la facciata più alta del tetto
     for e in [-1.0f32, 1.0] {
@@ -216,6 +230,7 @@ pub fn church(seed: u32, less: usize) -> Mesh {
             let from = w.b.idx.len();
             let half = if back { hz - 0.65 } else { hz };
             bent(&mut w, |p| (face * p, face.rotation), half, |_| slope(hx) + 0.05, &[], (paint, mat::STONE_B), own + 231 + back as u32 * 5 + (e > 0.0) as u32);
+            finer(&mut w, from, holes);
             clip(&mut w, from, holes);
         }
         let face = at(0.0, false);
@@ -432,6 +447,10 @@ pub fn belfry(seed: u32, less: usize) -> Mesh {
     let (lift, eave, foot) = (it.lift(), 21.6 + it.lift(), it.foot);
     let paint = if it.stone { mat::STONE_B } else { skin(it.paint) };
     let own = seed % 9973 * 17;
+    if !near {
+        // solo sotto la cella: lì deve passare il cielo
+        gloom(&mut w, Vec2::splat(half(16.5 + lift) - 0.7), 16.5 + lift);
+    }
     for k in 0..4 {
         let turn = Quat::from_rotation_y(k as f32 * PI * 0.5);
         let on = |inner: bool| {
@@ -463,10 +482,12 @@ pub fn belfry(seed: u32, less: usize) -> Mesh {
                 bent(&mut w, |p| at(p + Vec3::Y * (lo + 1.0)), wide, |_| hi - lo - 1.0, &[], (paint, mat::STONE_B), own + 251 + k * 3 + inner as u32 + (lo > 0.0) as u32 * 20);
             }
             let back = turn.inverse();
-            clip(&mut w, from, |p| {
+            let hole = |p: Vec3| {
                 let q = back * p;
                 open(q.x, q.y)
-            });
+            };
+            finer(&mut w, from, hole);
+            clip(&mut w, from, hole);
         }
         let face = |y: f32| Transform::from_rotation(turn) * Transform::from_xyz(0.0, 0.0, half(y));
         let arcs = [14, 14, 10, 8, 6, 4][less];

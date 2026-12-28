@@ -172,6 +172,32 @@ pub(super) fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(V
     }
     rim
 }
+/// Da lontano le caselle dei muri sono grandi quanto un portone, e `clip` porterebbe via mezza facciata: qui i triangoli
+/// vicini all'orlo di `f` si dimezzano finché bastano. `f` = metri dentro il buco.
+pub(super) fn finer(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) {
+    let Some(most) = [None, None, None, Some(0.35f32), Some(0.5), Some(0.8)][w.less] else { return };
+    let b = &mut w.b;
+    let old = b.idx.split_off(from);
+    let mut todo: Vec<[u32; 3]> = old.as_chunks::<3>().0.to_vec();
+    while let Some(t) = todo.pop() {
+        let p = t.map(|i| Vec3::from(b.pos[i as usize]));
+        let k = (0..3).max_by(|a, b| p[*a].distance(p[(*a + 1) % 3]).total_cmp(&p[*b].distance(p[(*b + 1) % 3]))).unwrap();
+        let (i, j, far) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let long = p[k].distance(p[(k + 1) % 3]);
+        if long < most || f((p[0] + p[1] + p[2]) / 3.0).abs() > long {
+            b.idx.extend(t);
+            continue;
+        }
+        let (a, c) = (i as usize, j as usize);
+        let nor = (Vec3::from(b.nor[a]) + Vec3::from(b.nor[c])).normalize_or(Vec3::Y);
+        let mut col = b.col[a];
+        col[3] = (col[3] + b.col[c][3]) * 0.5;
+        let uv = [0, 1].map(|k| (b.uv[a][k] + b.uv[c][k]) * 0.5);
+        let mid = (p[k] + p[(k + 1) % 3]) * 0.5;
+        let m = b.raw(mid, nor, col, uv, b.torn[a]);
+        todo.extend([[i, m, far], [m, j, far]]);
+    }
+}
 /// Foglio liscio di `n` caselle: `at` dà il punto da due coordinate tra 0 e 1. La faccia guarda u × v, o al contrario se `flip`.
 fn grid(w: &mut Work, n: UVec2, at: impl Fn(Vec2) -> Vec3, flip: bool, thick: f32, m: impl Fn(Vec3) -> ([u8; 3], [f32; 2])) {
     let first = w.b.pos.len() as u32;

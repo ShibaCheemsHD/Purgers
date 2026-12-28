@@ -64,6 +64,14 @@ impl Raw {
         // ciò che ha una veste e di cui ce n'è pochi si riduce da quella, e meno
         let rare = who.is_some_and(|(k, _)| !matches!(k, Kind::Drywall | Kind::Snag | Kind::Log | Kind::Stump | Kind::Named("albero" | "muro")));
         let worn = if rare { super::dress::plain(&b.grid, super::thin::LESS).and_then(|m| Raw::join(m.iter().filter_map(Raw::of))) } else { None };
+        // la chiesa e il suo campanile: due per zona, e si guardano da tutta la mappa. Ridotti a caselle perderebbero mezza facciata
+        if matches!(who, Some((Kind::Church(_) | Kind::Belfry(_), _)))
+            && let Some(r) = worn
+        {
+            let (lo, hi) = r.bounds();
+            let less = r.coarse((lo + hi) * 0.5, Vec3::splat(0.35));
+            return Some([r, less]);
+        }
         let (r, parts) = match worn {
             Some(r) => (r, [0.075, 0.17]),
             None => (near, FORMS.map(|f| f.0)),

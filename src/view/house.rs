@@ -2,7 +2,7 @@
 //! progetto. Qui non si decide niente: ogni posto viene da lì, se no la veste e i cubetti che si rompono non combaciano.
 use super::mesh::pack;
 use super::real::{Dice, FAR, RUBBLE, Work, framed, peeled, reveals, roof, tile};
-use super::works::clip;
+use super::works::{clip, finer};
 use crate::sim::home::{BALCONY, Cover, Cut, Design, Extra, FLIGHT, Hole, OVER, STOREY, THICK, Wing};
 use crate::sim::soil::lump;
 use crate::sim::voxel::mat;
@@ -115,10 +115,12 @@ fn body([w, skin, top, bones]: &mut [Work; 4], d: &Design, k: usize, it: &Wing) 
         peeled(skin, |p| (on * p, on.rotation), wide, |x| it.top(side, x) + rise, &flat, (it.paint, mat::STONE_B), d.peel, seed + side as u32);
         if !round.is_empty() {
             let back = on.compute_affine().inverse();
-            clip(skin, idx, |p| {
+            let cut = |p: Vec3| {
                 let q = back.transform_point3(p).truncate();
                 round.iter().map(|h| -h.gap(q)).fold(-9.0, f32::max)
-            });
+            };
+            finer(skin, idx, cut);
+            clip(skin, idx, cut);
         }
         // spessore del muro dentro i buchi: da vicino è quello vero, scavato in `home.rs`
         if w.less >= FAR {
@@ -243,14 +245,30 @@ fn slope(w: &mut Work, it: &Wing, turn: f32, half: impl Fn(f32) -> f32, foot: f3
     let gap = (long - 0.04) / rows as f32;
     let cols = (0..=64).map(|k| wide(long * k as f32 / 64.0)).fold(0.0, f32::max);
     let cols = ((cols * 2.0 / step) as i32).max(1);
+    // fin dove arriva una fila a distanza `x` dal centro: verso il colmo la falda si stringe
+    let reach = |x: f32| {
+        if wide(long) >= x {
+            return long;
+        }
+        let (mut a, mut b) = (0.0, long);
+        for _ in 0..12 {
+            let m = (a + b) * 0.5;
+            if wide(m) >= x { a = m } else { b = m }
+        }
+        a
+    };
     for i in 0..=cols {
         let x = (i as f32 - cols as f32 * 0.5) * step;
         let wave = 0.012 * (i as f32 * 1.3).sin();
+        let ends = reach(x.abs() + 0.02 * fat);
         for j in 0..rows {
-            let y = (j as f32 + 0.5) * gap;
-            if x.abs() > wide(y) - 0.02 * fat {
+            // sul displuvio i coppi si tagliano: interi, da lontano dove sono lunghi, spunterebbero come travi
+            let low = j as f32 * gap;
+            let high = (low + gap).min(ends);
+            if high - low < 0.10 {
                 continue;
             }
+            let (y, tall) = ((low + high) * 0.5, high - low + if high < low + gap - 0.01 { 0.0 } else { 0.09 });
             let sink = -0.045 * (y / long * PI).sin() * (0.6 + 0.4 * (x * 0.7).sin());
             // ogni coppo ha la sua cottura, e i licheni vengono a chiazze
             let moss = (lump(vec2(x + turn.x * 9.0, y + turn.z * 20.0) * 0.8, 33) - 0.50) * 2.4 + 0.3 * d.s();
@@ -263,8 +281,9 @@ fn slope(w: &mut Work, it: &Wing, turn: f32, half: impl Fn(f32) -> f32, foot: f3
             if !keep(at(x, y, 0.0).translation) {
                 continue;
             }
-            if (x + step * 0.5).abs() < wide(y) {
-                tile(w, at(x + step * 0.5, y, 0.055 + sink), gap + 0.09, 0.098 * fat, m, k, true);
+            let below = (reach((x + step * 0.5).abs()) - low).min(gap);
+            if below > 0.10 {
+                tile(w, at(x + step * 0.5, low + below * 0.5, 0.055 + sink), below + if below < gap - 0.01 { 0.0 } else { 0.09 }, 0.098 * fat, m, k, true);
             }
             if d.f() < 0.010 && j > 0 {
                 continue;
@@ -272,7 +291,7 @@ fn slope(w: &mut Work, it: &Wing, turn: f32, half: impl Fn(f32) -> f32, foot: f3
             let slip = if d.f() < 0.03 { 0.06 } else { 0.012 * d.s() };
             let lean = Quat::from_rotation_z(0.030 * d.s()) * Quat::from_rotation_x((0.055 + 0.012 * d.s()) * 0.345 / gap);
             let t = at(x + wave + 0.006 * d.s(), y - slip, 0.040 + sink + 0.006 * d.s()) * Transform::from_rotation(lean);
-            tile(w, t, gap + 0.09, 0.092 * fat, m, k, false);
+            tile(w, t, tall, 0.092 * fat, m, k, false);
         }
     }
 }
