@@ -2091,6 +2091,36 @@ fn miracoli_locuste_e_stigmate_passano() {
     assert!(other < before - 0.1, "le ferite dell'uno le sente l'altro");
 }
 
+/// Un corvo afferra, tira, strappa e se ne va in alto col pezzo: la causa si deve vedere.
+#[test]
+fn miracoli_i_corvi_strappano_e_portano_via() {
+    let mut w = chapel(Wonder::Crows);
+    let ids = [-1.4, 1.4].map(|x| dummy(&mut w, x, -10.0));
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut high, mut trips, mut tugs) = (0.0f32, std::collections::BTreeSet::new(), 0);
+    let mut lost = [0; 2];
+    for _ in 0..360 {
+        run(&mut w, DT);
+        tugs += w.miracles.crows.iter().filter(|c| c.strain() > 0.0).count();
+        for (c, id) in w.miracles.crows.iter().filter_map(|c| Some((c, c.held?))) {
+            let k = w.chunk(id).expect("tiene un pezzo che c'è");
+            let p = w.phys.bodies[w.chunks[k].rb].center_of_mass();
+            assert!(c.t < 0.4 || p.distance(c.at) < 1.2, "il pezzo sta negli artigli: {}", p.distance(c.at));
+            high = high.max(p.y);
+            trips.insert(id);
+        }
+        for (k, id) in ids.iter().enumerate() {
+            let legs = w.pack.iter().find(|f| f.id == *id).map_or(0, |f| (0..6).filter(|j| f.tip(*j).is_some()).count());
+            lost[k] = lost[k].max(6 - legs);
+        }
+    }
+    println!("CORVI pezzi portati via {}, fino a {high:.1} m, uccisi {}, zampe perse {lost:?}, passi a tirare {tugs}", trips.len(), w.kills);
+    assert!(trips.len() >= 5 && high > 5.0);
+    assert!(lost.iter().all(|l| *l >= 3));
+    run(&mut w, 3.0);
+    assert!(w.miracles.crows.is_empty(), "finito, se ne vanno");
+}
+
 #[test]
 fn miracoli_zizzania_li_mette_contro() {
     // il carattere cambia con l'id: deve valere per tutti, non per quello che capita

@@ -8,6 +8,7 @@ mod crowd;
 mod day;
 mod dress;
 mod dent;
+mod flock;
 mod flow;
 mod fly;
 mod foot;
@@ -387,13 +388,14 @@ impl Plugin for ViewPlugin {
                 supply::setup,
                 otre::setup,
                 plow::setup,
-                miracle::setup,
+                (miracle::setup, flock::setup),
                 sound::setup,
                 sheet::setup,
             )
                 .chain(),
         )
         .init_resource::<tier::Rows>()
+        .init_resource::<flock::Flock>()
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
@@ -412,7 +414,7 @@ impl Plugin for ViewPlugin {
                 skin::follow,
                 (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
+                (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),

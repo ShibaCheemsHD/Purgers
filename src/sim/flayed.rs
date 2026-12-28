@@ -401,6 +401,8 @@ pub struct Flayed {
     pub yaw: f32,
     pub vel: Vec3,
     kb: Vec3,
+    /// Dove qualcuno gli sta tirando ogni zampa, per questo passo.
+    tugs: [Option<Vec3>; 6],
     /// Il corpo scartato dal colpo mentre le zampe restano piantate.
     sway: super::Give,
     /// Torsione attorno alla verticale, con la sua velocità.
@@ -495,6 +497,7 @@ impl Flayed {
             yaw,
             vel: Vec3::ZERO,
             kb: Vec3::ZERO,
+            tugs: [None; 6],
             sway: super::Give::default(),
             twist: Vec2::ZERO,
             numb: 0.0,
@@ -957,6 +960,54 @@ impl Flayed {
     /// Spinto indietro senza perdere l'equilibrio.
     pub fn shove(&mut self, v: Vec3) {
         self.kb += flat(v);
+    }
+
+    /// La punta di una zampa che ha ancora.
+    pub fn tip(&self, k: usize) -> Option<Vec3> {
+        self.part(Bit::Up(k)).map(|_| self.feet[k].at)
+    }
+    /// Quanto lontano dall'anca può arrivare la punta tirando verso `dir`, a zampa tesa.
+    pub fn taut(&self, k: usize, dir: Vec3) -> Vec3 {
+        let l = limb(k);
+        let hip = self.part(Bit::Up(k)).map_or(self.center(), |b| b.pose.translation);
+        hip + dir * (l.up + self.feet[k].left.max(0.12 * SIZE)) * 0.985
+    }
+    /// Qualcuno tiene la punta di una zampa in `p` e tira con forza `f`: il corpo gli va dietro e s'inclina.
+    pub fn tug(&mut self, k: Option<usize>, p: Vec3, f: f32) {
+        if let Some(k) = k {
+            self.tugs[k] = Some(p);
+        }
+        let dir = (p - self.center()).normalize_or(Vec3::Y);
+        self.sway.vel += dir * f * 34.0 * super::DT;
+        let t = Quat::from_rotation_y(-self.yaw) * Vec3::Y.cross(dir);
+        self.tilt_v -= vec2(t.z, t.x) * f * 16.0 * super::DT;
+        self.numb = self.numb.max(0.6);
+    }
+    /// Gli insetti gli mangiano la carne che trovano in superficie, una parte `share` alla volta: resta l'osso.
+    /// Non toglie vita: quando muore lo decide chi lo mangia.
+    pub fn devour(&mut self, share: f32, rng: &mut Rng, out: &mut Out) {
+        let mut cells = vec![];
+        for p in self.bits.iter_mut().flatten() {
+            let (g, pose) = (&mut p.body.grid, p.body.pose);
+            let soft = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::TAR);
+            let bare = |g: &Grid, i: usize| {
+                let c = g.cell_of(i);
+                [IVec3::X, IVec3::Y, IVec3::Z].iter().any(|d| g.get(c + *d) == 0 || g.get(c - *d) == 0)
+            };
+            let meal: Vec<usize> = g.solid().filter(|&i| soft(g.cells[i]) && bare(g, i)).collect();
+            for i in meal {
+                if rng.f() < share {
+                    if rng.f() < 0.05 {
+                        cells.push((pose.transform_point(g.center(g.cell_of(i))), g.cells[i]));
+                    }
+                    g.remove(i);
+                }
+            }
+            (p.seen, p.held) = (g.rev, g.count);
+        }
+        if !cells.is_empty() {
+            out.ev.push(Ev::Voxels { cells, size: VOX, dir: Vec3::Y, force: 1.6 });
+        }
     }
 
     /// Una zampa scardinata dall'anca: quella presa, o la più vicina a `at`. Senza più zampe si strappa la carne.
@@ -1850,6 +1901,7 @@ impl Flayed {
                 }
                 _ => None,
             };
+            let free = self.tugs[k].take().map(|p| (p, 60.0)).or(free);
             let turn = (self.phase - l.beat).rem_euclid(1.0) < 0.5;
             let gap = self.grip.lay.inverse() * (self.feet[k].at - rest);
             let away = flat(gap).length() / (0.62 * SIZE);

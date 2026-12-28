@@ -9,6 +9,7 @@ pub mod carnal;
 pub mod chariot;
 mod climb;
 pub mod crash;
+pub mod crows;
 pub mod lazarus;
 pub mod deck;
 pub mod depot;

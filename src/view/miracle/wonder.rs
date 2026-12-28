@@ -1,7 +1,9 @@
 //! Come si vede ogni miracolo: ognuno ha la sua sagoma e tre tempi, ciò che lo annuncia, il colpo, ciò che resta.
 //! Niente cerchi colorati e tubi di luce uguali per tutti.
 use super::*;
+use crate::sim::crows::{Crow, Fly, GONE};
 use crate::view::burst::{Lay, Mote};
+use crate::view::flock::{Model, Wings};
 
 const SPARK: Vec4 = vec4(9.0, 4.2, 1.1, 1.0);
 const SOOT: Vec4 = vec4(0.050, 0.042, 0.040, 0.92);
@@ -668,256 +670,228 @@ impl Canvas<'_> {
 
     // ------------------------------------------------------------------ Corvi
 
-    /// Un corvo vero: due ali che battono e un corpo col becco.
-    pub(super) fn crow(&mut self, at: Vec3, go: Vec3, beat: f32, size: f32) {
-        let go = go.normalize_or(Vec3::X);
-        let side = go.cross(Vec3::Y).normalize_or(Vec3::X);
-        let up = side.cross(go);
-        let flap = 0.20 + 0.75 * beat.sin();
-        for s in [-1.0, 1.0] {
-            let out = side * s * flap.cos() + up * flap.sin();
-            let x = out * size * 0.66;
-            let at = at + out * size * 0.60;
-            self.cloud.cards.push(Card { kind: Kind::Wing, at, x, y: go * size * 0.27, color: CROW, age: 0.0, heat: 0.0, seed: 0.0 });
-        }
-        self.strip(Kind::Bird, at - go * size * 0.52, at + go * size * 0.52, size * 0.20, CROW * 1.2, 0.0, 0.0);
-    }
-    /// Lo stormo si stringe in un corvo solo, enorme, che si butta su chi c'è e scoppia in cento corvi veri.
+    /// Li chiama un segno rosso a terra e un vortice di penne: poi parlano loro, uno per uno.
     fn murder(&mut self, at: Vec3, r: f32, u: f32, hit: f32) {
         let foot = self.soil.on(at);
-        let away = (at - self.eye).with_y(0.0).normalize_or(Vec3::X);
-        let side = away.cross(Vec3::Y);
-        // arriva da dietro il bersaglio, di faccia a chi lancia: ali spalancate e occhi accesi
-        let from = at + side * 3.0 + away * 13.0 + Vec3::Y * 8.5;
-        let fly = |k: f32| {
-            let k = k.clamp(-1.0, 1.0);
-            let t = if k < 0.0 { k * 0.4 } else { k * k };
-            from.lerp(at + Vec3::Y * 0.4, t) - side * 2.0 * (t.max(0.0) * PI).sin()
-        };
         if u < 0.0 {
             let k = 1.0 + u / hit;
-            let (p, go) = (fly(k), (fly(k + 0.03) - fly(k)).normalize_or(Vec3::NEG_Y));
             self.flat(Kind::Glow, foot, r * (0.6 + 1.2 * k), OMEN * 0.7 * k, 0.0, 0.0);
-            let big = ease(k / 0.35);
-            self.titan(p, go, (1.0 - 0.7 * k) * (self.now * 11.0).sin() * 0.55 + 0.20 + 0.30 * k, 5.8 * big);
-            // chi non ci sta dentro gli corre dietro
-            for n in 0..46 {
-                let late = 0.05 + 0.45 * h(n, 91);
-                let on = |t: f32| {
-                    let off = dir(n as f32 * 2.4 + t * 7.0) * (0.6 + 3.4 * h(n, 92)) * (1.15 - k);
-                    fly(t - late) + off + Vec3::Y * 2.0 * (h(n, 93) - 0.5)
-                };
-                let (a, b) = (on(k), on(k + 0.03));
-                self.crow(a, b - a, self.now * 21.0 + n as f32 * 1.7, 0.75 + 0.45 * h(n, 94));
-            }
-            for _ in 0..self.few(70.0) {
-                let q = p - go * 2.5 * self.r() + self.cloud.s() * 1.4;
-                let (size, life) = (0.7 + 0.8 * self.r(), 0.5 + 0.4 * self.r());
-                self.cloud.soot(q, go * 3.0, size, life, vec4(0.012, 0.010, 0.016, 0.85), 0.0);
-                self.cloud.embers(q, 0.7, 2, 1.5, OMEN * 1.6);
-            }
             return;
         }
         if self.just(u) {
-            self.lamp(foot + Vec3::Y * 1.8, Color::srgb(1.0, 0.16, 0.08), 9.0e6, 0.45);
-            self.cloud.flare(foot + Vec3::Y * 1.0, r * 1.7, 0.10, OMEN * 1.5);
-            self.thump(foot, r * 2.4, OMEN, vec4(0.030, 0.024, 0.032, 0.90));
-            self.jolt(foot, 0.75);
-            self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 4.0, r * 1.05, 3.0, PITCH);
-            self.cloud.eject(foot, 17.0, 0.25, 1.4, PITCH);
-            for _ in 0..7 {
-                let v = self.spot(9.0) + Vec3::Y * (2.0 + 7.0 * self.r());
-                let (size, life) = (1.0 + 1.0 * self.r(), 0.7 + 0.7 * self.r());
-                self.cloud.soot(foot + Vec3::Y * 0.7, v, size, life, vec4(0.014, 0.011, 0.018, 0.92), 1.2);
-            }
-            for _ in 0..70 {
-                let v = self.cloud.any() * (5.0 + 9.0 * self.r()) + Vec3::Y * 5.0;
-                let (size, life) = (0.13 + 0.12 * self.r(), 1.3 + 1.5 * self.r());
-                self.plume(foot + Vec3::Y * 0.9, v, size, life, 2.4, CROW);
-            }
-            self.cloud.embers(foot, r, 70, 7.0, OMEN * 1.8);
-            let n = self.soil.normal(at);
-            self.cloud.stamp(Kind::Crack, foot, n, r * 1.2, 14.0, OMEN * 1.6);
-        }
-        // scoppiano in fuori e in alto, poi tornano a girare su chi è rimasto
-        for n in 0..60 {
-            let end = 0.75 + 0.45 * h(n, 91);
-            let t = u / end;
-            if t >= 1.0 {
-                continue;
-            }
-            let on = |t: f32| {
-                let out = (1.0 - (1.0 - t).powi(3)) * (1.0 - 0.55 * t * t);
-                let a = n as f32 * 2.4 + t * 3.2 * if n % 3 == 0 { -1.0 } else { 1.0 };
-                let high = 0.6 + (5.5 * h(n, 93) + 0.8) * (t * PI * 0.85).sin();
-                foot + dir(a) * (0.4 + (r * 0.8 + 6.5 * h(n, 92)) * out) + Vec3::Y * high
-            };
-            let (p, q) = (on(t), on(t + 0.03));
-            let size = (0.75 + 0.55 * h(n, 94)) * (1.0 - ease((t - 0.8) / 0.2));
-            self.crow(p, q - p, self.now * 24.0 + n as f32 * 1.7, size);
-            if n % 4 == 0 {
-                self.strip(Kind::Beam, on(t - 0.10), p, 0.07, OMEN * (1.0 - t), t, 0.4);
+            self.lamp(foot + Vec3::Y * 1.8, Color::srgb(1.0, 0.16, 0.08), 5.0e6, 0.40);
+            self.thump(foot, r * 1.7, OMEN, DUST);
+            self.jolt(foot, 0.40);
+            for _ in 0..34 {
+                let v = self.spot(5.0) + Vec3::NEG_Y * (2.0 + 5.0 * self.r());
+                let (size, life) = (0.12 + 0.10 * self.r(), 1.6 + 1.4 * self.r());
+                let q = foot + self.spot(r * 1.6) + Vec3::Y * (5.0 + 5.0 * self.r());
+                self.plume(q, v, size, life, 2.0, CROW);
             }
         }
     }
-    /// Il corvo enorme: ali e coda di penne lunghe quanto un uomo, gli occhi accesi che lasciano la scia.
-    fn titan(&mut self, at: Vec3, go: Vec3, lift: f32, wide: f32) {
-        let side = go.cross(Vec3::Y).normalize_or(Vec3::X);
-        let up = side.cross(go);
-        for s in [-1.0, 1.0] {
-            let out = side * s * lift.cos() + up * lift.sin();
-            // le penne una per una: dal corpo all'indietro, verso la punta sempre più in fuori
-            for (row, (many, long, fat)) in [(11, 0.62, 0.085), (9, 0.36, 0.080), (6, 0.24, 0.085)].into_iter().enumerate() {
-                for j in 0..many {
-                    let k = j as f32 / (many - 1) as f32;
-                    let root = at + out * wide * (0.08 + 0.52 * k) + go * wide * (0.16 * (k * PI).sin() - 0.05 * row as f32);
-                    let d = (out * (0.15 + 1.25 * k * k) - go * (1.15 - 0.95 * k)).normalize_or(out);
-                    let x = d * wide * long * (0.62 + 0.38 * k) * 0.5;
-                    let y = d.cross(up).normalize_or(go) * wide * fat;
-                    let tone = (CROW * (1.0 + 1.6 * row as f32)).with_w(1.0);
-                    let at = root + x + up * 0.04 * row as f32;
-                    self.cloud.cards.push(Card { kind: Kind::Wing, at, x, y, color: tone, age: 0.0, heat: 0.0, seed: 0.0 });
+    /// Ogni corvo nel gesto che sta facendo, e ciò che gli costa: penne, sangue, terra.
+    pub(super) fn ravens(&mut self, all: &[Crow], alpha: f32) {
+        self.flock.turns.retain(|id, _| all.iter().any(|c| c.id == *id));
+        for c in all {
+            let p = c.was.lerp(c.at, alpha);
+            let t = c.t + alpha * DT;
+            let go = c.vel.normalize_or(Vec3::X);
+            let flat = go.with_y(0.0).normalize_or(Vec3::X);
+            let seed = c.id as f32 * 1.7;
+            let flap = |speed: f32, base: f32, wide: f32| {
+                let a = c.age * speed + seed;
+                // la mano arriva dopo il braccio, e risalendo si piega: è ciò che fa sembrare vivo il battito
+                Wings { arm: base + wide * a.sin(), hand: -0.12 + 0.75 * wide * (a - 1.15).sin(), fold: 0.22 * a.cos().max(0.0) }
+            };
+            let (look, w) = match c.act {
+                Fly::Wheel | Fly::Leave { .. } => (go, flap(11.0, 0.18, 0.50)),
+                Fly::Stoop { dur, .. } => {
+                    // ali chiuse, e all'ultimo si spalancano per frenare con gli artigli avanti
+                    let open = ease((t / dur - 0.72) / 0.22);
+                    let w = Wings { arm: 0.55 - 0.25 * (1.0 - open) + 0.35 * open, hand: -0.25 + 0.45 * open, fold: 0.95 * (1.0 - open) };
+                    (go.lerp(flat * 0.5 + Vec3::Y * 0.9, open * 0.8), w)
                 }
+                Fly::Grip { dir, .. } => {
+                    let out = dir.with_y(0.0).normalize_or(Vec3::X);
+                    (out + Vec3::Y * (0.55 + 0.5 * c.strain()), flap(25.0, 0.30, 0.95))
+                }
+                Fly::Haul { .. } => (flat + Vec3::Y * 0.55, flap(19.0, 0.25, 0.85)),
+            };
+            let want = Transform::default().looking_to(look.normalize_or(Vec3::X), Vec3::Y).rotation;
+            let k = 1.0 - (-14.0 * self.dt).exp();
+            let turn = self.flock.turns.entry(c.id).or_insert(want);
+            *turn = turn.slerp(want, k);
+            let gone = if let Fly::Leave { .. } = c.act { ease((GONE - t) / 0.4) } else { 1.0 };
+            let size = c.size * ease(c.age / 0.25) * gone;
+            let root = Transform::from_translation(p).with_rotation(*turn).with_scale(Vec3::splat(size.max(0.01)));
+            self.flock.crow(root, w);
+            match c.act {
+                Fly::Stoop { .. } if c.vel.y < -4.0 => {
+                    let back = p + Vec3::Y * 0.4 - go * (c.vel.length() * 0.11);
+                    self.strip(Kind::Beam, back, p + Vec3::Y * 0.4, 0.06, OMEN * 0.8, 0.2, 0.3);
+                }
+                Fly::Grip { dir, .. } => {
+                    if self.just(t) {
+                        self.cloud.blood(p, Vec3::Y, 10, 4.0, GORE);
+                        self.skirt(self.soil.on(p), 6, 4.0, 0.5, DUST);
+                        self.jolt(p, 0.18);
+                    }
+                    // a ogni strattone il sangue schizza dall'anca e volano penne
+                    if self.few(34.0 * c.strain()) > 0 {
+                        self.cloud.blood(p - dir * 0.75, dir, 5, 3.0 + 4.0 * c.strain(), GORE);
+                    }
+                    if self.few(9.0) > 0 {
+                        let v = self.cloud.s() * 1.6;
+                        self.plume(p + Vec3::Y * 0.5, v, 0.10, 1.4, 1.8, CROW);
+                    }
+                }
+                Fly::Haul { .. } if c.held.is_some() && self.few(38.0) > 0 => {
+                    let v = c.vel * 0.35 + self.cloud.s() * 0.8;
+                    self.drop(p - Vec3::Y * 0.4, v, 0.040, GORE);
+                }
+                _ => {}
             }
-            // l'osso dell'ala, che la tenga insieme
-            let (a, b) = (at + go * wide * 0.10, at + out * wide * 0.66 + go * wide * 0.10);
-            self.strip(Kind::Wing, a, b, wide * 0.13, CROW, 0.0, 0.0);
-        }
-        // la coda a ventaglio
-        for j in -2..=2 {
-            let d = (side * j as f32 * 0.22 - go).normalize_or(side);
-            let (x, y) = (d * wide * 0.26, d.cross(up) * wide * 0.07);
-            self.cloud.cards.push(Card { kind: Kind::Wing, at: at - go * wide * 0.36 + x, x, y, color: CROW, age: 0.0, heat: 0.0, seed: 0.0 });
-        }
-        // corpo, testa e becco sono solidi: si leggono da ogni parte
-        let turn = Quat::from_mat3(&Mat3::from_cols(side, up, -go));
-        self.put(Shape::Ball, Paint::Dark, at - go * wide * 0.04, turn, vec3(0.11, 0.10, 0.27) * wide);
-        let head = at + go * wide * 0.27 + up * wide * 0.05;
-        self.put(Shape::Ball, Paint::Dark, head, turn, vec3(0.075, 0.075, 0.10) * wide);
-        let beak = Quat::from_rotation_arc(Vec3::Y, (go - up * 0.18).normalize());
-        self.put(Shape::Cone, Paint::Iron, head + go * wide * 0.06, beak, vec3(0.045, 0.20, 0.045) * wide);
-        for s in [-1.0, 1.0] {
-            let eye = head + side * s * wide * 0.055 + go * wide * 0.065 + up * wide * 0.030;
-            self.ball(Paint::Solid(pl(Plague::Stigmata)), eye, wide * 0.018);
-            self.halo_at(eye, wide * 0.10, OMEN * 1.3);
-            self.strip(Kind::Beam, eye - go * wide * 1.3 + up * 0.3, eye, wide * 0.022, OMEN, 0.0, 0.2);
         }
     }
-    fn pecked(&mut self, at: Vec3, r: f32, id: u32, on: f32, many: i32) {
-        // ci arrivano con lo stormo, non spuntano addosso
-        let come = ease((on - 0.25) / 0.45);
-        if come <= 0.0 {
-            return;
-        }
-        for n in 0..many {
-            let s = n as f32;
-            let k = h(n + id as i32 * 7, 95);
-            let speed = 2.4 + 1.6 * k;
-            let on = |t: f32| {
-                let a = t * speed + s * TAU / many as f32;
-                // ogni tanto uno si butta e becca
-                let dive = (t * 1.9 + s * 1.3).sin().max(0.0).powi(3);
-                at + dir(a) * r * (1.75 - 1.0 * dive + 0.3 * k) + Vec3::Y * (r * (1.1 - 0.9 * dive) + 0.55 * k + 4.0 * (1.0 - come))
-            };
-            let t = self.now + id as f32 * 0.37;
-            let (p, q) = (on(t), on(t + 0.03));
-            self.crow(p, q - p, self.now * 17.0 + s * 2.1, 0.55 + 0.20 * k);
-            // nel punto più basso il becco strappa
-            let low = |t: f32| (t * 1.9 + s * 1.3).cos();
-            if low(t - self.dt) > 0.0 && low(t) <= 0.0 && (t * 1.9 + s * 1.3).sin() > 0.0 {
-                let d = (q - p).normalize_or(Vec3::X);
-                self.cloud.blood(at + (p - at) * 0.5, (d + Vec3::Y * 0.5).normalize(), 7, 5.0, GORE);
-                self.cloud.flare(at + (p - at) * 0.55, 0.42, 0.07, OMEN * 1.2);
-            }
-        }
-        if self.few(1.6) > 0 {
-            let p = at + self.spot(r) + Vec3::Y * r;
-            self.plume(p, Vec3::Y * 0.6, 0.12, 1.6, 1.5, CROW);
+    /// L'anca che cede: `a` dov'è il corvo, `b` chi ha perso il pezzo.
+    fn torn(&mut self, a: Vec3, b: Vec3) {
+        let d = (a - b).normalize_or(Vec3::Y);
+        let hip = b.lerp(a, 0.35);
+        self.cloud.blood(hip, d, 46, 9.0, GORE);
+        self.cloud.blood(hip, Vec3::Y, 14, 5.0, GORE);
+        self.cloud.flare(hip, 0.45, 0.06, OMEN);
+        self.jolt(hip, 0.32);
+        for _ in 0..6 {
+            let v = d * 3.0 + self.cloud.s() * 2.6;
+            self.plume(a, v, 0.13, 1.6, 2.0, CROW);
         }
     }
 
     // ------------------------------------------------------------------ Locuste
 
-    /// Un pezzo di nube.
+    /// Un pezzo di tappeto lontano o in ombra, sotto gli insetti veri.
     fn swarm(&mut self, at: Vec3, r: f32, seed: f32, age: f32) {
-        self.face(Kind::Swarm, at, r * 1.25, BUG, age, 3.0 + r * 3.2, seed);
+        let q = self.soil.on(at) + Vec3::Y * 0.05;
+        let n = self.soil.normal(q);
+        let x = n.any_orthonormal_vector() * r * 1.25;
+        self.cloud.cards.push(Card { kind: Kind::Swarm, at: q, x, y: n.cross(x), color: BUG, age, heat: 3.0 + r * 3.2, seed });
     }
-    /// La nube corre da chi lancia al bersaglio, lì sfonda la terra e sale in una tromba di insetti alta come una casa,
-    /// che si vede da ogni parte del campo; poi si apre e cade addosso a tutti.
+    /// Un insetto (o un mucchio) a terra o in un salto, col muso verso `go`.
+    fn bug(&mut self, m: Model, at: Vec3, go: Vec3, up: Vec3, size: f32) {
+        if size > 0.02 {
+            let turn = Transform::default().looking_to(go.normalize_or(Vec3::X), up).rotation;
+            self.flock.list.push((m, Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(size))));
+        }
+    }
+    /// Una marea che parte dai piedi di chi lancia, corre a terra col fronte che salta, e si chiude sul bersaglio.
     fn plague(&mut self, from: Vec3, at: Vec3, r: f32, u: f32, hit: f32) {
         let foot = self.soil.on(at);
-        let up = Vec3::Y;
-        if u < 0.0 {
-            let k = 1.0 + u / hit;
-            self.flat(Kind::Glow, foot, r * (0.5 + 1.1 * k), AMBER * k, 0.0, 0.0);
-            for n in 0..34 {
-                let t = ease((k * 1.5 - 0.5 * h(n, 101)).clamp(0.0, 1.0));
-                let boil = dir(n as f32 * 2.4 + self.now * 5.0) * (0.35 + 0.9 * h(n, 103)) * (0.4 + 0.6 * t);
-                let q = from.lerp(foot + up * 0.8, t) + up * (0.4 + 1.6 * (t * PI).sin() + 0.6 * h(n, 102)) + boil;
-                self.swarm(q, (0.45 + 0.50 * h(n, 104)) * (0.30 + 0.70 * t), h(n, 105), 0.0);
-            }
-            return;
-        }
-        if self.just(u) {
-            self.thump(foot, r * 2.6, AMBER * 0.8, vec4(0.20, 0.15, 0.05, 0.90));
-            self.cloud.flare(foot + up * 0.8, r * 1.5, 0.09, AMBER * 1.5);
-            self.lamp(foot + up * 2.0, Color::srgb(1.0, 0.66, 0.16), 7.0e6, 0.5);
-            self.jolt(foot, 0.6);
-            self.cloud.eject(foot, 18.0, 0.45, 1.5, LOAM);
-            self.cloud.plume(foot, (r * 0.35, r * 0.75), 10.0, 1.5, vec4(0.060, 0.045, 0.014, 0.8), 0.0);
-            self.cloud.embers(foot, r, 60, 9.0, AMBER * 2.0);
-            let n = self.soil.normal(at);
-            self.cloud.stamp(Kind::Crack, foot, n, r * 1.1, 14.0, AMBER * 1.5);
-        }
-        self.hurl(Chunk::Rock, foot + up * 0.4, u, 9, (r * 1.8, 9.0), 0.14, 240);
-        // la tromba: sale di colpo, resta, si apre
-        let (rise, fade) = (ease(u / 0.24), ease((u - 0.72) / 0.45));
+        let ahead = (at - from).with_y(0.0).normalize_or(Vec3::X);
+        let side = ahead.cross(Vec3::Y);
+        let start = from + ahead * 0.8;
+        let s = u + hit;
+        let fade = ease((u - 0.9) / 0.5);
         if fade >= 1.0 {
             return;
         }
-        let tall = 11.0 * rise;
-        let wide = |x: f32| r * (0.30 + 0.75 * x * x) * (1.0 + 1.1 * fade);
-        let turn = dir(self.now * 2.6) * 0.9;
-        let sway = |x: f32| turn * x * x;
-        let dark = vec4(0.080, 0.056, 0.016, 1.0);
-        let low = foot - up * 0.2;
-        self.strip(Kind::Twist, low, low + up * tall + sway(1.0), r * 1.15 * (1.0 + 0.8 * fade), dark, fade, 0.1);
-        let q = self.nearer(low, 0.4);
-        self.strip(Kind::Twist, q, q + up * tall * 0.75 + sway(0.7), r * 0.80 * (1.0 + 0.8 * fade), (dark * 1.6).with_w(1.0), fade, 0.33);
-        for n in 0..64 {
-            // gli insetti veri le girano attorno, i più vicini uno per uno
-            let x = (h(n, 101) + self.now * 0.35 * (0.6 + 0.8 * h(n, 102))).fract();
-            let a = n as f32 * 2.4 + self.now * (9.0 - 4.5 * x);
-            let p = foot + up * (0.4 + tall * x) + sway(x) + dir(a) * wide(x) * (0.75 + 0.45 * h(n, 103));
-            let size = (0.55 + 0.75 * x) * (0.7 + 0.6 * h(n, 104));
-            let many = if n % 3 == 0 { 2.6 } else { 3.0 + size * 3.2 };
-            self.face(Kind::Swarm, p, size * 1.25, BUG, fade, many, h(n, 105));
+        // dove sta il numero `n` al tempo `s`: il goal è un posto nel cerchio, in viaggio stanno in una lingua larga
+        let place = |n: i32, s: f32, lag: f32| {
+            let t = ((s - lag) / hit).clamp(0.0, 1.0);
+            let a = n as f32 * 2.4;
+            let goal = foot + dir(a + 0.5 * (s * 2.0 + a).sin()) * r * 1.15 * h(n, 101).sqrt();
+            let wide = (h(n, 102) - 0.5) * 3.4 * (0.35 + (t * PI).sin());
+            (start.lerp(goal, t) + side * wide * (1.0 - t * t), t)
+        };
+        for n in 0..14 {
+            let (q, t) = place(n * 3, s, 0.02 + 0.34 * h(n, 103));
+            if t > 0.0 {
+                self.swarm(q, (0.9 + 0.5 * h(n, 104)) * ease(t * 4.0) * (1.0 - fade), h(n, 105), 0.0);
+            }
         }
-        // dentro lampeggia, come un temporale lontano
-        for n in 0..4 {
-            let beat = h((self.now * 11.0) as i32 + n * 17, 107).powi(3);
-            let x = 0.15 + 0.24 * n as f32;
-            self.halo_at(foot + up * tall * x + sway(x), r * (0.9 + x), AMBER * 1.5 * beat * (1.0 - fade));
+        for n in 0..52 {
+            let lag = 0.42 * h(n, 106);
+            let (q, t) = place(n, s, lag);
+            let (z, _) = place(n, s + 0.04, lag);
+            if t <= 0.0 {
+                continue;
+            }
+            let hop = (self.now * (13.0 + 4.0 * h(n, 107)) + n as f32).sin().abs() * 0.16;
+            let g = self.soil.on(q);
+            let size = (0.95 + 0.45 * h(n, 108)) * ease(t * 5.0) * (1.0 - fade);
+            self.bug(Model::Heap, g + Vec3::Y * hop, z - q, self.soil.normal(g), size);
         }
-        for _ in 0..self.few(150.0 * (1.0 - fade)) {
-            let (x, a) = (self.r(), self.r() * TAU);
-            let d = dir(a);
-            let v = d.cross(up) * 9.0 + d * 2.0 + up * 3.0;
-            let p = foot + up * tall * x + sway(x) + d * wide(x);
-            self.mote(p, v, 0.018, 0.35, AMBER * 2.0);
+        // il fronte salta: archi bassi, ali aperte
+        for n in 0..40 {
+            let lag = 0.30 * h(n, 109) - 0.05;
+            let (q, t) = place(n + 70, s, lag);
+            let (z, _) = place(n + 70, s + 0.04, lag);
+            if t <= 0.0 {
+                continue;
+            }
+            let k = (self.now * 2.4 + h(n, 110)).fract();
+            let high = (0.5 + 1.3 * h(n, 111)) * 4.0 * k * (1.0 - k);
+            let go = (z - q).normalize_or(ahead) + Vec3::Y * (0.9 - 1.8 * k);
+            let size = (1.25 + 0.5 * h(n, 112)) * ease(t * 5.0) * (1.0 - fade);
+            let m = if high > 0.25 { Model::Flying } else { Model::Locust };
+            self.bug(m, self.soil.on(q) + Vec3::Y * high, go, Vec3::Y, size);
+        }
+        if u < 0.0 {
+            // terra, paglia e scintille d'ottone sotto il fronte
+            let front = self.soil.on(start.lerp(foot, (s / hit).clamp(0.0, 1.0)));
+            for _ in 0..self.few(70.0) {
+                let v = ahead * 5.0 + self.cloud.s() * 1.6 + Vec3::Y * (1.5 + 2.0 * self.r());
+                let q = front + side * 1.6 * (self.r() * 2.0 - 1.0);
+                let size = 0.45 + 0.40 * self.r();
+                self.puff(q + Vec3::Y * 0.15, v, size, 0.7, DUST);
+            }
+            self.jolt(front, 0.05);
+        } else if self.just(u) {
+            self.thump(foot, r * 1.7, AMBER * 0.6, DUST);
+            self.lamp(foot + Vec3::Y * 1.5, Color::srgb(1.0, 0.66, 0.16), 4.0e6, 0.4);
+            self.jolt(foot, 0.45);
         }
     }
-    fn eaten(&mut self, at: Vec3, r: f32, id: u32, on: f32, thin: f32) {
-        for n in 0..(5.0 * thin).ceil() as i32 {
-            let a = self.now * (2.0 + 0.6 * n as f32) + n as f32 * 1.26 + id as f32;
-            let q = at + dir(a) * r * 0.55 + Vec3::Y * r * (0.25 + 0.75 * (self.now * 1.7 + n as f32 * 2.1).sin());
-            self.swarm(q, r * (0.95 + 0.18 * n as f32) * on, h(n + id as i32, 106), 0.0);
+    /// Gli insetti addosso a uno: gli salgono dai piedi e gli coprono ogni pezzo.
+    fn eaten(&mut self, at: Vec3, foot: Vec3, r: f32, id: u32, on: f32, thin: f32) {
+        let perch = std::mem::take(&mut self.perch);
+        for n in 0..(7.0 * thin).ceil() as i32 {
+            let a = n as f32 * 2.4 + id as f32 + self.now * (0.8 + h(n, 113));
+            let d = r * (0.5 + 1.3 * h(n + id as i32, 114));
+            let q = self.soil.on(foot + dir(a) * d);
+            let hop = (self.now * 12.0 + n as f32 * 1.9).sin().abs() * 0.12;
+            // verso la preda, mai di spalle
+            self.bug(Model::Heap, q + Vec3::Y * hop, foot - q + dir(a + 1.6) * 0.4, Vec3::Y, (0.7 + 0.4 * h(n, 115)) * on);
         }
-        // qualcuno prende la luce: da lontano dice chi le ha addosso
-        for _ in 0..self.few(9.0 * thin) {
-            let v = self.cloud.any() * 3.0 + Vec3::Y;
-            let q = at + self.spot(r * 1.2) + Vec3::Y * r * 0.6;
-            self.mote(q, v, 0.016, 0.30, AMBER * 1.6);
+        for n in 0..(16.0 * thin).ceil() as i32 {
+            let s = n + id as i32 * 31;
+            // ne arrivano sempre di nuovi, dai piedi in su
+            let k = ease(on * 1.6 - 0.6 * h(s, 116));
+            // ognuno zampetta: resta fermo un attimo, poi scatta poco più in là
+            let step = self.now * (2.6 + h(s, 117)) + h(s, 118);
+            let crawl = step.floor() + ease(step.fract() * 2.5);
+            let v = vec3((s as f32 * 2.4 + crawl * 0.5).cos(), h(s, 119) * 1.8 - 0.7, (s as f32 * 2.4 + crawl * 0.5).sin()).normalize();
+            let (p, up) = match perch.get(n as usize % perch.len().max(1)) {
+                Some((t, half)) => {
+                    let q = v * *half;
+                    let n = (v / half.max(Vec3::splat(0.03))).normalize_or(Vec3::Y);
+                    (t.translation + t.rotation * q, t.rotation * n)
+                }
+                None => (at + v * r * 0.85, v),
+            };
+            let go = up.cross(dir(s as f32 + crawl)).normalize_or(Vec3::X);
+            self.bug(Model::Locust, p.lerp(foot, 1.0 - k), go, up, (0.85 + 0.40 * h(s, 120)) * k);
+        }
+        // qualcuno salta via e torna, e la carne schizza
+        for n in 0..(6.0 * thin).ceil() as i32 {
+            let k = (self.now * 1.9 + h(n + id as i32, 121)).fract();
+            let a = n as f32 * 2.4 + (self.now * 1.9).floor();
+            let q = at + dir(a) * r * (0.7 + 1.5 * k) + Vec3::Y * (r * 0.5 + 2.6 * k * (1.0 - k) - 0.6 * k);
+            self.bug(Model::Flying, q, dir(a) + Vec3::Y * (0.7 - 1.4 * k), Vec3::Y, 0.95 * on);
+        }
+        if self.few(16.0 * thin) > 0 {
+            let v = self.cloud.any();
+            self.cloud.blood(at + v * r * 0.5, (v + Vec3::Y).normalize_or(Vec3::Y), 5, 3.4, GORE);
         }
     }
 
@@ -1113,8 +1087,9 @@ impl Canvas<'_> {
                 continue;
             }
             match what {
-                Plague::Crows => self.pecked(at, r, id, t, (9.0 * thin).ceil().max(2.0) as i32),
-                Plague::Locusts => self.eaten(at, r, id, ease(t / 0.4), thin),
+                // i corvi li muove il gioco: vedi `ravens`
+                Plague::Crows => {}
+                Plague::Locusts => self.eaten(at, foot, r, id, ease(t / 0.4), thin),
                 Plague::Tares => self.bound(at, foot, r, id, t, thin),
                 Plague::Stigmata => self.nailed(at, r, id, t, thin),
                 Plague::Blood => self.bled(at, r, id, thin),
@@ -1126,15 +1101,27 @@ impl Canvas<'_> {
         match what {
             Plague::Blood => self.drain(a, b, k, seed),
             Plague::Locusts => {
-                for n in 0..5 {
-                    let t = ease(k * 1.4 - 0.08 * n as f32);
-                    self.swarm(a.lerp(b, t) + Vec3::Y * (0.5 + 0.9 * (t * PI).sin()), 0.55, h(seed + n, 141), 0.0);
+                // corrono a terra da uno all'altro
+                let go = (b - a).with_y(0.0);
+                let side = go.normalize_or(Vec3::X).cross(Vec3::Y);
+                for n in 0..18 {
+                    let t = ease(k * 1.45 - 0.45 * h(seed + n, 141));
+                    let q = self.soil.on(a.lerp(b, t) + side * 1.5 * (h(seed + n, 142) - 0.5));
+                    let size = 0.9 * (t * PI).sin().sqrt();
+                    if n < 10 {
+                        self.bug(Model::Heap, q + Vec3::Y * 0.12 * (k * 22.0 + n as f32).sin().abs(), go, Vec3::Y, size);
+                    } else {
+                        let j = (k * 1.6 + h(n, 143)).fract();
+                        self.bug(Model::Flying, q + Vec3::Y * (0.2 + 4.0 * j * (1.0 - j)), go + Vec3::Y * (2.0 - 4.0 * j), Vec3::Y, size);
+                    }
                 }
+                let q = a.lerp(b, ease(k));
+                self.swarm(q, 0.9 * (k * PI).sin(), h(seed, 144), 0.0);
             }
             Plague::Crows => {
-                let on = |t: f32| a.lerp(b, t) + Vec3::Y * (1.0 - 1.0 * t + (t * PI).sin());
-                let (p, q) = (on(ease(k)), on(ease(k) + 0.03));
-                self.crow(p, q - p, self.now * 24.0, 0.7);
+                if self.just(k * 0.45) {
+                    self.torn(a, b);
+                }
             }
             Plague::Stigmata | Plague::Tares => self.thread(a, b, seed),
         }

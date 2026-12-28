@@ -4,6 +4,7 @@
 //! Q apre l'aureola attorno al mirino e si resta lì finché non si lancia o non si esce: rotella o 1-4 scelgono, il
 //! clic lancia. Niente tempismo. `plan` calcola la forma senza toccare niente, quindi vale anche da anteprima.
 use super::deck::{Deck, Make, SEATS, Wonder};
+use super::crows::Crow;
 use super::flayed::flat;
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
@@ -326,6 +327,9 @@ const PLUNGE: f32 = 0.38;
 const FRONT: f32 = 1.5;
 const LAY: (f32, f32) = (2.6, 14.0);
 
+/// Quanto ci mettono le Locuste ad arrivare sul bersaglio.
+pub const SWARM: f32 = 0.70;
+
 /// La forma di un miracolo coi suoi tempi. `me` è dove sta chi lancia, `nail` il punto nel mirino.
 pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
     let fwd = flat(nail - me).normalize_or(Vec3::NEG_Z);
@@ -333,8 +337,8 @@ pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
     let one = |form, hit| vec![Act { form, t: 0.0, hit }];
     let piece = match make {
         Make::Cast(p, _) => p,
-        // i Corvi arrivano da lontano in picchiata: si devono vedere venire
-        Make::Curse(p) => return one(Form::Curse { at: nail, r: p.wide() }, if p == Plague::Crows { 0.55 } else { 0.25 }),
+        // le Locuste devono correre fin lì
+        Make::Curse(p) => return one(Form::Curse { at: nail, r: p.wide() }, if p == Plague::Locusts { SWARM } else { 0.25 }),
         _ => return vec![],
     };
     match piece {
@@ -597,7 +601,7 @@ pub enum Sign {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Who {
+pub(super) enum Who {
     Flayed(usize),
     Flea(usize),
     Otre(usize),
@@ -608,7 +612,7 @@ enum Who {
 #[derive(Clone, Copy, Debug)]
 pub struct Foe {
     pub id: u32,
-    who: Who,
+    pub(super) who: Who,
     pub at: Vec3,
     pub r: f32,
 }
@@ -620,6 +624,7 @@ pub struct Miracles {
     pub wires: Vec<Wire>,
     pub wards: Vec<Ward>,
     pub marks: BTreeMap<u32, Mark>,
+    pub crows: Vec<Crow>,
     relics: Vec<u32>,
     /// Botte di uno scoppio che stanno per arrivare: chi, quanta vita, da che parte, con che forza.
     blows: std::collections::VecDeque<(u32, f32, Vec3, f32)>,
@@ -833,7 +838,7 @@ impl World {
         let m = self.miracles.marks.entry(foe.id).or_default();
         (m.state, m.burn) = (Some((Element::Salt, secs)), 0.0);
     }
-    fn sign(&self, s: Sign, out: &mut Out) {
+    pub(super) fn sign(&self, s: Sign, out: &mut Out) {
         out.ev.push(Ev::Miracle(s));
     }
 
@@ -1037,6 +1042,7 @@ impl World {
         self.run_wires(out);
         self.run_wards(out);
         self.run_marks(out);
+        self.run_crows(out);
     }
 
     fn run_cast(&mut self, mut c: Cast, out: &mut Out) -> Option<Cast> {
@@ -1057,6 +1063,15 @@ impl World {
         }
         if fresh {
             out.ev.push(Ev::Sound(Snd::Whoosh, c.nail, 1.0));
+        }
+        // la marea di Locuste si mangia anche il campo, dove passa
+        if let (Make::Curse(Plague::Locusts), Some(Form::Curse { at, .. })) = (c.make, c.acts.first().map(|a| &a.form))
+            && c.t < SWARM
+            && self.tick.is_multiple_of(2)
+        {
+            let (me, at) = (self.players[c.who].pos, *at);
+            let p = self.soil.on(me.lerp(at, 0.08 + 0.92 * c.t / SWARM));
+            self.cut_grass(p, 1.1, flat(at - me).normalize_or(Vec3::X), 2.5, |_| true, out);
         }
         // le macerie si raccolgono e basta: quelle lo seguono finché non cadono
         if c.beats.iter().any(|b| b.0 <= c.t && !matches!(b.1, Beat::Gather(_))) {
@@ -1131,6 +1146,11 @@ impl World {
         for f in self.close(at + Vec3::Y, r, u32::MAX) {
             self.miracles.marks.entry(f.id).or_default().by = c.who;
             self.infect(f, what, out);
+        }
+        match what {
+            Plague::Crows => self.call_crows(at, r),
+            Plague::Locusts => self.cut_grass(at, r, Vec3::Y, 2.5, |_| true, out),
+            _ => {}
         }
     }
 
@@ -1311,7 +1331,7 @@ impl World {
         }
     }
     /// I vicini di un punto, tranne `id`.
-    fn close(&self, at: Vec3, r: f32, id: u32) -> Vec<Foe> {
+    pub(super) fn close(&self, at: Vec3, r: f32, id: u32) -> Vec<Foe> {
         self.foes().into_iter().filter(|f| f.id != id && f.at.distance(at) < r + f.r).collect()
     }
 
@@ -1605,6 +1625,12 @@ impl World {
             let beat = |every: u32| tick.is_multiple_of(every);
             if m.locusts > 0.0 {
                 let left = m.locusts - DT;
+                if let Who::Flayed(i) = f.who
+                    && (beat(12) || left <= 0.0)
+                    && self.pack[i].still <= 0.0
+                {
+                    self.pack[i].devour(if left <= 0.0 { 1.0 } else { 0.42 }, &mut self.rng, out);
+                }
                 self.miracles.marks.get_mut(id).unwrap().locusts = left.max(1e-3);
                 if left <= 0.0 {
                     self.harm(f, 9.0 * if matches!(f.who, Who::Hoarder(_)) { 0.13 } else { 1.0 }, Vec3::Y, 2.0, out);
@@ -1617,9 +1643,6 @@ impl World {
             }
             if m.acid > 0.0 && beat(12) {
                 self.melt_flesh(f, out);
-            }
-            if m.crows > 0.0 && beat(45) {
-                self.peck(f, out);
             }
             if m.blood > 0.0 && beat(18) {
                 let me = &self.players[m.by];
@@ -1704,22 +1727,6 @@ impl World {
         }
         self.gnaw(f, 0.11, out);
     }
-    /// Una beccata porta via una zampa, o un pezzo di corazza.
-    fn peck(&mut self, f: Foe, out: &mut Out) {
-        let from = f.at + vec3(self.rng.s(), 2.2, self.rng.s());
-        self.sign(Sign::Plague { a: from, b: f.at, what: Plague::Crows }, out);
-        out.ev.push(Ev::Sound(Snd::Flesh, f.at, 0.8));
-        let pull = (from - f.at).normalize_or(Vec3::Y);
-        let r = &mut self.rng;
-        match f.who {
-            Who::Flayed(i) if self.pack[i].still <= 0.0 => {
-                self.pack[i].wrench(super::flayed::Bit::Body, from, pull * 2.0, r, out);
-            }
-            Who::Hoarder(i) => self.hoard[i].smite(0.06, pull, 4.0, r, out),
-            _ => self.harm(f, 0.4, pull, 3.0, out),
-        }
-    }
-
     /// Con chi ce l'ha, se non con chi gioca. Chi ha la Zizzania ce l'ha coi suoi; gli altri col soldato di Lazzaro,
     /// quando gli sta più vicino di chiunque giochi.
     pub(super) fn rival(&self, id: u32, at: Vec3) -> Option<Foe> {

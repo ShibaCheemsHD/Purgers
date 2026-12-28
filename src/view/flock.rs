@@ -1,0 +1,253 @@
+//! Le bestie dei miracoli, vere e in tre dimensioni: i Corvi con ali che battono penna per penna, le Locuste con
+//! corazza e zampe da saltatrici. Hanno la stessa pelle e lo stesso tratto nero di tutto il resto.
+use super::smith::Smith;
+use super::{Mats, style};
+use crate::sim::voxel::mat;
+use bevy::light::NotShadowCaster;
+use bevy::mesh::MeshTag;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use std::f32::consts::{PI, TAU};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Model {
+    /// Corpo, testa, coda e artigli, col muso verso -z e gli artigli sull'origine.
+    Crow,
+    /// Metà ala dalla spalla al gomito e dal gomito alla punta: `true` è la destra.
+    Inner(bool),
+    Outer(bool),
+    /// Una Locusta posata, una che vola, e un mucchio che corre.
+    Locust,
+    Flying,
+    Heap,
+}
+const MODELS: [Model; 8] = [
+    Model::Crow,
+    Model::Inner(false),
+    Model::Inner(true),
+    Model::Outer(false),
+    Model::Outer(true),
+    Model::Locust,
+    Model::Flying,
+    Model::Heap,
+];
+
+/// Chi si vede in questo fotogramma. Chi disegna i miracoli lo riempie, `show` lo svuota.
+#[derive(Resource, Default)]
+pub struct Flock {
+    mesh: HashMap<Model, Handle<Mesh>>,
+    pub list: Vec<(Model, Transform)>,
+    pool: HashMap<Model, Vec<Entity>>,
+    /// Com'era girato ogni corvo al fotogramma prima: fra un gesto e l'altro non scatta.
+    pub turns: HashMap<u32, Quat>,
+}
+#[derive(Component)]
+pub struct Beast;
+
+pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
+    for m in MODELS {
+        let mut s = Smith::default();
+        match m {
+            Model::Crow => crow(&mut s),
+            Model::Inner(right) => inner(&mut s, if right { 1.0 } else { -1.0 }),
+            Model::Outer(right) => outer(&mut s, if right { 1.0 } else { -1.0 }),
+            Model::Locust => locust(&mut s, false),
+            Model::Flying => locust(&mut s, true),
+            Model::Heap => {
+                for k in 0..5 {
+                    let a = k as f32 * 2.4;
+                    let d = 0.26 * (k as f32).sqrt();
+                    let at = vec3(a.cos() * d, 0.03 * (k % 3) as f32, a.sin() * d * 1.3);
+                    let turn = Quat::from_rotation_y(0.5 * (k as f32 * 2.1).sin()) * Quat::from_rotation_x(0.25 * (k as f32 * 1.3).sin());
+                    let t = Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(1.10 + 0.10 * (k % 4) as f32));
+                    s.within(t, |s| locust(s, false));
+                }
+            }
+        }
+        flock.mesh.insert(m, meshes.add(s.done()));
+    }
+}
+
+/// Dove si attaccano le ali, nel sistema del corvo: spalla, e gomito visto dalla spalla.
+const SHOULDER: Vec3 = vec3(0.10, 0.50, -0.14);
+const ELBOW: f32 = 0.46;
+
+fn crow(s: &mut Smith) {
+    // il corpo è un fuso, petto in avanti
+    let along = Transform::from_translation(vec3(0.0, 0.43, 0.0)).with_rotation(Quat::from_rotation_x(-PI / 2.0));
+    s.within(along, |s| {
+        let shape = [
+            vec2(0.0, -0.44),
+            vec2(0.055, -0.40),
+            vec2(0.115, -0.22),
+            vec2(0.165, 0.0),
+            vec2(0.170, 0.14),
+            vec2(0.135, 0.27),
+            vec2(0.085, 0.36),
+            vec2(0.0, 0.40),
+        ];
+        s.turn(Vec3::ZERO, &shape, (0.0, TAU), 9, true, 0.0, mat::DARK);
+    });
+    // testa, becco robusto e un po' aperto, occhi accesi
+    let head = Transform::from_xyz(0.0, 0.52, -0.42).with_rotation(Quat::from_rotation_x(-PI / 2.0));
+    s.within(head, |s| {
+        let shape = [vec2(0.0, -0.13), vec2(0.075, -0.09), vec2(0.105, 0.0), vec2(0.080, 0.085), vec2(0.045, 0.115), vec2(0.0, 0.12)];
+        s.turn(Vec3::ZERO, &shape, (0.0, TAU), 9, true, 0.0, mat::DARK);
+    });
+    let (root, tip) = (vec3(0.0, 0.53, -0.50), vec3(0.0, 0.475, -0.80));
+    s.blade(&[(root, 0.050), (root.lerp(tip, 0.55) + Vec3::Y * 0.018, 0.036), (tip, 0.006)], Vec3::Y, 0.075, mat::BONE);
+    s.blade(&[(root - Vec3::Y * 0.055, 0.040), (vec3(0.0, 0.430, -0.68), 0.008)], Vec3::Y, 0.040, mat::BONE);
+    for x in [-1.0, 1.0] {
+        s.bx(vec3(x * 0.082, 0.555, -0.475), vec3(0.020, 0.022, 0.024), 0.008, mat::EMBER);
+        // gorgiera arruffata
+        for k in 0..3 {
+            let a = vec3(x * (0.05 + 0.035 * k as f32), 0.44 + 0.05 * k as f32, -0.34);
+            s.blade(&[(a, 0.040), (a + vec3(x * 0.055, -0.07, 0.15), 0.006)], vec3(x, -0.4, 0.0), 0.022, mat::COAL);
+        }
+        // zampe distese in basso, artigli chiusi
+        let (hip, heel) = (vec3(x * 0.075, 0.32, 0.06), vec3(x * 0.080, 0.09, -0.01));
+        s.rod(hip, heel, 0.026, 6, mat::BONE);
+        for d in [vec3(0.055, 0.0, -0.10), vec3(0.0, 0.0, -0.13), vec3(-0.055, 0.0, -0.10), vec3(0.0, 0.0, 0.10)] {
+            let knuckle = heel + d * 0.75 + Vec3::Y * 0.015;
+            s.blade(&[(heel, 0.018), (knuckle, 0.020), (heel + d + Vec3::NEG_Y * 0.10, 0.004)], d.cross(Vec3::Y), 0.030, mat::BONE);
+        }
+    }
+    // coda a ventaglio
+    for j in -2..=2i32 {
+        let a = j as f32 * 0.17;
+        let d = vec3(a.sin(), -0.10, a.cos());
+        let root = vec3(j as f32 * 0.022, 0.44 - 0.006 * j.abs() as f32, 0.34);
+        let m = if j % 2 == 0 { mat::DARK } else { mat::COAL };
+        s.blade(&[(root, 0.030), (root + d * 0.34, 0.060), (root + d * 0.46, 0.030)], Vec3::Y, 0.022, m);
+    }
+}
+/// Dalla spalla al gomito lungo x: osso, copritrici, e le penne corte dietro.
+fn inner(s: &mut Smith, x: f32) {
+    let to = vec3(x * ELBOW, 0.02, -0.04);
+    s.blade(&[(vec3(0.0, 0.0, 0.05), 0.12), (to * 0.5 + Vec3::Z * 0.05, 0.115), (to + Vec3::Z * 0.04, 0.095)], Vec3::Y, 0.070, mat::DARK);
+    for j in 0..6 {
+        let k = j as f32 / 5.0;
+        let root = Vec3::ZERO.lerp(to, k) + vec3(0.0, -0.008 - 0.004 * (j % 2) as f32, 0.10);
+        let d = vec3(x * (0.02 + 0.16 * k), -0.03, 1.0);
+        let m = if j % 2 == 0 { mat::DARK } else { mat::COAL };
+        s.blade(&[(root, 0.045), (root + d * 0.24, 0.056), (root + d * (0.33 + 0.03 * k), 0.020)], Vec3::Y, 0.020, m);
+    }
+}
+/// Dal gomito alla punta: la mano, e le penne lunghe aperte come dita.
+fn outer(s: &mut Smith, x: f32) {
+    let to = vec3(x * 0.34, 0.0, 0.03);
+    s.blade(&[(vec3(0.0, 0.0, 0.0), 0.095), (to * 0.6, 0.075), (to, 0.030)], Vec3::Y, 0.055, mat::DARK);
+    for j in 0..8 {
+        let k = j as f32 / 7.0;
+        let a = k.powf(0.9) * 1.42;
+        let d = vec3(x * a.sin(), 0.02 + 0.05 * k, a.cos());
+        let root = to * (0.10 + 0.88 * k) + vec3(0.0, -0.006 - 0.004 * (j % 2) as f32, 0.03 * (1.0 - k));
+        let long = 0.40 + 0.26 * (k * 2.3).sin();
+        let m = if j % 2 == 0 { mat::DARK } else { mat::COAL };
+        s.blade(&[(root, 0.026), (root + d * long * 0.6, 0.050), (root + d * long, 0.010)], Vec3::Y, 0.018, m);
+    }
+}
+/// Lunga due spanne: gobba a sella, ventre a fasce, cosce da saltatrice più alte della schiena. Muso verso -z, zampe a
+/// terra sull'origine.
+fn locust(s: &mut Smith, open: bool) {
+    let mid = 0.085;
+    // da qui y va verso la coda
+    let along = Transform::from_xyz(0.0, mid, 0.0).with_rotation(Quat::from_rotation_x(PI / 2.0));
+    s.within(along, |s| {
+        let ring = [0.044, 0.046, 0.040, 0.030, 0.016, 0.0];
+        for k in 0..5 {
+            let y = 0.03 + 0.048 * k as f32;
+            let shape = [vec2(0.0, y), vec2(ring[k], y), vec2(ring[k + 1], y + 0.048), vec2(0.0, y + 0.049)];
+            s.turn(Vec3::ZERO, &shape, (0.0, TAU), 6, true, 0.0, if k % 2 == 0 { mat::DARK } else { mat::HAY });
+        }
+        let hump = [vec2(0.0, -0.085), vec2(0.040, -0.08), vec2(0.062, -0.02), vec2(0.052, 0.05), vec2(0.0, 0.06)];
+        s.turn(Vec3::ZERO, &hump, (0.0, TAU), 7, true, 0.0, mat::HAY);
+    });
+    // il muso scende dritto, da cavallo
+    let face = Transform::from_xyz(0.0, mid + 0.020, -0.105).with_rotation(Quat::from_rotation_x(-2.55));
+    s.within(face, |s| {
+        let shape = [vec2(0.0, -0.040), vec2(0.036, -0.028), vec2(0.040, 0.012), vec2(0.022, 0.075), vec2(0.0, 0.085)];
+        s.turn(Vec3::ZERO, &shape, (0.0, TAU), 6, true, 0.0, mat::BRASS);
+    });
+    for x in [-1.0, 1.0] {
+        s.bx(vec3(x * 0.036, mid + 0.030, -0.120), vec3(0.012, 0.018, 0.014), 0.008, mat::EMBER);
+        let root = vec3(x * 0.014, mid + 0.050, -0.130);
+        s.blade(&[(root, 0.006), (root + vec3(x * 0.05, 0.075, -0.09), 0.003)], Vec3::X, 0.007, mat::DARK);
+        // in volo le cosce restano indietro distese, a terra stanno piegate sopra la schiena
+        let hip = vec3(x * 0.050, mid, 0.03);
+        let (knee, foot) = if open {
+            (vec3(x * 0.105, mid + 0.060, 0.20), vec3(x * 0.090, mid - 0.055, 0.36))
+        } else {
+            (vec3(x * 0.120, mid + 0.150, 0.15), vec3(x * 0.140, 0.0, 0.25))
+        };
+        s.blade(&[(hip, 0.020), (hip.lerp(knee, 0.35), 0.036), (knee, 0.012)], Vec3::X, 0.034, mat::HAY);
+        s.blade(&[(knee, 0.012), (foot, 0.006)], Vec3::X, 0.016, mat::BRASS);
+        for z in [-0.07, 0.0] {
+            let elbow = vec3(x * 0.090, mid + 0.010, z - 0.02);
+            s.blade(&[(vec3(x * 0.04, mid - 0.02, z), 0.009), (elbow, 0.010), (vec3(x * 0.125, 0.0, z - 0.05), 0.004)], Vec3::Z, 0.012, mat::BRASS);
+        }
+        let root = vec3(x * 0.022, mid + 0.055, 0.0);
+        if open {
+            // due paia a V, alte e all'indietro
+            for (d, w) in [(vec3(x * 0.190, 0.130, 0.080), 0.030), (vec3(x * 0.150, 0.085, 0.200), 0.050)] {
+                s.blade(&[(root, 0.010), (root + d * 0.65, w), (root + d, 0.008)], vec3(-x * 0.4, 1.0, 0.0), 0.007, mat::BONE);
+            }
+        } else {
+            s.blade(&[(root, 0.020), (root + vec3(x * 0.016, 0.0, 0.16), 0.036), (root + vec3(x * 0.004, -0.03, 0.31), 0.008)], vec3(x * 1.2, 1.0, 0.0), 0.010, mat::BONE);
+        }
+    }
+}
+
+/// Un corvo con le ali in una certa posa. `root` lo mette al suo posto con gli artigli sull'origine.
+pub struct Wings {
+    /// Alzata di braccio e mano, in radianti: positivo è su.
+    pub arm: f32,
+    pub hand: f32,
+    /// Quanto sono raccolte all'indietro, 0..1.
+    pub fold: f32,
+}
+impl Flock {
+    pub fn crow(&mut self, root: Transform, w: Wings) {
+        self.list.push((Model::Crow, root));
+        for (right, x) in [(false, -1.0), (true, 1.0)] {
+            let lift = |a: f32| Quat::from_rotation_z(x * a);
+            let sweep = |a: f32| Quat::from_rotation_y(-x * a);
+            let arm = root
+                * Transform::from_translation(SHOULDER * vec3(x, 1.0, 1.0))
+                    .with_rotation(lift(w.arm) * sweep(0.55 * w.fold));
+            self.list.push((Model::Inner(right), arm));
+            let hand = arm
+                * Transform::from_xyz(x * ELBOW * 0.94, 0.012, -0.03).with_rotation(lift(w.hand) * sweep(1.15 * w.fold));
+            self.list.push((Model::Outer(right), hand));
+        }
+    }
+}
+
+pub fn show(mut cmd: Commands, mut flock: ResMut<Flock>, mats: Res<Mats>, mut all: Query<(&mut Transform, &mut Visibility), With<Beast>>) {
+    let flock = &mut *flock;
+    let mut used: HashMap<Model, usize> = HashMap::new();
+    for (m, t) in flock.list.drain(..) {
+        let k = used.entry(m).or_default();
+        let pool = flock.pool.entry(m).or_default();
+        match pool.get(*k) {
+            Some(e) => {
+                if let Ok((mut q, mut v)) = all.get_mut(*e) {
+                    *q = t;
+                    v.set_if_neq(Visibility::Inherited);
+                }
+            }
+            None => {
+                let look = (Mesh3d(flock.mesh[&m].clone()), MeshMaterial3d(mats.0.clone()), MeshTag::new(style::ANGEL));
+                pool.push(cmd.spawn((Beast, look, NotShadowCaster, t, Visibility::Inherited)).id());
+            }
+        }
+        *k += 1;
+    }
+    for (m, pool) in &flock.pool {
+        for e in &pool[used.get(m).copied().unwrap_or(0)..] {
+            if let Ok((_, mut v)) = all.get_mut(*e) {
+                v.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}
