@@ -252,8 +252,8 @@ pub enum Ev {
     Bolt(Vec3),
     /// Uno stormo si alza da qui.
     Flock(Vec3),
-    /// La mano dell'angelo su una bestia, e il verso di una bestia.
-    Pet(Vec3),
+    /// Una pacca dell'angelo a una bestia, la quantesima di fila; e il verso di una bestia per conto suo.
+    Pet(Vec3, fauna::Breed, u32),
     Bleat(Vec3, fauna::Breed),
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
@@ -1139,9 +1139,6 @@ impl World {
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
         self.run_bores(&mut out);
-        if let Some(i) = inputs.first() {
-            self.run_pet(i, &mut out);
-        }
         self.run_fauna(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in self.props.touched(at, 2.0) {

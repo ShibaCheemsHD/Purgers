@@ -703,21 +703,18 @@ impl Gait {
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
         let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (p.halo.at(l.0).card().sort, l.1));
         let mut sign = gesture(self.raised, cast, c.pitch);
-        // ---- la carezza: ci si china, la sinistra lascia l'arma e va sul pelo
-        self.fond += (c.pet.is_some() as i32 as f32 - self.fond) * ease(5.0);
+        // ---- la pacca: solo la sinistra, che scatta sul pelo e torna; il corpo fa quello che stava facendo
+        self.fond += (c.pet.is_some() as i32 as f32 - self.fond) * ease(if c.pet.is_some() { 30.0 } else { 13.0 });
         if let Some((at, up)) = c.pet {
             let q = Quat::from_rotation_y(-c.yaw);
             let (at, up) = (q * (at - c.at), q * up);
-            // la mano arriva in ritardo sulla testa che si muove
-            let was = self.fur.filter(|_| self.fond > 0.05).unwrap_or((at, up));
-            self.fur = Some((was.0.lerp(at, ease(14.0)), was.1.lerp(up, ease(14.0))));
+            let was = self.fur.filter(|_| self.fond > 0.3).unwrap_or((at, up));
+            self.fur = Some((was.0.lerp(at, ease(34.0)), was.1.lerp(up, ease(34.0))));
         }
         let pat = span(self.fond, 0.0, 1.0);
-        // più la testa è bassa, più ci si piega
-        let low_ = self.fur.map_or(0.0, |f| ((1.55 - f.0.y) / 0.75).clamp(0.0, 1.0)) * pat;
-        sign.duck += 0.17 * low_;
-        sign.bow += 0.34 * low_ + 0.06 * pat;
-        sign.wrench -= 0.32 * pat;
+        // un accenno di spalla in avanti, se no la mano non arriva a una pecora
+        sign.bow += 0.14 * pat;
+        sign.wrench -= 0.22 * pat;
         let lunge = if blade && sign.lunge == 0.0 { low.lunge } else { sign.lunge };
         let drive = lunge * (1.0 - self.go) * (1.0 - air);
 

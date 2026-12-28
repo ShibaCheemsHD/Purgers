@@ -4216,7 +4216,7 @@ fn caress(v: &mut View, l: &mut Look, f: u32, own: bool) {
         (l.yaw, l.pitch) = (p.yaw, -0.22);
         if !own {
             let mid = sim.soil.on(at - d * 1.0) + Vec3::Y * 1.05;
-            let eye = sim.soil.on(at - d * 0.2 - d.cross(Vec3::Y) * 3.7) + Vec3::Y * 1.85;
+            let eye = sim.soil.on(at + d * 0.9 + d.cross(Vec3::Y) * 3.6) + Vec3::Y * 1.7;
             l.fixed = Some((Transform::from_translation(eye).looking_at(mid, Vec3::Y), 0.85));
         }
         println!("CAREZZA {k} a {at}: {:?}", sim.fauna.breed);
@@ -4228,13 +4228,13 @@ fn caress(v: &mut View, l: &mut Look, f: u32, own: bool) {
     }
     sim.fauna.herds.iter_mut().for_each(|h| h.fear = 0.0);
     (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2, -0.22);
-    l.hand |= f == 318;
-    // finita la carezza se ne va, e lei dietro
+    // qualche pacca con calma, poi a raffica, poi camminando
+    l.hand |= matches!(f, 318 | 340 | 358) || (374..470).contains(&f) && f % 5 == 0;
     l.cmd = Input { mv: vec2(0.0, (f > 446) as i32 as f32), yaw: l.yaw, pitch: l.pitch, arm: l.arm, ..default() };
     if f > 446 {
         (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2 - 1.9 * ((f - 446) as f32 / 40.0).min(1.0), -0.12);
     }
     if f > 318 && f % 30 == 0 {
-        println!("CAREZZA f {f}: {:?}", sim.fauna.pet.map(|p| (p.beast, p.on)));
+        println!("CAREZZA f {f}: {:?}", sim.fauna.pet.map(|p| (p.beast, p.combo, sim.fauna.beasts[p.beast].squash.0)));
     }
 }

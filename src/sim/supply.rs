@@ -232,11 +232,10 @@ impl World {
             {
                 self.open_box(i, k, out);
             } else if inp.hand
-                && i == 0
                 && !self.shift.as_ref().is_some_and(|s| s.lift_near(at))
                 && let Some(k) = self.near_beast(i)
             {
-                self.stroke(i, k);
+                self.pat(k, out);
             }
             if inp.call {
                 self.call_station(i, out);

@@ -288,7 +288,18 @@ pub fn play(
                 let near = look.cam.translation + d.normalize_or(Vec3::Y) * (far * 0.05).min(9.0);
                 all.push(at(Cue::Thunder, near, 1.25 - 0.6 * (far / 210.0).min(1.0)).speed(1.05 - 0.25 * (far / 210.0).min(1.0)).wait(far / 340.0));
             }
-            Ev::Pet(p) => all.push(at(Cue::Fur, *p, 0.9)),
+            Ev::Pet(p, b, combo) => {
+                use crate::sim::fauna::Breed;
+                // a raffica sale di tono, come una trombetta
+                let high = 1.0 + 0.055 * (*combo).min(14) as f32;
+                let voice = match b {
+                    Breed::Sheep => 1.0,
+                    Breed::Goat => 1.25,
+                    Breed::Deer => 0.74,
+                };
+                all.push(at(Cue::Squeak, *p, 1.0).speed(voice * high));
+                all.push(at(Cue::Fur, *p, 0.9));
+            }
             Ev::Bleat(p, b) => {
                 use crate::sim::fauna::Breed;
                 all.push(match b {

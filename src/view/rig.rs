@@ -8,7 +8,6 @@ use crate::sim::chariot::Phase;
 use crate::sim::voxel::raycast_world;
 use crate::sim::{Arm, Player, RUN, WALK, World, wrap};
 use bevy::math::{EulerRot, Quat, Vec2, Vec3, vec2, vec3};
-use bevy::prelude::Transform;
 use std::f32::consts::PI;
 
 /// Un'inquadratura: quanto a destra e quanto sopra gli occhi dell'angelo, quanto indietro (metri), quanto più larga (radianti).
@@ -76,8 +75,6 @@ pub struct Rig {
     tread: Spring<Vec2>,
     foot: f32,
     bank: f32,
-    /// La carezza: quanto si è passati di lato, e da dove si guarda.
-    pub fond: (f32, Transform),
 }
 
 /// Ha l'arma in uso: il corpo deve guardare dove si mira.
@@ -114,9 +111,6 @@ impl Rig {
         if busy {
             // chi preme il grilletto non aspetta il corpo
             self.turn *= 1.0 - ease(26.0);
-        } else if sim.fauna.pet.is_some() {
-            // si volta verso la bestia che accarezza, un poco di sbieco: è la sinistra che arriva
-            self.turn += (-0.18 - self.turn) * ease(7.0);
         } else if p.limp.is_none() && sp > 0.4 {
             let way = wrap((-vel.x).atan2(-vel.z) - yaw);
             // indietro si cammina senza dare le spalle ai nemici; di corsa ci si volta davvero

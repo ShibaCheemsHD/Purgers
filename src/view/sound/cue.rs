@@ -87,8 +87,9 @@ pub enum Cue {
     Thunder,
     /// Un branco di uccelli che si alza.
     Flock,
-    /// Il verso di pecore e capre, lo sbuffo del cervo, la mano sul pelo.
+    /// Il verso di pecore e capre, lo sbuffo del cervo, la mano sul pelo; il verso corto di chi prende una pacca.
     Bleat,
+    Squeak,
     Snort,
     Fur,
     LoopRain,
@@ -119,7 +120,7 @@ pub fn gain(c: Cue) -> f32 {
         Boiler(0) => 0.62,
         Concrete | Wood => 0.72,
         Heave | Vent | Wing | Unfurl | Pop | Groan | Winch | Crumble | Tile => 0.60,
-        Bone | Dirt | Flock | Bleat => 0.62,
+        Bone | Dirt | Flock | Bleat | Squeak => 0.62,
         Snort | Fur => 0.42,
         Glass | Thud | Caw => 0.50,
         Flesh | Leaf | Swish | HaloOpen | HaloEmpty => 0.45,
@@ -248,6 +249,7 @@ pub const ALL: &[Cue] = {
         Thunder,
         Flock,
         Bleat,
+        Squeak,
         Snort,
         Fur,
         LoopRain,

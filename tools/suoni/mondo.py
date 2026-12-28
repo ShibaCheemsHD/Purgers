@@ -95,16 +95,26 @@ def sbuffo(i):
     return mix(*s)
 
 
+def strizzo(i):
+    "il verso corto di chi prende una pacca: l'attacco di un belato, che sale e si strozza"
+    x = belato(i)
+    da = int(np.argmax(abs(x) > 0.25 * abs(x).max()))
+    x = x[da : da + int(0.62 * R)]
+    # sale di tono mentre si schiaccia
+    passo = np.interp(np.arange(len(x)), [0, 0.10 * R, 0.34 * R, len(x)], [1.15, 1.75, 1.35, 1.1])
+    dove = np.cumsum(passo)
+    x = dsp.warp(x, dove[dove < len(x) - 1])
+    k = np.linspace(0, 1, len(x))
+    return x * np.minimum(1, k / 0.02) * np.minimum(1, (1 - k) / 0.35)
+
+
 def pelo(i):
-    "la mano che passa sul pelo, avanti e indietro, tre volte"
+    "una pacca sulla lana: un tonfo morbido"
     r = np.random.default_rng(330 + i)
-    s = []
-    for k in range(5):
-        n = int(0.62 * R)
-        x = r.normal(size=n)
-        x = bp(x, 500, 2600) + 0.5 * bp(x, 2600, 6500)
-        s.append((x * np.hanning(n) ** 1.5, 1.0 if k % 2 == 0 else 0.6, 0.05 + k * 0.62))
-    return mix(*s)
+    n = int(0.16 * R)
+    k = np.arange(n) / R
+    x = r.normal(size=n)
+    return bp(x, 90, 420) * np.exp(-k / 0.035) * 1.4 + bp(x, 700, 3200) * np.exp(-k / 0.02) * 0.5
 
 
 if __name__ == '__main__':
@@ -112,8 +122,9 @@ if __name__ == '__main__':
         'Thunder': [forza(tuono(i), 0.30) for i in range(3)],
         'Flock': [forza(stormo(i), 0.24) for i in range(3)],
         'Bleat': [forza(belato(i), 0.24) for i in range(4)],
+        'Squeak': [forza(strizzo(i), 0.26) for i in range(4)],
         'Snort': [forza(sbuffo(i), 0.20) for i in range(3)],
-        'Fur': [forza(pelo(i), 0.12) for i in range(2)],
+        'Fur': [forza(pelo(i), 0.16) for i in range(3)],
         'LoopRain': [pioggia(0)],
         'LoopGale': [bufera(0)],
     }

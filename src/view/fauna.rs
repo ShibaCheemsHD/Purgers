@@ -4,7 +4,7 @@ use super::mesh::Buf;
 use super::real::Work;
 use super::{Cam, Mats, View, style};
 use crate::sim::World;
-use crate::sim::fauna::{BIRDS, Beast, Breed};
+use crate::sim::fauna::{BIRDS, Beast, Breed, PAT};
 use crate::sim::soil::lump;
 use crate::sim::voxel::{hash3, mat};
 use bevy::camera::visibility::NoFrustumCulling;
@@ -189,40 +189,39 @@ fn stance(sim: &World, k: usize, alpha: f32, breed: Breed) -> Stance {
     let fall = b.down.map_or(0.0, |t| (t / 0.45).min(1.0).powi(2));
     let ahead = vec3(-b.yaw.sin(), 0.0, -b.yaw.cos());
     let tilt = sim.soil.slope(b.at).dot(ahead).atan() * (1.0 - fall);
-    // sotto la mano si appoggia: dondola piano tutto il corpo, e spinge la testa in su
-    let glad = b.glad * b.glad * (3.0 - 2.0 * b.glad);
-    let rub = (now * 3.1).sin() * glad;
+    let flat_ = 1.0 + b.squash.0;
     let root = Transform::from_translation(b.prev.lerp(b.at, alpha) + Vec3::Y * (bound * (1.0 - fall) + 0.14 * fall * size))
         .with_rotation(
-            Quat::from_rotation_y(b.yaw + 0.05 * rub)
+            Quat::from_rotation_y(b.yaw)
                 * Quat::from_rotation_x(tilt + 0.16 * run * (phase + 0.9).cos() * (1.0 - fall))
-                * Quat::from_rotation_z(fall * PI * 0.48 * if own > 0.5 { 1.0 } else { -1.0 } + 0.045 * rub),
+                * Quat::from_rotation_z(fall * PI * 0.48 * if own > 0.5 { 1.0 } else { -1.0 }),
         )
-        .with_scale(Vec3::splat(size));
+        // schiacciata si allarga, allungata si stringe: resta grande uguale
+        .with_scale(vec3(size / flat_.sqrt(), size * flat_, size / flat_.sqrt()));
     // bruca finché è tranquilla; se guarda qualcuno tiene la testa su, poi corre
     let calm = 1.0 - (b.speed * 1.2).min(1.0);
     let eat = calm * ((now * 0.35 + own * 9.0).sin() * 2.5 + 0.8).clamp(0.0, 1.0) * (1.0 - fall) * if b.gaze { 0.0 } else { 1.0 };
     let down = if breed == Breed::Sheep { 0.95 } else { 1.75 };
     let nod = 0.05 * (now * 5.0 + own * 9.0).sin() * eat;
-    // il cervo è alto: abbassa il collo per farsi toccare
-    let bow = glad * if breed == Breed::Deer { 0.62 } else { 0.10 };
-    let head = Transform::from_translation(neck).with_rotation(
-        Quat::from_rotation_x(-eat * down + nod - bow + 0.07 * (now * 2.3).sin() * glad - 0.35 * run + 0.5 * fall) * Quat::from_rotation_z(0.22 * (now * 1.55).sin() * glad),
-    );
+    let head = Transform::from_translation(neck).with_rotation(Quat::from_rotation_x(-eat * down + nod + 0.9 * b.squash.0 - 0.35 * run + 0.5 * fall));
     Stance { root, head, phase, run, fall }
 }
-/// Dove passa la mano di chi accarezza: il punto sul pelo e da che parte è fuori. La mano va dalla fronte alla nuca e torna.
+/// Dove batte la mano: il punto più vicino fra la testa e la schiena, e da che parte è fuori. Niente se non sta dando pacche.
 pub fn scalp(sim: &World, alpha: f32) -> Option<(Vec3, Vec3)> {
-    let (pet, breed) = (sim.fauna.pet?, sim.fauna.breed?);
+    let (pet, breed) = (sim.fauna.pet.filter(|p| p.age < PAT)?, sim.fauna.breed?);
     let s = stance(sim, pet.beast, alpha, breed);
-    let k = 0.5 - 0.5 * (pet.on * 4.2).cos();
-    let (brow, nape) = match breed {
-        Breed::Sheep => (vec3(0.0, 0.15, -0.27), vec3(0.0, 0.20, -0.06)),
-        Breed::Goat => (vec3(0.0, 0.22, -0.32), vec3(0.0, 0.30, -0.19)),
-        Breed::Deer => (vec3(0.0, 0.50, -0.50), vec3(0.0, 0.57, -0.36)),
+    let (brow, back) = match breed {
+        Breed::Sheep => (vec3(0.0, 0.19, -0.16), 0.97),
+        Breed::Goat => (vec3(0.0, 0.29, -0.23), 0.94),
+        Breed::Deer => (vec3(0.0, 0.52, -0.44), 1.32),
     };
-    let m = s.root * s.head;
-    Some((m.transform_point(brow.lerp(nape, k)), m.rotation * vec3(0.0, 1.0, -0.25).normalize()))
+    let p = &sim.players[0];
+    let from = p.pos + Vec3::Y * 1.45;
+    let spots = [(s.root * s.head).transform_point(brow), s.root.transform_point(vec3(0.0, back, -0.30)), s.root.transform_point(vec3(0.0, back, 0.0)), s.root.transform_point(vec3(0.0, back, 0.35))];
+    let at = spots.into_iter().min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)))?;
+    // la mano parte già sul pelo, poi si rialza: la prossima pacca la ributta giù
+    let up = 0.17 * ((pet.age - 0.09) / 0.2).clamp(0.0, 1.0);
+    Some((at + Vec3::Y * up, Vec3::Y))
 }
 
 #[derive(Default)]
