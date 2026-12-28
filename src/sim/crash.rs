@@ -11,8 +11,11 @@
 use super::matter::{self, Break};
 use super::voxel::{DIRS, Grid, hash3, mat, voronoi};
 use super::{Chunk, DT, Ev, MAX_CHUNKS, Out, Shot, Snd, Way, World, min_cells};
-use bevy::math::{IVec3, Mat3, Vec3};
-use rapier3d::prelude::{ColliderBuilder, ColliderHandle, MassProperties, Pose, SharedShape};
+use bevy::math::{IVec3, Mat3, Quat, Vec3};
+use rapier3d::prelude::{
+    ColliderBuilder, ColliderHandle, GenericJointBuilder, ImpulseJointHandle, JointAxesMask, JointAxis, MassProperties, Pose,
+    RigidBodyBuilder, RigidBodyHandle, SharedShape,
+};
 
 /// Urti risolti in un passo: gli altri, più deboli, fanno solo rumore.
 const MOST: usize = 5;
@@ -62,7 +65,7 @@ const LONG: f32 = 4.0;
 /// Metri al secondo, contando anche la punta, sotto i quali un pezzo è fermo e non si piega.
 const STIR: f32 = 1.0;
 /// Quanto della resistenza della materia tengono i giunti: un muro si apre nella malta, un assito nei chiodi.
-const JOINT: f32 = 0.08;
+pub const JOINT: f32 = 0.05;
 const NAILS: f32 = 0.25;
 /// Secondi che ci mette una crepa ad aprirsi, e la velocità massima, in rad/s, che dà ai due monconi.
 const TEAR_TIME: f32 = 0.12;
@@ -73,7 +76,35 @@ pub const LOG: f32 = 300.0;
 const HOLD: f32 = 0.7e4;
 /// Quanto è più larga la breccia di un tronco rispetto a quella di un sasso con la stessa forza: preme per tutta la lunghezza.
 const BRUNT: f32 = 8.0;
+/// Quanto si piegano due monconi, in radianti, prima che si strappi il lato rimasto chiuso; e un tronco sul suo ceppo, dove
+/// la tacca si chiude a metà caduta e la fibra non regge oltre.
+const FOLD: f32 = 0.42;
+const FIBRE: f32 = 0.9;
+/// Quanto la piega si frena da sola, in 1/s: il muro che si schiaccia sul lato chiuso assorbe la corsa.
+const STIFF: f32 = 1.2;
+/// Secondi dopo i quali una cerniera si strappa comunque.
+const HOLDS: f32 = 2.5;
+/// Quanta parte della spinta di `TOPPLE` arriva a chi sta sopra una crepa: resta indietro, e la torre si vede piegare.
+const LAG: f32 = 0.45;
+/// Quanta parte dell'altezza di una torre si schiaccia al piede appena cede: ci si siede sopra mentre si inclina.
+const SQUAT: f32 = 0.09;
 const NONE: u32 = u32::MAX;
+
+/// Ciò che si è rotto ma non ancora staccato: due monconi, o un tronco e il suo ceppo, uniti dal lato che non si è aperto.
+pub struct Hinge {
+    joint: ImpulseJointHandle,
+    /// I due pezzi; il ceppo è un corpo fermo, e non un pezzo.
+    ends: [u32; 2],
+    stump: Option<RigidBodyHandle>,
+    /// Chi dei due sta sopra.
+    top: usize,
+    /// Dov'è adesso, com'è girata la cerniera rispetto a ognuno, e com'era girato l'uno rispetto all'altro.
+    at: Vec3,
+    frame: [Quat; 2],
+    rest: Quat,
+    give: f32,
+    age: f32,
+}
 
 /// Una sezione del pezzo.
 struct Knot {
@@ -475,7 +506,7 @@ fn slam(g: &Grid, pose: Pose, com: Vec3, y: f32, m: u8) -> [Ev; 4] {
     let long = g.dims.max_element();
     let axis = if g.dims.y == long { Vec3::Y } else if g.dims.x == long { Vec3::X } else { Vec3::Z };
     let line = (pose.rotation * axis).with_y(0.0) * long as f32 * g.size;
-    [-0.45, -0.15, 0.15, 0.45].map(|k| Ev::Fell { at: (com + line * k).with_y(y), m, bulk: 1.5 })
+    [-0.45, -0.15, 0.15, 0.45].map(|k| Ev::Fell { at: (com + line * k).with_y(y), m, bulk: 2.3 })
 }
 /// Quanto è alto da terra a cima, per come è messo adesso.
 fn height(c: &Chunk) -> f32 {
@@ -538,6 +569,8 @@ struct Crack {
     /// Verso il lato che si apre, e quanto dista il bordo.
     open: Vec3,
     reach: f32,
+    /// Quanto dista l'altro bordo, quello che resta chiuso.
+    back: f32,
     wide: f32,
     /// Sforzo diviso per quello che regge: oltre 1 cede.
     over: f32,
@@ -656,7 +689,8 @@ fn bend(g: &Grid, loads: &[Load], spin: Vec3) -> Option<Crack> {
                 let kick = |s: Vec3, t: Mat3, m: f32, f: Vec3| (heavy(s, t, m, s / m).inverse() * f * TEAR_TIME).clamp_length_max(FLING);
                 let kick = [kick(sum.s - s, sum.t - t, sum.m - m, flat), kick(s, t, m, -flat)];
                 let size = w.hi - w.lo;
-                best = Some(Crack { mid: mid + c, along, open, reach, wide: size.dot(x).max(size.dot(y)), over, kick });
+                let back = (-open).dot(Vec3::select(open.cmplt(Vec3::ZERO), w.hi, w.lo) - c).max(0.0);
+                best = Some(Crack { mid: mid + c, along, open, reach, back, wide: size.dot(x).max(size.dot(y)), over, kick });
             }
         }
     }
@@ -704,23 +738,139 @@ impl World {
         }
     }
 
-    /// Una torre che si piega prende velocità, girando attorno al piede.
+    /// Una torre che si piega prende velocità, girando attorno al piede. Se è già crepata, ogni troncone segue quello sotto.
     pub(super) fn hasten(&mut self) {
-        for c in &mut self.chunks {
+        let mut go = vec![];
+        for c in self.chunks.iter().filter(|c| wall(c)) {
+            // il troncone che sta in fondo alla fila
+            let (mut root, mut lag) = (c, 1.0);
+            while let Some(h) = self.hinges.iter().find(|h| h.stump.is_none() && h.ends[h.top] == root.body.id) {
+                let Some(k) = self.chunk(h.ends[1 - h.top]) else { break };
+                (root, lag) = (&self.chunks[k], lag * LAG);
+                if lag < 0.01 {
+                    break;
+                }
+            }
             let up = c.body.pose.rotation * Vec3::Y;
-            if !slim(c) || !(0.3..0.9998).contains(&up.y) || !wall(c) {
+            let alone = lag == 1.0 && !self.hinges.iter().any(|h| h.stump.is_none() && h.ends.contains(&c.body.id));
+            if !(0.3..0.9998).contains(&up.y) || alone && !slim(c) || !alone && height(c) < 1.0 {
                 continue;
             }
-            let tall = c.body.grid.dims.y as f32 * c.body.grid.size;
-            let dw = Vec3::Y.cross(up) * TOPPLE * DT;
+            let tall = root.body.grid.dims.y as f32 * root.body.grid.size;
+            let foot = self.phys.bodies[root.rb].center_of_mass() - root.body.pose.rotation * Vec3::Y * tall * 0.5;
+            let dw = Vec3::Y.cross(up) * TOPPLE * lag * DT;
+            go.push((c.body.id, dw.cross(self.phys.bodies[c.rb].center_of_mass() - foot), dw));
+        }
+        for (id, dv, dw) in go {
+            let k = self.chunk(id).unwrap();
+            let c = &mut self.chunks[k];
             let b = &mut self.phys.bodies[c.rb];
-            let dv = dw.cross(up * tall * 0.5);
             let (v, w) = (b.linvel() + dv, b.angvel() + dw);
             b.set_linvel(v, true);
             b.set_angvel(w, true);
             // non è una spinta degli appoggi: non deve contare né come botta né come peso che piega
             (c.vel, c.spin) = (c.vel + dv, c.spin + dw);
         }
+    }
+
+    /// Unisce due pezzi in un punto: possono solo piegarsi attorno ad `axis`, e si strappano oltre `give` radianti.
+    fn hinge(&mut self, ends: [u32; 2], stump: Option<RigidBodyHandle>, top: usize, at: Vec3, axis: Vec3, give: f32) {
+        let Some(h) = self.bodies_of(&ends, stump) else { return };
+        let turn = h.map(|b| self.phys.bodies[b].position().rotation);
+        let to = Quat::from_rotation_arc(Vec3::X, axis);
+        let frame = turn.map(|r| r.inverse() * to);
+        let hinge = Hinge { joint: ImpulseJointHandle::invalid(), ends, stump, top, at, frame, rest: turn[0].inverse() * turn[1], give, age: 0.0 };
+        self.hinges.push(hinge);
+        self.fasten(self.hinges.len() - 1);
+    }
+    fn bodies_of(&self, ends: &[u32; 2], stump: Option<RigidBodyHandle>) -> Option<[RigidBodyHandle; 2]> {
+        let get = |id: u32| self.chunk(id).map(|k| self.chunks[k].rb);
+        Some([stump.or_else(|| get(ends[0]))?, get(ends[1])?])
+    }
+    fn fasten(&mut self, k: usize) {
+        let h = &self.hinges[k];
+        let Some(ends) = self.bodies_of(&h.ends, h.stump) else { return };
+        let frame = [0, 1].map(|e| {
+            let at = self.phys.bodies[ends[e]].position().inverse_transform_point(h.at);
+            Pose::from_parts(at, h.frame[e])
+        });
+        let joint = GenericJointBuilder::new(JointAxesMask::LOCKED_REVOLUTE_AXES)
+            .contacts_enabled(false)
+            .local_frame1(frame[0])
+            .local_frame2(frame[1])
+            .motor_velocity(JointAxis::AngX, 0.0, STIFF);
+        self.hinges[k].joint = self.phys.insert_impulse_joint(ends[0], ends[1], joint.build());
+    }
+
+    /// Le cerniere si strappano quando si sono piegate abbastanza. Se uno dei due pezzi ha perso un bordo ed è un pezzo nuovo,
+    /// passano a lui.
+    pub(super) fn mend(&mut self, out: &mut Out) {
+        for k in (0..self.hinges.len()).rev() {
+            self.hinges[k].age += DT;
+            let h = &self.hinges[k];
+            let mut ends = h.ends;
+            for e in 0..2 {
+                if e == 0 && h.stump.is_some() || self.chunk(ends[e]).is_some() {
+                    continue;
+                }
+                let near = |c: &&Chunk| {
+                    let g = &c.body.grid;
+                    let p = c.body.pose.inverse_transform_point(h.at);
+                    let (lo, hi) = (g.origin, g.origin + g.dims.as_vec3() * g.size);
+                    c.age < DT && c.body.id != ends[1 - e] && p.distance(p.clamp(lo, hi)) < 0.6
+                };
+                let new = self.chunks.iter().filter(near).max_by_key(|c| c.body.grid.count);
+                ends[e] = new.map_or(0, |c| c.body.id);
+            }
+            let bodies = self.bodies_of(&ends, h.stump);
+            let moved = ends != h.ends;
+            let bent = bodies.map(|b| {
+                let t = b.map(|b| self.phys.bodies[b].position().rotation);
+                (h.rest.inverse() * (t[0].inverse() * t[1])).angle_between(Quat::IDENTITY)
+            });
+            if bent.is_none_or(|b| b > h.give) || h.age > HOLDS {
+                let h = self.hinges.swap_remove(k);
+                if !moved {
+                    self.phys.remove_impulse_joint(h.joint);
+                }
+                if let Some(b) = h.stump {
+                    self.phys.remove_body(b);
+                }
+                if bent.is_some() {
+                    self.rip(&h, out);
+                }
+            } else if moved {
+                self.hinges[k].ends = ends;
+                self.fasten(k);
+            } else {
+                let at = self.phys.impulse_joints.get(h.joint).map(|j| j.data.local_anchor1());
+                if let (Some(at), Some(b)) = (at, bodies) {
+                    self.hinges[k].at = self.phys.bodies[b[0]].position().transform_point(at);
+                }
+            }
+        }
+    }
+    /// L'ultima fibra, o l'ultimo spigolo di muro, che cede.
+    fn rip(&mut self, h: &Hinge, out: &mut Out) {
+        let Some(k) = self.chunk(h.ends[h.top]) else { return };
+        let m = self.chunks[k].main;
+        if h.stump.is_some() {
+            out.ev.push(Ev::Sound(Snd::Wood, h.at, 0.8));
+            let cells = (0..26).map(|_| (h.at + Vec3::new(self.rng.s(), self.rng.s(), self.rng.s()) * 0.2, m)).collect();
+            out.ev.push(Ev::Voxels { cells, size: 0.07, dir: Vec3::Y, force: 3.0 });
+        } else {
+            // sotto di lui il resto corre più della gravità (`TOPPLE`): lasciato solo, sembrerebbe appeso in aria
+            self.phys.bodies[self.chunks[k].rb].set_gravity_scale(1.4, true);
+            out.ev.push(Ev::Fell { at: h.at, m, bulk: 0.35 });
+            out.ev.push(Ev::Sound(Snd::Fall(m), h.at, 0.5));
+        }
+    }
+    /// Quanto un pezzo pesa sulla cerniera che ha sotto, con tutto ciò che a sua volta porta.
+    fn bears(&self, id: u32) -> Vec3 {
+        let Some(k) = self.chunk(id) else { return Vec3::ZERO };
+        let c = &self.chunks[k];
+        let own = c.load * self.phys.bodies[c.rb].mass();
+        own + self.hinges.iter().filter(|h| h.stump.is_none() && h.ends[1 - h.top] == id).map(|h| self.bears(h.ends[h.top])).sum::<Vec3>()
     }
 
     /// Ciò che cade non è un blocco d'acciaio: il muro non regge la trazione. Pesi, rotazione e appoggi di ogni pezzo grosso
@@ -749,13 +899,22 @@ impl World {
             }
             let turn = c.body.pose.rotation.inverse();
             // gli appoggi si dividono la spinta che tiene su il pezzo; in volo libero non c'è, e non si piega niente
-            let touches = self.touches(c, &h);
-            let all: f32 = touches.iter().map(|t| t.push).sum();
-            let part = |t: &Touch| Load {
-                at: c.body.pose.inverse_transform_point(t.at),
-                push: turn * c.load * b.mass() * (t.push / all),
-            };
-            let loads: Vec<Load> = if all > 0.0 { touches.iter().map(part).collect() } else { vec![] };
+            let mut hold = c.load * b.mass();
+            let mut loads = vec![];
+            let mut on = |at: Vec3, push: Vec3| loads.push(Load { at: c.body.pose.inverse_transform_point(at), push: turn * push });
+            // ciò che porta per una cerniera, e la cerniera che porta lui
+            for h in self.hinges.iter().filter(|h| h.stump.is_none() && h.ends[1 - h.top] == c.body.id) {
+                let over = self.bears(h.ends[h.top]);
+                on(h.at, -over);
+                hold += over;
+            }
+            if let Some(h) = self.hinges.iter().find(|h| h.ends[h.top] == c.body.id) {
+                on(h.at, hold);
+            } else {
+                let touches = self.touches(c, &h);
+                let all: f32 = touches.iter().map(|t| t.push).sum();
+                touches.iter().filter(|_| all > 0.0).for_each(|t| on(t.at, hold * (t.push / all)));
+            }
             let Some(k) = bend(&c.body.grid, &loads, turn * b.angvel()) else { continue };
             if k.over > 1.0 && worst.as_ref().is_none_or(|w| k.over > w.1.over) {
                 worst = Some((c.body.id, k));
@@ -775,18 +934,21 @@ impl World {
     fn part(&mut self, id: u32, crack: Crack, out: &mut Out) {
         let k = self.chunk(id).unwrap();
         let c = &self.chunks[k];
-        let (pose, splits, main) = (c.body.pose, c.splits, c.main);
+        let (pose, splits, main, load) = (c.body.pose, c.splits, c.main, c.load);
         let b = &self.phys.bodies[c.rb];
         let (com, vel, spin) = (b.center_of_mass(), b.linvel(), b.angvel());
         let mut grid = c.body.grid.clone();
         let room = self.room();
         let side = (crack.wide * 0.28).clamp(0.4, 1.4);
+        // nel muro spesso corre di sbieco, come le crepe vere
+        let across = crack.along.cross(crack.open);
+        let slant = across * if crack.wide > 3.0 { self.rng.s() * 0.5 } else { 0.0 };
         let (mut open, mut ends) = (vec![], [vec![], vec![]]);
         for i in grid.solid() {
             let p = grid.center(grid.cell_of(i)) - crack.mid;
             // la crepa segue i blocchi del muro, non un piano
             let block = voronoi((p + crack.mid + grid.home) / side, 97);
-            let edge = (hash3(block, 98) - 0.5) * 1.7 * side;
+            let edge = (hash3(block, 98) - 0.5) * 1.7 * side + p.dot(slant);
             let ahead = (p.dot(crack.open) / crack.reach * 0.5 + 0.5).clamp(0.0, 1.0);
             let x = p.dot(crack.along);
             if (x - edge).abs() < 1.2 * side * ahead * ahead {
@@ -815,16 +977,21 @@ impl World {
             let small = (cells.len() as f32 * grid.size.powi(3)) < HOUSE;
             w.shard(&mut grid, &cells, pose, (v, spin + kick + any * 1.2 * loose), splits + small as u8, out);
             // appena nati si toccano ancora: non è un urto
-            w.chunks[first..].iter_mut().for_each(|c| c.numb = 0.25);
+            w.chunks[first..].iter_mut().for_each(|c| (c.numb, c.load) = (0.25, load));
+            w.chunks[first..].iter().max_by_key(|c| c.body.grid.count).map(|c| (c.body.id, c.body.grid.count, mid.y))
         };
         for bit in bits {
             go(self, bit, Vec3::ZERO, 1.0);
         }
         // ciò che la crepa teneva insieme si allenta: la parte alta resta indietro, il piede corre avanti
-        for (parts, kick) in halves.into_iter().zip(crack.kick) {
-            for part in parts {
-                go(self, part, pose.rotation * kick, 0.0);
-            }
+        let stubs = [0, 1].map(|k| {
+            let new: Vec<_> = halves[k].iter().filter_map(|p| go(self, p.clone(), pose.rotation * crack.kick[k], 0.0)).collect();
+            new.into_iter().max_by_key(|c| c.1)
+        });
+        // il lato opposto alla crepa tiene ancora un momento: prima si piegano, poi si staccano
+        if let [Some(a), Some(b)] = stubs {
+            let at = pose.transform_point(crack.mid - crack.open * crack.back);
+            self.hinge([a.0, b.0], None, (b.2 > a.2) as usize, at, pose.rotation * across.normalize_or(Vec3::X), FOLD);
         }
     }
 
@@ -1152,7 +1319,8 @@ impl World {
         let parts = grid.shatter(&all, (0.6 * long).min(LUMP), |p| if spots.iter().any(|s| s.distance(p) < 0.4 * long) { 0.35 * room } else { 0.05 });
         self.remove_chunk(k);
         let at = touches[0].at;
-        if long > LUMP {
+        // un pezzo pesante che batte alza polvere per tutta la sua lunghezza
+        if long > LUMP || grid.count as f32 * grid.size.powi(3) > HOUSE * 0.6 && speed > 4.0 {
             out.ev.extend(slam(&grid, pose, com, at.y, main));
         } else {
             out.ev.push(Ev::Fell { at, m: main, bulk: (0.25 + 0.06 * speed).min(0.8) });
@@ -1187,9 +1355,23 @@ impl World {
         };
         let slim = span(|p| p.y) > SLIM * span(|p| p.x).max(span(|p| p.z));
         let ang = turn * if slim { 0.45 } else { 0.30 } + sway;
+        // il piede di una torre non regge il peso di tutto il resto: si sbriciola, e lei ci si siede sopra
+        let (squat, cells): (Vec<usize>, Vec<usize>) = if slim {
+            let tall = span(|p| p.y);
+            cells.into_iter().partition(|&i| pose.transform_point(grid.center(grid.cell_of(i))).y < low + SQUAT * tall)
+        } else {
+            (vec![], cells)
+        };
+        for cells in grid.shatter(&squat, 1.5, |_| 0.3) {
+            let at = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+            let away = (at - mid).with_y(0.0).normalize_or_zero() * (1.0 + 2.0 * self.rng.f());
+            let roll = turn * self.rng.f();
+            self.shard(&mut grid, &cells, pose, (away, roll), 1, out);
+        }
         for cells in if slim { vec![cells] } else { grid.shatter(&cells, WALL, |_| 0.2) } {
             let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
-            self.shard(&mut grid, &cells, pose, (ang.cross(mid - foot), ang), 0, out);
+            let down = Vec3::Y * if slim { -1.5 } else { 0.0 };
+            self.shard(&mut grid, &cells, pose, (ang.cross(mid - foot) + down, ang), 0, out);
         }
         self.props[w].body.grid = grid;
     }
@@ -1232,9 +1414,26 @@ impl World {
         let foot = low.map_or(pose.translation, |&i| pose.transform_point(g.center(g.cell_of(i))));
         let mid = cells.iter().map(|&i| pose.transform_point(g.center(g.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
         let ang = Vec3::Y.cross(lean) * 0.4;
+        // sul ceppo tiene ancora la fibra dal lato verso cui cade
+        let way = lean.with_y(0.0).normalize_or(Vec3::X);
+        let near = |i: &&usize| pose.transform_point(g.center(g.cell_of(**i))).y < foot.y + 0.3;
+        let ring = || cells.iter().filter(near).map(|&i| pose.transform_point(g.center(g.cell_of(i))));
+        let root = ring().sum::<Vec3>() / ring().count().max(1) as f32;
+        let rim = ring().map(|p| (p - root).dot(way)).fold(0.0, f32::max);
+        let edge = (root + way * rim * 0.8).with_y(foot.y);
+        let held: std::collections::HashSet<usize> = cells.iter().copied().collect();
+        let stump = g.solid().any(|i| {
+            !held.contains(&i) && matter::firm(g.cells[i]) && pose.transform_point(g.center(g.cell_of(i))).distance(edge) < 0.5
+        });
+        let first = self.ids;
         let mut grid = std::mem::replace(&mut self.props[w].body.grid, Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0));
         self.shard(&mut grid, &cells, pose, (ang.cross(mid - foot), ang), 0, out);
         self.props[w].body.grid = grid;
+        let trunk = self.chunks.iter().filter(|c| c.body.id > first).max_by_key(|c| c.body.grid.count);
+        if let Some(id) = trunk.filter(|c| stump && self.phys.bodies[c.rb].mass() > LOG).map(|c| c.body.id) {
+            let post = self.phys.insert_body(RigidBodyBuilder::fixed().translation(edge).build());
+            self.hinge([0, id], Some(post), 1, edge, Vec3::Y.cross(way), FIBRE);
+        }
     }
 
     /// Un gruppo di cubetti diventa un pezzo a sé: solido, ciuffo che plana, o briciole.

@@ -165,9 +165,10 @@ impl World {
             let wood = c.iter().any(|&i| super::matter::of(g.cells[i]).kind == super::Break::Splinter);
             wood && (hi - lo) as f32 * size > 2.0 && c.len() < 60_000
         };
-        // un tronco non scivola via: si ribalta attorno al piede, dalla parte in cui l'ultimo colpo lo spingeva
+        // un tronco non scivola via: si ribalta attorno al piede, un po' da dove pende e soprattutto da dove l'ultimo colpo lo
+        // spingeva: chi lo taglia sceglie dove farlo cadere
         let (trunks, falls): (Vec<_>, Vec<_>) = v.falls.into_iter().partition(tall);
-        let lean = if v.lean == Vec3::ZERO { self.props[w].blow } else { v.lean };
+        let lean = (v.lean.with_y(0.0).normalize_or_zero() * 0.6 + self.props[w].blow).normalize_or_zero();
         for cells in trunks {
             let side = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.2;
             out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));

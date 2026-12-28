@@ -663,6 +663,8 @@ pub struct World {
     queue: std::collections::VecDeque<Group>,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
+    /// Ciò che si è rotto ma non ancora staccato.
+    hinges: Vec<crash::Hinge>,
     /// Conti sulla stabilità in corso.
     sums: Vec<stand::Sum>,
     pub rng: Rng,
@@ -799,6 +801,7 @@ impl World {
             queue: Default::default(),
             chunks: vec![],
             links: vec![],
+            hinges: vec![],
             sums: vec![],
             rng: Rng::new(7),
             time: 0.0,
@@ -1408,6 +1411,7 @@ impl World {
         self.hasten();
         self.snap(out);
         self.sag(out);
+        self.mend(out);
     }
 
     /// Un gruppo di cubetti diventa pezzo fisico, o polvere se è troppo piccolo.

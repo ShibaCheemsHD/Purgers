@@ -4703,6 +4703,49 @@ fn fell(w: &mut World, i: usize, foot: Vec3, dir: Vec3) {
     panic!("l'albero non cade");
 }
 
+/// Tagliato fine, un albero resta attaccato al ceppo e ci gira sopra: il piede non scivola via finché la fibra non si strappa
+/// a metà caduta.
+#[test]
+fn albero_gira_sul_ceppo() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = (0..6).map(|k| flora::Kind::Beech.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+    let i = w.add(Vec3::ZERO, 0.0, g);
+    let mut shots = 0;
+    while w.chunks.iter().all(|c| c.body.grid.count < 800) && shots < 200 {
+        let mut out = Out::default();
+        let x = [0.0, -0.16, 0.16, -0.32, 0.32][shots % 5];
+        let (far, ..) = w.raycast(vec3(x, 0.7, 5.0), Vec3::NEG_Z, 6.0);
+        w.hit_prop(i, vec3(x, 0.7, 5.0 - far), Vec3::NEG_Z, &SLUG, &mut out);
+        w.absorb(&mut out);
+        run(&mut w, 0.05);
+        shots += 1;
+    }
+    println!("caduto con {shots} colpi, cerniere {}", w.hinges.len());
+    assert_eq!(w.hinges.len(), 1, "scivola via dal ceppo");
+    let foot = |w: &World| {
+        let c = w.chunks.iter().max_by_key(|c| c.body.grid.count).unwrap();
+        let g = &c.body.grid;
+        let wood = g.solid().filter(|&i| matter::firm(g.cells[i])).map(|i| g.center(g.cell_of(i)));
+        let low = wood.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        (c.body.pose.transform_point(low), (c.body.pose.rotation * Vec3::Y).y.acos())
+    };
+    let from = foot(&w).0;
+    let (mut slip, mut tilt) = (0.0f32, 0.0);
+    for t in 0..400 {
+        w.step(&[idle()]);
+        let (at, lean) = foot(&w);
+        if t % 12 == 0 {
+            println!("  {t}: piegato {lean:.2}, piede a {:.2}, cerniere {}", at.distance(from), w.hinges.len());
+        }
+        if w.hinges.is_empty() {
+            break;
+        }
+        (slip, tilt) = (slip.max(at.distance(from)), lean);
+    }
+    assert!(tilt > 0.7 && slip < 1.2, "si stacca a {tilt:.2}, scivola di {slip:.2}");
+}
+
 /// La sagoma fisica sta dove si vede la struttura, anche quando la forma non parte dallo zero.
 #[test]
 fn sagoma_fisica_dove_si_vede() {
@@ -5360,7 +5403,7 @@ fn una_ciminiera_si_spezza_verso_un_terzo() {
             let load = 1800.0 * 9.81 * tall;
             let bent = load * lean.sin() * tall / wide * 1.5 * x * (1.0 - x).powi(2);
             let press = load * (1.0 - x) * (lean.cos() - 1.5 * (1.0 - lean.cos()));
-            (bent - press) / (1.6e6 * 0.08)
+            (bent - press) / (1.6e6 * crash::JOINT)
         };
         (10..90).map(|k| at(k as f32 / 100.0)).fold(f32::MIN, f32::max)
     };
@@ -5470,7 +5513,9 @@ fn crolli_da_guardare() {
                 let says: Vec<String> = size.iter().map(|(n, v)| format!("{n} ({:.0}%)", 100.0 * v / all)).collect();
                 println!("  {name} {:.1} s: {}", t as f32 / 60.0, says.join("  "));
             }
-            if t % 12 == 11 {
+            // `PASSO=5`: un'immagine ogni tanti passi, per guardare da vicino il primo secondo
+            let each = std::env::var("PASSO").map_or(12, |p| p.parse().unwrap());
+            if t % each == each - 1 {
                 s.shot(&w);
             }
         }
