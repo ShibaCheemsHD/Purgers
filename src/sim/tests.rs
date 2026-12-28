@@ -4969,7 +4969,7 @@ mod scala {
             let q = vec3((i % 30) as f32 - 15.0, 0.0, (i / 30) as f32 - 15.0) * 0.4;
             // un posto dove sta in piedi, non la punta di un palo
             let near = [Vec3::ZERO, Vec3::X * 0.3, Vec3::NEG_X * 0.3, Vec3::Z * 0.3, Vec3::NEG_Z * 0.3];
-            let high = near.map(|d| w.props[0].floor(q + d, 0.1, -9.0, 60.0).unwrap_or(0.0));
+            let high = near.map(|d| w.props[0].floor(q + d, 0.15, -9.0, 60.0).unwrap_or(0.0));
             let y = high.iter().copied().fold(f32::MAX, f32::min);
             if y > top.y + 0.2 {
                 top = q.with_y(y);
