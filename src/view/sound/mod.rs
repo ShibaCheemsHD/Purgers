@@ -288,6 +288,15 @@ pub fn play(
                 let near = look.cam.translation + d.normalize_or(Vec3::Y) * (far * 0.05).min(9.0);
                 all.push(at(Cue::Thunder, near, 1.25 - 0.6 * (far / 210.0).min(1.0)).speed(1.05 - 0.25 * (far / 210.0).min(1.0)).wait(far / 340.0));
             }
+            Ev::Pet(p) => all.push(at(Cue::Fur, *p, 0.9)),
+            Ev::Bleat(p, b) => {
+                use crate::sim::fauna::Breed;
+                all.push(match b {
+                    Breed::Sheep => at(Cue::Bleat, *p, 0.8),
+                    Breed::Goat => at(Cue::Bleat, *p, 0.75).speed(1.28),
+                    Breed::Deer => at(Cue::Snort, *p, 0.8),
+                })
+            }
             Ev::Flock(p) => all.push(at(Cue::Flock, *p + Vec3::Y * 4.0, 1.0)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {

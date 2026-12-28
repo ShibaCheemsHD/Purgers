@@ -1,12 +1,13 @@
 //! Corvi e bestie: i segnali da leggere. I corvi si alzano dove passa qualcuno e davanti a un'orda in arrivo, e girano
 //! sopra le pattuglie che non si vedono ancora; pecore, capre e cervi scappano dalla parte opposta al pericolo.
+//! Di chi gioca non hanno paura: è un angelo. Gli si avvicinano, si fanno accarezzare, e poi gli vanno dietro.
 //!
 //! Sono poche cose e molto semplici: niente fisica, niente strade. Chi è lontano da chi gioca resta fermo.
 use super::gloom::{depth, hold};
 use super::scape::Biome;
 use super::shift::Zone;
 use super::voxel::hash3;
-use super::{DT, Ev, Out, World};
+use super::{DT, Ev, Input, Out, World};
 use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 
@@ -19,6 +20,10 @@ const HERDS: usize = 13;
 pub const LIVELY: f32 = 210.0;
 /// Quanto corre il fronte di paura davanti a un'orda: molto più dell'orda, se no non avviserebbe.
 const FRONT: f32 = 30.0;
+/// Da quanto lontano si può accarezzare una bestia, quanto dura, e per quanto poi segue chi l'ha accarezzata.
+const PETTING: f32 = 2.6;
+pub const STROKES: f32 = 3.4;
+const FOND: f32 = 60.0;
 
 pub struct Flock {
     /// Il centro mentre vola; il posto dove è posato quando sta a terra.
@@ -103,6 +108,22 @@ impl Breed {
             Breed::Deer => 11.0,
         }
     }
+    /// Che cosa si legge quando se ne ha una davanti.
+    pub fn stroke(self) -> &'static str {
+        match self {
+            Breed::Sheep => "Accarezza la pecora",
+            Breed::Goat => "Accarezza la capra",
+            Breed::Deer => "Accarezza il cervo",
+        }
+    }
+    /// A che distanza si mette da chi la accarezza, perché la testa gli arrivi sotto la mano.
+    fn stand(self) -> f32 {
+        match self {
+            Breed::Sheep => 1.52,
+            Breed::Goat => 1.46,
+            Breed::Deer => 2.24,
+        }
+    }
     pub fn tall(self) -> f32 {
         match self {
             Breed::Sheep => 0.72,
@@ -123,6 +144,21 @@ pub struct Beast {
     pub herd: usize,
     /// Da che parte gira attorno a un ostacolo.
     side: f32,
+    /// Secondi per cui va dietro a chi l'ha accarezzata; quanto si gode la carezza, 0..1.
+    pub fond: f32,
+    pub glad: f32,
+    /// Guarda chi gioca.
+    pub gaze: bool,
+}
+/// Una carezza in corso.
+#[derive(Clone, Copy)]
+pub struct Pet {
+    pub beast: usize,
+    /// Da quanto è cominciata, e da quanto la mano è sul pelo.
+    age: f32,
+    pub on: f32,
+    /// Dove guardava chi accarezza: la bestia gli viene davanti.
+    yaw: f32,
 }
 pub struct Herd {
     pub at: Vec2,
@@ -144,6 +180,7 @@ pub struct Fauna {
     /// Corvi abbattuti che cadono: dove, con che velocità.
     pub drops: Vec<(Vec3, Vec3)>,
     pub breed: Option<Breed>,
+    pub pet: Option<Pet>,
     wave: Option<Wave>,
 }
 
@@ -181,12 +218,14 @@ impl World {
         use super::meadow::Crop;
         for k in 0..9000 {
             let p = any(k + 9000);
+            // lontano dai posti dove stanno i demoni, se no non hanno mai pace: solo se non c'è spazio ci si avvicina
+            let lone = if k < 6500 { 44.0 } else { 14.0 };
             // al pascolo, non in mezzo al grano o ai filari
             let open = |q: Vec2| matches!(Crop::of(self.meadow.at(vec3(q.x, 0.0, q.y))), Crop::None | Crop::Grass | Crop::Greens | Crop::Stubble | Crop::Olives | Crop::Fern);
             if !(0..6).all(|i| open(p + Vec2::from_angle(i as f32 * 1.05) * 7.0)) {
                 continue;
             }
-            let far = f.herds.iter().all(|o| o.at.distance(p) > 130.0) && zone.yards.iter().all(|y| y.0.distance(p) > y.2.room() + 14.0);
+            let far = f.herds.iter().all(|o| o.at.distance(p) > 130.0) && zone.yards.iter().all(|y| y.0.distance(p) > y.2.room() + lone);
             // il primo sta vicino a dove si atterra: si impara presto che scappano
             let near = f.herds.is_empty() && !(45.0..120.0).contains(&p.distance(zone.land));
             if !far || near || p.distance(zone.land) < 40.0 || !free(self, p, 2.0) {
@@ -198,7 +237,7 @@ impl World {
                 let q3 = self.soil.on(vec3(q.x, 0.0, q.y));
                 if self.props.touched(q3 + Vec3::Y, 0.5).is_empty() {
                     let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-                    f.beasts.push(Beast { at: q3, prev: q3, yaw: h(k, 20 + i) * TAU, speed: 0.0, gait: h(k, 40 + i) * 9.0, down: None, herd, side });
+                    f.beasts.push(Beast { at: q3, prev: q3, yaw: h(k, 20 + i) * TAU, speed: 0.0, gait: h(k, 40 + i) * 9.0, down: None, herd, side, fond: 0.0, glad: 0.0, gaze: false });
                 }
             }
             f.herds.push(Herd { at: p, fear: 0.0, flee: Vec2::X });
@@ -229,6 +268,66 @@ impl World {
             }
         }
         f.wave = Some(Wave { from: a, to: b, run: 0.0 });
+    }
+
+    /// La bestia che chi gioca può accarezzare adesso: tranquilla, vicina e davanti.
+    pub fn near_beast(&self, i: usize) -> Option<usize> {
+        let p = &self.players[i];
+        let busy = p.hp <= 0.0 || !p.grounded || p.drop || p.limp.is_some() || p.fly.is_some() || p.leap.is_some() || p.halo.open.is_some();
+        if busy || self.fauna.pet.is_some() {
+            return None;
+        }
+        let ahead = vec2(-p.yaw.sin(), -p.yaw.cos());
+        let f = &self.fauna;
+        let fits = |b: &Beast| {
+            let d = flat(b.at - p.pos);
+            b.down.is_none() && f.herds[b.herd].fear <= 0.0 && d.length() < PETTING && d.normalize_or(ahead).dot(ahead) > 0.45 && (b.at.y - p.pos.y).abs() < 1.0
+        };
+        let far = |k: usize| f.beasts[k].at.distance_squared(p.pos);
+        (0..f.beasts.len()).filter(|k| fits(&f.beasts[*k])).min_by(|a, b| far(*a).total_cmp(&far(*b)))
+    }
+    pub(super) fn stroke(&mut self, i: usize, beast: usize) {
+        self.fauna.pet = Some(Pet { beast, age: 0.0, on: 0.0, yaw: self.players[i].yaw });
+    }
+    /// La carezza va avanti finché chi gioca resta lì tranquillo.
+    pub(super) fn run_pet(&mut self, inp: &Input, out: &mut Out) {
+        let Some(mut pet) = self.fauna.pet else { return };
+        let p = &self.players[0];
+        let b = &self.fauna.beasts[pet.beast];
+        let calm = b.down.is_none() && self.fauna.herds[b.herd].fear <= 0.0;
+        let stays = p.hp > 0.0 && p.grounded && p.limp.is_none() && p.fly.is_none() && p.halo.open.is_none() && p.since_hurt > 0.3;
+        // chi arriva camminando ha mezzo secondo per lasciare i tasti
+        let still = !(inp.fire || inp.aim || inp.heavy || inp.jump || inp.dash) && (inp.mv == Vec2::ZERO || pet.age < 0.5);
+        let turned = super::wrap(p.yaw - pet.yaw).abs() < 0.9;
+        pet.age += DT;
+        if !calm || !stays || !still || !turned || pet.on > STROKES {
+            self.fauna.pet = None;
+            return;
+        }
+        let breed = self.fauna.breed.unwrap_or(Breed::Sheep);
+        let ahead = vec3(-pet.yaw.sin(), 0.0, -pet.yaw.cos());
+        // un poco a sinistra: è la mano libera
+        let spot = p.pos + ahead * breed.stand() + ahead.cross(Vec3::Y) * -0.22;
+        let to = (spot - b.at).with_y(0.0);
+        let face = super::wrap(pet.yaw + std::f32::consts::PI - b.yaw);
+        let there = to.length() < 0.12 && face.abs() < 0.25 || pet.age > 2.2;
+        let b = &mut self.fauna.beasts[pet.beast];
+        b.speed = (to.length() * 3.0).min(1.3);
+        b.at = self.soil.on(b.at + to.normalize_or_zero() * b.speed * DT);
+        b.gait += b.speed.max(face.abs() * 0.5) * DT;
+        b.yaw = super::wrap(b.yaw + face.clamp(-3.2 * DT, 3.2 * DT));
+        if there {
+            if pet.on == 0.0 {
+                b.fond = FOND;
+                out.ev.push(Ev::Pet(b.at + Vec3::Y * breed.tall()));
+            }
+            // un verso contento a metà
+            if pet.on < 1.3 && pet.on + DT >= 1.3 {
+                out.ev.push(Ev::Bleat(b.at + Vec3::Y * breed.tall(), breed));
+            }
+            pet.on += DT;
+        }
+        self.fauna.pet = Some(pet);
     }
 
     pub(super) fn run_fauna(&mut self, out: &mut Out) {
@@ -315,7 +414,8 @@ impl World {
                     from = Some(n.0);
                 } else if (self.tick as usize + k * 7) % 12 == 0 {
                     let ground = self.soil.on(vec3(c.x, 0.0, c.y));
-                    from = if away < 15.0 { Some(me2) } else { None };
+                    // chi gioca li alza solo se ci passa in mezzo
+                    from = if away < 3.0 { Some(me2) } else { None };
                     from = from.or_else(|| bands.iter().copied().find(|b| b.distance(c) < 32.0));
                     from = from.or_else(|| if away < 140.0 { near_foe(self, ground, 26.0) } else { None });
                 }
@@ -395,9 +495,10 @@ impl World {
                 from = Some(n.0);
             } else if (self.tick as usize + k * 5) % 10 == 0 {
                 let ground = self.soil.on(vec3(h.at.x, 0.0, h.at.y));
-                from = Some(me2).filter(|m| m.distance(h.at) < 21.0);
-                from = from.or_else(|| bands.iter().copied().find(|b| b.distance(h.at) < 34.0));
+                from = bands.iter().copied().find(|b| b.distance(h.at) < 34.0);
                 from = from.or_else(|| near_foe(self, ground, 25.0));
+                // anche chi si è allontanata per seguire qualcuno dà l'allarme al branco
+                from = from.or_else(|| f.beasts.iter().filter(|b| b.herd == k && b.fond > 0.0 && b.down.is_none()).find_map(|b| near_foe(self, b.at, 18.0)));
             }
             if let Some(n) = from {
                 h.flee = (h.at - n).normalize_or(Vec2::X);
@@ -410,6 +511,16 @@ impl World {
             h.fear -= DT;
         }
         let breed = f.breed.unwrap_or(Breed::Sheep);
+        let petted = f.pet.map(|p| p.beast);
+        // ogni tanto una si fa sentire
+        if self.tick % 60 == 0 && !f.beasts.is_empty() {
+            let r = |n| hash3(IVec3::new(self.tick as i32, n, 6), 21);
+            let near: Vec<&Beast> = f.beasts.iter().filter(|b| b.down.is_none() && b.at.distance(me) < 45.0).collect();
+            if !near.is_empty() && r(1) < 0.13 {
+                let b = near[(r(2) * near.len() as f32) as usize % near.len()];
+                out.ev.push(Ev::Bleat(b.at + Vec3::Y * breed.tall(), breed));
+            }
+        }
         for (k, b) in f.beasts.iter_mut().enumerate() {
             b.prev = b.at;
             let far = b.at.distance(me);
@@ -434,11 +545,27 @@ impl World {
                 continue;
             }
             let h = &f.herds[b.herd];
+            let held = petted == Some(k);
+            b.glad += ((held && f.pet.is_some_and(|p| p.on > 0.0)) as u8 as f32 - b.glad) * 4.0 * DT;
+            b.fond = if h.fear > 0.0 { b.fond } else { (b.fond - DT).max(0.0) };
+            b.gaze = held;
+            if held {
+                continue;
+            }
             let own = hash3(IVec3::new(k as i32, 4, 4), 5);
             let (want, dir) = if h.fear > 0.0 {
                 // ognuna un po' per conto suo, ma senza sparpagliarsi
                 let back = (h.at - flat(b.at)) * 0.05;
                 (breed.run() * (0.85 + 0.3 * own), (Vec2::from_angle((own - 0.5) * 0.7).rotate(h.flee) + back).normalize_or(h.flee))
+            } else if let Some(stop) = (b.fond > 0.0).then_some(2.6 + 1.4 * own).or((own > 0.55 && far < 15.0).then_some(1.9 + 1.2 * own)) {
+                // va dietro a chi l'ha accarezzata; le più curiose vengono comunque a vedere chi è
+                b.gaze = true;
+                let to = me2 - flat(b.at);
+                let late = to.length() - stop;
+                // riparte solo quando è rimasta indietro, se no trema sul posto
+                let go = late > if b.speed > 0.1 { 0.1 } else { 0.9 };
+                let top = if b.fond > 0.0 { breed.run() * 0.85 } else { 1.0 };
+                (if go { (0.5 + late * 0.55).min(top) } else { 0.0 }, to.normalize_or(Vec2::X))
             } else {
                 // bruca: qualche passo ogni tanto
                 let slot = (self.time / 7.0 + own * 5.0).floor();
@@ -448,10 +575,16 @@ impl World {
                 (if r(2) < 0.3 { 0.55 } else { 0.0 }, d)
             };
             b.speed += (want - b.speed).clamp(-9.0 * DT, 14.0 * DT);
+            let mut to = (-dir.x).atan2(-dir.y);
             if b.speed < 0.02 {
+                // da ferma si volta verso chi guarda
+                let off = super::wrap(to - b.yaw);
+                if b.gaze && off.abs() > 0.5 {
+                    b.yaw = super::wrap(b.yaw + off.signum() * 1.6 * DT);
+                    b.gait += 0.35 * DT;
+                }
                 continue;
             }
-            let mut to = (-dir.x).atan2(-dir.y);
             // guarda avanti: se c'è qualcosa gira dalla sua parte
             let ahead = vec3(-b.yaw.sin(), 0.0, -b.yaw.cos());
             let blocked = |w: &World, d: f32| {
@@ -526,6 +659,61 @@ mod tests {
             println!("SEGNALI {biome:?}: {birds} stormi, {beasts} bestie, si alzano {:?}, {:.3} ms a passo", ups.iter().map(|u| (u.0 / 60, u.1.distance(me) as i32)).collect::<Vec<_>>(), cost / 540.0);
             assert!(ups.len() >= 3, "{biome:?}: si alzano solo {}", ups.len());
             assert!(w.fauna.beasts.iter().all(|b| b.at.is_finite()) && w.fauna.flocks.iter().all(|o| o.at.is_finite()));
+        }
+    }
+    /// Di chi gioca le bestie non hanno paura; se ne accarezza una, gli va dietro; allo sparo scappano tutte.
+    #[test]
+    fn le_bestie_si_fanno_accarezzare() {
+        // una mappa sola, che è lenta: le altre con BIOMA=Town, BIOMA=Wood
+        let which = std::env::var("BIOMA").unwrap_or("Fields".into());
+        for biome in Biome::ALL.into_iter().filter(|b| which == format!("{b:?}")) {
+            let mut w = World::shift(Zone::of(3, biome), 1, &AtomicBool::new(false)).unwrap();
+            w.populate(&Zone::of(3, biome));
+            for _ in 0..500 {
+                w.step(&[Input::default()]);
+            }
+            let clear = |w: &mut World| (w.pack, w.fleas, w.hoard) = (vec![], vec![], vec![]);
+            clear(&mut w);
+            println!("CAREZZA {biome:?}: {} branchi, {} a più di 40 m dai posti", w.fauna.herds.len(), w.fauna.herds.iter().filter(|h| Zone::of(3, biome).yards.iter().all(|y| y.0.distance(h.at) > y.2.room() + 40.0)).count());
+            // la bestia più lontana dai nidi, chi gioca ci arriva davanti
+            let far = |w: &World, k: usize| w.nests.iter().map(|n| n.at.distance(w.fauna.beasts[k].at)).fold(f32::MAX, f32::min);
+            let k = (0..w.fauna.beasts.len()).max_by(|a, b| far(&w, *a).total_cmp(&far(&w, *b))).unwrap();
+            let herd = w.fauna.beasts[k].herd;
+            let at = w.fauna.beasts[k].at;
+            let mut inp = Input { yaw: -std::f32::consts::FRAC_PI_2, ..Input::default() };
+            let q = w.soil.on(at - Vec3::X * 1.9);
+            let p = &mut w.players[0];
+            (p.pos, p.prev, p.vel, p.drop, p.yaw) = (q, q, Vec3::ZERO, false, inp.yaw);
+            for _ in 0..30 {
+                clear(&mut w);
+                w.step(&[inp]);
+            }
+            assert_eq!(w.fauna.herds[herd].fear.max(0.0), 0.0, "{biome:?}: ha paura dell'angelo");
+            let k = w.near_beast(0).unwrap_or_else(|| panic!("{biome:?}: nessuna da accarezzare"));
+            w.step(&[Input { hand: true, ..inp }]);
+            let mut on = 0.0f32;
+            for _ in 0..60 * 7 {
+                clear(&mut w);
+                w.step(&[inp]);
+                on = w.fauna.pet.map_or(on, |p| p.on);
+            }
+            assert!(on > STROKES - 0.1 && w.fauna.pet.is_none(), "{biome:?}: la carezza dura {on}");
+            assert!(w.fauna.beasts[k].fond > 50.0);
+            // si allontana: gli va dietro
+            inp.mv = vec2(0.0, -1.0);
+            for _ in 0..60 * 5 {
+                clear(&mut w);
+                w.step(&[inp]);
+            }
+            let gap = w.fauna.beasts[k].at.distance(w.players[0].pos);
+            println!("CAREZZA {biome:?}: dopo {:.1} m gli sta a {gap:.1} m", w.players[0].pos.distance(q));
+            assert!(gap < 7.5, "{biome:?}: rimasta a {gap}");
+            w.dread(w.players[0].pos - Vec3::X * 30.0, w.players[0].pos + Vec3::X * 60.0);
+            for _ in 0..60 * 3 {
+                clear(&mut w);
+                w.step(&[Input::default()]);
+            }
+            assert!(w.fauna.beasts[k].at.distance(w.players[0].pos) > 7.0, "{biome:?}: non scappa più");
         }
     }
 }

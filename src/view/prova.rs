@@ -1539,6 +1539,11 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             let k = nest_or(0);
+            if k >= 4 {
+                // la carezza: 4 di lato, 5 come la vede chi gioca
+                caress(v, l, f, k == 5);
+                return;
+            }
             let put = |v: &mut View, q: Vec3, d: Vec3| {
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
@@ -4184,4 +4189,52 @@ fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
         .unwrap();
     let eye = at((to + dir * 13.0).xz()) + Vec3::Y * 3.2;
     (eye.with_y(eye.y.max(to.y + 1.6)), to + Vec3::Y * 0.5)
+}
+
+/// Una bestia davanti a chi gioca: la accarezza, poi si allontana e lei gli va dietro.
+fn caress(v: &mut View, l: &mut Look, f: u32, own: bool) {
+    let sim = &mut v.sim;
+    if f == 300 {
+        let land = sim.players[0].pos;
+        let far = |b: &crate::sim::fauna::Beast| b.at.distance(land);
+        // quella col posto più libero e più piano attorno
+        let open = |sim: &crate::sim::World, p: Vec3| (0..12).filter(|i| sim.raycast(p + Vec3::Y * 0.9, Quat::from_rotation_y(*i as f32 * 0.52) * Vec3::Z, 9.0).0 > 8.0).count() as f32 - sim.soil.slope(p).length() * 20.0;
+        let k = (0..sim.fauna.beasts.len())
+            .map(|k| (k, open(sim, sim.fauna.beasts[k].at) - far(&sim.fauna.beasts[k]) * 0.004))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0;
+        let at = sim.fauna.beasts[k].at;
+        // il sole di fianco, se no si vede solo la sagoma
+        let d = Vec3::X;
+        sim.fauna.beasts[k].yaw = (d.x).atan2(d.z);
+        let h = sim.fauna.beasts[k].herd;
+        sim.fauna.herds[h].fear = 0.0;
+        let q = sim.soil.on(at - d * 2.0);
+        let p = &mut sim.players[0];
+        (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
+        (l.yaw, l.pitch) = (p.yaw, -0.22);
+        if !own {
+            let mid = sim.soil.on(at - d * 1.0) + Vec3::Y * 1.05;
+            let eye = sim.soil.on(at - d * 0.2 - d.cross(Vec3::Y) * 3.7) + Vec3::Y * 1.85;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(mid, Vec3::Y), 0.85));
+        }
+        println!("CAREZZA {k} a {at}: {:?}", sim.fauna.breed);
+    }
+    // qui niente deve spaventarle
+    sim.hoard.clear();
+    if let Some(s) = &mut sim.shift {
+        s.bands.clear();
+    }
+    sim.fauna.herds.iter_mut().for_each(|h| h.fear = 0.0);
+    (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2, -0.22);
+    l.hand |= f == 318;
+    // finita la carezza se ne va, e lei dietro
+    l.cmd = Input { mv: vec2(0.0, (f > 446) as i32 as f32), yaw: l.yaw, pitch: l.pitch, arm: l.arm, ..default() };
+    if f > 446 {
+        (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2 - 1.9 * ((f - 446) as f32 / 40.0).min(1.0), -0.12);
+    }
+    if f > 318 && f % 30 == 0 {
+        println!("CAREZZA f {f}: {:?}", sim.fauna.pet.map(|p| (p.beast, p.on)));
+    }
 }

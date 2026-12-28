@@ -733,6 +733,17 @@ fn camera(
     let mix = |a: Transform, b: Transform, k: f32| {
         Transform::from_translation(a.translation.lerp(b.translation, k)).with_rotation(a.rotation.slerp(b.rotation, k))
     };
+    // accarezzando si gira dal lato della mano: da dietro il corpo coprirebbe la bestia
+    let petted = view.sim.fauna.pet.map(|p| view.sim.fauna.beasts[p.beast].at);
+    if let Some(b) = petted {
+        let mid = eye.lerp(b + Vec3::Y * 1.1, 0.5) - Vec3::Y * 0.25;
+        let left = Quat::from_rotation_y(look.yaw) * vec3(-1.0, 0.0, 0.18);
+        look.rig.fond.1 = Transform::from_translation(fly::clear(&view.sim, mid, mid + left * 3.1 + Vec3::Y * 0.55)).looking_at(mid, Vec3::Y);
+    }
+    look.rig.fond.0 = (look.rig.fond.0 + if petted.is_some() { dt / 0.9 } else { -dt / 0.6 }).clamp(0.0, 1.0);
+    if look.rig.fond.0 > 0.0 {
+        look.cam = mix(look.cam, look.rig.fond.1, ease(look.rig.fond.0));
+    }
     let menu = scene::vista(time.elapsed_secs());
     if flow.stage == Stage::Menu {
         look.cam = menu;

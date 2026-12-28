@@ -415,6 +415,10 @@ pub struct Shift {
     pub clime: super::clime::Clime,
 }
 impl Shift {
+    /// Qui il tasto per usare le cose chiama il montacarichi.
+    pub fn lift_near(&self, p: Vec3) -> bool {
+        matches!(self.phase, Phase::Work) && self.down.is_none() && vec2(p.x, p.z).distance(self.zone.lift) < REACH
+    }
     /// Chi c'è laggiù ma non ha ancora un corpo: il centro del gruppo, dove va, quanti grossi e quanti piccoli.
     pub fn distant(&self) -> impl Iterator<Item = (Vec2, Option<Vec2>, (usize, usize))> {
         let camps = self.zone.yards.iter().enumerate().filter(|(k, _)| !self.camps[*k]).map(|(k, (at, turn, spot))| {

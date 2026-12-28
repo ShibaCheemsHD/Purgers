@@ -3,7 +3,8 @@
 use super::mesh::Buf;
 use super::real::Work;
 use super::{Cam, Mats, View, style};
-use crate::sim::fauna::{BIRDS, Breed};
+use crate::sim::World;
+use crate::sim::fauna::{BIRDS, Beast, Breed};
 use crate::sim::soil::lump;
 use crate::sim::voxel::{hash3, mat};
 use bevy::camera::visibility::NoFrustumCulling;
@@ -86,11 +87,11 @@ fn forms(b: Breed) -> [Mesh; 3] {
     let done = |f: &dyn Fn(&mut Work)| {
         let mut w = Work::at(0);
         f(&mut w);
-        // il pelo dei cervi è cuoio schiarito
+        // il pelo dei cervi è pelle schiarita, senza arrivare a metà: oltre, prende la trama dell'intonaco
         if b == Breed::Deer {
-            for (c, u) in w.b.col.iter_mut().zip(&mut w.b.uv).filter(|(c, _)| c[0] == super::mesh::id(mat::LEATHER)) {
+            for (c, u) in w.b.col.iter_mut().zip(&mut w.b.uv).filter(|(c, _)| c[0] == super::mesh::id(mat::HIDE)) {
                 c[1] = super::mesh::id(mat::PLASTER);
-                u[0] = 0.42;
+                u[0] = 0.22;
             }
         }
         if b == Breed::Sheep {
@@ -139,14 +140,14 @@ fn forms(b: Breed) -> [Mesh; 3] {
         Breed::Deer => {
             let body = done(&|w| {
                 let p = [(-0.66, 0.02), (-0.60, 0.17), (-0.40, 0.25), (-0.05, 0.235), (0.30, 0.225), (0.56, 0.20), (0.68, 0.11), (0.72, 0.02)];
-                pelt(w, &p.map(|(z, r)| (v(0.0, 1.08 - 0.03 * z, z), r)), 18, mat::LEATHER, 0.012);
+                pelt(w, &p.map(|(z, r)| (v(0.0, 1.08 - 0.03 * z, z), r)), 18, mat::HIDE, 0.012);
                 w.limb(&[(v(0.0, 1.14, 0.66), 0.05), (v(0.0, 1.06, 0.76), 0.035), (v(0.0, 1.0, 0.77), 0.004)], 6, mat::PLASTER_C, 0.0, 0.46);
             });
             let head = done(&|w| {
-                w.limb(&[(v(0.0, -0.14, 0.14), 0.20), (v(0.0, 0.12, -0.08), 0.13), (v(0.0, 0.36, -0.22), 0.095), (v(0.0, 0.50, -0.28), 0.085), (v(0.0, 0.55, -0.30), 0.02)], 12, mat::LEATHER, 0.0, 0.46);
-                w.limb(&[(v(0.0, 0.50, -0.22), 0.085), (v(0.0, 0.47, -0.40), 0.070), (v(0.0, 0.41, -0.56), 0.044), (v(0.0, 0.39, -0.61), 0.01)], 10, mat::LEATHER, 0.0, 0.46);
+                w.limb(&[(v(0.0, -0.14, 0.14), 0.20), (v(0.0, 0.12, -0.08), 0.13), (v(0.0, 0.36, -0.22), 0.095), (v(0.0, 0.50, -0.28), 0.085), (v(0.0, 0.55, -0.30), 0.02)], 12, mat::HIDE, 0.0, 0.46);
+                w.limb(&[(v(0.0, 0.50, -0.22), 0.085), (v(0.0, 0.47, -0.40), 0.070), (v(0.0, 0.41, -0.56), 0.044), (v(0.0, 0.39, -0.61), 0.01)], 10, mat::HIDE, 0.0, 0.46);
                 for s in [-1.0f32, 1.0] {
-                    w.leaf(v(s * 0.06, 0.55, -0.24), v(s, 0.5, 0.2).normalize(), Vec3::Z, 0.18, 0.045, Vec3::Y, [mat::LEATHER, 0, 0], 0.0, 0.45);
+                    w.leaf(v(s * 0.06, 0.55, -0.24), v(s, 0.5, 0.2).normalize(), Vec3::Z, 0.18, 0.045, Vec3::Y, [mat::HIDE, 0, 0], 0.0, 0.45);
                     // il palco: una stanga e tre punte
                     let beam = [v(s * 0.04, 0.57, -0.26), v(s * 0.20, 0.78, -0.12), v(s * 0.30, 1.00, -0.14), v(s * 0.26, 1.18, -0.26)];
                     w.limb(&[(beam[0], 0.026), (beam[1], 0.022), (beam[2], 0.016), (beam[3], 0.004)], 6, mat::BONE, 0.0, 0.46);
@@ -155,7 +156,7 @@ fn forms(b: Breed) -> [Mesh; 3] {
                     }
                 }
             });
-            [body, head, done(&|w| w.limb(&[(Vec3::Y * 0.04, 0.085), (v(0.0, -0.36, 0.03), 0.050), (v(0.0, -0.55, -0.01), 0.034), (v(0.0, -0.98, 0.0), 0.024)], 7, mat::LEATHER, 0.0, 0.46))]
+            [body, head, done(&|w| w.limb(&[(Vec3::Y * 0.04, 0.085), (v(0.0, -0.36, 0.03), 0.050), (v(0.0, -0.55, -0.01), 0.034), (v(0.0, -0.98, 0.0), 0.024)], 7, mat::HIDE, 0.0, 0.46))]
         }
     }
 }
@@ -166,6 +167,62 @@ fn joints(b: Breed) -> (Vec3, f32, f32, f32) {
         Breed::Goat => (vec3(0.0, 0.82, -0.42), 0.58, 0.10, 0.32),
         Breed::Deer => (vec3(0.0, 1.18, -0.50), 0.98, 0.12, 0.46),
     }
+}
+
+/// Come sta una bestia in questo istante.
+struct Stance {
+    root: Transform,
+    head: Transform,
+    phase: f32,
+    run: f32,
+    fall: f32,
+}
+fn stance(sim: &World, k: usize, alpha: f32, breed: Breed) -> Stance {
+    let b: &Beast = &sim.fauna.beasts[k];
+    let (neck, ..) = joints(breed);
+    let own = hash3(IVec3::new(k as i32, 1, 1), 3);
+    let size = 0.90 + 0.22 * own;
+    let run = (b.speed / 5.0).min(1.0);
+    let now = sim.time - crate::sim::DT * (1.0 - alpha);
+    let phase = b.gait / (if breed == Breed::Deer { 2.6 } else { 1.5 }) * TAU;
+    let bound = run * (phase.sin().max(-0.2)) * if breed == Breed::Deer { 0.34 } else { 0.13 };
+    let fall = b.down.map_or(0.0, |t| (t / 0.45).min(1.0).powi(2));
+    let ahead = vec3(-b.yaw.sin(), 0.0, -b.yaw.cos());
+    let tilt = sim.soil.slope(b.at).dot(ahead).atan() * (1.0 - fall);
+    // sotto la mano si appoggia: dondola piano tutto il corpo, e spinge la testa in su
+    let glad = b.glad * b.glad * (3.0 - 2.0 * b.glad);
+    let rub = (now * 3.1).sin() * glad;
+    let root = Transform::from_translation(b.prev.lerp(b.at, alpha) + Vec3::Y * (bound * (1.0 - fall) + 0.14 * fall * size))
+        .with_rotation(
+            Quat::from_rotation_y(b.yaw + 0.05 * rub)
+                * Quat::from_rotation_x(tilt + 0.16 * run * (phase + 0.9).cos() * (1.0 - fall))
+                * Quat::from_rotation_z(fall * PI * 0.48 * if own > 0.5 { 1.0 } else { -1.0 } + 0.045 * rub),
+        )
+        .with_scale(Vec3::splat(size));
+    // bruca finché è tranquilla; se guarda qualcuno tiene la testa su, poi corre
+    let calm = 1.0 - (b.speed * 1.2).min(1.0);
+    let eat = calm * ((now * 0.35 + own * 9.0).sin() * 2.5 + 0.8).clamp(0.0, 1.0) * (1.0 - fall) * if b.gaze { 0.0 } else { 1.0 };
+    let down = if breed == Breed::Sheep { 0.95 } else { 1.75 };
+    let nod = 0.05 * (now * 5.0 + own * 9.0).sin() * eat;
+    // il cervo è alto: abbassa il collo per farsi toccare
+    let bow = glad * if breed == Breed::Deer { 0.62 } else { 0.10 };
+    let head = Transform::from_translation(neck).with_rotation(
+        Quat::from_rotation_x(-eat * down + nod - bow + 0.07 * (now * 2.3).sin() * glad - 0.35 * run + 0.5 * fall) * Quat::from_rotation_z(0.22 * (now * 1.55).sin() * glad),
+    );
+    Stance { root, head, phase, run, fall }
+}
+/// Dove passa la mano di chi accarezza: il punto sul pelo e da che parte è fuori. La mano va dalla fronte alla nuca e torna.
+pub fn scalp(sim: &World, alpha: f32) -> Option<(Vec3, Vec3)> {
+    let (pet, breed) = (sim.fauna.pet?, sim.fauna.breed?);
+    let s = stance(sim, pet.beast, alpha, breed);
+    let k = 0.5 - 0.5 * (pet.on * 4.2).cos();
+    let (brow, nape) = match breed {
+        Breed::Sheep => (vec3(0.0, 0.15, -0.27), vec3(0.0, 0.20, -0.06)),
+        Breed::Goat => (vec3(0.0, 0.22, -0.32), vec3(0.0, 0.30, -0.19)),
+        Breed::Deer => (vec3(0.0, 0.50, -0.50), vec3(0.0, 0.57, -0.36)),
+    };
+    let m = s.root * s.head;
+    Some((m.transform_point(brow.lerp(nape, k)), m.rotation * vec3(0.0, 1.0, -0.25).normalize()))
 }
 
 #[derive(Default)]
@@ -259,7 +316,7 @@ pub fn show(
     // ------------------------------------------------------------ bestie
     let mut near: Vec<(f32, usize)> = f.beasts.iter().enumerate().map(|(k, b)| (b.at.distance(eye), k)).filter(|x| x.0 < NEAR).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (neck, hip, wide, long) = joints(breed);
+    let (_, hip, wide, long) = joints(breed);
     for (_, part, mut at, mut seen) in &mut parts {
         let Some((_, k)) = near.get(part.of) else {
             seen.set_if_neq(Visibility::Hidden);
@@ -267,33 +324,11 @@ pub fn show(
         };
         seen.set_if_neq(Visibility::Inherited);
         let b = &f.beasts[*k];
-        let own = hash3(IVec3::new(*k as i32, 1, 1), 3);
-        let size = 0.90 + 0.22 * own;
-        let run = (b.speed / 5.0).min(1.0);
         // al galoppo le zampe davanti e dietro vanno a coppie, al passo in diagonale
-        let phase = b.gait / (if breed == Breed::Deer { 2.6 } else { 1.5 }) * TAU;
-        let bound = run * (phase.sin().max(-0.2)) * if breed == Breed::Deer { 0.34 } else { 0.13 };
-        let fall = b.down.map_or(0.0, |t| (t / 0.45).min(1.0).powi(2));
-        let slope = sim.soil.slope(b.at);
-        let ahead = vec3(-b.yaw.sin(), 0.0, -b.yaw.cos());
-        let tilt = slope.dot(ahead).atan() * (1.0 - fall);
-        let root = Transform::from_translation(b.prev.lerp(b.at, view.alpha) + Vec3::Y * (bound * (1.0 - fall) + 0.14 * fall * size))
-            .with_rotation(
-                Quat::from_rotation_y(b.yaw)
-                    * Quat::from_rotation_x(tilt + 0.16 * run * (phase + 0.9).cos() * (1.0 - fall))
-                    * Quat::from_rotation_z(fall * PI * 0.48 * if own > 0.5 { 1.0 } else { -1.0 }),
-            )
-            .with_scale(Vec3::splat(size));
+        let Stance { root, head, phase, run, fall } = stance(sim, *k, view.alpha, breed);
         let local = match part.what {
             What::Body => Transform::IDENTITY,
-            What::Head => {
-                // bruca finché è tranquilla, poi alza la testa e corre
-                let calm = 1.0 - (b.speed * 1.2).min(1.0);
-                let eat = calm * ((sim.time * 0.35 + own * 9.0).sin() * 2.5 + 0.8).clamp(0.0, 1.0) * (1.0 - fall);
-                let down = if breed == Breed::Sheep { 0.95 } else { 1.75 };
-                let nod = 0.05 * (sim.time * 5.0 + own * 9.0).sin() * eat;
-                Transform::from_translation(neck).with_rotation(Quat::from_rotation_x(-eat * down + nod - 0.35 * run + 0.5 * fall))
-            }
+            What::Head => head,
             What::Leg(z, x) => {
                 let lag = if run > 0.5 { 1.2 * (z + 1.0) + 0.35 * x } else if z * x < 0.0 { 0.0 } else { PI };
                 let swing = (phase + lag).sin() * (0.16 + 0.62 * run) * (b.speed * 3.0).min(1.0) * (1.0 - fall) + 0.35 * fall * z;

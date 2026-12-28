@@ -73,10 +73,47 @@ def stormo(i):
     return x * np.minimum(1, np.linspace(5, 0, len(x)))
 
 
+def belato(i):
+    "una pecora sola: si tiene la voce e si toglie il prato dietro"
+    x = bp(tratto('sheep_%d' % (i + 1)), 260, 7000)
+    n = int(0.04 * R)
+    forma = np.sqrt(np.convolve(x**2, np.ones(n) / n, 'same'))
+    return x * np.clip(forma / forma.max() * 3.2 - 0.35, 0, 1) ** 1.3
+
+
+def sbuffo(i):
+    "il cervo soffia dal naso, due colpi di fiato"
+    r = np.random.default_rng(300 + i)
+    s = []
+    for forte, t, dura in [(1.0, 0.0, 0.16), (0.55, 0.26 + 0.05 * i, 0.24)]:
+        n = int(dura * 3 * R)
+        k = np.arange(n) / R
+        x = r.normal(size=n)
+        x = bp(x, 380, 1500) + 0.35 * bp(x, 1800, 5200)
+        frullo = 1 + 0.5 * np.sin(2 * np.pi * (27 + 3 * i) * k)
+        s.append((x * frullo * np.minimum(1, k / 0.018) * np.exp(-k / dura * 1.6), forte, t))
+    return mix(*s)
+
+
+def pelo(i):
+    "la mano che passa sul pelo, avanti e indietro, tre volte"
+    r = np.random.default_rng(330 + i)
+    s = []
+    for k in range(5):
+        n = int(0.62 * R)
+        x = r.normal(size=n)
+        x = bp(x, 500, 2600) + 0.5 * bp(x, 2600, 6500)
+        s.append((x * np.hanning(n) ** 1.5, 1.0 if k % 2 == 0 else 0.6, 0.05 + k * 0.62))
+    return mix(*s)
+
+
 if __name__ == '__main__':
     tutti = {
         'Thunder': [forza(tuono(i), 0.30) for i in range(3)],
         'Flock': [forza(stormo(i), 0.24) for i in range(3)],
+        'Bleat': [forza(belato(i), 0.24) for i in range(4)],
+        'Snort': [forza(sbuffo(i), 0.20) for i in range(3)],
+        'Fur': [forza(pelo(i), 0.12) for i in range(2)],
         'LoopRain': [pioggia(0)],
         'LoopGale': [bufera(0)],
     }
