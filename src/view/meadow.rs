@@ -220,7 +220,7 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
                     }
                 }
                 Crop::Corn => {
-                    if h(5) < [0.30, 0.30, 0.45][level] {
+                    if h(5) < [0.14, 0.14, 0.40][level] {
                         continue;
                     }
                     let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.20;
@@ -725,14 +725,14 @@ fn fronds(b: &mut Buf, p: Vec3, tall: f32, turn: f32, n: usize, k: f32) {
     }
 }
 /// Una foglia vera: piegata lungo la costa, larga in mezzo, che sale e poi ricade. I due lati prendono luce diversa, ed è
-/// quello che la fa sembrare una foglia. `shape` = quanto è larga alla base, a un terzo e a due terzi.
+/// quello che la fa sembrare una foglia. `shape` = quanto è larga, dalla base verso la punta.
 #[allow(clippy::too_many_arguments)]
-fn strap(b: &mut Buf, from: Vec3, d: Vec3, long: f32, half: f32, rise: f32, fall: f32, shape: [f32; 3], sway: f32, tint: f32) {
+fn strap(b: &mut Buf, from: Vec3, d: Vec3, long: f32, half: f32, rise: f32, fall: f32, shape: &[f32], sway: f32, tint: f32) {
     let s = d.cross(Vec3::Y).normalize_or(Vec3::X);
     let at = |t: f32| from + d * long * t + Vec3::Y * (rise * 4.0 * t * (1.0 - t) - fall * t * t);
     let mut last: Option<[u32; 4]> = None;
-    for (i, wide) in shape.into_iter().enumerate() {
-        let t = i as f32 / 3.0;
+    for (i, wide) in shape.iter().enumerate() {
+        let t = i as f32 / shape.len() as f32;
         let way = (at(t + 0.1) - at(t)).normalize();
         let up = s.cross(way).normalize();
         let up = if up.y < 0.0 { -up } else { up };
@@ -763,7 +763,7 @@ fn corn(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: bool) {
         // spezzata a terra
         let d = vec3(turn.cos(), 0.0, turn.sin());
         rod(b, p, p + d * 1.1 + Vec3::Y * 0.16, 0.022, mat::STALK, 0.0);
-        strap(b, p + d * 0.4 + Vec3::Y * 0.1, d.cross(Vec3::Y), 0.6, 0.05, 0.08, 0.1, [0.7, 1.0, 0.7], 0.0, 0.0);
+        strap(b, p + d * 0.4 + Vec3::Y * 0.1, d.cross(Vec3::Y), 0.6, 0.05, 0.08, 0.1, &[0.7, 1.0, 0.7], 0.0, 0.0);
         return;
     }
     let k = [1.0, 1.5, 2.0][level];
@@ -780,7 +780,7 @@ fn corn(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: bool) {
         let y = tall * (0.12 + 0.74 * t);
         let long = 0.50 + 0.42 * (1.0 - (t - 0.45).abs() * 1.6).max(0.0);
         if level < 2 {
-            strap(b, p + Vec3::Y * y, d, long, 0.045 * k, 0.17 + 0.10 * t, 0.42 - 0.30 * t, [0.75, 1.0, 0.72], (y / tall) * 1.2, -0.12 + 0.24 * t);
+            strap(b, p + Vec3::Y * y, d, long, 0.045 * k, 0.15 + 0.10 * t, 0.46 - 0.30 * t, if level == 0 { &[0.6, 0.95, 1.0, 0.85, 0.5] } else { &[0.75, 1.0, 0.6] }, (y / tall) * 1.2, -0.12 + 0.24 * t);
         } else {
             leaf(b, p + Vec3::Y * y, d, long, 0.12, 0.34, mat::STALK, (y / tall) * 1.2);
         }
@@ -794,7 +794,7 @@ fn corn(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: bool) {
         spikes(b, end, 0.09, 0.006, mat::LEATHER, 3, turn, 0.7);
     }
     // il pennacchio: tanti fili, non tre lame
-    spikes(b, top, 0.30, 0.008 * k * k, mat::HAY, [7, 4, 3][level], turn, 0.55);
+    spikes(b, top, 0.21, 0.0045 * k * k, mat::HAY, [9, 5, 3][level], turn, 0.32);
 }
 fn sunflower(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: bool) {
     let d = vec3(turn.cos(), 0.0, turn.sin());
@@ -817,7 +817,7 @@ fn sunflower(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: boo
         if level < 2 {
             // un cuore largo appeso al suo picciolo: le più basse sono le più grandi, e pendono
             let big = 1.15 - 0.5 * y / tall;
-            strap(b, p + Vec3::Y * y, d, 0.40 * k * big, 0.13 * k * big, 0.07, 0.12 + 0.12 * h(20 + i), [0.10, 1.0, 0.80], sway * 0.5, 0.10 * (h(30 + i) - 0.5));
+            strap(b, p + Vec3::Y * y, d, 0.40 * k * big, 0.13 * k * big, 0.05, 0.10 + 0.12 * h(20 + i), if level == 0 { &[0.10, 0.92, 1.0, 0.62] } else { &[0.10, 1.0, 0.80] }, sway * 0.5, 0.10 * (h(30 + i) - 0.5));
         } else {
             leaf(b, p + Vec3::Y * y, d, 0.6, 0.2, 0.13, mat::STALK, sway * 0.5);
         }
@@ -828,7 +828,7 @@ fn sunflower(b: &mut Buf, p: Vec3, tall: f32, turn: f32, level: usize, flat: boo
     let round = |a: f32| s * a.cos() + t * a.sin();
     // petali uno per uno, a punta, un po' storti e di lunghezza diversa
     let n = [17, 9, 5][level];
-    let half = TAU / n as f32 * [0.62, 0.62, 0.75][level];
+    let half = TAU / n as f32 * [0.80, 0.75, 0.80][level];
     for i in 0..n {
         let a = (i as f32 + 0.5 * (h(40 + i) - 0.5)) * TAU / n as f32;
         let long = (0.205 + 0.05 * h(60 + i)) * k;
@@ -880,6 +880,14 @@ fn palm(b: &mut Buf, p: Vec3, n: Vec3, down: Vec3, r: f32, m: u8, light: f32, sw
         face(b, [heart, rim[k - 1], rim[k]]);
     }
 }
+/// Un acino: otto facce, viste solo da fuori.
+fn bead(b: &mut Buf, c: Vec3, r: f32) {
+    let v = [Vec3::Y, Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z, -Vec3::Y].map(|n| put(b, c + n * r, (n + Vec3::Y * 0.2).normalize(), mat::GRIME, 0.6 + 0.3 * n.y, 0.0));
+    for k in 0..4 {
+        let (p, q) = (v[1 + k], v[1 + (k + 1) % 4]);
+        b.idx.extend([v[0], q, p, v[5], p, q]);
+    }
+}
 /// Mezzo metro di filare: pali, fili, tralci, foglie e grappoli.
 fn vine(b: &mut Buf, sim: &Sim, at: Vec2, along: Vec2, level: usize, flat: bool, h: &impl Fn(u32) -> f32) {
     let p = sim.soil.on(vec3(at.x, 0.0, at.y));
@@ -906,7 +914,7 @@ fn vine(b: &mut Buf, sim: &Sim, at: Vec2, along: Vec2, level: usize, flat: bool,
     }
     // una parete di foglie su tutti e due i lati, che pendono e si coprono; in cima qualche tralcio che scappa
     let k = [1.0, 1.55, 2.6][level];
-    for i in 0..[12, 6, 3][level] {
+    for i in 0..[15, 7, 3][level] {
         let y = h(150 + i).powf(0.8);
         let s = if h(170 + i) < 0.5 { -1.0 } else { 1.0 };
         let thick = 0.10 + 0.16 * (1.0 - (y - 0.45).abs() * 1.6).max(0.0);
@@ -914,16 +922,16 @@ fn vine(b: &mut Buf, sim: &Sim, at: Vec2, along: Vec2, level: usize, flat: bool,
         let n = (across * s * (1.0 - 0.6 * y) + Vec3::Y * (0.35 + 0.75 * y) + d * (h(200 + i) - 0.5) * 0.9).normalize();
         let down = (-Vec3::Y + across * s * 0.45 + d * (h(210 + i) - 0.5) * 0.8).normalize();
         let m = if h(190 + i) < 0.07 { mat::LEAF_C } else { mat::STALK };
-        palm(b, q, n, down, (0.095 + 0.055 * h(220 + i)) * k, m, 0.30 + 0.50 * y + 0.22 * h(230 + i), if flat { 0.0 } else { 0.30 }, level == 0);
+        palm(b, q, n, down, (0.100 + 0.060 * h(220 + i)) * k, m, 0.30 + 0.50 * y + 0.22 * h(230 + i), if flat { 0.0 } else { 0.30 }, level == 0);
     }
     if level == 0 && h(7) < 0.28 {
         // il grappolo: pochi acini grossi, larghi in alto
         let g = p + Vec3::Y * (0.74 + 0.25 * h(8)) + across * 0.16 * (h(9) - 0.5).signum() + d * 0.2 * (h(10) - 0.5);
-        for i in 0..7u32 {
+        for i in 0..11u32 {
             let a = i as f32 * 2.4;
-            let y = i as f32 / 7.0;
+            let y = i as f32 / 11.0;
             let c = g - Vec3::Y * 0.17 * y + vec3(a.cos(), 0.0, a.sin()) * 0.040 * (1.0 - y);
-            rod(b, c + Vec3::Y * 0.022, c - Vec3::Y * 0.022, 0.024, mat::GRIME, 0.0);
+            bead(b, c, 0.023);
         }
     }
 }

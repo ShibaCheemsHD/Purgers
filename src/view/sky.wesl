@@ -605,9 +605,14 @@ fn mountain(p: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tint: vec4<f32>, d: 
         }
         c = mix(c, rock, smoothstep(0.23, 0.34, lean));
         // neve: sulle cime, dove non è troppo ripido, e giù per i canaloni in ombra
-        let line = 470.0 + 170.0 * (blot - 0.5) + 60.0 * (fine - 0.5) - 420.0 * (hollow - 0.5) - 160.0 * (water - 0.3) + 700.0 * mesa + 90.0 * pale;
-        let snow = smoothstep(-20.0, 110.0, p.y - line) * (1.0 - smoothstep(0.34, 0.50, lean - 0.16 * smoothstep(line, line + 380.0, p.y) - 0.30 * (hollow - 0.5)));
-        c = mix(c, vec3<f32>(0.78, 0.82, 0.90) * (0.92 + 0.10 * fine), snow);
+        // rotta dalle rocce che spuntano: a macchie nette, mai a colate lisce
+        let patchy = speck(vec2<f32>(p.x + p.y * 0.4, p.z - p.y * 0.4), 42.0, wide) * 0.5 + speck(vec2<f32>(p.x - p.y, p.z + p.y), 15.0, wide) * 0.5;
+        let line = 560.0 + 190.0 * (blot - 0.5) + 260.0 * (patchy - 0.5) - 250.0 * (hollow - 0.5) - 90.0 * (water - 0.3) + 700.0 * mesa + 90.0 * pale;
+        let ledge = lean - 0.12 * smoothstep(line, line + 420.0, p.y) - 0.16 * (hollow - 0.5) + 0.26 * (patchy - 0.5) + 0.10 * (layer - 0.5);
+        let snow = smoothstep(-10.0, 70.0, p.y - line) * (1.0 - smoothstep(0.36, 0.46, ledge));
+        // sotto la neve la roccia è bagnata, più scura
+        c *= 1.0 - 0.30 * smoothstep(-220.0, 60.0, p.y - line) * (1.0 - snow);
+        c = mix(c, vec3<f32>(0.70, 0.75, 0.84) * (0.86 + 0.14 * fine) * mix(0.82, 1.0, smoothstep(0.30, 0.55, 1.0 - hollow * 0.6)), snow);
         // la ferita: roccia bruciata, e in fondo brace che respira
         if (tint.b > 0.01) {
             c = mix(c, vec3<f32>(0.060, 0.022, 0.022), smoothstep(0.10, 0.45, tint.b));

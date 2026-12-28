@@ -134,7 +134,7 @@ fn gloom(p: vec2<f32>) -> f32 {
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
-fn veiled(d: f32) -> f32 { return 47.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 43.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
 
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Tratto fatto a mano: spessore e forza cambiano lungo la linea.
@@ -564,6 +564,19 @@ fn foot_at(g: vec2<f32>) -> vec4<f32> {
     return mix(a, b, f.y);
 }
 
+// Da dove viene la luce più forte: nell'elenco il sole può stare dopo la lampada che schiarisce le ombre.
+fn brightest() -> vec3<f32> {
+    var best = 0.0;
+    var to = vec3<f32>(0.0, 1.0, 0.0);
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let much = lum(lights.directional_lights[i].color.rgb);
+        if (much > best) {
+            best = much;
+            to = lights.directional_lights[i].direction_to_light.xyz;
+        }
+    }
+    return to;
+}
 // Oltre le ombre vere: da un punto si risale verso il sole, e a ogni passo si guarda se la collina o ciò che ci sta sopra
 // (quarto canale di `foot`, vedi land.rs) è più alto del raggio. Così le case e gli alberi lontani allungano l'ombra, e gira col sole.
 fn long_shade(at: vec3<f32>, to: vec3<f32>, bias: f32) -> f32 {
@@ -1437,6 +1450,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.metallic = 0.0;
         pbr.material.perceptual_roughness = 1.0;
     }
+    // una foglia è sottile: chi guarda il rovescio vede la luce che ci passa, non il nero
+    let thin_leaf = (ids.z == LEAFY && ids.x >= 53u && ids.x <= 55u) || (ids.y == 57u && ids.x >= 57u && ids.x <= 59u);
+    var across = 0.0;
+    if ((thin_leaf || ids.y == 57u) && lights.n_directional_lights > 0u) {
+        // la luce rimbalza fra le foglie e le attraversa: di taglio o da dietro ne arriva comunque una buona parte
+        let to = brightest();
+        let facing = dot(pbr.N, to);
+        across = smoothstep(0.10, -0.10, facing);
+        // una chioma intera è spessa: ne passa molto meno che da una foglia sola
+        let crown = ids.x >= 53u && ids.x <= 55u && ids.y != 57u;
+        let much = select(max(abs(facing), 0.29 + 0.34 * abs(facing)), max(facing, 0.10 + 0.10 * max(-facing, 0.0)), crown);
+        let rest = pbr.N - facing * to;
+        pbr.N = normalize(rest * sqrt(1.0 - much * much) / max(length(rest), 0.01) + to * much);
+    }
     @if(SPENTA) let real = vec4<f32>(0.4, 0.4, 0.4, 1.0);
     @if(SEMPLICE && !SPENTA) let real = plain_light(pbr);
     @if(!SEMPLICE && !SPENTA) let real = apply_pbr_lighting(pbr);
@@ -1512,17 +1539,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }
             @if(!SEMPLICE || OMBRE) {
                 if (soft_light && lights.n_directional_lights > 0u) {
-                    let to = lights.directional_lights[0].direction_to_light.xyz;
+                    let to = brightest();
                     let away = distance(in.world_position.xyz, view.world_position);
-                    let plant = (ids.z == LEAFY && ids.x >= 53u && ids.x <= 55u) || (ids.y == 57u && ids.x >= 57u && ids.x <= 59u);
-                    if (away > 62.0 && (real_floor || plant || (ids.y == 0u && in.world_normal.y > 0.5))) {
+                    if (away > 62.0 && (real_floor || thin_leaf || (ids.y == 0u && in.world_normal.y > 0.5))) {
                         let dark = long_shade(in.world_position.xyz, to, select(1.2, 0.15, real_floor)) * smoothstep(62.0, 88.0, away) * smoothstep(0.0, 0.10, to.y);
-                        c *= mix(vec3<f32>(1.0), vec3<f32>(0.34, 0.40, 0.58), dark * smoothstep(0.03, 0.25, dot(pbr.N, to) + 0.12));
+                        c *= mix(vec3<f32>(1.0), vec3<f32>(0.30, 0.40, 0.66), dark * smoothstep(0.03, 0.25, dot(pbr.N, to) + 0.12));
                     }
-                    if (plant) {
-                        // una foglia lascia passare la luce: contro il sole si accende di giallo, da dietro no
-                        let through = pow(max(dot(-eye, to), 0.0), 3.0) * smoothstep(0.02, 0.30, steps) * open;
-                        c += vivid(paint, 1.25) * vec3<f32>(1.25, 1.05, 0.45) * mix(vec3<f32>(1.0), hue, 0.5) * through * 1.1;
+                    if (thin_leaf) {
+                        // contro il sole si accende di giallo, dal lato del sole no
+                        c *= mix(vec3<f32>(1.0), vec3<f32>(1.02, 0.98, 0.55), across * 0.7);
+                        let through = pow(max(dot(-eye, to), 0.0), 3.0) * smoothstep(0.02, 0.30, steps) * open * select(1.0, 0.12 + 1.1 * pow(1.0 - side, 2.5), ids.y != 57u);
+                        c += vivid(paint, 1.25) * vec3<f32>(1.25, 1.05, 0.45) * mix(vec3<f32>(1.0), hue, 0.5) * through * 0.9;
                     }
                 }
             }
@@ -1552,7 +1579,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, sky, clamp(mirror, 0.0, 0.85) * ground.water);
                 @if(!SEMPLICE) {
                     if (lights.n_directional_lights > 0u) {
-                        let hot = pow(max(dot(back, lights.directional_lights[0].direction_to_light.xyz), 0.0), 220.0);
+                        let hot = pow(max(dot(back, brightest()), 0.0), 220.0);
                         c += hue * hot * 0.8 * ground.water * min(steps, 1.0);
                     }
                 }
