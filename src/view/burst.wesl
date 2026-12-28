@@ -129,7 +129,9 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let near = smoothstep(0.35, 1.5, far);
             let alpha = a * in.color.a * near * (1.0 - smoothstep(0.65, 1.0, age));
             o = vec4<f32>(s * alpha, alpha);
-            glow = vec3<f32>(3.4, 1.05, 0.18) * hot * alpha;
+            // sotto zero la luce dentro è del colore del fumo
+            let own = max(-extra, 0.0) * pow(1.0 - age, 2.0) * smoothstep(0.25, 0.95, body - cut * 0.4);
+            glow = (vec3<f32>(3.4, 1.05, 0.18) * hot + c / max(max(c.r, max(c.g, c.b)), 0.01) * own) * alpha;
         }
         case 1: { // fuoco
             if (d > 1.0) { discard; }
@@ -252,7 +254,9 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let h = uv.x * 0.5 + 0.5;
             let x = uv.y / mix(1.0, 0.55, h);
             let n = fbm(vec2<f32>(x * 1.7 + seed * 40.0, h * extra * 0.9 - globals.time * 5.5));
-            let body = (1.0 - abs(x)) + (n - 0.5) * 1.5 - h * h * 0.85;
+            // il piede è tondo, se no sembra un cono appoggiato a terra
+            let foot_ = 1.0 - smoothstep(0.0, 0.20, h);
+            let body = (1.0 - abs(x)) + (n - 0.5) * 1.5 - h * h * 0.85 - foot_ * foot_ * 0.75;
             let cut = mix(0.22, 1.1, age);
             let a = smoothstep(cut, cut + 0.08, body) * smoothstep(1.0, 0.9, abs(uv.y)) * smoothstep(0.0, 0.03, h);
             let t = clamp((body - cut) / 0.95, 0.0, 1.0);
@@ -327,18 +331,18 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let long = h * extra * 0.5;
             let run = globals.time * 7.0;
             let wide = mix(0.92, 0.60, smoothstep(0.0, 0.22, h)) + 0.05 * sin(long * 2.3 - run * 1.3 + seed * 9.0);
-            let n = fbm(vec2<f32>(uv.y * 1.9 + seed * 40.0, long * 1.1 - run));
-            let lick = soft(vec2<f32>(uv.y * 6.0 + seed * 17.0, long * 2.6 - run * 1.7));
-            let body = wide - abs(uv.y) + (n - 0.5) * 0.60 + (lick - 0.5) * 0.20;
+            let n = fbm(vec2<f32>(uv.y * 2.6 + seed * 40.0, long * 1.5 - run));
+            let lick = soft(vec2<f32>(uv.y * 8.0 + seed * 17.0, long * 3.6 - run * 1.7));
+            let body = wide - abs(uv.y) + (n - 0.5) * 0.72 + (lick - 0.5) * 0.34;
             let cut = age * 1.05;
             let a = smoothstep(cut, cut + 0.05, body) * smoothstep(1.0, 0.94, abs(uv.y)) * smoothstep(1.0, 0.70, h);
             // le fiamme si avvitano salendo
             let round = asin(clamp(uv.y / max(wide, 0.1), -1.0, 1.0));
             let band = fbm(vec2<f32>((long * 0.8 + round * 0.55) * 1.7 - run * 0.8, round * 0.7 + seed * 11.0));
             let t = clamp((body - cut) / 0.85, 0.0, 1.0) * (0.10 + 1.45 * band);
-            let line = 1.0 - smoothstep(0.02, 0.11, body - cut);
-            let vein = smoothstep(0.42, 0.34, band) * 0.70;
-            o = vec4<f32>(mix(heat(t, c), ink, max(line * 0.85, vein)) * a, a * mix(0.97, 0.72, t)) * in.color.a;
+            let line = 1.0 - smoothstep(0.02, 0.10, body - cut);
+            let vein = smoothstep(0.42, 0.34, band) * 0.60;
+            o = vec4<f32>(mix(heat(t, c), ink, max(line * 0.85, vein)) * a, a * mix(1.0, 0.86, t)) * in.color.a;
         }
         case 19: { // onda che avanza: x di traverso, y in alto
             let h = uv.y * 0.5 + 0.5;
@@ -493,20 +497,46 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             glow = (c * rim * (0.75 + 0.6 * cloud_) + heat(1.0, c) * arc_ * mix(0.35, 1.0, rim + 0.3) * 0.75 + c * flare * (0.25 + rim)) * live * in.color.a * smoothstep(1.0, 0.985, d);
             o = vec4<f32>(0.0, 0.0, 0.0, clamp(line * 0.85 + rim * 0.35 + arc_ * 0.25, 0.0, 0.9) * live);
         }
-        case 26: { // strappo nello spazio: x in alto
+        case 26: { // lo spazio rotto come un vetro: x in alto; ogni scheggia o c'è o è già caduta
             let t = globals.time;
-            let n = jag((uv.x + 1.0) * 5.0 + seed * 40.0, floor(t * 14.0) + seed * 9.0) * 0.22 + (fbm(vec2<f32>(uv.x * 4.0 + seed * 20.0, t * 3.0)) - 0.5) * 0.35;
-            let open_ = (1.0 - age) * 0.62 * pow(max(1.0 - uv.x * uv.x, 0.0), 0.85);
-            let e = open_ - abs(uv.y + n * (1.0 - uv.x * uv.x) * 0.6);
-            let in_ = smoothstep(0.0, 0.05, e);
-            let rim = (1.0 - smoothstep(0.0, 0.055, abs(e - 0.01))) * step(0.004, open_) * smoothstep(1.0, 0.92, abs(uv.x));
-            // dentro è buio pesto con scie che corrono verso il fondo
-            let q = vec2<f32>(uv.x * 7.0, uv.y * 9.0);
-            let star = smoothstep(0.93, 0.99, soft(q * 2.3 + vec2<f32>(0.0, t * 7.0) + seed * 30.0));
-            let mist = fbm(vec2<f32>(uv.x * 2.0 - t * 1.6, uv.y * 4.0 + seed * 8.0));
-            let halo = pow(max(1.0 - abs(uv.y), 0.0), 3.0) * smoothstep(-0.35, 0.0, e) * (1.0 - in_) * smoothstep(1.0, 0.70, abs(uv.x));
-            glow = (heat(1.0, c) * rim * 0.8 + c * (star * 1.4 + smoothstep(0.52, 0.80, mist) * 0.35) * in_ + c * halo * 0.55) * in.color.a;
-            o = vec4<f32>(vec3<f32>(0.004, 0.008, 0.030) * in_, max(in_ * 0.97, halo * 0.4)) * in.color.a;
+            let q = vec2<f32>(uv.y, uv.x * extra * 0.5);
+            let tall = extra * 0.5;
+            let g = q * 2.7 + seed * 40.0;
+            let g0 = floor(g);
+            var d1 = 9.0;
+            var d2 = 9.0;
+            var c1 = vec2<f32>(0.0);
+            var c2 = vec2<f32>(0.0);
+            for (var i = -1; i <= 1; i++) {
+                for (var j = -1; j <= 1; j++) {
+                    let id = g0 + vec2<f32>(f32(i), f32(j));
+                    let p = id + 0.5 + (vec2<f32>(hash(id), hash(id + 53.0)) - 0.5) * 0.95;
+                    let l = distance(g, p);
+                    if (l < d1) { d2 = d1; c2 = c1; d1 = l; c1 = p; } else if (l < d2) { d2 = l; c2 = p; }
+                }
+            }
+            let edge = (d2 - d1) * 0.5;
+            let round = vec2<f32>(0.66, tall * 0.80);
+            let open_ = 1.0 - age;
+            let m1 = length((c1 - seed * 40.0) / 2.7 / round) + (hash(floor(c1 * 9.0)) - 0.5) * 0.30;
+            let m2 = length((c2 - seed * 40.0) / 2.7 / round) + (hash(floor(c2 * 9.0)) - 0.5) * 0.30;
+            let gone = step(m1, open_ * 0.98);
+            let next = step(m2, open_ * 0.98);
+            let reach = smoothstep(1.55, 0.95, length(q / round) / max(open_, 0.05)) * smoothstep(1.0, 0.90, abs(uv.y)) * smoothstep(1.0, 0.93, abs(uv.x));
+            // il bordo del buco arde, le crepe attorno sono fili
+            let rim = (1.0 - smoothstep(0.030, 0.085, edge)) * abs(gone - next);
+            let line = (1.0 - smoothstep(0.012, 0.035, edge)) * (1.0 - gone) * (1.0 - next) * reach;
+            // dentro: buio, nebbia viola che gira e stelle che scappano verso il fondo
+            let r = length(q);
+            let turn = atan2(q.y, q.x) + 1.6 / (r + 0.35) + t * 1.1;
+            let sw = vec2<f32>(cos(turn), sin(turn)) * r;
+            let mist = fbm(sw * 2.6 + seed * 9.0);
+            let deep = 1.0 / (r + 0.25);
+            let star = smoothstep(0.90, 0.98, soft(vec2<f32>(atan2(q.y, q.x) * 7.0, deep * 5.0 + t * 7.0)));
+            let sky = vec3<f32>(0.006, 0.008, 0.035) + vec3<f32>(0.55, 0.16, 1.25) * smoothstep(0.46, 0.78, mist) + vec3<f32>(0.10, 0.50, 1.30) * smoothstep(0.56, 0.90, fbm(sw * 4.1 + 31.0));
+            let glass = (1.0 - gone) * reach * (0.05 + 0.22 * hash(floor(c1 * 9.0) + 3.0));
+            o = vec4<f32>(sky * gone, max(gone, max(rim * 0.9, line * 0.75))) * in.color.a;
+            glow = (heat(1.0, c) * rim * 0.95 + c * star * 1.5 * gone + heat(0.8, c) * line * 0.75 + c * glass * 0.35) * in.color.a;
         }
         case 27: { // sangue che scorre in un filo: x è il verso
             let x = (uv.x + 1.0) * extra * 0.5;
@@ -591,6 +621,71 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let edge = (1.0 - smoothstep(0.05, 0.16 + blur * 0.5, abs(e))) * k * k * (0.75 + 0.25 * sin(globals.time * 26.0));
             glow = vec3<f32>(3.0, 1.75, 0.55) * edge * (1.0 - age);
             o = vec4<f32>(vec3<f32>(0.035, 0.022, 0.030) * a, a);
+        }
+        case 32: { // geyser d'acido: x sale, y attraversa
+            let h = uv.x * 0.5 + 0.5;
+            let long = h * extra;
+            let run = globals.time * 6.5;
+            // sale di colpo, poi si stacca da terra e si sfalda dal basso
+            let top = 1.0 - pow(1.0 - min(age * 4.5, 1.0), 2.5);
+            let foot_ = smoothstep(0.40, 1.0, age);
+            let n = fbm(vec2<f32>(uv.y * 2.1 + seed * 40.0, long * 1.0 - run));
+            let blob = soft(vec2<f32>(uv.y * 5.0 + seed * 21.0, long * 2.5 - run * 1.5));
+            let x = h / max(top, 0.05);
+            let wide = mix(0.46, 0.24, smoothstep(0.0, 0.30, x)) + 0.42 * smoothstep(0.55, 0.92, x);
+            let shape_ = wide - abs(uv.y) + (n - 0.5) * 0.52 + (blob - 0.5) * 0.24;
+            let e = min(shape_, (1.0 - x) * 2.2 + (blob - 0.5) * 0.6) - max(foot_ * 1.25 - h * 0.75, 0.0) - smoothstep(0.55, 1.0, age) * 0.35;
+            let a = smoothstep(0.0, 0.035, e) * smoothstep(1.0, 0.93, abs(uv.y));
+            if (a < 0.01) { discard; }
+            let line = 1.0 - smoothstep(0.035, 0.105, e);
+            // cola scura ai lati, dentro il filo acceso che corre in su
+            let vein = fbm(vec2<f32>(uv.y * 5.5 + seed * 13.0, long * 1.3 - run * 1.25));
+            let t = clamp(e * 1.5, 0.0, 1.0);
+            let s = heat(clamp(t * (0.45 + 1.35 * vein) * (1.0 - 0.35 * age), 0.0, 1.0), c);
+            o = vec4<f32>(mix(s, ink, line * 0.88) * a, a);
+        }
+        case 33: { // bolla d'acido, si tende prima di scoppiare
+            let wob = 1.0 + 0.05 * sin(atan2(uv.y, uv.x) * 3.0 + globals.time * 13.0 + seed * 9.0);
+            let r = d * 1.06 * wob;
+            if (r > 1.0) { discard; }
+            let e = 1.0 - r;
+            let line = 1.0 - smoothstep(0.05, 0.12, e);
+            let rim = smoothstep(0.45, 0.08, e);
+            let shine = smoothstep(0.20, 0.10, distance(uv, vec2<f32>(-0.36, 0.42))) + 0.6 * smoothstep(0.10, 0.04, distance(uv, vec2<f32>(0.30, -0.40)));
+            let s = mix(c * (0.45 + 0.9 * rim), vec3<f32>(1.5, 1.8, 0.4), smoothstep(0.6, 1.0, age) * 0.7) + vec3<f32>(1.1) * shine;
+            let a = smoothstep(0.0, 0.04, e);
+            o = vec4<f32>(mix(s, ink, line * 0.88), 1.0) * a * mix(0.72, 1.0, max(rim, line));
+        }
+        case 34: { // spaccatura rovente: x è il verso, si raffredda con l'età
+            let x = uv.x * extra;
+            let way = jag(x * 1.1 + seed * 30.0, seed * 77.0) * 0.55 + jag(x * 3.1, seed * 31.0 + 5.0) * 0.28;
+            let gap = (0.20 + 0.30 * soft(vec2<f32>(x * 1.6, seed * 50.0))) * pow(max(1.0 - uv.x * uv.x, 0.0), 0.5) * (1.0 - 0.35 * age);
+            let e = gap - abs(uv.y - way * (1.0 - uv.x * uv.x * 0.5));
+            let near_ = smoothstep(-0.42, 0.0, e) * smoothstep(1.0, 0.7, abs(uv.y));
+            let in_ = smoothstep(0.0, 0.05, e);
+            let flow = fbm(vec2<f32>(x * 1.8 + globals.time * 0.9, uv.y * 3.0 + seed * 9.0));
+            let hot = pow(1.0 - age, 1.6);
+            let line = 1.0 - smoothstep(0.02, 0.10, e);
+            let lava = heat(clamp((0.35 + 0.75 * flow) * (0.35 + 0.75 * hot) + e * 0.6, 0.0, 1.0), c) * hot;
+            o = vec4<f32>(mix(lava, ink, line * 0.8) * in_, max(in_, near_ * 0.55) * (1.0 - smoothstep(0.85, 1.0, age)));
+            glow = c * near_ * (1.0 - in_) * 0.45 * hot;
+        }
+        case 35: { // scheggia di vetro che gira
+            let flip = cos(age * (13.0 + 9.0 * seed) + seed * 40.0);
+            let p = vec2<f32>(uv.x, uv.y / max(abs(flip), 0.12));
+            let a1 = seed * 6.28;
+            var e = 0.62 - dot(p, vec2<f32>(cos(a1), sin(a1)));
+            e = min(e, (0.30 + 0.35 * hash(vec2<f32>(seed * 991.0, 1.0))) - dot(p, vec2<f32>(cos(a1 + 1.9), sin(a1 + 1.9))));
+            e = min(e, (0.26 + 0.40 * hash(vec2<f32>(seed * 991.0, 2.0))) - dot(p, vec2<f32>(cos(a1 + 4.1), sin(a1 + 4.1))));
+            e = min(e, 0.95 - max(abs(p.x), abs(p.y)));
+            if (e < 0.0) { discard; }
+            // davanti agli occhi sparisce, o copre tutto
+            let live = (1.0 - smoothstep(0.70, 1.0, age)) * smoothstep(1.6, 4.2, far);
+            let rim = 1.0 - smoothstep(0.04, 0.13, e);
+            // ogni tanto prende la luce in pieno
+            let flash_ = smoothstep(0.86, 1.0, abs(flip));
+            o = vec4<f32>(vec3<f32>(0.05, 0.10, 0.24) * (1.0 - rim), 0.82) * live;
+            glow = (heat(0.9, c) * rim * 0.75 + c * flash_ * 0.8 + c * 0.10) * live;
         }
         default: { // vento
             let x = (uv.x + 1.0) * extra * 0.5;

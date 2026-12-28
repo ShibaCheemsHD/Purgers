@@ -81,6 +81,14 @@ pub enum Kind {
     Shaft,
     /// L'ombra della Mano sul terreno.
     Palm,
+    /// Getto d'acido che sfonda la terra, x va dal basso in alto.
+    Geyser,
+    /// Bolla d'acido che gonfia fino a scoppiare.
+    Bubble,
+    /// Spaccatura rovente a terra, x è il verso; `age` 1 è fredda.
+    Fissure,
+    /// Scheggia di vetro che gira su se stessa.
+    Shard,
 }
 
 /// Come sta girato.
