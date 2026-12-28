@@ -552,6 +552,12 @@ impl World {
             if held {
                 continue;
             }
+            // chi gioca non ci passa attraverso: si scansano
+            let gap = flat(b.at) - me2;
+            if gap.length() < 0.95 && far < 1.6 {
+                let to = me2 + gap.normalize_or(Vec2::X) * 0.95;
+                b.at = self.soil.on(b.at.lerp(vec3(to.x, b.at.y, to.y), 0.2));
+            }
             let own = hash3(IVec3::new(k as i32, 4, 4), 5);
             let (want, dir) = if h.fear > 0.0 {
                 // ognuna un po' per conto suo, ma senza sparpagliarsi
