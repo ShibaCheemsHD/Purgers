@@ -89,7 +89,9 @@ pub fn grow(
     }
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
     // appena arrivati si riempie tutto, poi un poco per volta
-    todo.truncate(if sown.age < 150 { 24 } else { 5 });
+    // anche dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag dove finiscono i riquadri pronti
+    let bare = todo.iter().filter(|t| !sown.tiles.contains_key(&t.1)).count();
+    todo.truncate(if sown.age < 150 || bare > 30 { 24 } else { 5 });
     if todo.is_empty() {
         return;
     }
@@ -292,18 +294,25 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize, level: usize) {
     let h = |s: u32| hash3(IVec3::new(x as i32, z as i32, 9), s);
     let mid = corner + Vec2::splat(GRAIN * 0.5);
     let [damp, rock, trod, rich] = sim.soil.why(mid);
+    // a ridosso di muri e tronchi nessuno falcia e nessuno passa: lì l'erba è fitta e alta. Proprio al piede e dentro le case no
+    let [wall, trunk, ..] = sim.soil.near(mid);
+    let lee = if wall > 0.93 { 0.0 } else { ((wall - 0.25) * 3.0).max((trunk - 0.35) * 2.2).clamp(0.0, 1.0) };
     if level == 0 {
-        litter(b, sim, corner, skin, [damp, rock, trod], &h);
+        litter(b, sim, corner, skin, [damp, rock, trod], wall.min(1.94 - wall).max(0.0), &h);
     }
     let often = match skin {
         mat::GRASS | 0 => 1.0,
         mat::LITTER => 0.24,
-        mat::TRACK => 0.10,
+        mat::TRACK => 0.10 + 0.6 * lee,
+        mat::COBBLE if lee > 0.3 => 0.45 * lee,
         _ => return,
-    } * (1.0 - 0.85 * trod)
+    } * (1.0 - 0.85 * trod * (1.0 - lee))
         * (1.0 - rock)
         * (1.0 - ((damp - 0.72) * 6.0).clamp(0.0, 1.0));
-    let many = thick(mid);
+    let many = thick(mid).max(lee * 0.85);
+    if wall > 0.97 {
+        return;
+    }
     if level > 0 {
         // da lontano resta solo l'ombra delle macchie più fitte
         if many > 0.45 && h(1) < 0.34 * often {
@@ -323,14 +332,14 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize, level: usize) {
         let at = corner + vec2(h(2), h(3)) * GRAIN;
         let (wide, some) = bare(at);
         // sulla terra nuda no; sull'orlo di una chiazza l'erba è più alta: è lì che nessuno la calpesta
-        if some > 0.64 {
+        if some > 0.64 && lee < 0.3 {
             continue;
         }
         let rim = (1.0 - (some - 0.58).abs() / 0.06).max(0.0);
         let p = sim.soil.on(vec3(at.x, 0.0, at.y));
         let dry = wide - 0.2 * rich > 0.54;
         let (turn, kind) = (h(8) * TAU, h(9));
-        let tall = (0.065 + 0.21 * many * h(4) + 0.09 * rim * h(6)) * (1.0 + 0.6 * rich);
+        let tall = (0.065 + 0.21 * many * h(4) + 0.09 * rim * h(6) + 0.20 * lee * h(6)) * (1.0 + 0.6 * rich);
         if kind < 0.70 {
             blades(b, p, tall, 0.006 + 0.004 * h(5), if dry { mat::HAY } else { mat::STALK }, 5 + (h(7) * 5.0) as usize, turn);
         } else if kind < 0.82 {
@@ -356,7 +365,7 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize, level: usize) {
     }
 }
 /// Le cose posate: sassi, zolle, rametti e foglie accartocciate.
-fn litter(b: &mut Buf, sim: &Sim, corner: Vec2, skin: u8, [damp, rock, trod]: [f32; 3], h: &impl Fn(u32) -> f32) {
+fn litter(b: &mut Buf, sim: &Sim, corner: Vec2, skin: u8, [damp, rock, trod]: [f32; 3], wall: f32, h: &impl Fn(u32) -> f32) {
     // a mucchi: attorno a un sasso grosso ce ne sono di piccoli
     let heap = ((lump((corner + 0.25) / 2.3, 614) - 0.42) * 3.2).clamp(0.0, 1.0);
     let (stones, m) = match skin {
@@ -366,8 +375,10 @@ fn litter(b: &mut Buf, sim: &Sim, corner: Vec2, skin: u8, [damp, rock, trod]: [f
         mat::COBBLE | mat::ASH => (0.05, mat::ROCK),
         _ => (0.05 + 0.9 * (rock * 2.5).min(1.0) + 0.25 * ((damp - 0.5) * 2.0).clamp(0.0, 1.0), mat::ROCK),
     };
+    // sotto un muro finisce quello che il muro perde
+    let fallen = ((wall - 0.55) * 1.6).clamp(0.0, 1.0) * if m == mat::ROCK { 0.45 } else { 0.0 };
     for i in 0..3 {
-        if h(50 + i) > stones * (0.12 + 0.88 * heap) {
+        if h(50 + i) > (stones * (0.12 + 0.88 * heap)).max(fallen * (0.3 + heap)) {
             continue;
         }
         let at = corner + vec2(h(60 + i), h(70 + i)) * GRAIN;
