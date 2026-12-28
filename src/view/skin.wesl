@@ -1310,14 +1310,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 rough = mix(rough, s.rough, hold);
             }
             // il muschio vuole umido, ombra o una chioma sopra; sta sulle facce che guardano in alto e in basso contro terra
+            var green = 0.0;
+            @if(!SEMPLICE) {
             let damp = max(why.x * 0.9, max(by.z * 0.75, why.w * 0.55)) + select(0.0, 0.16, ids.z == BARK || ids.z == 203u || ids.x == 21u);
             let where_ = max(1.0 - smoothstep(0.10, 1.0, h / max(high * 1.6, 0.1)), flat * 0.75);
-            let green = clamp((damp + where_ * 0.55 + (rag - 0.5) * 1.5 - 0.98 - (cavity - 0.62) * 0.3) * 3.5, 0.0, 1.0) * 0.85;
+            green = clamp((damp + where_ * 0.55 + (rag - 0.5) * 1.5 - 0.98 - (cavity - 0.62) * 0.3) * 3.5, 0.0, 1.0) * 0.85;
             if (green > 0.01) {
                 let s = coat(at * 1.7, wdx * 1.7, wdy * 1.7, ww, LUSH);
                 color = mix(color, s.color * vec3<f32>(0.80, 0.86, 0.72) * mix(0.55, 1.0, s.open), green);
                 push = mix(push, back * s.push * 1.2, green);
                 rough = mix(rough, 0.95, green);
+            }
             }
             // nell'ultimo palmo la luce passa piano da quella del muro a quella del suolo
             let seam = (1.0 - smoothstep(0.0, 0.16, h)) * (1.0 - abs(wn.y));
