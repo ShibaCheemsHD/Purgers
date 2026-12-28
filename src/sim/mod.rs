@@ -1167,10 +1167,10 @@ impl World {
             }
         }
         while self.chunks.len() > MAX_CHUNKS {
-            // via i detriti più piccoli e vecchi, mai i pezzi appena caduti
+            // via i più piccoli, mai quelli appena nati: a togliere i più vecchi sparivano le lastre, e il crollo si scioglieva
             let k = (0..self.chunks.len())
                 .max_by(|a, b| {
-                    let s = |c: &Chunk| c.age / (c.body.grid.count as f32).sqrt();
+                    let s = |c: &Chunk| c.age.min(2.0) / (c.body.grid.count as f32 * c.body.grid.size.powi(3));
                     s(&self.chunks[*a]).total_cmp(&s(&self.chunks[*b]))
                 })
                 .unwrap();

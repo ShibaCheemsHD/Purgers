@@ -252,7 +252,7 @@ impl Spray<'_, '_, '_> {
         self.c.star(at, 2.3 * k, 0.05, muzzle_hue());
         self.c.glow(at, 5.5 * k, 0.16, vec4(3.4, 1.9, 0.8, 1.0));
         // il fumo ha sagome piene: ne basta poco, scuro, e la terra non deve coprire il fuoco
-        let soot = vec4(0.105, 0.080, 0.078, 1.1);
+        let soot = vec4(0.080, 0.088, 0.096, 1.1);
         self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 2.0 * k.sqrt(), 2.9 * k, 3.4 * k.sqrt(), soot);
         if room > 0.45 {
             // due lobi più piccoli: la sagoma non è mai una palla sola
@@ -546,7 +546,7 @@ pub fn spawn(
                     let from = foot + spray.s().with_y(0.1) * *bulk;
                     spray.bit(from, *m, v, size, life);
                 }
-                look.shake_at(*at, 0.55 * bulk * bulk);
+                look.shake_at(*at, 0.55 * (bulk * bulk).min(1.0));
             }
             Ev::Dust(p, v) => {
                 if *v >= 6.0 && spray.c.air.full() < 0.7 {

@@ -5432,6 +5432,17 @@ fn crolli_da_guardare() {
             }
             last = huge;
             (worst, sum, most) = (worst.max(ms), sum + ms, most.max(w.chunks.len()));
+            if t % 48 == 47 && !w.chunks.is_empty() {
+                // quanti pezzi di ogni misura, e quanta parte dell'edificio sono: se finisce tutto nelle prime, si scioglie
+                let mut size = [(0, 0.0f32); 6];
+                for v in w.chunks.iter().map(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3)) {
+                    let k = [0.06, 0.25, 1.0, 4.0, 16.0].iter().filter(|m| v > **m).count();
+                    size[k] = (size[k].0 + 1, size[k].1 + v);
+                }
+                let all = w.props[i].n0 as f32 * w.props[i].body.grid.size.powi(3);
+                let says: Vec<String> = size.iter().map(|(n, v)| format!("{n} ({:.0}%)", 100.0 * v / all)).collect();
+                println!("  {name} {:.1} s: {}", t as f32 / 60.0, says.join("  "));
+            }
             if t % 12 == 11 {
                 s.shot(&w);
             }
