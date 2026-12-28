@@ -330,6 +330,7 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--mantice") => (0..MANTICI.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--macina") => (0..MACINE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--sterno") => (0..STERNI.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
@@ -616,6 +617,16 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_mantice() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        v.sim.show_mantice(FOE + vec3(6.0, 0.0, 0.0), BACK + 0.5, 1.0);
+                        v.sim.show_mantice(FOE + vec3(30.0, 0.0, 3.0), BACK + 0.5, 0.0);
+                        v.sim.spawn_flayed(FOE + vec3(-1.0, 0.0, 9.0), BACK + 0.2, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(13.0, 0.0, 9.5), BACK, Mode::Dummy);
+                        let at = v.sim.soil.on(FOE + vec3(1.0, 0.0, 13.5));
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
                         return;
                     }
                     if a_macina() {
@@ -1202,6 +1213,18 @@ const KITES: [(Vec3, Vec3, f32); 8] = [
     (vec3(-0.9, 4.0, 2.4), vec3(0.4, 5.6, 1.0), 0.85),
     (vec3(-0.6, 7.6, 2.6), vec3(0.3, 5.7, 0.7), 0.85),
 ];
+/// Con `--mantice`: gonfio di tre quarti, la gola, da dietro; poi quello vuoto; poi i due insieme, da vicino e da lontano.
+const MANTICI: [(Vec3, Vec3, f32); 6] = [
+    (vec3(-3.0, 2.4, 21.0), vec3(5.4, 4.6, 0.0), 0.85),
+    (vec3(7.0, 5.2, 15.5), vec3(8.2, 6.4, 5.0), 0.80),
+    (vec3(15.0, 5.0, -13.0), vec3(6.0, 3.8, 0.0), 0.85),
+    (vec3(23.0, 2.4, 21.0), vec3(29.4, 3.6, 3.0), 0.85),
+    (vec3(18.0, 5.0, 33.0), vec3(17.0, 4.0, 2.0), 0.85),
+    (vec3(18.0, 3.0, 105.0), vec3(17.0, 5.0, 2.0), 0.45),
+];
+fn a_mantice() -> bool {
+    std::env::args().any(|a| a == "--mantice")
+}
 /// Con `--macina`: la ruota di tre quarti, il mozzo, di fronte; poi quella srotolata; poi da lontano.
 const MACINE: [(Vec3, Vec3, f32); 7] = [
     (vec3(-7.0, 2.2, 14.0), vec3(-0.5, 4.7, 0.0), 0.80),
@@ -3393,6 +3416,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &IRONS
             } else if a_reliquie() {
                 &RELICS
+            } else if a_mantice() {
+                &MANTICI
             } else if a_macina() {
                 &MACINE
             } else if a_sterno() {
@@ -3429,7 +3454,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
 
             if !works.is_empty() {
-            } else if a_alberi() || a_bestie() || a_aquilone() || a_sterno() || a_macina() || a_crollate() {
+            } else if a_alberi() || a_bestie() || a_aquilone() || a_sterno() || a_macina() || a_mantice() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
