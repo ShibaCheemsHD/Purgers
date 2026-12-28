@@ -403,8 +403,9 @@ pub(super) const KINDS: usize = 13;
 pub(super) fn shapes() -> &'static [Grid; KINDS] {
     static MODEL: OnceLock<[Grid; KINDS]> = OnceLock::new();
     MODEL.get_or_init(|| {
+        // è grande dieci metri: cinque centimetri di dettaglio bastano, e con la metà costerebbe il quadruplo
         let carve = |size: f32, lo: Vec3, hi: Vec3, f: &(dyn Fn(Vec3) -> Shape + Sync)| {
-            let mut g = Grid::sculpt_fine(lo, hi, size, 4, f);
+            let mut g = Grid::sculpt_fine(lo, hi, size, if size < 0.055 { 3 } else { 2 }, f);
             g.tidy();
             g
         };

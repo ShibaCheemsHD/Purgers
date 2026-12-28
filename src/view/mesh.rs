@@ -1672,6 +1672,11 @@ mod tests {
         w.spawn_hoarder(Vec3::ZERO, 0.0, crate::sim::Mode::Dummy);
         println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
+        w.spawn_wheel(Vec3::ZERO, crate::sim::Mode::Dummy);
+        let wheel = w.wheels[0].bodies().map(tris).sum::<usize>();
+        println!("TRIANGOLI macina {wheel}, pezzi {}", w.wheels[0].bodies().count());
+        let one = |k: usize| w.wheels[0].bodies().nth(k).map(tris);
+        println!("TRIANGOLI vertebra {:?}, testa {:?}, costa {:?}, nodo {:?}, stomaco {:?}, macina {:?}", one(1), one(0), one(20), one(48), one(53), one(54));
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
     }
 
