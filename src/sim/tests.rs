@@ -1888,8 +1888,8 @@ mod turno {
         assert!(w.players[0].hp == 100.0);
         // le strutture reggono da sole
         idle(&mut w, 300);
-        let fallen = w.props.iter().filter(|p| p.strain > 0.0).count();
-        assert_eq!(fallen, 0);
+        let fallen: Vec<_> = w.props.iter().filter(|p| !p.check().crushed.is_empty()).map(|p| { let (c, g) = (p.check(), &p.body.grid); (g.dims, g.size, p.body.pose.translation, c.load, c.crushed.len(), g.count as f32 / p.n0 as f32) }).collect();
+        assert!(fallen.is_empty(), "cedono da sole: {fallen:?}");
         let lift = w.shift.as_ref().unwrap().zone.lift;
         // da lontano non si chiama
         w.step(&[Input { hand: true, ..Default::default() }]);
@@ -2122,6 +2122,67 @@ fn miracoli_locuste_e_stigmate_passano() {
     // il primo può anche morirne, e allora la lista si accorcia: l'altro si cerca per nome
     let other = w.pack.iter().find(|f| f.id == ids[1]).map_or(0.0, |f| f.pool);
     assert!(other < before - 0.1, "le ferite dell'uno le sente l'altro");
+}
+
+/// Le Locuste stanno aggrappate al corpo, scavano dove mordono, e chi ne è coperto perde pezzi prima di morire.
+#[test]
+fn miracoli_le_locuste_si_aggrappano_e_scavano() {
+    use super::locusts::Bug;
+    let mut w = chapel(Wonder::Locusts);
+    let id = dummy(&mut w, 0.0, -10.0);
+    let whole: usize = w.pack[0].bodies().map(|b| b.grid.count).sum();
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut most, mut legs, mut least, mut thrown, mut slip) = (0, 6, whole, 0, 0.0f32);
+    for _ in 0..420 {
+        run(&mut w, DT);
+        let on: Vec<_> = w.miracles.locusts.iter().filter(|b| b.act == Bug::Eat).collect();
+        for b in &on {
+            let h = b.hold.expect("chi mangia è aggrappata");
+            if let Some(p) = w.flesh(h.body) {
+                slip = slip.max(p.pose.transform_point(h.at).distance(b.at));
+            }
+        }
+        most = most.max(on.len());
+        thrown += w.miracles.locusts.iter().filter(|b| b.act == Bug::Thrown && b.t < DT * 1.5).count();
+        if let Some(f) = w.pack.iter().find(|f| f.id == id && f.alive) {
+            legs = legs.min((0..6).filter(|j| f.tip(*j).is_some()).count());
+            least = least.min(f.bodies().map(|b| b.grid.count).sum());
+        }
+    }
+    println!("LOCUSTE addosso {most}, scrollate via {thrown}, zampe rimaste {legs}, cubetti {whole} -> {least}, scarto {slip:.2} m, uccisi {}", w.kills);
+    assert!(most >= 8 && thrown >= 2 && legs <= 4 && least < whole * 7 / 10);
+    assert!(slip < 0.35, "seguono il corpo");
+    assert!(w.kills == 1 && w.miracles.locusts.is_empty(), "finito, se ne vanno");
+}
+
+/// Un corvo afferra, tira, strappa e se ne va in alto col pezzo: la causa si deve vedere.
+#[test]
+fn miracoli_i_corvi_strappano_e_portano_via() {
+    let mut w = chapel(Wonder::Crows);
+    let ids = [-1.4, 1.4].map(|x| dummy(&mut w, x, -10.0));
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut high, mut trips, mut tugs) = (0.0f32, std::collections::BTreeSet::new(), 0);
+    let mut lost = [0; 2];
+    for _ in 0..360 {
+        run(&mut w, DT);
+        tugs += w.miracles.crows.iter().filter(|c| c.strain() > 0.0).count();
+        for (c, id) in w.miracles.crows.iter().filter_map(|c| Some((c, c.held?))) {
+            let k = w.chunk(id).expect("tiene un pezzo che c'è");
+            let p = w.phys.bodies[w.chunks[k].rb].center_of_mass();
+            assert!(c.t < 0.4 || p.distance(c.at) < 1.2, "il pezzo sta negli artigli: {}", p.distance(c.at));
+            high = high.max(p.y);
+            trips.insert(id);
+        }
+        for (k, id) in ids.iter().enumerate() {
+            let legs = w.pack.iter().find(|f| f.id == *id).map_or(0, |f| (0..6).filter(|j| f.tip(*j).is_some()).count());
+            lost[k] = lost[k].max(6 - legs);
+        }
+    }
+    println!("CORVI pezzi portati via {}, fino a {high:.1} m, uccisi {}, zampe perse {lost:?}, passi a tirare {tugs}", trips.len(), w.kills);
+    assert!(trips.len() >= 5 && high > 5.0);
+    assert!(lost.iter().all(|l| *l >= 3));
+    run(&mut w, 3.0);
+    assert!(w.miracles.crows.is_empty(), "finito, se ne vanno");
 }
 
 #[test]
@@ -5682,5 +5743,228 @@ mod wheel {
         }
         println!("MACINA muri aperti {}, passo più lungo {most:.1} ms", w.wheels[0].rubble);
         assert!(w.wheels[0].rubble > 0);
+    }
+}
+
+// ------------------------------------------------------------------ crolli
+
+/// Disegna di lato ciò che c'è nel mondo, senza scheda video: un fotogramma ogni `each` passi, in un foglio solo.
+struct Strip {
+    wide: usize,
+    high: usize,
+    from: Vec3,
+    zoom: f32,
+    shots: Vec<Vec<[u8; 3]>>,
+    turn: f32,
+}
+impl Strip {
+    fn shot(&mut self, w: &World) {
+        let n = self.wide * self.high;
+        let (mut px, mut far) = (vec![[205u8, 215, 225]; n], vec![f32::MIN; n]);
+        // tre quarti, così si vedono due facce
+        let turn = bevy::math::Quat::from_rotation_y(self.turn);
+        let bodies = w.props.iter().map(|p| (&p.body, 1.0)).chain(w.chunks.iter().map(|c| (&c.body, 0.75)));
+        for (b, tone) in bodies {
+            let g = &b.grid;
+            let r = (g.size * self.zoom * 0.7).ceil() as i32;
+            for i in g.solid() {
+                let p = turn * (b.pose.transform_point(g.center(g.cell_of(i))) - self.from);
+                let (x, y) = ((p.x * self.zoom) as i32 + self.wide as i32 / 2, self.high as i32 - 8 - (p.y * self.zoom) as i32);
+                let m = g.cells[i] as u32;
+                let edge = if tone < 1.0 && (b.id + i as u32 / 7) % 2 == 0 { 0.9 } else { 1.0 };
+                let k = tone * edge * (0.8 + 0.2 * ((p.x * 0.7).sin()));
+                let tint = [90 + (m * 37 % 120) as u8, 80 + (m * 61 % 110) as u8, 60 + (m * 23 % 100) as u8].map(|c| (c as f32 * k) as u8);
+                for dy in 0..r {
+                    for dx in 0..r {
+                        let (x, y) = (x + dx, y - dy);
+                        if x >= 0 && y >= 0 && (x as usize) < self.wide && (y as usize) < self.high {
+                            let j = x as usize + self.wide * y as usize;
+                            if p.z > far[j] {
+                                (far[j], px[j]) = (p.z, tint);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.shots.push(px);
+    }
+    fn save(&self, name: &str, cols: usize) {
+        let rows = self.shots.len().div_ceil(cols);
+        let mut out = format!("P6 {} {} 255\n", self.wide * cols, self.high * rows).into_bytes();
+        for y in 0..self.high * rows {
+            for x in 0..self.wide * cols {
+                let s = self.shots.get(x / self.wide + cols * (y / self.high));
+                out.extend(s.map_or([0; 3], |s| s[x % self.wide + self.wide * (y % self.high)]));
+            }
+        }
+        std::fs::write(format!("/tmp/{name}.ppm"), out).unwrap();
+    }
+}
+
+/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove in due decimi di secondo, e prende velocità finché batte.
+#[test]
+fn la_torre_non_aspetta() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = flora::Kind::Belfry.grid(0);
+    let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    let from = (g.origin + half).with_y(0.0);
+    let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+    let whole = w.props[i].body.grid.count;
+    let mut bent = vec![];
+    for t in 0..170 {
+        if t % 14 == 0 && t < 70 {
+            let mut out = Out::default();
+            let from = vec3(half.x * (0.7 - 0.175 * (t / 14) as f32), 0.9, half.z + 4.0);
+            let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
+            w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+            w.absorb(&mut out);
+        }
+        w.step(&[idle()]);
+        // si spezza mentre cade: conta il troncone più grosso
+        let big = w.chunks.iter().filter(|c| c.body.grid.count * 5 > whole).max_by_key(|c| c.body.grid.count);
+        bent.extend(big.map(|c| (t, (c.body.pose.rotation * Vec3::Y).angle_between(Vec3::Y).to_degrees())));
+    }
+    let when = |deg: f32| bent.iter().find(|b| b.1 > deg).map_or(999, |b| b.0 - 56);
+    println!("dall'ultima carica: parte a {}, 5 gradi a {}, 30 a {}", when(0.2), when(5.0), when(30.0));
+    assert!(when(0.2) <= 12 && when(30.0) <= 90, "la torre aspetta");
+}
+
+/// Il conto di `bend` contro quello dei libri: una ciminiera che cade si spezza verso un terzo, aprendosi dal lato verso cui
+/// cade, e più è lunga prima cede.
+#[test]
+fn una_ciminiera_si_spezza_verso_un_terzo() {
+    let book = |tall: f32, wide: f32, lean: f32| {
+        let at = |x: f32| {
+            let load = 1800.0 * 9.81 * tall;
+            let bent = load * lean.sin() * tall / wide * 1.5 * x * (1.0 - x).powi(2);
+            let press = load * (1.0 - x) * (lean.cos() - 1.5 * (1.0 - lean.cos()));
+            (bent - press) / (1.6e6 * 0.08)
+        };
+        (10..90).map(|k| at(k as f32 / 100.0)).fold(f32::MIN, f32::max)
+    };
+    for (tall, wide, lean) in [(20.0, 2.0, 0.4), (20.0, 2.0, 0.7), (12.0, 1.0, 0.7)] {
+        let (at, side, over) = crash::falling(tall, wide, lean);
+        let right = book(tall, wide, lean);
+        println!("alta {tall}, piegata {lean}: a {at:.2} dell'altezza, si apre verso {side:.2}, sforzo {over:.2}, dal libro {right:.2}");
+        assert!((0.25..0.5).contains(&at) && side > 0.9 && (over / right - 1.0).abs() < 0.25);
+    }
+}
+
+/// Da guardare, non da superare: `CHI=torre,casa cargo test --release crolli_da_guardare -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn alberi_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("quercia,faggio,piano".into());
+    // quanto dista dal muro, in altezze dell'albero: l'ultimo ci si appoggia appena
+    for (name, kind, home, far) in [("quercia", Oak, House(0), 0.55), ("faggio", Beech, House(2), 0.5), ("piano", Beech, House(0), 0.15)] {
+        if !who.split(',').any(|w| w == name) {
+            continue;
+        }
+        let g = (0..6).map(|k| kind.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+        let (h, tall) = (home.grid(0), g.dims.y as f32 * g.size);
+        let z = h.origin.z + h.dims.z as f32 * h.size + tall * far;
+        println!("{name}: alto {tall:.1}, casa alta {:.1}, legno {:.0} kg", h.dims.y as f32 * h.size, g.mass());
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let house = w.add(vec3(0.0, -0.3, 0.0), 0.0, h);
+        let i = w.add(vec3(0.0, -0.3, z), 0.0, g);
+        fell(&mut w, i, vec3(0.0, 0.0, z), Vec3::NEG_Z);
+        let mut s = Strip { wide: 420, high: 300, from: vec3(0.0, 0.0, 4.0), zoom: 18.0, shots: vec![], turn: -1.35 };
+        let (mut worst, mut fast) = (0.0f64, 0.0f32);
+        for t in 0..32 * 12 {
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            worst = worst.max(c.elapsed().as_secs_f64() * 1e3);
+            for c in w.chunks.iter().filter(|c| c.body.grid.count > 60) {
+                fast = fast.max(w.phys.bodies[c.rb].linvel().length());
+            }
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        let p = &w.props[house];
+        println!("ALBERO {name}: casa {:.2}, velocità {fast:.1}, pezzi {}, peggiore {worst:.1} ms", p.body.grid.count as f32 / p.n0 as f32, w.chunks.len());
+        s.save(name, 8);
+    }
+}
+#[test]
+#[ignore]
+fn crolli_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("torre,casa,alta,albero".into());
+    let all = [("torre", Belfry, 24, 60.0), ("casa", House(2), 40, 60.0), ("alta", House(4), 40, 60.0), ("chiesa", Church, 24, 60.0)];
+    for (name, kind, frames, _) in all.into_iter().filter(|a| who.split(',').any(|w| w == a.0)) {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let tall = g.dims.y as f32 * g.size;
+        let from = (g.origin + half).with_y(0.0);
+        let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+        assert!(w.props[i].check().loose.is_empty() && w.props[i].check().crushed.is_empty(), "{name} intera non regge: {} {}", w.props[i].check().loose.len(), w.props[i].check().crushed.len());
+        let hits: usize = std::env::var("COLPI").map_or(5, |c| c.parse().unwrap());
+        println!("  {name}: intera {:.2}", w.props[i].check().load);
+        let mut s = Strip { wide: 300, high: 330, from: Vec3::ZERO, zoom: 300.0 / (tall * 1.15), shots: vec![], turn: -0.6 };
+        s.shot(&w);
+        let (mut worst, mut sum, mut most) = (0.0f64, 0.0f64, 0);
+        // il pezzo più grosso: per quanto è in aria, e quanto risale (non dovrebbe mai)
+        let (mut air, mut rise, mut last) = (0, 0.0f32, None::<f32>);
+        for t in 0..frames * 12 {
+            // cariche una dopo l'altra lungo la facciata, come chi ci spara sul serio
+            if t < 14 * hits && t % 14 == 0 {
+                let mut out = Out::default();
+                let x = half.x * (0.7 - 1.4 * (t / 14) as f32 / (hits - 1) as f32);
+                let from = vec3(x, 0.9, half.z + 4.0);
+                // `GIRO=1`: tutt'attorno, per ciò che perdendo la facciata resta in piedi
+                let round = std::env::var("GIRO").is_ok();
+                let turn = bevy::math::Quat::from_rotation_y((t / 14) as f32 / hits as f32 * std::f32::consts::TAU);
+                let from = if round { turn * vec3(0.0, 0.9, half.length() + 4.0) } else { from };
+                let dir = if round { turn * Vec3::NEG_Z } else { Vec3::NEG_Z };
+                let far = w.raycast(from, dir, 40.0).0;
+                w.blast(from + dir * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+                println!("  {name}: {} colpi, carico {:.2}", t / 12 + 1, w.props[i].check().load);
+            }
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            let ms = c.elapsed().as_secs_f64() * 1e3;
+            let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size * 0.5).y;
+            let huge = w.chunks.iter().filter(|c| c.body.grid.count > 3000).max_by_key(|c| c.body.grid.count).map(top);
+            if let Some(y) = huge {
+                air += 1;
+                rise += last.map_or(0.0, |l| (y - l).clamp(0.0, 0.3));
+            }
+            last = huge;
+            (worst, sum, most) = (worst.max(ms), sum + ms, most.max(w.chunks.len()));
+            if t % 48 == 47 && !w.chunks.is_empty() {
+                // quanti pezzi di ogni misura, e quanta parte dell'edificio sono: se finisce tutto nelle prime, si scioglie
+                let mut size = [(0, 0.0f32); 6];
+                for v in w.chunks.iter().map(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3)) {
+                    let k = [0.06, 0.25, 1.0, 4.0, 16.0].iter().filter(|m| v > **m).count();
+                    size[k] = (size[k].0 + 1, size[k].1 + v);
+                }
+                let all = w.props[i].n0 as f32 * w.props[i].body.grid.size.powi(3);
+                let says: Vec<String> = size.iter().map(|(n, v)| format!("{n} ({:.0}%)", 100.0 * v / all)).collect();
+                println!("  {name} {:.1} s: {}", t as f32 / 60.0, says.join("  "));
+            }
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}, il grosso in aria {air} passi e risale {rise:.2} m", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
+        s.save(name, 8);
+    }
+}
+/// Le cose lasciate lungo le strade stanno su da sole: se no vengono giù intere al primo colpo di striscio.
+#[test]
+fn le_tracce_si_reggono() {
+    for (name, many, _) in traces::TRACES {
+        for seed in 0..many {
+            let c = Prop::new(0, Vec3::ZERO, 0.0, traces::sample(name, seed).unwrap()).check();
+            assert!(c.loose.is_empty() && c.crushed.is_empty(), "{name} {seed}: {} {}", c.loose.len(), c.crushed.len());
+        }
     }
 }

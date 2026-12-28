@@ -16,12 +16,17 @@ const LONG: u32 = 12;
 /// Cubetti oltre i quali una struttura è enorme.
 const VAST: usize = 40_000;
 
-/// Esito dei conti: i rimasugli da sbriciolare, i pezzi che cadono, i cubetti che stanno per cedere, da che parte si ribalta.
+/// Quante sezioni possono cedere una dopo l'altra nello stesso conto.
+const ROUNDS: usize = 4;
+
+/// Esito dei conti: i rimasugli da sbriciolare, i cubetti schiacciati, i pezzi che cadono, da che parte si ribalta.
 struct Verdict {
     scraps: Vec<usize>,
+    crushed: Vec<usize>,
     falls: Vec<Vec<usize>>,
-    weak: Vec<usize>,
     lean: Vec3,
+    /// Ciò che resta in piedi va guardato di nuovo.
+    more: bool,
 }
 /// Un conto in corso su una struttura.
 pub struct Sum {
@@ -43,12 +48,30 @@ fn clerk() -> &'static Sender<Job> {
         tx
     })
 }
-/// `whole`: niente rimasugli, li guarda qualcun altro.
+/// Tutto ciò che cede di fila, finché non viene giù il grosso: aspettare fra una sezione e l'altra faceva sembrare
+/// il crollo in ritardo sul colpo. `whole`: niente rimasugli, li guarda qualcun altro.
 fn judge(mut p: Prop, whole: bool) -> Verdict {
     let scraps = if whole { vec![] } else { p.body.grid.scraps(SCRAP) };
     scraps.iter().for_each(|&i| _ = p.body.grid.remove(i));
-    let c = p.check();
-    Verdict { scraps, falls: p.pieces(&c.loose), weak: c.crushed, lean: c.lean }
+    let mut v = Verdict { scraps, crushed: vec![], falls: vec![], lean: Vec3::ZERO, more: false };
+    for _ in 0..ROUNDS {
+        let c = p.check();
+        if c.lean != Vec3::ZERO {
+            v.lean = c.lean;
+        }
+        let falls = p.pieces(&c.loose);
+        let main = falls.iter().any(|f| f.len() * 3 > p.body.grid.count);
+        v.falls.extend(falls);
+        v.more = !c.crushed.is_empty();
+        if main || !v.more {
+            break;
+        }
+        for i in c.loose.into_iter().chain(c.crushed.iter().copied()) {
+            p.body.grid.remove(i);
+        }
+        v.crushed.extend(c.crushed);
+    }
+    v
 }
 
 impl World {
@@ -106,20 +129,23 @@ impl World {
             out.ev.push(Ev::Voxels { cells, size: g.size, dir: Vec3::Y, force: 0.6 });
         }
         // nel frattempo qualcosa può essere già saltato via
-        v.weak.retain(|&i| g.cells[i] != 0);
+        v.crushed.retain(|&i| g.cells[i] != 0);
+        if !v.crushed.is_empty() {
+            let cells = v.crushed.iter().map(|&i| (pose.transform_point(g.center(g.cell_of(i))), g.remove(i))).collect();
+            out.ev.push(Ev::Voxels { cells, size: g.size, dir: Vec3::Y, force: 2.0 });
+        }
         v.falls.iter_mut().for_each(|c| c.retain(|&i| g.cells[i] != 0 && g.cells[i] != mat::EARTH));
         v.falls.retain(|c| !c.is_empty());
         let (size, base) = (g.size, prop.body.pose.translation.y);
-        prop.lean = v.lean;
-        if v.weak.is_empty() {
-            prop.strain = 0.0;
-        } else if prop.strain == 0.0 {
-            prop.strain = 1e-3;
+        if v.lean != Vec3::ZERO {
+            prop.tilt = v.lean;
         }
-        prop.weak = v.weak;
         let n: usize = v.falls.iter().map(|c| c.len()).sum();
         if n == 0 {
             self.sync_shape(w);
+            if v.more {
+                self.ask(w, at);
+            }
             return;
         }
         if n as f32 * size.powi(3) > 0.2 {
@@ -147,10 +173,20 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
             self.fell(w, cells, lean + side, out);
         }
-        self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + v.lean * (c.y - base) * 0.8);
+        // un pezzo di muro intero gira attorno al piede dalla parte che ha ceduto, o scende dritto; le briciole cadono e basta
+        let tilt = if v.lean == Vec3::ZERO { self.props[w].tilt } else { v.lean };
+        let g = &self.props[w].body.grid;
+        let (walls, falls): (Vec<_>, Vec<_>) = falls.into_iter().partition(|c| c.len() as f32 * g.size.powi(3) > super::crash::SLAB);
+        for cells in walls {
+            self.tumble(w, cells, tilt, out);
+        }
+        self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + tilt * (c.y - base) * 0.3);
         self.sync_shape(w);
         let prop = &mut self.props[w];
         prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);
+        if v.more {
+            self.ask(w, at);
+        }
     }
 
     /// La sagoma fisica segue quella visibile.

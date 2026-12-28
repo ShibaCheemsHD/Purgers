@@ -699,7 +699,7 @@ impl World {
             Act::Roll | Act::Snap => self.trundle(w, goal, there, out),
             Act::Burst => {
                 self.whipped(w, PAIN.1, 1.5, out);
-                self.tumble(w, out);
+                self.roll_over(w, out);
                 if w.t > OPEN {
                     w.set(Act::Daze);
                     for k in (0..LINKS).step_by(2) {
@@ -712,14 +712,14 @@ impl World {
                 }
             }
             Act::Daze => {
-                self.tumble(w, out);
+                self.roll_over(w, out);
                 if w.t > DAZE {
                     w.set(Act::Flip);
                     out.ev.push(Ev::Sound(Snd::Roar, w.pos, 1.2));
                 }
             }
             Act::Flip => {
-                self.tumble(w, out);
+                self.roll_over(w, out);
                 if w.t > FLIP {
                     // da qui in poi le vertebre seguono la scia della testa
                     let spine: Vec<Vec3> = w.links.iter().flatten().map(|b| b.pose.translation).collect();
@@ -734,7 +734,7 @@ impl World {
                 }
             }
             Act::Seek | Act::Coil => {
-                self.tumble(w, out);
+                self.roll_over(w, out);
                 let d = flat(w.pos - w.gut);
                 let (far, away) = (d.length(), d.normalize_or(-w.ahead()));
                 // un campo che da lontano porta dritto allo stomaco, e da vicino gli gira attorno
@@ -913,7 +913,7 @@ impl World {
     }
 
     /// Lo stomaco per conto suo: vola, rimbalza, rotola sfondando ciò che trova, si corica e vomita.
-    fn tumble(&mut self, w: &mut Wheel, out: &mut Out) {
+    fn roll_over(&mut self, w: &mut Wheel, out: &mut Out) {
         w.grind -= 1.2 * DT;
         let flat_v = flat(w.fly);
         let high = 1.85 + (0.78 - 1.85) * smooth(w.tip);

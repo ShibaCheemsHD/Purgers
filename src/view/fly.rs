@@ -109,7 +109,8 @@ impl Soar {
             self.pace = 0.0;
             self.punch.v += 1.5;
         }
-        self.since = if up { 0.0 } else { self.since + dt };
+        // all'inizio non si è appena atterrati: se no per un secondo sparisce ciò che cade davanti
+        self.since = if up { 0.0 } else if self.t == 0.0 { 9.0 } else { self.since + dt };
         self.k += (up as i32 as f32 - self.k) * ease(if up { 5.5 } else { 8.0 });
         // `slam` rimbalza indietro: quello non è frenare
         let ahead = p.vel.dot(vec3(-yaw.sin(), 0.0, -yaw.cos())) > 1.0;

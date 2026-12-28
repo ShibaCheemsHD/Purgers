@@ -9,6 +9,7 @@ mod day;
 mod dress;
 mod dent;
 mod fauna;
+mod flock;
 mod flow;
 mod fly;
 mod foot;
@@ -32,13 +33,16 @@ mod great;
 mod miracle;
 mod motion;
 mod meadow;
+mod volume;
 mod wake;
 mod land;
 mod nest;
+mod omen;
 mod opts;
 mod otre;
 mod pace;
 mod plow;
+mod plunge;
 pub mod prova;
 mod ranges;
 mod real;
@@ -68,6 +72,7 @@ mod weigh;
 use crate::sim::Mode;
 use crate::sim::depot;
 use crate::sim::matter::Break;
+use crate::sim::miracle::{Leap, WIND};
 use crate::sim::swarm::samples;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
@@ -288,10 +293,12 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
+        embedded_asset!(app, "volume.wesl");
         embedded_asset!(app, "gloom.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
+        embedded_asset!(app, "phantom.wesl");
         embedded_asset!(app, "gullet.wesl");
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
@@ -303,9 +310,11 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
+            MaterialPlugin::<omen::Phantom>::default(),
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
+            volume::plugin,
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
@@ -391,13 +400,14 @@ impl Plugin for ViewPlugin {
                 supply::setup,
                 otre::setup,
                 plow::setup,
-                miracle::setup,
+                (miracle::setup, flock::setup, omen::setup),
                 sound::setup,
                 sheet::setup,
             )
                 .chain(),
         )
         .init_resource::<tier::Rows>()
+        .init_resource::<flock::Flock>()
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
@@ -416,7 +426,7 @@ impl Plugin for ViewPlugin {
                 skin::follow,
                 (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -469,6 +479,7 @@ fn setup(
             DistanceFog::default(),
             EnvironmentMapLight::default(),
             style::Finish::default(),
+            volume::Smog::default(),
             Transform::from_xyz(0.0, 2.0, 11.0),
         ))
         .id();
@@ -666,6 +677,8 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
     (look.right, look.halo, look.call, look.turn) = (false, false, false, 0);
+    // anche quelli di una prova: a trenta fotogrammi il secondo passo richiuderebbe il lancio appena aperto
+    (look.cmd.halo, look.cmd.digit, look.cmd.turn) = (false, 0, 0);
     // nel deposito la mano la usa il giro del gioco
     look.hand &= flow.stage == Stage::Depot;
     let t = std::time::Instant::now();
@@ -719,6 +732,12 @@ fn camera(
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
     let (yaw, pitch) = (look.yaw, look.pitch + look.recoil);
+    let fell = matches!(p.leap, Some(Leap::Plunge { t, .. }) if t > WIND);
+    if fell {
+        // chi mirava a piombo si troverebbe a guardarsi i piedi: cadendo lo sguardo si rialza sulla preda
+        look.pitch += (LEVEL - look.pitch).max(0.0) * (1.0 - (-9.0 * dt).exp());
+        look.fov_kick = look.fov_kick.max(0.30);
+    }
     let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, t, opts.shake(), dt);
     // in volo la telecamera è un'altra: da una all'altra si passa scivolando
     look.soar.run(&view.sim, p, yaw, dt);
@@ -775,6 +794,8 @@ fn camera(
     }
 }
 
+/// Quanto si guarda in basso quando la Caduta tocca terra.
+const LEVEL: f32 = -0.30;
 /// Più in là di così non c'è più mappa.
 const SIGHT: f32 = 700.0;
 /// Fin dove si vede una cosa di raggio `r`: quando sarebbe un paio di punti sullo schermo sparisce. Le strutture intatte
@@ -796,13 +817,20 @@ pub fn between(near: f32, far: f32) -> VisibilityRange {
 }
 
 /// Quale versione serve al blocco `k` di un pezzo messo in `t`. Una sala intera è un pezzo solo: si guarda il blocco.
+/// Chi ha una veste (`dress.rs`) la cambia tutta insieme: ogni versione è tagliata fra i blocchi in modo diverso, e due
+/// diverse accostate lasciano buchi a denti.
 /// E se è abbastanza vicino da avere il tratto.
 fn near(b: &Body, t: &Transform, big: f32, k: usize, eye: Vec3, zoom: f32, now: usize, foe: bool) -> (usize, bool) {
     let (n, side) = ((b.grid.dims + mesh::BLOCK - 1) / mesh::BLOCK, mesh::BLOCK as f32 * b.grid.size);
     let k = k as i32;
     let c = IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)).as_vec3() + 0.5;
-    let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
-    let d = t.transform_point(b.grid.origin + c * side).distance(eye) - half * big;
+    let d = if dress::suited(&b.grid).is_some() {
+        let (p, half) = (t.compute_affine().inverse().transform_point3(eye) - b.grid.origin, b.grid.dims.as_vec3() * b.grid.size * 0.5);
+        ((p - half).abs() - half).max(Vec3::ZERO).length() * big
+    } else {
+        let half = b.grid.dims.as_vec3().max_element().min(mesh::BLOCK as f32) * b.grid.size * 0.5;
+        t.transform_point(b.grid.origin + c * side).distance(eye) - half * big
+    };
     // alberi e case hanno cubetti grossi e forme larghe: reggono prima le versioni leggere
     let broad = (b.grid.size / 0.13).clamp(1.0, 1.6);
     (thin::level(now, b.grid.size, d * zoom / big * broad), d < if foe { style::REACH_FOE } else { style::REACH } + 1.0)
@@ -847,6 +875,17 @@ fn sync(
         }
     }
     let foes = view.sim.beasts().count();
+    // i Muri appena chiamati salgono da sotto terra
+    let rising: Vec<(u32, f32)> = view
+        .sim
+        .miracles
+        .wires
+        .iter()
+        .filter_map(|w| match w.what {
+            crate::sim::miracle::Line::Wall(id) if w.sunk() != 0.0 => Some((id, w.sunk())),
+            _ => None,
+        })
+        .collect();
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
         // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
@@ -861,6 +900,9 @@ fn sync(
         let big = b.lens.map_or(1.0, |l| l.0);
         if let Some((k, base)) = b.lens {
             t = t.with_translation(t.translation * k + base).with_scale(Vec3::splat(k));
+        }
+        if let Some((_, k)) = rising.iter().find(|r| r.0 == b.id) {
+            t.translation.y -= 1.9 * k;
         }
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
@@ -964,7 +1006,9 @@ fn sync(
                 if let Some(b) = by.get(&f.id) {
                     // subito nella versione giusta: nascere pieno per un fotogramma costa più di tutto il resto
                     let t = Transform::from_translation(b.pose.translation).with_rotation(b.pose.rotation);
-                    (p.level, p.inked) = if b.lens.is_none() { near(b, &t, 1.0, f.block, eye, zoom, 0, s.foe) } else { (0, true) };
+                    // vicino alla soglia vale la versione che hanno già gli altri blocchi
+                    let now = s.parts.values().next().filter(|_| dress::suited(&b.grid).is_some()).map_or(0, |p| p.level);
+                    (p.level, p.inked) = if b.lens.is_none() { near(b, &t, 1.0, f.block, eye, zoom, now, s.foe) } else { (0, true) };
                 }
                 p.wear(&mut cmd, small, f.glass, s.root, &mats.3);
                 s.parts.insert(key, p);

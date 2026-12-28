@@ -93,7 +93,8 @@ pub fn planks(seed: u32) -> Vec<(Vec3, Vec3, f32, bool)> {
             continue;
         }
         out.push((vec3(x + j, 0.0, 0.75), vec3(x - j, 1.75 + 0.3 * h(k, 2), -0.95), 0.09, true));
-        out.push((vec3(x + 0.3 * s, 0.0, -0.45), vec3(x, 1.35, 0.35), 0.08, true));
+        // il puntello sta davanti, sotto il peso delle assi: dietro non lo reggeva, e al primo colpo veniva giù tutto
+        out.push((vec3(x + 0.3 * s, 0.0, -1.20), vec3(x - j * 0.8, 1.85, -0.92), 0.08, true));
     }
     // assi inchiodate di traverso
     for k in 0..5 {
@@ -133,7 +134,8 @@ fn barricade(seed: u32) -> Grid {
             for (a, b, r, pole) in &list {
                 let d = (*b - *a).abs();
                 let m = if d.y > d.x.max(d.z) { mat::WOOD } else if d.x > d.z { mat::WOOD_X } else { mat::WOOD_Z };
-                o = add(o, m, cap(p, *a, *b, if *pole { *r } else { *r * 0.75 }, *r * 0.72));
+                // un palo più sottile di mezza casella in diagonale si perderebbe a tratti, e sopra non reggerebbe niente
+                o = add(o, m, if *pole { cap(p, *a, *b, *r, *r * 0.92) } else { cap(p, *a, *b, *r * 0.75, *r * 0.72) });
             }
             for (c, a) in &bags {
                 o = add(o, mat::HIDE, bx(Quat::from_rotation_y(-a) * (p - *c), Vec3::ZERO, vec3(0.36, 0.14, 0.20), 0.11));
@@ -189,9 +191,9 @@ fn fire() -> Grid {
         })
     })
 }
-/// Cinque tumuli in fila, ognuno con la sua croce: l'ultimo è rimasto aperto.
+/// Cinque tumuli in fila, ognuno con la sua croce: l'ultimo è rimasto aperto, e la croce senza terra attorno pende meno.
 pub fn mounds() -> impl Iterator<Item = (f32, f32, f32)> {
-    (0..5).map(|k| (-2.8 + 1.4 * k as f32, 0.25 * (hash3(IVec3::new(k, 2, 2), 8) - 0.5), 0.35 * (hash3(IVec3::new(k, 3, 2), 8) - 0.5)))
+    (0..5).map(|k| (-2.8 + 1.4 * k as f32, 0.25 * (hash3(IVec3::new(k, 2, 2), 8) - 0.5), if k < 4 { 0.35 } else { 0.18 } * (hash3(IVec3::new(k, 3, 2), 8) - 0.5)))
 }
 fn crosses() -> Grid {
     shelf("croci", 0, || {
@@ -203,7 +205,7 @@ fn crosses() -> Grid {
                     o = add(o, mat::STONE_B, (r.length() - 1.0) * 0.26);
                 }
                 let c = Quat::from_rotation_z(-tilt) * (p - vec3(x, 0.0, z - 0.85));
-                o = add(o, mat::WOOD, bx(c, vec3(0.0, 0.62, 0.0), vec3(0.055, 0.66, 0.045), 0.0));
+                o = add(o, mat::WOOD, bx(c, vec3(0.0, 0.62, 0.0), vec3(0.075, 0.66, 0.06), 0.0));
                 o = add(o, mat::WOOD_X, bx(c, vec3(0.0, 0.92, 0.05), vec3(0.32, 0.055, 0.045), 0.0));
             }
             o
