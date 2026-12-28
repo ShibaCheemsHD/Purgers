@@ -308,7 +308,8 @@ impl Wheel {
             return;
         }
         let of = |h: (f32, f32, f32)| {
-            if shot.force > 3.0 {
+            // la Caldaia in pressione spinge fino a 3,6, ma resta un colpo leggero
+            if shot.force > 4.5 {
                 h.0
             } else if shot.heat > 0.0 {
                 h.2

@@ -1774,6 +1774,39 @@ mod turno {
         (0..n).for_each(|_| w.step(&[Input::default()]));
         w.ev.clear();
     }
+    /// Arriva una volta sola, dopo il primo nido ripulito e lontano dagli altri.
+    #[test]
+    fn macina_entra_in_partita_una_volta() {
+        let mut seen = 0;
+        for seed in [3, 5, 8] {
+            let mut w = zone(seed);
+            idle(&mut w, 300);
+            assert!(w.wheels.is_empty(), "troppo presto");
+            let open: Vec<usize> = (0..w.nests.len()).filter(|k| !w.nests[*k].lone()).collect();
+            if open.len() < 2 {
+                continue;
+            }
+            w.nests[open[0]].pure = Some(1.0);
+            // fuori da tutti i nidi, in un punto qualunque della zona
+            let spot = (0..900).map(|i| vec3((i % 30) as f32 * 12.0 - 174.0, 0.0, (i / 30) as f32 * 12.0 - 174.0));
+            let spot = spot.map(|p| w.soil.on(p)).find(|p| w.nests.iter().all(|n| n.inside(*p) < -40.0)).unwrap();
+            for _ in 0..900 {
+                w.players[0].hp = 100.0;
+                w.players[0].pos = spot;
+                w.step(&[Input::default()]);
+            }
+            println!("MACINA in partita, seme {seed}: {}, a {:.0} m", w.wheels.len(), w.wheels.first().map_or(0.0, |m| m.pos.distance(spot)));
+            assert_eq!(w.wheels.len(), 1);
+            w.wheels.clear();
+            for _ in 0..400 {
+                w.players[0].hp = 100.0;
+                w.step(&[Input::default()]);
+            }
+            assert!(w.wheels.is_empty(), "ne arriva un'altra");
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
     fn quiet(w: &mut World) {
         w.pack.clear();
         w.fleas.clear();
