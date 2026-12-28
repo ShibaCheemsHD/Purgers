@@ -392,7 +392,8 @@ fn mount(back: &Back, way: Way, ammo: Ammo, d: &mut Dice) -> Gun {
         Way::Gullet => {
             let t = high(0.06, 0.40);
             let at = back.at(t) + vec3(d.of(-0.08, 0.08), 0.30, -0.22);
-            let set = Quat::from_rotation_y(d.of(-0.12, 0.12)) * Quat::from_rotation_x(0.10);
+            // si apre di traverso, mai come un muso
+            let set = Quat::from_rotation_y(d.of(-0.12, 0.12)) * Quat::from_rotation_z(d.side() * d.of(0.95, 1.55)) * Quat::from_rotation_x(0.10);
             Gun { way, ammo, at, muzzle: at + set * vec3(0.0, 0.0, -0.36), set }
         }
         Way::Mortar => {

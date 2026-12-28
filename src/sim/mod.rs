@@ -1617,17 +1617,20 @@ impl World {
             }
         }
         let stuck = go.translation.with_y(0.0).length() < flat_want.length() * 0.4;
+        // la carne morta cede sotto chi spinge: chi resta fermo contro un mucchio lo scosta tutto, coi corpi che stanno
+        // dietro a reggerlo, perché non deve chiudere una porta
+        let dead = |c: &Chunk| matter::of(c.main).kind == matter::Break::Pulp || matches!(c.main, voxel::mat::BONE | voxel::mat::PLATE);
+        let mut heap = false;
         for h in hits {
             let Some(rb) = self.phys.colliders[h].parent() else { continue };
-            // la carne morta cede sotto chi spinge, e chi resta fermo la scosta: un mucchio non deve chiudere una porta
-            let limp = stuck && self.chunks.iter().any(|c| c.rb == rb && matter::of(c.main).kind == matter::Break::Pulp);
+            if stuck && self.chunks.iter().any(|c| c.rb == rb && dead(c)) {
+                heap = true;
+            }
             let b = &mut self.phys.bodies[rb];
             let d = b.center_of_mass() - at;
             let push = vec3(want.x, 0.0, want.z) / DT;
             // solo ciò che sta davanti, non ciò su cui cammina
-            if limp && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
-                b.apply_impulse((push * 0.9 + Vec3::Y * 1.1) * b.mass(), true);
-            } else if d.y > 0.2 && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
+            if d.y > 0.2 && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
                 b.apply_impulse(push * b.mass().min(45.0) * 0.12, true);
             }
         }
@@ -1635,7 +1638,9 @@ impl World {
             let b = &mut self.phys.bodies[c.rb];
             let d = b.center_of_mass() - at;
             let push = vec3(want.x, 0.0, want.z) / DT;
-            if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
+            if heap && dead(c) && (-0.8..1.4).contains(&d.y) && vec3(d.x, 0.0, d.z).length() < 1.5 && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
+                b.apply_impulse((push * 0.9 + Vec3::Y * 1.1) * b.mass(), true);
+            } else if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
                 b.apply_impulse((push * 0.25 + Vec3::Y * 0.3) * b.mass(), true);
             }
         }

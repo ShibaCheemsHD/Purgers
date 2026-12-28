@@ -630,7 +630,7 @@ pub fn plugin(app: &mut App) {
                                     let gun = (tumor::Way::ALL[k], tumor::Ammo::ALL[(k + nest()) % 3]);
                                     let kind = crate::sim::breed::sprout(40 + 11 * k as u32 + nest() as u32, k * 2, true, Some(gun));
                                     v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
-                                    v.sim.spawn_flayed(FOE + vec3(24.5 + 3.6 * k as f32, 0.0, -9.0), BACK, Mode::Fight);
+                                    v.sim.spawn_flayed(FOE + vec3(25.1 + 2.9 * k as f32, 0.0, -9.0), BACK, Mode::Fight);
                                 }
                                 v.sim.rouse();
                                 return;
@@ -3424,9 +3424,11 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     let p = &mut v.sim.players[0];
                     (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
                 }
-                if f < 420 {
+                if f < 500 {
                     // restano a tiro: qui si guarda come sparano
-                    for b in &mut v.sim.pack {
+                    for (k, b) in v.sim.pack.iter_mut().enumerate() {
+                        let x = FOE.x + 25.1 + 2.9 * k as f32;
+                        b.pos.x = b.pos.x.clamp(x - 0.4, x + 0.4);
                         b.pos.z = b.pos.z.min(FOE.z - 7.0);
                     }
                 }
@@ -3434,10 +3436,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let near = v.sim.pack.iter().filter(|b| b.alive).map(|b| b.pos).min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me - Vec3::Z * 9.0);
                 (l.yaw, l.pitch) = ((me.x - near.x).atan2(me.z - near.z), -0.06);
                 l.arm = Arm::Boiler;
-                let side = if f < 200 { 0.0 } else if f / 80 % 2 == 0 { 0.8 } else { -0.8 };
-                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 420 && f % 60 < 46, mv: vec2(side, 0.0), ..default() };
-                let (a, b, fov) = if f < 200 {
-                    (FOE + vec3(33.4, 2.0, -1.2), FOE + vec3(27.6, 1.0, -7.2), 0.80)
+                let side = if f < 290 { 0.0 } else if f / 80 % 2 == 0 { 0.8 } else { -0.8 };
+                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 470 && f % 60 < 46, mv: vec2(side, 0.0), ..default() };
+                let (a, b, fov) = if f < 290 {
+                    (FOE + vec3(32.6, 1.9, 0.6), FOE + vec3(28.0, 1.1, -7.2), 0.68)
                 } else {
                     (me + vec3(2.6, 2.6, 5.2), me + vec3(-0.4, 0.7, -5.0), 0.90)
                 };

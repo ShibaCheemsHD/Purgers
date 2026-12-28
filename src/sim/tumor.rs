@@ -263,7 +263,9 @@ impl Gun {
                 if q.length() > 0.62 {
                     return o;
                 }
-                let neck = cap(q, vec3(0.0, -0.34, 0.26), vec3(0.0, 0.02, 0.05), 0.17, 0.135) - 0.012 * (q.y * 40.0).sin();
+                // il collo scende sempre nella schiena, comunque sia girata la bocca
+                let root = self.set.inverse() * vec3(0.0, -0.34, 0.26);
+                let neck = cap(q, root, vec3(0.0, 0.02, 0.05), 0.17, 0.135) - 0.012 * (q.y * 40.0).sin();
                 let head = ell(q, vec3(0.0, 0.055, -0.07), vec3(0.165, 0.125, 0.25));
                 let d = blend(neck, head, 0.06) - 0.025 * rough(q * 9.0, 71);
                 let mut o = (if d < 0.0 && d < o.1 { if rough(q * 4.0, 74) > -0.05 { mat::TUMOR } else { mat::MUSCLE_Z } } else { o.0 }, blend(o.1, d, 0.05));

@@ -22,7 +22,7 @@ const BURN: (f32, u32) = (2.2, 15);
 const STICK: f32 = 2.6;
 pub const DRAG: f32 = 0.55;
 /// Fra un colpo e l'altro di tutto il branco: mai una scarica che non si può schivare.
-const TURN: f32 = 0.45;
+const TURN: f32 = 0.8;
 /// Un colpo che non trova niente si perde.
 const LIFE: f32 = 5.0;
 
