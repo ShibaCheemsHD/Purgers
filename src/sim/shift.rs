@@ -267,6 +267,19 @@ impl Zone {
             list.iter().map(|(q, r, f)| 1.0 - (p.distance(*q) - r) / f).fold(0.0, f32::max).min(1.0)
         }
     }
+    /// Dà forma alla terra e la semina. Restituisce che cosa posarci sopra e che cosa cresce in ogni casella.
+    pub fn shape(&self, soil: &mut super::soil::Soil) -> (Plan, Vec<u8>) {
+        soil.roll(self.seed % 5000 + 40, self.biome.lay(), self.calm());
+        for (at, wide, high) in &self.hills {
+            soil.raise(*at, *wide, *high);
+        }
+        let (plan, rings) = (self.plan(), self.rings());
+        soil.erode(&plan, self.biome, self.seed, self.calm());
+        let mut crop = plan.paint(soil, self.biome, self.seed, &rings);
+        soil.explain(&plan, self.seed);
+        soil.suit(&mut crop, self.seed);
+        (plan, crop)
+    }
     /// Le pattuglie: ognuna fa la spola tra due punti di interesse, e nessuna comincia addosso a chi atterra.
     fn bands(&self) -> Vec<Band> {
         let mut r = Rng::new(self.seed as u64 * 31 + 5);
@@ -379,16 +392,8 @@ impl World {
         let mut w = World::new(players);
         w.clear();
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
-        w.soil.roll(zone.seed % 5000 + 40, zone.biome.lay(), zone.calm());
-        for (at, wide, high) in &zone.hills {
-            w.soil.raise(*at, *wide, *high);
-        }
-        let (plan, rings) = (zone.plan(), zone.rings());
-        {
-            let calm = zone.calm();
-            w.soil.trench(plan.water.iter().map(|b| (&b.line[..], b.wide, b.deep)), |p| (1.0 - calm(p) * 1.6).max(0.0));
-        }
-        w.meadow = Meadow::new(plan.paint(&mut w.soil, zone.biome, zone.seed, &rings));
+        let (plan, crop) = zone.shape(&mut w.soil);
+        w.meadow = Meadow::new(crop);
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
         for n in zone.nests.iter() {
             if quit() {

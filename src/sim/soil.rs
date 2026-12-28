@@ -34,7 +34,7 @@ pub enum Dig {
     },
 }
 
-fn soft(x: f32) -> f32 {
+pub(super) fn soft(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
@@ -107,7 +107,7 @@ pub struct Lay {
 #[derive(Default)]
 pub struct Soil {
     /// Quote dei nodi; vuoto finché è tutto piatto.
-    high: Vec<f32>,
+    pub(super) high: Vec<f32>,
     top: f32,
     /// Cambia a ogni scavo o collina.
     pub rev: usize,
@@ -118,6 +118,8 @@ pub struct Soil {
     /// Di che cosa è fatta la superficie, casella per casella (`PATCHES` per lato), e da che parte vanno i solchi, in
     /// 256esimi di mezzo giro. Vuoto dove è terra e basta.
     pub paint: Vec<[u8; 2]>,
+    /// Perché la terra è fatta così, un valore al metro: umido, roccia, calpestato, fertile (`erode.rs`).
+    pub cause: Vec<[u8; 4]>,
 }
 /// Caselle di superficie per lato: una ogni passo della griglia.
 pub const PATCHES: usize = NODES - 1;
@@ -146,7 +148,7 @@ impl Soil {
         self.high.is_empty()
     }
     /// Cambia le quote nel rettangolo tra `lo` e `hi`.
-    fn change(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32) {
+    pub(super) fn change(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32) {
         if self.high.is_empty() {
             self.high = vec![0.0; NODES * NODES];
         }
@@ -161,7 +163,7 @@ impl Soil {
         self.rev += 1;
     }
     /// Come `change`, ma a strisce su più processori: per quando si rifà tutta la zona.
-    fn sweep(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32 + Sync) {
+    pub(super) fn sweep(&mut self, lo: Vec2, hi: Vec2, f: impl Fn(Vec2, f32) -> f32 + Sync) {
         if self.high.is_empty() {
             self.high = vec![0.0; NODES * NODES];
         }

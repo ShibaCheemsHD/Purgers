@@ -136,9 +136,12 @@ pub fn floor(
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
         let paint = &view.sim.soil.paint;
         let map = (!paint.is_empty()).then(|| images.add(super::skin::map(paint)));
+        let cause = &view.sim.soil.cause;
+        let why = (!cause.is_empty()).then(|| images.add(super::skin::causes(cause)));
         for h in [&mats.0, &mats.4, &mats.5] {
             if let Some(mut s) = skins.get_mut(h) {
                 s.extension.paint = map.clone();
+                s.extension.cause = why.clone();
             }
         }
         // il deposito è sospeso nel vuoto

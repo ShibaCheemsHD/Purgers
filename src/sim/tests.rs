@@ -5210,3 +5210,48 @@ mod scala {
         println!("MAPPA non raggiunti {bad} su {all}");
     }
 }
+
+/// Il suolo visto dall'alto senza aprire il gioco: rilievo e cause. `POSE=cartella BIOMA=n SEME=n`.
+#[test]
+#[ignore]
+fn vedi_suolo() {
+    let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    let dir = std::env::var("POSE").unwrap_or("/tmp/suolo".into());
+    std::fs::create_dir_all(&dir).unwrap();
+    for b in 0..3 {
+        if var("BIOMA").is_some_and(|k: usize| k != b) {
+            continue;
+        }
+        let zone = shift::Zone::of(var("SEME").unwrap_or(3) as u32, scape::Biome::ALL[b]);
+        let mut s = soil::Soil::default();
+        let t = std::time::Instant::now();
+        let (_, crop) = zone.shape(&mut s);
+        println!("{:?}: {:.2} s", zone.biome, t.elapsed().as_secs_f32());
+        let n = erode::CAUSES;
+        let (mut shade, mut why) = (vec![], vec![]);
+        let mut steep = 0;
+        for i in 0..n * n {
+            let p = vec3((i % n) as f32 + 0.5 - soil::HALF, 0.0, (i / n) as f32 + 0.5 - soil::HALF);
+            let g = s.slope(p);
+            steep += (g.length() > soil::STEEP) as usize;
+            let l = 0.62 - 0.45 * (g.x + g.z);
+            let h = 0.75 + 0.02 * s.at(p);
+            let grown = crop[(i % n) * 2 + (i / n) * 2 * soil::PATCHES] & 15 != 0;
+            let tint = match s.skin(p) {
+                m if m == voxel::mat::WATER => [0.3, 0.5, 1.0],
+                m if m == voxel::mat::TRACK || m == voxel::mat::COBBLE => [1.0, 0.85, 0.6],
+                _ if grown => [0.75, 1.0, 0.65],
+                _ => [0.9; 3],
+            };
+            shade.extend(tint.map(|c| (c * l * h * 255.0).clamp(0.0, 255.0) as u8));
+            let c = s.cause[i];
+            why.extend([c[1], c[3].max(c[2] / 3), c[0]].map(|v| (v as f32 * 0.7 + 70.0 * l) as u8));
+        }
+        println!("troppo ripido: {:.3}%", steep as f32 * 100.0 / (n * n) as f32);
+        for (name, px) in [("rilievo", shade), ("cause", why)] {
+            let mut out = format!("P6 {n} {n} 255\n").into_bytes();
+            out.extend(px);
+            std::fs::write(format!("{dir}/{b}-{name}.ppm"), out).unwrap();
+        }
+    }
+}

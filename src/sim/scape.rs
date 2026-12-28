@@ -123,7 +123,7 @@ pub struct Plan {
     pub town: Option<Vec2>,
 }
 
-fn inside(edge: &[Vec2], p: Vec2) -> f32 {
+pub(super) fn inside(edge: &[Vec2], p: Vec2) -> f32 {
     // metri dal lato più vicino: positivo dentro. I contorni sono sempre convessi e girano nello stesso verso
     let n = edge.len();
     (0..n).map(|k| {

@@ -51,6 +51,7 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var wake_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var floor_tex: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var cause: texture_2d<f32>;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -487,6 +488,19 @@ fn mixed(all: ptr<function, array<f32, 7>>, id: u32, much: f32, dry: f32, worn: 
     }
 }
 
+// Perché la terra è fatta così (vedi erode.rs): x umida, y roccia, z calpestata, w fertile. Un valore al metro, sfumato.
+fn cause_at(g: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(cause));
+    if (size.x < 2) { return vec4<f32>(0.0); }
+    let at = g - 0.5;
+    let i = vec2<i32>(floor(at)) + size / 2;
+    let f = fract(at);
+    let top = size - 1;
+    let a = mix(textureLoad(cause, clamp(i, vec2<i32>(0), top), 0), textureLoad(cause, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0), f.x);
+    let b = mix(textureLoad(cause, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0), textureLoad(cause, clamp(i + 1, vec2<i32>(0), top), 0), f.x);
+    return mix(a, b, f.y);
+}
+
 // `q` metri sulla superficie, `side` e `up` i suoi due versi nel mondo.
 fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, run: vec2<f32>) -> Floor {
     let g = world.xz;
@@ -518,6 +532,18 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     } else {
         mixed(&all, 0u, 1.0, smoothstep(0.42, 0.66, wide), smoothstep(0.57, 0.70, some), stony);
     }
+    // le cause: dove si passa l'erba sparisce, dove l'acqua si ferma è verde e poi fango, dove è ripido c'è roccia
+    let why = clamp(cause_at(g) + vec4<f32>(rag, rag * 1.4, rag * 1.6, 0.0), vec4<f32>(0.0), vec4<f32>(1.0));
+    let trod = smoothstep(0.30, 0.75, why.z) * (1.0 - all[PAVED]);
+    let mud = smoothstep(0.70, 0.90, why.x) * (1.0 - all[PAVED]);
+    let bare = max(trod * 0.9, mud);
+    all[LUSH] += all[DRY] * smoothstep(0.15, 0.55, max(why.x, why.w));
+    all[DRY] *= 1.0 - smoothstep(0.15, 0.55, max(why.x, why.w));
+    all[LUSH] *= 1.0 - bare;
+    all[DRY] *= 1.0 - bare;
+    all[LEAVES] *= 1.0 - 0.75 * bare;
+    all[DIRT] += bare;
+    let rock = smoothstep(0.35, 0.65, why.y) * (1.0 - all[PAVED]);
     // sulle pareti ripide l'erba non regge: resta la terra tagliata
     let steep = 1.0 - smoothstep(0.62, 0.82, n.y + (some - 0.5) * 0.2);
     if (steep > 0.0) {
@@ -610,6 +636,26 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     // macchie larghe di tinta: un prato non è mai tutto dello stesso verde
     let mood_a = noise(g * 0.047 + 90.0) * 0.6 + noise(g * 0.23 + 55.0) * 0.4;
     out.color *= mix(vec3<f32>(0.80, 0.84, 0.86), vec3<f32>(1.20, 1.12, 0.98), smoothstep(0.25, 0.75, mood_a));
+    // la terra bagnata è scura e lucida, e il rilievo si chiude
+    let wet = smoothstep(0.45, 0.95, why.x) * (1.0 - 0.6 * smoothstep(0.3, 0.9, all[LUSH]));
+    out.color *= mix(1.0, 0.50, wet);
+    out.rough = mix(out.rough, 0.34 + 0.3 * out.height, wet);
+    out.lean *= mix(1.0, 0.55, wet);
+    if (rock > 0.02) {
+        // la roccia spunta dalla terra: prima le parti alte
+        let much = smoothstep(0.30, 0.62, rock + (0.5 - out.height) * 0.35 * (1.0 - rock));
+        let r = bed(9, q0 / 1.0 * 0.4, zone(q0 * 0.4), dx * 0.4, dy * 0.4);
+        // gli strati: righe larghe che seguono la quota
+        let s = world.y * 2.3 + noise(g * 0.35 + 5.0) * 1.6;
+        let band = 0.80 + 0.32 * noise(vec2<f32>(s, 3.0)) + 0.16 * noise(vec2<f32>(s * 3.7, 9.0));
+        let face = vec3<f32>(0.265, 0.240, 0.200) * r.color * 4.0 * band * mix(0.72, 1.0, r.open);
+        out.color = mix(out.color, face, much);
+        out.lean = mix(out.lean, r.lean * 1.6, much);
+        out.height = mix(out.height, r.height, much);
+        out.open = mix(out.open, r.open, much);
+        out.rough = mix(out.rough, r.rough, much);
+        out.sun = mix(out.sun, 1.0, much);
+    }
     // il nido guasta la terra: più scura e spenta, ma si legge ancora
     let gray = dot(out.color, vec3<f32>(0.30, 0.59, 0.11));
     out.color = mix(out.color, mix(vec3<f32>(gray), out.color, 0.55) * vec3<f32>(0.66, 0.53, 0.48), burnt);
