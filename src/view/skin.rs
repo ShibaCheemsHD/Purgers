@@ -401,6 +401,11 @@ pub struct Sky {
     /// Quelle della tappa che viene: si danno il cambio.
     #[texture(3)]
     pub spare: Handle<Image>,
+    /// Le montagne in pianta e dove le tocca il sole: vedi `ranges.rs`.
+    #[texture(4)]
+    pub relief: Option<Handle<Image>>,
+    #[texture(5)]
+    pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
