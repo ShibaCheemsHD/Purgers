@@ -370,8 +370,8 @@ pub(super) fn shapes() -> &'static [Grid; 5] {
             (vec3(-0.84, -0.60, -0.96), vec3(0.84, 0.76, 0.72), chest),
             (vec3(-0.76, -0.60, -0.36), vec3(0.76, 0.76, 1.12), belly),
             (vec3(-0.56, -0.56, -0.32), vec3(0.56, 0.52, 1.16), tail),
-            (vec3(-0.28, -0.92, -0.28), vec3(0.44, 0.28, 0.28), |p, new| if new { carnal::cover(p, 0.8, 560, 0.0, |p| upper(p, true)) } else { upper(p, false) }),
-            (vec3(-0.32, -0.92, -0.32), vec3(0.44, 0.24, 0.32), |p, new| if new { carnal::cover(p, 0.8, 580, 0.0, |p| fore(p, true)) } else { fore(p, false) }),
+            (vec3(-0.32, -0.92, -0.32), vec3(0.44, 0.28, 0.32), |p, new| if new { carnal::cover(p, 0.8, 560, 0.0, |p| upper(p, true)) } else { upper(p, false) }),
+            (vec3(-0.40, -0.92, -0.40), vec3(0.44, 0.24, 0.40), |p, new| if new { carnal::cover(p, 0.8, 580, 0.0, |p| fore(p, true)) } else { fore(p, false) }),
         ];
         std::thread::scope(|s| {
             jobs.map(|(lo, hi, f)| {

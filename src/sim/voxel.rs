@@ -405,7 +405,27 @@ impl Grid {
         }
         let mut g = Grid::sculpt_fine(lo, hi, size, res, new).weighing(&g);
         g.tidy();
+        g.shed();
         g
+    }
+    /// Toglie dalla forma le briciole rimaste senza cubetti attorno, che si vedrebbero senza poterle colpire.
+    fn shed(&mut self) {
+        let Some((f, off)) = self.form.take() else { return };
+        let mut f = Arc::unwrap_or_clone(f);
+        let (mut dist, mut mats) = (f.dist.to_vec(), f.mats.to_vec());
+        for i in 0..mats.len() {
+            let p = cell_at(f.dims, i);
+            // la superficie passa fino a un punto più in là: anche lì ci dev'essere un cubetto vicino
+            let bare = |o: IVec3| {
+                let c = (p + o).div_euclid(IVec3::splat(f.res));
+                (0..27).all(|k| self.get(c + cell_at(IVec3::splat(3), k) - 1) == 0)
+            };
+            if mats[i] != 0 && [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().any(bare) {
+                (dist[i], mats[i]) = (short(-2.0), 0);
+            }
+        }
+        (f.dist, f.mats) = (dist.into(), mats.into());
+        self.form = Some((Arc::new(f), off));
     }
     /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma
     /// sporge da lui restano i cubetti propri, se no lì ci sarebbe un buco.
