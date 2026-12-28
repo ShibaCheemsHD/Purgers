@@ -348,7 +348,10 @@ fn carve(eye: vec3<f32>, ray: vec3<f32>, wall: f32, hits: array<vec4<f32>, 8>, n
     }
     let toxic = step(b.tone.r * 1.7, b.tone.g);
     let hot = matter(&b, p + ray * wide * 0.06, false).y - 0.06 + (dot(face, -ray) - 0.55) * 0.45 * step(0.05, b.fire.x);
-    return Half(vec4<f32>(b.tone.rgb * l, 1.0), vec4<f32>(wall, t, sun, clamp(hot, 0.0, 1.2) * mix(1.0, -1.0, toxic)));
+    // la polvere resta trasparente e senza tratto: piena sembrava un mucchio di sassi. Oltre uno, l'alfa dice quanto è rada
+    let dusty = b.half.w == 1.0 || b.half.w == 2.0 || (b.half.w == 0.0 && b.way.y < 0.8);
+    let thin = select(0.0, 0.36 + 0.56 * b.fire.y, dusty);
+    return Half(vec4<f32>(b.tone.rgb * l, 1.0 + thin), vec4<f32>(wall, t, sun, clamp(hot, 0.0, 1.2) * mix(1.0, -1.0, toxic)));
 }
 // Quanti metri vale un'unità di "quanto si è addentro".
 fn scale(b: ptr<function, Body>) -> f32 {
@@ -405,6 +408,7 @@ fn cut_out(uv: vec2<f32>, where_: vec2<f32>, wall: f32) -> Whole {
     var cover = 0.0;
     var sum = 0.0;
     var full = 0.0;
+    var thin = 0.0;
     for (var j = 0; j < 9; j++) {
         let q = clamp(base + vec2<i32>(j % 3 - 1, j / 3 - 1), vec2<i32>(0), small - 1);
         let o = (vec2<f32>(q) - at) / 1.6;
@@ -414,7 +418,8 @@ fn cut_out(uv: vec2<f32>, where_: vec2<f32>, wall: f32) -> Whole {
         let front = step(d.y + 0.2, min(d.x, wall));
         let w = max(1.0 - dot(o, o), 0.02) * max(1.0 / (1.0 + apart * apart * 4.0), front * 0.8) + 0.00001;
         let k = w * step(0.75, v.a);
-        cover += v.a * w;
+        cover += min(v.a, 1.0) * w;
+        thin += max(v.a - 1.0, 0.0) * k;
         sum += w;
         c += v.rgb * k;
         deep_ += d.yzw * k;
@@ -424,6 +429,7 @@ fn cut_out(uv: vec2<f32>, where_: vec2<f32>, wall: f32) -> Whole {
     if (full <= 0.0) { return Whole(vec4<f32>(0.0), vec4<f32>(wall + 2.0, 0.0, 0.0, 0.0)); }
     c /= full;
     deep_ /= full;
+    thin /= full;
     let away = min(deep_.x, wall);
     let sun = deep_.y;
     let toxic = deep_.z < 0.0;
@@ -441,6 +447,7 @@ fn cut_out(uv: vec2<f32>, where_: vec2<f32>, wall: f32) -> Whole {
         // l'ombra non è mai nera, e la luce piena è solo una falce: se no sembrano macchie su un lenzuolo
         lit = 0.13 + 0.25 * band(sun, 0.34) + 0.52 * band(sun, 0.72);
     }
+    lit *= 1.0 - 0.35 * step(0.18, thin);
     let sky = max(smog.air.rgb, vec3<f32>(0.02));
     c *= vec3<f32>(0.85, 0.80, 1.0) * mix(1.0, 0.7, lit) + smog.gold.rgb / sky * lit;
     var f = flat_fire(t, look);
@@ -448,12 +455,14 @@ fn cut_out(uv: vec2<f32>, where_: vec2<f32>, wall: f32) -> Whole {
     c = mix(c, f.rgb, f.a);
     let fog = (1.0 - exp(-max(away - 25.0, 0.0) / 260.0)) * 0.8;
     c = mix(c, smog.haze.rgb, fog);
-    return Whole(vec4<f32>(c * a, a), vec4<f32>(away + 2.0, a, 0.0, 0.0));
+    a *= 1.0 - thin;
+    return Whole(vec4<f32>(c * a, a), vec4<f32>(away + 2.0, a * (1.0 - 2.0 * step(0.18, thin)), 0.0, 0.0));
 }
 // Il tratto: dove il fumo finisce e dove una gobba ne copre un'altra. Più grosso dal lato in ombra, come sul resto.
 fn inked(at: vec2<i32>, c: vec4<f32>) -> vec4<f32> {
     let me = textureLoad(half_deep, at, 0);
     let look = i32(smog.clock.y + 0.5);
+    // sotto zero è polvere
     if (me.y < 0.5 || look == 3) { return c; }
     let size = vec2<i32>(textureDimensions(half_deep));
     let tall = f32(size.y);
@@ -462,7 +471,7 @@ fn inked(at: vec2<i32>, c: vec4<f32>) -> vec4<f32> {
         let g = chunk();
         for (var i = 0; i < 4; i++) {
             let o = array<vec2<i32>, 4>(vec2<i32>(g, 0), vec2<i32>(-g, 0), vec2<i32>(0, g), vec2<i32>(0, -g))[i];
-            line = max(line, 1.0 - textureLoad(half_deep, clamp(at + o, vec2<i32>(0), size - 1), 0).y);
+            line = max(line, 1.0 - max(textureLoad(half_deep, clamp(at + o, vec2<i32>(0), size - 1), 0).y, 0.0));
         }
         return vec4<f32>(c.rgb * mix(1.0, 0.40, step(0.5, line)), c.a);
     }
@@ -475,7 +484,7 @@ fn inked(at: vec2<i32>, c: vec4<f32>) -> vec4<f32> {
         let d = vec2<f32>(cos(a), sin(a));
         let o = d * r * (1.0 - 0.55 * dot(d, tilt));
         let q = textureLoad(half_deep, clamp(at + vec2<i32>(round(o)), vec2<i32>(0), size - 1), 0);
-        line = max(line, 1.0 - q.y);
+        line = max(line, 1.0 - max(q.y, 0.0));
         // davanti a me c'è un'altra gobba
         line = max(line, 0.85 * smoothstep(0.035, 0.055, (me.x - q.x) / (far + 3.0)) * step(0.5, q.y));
     }

@@ -151,7 +151,9 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
                 let own = select(vec3<f32>(3.0, 0.62, 0.05), c / max(max(c.r, max(c.g, c.b)), 0.01) * 2.2, extra < 0.0);
                 s = mix(s, own, step(0.62, hot));
                 let line = select(0.0, 1.0 - smoothstep(0.035, 0.055, e), sheet.sun.w < 1.5);
-                o = vec4<f32>(mix(s, s * 0.30, line) * a, a);
+                let airy = step(in.color.a, 0.85) * step(abs(extra), 0.05);
+                let k = a * mix(1.0, 0.62 * (1.0 - age * 0.7), airy);
+                o = vec4<f32>(mix(s, s * 0.30, line * (1.0 - airy)) * k, k);
                 break;
             }
             let hot = max(extra, 0.0) * pow(1.0 - age, 3.0) * smoothstep(0.05, 0.60, body - cut + (0.55 - f) * 0.5);
