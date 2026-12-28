@@ -279,7 +279,7 @@ fn ray_of(uv: vec2<f32>) -> vec3<f32> {
     let w = fin.world_from_clip * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     return normalize(w.xyz / w.w - fin.eye.xyz);
 }
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 33.0 * d / (d + 115.0) * (1.0 + pow(d / 1050.0, 3.0)); }
 fn still(px: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715)))); }
 // Angoli e piedi delle cose: quanto il punto sta in fondo rispetto a coppie di punti opposti. 1/distanza è dritta lungo un
 // piano, quindi un muro o una strada visti di striscio non si sporcano.
@@ -317,7 +317,9 @@ fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
         let w = 1.0 - 0.55 * t;
         much += w;
         if (any(q < vec2<f32>(0.0)) || any(q > vec2<f32>(1.0))) { sum += w * 0.35; continue; }
-        sum += w * step(SKY - 2.0, textureSampleLevel(img, smp, q, 0.0).a) ;
+        // solo il cielo aperto fa luce: i monti la fermano come tutto il resto
+        let a = textureSampleLevel(img, smp, q, 0.0).a;
+        sum += w * step(SKY - 2.0, a) * step(a, SKY + 3.0);
     }
     let ray = ray_of(uv);
     let side = max(dot(ray, fin.sun.xyz), 0.0);
@@ -391,7 +393,7 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
             let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
             let low = exp(-max(at.y + 1.0, 0.0) / 11.0);
             let far = 1.0 - exp(-max(d - 45.0, 0.0) / 380.0);
-            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.50) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z;
+            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.34) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z;
             c = mix(c, mist * 0.92, k);
         }
     } else if (fin.art.z > 0.0) {
@@ -400,7 +402,7 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
         let l = lum(fin.haze.rgb);
         let cold = mix(vec3<f32>(l), fin.haze.rgb, 0.35) * vec3<f32>(0.86, 0.95, 1.03) * 0.80;
         let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
-        c = mix(c, mist * 0.95, (1.0 - smoothstep(-0.01, 0.13, ray.y)) * 0.75 * fin.art.z);
+        c = mix(c, mist * 0.95, (1.0 - smoothstep(-0.01, 0.13, ray.y)) * select(0.75, 0.16, d > 805.0) * fin.art.z);
     }
     if (fin.art.y > 0.0) {
         // guardando in giù dall'alto non c'è polvere fra l'occhio e la terra

@@ -8,6 +8,7 @@ mod crowd;
 mod day;
 mod dress;
 mod dent;
+mod fauna;
 mod flow;
 mod fly;
 mod foot;
@@ -39,6 +40,7 @@ mod otre;
 mod pace;
 mod plow;
 pub mod prova;
+mod ranges;
 mod real;
 mod rig;
 mod works;
@@ -407,7 +409,7 @@ impl Plugin for ViewPlugin {
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 skin::follow,
-                (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
+                (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
                 (style::outline, style::chalk).chain(),
@@ -487,7 +489,7 @@ fn setup(
     angel::spawn(&mut cmd, 0, &mut meshes, &m);
     angel::spawn_view_gun(&mut cmd, cam, &mut meshes, &m);
     cmd.spawn((
-        Mesh3d(meshes.add(Sphere::new(700.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
+        Mesh3d(meshes.add(Sphere::new(9000.0).mesh().uv(48, 24).with_inverted_winding().unwrap())),
         MeshMaterial3d(skies.add(Sky::default())),
         NotShadowCaster,
         Dome,
@@ -495,7 +497,7 @@ fn setup(
     cmd.insert_resource(m);
 }
 
-/// La volta del cielo: sta sempre attorno a chi guarda, o dal bordo della zona se ne vedrebbe la fine.
+/// La volta del cielo, dietro alle montagne di `ranges.rs`: sta sempre attorno a chi guarda, o dal bordo della zona se ne vedrebbe la fine.
 #[derive(Component)]
 struct Dome;
 fn dome(cam: Single<&Transform, (With<Cam>, Without<Dome>)>, mut sky: Single<&mut Transform, With<Dome>>) {

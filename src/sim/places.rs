@@ -297,7 +297,7 @@ pub fn sample(name: &str, seed: u32) -> Option<Grid> {
         "linfa" => super::boon::sap(seed == 1).clone(),
         "porta" => super::boon::door().clone(),
         "aureola" => super::boon::relic().clone(),
-        _ => return None,
+        _ => return super::traces::sample(name, seed),
     })
 }
 

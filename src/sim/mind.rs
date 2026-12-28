@@ -340,9 +340,11 @@ impl World {
         let to = flat(p.pos - at);
         let d = to.length();
         let there = p.hp > 0.0 && !p.drop;
+        // chi è già in caccia non si fa fermare dalla pioggia né dal buio
+        let dim = if m.aware() { 1.0 } else { self.air.sight() };
         if (self.tick + id).is_multiple_of(BLINK) {
             let facing = d < CLOSE || m.aware() || face.dot(to / d.max(0.01)) > 0.2;
-            m.seen = there && facing && d < SIGHT && self.sees(at + Vec3::Y * high, p.pos + Vec3::Y * 1.3);
+            m.seen = there && facing && d < SIGHT * dim && self.sees(at + Vec3::Y * high, p.pos + Vec3::Y * 1.3);
         }
         m.sent &= d > 30.0 || m.horde;
         if m.seen || m.sent {
@@ -357,7 +359,7 @@ impl World {
         }
         // da lontano ci mette un paio di secondi, da vicino un attimo
         m.hunch += if m.seen { 0.5 + 4.0 * (1.0 - d / SIGHT).max(0.0).powi(2) } else { -0.35 } * DT;
-        let loud = if p.arm == Arm::Scraper { HEAR_BLADE } else { HEAR };
+        let loud = if p.arm == Arm::Scraper { HEAR_BLADE } else { HEAR } * self.air.hearing();
         if std::mem::take(&mut m.stung) || there && p.since_shot == 0.0 && d < loud {
             m.hunch = 1.0;
         }

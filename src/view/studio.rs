@@ -106,21 +106,21 @@ pub fn feed(cam: Single<&mut Finish, With<Cam>>, view: Res<View>, (look, opts): 
         (f.art, f.air) = (Vec4::ZERO, Vec4::ZERO);
         return;
     }
-    let (c, night, storm) = (now.day.cast(), now.day.hour == Hour::Night, now.day.weather == Weather::Storm);
+    let (c, night, storm) = (now.now.cast(), now.night(), now.now.storm());
     // di notte e nel temporale non c'è un sole che possa fare ombre di nuvole
-    let sun = if night { 0.45 } else if storm { 0.0 } else { 1.0 };
-    let cover = match now.day.weather {
+    let sun = (1.0 - 0.55 * night) * (1.0 - storm);
+    let cover = now.now.over(|w| match w {
         Weather::Clear => 0.34,
         Weather::Cloudy => 0.50,
         _ => 0.30,
-    };
+    });
     // al dettaglio basso niente raggi né ombra di contatto: sono i due che leggono lo schermo tante volte
     let rich = (opts.detail() > 0) as u8 as f32;
-    f.art = vec4(k('n') * sun, rich * k('r') * if night { 0.35 } else { sun }, k('l'), rich * k('c'));
+    f.art = vec4(k('n') * sun, rich * k('r') * (sun + (0.35 - sun) * night), k('l'), rich * k('c'));
     f.air = vec4(k('p'), k('m') * (1.0 - 0.75 * now.under()), cover, time.elapsed_secs());
     let me = view.sim.players[0].pos;
-    f.sun = c.to.extend(night as u8 as f32);
-    f.gold = (c.sun * if night { 0.25 } else { 1.0 }).extend(me.x);
+    f.sun = c.to.extend(now.now.moon() as u8 as f32);
+    f.gold = (c.sun * (1.0 - 0.75 * night)).extend(me.x);
     f.haze = c.haze.extend(me.z);
     let eye = look.eye();
     let close = view.sim.nests.iter().map(|n| n.at.distance(eye)).fold(f32::MAX, f32::min);

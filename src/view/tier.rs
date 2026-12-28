@@ -84,7 +84,7 @@ pub fn ways(opts: Res<Opts>, style: Res<Style>, trial: Res<Trial>, mats: Res<Mat
             m.extension.ways = want;
         }
     }
-    let want = Ways(ours | Ways::LEAN | Ways::AFAR);
+    let want = Ways(ours | Ways::LEAN | Ways::AFAR | if tier(&opts).lean { 0 } else { Ways::LONG });
     if skins.get(&mats.5).is_some_and(|m| m.extension.ways != want)
         && let Some(mut m) = skins.get_mut(&mats.5)
     {
