@@ -288,6 +288,7 @@ pub fn play(
                 let near = look.cam.translation + d.normalize_or(Vec3::Y) * (far * 0.05).min(9.0);
                 all.push(at(Cue::Thunder, near, 1.25 - 0.6 * (far / 210.0).min(1.0)).speed(1.05 - 0.25 * (far / 210.0).min(1.0)).wait(far / 340.0));
             }
+            Ev::Flock(p) => all.push(at(Cue::Flock, *p + Vec3::Y * 4.0, 1.0)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {
                 if let Some(p) = list.first() {

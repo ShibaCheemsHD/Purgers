@@ -607,6 +607,7 @@ impl World {
         // il tempo di arrivare al limite della vista e di girargli attorno
         let until = self.time + gap(&mouths[mouths.len() - 1]) / 6.0 + 14.0;
         self.close = until;
+        self.dread(hive, me);
         for i in 0..all.min(room) {
             // mescolati: ogni quattro o cinque pulci uno scorticato
             let big = i * HORDE.0 / all != (i + 1) * HORDE.0 / all;

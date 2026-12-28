@@ -44,6 +44,8 @@ pub enum Kind {
     Belfry,
     /// Una struttura dei luoghi (`places.rs`), col nome che ha in `outpost::kept`.
     Named(&'static str),
+    /// Una traccia di chi c'era (`traces.rs`): quale, e in che stato.
+    Trace(&'static str, u8),
 }
 
 /// Le forme delle case: larghezza, profondità, piani, e se il tetto è crollato.
@@ -89,6 +91,10 @@ impl Kind {
             Kind::Well => (2.4, 2.4),
             Kind::Stall => (3.4, 2.4),
             Kind::Hedge | Kind::Drywall => (3.0, 1.0),
+            Kind::Trace(n, _) => {
+                let r = super::traces::TRACES.iter().find(|t| t.0 == n).unwrap().2;
+                (r * 2.0, r * 2.0)
+            }
             Kind::Log => (5.0, 1.0),
             Kind::Bale => (1.7, 1.7),
             Kind::Bush => (2.4, 2.4),
@@ -109,7 +115,7 @@ impl Kind {
     }
     /// Bassa: chi arriva di corsa la scavalca.
     pub fn low(self) -> bool {
-        matches!(self, Kind::Drywall | Kind::Log | Kind::Stump)
+        matches!(self, Kind::Drywall | Kind::Log | Kind::Stump | Kind::Trace("fagotti" | "bivacco" | "croci", _))
     }
     /// Quanto affonda nel terreno, per non restare sospesa su un pendio.
     pub fn sunk(self) -> f32 {
@@ -117,7 +123,7 @@ impl Kind {
             Kind::House(_) | Kind::Farm | Kind::Barn | Kind::Church | Kind::Belfry => 1.0,
             Kind::Drywall | Kind::Fountain | Kind::Well => 0.3,
             Kind::Hedge | Kind::Bush | Kind::Log | Kind::Mossy => 0.2,
-            Kind::Bale | Kind::Stall | Kind::Snag | Kind::Scarecrow => 0.05,
+            Kind::Bale | Kind::Stall | Kind::Snag | Kind::Scarecrow | Kind::Trace(..) => 0.05,
             _ => 0.35,
         }
     }
@@ -183,6 +189,9 @@ impl Kind {
     pub fn grid(self, seed: u32) -> Grid {
         if let Kind::Named(n) = self {
             return outpost::known(n, seed);
+        }
+        if let Kind::Trace(n, s) = self {
+            return outpost::known(n, s as u32);
         }
         let seed = seed % self.many();
         match self {
@@ -258,7 +267,7 @@ impl Kind {
             Kind::Barn => barn(),
             Kind::Church => church(),
             Kind::Belfry => belfry(),
-            Kind::Snag | Kind::Mossy | Kind::Named(_) => unreachable!(),
+            Kind::Snag | Kind::Mossy | Kind::Named(_) | Kind::Trace(..) => unreachable!(),
         }
     }
 }

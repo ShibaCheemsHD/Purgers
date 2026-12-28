@@ -34,7 +34,9 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 27] = [
+const GAME: [&str; 29] = [
+    "tracce",
+    "segnali",
     "tempo",
     "ali",
     "schianti",
@@ -443,6 +445,8 @@ pub fn from_args() -> Option<Script> {
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
         // la forma della mappa, sempre dagli stessi quattro posti
         // il cielo che cambia da un punto fermo: con `--passa --corri 900 --svelto` passano ore in pochi fotogrammi
+        "tracce" => (0..10).map(|k| 311 + 12 * k).collect(),
+        "segnali" => (0..16).map(|k| 304 + 12 * k).collect(),
         "tempo" => (0..20).map(|k| 311 + 2 * k).collect(),
         "rilievo" => (0..4).map(|k| 311 + 12 * k).collect(),
         // il suolo dove è fatto in un certo modo per un motivo: `--nido` sceglie quale
@@ -1492,6 +1496,86 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     l.fixed = still(c + vec3(9.0, 2.6, 10.0), c + Vec3::Y * 2.0, 1.0);
                 }
                 _ => {}
+            }
+        }
+        // le tracce sulla mappa, una ogni dodici fotogrammi: tre barricate, tre campi, le tombe, un rogo, carri per strada
+        "tracce" => {
+            v.sim.players[0].hp = 100.0;
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if f < 300 || (f - 300) % 12 != 0 {
+                return;
+            }
+            let k = ((f - 300) / 12) as usize;
+            let plan = zone.plan();
+            let of = |n: &str| plan.items.iter().filter(|i| matches!(i.kind, crate::sim::flora::Kind::Trace(m, _) if m == n)).map(|i| (i.at, i.turn)).collect::<Vec<_>>();
+            if k == 0 {
+                let list: Vec<_> = crate::sim::traces::TRACES.iter().map(|t| (t.0, of(t.0).len())).collect();
+                println!("TRACCE {list:?}");
+            }
+            let (name, n, far, up) = [("barricata", 0, 11.0, 3.4), ("barricata", 2, 9.0, 2.2), ("bivacco", 0, 13.0, 4.2), ("bivacco", 1, 15.0, 6.0), ("croci", 0, 9.0, 2.6), ("rogo", 0, 14.0, 3.0), ("carro", 1, 9.0, 2.4), ("carro", 5, 14.0, 4.0), ("carro", 9, 9.0, 2.2), ("barricata", 4, 16.0, 6.0)][k.min(9)];
+            let all = of(name);
+            let Some((at, turn)) = all.get(n % all.len().max(1)).copied() else { return };
+            let to = on(v, at);
+            let (eye, _) = (0..12)
+                .map(|i| {
+                    let d = Quat::from_rotation_y(turn + 0.5 + i as f32 * 0.5236) * Vec3::Z;
+                    let eye = v.sim.soil.on(to + d * far) + Vec3::Y * up;
+                    let look = to + Vec3::Y * 1.6 - eye;
+                    (eye, v.sim.raycast(eye, look.normalize(), look.length()).0.min(look.length() - 3.0) - 0.05 * i as f32)
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            l.fixed = Some((Transform::from_translation(eye).looking_at(to + Vec3::Y * 1.0, Vec3::Y), 1.1));
+            let q = v.sim.soil.on(eye + (eye - to).with_y(0.0).normalize() * 5.0);
+            let p = &mut v.sim.players[0];
+            (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+            println!("TRACCIA {name} {n}: {at}");
+        }
+        // corvi, bestie e fumo: `--nido` 0 il branco, 1 lo stormo, 2 un'orda annunciata, 3 un posto che brucia
+        "segnali" => {
+            v.sim.players[0].hp = 100.0;
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            if f < 300 {
+                return;
+            }
+            let k = nest_or(0);
+            let put = |v: &mut View, q: Vec3, d: Vec3| {
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-d.x).atan2(-d.z));
+            };
+            if f == 300 {
+                let to = match k {
+                    0 | 2 => {
+                        let h = v.sim.fauna.herds.iter().map(|h| h.at).min_by(|a, b| a.distance(zone.land).total_cmp(&b.distance(zone.land))).unwrap();
+                        on(v, h)
+                    }
+                    1 => v.sim.fauna.flocks.iter().filter(|o| !o.watch).map(|o| o.home).min_by(|a, b| a.distance(on(v, zone.land)).total_cmp(&b.distance(on(v, zone.land)))).unwrap(),
+                    _ => v.sim.shift.as_ref().unwrap().smokes[0].1,
+                };
+                // la visuale più libera attorno
+                let far = [13.0, 12.0, 34.0, 190.0][k.min(3)];
+                let up = [2.6, 2.2, 5.0, 9.0][k.min(3)];
+                let (eye, _) = (0..24)
+                    .map(|i| {
+                        let d = Quat::from_rotation_y(i as f32 * 0.2618) * Vec3::Z;
+                        let eye = v.sim.soil.on(to + d * far) + Vec3::Y * up;
+                        let look = to + Vec3::Y * 1.2 - eye;
+                        (eye, v.sim.raycast(eye, look.normalize(), look.length()).0 / look.length() + eye.y * 0.002)
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap();
+                let d = (to - eye).with_y(0.0).normalize();
+                let high = [0.6, 1.6, 6.0, 26.0][k.min(3)];
+                l.fixed = Some((Transform::from_translation(eye).looking_at(to + Vec3::Y * high, Vec3::Y), 1.05));
+                let q = v.sim.soil.on(if k == 0 || k == 1 { eye - d * 16.0 } else { eye + d * 8.0 + d.cross(Vec3::Y) * 3.0 });
+                put(v, q, d);
+                println!("SEGNALI {k}: {eye} verso {to}");
+            }
+            if f == 336 && k < 3 {
+                let from = l.fixed.unwrap().0;
+                let d = from.forward().with_y(0.0).normalize();
+                let me = from.translation;
+                v.sim.dread(me + if k == 2 { d * 130.0 } else { -d * 40.0 }, me + if k == 2 { -d * 30.0 } else { d * 80.0 });
             }
         }
         "suolo" | "rilievo" | "tempo" => {

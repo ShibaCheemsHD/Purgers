@@ -40,7 +40,7 @@ pub struct Day {
     pub(super) way: f32,
     pub(super) seed: u32,
     /// A che punto della giornata: ogni tappa ha nuvole sue.
-    page: u32,
+    pub(super) page: u32,
 }
 /// Luci e colori che ne escono; tutti lineari.
 #[derive(Clone, Copy, Debug)]
@@ -254,6 +254,8 @@ impl Mix {
             c.to = flat * high.cos() + Vec3::Y * high.sin();
             c.sun = own.sun;
             c.lux = own.lux * ((high + 0.02) / 0.16).clamp(0.0, 1.0);
+            // crepuscolo: senza sole né luna resta il chiarore del cielo, e la terra non diventa nera
+            c.lift *= 1.0 + 5.2 * k * (1.0 - k);
         }
         c
     }
@@ -493,11 +495,16 @@ pub fn run(
             // purificato, il fumo si dirada in mezzo minuto
             *to = n.at.extend(n.pure.map_or(1.0, |t| (1.0 - t / 30.0).max(0.0)));
         }
+        // dal quinto in poi i posti che bruciano: oltre 2 è il segno che il fumo è di legna, non di nido
+        for (to, s) in now.nests[5..].iter_mut().zip(view.sim.shift.iter().flat_map(|s| &s.smokes)) {
+            *to = s.1.extend(if s.2 > 0.0 { 2.0 + s.2 } else { 0.0 });
+        }
         for (_, s) in skies.iter_mut() {
             if s.dome.haze.w as usize == DAY {
                 s.dome = Dome { nests: now.nests, ..veil };
                 (s.dome.live.y, s.dome.live.z) = (now.clock * 0.00035, flash);
                 s.dome.turn.x = second;
+                (s.dome.turn.z, s.dome.turn.w) = (air.wind.x, air.wind.y);
             }
         }
     }
@@ -687,14 +694,14 @@ mod tests {
 
     #[test]
     fn cielo_ogni_zona_il_suo() {
-        let days: Vec<Day> = (0..400).map(Day::roll).collect();
+        let days: Vec<Day> = (0..1200).map(Day::roll).collect();
         for (h, _) in clime::HOURS {
             for (w, _) in clime::WEATHERS {
                 assert!(days.iter().any(|d| d.hour == h && d.weather == w), "{h:?} {w:?} non capita mai");
             }
         }
         let clear = days.iter().filter(|d| d.weather == Clear).count();
-        assert!((120..220).contains(&clear), "sereni {clear} su 400");
+        assert!((360..660).contains(&clear), "sereni {clear} su 1200");
         for d in &days {
             let c = d.cast();
             assert!(c.to.y > 0.1 && (c.to.length() - 1.0).abs() < 1e-3, "sole sotto terra: {d:?}");

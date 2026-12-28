@@ -415,29 +415,32 @@ fn plume(d: vec3<f32>, nest: vec4<f32>) -> vec4<f32> {
     let side = max(length(d.xz), 0.001);
     let ahead = d.xz / side;
     let eye = view_bindings::view.world_position;
+    // il fumo di un incendio: più sottile e chiaro, piegato dal vento, e non sale fino alle nuvole
+    let wood = nest.w > 1.5;
+    let bend = select(vec2<f32>(0.80, 0.60), normalize(sky.turn.zw + 1e-4) * (0.7 + 0.8 * length(sky.turn.zw)), wood);
     var o = nest.xz - eye.xz;
     var t = 0.0;
     var y = 0.0;
     // il vento la sposta con la quota, e la quota dipende da dove passa: due giri bastano
     for (var k = 0; k < 3; k++) {
-        o = nest.xz - eye.xz + vec2<f32>(0.80, 0.60) * (y * 0.22 + y * y * 0.0011);
+        o = nest.xz - eye.xz + bend * (y * 0.22 + y * y * 0.0011);
         t = dot(o, ahead);
         y = eye.y + d.y / side * t - nest.y;
     }
     if (t <= 1.0 || y < -30.0) { return vec4<f32>(0.0); }
-    let wide = 17.0 + 0.20 * max(y, 0.0);
+    let wide = select(12.0 + 0.125 * max(y, 0.0), 4.0 + 0.17 * max(y, 0.0), wood);
     let x = (o.x * ahead.y - o.y * ahead.x) / wide;
     if (abs(x) > 2.2) { return vec4<f32>(0.0); }
     // gli sbuffi crescono con la colonna e rotolano in su; larghi quanto alti a ogni quota
     let sunny = clamp((sky.sun.z * ahead.x - sky.sun.x * ahead.y) * -1.6, -1.0, 1.0);
-    var p = vec2<f32>(x * 1.1, log(1.0 + max(y, -20.0) / 85.0) * 5.5 - globals.time * 0.05);
+    var p = vec2<f32>(x * 1.1, log(1.0 + max(y, -20.0) / select(85.0, 26.0, wood)) * 5.5 - globals.time * select(0.05, 0.16, wood));
     p += 0.35 * (vec2<f32>(noise(p * 2.2 + nest.x), noise(p * 2.2 + nest.x + 40.0)) - 0.5);
     let big = puffs(p, floor(nest.x), 1.1);
     let small = puffs(p * 2.3, floor(nest.x) + 5.0, 2.5);
     let body = big.x + small.x * 0.35 - 0.5 * smoothstep(0.8, 1.35, abs(x));
     let mild = sky.live.x;
     let ragged = body + mild * 0.45 * (fbm(p * 5.0 + nest.x) - 0.5);
-    let solid = smoothstep(mix(0.28, 0.12, mild), mix(0.32, 0.62, mild), ragged) * (1.0 - smoothstep(170.0, 460.0, y));
+    let solid = smoothstep(mix(0.28, 0.12, mild), mix(0.32, 0.62, mild), ragged) * (1.0 - smoothstep(select(170.0, 45.0, wood), select(460.0, 210.0, wood), y));
     // luce di lato: ogni sbuffo ha la sua parte accesa e la sua ombra
     let out = -(big.yz + small.yz * 0.45);
     let tone = clamp(0.42 + 0.62 * dot(out, vec2<f32>(0.8 * sunny, 0.55)) / sqrt(dot(out, out) + 2.2) + 0.16 * x * sunny, 0.0, 1.0);
@@ -445,8 +448,9 @@ fn plume(d: vec3<f32>, nest: vec4<f32>) -> vec4<f32> {
     let dark = vec3<f32>(0.070, 0.018, 0.016) + sky.haze.rgb * vec3<f32>(0.10, 0.05, 0.05);
     let fair = (sky.beam.rgb * 0.4 + sky.haze.rgb * 0.3 + 0.18) * vec3<f32>(0.62, 0.38, 0.27);
     var c = mix(dark, fair, step3);
-    c = mix(c, sky.haze.rgb, 1.0 - exp(-t / 800.0) * smoothstep(-10.0, 70.0, y));
-    return vec4<f32>(c, solid * smoothstep(20.0, 75.0, t) * nest.w);
+    if (wood) { c = mix(vec3<f32>(0.020, 0.019, 0.022), sky.beam.rgb * 0.06 + sky.haze.rgb * 0.26 + 0.02, step3); }
+    c = mix(c, sky.haze.rgb, 1.0 - exp(-t / select(800.0, 1500.0, wood)) * smoothstep(-10.0, select(70.0, 8.0, wood), y));
+    return vec4<f32>(c, solid * smoothstep(20.0, 75.0, t) * select(nest.w * mix(0.85, 0.5, smoothstep(200.0, 600.0, t)), (nest.w - 2.0) * 0.86, wood));
 }
 // SOLE MARCIO: un tuorlo andato a male. Gonfio, il cuore nero, e cola piano verso l'orizzonte.
 fn yolk(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {

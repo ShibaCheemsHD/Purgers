@@ -1154,7 +1154,7 @@ pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
 }
 
 /// Il numero di una materia come lo portano i vertici: sta in un byte, lo riaprono `skin.wesl` e `ink.wesl`.
-fn id(m: u8) -> f32 {
+pub fn id(m: u8) -> f32 {
     m as f32 / 255.0
 }
 /// La stessa superficie in 32 byte per vertice invece di 56, pronta per la scheda video. I punti restano interi:

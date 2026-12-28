@@ -705,7 +705,7 @@ pub fn spawn(
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);
                 spray.c.ring(*p + Vec3::Y * 0.1, Vec3::Y, 1.5, 0.3, gold);
             }
-            Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
+            Ev::Flock(_) | Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
         }
     }
 }
