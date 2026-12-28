@@ -876,8 +876,13 @@ impl World {
     }
 
     pub fn add(&mut self, at: Vec3, yaw: f32, grid: Grid) -> usize {
+        self.add_leaning(at, yaw, 0.0, grid)
+    }
+    /// Come `add`, col lato lungo inclinato di `lean` radianti: muretti e siepi seguono il pendio.
+    pub fn add_leaning(&mut self, at: Vec3, yaw: f32, lean: f32, grid: Grid) -> usize {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
+        prop.body.pose.rotation *= bevy::math::Quat::from_rotation_z(lean);
         let g = &prop.body.grid;
         let made = || crash::planted(g).unwrap_or_else(|| SharedShape::ball(0.01));
         let shell = match g.twin() {

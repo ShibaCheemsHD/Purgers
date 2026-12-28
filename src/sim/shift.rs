@@ -479,7 +479,20 @@ impl World {
             // le forme fatte altrove hanno lo zero alla base, queste a terra: qui conta solo dove tocca
             let at = w.soil.on(vec3(i.at.x, 0.0, i.at.y));
             let at = if g.origin.y < -0.01 { at } else { at - Vec3::Y * foot };
-            let n = w.add(at, i.turn, g);
+            // chi sta in fila poggia sulle altezze ai due estremi, le stesse del vicino: niente gradini fra un tratto e l'altro
+            let long = match i.kind {
+                flora::Kind::Drywall => 1.5,
+                flora::Kind::Hedge => 1.15,
+                _ => 0.0,
+            };
+            let (at, lean) = if long > 0.0 {
+                let d = Vec2::from_angle(-i.turn) * long;
+                let [a, b] = [i.at - d, i.at + d].map(|q| w.soil.at(vec3(q.x, 0.0, q.y)));
+                (at + Vec3::Y * ((a + b) * 0.5 - w.soil.at(at)), ((b - a) / (2.0 * long)).atan().clamp(-0.6, 0.6))
+            } else {
+                (at, 0.0)
+            };
+            let n = w.add_leaning(at, i.turn, lean, g);
             let p = &mut w.props[n];
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
