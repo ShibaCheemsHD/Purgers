@@ -31,7 +31,9 @@ pub fn turn(script: Option<Res<super::prova::Script>>, mut style: ResMut<super::
         }
         None => return,
     };
-    if TURN.swap(k, Relaxed) != k {
+    // con una prova sola non cambia niente: rivestire il mondo spegnerebbe il fumo dei nidi per un fotogramma
+    let many = after("--studio").is_some_and(|s| s.contains(','));
+    if TURN.swap(k, Relaxed) != k && many {
         style.set_changed();
     }
 }
