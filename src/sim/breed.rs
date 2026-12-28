@@ -418,14 +418,20 @@ fn mount(back: &Back, way: Way, ammo: Ammo, d: &mut Dice) -> Gun {
 fn scars(w: &Plan, near: &Blocks, seed: u32, rich: bool) -> Vec<Mark> {
     let d = &mut Dice(seed.wrapping_mul(0x85eb_ca6b) ^ 0x33, 0);
     let mut out: Vec<Mark> = vec![];
-    let many = if rich { 6 + d.pick(4) } else { 3 + d.pick(3) };
-    let first = d.pick(7);
-    for n in 0..many * 5 {
-        if out.len() == many {
+    // prima bocche, occhi, denti e fessure, che danno il carattere; poi bolle, buchi e croste dove resta posto
+    let many = if rich { 3 + d.pick(3) } else { d.pick(2) };
+    let first = d.pick(4);
+    let (mut more, mut tries) = (None, 0..);
+    loop {
+        let n: usize = tries.next().unwrap();
+        if more.is_none() && (out.len() == many || n >= many * 5) {
+            more = Some((n + 18, out.len() + 3));
+        }
+        if more.is_some_and(|(last, all)| n >= last || out.len() >= all) {
             break;
         }
         // la prima è la più grande, e sta sulla massa più grande; ogni tanto invece si apre un fianco intero
-        let what = match if out.is_empty() && rich { 0 } else { (first + out.len() * 3) % 7 } {
+        let what = match if more.is_some() { 4 + (first + out.len()) % 3 } else if out.is_empty() { 0 } else { (first + out.len()) % 4 } {
             0 => What::Mouth { long: if out.is_empty() { d.of(0.20, 0.30) } else { d.of(0.11, 0.17) }, open: d.of(0.045, 0.085), tongue: d.yes(0.5) },
             1 => What::Eyes,
             2 => What::Teeth,
@@ -1209,4 +1215,11 @@ mod tests {
             assert!(a.2.1.is_some(), "razza {n} non morde mai");
         }
     }
+}
+
+/// I pezzi di quattro nidi, uno per razza: per misurarne il peso.
+#[cfg(test)]
+pub fn pieces() -> Vec<Vec<Grid>> {
+    let all = (0..4).flat_map(litter);
+    all.map(|k| [Some(&k.body), k.jaw.as_ref()].into_iter().chain(k.up.iter().map(Option::as_ref)).chain(k.low.iter().map(Option::as_ref)).flatten().cloned().collect()).collect()
 }

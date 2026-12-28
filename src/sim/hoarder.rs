@@ -1901,3 +1901,9 @@ impl World {
         now.flat_map(|h| h.blaze(DT * 6.0, &mut self.rng, out)).collect()
     }
 }
+
+/// Petto, ventre, coda, due braccia.
+#[cfg(test)]
+pub fn pieces() -> Vec<Grid> {
+    [0, 1, 2, 3, 3, 4, 4].map(|k| shapes()[k].clone()).to_vec()
+}

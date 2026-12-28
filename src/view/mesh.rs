@@ -1724,3 +1724,14 @@ mod conti {
         println!("NIDO triangoli per distanza {tris:?}, memoria {:.0} MB", bytes as f32 / 1e6);
     }
 }
+
+/// Triangoli di ogni nemico di carne visto da vicino.
+#[test]
+#[ignore]
+fn misura_peso_della_carne() {
+    use crate::sim::{breed, flea, hoarder};
+    let n = |l: &[Grid]| l.iter().filter_map(|g| build(g, false)).map(|m| m.indices().unwrap().len() / 3).sum::<usize>();
+    println!("PESO pulce {}, Rigattiere {}", n(&flea::pieces()), n(&hoarder::pieces()));
+    let all: Vec<usize> = breed::pieces().iter().map(|l| n(l)).collect();
+    println!("PESO scorticati: media {}, il peggiore {}", all.iter().sum::<usize>() / all.len(), all.iter().max().unwrap());
+}

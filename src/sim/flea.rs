@@ -1073,3 +1073,9 @@ impl Flea {
         }
     }
 }
+
+/// Corpo, due cosce, due stinchi.
+#[cfg(test)]
+pub fn pieces() -> Vec<Grid> {
+    [0, 1, 1, 2, 2].map(|k| shapes()[k].clone()).to_vec()
+}
