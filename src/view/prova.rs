@@ -631,8 +631,8 @@ pub fn plugin(app: &mut App) {
                     }
                     if a_macina() {
                         const BACK: f32 = std::f32::consts::PI;
-                        v.sim.show_macina(FOE, BACK + 0.55, false);
-                        v.sim.show_macina(FOE + vec3(36.0, 0.0, 15.0), BACK + 1.0, true);
+                        v.sim.show_macina(FOE, BACK - 0.60, false, 0);
+                        v.sim.show_macina(FOE + vec3(36.0, 0.0, 15.0), BACK + 1.0, true, 3);
                         v.sim.spawn_flayed(FOE + vec3(-4.0, 0.0, 2.0), BACK + 0.2, Mode::Dummy);
                         v.sim.spawn_flayed(FOE + vec3(-5.5, 0.0, 0.5), BACK, Mode::Dummy);
                         let at = v.sim.soil.on(FOE + vec3(-2.6, 0.0, 6.0));
@@ -1226,10 +1226,11 @@ fn a_mantice() -> bool {
     std::env::args().any(|a| a == "--mantice")
 }
 /// Con `--macina`: la ruota di tre quarti, il mozzo, di fronte; poi quella srotolata; poi da lontano.
-const MACINE: [(Vec3, Vec3, f32); 7] = [
-    (vec3(-7.0, 2.2, 14.0), vec3(-0.5, 4.7, 0.0), 0.80),
-    (vec3(-3.4, 5.2, 5.6), vec3(0.0, 4.7, 0.0), 0.75),
-    (vec3(4.6, 2.0, 12.0), vec3(0.0, 4.2, 0.0), 0.70),
+const MACINE: [(Vec3, Vec3, f32); 8] = [
+    (vec3(5.0, 2.2, 14.5), vec3(-0.8, 4.7, 0.0), 0.80),
+    (vec3(4.6, 5.4, 4.2), vec3(0.0, 4.7, 0.0), 0.70),
+    (vec3(2.4, 5.8, 8.2), vec3(-1.2, 4.9, 3.6), 0.70),
+    (vec3(-5.6, 2.2, 12.5), vec3(0.0, 4.4, 0.0), 0.75),
     (vec3(38.5, 2.6, 22.5), vec3(34.6, 2.0, 14.0), 0.85),
     (vec3(27.0, 9.0, 29.0), vec3(19.0, 1.0, 4.0), 0.95),
     (vec3(9.0, 2.6, 9.0), vec3(14.5, 1.6, 0.5), 0.85),
