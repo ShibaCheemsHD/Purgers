@@ -408,7 +408,8 @@ impl Soil {
             stamp(&w.line, w.wide * 0.5, 2.0 + w.wide, 0, 1.0);
         }
         for w in plan.roads.iter().filter(|w| w.skin == mat::TRACK || w.wide < 16.0) {
-            stamp(&w.line, w.wide * 0.5, 1.8, 1, 0.9);
+            // la strada ha già la sua terra: qui basta l'orlo, o sparirebbe l'erba tra i due solchi
+            stamp(&w.line, w.wide * 0.5, 1.8, 1, if w.wide < 16.0 { 0.45 } else { 0.9 });
         }
         for i in &plan.items {
             // davanti alla porta, al pozzo e alla fontana la terra è pestata
