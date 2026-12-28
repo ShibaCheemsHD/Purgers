@@ -3,6 +3,7 @@
 use super::*;
 use crate::sim::crows::{Crow, Fly, GONE};
 use crate::view::burst::{Lay, Mote};
+use crate::sim::miracle::WIND;
 use crate::sim::locusts::{AWAY, BITE, Bug, Hold, Locust, SNAP};
 use crate::view::flock::{Model, Poise, Wings};
 
@@ -1496,17 +1497,23 @@ impl Canvas<'_> {
     pub(super) fn meteor(&mut self, body: Vec3, to: Vec3, r: f32, u: f32, hit: f32) {
         let c = vec4(3.2, 1.25, 0.28, 1.0);
         if u < 0.0 {
-            let k = 1.0 + u / hit;
+            // finché si raccoglie in aria non brucia niente
+            let k = 1.0 + u / (hit - WIND);
+            if k < 0.0 {
+                return;
+            }
             self.flat(Kind::Glow, to, r * (0.6 + 0.9 * k), c * k, 0.0, 0.0);
             let up = (body - to).normalize_or(Vec3::Y);
-            let low = body - Vec3::Y * 1.4;
+            // viene giù di testa: il pugno rompe l'aria, il fuoco gli scorre addosso e si stacca dai piedi
+            let (nose, low) = (body - up * 1.5, body + up * 0.55);
             // la scia finisce prima di chi guarda da dietro, o gli riempie lo schermo di fuoco
             let long = (3.0 + 9.0 * k).min(self.eye.distance(low) * 0.42);
-            self.strip(Kind::Pyre, low - up * 0.8, low + up * long, 0.95, c, 0.0, 0.4);
-            self.halo_at(low, 2.4, c * k);
+            self.strip(Kind::Pyre, low, low + up * long, 0.80, c, 0.0, 0.4);
+            self.strip(Kind::Pyre, nose, nose + up * 1.1, 0.42, c * (0.5 + 0.5 * k), 0.0, 0.7);
+            self.halo_at(nose, 1.6, c * k);
             for n in 0..5 {
                 let off = dir(n as f32 * 1.26 + self.now * 9.0) * 0.9;
-                self.strip(Kind::Gust, low + off * 0.4, low + off + up * long * 1.1, 0.12, AIR.with_w(0.9), 0.2, h(n, 181));
+                self.strip(Kind::Gust, nose + off * 0.5, low + off + up * long * 1.1, 0.12, AIR.with_w(0.9), 0.2, h(n, 181));
             }
             return;
         }
@@ -1521,7 +1528,9 @@ impl Canvas<'_> {
             self.cloud.ring(foot + n * 0.3, n, 9.0, 0.45, c);
             self.jolt(foot, 0.9);
             self.cloud.gold = true;
-            self.cloud.fireball(foot + Vec3::Y * 0.8, Vec3::Y * 3.0, 3.0, 3.0, SMUT);
+            // la vampa sta dietro di lui, vista da chi gioca: in ginocchio si deve leggere come una sagoma
+            let past = (foot - self.eye).with_y(0.0).normalize_or(Vec3::NEG_Z);
+            self.cloud.fireball(foot + past * 2.3 + Vec3::Y * 1.1, past * 1.5 + Vec3::Y * 4.0, 3.0, 2.8, SMUT);
             self.cloud.gold = false;
             for k in 0..30 {
                 // atterra un angelo: le penne saltano su con l'urto e poi scendono piano
@@ -1556,6 +1565,9 @@ impl Canvas<'_> {
     }
     /// In cielo: il colpo d'ali che stacca da terra, poi l'aria che lo tiene su.
     pub(super) fn aloft(&mut self, from: Vec3, me: Vec3, t: f32) {
+        if t < 0.0 {
+            return;
+        }
         let foot = self.soil.on(from);
         if self.just(t) {
             self.skirt(foot, 26, 11.0, 0.9, DUST);

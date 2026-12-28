@@ -322,8 +322,12 @@ fn around(a: f32) -> Vec3 {
 pub const PERCH: f32 = 5.0;
 pub const DROP: f32 = 20.0;
 const HIGH: f32 = 11.0;
-const RISE: f32 = 0.55;
-const PLUNGE: f32 = 0.38;
+/// Prima di staccarsi si carica sulle gambe; `RISE` conta anche questo.
+pub const LOAD: f32 = 0.16;
+pub const RISE: f32 = 0.70;
+/// Scelto il punto si raccoglie in aria, poi cade; `PLUNGE` conta tutti e due.
+pub const WIND: f32 = 0.20;
+pub const PLUNGE: f32 = 0.62;
 /// Quanto è lungo il fronte di un Muro, a che distanza al massimo si piazza e quanto vicino.
 const FRONT: f32 = 1.5;
 const LAY: (f32, f32) = (2.6, 14.0);
@@ -544,7 +548,7 @@ impl Leap {
             }
             Leap::Perch { from, t } => {
                 *t += DT;
-                let k = (*t / RISE).min(1.0);
+                let k = ((*t - LOAD) / (RISE - LOAD)).clamp(0.0, 1.0);
                 // su di slancio, poi ondeggia appena sulle ali
                 let up = 1.0 - (1.0 - k).powi(3);
                 let sway = 0.18 * ((*t - RISE).max(0.0) * 2.4).sin();
@@ -552,8 +556,10 @@ impl Leap {
             }
             Leap::Plunge { from, to, t } => {
                 *t += DT;
-                let k = (*t / PLUNGE).min(1.0);
-                (from.lerp(*to, k * k), k >= 1.0)
+                let k = ((*t - WIND) / (PLUNGE - WIND)).clamp(0.0, 1.0);
+                // sale di un soffio mentre si raccoglie, e da lì viene giù
+                let top = *from + Vec3::Y * 0.7 * (*t / WIND).min(1.0).sqrt();
+                (top.lerp(*to, k * k), *t >= PLUNGE)
             }
             Leap::Ride { seat } => (*seat, false),
         }
@@ -665,7 +671,7 @@ pub(super) fn shatter(parts: Vec<Body>, vel: Vec3, rng: &mut Rng, out: &mut Out)
 
 /// Un pezzo di Muro: schegge di roccia spaccate di sbieco che si aprono a ventaglio, con un piede sotto terra. Fino a
 /// mezza altezza si toccano, sopra restano le punte: ci si spara in mezzo. Di Roccia è più alto.
-fn slab(m: u8, tall: bool, k: usize) -> Grid {
+pub fn slab(m: u8, tall: bool, k: usize) -> Grid {
     static ALL: OnceLock<[[Grid; 3]; 3]> = OnceLock::new();
     let all = ALL.get_or_init(|| {
         [(mat::ROCK, 1.42f32, 0.24f32), (mat::ROCK, 2.20, 0.32), (mat::SALT, 1.42, 0.24)].map(|(m, high, deep)| {
@@ -1378,6 +1384,12 @@ impl World {
             _ => None,
         })
     }
+    /// Dove nasce una lastra di Muro chiamata da `me`: niente se c'è già qualcosa, o se è troppo più in alto o in basso.
+    pub fn room(&self, me: Vec3, at: Vec3) -> Option<Vec3> {
+        let on = self.soil.on(at);
+        let busy = self.props.probe(on, 0.35, 0.2, 1.0).is_some();
+        (!busy && (on.y - me.y).abs() <= 3.0).then_some(on)
+    }
     /// Alza le lastre di un Muro, dove c'è posto.
     fn raise(&mut self, c: &Cast, slabs: &[(Vec3, f32)], out: &mut Out) {
         let (m, tall) = match c.el() {
@@ -1386,11 +1398,7 @@ impl World {
             _ => (mat::CONCRETE, false),
         };
         for (n, (at, a)) in slabs.iter().enumerate() {
-            let on = self.soil.on(*at);
-            let busy = self.props.probe(on, 0.35, 0.2, 1.0).is_some();
-            if busy || (on.y - self.players[c.who].pos.y).abs() > 3.0 {
-                continue;
-            }
+            let Some(on) = self.room(self.players[c.who].pos, *at) else { continue };
             let w = self.add(on, TAU * 0.25 - a, slab(m, tall, n));
             let id = self.props[w].body.id;
             let side = around(*a).cross(Vec3::Y) * 0.72;

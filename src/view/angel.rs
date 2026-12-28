@@ -467,7 +467,7 @@ pub fn animate(
             Limb::WingL | Limb::WingR => {
                 let side = if *l == Limb::WingL { -1.0 } else { 1.0 };
                 // aperte per portare un corpo di ferro devono essere più grandi di quelle che tiene chiuse
-                t.scale = Vec3::splat(1.0 + 0.70 * soar.max(look.soar.brake));
+                t.scale = Vec3::splat(1.0 + 0.70 * soar.max(look.soar.brake).max(pose.grand));
                 // il busto si gira, le ali lo seguono solo in parte: da dietro restano pari
                 Quat::from_rotation_y(-face * 0.75)
                     * Quat::from_euler(

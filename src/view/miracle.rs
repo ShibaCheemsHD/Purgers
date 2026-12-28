@@ -10,7 +10,7 @@ use super::skin::{Plain, veil};
 use super::suit::RIM;
 use super::{Look, View};
 use crate::sim::deck::{Make, Print, SEATS, Wonder};
-use crate::sim::miracle::{Act, Cast, DROP, Element, Form, Halo, Leap, Line, Mark, Piece, Plague, SNAP, Sign, Ward};
+use crate::sim::miracle::{Act, Cast, DROP, Element, Form, Halo, LOAD, Leap, Line, Mark, Piece, Plague, SNAP, Sign, Ward};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::hash3;
 use crate::sim::{DT, Ev, Player, World as Sim};
@@ -426,18 +426,11 @@ impl Canvas<'_> {
                     self.circle(p, path[path.len() - 1], 1.25, 0.035);
                 }
                 Form::Wall { slabs } => {
-                    // il contorno del muro: ciò che c'è dietro si deve continuare a vedere
-                    for (k, (q, a)) in slabs.iter().enumerate() {
-                        let side = dir(*a).cross(Vec3::Y) * 0.75;
-                        let (l, r, up) = (*q - side, *q + side, Vec3::Y * 2.3);
-                        self.rod(p, self.on(l), self.on(r), 0.045);
-                        self.rod(p, l + up, r + up, 0.035);
-                        if k == 0 {
-                            self.rod(p, l, l + up, 0.035);
-                        }
-                        if k + 1 == slabs.len() {
-                            self.rod(p, r, r + up, 0.035);
-                        }
+                    // le rocce in trasparenza le disegna `omen.rs`: qui solo la riga dove si aprirà la terra
+                    let ends = [slabs.first(), slabs.last()].map(|e| e.map(|(q, a)| (*q, dir(*a).cross(Vec3::Y) * 0.95)));
+                    if let [Some((l, side)), Some((r, _))] = ends {
+                        let all: Vec<Vec3> = (0..=10).map(|k| self.soil.on((l - side).lerp(r + side, k as f32 / 10.0)) + Vec3::Y * 0.06).collect();
+                        self.trace(p, &all, 0.035);
                     }
                 }
                 Form::Circle { at, r } => self.circle(p, *at, *r, 0.05),
@@ -470,6 +463,7 @@ impl Canvas<'_> {
                 let long = d.length().clamp(crate::sim::chariot::LONG.0, l);
                 self.lane(p, me, me + d.normalize_or(Vec3::NEG_Z) * long, w * 0.5);
             }
+            (_, Print::Wall(..)) => {}
             _ => self.target(p, at, 1.0),
         }
     }
@@ -1022,7 +1016,7 @@ pub fn update(
         c.halo(h, t + ago, &look.cam, head(p));
         let (w, ray) = (h.chosen(), (look.cam.translation, *look.cam.forward()));
         let me = p.prev.lerp(p.pos, view.alpha);
-        if let Some((at, prey)) = sim.mark(0, w, ray.0, ray.1) {
+        if let Some((at, prey)) = sim.mark(0, w, ray.0, ray.1).filter(|_| !super::omen::rising(h)) {
             c.aim(w, &sim.preview(w.card().make, me, at), me, at, h.ready(h.pick));
             if w == Wonder::Lazarus
                 && let Some((at, tall)) = sim.muster(0)
@@ -1039,7 +1033,7 @@ pub fn update(
         c.snap(t + ago, &look.cam);
     }
     if let Some(Leap::Perch { from, t }) = p.leap {
-        c.aloft(from, p.prev.lerp(p.pos, view.alpha), t + ago);
+        c.aloft(from, p.prev.lerp(p.pos, view.alpha), t + ago - LOAD);
         // dal cielo: fin dove si può cadere, e dove si cadrebbe adesso
         let at = sim.landing(0, look.cam.translation, *look.cam.forward());
         c.circle(Paint::Sight(Hue::Pale), from, DROP, 0.07);

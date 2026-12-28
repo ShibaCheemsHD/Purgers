@@ -2584,10 +2584,20 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             opts.deck.put(0, w);
             v.sim.players[0].halo.deck = opts.deck;
             v.sim.players[0].hp = 100.0;
+            // `--mira`: col Muro si sta un pezzo a scegliere dove
+            let slow = w == Wonder::Wall && std::env::args().any(|a| a == "--mira");
             let near = if matches!(w, Wonder::Shield | Wonder::Blood | Wonder::Rush) { 5.5 } else { 0.0 };
             target = vec3(-6.0, if w == Wonder::Spill || w == Wonder::Dive { 0.1 } else { 0.8 }, near - 2.0);
             if w == Wonder::Wall {
                 target = vec3(-6.0 + 5.0 * ((g / 12) as f32 - 2.0).clamp(0.0, 1.0), 0.1, 2.0);
+                if slow {
+                    // si gira a cercare il posto, passa sulle rovine, torna, piazza; poi il secondo dove c'è già il primo e di fianco
+                    let way = [(0, -6.0, 2.0), (50, -6.0, 2.0), (90, -12.0, 3.0), (145, 3.4, -0.6), (185, 3.4, -0.6), (225, -7.0, 2.0), (290, -7.0, 2.0), (340, -1.5, 2.6), (999, -1.5, 2.6)];
+                    let n = way.iter().rposition(|w| w.0 <= g).unwrap_or(0).min(way.len() - 2);
+                    let (a, b) = (way[n], way[n + 1]);
+                    let k = super::motion::span(g as f32, a.0 as f32, b.0 as f32);
+                    target = vec3(a.1 + (b.1 - a.1) * k, 0.1, a.2 + (b.2 - a.2) * k);
+                }
             }
             if std::env::args().any(|a| a == "--fianco") {
                 l.fixed = Some((Transform::from_xyz(-16.0, 3.4, 8.5).looking_at(vec3(-6.0, 1.6, 1.5), Vec3::Y), 1.05));
@@ -2601,12 +2611,23 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let z = if matches!(w, Wonder::Shield | Wonder::Blood | Wonder::Rush) { 5.5 } else { 0.0 };
                 l.fixed = Some((Transform::from_xyz(-10.6, 2.5, 4.2 + z).looking_at(vec3(-6.0, 0.9, -2.0 + z), Vec3::Y), 0.95));
             }
-            if g >= CLICK && matches!(w, Wonder::Swap | Wonder::Rush) || g > CLICK + 81 && w == Wonder::Dive {
+            if g >= CLICK && matches!(w, Wonder::Swap | Wonder::Rush) {
                 // chi si è spostato continua a guardare avanti
                 target = vec3(-6.0, 1.0, -60.0);
             }
+            let me = v.sim.players[0].pos;
+            if g > CLICK + 81 && w == Wonder::Dive {
+                // come fa il gioco: cadendo lo sguardo si rialza
+                let k = ((g - CLICK - 81) as f32 / 14.0 - 0.8).clamp(0.0, 1.0);
+                target = me + Vec3::Y * 1.62 + Quat::from_rotation_x(-1.05 + 0.75 * k) * Vec3::NEG_Z * 12.0;
+            }
+            if std::env::args().any(|a| a == "--seguo") {
+                // tre passi di lato, sempre alla sua altezza
+                let at = me + vec3(4.6, 1.5, -2.6);
+                l.fixed = Some((Transform::from_translation(at).looking_at(me + Vec3::Y * 1.1, Vec3::Y), 0.85));
+            }
             halo = g == 6;
-            fire = g == CLICK - 1 || w == Wonder::Wall && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
+            fire = if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
         }
         "miracoli" => {
             opts.deck.put(0, casts().wonder);

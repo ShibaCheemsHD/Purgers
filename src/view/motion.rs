@@ -6,6 +6,7 @@
 //! suo cardine, il corpo la spinge, il peso la fa ricadere, e a fine corsa sbatte. Le braccia: prima si spinge fuori dal busto ciò che le mani tengono, poi il gomito gira finché sta fuori anche lui.
 use super::angel::{Limb, seat};
 use super::human;
+use super::plunge::Plunge;
 use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
 use super::tools::{self, Moves, Stance};
 use super::tumble::{self, Frame};
@@ -69,6 +70,8 @@ pub struct Pose {
     pub tip: f32,
     pub beat: f32,
     pub sway: f32,
+    /// Quanto le ali sono grandi: 1 come in volo.
+    pub grand: f32,
     pub cloth: Vec2,
     pub train: f32,
     pub apron: [[f32; 2]; 2],
@@ -240,6 +243,7 @@ pub struct Gait {
     /// L'ultima posa in piedi, e quanto è a terra: 0..1.
     stood: Option<Frame>,
     floor: f32,
+    dive: Plunge,
 }
 
 /// Da 0 a 1 mentre `x` passa da `a` a `b`, senza spigoli.
@@ -1320,7 +1324,26 @@ impl Gait {
         } else {
             self.stood = Some(stood);
         }
-        let (hips, waist, chest, legs, arms, toes, gun, knees, elbows) = if down {
+        // la Caduta ha pose tutte sue
+        let level = |q: Vec3| (c.soil)(c.at + root * q) - c.at.y;
+        let dive = self.dive.run(p, c.alpha, dt, c.yaw, &stood, shown, &level);
+        if let Some(f) = dive.filter(|_| !down) {
+            frame = f;
+        }
+        let posed = down || dive.is_some();
+        if self.dive.hit() {
+            // il ferro arriva dopo il corpo: tutte le piastre sbattono insieme
+            self.load.v -= Vec3::Y * 2.6;
+            self.crown.v -= vec3(0.0, 2.4, 0.8);
+            self.tip.v += 7.0;
+            for k in 0..2 {
+                self.pads[k][0].v += 9.0;
+                self.pads[k][1].v += 3.5;
+                self.tassets[k].v += 6.0;
+            }
+            steps.push((c.at, 3.0));
+        }
+        let (hips, waist, chest, legs, arms, toes, gun, knees, elbows) = if posed {
             let b = frame.solve();
             let knees = b.legs.map(|(t, s, _)| {
                 Transform::from_translation(s.translation).with_rotation(t.rotation.slerp(s.rotation, 0.5))
@@ -1432,6 +1455,7 @@ impl Gait {
         // in volo si aprono del tutto e battono da sole
         let flare = mix(flare, 1.05, soar.max(c.soar.brake)).max(0.75 * c.soar.crouch) * (1.0 - 0.80 * c.soar.tuck);
         let clap = clap + c.soar.clap();
+        let (flare, clap) = self.dive.wings().map_or((flare, clap), |w| (w.spread, w.clap));
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
         self.wing.v -= jolt.y * dt * 0.10;
@@ -1445,14 +1469,14 @@ impl Gait {
             waist,
             toes,
             elbows,
-            open: sign_w > 0.35 && !down,
+            open: (sign_w > 0.35 && !posed) || self.dive.palm(),
             knees,
             pads,
             tassets,
             crown,
             train,
             chest,
-            face: face * (1.0 - floor),
+            face: face * (1.0 - floor) * (1.0 - self.dive.hold()),
             legs,
             arms,
             gun,
@@ -1465,6 +1489,7 @@ impl Gait {
             tip,
             beat,
             sway,
+            grand: self.dive.grand(),
             cloth: self.cloth.x,
             apron: self.apron.map(|a| [a[0].x, a[1].x]),
             censer: self.censer.x,
@@ -1940,6 +1965,62 @@ mod tests {
             for (k, (d, n)) in bad.into_iter().enumerate() {
                 assert!(d < if k == 4 { 0.035 } else { 0.01 }, "{arm:?} {k}: {d:.3} al passo {n}");
             }
+        }
+    }
+
+    /// La Caduta intera, con ogni arma: a terra le mani tengono ciò che devono, in nessun momento passano nel petto, e un
+    /// fotogramma dopo l'altro nessun pezzo salta.
+    #[test]
+    fn nella_caduta_le_braccia_restano_fuori_dal_corpo() {
+        use super::super::plunge::Step;
+        let mut all = vec![];
+        for arm in Arm::KIT {
+            let mut w = World::new(1);
+            w.clear();
+            w.lay();
+            let start = vec3(0.0, 0.0, 10.0);
+            (w.players[0].pos, w.players[0].prev) = (start, start);
+            w.players[0].leap = Some(crate::sim::miracle::Leap::Perch { from: start, t: 0.0 });
+            let mut g = Gait::default();
+            let (mut bad, mut seen, mut last) = ([(0.0f32, None); 5], vec![], None::<[Vec3; 5]>);
+            let mut leap = (0.0f32, None);
+            let mut each: Vec<(Option<Step>, [f32; 5])> = vec![];
+            for n in 0..330 {
+                let i = Input { arm, pitch: -0.8, fire: n == 130, ray_o: vec3(0.0, 11.0, 10.0), ray_d: vec3(0.0, -0.8, -0.6), ..Default::default() };
+                w.step(&[i]);
+                let p = &w.players[0];
+                let soil = |q: Vec3| w.soil.at(q);
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw: 0.0, pitch: -0.8, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: Default::default() });
+                let at = [o.hips.translation, o.chest * o.arms[1].2.translation, o.gun.translation, o.legs[0].2.translation, o.legs[1].2.translation];
+                if let Some(was) = last {
+                    // nel capriola finale le gambe girano attorno al corpo: lì fin dove ci sta una mano in un fotogramma
+                    let far = at.iter().zip(was).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+                    if far > leap.0 {
+                        leap = (far, g.dive.step);
+                    }
+                }
+                last = Some(at);
+                if g.dive.step.is_some() && !seen.contains(&g.dive.step) {
+                    seen.push(g.dive.step);
+                }
+                for (k, f) in faults(&o).iter().enumerate() {
+                    if g.dive.step.is_some() && f.0 > bad[k].0 {
+                        bad[k] = (f.0, g.dive.step);
+                    }
+                    if each.last().is_none_or(|e| e.0 != g.dive.step) {
+                        each.push((g.dive.step, [0.0; 5]));
+                    }
+                    let e = &mut each.last_mut().unwrap().1[k];
+                    *e = e.max(f.0);
+                }
+            }
+            println!("CADUTA {arm:?}: salto {leap:.2?}");
+            each.iter().for_each(|e| println!("   {:?}: {:.3?}", e.0, e.1));
+            all.push((arm, seen, bad, leap, g.dive.step));
+        }
+        for (arm, seen, bad, leap, end) in all {
+            assert!(seen.len() == 6 && seen.last() == Some(&Some(Step::Land)) && end.is_none(), "{arm:?}: {seen:?}");
+            assert!(bad.iter().all(|b| b.0 < 0.05) && leap.0 < 0.75, "{arm:?}: {bad:.3?} {leap:.2?}");
         }
     }
 }

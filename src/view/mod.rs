@@ -36,10 +36,12 @@ mod volume;
 mod wake;
 mod land;
 mod nest;
+mod omen;
 mod opts;
 mod otre;
 mod pace;
 mod plow;
+mod plunge;
 pub mod prova;
 mod real;
 mod rig;
@@ -68,6 +70,7 @@ mod weigh;
 use crate::sim::Mode;
 use crate::sim::depot;
 use crate::sim::matter::Break;
+use crate::sim::miracle::{Leap, WIND};
 use crate::sim::swarm::samples;
 use crate::sim::{Arm, Body, DT, Ev, Input, NESTS, Snd, World as Sim};
 use bevy::asset::embedded_asset;
@@ -290,6 +293,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
         embedded_asset!(app, "burst.wesl");
+        embedded_asset!(app, "phantom.wesl");
         embedded_asset!(app, "gullet.wesl");
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
@@ -301,6 +305,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
+            MaterialPlugin::<omen::Phantom>::default(),
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
@@ -388,7 +393,7 @@ impl Plugin for ViewPlugin {
                 supply::setup,
                 otre::setup,
                 plow::setup,
-                (miracle::setup, flock::setup),
+                (miracle::setup, flock::setup, omen::setup),
                 sound::setup,
                 sheet::setup,
             )
@@ -414,7 +419,7 @@ impl Plugin for ViewPlugin {
                 skin::follow,
                 (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
+                (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -720,6 +725,12 @@ fn camera(
     let rot = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch + look.recoil, 0.0);
     let t = look.aim_t * look.aim_t * (3.0 - 2.0 * look.aim_t);
     let (yaw, pitch) = (look.yaw, look.pitch + look.recoil);
+    let fell = matches!(p.leap, Some(Leap::Plunge { t, .. }) if t > WIND);
+    if fell {
+        // chi mirava a piombo si troverebbe a guardarsi i piedi: cadendo lo sguardo si rialza sulla preda
+        look.pitch += (LEVEL - look.pitch).max(0.0) * (1.0 - (-9.0 * dt).exp());
+        look.fov_kick = look.fov_kick.max(0.30);
+    }
     let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, t, opts.shake(), dt);
     // in volo la telecamera è un'altra: da una all'altra si passa scivolando
     look.soar.run(&view.sim, p, yaw, dt);
@@ -776,6 +787,8 @@ fn camera(
     }
 }
 
+/// Quanto si guarda in basso quando la Caduta tocca terra.
+const LEVEL: f32 = -0.30;
 /// Più in là di così non c'è più mappa.
 const SIGHT: f32 = 700.0;
 /// Fin dove si vede una cosa di raggio `r`: quando sarebbe un paio di punti sullo schermo sparisce. Le strutture intatte
