@@ -25,6 +25,8 @@ pub mod hoarder;
 pub mod organ;
 pub mod kite;
 pub mod kiting;
+pub mod macina;
+pub mod sterno;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -652,6 +654,9 @@ pub struct World {
     pub otri: Vec<otre::Otre>,
     /// Aquiloni, solo i vivi.
     pub kites: Vec<kiting::Kite>,
+    /// Per ora solo da guardare.
+    pub sterni: Vec<sterno::Sterno>,
+    pub macine: Vec<macina::Macina>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
     pub due: Vec<(Vec3, bool, mind::Mind)>,
     /// Quando si chiude l'ultima orda partita da un nido.
@@ -783,6 +788,8 @@ impl World {
             calm: swarm::CALM,
             otri: vec![],
             kites: vec![],
+            sterni: vec![],
+            macine: vec![],
             due: vec![],
             stirred: 0,
             close: -99.0,
@@ -1053,6 +1060,8 @@ impl World {
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.otri.iter().flat_map(|o| o.bodies()))
             .chain(self.kites.iter().flat_map(|k| k.bodies()))
+            .chain(self.sterni.iter().flat_map(|s| &s.parts))
+            .chain(self.macine.iter().flat_map(|s| &s.parts))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.movers().chain(self.props.iter().map(|w| &w.body))

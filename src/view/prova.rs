@@ -330,6 +330,8 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
         "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--macina") => (0..MACINE.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--sterno") => (0..STERNI.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
@@ -614,6 +616,35 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_macina() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        v.sim.show_macina(FOE, BACK + 0.55, false);
+                        v.sim.show_macina(FOE + vec3(36.0, 0.0, 15.0), BACK + 1.0, true);
+                        v.sim.spawn_flayed(FOE + vec3(-4.0, 0.0, 2.0), BACK + 0.2, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(-5.5, 0.0, 0.5), BACK, Mode::Dummy);
+                        let at = v.sim.soil.on(FOE + vec3(-2.6, 0.0, 6.0));
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+                        return;
+                    }
+                    if a_sterno() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        v.sim.show_sterno(FOE, BACK + 0.25, &[]);
+                        v.sim.show_sterno(FOE + vec3(4.6, 0.0, 0.0), BACK - 0.2, &[2, 3, 5]);
+                        // dietro lo scudo, chi ne approfitta
+                        v.sim.spawn_flayed(FOE + vec3(-0.6, 0.0, -2.6), BACK + 0.2, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(1.2, 0.0, -3.0), BACK, Mode::Dummy);
+                        v.sim.spawn_flea(FOE + vec3(0.4, 0.0, -1.9), BACK, Mode::Dummy);
+                        // una fila, come starebbe in testa a un'orda
+                        for k in 0..5 {
+                            let at = FOE + vec3(16.0 + 2.9 * k as f32, 0.0, 0.5 * (k % 2) as f32);
+                            v.sim.show_sterno(at, BACK + 0.12 * (k as f32 - 2.0), &[]);
+                            v.sim.spawn_flayed(at + vec3(0.8, 0.0, -2.8), BACK, Mode::Dummy);
+                            v.sim.spawn_flea(at + vec3(-0.7, 0.0, -2.2), BACK, Mode::Dummy);
+                        }
+                        let at = v.sim.soil.on(FOE + vec3(-3.0, 0.0, 0.6));
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
                         return;
                     }
                     if a_aquilone() {
@@ -1171,6 +1202,31 @@ const KITES: [(Vec3, Vec3, f32); 8] = [
     (vec3(-0.9, 4.0, 2.4), vec3(0.4, 5.6, 1.0), 0.85),
     (vec3(-0.6, 7.6, 2.6), vec3(0.3, 5.7, 0.7), 0.85),
 ];
+/// Con `--macina`: la ruota di tre quarti, il mozzo, di fronte; poi quella srotolata; poi da lontano.
+const MACINE: [(Vec3, Vec3, f32); 7] = [
+    (vec3(-7.0, 2.2, 14.0), vec3(-0.5, 4.7, 0.0), 0.80),
+    (vec3(-3.4, 5.2, 5.6), vec3(0.0, 4.7, 0.0), 0.75),
+    (vec3(4.6, 2.0, 12.0), vec3(0.0, 4.2, 0.0), 0.70),
+    (vec3(38.5, 2.6, 22.5), vec3(34.6, 2.0, 14.0), 0.85),
+    (vec3(27.0, 9.0, 29.0), vec3(19.0, 1.0, 4.0), 0.95),
+    (vec3(9.0, 2.6, 9.0), vec3(14.5, 1.6, 0.5), 0.85),
+    (vec3(20.0, 4.0, 85.0), vec3(8.0, 4.0, 0.0), 0.45),
+];
+fn a_macina() -> bool {
+    std::env::args().any(|a| a == "--macina")
+}
+/// Con `--sterno`: davanti, di tre quarti, da dietro, di lato, quello rotto, poi una fila in testa all'orda.
+const STERNI: [(Vec3, Vec3, f32); 6] = [
+    (vec3(-1.6, 1.5, 5.2), vec3(-0.6, 0.75, 0.0), 0.75),
+    (vec3(1.9, 1.3, 2.6), vec3(0.0, 0.70, 0.1), 0.80),
+    (vec3(2.6, 1.9, -3.0), vec3(0.0, 0.65, 0.0), 0.75),
+    (vec3(3.9, 1.5, 4.0), vec3(4.6, 0.70, 0.0), 0.75),
+    (vec3(15.0, 1.7, 9.5), vec3(21.0, 1.0, 0.0), 0.85),
+    (vec3(20.0, 2.0, 42.0), vec3(21.0, 1.5, 0.0), 0.45),
+];
+fn a_sterno() -> bool {
+    std::env::args().any(|a| a == "--sterno")
+}
 /// La scena `aquilone`: gira, tira e manca, tira e prende, il tendine tagliato, la pelle bucata, la stecca rotta, la fine.
 fn kite() -> bool {
     std::env::args().any(|a| a == "aquilone")
@@ -3337,6 +3393,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &IRONS
             } else if a_reliquie() {
                 &RELICS
+            } else if a_macina() {
+                &MACINE
+            } else if a_sterno() {
+                &STERNI
             } else if a_aquilone() {
                 &KITES
             } else if a_bestie() {
@@ -3369,7 +3429,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
 
             if !works.is_empty() {
-            } else if a_alberi() || a_bestie() || a_aquilone() || a_crollate() {
+            } else if a_alberi() || a_bestie() || a_aquilone() || a_sterno() || a_macina() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
