@@ -1829,8 +1829,9 @@ mod turno {
     #[test]
     #[ignore]
     fn si_arriva_dappertutto() {
+        let seed = std::env::var("SEME").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
         for b in scape::Biome::ALL {
-            let z = Zone::of(3, b);
+            let z = Zone::of(seed, b);
             let w = World::shift(z.clone(), 1, &AtomicBool::new(false)).unwrap();
             let flat = |p: Vec2| w.soil.on(vec3(p.x, 0.0, p.y));
             let left = w.paths.reach(flat(z.land));
