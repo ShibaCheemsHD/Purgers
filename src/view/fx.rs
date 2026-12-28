@@ -709,6 +709,42 @@ pub fn spawn(
                 // poche faville d'oro che salgono piano
                 spray.c.embers(*p + Vec3::Y * 0.15, 0.35, 5, 0.9, vec4(2.6, 1.8, 0.8, 1.0));
             }
+            Ev::Ascend(p, who) => {
+                // la luce la viene a prendere
+                let (gold, k) = (vec4(3.4, 2.3, 0.9, 1.0), if who.is_some() { 1.0 } else { 0.45 });
+                let foot = view.sim.soil.on(*p);
+                spray.c.trace(Kind::Beam, foot, foot + Vec3::Y * 60.0, 0.85 * k, 2.6, gold * vec4(0.5, 0.5, 0.5, 0.55));
+                spray.c.trace(Kind::Beam, foot, foot + Vec3::Y * 60.0, 0.30 * k, 1.5, gold);
+                spray.c.ring(foot + Vec3::Y * 0.1, Vec3::Y, 2.4 * k, 0.55, gold);
+                spray.c.star(*p, 1.1 * k, 0.10, gold * 1.3);
+                spray.c.embers(*p, 0.7, (26.0 * k) as usize, 2.6, gold);
+                spray.light(*p + Vec3::Y * 1.5, Color::srgb(1.0, 0.84, 0.5), 2_400_000.0 * k, 1.1);
+                look.shake_at(*p, 0.12);
+            }
+            Ev::Spared(p) => {
+                // il colpo si spegne in un velo d'oro
+                spray.c.ring(*p, (look.cam.translation - *p).normalize_or(Vec3::Y), 0.75, 0.16, vec4(2.2, 1.5, 0.6, 0.7));
+                spray.c.embers(*p, 0.4, 3, 0.9, vec4(2.6, 1.8, 0.8, 1.0));
+            }
+            Ev::Squish(p, _) => {
+                // scoppia sotto il peso: schizzi tutto attorno, pezzi, ciuffi di pelo
+                let red = rgb(GORE, 1.0);
+                spray.gore(&view, *p, 1.9);
+                for k in 0..7 {
+                    let a = Vec2::from_angle(k as f32 * 0.9 + spray.r() * 0.6);
+                    let q = view.sim.soil.on(*p + vec3(a.x, 0.0, a.y) * (1.2 + 1.9 * spray.r()));
+                    let size = 0.45 + 0.7 * spray.r();
+                    spray.c.stamp(Kind::Splat, q, view.sim.soil.normal(q), size, 24.0, red);
+                    spray.c.blood(*p, vec3(a.x, 0.35, a.y).normalize(), 9, 7.5, red);
+                }
+                for k in 0..34 {
+                    let v = spray.c.any() * (2.5 + spray.r() * 5.5) + Vec3::Y * 3.2;
+                    let m = [mat::MUSCLE, mat::MUSCLE, mat::BONE, mat::PLASTER_C][k % 4];
+                    let (size, life) = (0.05 + 0.08 * spray.r(), 2.0 + spray.r() * 3.0);
+                    spray.bit(*p, m, v, size, life);
+                }
+                look.shake_at(*p, 0.8);
+            }
             Ev::Bleat(..) | Ev::Flock(_) | Ev::Sound(..) | Ev::Label(_) | Ev::Note(_) | Ev::Dry => {}
         }
     }

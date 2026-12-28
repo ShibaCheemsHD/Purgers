@@ -2,12 +2,15 @@
 //! sopra le pattuglie che non si vedono ancora; pecore, capre e cervi scappano dalla parte opposta al pericolo.
 //! Di chi gioca non hanno paura: è un angelo. Gli si avvicinano, si fanno accarezzare, e poi gli vanno dietro.
 //!
+//! Regola di Marco (28/12): niente di ciò che fa l'angelo le ferisce. Spari, scoppi e miracoli gli passano addosso, e la
+//! lama le manda in cielo. Di ciò che crolla però l'angelo non ha colpa: chi ci finisce sotto resta spiaccicato.
+//!
 //! Sono poche cose e molto semplici: niente fisica, niente strade. Chi è lontano da chi gioca resta fermo.
 use super::gloom::{depth, hold};
 use super::scape::Biome;
 use super::shift::Zone;
 use super::voxel::hash3;
-use super::{DT, Ev, Out, World};
+use super::{DT, Ev, Out, World, matter};
 use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 
@@ -26,6 +29,10 @@ pub const PAT: f32 = 0.42;
 /// La bestia sotto la mano è una molla: quanto è dura, quanto smorza, la spinta di una pacca.
 const SPRING: (f32, f32, f32) = (430.0, 8.0, 11.0);
 const FOND: f32 = 60.0;
+/// Quanto ci mette una bestia a sparire in cielo.
+pub const RISE: f32 = 4.6;
+/// Un pezzo che cade schiaccia se pesa almeno tanto (kg) e arriva con almeno tanta energia (J).
+const CRUSH: (f32, f32) = (12.0, 220.0);
 
 pub struct Flock {
     /// Il centro mentre vola; il posto dove è posato quando sta a terra.
@@ -38,7 +45,7 @@ pub struct Flock {
     goal: Vec2,
     high: f32,
     stay: f32,
-    /// Gli uccelli abbattuti, un bit per uno.
+    /// Gli uccelli andati in cielo, un bit per uno.
     pub gone: u32,
     pub seed: u32,
     /// Non si posa: gira sopra i nemici lontani.
@@ -134,6 +141,21 @@ impl Breed {
         }
     }
 }
+/// Come finisce una bestia.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum End {
+    /// Morsa da un demone: resta lì.
+    Bitten,
+    /// Presa dalla lama dell'angelo: sale in cielo.
+    Risen,
+    /// Sotto qualcosa che è crollato: non ne resta niente di intero.
+    Crushed,
+}
+/// Quanto è salito chi va in cielo dopo `t` secondi: un attimo sospeso, poi sempre più svelto.
+pub fn climb(t: f32) -> f32 {
+    let u = (t - 0.35).max(0.0);
+    0.55 * (t / 0.35).min(1.0) + 0.5 * u + 1.9 * u * u
+}
 pub struct Beast {
     pub at: Vec3,
     pub prev: Vec3,
@@ -141,8 +163,8 @@ pub struct Beast {
     pub speed: f32,
     /// Metri fatti: muove le zampe.
     pub gait: f32,
-    /// Morta da quanti secondi.
-    pub down: Option<f32>,
+    /// Com'è finita, e da quanti secondi.
+    pub down: Option<(End, f32)>,
     pub herd: usize,
     /// Da che parte gira attorno a un ostacolo.
     side: f32,
@@ -177,8 +199,8 @@ pub struct Fauna {
     pub flocks: Vec<Flock>,
     pub herds: Vec<Herd>,
     pub beasts: Vec<Beast>,
-    /// Corvi abbattuti che cadono: dove, con che velocità.
-    pub drops: Vec<(Vec3, Vec3)>,
+    /// Corvi presi dalla lama che salgono in cielo: da dove, e da quanti secondi.
+    pub risen: Vec<(Vec3, f32)>,
     pub breed: Option<Breed>,
     pub pet: Option<Pet>,
     wave: Option<Wave>,
@@ -307,6 +329,56 @@ impl World {
         out.ev.push(Ev::Pet(b.at + Vec3::Y * breed.tall(), breed, combo));
     }
 
+    /// La lama dell'angelo prende bestie e corvi: vanno in cielo.
+    pub(super) fn ascend(&mut self, hit: impl Fn(Vec3, f32) -> bool, out: &mut Out) {
+        let f = &mut self.fauna;
+        let breed = f.breed.unwrap_or(Breed::Sheep);
+        for b in f.beasts.iter_mut().filter(|b| b.down.is_none()) {
+            let mid = b.at + Vec3::Y * breed.tall() * 0.8;
+            if hit(mid, 0.45) {
+                b.down = Some((End::Risen, 0.0));
+                b.squash.1 = b.squash.1.min(0.0) - SPRING.2;
+                b.speed = 0.0;
+                out.ev.push(Ev::Ascend(mid, Some(breed)));
+            }
+        }
+        for o in &mut f.flocks {
+            let c = if o.up > 0.0 { o.at } else { o.home };
+            if !hit(c, 14.0) {
+                continue;
+            }
+            for k in o.left() {
+                let p = o.bird(k, o.at, self.time, |p| self.soil.on(p));
+                if hit(p, 0.35) {
+                    o.gone |= 1 << k;
+                    f.risen.push((p, 0.0));
+                    out.ev.push(Ev::Ascend(p, None));
+                }
+            }
+        }
+    }
+    /// Un pezzo solido che si muove abbastanza forte da schiacciare qualcuno.
+    fn heavy(&self, c: usize) -> bool {
+        let c = &self.chunks[c];
+        let b = &self.phys.bodies[c.rb];
+        let reach = c.body.grid.dims.as_vec3().length() * c.body.grid.size * 0.5;
+        let v = c.vel.length() + c.spin.length() * reach;
+        c.tips.is_empty() && !b.colliders().is_empty() && b.mass() > CRUSH.0 && 0.5 * b.mass() * v * v > CRUSH.1
+    }
+    /// Quel pezzo sta passando dentro una bestia alta `tall` che sta in `at`.
+    fn squashes(&self, c: usize, at: Vec3, tall: f32) -> bool {
+        let c = &self.chunks[c];
+        let (b, g) = (&self.phys.bodies[c.rb], &c.body.grid);
+        [0.95, 0.5].iter().any(|k| {
+            let p = at + Vec3::Y * tall * k;
+            let v = c.vel + c.spin.cross(p - b.center_of_mass());
+            let q = c.body.pose.inverse_transform_point(p);
+            let r = 0.34 + 0.5 * g.size;
+            let far = g.origin + g.dims.as_vec3() * g.size;
+            v.length() > 2.0 && 0.5 * b.mass() * v.length_squared() > CRUSH.1 && q.clamp(g.origin, far).distance(q) < r && g.around(q, r).any(|i| matter::firm(g.cells[i]))
+        })
+    }
+
     pub(super) fn run_fauna(&mut self, out: &mut Out) {
         if self.fauna.flocks.is_empty() && self.fauna.beasts.is_empty() {
             return;
@@ -317,7 +389,6 @@ impl World {
         // spari, scoppi e fulmini di questo passo
         let mut noise: Vec<(Vec2, f32)> = vec![];
         let mut shots: Vec<(Vec3, Vec3)> = vec![];
-        let mut blasts: Vec<Vec3> = vec![];
         for e in &out.ev {
             match e {
                 Ev::Tracer { player, to, .. } => {
@@ -326,7 +397,6 @@ impl World {
                     noise.push((flat(from), 70.0));
                 }
                 Ev::Blast(p) => {
-                    blasts.push(*p);
                     noise.push((flat(*p), 120.0));
                 }
                 Ev::Bolt(p) => noise.push((flat(*p), 130.0)),
@@ -429,33 +499,11 @@ impl World {
                     o.up = (o.up + DT * 0.8).min(1.0);
                 }
             }
-            // un colpo che passa in mezzo ne prende uno
-            for (a, b) in &shots {
-                let d = *b - *a;
-                let c = if o.up > 0.0 { o.at } else { o.home };
-                let t = ((c - *a).dot(d) / d.length_squared().max(1e-3)).clamp(0.0, 1.0);
-                if (*a + d * t).distance(c) > 12.0 {
-                    continue;
-                }
-                let hit = o.left().find_map(|k| {
-                    let p = o.bird(k, o.at, self.time, |p| self.soil.on(p));
-                    let t = ((p - *a).dot(d) / d.length_squared().max(1e-3)).clamp(0.0, 1.0);
-                    ((*a + d * t).distance(p) < 0.45).then_some((k, p))
-                });
-                if let Some((k, p)) = hit {
-                    o.gone |= 1 << k;
-                    out.ev.push(Ev::Severed(p));
-                    if f.drops.len() < 24 {
-                        f.drops.push((p, d.normalize_or_zero() * 4.0));
-                    }
-                }
-            }
         }
-        for (p, v) in &mut f.drops {
-            v.y -= 14.0 * DT;
-            *p += *v * DT;
+        for r in &mut f.risen {
+            r.1 += DT;
         }
-        f.drops.retain(|(p, _)| p.y > self.soil.at(*p));
+        f.risen.retain(|r| r.1 < RISE);
 
         // le bestie
         for (k, h) in f.herds.iter_mut().enumerate() {
@@ -501,6 +549,8 @@ impl World {
                 out.ev.push(Ev::Bleat(b.at + Vec3::Y * breed.tall(), breed));
             }
         }
+        // ciò che sta venendo giù abbastanza forte da schiacciare qualcuno: quasi sempre niente
+        let falling: Vec<usize> = (0..self.chunks.len()).filter(|&c| self.heavy(c)).collect();
         for (k, b) in f.beasts.iter_mut().enumerate() {
             b.prev = b.at;
             if b.squash != (0.0, 0.0) {
@@ -515,7 +565,7 @@ impl World {
             if far > LIVELY {
                 continue;
             }
-            if let Some(t) = &mut b.down {
+            if let Some((_, t)) = &mut b.down {
                 *t += DT;
                 continue;
             }
@@ -525,10 +575,15 @@ impl World {
                 let t = ((mid - *a).dot(d) / d.length_squared().max(1e-3)).clamp(0.0, 1.0);
                 (*a + d * t).distance(mid) < 0.48
             });
+            // il colpo non le fa niente, ma si deve vedere che l'ha presa
+            if shot {
+                out.ev.push(Ev::Spared(mid));
+            }
             let bit = (self.tick as usize + k) % 9 == 0 && near_foe(self, b.at, 1.3).is_some();
-            if shot || bit || blasts.iter().any(|p| p.distance(mid) < 4.5) {
-                b.down = Some(0.0);
-                out.ev.push(Ev::Severed(mid));
+            let crushed = falling.iter().any(|&c| self.squashes(c, b.at, breed.tall()));
+            if bit || crushed {
+                b.down = Some((if crushed { End::Crushed } else { End::Bitten }, 0.0));
+                out.ev.push(if crushed { Ev::Squish(mid, breed) } else { Ev::Severed(mid) });
                 f.herds[b.herd].fear = f.herds[b.herd].fear.max(6.0);
                 continue;
             }

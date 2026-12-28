@@ -255,6 +255,11 @@ pub enum Ev {
     /// Una pacca dell'angelo a una bestia, la quantesima di fila; e il verso di una bestia per conto suo.
     Pet(Vec3, fauna::Breed, u32),
     Bleat(Vec3, fauna::Breed),
+    /// La lama manda in cielo una bestia, o un corvo; un colpo dell'angelo che a una bestia non fa niente; una bestia
+    /// spiaccicata da ciò che crolla.
+    Ascend(Vec3, Option<fauna::Breed>),
+    Spared(Vec3),
+    Squish(Vec3, fauna::Breed),
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
         player: usize,
