@@ -119,6 +119,8 @@ impl Surface {
     }
     /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
+        // le vene e le chiazze di skin.wesl sono dei nemici: i nidi restano com'erano
+        self.table[mat::FLESH as usize].deep.w = 1.0;
         if crate::sim::model::real() >= 2 {
             // carne vera al buio: rossa ancora, ma verso il bruno, e i tendini color grasso
             let raw = (0x4e1512, 0x180705);

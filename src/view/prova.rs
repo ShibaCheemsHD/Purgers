@@ -330,11 +330,11 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
-        "campione" if a.iter().any(|x| x == "--razze") => {
+        "campione" if a.iter().any(|x| x == "--razze" || x == "--bestie") => {
             let only: Option<Vec<u32>> = a.iter().position(|x| x == "--solo").and_then(|i| Some(a.get(i + 1)?.split(',').filter_map(|x| x.parse().ok()).collect()));
-            (0..BREEDS.len() as u32).filter(|k| only.as_ref().is_none_or(|o| o.contains(k))).map(|k| 40 + 10 * k).collect()
+            let n = if a.iter().any(|x| x == "--razze") { BREEDS.len() } else { BEASTS.len() };
+            (0..n as u32).filter(|k| only.as_ref().is_none_or(|o| o.contains(k))).map(|k| 40 + 10 * k).collect()
         }
-        "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo

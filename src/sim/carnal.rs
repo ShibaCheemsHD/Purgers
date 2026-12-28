@@ -300,6 +300,56 @@ pub fn veins(p: Vec3) -> f32 {
     (1.0 - rough(q, 88).abs() / 0.045).max(0.0).max(0.6 * (1.0 - rough(q * 2.3 + 4.0, 89).abs() / 0.05).max(0.0))
 }
 
+/// Ciò che copre il muscolo nudo della forma `f`: pochi lembi grandi di pelle malata rimasti attaccati, con le vene scure
+/// sotto, e qualche piaga col bordo gonfio. Il resto resta muscolo, le ossa restano nude. `s` è la taglia: 1 per il
+/// Rigattiere.
+pub fn cover(p: Vec3, s: f32, seed: u32, f: impl Fn(Vec3) -> Shape) -> Shape {
+    let o = f(p);
+    let deep = o.1 / s;
+    if !(-0.09..0.045).contains(&deep) {
+        return o;
+    }
+    let q = p / s;
+    let bend = vec3(rough(q * 4.0, seed), rough(q * 4.0 + 9.0, seed + 1), rough(q * 4.0 + 21.0, seed + 2));
+    // un lembo: spesso in mezzo, sfrangiato all'orlo, che riempie un po' i solchi
+    let on = rough(q * 1.5 + bend * 0.35, seed + 3) + 0.10 * rough(q * 8.0, seed + 4) - 0.03;
+    let sore = rough(q * 2.6 + bend * 0.3, seed + 8);
+    let hole = ((0.27 - sore) / 0.07).clamp(-1.0, 1.0); // sotto zero: dentro la piaga
+    if on <= 0.0 && hole >= 1.0 {
+        return o;
+    }
+    // fuori non c'è materia: si guarda quale sta lì sotto
+    let under = if o.0 == mat::AIR {
+        let e = 0.01 * s;
+        let n = vec3(f(p + Vec3::X * e).1, f(p + Vec3::Y * e).1, f(p + Vec3::Z * e).1) - o.1;
+        f(p - n.normalize_or(Vec3::Y) * (o.1 + 0.012 * s)).0
+    } else {
+        o.0
+    };
+    if !matches!(under, mat::MUSCLE | mat::MUSCLE_Z | mat::FLESH | mat::SINEW) {
+        return o;
+    }
+    let skin = (on / 0.03).clamp(0.0, 1.0);
+    // vene: larghe dove il rumore lo dice, così si assottigliano e spariscono
+    let line = |k: f32, wide: f32, n: u32| (1.0 - rough(q * k + bend * 1.8, n).abs() / wide).max(0.0);
+    let wide = 0.028 + 0.065 * (rough(q * 3.1, seed + 5) + 0.30).max(0.0);
+    let vein = skin * line(4.0, wide, seed + 6).max(0.7 * line(8.0, wide, seed + 7));
+    let rim = (1.0 - hole.abs()).max(0.0);
+    let d = deep - 0.024 * skin - 0.016 * vein.sqrt() * (1.0 - rim) - 0.022 * rim + 0.055 * (-hole).max(0.0);
+    let m = if d >= 0.0 {
+        mat::AIR
+    } else if hole < -0.25 {
+        mat::MAW
+    } else if rim > 0.25 {
+        mat::TUMOR
+    } else if skin > 0.4 && d > -0.05 {
+        if vein > 0.30 { mat::FLESH } else { mat::TUMOR }
+    } else {
+        under
+    };
+    (m, d * s)
+}
+
 // ---------------------------------------------------------------------- portale
 
 /// Quante funi di muscolo si attorcigliano nell'anello, e quanti giri fanno.

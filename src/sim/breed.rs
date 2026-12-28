@@ -9,7 +9,7 @@
 use super::carnal::over;
 use super::flayed::{Kind, Limb, SIZE};
 use super::model::{self, add, blend, both, cap, ell, tube};
-use super::tumor::{self, Ammo, Gun, Mark, Mass, Way, What};
+use super::tumor::{self, Ammo, Cord, Gun, Mark, Mass, Way, What};
 use super::skinned::{self, Muscle, Shape, h, muscle, rough, worn};
 use super::voxel::{Grid, mat};
 use bevy::math::{Mat3, Quat, Vec3, vec3};
@@ -143,6 +143,7 @@ struct Plan {
     /// Le masse, e i pezzi di corpo cresciuti dove capita: questi si posano solo a forma finita.
     masses: Vec<Mass>,
     marks: Vec<Mark>,
+    cords: Vec<Cord>,
     gun: Option<Gun>,
 }
 impl Plan {
@@ -182,6 +183,7 @@ fn plan(seed: u32, base: usize, gun: Option<(Way, Ammo)>) -> (Plan, [Limb; 6], [
         lumps: vec![],
         masses: vec![],
         marks: vec![],
+        cords: vec![],
         gun: None,
     };
     p.gun = gun.map(|(way, ammo)| mount(&p.back, way, ammo, d));
@@ -416,18 +418,21 @@ fn mount(back: &Back, way: Way, ammo: Ammo, d: &mut Dice) -> Gun {
 fn scars(w: &Plan, near: &Blocks, seed: u32, rich: bool) -> Vec<Mark> {
     let d = &mut Dice(seed.wrapping_mul(0x85eb_ca6b) ^ 0x33, 0);
     let mut out: Vec<Mark> = vec![];
-    let many = if rich { 3 + d.pick(3) } else { d.pick(2) };
-    let first = d.pick(4);
+    let many = if rich { 6 + d.pick(4) } else { 3 + d.pick(3) };
+    let first = d.pick(7);
     for n in 0..many * 5 {
         if out.len() == many {
             break;
         }
         // la prima è la più grande, e sta sulla massa più grande; ogni tanto invece si apre un fianco intero
-        let what = match if out.is_empty() { 0 } else { (first + out.len()) % 4 } {
+        let what = match if out.is_empty() && rich { 0 } else { (first + out.len() * 3) % 7 } {
             0 => What::Mouth { long: if out.is_empty() { d.of(0.20, 0.30) } else { d.of(0.11, 0.17) }, open: d.of(0.045, 0.085), tongue: d.yes(0.5) },
             1 => What::Eyes,
             2 => What::Teeth,
-            _ => What::Gills,
+            3 => What::Gills,
+            4 => What::Boils,
+            5 => What::Pits,
+            _ => What::Crust,
         };
         let (from, dir, along) = if !w.masses.is_empty() && (out.is_empty() && n == 0 || d.yes(0.65)) {
             let m = if out.is_empty() { &w.masses[0] } else { &w.masses[d.pick(w.masses.len())] };
@@ -463,6 +468,71 @@ fn scars(w: &Plan, near: &Blocks, seed: u32, rich: bool) -> Vec<Mark> {
     out
 }
 
+/// Vene e tendini: partono dalle masse, seguono la superficie e si dividono, sempre più sottili. E qualche filo teso per
+/// aria fra una massa e l'altra, dove la carne si è allontanata.
+fn lace(w: &Plan, near: &Blocks, seed: u32) -> Vec<Cord> {
+    let d = &mut Dice(seed.wrapping_mul(0x9e37_79b1) ^ 0x71, 0);
+    let lean = |p: Vec3| {
+        let e = 0.02;
+        let f = |v: Vec3| body(p + v, w, near).1 - body(p - v, w, near).1;
+        vec3(f(Vec3::X * e), f(Vec3::Y * e), f(Vec3::Z * e)).normalize_or(Vec3::Y)
+    };
+    // fin sulla superficie, da dove ci si trova; lontano dalla carne non c'è
+    let settle = |mut p: Vec3| {
+        for _ in 0..4 {
+            let o = body(p, w, near).1.clamp(-0.06, 0.06);
+            p -= lean(p) * o * 0.9;
+        }
+        (body(p, w, near).1.abs() < 0.03).then_some(p)
+    };
+    let mut out = vec![];
+    let mut todo: Vec<(Vec3, Vec3, f32, usize)> = vec![];
+    for _ in 0..12 + d.pick(5) {
+        let m = &w.masses[..];
+        let t = d.of(0.12, 0.9);
+        let from = if m.is_empty() || d.yes(0.3) { w.core(t) + (w.back.up(t) + Vec3::X * d.side() * d.of(0.3, 1.5)).normalize() * w.girth(t) } else {
+            let m = &m[d.pick(m.len())];
+            m.at + vec3(d.f() - 0.5, d.f() - 0.2, d.f() - 0.5).normalize_or(Vec3::Y) * m.r
+        };
+        todo.push((from, vec3(d.f() - 0.5, d.f() - 0.5, d.f() - 0.5), d.of(0.024, 0.034), 6 + d.pick(5)));
+    }
+    while let Some((p, mut way, mut r, left)) = todo.pop() {
+        let Some(mut p) = settle(p) else { continue };
+        for k in 0..left {
+            let n = lean(p);
+            way += vec3(d.f() - 0.5, d.f() - 0.5, d.f() - 0.5) * 1.1;
+            way = (way - n * way.dot(n)).normalize_or(n.any_orthonormal_vector());
+            let Some(q) = settle(p + way * 0.075) else { break };
+            let m = body(q - n * 0.02, w, near).0;
+            if q.distance(p) < 0.02 || matches!(m, mat::BONE | mat::PLATE) {
+                break;
+            }
+            let thin = (r * 0.93).max(0.014);
+            out.push(Cord { a: p, b: q, ra: r, rb: thin, taut: false });
+            if r > 0.018 && k > 0 && d.yes(0.35) && todo.len() < 18 {
+                let side = way.cross(n) * d.side();
+                todo.push((q, way + side * 1.3, r * 0.72, left - k));
+            }
+            (p, r) = (q, thin);
+        }
+    }
+    for (i, a) in w.masses.iter().enumerate() {
+        for b in &w.masses[i + 1..] {
+            let gap = a.at.distance(b.at);
+            if gap < (a.r + b.r) * 1.05 || gap > (a.r + b.r) * 2.3 {
+                continue;
+            }
+            for _ in 0..2 + d.pick(3) {
+                let spot = |m: &Mass, to: Vec3, d: &mut Dice| m.at + ((to - m.at).normalize() + vec3(d.f() - 0.5, d.f() - 0.1, d.f() - 0.5) * 1.3).normalize() * m.r * 0.9;
+                let (p, q) = (spot(a, b.at, d), spot(b, a.at, d));
+                out.push(Cord { a: p, b: p.lerp(q, 0.5), ra: 0.034, rb: 0.017, taut: true });
+                out.push(Cord { a: p.lerp(q, 0.5), b: q, ra: 0.017, rb: 0.034, taut: true });
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------- forma
 
 /// Il corpo diviso a blocchi: ognuno sa quali pezzi gli arrivano vicino, gli altri non si guardano nemmeno.
@@ -479,6 +549,7 @@ struct Block {
     spurs: Vec<u16>,
     rags: Vec<u16>,
     masses: Vec<u16>,
+    cords: Vec<u16>,
     /// Quali tratti della schiena possono essere i più vicini.
     cuts: std::ops::Range<usize>,
 }
@@ -506,10 +577,21 @@ impl Blocks {
                 fans: w.joints.iter().flat_map(|j| &j.1).filter(|m| near(p, m)).map(small).collect(),
                 spurs: (0..w.spurs.len()).filter(|k| tri(w.spurs[*k].a, w.spurs[*k].b, w.spurs[*k].c) < w.spurs[*k].r + reach).map(|k| k as u16).collect(),
                 masses: (0..w.masses.len()).filter(|k| p.distance(w.masses[*k].at) < w.masses[*k].reach() + reach).map(|k| k as u16).collect(),
+                cords: vec![],
                 rags: (0..w.rags.len()).filter(|k| tri(w.rags[*k].0, w.rags[*k].1, w.rags[*k].1) < 0.08 + reach).map(|k| k as u16).collect(),
             }
         });
         Blocks { lo, dims, all: all.collect() }
+    }
+    /// Le vene si posano a corpo finito: qui si dice a ogni zona quali la toccano.
+    fn lace(&mut self, cords: &[Cord]) {
+        let reach = BLOCK * 0.87 + 0.08;
+        for (i, b) in self.all.iter_mut().enumerate() {
+            let i = i as i32;
+            let c = bevy::math::ivec3(i % self.dims.x, i / self.dims.x % self.dims.y, i / (self.dims.x * self.dims.y));
+            let p = self.lo + (c.as_vec3() + 0.5) * BLOCK;
+            b.cords = (0..cords.len()).filter(|k| cap(p, cords[*k].a, cords[*k].b, cords[*k].ra, cords[*k].rb) < reach).map(|k| k as u16).collect();
+        }
     }
     fn at(&self, p: Vec3) -> &Block {
         let c = ((p - self.lo) / BLOCK).as_ivec3().clamp(bevy::math::IVec3::ZERO, self.dims - 1);
@@ -631,6 +713,9 @@ fn body(p: Vec3, w: &Plan, near: &Blocks) -> Shape {
     if o.1 < 0.0 && o.0 == mat::AIR {
         // il raccordo fra due masse è pelle
         o.0 = mat::TUMOR;
+    }
+    for &k in &near.cords {
+        o = w.cords[k as usize].on(o, p);
     }
     if marked {
         for m in &w.marks {
@@ -809,18 +894,20 @@ pub fn sprout(seed: u32, base: usize, rich: bool, gun: Option<(Way, Ammo)>) -> A
     // il centro del corpo: metà della carne, da terra
     let tall = (0..=10).map(|k| w.core(k as f32 * 0.1).y).sum::<f32>() / 11.0;
     let mid = Vec3::Y * tall;
-    let near = Blocks::new(&w, vec3(-1.12, 0.0, -1.54), vec3(1.12, 2.6, 1.70));
+    let mut near = Blocks::new(&w, vec3(-1.22, 0.0, -1.64), vec3(1.22, 2.7, 1.90));
     w.marks = scars(&w, &near, seed, rich);
+    w.cords = lace(&w, &near, seed);
+    near.lace(&w.cords);
     let f = |p: Vec3| body(p + mid, &w, &near);
     // la scatola più stretta che lo contiene, guardando di grosso
     let step = 0.05;
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-    for i in 0..44 {
-        for j in 0..52 {
-            for k in 0..64 {
-                let p = vec3(i as f32 * step - 1.1, j as f32 * step - tall, k as f32 * step - 1.5);
+    for i in 0..48 {
+        for j in 0..53 {
+            for k in 0..70 {
+                let p = vec3(i as f32 * step - 1.2, j as f32 * step - tall, k as f32 * step - 1.6);
                 let b = near.at(p + mid);
-                let bare = b.thews.is_empty() && b.fans.is_empty() && b.spurs.is_empty() && b.rags.is_empty() && b.masses.is_empty() && w.gun.is_none_or(|g| g.at.distance(p + mid) > 0.9);
+                let bare = b.thews.is_empty() && b.fans.is_empty() && b.spurs.is_empty() && b.rags.is_empty() && b.masses.is_empty() && b.cords.is_empty() && w.gun.is_none_or(|g| g.at.distance(p + mid) > 0.9);
                 if !bare && f(p).1 < step * 0.75 {
                     (lo, hi) = (lo.min(p), hi.max(p));
                 }

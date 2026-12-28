@@ -65,6 +65,37 @@ pub(super) enum What {
     Teeth,
     /// Fessure che respirano.
     Gills,
+    /// Bolle tese, una addosso all'altra.
+    Boils,
+    /// Buchi col bordo gonfio, che vanno dentro.
+    Pits,
+    /// Una crosta secca, spaccata a scaglie.
+    Crust,
+}
+/// Un tratto di vena o di tendine che corre sulla superficie, o tirato fra due punti.
+#[derive(Clone, Copy)]
+pub(super) struct Cord {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub ra: f32,
+    pub rb: f32,
+    /// Teso per aria: sempre tendine.
+    pub taut: bool,
+}
+impl Cord {
+    pub fn on(&self, o: Shape, p: Vec3) -> Shape {
+        let d = cap(p, self.a, self.b, self.ra, self.rb);
+        if d > o.1 + 0.03 && d > 0.0 {
+            return o;
+        }
+        // sulla pelle è un vaso scuro, sul muscolo un tendine chiaro; l'osso le copre
+        let m = match o.0 {
+            _ if self.taut => mat::SINEW,
+            mat::TUMOR | mat::FLESH => mat::FLESH,
+            _ => mat::SINEW,
+        };
+        (if d < 0.0 && o.0 != mat::MAW { m } else { o.0 }, blend(o.1, d, 0.012))
+    }
 }
 /// Dove sta un pezzo: un punto della superficie, la direzione che guarda (`w`) e quella in cui è lungo (`u`).
 pub(super) struct Mark {
@@ -98,6 +129,9 @@ impl Mark {
             What::Eyes => eyes(o, q, self.seed),
             What::Teeth => teeth(o, q, self.seed),
             What::Gills => gills(o, q),
+            What::Boils => boils(o, q, self.seed),
+            What::Pits => pits(o, q, self.seed),
+            What::Crust => crust(o, q, self.seed),
         }
     }
 }
@@ -182,6 +216,40 @@ fn teeth(mut o: Shape, q: Vec3, seed: i32) -> Shape {
         o = add(o, mat::BONE, cap(q, at, to, r, r * 0.35) + 0.4 * worn(q));
     }
     o
+}
+fn boils(mut o: Shape, q: Vec3, seed: i32) -> Shape {
+    for k in 0..11 {
+        let j = seed * 23 + k;
+        let a = k as f32 * 2.4 + h(j, 101);
+        let far = 0.050 * (k as f32).sqrt();
+        let r = 0.026 + 0.034 * (h(j, 102) + 0.5) * (1.0 - far * 2.5);
+        let d = q.distance(vec3(a.cos() * far, a.sin() * far, 0.004 - far * far * 1.4)) - r;
+        o = (if d < 0.0 && d < o.1 { if h(j, 103) > 0.12 { mat::FLESH } else { mat::TUMOR } } else { o.0 }, blend(o.1, d, 0.008));
+    }
+    o
+}
+fn pits(mut o: Shape, q: Vec3, seed: i32) -> Shape {
+    for k in 0..5 {
+        let j = seed * 29 + k;
+        let a = k as f32 * 2.4 + h(j, 105);
+        let far = if k == 0 { 0.0 } else { 0.105 + 0.025 * h(j, 106) };
+        let r = 0.026 + 0.022 * (h(j, 107) + 0.5) + if k == 0 { 0.016 } else { 0.0 };
+        let c = q - vec3(a.cos() * far, a.sin() * far, -far * far * 1.4);
+        let l = c.truncate().length();
+        let lip = (l - r - 0.012).hypot(c.z - 0.004) - 0.020;
+        o = (if lip < 0.0 && lip < o.1 { mat::TUMOR } else { o.0 }, blend(o.1, lip, 0.016));
+        o = hollow(o, (l - r).max(-c.z - 0.10), mat::MAW);
+    }
+    o
+}
+fn crust(o: Shape, q: Vec3, seed: i32) -> Shape {
+    // scaglie d'osso cresciute male: spesse in mezzo, rotte sull'orlo
+    let s = q * 15.0 + seed as f32;
+    let far = q.truncate().length() + 0.06 * rough(q * 9.0 + seed as f32, 108);
+    let thick = 0.030 * (1.0 - (far / 0.17).powi(2));
+    let split = (0.13 - rough(s * 0.55, 109).abs() * 1.1).max(0.0) * 0.28;
+    let d = o.1 - thick + split + 0.012 * rough(s, 110);
+    if thick <= 0.0 || d > o.1 { o } else { (if d < 0.0 && o.1 > -0.02 && split < 0.012 { mat::BONE } else if d < 0.0 && o.0 == mat::AIR { mat::FLESH } else { o.0 }, d) }
 }
 fn gills(mut o: Shape, q: Vec3) -> Shape {
     for k in 0..4 {

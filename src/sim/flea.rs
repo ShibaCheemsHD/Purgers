@@ -141,8 +141,8 @@ fn shapes() -> &'static [Grid; 3] {
     MODEL.get_or_init(|| {
         type Form = fn(Vec3) -> (u8, f32);
         let jobs: [(Vec3, Vec3, Form, Form); 3] = [
-            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body, carnal::flea),
-            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh, |p| carnal::flea_thigh(p, THIGH)),
+            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body, |p| carnal::cover(p, 0.32, 500, carnal::flea)),
+            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh, |p| carnal::cover(p, 0.32, 520, |p| carnal::flea_thigh(p, THIGH))),
             (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin, |p| carnal::flea_shin(p, SHIN)),
         ];
         std::thread::scope(|s| {

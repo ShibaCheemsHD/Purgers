@@ -189,7 +189,7 @@ fn chest(p: Vec3, new: bool) -> (u8, f32) {
     // il davanti finisce in un cappuccio molle, senza faccia
     let hood = ell(p, vec3(0.0, -0.06, -0.46), vec3(0.34, 0.30, 0.28));
     let d = blend(blend(trunk, lump, 0.10), hood, 0.10);
-    let mut out = if new { carnal::ox_chest(p) } else { hide(p, d, -0.34) };
+    let mut out = if new { carnal::cover(p, 1.0, 540, carnal::ox_chest) } else { hide(p, d, -0.34) };
     // cornetti da lumaca, corti e ciechi
     let stalk = cap(q, vec3(0.13, 0.12, -0.60), vec3(0.21, 0.36, -0.82), 0.062, 0.040);
     let stalk = stalk.min(q.distance(vec3(0.21, 0.37, -0.83)) - 0.058);
@@ -215,7 +215,7 @@ fn belly(p: Vec3, new: bool) -> (u8, f32) {
     let q = vec3(p.x.abs(), p.y, p.z);
     let d = ell(p, vec3(0.0, 0.0, 0.40), vec3(0.57, 0.52, 0.66));
     let d = blend(d, ell(q, vec3(0.30, -0.24, 0.42), vec3(0.30, 0.24, 0.52)), 0.08);
-    let mut out = if new { carnal::ox_belly(p) } else { hide(p, d, -0.36) };
+    let mut out = if new { carnal::cover(p, 1.0, 540, carnal::ox_belly) } else { hide(p, d, -0.36) };
     for (x, y, z, r) in [(0.30, 0.43, 0.20, 0.13), (0.34, 0.40, 0.62, 0.14), (0.50, 0.16, 0.40, 0.15)] {
         out = glue(out, if new { p } else { q }, vec3(x, y, z), r, new);
         if new && x > 0.0 {
@@ -245,7 +245,7 @@ fn tail(p: Vec3, new: bool) -> (u8, f32) {
     let r = 0.45 * (1.0 - t).powf(0.55) + 0.05;
     let e = vec2(p.x, (p.y - mid) * 1.18).length() - r;
     let d = (e * 0.85).max(-p.z - 0.30).max(p.z - 1.12);
-    let mut out = if new { carnal::ox_tail(p) } else { hide(p, d, -0.24 + mid) };
+    let mut out = if new { carnal::cover(p, 1.0, 540, carnal::ox_tail) } else { hide(p, d, -0.24 + mid) };
     for (x, y, z, r) in [(0.0, 0.36, 0.26, 0.15), (0.33, 0.12, 0.34, 0.12)] {
         out = glue(out, if new { p } else { q }, vec3(x, y, z), r, new);
         if new && x > 0.0 {
@@ -370,8 +370,8 @@ pub(super) fn shapes() -> &'static [Grid; 5] {
             (vec3(-0.84, -0.60, -0.96), vec3(0.84, 0.76, 0.72), chest),
             (vec3(-0.76, -0.60, -0.36), vec3(0.76, 0.76, 1.12), belly),
             (vec3(-0.56, -0.56, -0.32), vec3(0.56, 0.52, 1.16), tail),
-            (vec3(-0.28, -0.92, -0.28), vec3(0.44, 0.28, 0.28), upper),
-            (vec3(-0.32, -0.92, -0.32), vec3(0.44, 0.24, 0.32), fore),
+            (vec3(-0.28, -0.92, -0.28), vec3(0.44, 0.28, 0.28), |p, new| if new { carnal::cover(p, 0.8, 560, |p| upper(p, true)) } else { upper(p, false) }),
+            (vec3(-0.32, -0.92, -0.32), vec3(0.44, 0.24, 0.32), |p, new| if new { carnal::cover(p, 0.8, 580, |p| fore(p, true)) } else { fore(p, false) }),
         ];
         std::thread::scope(|s| {
             jobs.map(|(lo, hi, f)| {
