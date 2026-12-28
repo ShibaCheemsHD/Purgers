@@ -1546,10 +1546,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     warm = l / max(max(l.r, max(l.g, l.b)), 0.0001);
                 }
             }
+            // stoffe, cuoio e penne sono piene di pieghe: lì l'orlo si spezzerebbe in puntini
+            let hard = select(1.0, 0.0, ids.z == LEAFY || (who == 3u && (ids.x == 12u || ids.x == 14u || ids.x == 41u || ids.x == 45u)));
             let side = smoothstep(-0.35, 0.65, dot(wn, to));
             let off = distance(in.world_position.xyz, view.world_position);
             let line = smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
-            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * select(1.0, 0.0, ids.z == LEAFY);
+            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * hard;
         }
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno

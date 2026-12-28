@@ -368,7 +368,7 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
             // l'arancio dei tetti e il giallo dei campi scendono di un passo, e il rosso acceso resta dei nemici
             let l = lum(c);
             let green = clamp((c.g - max(c.r, c.b)) / max(c.g, 0.001) * 3.2, 0.0, 1.0);
-            c = mix(c, vec3<f32>(c.r * 0.55, c.g * 0.72, max(c.b * 1.5, l * 0.42)), green * fin.air.x);
+            c = mix(c, vec3<f32>(c.r * 0.62, c.g * 0.80, max(c.b * 0.90, min(c.b * 1.5, c.g * 0.36))), green * fin.air.x);
             let warm = clamp((c.r - c.b) / max(c.r, 0.001) * 1.5 - 0.55, 0.0, 1.0) * smoothstep(0.32, 0.50, c.g / max(c.r, 0.001)) * (1.0 - green);
             c = mix(c, mix(vec3<f32>(l), c, 0.90) * vec3<f32>(0.94, 0.88, 0.80), warm * fin.air.x * (1.0 - smoothstep(0.8, 1.4, l)));
         }

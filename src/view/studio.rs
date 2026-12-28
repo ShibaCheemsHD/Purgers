@@ -84,7 +84,7 @@ pub fn sun(c: &mut Cast, hour: Hour, weather: Weather) {
         return;
     }
     let much = if weather == Weather::Haze { 0.5 } else { 1.0 };
-    c.lift *= 1.0 - 0.52 * much;
+    c.lift *= 1.0 - 0.42 * much;
     c.lux *= 1.0 + 1.30 * much;
     c.sun = c.sun.lerp(c.sun * c.sun, 0.6) * vec3(1.06, 1.0, 0.94);
     // luce calda, ombra fredda: quanto manca al colore del sole per fare bianco
