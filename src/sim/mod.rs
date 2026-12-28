@@ -1524,7 +1524,8 @@ impl World {
                 p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
             }
         }
-        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()) {
+        let foot = p.pos.y;
+        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()).chain(self.wheels.iter().flat_map(|w| w.girth(foot))) {
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
             if d.length() < r && p.pos.y < c.y + 1.3 {
                 p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.6;

@@ -3680,8 +3680,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     let (at, to) = *l.still.get_or_insert_with(|| {
                         let s = if (p - m.pos).dot(side) > 0.0 { side } else { -side };
                         let ahead = vec3(m.way.sin(), 0.0, m.way.cos());
-                        let c = sim.soil.on(m.pos + ahead * 7.0);
-                        (c + s * 19.0 - ahead * 2.0 + Vec3::Y * 8.0, c + Vec3::Y * 0.8)
+                        let c = sim.soil.on(m.pos + ahead * 4.0);
+                        (c + s * 21.0 + ahead * 5.0 + Vec3::Y * 8.5, c + Vec3::Y * 0.8)
                     });
                     // poi si stringe attorno allo stomaco
                     let k = if matches!(m.act, Act::Daze | Act::Flip) { 0.0 } else { (l.close + 1.0 / 90.0).min(1.0) };

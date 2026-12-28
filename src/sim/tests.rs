@@ -5502,7 +5502,7 @@ mod wheel {
     fn open(w: &mut World) {
         for n in 0..3 {
             let at = w.wheels[0].on_knot(n, 0);
-            hit(w, Hit::Knot(n), at, 40);
+            hit(w, Hit::Knot(n), at, 60);
         }
     }
     /// Quanto salta al massimo una vertebra da un passo all'altro.
@@ -5615,6 +5615,23 @@ mod wheel {
         let at = w.wheels[0].link(6).unwrap();
         hit(&mut w, Hit::Leg(12), at, 40);
         assert_eq!(w.wheels[0].bodies().count(), before - 1);
+    }
+    #[test]
+    fn macina_aperta_non_si_attraversa() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 8.0, act(Act::Daze));
+        let c = w.wheels[0].link(8).unwrap();
+        let side = vec3(w.wheels[0].way.cos(), 0.0, -w.wheels[0].way.sin());
+        w.players[0].pos = w.soil.on(c + side * 3.0);
+        w.players[0].yaw = side.x.atan2(side.z);
+        let go = Input { mv: bevy::math::vec2(0.0, 1.0), yaw: w.players[0].yaw, ..Input::default() };
+        for _ in 0..100 {
+            w.step(&[go]);
+        }
+        let far = (w.players[0].pos - c).dot(side);
+        assert!((0.6..2.9).contains(&far), "si ferma a {far}");
     }
     #[test]
     fn macina_sfonda_i_muri_e_rallenta() {

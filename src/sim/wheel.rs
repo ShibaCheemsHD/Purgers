@@ -22,7 +22,7 @@ const TREAD: f32 = 0.85;
 /// Danni: travolto dalla ruota, frustato dalla spina che si apre, urtato dal millepiedi.
 const PAIN: (f32, f32, f32) = (38.0, 24.0, 12.0);
 /// Vita di un nodo e del budello teso: un colpo pesante, uno di Caldaia, un istante di fiamma.
-const KNOT_HURT: (f32, f32, f32) = (0.34, 0.036, 0.012);
+const KNOT_HURT: (f32, f32, f32) = (0.34, 0.026, 0.010);
 const CORD_HURT: (f32, f32, f32) = (0.50, 0.10, 0.012);
 /// Quanto miracolo serve per strappare un nodo dalla ruota in corsa.
 const JOLT: f32 = 0.9;
@@ -243,6 +243,13 @@ impl Wheel {
     }
     pub fn link(&self, k: usize) -> Option<Vec3> {
         self.links[k].as_ref().map(|b| b.pose.translation)
+    }
+    /// Ciò che non si attraversa a piedi, per chi li ha a quota `foot`. In corsa invece travolge.
+    pub fn girth(&self, foot: f32) -> impl Iterator<Item = (Vec3, f32)> {
+        let still = self.act != Act::Dying && (!self.rolling() || self.speed < 2.0);
+        let spine = self.links.iter().flatten().map(|b| (b.pose.translation, 1.25));
+        let all = spine.chain(self.hub.iter().map(|b| (b.pose.translation, 1.7)));
+        all.filter(move |(c, _)| still && c.y < foot + 2.6)
     }
     /// Un punto del budello, dalla bocca allo stomaco.
     pub fn on_cord(&self, s: f32) -> Vec3 {
