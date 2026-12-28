@@ -2944,7 +2944,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
         }
         // un campanile e una casa minati alla base: come vengono giù
-        // cariche normali in fila lungo il piede, come le tirerebbe chi gioca. `--nido`: 0 campanile, 1 casa, 2 un albero su una casa
+        // cariche normali in fila lungo il piede, come le tirerebbe chi gioca. `--nido`: 0 campanile, 1 casa, 2 un albero su una casa, 3 un rudere
+        // alto minato tutt'attorno
         "frana" => {
             use crate::sim::flora::Kind;
             static BUILT: std::sync::OnceLock<(Vec3, Vec3)> = std::sync::OnceLock::new();
@@ -2952,7 +2953,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (mid, foot) = (vec3(62.0, 0.0, 48.0), vec3(62.0, 0.0, 48.0));
             if f == 1 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
-                let kind = [Kind::Belfry, Kind::House(2), Kind::House(2)][nest().min(2)];
+                let kind = [Kind::Belfry, Kind::House(2), Kind::House(2), Kind::House(4)][nest().min(3)];
                 let g = kind.grid(0);
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
                 let from = (g.origin + half).with_y(0.0);
@@ -2966,13 +2967,21 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(66.0, 0.0, 74.0), vec3(66.0, 0.0, 74.0));
             }
             let (half, tree) = *BUILT.get().unwrap();
-            let many = [5, 9, 0][nest().min(2)];
+            let many = [5, 9, 0, 20][nest().min(3)];
             if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many {
                 let k = ((f - 30) / 14) as f32 / 8.0;
-                let from = mid + vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0);
-                let far = v.sim.raycast(from, Vec3::NEG_Z, 20.0).0;
+                let (mut from, mut dir) = (vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0), Vec3::NEG_Z);
+                if nest() == 3 {
+                    let turn = Quat::from_rotation_y(k * 8.0 / many as f32 * std::f32::consts::TAU);
+                    (from, dir) = (turn * vec3(0.0, 0.9, half.length() + 4.0), turn * dir);
+                }
+                let from = mid + from;
+                let far = v.sim.raycast(from, dir, 40.0).0;
                 let mut out = Out::default();
-                v.sim.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+                // dove il muro non c'è già più, il colpo andrebbe a scoppiare nel prato
+                if far < 2.0 * half.length() + 5.0 {
+                    v.sim.blast(from + dir * (far - 0.1), &mut out);
+                }
                 v.sim.ev.append(&mut out.ev);
             }
             if nest() == 2 && (30..90).contains(&f) && f % 6 == 0 && !v.sim.chunks.iter().any(|c| c.body.grid.count > 800) {
@@ -2986,8 +2995,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (eye, to) = [
                 (vec3(45.0, 1.9, 64.0), vec3(65.0, 6.2, 51.0)),
                 (vec3(50.0, 1.9, 64.0), vec3(62.0, 4.6, 50.0)),
-                (tree + vec3(14.5, 1.9, 1.5), tree + vec3(0.0, 4.8, -4.0)),
-            ][nest().min(2)];
+                (tree + vec3(12.0, 1.9, 7.0), tree + vec3(0.0, 4.6, -4.0)),
+                (vec3(51.5, 1.9, 61.0), vec3(63.0, 4.0, 48.5)),
+            ][nest().min(3)];
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
         }
         // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca

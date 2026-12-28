@@ -114,7 +114,7 @@ fn cell_at(dims: IVec3, i: usize) -> IVec3 {
 }
 
 /// Cella irregolare che contiene il punto.
-fn voronoi(p: Vec3, seed: u32) -> IVec3 {
+pub fn voronoi(p: Vec3, seed: u32) -> IVec3 {
     let b = p.floor().as_ivec3();
     let mut best = (f32::MAX, b);
     for k in 0..27 {
@@ -828,6 +828,26 @@ impl Grid {
         for &i in cells {
             let b = voronoi((self.center(self.cell_of(i)) + self.home) / side, 78);
             map.entry(b.to_array()).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// Come `split_by`, ma in pezzi di misure diverse: un blocco grosso circa `side` può spaccarsi ancora a metà, e la metà
+    /// in quarti. `fine` dice con che probabilità, punto per punto: alta dove è arrivata la botta, bassa lontano.
+    pub fn shatter(&self, cells: &[usize], side: f32, fine: impl Fn(Vec3) -> f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for &i in cells {
+            let p = self.center(self.cell_of(i));
+            let (mut key, mut size) = ([0; 4], side);
+            for level in 0..3 {
+                let b = voronoi((p + self.home) / size, 78 + level * 5);
+                key = [level as i32, b.x, b.y, b.z];
+                let mid = (b.as_vec3() + 0.5) * size - self.home;
+                if level == 2 || hash3(b, 91 + level) > fine(mid) {
+                    break;
+                }
+                size *= 0.45;
+            }
+            map.entry(key).or_default().push(i);
         }
         map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
     }

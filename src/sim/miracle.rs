@@ -1385,7 +1385,7 @@ impl World {
         })
     }
     /// Dove nasce una lastra di Muro chiamata da `me`: niente se c'è già qualcosa, o se è troppo più in alto o in basso.
-    pub fn room(&self, me: Vec3, at: Vec3) -> Option<Vec3> {
+    pub fn footing(&self, me: Vec3, at: Vec3) -> Option<Vec3> {
         let on = self.soil.on(at);
         let busy = self.props.probe(on, 0.35, 0.2, 1.0).is_some();
         (!busy && (on.y - me.y).abs() <= 3.0).then_some(on)
@@ -1398,7 +1398,7 @@ impl World {
             _ => (mat::CONCRETE, false),
         };
         for (n, (at, a)) in slabs.iter().enumerate() {
-            let Some(on) = self.room(self.players[c.who].pos, *at) else { continue };
+            let Some(on) = self.footing(self.players[c.who].pos, *at) else { continue };
             let w = self.add(on, TAU * 0.25 - a, slab(m, tall, n));
             let id = self.props[w].body.id;
             let side = around(*a).cross(Vec3::Y) * 0.72;

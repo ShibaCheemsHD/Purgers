@@ -142,7 +142,7 @@ pub fn show(
     d.lit = if fresh { ready as i32 as f32 } else { d.lit + (ready as i32 as f32 - d.lit) * ease(10.0) };
     let mut made = [(Transform::IDENTITY, Glass::default()); 3];
     for (k, (spot, a)) in slabs.iter().enumerate().take(3) {
-        let on = sim.room(p.pos, *spot);
+        let on = sim.footing(p.pos, *spot);
         let goal = sim.soil.on(*spot);
         if fresh || d.at[k].x.distance(goal) > 9.0 {
             // appena chiamata spunta da terra; quella in mezzo per prima
