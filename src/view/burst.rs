@@ -222,7 +222,10 @@ impl Cloud {
     pub fn sparks(&mut self, at: Vec3, dir: Vec3, n: usize, speed: f32, wild: f32, color: Vec4) {
         for _ in 0..n {
             let vel = dir * speed * (0.35 + 0.75 * self.r()) + self.any() * wild * self.r();
-            let (size, life) = (0.006 + 0.008 * self.r(), 0.12 + 0.38 * self.r().powi(2));
+            // una su sei è un granello grosso, che vola, rimbalza e si spegne tardi
+            let big = self.r() < 0.16;
+            let (size, life) = (0.006 + 0.008 * self.r(), 0.14 + 0.42 * self.r().powi(2));
+            let (size, life) = if big { (size * 1.5, life + 0.7) } else { (size, life) };
             let m = Self::plain(Kind::Spark, at, vel, (size, size * 0.4), life, color);
             self.add(Mote { lay: Lay::Along(0.028), drag: 2.4, fall: 9.0, ..m });
         }

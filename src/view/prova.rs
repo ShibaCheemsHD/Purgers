@@ -394,6 +394,7 @@ pub fn from_args() -> Option<Script> {
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
+        "frana" => vec![34, 48, 70, 95, 120, 140, 160, 190, 206, 230, 260, 300],
         "scoppi" | "scoppiprato" => [2, 5, 10, 18, 30, 50, 80, 130].map(|k| 40 + k).to_vec(),
         // i punti deboli da vicino: scorticato, rigattiere, portale
         "pustole" if a_occhio().is_some() => vec![70],
@@ -2912,6 +2913,42 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 v.sim.blast(vec3(-0.2, 0.5, 0.0), &mut out);
                 v.sim.ev.append(&mut out.ev);
             }
+        }
+        // un campanile e una casa minati alla base: come vengono giù
+        "frana" => {
+            use crate::sim::flora::Kind;
+            static BUILT: std::sync::OnceLock<[(usize, Vec3, Vec3); 2]> = std::sync::OnceLock::new();
+            v.sim.players[0].hp = 100.0;
+            if f == 1 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                let mut build = |mid: Vec3, k: Kind| {
+                    let g = k.grid(0);
+                    let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+                    let from = (g.origin + half).with_y(0.0);
+                    (v.sim.add(mid - from, 0.0, g), mid, half)
+                };
+                _ = BUILT.set([build(vec3(62.0, 0.0, 48.0), Kind::Belfry), build(vec3(42.0, 0.0, 48.0), Kind::House(2))]);
+                (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(66.0, 0.0, 74.0), vec3(66.0, 0.0, 74.0));
+            }
+            // si mangia la base dal davanti: prima uno scoppio, poi cede il resto
+            let charge = crate::sim::Shot { wide: 1.5, power: 14.0, pierce: 4.0, crack: 2.0, ..crate::sim::BLAST };
+            for ((w, mid, half), from) in BUILT.get().unwrap().iter().zip([30, 200]) {
+                if f == from || f == from + 14 {
+                    let mut out = Out::default();
+                    let side = if f == from { -0.4 } else { 0.6 };
+                    v.sim.blast(*mid + vec3(half.x * side, 0.8, half.z + 0.5), &mut out);
+                    v.sim.ev.append(&mut out.ev);
+                }
+                if (from + 2..from + 20).contains(&f) {
+                    let k = (f - from - 2) as f32 / 18.0;
+                    for deep in [1.0, 0.5, 0.0] {
+                        let at = *mid + vec3(half.x * (k * 2.0 - 1.0), 1.0, half.z * deep);
+                        v.sim.strike(*w, at, Vec3::NEG_Z, &charge);
+                    }
+                }
+            }
+            let (eye, to) = if f < 195 { (vec3(72.0, 1.9, 72.0), vec3(62.0, 6.5, 48.0)) } else { (vec3(50.0, 1.9, 66.0), vec3(42.0, 3.4, 48.0)) };
+            l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
         }
         // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca
         "scoppi" | "scoppiprato" => {

@@ -159,7 +159,10 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let w = 1.0 - abs(uv.y);
             let l = smoothstep(-1.0, 0.7, uv.x) * smoothstep(1.0, 0.75, uv.x);
             let k = w * l * (1.0 - age * age);
-            glow = mix(c, vec3<f32>(dot(c, vec3<f32>(0.5))), smoothstep(0.45, 0.95, k)) * smoothstep(0.05, 0.6, k);
+            // nasce quasi bianca e spegnendosi si fa cupa, della sua tinta
+            let cold = c * c / max(max(c.r, max(c.g, c.b)), 0.01);
+            let now = mix(c, cold * 0.8, smoothstep(0.25, 0.9, age));
+            glow = mix(now, vec3<f32>(dot(c, vec3<f32>(0.5))), smoothstep(0.45, 0.95, k) * (1.0 - age)) * smoothstep(0.05, 0.6, k);
             o = vec4<f32>(0.0, 0.0, 0.0, 0.35 * smoothstep(0.1, 0.5, k));
         }
         case 3: { // stella

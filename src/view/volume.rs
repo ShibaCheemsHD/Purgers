@@ -233,7 +233,7 @@ impl Air {
             p.vel *= (-1.5 * dt).exp();
             if let Form::Ball { squash } = p.form {
                 // il caldo sale finché è caldo, poi lo porta il vento
-                p.vel.y += p.hot() * 5.0 * dt;
+                p.vel.y += p.hot() * 3.6 * dt;
                 p.at += (p.vel + wind * p.age.min(2.0) * 0.5) * dt;
                 p.at.y = p.at.y.max(soil.at(p.at) + p.radius() * squash.y * 0.25);
             }
@@ -291,12 +291,15 @@ impl Cloud {
         let p = Puff::new(Form::Ball { squash: vec3(1.0, 0.66, 1.0) }, at, (r * 0.35, r), life, tone);
         self.puff(Puff { vel, quick: 3.2, swell: 0.4, shade: 0.5, ..p });
     }
-    /// La polvere di qualcosa che è caduto: i colpi vicini si sommano in una nuvola sola.
-    pub fn fallout(&mut self, foot: Vec3, r: f32, tone: Vec4) {
-        let at = foot + Vec3::Y * r * 0.35;
+    /// Polvere a mezz'aria, da una rottura: quelle vicine si sommano in una nuvola sola.
+    pub fn haze(&mut self, at: Vec3, r: f32, tone: Vec4) {
         if !self.air.join(at, r, tone) {
             self.dustball(at, Vec3::Y * 0.8, r, 1.8 + 0.8 * r, tone);
         }
+    }
+    /// La polvere di qualcosa che è caduto a terra: la nuvola, e se è grosso l'onda che corre via.
+    pub fn fallout(&mut self, foot: Vec3, r: f32, tone: Vec4) {
+        self.haze(foot + Vec3::Y * r * 0.35, r, tone);
         if r > 1.7 && !self.air.swept(foot, r * 2.2) {
             self.surge(foot, r * 2.2, 0.38 * r, 1.5 + 0.3 * r, tone.with_w(tone.w * 0.75));
         }
@@ -335,7 +338,7 @@ pub fn show(
     sky: Res<Skies>,
     look: Res<Look>,
     opts: Res<Opts>,
-    time: Res<Time>,
+    (time, real): (Res<Time>, Res<Time<Real>>),
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
     paper: Single<&MeshMaterial3d<Sheet>, With<Paper>>,
     mut sheets: ResMut<Assets<Sheet>>,
@@ -355,6 +358,10 @@ pub fn show(
         && let Some(mut m) = sheets.get_mut(&paper.0)
     {
         (m.sun, m.gold, m.air) = (c.to.extend(0.0), flat_gold, flat_air);
+    }
+    if super::prova::tally() {
+        // quanto è durato davvero il fotogramma, per misurare quanto pesano
+        eprintln!("volumi {} in {:.0} ms", cloud.air.puffs.len(), real.delta_secs() * 1e3);
     }
     if !cloud.air.busy() && cloud.air.shocks.is_empty() {
         return;

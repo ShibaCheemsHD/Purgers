@@ -252,7 +252,7 @@ impl Spray<'_, '_, '_> {
         self.c.star(at, 2.3 * k, 0.05, muzzle_hue());
         self.c.glow(at, 5.5 * k, 0.16, vec4(3.4, 1.9, 0.8, 1.0));
         let soot = vec4(0.215, 0.180, 0.155, 1.1);
-        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 3.0 * k.sqrt(), 2.9 * k, 5.0 * k.sqrt(), soot);
+        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 2.0 * k.sqrt(), 2.9 * k, 5.4 * k.sqrt(), soot);
         if room > 0.45 {
             // due lobi più piccoli: la sagoma non è mai una palla sola
             for _ in 0..2 {
@@ -280,8 +280,8 @@ impl Spray<'_, '_, '_> {
             if room > 0.25 {
                 self.c.eject(foot, 18.5 * k.sqrt(), 0.40, 1.6 * k.sqrt(), (earth * vec4(0.55, 0.46, 0.38, 1.0)).with_w(1.6));
                 // il gambo che lega la palla a terra
-                let stem = (earth * vec4(0.80, 0.74, 0.68, 1.0)).with_w(0.8);
-                self.c.plume(foot, (1.3 * k, 2.0 * k), 6.5 * k, 4.6 * k.sqrt(), stem, 0.0);
+                let stem = (earth * vec4(0.80, 0.74, 0.68, 1.0)).with_w(1.3);
+                self.c.plume(foot, (1.5 * k, 2.3 * k), 6.0 * k, 4.6 * k.sqrt(), stem, 0.0);
                 self.c.surge(foot, 6.5 * k, 1.25 * k, 2.2 * k.sqrt(), earth.with_w(0.65));
             } else {
                 self.skirt(foot, (12.0 * k) as usize, 9.0 * k, 0.8 * k, earth);
@@ -392,7 +392,7 @@ pub fn spawn(
                     // una parete che cede: la polvere esce da tutta la rottura
                     let mid = cells.iter().map(|c| c.0).sum::<Vec3>() / cells.len() as f32;
                     let r = (cells.len() as f32 * size.powi(3)).cbrt().clamp(0.4, 1.6) * 2.0;
-                    spray.c.fallout(mid - Vec3::Y * r * 0.35, r, powder(cells[cells.len() / 2].1) * vec4(1.0, 1.0, 1.0, 0.8));
+                    spray.c.haze(mid, r, powder(cells[cells.len() / 2].1) * vec4(1.0, 1.0, 1.0, 0.8));
                 }
                 let cloudy = cells.first().is_some_and(|c| matter::of(c.1).kind != Break::Bend);
                 let n = if cloudy { (cells.len() as f32).sqrt() * 0.55 } else { 0.0 };
@@ -523,9 +523,13 @@ pub fn spawn(
                 let foot = view.sim.soil.on(*at);
                 let puff = powder(*m);
                 if *bulk > 0.26 {
-                    // la polvere sta dove il pezzo ha toccato, non nel suo mezzo
-                    let at = foot.lerp(*at, 0.3);
-                    spray.c.fallout(at, 0.5 + 2.6 * bulk, puff.with_w(0.9 * puff.w));
+                    // la polvere sta dove il pezzo ha toccato, non nel suo mezzo; chi si ferma su un tetto non la fa a terra
+                    let (r, puff) = (0.5 + 2.6 * bulk, puff.with_w(0.9 * puff.w));
+                    if at.y - foot.y < 3.0 {
+                        spray.c.fallout(foot, r, puff);
+                    } else {
+                        spray.c.haze(*at, r, puff);
+                    }
                 } else {
                     spray.dust(foot + Vec3::Y * 0.1, 3, 1.4, 0.7, puff);
                 }
