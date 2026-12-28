@@ -369,9 +369,6 @@ pub enum Way {
     /// Un braccio cresciuto sulla schiena, con in cima una mano che stringe il colpo: lo scaglia come una frusta.
     Sling,
 }
-impl Way {
-    pub const ALL: [Way; 3] = [Way::Gullet, Way::Mortar, Way::Sling];
-}
 /// Come tira: due modi per ogni organo, ognuno da schivare a modo suo.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Fire {

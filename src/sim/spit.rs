@@ -137,9 +137,8 @@ fn hoop(kind: usize, inner: bool) -> Grid {
                 add((mat::AIR, 1.0), mat::BLISTER, d)
             };
             let w = r + 0.06;
-            let mut g = Grid::sculpt_fine(vec3(-w, -0.10, -w), vec3(w, 0.10, w), 0.06, 2, f);
-            g.tidy();
-            g
+            // niente `tidy`: gli archi sono staccati, e ne lascerebbe uno solo
+            Grid::sculpt_fine(vec3(-w, -0.10, -w), vec3(w, 0.10, w), 0.06, 2, f)
         })
         .clone()
 }
@@ -234,7 +233,7 @@ impl World {
     fn throw(&mut self, ammo: Ammo, fire: Fire, from: Vec3, vel: Vec3, fall: f32, land: Option<(Vec3, f32, usize)>) {
         let mark = land.map(|(at, air, kind)| {
             let lie = Quat::from_rotation_arc(Vec3::Y, self.soil.normal(at));
-            let at = at + Vec3::Y * 0.04;
+            let at = at + Vec3::Y * 0.09; // sopra le pozze
             let two = [false, true].map(|inner| {
                 self.ids += 1;
                 Body::new(self.ids, hoop(kind, inner), Pose::from_parts(at, lie))

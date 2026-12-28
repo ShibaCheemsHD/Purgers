@@ -3416,7 +3416,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             };
             let (mut from, mut to, mut fov) = list[k.min(list.len() - 1)];
             if a_sputo() {
-                // di fianco, con dentro chi spara e chi schiva, poi da sopra la spalla dell'angelo che si sposta e risponde
+                // da sopra la spalla dell'angelo: prima sta fermo e si vede ogni tiro, poi si sposta e risponde
                 let me = FOE + vec3(28.0, 0.0, 8.0);
                 v.sim.players[0].hp = 100.0;
                 if f < 40 {
@@ -3424,7 +3424,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     let p = &mut v.sim.players[0];
                     (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
                 }
-                if f < 500 {
+                if f < 440 {
                     // restano a tiro: qui si guarda come sparano
                     for (k, b) in v.sim.pack.iter_mut().enumerate() {
                         let x = FOE.x + 25.1 + 2.9 * k as f32;
@@ -3436,13 +3436,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let near = v.sim.pack.iter().filter(|b| b.alive).map(|b| b.pos).min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me - Vec3::Z * 9.0);
                 (l.yaw, l.pitch) = ((me.x - near.x).atan2(me.z - near.z), -0.06);
                 l.arm = Arm::Boiler;
-                let side = if f < 290 { 0.0 } else if f / 80 % 2 == 0 { 0.8 } else { -0.8 };
-                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 470 && f % 60 < 46, mv: vec2(side, 0.0), ..default() };
-                let (a, b, fov) = if f < 290 {
-                    (FOE + vec3(43.0, 4.6, 5.5), FOE + vec3(27.5, 2.6, -0.8), 0.86)
-                } else {
-                    (me + vec3(2.6, 2.6, 5.2), me + vec3(-0.4, 0.7, -5.0), 0.90)
-                };
+                let side = if f < 230 { 0.0 } else if f / 80 % 2 == 0 { 0.8 } else { -0.8 };
+                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 410 && f % 60 < 46, mv: vec2(side, 0.0), ..default() };
+                let (a, b, fov) = (me + vec3(2.6, 2.6, 5.2), me + vec3(-0.4, 0.7, -5.0), 0.90);
                 l.fixed = Some((Transform::from_translation(a).looking_at(b, Vec3::Y), fov));
                 return;
             }
