@@ -22,7 +22,7 @@ const TREAD: f32 = 0.85;
 /// Danni: travolto dalla ruota, frustato dalla spina che si apre, urtato dal millepiedi.
 const PAIN: (f32, f32, f32) = (38.0, 24.0, 12.0);
 /// Vita di un nodo e del budello teso: un colpo pesante, uno di Caldaia, un istante di fiamma.
-const KNOT_HURT: (f32, f32, f32) = (0.34, 0.026, 0.010);
+const KNOT_HURT: (f32, f32, f32) = (0.34, 0.014, 0.006);
 const CORD_HURT: (f32, f32, f32) = (0.50, 0.10, 0.012);
 /// Quanto miracolo serve per strappare un nodo dalla ruota in corsa.
 const JOLT: f32 = 0.9;
@@ -346,7 +346,7 @@ impl Wheel {
             }
             Hit::Shell(k) => chip(&mut self.links[k], at, dir, shot, out),
             Hit::Leg(k) => {
-                self.leg[k] -= 1.5 * of(KNOT_HURT);
+                self.leg[k] -= 2.5 * of(KNOT_HURT);
                 chip(&mut self.legs[k], at, dir, shot, out);
                 if self.leg[k] <= 0.0 {
                     self.shed_leg(k, dir, rng, out);

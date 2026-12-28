@@ -3657,7 +3657,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                         let s = if (p - m.pos).dot(side) > 0.0 { 0 } else { 1 };
                         if let Some(n) = (0..3).find(|n| m.knot[*n] > 0.0) {
                             target = m.on_knot(n, s);
-                            fire = f > 420 && gap < 32.0;
+                            fire = f > 255 && gap < 32.0;
                         }
                     }
                     Act::Coil | Act::Clamp | Act::Rise if m.rounds > 0 => {

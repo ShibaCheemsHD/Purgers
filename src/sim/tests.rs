@@ -5502,7 +5502,7 @@ mod wheel {
     fn open(w: &mut World) {
         for n in 0..3 {
             let at = w.wheels[0].on_knot(n, 0);
-            hit(w, Hit::Knot(n), at, 60);
+            hit(w, Hit::Knot(n), at, 100);
         }
     }
     /// Quanto salta al massimo una vertebra da un passo all'altro.
