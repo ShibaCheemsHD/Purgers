@@ -194,6 +194,8 @@ enum Cut {
 struct Farm<'a> {
     r: &'a mut Rng,
     seed: u32,
+    /// Il seme della zona, intero.
+    whole: u32,
     keep: &'a Keep,
     /// Quanto è grande un campo, in metri quadri.
     size: f32,
@@ -326,7 +328,7 @@ impl Farm<'_> {
         let n = edge.len();
         let long = (0..n).map(|k| edge[(k + 1) % n] - edge[k]).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
         let run = long.to_angle();
-        let near = |k: Kind, r: f32| out.items.iter().any(|i| i.kind == k && i.at.distance(c) < r);
+        let near = |is: &dyn Fn(Kind) -> bool, r: f32| out.items.iter().any(|i| is(i.kind) && i.at.distance(c) < r);
         let x = self.r.f();
         let table: &[(f32, u8, Crop)] = if self.grove {
             &[
@@ -352,7 +354,7 @@ impl Farm<'_> {
         let (_, skin, mut crop) = *table.iter().find(|t| x < t.0).unwrap();
         let free = self.keep.gap(c).0;
         // una cascina ogni tanto, mai due vicine, mai addosso a un nido
-        if a > 3400.0 && free > 26.0 && !near(Kind::Farm, 210.0) && self.r.f() < if self.grove { 0.25 } else { 0.55 } {
+        if a > 3400.0 && free > 26.0 && !near(&|k| matches!(k, Kind::Farm(_)), 210.0) && self.r.f() < if self.grove { 0.25 } else { 0.55 } {
             self.farm(c, run, out);
             out.plots.push(Plot { edge, skin: mat::GRASS, crop: Crop::None, run });
             return;
@@ -403,9 +405,11 @@ impl Farm<'_> {
         let u = Vec2::from_angle(run);
         let at = |x: f32, z: f32| c + u * x + u.perp() * z;
         let turn = -run;
+        // ogni cascina è diversa anche dalle altre della stessa zona
+        let farm = super::home::farm(self.whole, out.items.len() as u32);
         out.roads.push(Road { line: vec![at(-13.0, 0.0), at(13.0, 0.0)], wide: 17.0, skin: mat::TRACK });
         let mut put = |x, z, turn, kind| out.items.push(Item { at: at(x, z), turn, kind });
-        put(0.0, -13.0, turn, Kind::Farm);
+        put(0.0, -13.0, turn, farm);
         put(-13.5, 6.0, turn + PI * 0.5, Kind::Barn);
         put(9.0, 3.5, 0.3, Kind::Well);
         for k in 0..6 {
@@ -570,7 +574,31 @@ pub fn dense(p: Vec2, seed: u32) -> f32 {
     ((v - 0.34) / 0.17).clamp(0.0, 1.0)
 }
 
-fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, out: &mut Plan) {
+/// Quante case diverse disegna una zona. Un borgo ne ha circa duecento: ognuna torna poche volte e mai vicino a sé stessa.
+/// Ogni progetto si scolpisce, si veste e resta in memoria: è il numero che decide quanto pesano.
+const DRAWN: u32 = 42;
+/// Le case della zona, da dare una alla volta.
+struct Homes {
+    all: Vec<Kind>,
+    /// Le ultime date.
+    last: std::collections::VecDeque<usize>,
+}
+impl Homes {
+    fn new(zone: u32) -> Homes {
+        Homes { all: (0..DRAWN).map(|n| super::home::house(zone, n)).collect(), last: Default::default() }
+    }
+    fn next(&mut self, luck: f32) -> Kind {
+        let free: Vec<usize> = (0..self.all.len()).filter(|k| !self.last.contains(k)).collect();
+        let k = free[(luck * free.len() as f32) as usize % free.len()];
+        self.last.push_back(k);
+        if self.last.len() > self.all.len() * 2 / 3 {
+            self.last.pop_front();
+        }
+        self.all[k]
+    }
+}
+
+fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &mut Plan) {
     out.town = Some(c);
     // gli anelli non sono cerchi: il borgo si è adattato alla terra
     let warp = |a: f32| 1.0 + 0.085 * (a * 2.0 + seed as f32).sin() + 0.05 * (a * 3.0 + seed as f32 * 1.7).sin();
@@ -644,7 +672,7 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, out: &mut Plan) {
             let mut a = r.f() * 0.3;
             let end = a + TAU - 0.02;
             while a < end {
-                let kind = Kind::house(r.f());
+                let kind = homes.next(r.f());
                 let (wide, deep) = kind.plot();
                 let d = d + shove(k, sector(a, *d));
                 let mid = d * warp(a) + side * (2.6 + deep * 0.5);
@@ -671,7 +699,7 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, out: &mut Plan) {
         for side in [-1.0f32, 1.0] {
             let mut d = if k % 2 == 0 { RINGS[0] + 5.0 } else { RINGS[1] + 6.0 };
             while d < RINGS[3] {
-                let kind = Kind::house(r.f());
+                let kind = homes.next(r.f());
                 let (wide, deep) = kind.plot();
                 let way = |d: f32| on(ray(*a, d), d);
                 let along = (way(d + 1.0) - way(d - 1.0)).normalize();
@@ -695,7 +723,7 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, out: &mut Plan) {
 }
 
 /// Un gruppo di case lungo una strada, fuori dal borgo.
-fn hamlet(r: &mut Rng, keep: &Keep, out: &mut Plan) {
+fn hamlet(r: &mut Rng, keep: &Keep, homes: &mut Homes, out: &mut Plan) {
     let mut made: Vec<Vec2> = out.town.into_iter().collect();
     let ways: Vec<Vec<Vec2>> = out.roads.iter().filter(|w| w.wide == 5.0).map(|w| w.line.clone()).collect();
     for _ in 0..400 {
@@ -712,7 +740,7 @@ fn hamlet(r: &mut Rng, keep: &Keep, out: &mut Plan) {
         made.push(c);
         for (p, d) in &list[from..from + 9] {
             for s in [1.0, -1.0] {
-                let kind = Kind::house(r.f());
+                let kind = homes.next(r.f());
                 let q = *p + d.perp() * s * (4.0 + kind.plot().1 * 0.5);
                 out.items.retain(|i| i.at.distance(q) > 6.5);
                 if r.f() > 0.22 {
@@ -729,17 +757,18 @@ impl Plan {
         let keep = Keep::new(rings);
         let mut r = Rng::new(seed as u64 * 977 + 13);
         (0..9).for_each(|_| _ = r.f());
+        let whole = seed;
         let seed = seed % 5000 + 300;
         let mut out = match biome {
             Biome::Wood => wood(&mut r, seed, &keep, stops),
             Biome::Fields => {
                 let mut out = Plan { base: mat::GRASS, ..Plan::default() };
-                Farm { r: &mut r, seed, keep: &keep, size: 6200.0, grove: false }.split(square(), 0, &mut out);
+                Farm { r: &mut r, seed, whole, keep: &keep, size: 6200.0, grove: false }.split(square(), 0, &mut out);
                 out
             }
             Biome::Town => {
                 let mut out = Plan { base: mat::GRASS, ..Plan::default() };
-                Farm { r: &mut r, seed, keep: &keep, size: 3900.0, grove: true }.split(square(), 0, &mut out);
+                Farm { r: &mut r, seed, whole, keep: &keep, size: 3900.0, grove: true }.split(square(), 0, &mut out);
                 // il borgo copre i campi
                 out.items.retain(|i| i.at.distance(town_at) > TOWN + 22.0);
                 out.plots.retain(|p| mid(&p.edge).distance(town_at) > TOWN);
@@ -751,8 +780,9 @@ impl Plan {
                     }
                 }
                 out.roads = roads;
-                hamlet(&mut r, &keep, &mut out);
-                town(&mut r, seed, &keep, town_at, &mut out);
+                let mut homes = Homes::new(whole);
+                hamlet(&mut r, &keep, &mut homes, &mut out);
+                town(&mut r, seed, &keep, town_at, &mut homes, &mut out);
                 out
             }
         };

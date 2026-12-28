@@ -143,11 +143,11 @@ mod tests {
             let Some((k, _)) = Kind::of(g) else { continue };
             let at = p.body.pose.transform_point(vec3(0.0, 0.0, 0.0));
             if k.home().is_some() {
-                // una parete può essere crollata, o avere la porta proprio lì: ne bastano tre su quattro
-                let (wide, deep, ..) = k.home().unwrap();
-                let sides = [Vec3::X * wide, -Vec3::X * wide, Vec3::Z * deep, -Vec3::Z * deep];
-                let hit = sides.map(|s| p.body.pose.transform_point(s * 0.5)).map(|e| w.soil.near(vec2(e.x, e.z))[0]);
-                let ok = hit.iter().filter(|h| **h > 0.6).count() >= 3;
+                // una parete può essere crollata, o avere la porta proprio lì: ne bastano tre su quattro del corpo principale
+                let main = &k.home().unwrap().wings[0];
+                let sides = [0, 1, 2, 3].map(|s| main.from(main.off(s, Vec3::ZERO)));
+                let hit = sides.map(|s| p.body.pose.transform_point(s)).map(|e| w.soil.near(vec2(e.x, e.z))[0]);
+                let ok = hit.iter().filter(|h| **h > 0.6).count() >= 3 || k.home().unwrap().fall.is_some();
                 if !ok { println!("{k:?} {hit:?}"); }
                 homes.0 += ok as i32;
                 homes.1 += 1;

@@ -2401,14 +2401,25 @@ fn vedi_avamposti() {
 fn si_entra_dalle_porte() {
     use flora::Kind::*;
     let grave = places::Place::Graves.build(0).swap_remove(0).2;
-    let all = [House(0), House(1), House(2), House(4), Church, Belfry, Farm].map(|k| (format!("{k:?}"), k.grid(0), k.plot()));
-    for (name, g, (wide, deep)) in all.into_iter().chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
+    // la porta delle case la dice il progetto: basta il lato davanti
+    let door = |k: flora::Kind| {
+        k.home().map(|d| {
+            let ahead = |h: &home::Hole| {
+                let w = &d.wings[h.wing];
+                (w.from(w.off(h.side, Vec3::Z)) - w.from(w.off(h.side, Vec3::ZERO))).z > 0.9
+            };
+            let h = d.holes.iter().find(|h| ahead(h) && matches!(h.cut, home::Cut::Door | home::Cut::Gate));
+            let h = h.unwrap_or_else(|| panic!("{k:?} non ha una porta davanti"));
+            d.wings[h.wing].from(d.wings[h.wing].off(h.side, h.at.center().extend(0.0)))
+        })
+    };
+    let homes = (0..6).map(|n| home::house(3, n)).chain((0..3).map(|n| home::farm(3, n)));
+    let all = homes.chain([Church, Belfry]).map(|k| (format!("{k:?}"), k.grid(0), door(k).map_or((0.0, k.plot().1), |p| (p.x, p.z * 2.0))));
+    for (name, g, (x, deep)) in all.chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
         let mut w = World::new(1);
         w.clear();
         w.add(Vec3::ZERO, 0.0, g);
         w.lay();
-        // la porta delle case sta un po' di lato
-        let x = if name.starts_with("House") || name == "Farm" { -(if name == "Farm" { 16.0 } else { wide }) * 0.16 } else { 0.0 };
         w.players[0].pos = vec3(x, 0.05, deep * 0.5 + 1.5);
         (0..240).for_each(|_| w.step(&[Input { mv: Vec2::Y, ..Default::default() }]));
         let z = w.players[0].pos.z;
@@ -4447,8 +4458,8 @@ fn tempi_zona() {
 #[test]
 fn piante_e_case_reggono() {
     use flora::Kind::*;
-    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Farm, Barn, Church, Belfry];
-    let kinds: Vec<_> = kinds.into_iter().chain((0..21).map(House)).collect();
+    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Barn, Church, Belfry];
+    let kinds: Vec<_> = kinds.into_iter().chain((0..12).flat_map(|z| (0..12).map(move |n| home::house(z * 977 + 3, n))).chain((0..24).map(|z| home::farm(z * 131 + 7, z)))).collect();
     flora::warm(kinds.iter().copied());
     let mut bad = vec![];
     let each = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s)));
@@ -5264,4 +5275,61 @@ fn vedi_suolo() {
             std::fs::write(format!("{dir}/{b}-{name}.ppm"), out).unwrap();
         }
     }
+}
+
+/// Tante case di tante zone: ognuna sta in piedi com'è disegnata, senza che si debba togliere quasi niente, ed è diversa.
+#[test]
+fn case_sempre_diverse_reggono() {
+    let kinds: Vec<_> = (0..16u32).flat_map(|z| (0..14).map(move |n| home::house(z * 977 + 3, n)).chain((0..3).map(move |n| home::farm(z * 977 + 3, n)))).collect();
+    let only = std::env::var("CASA").ok();
+    let kinds: Vec<_> = kinds.into_iter().filter(|k| only.as_ref().is_none_or(|o| o.split(',').any(|o| format!("{k:?}").contains(o)))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    let forms = std::sync::Mutex::new(std::collections::HashSet::new());
+    let most = std::sync::Mutex::new((0.0f32, 0usize, std::time::Duration::ZERO));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let d = k.home().unwrap();
+                    let t = std::time::Instant::now();
+                    let raw = d.grid();
+                    let whole = raw.count;
+                    let g = k.grid(0);
+                    let took = t.elapsed();
+                    let lost = 1.0 - g.count as f32 / whole as f32;
+                    let cut = g.solid().filter(|&i| {
+                        let c = g.cell_of(i);
+                        c.x == 0 || c.z == 0 || c.x == g.dims.x - 1 || c.z == g.dims.z - 1 || c.y == g.dims.y - 1
+                    });
+                    let cut = cut.count();
+                    let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
+                    let doors = d.holes.iter().filter(|h| matches!(h.cut, home::Cut::Door | home::Cut::Gate)).count();
+                    let limit = if d.fall.is_some() { 0.065 } else { 0.02 };
+                    if lost > limit || cut > 0 || !c.loose.is_empty() || !c.crushed.is_empty() || doors == 0 {
+                        let spot = |it: &mut dyn Iterator<Item = usize>| {
+                            let (mut lo, mut hi, mut what) = (Vec3::MAX, Vec3::MIN, std::collections::BTreeMap::new());
+                            it.for_each(|i| {
+                                let p = g.origin + (g.cell_of(i).as_vec3() + 0.5) * g.size;
+                                (lo, hi) = (lo.min(p), hi.max(p));
+                                *what.entry(raw.cells[i]).or_insert(0) += 1;
+                            });
+                            format!("{lo:.1} {hi:.1} {what:?}")
+                        };
+                        let gone = spot(&mut raw.solid().filter(|&i| g.cells[i] == 0));
+                        let press = spot(&mut c.crushed.iter().copied());
+                        bad.lock().unwrap().push(format!("  tolti {gone}\n  schiacciati {press}\n{k:?}: persi {:.1}%, al limite {cut}, sciolti {}, schiacciati {}, porte {doors}, crollata {}, {:?}", lost * 100.0, c.loose.len(), c.crushed.len(), d.fall.is_some(), d.wings));
+                    }
+                    forms.lock().unwrap().insert((g.dims, g.count));
+                    let mut m = most.lock().unwrap();
+                    *m = (m.0.max(lost), m.1.max(g.count), m.2.max(took));
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    println!("CASE {} progetti, {} forme, {:?}", kinds.len(), forms.lock().unwrap().len(), most.lock().unwrap());
+    bad.iter().for_each(|b| println!("{b}"));
+    assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
+    assert!(forms.into_inner().unwrap().len() * 100 >= kinds.len() * 99);
 }

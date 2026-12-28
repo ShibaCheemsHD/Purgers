@@ -6,6 +6,7 @@ use super::real::LEAFY;
 use super::skin::{GROUND, ROCK};
 use super::{Look, Mats, View, style};
 use crate::sim::flora::Kind;
+use crate::sim::home::{BALCONY, Cover, Cut, Design, Extra, FLIGHT};
 use crate::sim::meadow::{BURNT, CUT, Crop};
 use crate::sim::soil::{GRAIN, HALF, PATCHES, Soil};
 use crate::sim::voxel::{hash3, mat};
@@ -49,9 +50,9 @@ impl Raw {
     fn body(b: &Body) -> Option<[Raw; 2]> {
         let who = super::dress::suited(&b.grid);
         if let Some((kind, _)) = who
-            && kind.home().is_some()
+            && let Some(d) = kind.home()
         {
-            return Some([0, 1].map(|form| home(kind, form)));
+            return Some([0, 1].map(|form| home(d, form)));
         }
         let near = mesh::build(&b.grid, false).and_then(|m| Raw::of(&m))?;
         if let Some((kind, seed)) = who
@@ -177,100 +178,125 @@ impl Raw {
         b.idx.extend(self.idx.iter().map(|i| i + k));
     }
 }
-/// Una casa: muri dritti, tetto a due falde che sporge, camino, e porte e finestre dove le ha quella vera (`real::ruin`).
-fn home(kind: Kind, form: usize) -> Raw {
-    let (wide, deep, floors, fallen, seed) = kind.home().unwrap();
-    let k = seed / 3;
-    let paint = if kind == Kind::Farm { mat::PLASTER } else { [mat::PLASTER, mat::PLASTER_B, mat::PLASTER_C][(k / 7 + k) as usize % 3] };
-    let (hx, hz) = (wide * 0.5 - 0.22, deep * 0.5 - 0.22);
-    let eaves = floors as f32 * super::real::STOREY + 0.2;
-    let ridge = eaves + hz * super::real::PITCH;
-    let there = |p: Vec3| kind.fallen(p).is_none_or(|g| g < 0.0);
-    // sotto la gronda e contro terra è più scuro
-    let dim = |p: Vec3| 0.50 + 0.16 * (1.0 - p.y / 1.2).clamp(0.0, 1.0) + 0.14 * ((p.y - eaves + 0.7) / 0.7).clamp(0.0, 1.0);
+/// Una casa: i suoi corpi, coi muri dritti, il tetto che ha e i buchi dove li ha quella vera (`sim/home.rs`).
+fn home(d: &Design, form: usize) -> Raw {
+    let there = |p: Vec3| d.gone(p).is_none_or(|g| g < 0.0);
+    let fallen = d.fall.is_some();
+    let paint = |m: u8| if d.peel >= 1.0 { mat::STONE_B } else { m };
     let mut r = Raw::default();
-    // una parete larga `half`, alta `top`, che guarda verso `n`; quella di una casa crollata è a pezzi, e mancano quelli caduti
-    let mut wall = |r: &mut Raw, n: Vec3, half: f32, off: f32, top: &dyn Fn(f32) -> f32| {
-        let side = Vec3::Y.cross(n);
-        let (many, tall) = if fallen { ([6, 4][form], [6, 4][form]) } else { (2, 1) };
-        for i in 0..many {
-            let x = [i, i + 1].map(|i| (i as f32 / many as f32 * 2.0 - 1.0) * half);
-            for j in 0..tall {
-                let y = [j, j + 1].map(|j| x.map(|x| -0.6 + (top(x) + 0.6) * j as f32 / tall as f32));
-                let ring = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| n * off + side * x[a] + Vec3::Y * y[b][a]);
-                if there(ring.iter().sum::<Vec3>() * 0.25) {
-                    r.flat(&ring, n, paint, dim, fallen);
+    for (k, w) in d.wings.iter().enumerate() {
+        let turn = |n: Vec3| w.from(n) - w.from(Vec3::ZERO);
+        // sepolto in un altro corpo non si vede
+        let hid = |p: Vec3| d.wings.iter().enumerate().any(|(j, o)| j != k && o.hollow(o.into(p), 0.3) < 0.0);
+        let eaves = w.eaves();
+        // sotto la gronda e contro terra è più scuro
+        let dim = |p: Vec3| 0.50 + 0.16 * (1.0 - p.y / 1.2).clamp(0.0, 1.0) + 0.14 * ((p.y - eaves + 0.7) / 0.7).clamp(0.0, 1.0);
+        for side in 0..4u8 {
+            let half = w.wide(side) - 0.02;
+            let n = turn(w.off(side, Vec3::Z) - w.off(side, Vec3::ZERO));
+            let at = |x: f32, y: f32, z: f32| w.from(w.off(side, vec3(x, y, z)));
+            // la parete; quella di una casa crollata, o in parte coperta da un altro corpo, è a pezzi
+            let split = fallen || d.wings.len() > 1;
+            let (many, tall) = if split { ([6, 4][form], [6, 4][form]) } else { (2, 1) };
+            let hip = w.cover == Cover::Hip;
+            for i in 0..many {
+                let x = [i, i + 1].map(|i| (i as f32 / many as f32 * 2.0 - 1.0) * half);
+                for j in 0..tall {
+                    let top = |x: f32| if hip { eaves } else { w.top(side, x) };
+                    let y = [j, j + 1].map(|j| x.map(|x| -0.6 + (top(x) + 0.6) * j as f32 / tall as f32));
+                    let ring = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| at(x[a], y[b][a], -0.02));
+                    let mid = ring.iter().sum::<Vec3>() * 0.25;
+                    if there(mid) && !hid(mid) {
+                        r.flat(&ring, n, paint(w.paint), dim, split);
+                    }
                 }
             }
-        }
-    };
-    for s in [-1.0, 1.0] {
-        wall(&mut r, Vec3::Z * s, hx, hz, &|_| eaves);
-        wall(&mut r, Vec3::X * s, hz, hx, &|z| ridge - super::real::PITCH * z.abs());
-        // la falda, spezzata in due perché la luce la veda appena curva
-        let (ox, oz) = (hx + 0.32, hz + 0.42);
-        let n = vec3(0.0, 1.0, s * super::real::PITCH).normalize();
-        let many = if fallen { 6 } else { 1 };
-        for i in 0..many {
-            let x = [i, i + 1].map(|i| (i as f32 / many as f32 * 2.0 - 1.0) * ox);
-            let at = |x: f32, z: f32| vec3(x, ridge + 0.20 - super::real::PITCH * z, z * s);
-            for z in [[0.0, oz * 0.5], [oz * 0.5, oz]] {
-                let ring = [at(x[0], z[0]), at(x[1], z[0]), at(x[1], z[1]), at(x[0], z[1])];
-                if there(ring.iter().sum::<Vec3>() * 0.25) {
-                    r.flat(&ring, n, mat::TILE, |p| 0.42 + 0.16 * (p.z.abs() / oz), true);
-                }
-            }
-            // lo spessore della gronda
-            let ring = [at(x[0], oz), at(x[1], oz), at(x[1], oz) - Vec3::Y * 0.26, at(x[0], oz) - Vec3::Y * 0.26];
-            if form == 0 && there(ring[0]) {
-                r.flat(&ring, Vec3::Z * s, mat::BEAM, |_| 0.7, false);
-            }
-        }
-    }
-    let mut hole = |n: Vec3, off: f32, x: f32, y: f32, half: Vec2, shut: bool| {
-        let side = Vec3::Y.cross(n);
-        let c = n * (off + 0.05) + side * x + Vec3::Y * y;
-        if !there(c) {
-            return;
-        }
-        let ring = |c: Vec3, w: f32| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| c + side * a * w + Vec3::Y * b * half.y);
-        r.flat(&ring(c, half.x), n, if shut { mat::WOOD } else { mat::DARK }, |_| 0.6, false);
-        if form == 0 && !shut && half.y < 1.0 {
-            // le persiane aperte ai lati
-            for s in [-1.0, 1.0] {
-                r.flat(&ring(c + side * s * (half.x * 1.5), half.x * 0.46), n, mat::WOOD, |_| 0.55, false);
-            }
-        }
-    };
-    let n = if wide > 8.0 { 3 } else { 2 };
-    let step = (wide - 1.2) / n as f32;
-    for front in [true, false] {
-        let out = if front { Vec3::Z } else { -Vec3::Z };
-        let door = if front { -wide * 0.16 } else { wide * 0.14 };
-        let flip = if front { 1.0 } else { -1.0 };
-        hole(out, hz, door * flip, 1.2, vec2(0.85, 1.4), seed % 2 == 0);
-        for l in 0..floors {
-            for k in 0..n {
-                let x = (k as f32 + 0.5 - n as f32 * 0.5) * step;
-                let dice = |a: i32, s: u32| hash3(IVec3::new(k, l, a + front as i32), seed + s);
-                if l == 0 && (x - door).abs() < 1.75 || dice(0, 200) < 0.12 {
+            for h in d.holes.iter().filter(|h| (h.wing, h.side) == (k, side)) {
+                let (c, e) = (h.at.center(), h.at.half_size());
+                let small = e.x < 0.4;
+                if !there(at(c.x, c.y, 0.0)) || small && form > 0 {
                     continue;
                 }
-                hole(out, hz, x * flip, l as f32 * super::real::STOREY + 1.75, vec2(0.50, 0.72), dice(7, 210) >= 0.7);
+                let ring = |x: f32, e: Vec2| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| at(x + a * e.x, c.y + b * e.y, 0.05));
+                let shut = !h.open && d.shutter.is_some();
+                r.flat(&ring(c.x, e + 0.03), n, if shut { d.shutter.unwrap() } else { mat::DARK }, |_| 0.6, false);
+                if form == 0 && !shut && matches!(h.cut, Cut::Window | Cut::French) && let Some(m) = d.shutter {
+                    // le persiane aperte ai lati
+                    for s in [-1.0, 1.0] {
+                        r.flat(&ring(c.x + s * e.x * 1.5, vec2(e.x * 0.46, e.y)), n, m, |_| 0.55, false);
+                    }
+                }
+            }
+        }
+        // il tetto: ogni falda in due strisce, perché la luce la veda appena curva
+        let o = w.over();
+        let (ox, oz) = (w.half.x + o.x - 0.03, w.half.y + o.y - 0.1);
+        let many = if fallen || d.wings.len() > 1 { 6 } else { 1 };
+        let up = |x: f32, z: f32| vec3(x, w.roof(vec2(x, z)) + 0.20, z);
+        // (da che parte guarda, mezza larghezza in gronda e al colmo, distanza della gronda e del colmo)
+        let falls: &[(f32, bool, f32, f32, f32, f32)] = match w.cover {
+            Cover::Gable => &[(1.0, false, ox, ox, oz, 0.0), (-1.0, false, ox, ox, oz, 0.0)],
+            Cover::Shed => &[(1.0, false, ox, ox, oz, -oz)],
+            Cover::Hip => {
+                let e = w.half.x - w.half.y;
+                &[(1.0, false, ox, e, oz, 0.0), (-1.0, false, ox, e, oz, 0.0), (1.0, true, oz, 0.01, ox, e), (-1.0, true, oz, 0.01, ox, e)]
+            }
+            Cover::Flat => &[],
+        };
+        for &(s, across, low, high, foot, top) in falls {
+            let at = |u: f32, t: f32| {
+                let (x, z) = (u * (low + (high - low) * t), (foot + (top - foot) * t) * s);
+                if across { up(z, x) } else { up(x, z) }
+            };
+            let n = turn((at(0.5, 0.0) - at(-0.5, 0.0)).cross(at(0.0, 1.0) - at(0.0, 0.0)));
+            let n = if n.y < 0.0 { -n } else { n }.normalize();
+            for i in 0..many {
+                let u = [i, i + 1].map(|i| i as f32 / many as f32 * 2.0 - 1.0);
+                for t in [[0.0, 0.5], [0.5, 1.0]] {
+                    let ring = [at(u[0], t[0]), at(u[1], t[0]), at(u[1], t[1]), at(u[0], t[1])].map(|p| w.from(p));
+                    let mid = ring.iter().sum::<Vec3>() * 0.25;
+                    if there(mid) && !hid(mid) {
+                        r.flat(&ring, n, mat::TILE, |_| 0.58 - 0.16 * t[0], true);
+                    }
+                }
+                // lo spessore della gronda
+                let ring = [at(u[0], 0.0), at(u[1], 0.0), at(u[1], 0.0) - Vec3::Y * 0.26, at(u[0], 0.0) - Vec3::Y * 0.26].map(|p| w.from(p));
+                if form == 0 && there(ring[0]) && !hid(ring[0]) {
+                    r.flat(&ring, turn(if across { Vec3::X } else { Vec3::Z } * s), mat::BEAM, |_| 0.7, false);
+                }
+            }
+        }
+        if w.cover == Cover::Flat {
+            let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, z)| w.from(vec3(x * w.half.x, w.ridge() - 0.15, z * w.half.y)));
+            if there(ring.iter().sum::<Vec3>() * 0.25) {
+                r.flat(&ring, Vec3::Y, mat::ASHLAR, |_| 0.5, false);
             }
         }
     }
-    if form == 0 {
-        for s in [-1.0, 1.0] {
-            (0..floors).for_each(|l| hole(Vec3::X * s, hx, -0.8 * s, l as f32 * super::real::STOREY + 1.9, vec2(0.36, 0.48), false));
-        }
-    }
-    let c = vec3(hx * 0.55, ridge, -hz * 0.35);
-    if there(c) {
+    for c in d.smoke.iter().filter(|c| there(**c)) {
         for n in [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
             let s = Vec3::Y.cross(n) * 0.36;
-            let (a, b) = (c + n * 0.36 - Vec3::Y * 0.5, c + n * 0.36 + Vec3::Y * 1.0);
-            r.flat(&[a - s, a + s, b + s, b - s], n, paint, |_| 0.5, false);
+            let (a, b) = (*c + n * 0.36 - Vec3::Y * 0.5, *c + n * 0.36 + Vec3::Y * 1.6);
+            r.flat(&[a - s, a + s, b + s, b - s], n, mat::STONE_B, |_| 0.5, false);
+        }
+    }
+    for (k, side, e) in d.extras.iter().filter(|_| form == 0) {
+        let w = &d.wings[*k];
+        let at = |x: f32, y: f32, z: f32| w.from(w.off(*side, vec3(x, y, z)));
+        let n = at(0.0, 0.0, 1.0) - at(0.0, 0.0, 0.0);
+        match *e {
+            Extra::Stair { x, down } => {
+                let (a, b, c) = (x - down * FLIGHT.3, x + down * FLIGHT.3, x + down * (FLIGHT.3 + FLIGHT.1 as f32 * FLIGHT.2));
+                r.flat(&[at(a, -0.5, FLIGHT.0), at(c, -0.5, FLIGHT.0), at(b, 3.0, FLIGHT.0), at(a, 3.0, FLIGHT.0)], n, mat::STONE_B, |_| 0.5, false);
+                r.flat(&[at(b, 3.0, 0.0), at(b, 3.0, FLIGHT.0), at(c, 0.0, FLIGHT.0), at(c, 0.0, 0.0)], Vec3::Y, mat::CONCRETE, |_| 0.45, false);
+                r.flat(&[at(a, 3.0, 0.0), at(a, 3.0, FLIGHT.0), at(b, 3.0, FLIGHT.0), at(b, 3.0, 0.0)], Vec3::Y, mat::CONCRETE, |_| 0.45, false);
+            }
+            Extra::Balcony { x, y, half } => {
+                r.flat(&[at(x - half, y - 0.25, BALCONY), at(x + half, y - 0.25, BALCONY), at(x + half, y, BALCONY), at(x - half, y, BALCONY)], n, mat::CONCRETE, |_| 0.5, false);
+                r.flat(&[at(x - half, y, 0.0), at(x + half, y, 0.0), at(x + half, y, BALCONY), at(x - half, y, BALCONY)], Vec3::Y, mat::CONCRETE, |_| 0.5, false);
+            }
+            Extra::Ivy { x, half, y } => r.flat(&[at(x - half * 0.8, 0.0, 0.12), at(x + half * 0.8, 0.0, 0.12), at(x + half * 0.5, y * 0.85, 0.12), at(x - half * 0.6, y * 0.8, 0.12)], n, mat::LEAF, |_| 0.55, false),
+            _ => {}
         }
     }
     r

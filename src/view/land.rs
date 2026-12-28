@@ -79,7 +79,7 @@ pub fn feet(foot: &[[u8; 4]], props: &[Prop]) -> Image {
         let back = p.body.pose.rotation.inverse();
         // una casa ha la gronda più bassa del colmo, e una chioma si stringe
         let (half, high) = match kind.and_then(Kind::home) {
-            Some((wide, deep, ..)) => (vec3(wide, 0.0, deep) * 0.5, size.y - 1.0),
+            Some(d) => (vec3(d.plot.x, 0.0, d.plot.y) * 0.5, size.y - 1.0),
             None => (size * if round { 0.42 } else { 0.5 }, size.y),
         };
         let reach = half.xz().length();

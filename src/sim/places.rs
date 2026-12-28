@@ -273,6 +273,8 @@ pub fn sample(name: &str, seed: u32) -> Option<Grid> {
         "catasta" => logs(seed),
         "assi" => planks(),
         "gru" => crane(),
+        "casa" => Kind::House(seed).grid(0),
+        "cascina" => Kind::Farm(seed).grid(0),
         "chiesa" => Kind::Church.grid(0),
         "campanile" => Kind::Belfry.grid(0),
         "fienile" => Kind::Barn.grid(0),

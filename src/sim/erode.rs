@@ -266,7 +266,7 @@ impl Soil {
         let (mut farms, mut town): (Vec<(Vec2, f32)>, Vec<_>) = (vec![], vec![]);
         for i in homes {
             let h = (i.at, vec2(i.kind.plot().0, i.kind.plot().1).length() * 0.5 + 0.6);
-            if !matches!(i.kind, Kind::Farm | Kind::Barn) {
+            if !matches!(i.kind, Kind::Farm(_) | Kind::Barn) {
                 town.push(h);
                 continue;
             }

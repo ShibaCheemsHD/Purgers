@@ -164,7 +164,7 @@ pub(super) fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec
                 plot(Crop::Sun, 8.0, 2.5, 0.0),
                 plot(Crop::Corn, 8.0, 2.4, 0.02),
                 plot(Crop::Vine, 10.0, 2.5, -0.02),
-                item(&|k| k == Kind::Farm, vec2(9.0, 21.0), 2.6, 0.06),
+                item(&|k| matches!(k, Kind::Farm(_)), vec2(9.0, 21.0), 2.6, 0.06),
                 item(&|k| k == Kind::Barn, vec2(4.0, 13.0), 2.4, 0.08),
                 plot(Crop::Stubble, 16.0, 2.6, 0.0),
                 plan.water.first().map_or(up(b, e, 2.6, 0.0), |w| {
@@ -217,7 +217,7 @@ pub(super) fn stops(sim: &Sim, zone: &crate::sim::shift::Zone) -> Vec<(Vec3, Vec
                 up(ray.last().unwrap().0, -ray.last().unwrap().1, 2.8, 0.05),
                 up(c - church * 70.0, church, 26.0, -0.25),
                 item(&|k| k == Kind::Olive, vec2(3.0, 8.0), 2.4, 0.0),
-                item(&|k| k == Kind::House(4), vec2(3.0, 9.0), 2.4, 0.12),
+                item(&|k| k.home().is_some_and(|d| d.fall.is_some()), vec2(3.0, 9.0), 2.4, 0.12),
             ]
         }
     }
@@ -1950,7 +1950,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     let near = |p: Vec2| plan.items.iter().filter(move |i| tree(i.kind) && (3.5..7.0).contains(&i.at.distance(p)));
                     inside.filter(|i| i.kind == Kind::Beech).filter_map(|i| near(i.at).next().map(|n| (i.at, (n.at - i.at).normalize()))).take(150).collect()
                 } else {
-                    let homes = inside.filter(|i| matches!(i.kind, Kind::Farm | Kind::House(_)));
+                    let homes = inside.filter(|i| matches!(i.kind, Kind::Farm(_) | Kind::House(_)));
                     homes.flat_map(|i| [1.0, -1.0].map(|s| {
                         let d = Vec2::from_angle(-i.turn).rotate(Vec2::Y * s);
                         (i.at + d * (i.kind.plot().1 * 0.5 + 3.0), -d)
@@ -3823,7 +3823,7 @@ fn heights(which: usize) -> (Sim, Vec3) {
     let stop = std::sync::atomic::AtomicBool::new(false);
     let foul = |p: Vec2| zone.nests.iter().map(|n| n.at.distance(p)).fold(f32::MAX, f32::min);
     let good = |k: Kind| match which {
-        0 => matches!(k, Kind::House(n) if n % 7 < 3),
+        0 => matches!(k, Kind::House(_) if k.home().unwrap().fall.is_none()),
         1 => matches!(k, Kind::Bale),
         2 => matches!(k, Kind::Elder | Kind::Beech),
         _ => matches!(k, Kind::Church),
@@ -4125,7 +4125,7 @@ fn footing(sim: &Sim, k: usize) -> (Vec3, Vec3) {
     for p in sim.props.iter() {
         let Some((kind, _)) = Kind::of(&p.body.grid) else { continue };
         let fits = match k % 4 {
-            0 | 3 => kind.home().is_some_and(|h| !h.3),
+            0 | 3 => kind.home().is_some_and(|h| h.fall.is_none()),
             1 => kind == Kind::Oak || kind == Kind::Beech,
             _ => kind == Kind::Drywall,
         };
@@ -4139,7 +4139,7 @@ fn footing(sim: &Sim, k: usize) -> (Vec3, Vec3) {
         } else {
             0.0
         };
-        let r = kind.home().map_or(0.3, |h| h.1 * 0.5);
+        let r = kind.home().map_or(0.3, |h| h.plot.y * 0.5);
         for i in 0..8 {
             let a = i as f32 * std::f32::consts::FRAC_PI_4;
             let d = p.body.pose.rotation * vec3(a.cos(), 0.0, a.sin());

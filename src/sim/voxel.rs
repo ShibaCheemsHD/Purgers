@@ -76,6 +76,11 @@ pub mod mat {
     pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
     pub const BEAM: u8 = 68; // travi e assi lunghe: si vedono come legno, ma attraversano una stanza
     pub const ASHLAR: u8 = 69; // conci squadrati: archi e pilastri di pietra
+    pub const PLASTER_D: u8 = 70; // altri intonaci: verde grigio, rosso, crema
+    pub const PLASTER_E: u8 = 71;
+    pub const PLASTER_F: u8 = 72;
+    pub const GREEN: u8 = 73; // legno dipinto: persiane verdi e azzurre
+    pub const BLUE: u8 = 74;
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -90,6 +95,9 @@ fn grain(m: u8) -> Vec3 {
     }
 }
 
+pub fn is_plaster(m: u8) -> bool {
+    matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C | mat::PLASTER_D | mat::PLASTER_E | mat::PLASTER_F)
+}
 pub fn is_stone(m: u8) -> bool {
     matches!(m, mat::STONE | mat::STONE_B | mat::MORTAR)
 }

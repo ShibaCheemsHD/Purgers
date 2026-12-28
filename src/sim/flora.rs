@@ -2,9 +2,11 @@
 //! migliaia di copie di una zona la condividono finché nessuno le rompe.
 //!
 //! Niente qui è scenografia: un tronco si taglia e l'albero cade, un muro si sfonda, il fieno brucia.
+use super::home::Design;
 use super::lair::{self, sound};
 use super::model::{add, both, bx, cap, disc, ell, groove, horn, tube};
 use super::outpost;
+use super::prop::Prop;
 use super::soil::lump;
 use super::voxel::{Grid, hash3, mat};
 use bevy::math::{IVec3, Vec3, vec2, vec3};
@@ -36,9 +38,9 @@ pub enum Kind {
     Well,
     Stall,
     Fountain,
-    /// Le case del borgo: quale forma.
-    House(u8),
-    Farm,
+    /// Le case del borgo e le cascine: quale progetto (`home.rs`).
+    House(u32),
+    Farm(u32),
     Barn,
     Church,
     Belfry,
@@ -47,17 +49,6 @@ pub enum Kind {
     /// Una traccia di chi c'era (`traces.rs`): quale, e in che stato.
     Trace(&'static str, u8),
 }
-
-/// Le forme delle case: larghezza, profondità, piani, e se il tetto è crollato.
-const HOUSES: [(f32, f32, i32, bool); 7] = [
-    (7.0, 8.0, 2, false),
-    (8.6, 8.0, 2, false),
-    (6.2, 7.4, 3, false),
-    (9.4, 8.6, 1, false),
-    (7.4, 8.0, 2, true),
-    (6.6, 8.6, 1, false),
-    (8.6, 7.6, 1, true),
-];
 
 /// L'ossatura di un albero a chioma tonda: la usano i cubetti e la veste (`view/trees.rs`).
 pub struct Canopy {
@@ -75,14 +66,10 @@ pub struct Canopy {
 static BORN: std::sync::LazyLock<Mutex<HashMap<usize, (Kind, u32)>>> = std::sync::LazyLock::new(Default::default);
 
 impl Kind {
-    pub fn house(luck: f32) -> Kind {
-        Kind::House((luck * 21.0) as u8 % 21)
-    }
     /// Quanto spazio occupa a terra: larghezza e profondità.
     pub fn plot(self) -> (f32, f32) {
         match self {
-            Kind::House(k) => (HOUSES[k as usize % 7].0, HOUSES[k as usize % 7].1),
-            Kind::Farm => (17.0, 9.0),
+            Kind::House(_) | Kind::Farm(_) => Design::of(self).unwrap().plot.into(),
             Kind::Barn => (13.0, 8.0),
             Kind::Church => (13.0, 24.0),
             Kind::Belfry => (5.6, 5.6),
@@ -106,7 +93,7 @@ impl Kind {
     pub fn solid(self) -> bool {
         matches!(
             self,
-            Kind::House(_) | Kind::Farm | Kind::Barn | Kind::Church | Kind::Belfry | Kind::Fountain | Kind::Well | Kind::Stall | Kind::Bale
+            Kind::House(_) | Kind::Farm(_) | Kind::Barn | Kind::Church | Kind::Belfry | Kind::Fountain | Kind::Well | Kind::Stall | Kind::Bale
         )
     }
     /// Ci si passa in mezzo come niente.
@@ -120,7 +107,7 @@ impl Kind {
     /// Quanto affonda nel terreno, per non restare sospesa su un pendio.
     pub fn sunk(self) -> f32 {
         match self {
-            Kind::House(_) | Kind::Farm | Kind::Barn | Kind::Church | Kind::Belfry => 1.0,
+            Kind::House(_) | Kind::Farm(_) | Kind::Barn | Kind::Church | Kind::Belfry => 1.0,
             Kind::Drywall | Kind::Fountain | Kind::Well => 0.3,
             Kind::Hedge | Kind::Bush | Kind::Log | Kind::Mossy => 0.2,
             Kind::Bale | Kind::Stall | Kind::Snag | Kind::Scarecrow | Kind::Trace(..) => 0.05,
@@ -199,7 +186,6 @@ impl Kind {
             Kind::Mossy => return lair::boulder(seed),
             _ => {}
         }
-        static DONE: Mutex<Option<HashMap<(Kind, u32), Grid>>> = Mutex::new(None);
         if let Some(g) = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&(self, seed)) {
             return g.clone();
         }
@@ -208,11 +194,21 @@ impl Kind {
         // ciò che non regge si toglie da solo: se è tanto, la forma è disegnata male
         #[cfg(test)]
         let whole = raw.count;
-        let g = sound(raw).stamp();
+        let mut g = sound(raw);
+        // le case sono sempre diverse e nessuno le ha guardate prima: ciò che si schiaccerebbe si leva finché stanno in piedi
+        for _ in 0..if self.home().is_some() { 3 } else { 0 } {
+            let weak = Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check().crushed;
+            if weak.is_empty() {
+                break;
+            }
+            weak.into_iter().for_each(|i| _ = g.remove(i));
+            g = sound(g);
+        }
+        let g = g.stamp();
         #[cfg(test)]
         assert!(g.count as f32 > whole as f32 * 0.93, "{self:?} {seed}: restano {} cubetti su {whole}", g.count);
         let g = DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry((self, seed)).or_insert(g).clone();
-        // lo stampo resta vivo in `DONE`: il suo indirizzo lo riconosce per sempre
+        // finché sta in `DONE` lo stampo è vivo: il suo indirizzo lo riconosce
         self.born(seed, &g);
         g
     }
@@ -221,26 +217,19 @@ impl Kind {
         let (f, _) = g.form.as_ref()?;
         BORN.lock().unwrap_or_else(|e| e.into_inner()).get(&(Arc::as_ptr(f) as usize)).copied()
     }
-    /// Da adesso i pezzi di `g` si riconoscono. Lo stampo deve restare vivo per sempre: è il suo indirizzo che conta.
+    /// Da adesso i pezzi di `g` si riconoscono. Lo stampo deve restare vivo finché sta in `BORN`: è il suo indirizzo che conta.
     pub(super) fn born(self, seed: u32, g: &Grid) {
         if let Some((f, _)) = &g.form {
             BORN.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(f) as usize, (self, seed));
         }
     }
-    /// Misure di una casa: larghezza, profondità, piani, se è crollata e il seme delle sue finestre.
-    pub fn home(self) -> Option<(f32, f32, i32, bool, u32)> {
-        match self {
-            Kind::House(k) => {
-                let (wide, deep, floors, fallen) = HOUSES[k as usize % 7];
-                Some((wide, deep, floors, fallen, k as u32 * 3))
-            }
-            Kind::Farm => Some((16.0, 8.6, 2, false, 77)),
-            _ => None,
-        }
+    /// Il progetto, se è una casa.
+    pub fn home(self) -> Option<&'static Design> {
+        Design::of(self)
     }
     /// Nelle case nate crollate: quanto `p` sta oltre la rottura, in metri. Sotto zero la casa c'è ancora.
     pub fn fallen(self, p: Vec3) -> Option<f32> {
-        self.home().filter(|h| h.3).map(|(wide, _, floors, _, seed)| fall(p, wide, floors, seed))
+        self.home()?.gone(p)
     }
     fn make(self, s: u32) -> Grid {
         match self {
@@ -262,8 +251,7 @@ impl Kind {
             Kind::Well => well(),
             Kind::Stall => stall(s),
             Kind::Fountain => fountain(),
-            Kind::House(k) => house(k as u32),
-            Kind::Farm => farm(),
+            Kind::House(_) | Kind::Farm(_) => self.home().unwrap().grid(),
             Kind::Barn => barn(),
             Kind::Church => church(),
             Kind::Belfry => belfry(),
@@ -271,10 +259,28 @@ impl Kind {
         }
     }
 }
+/// Gli stampi già fatti.
+static DONE: Mutex<Option<HashMap<(Kind, u32), Grid>>> = Mutex::new(None);
+
+/// Butta le case delle zone passate, che non torneranno: ogni zona ha le sue, e tenerle tutte riempirebbe la memoria.
+/// Quelle di cui in giro c'è ancora un pezzo restano, o il pezzo non saprebbe più da dove viene.
+fn forget(keep: &[(Kind, u32)]) {
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut born = BORN.lock().unwrap_or_else(|e| e.into_inner());
+    done.get_or_insert_default().retain(|who, g| {
+        let Some((f, _)) = &g.form else { return true };
+        let stay = !matches!(who.0, Kind::House(_) | Kind::Farm(_)) || keep.contains(who) || Arc::strong_count(f) > 1;
+        if !stay {
+            born.remove(&(Arc::as_ptr(f) as usize));
+        }
+        stay
+    });
+}
 
 /// Prepara su tutti i processori le forme che servono.
 pub fn warm(kinds: impl Iterator<Item = Kind>) {
     let mut todo: Vec<(Kind, u32)> = kinds.flat_map(|k| (0..k.many()).map(move |s| (k, s))).collect();
+    forget(&todo);
     todo.sort_by_key(|t| std::cmp::Reverse((t.0.plot().0 * 10.0) as i32));
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
@@ -574,141 +580,8 @@ fn fountain() -> Grid {
     })
 }
 
-// ------------------------------------------------------------------------ case
+// ------------------------------------------------------------ fienile e chiesa
 
-/// Che cosa distingue una casa: misure interne del progetto, in metri.
-struct Build {
-    wide: f32,
-    deep: f32,
-    floors: i32,
-    paint: u8,
-    /// Tetto e piani crollati da un lato.
-    fallen: bool,
-    seed: u32,
-}
-const STOREY: f32 = 3.0;
-const THICK: f32 = 0.42;
-
-/// Un angolo intero manca: si vedono i solai.
-fn fall(p: Vec3, wide: f32, floors: i32, seed: u32) -> f32 {
-    let (hx, eaves) = (wide * 0.5 - 0.25, floors as f32 * STOREY + 0.2);
-    let bite = 0.9 * (lump(vec2(p.x + p.z, p.y) * 0.8, seed + 9) - 0.5) + 0.3 * (lump(vec2(p.x - p.z, p.y) * 2.5, 8) - 0.5);
-    vec3(0.62, 0.70, 0.36).normalize().dot(p - vec3(hx * 0.35, eaves * 0.62, 0.0)) + bite
-}
-impl Build {
-    fn eaves(&self) -> f32 {
-        self.floors as f32 * STOREY + 0.2
-    }
-    fn form(&self, p: Vec3) -> (u8, f32) {
-        let (hx, hz) = (self.wide * 0.5 - 0.25, self.deep * 0.5 - 0.25);
-        let eaves = self.eaves();
-        let ridge = eaves + hz * 0.52;
-        let slope = ridge - 0.52 * p.z.abs();
-        // muri: la scatola meno il dentro, coi timpani sotto il tetto
-        let outer = both(p.x.abs() - hx, p.z.abs() - hz);
-        let inner = both(p.x.abs() - hx + THICK, p.z.abs() - hz + THICK);
-        let wall = both(both(outer, -inner), both(-1.0 - p.y, (p.y - slope) * 0.88));
-        // un muro in mezzo, con la sua porta
-        let part = both(both((p.x - 0.12 * self.wide).abs() - 0.2, inner), both(p.y - eaves, -1.0 - p.y));
-        let part = both(part, -bx(p, vec3(p.x, 1.2, 0.6), vec3(1.0, 1.25, 0.85), 0.0));
-        let mut shell = if self.wide > 7.2 { wall.min(part) } else { wall };
-
-        // porte davanti e dietro: larghe quanto basta a uno scorticato
-        let front = p.z > 0.0;
-        let door = if front { -self.wide * 0.16 } else { self.wide * 0.14 };
-        let hole = both(both((p.x - door).abs() - 0.85, p.y - 2.45), -0.15 - p.y);
-        let arch = both((vec2(p.x - door, p.y - 1.75).length() - 0.98).max(p.y - 2.75), (p.x - door).abs() - 0.85);
-        let gate = both(hole.min(arch), hz - THICK - 0.35 - p.z.abs());
-        shell = both(shell, -gate);
-        // finestre, a file, con davanzale e persiane
-        let n = if self.wide > 8.0 { 3 } else { 2 };
-        let step = (self.wide - 1.2) / n as f32;
-        let k = ((p.x / step + n as f32 * 0.5).floor()).clamp(0.0, n as f32 - 1.0);
-        let wx = (k + 0.5 - n as f32 * 0.5) * step;
-        let level = ((p.y - 0.2) / STOREY).floor().clamp(0.0, self.floors as f32 - 1.0);
-        let wy = level * STOREY + 1.75;
-        let clash = level == 0.0 && (wx - door).abs() < 1.75;
-        let blind = hash3(IVec3::new(k as i32, level as i32, front as i32), self.seed + 200) < 0.12;
-        let out = p.z.abs() - hz;
-        let mut o = (self.paint, shell);
-        if !clash && !blind {
-            let win = both((p.x - wx).abs() - 0.46, (p.y - wy).abs() - 0.68);
-            o.1 = both(o.1, -both(win, hz - THICK - 0.35 - p.z.abs()));
-            let sill = bx(vec3(p.x - wx, p.y - wy + 0.76, out), Vec3::ZERO, vec3(0.62, 0.09, 0.14), 0.02);
-            o = add(o, mat::CONCRETE, sill);
-            let open = hash3(IVec3::new(k as i32, level as i32, 7 + front as i32), self.seed + 210) < 0.7;
-            for s in [-1.0f32, 1.0] {
-                let x = wx + s * if open { 0.74 } else { 0.23 };
-                let slat = 0.02 * (p.y * 28.0).sin();
-                let leaf = bx(vec3(p.x - x, p.y - wy, out - 0.05), Vec3::ZERO, vec3(0.23, 0.70, 0.07 + slat), 0.01);
-                o = add(o, mat::WOOD, leaf);
-            }
-        }
-        // finestrelle sui fianchi
-        for l in 0..self.floors {
-            let y = l as f32 * STOREY + 1.9;
-            let slit = both((p.z - 0.8).abs() - 0.34, (p.y - y).abs() - 0.45);
-            o.1 = both(o.1, -both(slit, hx - THICK - 0.2 - p.x.abs()));
-        }
-        // pietra allo zoccolo, agli spigoli e attorno alla porta; intonaco caduto a chiazze
-        if o.0 == self.paint && o.1 < 0.0 {
-            let bare = lump(vec2(p.x + p.z, p.y) * 0.75, self.seed + 5) * 0.65 + lump(vec2(p.x - p.z, p.y) * 2.2, 6) * 0.35;
-            let quoin = (p.x.abs() - hx).abs().max((p.z.abs() - hz).abs()) < 0.62 + 0.2 * ((p.y * 2.0).floor() as i32 % 2) as f32;
-            let frame = (p.z.abs() - hz).abs() < 0.6 && (p.x - door).abs() < 1.15 && p.y < 2.95;
-            if p.y < 0.55 + 0.3 * bare || quoin || frame || bare > 0.70 {
-                o.0 = if quoin || frame { mat::CONCRETE } else { mat::STONE };
-            }
-        }
-        // solai di legno sulle travi
-        for l in 1..=self.floors {
-            let y = l as f32 * STOREY - 0.05;
-            let beam = both(((p.x + 40.0) % 1.3 - 0.65).abs() - 0.12, (p.y - y + 0.2).abs() - 0.14);
-            let slab = both(beam.min((p.y - y).abs() - 0.10), inner - 0.12);
-            // la botola della scala
-            let hatch = both((p.x + hx - 1.5).abs() - 0.9, (p.z + hz - 1.6).abs() - 0.9);
-            if o.1 > 0.0 {
-                o = add(o, mat::WOOD_Z, both(slab, -hatch));
-            }
-        }
-        // le case profonde hanno una fila di pali in mezzo, o i solai cadrebbero
-        if self.deep > 7.0 && o.1 > 0.0 {
-            let x = ((p.x / 2.6).round() * 2.6).clamp(-hx + 1.0, hx - 1.0);
-            o = add(o, mat::WOOD, bx(p, vec3(x, eaves * 0.5 - 0.5, 0.0), vec3(0.16, eaves * 0.5 + 0.5, 0.16), 0.0));
-        }
-        // tetto a due falde: coppi a file su tavole, che sporgono
-        let run = p.y - slope;
-        let tile = 0.05 * (p.x * TAU / 0.45).cos() + 0.03 * ((p.z.abs() * 2.2).fract() - 0.5);
-        let over = both(p.x.abs() - hx - 0.35, p.z.abs() - hz - 0.55);
-        o = add(o, mat::TILE, both((run * 0.88 - 0.20 - tile).abs() - 0.15, over));
-        if o.1 > 0.0 {
-            let rafter = both(((p.x + 40.0) % 1.3 - 0.65).abs() - 0.10, (run * 0.88 + 0.08).abs() - 0.13);
-            o = add(o, mat::WOOD_Z, both(rafter, over + 0.1));
-        }
-        o = add(o, mat::TILE, both(cap(p, vec3(-hx - 0.35, ridge + 0.32, 0.0), vec3(hx + 0.35, ridge + 0.32, 0.0), 0.17, 0.17), over));
-        // comignolo
-        let c = vec3(hx * 0.55, ridge + 0.2, -hz * 0.35);
-        o = add(o, mat::STONE, bx(p, c, vec3(0.38, 1.0, 0.32), 0.03));
-        o = add(o, mat::TILE, bx(p, c + Vec3::Y * 1.1, vec3(0.50, 0.09, 0.44), 0.02));
-        if self.fallen {
-            o.1 = both(o.1, fall(p, self.wide, self.floors, self.seed));
-        }
-        o
-    }
-    fn grid(&self) -> Grid {
-        let (x, z) = (self.wide * 0.5 + 0.4, self.deep * 0.5 + 0.5);
-        let high = self.eaves() + z * 0.52 + 1.9;
-        carve(vec3(-x, -1.0, -z), vec3(x, high, z), 0.20, |p| self.form(p))
-    }
-}
-
-fn house(k: u32) -> Grid {
-    let (wide, deep, floors, fallen) = HOUSES[k as usize % 7];
-    let paint = [mat::PLASTER, mat::PLASTER_B, mat::PLASTER_C][(k / 7 + k) as usize % 3];
-    Build { wide, deep, floors, paint, fallen, seed: k * 3 }.grid()
-}
-fn farm() -> Grid {
-    Build { wide: 16.0, deep: 8.6, floors: 2, paint: mat::PLASTER, fallen: false, seed: 77 }.grid()
-}
 /// Fienile: pilastri di mattoni, tetto, e il fieno dentro fino al soffitto.
 fn barn() -> Grid {
     let (hx, hz) = (6.0, 3.6);

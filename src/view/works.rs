@@ -137,7 +137,7 @@ fn both(w: Work, s: Smith) -> Mesh {
 }
 /// Toglie dai triangoli messi da `from` in poi ciò che sta dove `f` è positiva, tagliando sul filo. Gli orli del taglio, in
 /// coppie, per chi deve chiuderli.
-fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)> {
+pub(super) fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)> {
     let b = &mut w.b;
     let old = b.idx.split_off(from);
     let mut rim = vec![];

@@ -43,6 +43,7 @@ pub mod prova;
 mod ranges;
 mod real;
 mod rig;
+mod house;
 mod works;
 mod golem;
 mod relic;
