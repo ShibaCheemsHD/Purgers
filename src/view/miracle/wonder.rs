@@ -404,7 +404,13 @@ impl Canvas<'_> {
                     self.cloud.eject(foot, 10.0 * big.sqrt() + 3.0, 0.55, 1.1 + 0.2 * big, MURK * vec4(1.6, 2.0, 0.8, 1.2));
                 }
                 if big > 2.0 {
-                    self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 4.0, 1.9 * big, 3.6, MURK);
+                    // una palla bassa e larga con due lobi: da sola saliva come un cubo
+                    self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 2.6, 2.1 * big, 3.0, MURK);
+                    for w in [-1.0, 1.0] {
+                        let d = self.across(foot) * w;
+                        let v = d * 6.5 + Vec3::Y * (3.6 + 1.6 * w);
+                        self.cloud.fireball(foot + d * big + Vec3::Y * 0.8, v, (1.15 + 0.2 * w) * big, 2.4, MURK);
+                    }
                     self.cloud.shock(foot + Vec3::Y, 9.0, 0.36, 0.9);
                 } else {
                     self.cloud.fireball(foot + Vec3::Y * 0.9, Vec3::Y * 4.0, 1.9 * big, 1.7, MURK);
