@@ -60,8 +60,12 @@ pub fn show(
         };
         // la colonna di luce che tiene la Mano, fino alle nuvole
         let sky = mouth + up * 90.0;
-        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 4.5 * R, gold(0.40, 0.70), 1.0 - fade * 0.85);
-        strip(&mut c, eye, Kind::Beam, sky, mouth - up * 1.0, 2.2 * R, gold(0.9, 0.9), 1.0 - fade * 0.85);
+        let wide = up.cross(eye - mouth).normalize_or(Vec3::X);
+        for (k, (off, r, much)) in [(0.0, 3.4, 0.80), (-1.6, 1.9, 0.55), (1.7, 2.1, 0.55), (-2.9, 1.2, 0.35), (3.1, 1.1, 0.35)].into_iter().enumerate() {
+            // lame larghe che scendono dalle nuvole e si stringono attorno alla manica
+            let (low, high) = (mouth + wide * off * 0.55 * R - up * 1.5, sky + wide * off * 3.0 * R);
+            strip(&mut c, eye, Kind::Shaft, low, high, r * R, gold(much, 1.0), 1.0 - fade * 0.90 + 0.02 * k as f32);
+        }
         let shine = match h.phase {
             Phase::Call | Phase::Fall => {
                 let k = 1.0 - h.dread();

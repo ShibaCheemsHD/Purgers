@@ -834,6 +834,17 @@ fn sync(
         }
     }
     let foes = view.sim.beasts().count();
+    // i Muri appena chiamati salgono da sotto terra
+    let rising: Vec<(u32, f32)> = view
+        .sim
+        .miracles
+        .wires
+        .iter()
+        .filter_map(|w| match w.what {
+            crate::sim::miracle::Line::Wall(id) if w.sunk() != 0.0 => Some((id, w.sunk())),
+            _ => None,
+        })
+        .collect();
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
         // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
@@ -848,6 +859,9 @@ fn sync(
         let big = b.lens.map_or(1.0, |l| l.0);
         if let Some((k, base)) = b.lens {
             t = t.with_translation(t.translation * k + base).with_scale(Vec3::splat(k));
+        }
+        if let Some((_, k)) = rising.iter().find(|r| r.0 == b.id) {
+            t.translation.y -= 1.9 * k;
         }
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),

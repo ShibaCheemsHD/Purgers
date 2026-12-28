@@ -49,6 +49,12 @@ fn soft(p: vec2<f32>) -> f32 {
 fn fbm(p: vec2<f32>) -> f32 {
     return soft(p) * 0.55 + soft(p * 2.1 + 17.0) * 0.29 + soft(p * 4.3 + 5.0) * 0.16;
 }
+// Quanto si è lontani dalla linea dove il rumore vale metà.
+fn thread(p: vec2<f32>) -> f32 {
+    let v = soft(p) - 0.5;
+    let g = vec2<f32>(soft(p + vec2<f32>(0.02, 0.0)) - 0.5 - v, soft(p + vec2<f32>(0.0, 0.02)) - 0.5 - v) * 50.0;
+    return abs(v) / max(length(g), 0.35);
+}
 // Quanto un punto è dentro una nuvola fatta di gobbe: positivo dentro.
 fn puff(uv: vec2<f32>, seed: f32, wild: f32) -> f32 {
     return 1.0 - length(uv) + (fbm(uv * 1.7 + seed * 91.0) - 0.5) * wild;
@@ -299,6 +305,263 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let edge = smoothstep(0.90, 0.965, r) * smoothstep(1.0, 0.985, r) * pow(1.0 - t, 1.5) * in.color.a;
             glow = c * (k * 0.42 + edge * 0.9);
             o = vec4<f32>(0.0, 0.0, 0.0, min(k * 0.35 + edge * 0.4, 0.8));
+        }
+        case 18: { // colonna di fuoco: x sale, y attraversa
+            let h = uv.x * 0.5 + 0.5;
+            let long = h * extra * 0.5;
+            let run = globals.time * 7.0;
+            let wide = mix(0.92, 0.60, smoothstep(0.0, 0.22, h)) + 0.05 * sin(long * 2.3 - run * 1.3 + seed * 9.0);
+            let n = fbm(vec2<f32>(uv.y * 1.9 + seed * 40.0, long * 1.1 - run));
+            let lick = soft(vec2<f32>(uv.y * 6.0 + seed * 17.0, long * 2.6 - run * 1.7));
+            let body = wide - abs(uv.y) + (n - 0.5) * 0.60 + (lick - 0.5) * 0.20;
+            let cut = age * 1.05;
+            let a = smoothstep(cut, cut + 0.05, body) * smoothstep(1.0, 0.94, abs(uv.y)) * smoothstep(1.0, 0.70, h);
+            // le fiamme si avvitano salendo
+            let round = asin(clamp(uv.y / max(wide, 0.1), -1.0, 1.0));
+            let band = fbm(vec2<f32>((long * 0.8 + round * 0.55) * 1.7 - run * 0.8, round * 0.7 + seed * 11.0));
+            let t = clamp((body - cut) / 0.85, 0.0, 1.0) * (0.10 + 1.45 * band);
+            let line = 1.0 - smoothstep(0.02, 0.11, body - cut);
+            let vein = smoothstep(0.42, 0.34, band) * 0.70;
+            o = vec4<f32>(mix(heat(t, c), ink, max(line * 0.85, vein)) * a, a * mix(0.97, 0.72, t)) * in.color.a;
+        }
+        case 19: { // onda che avanza: x di traverso, y in alto
+            let h = uv.y * 0.5 + 0.5;
+            let x = uv.x * extra;
+            let n = fbm(vec2<f32>(x * 1.6 + seed * 40.0, globals.time * 2.6 + seed * 7.0));
+            let fine = soft(vec2<f32>(x * 6.5 + seed * 13.0, globals.time * 5.0));
+            let top = (0.52 + 0.40 * n + 0.12 * fine) * pow(max(1.0 - uv.x * uv.x, 0.0), 0.40) * (1.0 - age);
+            let e = top - h;
+            let a = smoothstep(0.0, 0.025, e);
+            let line = 1.0 - smoothstep(0.018, 0.060, e);
+            // l'acido cola giù in fili e la cresta schiuma
+            let drip = fbm(vec2<f32>(x * 5.0 + seed * 23.0, h * 2.4 + globals.time * 2.2));
+            let foam = smoothstep(0.24, 0.10, e) * smoothstep(0.40, 0.55, drip);
+            let g = vec2<f32>(x * 3.2, h * 4.0 - globals.time * 1.3) + seed * 31.0;
+            let hole = distance(fract(g), vec2<f32>(0.5)) - 0.38 * hash(floor(g));
+            let bubble = step(0.55, hash(floor(g) + 9.0)) * (1.0 - smoothstep(0.02, 0.07, abs(hole)));
+            var s = c * mix(0.16, 0.85, smoothstep(0.0, 0.9, h)) * (0.55 + 0.9 * drip);
+            s = mix(s, c * 1.6 + vec3<f32>(0.25, 0.28, 0.10), max(foam, bubble * 0.7));
+            o = vec4<f32>(mix(s, ink, line * 0.85) * a, a * 0.96) * in.color.a;
+        }
+        case 20: { // pozza che ribolle
+            let n = fbm(uv * 2.2 + seed * 71.0);
+            let dry = smoothstep(0.45, 1.0, age);
+            let e = 0.92 - d + (n - 0.5) * 0.75 - dry * 0.75;
+            if (e < 0.0) { discard; }
+            let line = 1.0 - smoothstep(0.02, 0.09, e);
+            let sway = fbm(uv * 3.4 + vec2<f32>(globals.time * 0.35, seed * 20.0));
+            let shine = smoothstep(0.62, 0.70, sway);
+            var s = c * mix(0.22, 0.60, sway);
+            s = s + (c * 0.8 + vec3<f32>(0.22)) * shine * 0.55;
+            // bolle che crescono e scoppiano
+            let g = uv * 5.0 + seed * 19.0;
+            let beat = globals.time * 1.4 + hash(floor(g)) * 7.0;
+            let big = fract(beat) * 0.42 * step(0.45, hash(floor(g) + floor(beat)));
+            let b = distance(fract(g), vec2<f32>(0.5)) - big;
+            s = mix(s, c * 1.7 + vec3<f32>(0.16), (1.0 - smoothstep(0.02, 0.08, abs(b))) * step(0.04, big));
+            let a = smoothstep(0.0, 0.03, e) * in.color.a;
+            o = vec4<f32>(mix(s, ink, line * 0.80) * a, a * 0.93);
+        }
+        case 21: { // sciame: ogni casella è un insetto che vibra
+            if (d > 1.0) { discard; }
+            let many = max(extra, 3.0);
+            let g = uv * many + seed * 57.0 + vec2<f32>(sin(globals.time * 3.0 + seed * 40.0), cos(globals.time * 2.3 + seed * 90.0)) * 0.9;
+            let id = floor(g);
+            let k = hash(id);
+            // più fitto in mezzo, sfrangiato ai bordi
+            // dietro, il bruno di quelli che non si distinguono
+            let mass = smoothstep(0.35, 0.80, puff(uv, seed + floor(globals.time * 8.0) * 0.013, 1.2)) * 0.62 * (1.0 - age);
+            let here = step(hash(id + 31.0), (1.10 - d) * 1.8 * (1.0 - age));
+            let t = globals.time * (11.0 + 9.0 * k) + k * 60.0;
+            let p = fract(g) - 0.5 - vec2<f32>(sin(t), cos(t * 1.31)) * 0.20;
+            let turn = k * 6.28 + sin(t * 0.5) * 0.8;
+            let q = vec2<f32>(p.x * cos(turn) + p.y * sin(turn), p.y * cos(turn) - p.x * sin(turn));
+            let body = 1.0 - length(q / vec2<f32>(0.25, 0.10));
+            let wing = 1.0 - length((abs(q) - vec2<f32>(0.02, 0.15)) / vec2<f32>(0.10, 0.17));
+            let a = smoothstep(0.0, 0.25, body) * here;
+            let w = smoothstep(0.0, 0.2, wing) * (0.35 + 0.30 * sin(t * 9.0)) * (1.0 - a) * here;
+            let s = mix(ink, c, smoothstep(0.20, 0.55, body) * (0.55 + 0.75 * k));
+            let top = vec4<f32>(s * a + (c * 0.8 + vec3<f32>(0.10)) * w, a + w);
+            o = (top + vec4<f32>(c * 0.16 * mass, mass) * (1.0 - top.a)) * in.color.a;
+        }
+        case 22: { // ala d'uccello o penna: x dal corpo alla punta, y in avanti
+            let h = uv.x * 0.5 + 0.5;
+            let lead = 0.30 + 0.62 * sin(min(h * 1.9, 1.571)) - 0.75 * h * h * h;
+            // le remiganti: dita larghe verso la punta
+            let f = abs(fract(h * 6.0) - 0.5) * 2.0;
+            let trail = -0.62 - 0.30 * sin(h * 2.6) + 1.15 * h * h * h + (1.0 - f) * mix(0.08, 0.55, h * h);
+            let e = min(lead - uv.y, uv.y - trail);
+            let a = smoothstep(0.0, 0.06, e) * smoothstep(1.0, 0.97, h);
+            if (a < 0.02) { discard; }
+            let rib = smoothstep(0.12, 0.0, abs(f - 0.06)) * smoothstep(0.35, -0.2, uv.y);
+            let lit = 0.75 + 0.5 * uv.y;
+            let line = 1.0 - smoothstep(0.05, 0.16, e);
+            let s = mix(c * lit, ink, max(line * 0.8, rib * 0.6));
+            o = vec4<f32>(s * a, a) * in.color.a * (1.0 - age);
+        }
+        case 23: { // corpo d'uccello: x in avanti
+            let x = uv.x;
+            // becco, testa, petto, coda a ventaglio
+            let head = 1.0 - length((uv - vec2<f32>(0.55, 0.05)) / vec2<f32>(0.24, 0.42));
+            let beak = min(0.98 - x, (1.0 - (x - 0.6) / 0.4) * 0.20 - abs(uv.y - 0.02)) * step(0.6, x);
+            let chest = 1.0 - length((uv - vec2<f32>(0.08, 0.0)) / vec2<f32>(0.62, 0.62));
+            let tail = min(0.35 - 0.55 * x - abs(uv.y) - 0.25, x + 0.98) * step(x, -0.2);
+            let e = max(max(head, chest) * 0.5, max(beak, tail));
+            let a = smoothstep(0.0, 0.05, e);
+            if (a < 0.02) { discard; }
+            let eye_ = 1.0 - smoothstep(0.05, 0.09, distance(uv * vec2<f32>(1.0, 0.45), vec2<f32>(0.62, 0.05)));
+            let s = mix(ink, c * (0.8 + 0.5 * uv.y), smoothstep(0.05, 0.16, e));
+            o = vec4<f32>(s * a, a) * in.color.a;
+            glow = vec3<f32>(2.6, 0.5, 0.1) * eye_ * a;
+        }
+        case 24: { // sigillo: un disegno solo su tante piastrelle; seme e calore sono il centro, la trasparenza il raggio
+            let big = in.color.a;
+            let p = (in.world.xz - vec2<f32>(in.more.x, in.more.y)) / big;
+            let r = length(p);
+            if (r > 1.04) { discard; }
+            let a0 = atan2(p.y, p.x);
+            let w = 0.045 / big;
+            var k = 1.0 - smoothstep(w * 1.6, w * 2.6, abs(r - 0.965));
+            k = max(k, 1.0 - smoothstep(w * 0.6, w * 1.2, abs(r - 0.895)));
+            k = max(k, 1.0 - smoothstep(w * 0.8, w * 1.4, abs(r - 0.735)));
+            // lettere che girano fra due cerchi
+            let turn = a0 / 6.28318 * 28.0 + globals.time * 0.55;
+            let id = floor(turn);
+            let g = vec2<f32>((fract(turn) - 0.5) * 2.0, (r - 0.815) / 0.060);
+            if (abs(g.x) < 0.66 && abs(g.y) < 1.0) {
+                let q = vec2<f32>(abs(g.x), g.y);
+                let i = i32(hash(vec2<f32>(id, 5.0)) * 4.0);
+                var s = 1.0 - smoothstep(0.16, 0.26, abs(q.x - 0.44));
+                s = select(s, 1.0 - smoothstep(0.16, 0.26, abs(g.x)), i == 1);
+                s = select(s, 1.0 - smoothstep(0.14, 0.24, abs(length(vec2<f32>(q.x, g.y)) - 0.50)), i == 2);
+                let bar = 1.0 - smoothstep(0.10, 0.20, abs(g.y - (hash(vec2<f32>(id, 8.0)) - 0.5) * 1.3));
+                k = max(k, max(s, bar * step(q.x, 0.6)));
+            }
+            // stella a otto punte, due quadrati che girano piano
+            let spin = globals.time * -0.16;
+            for (var i = 0; i < 2; i++) {
+                let t = spin + f32(i) * 0.7854;
+                let q = abs(vec2<f32>(p.x * cos(t) + p.y * sin(t), p.y * cos(t) - p.x * sin(t)));
+                k = max(k, 1.0 - smoothstep(w * 0.7, w * 1.3, abs(max(q.x, q.y) - 0.515)));
+            }
+            k = max(k, 1.0 - smoothstep(w * 0.8, w * 1.4, abs(r - 0.33)));
+            let ray = abs(fract((a0 / 6.28318 - globals.time * 0.03) * 16.0) - 0.5);
+            k = max(k, (1.0 - smoothstep(0.10, 0.18, ray)) * step(r, 0.27) * step(0.12, r));
+            // si disegna dal centro in fuori, e il fondo tiene un velo di luce
+            let open_ = smoothstep(r, r + 0.10, (1.0 - age) * 1.15);
+            let beat = 0.86 + 0.14 * sin(globals.time * 2.4 - r * 7.0);
+            let veil = 0.10 * smoothstep(1.0, 0.90, r) + 0.10 * smoothstep(0.35, 0.0, r);
+            let edge = 1.0 - smoothstep(w * 3.0, w * 6.0, abs(r - 0.965));
+            glow = c * (k * 0.95 * beat + veil) * open_;
+            // l'ombra sotto le righe le fa leggere anche sull'erba chiara
+            o = vec4<f32>(0.0, 0.0, 0.0, clamp(k * 0.75 + edge * 0.30, 0.0, 0.8) * open_);
+        }
+        case 25: { // bolla di tempesta
+            if (d > 1.0) { discard; }
+            let z = sqrt(max(1.0 - d * d, 0.0));
+            let rim = pow(1.0 - z, 2.6);
+            let live = 1.0 - age;
+            let t = globals.time;
+            // fulmini che strisciano sulla pelle della bolla, davanti e dietro
+            let sp = vec2<f32>(atan2(uv.x, z), uv.y);
+            let bend = vec2<f32>(fbm(sp * 2.2 + t * 0.9), fbm(sp * 2.2 + 40.0 - t * 0.8)) * 1.3;
+            let p1 = sp * 2.6 + bend + vec2<f32>(t * 0.8, floor(t * 9.0) * 3.7);
+            let p2 = sp * 4.4 - bend - vec2<f32>(t * 1.1, floor(t * 13.0) * 5.1);
+            // divise per la pendenza: dove il rumore è piatto il fulmine non diventa una macchia
+            let v1 = thread(p1);
+            let v2 = thread(p2);
+            let arc_ = (1.0 - smoothstep(0.012, 0.045, v1)) + 0.55 * (1.0 - smoothstep(0.010, 0.040, v2));
+            let flare = extra;
+            let line = smoothstep(0.950, 0.975, d) * smoothstep(1.0, 0.985, d);
+            let cloud_ = fbm(sp * 1.8 + vec2<f32>(t * 0.5, -t * 0.25));
+            glow = (c * rim * (0.75 + 0.6 * cloud_) + heat(1.0, c) * arc_ * mix(0.35, 1.0, rim + 0.3) * 0.75 + c * flare * (0.25 + rim)) * live * in.color.a * smoothstep(1.0, 0.985, d);
+            o = vec4<f32>(0.0, 0.0, 0.0, clamp(line * 0.85 + rim * 0.35 + arc_ * 0.25, 0.0, 0.9) * live);
+        }
+        case 26: { // strappo nello spazio: x in alto
+            let t = globals.time;
+            let n = jag((uv.x + 1.0) * 5.0 + seed * 40.0, floor(t * 14.0) + seed * 9.0) * 0.22 + (fbm(vec2<f32>(uv.x * 4.0 + seed * 20.0, t * 3.0)) - 0.5) * 0.35;
+            let open_ = (1.0 - age) * 0.62 * pow(max(1.0 - uv.x * uv.x, 0.0), 0.85);
+            let e = open_ - abs(uv.y + n * (1.0 - uv.x * uv.x) * 0.6);
+            let in_ = smoothstep(0.0, 0.05, e);
+            let rim = (1.0 - smoothstep(0.0, 0.055, abs(e - 0.01))) * step(0.004, open_);
+            // dentro è buio pesto con scie che corrono verso il fondo
+            let q = vec2<f32>(uv.x * 7.0, uv.y * 9.0);
+            let star = smoothstep(0.93, 0.99, soft(q * 2.3 + vec2<f32>(0.0, t * 7.0) + seed * 30.0));
+            let mist = fbm(vec2<f32>(uv.x * 2.0 - t * 1.6, uv.y * 4.0 + seed * 8.0));
+            let halo = pow(max(1.0 - abs(uv.y), 0.0), 3.0) * smoothstep(-0.35, 0.0, e) * (1.0 - in_);
+            glow = (heat(1.0, c) * rim * 0.8 + c * (star * 1.4 + smoothstep(0.52, 0.80, mist) * 0.35) * in_ + c * halo * 0.55) * in.color.a;
+            o = vec4<f32>(vec3<f32>(0.004, 0.008, 0.030) * in_, max(in_ * 0.97, halo * 0.4)) * in.color.a;
+        }
+        case 27: { // sangue che scorre in un filo: x è il verso
+            let x = (uv.x + 1.0) * extra * 0.5;
+            let run = x * 0.55 - globals.time * 7.0;
+            let lump = soft(vec2<f32>(run, seed * 90.0));
+            let sway = (soft(vec2<f32>(run * 0.5, seed * 50.0 + 7.0)) - 0.5) * 0.7;
+            let ends = pow(max(1.0 - uv.x * uv.x * uv.x * uv.x, 0.0), 0.5);
+            let e = (0.16 + 0.42 * lump * lump) * ends * (1.0 - age) - abs(uv.y - sway * (1.0 - uv.x * uv.x));
+            let a = smoothstep(0.0, 0.05, e);
+            if (a < 0.02) { discard; }
+            let line = 1.0 - smoothstep(0.05, 0.13, e);
+            let wet = smoothstep(0.10, 0.02, abs(uv.y - sway * (1.0 - uv.x * uv.x) - 0.10)) * smoothstep(0.45, 0.65, lump);
+            o = vec4<f32>((mix(c, ink, line * 0.8) + vec3<f32>(0.55, 0.30, 0.28) * wet) * a, a) * in.color.a;
+        }
+        case 28: { // rovo: x dalla radice alla punta, l'età è quanto manca ancora
+            let h = uv.x * 0.5 + 0.5;
+            let x = h * extra * 0.5;
+            let left_ = 1.0 - age - h;
+            if (left_ < 0.0) { discard; }
+            let thin = min(left_ * 3.0, 1.0);
+            let bend = (soft(vec2<f32>(x * 0.9, seed * 77.0)) - 0.5) * 0.30;
+            let y = uv.y - bend * sin(h * 3.1416);
+            let stem = 0.26 * thin - abs(y);
+            // spine alternate, curve all'indietro
+            let g = x * 1.15 + select(0.0, 0.5, y < 0.0) + seed * 7.0;
+            let f = fract(g);
+            let spine = (0.95 * thin) * (1.0 - f * 1.9) - abs(y) ;
+            let thorn = min(spine, f * 1.6 - max(abs(y) - 0.2, 0.0) * 0.45) * 0.55;
+            let e = max(stem, select(-1.0, thorn, f < 0.52));
+            let a = smoothstep(0.0, 0.05, e);
+            if (a < 0.02) { discard; }
+            let line = 1.0 - smoothstep(0.05, 0.13, e);
+            let bark = soft(vec2<f32>(x * 2.0, y * 12.0 + seed * 9.0));
+            let lit = 0.55 + 0.6 * bark + 0.7 * smoothstep(0.0, 0.22, y) * step(abs(y), 0.26);
+            let red = smoothstep(0.35, 0.95, abs(y)) * 1.0;
+            o = vec4<f32>(mix(mix(c * lit, vec3<f32>(0.30, 0.05, 0.10), red), ink, line * 0.75) * a, a) * in.color.a;
+        }
+        case 29: { // lancia di luce: x è il verso
+            let x = (uv.x + 1.0) * extra * 0.5;
+            let tip = clamp((1.0 - uv.x) * extra * 0.32, 0.0, 1.0);
+            let root = smoothstep(0.0, 0.8, x);
+            let run = globals.time * 26.0;
+            let n = fbm(vec2<f32>(x * 0.45 - run, uv.y * 1.3 + seed * 30.0));
+            let fine = soft(vec2<f32>(x * 1.7 - run * 1.6, uv.y * 7.0));
+            let wide = mix(0.45, 1.0, root) * sqrt(tip) * (1.0 - age);
+            let y = abs(uv.y);
+            let body = wide * (0.50 + 0.22 * n + 0.10 * fine) - y;
+            // due nastri che le si avvitano attorno
+            var wrap = 0.0;
+            for (var i = 0; i < 2; i++) {
+                let w = x * 1.25 - globals.time * 21.0 + f32(i) * 3.1416;
+                let front = 0.35 + 0.65 * smoothstep(-0.4, 0.5, cos(w));
+                wrap = max(wrap, (1.0 - smoothstep(0.030, 0.070, abs(uv.y - sin(w) * wide * 0.80))) * front);
+            }
+            let a = smoothstep(0.0, 0.03, body);
+            let t = clamp(body / max(wide * 0.45, 0.02), 0.0, 1.0);
+            let line = 1.0 - smoothstep(0.03, 0.10, body);
+            let halo = pow(max(1.0 - y, 0.0), 2.2) * wide;
+            var s = heat(0.30 + 0.75 * t, c);
+            s = mix(s, ink, line * 0.55);
+            o = vec4<f32>(s * a, a) * in.color.a;
+            glow = (c * halo * 0.40 + heat(0.9, c) * wrap * 0.9 * step(0.02, wide)) * in.color.a * (1.0 - a * 0.7);
+            o.a = max(o.a, wrap * 0.5 * step(0.02, wide) * in.color.a);
+        }
+        case 30: { // luce che scende dal cielo: x in alto
+            let h = uv.x * 0.5 + 0.5;
+            let side = 1.0 - smoothstep(0.55, 1.0, abs(uv.y));
+            let ray = soft(vec2<f32>(uv.y * 5.0 + seed * 30.0, globals.time * 0.35)) * 0.6 + soft(vec2<f32>(uv.y * 13.0, globals.time * 0.5 + 9.0)) * 0.4;
+            let k = side * smoothstep(0.30, 0.75, ray) * smoothstep(1.0, 0.15, h) * (1.0 - age) * in.color.a * smoothstep(1.5, 5.0, far);
+            glow = c * k;
+            o = vec4<f32>(0.0, 0.0, 0.0, 0.10 * k);
         }
         default: { // vento
             let x = (uv.x + 1.0) * extra * 0.5;

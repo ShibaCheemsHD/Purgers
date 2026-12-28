@@ -10,7 +10,7 @@ use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
 use super::tools::{self, Moves, Stance};
 use super::tumble::{self, Frame};
 use crate::sim::arms::{self, SWAP};
-use crate::sim::deck::Sort;
+use crate::sim::deck::Wonder;
 use crate::sim::{Arm, CREEP, Player, RUN, WALK, wrap};
 use bevy::math::{EulerRot, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use bevy::prelude::Transform;
@@ -696,7 +696,7 @@ impl Gait {
         // ---- miracoli: la sinistra lascia l'arma, si alza verso il mirino e lancia
         let open = p.halo.open.is_some();
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
-        let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (p.halo.at(l.0).card().sort, l.1));
+        let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (Gest::of(p.halo.at(l.0)), l.1));
         let sign = gesture(self.raised, cast, c.pitch);
         let lunge = if blade && sign.lunge == 0.0 { low.lunge } else { sign.lunge };
         let drive = lunge * (1.0 - self.go) * (1.0 - air);
@@ -739,9 +739,14 @@ impl Gait {
         if let Some((role, t)) = cast {
             if passed(if self.call > t { 0.0 } else { self.call }, t, 0.17) {
                 let (spin, fall, bow) = match role {
-                    Sort::Attack => (-2.2, 0.7, 1.2),
-                    Sort::Guard => (-0.5, 1.5, 1.6),
-                    Sort::Help => (2.2, 0.8, 0.6),
+                    Gest::Push => (-2.2, 0.7, 1.2),
+                    Gest::Smite => (-0.5, 1.5, 1.6),
+                    Gest::Scoop => (2.2, 0.8, 0.6),
+                    // chi solleva si stira verso l'alto invece di schiacciarsi
+                    Gest::Heave => (0.8, -1.1, -0.9),
+                    Gest::Ward => (2.0, -0.6, -0.8),
+                    Gest::Sweep => (3.0, 0.5, 0.7),
+                    Gest::Point => (-1.2, 0.4, 0.9),
                 };
                 self.twist.v += spin;
                 self.squash.v -= fall;
@@ -1417,7 +1422,13 @@ impl Gait {
             0.0
         };
         let ruffle = quirk(1) * (now * 23.0).sin() * 0.12;
-        let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
+        // chi solleva, chi protegge e chi chiama dal cielo apre le ali di colpo; gli altri appena
+        let fan = match cast {
+            Some((Gest::Heave | Gest::Ward, _)) => 0.72,
+            Some((Gest::Smite, _)) => 0.45,
+            _ => 0.10,
+        };
+        let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * fan;
         // in volo si aprono del tutto e battono da sole
         let flare = mix(flare, 1.05, soar.max(c.soar.brake)).max(0.75 * c.soar.crouch) * (1.0 - 0.80 * c.soar.tuck);
         let clap = clap + c.soar.clap();
@@ -1494,6 +1505,38 @@ impl Gait {
 /// Quanto dura il gesto di un miracolo, dal lancio al ritorno in guardia.
 const CAST: f32 = 1.15;
 
+/// Con che gesto si chiama un miracolo: si deve capire da come si muove l'angelo, prima ancora che dall'effetto.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Gest {
+    /// Tutto il corpo dietro il palmo.
+    Push,
+    /// Il pugno in cielo e poi a terra: ciò che cade dall'alto.
+    Smite,
+    /// Raccoglie davanti e spazza indietro: ci si dà la spinta.
+    Scoop,
+    /// Da terra a sopra la testa, a fatica: ciò che esce dal suolo.
+    Heave,
+    /// Il braccio chiuso sul petto che si spalanca: difese e cure.
+    Ward,
+    /// Un largo giro davanti a sé: ciò che si rovescia o si sparge.
+    Sweep,
+    /// Il braccio teso, il dito su qualcuno.
+    Point,
+}
+impl Gest {
+    fn of(w: Wonder) -> Gest {
+        match w {
+            Wonder::Ray | Wonder::Swap => Gest::Push,
+            Wonder::Hand | Wonder::Star | Wonder::Pillar | Wonder::Wire | Wonder::Chariot => Gest::Smite,
+            Wonder::Rush | Wonder::Dive => Gest::Scoop,
+            Wonder::Rubble | Wonder::Wall | Wonder::Tares | Wonder::Lazarus => Gest::Heave,
+            Wonder::Circle | Wonder::Shield | Wonder::Organ => Gest::Ward,
+            Wonder::Spill | Wonder::Crows | Wonder::Locusts => Gest::Sweep,
+            Wonder::Blood | Wonder::Stigmata => Gest::Point,
+        }
+    }
+}
+
 /// Il gesto dei miracoli: dove sta la sinistra nello spazio del busto e quanto conta, quanto ci si abbassa, quanto ci si
 /// piega, quanto il busto gira, quanto si apre l'affondo.
 #[derive(Default)]
@@ -1510,7 +1553,7 @@ struct Sign {
 
 /// Chiamando alza la mano aperta e apre il petto; poi ogni ruolo ha il suo colpo, dato con le gambe: si carica in un
 /// decimo di secondo, perché il miracolo parte subito, ma il peso ci mette molto di più a tornare indietro.
-fn gesture(raised: f32, cast: Option<(Sort, f32)>, pitch: f32) -> Sign {
+fn gesture(raised: f32, cast: Option<(Gest, f32)>, pitch: f32) -> Sign {
     // dove sta la mano, dove puntano le dita, dove guarda il palmo
     let at = |p: Vec3, tips: Vec3, palm: Vec3| {
         let y = -tips.normalize();
@@ -1527,25 +1570,50 @@ fn gesture(raised: f32, cast: Option<(Sort, f32)>, pitch: f32) -> Sign {
     let back = span(t, 0.62, CAST);
     let (cock, strike, load, blow) = match role {
         // tutto il corpo dietro il palmo: affondo in avanti
-        Sort::Attack => (
+        Gest::Push => (
             at(vec3(-0.70, 0.36, -0.24), vec3(0.0, 0.85, -0.50), vec3(0.1, 0.2, -1.0)),
             at(vec3(-0.34, 0.50 + pitch * 0.4, -0.84), vec3(0.0, 0.86, -0.50), vec3(0.0, 0.0, -1.0)),
             [0.07, -0.08, 0.42, -0.6],
             [0.13, 0.20, -0.62, 1.0],
         ),
         // il pugno in cielo, poi a terra con le ginocchia che cedono
-        Sort::Guard => (
+        Gest::Smite => (
             at(vec3(-0.54, 1.04, -0.26), vec3(0.10, 1.0, 0.05), vec3(0.30, 0.0, -1.0)),
             at(vec3(-0.40, -0.14, -0.62), vec3(0.15, -0.30, -1.0), vec3(0.0, -1.0, 0.30)),
             [-0.02, -0.18, 0.18, 0.0],
             [0.24, 0.44, -0.24, 0.8],
         ),
         // raccoglie davanti e spazza indietro, come chi si dà la spinta
-        Sort::Help => (
+        Gest::Scoop => (
             at(vec3(-0.26, 0.30, -0.62), vec3(0.75, 0.25, -0.60), vec3(0.55, 0.0, 0.80)),
             at(vec3(-0.92, 0.04, 0.20), vec3(-0.55, -0.75, 0.35), vec3(-0.30, 0.25, 0.90)),
             [0.05, 0.06, -0.40, 0.4],
             [0.14, 0.24, 0.52, 1.0],
+        ),
+        // in ginocchio col palmo sotto, poi su con tutto il corpo
+        Gest::Heave => (
+            at(vec3(-0.44, -0.26, -0.56), vec3(0.15, -0.35, -1.0), vec3(0.0, 1.0, -0.25)),
+            at(vec3(-0.56, 1.02, -0.44), vec3(-0.10, 0.45, -0.90), vec3(0.10, 1.0, 0.35)),
+            [0.27, 0.48, -0.22, 0.9],
+            [-0.03, -0.24, 0.16, 0.6],
+        ),
+        Gest::Ward => (
+            at(vec3(0.12, 0.26, -0.56), vec3(0.90, 0.40, -0.20), vec3(0.10, 0.0, 1.0)),
+            at(vec3(-0.98, 0.42, -0.34), vec3(-0.70, 0.65, -0.30), vec3(-0.25, 0.0, -1.0)),
+            [0.13, 0.30, 0.34, 0.2],
+            [0.02, -0.22, -0.34, 0.5],
+        ),
+        Gest::Sweep => (
+            at(vec3(0.16, 0.34, -0.62), vec3(0.70, 0.15, -0.70), vec3(-0.90, 0.0, -0.40)),
+            at(vec3(-1.00, 0.20, -0.36), vec3(-0.80, -0.05, -0.60), vec3(-0.50, -0.15, -0.85)),
+            [0.08, 0.12, -0.52, -0.3],
+            [0.16, 0.24, 0.66, 0.9],
+        ),
+        Gest::Point => (
+            at(vec3(-0.50, 0.72, -0.12), vec3(0.05, 1.0, 0.15), vec3(0.50, 0.0, -0.85)),
+            at(vec3(-0.34, 0.46 + pitch * 0.45, -0.94), vec3(0.06, 0.06, -1.0), vec3(0.0, -1.0, 0.0)),
+            [0.03, -0.12, 0.40, -0.4],
+            [0.09, 0.15, -0.55, 0.8],
         ),
     };
     let body = |n: usize| {
@@ -1554,14 +1622,18 @@ fn gesture(raised: f32, cast: Option<(Sort, f32)>, pitch: f32) -> Sign {
     };
     let hand = blend(blend(call, cock, a), strike, b);
     let lunge = if t > 0.55 { 0.0 } else { body(3) };
-    let flex = if role == Sort::Help { 0.45 } else { mix(0.45, 1.05, b) };
+    let flex = match role {
+        Gest::Push | Gest::Smite => mix(0.45, 1.05, b),
+        Gest::Point => mix(0.45, 0.05, b),
+        _ => 0.45,
+    };
     Sign { hand, w: 1.0 - span(t, 0.60, 0.98), flex, duck: body(0), bow: body(1), wrench: body(2), lunge }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::deck::{Deck, Wonder};
+    use crate::sim::deck::Deck;
     use crate::sim::{DT, Input, World};
 
     /// I pezzi principali al loro posto, nello spazio dell'angelo.

@@ -466,6 +466,13 @@ pub struct Wire {
     /// Chi l'ha attraversato, e per quanto non lo riprende.
     seen: BTreeMap<u32, f32>,
 }
+impl Wire {
+    /// Quanto di un Muro è ancora sotto terra mentre sale, da 1 a 0: solo per gli occhi, i colpi li ferma da subito.
+    pub fn sunk(&self) -> f32 {
+        let t = (STAND - self.left) / 0.26;
+        if matches!(self.what, Line::Wall(_)) && t < 1.0 { 1.0 - (t * 1.9).min(1.0) * (1.10 - 0.10 * t) } else { 0.0 }
+    }
+}
 /// Una difesa attorno a chi gioca: il Cerchio resta dove nasce, lo Scudo gli va dietro.
 pub struct Ward {
     pub what: Piece,
@@ -475,6 +482,12 @@ pub struct Ward {
     pub left: f32,
     pub who: usize,
     seen: BTreeMap<u32, f32>,
+}
+impl Ward {
+    /// Quanto dura in tutto.
+    pub fn span(&self) -> f32 {
+        if self.what == Piece::Circle { HAVEN } else { PARRY }
+    }
 }
 /// Ciò che un miracolo ha lasciato addosso a un nemico.
 #[derive(Clone, Default)]
@@ -633,7 +646,7 @@ pub(super) fn shatter(parts: Vec<Body>, vel: Vec3, rng: &mut Rng, out: &mut Out)
     }
 }
 
-/// Una lastra di Muro, sbeccata in cima, con un pezzo sotto terra. Alta quanto basta a spararci sopra; di Roccia di più.
+/// Un pezzo di Muro: quattro monoliti accostati, con un piede sotto terra. Alta quanto basta a spararci sopra; di Roccia di più.
 fn slab(m: u8, tall: bool, k: usize) -> Grid {
     static ALL: OnceLock<[[Grid; 3]; 3]> = OnceLock::new();
     let all = ALL.get_or_init(|| {
@@ -641,15 +654,28 @@ fn slab(m: u8, tall: bool, k: usize) -> Grid {
             |(m, high, deep)| {
                 [0, 1, 2].map(|k| {
                     let h = |i: i32, s: u32| hash3(IVec3::new(i, k, m as i32), s);
-                    Grid::sculpt(vec3(-0.80, -0.5, -0.45), vec3(0.80, high + 0.25, 0.45), 0.08, |p| {
-                        // tre lastroni affiancati, ognuno alto e inclinato a modo suo
-                        let i = ((p.x + 0.78) / 0.52).floor().clamp(0.0, 2.0) as i32;
-                        let mid = -0.52 + 0.52 * i as f32;
-                        let top = high * (0.90 + 0.18 * h(i, 1));
-                        let q = vec3(p.x - mid, p.y, p.z - (h(i, 2) - 0.5) * 0.10 - p.y * 0.03 * (h(i, 3) - 0.5));
-                        let d = model::bx(q, vec3(0.0, top * 0.5 - 0.2, 0.0), vec3(0.245, top * 0.5 + 0.2, deep), 0.03);
-                        // il bordo di sopra è tagliato storto
-                        let d = model::both(d, q.y - top + 0.12 + (q.x * (h(i, 4) - 0.5) * 1.6));
+                    Grid::sculpt(vec3(-0.85, -0.6, -0.55), vec3(0.85, high + 0.35, 0.55), 0.08, |p| {
+                        // monoliti spinti su dal profondo: larghi al piede, sfaccettati, uno più alto e uno più basso
+                        let rock = |i: i32| {
+                            let mid = -0.60 + 0.40 * i as f32;
+                            let top = high * (0.78 + 0.36 * h(i, 1));
+                            let up = (p.y / top).clamp(0.0, 1.0);
+                            let q = vec3(
+                                p.x - mid - (h(i, 2) - 0.5) * 0.22 * up,
+                                p.y,
+                                p.z - (h(i, 3) - 0.5) * 0.12 - (h(i, 4) - 0.5) * 0.18 * up,
+                            );
+                            let (w, t) = (0.30 - 0.09 * up, (deep + 0.10 * h(i, 5)) * (1.25 - 0.55 * up));
+                            let mut d = (q.x.abs() - w).max(q.z.abs() - t);
+                            // spigoli tagliati a scalpello, ognuno a modo suo
+                            for n in 0..4 {
+                                let (sx, sz) = ([1.0, 1.0, -1.0, -1.0][n], [1.0, -1.0, 1.0, -1.0][n]);
+                                let c = 0.10 * h(i, 6 + n as u32) + 0.05 * h((p.y * 2.6 + n as f32).floor() as i32, 11);
+                                d = d.max((q.x * sx / w + q.z * sz / t - 2.0) * 0.5 * w + c);
+                            }
+                            d.max(q.y - top + q.x * (h(i, 12) - 0.5) * 2.2 + q.z * (h(i, 13) - 0.5) * 1.6)
+                        };
+                        let d = (0..4).map(rock).fold(9.0, f32::min).max(-p.y - 0.5);
                         (if d < 0.0 { m } else { 0 }, d)
                     })
                     .stamp()
@@ -1034,16 +1060,17 @@ impl World {
                 Beat::Curse(at, r) => self.curse(&c, at, r, out),
                 Beat::Raise(slabs) => self.raise(&c, &slabs, out),
                 Beat::Ward(what, at, r) => {
-                    let left = if what == Piece::Circle { HAVEN } else { PARRY };
                     let el = c.el().unwrap_or(Element::Light);
                     let same = |w: &&mut Ward| what == Piece::Shield && w.what == what && w.who == c.who;
                     // due Scudi insieme durano il doppio
                     if let Some(w) = self.miracles.wards.iter_mut().find(same) {
-                        w.left += left;
+                        w.left += w.span();
                         continue;
                     }
                     let (who, seen) = (c.who, BTreeMap::new());
-                    self.miracles.wards.push(Ward { what, at, r, el, left, who, seen });
+                    let mut w = Ward { what, at, r, el, left: 0.0, who, seen };
+                    w.left = w.span();
+                    self.miracles.wards.push(w);
                     out.ev.push(Ev::Sound(Snd::Bell, at, 0.5));
                 }
                 Beat::Gather(act) => self.gather(&mut c, act, out),
