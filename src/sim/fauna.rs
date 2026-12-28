@@ -32,7 +32,7 @@ const FOND: f32 = 60.0;
 /// Quanto ci mette una bestia a sparire in cielo.
 pub const RISE: f32 = 4.6;
 /// Un pezzo che cade schiaccia se pesa almeno tanto (kg) e arriva con almeno tanta energia (J).
-const CRUSH: (f32, f32) = (12.0, 220.0);
+const CRUSH: (f32, f32) = (5.0, 110.0);
 
 pub struct Flock {
     /// Il centro mentre vola; il posto dove è posato quando sta a terra.

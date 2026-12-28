@@ -4481,7 +4481,7 @@ fn squished(v: &mut View, l: &mut Look, f: u32, zone: &crate::sim::shift::Zone) 
             let p = i.at + d * i.kind.plot().1 * 0.5;
             let (at, dir) = (v.sim.soil.on(vec3(p.x, 0.0, p.y)), vec3(d.x, 0.0, d.y));
             for a in [-0.9f32, -0.6, 0.6, 0.9] {
-                let eye = v.sim.soil.on(at + Quat::from_rotation_y(a) * dir * 13.0) + Vec3::Y * 2.3;
+                let eye = v.sim.soil.on(at + Quat::from_rotation_y(a) * dir * 9.5) + Vec3::Y * 2.0;
                 let look = [at + dir * 2.0 + Vec3::Y * 0.8, at + dir * 4.0 + Vec3::Y * 0.8, at + dir + Vec3::Y * 4.0];
                 let seen = look.map(|q| (v.sim.raycast(eye, (q - eye).normalize(), q.distance(eye)).0 / q.distance(eye)).powi(2));
                 let score = seen.iter().sum::<f32>() - v.sim.soil.slope(at + dir * 3.0).length() * 2.0;
@@ -4498,7 +4498,7 @@ fn squished(v: &mut View, l: &mut Look, f: u32, zone: &crate::sim::shift::Zone) 
     let across = dir.cross(Vec3::Y);
     if f <= 318 {
         for k in 0..5.min(sim.fauna.beasts.len()) {
-            let q = sim.soil.on(at + dir * (1.7 + 0.9 * (k % 2) as f32) + across * (k as f32 - 2.0) * 1.3);
+            let q = sim.soil.on(at + dir * (1.1 + 0.7 * (k % 2) as f32) + across * (k as f32 - 2.0) * 1.3);
             let b = &mut sim.fauna.beasts[k];
             (b.at, b.prev, b.yaw) = (q, q, k as f32 * 1.7);
         }
@@ -4512,11 +4512,12 @@ fn squished(v: &mut View, l: &mut Look, f: u32, zone: &crate::sim::shift::Zone) 
     sim.fauna.herds.iter_mut().for_each(|h| h.fear = 0.0);
     l.fixed = Some((Transform::from_translation(eye).looking_at(at + dir * 1.5 + Vec3::Y * 2.4, Vec3::Y), 1.0));
     l.cmd = Input::default();
-    if f >= 322 && f % 3 == 0 && f < 400 {
+    if f >= 322 && f % 2 == 0 && f < 372 {
         let foot = |b: &crate::sim::Body| b.pose.translation.with_y(0.0).distance(at.with_y(0.0));
         let w = (0..sim.props.len()).filter(|w| sim.props[*w].body.grid.count > 4000).min_by(|a, b| foot(&sim.props[*a].body).total_cmp(&foot(&sim.props[*b].body))).unwrap();
-        for s in [-1.8, -0.6, 0.6, 1.8] {
-            sim.strike(w, at + Vec3::Y * 0.7 + across * (s + (f % 5) as f32 * 0.25), -dir, &BLAST);
+        // tutto il piede della facciata, da un capo all'altro
+        for s in 0..9 {
+            sim.strike(w, at + Vec3::Y * 0.8 + across * ((s as f32 - 4.0) * 1.7 + (f % 5) as f32 * 0.34), -dir, &BLAST);
         }
     }
     if f % 10 == 0 {

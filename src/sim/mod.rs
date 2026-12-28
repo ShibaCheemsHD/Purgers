@@ -1938,6 +1938,9 @@ impl World {
                 // schizza ciò di cui è fatta la terra in quel punto
                 let m = match self.soil.skin(at) {
                     0 => voxel::mat::MORTAR,
+                    // sono solo tinte del suolo, non materie: senza questo i campi arati sanguinavano
+                    voxel::mat::PLOW | voxel::mat::TRACK | voxel::mat::LITTER | voxel::mat::GRASS => voxel::mat::EARTH,
+                    voxel::mat::COBBLE => voxel::mat::STONE,
                     m => m,
                 };
                 out.ev.push(Ev::Voxels {
