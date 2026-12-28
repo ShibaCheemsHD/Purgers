@@ -142,7 +142,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let side = dot(face, sheet.sun.xyz) * 0.5 + 0.5;
             let lit = 0.42 * step(0.36, side) + 0.58 * step(0.62, side);
             var s = c * (sheet.gold.rgb * lit + sheet.air.rgb * 0.8);
-            let hot = abs(extra) * pow(1.0 - age, 2.0) + (0.55 - n) * step(0.05, abs(extra));
+            let hot = abs(extra) * pow(max(1.0 - age, 0.0), 2.0) + (0.55 - n) * step(0.05, abs(extra));
             let own = select(vec3<f32>(3.0, 0.62, 0.05), c / max(max(c.r, max(c.g, c.b)), 0.01) * 2.2, extra < 0.0);
             s = mix(s, own, step(0.62, hot));
             let line = 1.0 - smoothstep(0.035, 0.055, rim);
@@ -190,7 +190,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let r = 1.0 - wide;
             let tear = 0.55 + 0.9 * soft(vec2<f32>(atan2(uv.y, uv.x) * 5.0, seed * 50.0 + age * 3.0));
             let band = smoothstep(r - wide, r, d) * (1.0 - smoothstep(r + wide * 0.6, 1.0, d));
-            let k = band * tear * pow(1.0 - age, 1.3) * in.color.a;
+            let k = band * tear * pow(max(1.0 - age, 0.0), 1.3) * in.color.a;
             glow = c * k * 1.1;
             o = vec4<f32>(0.0, 0.0, 0.0, 0.18 * min(k, 1.0));
         }
@@ -225,7 +225,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let body = 1.0 - d + (n - 0.5) * 0.9;
             let a = smoothstep(0.12, 0.62, body) * (1.0 - smoothstep(0.75, 1.0, age));
             let vein = 1.0 - abs(soft(uv * 7.0 + seed * 20.0) * 2.0 - 1.0);
-            let ember = smoothstep(0.86, 0.99, vein) * smoothstep(0.35, 0.8, body) * pow(1.0 - age, 22.0) * n;
+            let ember = smoothstep(0.86, 0.99, vein) * smoothstep(0.35, 0.8, body) * pow(max(1.0 - age, 0.0), 22.0) * n;
             o = vec4<f32>(ink * a, a * 0.88);
             glow = c * ember * 2.0;
         }
@@ -270,7 +270,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let pit = smoothstep(0.26, 0.10, d + 0.08 * soft(uv * 9.0));
             let a = max(line, pit) * (1.0 - smoothstep(0.8, 1.0, age));
             o = vec4<f32>(ink * a, a * 0.92);
-            glow = c * a * pow(1.0 - age, 24.0) * 1.6;
+            glow = c * a * pow(max(1.0 - age, 0.0), 24.0) * 1.6;
         }
         case 12: { // fiamma alta
             let h = uv.x * 0.5 + 0.5;
@@ -332,7 +332,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let line = smoothstep(0.80 - 0.12 * k, 0.90, y) * smoothstep(1.0, 0.96, y);
             let sheer = y * y * smoothstep(0.42 + 0.35 * k, 0.75 + 0.2 * k, hair) * 0.34;
             // vicino agli occhi si dirada, o taglia lo schermo in due
-            let live = pow(1.0 - k, 1.4) * smoothstep(0.7, 2.6, far) * in.color.a;
+            let live = pow(max(1.0 - k, 0.0), 1.4) * smoothstep(0.7, 2.6, far) * in.color.a;
             glow = c * (line + sheer) * live;
             o = vec4<f32>(0.0, 0.0, 0.0, 0.30 * line * live);
         }
@@ -345,7 +345,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let body = smoothstep(low, 1.0, r) * smoothstep(1.0, 0.985, r);
             let torn = smoothstep(t * 0.75, t * 0.75 + 0.22, wire);
             let k = body * torn * (1.0 - t) * in.color.a;
-            let edge = smoothstep(0.90, 0.965, r) * smoothstep(1.0, 0.985, r) * pow(1.0 - t, 1.5) * in.color.a;
+            let edge = smoothstep(0.90, 0.965, r) * smoothstep(1.0, 0.985, r) * pow(max(1.0 - t, 0.0), 1.5) * in.color.a;
             glow = c * (k * 0.42 + edge * 0.9);
             o = vec4<f32>(0.0, 0.0, 0.0, min(k * 0.35 + edge * 0.4, 0.8));
         }
@@ -682,7 +682,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let near_ = smoothstep(-0.42, 0.0, e) * smoothstep(1.0, 0.7, abs(uv.y));
             let in_ = smoothstep(0.0, 0.05, e);
             let flow = fbm(vec2<f32>(x * 1.8 + globals.time * 0.9, uv.y * 3.0 + seed * 9.0));
-            let hot = pow(1.0 - age, 1.6);
+            let hot = pow(max(1.0 - age, 0.0), 1.6);
             let line = 1.0 - smoothstep(0.02, 0.10, e);
             let lava = heat(clamp((0.35 + 0.75 * flow) * (0.35 + 0.75 * hot) + e * 0.6, 0.0, 1.0), c) * hot;
             o = vec4<f32>(mix(lava, ink, line * 0.8) * in_, max(in_, near_ * 0.55) * (1.0 - smoothstep(0.85, 1.0, age)));

@@ -46,6 +46,8 @@ const SHOCK: f32 = 2.4;
 const WALL: f32 = 3.4;
 /// Metri di altezza oltre i quali un muro staccato non resta in piedi.
 const STAND: f32 = 2.2;
+/// Da quanti metri cubi un pezzo di edificio pesa troppo per restare appoggiato a qualcosa.
+const HOUSE: f32 = 12.0;
 /// Chili da cui un legno è un tronco: ciò che colpisce non lo ferma, lo sfonda se ci arriva abbastanza forte.
 pub const LOG: f32 = 300.0;
 /// Joule, per unità di resistenza, sotto i quali un tronco si ferma contro un muro invece di passarci.
@@ -533,13 +535,18 @@ impl World {
             let up = c.body.pose.rotation.inverse() * Vec3::Y;
             2.0 * half.dot(up.abs()) > STAND
         };
-        let slow = |c: &&Chunk| c.age > c.numb.max(0.4) && c.vel.length() < 1.2 && wall(c) && tall(c);
+        // un pezzo di casa intero pesa troppo per appoggiarsi, anche a ciò che resta dei suoi muri: schiaccia subito ciò che tocca
+        let huge = |c: &Chunk| c.body.grid.count as f32 * c.body.grid.size.powi(3) > HOUSE;
+        let slow = |c: &&Chunk| {
+            let (wait, fast) = if huge(c) { (0.1, 4.0) } else { (0.4, 1.2) };
+            c.age > c.numb.max(wait) && c.vel.length() < fast && wall(c) && tall(c)
+        };
         // uno per passo: gli altri aspettano il loro turno
         let Some(c) = self.chunks.iter().filter(slow).max_by_key(|c| c.body.grid.count) else { return };
         let h = Knock { id: c.body.id, vel: c.vel, spin: c.spin, jerk: 0.0, weight: 0.0 };
         let touches = self.touches(c, &h);
         let k = self.chunk(h.id).unwrap();
-        self.chunks[k].numb = self.chunks[k].age + 0.2;
+        self.chunks[k].numb = self.chunks[k].age + if huge(&self.chunks[k]) { 0.05 } else { 0.2 };
         if !touches.is_empty() {
             self.crumple(k, &h, &touches, out);
         }
@@ -774,6 +781,8 @@ impl World {
             let ang = Vec3::new(self.rng.s(), self.rng.s(), self.rng.s()) * 2.0;
             self.shard(&mut grid, &cells, pose, (go, ang), splits.max(1), out);
         }
+        // se cede sotto il peso e non per una botta, non frena
+        let keep = if h.jerk == 0.0 { 1.0 } else { KEEP };
         // una botta forte spacca anche ciò che resta, ma in pezzi grossi che continuano insieme
         let hard = speed > 1.5 * mt.jolt;
         // solo vicino alla botta: la cima arriva giù ancora in piedi, e si rompe quando tocca a lei
@@ -786,8 +795,8 @@ impl World {
         parts.extend(grid.split_by(&shaken, BLOCK));
         for cells in parts {
             let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
-            let v = h.vel * KEEP + (h.spin * KEEP).cross(mid - com);
-            self.shard(&mut grid, &cells, pose, (v, h.spin * KEEP), splits, out);
+            let v = h.vel * keep + (h.spin * keep).cross(mid - com);
+            self.shard(&mut grid, &cells, pose, (v, h.spin * keep), splits, out);
         }
         true
     }

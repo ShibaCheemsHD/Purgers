@@ -5380,11 +5380,13 @@ fn crolli_da_guardare() {
         let mut s = Strip { wide: 300, high: 330, from: Vec3::ZERO, zoom: 300.0 / (tall * 1.15), shots: vec![], turn: -0.6 };
         s.shot(&w);
         let (mut worst, mut sum, mut most) = (0.0f64, 0.0f64, 0);
+        // il pezzo più grosso: per quanto è in aria, e quanto risale (non dovrebbe mai)
+        let (mut air, mut rise, mut last) = (0, 0.0f32, None::<f32>);
         for t in 0..frames * 12 {
             // cariche una dopo l'altra lungo la facciata, come chi ci spara sul serio
-            if t < 12 * hits && t % 12 == 0 {
+            if t < 14 * hits && t % 14 == 0 {
                 let mut out = Out::default();
-                let x = half.x * (0.7 - 1.4 * (t / 12) as f32 / (hits - 1) as f32);
+                let x = half.x * (0.7 - 1.4 * (t / 14) as f32 / (hits - 1) as f32);
                 let from = vec3(x, 0.9, half.z + 4.0);
                 let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
                 w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
@@ -5394,12 +5396,19 @@ fn crolli_da_guardare() {
             let c = std::time::Instant::now();
             w.step(&[idle()]);
             let ms = c.elapsed().as_secs_f64() * 1e3;
+            let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size * 0.5).y;
+            let huge = w.chunks.iter().filter(|c| c.body.grid.count > 3000).max_by_key(|c| c.body.grid.count).map(top);
+            if let Some(y) = huge {
+                air += 1;
+                rise += last.map_or(0.0, |l| (y - l).clamp(0.0, 0.3));
+            }
+            last = huge;
             (worst, sum, most) = (worst.max(ms), sum + ms, most.max(w.chunks.len()));
             if t % 12 == 11 {
                 s.shot(&w);
             }
         }
-        println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
+        println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}, il grosso in aria {air} passi e risale {rise:.2} m", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
         s.save(name, 8);
     }
 }

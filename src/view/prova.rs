@@ -2960,7 +2960,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (eye, to) = [
                 (vec3(45.0, 1.9, 64.0), vec3(65.0, 6.2, 51.0)),
                 (vec3(50.0, 1.9, 64.0), vec3(62.0, 4.6, 50.0)),
-                (tree + vec3(14.5, 1.9, 1.5), tree + vec3(0.0, 4.8, -4.0)),
+                (tree + vec3(12.0, 1.9, 7.0), tree + vec3(0.0, 4.6, -4.0)),
             ][nest().min(2)];
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
         }

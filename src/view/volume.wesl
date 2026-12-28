@@ -187,13 +187,14 @@ fn march(in: FullscreenVertexOutput) -> Half {
     for (var i = 0; i < i32(smog.many.x) && n < 8; i++) {
         var b = smog.bodies[i];
         let s = crossing(&b, eye, one);
-        if (s.y <= s.x || s.x >= wall) { continue; }
-        let kind = b.half.w;
-        // la misura che conta: per l'onda la sua larghezza, per la colonna il raggio
-        let thick = select(select(select(b.at.w, b.way.x, kind == 1.0), b.way.y, kind == 2.0), b.half.y, kind == 3.0);
-        hits[n] = vec4<f32>(s, f32(i), thick * 2.0 / smog.many.w);
-        n++;
-        t = min(t, s.x);
+        if (s.y > s.x && s.x < wall) {
+            let kind = b.half.w;
+            // la misura che conta: per l'onda la sua larghezza, per la colonna il raggio
+            let thick = select(select(select(b.at.w, b.way.x, kind == 1.0), b.way.y, kind == 2.0), b.half.y, kind == 3.0);
+            hits[n] = vec4<f32>(s, f32(i), thick * 2.0 / smog.many.w);
+            n++;
+            t = min(t, s.x);
+        }
     }
     if (n == 0) { return Half(vec4<f32>(0.0), vec4<f32>(wall, wall, 0.0, 0.0)); }
 
@@ -214,25 +215,27 @@ fn carve(eye: vec3<f32>, ray: vec3<f32>, wall: f32, hits: array<vec4<f32>, 8>, n
         var next = 1e9;
         var hop = 1e9;
         for (var j = 0; j < n; j++) {
-            if (t < spans[j].x) { next = min(next, spans[j].x); continue; }
-            if (t >= spans[j].y) { continue; }
-            var b = smog.bodies[i32(spans[j].z)];
-            let m = inside(&b, eye + ray * t, t, true).z;
-            let wide = scale(&b);
-            // quanto manca alla superficie, contato in punti dello schermo
-            best = max(best, m * wide / (t * dot_ * 3.0));
-            if (m > 0.0) { here = i32(spans[j].z); break; }
-            hop = min(hop, select(clamp(-m * wide * 0.7, spans[j].w * 0.16, spans[j].w), spans[j].w * 0.6, m <= -0.9));
+            // niente `continue` in questi giri: col disegno senza scheda video restavano fermi per sempre
+            if (t < spans[j].x) {
+                next = min(next, spans[j].x);
+            } else if (t < spans[j].y && here < 0) {
+                var b = smog.bodies[i32(spans[j].z)];
+                let m = inside(&b, eye + ray * t, t, true).z;
+                let wide = scale(&b);
+                // quanto manca alla superficie, contato in punti dello schermo
+                best = max(best, m * wide / (t * dot_ * 3.0));
+                if (m > 0.0) { here = i32(spans[j].z); }
+                hop = min(hop, select(clamp(-m * wide * 0.7, spans[j].w * 0.16, spans[j].w), spans[j].w * 0.6, m <= -0.9));
+            }
         }
-        if (here >= 0) { break; }
+        if (here >= 0 || (hop > 1e8 && next > 1e8)) { break; }
         if (hop > 1e8) {
-            if (next > 1e8) { break; }
             t = next + 0.0001;
             last = t;
-            continue;
+        } else {
+            last = t;
+            t += min(hop * (1.0 + t * 0.004), max(next - t, 0.001));
         }
-        last = t;
-        t += min(hop * (1.0 + t * 0.004), max(next - t, 0.001));
     }
     if (here < 0) { return Half(vec4<f32>(0.0, 0.0, 0.0, clamp(0.5 + best, 0.0, 0.5)), vec4<f32>(wall, wall, 0.0, 0.0)); }
     var b = smog.bodies[here];
