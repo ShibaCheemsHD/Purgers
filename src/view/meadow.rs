@@ -89,7 +89,9 @@ pub fn grow(
     }
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
     // appena arrivati si riempie tutto, poi un poco per volta
-    todo.truncate(if sown.age < 150 { 24 } else { 5 });
+    // anche dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag dove finiscono i riquadri pronti
+    let bare = todo.iter().filter(|t| !sown.tiles.contains_key(&t.1)).count();
+    todo.truncate(if sown.age < 150 || bare > 30 { 24 } else { 5 });
     if todo.is_empty() {
         return;
     }
