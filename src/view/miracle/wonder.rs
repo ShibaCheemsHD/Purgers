@@ -531,7 +531,8 @@ impl Canvas<'_> {
                 }
                 if self.airy() {
                     self.cloud.gold = true;
-                    self.cloud.fireball(b, d * 5.0 + Vec3::Y * 3.0, 2.0, 1.7, SMUT);
+                    self.cloud.fireball(b + Vec3::Y * 0.6, d * 6.0 + Vec3::Y * 4.5, 4.2, 2.6, SMUT);
+                    self.cloud.eject(end, 14.0, 0.5, 1.3, LOAM);
                     self.cloud.gold = false;
                 }
                 self.cloud.sparks(b, Vec3::Y, 80, 7.0, 14.0, HOLY * 2.2);
@@ -557,7 +558,7 @@ impl Canvas<'_> {
             let q = a + d * l;
             let g = self.soil.on(q + side * 0.5 * (h(k, 66) - 0.5));
             let t = u - l * 0.0045 - 0.05;
-            let die = ease((t - 0.45 - 0.02 * l - 0.25 * h(k, 67)) / 0.45);
+            let die = ease((t - 0.85 - 0.03 * l - 0.35 * h(k, 67)) / 0.55);
             if q.y - g.y < 2.6 && t > 0.0 && die < 1.0 {
                 let tall = (0.7 + 1.1 * h(k, 68)) * (t / 0.08).min(1.0);
                 self.strip(Kind::Blaze, g - Vec3::Y * 0.1, g + Vec3::Y * tall, 0.30, GILT, die, h(k, 69));
