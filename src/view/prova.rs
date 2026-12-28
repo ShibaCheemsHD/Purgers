@@ -394,6 +394,7 @@ pub fn from_args() -> Option<Script> {
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
+        "scoppi" => [2, 5, 10, 18, 30, 50, 80, 130].map(|k| 40 + k).to_vec(),
         // i punti deboli da vicino: scorticato, rigattiere, portale
         "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
@@ -597,7 +598,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" => {
+                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" | "scoppi" => {
                     // un prato aperto e piatto: davanti a chi lancia non c'è niente per 34 metri
                     let mut sim = Sim::shift(zone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
                     let all: Vec<Vec3> = sim.props.iter().map(|q| q.body.pose.translation).collect();
@@ -2911,6 +2912,35 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 v.sim.blast(vec3(-0.2, 0.5, 0.0), &mut out);
                 v.sim.ev.append(&mut out.ev);
             }
+        }
+        // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca
+        "scoppi" => {
+            static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
+            let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
+            let turn = Quat::from_rotation_y(yaw);
+            let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
+            v.sim.players[0].hp = 100.0;
+            if f == 2 {
+                use crate::sim::prop;
+                for (x, z, g) in [(3.0, 26.0, prop::shed()), (-6.0, 24.0, prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], 5))] {
+                    let p = on(&v, x, z);
+                    v.sim.add(p, yaw + 0.4, g);
+                }
+                for (x, z) in [(-2.4, 13.5), (2.2, 12.5), (0.8, 16.0), (-1.0, 17.0)] {
+                    let p = on(&v, x, z);
+                    v.sim.spawn_flea(p, yaw, Mode::Dummy);
+                }
+            }
+            let hits = [(40, 0.0, 14.0), (200, -7.0, 19.0), (209, -3.5, 20.0), (218, 0.0, 21.0), (227, 3.5, 22.0), (330, 3.0, 24.6)];
+            for (_, x, z) in hits.iter().filter(|h| h.0 == f) {
+                let p = on(&v, *x, *z) + Vec3::Y * 0.4;
+                let mut out = Out::default();
+                v.sim.blast(p, &mut out);
+                v.sim.ev.append(&mut out.ev);
+            }
+            let (x, z, far) = if f < 190 { (0.0, 14.0, 9.0) } else { (0.0, 21.5, 15.0) };
+            let eye = on(&v, x - far * 0.55, z - far * 0.85) + Vec3::Y * 1.7;
+            l.fixed = Some((Transform::from_translation(eye).looking_at(on(&v, x, z) + Vec3::Y * 2.1, Vec3::Y), 1.05));
         }
         "effetti" => {
             l.fixed = Some((Transform::from_xyz(-2.6, 2.0, 9.2).looking_at(vec3(-1.5, 1.2, 0.5), Vec3::Y), 0.95));

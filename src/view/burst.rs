@@ -137,6 +137,8 @@ pub struct Cloud {
     pub cards: Vec<Card>,
     seed: u32,
     epoch: u32,
+    /// Fumo e fuoco che hanno un volume.
+    pub air: super::volume::Air,
 }
 pub fn rgb(hex: u32, k: f32) -> Vec4 {
     let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
@@ -389,11 +391,13 @@ pub fn weave(
     let cloud = &mut *cloud;
     if std::mem::replace(&mut cloud.epoch, view.epoch) != view.epoch {
         cloud.motes.clear();
+        cloud.air.clear();
     }
     let soil = &view.sim.soil;
     for (p, size, color) in step(&mut cloud.motes, soil, time.delta_secs().min(0.05)) {
         cloud.stamp(Kind::Splat, p, soil.normal(p), size, 16.0 + 8.0 * cloud.seed as f32 / u32::MAX as f32, color);
     }
+    cloud.air.step(soil, time.delta_secs().min(0.05));
     let eye = look.view();
     let (cam, right, up) = (eye.translation, *eye.right(), *eye.up());
     let ahead = *eye.forward();
@@ -404,12 +408,18 @@ pub fn weave(
             (t.translation, vec3(c.red, c.green, c.blue) * l.intensity * 1.1e-6)
         })
         .collect();
+    let foggy = cloud.air.busy();
     let mut quads: Vec<(f32, Quad)> = Vec::with_capacity(cloud.motes.len() + cloud.cards.len());
     for m in &cloud.motes {
         let to = m.at - cam;
         let deep = to.dot(ahead);
         let long = matches!(m.lay, Lay::Along(s) if s < 0.0);
         if deep < -m.size.1 && !long || deep > 90.0 {
+            continue;
+        }
+        // chi sta dentro o dietro una nuvola con un volume si vede quanto lei lascia passare
+        let through = if foggy && !Cloud::stain(m.kind) { cloud.air.clear_to(cam, m.at) } else { 1.0 };
+        if through < 0.03 {
             continue;
         }
         let k = m.age / m.life;
@@ -448,6 +458,13 @@ pub fn weave(
         }
         if m.kind == Kind::Smoke {
             color.w *= look.veil(m.at);
+        }
+        if through < 1.0 {
+            if matches!(m.kind, Kind::Spark | Kind::Glow | Kind::Star | Kind::Beam | Kind::Ring) {
+                color *= through;
+            } else {
+                color.w *= through;
+            }
         }
         let floor = if matches!(m.kind, Kind::Smoke | Kind::Fire | Kind::Glow) { soil.at(m.at) } else { -999.0 };
         let c = Card { kind: m.kind, at: m.at, x, y, color, age: k, heat: m.heat, seed: m.seed };

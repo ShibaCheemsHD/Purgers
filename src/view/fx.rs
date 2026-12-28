@@ -39,6 +39,13 @@ pub struct Flash {
     power: f32,
 }
 
+/// Un lampo che si raffredda di colore mentre sale di tanto.
+#[derive(Component)]
+pub struct Cooling(f32);
+/// Una scheggia che brucia: quando lascia il prossimo sbuffo.
+#[derive(Component)]
+pub struct Trail(f32);
+
 /// Qualche scheggia diversa per ogni materiale.
 #[derive(Resource)]
 pub struct BitAssets {
@@ -232,31 +239,79 @@ impl Spray<'_, '_, '_> {
             }
         }
     }
-    /// Uno scoppio di fuoco: lampo, palla, fumo che si porta via la luce, braci, bruciatura.
+    /// Uno scoppio di fuoco: lampo, palla che rotola e si fa fumo, terra scagliata a punte, polvere che corre raso terra,
+    /// l'aria che si piega, sassi ardenti con la scia. `k` è la grandezza: 1 è una carica.
     fn blast(&mut self, view: &View, at: Vec3, k: f32) {
-        let n = view.sim.soil.normal(at);
-        let low = at.y - view.sim.soil.at(at) < 1.6 * k;
-        let foot = view.sim.soil.on(at);
-        self.light(at + Vec3::Y * 0.4, Color::srgb(1.0, 0.62, 0.28), 1_500_000.0 * k, 0.38);
-        self.c.star(at, 1.5 * k, 0.065, muzzle_hue());
-        self.c.glow(at, 3.4 * k, 0.22, vec4(2.6, 1.1, 0.3, 1.0));
-        for _ in 0..(18.0 * k) as usize {
-            let v = self.c.any() * (3.0 + 6.5 * self.r()) * k + Vec3::Y * 1.6;
-            let (size, life) = ((0.65 + 0.75 * self.r()) * k, 0.30 + 0.34 * self.r());
-            self.c.fire(at + v * 0.03, v, size, life, fire());
+        let soil = &view.sim.soil;
+        let (n, foot) = (soil.normal(at), soil.on(at));
+        let low = at.y - foot.y < 1.6 * k;
+        // con l'aria già piena se ne aggiunge meno: il lampo e le scintille restano, il fumo si divide
+        let room = 1.0 - self.c.air.full();
+        let earth = dust();
+        self.burn(at + Vec3::Y * 0.7 * k, 2_600_000.0 * k, 0.95 * k.sqrt(), 2.2 * k);
+        self.c.star(at, 2.3 * k, 0.05, muzzle_hue());
+        self.c.glow(at, 5.5 * k, 0.16, vec4(3.4, 1.9, 0.8, 1.0));
+        let soot = vec4(0.120, 0.098, 0.084, 1.15);
+        self.c.fireball(at + Vec3::Y * 0.5 * k, Vec3::Y * 3.4 * k.sqrt(), 2.3 * k, 3.4 * k.sqrt(), soot);
+        if room > 0.45 {
+            // due lobi più piccoli: la sagoma non è mai una palla sola
+            for _ in 0..2 {
+                let d = (self.c.any() * vec3(1.0, 0.45, 1.0) + Vec3::Y * 0.35).normalize();
+                let r = (1.05 + 0.5 * self.r()) * k;
+                self.c.fireball(at + d * 0.7 * k + Vec3::Y * 0.3 * k, d * 5.5 * k, r, 1.9 * k.sqrt(), soot);
+            }
         }
-        for i in 0..(17.0 * k) as usize {
-            let v = self.c.any() * (1.6 + 4.6 * self.r()) * k + Vec3::Y * (1.0 + 1.6 * self.r());
-            let (size, life) = ((0.75 + 0.95 * self.r()) * k, 1.0 + 1.7 * self.r());
-            self.c.soot(at + v * 0.05, v, size, life, soot(), if i % 3 == 0 { 1.0 } else { 0.35 });
+        for _ in 0..(7.0 * k) as usize {
+            // le lingue che escono dalla palla
+            let v = (self.c.any() + Vec3::Y * 0.4) * (7.0 + 7.0 * self.r()) * k;
+            let (size, life) = ((0.30 + 0.35 * self.r()) * k, 0.16 + 0.16 * self.r());
+            self.c.fire(at + v * 0.04, v, size, life, fire());
         }
-        self.c.sparks(at, Vec3::Y, (46.0 * k) as usize, 8.0, 13.0, spark());
-        self.c.embers(at, 0.7 * k, (18.0 * k) as usize, 2.6, spark() * 0.6);
+        self.c.sparks(at, Vec3::Y, (54.0 * k) as usize, 9.0, 17.0, spark());
+        self.c.embers(at + Vec3::Y * 0.8 * k, 1.1 * k, (22.0 * k) as usize, 3.4, spark() * 0.6);
+        self.c.shock(at, 9.0 * k, 0.34, 1.0);
+        self.c.shimmer(at + Vec3::Y * 1.6 * k, 2.6 * k, 1.6);
+        for _ in 0..(9.0 * k) as usize {
+            let v = (self.c.any() + Vec3::Y * 0.9) * (5.0 + 6.0 * self.r()) * k.sqrt();
+            let (size, life) = ((0.05 + 0.10 * self.r().powi(2)) * k.sqrt(), 1.3 + 1.2 * self.r());
+            self.ember(at + v * 0.03, v, size, life);
+        }
         if low {
-            self.c.ring(foot + n * 0.06, n, 4.2 * k, 0.30, vec4(1.3, 0.62, 0.26, 0.9));
-            self.skirt(foot, (16.0 * k) as usize, 9.0 * k, 0.8 * k, dust());
-            self.c.stamp(Kind::Scorch, foot, n, 1.8 * k, 20.0, vec4(4.0, 1.1, 0.15, 1.0));
+            if room > 0.25 {
+                self.c.eject(foot, 17.0 * k.sqrt(), 0.42, 1.7 * k.sqrt(), (earth * 0.72).with_w(1.0));
+                self.c.surge(foot, 6.5 * k, 1.25 * k, 2.4 * k.sqrt(), earth.with_w(0.85));
+            } else {
+                self.skirt(foot, (12.0 * k) as usize, 9.0 * k, 0.8 * k, earth);
+            }
+            self.c.stamp(Kind::Scorch, foot, n, 2.1 * k, 24.0, vec4(4.0, 1.1, 0.15, 1.0));
+            for _ in 0..(16.0 * k) as usize {
+                let v = (self.s() * 0.9 + Vec3::Y * 1.3) * (3.0 + 5.0 * self.r()) * k.sqrt();
+                let (size, life) = ((0.03 + 0.08 * self.r().powi(2)) * k.sqrt(), 1.6 + 1.4 * self.r());
+                self.bit(foot + Vec3::Y * 0.1, mat::PLOW, v, size, life);
+            }
         }
+    }
+    /// La luce di un incendio: bianca, poi arancio, poi rossa, e intanto sale con la palla.
+    fn burn(&mut self, at: Vec3, power: f32, max: f32, rise: f32) {
+        let lamp = PointLight { color: Color::srgb(1.0, 0.86, 0.62), intensity: power, range: 26.0, ..default() };
+        self.cmd.spawn((Flash { life: 0.0, max, power }, Cooling(rise), lamp, Transform::from_translation(at)));
+    }
+    /// Un sasso ardente: vola come una scheggia e lascia dietro fuoco e fumo.
+    fn ember(&mut self, at: Vec3, vel: Vec3, size: f32, life: f32) {
+        if self.count >= MAX_BITS {
+            return;
+        }
+        self.count += 1;
+        let spin = self.s() * 12.0;
+        let mesh = self.a.shards[mat::EMBER as usize][(self.r() * 2.99) as usize].clone();
+        self.cmd.spawn((
+            Bit { vel, spin, size, life, age: 0.0 },
+            Trail(0.0),
+            Mesh3d(mesh),
+            MeshMaterial3d(self.a.skin.clone()),
+            NotShadowCaster,
+            Transform::from_translation(at).with_scale(Vec3::splat(size)),
+        ));
     }
     /// Un corpo che si apre.
     fn gore(&mut self, view: &View, at: Vec3, k: f32) {
@@ -1097,11 +1152,12 @@ pub fn update(
     time: Res<Time>,
     view: Res<View>,
     look: Res<Look>,
-    mut bits: Query<(Entity, &mut Bit, &mut Transform)>,
-    mut flashes: Query<(Entity, &mut Flash, &mut PointLight)>,
+    mut cloud: ResMut<Cloud>,
+    mut bits: Query<(Entity, &mut Bit, &mut Transform, Option<&mut Trail>)>,
+    mut flashes: Query<(Entity, &mut Flash, &mut PointLight, &mut Transform, Option<&Cooling>), Without<Bit>>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    for (e, mut b, mut t) in &mut bits {
+    for (e, mut b, mut t, trail) in &mut bits {
         b.age += dt;
         if b.age > b.life {
             cmd.entity(e).despawn();
@@ -1124,13 +1180,31 @@ pub fn update(
             t.rotate(Quat::from_scaled_axis(b.spin * dt));
         }
         t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0) * look.veil(t.translation));
+        if let Some(mut next) = trail {
+            next.0 -= dt;
+            if next.0 <= 0.0 && k < 0.75 && b.vel != Vec3::ZERO {
+                next.0 = 0.028;
+                let (wide, v, long) = (b.size * (2.2 + 2.0 * cloud.r()), b.vel * 0.12 + cloud.s() * 0.25, cloud.r());
+                if k < 0.35 {
+                    cloud.fire(t.translation, v, wide * 1.2, 0.16 + 0.10 * long, fire());
+                }
+                cloud.soot(t.translation, v, wide * 1.7, 0.7 + 0.7 * long, soot() * vec4(1.6, 1.6, 1.6, 0.75), 0.6 * (1.0 - k * 2.0).max(0.0));
+            }
+        }
     }
-    for (e, mut f, mut l) in &mut flashes {
+    for (e, mut f, mut l, mut t, cool) in &mut flashes {
         f.life += dt;
         if f.life >= f.max {
             cmd.entity(e).despawn();
         } else {
-            l.intensity = f.power * (1.0 - f.life / f.max).powi(2);
+            let k = f.life / f.max;
+            l.intensity = f.power * (1.0 - k).powi(2);
+            if let Some(rise) = cool {
+                t.translation.y += rise.0 * dt / f.max;
+                // tremola come ciò che brucia
+                l.intensity *= 1.0 + 0.22 * (f.life * 61.0).sin() * (f.life * 37.0).cos();
+                l.color = Color::srgb(1.0, 0.86 - 0.52 * k.sqrt(), 0.62 - 0.55 * k.sqrt());
+            }
         }
     }
 }

@@ -31,6 +31,7 @@ mod great;
 mod miracle;
 mod motion;
 mod meadow;
+mod volume;
 mod wake;
 mod land;
 mod nest;
@@ -283,6 +284,7 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "skin.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
+        embedded_asset!(app, "volume.wesl");
         embedded_asset!(app, "gloom.wesl");
         embedded_asset!(app, "finish.wesl");
         embedded_asset!(app, "ink.wesl");
@@ -301,6 +303,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
+            volume::plugin,
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
@@ -409,7 +412,7 @@ impl Plugin for ViewPlugin {
                 skin::follow,
                 (rite::update, nest::floor, foot::update, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
+                (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
@@ -462,6 +465,7 @@ fn setup(
             DistanceFog::default(),
             EnvironmentMapLight::default(),
             style::Finish::default(),
+            volume::Smog::default(),
             Transform::from_xyz(0.0, 2.0, 11.0),
         ))
         .id();
