@@ -13,6 +13,8 @@ pub const LEAFY: u8 = 200;
 pub const RUBBLE: u8 = 201;
 /// Corteccia: creste e spacchi lungo il ramo.
 pub const BARK: u8 = 202;
+/// La stessa corteccia a placche tre volte più grandi, per i tronchi larghi metri.
+pub const OLD: u8 = 203;
 
 pub struct Dice(pub u32, pub i32);
 impl Dice {
@@ -111,6 +113,17 @@ impl Work {
                     self.quad([corner(c, a), corner(c + v, a), corner(c + v, b), corner(c, b)], n, m, w, [0.36; 4], thick);
                 }
             }
+        }
+        if self.less > 1 {
+            return;
+        }
+        // la punta di ogni angolo
+        for k in 0..8usize {
+            let p = [0, 1, 2].map(|a| corner(k, a));
+            let n = [0, 1, 2].map(|a| axis(a, (k >> a & 1) as f32 * 2.0 - 1.0)).iter().sum::<Vec3>().normalize();
+            let at = p.map(|p| self.put(p, n, m, w, 0.36, thick));
+            let turned = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0;
+            self.b.idx.extend(if turned { [at[0], at[2], at[1]] } else { at });
         }
     }
     /// Ramo: un tubo che segue `path`, col raggio di ogni punto. `ridge` = quanto è solcata la corteccia.
@@ -579,7 +592,7 @@ fn entry(w: &mut Work, face: Transform, r: Rect, d: &mut Dice) {
 }
 
 /// Un coppo: mezza canna di terracotta, più stretta in basso, col suo spessore in testa. `t` ha y verso il colmo e z in fuori.
-fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], under: bool) {
+pub(super) fn tile(w: &mut Work, t: Transform, l: f32, r: f32, m: [u8; 3], k: [f32; 2], under: bool) {
     let n = [5, 4, 3, 3, 2, 2][w.less];
     let s = if under { -1.0 } else { 1.0 };
     let at = |i: usize, y: f32, r: f32| {

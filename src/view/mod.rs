@@ -140,6 +140,8 @@ struct Shown {
     salt: bool,
     /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
     lair: bool,
+    /// Ci si può guardare dentro: vedi `dress::open`.
+    open: bool,
     /// È un nemico in piedi.
     foe: bool,
 }
@@ -188,9 +190,9 @@ pub fn lit() -> RenderLayers {
 
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
 /// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano. Il sesto è
-/// per il paesaggio lontano: tinte piatte.
+/// per il paesaggio lontano: tinte piatte. Il settimo è la pelle a due lati di ciò che è rotto (`skin::both_sides`).
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>, pub Handle<Skin>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>, pub Handle<Skin>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -402,6 +404,7 @@ impl Plugin for ViewPlugin {
                 (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
+                skin::follow,
                 (rite::update, nest::floor, (meadow::grow, wake::update).chain(), gloom::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, miracle::update, miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave).chain(),
@@ -442,7 +445,7 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin));
+    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)));
     let cam = cmd
         .spawn((
             Cam,
@@ -856,12 +859,13 @@ fn sync(
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
             salt: false,
             lair: b.grid.lair,
+            open: false,
             foe: false,
         });
         s.foe = n < foes;
         if s.salt != b.salt {
             s.salt = b.salt;
-            let skin = if b.salt { &mats.2 } else if s.lair { &mats.4 } else { &mats.0 };
+            let skin = if b.salt { &mats.2 } else if s.open { &mats.6 } else if s.lair { &mats.4 } else { &mats.0 };
             for (_, p) in s.parts.iter().filter(|p| !p.0.1) {
                 cmd.entity(p.e).insert(MeshMaterial3d(skin.clone()));
             }
@@ -913,6 +917,13 @@ fn sync(
         };
         // può essere già sparito, se il mondo ha fatto un passo prima di essere mostrato
         let Some(s) = view.shown.get_mut(&f.id) else { continue };
+        // appena si rompe, ogni suo pezzo passa alla pelle a due lati
+        if !s.open && by.get(&f.id).is_some_and(|b| dress::open(&b.grid)) {
+            s.open = true;
+            if !s.salt {
+                s.parts.iter().filter(|p| !p.0.1).for_each(|(_, p)| _ = cmd.entity(p.e).insert(MeshMaterial3d(mats.6.clone())));
+            }
+        }
         let (small, home) = (thin::small(view.shapes[&f.id].size()), view.shapes[&f.id].home());
         match (coat, s.parts.get_mut(&key)) {
             (Some(m), Some(p)) => {
@@ -936,7 +947,7 @@ fn sync(
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
                 } else {
-                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else if s.lair { mats.4.clone() } else { mats.0.clone() }));
+                    cmd.entity(e).insert(MeshMaterial3d(if s.salt { mats.2.clone() } else if s.open { mats.6.clone() } else if s.lair { mats.4.clone() } else { mats.0.clone() }));
                 }
                 // la distanza si guarda al prossimo fotogramma
                 s.judged.0 = Vec3::NAN;

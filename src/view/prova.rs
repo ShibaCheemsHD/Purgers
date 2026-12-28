@@ -608,6 +608,11 @@ pub fn plugin(app: &mut App) {
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + vec3(3.0, 0.0, 0.0), HERO + vec3(3.0, 0.0, 0.0));
                         return;
                     }
+                    // davanti a una struttura non deve starci nessuno
+                    if !WORKS.is_empty() {
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + Vec3::X * 40.0, HERO + Vec3::X * 40.0);
+                        return;
+                    }
                     v.sim.spawn_flayed(FOE, std::f32::consts::PI + 0.55, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-13.0, 0.0, 9.0), 2.2, Mode::Dummy);
                     v.sim.spawn_flayed(FOE + vec3(-17.0, 0.0, 5.0), 2.5, Mode::Dummy);
@@ -1215,7 +1220,14 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
     }
     let works = a_opera();
     if !works.is_empty() {
-        for (at, g) in works {
+        for (at, mut g) in works {
+            if std::env::args().any(|a| a == "--rotti") {
+                // un colpo sul fianco davanti, uno in cima all'altro capo
+                let (lo, d) = (g.origin, g.dims.as_vec3() * g.size);
+                for (p, r) in [(vec3(0.68, 0.45, 0.92), 0.16), (vec3(0.18, 0.88, 0.70), 0.13)] {
+                    (0..10).for_each(|_| _ = g.carve(lo + d * p, (r * d.length()).clamp(0.3, 1.0), 40.0));
+                }
+            }
             put(super::dress::wear(&g, super::dress::suited(&g).unwrap(), None).remove(0).1.unwrap(), at, 0.0, false);
         }
         return;

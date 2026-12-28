@@ -6,12 +6,14 @@
 use super::Body;
 use super::matter::{self, Break};
 use super::model::groove;
+use super::outpost::shelf;
 use super::soil::lump;
 use super::voxel::{DIRS, Grid, hash3, mat};
-use bevy::math::{IVec3, Vec3, vec2, vec3};
+use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::{ColliderHandle, Pose};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::Mutex;
 
 pub const VOX: f32 = 0.08;
 /// Secondi di scricchiolio prima che una sezione sovraccarica ceda.
@@ -435,20 +437,43 @@ fn within(p: Vec3, lo: Vec3, hi: Vec3) -> bool {
     p.cmpgt(lo).all() && p.cmplt(hi).all()
 }
 
-/// Muro di mattoni in rovina lungo x. `holes` = (x0, x1, y0, y1).
-pub fn brick_wall(len: f32, height: f32, holes: &[(f32, f32, f32, f32)], seed: u32) -> Grid {
-    Grid::build(Vec3::ZERO, vec3(len, height, 0.40), VOX, |p, c| {
-        // cima rotta
-        let ragged = height
+/// Le misure di un muro in rovina: le stesse per i cubetti e per la veste.
+#[derive(Clone, PartialEq)]
+pub struct Wall {
+    pub long: f32,
+    pub height: f32,
+    /// Porte e finestre: (x0, x1, y0, y1).
+    pub holes: Vec<(f32, f32, f32, f32)>,
+    pub seed: u32,
+}
+impl Wall {
+    /// In `p` (lungo il muro, in alto) non c'è niente: un vano, o la cima rotta.
+    pub fn gone(&self, p: Vec2) -> bool {
+        let ragged = self.height
             - 0.15
-            - 0.75 * (hash3(IVec3::new(c.x / 6, 0, 0), seed)).powi(2)
-            - 0.9 * ((p.x / len - 0.9).max(0.0) * 10.0);
-        if p.y > ragged || holes.iter().any(|(x0, x1, y0, y1)| p.x > *x0 && p.x < *x1 && p.y > *y0 && p.y < *y1) {
-            return mat::AIR;
-        }
-        brick(c, seed)
+            - 0.75 * hash3(IVec3::new((p.x / VOX) as i32 / 6, 0, 0), self.seed).powi(2)
+            - 0.9 * ((p.x / self.long - 0.9).max(0.0) * 10.0);
+        p.y > ragged || self.holes.iter().any(|(x0, x1, y0, y1)| p.x > *x0 && p.x < *x1 && p.y > *y0 && p.y < *y1)
+    }
+}
+static WALLS: Mutex<Vec<Wall>> = Mutex::new(vec![]);
+/// Il muro numero `k` tra quelli fatti finora.
+pub fn wall(k: u32) -> Wall {
+    WALLS.lock().unwrap_or_else(|e| e.into_inner())[k as usize].clone()
+}
+/// Muro di mattoni in rovina lungo x. `holes` = (x0, x1, y0, y1).
+pub fn brick_wall(long: f32, height: f32, holes: &[(f32, f32, f32, f32)], seed: u32) -> Grid {
+    let it = Wall { long, height, holes: holes.to_vec(), seed };
+    let k = {
+        let mut all = WALLS.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().position(|w| *w == it).unwrap_or_else(|| {
+            all.push(it.clone());
+            all.len() - 1
+        })
+    };
+    shelf("muro", k as u32, || {
+        Grid::build(Vec3::ZERO, vec3(long, height, 0.40), VOX, |p, c| if it.gone(vec2(p.x, p.y)) { mat::AIR } else { brick(c, seed) }).relief(finish)
     })
-    .relief(finish)
 }
 fn brick(c: IVec3, seed: u32) -> u8 {
     let row = c.y / 5;
@@ -492,216 +517,230 @@ pub fn sample(m: u8) -> (f32, Grid) {
 
 /// Tettoia di legno: quattro pali, travi, assi. Brucia.
 pub fn shed() -> Grid {
-    let d = vec3(3.2, 2.56, 2.4);
-    Grid::build(Vec3::ZERO, d, VOX, |p, c| {
-        let side = |v: f32, max: f32| v < 0.16 || v > max - 0.16;
-        if p.y > 2.48 {
-            return if c.z % 4 == 3 && hash3(IVec3::new(c.x / 5, 0, c.z / 4), 2) < 0.6 {
-                mat::AIR
-            } else {
-                mat::WOOD_X
-            };
-        }
-        if p.y > 2.32 {
-            return if side(p.z, d.z) {
-                mat::WOOD_X
-            } else if side(p.x, d.x) || (p.x - d.x * 0.5).abs() < 0.08 {
-                mat::WOOD_Z
-            } else {
-                mat::AIR
-            };
-        }
-        if side(p.x, d.x) && side(p.z, d.z) {
-            return mat::WOOD;
-        }
-        // parete di fondo ad assi verticali, mezza rotta
-        let plank = hash3(IVec3::new(c.x / 3, 0, 0), 6);
-        if p.z < 0.08 && c.x % 3 != 2 && p.y < 2.3 * (0.35 + plank) { mat::WOOD } else { mat::AIR }
-    })
-    .relief(|p, m| {
-        let skin = finish(p, m);
-        let post = |v: f32, max: f32| v < 0.2 || v > max - 0.2;
-        if m == mat::WOOD && post(p.x, 3.2) && post(p.z, 2.4) {
-            return strap(strap(skin, p, p.y - 0.22), p, p.y - 2.12);
-        }
-        skin
+    shelf("tettoia", 0, || {
+        let d = vec3(3.2, 2.56, 2.4);
+        Grid::build(Vec3::ZERO, d, VOX, |p, c| {
+            let side = |v: f32, max: f32| v < 0.16 || v > max - 0.16;
+            if p.y > 2.48 {
+                return if c.z % 4 == 3 && hash3(IVec3::new(c.x / 5, 0, c.z / 4), 2) < 0.6 {
+                    mat::AIR
+                } else {
+                    mat::WOOD_X
+                };
+            }
+            if p.y > 2.32 {
+                return if side(p.z, d.z) {
+                    mat::WOOD_X
+                } else if side(p.x, d.x) || (p.x - d.x * 0.5).abs() < 0.08 {
+                    mat::WOOD_Z
+                } else {
+                    mat::AIR
+                };
+            }
+            if side(p.x, d.x) && side(p.z, d.z) {
+                return mat::WOOD;
+            }
+            // parete di fondo ad assi verticali, mezza rotta
+            let plank = hash3(IVec3::new(c.x / 3, 0, 0), 6);
+            if p.z < 0.08 && c.x % 3 != 2 && p.y < 2.3 * (0.35 + plank) { mat::WOOD } else { mat::AIR }
+        })
+        .relief(|p, m| {
+            let skin = finish(p, m);
+            let post = |v: f32, max: f32| v < 0.2 || v > max - 0.2;
+            if m == mat::WOOD && post(p.x, 3.2) && post(p.z, 2.4) {
+                return strap(strap(skin, p, p.y - 0.22), p, p.y - 2.12);
+            }
+            skin
+        })
     })
 }
 
 /// Portale di cemento armato: quattro pilastri e una soletta con i ferri dentro.
 pub fn portal() -> Grid {
-    let d = vec3(4.0, 2.72, 1.92);
-    Grid::build(Vec3::ZERO, d, VOX, |p, c| {
-        if p.y > 2.4 {
-            return if c.y == 31 && (c.x % 4 == 1 || c.z % 4 == 1) { mat::IRON } else { mat::CONCRETE };
-        }
-        // posizione dentro il pilastro, 32 cm di lato
-        let near = |v: f32, max: f32| if v < 0.56 { v - 0.24 } else { v - (max - 0.56) };
-        let (x, z) = ((near(p.x, d.x) / VOX).floor() as i32, (near(p.z, d.z) / VOX).floor() as i32);
-        if !(0..4).contains(&x) || !(0..4).contains(&z) {
-            mat::AIR
-        } else if (x == 1 || x == 2) && (z == 1 || z == 2) && (x + z) % 2 == 1 {
-            mat::IRON
-        } else {
-            mat::CONCRETE
-        }
-    })
-    .relief(|p, m| {
-        let (inset, look) = finish(p, m);
-        // zoccolo e capitello che sporgono, scanalature lungo i pilastri, un gocciolatoio sotto la soletta
-        if p.y < 0.24 || (2.20..2.40).contains(&p.y) {
-            return (-0.030, look);
-        }
-        if p.y < 2.2 {
-            let along = |v: f32, max: f32| if v < max * 0.5 { v - 0.40 } else { v - (max - 0.40) };
-            let (x, z) = (along(p.x, 4.0), along(p.z, 1.92));
-            let flute =
-                if (0.40..2.05).contains(&p.y) { 0.030 * (1.0 - x.abs().min(z.abs()) / 0.05).max(0.0) } else { 0.0 };
-            return (inset.max(flute), look);
-        }
-        (inset.max(groove(p.y - 2.52, 0.035, 0.030)), look)
+    shelf("portale", 0, || {
+        let d = vec3(4.0, 2.72, 1.92);
+        Grid::build(Vec3::ZERO, d, VOX, |p, c| {
+            if p.y > 2.4 {
+                return if c.y == 31 && (c.x % 4 == 1 || c.z % 4 == 1) { mat::IRON } else { mat::CONCRETE };
+            }
+            // posizione dentro il pilastro, 32 cm di lato
+            let near = |v: f32, max: f32| if v < 0.56 { v - 0.24 } else { v - (max - 0.56) };
+            let (x, z) = ((near(p.x, d.x) / VOX).floor() as i32, (near(p.z, d.z) / VOX).floor() as i32);
+            if !(0..4).contains(&x) || !(0..4).contains(&z) {
+                mat::AIR
+            } else if (x == 1 || x == 2) && (z == 1 || z == 2) && (x + z) % 2 == 1 {
+                mat::IRON
+            } else {
+                mat::CONCRETE
+            }
+        })
+        .relief(|p, m| {
+            let (inset, look) = finish(p, m);
+            // zoccolo e capitello che sporgono, scanalature lungo i pilastri, un gocciolatoio sotto la soletta
+            if p.y < 0.24 || (2.20..2.40).contains(&p.y) {
+                return (-0.030, look);
+            }
+            if p.y < 2.2 {
+                let along = |v: f32, max: f32| if v < max * 0.5 { v - 0.40 } else { v - (max - 0.40) };
+                let (x, z) = (along(p.x, 4.0), along(p.z, 1.92));
+                let flute =
+                    if (0.40..2.05).contains(&p.y) { 0.030 * (1.0 - x.abs().min(z.abs()) / 0.05).max(0.0) } else { 0.0 };
+                return (inset.max(flute), look);
+            }
+            (inset.max(groove(p.y - 2.52, 0.035, 0.030)), look)
+        })
     })
 }
 
 /// Serra: telaio di ferro e lastre di vetro.
 pub fn greenhouse() -> Grid {
-    let d = vec3(2.64, 2.24, 1.6);
-    Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
-        let face = c.x == 1 || c.x == 64 || c.z == 1 || c.z == 38 || c.y == 54;
-        // il telaio segue gli spigoli e i montanti, il vetro riempie; davanti c'è la porta
-        let shell = [c.x < 2 || c.x > 63, c.y > 53, c.z < 2 || c.z > 37];
-        let bar = [c.x % 32 < 2, c.y % 27 < 2, c.z % 19 < 2];
-        let frame = (0..3).any(|a| shell[a] && (0..3).any(|b| b != a && (bar[b] || shell[b])));
-        if frame {
-            mat::IRON
-        } else if face && !(c.z > 36 && p.x > 1.36 && p.y < 1.08) {
-            mat::GLASS
-        } else {
-            mat::AIR
-        }
+    shelf("serra", 0, || {
+        let d = vec3(2.64, 2.24, 1.6);
+        Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
+            let face = c.x == 1 || c.x == 64 || c.z == 1 || c.z == 38 || c.y == 54;
+            // il telaio segue gli spigoli e i montanti, il vetro riempie; davanti c'è la porta
+            let shell = [c.x < 2 || c.x > 63, c.y > 53, c.z < 2 || c.z > 37];
+            let bar = [c.x % 32 < 2, c.y % 27 < 2, c.z % 19 < 2];
+            let frame = (0..3).any(|a| shell[a] && (0..3).any(|b| b != a && (bar[b] || shell[b])));
+            if frame {
+                mat::IRON
+            } else if face && !(c.z > 36 && p.x > 1.36 && p.y < 1.08) {
+                mat::GLASS
+            } else {
+                mat::AIR
+            }
+        })
+        .relief(finish)
     })
 }
 
 /// Cassone di assi pieno di sabbia: rotte le assi, la sabbia esce.
 pub fn sandbox() -> Grid {
-    let (a, b) = (vec3(1.28, -1.0, 1.28), vec3(3.36, 1.28, 2.72));
-    let g = Grid::build(Vec3::ZERO, vec3(4.64, 1.36, 4.0), VOX, |p, _| {
-        if !within(p, a, b) {
-            return mat::AIR;
-        }
-        let q = (p - a).min(b - p);
-        if q.x < 0.16 && q.z < 0.16 {
-            mat::WOOD
-        } else if q.z < 0.08 {
-            mat::WOOD_X
-        } else if q.x < 0.08 {
-            mat::WOOD_Z
-        } else if p.y < 1.14 {
-            mat::EARTH
-        } else {
-            mat::AIR
-        }
-    });
-    let mut g = g.relief(move |p, m| {
-        let q = (p - a).min(b - p);
-        let skin = finish(p, m);
-        if m == mat::EARTH {
-            (0.0, 0)
-        } else if q.x < 0.2 && q.z < 0.2 {
-            strap(strap(skin, p, p.y - 0.20), p, p.y - 1.06)
-        } else {
-            // un corso di assi ogni 32 cm
-            (skin.0 + groove((p.y + 0.16).rem_euclid(0.32) - 0.16, 0.035, 0.026), skin.1)
-        }
-    });
-    g.loosen(Vec3::ZERO, 99.0);
-    g
+    shelf("cassone", 0, || {
+        let (a, b) = (vec3(1.28, -1.0, 1.28), vec3(3.36, 1.28, 2.72));
+        let g = Grid::build(Vec3::ZERO, vec3(4.64, 1.36, 4.0), VOX, |p, _| {
+            if !within(p, a, b) {
+                return mat::AIR;
+            }
+            let q = (p - a).min(b - p);
+            if q.x < 0.16 && q.z < 0.16 {
+                mat::WOOD
+            } else if q.z < 0.08 {
+                mat::WOOD_X
+            } else if q.x < 0.08 {
+                mat::WOOD_Z
+            } else if p.y < 1.14 {
+                mat::EARTH
+            } else {
+                mat::AIR
+            }
+        });
+        let mut g = g.relief(move |p, m| {
+            let q = (p - a).min(b - p);
+            let skin = finish(p, m);
+            if m == mat::EARTH {
+                (0.0, 0)
+            } else if q.x < 0.2 && q.z < 0.2 {
+                strap(strap(skin, p, p.y - 0.20), p, p.y - 1.06)
+            } else {
+                // un corso di assi ogni 32 cm
+                (skin.0 + groove((p.y + 0.16).rem_euclid(0.32) - 0.16, 0.035, 0.026), skin.1)
+            }
+        });
+        g.loosen(Vec3::ZERO, 99.0);
+        g
+    })
 }
 
 /// Serbatoio di ferro pieno di sabbia su quattro gambe di legno.
 pub fn tower() -> Grid {
-    let e = 1.28;
-    let g = Grid::build(Vec3::ZERO, vec3(1.44 + 2.0 * e, 3.84, 1.44 + 2.0 * e), VOX, |p, c| {
-        let p = p - vec3(e, 0.0, e);
-        if p.x < 0.0 || p.x > 1.44 || p.z < 0.0 || p.z > 1.44 {
-            return mat::AIR;
-        }
-        let q = vec3(p.x.min(1.44 - p.x), 0.0, p.z.min(1.44 - p.z));
-        if p.y > 2.4 {
-            let wall = q.x < 0.08 || q.z < 0.08 || c.y == 30 || c.y == 47;
-            return if wall {
-                mat::IRON
-            } else if p.y < 3.5 {
-                mat::EARTH
-            } else {
-                mat::AIR
-            };
-        }
-        if q.x < 0.24 && q.z < 0.24 {
-            return mat::WOOD;
-        }
-        // traverse
-        if (14..16).contains(&c.y) || c.y > 27 {
-            if q.z < 0.08 {
-                return mat::WOOD_X;
+    shelf("serbatoio", 0, || {
+        let e = 1.28;
+        let g = Grid::build(Vec3::ZERO, vec3(1.44 + 2.0 * e, 3.84, 1.44 + 2.0 * e), VOX, |p, c| {
+            let p = p - vec3(e, 0.0, e);
+            if p.x < 0.0 || p.x > 1.44 || p.z < 0.0 || p.z > 1.44 {
+                return mat::AIR;
             }
-            if q.x < 0.08 {
-                return mat::WOOD_Z;
+            let q = vec3(p.x.min(1.44 - p.x), 0.0, p.z.min(1.44 - p.z));
+            if p.y > 2.4 {
+                let wall = q.x < 0.08 || q.z < 0.08 || c.y == 30 || c.y == 47;
+                return if wall {
+                    mat::IRON
+                } else if p.y < 3.5 {
+                    mat::EARTH
+                } else {
+                    mat::AIR
+                };
             }
-        }
-        mat::AIR
-    });
-    let mut g = g.relief(move |p, m| {
-        let p = p - vec3(e, 0.0, e);
-        let q = vec3(p.x.min(1.44 - p.x), 0.0, p.z.min(1.44 - p.z));
-        match m {
-            mat::EARTH => (0.0, 0),
-            mat::IRON => {
-                // tre cerchi rivettati e una fascia dipinta
-                let hoop = [2.50, 3.10, 3.74].iter().map(|y| (p.y - y).abs()).fold(9.0, f32::min);
-                let rivet = (p.x + p.z).rem_euclid(0.16) - 0.08;
-                if hoop < 0.055 {
-                    return (if rivet.hypot(hoop) < 0.030 { -0.036 } else { -0.018 }, mat::STEEL);
+            if q.x < 0.24 && q.z < 0.24 {
+                return mat::WOOD;
+            }
+            // traverse
+            if (14..16).contains(&c.y) || c.y > 27 {
+                if q.z < 0.08 {
+                    return mat::WOOD_X;
                 }
-                let seam = groove(p.x.rem_euclid(0.48) - 0.24, 0.03, 0.014).max(groove(
-                    p.z.rem_euclid(0.48) - 0.24,
-                    0.03,
-                    0.014,
-                ));
-                (seam, if (3.30..3.52).contains(&p.y) { mat::STRIPE } else { 0 })
+                if q.x < 0.08 {
+                    return mat::WOOD_Z;
+                }
             }
-            _ if q.x < 0.28 && q.z < 0.28 => strap(strap(finish(p, m), p, p.y - 0.22), p, p.y - 1.40),
-            _ => finish(p, m),
-        }
-    });
-    g.loosen(Vec3::ZERO, 99.0);
-    g
+            mat::AIR
+        });
+        let mut g = g.relief(move |p, m| {
+            let p = p - vec3(e, 0.0, e);
+            let q = vec3(p.x.min(1.44 - p.x), 0.0, p.z.min(1.44 - p.z));
+            match m {
+                mat::EARTH => (0.0, 0),
+                mat::IRON => {
+                    // tre cerchi rivettati e una fascia dipinta
+                    let hoop = [2.50, 3.10, 3.74].iter().map(|y| (p.y - y).abs()).fold(9.0, f32::min);
+                    let rivet = (p.x + p.z).rem_euclid(0.16) - 0.08;
+                    if hoop < 0.055 {
+                        return (if rivet.hypot(hoop) < 0.030 { -0.036 } else { -0.018 }, mat::STEEL);
+                    }
+                    let seam = groove(p.x.rem_euclid(0.48) - 0.24, 0.03, 0.014).max(groove(
+                        p.z.rem_euclid(0.48) - 0.24,
+                        0.03,
+                        0.014,
+                    ));
+                    (seam, if (3.30..3.52).contains(&p.y) { mat::STRIPE } else { 0 })
+                }
+                _ if q.x < 0.28 && q.z < 0.28 => strap(strap(finish(p, m), p, p.y - 0.22), p, p.y - 1.40),
+                _ => finish(p, m),
+            }
+        });
+        g.loosen(Vec3::ZERO, 99.0);
+        g
+    })
 }
 
 /// Cassa di lamiera vuota.
 pub fn container() -> Grid {
-    let d = vec3(2.08, 1.52, 1.28);
-    Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
-        let q = p.min(d - p);
-        // lamiera grecata sui lati lunghi e sul tetto
-        let wave = if c.x % 6 < 3 { 0.04 } else { 0.0 };
-        let top = if p.y > d.y * 0.5 { wave } else { 0.0 };
-        // in testa due ante rientrate, con le aste di chiusura e le maniglie
-        let door = p.x > d.x * 0.5;
-        let leaf = if door { 0.04 } else { 0.0 };
-        let seam = (p.z - d.z * 0.5).abs() < 0.03;
-        let bar = door && q.x < 0.04 && {
-            let z = (p.z - d.z * 0.5).abs();
-            (0.12..0.16).contains(&z) || (0.40..0.44).contains(&z) || (0.12..0.32).contains(&z) && c.y == 17
-        };
-        // i blocchi d'angolo per agganciarla
-        let lug = q.x < 0.16 && q.y < 0.12 && q.z < 0.16;
-        let skin = (q.y >= top && q.y < top + 0.04)
-            || (q.x >= leaf && q.x < leaf + 0.04 && !(door && seam && q.y > 0.12))
-            || (q.z > wave && q.z < wave + 0.04)
-            || bar
-            || lug;
-        let edge = (q.x < 0.08) as u8 + (q.y < 0.08) as u8 + (q.z < 0.08) as u8 >= 2;
-        if skin || edge { mat::IRON } else { mat::AIR }
+    shelf("cassa", 0, || {
+        let d = vec3(2.08, 1.52, 1.28);
+        Grid::build(Vec3::ZERO, d, 0.04, |p, c| {
+            let q = p.min(d - p);
+            // lamiera grecata sui lati lunghi e sul tetto
+            let wave = if c.x % 6 < 3 { 0.04 } else { 0.0 };
+            let top = if p.y > d.y * 0.5 { wave } else { 0.0 };
+            // in testa due ante rientrate, con le aste di chiusura e le maniglie
+            let door = p.x > d.x * 0.5;
+            let leaf = if door { 0.04 } else { 0.0 };
+            let seam = (p.z - d.z * 0.5).abs() < 0.03;
+            let bar = door && q.x < 0.04 && {
+                let z = (p.z - d.z * 0.5).abs();
+                (0.12..0.16).contains(&z) || (0.40..0.44).contains(&z) || (0.12..0.32).contains(&z) && c.y == 17
+            };
+            // i blocchi d'angolo per agganciarla
+            let lug = q.x < 0.16 && q.y < 0.12 && q.z < 0.16;
+            let skin = (q.y >= top && q.y < top + 0.04)
+                || (q.x >= leaf && q.x < leaf + 0.04 && !(door && seam && q.y > 0.12))
+                || (q.z > wave && q.z < wave + 0.04)
+                || bar
+                || lug;
+            let edge = (q.x < 0.08) as u8 + (q.y < 0.08) as u8 + (q.z < 0.08) as u8 >= 2;
+            if skin || edge { mat::IRON } else { mat::AIR }
+        })
+        .relief(finish)
     })
 }
