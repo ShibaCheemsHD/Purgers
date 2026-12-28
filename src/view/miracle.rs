@@ -396,9 +396,18 @@ impl Canvas<'_> {
                     self.circle(p, path[path.len() - 1], 1.25, 0.035);
                 }
                 Form::Wall { slabs } => {
-                    for (q, a) in slabs {
-                        let turn = Quat::from_rotation_y(PI * 0.5 - a);
-                        self.put(Shape::Cube, veil, *q + Vec3::Y * 1.1, turn, vec3(1.5, 2.3, 0.5));
+                    // il contorno del muro: ciò che c'è dietro si deve continuare a vedere
+                    for (k, (q, a)) in slabs.iter().enumerate() {
+                        let side = dir(*a).cross(Vec3::Y) * 0.75;
+                        let (l, r, up) = (*q - side, *q + side, Vec3::Y * 2.3);
+                        self.rod(p, self.on(l), self.on(r), 0.045);
+                        self.rod(p, l + up, r + up, 0.035);
+                        if k == 0 {
+                            self.rod(p, l, l + up, 0.035);
+                        }
+                        if k + 1 == slabs.len() {
+                            self.rod(p, r, r + up, 0.035);
+                        }
                     }
                 }
                 Form::Circle { at, r } => self.circle(p, *at, *r, 0.05),

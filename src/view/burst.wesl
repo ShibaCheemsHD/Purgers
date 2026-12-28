@@ -503,7 +503,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             if (a < 0.02) { discard; }
             let line = 1.0 - smoothstep(0.05, 0.13, e);
             let wet = smoothstep(0.10, 0.02, abs(uv.y - sway * (1.0 - uv.x * uv.x) - 0.10)) * smoothstep(0.45, 0.65, lump);
-            o = vec4<f32>((mix(c, ink, line * 0.8) + vec3<f32>(0.55, 0.30, 0.28) * wet) * a, a) * in.color.a;
+            o = vec4<f32>((mix(c, ink, line * 0.8) + vec3<f32>(0.24, 0.12, 0.11) * wet) * a, a) * in.color.a;
         }
         case 28: { // rovo: x dalla radice alla punta, l'età è quanto manca ancora
             let h = uv.x * 0.5 + 0.5;
@@ -535,7 +535,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let run = globals.time * 26.0;
             let n = fbm(vec2<f32>(x * 0.45 - run, uv.y * 1.3 + seed * 30.0));
             let fine = soft(vec2<f32>(x * 1.7 - run * 1.6, uv.y * 7.0));
-            let wide = mix(0.45, 1.0, root) * sqrt(tip) * (1.0 - age);
+            let wide = sqrt(root) * sqrt(tip) * (1.0 - age);
             let y = abs(uv.y);
             let body = wide * (0.50 + 0.22 * n + 0.10 * fine) - y;
             // due nastri che le si avvitano attorno
@@ -549,8 +549,8 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let t = clamp(body / max(wide * 0.45, 0.02), 0.0, 1.0);
             let line = 1.0 - smoothstep(0.03, 0.10, body);
             let halo = pow(max(1.0 - y, 0.0), 2.2) * wide;
-            var s = heat(0.30 + 0.75 * t, c);
-            s = mix(s, ink, line * 0.55);
+            var s = heat(0.22 + 0.80 * t * (0.72 + 0.45 * n), c);
+            s = mix(s, ink, line * 0.70);
             o = vec4<f32>(s * a, a) * in.color.a;
             glow = (c * halo * 0.40 + heat(0.9, c) * wrap * 0.9 * step(0.02, wide)) * in.color.a * (1.0 - a * 0.7);
             o.a = max(o.a, wrap * 0.5 * step(0.02, wide) * in.color.a);

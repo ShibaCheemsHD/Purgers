@@ -6,12 +6,12 @@ use crate::view::burst::{Lay, Mote};
 const SPARK: Vec4 = vec4(9.0, 4.2, 1.1, 1.0);
 const SOOT: Vec4 = vec4(0.050, 0.042, 0.040, 0.92);
 const DUST: Vec4 = vec4(0.36, 0.245, 0.125, 0.88);
-const ACID: Vec4 = vec4(0.40, 0.60, 0.05, 1.0);
+const ACID: Vec4 = vec4(0.33, 0.47, 0.03, 1.0);
 const HOLY: Vec4 = vec4(4.6, 2.9, 0.85, 1.0);
 const STORM: Vec4 = vec4(1.1, 2.3, 4.6, 1.0);
 const AIR: Vec4 = vec4(0.80, 0.80, 0.74, 0.62);
 const CROW: Vec4 = vec4(0.0055, 0.0060, 0.0100, 1.0);
-const BUG: Vec4 = vec4(0.26, 0.30, 0.05, 1.0);
+const BUG: Vec4 = vec4(0.23, 0.19, 0.035, 1.0);
 const GORE: Vec4 = vec4(0.40, 0.012, 0.018, 1.0);
 const BRIAR: Vec4 = vec4(0.085, 0.040, 0.046, 1.0);
 const VENOM: Vec4 = vec4(0.34, 0.13, 0.46, 0.62);
@@ -182,11 +182,12 @@ impl Canvas<'_> {
         // la terra lo vomita, poi si mette a correre
         let gush = u / 0.60;
         if gush < 1.0 {
-            for n in 0..11 {
-                let out = dir(n as f32 * 0.571) * r;
-                let high = Vec3::Y * (1.6 + 2.6 * h(n, 41)) * (gush.sqrt() * PI).sin().max(0.0);
-                let (a, b) = (path[0] + out * 0.2, path[0] + out * (0.7 + 1.0 * gush) + high);
-                self.strip(Kind::Flood, a, b, 0.62 * r, ACID * 1.2, 0.10 + 0.9 * gush * gush, h(n, 42));
+            let tall = (gush.sqrt() * PI).sin();
+            for (n, (high, wide)) in [(3.0, 1.9), (4.6, 1.25), (2.2, 2.3)].into_iter().enumerate() {
+                let off = self.spot(0.12);
+                let side = self.across(path[0]);
+                let at = path[0] + off + side * (n as f32 - 1.0) * 0.5;
+                self.splash(at, side * r * wide * (0.7 + 0.5 * gush), Vec3::Y * high * tall, 0.41 + 0.2 * n as f32);
             }
             for _ in 0..self.few(170.0 * (1.0 - gush)) {
                 let v = self.spot(5.0) + Vec3::Y * (4.0 + 6.0 * self.r());
@@ -206,12 +207,10 @@ impl Canvas<'_> {
                 let high = high * rise;
                 let wide = r * (2.0 - 0.12 * j as f32);
                 let q = self.soil.on(p - go * back);
-                let y = (Vec3::Y + go * 0.45) * high * 0.5;
-                let color = ACID * (0.70 + 0.10 * j as f32);
-                let heat = wide / (high * 0.5).max(0.1);
-                let seed = 0.13 + 0.17 * j as f32;
-                let at = q + y - Vec3::Y * 0.12;
-                self.cloud.cards.push(Card { kind: Kind::Surge, at, x: side * wide, y, color: color.with_w(1.0), age: 0.0, heat, seed });
+                // girata verso chi guarda: di fianco un'onda è lunga quanto la sua coda
+                let face = self.across(q);
+                let wide = wide * face.dot(side).abs() + r * 1.15 * face.dot(go).abs();
+                self.splash(q, face * wide, (Vec3::Y + go * 0.40) * high, 0.13 + 0.17 * j as f32);
             }
             for _ in 0..self.few(130.0 * rise) {
                 let q = p + side * r * (self.r() * 2.4 - 1.2) + Vec3::Y * (0.8 + 1.2 * self.r());
@@ -229,6 +228,18 @@ impl Canvas<'_> {
                 self.puff(q + Vec3::Y * 0.2, v, size, 1.5, vec4(0.30, 0.38, 0.08, 0.55));
             }
         }
+    }
+
+    /// Orizzontale, di traverso a chi guarda.
+    fn across(&self, at: Vec3) -> Vec3 {
+        (self.eye - at).cross(Vec3::Y).normalize_or(Vec3::X)
+    }
+    /// Un muro d'acido in piedi su `at`: `x` è mezza larghezza, `up` quanto si alza.
+    fn splash(&mut self, at: Vec3, x: Vec3, up: Vec3, seed: f32) {
+        let y = up * 0.5;
+        let heat = x.length() / y.length().max(0.1);
+        let at = at + y - Vec3::Y * 0.12;
+        self.cloud.cards.push(Card { kind: Kind::Surge, at, x, y, color: ACID, age: 0.0, heat, seed });
     }
 
     // ------------------------------------------------------------------ Raggio
@@ -261,7 +272,7 @@ impl Canvas<'_> {
             let to = a.lerp(b, run.min(1.0));
             let age = ease((live - 0.45) / 0.55);
             let beat = 1.0 + 0.10 * (self.now * 61.0).sin();
-            self.strip(Kind::Lance, a - d * 0.5, to, r * 1.55 * beat, HOLY, age, 0.31);
+            self.strip(Kind::Lance, a - d * 0.5, to, r * 1.55 * beat, vec4(1.75, 0.98, 0.22, 1.0), age, 0.31);
             let q = self.soil.on(a.lerp(to, 0.5));
             for k in 0..5 {
                 let g = self.soil.on(a.lerp(to, (k as f32 + 0.5) / 5.0));
@@ -504,7 +515,7 @@ impl Canvas<'_> {
         for n in 0..5 {
             let a = self.now * (2.0 + 0.6 * n as f32) + n as f32 * 1.26 + id as f32;
             let q = at + dir(a) * r * 0.55 + Vec3::Y * r * (0.25 + 0.75 * (self.now * 1.7 + n as f32 * 2.1).sin());
-            self.swarm(q, r * (0.75 + 0.15 * n as f32) * on, h(n + id as i32, 106), 0.0);
+            self.swarm(q, r * (0.95 + 0.18 * n as f32) * on, h(n + id as i32, 106), 0.0);
         }
     }
 
@@ -622,7 +633,8 @@ impl Canvas<'_> {
             let d = r * (1.0 - 0.75 * ease(k * 1.3)) * (0.7 + 0.4 * h(n, 131));
             let q = self.soil.on(at + dir(a) * d);
             let z = foot + dir(a + 0.9) * d * 0.45 + Vec3::Y * (1.4 + 4.2 * ease(k * 1.4) * (0.6 + 0.6 * h(n, 132)));
-            self.strip(Kind::Vein, q, z, 0.55, GORE * 1.3, ease((k - 0.6) / 0.4), h(n, 133));
+            let out = (1.0 - ease(k / 0.25)).max(ease((k - 0.6) / 0.4));
+            self.strip(Kind::Vein, q, z, 0.42, GORE, out, h(n, 133));
         }
     }
     fn bled(&mut self, at: Vec3, r: f32, id: u32) {
@@ -847,14 +859,6 @@ impl Canvas<'_> {
         let p = from.lerp(to, k);
         if self.just(s) {
             self.skirt(self.soil.on(from), 18, 9.0, 0.7, DUST);
-        }
-        for n in 0..4 {
-            // l'aria che si spacca: anelli bianchi lungo la strada
-            let l = (n as f32 + 0.6) / 4.0;
-            if self.just(s - dur * l) {
-                let m = Cloud::plain(Kind::Ring, from.lerp(to, l) + up, Vec3::ZERO, (0.7, 2.2 - 0.2 * n as f32), 0.30, vec4(0.62, 0.60, 0.54, 1.0));
-                self.cloud.add(Mote { lay: Lay::Flat(d), ..m });
-            }
         }
         let out = ease((s - dur) / 0.35);
         if out < 1.0 {

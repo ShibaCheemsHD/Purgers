@@ -469,7 +469,9 @@ pub struct Wire {
 impl Wire {
     /// Quanto di un Muro è ancora sotto terra mentre sale, da 1 a 0: solo per gli occhi, i colpi li ferma da subito.
     pub fn sunk(&self) -> f32 {
-        let t = (STAND - self.left) / 0.26;
+        // quello di Roccia dura di più: vedi `raise`
+        let all = STAND * if self.el == Element::Rock { 1.6 } else { 1.0 };
+        let t = (all - self.left) / 0.26;
         if matches!(self.what, Line::Wall(_)) && t < 1.0 { 1.0 - (t * 1.9).min(1.0) * (1.10 - 0.10 * t) } else { 0.0 }
     }
 }
@@ -646,36 +648,39 @@ pub(super) fn shatter(parts: Vec<Body>, vel: Vec3, rng: &mut Rng, out: &mut Out)
     }
 }
 
-/// Un pezzo di Muro: quattro monoliti accostati, con un piede sotto terra. Alta quanto basta a spararci sopra; di Roccia di più.
+/// Un pezzo di Muro: massi accavallati, con un piede sotto terra. Alta quanto basta a spararci sopra; di Roccia di più.
 fn slab(m: u8, tall: bool, k: usize) -> Grid {
     static ALL: OnceLock<[[Grid; 3]; 3]> = OnceLock::new();
     let all = ALL.get_or_init(|| {
-        [(mat::CONCRETE, 1.42f32, 0.20f32), (mat::CONCRETE, 2.35, 0.30), (mat::SALT, 1.42, 0.22)].map(
+        [(mat::ROCK, 1.42f32, 0.20f32), (mat::ROCK, 2.35, 0.30), (mat::SALT, 1.42, 0.22)].map(
             |(m, high, deep)| {
                 [0, 1, 2].map(|k| {
                     let h = |i: i32, s: u32| hash3(IVec3::new(i, k, m as i32), s);
                     Grid::sculpt(vec3(-0.85, -0.6, -0.55), vec3(0.85, high + 0.35, 0.55), 0.08, |p| {
-                        // monoliti spinti su dal profondo: larghi al piede, sfaccettati, uno più alto e uno più basso
+                        // massi spinti su dal profondo: tre grandi accavallati, due più bassi davanti e dietro
                         let rock = |i: i32| {
-                            let mid = -0.60 + 0.40 * i as f32;
-                            let top = high * (0.78 + 0.36 * h(i, 1));
+                            let low = i > 2;
+                            let mid = if low { 0.75 * h(i, 1) - 0.40 + 0.3 * (i - 3) as f32 } else { -0.52 + 0.52 * i as f32 };
+                            let top = high * if low { 0.28 + 0.22 * h(i, 2) } else { 0.74 + 0.40 * h(i, 2) };
                             let up = (p.y / top).clamp(0.0, 1.0);
-                            let q = vec3(
-                                p.x - mid - (h(i, 2) - 0.5) * 0.22 * up,
-                                p.y,
-                                p.z - (h(i, 3) - 0.5) * 0.12 - (h(i, 4) - 0.5) * 0.18 * up,
-                            );
-                            let (w, t) = (0.30 - 0.09 * up, (deep + 0.10 * h(i, 5)) * (1.25 - 0.55 * up));
+                            let off = if low { (deep + 0.05) * if i == 3 { 1.0 } else { -1.0 } } else { (h(i, 3) - 0.5) * 0.14 };
+                            let q = vec3(p.x - mid - (h(i, 4) - 0.5) * 0.26 * up, p.y, p.z - off - (h(i, 5) - 0.5) * 0.16 * up);
+                            // strati di roccia, uno sporge e uno rientra
+                            let bed = ((p.y + q.x * (h(i, 6) - 0.5) * 0.9) / 0.30).floor() as i32;
+                            let step = 0.055 * (h(i * 9 + bed, 7) - 0.5);
+                            let w = if low { 0.27 } else { 0.36 } - 0.13 * up + step;
+                            let t = (deep + 0.06) * if low { 0.75 } else { 1.20 } - 0.10 * up + step;
                             let mut d = (q.x.abs() - w).max(q.z.abs() - t);
-                            // spigoli tagliati a scalpello, ognuno a modo suo
-                            for n in 0..4 {
-                                let (sx, sz) = ([1.0, 1.0, -1.0, -1.0][n], [1.0, -1.0, 1.0, -1.0][n]);
-                                let c = 0.10 * h(i, 6 + n as u32) + 0.05 * h((p.y * 2.6 + n as f32).floor() as i32, 11);
-                                d = d.max((q.x * sx / w + q.z * sz / t - 2.0) * 0.5 * w + c);
+                            // spigoli spaccati, ognuno a modo suo
+                            for (n, (sx, sz)) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)].into_iter().enumerate() {
+                                let c = 0.07 + 0.17 * h(i, 8 + n as u32);
+                                d = d.max((q.x * sx + q.z * sz - w - t) * 0.72 + c);
                             }
-                            d.max(q.y - top + q.x * (h(i, 12) - 0.5) * 2.2 + q.z * (h(i, 13) - 0.5) * 1.6)
+                            let lean = (h(i, 12) - 0.5) * 2.6;
+                            let split = (h(i, 13) - 0.5) * 2.2;
+                            d.max((q.y - top + q.x * lean + q.z * split) * 0.7).max((q.y - top * 1.03 - q.x * lean * 0.8) * 0.7)
                         };
-                        let d = (0..4).map(rock).fold(9.0, f32::min).max(-p.y - 0.5);
+                        let d = (0..5).map(rock).fold(9.0, f32::min).max(-p.y - 0.5);
                         (if d < 0.0 { m } else { 0 }, d)
                     })
                     .stamp()
