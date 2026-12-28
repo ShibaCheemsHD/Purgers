@@ -5230,13 +5230,20 @@ fn vedi_suolo() {
         println!("{:?}: {:.2} s", zone.biome, t.elapsed().as_secs_f32());
         let n = erode::CAUSES;
         let (mut shade, mut why) = (vec![], vec![]);
+        let play: Vec<Vec3> = (0..n * n / 16).map(|i| vec3((i % (n / 4) * 4) as f32 - soil::HALF, 0.0, (i / (n / 4) * 4) as f32 - soil::HALF)).filter(|p| gloom::depth(bevy::math::vec2(p.x, p.z)) < 0.0).collect();
+        let mut tall: Vec<f32> = play.iter().map(|p| s.at(*p)).collect();
+        tall.sort_by(f32::total_cmp);
+        let part = |k: f32| tall[(k * (tall.len() - 1) as f32) as usize];
+        let hill = play.iter().map(|p| { let near = (0..16).map(|k| s.at(*p + bevy::math::Quat::from_rotation_y(k as f32 * 0.3927) * Vec3::X * if k % 2 == 0 { 60.0 } else { 30.0 })); let (a, b) = near.fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h))); b - a });
+        let pend = play.iter().map(|p| s.slope(*p).length()).sum::<f32>() / play.len() as f32;
+        println!("quote: min {:.1} 10% {:.1} media {:.1} 90% {:.1} max {:.1}; dislivello entro 60 m: {:.1}; pendenza media {pend:.2}", tall[0], part(0.1), part(0.5), part(0.9), part(1.0), hill.sum::<f32>() / play.len() as f32);
         let mut steep = 0;
         for i in 0..n * n {
             let p = vec3((i % n) as f32 + 0.5 - soil::HALF, 0.0, (i / n) as f32 + 0.5 - soil::HALF);
             let g = s.slope(p);
             steep += (g.length() > soil::STEEP) as usize;
             let l = 0.62 - 0.45 * (g.x + g.z);
-            let h = 0.75 + 0.02 * s.at(p);
+            let h = 0.62 + 0.013 * s.at(p);
             let grown = crop[(i % n) * 2 + (i / n) * 2 * soil::PATCHES] & 15 != 0;
             let tint = match s.skin(p) {
                 m if m == voxel::mat::WATER => [0.3, 0.5, 1.0],
