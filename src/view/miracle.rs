@@ -198,6 +198,8 @@ struct Canvas<'a> {
     list: Vec<(Shape, Paint, Transform)>,
     cloud: &'a mut Cloud,
     lamps: Vec<Lamp>,
+    /// Gli scossoni: dove e quanto forti.
+    jolts: Vec<(Vec3, f32)>,
     now: f32,
     /// Secondi dal fotogramma prima, col gioco fermo zero.
     dt: f32,
@@ -501,7 +503,7 @@ impl Canvas<'_> {
             (Form::Swap { from, to, .. }, Element::Bolt) => return self.rift(*from, *to, u, a.hit),
             (Form::Rush { from, to, dur, .. }, Element::Wind) => return self.charge(*from, *to, *dur, s),
             (Form::Dive { to, r, .. }, _) => return self.meteor(from - Vec3::Y * 0.9, *to, *r, u, a.hit),
-            (Form::Wall { slabs }, _) => return self.upheave(slabs, u),
+            (Form::Wall { slabs }, _) => return self.upheave(slabs, u, a.hit),
             (Form::Circle { .. }, _) => return,
             _ => {}
         }
@@ -727,7 +729,7 @@ impl Canvas<'_> {
             Line::Wire => {}
             Line::Wake if e == Element::Wind => return self.draught(a, b, left),
             Line::Wake => return self.wake(a, b, e, left, seed),
-            Line::Wall(_) if e == Element::Rock => return,
+            Line::Wall(_) if e == Element::Rock => return self.cooling(a, b, crate::sim::miracle::STAND * 1.6 - left),
             Line::Wall(_) => return self.rampart(a, b, e, seed),
         }
         if e == Element::Bolt {
@@ -940,7 +942,7 @@ pub enum Trace {
 pub fn update(
     mut cmd: Commands,
     view: Res<View>,
-    look: Res<Look>,
+    mut look: ResMut<Look>,
     kit: Res<Kit>,
     mut cloud: ResMut<Cloud>,
     mut pool: Local<HashMap<(Shape, Paint), Vec<Entity>>>,
@@ -974,7 +976,7 @@ pub fn update(
     }
     brief.retain(|b| now - b.0 < 0.45);
     let cloud = &mut *cloud;
-    let mut c = Canvas { list: vec![], cloud, lamps: vec![], now, dt, eye: look.eye(), soil: &sim.soil };
+    let mut c = Canvas { list: vec![], cloud, lamps: vec![], jolts: vec![], now, dt, eye: look.eye(), soil: &sim.soil };
 
     // dove cadrà la Stella: uccide anche chi l'ha chiamata, quindi il cerchio si vede sopra il grano
     for s in sim.stars.iter().filter(|s| s.dread() > 0.0) {
@@ -1067,7 +1069,8 @@ pub fn update(
             Trace::Leap(a, b, what) => c.leaps(*what, *a, *b, k, (born * 60.0) as i32),
         }
     }
-    let Canvas { list, lamps, .. } = c;
+    let Canvas { list, lamps, jolts, .. } = c;
+    jolts.into_iter().for_each(|(at, power)| look.shake_at(at, power));
     lamps.into_iter().for_each(|(at, color, power, max)| flash(&mut cmd, at, color, power, max));
 
     used.iter().for_each(|e| {
