@@ -3,7 +3,7 @@
 //! (`Grid::weighing`).
 use super::flayed::strands;
 use super::model::{add, blend, both, cap, ell, horn};
-use super::skinned::{Muscle, Shape, bundle, h, muscle, rough, spike, upper, worn};
+use super::skinned::{Muscle, Shape, bundle_cut, h, muscle, rough, spike, upper, worn};
 use super::voxel::mat;
 use bevy::math::{Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
@@ -15,6 +15,10 @@ fn scaled(p: Vec3, s: f32, f: impl Fn(Vec3) -> Shape) -> Shape {
 }
 /// Muscoli in metri veri, coi solchi larghi `s` volte quelli dello scorticato.
 fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
+    flesh_cut(p, s, list, 1.0)
+}
+/// Come `flesh`, coi solchi più profondi `cut` volte.
+fn flesh_cut(p: Vec3, s: f32, list: &[Muscle], cut: f32) -> Shape {
     let near = list.iter().any(|m| {
         let t = ((p - m.a).dot(m.b - m.a) / (m.b - m.a).length_squared()).clamp(0.0, 1.0);
         p.distance(m.a.lerp(m.b, t)) < m.r * 1.6 + 0.10 * s
@@ -27,7 +31,7 @@ fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
     for (to, m) in small.iter_mut().zip(list) {
         *to = Muscle { a: m.a * k, b: m.b * k, r: m.r * k, ..*m };
     }
-    scaled(p, s, |p| bundle(p, &small[..list.len()]))
+    scaled(p, s, |p| bundle_cut(p, &small[..list.len()], cut))
 }
 /// Mette `n` sopra `o`: la materia è di chi sta più fuori.
 pub(super) fn over(o: Shape, n: Shape) -> Shape {
@@ -58,7 +62,7 @@ pub fn flea(p: Vec3) -> Shape {
         list[k * 2] = muscle(top, side, vec3(0.7, 0.7, 0.0), 0.034, 1.55, 3.0);
         list[k * 2 + 1] = muscle(side + Vec3::Y * 0.030, low, vec3(1.0, -0.3, 0.0), 0.027, 1.5, 3.0);
     }
-    o = over(o, flesh(q, 0.45, &list));
+    o = over(o, flesh_cut(q, 0.45, &list, CUT));
     // spalla, anca e collo
     let more = [
         muscle(vec3(0.020, 0.110, 0.13), vec3(0.092, -0.010, 0.075), Vec3::X, 0.046, 1.2, 4.0),
@@ -68,7 +72,7 @@ pub fn flea(p: Vec3) -> Shape {
         muscle(vec3(0.040, -0.020, -0.05), vec3(0.030, -0.045, -0.200), Vec3::NEG_Y, 0.028, 1.3, 3.0),
         muscle(vec3(0.045, -0.055, 0.12), vec3(0.030, -0.040, -0.07), Vec3::NEG_Y, 0.036, 1.4, 4.0),
     ];
-    o = over(o, flesh(q, 0.45, &more));
+    o = over(o, flesh_cut(q, 0.45, &more, CUT));
     // sella di tendine sotto la pancia: è lì che le zampe si stringono quando si pianta
     let seat = ell(p, vec3(0.0, -0.075, 0.045), vec3(0.060, 0.034, 0.075)) - 0.003 * strands(p.x * 60.0, p.z * 4.0, 1.0);
     o = add(o, mat::SINEW, seat);
@@ -116,7 +120,7 @@ pub fn flea_thigh(p: Vec3, l: f32) -> Shape {
         muscle(vec3(0.004, 0.0, 0.0), vec3(0.016, -l * 0.62, 0.0), n, 0.050, 1.0, 5.0),
         muscle(vec3(-0.012, -0.01, 0.0), vec3(-0.004, -l * 0.70, 0.0), -n, 0.044, 1.0, 5.0),
     ];
-    over(o, flesh(p, 0.45, &more))
+    over(o, flesh_cut(p, 0.45, &more, CUT))
 }
 pub fn flea_shin(p: Vec3, l: f32) -> Shape {
     let o = scaled(p, 0.74, |p| spike(p, l / 0.74));
@@ -132,6 +136,8 @@ pub fn flea_shin(p: Vec3, l: f32) -> Shape {
 
 /// Quanto sono più larghi i solchi dei suoi muscoli.
 const HUGE: f32 = 1.75;
+/// Quanto sono più profondi i solchi, per pulce e Rigattiere.
+const CUT: f32 = 1.9;
 
 /// Petto da bue: trapezi, deltoidi, pettorali. Davanti, al posto della faccia, un anello di muscoli che si stringe.
 pub fn ox_chest(p: Vec3) -> Shape {
@@ -155,7 +161,7 @@ pub fn ox_chest(p: Vec3) -> Shape {
         muscle(vec3(0.300, 0.250, 0.62), vec3(0.600, -0.060, 0.090), X, 0.150, 1.6, 6.0),
         muscle(vec3(0.360, -0.060, 0.62), vec3(0.560, -0.140, 0.020), X, 0.135, 1.5, 6.0),
     ];
-    o = over(o, flesh(q, HUGE, &back));
+    o = over(o, flesh_cut(q, HUGE, &back, CUT));
     let front = [
         muscle(vec3(0.040, -0.380, -0.20), vec3(0.600, 0.000, -0.260), vec3(0.0, -0.8, -0.6), 0.165, 1.5, 7.0),
         muscle(vec3(0.040, -0.300, -0.40), vec3(0.560, 0.050, -0.340), vec3(0.0, -0.5, -0.9), 0.130, 1.5, 6.0),
@@ -167,7 +173,7 @@ pub fn ox_chest(p: Vec3) -> Shape {
         muscle(vec3(0.570, -0.020, 0.29), vec3(0.430, -0.290, 0.34), X, 0.072, 1.4, 3.0),
         muscle(vec3(0.550, -0.010, 0.42), vec3(0.410, -0.280, 0.49), X, 0.070, 1.4, 3.0),
     ];
-    o = over(o, flesh(q, HUGE, &front));
+    o = over(o, flesh_cut(q, HUGE, &front, CUT));
     // lo sfintere: dieci petali di muscolo verso un buco che non è una bocca
     let hub = vec3(0.0, -0.065, -0.700);
     let a = ((p.y - hub.y).atan2(p.x) / TAU * 10.0).round() * TAU / 10.0;
@@ -215,7 +221,7 @@ pub fn ox_belly(p: Vec3) -> Shape {
         list[k * 2] = muscle(vec3(0.050, 0.470 * s, z - 0.05), vec3(0.550 * s, 0.040, z + 0.06), vec3(0.7, 0.7, 0.0), 0.118, 1.65, 5.0);
         list[k * 2 + 1] = muscle(vec3(0.555 * s, 0.100, z + 0.02), vec3(0.260 * s, -0.440 * s, z - 0.05), vec3(1.0, -0.5, 0.0), 0.112, 1.65, 5.0);
     }
-    o = over(o, flesh(q, HUGE, &list));
+    o = over(o, flesh_cut(q, HUGE, &list, CUT));
     // la suola: tendine calloso, a solchi di traverso
     let sole = ell(q, vec3(0.22, -0.34, 0.42), vec3(0.24, 0.130, 0.54)) + 0.010 * (p.z * 38.0 + (p.x * 9.0).sin()).sin().max(0.0);
     let o = over(o, (mat::SINEW, sole));
@@ -241,7 +247,7 @@ pub fn ox_tail(p: Vec3) -> Shape {
             list[k * 3 + j] = muscle(at(from), at(to), vec3(a.cos(), a.sin(), 0.0), r, 1.45, 5.0);
         }
     }
-    o = over(o, flesh(q, HUGE, &list));
+    o = over(o, flesh_cut(q, HUGE, &list, CUT));
     for k in 0..8 {
         let z = -0.14 + 0.150 * k as f32;
         let t = (z / 1.10).clamp(0.0, 1.0);
@@ -257,7 +263,7 @@ pub fn thew(p: Vec3, a: Vec3, b: Vec3, r: f32, n: f32) -> (f32, u8) {
     // guarda verso fuori dall'asse del braccio
     let out = (a + b) * 0.5;
     let out = (out - u * out.dot(u)).normalize_or(u.any_orthonormal_vector());
-    let (m, d) = flesh(p, HUGE, &[muscle(a, b, out, r * 0.98, 1.10, n)]);
+    let (m, d) = flesh_cut(p, HUGE, &[muscle(a, b, out, r * 0.98, 1.10, n)], CUT);
     (d, m)
 }
 /// La pelle dell'osso dei più grossi.
@@ -300,10 +306,10 @@ pub fn veins(p: Vec3) -> f32 {
     (1.0 - rough(q, 88).abs() / 0.045).max(0.0).max(0.6 * (1.0 - rough(q * 2.3 + 4.0, 89).abs() / 0.05).max(0.0))
 }
 
-/// Ciò che copre il muscolo nudo della forma `f`: pochi lembi grandi di pelle malata rimasti attaccati, con le vene scure
-/// sotto, e qualche piaga col bordo gonfio. Il resto resta muscolo, le ossa restano nude. `s` è la taglia: 1 per il
-/// Rigattiere.
-pub fn cover(p: Vec3, s: f32, seed: u32, f: impl Fn(Vec3) -> Shape) -> Shape {
+/// Ciò che copre il muscolo nudo della forma `f`: pochi lembi grandi di pelle spessa, con l'orlo arricciato e le pieghe che
+/// lo seguono, e qualche piaga col bordo gonfio. Il resto resta muscolo, le ossa restano nude. `s` è la taglia: 1 per il
+/// Rigattiere. `less` toglie pelle dove non la si vuole.
+pub fn cover(p: Vec3, s: f32, seed: u32, less: f32, f: impl Fn(Vec3) -> Shape) -> Shape {
     let o = f(p);
     let deep = o.1 / s;
     if !(-0.09..0.045).contains(&deep) {
@@ -311,11 +317,10 @@ pub fn cover(p: Vec3, s: f32, seed: u32, f: impl Fn(Vec3) -> Shape) -> Shape {
     }
     let q = p / s;
     let bend = vec3(rough(q * 4.0, seed), rough(q * 4.0 + 9.0, seed + 1), rough(q * 4.0 + 21.0, seed + 2));
-    // un lembo: spesso in mezzo, sfrangiato all'orlo, che riempie un po' i solchi
-    let on = rough(q * 1.5 + bend * 0.35, seed + 3) + 0.10 * rough(q * 8.0, seed + 4) - 0.03;
+    let on = rough(q * 1.4 + bend * 0.35, seed + 3) + 0.035 * rough(q * 8.0, seed + 4) - 0.03 - less;
     let sore = rough(q * 2.6 + bend * 0.3, seed + 8);
     let hole = ((0.27 - sore) / 0.07).clamp(-1.0, 1.0); // sotto zero: dentro la piaga
-    if on <= 0.0 && hole >= 1.0 {
+    if on <= -0.03 && hole >= 1.0 {
         return o;
     }
     // fuori non c'è materia: si guarda quale sta lì sotto
@@ -329,21 +334,21 @@ pub fn cover(p: Vec3, s: f32, seed: u32, f: impl Fn(Vec3) -> Shape) -> Shape {
     if !matches!(under, mat::MUSCLE | mat::MUSCLE_Z | mat::FLESH | mat::SINEW) {
         return o;
     }
-    let skin = (on / 0.03).clamp(0.0, 1.0);
-    // vene: larghe dove il rumore lo dice, così si assottigliano e spariscono
-    let line = |k: f32, wide: f32, n: u32| (1.0 - rough(q * k + bend * 1.8, n).abs() / wide).max(0.0);
-    let wide = 0.028 + 0.065 * (rough(q * 3.1, seed + 5) + 0.30).max(0.0);
-    let vein = skin * line(4.0, wide, seed + 6).max(0.7 * line(8.0, wide, seed + 7));
+    // l'orlo è un cordone rialzato, subito fuori la carne rientra, dentro le pieghe corrono come l'orlo
+    let skin = (on / 0.012).clamp(0.0, 1.0);
+    let lip = (1.0 - ((on - 0.022) / 0.022).powi(2)).max(0.0).sqrt();
+    let under_lip = (1.0 - (on + 0.010).abs() / 0.018).max(0.0);
+    let fold = (on * 42.0 + 2.0 * bend.x).sin() * skin * (1.0 - lip);
     let rim = (1.0 - hole.abs()).max(0.0);
-    let d = deep - 0.024 * skin - 0.016 * vein.sqrt() * (1.0 - rim) - 0.022 * rim + 0.055 * (-hole).max(0.0);
+    let d = deep - 0.022 * skin - 0.026 * lip - 0.013 * fold + 0.018 * under_lip - 0.028 * rim + 0.060 * (-hole).max(0.0);
     let m = if d >= 0.0 {
         mat::AIR
     } else if hole < -0.25 {
         mat::MAW
-    } else if rim > 0.25 {
+    } else if rim > 0.25 || skin > 0.4 && d > -0.05 {
         mat::TUMOR
-    } else if skin > 0.4 && d > -0.05 {
-        if vein > 0.30 { mat::FLESH } else { mat::TUMOR }
+    } else if under_lip > 0.3 {
+        mat::FLESH
     } else {
         under
     };

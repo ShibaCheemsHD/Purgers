@@ -627,7 +627,7 @@ pub fn plugin(app: &mut App) {
                             if a_sputo() {
                                 // solo chi spara, tre alla volta: uno per organo, poi si scambiano l'umore
                                 for k in 0..3usize {
-                                    let gun = (tumor::Way::ALL[k], tumor::Ammo::ALL[(k + nest()) % 3]);
+                                    let gun = (tumor::Fire::ALL[2 * k + nest() % 2], tumor::Ammo::ALL[(k + nest()) % 3]);
                                     let kind = crate::sim::breed::sprout(40 + 11 * k as u32 + nest() as u32, k * 2, true, Some(gun));
                                     v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
                                     v.sim.spawn_flayed(FOE + vec3(25.1 + 2.9 * k as f32, 0.0, -9.0), BACK, Mode::Fight);
@@ -644,7 +644,7 @@ pub fn plugin(app: &mut App) {
                             return;
                         }
                         // chi spara: un organo per fila di tre, un umore per ognuno
-                        for (w, way) in tumor::Way::ALL.into_iter().enumerate() {
+                        for (w, way) in tumor::Fire::ALL.into_iter().step_by(2).enumerate() {
                             for (k, ammo) in tumor::Ammo::ALL.into_iter().enumerate() {
                                 let kind = crate::sim::breed::sprout(nest() as u32 * 100 + 11 * w as u32 + k as u32, w * 2 + k, true, Some((way, ammo)));
                                 v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
@@ -3416,7 +3416,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             };
             let (mut from, mut to, mut fov) = list[k.min(list.len() - 1)];
             if a_sputo() {
-                // di fianco a chi spara, poi da sopra la spalla dell'angelo che si sposta e risponde
+                // di fianco, con dentro chi spara e chi schiva, poi da sopra la spalla dell'angelo che si sposta e risponde
                 let me = FOE + vec3(28.0, 0.0, 8.0);
                 v.sim.players[0].hp = 100.0;
                 if f < 40 {
@@ -3439,7 +3439,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let side = if f < 290 { 0.0 } else if f / 80 % 2 == 0 { 0.8 } else { -0.8 };
                 l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 470 && f % 60 < 46, mv: vec2(side, 0.0), ..default() };
                 let (a, b, fov) = if f < 290 {
-                    (FOE + vec3(32.6, 1.9, 0.6), FOE + vec3(28.0, 1.1, -7.2), 0.68)
+                    (FOE + vec3(43.0, 4.6, 5.5), FOE + vec3(27.5, 2.6, -0.8), 0.86)
                 } else {
                     (me + vec3(2.6, 2.6, 5.2), me + vec3(-0.4, 0.7, -5.0), 0.90)
                 };

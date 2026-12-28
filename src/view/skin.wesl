@@ -153,16 +153,6 @@ fn slope(p: vec3<f32>) -> vec4<f32> {
     let hi = mix(gh, kl, u.y);
     return vec4<f32>(mix(lo, hi, u.z), vec3<f32>(x, y, hi - lo) * d);
 }
-// Una rete di vasi sottopelle: x quanto è vaso, yzw da che parte pende il cordone. `wide` = mezza larghezza, in celle.
-fn vessel(q: vec3<f32>, wide: f32) -> vec4<f32> {
-    let s = slope(q);
-    let steep = max(length(s.yzw), 0.22);
-    let d = (s.x - 0.5) / steep;
-    let k = abs(d) / max(wide, 0.001);
-    if (k >= 1.0) { return vec4<f32>(0.0); }
-    let round = 1.0 - k * k;
-    return vec4<f32>(smoothstep(0.0, 0.45, round), s.yzw / steep * sign(d) * k * 1.6);
-}
 
 // Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
 fn gloom(p: vec2<f32>) -> f32 {
@@ -1201,13 +1191,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         @if(!LONTANO)
         if (mood.shade.w > 1.5 && table[3].deep.w < 0.5 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 70u || (ids[k] >= 32u && ids[k] <= 34u))) {
-            // la carne non è mai una tinta sola: chiazze livide e di grasso, vasi che la percorrono in rilievo, umido
+            // la carne non è mai una tinta sola: chiazze livide e di grasso, pori, umido
             let away = distance(in.world_position.xyz, view.world_position);
             let seen = 1.0 - smoothstep(18.0, 42.0, away);
             if (seen > 0.0) {
                 let skin = ids[k] == 70u;
                 let bed = slope(p * 2.6 + 11.0);
-                let warp = p + bed.yzw * 0.085;
                 let blot = slope(p * 7.0 + 40.0);
                 if (skin) {
                     // pelle tesa, non fibra: la trama del muscolo lì sembrerebbe legno
@@ -1219,31 +1208,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c *= mix(vec3<f32>(1.0), vec3<f32>(0.52, 0.34, 0.44), livid * select(0.45, 0.85, skin) * seen);
                 if (skin) {
                     c = mix(c, vec3<f32>(0.46, 0.25, 0.135) * (0.65 + 0.7 * t.tint), fat * 0.55 * seen);
-                } else {
-                    // sul muscolo il grasso è un merletto chiaro fra le fibre, mai una macchia piena
-                    let lace = vessel(warp * 8.5 + 21.0, 0.10 + 0.10 * fat + away * 0.002);
-                    let some = smoothstep(0.50, 0.62, bed.x * 0.5 + blot.x * 0.5);
-                    c = mix(c, vec3<f32>(0.38, 0.15, 0.10), lace.x * some * 0.70 * seen);
-                    t.push += lace.yzw * 1.2 * some * seen;
                 }
                 // il grasso è a noduli
                 t.push -= blot.yzw * 0.55 * fat * select(0.0, 1.0, skin) * seen;
-                // i vasi grossi si vedono da lontano, quelli sottili si aggiungono da vicino e corrono fra gli altri
-                let thick = (0.020 + 0.055 * smoothstep(0.30, 0.70, blot.x)) * select(0.85, 1.0, skin) + away * 0.0020;
-                let big = vessel(warp * 7.0 + 3.0, thick);
-                let dark = select(vec3<f32>(0.040, 0.007, 0.012), vec3<f32>(0.075, 0.012, 0.022), skin);
-                // sul dorso il vaso è livido e lucido, ai lati affonda nella pelle
-                let top = big.x * (1.0 - clamp(length(big.yzw) / 1.1, 0.0, 1.0));
-                c = mix(c, mix(dark, vec3<f32>(0.19, 0.055, 0.085), top * 0.55), big.x * 0.90 * seen);
-                t.push += big.yzw * 2.4 * seen;
-                var wet = max(big.x * 0.8, smoothstep(0.45, 0.65, blot.x) * 0.7);
+                let wet = smoothstep(0.45, 0.65, blot.x) * 0.7;
                 @if(!SEMPLICE) {
                     let close = 1.0 - smoothstep(8.0, 18.0, away);
                     if (close > 0.0) {
-                        let small = vessel(warp * 13.0 + 60.0, 0.050 + away * 0.0055);
-                        let spread = smoothstep(0.38, 0.55, blot.x * 0.6 + livid * 0.3 + big.x * 0.5);
-                        c = mix(c, dark * 1.4, small.x * 0.75 * spread * close);
-                        t.push += small.yzw * 0.9 * spread * close;
                         // pori e bozzi della pelle
                         let grit = slope(p * 34.0 + 90.0);
                         c *= 1.0 + (grit.x - 0.5) * select(0.25, 0.55, skin) * close;

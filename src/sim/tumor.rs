@@ -5,52 +5,132 @@ use super::skinned::{Shape, h, rough, worn};
 use super::voxel::{Grid, mat};
 use bevy::math::{Quat, Vec3, vec3};
 
-/// Una massa di lobi fusi insieme. `skin`: quanto è coperta di pelle tesa invece che di muscolo, da 0 a 1.
+/// Com'è fatto un lobo: mai una palla liscia, sempre pezzi che si distinguono.
+#[derive(Clone, Copy, PartialEq)]
+enum Lobe {
+    /// Spicchi di muscolo avvolti a spirale, che si accavallano e finiscono in un nodo di tendine.
+    Wound,
+    /// Pelle spessa e tesa, strappata in cima: l'orlo arricciato e il muscolo a spicchi sotto.
+    Torn,
+    /// Coste cresciute attorno a un nocciolo scuro.
+    Caged,
+}
+/// Una massa di lobi cresciuti uno addosso all'altro: dove si toccano resta il solco. `skin`: quanti sono coperti di pelle
+/// invece che di muscolo, da 0 a 1.
 pub(super) struct Mass {
     pub at: Vec3,
     pub r: f32,
-    pub skin: f32,
-    lobes: Vec<(Vec3, f32)>,
+    seed: i32,
+    /// Pochi e grandi: tanti pezzi piccoli da lontano sembrano ghiaia. Quello di mezzo è l'ultimo.
+    lobes: [(Vec3, f32, Lobe); 4],
+    /// Da quale si comincia: le masse piccole ne hanno meno.
+    from: usize,
 }
 impl Mass {
     pub fn new(at: Vec3, r: f32, skin: f32, seed: i32) -> Mass {
-        let lobe = |k: i32| {
-            let k = seed * 13 + k;
-            let d = vec3(h(k, 61), h(k, 62), h(k, 63)).normalize_or(Vec3::Y);
-            (at + d * r * (0.62 + 0.3 * h(k, 64)), r * (0.46 + 0.34 * h(k, 65)))
+        let lobe = |k: usize| {
+            let j = seed * 13 + k as i32;
+            let kind = if h(j, 66) + 0.5 < skin * 0.85 {
+                Lobe::Torn
+            } else if h(j, 67) > 0.24 && r > 0.18 {
+                Lobe::Caged
+            } else {
+                Lobe::Wound
+            };
+            if k == 3 {
+                return (at, r * 0.88, kind);
+            }
+            // ognuno dalla sua parte
+            let a = k as f32 * 2.1 + h(seed, 60) * 6.3 + 0.7 * h(j, 61);
+            let d = vec3(a.cos(), 0.25 + 1.1 * h(j, 62), a.sin()).normalize();
+            (at + d * r * (0.66 + 0.24 * h(j, 64)), r * (0.60 + 0.26 * h(j, 65)), kind)
         };
-        Mass { at, r, skin, lobes: (0..6).map(lobe).collect() }
+        Mass { at, r, seed, lobes: std::array::from_fn(lobe), from: if r < 0.17 { 2 } else if r < 0.24 { 1 } else { 0 } }
     }
     /// Fin dove arriva di sicuro.
     pub fn reach(&self) -> f32 {
-        self.r * 1.42
+        self.r * 1.42 + 0.02
     }
     pub fn shape(&self, p: Vec3) -> Shape {
         let far = p.distance(self.at);
         if far > self.reach() + 0.10 {
             return (mat::AIR, far - self.reach());
         }
-        let mut d = far - self.r * 0.80;
-        for (c, r) in &self.lobes {
-            d = blend(d, p.distance(*c) - r, self.r * 0.20);
+        let raw: [f32; 4] = std::array::from_fn(|k| if k < self.from { f32::MAX } else { p.distance(self.lobes[k].0) - self.lobes[k].1 });
+        let least = raw.iter().copied().fold(f32::MAX, f32::min);
+        if least > 0.09 {
+            return (mat::AIR, least - 0.045);
         }
-        if d > 0.06 {
-            return (mat::AIR, d - 0.02);
+        if least < -0.12 {
+            return (mat::FLESH, least + 0.05);
         }
-        // noduli grossi e piccoli, e vene che ci corrono sopra
-        let d = d - 0.034 * rough(p * 8.5, 71).max(-0.1) - 0.018 * rough(p * 19.0, 72);
-        let vein = 1.0 - rough(p * 6.5, 73).abs() * 16.0;
-        if d >= 0.0 {
-            return (mat::AIR, d - 0.007 * vein.max(0.0));
+        let (mut o, mut next) = ((mat::AIR, f32::MAX), f32::MAX);
+        for (k, d) in raw.iter().enumerate() {
+            if *d < least + 0.11 {
+                let n = self.lobe(k, p, *d);
+                next = if n.1 < o.1 { o.1 } else { next.min(n.1) };
+                o = if n.1 < o.1 { n } else { o };
+            }
         }
-        let m = if vein > 0.25 {
-            mat::SINEW
-        } else if rough(p * 4.2, 74) + 0.5 < self.skin {
-            mat::TUMOR
-        } else {
-            mat::MUSCLE
+        // il solco fra un lobo e l'altro, scuro
+        let seam = (1.0 - (next - o.1) / 0.026).clamp(0.0, 1.0);
+        let d = o.1 + 0.018 * seam;
+        (if d >= 0.0 { mat::AIR } else if seam > 0.55 || d < -0.075 { mat::FLESH } else { o.0 }, d)
+    }
+    fn lobe(&self, k: usize, p: Vec3, d: f32) -> Shape {
+        let (c, r, kind) = self.lobes[k];
+        let j = self.seed * 13 + k as i32;
+        // il polo guarda fuori dalla massa, un po' storto
+        let pole = ((c - self.at) / self.r + vec3(h(j, 81), h(j, 82) + 0.35, h(j, 83)) * 0.8).normalize_or(Vec3::Y);
+        let u = pole.any_orthonormal_vector();
+        let v = pole.cross(u);
+        let q = p - c;
+        let way = q.normalize_or(Vec3::Y);
+        let lat = way.dot(pole).clamp(-1.0, 1.0).acos();
+        let lon = way.dot(v).atan2(way.dot(u));
+        let round = r * lat.sin();
+        // spicchi: pieni in mezzo, solco stretto e profondo, un fianco più ripido dell'altro
+        let wound = |d: f32| {
+            let n = (6.28 * r / 0.13).round().clamp(4.0, 9.0);
+            let x = (lon / std::f32::consts::TAU * n + 0.55 * lat * h(j, 84).signum()).rem_euclid(1.0);
+            let x = x.powf(1.35) * 2.0 - 1.0;
+            let fit = (round / 0.07).min(1.0) * (r / 0.12).min(1.0);
+            let belly = (1.0 - x.abs().powf(2.6)) * 0.040 * fit;
+            let grain = 0.0045 * super::flayed::strands(x * 1.4, lat * 1.3, 5.0) * fit;
+            // in cima il nodo che li tiene
+            let knot = ell(vec3(q.dot(u), q.dot(pole) - r, q.dot(v)), Vec3::ZERO, vec3(0.30, 0.17, 0.30) * r.min(0.20)) - 0.004 * (lon * 7.0).cos();
+            let d = d + 0.022 * fit - belly - grain;
+            let m = if x.abs() > 0.93 && fit > 0.6 { mat::FLESH } else if lat < 0.62 + 0.14 * x.abs() || lat > 2.5 { mat::SINEW } else { mat::MUSCLE };
+            if knot < d { (mat::SINEW, knot) } else { (m, d) }
         };
-        (if d < -0.07 { mat::FLESH } else { m }, d - 0.007 * vein.max(0.0))
+        match kind {
+            Lobe::Wound => wound(d),
+            Lobe::Torn => {
+                // l'orlo dello strappo, a punte
+                let hem = 0.95 + 0.55 * (h(j, 85) + 0.5) + 0.10 * (lon * 2.0 + h(j, 86) * 6.0).sin() + 0.05 * (lon * 5.0).sin();
+                let away = (lat - hem) * r;
+                // poche pieghe tese che partono dall'orlo e si perdono scendendo
+                let near = (-away / (0.5 * r)).exp().min(1.0);
+                let pleat = 0.055 * r * (lon * 6.0 + h(j, 89) * 6.0).cos().max(0.0).powi(3) * near;
+                let sheet = both(d - 0.012 - pleat, -away * 0.9);
+                let lip = vec3(away - 0.010, d - 0.014 - pleat, 0.0).length() - 0.027;
+                let o = wound(d + 0.034);
+                let skin = blend(sheet, lip, 0.012);
+                if skin < o.1 { (mat::TUMOR, skin) } else if away > -0.03 { (mat::FLESH, o.1) } else { o }
+            }
+            Lobe::Caged => {
+                let n = (6.28 * r / 0.115).round().clamp(5.0, 10.0);
+                let x = (lon / std::f32::consts::TAU * n).rem_euclid(1.0) - 0.5;
+                let side = x.abs() * std::f32::consts::TAU / n * round;
+                let thick = 0.019 + 0.008 * (lat * 7.0 + j as f32).sin().abs();
+                let rib = side.hypot(d - 0.004) - thick;
+                let rib = rib.max((lat - 2.3) * r).max((0.35 - lat) * r) + worn(p);
+                let ring = (round - r * 0.36).hypot(q.dot(pole) - r * 0.93) - 0.030 + worn(p);
+                let rib = blend(rib, ring, 0.02);
+                let pulp = d + 0.040 - 0.010 * (lat * 16.0).sin();
+                if rib < pulp { (mat::BONE, rib) } else { (if lat < 0.38 { mat::MAW } else { mat::MUSCLE }, pulp) }
+            }
+        }
     }
 }
 
@@ -72,15 +152,13 @@ pub(super) enum What {
     /// Una crosta secca, spaccata a scaglie.
     Crust,
 }
-/// Un tratto di vena o di tendine che corre sulla superficie, o tirato fra due punti.
+/// Un tendine teso per aria fra due masse.
 #[derive(Clone, Copy)]
 pub(super) struct Cord {
     pub a: Vec3,
     pub b: Vec3,
     pub ra: f32,
     pub rb: f32,
-    /// Teso per aria: sempre tendine.
-    pub taut: bool,
 }
 impl Cord {
     pub fn on(&self, o: Shape, p: Vec3) -> Shape {
@@ -88,13 +166,7 @@ impl Cord {
         if d > o.1 + 0.03 && d > 0.0 {
             return o;
         }
-        // sulla pelle è un vaso scuro, sul muscolo un tendine chiaro; l'osso le copre
-        let m = match o.0 {
-            _ if self.taut => mat::SINEW,
-            mat::TUMOR | mat::FLESH => mat::FLESH,
-            _ => mat::SINEW,
-        };
-        (if d < 0.0 && o.0 != mat::MAW { m } else { o.0 }, blend(o.1, d, 0.012))
+        (if d < 0.0 && o.0 != mat::MAW { mat::SINEW } else { o.0 }, blend(o.1, d, 0.012))
     }
 }
 /// Dove sta un pezzo: un punto della superficie, la direzione che guarda (`w`) e quella in cui è lungo (`u`).
@@ -218,11 +290,11 @@ fn teeth(mut o: Shape, q: Vec3, seed: i32) -> Shape {
     o
 }
 fn boils(mut o: Shape, q: Vec3, seed: i32) -> Shape {
-    for k in 0..11 {
+    for k in 0..7 {
         let j = seed * 23 + k;
         let a = k as f32 * 2.4 + h(j, 101);
-        let far = 0.050 * (k as f32).sqrt();
-        let r = 0.026 + 0.034 * (h(j, 102) + 0.5) * (1.0 - far * 2.5);
+        let far = 0.066 * (k as f32).sqrt();
+        let r = 0.036 + 0.044 * (h(j, 102) + 0.5) * (1.0 - far * 2.5);
         let d = q.distance(vec3(a.cos() * far, a.sin() * far, 0.004 - far * far * 1.4)) - r;
         o = (if d < 0.0 && d < o.1 { if h(j, 103) > 0.12 { mat::FLESH } else { mat::TUMOR } } else { o.0 }, blend(o.1, d, 0.008));
     }
@@ -300,10 +372,51 @@ pub enum Way {
 impl Way {
     pub const ALL: [Way; 3] = [Way::Gullet, Way::Mortar, Way::Sling];
 }
+/// Come tira: due modi per ogni organo, ognuno da schivare a modo suo.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Fire {
+    /// Uno solo, dritto e velocissimo: ci si scansa quando la gola si spalanca.
+    Dart,
+    /// Cinque di fila, che spazzano da un lato all'altro.
+    Volley,
+    /// Altissimo e lento: a terra si vede dove cade, e lo schianto prende tutto il cerchio.
+    Shell,
+    /// Sale, si apre in aria e ricade in cinque cerchi piccoli.
+    Cluster,
+    /// Cinque insieme a ventaglio, da vicino.
+    Fan,
+    /// Una palla pesante che rimbalza raso terra.
+    Skip,
+}
+impl Fire {
+    pub const ALL: [Fire; 6] = [Fire::Dart, Fire::Volley, Fire::Shell, Fire::Cluster, Fire::Fan, Fire::Skip];
+    pub fn way(self) -> Way {
+        match self {
+            Fire::Dart | Fire::Volley => Way::Gullet,
+            Fire::Shell | Fire::Cluster => Way::Mortar,
+            Fire::Fan | Fire::Skip => Way::Sling,
+        }
+    }
+    /// Quanti ne partono uno dopo l'altro.
+    pub fn salvo(self) -> u8 {
+        if self == Fire::Volley { 5 } else { 1 }
+    }
+    /// Da che distanza a che distanza tira.
+    pub fn span(self) -> std::ops::Range<f32> {
+        match self {
+            Fire::Dart => 8.0..40.0,
+            Fire::Volley => 6.0..26.0,
+            Fire::Shell | Fire::Cluster => 10.0..42.0,
+            Fire::Fan => 4.0..16.0,
+            Fire::Skip => 7.0..28.0,
+        }
+    }
+}
 /// L'organo montato su un corpo. La parte che si muove è un pezzo a sé: se si stacca, non spara più.
 #[derive(Clone, Copy, Debug)]
 pub struct Gun {
     pub way: Way,
+    pub fire: Fire,
     pub ammo: Ammo,
     /// Dove è attaccata la parte che si muove, nel corpo, e da dove esce il colpo.
     pub(super) at: Vec3,

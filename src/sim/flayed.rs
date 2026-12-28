@@ -450,7 +450,8 @@ pub enum Act {
     /// Sulla schiena: le zampe annaspano finché non si rigira.
     Flipped,
     /// Carica l'organo e spara; vero quando il colpo è partito.
-    Spit(bool),
+    /// Quanti colpi sono già partiti.
+    Spit(u8),
 }
 
 pub struct Flayed {
@@ -485,7 +486,7 @@ pub struct Flayed {
     gape_v: f32,
     /// Secondi prima del prossimo colpo, il colpo che parte in questo passo, e la sacca che si è appena rotta.
     reload: f32,
-    pub(super) shot: Option<(Vec3, Gun)>,
+    pub(super) shot: Option<(Vec3, Gun, u8)>,
     pub(super) leak: bool,
     /// Botte prese sull'organo, anche dove è fuso nel corpo: oltre `TORN` la sacca scoppia.
     strain: f32,
@@ -1322,7 +1323,7 @@ impl Flayed {
         self.kind.gun.is_some() && self.bits[1].is_some() && self.mode == Mode::Fight
     }
     pub(super) fn load(&mut self, out: &mut Out) {
-        self.set(Act::Spit(false));
+        self.set(Act::Spit(0));
         out.ev.push(Ev::Sound(Snd::Groan, self.center(), 0.8));
     }
 
@@ -1458,20 +1459,21 @@ impl Flayed {
             Act::Spit(gone) => {
                 // non si ferma: rallenta, si pianta sulle zampe e guarda chi gioca
                 pace *= 0.22;
-                if !gone && self.t > WIND + SNAP {
-                    self.act = Act::Spit(true);
+                let salvo = self.kind.gun.map_or(1, |g| g.fire.salvo());
+                if gone < salvo && self.t > WIND + SNAP + BEAT * gone as f32 {
+                    self.act = Act::Spit(gone + 1);
                     if let Some(g) = self.kind.gun.filter(|_| self.bits[1].is_some()) {
                         let root = Pose::from_parts(self.center(), self.spin());
-                        self.shot = Some((root.transform_point(g.tip()), g));
+                        self.shot = Some((root.transform_point(g.tip()), g, gone));
                         // il contraccolpo
                         match g.way {
-                            Shoot::Gullet => self.tilt_v.y += 3.0,
+                            Shoot::Gullet => self.tilt_v.y += 3.0 / (salvo as f32).sqrt(),
                             Shoot::Mortar => self.y_kick(),
                             Shoot::Sling => self.tilt_v.y -= 4.0,
                         }
                     }
                 }
-                if self.t > WIND + 0.55 {
+                if self.t > WIND + 0.55 + BEAT * (salvo - 1) as f32 {
                     self.reload = 2.4 + 1.8 * rng.f();
                     self.set(Act::Run);
                 }
@@ -1686,7 +1688,7 @@ impl Flayed {
         let Act::Spit(_) = self.act else { return breath };
         let k = self.t / WIND;
         match way {
-            _ if (1.0..1.0 + 0.28 / WIND).contains(&k) => 1.05,
+            _ if (1.0..1.0 + (0.28 + BEAT * (self.kind.gun.map_or(1, |g| g.fire.salvo()) - 1) as f32) / WIND).contains(&k) => 1.05,
             _ if k > 1.0 => breath,
             Shoot::Gullet => 0.18 + 0.16 * (self.t * 17.0).sin(),
             Shoot::Mortar => 0.55 * k * (self.t * 13.0).sin().abs(),
@@ -2122,7 +2124,7 @@ impl Flayed {
         }
         // la sacca si gonfia mentre carica, e si svuota di colpo
         if let (Some(g), Some(p)) = (self.kind.gun, &mut self.bits[1]) {
-            let full = if self.act == Act::Spit(false) && g.way != Shoot::Sling { (self.t / WIND).min(1.0) } else { 0.0 };
+            let full = if self.act == Act::Spit(0) && g.way != Shoot::Sling { (self.t / WIND).min(1.0) } else { 0.0 };
             let k = 1.0 + 0.32 * full * full;
             p.body.lens = (full > 0.0).then(|| (k, p.body.pose.translation * (1.0 - k)));
         }
@@ -2140,6 +2142,8 @@ const TORN: f32 = 12.0;
 /// Quanto carica prima di sparare, e quanto ci mette l'organo a scattare.
 const WIND: f32 = 0.95;
 const SNAP: f32 = 0.10;
+/// Fra un colpo e l'altro della raffica.
+const BEAT: f32 = 0.12;
 /// Spinta sommata in poco tempo che lo piega, e ogni quanto può succedere: la Carne non si ferma.
 const POISE: f32 = 8.5;
 const REEL: f32 = 1.6;

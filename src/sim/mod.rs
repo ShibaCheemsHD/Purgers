@@ -1097,7 +1097,7 @@ impl World {
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
             .chain(self.stars.iter().map(|s| &s.body))
-            .chain(self.spits.iter().map(|s| &s.body))
+            .chain(self.spits.iter().flat_map(|s| s.bodies()))
             .chain(self.pools.iter().map(|p| &p.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
             .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
