@@ -155,7 +155,7 @@ impl World {
         }
     }
 
-    /// Si contorce, e ogni tanto uno scossone ne butta via un paio.
+    /// Si contorce, e ogni tanto uno scossone ne butta via una.
     fn writhe(&mut self, i: usize, f: &Foe, on: usize, left: f32, out: &mut Out) {
         let own = f.id as f32 * 1.7;
         let t = self.tick as f32 * DT + own;
@@ -170,10 +170,10 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Grunt, f.at, 0.7));
             let mut lost = 0;
             for b in self.miracles.locusts.iter_mut().filter(|b| b.foe == f.id && b.act == Bug::Eat) {
-                if lost < 2 && self.rng.f() < 0.20 {
+                if lost < 1 && self.rng.f() < 0.06 {
                     lost += 1;
-                    let v = (flat(b.at - f.at).normalize_or(dir) + dir * 0.4) * (2.6 + 1.6 * self.rng.f());
-                    b.vel = v + Vec3::Y * (2.8 + 1.5 * self.rng.f());
+                    let v = (flat(b.at - f.at).normalize_or(dir) + dir * 0.4) * (3.4 + 1.8 * self.rng.f());
+                    b.vel = v + Vec3::Y * (1.6 + 1.2 * self.rng.f());
                     b.hold = None;
                     b.set(Bug::Thrown);
                 }
@@ -221,7 +221,7 @@ impl World {
                 };
                 let k = (b.t / dur).min(1.0);
                 // arriva da fuori, contro la pelle
-                let mid = from.lerp(goal, 0.6) + Vec3::Y * high + up * 0.35;
+                let mid = from.lerp(goal, 0.6) + Vec3::Y * high + up * high.min(0.35);
                 b.at = from.lerp(mid, k).lerp(mid.lerp(goal, k), k);
                 b.vel = (b.at - b.was) / DT;
                 if k >= 1.0 {
@@ -285,16 +285,18 @@ impl World {
         b.hold = self.cling(f, b.at);
         let far = b.at.distance(f.at);
         let dur = (0.20 + far * 0.055).min(0.65);
-        b.set(Bug::Leap { from: b.at, dur, high: 0.35 + 0.16 * far });
+        b.set(Bug::Leap { from: b.at, dur, high: (0.42 * far).min(0.35 + 0.16 * far) });
         b.t = -wait;
     }
     /// Qui sotto c'è solo osso: più in là sullo stesso pezzo, o un salto su un altro.
     fn wander(&mut self, b: &mut Locust, foe: Option<&Foe>) {
         let Some(old) = b.hold else { return };
-        let r = &mut self.rng;
-        let (x, turn) = (r.s(), r.s() * 1.2);
-        let reach = 0.14 + 0.16 * r.f();
-        if let Some(p) = self.flesh(old.body) {
+        // cerca carne lì attorno, sempre più in là: saltare via è l'ultima scelta
+        for go_on in 0..5 {
+            let r = &mut self.rng;
+            let (x, turn) = (r.s(), r.s() * (1.2 + 0.5 * go_on as f32));
+            let reach = 0.14 + 0.16 * r.f() + 0.06 * go_on as f32;
+            let Some(p) = self.flesh(old.body) else { break };
             let go = Quat::from_axis_angle(old.up, turn + if x > 0.6 { 2.0 } else { 0.0 }) * old.go;
             if let Some((h, true)) = land(p, old.at + go * reach - old.up * 0.12, old.up, go) {
                 b.hold = Some(h);
