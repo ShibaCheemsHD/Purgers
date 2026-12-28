@@ -25,9 +25,15 @@ const BLAZING: Vec4 = vec4(1.25, 0.15, 0.015, 1.0);
 /// L'acido quando schizza: più acceso di quello che resta a terra.
 const BILE: Vec4 = vec4(0.36, 0.92, 0.05, 1.0);
 /// Lo stesso quando scoppia: verde acceso, un poco più freddo dell'erba e del cielo o ci si perde dentro.
-const TOXIN: Vec4 = vec4(0.95, 2.45, 0.05, 1.0);
+const TOXIN: Vec4 = vec4(0.62, 1.70, 0.03, 1.0);
 /// Il rosso degli occhi e degli schianti dei Corvi.
 const OMEN: Vec4 = vec4(4.6, 0.34, 0.12, 1.0);
+
+/// Le stesse materie per le nuvole col volume: il colore vero, la luce la mettono il sole e gli scoppi.
+const SMUT: Vec4 = vec4(0.19, 0.16, 0.14, 1.1);
+const LOAM: Vec4 = vec4(0.20, 0.135, 0.075, 1.5);
+const MURK: Vec4 = vec4(0.10, 0.24, 0.035, 1.1);
+const PITCH: Vec4 = vec4(0.028, 0.024, 0.032, 1.5);
 
 /// Di che cosa sono i pezzi scagliati in aria da `hurl`.
 #[derive(Clone, Copy, PartialEq)]
@@ -108,6 +114,10 @@ impl Canvas<'_> {
         self.cloud.cards.push(Card { kind, at, x: x * r, y: y * r, color, age, heat, seed: seed.fract().abs() });
     }
 
+    /// C'è ancora posto per nuvole col volume: ne reggono poche insieme, in mezzo al caos restano i foglietti.
+    fn airy(&self) -> bool {
+        self.cloud.air.full() < 0.55
+    }
     /// Uno scossone per chi guarda.
     fn jolt(&mut self, at: Vec3, power: f32) {
         self.jolts.push((at, power));
@@ -117,7 +127,13 @@ impl Canvas<'_> {
         let n = self.soil.normal(foot);
         self.cloud.ring(foot + n * 0.25, n, r, 0.42, color);
         self.cloud.ring(foot + n * 0.9, n, r * 0.62, 0.30, color * 1.3);
-        self.skirt(foot, (r * 3.5) as usize, r * 2.4, 0.18 * r.min(6.0), dirt);
+        self.cloud.shock(foot + Vec3::Y, r * 1.5, 0.34, 0.9);
+        if self.airy() {
+            self.cloud.surge(foot, r * 1.15, 0.24 * r, 1.7, dirt.with_w(dirt.w * 0.75));
+            self.skirt(foot, (r * 1.2) as usize, r * 2.6, 0.12 * r.min(6.0), dirt);
+        } else {
+            self.skirt(foot, (r * 3.5) as usize, r * 2.4, 0.18 * r.min(6.0), dirt);
+        }
     }
     /// Pezzi scagliati ad arco tutt'attorno, ognuno con la sua coda, `u` secondi fa. Chi tocca terra scoppietta.
     fn hurl(&mut self, what: Chunk, at: Vec3, u: f32, n: i32, (out, up): (f32, f32), size: f32, seed: i32) {
@@ -236,13 +252,15 @@ impl Canvas<'_> {
                 let v = (d + up * 0.14) * (12.0 + 9.0 * self.r());
                 self.cloud.fire(foot + d * r * 0.6 + up * 0.5, v, size, life, FLAME);
             }
-            for _ in 0..12 {
-                // la palla di fuoco che gonfia al piede
-                let q = foot + self.spot(r * 0.8) + up * (0.6 + 1.6 * self.r());
-                let v = self.spot(3.0) + up * (5.0 + 7.0 * self.r());
-                let (size, life) = (1.6 + 1.0 * self.r(), 0.55 + 0.4 * self.r());
-                self.cloud.fire(q, v, size, life, FLAME);
+            // lo scoppio al piede: una palla grande, due lobi, la terra che schizza e la colonna di fumo che resta
+            self.cloud.fireball(foot + up * 1.6, up * 5.0, r * 2.1, 4.6, SMUT);
+            for w in [-1.0, 1.0] {
+                let d = self.across(foot) * w + up * 0.3;
+                self.cloud.fireball(foot + d * r * 0.8 + up, d * 7.0, r * 1.15, 3.2, SMUT);
             }
+            self.cloud.eject(foot, 19.0, 0.35, 1.7, LOAM * vec4(0.6, 0.55, 0.5, 1.0));
+            self.cloud.plume(foot, (r * 0.9, r * 1.7), 15.0, 5.5, SMUT, 1.0);
+            self.cloud.shimmer(foot + up * 3.0, r * 2.4, 2.4);
             self.cloud.embers(foot, r * 1.6, 110, 9.0, SPARK);
             let n = self.soil.normal(at);
             self.cloud.stamp(Kind::Scorch, foot, n, r * 2.4, 18.0, FLAME * 1.5);
@@ -291,7 +309,7 @@ impl Canvas<'_> {
         }
         if u < 1.2 {
             // il fumo sale con la brace dentro e in cima si allarga a fungo
-            for _ in 0..self.few(52.0) {
+            for _ in 0..self.few(14.0) {
                 let cap = self.r() < 0.45;
                 let high = if cap { 8.0 + 3.0 * self.r() } else { 1.0 + 7.0 * self.r() };
                 let d = self.spot(r);
@@ -375,10 +393,21 @@ impl Canvas<'_> {
             }
             self.skirt(foot, (9.0 * big) as usize, 6.5 * big, 0.6, vec4(0.26, 0.34, 0.06, 0.75));
             self.jolt(foot, 0.22 * big);
-            for _ in 0..(5.0 * big) as usize {
-                let v = self.spot(3.4) + Vec3::Y * (4.0 + 7.0 * self.r()) * big;
-                let (size, life) = (0.7 + 0.7 * self.r(), 0.8 + 0.7 * self.r());
-                self.cloud.soot(foot + Vec3::Y * 0.5, v, size * big, life, vec4(0.045, 0.085, 0.012, 0.85), -0.35);
+            if self.airy() {
+                // spruzzi pesanti a punte, e ai più grossi la nube che gonfia accesa da dentro
+                self.cloud.eject(foot, 10.0 * big.sqrt() + 3.0, 0.55, 1.1 + 0.2 * big, MURK * vec4(1.6, 2.0, 0.8, 1.2));
+                if big > 2.0 {
+                    self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 4.0, 1.9 * big, 3.6, MURK);
+                    self.cloud.shock(foot + Vec3::Y, 9.0, 0.36, 0.9);
+                } else if seed / 2 % 2 == 0 {
+                    self.cloud.fireball(foot + Vec3::Y * 0.9, Vec3::Y * 4.0, 2.1 * big, 2.0, MURK);
+                }
+            } else {
+                for _ in 0..(5.0 * big) as usize {
+                    let v = self.spot(3.4) + Vec3::Y * (4.0 + 7.0 * self.r()) * big;
+                    let (size, life) = (0.7 + 0.7 * self.r(), 0.8 + 0.7 * self.r());
+                    self.cloud.soot(foot + Vec3::Y * 0.5, v, size * big, life, vec4(0.045, 0.085, 0.012, 0.85), -0.35);
+                }
             }
             self.cloud.embers(foot, 0.8, (22.0 * big) as usize, 9.0, TOXIN * 2.6);
         }
@@ -388,9 +417,9 @@ impl Canvas<'_> {
             let side = self.across(foot);
             let top = |x: f32| (Vec3::Y + lean + side * x) * tall;
             // due getti storti ai lati e quello dritto davanti
-            for (n, (x, high)) in [(-0.42, 0.70), (0.42, 0.62), (0.0, 1.0)].into_iter().enumerate() {
+            for (n, (x, high)) in [(-0.50, 0.62), (0.46, 0.55), (0.0, 1.0)].into_iter().enumerate() {
                 let q = self.nearer(foot, 0.12 * n as f32) - Vec3::Y * 0.25;
-                let wide = if n == 2 { 1.15 } else { 0.72 } * big;
+                let wide = if n == 2 { 1.0 } else { 0.55 } * big;
                 self.strip(Kind::Geyser, q, q + top(x) * high, wide, TOXIN, k, h(seed * 3 + n as i32, 217));
             }
         }
@@ -534,6 +563,10 @@ impl Canvas<'_> {
                 self.cloud.ring(g + n * 0.2, n, 3.0, 0.30, vec4(1.5, 1.1, 0.65, 1.0));
                 self.cloud.sparks(g + Vec3::Y * 0.2, Vec3::Y, 16, 8.0, 7.0, SPARK);
                 self.jolt(g, 0.28);
+                if k % 3 == 0 && self.airy() {
+                    self.cloud.eject(g, 13.0, 0.40, 1.2, LOAM);
+                    self.cloud.fallout(g, 1.8, DUST.with_w(0.7));
+                }
             }
             self.hurl(Chunk::Rock, self.soil.on(*q) + Vec3::Y * 0.3, t, 4, (4.5, 7.5), 0.11, 160 + k as i32);
         }
@@ -663,7 +696,9 @@ impl Canvas<'_> {
             self.cloud.star(foot + Vec3::Y * 1.0, r * 1.7, 0.10, OMEN * 1.5);
             self.thump(foot, r * 2.4, OMEN, vec4(0.030, 0.024, 0.032, 0.90));
             self.jolt(foot, 0.75);
-            for _ in 0..16 {
+            self.cloud.fireball(foot + Vec3::Y * 1.2, Vec3::Y * 4.0, r * 1.05, 3.0, PITCH);
+            self.cloud.eject(foot, 17.0, 0.25, 1.4, PITCH);
+            for _ in 0..7 {
                 let v = self.spot(9.0) + Vec3::Y * (2.0 + 7.0 * self.r());
                 let (size, life) = (1.0 + 1.0 * self.r(), 0.7 + 0.7 * self.r());
                 self.cloud.soot(foot + Vec3::Y * 0.7, v, size, life, vec4(0.014, 0.011, 0.018, 0.92), 1.2);
@@ -792,7 +827,7 @@ impl Canvas<'_> {
                 let t = ease((k * 1.5 - 0.5 * h(n, 101)).clamp(0.0, 1.0));
                 let boil = dir(n as f32 * 2.4 + self.now * 5.0) * (0.35 + 0.9 * h(n, 103)) * (0.4 + 0.6 * t);
                 let q = from.lerp(foot + up * 0.8, t) + up * (0.4 + 1.6 * (t * PI).sin() + 0.6 * h(n, 102)) + boil;
-                self.swarm(q, 0.45 + 0.50 * h(n, 104), h(n, 105), 0.0);
+                self.swarm(q, (0.45 + 0.50 * h(n, 104)) * (0.30 + 0.70 * t), h(n, 105), 0.0);
             }
             return;
         }
@@ -801,11 +836,8 @@ impl Canvas<'_> {
             self.cloud.star(foot + up * 0.8, r * 1.5, 0.09, AMBER * 1.5);
             self.lamp(foot + up * 2.0, Color::srgb(1.0, 0.66, 0.16), 7.0e6, 0.5);
             self.jolt(foot, 0.6);
-            for _ in 0..12 {
-                let v = self.spot(5.0) + up * (6.0 + 8.0 * self.r());
-                let (size, life) = (1.0 + 0.9 * self.r(), 0.7 + 0.6 * self.r());
-                self.cloud.soot(foot + up * 0.5, v, size, life, vec4(0.060, 0.045, 0.012, 0.90), 0.9);
-            }
+            self.cloud.eject(foot, 18.0, 0.45, 1.5, LOAM);
+            self.cloud.plume(foot, (r * 0.35, r * 0.75), 10.0, 1.5, vec4(0.060, 0.045, 0.014, 0.8), 0.0);
             self.cloud.embers(foot, r, 60, 9.0, AMBER * 2.0);
             let n = self.soil.normal(at);
             self.cloud.stamp(Kind::Crack, foot, n, r * 1.1, 14.0, AMBER * 1.5);
@@ -1220,7 +1252,8 @@ impl Canvas<'_> {
             let shut_at = u + hit - whole * shut;
             if self.just(shut_at) {
                 self.shards(foot + mid, 40, 13.0);
-                self.cloud.star(foot + mid, 2.2, 0.09, STORM * 1.9);
+                self.cloud.shock(foot + mid, 8.0, 0.36, 1.2);
+                self.cloud.glow(foot + mid, 4.5, 0.18, STORM * 1.6);
                 self.lamp(foot + mid, hue(Element::Bolt), 7.0e6, 0.30);
                 self.cloud.sparks(foot + mid, Vec3::Y, 50, 3.0, 14.0, STORM * 2.4);
                 self.cloud.ring(foot + mid, (self.eye - foot).normalize_or(Vec3::Z), 4.2, 0.30, STORM * 1.4);
@@ -1354,8 +1387,7 @@ impl Canvas<'_> {
         if self.just(u) {
             self.lamp(foot + Vec3::Y * 1.5, Color::srgb(1.0, 0.72, 0.38), 9.0e6, 0.35);
             self.cloud.star(foot + Vec3::Y * 0.8, 2.3, 0.085, vec4(6.0, 4.0, 2.0, 1.0));
-            self.skirt(foot, 34, 15.0, 1.3, DUST);
-            self.skirt(foot, 20, 7.0, 1.0, DUST);
+            self.skirt(foot, 14, 15.0, 1.0, DUST);
             for _ in 0..13 {
                 let v = self.cloud.s() * 2.5 + Vec3::Y * (6.0 + 10.0 * self.r());
                 let (size, life) = (0.7 + 0.7 * self.r(), 0.8 + 0.8 * self.r());
@@ -1367,7 +1399,11 @@ impl Canvas<'_> {
             self.cloud.stamp(Kind::Crack, foot, n, 4.8, 20.0, c * 1.5);
             self.cloud.ring(foot + n * 0.3, n, 9.0, 0.45, c);
             self.jolt(foot, 0.9);
-            for _ in 0..12 {
+            self.cloud.fireball(foot + Vec3::Y * 0.8, Vec3::Y * 3.0, 3.0, 3.0, SMUT);
+            self.cloud.eject(foot, 18.0, 0.20, 1.6, LOAM);
+            self.cloud.surge(foot, 9.5, 1.6, 2.2, DUST.with_w(0.75));
+            self.cloud.shock(foot + Vec3::Y, 13.0, 0.40, 1.1);
+            for _ in 0..9 {
                 let v = self.spot(8.0) + Vec3::Y * (1.0 + 4.0 * self.r());
                 let (size, life) = (1.0 + 0.8 * self.r(), 0.35 + 0.35 * self.r());
                 self.cloud.fire(foot + Vec3::Y * 0.5, v, size, life, FLAME);
@@ -1436,14 +1472,9 @@ impl Canvas<'_> {
                 self.lamp(g + up, Color::srgb(1.0, 0.55, 0.22), 4.0e6, 0.40);
                 self.cloud.star(g + up * 0.4, 1.5, 0.08, FLAME * 1.5);
                 self.cloud.embers(g, 0.9, 34, 8.0, SPARK);
-                for _ in 0..6 {
-                    // il sipario di terra davanti e dietro
-                    let w = if self.r() < 0.5 { -1.0 } else { 1.0 };
-                    let p = g + side * (self.r() * 1.8 - 0.9) + out * w * 0.5;
-                    let v = out * w * (5.0 + 8.0 * self.r()) + up * (1.5 + 5.0 * self.r());
-                    let (size, life) = (0.6 + 0.5 * self.r(), 0.45 + 0.45 * self.r());
-                    self.puff(p + up * 0.3, v, size, life, DUST);
-                }
+                // la terra davanti e dietro schizza a punte e ricade: dietro ci sono già le rocce
+                let w = if n % 2 == 0 { 0.55 } else { -0.75 };
+                self.cloud.eject(g + out * w, 14.0, 0.45, 1.25, LOAM);
             }
             self.hurl(Chunk::Rock, g + up * 0.6, t, 6, (5.5, 9.5), 0.17, 120 + n as i32);
             if n != 1 {
@@ -1451,6 +1482,8 @@ impl Canvas<'_> {
             }
         }
         if self.just(u) {
+            self.cloud.fireball(foot + up * 0.8, up * 5.0, 2.3, 2.2, SMUT);
+            self.cloud.shimmer(foot + up * 2.0, 3.2, 2.5);
             self.jolt(foot, 0.7);
             self.thump(foot, 5.5, FLAME, DUST.with_w(0.7));
         }

@@ -653,7 +653,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             // cola scura ai lati, dentro il filo acceso che corre in su
             let vein = fbm(vec2<f32>(uv.y * 5.5 + seed * 13.0, long * 1.3 - run * 1.25));
             let t = clamp(e * 1.5, 0.0, 1.0);
-            let s = heat(clamp(t * (0.45 + 1.35 * vein) * (1.0 - 0.35 * age), 0.0, 1.0), c);
+            let s = heat(clamp(t * (0.25 + 1.45 * vein) * (1.0 - 0.35 * age), 0.0, 0.76), c);
             o = vec4<f32>(mix(s, ink, line * 0.88) * a, a);
         }
         case 33: { // bolla d'acido, si tende prima di scoppiare
