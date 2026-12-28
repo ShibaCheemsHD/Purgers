@@ -1,7 +1,7 @@
 //! Fumo, fuoco e polvere che hanno un volume: si illuminano dal lato del sole, bruciano da dentro, si posano a terra senza
 //! tagliarsi, fanno ombra. `Air` li fa vivere, `volume.wesl` li disegna a metà dei punti fra le cose piene e quelle
 //! trasparenti, così scintille e foglietti di `burst.rs` stanno al loro posto. Se non ce n'è nessuno non costa niente.
-use super::burst::{Cloud, Paper};
+use super::burst::{Cloud, Paper, Sheet};
 use super::day::Skies;
 use super::opts::Opts;
 use super::style::Finish;
@@ -89,6 +89,8 @@ pub struct Puff {
     /// Raggio alla nascita e alla fine, e quanto in fretta ci arriva (al secondo).
     pub size: (f32, f32),
     pub quick: f32,
+    /// Di quanto si allarga ancora, piano, da lì alla fine.
+    pub swell: f32,
     pub life: f32,
     /// Colore, e quanto è fitta: con 1 dal centro al bordo non si vede più attraverso.
     pub tone: Vec4,
@@ -104,10 +106,12 @@ pub struct Puff {
 }
 impl Puff {
     pub fn new(form: Form, at: Vec3, size: (f32, f32), life: f32, tone: Vec4) -> Puff {
-        Puff { form, at, vel: Vec3::ZERO, size, quick: 5.0, life, tone, heat: 0.0, cool: 0.4, shade: 0.7, wait: 0.0, age: 0.0, seed: 0.0 }
+        Puff { form, at, vel: Vec3::ZERO, size, quick: 5.0, swell: 0.0, life, tone, heat: 0.0, cool: 0.4, shade: 0.7, wait: 0.0, age: 0.0, seed: 0.0 }
     }
     fn radius(&self) -> f32 {
-        self.size.0 + (self.size.1 - self.size.0) * (1.0 - (-self.quick * self.age).exp())
+        let open = self.size.0 + (self.size.1 - self.size.0) * (1.0 - (-self.quick * self.age).exp());
+        // aperta, si allarga ancora piano
+        open * (1.0 + self.swell * self.age / self.life)
     }
     fn hot(&self) -> f32 {
         let h = self.heat * (-(self.age / self.cool).powf(1.4)).exp();
@@ -134,7 +138,7 @@ impl Puff {
             Form::Ball { squash } => {
                 // rotola finché sale, poi si ferma
                 let roll = self.heat.max(0.25) * 3.2 * (1.0 - (-self.age * 1.1).exp());
-                made(self.at, squash * r, 0.0, roll, 6.5 / r, squash)
+                made(self.at, squash * r, 0.0, roll, 9.0 / r, squash)
             }
             Form::Surge { wide, high } => {
                 let grow = 0.45 + 0.55 * (r / self.size.1);
@@ -200,6 +204,24 @@ impl Air {
         }
         self.puffs.push(p);
     }
+    /// Nella polvere che c'è già ne arriva altra: si allarga quella, o un muro che viene giù riempirebbe l'aria di nuvole.
+    fn join(&mut self, at: Vec3, r: f32, tone: Vec4) -> bool {
+        let near = self.puffs.iter_mut().find(|p| {
+            let same = matches!(p.form, Form::Ball { squash } if squash.y < 0.8) && p.heat == 0.0;
+            same && p.age < 0.9 && p.at.distance(at) < 0.75 * (p.size.1 + r)
+        });
+        let Some(p) = near else { return false };
+        let much = (r / p.size.1).powi(3).min(1.0);
+        p.size.1 = (p.size.1.powi(3) + r.powi(3)).cbrt().min(7.0);
+        p.at = p.at.lerp(at, 0.5 * much);
+        p.tone = p.tone.lerp(tone, 0.5 * much);
+        p.life += 0.6 * much;
+        true
+    }
+    /// C'è già un'onda di polvere partita da qui.
+    fn swept(&self, at: Vec3, r: f32) -> bool {
+        self.puffs.iter().any(|p| matches!(p.form, Form::Surge { .. }) && p.age < 0.7 && p.at.distance(at) < r * 0.6)
+    }
     pub fn step(&mut self, soil: &Soil, dt: f32) {
         let wind = self.wind;
         self.puffs.retain_mut(|p| {
@@ -262,12 +284,22 @@ impl Cloud {
     pub fn fireball(&mut self, at: Vec3, vel: Vec3, r: f32, life: f32, tone: Vec4) {
         let squash = vec3(1.0, 0.92, 1.0);
         let p = Puff::new(Form::Ball { squash }, at, (r * 0.30, r), life, tone);
-        self.puff(Puff { vel, quick: 7.5 / r.sqrt(), heat: 1.0, cool: 0.34 * r.sqrt(), ..p });
+        self.puff(Puff { vel, quick: 9.0 / r.sqrt(), swell: 0.55, heat: 1.0, cool: 0.36 * r.sqrt(), ..p });
     }
     /// Una nuvola di polvere che si gonfia e resta.
     pub fn dustball(&mut self, at: Vec3, vel: Vec3, r: f32, life: f32, tone: Vec4) {
         let p = Puff::new(Form::Ball { squash: vec3(1.0, 0.66, 1.0) }, at, (r * 0.35, r), life, tone);
-        self.puff(Puff { vel, quick: 3.2, shade: 0.5, ..p });
+        self.puff(Puff { vel, quick: 3.2, swell: 0.4, shade: 0.5, ..p });
+    }
+    /// La polvere di qualcosa che è caduto: i colpi vicini si sommano in una nuvola sola.
+    pub fn fallout(&mut self, foot: Vec3, r: f32, tone: Vec4) {
+        let at = foot + Vec3::Y * r * 0.35;
+        if !self.air.join(at, r, tone) {
+            self.dustball(at, Vec3::Y * 0.8, r, 1.8 + 0.8 * r, tone);
+        }
+        if r > 1.7 && !self.air.swept(foot, r * 2.2) {
+            self.surge(foot, r * 2.2, 0.38 * r, 1.5 + 0.3 * r, tone.with_w(tone.w * 0.75));
+        }
     }
     /// L'onda di polvere che corre raso terra fino a `r`.
     pub fn surge(&mut self, foot: Vec3, r: f32, high: f32, life: f32, tone: Vec4) {
@@ -305,23 +337,33 @@ pub fn show(
     opts: Res<Opts>,
     time: Res<Time>,
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
-    _paper: Single<(), With<Paper>>,
+    paper: Single<&MeshMaterial3d<Sheet>, With<Paper>>,
+    mut sheets: ResMut<Assets<Sheet>>,
 ) {
     let (mut s, f) = cam.into_inner();
     let eye = look.view().translation;
     let ahead = *look.view().forward();
     s.many = Vec4::ZERO;
+    let c = sky.day.cast();
+    let open = if sky.out { 1.0 - 0.85 * sky.under() } else { 0.0 };
+    // la stessa esposizione delle superfici: lux * 1/998 / pi
+    let gold = c.sun * c.lux * 0.00032 * open;
+    let air = if sky.out { c.air * c.lift * 0.00095 } else { Vec3::splat(0.9) };
+    // i foglietti hanno colori scelti a occhio, più chiari di quelli veri: a loro ne va meno
+    let (flat_gold, flat_air) = ((gold * 0.46).extend(0.0), (air * 0.42).extend(0.0));
+    if sheets.get(&paper.0).is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air != flat_air)
+        && let Some(mut m) = sheets.get_mut(&paper.0)
+    {
+        (m.sun, m.gold, m.air) = (c.to.extend(0.0), flat_gold, flat_air);
+    }
     if !cloud.air.busy() && cloud.air.shocks.is_empty() {
         return;
     }
     let grade = opts.detail();
     (s.eye, s.clip_from_world, s.world_from_clip) = (f.eye, f.clip_from_world, f.world_from_clip);
-    let c = sky.day.cast();
-    let open = if sky.out { 1.0 - 0.85 * sky.under() } else { 0.0 };
     s.sun = c.to.extend([0.0, 1.0, 2.0][grade]);
-    // la stessa esposizione delle superfici: lux * 1/998 / pi
-    s.gold = (c.sun * c.lux * 0.00032 * open).extend(0.62 * open * (c.lux / 9000.0).min(1.0));
-    s.air = (if sky.out { c.air * c.lift * 0.00095 } else { Vec3::splat(0.75) }).extend(0.0);
+    s.gold = gold.extend(0.62 * open * (c.lux / 9000.0).min(1.0));
+    s.air = air.extend(0.0);
     s.haze = c.haze.extend(0.0);
     s.clock = vec4(time.elapsed_secs_wrapped(), 0.0, 0.0, 0.0);
 

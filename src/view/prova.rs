@@ -394,7 +394,7 @@ pub fn from_args() -> Option<Script> {
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
         "effetti" => vec![4, 9, 21],
-        "scoppi" => [2, 5, 10, 18, 30, 50, 80, 130].map(|k| 40 + k).to_vec(),
+        "scoppi" | "scoppiprato" => [2, 5, 10, 18, 30, 50, 80, 130].map(|k| 40 + k).to_vec(),
         // i punti deboli da vicino: scorticato, rigattiere, portale
         "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
@@ -598,7 +598,7 @@ pub fn plugin(app: &mut App) {
                 v.warm = super::warm();
             }
             match s.name.as_str() {
-                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" | "scoppi" => {
+                "miracolare" | "lazzaro" | "lazzarolato" | "stella" | "organo" | "carro" | "scoppiprato" => {
                     // un prato aperto e piatto: davanti a chi lancia non c'è niente per 34 metri
                     let mut sim = Sim::shift(zone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
                     let all: Vec<Vec3> = sim.props.iter().map(|q| q.body.pose.translation).collect();
@@ -2914,12 +2914,15 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
         }
         // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca
-        "scoppi" => {
+        "scoppi" | "scoppiprato" => {
             static START: std::sync::OnceLock<(Vec3, f32)> = std::sync::OnceLock::new();
             let (at, yaw) = *START.get_or_init(|| (v.sim.players[0].pos, v.sim.players[0].yaw));
             let turn = Quat::from_rotation_y(yaw);
             let on = |v: &View, x: f32, z: f32| v.sim.soil.on(at + turn * vec3(x, 0.0, -z));
             v.sim.players[0].hp = 100.0;
+            if f == 1 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
             if f == 2 {
                 use crate::sim::prop;
                 for (x, z, g) in [(3.0, 26.0, prop::shed()), (-6.0, 24.0, prop::brick_wall(6.0, 3.2, &[(1.6, 2.8, -1.0, 2.2)], 5))] {

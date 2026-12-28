@@ -4,8 +4,11 @@ import bevy_pbr::render::{
     mesh_view_bindings::{view, fog, globals},
     view_transformations::position_world_to_clip,
 };
-struct Sheet { ink: vec4<f32> }
+// Inchiostro; poi il sole (verso e colore) e la luce del cielo, come li usa volume.wesl
+struct Sheet { ink: vec4<f32>, sun: vec4<f32>, gold: vec4<f32>, air: vec4<f32> }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sheet: Sheet;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var billow: texture_3d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var tile: sampler;
 
 struct In {
     @location(0) position: vec3<f32>,
@@ -114,36 +117,43 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     var o = vec4<f32>(0.0);
     var glow = vec3<f32>(0.0);
     switch kind {
-        case 0: { // fumo
+        case 0: { // fumo: una gobba tonda col rilievo della trama, il sole da una parte e l'ombra dall'altra
             if (d > 1.0) { discard; }
-            let body = puff(uv + vec2<f32>(0.0, -0.10 * age), seed, 1.15);
-            let cut = mix(0.24, 0.98, pow(age, 1.35));
-            let a = smoothstep(cut, cut + 0.13, body) * smoothstep(1.0, 0.86, d);
-            // gobbe illuminate dall'alto
-            let up = puff(uv + vec2<f32>(-0.10, 0.16), seed, 1.15);
-            let lit = clamp(0.55 + (body - up) * 1.5 + uv.y * 0.20, 0.0, 1.0);
-            let line = 1.0 - smoothstep(cut + 0.10, cut + 0.24, body);
-            var s = c * mix(0.34, 1.20, lit);
-            s = mix(s, ink, line * 0.70 * (1.0 - age * 0.6));
-            let hot = max(extra, 0.0) * pow(1.0 - age, 3.0) * smoothstep(0.25, 0.95, body - cut * 0.4);
+            let q = vec3<f32>(uv * 0.30, age * 0.10) + seed * vec3<f32>(37.1, 13.7, 5.3);
+            let n = textureSampleLevel(billow, tile, q, 0.0).r;
+            let f = textureSampleLevel(billow, tile, q * 2.7 + vec3<f32>(0.0, -age * 0.14, 0.0), 0.0).g;
+            let body = 1.0 - d - (1.0 - n) * 0.62 - (1.0 - f) * mix(0.18, 0.34, age);
+            let cut = mix(-0.10, 0.34, pow(age, 1.2));
+            let a = smoothstep(cut, cut + mix(0.16, 0.42, age), body);
+            // la faccia girata verso chi guarda, mossa dalle gobbe
+            let e = 0.05;
+            let nx = textureSampleLevel(billow, tile, q + vec3<f32>(e, 0.0, 0.0), 0.0).r - n;
+            let ny = textureSampleLevel(billow, tile, q + vec3<f32>(0.0, e, 0.0), 0.0).r - n;
+            let bump = normalize(vec3<f32>(uv - vec2<f32>(nx, ny) * 2.4, sqrt(max(1.0 - d * d, 0.02))));
+            let face = (view.world_from_view * vec4<f32>(bump, 0.0)).xyz;
+            let sun = clamp(dot(face, sheet.sun.xyz) * 0.62 + 0.38, 0.0, 1.0) * mix(0.55, 1.0, f);
+            let s = c * (sheet.gold.rgb * sun + sheet.air.rgb * (0.70 + 0.30 * face.y) * mix(0.6, 1.0, n));
+            let hot = max(extra, 0.0) * pow(1.0 - age, 3.0) * smoothstep(0.05, 0.60, body - cut + (0.55 - f) * 0.5);
             let near = smoothstep(0.35, 1.5, far);
-            let alpha = a * in.color.a * near * (1.0 - smoothstep(0.65, 1.0, age));
+            let alpha = a * in.color.a * near * (1.0 - smoothstep(0.55, 1.0, age));
             o = vec4<f32>(s * alpha, alpha);
             // sotto zero la luce dentro è del colore del fumo
-            let own = max(-extra, 0.0) * pow(1.0 - age, 2.0) * smoothstep(0.25, 0.95, body - cut * 0.4);
+            let own = max(-extra, 0.0) * pow(1.0 - age, 2.0) * smoothstep(0.05, 0.60, body - cut);
             glow = (vec3<f32>(3.4, 1.05, 0.18) * hot + c / max(max(c.r, max(c.g, c.b)), 0.01) * own) * alpha;
         }
-        case 1: { // fuoco
+        case 1: { // fuoco: il cuore è chiaro, il bordo si sfilaccia e si fa rosso
             if (d > 1.0) { discard; }
-            let q = uv + vec2<f32>(0.0, 0.25 * age);
-            let body = puff(q, seed, 1.35) - 0.10 * abs(uv.x);
-            let cut = mix(0.16, 1.0, pow(age, 1.1));
-            let a = smoothstep(cut, cut + 0.07, body) * smoothstep(1.0, 0.85, d);
-            let t = clamp((body - cut) / mix(0.55, 0.95, age), 0.0, 1.0);
+            let q = vec3<f32>(uv * 0.34 + vec2<f32>(0.0, -0.16 * age), age * 0.20) + seed * vec3<f32>(37.1, 13.7, 5.3);
+            let n = textureSampleLevel(billow, tile, q, 0.0).r;
+            let f = textureSampleLevel(billow, tile, q * 2.9, 0.0).g;
+            let body = 1.0 - d - (1.0 - n) * 0.60 - (1.0 - f) * 0.30;
+            let cut = mix(-0.16, 0.42, pow(age, 1.1));
+            let a = smoothstep(cut, cut + 0.16, body);
+            let t = clamp((body - cut) / mix(0.55, 0.95, age) + (f - 0.5) * 0.25, 0.0, 1.0);
             let near = smoothstep(0.30, 1.1, far);
-            let line = 1.0 - smoothstep(0.03, 0.13, t);
             let alpha = a * in.color.a * near;
-            o = vec4<f32>(mix(heat(t, c), ink, line * 0.85) * alpha, alpha * mix(0.95, 0.55, t));
+            // somma luce più che coprire: davanti alle cose chiare resta fuoco e non diventa cartone
+            o = vec4<f32>(heat(t, c) * alpha, alpha * mix(0.80, 0.55, t));
         }
         case 2: { // striscia
             let w = 1.0 - abs(uv.y);
@@ -203,7 +213,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let body = 1.0 - d + (n - 0.5) * 0.9;
             let a = smoothstep(0.12, 0.62, body) * (1.0 - smoothstep(0.75, 1.0, age));
             let vein = 1.0 - abs(soft(uv * 7.0 + seed * 20.0) * 2.0 - 1.0);
-            let ember = smoothstep(0.80, 0.97, vein) * smoothstep(0.35, 0.8, body) * pow(1.0 - age, 7.0);
+            let ember = smoothstep(0.86, 0.99, vein) * smoothstep(0.35, 0.8, body) * pow(1.0 - age, 22.0) * n;
             o = vec4<f32>(ink * a, a * 0.88);
             glow = c * ember * 2.0;
         }

@@ -270,6 +270,17 @@ pub struct Sheet {
     /// Inchiostro degli orli.
     #[uniform(0)]
     pub ink: Vec4,
+    /// Verso il sole, il suo colore, la luce del cielo: li tiene aggiornati `volume::show`.
+    #[uniform(0)]
+    pub sun: Vec4,
+    #[uniform(0)]
+    pub gold: Vec4,
+    #[uniform(0)]
+    pub air: Vec4,
+    /// La trama delle gobbe.
+    #[texture(1, dimension = "3d")]
+    #[sampler(2)]
+    pub billow: Handle<Image>,
 }
 const CARD: MeshVertexAttribute = MeshVertexAttribute::new("Card", 77_120_001, VertexFormat::Float32x4);
 const MORE: MeshVertexAttribute = MeshVertexAttribute::new("More", 77_120_002, VertexFormat::Float32x4);
@@ -303,9 +314,9 @@ impl Material for Sheet {
 
 #[derive(Component)]
 pub struct Paper;
-pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut sheets: ResMut<Assets<Sheet>>) {
+pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut sheets: ResMut<Assets<Sheet>>, billow: Res<super::volume::Billow>) {
     let mesh = meshes.add(sheet(&[], Vec3::ZERO));
-    let look = sheets.add(Sheet { ink: vec4(0.010, 0.007, 0.010, 1.0) });
+    let look = sheets.add(Sheet { ink: vec4(0.010, 0.007, 0.010, 1.0), billow: billow.0.clone(), ..default() });
     cmd.spawn((
         Paper,
         Mesh3d(mesh),
@@ -315,7 +326,9 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut sheets: Re
         super::style::Bare,
         Transform::default(),
     ));
-    cmd.insert_resource(Cloud { seed: 77, ..default() });
+    let mut cloud = Cloud { seed: 77, ..default() };
+    cloud.air.wind = vec3(0.75, 0.0, 0.35);
+    cmd.insert_resource(cloud);
 }
 
 /// Un foglietto pronto da scrivere nella mesh, con l'altezza del terreno sotto.

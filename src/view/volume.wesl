@@ -73,8 +73,8 @@ fn blaze(t: f32) -> vec3<f32> {
     return mix(c, vec3<f32>(13.0, 9.0, 4.2), smoothstep(0.78, 1.0, t));
 }
 
-// Quanta materia (x) e quanto calda (y) in un punto. `fine` spento = solo la forma grossa, per l'ombra che si fa da sé.
-fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec2<f32> {
+// Quanta materia (x), quanto calda (y), quanto è addentro (z, sotto zero è fuori) in un punto. `fine` spento = solo la forma grossa, per l'ombra che si fa da sé.
+fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec3<f32> {
     let kind = i32((*b).half.w + 0.5);
     let worn = (*b).fire.y;
     let seed = (*b).fire.w * vec3<f32>(7.1, 3.7, 5.3);
@@ -84,24 +84,24 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec2<f32> {
         // la palla rotola su sé stessa come un anello di fumo: fuori scende, dentro sale
         let q0 = (p - (*b).at.xyz) / (big * (*b).way.xyz);
         let r0 = length(q0);
-        if (r0 > 1.0) { return vec2<f32>(0.0); }
+        if (r0 > 1.0) { return vec3<f32>(0.0, 0.0, -1.0); }
         let rho = max(length(q0.xz), 0.0001);
         let v = vec2<f32>(rho - 0.52, q0.y);
         let a = (*b).fire.z * exp(-dot(v, v) * 3.2);
         let w = vec2<f32>(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a));
         let q = vec3<f32>(q0.x / rho * (0.52 + w.x), w.y, q0.z / rho * (0.52 + w.x));
-        let n = textureSampleLevel(billow, tile, q * 0.27 + seed, 0.0);
-        var body = 1.0 - r0 - (1.0 - n.r) * mix(0.62, 0.80, worn) - worn * 0.34;
-        if (body < -0.12) { return vec2<f32>(0.0); }
+        let n = textureSampleLevel(billow, tile, q * 0.46 + seed, 0.0);
+        var body = 1.0 - r0 - (1.0 - n.r) * mix(0.60, 0.78, worn) - worn * 0.34;
+        if (body < -0.12) { return vec3<f32>(0.0, 0.0, -1.0); }
         var f = 0.5;
         if (fine) {
-            f = textureSampleLevel(billow, tile, q * 0.95 + seed + vec3<f32>(0.0, -age * 0.05, 0.0), 0.0).g;
+            f = textureSampleLevel(billow, tile, q * 1.55 + seed + vec3<f32>(0.0, -age * 0.05, 0.0), 0.0).g;
             body -= (1.0 - f) * mix(0.16, 0.34, worn);
         }
         let hot = (*b).fire.x;
         // il fuoco si vede nelle pieghe fra una gobba e l'altra, e per ultimo nel cuore
-        let t = hot * 1.55 - 0.45 + (0.62 - n.r) * 0.95 * smoothstep(0.0, 0.5, hot) + (0.5 - f) * 0.30 + body * 0.30;
-        return vec2<f32>(smoothstep(0.0, mix(0.10, 0.34, worn), body), t * step(0.02, hot));
+        let t = hot * 1.32 - 0.46 + (0.60 - n.r) * 1.05 * smoothstep(0.0, 0.5, hot) + (0.5 - f) * 0.55 + body * 0.35;
+        return vec3<f32>(smoothstep(0.0, mix(0.07, 0.34, worn), body), t * step(0.02, hot), body);
     }
     let l = p - (*b).root.xyz;
     if (kind == 1) {
@@ -111,26 +111,26 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec2<f32> {
         if (x < 0.0) { x *= 0.42; }
         let y = l.y / (*b).way.y;
         let e = 1.0 - length(vec2<f32>(x, max(y, -y * 1.5)));
-        if (e <= 0.0) { return vec2<f32>(0.0); }
+        if (e <= 0.0) { return vec3<f32>(0.0, 0.0, -1.0); }
         // la trama si allarga con l'onda, e le gobbe rotolano in avanti
         let k = 1.9 / (0.6 + sqrt(big));
-        let curl = vec3<f32>(l.x, l.y - (rho - big) * 0.6, l.z) * k;
-        let n = textureSampleLevel(billow, tile, curl * 0.24 + seed, 0.0);
+        let curl = vec3<f32>(l.x, l.y - (rho - big) * 0.22, l.z) * k;
+        let n = textureSampleLevel(billow, tile, curl * 0.36 + seed, 0.0);
         var body = e - (1.0 - n.r) * mix(0.85, 1.05, worn) - worn * 0.40 + 0.10;
         if (fine && body > -0.12) {
-            body -= (1.0 - textureSampleLevel(billow, tile, curl * 0.85 + seed, 0.0).g) * 0.24;
+            body -= (1.0 - textureSampleLevel(billow, tile, curl * 1.15 + seed, 0.0).g) * 0.24;
         }
-        return vec2<f32>(smoothstep(0.0, 0.32, body), 0.0);
+        return vec3<f32>(smoothstep(0.0, 0.32, body), 0.0, body);
     }
     if (kind == 2) {
         let tall = (*b).half.y * 2.0;
         let h = l.y / tall;
-        if (h < 0.0 || h > 1.0) { return vec2<f32>(0.0); }
+        if (h < 0.0 || h > 1.0) { return vec3<f32>(0.0, 0.0, -1.0); }
         let bend = (*b).way.xz * pow(h, 1.5);
         let r = mix(big, (*b).way.y, pow(h, 0.75));
         let sway = vec2<f32>(sin(h * 5.0 - age * 0.9 + seed.x), cos(h * 4.3 - age * 0.8 + seed.y)) * r * 0.22 * h;
         let e = 1.0 - length(l.xz - bend - sway) / r;
-        if (e <= 0.0) { return vec2<f32>(0.0); }
+        if (e <= 0.0) { return vec3<f32>(0.0, 0.0, -1.0); }
         // sale: la trama scorre verso l'alto, più lenta in cima
         let q = vec3<f32>(l.x - bend.x, l.y - age * (*b).fire.z, l.z - bend.y) / (0.55 * (*b).way.y + 0.45 * r);
         let n = textureSampleLevel(billow, tile, q * 0.25 + seed, 0.0);
@@ -141,7 +141,7 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec2<f32> {
         }
         let hot = (*b).fire.x;
         let t = hot * (1.35 - h * 1.7) + (0.55 - n.r) * 0.7;
-        return vec2<f32>(smoothstep(0.0, 0.26, body) * mix(1.0, 0.45, h), t * step(0.02, hot));
+        return vec3<f32>(smoothstep(0.0, 0.26, body) * mix(1.0, 0.45, h), t * step(0.02, hot), body);
     }
     // il getto di terra: ogni granello è partito dal centro con la sua velocità, e da dove sta adesso si ritrova quale.
     // Così le punte salgono, si piegano e ricadono da sole.
@@ -149,19 +149,19 @@ fn matter(b: ptr<function, Body>, p: vec3<f32>, fine: bool) -> vec2<f32> {
     let v = (l + vec3<f32>(0.0, 4.4 * age * age, 0.0)) / max(run, 0.02);
     let fast = length(v);
     let s = fast / (*b).way.x;
-    if (s > 1.0 || fast < 0.001) { return vec2<f32>(0.0); }
+    if (s > 1.0 || fast < 0.001) { return vec3<f32>(0.0, 0.0, -1.0); }
     let d = v / fast;
     let up = smoothstep((*b).way.y, (*b).way.y + 0.30, d.y);
-    if (up <= 0.0) { return vec2<f32>(0.0); }
-    let n = textureSampleLevel(billow, tile, d * 0.36 + seed, 0.0);
+    if (up <= 0.0) { return vec3<f32>(0.0, 0.0, -1.0); }
+    let n = textureSampleLevel(billow, tile, d * 0.62 + seed, 0.0);
     // ogni verso arriva più o meno lontano: è questo che fa le punte
-    let reach = 0.26 + 0.86 * smoothstep(0.30, 0.86, n.r);
+    let reach = 0.34 + 0.80 * smoothstep(0.25, 0.80, n.r);
     var body = (reach - s) * 1.9;
-    if (body <= 0.0) { return vec2<f32>(0.0); }
+    if (body <= 0.0) { return vec3<f32>(0.0, 0.0, -1.0); }
     body = min(body, 0.75);
-    if (fine) { body -= (1.0 - textureSampleLevel(billow, tile, d * 0.95 + seed + vec3<f32>(0.0, s * 0.45, 0.0), 0.0).g) * (0.45 + 0.35 * s); }
+    if (fine) { body -= (1.0 - textureSampleLevel(billow, tile, d * 1.9 + seed + vec3<f32>(0.0, s * 0.8, 0.0), 0.0).g) * (0.45 + 0.35 * s); }
     body -= worn * 0.75;
-    return vec2<f32>(smoothstep(0.0, 0.35, body) * up, 0.0);
+    return vec3<f32>(smoothstep(0.0, 0.20, body) * up, 0.0, body);
 }
 
 // Entrata e uscita dalla scatola di un corpo.
@@ -241,15 +241,15 @@ fn march(in: FullscreenVertexOutput) -> Half {
             if (m.x <= 0.002) { continue; }
             let ground = smoothstep(0.0, 0.22 * min(b.at.w, 2.0), wall - t);
             let d = m.x * b.tone.w * near * ground;
-            // quanto sole passa
-            var dark = 0.0;
-            let far = b.at.w * 0.30;
-            if (smog.sun.w > 0.5) { dark += matter(&b, p + smog.sun.xyz * far * 0.55, false).x; }
-            if (smog.sun.w > 1.5) { dark += matter(&b, p + smog.sun.xyz * far * 1.7, false).x * 1.5; }
-            if (smog.sun.w < 0.5) { dark = 0.9 - dot(normalize(p - b.at.xyz), smog.sun.xyz) * 1.1; }
-            let sun = exp(-dark * b.tone.w * far * 0.75) * 0.88 + 0.12 * exp(-dark * b.tone.w * far * 0.18);
+            // quanto sole passa: si guarda quanto si è addentro un po' più in là verso il sole, così ogni gobba ha il suo lato
+            var dark = max(m.z, 0.0) * 1.2;
+            let far = select(b.at.w, min(b.way.x, b.way.y * 1.5), b.half.w == 1.0);
+            if (smog.sun.w > 0.5) { dark += max(matter(&b, p + smog.sun.xyz * far * 0.16, false).z + 0.04, 0.0) * 5.5; }
+            if (smog.sun.w > 1.5) { dark += max(matter(&b, p + smog.sun.xyz * far * 0.50, false).z + 0.02, 0.0) * 3.0; }
+            if (smog.sun.w < 0.5) { dark += 0.9 - dot(normalize(p - b.at.xyz), smog.sun.xyz) * 1.1; }
+            let sun = exp(-dark) * 0.80 + 0.20 * exp(-dark * 0.25);
             let high = clamp((p.y - b.at.y) / b.half.y * 0.5 + 0.5, 0.0, 1.0);
-            var l = smog.gold.rgb * sun * phase + smog.air.rgb * mix(0.42, 1.0, high) * (1.0 - 0.45 * m.x);
+            var l = smog.gold.rgb * sun * phase + smog.air.rgb * mix(0.45, 1.0, high) * (0.35 + 0.65 * exp(-max(m.z, 0.0) * 5.0));
             for (var i = 0; i < i32(smog.many.y); i++) {
                 let o = smog.lamps[i].at.xyz - p;
                 let q = dot(o, o);
