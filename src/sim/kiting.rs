@@ -119,6 +119,8 @@ pub struct Kite {
     roll: f32,
     turn: f32,
     pub air: Air,
+    /// E quello prima, per non ripetersi.
+    before: Air,
     /// Secondi prima di cambiare modo, e quando ha perso l'assetto per una raffica: di quanto, da che parte.
     left: f32,
     puff: f32,
@@ -216,6 +218,7 @@ impl Kite {
             roll: 0.0,
             turn: 0.0,
             air: Air::Soar,
+            before: Air::Soar,
             left: 1.0,
             puff: 0.0,
             span: PLAIN,
@@ -738,12 +741,12 @@ impl Kite {
         let d = flat(self.pos - mid);
         let far = d.length();
         if self.left < 0.0 {
-            let pick = rng.f();
+            let (pick, from) = (rng.f(), self.air);
             self.air = match self.air {
                 // dalla picchiata si risale sempre: di slancio, poi a colpi d'ala
                 Air::Stoop => Air::Beat,
                 _ if far > ring + 10.0 => if self.air == Air::Beat { Air::Soar } else { Air::Beat },
-                Air::Beat if pick < 0.30 => Air::Stoop,
+                Air::Beat if pick < 0.30 && self.before != Air::Stoop => Air::Stoop,
                 Air::Beat if pick < 0.72 => Air::Veer,
                 Air::Beat => Air::Soar,
                 Air::Soar if pick < 0.45 => Air::Stoop,
@@ -754,6 +757,7 @@ impl Kite {
                 Air::Gust if pick < 0.65 => Air::Stoop,
                 Air::Gust => Air::Beat,
             };
+            self.before = from;
             let (a, b) = match self.air {
                 Air::Beat => (1.5, 2.4),
                 Air::Soar => (1.0, 1.9),
