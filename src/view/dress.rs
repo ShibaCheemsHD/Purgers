@@ -234,6 +234,10 @@ pub fn suited(g: &Grid) -> Option<(Kind, u32)> {
     }
     Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k) || super::works::name(*k).is_some())
 }
+/// Una struttura vestita in cui si può guardare dentro: rotta, o nata crollata.
+pub fn open(g: &Grid) -> bool {
+    suited(g).is_some_and(|(k, _)| g.twin().is_none() || k.fallen(Vec3::ZERO).is_some())
+}
 fn dress(g: &Grid, who: (Kind, u32)) -> Arc<Dress> {
     let lock = || HANGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, d)) = lock().iter().find(|d| d.0 == who) {
@@ -458,7 +462,7 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
     let ask = |k: usize| apart.is_none_or(|a| a[k]);
     let fresh = g.twin().is_some();
     let home = who.0.home().is_some();
-    let open = !fresh || who.0.fallen(Vec3::ZERO).is_some();
+    let open = open(g);
     // la parte scavata
     let mut inner: Vec<[Option<Raw>; LESS + 1]> = vec![];
     for (k, (lo, hi)) in list.iter().enumerate() {

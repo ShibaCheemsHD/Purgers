@@ -384,6 +384,25 @@ impl Material for Sky {
     }
 }
 
+/// La pelle di ciò che è rotto, uguale a quella delle strutture ma da due lati: dove una rottura toglie la faccia davanti si vede
+/// il dietro dell'altra, della sua materia. Con un lato solo ci si vedrebbe il guscio del tratto, che è nero (`Ink`).
+/// Non vale per tutto perché disegnare anche i rovesci costa.
+pub fn both_sides(s: &Skin) -> Skin {
+    let mut s = s.clone();
+    (s.base.double_sided, s.base.cull_mode) = (true, None);
+    s
+}
+/// La pelle a due lati segue quella delle strutture: stile e mappa del terreno.
+pub fn follow(mut news: MessageReader<AssetEvent<Skin>>, mats: Res<super::Mats>, mut skins: ResMut<Assets<Skin>>) {
+    if !news.read().any(|e| e.is_modified(&mats.4)) {
+        return;
+    }
+    let Some(s) = skins.get(&mats.4).map(both_sides) else { return };
+    if let Some(mut m) = skins.get_mut(&mats.6) {
+        *m = s;
+    }
+}
+
 /// Tratto nero attorno a ogni oggetto.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
 pub struct Ink {
