@@ -51,6 +51,10 @@ impl Default for Station {
 
 const HALF: Vec3 = vec3(0.50, 0.24, 0.30);
 
+/// Le forme da guardare da sole: cassa chiusa, aperta, stazione chiusa, aperta.
+pub fn sample(k: u32) -> Grid {
+    if k < 2 { chest(k == 1) } else { cabinet(k == 3) }.clone()
+}
 /// La cassa, chiusa oppure col coperchio saltato e i serbatoi in vista. Appoggiata a y = 0.
 fn chest(open: bool) -> &'static Grid {
     static KEPT: OnceLock<[Grid; 2]> = OnceLock::new();

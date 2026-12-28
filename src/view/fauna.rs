@@ -168,6 +168,29 @@ fn joints(b: Breed) -> (Vec3, f32, f32, f32) {
     }
 }
 
+/// Una bestia intera e ferma, o un corvo in volo: per guardarla da sola.
+pub fn whole(name: &str) -> Option<Mesh> {
+    let b = match name {
+        "pecora" => Breed::Sheep,
+        "capra" => Breed::Goat,
+        "cervo" => Breed::Deer,
+        "corvo" => {
+            let mut b = Buf::default();
+            crow(&mut b, Vec3::Y * 0.6, vec3(0.5, 0.12, 0.8).normalize(), Vec3::Y, 0.55, 1.0, 1.0);
+            return b.mesh();
+        }
+        _ => return None,
+    };
+    let [body, head, leg] = forms(b);
+    let (neck, hip, wide, long) = joints(b);
+    let mut all = body;
+    _ = all.merge(&head.transformed_by(Transform::from_translation(neck)));
+    for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        _ = all.merge(&leg.clone().transformed_by(Transform::from_xyz(x * wide, hip, z * long)));
+    }
+    Some(all.rotated_by(Quat::from_rotation_y(PI * 0.5)))
+}
+
 #[derive(Default)]
 pub struct Was {
     breed: Option<Breed>,

@@ -328,6 +328,7 @@ pub fn from_args() -> Option<Script> {
         }
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
+        "campione" if !a_scheda().is_empty() => (0..a_scheda().len() as u32).map(|k| 40 + 8 * k).collect(),
         "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
@@ -631,7 +632,7 @@ pub fn plugin(app: &mut App) {
                         return;
                     }
                     // davanti a una struttura non deve starci nessuno
-                    if !WORKS.is_empty() {
+                    if !WORKS.is_empty() || !a_scheda().is_empty() {
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO + Vec3::X * 40.0, HERO + Vec3::X * 40.0);
                         return;
                     }
@@ -1020,7 +1021,7 @@ pub fn plugin(app: &mut App) {
         });
     }
     if scene().as_deref() == Some("campione") {
-        app.add_systems(PostStartup, sample);
+        app.add_systems(PostStartup, sample).add_systems(PostUpdate, leaf);
     }
     if std::env::args().any(|a| a == "ferri") {
         app.add_systems(PostStartup, forge).add_systems(PostUpdate, bench);
@@ -1171,6 +1172,70 @@ fn a_occhio() -> Option<(Vec3, Vec3)> {
     let v: Vec<f32> = a.get(a.iter().position(|x| x == "--occhio")? + 1)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     (v.len() == 6).then(|| (Vec3::from_slice(&v), Vec3::from_slice(&v[3..])))
 }
+/// `--scheda quercia,uova:2,chiesa`: un modello qualunque alla volta, tutti nello stesso posto, inquadrato a misura.
+fn a_scheda() -> Vec<String> {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--scheda").and_then(|i| a.get(i + 1)).map_or(vec![], |l| l.split(',').map(str::to_string).collect())
+}
+/// Il cubettato di un modello della scheda: strutture, piante, cose dei nidi, rifornimenti.
+fn piece(x: &str) -> Option<Grid> {
+    use crate::sim::flora::Kind::*;
+    use crate::sim::lair::{self, Thing};
+    let (name, seed) = x.split_once(':').unwrap_or((x, "0"));
+    let s: u32 = seed.parse().unwrap_or(0);
+    let kind = match name {
+        "casa" => House(s as u8),
+        "fattoria" => Farm,
+        "cipresso" => Cypress,
+        "pioppo" => Poplar,
+        "quercia" => Oak,
+        "ulivo" => Olive,
+        "abete" => Fir,
+        "faggio" => Beech,
+        "ruggine" => Rust,
+        "patriarca" => Elder,
+        "cespuglio" => Bush,
+        "siepe" => Hedge,
+        "tronco" => Log,
+        "ceppo" => Stump,
+        "muschio" => Mossy,
+        "spaventapasseri" => Scarecrow,
+        "secco" => Drywall,
+        _ => {
+            let thing = |t| Some(lair::thing(t, s, 1.0).0);
+            return match name {
+                "uova" => thing(Thing::Eggs),
+                "grappolo" => thing(Thing::Pods),
+                "dita" => thing(Thing::Stalks),
+                "mucchio" => thing(Thing::Heap),
+                "vertebre" => thing(Thing::Spine),
+                "relitto" => thing(Thing::Wreck),
+                "cumulo" => thing(Thing::Mound),
+                "guglia" => thing(Thing::Spire),
+                "carogna" => thing(Thing::Husk),
+                "spuntone" => thing(Thing::Spur),
+                "masso" => thing(Thing::Boulder),
+                "zanna" => Some(lair::tusk(4.0, s).0),
+                "fauci" => Some(lair::gate(5.0).0),
+                "velo" => Some(lair::drape(4.2, s).0),
+                "campata" => Some(lair::great_bay(s).0),
+                "cranio" => Some(lair::great_skull().0),
+                "scorta" => Some(crate::sim::supply::sample(s)),
+                _ => crate::sim::places::sample(name, s),
+            };
+        }
+    };
+    Some(kind.grid(if matches!(kind, House(_)) { 0 } else { s }))
+}
+/// Quale pezzo della scheda è, e le sue misure dal centro della base.
+#[derive(Component)]
+struct Leaf(usize);
+static SPANS: std::sync::Mutex<Vec<Vec3>> = std::sync::Mutex::new(vec![]);
+fn leaf(s: Res<Script>, mut all: Query<(&Leaf, &mut Visibility)>) {
+    for (l, mut v) in &mut all {
+        *v = if l.0 == (s.frame.saturating_sub(33) / 8) as usize { Visibility::Visible } else { Visibility::Hidden };
+    }
+}
 static WORKS: std::sync::LazyLock<Vec<(Vec3, Grid)>> = std::sync::LazyLock::new(a_opera);
 fn a_crollate() -> bool {
     std::env::args().any(|a| a == "--crollate")
@@ -1242,6 +1307,50 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
                 let t = Transform::from_translation(HERO + at + off).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(roll));
                 cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), t));
             }
+        }
+        return;
+    }
+    let pages = a_scheda();
+    if !pages.is_empty() {
+        use bevy::mesh::VertexAttributeValues::Float32x3;
+        let made: Vec<Option<Mesh>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = pages
+                .iter()
+                .map(|x| {
+                    s.spawn(move || {
+                        if let Some(m) = super::fauna::whole(x) {
+                            return Some(m);
+                        }
+                        let g = piece(x)?;
+                        match super::dress::suited(&g) {
+                            Some(w) => super::dress::wear(&g, w, None).remove(0).1,
+                            None => super::mesh::build(&g, false),
+                        }
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
+        });
+        let turn = if std::env::args().any(|a| a == "--voltati") { std::f32::consts::PI } else { 0.0 };
+        for (k, (m, name)) in made.into_iter().zip(&pages).enumerate() {
+            let mut span = Vec3::ONE;
+            if let Some(m) = m {
+                let Some(Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { continue };
+                let (lo, hi) = p.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min((*p).into()), b.max((*p).into())));
+                span = hi - lo;
+                println!("scheda: {name}: {} triangoli, {span:.1}", super::real::weight(&m));
+                // le cose dei nidi e le casse nascono da un angolo della loro griglia
+                let mid = (lo + hi) * 0.5;
+                let q = Quat::from_rotation_y(turn);
+                let off = q * -vec3(mid.x, if lo.y > -0.3 { lo.y } else { 0.0 }, mid.z);
+                let t = Transform::from_translation(FOE + off).with_rotation(q);
+                // le ali dei corvi sono un foglio solo: si vedono da tutte e due le parti
+                let skin = if *name == "corvo" { mats.6.clone() } else { mats.0.clone() };
+                cmd.spawn((Leaf(k), Mesh3d(meshes.add(m)), MeshMaterial3d(skin), t, Visibility::Hidden));
+            } else {
+                println!("scheda: {name}: manca");
+            }
+            SPANS.lock().unwrap().push(span);
         }
         return;
     }
@@ -3424,6 +3533,16 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
+            }
+            let spans = SPANS.lock().unwrap();
+            if !a_scheda().is_empty() && !spans.is_empty() {
+                let d = spans[((f.saturating_sub(33) / 8) as usize).min(spans.len() - 1)];
+                let (r, h) = (vec2(d.x, d.z).length() * 0.5, d.y);
+                let far = (h * 0.62).max(r * 0.72) / 0.80f32.mul_add(0.5, 0.0).tan() + r * 0.6;
+                to = FOE + Vec3::Y * h * 0.47;
+                from = FOE + vec3(0.55, 0.0, 0.83) * far + Vec3::Y * (h * 0.40 + far * 0.17).max(0.5);
+                l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), 0.80));
+                return;
             }
             l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
         }
