@@ -42,7 +42,7 @@ struct Mood {
     // scala un poco i gradini (oltre 1 è notte, e il terreno prende tutto il colore della luna), o dossi e ombre delle nuvole finirebbero tutti nello stesso
     lit: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 70>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 73>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -65,7 +65,7 @@ struct Dents {
 fn soft(m: f32) -> f32 {
     let k = u32(m + 0.5);
     if (k == 1u || k == 4u) { return 0.35; }
-    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u));
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 70u && k <= 72u));
 }
 // Quanto si sposta il punto p, sommando tutte le botte recenti.
 fn give(p: vec3<f32>) -> vec3<f32> {
@@ -168,7 +168,7 @@ fn rich(c: vec3<f32>, m: u32) -> vec3<f32> {
     // il prato al sole diventava acido: solo il verde si calma
     if (m == GROUND) { return vivid(c, mix(0.92, 0.72, smoothstep(0.02, 0.25, (c.g - max(c.r, c.b)) / max(c.g, 0.001)))); }
     if (m == 58u) { return vivid(c, 1.12); }
-    if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || (m >= 32u && m <= 34u)) { return c; }
+    if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || m >= 70u || (m >= 32u && m <= 34u)) { return c; }
     let top = max(c.r, max(c.g, c.b));
     let full = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
     // il verde è quello che scappa per primo
@@ -436,7 +436,7 @@ fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
     if ((id >= 9u && id <= 11u) || id == CONCRETE || id == 69u) { return 12; }
     if ((id >= 24u && id <= 26u) || id == 68u) { return 13; }
     if (id == 52u) { return 14; }
-    if (id == 3u || (id >= 32u && id <= 34u)) { return 16; }
+    if (id == 3u || id == 70u || (id >= 32u && id <= 34u)) { return 16; }
     if (id == 1u || id == 4u) { return 17; }
     return -1;
 }
@@ -1162,7 +1162,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);
-        if (mood.shade.w > 1.5 && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || (ids[k] >= 32u && ids[k] <= 34u))) {
+        if (mood.shade.w > 1.5 && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 70u || (ids[k] >= 32u && ids[k] <= 34u))) {
             // tutto il corpo è carne: una ferita si legge solo se quella intatta è secca e scura e quella aperta è viva.
             // Dal fuori al dentro: sangue che cola, un orlo chiaro di grasso strappato, polpa fresca e bagnata
             let rag = (noise(p.xy * 24.0 + p.z * 17.0) - 0.5) * 0.24 + (t.height - 0.5) * 0.08;

@@ -49,7 +49,9 @@ pub mod star;
 mod stand;
 pub mod supply;
 pub mod swarm;
+pub mod spit;
 pub mod throat;
+pub mod tumor;
 pub mod voxel;
 
 #[cfg(test)]
@@ -539,6 +541,8 @@ pub struct Player {
     pub drop: bool,
     /// Secondi da quando ha perso il terreno, e per cui vale ancora un salto o un colpo chiesto un attimo prima.
     pub air: f32,
+    /// Muco che incolla le gambe, 1..0: un colpo d'ala lo strappa via.
+    pub mire: f32,
     /// Botta dell'atterraggio, 1..0: finché dura si cammina a fatica.
     pub jar: f32,
     want_jump: f32,
@@ -628,6 +632,10 @@ pub struct World {
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
     pub stars: Vec<star::Star>,
+    /// Colpi in aria e pozze degli scorticati che sparano, e quanto manca perché ne tocchi a un altro.
+    pub spits: Vec<spit::Spit>,
+    pub pools: Vec<spit::Pool>,
+    hush: f32,
     pub organs: Vec<organ::Organ>,
     pub chariots: Vec<chariot::Chariot>,
     pub soldiers: Vec<lazarus::Soldier>,
@@ -733,6 +741,7 @@ impl World {
                     bark: 0.0,
                     bite: Vec3::ZERO,
                     gloom: 0.0,
+                    mire: 0.0,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -767,6 +776,9 @@ impl World {
             fence: None,
             hands: vec![],
             stars: vec![],
+            spits: vec![],
+            pools: vec![],
+            hush: 0.0,
             organs: vec![],
             chariots: vec![],
             soldiers: vec![],
@@ -1011,6 +1023,8 @@ impl World {
                 None => self.wound(who, out),
             }
         }
+        self.run_guns(out);
+        self.run_spits(out);
         for f in &mut self.pack {
             f.over = (f.over - 1.5 * DT).max(0.0);
         }
@@ -1083,6 +1097,8 @@ impl World {
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
             .chain(self.stars.iter().map(|s| &s.body))
+            .chain(self.spits.iter().map(|s| &s.body))
+            .chain(self.pools.iter().map(|p| &p.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
             .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
             .chain(self.organs.iter().filter(|o| o.held()).flat_map(|o| &o.racks))
@@ -1473,7 +1489,7 @@ impl World {
             WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
         };
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
-        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar);
+        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         let want = dir * speed;
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa

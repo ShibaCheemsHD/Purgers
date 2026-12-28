@@ -77,6 +77,9 @@ pub mod mat {
     pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
     pub const BEAM: u8 = 68; // travi e assi lunghe: si vedono come legno, ma attraversano una stanza
     pub const ASHLAR: u8 = 69; // conci squadrati: archi e pilastri di pietra
+    pub const TUMOR: u8 = 70; // pelle tesa e malata sopra le masse
+    pub const BILE: u8 = 71; // acido
+    pub const PHLEGM: u8 = 72; // muco che appiccica
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

@@ -9,9 +9,10 @@
 use super::carnal::over;
 use super::flayed::{Kind, Limb, SIZE};
 use super::model::{self, add, blend, both, cap, ell, tube};
+use super::tumor::{self, Ammo, Gun, Mark, Mass, Way, What};
 use super::skinned::{self, Muscle, Shape, h, muscle, rough, worn};
 use super::voxel::{Grid, mat};
-use bevy::math::{Vec3, vec3};
+use bevy::math::{Mat3, Quat, Vec3, vec3};
 use std::f32::consts::PI;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -139,6 +140,10 @@ struct Plan {
     rags: Vec<(Vec3, Vec3, u8)>,
     /// Bitorzoli di muscolo.
     lumps: Vec<(Vec3, Vec3)>,
+    /// Le masse, e i pezzi di corpo cresciuti dove capita: questi si posano solo a forma finita.
+    masses: Vec<Mass>,
+    marks: Vec<Mark>,
+    gun: Option<Gun>,
 }
 impl Plan {
     /// Quanto è grosso il tronco lungo la schiena.
@@ -152,7 +157,7 @@ impl Plan {
     }
 }
 
-fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
+fn plan(seed: u32, base: usize, gun: Option<(Way, Ammo)>) -> (Plan, [Limb; 6], [Mold; 6]) {
     let d = &mut Dice(seed.wrapping_mul(0x9e37_79b9) ^ 0x51ab, 0);
     // un po' di un'altra schiena, e i punti spostati: due con la stessa base non si somigliano
     let other = (base + 1 + d.pick(LITTER - 1)) % LITTER;
@@ -165,17 +170,21 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
     let mut p = Plan {
         seed: (seed % 100_000) as i32,
         back: Back::new(pts),
-        fat: d.of(0.145, 0.195) / long.sqrt(),
+        fat: d.of(0.180, 0.245) / long.sqrt(),
         bulge: d.of(0.15, 0.75),
         thin: d.of(0.15, 0.65),
         thews: vec![],
         joints: vec![],
         spurs: vec![],
-        spikes: (if d.yes(0.25) { 0.05 } else { d.of(0.10, 0.34) }, d.f()),
+        spikes: (if d.yes(0.5) { 0.05 } else { d.of(0.10, 0.24) }, d.f()),
         shields: vec![],
         rags: vec![],
         lumps: vec![],
+        masses: vec![],
+        marks: vec![],
+        gun: None,
     };
+    p.gun = gun.map(|(way, ammo)| mount(&p.back, way, ammo, d));
     // muscoli lunghi in tre file, ognuno accavallato al successivo
     for k in 0..4 {
         let (a, b) = (0.23 * k as f32 - 0.01, 0.23 * k as f32 + 0.33);
@@ -238,7 +247,7 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
             let gap = hip.distance(foot);
             // coscia corta su un osso lungo, o quasi uguali
             let up = if big { 0.80 } else { (gap * (0.26 + 0.24 * thigh)).max(0.27) + 0.04 * d.f() };
-            let mold = Mold { blade: pair == 0 && (arms && d.yes(0.6) || big), clad: !small && d.yes(clad * 0.6), thick: big, ..Mold::fit(up, gap) };
+            let mold = Mold { blade: pair == 0 && (arms && d.yes(0.6) || big), clad: !small && d.yes(clad * 0.6), thick: big, sick: d.yes(0.65), ..Mold::fit(up, gap) };
             let (up, low) = mold.size();
             // la zampa davanti deve arrivare a chi ha di fronte
             let pole = if big { vec3(side * 0.45, 1.0, -0.3) } else { vec3(side * d.of(0.10, 0.45), 0.15, bend[pair]) };
@@ -249,7 +258,7 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
                 let q = (t + a).clamp(0.0, 1.0);
                 muscle(p.core(q) + p.back.up(q) * p.girth(q) * y + Vec3::X * side * 0.05, hip + Vec3::X * side * 0.03, Vec3::X * side + p.back.up(t) * y, g * r, 1.2, 6.0)
             };
-            let fat = if big { 0.80 } else { 0.56 };
+            let fat = if big { 0.90 } else { 0.70 };
             let fan = vec![m(-0.15, 0.80, fat), m(0.16, 0.80, fat), m(0.02, -0.70, fat), m(0.15, -0.10, fat * 0.9)];
             p.joints.push((hip, fan));
         }
@@ -259,20 +268,20 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
     let (front, ahead) = (p.back.at(0.0), -p.back.run(0.03));
     if d.yes(0.30) && front.y > 0.7 {
         let end = front + ahead * 0.22 - Vec3::Y * d.of(0.40, 0.62);
-        p.spurs.push(Spur { a: front, b: front + ahead * 0.52 + Vec3::Y * 0.06, c: end, r: 0.062 });
+        p.spurs.push(Spur { a: front, b: front + ahead * 0.52 + Vec3::Y * 0.06, c: end, r: 0.078 });
     } else {
-        for k in 0..3 + d.pick(3) {
+        for k in 0..2 + d.pick(3) {
             let a = k as f32 * 2.4 + d.f();
             let off = vec3(a.cos(), a.sin() * 0.8, 0.0);
             let from = p.core(0.04) + off * p.fat * 0.45;
             let to = from + ahead.lerp(off, 0.35) * d.of(0.16, 0.36);
-            p.spurs.push(Spur { a: from, b: from.lerp(to, 0.5) + off * 0.04, c: to, r: 0.034 });
+            p.spurs.push(Spur { a: from, b: from.lerp(to, 0.5) + off * 0.04, c: to, r: 0.046 });
         }
     }
 
     // escrescenze: due o tre tipi diversi, ognuna dove capita
     let first = d.pick(5);
-    for g in 0..2 + d.pick(2) {
+    for g in 0..1 + d.pick(2) {
         match (first + g * (1 + d.pick(2))) % 5 {
             // costole aperte, tutte e due i fianchi o uno solo
             0 | 1 => {
@@ -291,7 +300,7 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
                         let (a, up, run) = (p.back.at(t), p.back.up(t), p.back.run(t));
                         let l = l * (1.0 - 0.10 * (k as f32 - n as f32 * 0.4).abs()) * d.of(0.85, 1.12);
                         let c = a + vec3(s * out * 0.62, 0.0, 0.0) - up * l + run * l * 0.25;
-                        p.spurs.push(Spur { a, b: a + vec3(s * (out + 0.14), 0.0, 0.0) + up * 0.05, c, r: 0.034 });
+                        p.spurs.push(Spur { a, b: a + vec3(s * (out + 0.14), 0.0, 0.0) + up * 0.05, c, r: 0.047 });
                     }
                 }
             }
@@ -304,7 +313,7 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
                     let dir = (p.back.up(t) + Vec3::X * s * d.of(-0.2, 1.1) + p.back.run(t) * d.of(-0.7, 0.7)).normalize();
                     let l = d.of(0.26, 0.58) * if k == 0 { 1.25 } else { 1.0 };
                     let bend = vec3(d.f() - 0.5, d.f() - 0.2, d.f() - 0.5) * 0.18;
-                    p.spurs.push(Spur { a, b: a + dir * l * 0.55 + bend, c: a + dir * l + bend * 0.4, r: d.of(0.034, 0.052) });
+                    p.spurs.push(Spur { a, b: a + dir * l * 0.55 + bend, c: a + dir * l + bend * 0.4, r: d.of(0.044, 0.068) });
                 }
             }
             // ossa lunghe che bucano la schiena sopra le anche, come pali
@@ -314,7 +323,7 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
                 for h in on.iter().skip(from).take(2 + 2 * d.pick(2)) {
                     let l = d.of(0.45, 0.78);
                     let c = *h + vec3(h.x.signum() * 0.06, l, 0.20 * (d.f() - 0.5));
-                    p.spurs.push(Spur { a: *h, b: h.lerp(c, 0.5) + Vec3::X * h.x.signum() * 0.05, c, r: 0.056 });
+                    p.spurs.push(Spur { a: *h, b: h.lerp(c, 0.5) + Vec3::X * h.x.signum() * 0.05, c, r: 0.072 });
                 }
             }
             // un braccino secco, mai cresciuto
@@ -323,8 +332,8 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
                 let a = p.core(t) + Vec3::X * s * p.girth(t) * 0.7;
                 let elbow = a + vec3(s * d.of(0.20, 0.32), d.of(0.05, 0.28), d.of(-0.15, 0.15));
                 let tip = elbow + vec3(s * d.of(-0.05, 0.15), -d.of(0.22, 0.40), d.of(-0.20, 0.10));
-                p.spurs.push(Spur { a: elbow, b: a.lerp(elbow, 0.5) + Vec3::Y * 0.04, c: a, r: 0.034 });
-                p.spurs.push(Spur { a: elbow, b: elbow.lerp(tip, 0.5) + Vec3::X * s * 0.06, c: tip, r: 0.036 });
+                p.spurs.push(Spur { a: elbow, b: a.lerp(elbow, 0.5) + Vec3::Y * 0.04, c: a, r: 0.052 });
+                p.spurs.push(Spur { a: elbow, b: elbow.lerp(tip, 0.5) + Vec3::X * s * 0.06, c: tip, r: 0.048 });
             }
         }
     }
@@ -341,16 +350,116 @@ fn plan(seed: u32, base: usize) -> (Plan, [Limb; 6], [Mold; 6]) {
         let out = p.back.up(t) * a.cos() + Vec3::X * a.sin();
         p.lumps.push((p.core(t) + out * p.girth(t) * 0.85, vec3(d.of(0.07, 0.13), d.of(0.07, 0.12), d.of(0.08, 0.16))));
     }
+    // le masse: una grande e fuori posto, le altre dove trovano da crescere, quasi tutte dallo stesso lato
+    let (sick, skin) = (d.side(), d.of(0.30, 0.95));
+    for k in 0..4 + d.pick(4) {
+        let t = d.of(0.10, 0.92);
+        let side = if d.yes(0.75) { sick } else { -sick };
+        let a = side * d.of(0.2, 2.3);
+        let r = if k == 0 { d.of(0.30, 0.42) } else { d.of(0.14, 0.27) };
+        let out = p.back.up(t) * a.cos() + Vec3::X * a.sin();
+        let mut at = p.core(t) + out * p.girth(t) * 0.92;
+        at.y = at.y.max(r * 1.3 + 0.16);
+        let far = vec3(1.08, 2.5, 1.66) - Vec3::splat(r * 1.35);
+        at = at.clamp(-far, far);
+        // davanti alla canna di chi spara non cresce niente
+        if p.gun.is_some_and(|g| at.distance(g.at) < r + 0.34 || cap(at, g.at, g.muzzle + (g.muzzle - g.at), 0.0, 0.0) < r + 0.14) {
+            continue;
+        }
+        p.masses.push(Mass::new(at, r, skin, p.seed + k as i32));
+    }
+    if let Some(g) = p.gun {
+        let free = |v: Vec3| cap(v, g.at, g.muzzle + (g.muzzle - g.at) * 0.8, 0.0, 0.0) > 0.27;
+        p.spurs.retain(|s| free(s.b) && free(s.c));
+    }
     // placche: da nessuna a tre
     for k in 0..[0, 1, 1, 2, 2, 3][d.pick(6)] {
         let shield = Shield { t: d.of(0.12, 0.88), turn: d.of(-1.5, 1.5), long: d.of(0.15, 0.30), wide: d.of(0.55, 1.05), seed: seed ^ k as u32 };
         // due sulla stessa carne si fonderebbero
         let near = |o: &Shield| (o.t - shield.t).abs() < o.long + shield.long && (o.turn - shield.turn).abs() < o.wide + shield.wide;
-        if !p.shields.iter().any(near) {
+        let gun = p.gun.is_some_and(|g| p.back.at(shield.t).distance(g.at) < shield.long + 0.45 && shield.turn.abs() < shield.wide + 0.4);
+        if !gun && !p.shields.iter().any(near) {
             p.shields.push(shield);
         }
     }
     (p, limbs, molds)
+}
+
+/// Dove l'organo per sparare esce dalla schiena.
+fn mount(back: &Back, way: Way, ammo: Ammo, d: &mut Dice) -> Gun {
+    let high = |from: f32, to: f32| (0..=8).map(|k| from + (to - from) * k as f32 / 8.0).max_by(|a, b| back.at(*a).y.total_cmp(&back.at(*b).y)).unwrap();
+    match way {
+        Way::Gullet => {
+            let t = high(0.06, 0.40);
+            let at = back.at(t) + vec3(d.of(-0.08, 0.08), 0.30, -0.22);
+            let set = Quat::from_rotation_y(d.of(-0.12, 0.12)) * Quat::from_rotation_x(0.10);
+            Gun { way, ammo, at, muzzle: at + set * vec3(0.0, 0.0, -0.36), set }
+        }
+        Way::Mortar => {
+            let t = high(0.42, 0.72);
+            let y = (back.up(t) * 0.8 + Vec3::Y * 0.6 + Vec3::X * d.of(-0.25, 0.25)).normalize();
+            let x = y.cross(Vec3::Z).normalize();
+            let set = Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)));
+            let at = back.at(t) + y * 0.10;
+            Gun { way, ammo, at, muzzle: at + y * 0.48, set }
+        }
+        Way::Sling => {
+            let t = high(0.25, 0.60);
+            let at = back.at(t) + back.up(t) * 0.05 + Vec3::Y * 0.04;
+            Gun { way, ammo, at, muzzle: at + Vec3::Y * 0.8, set: Quat::from_rotation_z(d.of(-0.15, 0.15)) }
+        }
+    }
+}
+
+/// Bocche, occhi, denti e branchie: si posano sulla superficie finita, dove capita ma mai davanti come un muso.
+fn scars(w: &Plan, near: &Blocks, seed: u32, rich: bool) -> Vec<Mark> {
+    let d = &mut Dice(seed.wrapping_mul(0x85eb_ca6b) ^ 0x33, 0);
+    let mut out: Vec<Mark> = vec![];
+    let many = if rich { 3 + d.pick(3) } else { d.pick(2) };
+    let first = d.pick(4);
+    for n in 0..many * 5 {
+        if out.len() == many {
+            break;
+        }
+        // la prima è la più grande, e sta sulla massa più grande; ogni tanto invece si apre un fianco intero
+        let what = match if out.is_empty() { 0 } else { (first + out.len()) % 4 } {
+            0 => What::Mouth { long: if out.is_empty() { d.of(0.20, 0.30) } else { d.of(0.11, 0.17) }, open: d.of(0.045, 0.085), tongue: d.yes(0.5) },
+            1 => What::Eyes,
+            2 => What::Teeth,
+            _ => What::Gills,
+        };
+        let (from, dir, along) = if !w.masses.is_empty() && (out.is_empty() && n == 0 || d.yes(0.65)) {
+            let m = if out.is_empty() { &w.masses[0] } else { &w.masses[d.pick(w.masses.len())] };
+            let t = w.back.near(m.at, 0..CUTS);
+            let away = (m.at - w.core(t)).normalize_or(Vec3::Y);
+            (m.at, away + vec3(d.f() - 0.5, d.of(-0.3, 0.6), d.f() - 0.5) * 0.9, vec3(d.f() - 0.5, d.f() - 0.5, d.f() - 0.5))
+        } else {
+            let t = d.of(0.18, 0.85);
+            let a = d.side() * d.of(0.9, 1.9);
+            (w.core(t), w.back.up(t) * a.cos() + Vec3::X * a.sin(), w.back.run(t) + w.back.up(t) * d.of(-0.4, 0.4))
+        };
+        let dir = dir.normalize_or(Vec3::Y);
+        if dir.z < -0.72 || dir.y < -0.6 {
+            continue;
+        }
+        // da dentro verso fuori, fino all'aria aperta
+        let (mut l, mut clear) = (0.0, 0);
+        while clear < 5 && l < 0.7 {
+            l += 0.012;
+            let o = body(from + dir * l, w, near);
+            clear = if o.1 > 0.0 { clear + 1 } else { 0 };
+        }
+        let at = from + dir * (l - 0.012 * 5.0);
+        let mark = Mark::new(what, at, dir, along, (seed % 9973) as i32 + n as i32);
+        let hip = w.joints.iter().any(|j| j.0.distance(at) < mark.reach() * 0.7 + 0.08);
+        let gun = w.gun.is_some_and(|g| g.at.distance(at) < mark.reach() + 0.30);
+        let plate = body(at - dir * 0.02, w, near).0;
+        if l >= 0.7 || hip || gun || matches!(plate, mat::PLATE | mat::BONE) || out.iter().any(|m| m.at.distance(at) < (m.reach() + mark.reach()) * 0.85) {
+            continue;
+        }
+        out.push(mark);
+    }
+    out
 }
 
 // ---------------------------------------------------------------------- forma
@@ -368,6 +477,7 @@ struct Block {
     fans: Vec<Muscle>,
     spurs: Vec<u16>,
     rags: Vec<u16>,
+    masses: Vec<u16>,
     /// Quali tratti della schiena possono essere i più vicini.
     cuts: std::ops::Range<usize>,
 }
@@ -394,6 +504,7 @@ impl Blocks {
                 thews: w.thews.iter().filter(|m| near(q, m)).map(small).collect(),
                 fans: w.joints.iter().flat_map(|j| &j.1).filter(|m| near(p, m)).map(small).collect(),
                 spurs: (0..w.spurs.len()).filter(|k| tri(w.spurs[*k].a, w.spurs[*k].b, w.spurs[*k].c) < w.spurs[*k].r + reach).map(|k| k as u16).collect(),
+                masses: (0..w.masses.len()).filter(|k| p.distance(w.masses[*k].at) < w.masses[*k].reach() + reach).map(|k| k as u16).collect(),
                 rags: (0..w.rags.len()).filter(|k| tri(w.rags[*k].0, w.rags[*k].1, w.rags[*k].1) < 0.08 + reach).map(|k| k as u16).collect(),
             }
         });
@@ -486,7 +597,8 @@ fn body(p: Vec3, w: &Plan, near: &Blocks) -> Shape {
     let run = w.back.run(t);
     let (x, y, z) = (away.x, away.dot(up), away.dot(run));
     let rad = x.hypot(y).max(z.abs() * 1.2);
-    if rad < g * 0.92 - 0.09 {
+    let marked = w.marks.iter().any(|m| p.distance_squared(m.at) < m.reach() * m.reach());
+    if rad < g * 0.92 - 0.09 && !marked {
         return (mat::FLESH, rad - g * 0.92);
     }
     let core = rad - g * 0.92 + 0.02 * rough(p * 9.0, 16);
@@ -505,6 +617,24 @@ fn body(p: Vec3, w: &Plan, near: &Blocks) -> Shape {
         let q = p - *c;
         let wave = super::flayed::strands(q.y.atan2(q.x) * 1.0, q.z * 5.0, 5.0);
         o = add(o, mat::MUSCLE_Z, ell(p, *c, *r) - 0.007 * wave);
+    }
+    for &k in &near.masses {
+        let n = w.masses[k as usize].shape(p);
+        if n.1 < o.1 + 0.07 {
+            o = (if n.1 < o.1 && n.1 < 0.0 { n.0 } else { o.0 }, blend(o.1, n.1, 0.07));
+        }
+    }
+    if let Some(gun) = &w.gun {
+        o = gun.base(o, p);
+    }
+    if o.1 < 0.0 && o.0 == mat::AIR {
+        // il raccordo fra due masse è pelle
+        o.0 = mat::TUMOR;
+    }
+    if marked {
+        for m in &w.marks {
+            o = m.on(o, p);
+        }
     }
     for &k in &near.rags {
         let (a, c, m) = &w.rags[k as usize];
@@ -557,8 +687,9 @@ fn body(p: Vec3, w: &Plan, near: &Blocks) -> Shape {
         if l > 0.05 {
             let tip = c + up * l + run * l * 0.55 + Vec3::X * 0.25 * h(k + w.seed, 5) * l;
             let mid = c.lerp(tip, 0.5) - run * 0.02;
-            if !spare(p, c, mid, tip, 0.034, o.1) {
-                o = add(o, mat::BONE, quill(p, c, mid, tip, 0.034) + 0.003 + worn());
+            let gun = w.gun.is_some_and(|g| cap(tip, g.at, g.muzzle, 0.0, 0.0) < 0.34);
+            if !gun && !spare(p, c, mid, tip, 0.044, o.1) {
+                o = add(o, mat::BONE, quill(p, c, mid, tip, 0.044) + 0.003 + worn());
             }
         }
     }
@@ -578,6 +709,8 @@ struct Mold {
     /// Con una placca sul muscolo.
     clad: bool,
     thick: bool,
+    /// Con una massa cresciuta sopra.
+    sick: bool,
 }
 impl Mold {
     /// L'osso giusto per tenere l'anca a `gap` dal piede col ginocchio appena piegato.
@@ -595,8 +728,8 @@ impl Mold {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Part {
-    Up { long: i32, clad: bool, thick: bool },
-    Low { long: i32, blade: bool, thick: bool },
+    Up { long: i32, clad: bool, thick: bool, sick: bool },
+    Low { long: i32, blade: bool, thick: bool, sick: bool },
 }
 /// Uno stampo, scolpito la prima volta che serve.
 fn bone(part: Part) -> Grid {
@@ -604,12 +737,18 @@ fn bone(part: Part) -> Grid {
     let cell = RACK.lock().unwrap().entry(part).or_default().clone();
     cell.get_or_init(|| {
         let (lo, hi, f): (Vec3, Vec3, Box<dyn Fn(Vec3) -> Shape + Sync>) = match part {
-            Part::Up { long, clad, thick } => {
-                let (l, s) = (long as f32 * 0.01, if thick { 1.45 } else { 0.80 });
+            Part::Up { long, clad, thick, sick } => {
+                let (l, s) = (long as f32 * 0.01, if thick { 1.60 } else { 1.10 });
+                let lump = Mass::new(vec3(0.05 * s, -l * 0.42, 0.03), if thick { 0.20 } else { 0.155 }, 0.7, long);
                 let f = move |p: Vec3| {
                     let r = if long < 40 { 0.088 } else { 0.098 };
                     let (m, d) = skinned::upper(p / s, l / s, r);
                     let mut o = (m, d * s);
+                    if sick {
+                        let n = lump.shape(p);
+                        o = (if n.1 < 0.0 && n.1 < o.1 { n.0 } else { o.0 }, blend(o.1, n.1, 0.05));
+                        o.0 = if o.1 < 0.0 && o.0 == mat::AIR { mat::TUMOR } else { o.0 };
+                    }
                     if clad {
                         // un guscio sul lato di fuori, più lungo del muscolo, retto da due nodi
                         let c = vec3(0.0, -l * 0.46, 0.0);
@@ -625,17 +764,32 @@ fn bone(part: Part) -> Grid {
                     }
                     o
                 };
-                let w = if thick { 0.30 } else { 0.18 };
+                let w = if thick { 0.40 } else if sick || clad { 0.31 } else { 0.20 };
                 (vec3(-w, -l - 0.24 * s, -w), vec3(w + 0.03, 0.14 * s, w), Box::new(f))
             }
-            Part::Low { long, blade, thick } => {
-                let (l, s) = (long as f32 * 0.01, if thick { 1.45 } else if long > 100 { 0.95 } else { 0.80 });
+            Part::Low { long, blade, thick, sick } => {
+                let (l, s) = (long as f32 * 0.01, if thick { 1.45 } else if long > 100 { 1.50 } else { 1.30 });
+                let lump = Mass::new(vec3(0.03, -l * 0.24, 0.02), 0.095 * s, 0.8, long + 7);
                 let f = move |p: Vec3| {
                     let (m, d) = if blade { skinned::blade(p / s, l / s) } else { skinned::spike(p / s, l / s) };
-                    (m, d * s)
+                    // la carne scende a metà osso, a noduli
+                    let t = (-p.y / l).clamp(0.0, 1.0);
+                    let fat = 0.062 * s * (1.0 - (t / 0.62).powi(2)).max(-0.4) + 0.016 * rough(p * 13.0, 75) * 2.0;
+                    let sleeve = (cap(p, vec3(0.012, 0.0, 0.0), vec3(0.045 * s, -l * 0.62, 0.0), 0.0, 0.0) - fat).max(-0.05 - p.y - l);
+                    let mut o = (m, d * s);
+                    if sleeve < o.1 {
+                        o = (if sleeve < 0.0 { if rough(p * 6.0, 76) > 0.0 { mat::TUMOR } else { mat::MUSCLE } } else { o.0 }, sleeve);
+                    }
+                    if sick {
+                        let n = lump.shape(p);
+                        o = (if n.1 < 0.0 && n.1 < o.1 { n.0 } else { o.0 }, blend(o.1, n.1, 0.03));
+                        o.0 = if o.1 < 0.0 && o.0 == mat::AIR { mat::TUMOR } else { o.0 };
+                    }
+                    o
                 };
-                let (x, z) = if blade { (0.34 * s, 0.11 * s) } else { (0.17 * s, 0.10 * s) };
-                (vec3(-0.11 * s, -l - 0.03, -z), vec3(x, 0.10 * s, z), Box::new(f))
+                let side = if sick { 0.17 * s } else { 0.11 * s };
+                let (x, z) = (if blade { 0.34 * s } else { 0.17 * s }, side);
+                (vec3(-side, -l - 0.03, -z), vec3(x, 0.10 * s, z), Box::new(f))
             }
         };
         let mut g = Grid::sculpt_fine(lo, hi, VOX, FINE, f);
@@ -648,12 +802,14 @@ fn bone(part: Part) -> Grid {
 // ---------------------------------------------------------------------- razza
 
 /// Una razza intera. `base` è la schiena di partenza, da 0 a `LITTER`.
-pub fn sprout(seed: u32, base: usize) -> Arc<Kind> {
-    let (w, mut limbs, molds) = plan(seed, base % LITTER);
+/// `rich`: pieno di pezzi fuori posto. `gun`: con che cosa spara, se spara.
+pub fn sprout(seed: u32, base: usize, rich: bool, gun: Option<(Way, Ammo)>) -> Arc<Kind> {
+    let (mut w, mut limbs, molds) = plan(seed, base % LITTER, gun);
     // il centro del corpo: metà della carne, da terra
     let tall = (0..=10).map(|k| w.core(k as f32 * 0.1).y).sum::<f32>() / 11.0;
     let mid = Vec3::Y * tall;
     let near = Blocks::new(&w, vec3(-1.12, 0.0, -1.54), vec3(1.12, 2.6, 1.70));
+    w.marks = scars(&w, &near, seed, rich);
     let f = |p: Vec3| body(p + mid, &w, &near);
     // la scatola più stretta che lo contiene, guardando di grosso
     let step = 0.05;
@@ -663,7 +819,7 @@ pub fn sprout(seed: u32, base: usize) -> Arc<Kind> {
             for k in 0..64 {
                 let p = vec3(i as f32 * step - 1.1, j as f32 * step - tall, k as f32 * step - 1.5);
                 let b = near.at(p + mid);
-                let bare = b.thews.is_empty() && b.fans.is_empty() && b.spurs.is_empty() && b.rags.is_empty();
+                let bare = b.thews.is_empty() && b.fans.is_empty() && b.spurs.is_empty() && b.rags.is_empty() && b.masses.is_empty() && w.gun.is_none_or(|g| g.at.distance(p + mid) > 0.9);
                 if !bare && f(p).1 < step * 0.75 {
                     (lo, hi) = (lo.min(p), hi.max(p));
                 }
@@ -680,18 +836,28 @@ pub fn sprout(seed: u32, base: usize) -> Arc<Kind> {
         l.hip -= mid;
     }
     let part = |k: usize, f: fn(Mold) -> Part| limbs[k].on.then(|| bone(f(molds[k])));
-    let up = std::array::from_fn(|k| part(k, |m| Part::Up { long: m.up, clad: m.clad, thick: m.thick }));
-    let low = std::array::from_fn(|k| part(k, |m| Part::Low { long: m.low, blade: m.blade, thick: m.thick }));
-    Arc::new(Kind { limbs, tall, low_at: (tall - under).clamp(0.30 * SIZE, 0.75 * tall), body: grid, jaw: None, up, low })
+    let up = std::array::from_fn(|k| part(k, |m| Part::Up { long: m.up, clad: m.clad, thick: m.thick, sick: m.sick }));
+    let low = std::array::from_fn(|k| part(k, |m| Part::Low { long: m.low, blade: m.blade, thick: m.thick, sick: m.sick }));
+    let gun = w.gun.map(|g| Gun { at: g.at - mid, muzzle: g.muzzle - mid, ..g });
+    let jaw = gun.map(|g| tumor::part(g.way, g.ammo, VOX, FINE));
+    Arc::new(Kind { limbs, gun, tall, low_at: (tall - under).clamp(0.30 * SIZE, 0.75 * tall), body: grid, wear: 0.87, brittle: 1.45, jaw, up, low })
 }
 
-/// Le razze di un nido: ognuna parte da una schiena diversa, in ordine a caso.
+/// Le razze di un nido: ognuna parte da una schiena diversa, in ordine a caso. Una spara sempre, ogni tanto due; ogni nido
+/// ha il suo umore, e tre nidi di fila li hanno tutti e tre.
 pub fn litter(seed: u32) -> [Arc<Kind>; LITTER] {
     let d = &mut Dice(seed ^ 0x2f1d, 0);
     let mut order: [usize; LITTER] = std::array::from_fn(|k| k);
     (1..LITTER).rev().for_each(|k| order.swap(k, d.pick(k + 1)));
+    let (own, way) = (seed as usize % 3, d.pick(3));
+    let other = d.yes(0.4).then(|| (way + 1 + d.pick(2)) % 3);
+    let gun = [Some((Way::ALL[way], Ammo::ALL[own])), other.map(|w| (Way::ALL[w], Ammo::ALL[(own + 1 + d.pick(2)) % 3])), None, None, None];
     std::thread::scope(|s| {
-        std::array::from_fn::<_, LITTER, _>(|k| s.spawn(move || sprout(seed.wrapping_mul(31).wrapping_add(k as u32 * 7919), order[k]))).map(|j| j.join().unwrap())
+        std::array::from_fn::<_, LITTER, _>(|k| {
+            let gun = gun[k];
+            s.spawn(move || sprout(seed.wrapping_mul(31).wrapping_add(k as u32 * 7919), order[k], k != 1, gun))
+        })
+        .map(|j| j.join().unwrap())
     })
 }
 
@@ -763,6 +929,11 @@ mod tests {
                             mat::BONE => [235.0, 225.0, 190.0],
                             mat::PLATE => [120.0, 150.0, 200.0],
                             mat::SINEW => [230.0, 150.0, 130.0],
+                            mat::TUMOR => [215.0, 130.0, 115.0],
+                            mat::BILE => [120.0, 200.0, 30.0],
+                            mat::PHLEGM => [190.0, 170.0, 230.0],
+                            mat::MAW => [30.0, 5.0, 10.0],
+                            mat::SALT => [250.0, 250.0, 250.0],
                             _ => [150.0, 30.0, 25.0],
                         };
                         let o = ((row * H + i / W) * W * 5 + n * W + i % W) * 3;
@@ -859,7 +1030,8 @@ mod tests {
                         (0..120).for_each(|_| w.step(&[Default::default()]));
                         let go = (w.pack[0].pos.z - z) / 2.0;
                         println!("ZOPPA {n}, zampa {k} rotta con {shots} colpi: {go:.1} m/s");
-                        assert!(go > 0.8, "razza {n} senza la zampa {k} va a {go}");
+                        // chi spara si ferma quasi, quando tocca a lui
+                        assert!(go > if kind.gun.is_some() { 0.5 } else { 0.8 }, "razza {n} senza la zampa {k} va a {go}");
                     }
                 });
             }
