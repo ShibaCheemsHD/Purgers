@@ -494,7 +494,7 @@ fn drywall(s: u32) -> Grid {
         let h = |k| hash3(IVec3::new(id as i32, row as i32, k), s + 170);
         let edge = (0.5 - (x - id - 0.5).abs()).min(0.0 + (0.5 - ((p.y + 0.3) / 0.24 - row - 0.5).abs()) * 0.6);
         let thick = 0.30 - 0.06 * p.y + 0.06 * h(1);
-        let top = 0.72 + 0.16 * h(2) - if h(3) > 0.8 && row > 2.0 { 0.3 } else { 0.0 };
+        let top = 0.70 + 0.06 * h(2);
         let d = (p.z.abs() - thick).max(p.y - top).max(p.x.abs() - 1.5);
         (mat::ROCK, d + 0.05 * (1.0 - (edge * 8.0).min(1.0)))
     })

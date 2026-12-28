@@ -4133,6 +4133,12 @@ fn footing(sim: &Sim, k: usize) -> (Vec3, Vec3) {
         if !fits || crate::sim::gloom::depth(c.xz()) > -40.0 {
             continue;
         }
+        // un muretto si giudica in fila, non un tratto solo
+        let row = if kind == Kind::Drywall {
+            sim.props.iter().filter(|o| o.body.pose.translation.distance(c) < 9.5 && Kind::of(&o.body.grid).is_some_and(|k| k.0 == kind)).count() as f32
+        } else {
+            0.0
+        };
         let r = kind.home().map_or(0.3, |h| h.1 * 0.5);
         for i in 0..8 {
             let a = i as f32 * std::f32::consts::FRAC_PI_4;
@@ -4144,7 +4150,7 @@ fn footing(sim: &Sim, k: usize) -> (Vec3, Vec3) {
                 continue;
             }
             let road = hard(soil.on(c + d * (r + 1.5))) as i32 as f32;
-            let score = if k % 4 == 3 { road * 3.0 } else { -road * 3.0 } + soil.slope(to).length().min(0.35) * 3.0 - c.length() * 0.0005;
+            let score = if k % 4 == 3 { road * 3.0 } else { -road * 3.0 } + row + soil.slope(to).length().min(0.35) * 3.0 - c.length() * 0.0005;
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, eye + Vec3::Y * if k < 4 { 1.7 } else { 2.2 }, to + Vec3::Y * if k < 4 { 0.35 } else { 0.9 }));
             }
