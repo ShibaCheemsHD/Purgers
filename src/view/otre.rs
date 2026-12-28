@@ -63,7 +63,7 @@ pub fn update(
     let at = |o: &Otre| o.center() + o.vel * lag;
     // quanto splende: un lume da sgonfio, che batte sempre più in fretta mentre si gonfia
     let power = |o: &Otre| {
-        let beat = 0.5 + 0.5 * (sim.time * (3.0 + 22.0 * o.full) + o.id as f32).sin();
+        let beat = 0.5 + 0.5 * (sim.time * (3.0 + 22.0 * o.full) + crate::sim::own(o.id)).sin();
         // in cerchio è alto e contro il buio: deve leggersi già lì, non solo quando si gonfia
         let up = if o.awake() { (0.50 + 0.20 * beat) * (1.0 - o.full) } else { 0.0 };
         0.10 + o.full * (0.75 + 0.25 * beat) + up

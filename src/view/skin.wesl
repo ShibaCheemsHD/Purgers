@@ -353,6 +353,16 @@ fn vertex(packed: Vertex) -> VertexOutput {
             fold = clamp(w.b * 1.25 + max(w.a - 0.35, 0.0) * 0.5, 0.0, 1.0) * smoothstep(0.1, 0.5, tall);
         }
     }
+    @if(!LONTANO)
+    if (mood.shade.z > 0.5 && abs(v.color.b * 255.0 - 200.0) < 0.5 && v.color.r * 255.0 > 52.5 && v.color.r * 255.0 < 55.5) {
+        // le chiome respirano: una folata larga che le piega tutte insieme e un tremito di ogni ciuffo
+        let at = world.xyz;
+        let gust = sin(at.x * 0.09 + at.z * 0.06 - globals.time * 1.0) * 0.5 + 0.5;
+        let sway = sin(at.x * 0.45 + at.z * 0.38 + at.y * 0.30 - globals.time * 1.9);
+        let leaf = sin(at.x * 5.1 + at.z * 4.3 + at.y * 6.0 + globals.time * 6.3);
+        let much = (0.05 + 0.11 * gust) * sway + 0.10 * gust;
+        world += vec4<f32>(much + leaf * 0.020 * (0.4 + gust), leaf * 0.012, much * 0.55, 0.0);
+    }
     out.world_position = world;
     out.world_normal = n;
     out.position = position_world_to_clip(world.xyz);
@@ -1517,6 +1527,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let e = max(fwidth(rim), 0.03);
         let away = distance(in.world_position.xyz, view.world_position);
         c = mix(c, vec3<f32>(1.0, 0.46, 0.16) * 0.95, smoothstep(0.66 - e, 0.66 + e, rim) * 0.85 * (1.0 - smoothstep(25.0, 45.0, away)));
+    }
+    if (look == 7 && mood.shade.y > 0.5) {
+        let who = mesh_functions::get_tag(in.instance_index);
+        if (who == 1u || who == 3u) {
+            if (who == 1u) { c = max(c, vivid(color, 1.15) * 0.46 * (0.6 + 0.4 * open)); }
+            // chi si muove ha sempre un orlo del colore del sole dalla parte del sole, e dall'altra uno freddo appena accennato:
+            // si stacca anche quando tutto attorno è in ombra. Nient'altro nel mondo lo ha
+            let eye = normalize(view.world_position - in.world_position.xyz);
+            let wn = normalize(in.world_normal);
+            let rim = 1.0 - max(dot(wn, eye), 0.0);
+            var warm = vec3<f32>(1.0, 0.72, 0.34);
+            var to = vec3<f32>(0.0, 1.0, 0.0);
+            @if(!SEMPLICE) {
+                if (lights.n_directional_lights > 0u) {
+                    to = lights.directional_lights[0].direction_to_light.xyz;
+                    let l = lights.directional_lights[0].color.rgb;
+                    warm = l / max(max(l.r, max(l.g, l.b)), 0.0001);
+                }
+            }
+            // stoffe, cuoio e penne sono piene di pieghe: lì l'orlo si spezzerebbe in puntini
+            let hard = select(1.0, 0.0, ids.z == LEAFY || (who == 3u && (ids.x == 12u || ids.x == 14u || ids.x == 41u || ids.x == 45u)));
+            let side = smoothstep(-0.35, 0.65, dot(wn, to));
+            let off = distance(in.world_position.xyz, view.world_position);
+            let line = smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
+            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * hard;
+        }
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }

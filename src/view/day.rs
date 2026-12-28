@@ -159,6 +159,7 @@ impl Day {
                 c.air = grey(c.air, 0.45);
             }
         }
+        super::studio::sun(&mut c, self.hour, self.weather);
         if crate::sim::model::real() >= 2 && self.hour != Night {
             // coi colori naturali il cielo e la foschia danno la tinta a tutto: smorti loro, smorto il resto. Di notte no: il
             // verde della luna diventerebbe acido
@@ -406,6 +407,10 @@ pub fn shelter(
     halo.intensity = if now.day.dark() { 420_000.0 } else { 60_000.0 + 300_000.0 * k };
 }
 impl Skies {
+    /// Quanto si è al coperto, da 0 a 1.
+    pub fn under(&self) -> f32 {
+        self.roof
+    }
     /// Il lampo di adesso: due colpi vicini ogni tanto, solo col temporale.
     pub fn flash(&self) -> f32 {
         if self.day.weather != Storm {

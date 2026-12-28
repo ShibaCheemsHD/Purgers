@@ -54,6 +54,7 @@ mod smith;
 mod style;
 mod suit;
 mod supply;
+mod studio;
 mod thin;
 mod tier;
 mod tools;
@@ -399,10 +400,10 @@ impl Plugin for ViewPlugin {
         .add_systems(
             Update,
             (
-                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
+                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
                 plunge,
                 (camera, dome).chain(),
-                (style::show, style::halo, day::shelter, style::lens, scene::hoops, scene::ride).chain(),
+                (style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(),
                 (afar::update, afar::herd, sync).chain(),
                 dent::update,
                 skin::follow,
