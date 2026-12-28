@@ -848,7 +848,7 @@ impl Canvas<'_> {
     }
     /// Cosa ha addosso un nemico.
     fn mark(&mut self, m: &Mark, at: Vec3, foot: Vec3, r: f32, id: u32) {
-        let now = self.now + id as f32 * 0.37;
+        let now = self.now + crate::sim::own(id) * 0.37;
         let r = r.max(0.35);
         if let Some((e, left)) = m.state
             && e != Element::Salt

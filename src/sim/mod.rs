@@ -685,10 +685,24 @@ fn turn(id: u32, tick: u32) -> bool {
     id.wrapping_add(tick) % 6 == 0
 }
 
+/// Lo sfasamento di ognuno, da sommare a un tempo. Il numero intero è troppo grande per un f32: il tempo ci sparirebbe dentro
+/// e chi ondeggia andrebbe a scatti, sempre peggio a ogni partita.
+pub fn own(id: u32) -> f32 {
+    (id & 0xfff) as f32
+}
+
 /// Ogni mondo numera i suoi pezzi da un punto diverso: passando da uno all'altro la grafica non li confonde.
+#[cfg(not(test))]
 fn block() -> u32 {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     (NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 4000) << 20
+}
+/// Nelle prove ogni filo conta per conto suo: dai numeri dipendono turni e tremolii, e una prova non deve cambiare esito
+/// secondo quali altre sono passate prima. `MONDO=n` parte da un altro numero, per vedere quanto conta la fortuna.
+#[cfg(test)]
+fn block() -> u32 {
+    std::thread_local!(static NEXT: std::cell::Cell<u32> = std::cell::Cell::new(std::env::var("MONDO").map_or(0, |n| n.parse().unwrap())));
+    (NEXT.replace(NEXT.get() + 1) % 4000) << 20
 }
 
 impl World {

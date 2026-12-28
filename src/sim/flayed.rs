@@ -1282,6 +1282,8 @@ impl Flayed {
                     self.set(Act::Idle);
                 } else if trapped > if climbing { 3.0 } else { 1.2 } {
                     self.force(player, walls, out);
+                } else if self.grip.over(self.pos, goal) > 1.2 {
+                    self.drop_on(player, walls, out);
                 } else if order.is_some() {
                     gape = if top > 3.2 { 0.45 } else { 0.18 + 0.12 * (time * 2.3).sin().max(0.0) };
                 } else if climbing {
@@ -1616,6 +1618,26 @@ impl Flayed {
         out.ev.push(Ev::Sound(Snd::Crack, self.pos, 0.8));
         self.sway.vel += self.grip.lay.inverse() * dir * 3.0;
         self.grip.retry(if self.grip.wall() { 1.5 } else { 0.5 });
+    }
+    /// Chi cerca è proprio lì sotto: si lascia cadere dall'orlo, o se non ce n'è uno apre il tetto a colpi di lama.
+    fn drop_on(&mut self, player: Vec3, walls: &dyn WallProbe, out: &mut Out) {
+        if self.grip.n.y < -0.4 {
+            // appeso a testa in giù: basta lasciare la presa
+            return self.spring(player, walls, out);
+        }
+        if let Some(d) = self.grip.brink(self.pos, player, walls) {
+            self.let_go(walls);
+            self.vel = d * 2.6;
+            self.yaw = (-d.x).atan2(-d.z);
+            self.set(Act::Leap { hit: false });
+            self.y_v = 2.0;
+            out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.5));
+            return;
+        }
+        out.smash.push((self.pos - self.grip.n * 0.3, -Vec3::Y, 5.0));
+        out.ev.push(Ev::Sound(Snd::Crack, self.pos, 0.8));
+        self.sway.vel -= self.grip.lay.inverse() * Vec3::Y * 3.0;
+        self.grip.retry(0.4);
     }
     /// Si stacca dalla parete e si butta su chi sta sotto.
     fn spring(&mut self, player: Vec3, walls: &dyn WallProbe, out: &mut Out) {
