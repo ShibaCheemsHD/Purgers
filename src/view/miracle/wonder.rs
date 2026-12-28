@@ -418,21 +418,24 @@ impl Canvas<'_> {
         }
         let k = t / 0.72;
         if k < 1.0 {
-            // un ventaglio di vampe verdi che schizza su di colpo e si strappa, con l'anima chiara davanti
+            // il corpo del getto è fuoco verde che sale a ventaglio, poche lingue gli danno l'anima
+            if t < 0.34 {
+                let push = 1.0 - t / 0.45;
+                for _ in 0..self.few(150.0 * big.sqrt()) {
+                    let v = self.spot(3.2 * big.sqrt()) + (Vec3::Y + lean) * (7.0 + 9.0 * self.r()) * big.sqrt() * push;
+                    let (size, life) = ((0.55 + 0.75 * self.r()) * big.sqrt(), 0.34 + 0.34 * self.r());
+                    let off = self.spot(0.35 * big);
+                    self.cloud.fire(foot + off + Vec3::Y * 0.3, v, size, life, TOXIN);
+                }
+            }
             let side = self.across(foot);
             let grow = 1.0 - (1.0 - (t / 0.20).min(1.0)).powi(3);
-            for (n, (x, high, wide)) in
-                [(-0.85, 0.50, 0.62), (0.80, 0.56, 0.62), (-0.34, 0.80, 0.80), (0.38, 0.72, 0.80), (0.03, 1.0, 1.0)]
-                    .into_iter()
-                    .enumerate()
-            {
+            for (n, (x, high)) in [(-0.40, 0.62), (0.44, 0.55), (0.04, 1.0)].into_iter().enumerate() {
                 let seed = h(seed * 5 + n as i32, 217);
                 let q = self.nearer(foot, 0.10 * n as f32) - Vec3::Y * 0.4;
-                let tip = (Vec3::Y + lean + side * x) * 5.6 * big * high * (0.85 + 0.3 * seed) * grow;
-                self.strip(Kind::Blaze, q, q + tip, wide * 1.15 * big, TOXIN, k * k, seed);
+                let tip = (Vec3::Y + lean + side * x) * 4.4 * big * high * (0.85 + 0.3 * seed) * grow;
+                self.strip(Kind::Blaze, q, q + tip, 1.25 * big, TOXIN, (k * 1.5).min(1.0), seed);
             }
-            let q = self.nearer(foot, 0.7);
-            self.strip(Kind::Blaze, q, q + Vec3::Y * 3.4 * big * grow, 0.62 * big, TOXIN * 1.5, k, h(seed, 218));
         }
         self.hurl(Chunk::Acid, foot + Vec3::Y * 0.6, t, (9.0 * big) as i32, (5.0 * big, 10.5 * big), 0.20 * big, 300 + seed);
     }
