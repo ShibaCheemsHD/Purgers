@@ -7,8 +7,8 @@ use super::flora::Kind;
 use super::meadow::Crop;
 use super::scape::{Biome, Plan, along};
 use super::soil::{GRAIN, HALF, NODES, PATCHES, Soil, lump, soft};
-use super::voxel::mat;
-use bevy::math::{Vec2, vec2, vec3};
+use super::voxel::{hash3, mat};
+use bevy::math::{IVec3, Vec2, vec2, vec3};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -62,7 +62,14 @@ fn slopes(high: &[f32]) -> Vec<f32> {
 }
 
 /// Dove va l'acqua: le conche si riempiono finché traboccano, poi ogni punto cede la sua acqua al vicino più basso.
-fn flow(high: &[f32]) -> Flow {
+fn flow(land: &[f32]) -> Flow {
+    // sul liscio l'acqua andrebbe dritta lungo la griglia: la terra vera ha sempre qualche gobba
+    let bump = |i: usize| {
+        let p = spot(i);
+        0.55 * lump(p / 11.0, 61) + 0.30 * lump(p / 5.3, 62) + 0.12 * hash3(IVec3::new(i as i32, 0, 0), 63)
+    };
+    let high: Vec<f32> = land.iter().enumerate().map(|(i, h)| h + bump(i)).collect();
+    let high = &high[..];
     // dal bordo verso l'interno, sempre dal punto più basso: chi si raggiunge salendo resta com'è, chi sta in un buco si alza
     let key = |v: f32| (v * 4096.0) as i64;
     let mut full = vec![f32::MAX; N * N];
@@ -82,7 +89,7 @@ fn flow(high: &[f32]) -> Flow {
         order.push(i);
         for (j, _) in around(i) {
             if full[j] == f32::MAX {
-                full[j] = high[j].max(full[i] + 0.0008);
+                full[j] = high[j].max(full[i] + 0.0004 + 0.004 * hash3(IVec3::new(j as i32, 1, 0), 64));
                 down[j] = i as u32;
                 heap.push(Reverse((key(full[j]), j as u32)));
             }
@@ -102,7 +109,31 @@ fn flow(high: &[f32]) -> Flow {
             area[to] += area[i];
         }
     }
-    let pond = (0..N * N).map(|i| full[i] - high[i]).collect();
+    // una piana in una conca non è un lago: ne resta bagnato solo il punto più basso, al massimo `WET` caselle
+    const WET: usize = 110;
+    let mut pond: Vec<f32> = (0..N * N).map(|i| full[i] - high[i]).collect();
+    let mut seen = vec![false; N * N];
+    for i in 0..N * N {
+        if seen[i] || pond[i] < 0.03 {
+            continue;
+        }
+        let mut lake = vec![i];
+        seen[i] = true;
+        let mut k = 0;
+        while k < lake.len() {
+            for (j, _) in around(lake[k]) {
+                if pond[j] >= 0.03 && !std::mem::replace(&mut seen[j], true) {
+                    lake.push(j);
+                }
+            }
+            k += 1;
+        }
+        if lake.len() > WET {
+            let mut deep: Vec<f32> = lake.iter().map(|j| pond[*j]).collect();
+            let level = *deep.select_nth_unstable_by(WET, |a, b| b.total_cmp(a)).1;
+            lake.iter().for_each(|j| pond[*j] = (pond[*j] - level).max(0.0));
+        }
+    }
     Flow { area, pond, down }
 }
 
@@ -154,16 +185,18 @@ fn at_metre(list: &[f32], u: f32) -> f32 {
 impl Soil {
     /// Tutte le forme, in ordine: roccia, valli dei torrenti, canaletti, letti, terrazze, strade.
     pub fn erode(&mut self, plan: &Plan, biome: Biome, seed: u32, calm: impl Fn(Vec2) -> f32 + Sync) {
+        // il fianco che scende nel buio resta com'è
         let free = |p: Vec2| (1.0 - calm(p) * 1.6).max(0.0);
+        let land = |p: Vec2| free(p).min(1.0) * soft(-super::gloom::depth(p) / 14.0);
         let seed = seed % 5000 + 700;
-        self.ledges(biome, seed, &free);
+        self.ledges(biome, seed, &land);
         for b in plan.water.iter().filter(|b| b.wide > 2.0) {
-            self.valley(&b.line, b.wide, &free);
+            self.valley(&b.line, b.wide, &land);
         }
-        self.gullies(biome, &free);
+        self.gullies(biome, &land);
         self.trench(plan.water.iter().map(|b| (&b.line[..], b.wide, b.deep)), &free);
         if biome == Biome::Town {
-            self.terraces(plan, &free);
+            self.terraces(plan, &land);
         }
         self.grade(plan, biome, &free);
     }
@@ -182,6 +215,30 @@ impl Soil {
             let bend = 0.9 * lump(p / 23.0, seed + 1) + 0.25 * lump(p / 4.0, seed + 2);
             h + (stairs(h + bend, s, 1.25, 1.0) - bend - h) * much
         });
+    }
+
+    /// Mette in piano dei cerchi, ognuno alla quota media di dove si trova.
+    pub fn benches(&mut self, list: &[(Vec2, f32)]) {
+        const SIDE: f32 = 15.0;
+        let mut to: std::collections::HashMap<u32, [f32; 3]> = Default::default();
+        for (at, r) in list {
+            let ring = (0..60).map(|k| *at + Vec2::from_angle(k as f32 * 2.4) * r * (k as f32 / 60.0).sqrt());
+            let level = ring.map(|p| self.at(vec3(p.x, 0.0, p.y))).sum::<f32>() / 60.0;
+            beside(&[*at, *at + vec2(0.01, 0.0)], r + SIDE, |i, off, _| {
+                let much = 1.0 - soft((off.abs() - r) / SIDE);
+                // dentro il proprio cerchio la quota è quella e basta, anche se il vicino è attaccato
+                let k = much * much / (1.0001 - much);
+                let e = to.entry(i as u32).or_insert([0.0; 3]);
+                (e[0], e[1], e[2]) = (e[0] + level * k, e[1] + k, e[2].max(much));
+            });
+        }
+        for (i, [sum, all, much]) in to {
+            let h = &mut self.high[i as usize];
+            if all > 1e-6 {
+                *h += (sum / all - *h) * much;
+            }
+        }
+        self.rev += 1;
     }
 
     /// Un torrente scende sempre: se davanti ha una collina ci ha scavato una valle.
@@ -208,6 +265,15 @@ impl Soil {
             let e = cut.entry(i as u32).or_insert(f32::MAX);
             *e = e.min(top);
         });
+        // nelle curve strette i tratti si incontrano a spigolo: si liscia
+        for _ in 0..4 {
+            let from = cut.clone();
+            for (i, top) in &mut cut {
+                let near = [i.wrapping_sub(1), i + 1, i.wrapping_sub(NODES as u32), i + NODES as u32];
+                let sum = near.iter().map(|j| from.get(j).unwrap_or(top)).sum::<f32>();
+                *top = *top * 0.4 + sum * 0.15;
+            }
+        }
         for (i, top) in cut {
             let p = vec2((i as usize % NODES) as f32, (i as usize / NODES) as f32) * GRAIN - HALF;
             let h = &mut self.high[i as usize];
@@ -306,7 +372,7 @@ impl Soil {
     }
 
     /// Perché ogni punto è fatto così: umido, roccia, calpestato, terra buona. Un valore al metro.
-    pub fn explain(&mut self, plan: &Plan, seed: u32) {
+    pub fn explain(&mut self, plan: &Plan, seed: u32, calm: impl Fn(Vec2) -> f32 + Sync) {
         let land = high(self);
         let f = flow(&land);
         let seed = seed % 5000 + 700;
@@ -351,7 +417,7 @@ impl Soil {
         std::thread::scope(|s| {
             let part = CAUSES.div_ceil(work);
             for (k, rows) in out.chunks_mut(part * CAUSES).enumerate() {
-                let (near, f) = (&near, &f);
+                let (near, f, calm) = (&near, &f, &calm);
                 s.spawn(move || {
                     for (j, c) in rows.iter_mut().enumerate() {
                         let (x, z) = (j % CAUSES, k * part + j / CAUSES);
@@ -360,7 +426,8 @@ impl Soil {
                         let [wet, trod] = near[x + z * CAUSES];
                         // più acqua arriva e meno pende, più resta umido
                         let much = (read(&f.area, p) / (s + 0.04)).max(1.0).log2();
-                        let damp = soft((much - 11.5) / 5.5).max(soft(read(&f.pond, p) / 0.30)).max(wet);
+                        let still = soft((much - 11.5) / 5.5).max(soft(read(&f.pond, p) / 0.30)) * (1.0 - calm(p));
+                        let damp = still.max(wet);
                         let rag = 0.24 * (lump(p / 3.0, seed + 5) - 0.5);
                         let rock = soft((s + rag * 0.6 - 0.46) / 0.30) * (1.0 - 0.8 * wet);
                         let rich = damp.min(1.0 - soft((damp - 0.6) / 0.35)) * 2.0 * (1.0 - soft((s - 0.15) / 0.3));
@@ -369,6 +436,17 @@ impl Soil {
                 });
             }
         });
+        // niente gradini: ogni valore si sfuma su due o tre metri
+        for _ in 0..2 {
+            let from = out.clone();
+            for z in 1..CAUSES - 1 {
+                for x in 1..CAUSES - 1 {
+                    let i = x + z * CAUSES;
+                    let near = [i - 1, i + 1, i - CAUSES, i + CAUSES];
+                    out[i] = std::array::from_fn(|c| ((from[i][c] as u32 * 2 + near.iter().map(|j| from[*j][c] as u32).sum::<u32>() + 3) / 6) as u8);
+                }
+            }
+        }
         self.cause = out;
     }
     /// Le cause in un punto, 0..1; zero dove non se ne sa niente.

@@ -248,11 +248,18 @@ impl Zone {
         }
         plan
     }
-    /// Quanto il terreno deve restare in piano in un punto, 0..1: nidi, punti di interesse, atterraggio e montacarichi.
-    fn calm(&self) -> impl Fn(Vec2) -> f32 {
-        let mut round: Vec<(Vec2, f32, f32)> = vec![(self.land, 7.0, 10.0), (self.lift, 9.0, 12.0)];
-        round.extend(self.nests.iter().flat_map(footprint).map(|(p, r)| (p, r + 7.0, 22.0)));
-        round.extend(self.yards.iter().map(|y| (y.0, FLAT.max(y.2.room() + 2.0), 9.0)));
+    /// I cerchi in piano: centro, raggio, sfumatura, e se stanno alla quota del posto invece che a zero.
+    /// Nidi e gole scavano da quota zero; tutto il resto può stare anche su una collina.
+    fn round(&self, all: bool) -> Vec<(Vec2, f32, f32, bool)> {
+        let mut out: Vec<_> = self.nests.iter().flat_map(footprint).map(|(p, r)| (p, r + 7.0, 40.0, false)).collect();
+        out.extend(self.yards.iter().map(|y| (y.0, FLAT.max(y.2.room() + 2.0), 9.0, y.2 != Spot::Gorge)));
+        out.extend([(self.land, 7.0, 10.0, true), (self.lift, 9.0, 12.0, true)]);
+        out.retain(|c| all || !c.3);
+        out
+    }
+    /// Quanto il terreno deve restare in piano in un punto, 0..1: nidi e gole, e con `all` anche il resto.
+    fn calm(&self, all: bool) -> impl Fn(Vec2) -> f32 + use<> {
+        let round: Vec<(Vec2, f32, f32)> = self.round(all).into_iter().map(|c| (c.0, c.1, c.2)).collect();
         // una griglia rada dice quali cerchi contano dove: sono centinaia, e i punti più di un milione
         const S: f32 = 24.0;
         let near = move |c: (i32, i32)| -> Vec<(Vec2, f32, f32)> {
@@ -269,14 +276,15 @@ impl Zone {
     }
     /// Dà forma alla terra e la semina. Restituisce che cosa posarci sopra e che cosa cresce in ogni casella.
     pub fn shape(&self, soil: &mut super::soil::Soil) -> (Plan, Vec<u8>) {
-        soil.roll(self.seed % 5000 + 40, self.biome.lay(), self.calm());
+        soil.roll(self.seed % 5000 + 40, self.biome.lay(), self.calm(false));
         for (at, wide, high) in &self.hills {
-            soil.raise(*at, *wide, *high);
+            soil.mound(*at, *wide, *high);
         }
+        soil.benches(&self.round(true).into_iter().filter(|c| c.3).map(|c| (c.0, c.1)).collect::<Vec<_>>());
         let (plan, rings) = (self.plan(), self.rings());
-        soil.erode(&plan, self.biome, self.seed, self.calm());
+        soil.erode(&plan, self.biome, self.seed, self.calm(true));
         let mut crop = plan.paint(soil, self.biome, self.seed, &rings);
-        soil.explain(&plan, self.seed);
+        soil.explain(&plan, self.seed, self.calm(true));
         soil.suit(&mut crop, self.seed);
         (plan, crop)
     }
@@ -402,7 +410,7 @@ impl World {
             w.raise_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
         }
         for (at, turn, spot) in zone.yards.iter() {
-            let (mid, q) = (vec3(at.x, 0.0, at.y), Quat::from_rotation_y(*turn));
+            let (mid, q) = (w.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
                 w.raise_throat(mid, q * Vec3::Z, super::throat::PLAIN);
             }
