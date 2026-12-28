@@ -13,7 +13,7 @@ use crate::sim::deck::{Make, Print, SEATS, Wonder};
 use crate::sim::miracle::{Act, Cast, DROP, Element, Form, Halo, Leap, Line, Mark, Piece, Plague, SNAP, Sign, Ward};
 use crate::sim::soil::Soil;
 use crate::sim::voxel::hash3;
-use crate::sim::{Body, DT, Ev, Player, World as Sim};
+use crate::sim::{DT, Ev, Player, World as Sim};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
@@ -200,8 +200,6 @@ struct Canvas<'a> {
     cloud: &'a mut Cloud,
     /// Corvi e Locuste di questo fotogramma.
     flock: &'a mut Flock,
-    /// Dove si può posare un insetto su chi si sta disegnando: centro, mezze misure e verso di ogni pezzo.
-    perch: Vec<(Transform, Vec3)>,
     lamps: Vec<Lamp>,
     /// Gli scossoni: dove e quanto forti.
     jolts: Vec<(Vec3, f32)>,
@@ -937,12 +935,6 @@ fn left(m: &Mark, p: Plague) -> f32 {
         Plague::Blood => m.blood,
     }
 }
-/// Un pezzo di corpo come scatola: dove sta, e quanto è grosso.
-fn perch(b: &Body, alpha: f32) -> (Transform, Vec3) {
-    let (at, turn) = (b.prev.translation.lerp(b.pose.translation, alpha), b.prev.rotation.slerp(b.pose.rotation, alpha));
-    let half = b.grid.dims.as_vec3() * b.grid.size * 0.5;
-    (Transform::from_translation(at + turn * (b.grid.origin + half)).with_rotation(turn), half)
-}
 /// Segni che durano un attimo.
 pub enum Trace {
     Link(Vec3, Vec3, Hue),
@@ -988,7 +980,7 @@ pub fn update(
     }
     brief.retain(|b| now - b.0 < 0.45);
     let (cloud, flock) = (&mut *cloud, &mut *flock);
-    let mut c = Canvas { list: vec![], cloud, flock, perch: vec![], lamps: vec![], jolts: vec![], now, dt, eye: look.eye(), soil: &sim.soil };
+    let mut c = Canvas { list: vec![], cloud, flock, lamps: vec![], jolts: vec![], now, dt, eye: look.eye(), soil: &sim.soil };
 
     // dove cadrà la Stella: uccide anche chi l'ha chiamata, quindi il cerchio si vede sopra il grano
     for s in sim.stars.iter().filter(|s| s.dread() > 0.0) {
@@ -1060,9 +1052,6 @@ pub fn update(
             }
             let foot = sim.soil.on(f.at);
             c.mark(m, f.at, foot, f.r, f.id);
-            if m.locusts > 0.0 {
-                c.perch = sim.pack.iter().find(|p| p.id == f.id).map_or(vec![], |p| p.bodies().map(|b| perch(b, view.alpha)).collect());
-            }
             c.sores(&on, f.at, foot, f.r.max(0.35), f.id, &thin);
             if m.stigmata > 0.0 {
                 tied.push(f.at + Vec3::Y * f.r * 0.6);
@@ -1074,6 +1063,7 @@ pub fn update(
         }
     }
     c.ravens(&sim.miracles.crows, view.alpha);
+    c.feast(sim, view.alpha);
     for (n, (born, t)) in brief.iter().enumerate() {
         let k = ((now - born) / 0.45).clamp(0.0, 1.0);
         match t {

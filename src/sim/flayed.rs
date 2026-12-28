@@ -1010,6 +1010,27 @@ impl Flayed {
         }
     }
 
+    /// Un morso: la carne del pezzo `id` attorno a `at` (sue coordinate) viene via. Dice quanta ce n'era.
+    pub fn nibble(&mut self, id: u32, at: Vec3, r: f32, rng: &mut Rng, out: &mut Out) -> usize {
+        let Some(p) = self.bits.iter_mut().flatten().find(|p| p.body.id == id) else { return 0 };
+        let (g, pose) = (&mut p.body.grid, p.body.pose);
+        let near: Vec<usize> = g.around(at, r).filter(|&i| g.center(g.cell_of(i)).distance(at) < r).collect();
+        let soft = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::TAR);
+        let meal: Vec<usize> = near.into_iter().filter(|&i| soft(g.cells[i])).collect();
+        let mut cells = vec![];
+        for &i in &meal {
+            if cells.len() < 3 && rng.f() < 0.10 {
+                cells.push((pose.transform_point(g.center(g.cell_of(i))), g.cells[i]));
+            }
+            g.remove(i);
+        }
+        (p.seen, p.held) = (g.rev, g.count);
+        if !cells.is_empty() {
+            out.ev.push(Ev::Voxels { cells, size: VOX, dir: Vec3::Y, force: 2.2 });
+        }
+        meal.len()
+    }
+
     /// Una zampa scardinata dall'anca: quella presa, o la più vicina a `at`. Senza più zampe si strappa la carne.
     pub fn wrench(&mut self, bit: Bit, at: Vec3, pull: Vec3, rng: &mut Rng, out: &mut Out) {
         let hip = |f: &Flayed, k: usize| f.bits[Bit::Up(k).id()].as_ref().map(|p| p.body.pose.translation);

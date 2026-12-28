@@ -2091,6 +2091,37 @@ fn miracoli_locuste_e_stigmate_passano() {
     assert!(other < before - 0.1, "le ferite dell'uno le sente l'altro");
 }
 
+/// Le Locuste stanno aggrappate al corpo, scavano dove mordono, e chi ne è coperto perde pezzi prima di morire.
+#[test]
+fn miracoli_le_locuste_si_aggrappano_e_scavano() {
+    use super::locusts::Bug;
+    let mut w = chapel(Wonder::Locusts);
+    let id = dummy(&mut w, 0.0, -10.0);
+    let whole: usize = w.pack[0].bodies().map(|b| b.grid.count).sum();
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut most, mut legs, mut least, mut thrown, mut slip) = (0, 6, whole, 0, 0.0f32);
+    for _ in 0..420 {
+        run(&mut w, DT);
+        let on: Vec<_> = w.miracles.locusts.iter().filter(|b| b.act == Bug::Eat).collect();
+        for b in &on {
+            let h = b.hold.expect("chi mangia è aggrappata");
+            if let Some(p) = w.flesh(h.body) {
+                slip = slip.max(p.pose.transform_point(h.at).distance(b.at));
+            }
+        }
+        most = most.max(on.len());
+        thrown += w.miracles.locusts.iter().filter(|b| b.act == Bug::Thrown && b.t < DT * 1.5).count();
+        if let Some(f) = w.pack.iter().find(|f| f.id == id && f.alive) {
+            legs = legs.min((0..6).filter(|j| f.tip(*j).is_some()).count());
+            least = least.min(f.bodies().map(|b| b.grid.count).sum());
+        }
+    }
+    println!("LOCUSTE addosso {most}, scrollate via {thrown}, zampe rimaste {legs}, cubetti {whole} -> {least}, scarto {slip:.2} m, uccisi {}", w.kills);
+    assert!(most >= 8 && thrown >= 2 && legs <= 4 && least < whole * 7 / 10);
+    assert!(slip < 0.35, "seguono il corpo");
+    assert!(w.kills == 1 && w.miracles.locusts.is_empty(), "finito, se ne vanno");
+}
+
 /// Un corvo afferra, tira, strappa e se ne va in alto col pezzo: la causa si deve vedere.
 #[test]
 fn miracoli_i_corvi_strappano_e_portano_via() {

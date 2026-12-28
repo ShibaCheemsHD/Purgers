@@ -20,8 +20,16 @@ pub enum Model {
     Locust,
     Flying,
     Heap,
+    /// I pezzi di una Locusta vista da vicino: corpo con le zampe davanti, testa, zampe da salto piegate e distese, ali.
+    Trunk,
+    Head,
+    Crouch,
+    Kick,
+    Wing(bool),
+    /// Un brandello di carne, lungo 1 verso l'alto: teso fra le mandibole e la ferita, o in bocca.
+    Shred,
 }
-const MODELS: [Model; 8] = [
+const MODELS: [Model; 15] = [
     Model::Crow,
     Model::Inner(false),
     Model::Inner(true),
@@ -30,6 +38,13 @@ const MODELS: [Model; 8] = [
     Model::Locust,
     Model::Flying,
     Model::Heap,
+    Model::Trunk,
+    Model::Head,
+    Model::Crouch,
+    Model::Kick,
+    Model::Wing(false),
+    Model::Wing(true),
+    Model::Shred,
 ];
 
 /// Chi si vede in questo fotogramma. Chi disegna i miracoli lo riempie, `show` lo svuota.
@@ -53,6 +68,15 @@ pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
             Model::Outer(right) => outer(&mut s, if right { 1.0 } else { -1.0 }),
             Model::Locust => locust(&mut s, false, true),
             Model::Flying => locust(&mut s, true, true),
+            Model::Trunk => trunk(&mut s),
+            Model::Head => head(&mut s),
+            Model::Crouch => hind(&mut s, false),
+            Model::Kick => hind(&mut s, true),
+            Model::Wing(right) => wing(&mut s, if right { 1.0 } else { -1.0 }),
+            Model::Shred => {
+                let shape = [vec2(0.0, 0.0), vec2(0.8, 0.02), vec2(0.45, 0.35), vec2(0.5, 0.65), vec2(0.75, 0.95), vec2(0.0, 1.0)];
+                s.turn(Vec3::ZERO, &shape, (0.0, TAU), 6, true, 0.0, mat::MUSCLE);
+            }
             Model::Heap => {
                 for k in 0..5 {
                     let a = k as f32 * 2.4;
@@ -210,6 +234,93 @@ fn locust(s: &mut Smith, open: bool, fine: bool) {
     }
 }
 
+/// Altezza della schiena, attacco del collo, delle zampe da salto e delle ali.
+const MID: f32 = 0.085;
+const NECK: Vec3 = vec3(0.0, MID + 0.018, -0.075);
+const HIP: Vec3 = vec3(0.0, MID, 0.03);
+const BACK: Vec3 = vec3(0.0, MID + 0.058, -0.01);
+/// Addome a fasce che si restringe, torace gobbo, astucci delle ali chiusi, e quattro zampe a uncino piantate a terra.
+fn trunk(s: &mut Smith) {
+    let along = Transform::from_xyz(0.0, MID, 0.0).with_rotation(Quat::from_rotation_x(PI / 2.0));
+    s.within(along, |s| {
+        let ring = [0.047, 0.050, 0.046, 0.038, 0.028, 0.017, 0.0];
+        for k in 0..6 {
+            let y = 0.02 + 0.044 * k as f32;
+            // ogni fascia sormonta la seguente: di profilo si vedono gli scalini
+            let shape = [vec2(0.0, y), vec2(ring[k] + 0.004, y), vec2(ring[k + 1], y + 0.046), vec2(0.0, y + 0.047)];
+            s.turn(Vec3::ZERO, &shape, (0.0, TAU), 7, true, 0.0, if k % 2 == 0 { mat::DARK } else { mat::HAY });
+        }
+        let hump = [vec2(0.0, -0.085), vec2(0.042, -0.08), vec2(0.066, -0.025), vec2(0.056, 0.045), vec2(0.0, 0.06)];
+        s.turn(Vec3::ZERO, &hump, (0.0, TAU), 8, true, 0.0, mat::HAY);
+    });
+    // la cresta del collare
+    s.blade(&[(vec3(0.0, MID + 0.050, -0.085), 0.030), (vec3(0.0, MID + 0.078, -0.02), 0.040), (vec3(0.0, MID + 0.052, 0.06), 0.006)], Vec3::Y, 0.022, mat::BRASS);
+    for x in [-1.0, 1.0] {
+        let root = vec3(x * 0.026, MID + 0.052, 0.015);
+        s.blade(&[(root, 0.018), (root + vec3(x * 0.014, 0.002, 0.13), 0.030), (root + vec3(x * 0.002, -0.022, 0.27), 0.008)], vec3(x * 1.4, 1.0, 0.0), 0.012, mat::BONE);
+        for (z, ahead) in [(-0.065, -0.085), (-0.005, 0.015)] {
+            let hip = vec3(x * 0.045, MID - 0.018, z);
+            let knee = vec3(x * 0.115, MID + 0.045, z + ahead * 0.55);
+            let foot = vec3(x * 0.135, -0.012, z + ahead);
+            s.blade(&[(hip, 0.013), (knee, 0.012)], Vec3::Z, 0.018, mat::HAY);
+            s.blade(&[(knee, 0.011), (foot, 0.004)], Vec3::Z, 0.013, mat::BRASS);
+        }
+    }
+}
+/// La testa col collo sull'origine: fronte alta da cavallo, occhi accesi, antenne, e due mandibole che sporgono.
+fn head(s: &mut Smith) {
+    let face = Transform::from_xyz(0.0, 0.002, -0.036).with_rotation(Quat::from_rotation_x(-2.60));
+    s.within(face, |s| {
+        let shape = [vec2(0.0, -0.046), vec2(0.040, -0.032), vec2(0.046, 0.012), vec2(0.028, 0.078), vec2(0.0, 0.088)];
+        s.turn(Vec3::ZERO, &shape, (0.0, TAU), 8, true, 0.0, mat::BRASS);
+    });
+    for x in [-1.0, 1.0] {
+        s.bx(vec3(x * 0.040, 0.018, -0.048), vec3(0.014, 0.022, 0.017), 0.009, mat::EMBER);
+        let root = vec3(x * 0.016, 0.040, -0.058);
+        s.blade(&[(root, 0.006), (root + vec3(x * 0.045, 0.070, -0.07), 0.004), (root + vec3(x * 0.085, 0.085, -0.02), 0.002)], Vec3::X, 0.007, mat::DARK);
+        let gum = vec3(x * 0.026, -0.052, -0.066);
+        s.blade(&[(gum, 0.014), (gum + vec3(x * 0.012, -0.030, -0.018), 0.012), (gum + vec3(-x * 0.020, -0.056, -0.020), 0.003)], Vec3::Z, 0.016, mat::DARK);
+    }
+}
+/// Le due zampe da salto con le anche sull'origine: piegate più alte della schiena, o distese all'indietro.
+fn hind(s: &mut Smith, kick: bool) {
+    for x in [-1.0, 1.0] {
+        let hip = vec3(x * 0.050, 0.0, 0.0);
+        let (knee, foot) = if kick {
+            (vec3(x * 0.095, 0.020, 0.185), vec3(x * 0.080, -0.055, 0.370))
+        } else {
+            (vec3(x * 0.120, 0.150, 0.120), vec3(x * 0.145, -0.095, 0.215))
+        };
+        s.blade(&[(hip, 0.022), (hip.lerp(knee, 0.35), 0.042), (knee, 0.014)], Vec3::X, 0.038, mat::HAY);
+        s.blade(&[(knee, 0.013), (foot, 0.006)], Vec3::X, 0.017, mat::BRASS);
+        // la sega di spine lungo lo stinco
+        for k in 1..4 {
+            let p = knee.lerp(foot, 0.22 * k as f32);
+            let back = (foot - knee).normalize().cross(Vec3::X * x).normalize() * x;
+            s.blade(&[(p, 0.007), (p - back * 0.030 + (foot - knee) * 0.05, 0.001)], Vec3::X, 0.006, mat::DARK);
+        }
+    }
+}
+/// Un paio di ali da una parte, distese di lato con la radice sull'origine.
+fn wing(s: &mut Smith, x: f32) {
+    for (d, w, m) in [(vec3(x * 0.30, 0.012, 0.02), 0.030, mat::HAY), (vec3(x * 0.25, 0.0, 0.13), 0.062, mat::BONE)] {
+        s.blade(&[(vec3(x * 0.02, 0.0, 0.0), 0.010), (d * 0.45, w * 0.85), (d * 0.78, w), (d, 0.010)], Vec3::Y, 0.007, m);
+    }
+}
+
+/// Come sta una Locusta in un certo istante.
+#[derive(Default)]
+pub struct Poise {
+    /// Testa: positivo la china verso ciò che mangia.
+    pub nod: f32,
+    /// Zampe da salto distese, e quanto sono alzate le anche.
+    pub kick: bool,
+    pub hip: f32,
+    /// Quanto sono aperte le ali, 0..1, e a che punto è il battito in radianti.
+    pub open: f32,
+    pub beat: f32,
+}
+
 /// Un corvo con le ali in una certa posa. `root` lo mette al suo posto con gli artigli sull'origine.
 pub struct Wings {
     /// Alzata di braccio e mano, in radianti: positivo è su.
@@ -219,6 +330,22 @@ pub struct Wings {
     pub fold: f32,
 }
 impl Flock {
+    /// Rende dove finiscono le mandibole.
+    pub fn locust(&mut self, root: Transform, p: Poise) -> Vec3 {
+        self.list.push((Model::Trunk, root));
+        let head = root * Transform::from_translation(NECK).with_rotation(Quat::from_rotation_x(-p.nod));
+        self.list.push((Model::Head, head));
+        let hind = root * Transform::from_translation(HIP).with_rotation(Quat::from_rotation_x(p.hip));
+        self.list.push((if p.kick { Model::Kick } else { Model::Crouch }, hind));
+        if p.open > 0.08 {
+            for (right, x) in [(false, -1.0), (true, 1.0)] {
+                let turn = Quat::from_rotation_z(x * p.beat) * Quat::from_rotation_y(-x * 1.15 * (1.0 - p.open));
+                let t = Transform::from_translation(BACK).with_rotation(turn).with_scale(vec3(0.4 + 0.6 * p.open, 1.0, 1.0));
+                self.list.push((Model::Wing(right), root * t));
+            }
+        }
+        head.transform_point(vec3(0.0, -0.10, -0.085))
+    }
     pub fn crow(&mut self, root: Transform, w: Wings) {
         self.list.push((Model::Crow, root));
         for (right, x) in [(false, -1.0), (true, 1.0)] {

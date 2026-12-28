@@ -11,6 +11,7 @@ mod climb;
 pub mod crash;
 pub mod crows;
 pub mod lazarus;
+pub mod locusts;
 pub mod deck;
 pub mod depot;
 pub mod flayed;

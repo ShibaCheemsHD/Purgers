@@ -5,7 +5,8 @@
 //! clic lancia. Niente tempismo. `plan` calcola la forma senza toccare niente, quindi vale anche da anteprima.
 use super::deck::{Deck, Make, SEATS, Wonder};
 use super::crows::Crow;
-use super::flayed::flat;
+use super::locusts::{EATEN, Locust};
+use super::flayed::{Bit, flat};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
 use super::{G_BODY, G_DEBRIS, G_STATIC, groups};
@@ -625,6 +626,7 @@ pub struct Miracles {
     pub wards: Vec<Ward>,
     pub marks: BTreeMap<u32, Mark>,
     pub crows: Vec<Crow>,
+    pub locusts: Vec<Locust>,
     relics: Vec<u32>,
     /// Botte di uno scoppio che stanno per arrivare: chi, quanta vita, da che parte, con che forza.
     blows: std::collections::VecDeque<(u32, f32, Vec3, f32)>,
@@ -1043,6 +1045,7 @@ impl World {
         self.run_wards(out);
         self.run_marks(out);
         self.run_crows(out);
+        self.run_locusts(out);
     }
 
     fn run_cast(&mut self, mut c: Cast, out: &mut Out) -> Option<Cast> {
@@ -1314,7 +1317,7 @@ impl World {
         let m = self.miracles.marks.entry(f.id).or_default();
         m.pool = pool;
         match p {
-            Plague::Locusts if m.locusts <= 0.0 => m.locusts = 1.8,
+            Plague::Locusts if m.locusts <= 0.0 => m.locusts = EATEN,
             Plague::Tares => m.tares = 7.0,
             Plague::Stigmata => m.stigmata = 9.0,
             Plague::Crows => m.crows = 5.0,
@@ -1626,10 +1629,21 @@ impl World {
             if m.locusts > 0.0 {
                 let left = m.locusts - DT;
                 if let Who::Flayed(i) = f.who
-                    && (beat(12) || left <= 0.0)
                     && self.pack[i].still <= 0.0
                 {
-                    self.pack[i].devour(if left <= 0.0 { 1.0 } else { 0.42 }, &mut self.rng, out);
+                    let now = |at: f32| m.locusts > EATEN * at && left <= EATEN * at;
+                    // il grosso lo portano via i morsi, dove sono: qui solo ciò che non raggiungono
+                    if beat(12) || left <= 0.0 {
+                        self.pack[i].devour(if left <= 0.0 { 1.0 } else { 0.07 }, &mut self.rng, out);
+                    }
+                    // rosicchiata fino all'anca, una zampa cede: ci crolla sopra
+                    if (now(0.52) || now(0.24))
+                        && let Some(k) = (0..6).filter(|k| self.pack[i].tip(*k).is_some()).nth(*id as usize % 3)
+                    {
+                        let d = vec3(self.rng.s(), 0.4, self.rng.s()).normalize_or(Vec3::Y);
+                        let p = self.pack[i].tip(k).unwrap();
+                        self.pack[i].wrench(Bit::Up(k), p, d, &mut self.rng, out);
+                    }
                 }
                 self.miracles.marks.get_mut(id).unwrap().locusts = left.max(1e-3);
                 if left <= 0.0 {

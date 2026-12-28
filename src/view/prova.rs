@@ -226,7 +226,7 @@ fn casts() -> &'static Card {
 }
 
 /// Scena `mostra`: i miracoli uno dopo l'altro sullo stesso prato, ognuno da capo. `--elenco 2,3,4` ne sceglie alcuni,
-/// `--fianco` li guarda di lato.
+/// `--fianco` li guarda di lato, `--addosso` e `--muso` da vicino e da vicinissimo; `--vivi`: i nemici attaccano.
 const CLICK: u32 = 34;
 /// Quanti fotogrammi ha ogni miracolo: `--passo n`.
 fn show() -> u32 {
@@ -269,7 +269,8 @@ fn stage(k: usize) -> Sim {
     s.players[0].pos = vec3(-6.0, 0.0, 10.0);
     s.players[0].prev = s.players[0].pos;
     let far = if matches!(w, Shield | Blood | Rush) { 5.5 } else { 0.0 };
-    let mode = if matches!(w, Shield | Blood | Tares | Circle) { Mode::Fight } else { Mode::Dummy };
+    let alive = std::env::args().any(|a| a == "--vivi");
+    let mode = if alive || matches!(w, Shield | Blood | Tares | Circle) { Mode::Fight } else { Mode::Dummy };
     for (x, z) in [(-6.0, -2.0), (-8.6, -2.6), (-3.3, -1.6), (-6.8, -5.0), (-4.6, -4.6)] {
         s.spawn_flayed(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
     }
@@ -2590,6 +2591,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
             if std::env::args().any(|a| a == "--fianco") {
                 l.fixed = Some((Transform::from_xyz(-16.0, 3.4, 8.5).looking_at(vec3(-6.0, 1.6, 1.5), Vec3::Y), 1.05));
+            }
+            if std::env::args().any(|a| a == "--muso") {
+                // tre passi dal primo, all'altezza dei suoi occhi
+                l.fixed = Some((Transform::from_xyz(-8.4, 1.55, 0.9).looking_at(vec3(-6.1, 0.55, -2.1), Vec3::Y), 0.80));
             }
             if std::env::args().any(|a| a == "--addosso") {
                 // un passo dai nemici, per vedere ciò che hanno addosso

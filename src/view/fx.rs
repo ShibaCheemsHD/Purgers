@@ -859,6 +859,11 @@ pub fn spawn(
 }
 
 /// Gli urti della Mano: terra che vola, onde, polvere alta.
+/// L'aureola dei miracoli, un passo dietro lo scoppio rispetto a chi guarda.
+fn gloria(spray: &mut Spray, look: &Look, at: Vec3, r: f32, life: f32, n: usize) {
+    let back = (at - look.eye()).normalize_or(Vec3::Z);
+    spray.c.gloria(at + back * r * 0.42, r, life, n, vec4(1.70, 0.74, 0.05, 1.0));
+}
 fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
     use crate::sim::hand::{HARM, R, Sign, WAVE};
     let earth = dust() * vec4(1.05, 0.84, 0.62, 1.0);
@@ -873,6 +878,7 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
             let up = Vec3::Y;
             spray.light(at + up * 4.0, Color::srgb(1.0, 0.84, 0.55), 26_000_000.0, 0.5);
             spray.c.glow(at + up * 2.0, 12.0, 0.18, vec4(2.4, 1.8, 1.0, 1.0));
+            gloria(spray, look, at + up * 3.0, 11.0, 0.9, 10);
             for (r, life) in [(HARM, 0.26), (WAVE, 0.45)] {
                 spray.c.ring(at + up * 0.4, up, r, life, vec4(1.3, 0.95, 0.55, 1.0));
             }
@@ -918,6 +924,7 @@ fn star(spray: &mut Spray, look: &mut Look, s: &crate::sim::star::Sign) {
             spray.light(at + up * 6.0, Color::srgb(1.0, 0.82, 0.52), 90_000_000.0, 0.9);
             spray.c.glow(at + up * 3.0, 26.0, 0.16, vec4(4.0, 3.2, 1.9, 1.0));
             spray.c.glow(at + up * 4.0, 13.0, 0.55, vec4(3.0, 1.6, 0.5, 1.0));
+            gloria(spray, look, at + up * 6.0, 18.0, 1.2, 20);
             for (r, life) in [(R, 0.22), (WAVE, 0.45), (WAVE * 1.7, 0.85)] {
                 spray.c.ring(at + up * 0.6, up, r, life, vec4(1.6, 1.1, 0.6, 1.0));
             }
@@ -989,6 +996,7 @@ fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
             spray.light(at + up, Color::srgb(1.0, 0.70, 0.34), 7_000_000.0, 0.28);
             spray.c.glow(at + up * 0.5, 4.2, 0.12, vec4(3.4, 2.4, 1.2, 1.0));
             spray.c.ring(at + up * 0.3, up, R, 0.22, vec4(1.5, 1.0, 0.5, 1.0));
+            gloria(spray, look, at + up * 1.2, 2.8, 0.42, 8);
             for _ in 0..9 {
                 let v = spray.s() * 3.4 + up * (2.0 + 4.0 * spray.r());
                 let (size, life) = (1.1 + 0.9 * spray.r(), 0.35 + 0.35 * spray.r());
@@ -1016,6 +1024,7 @@ fn chariot(spray: &mut Spray, look: &mut Look, s: &crate::sim::chariot::Sign) {
     };
     spray.light(at + Vec3::Y * 1.5, Color::srgb(1.0, 0.66, 0.30), 9_000_000.0 * big, 0.35);
     spray.c.embers(at + Vec3::Y, 1.6, (60.0 * big) as usize, 6.0, gold);
+    gloria(spray, look, at + Vec3::Y * 1.6, 5.0 * big, 0.6, 12);
     spray.skirt(at, (22.0 * big) as usize, 9.0, 1.9, dust());
     for _ in 0..(16.0 * big) as usize {
         let v = dir * (4.0 + 7.0 * spray.r()) + spray.s() * 2.5 + Vec3::Y * 2.5;
@@ -1043,6 +1052,7 @@ fn lazarus(spray: &mut Spray, look: &mut Look, s: &crate::sim::lazarus::Sign) {
         Sign::Up { at, h } => {
             spray.light(at + up * h * 0.7, Color::srgb(1.0, 0.86, 0.60), 3_000_000.0 * h, 0.35);
             spray.c.star(at + up * h * 0.95, 0.5 * h, 0.14, gold);
+            gloria(spray, look, at + up * h * 0.95, 0.8 * h, 1.1, 12);
             spray.c.ring(at + up * 0.2, up, 1.1 * h, 0.35, gold * 0.5);
             spray.skirt(at, (8.0 * h) as usize, 2.5 * h, 0.5 * h, dust());
             look.shake_at(at, 0.35 * h);
