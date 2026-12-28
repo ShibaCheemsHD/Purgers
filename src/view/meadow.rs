@@ -208,7 +208,12 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
                 }
                 Crop::Stubble => {
                     if level < 2 {
-                        spikes(&mut b, p, 0.17, 0.045 * [1.0, 1.8][level], mat::WHEAT, 3 - level, h(4) * TAU, 0.25);
+                        // steli tagliati corti, sottili; qualcuno manca
+                        if h(9) < 0.22 {
+                            continue;
+                        }
+                        let q = p + vec3(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.22;
+                        spikes(&mut b, q, 0.07 + 0.09 * h(3), [0.006, 0.035][level], mat::HAY, [8, 2][level], h(4) * TAU, 0.45);
                     }
                 }
                 Crop::Corn => {
@@ -244,7 +249,7 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
                         // la mazza sta in cima al suo stelo
                         let top = p + vec3(0.05, tall * 0.86, 0.02);
                         rod(&mut b, p, top, 0.006, mat::STALK, tall * 0.86);
-                        rod(&mut b, top, top + vec3(0.012, 0.17, 0.0), 0.017, mat::LEATHER, tall * 0.86);
+                        pole(&mut b, top, top + vec3(0.012, 0.17, 0.0), 0.017, mat::LEATHER, [tall * 0.86; 2]);
                     }
                 }
                 Crop::None | Crop::Olives => {}
@@ -370,7 +375,7 @@ fn litter(b: &mut Buf, sim: &Sim, corner: Vec2, skin: u8, [damp, rock, trod]: [f
         // molti piccoli, pochi grossi: solo sotto le rocce e nel greto passano i dieci centimetri
         let room = if m == mat::PLOW { 0.045 } else { 0.05 + 0.11 * (rock * 2.0).min(1.0) + if skin == mat::WATER { 0.06 } else { 0.0 } };
         let r = 0.022 + room * big * big * big;
-        pebble(b, sim.soil.on(vec3(at.x, 0.0, at.y)), r, h(90 + i), m);
+        pebble(b, sim.soil.on(vec3(at.x, 0.0, at.y)), r, h(90 + i), m, damp > 0.6);
     }
     let wood = match skin {
         mat::LITTER => 0.13,
@@ -401,7 +406,7 @@ fn litter(b: &mut Buf, sim: &Sim, corner: Vec2, skin: u8, [damp, rock, trod]: [f
     }
 }
 /// Un sasso mezzo sepolto, storto a modo suo.
-fn pebble(b: &mut Buf, p: Vec3, r: f32, luck: f32, m: u8) {
+fn pebble(b: &mut Buf, p: Vec3, r: f32, luck: f32, m: u8, wet: bool) {
     const N: usize = 7;
     let seed = (luck * 9999.0) as i32;
     let odd = |k: usize, s: u32| hash3(IVec3::new(seed, k as i32, 5), s);
@@ -413,7 +418,7 @@ fn pebble(b: &mut Buf, p: Vec3, r: f32, luck: f32, m: u8) {
     };
     let first = b.pos.len() as u32;
     // chiaro o scuro, ognuno il suo
-    let tone = 0.50 + 0.20 * odd(8, 2);
+    let tone = if wet { 0.66 } else { 0.54 } + 0.16 * odd(8, 2);
     let mut one = |q: Vec3, up: f32| b.vertex(p + q, (q * vec3(1.0, 1.6, 1.0) + Vec3::Y * r * up).normalize_or(Vec3::Y), [m, m, 0], [0.0; 2], tone, 0.0);
     for k in 0..N {
         one(ring(k, 1.0, -0.25, 3), 0.1);
@@ -625,6 +630,10 @@ fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32
 }
 /// Un'asta a quattro facce.
 fn rod(b: &mut Buf, a: Vec3, c: Vec3, r: f32, m: u8, bend: f32) {
+    pole(b, a, c, r, m, [0.0, bend]);
+}
+/// Lo stesso, dicendo quanto il vento muove ognuno dei due capi.
+fn pole(b: &mut Buf, a: Vec3, c: Vec3, r: f32, m: u8, bend: [f32; 2]) {
     let d = (c - a).normalize_or(Vec3::Y);
     let s = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
     let t = s.cross(d);
@@ -633,7 +642,7 @@ fn rod(b: &mut Buf, a: Vec3, c: Vec3, r: f32, m: u8, bend: f32) {
         .iter()
         .map(|o| {
             let n = (*o + Vec3::Y * 0.4).normalize();
-            [put(b, a + *o * r, n, m, 0.2, 0.0), put(b, c + *o * r, n, m, 0.8, bend)]
+            [put(b, a + *o * r, n, m, 0.2, bend[0]), put(b, c + *o * r, n, m, 0.8, bend[1])]
         })
         .collect();
     for k in 0..4 {

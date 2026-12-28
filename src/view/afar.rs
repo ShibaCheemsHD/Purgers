@@ -300,11 +300,14 @@ fn land(b: &mut Buf, sim: &Sim, from: Vec2, step: f32) {
                 b.idx.extend([0, 1, 3, 0, 3, 2].map(|i| first + i));
             }
         }
-        let first = b.pos.len() as u32;
-        for c in [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)] {
-            put(b, spots[c.0 + c.1 * (n + 1)], m);
+        // sotto il campo la terra c'è lo stesso: il riquadro accanto può avere caselle di un'altra misura
+        for m in [Some(None), m.map(Some)].into_iter().flatten() {
+            let first = b.pos.len() as u32;
+            for c in [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)] {
+                put(b, spots[c.0 + c.1 * (n + 1)], m);
+            }
+            b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
         }
-        b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
     }
     // un orlo che scende: chiude le fessure col terreno vero
     let edge = |b: &mut Buf, line: Vec<usize>| {
