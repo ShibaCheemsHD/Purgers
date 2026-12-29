@@ -161,7 +161,7 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
             let p = sim.soil.on(vec3(mid.x, 0.0, mid.y));
             let flat = c & FLAT != 0;
             if c & CUT != 0 {
-                if level < 2 {
+                if level < 2 && !sim.soil.torn(mid) {
                     let m = if matches!(crop, Crop::Wheat | Crop::Stubble | Crop::Dead) { mat::WHEAT } else { mat::STALK };
                     spikes(&mut b, p, 0.13, 0.05, m, 3 - level, h(4) * TAU, 0.3);
                 }
@@ -294,6 +294,10 @@ fn wild(b: &mut Buf, sim: &Sim, x: usize, z: usize, level: usize) {
     let corner = vec2(x as f32, z as f32) * GRAIN - HALF;
     let h = |s: u32| hash3(IVec3::new(x as i32, z as i32, 9), s);
     let mid = corner + Vec2::splat(GRAIN * 0.5);
+    // sulla terra appena smossa, e sopra la bocca di una galleria, non cresce niente
+    if sim.soil.torn(mid) {
+        return;
+    }
     let [damp, rock, trod, rich] = sim.soil.why(mid);
     // a ridosso di muri e tronchi nessuno falcia e nessuno passa: lì l'erba è fitta e alta. Proprio al piede e dentro le case no
     let [wall, trunk, ..] = sim.soil.near(mid);

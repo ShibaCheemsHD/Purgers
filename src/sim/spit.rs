@@ -167,7 +167,9 @@ impl World {
             let far = flat(p.pos - f.pos).length();
             let fire = f.kind.gun.unwrap().fire;
             let there = p.hp > 0.0 && !p.drop && p.leap.is_none();
-            if there && fire.span().contains(&far) && self.sees(f.center() + Vec3::Y * 0.5, p.pos + Vec3::Y * 1.2) {
+            // sotto una volta il mortaio prenderebbe il soffitto
+            let sky = fire.way() != super::tumor::Way::Mortar || !self.soil.roofed(f.pos) && !self.soil.roofed(p.pos);
+            if there && sky && fire.span().contains(&far) && self.sees(f.center() + Vec3::Y * 0.5, p.pos + Vec3::Y * 1.2) {
                 self.pack[i].load(out);
                 self.hush = TURN + if fire.salvo() > 1 || fire == Fire::Cluster { 0.6 } else { 0.0 };
             }
@@ -285,7 +287,7 @@ impl World {
             });
             let dir = s.vel.normalize_or(Vec3::NEG_Y);
             let blast = s.mark.is_some().then_some((s.fire == Fire::Cluster) as usize);
-            let ground = now.y < self.soil.at(now);
+            let ground = self.soil.room(now) < 0.0;
             let solid = !ground && self.props.blocks(was, dir, (now - was).length() + 0.1);
             if let Some(kind) = blast {
                 if struck.is_some() || ground || solid {

@@ -107,22 +107,27 @@ pub struct Rocks {
     near: HashMap<usize, (usize, Entity)>,
     /// Da dove li ho scelti.
     eye: Option<Vec3>,
+    /// Quanti scavi c'erano allora.
+    cuts: usize,
 }
 /// Fin dove si vede ogni versione dei sassi.
 const PEBBLE: [f32; 3] = [9.0, 26.0, 110.0];
 
 /// Tiene in scena solo i sassi vicini, ognuno nella versione giusta.
-pub fn pebbles(mut cmd: Commands, look: Res<Look>, mats: Res<Mats>, mut rocks: ResMut<Rocks>) {
+pub fn pebbles(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>, mut rocks: ResMut<Rocks>) {
     let eye = look.eye();
-    if rocks.all.is_empty() || rocks.eye.is_some_and(|e| e.distance(eye) < 1.5) {
+    let cuts = view.sim.soil.cuts.len();
+    if rocks.all.is_empty() || rocks.cuts == cuts && rocks.eye.is_some_and(|e| e.distance(eye) < 1.5) {
         return;
     }
     let rocks = &mut *rocks;
-    rocks.eye = Some(eye);
+    (rocks.eye, rocks.cuts) = (Some(eye), cuts);
     for (i, (shape, at)) in rocks.all.iter().enumerate() {
         let d = at.translation.distance(eye);
         let was = rocks.near.get(&i).copied();
-        let Some(k) = PEBBLE.iter().position(|r| d < *r) else {
+        // chi aveva la terra sotto e non ce l'ha più è saltato via con lei
+        let gone = d < PEBBLE[2] && (view.sim.soil.bare(at.translation) - at.translation.y).abs() > 0.12;
+        let Some(k) = PEBBLE.iter().position(|r| d < *r).filter(|_| !gone) else {
             if let Some((_, e)) = was {
                 cmd.entity(e).despawn();
                 rocks.near.remove(&i);

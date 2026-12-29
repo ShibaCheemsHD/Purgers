@@ -3,7 +3,8 @@
 //! Chi cammina, i raggi, lo sporco e la fisica leggono tutti la stessa quota.
 use super::WallProbe;
 use super::site::Props;
-use super::voxel::hash3;
+use super::vault::{FAR, KNEE, Vault};
+use super::voxel::{hash3, mat};
 use bevy::math::{IVec3, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
@@ -18,6 +19,10 @@ const SLAB: usize = 64;
 pub const SLABS: usize = (NODES - 1) / SLAB;
 /// Pendenza (metri di salita per metro) oltre la quale non ci si sta in piedi.
 pub const STEEP: f32 = 1.15;
+/// Quanta terra si può togliere in tutto, in metri: sotto c'è roccia, e non la scalfisce nessuno.
+pub const CRUST: f32 = 3.0;
+/// Una volta più sottile di così non regge e viene giù.
+const THIN: f32 = 0.9;
 
 /// Uno scavo: una stanza rotonda o un corridoio che ne unisce due. Più scavi vicini diventano un nido solo.
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +124,10 @@ pub struct Soil {
     pub cuts: Vec<(Vec2, Vec2)>,
     /// Terra rivoltata mentre si gioca, nodo per nodo, 0..1: ha un altro colore.
     fresh: std::collections::HashMap<u32, f32>,
+    /// Le quote di prima di ogni scavo, dove si è scavato giocando: da qui si conta la crosta.
+    orig: std::collections::HashMap<u32, f32>,
+    /// Il vuoto sotto terra: gallerie e camere.
+    pub vault: Vault,
     /// Di che cosa è fatta la superficie, casella per casella (`PATCHES` per lato), e da che parte vanno i solchi, in
     /// 256esimi di mezzo giro. Vuoto dove è terra e basta.
     pub paint: Vec<[u8; 2]>,
@@ -212,6 +221,14 @@ impl Soil {
     pub fn skin(&self, p: Vec3) -> u8 {
         Soil::patch(vec2(p.x, p.z)).and_then(|i| self.paint.get(i)).map_or(0, |c| c[0])
     }
+    /// Che cosa schizza se si colpisce la terra lì: campi, prati e strade sono tinte del terreno, non materie con un peso.
+    pub fn crumb(&self, p: Vec3) -> u8 {
+        match self.skin(p) {
+            mat::COBBLE => mat::STONE,
+            0 | mat::GRASS | mat::TRACK | mat::PLOW | mat::LITTER => mat::MORTAR,
+            m => m,
+        }
+    }
     /// Fossi e torrenti: ogni linea col suo fondo e la sua profondità, le sponde che salgono dolci. Dove due si
     /// incontrano vale il più profondo.
     pub fn trench<'a>(&mut self, lines: impl Iterator<Item = (&'a [Vec2], f32, f32)>, free: impl Fn(Vec2) -> f32 + Sync) {
@@ -252,8 +269,8 @@ impl Soil {
             return;
         }
         let (deep, rim) = (scar.deep, scar.rim);
-        let mut fresh = std::mem::take(&mut self.fresh);
-        let was = std::cell::RefCell::new((&mut scar.was, &mut fresh));
+        let (mut fresh, mut orig) = (std::mem::take(&mut self.fresh), std::mem::take(&mut self.orig));
+        let was = std::cell::RefCell::new((&mut scar.was, &mut fresh, &mut orig));
         self.change(lo, hi, |p, h| {
             let (cut, up) = f(p);
             if cut <= 0.0 && up <= 0.0 {
@@ -268,10 +285,104 @@ impl Soil {
             let end = old[0] + rim * old[2] * (1.0 - old[1]) - deep * old[1];
             let new = was.1.entry(node).or_insert(0.0);
             *new = new.max(turned);
-            end
+            end.max(*was.2.entry(node).or_insert(h) - CRUST)
         });
-        self.fresh = fresh;
+        (self.fresh, self.orig) = (fresh, orig);
         self.cuts.push((lo, hi));
+    }
+    /// Qui la terra è stata rivoltata, o non c'è più.
+    pub fn torn(&self, p: Vec2) -> bool {
+        let q = vec3(p.x, 0.0, p.y);
+        self.turned(q) > 0.45 || self.open(q)
+    }
+    /// Terra smossa attorno a un punto, senza cambiarne la quota.
+    pub fn churn(&mut self, at: Vec2, r: f32) {
+        let (a, b) = (((at - r + HALF) / GRAIN).ceil().as_uvec2(), ((at + r + HALF) / GRAIN).floor().as_uvec2());
+        for (x, z) in (a.y..=b.y).flat_map(|z| (a.x..=b.x).map(move |x| (x, z))) {
+            let p = vec2(x as f32, z as f32) * GRAIN - HALF;
+            let k = soft((1.0 - p.distance(at) / r) * 1.6 + 0.5 * (lump(p * 0.8, 72) - 0.5));
+            let new = self.fresh.entry(x + z * NODES as u32).or_insert(0.0);
+            *new = new.max(k);
+        }
+    }
+    /// Quanta terra manca già in un punto, in metri.
+    pub fn dug(&self, p: Vec2) -> f32 {
+        if self.orig.is_empty() {
+            return 0.0;
+        }
+        let q = ((p + HALF) / GRAIN).round();
+        let node = q.x as u32 + q.y as u32 * NODES as u32;
+        self.orig.get(&node).map_or(0.0, |o| (o - self.high[node as usize]).max(0.0))
+    }
+    /// Una conca larga `r` e profonda `deep` al centro. Più si è scesi, più la terra è dura e la buca larga: le pareti
+    /// non restano a picco. Ritorna quanto si è scesi davvero al centro.
+    pub fn scoop(&mut self, at: Vec2, r: f32, deep: f32) -> (f32, f32) {
+        if self.high.is_empty() {
+            self.high = vec![0.0; NODES * NODES];
+        }
+        let was = self.dug(at);
+        let r = r + was * 0.42;
+        let wide = r * 1.55;
+        let (lo, hi) = ((at - wide).max(Vec2::splat(1.0 - HALF)), (at + wide).min(Vec2::splat(HALF - 1.0)));
+        if lo.x >= hi.x || lo.y >= hi.y {
+            return (0.0, r);
+        }
+        let mut fresh = std::mem::take(&mut self.fresh);
+        let mut orig = std::mem::take(&mut self.orig);
+        let maps = std::cell::RefCell::new((&mut fresh, &mut orig));
+        self.change(lo, hi, |p, h| {
+            // il bordo è sbreccato, mai un cerchio
+            let d = p.distance(at) / (r * (0.86 + 0.28 * lump(p * 1.7, 71)));
+            if d >= 1.5 {
+                return h;
+            }
+            let mut maps = maps.borrow_mut();
+            let q = ((p + HALF) / GRAIN).round();
+            let node = q.x as u32 + q.y as u32 * NODES as u32;
+            let old = *maps.1.entry(node).or_insert(h);
+            let new = maps.0.entry(node).or_insert(0.0);
+            if d < 1.0 {
+                *new = 1.0;
+                let hard = 1.0 - 0.55 * ((old - h) / CRUST).clamp(0.0, 1.0);
+                (h - deep * hard * (1.0 - d * d)).max(old - CRUST)
+            } else {
+                *new = new.max(0.75 * (1.5 - d) * 2.0);
+                // la terra tolta fa un orlo basso, che non cresce per sempre
+                h.max((h + deep * 0.22 * (1.5 - d) * 2.0).min(old + 0.30))
+            }
+        });
+        (self.fresh, self.orig) = (fresh, orig);
+        self.cuts.push((lo, hi));
+        (self.dug(at) - was, r)
+    }
+    /// Dove tra il vuoto di sotto e l'aria aperta resta troppo poca terra, viene giù. Ritorna dove ha ceduto, e quanto.
+    pub fn cave_in(&mut self, lo: Vec2, hi: Vec2) -> Option<(Vec3, f32)> {
+        let mut thin: Vec<(Vec2, f32, f32)> = vec![];
+        let (a, b) = ((lo / GRAIN).floor().as_ivec2(), (hi / GRAIN).ceil().as_ivec2());
+        for z in a.y..=b.y {
+            for x in a.x..=b.x {
+                let p = vec2(x as f32, z as f32) * GRAIN;
+                if !self.vault.near(vec3(p.x, 0.0, p.y)) {
+                    continue;
+                }
+                let top = self.bare(vec3(p.x, 0.0, p.y));
+                // conta solo il vuoto più alto, e solo se è già coperto
+                if let Some((_, roof)) = self.vault.gaps(p).last().filter(|g| g.1 < top - 0.02 && top - g.1 < THIN) {
+                    thin.push((p, *roof, top));
+                }
+            }
+        }
+        // sotto una parete a picco la volta è sempre sottile proprio sull'orlo: non è un crollo
+        if thin.len() < 4 {
+            return None;
+        }
+        let n = thin.len() as f32;
+        let mid = thin.iter().map(|t| vec3(t.0.x, t.2, t.0.y)).sum::<Vec3>() / n;
+        for t in &thin {
+            let (lo, hi) = (vec3(t.0.x - 0.6, t.1 - 0.8, t.0.y - 0.6), vec3(t.0.x + 0.6, t.2 + 1.6, t.0.y + 0.6));
+            self.vault.carve(lo, hi, |p| (0.62 - p.distance(vec3(t.0.x, p.y.clamp(t.1 - 0.4, t.2 + 1.4), t.0.y))).max(-FAR));
+        }
+        Some((mid, n * GRAIN * GRAIN))
     }
     /// Quanto la terra è stata rivoltata in un punto, 0..1.
     pub fn turned(&self, p: Vec3) -> f32 {
@@ -353,15 +464,33 @@ impl Soil {
     }
 
     /// Le quote dei nodi tra `lo` e `hi` (in passi di griglia, compresi), in 65536esimi di `SPAN`: per la scheda video.
-    pub fn heights(&self, lo: (usize, usize), hi: (usize, usize)) -> Vec<[u8; 2]> {
-        let row = |z: usize| (lo.0..=hi.0).map(move |x| self.node(x, z));
+    /// Negli ultimi due byte quanto si è scavato, in 32esimi di metro, e quanto la terra è rivoltata.
+    pub fn heights(&self, lo: (usize, usize), hi: (usize, usize)) -> Vec<[u8; 4]> {
+        let row = |z: usize| (lo.0..=hi.0).map(move |x| (x + z * NODES) as u32);
         let part = |h: f32| ((h - SPAN.0) / SPAN.1 * 65535.0).clamp(0.0, 65535.0).round() as u16;
-        (lo.1..=hi.1).flat_map(row).map(|h| part(h).to_be_bytes()).collect()
+        let extra = !self.fresh.is_empty();
+        let one = |k: u32| {
+            let h = self.high[k as usize];
+            let [a, b] = part(h).to_be_bytes();
+            if !extra {
+                return [a, b, 0, 0];
+            }
+            let deep = self.orig.get(&k).map_or(0.0, |o| (o - h).max(0.0));
+            let new = self.fresh.get(&k).copied().unwrap_or(0.0);
+            [a, b, (deep * 32.0).min(255.0) as u8, (new * 255.0) as u8]
+        };
+        (lo.1..=hi.1).flat_map(row).map(one).collect()
     }
     fn node(&self, x: usize, z: usize) -> f32 {
         self.high[x + z * NODES]
     }
-    pub fn at(&self, p: Vec3) -> f32 {
+    /// Si è sotto una volta: dal cielo qui non arriva niente.
+    pub fn roofed(&self, p: Vec3) -> bool {
+        let top = self.bare_on(p);
+        p.y < top.y - 1.0 && self.vault.near(p) && self.vault.dist(top - Vec3::Y * 0.3) <= 0.0
+    }
+    /// La quota della superficie, senza guardare che cosa c'è sotto.
+    pub fn bare(&self, p: Vec3) -> f32 {
         if self.high.is_empty() {
             return 0.0;
         }
@@ -376,6 +505,58 @@ impl Soil {
         let (c, d) = (self.node(x, z + 1), self.node(x + 1, z + 1));
         (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
     }
+    pub fn bare_on(&self, p: Vec3) -> Vec3 {
+        vec3(p.x, self.bare(p), p.z)
+    }
+    pub fn bare_slope(&self, p: Vec3) -> Vec3 {
+        if self.high.is_empty() {
+            return Vec3::ZERO;
+        }
+        let e = GRAIN * 0.5;
+        let d = |a: Vec3| (self.bare(p + a * e) - self.bare(p - a * e)) / (2.0 * e);
+        vec3(d(Vec3::X), 0.0, d(Vec3::Z))
+    }
+    pub fn bare_normal(&self, p: Vec3) -> Vec3 {
+        (Vec3::Y - self.bare_slope(p)).normalize()
+    }
+    /// Quanta aria c'è attorno a un punto, all'aperto o sotto terra: negativo dentro la terra.
+    pub fn room(&self, p: Vec3) -> f32 {
+        let up = p.y - self.bare(p);
+        if up < 1.5 && self.vault.near(p) { up.max(self.vault.dist(p)) } else { up }
+    }
+    /// Sulla superficie qui c'è un buco: si guarda giù in una galleria.
+    pub fn open(&self, p: Vec3) -> bool {
+        self.vault.near(p) && self.vault.dist(self.bare_on(p)) > 0.0
+    }
+    /// Il pavimento per chi ha i piedi in `p`: la superficie, o quello della galleria se si sta sotto. Niente se il punto
+    /// è dentro una parete.
+    fn tread(&self, p: Vec3, top: f32) -> Option<f32> {
+        let v = &self.vault;
+        let o = p.y + KNEE;
+        if o >= top {
+            let q = p.with_y(top);
+            return Some(if v.dist(q) > 0.0 { v.floor(q) } else { top });
+        }
+        for up in [0.0, 0.4, 0.8] {
+            let q = p.with_y(o + up);
+            if q.y >= top {
+                return Some(top);
+            }
+            if v.dist(q) > 0.0 {
+                return Some(v.floor(q));
+            }
+        }
+        // lontano da ogni galleria non si può essere sotto terra: è chi chiede la quota della superficie
+        (v.dist(p.with_y(o)) <= 0.02 - FAR).then_some(top)
+    }
+    /// La quota del terreno per chi ha i piedi in `p`. Con `p.y` a zero, o sopra, è quella della superficie.
+    pub fn at(&self, p: Vec3) -> f32 {
+        let top = self.bare(p);
+        if !self.vault.near(p) {
+            return top;
+        }
+        self.tread(p, top).unwrap_or(p.y.min(top))
+    }
     /// Lo stesso punto, appoggiato a terra.
     pub fn on(&self, p: Vec3) -> Vec3 {
         vec3(p.x, self.at(p), p.z)
@@ -385,8 +566,14 @@ impl Soil {
         if self.high.is_empty() {
             return Vec3::ZERO;
         }
+        if !self.vault.near(p) {
+            return self.bare_slope(p);
+        }
         let e = GRAIN * 0.5;
-        let d = |a: Vec3| (self.at(p + a * e) - self.at(p - a * e)) / (2.0 * e);
+        // contro una parete il pavimento finisce, non sale
+        let here = self.at(p);
+        let on = |a: Vec3| self.tread((p + a * e).with_y(here), self.bare(p + a * e)).unwrap_or(here);
+        let d = |a: Vec3| (on(a) - on(-a)) / (2.0 * e);
         vec3(d(Vec3::X), 0.0, d(Vec3::Z))
     }
     /// Da che parte scostarsi perché un corpo largo `r` non affondi in una parete: zero se c'è posto.
@@ -396,6 +583,9 @@ impl Soil {
         around.map(|d| d * -(self.at(p + d * r) - here - 0.75 * r).clamp(0.0, 1.0)).sum::<Vec3>().clamp_length_max(1.0)
     }
     pub fn normal(&self, p: Vec3) -> Vec3 {
+        if self.vault.near(p) && ((p.y - self.bare(p)).abs() > 0.15 || self.open(p)) && self.vault.dist(p) > -0.4 {
+            return self.vault.normal(p);
+        }
         (Vec3::Y - self.slope(p)).normalize()
     }
     /// Dove è troppo ripido per starci: di quanto si scivola verso il basso.
@@ -414,14 +604,18 @@ impl Soil {
             })
     }
 
+    /// Le pareti di una galleria: di quanto spostarsi di lato per non starci dentro.
+    pub fn wall(&self, p: Vec3, r: f32, lo: f32, hi: f32) -> Option<Vec3> {
+        self.vault.near(p).then(|| self.vault.probe(p, r, lo, hi, self.bare(p))).flatten()
+    }
+
     pub fn raycast(&self, o: Vec3, d: Vec3, max: f32) -> Option<f32> {
         if self.high.is_empty() {
             let t = if d.y < -1e-4 { -o.y / d.y } else { -1.0 };
             return (t > 0.0 && t < max).then_some(t);
         }
         let over = |t: f32| {
-            let p = o + d * t;
-            p.y - self.at(p)
+            self.room(o + d * t)
         };
         let mut t = 0.0;
         if o.y > self.top + 0.01 {
@@ -435,7 +629,7 @@ impl Soil {
             if p.y > self.top + 0.02 && d.y >= 0.0 {
                 return None;
             }
-            let h = p.y - self.at(p);
+            let h = self.room(p);
             if h <= 0.0 {
                 if t == 0.0 {
                     return None;
@@ -448,7 +642,9 @@ impl Soil {
                 }
                 return Some(b);
             }
-            t += (h * 0.22).clamp(0.05, 1.8);
+            // sotto terra la distanza è vera, all'aperto è solo quanto si è alti
+            let k = if p.y < self.bare(p) { 0.7 } else { 0.22 };
+            t += (h * k).clamp(0.05, 1.8);
         }
         None
     }
@@ -462,13 +658,16 @@ pub struct Land<'a> {
 impl WallProbe for Land<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         let walls = self.props.near(pos, r).filter(|w| !w.low).filter_map(|w| w.probe(pos, r, lo, hi));
-        walls.max_by_key(|h| h.1).or_else(|| self.soil.slip(pos).map(|s| (s, 0)))
+        walls
+            .max_by_key(|h| h.1)
+            .or_else(|| self.soil.wall(pos, r, lo, hi).map(|s| (s, 1)))
+            .or_else(|| self.soil.slip(pos).map(|s| (s, 0)))
     }
     fn ground(&self, p: Vec3) -> f32 {
         self.props.floor(p, self.soil.at(p))
     }
     fn what(&self, p: Vec3) -> u8 {
-        if p.y < self.soil.at(p) { super::voxel::mat::EARTH } else { self.props.what(p) }
+        if self.soil.room(p) < 0.0 { super::voxel::mat::EARTH } else { self.props.what(p) }
     }
 }
 
@@ -482,7 +681,23 @@ impl Soil {
         let h = Array2::new(n, n, (0..n * n).map(|i| self.node(x + i / n, z + i % n)).collect());
         let wide = SLAB as f32 * GRAIN;
         let mid = |k: usize| (k as f32 * GRAIN - HALF) + wide * 0.5;
-        ColliderBuilder::heightfield(h, vec3(wide, 1.0, wide)).translation(vec3(mid(x), 0.0, mid(z)))
+        let mut field = HeightField::new(h, vec3(wide, 1.0, wide));
+        let at = |i: usize, j: usize| vec3((x + i) as f32 + 0.5, 0.0, (z + j) as f32 + 0.5) * GRAIN - vec3(HALF, 0.0, HALF);
+        // nessuna galleria qui sotto: niente da bucare
+        if (0..=SLAB / 16).any(|k| (0..=SLAB / 16).any(|l| self.vault.near(at((k * 16).min(SLAB - 1), (l * 16).min(SLAB - 1))))) {
+            for (i, j) in (0..SLAB * SLAB).map(|k| (k / SLAB, k % SLAB)).filter(|c| self.open(at(c.0, c.1))) {
+                field.set_cell_status(j, i, HeightFieldCellStatus::CELL_REMOVED);
+            }
+        }
+        ColliderBuilder::new(SharedShape::new(field)).translation(vec3(mid(x), 0.0, mid(z)))
+    }
+    /// Le pareti di un cubo di vuoto per la fisica, fin dove c'è terra.
+    pub fn hollow(&self, key: IVec3) -> Option<rapier3d::prelude::ColliderBuilder> {
+        let s = self.vault.shell(key)?;
+        let over: Vec<bool> = s.at.iter().map(|p| p.y > self.bare(*p) + 0.05).collect();
+        let faces = s.quads.iter().filter(|q| !q.iter().any(|i| over[*i as usize]));
+        let tris: Vec<[u32; 3]> = faces.flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
+        (!tris.is_empty()).then(|| rapier3d::prelude::ColliderBuilder::trimesh(s.at, tris).ok()).flatten()
     }
     /// I riquadri della fisica toccati da un rettangolo.
     pub fn slabs(lo: Vec2, hi: Vec2) -> impl Iterator<Item = usize> {
@@ -501,7 +716,7 @@ pub struct Firm<'a> {
 }
 impl WallProbe for Firm<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
-        self.props.probe(pos, r, lo, hi).or_else(|| {
+        self.props.probe(pos, r, lo, hi).or_else(|| self.soil.wall(pos, r, lo, hi).map(|s| (s, 1))).or_else(|| {
             let s = self.soil.slope(pos);
             // in salita lo ferma la parete, in discesa il ciglio: sempre dalla parte da cui è venuto
             (s.length() > HEAVY).then(|| {

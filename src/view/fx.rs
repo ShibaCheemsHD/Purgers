@@ -111,8 +111,8 @@ fn bleeds(m: u8) -> Option<Vec4> {
         mat::FILTH | mat::VEIN | mat::TAR => BILE,
         mat::HEART => 0xd08a08,
         mat::GLUE => 0x6b4a1c,
-        // spighe e tinte del suolo non hanno una materia loro, e quella di riserva è molle: grano tagliato e campi sanguinavano
-        mat::WHEAT | mat::STALK | mat::PETAL | mat::PLOW | mat::TRACK | mat::LITTER | mat::COBBLE | mat::GRASS | mat::WATER | mat::ASH => return None,
+        // campi, erba, strade e acqua non sono carne, anche se non hanno una riga in `matter::of`
+        mat::WHEAT..=mat::ASH => return None,
         _ if matter::of(m).kind == Break::Pulp => GORE,
         _ => return None,
     };

@@ -290,7 +290,7 @@ impl World {
         }
     }
 
-    fn call_station(&mut self, i: usize, out: &mut Out) {
+    pub(super) fn call_station(&mut self, i: usize, out: &mut Out) {
         if self.station.coming.is_some() {
             return;
         }
@@ -300,6 +300,10 @@ impl World {
         }
         let p = &self.players[i];
         let (from, yaw) = (p.pos, p.yaw);
+        if self.soil.roofed(from) {
+            out.ev.push(Ev::Label("Sotto terra la stazione non arriva: esci all'aperto".into()));
+            return;
+        }
         // non attraverso un muro: si ferma prima di ciò che c'è davanti
         let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let (t, ..) = self.raycast(from + Vec3::Y * 1.2, ahead, AHEAD + 1.2);

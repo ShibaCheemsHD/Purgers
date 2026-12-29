@@ -895,7 +895,7 @@ impl World {
                     self.phys.remove_body(b);
                 }
                 if bent.is_some() {
-                    self.unhinge(&h, out);
+                    self.tear_off(&h, out);
                 }
             } else if moved {
                 self.hinges[k].ends = ends;
@@ -909,7 +909,7 @@ impl World {
         }
     }
     /// L'ultima fibra, o l'ultimo spigolo di muro, che cede.
-    fn unhinge(&mut self, h: &Hinge, out: &mut Out) {
+    fn tear_off(&mut self, h: &Hinge, out: &mut Out) {
         let Some(k) = self.chunk(h.ends[h.top]) else { return };
         let m = self.chunks[k].main;
         if h.stump.is_some() {

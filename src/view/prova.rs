@@ -34,7 +34,8 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 29] = [
+const GAME: [&str; 30] = [
+    "scavi",
     "tracce",
     "segnali",
     "tempo",
@@ -520,6 +521,18 @@ pub fn from_args() -> Option<Script> {
         // la zona vera sotto il suo cielo: verso il sole, verso la nuvola madre, dentro i nidi, dall'alto
         // la forma della mappa, sempre dagli stessi quattro posti
         // il cielo che cambia da un punto fermo: con `--passa --corri 900 --svelto` passano ore in pochi fotogrammi
+        // tre istanti per ripresa
+        "scavi" => {
+            let mut from = 300;
+            let part = |n: u32| {
+                from += n;
+                [n / 4, n * 3 / 5, n - 4].map(|t| from - n + t)
+            };
+            match a.iter().any(|x| x == "--nido").then(nest) {
+                Some(k) => (0..8).map(|i| 304 + i * (SHOTS[k] - 8) / 7).collect(),
+                None => SHOTS.into_iter().flat_map(part).collect(),
+            }
+        }
         "tracce" => (0..10).map(|k| 311 + 12 * k).collect(),
         "segnali" => (0..16).map(|k| 304 + 12 * k).collect(),
         "tempo" => (0..20).map(|k| 311 + 2 * k).collect(),
@@ -1786,6 +1799,15 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let p = &mut v.sim.players[0];
             (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
             println!("TRACCIA {name} {n}: {at}");
+        }
+        // tutte le riprese di fila, da filmare con `--svelto --ogni 1`; `--nido` ne sceglie una (`SHOTS`)
+        "scavi" => {
+            v.sim.players[0].hp = 100.0;
+            if f < 300 {
+                return;
+            }
+            let (k, t) = shot_at(f - 300);
+            digging(k, t, v, l);
         }
         // corvi, bestie e fumo: `--nido` 0 il branco, 1 lo stormo, 2 un'orda annunciata, 3 un posto che brucia
         "segnali" => {
@@ -4842,6 +4864,153 @@ fn reasons(sim: &Sim, k: usize) -> (Vec3, Vec3) {
     (eye.with_y(eye.y.max(to.y + 1.6)), to + Vec3::Y * 0.5)
 }
 
+/// Quanto dura ogni ripresa della scena `scavi`: 0 una bocca da cui esce un branco, 1 la discesa nella galleria, 2 la
+/// tana, 3 le buche del Punzone, 4 un albero a cui si toglie la terra, 5 la Stella sopra una tana, 6 il Punzone che si apre la strada sotto terra.
+const SHOTS: [u32; 7] = [150, 210, 60, 260, 260, 190, 330];
+/// La Stella si fa aspettare: si chiama mentre si gira ancora la ripresa prima.
+const EARLY: u32 = 110;
+
+/// La ripresa e il fotogramma dentro la ripresa.
+fn shot_at(mut t: u32) -> (usize, u32) {
+    if std::env::args().any(|x| x == "--nido") {
+        return (nest(), t);
+    }
+    for (k, n) in SHOTS.into_iter().enumerate() {
+        if t < n {
+            return (k, t);
+        }
+        t -= n;
+    }
+    (6, SHOTS[6] + t)
+}
+fn digging(k: usize, t: u32, v: &mut View, l: &mut Look) {
+    let war = v.sim.warrens.iter().max_by_key(|w| w.runs.iter().filter(|r| r.room.is_some()).count()).unwrap().clone();
+    let run = war.runs.iter().position(|r| r.room.is_some()).unwrap();
+    let line: Vec<Vec3> = war.tubes[run].line.iter().map(|p| p.0).collect();
+    let (den, (mouth, out)) = (war.dens[run].0, war.mouths[run]);
+    let side = out.cross(Vec3::Y);
+    let put = |v: &mut View, q: Vec3| {
+        let p = &mut v.sim.players[0];
+        (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+    };
+    let face = |l: &mut Look, d: Vec3| {
+        let d = d.normalize();
+        (l.yaw, l.pitch) = ((-d.x).atan2(-d.z), d.y.asin());
+    };
+    // dalla telecamera di chi gioca, che sta di lato
+    let aim = |l: &mut Look, at: Vec3| face(l, at - l.cam.translation);
+    let still = |l: &mut Look, eye: Vec3, to: Vec3| l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
+    let top = |v: &View, p: Vec3| v.sim.soil.bare_on(p);
+    // dove è arrivato l'ultimo colpo
+    let hole = |v: &View| v.sim.soil.cuts.last().map(|(a, b)| top(v, vec3(a.x + b.x, 0.0, a.y + b.y) * 0.5));
+    let star = |v: &mut View| {
+        let at = top(v, den.at);
+        v.sim.call_star(0, at);
+    };
+    if t == 0 {
+        (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+        println!("SCAVI {k}: bocca {mouth}, tana {}", den.at);
+        if k == 5 && std::env::args().any(|x| x == "--nido") {
+            star(v);
+        }
+    }
+    if k == 4 && t + EARLY == SHOTS[4] && !std::env::args().any(|x| x == "--nido") {
+        star(v);
+    }
+    match k {
+        0 => {
+            let eye = top(v, mouth + out * 18.0 + side * 1.5) + Vec3::Y * 4.2;
+            still(l, eye, mouth + Vec3::Y * 0.8 - out * 3.0);
+            if t == 0 {
+                put(v, top(v, mouth + out * 14.0 - side * 4.5));
+                l.yaw = out.x.atan2(out.z);
+                let n = line.len();
+                for i in 0..12 {
+                    let at = line[n - 1 - (6 + i / 2).min(n - 1)] + vec3(0.0, 0.2, 0.0) + side * (i % 2) as f32 * 1.4;
+                    v.sim.spawn_flayed(at, 0.0, Mode::Fight);
+                }
+                v.sim.rouse();
+            }
+        }
+        1 => {
+            // dalla bocca verso il fondo, sempre girato lungo la galleria
+            l.fixed = None;
+            if t == 0 {
+                put(v, line[line.len() - 4]);
+            }
+            let me = v.sim.players[0].pos;
+            let near = (0..line.len()).min_by(|a, b| line[*a].distance(me).total_cmp(&line[*b].distance(me))).unwrap();
+            let to = line[near.saturating_sub(4)];
+            face(l, (to - me).with_y(-0.05 * (to - me).length()));
+            (l.cmd.mv, l.cmd.sprint) = (if near > 1 { Vec2::Y } else { Vec2::ZERO }, true);
+        }
+        2 => {
+            if t == 0 {
+                put(v, den.at + vec3(1.5, 0.1, 1.5));
+                (0..3).for_each(|i| v.sim.spawn_flayed(den.at + vec3(-2.0 - i as f32, 0.2, i as f32 * 2.2 - 3.0), 0.0, Mode::Dummy));
+            }
+            let d = (line[0] - den.at).with_y(0.0).normalize();
+            still(l, den.at - d * (den.r - 1.6) + Vec3::Y * 2.6, den.at + d * 3.0 + Vec3::Y * 1.3);
+        }
+        3 => {
+            let from = mouth + out * 30.0;
+            if t == 0 {
+                put(v, top(v, from));
+                still(l, top(v, from + out * 12.0 + side * 11.0) + Vec3::Y * 5.0, top(v, from + out * 7.0));
+            }
+            // tre buche in fila, poi si insiste sull'ultima
+            let (shot, me) = (t / 30, v.sim.players[0].pos);
+            aim(l, top(v, from + out * 7.0 + side * [-3.6, 0.0, 3.6][shot.min(2) as usize]));
+            l.arm = Arm::Punch;
+            l.cmd.fire = t % 30 == 16 && shot < 8;
+            if let Some(at) = hole(v).filter(|p| p.distance(me) < 25.0 && t == 60) {
+                still(l, at + out * 4.0 + side * 5.6 + Vec3::Y * 4.4, at + Vec3::Y * -0.8);
+            }
+        }
+        4 => {
+            use crate::sim::flora::Kind::*;
+            let plan = v.sim.shift.as_ref().unwrap().zone.plan();
+            let far = |p: Vec2| p.distance(vec2(mouth.x, mouth.z));
+            let tree = plan.items.iter().filter(|i| matches!(i.kind, Cypress | Poplar | Oak | Beech | Fir) && far(i.at) > 30.0);
+            let Some(tree) = tree.min_by(|a, b| far(a.at).total_cmp(&far(b.at))) else { return };
+            let foot = top(v, vec3(tree.at.x, 0.0, tree.at.y));
+            let d = (foot - mouth).with_y(0.0).normalize();
+            if t == 0 {
+                put(v, top(v, foot - d * 8.0));
+            }
+            still(l, top(v, foot - d * 6.0 + d.cross(Vec3::Y) * 9.0) + Vec3::Y * 3.0, foot + Vec3::Y * 2.6);
+            let to = d.cross(Vec3::Y) * [0.5, -0.5, 0.0][(t / 24 % 3) as usize] - d * 0.6;
+            aim(l, foot + to);
+            l.arm = Arm::Punch;
+            l.cmd.fire = t % 24 == 12;
+        }
+        5 => {
+            let up = top(v, den.at);
+            let eye = top(v, up + out * 25.0 + side * 10.0) + Vec3::Y * 9.0;
+            let fell = if std::env::args().any(|x| x == "--nido") { 195 } else { 195 - EARLY };
+            still(l, eye, up + Vec3::Y * if t < fell + 30 { 3.0 } else { -1.5 });
+            if t == 0 {
+                put(v, top(v, up + out * 40.0));
+            }
+        }
+        _ => {
+            l.fixed = None;
+            let d = (line[0] - den.at).with_y(0.0).normalize().cross(Vec3::Y);
+            if t == 0 {
+                put(v, den.at + d * (den.r - 3.2) + Vec3::Y * 0.1);
+            }
+            (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            
+            l.arm = Arm::Punch;
+            l.cmd.fire = t % 26 == 12;
+            // avanza nel buco che ha appena fatto
+            let me = v.sim.players[0].pos;
+            aim(l, me + d * 4.0 + Vec3::Y * if (t / 26) % 2 == 0 { 1.5 } else { 0.5 });
+            l.cmd.mv = if v.sim.soil.room(me + d * 1.6 + Vec3::Y) > 0.3 { Vec2::Y } else { Vec2::ZERO };
+            l.jump |= t % 52 == 40;
+        }
+    }
+}
 /// La stessa bestia prende una raffica di Caldaia, che non le fa niente, e poi un colpo di lama: sale in cielo.
 fn blessed(v: &mut View, l: &mut Look, f: u32) {
     l.hand = false;

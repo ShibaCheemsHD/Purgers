@@ -2806,6 +2806,9 @@ fn munizioni_casse_e_stazione_in_un_turno() {
     let by: Vec<f32> = by.filter(|d| *d < 14.0).collect();
     println!("CASSE al montacarichi: {by:?}");
     assert_eq!(by.len(), 2);
+    // una cassa all'aperto: quelle delle tane sono sotto terra, e lì la stazione non arriva
+    let i = w.boxes.iter().position(|b| !w.soil.roofed(b.at)).unwrap();
+    w.boxes.swap(0, i);
     let at = w.boxes[0].at;
     (w.players[0].pos, w.players[0].prev) = (at + Vec3::X * 1.3, at + Vec3::X * 1.3);
     (w.players[0].drop, w.players[0].vel) = (false, Vec3::ZERO);

@@ -36,6 +36,8 @@ pub struct Prop {
     pub flowing: bool,
     /// Cubetti piantati nel terreno più in alto della base: il bordo di una volta sopra una buca.
     roots: Vec<usize>,
+    /// Cubetti della base rimasti per aria: sotto la terra è stata scavata. In ordine.
+    hung: Vec<usize>,
     /// Roba bassa del nido: chi ci è nato la scavalca invece di girarci attorno.
     pub low: bool,
     /// Brandelli appesi: ci si passa attraverso, ma si possono colpire.
@@ -69,6 +71,7 @@ impl Prop {
             tilt: Vec3::ZERO,
             flowing: false,
             roots: vec![],
+            hung: vec![],
             low: false,
             soft: false,
         }
@@ -95,6 +98,31 @@ impl Prop {
             (1..top).flat_map(move |y| (0..g.dims.x).map(move |x| (x + g.dims.x * (y + g.dims.y * z)) as usize))
         });
         self.roots = cells.filter(|&i| g.cells[i] != 0 && deep(i)).collect();
+    }
+
+    /// La terra sotto è cambiata: chi tocca ancora? `dug` dice dove è stata portata via. Vero se ha perso appoggio.
+    pub fn unseat(&mut self, ground: impl Fn(Vec3) -> f32, dug: impl Fn(Vec3) -> bool) -> bool {
+        let had = (self.roots.len(), self.hung.len());
+        // chi non era piantato non si pianta perché gli si toglie la terra: la torre minata sarebbe diventata più salda
+        if had.0 > 0 {
+            self.root(&ground, false);
+        }
+        let (g, pose) = (&self.body.grid, self.body.pose);
+        let foot = |i: usize| pose.transform_point(g.center(g.cell_of(i)) - Vec3::Y * g.size * 0.5);
+        let base = (0..g.dims.z).flat_map(|z| (0..g.dims.x).map(move |x| (x + g.dims.x * g.dims.y * z) as usize));
+        self.hung = base
+            .filter(|&i| g.cells[i] != 0)
+            .filter(|&i| {
+                let p = foot(i);
+                p.y > ground(p) + 0.22 && dug(p)
+            })
+            .collect();
+        self.roots.len() < had.0 || self.hung.len() > had.1
+    }
+    /// I cubetti della base che toccano terra.
+    fn low(&self) -> impl Iterator<Item = usize> {
+        let g = &self.body.grid;
+        g.solid().filter(|&i| g.cell_of(i).y == 0 && self.hung.binary_search(&i).is_err())
     }
 
     /// Quanto e verso dove spingere un cilindro fuori dalla struttura, e quanti cubetti tocca.
@@ -154,15 +182,14 @@ impl Prop {
     /// Dove tocca terra: da lì in su lavora come una mensola.
     pub fn feet(&self) -> Vec<usize> {
         let g = &self.body.grid;
-        let low = g.solid().filter(|&i| g.cell_of(i).y == 0);
         let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);
-        low.chain(roots).filter(|&i| matter::firm(g.cells[i])).collect()
+        self.low().chain(roots).filter(|&i| matter::firm(g.cells[i])).collect()
     }
 
     /// Una copia leggera, per fare i conti altrove mentre il gioco va avanti.
     pub fn copy(&self) -> Prop {
         let mut p = Prop::new(self.body.id, Vec3::ZERO, 0.0, self.body.grid.bones());
-        (p.body.pose, p.roots) = (self.body.pose, self.roots.clone());
+        (p.body.pose, p.roots, p.hung) = (self.body.pose, self.roots.clone(), self.hung.clone());
         p
     }
 
@@ -182,7 +209,7 @@ impl Prop {
         let g = &self.body.grid;
         let mut cost = vec![u32::MAX; g.cells.len()];
         let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);
-        for i in g.solid().filter(|&i| g.cell_of(i).y == 0).chain(roots) {
+        for i in self.low().chain(roots) {
             cost[i] = 0;
         }
         const FULL: u32 = 10_000;
@@ -292,7 +319,7 @@ impl Prop {
                 let m = g.matter(i).density;
                 r.mass += m;
                 r.moment += p * m;
-                if g.cells[i] != mat::EARTH {
+                if g.cells[i] != mat::EARTH && self.hung.binary_search(&i).is_err() {
                     (r.lo, r.hi) = (r.lo.min(p), r.hi.max(p));
                 }
             }
