@@ -1,16 +1,16 @@
 //! I fogli che si aprono sopra al gioco: menu, pausa, opzioni, comandi, tavolo della zona, rastrelliera, banco dei
 //! miracoli, rapporto. Qui si disegnano; cosa fa ogni voce lo decide `flow.rs`.
-use super::{bench, chart};
+use super::board::Board;
+use super::{bench, front};
 use super::flow::{Act, Ask, Flow, Sheet, Stage};
-use super::hud::Chart;
 use super::icons::Icon;
 use super::opts::{KEYS, LIST, Opts, name};
 use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, middle, row};
 use crate::sim::arms::{DRUM, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::nest::Kind;
 use crate::sim::pay::PARTS;
-use crate::sim::quest::{RANKS, rank_name, worth};
-use crate::sim::shift::{End, SPARES};
+use crate::sim::quest::worth;
+use crate::sim::shift::End;
 use crate::sim::Arm;
 use bevy::prelude::*;
 use bevy::ui_render::prelude::MaterialNode;
@@ -155,7 +155,7 @@ pub fn draw(
     mut flow: ResMut<Flow>,
     opts: Res<Opts>,
     kit: Res<Kit>,
-    chart: Res<Chart>,
+    board: Res<Board>,
     mut panels: ResMut<Assets<Panel>>,
     mut pages: Query<(Entity, &mut Page, &mut UiTransform)>,
     rows: Query<(&Row, &MaterialNode<Panel>)>,
@@ -173,7 +173,7 @@ pub fn draw(
         pages.iter().for_each(|p| cmd.entity(p.0).despawn());
         let mut l = Leaf { kit: kit.clone(), panels: &mut panels, acts: vec![], flow: &flow, opts: &opts };
         if flow.sheet != Sheet::None {
-            page(&mut cmd, &mut l, &chart, if fresh { 0.0 } else { 1.0 });
+            page(&mut cmd, &mut l, &board, if fresh { 0.0 } else { 1.0 });
         }
         flow.acts = l.acts;
         flow.pick = flow.pick.min(flow.acts.len().saturating_sub(1));
@@ -237,11 +237,12 @@ fn clock(t: f32) -> String {
     format!("{}:{:02}", t as u32 / 60, t as u32 % 60)
 }
 
-fn page(cmd: &mut Commands, l: &mut Leaf, chart: &Chart, t: f32) {
+fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
     let sheet = l.flow.sheet;
     // il deposito resta in vista dietro al menu; altrove si scurisce, perché ciò che si legge venga prima
     let dark = match sheet {
-        Sheet::Main => 0.0,
+        // la mappa della guerra È il foglio
+        Sheet::Main | Sheet::Table => 0.0,
         Sheet::Wonders | Sheet::Wonder => 0.80,
         _ => 0.66,
     };
@@ -265,7 +266,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, chart: &Chart, t: f32) {
             Sheet::Report => report(l, p),
             Sheet::Wonders => bench::all(l, p),
             Sheet::Wonder => bench::one(l, p),
-            Sheet::Table => table(l, p, chart),
+            Sheet::Table => front::page(l, p, war),
             Sheet::Rack => rack(l, p),
             Sheet::None => {}
         }
@@ -314,7 +315,7 @@ fn pause(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         l.head(p, "PAUSED", 76.0, BONE);
         let leave = match stage {
             Stage::Depot => (Act::Menu, "MAIN MENU"),
-            Stage::Shift => (Act::Open(Sheet::Sure(Ask::Leave)), "ABANDON SHIFT"),
+            Stage::Shift => (Act::Open(Sheet::Sure(Ask::Leave)), "ABANDON MISSION"),
             _ => (Act::Depot, "BACK TO DEPOT"),
         };
         let quit = if stage == Stage::Shift { Act::Open(Sheet::Sure(Ask::Quit)) } else { Act::Quit };
@@ -331,8 +332,9 @@ fn pause(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 
 fn sure(l: &mut Leaf, p: &mut ChildSpawnerCommands, a: Ask) {
     let (title, what, yes) = match a {
-        Ask::Leave => ("Abandon the shift?", "This zone pays nothing, and you lose half of what you earned below.", "ABANDON"),
-        Ask::Quit => ("Quit the game?", "This zone pays nothing, and you lose half of what you earned below.", "QUIT"),
+        Ask::Leave => ("Abandon the mission?", "It counts as failed: the demons make their move, and this zone pays nothing.", "ABANDON"),
+        Ask::Quit => ("Quit the game?", "The mission counts as failed, and this zone pays nothing.", "QUIT"),
+        Ask::Retreat => ("Give up this front?", "The operation is over, with no medals. You start on a new front.", "GIVE UP"),
         Ask::Reset => {
             ("Reset everything?", "Options and keys go back to default. Your miracles stay.", "RESET")
         }
@@ -477,72 +479,6 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 
 // ----------------------------------------------------------------------------------------------- il deposito
 
-fn table(l: &mut Leaf, p: &mut ChildSpawnerCommands, chart: &Chart) {
-    let zone = l.flow.zone.clone();
-    let (goal, rank) = (zone.goal(), l.flow.ledger.rank);
-    let foot = [("ENTER", "choose"), ("ESC", "close")];
-    let title = format!("{}, {}", l.flow.title(), l.flow.sky());
-    board(l, p, &title, &foot, |l, p| {
-        p.spawn(Node { column_gap: px(30), ..default() }).with_children(|p| {
-            let image = ImageNode { image: chart.image.clone(), ..default() };
-            p.spawn((image, Node { width: px(540), height: px(540), ..default() })).with_children(|p| {
-                for (at, icon, c) in chart::plan(&zone) {
-                    let q = chart::spot(at) * 100.0;
-                    let id = p.spawn(l.kit.icon(icon, 36.0, c)).id();
-                    p.commands().entity(id).insert(free(|n| {
-                        (n.width, n.height, n.left, n.top) = (px(36), px(36), percent(q.x), percent(q.y));
-                        n.margin = UiRect { left: px(-18), top: px(-18), ..default() };
-                    }));
-                }
-            });
-            p.spawn(Node { width: px(400), ..column(12.0) }).with_children(|p| {
-                l.head(p, goal.name(), 32.0, LAMP);
-                l.say(p, goal.what(), 21.0, BONE);
-                for (kind, one, many, what) in [
-                    (Kind::Womb, "womb", "wombs", "Dug-out rooms and tunnels, the biggest of all"),
-                    (Kind::Ossuary, "ossuary", "ossuaries", "The carcass of a beast, above ground"),
-                    (Kind::Crypt, "crypt", "crypts", "A cave held up by pillars"),
-                ] {
-                    let n = zone.count(kind);
-                    if n == 0 {
-                        continue;
-                    }
-                    p.spawn(row(12.0)).with_children(|p| {
-                        p.spawn(l.kit.icon(kind.icon(), 44.0, chart::FOUL));
-                        p.spawn(column(0.0)).with_children(|p| {
-                            l.head(p, format!("{n} {}", if n == 1 { one } else { many }), 25.0, BONE);
-                            l.say(p, what, 18.0, COLD);
-                        });
-                    });
-                }
-                for (icon, c, what) in
-                    [(Icon::Me, BONE, "Where you land"), (Icon::Lift, SKY, "Where the lift comes down")]
-                {
-                    p.spawn(row(12.0)).with_children(|p| {
-                        p.spawn(l.kit.icon(icon, 32.0, c));
-                        l.say(p, what, 20.0, BONE);
-                    });
-                }
-                // quanto dev'essere dura: più lo è, più paga
-                p.spawn(Node { height: px(2), ..default() });
-                let say = format!("Level {rank}, {}: pay x{:.2}", rank_name(rank), worth(rank));
-                l.say(p, say, 21.0, BONE);
-                p.spawn(row(8.0)).with_children(|p| {
-                    for n in 1..=RANKS.len() as u32 {
-                        let node = Node { ..middle(60.0, 46.0) };
-                        let mine = if n == rank { 0.8 } else { 0.0 };
-                        l.hot(p, Act::Level(n), node, 1.0, mine, |l, p, i| l.hot_head(p, i, n.to_string(), 24.0, COAL));
-                    }
-                });
-                p.spawn(row(12.0)).with_children(|p| {
-                    l.button(p, Act::Back, "TAKE IT", 28.0);
-                    l.button(p, Act::Reroll, "ANOTHER ZONE", 28.0);
-                });
-            });
-        });
-    });
-}
-
 fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let foot = [("ESC", "close")];
     board(l, p, "WEAPON RACK", &foot, |l, p| {
@@ -627,15 +563,16 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let Some(t) = l.flow.tally.clone() else { return };
     let (title, say, tone) = match t.end {
-        End::Lost => ("SHIFT FAILED", "You fell, and there were no spares left", ALARM),
-        _ if t.won => ("SHIFT COMPLETE", "Objective done, and you made it to the lift", GRACE),
-        _ => ("SHIFT CUT SHORT", "You came up before the objective was done", BONE),
+        End::Lost => ("MISSION FAILED", "You fell, and your halo had no light left", ALARM),
+        End::Failed => ("MISSION FAILED", t.goal.doom().1, ALARM),
+        _ if t.won => ("MISSION COMPLETE", "Objective done, and you made it to the lift", GRACE),
+        _ => ("MISSION FAILED", "You came up before the objective was done", ALARM),
     };
     let node = Node { width: px(820), padding: UiRect::new(px(50), px(54), px(36), px(48)), ..column(12.0) };
     l.plate(p, node, |l, p| {
         l.sash(p, title, 50.0, 72.0);
         l.say(p, say, 26.0, tone);
-        l.say(p, format!("{}, {}. Level {}, {}", l.flow.title(), t.goal.name(), t.rank, rank_name(t.rank)), 20.0, COLD);
+        l.say(p, format!("{}. {}", t.errand.clone().unwrap_or(l.flow.title()), t.goal.name()), 20.0, COLD);
         // i nidi, uno per uno: accesi quelli purificati
         p.spawn(Node { margin: UiRect::vertical(px(6)), ..row(12.0) }).with_children(|p| {
             for (kind, pure) in &t.nests {
@@ -661,7 +598,7 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 (Icon::Flayed, "Flayed killed", t.flayed as f32, false),
                 (Icon::Flea, "Fleas squashed", t.fleas as f32, false),
                 (Icon::Hoarder, "Hoarders killed", t.hoard as f32, false),
-                (Icon::Clock, "Shift length", t.time, true),
+                (Icon::Clock, "Mission length", t.time, true),
             ];
             for (k, (icon, what, to, time)) in all.into_iter().enumerate() {
                 p.spawn(Node { width: px(322), ..row(12.0) }).with_children(|p| {
@@ -685,33 +622,27 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 line(l, p, what.clone(), n.to_string(), 20.0, COLD);
             }
             let k = worth(t.rank);
-            line(l, p, format!("This zone, level {} pays x{k:.2}", t.rank), t.bill.total.to_string(), 23.0, BONE);
-            match t.paid {
-                Some(n) => line(l, p, format!("You drop half of the {} obols you carried. Banked", t.held), n.to_string(), 26.0, ALARM),
-                None => line(l, p, "Obols you are carrying".into(), t.held.to_string(), 28.0, LAMP),
+            let (all, times) = (t.bill.total.to_string(), t.stake);
+            line(l, p, format!("Pay x{k:.2} for how hard this front is"), all, 22.0, BONE);
+            if times != 1.0 {
+                line(l, p, "What this zone was worth".into(), format!("x{times:.2}"), 22.0, BONE);
+            }
+            let what = if t.won { "Banked" } else { "You keep half. Banked" };
+            line(l, p, what.into(), format!("{} obols", t.paid), 28.0, if t.won { LAMP } else { ALARM });
+        });
+        p.spawn(row(8.0)).with_children(|p| {
+            for (n, icon, one, many) in [(t.eyes, Icon::Eye, "Eye", "Eyes"), (t.medals, Icon::Medal, "medal", "medals")] {
+                if n > 0 {
+                    p.spawn(l.kit.icon(icon, 46.0, GRACE));
+                    l.head(p, format!("{n} {}", if n == 1 { one } else { many }), 26.0, GRACE);
+                }
             }
         });
-        let on = t.paid.is_none();
-        let spares = (SPARES - t.spent + 1).min(SPARES);
-        p.spawn(row(6.0)).with_children(|p| {
-            l.say(p, if on { "Spares if you go deeper" } else { "Spares left" }, 19.0, COLD);
-            for k in 0..SPARES {
-                let left = k < if on { spares } else { SPARES - t.spent };
-                p.spawn(l.kit.icon(Icon::Spare, 32.0, if left { BONE } else { COLD.with_alpha(0.3) }));
-            }
-        });
-        if on {
-            let next = l.flow.ledger.rank + l.flow.deep + 1;
-            let say = format!("Go up and bank all of it, or ride straight into a level {next} zone. Fail there and half is gone.");
-            l.say(p, say, 20.0, BONE);
-        }
         p.spawn(Node { margin: UiRect::top(px(6)), ..row(14.0) }).with_children(|p| {
-            if on {
-                l.button(p, Act::Depot, "BANK IT", 32.0);
-                l.button(p, Act::Deeper, "GO DEEPER", 32.0);
-            } else {
-                l.button(p, Act::Depot, "BACK TO DEPOT", 32.0);
+            if l.flow.ledger.war.is_some() {
+                l.button(p, Act::Front, "TO THE WAR TABLE", 32.0);
             }
+            l.button(p, Act::Depot, "BACK TO DEPOT", 32.0);
             l.button(p, Act::Quit, "QUIT", 32.0);
         });
     });

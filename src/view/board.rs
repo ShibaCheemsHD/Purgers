@@ -244,6 +244,11 @@ pub struct Board {
     /// Le zone accese dal foglio, col colore e la forza; e quella che si sta guardando.
     pub marks: Vec<(usize, Vec3, f32)>,
     pub gaze: Option<usize>,
+    /// Le carte coprono la parte bassa dello schermo: la mappa sale.
+    pub tray: bool,
+    low: f32,
+    /// Un fatto è appena cominciato.
+    news: bool,
 }
 
 /// Un pezzo del tavolo, con quello che serve per muoverlo.
@@ -278,9 +283,13 @@ fn at(c: &Cell) -> Vec3 {
     vec3(p.x, HALF * K, p.y)
 }
 
+const FOV: f32 = 0.72;
+
 impl Board {
     /// Mostra questa operazione così com'è, senza raccontare niente.
-    pub fn lay(&mut self, war: &War, seed: u32) {
+    pub fn lay(&mut self, war: &War) {
+        // l'aspetto viene dai nomi delle zone: sempre lo stesso per la stessa operazione
+        let seed = war.cells.iter().fold(7u32, |a, c| a.wrapping_mul(31).wrapping_add(c.name().len() as u32 + c.name().as_bytes()[0] as u32)) >> 3;
         let same = self.cells.len() == war.cells.len() && self.seed == seed && self.cells.iter().zip(&war.cells).all(|(a, b)| a.name() == b.name());
         self.cells = war.cells.clone();
         self.tiles = self.cells.iter().map(|c| Tile::new(c, 0.0)).collect();
@@ -313,6 +322,29 @@ impl Board {
             }
         }
     }
+    /// La carta di chi gioca si schianta sulla zona.
+    pub fn slam(&mut self, k: usize) {
+        let t = self.clock;
+        let i = &mut self.tiles[k];
+        i.hop = Bump { from: t, len: 0.45, high: 0.8 };
+        i.shake = Bump { from: t, len: 0.5, high: 0.12 };
+        i.rim = (vec3(1.0, 0.62, 0.16), Tw { a: 1.8, b: 0.0, from: t, len: 0.9, ease: Ease::Soft });
+        self.cues.extend([(t, Cue::Smite(k)), (t, Cue::Dust(k, 1.3)), (t, Cue::Say(Snd::Boom, k, 0.8)), (t, Cue::Say(Snd::Wood, k, 1.2)), (t, Cue::Shake(0.6))]);
+    }
+    /// Vero una volta sola per ogni fatto che comincia, o quando finiscono.
+    pub fn fresh_beat(&mut self) -> bool {
+        std::mem::take(&mut self.news)
+    }
+    pub fn count(&self) -> usize {
+        self.cells.len()
+    }
+    pub fn name(&self, k: usize) -> &'static str {
+        self.cells.get(k).map_or("", |c| c.name())
+    }
+    /// Da dove si guarda, e quanto largo.
+    pub fn shot(&self) -> (Transform, f32) {
+        (self.pose(), FOV)
+    }
     /// Si sta vedendo dentro il tavolo grande.
     pub fn inside(&self) -> bool {
         self.dive >= 1.0
@@ -322,7 +354,7 @@ impl Board {
         SPOT + at(&self.cells[k]) + Vec3::Y * HALF * K
     }
     /// Una colomba parte dalla mano e si posa sulla zona dove si preparano.
-    pub fn send_dove(&mut self, k: usize) {
+    pub fn send_eye(&mut self, k: usize) {
         let t = self.clock;
         self.bird = Some((k, t));
         let i = &mut self.tiles[k];
@@ -613,7 +645,7 @@ impl Board {
                 self.cues.push((t + 0.3, Cue::Say(Snd::Groan, 0, 0.9)));
                 1.7
             }
-            Beat::Dove => {
+            Beat::Eye => {
                 // torna alla mano: due giri sopra la prima linea
                 let k = (0..self.cells.len()).filter(|k| self.cells[*k].ours).last().unwrap_or(0);
                 self.bird = Some((k, t));
@@ -674,7 +706,7 @@ impl Board {
                 }
                 6.0
             }
-            Beat::Beaten => {
+            Beat::Beaten(_) => {
                 self.light = Some(Tw { a: self.light.map_or(1.0, |l| l.now(t)), b: 0.30, from: t, len: 1.5, ease: Ease::Soft });
                 self.heart.go(1.0, t + 0.4, 1.2, Ease::Spring);
                 for k in 0..self.cells.len() {
@@ -721,15 +753,15 @@ impl Board {
     /// Da dove si guarda il tavolo grande.
     fn pose(&self) -> Transform {
         let tilt = 0.90f32;
-        let far = 28.5 - 12.0 * self.near;
+        let far = 28.5 - 12.0 * self.near + 4.5 * self.low;
         let sway = vec3((self.clock * 0.23).sin() * 0.25, (self.clock * 0.17).sin() * 0.15, 0.0);
-        let to = SPOT + vec3(0.0, 0.2, 1.4) + self.eye;
+        let to = SPOT + vec3(0.0, 0.2, 1.4 + 5.6 * self.low) + self.eye;
         Transform::from_translation(to + vec3(0.0, tilt.sin(), tilt.cos()) * far + sway).looking_at(to, Vec3::Y)
     }
     fn wanted(&self) -> Vec<Piece> {
         let mut out: Vec<Piece> = (0..DEMONS).map(Piece::Demon).collect();
         out.extend(Work::ALL.iter().map(|w| Piece::Work(*w)));
-        out.extend([Piece::Banner, Piece::Heart, Piece::Desk, Piece::Trench, Piece::Dove, Piece::Wing, Piece::Candle, Piece::Dish, Piece::Angel]);
+        out.extend([Piece::Banner, Piece::Heart, Piece::Desk, Piece::Trench, Piece::Eye, Piece::Wing, Piece::Candle, Piece::Dish, Piece::Angel]);
         for (k, c) in self.cells.iter().enumerate() {
             out.extend([Piece::Soil(realm::soil(c), self.look_of(k)), Piece::Flesh(self.look_of(k) % 4)]);
             out.extend(realm::faces(c, self.look_of(k)).into_iter().flatten().map(|p| p.piece));
@@ -811,7 +843,7 @@ pub fn build(
             cmd.spawn((Only, Mesh3d(m.clone()), skin.clone(), Transform::from_translation(p).with_scale(Vec3::splat(K)), Visibility::Inherited, ChildOf(root)));
         }
     }
-    if let Some(m) = board.meshes.get(&Piece::Dove) {
+    if let Some(m) = board.meshes.get(&Piece::Eye) {
         let bird = cmd.spawn((Only, Part::Bird, Mesh3d(m.clone()), skin.clone(), Transform::default(), Visibility::Hidden, ChildOf(root))).id();
         [-1.0, 1.0].into_iter().for_each(|x| spawn(&mut cmd, bird, Part::Wing(x), Piece::Wing));
     }
@@ -895,13 +927,13 @@ pub fn run(
     // ------------------------------------------------------------- il racconto
     if board.dive >= 1.0 {
         if board.beat.as_ref().is_some_and(|b| t >= b.1 + b.2) {
-            board.beat = None;
+            (board.beat, board.news) = (None, true);
         }
         if board.beat.is_none() {
             match board.queue.pop_front() {
                 Some(b) => {
                     let len = board.stage(&b);
-                    board.beat = Some((b, t, len));
+                    (board.beat, board.news) = (Some((b, t, len)), true);
                 }
                 None => board.focus = None,
             }
@@ -928,12 +960,12 @@ pub fn run(
     board.eye += (to - board.eye) * k;
     let near = if board.focus.is_some() { 1.0 } else if board.gaze.is_some() { 0.16 } else { 0.0 };
     board.near += (near - board.near) * k;
+    board.low += (board.tray as u8 as f32 - board.low) * k;
     let was = board.dive;
     board.dive = if board.open { (board.dive + dt / 0.85).min(1.0) } else { 0.0 };
     let top = depot::stop(Stop::Map) + Vec3::Y * (TABLE.0 + 0.02);
     let big = board.dive >= 1.0;
     let pose = board.pose();
-    const FOV: f32 = 0.72;
     if big {
         look.fixed = Some((pose, FOV));
     } else if board.dive > 0.0 {
@@ -1297,7 +1329,7 @@ pub fn rehearse(script: Option<Res<super::prova::Script>>, mut board: ResMut<Boa
     let Some(f) = script.filter(|_| super::prova::scene().as_deref() == Some("tavolo")).map(|s| s.now()) else { return };
     let seed = super::prova::zone().seed;
     if board.cells.is_empty() {
-        board.lay(&War::new(1, seed, None), seed);
+        board.lay(&War::new(1, seed, None));
     }
     let pick = |b: &Board, f: &dyn Fn(&Cell) -> bool, n: usize| (0..b.cells.len()).filter(|k| f(&b.cells[*k])).nth(n);
     match f {
@@ -1317,12 +1349,12 @@ pub fn rehearse(script: Option<Res<super::prova::Script>>, mut board: ResMut<Boa
             match half {
                 0 => b.tell([Beat::Played { offer: offer(take, Mission::Breakthrough), won: true }, Beat::Taken(take), Beat::Raised(grow, Work::Gullet), Beat::Lost(take)]),
                 1 => {
-                    b.send_dove(grow);
-                    b.tell([Beat::Dove, Beat::Played { offer: offer(raze, Mission::Raid), won: true }, Beat::Razed(raze, w), Beat::Dug(home), Beat::Held(home)]);
+                    b.send_eye(grow);
+                    b.tell([Beat::Eye, Beat::Played { offer: offer(raze, Mission::Raid), won: true }, Beat::Razed(raze, w), Beat::Dug(home), Beat::Held(home)]);
                 }
                 2 => {
                     b.burn(grow);
-                    b.tell([Beat::Dove, Beat::Played { offer: offer(take, Mission::Breakthrough), won: false }, Beat::Mustered(vec![take, grow]), Beat::Broken(Move::Push, grow), Beat::Scattered(vec![take, grow]), Beat::Rested]);
+                    b.tell([Beat::Eye, Beat::Played { offer: offer(take, Mission::Breakthrough), won: false }, Beat::Mustered(vec![take, grow]), Beat::Broken(Move::Push, grow), Beat::Scattered(vec![take, grow]), Beat::Rested]);
                 }
                 _ => b.tell([Beat::Cornered, Beat::Reckoning, Beat::Opened(crate::sim::war::Finale::Mother), Beat::Won(2)]),
             }

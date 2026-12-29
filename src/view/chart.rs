@@ -147,7 +147,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     out.extend(s.cote.iter().filter(|c| !c.open).map(|c| Place {
         at: c.at,
         icon: Icon::Spare,
-        name: "Caged dove".into(),
+        name: "Caged Eye".into(),
         color: BONE,
         near: 2.5,
         drawn: scouted(c.at.xz()),

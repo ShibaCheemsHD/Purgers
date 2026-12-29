@@ -4,7 +4,9 @@
 //! Le regole vengono dalla prova cliccabile approvata da Marco (`gdd/guerra/prova.js`). Tutti i numeri stanno qui sotto,
 //! in cima al file: si cambiano solo qui. `view/table.rs` mette in scena ciò che `Beat` racconta.
 use super::Rng;
+use super::quest::{Brief, Goal};
 use super::scape::Biome;
+use super::shift::Zone;
 use bevy::math::{Vec2, vec2};
 
 // ------------------------------------------------------------------------------ numeri
@@ -24,17 +26,17 @@ pub struct Battle {
     /// Dopo quante missioni i demoni si stancano, e dopo quante si va alla resa dei conti.
     tired: u32,
     limit: u32,
-    /// Durezza delle missioni (`quest::RANKS`) e ricambi.
+    /// Durezza delle missioni (`quest::RANKS`) e quante volte l'aureola rialza chi è caduto da solo.
     pub rank: u32,
     pub spares: u32,
 }
 pub const BATTLES: [Battle; 3] = [
     Battle { name: "The Last Push", what: "The front is almost yours. Close it.", medals: 1, taken: 2, works: 1, crowd: 1, need: 1, tired: 0, limit: 5, rank: 2, spares: 3 },
-    Battle { name: "The Landing", what: "From the first beachhead to the Heart. Anything can happen.", medals: 2, taken: 0, works: 2, crowd: 2, need: 1, tired: 2, limit: 7, rank: 3, spares: 3 },
-    Battle { name: "The Reconquest", what: "They took nearly everything. Take it back, and two of the three gates to the Heart.", medals: 5, taken: -1, works: 4, crowd: 3, need: 2, tired: 2, limit: 8, rank: 4, spares: 2 },
+    Battle { name: "The Landing", what: "From the first beachhead to the Heart. Anything can happen.", medals: 2, taken: 0, works: 2, crowd: 2, need: 1, tired: 2, limit: 7, rank: 3, spares: 2 },
+    Battle { name: "The Reconquest", what: "They took nearly everything. Take it back, and two of the three gates to the Heart.", medals: 5, taken: -1, works: 4, crowd: 3, need: 2, tired: 2, limit: 8, rank: 4, spares: 1 },
 ];
 /// Colombe: quante se ne possono tenere, con quante si comincia.
-pub const DOVES: (u32, u32) = (5, 2);
+pub const EYES: (u32, u32) = (5, 2);
 /// Strutture in piedi al massimo, tutte insieme.
 const WORKS: usize = 6;
 /// Zone per colonna: la prima è l'Approdo, l'ultima il Cuore.
@@ -81,9 +83,9 @@ kinds!(
     /// L'imboscata di chi ha perso tempo a spiare.
     Ambush { Horde, Late, Hunters }
 );
-/// L'Aviario mette in cielo gli Aquiloni, che aspettano il sì di Marco; la Prima Bozza aspetta la creatura gigante.
+/// L'Aviario mette in cielo gli Aquiloni, che aspettano il sì di Marco.
 const READY_WORKS: [Work; 5] = [Work::Broodpit, Work::Furnace, Work::Gullet, Work::Taproot, Work::Thorns];
-const READY_FINALES: [Finale; 3] = [Finale::Mother, Finale::Belfry, Finale::Ashes];
+const READY_FINALES: [Finale; 4] = [Finale::Mother, Finale::Belfry, Finale::Ashes, Finale::Draft];
 
 impl Mission {
     pub fn name(self) -> &'static str {
@@ -154,8 +156,8 @@ impl Work {
     }
     pub fn what(self) -> &'static str {
         match self {
-            Work::Broodpit => "one more nest in every mission",
-            Work::Furnace => "the Flayed wear thicker armour",
+            Work::Broodpit => "new throats open around whatever you came for",
+            Work::Furnace => "the Flayed shrug off more damage",
             Work::Gullet => "every Flayed can spit",
             Work::Taproot => "filth feeds them everywhere",
             Work::Thorns => "bone thorns bar the roads",
@@ -266,13 +268,14 @@ pub enum Beat {
     Scattered(Vec<usize>),
     Rested,
     /// Una colomba trovata.
-    Dove,
+    Eye,
     /// L'ultima linea; la resa dei conti; il Cuore si apre con la sua battaglia.
     Cornered,
     Reckoning,
     Opened(Finale),
     Won(u32),
-    Beaten,
+    /// Il fronte è perso; la riconquista lascia comunque una medaglia.
+    Beaten(u32),
 }
 
 /// Che cosa si gioca adesso.
@@ -329,7 +332,54 @@ impl Dice {
     }
 }
 
+impl Battle {
+    /// Dopo quante missioni si va alla resa dei conti.
+    pub fn limit(&self) -> u32 {
+        self.limit
+    }
+}
 impl War {
+    /// La missione `pick`, pronta da giocare: la zona, che cosa c'è da fare, e tutto ciò che la guerra ci mette dentro.
+    pub fn zone(&self, pick: usize) -> Zone {
+        let b = self.rules();
+        let cell = match self.now {
+            Now::Choose => self.offers.get(pick).map_or(0, |o| o.cell),
+            Now::Finale(_) => self.all(|c| c.heart()).first().copied().unwrap_or(0),
+            _ => 0,
+        };
+        let c = &self.cells[cell];
+        let goal = match self.now {
+            Now::Finale(Finale::Mother) => Goal::Mother,
+            Now::Finale(Finale::Belfry) => Goal::Belfry,
+            Now::Finale(Finale::Ashes) => Goal::Ashes,
+            Now::Finale(Finale::Draft) => Goal::Hunt,
+            Now::Stand | Now::Over(_) => Goal::Hold,
+            Now::Choose => match self.offers.get(pick).map(|o| o.mission) {
+                Some(Mission::Raid) => Goal::Raid,
+                Some(Mission::Groundwork) => Goal::Plant,
+                Some(Mission::Demolition) => Goal::Raze,
+                Some(Mission::Defence) => Goal::Hold,
+                Some(Mission::Evacuation) => Goal::Souls,
+                Some(Mission::Cleansing) => Goal::Close,
+                _ => Goal::Purge,
+            },
+        };
+        let end = matches!(self.now, Now::Finale(_));
+        // ogni missione ha la sua pianta, e la stessa missione ha sempre la stessa
+        let seed = self.luck % 900_001 + self.turn * 7919 + cell as u32 * 31 + pick as u32;
+        let mut z = if goal == Goal::Hunt { Zone::hunt(seed, c.biome()) } else { Zone::of(seed, c.biome()) };
+        z.rank = b.rank;
+        z.brief = Brief {
+            goal,
+            spares: b.spares,
+            crowd: if end { 1.0 } else { [1.0, 0.8, 1.0, 1.25][c.crowd as usize] },
+            works: self.works().fold(0, |a, (_, w)| a | 1 << w as u8),
+            ambush: self.ambush,
+            helps: if end { self.done as u8 } else { 0 },
+            work: c.work,
+        };
+        z
+    }
     pub fn new(battle: usize, seed: u32, stale: Option<Finale>) -> War {
         let b = &BATTLES[battle];
         let mut d = Dice(Rng::new(seed as u64 + 1));
@@ -518,13 +568,13 @@ impl War {
         };
     }
     /// Scopre la mossa dei demoni: con una colomba, o perdendo tempo, e allora ci si trova un'imboscata.
-    pub fn spy(&mut self, dove: bool) {
+    pub fn spy(&mut self, eye: bool) {
         if self.seen || self.now != Now::Choose {
             return;
         }
         let mut d = self.dice();
         self.seen = true;
-        if !dove {
+        if !eye {
             self.ambush = d.one(Ambush::ALL);
         }
         let Some(spot) = self.spots.first().copied() else { return };
@@ -566,7 +616,7 @@ impl War {
         }
     }
     /// Una missione è finita. `pick` è la carta giocata, `doves` le colombe trovate. Racconta che cosa succede.
-    pub fn play(&mut self, pick: usize, won: bool, doves: u32) -> Vec<Beat> {
+    pub fn play(&mut self, pick: usize, won: bool, eyes: u32) -> Vec<Beat> {
         let mut d = self.dice();
         let mut out = vec![];
         self.turn += 1;
@@ -660,8 +710,8 @@ impl War {
             out.push(Beat::Revealed(plan));
             self.strike(plan, &spots, won, &mut out, &mut d);
         }
-        for _ in 0..doves {
-            out.push(Beat::Dove);
+        for _ in 0..eyes {
+            out.push(Beat::Eye);
         }
         self.react(won.then_some(mission), &mut d);
         self.next(out, d)
@@ -744,7 +794,7 @@ impl War {
             Finale::Mother => 2.0 * m[Move::Build as usize],
             Finale::Belfry => m[Move::Push as usize] + 2.0 * m[Move::Assault as usize],
             Finale::Ashes => 1.5 + m[Move::Muster as usize],
-            Finale::Draft => if self.battle == 2 { 3.0 } else { 0.0 },
+            Finale::Draft => if self.battle == 2 { 3.0 } else { 1.0 },
         };
         let list: Vec<Finale> = READY_FINALES.into_iter().filter(|f| Some(*f) != self.stale).collect();
         let f = d.mix(list).into_iter().max_by(|a, b| weight(*a).total_cmp(&weight(*b))).unwrap();
@@ -758,7 +808,7 @@ impl War {
             self.cells[k].dug = false;
             self.fall(k, &mut out);
         }
-        out.push(Beat::Beaten);
+        out.push(Beat::Beaten((self.battle == 2) as u32));
         out
     }
     pub fn stale(&self) -> Option<Finale> {

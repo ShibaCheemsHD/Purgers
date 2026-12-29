@@ -194,9 +194,84 @@ def beast():
     return o + "".join(line(p, 2.6, GAP) for p in ("M42 34Q38 46 42 58", "M54 31Q51 45 54 58", "M66 33Q65 46 67 58"))
 
 
+# ---- la guerra: missioni, mosse dei demoni, premi
+def charge():
+    """La carica: tre candelotti legati, e la miccia accesa."""
+    o = line("M52 30Q56 12 74 14", 4.6) + "".join(tooth(80, 14, 13, a, 3.4) for a in (20, 75, 130, 185, 240, 300)) + dot(80, 14, 4.6)
+    o += "".join(fill(f"M{x} 34Q{x + 11} 27 {x + 22} 34V92Q{x + 11} 99 {x} 92Z", INK, 1.8) for x in (16, 62, 39))
+    return o + "".join(line(f"M12 {y}H88", 6, GAP) + line(f"M12 {y}H88", 2.2) for y in (50, 76))
+
+
+def bell():
+    """La campana che suona, con le onde ai lati."""
+    o = dot(50, 10, 8) + dot(50, 10, 3, GAP) + dot(56, 88, 8.5)
+    o += fill("M50 14Q74 16 75 46Q76 68 88 80H12Q24 68 25 46Q26 16 50 14Z", INK, 1.6) + line("M20 71H80", 3, GAP) + cut(38, 26, 34, 60, 3.4, 4)
+    return turn(o, 12) + line("M4 30Q-3 46 4 62", 5) + line("M97 34Q104 50 95 64", 5)
+
+
+def shield():
+    """La difesa: lo scudo con la croce, e i sacchi di terra sotto."""
+    o = fill("M50 2Q68 12 88 12Q90 58 50 86Q10 58 12 12Q32 12 50 2Z") + line("M50 16V66M26 34H74", 8, GAP, cap="butt")
+    return o + "".join(fill(f"M{x} 84Q{x} 76 {x + 8} 76H{x + 20}Q{x + 28} 76 {x + 28} 84V90Q{x + 28} 98 {x + 20} 98H{x + 8}Q{x} 98 {x} 90Z", INK, 2) for x in (4, 64, 34))
+
+
+def eye():
+    """L'Occhio che si manda a spiare: aperto, con le ali e l'aureola."""
+    o = '<ellipse cx="50" cy="9" rx="24" ry="7" fill="none" stroke="%s" stroke-width="5"/>' % INK
+    for g in (lambda q: q, flip):
+        o += g(fill("M34 44Q18 14 -8 16Q-2 26 -4 32Q4 36 2 44Q10 48 9 55Q18 58 20 66Q30 66 36 60Z", INK, 1.4) + line("M4 24Q20 26 30 44M8 38Q20 40 29 50", 2.6, GAP))
+    o += fill("M14 60Q50 20 86 60Q50 100 14 60Z", INK, 2) + fill("M23 60Q50 32 77 60Q50 88 23 60Z", GAP)
+    o += dot(50, 60, 13.5) + fill("M50 50Q56 60 50 70Q44 60 50 50Z", GAP)
+    return o + "".join(tooth(x, y, 11, a, 2.8) for x, y, a in ((30, 84, -150), (42, 92, -170), (58, 92, 170), (70, 84, 150)))
+
+
+def medal():
+    """La medaglia: nastro, e il sole con l'aureola."""
+    o = fill("M22 2H42L50 30L58 2H78L62 46H38Z") + line("M32 4L43 40M68 4L57 40", 2.6, GAP)
+    o += "".join(turn(tooth(50, 44, 13, 0, 6), a, 50, 68) for a in range(0, 360, 36)) + dot(50, 68, 24) + dot(50, 68, 17, GAP) + dot(50, 68, 13.6)
+    return o + line("M50 59V77M41 68H59", 4.4, GAP, cap="butt")
+
+
+def horde():
+    """L'assalto: tre bocche una dietro l'altra, che vengono avanti."""
+    def one(x, y, k):
+        q = fill("M0 30Q2 4 28 2Q54 4 56 30L48 52H8Z", INK, 1.6) + tooth(8, 12, 18, -30, 5) + tooth(28, 5, 18, 0, 5) + tooth(48, 12, 18, 30, 5)
+        q += line("M12 20L23 25M44 20L33 25", 4, GAP) + fill("M10 33H46L40 48H16Z", GAP) + "".join(tooth(a, 32, 10, 180, 3.4) for a in (17, 28, 39))
+        return move(q, x, y, k)
+    return one(4, 18, 0.72) + one(56, 18, 0.72) + one(17, 36, 1.16)
+
+
+def tower():
+    """Una struttura dei demoni: la guglia d'osso con la bocca."""
+    o = tooth(26, 40, 32, -16, 7) + tooth(74, 40, 32, 16, 7) + tooth(50, 24, 26, 0, 8)
+    o += fill("M36 24Q50 14 64 24L74 60L90 98H10L26 60Z") + fill("M36 52Q50 34 64 52Q68 78 50 82Q32 78 36 52Z", GAP)
+    return o + "".join(tooth(x, 46, 12, 180, 3.6) for x in (42, 50, 58)) + "".join(tooth(x, 80, 10, 0, 3.4) for x in (44, 56)) + cut(20, 90, 80, 90, 3)
+
+
+def horn():
+    """L'adunata: il corno di guerra."""
+    o = fill("M4 34Q8 74 48 78Q74 78 82 58L98 66Q94 40 74 36Q70 56 48 56Q26 54 22 30Z", INK, 1.6)
+    o = turn(o, -10) + line("M34 52L28 76M54 54L54 78", 4, GAP)
+    return o + line("M70 20Q82 8 96 14M60 10Q74 -6 92 0", 4.6)
+
+
+def moon():
+    """Il riposo: la luna, e una bestia che dorme."""
+    o = fill("M60 2Q22 6 20 42Q20 76 56 82Q82 84 94 62Q66 70 52 50Q40 26 60 2Z") + line("M34 46Q40 51 46 46", 3.4, GAP)
+    return o + line("M68 12H84L70 28H86", 4.6) + line("M60 34H70L61 45H71", 3.6)
+
+
+def flame():
+    """Radere al suolo: la casa in fiamme."""
+    o = fill("M50 0Q56 18 72 26Q82 14 80 6Q102 34 88 62Q84 80 70 84H30Q14 78 10 58Q8 38 24 22Q24 34 34 38Q32 16 50 0Z")
+    o += fill("M50 40L78 62H72V98H28V62H22Z", GAP) + fill("M50 46L72 63.5H67V98H33V63.5H28Z", INK)
+    return o + fill("M44 98V78Q50 70 56 78V98Z", GAP)
+
+
 CARVED = [
     crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
-    wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast,
+    wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast, charge, bell, shield, eye, medal, horde, tower,
+    horn, moon, flame,
 ]
 
 

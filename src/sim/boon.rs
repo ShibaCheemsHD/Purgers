@@ -40,7 +40,7 @@ pub enum State {
     /// In corso, da quanti secondi.
     Busy(f32),
     /// La cappella è aperta: dentro c'è questo.
-    Ripe(Wonder),
+    Ripe,
     Spent,
 }
 pub struct Boon {
@@ -62,13 +62,13 @@ impl Boon {
             (Place::Mill, _) => ("Look through the spyglass", "Marks nearby crates and packs on the map"),
             (Place::Market, _) => ("Open the market stockroom", "Full ammo, and as much again on top"),
             (Place::Hollow, _) => ("Drink the sap", "Closes your wounds and covers you in bark"),
-            (Place::Graves, State::Ripe(w)) => (w.card().name, "One extra miracle: cast it once, no Grace needed"),
+            (Place::Graves, State::Ripe) => ("Free the Eye", "It will spy on the demons for you, from the war table"),
             (Place::Graves, _) => ("Force the chapel", "You will wake them all. It opens once they are down"),
             _ => ("Wake the stones", "Miracles recharge fast inside the ring, but the horde can hear it"),
         }
     }
     pub fn usable(&self) -> bool {
-        matches!(self.state, State::Fresh | State::Ripe(_))
+        matches!(self.state, State::Fresh | State::Ripe)
     }
 }
 impl Shift {
@@ -262,11 +262,10 @@ impl World {
                 out.ev.push(Ev::Supplied(at));
                 out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
             }
-            (Place::Graves, State::Ripe(w)) => {
-                let h = &mut self.players[i].halo;
-                (h.guest, h.loan) = (w, true);
+            (Place::Graves, State::Ripe) => {
                 b.state = State::Spent;
-                say(format!("On loan: {}. You can cast it once", w.card().name));
+                s.eyes += 1;
+                say("An Eye joins you. Send it from the war table to see their next move".into());
                 b.prop = self.trade(b.prop, at, yaw, None);
                 out.ev.push(Ev::Supplied(at));
                 out.ev.push(Ev::Sound(Snd::Bell, at, 0.6));
@@ -306,14 +305,7 @@ impl World {
                 if left > LEFT && !late {
                     continue;
                 }
-                // uno dei grandi, che chi gioca non ha già
-                let deck = self.players[0].halo.deck;
-                let big = [Wonder::Hand, Wonder::Star, Wonder::Organ, Wonder::Chariot, Wonder::Lazarus];
-                let new: Vec<Wonder> = big.into_iter().filter(|w| deck.seat(*w).is_none()).collect();
-                let new = if new.is_empty() { big.to_vec() } else { new };
-                let mut r = Rng::new(s.zone.seed as u64 + 131);
-                (0..4).for_each(|_| _ = r.f());
-                b.state = State::Ripe(new[(r.f() * new.len() as f32) as usize % new.len()]);
+                b.state = State::Ripe;
                 // la porta va in frantumi verso fuori: un'anta intera restava ritta tra le colonne, e non si entrava più
                 let q = Quat::from_rotation_y(yaw);
                 let door = b.prop.take();
@@ -371,5 +363,22 @@ impl World {
                 }
             }
         }
+    }
+}
+
+impl World {
+    /// Il nido più grande purificato: presta uno dei miracoli grandi, che chi gioca non ha già. Si lancia una volta sola.
+    pub(super) fn lend(&mut self, seed: u32, out: &mut Out) {
+        let deck = self.players[0].halo.deck;
+        let big = [Wonder::Hand, Wonder::Star, Wonder::Organ, Wonder::Chariot, Wonder::Lazarus];
+        let new: Vec<Wonder> = big.into_iter().filter(|w| deck.seat(*w).is_none()).collect();
+        let new = if new.is_empty() { big.to_vec() } else { new };
+        let mut r = Rng::new(seed as u64 + 131);
+        (0..4).for_each(|_| _ = r.f());
+        let w = new[(r.f() * new.len() as f32) as usize % new.len()];
+        let h = &mut self.players[0].halo;
+        (h.guest, h.loan) = (w, true);
+        out.ev.push(Ev::Label(format!("The Womb gives up a miracle: {}. You can cast it once, no Grace needed", w.card().name)));
+        out.ev.push(Ev::Supplied(self.players[0].pos));
     }
 }

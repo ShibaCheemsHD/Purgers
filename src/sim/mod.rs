@@ -1015,7 +1015,7 @@ impl World {
             #[cfg(test)]
             if std::env::var("RAZZE").is_ok() {
                 static SOME: std::sync::OnceLock<Vec<[std::sync::Arc<flayed::Kind>; breed::LITTER]>> = std::sync::OnceLock::new();
-                let all = SOME.get_or_init(|| (0..3).map(breed::litter).collect());
+                let all = SOME.get_or_init(|| (0..3).map(|s| breed::litter(s, false)).collect());
                 let k = self.ids as usize / 7;
                 return all[k % 3][k / 3 % breed::LITTER].clone();
             }

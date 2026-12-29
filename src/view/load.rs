@@ -128,7 +128,7 @@ mod tests {
     #[test]
     #[ignore]
     fn misura_modelli_delle_razze() {
-        let kinds = crate::sim::breed::litter(1);
+        let kinds = crate::sim::breed::litter(1, false);
         let mut row = [0.0f32; 4];
         let mut seen = HashSet::new();
         for g in kinds.iter().flat_map(|k| k.grids()).filter(|g| seen.insert(g.twin())) {

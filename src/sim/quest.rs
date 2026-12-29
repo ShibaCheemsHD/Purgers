@@ -183,7 +183,7 @@ pub const BURN: f32 = 90.0;
 pub const CAGE: f32 = 12.0;
 pub const BEACON: f32 = 24.0;
 /// Da che distanza si usa: le strutture sono larghe.
-const REACH: f32 = 2.6;
+const REACH: f32 = 3.2;
 const WIDE: f32 = 7.5;
 /// La posizione sotto attacco: quanti nemici addosso contano al massimo, e in quanti secondi cade con tutti quelli sopra;
 /// in quanti cade se la si abbandona, e in quanti si riprende se è libera.
@@ -195,7 +195,7 @@ const GAIN: f32 = 0.10;
 /// Fallita la missione, secondi prima che si venga tirati su.
 const GIVE_UP: f32 = 6.0;
 /// Una struttura da radere è a terra quando le resta meno di questa parte.
-const RUIN: f32 = 0.45;
+const RUIN: f32 = 0.72;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
@@ -478,8 +478,11 @@ fn cote(open: bool) -> &'static Grid {
                 }
                 o = add(o, mat::BRASS, p.distance(vec3(0.0, 2.27, 0.0)) - 0.07);
                 if !open {
-                    o = add(o, mat::SALT, super::model::ell(p, vec3(0.0, 1.50, 0.0), vec3(0.20, 0.17, 0.13)).min(p.distance(vec3(0.17, 1.68, 0.0)) - 0.095));
-                    o = add(o, mat::HALO, cap(p, vec3(0.25, 1.68, 0.0), vec3(0.32, 1.66, 0.0), 0.025, 0.01));
+                    let c = p - vec3(0.0, 1.62, 0.0);
+                    o = add(o, mat::SALT, c.length() - 0.21);
+                    let off = c.y.hypot(c.z);
+                    o = add(o, mat::HALO, (c.length() - 0.225).max(off - 0.12).max(-c.x));
+                    o = add(o, mat::DARK, (c.length() - 0.24).max(off - 0.055).max(-c.x));
                 }
                 (if o.1 < 0.0 { o.0 } else { mat::AIR }, o.1)
             })
@@ -543,15 +546,15 @@ impl World {
         Some(Cote { at, yaw: turn, prop: Some(self.props[n].body.id), open: false })
     }
     /// Chi gioca libera le colombe: due se ne vengono con lui.
-    pub(super) fn free_doves(&mut self, s: &mut Shift, out: &mut Out) {
+    pub(super) fn free_eyes(&mut self, s: &mut Shift, out: &mut Out) {
         let Some(c) = s.cote.as_mut() else { return };
         c.open = true;
         let (at, yaw, old) = (c.at, c.yaw, c.prop);
         c.prop = self.trade(old, at, yaw, Some(cote(true)));
-        s.doves += 1;
+        s.eyes += 1;
         let cells = (0..46).map(|i| (at + vec3((i as f32 * 2.4).cos() * 0.3, 1.5 + 0.02 * i as f32, (i as f32 * 2.4).sin() * 0.3), mat::SALT));
         out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.05, dir: Vec3::Y, force: 6.0 });
-        out.ev.push(Ev::Label("A dove joins you. Send it from the war table to see their next move".into()));
+        out.ev.push(Ev::Label("An Eye joins you. Send it from the war table to see their next move".into()));
         out.ev.push(Ev::Supplied(at + Vec3::Y));
         out.ev.push(Ev::Sound(Snd::Bell, at, 0.7));
     }
@@ -887,7 +890,7 @@ impl Shift {
         if self.quest.busy().is_some() || self.quest.lost.is_some() || self.quest.goal == Goal::Ashes {
             return None;
         }
-        let far = |q: &Post| if q.work.is_some() { WIDE } else { REACH };
+        let far = |q: &Post| if q.work.is_some() { WIDE } else if self.quest.goal == Goal::Belfry { REACH + 1.2 } else { REACH };
         self.quest.posts.iter().position(|q| q.state == State::Shut && q.at.distance(p) < far(q))
     }
     pub fn near_cote(&self, p: Vec3) -> bool {

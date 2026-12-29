@@ -3,6 +3,7 @@ use super::arms::Kit;
 use super::deck::{CARDS, Deck, Wonder};
 use super::quest;
 use super::Arm;
+use super::war::{EYES, Finale, War};
 
 /// Quanto rendono, prima del livello: l'obiettivo, ogni altro nido, la Macina, un rigattiere, dieci uccisi.
 const GOAL: u32 = 100;
@@ -98,33 +99,40 @@ pub fn price(w: Wonder) -> u32 {
     ((50.0 + w.card().cost * 2.2) / 10.0).round() as u32 * 10
 }
 
-/// Ciò che resta: paga da spendere, miracoli e modifiche comprati, livello scelto, quanto si è fatto.
+/// Quante medaglie costa: i miracoli più grossi non si comprano con gli oboli, si vincono in guerra.
+pub fn medals(w: Wonder) -> u32 {
+    match w.card().cost {
+        _ if FIRST.contains(&w) => 0,
+        c if c >= 45.0 => 2,
+        c if c >= 30.0 => 1,
+        _ => 0,
+    }
+}
+
+/// Ciò che resta: paga da spendere, miracoli e modifiche comprati, la guerra in corso, quanto si è fatto.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ledger {
     pub bank: u32,
-    /// Guadagnata nelle zone già finite di questa discesa, ma non ancora portata su.
-    pub held: u32,
     owned: u32,
     parts: u8,
     pub mods: Mods,
-    pub rank: u32,
+    /// Medaglie da spendere e colombe da mandare.
+    pub medals: u32,
+    pub eyes: u32,
+    /// L'operazione in corso, e l'ultima battaglia finale giocata.
+    pub war: Option<War>,
+    pub stale: Option<Finale>,
     pub shifts: u32,
-    /// Quante zone di fila al massimo.
-    pub best: u32,
+    /// Quanti fronti si sono vinti.
+    pub wins: u32,
 }
 impl Default for Ledger {
     fn default() -> Ledger {
         let owned = FIRST.iter().fold(0, |a, w| a | 1 << *w as u32);
-        Ledger { bank: 0, held: 0, owned, parts: 0, mods: Mods::default(), rank: 2, shifts: 0, best: 0 }
+        Ledger { bank: 0, owned, parts: 0, mods: Mods::default(), medals: 0, eyes: EYES.1, war: None, stale: None, shifts: 0, wins: 0 }
     }
 }
 impl Ledger {
-    /// Si torna al deposito: con l'obiettivo fatto si incassa tutto, se no metà. Dice quanto.
-    pub fn cash(&mut self, whole: bool) -> u32 {
-        let n = std::mem::take(&mut self.held) / if whole { 1 } else { 2 };
-        self.bank += n;
-        n
-    }
     pub fn owns(&self, w: Wonder) -> bool {
         self.owned & 1 << w as u32 != 0
     }
@@ -139,8 +147,10 @@ impl Ledger {
         ok
     }
     pub fn buy(&mut self, w: Wonder) -> bool {
-        let ok = !self.owns(w) && self.spend(price(w));
+        let n = medals(w);
+        let ok = !self.owns(w) && if n > 0 { self.medals >= n } else { self.spend(price(w)) };
         if ok {
+            self.medals -= n;
             self.owned |= 1 << w as u32;
         }
         ok
@@ -171,15 +181,17 @@ impl Ledger {
         let owned: Vec<_> = CARDS.iter().filter(|c| self.owns(c.wonder)).map(|c| c.key()).collect();
         let keys = |f: &dyn Fn(Mod) -> bool| PARTS.iter().filter(|p| f(p.part)).map(|p| p.key).collect::<Vec<_>>().join(" ");
         format!(
-            "bank = {}\nheld = {}\nmiracles = {}\nparts = {}\nfitted = {}\nlevel = {}\nshifts = {}\nbest = {}\n",
+            "bank = {}\nmiracles = {}\nparts = {}\nfitted = {}\nmedals = {}\ndoves = {}\nshifts = {}\nwins = {}\nlast = {}\nwar = {}\n",
             self.bank,
-            self.held,
             owned.join(" "),
             keys(&|m| self.has(m)),
             keys(&|m| self.mods.has(m)),
-            self.rank,
+            self.medals,
+            self.eyes,
             self.shifts,
-            self.best
+            self.wins,
+            self.stale.map_or(0, |f| f as u32 + 1),
+            self.war.as_ref().map_or(String::new(), |w| w.save())
         )
     }
     pub fn load(text: &str) -> Ledger {
@@ -189,7 +201,6 @@ impl Ledger {
             let n = v.parse::<u32>().ok();
             match k {
                 "bank" => l.bank = n.unwrap_or(0),
-                "held" => l.held = n.unwrap_or(0),
                 "miracles" => CARDS.iter().filter(|c| v.split_whitespace().any(|w| w == c.key())).for_each(|c| l.owned |= 1 << c.wonder as u32),
                 "parts" => PARTS.iter().filter(|p| v.split_whitespace().any(|w| w == p.key)).for_each(|p| l.parts |= 1 << p.part as u8),
                 "fitted" => {
@@ -199,9 +210,12 @@ impl Ledger {
                         }
                     }
                 }
-                "level" => l.rank = n.unwrap_or(2).clamp(1, quest::RANKS.len() as u32),
+                "medals" => l.medals = n.unwrap_or(0),
+                "eyes" => l.eyes = n.unwrap_or(0).min(EYES.0),
+                "war" => l.war = War::load(v),
+                "last" => l.stale = n.unwrap_or(0).checked_sub(1).and_then(|k| Finale::ALL.get(k as usize).copied()),
                 "shifts" => l.shifts = n.unwrap_or(0),
-                "best" => l.best = n.unwrap_or(0),
+                "wins" => l.wins = n.unwrap_or(0),
                 _ => {}
             }
         }
@@ -213,21 +227,30 @@ impl Ledger {
 fn la_paga_si_salva_e_si_spende() {
     let mut l = Ledger { bank: 400, ..Default::default() };
     assert!(PARTS.iter().enumerate().all(|(k, p)| p.part as usize == k));
-    assert!(!l.owns(Wonder::Star) && !l.buy(Wonder::Hand));
-    assert!(l.buy(Wonder::Star) && l.owns(Wonder::Star));
+    // i più grossi vogliono medaglie, gli altri oboli
+    let big = CARDS.iter().find(|c| medals(c.wonder) == 2).unwrap().wonder;
+    let small = CARDS.iter().find(|c| medals(c.wonder) == 0 && !l.owns(c.wonder)).unwrap().wonder;
+    assert!(!l.owns(big) && !l.buy(big) && !l.buy(Wonder::Hand));
+    l.medals = 3;
+    assert!(l.buy(big) && l.owns(big) && l.medals == 1 && l.bank == 400);
+    assert!(l.buy(small) && l.bank == 400 - price(small));
     let left = l.bank;
     assert!(l.take(Mod::Teeth) && l.bank == left - 140 && l.mods.has(Mod::Teeth));
     // non basta: non cambia niente
+    l.bank = 20;
     let was = l.clone();
     assert!(!l.take(Mod::Bore) && l == was);
+    l.war = Some(War::new(2, 77, None));
+    l.stale = Some(Finale::Belfry);
     assert_eq!(Ledger::load(&l.save()), l);
     // rimontarla o toglierla non costa
     assert!(l.take(Mod::Teeth) && l.bank == was.bank && !l.mods.has(Mod::Teeth));
     // nel mazzo entra solo ciò che si possiede, mai due volte
-    let d = l.allow(Deck([Wonder::Organ, Wonder::Hand, Wonder::Star, Wonder::Tares]));
-    assert!(d.0.iter().all(|w| l.owns(*w)) && Deck::load(&d.save()) == Some(d) && d.0[2] == Wonder::Star);
-    // un file rotto non fa danni
-    assert_eq!(Ledger::load("bank = tanti\nlevel = 99\nfitted = teeth\n"), Ledger { rank: 5, ..Default::default() });
+    let d = l.allow(Deck([Wonder::Organ, Wonder::Hand, big, Wonder::Tares]));
+    assert!(d.0.iter().all(|w| l.owns(*w)) && Deck::load(&d.save()) == Some(d) && d.0[2] == big);
+    println!("MEDAGLIE: {:?}", CARDS.iter().filter(|c| medals(c.wonder) > 0).map(|c| (c.name, medals(c.wonder))).collect::<Vec<_>>());
+    // un file rotto non fa danni, e uno di prima della guerra si legge ancora
+    assert_eq!(Ledger::load("bank = tanti\nlevel = 99\nfitted = teeth\nwar = 1 2 boh\ndoves = 90\n"), Ledger { eyes: EYES.0, ..Default::default() });
 }
 #[test]
 fn si_paga_di_piu_dove_e_piu_dura() {

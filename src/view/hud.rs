@@ -1255,8 +1255,10 @@ fn duty(sim: &Sim, s: &crate::sim::shift::Shift) -> (String, String) {
 fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: f32) {
     let (title, task): (String, String) = match (flow.stage, &sim.shift) {
         (Stage::Depot, _) => {
-            let deep = format!("{}: {}. {}", flow.title(), flow.zone.goal().name(), flow.sky());
-            (format!("Depot, {} obols", flow.ledger.bank), deep)
+            match flow.errand() {
+                Some(what) => (what, format!("{}. {}. Jump down the hatch", flow.zone.goal().name(), flow.sky())),
+                None => ("Depot".into(), format!("Pick a mission at the war table. {} obols, {} medals", flow.ledger.bank, flow.ledger.medals)),
+            }
         }
         (Stage::Shift, Some(s)) => match s.phase {
             _ if s.quest.lost.is_some() => ("Mission failed".into(), "Hold on, we are pulling you out".into()),
@@ -1279,7 +1281,7 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
     let called = sim.shift.as_ref().is_some_and(|s| matches!(s.phase, Phase::Called(_) | Phase::Here(_)));
     let stay = new && !called || flow.stage == Stage::Depot;
     let at = b.mandate.pull(stay, 6.0, dt);
-    c.keep(Tag::Mandate, at > 0.0);
+    c.keep(Tag::Mandate, at > 0.0 && flow.sheet != super::flow::Sheet::Table);
     slide(c, Tag::Mandate, at, vec2(-330.0, 0.0));
     c.keep(Tag::NestDots, flow.stage == Stage::Shift);
     for k in 0..NESTS {
@@ -1477,7 +1479,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
             let (say, warn) = s.quest.goal.verb();
             (true, say, warn)
         }
-        _ if sim.shift.as_ref().is_some_and(|s| flow.stage == Stage::Shift && p.hp > 0.0 && s.near_cote(p.pos)) => (true, "Open the cage", "The dove will spy on the demons for you"),
+        _ if sim.shift.as_ref().is_some_and(|s| flow.stage == Stage::Shift && p.hp > 0.0 && s.near_cote(p.pos)) => (true, "Open the cage", "The Eye will spy on the demons for you"),
         _ if let Some(b) = boon => {
             let (say, warn) = b.say();
             (true, say, warn)
@@ -1652,11 +1654,11 @@ fn drill(c: &mut Canvas, sim: &Sim, look: &Look) {
 fn fallen(c: &mut Canvas, sim: &Sim, t: f32) {
     let Some(s) = &sim.shift else { return };
     let say = match s.spares {
-        0 => "You were the last spare: the shift ends here".into(),
-        1 => "The last spare is coming".into(),
-        n => format!("A spare is coming, then {} left", n - 1),
+        0 => "Your halo is spent: they are pulling you out".into(),
+        1 => "Your halo raises you one last time".to_string(),
+        n => format!("Your halo raises you. {} more after this", n - 1),
     };
-    c.say(Tag::DownTitle, if sim.players[0].gloom > 0.0 { "SWALLOWED" } else { "YOU ARE IN PIECES" }, ALARM);
+    c.say(Tag::DownTitle, if sim.players[0].gloom > 0.0 { "SWALLOWED" } else { "YOU ARE DOWN" }, ALARM);
     c.say(Tag::DownText, say, BONE);
     for k in 0..crate::sim::shift::SPARES as usize {
         // quello che sta per essere usato è acceso

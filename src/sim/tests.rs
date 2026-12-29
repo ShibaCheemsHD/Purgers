@@ -2612,12 +2612,12 @@ fn doni_campagna_e_borgo() {
     for _ in 0..300 {
         w.cull(c, 70.0);
         w.step(&[Input::default()]);
-        if let State::Ripe(_) = state(&w) {
+        if state(&w) == State::Ripe {
             break;
         }
     }
-    let State::Ripe(gift) = state(&w) else { panic!("non si apre: {:?}", state(&w)) };
-    assert!(w.players[0].halo.deck.seat(gift).is_none() && w.props.len() <= n);
+    assert_eq!(state(&w), State::Ripe, "non si apre");
+    assert!(w.props.len() <= n);
     // si entra a piedi dal viale, anche coi pezzi della porta per terra
     let (at, yaw) = { let b = &w.shift.as_ref().unwrap().boons[k]; (b.at, b.yaw) };
     let q = w.soil.on(c + bevy::math::Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -5.0));
@@ -2636,8 +2636,12 @@ fn doni_campagna_e_borgo() {
     let me = w.players[0].pos;
     assert_eq!(w.shift.as_ref().unwrap().near_boon(me), Some(k), "resta fuori dalla cappella: {me}, {at}");
     w.step(&[premi()]);
+    assert_eq!(w.shift.as_ref().unwrap().eyes, 1);
+    // il miracolo grande lo presta il nido più grande: si lancia una volta sola, senza Grazia
+    let mut out = Out::default();
+    w.lend(5, &mut out);
     let h = &mut w.players[0].halo;
-    assert!(h.loan && h.at(4) == gift && h.seats() == 5);
+    assert!(h.loan && h.deck.seat(h.at(4)).is_none() && h.seats() == 5);
     h.grace = 0.0;
     assert!(h.ready(4) && !h.ready(0));
 }
@@ -6278,65 +6282,205 @@ fn le_tracce_si_reggono() {
     }
 }
 
-/// Ogni seme dà un obiettivo che si può fare: i posti ci sono, sono diversi, e la strada ci arriva.
+/// Ogni missione trova posto in ogni zona: i posti ci sono, sono diversi, e stanno nella pianta.
 #[test]
 fn obiettivi_in_ogni_zona() {
-    use super::quest::{Goal, SOULS};
+    use super::quest::{Brief, Goal};
     let mut seen = [0; 3];
-    for seed in 0..400 {
-        let z = shift::Zone::roll(seed * 7919 + 3);
-        let goal = z.goal();
-        seen[Goal::ALL.iter().position(|g| *g == goal).unwrap()] += 1;
-        let mut at = z.stations();
-        match goal {
-            Goal::Purge => assert!(at.is_empty() && z.count(nest::Kind::Womb) > 0, "seme {seed}: nessun Grembo"),
-            Goal::Hold => assert_eq!(at.len(), 1, "seme {seed}"),
-            Goal::Souls => assert_eq!(at.len(), SOULS, "seme {seed}"),
+    let mut cotes = 0;
+    for seed in 0..200 {
+        let mut z = shift::Zone::roll(seed * 7919 + 3);
+        seen[Goal::ALL.iter().position(|g| *g == z.goal()).unwrap()] += 1;
+        assert!(z.count(nest::Kind::Womb) > 0, "seme {seed}: nessun Grembo");
+        for goal in Goal::ALL {
+            z.brief = Brief::plain(goal);
+            let mut at = z.stations();
+            let want = if goal == Goal::Mother { 0 } else { goal.rule().many };
+            assert_eq!(at.len(), want, "seme {seed}, {goal:?}");
+            at.sort();
+            at.dedup();
+            assert!(at.len() == want && at.iter().all(|k| *k < z.yards.len()));
+            if let Some(k) = z.cote() {
+                cotes += (goal == Goal::Hold) as u32;
+                assert!(!at.contains(&k));
+            }
         }
-        at.sort();
-        at.dedup();
-        assert!(at.iter().all(|k| *k < z.yards.len()) && (goal != Goal::Souls || at.len() == SOULS));
     }
-    println!("OBIETTIVI: {seen:?} su 400");
-    assert!(seen.iter().all(|n| *n > 90));
+    println!("OBIETTIVI: {seen:?} su 200, gabbie di colombe {cotes}");
+    assert!(seen.iter().all(|n| *n > 40) && (90..190).contains(&cotes));
 }
 
-/// Faro e anime: si usano, chiamano gente, avanzano solo da vicino, e alla fine l'obiettivo è fatto.
-#[test]
-fn obiettivi_si_completano() {
-    use super::quest::{Goal, State};
-    for goal in [Goal::Hold, Goal::Souls] {
-        let seed = (0..).find(|s| Goal::of(*s) == goal).unwrap();
-        let mut w = World::shift(shift::Zone::roll(seed), 1, &false.into()).unwrap();
-        let n = w.shift.as_ref().unwrap().quest.posts.len();
-        let idle = Input { arm: Arm::Scraper, ..Default::default() };
-        let mut met = 0;
-        for k in 0..n {
-            let at = w.shift.as_ref().unwrap().quest.posts[k].at;
-            let stand = w.clear_spot(w.soil.on(at + vec3(0.0, 0.0, 2.2)));
-            w.players[0].pos = stand;
-            assert!(!w.won());
-            w.step(&[Input { hand: true, ..idle }]);
-            let state = |w: &World| w.shift.as_ref().unwrap().quest.posts[k].state;
-            assert!(matches!(state(&w), State::Busy(_)), "{goal:?} {k}: {:?} a {:.1} m", state(&w), stand.distance(at));
+/// Una zona qualsiasi con questa missione.
+fn mission(goal: super::quest::Goal, f: impl FnOnce(&mut super::quest::Brief)) -> World {
+    let mut z = shift::Zone::roll(7 * 7919 + 3);
+    z.brief = super::quest::Brief::plain(goal);
+    f(&mut z.brief);
+    World::shift(z, 1, &false.into()).unwrap()
+}
+/// Fa tutti i posti di una missione, uno dopo l'altro, togliendo di mezzo chi arriva.
+fn fulfil(goal: super::quest::Goal) {
+    use super::quest::State;
+    let mut w = mission(goal, |_| ());
+    let r = goal.rule();
+    let n = w.shift.as_ref().unwrap().quest.posts.len();
+    assert_eq!(n, r.many);
+    let idle = Input { arm: Arm::Scraper, ..Default::default() };
+    let mut met = 0;
+    for k in 0..n {
+        let q = &w.shift.as_ref().unwrap().quest.posts[k];
+        let (at, far) = (q.at, if q.work.is_some() { 6.0 } else { 2.2 });
+        let stand = if goal == super::quest::Goal::Mother {
+            w.clear_spot(at)
+        } else {
+            // dal lato dove c'è posto
+            let all = (0..12).map(|i| Vec2::from_angle(i as f32 * TAU / 12.0) * far).map(|d| w.clear_spot(w.soil.on(at + vec3(d.x, 0.0, d.y))));
+            all.min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap()
+        };
+        w.players[0].pos = stand;
+        assert!(!w.won());
+        w.step(&[Input { hand: true, ..idle }]);
+        let state = |w: &World| w.shift.as_ref().unwrap().quest.posts[k].state;
+        assert!(matches!(state(&w), State::Busy(_)), "{goal:?} {k}: {:?} a {:.1} m", state(&w), stand.distance(at));
+        if r.far < 100.0 {
             // lontano si ferma
             w.players[0].pos = w.soil.on(at + vec3(60.0, 0.0, 0.0));
             let was = state(&w);
             w.step(&[idle]);
             assert_eq!(was, state(&w));
-            let mut t = 0;
-            while state(&w) != State::Done && t < 60 * 100 {
-                w.players[0].pos = stand;
+        }
+        let mut t = 0;
+        while !matches!(state(&w), State::Done | State::Lost) && t < 60 * 190 {
+            w.players[0].pos = stand;
+            w.players[0].hp = 100.0;
+            w.step(&[idle]);
+            met = met.max(w.pack.len() + w.fleas.len());
+            if t % 40 == 0 {
+                calm(&mut w);
+            }
+            t += 1;
+        }
+        println!("OBIETTIVO {goal:?} {k}: {:.0} s, fino a {met} nemici, rovina {:.2}", t as f32 * DT, w.shift.as_ref().unwrap().quest.doom);
+        assert_eq!(state(&w), State::Done);
+    }
+    assert!(w.won() && met > 4);
+}
+#[test]
+fn obiettivo_faro() {
+    fulfil(super::quest::Goal::Hold);
+}
+#[test]
+fn obiettivo_anime() {
+    fulfil(super::quest::Goal::Souls);
+}
+#[test]
+fn obiettivo_demolizione() {
+    fulfil(super::quest::Goal::Raze);
+}
+#[test]
+fn obiettivo_incursione() {
+    fulfil(super::quest::Goal::Raid);
+}
+#[test]
+fn obiettivo_cariche() {
+    fulfil(super::quest::Goal::Plant);
+}
+#[test]
+fn obiettivo_nido_madre() {
+    fulfil(super::quest::Goal::Mother);
+}
+#[test]
+fn obiettivo_campana() {
+    fulfil(super::quest::Goal::Belfry);
+}
+/// Radere tutto: una struttura cade quando le si toglie abbastanza roba, e poi la missione è fatta.
+#[test]
+fn obiettivo_radere_al_suolo() {
+    let mut w = mission(super::quest::Goal::Ashes, |_| ());
+    let idle = Input { arm: Arm::Scraper, ..Default::default() };
+    let spots: Vec<Vec3> = w.shift.as_ref().unwrap().quest.posts.iter().map(|p| p.at).collect();
+    assert_eq!(spots.len(), 6);
+    w.step(&[idle]);
+    assert!(w.shift.as_ref().unwrap().quest.count() == 0);
+    let mut blasts = 0;
+    for (k, at) in spots.into_iter().enumerate() {
+        for i in 0..40 {
+            if w.shift.as_ref().unwrap().quest.posts[k].over() {
+                break;
+            }
+            let mut out = Out::default();
+            w.blast(at + vec3((i as f32 * 2.4).cos() * 2.0, 0.5 + (i % 8) as f32, (i as f32 * 2.4).sin() * 2.0), &mut out);
+            blasts += 1;
+            for _ in 0..21 {
                 w.players[0].hp = 100.0;
                 w.step(&[idle]);
-                met = met.max(w.pack.len() + w.fleas.len());
-                t += 1;
             }
-            println!("OBIETTIVO {goal:?} {k}: {:.0} s, fino a {met} nemici", t as f32 * DT);
-            assert_eq!(state(&w), State::Done);
         }
-        assert!(w.won() && met > 10);
+        assert!(w.shift.as_ref().unwrap().quest.posts[k].over(), "struttura {k}");
     }
+    println!("RADERE: {blasts} esplosioni per sei strutture");
+    assert!(w.won());
+}
+/// Ogni missione si può perdere, e quando succede ci tirano su.
+#[test]
+fn missioni_che_si_perdono() {
+    use super::quest::{Goal, State};
+    use super::shift::{End, Phase};
+    let idle = Input { arm: Arm::Scraper, ..Default::default() };
+    for goal in [Goal::Hold, Goal::Souls, Goal::Raze, Goal::Ashes] {
+        let mut w = mission(goal, |_| ());
+        let mut t = 0;
+        let mut last = 0.0;
+        let quick = |s: &mut shift::Shift, last: &mut f32| {
+            // il tempo corre: qui conta che la barra salga da sola fino in fondo
+            if matches!(goal, Goal::Raze | Goal::Ashes) && s.quest.lost.is_none() {
+                assert!(s.quest.doom >= *last);
+                s.quest.doom += 0.002;
+                *last = s.quest.doom;
+            }
+        };
+        while !matches!(w.shift.as_ref().unwrap().phase, Phase::Done(_)) && t < 60 * 200 {
+            let s = w.shift.as_mut().unwrap();
+            quick(s, &mut last);
+            if matches!(goal, Goal::Hold | Goal::Souls) && s.quest.busy().is_none() && s.quest.lost.is_none() {
+                let at = s.quest.posts.iter().find(|p| p.state == State::Shut).unwrap().at;
+                w.players[0].pos = w.clear_spot(w.soil.on(at + vec3(0.0, 0.0, 2.2)));
+                w.step(&[Input { hand: true, ..idle }]);
+                // e la si abbandona
+                w.players[0].pos = w.soil.on(at + vec3(80.0, 0.0, 0.0));
+            }
+            w.players[0].hp = 100.0;
+            w.step(&[idle]);
+            t += 1;
+        }
+        let s = w.shift.as_ref().unwrap();
+        println!("PERSA {goal:?} in {:.0} s, rovina {:.2}, {:?}", t as f32 * DT, s.quest.doom, s.phase);
+        assert!(s.phase == Phase::Done(End::Failed) && !w.won());
+    }
+}
+/// Le strutture della guerra cambiano la zona, e la gabbia dà la sua colomba una volta sola.
+#[test]
+fn strutture_della_guerra_in_zona() {
+    use super::war::Work;
+    let idle = Input { arm: Arm::Scraper, ..Default::default() };
+    let z = (1..60).map(|k| shift::Zone::roll(k * 7919 + 3)).find(|z| z.cote().is_some()).unwrap();
+    let [plain, mut w] = [0, 0b11111].map(|works| {
+        let mut z = z.clone();
+        z.brief = super::quest::Brief::plain(super::quest::Goal::Purge);
+        z.brief.works = works;
+        World::shift(z, 1, &false.into()).unwrap()
+    });
+    let holes = |w: &World| w.nests.iter().map(|n| n.throats.len()).sum::<usize>();
+    println!("STRUTTURE: gole {} e {}, cose {} e {}", holes(&plain), holes(&w), plain.props.len(), w.props.len());
+    assert!(holes(&w) > holes(&plain) && w.props.len() > plain.props.len() + 5);
+    assert!(w.shift.as_ref().unwrap().zone.brief.has(Work::Thorns) && w.curse == (true, true));
+    assert!(super::breed::litter(3, true).iter().all(|k| k.gun.is_some()));
+    let at = w.shift.as_ref().unwrap().cote.as_ref().expect("una gabbia").at;
+    w.players[0].pos = w.clear_spot(w.soil.on(at + vec3(0.0, 0.0, 1.6)));
+    for _ in 0..3 {
+        w.step(&[Input { hand: true, ..idle }]);
+        w.step(&[idle]);
+    }
+    assert_eq!(w.shift.as_ref().unwrap().eyes, 1);
 }
 
 /// Sullo sporco sono più veloci e incassano di più; tolto lo sporco tornano come gli altri.

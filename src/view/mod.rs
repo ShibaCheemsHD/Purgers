@@ -12,6 +12,7 @@ mod dent;
 mod fauna;
 mod flock;
 mod flow;
+mod front;
 mod fly;
 mod foot;
 mod forge;
@@ -441,7 +442,7 @@ impl Plugin for ViewPlugin {
                 (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
-                (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw).chain(),
+                (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(),
             )
                 .chain(),
         );

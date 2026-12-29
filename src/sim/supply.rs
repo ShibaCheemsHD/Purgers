@@ -230,7 +230,7 @@ impl World {
                 self.shift = Some(s);
             } else if inp.hand && self.shift.as_ref().is_some_and(|s| s.near_cote(at)) {
                 let mut s = self.shift.take().unwrap();
-                self.free_doves(&mut s, out);
+                self.free_eyes(&mut s, out);
                 self.shift = Some(s);
             } else if inp.hand
                 && let Some(k) = self.shift.as_ref().and_then(|s| s.near_boon(at))

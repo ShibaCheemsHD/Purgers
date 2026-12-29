@@ -44,7 +44,7 @@ pub enum Piece {
     /// L'anello di sacchi e pali di una zona difesa.
     Trench,
     /// La colomba: il corpo, e un'ala (la destra; l'altra è la stessa allo specchio).
-    Dove,
+    Eye,
     Wing,
     /// Una candela del tavolo, e il suo piattino.
     Candle,
@@ -461,20 +461,26 @@ fn trench() -> Mesh {
     }
     s.done()
 }
-/// Alta circa quattro metri: in volo sul tavolo si deve vedere bene. Guarda verso +z.
-fn dove() -> Option<Mesh> {
+/// Un Occhio con le ali e l'aureola che gli gira attorno, largo circa tre metri: in volo sul tavolo si deve vedere bene.
+/// Guarda verso +z.
+fn eye() -> Option<Mesh> {
     use mat::*;
-    bake(1.0, (vec3(-1.6, -1.4, -3.4), vec3(1.6, 2.2, 2.8), 0.08), 0.03, &|p| {
-        let mut d = ell(p, vec3(0.0, 0.0, 0.0), vec3(0.95, 0.90, 1.6));
-        d = blend(d, ell(p, vec3(0.0, 0.85, 1.45), vec3(0.58, 0.60, 0.66)), 0.5);
-        // la coda a ventaglio
-        let t = p - vec3(0.0, 0.05, -2.2);
-        let fan = (t.y.abs() - 0.10).max(t.z.abs() - 1.0).max(t.x.abs() - (0.55 - 0.42 * t.z));
-        d = blend(d, fan, 0.35);
-        let mut o = add(NONE, SALT, d);
-        o = add(o, HALO, horn(p, vec3(0.0, 0.80, 2.0), vec3(0.0, 0.75, 2.3), vec3(0.0, 0.62, 2.6), 0.17));
-        for x in [-1.0, 1.0] {
-            o = add(o, DARK, p.distance(vec3(x * 0.46, 1.0, 1.75)) - 0.13);
+    bake(1.0, (vec3(-2.6, -2.6, -2.2), vec3(2.6, 2.6, 2.4), 0.08), 0.03, &|p| {
+        let r = p.length();
+        let mut o = add(NONE, SALT, r - 1.55);
+        // l'iride d'oro e la pupilla a fessura, appena in rilievo
+        let off = p.x.hypot(p.y);
+        let front = 1.0 - (p.z > 0.0) as u8 as f32;
+        o = add(o, HALO, (r - 1.62).max(off - 0.92) + front);
+        o = add(o, DARK, (r - 1.68).max((p.x.abs() * 2.6).hypot(p.y) - 0.80) + front);
+        // le palpebre di ferro
+        o = add(o, BRASS, (r - 1.74).max(0.10 - (off - 1.18).abs() * -1.0 - 0.24) + front);
+        // il cerchio, un po' storto
+        let q = Quat::from_euler(bevy::math::EulerRot::XYZ, 0.35, 0.0, 0.3) * p;
+        o = add(o, HALO, vec2(q.x.hypot(q.z) - 2.25, q.y).length() - 0.13);
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::TAU / 8.0;
+            o = add(o, BRASS, q.distance(vec3(a.cos() * 2.25, 0.0, a.sin() * 2.25)) - 0.22);
         }
         o
     })
@@ -746,7 +752,7 @@ fn make(p: Piece) -> Option<Mesh> {
         Piece::Demon(_) => None,
         Piece::Desk => Some(desk()),
         Piece::Trench => Some(trench()),
-        Piece::Dove => dove(),
+        Piece::Eye => eye(),
         Piece::Wing => Some(wing()),
         Piece::Candle => Some(candle()),
         Piece::Dish => Some(dish()),

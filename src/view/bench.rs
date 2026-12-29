@@ -4,14 +4,14 @@ use super::flow::Act;
 use super::sheet::Leaf;
 use super::ui::{self, BONE, COAL, COLD, GRACE, LAMP, Panel, RUST, SOOT, free, middle};
 use crate::sim::deck::{CARDS, Card, SEATS, Sort};
-use crate::sim::pay::price;
+use crate::sim::pay::{medals, price};
 use bevy::prelude::*;
 
 /// Le misure valgono su uno schermo di 1600 per 900.
-fn stage() -> Node {
+pub fn stage() -> Node {
     Node { width: px(1600), height: px(900), flex_shrink: 0.0, ..default() }
 }
-fn spot(x: f32, y: f32, w: f32, h: f32) -> Node {
+pub fn spot(x: f32, y: f32, w: f32, h: f32) -> Node {
     free(|n| (n.left, n.top, n.width, n.height) = (px(x), px(y), px(w), px(h)))
 }
 fn figure(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &Card, size: f32, ink: Color, force: Color) {
@@ -43,7 +43,7 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         p.spawn(Node { row_gap: px(2), flex_direction: FlexDirection::Column, ..spot(38.0, 158.0, 560.0, 60.0) })
             .with_children(|p| {
                 l.hint(p, 26.0, BONE);
-                let say = format!("Carry four. In the zone: {}, pick with 1-4 or the wheel, click. {} obols", halo(l), l.flow.ledger.bank);
+                let say = format!("Carry four. In the zone: {}, pick with 1-4 or the wheel, click. {} obols, {} medals", halo(l), l.flow.ledger.bank, l.flow.ledger.medals);
                 p.spawn((l.kit.say(say, 20.0, COLD), ui::shade()));
             });
         let (cx, cy, r) = (1085.0, 900.0, 858.0);
@@ -127,8 +127,16 @@ fn sign(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &'static Card, high: f32,
         l.hot_head(p, k, c.name, 16.0, if mine { COAL } else { SOOT });
         if !mine {
             let at = free(|n| (n.right, n.top) = (px(14), px(high - 62.0)));
-            let tone = if l.flow.ledger.bank >= price(c.wonder) { RUST } else { COAL };
-            p.spawn(at).with_child(l.kit.head(price(c.wonder).to_string(), 24.0, tone));
+            let (n, g) = (medals(c.wonder), &l.flow.ledger);
+            let tone = if if n > 0 { g.medals >= n } else { g.bank >= price(c.wonder) } { RUST } else { COAL };
+            p.spawn(at).with_children(|p| {
+                // i più grossi si pagano in medaglie
+                if n > 0 {
+                    p.spawn(Node { flex_direction: FlexDirection::Row, ..default() }).with_children(|p| (0..n).for_each(|_| drop(p.spawn(l.kit.icon(super::icons::Icon::Medal, 26.0, tone)))));
+                } else {
+                    p.spawn(l.kit.head(price(c.wonder).to_string(), 24.0, tone));
+                }
+            });
         }
         if let Some(s) = seat {
             let skin = l.skin(Panel::sash());
@@ -171,7 +179,7 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         let at = Node { justify_content: JustifyContent::Center, ..spot(84.0, 628.0, 640.0, 32.0) };
         p.spawn(at).with_children(|p| {
             let say = match () {
-                _ if !mine => format!("Not yours yet. You have {} obols", l.flow.ledger.bank),
+                _ if !mine => if medals(c.wonder) > 0 { format!("Medals only. You have {}", l.flow.ledger.medals) } else { format!("Not yours yet. You have {} obols", l.flow.ledger.bank) },
                 _ if deck.seat(c.wonder).is_some() => "You carry it here".into(),
                 _ => "Which seat?".into(),
             };
@@ -179,13 +187,20 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         });
         if !mine {
             // ciò che costa, al posto dei quattro posti
-            let n = price(c.wonder);
+            let m = medals(c.wonder);
+            let n = if m > 0 { m } else { price(c.wonder) };
+            let have = if m > 0 { l.flow.ledger.medals } else { l.flow.ledger.bank };
+            let coin = match m {
+                0 => "OBOLS",
+                1 => "MEDAL",
+                _ => "MEDALS",
+            };
             let at = Node { justify_content: JustifyContent::Center, ..spot(84.0, 690.0, 640.0, 90.0) };
             p.spawn(at).with_children(|p| {
-                if l.flow.ledger.bank >= n {
-                    l.button(p, Act::Buy(c.wonder), &format!("UNLOCK FOR {n} OBOLS"), 34.0);
+                if have >= n {
+                    l.button(p, Act::Buy(c.wonder), &format!("UNLOCK FOR {n} {coin}"), 34.0);
                 } else {
-                    l.head(p, format!("{n} OBOLS TO UNLOCK"), 34.0, COLD);
+                    l.head(p, format!("{n} {coin} TO UNLOCK"), 34.0, COLD);
                 }
             });
         }

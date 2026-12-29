@@ -34,7 +34,8 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 32] = [
+const GAME: [&str; 33] = [
+    "guerra",
     "tavolo",
     "creatura",
     "scavi",
@@ -568,6 +569,7 @@ pub fn from_args() -> Option<Script> {
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
         // il menu, le opzioni, la pausa nel deposito
+        "guerra" => vec![100, 128, 170, 214, 244, 290, 360, 420, 470, 530, 575, 594, 600, 606, 612, 625, 660],
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
@@ -1783,8 +1785,11 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 goal: crate::sim::quest::Goal::Souls,
                 won: true,
                 bill: crate::sim::pay::bill(true, 2, true, 6, 655, 3),
-                held: 1180,
-                paid: None,
+                errand: Some("Evacuation at the Market".into()),
+                stake: 1.3,
+                paid: 377,
+                medals: 0,
+                eyes: 1,
                 rank: 3,
                 nests: vec![(Kind::Womb, true), (Kind::Ossuary, true), (Kind::Crypt, false), (Kind::Ossuary, false)],
                 flayed: 143,
@@ -1824,6 +1829,45 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             _ => (vec3(-1.6, 2.2, 0.4), vec3(0.0, 0.2, -3.4)),
         };
         l.fixed = still(eye, to, 0.85);
+    }
+    if name == "guerra" {
+        use super::flow::Act;
+        use crate::sim::war::War;
+        let part = part();
+        let seed = zone().seed;
+        if f == 2 && part > 0 {
+            // una guerra già cominciata: la prima missione è andata bene, la seconda male, e poi si arriva in fondo
+            let mut w = War::new([1, 1, 2, 0][part.min(3) as usize], seed, None);
+            for k in 0..if part == 2 { 6 } else { 0 } {
+                w.play(k % 3, k % 2 == 0, 0);
+            }
+            flow.ledger.war = Some(w);
+            flow.ledger.medals = 3;
+            flow.front = super::front::Front::new(seed);
+            flow.front.mission = Some(0);
+            flow.report(part != 2, 1);
+        }
+        if f == 30 {
+            flow.open(Sheet::Table);
+        }
+        if part == 0 {
+            match f {
+                130 => flow.pick = 2,
+                180 => flow.pick = 0,
+                215 => flow.pick = 1,
+                245 => flow.force = Some(Act::Battle(1)),
+                330 => flow.pick = 1,
+                370 => flow.force = Some(Act::Eye),
+                540 => flow.pick = 2,
+                580 => flow.force = Some(Act::Deploy(2)),
+                _ => {}
+            }
+        } else if f == 900 {
+            flow.pick = 1;
+        } else if f == 940 {
+            flow.force = Some(Act::Linger);
+        }
+        return;
     }
     if name == "tavolo" {
         return;
@@ -2564,7 +2608,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (Place::Henge, _) => None,
                 (_, State::Fresh) => Some((vec3(3.4, 2.7, -4.6), vec3(0.0, 1.7, -10.6))),
                 (_, State::Busy(_)) => Some((vec3(6.0, 4.8, -13.0), vec3(-0.5, 0.8, 0.0))),
-                (_, State::Ripe(_)) => Some((vec3(0.5, 3.2, -6.4), vec3(0.0, 1.3, -13.0))),
+                (_, State::Ripe) => Some((vec3(0.5, 3.2, -6.4), vec3(0.0, 1.3, -13.0))),
                 _ => None,
             };
             l.fixed = see.map(|(eye, to)| (Transform::from_translation(mid + q * eye).looking_at(mid + q * to, Vec3::Y), 1.0));
@@ -2581,7 +2625,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                                 v.sim.cull(me, (t - 170) as f32 * 0.7);
                             }
                         }
-                        State::Ripe(_) => {
+                        State::Ripe => {
                             look(l, at + Vec3::Y * 1.4);
                             if far > 5.5 {
                                 put(v, from);

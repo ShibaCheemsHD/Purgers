@@ -68,7 +68,7 @@ pub fn update(
         let (up, power, range) = match (b.place, b.state) {
             // le pietre cantano: tutto il cerchio si accende
             (Place::Henge, State::Busy(_)) => (3.2, 900_000.0, 16.0),
-            (Place::Graves, State::Ripe(_)) => (2.0, 260_000.0, 8.0),
+            (Place::Graves, State::Ripe) => (2.0, 260_000.0, 8.0),
             (Place::Hollow, _) => (1.7, 240_000.0, 8.0),
             (Place::Mill, _) => (1.9, 50_000.0, 4.0),
             _ => (1.8, 120_000.0, 7.0),

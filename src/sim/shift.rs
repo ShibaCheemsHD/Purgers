@@ -457,7 +457,7 @@ pub struct Shift {
     pub quest: super::quest::Quest,
     /// La gabbia delle colombe, e quante ne porta con sé chi gioca.
     pub cote: Option<super::quest::Cote>,
-    pub doves: u32,
+    pub eyes: u32,
 }
 impl Shift {
     /// Qui il tasto per usare le cose chiama il montacarichi.
@@ -654,7 +654,7 @@ impl World {
             ground: false,
             quest,
             cote,
-            doves: 0,
+            eyes: 0,
             next: 0.0,
             spares,
             down: None,
@@ -741,7 +741,7 @@ impl World {
             gun.is_some_and(|d| (0.0..RANGE).contains(&to.dot(d)) && (to - d * to.dot(d)).length() < 9.0)
         };
 
-        // a terra: si torna giù dal cielo nello stesso punto, finché ci sono ricambi
+        // a terra: finché ha luce, l'aureola lo rialza dov'è caduto
         if self.players[0].hp <= 0.0 && s.down.is_none() {
             s.down = Some(DOWN);
             let c = here + Vec3::Y;
@@ -755,10 +755,9 @@ impl World {
                 out.ev.push(Ev::Sound(Snd::Glass, c, 1.0));
             }
             out.ev.push(Ev::Label(match s.spares {
-                n if gulped => format!("The shadows swallowed you. Spares: {n}"),
-                0 => "You were the last spare".into(),
-                1 => "You are in pieces: the last spare is coming".into(),
-                n => format!("You are in pieces: a spare is coming, {} left", n - 1),
+                0 => "You are down, and your halo is spent".into(),
+                _ if gulped => "The shadows have you. Your halo is pulling you out".to_string(),
+                _ => "You are down. Your halo is calling you back".into(),
             }));
         }
         if let Some(t) = s.down.as_mut() {
@@ -770,22 +769,31 @@ impl World {
                     return;
                 }
                 s.spares -= 1;
-                self.unlimb(0);
-                self.players[0].limp = None;
                 let p = &mut self.players[0];
-                // chi è finito nel buio ricomincia da questa parte
-                p.pos = self.soil.on(hold(p.pos, if p.gloom > 0.0 { 24.0 } else { 0.0 }));
-                p.gloom = 0.0;
-                // chi è caduto dentro la creatura riparte dalla sua schiena
-                p.pos = self.soil.on(p.pos.with_y(p.pos.y + if self.soil.aboard(p.pos) { 200.0 } else { 0.0 }));
-                p.pos.y += HIGH;
-                (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);
-                (p.hp, p.drop, p.grounded, p.since_hurt) = (100.0, true, false, 99.0);
-                p.fly = None;
-                // il ricambio arriva con le scorte piene
-                p.kit = Kit::with(p.kit.mods);
-                p.bark = 0.0;
-                p.kit.endless = false;
+                let gulped = p.gloom > 0.0 || p.limp.is_none();
+                (p.hp, p.bark, p.since_hurt, p.fly) = (100.0, 40.0, 99.0, None);
+                if gulped {
+                    // chi è finito nel buio ricade da questa parte
+                    self.unlimb(0);
+                    let p = &mut self.players[0];
+                    p.limp = None;
+                    p.pos = self.soil.on(hold(p.pos, 24.0));
+                    p.gloom = 0.0;
+                    p.pos = self.soil.on(p.pos.with_y(p.pos.y + if self.soil.aboard(p.pos) { 200.0 } else { 0.0 }));
+                    p.pos.y += HIGH;
+                    (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);
+                    (p.drop, p.grounded) = (true, false);
+                } else {
+                    // si rialza da solo, e la luce si fa largo attorno
+                    let at = p.pos;
+                    for f in self.foes().into_iter().filter(|f| f.at.distance(at) < 9.0) {
+                        let d = (f.at - at).with_y(0.0).normalize_or(Vec3::X);
+                        self.fling(f, d * 9.0 + Vec3::Y * 5.0, out);
+                    }
+                    out.ev.push(Ev::Purified(at));
+                    out.ev.push(Ev::Sound(Snd::Bell, at + Vec3::Y, 1.4));
+                    out.ev.push(Ev::Thud(at, 10.0));
+                }
             }
         }
 

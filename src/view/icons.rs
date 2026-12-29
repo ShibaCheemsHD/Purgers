@@ -36,9 +36,20 @@ pub enum Icon {
     Clock,
     /// La creatura enorme.
     Beast,
+    // la guerra
+    Charge,
+    Bell,
+    Shield,
+    Eye,
+    Medal,
+    Horde,
+    Tower,
+    Horn,
+    Moon,
+    Flame,
 }
 impl Icon {
-    pub const COUNT: usize = Icon::Beast as usize + 1;
+    pub const COUNT: usize = Icon::Flame as usize + 1;
 }
 pub const WOOD: &[u8] = include_bytes!("../../assets/icone.png");
 /// I tre modi di stampare un segno.

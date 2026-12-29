@@ -3,6 +3,8 @@
 use super::load::{Baked, Job, News, Order};
 use super::opts::{self, Do, Opts};
 use super::sheet::{Row, Track};
+use super::board::Board;
+use super::front::Front;
 use super::{Look, View, prova};
 use crate::sim::deck::Wonder;
 use crate::sim::depot::{self, Stop};
@@ -11,7 +13,7 @@ use crate::sim::arms::Kit;
 use crate::sim::deck::Deck;
 use crate::sim::pay::{self, Bill, Ledger, Mod};
 use crate::sim::quest::Goal;
-use crate::sim::shift::{End, Phase, SPARES, Zone};
+use crate::sim::shift::{End, Phase, Zone};
 use crate::sim::{Ev, Input, Mode, Snd, World as Sim};
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
@@ -48,6 +50,8 @@ pub enum Ask {
     Leave,
     Quit,
     Reset,
+    /// Lasciar perdere l'operazione in corso.
+    Retreat,
 }
 /// Cosa fa una voce di un foglio.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,14 +70,19 @@ pub enum Act {
     /// Apre la pagina di un miracolo; lo mette nel posto `k`.
     Card(Wonder),
     Mount(usize),
-    /// Al tavolo: un'altra zona, e quanto dev'essere dura.
-    Reroll,
-    Level(u32),
+    /// Al tavolo della guerra: comincia una battaglia, gioca una carta, spia con una colomba o perdendo tempo, salta ciò
+    /// che si sta guardando, apparecchia un altro fronte.
+    Battle(usize),
+    Deploy(usize),
+    Eye,
+    Linger,
+    Skip,
+    Again,
     /// Compra un miracolo; compra o monta una modifica.
     Buy(Wonder),
     Fit(Mod),
-    /// Dal rapporto: giù subito in un'altra zona, più dura.
-    Deeper,
+    /// Dal rapporto: al tavolo della guerra, a vedere che cosa è cambiato.
+    Front,
 }
 
 /// Com'è andato il turno appena finito.
@@ -83,10 +92,14 @@ pub struct Tally {
     /// L'obiettivo della zona, e se è fatto.
     pub goal: Goal,
     pub won: bool,
-    /// Il conto di questa zona, quanto c'è in tutto da portare su, e quanto è già in cassa se è andata male.
+    /// Che missione era, il suo conto, per quanto si moltiplica, e quanto è finito in cassa.
+    pub errand: Option<String>,
     pub bill: Bill,
-    pub held: u32,
-    pub paid: Option<u32>,
+    pub stake: f32,
+    pub paid: u32,
+    /// Medaglie e colombe guadagnate.
+    pub medals: u32,
+    pub eyes: u32,
     pub rank: u32,
     /// Ogni nido, e se è stato purificato.
     pub nests: Vec<(Kind, bool)>,
@@ -133,9 +146,11 @@ pub struct Flow {
     pub tally: Option<Tally>,
     /// Paga, sblocchi e livello, salvati accanto al gioco.
     pub ledger: Ledger,
-    /// Quante zone di fila si sono già finite in questa discesa, e i ricambi con cui si comincia la prossima.
-    pub deep: u32,
-    spares: u32,
+    /// Il tavolo della guerra, e quanto rende in più ciò che si è portato via ai demoni.
+    pub front: Front,
+    /// Un comando dato da una prova automatica, come se l'avesse scelto chi gioca.
+    pub force: Option<Act>,
+    pub spoils: f32,
     /// Il mazzo con cui si è entrati al campo prova, dove si prova anche ciò che non si possiede.
     kept: Option<Deck>,
     /// Nelle prove automatiche il salvataggio di chi gioca non si tocca.
@@ -147,7 +162,7 @@ pub struct Flow {
 /// Quanto dura almeno la caduta.
 const PLUNGE: f32 = 2.6;
 
-fn next_seed(s: u32) -> u32 {
+pub fn next_seed(s: u32) -> u32 {
     s.wrapping_mul(1664525).wrapping_add(1013904223) >> 3
 }
 
@@ -155,10 +170,8 @@ impl Flow {
     pub fn new(scripted: bool, range: bool) -> Flow {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_secs() as u32);
         let ledger = if scripted { Ledger::default() } else { read() };
-        let mut zone = if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) };
-        if !scripted {
-            zone.rank = ledger.rank;
-        }
+        let zone = if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) };
+        let zone_seed = zone.seed;
         Flow {
             stage: if range { Stage::Range } else { Stage::Menu },
             sheet: if range { Sheet::None } else { Sheet::Main },
@@ -166,8 +179,9 @@ impl Flow {
             t: 0.0,
             zone,
             ledger,
-            deep: 0,
-            spares: SPARES,
+            front: Front::new(if scripted { zone_seed } else { next_seed(now) }),
+            spoils: 1.0,
+            force: None,
             kept: None,
             keeps: !scripted,
             picked: 0.0,
@@ -211,19 +225,20 @@ impl Flow {
         self.open(Sheet::Wonders);
         self.pick = self.card as usize;
     }
-    pub fn choose(&mut self, seed: u32) {
-        (self.job, self.baked, self.picked) = (None, None, 0.0);
-        self.zone = Zone::roll(seed);
-        self.zone.rank = self.ledger.rank + self.deep;
+    /// La prossima discesa si fa qui.
+    pub fn take_zone(&mut self, zone: Zone) {
+        (self.job, self.baked, self.picked, self.zone) = (None, None, 0.0, zone);
     }
-    /// La prossima zona: mai due volte di fila lo stesso lavoro.
+    /// La stessa missione da un'altra parte: questa pianta non riesce.
     fn another(&mut self) {
-        let was = self.zone.goal();
-        let mut seed = next_seed(self.zone.seed);
-        while Goal::of(seed) == was {
-            seed = next_seed(seed);
-        }
-        self.choose(seed);
+        let (brief, rank, seed) = (self.zone.brief, self.zone.rank, next_seed(self.zone.seed));
+        let mut z = if brief.goal == Goal::Hunt { Zone::hunt(seed, crate::sim::scape::Biome::Fields) } else { Zone::roll(seed) };
+        (z.brief, z.rank) = (brief, rank);
+        self.take_zone(z);
+    }
+    /// Ci si può buttare: la missione è scelta. Nelle prove automatiche la zona c'è già.
+    pub fn ready(&self) -> bool {
+        self.front.mission.is_some() || !self.keeps
     }
     /// Scrive la paga e gli sblocchi. In una cartella protetta valgono solo finché il gioco è aperto.
     pub fn keep(&self) {
@@ -236,13 +251,6 @@ impl Flow {
                 _ = std::fs::rename(&new, &f);
             }
         }
-    }
-    /// Si torna al deposito: ciò che c'è da incassare si incassa, e la discesa è finita.
-    fn settle(&mut self, whole: bool) -> u32 {
-        let n = self.ledger.cash(whole);
-        (self.deep, self.spares) = (0, SPARES);
-        self.keep();
-        n
     }
     /// Il miracolo si può portare: è suo, o si è al campo prova.
     pub fn open_to(&self, w: Wonder) -> bool {
@@ -263,10 +271,7 @@ fn file() -> Option<std::path::PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name("purgers-save.txt"))
 }
 fn read() -> Ledger {
-    let mut l = file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Ledger::default(), |t| Ledger::load(&t));
-    // il gioco è stato chiuso a metà di una discesa: come abbandonarla
-    l.cash(false);
-    l
+    file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Ledger::default(), |t| Ledger::load(&t))
 }
 
 fn home(view: &mut View, look: &mut Look) {
@@ -309,12 +314,14 @@ pub fn run(
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
     mut opts: ResMut<Opts>,
+    mut board: ResMut<Board>,
     mut exit: MessageWriter<AppExit>,
     mut mouse_was: Local<Option<Vec2>>,
 ) {
     let flow = &mut *flow;
     let dt = time.delta_secs().min(0.1);
     flow.t += dt;
+    flow.tend(dt, &mut board, &mut view, &look);
     let scripted = script.is_some();
 
     // ------------------------------------------------------------- i fogli
@@ -343,6 +350,7 @@ pub fn run(
             flow.open(flow.from)
         }
         Sheet::Sure(Ask::Reset) if esc => flow.open(Sheet::Options),
+        Sheet::Sure(Ask::Retreat) if esc => flow.open(Sheet::Table),
         Sheet::Sure(_) if esc => flow.open(Sheet::Pause),
         Sheet::Wonder if esc => flow.wonders(),
         Sheet::Wonders | Sheet::Table | Sheet::Rack if esc || hand => {
@@ -425,6 +433,9 @@ pub fn run(
             chosen = Some((Act::Mount(k), 1));
         }
     }
+    if let Some(act) = flow.force.take() {
+        chosen = Some((act, 1));
+    }
     if let Some((act, by)) = chosen {
         let at = look.cam.translation;
         view.pending.push(Ev::Sound(Snd::Metal, at, 0.35));
@@ -453,12 +464,22 @@ pub fn run(
             }
             Act::Quit | Act::Yes(Ask::Quit) => {
                 opts.save();
-                // dal rapporto si porta su tutto; a metà turno, metà
-                flow.settle(flow.stage == Stage::Over);
+                // chi se ne va a metà missione l'ha persa
+                if flow.stage == Stage::Shift {
+                    flow.report(false, 0);
+                }
+                flow.keep();
                 exit.write(AppExit::Success);
             }
             Act::Resume => flow.sheet = Sheet::None,
-            Act::Depot | Act::Yes(Ask::Leave) => {
+            Act::Yes(Ask::Retreat) => {
+                (flow.ledger.war, flow.front.mission) = (None, None);
+                flow.keep();
+                flow.open(Sheet::Table);
+                flow.order(Act::Again, &mut board);
+            }
+            Act::Battle(_) | Act::Deploy(_) | Act::Eye | Act::Linger | Act::Skip | Act::Again => flow.order(act, &mut board),
+            Act::Depot | Act::Front | Act::Yes(Ask::Leave) => {
                 home(&mut view, &mut look);
                 // la prossima zona è un'altra
                 if flow.stage == Stage::Range {
@@ -468,12 +489,23 @@ pub fn run(
                         opts.deck = d;
                     }
                 } else {
-                    flow.settle(flow.stage == Stage::Over);
-                    flow.another();
+                    if flow.stage == Stage::Shift {
+                        flow.report(false, 0);
+                        flow.keep();
+                    }
                 }
                 flow.sheet = Sheet::None;
+                let told = act != Act::Depot && flow.ledger.war.is_some();
                 (flow.white, flow.hold, flow.glide) = (1.0, 4, false);
                 flow.go(Stage::Depot);
+                if told {
+                    // davanti al tavolo, già aperto
+                    let at = depot::stop(Stop::Map) + Vec3::Z * 1.9;
+                    let p = &mut view.sim.players[0];
+                    (p.pos, p.prev) = (at.with_y(p.pos.y), at.with_y(p.pos.y));
+                    flow.open(Sheet::Table);
+                    flow.toured = true;
+                }
             }
             Act::Menu => {
                 home(&mut view, &mut look);
@@ -486,6 +518,7 @@ pub fn run(
                     Sheet::Wonders | Sheet::Table | Sheet::Rack => flow.sheet = Sheet::None,
                     Sheet::Wonder => flow.wonders(),
                     Sheet::Sure(Ask::Reset) => flow.open(Sheet::Options),
+                    Sheet::Sure(Ask::Retreat) => flow.open(Sheet::Table),
                     Sheet::Sure(_) => flow.open(Sheet::Pause),
                     _ => flow.open(flow.from),
                 }
@@ -512,18 +545,6 @@ pub fn run(
                     flow.dirty = true;
                 }
             }
-            Act::Reroll => {
-                flow.another();
-                flow.dirty = true;
-            }
-            Act::Level(n) => {
-                if flow.ledger.rank != n {
-                    flow.ledger.rank = n;
-                    flow.keep();
-                    flow.choose(flow.zone.seed);
-                }
-                flow.dirty = true;
-            }
             Act::Buy(w) => {
                 if flow.ledger.buy(w) {
                     view.pending.push(Ev::Sound(Snd::Bell, at, 0.6));
@@ -536,18 +557,6 @@ pub fn run(
                     flow.keep();
                 }
                 flow.dirty = true;
-            }
-            Act::Deeper => {
-                let left = view.sim.shift.as_ref().map_or(0, |s| s.spares);
-                (flow.deep, flow.spares) = (flow.deep + 1, (left + 1).min(SPARES));
-                // il montacarichi non torna su: si passa dal deposito solo il tempo di cadere
-                home(&mut view, &mut look);
-                view.sim.players[0].pos = depot::HATCH;
-                view.sim.players[0].prev = depot::HATCH;
-                flow.another();
-                flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
-                (flow.sheet, flow.range, flow.white, flow.hold, flow.glide) = (Sheet::None, false, 1.0, 4, false);
-                flow.go(Stage::Drop);
             }
         }
         look.hush = true;
@@ -565,7 +574,7 @@ pub fn run(
     if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
         flow.picked += dt;
         // la zona si costruisce mentre si gira per il deposito
-        if flow.picked > 1.0 && flow.job.is_none() && flow.baked.is_none() && !flow.block {
+        if flow.ready() && flow.picked > 1.0 && flow.job.is_none() && flow.baked.is_none() && !flow.block {
             flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
         }
         let near = view.sim.stop();
@@ -596,7 +605,13 @@ pub fn run(
                 None => {}
             }
         }
-        if flow.stage == Stage::Depot && view.sim.leapt() {
+        if flow.stage == Stage::Depot && view.sim.leapt() && !flow.ready() {
+            // senza missione non si va da nessuna parte: prima si sceglie
+            home(&mut view, &mut look);
+            (flow.white, flow.hold) = (1.0, 2);
+            flow.open(Sheet::Table);
+            (flow.t, flow.toured) = (0.0, true);
+        } else if flow.stage == Stage::Depot && view.sim.leapt() {
             flow.range = false;
             if flow.job.is_none() && flow.baked.is_none() {
                 flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
@@ -629,9 +644,6 @@ pub fn run(
             let endless = p.kit.endless;
             p.kit = Kit::with(flow.ledger.mods);
             p.kit.endless = endless;
-            if let Some(s) = &mut view.sim.shift {
-                s.spares = flow.spares;
-            }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;
             (look.pitch, look.aim_t) = (if flow.range { 0.0 } else { -0.75 }, 0.0);
@@ -653,28 +665,33 @@ pub fn run(
         let killed = view.sim.kills + view.sim.squashed;
         let macina = s.ground && view.sim.wheels.is_empty();
         let bill = pay::bill(won, extra, macina, view.sim.junked, killed, s.zone.rank);
-        flow.ledger.held += bill.total;
-        flow.ledger.shifts += 1;
         let good = won && end == End::Left;
-        if good {
-            flow.ledger.best = flow.ledger.best.max(flow.deep + 1);
-        }
-        let held = flow.ledger.held;
-        let paid = (!good).then(|| flow.settle(false));
+        let (eyes, errand) = (if good { s.eyes } else { 0 }, flow.errand());
+        flow.spoils = 1.0;
+        let pays = flow.stake();
+        let medals = flow.report(good, eyes);
+        let stake = pays * flow.spoils;
+        // chi fallisce porta a casa la metà
+        let paid = (bill.total as f32 * stake * if good { 1.0 } else { 0.5 }).round() as u32;
+        flow.ledger.bank += paid;
+        flow.ledger.shifts += 1;
         flow.keep();
         flow.tally = Some(Tally {
             end,
             goal: s.quest.goal,
-            won,
+            won: good,
+            errand,
             bill,
-            held,
+            stake,
             paid,
+            medals,
+            eyes,
             rank: s.zone.rank,
             nests: view.sim.nests.iter().filter(|n| !n.lone()).map(|n| (n.kind, n.pure.is_some())).collect(),
             flayed: view.sim.kills,
             fleas: view.sim.squashed,
             hoard: view.sim.junked,
-            spent: SPARES - s.spares,
+            spent: s.zone.brief.spares.saturating_sub(s.spares),
             time: s.time,
         });
         flow.open(Sheet::Report);

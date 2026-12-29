@@ -1290,13 +1290,18 @@ impl World {
 
     /// La purificazione, quando le gole sono morte. Lo sporco se ne va con l'onda: raschiarlo serve a combatterci sopra.
     fn run_nest(&mut self, i: usize, out: &mut Out) {
-        let n = &mut self.nests[i];
+        let mut n = &mut self.nests[i];
         if n.pure.is_none() && n.alive() == 0 && !n.throats.is_empty() {
             n.pure = Some(0.0);
             out.ev.push(Ev::Purified(n.at));
             out.ev.push(Ev::Sound(Snd::Bell, n.at, 1.0));
             out.ev.push(Ev::Label(if n.lone() { "Throat uprooted" } else { "NEST PURIFIED" }.into()));
+            let seed = (n.kind == Kind::Womb && n.aboard.is_none() && !n.lone()).then(|| (n.at.x * 31.0 + n.at.z) as i32 as u32);
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
+            if let Some(seed) = seed {
+                self.lend(seed, out);
+            }
+            n = &mut self.nests[i];
         }
         // l'onda attraversa tutto il nido in cinque secondi
         const SWEEP: f32 = 5.0;
