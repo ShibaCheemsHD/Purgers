@@ -578,8 +578,12 @@ impl Own {
 
         // ---- le mani libere
         let open = p.halo.open.is_some();
-        let cast = p.halo.last.filter(|_| !open).map(|(k, t)| (gesture(p.halo.at(k)), t)).filter(|(g, t)| *t < g.end + BACK);
-        if open || cast.is_none() {
+        let cast = p.halo.last.map(|(k, t)| (p.halo.at(k), t));
+        // con l'aureola ancora aperta il gesto si vede solo per chi ci resta dentro apposta, come il Muro
+        let cast = cast.filter(|(w, _)| !open || w.stays() && *w == p.halo.chosen()).map(|(w, t)| (gesture(w), t));
+        let cast = cast.filter(|(g, t)| *t < g.end + if open { 0.0 } else { BACK });
+        let ready = open && cast.is_none();
+        if cast.is_none() {
             self.cut = false;
         }
         // chi torna a usare l'arma ha fretta: il gesto finisce lì
@@ -593,7 +597,7 @@ impl Own {
         let mirror = |o: Put| (o.0 * vec3(-1.0, 1.0, 1.0), flip(o.1), o.2);
         // respirano, ognuna per conto suo
         let hover = |n: f32| vec3((c.now * 1.9 + n).sin() * 0.006, (c.now * 2.6 + n * 1.7).sin() * 0.008, 0.0);
-        if open {
+        if ready {
             let (o, other) = along(&gesture(p.halo.chosen()).keys, 0.0);
             want = [Some(mirror(other)), Some(o)];
             for (n, w) in want.iter_mut().flatten().enumerate() {
@@ -792,13 +796,13 @@ impl Own {
                 (self.at[n], self.turn[n]) = (Spring { x: self.was[n].transform_point(PALM), v: Vec3::ZERO }, Some(self.was[n].rotation));
             }
             // a prepararsi ci mette un attimo; chi chiama non aspetta
-            let (stiff, brake) = if open || mend.is_some() { (650.0, 44.0) } else { (1500.0, 58.0) };
+            let (stiff, brake) = if ready || mend.is_some() { (650.0, 44.0) } else { (1500.0, 58.0) };
             self.at[n].to(at, stiff, brake, dt);
             let was = self.turn[n].unwrap_or(q);
             let now = was.slerp(q, ease(38.0));
             self.turn[n] = Some(now);
             // le dita arrivano dopo il polso, una alla volta
-            self.grasp[n] = self.grasp[n].follow(grasp, if on && !open { 30.0 } else { 20.0 }, dt);
+            self.grasp[n] = self.grasp[n].follow(grasp, if on && !ready { 30.0 } else { 20.0 }, dt);
             let walk = bob * 0.6 + breath + vec3(0.0, float + heft.y * 0.5, 0.0);
             let at = self.at[n].x + walk * if c.pet.is_some() { 0.0 } else { 1.0 };
             let mine = Transform::from_translation(at - now * PALM).with_rotation(now);
