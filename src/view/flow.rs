@@ -7,6 +7,10 @@ use super::{Look, View, prova};
 use crate::sim::deck::Wonder;
 use crate::sim::depot::{self, Stop};
 use crate::sim::nest::Kind;
+use crate::sim::arms::Kit;
+use crate::sim::deck::Deck;
+use crate::sim::pay::{self, Bill, Ledger, Mod};
+use crate::sim::quest::Goal;
 use crate::sim::shift::{End, Phase, SPARES, Zone};
 use crate::sim::{Ev, Input, Mode, Snd, World as Sim};
 use bevy::prelude::*;
@@ -62,15 +66,28 @@ pub enum Act {
     /// Apre la pagina di un miracolo; lo mette nel posto `k`.
     Card(Wonder),
     Mount(usize),
-    /// Al tavolo: un'altra zona.
+    /// Al tavolo: un'altra zona, e quanto dev'essere dura.
     Reroll,
+    Level(u32),
+    /// Compra un miracolo; compra o monta una modifica.
+    Buy(Wonder),
+    Fit(Mod),
+    /// Dal rapporto: giù subito in un'altra zona, più dura.
+    Deeper,
 }
 
 /// Com'è andato il turno appena finito.
 #[derive(Clone, Debug)]
 pub struct Tally {
     pub end: End,
-    pub pure: usize,
+    /// L'obiettivo della zona, e se è fatto.
+    pub goal: Goal,
+    pub won: bool,
+    /// Il conto di questa zona, quanto c'è in tutto da portare su, e quanto è già in cassa se è andata male.
+    pub bill: Bill,
+    pub held: u32,
+    pub paid: Option<u32>,
+    pub rank: u32,
     /// Ogni nido, e se è stato purificato.
     pub nests: Vec<(Kind, bool)>,
     pub flayed: usize,
@@ -114,6 +131,15 @@ pub struct Flow {
     /// Si è già usata una postazione del deposito.
     pub toured: bool,
     pub tally: Option<Tally>,
+    /// Paga, sblocchi e livello, salvati accanto al gioco.
+    pub ledger: Ledger,
+    /// Quante zone di fila si sono già finite in questa discesa, e i ricambi con cui si comincia la prossima.
+    pub deep: u32,
+    spares: u32,
+    /// Il mazzo con cui si è entrati al campo prova, dove si prova anche ciò che non si possiede.
+    kept: Option<Deck>,
+    /// Nelle prove automatiche il salvataggio di chi gioca non si tocca.
+    keeps: bool,
     /// Aspetta la costruzione invece di andare avanti: nelle prove automatiche il tempo non è quello vero.
     pub block: bool,
 }
@@ -128,12 +154,22 @@ fn next_seed(s: u32) -> u32 {
 impl Flow {
     pub fn new(scripted: bool, range: bool) -> Flow {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_secs() as u32);
+        let ledger = if scripted { Ledger::default() } else { read() };
+        let mut zone = if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) };
+        if !scripted {
+            zone.rank = ledger.rank;
+        }
         Flow {
             stage: if range { Stage::Range } else { Stage::Menu },
             sheet: if range { Sheet::None } else { Sheet::Main },
             from: Sheet::Main,
             t: 0.0,
-            zone: if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) },
+            zone,
+            ledger,
+            deep: 0,
+            spares: SPARES,
+            kept: None,
+            keeps: !scripted,
             picked: 0.0,
             range: false,
             glide: false,
@@ -178,9 +214,42 @@ impl Flow {
     pub fn choose(&mut self, seed: u32) {
         (self.job, self.baked, self.picked) = (None, None, 0.0);
         self.zone = Zone::roll(seed);
+        self.zone.rank = self.ledger.rank + self.deep;
+    }
+    /// La prossima zona: mai due volte di fila lo stesso lavoro.
+    fn another(&mut self) {
+        let was = self.zone.goal();
+        let mut seed = next_seed(self.zone.seed);
+        while Goal::of(seed) == was {
+            seed = next_seed(seed);
+        }
+        self.choose(seed);
+    }
+    /// Scrive la paga e gli sblocchi. In una cartella protetta valgono solo finché il gioco è aperto.
+    pub fn keep(&self) {
+        if self.keeps
+            && let Some(f) = file()
+        {
+            // prima di fianco e poi al suo posto: se salta la corrente non resta un file a metà
+            let new = f.with_extension("new");
+            if std::fs::write(&new, self.ledger.save()).is_ok() {
+                _ = std::fs::rename(&new, &f);
+            }
+        }
+    }
+    /// Si torna al deposito: ciò che c'è da incassare si incassa, e la discesa è finita.
+    fn settle(&mut self, whole: bool) -> u32 {
+        let n = self.ledger.cash(whole);
+        (self.deep, self.spares) = (0, SPARES);
+        self.keep();
+        n
+    }
+    /// Il miracolo si può portare: è suo, o si è al campo prova.
+    pub fn open_to(&self, w: Wonder) -> bool {
+        self.stage == Stage::Range || self.ledger.owns(w)
     }
     pub fn title(&self) -> String {
-        format!("Zona {:04}", self.zone.seed % 10_000)
+        format!("Zone {:04}", self.zone.seed % 10_000)
     }
     /// Che cielo ci si trova.
     pub fn sky(&self) -> String {
@@ -188,6 +257,16 @@ impl Flow {
         let first = super::day::Day::roll(self.zone.seed).name();
         c.later().map_or(first.clone(), |then| format!("{first}, {then}"))
     }
+}
+
+fn file() -> Option<std::path::PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name("purgers-save.txt"))
+}
+fn read() -> Ledger {
+    let mut l = file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Ledger::default(), |t| Ledger::load(&t));
+    // il gioco è stato chiuso a metà di una discesa: come abbandonarla
+    l.cash(false);
+    l
 }
 
 fn home(view: &mut View, look: &mut Look) {
@@ -351,6 +430,10 @@ pub fn run(
         view.pending.push(Ev::Sound(Snd::Metal, at, 0.35));
         match act {
             Act::Play => {
+                // un mazzo di prima degli sblocchi: resta ciò che si possiede
+                if !scripted {
+                    opts.deck = flow.ledger.allow(opts.deck);
+                }
                 flow.sheet = Sheet::None;
                 flow.glide = true;
                 flow.go(Stage::Depot);
@@ -370,14 +453,23 @@ pub fn run(
             }
             Act::Quit | Act::Yes(Ask::Quit) => {
                 opts.save();
+                // dal rapporto si porta su tutto; a metà turno, metà
+                flow.settle(flow.stage == Stage::Over);
                 exit.write(AppExit::Success);
             }
             Act::Resume => flow.sheet = Sheet::None,
             Act::Depot | Act::Yes(Ask::Leave) => {
                 home(&mut view, &mut look);
                 // la prossima zona è un'altra
-                if flow.stage != Stage::Range {
-                    flow.choose(next_seed(flow.zone.seed));
+                if flow.stage == Stage::Range {
+                    if let Some(d) = flow.kept.take()
+                        && flow.ledger.allow(opts.deck) != opts.deck
+                    {
+                        opts.deck = d;
+                    }
+                } else {
+                    flow.settle(flow.stage == Stage::Over);
+                    flow.another();
                 }
                 flow.sheet = Sheet::None;
                 (flow.white, flow.hold, flow.glide) = (1.0, 4, false);
@@ -415,12 +507,47 @@ pub fn run(
                     Some(Act::Card(w)) if flow.sheet == Sheet::Wonders => *w,
                     _ => flow.card,
                 };
-                opts.deck.put(k, w);
-                flow.dirty = true;
+                if flow.open_to(w) {
+                    opts.deck.put(k, w);
+                    flow.dirty = true;
+                }
             }
             Act::Reroll => {
-                flow.choose(next_seed(flow.zone.seed));
+                flow.another();
                 flow.dirty = true;
+            }
+            Act::Level(n) => {
+                if flow.ledger.rank != n {
+                    flow.ledger.rank = n;
+                    flow.keep();
+                    flow.choose(flow.zone.seed);
+                }
+                flow.dirty = true;
+            }
+            Act::Buy(w) => {
+                if flow.ledger.buy(w) {
+                    view.pending.push(Ev::Sound(Snd::Bell, at, 0.6));
+                    flow.keep();
+                }
+                flow.dirty = true;
+            }
+            Act::Fit(m) => {
+                if flow.ledger.take(m) {
+                    flow.keep();
+                }
+                flow.dirty = true;
+            }
+            Act::Deeper => {
+                let left = view.sim.shift.as_ref().map_or(0, |s| s.spares);
+                (flow.deep, flow.spares) = (flow.deep + 1, (left + 1).min(SPARES));
+                // il montacarichi non torna su: si passa dal deposito solo il tempo di cadere
+                home(&mut view, &mut look);
+                view.sim.players[0].pos = depot::HATCH;
+                view.sim.players[0].prev = depot::HATCH;
+                flow.another();
+                flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
+                (flow.sheet, flow.range, flow.white, flow.hold, flow.glide) = (Sheet::None, false, 1.0, 4, false);
+                flow.go(Stage::Drop);
             }
         }
         look.hush = true;
@@ -428,7 +555,8 @@ pub fn run(
 
     // --------------------------------------------------------------- le fasi
     if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) {
-        view.sim.players[0].halo.deck = opts.deck;
+        let p = &mut view.sim.players[0];
+        (p.halo.deck, p.kit.mods) = (opts.deck, flow.ledger.mods);
     }
     if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyB) {
         // al campo prova il banco si apre dovunque: è lì che si provano tutti
@@ -460,6 +588,7 @@ pub fn run(
                 }
                 Some(Stop::Range) => {
                     flow.range = true;
+                    flow.kept = Some(opts.deck);
                     (flow.job, flow.baked) = (Some(Job::start(Order::Range)), None);
                     flow.white = 1.0;
                     flow.go(Stage::Drop);
@@ -484,7 +613,7 @@ pub fn run(
             News::Ready(b) => (flow.baked, flow.job) = (Some(b), None),
             News::Broken => {
                 // non dovrebbe succedere: si prova con un'altra zona invece di lasciare chi gioca a cadere per sempre
-                flow.choose(next_seed(flow.zone.seed));
+                flow.another();
                 if flow.stage == Stage::Drop {
                     flow.range = false;
                     flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
@@ -496,6 +625,13 @@ pub fn run(
         flow.white += dt / 0.22;
         if flow.white >= 1.0 {
             view.enter_baked(*flow.baked.take().unwrap());
+            let p = &mut view.sim.players[0];
+            let endless = p.kit.endless;
+            p.kit = Kit::with(flow.ledger.mods);
+            p.kit.endless = endless;
+            if let Some(s) = &mut view.sim.shift {
+                s.spares = flow.spares;
+            }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;
             (look.pitch, look.aim_t) = (if flow.range { 0.0 } else { -0.75 }, 0.0);
@@ -511,9 +647,29 @@ pub fn run(
         && let Some(s) = view.sim.shift.as_ref()
         && let Phase::Done(end) = s.phase
     {
+        let (won, pure) = (view.sim.won(), view.sim.cleansed());
+        // il nido dell'obiettivo è già pagato con l'obiettivo
+        let extra = pure - (won && s.quest.goal == Goal::Purge) as usize;
+        let killed = view.sim.kills + view.sim.squashed;
+        let macina = s.ground && view.sim.wheels.is_empty();
+        let bill = pay::bill(won, extra, macina, view.sim.junked, killed, s.zone.rank);
+        flow.ledger.held += bill.total;
+        flow.ledger.shifts += 1;
+        let good = won && end == End::Left;
+        if good {
+            flow.ledger.best = flow.ledger.best.max(flow.deep + 1);
+        }
+        let held = flow.ledger.held;
+        let paid = (!good).then(|| flow.settle(false));
+        flow.keep();
         flow.tally = Some(Tally {
             end,
-            pure: view.sim.cleansed(),
+            goal: s.quest.goal,
+            won,
+            bill,
+            held,
+            paid,
+            rank: s.zone.rank,
             nests: view.sim.nests.iter().filter(|n| !n.lone()).map(|n| (n.kind, n.pure.is_some())).collect(),
             flayed: view.sim.kills,
             fleas: view.sim.squashed,

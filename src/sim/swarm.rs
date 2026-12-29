@@ -421,7 +421,7 @@ impl Portal {
             out.ev.push(Ev::Burst(mid));
             out.ev.push(Ev::Sound(Snd::Boom, mid, 1.0));
             out.ev.push(Ev::Sound(Snd::Roar, mid, 0.8));
-            out.ev.push(Ev::Label("Portale aperto: spezza l'anello per chiuderlo".into()));
+            out.ev.push(Ev::Label("Portal open: break the ring to close it".into()));
             self.puff(2.2, out);
         }
     }
@@ -573,7 +573,7 @@ impl Portal {
         let mid = self.mid();
         out.ev.push(Ev::Sound(Snd::Groan, mid, 1.0));
         out.ev.push(Ev::Sound(Snd::Crack, mid, 1.0));
-        out.ev.push(Ev::Label("Anello spezzato: il vortice si mangia il portale".into()));
+        out.ev.push(Ev::Label("Ring broken: the vortex eats the portal".into()));
         if self.grow < 1.0 {
             // non era ancora aperto: i pezzi ricadono e basta
             self.t = IMPLODE + DT;
@@ -765,7 +765,7 @@ impl World {
                 let d = self.players[self.nearest(at)].pos - at;
                 let mark = Mark { id: self.ids, at, yaw: (-d.x).atan2(-d.z), cut: 0.0, glow: 0.0 };
                 self.rite = Some(Rite { mark, seats: [None; NEED], t: 0.0, broken: false });
-                out.ev.push(Ev::Label("Le pulci cercano il posto per il rito".into()));
+                out.ev.push(Ev::Label("The fleas are looking for a place for their rite".into()));
             }
             return;
         };
@@ -801,7 +801,7 @@ impl World {
             m.glow = m.glow.max(0.05);
             self.calm = REST * 0.5;
             if m.cut > 0.0 {
-                out.ev.push(Ev::Label("Sono rimaste in meno di sei: il pentacolo si spegne".into()));
+                out.ev.push(Ev::Label("Fewer than six left: the pentacle goes out".into()));
                 out.ev.push(Ev::Sound(Snd::Groan, m.at, 0.8));
             }
             for f in &mut self.fleas {
@@ -813,7 +813,7 @@ impl World {
             return;
         }
         if swaps > 0 {
-            out.ev.push(Ev::Label("Un'altra pulce prende il posto di quella caduta".into()));
+            out.ev.push(Ev::Label("Another flea takes the place of the fallen one".into()));
         }
         let mut held = 0;
         for (k, id) in rite.seats.iter().enumerate() {
@@ -834,7 +834,7 @@ impl World {
                 out.ev.push(Ev::Voxels { cells: vec![(tip, mat::HEART); 2], size: 0.03, dir: Vec3::Y, force: 1.5 });
             }
             if was == 0.0 {
-                out.ev.push(Ev::Label("Impalate: stanno aprendo un portale".into()));
+                out.ev.push(Ev::Label("Impaled: they are opening a portal".into()));
                 out.ev.push(Ev::Sound(Snd::Roar, m.at, 0.8));
             }
         } else {
@@ -848,7 +848,7 @@ impl World {
         if m.cut >= 1.0 {
             out.ev.push(Ev::Burst(m.at + Vec3::Y));
             out.ev.push(Ev::Sound(Snd::Boom, m.at, 0.7));
-            out.ev.push(Ev::Label("Il pentacolo è completo: qualcosa sta uscendo".into()));
+            out.ev.push(Ev::Label("The pentacle is complete: something is coming out".into()));
             let portal = Portal::new(Mark { glow: 1.0, ..*m }, &mut self.ids);
             self.portals.push(portal);
             for f in self.fleas.iter_mut().filter(|f| rite.seats.contains(&Some(f.id))) {

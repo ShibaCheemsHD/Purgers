@@ -440,10 +440,12 @@ pub fn made(arm: Arm, part: usize) -> Option<Mesh> {
     match (arm, part) {
         (Arm::Scraper, 0) => {
             scraper(&mut s);
+            return Some(s.done());
+        }
+        // la lama sta per conto suo: è lei che cresce
+        (Arm::Scraper, 1) => {
             let g = Grid::sculpt(vec3(-0.52, -0.06, -1.77), vec3(0.52, 0.06, -1.17), 0.0078, blade);
-            let mut m = super::lighten::lighten(super::mesh::forged(&g, &|p| blade(p).1)?, 0.0009);
-            m.merge(&s.done()).ok()?;
-            return Some(m);
+            return Some(super::lighten::lighten(super::mesh::forged(&g, &|p| blade(p).1)?, 0.0009));
         }
         (Arm::Scraper, _) => return None,
         (Arm::Punch, 0) => punch(&mut s),

@@ -287,8 +287,8 @@ impl Kit {
     /// Un tasto da premere: il nome su una targhetta chiara, o il disegno del mouse color `ink`.
     pub fn key(&self, p: &mut ChildSpawnerCommands, panels: &mut Assets<Panel>, name: &str, size: f32, ink: Color) -> Entity {
         let mouse = match name {
-            "CLIC SIN" => Some(Icon::MouseLeft),
-            "CLIC DES" => Some(Icon::MouseRight),
+            "LEFT CLICK" => Some(Icon::MouseLeft),
+            "RIGHT CLICK" => Some(Icon::MouseRight),
             _ => None,
         };
         if let Some(i) = mouse {

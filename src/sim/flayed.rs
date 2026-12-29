@@ -529,6 +529,8 @@ pub struct Flayed {
     pub order: Option<Order>,
     /// Passo in più quando carica in mezzo a una folla.
     pub haste: f32,
+    /// Quanto sporco ha sotto, 0..1: lo nutre, e finché ci sta sopra corre di più e si fa ferire di meno.
+    pub fed: f32,
     /// Come si muove la preda: chi arretra camminando non basta più a far mancare il colpo.
     pub prey: Vec3,
 }
@@ -613,6 +615,7 @@ impl Flayed {
             mind: Mind::default(),
             order: None,
             haste: 0.0,
+            fed: 0.0,
             prey: Vec3::ZERO,
         };
         for k in 0..6 {
@@ -763,6 +766,7 @@ impl Flayed {
             return;
         }
         self.mind.stung = true;
+        let shot = &super::nest::dulled(shot, self.fed);
         if self.still > 0.0 && shot.force > 0.5 {
             return self.smash(dir, rng, out);
         }
@@ -831,7 +835,7 @@ impl Flayed {
         }
         self.shed(dir, shot.force, shot.way, rng, out);
         if self.alive && shot.force > 3.0 && self.act != Act::Idle && matches!(self.act, Act::Leap { .. }) {
-            self.say(out, "Preso in volo: si capovolge");
+            self.say(out, "Caught in mid-air: it flips over");
             self.toss(dir * 3.0 + Vec3::Y * 1.5, rng, out);
         }
     }
@@ -852,7 +856,7 @@ impl Flayed {
         self.numb = (self.numb + 0.12 * f).min(0.5);
         self.poise += force;
         if self.poise > POISE && self.since_reel > REEL {
-            self.reel(0.16, "Troppi colpi insieme: si piega sulle zampe", out);
+            self.reel(0.16, "Too many hits at once: its legs buckle", out);
         }
     }
 
@@ -882,7 +886,7 @@ impl Flayed {
         if let Act::Leap { .. } = self.act {
             self.vel = flat(v) * 0.5;
         }
-        self.reel(0.24, "La lama lo sposta di peso: attacco perso", out);
+        self.reel(0.24, "The blade shoves it aside: attack broken", out);
     }
 
     /// Chi vola addosso a un compagno gli passa parte della spinta. `n` va da `a` a `b`.
@@ -999,11 +1003,11 @@ impl Flayed {
             // il corpo prende tutta la spinta che da vivo reggeva sulle zampe
             self.kb += flat(dir) * force.min(9.0) * 0.8;
             let how = match way {
-                Way::Pierce => "le zampe cedono tutte insieme",
-                Way::Cut => "la lama lo taglia in due",
-                Way::Burst => "lo scoppio lo apre",
+                Way::Pierce => "all its legs give way at once",
+                Way::Cut => "the blade cuts it in half",
+                Way::Burst => "the blast tears it open",
             };
-            self.say(out, &format!("Corpo consumato: {how}"));
+            self.say(out, &format!("Body spent: {how}"));
             self.die(way, rng, out);
             return;
         }
@@ -1011,12 +1015,12 @@ impl Flayed {
             out.ev.push(Ev::Severed(self.center()));
             if self.kind.gun.is_some() {
                 self.leak = true;
-                self.say(out, "Organo strappato: non spara più, e viene avanti");
+                self.say(out, "Organ torn off: it cannot shoot, so it charges");
                 if matches!(self.act, Act::Spit(_)) {
                     self.set(Act::Run);
                 }
             } else {
-                self.say(out, "Mandibola strappata: non morde più");
+                self.say(out, "Jaw torn off: no more biting");
             }
         }
         for (k, now) in broken {
@@ -1033,13 +1037,13 @@ impl Flayed {
         let same = (0..6).filter(|j| side(*j) == s && self.leg(*j) > 0.0).count();
         let blades = (0..2).filter(|k| self.leg(*k) > 0.0).count();
         let msg = match (is_blade(k), stump) {
-            _ if legs == 0 => "Senza più ossa: si trascina di pancia, a scatti di muscolo",
-            _ if same == 0 => "Un fianco senza zampe: striscia girando su sé stesso",
-            (true, true) => "Lama spezzata: ora infilza col moncone",
-            (true, false) if blades == 0 => "Tutte e due le lame perse: si butta a morsi",
-            (true, false) => "Lama persa: attacca con quella rimasta",
-            (false, true) => "Osso spezzato: crolla, si rialza sul moncone e zoppica",
-            (false, false) => "Zampa persa: crolla e riparte su quelle rimaste",
+            _ if legs == 0 => "No bones left: it drags itself on its belly",
+            _ if same == 0 => "No legs on one side: it crawls in circles",
+            (true, true) => "Blade snapped: now it stabs with the stump",
+            (true, false) if blades == 0 => "Both blades gone: it goes for the bite",
+            (true, false) => "Blade lost: it attacks with the other",
+            (false, true) => "Bone snapped: it falls, gets up on the stump and limps",
+            (false, false) => "Leg lost: it falls and carries on with the rest",
         };
         self.say(out, msg);
         // la corsa finisce per terra dal lato che non regge più
@@ -1061,11 +1065,11 @@ impl Flayed {
         }
         self.since_trip = 0.0;
         if rng.f() < 0.35 {
-            self.say(out, "Inciampa sul compagno e gli vola sopra");
+            self.say(out, "It trips over its mate and goes flying");
             let f = self.vel * 0.8;
             self.toss(f + Vec3::Y * 3.4, rng, out);
         } else {
-            self.say(out, "Inciampa sul compagno caduto");
+            self.say(out, "It trips over a fallen mate");
             self.tilt_v += vec2(rng.s() * 5.0, -7.0);
             self.set(Act::Fall(0.45 + 0.3 * rng.f()));
         }
@@ -1197,7 +1201,7 @@ impl Flayed {
         }
         if hot > 60 && !self.burning {
             self.burning = true;
-            self.say(out, "In fiamme: non si ferma, corre più forte");
+            self.say(out, "On fire: it does not stop, it runs faster");
             out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.7));
         }
         self.burning &= hot > 0;
@@ -1382,7 +1386,7 @@ impl Flayed {
     /// Una statua di sale colpita va in pezzi.
     fn smash(&mut self, dir: Vec3, rng: &mut Rng, out: &mut Out) {
         self.alive = false;
-        self.say(out, "Statua di sale: va in frantumi");
+        self.say(out, "Pillar of salt: it shatters");
         out.ev.push(Ev::Died(self.center(), false));
         let parts = self.bits.iter_mut().filter_map(|b| b.take()).map(|p| p.body).collect();
         super::miracle::shatter(parts, self.vel * 0.4 + self.kb + dir * 3.0, rng, out);
@@ -1426,7 +1430,7 @@ impl Flayed {
             self.let_go(walls);
         } else if wall && (self.legs() < CLIMB || self.kb.length() > 2.0 || self.numb > 0.72) {
             // colpito in parete non può barcollare: gli spuntoni si sfilano e viene giù
-            self.say(out, "Perde la presa e precipita");
+            self.say(out, "It loses its grip and falls");
             out.ev.push(Ev::Sound(Snd::Crack, self.center(), 0.8));
             let v = self.kb + self.grip.n * 2.2;
             self.let_go(walls);
@@ -1661,7 +1665,7 @@ impl Flayed {
             }
         }
 
-        pace *= 1.0 - self.numb;
+        pace *= (1.0 - self.numb) * (1.0 + super::nest::FED.0 * self.fed);
         if climbing {
             pace *= UPHILL;
         }
@@ -2027,7 +2031,7 @@ impl Flayed {
                 out.ev.push(Ev::Sound(Snd::Thud, self.pos, (hard / 6.0).min(1.0)));
                 match self.act {
                     Act::Toss(_) if wrap(self.roll).abs() > 1.4 => {
-                        self.say(out, "Atterra sulla schiena: annaspa e si rigira");
+                        self.say(out, "It lands on its back, flails and rolls over");
                         self.set(Act::Flipped);
                     }
                     Act::Toss(_) => self.set(Act::Fall(0.35 + 0.2 * rng.f())),

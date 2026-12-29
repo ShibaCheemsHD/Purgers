@@ -1,38 +1,62 @@
-//! La carica: lama a terra e si corre, finché c'è fiato. Chi sta davanti viene spinto via, lo sporco si arrotola,
-//! e lasciando il tasto il rotolo parte in avanti.
+//! Il destro del Raschiatoio. Tenuto, spala: la lama va a terra, si allarga per miracolo fino a otto metri e in poco più
+//! di un secondo pulisce un quadrato, buttando tutti in alto e in avanti. Un clic solo invece la porta sopra la testa e la
+//! schianta giù: spacca ciò che c'è davanti, e le gole per prime.
 //!
-//! Il rotolo è insieme il premio e l'arma: più se ne è raccolto, più è grosso, più rallenta chi spinge e più fa male.
+//! I due cominciano con lo stesso gesto, la lama che si alza: li distingue quanto si tiene il tasto.
 use super::arms::BLADE;
 use super::flayed::flat;
 use super::hoarder::SPOTS;
-use super::{DT, Ev, Input, Out, RUN, Shot, Snd, Target, World};
+use super::{DT, Ev, Input, Out, Shot, Snd, Target, World};
 use bevy::math::{Quat, Vec3, vec3};
 
-/// Dove striscia la lama davanti a chi spinge, e mezza larghezza della striscia che lascia pulita.
+/// Dove striscia la lama davanti a chi spala, e mezza larghezza di com'è fatta e di com'è cresciuta.
 pub const BLADE_AT: f32 = 1.45;
 pub const HALF: f32 = 0.72;
-/// Sporco che riempie il rotolo: circa otto metri di striscia dove è spesso.
-const FULL: f32 = 6.6;
+pub const WIDE: f32 = 4.0;
+/// Secondi in cui la lama cresce, quasi da fermi, e in tutto.
+pub const GROW: f32 = 0.22;
+pub const LONG: f32 = 1.12;
+/// Passo di chi spala: mentre cresce, e dopo.
+const PACE: (f32, f32) = (1.2, 9.2);
+/// Sporco che riempie il rotolo: circa due terzi del quadrato, dove è spesso.
+const FULL: f32 = 24.0;
 /// Sotto questa parte non c'è niente da lanciare.
 const LEAST: f32 = 0.06;
-/// Velocità di chi carica, a rotolo vuoto e pieno.
-const PACE: (f32, f32) = (RUN * 1.15, RUN * 0.80);
-/// Il fronte della carica: fin dove prende chi sta davanti, e quanto è largo da ogni lato.
-const FRONT: (f32, f32) = (2.1, 1.35);
-/// Quanto forte partono pulci e scorticati, e secondi prima che lo stesso riprenda un'altra botta.
-const FLING: (f32, f32) = (11.5, 9.0);
-const AGAIN: f32 = 0.55;
+/// Fin dove davanti alla lama prende chi c'è.
+const FRONT: f32 = 2.3;
+/// Come partono pulci e scorticati, avanti e in alto: ricadono oltre il pulito. E secondi prima che lo stesso riprenda
+/// un'altra botta.
+const FLING: (f32, f32) = (10.5, 8.2);
+const AGAIN: f32 = 1.1;
 /// Secondi staccati da terra oltre i quali la lama non raschia più: un sobbalzo su un corpo non conta.
 const LEAP: f32 = 0.30;
-/// Fiato che costa ogni corpo spostato: pulce, scorticato, Rigattiere.
-const WEIGHT: (f32, f32, f32) = (0.004, 0.018, 0.12);
-/// Rotolo lanciato: velocità, strada che fa da vuoto e da pieno.
+/// Rotolo lanciato: velocità, strada che fa da vuoto e da pieno, e mezza larghezza.
 const SPEED: f32 = 13.0;
-const ROAD: (f32, f32) = (6.0, 26.0);
+const ROAD: (f32, f32) = (6.0, 20.0);
+pub const BALE: f32 = 1.3;
 /// Quanto ingrossa il rotolo una pulce travolta in corsa.
 const MEAT: f32 = 0.04;
 
-/// La lama è a terra.
+/// Il colpo dall'alto: entro quanto va lasciato il tasto, quando arriva, quanto dura in tutto.
+pub const HOLD: f32 = 0.16;
+pub const HIT: f32 = 0.36;
+pub const DONE: f32 = 0.70;
+/// Dove cade davanti a chi lo dà, e quanto prende attorno.
+const FALL: f32 = 2.2;
+const ROUND: f32 = 2.3;
+/// Più del Punzone, su un punto solo; e quello che arriva a chi sta attorno.
+const SLAM: Shot = Shot {
+    way: super::Way::Burst,
+    radius: 0.42,
+    wide: 0.62,
+    power: 8.5,
+    force: 12.0,
+    pierce: 3.0,
+    crack: 1.3,
+    heat: 0.0,
+};
+
+/// La lama è a terra, e spala.
 #[derive(Clone, Default)]
 pub struct Push {
     /// Quanto è grosso il rotolo, 0..1.
@@ -47,10 +71,25 @@ pub struct Push {
     hit: Vec<(u32, f32)>,
 }
 impl Push {
-    /// Velocità a cui si spinge.
+    /// Velocità a cui si spala.
     pub fn pace(&self) -> f32 {
-        PACE.0 + (PACE.1 - PACE.0) * self.load
+        if self.t < GROW { PACE.0 } else { PACE.1 }
     }
+    /// Quanto è cresciuta la lama, 0..1.
+    pub fn grown(&self) -> f32 {
+        let u = (self.t / GROW).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    }
+    pub fn half(&self) -> f32 {
+        HALF + (WIDE - HALF) * self.grown()
+    }
+}
+
+/// La lama sopra la testa, che poi cade. Finché il tasto è giù può ancora diventare una spalata.
+#[derive(Clone, Default)]
+pub struct Slam {
+    pub t: f32,
+    free: bool,
 }
 
 /// Raggio di un rotolo.
@@ -80,16 +119,12 @@ impl World {
         let (pos, pace) = (p.pos, p.vel.dot(ahead).max(0.0));
         p.since_shot = 0.0;
         p.kit.plow();
-        let halt = !inp.heavy || p.kit.tap || p.kit.spent || p.air > LEAP;
-        if p.air > LEAP {
-            // un salto la interrompe soltanto: col tasto ancora giù riparte dove si atterra
-            p.kit.eager = LEAP;
-        }
-        let k = p.kit.push.as_mut().unwrap();
+        let Some(k) = &mut p.kit.push else { return };
         k.t += DT;
         k.since += DT;
         k.spin += pace * DT / girth(k.load);
-        // lasciato il tasto, finito il fiato, alzato da terra, o un colpo di lama: il rotolo parte
+        // partita va fino in fondo da sola; la troncano un colpo di lama, un salto, o l'indietro
+        let halt = k.t >= LONG || p.kit.tap || p.air > LEAP || inp.mv.y < -0.1 && k.t > GROW;
         if halt {
             let load = k.load;
             p.kit.push = None;
@@ -102,27 +137,29 @@ impl World {
             }
             return;
         }
+        let half = k.half();
         let across = ahead.cross(Vec3::Y);
         let blade = pos + ahead * BLADE_AT;
         let strip = |c: Vec3| {
             let d = flat(c - pos);
             let l = d.dot(ahead);
-            if l > 0.35 && l < BLADE_AT + 0.30 && d.dot(across).abs() < HALF { 2.0 } else { 0.0 }
+            if l > 0.35 && l < BLADE_AT + 0.30 && d.dot(across).abs() < half { 2.0 } else { 0.0 }
         };
-        let got = self.scour(blade.with_y(pos.y), 1.9, ahead, 0.0, strip, out);
+        let got = self.scour(blade.with_y(pos.y), half + 0.9, ahead, 0.0, strip, out);
         self.reward(got.shut);
         let k = self.players[i].kit.push.as_mut().unwrap();
         k.load = (k.load + got.much / FULL).min(1.0);
         k.beat -= DT;
         if got.much > 0.0 && k.beat <= 0.0 {
             k.beat = 0.09;
-            out.ev.push(Ev::Peel { at: self.soil.on(blade), dir: ahead, load: k.load });
+            out.ev.push(Ev::Peel { at: self.soil.on(blade), dir: ahead, load: k.load, half });
         }
-        self.shoulder(i, ahead, out);
+        self.shoulder(i, ahead, half, out);
     }
 
-    /// Chi carica si fa largo: pulci e scorticati volano via, al Rigattiere salta un pezzo di corazza.
-    fn shoulder(&mut self, i: usize, ahead: Vec3, out: &mut Out) {
+    /// La lama li raccoglie da sotto: pulci e scorticati volano in alto e in avanti, il Rigattiere arretra e perde un pezzo
+    /// di corazza. I miniboss non si spostano.
+    fn shoulder(&mut self, i: usize, ahead: Vec3, half: f32, out: &mut Out) {
         let pos = self.players[i].pos;
         let across = ahead.cross(Vec3::Y);
         let mut hit = std::mem::take(&mut self.players[i].kit.push.as_mut().unwrap().hit);
@@ -131,23 +168,21 @@ impl World {
         let near = |c: Vec3, r: f32| {
             let d = flat(c - pos);
             let l = d.dot(ahead);
-            l > -0.1 && l < FRONT.0 + r && d.dot(across).abs() < FRONT.1 + r && (c.y - pos.y).abs() < 2.2
+            l > -0.1 && l < FRONT + r && d.dot(across).abs() < half + 0.3 + r && (c.y - pos.y).abs() < 2.2
         };
-        // come uno spazzaneve: avanti, e fuori dalla strada
-        let away = |c: Vec3| {
-            let s = flat(c - pos).dot(across);
-            (ahead + across * (0.35 * s.signum() + 0.25 * s)).normalize_or(ahead)
-        };
+        // avanti, aprendosi appena: chi sta di lato finisce fuori dal quadrato
+        let away = |c: Vec3| (ahead + across * 0.10 * flat(c - pos).dot(across)).normalize_or(ahead);
         self.ascend(|c, r| near(c, r * 0.4), out);
-        let (mut toil, mut struck) = (0.0, None);
+        let mut struck = None;
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];
             let c = f.center();
             if f.alive && !f.held() && near(c, 0.15) && !hit.iter().any(|h| h.0 == f.id) {
                 hit.push((f.id, AGAIN));
-                f.toss(away(c) * FLING.0 + Vec3::Y * 3.4, &mut self.rng);
+                let q = 0.85 + 0.3 * self.rng.f();
+                f.toss(away(c) * FLING.0 * q + Vec3::Y * FLING.1 * q, &mut self.rng);
                 self.touch(self.fleas[k].id);
-                (toil, struck) = (toil + WEIGHT.0, Some(c));
+                struck = Some(c);
             }
         }
         for k in 0..self.pack.len() {
@@ -155,9 +190,10 @@ impl World {
             let c = f.center();
             if f.alive && near(c, 0.35) && !hit.iter().any(|h| h.0 == f.id) {
                 hit.push((f.id, AGAIN));
-                f.toss(away(c) * FLING.1 + Vec3::Y * 2.4, &mut self.rng, out);
+                let q = 0.8 + 0.25 * self.rng.f();
+                f.toss(away(c) * FLING.0 * q + Vec3::Y * FLING.1 * q, &mut self.rng, out);
                 self.touch(self.pack[k].id);
-                (toil, struck) = (toil + WEIGHT.1, Some(c));
+                struck = Some(c);
             }
         }
         for k in 0..self.hoard.len() {
@@ -167,8 +203,8 @@ impl World {
                 continue;
             }
             hit.push((id, 1.2));
-            (toil, struck) = (toil + WEIGHT.2, Some(c));
-            self.hoard[k].shove(ahead * 4.0);
+            struck = Some(c);
+            self.hoard[k].shove(ahead * 7.0);
             // la lama si infila sotto la corazza più vicina e la fa saltare
             let o = pos + Vec3::Y * 1.2;
             let far = |s: usize| Some((self.hoard[k].slab(s)?.body.pose.translation, s));
@@ -183,23 +219,123 @@ impl World {
             let b = &mut self.phys.bodies[c.rb];
             let at = b.center_of_mass();
             if near(at, 0.0) && b.linvel().dot(ahead) < 5.0 {
-                b.apply_impulse((away(at) + Vec3::Y * 0.4) * 3.0 * b.mass().min(60.0), true);
+                b.apply_impulse((away(at) + Vec3::Y * 0.8) * 4.0 * b.mass().min(60.0), true);
             }
         }
         if let Some(c) = struck {
             let at = (pos + ahead * 1.3).with_y(c.y);
             out.ev.push(Ev::Shove { at, dir: ahead });
         }
-        let k = &mut self.players[i].kit;
-        k.toil(toil);
-        let p = k.push.as_mut().unwrap();
+        let p = self.players[i].kit.push.as_mut().unwrap();
         p.hit = hit;
         if struck.is_some() {
             p.since = 0.0;
         }
     }
 
-    /// I rotoli lanciati: travolgono, raccolgono altro sporco per strada, si spaccano contro ciò che è duro.
+    /// La lama sopra la testa: tenuto il tasto diventa una spalata, lasciato cade.
+    pub(super) fn heft_blade(&mut self, i: usize, inp: &Input, out: &mut Out) {
+        let p = &mut self.players[i];
+        p.since_shot = 0.0;
+        let k = &mut p.kit;
+        let Some(s) = &mut k.slam else { return };
+        let was = s.t;
+        s.t += DT;
+        s.free |= !inp.heavy;
+        if !s.free && s.t >= HOLD {
+            (k.slam, k.tap, k.push) = (None, false, Some(Push::default()));
+            out.ev.push(Ev::Sound(Snd::Bell, p.pos + Vec3::Y, 0.5));
+            return;
+        }
+        // finito, o già caduto e chi gioca vuole altro
+        if s.t >= DONE || s.t > HIT + 0.12 && (k.tap || inp.heavy) {
+            k.slam = None;
+        } else if was < HIT && s.t >= HIT {
+            k.heave();
+            self.smash(i, out);
+        }
+    }
+
+    /// Il colpo arriva a terra: muoiono le pulci, si apre chi c'è sotto, cedono petali, portali e muri.
+    fn smash(&mut self, i: usize, out: &mut Out) {
+        let p = &self.players[i];
+        let ahead = Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z;
+        let (pos, teeth) = (p.pos, if p.kit.mods.has(super::pay::Mod::Teeth) { 1.5 } else { 1.0 });
+        let shot = Shot { power: SLAM.power * teeth, ..SLAM };
+        // contro qualcosa di alto e vicino si ferma lì
+        let o = pos + Vec3::Y * 1.5;
+        let (t, first, n, m) = self.raycast(o, (ahead * FALL - Vec3::Y * 0.7).normalize(), FALL + 0.8);
+        let at = self.soil.on(pos + ahead * FALL);
+        let at = if (at.y - pos.y).abs() < 1.6 { at } else { pos + ahead * FALL };
+        out.ev.push(Ev::Slam { at, dir: ahead });
+        if !matches!(first, Target::Nothing | Target::Ground | Target::Throat(..)) {
+            let d = (ahead * FALL - Vec3::Y * 0.7).normalize();
+            self.land(first, o + d * t, (ahead * 0.6 - Vec3::Y).normalize(), n, m, &shot, out);
+        }
+        self.ascend(|c, r| flat(c - at).length() < ROUND + r * 0.4 && (c.y - at.y).abs() < 2.2, out);
+        self.prick(|c| (flat(c - at).length() < ROUND && c.y < at.y + 3.2).then_some((1.0, ahead)), out);
+        let away = |c: Vec3| (flat(c - at).normalize_or(ahead) + ahead * 0.7).normalize_or(ahead);
+        for k in 0..self.fleas.len() {
+            let f = &mut self.fleas[k];
+            let c = f.center();
+            if f.alive && flat(c - at).length() < ROUND && (c.y - at.y).abs() < 2.4 {
+                f.die(away(c), 3.4, &mut self.rng, out);
+                self.touch(self.fleas[k].id);
+            }
+        }
+        let hit = matches!(first, Target::Flayed(..)).then_some(first);
+        for k in 0..self.pack.len() {
+            let f = &mut self.pack[k];
+            let c = f.center();
+            let far = flat(c - at).length();
+            if !f.alive || far > ROUND + 0.3 || (c.y - at.y).abs() > 2.4 {
+                continue;
+            }
+            if !matches!(hit, Some(Target::Flayed(j, _)) if j == k) {
+                let o = c + Vec3::Y * 1.6;
+                // sotto la lama in pieno, più in là solo la botta
+                let shot = Shot { power: shot.power * (1.0 - 0.5 * far / ROUND), ..shot };
+                if let Some((t, b, ..)) = f.raycast(o, Vec3::NEG_Y, 3.0) {
+                    f.damage(b, o - Vec3::Y * t, Vec3::NEG_Y, &shot, &mut self.rng, out);
+                }
+            }
+            f.toss(away(c) * 4.5 + Vec3::Y * 3.6, &mut self.rng, out);
+            self.touch(self.pack[k].id);
+        }
+        for k in 0..self.hoard.len() {
+            let c = self.hoard[k].center();
+            if flat(c - at).length() < ROUND + 0.8 {
+                self.hoard[k].shove(ahead * 2.5);
+            }
+        }
+        // due petali per colpo: una gola cade in due o tre
+        self.maul_throats(at + Vec3::Y * 0.6, ROUND * 0.6, &shot, 2, out);
+        self.blast_portals(at + Vec3::Y * 0.8, ROUND + 0.4, &shot, out);
+        // il cono di una gola tiene: è dai petali che si chiude
+        let cones: Vec<u32> = self.nests.iter().flat_map(|n| &n.throats).filter(|g| g.alive).map(|g| g.prop).collect();
+        for w in self.props.touched(at, ROUND * 0.5) {
+            if first == Target::Prop(w) || cones.contains(&self.props[w].body.id) {
+                continue;
+            }
+            let b = &self.props[w].body;
+            let far = b.grid.origin + b.grid.dims.as_vec3() * b.grid.size;
+            let near = b.pose.transform_point(b.pose.inverse_transform_point(at + Vec3::Y * 0.4).clamp(b.grid.origin, far));
+            if near.distance(at) < ROUND * 0.6 {
+                self.hit_prop(w, near, (ahead * 0.5 - Vec3::Y).normalize(), &shot, out);
+            }
+        }
+        for c in &self.chunks {
+            let b = &mut self.phys.bodies[c.rb];
+            let q = b.center_of_mass();
+            if q.distance(at) < ROUND {
+                b.apply_impulse((away(q) + Vec3::Y * 0.8) * 4.0 * b.mass().min(60.0), true);
+            }
+        }
+        let got = self.scour(at, ROUND, ahead, 5.0, |c| if flat(c - at).length() < ROUND { 2.0 } else { 0.0 }, out);
+        self.reward(got.shut);
+    }
+
+    /// I rotoli lanciati: travolgono chi trovano e si spaccano contro ciò che è duro.
     pub(super) fn run_rolls(&mut self, out: &mut Out) {
         let mut rolls = std::mem::take(&mut self.rolls);
         rolls.retain_mut(|r| self.roll(r, out));
@@ -229,20 +365,12 @@ impl World {
         r.at = next;
         r.road -= step;
         r.spin += step / g;
-        // sullo sporco cresce ancora, come una palla di neve
+        // non pulisce altro: il pulito resta un quadrato, non una striscia
         let (at, dir) = (r.at, r.dir);
         let across = dir.cross(Vec3::Y);
-        let half = HALF * (0.55 + 0.45 * r.load);
-        let strip = |c: Vec3| {
-            let d = flat(c - at);
-            if d.dot(across).abs() < half && d.dot(dir).abs() < 0.35 { 2.0 } else { 0.0 }
-        };
-        let got = self.scour(at, 0.9, dir, 0.0, strip, out);
-        self.reward(got.shut);
-        r.load = (r.load + got.much / FULL * 0.6).min(1.0);
         let hits = |c: Vec3, w: f32| {
             let d = flat(c - at);
-            d.dot(across).abs() < HALF + w && d.dot(dir).abs() < g + w + 0.1 && (c.y - at.y).abs() < 1.7
+            d.dot(across).abs() < BALE + w && d.dot(dir).abs() < g + w + 0.1 && (c.y - at.y).abs() < 1.7
         };
         self.prick(|c| hits(c, 0.35).then_some((1.0, dir)), out);
         for k in 0..self.fleas.len() {

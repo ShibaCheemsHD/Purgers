@@ -567,7 +567,7 @@ impl Throat {
             return;
         }
         if self.lost() >= self.needed() {
-            self.fail("Gola senza petali: si inghiotte da sola", out);
+            self.fail("No petals left: the throat swallows itself", out);
         } else {
             out.ev.push(Ev::Sound(Snd::Groan, at, 0.6));
         }
@@ -585,10 +585,10 @@ impl Throat {
         out.ev.push(Ev::Sound(Snd::Splat, c, 1.0));
         out.ev.push(Ev::Sound(Snd::Groan, c, 1.0));
         if self.choked > 1 {
-            self.fail("Soffocata: la gola cede", out);
+            self.fail("Choked: the throat gives in", out);
         } else {
             self.phase = Phase::Choke(CHOKE);
-            out.ev.push(Ev::Label("Ucciso mentre saliva: un'altra volta e la gola soffoca".into()));
+            out.ev.push(Ev::Label("Killed on its way up: once more and the throat chokes".into()));
         }
     }
     fn fail(&mut self, why: &str, out: &mut Out) {
@@ -699,7 +699,7 @@ impl World {
                 g.pluck(k, Vec3::ZERO, out);
             }
             if gutted && !matches!(g.phase, Phase::Dying(_)) {
-                g.fail("Cono sfondato: la gola crolla", out);
+                g.fail("Cone smashed: the throat collapses", out);
             }
         }
         let hears = dist < if g.awake { FORGET } else { HEAR };

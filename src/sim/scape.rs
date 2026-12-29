@@ -22,7 +22,7 @@ pub enum Biome {
 impl Biome {
     pub const ALL: [Biome; 3] = [Biome::Fields, Biome::Wood, Biome::Town];
     pub fn name(self) -> &'static str {
-        ["Campagna", "Foresta", "Borgo"][self as usize]
+        ["Fields", "Forest", "Village"][self as usize]
     }
     /// Come ondula la terra aperta.
     pub fn lay(self) -> Lay {

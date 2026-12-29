@@ -70,28 +70,28 @@ impl Place {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Mill => "Il mulino: dal ballatoio si vede tutta la piana",
-            Silos => "I silos",
-            Harvester => "Mietitrebbia abbandonata",
-            Graves => "Il cimitero: la cappella è sbarrata",
-            Market => "Il mercato coperto: c'è ancora la riserva",
-            Aqueduct => "Il vecchio acquedotto",
-            Sawmill => "La segheria",
-            Henge => "Il cerchio di pietre: l'ara è spenta",
-            Hollow => "L'albero cavo: dentro cola ancora la linfa",
+            Mill => "The windmill: you can see the whole plain from the gallery",
+            Silos => "The silos",
+            Harvester => "Abandoned harvester",
+            Graves => "The graveyard: the chapel is barred",
+            Market => "The market hall: the stockroom is still full",
+            Aqueduct => "The old aqueduct",
+            Sawmill => "The sawmill",
+            Henge => "The stone circle: the altar is cold",
+            Hollow => "The hollow tree: sap still runs inside",
         }
     }
     pub fn short(self) -> &'static str {
         match self {
-            Mill => "Mulino",
+            Mill => "Windmill",
             Silos => "Silos",
-            Harvester => "Mietitrebbia",
-            Graves => "Cimitero",
-            Market => "Mercato",
-            Aqueduct => "Acquedotto",
-            Sawmill => "Segheria",
-            Henge => "Pietre",
-            Hollow => "Albero cavo",
+            Harvester => "Harvester",
+            Graves => "Graveyard",
+            Market => "Market",
+            Aqueduct => "Aqueduct",
+            Sawmill => "Sawmill",
+            Henge => "Stones",
+            Hollow => "Hollow tree",
         }
     }
     /// Di che cosa è fatta la terra sotto, se non è quella del bioma, e per che raggio.

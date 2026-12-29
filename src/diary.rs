@@ -25,7 +25,7 @@ pub fn start() {
 }
 
 fn complain(path: &PathBuf, what: &str) {
-    os::message(&format!("Purgers si è fermato per un errore.\n\n{what}\n\nI dettagli sono in:\n{}", path.display()));
+    os::message(&format!("Purgers stopped because of an error.\n\n{what}\n\nDetails are in:\n{}", path.display()));
 }
 
 #[cfg(windows)]

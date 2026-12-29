@@ -77,19 +77,19 @@ impl Day {
     /// Come si dice a chi gioca.
     pub fn name(&self) -> String {
         let hour = match self.hour {
-            Dawn => "alba",
-            Morning => "mattina",
-            Noon => "pomeriggio",
-            Sunset => "tramonto",
-            Night => "notte",
+            Dawn => "dawn",
+            Morning => "morning",
+            Noon => "afternoon",
+            Sunset => "sunset",
+            Night => "night",
         };
         let weather = match self.weather {
-            Clear => "cielo sereno",
-            Cloudy => "nuvole",
-            Haze => "foschia",
-            Storm => "temporale",
+            Clear => "clear sky",
+            Cloudy => "clouds",
+            Haze => "haze",
+            Storm => "storm",
         };
-        format!("{hour} con {weather}")
+        format!("{hour}, {weather}")
     }
     fn turn(&self, s: u32) -> f32 {
         hash3(IVec3::new(self.seed as i32, 9, 2), s) * TAU
@@ -630,7 +630,7 @@ struct Brush {
 }
 fn brush(mut cmd: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
     let layout = BindGroupLayoutDescriptor::new(
-        "nuvole",
+        "clouds",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
@@ -641,7 +641,7 @@ fn brush(mut cmd: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>)
         ),
     );
     let pipe = cache.queue_compute_pipeline(ComputePipelineDescriptor {
-        label: Some("nuvole".into()),
+        label: Some("clouds".into()),
         layout: vec![layout.clone()],
         shader: assets.load("embedded://purgers/view/clouds.wesl"),
         entry_point: Some(Cow::from("paint")),

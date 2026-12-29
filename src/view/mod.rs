@@ -432,7 +432,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 skin::follow,
                 (rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, angel::fit, tools::trail, fly::wake).chain(),
+                (angel::animate, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
@@ -444,7 +444,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 32";
+pub const NAMED: &str = "Purgers - prova 35";
 
 #[derive(Component)]
 pub struct Cam;

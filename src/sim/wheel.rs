@@ -394,9 +394,9 @@ impl Wheel {
             self.set(Act::Snap);
         }
         out.ev.push(Ev::Label(match left {
-            0 => "L'ultimo nodo: sta per aprirsi".into(),
-            1 => "Un nodo solo tiene ancora la ruota".into(),
-            _ => format!("Nodo strappato: ne restano {left}"),
+            0 => "The last knot: it is about to open".into(),
+            1 => "One knot still holds the wheel".into(),
+            _ => format!("Knot torn: {left} left"),
         }));
     }
     /// Il budello teso si spezza: non arriva più niente a nessuno dei due, e muore lì.
@@ -708,7 +708,7 @@ impl World {
                     out.ev.push(Ev::Thud(w.pos, 2.0));
                     out.ev.push(Ev::Sound(Snd::Thud, w.pos, 2.4));
                     out.ev.push(Ev::Sound(Snd::Crumble, w.pos, 1.4));
-                    out.ev.push(Ev::Label("Lo stomaco è fuori: un miracolo lo uccide".into()));
+                    out.ev.push(Ev::Label("Its stomach is out: a miracle kills it".into()));
                 }
             }
             Act::Daze => {
@@ -761,7 +761,7 @@ impl World {
                     w.set(Act::Coil);
                     w.lap = 0.0;
                     out.ev.push(Ev::Sound(Snd::Groan, w.gut, 1.6));
-                    out.ev.push(Ev::Label("Si sta ricollegando: recidi il budello".into()));
+                    out.ev.push(Ev::Label("It is reconnecting: cut the gut".into()));
                 } else if w.act == Act::Coil {
                     w.lap += w.speed * DT;
                     if w.lap > TAU * RING - 0.4 {
@@ -803,7 +803,7 @@ impl World {
                     (w.sinew, w.speed, w.lean, w.full) = (1.0, 0.0, 0.0, true);
                     w.cord.clear();
                     w.set(Act::Roll);
-                    out.ev.push(Ev::Label("La Macina si è richiusa".into()));
+                    out.ev.push(Ev::Label("The Grinder has closed up again".into()));
                 }
             }
             Act::Dying => return self.wither(w, out),

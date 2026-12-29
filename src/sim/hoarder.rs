@@ -471,6 +471,8 @@ pub struct Hoarder {
     /// Verso di ventre e coda: seguono il petto in ritardo.
     trail: [f32; 2],
     pub vel: Vec3,
+    /// Quanto sporco ha sotto, 0..1: vedi `nest::FED`.
+    pub fed: f32,
     kb: Vec3,
     y: f32,
     y_v: f32,
@@ -531,6 +533,7 @@ impl Hoarder {
             yaw,
             trail: [yaw; 2],
             vel: Vec3::ZERO,
+            fed: 0.0,
             kb: Vec3::ZERO,
             y: TALL,
             y_v: 0.0,
@@ -649,6 +652,7 @@ impl Hoarder {
         if !self.alive {
             return;
         }
+        let shot = &super::nest::dulled(shot, self.fed);
         let f = shot.force.powf(0.6);
         // più è carico meno si muove; di posto non si sposta mai: la botta la assorbe la carne
         let light = 1.0 - 0.6 * self.load() as f32 / SPOTS as f32;
@@ -783,7 +787,7 @@ impl Hoarder {
             self.told = false;
             self.loot = None;
             self.chase = 0.0;
-            self.say(out, "Spogliato: scappa a cercare altra roba");
+            self.say(out, "Stripped: it runs off to find more junk");
             out.ev.push(Ev::Sound(Snd::Groan, self.pos, 0.9));
             if self.mode == Mode::Fight {
                 self.set(Act::Slump(0.65));
@@ -879,13 +883,13 @@ impl Hoarder {
         }
         if let Some(b) = &self.bits[1] {
             if b.body.grid.count_of(|m, _| m == mat::HEART) + KNOT < self.heart0 {
-                self.say(out, "Ghiandola spaccata: la colla non tiene più niente");
+                self.say(out, "Gland burst: the glue holds nothing now");
                 self.die(true, rng, out);
                 return;
             }
         }
         if self.pool <= 0.0 {
-            self.say(out, "Rigattiere abbattuto: resta un mucchio di roba");
+            self.say(out, "Hoarder down: only a pile of junk left");
             self.die(false, rng, out);
             return;
         }
@@ -895,9 +899,9 @@ impl Hoarder {
             self.say(
                 out,
                 if self.arms() == 1 {
-                    "Braccio strappato: raccoglie con quello che resta"
+                    "Arm torn off: it gathers with the one it has left"
                 } else {
-                    "Senza braccia non raccoglie più niente: striscia verso di te"
+                    "No arms, nothing to gather with: it crawls at you"
                 },
             );
             self.pool -= 0.10;
@@ -1008,7 +1012,7 @@ impl Hoarder {
         }
         if embers > 80 && !self.burning && self.alive {
             self.burning = true;
-            self.say(out, "Rigattiere in fiamme: la colla si scioglie");
+            self.say(out, "Hoarder on fire: the glue is melting");
             out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.7));
         }
         self.burning &= embers > 0;
@@ -1134,7 +1138,7 @@ impl Hoarder {
             self.loot = None;
             if arms > 0 {
                 if angry {
-                    self.say(out, "Rigattiere corazzato: adesso viene avanti");
+                    self.say(out, "Armoured Hoarder: here it comes");
                     out.ev.push(Ev::Sound(Snd::Roar, self.pos, 0.9));
                 }
             }
@@ -1143,7 +1147,7 @@ impl Hoarder {
         let hunt = !self.seeking || self.loot.is_none();
         if angry && self.seeking && self.loot.is_none() && !self.told && self.chase > 0.0 && self.act == Act::Walk {
             self.told = true;
-            self.say(out, "Niente da raccogliere: il Rigattiere viene avanti così com'è");
+            self.say(out, "Nothing to gather: the Hoarder comes as it is");
         }
         let fwd = self.forward();
         let mut pace = 3.6 - 2.0 * full.powf(0.8);
@@ -1156,7 +1160,7 @@ impl Hoarder {
         if !angry {
             pace *= if self.loot.is_some() { 0.75 } else { 0.5 };
         }
-        pace *= [0.34, 0.72, 1.0][arms];
+        pace *= [0.34, 0.72, 1.0][arms] * (1.0 + super::nest::FED.0 * self.fed);
         let mut turn = 3.0 - 1.5 * full;
         let goal = match self.loot {
             Some((_, at)) => flat(at - self.pos),

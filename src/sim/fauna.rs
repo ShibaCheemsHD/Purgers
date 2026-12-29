@@ -120,9 +120,9 @@ impl Breed {
     /// Che cosa si legge quando se ne ha una davanti.
     pub fn stroke(self) -> &'static str {
         match self {
-            Breed::Sheep => "Accarezza la pecora",
-            Breed::Goat => "Accarezza la capra",
-            Breed::Deer => "Accarezza il cervo",
+            Breed::Sheep => "Pet the sheep",
+            Breed::Goat => "Pet the goat",
+            Breed::Deer => "Pet the deer",
         }
     }
     /// A che distanza si mette da chi la accarezza, perché la testa gli arrivi sotto la mano.

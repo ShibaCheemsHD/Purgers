@@ -52,30 +52,30 @@ impl Spot {
     /// Come lo si annuncia la prima volta che ci si arriva.
     pub fn name(self) -> &'static str {
         match self {
-            Spot::Yard(_) => "Cantiere abbandonato",
-            Spot::Cistern => "Cisterna",
-            Spot::Pod => "Capsula caduta: c'è ancora il carico",
-            Spot::Shrine => "Sacello: la fonte cura chi le sta accanto",
-            Spot::Culvert => "Condotte",
-            Spot::Mast => "Torre faro",
-            Spot::Carcass => "Carogna: le pulci banchettano",
-            Spot::Gorge => "Una gola cresciuta da sola",
-            Spot::Crags => "Cerchio di roccia",
+            Spot::Yard(_) => "Abandoned building site",
+            Spot::Cistern => "Cistern",
+            Spot::Pod => "Crashed pod: the cargo is still there",
+            Spot::Shrine => "Shrine: the spring heals whoever stands by it",
+            Spot::Culvert => "Pipelines",
+            Spot::Mast => "Beacon tower",
+            Spot::Carcass => "Carcass: the fleas are feasting",
+            Spot::Gorge => "A throat grown on its own",
+            Spot::Crags => "Rock circle",
             Spot::Only(p) => p.name(),
         }
     }
     /// Il nome sulla mappa e sulla bussola.
     pub fn short(self) -> &'static str {
         match self {
-            Spot::Yard(_) => "Cantiere",
-            Spot::Cistern => "Cisterna",
-            Spot::Pod => "Capsula",
-            Spot::Shrine => "Sacello",
-            Spot::Culvert => "Condotte",
-            Spot::Mast => "Torre faro",
-            Spot::Carcass => "Carogna",
-            Spot::Gorge => "Gola isolata",
-            Spot::Crags => "Rocce",
+            Spot::Yard(_) => "Building site",
+            Spot::Cistern => "Cistern",
+            Spot::Pod => "Crashed pod",
+            Spot::Shrine => "Shrine",
+            Spot::Culvert => "Pipelines",
+            Spot::Mast => "Beacon tower",
+            Spot::Carcass => "Carcass",
+            Spot::Gorge => "Lone throat",
+            Spot::Crags => "Rocks",
             Spot::Only(p) => p.short(),
         }
     }

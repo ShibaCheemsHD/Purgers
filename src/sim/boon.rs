@@ -59,12 +59,12 @@ impl Boon {
     /// Cosa dice lo schermo a chi ci sta davanti: il gesto, e che cosa succede.
     pub fn say(&self) -> (&'static str, &'static str) {
         match (self.place, self.state) {
-            (Place::Mill, _) => ("Guarda dal cannocchiale", "Segna sulla mappa le casse e i branchi qui attorno"),
-            (Place::Market, _) => ("Apri la riserva del mercato", "Scorte piene, e altrettante in più"),
-            (Place::Hollow, _) => ("Bevi la linfa", "Chiude le ferite e ti copre di corteccia"),
-            (Place::Graves, State::Ripe(w)) => (w.card().name, "Un miracolo in più: si lancia una volta, senza Grazia"),
-            (Place::Graves, _) => ("Forza la cappella", "Li sveglierai tutti. Si apre quando li hai abbattuti"),
-            _ => ("Sveglia le pietre", "Nel cerchio i miracoli tornano in fretta, ma l'orda ti sente"),
+            (Place::Mill, _) => ("Look through the spyglass", "Marks nearby crates and packs on the map"),
+            (Place::Market, _) => ("Open the market stockroom", "Full ammo, and as much again on top"),
+            (Place::Hollow, _) => ("Drink the sap", "Closes your wounds and covers you in bark"),
+            (Place::Graves, State::Ripe(w)) => (w.card().name, "One extra miracle: cast it once, no Grace needed"),
+            (Place::Graves, _) => ("Force the chapel", "You will wake them all. It opens once they are down"),
+            _ => ("Wake the stones", "Miracles recharge fast inside the ring, but the horde can hear it"),
         }
     }
     pub fn usable(&self) -> bool {
@@ -216,7 +216,7 @@ impl World {
         all
     }
     /// Toglie la struttura `id`, se c'è ancora, e mette `with` al suo posto.
-    fn trade(&mut self, id: Option<u32>, at: Vec3, yaw: f32, with: Option<&Grid>) -> Option<u32> {
+    pub(super) fn trade(&mut self, id: Option<u32>, at: Vec3, yaw: f32, with: Option<&Grid>) -> Option<u32> {
         if let Some(w) = self.props.iter().position(|w| Some(w.body.id) == id)
             && let Some(c) = self.props.remove(w).collider
         {
@@ -238,7 +238,7 @@ impl World {
                 let near = |p: Vec2| p.distance(vec2(mid.x, mid.z)) < SCOUT;
                 let boxes = self.boxes.iter().filter(|b| !b.open && near(vec2(b.at.x, b.at.z))).count();
                 let packs = s.bands.iter().filter(|b| near(b.at)).count();
-                say(format!("Sulla mappa: {boxes} casse e {packs} branchi in marcia"));
+                say(format!("On the map: {boxes} crates and {packs} packs on the move"));
                 out.ev.push(Ev::Sound(Snd::Metal, at, 0.6));
             }
             (Place::Market, _) => {
@@ -248,7 +248,7 @@ impl World {
                 }
                 (kit.spare_tank, kit.spare_drum) = (2 * SPARE_TANK, 2 * SPARE_DRUM);
                 b.state = State::Spent;
-                say("Scorte raddoppiate".into());
+                say("Ammo doubled".into());
                 b.prop = self.trade(b.prop, at, yaw, Some(hoard(true)));
                 out.ev.push(Ev::Supplied(at));
                 out.ev.push(Ev::Sound(Snd::Metal, at, 1.0));
@@ -257,7 +257,7 @@ impl World {
                 let p = &mut self.players[i];
                 (p.hp, p.bark) = (100.0, BARK);
                 b.state = State::Spent;
-                say("Ferite chiuse. La corteccia regge finché non la strappano".into());
+                say("Wounds closed. The bark holds until they tear it off".into());
                 b.prop = self.trade(b.prop, at, yaw, Some(sap(true)));
                 out.ev.push(Ev::Supplied(at));
                 out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
@@ -266,7 +266,7 @@ impl World {
                 let h = &mut self.players[i].halo;
                 (h.guest, h.loan) = (w, true);
                 b.state = State::Spent;
-                say(format!("In prestito: {}. Lo lanci una volta sola", w.card().name));
+                say(format!("On loan: {}. You can cast it once", w.card().name));
                 b.prop = self.trade(b.prop, at, yaw, None);
                 out.ev.push(Ev::Supplied(at));
                 out.ev.push(Ev::Sound(Snd::Bell, at, 0.6));
@@ -276,13 +276,13 @@ impl World {
                 let q = Quat::from_rotation_y(yaw);
                 let yard = Place::Graves.yard();
                 self.gather_at(mid + q * vec3(yard.x, 0.0, yard.y), RISEN.0, RISEN.1, Mind::awake());
-                say("Le tombe si aprono: abbattili tutti".into());
+                say("The graves are opening: put them all down".into());
                 out.ev.push(Ev::Thud(at, 8.0));
                 out.ev.push(Ev::Sound(Snd::Roar, mid, 1.0));
             }
             _ => {
                 b.state = State::Busy(0.0);
-                say("Le pietre cantano: resta nel cerchio".into());
+                say("The stones are singing: stay in the ring".into());
                 out.ev.push(Ev::Thud(at, 6.0));
                 out.ev.push(Ev::Sound(Snd::Roar, at, 0.6));
             }
@@ -340,7 +340,7 @@ impl World {
                 }
                 let relic = self.trade(door, table, yaw, Some(relic()));
                 s.boons[k].prop = relic;
-                out.ev.push(Ev::Label("La cappella è aperta".into()));
+                out.ev.push(Ev::Label("The chapel is open".into()));
                 out.ev.push(Ev::Thud(at, 9.0));
                 out.ev.push(Ev::Sound(Snd::Metal, at, 1.0));
                 continue;
@@ -356,7 +356,7 @@ impl World {
             h.wait.iter_mut().for_each(|w| *w = (*w - (QUICK - 1.0) * DT).max(0.0));
             if *t > HUM {
                 b.state = State::Spent;
-                out.ev.push(Ev::Label("Le pietre tacciono".into()));
+                out.ev.push(Ev::Label("The stones fall silent".into()));
                 out.ev.push(Ev::Sound(Snd::Steam, at, 0.6));
                 continue;
             }

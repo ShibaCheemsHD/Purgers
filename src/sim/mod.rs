@@ -51,6 +51,8 @@ pub mod path;
 pub mod plan;
 pub mod plow;
 pub mod prop;
+pub mod quest;
+pub mod pay;
 pub mod erode;
 pub mod foot;
 pub mod scape;
@@ -306,6 +308,12 @@ pub enum Ev {
         at: Vec3,
         dir: Vec3,
         load: f32,
+        half: f32,
+    },
+    /// La lama si schianta a terra dall'alto.
+    Slam {
+        at: Vec3,
+        dir: Vec3,
     },
     /// Il rotolo parte.
     Hurl {
@@ -1552,6 +1560,7 @@ impl World {
     fn move_player(&mut self, i: usize, inp: &Input, out: &mut Out) {
         // chi spinge ha la lama davanti: lo sporco non lo rallenta, il rotolo sì
         let push = self.players[i].kit.push.as_ref().map(|k| k.pace());
+        let slam = self.players[i].kit.slam.is_some();
         let mud = if push.is_some() { 1.0 } else { 1.0 - 0.30 * self.dirt(self.players[i].pos) };
         let p = &mut self.players[i];
         p.prev = p.pos;
@@ -1600,7 +1609,8 @@ impl World {
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
         let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
-        let want = dir * speed;
+        // con la lama sopra la testa si va piano
+        let want = dir * speed * if slam { 0.45 } else { 1.0 };
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
         let had = vec3(p.vel.x, 0.0, p.vel.z);
         let grip = match () {
@@ -1975,7 +1985,7 @@ impl World {
         }
         if inp.arm == Arm::Punch {
             let (end, hit) = self.through(target, at, dir, shot, 14, out);
-            self.bore(muzzle, end, hit);
+            self.bore(i, muzzle, end, hit);
         }
     }
 

@@ -5,10 +5,13 @@ use super::flow::{Act, Ask, Flow, Sheet, Stage};
 use super::hud::Chart;
 use super::icons::Icon;
 use super::opts::{KEYS, LIST, Opts, name};
-use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, row};
+use super::ui::{self, ALARM, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, RUST, SKY, SOOT, Sign, alter, column, free, middle, row};
 use crate::sim::arms::{DRUM, SPARE_DRUM, SPARE_TANK, TANK};
 use crate::sim::nest::Kind;
-use crate::sim::shift::{End, GOAL, SPARES};
+use crate::sim::pay::PARTS;
+use crate::sim::quest::{RANKS, rank_name, worth};
+use crate::sim::shift::{End, SPARES};
+use crate::sim::Arm;
 use bevy::prelude::*;
 use bevy::ui_render::prelude::MaterialNode;
 
@@ -292,10 +295,10 @@ fn main(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     });
     p.spawn(at).with_children(|p| {
         let all = [
-            (Act::Play, "INIZIA PARTITA"),
-            (Act::Open(Sheet::Keys), "COMANDI"),
-            (Act::Open(Sheet::Options), "OPZIONI"),
-            (Act::Quit, "CHIUDI IL GIOCO"),
+            (Act::Play, "PLAY"),
+            (Act::Open(Sheet::Keys), "CONTROLS"),
+            (Act::Open(Sheet::Options), "OPTIONS"),
+            (Act::Quit, "QUIT"),
         ];
         list(l, p, &all, 46.0);
     });
@@ -308,19 +311,19 @@ fn pause(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     });
     let stage = l.flow.stage;
     p.spawn(at).with_children(|p| {
-        l.head(p, "PAUSA", 76.0, BONE);
+        l.head(p, "PAUSED", 76.0, BONE);
         let leave = match stage {
-            Stage::Depot => (Act::Menu, "MENU INIZIALE"),
-            Stage::Shift => (Act::Open(Sheet::Sure(Ask::Leave)), "ABBANDONA IL TURNO"),
-            _ => (Act::Depot, "TORNA AL DEPOSITO"),
+            Stage::Depot => (Act::Menu, "MAIN MENU"),
+            Stage::Shift => (Act::Open(Sheet::Sure(Ask::Leave)), "ABANDON SHIFT"),
+            _ => (Act::Depot, "BACK TO DEPOT"),
         };
         let quit = if stage == Stage::Shift { Act::Open(Sheet::Sure(Ask::Quit)) } else { Act::Quit };
         let all = [
-            (Act::Resume, "RIPRENDI"),
-            (Act::Open(Sheet::Keys), "COMANDI"),
-            (Act::Open(Sheet::Options), "OPZIONI"),
+            (Act::Resume, "RESUME"),
+            (Act::Open(Sheet::Keys), "CONTROLS"),
+            (Act::Open(Sheet::Options), "OPTIONS"),
             leave,
-            (quit, "CHIUDI IL GIOCO"),
+            (quit, "QUIT"),
         ];
         list(l, p, &all, 42.0);
     });
@@ -328,10 +331,10 @@ fn pause(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 
 fn sure(l: &mut Leaf, p: &mut ChildSpawnerCommands, a: Ask) {
     let (title, what, yes) = match a {
-        Ask::Leave => ("Abbandoni il turno?", "Torni al deposito e ciò che hai trovato resta giù.", "ABBANDONA"),
-        Ask::Quit => ("Chiudi il gioco?", "Il turno in corso va perso.", "CHIUDI"),
+        Ask::Leave => ("Abandon the shift?", "This zone pays nothing, and you lose half of what you earned below.", "ABANDON"),
+        Ask::Quit => ("Quit the game?", "This zone pays nothing, and you lose half of what you earned below.", "QUIT"),
         Ask::Reset => {
-            ("Rimetti tutto com'era?", "Opzioni e tasti tornano quelli di partenza. I miracoli restano.", "RIMETTI")
+            ("Reset everything?", "Options and keys go back to default. Your miracles stay.", "RESET")
         }
     };
     let node = Node { padding: UiRect::new(px(46), px(56), px(36), px(48)), ..column(14.0) };
@@ -340,7 +343,7 @@ fn sure(l: &mut Leaf, p: &mut ChildSpawnerCommands, a: Ask) {
         l.say(p, what, 24.0, BONE);
         p.spawn(Node { margin: UiRect::top(px(10)), ..row(14.0) }).with_children(|p| {
             // si parte da quella che non fa danni
-            l.button(p, Act::Back, "NO, RESTA", 30.0);
+            l.button(p, Act::Back, "NO, STAY", 30.0);
             l.button(p, Act::Yes(a), yes, 30.0);
         });
     });
@@ -364,12 +367,12 @@ fn board(
 
 /// La licenza delle voci chiede che si legga nel gioco: il resto dei suoni non lo chiede. Vedi `tools/suoni/FONTI.md`.
 const VOICES: &str =
-    "Cori ricavati da VocalSet (Wilkins, Seetharaman, Wahl, Pardo 2018), licenza CC BY 4.0, modificati";
+    "Choirs derived from VocalSet (Wilkins, Seetharaman, Wahl, Pardo 2018), licensed CC BY 4.0, modified";
 fn options(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
-    let foot = [("SINISTRA", "meno"), ("DESTRA", "più"), ("ESC", "indietro")];
-    board(l, p, "OPZIONI", &foot, |l, p| {
+    let foot = [("LEFT", "less"), ("RIGHT", "more"), ("ESC", "back")];
+    board(l, p, "OPTIONS", &foot, |l, p| {
         p.spawn(Node { column_gap: px(44), ..default() }).with_children(|p| {
-            for half in [["MOUSE", "VISUALE", "SUONO"], ["SCHERMO", "INTERFACCIA", ""]] {
+            for half in [["MOUSE", "VIEW", "SOUND"], ["DISPLAY", "INTERFACE", ""]] {
                 p.spawn(Node { width: px(524), ..column(3.0) }).with_children(|p| {
                     for g in half.into_iter().filter(|g| !g.is_empty()) {
                         p.spawn((l.kit.head(g, 20.0, LAMP), Node { margin: UiRect::top(px(8)), ..default() }));
@@ -382,8 +385,8 @@ fn options(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         });
         p.spawn(Node { height: px(26), ..default() }).with_children(|p| l.hint(p, 20.0, COLD));
         p.spawn(row(14.0)).with_children(|p| {
-            l.button(p, Act::Back, "FATTO", 28.0);
-            l.button(p, Act::Open(Sheet::Sure(Ask::Reset)), "COM'ERA ALL'INIZIO", 28.0);
+            l.button(p, Act::Back, "DONE", 28.0);
+            l.button(p, Act::Open(Sheet::Sure(Ask::Reset)), "RESET TO DEFAULT", 28.0);
         });
         l.say(p, VOICES, 14.0, COLD);
     });
@@ -410,11 +413,11 @@ fn entry(l: &mut Leaf, p: &mut ChildSpawnerCommands, k: usize) {
 }
 
 fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
-    let foot = [("INVIO", "cambia il tasto"), ("ESC", "indietro")];
-    board(l, p, "COMANDI", &foot, |l, p| {
+    let foot = [("ENTER", "change the key"), ("ESC", "back")];
+    board(l, p, "CONTROLS", &foot, |l, p| {
         p.spawn(Node { column_gap: px(44), ..default() }).with_children(|p| {
             p.spawn(Node { width: px(470), ..column(1.0) }).with_children(|p| {
-                l.say(p, "Scegli una riga e premi il tasto che vuoi", 19.0, COLD);
+                l.say(p, "Pick a row and press the key you want", 19.0, COLD);
                 for k in 0..KEYS.len() {
                     let node = Node {
                         width: px(470),
@@ -426,7 +429,7 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     l.hot(p, Act::Bind(k), node, 0.0, 0.0, |l, p, i| {
                         l.hot_say(p, i, KEYS[k].2, 22.0, BONE);
                         if l.flow.bind == Some(k) {
-                            l.hot_head(p, i, "premi un tasto...", 20.0, BONE);
+                            l.hot_head(p, i, "press a key...", 20.0, BONE);
                         } else {
                             l.key(p, name(l.opts.keys[k]), 28.0);
                         }
@@ -434,14 +437,14 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 }
             });
             p.spawn(Node { width: px(520), ..column(9.0) }).with_children(|p| {
-                l.say(p, "Questi restano fissi", 19.0, COLD);
+                l.say(p, "These are fixed", 19.0, COLD);
                 let halo = l.opts.say(super::opts::Do::Halo);
                 for (all, what) in [
-                    (vec!["CLIC SIN"], "Spara. Col Raschiatoio colpisci, quante volte vuoi"),
-                    (vec!["CLIC DES"], "Mira in prima persona. Col Raschiatoio carichi: raschi e spingi via tutti"),
-                    (vec!["1", "2", "3"], "Caldaia, Punzone, Raschiatoio. Anche con la rotella"),
-                    (vec!["1", "2", "3", "4"], "Nel lancio dei miracoli: quale lanciare. Anche con la rotella"),
-                    (vec!["ESC"], "Pausa"),
+                    (vec!["LEFT CLICK"], "Fire. With the Scraper, swing as often as you like"),
+                    (vec!["RIGHT CLICK"], "Aim in first person. Scraper: hold to shovel, tap to smash"),
+                    (vec!["1", "2", "3"], "Boiler, Punch, Scraper. The wheel works too"),
+                    (vec!["1", "2", "3", "4"], "While casting: which miracle. The wheel works too"),
+                    (vec!["ESC"], "Pause"),
                 ]
                 .into_iter()
                 {
@@ -452,12 +455,12 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                         l.say(p, what, 19.0, BONE);
                     });
                 }
-                p.spawn((l.kit.head("COME SI LANCIA UN MIRACOLO", 20.0, LAMP), Node { margin: UiRect::top(px(10)), ..default() }));
-                let how = "Premi il tasto dell'aureola ed entri nel lancio: vedi subito dove cadrà il miracolo. Scegli quale, \
-                           mira e clicca. Il clic destro, o lo stesso tasto, ti fa uscire.";
+                p.spawn((l.kit.head("HOW TO CAST A MIRACLE", 20.0, LAMP), Node { margin: UiRect::top(px(10)), ..default() }));
+                let how = "Press the halo key to start casting: you see right away where the miracle will land. Pick one, \
+                           aim and click. Right click, or the same key, takes you out.";
                 p.spawn((l.kit.say(how, 19.0, BONE), Node { max_width: px(510), ..default() }));
                 p.spawn(row(6.0)).with_children(|p| {
-                    for (k, what) in [(halo, "entra"), ("1", ""), ("4", "scegli"), ("CLIC SIN", "lancia"), ("CLIC DES", "esci")] {
+                    for (k, what) in [(halo, "goes in"), ("1", ""), ("4", "choose"), ("LEFT CLICK", "cast"), ("RIGHT CLICK", "leave")] {
                         l.key(p, k, 27.0);
                         if k == "1" {
                             l.say(p, "-", 19.0, COLD);
@@ -468,7 +471,7 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 });
             });
         });
-        l.button(p, Act::Back, "FATTO", 28.0);
+        l.button(p, Act::Back, "DONE", 28.0);
     });
 }
 
@@ -476,8 +479,10 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 
 fn table(l: &mut Leaf, p: &mut ChildSpawnerCommands, chart: &Chart) {
     let zone = l.flow.zone.clone();
-    let foot = [("INVIO", "scegli"), ("ESC", "chiudi")];
-    board(l, p, &l.flow.title(), &foot, |l, p| {
+    let (goal, rank) = (zone.goal(), l.flow.ledger.rank);
+    let foot = [("ENTER", "choose"), ("ESC", "close")];
+    let title = format!("{}, {}", l.flow.title(), l.flow.sky());
+    board(l, p, &title, &foot, |l, p| {
         p.spawn(Node { column_gap: px(30), ..default() }).with_children(|p| {
             let image = ImageNode { image: chart.image.clone(), ..default() };
             p.spawn((image, Node { width: px(540), height: px(540), ..default() })).with_children(|p| {
@@ -491,11 +496,12 @@ fn table(l: &mut Leaf, p: &mut ChildSpawnerCommands, chart: &Chart) {
                 }
             });
             p.spawn(Node { width: px(400), ..column(12.0) }).with_children(|p| {
-                l.say(p, format!("Purificane {GOAL}, poi torna col montacarichi. Gli altri sono in più."), 21.0, BONE);
+                l.head(p, goal.name(), 32.0, LAMP);
+                l.say(p, goal.what(), 21.0, BONE);
                 for (kind, one, many, what) in [
-                    (Kind::Womb, "grembo", "grembi", "Stanze e gallerie scavate, è il più grande"),
-                    (Kind::Ossuary, "ossario", "ossari", "La carcassa di una bestia, in superficie"),
-                    (Kind::Crypt, "cripta", "cripte", "Una caverna retta da colonne"),
+                    (Kind::Womb, "womb", "wombs", "Dug-out rooms and tunnels, the biggest of all"),
+                    (Kind::Ossuary, "ossuary", "ossuaries", "The carcass of a beast, above ground"),
+                    (Kind::Crypt, "crypt", "crypts", "A cave held up by pillars"),
                 ] {
                     let n = zone.count(kind);
                     if n == 0 {
@@ -510,50 +516,69 @@ fn table(l: &mut Leaf, p: &mut ChildSpawnerCommands, chart: &Chart) {
                     });
                 }
                 for (icon, c, what) in
-                    [(Icon::Me, BONE, "Dove si atterra"), (Icon::Lift, SKY, "Dove arriva il montacarichi")]
+                    [(Icon::Me, BONE, "Where you land"), (Icon::Lift, SKY, "Where the lift comes down")]
                 {
                     p.spawn(row(12.0)).with_children(|p| {
                         p.spawn(l.kit.icon(icon, 32.0, c));
                         l.say(p, what, 20.0, BONE);
                     });
                 }
-                p.spawn(Node { height: px(8), ..default() });
-                l.button(p, Act::Back, "VA BENE QUESTA", 30.0);
-                l.button(p, Act::Reroll, "UN'ALTRA ZONA", 30.0);
+                // quanto dev'essere dura: più lo è, più paga
+                p.spawn(Node { height: px(2), ..default() });
+                let say = format!("Level {rank}, {}: pay x{:.2}", rank_name(rank), worth(rank));
+                l.say(p, say, 21.0, BONE);
+                p.spawn(row(8.0)).with_children(|p| {
+                    for n in 1..=RANKS.len() as u32 {
+                        let node = Node { ..middle(60.0, 46.0) };
+                        let mine = if n == rank { 0.8 } else { 0.0 };
+                        l.hot(p, Act::Level(n), node, 1.0, mine, |l, p, i| l.hot_head(p, i, n.to_string(), 24.0, COAL));
+                    }
+                });
+                p.spawn(row(12.0)).with_children(|p| {
+                    l.button(p, Act::Back, "TAKE IT", 28.0);
+                    l.button(p, Act::Reroll, "ANOTHER ZONE", 28.0);
+                });
             });
         });
     });
 }
 
 fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
-    let foot = [("ESC", "chiudi")];
-    board(l, p, "RASTRELLIERA", &foot, |l, p| {
-        l.say(p, "Per ora c'è un'arma sola per ogni posto: le porti tutte e tre.", 21.0, COLD);
+    let foot = [("ESC", "close")];
+    board(l, p, "WEAPON RACK", &foot, |l, p| {
+        let bank = l.flow.ledger.bank;
+        p.spawn(row(30.0)).with_children(|p| {
+            l.say(p, "One mod per weapon. Once bought it is yours: fit it or take it off for free.", 21.0, COLD);
+            l.head(p, format!("{bank} obols"), 26.0, LAMP);
+        });
         p.spawn(Node { column_gap: px(18), ..default() }).with_children(|p| {
-            for (icon, key, name, post, what, how) in [
+            for (arm, icon, key, name, post, what, how) in [
                 (
+                    Arm::Boiler,
                     Icon::Boiler,
                     "1",
-                    "Caldaia",
-                    "Primaria",
-                    "Più spari, più accelera. In rosso ogni colpo passa da un corpo all'altro.",
-                    format!("{TANK} colpi e {SPARE_TANK} di scorta. Ricaricando sfiata vapore in avanti: respinge e pulisce."),
+                    "Boiler",
+                    "Primary",
+                    "The more you fire, the faster it gets. In the red, every shot goes from body to body.",
+                    format!("{TANK} rounds and {SPARE_TANK} spare. Reloading vents steam forward: it pushes back and cleans."),
                 ),
                 (
+                    Arm::Punch,
                     Icon::Punch,
                     "2",
-                    "Punzone",
-                    "Secondaria",
-                    "Un colpo solo che apre un corridoio nella folla, fino a 45 metri. Buca le corazze.",
-                    format!("{DRUM} colpi nel tamburo e {SPARE_DRUM} di scorta."),
+                    "Punch",
+                    "Secondary",
+                    "A single shot that opens a corridor through the crowd, up to 45 metres. Pierces armour.",
+                    format!("{DRUM} shells in the drum and {SPARE_DRUM} spare."),
                 ),
                 (
+                    Arm::Scraper,
                     Icon::Scraper,
                     "3",
-                    "Raschiatoio",
-                    "Da mischia",
-                    "Un colpo leggero che si ripete finché vuoi. Il clic destro carica a lama bassa: raschia, spinge via chi hai davanti e lancia il rotolo.",
-                    "Non finisce mai i colpi. La carica consuma fiato, come la corsa e il colpo d'ala.".into(),
+                    "Scraper",
+                    "Melee",
+                    "Light swings for as long as you like. Hold right click: the blade grows and shovels everything up and away. Tap it: an overhead smash.",
+                    "Never runs out. Shovel and smash cost breath, like running and wing beats.".into(),
                 ),
             ] {
                 let skin = l.skin(Panel::sign(1.0));
@@ -561,18 +586,39 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 p.spawn((skin, node)).with_children(|p| {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }).with_children(|p| {
                         // grande, e un po' fuori dal suo spazio: attorno alla figura c'è già del vuoto
-                        let air = Node { height: px(134), margin: UiRect::left(px(-10)), align_items: AlignItems::Center, ..default() };
-                        p.spawn(air).with_children(|p| drop(p.spawn(l.kit.icon(icon, 176.0, COAL))));
+                        let air = Node { height: px(96), margin: UiRect::left(px(-10)), align_items: AlignItems::Center, ..default() };
+                        p.spawn(air).with_children(|p| drop(p.spawn(l.kit.icon(icon, 128.0, COAL))));
                         l.key(p, key, 36.0);
                     });
                     p.spawn(l.kit.head(name, 34.0, COAL));
                     l.say(p, post, 19.0, RUST);
                     l.say(p, what, 21.0, COAL);
-                    l.say(p, how, 21.0, SOOT);
+                    l.say(p, how, 19.0, SOOT);
+                    for m in PARTS.iter().filter(|m| m.arm == arm) {
+                        let (has, on) = (l.flow.ledger.has(m.part), l.flow.ledger.mods.has(m.part));
+                        let node = Node {
+                            width: px(298),
+                            padding: UiRect::new(px(14), px(16), px(5), px(8)),
+                            ..column(0.0)
+                        };
+                        l.hot(p, Act::Fit(m.part), node, 0.0, if on { 0.8 } else { 0.0 }, |l, p, i| {
+                            let state = match (on, has) {
+                                (true, _) => "FITTED".into(),
+                                (_, true) => "FIT".into(),
+                                _ => format!("{} obols", m.price),
+                            };
+                            let poor = !has && bank < m.price;
+                            p.spawn(Node { justify_content: JustifyContent::SpaceBetween, width: percent(100), ..row(8.0) }).with_children(|p| {
+                                l.hot_head(p, i, m.name, 21.0, COAL);
+                                l.hot_head(p, i, state, 18.0, if poor { SOOT.with_alpha(0.55) } else { RUST });
+                            });
+                            l.hot_say(p, i, m.what, 17.0, SOOT);
+                        });
+                    }
                 });
             }
         });
-        l.button(p, Act::Back, "FATTO", 28.0);
+        l.button(p, Act::Back, "DONE", 28.0);
     });
 }
 
@@ -581,40 +627,41 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let Some(t) = l.flow.tally.clone() else { return };
     let (title, say, tone) = match t.end {
-        End::Lost => ("TURNO FALLITO", "Sei caduto senza più ricambi", ALARM),
-        _ if t.pure >= GOAL => ("TURNO COMPLETATO", "La zona è a posto", GRACE),
-        _ => ("TURNO INTERROTTO", "Sei tornato su prima di finire", BONE),
+        End::Lost => ("SHIFT FAILED", "You fell, and there were no spares left", ALARM),
+        _ if t.won => ("SHIFT COMPLETE", "Objective done, and you made it to the lift", GRACE),
+        _ => ("SHIFT CUT SHORT", "You came up before the objective was done", BONE),
     };
-    let node = Node { width: px(760), padding: UiRect::new(px(50), px(54), px(36), px(48)), ..column(12.0) };
+    let node = Node { width: px(820), padding: UiRect::new(px(50), px(54), px(36), px(48)), ..column(12.0) };
     l.plate(p, node, |l, p| {
         l.sash(p, title, 50.0, 72.0);
         l.say(p, say, 26.0, tone);
-        l.say(p, format!("{}, rapporto di fine turno", l.flow.title()), 20.0, COLD);
+        l.say(p, format!("{}, {}. Level {}, {}", l.flow.title(), t.goal.name(), t.rank, rank_name(t.rank)), 20.0, COLD);
         // i nidi, uno per uno: accesi quelli purificati
         p.spawn(Node { margin: UiRect::vertical(px(6)), ..row(12.0) }).with_children(|p| {
             for (kind, pure) in &t.nests {
                 let skin = l.skin(Panel::sign(1.0).lit(if *pure { 1.0 } else { 0.0 }));
                 let node = Node {
-                    width: px(104),
-                    height: px(96),
+                    width: px(96),
+                    height: px(84),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
                     ..default()
                 };
                 p.spawn((skin, node)).with_children(|p| {
-                    p.spawn(l.kit.icon(kind.icon(), 50.0, if *pure { COAL } else { SOOT }));
-                    l.say(p, if *pure { "pulito" } else { "sporco" }, 18.0, if *pure { COAL } else { SOOT });
+                    p.spawn(l.kit.icon(kind.icon(), 44.0, if *pure { COAL } else { SOOT }));
+                    l.say(p, if *pure { "pure" } else { "foul" }, 18.0, if *pure { COAL } else { SOOT });
                 });
             }
-            l.head(p, format!("{} su {}", t.pure, t.nests.len()), 34.0, BONE);
+            let pure = t.nests.iter().filter(|n| n.1).count();
+            l.head(p, format!("{pure} of {}", t.nests.len()), 34.0, BONE);
         });
         p.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(10), ..default() }).with_children(|p| {
             let all = [
-                (Icon::Flayed, "Scorticati abbattuti", t.flayed as f32, false),
-                (Icon::Flea, "Pulci schiacciate", t.fleas as f32, false),
-                (Icon::Hoarder, "Rigattieri abbattuti", t.hoard as f32, false),
-                (Icon::Clock, "Durata del turno", t.time, true),
+                (Icon::Flayed, "Flayed killed", t.flayed as f32, false),
+                (Icon::Flea, "Fleas squashed", t.fleas as f32, false),
+                (Icon::Hoarder, "Hoarders killed", t.hoard as f32, false),
+                (Icon::Clock, "Shift length", t.time, true),
             ];
             for (k, (icon, what, to, time)) in all.into_iter().enumerate() {
                 p.spawn(Node { width: px(322), ..row(12.0) }).with_children(|p| {
@@ -626,16 +673,46 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 });
             }
         });
+        // la paga di questa zona, voce per voce, e quella che si ha addosso
+        p.spawn(Node { width: percent(100), margin: UiRect::top(px(4)), ..column(2.0) }).with_children(|p| {
+            let line = |l: &Leaf, p: &mut ChildSpawnerCommands, what: String, n: String, size: f32, c: Color| {
+                p.spawn(Node { justify_content: JustifyContent::SpaceBetween, width: px(660), ..row(0.0) }).with_children(|p| {
+                    l.say(p, what, size, c);
+                    l.head(p, n, size, c);
+                });
+            };
+            for (what, n) in &t.bill.lines {
+                line(l, p, what.clone(), n.to_string(), 20.0, COLD);
+            }
+            let k = worth(t.rank);
+            line(l, p, format!("This zone, level {} pays x{k:.2}", t.rank), t.bill.total.to_string(), 23.0, BONE);
+            match t.paid {
+                Some(n) => line(l, p, format!("You drop half of the {} obols you carried. Banked", t.held), n.to_string(), 26.0, ALARM),
+                None => line(l, p, "Obols you are carrying".into(), t.held.to_string(), 28.0, LAMP),
+            }
+        });
+        let on = t.paid.is_none();
+        let spares = (SPARES - t.spent + 1).min(SPARES);
         p.spawn(row(6.0)).with_children(|p| {
-            l.say(p, "Ricambi rimasti", 19.0, COLD);
+            l.say(p, if on { "Spares if you go deeper" } else { "Spares left" }, 19.0, COLD);
             for k in 0..SPARES {
-                let left = k < SPARES - t.spent;
+                let left = k < if on { spares } else { SPARES - t.spent };
                 p.spawn(l.kit.icon(Icon::Spare, 32.0, if left { BONE } else { COLD.with_alpha(0.3) }));
             }
         });
-        p.spawn(Node { margin: UiRect::top(px(10)), ..row(14.0) }).with_children(|p| {
-            l.button(p, Act::Depot, "TORNA AL DEPOSITO", 32.0);
-            l.button(p, Act::Quit, "CHIUDI IL GIOCO", 32.0);
+        if on {
+            let next = l.flow.ledger.rank + l.flow.deep + 1;
+            let say = format!("Go up and bank all of it, or ride straight into a level {next} zone. Fail there and half is gone.");
+            l.say(p, say, 20.0, BONE);
+        }
+        p.spawn(Node { margin: UiRect::top(px(6)), ..row(14.0) }).with_children(|p| {
+            if on {
+                l.button(p, Act::Depot, "BANK IT", 32.0);
+                l.button(p, Act::Deeper, "GO DEEPER", 32.0);
+            } else {
+                l.button(p, Act::Depot, "BACK TO DEPOT", 32.0);
+            }
+            l.button(p, Act::Quit, "QUIT", 32.0);
         });
     });
 }

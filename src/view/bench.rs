@@ -4,6 +4,7 @@ use super::flow::Act;
 use super::sheet::Leaf;
 use super::ui::{self, BONE, COAL, COLD, GRACE, LAMP, Panel, RUST, SOOT, free, middle};
 use crate::sim::deck::{CARDS, Card, SEATS, Sort};
+use crate::sim::pay::price;
 use bevy::prelude::*;
 
 /// Le misure valgono su uno schermo di 1600 per 900.
@@ -38,11 +39,11 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let deck = l.opts.deck;
     p.spawn(stage()).with_children(|p| {
         // la stola entra da fuori schermo, anche su quelli molto larghi
-        p.spawn(spot(38.0, 36.0, 900.0, 108.0)).with_children(|p| l.sash(p, "MIRACOLI", 56.0, 460.0));
+        p.spawn(spot(38.0, 36.0, 900.0, 108.0)).with_children(|p| l.sash(p, "MIRACLES", 56.0, 460.0));
         p.spawn(Node { row_gap: px(2), flex_direction: FlexDirection::Column, ..spot(38.0, 158.0, 560.0, 60.0) })
             .with_children(|p| {
                 l.hint(p, 26.0, BONE);
-                let say = format!("Ne porti quattro. In zona: {}, scegli con 1-4 o la rotella, e clicca.", halo(l));
+                let say = format!("Carry four. In the zone: {}, pick with 1-4 or the wheel, click. {} obols", halo(l), l.flow.ledger.bank);
                 p.spawn((l.kit.say(say, 20.0, COLD), ui::shade()));
             });
         let (cx, cy, r) = (1085.0, 900.0, 858.0);
@@ -102,7 +103,7 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             p,
             62.0,
             853.0,
-            &[("INVIO", "apri la pagina"), ("1-4", "mettilo in quel posto"), ("ESC", "torna al deposito")],
+            &[("ENTER", "open the page"), ("1-4", "put it in that seat"), ("ESC", "back to the depot")],
         );
     });
 }
@@ -119,8 +120,16 @@ fn sign(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &'static Card, high: f32,
         ..middle(132.0, high)
     };
     l.hot(p, Act::Card(c.wonder), node, 1.0, 0.0, |l, p, k| {
-        figure(l, p, c, high - 52.0, COAL, RUST);
-        l.hot_head(p, k, c.name, 16.0, COAL);
+        let mine = l.flow.open_to(c.wonder);
+        // chi non è ancora suo è sbiadito, col prezzo sopra
+        let pale = Color::srgb(0.56, 0.50, 0.41);
+        figure(l, p, c, high - 52.0, if mine { COAL } else { pale }, if mine { RUST } else { pale });
+        l.hot_head(p, k, c.name, 16.0, if mine { COAL } else { SOOT });
+        if !mine {
+            let at = free(|n| (n.right, n.top) = (px(14), px(high - 62.0)));
+            let tone = if l.flow.ledger.bank >= price(c.wonder) { RUST } else { COAL };
+            p.spawn(at).with_child(l.kit.head(price(c.wonder).to_string(), 24.0, tone));
+        }
         if let Some(s) = seat {
             let skin = l.skin(Panel::sash());
             let at = free(|n| {
@@ -136,6 +145,7 @@ fn sign(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &'static Card, high: f32,
 pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let c = l.flow.card.card();
     let deck = l.opts.deck;
+    let mine = l.flow.open_to(c.wonder);
     p.spawn(stage()).with_children(|p| {
         let ring = l.skin(Panel::halo(GRACE).level(1.0));
         let (cx, cy, r) = (404.0, 318.0, 272.0);
@@ -160,11 +170,27 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         // i quattro posti: chi c'è adesso, e il tasto
         let at = Node { justify_content: JustifyContent::Center, ..spot(84.0, 628.0, 640.0, 32.0) };
         p.spawn(at).with_children(|p| {
-            let say = if deck.seat(c.wonder).is_some() { "Lo porti qui" } else { "Dove lo metti?" };
+            let say = match () {
+                _ if !mine => format!("Not yours yet. You have {} obols", l.flow.ledger.bank),
+                _ if deck.seat(c.wonder).is_some() => "You carry it here".into(),
+                _ => "Which seat?".into(),
+            };
             p.spawn((l.kit.say(say, 25.0, BONE), ui::shade()));
         });
+        if !mine {
+            // ciò che costa, al posto dei quattro posti
+            let n = price(c.wonder);
+            let at = Node { justify_content: JustifyContent::Center, ..spot(84.0, 690.0, 640.0, 90.0) };
+            p.spawn(at).with_children(|p| {
+                if l.flow.ledger.bank >= n {
+                    l.button(p, Act::Buy(c.wonder), &format!("UNLOCK FOR {n} OBOLS"), 34.0);
+                } else {
+                    l.head(p, format!("{n} OBOLS TO UNLOCK"), 34.0, COLD);
+                }
+            });
+        }
         p.spawn(Node { column_gap: px(12), ..spot(84.0, 670.0, 640.0, 150.0) }).with_children(|p| {
-            for (k, w) in deck.0.into_iter().enumerate().take(SEATS) {
+            for (k, w) in deck.0.into_iter().enumerate().take(if mine { SEATS } else { 0 }) {
                 let node = Node {
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::bottom(px(8)),
@@ -191,7 +217,7 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         p.spawn(spot(856.0, 246.0, 632.0, 110.0)).with_children(|p| l.say(p, c.what, 27.0, BONE));
         p.spawn(Node { column_gap: px(11), ..spot(854.0, 356.0, 640.0, 134.0) }).with_children(|p| {
             for (what, v, unit) in
-                [("ATTESA", c.delay, "secondi"), ("GRAZIA", c.cost, "su 100"), ("RICARICA", c.wait, "secondi")]
+                [("DELAY", c.delay, "seconds"), ("GRACE", c.cost, "out of 100"), ("RECHARGE", c.wait, "seconds")]
             {
                 let skin = l.skin(Panel::sign(1.0));
                 let node = Node {
@@ -201,9 +227,9 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 };
                 p.spawn((skin, node)).with_children(|p| {
                     p.spawn(l.kit.head(what, 17.0, RUST));
-                    let v = if v == 0.0 { "SUBITO".into() } else { v.to_string().replace('.', ",") };
+                    let v = if v == 0.0 { "NOW".into() } else { v.to_string() };
                     p.spawn(l.kit.head(&v, if v.len() > 4 { 32.0 } else { 46.0 }, COAL));
-                    l.say(p, if v == "SUBITO" { "" } else { unit }, 19.0, SOOT);
+                    l.say(p, if v == "NOW" { "" } else { unit }, 19.0, SOOT);
                 });
             }
         });
@@ -217,10 +243,10 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         });
         let at = Node { flex_direction: FlexDirection::Column, row_gap: px(4), ..spot(1190.0, 512.0, 306.0, 250.0) };
         p.spawn(at).with_children(|p| {
-            l.head(p, "CHE SEGNO LASCIA", 23.0, BONE);
+            l.head(p, "WHAT IT LEAVES", 23.0, BONE);
             l.say(p, c.trace, 22.0, BONE);
             p.spawn((
-                l.kit.head("ATTENTO", 23.0, LAMP),
+                l.kit.head("MIND", 23.0, LAMP),
                 ui::shade(),
                 Node { margin: UiRect::top(px(10)), ..default() },
             ));
@@ -229,10 +255,10 @@ pub fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         // si sfogliano tutti senza tornare all'elenco
         let (n, k) = (CARDS.len(), c.wonder as usize);
         p.spawn(Node { column_gap: px(12), ..spot(812.0, 836.0, 740.0, 48.0) }).with_children(|p| {
-            l.button(p, Act::Card(CARDS[(k + n - 1) % n].wonder), "PRIMA", 22.0);
-            l.button(p, Act::Card(CARDS[(k + 1) % n].wonder), "DOPO", 22.0);
-            l.button(p, Act::Back, "TUTTI I MIRACOLI", 22.0);
+            l.button(p, Act::Card(CARDS[(k + n - 1) % n].wonder), "PREVIOUS", 22.0);
+            l.button(p, Act::Card(CARDS[(k + 1) % n].wonder), "NEXT", 22.0);
+            l.button(p, Act::Back, "ALL MIRACLES", 22.0);
         });
-        foot(l, p, 84.0, 846.0, &[("1-4", "mettilo in quel posto"), ("ESC", "tutti i miracoli")]);
+        foot(l, p, 84.0, 846.0, &[("1-4", "put it in that seat"), ("ESC", "all miracles")]);
     });
 }

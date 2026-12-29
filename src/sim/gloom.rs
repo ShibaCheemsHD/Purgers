@@ -67,7 +67,7 @@ impl World {
             p.gloom += DT * (0.10 + 0.012 * d);
             let past = |v: f32| was < v && p.gloom >= v;
             if past(0.02) {
-                out.ev.push(Ev::Label("Torna indietro: qui le ombre ti prendono".into()));
+                out.ev.push(Ev::Label("Turn back: the shadows will take you here".into()));
                 out.ev.push(Ev::Sound(Snd::Groan, p.pos, 0.7));
             }
             for (k, v) in [0.25, 0.45, 0.62, 0.78, 0.9].into_iter().enumerate() {

@@ -483,11 +483,11 @@ impl Flea {
         out.ev.push(Ev::Severed(self.center()));
         out.ev.push(Ev::Sound(Snd::Crack, self.center(), 0.6));
         let msg = if self.held() {
-            "Palo spezzato: la pulce cade dal pentacolo"
+            "Stake broken: the flea drops off the pentacle"
         } else if self.legs() == 1 {
-            "Pulce con una zampa sola: salta storta"
+            "One-legged flea: it jumps crooked"
         } else {
-            "Pulce senza zampe: si contorce verso di te"
+            "Legless flea: it writhes towards you"
         };
         out.ev.push(Ev::Note(msg.into()));
         self.roll += side(k) * 0.8;

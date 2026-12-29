@@ -665,17 +665,34 @@ pub fn spawn(
                 spray.c.sparks(*at, *dir, 6, 5.0, 4.0, spark());
                 look.shake_at(*at, 0.16);
             }
-            Ev::Peel { at, dir, load } => {
+            Ev::Peel { at, dir, load, half } => {
                 // i lembi si alzano ai due lati e ricadono, davanti schizza il bagnato
                 let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
-                for s in [-1.0, 1.0] {
-                    let v = side * s * (1.2 + 1.4 * spray.r()) + Vec3::Y * (1.2 + 1.8 * load) + *dir * 1.2;
-                    let (size, life) = (0.05 + 0.07 * load * spray.r(), 0.5 + 0.5 * spray.r());
-                    spray.bit(*at + side * s * 0.35, mat::FILTH, v, size, life);
+                for s in [-1.0, -0.6, -0.2, 0.2, 0.6, 1.0] {
+                    let v = side * s * (1.2 + 1.4 * spray.r()) + Vec3::Y * (2.2 + 2.6 * load) + *dir * 3.0;
+                    let (size, life) = (0.05 + 0.09 * load.max(0.4) * spray.r(), 0.5 + 0.5 * spray.r());
+                    spray.bit(*at + side * s * *half * 0.95, mat::FILTH, v, size, life);
+                }
+                for s in [-0.7, 0.7] {
+                    let d = (*dir + Vec3::Y).normalize_or(Vec3::Y);
+                    spray.c.blood(*at + side * s * *half, d, 5, 4.0, rgb(BILE, 1.0));
                 }
                 let d = (*dir + Vec3::Y * 0.7).normalize_or(Vec3::Y);
                 spray.c.blood(*at, d, 4 + (6.0 * load) as usize, 2.0 + 1.6 * load, rgb(BILE, 1.0));
                 look.shake_at(*at, 0.03 + 0.05 * load);
+            }
+            Ev::Slam { at, dir } => {
+                let (n, gold) = (view.sim.soil.normal(*at), vec4(3.4, 2.7, 1.3, 1.0));
+                let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                spray.c.flare(*at + Vec3::Y * 0.5, 1.5, 0.14, gold);
+                spray.c.ring(*at + n * 0.12, n, 3.0, 0.30, gold * 0.8);
+                spray.c.ring(*at + n * 0.10, n, 1.7, 0.18, vec4(3.0, 2.9, 2.6, 1.0));
+                spray.c.trace(Kind::Beam, *at + Vec3::Y * 0.2 - side * 1.3, *at + Vec3::Y * 0.2 + side * 1.3, 0.16, 0.14, gold);
+                spray.skirt(*at, 18, 7.0, 0.6, dust());
+                spray.c.sparks(*at + n * 0.1, (n + *dir * 0.4).normalize_or(Vec3::Y), 34, 8.0, 7.0, spark());
+                spray.light(*at + Vec3::Y, Color::srgb(1.0, 0.86, 0.5), 700_000.0, 0.22);
+                look.shake_at(*at, 0.75);
+                look.kick(0.05, 0.5);
             }
             Ev::Hurl { at, dir, load } => {
                 spray.c.blood(*at, *dir, 24, 5.0 + 3.0 * load, rgb(BILE, 1.0));

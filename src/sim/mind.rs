@@ -434,7 +434,7 @@ impl World {
                 }
             }
             if n > 0 {
-                out.ev.push(Ev::Label("La chiamata è partita: gli altri ora sanno dove sei".into()));
+                out.ev.push(Ev::Label("The call went out: now the others know where you are".into()));
             }
         }
         // gli strati, tre volte al secondo: conta chi è più vicino, ma chi è già davanti cede il posto malvolentieri
@@ -587,7 +587,7 @@ impl World {
                             f.alarm();
                             m.t = 0.0;
                             out.ev.push(Ev::Sound(Snd::Call, f.center(), 1.0));
-                            out.ev.push(Ev::Label("Ti ha visto: abbattilo prima che finisca di chiamare".into()));
+                            out.ev.push(Ev::Label("It has seen you: drop it before it finishes calling".into()));
                         }
                         let wait = 0.45 + 0.5 * (super::own(f.id) * 0.37).fract();
                         if !m.caller && m.t > wait && f.act != Act::Alarm || m.t > 1.6 {
@@ -980,7 +980,7 @@ impl World {
             Mood::Alert | Mood::Stalk => {
                 if m.t <= DT * 1.5 && h.warn() {
                     out.ev.push(Ev::Sound(Snd::Roar, at, 0.7));
-                    out.ev.push(Ev::Label("Il Rigattiere ti avverte: non avvicinarti alla sua roba".into()));
+                    out.ev.push(Ev::Label("The Hoarder is warning you: stay away from its junk".into()));
                 }
                 if m.stung || d < 10.0 && m.t > 1.4 || m.t > 9.0 && m.lost < 1.0 {
                     m.turn(Mood::Hunt);

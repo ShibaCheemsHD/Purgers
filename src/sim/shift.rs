@@ -18,8 +18,6 @@ use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Nidi da purificare perché il turno conti come finito. Gli altri sono in più.
-pub const GOAL: usize = 2;
 /// Quante volte si può essere rimandati giù dopo essere caduti.
 pub const SPARES: u32 = 3;
 /// Secondi tra la chiamata e l'arrivo del montacarichi, e da che distanza si può chiamare.
@@ -80,6 +78,8 @@ pub struct Zone {
     /// Dove si atterra e dove arriva il montacarichi.
     pub land: Vec2,
     pub lift: Vec2,
+    /// Quanto è dura, da 1 in su: vedi `quest::RANKS`.
+    pub rank: u32,
 }
 
 /// I nidi di una zona, dal più grande. E quante volte si ripete l'elenco dei punti di interesse.
@@ -227,7 +227,7 @@ impl Zone {
                 hills.push((p, wide, steep * (0.9 + 0.17 * wide * (0.6 + 0.7 * r.f()))));
             }
         }
-        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, land, lift })
+        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, land, lift, rank: 3 })
     }
     /// I posti che il paesaggio lascia liberi.
     pub fn rings(&self) -> Vec<Ring> {
@@ -419,6 +419,8 @@ pub struct Shift {
     pub clime: super::clime::Clime,
     /// La Macina arriva una volta sola per zona, quando il primo nido è ripulito e se ne va verso il prossimo.
     pub ground: bool,
+    /// Il lavoro da fare.
+    pub quest: super::quest::Quest,
 }
 impl Shift {
     /// Qui il tasto per usare le cose chiama il montacarichi.
@@ -553,6 +555,7 @@ impl World {
             // chi legge il fumo e ci va trova qualcosa
             w.leave_box(w.soil.on(*at + vec3(2.6, 0.0, 1.4)), *k as f32);
         }
+        let quest = w.assign(&zone);
         let boons = w.endow(&zone);
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
@@ -566,6 +569,7 @@ impl World {
             boons,
             scouted: vec![],
             ground: false,
+            quest,
             next: 0.0,
             spares: SPARES,
             down: None,
@@ -662,10 +666,10 @@ impl World {
                 out.ev.push(Ev::Sound(Snd::Glass, c, 1.0));
             }
             out.ev.push(Ev::Label(match s.spares {
-                n if gulped => format!("Le ombre ti hanno inghiottito. Ricambi: {n}"),
-                0 => "Eri l'ultimo ricambio".into(),
-                1 => "Sei a pezzi: arriva l'ultimo ricambio".into(),
-                n => format!("Sei a pezzi: arriva un ricambio, ne restano {}", n - 1),
+                n if gulped => format!("The shadows swallowed you. Spares: {n}"),
+                0 => "You were the last spare".into(),
+                1 => "You are in pieces: the last spare is coming".into(),
+                n => format!("You are in pieces: a spare is coming, {} left", n - 1),
             }));
         }
         if let Some(t) = s.down.as_mut() {
@@ -688,7 +692,7 @@ impl World {
                 (p.hp, p.drop, p.grounded, p.since_hurt) = (100.0, true, false, 99.0);
                 p.fly = None;
                 // il ricambio arriva con le scorte piene
-                p.kit = Kit::default();
+                p.kit = Kit::with(p.kit.mods);
                 p.bark = 0.0;
                 p.kit.endless = false;
             }
@@ -702,6 +706,7 @@ impl World {
             if !s.camps[k] && (near < WAKE + spot.room() - 6.5 && here.y - at.y < 14.0 || shot(at)) {
                 s.camps[k] = true;
                 let (flayed, fleas, junk) = spot.guards(k);
+                let (flayed, fleas) = s.swell((flayed, fleas));
                 let yard = spot.yard();
                 let front = Quat::from_rotation_y(turn) * Vec3::Z;
                 let meet = at + Quat::from_rotation_y(turn) * vec3(yard.x, 0.0, yard.y);
@@ -733,7 +738,7 @@ impl World {
                 p.hp += give;
                 s.wells[k] -= give;
                 if s.wells[k] <= 0.0 {
-                    out.ev.push(Ev::Label("La fonte si è esaurita".into()));
+                    out.ev.push(Ev::Label("The spring has run dry".into()));
                     out.ev.push(Ev::Sound(Snd::Steam, at, 0.6));
                 } else if self.tick % 30 == 0 {
                     out.ev.push(Ev::Sound(Snd::Bell, at, 0.15));
@@ -754,7 +759,7 @@ impl World {
             };
             if *much == 1.0 && s.camps[*k] && s.seen[*k] && self.tick % 30 == 0 && !held(self) {
                 *much = 0.99;
-                out.ev.push(Ev::Label("Posto ripulito: il fumo si dirada".into()));
+                out.ev.push(Ev::Label("Place cleared: the smoke is thinning".into()));
             }
             if *much < 1.0 {
                 *much = (*much - DT / 40.0).max(0.0);
@@ -775,9 +780,10 @@ impl World {
             let b = &s.bands[k];
             let [at, from, to] = [b.at, b.from, b.to].map(|p| self.soil.on(vec3(p.x, 0.0, p.y)));
             let ok = self.nests.iter().all(|n| n.pure.is_some() || n.inside(at) < -5.0) && self.soil.slope(at).length() < 0.6;
-            if ok && self.alive() + b.many.0 + b.many.1 <= otre::FULL {
+            let many = s.swell(b.many);
+            if ok && self.alive() + many.0 + many.1 <= otre::FULL {
                 let b = s.bands.swap_remove(k);
-                self.gather_at(at, b.many.0, b.many.1, Mind::patrol(from, to));
+                self.gather_at(at, many.0, many.1, Mind::patrol(from, to));
                 if b.otre {
                     self.spawn_otre(at, Mode::Fight);
                 }
@@ -795,7 +801,8 @@ impl World {
             if self.alive() + self.due.len() < SIEGE.0
                 && let Some(at) = self.offstage(None)
             {
-                self.gather_at(at, SQUAD.0, SQUAD.1, Mind::awake());
+                let (a, b) = s.swell(SQUAD);
+                self.gather_at(at, a, b, Mind::awake());
                 out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
             }
         }
@@ -812,8 +819,10 @@ impl World {
             s.ground = true;
             self.spawn_wheel(at, Mode::Fight);
             out.ev.push(Ev::Sound(Snd::Roar, at, 1.6));
-            out.ev.push(Ev::Label("La Macina".into()));
+            out.ev.push(Ev::Label("The Grinder".into()));
         }
+
+        self.run_quest(s, out);
 
         // il montacarichi
         match &mut s.phase {
@@ -821,7 +830,7 @@ impl World {
                 s.phase = Phase::Called(WAIT);
                 s.next = 4.0;
                 out.ev.push(Ev::Sound(Snd::Bell, lift, 1.0));
-                out.ev.push(Ev::Label("Montacarichi in arrivo: resta qui e tieni la posizione".into()));
+                out.ev.push(Ev::Label("Lift on its way: stay here and hold your ground".into()));
             }
             Phase::Called(t) => {
                 let was = *t;
@@ -835,7 +844,7 @@ impl World {
                     s.phase = Phase::Here(0.0);
                     out.ev.push(Ev::Thud(lift, 8.0));
                     out.ev.push(Ev::Sound(Snd::Metal, lift, 1.0));
-                    out.ev.push(Ev::Label("Montacarichi a terra: sali".into()));
+                    out.ev.push(Ev::Label("The lift has landed: get on".into()));
                 }
             }
             Phase::Here(t) => {

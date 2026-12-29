@@ -4,6 +4,7 @@ use super::motion::{blend, span};
 use super::{Look, View};
 use crate::sim::Arm;
 use crate::sim::arms::{ARC, BLOW, DRUM, Kit, REFILL, RELOAD, Swing};
+use crate::sim::plow::{self, DONE, HIT};
 use crate::sim::model::{add, both, bx, cap, disc, groove, hoop, tube};
 use crate::sim::voxel::{Grid, mat};
 use bevy::prelude::*;
@@ -387,7 +388,21 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     let still =
         Moves { gun: Transform::IDENTITY, rest: (Transform::IDENTITY, 0.0), left: (grip, 0.0), belt: 0.0, heave: Vec3::ZERO, fed: false, look: 0.0, parts, load: 0.0 };
     match arm {
-        Arm::Scraper => still,
+        Arm::Scraper => {
+            // cresce dal filo, che resta dov'è: di lato diventa larga quanto pulisce davvero
+            let (wide, big) = match (&k.push, &k.slam) {
+                (Some(p), _) => (p.half() / 0.49, 1.0 + 0.9 * p.grown()),
+                (_, Some(s)) => {
+                    let g = 1.0 + 1.2 * hill(s.t, 0.10, 0.28, DONE - 0.18, DONE);
+                    (g, g)
+                }
+                _ => (1.0, 1.0),
+            };
+            const EDGE: Vec3 = vec3(0.0, 0.0, -1.73);
+            let size = vec3(wide.max(1.0), big, big);
+            parts[1] = Transform::from_translation(EDGE - EDGE * size).with_scale(size);
+            Moves { parts, ..still }
+        }
         Arm::Punch => {
             let u = if k.reload > 0.0 { 1.0 - (k.reload / RELOAD).clamp(0.0, 1.0) } else { 0.0 };
             // il pistone batte in avanti e rientra piano, il carrello scatta indietro
@@ -526,9 +541,13 @@ pub enum Deed {
     /// Lato del colpo: vero se la lama va da destra a sinistra.
     Blow(bool),
     Push,
+    Slam,
 }
 impl Deed {
     pub fn of(k: &Kit) -> Deed {
+        if k.slam.is_some() {
+            return Deed::Slam;
+        }
         match (&k.swing, &k.push) {
             (Some(s), _) => Deed::Blow(s.side > 0.0),
             (_, Some(_)) => Deed::Push,
@@ -541,6 +560,7 @@ impl Deed {
             Deed::Guard => 0.34,
             Deed::Blow(_) => BLOW.edge.0,
             Deed::Push => 0.13,
+            Deed::Slam => 0.10,
         }
     }
 }
@@ -558,6 +578,38 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
         bow: 0.03,
         ..default()
     };
+    if let Some(s) = &k.slam {
+        // tutta sopra la testa, coi reni indietro; poi giù con tutto il corpo, e ci resta piantata
+        let up = Stance {
+            at: vec3(0.02, 0.62, -0.38),
+            yaw: 0.30,
+            lift: 1.30,
+            roll: 0.0,
+            twist: -0.45,
+            dip: -0.02,
+            bow: -0.20,
+            lunge: -0.35,
+            floor: 0.0,
+        };
+        let down = Stance {
+            at: vec3(0.02, 0.10, -0.66),
+            yaw: 0.42,
+            lift: -0.42,
+            roll: 0.0,
+            twist: -0.50,
+            dip: 0.20,
+            bow: 0.42,
+            lunge: 0.95,
+            floor: 1.0,
+        };
+        let t = s.t + early;
+        // l'ultimo tratto cade sempre più in fretta
+        let fall = ((t - HIT + 0.09) / 0.09).clamp(0.0, 1.0).powi(2);
+        let mut c = up.to(down, fall);
+        let back = span(t, HIT, HIT + 0.05) * (1.0 - span(t, HIT + 0.05, HIT + 0.20));
+        c.lift += 0.07 * back;
+        return c;
+    }
     match (&k.swing, &k.push) {
         (Some(s), _) => {
             // caricata a destra, la lama alta dietro la spalla; finita a sinistra, bassa, col peso sul piede davanti
@@ -617,7 +669,7 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
                 lift: -0.30 + (p.t * 61.0).sin() * 0.008,
                 roll: 0.0,
                 twist: -0.80 + 0.24 * burst,
-                dip: 0.14 + 0.05 * p.load + 0.04 * burst,
+                dip: 0.14 + 0.05 * p.load + 0.04 * burst + 0.07 * p.grown(),
                 bow: 0.22 + 0.13 * p.load + 0.16 * burst,
                 lunge: 0.45 + 0.55 * burst,
                 floor: 1.0 - 0.6 * burst,
@@ -662,6 +714,54 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
             heat: b,
             seed: 0.35 + 0.1 * s.side,
         });
+    }
+}
+
+/// La lama che brilla mentre cresce, e la scia di quella che cade dall'alto.
+pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMut<Cloud>) {
+    let sim = &view.sim;
+    let p = &sim.players[0];
+    let turn = Quat::from_rotation_y(look.yaw);
+    let me = p.prev.lerp(p.pos, view.alpha);
+    let life = time.delta_secs().clamp(0.008, 0.05) * 1.3;
+    if let Some(k) = &p.kit.push {
+        let g = k.grown();
+        let fade = 1.0 - span(k.t, plow::LONG - 0.10, plow::LONG);
+        let c = sim.soil.on(me + turn * Vec3::NEG_Z * (plow::BLADE_AT + 0.05));
+        let x = turn * Vec3::X * k.half();
+        // il lampo della crescita, poi il filo d'oro a terra e un velo che si alza dalla lama
+        let hot = 1.0 + 2.2 * (1.0 - span(k.t, plow::GROW, plow::GROW + 0.22)) * g;
+        let gold = vec4(2.9, 2.2, 0.95, 1.0) * (hot * fade);
+        for (y, r, dim) in [(0.10, 0.10, 1.0), (0.42, 0.22, 0.45), (0.85, 0.34, 0.16)] {
+            let up = Vec3::Y * y * (0.4 + 0.6 * g);
+            cloud.trace(Kind::Beam, c + up - x, c + up + x, r, life, gold * dim);
+        }
+        for s in [-1.0, 1.0] {
+            cloud.glow(c + x * s + Vec3::Y * 0.35, 0.55 * g, life, gold * 0.5);
+        }
+        let n = (g * 3.0) as usize;
+        for _ in 0..n {
+            let at = c + x * (cloud.r() * 2.0 - 1.0) + Vec3::Y * 0.2;
+            cloud.embers(at, 0.2, 1, 3.0, gold);
+        }
+    }
+    if let Some(s) = p.kit.slam.as_ref().filter(|s| s.t > 0.12 && s.t < plow::HIT + 0.10) {
+        // un arco nel piano di chi guarda: da sopra la testa a terra davanti
+        let u = ((s.t - plow::HIT + 0.09) / 0.09).clamp(0.0, 1.0).powi(2);
+        let left = 1.0 - span(s.t, plow::HIT, plow::HIT + 0.10);
+        let at = |a: f32| me + Vec3::Y * 1.25 + turn * vec3(0.0, a.sin(), -a.cos()) * 2.35;
+        let (from, to) = (1.75, 1.75 - 2.25 * u);
+        const N: usize = 12;
+        for k in 0..N {
+            let (a, b) = (from + (to - from) * k as f32 / N as f32, from + (to - from) * (k + 1) as f32 / N as f32);
+            let much = (k + 1) as f32 / N as f32;
+            if u > 0.02 {
+                cloud.trace(Kind::Beam, at(a), at(b), 0.30 * much, life, vec4(3.0, 2.4, 1.2, 1.0) * (left * much));
+            }
+        }
+        if u < 0.5 {
+            cloud.glow(at(from), 0.6, life, vec4(2.6, 2.0, 0.9, 1.0) * span(s.t, 0.12, 0.26));
+        }
     }
 }
 
