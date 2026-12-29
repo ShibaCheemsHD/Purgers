@@ -6613,3 +6613,28 @@ fn misura_forme_dei_nidi() {
     lair::warm(lids);
     println!("coperchi {:.1} s", t.elapsed().as_secs_f32());
 }
+
+/// Davanti a un nido appena svegliato: quanti nemici ci sono, quanti sanno di chi gioca, quanto è vicino il più vicino.
+#[test]
+#[ignore]
+fn misura_chi_arriva_addosso() {
+    let seed = std::env::var("SEME").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let mut w = World::shift(shift::Zone::of(seed, scape::Biome::Fields), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    for k in 0..w.nests.len().min(3) {
+        let (at, _) = w.doorstep(k);
+        let p = &mut w.players[0];
+        (p.pos, p.prev, p.vel, p.drop) = (at, at, Vec3::ZERO, false);
+        for t in 0..60 * 40 {
+            w.players[0].hp = 100.0;
+            let inp = bot::play(&mut w, k, t, 1 + k as i32);
+            w.step(&[inp]);
+            if t % 240 == 239 {
+                let me = w.players[0].pos;
+                let all: Vec<(f32, bool)> = w.pack.iter().map(|f| (f.pos.distance(me), f.mind.aware())).chain(w.fleas.iter().map(|f| (f.pos.distance(me), f.mind.aware()))).collect();
+                let near = all.iter().map(|a| a.0).fold(999.0, f32::min);
+                println!("NIDO {k} a {} s: {} nemici, {} svegli, {} entro 30 m, il più vicino a {near:.0} m", t / 60, all.len(), all.iter().filter(|a| a.1).count(), all.iter().filter(|a| a.0 < 30.0).count());
+            }
+        }
+        (w.pack, w.fleas) = (vec![], vec![]);
+    }
+}
