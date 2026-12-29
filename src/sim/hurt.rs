@@ -33,6 +33,8 @@ pub const DAZE: f32 = 0.55;
 
 #[derive(Clone, Debug)]
 pub struct Wounds {
+    /// Quanti colpi ha preso: da qui il sorteggio della parte.
+    hits: u32,
     /// Quanto è ferita ogni parte: a uno cede.
     pub part: [f32; 4],
     pub gauze: u8,
@@ -45,7 +47,7 @@ pub struct Wounds {
 }
 impl Default for Wounds {
     fn default() -> Wounds {
-        Wounds { part: [0.0; 4], gauze: GAUZE, mend: None, was: 100.0, daze: None }
+        Wounds { hits: 0, part: [0.0; 4], gauze: GAUZE, mend: None, was: 100.0, daze: None }
     }
 }
 impl Wounds {
@@ -102,7 +104,11 @@ impl World {
         if dmg <= 0.0 {
             return dmg;
         }
-        let part = aim_of(dmg, self.rng.f());
+        // un sorteggio suo: quello del mondo resta com'era, colpiti o no
+        let h = &mut self.players[who].hurt;
+        h.hits = h.hits.wrapping_add(1);
+        let r = ((h.hits as f32 * 12.9898 + who as f32 * 4.1).sin() * 43758.547).rem_euclid(1.0);
+        let part = aim_of(dmg, r);
         let (real, gone) = self.players[who].hurt.take(part, dmg);
         if gone {
             out.ev.push(Ev::Label(
