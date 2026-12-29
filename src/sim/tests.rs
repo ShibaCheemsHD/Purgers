@@ -2580,6 +2580,51 @@ fn premi() -> Input {
 }
 
 #[test]
+fn case_utili_del_borgo() {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut w = World::shift(shift::Zone::of(4, scape::Biome::Fields), 1, &stop).unwrap();
+    let list: Vec<_> = w.shift.as_ref().unwrap().town.iter().map(|h| (h.help, h.at)).collect();
+    let count = |k| list.iter().filter(|h| h.0 == k).count();
+    assert!(count(town::Help::Shop) == 1 && count(town::Help::Cellar) >= 2 && count(town::Help::Bell) == 1, "{list:?}");
+    let go = |w: &mut World, at: Vec3| {
+        let p = &mut w.players[0];
+        (p.pos, p.prev, p.vel, p.drop) = (at, at, Vec3::ZERO, false);
+        w.step(&[Input { hand: true, ..Input::default() }]);
+        w.step(&[Input::default()]);
+    };
+    let at = |k| list.iter().find(|h| h.0 == k).unwrap().1;
+    w.players[0].kit.spare_tank = 0;
+    go(&mut w, at(town::Help::Shop));
+    assert_eq!(w.players[0].kit.spare_tank, w.players[0].kit.most().0, "la bottega riempie");
+    w.players[0].kit.spare_tank = 0;
+    go(&mut w, at(town::Help::Shop));
+    assert_eq!(w.players[0].kit.spare_tank, 0, "poi è vuota per un po'");
+    let from = at(town::Help::Cellar);
+    go(&mut w, from);
+    let to = w.players[0].pos;
+    println!("cantina: da {from} a {to}");
+    assert!(to.distance(from) > 40.0 && w.players[0].dark > 0.8);
+    assert!(list.iter().any(|h| h.0 == town::Help::Cellar && h.1.distance(to) < 1.0));
+    // la campana porta via chi sta attorno
+    let bell = at(town::Help::Bell);
+    (w.pack, w.fleas) = (vec![], vec![]);
+    let q = w.soil.on(bell + vec3(60.0, 0.0, 0.0));
+    w.spawn_flayed(q, 0.0, Mode::Fight);
+    go(&mut w, bell);
+    let away = w.soil.on(bell + vec3(60.0, 0.0, 70.0));
+    (w.players[0].pos, w.players[0].prev) = (away, away);
+    let id = w.pack.iter().min_by(|a, b| a.pos.distance(q).total_cmp(&b.pos.distance(q))).unwrap().id;
+    let far = |w: &World| w.pack.iter().find(|f| f.id == id).map(|f| f.pos.distance(bell));
+    let was = far(&w).unwrap();
+    (0..60 * 14).for_each(|_| {
+        w.players[0].hp = 100.0;
+        w.step(&[Input::default()]);
+    });
+    println!("campana: da {was:.0} m a {:?}", far(&w));
+    assert!(far(&w).is_none_or(|d| d < was - 15.0));
+}
+
+#[test]
 fn doni_campagna_e_borgo() {
     use boon::State;
     use places::Place;
@@ -6546,4 +6591,19 @@ fn difficolta_che_sale() {
     s.zone.rank = 3;
     s.time = 0.0;
     assert_eq!(s.swell((4, 16)), (4, 16));
+}
+
+/// Quanto costano le forme uguali per ogni zona, e quanto i coperchi dei nidi di una.
+#[test]
+#[ignore]
+fn misura_forme_dei_nidi() {
+    let t = std::time::Instant::now();
+    lair::warm(vec![]);
+    println!("uguali {:.1} s", t.elapsed().as_secs_f32());
+    let z = shift::Zone::of(4, scape::Biome::Fields);
+    println!("pianta {:.1} s", t.elapsed().as_secs_f32());
+    let lids: Vec<_> = z.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect();
+    println!("{} coperchi", lids.len());
+    lair::warm(lids);
+    println!("coperchi {:.1} s", t.elapsed().as_secs_f32());
 }

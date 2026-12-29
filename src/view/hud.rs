@@ -46,6 +46,8 @@ pub enum Tag {
     Goal,
     Drill,
     Edges,
+    /// Il buio di quando si scende in cantina.
+    Hood,
     RackKey(usize),
     Station,
     StationIcon,
@@ -323,6 +325,7 @@ pub fn setup(
     cmd.spawn((Root, full())).with_children(|p| {
         let skin = b.skin(Panel::edges());
         b.put(p, Tag::Edges, (skin, full(), Visibility::Hidden));
+        b.put(p, Tag::Hood, (full(), BackgroundColor(Color::NONE)));
         b.group(p, Some(Tag::Fight), (full(), Visibility::Hidden), |b, p| {
             // in basso si scurisce appena: i numeri si leggono anche con la carne chiara dei nemici dietro
             let dark = |a: f32, at: f32| ColorStop::new(Color::srgba(0.004, 0.006, 0.005, a), percent(at));
@@ -842,6 +845,8 @@ pub fn update(
     c.show(Tag::Goal, live && !map && down.is_none());
     c.show(Tag::Drill, live && flow.stage == Stage::Range);
     c.show(Tag::Edges, fight && down.is_none());
+    // resta nero un momento, poi si sbuca
+    c.back(Tag::Hood, Color::srgba(0.0, 0.0, 0.0, (p.dark * 1.7).min(1.0)));
     c.show(Tag::Map, map && down.is_none());
     c.show(Tag::Down, live && down.is_some());
     c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4);

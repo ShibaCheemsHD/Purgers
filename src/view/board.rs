@@ -1307,11 +1307,13 @@ fn fire(b: &Board, c: Cue, cloud: &mut Cloud, view: &mut View, look: &mut Look) 
             let p = mid(k) + vec3(WORK.x, 4.0, WORK.z) * K;
             cloud.star(p, 3.4, 0.16, rgb(0xffe2a0, 9.0));
             cloud.ring(p, Vec3::Y, 4.6, 0.45, rgb(0xff8a30, 4.0));
-            for _ in 0..16 {
+            for n in 0..18 {
                 let d = cloud.any();
                 let v = d * 3.6 + Vec3::Y * 1.6;
                 cloud.fire(p + d * 0.4, v, 1.3, 0.45, rgb(0xff9a3c, 4.0));
-                cloud.soot(p + d * 0.5, v * 0.7, 1.8, 1.1, rgb(0x2a1a18, 1.0), 0.7);
+                if n % 3 == 0 {
+                    cloud.soot(p + d * 0.9 + Vec3::Y * 0.6, v * 0.5 + Vec3::Y * 1.6, 1.5, 0.9, rgb(0x6a4a40, 1.0), 0.45);
+                }
             }
             cloud.sparks(p, Vec3::Y, 60, 9.0, 6.0, rgb(0xffb040, 9.0));
         }
