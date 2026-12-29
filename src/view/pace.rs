@@ -5,6 +5,7 @@ use crate::view::opts::Opts;
 use bevy::camera::visibility::{CascadesVisibleEntities, VisibleEntities};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::render::render_resource::{PipelineCache, PipelineDescriptor};
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::view::window::prepare_windows;
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -91,7 +92,7 @@ fn lap<const K: usize>(mut l: ResMut<Lap>) {
     l.0 = Instant::now();
 }
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Pace>().add_systems(First, begin).add_systems(Last, close);
+    app.insert_resource(Tick(Instant::now())).init_resource::<Pace>().add_systems(First, begin).add_systems(Last, close);
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     use RenderSystems::{Cleanup, CreateViews, ExtractCommands, Prepare, PrepareMeshes, Queue};
     render.insert_resource(Lap(Instant::now())).add_systems(
@@ -102,9 +103,23 @@ pub fn plugin(app: &mut App) {
             lap::<1>.after(CreateViews).before(prepare_windows),
             lap::<2>.after(prepare_windows).before(Queue),
             lap::<3>.after(Prepare).before(RenderSystems::Render),
-            (lap::<4>, || _ = DRAWS.fetch_add(1, Relaxed)).chain().after(RenderSystems::Render).before(Cleanup),
+            (lap::<4>, || _ = DRAWS.fetch_add(1, Relaxed), late).chain().after(RenderSystems::Render).before(Cleanup),
         ),
     );
+}
+
+/// Ogni modo di disegnare va preparato dalla scheda video la prima volta che serve, e fino ad allora la cosa non si vede.
+/// Qui si scrive quali arrivano tardi: devono stare tutti in `nursery.rs`.
+fn late(cache: Res<PipelineCache>, mut n: Local<usize>) {
+    let new: Vec<_> = cache.pipelines().skip(*n).collect();
+    *n += new.len();
+    for p in new {
+        if let PipelineDescriptor::RenderPipelineDescriptor(d) = &p.descriptor {
+            let defs: Vec<String> = d.fragment.iter().flat_map(|f| &f.shader_defs).map(|d| format!("{d:?}")).filter(|d| !d.contains("MAX_") && !d.contains("Int")).collect();
+            let cull = d.primitive.cull_mode;
+            crate::diary::note(format!("DISEGNO NUOVO {} cull {cull:?} campioni {} vertici {} {}", d.label.as_deref().unwrap_or("?"), d.multisample.count, d.vertex.buffers.iter().map(|b| b.attributes.len()).sum::<usize>(), if super::prova::running() { defs.join(" ") } else { String::new() }));
+        }
+    }
 }
 
 /// Media, uno per cento più lento e peggiore, in fotogrammi al secondo e millisecondi.
@@ -118,7 +133,23 @@ fn sum_up(frames: &mut [f32]) -> (f32, f32, f32) {
     (mean(frames), mean(slow), frames[frames.len() - 1])
 }
 
-fn begin(mut pace: ResMut<Pace>) {
+/// I gruppi del fotogramma, nell'ordine di `mod.rs`: quando uno scatto è colpa del processore si sa di chi.
+const GROUPS: [&str; 16] = [
+    "stile e cielo", "tuffo", "camera", "luce", "pezzi", "ammaccature", "pelle", "terreno e abitanti", "angelo", "effetti", "tratto", "suoni",
+    "interfaccia", "", "simulazione", "comandi e fasi",
+];
+static MARKS: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+#[derive(Resource)]
+pub struct Tick(Instant);
+pub fn mark<const K: usize>(mut t: ResMut<Tick>) {
+    MARKS[K].store(t.0.elapsed().as_micros() as u32, Relaxed);
+    t.0 = Instant::now();
+}
+/// Oltre questi millisecondi uno scatto si scrive.
+const JOLT: f32 = 40.0;
+
+fn begin(mut pace: ResMut<Pace>, mut t: ResMut<Tick>) {
+    t.0 = Instant::now();
     pace.begun = Instant::now();
 }
 
@@ -151,6 +182,12 @@ fn close(
     let begun = pace.begun;
     pace.main.add(begun);
     pace.last = begun.elapsed().as_secs_f32();
+    if pace.last * 1e3 > JOLT {
+        let mut all: Vec<(f32, &str)> = MARKS.iter().zip(GROUPS).map(|(m, n)| (m.load(Relaxed) as f32 / 1e3, n)).collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let who: String = all.iter().take(3).map(|(ms, n)| format!(" {n} {ms:.0}")).collect();
+        crate::diary::note(format!("SCATTO di {:.0} ms:{who}", pace.last * 1e3));
+    }
     pace.frames.push(time.delta_secs() * 1e3);
     pace.foes = pace.foes.max(view.sim.foes_alive());
     pace.clock += time.delta_secs();
@@ -169,7 +206,8 @@ fn close(
     let n = DRAWS.swap(0, Relaxed).max(1) as f32;
     let draw: String =
         STEPS.iter().zip(&DRAWN).map(|(s, d)| format!(" {s} {:.1}", d.swap(0, Relaxed) as f32 / 1e3 / n)).collect();
-    let row = format!(
+    let notes: String = crate::diary::notes().into_iter().map(|n| format!("        {n}\n")).collect();
+    let row = notes + &format!(
         "{:>5.0} s | {fps:>4.0} fps, lenti {low:>4.0}, peggiore {worst:>4.0} ms | nemici {:>3} | simulazione {:.1} ms \
          (max {:.0}), superfici {:.1} (max {:.0}) rifatte {}, gioco in tutto {:.1} (max {:.0}) | disegno:{draw} | corpi {}, in vista {things} oggetti, {:.2} M \
          triangoli, ombre del sole {:.2} M{}{}",

@@ -2,6 +2,7 @@
 use super::mesh::{self, Fresh, Shape};
 use super::{View, nest, warm};
 use crate::sim::shift::Zone;
+use crate::sim::voxel::Grid;
 use crate::sim::{Mode, World as Sim};
 use bevy::prelude::*;
 use bevy::tasks::TaskPoolBuilder;
@@ -16,9 +17,12 @@ pub enum Order {
 }
 pub struct Baked {
     pub sim: Sim,
+    /// Tutte le superfici sono sulla scheda video.
+    pub fed: bool,
     shapes: HashMap<u32, Shape>,
-    known: HashSet<usize>,
     fresh: Vec<Fresh>,
+    /// Gli stampi uguali in ogni zona: le loro superfici restano sulla scheda video per le prossime.
+    pins: Vec<(usize, Grid)>,
     ground: Vec<Option<Mesh>>,
     dirt: Vec<Option<Mesh>>,
     afar: super::afar::Afar,
@@ -46,11 +50,13 @@ impl Job {
         let stop = Arc::new(AtomicBool::new(false));
         let quit = stop.clone();
         std::thread::spawn(move || {
+            // la dispensa del menu prepara proprio ciò che serve qui: farlo in due sarebbe farlo due volte
+            let _turn = KITCHEN.lock().unwrap_or_else(|e| e.into_inner());
             let sim = match order {
                 Order::Shift(z) => Sim::shift(z, 1, &quit),
                 Order::Range => Some(Sim::range(Mode::Dummy, 1)),
             };
-            if let Some(b) = sim.and_then(|s| bake(s, &quit)) {
+            if let Some(b) = sim.and_then(|s| bake(s, STOCK.lock().unwrap().clone().unwrap_or_default(), &quit)) {
                 // se nessuno aspetta più, pazienza
                 _ = tx.send(b);
             }
@@ -68,15 +74,113 @@ impl Job {
     }
 }
 
-pub(super) fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
+static KITCHEN: Mutex<()> = Mutex::new(());
+/// Gli stampi che la scheda video ha già, o avrà prima di entrare: chi cuoce non li rifà.
+static STOCK: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+/// Quanti processori si prende chi lavora in sottofondo: due restano a chi intanto disegna.
+fn hands() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get()).saturating_sub(2).max(1)
+}
+/// Il menu: le superfici che servono in ogni zona, prima ancora di scegliere la missione.
+pub struct Pantry(Mutex<Receiver<(Vec<Fresh>, Vec<(usize, Grid)>)>>);
+impl Pantry {
+    pub fn open() -> Pantry {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _turn = KITCHEN.lock().unwrap_or_else(|e| e.into_inner());
+            let mut clock = crate::diary::Laps::new("DISPENSA");
+            let work = (hands() / 2).max(1);
+            crate::sim::lair::early(work);
+            clock.lap("nidi");
+            let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
+            let all: Vec<Grid> = crate::sim::flora::common(work).into_iter().chain(crate::sim::lair::common()).collect();
+            clock.lap("piante e cose");
+            let all: Vec<_> = warm().into_iter().chain(all.into_iter().zip(1..).map(|(g, k)| crate::sim::Body::new(SHELF + k, g, far))).collect();
+            let pool = TaskPoolBuilder::new().num_threads(work).build();
+            let fresh = mesh::refresh(all.iter(), &mut HashMap::new(), &mut HashSet::new(), 0.0, &pool);
+            clock.lap("superfici");
+            let pins: Vec<_> = all.into_iter().filter_map(|b| Some((b.grid.twin()?, b.grid))).collect();
+            STOCK.lock().unwrap().get_or_insert_default().extend(pins.iter().map(|p| p.0));
+            _ = tx.send((fresh, pins));
+        });
+        Pantry(Mutex::new(rx))
+    }
+    pub fn take(&self) -> Option<(Vec<Fresh>, Vec<(usize, Grid)>)> {
+        self.0.lock().unwrap().try_recv().ok()
+    }
+}
+/// Numeri dei pezzi della dispensa: non esistono in nessun mondo.
+const SHELF: u32 = 3_900_000_000;
+
+/// Quanti byte di superfici si passano alla scheda video in un fotogramma: tutte insieme fermavano il gioco per secondi.
+const SPOON: usize = 5_000_000;
+impl Baked {
+    /// Passa alla scheda video un altro cucchiaio di superfici. Vero quando sono finite.
+    pub fn feed(&mut self, meshes: &mut Assets<Mesh>, much: usize) -> bool {
+        spoon(&mut self.fresh, meshes, much)
+    }
+}
+fn weight(m: &Mesh) -> usize {
+    m.get_vertex_buffer_size() + m.indices().map_or(0, |i| i.len() * 4)
+}
+fn spoon(fresh: &mut [Fresh], meshes: &mut Assets<Mesh>, much: usize) -> bool {
+    let mut left = much as isize;
+    for f in fresh.iter_mut().filter(|f| f.mesh.is_some()) {
+        if left <= 0 {
+            return false;
+        }
+        left -= f.mesh.iter().chain(f.less.iter().flatten()).map(weight).sum::<usize>() as isize;
+        f.coat = f.take(meshes);
+    }
+    true
+}
+/// Un cucchiaio per fotogramma: prima la dispensa del menu, poi la zona che aspetta. Mentre si cade si può correre.
+pub fn serve(
+    mut flow: ResMut<super::flow::Flow>,
+    mut view: ResMut<View>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut pantry: Local<Option<Pantry>>,
+    mut shelf: Local<Option<(Vec<Fresh>, Vec<(usize, Grid)>)>>,
+    mut open: Local<bool>,
+) {
+    if !super::prova::running() || super::prova::pantry() {
+        if !std::mem::replace(&mut *open, true) {
+            *pantry = Some(Pantry::open());
+        }
+        if let Some(got) = pantry.as_ref().and_then(|p| p.take()) {
+            (*shelf, *pantry) = (Some(got), None);
+        }
+    }
+    if let Some((fresh, _)) = &mut *shelf {
+        if !spoon(fresh, &mut meshes, SPOON) {
+            return;
+        }
+        let (fresh, pins) = shelf.take().unwrap();
+        for f in fresh {
+            if let (Some(t), Some(c)) = (f.twin, f.coat) {
+                view.twins.entry((t, f.block)).or_insert(c);
+            }
+        }
+        view.pins.extend(pins);
+    }
+    let dive = flow.stage == super::flow::Stage::Drop;
+    if let Some(b) = flow.baked.as_mut()
+        && !b.fed
+    {
+        b.fed = b.feed(&mut meshes, if dive { SPOON * 4 } else { SPOON });
+    }
+}
+
+pub(super) fn bake(sim: Sim, mut known: HashSet<usize>, stop: &AtomicBool) -> Option<Baked> {
     let quit = || stop.load(Ordering::Relaxed);
     if quit() {
         return None;
     }
     // un processore resta libero per chi intanto gira nel deposito
-    let work = std::thread::available_parallelism().map_or(2, |n| n.get()).saturating_sub(1).max(1);
+    let work = hands();
     let pool = TaskPoolBuilder::new().num_threads(work).build();
-    let (mut shapes, mut known) = (HashMap::new(), HashSet::new());
+    let mut clock = crate::diary::Laps::new("SUPERFICI");
+    let mut shapes = HashMap::new();
     let mut extra = warm();
     // e i nemici che ancora non ci sono: una razza fatta quando compare fermava il gioco anche per mezzo secondo
     let kinds = sim.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes());
@@ -84,17 +188,28 @@ pub(super) fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
     extra.extend(kinds.cloned().zip(500..).map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)));
     // di ogni stampo se ne prepara uno: gli altri lo copiano quando ci si avvicina
     let mut once = HashSet::new();
-    let still = sim.props.iter().map(|p| &p.body).filter(|b| b.grid.twin().is_none_or(|t| once.insert(t)));
+    let still: Vec<_> = sim.props.iter().map(|p| &p.body).filter(|b| b.grid.twin().is_none_or(|t| once.insert(t))).collect();
+    let still = still.into_iter();
+    // le case sono di una zona sola: quelle non si tengono
+    let own = |g: &Grid| crate::sim::flora::Kind::of(g).is_some_and(|k| k.0.own());
+    let pins = still.clone().chain(&warm()).filter(|b| !own(&b.grid)).filter_map(|b| Some((b.grid.twin()?, b.grid.clone()))).collect();
     let fresh = mesh::refresh(sim.movers().chain(still).chain(&extra), &mut shapes, &mut known, 0.0, &pool);
+    clock.lap("forme");
     if quit() {
         return None;
     }
     let (ground, dirt) = (nest::ground(&sim), nest::tiles(&sim));
+    clock.lap("terreno");
     let afar = super::afar::Afar::bake(&sim);
-    (!quit()).then_some(Baked { sim, shapes, known, fresh, ground, dirt, afar })
+    clock.lap("lontananza");
+    (!quit()).then_some(Baked { sim, shapes, fresh, pins, fed: false, ground, dirt, afar })
 }
 
 impl View {
+    /// Gli stampi che la scheda video ha già e che valgono in ogni zona.
+    pub fn stock(&self) -> HashSet<usize> {
+        self.pins.keys().copied().collect()
+    }
     /// Passa a un altro mondo.
     pub fn enter(&mut self, sim: Sim) {
         // i miracoli scelti al banco vengono con chi gioca
@@ -104,16 +219,24 @@ impl View {
         self.pending.clear();
         self.epoch += 1;
         self.shapes.clear();
-        self.twins.clear();
-        self.fine.clear();
-        self.known.clear();
+        // le versioni fini erano di chi stava vicino: gli stampi che restano tornano come prima
+        for (t, f) in std::mem::take(&mut self.fine) {
+            if let super::fine::Fine::Ready(old, _) = f {
+                self.twins.insert((t, 0), old);
+            }
+        }
+        self.twins.retain(|k, _| self.pins.contains_key(&k.0));
+        self.known = self.stock();
         self.fresh.clear();
         (self.ground, self.dirt) = (None, None);
         self.afar = default();
     }
     pub fn enter_baked(&mut self, b: Baked) {
         self.enter(b.sim);
-        (self.shapes, self.known, self.fresh) = (b.shapes, b.known, b.fresh);
+        STOCK.lock().unwrap().get_or_insert_default().extend(b.pins.iter().map(|p| p.0));
+        self.pins.extend(b.pins);
+        self.known.extend(b.fresh.iter().filter_map(|f| f.twin));
+        (self.shapes, self.fresh) = (b.shapes, b.fresh);
         (self.ground, self.dirt) = (Some(b.ground), Some(b.dirt));
         self.warm = warm();
         self.afar = b.afar;
@@ -190,7 +313,7 @@ mod tests {
     #[ignore]
     fn misura_peso_della_zona() {
         let stop = AtomicBool::new(false);
-        let b = bake(Sim::shift(Zone::roll(3), 1, &stop).unwrap(), &stop).unwrap();
+        let b = bake(Sim::shift(Zone::roll(3), 1, &stop).unwrap(), HashSet::new(), &stop).unwrap();
         let mut rows: Vec<(String, usize, usize, usize)> = vec![];
         let mut add = |name: String, m: &Mesh| {
             let t = m.indices().map_or(0, |i| i.len());

@@ -115,6 +115,8 @@ pub struct View {
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
     twins: HashMap<(usize, usize), Coat>,
+    /// Gli stampi che valgono in ogni zona: tenerne uno tiene vivo l'indirizzo che lo riconosce, e le sue superfici in `twins`.
+    pins: HashMap<usize, crate::sim::voxel::Grid>,
     /// Gli edifici vicini, con le loro versioni più fini.
     fine: HashMap<usize, fine::Fine>,
     /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
@@ -369,6 +371,7 @@ impl Plugin for ViewPlugin {
             shown: default(),
             shapes: default(),
             twins: default(),
+            pins: default(),
             fine: default(),
             veiled: vec![],
             known: default(),
@@ -457,22 +460,25 @@ impl Plugin for ViewPlugin {
         .add_plugins((pace::plugin, day::plugin, wake::plugin, land::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
+        .add_systems(PreUpdate, load::serve.after(flow::run))
+        .add_systems(PreUpdate, pace::mark::<15>.after(controls))
+        .add_systems(Update, pace::mark::<14>.before(opts::apply))
         .add_systems(
             Update,
             (
-                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run).chain(),
-                plunge,
-                (camera, dome).chain(),
-                (style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(),
-                (afar::update, afar::herd, sync).chain(),
-                dent::update,
-                skin::follow,
-                (hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
-                (style::outline, style::chalk).chain(),
-                sound::play,
-                (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(),
+                ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run).chain(), pace::mark::<0>).chain(),
+                (plunge, pace::mark::<1>).chain(),
+                ((camera, dome).chain(), pace::mark::<2>).chain(),
+                ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(), pace::mark::<3>).chain(),
+                ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
+                (dent::update, pace::mark::<5>).chain(),
+                (skin::follow, pace::mark::<6>).chain(),
+                ((hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<7>).chain(),
+                ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
+                ((fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
+                ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
+                (sound::play, pace::mark::<11>).chain(),
+                ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
             )
                 .chain(),
         );
@@ -1017,14 +1023,14 @@ fn sync(
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
-    pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
+    pace.redone += fresh.iter().filter(|f| f.mesh.is_some() || f.coat.is_some()).count() as u32;
     let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
-    for f in fresh {
+    for mut f in fresh {
         let key = (f.block, f.glass);
-        let coat = match (f.mesh, f.twin) {
+        // quelle di una zona intera sono già sulla scheda video: vedi `load::serve`
+        let made = f.coat.take().or_else(|| f.take(&mut meshes));
+        let coat = match (made, f.twin) {
             (Some(m), twin) => {
-                let mut all = std::iter::once(Some(m)).chain(f.less);
-                let m = Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(m))));
                 if let Some(t) = twin {
                     view.twins.insert((t, f.block), m.clone());
                 }

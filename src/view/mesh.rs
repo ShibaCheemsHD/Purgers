@@ -1484,6 +1484,15 @@ pub struct Fresh {
     /// Pezzo mai toccato: lo stampo da cui esce. Senza mesh, vale quella già fatta per un gemello.
     pub twin: Option<usize>,
     pub copy: bool,
+    /// Le stesse, già passate alla scheda video.
+    pub coat: Option<super::thin::Coat>,
+}
+impl Fresh {
+    /// Passa le superfici alla scheda video.
+    pub fn take(&mut self, meshes: &mut Assets<Mesh>) -> Option<super::thin::Coat> {
+        let mut all = std::iter::once(Some(self.mesh.take()?)).chain(std::mem::take(&mut self.less));
+        Some(super::thin::Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(m)))))
+    }
 }
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
@@ -1536,7 +1545,7 @@ pub fn refresh<'a>(
                 mesh: None,
                 less: default(),
                 twin: None,
-                copy: false,
+                copy: false, coat: None
             }));
             if o.grid.dims != g.dims {
                 (o.grid, o.time) = (Arc::new(g.clone()), time);
@@ -1574,7 +1583,7 @@ pub fn refresh<'a>(
                 mesh: None,
                 less: default(),
                 twin,
-                copy: true,
+                copy: true, coat: None
             }));
             continue;
         }
@@ -1587,7 +1596,7 @@ pub fn refresh<'a>(
         if let Some(who) = super::dress::suited(g) {
             let id = b.id;
             let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
-                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false }).collect()
+                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false, coat: None }).collect()
             };
             if fresh && time > 0.0 && twin.is_none() && g.count > DRESSY {
                 o.wait.fill(false);
@@ -1618,7 +1627,7 @@ pub fn refresh<'a>(
                 let less = mesh.as_ref().filter(|_| !glass).map_or(default(), |m| thin(m, g.size));
                 // compatte da subito: quelle di una zona intera aspettano tutte insieme in memoria
                 let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
-                Fresh { id, block: k, glass, mesh, less, twin, copy: false }
+                Fresh { id, block: k, glass, mesh, less, twin, copy: false, coat: None }
             };
             if !fresh || time > 0.0 && twin.is_none() && g.count > BULKY {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
@@ -1656,8 +1665,8 @@ pub fn refresh<'a>(
             for (id, r, size, twin, n) in relics {
                 s.spawn(async move {
                     let (mesh, less) = super::relic::ready(r, size).clone();
-                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false });
-                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false }).chain(none).collect::<Vec<_>>()
+                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false, coat: None });
+                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false, coat: None }).chain(none).collect::<Vec<_>>()
                 });
             }
         })

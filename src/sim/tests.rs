@@ -6638,3 +6638,36 @@ fn misura_chi_arriva_addosso() {
         (w.pack, w.fleas) = (vec![], vec![]);
     }
 }
+
+/// Una marcia dall'atterraggio al primo nido: ogni dieci secondi quanti demoni si vedono, quanti gli stanno addosso, e quanto costa un passo.
+#[test]
+#[ignore]
+fn misura_affollamento() {
+    let seed = std::env::var("SEME").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let mut w = World::shift(shift::Zone::of(seed, scape::Biome::Fields), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    crate::diary::notes().iter().for_each(|n| println!("{n}"));
+    let land = w.shift.as_ref().unwrap().zone.land;
+    let k = (0..w.nests.len()).filter(|k| !w.nests[*k].lone()).min_by(|a, b| w.nests[*a].at.distance(vec3(land.x, 0.0, land.y)).total_cmp(&w.nests[*b].at.distance(vec3(land.x, 0.0, land.y)))).unwrap();
+    let at = w.soil.on(vec3(land.x, 0.0, land.y));
+    let p = &mut w.players[0];
+    (p.pos, p.prev, p.vel, p.drop) = (at, at, Vec3::ZERO, false);
+    let (mut hurt, mut last, mut worst, mut t0) = (0.0, 100.0, 0.0f32, std::time::Instant::now());
+    for t in 0..60 * 180 {
+        hurt += (last - w.players[0].hp).max(0.0);
+        w.players[0].hp = 100.0;
+        last = 100.0;
+        let inp = bot::play(&mut w, k, t, 2);
+        let s = std::time::Instant::now();
+        w.step(&[inp]);
+        worst = worst.max(s.elapsed().as_secs_f32() * 1e3);
+        if t % 600 == 599 {
+            let me = w.players[0].pos;
+            let all: Vec<(f32, bool)> = w.pack.iter().map(|f| (f.pos.distance(me), f.mind.aware())).chain(w.fleas.iter().map(|f| (f.pos.distance(me), f.mind.aware()))).collect();
+            println!(
+                "{:>3} s, al nido {:.0} m: {} nemici, {} entro 80 m, {} svegli entro 35 m; uccisi {}; danni {hurt:.0}; passo medio {:.1} ms, peggiore {worst:.0}",
+                (t + 1) / 60, w.nests[k].at.distance(me), all.len(), all.iter().filter(|a| a.0 < 80.0).count(), all.iter().filter(|a| a.0 < 35.0 && a.1).count(), w.kills + w.squashed, t0.elapsed().as_secs_f32() * 1e3 / 600.0
+            );
+            (hurt, worst, t0) = (0.0, 0.0, std::time::Instant::now());
+        }
+    }
+}

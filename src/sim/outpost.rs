@@ -207,6 +207,9 @@ impl Spot {
 }
 
 static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
+pub(super) fn all() -> Vec<Grid> {
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|d| d.values().cloned()).collect()
+}
 pub(super) fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
     let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
     let new = || {

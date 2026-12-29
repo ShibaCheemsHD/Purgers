@@ -62,7 +62,7 @@ pub(super) fn start(mut v: ResMut<View>, mut l: ResMut<Look>, mut opts: ResMut<O
     if biome().is_some() {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let sim = Sim::shift(super::prova::zone(), 1, &stop).unwrap();
-        v.enter_baked(super::load::bake(sim, &stop).unwrap());
+        v.enter_baked(super::load::bake(sim, default(), &stop).unwrap());
         return;
     }
     let mut sim = Sim::new(1);

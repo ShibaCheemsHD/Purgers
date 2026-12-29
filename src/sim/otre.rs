@@ -21,7 +21,7 @@ const VOX: f32 = model::VOX;
 pub const BUSY: usize = 2;
 /// L'orda che parte dal nido: scorticati e pulci. E i nemici svegli oltre i quali se ne tagliano.
 pub const HORDE: (usize, usize) = (18, 66);
-pub const FULL: usize = 100;
+pub const FULL: usize = 150;
 /// Da che distanza vede chi gioca, o sente un compagno che lo ha già visto.
 const SIGHT: f32 = 24.0;
 const NEAR: f32 = 15.0;

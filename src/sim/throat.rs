@@ -22,8 +22,10 @@ pub const SMALL: f32 = 0.80;
 pub const PLAIN: f32 = 1.15;
 pub const GREAT: f32 = 1.70;
 /// Vivi oltre i quali le gole aspettano.
-pub const MAX_FLEAS: usize = 20;
-pub const MAX_FLAYED: usize = 8;
+pub const MAX_FLEAS: usize = 54;
+pub const MAX_FLAYED: usize = 18;
+/// Conta solo chi si batte qui attorno: una pattuglia di passaggio, o chi dorme altrove, non chiude le gole.
+const CROWD: f32 = 60.0;
 /// Una bocca aperta partorisce a raffica: quante spinte, e quanti scorticati e pulci per spinta, dalla piccola alla
 /// grande. Chi la strozza a metà ferma le altre.
 pub const LITTER: [(u8, usize, usize); 3] = [(4, 0, 2), (2, 1, 2), (3, 1, 3)];
@@ -36,8 +38,8 @@ const AGONY: f32 = 1.5;
 /// Quando, da aperta, sputa chi sale.
 const SPIT: f32 = 0.24;
 /// Da quanto vicino una gola si mette al lavoro, e quanto lontano smette. Oltre `ASLEEP` non si muove nemmeno.
-const HEAR: f32 = 32.0;
-const FORGET: f32 = 46.0;
+const HEAR: f32 = 52.0;
+const FORGET: f32 = 68.0;
 const ASLEEP: f32 = 90.0;
 /// Sotto queste parti di base e di punta un petalo si stacca.
 const LOW: f32 = 0.74;
@@ -721,7 +723,12 @@ impl World {
         }
         g.t += DT;
         let c = g.center();
-        let full = if g.size < 0.95 { self.fleas.len() >= MAX_FLEAS } else { self.pack.len() >= MAX_FLAYED };
+        let here = |p: Vec3, m: &super::mind::Mind| m.aware() && p.distance(c) < CROWD;
+        let full = if g.size < 0.95 {
+            self.fleas.iter().filter(|f| here(f.pos, &f.mind)).count() >= MAX_FLEAS
+        } else {
+            self.pack.iter().filter(|f| here(f.pos, &f.mind)).count() >= MAX_FLAYED
+        };
         g.phase = match g.phase {
             Phase::Rest(t) if g.awake && (t > DT || !full) => {
                 if t > DT {
