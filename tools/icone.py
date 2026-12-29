@@ -11,15 +11,9 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt
 
-from xilo import GAP, INK, N, U, at, cell, cut, dot, feather, fill, flip, line, move, press, turn
+from xilo import GAP, INK, N, U, at, cell, cut, dot, feather, fill, flip, line, move, press, tooth, turn
 
 SIDE = 192
-
-
-def tooth(x, y, r, deg, w=4.0, c=INK):
-    """Uno spuntone: la base in (x, y), la punta a `r`."""
-    a, b, t = at(x, y, w, deg - 90), at(x, y, w, deg + 90), at(x, y, r, deg)
-    return fill(f"M{a[0]:.2f} {a[1]:.2f}L{t[0]:.2f} {t[1]:.2f}L{b[0]:.2f} {b[1]:.2f}Z", c)
 
 
 # ---- armi, come sono modellate in src/view/tools.rs
@@ -110,14 +104,6 @@ def drop():
     return o + line("M10 59H90", 4, GAP, cap="butt") + line("M50 64V93M37 75H63", 6.5, GAP, cap="butt")
 
 
-def halo():
-    """L'Anello: un'aureola coi suoi raggi."""
-    o = "".join(tooth(50 + 41 * np.sin(a), 54 - 19 * np.cos(a), r, np.degrees(a), 4.6) for a, r in ((-1.15, 17), (-0.62, 24), (0, 30), (0.62, 24), (1.15, 17)))
-    o += '<ellipse cx="50" cy="58" rx="47" ry="26" fill="%s"/><ellipse cx="50" cy="58" rx="45" ry="24" fill="%s"/>' % (GAP, INK)
-    o += '<ellipse cx="50" cy="56" rx="31" ry="11.5" fill="%s"/>' % GAP
-    return turn(o, -10)
-
-
 # ---- nemici
 def flayed():
     """Lo Scorticato di fronte: la bocca, e le ossa su cui cammina."""
@@ -196,9 +182,21 @@ def clock():
     return o + fill("M30 21H70Q68 28 62 33H38Q32 28 30 21Z", GAP) + fill("M50 56L36 66Q31 71 30 79H34Q50 62 66 79H70Q69 71 64 66Z", GAP)
 
 
+def beast():
+    """La Prima Bozza: di profilo, il dorso con gli spuntoni, il teschio basso, le zampe a colonna."""
+    o = "".join(tooth(*q) for q in ((33, 36, 24, -16, 7), (47, 30, 27, -5, 8), (61, 30, 26, 7, 8), (75, 38, 22, 22, 7)))
+    o += fill("M84 44Q96 52 100 72Q90 62 80 62Z")
+    o += fill("M24 46Q34 24 54 25Q78 26 86 48Q89 60 84 66H28Q20 58 24 46Z", INK, 1.6)
+    for x in (30, 50, 72):
+        o += fill(f"M{x} 58H{x + 13}L{x + 11} 80L{x + 15} 90H{x - 3}L{x + 1} 80Z", INK, 1.6)
+    o += fill("M30 40Q14 38 4 52L0 62L8 64L10 70L16 66L20 71L26 65Q34 60 34 50Z", INK, 1.8)
+    o += dot(17, 52, 4.2, GAP) + line("M6 62L24 60", 1.8, GAP)
+    return o + "".join(line(p, 2.6, GAP) for p in ("M42 34Q38 46 42 58", "M54 31Q51 45 54 58", "M66 33Q65 46 67 58"))
+
+
 CARVED = [
-    halo, crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
-    wing, check, lambda: mouse(True), lambda: mouse(False), clock,
+    crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
+    wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast,
 ]
 
 
@@ -229,5 +227,5 @@ if __name__ == "__main__":
     for k, draw in enumerate(CARVED):
         body, none = cell(lambda: move(draw(), 6, 6, 0.88))
         for row, rich in enumerate((True, False)):
-            sheet.paste(plate(press(fit(body), none, k + 40, rich, False)[0]), (SIDE * k, SIDE * row))
+            sheet.paste(plate(press(fit(body), none, k + 41, rich, False)[0]), (SIDE * k, SIDE * row))
     sheet.save("assets/icone.png")

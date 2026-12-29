@@ -8,7 +8,7 @@ import bevy_pbr::render::{
 };
 
 struct Nib {
-    // rgb inchiostro
+    // rgb inchiostro; w quante volte più spesso è attorno a nemici e angelo
     ink: vec4<f32>,
     // in pixel a 900 righe: x lato in ombra, y lato in luce; z quanto varia la pressione della mano; w 1 = bordi a quadretti
     pen: vec4<f32>,
@@ -26,7 +26,7 @@ struct Dents {
 fn soft(m: f32) -> f32 {
     let k = u32(m + 0.5);
     if (k == 1u || k == 4u) { return 0.35; }
-    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u));
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 78u));
 }
 // Quanto si sposta il punto p, sommando tutte le botte recenti.
 fn give(p: vec3<f32>) -> vec3<f32> {
@@ -89,7 +89,7 @@ const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 33.0 * d / (d + 115.0) * (1.0 + pow(d / 1050.0, 3.0)); }
 
 @vertex
 fn vertex(packed: Vertex) -> Out {
@@ -113,18 +113,27 @@ fn vertex(packed: Vertex) -> Out {
     let hurt = 1.0 - 0.60 * v.uv_b.x;
     let near = clamp(7.0 / away, 0.30, 1.3);
     // attorno ai nemici si vede da più lontano, ma sempre più fine: su una pulce a cento metri coprirebbe tutto
-    let foe = mesh_functions::get_tag(packed.instance_index) == 1u;
+    let who = (mesh_functions::get_tag(packed.instance_index) & 15u);
+    let foe = who == 1u;
+    // nella resa naturale il mondo ha un segno più fine: quello pieno resta a chi si muove (vedi `ANGEL` in style.rs)
+    let bold = select(1.0, nib.ink.w, foe || who == 3u);
     let fade = select(1.0 - smoothstep(32.0, 46.0, away), 1.0 - 0.10 * smoothstep(30.0, 60.0, away) - 0.90 * smoothstep(100.0, 128.0, away), foe);
     // il segno è sempre una piccola parte di ciò che contorna: una zampa sottile o un mostro lontano hanno un filo
     let seen_thick = shape.w * view.clip_from_view[1][1] * 450.0 / max(at.w, 0.05);
     let most = max(seen_thick * mix(0.055, 0.19, turn), mix(0.6, 1.0, turn));
-    var wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near, most) * tip * hurt
+    var wide = min(mix(nib.pen.y * mix(1.0, press, 0.5), nib.pen.x * press, turn) * near * bold, most) * tip * hurt
         // lontano svanisce, così smettere di disegnarlo non si nota
         * fade;
-    // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini
-    if (nib.pen.w > 0.0) { wide = max(wide * 1.27, min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade); }
+    // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini; attorno a chi si muove resta così
+    // anche senza quadretti, e sul resto del mondo è circa la metà: si vede, ma i nemici vengono prima
+    let least = min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade;
+    if (nib.pen.w > 0.0 || bold > 1.0) { wide = max(wide * 1.27, least); }
+    else if (nib.ink.w > 1.0) { wide = max(wide, least * 0.55); }
+    // il tratto bianco di ciò che si raccoglie si deve vedere sempre
+    if (nib.pen.z == 0.0) { wide = max(wide, 5.0 * clamp(12.0 / away, 0.5, 1.0)); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
-    if (abs(v.color.b * 255.0 - 200.0) < 0.5) { wide = 0.0; }
+    // e sull'orlo di un buco la veste è un foglio aperto: il rovescio sarebbe una scheggia nera (`dress.rs`)
+    if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { return Out(vec4<f32>(at.xy, -abs(at.w), at.w), away, away); }
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;

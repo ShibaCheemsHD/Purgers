@@ -144,11 +144,11 @@ pub fn band(d: f32, s: f32, w: f32, t: f32) -> f32 {
     both(d - t, s.abs() - w)
 }
 
-/// Grado di realismo del campione, `--reale 0..3`: 0 = le forme e la resa di sempre.
+/// Grado di realismo, `--reale 0..3`: Marco ha scelto il 2; 0 = le forme e la resa di prima, per i confronti.
 pub fn real() -> usize {
     static N: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
         let a: Vec<String> = std::env::args().collect();
-        a.iter().position(|x| x == "--reale").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+        a.iter().position(|x| x == "--reale").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(2)
     });
     *N
 }

@@ -30,7 +30,7 @@ pub struct Crate {
     pub station: bool,
     pub yaw: f32,
     /// La struttura che si vede, se nessuno l'ha ancora distrutta.
-    prop: u32,
+    pub(super) prop: u32,
 }
 
 pub struct Station {
@@ -156,12 +156,15 @@ pub(super) fn warm() {
     std::thread::scope(|s| {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
+        s.spawn(super::boon::warm);
         s.spawn(super::swarm::warm);
         s.spawn(super::otre::warm);
+        s.spawn(super::kite::shapes);
+        s.spawn(super::macina::shapes);
         s.spawn(super::miracle::warm);
         // e i tre nemici: il primo Rigattiere incontrato costava un secondo fermo
         s.spawn(|| super::hoarder::Hoarder::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
-        s.spawn(|| super::flayed::Flayed::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
+        s.spawn(|| super::flayed::Flayed::new(super::flayed::Kind::first(), Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
         s.spawn(|| super::flea::Flea::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
     });
 }
@@ -195,9 +198,9 @@ impl World {
             deep.into_iter().enumerate().for_each(|(i, p)| self.leave_box(p, i as f32 * 1.7));
         }
         for (k, (at, turn, spot)) in zone.yards.iter().enumerate() {
-            for i in 0..spot.crates() {
-                let side = Quat::from_rotation_y(turn + 0.7 + 2.6 * i as f32) * Vec3::Z * 2.8;
-                self.leave_box(vec3(at.x, 0.0, at.y) + side, k as f32 * 1.7);
+            for off in spot.crates() {
+                let side = Quat::from_rotation_y(*turn) * vec3(off.x, 0.0, off.y);
+                self.leave_box(self.soil.on(vec3(at.x, 0.0, at.y)) + side, k as f32 * 1.7);
             }
         }
     }
@@ -219,14 +222,30 @@ impl World {
             if self.players[i].hp <= 0.0 {
                 continue;
             }
+            let at = self.players[i].pos;
             if inp.hand
+                && let Some(k) = self.shift.as_ref().and_then(|s| s.near_boon(at))
+            {
+                let mut s = self.shift.take().unwrap();
+                self.use_boon(&mut s, i, k, out);
+                self.shift = Some(s);
+            } else if inp.hand
                 && let Some(k) = self.near_box(i)
             {
                 self.open_box(i, k, out);
+            } else if inp.hand
+                && !self.shift.as_ref().is_some_and(|s| s.lift_near(at))
+                && let Some(k) = self.near_beast(i)
+            {
+                self.pat(k, out);
             }
             if inp.call {
                 self.call_station(i, out);
             }
+        }
+        if let Some(mut s) = self.shift.take() {
+            self.run_boons(&mut s, out);
+            self.shift = Some(s);
         }
         self.station.wait = (self.station.wait - DT).max(0.0);
         self.drop_station(out);
@@ -238,7 +257,7 @@ impl World {
             (b.at, b.station, b.yaw, b.prop)
         };
         let p = &mut self.players[i];
-        let full = p.kit.spare_tank == SPARE_TANK && p.kit.spare_drum == SPARE_DRUM;
+        let full = p.kit.spare_tank >= SPARE_TANK && p.kit.spare_drum >= SPARE_DRUM;
         if full && (!station || p.hp >= 100.0) {
             out.ev.push(Ev::Label("Scorte già piene: la cassa resta qui".into()));
             return;
@@ -271,7 +290,7 @@ impl World {
         }
     }
 
-    fn call_station(&mut self, i: usize, out: &mut Out) {
+    pub(super) fn call_station(&mut self, i: usize, out: &mut Out) {
         if self.station.coming.is_some() {
             return;
         }
@@ -281,6 +300,10 @@ impl World {
         }
         let p = &self.players[i];
         let (from, yaw) = (p.pos, p.yaw);
+        if self.soil.roofed(from) {
+            out.ev.push(Ev::Label("Al chiuso la stazione non arriva: esci all'aperto".into()));
+            return;
+        }
         // non attraverso un muro: si ferma prima di ciò che c'è davanti
         let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let (t, ..) = self.raycast(from + Vec3::Y * 1.2, ahead, AHEAD + 1.2);

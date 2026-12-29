@@ -25,7 +25,7 @@ const RISE: f32 = 4.0;
 const DEEP: f32 = 1.7;
 const RIM: f32 = 0.7;
 /// Le misure della forma qui sotto valgono per una mano di 11 metri: questa è la mano vera.
-const S: f32 = 1.2;
+pub const S: f32 = 1.2;
 /// Le distanze attorno alla mano sono state trovate a 1,5: crescono con lei.
 pub const R: f32 = S / 1.5;
 /// Danno del palmo: 1 è uno scorticato intero.
@@ -40,16 +40,16 @@ const RUSH: f32 = 60.0;
 const MOST: usize = 8;
 
 /// Dove nasce ogni dito nel palmo, quanto è lungo, quanto è grosso.
-const FINGERS: [(Vec3, f32, f32); 4] = [
+pub const FINGERS: [(Vec3, f32, f32); 4] = [
     (vec3(-2.02, 0.05, -2.10), 3.7, 0.60),
     (vec3(-0.70, 0.12, -2.45), 4.7, 0.68),
     (vec3(0.68, 0.12, -2.50), 5.0, 0.70),
     (vec3(2.02, 0.05, -2.25), 4.3, 0.66),
 ];
-const THUMB: (Vec3, f32, f32) = (vec3(2.35, -0.15, 1.05), 3.9, 0.76);
-const WRIST: Vec3 = vec3(0.0, 0.10, 2.55);
+pub const THUMB: (Vec3, f32, f32) = (vec3(2.35, -0.15, 1.05), 3.9, 0.76);
+pub const WRIST: Vec3 = vec3(0.0, 0.10, 2.55);
 /// Quanta parte del dito è la prima falange.
-const KNUCKLE: f32 = 0.54;
+pub const KNUCKLE: f32 = 0.54;
 
 pub enum Sign {
     Call { at: Vec3 },
@@ -337,7 +337,8 @@ impl World {
         if !self.hands.is_empty() {
             return false;
         }
-        let at = self.soil.on(at);
+        // chi chiama da sotto terra la fa cadere sulla volta
+        let at = if self.soil.roofed(at) { self.soil.sky_on(at) } else { self.soil.on(at) };
         let dir = flat(at - self.players[who].pos).normalize_or(Vec3::NEG_Z);
         let pose = Pose::from_parts(at + Vec3::Y * SKY.0, prone(dir));
         let bodies = grids()
@@ -474,7 +475,7 @@ impl World {
         let (at, dir) = (h.at, h.dir);
         let right = Vec3::Y.cross(dir);
         let on = move |p: Vec3| vec2((p - at).dot(right), (p - at).dot(dir));
-        let (was, front) = ((h.t - DT) * RUSH, h.t * RUSH);
+        let front = h.t * RUSH;
         self.reap(
             &mut h.seen,
             MOST,
@@ -493,14 +494,7 @@ impl World {
             },
             out,
         );
-        for c in 0..self.chunks.len() {
-            let d = flat(self.chunks[c].body.pose.translation - at);
-            let l = d.length();
-            if l < WAVE && l >= was && l < front {
-                let k = 1.0 - l / WAVE;
-                self.kick(c, d.normalize_or(Vec3::X) * 7.0 * k + Vec3::Y * (2.0 + 4.0 * k));
-            }
-        }
+        self.gust(at, front, WAVE, (7.0, 4.0));
     }
 
     // ------------------------------------------------- usabile da ogni miracolo gigante
@@ -530,13 +524,24 @@ impl World {
         }
         n
     }
+    /// L'onda è arrivata a `front` metri: i detriti che ha appena raggiunto volano via, meno forte verso `far`.
+    pub(super) fn gust(&mut self, at: Vec3, front: f32, far: f32, (side, up): (f32, f32)) {
+        for c in 0..self.chunks.len() {
+            let d = flat(self.chunks[c].body.pose.translation - at);
+            let l = d.length();
+            if l < far && l >= front - RUSH * DT && l < front {
+                let k = 1.0 - l / far;
+                self.kick(c, d.normalize_or(Vec3::X) * side * k + Vec3::Y * (up * 0.5 + up * k));
+            }
+        }
+    }
     /// Lancia un detrito.
     pub(super) fn kick(&mut self, c: usize, v: Vec3) {
         let c = &mut self.chunks[c];
         self.phys.bodies[c.rb].set_linvel(v, true);
         c.vel = v;
     }
-    fn bruise(&mut self, i: usize, push: Vec3, dmg: f32, out: &mut Out) {
+    pub(super) fn bruise(&mut self, i: usize, push: Vec3, dmg: f32, out: &mut Out) {
         out.hurt.push((push, dmg));
         self.wound(i, out);
         out.hurt.clear();
@@ -553,26 +558,37 @@ impl World {
         let throats: Vec<u32> = self.nests.iter().flat_map(|n| &n.throats).filter(|g| g.alive).map(|g| g.prop).collect();
         let near: Vec<u32> = self.props.near(at, r).map(|p| p.body.id).filter(|id| !throats.contains(id)).collect();
         for id in near {
-            let Some(w) = self.props.iter().position(|p| p.body.id == id) else { continue };
-            let b = &self.props[w].body;
-            let g = &b.grid;
-            let pose = b.pose;
-            let cells: Vec<usize> =
-                g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
-            if cells.is_empty() {
-                continue;
-            }
-            // pezzi grossi: tanti blocchetti non li vedrebbe nessuno e peserebbero
-            let blocks = g.fracture(&cells, cells.len() < 1500);
-            self.drop(w, blocks, out, |c, r| vel(c) + vec3(r.s(), r.f(), r.s()) * 2.5);
-            self.props[w].flowing = true;
-            if self.props[w].body.grid.count == 0 {
-                self.crumble(w, out);
-            } else {
-                self.ask(w, at);
-            }
+            self.carve(id, at, &inside, &vel, out);
         }
         self.wake(at);
+    }
+    /// Lo stesso, su una struttura sola.
+    pub(super) fn carve(
+        &mut self,
+        id: u32,
+        at: Vec3,
+        inside: &impl Fn(Vec3) -> bool,
+        vel: &impl Fn(Vec3) -> Vec3,
+        out: &mut Out,
+    ) {
+        let Some(w) = self.props.iter().position(|p| p.body.id == id) else { return };
+        let b = &self.props[w].body;
+        let g = &b.grid;
+        let pose = b.pose;
+        let cells: Vec<usize> =
+            g.solid().filter(|&i| inside(pose.transform_point(g.center(g.cell_of(i))))).collect();
+        if cells.is_empty() {
+            return;
+        }
+        // pezzi grossi: tanti blocchetti non li vedrebbe nessuno e peserebbero
+        let blocks = g.fracture(&cells, cells.len() < 1500);
+        self.drop(w, blocks, out, |c, r| vel(c) + vec3(r.s(), r.f(), r.s()) * 2.5);
+        self.props[w].flowing = true;
+        if self.props[w].body.grid.count == 0 {
+            self.crumble(w, out);
+        } else {
+            self.ask(w, at);
+        }
     }
     /// Scava la terra attorno a `at` e aggiorna tutto ciò che la legge: fisica, strade, sporco, ciò che ci sta sopra.
     pub(super) fn gash(&mut self, scar: &mut Scar, at: Vec3, r: f32, f: impl Fn(Vec2) -> (f32, f32)) {
@@ -583,23 +599,9 @@ impl World {
         if slab {
             return self.lay();
         }
-        for k in super::soil::Soil::slabs(lo, hi) {
-            let new = self.soil.collider(k);
-            if let Some(c) = self.floor.get(k) {
-                self.phys.colliders[*c].set_shape(new.shape.clone());
-            }
-        }
-        self.wake(at);
-        self.paths.dig(lo, hi, &self.soil);
-        for n in &mut self.nests {
-            n.filth.sink(lo, hi, &self.soil);
-        }
-        let near = |p: Vec3| p.x > lo.x && p.x < hi.x && p.z > lo.y && p.z < hi.y;
-        for b in self.boxes.iter_mut().filter(|b| near(b.at)) {
-            b.at.y = self.soil.at(b.at);
-        }
-        for b in self.miracles.finds.iter_mut().filter(|b| near(b.at)) {
-            b.at.y = self.soil.at(b.at);
-        }
+        let mut out = Out::default();
+        self.resurface(lo, hi, &mut out);
+        self.absorb(&mut out);
+        self.ev.append(&mut out.ev);
     }
 }

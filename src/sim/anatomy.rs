@@ -536,18 +536,18 @@ impl Anatomy {
         };
         let (ground, up) = (13.0, 34.0);
         let mut j = |a: f32, b: f32| a + (b - a) * r.f();
-        let side = |x: f32| if x > 0.0 { "destro" } else { "sinistro" };
+        let side = |x: f32| if x > 0.0 { "right" } else { "left" };
         let mut halls = vec![
-            hall(Organ::Stomach, "Stomaco", vec3(f * j(2.0, 9.0), ground, j(-26.0, -20.0)), j(14.5, 17.0), j(13.5, 15.5)),
+            hall(Organ::Stomach, "Stomach", vec3(f * j(2.0, 9.0), ground, j(-26.0, -20.0)), j(14.5, 17.0), j(13.5, 15.5)),
             hall(Organ::Lung, "", vec3(f * j(19.5, 23.5), up, lz + j(-6.0, 6.0)), j(11.0, 13.0), j(12.0, 14.0)),
             hall(Organ::Lung, "", vec3(-f * j(19.5, 23.5), up, lz + j(-6.0, 6.0)), j(11.0, 13.0), j(12.0, 14.0)),
-            hall(Organ::Liver, "Fegato", vec3(-f * j(21.0, 27.0), ground, j(-7.0, 6.0)), j(10.0, 12.0), j(11.0, 13.0)),
-            hall(Organ::Bowel, "Intestino", vec3(f * j(12.0, 24.0), ground, j(5.0, 14.0)), j(10.5, 12.5), j(12.0, 14.0)),
-            hall(Organ::Womb, "Covata", vec3(-f * j(-2.0, 12.0), ground, j(38.0, 45.0)), j(14.5, 17.0), j(13.0, 15.0)),
-            hall(Organ::Heart, "Nucleo", vec3(j(-4.0, 4.0), up, hz + j(-4.0, 4.0)), 11.5, 14.0),
+            hall(Organ::Liver, "Liver", vec3(-f * j(21.0, 27.0), ground, j(-7.0, 6.0)), j(10.0, 12.0), j(11.0, 13.0)),
+            hall(Organ::Bowel, "Bowels", vec3(f * j(12.0, 24.0), ground, j(5.0, 14.0)), j(10.5, 12.5), j(12.0, 14.0)),
+            hall(Organ::Womb, "Brood", vec3(-f * j(-2.0, 12.0), ground, j(38.0, 45.0)), j(14.5, 17.0), j(13.0, 15.0)),
+            hall(Organ::Heart, "Core", vec3(j(-4.0, 4.0), up, hz + j(-4.0, 4.0)), 11.5, 14.0),
         ];
         for h in halls.iter_mut().filter(|h| h.organ == Organ::Lung) {
-            h.name = if side(h.at.x) == "destro" { "Polmone destro" } else { "Polmone sinistro" };
+            h.name = if side(h.at.x) == "right" { "Right lung" } else { "Left lung" };
         }
         let core = halls.len() - 1;
         // ogni sala deve stare dentro la pelle e lontana dalle altre

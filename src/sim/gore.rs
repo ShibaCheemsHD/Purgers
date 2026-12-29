@@ -42,7 +42,7 @@ impl World {
         self.props.near(p, 0.0).filter(|w| !w.soft).find_map(|w| {
             let g = &w.body.grid;
             let c = ((w.body.pose.inverse_transform_point(p) - g.origin) / g.size).floor().as_ivec3();
-            if g.get(c) == 0 {
+            if !matter::firm(g.get(c)) {
                 return None;
             }
             // se in alto c'è posto sale, se no torna da dove è venuto

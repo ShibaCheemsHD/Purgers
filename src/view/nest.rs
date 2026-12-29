@@ -5,6 +5,7 @@ use crate::sim::World as Sim;
 use crate::sim::nest::{CELL, Nest, TILE};
 use crate::sim::soil::Soil;
 use crate::sim::throat::Phase;
+use crate::sim::vault::Vault;
 use crate::sim::voxel::{hash3, mat};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
@@ -110,6 +111,7 @@ pub fn floor(
     old: Query<Entity, With<Floor>>,
     split: Res<super::afar::Split>,
     mut hide: Query<&mut Visibility, With<Floor>>,
+    mut land: ResMut<super::land::Land>,
 ) {
     let laid = &mut *laid;
     let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
@@ -136,9 +138,17 @@ pub fn floor(
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
         let paint = &view.sim.soil.paint;
         let map = (!paint.is_empty()).then(|| images.add(super::skin::map(paint)));
-        for h in [&mats.0, &mats.5] {
+        let cause = &view.sim.soil.cause;
+        let why = (!cause.is_empty()).then(|| images.add(super::skin::causes(cause)));
+        let soil = &view.sim.soil;
+        let high = (!soil.flat()).then(|| images.add(super::land::image(soil)));
+        let foot = (!soil.foot.is_empty()).then(|| images.add(super::land::feet(&soil.foot, &view.sim.props)));
+        *land = super::land::Land::new(high.clone(), land.round);
+        for h in [&mats.0, &mats.4, &mats.5] {
             if let Some(mut s) = skins.get_mut(h) {
+                (s.extension.land, s.extension.foot) = (high.clone(), foot.clone());
                 s.extension.paint = map.clone();
+                s.extension.cause = why.clone();
             }
         }
         // il deposito è sospeso nel vuoto
@@ -165,6 +175,7 @@ pub fn floor(
             }
         }
     }
+    land.dig(&view.sim.soil, laid.read);
     laid.read = cuts.len();
     // attorno a chi guarda il terreno è pieno, il resto è la versione leggera
     if laid.zones.len() > 1 {
@@ -200,6 +211,84 @@ pub fn floor(
     }
 }
 
+/// Le gallerie disegnate: di quale mondo, e per ogni cubo versione, finezza e oggetti.
+#[derive(Default)]
+pub struct Caves {
+    world: Option<(u32, usize)>,
+    done: Vec<(u32, bool, Option<[Entity; 2]>)>,
+}
+/// Da dove si vedono, fin dove le pareti hanno il rilievo, e cubi rifatti al massimo in un fotogramma.
+const CAVES: (f32, f32) = (130.0, 34.0);
+const EACH: usize = 6;
+
+/// Le pareti di gallerie e tane: solo i cubi vicini, e si rifanno quando qualcuno ci scava.
+pub fn caves(
+    mut cmd: Commands,
+    view: Res<View>,
+    mats: Res<Mats>,
+    look: Res<super::Look>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut drawn: Local<Caves>,
+) {
+    let vault = &view.sim.soil.vault;
+    let foul = foul(&view.sim);
+    let now = Some((view.epoch, foul.len()));
+    if drawn.world != now {
+        for e in drawn.done.drain(..).filter_map(|d| d.2).flatten() {
+            cmd.entity(e).despawn();
+        }
+        drawn.world = now;
+    }
+    drawn.done.resize(vault.keys.len(), (0, false, None));
+    let eye = look.eye();
+    let mut todo: Vec<(f32, usize, bool)> = vec![];
+    for (k, key) in vault.keys.iter().enumerate() {
+        let d = (Vault::corner(*key) + Vault::wide() * 0.5).distance(eye);
+        let (rev, fine, all) = &mut drawn.done[k];
+        if d > CAVES.0 + 10.0 {
+            if let Some(e) = all.take() {
+                e.iter().for_each(|e| cmd.entity(*e).despawn());
+            }
+            *rev = 0;
+        } else if d < CAVES.0 {
+            // un poco di margine, o sul confine si rifarebbe di continuo
+            let want = d < CAVES.1 + if *fine { 6.0 } else { 0.0 };
+            if *rev != vault.rev(*key) || *fine != want {
+                todo.push((d, k, want));
+            }
+        }
+    }
+    todo.sort_by(|a, b| a.0.total_cmp(&b.0));
+    todo.truncate(EACH);
+    let soil = &view.sim.soil;
+    let made = bevy::tasks::ComputeTaskPool::get_or_init(default).scope(|s| {
+        for (_, k, fine) in &todo {
+            let foul = &foul;
+            s.spawn(async move { mesh::cave(soil, |p| raw(foul, p), vault.keys[*k], *fine) });
+        }
+    });
+    for ((_, k, fine), m) in todo.into_iter().zip(made) {
+        let d = &mut drawn.done[k];
+        (d.0, d.1) = (vault.rev(vault.keys[k]), fine);
+        match (m.map(|m| meshes.add(m)), d.2) {
+            (Some(m), Some(e)) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
+            (Some(m), None) => {
+                let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster);
+                let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
+                d.2 = Some([
+                    cmd.spawn((Mesh3d(m.clone()), look, Transform::default())).id(),
+                    cmd.spawn((Mesh3d(m), dark, Transform::default())).id(),
+                ]);
+            }
+            (None, Some(e)) => {
+                e.iter().for_each(|e| cmd.entity(*e).despawn());
+                d.2 = None;
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 /// Rumore liscio, 0..1.
 fn noise(p: Vec2, s: u32) -> f32 {
     let (i, f) = (p.floor(), p - p.floor());
@@ -231,7 +320,9 @@ fn skin(nest: &Nest, mine: &[u8], soil: &Soil, q: Vec2) -> (Vec3, f32, f32, f32)
     let g = |x: f32, y: f32| n.cell((i.x + x) as i32, (i.y + y) as i32);
     let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
     let tube = if mine.is_empty() { 0.0 } else { cord(nest, mine, q + vec2(n.at.x, n.at.z)) };
-    if v <= 0.0 && tube <= 0.0 {
+    // sopra la bocca di una galleria non c'è niente su cui stare
+    let gone = soil.open(n.at + vec3(q.x, 0.0, q.y));
+    if v <= 0.0 && tube <= 0.0 || gone {
         return (soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) - Vec3::Y * 0.03, 0.0, 0.5, -0.03);
     }
     // bolle e colate
@@ -273,7 +364,7 @@ fn tile(nest: &Nest, mine: &[u8], soil: &Soil, k: usize) -> Option<Mesh> {
             let (i, f) = (c.floor(), c - c.floor());
             let g = |x: f32, y: f32| n.washed((i.x + x) as i32, (i.y + y) as i32) as i32 as f32;
             let v = g(0.0, 0.0).lerp(g(1.0, 0.0), f.x).lerp(g(0.0, 1.0).lerp(g(1.0, 1.0), f.x), f.y);
-            let h = if v > 0.4 { 0.018 } else { -0.01 };
+            let h = if v > 0.4 && !soil.open(n.at + vec3(q.x, 0.0, q.y)) { 0.018 } else { -0.01 };
             (soil.bare_on(n.at + vec3(q.x, 0.0, q.y)) + Vec3::Y * h, 0.0, 0.8, h)
         })
     };

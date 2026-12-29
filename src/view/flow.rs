@@ -2,11 +2,10 @@
 //! disegna `sheet.rs`.
 use super::load::{Baked, Job, News, Order};
 use super::opts::{self, Do, Opts};
-use super::sheet::{Row, Track, pick};
+use super::sheet::{Row, Track};
 use super::{Look, View, prova};
-use crate::sim::deck::{self, Wonder};
+use crate::sim::deck::Wonder;
 use crate::sim::depot::{self, Stop};
-use crate::sim::miracle::{Element, Piece};
 use crate::sim::nest::Kind;
 use crate::sim::shift::{End, Phase, SPARES, Zone};
 use crate::sim::{Ev, Input, Mode, Snd, World as Sim};
@@ -34,8 +33,6 @@ pub enum Sheet {
     /// Una domanda prima di una cosa che non si può disfare.
     Sure(Ask),
     Report,
-    /// Il banco dei miracoli, il tavolo con la zona, la rastrelliera.
-    Altar,
     /// Tutti i miracoli insieme, e la pagina di `Flow::card`.
     Wonders,
     Wonder,
@@ -62,11 +59,6 @@ pub enum Act {
     /// Una voce delle opzioni, e un tasto da cambiare.
     Turn(usize),
     Bind(usize),
-    /// Al banco: quale posto si prepara, e cosa ci si mette.
-    Slot(usize),
-    Element(Element),
-    Tie(bool),
-    Piece(Piece),
     /// Apre la pagina di un miracolo; lo mette nel posto `k`.
     Card(Wonder),
     Mount(usize),
@@ -79,8 +71,8 @@ pub enum Act {
 pub struct Tally {
     pub end: End,
     pub pure: usize,
-    /// La creatura è morta.
-    pub won: bool,
+    /// La creatura è morta? Niente se nella zona non c'era.
+    pub hunted: Option<bool>,
     /// Ogni nido, e se è stato purificato.
     pub nests: Vec<(Kind, bool)>,
     pub flayed: usize,
@@ -119,8 +111,6 @@ pub struct Flow {
     pub bind: Option<usize>,
     /// La barra che si sta trascinando.
     drag: Option<usize>,
-    /// Il posto che si prepara al banco: 0 e 1 gli elementi, poi le quattro cartucce.
-    pub slot: usize,
     /// Il miracolo di cui si guarda la pagina.
     pub card: Wonder,
     /// Si è già usata una postazione del deposito.
@@ -145,7 +135,7 @@ impl Flow {
             sheet: if range { Sheet::None } else { Sheet::Main },
             from: Sheet::Main,
             t: 0.0,
-            zone: if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) },
+            zone: if scripted { super::prova::zone() } else { Zone::next(next_seed(now)) },
             picked: 0.0,
             range: false,
             glide: false,
@@ -158,7 +148,6 @@ impl Flow {
             dirty: true,
             bind: None,
             drag: None,
-            slot: 2,
             card: Wonder::Hand,
             toured: false,
             tally: None,
@@ -170,6 +159,7 @@ impl Flow {
         self.hold > 0
             || matches!(self.sheet, Sheet::Pause | Sheet::Options | Sheet::Keys | Sheet::Sure(_) | Sheet::Report)
                 && self.stage != Stage::Menu
+            || self.stage == Stage::Range && self.sheet != Sheet::None
     }
     /// Si comanda l'angelo?
     pub fn live(&self) -> bool {
@@ -189,14 +179,16 @@ impl Flow {
     }
     pub fn choose(&mut self, seed: u32) {
         (self.job, self.baked, self.picked) = (None, None, 0.0);
-        self.zone = Zone::roll(seed);
+        self.zone = Zone::next(seed);
     }
     pub fn title(&self) -> String {
         format!("Zona {:04}", self.zone.seed % 10_000)
     }
     /// Che cielo ci si trova.
     pub fn sky(&self) -> String {
-        super::day::Day::roll(self.zone.seed).name()
+        let c = crate::sim::clime::Clime::over(self.zone.seed);
+        let first = super::day::Day::roll(self.zone.seed).name();
+        c.later().map_or(first.clone(), |then| format!("{first}, {then}"))
     }
 }
 
@@ -276,7 +268,7 @@ pub fn run(
         Sheet::Sure(Ask::Reset) if esc => flow.open(Sheet::Options),
         Sheet::Sure(_) if esc => flow.open(Sheet::Pause),
         Sheet::Wonder if esc => flow.wonders(),
-        Sheet::Altar | Sheet::Wonders | Sheet::Table | Sheet::Rack if esc || hand => {
+        Sheet::Wonders | Sheet::Table | Sheet::Rack if esc || hand => {
             opts.save();
             flow.sheet = Sheet::None;
         }
@@ -374,7 +366,7 @@ pub fn run(
             }
             Act::Yes(Ask::Reset) => {
                 let old = *opts;
-                *opts = Opts { set: old.set, tips: old.tips, ..Opts::default() };
+                *opts = Opts { deck: old.deck, tips: old.tips, ..Opts::default() };
                 opts.save();
                 flow.open(Sheet::Options);
             }
@@ -401,7 +393,7 @@ pub fn run(
             Act::Back => {
                 opts.save();
                 match flow.sheet {
-                    Sheet::Altar | Sheet::Wonders | Sheet::Table | Sheet::Rack => flow.sheet = Sheet::None,
+                    Sheet::Wonders | Sheet::Table | Sheet::Rack => flow.sheet = Sheet::None,
                     Sheet::Wonder => flow.wonders(),
                     Sheet::Sure(Ask::Reset) => flow.open(Sheet::Options),
                     Sheet::Sure(_) => flow.open(Sheet::Pause),
@@ -413,11 +405,6 @@ pub fn run(
                 flow.dirty = true;
             }
             Act::Bind(k) => (flow.bind, flow.dirty) = (Some(k), true),
-            Act::Slot(n) => (flow.slot, flow.dirty) = (n, true),
-            Act::Element(_) | Act::Tie(_) | Act::Piece(_) => {
-                pick(&mut opts.set, flow.slot, act);
-                flow.dirty = true;
-            }
             Act::Card(w) => {
                 // sfogliando da una pagina all'altra resta scelta la stessa voce
                 let pick = if flow.sheet == Sheet::Wonder { flow.pick } else { 0 };
@@ -442,12 +429,14 @@ pub fn run(
     }
 
     // --------------------------------------------------------------- le fasi
-    if matches!(flow.stage, Stage::Menu | Stage::Depot) {
-        // ciò che si è trovato nel turno prima non resta
-        view.sim.players[0].halo.set = opts.set;
-        view.sim.players[0].halo.deck = deck::LIVE.then_some(opts.deck);
+    if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) {
+        view.sim.players[0].halo.deck = opts.deck;
     }
-    if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Altar | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
+    if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyB) {
+        // al campo prova il banco si apre dovunque: è lì che si provano tutti
+        flow.open(Sheet::Wonders);
+    }
+    if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
         flow.picked += dt;
         // la zona si costruisce mentre si gira per il deposito
         if flow.picked > 1.0 && flow.job.is_none() && flow.baked.is_none() && !flow.block {
@@ -462,7 +451,7 @@ pub fn run(
                     view.pending.push(Ev::Sound(Snd::Wood, depot::stop(Stop::Map), 0.8));
                 }
                 Some(Stop::Altar) => {
-                    flow.open(if deck::LIVE { Sheet::Wonders } else { Sheet::Altar });
+                    flow.open(Sheet::Wonders);
                     (flow.t, flow.toured) = (0.0, true);
                     view.pending.push(Ev::Sound(Snd::Metal, depot::stop(Stop::Altar), 0.8));
                 }
@@ -527,7 +516,7 @@ pub fn run(
         flow.tally = Some(Tally {
             end,
             pure: view.sim.cleansed(),
-            won: view.sim.won(),
+            hunted: view.sim.hunted(),
             nests: view.sim.nests.iter().filter(|n| !n.lone()).map(|n| (n.kind, n.pure.is_some())).collect(),
             flayed: view.sim.kills,
             fleas: view.sim.squashed,

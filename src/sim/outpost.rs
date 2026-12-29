@@ -2,6 +2,7 @@
 //! morti. Qui ci sono le forme e come si dispongono; chi ci sta dentro e cosa ci si trova lo dice `Spot`.
 use super::flayed::strands;
 use super::lair::{self, Thing};
+use super::places::Place;
 use super::model::{add, blend, both, bx, cap, disc, ell, groove, horn, tube};
 use super::prop;
 use super::soil::lump;
@@ -32,6 +33,8 @@ pub enum Spot {
     Gorge,
     /// Un cerchio di roccia: riparo.
     Crags,
+    /// Un luogo di questo bioma soltanto.
+    Only(Place),
 }
 /// Quanti di ognuno in una zona, dal più importante.
 pub const MIX: [(Spot, usize); 9] = [
@@ -58,6 +61,7 @@ impl Spot {
             Spot::Carcass => "Carogna: le pulci banchettano",
             Spot::Gorge => "Una gola cresciuta da sola",
             Spot::Crags => "Cerchio di roccia",
+            Spot::Only(p) => p.name(),
         }
     }
     /// Il nome sulla mappa e sulla bussola.
@@ -72,20 +76,31 @@ impl Spot {
             Spot::Carcass => "Carogna",
             Spot::Gorge => "Gola isolata",
             Spot::Crags => "Rocce",
+            Spot::Only(p) => p.short(),
         }
     }
-    /// Casse di munizioni che ci si trovano.
-    pub fn crates(self) -> usize {
-        match self {
+    /// Casse di munizioni che ci si trovano, e dove, rispetto al centro.
+    pub fn crates(self) -> Vec<Vec2> {
+        let many = match self {
+            Spot::Only(p) => return p.crates().to_vec(),
             Spot::Pod => 2,
             Spot::Cistern | Spot::Culvert | Spot::Mast => 1,
             Spot::Yard(k) => (k % 2 == 0) as usize,
             _ => 0,
-        }
+        };
+        (0..many).map(|i| 0.7 + 2.6 * i as f32).map(|a: f32| vec2(a.sin(), a.cos()) * 2.8).collect()
     }
-    /// Quanto davanti al posto stanno le guardie.
-    pub fn front(self) -> f32 {
-        if self == Spot::Gorge { 7.0 } else { 3.0 }
+    /// Raggio del posto che occupa.
+    pub fn room(self) -> f32 {
+        if let Spot::Only(p) = self { p.room() } else { 6.5 }
+    }
+    /// Il punto sgombro davanti: lì si raduna chi ci sta.
+    pub fn yard(self) -> Vec2 {
+        match self {
+            Spot::Only(p) => p.yard(),
+            Spot::Gorge => vec2(0.0, 7.0),
+            _ => vec2(0.0, 3.0),
+        }
     }
     /// Chi ci sta di guardia: scorticati, pulci, rigattieri.
     pub fn guards(self, k: usize) -> (usize, usize, usize) {
@@ -100,6 +115,7 @@ impl Spot {
             Spot::Carcass => (0, 36, 0),
             Spot::Gorge => (5, 14, 0),
             Spot::Crags => (9, 9, 0),
+            Spot::Only(p) => p.guards(),
         }
     }
     /// Le strutture: dove rispetto al centro, girate di quanto, che cosa.
@@ -108,6 +124,7 @@ impl Spot {
         let door = [(1.4, 2.7, -1.0, 2.3)];
         let some = |t: Thing, k: u32, s: f32| lair::thing(t, k + seed, s).0;
         match self {
+            Spot::Only(p) => p.build(seed),
             Spot::Yard(0) => vec![
                 (vec2(0.0, -4.2), 0.0, wall(8.0, &[(1.6, 2.9, -1.0, 2.3), (5.0, 6.2, 1.2, 2.3)], 1)),
                 (vec2(5.4, 0.0), PI * 0.5, wall(5.6, &door, 2)),
@@ -189,14 +206,33 @@ impl Spot {
     }
 }
 
-fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
-    static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
+static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
+pub(super) fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
     let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
-    done.get_or_insert_default().entry((name, seed)).or_insert_with(|| lair::sound(make())).clone()
+    let new = || {
+        let g = lair::sound(make()).stamp();
+        super::flora::Kind::Named(name).born(seed, &g);
+        g
+    };
+    done.get_or_insert_default().entry((name, seed)).or_insert_with(new).clone()
+}
+/// Come `kept`, per una forma a cui non va tolto niente.
+pub(super) fn shelf(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    let new = || {
+        let g = make().stamp();
+        super::flora::Kind::Named(name).born(seed, &g);
+        g
+    };
+    done.get_or_insert_default().entry((name, seed)).or_insert_with(new).clone()
+}
+/// Una forma già fatta da `kept`.
+pub(super) fn known(name: &'static str, seed: u32) -> Grid {
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|d| d.get(&(name, seed))).expect("forma mai scolpita").clone()
 }
 
 /// Scolpisce una forma: fuori dalla superficie è aria.
-fn carve(lo: Vec3, hi: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+pub(super) fn carve(lo: Vec3, hi: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
     Grid::sculpt(lo, hi, size, |p| {
         let (m, d) = f(p);
         (if d < 0.0 { m } else { mat::AIR }, d)
@@ -358,7 +394,8 @@ pub fn culvert(seed: u32) -> Grid {
             let ring = both(far - 1.72 - lip, 1.45 - far);
             let torn = half - 0.55 + 0.75 * lump(vec2(a * 1.6, seed as f32), 9) - 0.18 * (a * 3.0).sin();
             let d = both(both(ring, p.x - torn), -half - p.x);
-            let mut o = (mat::CONCRETE, d + 0.03 * lump(vec2(p.x, a) * 3.0, 10));
+            // di cemento semplice la volta cederebbe appena nata: non sa di essere un anello
+            let mut o = (mat::ASHLAR, d + 0.03 * lump(vec2(p.x, a) * 3.0, 10));
             // i ferri dell'armatura che spuntano
             let k = (a / TAU * 14.0).round();
             let b = k / 14.0 * TAU;
@@ -396,7 +433,7 @@ pub fn mast() -> Grid {
                 let (a, b) = (half(n * F), half((n + 1.0) * F));
                 let e = if n as i32 % 2 == 0 { 1.0 } else { -1.0 };
                 let s = vec3(u * e, p.y, v);
-                o = add(o, mat::STEEL, cap(s, vec3(-a, n * F, a), vec3(b, (n + 1.0) * F, b), 0.06, 0.06));
+                o = add(o, mat::STEEL, cap(s, vec3(-a, n * F, a), vec3(b, (n + 1.0) * F, b), 0.09, 0.09));
             }
             // piedi di cemento
             o = add(o, mat::CONCRETE, bx(q, vec3(1.25, 0.12, 1.25), vec3(0.32, 0.22, 0.32), 0.03));

@@ -494,7 +494,7 @@ impl Nest {
     /// Le gole di una sala della creatura. La carne è sua: niente sporco da raschiare, basta chiuderle.
     pub(super) fn aboard(hall: &'static str, at: Vec3, r: f32, throats: Vec<Throat>) -> Nest {
         let yard = Room { at: Vec2::ZERO, r, deep: 0.0, lid: None };
-        let plan = Plan { rooms: vec![yard], ways: vec![], throats: vec![], free: vec![], hills: vec![], spin: 0.0 };
+        let plan = Plan { rooms: vec![yard], ways: vec![], throats: vec![], free: vec![], hills: vec![], bores: vec![], spin: 0.0 };
         Nest {
             kind: Kind::Womb,
             at,
@@ -869,7 +869,7 @@ impl Site<'_> {
 
 /// Di che cosa è piena una stanza.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mood {
+pub(super) enum Mood {
     /// La sala centrale.
     Heart,
     /// Covata: uova ovunque.
@@ -889,7 +889,7 @@ impl Mood {
         [Mood::Hatch, Mood::Bones, Mood::Gut, Mood::Rock][(k + seed as usize / 100) % 4]
     }
     /// Il colore dell'aria di una stanza: da fuori si capisce che cosa c'è dentro.
-    fn tone(self) -> [f32; 3] {
+    pub(super) fn tone(self) -> [f32; 3] {
         match self {
             Mood::Heart => [1.0, 0.36, 0.38],
             Mood::Hatch => [1.0, 0.52, 0.22],
@@ -972,11 +972,12 @@ impl World {
             throats: vec![],
             free: vec![(Vec2::ZERO, face, size)],
             hills: vec![],
+            bores: vec![],
             spin: 0.0,
         };
         self.build_nest(Kind::Womb, plan, at, face);
     }
-    fn build_nest(&mut self, kind: Kind, plan: Plan, at: Vec3, face: Vec2) {
+    pub(super) fn build_nest(&mut self, kind: Kind, plan: Plan, at: Vec3, face: Vec2) {
         let mid = vec2(at.x, at.z);
         let bare = plan.ways.is_empty();
         plan.hills.iter().for_each(|h| self.soil.raise(mid + h.0, h.1, h.2));
@@ -988,6 +989,8 @@ impl World {
         let at = self.soil.on(at);
         let seed = 100 * (kind as u32 + 1);
         let mut s = Site { w: self, at, plan: plan.clone(), ribs: vec![], throats: vec![], taken: vec![], seed };
+        // davanti a una galleria non si mette niente
+        s.taken.extend(plan.bores.iter().map(|q| (*q, 4.6)));
         let mut vaults = vec![];
         for (q, yaw, lid) in plan.lids() {
             let (g, mid) = lair::roof(&lid);
@@ -1099,7 +1102,7 @@ impl World {
     /// Da dove esce all'aperto un'orda del nido `k` diretta verso `to`: punto e verso, dall'uscita più vicina in poi.
     pub fn outlets(&self, k: usize, to: Vec3) -> Vec<(Vec3, Vec3)> {
         let n = &self.nests[k];
-        let on = |q: Vec2| self.soil.on(n.at + vec3(q.x, 0.0, q.y));
+        let on = |q: Vec2| self.soil.on(vec3(n.at.x + q.x, 0.0, n.at.z + q.y));
         let gates = n.plan.ways.iter().filter(|w| matches!(w.to, End::Out(_))).map(|w| {
             let (a, b, _) = n.plan.span(w);
             let d = (b - a).normalize();
@@ -1110,7 +1113,9 @@ impl World {
             let d = (r.at.normalize_or(Vec2::Y) + vec2(to.x - n.at.x, to.z - n.at.z).normalize_or_zero()).normalize_or(Vec2::Y);
             (on(r.at + d * (r.r + 3.0)), vec3(d.x, 0.0, d.y))
         });
-        let mut all: Vec<_> = gates.chain(yards).collect();
+        // le gallerie: dal fondo della rampa, così si vedono uscire dalla terra
+        let holes = self.warrens.get(k).into_iter().flat_map(|w| &w.mouths).copied();
+        let mut all: Vec<_> = gates.chain(yards).chain(holes).collect();
         if all.is_empty() {
             let d = flat(to - n.at).normalize_or(Vec3::Z);
             all.push((self.soil.on(n.at + d * 5.0), d));
@@ -1127,7 +1132,7 @@ impl World {
         let (p, (a, b, _)) = gate.unwrap();
         let d = (b - a).normalize();
         let q = p + d * 8.0;
-        (self.soil.on(n.at + vec3(q.x, 0.0, q.y)), vec3(d.x, 0.0, d.y))
+        (self.soil.on(vec3(n.at.x + q.x, 0.0, n.at.z + q.y)), vec3(d.x, 0.0, d.y))
     }
 
     /// Toglie sporco entro `r` da `at`, tanto quanto dice `f` in quel punto, e lo fa schizzare via.
@@ -1209,8 +1214,8 @@ impl World {
             let k = n.throats.len();
             out.ev.push(Ev::Label(match k {
                 1 if n.aboard.is_none() => "Una gola cresciuta da sola: chiudila".into(),
-                1 => format!("{}: una gola da chiudere", n.name()),
-                _ if n.aboard.is_some() => format!("{}: {k} gole da chiudere", n.name()),
+                1 => format!("{}: one throat to close", n.name()),
+                _ if n.aboard.is_some() => format!("{}: {k} throats to close", n.name()),
                 _ => format!("{}: il nido si è svegliato, chiudi le {k} gole", n.name()),
             }));
         }
@@ -1239,7 +1244,7 @@ impl World {
         let (at, big) = (self.nests[i].dens[k].0, self.nests[i].plan.rooms[k].r > 15.5);
         let yaw = (at.x - who.x).atan2(at.z - who.z);
         for j in 0..if big { 2 } else { 1 } {
-            self.spawn_flayed(at + vec3(1.6 * j as f32 - 0.8, 0.0, 0.0), yaw, Mode::Fight);
+            self.spawn_bred(Some(i), at + vec3(1.6 * j as f32 - 0.8, 0.0, 0.0), yaw, Mode::Fight);
         }
         for j in 0..if big { 0 } else { 3 } {
             let a = j as f32 * 2.1;
@@ -1252,7 +1257,7 @@ impl World {
         let n = &self.nests[i];
         let (at, size) = (n.throats[k].at, n.throats[k].size);
         out.ev.push(Ev::Label(match n.alive() {
-            0 if n.aboard.is_some() => format!("{}: sala libera", n.name()),
+            0 if n.aboard.is_some() => format!("{}: chamber clear", n.name()),
             0 => "Ultima gola chiusa: ora ripulisci".into(),
             1 => "Gola chiusa: ne resta una".to_string(),
             n => format!("Gola chiusa: ne restano {n}"),

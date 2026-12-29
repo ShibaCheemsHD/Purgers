@@ -4,11 +4,12 @@ use super::skin::{Plain, veil};
 use crate::sim::swarm::{HOLE, HOLE_AT, STAR, point};
 use crate::sim::voxel::hash3;
 use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
+use bevy::shader::ShaderRef;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -16,6 +17,27 @@ use std::f32::consts::{PI, TAU};
 const ARCS: usize = 30;
 /// Quanto è lunga una linea della stella.
 const LINE: f32 = STAR * 1.902;
+
+/// La gola dentro l'anello: la disegna `gullet.wesl` seguendo lo sguardo.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
+pub struct Gullet {
+    #[uniform(0)]
+    inside: Mat4,
+    #[uniform(0)]
+    state: Vec4,
+}
+impl Material for Gullet {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/gullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn specialize(_: &MaterialPipeline, desc: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        desc.primitive.cull_mode = None;
+        Ok(())
+    }
+}
 
 struct Drawn {
     root: Entity,
@@ -25,12 +47,12 @@ struct Drawn {
     arcs: Vec<Entity>,
 }
 struct Skinned {
-    discs: [Entity; 2],
+    hole: Entity,
+    look: Handle<Gullet>,
     light: Entity,
     /// Onda d'urto che corre a terra.
     wave: Entity,
     hot: Handle<Plain>,
-    spin: f32,
 }
 #[derive(Resource)]
 pub struct RiteAssets {
@@ -39,7 +61,6 @@ pub struct RiteAssets {
     disc: Handle<Mesh>,
     wave: Handle<Mesh>,
     burnt: Handle<Plain>,
-    swirl: [Handle<StandardMaterial>; 2],
 }
 #[derive(Default)]
 pub struct Shown {
@@ -70,68 +91,11 @@ fn groove(n: usize, wide: f32, seed: u32, at: impl Fn(f32) -> (Vec3, Vec3)) -> M
         .with_inserted_indices(Indices::U32(idx))
 }
 
-/// Vortice: filamenti chiari che girano verso un centro nero. `thin` = solo i filamenti, il resto trasparente.
-fn swirl(thin: bool) -> Image {
-    const N: usize = 256;
-    let noise = |a: f32, r: f32, s: u32| {
-        // rumore liscio in coordinate polari, senza cucitura
-        let (u, v) = (a / TAU * 9.0, r * 7.0);
-        let (i, j) = (u.floor(), v.floor());
-        let (fu, fv) = (u - i, v - j);
-        let (fu, fv) = (fu * fu * (3.0 - 2.0 * fu), fv * fv * (3.0 - 2.0 * fv));
-        let h = |x: f32, y: f32| hash3(IVec3::new((x as i32).rem_euclid(9), y as i32, 0), s);
-        h(i, j).lerp(h(i + 1.0, j), fu).lerp(h(i, j + 1.0).lerp(h(i + 1.0, j + 1.0), fu), fv)
-    };
-    let mut data = Vec::with_capacity(N * N * 4);
-    for y in 0..N {
-        for x in 0..N {
-            let p = (vec2(x as f32, y as f32) + 0.5) / N as f32 * 2.0 - 1.0;
-            let r = p.length();
-            let a = (p.y.atan2(p.x) + 3.4 * (1.0 - r).powi(2) * 2.0).rem_euclid(TAU);
-            let s = 11 + thin as u32 * 7;
-            let n = noise(a, r, s) * 0.65 + noise((a * 2.0).rem_euclid(TAU), r * 2.0, s + 1) * 0.35;
-            let vein = (1.0 - (n - 0.5).abs() * 9.0).clamp(0.0, 1.0).powi(2);
-            let rim = ((r - 0.62) / 0.38).clamp(0.0, 1.0).powi(2);
-            let v = (vein * (0.25 + 0.75 * r) + rim * 0.55).clamp(0.0, 1.0);
-            let c = [v, v * v * 0.12, v * (0.36 + 0.14 * v)];
-            let base = if thin { [0.0; 3] } else { [0.030, 0.002, 0.016] };
-            for k in 0..3 {
-                data.push(((base[k] + c[k]).min(1.0).powf(1.0 / 2.2) * 255.0) as u8);
-            }
-            data.push(if thin { (v * 255.0) as u8 } else { 255 });
-        }
-    }
-    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 };
-    let mut img =
-        Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::ClampToEdge,
-        address_mode_v: ImageAddressMode::ClampToEdge,
-        ..ImageSamplerDescriptor::linear()
-    });
-    img
-}
-
 pub fn setup(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<Plain>>,
-    mut solid: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
 ) {
-    let mut skin = |thin: bool| {
-        // qui il tratto non deve passare: dietro il vortice non si vede niente
-        solid.add(StandardMaterial {
-            base_color: if thin { Color::linear_rgba(5.0, 4.0, 5.0, 0.8) } else { Color::linear_rgb(3.2, 2.6, 3.2) },
-            base_color_texture: Some(images.add(swirl(thin))),
-            unlit: true,
-            double_sided: true,
-            cull_mode: None,
-            alpha_mode: if thin { AlphaMode::Blend } else { AlphaMode::Opaque },
-            ..default()
-        })
-    };
-    let swirl = [skin(false), skin(true)];
     let arc = |t: f32| {
         let a = (t - 0.5) * TAU / ARCS as f32 * 1.06;
         let d = vec3(a.sin(), 0.0, -a.cos());
@@ -147,7 +111,6 @@ pub fn setup(
             perceptual_roughness: 0.55,
             ..default()
         })),
-        swirl,
     });
 }
 
@@ -189,6 +152,8 @@ pub fn update(
     mut plain: ResMut<Assets<Plain>>,
     mut tr: Query<(&mut Transform, &mut Visibility)>,
     mut lights: Query<&mut PointLight>,
+    mut gullets: ResMut<Assets<Gullet>>,
+    opts: Res<super::opts::Opts>,
 ) {
     let t = time.elapsed_secs();
     let sim = &view.sim;
@@ -234,11 +199,9 @@ pub fn update(
 
     for p in &sim.portals {
         let s = shown.holes.entry(p.mark.id).or_insert_with(|| {
-            let mut disc = |k: usize| {
-                let look = (Mesh3d(a.disc.clone()), MeshMaterial3d(a.swirl[k].clone()), NotShadowCaster);
-                cmd.spawn((look, Transform::from_scale(Vec3::ZERO), Visibility::default())).id()
-            };
-            let discs = [disc(0), disc(1)];
+            let look = gullets.add(Gullet::default());
+            let hole = (Mesh3d(a.disc.clone()), MeshMaterial3d(look.clone()), NotShadowCaster, super::style::Stroke(false));
+            let hole = cmd.spawn((hole, Transform::from_scale(Vec3::ZERO), Visibility::default())).id();
             let glow = PointLight { color: Color::srgb(1.0, 0.18, 0.55), intensity: 0.0, range: 8.0, ..default() };
             let hot = plain.add(veil(StandardMaterial {
                 unlit: true,
@@ -247,16 +210,15 @@ pub fn update(
                 alpha_mode: AlphaMode::Add,
                 ..default()
             }));
-            let look = (Mesh3d(a.wave.clone()), MeshMaterial3d(hot.clone()), NotShadowCaster);
+            let ring = (Mesh3d(a.wave.clone()), MeshMaterial3d(hot.clone()), NotShadowCaster);
             let flat = Transform::from_translation(p.mark.at + Vec3::Y * 0.05)
                 .with_rotation(Quat::from_rotation_x(-PI / 2.0))
                 .with_scale(Vec3::ZERO);
-            let wave = cmd.spawn((look, flat, Visibility::Hidden)).id();
+            let wave = cmd.spawn((ring, flat, Visibility::Hidden)).id();
             let light = cmd.spawn((glow, Transform::default(), Visibility::default())).id();
-            Skinned { discs, light, wave, hot, spin: 0.0 }
+            Skinned { hole, look, light, wave, hot }
         });
         let open = p.hole();
-        s.spin += time.delta_secs() * (1.0 + 9.0 * p.frenzy());
         let fade = (-3.2 * p.wave).exp();
         if let Ok((mut q, mut v)) = tr.get_mut(s.wave) {
             *v = if fade > 0.02 { Visibility::Inherited } else { Visibility::Hidden };
@@ -266,15 +228,16 @@ pub fn update(
             h.base.base_color = Color::linear_rgb(3.4 * fade, 0.35 * fade, 1.5 * fade);
         }
         let pose = p.body.pose;
-        for (k, e) in s.discs.iter().enumerate() {
-            let Ok((mut q, _)) = tr.get_mut(*e) else { continue };
-            let spin = if k == 0 { s.spin * 0.7 } else { -s.spin * 1.3 + 1.0 };
-            let breathe = 1.0 + 0.02 * (t * 3.0 + k as f32 * PI).sin();
-            // il disco gira dentro un'apertura appena ovale: la differenza sparisce dietro la carne
-            let size = HOLE.0.max(HOLE.1) * open * breathe;
-            q.translation = pose.transform_point(HOLE_AT + Vec3::Z * 0.03 * k as f32);
-            q.rotation = pose.rotation * Quat::from_rotation_z(spin);
-            q.scale = Vec3::splat(size.max(0.0001));
+        // l'imbocco sta appena dentro la carne dell'anello, che ne copre il bordo
+        let at = Transform::from_translation(pose.transform_point(HOLE_AT))
+            .with_rotation(pose.rotation)
+            .with_scale(vec3(HOLE.0 * open, HOLE.1 * open, HOLE.0 * open.max(0.3)).max(Vec3::splat(0.0001)));
+        if let Ok((mut q, _)) = tr.get_mut(s.hole) {
+            q.set_if_neq(at);
+        }
+        if let Some(mut g) = gullets.get_mut(&s.look).filter(|_| open > 0.0) {
+            let steps = if super::tier::tier(&opts).lean { 26.0 } else { 56.0 };
+            (g.inside, g.state) = (at.to_matrix().inverse(), vec4(p.frenzy(), 0.0, open, steps));
         }
         if let Ok((mut q, _)) = tr.get_mut(s.light) {
             q.translation = pose.transform_point(HOLE_AT + Vec3::Z * 0.8);
@@ -286,7 +249,7 @@ pub fn update(
     shown.holes.retain(|id, s| {
         let keep = sim.portals.iter().any(|p| p.mark.id == *id);
         if !keep {
-            s.discs.iter().chain([&s.light, &s.wave]).for_each(|e| cmd.entity(*e).despawn());
+            [&s.hole, &s.light, &s.wave].into_iter().for_each(|e| cmd.entity(*e).despawn());
         }
         keep
     });

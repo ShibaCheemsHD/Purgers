@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 68;
+pub const ROWS: usize = 79;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -49,7 +49,9 @@ impl Ways {
     pub const DARK: u8 = 8;
     /// Il paesaggio lontano: nessuna trama, solo tinte.
     pub const AFAR: u8 = 16;
-    const DEFS: [(u8, &str); 5] = [(Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
+    pub const LONG: u8 = 32;
+    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
@@ -76,6 +78,17 @@ pub struct Surface {
     #[texture(106)]
     #[sampler(107)]
     pub wake: Handle<Image>,
+    /// Le trame del terreno (vedi `ground.rs`), poi quelle di muri, legno e carne (`wall.rs`): due strati ciascuna.
+    #[texture(108, dimension = "2d_array")]
+    pub floor: Handle<Image>,
+    /// Perché la terra è fatta così: umido, roccia, calpestato, fertile (vedi `erode.rs`).
+    #[texture(111)]
+    pub cause: Option<Handle<Image>>,
+    /// La quota del terreno, e che cosa c'è vicino a ogni punto (vedi `land.rs` e `sim/foot.rs`).
+    #[texture(112)]
+    pub land: Option<Handle<Image>>,
+    #[texture(113)]
+    pub foot: Option<Handle<Image>>,
 }
 /// Le caselle del terreno come immagine: materia e verso dei solchi.
 pub fn map(paint: &[[u8; 2]]) -> Image {
@@ -85,12 +98,22 @@ pub fn map(paint: &[[u8; 2]]) -> Image {
     img.data = Some(paint.as_flattened().to_vec());
     img
 }
+/// La mappa delle cause come immagine, un punto al metro.
+pub fn causes(cause: &[[u8; 4]]) -> Image {
+    let n = crate::sim::erode::CAUSES as u32;
+    let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, super::mesh::usage());
+    img.data = Some(cause.as_flattened().to_vec());
+    img
+}
 /// Come lo stile tratta luce e trame; i campi sono spiegati in skin.wesl.
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
 pub struct Mood {
     pub dial: Vec4,
     pub shade: Vec4,
     pub lit: Vec4,
+    /// x quanto tira il vento, y quanto è bagnato, zw verso dove va il vento.
+    pub air: Vec4,
 }
 impl Surface {
     /// Cambia tavolozza e luce tenendo le trame. Con `only` tutto diventa di quella materia sola.
@@ -98,26 +121,53 @@ impl Surface {
         self.table = std::array::from_fn(|m| row(only.unwrap_or(m as u8), style));
         self.mood = mood;
     }
+    /// La carne della creatura enorme: il muscolo è bruno rosso, il tendine quasi bianco, e dentro è tutto più scuro dei
+    /// nemici.
+    pub fn colossal(&mut self) {
+        self.dim();
+        if crate::sim::model::real() < 2 {
+            return;
+        }
+        for (m, color, dirt) in [
+            (mat::MUSCLE, 0x8e4437, 0x260a08),
+            (mat::MUSCLE_Z, 0x8e4437, 0x260a08),
+            (mat::FLESH, 0x74382f, 0x1e0a08),
+            (mat::SINEW, 0xa88470, 0x4a2620),
+            (mat::MAW, 0x4a2422, 0x0a0304),
+            (mat::FILTH, 0x5c3226, 0x180806),
+            (mat::VEIN, 0x5a1a2c, 0x1c0606),
+        ] {
+            let r = &mut self.table[m as usize];
+            r.color = lin(color).extend(r.color.w);
+            r.dirt = lin(dirt).extend(r.dirt.w);
+        }
+    }
     /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
-        let raw = (0x5c0e14, 0x180406, 0x1c0424, 0xb02a30);
+        // le vene e le chiazze di skin.wesl sono dei nemici: i nidi restano com'erano
+        self.table[mat::FLESH as usize].deep.w = 1.0;
         if crate::sim::model::real() >= 2 {
-            // carne vera: il muscolo è bruno rosso, il tendine quasi bianco, e dentro è tutto più scuro dei nemici
-            for (m, color, dirt) in [
-                (mat::MUSCLE, 0x8e4437, 0x260a08),
-                (mat::MUSCLE_Z, 0x8e4437, 0x260a08),
-                (mat::FLESH, 0x74382f, 0x1e0a08),
-                (mat::SINEW, 0xa88470, 0x4a2620),
-                (mat::MAW, 0x4a2422, 0x0a0304),
-                (mat::FILTH, 0x5c3226, 0x180806),
-                (mat::VEIN, 0x5a1a2c, 0x1c0606),
+            // carne vera al buio: rossa ancora, ma verso il bruno, e i tendini color grasso
+            let raw = (0x4e1512, 0x180705);
+            for (m, (color, dirt)) in [
+                (mat::FLESH, raw),
+                (mat::MUSCLE, (0x561b14, 0x1a0806)),
+                (mat::MUSCLE_Z, (0x561b14, 0x1a0806)),
+                (mat::MAW, (0x26090a, 0x080303)),
+                (mat::SINEW, (0x7a5846, 0x33190f)),
+                (mat::FILTH, (0x3e100d, 0x160605)),
+                (mat::VEIN, (0x64140c, 0x1c0604)),
             ] {
                 let r = &mut self.table[m as usize];
                 r.color = lin(color).extend(r.color.w);
                 r.dirt = lin(dirt).extend(r.dirt.w);
+                if m == mat::VEIN {
+                    r.glow = (lin(color) * 0.3).extend(0.0);
+                }
             }
             return;
         }
+        let raw = (0x5c0e14, 0x180406, 0x1c0424, 0xb02a30);
         for (m, (color, dirt, deep, high)) in [
             (mat::FLESH, raw),
             (mat::MUSCLE, raw),
@@ -193,11 +243,16 @@ fn row(m: u8, style: usize) -> Row {
         mat::FLESH => (0x6a1214, 0x1c0406, 0.20, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
         mat::MUSCLE | mat::MUSCLE_Z => (0x5e1a18, 0x180406, 0.30, 0.0, 0.0, FIBRE, 2.0, 1.6, 0.10),
         mat::SINEW => (0x9c7a68, 0x3a1412, 0.32, 0.0, 0.0, FIBRE, 2.6, 0.9, 0.2),
+        mat::TUMOR => (0x9a5a4e, 0x3c1418, 0.16, 0.0, 0.0, FLESH, 2.8, 1.2, 0.0),
+        mat::BILE => (0x7cb41a, 0x2a4a08, 0.06, 0.0, 0.7, FLESH, 2.4, 0.5, 0.0),
+        mat::PHLEGM => (0xb4a6cc, 0x5a4a74, 0.06, 0.0, 0.12, FLESH, 2.0, 0.5, 0.0),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
         mat::HEART => (0xffb800, 0x8a1c06, 0.12, 0.0, 0.45, FLESH, 4.0, 0.5, 0.0),
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
+        mat::SAIL => (0xb0705a, 0x5a2420, 0.46, 0.0, 0.42, HIDE, 1.6, 0.5, 0.1),
+        mat::ASHLAR => (0x9a8a6e, 0x38302a, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.2, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
         mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.3, 0.5),
         mat::STRIPE => (0xa8501a, 0x2a1408, 0.46, 0.15, 0.0, METAL, 2.2, 0.8, 0.6),
@@ -207,7 +262,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::VISOR => (0xff9a40, 0x702808, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::EARTH => (0x9c7f58, 0x5a4630, 0.96, 0.0, 0.0, SAND, 1.3, 0.8, 0.0),
         mat::CONCRETE => (0x8b8d8c, 0x3a3a38, 0.90, 0.0, 0.0, ROCK_TEX, 1.7, 0.9, 0.3),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z => (0x766049, 0x2a1c12, 0.78, 0.0, 0.0, TIMBER, 1.5, 1.2, 0.35),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM => (0x766049, 0x2a1c12, 0.78, 0.0, 0.0, TIMBER, 1.5, 1.2, 0.35),
         mat::GLASS => (0xb8d4cc, 0x6f8f88, 0.08, 0.0, 0.0, METAL, 1.0, 0.1, 0.4),
         mat::IRON => (0x9aa0a6, 0x5a4030, 0.40, 0.60, 0.0, METAL, 0.8, 0.5, 0.5),
         mat::COAL => (0x141210, 0x050404, 0.95, 0.0, 0.0, ROCK_TEX, 3.0, 1.4, 0.0),
@@ -229,6 +284,11 @@ fn row(m: u8, style: usize) -> Row {
         mat::PLASTER => (0xc88a44, 0x5a3420, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
         mat::PLASTER_B => (0xbc6a4c, 0x542a24, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
         mat::PLASTER_C => (0xc9bd9c, 0x5c4c3c, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_D => (0x9c9a74, 0x4a4836, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_E => (0xa04a34, 0x481e1a, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_F => (0xd0ac64, 0x604430, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::GREEN => (0x4c6a4c, 0x1c2a1e, 0.74, 0.0, 0.0, TIMBER, 1.5, 0.9, 0.35),
+        mat::BLUE => (0x567482, 0x1e2c34, 0.74, 0.0, 0.0, TIMBER, 1.5, 0.9, 0.35),
         mat::TILE => (0xb04c28, 0x4a1a16, 0.80, 0.0, 0.0, ROCK_TEX, 2.0, 0.7, 0.35),
         mat::LEAF => (0x66782a, 0x283414, 0.85, 0.0, 0.0, HIDE, 1.6, 1.4, 0.15),
         mat::LEAF_B => (0x3c5a30, 0x14241c, 0.85, 0.0, 0.0, FIBRE, 1.4, 1.4, 0.15),
@@ -243,7 +303,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::COBBLE => (0x8c7e6c, 0x3a302c, 0.80, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         mat::GRASS => (0x747e3a, 0x343c1c, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         mat::WATER => (0x3a5a52, 0x12201e, 0.06, 0.0, 0.0, SAND, 0.55, 0.0, 0.0),
-        mat::ASH => (0x2c2624, 0x0e0a0a, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
+        mat::ASH => (0x4a3a31, 0x1c1411, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         ROCK => (0x6b645a, 0x2a2622, 0.93, 0.0, 0.0, ROCK_TEX, 1.6, 1.5, 0.3),
         GROUND => (0x6a645b, 0x39342f, 0.95, 0.0, 0.0, SAND, 0.55, 1.0, 0.0),
         _ => (0x17181a, 0x050505, 0.55, 0.0, 0.0, CLOTH, 5.0, 0.5, 0.2),
@@ -270,27 +330,54 @@ fn row(m: u8, style: usize) -> Row {
 /// I colori delle cose vere, per il campione realista: meno accesi, e lo sporco è terra e non inchiostro.
 fn natural(m: u8) -> Option<(u32, u32)> {
     Some(match m {
-        mat::FLESH => (0x561010, 0x1a0505),
-        mat::MUSCLE | mat::MUSCLE_Z => (0x5e221b, 0x200806),
+        mat::FLESH => (0x4a1614, 0x180606),
+        mat::TUMOR => (0x94604e, 0x44201c),
+        mat::MUSCLE | mat::MUSCLE_Z => (0x54302a, 0x1c0c0a),
         mat::SINEW => (0x84594a, 0x401c16),
+        mat::SAIL => (0xa86852, 0x5a2822),
         mat::PLATE | mat::BONE => (0xa89878, 0x46331f),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),
         mat::CONCRETE => (0x9c968a, 0x48433a),
         mat::WOOD | mat::WOOD_X | mat::WOOD_Z => (0x6e5c48, 0x261c14),
-        mat::PLASTER => (0xa8977c, 0x5a4a3a),
-        mat::PLASTER_B => (0xb58a6e, 0x5c4032),
-        mat::PLASTER_C => (0xc9bfa8, 0x6a6050),
+        mat::PLASTER => (0xb29668, 0x5c4a36),
+        mat::PLASTER_B => (0xb98262, 0x5e3e2e),
+        mat::PLASTER_C => (0xcbbfa4, 0x6a6050),
+        mat::PLASTER_D => (0x9a9a7c, 0x4e4c3c),
+        mat::PLASTER_E => (0x9c5844, 0x4c2a22),
+        mat::PLASTER_F => (0xc4ac7c, 0x645440),
+        mat::GREEN => (0x50664e, 0x20291e),
+        mat::BLUE => (0x5e7480, 0x232c32),
         mat::TILE => (0xa4603f, 0x4c2c20),
         mat::CRUST => (0x5e463a, 0x241a16),
         mat::LEAF => (0x62702f, 0x222c14),
         mat::LEAF_B => (0x475a2a, 0x1a2612),
         mat::LEAF_C => (0x8c6c36, 0x3a2a18),
-        mat::CAST => (0x46524c, 0x1a1e1a),
-        mat::STEEL => (0x80868a, 0x2a2622),
-        mat::ARMOR => (0xb6b1a2, 0x4a443a),
-        mat::SUIT | mat::PAINT => (0x9c3a1a, 0x30140a),
-        mat::GRASS => (0x6c7440, 0x30361e),
+        mat::CAST => (0x3c4841, 0x161b17),
+        mat::STEEL => (0x7a7167, 0x26211c),
+        mat::ARMOR => (0xc6b797, 0x45392a),
+        mat::SUIT => (0x7c2818, 0x260d08),
+        mat::PAINT => (0x7e4232, 0x2a1610),
+        mat::IRON => (0x86867e, 0x3a332b),
+        mat::BRASS => (0x98722f, 0x33240f),
+        mat::LEATHER => (0x523420, 0x1c1009),
+        mat::HIDE => (0x684a30, 0x271910),
+        mat::TAPE => (0xc4b898, 0x5e503a),
+        mat::GRIME => (0x4e3b28, 0x21170e),
+        mat::STRIPE => (0xa47a26, 0x34260f),
+        mat::GRASS => (0x66793a, 0x2c381c),
         GROUND => (0x7a7052, 0x3a3422),
+        ROCK => (0x787264, 0x302c26),
+        mat::EARTH => (0x8a7658, 0x46382a),
+        mat::HAY => (0x9c8c68, 0x54442e),
+        mat::WHEAT => (0xa88c54, 0x57432a),
+        mat::STALK => (0x5a6636, 0x282e1a),
+        mat::PETAL => (0xb8862c, 0x603a18),
+        mat::TRACK => (0x86745a, 0x463a2c),
+        mat::PLOW => (0x5a4432, 0x2a1f19),
+        mat::LITTER => (0x664c34, 0x2e2119),
+        mat::COBBLE => (0x7a7164, 0x37322c),
+        mat::WATER => (0x3c4a42, 0x141c1a),
+        mat::FILTH => (0x46120f, 0x190706),
         _ => return None,
     })
 }
@@ -298,6 +385,9 @@ fn natural(m: u8) -> Option<(u32, u32)> {
 fn ramp(m: u8) -> (u32, u32) {
     match m {
         mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::FILTH | mat::VEIN | mat::FIRE => (0x2c0636, 0xff6a3c),
+        mat::TUMOR => (0x4a1648, 0xffb48c),
+        mat::BILE => (0x123c1c, 0xe8ff70),
+        mat::PHLEGM => (0x3a2a66, 0xfff0ff),
         mat::MAW | mat::GRIME | mat::TAR => (0x120428, 0x8c3a5c),
         mat::SINEW => (0x561848, 0xffd09a),
         mat::PLATE | mat::BONE | mat::SALT => (0x4c2c5c, 0xfff2c4),
@@ -305,13 +395,13 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::STEEL | mat::IRON | mat::CAST => (0x12244a, 0xc4f0e4),
         mat::ARMOR | mat::TAPE | mat::WASHED | mat::GLASS => (0x34386c, 0xfff6dc),
         mat::SUIT | mat::PAINT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::EARTH => (0x34122c, 0xe8b060),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM | mat::GREEN | mat::BLUE | mat::EARTH => (0x34122c, 0xe8b060),
         mat::CRUST => (0x260c30, 0xc8886c),
-        mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE => (0x1e2650, 0xe6d8a8),
+        mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE | mat::ASHLAR => (0x1e2650, 0xe6d8a8),
         GROUND => (0x123c44, 0xe6cc78),
         ROCK => (0x0e2c52, 0xb8bca0),
-        mat::PLASTER | mat::PLASTER_B => (0x4a1c3c, 0xffd68a),
-        mat::PLASTER_C => (0x3c3058, 0xfff2cc),
+        mat::PLASTER | mat::PLASTER_B | mat::PLASTER_E | mat::PLASTER_F => (0x4a1c3c, 0xffd68a),
+        mat::PLASTER_C | mat::PLASTER_D => (0x3c3058, 0xfff2cc),
         mat::TILE => (0x3c0c30, 0xff9a50),
         mat::LEAF | mat::STALK | mat::GRASS => (0x0c2c44, 0xd0cc5c),
         mat::LEAF_B => (0x08203c, 0x8cb060),
@@ -334,7 +424,11 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             mood: default(),
             dents: default(),
             paint: None,
+            cause: None,
+            land: None,
+            foot: None,
             wake: images.add(super::wake::blank()),
+            floor: images.add(floor()),
         },
     }
 }
@@ -348,10 +442,37 @@ pub struct Sky {
     #[texture(1)]
     #[sampler(2)]
     pub clouds: Handle<Image>,
+    /// Quelle della tappa che viene: si danno il cambio.
+    #[texture(3)]
+    pub spare: Handle<Image>,
+    /// Le montagne in pianta e dove le tocca il sole: vedi `ranges.rs`.
+    #[texture(4)]
+    pub relief: Option<Handle<Image>>,
+    #[texture(5)]
+    pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/sky.wesl".into()
+    }
+}
+
+/// La pelle di ciò che è rotto, uguale a quella delle strutture ma da due lati: dove una rottura toglie la faccia davanti si vede
+/// il dietro dell'altra, della sua materia. Con un lato solo ci si vedrebbe il guscio del tratto, che è nero (`Ink`).
+/// Non vale per tutto perché disegnare anche i rovesci costa.
+pub fn both_sides(s: &Skin) -> Skin {
+    let mut s = s.clone();
+    (s.base.double_sided, s.base.cull_mode) = (true, None);
+    s
+}
+/// La pelle a due lati segue quella delle strutture: stile e mappa del terreno.
+pub fn follow(mut news: MessageReader<AssetEvent<Skin>>, mats: Res<super::Mats>, mut skins: ResMut<Assets<Skin>>) {
+    if !news.read().any(|e| e.is_modified(&mats.4)) {
+        return;
+    }
+    let Some(s) = skins.get(&mats.4).map(both_sides) else { return };
+    if let Some(mut m) = skins.get_mut(&mats.6) {
+        *m = s;
     }
 }
 
@@ -582,6 +703,22 @@ fn pattern(layer: u32, p: Vec2) -> (f32, f32) {
             (0.55 * step(0.0, 0.25, e) + 0.2 * (1.0 - a.min(1.0)) + 0.25 * fbm(p, 6, 5, 133), fbm(p, 4, 5, 134))
         }
     }
+}
+
+/// Le trame del terreno e dei muri in una sola immagine a strati.
+fn floor() -> Image {
+    use super::ground::{self, bake};
+    const LAYERS: usize = ground::LAYERS + super::wall::LAYERS;
+    const N: usize = 1024;
+    let all: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..LAYERS).map(|l| s.spawn(move || bake(l, N))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: LAYERS as u32 * 2 };
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, super::mesh::usage());
+    img.texture_descriptor.mip_level_count = all[0].1;
+    img.data = Some(all.into_iter().flat_map(|l| l.0).flatten().collect());
+    img
 }
 
 /// Per ogni trama: inclinazione in x e y, altezza, tinta. Con le copie rimpicciolite per la distanza.

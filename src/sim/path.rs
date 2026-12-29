@@ -42,7 +42,21 @@ struct Land {
     bars: Vec<u8>,
     /// Quante strutture coprono ogni casella.
     crowd: Vec<u8>,
+    /// Le gallerie: un pezzo di pavimento per casella e per piano. Il loro numero viene dopo quello di tutte le caselle.
+    decks: Vec<Deck>,
+    /// Quali pavimenti stanno sotto una casella.
+    under: HashMap<u32, Vec<u32>>,
 }
+/// Un metro quadro di pavimento sotto terra. Con `cell` a zero non c'è più.
+#[derive(Clone, Copy)]
+struct Deck {
+    cell: u32,
+    low: f32,
+    roof: f32,
+}
+/// Quanto spazio serve in altezza per passare, e quanto manca al soffitto dove non c'è.
+const HEAD: f32 = 1.6;
+const SKY: f32 = 999.0;
 
 #[derive(Default)]
 struct Field {
@@ -98,35 +112,95 @@ pub(super) fn post() -> &'static Sender<Job> {
 impl Paths {
     /// Da quali punti si arriva a `goal`, senza limite di strada.
     pub fn reach(&self, goal: Vec3) -> impl Fn(Vec3) -> bool {
-        let from = cell(goal).unwrap();
-        let mut seen = vec![false; SIDE * SIDE];
+        let from = self.land.spot(goal).unwrap();
+        let mut seen = vec![false; self.land.size()];
         let mut edge = vec![from];
         seen[from] = true;
         while let Some(i) = edge.pop() {
             for d in AROUND {
                 let long = Vec2::new(d.0 as f32, d.1 as f32).length() * CELL;
-                if let Some(b) = beside(i, d).filter(|b| !seen[*b] && self.land.step(*b, i, long, false).is_some()) {
-                    seen[b] = true;
-                    edge.push(b);
+                for b in self.land.beside(i, d) {
+                    if !seen[b] && self.land.step(b, i, long, false).is_some() {
+                        seen[b] = true;
+                        edge.push(b);
+                    }
                 }
             }
         }
-        move |p| cell(p).is_some_and(|i| seen[i])
+        move |p| self.land.spot(p).is_some_and(|i| seen[i])
     }
 }
 
 impl Land {
     /// Rilegge una casella e il terreno tra lei e le quattro che la seguono.
     fn read(&mut self, i: usize, soil: &Soil) {
-        let c = center(i);
-        let wall = |p: Vec3| soil.bare_slope(p).length() > STEEP * 0.95;
-        self.high[i] = soil.bare(c);
+        // la quota vera di ciò su cui si cammina: dove c'è una bocca è il fondo della galleria
+        let top = soil.bare_on(center(i));
+        let c = top.with_y(soil.earth(top));
+        let wall = |p: Vec3| soil.earth_slope(p).length() > STEEP * 0.95;
+        self.high[i] = c.y;
         self.steep[i] = wall(c);
+        if let Some(old) = self.under.remove(&(i as u32)) {
+            old.into_iter().for_each(|k| self.decks[k as usize].cell = 0);
+        }
+        if soil.vault.near(top) {
+            let gaps = soil.vault.gaps(Vec2::new(top.x, top.z));
+            let new: Vec<u32> = gaps
+                .into_iter()
+                .filter(|g| g.1 < top.y && g.1 - g.0 > HEAD)
+                .map(|(low, roof)| {
+                    self.decks.push(Deck { cell: i as u32, low, roof });
+                    self.decks.len() as u32 - 1
+                })
+                .collect();
+            if !new.is_empty() {
+                self.under.insert(i as u32, new);
+            }
+        }
         // una parete bassa può stare tutta tra due centri: a guardare solo quelli sembra una salita
         self.bars[i] = (0..4).fold(0, |b, k| {
             let d = vec3(NEXT[k].0 as f32, 0.0, NEXT[k].1 as f32) * CELL;
             b | (([0.25, 0.5, 0.75].iter().any(|t| wall(c + d * t)) as u8) << k)
         });
+    }
+    /// Quanti posti ci sono in tutto, sopra e sotto terra.
+    fn size(&self) -> usize {
+        self.high.len() + self.decks.len()
+    }
+    /// La casella di un posto, vista dall'alto.
+    fn over(&self, i: usize) -> usize {
+        if i < SIDE * SIDE { i } else { self.decks[i - SIDE * SIDE].cell as usize }
+    }
+    /// Pavimento e soffitto.
+    fn room(&self, i: usize) -> (f32, f32) {
+        if i < SIDE * SIDE {
+            return (self.high[i], SKY);
+        }
+        let d = &self.decks[i - SIDE * SIDE];
+        (d.low, d.roof)
+    }
+    fn mid(&self, i: usize) -> Vec3 {
+        center(self.over(i)).with_y(self.room(i).0)
+    }
+    /// I posti di una casella: la superficie e ciò che le sta sotto.
+    fn floors(&self, c: usize) -> impl Iterator<Item = usize> + '_ {
+        let under = if self.under.is_empty() { None } else { self.under.get(&(c as u32)) };
+        [c].into_iter().chain(under.into_iter().flatten().map(|k| *k as usize + SIDE * SIDE))
+    }
+    fn beside(&self, i: usize, d: (i32, i32)) -> impl Iterator<Item = usize> + '_ {
+        beside(self.over(i), d).into_iter().flat_map(|c| self.floors(c))
+    }
+    /// Il posto in cui sta chi ha i piedi in `p`.
+    fn spot(&self, p: Vec3) -> Option<usize> {
+        let c = cell(p)?;
+        if self.under.is_empty() || !self.under.contains_key(&(c as u32)) || p.y > self.high[c] - 1.5 {
+            return Some(c);
+        }
+        let off = |i: &usize| {
+            let (low, roof) = self.room(*i);
+            (low - p.y).max(p.y - roof).max(0.0)
+        };
+        self.floors(c).skip(1).filter(|i| off(i) < 2.5).min_by(|a, b| off(a).total_cmp(&off(b))).or(Some(c))
     }
     fn barred(&self, a: usize, b: usize) -> bool {
         let (lo, hi) = (a.min(b), a.max(b));
@@ -141,6 +215,20 @@ impl Land {
     /// Si passa da `a` alla casella accanto `b`? Quanto costa in più. Giù da una parete ci si butta, su ci va solo chi
     /// si arrampica.
     fn step(&self, a: usize, b: usize, long: f32, climb: bool) -> Option<f32> {
+        if a.max(b) >= SIDE * SIDE {
+            // sotto terra: si passa dove l'aria delle due caselle si tocca per tutta l'altezza di chi cammina
+            let ((low, roof), (to, top)) = (self.room(a), self.room(b));
+            let rise = to - low;
+            return if roof.min(top) - low.max(to) < HEAD {
+                None
+            } else if rise.abs() < STEEP * 0.95 * long {
+                Some(0.0)
+            } else if rise < 0.0 {
+                Some(JUMP * long)
+            } else {
+                climb.then_some(HOLD * long + CLIMB * rise)
+            };
+        }
         let rise = self.high[b] - self.high[a];
         let walk = rise.abs() < STEEP * 0.95 * long && !self.steep[b] && !self.steep[a] && !self.barred(a, b);
         let base = if walk {
@@ -159,7 +247,7 @@ impl Land {
     }
     /// Metri di strada da ogni casella fino a `goal`.
     fn spread(&self, goal: usize, climb: bool) -> Vec<f32> {
-        let mut left = vec![f32::MAX; SIDE * SIDE];
+        let mut left = vec![f32::MAX; self.size()];
         let mut edge = BinaryHeap::from([Reverse((0, goal as u32))]);
         left[goal] = 0.0;
         while let Some(Reverse((d, i))) = edge.pop() {
@@ -169,13 +257,14 @@ impl Land {
             }
             for a in AROUND {
                 // chi insegue va da `j` a `i`
-                let Some(j) = beside(i, a) else { continue };
                 let long = if a.0 != 0 && a.1 != 0 { CELL * 1.414 } else { CELL };
-                let Some(more) = self.step(j, i, long, climb) else { continue };
-                let t = d + long + more;
-                if t < left[j] - 1e-3 && t < FAR {
-                    left[j] = t;
-                    edge.push(Reverse(((t * 1e3) as u32, j as u32)));
+                for j in self.beside(i, a) {
+                    let Some(more) = self.step(j, i, long, climb) else { continue };
+                    let t = d + long + more;
+                    if t < left[j] - 1e-3 && t < FAR {
+                        left[j] = t;
+                        edge.push(Reverse(((t * 1e3) as u32, j as u32)));
+                    }
                 }
             }
         }
@@ -198,6 +287,7 @@ impl Paths {
             steep: vec![false; SIDE * SIDE],
             bars: vec![0; SIDE * SIDE],
             crowd: vec![0; SIDE * SIDE],
+            ..Default::default()
         };
         (0..SIDE * SIDE).for_each(|i| land.read(i, soil));
         self.land = Arc::new(land);
@@ -290,7 +380,7 @@ impl Paths {
             if let Some((_, end)) = f.wave.take_if(|w| w.0 <= tick) {
                 f.left = end.into_inner().unwrap().recv().unwrap();
             }
-            let now = cell(p).map(|c| (c, self.age));
+            let now = self.land.spot(p).map(|c| (c, self.age));
             if f.wave.is_some() || now.is_none() || f.from == now {
                 continue;
             }
@@ -323,15 +413,22 @@ impl Paths {
         }
         let d = flat(to - from);
         let n = (d.length() / 0.35).ceil();
-        let Some(mut last) = cell(from) else { return true };
-        (1..=n as usize).all(|k| {
+        let land = &self.land;
+        let Some(mut last) = land.spot(from) else { return true };
+        let all = (1..=n as usize).all(|k| {
             let Some(c) = cell(from + d * (k as f32 / n)) else { return true };
-            let slant = c % SIDE != last % SIDE && c / SIDE != last / SIDE;
+            let was = land.over(last);
+            if c == was {
+                return true;
+            }
+            let slant = c % SIDE != was % SIDE && c / SIDE != was / SIDE;
             let long = if slant { CELL * 1.414 } else { CELL };
-            let ok = c == last || self.step(last, c, long, false).is_some_and(|m| m == 0.0);
-            last = c;
-            ok
-        })
+            let next = land.floors(c).find(|b| self.step(last, *b, long, false).is_some_and(|m| m == 0.0));
+            last = next.unwrap_or(last);
+            next.is_some()
+        });
+        // la preda può stare un piano più su, o più giù
+        all && (land.under.is_empty() || land.spot(to).is_none_or(|b| b == last))
     }
     /// Metri di strada fino alla preda `who`, se la si può raggiungere.
     pub fn left(&self, soil: &Soil, from: Vec3, who: usize) -> Option<f32> {
@@ -339,7 +436,7 @@ impl Paths {
             return h.nav.left(h.local(from), Some(who));
         }
         let f = self.fields.get(who)?;
-        f.left.get(cell(from)?).copied().filter(|d| *d < f32::MAX)
+        f.left.get(self.land.spot(from)?).copied().filter(|d| *d < f32::MAX)
     }
     /// Dove puntare per andare da `from` alla preda `who`, che sta in `to`.
     pub fn way(&self, soil: &Soil, from: Vec3, to: Vec3, who: usize) -> Vec3 {
@@ -354,27 +451,31 @@ impl Paths {
             return to;
         }
         let Some(f) = self.fields.get(who).filter(|f| !f.left.is_empty()) else { return to };
-        let Some(start) = cell(from) else { return to };
+        let land = &self.land;
+        let Some(start) = land.spot(from) else { return to };
+        // un pavimento appena scavato l'ultima onda non lo conosce ancora
+        let left = |i: usize| f.left.get(i).copied().unwrap_or(f32::MAX);
         let (mut at, mut aim) = (start, None);
         for k in 0..12 {
             let next = AROUND
                 .iter()
-                .filter_map(|&a| {
-                    let j = beside(at, a)?;
+                .flat_map(|&a| {
                     let long = if a.0 != 0 && a.1 != 0 { CELL * 1.414 } else { CELL };
-                    // spinto contro una parete, riparte dalla casella buona più vicina
-                    let more = if f.left[at] == f32::MAX { 0.0 } else { self.step(at, j, long, f.climb)? };
-                    Some((f.left[j] + long + more, j))
+                    land.beside(at, a).filter_map(move |j| {
+                        // spinto contro una parete, riparte dalla casella buona più vicina
+                        let more = if left(at) == f32::MAX { 0.0 } else { self.step(at, j, long, f.climb)? };
+                        Some((left(j) + long + more, j))
+                    })
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((d, j)) = next.filter(|n| n.0 < f32::MAX) else { break };
-            if f.left[at] < f32::MAX && f.left[j] >= f.left[at] || d == f32::MAX {
+            if left(at) < f32::MAX && left(j) >= left(at) || d == f32::MAX {
                 break;
             }
-            if k > 1 && !self.open(from, center(j)) {
+            if k > 1 && !self.open(from, land.mid(j)) {
                 break;
             }
-            (at, aim) = (j, Some(center(j)));
+            (at, aim) = (j, Some(land.mid(j)));
         }
         match aim {
             Some(p) => {

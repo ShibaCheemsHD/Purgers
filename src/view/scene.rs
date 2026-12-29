@@ -53,7 +53,6 @@ pub fn dress(
     mut plain: ResMut<Assets<Plain>>,
     mut beams: ResMut<Assets<Beam>>,
     old: Query<Entity, With<Scene>>,
-    now: Res<Skies>,
     mut epoch: Local<Option<u32>>,
 ) {
     if *epoch == Some(view.epoch) {
@@ -80,13 +79,12 @@ pub fn dress(
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
         rocks(&mut cmd, &mut meshes, &sim.soil, ARENA * 2.0 + 30.0, 4200);
         // di giorno la luce è quella del cielo; di notte restano accesi solo i posti da ritrovare
-        if now.day.dark() {
-            lamps.push(lamp(on(z.land, 10.0) + vec3(3.0, 0.0, 3.0), on(z.land, 0.0), WARM, 22.0e6, true));
-            lamps.push(lamp(on(z.lift, 11.0) + vec3(-5.0, 0.0, 5.0), on(z.lift, 0.0), COLD, 26.0e6, true));
-            for (at, turn, _) in z.yards.iter().filter(|y| y.2 == Spot::Mast) {
-                let side = Quat::from_rotation_y(*turn) * vec3(6.0, 13.0, 6.0);
-                lamps.push(lamp(on(*at, 0.0) + side, on(*at, 0.0), WARM, 44.0e6, true));
-            }
+        let mut dusk = |at, to, color, power| lamps.push(Beacon { dusk: true, ..lamp(at, to, color, power, true) });
+        dusk(on(z.land, 10.0) + vec3(3.0, 0.0, 3.0), on(z.land, 0.0), WARM, 22.0e6);
+        dusk(on(z.lift, 11.0) + vec3(-5.0, 0.0, 5.0), on(z.lift, 0.0), COLD, 26.0e6);
+        for (at, turn, _) in z.yards.iter().filter(|y| y.2 == Spot::Mast) {
+            let side = Quat::from_rotation_y(*turn) * vec3(6.0, 13.0, 6.0);
+            dusk(on(*at, 0.0) + side, on(*at, 0.0), WARM, 44.0e6);
         }
         lift(&mut cmd, &mut meshes, &mut beams, &mats, on(z.lift, 0.0));
     } else {
@@ -98,7 +96,7 @@ pub fn dress(
 }
 
 fn lamp(at: Vec3, to: Vec3, color: [f32; 3], power: f32, shade: bool) -> Beacon {
-    Beacon { at, to, color, power, shade }
+    Beacon { at, to, color, power, shade, dusk: false }
 }
 /// I sassi della zona: le forme, ognuna in tre versioni, e dove sta ogni sasso. Esistono solo quelli attorno a chi guarda.
 #[derive(Resource, Default)]
@@ -109,22 +107,27 @@ pub struct Rocks {
     near: HashMap<usize, (usize, Entity)>,
     /// Da dove li ho scelti.
     eye: Option<Vec3>,
+    /// Quanti scavi c'erano allora.
+    cuts: usize,
 }
 /// Fin dove si vede ogni versione dei sassi.
 const PEBBLE: [f32; 3] = [9.0, 26.0, 110.0];
 
 /// Tiene in scena solo i sassi vicini, ognuno nella versione giusta.
-pub fn pebbles(mut cmd: Commands, look: Res<Look>, mats: Res<Mats>, mut rocks: ResMut<Rocks>) {
+pub fn pebbles(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>, mut rocks: ResMut<Rocks>) {
     let eye = look.eye();
-    if rocks.all.is_empty() || rocks.eye.is_some_and(|e| e.distance(eye) < 1.5) {
+    let cuts = view.sim.soil.cuts.len();
+    if rocks.all.is_empty() || rocks.cuts == cuts && rocks.eye.is_some_and(|e| e.distance(eye) < 1.5) {
         return;
     }
     let rocks = &mut *rocks;
-    rocks.eye = Some(eye);
+    (rocks.eye, rocks.cuts) = (Some(eye), cuts);
     for (i, (shape, at)) in rocks.all.iter().enumerate() {
         let d = at.translation.distance(eye);
         let was = rocks.near.get(&i).copied();
-        let Some(k) = PEBBLE.iter().position(|r| d < *r) else {
+        // chi aveva la terra sotto e non ce l'ha più è saltato via con lei
+        let gone = d < PEBBLE[2] && (view.sim.soil.bare(at.translation) - at.translation.y).abs() > 0.12;
+        let Some(k) = PEBBLE.iter().position(|r| d < *r).filter(|_| !gone) else {
             if let Some((_, e)) = was {
                 cmd.entity(e).despawn();
                 rocks.near.remove(&i);
@@ -352,7 +355,7 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
     // le armi sulla rastrelliera
     let rack = depot::stop(Stop::Rack);
     for (arm, y, z) in [(Arm::Boiler, 2.12, 0.15), (Arm::Punch, 1.55, 0.15), (Arm::Scraper, 1.0, 0.55)] {
-        for m in tools::model(arm).filter_map(|g| mesh::build(&g, false)) {
+        for m in (0..tools::PARTS).filter(|k| arm != Arm::Punch || *k < 4).filter_map(|k| tools::made(arm, k)) {
             // il Raschiatoio sta di taglio contro il pannello
             let lean = if arm == Arm::Scraper { FRAC_PI_2 } else { 0.0 };
             let at = Transform::from_translation(rack + vec3(-0.06, y, z)).with_rotation(Quat::from_rotation_z(lean));

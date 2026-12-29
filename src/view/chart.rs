@@ -1,8 +1,9 @@
 //! La pianta della zona: il disegno di fondo, e dove stanno le cose che servono. La usano il tavolo del deposito, la
 //! mappa in partita e la bussola.
 use super::icons::Icon;
-use super::ui::{ALARM, BONE, COLD, GRACE, LAMP, SKY, Sign};
+use super::ui::{ALARM, BONE, COLD, GRACE, SKY, Sign};
 use crate::sim::arms::{SPARE_DRUM, SPARE_TANK};
+use crate::sim::boon::SCOUT;
 use crate::sim::flora::Kind;
 use crate::sim::meadow::Crop;
 use crate::sim::scape::{Biome, Plan};
@@ -48,7 +49,6 @@ pub fn nest_name(n: &Nest) -> String {
 /// Tutto ciò che vale la pena indicare a chi gioca, durante un turno.
 pub fn places(sim: &Sim) -> Vec<Place> {
     let Some(s) = &sim.shift else { return vec![] };
-    let me = sim.players[0].pos;
     let mut out: Vec<Place> = sim
         .nests
         .iter()
@@ -68,7 +68,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         out.push(Place {
             at: h.point(0.0, 34.0, 0.0),
             icon: Icon::Beast,
-            name: "La Prima Bozza".into(),
+            name: "The First Draft".into(),
             color: if h.dying.is_some() { GRACE } else { FOUL },
             near: 95.0,
             drawn: false,
@@ -86,19 +86,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         done: false,
         seen: f32::MAX,
     });
-    // finché non se n'è montato nessuno, il pezzo più vicino si indica anche da lontano: insegna che esistono
-    let bare = sim.players[0].halo.set.rounds.iter().all(|r| r.pieces().len() < 2);
-    let first = sim.miracles.finds.iter().map(|f| f.at).min_by(|a, b| a.distance(me).total_cmp(&b.distance(me)));
-    out.extend(sim.miracles.finds.iter().map(|f| Place {
-        at: f.at,
-        icon: f.gift.icon(),
-        name: f.gift.name().into(),
-        color: LAMP,
-        near: 2.5,
-        drawn: false,
-        done: false,
-        seen: if bare && Some(f.at) == first { f32::MAX } else { 45.0 },
-    }));
+    let scouted = |p: Vec2| s.scouted.iter().any(|q| q.distance(p) < SCOUT);
     // a corto di colpi le casse si vedono da più lontano
     let kit = &sim.players[0].kit;
     let short = kit.spare_tank * 3 < SPARE_TANK || kit.spare_drum * 3 < SPARE_DRUM;
@@ -108,7 +96,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         name: if b.station { "Stazione" } else { "Cassa di colpi" }.into(),
         color: BONE,
         near: 2.5,
-        drawn: false,
+        drawn: scouted(vec2(b.at.x, b.at.z)),
         done: false,
         seen: match b.station {
             true => f32::MAX,
@@ -127,6 +115,17 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         done: false,
         seen: f32::MAX,
     }));
+    // dal cannocchiale del mulino si vedono anche i branchi, e li si segue mentre marciano
+    out.extend(s.bands.iter().filter(|b| scouted(b.at)).map(|b| Place {
+        at: sim.soil.on(vec3(b.at.x, 0.0, b.at.y)),
+        icon: Icon::Flayed,
+        name: "Branco".into(),
+        color: ALARM,
+        near: 0.0,
+        drawn: true,
+        done: false,
+        seen: 0.0,
+    }));
     // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
     out.extend(s.zone.yards.iter().zip(&s.seen).map(|(y, been)| Place {
         at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
@@ -143,7 +142,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
 /// Ciò che una zona non ancora costruita fa già vedere.
 pub fn plan(z: &Zone) -> Vec<(Vec2, Icon, Color)> {
     let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), FOUL));
-    nests.chain([(z.route[0], Icon::Beast, FOUL), (z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
+    nests.chain(z.route.first().map(|p| (*p, Icon::Beast, FOUL))).chain([(z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
 }
 
 fn hash(x: i32, y: i32) -> f32 {

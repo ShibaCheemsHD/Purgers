@@ -6,13 +6,13 @@ use super::voxel::{hash3, mat};
 use bevy::math::{IVec3, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
-type Shape = (u8, f32);
+pub(crate) type Shape = (u8, f32);
 
-fn h(k: i32, s: u32) -> f32 {
+pub(crate) fn h(k: i32, s: u32) -> f32 {
     hash3(IVec3::new(k, 5, 0), s) - 0.5
 }
 /// Rumore liscio in tre dimensioni, da -0,5 a 0,5.
-fn rough(p: Vec3, s: u32) -> f32 {
+pub(crate) fn rough(p: Vec3, s: u32) -> f32 {
     let b = p.floor();
     let t = p - b;
     let t = t * t * (3.0 - 2.0 * t);
@@ -27,20 +27,22 @@ fn rough(p: Vec3, s: u32) -> f32 {
 }
 
 /// Un muscolo: fuso da `a` a `b`, largo `r` alla pancia, schiacciato `flat` volte lungo `n`. Ai capi diventa tendine.
-struct Muscle {
-    a: Vec3,
-    b: Vec3,
-    n: Vec3,
-    r: f32,
-    flat: f32,
+#[derive(Clone, Copy)]
+pub(crate) struct Muscle {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub n: Vec3,
+    pub r: f32,
+    pub flat: f32,
     /// Fasci visibili attorno.
-    many: f32,
+    pub many: f32,
 }
-const fn muscle(a: Vec3, b: Vec3, n: Vec3, r: f32, flat: f32, many: f32) -> Muscle {
+pub(crate) const fn muscle(a: Vec3, b: Vec3, n: Vec3, r: f32, flat: f32, many: f32) -> Muscle {
     Muscle { a, b, n, r, flat, many }
 }
 impl Muscle {
-    fn at(&self, p: Vec3) -> Shape {
+    /// `cut`: quanto sono profondi i solchi fra i fasci; 1 è lo scorticato di prima.
+    fn at(&self, p: Vec3, cut: f32) -> Shape {
         let ax = self.b - self.a;
         let l = ax.length();
         let u = ax / l;
@@ -61,7 +63,7 @@ impl Muscle {
         }
         let wave = strands(e.y.atan2(e.x), k * l * 0.7, self.many);
         // solchi stretti e fasci pieni
-        let d = d - 0.0085 * wave - 0.004 * strands(e.y.atan2(e.x) + 0.4, k * l * 1.1, self.many * 2.0);
+        let d = d - 0.0085 * cut * wave - 0.004 * strands(e.y.atan2(e.x) + 0.4, k * l * 1.1, self.many * 2.0);
         let end = (k - 0.5).abs() * 2.0;
         let film = rough(p * 13.0, 40) - 0.5 * wave;
         let m = if end + 0.16 * film > 0.90 {
@@ -80,11 +82,14 @@ impl Muscle {
     }
 }
 /// Tanti muscoli uno accanto all'altro: si toccano ma non si fondono, e dove si toccano resta il solco.
-fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
+pub(crate) fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
+    bundle_cut(p, list, 1.0)
+}
+pub(crate) fn bundle_cut(p: Vec3, list: &[Muscle], cut: f32) -> Shape {
     let mut o = (mat::AIR, f32::MAX);
     let mut next = f32::MAX;
     for m in list {
-        let (m, d) = m.at(p);
+        let (m, d) = m.at(p, cut);
         if d < o.1 {
             next = o.1;
             o = (m, d);
@@ -93,8 +98,8 @@ fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
         }
     }
     // il solco tra due muscoli è scavato, scuro e bagnato
-    let seam = (1.0 - (next - o.1) / 0.012).clamp(0.0, 1.0);
-    (if seam > 0.55 && o.1 < 0.0 { mat::FLESH } else { o.0 }, o.1 + 0.010 * seam)
+    let seam = (1.0 - (next - o.1) / (0.012 * cut)).clamp(0.0, 1.0);
+    (if seam > 0.55 && o.1 < 0.0 { mat::FLESH } else { o.0 }, o.1 + 0.010 * cut * seam)
 }
 /// Osso lungo: stretto in mezzo, largo ai capi, mai tondo del tutto.
 fn long(p: Vec3, a: Vec3, b: Vec3, r: f32, head: f32) -> f32 {
@@ -104,7 +109,7 @@ fn long(p: Vec3, a: Vec3, b: Vec3, r: f32, head: f32) -> f32 {
     q.length() - r - (head - r) * end + 0.10 * r * (q.x.atan2(q.z) * 3.0).cos()
 }
 /// Graffi, pori e scheggiature dell'osso.
-fn worn(p: Vec3) -> f32 {
+pub(crate) fn worn(p: Vec3) -> f32 {
     0.0030 * rough(p * vec3(34.0, 7.0, 34.0), 51) + 0.004 * (rough(p * 21.0, 52) - 0.24).max(0.0) * 4.0
 }
 
@@ -291,7 +296,7 @@ pub fn blade(p: Vec3, l: f32) -> Shape {
     // dorso tondo e spesso, filo sottile e sbeccato
     let back = (e.x / wide).max(0.0);
     let keen = (-e.x / wide).max(0.0);
-    let chip = 0.40 * (rough(vec3(p.y * 17.0, 3.0, 0.0), 71) - 0.24).max(0.0) * keen * 2.0;
+    let chip = 0.18 * (rough(vec3(p.y * 17.0, 3.0, 0.0), 71) - 0.24).max(0.0) * keen * 2.0;
     let d = (keen + back.powi(2) + (e.y / thick).abs().powf(1.35) - 1.0 + chip) * k * 0.85;
     // un canale lungo la faccia, dove passavano i vasi
     let vein = 0.006 * (1.0 - ((e.x + 0.004) / 0.012).powi(2)).max(0.0) * (1.0 - t);

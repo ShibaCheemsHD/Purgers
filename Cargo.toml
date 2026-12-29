@@ -11,7 +11,10 @@ bevy = { version = "=0.20.1", default-features = false, features = [
   "default_app", "std", "bevy_winit", "default_font", "multi_threaded", "x11",
   "3d_bevy_render", "ui_api", "ui_bevy_render", "bevy_audio", "wav",
 ] }
-rapier3d = "=0.36.1"
+# Su più core: un crollo costa un terzo in meno, e il risultato è identico.
+rapier3d = { version = "=0.36.1", features = ["parallel"] }
+# Per le superfici già scolpite in assets/reliquie.bin. È già dentro Bevy: non aggiunge niente da scaricare.
+miniz_oxide = "0.8.9"
 
 [profile.dev]
 opt-level = 1
@@ -25,3 +28,10 @@ opt-level = 3
 lto = "off"
 codegen-units = 8
 strip = true
+
+# Il motore fisico è ciò che costa di più in un crollo: compilato in un blocco solo va più svelto.
+[profile.release.package.rapier3d]
+codegen-units = 1
+
+[profile.release.package.parry3d]
+codegen-units = 1

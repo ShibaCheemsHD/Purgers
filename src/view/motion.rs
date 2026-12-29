@@ -6,11 +6,12 @@
 //! suo cardine, il corpo la spinge, il peso la fa ricadere, e a fine corsa sbatte. Le braccia: prima si spinge fuori dal busto ciò che le mani tengono, poi il gomito gira finché sta fuori anche lui.
 use super::angel::{Limb, seat};
 use super::human;
+use super::plunge::Plunge;
 use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
 use super::tools::{self, Moves, Stance};
 use super::tumble::{self, Frame};
 use crate::sim::arms::{self, SWAP};
-use crate::sim::miracle::{ROLES, Role};
+use crate::sim::deck::Wonder;
 use crate::sim::{Arm, CREEP, Player, RUN, WALK, wrap};
 use bevy::math::{EulerRot, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use bevy::prelude::Transform;
@@ -30,6 +31,10 @@ pub struct Cue<'a> {
     pub at: Vec3,
     /// Altezza del terreno in un punto.
     pub soil: &'a dyn Fn(Vec3) -> f32,
+    /// Il volo: il corpo intero lo stende chi disegna, qui cambiano gambe, braccia e ali.
+    pub soar: super::fly::Soar,
+    /// La carezza: il punto sul pelo e da che parte è fuori, nel mondo.
+    pub pet: Option<(Vec3, Vec3)>,
 }
 
 /// La posa di un fotogramma, nello spazio dell'angelo (piedi nell'origine, sguardo verso -z).
@@ -67,6 +72,8 @@ pub struct Pose {
     pub tip: f32,
     pub beat: f32,
     pub sway: f32,
+    /// Quanto le ali sono grandi: 1 come in volo.
+    pub grand: f32,
     pub cloth: Vec2,
     pub train: f32,
     pub apron: [[f32; 2]; 2],
@@ -83,15 +90,15 @@ pub struct Pose {
 
 /// Una molla smorzata.
 #[derive(Clone, Copy, Default)]
-struct Spring<T> {
-    x: T,
-    v: T,
+pub(super) struct Spring<T> {
+    pub x: T,
+    pub v: T,
 }
 impl<T> Spring<T>
 where
     T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T>,
 {
-    fn to(&mut self, goal: T, stiff: f32, brake: f32, dt: f32) -> T {
+    pub fn to(&mut self, goal: T, stiff: f32, brake: f32, dt: f32) -> T {
         // a passi corti: con un fotogramma lungo una molla dura scapperebbe
         let n = (dt / 0.008).ceil().max(1.0);
         let h = dt / n;
@@ -213,6 +220,9 @@ pub struct Gait {
     /// Polsi del fotogramma prima, nello spazio del busto, e la loro velocità: braccia e arma pesano, e il busto le sente.
     wrists: Option<[(Vec3, Vec3); 2]>,
     raised: f32,
+    /// Quanto la sinistra accarezza, e dove era l'ultima volta (nello spazio dell'angelo).
+    fond: f32,
+    fur: Option<(Vec3, Vec3)>,
     /// A che punto erano il colpo di Raschiatoio e il gesto del miracolo nel fotogramma prima.
     blow: f32,
     call: f32,
@@ -238,6 +248,7 @@ pub struct Gait {
     /// L'ultima posa in piedi, e quanto è a terra: 0..1.
     stood: Option<Frame>,
     floor: f32,
+    dive: Plunge,
 }
 
 /// Da 0 a 1 mentre `x` passa da `a` a `b`, senza spigoli.
@@ -506,7 +517,10 @@ impl Gait {
         }
         let mut steps = vec![];
         let home = Quat::from_rotation_y(-c.yaw);
+        // in volo il corpo non corre: della velocità gli resta il vento addosso
+        let soar = c.soar.k;
         let vel = if down { Vec3::ZERO } else { home * vec3(p.vel.x, 0.0, p.vel.z) };
+        let vel = vel.clamp_length_max(mix(30.0, 3.0, span(soar, 0.0, 0.3)));
         let sp = vel.length();
         let spin = wrap(c.yaw - self.yaw).clamp(-0.5, 0.5);
         self.yaw = c.yaw;
@@ -691,8 +705,20 @@ impl Gait {
         // ---- miracoli: la sinistra lascia l'arma, si alza verso il mirino e lancia
         let open = p.halo.open.is_some();
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
-        let cast = p.halo.last.filter(|l| l.2 < CAST).map(|l| (ROLES[l.0], l.2));
-        let sign = gesture(self.raised, cast, c.pitch);
+        let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (Gest::of(p.halo.at(l.0)), l.1));
+        let mut sign = gesture(self.raised, cast, c.pitch);
+        // ---- la pacca: solo la sinistra, che scatta sul pelo e torna; il corpo fa quello che stava facendo
+        self.fond += (c.pet.is_some() as i32 as f32 - self.fond) * ease(if c.pet.is_some() { 30.0 } else { 13.0 });
+        if let Some((at, up)) = c.pet {
+            let q = Quat::from_rotation_y(-c.yaw);
+            let (at, up) = (q * (at - c.at), q * up);
+            let was = self.fur.filter(|_| self.fond > 0.3).unwrap_or((at, up));
+            self.fur = Some((was.0.lerp(at, ease(34.0)), was.1.lerp(up, ease(34.0))));
+        }
+        let pat = span(self.fond, 0.0, 1.0);
+        // un accenno di spalla in avanti, se no la mano non arriva a una pecora
+        sign.bow += 0.14 * pat;
+        sign.wrench -= 0.22 * pat;
         let lunge = if blade && sign.lunge == 0.0 { low.lunge } else { sign.lunge };
         let drive = lunge * (1.0 - self.go) * (1.0 - air);
 
@@ -734,9 +760,14 @@ impl Gait {
         if let Some((role, t)) = cast {
             if passed(if self.call > t { 0.0 } else { self.call }, t, 0.17) {
                 let (spin, fall, bow) = match role {
-                    Role::Attack => (-2.2, 0.7, 1.2),
-                    Role::Guard => (-0.5, 1.5, 1.6),
-                    Role::Move => (2.2, 0.8, 0.6),
+                    Gest::Push => (-2.2, 0.7, 1.2),
+                    Gest::Smite => (-0.5, 1.5, 1.6),
+                    Gest::Scoop => (2.2, 0.8, 0.6),
+                    // chi solleva si stira verso l'alto invece di schiacciarsi
+                    Gest::Heave => (0.8, -1.1, -0.9),
+                    Gest::Ward => (2.0, -0.6, -0.8),
+                    Gest::Sweep => (3.0, 0.5, 0.7),
+                    Gest::Point => (-1.2, 0.4, 0.9),
                 };
                 self.twist.v += spin;
                 self.squash.v -= fall;
@@ -987,7 +1018,7 @@ impl Gait {
         let tip = tilt(gait.hips[1], gait.hips[2] * 1.10);
         let hip_yaw = self.hips * go - gait.hips[0] * 1.5 * full * fw.signum() + (low.twist * 0.62 + wrench * 0.5) * (1.0 - go)
             + self.trail * 0.55 * (1.0 - go) + wrung * 0.35;
-        let dip = 0.034 + 0.020 * ready + 0.055 * dig * (1.0 - 0.6 * go) + 0.030 * trot * 0.5 * go - squash
+        let dip = 0.17 * c.soar.crouch + 0.034 + 0.020 * ready + 0.055 * dig * (1.0 - 0.6 * go) + 0.030 * trot * 0.5 * go - squash
             + duck
             + low.dip * (1.0 - air)
             + beat * 0.03
@@ -1046,8 +1077,16 @@ impl Gait {
             };
             let fly = land.lerp(top, rise).lerp(off, launch) - slow.with_y(0.0).clamp_length_max(9.0) * 0.045 * beat
                 + Vec3::Y * ANKLE;
+            // in volo: distese dietro, una appena più raccolta dell'altra, e a ogni battito d'ala vanno giù insieme
+            let trail = vec3(0.13 * side, 0.03 + 0.06 * n as f32 + 0.03 * c.soar.clap(), 0.05 + 0.09 * n as f32) + Vec3::Y * ANKLE;
+            // in curva la gamba interna si raccoglie; tutte e due arrivano dopo il corpo, come una coda
+            let bent = span(c.soar.bank * side, 0.15, 0.9).max(0.75 * c.soar.ram * (n == 0) as i32 as f32);
+            let trail = trail + vec3(c.soar.legs.x, 0.20 * bent, c.soar.legs.y - 0.16 * bent);
+            let fly = fly.lerp(trail, soar);
+            // frenando i piedi vanno avanti a cercare terra
+            let fly = fly.lerp(vec3(0.24 * side, 0.10 + 0.08 * n as f32, -0.38 + 0.16 * n as f32) + Vec3::Y * ANKLE, c.soar.brake);
             let at = ankles[n].lerp(fly, air);
-            let tilt = f.now.1 * (1.0 - air) - (mix(0.12, 0.60, rise) + 0.35 * launch) * air;
+            let tilt = f.now.1 * (1.0 - air) - mix(mix(0.12, 0.60, rise) + 0.35 * launch, 0.95, soar) * air;
             let yaw = wrap(f.yaw - c.yaw).clamp(-1.0, 1.0) * (1.0 - air) - 0.10 * side * air;
             if air > 0.3 {
                 let w = c.at + root * at;
@@ -1067,10 +1106,12 @@ impl Gait {
         let mut moves = tools::moves(shown, k, p.since_shot, now);
         let square = match shown {
             Arm::Scraper => 0.0,
-            Arm::Punch => mix(-0.05, 0.16, ready) - 0.40 * moves.look,
+            // di fianco, come al tiro a segno: il braccio esce dalla sagoma e la pistola si vede da dietro
+            Arm::Punch => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
             _ => mix(-0.35, -0.80, ready),
         };
-        let square = mix(square, square * 0.35, self.raised.max(stow * 0.5));
+        // in volo le spalle stanno in squadra: le due ali devono portare lo stesso peso
+        let square = mix(square, square * 0.35, self.raised.max(stow * 0.5)) * (1.0 - soar);
         let steady = 1.0 - 0.45 * ready;
         let sway = side * 25.0 * go;
         let face = square + stance.twist * mix(0.25, 1.0, ready) + self.trail + wrench + self.hips * go * 0.30 * (1.0 - ready) + wrung
@@ -1147,10 +1188,12 @@ impl Gait {
                     hold(vec3(0.62, -0.18 + 0.03 * swing.abs(), -0.24 - 0.14 * swing), 0.08, -0.80 + 0.22 * swing, 0.15);
                 (vec3(0.39, 0.33, -0.70), low)
             } else {
-                // di traverso davanti alla pancia, la canna in basso a sinistra
-                let low = hold(vec3(0.13, 0.05, -0.49), 0.80 + 0.06 * swing, -0.45 + 0.04 * swing.abs(), 0.0);
-                (vec3(0.12, 0.10, -0.555), low)
+                // al fianco destro, la canna in avanti e un poco in basso: così spunta dal corpo anche per chi lo segue da dietro
+                let low = hold(vec3(0.30, 0.02, -0.45), 0.25 + 0.06 * swing, -0.30 + 0.04 * swing.abs(), 0.0);
+                (vec3(0.30, 0.14, -0.66), low)
             };
+            // disteso in volo la canna va verso la testa: se no spunta tra i piedi
+            let low = blend(low, hold(vec3(0.12, 0.02, -0.52), 0.75, 0.70, 0.0), soar);
             // metà la porta il busto che dondola, metà la tengono ferma le braccia
             let still = vec3(0.0, suit::WAIST, 0.0) + turn(face, 0.0, 0.0) * seat + carried * vec3(0.8, 0.75, 0.6);
             let at = chest.transform_point(seat).lerp(still, 0.5);
@@ -1187,7 +1230,7 @@ impl Gait {
             Arm::Punch => 1.0 - moves.left.1,
             _ => 0.0,
         };
-        self.loose += (one.max(stow) - self.loose) * ease(16.0);
+        self.loose += (one.max(stow).max(soar) - self.loose) * ease(16.0);
         let left = blend(grip[1], moves.left.0, moves.left.1);
         // prima l'arma intera esce dal busto, con tutto ciò che la tiene
         let mine = to_chest(gun);
@@ -1198,7 +1241,7 @@ impl Gait {
         let grasp = self.grasp;
         let wrists_at = [0, 1].map(|n| hands[n].wrist(grasp[n]));
 
-        let held = 1.0 - self.loose.max(sign_w).max(moves.belt);
+        let held = 1.0 - self.loose.max(sign_w).max(moves.belt).max(pat);
         let mut solid = vec![(hands[0].at.translation, GIRTH.2), (wrists_at[0], GIRTH.2)];
         for (at, r) in tools::bulk(shown) {
             solid.push((mine.transform_point(*at), *r));
@@ -1235,6 +1278,13 @@ impl Gait {
         let guard = Transform::from_translation(vec3(-0.44, 0.06, -0.46)).with_rotation(turn(-0.45, 1.05, 0.0));
         let poised = if shown == Arm::Punch { ready * (1.0 - stow) } else { 0.0 };
         let dangle = blend(dangle, guard, poised);
+        // in volo la sinistra sta lungo il fianco, tirata indietro dal vento; davanti a un muro sale a fare da scudo; frenando si apre
+        let wind = (now * 9.0).sin() * 0.012 * c.soar.rush;
+        let swept = Transform::from_translation(hung + vec3(-0.10 + wind, 0.05, 0.06 - wind)).with_rotation(turn(-0.10, 0.0, -0.25));
+        let shield = Transform::from_translation(vec3(-0.30, 0.42, -0.50)).with_rotation(turn(-0.75, 1.20, 0.0));
+        let wide = Transform::from_translation(vec3(-0.86, 0.02, -0.22)).with_rotation(turn(-0.15, 0.55, -0.10));
+        let dangle = blend(dangle, blend(swept, shield, c.soar.ram), soar);
+        let dangle = blend(dangle, wide, c.soar.brake);
         let belt = Transform::from_translation(vec3(-0.42, -0.12, -0.32)).with_rotation(turn(-0.5, 0.5, 0.2));
         // una mano libera segue l'avambraccio, tranne quando mostra il palmo
         let mix_in = |h: Hold, at: Transform, free: f32, wrap: f32, bend: f32, k: f32| Hold {
@@ -1246,6 +1296,12 @@ impl Gait {
         let mut l = mix_in(hands[1], dangle, 1.2, 0.8, 0.22, self.loose);
         l = mix_in(l, belt, 1.0, 0.6, 0.45, moves.belt);
         l = mix_in(l, sign, 0.25, 0.30, flex, sign_w);
+        if let Some((fur, up)) = self.fur.filter(|_| pat > 0.0) {
+            // il palmo sul pelo, le dita in avanti
+            let tips = vec3(0.12, -0.25, -1.0);
+            let flat = laid(fur + up * 0.055, tips - up * tips.dot(up), -up);
+            l = mix_in(l, to_chest(flat), 0.5, 0.45, 1.05, pat);
+        }
         let own = eject(&[(l.at.translation, GIRTH.2), (l.wrist(grasp[1]), GIRTH.2)], &[(l.wrist(grasp[1]), -1.0)]);
         l.at.translation += own;
         let targets = [hands[0], l];
@@ -1291,7 +1347,26 @@ impl Gait {
         } else {
             self.stood = Some(stood);
         }
-        let (hips, waist, chest, legs, arms, toes, gun, knees, elbows) = if down {
+        // la Caduta ha pose tutte sue
+        let level = |q: Vec3| (c.soil)(c.at + root * q) - c.at.y;
+        let dive = self.dive.run(p, c.alpha, dt, c.yaw, &stood, shown, &level);
+        if let Some(f) = dive.filter(|_| !down) {
+            frame = f;
+        }
+        let posed = down || dive.is_some();
+        if self.dive.hit() {
+            // il ferro arriva dopo il corpo: tutte le piastre sbattono insieme
+            self.load.v -= Vec3::Y * 2.6;
+            self.crown.v -= vec3(0.0, 2.4, 0.8);
+            self.tip.v += 7.0;
+            for k in 0..2 {
+                self.pads[k][0].v += 9.0;
+                self.pads[k][1].v += 3.5;
+                self.tassets[k].v += 6.0;
+            }
+            steps.push((c.at, 3.0));
+        }
+        let (hips, waist, chest, legs, arms, toes, gun, knees, elbows) = if posed {
             let b = frame.solve();
             let knees = b.legs.map(|(t, s, _)| {
                 Transform::from_translation(s.translation).with_rotation(t.rotation.slerp(s.rotation, 0.5))
@@ -1393,7 +1468,17 @@ impl Gait {
             0.0
         };
         let ruffle = quirk(1) * (now * 23.0).sin() * 0.12;
-        let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * 0.10;
+        // chi solleva, chi protegge e chi chiama dal cielo apre le ali di colpo; gli altri appena
+        let fan = match cast {
+            Some((Gest::Heave | Gest::Ward, _)) => 0.72,
+            Some((Gest::Smite, _)) => 0.45,
+            _ => 0.10,
+        };
+        let flare = floor * 0.42 + air * mix(0.55, 0.80, span(-p.vel.y, 0.0, 6.0)) + beat + self.raised * 0.16 + sign_w * fan;
+        // in volo si aprono del tutto e battono da sole
+        let flare = mix(flare, 1.05, soar.max(c.soar.brake)).max(0.75 * c.soar.crouch) * (1.0 - 0.80 * c.soar.tuck);
+        let clap = clap + c.soar.clap();
+        let (flare, clap) = self.dive.wings().map_or((flare, clap), |w| (w.spread, w.clap));
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
         self.wing.v -= jolt.y * dt * 0.10;
@@ -1407,14 +1492,14 @@ impl Gait {
             waist,
             toes,
             elbows,
-            open: sign_w > 0.35 && !down,
+            open: (sign_w.max(pat) > 0.35 && !posed) || self.dive.palm(),
             knees,
             pads,
             tassets,
             crown,
             train,
             chest,
-            face: face * (1.0 - floor),
+            face: face * (1.0 - floor) * (1.0 - self.dive.hold()),
             legs,
             arms,
             gun,
@@ -1427,6 +1512,7 @@ impl Gait {
             tip,
             beat,
             sway,
+            grand: self.dive.grand(),
             cloth: self.cloth.x,
             apron: self.apron.map(|a| [a[0].x, a[1].x]),
             censer: self.censer.x,
@@ -1467,6 +1553,38 @@ impl Gait {
 /// Quanto dura il gesto di un miracolo, dal lancio al ritorno in guardia.
 const CAST: f32 = 1.15;
 
+/// Con che gesto si chiama un miracolo: si deve capire da come si muove l'angelo, prima ancora che dall'effetto.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Gest {
+    /// Tutto il corpo dietro il palmo.
+    Push,
+    /// Il pugno in cielo e poi a terra: ciò che cade dall'alto.
+    Smite,
+    /// Raccoglie davanti e spazza indietro: ci si dà la spinta.
+    Scoop,
+    /// Da terra a sopra la testa, a fatica: ciò che esce dal suolo.
+    Heave,
+    /// Il braccio chiuso sul petto che si spalanca: difese e cure.
+    Ward,
+    /// Un largo giro davanti a sé: ciò che si rovescia o si sparge.
+    Sweep,
+    /// Il braccio teso, il dito su qualcuno.
+    Point,
+}
+impl Gest {
+    fn of(w: Wonder) -> Gest {
+        match w {
+            Wonder::Ray | Wonder::Swap => Gest::Push,
+            Wonder::Hand | Wonder::Star | Wonder::Pillar | Wonder::Wire | Wonder::Chariot => Gest::Smite,
+            Wonder::Rush | Wonder::Dive => Gest::Scoop,
+            Wonder::Rubble | Wonder::Wall | Wonder::Tares | Wonder::Lazarus => Gest::Heave,
+            Wonder::Circle | Wonder::Shield | Wonder::Organ => Gest::Ward,
+            Wonder::Spill | Wonder::Crows | Wonder::Locusts => Gest::Sweep,
+            Wonder::Blood | Wonder::Stigmata => Gest::Point,
+        }
+    }
+}
+
 /// Il gesto dei miracoli: dove sta la sinistra nello spazio del busto e quanto conta, quanto ci si abbassa, quanto ci si
 /// piega, quanto il busto gira, quanto si apre l'affondo.
 #[derive(Default)]
@@ -1481,15 +1599,17 @@ struct Sign {
     lunge: f32,
 }
 
+/// Una mano aperta: dove sta, dove puntano le dita, dove guarda il palmo.
+fn laid(p: Vec3, tips: Vec3, palm: Vec3) -> Transform {
+    let y = -tips.normalize();
+    let x = (palm - y * palm.dot(y)).normalize();
+    Transform::from_translation(p).with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))))
+}
 /// Chiamando alza la mano aperta e apre il petto; poi ogni ruolo ha il suo colpo, dato con le gambe: si carica in un
 /// decimo di secondo, perché il miracolo parte subito, ma il peso ci mette molto di più a tornare indietro.
-fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
+fn gesture(raised: f32, cast: Option<(Gest, f32)>, pitch: f32) -> Sign {
     // dove sta la mano, dove puntano le dita, dove guarda il palmo
-    let at = |p: Vec3, tips: Vec3, palm: Vec3| {
-        let y = -tips.normalize();
-        let x = (palm - y * palm.dot(y)).normalize();
-        Transform::from_translation(p).with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))))
-    };
+    let at = laid;
     // la mano aperta accanto alla testa, il gomito piegato, il palmo verso il mirino e il mento in su
     let call = at(vec3(-0.60, 0.86 + pitch * 0.12, -0.40), vec3(-0.05, 0.94, -0.32), vec3(0.20, -0.20, -1.0));
     let ask = Sign { hand: call, w: raised, flex: 0.45, duck: 0.035 * raised, bow: -0.09 * raised, wrench: -0.24 * raised, lunge: 0.0 };
@@ -1500,25 +1620,50 @@ fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
     let back = span(t, 0.62, CAST);
     let (cock, strike, load, blow) = match role {
         // tutto il corpo dietro il palmo: affondo in avanti
-        Role::Attack => (
+        Gest::Push => (
             at(vec3(-0.70, 0.36, -0.24), vec3(0.0, 0.85, -0.50), vec3(0.1, 0.2, -1.0)),
             at(vec3(-0.34, 0.50 + pitch * 0.4, -0.84), vec3(0.0, 0.86, -0.50), vec3(0.0, 0.0, -1.0)),
             [0.07, -0.08, 0.42, -0.6],
             [0.13, 0.20, -0.62, 1.0],
         ),
         // il pugno in cielo, poi a terra con le ginocchia che cedono
-        Role::Guard => (
+        Gest::Smite => (
             at(vec3(-0.54, 1.04, -0.26), vec3(0.10, 1.0, 0.05), vec3(0.30, 0.0, -1.0)),
             at(vec3(-0.40, -0.14, -0.62), vec3(0.15, -0.30, -1.0), vec3(0.0, -1.0, 0.30)),
             [-0.02, -0.18, 0.18, 0.0],
             [0.24, 0.44, -0.24, 0.8],
         ),
         // raccoglie davanti e spazza indietro, come chi si dà la spinta
-        Role::Move => (
+        Gest::Scoop => (
             at(vec3(-0.26, 0.30, -0.62), vec3(0.75, 0.25, -0.60), vec3(0.55, 0.0, 0.80)),
             at(vec3(-0.92, 0.04, 0.20), vec3(-0.55, -0.75, 0.35), vec3(-0.30, 0.25, 0.90)),
             [0.05, 0.06, -0.40, 0.4],
             [0.14, 0.24, 0.52, 1.0],
+        ),
+        // in ginocchio col palmo sotto, poi su con tutto il corpo
+        Gest::Heave => (
+            at(vec3(-0.44, -0.26, -0.56), vec3(0.15, -0.35, -1.0), vec3(0.0, 1.0, -0.25)),
+            at(vec3(-0.56, 1.02, -0.44), vec3(-0.10, 0.45, -0.90), vec3(0.10, 1.0, 0.35)),
+            [0.27, 0.48, -0.22, 0.9],
+            [-0.03, -0.24, 0.16, 0.6],
+        ),
+        Gest::Ward => (
+            at(vec3(0.12, 0.26, -0.56), vec3(0.90, 0.40, -0.20), vec3(0.10, 0.0, 1.0)),
+            at(vec3(-0.98, 0.42, -0.34), vec3(-0.70, 0.65, -0.30), vec3(-0.25, 0.0, -1.0)),
+            [0.13, 0.30, 0.34, 0.2],
+            [0.02, -0.22, -0.34, 0.5],
+        ),
+        Gest::Sweep => (
+            at(vec3(0.16, 0.34, -0.62), vec3(0.70, 0.15, -0.70), vec3(-0.90, 0.0, -0.40)),
+            at(vec3(-1.00, 0.20, -0.36), vec3(-0.80, -0.05, -0.60), vec3(-0.50, -0.15, -0.85)),
+            [0.08, 0.12, -0.52, -0.3],
+            [0.16, 0.24, 0.66, 0.9],
+        ),
+        Gest::Point => (
+            at(vec3(-0.50, 0.72, -0.12), vec3(0.05, 1.0, 0.15), vec3(0.50, 0.0, -0.85)),
+            at(vec3(-0.34, 0.46 + pitch * 0.45, -0.94), vec3(0.06, 0.06, -1.0), vec3(0.0, -1.0, 0.0)),
+            [0.03, -0.12, 0.40, -0.4],
+            [0.09, 0.15, -0.55, 0.8],
         ),
     };
     let body = |n: usize| {
@@ -1527,13 +1672,18 @@ fn gesture(raised: f32, cast: Option<(Role, f32)>, pitch: f32) -> Sign {
     };
     let hand = blend(blend(call, cock, a), strike, b);
     let lunge = if t > 0.55 { 0.0 } else { body(3) };
-    let flex = if role == Role::Move { 0.45 } else { mix(0.45, 1.05, b) };
+    let flex = match role {
+        Gest::Push | Gest::Smite => mix(0.45, 1.05, b),
+        Gest::Point => mix(0.45, 0.05, b),
+        _ => 0.45,
+    };
     Sign { hand, w: 1.0 - span(t, 0.60, 0.98), flex, duck: body(0), bow: body(1), wrench: body(2), lunge }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::deck::Deck;
     use crate::sim::{DT, Input, World};
 
     /// I pezzi principali al loro posto, nello spazio dell'angelo.
@@ -1622,7 +1772,9 @@ mod tests {
             } else if clip == 7 {
                 // tre miracoli: attacco, difesa, movimento
                 i.halo = f == 40 || f == 140 || f == 240;
-                (i.fire, i.jump, i.dash) = (f == 73, f == 173, f == 273);
+                i.digit = [(60, 2), (160, 3), (260, 4)].iter().find(|d| d.0 == f).map_or(0, |d| d.1);
+                i.fire = f == 73 || f == 173 || f == 273;
+                w.players[0].halo.deck = Deck([Wonder::Hand, Wonder::Pillar, Wonder::Circle, Wonder::Rush]);
                 w.players[0].halo.wait = [0.0; 4];
                 w.players[0].halo.grace = 100.0;
             } else if clip == 5 {
@@ -1649,7 +1801,7 @@ mod tests {
             w.step(&[i]);
             let p = &w.players[0];
             let soil = |_: Vec3| 0.0;
-            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil });
+            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None });
             let all = placed(&o);
             write!(out, "{} {} {}", p.pos.x, p.pos.y, p.pos.z).unwrap();
             for (_, t) in &all {
@@ -1744,6 +1896,8 @@ mod tests {
                         for (name, act) in acts {
                             let mut w = World::new(1);
                             w.players[0].pos = Vec3::ZERO;
+                            // qui si guarda il gesto: la Mano, chiamata sui propri piedi, farebbe rotolare chi lancia
+                            w.players[0].halo.deck = Deck([Wonder::Circle, Wonder::Pillar, Wonder::Wall, Wonder::Swap]);
                             let mut g = Gait::default();
                             let mut bad = [(0.0f32, 0usize); 5];
                             let mut say = [const { String::new() }; 5];
@@ -1761,7 +1915,7 @@ mod tests {
                                 let p = &w.players[0];
                                 let soil = |_: Vec3| 0.0;
                                 let now = n as f32 * DT;
-                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil });
+                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None });
                                 for (k, f) in faults(&o).iter().enumerate() {
                                     if f.0 > bad[k].0 {
                                         bad[k] = (f.0, n);
@@ -1794,6 +1948,104 @@ mod tests {
         assert!(suit::hull(vec3(0.0, 0.3, 0.0)) < -0.1 && suit::hull(vec3(0.0, 0.3, -0.5)) > 0.1);
         for (d, s) in worst {
             assert!(d < if s.starts_with("presa") { 0.035 } else { 0.01 }, "{d:.3} {s}");
+        }
+    }
+
+    /// In volo: partenza, curve, avvitamenti da tutte e due le parti, un muro sfondato, salita e frenata.
+    #[test]
+    fn in_volo_le_braccia_restano_fuori_dal_corpo() {
+        for arm in Arm::KIT {
+            let mut w = World::new(1);
+            w.clear();
+            w.lay();
+            (w.players[0].pos, w.players[0].prev) = (vec3(0.0, 0.0, 40.0), vec3(0.0, 0.0, 40.0));
+            w.add(vec3(-4.4, 0.0, -20.0), 0.0, crate::sim::prop::brick_wall(8.8, 3.6, &[], 3));
+            let (mut g, mut soar) = (Gait::default(), super::super::fly::Soar::default());
+            let (mut bad, mut ram, mut rolls) = ([(0.0f32, 0usize); 5], 0.0f32, 0);
+            for n in 0..660 {
+                let yaw = if n > 330 { ((n - 330) as f32 * 0.035).sin() * 0.9 } else { 0.0 };
+                let pitch = if n > 480 { 0.45 } else { 0.0 };
+                let roll = [(260, -1.0), (400, 1.0)].iter().find(|r| (r.0..r.0 + 40).contains(&n)).map_or(0.0, |r| r.1);
+                let mut i = Input { mv: vec2(roll, 1.0), arm, yaw, pitch, wings: n < 200, dash: n == 260 || n == 400, ..Default::default() };
+                if n > 590 {
+                    i.mv = vec2(0.0, -1.0);
+                }
+                w.step(&[i]);
+                let p = &w.players[0];
+                soar.run(&w, p, yaw, DT);
+                rolls += p.fly.as_ref().is_some_and(|f| f.twirl.0 != 0.0 && f.twirl.1 < DT * 1.5) as i32;
+                ram = ram.max(soar.ram);
+                let soil = |_: Vec3| 0.0;
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw, pitch, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: soar.clone(), pet: None });
+                for (k, f) in faults(&o).iter().enumerate() {
+                    if f.0 > bad[k].0 {
+                        bad[k] = (f.0, n);
+                    }
+                }
+                assert!(o.legs.iter().all(|l| l.2.translation.is_finite()), "{arm:?} {n}");
+                assert!((100..590).contains(&n) == p.fly.is_some() || !(100..590).contains(&n), "{arm:?} {n}: non vola");
+            }
+            println!("IN VOLO {arm:?}: {bad:.3?} spallata {ram:.2} avvitamenti {rolls}");
+            assert!(ram > 0.5 && rolls >= 2, "{arm:?}: la prova non passa da tutte le pose");
+            for (k, (d, n)) in bad.into_iter().enumerate() {
+                assert!(d < if k == 4 { 0.035 } else { 0.01 }, "{arm:?} {k}: {d:.3} al passo {n}");
+            }
+        }
+    }
+
+    /// La Caduta intera, con ogni arma: a terra le mani tengono ciò che devono, in nessun momento passano nel petto, e un
+    /// fotogramma dopo l'altro nessun pezzo salta.
+    #[test]
+    fn nella_caduta_le_braccia_restano_fuori_dal_corpo() {
+        use super::super::plunge::Step;
+        let mut all = vec![];
+        for arm in Arm::KIT {
+            let mut w = World::new(1);
+            w.clear();
+            w.lay();
+            let start = vec3(0.0, 0.0, 10.0);
+            (w.players[0].pos, w.players[0].prev) = (start, start);
+            w.players[0].leap = Some(crate::sim::miracle::Leap::Perch { from: start, t: 0.0 });
+            let mut g = Gait::default();
+            let (mut bad, mut seen, mut last) = ([(0.0f32, None); 5], vec![], None::<[Vec3; 5]>);
+            let mut leap = (0.0f32, None);
+            let mut each: Vec<(Option<Step>, [f32; 5])> = vec![];
+            for n in 0..330 {
+                let i = Input { arm, pitch: -0.8, fire: n == 130, ray_o: vec3(0.0, 11.0, 10.0), ray_d: vec3(0.0, -0.8, -0.6), ..Default::default() };
+                w.step(&[i]);
+                let p = &w.players[0];
+                let soil = |q: Vec3| w.soil.at(q);
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw: 0.0, pitch: -0.8, arm, p, alpha: 1.0, at: p.pos, pet: None, soil: &soil, soar: Default::default() });
+                let at = [o.hips.translation, o.chest * o.arms[1].2.translation, o.gun.translation, o.legs[0].2.translation, o.legs[1].2.translation];
+                if let Some(was) = last {
+                    // nel capriola finale le gambe girano attorno al corpo: lì fin dove ci sta una mano in un fotogramma
+                    let far = at.iter().zip(was).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+                    if far > leap.0 {
+                        leap = (far, g.dive.step);
+                    }
+                }
+                last = Some(at);
+                if g.dive.step.is_some() && !seen.contains(&g.dive.step) {
+                    seen.push(g.dive.step);
+                }
+                for (k, f) in faults(&o).iter().enumerate() {
+                    if g.dive.step.is_some() && f.0 > bad[k].0 {
+                        bad[k] = (f.0, g.dive.step);
+                    }
+                    if each.last().is_none_or(|e| e.0 != g.dive.step) {
+                        each.push((g.dive.step, [0.0; 5]));
+                    }
+                    let e = &mut each.last_mut().unwrap().1[k];
+                    *e = e.max(f.0);
+                }
+            }
+            println!("CADUTA {arm:?}: salto {leap:.2?}");
+            each.iter().for_each(|e| println!("   {:?}: {:.3?}", e.0, e.1));
+            all.push((arm, seen, bad, leap, g.dive.step));
+        }
+        for (arm, seen, bad, leap, end) in all {
+            assert!(seen.len() == 6 && seen.last() == Some(&Some(Step::Land)) && end.is_none(), "{arm:?}: {seen:?}");
+            assert!(bad.iter().all(|b| b.0 < 0.05) && leap.0 < 0.75, "{arm:?}: {bad:.3?} {leap:.2?}");
         }
     }
 }

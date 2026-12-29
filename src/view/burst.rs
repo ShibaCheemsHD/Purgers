@@ -51,6 +51,46 @@ pub enum Kind {
     Twist,
     /// Un pezzo della scia di una lama: y va dal centro del giro al filo, `age` e `heat` da dove a dove nella coda.
     Slash,
+    /// Un pezzo dell'aria staccata da un'ala: y va verso la punta, `age` e `heat` come in `Slash`.
+    Wake,
+    /// Colonna di fuoco, x va dal basso in alto.
+    Pyre,
+    /// Onda che avanza: x di traverso, y in alto; `heat` è quante volte è più larga che alta.
+    Surge,
+    /// Pozza che ribolle, a terra.
+    Slick,
+    /// Sciame d'insetti; `heat` è quanti ce ne stanno in mezza larghezza.
+    Swarm,
+    /// Un'ala o una penna: x dal corpo alla punta, y in avanti.
+    Wing,
+    /// Il corpo di un uccello, x è il verso.
+    Bird,
+    /// Il sigillo del Cerchio, disegnato su più piastrelle: vedi `Canvas::seal`.
+    Seal,
+    /// La bolla dello Scudo; `heat` è quanto ha appena preso.
+    Dome,
+    /// Lo strappo del Varco, x va dal basso in alto; `age` 1 è chiuso.
+    Rift,
+    /// Un filo di sangue che scorre, x è il verso.
+    Vein,
+    /// Un rovo, x dalla radice alla punta; `age` è quanto gli manca per essere cresciuto.
+    Thorn,
+    /// La lancia di luce del Raggio, x è il verso.
+    Lance,
+    /// Luce che scende dal cielo, x va dal basso in alto.
+    Shaft,
+    /// L'ombra della Mano sul terreno.
+    Palm,
+    /// Lampo di uno scoppio: tanti raggi sottili e disuguali.
+    Flare,
+    /// Bolla d'acido che gonfia fino a scoppiare.
+    Bubble,
+    /// Spaccatura rovente a terra, x è il verso; `age` 1 è fredda.
+    Fissure,
+    /// Scheggia di vetro che gira su se stessa.
+    Shard,
+    /// Una penna sola: x dal calamo alla punta.
+    Quill,
 }
 
 /// Come sta girato.
@@ -107,6 +147,10 @@ pub struct Cloud {
     pub cards: Vec<Card>,
     seed: u32,
     epoch: u32,
+    /// Fumo e fuoco che hanno un volume.
+    pub air: super::volume::Air,
+    /// Le nuvole aggiunte adesso bruciano d'oro, col tratto bruno: solo per i miracoli. Chi lo accende poi lo spegne.
+    pub gold: bool,
 }
 pub fn rgb(hex: u32, k: f32) -> Vec4 {
     let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
@@ -128,7 +172,7 @@ impl Cloud {
         vec3(r * a.cos(), y, r * a.sin())
     }
     fn stain(k: Kind) -> bool {
-        matches!(k, Kind::Splat | Kind::Scorch | Kind::Crack)
+        matches!(k, Kind::Splat | Kind::Scorch | Kind::Crack | Kind::Slick)
     }
     pub fn add(&mut self, mut m: Mote) {
         if !m.at.is_finite() || !m.vel.is_finite() {
@@ -146,7 +190,7 @@ impl Cloud {
         }
         self.motes.push(m);
     }
-    fn plain(kind: Kind, at: Vec3, vel: Vec3, size: (f32, f32), life: f32, color: Vec4) -> Mote {
+    pub fn plain(kind: Kind, at: Vec3, vel: Vec3, size: (f32, f32), life: f32, color: Vec4) -> Mote {
         Mote { kind, lay: Lay::Face, at, vel, size, life, age: 0.0, color, drag: 0.0, fall: 0.0, heat: 0.0, seed: 0.0 }
     }
 
@@ -169,6 +213,10 @@ impl Cloud {
     pub fn star(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
         self.add(Self::plain(Kind::Star, at, Vec3::ZERO, (size * 0.75, size), life, color));
     }
+    /// Il lampo dei miracoli: più largo della stella e fitto di raggi.
+    pub fn flare(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
+        self.add(Self::plain(Kind::Flare, at, Vec3::ZERO, (size * 1.1, size * 1.6), life, color));
+    }
     pub fn glow(&mut self, at: Vec3, size: f32, life: f32, color: Vec4) {
         self.add(Self::plain(Kind::Glow, at, Vec3::ZERO, (size, size * 0.8), life, color));
     }
@@ -182,7 +230,10 @@ impl Cloud {
     pub fn sparks(&mut self, at: Vec3, dir: Vec3, n: usize, speed: f32, wild: f32, color: Vec4) {
         for _ in 0..n {
             let vel = dir * speed * (0.35 + 0.75 * self.r()) + self.any() * wild * self.r();
-            let (size, life) = (0.006 + 0.008 * self.r(), 0.12 + 0.38 * self.r().powi(2));
+            // una su sei è un granello grosso, che vola, rimbalza e si spegne tardi
+            let big = self.r() < 0.16;
+            let (size, life) = (0.006 + 0.008 * self.r(), 0.14 + 0.42 * self.r().powi(2));
+            let (size, life) = if big { (size * 1.5, life + 0.7) } else { (size, life) };
             let m = Self::plain(Kind::Spark, at, vel, (size, size * 0.4), life, color);
             self.add(Mote { lay: Lay::Along(0.028), drag: 2.4, fall: 9.0, ..m });
         }
@@ -230,6 +281,17 @@ pub struct Sheet {
     /// Inchiostro degli orli.
     #[uniform(0)]
     pub ink: Vec4,
+    /// Verso il sole, il suo colore, la luce del cielo: li tiene aggiornati `volume::show`.
+    #[uniform(0)]
+    pub sun: Vec4,
+    #[uniform(0)]
+    pub gold: Vec4,
+    #[uniform(0)]
+    pub air: Vec4,
+    /// La trama delle gobbe.
+    #[texture(1, dimension = "3d")]
+    #[sampler(2)]
+    pub billow: Handle<Image>,
 }
 const CARD: MeshVertexAttribute = MeshVertexAttribute::new("Card", 77_120_001, VertexFormat::Float32x4);
 const MORE: MeshVertexAttribute = MeshVertexAttribute::new("More", 77_120_002, VertexFormat::Float32x4);
@@ -263,9 +325,14 @@ impl Material for Sheet {
 
 #[derive(Component)]
 pub struct Paper;
-pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut sheets: ResMut<Assets<Sheet>>) {
+pub fn setup(
+    mut cmd: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut sheets: ResMut<Assets<Sheet>>,
+    billow: Res<super::volume::Billow>,
+) {
     let mesh = meshes.add(sheet(&[], Vec3::ZERO));
-    let look = sheets.add(Sheet { ink: vec4(0.010, 0.007, 0.010, 1.0) });
+    let look = sheets.add(Sheet { ink: vec4(0.010, 0.007, 0.010, 1.0), billow: billow.0.clone(), ..default() });
     cmd.spawn((
         Paper,
         Mesh3d(mesh),
@@ -275,7 +342,9 @@ pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut sheets: Re
         super::style::Bare,
         Transform::default(),
     ));
-    cmd.insert_resource(Cloud { seed: 77, ..default() });
+    let mut cloud = Cloud { seed: 77, ..default() };
+    cloud.air.wind = vec3(0.75, 0.0, 0.35);
+    cmd.insert_resource(cloud);
 }
 
 /// Un foglietto pronto da scrivere nella mesh, con l'altezza del terreno sotto.
@@ -355,14 +424,17 @@ pub fn weave(
     paper: Single<&Mesh3d, With<Paper>>,
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
 ) {
+    let clock = std::time::Instant::now();
     let cloud = &mut *cloud;
     if std::mem::replace(&mut cloud.epoch, view.epoch) != view.epoch {
         cloud.motes.clear();
+        cloud.air.clear();
     }
     let soil = &view.sim.soil;
     for (p, size, color) in step(&mut cloud.motes, soil, time.delta_secs().min(0.05)) {
         cloud.stamp(Kind::Splat, p, soil.normal(p), size, 16.0 + 8.0 * cloud.seed as f32 / u32::MAX as f32, color);
     }
+    cloud.air.step(soil, time.delta_secs().min(0.05));
     let eye = look.view();
     let (cam, right, up) = (eye.translation, *eye.right(), *eye.up());
     let ahead = *eye.forward();
@@ -373,12 +445,18 @@ pub fn weave(
             (t.translation, vec3(c.red, c.green, c.blue) * l.intensity * 1.1e-6)
         })
         .collect();
+    let foggy = cloud.air.busy();
     let mut quads: Vec<(f32, Quad)> = Vec::with_capacity(cloud.motes.len() + cloud.cards.len());
     for m in &cloud.motes {
         let to = m.at - cam;
         let deep = to.dot(ahead);
         let long = matches!(m.lay, Lay::Along(s) if s < 0.0);
         if deep < -m.size.1 && !long || deep > 90.0 {
+            continue;
+        }
+        // chi sta dentro o dietro una nuvola con un volume si vede quanto lei lascia passare
+        let through = if foggy && !Cloud::stain(m.kind) { cloud.air.clear_to(cam, m.at) } else { 1.0 };
+        if through < 0.03 {
             continue;
         }
         let k = m.age / m.life;
@@ -403,7 +481,9 @@ pub fn weave(
                 } else {
                     // mai più corta che larga, e mai sotto il mezzo pixel, o sfarfalla
                     let thick = size.max(to.length() * 0.0011);
-                    (d * (m.vel.length() * s * 0.5 + thick), side * thick)
+                    // una penna è lunga e stretta
+                    let slim = if m.kind == Kind::Wing { 0.42 } else { 1.0 };
+                    (d * (m.vel.length() * s * 0.5 + thick), side * thick * slim)
                 }
             }
         };
@@ -413,6 +493,16 @@ pub fn weave(
             let glow = lit.iter().fold(Vec3::ZERO, near).min(Vec3::splat(2.5));
             color = (color.truncate() * (Vec3::ONE + glow * 2.0)).extend(color.w);
         }
+        if m.kind == Kind::Smoke {
+            color.w *= look.veil(m.at);
+        }
+        if through < 1.0 {
+            if matches!(m.kind, Kind::Spark | Kind::Glow | Kind::Star | Kind::Flare | Kind::Beam | Kind::Ring) {
+                color *= through;
+            } else {
+                color.w *= through;
+            }
+        }
         let floor = if matches!(m.kind, Kind::Smoke | Kind::Fire | Kind::Glow) { soil.at(m.at) } else { -999.0 };
         let c = Card { kind: m.kind, at: m.at, x, y, color, age: k, heat: m.heat, seed: m.seed };
         // le macchie stanno sotto a tutto il resto
@@ -421,11 +511,15 @@ pub fn weave(
     quads.extend(cloud.cards.drain(..).map(|c| ((c.at - cam).dot(ahead), Quad(c, -999.0))));
     // dal più lontano al più vicino, che si sovrappongano nel verso giusto
     quads.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    let all = quads.len();
     if quads.len() > MOST {
         quads.drain(..quads.len() - MOST);
     }
     let quads: Vec<Quad> = quads.into_iter().map(|q| q.1).collect();
     _ = meshes.insert(&paper.0, sheet(&quads, cam));
+    if super::prova::tally() {
+        eprintln!("fogli {all} in {:.2} ms, luci {}", clock.elapsed().as_secs_f32() * 1e3, lit.len());
+    }
 }
 
 #[test]

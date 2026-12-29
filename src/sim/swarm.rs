@@ -181,11 +181,16 @@ fn ring(p: Vec3) -> (u8, f32) {
     out
 }
 
+/// Lo stesso anello da vicino: stesse misure e stesse pustole, carne e ossa vere.
+fn fine(p: Vec3) -> (u8, f32) {
+    let o = super::carnal::portal(p, MID, (WIDE, TALL), on_ring);
+    (0..5).fold(o, |o, k| fester(o, mat::HEART, boil(p, knot(k as f32 * TAU / 5.0), 0.165, 40 + k as u32)))
+}
+
 fn shape() -> &'static (Grid, Census) {
     static MODEL: OnceLock<(Grid, Census)> = OnceLock::new();
     MODEL.get_or_init(|| {
-        let mut g = Grid::sculpt(vec3(-1.72, -0.24, -0.48), vec3(1.72, 3.2, 0.48), VOX, ring);
-        g.tidy();
+        let g = Grid::creature((vec3(-1.72, -0.24, -0.56), vec3(1.72, 3.2, 0.56), VOX), 3, ring, fine);
         let w = census(&g);
         (g, w)
     })
@@ -241,6 +246,8 @@ pub fn samples() -> Vec<Body> {
         .chain(parts().iter().cloned())
         .chain(super::hoarder::shapes().iter().cloned())
         .chain(super::otre::shapes().iter().cloned())
+        .chain(super::kite::shapes().iter().cloned())
+        .chain(super::macina::shapes().iter().cloned())
         .map(|g| Body::new(0, g, far))
         .zip(1..)
         .map(|(b, k)| Body { id: u32::MAX - k, ..b })
@@ -913,7 +920,8 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Splat, mid, 0.8));
             out.ev.push(Ev::Sound(Snd::Roar, mid, 0.4));
             if big {
-                let mut f = Flayed::new(self.soil.on(mid + n * 0.2), yaw, Mode::Fight, &mut self.ids, &mut self.rng);
+                let kind = self.breed(None);
+                let mut f = Flayed::new(kind, self.soil.on(mid + n * 0.2), yaw, Mode::Fight, &mut self.ids, &mut self.rng);
                 f.burst_out(1.05, n * 5.0 + Vec3::Y * 2.0);
                 self.pack.push(f);
             }

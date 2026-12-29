@@ -48,12 +48,12 @@ fn trigger(o: Shape, p: Vec3, c: Vec3) -> Shape {
 }
 
 /// I pezzi della Caldaia che si muovono da soli: volantino, lancetta.
-const VALVE: Vec3 = vec3(-0.128, 0.075, 0.085);
-const SPOKE: Vec3 = vec3(-0.93, 0.37, 0.0);
-const DIAL: Vec3 = vec3(0.0, 0.215, 0.115);
+pub(super) const VALVE: Vec3 = vec3(-0.128, 0.075, 0.085);
+pub(super) const SPOKE: Vec3 = vec3(-0.93, 0.37, 0.0);
+pub(super) const DIAL: Vec3 = vec3(0.0, 0.215, 0.115);
 /// Quelli del Punzone: tamburo e il cardine su cui si apre.
 pub const DRUMS: Vec3 = vec3(0.0, 0.008, -0.055);
-const HINGE: Vec3 = vec3(-0.046, -0.044, -0.055);
+pub(super) const HINGE: Vec3 = vec3(-0.046, -0.044, -0.055);
 /// Di quanto gira il tamburo tra un colpo e l'altro.
 const NOTCH: f32 = std::f32::consts::TAU / DRUM as f32;
 
@@ -144,7 +144,7 @@ fn needle(p: Vec3) -> Shape {
     add(o, mat::STEEL, p.distance(DIAL + Vec3::Z * 0.029) - 0.009)
 }
 /// La maniglia di fianco, che scorre sulla rotaia: ci si porta il peso, e fa da pompa.
-const LEVER: Vec3 = vec3(-0.200, 0.03, -0.420);
+pub(super) const LEVER: Vec3 = vec3(-0.200, 0.03, -0.420);
 fn pump(p: Vec3) -> Shape {
     let o = add((mat::AIR, 9.0), mat::STEEL, bx(p, vec3(-0.126, 0.020, LEVER.z), vec3(0.022, 0.026, 0.034), 0.008));
     let mut o = o;
@@ -273,6 +273,13 @@ fn scraper(p: Vec3) -> Shape {
 pub fn piece(arm: Arm, part: usize) -> Option<Grid> {
     form(arm, part).map(|(lo, hi, size, f)| Grid::sculpt(lo, hi, size, f))
 }
+/// La superficie di un pezzo, pronta da disegnare.
+pub fn made(arm: Arm, part: usize) -> Option<Mesh> {
+    if crate::sim::model::real() > 0 {
+        return super::gunsmith::made(arm, part);
+    }
+    piece(arm, part).and_then(|g| super::mesh::build(&g, false)).map(|m| super::lighten::lighten(m, super::suit::SLACK))
+}
 /// Scatola, lato del cubetto e forma di un pezzo.
 pub fn form(arm: Arm, part: usize) -> Option<(Vec3, Vec3, f32, fn(Vec3) -> Shape)> {
     let cut = |lo: Vec3, hi: Vec3, size: f32, f: fn(Vec3) -> Shape| Some((lo, hi, size, f));
@@ -293,10 +300,6 @@ pub fn form(arm: Arm, part: usize) -> Option<(Vec3, Vec3, f32, fn(Vec3) -> Shape
     }
 }
 
-/// L'arma appoggiata: tutti i pezzi al loro posto, senza il caricatore rapido.
-pub fn model(arm: Arm) -> impl Iterator<Item = Grid> {
-    (0..PARTS).filter(move |k| arm != Arm::Punch || *k < 4).filter_map(move |k| piece(arm, k))
-}
 
 /// Dove si impugna, mano destra e sinistra: centro della presa e verso della mano (`suit::hand`: l'impugnatura corre lungo z).
 pub fn grips(arm: Arm) -> [Transform; 2] {

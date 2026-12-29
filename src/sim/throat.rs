@@ -681,7 +681,7 @@ impl World {
         let awake = self.nests[n].awake;
         for (k, g) in all.iter_mut().enumerate().filter(|g| g.1.alive) {
             let near = self.players.iter().map(|p| p.pos.distance(g.at)).fold(f32::MAX, f32::min);
-            if self.gulp(g, awake, near, out) {
+            if self.gulp(n, g, awake, near, out) {
                 dead.push(k);
             }
         }
@@ -690,7 +690,7 @@ impl World {
     }
 
     /// Vero quando muore.
-    fn gulp(&mut self, g: &mut Throat, awake: bool, dist: f32, out: &mut Out) -> bool {
+    fn gulp(&mut self, nest: usize, g: &mut Throat, awake: bool, dist: f32, out: &mut Out) -> bool {
         // il cono, da qualunque parte venga il danno: colpi, scoppi, un rigattiere che ci sbatte
         let Some(w) = self.props.iter().position(|p| p.body.id == g.prop) else {
             self.swallow(g, None, out);
@@ -750,7 +750,7 @@ impl World {
                 }
             }
             Phase::Gape(t, n) if n < g.litter().0 && t + DT > SPIT + PUSH * n as f32 => {
-                self.birth(g, n, out);
+                self.birth(nest, g, n, out);
                 Phase::Gape(t + DT, n + 1)
             }
             Phase::Gape(t, s) if t + DT < GAPE => Phase::Gape(t + DT, s),
@@ -800,7 +800,7 @@ impl World {
     }
 
     /// Nasce: lo sputa in alto e in avanti, con un arco che finisce davanti al cono.
-    fn birth(&mut self, g: &mut Throat, n: u8, out: &mut Out) {
+    fn birth(&mut self, nest: usize, g: &mut Throat, n: u8, out: &mut Out) {
         let (c, size) = (g.center(), g.size);
         // ogni spinta un po' più di lato, così non si cadono addosso
         let dir = Quat::from_rotation_y([0.0, 0.55, -0.55][n as usize % 3]) * g.out;
@@ -819,7 +819,8 @@ impl World {
         }
         for i in 0..big.min(MAX_FLAYED.saturating_sub(self.pack.len())) {
             let s = side * (i as f32 - 0.5 * (big - 1) as f32) * 1.7;
-            let mut f = Flayed::new(foot + s, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
+            let kind = self.breed(Some(nest));
+            let mut f = Flayed::new(kind, foot + s, yaw, Mode::Fight, &mut self.ids, &mut self.rng);
             f.burst_out(high, dir * (4.4 + 0.9 * i as f32) + s * 0.6 + Vec3::Y * 3.4);
             self.pack.push(f);
         }

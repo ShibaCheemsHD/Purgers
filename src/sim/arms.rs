@@ -170,7 +170,7 @@ impl Kit {
     pub(super) fn plow(&mut self) {
         self.toil(PLOW * DT);
     }
-    fn breathe(&mut self) {
+    pub(super) fn breathe(&mut self) {
         self.rest += DT;
         if self.rest > CATCH {
             self.breath = (self.breath + BREATH * DT).min(1.0);
@@ -188,7 +188,7 @@ impl Kit {
     }
     /// Raccoglie colpi fin dove ci stanno; dice quanti ne ha presi.
     pub fn stock(&mut self, tank: u32, drum: u32) -> (u32, u32) {
-        let (a, b) = (tank.min(SPARE_TANK - self.spare_tank), drum.min(SPARE_DRUM - self.spare_drum));
+        let (a, b) = (tank.min(SPARE_TANK.saturating_sub(self.spare_tank)), drum.min(SPARE_DRUM.saturating_sub(self.spare_drum)));
         (self.spare_tank, self.spare_drum) = (self.spare_tank + a, self.spare_drum + b);
         (a, b)
     }
@@ -267,6 +267,12 @@ impl World {
             p.vel.y = 9.6;
         }
         (p.grounded, p.air) = (false, 1.0);
+        if p.mire > 0.0 {
+            // il colpo d'ala se lo strappa di dosso
+            let cells = (0..14).map(|k| (p.pos + vec3((k as f32 * 2.4).cos() * 0.35, 0.05 + 0.05 * k as f32, (k as f32 * 2.4).sin() * 0.35), super::voxel::mat::PHLEGM)).collect();
+            out.ev.push(Ev::Voxels { cells, size: 0.035, dir: Vec3::Y, force: 3.0 });
+            p.mire = 0.0;
+        }
         out.ev.push(Ev::Wing(p.pos));
         out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y, 1.6));
     }
@@ -496,6 +502,7 @@ impl World {
         };
         self.cut_grass(pos, REACH, mid * 0.4 + sweep + Vec3::Y * 0.4, 3.0, wedge, out);
 
+        self.ascend(|c, r| passes(c, r) && (c.y - pos.y).abs() < 2.6 + r, out);
         // l'otre passa basso apposta: la lama ci arriva
         self.prick(|c| (passes(c, 0.35) && c.y < pos.y + 2.9).then_some((1.0, fling)), out);
         for k in 0..self.fleas.len() {
@@ -560,7 +567,6 @@ impl World {
         let d = (across * 2.0 + Vec3::Y * (high(2.0) - o.y)).normalize_or(across);
         let (t, target, n, m) = self.raycast(o, d, REACH);
         let key = |t: &Target| match t {
-            Target::Giant(k, _) => Some((self.miracles.giants[*k].f.id, 2)),
             Target::Portal(k) => Some((u32::MAX - 400 - *k as u32, 2)),
             Target::Throat(.., id) => Some((*id, 2)),
             Target::Prop(k) => Some((u32::MAX - 1000 - *k as u32, 3)),
@@ -604,7 +610,6 @@ impl World {
             // quanto è spesso ciò che ha appena bucato, e quanto lo rallenta
             let (deep, slow) = match last {
                 Target::Flayed(..) => (1.1, 0.92),
-                Target::Giant(..) => (2.4, 0.8),
                 Target::Flea(..) => (0.4, 1.0),
                 Target::Chunk(_) => (0.5, 0.8),
                 Target::Prop(_) => (0.35, 0.8),

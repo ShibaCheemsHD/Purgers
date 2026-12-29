@@ -863,7 +863,7 @@ impl World {
                 h.dying = Some(0.0);
                 out.ev.push(Ev::Sound(Snd::Roar, at, 1.0));
                 out.ev.push(Ev::Burst(at));
-                out.ev.push(Ev::Label("IL NUCLEO È DISTRUTTO".into()));
+                out.ev.push(Ev::Label("CORE DESTROYED".into()));
             }
         }
     }
@@ -920,18 +920,21 @@ impl World {
                 b.set_position(d * at, false);
             }
         }
-        for f in &mut self.miracles.finds {
-            if let Some(d) = ride(f.at) {
-                f.at = d.transform_point(f.at);
+        for b in &mut self.pools {
+            if let Some(d) = ride(b.at) {
+                b.at = d.transform_point(b.at);
+                b.body.pose = d * b.body.pose;
             }
         }
+        let mut loads = vec![];
         for b in &mut self.boxes {
             if let Some(d) = ride(b.at) {
                 b.at = d.transform_point(b.at);
+                loads.push(b.prop);
             }
         }
         let d = h.parts[0].drift();
-        for id in &h.riders {
+        for id in h.riders.iter().chain(&loads) {
             let Some(w) = self.props.iter().position(|p| p.body.id == *id) else { continue };
             let pose = self.props[w].body.pose;
             self.props[w].body.prev = pose;
@@ -999,7 +1002,7 @@ impl World {
     }
 
     /// Le gole che le crescono dentro: un covo per sala, attorno a dove si passa.
-    fn breed(&mut self) {
+    fn infest(&mut self) {
         let c = self.soil.hulk.as_ref().unwrap().cast.clone();
         for (k, hall) in c.plan.halls.iter().enumerate() {
             let h = self.soil.hulk.as_ref().unwrap();
@@ -1026,6 +1029,19 @@ impl World {
         }
     }
 
+    /// Casse di colpi nelle sale dove non passa chi va dritto al nucleo: un motivo per cercarle.
+    pub(super) fn supply_hulk(&mut self) {
+        for (k, organ) in [Organ::Liver, Organ::Bowel, Organ::Womb, Organ::Lung].into_iter().enumerate() {
+            let h = self.soil.hulk.as_ref().unwrap();
+            let (i, hall) = h.plan().halls.iter().enumerate().find(|a| a.1.organ == organ).unwrap();
+            // dalla parte opposta alle gole
+            let busy = h.plan().brood.iter().find(|b| b.0 == i).map_or(0.0, |b| b.1);
+            let p = hall.at + Quat::from_rotation_y(-busy - 2.4) * Vec3::X * hall.r * 0.45 + Vec3::Y;
+            let at = self.soil.on(h.point(p.x, p.y, p.z));
+            self.leave_box(at, k as f32 * 1.7);
+        }
+    }
+
     /// Mette al mondo la creatura, su un giro di punti.
     pub fn rouse_hulk(&mut self, route: Vec<Vec2>, seed: u32) {
         let soil = &self.soil;
@@ -1040,7 +1056,7 @@ impl World {
         }
         self.rake_up(&mut h, 400_000);
         self.soil.hulk = Some(h);
-        self.breed();
+        self.infest();
     }
 }
 
@@ -1057,6 +1073,7 @@ pub fn ring(from: f32, turn: f32, r: f32, seed: u32) -> Vec<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::scape::Biome;
 
     /// Il seme delle prove che ne guardano una sola.
     const SEED: u32 = 3;
@@ -1328,12 +1345,12 @@ mod tests {
         (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (at, at, Vec3::ZERO);
         w.step(&[Default::default()]);
         let mut shots = 0;
-        while !w.won() && shots < 1000 {
+        while !w.hunted().unwrap() && shots < 1000 {
             shoot_heart(&mut w);
             shots += 1;
         }
         println!("{shots} colpi di Caldaia nel nucleo");
-        assert!(w.won() && (200..500).contains(&shots));
+        assert!(w.hunted().unwrap() && (200..500).contains(&shots));
         let high = w.soil.hulk.as_ref().unwrap().pos.y;
         let mut most = 0.0f32;
         for k in 0..600 {
@@ -1352,11 +1369,39 @@ mod tests {
         assert!(w.nests.iter().filter(|n| n.aboard.is_some()).all(|n| n.alive() == 0));
     }
 
+    /// Lungo tutto il giro la terra le resta sotto il ventre: nessun colle entra nelle sale.
+    #[test]
+    fn creatura_strada_libera() {
+        for (seed, biome) in [(3, Biome::Fields), (4, Biome::Wood), (6, Biome::Town)] {
+            let zone = crate::sim::shift::Zone::hunt(seed, biome);
+            let mut soil = crate::sim::soil::Soil::default();
+            zone.shape(&mut soil);
+            let ground = |p: Vec2| soil.earth(vec3(p.x, 0.0, p.y));
+            let (mut most, mut head) = (0.0f32, 0.0f32);
+            for k in 0..180 {
+                let out = Vec2::from_angle(k as f32 * TAU / 180.0);
+                let (at, on) = (out * 230.0, out.perp());
+                let under = |x: f32, z: f32| ground(at + out * x + on * z);
+                let mean = (0..15).map(|k| under((k % 3) as f32 * 34.0 - 34.0, (k / 3) as f32 * 34.0 - 68.0)).sum::<f32>() / 15.0;
+                for (x, z) in (-14..=14).flat_map(|z| (-3..=3).map(move |x| (x as f32 * 8.0, z as f32 * 8.0))) {
+                    most = most.max(under(x, z) - mean);
+                }
+                // la bocca sfiora terra: se il colle è alto lì davanti non si entra più
+                for z in 15..=20 {
+                    head = head.max(under(0.0, z as f32 * 8.0) - mean).max(under(0.0, z as f32 * -8.0) - mean);
+                }
+            }
+            println!("{biome:?} {seed}: la terra sale al più di {most:.1} m sotto il ventre e {head:.1} davanti alla bocca");
+            // i pavimenti delle sale stanno a 16 m
+            assert!(most < 10.0 && head < 7.0);
+        }
+    }
+
     /// Nella zona vera: cammina, sfonda ciò che incontra, e le gole si svegliano a chi entra.
     #[test]
     fn creatura_turno() {
         let t = std::time::Instant::now();
-        let mut w = World::shift(crate::sim::shift::Zone::roll(3), 1, &Default::default()).unwrap();
+        let mut w = World::shift(crate::sim::shift::Zone::hunt(3, crate::sim::scape::Biome::Fields), 1, &Default::default()).unwrap();
         println!("zona pronta in {:.1} s", t.elapsed().as_secs_f32());
         let far = w.soil.hulk.as_ref().unwrap().pos.distance(w.players[0].pos);
         println!("parte a {far:.0} m da chi atterra");
@@ -1371,13 +1416,14 @@ mod tests {
                 w.ev.clear();
             }
             println!("  {:.2} ms a passo, peggiore {most:.1}; {} nemici, {} strutture", all / n as f32, w.foes_alive(), w.props.len());
+            println!("    scorticati {}, pulci {}, altri {}, a bordo {}", w.pack.len(), w.fleas.len(), w.foes_alive() - w.pack.len() - w.fleas.len(), w.fleas.iter().map(|f| f.pos).chain(w.pack.iter().map(|f| f.pos)).filter(|p| w.soil.aboard(*p)).count());
         };
         run(&mut w, 1200);
         let at = room(&w, Organ::Womb);
         (w.players[0].pos, w.players[0].prev, w.players[0].vel, w.players[0].drop) = (at, at, Vec3::ZERO, false);
         run(&mut w, 1200);
-        assert!(!w.won() && w.foes_alive() > 5 && w.soil.aboard(w.players[0].pos));
-        while !w.won() {
+        assert!(!w.hunted().unwrap() && w.foes_alive() > 5 && w.soil.aboard(w.players[0].pos));
+        while !w.hunted().unwrap() {
             shoot_heart(&mut w);
         }
         (0..8).for_each(|_| run(&mut w, 60));

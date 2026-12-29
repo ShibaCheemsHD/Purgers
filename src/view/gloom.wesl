@@ -51,10 +51,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let tongue = noise(vec2<f32>((q.x + bend) * 0.17, q.y * 0.055 - t * 0.17)) * 0.62
         + noise(vec2<f32>((q.x + bend * 0.6) * 0.46, q.y * 0.13 - t * 0.34)) * 0.38;
     let body = tongue * 1.25 - y * 1.05 + 0.12;
-    let e = max(fwidth(body), 0.012);
-    let dark = smoothstep(0.14 - e, 0.14 + e, body);
-    // attorno alle lingue un secondo tono, mezzo trasparente: bordo netto come il resto della resa
-    let halo = smoothstep(0.02 - e, 0.02 + e, body);
+    let dark = smoothstep(0.06, 0.34, body);
+    // attorno alle lingue un velo di fumo, sfilacciato
+    let wisp = noise(vec2<f32>((q.x + bend) * 0.9, q.y * 0.35 - t * 0.5));
+    let halo = smoothstep(-0.16, 0.26, body + (wisp - 0.5) * 0.16);
     // davanti agli occhi di chi ci passa attraverso si apre
     let near = smoothstep(1.0, 7.0, away);
     var c = mix(vec3<f32>(0.016, 0.005, 0.013), vec3<f32>(0.006, 0.003, 0.007), dark);

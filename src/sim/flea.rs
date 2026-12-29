@@ -3,6 +3,7 @@
 //! Alta al ginocchio, un colpo e muore: è pericolosa perché sono tante. Gira attorno alla preda e le salta attraverso;
 //! se la preda sta in alto ci arriva a saltelli su per la parete (vedi `climb`), e le salta addosso da lì. Per il rito (vedi `swarm`) si pianta a terra da sola: in volo stringe le
 //! due zampe sotto la pancia, le avvita in un palo unico e ci cade sopra.
+use super::carnal;
 use super::climb::{self, Grip, Hold};
 use super::flayed::{along, bend, damp, flat, meat, strands};
 use super::gait::{dice, drift};
@@ -135,20 +136,17 @@ fn shin(p: Vec3) -> (u8, f32) {
     out
 }
 
-fn shapes() -> &'static [Grid; 3] {
+pub fn shapes() -> &'static [Grid; 3] {
     static MODEL: OnceLock<[Grid; 3]> = OnceLock::new();
     MODEL.get_or_init(|| {
-        let jobs: [(Vec3, Vec3, fn(Vec3) -> (u8, f32)); 3] = [
-            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body),
-            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh),
-            (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin),
+        type Form = fn(Vec3) -> (u8, f32);
+        let jobs: [(Vec3, Vec3, Form, Form); 3] = [
+            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body, |p| carnal::cover(p, 0.36, 500, 0.0, carnal::flea)),
+            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh, |p| carnal::cover(p, 0.36, 520, 0.0, |p| carnal::flea_thigh(p, THIGH))),
+            (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin, |p| carnal::flea_shin(p, SHIN)),
         ];
         std::thread::scope(|s| {
-            jobs.map(|(lo, hi, f)| s.spawn(move || Grid::sculpt(lo, hi, VOX, f))).map(|j| {
-                let mut g = j.join().unwrap();
-                g.tidy();
-                g
-            })
+            jobs.map(|(lo, hi, f, new)| s.spawn(move || Grid::creature((lo, hi, VOX), 3, f, new))).map(|j| j.join().unwrap())
         })
     })
 }
@@ -231,8 +229,6 @@ pub struct Flea {
     pub seed: f32,
     /// Secondi che le restano da statua di sale.
     pub still: f32,
-    /// Secondi in cui resta bagnato: va più piano.
-    pub wet: f32,
     pub mind: Mind,
     /// Sono abbastanza da farsi sotto.
     pub bold: bool,
@@ -310,7 +306,6 @@ impl Flea {
             slot: 0.0,
             seed: rng.f() * 50.0,
             still: 0.0,
-            wet: 0.0,
             mind: Mind::default(),
             bold: false,
             rush: 0.0,
@@ -520,12 +515,6 @@ impl Flea {
         self.toss(flat(dir) * 1.6 + Vec3::Y * 2.2, rng);
     }
 
-    /// La sposta di colpo in un altro posto. Restituisce dov'era.
-    pub fn warp(&mut self, to: Vec3) -> Vec3 {
-        let was = std::mem::replace(&mut self.pos, to);
-        self.feet.iter_mut().for_each(|f| *f += to - was);
-        was
-    }
     pub fn toss(&mut self, v: Vec3, rng: &mut Rng) {
         self.vel = flat(v);
         self.y_v = v.y;
@@ -689,9 +678,7 @@ impl Flea {
         let mut high = if legs == 2 { STAND } else { 0.17 };
         let mut tilt = (0.0, if legs == 1 { side(self.has_leg(0) as usize) * 0.45 } else { 0.0 });
 
-        self.wet = (self.wet - dt).max(0.0);
-        // bagnata salta meno spesso
-        let rest = if self.wet > 0.0 { self.wait / super::spring::SLOW + 0.25 } else { self.wait };
+        let rest = self.wait;
         match self.act {
             Act::Alarm => {
                 self.vel *= 1.0 - damp(16.0, dt);
@@ -1106,4 +1093,10 @@ impl Flea {
             set(Bit::Shin(k), Pose::from_parts(knee, along((tip - knee).normalize_or(Vec3::NEG_Y), out)));
         }
     }
+}
+
+/// Corpo, due cosce, due stinchi.
+#[cfg(test)]
+pub fn pieces() -> Vec<Grid> {
+    [0, 1, 1, 2, 2].map(|k| shapes()[k].clone()).to_vec()
 }

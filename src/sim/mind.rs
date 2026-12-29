@@ -345,9 +345,11 @@ impl World {
         let to = flat(p.pos - at);
         let d = to.length();
         let there = p.hp > 0.0 && !p.drop;
+        // chi è già in caccia non si fa fermare dalla pioggia né dal buio
+        let dim = if m.aware() { 1.0 } else { self.air.sight() };
         if (self.tick + id).is_multiple_of(BLINK) {
             let facing = d < CLOSE || m.aware() || face.dot(to / d.max(0.01)) > 0.2;
-            m.seen = there && facing && d < SIGHT && self.sees(at + Vec3::Y * high, p.pos + Vec3::Y * 1.3);
+            m.seen = there && facing && d < SIGHT * dim && self.sees(at + Vec3::Y * high, p.pos + Vec3::Y * 1.3);
         }
         m.sent &= d > 30.0 || m.horde;
         if m.seen || m.sent {
@@ -362,7 +364,7 @@ impl World {
         }
         // da lontano ci mette un paio di secondi, da vicino un attimo
         m.hunch += if m.seen { 0.5 + 4.0 * (1.0 - d / SIGHT).max(0.0).powi(2) } else { -0.35 } * DT;
-        let loud = if p.arm == Arm::Scraper { HEAR_BLADE } else { HEAR };
+        let loud = if p.arm == Arm::Scraper { HEAR_BLADE } else { HEAR } * self.air.hearing();
         if std::mem::take(&mut m.stung) || there && p.since_shot == 0.0 && d < loud {
             m.hunch = 1.0;
         }
@@ -592,7 +594,7 @@ impl World {
                             out.ev.push(Ev::Sound(Snd::Call, f.center(), 1.0));
                             out.ev.push(Ev::Label("Ti ha visto: abbattilo prima che finisca di chiamare".into()));
                         }
-                        let wait = 0.45 + 0.5 * (f.id as f32 * 0.37).fract();
+                        let wait = 0.45 + 0.5 * (super::own(f.id) * 0.37).fract();
                         if !m.caller && m.t > wait && f.act != Act::Alarm || m.t > 1.6 {
                             m.caller = false;
                             m.turn(Mood::Stalk);
@@ -721,7 +723,7 @@ impl World {
                 if m.mood == Mood::Stalk {
                     // da solo dondola da un lato all'altro; in tanti si spartiscono il giro
                     let off = if n == 1 {
-                        1.7 * (m.t * 0.42 + f.id as f32).sin()
+                        1.7 * (m.t * 0.42 + super::own(f.id)).sin()
                     } else {
                         ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * 2.7
                     };
@@ -752,7 +754,7 @@ impl World {
                     let mut spot = c + spoke(a) * m.ring;
                     let flees = v.length() > super::WALK * 1.15;
                     // avanza a scatti, poi si ferma un attimo a guardare
-                    let beat = (m.t * 0.42 + f.id as f32 * 0.31).fract();
+                    let beat = (m.t * 0.42 + super::own(f.id) * 0.31).fract();
                     let mut pace = None;
                     match m.plan {
                         Plan::Lurk => {
@@ -840,7 +842,7 @@ impl World {
                             m.t = 0.0;
                             out.ev.push(Ev::Sound(Snd::Trill, f.center(), 0.9));
                         }
-                        let wait = 0.25 + 0.5 * (f.id as f32 * 0.37).fract();
+                        let wait = 0.25 + 0.5 * (super::own(f.id) * 0.37).fract();
                         if !m.caller && m.t > wait && f.act != flea::Act::Alarm || m.t > 1.6 {
                             m.caller = false;
                             m.turn(Mood::Stalk);

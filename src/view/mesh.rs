@@ -133,7 +133,7 @@ pub fn region(g: &Grid, glass: bool, lo: IVec3, hi: IVec3) -> Option<Mesh> {
         Some(_) if g.cells.contains(&mat::EARTH) => broken(g, IVec3::ZERO, g.dims),
         Some(_) => broken(g, lo - reach(g), hi + reach(g)),
     };
-    surface(g, glass, lo, hi, if fine { RES } else { 1 }, None)
+    surface(g, glass, lo, hi, if fine { g.form.as_ref().map_or(RES, |f| f.0.res()) } else { 1 }, None)
 }
 
 /// Come `build` per un pezzo di `Grid::sculpt` che non si rompe mai: la distanza `f` dice dove passano davvero le facce, e
@@ -497,7 +497,8 @@ fn carved(
     skin: &mut [u8],
 ) -> bool {
     let own = |m: u8| !matches!(m, 0 | mat::EARTH) && (m == mat::GLASS) == glass;
-    let s = IVec3::splat(RES);
+    let res = form.res();
+    let s = IVec3::splat(res);
     // quanto resta di ogni cubetto: 1 = intatto
     const PAD: i32 = 4;
     let lo = base.div_euclid(s) - PAD;
@@ -552,7 +553,7 @@ fn carved(
         for y in 0..n.y {
             for x in 0..n.x {
                 let c = base + IVec3::new(x, y, z);
-                let (d, k) = form.at(c + start * RES);
+                let (d, k) = form.at(c + start * res);
                 let whole = if d > 0.0 && !own(k) { 0.0 } else { d * 0.25 + 0.5 };
                 if whole > 0.0 {
                     let b = c.div_euclid(s);
@@ -564,7 +565,7 @@ fn carved(
                     };
                     // fuori non c'è niente da togliere
                     dens[i] = if whole > 0.5 && near[id(b - lo)] {
-                        let q = (c.as_vec3() + 0.5) / RES as f32;
+                        let q = (c.as_vec3() + 0.5) / res as f32;
                         let cut =
                             grain(form.cell(b + start), q + start.as_vec3()).clamp(Vec3::splat(-1.5), Vec3::splat(1.5));
                         // una scheggia deve sembrare spessa, non di carta
@@ -672,7 +673,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
     let torn = around.iter().map(|c| (g.hurt(*c) * 3.0).min(1.0)).sum::<f32>() / 8.0;
     let sand = around.iter().any(|c| g.get(*c) == mat::EARTH);
     let hard = around.iter().enumerate().any(|(k, c)| {
-        let m = form.at(cell + corner(k) + start * RES).1;
+        let m = form.at(cell + corner(k) + start * form.res()).1;
         g.get(*c) != 0 && (made(m) || matches!(m, mat::PLATE | mat::BONE))
     });
     let whole = torn < 0.02 && !sand;
@@ -682,7 +683,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
         (_, true) => (0.35, 0.45),
         _ => (0.55, if sand { -0.3 } else { 0.10 }),
     };
-    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / RES as f32;
+    let at = (cell.as_vec3() + 0.5 + if whole && form.boxy() { edge } else { mean }) / form.res() as f32;
     // l'ammaccatura sfuma da un cubetto all'altro
     let bend = if around.iter().any(|c| g.bent(*c) != Vec3::ZERO) {
         let part = |f: &dyn Fn(IVec3) -> f32| mix(at - 0.5, f);
@@ -690,6 +691,22 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
         Vec3::from_array([0, 1, 2].map(|a| part(&|c| g.bent(c)[a]))) / full
     } else {
         Vec3::ZERO
+    };
+    // era dentro la forma intera? Allora è un taglio: sopra uno, `torn` dice quanto è aperta la carne
+    let deep = (0..8).map(|k| form.at(cell + corner(k) + start * form.res()).0.max(-0.5)).sum::<f32>() / 8.0;
+    let cut = ((deep - 0.45) / 1.0).clamp(0.0, 1.0);
+    let raw = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::BONE | mat::MAW | mat::TUMOR);
+    let torn = if around.iter().any(|c| raw(form.cell(*c + start))) {
+        // attorno al buco la carne è aperta anche in superficie: conta quanto dista il cubetto perso più vicino
+        let c = at.floor().as_ivec3();
+        let gap = block(-2, 2)
+            .filter(|o| raw(form.cell(c + *o + start)) && g.get(c + *o) == 0)
+            .map(|o| at.distance((c + o).as_vec3() + 0.5) - 0.5)
+            .fold(f32::MAX, f32::min);
+        let open = if gap < 2.0 { cut.max(1.0 - gap.max(0.0) / 2.0) } else { 0.0 };
+        if open > 0.0 { 1.0 + open } else { torn }
+    } else {
+        torn
     };
     Vert { pos: g.origin + (at + bend) * g.size, cell, soft, sand, crease, torn }
 }
@@ -786,6 +803,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
         }
     };
     let c = b - base - 1;
+    let res = IVec3::splat(g.form.as_ref().map_or(RES, |f| f.0.res()));
     for z in 0..4 {
         for y in 0..4 {
             let row = (c.x + n.x * (c.y + y + n.y * (c.z + z))) as usize;
@@ -796,7 +814,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
                 }
                 let w = W[x as usize] * W[y as usize] * W[z as usize];
                 let blood = if matches!(m, mat::PLATE | mat::TAR | mat::BONE) {
-                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(IVec3::splat(RES))).min(0.75)
+                    g.hurt((b - 1 + IVec3::new(x, y, z)).div_euclid(res)).min(0.75)
                 } else {
                     0.0
                 };
@@ -805,7 +823,7 @@ fn fine(g: &Grid, b: IVec3, skin: &[u8], base: IVec3, n: IVec3) -> [(u8, f32); 4
             }
         }
     }
-    if out[0].0 == 0 { blend(g, b.div_euclid(IVec3::splat(RES))) } else { out }
+    if out[0].0 == 0 { blend(g, b.div_euclid(res)) } else { out }
 }
 
 /// I quattro materiali più presenti attorno a un vertice; `b` è il primo degli otto cubetti.
@@ -880,10 +898,25 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
         d * (0.55 + 0.5 * r(k + 40)) * shape + vec3(r(k), r(k + 1), r(k + 2)) * 0.35 * shape.min(Vec3::ONE)
     });
     let mut b = Buf::default();
+    // i sassi hanno anche i mezzi spigoli, spinti in fuori: con otto facce in volo sembravano rombi piatti
+    let stone = matches!(of(m).kind, Break::Chunk | Break::Crumble);
+    let mid = |i: usize, j: usize| {
+        let (lo, hi) = (i.min(j) as i32, i.max(j) as i32);
+        (p[i] + p[j]) * 0.5 * (1.32 + 0.45 * r(lo * 7 + hi + 60))
+    };
+    let mut faces = Vec::new();
     for (i, j, k) in [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)] {
-        let n = (p[j] - p[i]).cross(p[k] - p[i]).normalize_or(Vec3::Y);
+        if stone {
+            let (x, y, z) = (mid(i, j), mid(j, k), mid(k, i));
+            faces.extend([[p[i], x, z], [x, p[j], y], [z, y, p[k]], [x, y, z]]);
+        } else {
+            faces.push([p[i], p[j], p[k]]);
+        }
+    }
+    for f in faces {
+        let n = (f[1] - f[0]).cross(f[2] - f[0]).normalize_or(Vec3::Y);
         let s = b.pos.len() as u32;
-        for v in [p[i], p[j], p[k]] {
+        for v in f {
             // granelli e brandelli sono tondi, i sassi smussati, schegge e lastre hanno facce
             let n = n.lerp((v / shape).normalize_or(n), round).normalize_or(n);
             b.vertex(v, n, [m, 0, 0], [0.0; 2], 0.45, 1.0);
@@ -904,10 +937,7 @@ pub fn ground(size: f32, soil: &Soil) -> Vec<Option<Mesh>> {
         b.slab(-far, -far, far, far);
         return vec![b.mesh()];
     }
-    b.slab(-far, -far, far, -HALF);
-    b.slab(-far, HALF, far, far);
-    b.slab(-far, -HALF, -HALF, HALF);
-    b.slab(HALF, -HALF, far, HALF);
+    b.outskirts(far, soil);
     let mut all = vec![b.mesh()];
     let zones: Vec<usize> = (0..ZONES * ZONES).collect();
     all.extend(std::thread::scope(|s| {
@@ -944,6 +974,7 @@ fn rough(soil: &Soil, zone: usize) -> Option<Mesh> {
     b.skirt((0..=m).rev().map(|k| k + m * w));
     b.skirt((0..=m).rev().map(|k| k * w));
     b.skirt((0..=m).map(|k| k * w + m));
+    b.mouths(soil, zone);
     b.mesh()
 }
 /// L'angolo di una zona, e il suo centro.
@@ -1019,9 +1050,9 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
                     soil.bare_normal(p)
                 };
                 let light = (0.5 - (deep - 0.12) * 0.9 * wall).clamp(0.2, 0.7);
-                // la terra rivoltata è più chiara e sassosa di quella calpestata
+                // la terra rivoltata è più sassosa di quella calpestata, e in ombra appena più cupa
                 let new = soil.turned(p) * (1.0 - flesh);
-                let light = light + 0.35 * new;
+                let light = light + 0.06 * new;
                 let mix = [(wall * (1.0 - flesh)).max(new * 0.8), flesh];
                 *id = b.pos.len() as u32;
                 b.vertex(p, nor, [GROUND, ROCK, mat::MUSCLE], mix, light, 0.0);
@@ -1052,6 +1083,60 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
         hem(edge(x, from.x), &|k| (0, M - 1 - k));
         hem(edge(x + side, from.x + ZONE), &|k| (M - 1, k));
     }
+    b.mouths(soil, zone);
+    b.mesh()
+}
+/// Di quanto prato e pareti si sovrappongono sull'orlo di una bocca.
+const LAP: f32 = 0.1;
+/// Le pareti di un cubo di vuoto sotto terra, fino a dove esce all'aperto. Con `fine` i punti sono il doppio, e le pareti
+/// hanno rilievo.
+pub fn cave(soil: &Soil, raw: impl Fn(Vec3) -> f32, key: IVec3, fine: bool) -> Option<Mesh> {
+    let s = soil.vault.shell(key)?;
+    let mut b = Buf::default();
+    let mut ids: std::collections::HashMap<[i32; 3], u32> = Default::default();
+    // al pavimento non si toglie niente: ci si cammina. E sull'orlo tutto torna dove la superficie finisce
+    let deep = |p: Vec3, n: Vec3| {
+        let wall = ((0.80 - n.y) / 0.35).clamp(0.0, 1.0);
+        let lip = ((soil.bare(p) - p.y) / 0.9).clamp(0.0, 1.0);
+        let flesh = raw(p) * wall;
+        let (r, f) = (crag(p), sinew(p));
+        ((r + (f - r) * flesh) * wall * lip, wall, flesh)
+    };
+    let mut point = |b: &mut Buf, p: Vec3, n: Vec3| {
+        *ids.entry((p * 512.0).round().as_ivec3().to_array()).or_insert_with(|| {
+            let n = n.normalize_or(Vec3::Y);
+            let (d, wall, flesh) = deep(p, n);
+            let nor = if fine && wall > 0.0 {
+                let u = n.any_orthonormal_vector();
+                let tilt = [u, n.cross(u)].map(|t| t * (deep(p + t * 0.09, n).0 - deep(p - t * 0.09, n).0) / 0.18);
+                (n + tilt[0] + tilt[1]).normalize()
+            } else {
+                n
+            };
+            let light = (0.5 - (d - 0.12) * 0.9 * wall).clamp(0.2, 0.7);
+            // le pareti restano di terra, con le vene di carne: la pietra la mette `skin.wesl` più in basso
+            b.vertex(p - n * d, nor, [GROUND, ROCK, mat::MUSCLE], [0.0, flesh], light, 0.0);
+            b.pos.len() as u32 - 1
+        })
+    };
+    let n = if fine { 2 } else { 1 };
+    for q in &s.quads {
+        let p = q.map(|i| s.at[i as usize]);
+        if p.iter().all(|p| p.y > soil.bare(*p) + 0.3) {
+            continue;
+        }
+        let m = q.map(|i| s.nor[i as usize]);
+        let at = |a: [Vec3; 4], u: f32, v: f32| a[0].lerp(a[1], u).lerp(a[3].lerp(a[2], u), v);
+        for k in 0..n * n {
+            let (i, j) = ((k % n) as f32, (k / n) as f32);
+            let v = [(i, j), (i + 1.0, j), (i + 1.0, j + 1.0), (i, j + 1.0)].map(|(u, v)| {
+                let (u, v) = (u / n as f32, v / n as f32);
+                point(&mut b, at(p, u, v), at(m, u, v))
+            });
+            b.idx.extend([0, 1, 2, 0, 2, 3].map(|k| v[k]));
+        }
+    }
+    b.trim(|p| p.y - soil.bare(p) - 0.4 * LAP);
     b.mesh()
 }
 /// Lato di una zona di terreno, in metri.
@@ -1139,7 +1224,7 @@ pub fn poles(list: &[(Vec3, Vec3, Vec2, u8)]) -> Mesh {
 }
 
 /// Il numero di una materia come lo portano i vertici: sta in un byte, lo riaprono `skin.wesl` e `ink.wesl`.
-fn id(m: u8) -> f32 {
+pub fn id(m: u8) -> f32 {
     m as f32 / 255.0
 }
 /// La stessa superficie in 32 byte per vertice invece di 56, pronta per la scheda video. I punti restano interi:
@@ -1173,11 +1258,11 @@ pub fn pressed(mut m: Mesh) -> Mesh {
 #[derive(Default)]
 pub struct Buf {
     pub pos: Vec<[f32; 3]>,
-    nor: Vec<[f32; 3]>,
+    pub nor: Vec<[f32; 3]>,
     /// I tre materiali e la pienezza attorno.
-    col: Vec<[f32; 4]>,
+    pub col: Vec<[f32; 4]>,
     /// Peso del secondo e del terzo materiale.
-    uv: Vec<[f32; 2]>,
+    pub uv: Vec<[f32; 2]>,
     /// x quanto è rotto, y verso in cui si gonfia il tratto nero.
     pub torn: Vec<[f32; 2]>,
     pub idx: Vec<u32>,
@@ -1191,6 +1276,97 @@ impl Buf {
             self.vertex(vec3(x, 0.0, z), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
         }
         self.idx.extend([0, 1, 2, 0, 2, 3].map(|i| k + i));
+    }
+    /// Tutto ciò che sta oltre la mappa: parte dalla quota del suo bordo e digrada fino al piano.
+    fn outskirts(&mut self, far: f32, soil: &Soil) {
+        const STEP: i32 = 8;
+        let side = (HALF * 2.0) as i32 / STEP;
+        let rings = [0.0, 24.0, 70.0, 160.0, 320.0, far - HALF];
+        let first = self.pos.len() as u32;
+        for out in rings {
+            let down = (out / 320.0).min(1.0);
+            let k = 1.0 - down * down * (3.0 - 2.0 * down);
+            for i in 0..4 * side {
+                let t = (i % side) as f32 / side as f32 * 2.0 - 1.0;
+                let q = match i / side {
+                    0 => vec2(t, -1.0),
+                    1 => vec2(1.0, t),
+                    2 => vec2(-t, 1.0),
+                    _ => vec2(-1.0, -t),
+                };
+                let edge = (q * HALF).clamp(Vec2::splat(-HALF + 0.01), Vec2::splat(HALF - 0.01));
+                // il primo giro sta un dito più in basso e più in dentro, o fra i due resterebbe un filo di cielo
+                let (into, low) = if out == 0.0 { (0.5, 0.25) } else { (0.0, 0.0) };
+                let p = q * (HALF + out - into);
+                self.vertex(vec3(p.x, soil.bare(vec3(edge.x, 0.0, edge.y)) * k - low, p.y), Vec3::Y, [GROUND, 0, 0], [0.0; 2], 0.5, 0.0);
+            }
+        }
+        let n = 4 * side as u32;
+        for r in 0..rings.len() as u32 - 1 {
+            for i in 0..n {
+                let (a, b) = (first + r * n + i, first + r * n + (i + 1) % n);
+                self.idx.extend([a, b, b + n, a, b + n, a + n]);
+            }
+        }
+    }
+    /// Apre la superficie dove sotto c'è una galleria.
+    fn mouths(&mut self, soil: &Soil, zone: usize) {
+        let from = corner_of(zone);
+        let n = (ZONE / 8.0) as i32 + 1;
+        let near = |k: i32| soil.vault.near(vec3(from.x + (k % n) as f32 * 8.0, 0.0, from.y + (k / n) as f32 * 8.0));
+        if (0..n * n).any(near) {
+            // un velo sopra il vuoto: dove la rampa sfiora il prato le due superfici si coprono invece di lasciare fessure
+            self.trim(|p| soil.vault.dist(p - Vec3::Y * LAP));
+        }
+    }
+    /// Toglie ciò che sta dove `f` è positivo, tagliando i triangoli a metà.
+    fn trim(&mut self, f: impl Fn(Vec3) -> f32) {
+        let v: Vec<f32> = self.pos.iter().map(|p| f(Vec3::from_array(*p))).collect();
+        if v.iter().all(|v| *v <= 0.0) {
+            return;
+        }
+        let mut cuts: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let old = std::mem::take(&mut self.idx);
+        for t in old.chunks_exact(3) {
+            let out = [0, 1, 2].map(|k| v[t[k] as usize] > 0.0);
+            match out.iter().filter(|o| **o).count() {
+                0 => self.idx.extend(t),
+                3 => {}
+                n => {
+                    // chi è solo dalla sua parte viene per primo, il giro resta lo stesso
+                    let k = (0..3).find(|k| out[*k] == (n == 1)).unwrap();
+                    let [a, b, c] = [0, 1, 2].map(|i| t[(k + i) % 3]);
+                    let mut cut = |i: u32, j: u32| {
+                        *cuts.entry((i.min(j), i.max(j))).or_insert_with(|| {
+                            let (vi, vj) = (v[i as usize], v[j as usize]);
+                            self.between(i, j, vi / (vi - vj))
+                        })
+                    };
+                    let (ab, ca) = (cut(a, b), cut(c, a));
+                    if n == 1 {
+                        self.idx.extend([ab, b, c, ab, c, ca]);
+                    } else {
+                        self.idx.extend([a, ab, ca]);
+                    }
+                }
+            }
+        }
+    }
+    /// Un vertice nuovo tra due.
+    fn between(&mut self, i: u32, j: u32, t: f32) -> u32 {
+        let (i, j) = (i as usize, j as usize);
+        fn mix<const N: usize>(a: [f32; N], b: [f32; N], t: f32) -> [f32; N] {
+            std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+        }
+        self.pos.push(mix(self.pos[i], self.pos[j], t));
+        self.nor.push(mix(self.nor[i], self.nor[j], t));
+        // i materiali sono numeri, non colori: si prendono da uno dei due
+        let mut col = self.col[i];
+        col[3] += (self.col[j][3] - col[3]) * t;
+        self.col.push(col);
+        self.uv.push(mix(self.uv[i], self.uv[j], t));
+        self.torn.push(self.torn[i]);
+        self.pos.len() as u32 - 1
     }
     /// Una striscia che scende dai vertici di un bordo.
     fn skirt(&mut self, line: impl Iterator<Item = u32>) {
@@ -1224,6 +1400,15 @@ impl Buf {
         self.col.push([a, b, c, occl]);
         self.uv.push(w);
         self.torn.push([torn, pack(n, THICK)]);
+    }
+    /// Un vertice copiato com'è da un'altra superficie.
+    pub fn raw(&mut self, p: Vec3, n: Vec3, col: [f32; 4], uv: [f32; 2], torn: [f32; 2]) -> u32 {
+        self.pos.push(p.to_array());
+        self.nor.push(n.to_array());
+        self.col.push(col);
+        self.uv.push(uv);
+        self.torn.push(torn);
+        self.pos.len() as u32 - 1
     }
     /// Un vertice con i materiali già scritti, preso da un'altra superficie.
     pub fn like(&mut self, p: Vec3, n: Vec3, col: [f32; 4]) {
@@ -1273,6 +1458,8 @@ pub struct Shape {
     busy: Vec<(usize, u32, Task<Vec<Fresh>>)>,
     /// Quando.
     time: f32,
+    /// Disegnato in un pezzo solo, con la sua veste (`dress.rs`): alla prima rottura si divide in blocchi.
+    joined: bool,
 }
 impl Shape {
     pub fn home(&self) -> Vec3 {
@@ -1280,6 +1467,10 @@ impl Shape {
     }
     pub fn size(&self) -> f32 {
         self.grid.size
+    }
+    /// Il blocco che si vede è ancora quello di prima del colpo.
+    pub fn late(&self, k: usize) -> bool {
+        self.wait.get(k) == Some(&true) || self.busy.iter().any(|b| b.0 == k)
     }
 }
 /// Una superficie nuova: pezzo, blocco, vetro, mesh (niente se il blocco è rimasto vuoto).
@@ -1297,7 +1488,12 @@ pub struct Fresh {
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
-/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito.
+/// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
+const BULKY: usize = 1500;
+/// Lo stesso per chi ha la veste, che costa molto di più per cubetto.
+const DRESSY: usize = 200;
+/// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
+/// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
     bodies: impl Iterator<Item = &'a Body>,
     seen: &mut HashMap<u32, Shape>,
@@ -1308,6 +1504,8 @@ pub fn refresh<'a>(
     let mut out = vec![];
     let mut copies = vec![];
     let mut jobs = vec![];
+    let mut suits = vec![];
+    let mut relics = vec![];
     for b in bodies {
         let g = &b.grid;
         let still = |o: &Shape| {
@@ -1325,6 +1523,7 @@ pub fn refresh<'a>(
             turn: vec![],
             busy: vec![],
             time,
+            joined: false,
         });
         if fresh {
             // chi cambia taglia riparte da qui: senza, sembrerebbe nuovo a ogni fotogramma. I blocchi in più spariscono
@@ -1363,11 +1562,11 @@ pub fn refresh<'a>(
             (o.grid, o.time) = (Arc::new(g.clone()), time);
         }
         let kinds = if panes { 2 } else { 1 };
-        let b_id = b.id;
         // i gemelli intatti condividono la superficie: un branco intero costa come uno solo
         let twin = g.twin().filter(|_| fresh);
         if twin.is_some_and(|t| !known.insert(t)) {
             o.wait.fill(false);
+            o.joined = super::dress::suited(g).is_some();
             copies.extend((0..list.len()).map(|k| Fresh {
                 id: b.id,
                 block: k,
@@ -1379,11 +1578,34 @@ pub fn refresh<'a>(
             }));
             continue;
         }
-        if let Some([m, a, b, c, d, e]) = Some(g).filter(|_| fresh && twin.is_some()).and_then(super::real::known) {
-            // il campione realista: tutta la struttura sta nel primo blocco
+        if let Some(r) = super::relic::of(g).filter(|_| fresh) {
+            // la superficie è una sola, qualunque sia la sua griglia: sta tutta nel primo blocco
             o.wait.fill(false);
-            let less = [a, b, c, d, e].map(|m| Some(pressed(m)));
-            out.push(Fresh { id: b_id, block: 0, glass: false, mesh: Some(pressed(m)), less, twin, copy: false });
+            relics.push((b.id, r, g.size, twin, list.len()));
+            continue;
+        }
+        if let Some(who) = super::dress::suited(g) {
+            let id = b.id;
+            let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
+                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false }).collect()
+            };
+            if fresh && time > 0.0 && twin.is_none() && g.count > DRESSY {
+                o.wait.fill(false);
+                let (g, all) = (o.grid.clone(), vec![true; list.len()]);
+                let task = async move { new(super::dress::wear(&g, who, Some(&all)), None) };
+                o.busy.push((0, o.turn[0], AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task)));
+            } else if fresh {
+                o.wait.fill(false);
+                o.joined = twin.is_some();
+                suits.push((g, who, new, twin));
+            } else if o.busy.is_empty() && o.wait.contains(&true) {
+                // uno alla volta: chi arriva tardi coprirebbe un risultato più nuovo
+                let ask = if std::mem::take(&mut o.joined) { vec![true; list.len()] } else { o.wait.clone() };
+                let g = o.grid.clone();
+                let task = async move { new(super::dress::wear(&g, who, Some(&ask)), None) };
+                o.busy.push((0, o.turn[0], AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task)));
+                o.wait.fill(false);
+            }
             continue;
         }
         for (k, (lo, hi)) in list.into_iter().enumerate() {
@@ -1398,7 +1620,7 @@ pub fn refresh<'a>(
                 let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
                 Fresh { id, block: k, glass, mesh, less, twin, copy: false }
             };
-            if !fresh {
+            if !fresh || time > 0.0 && twin.is_none() && g.count > BULKY {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
                     continue;
                 }
@@ -1413,6 +1635,35 @@ pub fn refresh<'a>(
             o.turn[k] += 1;
         }
     }
+    out.extend(
+        pool.scope(|s| {
+            for (g, who, new, twin) in suits {
+                let all = vec![true; blocks(g).len()];
+                s.spawn(async move {
+                    let mut all = new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin);
+                    if twin.is_some() && who.0.own() {
+                        all.iter_mut().for_each(super::fine::spare);
+                    }
+                    all
+                });
+            }
+        })
+        .into_iter()
+        .flatten(),
+    );
+    out.extend(
+        pool.scope(|s| {
+            for (id, r, size, twin, n) in relics {
+                s.spawn(async move {
+                    let (mesh, less) = super::relic::ready(r, size).clone();
+                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false });
+                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false }).chain(none).collect::<Vec<_>>()
+                });
+            }
+        })
+        .into_iter()
+        .flatten(),
+    );
     out.extend(pool.scope(|s| {
         for (g, make, glass) in jobs {
             s.spawn(async move { make(g, glass) });
@@ -1573,6 +1824,11 @@ mod tests {
         w.spawn_hoarder(Vec3::ZERO, 0.0, crate::sim::Mode::Dummy);
         println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
+        w.spawn_wheel(Vec3::ZERO, crate::sim::Mode::Dummy);
+        let wheel = w.wheels[0].bodies().map(tris).sum::<usize>();
+        println!("TRIANGOLI macina {wheel}, pezzi {}", w.wheels[0].bodies().count());
+        let one = |k: usize| w.wheels[0].bodies().nth(k).map(tris);
+        println!("TRIANGOLI vertebra {:?}, testa {:?}, costa {:?}, nodo {:?}, stomaco {:?}, macina {:?}", one(1), one(0), one(20), one(48), one(53), one(54));
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
     }
 
@@ -1624,4 +1880,15 @@ mod conti {
         }
         println!("NIDO triangoli per distanza {tris:?}, memoria {:.0} MB", bytes as f32 / 1e6);
     }
+}
+
+/// Triangoli di ogni nemico di carne visto da vicino.
+#[test]
+#[ignore]
+fn misura_peso_della_carne() {
+    use crate::sim::{breed, flea, hoarder};
+    let n = |l: &[Grid]| l.iter().filter_map(|g| build(g, false)).map(|m| m.indices().unwrap().len() / 3).sum::<usize>();
+    println!("PESO pulce {}, Rigattiere {}", n(&flea::pieces()), n(&hoarder::pieces()));
+    let all: Vec<usize> = breed::pieces().iter().map(|l| n(l)).collect();
+    println!("PESO scorticati: media {}, il peggiore {}", all.iter().sum::<usize>() / all.len(), all.iter().max().unwrap());
 }

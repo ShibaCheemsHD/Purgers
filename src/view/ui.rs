@@ -4,9 +4,8 @@
 //! stola arancio = ciò che conta adesso, cuoio = il fondo, ottone e fuoco = ciò che si consuma.
 use super::icons::{self, Icon, Ink};
 use crate::sim::deck::{Print, Wonder};
-use crate::sim::miracle::{Element, Gift, Piece, Plague};
 use crate::sim::nest::Kind;
-use crate::sim::{Arm, miracle::Role};
+use crate::sim::Arm;
 use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::prelude::*;
@@ -66,16 +65,16 @@ fn paint(c: Color, w: f32) -> Vec4 {
 #[derive(Clone, Copy)]
 enum Form {
     Plate,
-    Furnace,
+    Quills,
     Halo,
-    Dial,
+    Tubes,
     Bar,
     Edges,
     Compass,
     Sign,
     Socket,
     Arc,
-    Pipes,
+    Sight,
     Rod,
     Sash,
     Figure,
@@ -118,10 +117,6 @@ impl Panel {
         p.more = vec4(n as f32, r, half, above);
         p
     }
-    /// Una canna d'organo per caricatore.
-    pub fn pipes() -> Panel {
-        Panel::of(Form::Pipes, IRON, 1.0, LAMP)
-    }
     /// La figura di un miracolo: la sagoma color `ink`, la forza che agisce color `force`.
     pub fn figure(w: Wonder, ink: Color, force: Color) -> Panel {
         Panel::of(Form::Figure, ink, 1.0, force).level(w as u8 as f32)
@@ -133,21 +128,28 @@ impl Panel {
             Print::Crater(r) => (1.0, r * 2.0, r * 2.0),
             Print::Cone(l, w) => (2.0, l, w),
             Print::Wall(w, d) => (3.0, w, d),
-            Print::Cross(l) => (4.0, l * 2.0, l * 2.0),
             Print::Rain(r) => (5.0, r * 2.0, r * 2.0),
         };
         let mut p = Panel::of(Form::Print, COAL, 1.0, RUST);
         (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);
         p
     }
-    pub fn furnace() -> Panel {
-        Panel::of(Form::Furnace, Color::srgb(0.62, 0.58, 0.50), 1.0, LAMP)
+    /// La vita: un'ala chiusa di dieci penne, che cadono dalla punta.
+    pub fn quills() -> Panel {
+        Panel::of(Form::Quills, BONE, 1.0, LAMP).level(1.0)
+    }
+    /// La Grazia: una fila dritta di `n` tubi al neon.
+    pub fn tubes(n: usize) -> Panel {
+        let mut p = Panel::of(Form::Tubes, IRON, 1.0, GRACE);
+        p.more.x = n as f32;
+        p
+    }
+    /// Due archi attorno al mirino: a sinistra la vita, a destra i colpi.
+    pub fn sight() -> Panel {
+        Panel::of(Form::Sight, BONE, 0.0, LAMP)
     }
     pub fn halo(glow: Color) -> Panel {
         Panel::of(Form::Halo, Color::srgb(0.14, 0.15, 0.14), 1.0, glow)
-    }
-    pub fn dial() -> Panel {
-        Panel::of(Form::Dial, Color::srgb(0.55, 0.36, 0.16), 1.0, LAMP)
     }
     /// Una barra, con `cells` tacche.
     pub fn bar(glow: Color, cells: usize) -> Panel {
@@ -211,7 +213,7 @@ impl FromWorld for Kit {
             let (data, n) = icons::printed(i, how, (&wood, wide));
             images.add(shrinking(data, n))
         };
-        let icons = icons::every().map(|i| [Ink::Rimmed, Ink::Bare, Ink::Shaded].map(|h| print(i, h))).collect();
+        let icons = (0..Icon::COUNT).map(|i| [Ink::Rimmed, Ink::Bare, Ink::Shaded].map(|h| print(i, h))).collect();
         Kit { head, body, icons }
     }
 }
@@ -314,59 +316,6 @@ impl Kit {
 pub trait Sign {
     fn icon(&self) -> Icon;
 }
-impl Sign for Element {
-    fn icon(&self) -> Icon {
-        match self {
-            Element::Bolt => Icon::Bolt,
-            Element::Salt => Icon::Salt,
-            Element::Fire => Icon::Fire,
-            Element::Water => Icon::Water,
-            Element::Wind => Icon::Wind,
-            Element::Rock => Icon::Rock,
-            Element::Acid => Icon::Acid,
-            Element::Light => Icon::Light,
-        }
-    }
-}
-impl Sign for Piece {
-    fn icon(&self) -> Icon {
-        match self {
-            Piece::Pillar => Icon::Pillar,
-            Piece::Ray => Icon::Ray,
-            Piece::Rubble => Icon::Rubble,
-            Piece::Wire => Icon::Wire,
-            Piece::Spill => Icon::Spill,
-            Piece::Wall => Icon::Wall,
-            Piece::Circle => Icon::Circle,
-            Piece::Shield => Icon::Shield,
-            Piece::Dive => Icon::Dive,
-            Piece::Rush => Icon::Rush,
-            Piece::Swap => Icon::Swap,
-        }
-    }
-}
-impl Sign for Plague {
-    fn icon(&self) -> Icon {
-        match self {
-            Plague::Locusts => Icon::Locusts,
-            Plague::Tares => Icon::Tares,
-            Plague::Stigmata => Icon::Stigmata,
-            Plague::Crows => Icon::Crows,
-            Plague::Blood => Icon::Blood,
-            Plague::Goliath => Icon::Goliath,
-            Plague::Whale => Icon::Whale,
-        }
-    }
-}
-impl Sign for Gift {
-    fn icon(&self) -> Icon {
-        match self {
-            Gift::Piece(p) => p.icon(),
-            Gift::Plague(p) => p.icon(),
-            Gift::Ring => Icon::Ring,
-        }
-    }
-}
 impl Sign for Kind {
     fn icon(&self) -> Icon {
         match self {
@@ -385,32 +334,10 @@ impl Sign for Arm {
         }
     }
 }
-/// Il tasto che lancia la cartuccia `k`, e a cosa serve.
-pub fn trigger(k: usize, opts: &super::opts::Opts) -> &'static str {
-    use super::opts::Do;
-    match k {
-        0 => "CLIC SIN",
-        1 => "CLIC DES",
-        2 => opts.say(Do::Jump),
-        _ => opts.say(Do::Wing),
-    }
+/// Il tasto che sceglie il miracolo del posto `k`.
+pub fn trigger(k: usize) -> &'static str {
+    ["1", "2", "3", "4", "5"][k]
 }
-/// Come si chiama la cartuccia `k` per chi gioca.
-pub fn title(k: usize) -> &'static str {
-    ["Attacco 1", "Attacco 2", "Difesa", "Movimento"][k]
-}
-pub fn role(r: Role) -> &'static str {
-    match r {
-        Role::Attack => "pezzo d'attacco",
-        Role::Guard => "pezzo di difesa",
-        Role::Move => "pezzo di movimento",
-    }
-}
-/// I Corvi sono quasi neri: a schermo si schiariscono.
-pub fn sick(p: Plague) -> Color {
-    if p == Plague::Crows { Color::srgb(0.62, 0.66, 0.78) } else { super::miracle::sore(p).mix(&Color::WHITE, 0.25) }
-}
-
 pub fn free(f: impl FnOnce(&mut Node)) -> Node {
     let mut n = Node { position_type: PositionType::Absolute, ..default() };
     f(&mut n);

@@ -19,8 +19,16 @@ pub struct Smith {
 }
 
 impl Smith {
+    /// Comincia con le coordinate spostate, girate o ingrandite di `at`.
+    pub fn on(at: Transform) -> Smith {
+        Smith { at, ..default() }
+    }
     pub fn done(self) -> Mesh {
-        self.b.mesh().unwrap()
+        self.mesh().unwrap()
+    }
+    /// `None` se non si è fatto niente: da lontano i pezzi piccoli spariscono tutti.
+    pub fn mesh(self) -> Option<Mesh> {
+        self.b.mesh()
     }
     /// Le stesse coordinate spostate di `t` finché dura `f`.
     pub fn within(&mut self, t: Transform, f: impl FnOnce(&mut Smith)) {
@@ -86,6 +94,13 @@ impl Smith {
                 self.poly(&p, &[s.normalize()], &[s], thick, m, WORN);
             }
         }
+    }
+    /// Piatto da `a` a `b`: mezze misure lungo x e di traverso.
+    pub fn bx_from(&mut self, a: Vec3, b: Vec3, h: Vec2, m: u8) {
+        let y = (b - a).normalize_or(Vec3::Y);
+        let x = (Vec3::X - y * y.x).normalize_or(y.any_orthonormal_vector());
+        let t = Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))));
+        self.within(t, |s| s.bx(Vec3::ZERO, vec3(h.x, a.distance(b) * 0.5, h.y), h.min_element() * 0.3, m));
     }
     /// Sezione convessa nel piano (u, v) tirata lungo u × v da `from` a `to`; `lean` inclina i due tagli.
     pub fn pull(&mut self, o: Vec3, (u, v): (Vec3, Vec3), shape: &[Vec2], (from, to): (f32, f32), lean: Vec2, m: u8) {
@@ -302,6 +317,32 @@ impl Smith {
                 let (a, b, side) = (a - l, b + l, l.perp() * 1.25);
                 let p = [a - side, b - side, b + side, a + side].map(|q| o + q.extend(0.0));
                 self.poly(&p, &[Vec3::Z], &[Vec3::Z], 0.0, m, FLAT);
+            }
+        }
+    }
+    /// Lama o penna di lamiera: a ogni punto quanto è larga per parte. La sezione è un rombo spesso `h`, di piatto verso `n`.
+    pub fn blade(&mut self, path: &[(Vec3, f32)], n: Vec3, h: f32, m: u8) {
+        let last = path.len() - 1;
+        let most = path.iter().map(|p| p.1).fold(1e-4, f32::max);
+        let rows: Vec<[Vec3; 4]> = (0..=last)
+            .map(|k| {
+                let (c, w) = path[k];
+                let u = (path[(k + 1).min(last)].0 - path[k.saturating_sub(1)].0).normalize();
+                let n = n.reject_from(u).normalize();
+                let (side, up) = (u.cross(n) * w, n * h * 0.5 * (0.25 + 0.75 * w / most));
+                [c + side, c + up, c - side, c - up]
+            })
+            .collect();
+        for k in 0..last {
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                let p = [rows[k][i], rows[k][j], rows[k + 1][j], rows[k + 1][i]];
+                let mid = (path[k].0 + path[k + 1].0) * 0.5;
+                let c = p.iter().sum::<Vec3>() * 0.25 - mid;
+                let flat = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(c.normalize_or(Vec3::Y));
+                let flat = if flat.dot(c) < 0.0 { -flat } else { flat };
+                let out = [p[0] - path[k].0, p[1] - path[k].0, p[2] - path[k + 1].0, p[3] - path[k + 1].0].map(|o| o.normalize_or(flat));
+                self.poly(&p, &[flat], &out, h, m, if i % 2 == 0 { FLAT } else { 0.42 });
             }
         }
     }

@@ -77,14 +77,14 @@ pub struct Trial(pub u8);
 pub fn ways(opts: Res<Opts>, style: Res<Style>, trial: Res<Trial>, mats: Res<Mats>, mut skins: ResMut<Assets<Skin>>) {
     let ours = if style.0 == INKED { Ways::OURS } else { 0 };
     let want = Ways(ours | if tier(&opts).lean { Ways::LEAN } else { 0 } | trial.0);
-    for h in [&mats.0, &mats.2, &mats.4] {
+    for h in [&mats.0, &mats.2, &mats.4, &mats.7] {
         if skins.get(h).is_some_and(|m| m.extension.ways != want)
             && let Some(mut m) = skins.get_mut(h)
         {
             m.extension.ways = want;
         }
     }
-    let want = Ways(ours | Ways::LEAN | Ways::AFAR);
+    let want = Ways(ours | Ways::LEAN | Ways::AFAR | if tier(&opts).lean { 0 } else { Ways::LONG });
     if skins.get(&mats.5).is_some_and(|m| m.extension.ways != want)
         && let Some(mut m) = skins.get_mut(&mats.5)
     {

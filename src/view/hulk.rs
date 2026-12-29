@@ -307,7 +307,7 @@ pub fn update(
             match (seen, tile.seen) {
                 (Some(m), Some(e)) => _ = cmd.entity(e).insert(Mesh3d(m)),
                 (Some(m), None) => {
-                    let look = (MeshMaterial3d(mats.4.clone()), MeshTag::new(2), NotShadowCaster, Visibility::Hidden);
+                    let look = (MeshMaterial3d(mats.7.clone()), MeshTag::new(2), NotShadowCaster, Visibility::Hidden);
                     let e = cmd.spawn((Mesh3d(m), look, Transform::default(), ChildOf(limb.root))).id();
                     if key.0 > 0 {
                         cmd.entity(e).insert(super::style::Bare);

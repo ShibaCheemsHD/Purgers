@@ -2,6 +2,7 @@
 use super::matter::{self, Break, Matter};
 use bevy::math::{IVec3, Vec3};
 use rapier3d::prelude::Pose;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Materiali. 0 = vuoto.
@@ -74,6 +75,17 @@ pub mod mat {
     pub const WATER: u8 = 65;
     pub const ASH: u8 = 66;
     pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
+    pub const BEAM: u8 = 68; // travi e assi lunghe: si vedono come legno, ma attraversano una stanza
+    pub const ASHLAR: u8 = 69; // conci squadrati: archi e pilastri di pietra
+    pub const PLASTER_D: u8 = 70; // altri intonaci: verde grigio, rosso, crema
+    pub const PLASTER_E: u8 = 71;
+    pub const PLASTER_F: u8 = 72;
+    pub const GREEN: u8 = 73; // legno dipinto: persiane verdi e azzurre
+    pub const BLUE: u8 = 74;
+    pub const SAIL: u8 = 75; // pelle tesa dell'aquilone: pergamena, non carne viva
+    pub const TUMOR: u8 = 76; // pelle tesa e malata sopra le masse
+    pub const BILE: u8 = 77; // acido
+    pub const PHLEGM: u8 = 78; // muco che appiccica
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -88,6 +100,9 @@ fn grain(m: u8) -> Vec3 {
     }
 }
 
+pub fn is_plaster(m: u8) -> bool {
+    matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C | mat::PLASTER_D | mat::PLASTER_E | mat::PLASTER_F)
+}
 pub fn is_stone(m: u8) -> bool {
     matches!(m, mat::STONE | mat::STONE_B | mat::MORTAR)
 }
@@ -112,7 +127,7 @@ fn cell_at(dims: IVec3, i: usize) -> IVec3 {
 }
 
 /// Cella irregolare che contiene il punto.
-fn voronoi(p: Vec3, seed: u32) -> IVec3 {
+pub fn voronoi(p: Vec3, seed: u32) -> IVec3 {
     let b = p.floor().as_ivec3();
     let mut best = (f32::MAX, b);
     for k in 0..27 {
@@ -157,8 +172,11 @@ fn short(d: f32) -> i16 {
 }
 
 /// La forma vera di un pezzo, più fine dei cubetti: i cubetti dicono cosa è rotto, questa com'era fatto.
+#[derive(Clone)]
 pub struct Form {
     dims: IVec3,
+    /// Quanti punti ha lungo il lato di un cubetto: di solito `RES`, di più per chi ha dettagli sottili.
+    res: i32,
     /// Distanza dalla superficie, in punti: positiva dentro, tra -2 e 2. Vuota se il pezzo è fatto di blocchi squadrati.
     /// Sono la parte più grossa di una zona: a numeri corti (`short`) ne occupano la metà.
     dist: Shared<i16>,
@@ -167,6 +185,9 @@ pub struct Form {
     cells: Shared<u8>,
 }
 impl Form {
+    pub fn res(&self) -> i32 {
+        self.res
+    }
     /// Fatto di blocchi squadrati: la forma vera sono i cubetti stessi.
     pub fn boxy(&self) -> bool {
         self.dist.is_empty()
@@ -180,15 +201,19 @@ impl Form {
             return (-2.0, 0);
         }
         if self.boxy() {
-            let m = self.cell(c / RES);
+            let m = self.cell(c / self.res);
             return (if m == 0 { -0.5 } else { 0.5 }, m);
         }
         let i = (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize;
         (self.dist[i] as f32 * FINE, self.mats[i])
     }
+    /// Quanti cubetti per lato aveva il pezzo intero.
+    pub fn span(&self) -> IVec3 {
+        self.dims / self.res
+    }
     /// Il cubetto `c` quando il pezzo era intero.
     pub fn cell(&self, c: IVec3) -> u8 {
-        let d = self.dims / RES;
+        let d = self.dims / self.res;
         if c.cmplt(IVec3::ZERO).any() || c.cmpge(d).any() {
             return 0;
         }
@@ -238,11 +263,17 @@ pub struct RayHit {
     pub normal: Vec3,
 }
 
+/// Scatole con cui la fisica vede al massimo un pezzo sciolto.
+const BOXES: usize = 40;
 pub const DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 impl Grid {
     /// Riempie il volume min..max (metri, locali) chiedendo il materiale al centro di ogni cubetto.
     pub fn build(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> u8) -> Grid {
+        Grid::filled(min, max, size, |p, c| (f(p, c), 0.0), false)
+    }
+    /// `quick`: quanto è pieno un cubetto sul bordo si ricava dalla distanza che dà `f`, invece che da ventisette assaggi.
+    fn filled(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> (u8, f32), quick: bool) -> Grid {
         let dims = ((max - min) / size).ceil().as_ivec3().max(IVec3::ONE);
         let n = (dims.x * dims.y * dims.z) as usize;
         let mut g = Grid {
@@ -264,7 +295,7 @@ impl Grid {
             rev: 1,
             soot: 0,
         };
-        let cells: Vec<u8> = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).collect();
+        let (cells, away): (Vec<u8>, Vec<f32>) = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).unzip();
         g.count = cells.iter().filter(|m| **m != 0).count();
         g.cells = cells.into();
         // Dove passa il bordo conto quanti punti attorno sono pieni: la superficie cade tra un cubetto e l'altro.
@@ -273,11 +304,13 @@ impl Grid {
             let c = g.cell_of(i);
             let solid = g.cells[i] != 0;
             let mixed = (0..27).any(|k| (g.get(c + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)) != 0) != solid);
-            let v = if mixed {
+            let v = if mixed && quick {
+                (0.5 - away[i] / (size * 1.6)).clamp(0.0, 1.0)
+            } else if mixed {
                 let full = (0..27)
                     .filter(|&k| {
                         let p = g.center(c) + Vec3::new(step(k), step(k / 3), step(k / 9)) * size;
-                        f(p, ((p - min) / size).floor().as_ivec3()) != 0
+                        f(p, ((p - min) / size).floor().as_ivec3()).0 != 0
                     })
                     .count();
                 full as f32 / 27.0
@@ -288,7 +321,7 @@ impl Grid {
         };
         g.dens = (0..n).map(edge).collect::<Vec<_>>().into();
         g.form = Some((
-            Arc::new(Form { dims: g.dims * RES, dist: vec![].into(), mats: vec![].into(), cells: g.cells.clone() }),
+            Arc::new(Form { dims: g.dims * RES, res: RES, dist: vec![].into(), mats: vec![].into(), cells: g.cells.clone() }),
             IVec3::ZERO,
         ));
         g
@@ -296,15 +329,26 @@ impl Grid {
 
     /// Come `build`, ma `f` dà anche la distanza dalla superficie (negativa dentro): la forma vera resta con il pezzo.
     pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
-        let mut g = Grid::build(min, max, size, |p, _| f(p).0);
-        let dims = g.dims * RES;
-        let step = size / RES as f32;
+        Grid::sculpt_fine(min, max, size, RES, f)
+    }
+    /// Come `sculpt`, in metà tempo: per le forme che nascono a decine a ogni zona, con distanze che non mentono.
+    pub fn sculpt_quick(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        Grid::sculpt_on(Grid::filled(min, max, size, |p, _| f(p), true), RES, f)
+    }
+    /// Come `sculpt`, con `res` punti per lato di cubetto: i cubetti, e quindi peso e danni, non cambiano.
+    pub fn sculpt_fine(min: Vec3, max: Vec3, size: f32, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        Grid::sculpt_on(Grid::build(min, max, size, |p, _| f(p).0), res, f)
+    }
+    fn sculpt_on(mut g: Grid, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        let (min, size) = (g.origin, g.size);
+        let dims = g.dims * res;
+        let step = size / res as f32;
         let n = (dims.x * dims.y * dims.z) as usize;
         let (mut dist, mut mats) = (Vec::with_capacity(n), Vec::with_capacity(n));
         // a strati su più processori; un cubetto vuoto e lontano da tutto non si guarda da vicino
         let flat = (dims.x * dims.y) as usize;
         let work = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-        let tall = (dims.z as usize).div_ceil(work).next_multiple_of(RES as usize);
+        let tall = (dims.z as usize).div_ceil(work).next_multiple_of(res as usize);
         let parts: Vec<(Vec<i16>, Vec<u8>)> = std::thread::scope(|s| {
             let (g, f) = (&g, &f);
             let jobs: Vec<_> = (0..n)
@@ -317,13 +361,13 @@ impl Grid {
                         let (mut dist, mut mats) = (Vec::with_capacity(to - from), Vec::with_capacity(to - from));
                         for i in from..to {
                             let c = cell_at(dims, i);
-                            if i % flat == 0 && c.z % RES == 0 {
+                            if i % flat == 0 && c.z % res == 0 {
                                 for (k, e) in far.iter_mut().enumerate() {
-                                    let c = IVec3::new(k as i32 % g.dims.x, k as i32 / g.dims.x, c.z / RES);
+                                    let c = IVec3::new(k as i32 % g.dims.x, k as i32 / g.dims.x, c.z / res);
                                     *e = g.get(c) == 0 && f(min + (c.as_vec3() + 0.5) * size).1 > size * 2.5;
                                 }
                             }
-                            if far[(c.x / RES + c.y / RES * g.dims.x) as usize] {
+                            if far[(c.x / res + c.y / res * g.dims.x) as usize] {
                                 dist.push(short(-2.0));
                                 mats.push(0);
                                 continue;
@@ -345,9 +389,9 @@ impl Grid {
         // le punte più sottili di un cubetto non passano per nessun centro, ma si devono poter colpire
         for i in 0..g.cells.len() {
             if g.cells[i] == 0 {
-                let c = g.cell_of(i) * RES;
-                let mut tips = (0..RES.pow(3)).map(|k| {
-                    let q = c + cell_at(IVec3::splat(RES), k as usize);
+                let c = g.cell_of(i) * res;
+                let mut tips = (0..res.pow(3)).map(|k| {
+                    let q = c + cell_at(IVec3::splat(res), k as usize);
                     mats[(q.x + dims.x * (q.y + dims.y * q.z)) as usize]
                 });
                 if tips.any(|m| m == mat::BONE) {
@@ -358,14 +402,70 @@ impl Grid {
         }
         // le scaglie lontane da ogni cubetto si vedrebbero senza poterle colpire
         for i in 0..n {
-            let c = cell_at(dims, i) / RES;
+            let c = cell_at(dims, i) / res;
             if mats[i] != 0 && (0..27).all(|k| g.get(c + cell_at(IVec3::splat(3), k) - 1) == 0) {
                 (dist[i], mats[i]) = (short(-2.0), 0);
             }
         }
-        g.form = Some((Arc::new(Form { dims, dist: dist.into(), mats: mats.into(), cells: g.cells.clone() }), IVec3::ZERO));
+        g.form = Some((Arc::new(Form { dims, res, dist: dist.into(), mats: mats.into(), cells: g.cells.clone() }), IVec3::ZERO));
         g.mint = true;
         g
+    }
+
+    /// Un pezzo di nemico: i cubetti di `old`, che decidono peso e danni, e da vedere la forma `new`, con `res` punti
+    /// per lato di cubetto. Col vecchio aspetto (`--reale 0`) solo la prima.
+    pub fn creature(
+        (lo, hi, size): (Vec3, Vec3, f32),
+        res: i32,
+        old: impl Fn(Vec3) -> (u8, f32) + Sync,
+        new: impl Fn(Vec3) -> (u8, f32) + Sync,
+    ) -> Grid {
+        let mut g = Grid::sculpt(lo, hi, size, old);
+        g.tidy();
+        if super::model::real() == 0 {
+            return g;
+        }
+        let mut g = Grid::sculpt_fine(lo, hi, size, res, new).weighing(&g);
+        g.tidy();
+        g.shed();
+        g
+    }
+    /// Toglie dalla forma le briciole rimaste senza cubetti attorno, che si vedrebbero senza poterle colpire.
+    pub fn shed(&mut self) {
+        let Some((f, off)) = self.form.take() else { return };
+        let mut f = Arc::unwrap_or_clone(f);
+        let (mut dist, mut mats) = (f.dist.to_vec(), f.mats.to_vec());
+        for i in 0..mats.len() {
+            let p = cell_at(f.dims, i);
+            // la superficie passa fino a un punto più in là: anche lì ci dev'essere un cubetto vicino
+            let bare = |o: IVec3| {
+                let c = (p + o).div_euclid(IVec3::splat(f.res));
+                (0..27).all(|k| self.get(c + cell_at(IVec3::splat(3), k) - 1) == 0)
+            };
+            if mats[i] != 0 && [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().any(bare) {
+                (dist[i], mats[i]) = (short(-2.0), 0);
+            }
+        }
+        (f.dist, f.mats) = (dist.into(), mats.into());
+        // ciò che `tidy` ha tolto non c'è mai stato: se no lì si vedrebbe una ferita fresca
+        f.cells = self.cells.clone().into();
+        self.form = Some((Arc::new(f), off));
+    }
+    /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma
+    /// sporge da lui restano i cubetti propri, se no lì ci sarebbe un buco.
+    pub fn weighing(mut self, sim: &Grid) -> Grid {
+        assert_eq!(self.dims, sim.dims);
+        for i in 0..self.cells.len() {
+            if sim.cells[i] != 0 {
+                self.cells[i] = sim.cells[i];
+                self.dens[i] = sim.dens[i];
+            }
+        }
+        self.count = self.cells.iter().filter(|c| **c != 0).count();
+        if let Some((f, _)) = &mut self.form {
+            Arc::make_mut(f).cells = self.cells.clone();
+        }
+        self
     }
 
     /// Rifinisce la superficie di un pezzo fatto a cubetti, senza cambiare un solo cubetto: peso, urti e rotture restano
@@ -410,7 +510,7 @@ impl Grid {
                 m
             });
         }
-        self.form = Some((Arc::new(Form { dims, dist: dist.into(), mats: mats.into(), cells: self.cells.clone() }), IVec3::ZERO));
+        self.form = Some((Arc::new(Form { dims, res: RES, dist: dist.into(), mats: mats.into(), cells: self.cells.clone() }), IVec3::ZERO));
         self
     }
 
@@ -434,7 +534,7 @@ impl Grid {
         (g.size, g.origin, g.home) = (g.size * k, g.origin * k, g.home * k);
         // uno stampo suo: la superficie non è quella dell'originale
         g.form = g.form.map(|(f, at)| {
-            (Arc::new(Form { dims: f.dims, dist: f.dist.clone(), mats: f.mats.clone(), cells: f.cells.clone() }), at)
+            (Arc::new(Form { dims: f.dims, res: f.res, dist: f.dist.clone(), mats: f.mats.clone(), cells: f.cells.clone() }), at)
         });
         g
     }
@@ -503,10 +603,13 @@ impl Grid {
     pub fn matter(&self, i: usize) -> Matter {
         matter::of(self.cells[i])
     }
-    /// La materia più presente.
+    /// La materia più presente; un albero è di legno, anche se ha più foglie.
     pub fn main(&self) -> u8 {
         let mut n = [0usize; 256];
         self.solid().for_each(|i| n[self.cells[i] as usize] += 1);
+        if (1..=255u8).any(|m| n[m as usize] > 0 && matter::firm(m)) {
+            (1..=255u8).filter(|&m| !matter::firm(m)).for_each(|m| n[m as usize] = 0);
+        }
         (1..256).max_by_key(|&m| n[m]).unwrap() as u8
     }
     pub fn matter_of_main(&self) -> Matter {
@@ -688,6 +791,43 @@ impl Grid {
         out
     }
 
+    /// Un colpo su una placca passa a ciò che la regge: ogni cubetto che la tocca si logora secondo la sua tenacia, e
+    /// quando ha ceduto tutto la placca resta sciolta e viene via intera. Restituisce i cubetti che cedono.
+    pub fn unpeg(&mut self, at: Vec3, reach: f32, blow: f32) -> Vec<(Vec3, u8)> {
+        const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+        let far = |g: &Self, i: usize| g.center(g.cell_of(i)).distance(at);
+        let hit = self.around(at, reach).filter(|&i| self.cells[i] == mat::PLATE).min_by(|&a, &b| far(self, a).total_cmp(&far(self, b)));
+        let Some(hit) = hit.filter(|&i| far(self, i) < reach) else { return vec![] };
+        let (mut plate, mut pegs) = (HashSet::from([hit]), HashSet::new());
+        let mut todo = vec![hit];
+        while let Some(i) = todo.pop() {
+            let c = self.cell_of(i);
+            for j in SIDES.iter().filter_map(|d| self.idx(c + *d)) {
+                match self.cells[j] {
+                    0 => {}
+                    mat::PLATE => {
+                        if plate.insert(j) {
+                            todo.push(j);
+                        }
+                    }
+                    _ => _ = pegs.insert(j),
+                }
+            }
+        }
+        let mut out = vec![];
+        for i in pegs {
+            self.wear[i] += blow / matter::of(self.cells[i]).tough;
+            if self.wear[i] >= 1.0 {
+                out.push((self.center(self.cell_of(i)), self.cells[i]));
+                self.remove(i);
+            }
+        }
+        self.rev += 1;
+        // l'ordine non deve dipendere dalla tabella: chi gioca insieme deve vedere le stesse cose
+        out.sort_by(|a, b| a.0.to_array().partial_cmp(&b.0.to_array()).unwrap());
+        out
+    }
+
     /// Crepe attorno a un colpo: indeboliscono i blocchi vicini e restituiscono quelli che si staccano interi.
     /// I confini dei blocchi sono sempre gli stessi, quindi i colpi si sommano.
     pub fn cracks(&mut self, center: Vec3, reach: f32, power: f32, pierce: f32) -> Vec<Vec<usize>> {
@@ -765,6 +905,77 @@ impl Grid {
             map.entry(self.block(i, fine)).or_default().push(i);
         }
         map.into_values().collect()
+    }
+
+    /// Divide i cubetti indicati in blocchi grossi circa `side` metri, dalle facce storte; ognuno è tutto attaccato.
+    pub fn split_by(&self, cells: &[usize], side: f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 3], Vec<usize>> = Default::default();
+        for &i in cells {
+            let b = voronoi((self.center(self.cell_of(i)) + self.home) / side, 78);
+            map.entry(b.to_array()).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// Come `split_by`, ma in pezzi di misure diverse: un blocco grosso circa `side` può spaccarsi ancora a metà, e la metà
+    /// in quarti. `fine` dice con che probabilità, punto per punto: alta dove è arrivata la botta, bassa lontano.
+    pub fn shatter(&self, cells: &[usize], side: f32, fine: impl Fn(Vec3) -> f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for &i in cells {
+            let p = self.center(self.cell_of(i));
+            let (mut key, mut size) = ([0; 4], side);
+            for level in 0..3 {
+                let b = voronoi((p + self.home) / size, 78 + level * 5);
+                key = [level as i32, b.x, b.y, b.z];
+                let mid = (b.as_vec3() + 0.5) * size - self.home;
+                if level == 2 || hash3(b, 91 + level) > fine(mid) {
+                    break;
+                }
+                size *= 0.45;
+            }
+            map.entry(key).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// In pezzi della misura che `want` chiede punto per punto, mai più grandi di `top`: un blocco troppo grosso per dov'è si
+    /// divide ancora.
+    pub fn grade(&self, cells: &[usize], top: f32, want: impl Fn(Vec3) -> f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for &i in cells {
+            let p = self.center(self.cell_of(i));
+            let (mut key, mut size) = ([0; 4], top);
+            for level in 0..6 {
+                let b = voronoi((p + self.home) / size, 78 + level * 5);
+                key = [level as i32, b.x, b.y, b.z];
+                let mid = (b.as_vec3() + 0.5) * size - self.home;
+                // il muro vero non è uguale dappertutto: un blocco regge più di quello accanto
+                if size <= want(mid) * (0.7 + 0.9 * hash3(b, 91 + level)) {
+                    break;
+                }
+                size *= 0.62;
+            }
+            map.entry(key).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// I gruppi attaccati per una faccia fra i soli cubetti indicati.
+    pub fn extract_parts(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+        // un segno per casella: con un insieme, un muro intero costava dieci volte tanto
+        let mut inside = vec![false; self.cells.len()];
+        cells.iter().for_each(|&i| inside[i] = true);
+        let mut out = vec![];
+        for &s in cells {
+            if !std::mem::take(&mut inside[s]) {
+                continue;
+            }
+            let (mut comp, mut k) = (vec![s], 0);
+            while k < comp.len() {
+                let c = self.cell_of(comp[k]);
+                k += 1;
+                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| std::mem::take(&mut inside[*j]))));
+            }
+            out.push(comp);
+        }
+        out
     }
 
     // ------------------------------------------------------------- scorrere
@@ -935,6 +1146,16 @@ impl Grid {
             rev: self.rev,
             soot: self.soot,
         }
+    }
+
+    /// Come `components`, ma contando solo ciò che regge: le foglie non tengono insieme due rami.
+    pub fn limbs(&self) -> Vec<Vec<usize>> {
+        if self.solid().all(|i| matter::firm(self.cells[i])) {
+            return self.components();
+        }
+        let mut g = self.bones();
+        g.solid().filter(|&i| !matter::firm(g.cells[i])).collect::<Vec<_>>().into_iter().for_each(|i| _ = g.remove(i));
+        g.components()
     }
 
     /// Gruppi di cubetti attaccati per una faccia, dal più grande.
@@ -1139,6 +1360,75 @@ impl Grid {
             j.map(|j| g.fire.push((j, t))).is_none()
         });
         g
+    }
+
+    /// Come `boxes`, ma ogni parallelepipedo si stringe attorno a ciò che contiene, e se il pezzo è troppo sottile per
+    /// quella misura se ne usa una più fine. Un pezzo più largo di come si vede nasce dentro i vicini e schizza via.
+    /// Un pezzo tutto buchi ne vorrebbe centinaia: bastano le più grosse, prese un po' dappertutto.
+    pub fn tight(&self, fine: i32) -> Vec<(Vec3, Vec3)> {
+        let firm = |c: IVec3| matter::firm(self.get(c));
+        let all = self.solid().filter(|&i| matter::firm(self.cells[i])).count();
+        let mut s = ((self.dims.max_element() + fine - 1) / fine).max(1);
+        loop {
+            let d = (self.dims + s - 1) / s;
+            let id = |c: IVec3| (c.x + d.x * (c.y + d.y * c.z)) as usize;
+            let n = (d.x * d.y * d.z) as usize;
+            // di ogni casella: quanti cubetti ha e fin dove arrivano
+            let mut fill = vec![(0i32, IVec3::MAX, IVec3::MIN); n];
+            for i in self.solid() {
+                let c = self.cell_of(i);
+                if firm(c) {
+                    let f = &mut fill[id(c / s)];
+                    *f = (f.0 + 1, f.1.min(c), f.2.max(c + 1));
+                }
+            }
+            let mut out = vec![];
+            let mut held = 0;
+            for f in &fill {
+                let room = (f.2.saturating_sub(f.1)).max(IVec3::ZERO).element_product();
+                if f.0 > 0 && f.0 * 100 >= room * 40 && f.0 * 25 >= s * s {
+                    held += f.0 as usize;
+                    out.push((f.1, f.2));
+                }
+            }
+            if held * 10 >= all * 7 || s == 1 {
+                if out.is_empty() {
+                    out.extend(fill.iter().filter(|f| f.0 > 0).map(|f| (f.1, f.2)));
+                }
+                self.merge(&mut out);
+                if out.len() > BOXES {
+                    out.sort_by_key(|(a, b)| -(*b - *a).element_product());
+                    // prima la più grossa di ognuna delle ventisette zone del pezzo, poi le altre: così non resta un lato scoperto
+                    let mut seen = [false; 27];
+                    out.sort_by_cached_key(|(a, b)| {
+                        let z = ((*a + *b) * 3 / (self.dims * 2)).min(IVec3::splat(2));
+                        std::mem::replace(&mut seen[(z.x + 3 * (z.y + 3 * z.z)) as usize], true)
+                    });
+                    out.truncate(BOXES);
+                }
+                let place = |(a, b): (IVec3, IVec3)| {
+                    let (a, b) = (a.as_vec3() * self.size, b.as_vec3() * self.size);
+                    (self.origin + (a + b) * 0.5, (b - a) * 0.5)
+                };
+                return out.into_iter().map(place).collect();
+            }
+            s = (s / 2).max(1);
+        }
+    }
+    /// Unisce le scatole che combaciano faccia contro faccia.
+    fn merge(&self, all: &mut Vec<(IVec3, IVec3)>) {
+        for ax in [0, 1, 2] {
+            let (u, v) = ((ax + 1) % 3, (ax + 2) % 3);
+            all.sort_by_key(|(a, b)| (a[u], b[u], a[v], b[v], a[ax]));
+            let mut out: Vec<(IVec3, IVec3)> = Vec::with_capacity(all.len());
+            for (a, b) in all.drain(..) {
+                match out.last_mut() {
+                    Some(l) if l.1[ax] == a[ax] && [u, v].iter().all(|&k| l.0[k] == a[k] && l.1[k] == b[k]) => l.1[ax] = b[ax],
+                    _ => out.push((a, b)),
+                }
+            }
+            *all = out;
+        }
     }
 
     /// Pochi parallelepipedi che approssimano la forma, per la fisica: al massimo `fine` per lato.
