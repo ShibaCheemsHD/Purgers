@@ -35,6 +35,7 @@ pub mod organ;
 pub mod kite;
 pub mod kiting;
 pub mod macina;
+pub mod mantice;
 pub mod wheel;
 pub mod otre;
 pub mod lair;

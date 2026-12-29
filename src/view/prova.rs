@@ -397,6 +397,7 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--mantice") => (0..MANTICI.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--macina") => (0..MACINE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--razze" || x == "--bestie") => {
@@ -708,6 +709,24 @@ pub fn plugin(app: &mut App) {
                             v.sim.spawn_flayed(FOE + vec3(x, 0.0, 0.0), std::f32::consts::PI + 0.5, Mode::Dummy);
                         }
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (HERO, HERO);
+                        return;
+                    }
+                    if a_mantice() {
+                        use crate::sim::mantice::Stance;
+                        const BACK: f32 = std::f32::consts::PI;
+                        v.sim.show_mantice(FOE, BACK - 0.55, Stance { walk: 0.10, ..default() });
+                        if !std::env::args().any(|a| a == "--film") {
+                            v.sim.show_mantice(FOE + vec3(24.0, 0.0, 0.0), BACK + 0.35, Stance { walk: 0.0, plant: 1.0, gape: 1.0, full: 1.0 });
+                        }
+                        // nel filmato stanno davanti a lui, dalla parte opposta a chi guarda
+                        let film = std::env::args().any(|a| a == "--film");
+                        let ahead = Quat::from_rotation_y(BACK - 0.55) * Vec3::NEG_Z;
+                        let aside = Quat::from_rotation_y(1.571) * ahead;
+                        let (a, b) = if film { (ahead * 9.0 - aside * 7.0, ahead * 11.0 - aside * 1.0) } else { (vec3(-6.0, 0.0, 5.0), vec3(7.5, 0.0, 8.0)) };
+                        v.sim.spawn_flayed(FOE + a, BACK + 0.2, Mode::Dummy);
+                        v.sim.spawn_flayed(FOE + vec3(18.0, 0.0, 6.5), BACK, Mode::Dummy);
+                        let at = v.sim.soil.on(FOE + b);
+                        (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
                         return;
                     }
                     if a_macina() {
@@ -1352,6 +1371,20 @@ const MACINE: [(Vec3, Vec3, f32); 8] = [
     (vec3(9.0, 2.6, 9.0), vec3(14.5, 1.6, 0.5), 0.85),
     (vec3(20.0, 4.0, 85.0), vec3(8.0, 4.0, 0.0), 0.45),
 ];
+/// Con `--mantice`: in cammino di tre quarti, di fianco, di fronte; poi aperto che risucchia; da dietro; da lontano.
+const MANTICI: [(Vec3, Vec3, f32); 8] = [
+    (vec3(4.0, 3.0, 19.0), vec3(0.5, 4.4, 0.0), 0.75),
+    (vec3(16.0, 4.0, 7.5), vec3(0.0, 4.4, 0.5), 0.70),
+    (vec3(9.5, 3.5, 15.5), vec3(0.8, 5.0, 2.0), 0.50),
+    (vec3(22.0, 3.0, 19.0), vec3(24.0, 4.4, 0.0), 0.75),
+    (vec3(20.5, 4.6, 11.0), vec3(23.4, 4.9, 1.5), 0.65),
+    (vec3(35.0, 9.5, 11.0), vec3(24.0, 4.6, 0.0), 0.70),
+    (vec3(-11.0, 7.5, -13.0), vec3(0.0, 4.4, 0.0), 0.75),
+    (vec3(20.0, 4.0, 95.0), vec3(12.0, 4.0, 0.0), 0.45),
+];
+fn a_mantice() -> bool {
+    std::env::args().any(|a| a == "--mantice")
+}
 fn a_macina() -> bool {
     std::env::args().any(|a| a == "--macina")
 }
@@ -3778,6 +3811,35 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let one = std::env::args().any(|a| a == "--nido");
             let k = if one { nest() } else { (f.saturating_sub(31) / 10) as usize };
             let hurt = a_ferite();
+            // `--mantice --film`: cammina, si punta, si apre, si riempie, risoffia, si richiude
+            if a_mantice() && std::env::args().any(|a| a == "--film") {
+                use crate::sim::mantice::{REST, STRIDE, Stance};
+                const LAP: f32 = 2.5;
+                let t = (f as f32 - 40.0).max(0.0) / 30.0;
+                let ease = |a: f32, b: f32| {
+                    let u = ((t - a) / (b - a)).clamp(0.0, 1.0);
+                    u * u * (3.0 - 2.0 * u)
+                };
+                let yaw = std::f32::consts::PI - 0.55;
+                let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+                // rallenta nell'ultimo passo
+                let gone = if t < 6.0 { t } else { 6.0 + 0.5 * (1.0 - (1.0 - (t - 6.0).min(1.0)).powi(2)) };
+                let blast = ease(12.6, 12.9);
+                let shake = if (8.0..12.0).contains(&t) { 0.015 * (t * 41.0).sin() } else { 0.0 };
+                let how = Stance {
+                    walk: gone / LAP,
+                    plant: ease(6.6, 8.0) - ease(14.6, 15.6),
+                    gape: (ease(7.7, 8.4) - 0.85 * ease(11.7, 12.2) + 0.55 * ease(12.5, 12.7) - 0.70 * ease(13.6, 14.6)).max(0.0) + shake,
+                    full: (0.17 - 0.17 * (gone / LAP * std::f32::consts::TAU * 2.0).cos()) * (1.0 - ease(6.4, 7.0)) + ease(8.4, 11.4) - blast,
+                };
+                let at = FOE - ahead * 9.0 + ahead * (gone * STRIDE / REST / LAP) - ahead * 0.5 * (blast - ease(13.2, 14.4));
+                v.sim.move_mantice(0, at, yaw, how);
+                let turn = 1.10 - 0.42 * ease(5.5, 8.5);
+                let from = at + Quat::from_rotation_y(turn) * ahead * (19.0 - 2.0 * ease(6.0, 9.0)) + Vec3::Y * 3.2;
+                let from = from.with_y(from.y.max(v.sim.soil.on(from).y + 1.6));
+                l.fixed = Some((Transform::from_translation(from).looking_at(at + Vec3::Y * 4.6, Vec3::Y), 0.70));
+                return;
+            }
             if a_bestie() && (62..80).contains(&f) {
                 // le ferite arrivano dopo le prime tre vedute, un colpo per fotogramma, dal punto da cui si guarda
                 let (eye, _, _) = BEASTS[2];
@@ -3837,6 +3899,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &IRONS
             } else if a_reliquie() {
                 &RELICS
+            } else if a_mantice() {
+                &MANTICI
             } else if a_macina() {
                 &MACINE
             } else if a_aquilone() {
@@ -3931,7 +3995,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
 
             if !works.is_empty() {
-            } else if a_alberi() || a_bestie() || a_aquilone() || a_macina() || a_crollate() {
+            } else if a_alberi() || a_bestie() || a_aquilone() || a_mantice() || a_macina() || a_crollate() {
                 (from, to) = (from + FOE, to + FOE);
             } else if a_armi() || a_reliquie() {
                 (from, to) = (from + HERO, to + HERO);
