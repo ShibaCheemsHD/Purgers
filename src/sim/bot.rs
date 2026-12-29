@@ -35,6 +35,10 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
     let (beat, wonder) = (t % 60, h(15, 60) < 0.2);
     let ring = wonder && beat < 50;
     let cast = ring && beat == 28 + (h(17, 60) * 14.0) as u32;
+    // mal ridotto si ferma a bendarsi, e finché avvolge non fa altro
+    let me = &w.players[0];
+    let sore = me.hp < 45.0 && me.hurt.gauze > 0;
+    let still = me.hurt.mend.is_some();
     Input {
         mv: Vec2::new(d.x * c - d.z * s, -d.x * s - d.z * c),
         yaw,
@@ -42,15 +46,16 @@ pub fn play(w: &mut World, k: usize, t: u32, seed: i32) -> Input {
         jump: h(8, 1) < 0.02,
         sprint: h(7, 60) < 0.5,
         aim: !ring && !blade && h(13, 80) < 0.3,
-        fire: if ring { cast } else { h(11, 30) < 0.85 },
+        fire: !still && if ring { cast } else { h(11, 30) < 0.85 },
+        mend: sore && h(21, 1) < 0.05,
         right: !ring && h(16, 90) < 0.1,
-        heavy: blade && h(12, 60) < 0.4,
+        heavy: !still && blade && h(12, 60) < 0.4,
         reload: h(10, 1) < 0.004,
-        dash: h(9, 1) < 0.01,
+        dash: !still && h(9, 1) < 0.01,
         wings: false,
         hand: h(19, 1) < 0.02,
         call: h(20, 1) < 0.002,
-        halo: wonder && beat == 0,
+        halo: !still && wonder && beat == 0,
         digit: if beat == 5 { 1 + (h(18, 60) * 3.99) as u8 } else { 0 },
         turn: (beat == 12 && h(14, 60) < 0.3) as i8,
         arm,

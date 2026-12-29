@@ -346,6 +346,11 @@ fn brick(p: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(smoothstep(0.006, 0.040, e), col, row);
 }
 
+// Le proprie braccia (`OWN` in style.rs) stanno davanti a tutto: la loro profondità si schiaccia nel poco spazio accanto agli occhi.
+fn before(clip: vec4<f32>, tag: u32) -> vec4<f32> {
+    return select(clip, vec4<f32>(clip.xy, mix(clip.z, clip.w, 0.35), clip.w), (tag & 32u) != 0u && clip.w > 0.0);
+}
+
 @vertex
 fn vertex(packed: Vertex) -> VertexOutput {
     let v = decompress_vertex(packed, packed.instance_index);
@@ -405,7 +410,7 @@ fn vertex(packed: Vertex) -> VertexOutput {
     }
     out.world_position = world;
     out.world_normal = n;
-    out.position = position_world_to_clip(world.xyz);
+    out.position = before(position_world_to_clip(world.xyz), mesh_functions::get_tag(packed.instance_index));
     out.uv = v.uv;
     out.uv_b = v.uv_b;
     out.color = vec4<f32>(v.color.rgb, mix(v.color.a, 0.84, fold));
@@ -1883,6 +1888,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }
+    if ((mesh_functions::get_tag(in.instance_index) & 64u) != 0u) {
+        // il petto spaccato: crepe a zigzag che partono dallo sportello, col fuoco della caldaia dentro
+        let q = p - vec3<f32>(0.10, 0.30, 0.0);
+        let far = length(q.xy);
+        let turn = atan2(q.y, q.x) + (noise(p.xy * 14.0) - 0.5) * 1.1 + (noise(p.xy * 41.0) - 0.5) * 0.35;
+        let ray = abs(fract(turn * 1.1141) - 0.5) * far * 0.9;
+        let ring = abs(far - 0.13 - (noise(p.xy * 11.0 + 5.0) - 0.5) * 0.09) * 1.3;
+        let line = min(0.45 * far - ray, ring + 0.006);
+        let wide = 0.013 * (1.0 - smoothstep(0.10, 0.34, far));
+        let on = select(0.0, 1.0, p.z < 0.05 && p.y < 0.58);
+        let beat = 0.80 + 0.20 * sin(globals.time * 7.0 + p.y * 9.0);
+        c = mix(c, vec3<f32>(0.012, 0.007, 0.006), on * (1.0 - smoothstep(wide * 1.5, wide * 2.1 + 0.001, line)));
+        glow += vec3<f32>(2.6, 0.62, 0.05) * beat * on * (1.0 - smoothstep(wide * 0.6, wide + 0.001, line));
+    }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {
         // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta

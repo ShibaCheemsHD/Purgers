@@ -57,7 +57,7 @@ impl House {
     pub fn say(&self) -> (&'static str, &'static str) {
         match self.help {
             Help::Shop if self.rest > 0.0 => ("The shop is empty", "They are bringing more up from the back"),
-            Help::Shop => ("Stock up", "Fills every reserve. The shop restocks as long as it stands"),
+            Help::Shop => ("Stock up", "Fills ammo and gauze. The shop restocks as long as it stands"),
             Help::Cellar => ("Down the cellar", "You come up on the far side of town, and they lose you"),
             Help::Bell if self.rest > 0.0 => ("The bell is still ringing out", "Give it a moment"),
             Help::Bell => ("Ring the bell", "Every demon around runs to it. Do not be here when they come"),
@@ -168,10 +168,12 @@ impl World {
             Help::Shop => {
                 let kit = &mut self.players[who].kit;
                 let most = kit.most();
-                if kit.spare_tank >= most.0 && kit.spare_drum >= most.1 {
+                if kit.spare_tank >= most.0 && kit.spare_drum >= most.1 && self.players[who].hurt.full() {
                     return;
                 }
+                let kit = &mut self.players[who].kit;
                 (kit.spare_tank, kit.spare_drum) = (kit.spare_tank.max(most.0), kit.spare_drum.max(most.1));
+                self.players[who].hurt.gauze = super::hurt::GAUZE;
                 s.town[k].rest = RESTOCK;
                 out.ev.push(Ev::Label("Reserves full. The shop restocks in a minute".into()));
                 out.ev.push(Ev::Supplied(at));

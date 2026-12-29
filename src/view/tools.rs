@@ -379,6 +379,45 @@ fn hill(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
     span(x, a, b) * (1.0 - span(x, c, d))
 }
 
+/// In prima persona chi ricarica gira l'arma davanti agli occhi: le pose dei suoi tempi (dove; giro, alzata, inclinazione) e
+/// quanto conta ognuna adesso. Gli istanti sono quelli di `moves`.
+pub fn nurse(arm: Arm, k: &Kit) -> Vec<([Vec3; 2], f32)> {
+    if k.reload <= 0.0 {
+        return vec![];
+    }
+    match arm {
+        Arm::Punch => {
+            let u = 1.0 - (k.reload / RELOAD).clamp(0.0, 1.0);
+            vec![
+                // canna al cielo, tamburo fuori: i bossoli cadono davanti
+                ([vec3(0.13, -0.20, -0.60), vec3(0.42, 0.95, 0.42)], hill(u, 0.02, 0.15, 0.31, 0.43)),
+                // uno scossone per farli uscire tutti
+                ([vec3(0.13, -0.13, -0.58), vec3(0.42, 1.18, 0.42)], hill(u, 0.17, 0.21, 0.22, 0.27)),
+                // di piatto, col tamburo verso chi guarda
+                ([vec3(0.13, -0.20, -0.66), vec3(0.62, 0.10, 0.34)], hill(u, 0.30, 0.44, 0.73, 0.80)),
+                // la spinta del caricatore la abbassa
+                ([vec3(0.12, -0.25, -0.70), vec3(0.62, -0.06, 0.40)], hill(u, 0.47, 0.54, 0.58, 0.66)),
+                // il colpo di polso che lo chiude
+                ([vec3(0.20, -0.16, -0.64), vec3(0.15, 0.42, -0.80)], hill(u, 0.75, 0.81, 0.84, 0.95)),
+            ]
+        }
+        Arm::Boiler => {
+            let u = 1.0 - (k.reload / REFILL).clamp(0.0, 1.0);
+            let yank = |a: f32| hill(u, a, a + 0.05, a + 0.09, a + 0.11);
+            let pump = hill(u, 0.66, 0.72, 0.74, 0.80) + hill(u, 0.80, 0.86, 0.88, 0.95);
+            vec![
+                ([vec3(0.13, -0.24, -0.76), vec3(0.42, 0.14, -0.10)], hill(u, 0.02, 0.16, 0.56, 0.68)),
+                // tre strappi al volantino: ognuno la torce e la tira giù
+                ([vec3(0.09, -0.31, -0.70), vec3(0.50, 0.02, 0.34)], 0.75 * (yank(0.22) + yank(0.33) + yank(0.44))),
+                // due pompate, col peso addosso
+                ([vec3(0.22, -0.26, -0.74), vec3(0.16, 0.34, 0.12)], hill(u, 0.60, 0.68, 0.90, 1.0)),
+                ([vec3(0.24, -0.38, -0.64), vec3(0.12, -0.05, 0.05)], 0.80 * pump),
+            ]
+        }
+        _ => vec![],
+    }
+}
+
 pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     let mut parts = [Transform::IDENTITY; PARTS];
     let grip = grips(arm)[1];
@@ -693,6 +732,12 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
         * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
         * Quat::from_rotation_z(0.17)
         * Quat::from_rotation_y(-s.side * ARC * (1.0 - 2.0 * u));
+    // in prima persona segue la lama che si vede: parte dalle mani e resta dentro il quadro
+    let mine = look.edge.is_some();
+    if mine {
+        t.translation = look.cam.transform_point(vec3(0.0, -0.36, 0.0));
+        t.rotation = look.cam.rotation * Quat::from_rotation_z(0.10 * s.side) * Quat::from_rotation_y(-s.side * 0.86 * (1.0 - 2.0 * u));
+    }
     t.scale.x = s.side;
     const N: usize = 16;
     // quanto è lunga la coda, e un punto lungo il giro
@@ -701,7 +746,7 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
     let color = vec4(2.6, 2.2, 1.6, left);
     for k in 0..N {
         let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
-        let (inner, outer) = (1.35, 2.58);
+        let (inner, outer) = if mine { (0.95, 1.95) } else { (1.35, 2.58) };
         let (p, q) = ((on(a, outer) + on(b, outer)) * 0.5, (on(a, inner) + on(b, inner)) * 0.5);
         cloud.cards.push(Card {
             kind: Kind::Slash,
@@ -724,6 +769,16 @@ pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMu
     let turn = Quat::from_rotation_y(look.yaw);
     let me = p.prev.lerp(p.pos, view.alpha);
     let life = time.delta_secs().clamp(0.008, 0.05) * 1.3;
+    // le mani accese di chi chiama un miracolo: un alone dietro le dita, e qualche brace che se ne va
+    for (at, k) in look.palms {
+        if k > 0.04 {
+            let gold = vec4(3.2, 2.0, 0.7, 1.0) * k;
+            cloud.glow(at, 0.20 + 0.12 * k, life, gold);
+            if cloud.r() < k * 0.55 {
+                cloud.motes(at, gold * 1.6);
+            }
+        }
+    }
     if let Some(k) = &p.kit.push {
         let g = k.grown();
         let fade = 1.0 - span(k.t, plow::LONG - 0.10, plow::LONG);
@@ -755,6 +810,12 @@ pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMu
         let at = |a: f32| me + Vec3::Y * 1.25 + turn * vec3(0.0, a.sin(), -a.cos()) * 2.35;
         let (from, to) = (1.75, 1.75 - 2.25 * u);
         const N: usize = 12;
+        if let Some([a, b]) = look.edge {
+            // da questi occhi l'arco si vedrebbe di taglio: brilla il filo
+            let hot = span(s.t, 0.12, 0.30) * left;
+            cloud.trace(Kind::Beam, a, b, 0.10 + 0.14 * u, life, vec4(3.0, 2.2, 0.9, 1.0) * hot);
+            return;
+        }
         for k in 0..N {
             let (a, b) = (from + (to - from) * k as f32 / N as f32, from + (to - from) * (k + 1) as f32 / N as f32);
             let much = (k + 1) as f32 / N as f32;

@@ -276,7 +276,7 @@ impl World {
         let p = &mut self.players[i];
         let most = p.kit.most();
         let full = p.kit.spare_tank >= most.0 && p.kit.spare_drum >= most.1;
-        if full && (!station || p.hp >= 100.0) {
+        if full && (!station || p.hp >= 100.0 && p.hurt.full()) {
             out.ev.push(Ev::Label("Ammo already full: the crate stays here".into()));
             return;
         }
@@ -284,10 +284,11 @@ impl World {
         let (a, b) = p.kit.stock(tank, drum);
         if station {
             p.hp = 100.0;
+            p.hurt = Default::default();
         }
         self.boxes[k].open = true;
         out.ev.push(Ev::Label(match station {
-            true => "Station: ammo full, wounds closed".into(),
+            true => "Station: ammo and gauze full, wounds closed".into(),
             false => format!("Crate: {a} rounds for the Boiler, {b} for the Punch"),
         }));
         out.ev.push(Ev::Supplied(at));

@@ -18,9 +18,10 @@ pub enum Do {
     Halo,
     Use,
     Supply,
+    Mend,
     Map,
 }
-pub const DOS: usize = 12;
+pub const DOS: usize = 13;
 /// Nome nel file, a schermo, e tasto di partenza.
 pub const KEYS: [(Do, &str, &str, KeyCode); DOS] = [
     (Do::Ahead, "avanti", "Forward", KeyCode::KeyW),
@@ -34,6 +35,7 @@ pub const KEYS: [(Do, &str, &str, KeyCode); DOS] = [
     (Do::Halo, "aureola", "Halo: cast a miracle", KeyCode::KeyQ),
     (Do::Use, "usa", "Use, open, call the lift", KeyCode::KeyE),
     (Do::Supply, "rifornimento", "Call the supply station", KeyCode::KeyT),
+    (Do::Mend, "garza", "Wrap a gauze: heals everything", KeyCode::KeyG),
     (Do::Map, "mappa", "Map and miracles", KeyCode::Tab),
 ];
 /// I tasti che si possono scegliere, e come si chiamano a schermo. Gli altri servono al gioco o ai menu.
@@ -133,12 +135,13 @@ const fn entry(
 ) -> Entry {
     Entry { key, name, what, group, min: range.0, max: range.1, step: range.2, usual }
 }
-pub const LIST: [Entry; 17] = [
+pub const LIST: [Entry; 18] = [
     entry("mouse", "Sensitivity", "How much the view turns with the mouse", "MOUSE", (1, 20, 1), 10),
-    entry("mira", "Aim sensitivity", "The same, while aiming in first person", "MOUSE", (1, 20, 1), 10),
+    entry("mira", "Aim sensitivity", "The same, while aiming down the sights", "MOUSE", (1, 20, 1), 10),
     entry("inverti", "Invert up and down", "Pushing the mouse forward looks down", "MOUSE", (0, 1, 1), 0),
     entry("scossoni", "Camera shake", "How much hits and explosions shake the view", "VIEW", (0, 10, 1), 10),
-    entry("visuale", "Field of view", "How much of the world you see at the sides", "VIEW", (75, 110, 5), 90),
+    entry("visuale", "Field of view", "How much of the world you see at the sides", "VIEW", (70, 120, 5), 95),
+    entry("occhi", "First person", "Off: the camera follows from behind, as it did before", "VIEW", (0, 1, 1), 1),
     entry("volume", "Volume", "Every sound in the game", "SOUND", (0, 10, 1), 8),
     entry("schermo", "Fullscreen", "The game fills the whole screen", "DISPLAY", (0, 1, 1), 0),
     entry(
@@ -259,6 +262,9 @@ impl Opts {
     pub fn tried() -> Opts {
         let mut o = Opts::default();
         let a: Vec<String> = std::env::args().collect();
+        if a.iter().any(|x| x == "--terza") {
+            o.put("occhi", 0);
+        }
         for key in ["dettaglio", "punti"] {
             if let Some(n) = a.iter().position(|x| x.strip_prefix("--") == Some(key)).and_then(|i| a.get(i + 1)?.parse::<i32>().ok()) {
                 o.put(key, n.clamp(0, 2));
@@ -329,6 +335,10 @@ impl Opts {
     /// Campo visivo verticale in radianti: quello mostrato è orizzontale, su uno schermo 16:9.
     pub fn fov(&self) -> f32 {
         2.0 * (((self.get("visuale") as f32).to_radians() * 0.5).tan() * 9.0 / 16.0).atan()
+    }
+    /// Si gioca dai propri occhi.
+    pub fn first(&self) -> bool {
+        self.on("occhi")
     }
     pub fn volume(&self) -> f32 {
         // l'orecchio sente a gradini, non in proporzione

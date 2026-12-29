@@ -43,6 +43,8 @@ mod nest;
 mod omen;
 mod opts;
 mod otre;
+mod mitt;
+mod own;
 mod pace;
 mod plow;
 mod plunge;
@@ -221,6 +223,21 @@ pub struct Look {
     pub pitch: f32,
     /// 0 = terza persona, 1 = prima persona.
     pub aim_t: f32,
+    /// Quanto si guarda dai propri occhi senza mirare: la vista di sempre. In volo, sul Carro e a terra si esce.
+    pub own: f32,
+    /// In questo fotogramma si guarda da lì, e del corpo si vedono solo le gambe.
+    pub first: bool,
+    /// Come lo sguardo segue i passi e i colpi (`own.rs`), e il campo visivo di adesso, in verticale.
+    pub sway: Vec3,
+    pub tilt: Vec3,
+    pub lens: f32,
+    /// Nel mondo: i due palmi, destro e sinistro, con quanto sono accesi; i capi del filo del Raschiatoio.
+    pub palms: [(Vec3, f32); 2],
+    pub edge: Option<[Vec3; 2]>,
+    /// A che punto è la garza che ci si sta avvolgendo, 0..1.
+    pub mend: Option<f32>,
+    /// Il tasto delle garze, premuto da poco.
+    pub bind: bool,
     pub arm: Arm,
     pub help: bool,
     /// La mappa è aperta, e lo è stata almeno una volta.
@@ -274,6 +291,10 @@ pub struct Look {
     pub rig: rig::Rig,
 }
 impl Look {
+    /// Quanto si guarda dai propri occhi, mirando o no.
+    pub fn near(&self) -> f32 {
+        self.own.max(self.aim_t)
+    }
     /// Da dove si guarda davvero: anche quando l'inquadratura la decide una prova automatica.
     pub fn view(&self) -> Transform {
         self.fixed.map_or(self.cam, |f| f.0)
@@ -364,6 +385,15 @@ impl Plugin for ViewPlugin {
             yaw: 0.0,
             pitch: 0.0,
             aim_t: 0.0,
+            own: 0.0,
+            first: false,
+            sway: Vec3::ZERO,
+            tilt: Vec3::ZERO,
+            lens: 1.0,
+            palms: default(),
+            edge: None,
+            mend: None,
+            bind: false,
             arm: Arm::Boiler,
             help: true,
             map: false,
@@ -438,7 +468,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 skin::follow,
                 (hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
+                (angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
@@ -538,6 +568,7 @@ fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    time: Res<Time>,
     wheel: Res<AccumulatedMouseScroll>,
     flow: Res<Flow>,
     opts: Res<Opts>,
@@ -553,6 +584,9 @@ fn controls(
     let sens = 0.0021 * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
     look.yaw -= motion.delta.x * sens.x;
     look.pitch = (look.pitch - motion.delta.y * sens.y).clamp(-1.45, 1.45);
+    // le braccia rotte spostano la mira davvero: il mirino dice sempre dove va il colpo
+    let sway = view.sim.players[0].hurt.waver(view.sim.time, look.aim_t > 0.5) * time.delta_secs().min(0.05);
+    (look.yaw, look.pitch) = (look.yaw + sway.x, (look.pitch + sway.y).clamp(-1.45, 1.45));
     if keys.just_pressed(opts.key(Do::Map)) && flow.stage == Stage::Shift {
         look.map = !look.map;
         look.toured = true;
@@ -591,6 +625,7 @@ fn controls(
     look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
     look.right |= mouse.just_pressed(MouseButton::Right) && armed;
     look.hand |= keys.just_pressed(opts.key(Do::Use));
+    look.bind |= keys.just_pressed(opts.key(Do::Mend));
     look.call |= keys.just_pressed(opts.key(Do::Supply));
     look.dash |= keys.just_pressed(opts.key(Do::Wing));
     look.reload |= keys.just_pressed(opts.key(Do::Reload));
@@ -681,6 +716,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
         halo: look.halo || look.cmd.halo,
         hand: look.hand && flow.stage == Stage::Shift || look.cmd.hand,
         call: look.call || look.cmd.call,
+        mend: look.bind || look.cmd.mend,
         arm: look.arm,
         digit: look.digit.max(look.cmd.digit),
         turn: look.turn + look.cmd.turn,
@@ -690,6 +726,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
     (look.right, look.halo, look.call, look.turn) = (false, false, false, 0);
+    (look.bind, look.cmd.mend) = (false, false);
     // anche quelli di una prova: a trenta fotogrammi il secondo passo richiuderebbe il lancio appena aperto
     (look.cmd.halo, look.cmd.digit, look.cmd.turn) = (false, 0, 0);
     // nel deposito la mano la usa il giro del gioco
@@ -736,6 +773,12 @@ fn camera(
     let want = (look.cmd.aim && view.sim.players[0].limp.is_none()) as i32 as f32;
     let speed = dt / 0.22;
     look.aim_t = (look.aim_t + (want - look.aim_t).clamp(-speed, speed)).clamp(0.0, 1.0);
+    // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
+    let p = &view.sim.players[0];
+    let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
+    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !matches!(flow.stage, Stage::Menu);
+    let speed = dt / 0.30;
+    look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
     look.fov_kick *= (-12.0 * dt).exp();
     look.trauma = (look.trauma - 1.7 * dt).max(0.0);
@@ -751,7 +794,8 @@ fn camera(
         look.pitch += (LEVEL - look.pitch).max(0.0) * (1.0 - (-9.0 * dt).exp());
         look.fov_kick = look.fov_kick.max(0.30);
     }
-    let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, t, opts.shake(), dt);
+    let own = look.own * look.own * (3.0 - 2.0 * look.own);
+    let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, own.max(t), opts.shake(), dt);
     // in volo la telecamera è un'altra: da una all'altra si passa scivolando
     look.soar.run(&view.sim, p, yaw, dt);
     let soar = look.soar.shift;
@@ -795,6 +839,11 @@ fn camera(
     let (roll, buffet) = look.soar.unrest(opts.shake());
     let roll = Quat::from_rotation_z(look.rig.roll * (1.0 - soar) + roll) * buffet;
     *cam.0 = look.cam.with_rotation(rot * roll * shake);
+    // i passi, i fendenti e i gesti si sentono nello sguardo; il raggio di mira non lo sa
+    let (sway, tilt) = (look.sway * opts.shake().min(1.0), look.tilt * opts.shake().min(1.0));
+    let turn = cam.0.rotation;
+    cam.0.translation += turn * sway;
+    cam.0.rotation = turn * Quat::from_euler(EulerRot::YXZ, tilt.x, tilt.y, tilt.z);
     // chi guarda incassa col corpo, ma il raggio di mira resta fermo
     cam.0.translation.y -= look.sink * 0.45 * opts.shake();
     if let Projection::Perspective(q) = cam.1.as_mut() {
@@ -804,6 +853,7 @@ fn camera(
             *cam.0 = t;
             q.fov = fov;
         }
+        look.lens = q.fov;
     }
 }
 

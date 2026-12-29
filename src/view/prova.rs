@@ -355,7 +355,8 @@ fn moments(k: u32) -> Vec<u32> {
     use crate::sim::deck::Wonder::*;
     let a: Vec<String> = std::env::args().collect();
     if let Some(l) = a.iter().position(|x| x == "--istanti").and_then(|i| a.get(i + 1)) {
-        return l.split(',').filter_map(|n| n.parse().ok()).collect();
+        // anche prima del clic: `--istanti -12,4`
+        return l.split(',').filter_map(|n| n.parse::<i32>().ok()).map(|n| n as u32).collect();
     }
     match CARDS[shown()[k as usize]].wonder {
         Rubble => vec![4, 20, 40, 60, 84, 92, 100, 112, 130],
@@ -598,7 +599,7 @@ pub fn from_args() -> Option<Script> {
         "organolato" => vec![50, 70, 90, 104, 116, 130, 145, 160],
         "stella" | "stellalato" => vec![60, 200, 270, 310, 325, 334, 338, 341, 346, 355, 370, 400, 450, 520],
         "mano" | "manolato" => vec![110, 160, 171, 176, 186, 205, 225, 250, 290],
-        "mostra" => (0..shown().len() as u32).flat_map(|k| moments(k).into_iter().map(move |m| k * show() + CLICK + m)).collect(),
+        "mostra" => (0..shown().len() as u32).flat_map(|k| moments(k).into_iter().map(move |m| (k * show() + CLICK).wrapping_add(m))).collect(),
         "miracoli" => vec![14, 22, 32, 44, 54, 57, 60, 64, 70, 80, 95, 120, 160],
         "pezzi" => vec![40],
         // tutti i fogli, uno ogni 20 fotogrammi (vedi `SHEETS`)
@@ -3185,6 +3186,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         "mostra" => {
             let (all, g) = (shown(), (f - 1) % show());
             let k = all[(((f - 1) / show()) as usize).min(all.len() - 1)];
+            arm = Arm::Boiler;
             use crate::sim::deck::Wonder;
             let w = CARDS[k].wonder;
             if g == 0 {
@@ -3768,6 +3770,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         }
         "angelo" => {
             let c = v.sim.players[0].pos + Vec3::Y * 1.20;
+            if a_ferite() {
+                v.sim.players[0].hurt.part[2] = 1.0;
+            }
             let o = match f {
                 ..=60 => vec3(0.7, 0.4, 2.0),
                 61..=66 => vec3(-1.1, 0.2, -1.8),
@@ -3931,6 +3936,65 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     };
                     fire = (240..300).contains(&f) && (clip == 20 || f % 30 < 3);
                     reload = f == 330;
+                }
+                // 22 = la garza; 23 = nemici da ogni parte, visti coi suoi occhi; 24 = lo sguardo che scende sui piedi
+                if clip >= 22 {
+                    (arm, mv, sprint, fire, reload) = (Arm::Boiler, Vec2::ZERO, false, false, false);
+                    l.mend = (clip == 22 && (50..170).contains(&f)).then(|| (f - 50) as f32 / 120.0);
+                    if clip == 23 {
+                        if f == 1 {
+                            let (sim, a) = (&mut v.sim, c.with_y(0.0));
+                            for (x, z) in [(-0.6, 7.0), (7.5, 2.0), (-1.0, -9.0)] {
+                                sim.spawn_flayed(a + vec3(x, 0.0, z), 0.0, Mode::Fight);
+                            }
+                            for k in 0..5 {
+                                _ = sim.spawn_flea(a + vec3(-7.0, 0.0, k as f32 - 1.0), 0.0, Mode::Fight);
+                            }
+                            sim.rouse();
+                        }
+                        v.sim.players[0].hp = 100.0;
+                    }
+                    if clip == 25 {
+                        // un colpo che butta a terra, poi in piedi; poi corsa, salto e colpo d'ala
+                        if f == 45 {
+                            let push = vec3(0.6, 3.5, 7.0);
+                            let p = &mut v.sim.players[0];
+                            (p.vel, p.hp, p.since_hurt) = (p.vel + push, 70.0, 0.0);
+                            v.sim.floor_him(0, push);
+                        }
+                        mv = if f > 225 { Vec2::Y } else { Vec2::ZERO };
+                        sprint = f > 225;
+                        (jump, dash) = (f == 270, f == 285);
+                    }
+                    if clip == 26 {
+                        // le ferite da vicino: Punzone, poi lama, su chi sta a due passi
+                        if f == 1 {
+                            let (sim, a) = (&mut v.sim, c.with_y(0.0));
+                            sim.spawn_flayed(a + vec3(-0.5, 0.0, -2.9), std::f32::consts::PI, Mode::Dummy);
+                            sim.spawn_hoarder(a + vec3(3.4, 0.0, -4.6), std::f32::consts::PI, Mode::Dummy);
+                        }
+                        arm = if f < 190 { Arm::Punch } else { Arm::Scraper };
+                        fire = matches!(f, 45 | 95 | 140) || (230..300).contains(&f);
+                        target = c + if f > 120 && f < 200 { vec3(3.4, 0.2, -4.6) } else { vec3(-0.5, -0.45, -2.9) };
+                    }
+                    if clip == 27 {
+                        // le ferite: si rompono una alla volta, poi una garza
+                        arm = Arm::Punch;
+                        let p = &mut v.sim.players[0];
+                        for (k, at) in [(0, 60), (2, 100), (1, 140), (3, 180)] {
+                            if f == at {
+                                p.hurt.part[k] = 1.0;
+                                (p.hp, p.since_hurt) = (p.hp - 18.0, 0.0);
+                            }
+                        }
+                        p.since_hurt = p.since_hurt.min(2.5);
+                        l.bind = f == 215;
+                    }
+                    if clip == 24 {
+                        mv = if f > 120 { Vec2::Y } else { Vec2::ZERO };
+                        let k = super::motion::span(f as f32, 40.0, 90.0) * (1.0 - super::motion::span(f as f32, 240.0, 280.0));
+                        target = c + vec3(0.0, 0.45 - 20.0 * (k * 1.1).tan(), -20.0);
+                    }
                 }
                 if clip == 12 {
                     fire = (50..=66).contains(&f) || (100..=150).contains(&f);

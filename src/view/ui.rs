@@ -134,9 +134,9 @@ impl Panel {
         (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);
         p
     }
-    /// La vita: un'ala chiusa di dieci penne, che cadono dalla punta.
+    /// Il corpo di chi gioca, parte per parte, e le garze.
     pub fn quills() -> Panel {
-        Panel::of(Form::Quills, BONE, 1.0, LAMP).level(1.0)
+        Panel::of(Form::Quills, BONE, 1.0, LAMP)
     }
     /// La Grazia: una fila dritta di `n` tubi al neon.
     pub fn tubes(n: usize) -> Panel {

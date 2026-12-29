@@ -88,6 +88,8 @@ pub enum Tag {
     // mirino
     Cross(usize),
     Hit(usize),
+    /// Chi arriva da fuori del quadro: due tacche a punta per ogni direzione.
+    Rear(usize),
     Low,
     LowBox,
     Streak,
@@ -355,7 +357,7 @@ pub fn setup(
     });
 }
 
-/// In basso a sinistra, il corpo: la vita è un'ala chiusa di dieci penne che cadono dalla punta; sotto il fiato, le ali e
+/// In basso a sinistra, il corpo: la sagoma dell'angelo dice quali parti sono ferite, i rotoli quante garze restano; sotto il fiato, le ali e
 /// i ricambi.
 fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let at = free(|n| (n.left, n.bottom, n.width, n.justify_content) = (px(16), px(28), px(92), JustifyContent::End));
@@ -377,9 +379,8 @@ fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
             }
         });
     });
-    // sopra il fiato c'è lo spazio in cui le penne cadono
     let skin = b.skin(Panel::quills());
-    let wing = free(|n| (n.left, n.bottom, n.width, n.height) = (px(116), px(0), px(340), px(88)));
+    let wing = free(|n| (n.left, n.bottom, n.width, n.height) = (px(112), px(34), px(340), px(96)));
     b.put(p, Tag::Quills, (skin, wing));
 }
 
@@ -468,6 +469,9 @@ fn aim(b: &mut Build, p: &mut ChildSpawnerCommands) {
     }
     for k in 0..4 {
         b.put(p, Tag::Hit(k), (mid(), BackgroundColor(Color::NONE), UiTransform::IDENTITY));
+    }
+    for k in 0..2 * REARS {
+        b.put(p, Tag::Rear(k), (mid(), BackgroundColor(Color::NONE), edge(), UiTransform::IDENTITY, Visibility::Hidden));
     }
     let skin = b.skin(Panel::sight());
     let ring = Node { margin: UiRect::new(px(-66), px(0), px(-66), px(0)), ..mid() };
@@ -767,6 +771,8 @@ pub struct Brief {
     /// Com'erano l'arma in mano e il mandato, per accorgersi che cambiano.
     held: Option<Arm>,
     told: String,
+    /// Chi arriva da destra, da dietro, da sinistra: quanto si vede, da che angolo, quanto è acceso.
+    rear: [Vec3; REARS],
 }
 
 /// Un pezzo dell'HUD che entra quando serve, resta un poco e poi esce dal bordo.
@@ -872,6 +878,7 @@ pub fn update(
         streak(&mut c, sim, p, &b);
         rounds(&mut c, sim, p, &mut b, dt);
         cross(&mut c, p, &look, &b, &opts);
+        behind(&mut c, sim, p, &look, &mut b, dt);
     }
     goals(&mut c, sim, &flow, p, &mut b, dt);
     let size = cam.0.logical_viewport_size().unwrap_or(SCREEN) / ui.0;
@@ -940,7 +947,10 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     let was = b.life.max(p.hp) / 100.0;
     let low = if p.bark > 0.0 { 0.0 } else { ((0.38 - hp) / 0.06).clamp(0.0, 1.0) };
     c.skin(Tag::Quills, |s| {
-        (s.dial.y, s.dial.z, s.more.x, s.more.y) = (hp, was, p.since_hurt.min(9.0), low);
+        let [legs, arms, torso, head] = p.hurt.part;
+        s.more = vec4(legs, arms, torso, head);
+        s.dial.y = (1.0 - p.since_hurt / 0.3).clamp(0.0, 1.0);
+        (s.dial.z, s.dial.w) = (p.hurt.gauze as f32, p.hurt.mend.map_or(0.0, |t| t / crate::sim::hurt::MEND));
         s.base = if p.bark > 0.0 { MOSS } else { BONE }.to_linear().to_vec4();
     });
     // al colpo il numero sobbalza
@@ -1203,6 +1213,91 @@ fn cross(c: &mut Canvas, p: &Player, look: &Look, b: &Brief, opts: &Opts) {
         });
         c.back(Tag::Hit(k), tone);
         c.pose(Tag::Hit(k), UiTransform::from_rotation(Rot2::radians(a)));
+    }
+}
+
+/// Quante direzioni si segnalano insieme: destra, dietro, sinistra. Di più sarebbe un cerchio rosso che non dice niente.
+const REARS: usize = 3;
+/// Chi sta per colpire da dove non si vede. In terza persona bastava la telecamera; da questi occhi serve un segno.
+/// Conta solo chi ha già visto chi gioca ed è vicino: uno per direzione, il più pericoloso.
+fn stalkers(sim: &Sim, me: Vec3) -> Vec<(Vec3, f32, bool)> {
+    use crate::sim::{Mode, flayed, flea, hoarder, mind::Mood, otre, wheel};
+    let mut all: Vec<(Vec3, f32, bool)> = vec![];
+    let mut add = |at: Vec3, far: f32, hot: bool| {
+        let d = at.distance(me);
+        if d < far {
+            all.push((at, 1.0 - d / far, hot));
+        }
+    };
+    for e in sim.pack.iter().filter(|e| e.mode == Mode::Fight && e.pool > 0.0 && e.mind.mood == Mood::Hunt) {
+        use flayed::Act::*;
+        let spits = matches!(e.act, Spit(_));
+        add(e.pos, if spits { 30.0 } else { 9.0 }, spits || matches!(e.act, Raise(_) | Stab { .. } | Coil | Leap { .. }));
+    }
+    for e in sim.fleas.iter().filter(|e| e.mode == Mode::Fight && e.mind.mood == Mood::Hunt) {
+        use flea::Act::*;
+        add(e.pos, 7.0, matches!(e.act, Crouch { bite: true, .. } | Hop { bite: true }));
+    }
+    for e in sim.hoard.iter().filter(|e| e.mode == Mode::Fight && e.pool > 0.0) {
+        use hoarder::Act::*;
+        let hurls = matches!(e.act, Hurl(_));
+        add(e.pos, if hurls { 40.0 } else { 15.0 }, hurls || matches!(e.act, Slam { .. }));
+    }
+    for e in sim.otri.iter().filter(|e| e.mode == Mode::Fight && e.pool > 0.0) {
+        add(e.pos, 14.0, matches!(e.act, otre::Act::Dive(_) | otre::Act::Swell));
+    }
+    for e in sim.wheels.iter().filter(|e| e.mode == Mode::Fight && e.pool > 0.0) {
+        add(e.pos, 26.0, matches!(e.act, wheel::Act::Roll));
+    }
+    all
+}
+fn behind(c: &mut Canvas, sim: &Sim, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
+    // il bordo del quadro, meno un poco: chi si vede di striscio non ha bisogno di segni
+    let edge = ((look.lens * 0.5).tan() * 16.0 / 9.0).atan() - 0.06;
+    let on = look.first && p.halo.open.is_none();
+    let mut worst = [(0.0f32, 0.0f32, false); REARS];
+    for (at, near, hot) in if on { stalkers(sim, p.pos) } else { vec![] } {
+        let a = off(p, look, at);
+        if a.abs() < edge {
+            continue;
+        }
+        let k = if a.abs() > 2.25 { 1 } else if a > 0.0 { 0 } else { 2 };
+        let much = near + hot as i32 as f32;
+        if much > worst[k].0 {
+            worst[k] = (much, a, hot);
+        }
+    }
+    for k in 0..REARS {
+        let (much, a, hot) = worst[k];
+        let r = &mut b.rear[k];
+        let seen = r.x > 0.02;
+        r.x += ((much > 0.0) as i32 as f32 - r.x) * (1.0 - (-dt * if much > 0.0 { 18.0 } else { 7.0 }).exp());
+        if much > 0.0 {
+            // gira per la via più corta, o passando dietro farebbe tutto il giro
+            r.y = if seen { r.y + crate::sim::wrap(a - r.y) * (1.0 - (-dt * 14.0).exp()) } else { a };
+            r.z += (0.35 * much.min(1.0) + if hot { 0.65 } else { 0.0 } - r.z) * (1.0 - (-dt * 16.0).exp());
+        }
+        let r = b.rear[k];
+        for s in 0..2 {
+            let t = Tag::Rear(2 * k + s);
+            c.show(t, r.x > 0.02);
+            if r.x <= 0.02 {
+                continue;
+            }
+            // chi colpisce adesso: più grande, più vicino al mirino, rosso pieno
+            let side = s as f32 * 2.0 - 1.0;
+            let (long, wide) = (30.0 + 18.0 * r.z, 8.0 + 4.0 * r.z);
+            // fuori dall'arco che dice da dove è arrivato il colpo
+            let far = 196.0 - 22.0 * r.z;
+            let turn = Rot2::radians(r.y);
+            let at = turn * vec2(side * long * 0.40, long * 0.26 - far);
+            c.node(t, |n| {
+                n.margin = UiRect { left: px(at.x - long * 0.5), top: px(at.y - wide * 0.5), ..default() };
+                (n.width, n.height) = (px(long), px(wide));
+            });
+            c.back(t, BONE.mix(&ALARM, (r.z * 1.6).min(1.0)).with_alpha(r.x * (0.70 + 0.30 * r.z)));
+            c.pose(t, UiTransform::from_rotation(turn * Rot2::radians(side * 0.58)));
+        }
     }
 }
 
@@ -1498,10 +1593,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
             let (say, warn) = h.say();
             (true, say, warn)
         }
-        _ if near == Some(true) && full && p.hp >= 100.0 => {
+        _ if near == Some(true) && full && p.hp >= 100.0 && p.hurt.full() => {
             (true, "Station", "Ammo and health full: it stays here, come back later")
         }
-        _ if near == Some(true) => (true, "Use the station", "Refills all ammo and closes your wounds"),
+        _ if near == Some(true) => (true, "Use the station", "Refills ammo and gauze, closes your wounds"),
         _ if near == Some(false) && full => (true, "Ammo crate", "Ammo already full: it stays here, come back later"),
         _ if near == Some(false) => (true, "Open the crate", "Rounds for Boiler and Punch"),
         (Stage::Depot, _) => match sim.stop() {
@@ -1548,7 +1643,7 @@ fn tips(
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
-    let all: [(bool, bool, String); 12] = [
+    let all: [(bool, bool, String); 13] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1605,11 +1700,16 @@ fn tips(
             p.kit.push.is_some(),
             "Scraper: hold right click to shovel a huge clean patch and throw them all. Tap it to smash what is in front".into(),
         ),
-        (shift && dirty && look.arm != Arm::Scraper, p.aim, "Right click aims in first person".into()),
+        (shift && dirty && look.arm != Arm::Scraper, p.aim, "Right click aims down the sights".into()),
         (
             shift && !dirty && p.since_hurt > crate::sim::fly::PEACE && b.walked > 60.0,
             p.fly.is_some(),
             format!("Away from trouble, hold {}: you fly, right through walls and trees. In flight, press it with a side key to roll", k(Do::Wing)),
+        ),
+        (
+            shift && p.hurt.gauze > 0 && (p.hp < 45.0 || p.hurt.part.iter().any(|k| *k >= 1.0)),
+            p.hurt.mend.is_some(),
+            format!("Nothing heals on its own. {} wraps a gauze: two seconds, and it closes every wound", k(Do::Mend)),
         ),
     ];
     // ciò che si è fatto da soli non si spiega più
@@ -1619,7 +1719,7 @@ fn tips(
             read |= 1 << i;
         }
     }
-    let shown = b.done.map(|d| d.0).or_else(|| (0..all.len()).find(|i| all[*i].0 && opts.tips & 1 << i == 0));
+    let shown = b.done.map(|d| d.0).or_else(|| [12].into_iter().chain(0..12).find(|i| all[*i].0 && opts.tips & 1 << i == 0));
     if read != opts.tips {
         // resta un attimo, col segno di fatto
         b.done = shown.filter(|i| read & 1 << i != 0).map(|i| (i, 1.0));

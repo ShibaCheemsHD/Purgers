@@ -2,8 +2,9 @@
 //! in `suit.rs`.
 use super::opts::Opts;
 use super::style::Rough;
-use super::motion::{Cue, Gait, blend};
-use super::suit::{ARM, HUB, PALM};
+use super::motion::{Cue, Gait};
+use super::suit::{HUB, PALM};
+use super::{mitt, own};
 use super::tools::{self, Held, PARTS, Part};
 use super::{Look, Mats, View, suit};
 use crate::sim::voxel::mat;
@@ -61,6 +62,9 @@ pub enum Limb {
     HandR,
     /// La sinistra aperta, al posto del pugno quando chiama un miracolo.
     PalmL,
+    /// Solo in prima persona (`own.rs`): la destra aperta, e la sinistra col dito teso.
+    PalmR,
+    PointL,
     LegL,
     LegR,
     ShinL,
@@ -87,12 +91,25 @@ pub struct Grip;
 #[derive(Component)]
 pub struct ViewGun;
 
-/// Una mano o un avambraccio della prima persona; 0 = destra.
+/// È dell'arma vista in prima persona, non di quella che il corpo ha in mano.
+#[derive(Component)]
+pub struct Mine;
+/// Un pezzo delle braccia della prima persona; 0 = destra.
 #[derive(Component, Clone, Copy)]
-pub struct Bare {
-    arm: Arm,
+pub struct Own {
     side: usize,
-    fore: bool,
+    bone: Bone,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Bone {
+    Upper,
+    Fore,
+    /// Un pezzo della mano: vedi `mitt.rs`.
+    Hand(usize),
+    /// Una fascia di garza sull'avambraccio, e il rotolo in mano.
+    Band(usize),
+    Roll,
+    Strip,
 }
 
 /// Uno sguardo a scatti: resta fermo, poi si punta altrove. Da -1 a 1 in orizzontale e in verticale.
@@ -164,14 +181,6 @@ pub(super) fn seat(l: Limb) -> Vec3 {
     }
 }
 
-fn attach(cmd: &mut Commands, e: Entity, m: Mesh, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
-    if shadow {
-        wear(cmd, e, sizes(m), meshes, mats);
-    } else {
-        cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), ChildOf(e), NotShadowCaster));
-    }
-}
-
 /// Quanto è grande il dettaglio più fine di ogni versione ridotta, in metri. L'ultima serve solo alle ombre.
 const CELLS: [f32; 3] = [0.009, 0.018, 0.050];
 type Sizes = [Option<Mesh>; CELLS.len() + 1];
@@ -183,10 +192,11 @@ fn sizes(m: Mesh) -> Sizes {
 }
 /// Le versioni di un pezzo dell'angelo: quella piena sta sempre per prima.
 #[derive(Component)]
-pub struct Worn([Handle<Mesh>; CELLS.len() + 1]);
+pub struct Worn([Handle<Mesh>; CELLS.len() + 1], bool);
 
+/// `low`: chi guarda dai propri occhi lo vede abbassando lo sguardo.
 /// Il pezzo che si vede e, su un piano a parte, quello che fa ombra. Il tratto nero passa su una versione ridotta.
-fn wear(cmd: &mut Commands, e: Entity, all: Sizes, meshes: &mut Assets<Mesh>, mats: &Mats) {
+fn wear(cmd: &mut Commands, e: Entity, all: Sizes, low: bool, meshes: &mut Assets<Mesh>, mats: &Mats) {
     let mut last = Handle::default();
     let all = all.map(|m| {
         if let Some(m) = m {
@@ -197,7 +207,17 @@ fn wear(cmd: &mut Commands, e: Entity, all: Sizes, meshes: &mut Assets<Mesh>, ma
     let look = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES));
     cmd.spawn((Mesh3d(all[CELLS.len()].clone()), look, ChildOf(e)));
     let pen = Rough(Mesh3d(all[2].clone()));
-    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), NotShadowCaster, ChildOf(e), Worn(all)));
+    cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), NotShadowCaster, ChildOf(e), Worn(all, low)));
+}
+
+/// Il petto spaccato si vede: `skin.wesl` ci apre le crepe col fuoco dentro.
+pub fn split(view: Res<super::View>, tops: Query<&Limb>, mut parts: Query<(&ChildOf, &mut MeshTag), With<Worn>>) {
+    let open = view.sim.players[0].hurt.broken(crate::sim::hurt::Part::Torso);
+    for (up, mut tag) in &mut parts {
+        if tops.get(up.0).is_ok_and(|l| matches!(l, Limb::Body)) {
+            tag.set_if_neq(MeshTag::new(super::style::ANGEL + if open { 64 } else { 0 }));
+        }
+    }
 }
 
 /// Sceglie la versione: il suo dettaglio più fine deve restare sotto pochi punti dello schermo.
@@ -206,9 +226,13 @@ pub fn fit(
     opts: Res<Opts>,
     rows: Res<super::tier::Rows>,
     roots: Query<&Transform, With<Angel>>,
-    mut parts: Query<(&Worn, &mut Mesh3d, &mut Rough)>,
+    mut parts: Query<(&Worn, &mut Mesh3d, &mut Rough, &mut Visibility)>,
     mut now: Local<usize>,
 ) {
+    // dai propri occhi il corpo fa ancora ombra, ma se ne vedono solo le gambe
+    for (w, _, _, mut v) in &mut parts {
+        v.set_if_neq(if look.first && !w.1 { Visibility::Hidden } else { Visibility::Inherited });
+    }
     // dal busto, meno mezzo corpo: le ali vengono incontro a chi guarda
     let far = roots.iter().map(|t| (t.translation + Vec3::Y * 1.3).distance(look.cam.translation) - 0.9).fold(f32::MAX, f32::min);
     let point = 2.0 * far.max(0.3) * (opts.fov() * 0.5).tan() / rows.count.max(360.0);
@@ -219,7 +243,7 @@ pub fn fit(
         return;
     }
     *now = want;
-    for (w, mut m, mut r) in &mut parts {
+    for (w, mut m, mut r, _) in &mut parts {
         r.0 = Mesh3d(w.0[(want + 1).min(2)].clone());
         m.set_if_neq(Mesh3d(w.0[want].clone()));
     }
@@ -251,52 +275,59 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
         };
         let e = cmd.spawn((l, Transform::from_translation(seat(l)), Visibility::default(), ChildOf(parent))).id();
         if let Some(m) = made.remove(0) {
-            wear(cmd, e, m, meshes, mats);
+            wear(cmd, e, m, below(l), meshes, mats);
         }
         if let Some(m) = super::real::plumage(l).filter(|_| crate::sim::model::real() > 0) {
-            wear(cmd, e, sizes(m), meshes, mats);
+            wear(cmd, e, sizes(m), false, meshes, mats);
         }
         at.insert(l as u8, e);
     }
     let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();
     for arm in Arm::KIT {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
-        arm_parts(cmd, h, arm, meshes, mats, true);
+        arm_parts(cmd, h, arm, meshes, mats);
     }
 }
 
 /// I pezzi dell'arma, ognuno per conto suo.
-fn arm_parts(cmd: &mut Commands, e: Entity, arm: Arm, meshes: &mut Assets<Mesh>, mats: &Mats, shadow: bool) {
+fn arm_parts(cmd: &mut Commands, e: Entity, arm: Arm, meshes: &mut Assets<Mesh>, mats: &Mats) {
     for k in 0..PARTS {
         let Some(m) = tools::made(arm, k) else { continue };
         let part = cmd.spawn((Part(arm, k), Transform::default(), Visibility::default(), ChildOf(e))).id();
-        attach(cmd, part, m, meshes, mats, shadow);
+        wear(cmd, part, sizes(m), false, meshes, mats);
     }
 }
 
 pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>, mats: &Mats) {
-    let e = cmd
-        .spawn((
-            ViewGun,
-            Transform::from_xyz(0.19, -0.21, -0.62).with_scale(Vec3::splat(0.6)),
-            Visibility::Hidden,
-            ChildOf(cam),
-        ))
-        .id();
-    // in prima persona si mira soltanto: il Raschiatoio non serve
-    for arm in [Arm::Boiler, Arm::Punch] {
-        let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
-        arm_parts(cmd, h, arm, meshes, mats, false);
-        // guanti e avambracci: l'arma non galleggia
-        for side in [0, 1] {
-            let pair = if side == 0 { [Limb::HandR, Limb::ForeR] } else { [Limb::HandL, Limb::ForeL] };
-            for (l, fore) in pair.into_iter().zip([false, true]) {
-                let e =
-                    cmd.spawn((Bare { arm, side, fore }, Transform::default(), Visibility::default(), ChildOf(h))).id();
-                if let Some(m) = suit::made(l) {
-                    cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), ChildOf(e), NotShadowCaster));
-                }
-            }
+    let e = cmd.spawn((ViewGun, Transform::default(), Visibility::Hidden, ChildOf(cam))).id();
+    let mut put = |cmd: &mut Commands, to: Entity, m: Mesh| {
+        let look = (MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::OWN));
+        cmd.spawn((Mesh3d(meshes.add(m)), look, ChildOf(to), NotShadowCaster));
+    };
+    for arm in Arm::KIT {
+        let h = cmd.spawn((Held(arm), Mine, Transform::default(), Visibility::Hidden, ChildOf(e))).id();
+        for k in 0..PARTS {
+            let Some(m) = tools::made(arm, k) else { continue };
+            let part = cmd.spawn((Part(arm, k), Mine, Transform::default(), Visibility::default(), ChildOf(h))).id();
+            put(cmd, part, m);
+        }
+    }
+    // ogni braccio, e la sua mano pezzo per pezzo
+    let mut all: Vec<(usize, Bone, Option<Mesh>)> = std::thread::scope(|s| {
+        let arms = [[(Limb::ArmR, Bone::Upper), (Limb::ForeR, Bone::Fore)], [(Limb::ArmL, Bone::Upper), (Limb::ForeL, Bone::Fore)]];
+        let mut jobs: Vec<_> = arms.into_iter().enumerate().flat_map(|(n, l)| l.map(move |(l, b)| (n, l, b))).map(|(n, l, b)| (n, b, s.spawn(move || suit::made(l)))).collect();
+        for n in 0..2 {
+            jobs.extend((0..mitt::BITS).map(|k| (n, Bone::Hand(k), s.spawn(move || mitt::made(k, 1.0 - 2.0 * n as f32)))));
+        }
+        jobs.into_iter().map(|(n, b, j)| (n, b, j.join().unwrap())).collect()
+    });
+    all.extend((0..own::BANDS).map(|k| (1, Bone::Band(k), Some(own::band(k)))));
+    all.push((0, Bone::Roll, Some(own::roll())));
+    all.push((0, Bone::Strip, Some(own::strip())));
+    for (side, bone, m) in all {
+        let e = cmd.spawn((Own { side, bone }, Transform::default(), Visibility::default(), ChildOf(e))).id();
+        if let Some(m) = m {
+            put(cmd, e, m);
         }
     }
 }
@@ -307,12 +338,12 @@ type Bits<'w, 's> = ParamSet<
     's,
     (
         Query<'static, 'static, (&'static Limb, &'static mut Transform)>,
-        Query<'static, 'static, (&'static Part, &'static mut Transform)>,
-        Query<'static, 'static, (&'static Bare, &'static mut Transform)>,
+        Query<'static, 'static, (&'static Part, Has<Mine>, &'static mut Transform)>,
+        Query<'static, 'static, (&'static Own, &'static mut Transform)>,
         Query<'static, 'static, &'static mut Transform, With<Grip>>,
         Query<'static, 'static, (&'static mut Transform, &'static mut Visibility), With<ViewGun>>,
         Query<'static, 'static, (&'static Angel, &'static mut Transform, &'static mut Visibility)>,
-        Query<'static, 'static, (&'static Held, &'static mut Visibility)>,
+        Query<'static, 'static, (&'static Held, Option<&'static Mine>, &'static mut Visibility, &'static mut Transform)>,
     ),
 >;
 
@@ -323,11 +354,14 @@ pub fn animate(
     mut bits: Bits,
     mut gait: Local<Gait>,
     mut load: Local<f32>,
+    mut hands: Local<own::Own>,
 ) {
     let view = &mut *view;
     let sim: &Sim = &view.sim;
-    // a terra ci si guarda da fuori
-    let first = look.aim_t > 0.72 && view.sim.players.first().is_none_or(|p| p.limp.is_none());
+    // chi guarda dai propri occhi vede le proprie mani; del corpo, solo ciò che si vede abbassando lo sguardo
+    let off = view.sim.players.first().map_or(9.0, |p| look.cam.translation.distance(p.prev.lerp(p.pos, view.alpha) + Vec3::Y * EYES));
+    let first = look.fixed.is_none() && look.near() > 0.5 && off < 0.95 && view.sim.players.first().is_none_or(|p| p.limp.is_none());
+    look.first = first;
     // il corpo non è incollato allo sguardo: vedi `rig.rs`. In volo guarda la rotta
     let turn = look.rig.turn * (1.0 - look.soar.k) + look.soar.off;
     let (yaw, lie) = (look.yaw + turn, look.soar.lie());
@@ -338,7 +372,11 @@ pub fn animate(
         // in volo il corpo si stende tutto insieme
         *t = *t * lie;
         // da morto resta il corpo, finché non arriva il ricambio
-        *v = if first || look.rig.inside && look.fixed.is_none() && look.soar.shift < 0.5 || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
+        if first {
+            // gli occhi stanno davanti al petto: guardando in giù si vedono le cosce e i piedi, non dentro la corazza
+            t.translation += Quat::from_rotation_y(look.yaw) * Vec3::Z * BACK;
+        }
+        *v = if !first && (look.rig.inside || off < 1.35) && look.fixed.is_none() && look.soar.shift < 0.5 || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
@@ -373,7 +411,7 @@ pub fn animate(
     }
     *load = moves.load;
 
-    for (h, mut v) in &mut bits.p6() {
+    for (h, _, mut v, _) in &mut bits.p6() {
         *v = if h.0 == pose.shown { Visibility::Inherited } else { Visibility::Hidden };
     }
     for mut t in &mut bits.p3() {
@@ -389,7 +427,7 @@ pub fn animate(
                 *t = pose.chest;
                 continue;
             }
-            Limb::ArmR | Limb::ArmL | Limb::ForeR | Limb::ForeL | Limb::HandR | Limb::HandL | Limb::PalmL => {
+            Limb::ArmR | Limb::ArmL | Limb::ForeR | Limb::ForeL | Limb::HandR | Limb::HandL | Limb::PalmL | Limb::PalmR | Limb::PointL => {
                 let a = &pose.arms[matches!(l, Limb::ArmL | Limb::ForeL | Limb::HandL | Limb::PalmL) as usize];
                 let shown = match l {
                     Limb::HandL => !pose.open,
@@ -414,7 +452,7 @@ pub fn animate(
             Limb::Halo => {
                 t.translation += float;
                 // staccata dalla testa la disegna `miracle.rs`, attorno al mirino
-                t.scale = if p.halo.open.is_some() { Vec3::ZERO } else { Vec3::ONE };
+                t.scale = if p.halo.open.is_some() || first { Vec3::ZERO } else { Vec3::ONE };
                 ring
             }
             Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => {
@@ -531,57 +569,70 @@ pub fn animate(
         };
     }
 
-    // ---- prima persona: la stessa arma con gli stessi pezzi, più vicina, e le mani che ci lavorano
-    let (heft, lag) = pose.heft;
-    let (phase, go) = pose.walk;
-    let turn = phase * std::f32::consts::TAU;
-    let mut mine = Transform::from_xyz(0.21, -0.27, -0.66).with_scale(Vec3::splat(0.6));
-    mine.translation += vec3(turn.sin() * 0.010, (turn * 2.0).cos() * 0.007, 0.0) * go;
-    mine.translation += vec3(0.0, heft.y * 0.6 - pose.stow * 0.45, kick * 0.045 + heft.z * 0.4);
-    mine.rotation = Quat::from_euler(
-        EulerRot::YXZ,
-        0.03 + lag.x * 0.35,
-        0.02 + kick * 0.06 + heft.y * 0.8 - pose.stow * 0.9,
-        lag.z * 0.5 + turn.sin() * 0.012 * go,
-    );
-    // in ricarica sale verso il centro, così si vede cosa fanno le mani
-    let show = moves.look;
-    mine.translation += vec3(-0.05, 0.06, -0.06) * show;
-    let extra = moves.gun;
-    mine = mine * extra;
+    // ---- prima persona: la stessa arma con gli stessi pezzi, e le braccia (`own.rs`)
+    let eyes = look.cam.compute_affine().inverse();
+    let pet = cue.pet.map(|(at, up)| (eyes.transform_point3(at), eyes.transform_vector3(up)));
+    let on = first && off < 0.15;
+    let o = hands.see(&own::Cue { dt: time.delta_secs(), now, on, pitch: look.pitch, yaw: look.yaw, aim: look.aim_t, p, pose: &pose, pet, mend: p.hurt.mend.map(|t| t / crate::sim::hurt::MEND).or(look.mend) });
+    // chi allarga il campo visivo vuole vedere più mondo, non braccia stirate: loro restano come a novanta gradi
+    let flat = (look.lens * 0.5).tan() / (LENS * 0.5).tan();
+    let root = Transform::from_scale(vec3(flat, flat, 1.0) * CLOSE);
     for (mut t, mut v) in &mut bits.p4() {
-        *v = if first && p.hp > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
-        *t = mine;
+        *v = if on && p.hp > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
+        *t = root;
     }
-    let grips = tools::grips(pose.shown);
-    let mut left = blend(grips[1], moves.left.0, moves.left.1);
-    // la cintura è sotto l'inquadratura
-    let belt = Transform::from_xyz(-0.30, -0.70, 0.30).with_rotation(left.rotation);
-    left = blend(left, belt, moves.belt * (1.0 - moves.left.1));
-    let hands = [grips[0], left].map(|g| g.with_translation(g.translation - g.rotation * PALM));
-    let fores = [0, 1].map(|k| {
-        // il gomito sta sempre sotto l'inquadratura, comunque sia girata l'arma: l'avambraccio va dal polso a lì
-        let elbow = if k == 0 { vec3(0.36, -0.60, -0.12) } else { vec3(-0.30, -0.62, -0.26) };
-        let body = mine.to_matrix().inverse().transform_point3(elbow) - hands[k].translation;
-        let away = body.normalize();
-        let long = (body.length() / ARM.1).clamp(1.0, 1.9);
-        let side = (Vec3::NEG_Y + away * away.y).normalize_or(Vec3::Z);
-        Transform::from_translation(hands[k].translation + away * ARM.1 * long)
-            .with_rotation(Quat::from_mat3(&Mat3::from_cols(away.cross(side), away, side)))
-            .with_scale(vec3(1.0, long, 1.0))
-    });
+    let share = if on { 1.0 } else { 0.0 };
+    (look.sway, look.tilt) = (o.sway * share, o.tilt * share);
+    // nel mondo: la bocca dell'arma, i due palmi e i capi della lama, per vampe, luci e scie
+    let cam = look.cam;
+    let world = |q: Vec3| cam.transform_point(root.transform_point(q));
+    look.palms = [0, 1].map(|n| (world(o.hand[n].transform_point(PALM)), if on { o.glow[n] } else { 0.0 }));
+    if on {
+        look.muzzle = Some(world(o.gun.transform_point(tools::tip(pose.shown))));
+    }
+    look.edge = (on && pose.shown == Arm::Scraper).then(|| [-0.49, 0.49].map(|x| world(o.gun.transform_point(moves.parts[1].transform_point(vec3(x, 0.0, -1.74))))));
+    for (h, mine, mut v, mut t) in &mut bits.p6() {
+        if mine.is_some() {
+            *v = if h.0 == pose.shown { Visibility::Inherited } else { Visibility::Hidden };
+            *t = o.gun;
+        }
+    }
     for (b, mut t) in &mut bits.p2() {
-        if b.arm == pose.shown {
-            *t = if b.fore { fores[b.side] } else { hands[b.side] };
-        }
+        let gone = Transform::from_scale(Vec3::ZERO);
+        *t = match b.bone {
+            Bone::Upper => o.upper[b.side],
+            Bone::Fore => o.fore[b.side],
+            Bone::Hand(k) => o.bits[b.side][k],
+            Bone::Band(k) => {
+                let grown = (o.bands - k as f32).clamp(0.0, 1.0);
+                if grown > 0.0 { o.hand[1] * Transform::from_scale(Vec3::splat(0.90 + 0.10 * grown)) } else { gone }
+            }
+            Bone::Roll if o.roll => o.hand[0] * Transform::from_translation(PALM),
+            Bone::Roll => gone,
+            Bone::Strip => o.strip.unwrap_or(gone),
+        };
     }
-    let mut parts = moves.parts;
-    if moves.fed && first {
-        parts[4].translation = left.translation.lerp(parts[4].translation, moves.left.1);
+    let mut held = moves.parts;
+    if moves.fed {
+        let grip = o.gun.compute_affine().inverse() * o.hand[1].compute_affine();
+        held[4].translation = grip.transform_point3(PALM).lerp(held[4].translation, moves.left.1);
     }
-    for (part, mut t) in &mut bits.p1() {
+    for (part, mine, mut t) in &mut bits.p1() {
         if part.0 == pose.shown {
-            *t = parts[part.1];
+            *t = if mine { held[part.1] } else { moves.parts[part.1] };
         }
     }
+}
+
+/// Altezza degli occhi, e di quanto il corpo sta indietro quando si guarda da lì.
+pub const EYES: f32 = 1.62;
+const BACK: f32 = 0.24;
+/// Il campo visivo verticale per cui sono disegnate le braccia: novanta gradi in orizzontale.
+const LENS: f32 = 1.0243;
+/// Rimpicciolite verso gli occhi: l'immagine è la stessa, ma la luce che prendono è quella di dove si sta davvero.
+const CLOSE: f32 = 0.6;
+/// Ciò che del proprio corpo si vede abbassando lo sguardo.
+fn below(l: Limb) -> bool {
+    use Limb::*;
+    matches!(l, Hips | TassetL | TassetR | ApronL | ApronR | FlapL | FlapR | Censer | LegL | LegR | KneeL | KneeR | ShinL | ShinR | FootL | FootR | ToeL | ToeR)
 }
