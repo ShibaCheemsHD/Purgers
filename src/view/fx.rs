@@ -109,7 +109,7 @@ fn powder(m: u8) -> Vec4 {
 fn bleeds(m: u8) -> Option<Vec4> {
     let hex = match m {
         mat::FILTH | mat::VEIN | mat::TAR => BILE,
-        mat::HEART | mat::PUS => 0xd08a08,
+        mat::HEART | mat::PUS..=mat::PUS_FULL => 0xd08a08,
         mat::GLUE => 0x6b4a1c,
         // campi, erba, strade e acqua non sono carne, anche se non hanno una riga in `matter::of`
         mat::WHEAT..=mat::ASH => return None,

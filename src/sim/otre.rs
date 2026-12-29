@@ -152,7 +152,7 @@ pub(crate) fn shapes() -> &'static [Grid; 8] {
                         let k = SIZES[i];
                         let w = 0.20 * k + 0.09;
                         let (lo, hi) = (vec3(-w, -0.25, -w), vec3(w, 0.27 * k + 0.12, w));
-                        let form = carnal::Bag::new(k, |p| lumps(p / BIG, k) * BIG);
+                        let form = carnal::Bag::new(k, mat::PUS + i as u8, |p| lumps(p / BIG, k) * BIG);
                         Grid::creature((lo * BIG, hi * BIG, VOX), 4, |p| grown(&|p| sack(p, k), p), |p| form.at(p))
                     } else {
                         let long = [1.0, 0.86, 0.72][i - 5];

@@ -44,7 +44,7 @@ struct Mood {
     // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
     air: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 80>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 84>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -67,7 +67,7 @@ struct Dents {
 fn soft(m: f32) -> f32 {
     let k = u32(m + 0.5);
     if (k == 1u || k == 4u) { return 0.35; }
-    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 79u));
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 83u));
 }
 // Quanto si sposta il punto p, sommando tutte le botte recenti.
 fn give(p: vec3<f32>) -> vec3<f32> {
@@ -871,6 +871,90 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
     return out;
 }
 
+// ---- il pustolone dell'otre: una pelle tesa e sottile, e dentro un liquido che resta in piano mentre lui si inclina
+// le stesse taglie di `SIZES` in otre.rs
+const GIRTH = array<f32, 5>(1.0, 1.18, 1.38, 1.60, 1.85);
+// fin dove è pieno: gonfiandosi sale
+const BRIM = array<f32, 5>(-0.22, -0.08, 0.08, 0.24, 0.38);
+// `at` il punto, `mid` il centro, `n` la normale nel mondo; `p` lo stesso punto nel suo spazio; `lit` quanta luce arriva
+fn juice(at: vec3<f32>, mid: vec3<f32>, n: vec3<f32>, p: vec3<f32>, plump: i32, lit: f32, occl: f32) -> vec3<f32> {
+    var girths = GIRTH;
+    var brims = BRIM;
+    let k = girths[plump];
+    let big = 0.40 * k;
+    let gaze = normalize(at - view.world_position);
+    let arm = at - mid;
+    // la superficie vera ha bozzi e grana: lo sguardo si piega su una pelle più liscia
+    let taut = normalize(mix(n, normalize(arm), 0.85));
+    let ray = refract(gaze, taut, 0.80);
+    // quanto è lungo il tragitto dentro la vescica
+    let b = dot(arm, ray);
+    let r2 = max(big * big, dot(arm, arm) * 1.01);
+    let long = -b + sqrt(max(b * b - dot(arm, arm) + r2, 0.0));
+    // il pelo del liquido: dondola, e ha un'onda appena
+    let now = globals.time;
+    let tide = normalize(vec3<f32>(0.11 * sin(now * 2.3) + 0.05 * sin(now * 5.1), 1.0, 0.11 * cos(now * 1.9)));
+    let brim = brims[plump] * big;
+    let near = dot(arm, tide) - brim + 0.010 * k * sin(arm.x * 17.0 / k + now * 3.0);
+    let far = near + long * dot(ray, tide);
+    let wet = long * select(select(abs(min(near, far)) / max(abs(near - far), 0.0001), 0.0, near > 0.0 && far > 0.0), 1.0, near <= 0.0 && far <= 0.0);
+    // la parete di fondo, in controluce: gialla, con le chiazze infiammate
+    let end = arm + ray * long;
+    let spot = noise(end.xy * 5.5 / k + end.z * 4.0 / k) * 0.6 + noise(p.xy * 6.0 / k - p.z * 5.0 / k) * 0.4;
+    var c = mix(vec3<f32>(1.0, 0.74, 0.16), vec3<f32>(0.84, 0.34, 0.05), smoothstep(0.50, 0.74, spot)) * (0.72 + 0.28 * smoothstep(-1.0, 1.0, end.y / big));
+    // il liquido: ambra, più scuro e torbido verso il fondo
+    let low = smoothstep(0.1, 1.0, (brim - arm.y - 0.5 * long * ray.y) / big);
+    let thick = 1.0 - exp(-wet / big * 2.4);
+    c = mix(c, c * vec3<f32>(0.62, 0.36, 0.10), thick);
+    c = mix(c, mix(vec3<f32>(0.36, 0.085, 0.004), vec3<f32>(0.085, 0.010, 0.003), low), thick * 0.88);
+    // il pelo visto di traverso: un filo chiaro dove tocca la pelle, e il piano che riflette
+    if (near * far < 0.0) {
+        c = mix(c, vec3<f32>(1.0, 0.76, 0.26), select(0.20, 0.38, near > 0.0));
+    }
+    let edge = max(0.010 * k, fwidth(near) * 0.8);
+    c = mix(c, vec3<f32>(1.0, 0.82, 0.36), 0.55 * (1.0 - smoothstep(edge * 0.5, edge * 1.5, abs(near))));
+    // grumi che stanno a mezz'acqua, e bolle che salgono
+    for (var j = 0; j < 14; j++) {
+        let f = f32(j);
+        let a = f * 2.4 + 0.25 * sin(now * 0.6 + f);
+        let lump = j < 5;
+        let wide = select(sqrt(hash(vec2<f32>(f, 3.0))) * 0.72, 0.62, lump);
+        var up = mix(-0.62, brim / big - 0.14, (f + 0.5) * 0.2) + 0.03 * sin(now * 0.9 + f * 1.7);
+        if (!lump) { up = mix(-0.80, brim / big, fract(now * (0.10 + 0.10 * hash(vec2<f32>(f, 9.0))) + hash(vec2<f32>(f, 5.0)))); }
+        let room = sqrt(max(1.0 - up * up, 0.05));
+        let q = vec3<f32>(cos(a) * wide * room, up, sin(a) * wide * room) * big - arm;
+        let deep = dot(q, ray);
+        if (deep < 0.0 || deep > long) { continue; }
+        let miss = length(q - ray * deep);
+        if (lump) {
+            let r = big * (0.12 + 0.12 * hash(vec2<f32>(f, 11.0))) * (0.85 + 0.3 * noise(p.xy * 14.0 + f));
+            c = mix(c, vec3<f32>(0.10, 0.010, 0.006), 0.95 * (1.0 - smoothstep(r * 0.82, r, miss)) * exp(-deep / big * 0.14));
+        } else {
+            let r = big * (0.030 + 0.040 * hash(vec2<f32>(f, 13.0)));
+            let ring = smoothstep(r * 0.55, r * 0.85, miss) * (1.0 - smoothstep(r * 0.9, r * 1.1, miss));
+            c = mix(c, vec3<f32>(1.0, 0.80, 0.34), (0.45 * ring + 0.22 * (1.0 - smoothstep(r * 0.8, r, miss))) * exp(-deep / big * 0.8));
+        }
+    }
+    // la pelle: di taglio è più spessa, dove si infila nella carne è infiammata, le pustole piccole sono piene di pus chiaro
+    // da lontano pochi punti la disegnano: lì conta la palla, non le sue bozze
+    let calm = smoothstep(7.0, 22.0, distance(at, view.world_position));
+    let side = max(dot(normalize(mix(n, normalize(arm), calm * 0.9)), -gaze), 0.0);
+    c = mix(c, vec3<f32>(0.93, 0.50, 0.06), 0.07 + 0.42 * pow(1.0 - side, 3.0));
+    c = mix(c, vec3<f32>(0.98, 0.72, 0.20), 0.40 * smoothstep(0.32, 0.20, occl));
+    c = mix(c, vec3<f32>(0.40, 0.035, 0.010), 0.88 * smoothstep(0.84, 0.94, occl));
+    // e la foschia slavata mangerebbe un giallo chiaro: in cielo è ambra piena, più scura del tramonto che ha dietro
+    c = mix(c, c * vec3<f32>(0.95, 0.50, 0.06), calm);
+    // la luce la attraversa: il lato in ombra non è mai nero
+    c *= 0.50 + 0.62 * lit;
+    // bagnata: il cielo di taglio, e due riflessi netti
+    c += fog.base_color.rgb * vec3<f32>(1.0, 0.80, 0.42) * 0.40 * (1.0 - 0.85 * calm) * pow(1.0 - side, 4.0);
+    let seen = normalize((view.view_from_world * vec4<f32>(normalize(mix(n, normalize(arm), 0.35 + 0.6 * calm)), 0.0)).xyz);
+    let lamp = dot(normalize(vec3<f32>(-0.42, 0.62, 0.66)), seen);
+    let small = dot(normalize(vec3<f32>(0.50, -0.34, 0.80)), seen);
+    c += vec3<f32>(1.25, 1.12, 0.78) * mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.46, 0.20), calm) * (smoothstep(0.955, 0.970, lamp) + 0.22 * smoothstep(0.86, 0.96, lamp) + 0.16 * smoothstep(0.980, 0.990, small)) * (0.35 + 0.65 * min(lit, 1.0));
+    return c;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     @if(NUDA) {
@@ -1031,6 +1115,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var metal = 0.0;
     var cavity = 0.0;
     var swell = 0.0;
+    // quanto è pustolone, e di che taglia
+    var juicy = 0.0;
+    var plump = 0;
     // quanto la terra ha coperto la materia sotto
     var settled = 0.0;
     for (var k = 0; k < 3; k++) {
@@ -1490,7 +1577,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 }
             }
         }
-        let ripe = ids[k] == 79u;
+        let ripe = ids[k] >= 79u && ids[k] <= 83u;
         let pus = ids[k] == 35u || ripe;
         if (pus) {
             swell += share[k];
@@ -1498,12 +1585,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let head = clamp((0.60 - occl) * 3.0, 0.0, 1.0);
             c = mix(vec3<f32>(0.34, 0.018, 0.008), r.color.rgb * (0.8 + 0.4 * t.tint), smoothstep(0.12, 0.50, head));
             c = mix(c, vec3<f32>(1.0, 0.80, 0.22), smoothstep(0.80, 1.0, head));
-            if (ripe) {
-                // il pustolone è così grande che quasi tutto è piano: lì è giallo, rosso solo dove entra nella carne
-                c = r.color.rgb * mix(vec3<f32>(0.62, 0.44, 0.30), vec3<f32>(1.05), smoothstep(0.30, 0.70, noise(p.xy * 3.1 + p.z * 2.3) * 0.6 + t.tint * 0.4));
-                c = mix(c, vec3<f32>(1.0, 0.80, 0.26), 0.70 * smoothstep(0.34, 0.20, occl));
-                c = mix(c, vec3<f32>(0.36, 0.045, 0.012), 0.9 * smoothstep(0.52, 0.74, occl));
-            }
+            // il pustolone lo dipinge `juice`, più sotto
+            if (ripe) { c = r.color.rgb; juicy += share[k]; plump = i32(ids[k]) - 79; }
         }
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);
@@ -1852,6 +1935,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }
+    if (juicy > 0.0 && look == 7) {
+        let got = lum(real.rgb) * 2.0;
+        let lit = clamp(got * 0.86 / (1.0 + 0.20 * got), 0.0, 1.6);
+        var girths = GIRTH;
+        let mid = (m * vec4<f32>(vec3<f32>(0.02, 0.27, 0.0) * girths[plump], 1.0)).xyz;
+        let out = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * n);
+        c = mix(c, juice(in.world_position.xyz, mid, out, p, plump, lit, occl), juicy);
+        glow *= 1.0 - juicy;
+    }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {
         // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta
@@ -1863,18 +1955,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var d = mix(far, far * thick, smoothstep(5.0, 25.0, far));
         // chi attacca si deve vedere arrivare: la nebbia lo copre meno, e di giorno da lontano è una sagoma scura
         if ((mesh_functions::get_tag(in.instance_index) & 15u) == 1u) {
-            d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far));
+            d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far)) * (1.0 - 0.7 * juicy);
             // da lontano il corpo è una tinta sola e accesa: luci e ombre dentro pochi punti lo mimetizzerebbero
             let day = smoothstep(0.05, 0.45, lum(fog.base_color.rgb));
             if (mood.shade.w > 1.5) {
                 // coi colori naturali la carne è scura quanto un tronco: da lontano diventa carne viva, che in un bosco, in
                 // un campo o fra le case non c'è. Un po' d'ombra resta, o sarebbe una macchia piatta
                 let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.35, 1.15);
-                c = mix(c, vec3<f32>(0.235, 0.048, 0.036) * mix(0.85, 1.0, day) * form, 0.60 * (1.0 - 0.80 * dot(share, vec3<f32>(ids == vec3<u32>(1u)))) * (1.0 - min(wound, 1.0)) * smoothstep(8.0, 40.0, far));
+                c = mix(c, vec3<f32>(0.235, 0.048, 0.036) * mix(0.85, 1.0, day) * form, 0.60 * (1.0 - juicy) * (1.0 - 0.80 * dot(share, vec3<f32>(ids == vec3<u32>(1u)))) * (1.0 - min(wound, 1.0)) * smoothstep(8.0, 40.0, far));
                 // (le placche d'osso, materia 1, restano chiare: chi porta uno scudo deve dire da lontano da che parte lo tiene)
                 // e un orlo di luce bagnata, che la stacca anche da vicino
                 let rim = 1.0 - max(dot(normalize(in.world_normal), normalize(-off)), 0.0);
-                c += vec3<f32>(1.0, 0.52, 0.34) * mix(0.10, 0.34, day) * pow(rim, 3.0) * (1.0 - smoothstep(30.0, 60.0, far)) * (1.0 - min(wound, 1.0));
+                c += vec3<f32>(1.0, 0.52, 0.34) * mix(0.10, 0.34, day) * pow(rim, 3.0) * (1.0 - smoothstep(30.0, 60.0, far)) * (1.0 - min(wound, 1.0)) * (1.0 - juicy);
             } else {
                 c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), 0.85 * smoothstep(14.0, 45.0, far));
             }

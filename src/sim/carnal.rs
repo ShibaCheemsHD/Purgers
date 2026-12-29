@@ -321,6 +321,8 @@ const SPOTS: [(f32, f32, f32); 19] = [
 /// piccole che gli spuntano attorno. Da sotto lo tengono cinghie di muscolo. Di osso ha solo gli uncini.
 pub struct Bag<F: Fn(Vec3) -> f32> {
     k: f32,
+    /// La sua materia: dice anche la taglia.
+    pus: u8,
     /// Da 0 sgonfio a 1 teso.
     full: f32,
     mid: Vec3,
@@ -328,7 +330,7 @@ pub struct Bag<F: Fn(Vec3) -> f32> {
     spots: [(Vec3, f32); SPOTS.len()],
 }
 impl<F: Fn(Vec3) -> f32> Bag<F> {
-    pub fn new(k: f32, lumps: F) -> Bag<F> {
+    pub fn new(k: f32, pus: u8, lumps: F) -> Bag<F> {
         let mid = vec3(0.02, 0.27, 0.0) * k;
         let spots = SPOTS.map(|(a, up, r)| {
             let way = vec3(a.cos() * up.cos(), up.sin(), a.sin() * up.cos());
@@ -337,7 +339,7 @@ impl<F: Fn(Vec3) -> f32> Bag<F> {
             let r = r * (0.35 + 0.65 * k);
             (mid + way * (far - r * 0.30), r)
         });
-        Bag { k, full: (k - 1.0) / 0.85, mid, lumps, spots }
+        Bag { k, pus, full: (k - 1.0) / 0.85, mid, lumps, spots }
     }
     pub fn at(&self, p: Vec3) -> Shape {
         // sul pustolone niente toppe di pelle: solo più giù, sulle cinghie
@@ -351,7 +353,7 @@ impl<F: Fn(Vec3) -> f32> Bag<F> {
         // in fondo non si vede niente: scolpire costa
         let neck = p.y < -0.18;
         if d < -0.12 && !neck {
-            return (mat::PUS, d);
+            return (self.pus, d);
         }
         let (k, full) = (self.k, self.full);
         let u = p - self.mid;
@@ -368,7 +370,7 @@ impl<F: Fn(Vec3) -> f32> Bag<F> {
         let tip = q - vec3(0.10, 0.31, 0.07);
         let ripe = 0.075 * k * (1.0 - tip.length() / 0.20).max(0.0).powf(1.4);
         let sac = d - 0.020 + 0.034 * fold - lump - ripe;
-        let mut o = (if sac < 0.0 { mat::PUS } else { mat::AIR }, sac);
+        let mut o = (if sac < 0.0 { self.pus } else { mat::AIR }, sac);
         // la pelle attorno: grossa, col bordo gonfio che gli si stringe contro e subito dentro un solco
         let on = (hem / 0.05).clamp(0.0, 1.0);
         let lip = (1.0 - ((hem - 0.13) / 0.15).powi(2)).max(0.0).sqrt();
@@ -429,13 +431,13 @@ impl<F: Fn(Vec3) -> f32> Bag<F> {
             let ball = far - r - 0.10 * r * rough((p - at) / r * 2.2, s);
             // la carne attorno si gonfia appena e le si stringe contro
             let near = (1.0 - (ball - 0.012).abs() / (0.30 * r)).clamp(0.0, 1.0);
-            if d < 0.05 && o.0 != mat::PUS {
+            if d < 0.05 && o.0 != self.pus {
                 o.1 -= 0.10 * r * near;
                 if o.1 < 0.0 && near > 0.5 {
                     o.0 = mat::FLESH;
                 }
             }
-            o = over((o.0, o.1 + 0.018 * (1.0 - (ball / 0.016).abs()).max(0.0)), (mat::PUS, ball));
+            o = over((o.0, o.1 + 0.018 * (1.0 - (ball / 0.016).abs()).max(0.0)), (self.pus, ball));
         }
 
         // il fondo del collo: un anello di muscolo che si stringe, e uncini tutti diversi attorno al buco

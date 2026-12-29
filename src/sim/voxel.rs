@@ -86,7 +86,10 @@ pub mod mat {
     pub const TUMOR: u8 = 76; // pelle tesa e malata sopra le masse
     pub const BILE: u8 = 77; // acido
     pub const PHLEGM: u8 = 78; // muco che appiccica
-    pub const PUS: u8 = 79; // il pustolone dell'otre: giallo teso
+    /// Il pustolone dell'otre, da sgonfio (79) a teso (83): dalla materia `skin.wesl` sa quant'è grande, e disegna il
+    /// liquido che ha dentro.
+    pub const PUS: u8 = 79;
+    pub const PUS_FULL: u8 = 83;
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
