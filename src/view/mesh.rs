@@ -1869,9 +1869,13 @@ mod conti {
 #[test]
 #[ignore]
 fn misura_peso_della_carne() {
-    use crate::sim::{breed, flea, hoarder};
+    use crate::sim::{breed, flea, hoarder, otre};
     let n = |l: &[Grid]| l.iter().filter_map(|g| build(g, false)).map(|m| m.indices().unwrap().len() / 3).sum::<usize>();
     println!("PESO pulce {}, Rigattiere {}", n(&flea::pieces()), n(&hoarder::pieces()));
+    let start = std::time::Instant::now();
+    let bags = otre::shapes();
+    let time = start.elapsed().as_secs_f32();
+    println!("PESO otre, dalla vescica sgonfia ai filamenti: {:?}, scolpito in {time:.1} s", bags.iter().map(|g| n(std::slice::from_ref(g))).collect::<Vec<_>>());
     let all: Vec<usize> = breed::pieces().iter().map(|l| n(l)).collect();
     println!("PESO scorticati: media {}, il peggiore {}", all.iter().sum::<usize>() / all.len(), all.iter().max().unwrap());
 }

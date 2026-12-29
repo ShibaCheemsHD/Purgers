@@ -4223,7 +4223,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             if let Some(o) = v.sim.otri.first_mut() {
                 (o.full, o.vel) = ((f / 30).saturating_sub(1) as f32 / 4.0, Vec3::ZERO);
                 let c = o.center();
-                l.fixed = Some((Transform::from_translation(c + vec3(0.9, 0.1, 2.1)).looking_at(c - Vec3::Y * 0.25, Vec3::Y), 0.8));
+                l.fixed = Some((Transform::from_translation(c + vec3(0.9, 0.1, 2.1) * (0.9 + 0.5 * o.full) * if std::env::args().any(|a| a == "--voltati") { vec3(-1.0, 6.0, -1.0) } else { Vec3::ONE }).looking_at(c - Vec3::Y * 0.25, Vec3::Y), 0.8));
             }
         }
         "bomba" => {

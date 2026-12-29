@@ -66,12 +66,8 @@ fn web(p: Vec3) -> f32 {
     }
     two - one
 }
-/// La vescica: gobba e raggrinzita da sgonfia, tesa e quasi trasparente da piena, stretta in un pugno di tendini.
-fn sack(p: Vec3, k: f32, new: bool) -> (u8, f32) {
-    // da 0 sgonfia a 1 tesa
-    let full = (k - 1.0) / 0.85;
-    let up = 0.10 * k;
-    // tre gobbe di misura diversa: non è mai una palla
+/// La sagoma: tre gobbe di misura diversa, mai una palla, strette in un collo.
+fn lumps(p: Vec3, k: f32) -> f32 {
     let lump = |x: f32, y: f32, z: f32, r: f32| {
         let c = vec3(x, y, z) * k;
         ell(p, c, vec3(r, r * 1.06, r) * k)
@@ -80,7 +76,14 @@ fn sack(p: Vec3, k: f32, new: bool) -> (u8, f32) {
     d = blend(d, lump(0.066, 0.075, -0.046, 0.084), 0.04 * k);
     d = blend(d, lump(0.040, 0.190, 0.030, 0.062), 0.035 * k);
     let neck = cap(p, vec3(0.0, -0.02 * k, 0.0), vec3(0.0, -0.15, 0.0), 0.070, 0.036);
-    d = blend(d, neck, 0.05);
+    blend(d, neck, 0.05)
+}
+/// I cubetti della vescica, e l'aspetto di prima (`--reale 0`). Quella che si vede è `carnal::bag`.
+fn sack(p: Vec3, k: f32) -> (u8, f32) {
+    // da 0 sgonfia a 1 tesa
+    let full = (k - 1.0) / 0.85;
+    let up = 0.10 * k;
+    let mut d = lumps(p, k);
     let a = p.z.atan2(p.x);
     let q = p / k;
     // la carne sta in rilievo sulla rete; gonfiandosi si tira, e fra una maglia e l'altra traspare la brace
@@ -91,15 +94,9 @@ fn sack(p: Vec3, k: f32, new: bool) -> (u8, f32) {
     d -= ridge.sqrt() * 0.010 + fold * 0.008;
     let glow = ridge == 0.0 && q.y > -0.02;
     let skin = if glow { mat::BLISTER } else { mat::MUSCLE };
-    let vein = if new { carnal::veins(q * 13.0) } else { 0.0 };
-    d -= vein * 0.007 * k.min(1.4);
-    let skin = if vein > 0.35 { mat::FLESH } else { skin };
     let mut out = (if d < 0.0 { skin } else { mat::AIR }, d);
-    if new {
-        out = carnal::straps(p, k, out);
-    }
     // il pugno: tendini di lunghezza diversa che la tengono da sotto e si diramano salendo
-    for i in 0..if new { 0 } else { 7 } {
+    for i in 0..7 {
         let h = |s| hash3(IVec3::new(i, 5, 2), s);
         let b = i as f32 * TAU / 7.0 + 0.5 * h(1);
         let turn = |y: f32, r: f32, w: f32| vec3((b + w).cos() * r, y, (b + w).sin() * r);
@@ -140,28 +137,28 @@ fn string(p: Vec3) -> (u8, f32) {
 pub(super) fn warm() {
     shapes();
 }
-pub(super) fn shapes() -> &'static [Grid; 6] {
-    static MODEL: OnceLock<[Grid; 6]> = OnceLock::new();
+pub(crate) fn shapes() -> &'static [Grid; 8] {
+    static MODEL: OnceLock<[Grid; 8]> = OnceLock::new();
     MODEL.get_or_init(|| {
         std::thread::scope(|s| {
-            let jobs = [0, 1, 2, 3, 4, 5].map(|i| {
+            let jobs = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| {
                 s.spawn(move || {
                     // disegnati in piccolo, scolpiti in grande
                     let grown = |f: &dyn Fn(Vec3) -> (u8, f32), p: Vec3| {
                         let (m, d) = f(p / BIG);
                         (m, d * BIG)
                     };
-                    let mut g = if i < 5 {
+                    if i < 5 {
                         let k = SIZES[i];
                         let w = 0.20 * k + 0.09;
                         let (lo, hi) = (vec3(-w, -0.25, -w), vec3(w, 0.27 * k + 0.12, w));
-                        Grid::creature((lo * BIG, hi * BIG, VOX), 4, |p| grown(&|p| sack(p, k, false), p), |p| grown(&|p| sack(p, k, true), p))
+                        let form = carnal::Bag::new(k, |p| lumps(p / BIG, k) * BIG);
+                        Grid::creature((lo * BIG, hi * BIG, VOX), 4, |p| grown(&|p| sack(p, k), p), |p| form.at(p))
                     } else {
+                        let long = [1.0, 0.86, 0.72][i - 5];
                         let (lo, hi) = (vec3(-0.07, -ARM - 0.05, -0.07), vec3(0.07, 0.04, 0.07));
-                        Grid::sculpt(lo * BIG, hi * BIG, VOX, move |p| grown(&string, p))
-                    };
-                    g.tidy();
-                    g
+                        Grid::creature((lo * BIG, hi * BIG, VOX), 4, |p| grown(&|p| string(vec3(p.x, p.y / long, p.z)), p), |p| carnal::lash(p, ARM * BIG * long, i as i32 - 5))
+                    }
                 })
             });
             jobs.map(|j| j.join().unwrap())
@@ -220,7 +217,7 @@ impl Otre {
         let mut o = Otre {
             id: sack.id,
             sack: Some(sack),
-            arms: [(); ARMS].map(|_| Some(make(5))),
+            arms: std::array::from_fn(|k| Some(make(5 + k % 3))),
             swing: [Vec3::NEG_Y; ARMS],
             pos,
             vel: Vec3::ZERO,
