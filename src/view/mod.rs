@@ -2,6 +2,7 @@
 mod afar;
 mod angel;
 mod bench;
+mod board;
 mod burst;
 mod chart;
 mod crowd;
@@ -46,6 +47,7 @@ mod plunge;
 pub mod prova;
 mod ranges;
 mod real;
+mod realm;
 mod rig;
 mod fine;
 mod house;
@@ -414,6 +416,7 @@ impl Plugin for ViewPlugin {
                 .chain(),
         )
         .init_resource::<tier::Rows>()
+        .init_resource::<board::Board>()
         .init_resource::<flock::Flock>()
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
@@ -424,7 +427,7 @@ impl Plugin for ViewPlugin {
         .add_systems(
             Update,
             (
-                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, scene::mini).chain(),
+                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run).chain(),
                 plunge,
                 (camera, dome).chain(),
                 (style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(),

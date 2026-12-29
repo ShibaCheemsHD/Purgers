@@ -34,7 +34,8 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 30] = [
+const GAME: [&str; 31] = [
+    "tavolo",
     "scavi",
     "tracce",
     "segnali",
@@ -106,6 +107,12 @@ pub fn tints() -> super::style::Tints {
 fn nest() -> usize {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--nido").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+}
+
+/// Quale parte di una scena lunga, `--parte n`.
+pub fn part() -> u32 {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter().position(|x| x == "--parte").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
 }
 
 /// La zona delle prove: `--seme n`, e `--bioma campagna|foresta|borgo`.
@@ -470,6 +477,7 @@ pub fn from_args() -> Option<Script> {
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
         // il menu, le opzioni, la pausa nel deposito
+        "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
         "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170],
@@ -1720,6 +1728,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             _ => (vec3(-1.6, 2.2, 0.4), vec3(0.0, 0.2, -3.4)),
         };
         l.fixed = still(eye, to, 0.85);
+    }
+    if name == "tavolo" {
+        return;
     }
     if name == "deposito" {
         l.yaw = 0.0;

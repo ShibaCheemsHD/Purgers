@@ -50,7 +50,7 @@ pub const BONUS_PAY: f32 = 2.0;
 macro_rules! kinds {
     ($(#[$m:meta])* $name:ident { $($k:ident),* $(,)? }) => {
         $(#[$m])*
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         #[repr(u8)]
         pub enum $name { $($k),* }
         impl $name {

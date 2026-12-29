@@ -19,9 +19,6 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// Oggetto che appartiene al mondo di adesso: sparisce con lui.
 #[derive(Component)]
 pub struct Scene;
-/// La zona in miniatura sul tavolo.
-#[derive(Component)]
-pub struct Mini;
 /// Anelli lungo la caduta, dal più alto.
 #[derive(Component)]
 pub struct Hoop(i32);
@@ -389,84 +386,6 @@ pub fn hoops(view: Res<View>, flow: Res<Flow>, mut hoops: Query<(&Hoop, &mut Tra
         let n = past + (h.0 - past).rem_euclid(HOOPS);
         t.translation.y = -4.0 - STEP * n as f32;
     }
-}
-
-/// La zona scelta, in miniatura sul tavolo: si rifà quando se ne sceglie un'altra.
-pub fn mini(
-    mut cmd: Commands,
-    view: Res<View>,
-    flow: Res<Flow>,
-    mats: Res<Mats>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    old: Query<Entity, With<Mini>>,
-    mut shown: Local<Option<(u32, u32)>>,
-) {
-    let now = Some((view.epoch, flow.zone.seed));
-    if *shown == now {
-        return;
-    }
-    *shown = now;
-    old.iter().for_each(|e| cmd.entity(e).despawn());
-    if view.sim.fence.is_none() {
-        return;
-    }
-    let at = depot::stop(Stop::Map) + Vec3::Y * TABLE.0;
-    cmd.spawn((
-        Scene,
-        Mini,
-        style::Bare,
-        Mesh3d(meshes.add(mesh::poles(&model(&flow.zone)))),
-        MeshMaterial3d(mats.0.clone()),
-        Transform::from_translation(at),
-    ));
-}
-fn model(z: &Zone) -> Vec<Pole> {
-    // il plastico sta tutto dentro il tavolo, quanto grande sia la zona
-    let k = 0.83 / ARENA;
-    let on = |p: Vec2, y: f32| vec3(p.x * k, y, p.y * k);
-    let base = 0.045;
-    let mut out = vec![slab(Vec3::Y * 0.022, vec3(ARENA * k, 0.022, ARENA * k), mat::EARTH)];
-    // un disco: quattro scatole girate
-    let disc = |out: &mut Vec<Pole>, c: Vec3, r: f32, high: f32, m: u8| {
-        for i in 0..4 {
-            let d = Quat::from_rotation_y(i as f32 * PI / 4.0) * Vec3::X * r;
-            out.push((c - d, c + d, vec2(r * 0.414, high * 0.5), m));
-        }
-    };
-    for (p, wide, high) in &z.hills {
-        for (r, y) in [(0.95, 0.25), (0.65, 0.6), (0.35, 0.95)] {
-            let tall = high * k * 2.0 * y;
-            disc(&mut out, on(*p, base + tall * 0.5), wide * k * r, tall, mat::CONCRETE);
-        }
-    }
-    for n in &z.nests {
-        let plan = n.kind.plan().turn(n.dir);
-        let tall = if n.kind == Kind::Ossuary { 0.07 } else { 0.03 };
-        for r in &plan.rooms {
-            disc(&mut out, on(n.at + r.at, base + tall * 0.5), r.r * k, tall, mat::FLESH);
-        }
-        for w in &plan.ways {
-            let (a, b, _) = plan.span(w);
-            let (a, b) = (on(n.at + a, base + 0.012), on(n.at + b, base + 0.012));
-            if a.distance(b) > 0.005 {
-                out.push((a, b, vec2(w.wide * 0.5 * k, 0.012), mat::MUSCLE));
-            }
-        }
-    }
-    for (p, turn, _) in &z.yards {
-        for i in 0..4 {
-            let off = Quat::from_rotation_y(turn + i as f32 * 1.7) * vec3(0.017, 0.0, 0.0);
-            let tall = 0.02 + 0.011 * ((i * 7 + 3) % 4) as f32;
-            out.push(slab(on(*p, base + tall * 0.5) + off, vec3(0.009, tall * 0.5, 0.008), mat::STEEL));
-        }
-    }
-    // dove si cade e da dove si riparte
-    let land = on(z.land, base);
-    disc(&mut out, land + Vec3::Y * 0.006, 0.045, 0.012, mat::STRIPE);
-    let lift = on(z.lift, base);
-    out.push(tube(lift, lift + Vec3::Y * 0.30, 0.008, mat::HALO));
-    disc(&mut out, lift + Vec3::Y * 0.31, 0.022, 0.04, mat::HALO);
-    out
 }
 
 // ----------------------------------------------------------------- montacarichi
