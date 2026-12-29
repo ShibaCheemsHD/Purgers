@@ -106,13 +106,31 @@ fn spread<T: Send>(side: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 
 impl Filth {
+    /// Nessuno sporco, per `n` gole.
+    fn none(n: usize) -> Filth {
+        Filth {
+            at: Vec3::ZERO,
+            tiles: 0,
+            side: 0,
+            now: vec![],
+            full: vec![],
+            low: vec![],
+            total: 1.0,
+            sum: 0.0,
+            owner: vec![],
+            room: vec![DRY; n],
+            patch: vec![],
+            stock: vec![],
+            revs: vec![],
+        }
+    }
     fn new(mid: Vec3, plan: &Plan, throats: &[Throat], soil: &Soil, seed: u32) -> Filth {
         let tiles = ((plan.reach() + 3.0) * 2.0 / (TILE as f32 * CELL)).ceil() as usize;
         let side = tiles * TILE;
         let half = side as f32 * CELL * 0.5;
         let at = vec3(mid.x - half, 0.0, mid.z - half);
         let spot = |i: usize| (vec2((i % side) as f32, (i / side) as f32) + 0.5) * CELL;
-        let low: Vec<f32> = spread(side, |i| soil.at(at + vec3(spot(i).x, 0.0, spot(i).y)));
+        let low: Vec<f32> = spread(side, |i| soil.bare(at + vec3(spot(i).x, 0.0, spot(i).y)));
         let full: Vec<f32> = spread(side, |i| {
             let q = spot(i) - half;
             let (d, hall) = plan.inside(q);
@@ -297,7 +315,7 @@ impl Filth {
         for z in cell(lo.y, self.at.z, -1)..=cell(hi.y, self.at.z, 1) {
             for x in cell(lo.x, self.at.x, -1)..=cell(hi.x, self.at.x, 1) {
                 let i = (x + z * n) as usize;
-                self.low[i] = soil.at(self.mid(i));
+                self.low[i] = soil.bare(self.mid(i));
                 if self.now[i] > 0.0 {
                     let t = x as usize / TILE + z as usize / TILE * self.tiles;
                     self.revs[t] = self.revs[t].wrapping_add(1);
@@ -453,6 +471,8 @@ pub struct Nest {
     pub at: Vec3,
     /// Dal centro al punto più lontano.
     pub reach: f32,
+    /// La sala della creatura in cui sta, se è cresciuto dentro di lei: si muove con lei.
+    pub aboard: Option<&'static str>,
     pub plan: Plan,
     pub filth: Filth,
     pub throats: Vec<Throat>,
@@ -471,6 +491,29 @@ pub struct Nest {
     t: f32,
 }
 impl Nest {
+    /// Le gole di una sala della creatura. La carne è sua: niente sporco da raschiare, basta chiuderle.
+    pub(super) fn aboard(hall: &'static str, at: Vec3, r: f32, throats: Vec<Throat>) -> Nest {
+        let yard = Room { at: Vec2::ZERO, r, deep: 0.0, lid: None };
+        let plan = Plan { rooms: vec![yard], ways: vec![], throats: vec![], free: vec![], hills: vec![], bores: vec![], spin: 0.0 };
+        Nest {
+            kind: Kind::Womb,
+            at,
+            reach: r,
+            aboard: Some(hall),
+            plan,
+            filth: Filth::none(throats.len()),
+            throats,
+            cords: vec![],
+            lamps: vec![],
+            nooks: vec![],
+            dens: vec![],
+            awake: false,
+            pure: None,
+            ribs: vec![],
+            vaults: vec![],
+            t: 0.0,
+        }
+    }
     pub fn alive(&self) -> usize {
         self.throats.iter().filter(|s| s.alive).count()
     }
@@ -479,10 +522,17 @@ impl Nest {
         self.plan.ways.is_empty()
     }
     pub fn name(&self) -> &'static str {
-        if self.lone() { "Gola isolata" } else { self.kind.name() }
+        match self.aboard {
+            Some(name) => name,
+            None if self.lone() => "Gola isolata",
+            None => self.kind.name(),
+        }
     }
     /// Metri dal bordo del nido, positivi dentro.
     pub fn inside(&self, p: Vec3) -> f32 {
+        if self.aboard.is_some() && !(-4.0..self.reach).contains(&(p.y - self.at.y)) {
+            return -99.0;
+        }
         self.plan.inside(vec2(p.x - self.at.x, p.z - self.at.z)).0
     }
 }
@@ -1033,6 +1083,7 @@ impl World {
             kind,
             at,
             reach: plan.reach(),
+            aboard: None,
             plan,
             filth,
             throats,
@@ -1162,7 +1213,9 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Roar, n.at, 1.0));
             let k = n.throats.len();
             out.ev.push(Ev::Label(match k {
-                1 => "Una gola cresciuta da sola: chiudila".into(),
+                1 if n.aboard.is_none() => "Una gola cresciuta da sola: chiudila".into(),
+                1 => format!("{}: one throat to close", n.name()),
+                _ if n.aboard.is_some() => format!("{}: {k} throats to close", n.name()),
                 _ => format!("{}: il nido si è svegliato, chiudi le {k} gole", n.name()),
             }));
         }
@@ -1204,6 +1257,7 @@ impl World {
         let n = &self.nests[i];
         let (at, size) = (n.throats[k].at, n.throats[k].size);
         out.ev.push(Ev::Label(match n.alive() {
+            0 if n.aboard.is_some() => format!("{}: chamber clear", n.name()),
             0 => "Ultima gola chiusa: ora ripulisci".into(),
             1 => "Gola chiusa: ne resta una".to_string(),
             n => format!("Gola chiusa: ne restano {n}"),
@@ -1218,7 +1272,7 @@ impl World {
             n.pure = Some(0.0);
             out.ev.push(Ev::Purified(n.at));
             out.ev.push(Ev::Sound(Snd::Bell, n.at, 1.0));
-            out.ev.push(Ev::Label(if n.lone() { "Gola estirpata" } else { "ZONA PURIFICATA" }.into()));
+            out.ev.push(Ev::Label(if n.lone() { "Gole estirpate" } else { "ZONA PURIFICATA" }.into()));
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
         }
         // l'onda attraversa tutto il nido in cinque secondi
@@ -1251,7 +1305,8 @@ impl World {
             }
         }
         fallen.sort_by_key(|f| std::cmp::Reverse(f.1));
-        let big = self.props.iter().map(|p| p.body.grid.mass()).fold(0.0, f32::max) * 0.15;
+        // pesare costa: si guarda solo ciò che cade adesso
+        let big = fallen.iter().map(|f| self.props[f.1].body.grid.mass()).fold(0.0, f32::max) * 0.15;
         for (k, w) in fallen {
             let heavy = self.props[w].body.grid.mass() > big;
             if self.chunks.len() < 90 && (heavy || k % 3 == 0) {

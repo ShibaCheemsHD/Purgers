@@ -1225,7 +1225,14 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
         (Stage::Depot, _) => ("Deposito", format!("Prossimo turno: {}, {}", flow.title(), flow.sky())),
         (Stage::Shift, Some(s)) => {
             let far = format!("{pure} di {GOAL} fatti, {}", flow.title());
+            let beast = sim.soil.hulk.as_ref().map(|h| (h.heart, h.dying.is_some(), sim.soil.aboard(p.pos)));
             match s.phase {
+                Phase::Work if let Some((heart, dead, aboard)) = beast => match () {
+                    _ if dead => ("Call the lift", format!("The First Draft is dead. Extra nests: {pure} of {}", s.zone.nests.len())),
+                    _ if heart < 1.0 => ("Destroy the core", format!("{:.0}% left", (heart * 100.0).ceil())),
+                    _ if aboard => ("Find the core", "Flesh can be dug, bone plates can't".into()),
+                    _ => ("Kill the First Draft", "Get in through the mouth or climb the tail".into()),
+                },
                 Phase::Work if pure == 0 => ("Purifica i nidi", far),
                 Phase::Work if pure < GOAL => ("Purifica un altro nido", far),
                 Phase::Work => ("Chiama il montacarichi", "Turno compiuto. Se vuoi, pulisci anche gli altri".into()),
@@ -1275,6 +1282,9 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
         c.skin(Tag::BroodBar, |s| (s.dial.y, s.more.x) = (alive as f32 / all.max(1) as f32, all as f32));
         let left = n.filth.left();
         let say = format!("{:.0}% sporco", left * 100.0);
+        // dentro la creatura non c'è sporco da raschiare: basta chiudere le gole
+        c.keep(Tag::Filth, n.aboard.is_none());
+        c.keep(Tag::FilthBar, n.aboard.is_none());
         c.say(Tag::Filth, say, BONE);
         c.skin(Tag::FilthBar, |s| (s.dial.y, s.more.y) = (left, ENOUGH));
     }
@@ -1453,7 +1463,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
             None => (false, "", ""),
         },
         (Stage::Shift, Some(s)) if s.phase == Phase::Work && far(s) < REACH && s.down.is_none() => {
-            let less = sim.cleansed() < GOAL;
+            let less = !sim.hunted().unwrap_or(sim.cleansed() >= GOAL);
             let warn = if less {
                 "Il turno non è finito: varrà come interrotto"
             } else {
@@ -1635,9 +1645,10 @@ fn drop_page(c: &mut Canvas, flow: &Flow) {
         return;
     }
     let wait = flow.t > 4.0;
-    let (title, say) = match flow.range {
+    let (title, say): (String, String) = match flow.range {
         true => ("Campo prova".into(), "Un attimo che lo preparo".into()),
         false if wait => (flow.title(), "La zona si sta ancora formando".into()),
+        false if !flow.zone.route.is_empty() => (flow.title(), "Find the core of the First Draft and get back to the lift".into()),
         false => (flow.title(), format!("Purifica {GOAL} nidi e torna al montacarichi")),
     };
     c.say(Tag::DropTitle, title, BONE);
@@ -1648,7 +1659,10 @@ fn chart_update(c: &mut Canvas, sim: &Sim, all: &[Place], p: &Player, look: &Loo
     let Some(s) = &sim.shift else { return };
     let pct = |at: Vec3| chart::spot(vec2(at.x, at.z)) * 100.0;
     c.say(Tag::MapTitle, format!("Zona {:04}", s.zone.seed % 10_000), BONE);
-    let task = format!("{told}. Nidi puliti: {} di {GOAL}", sim.cleansed());
+    let task = match sim.hunted() {
+        Some(_) => format!("{told}. Extra nests: {} of {}", sim.cleansed(), s.zone.nests.len()),
+        None => format!("{told}. Nidi puliti: {} di {GOAL}", sim.cleansed()),
+    };
     c.say(Tag::MapTask, task, LAMP);
     for k in 0..crate::sim::shift::SPARES as usize {
         c.icon(Tag::MapSpare(k), Icon::Spare, if k < s.spares as usize { BONE } else { COLD.with_alpha(0.30) });

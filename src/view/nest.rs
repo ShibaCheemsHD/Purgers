@@ -543,6 +543,12 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
             out.push((at, 9.0, 0.42 * beat * l.size, Color::srgb(1.0, 0.42, 0.16)));
         }
     }
+    if let Some(h) = &sim.soil.hulk {
+        out.extend(h.lamps().into_iter().enumerate().map(|(k, (at, far, power, tone))| {
+            let beat = 0.82 + 0.18 * (t * 1.4 + k as f32 * 1.7).sin();
+            (at, far, power * beat, Color::srgb_from_array(tone))
+        }));
+    }
     out
 }
 

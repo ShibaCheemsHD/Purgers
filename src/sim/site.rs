@@ -82,6 +82,30 @@ impl Props {
         self.all.push(p);
         self.age += 1;
     }
+    /// Sposta una struttura che sta addosso alla creatura.
+    pub fn carry(&mut self, w: usize, pose: super::Pose) {
+        let was = self.span[w];
+        self.all[w].body.pose = pose;
+        let now = span(&self.all[w]);
+        self.span[w] = now;
+        let cells = |s: &(Vec3, Vec3)| [at(s.0.z - PAD), at(s.1.z + PAD), at(s.0.x - PAD), at(s.1.x + PAD)];
+        let (a, b) = (cells(&was), cells(&now));
+        if a == b {
+            return;
+        }
+        for z in a[0]..=a[1] {
+            for x in a[2]..=a[3] {
+                self.grid[x + z * SIDE].retain(|i| *i as usize != w);
+            }
+        }
+        for z in b[0]..=b[1] {
+            for x in b[2]..=b[3] {
+                let c = &mut self.grid[x + z * SIDE];
+                let k = c.partition_point(|i| (*i as usize) < w);
+                c.insert(k, w as u32);
+            }
+        }
+    }
     /// Toglie la struttura `w`; le altre scalano di un posto, come in un `Vec`.
     pub fn remove(&mut self, w: usize) -> Prop {
         for c in self.grid.iter_mut().filter(|c| c.last().is_some_and(|l| *l as usize >= w)) {

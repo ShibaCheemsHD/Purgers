@@ -189,9 +189,12 @@ const FEW: usize = (HALF * 2.0 / WIDE) as usize + 1;
 impl Soil {
     /// Colline e valli vere. `low` sono i cerchi che stanno a quota zero, cioè nidi e gole: attorno il terreno sale, e
     /// dal crinale si vede dentro. I torrenti stanno nelle valli perché le valli le hanno fatte loro. Il borgo sta in alto.
-    pub fn hills(&mut self, plan: &Plan, (wide, tall, ridge): (f32, f32, f32), low: &[(Vec2, f32)], town: Option<Vec2>, seed: u32) {
+    /// `tread` è il giro della creatura enorme: raggio e mezza larghezza. Lì i colli restano bassi, spianati dal suo peso, o
+    /// le entrerebbero nel ventre; dai colli attorno le si salta sulla schiena.
+    pub fn hills(&mut self, plan: &Plan, (wide, tall, ridge): (f32, f32, f32), low: &[(Vec2, f32)], town: Option<Vec2>, tread: Option<(f32, f32)>, seed: u32) {
         let streams: Vec<Vec<Vec2>> =
             plan.water.iter().filter(|b| b.wide > 2.0).map(|b| along(&b.line, 6.0).into_iter().map(|p| p.0).collect()).collect();
+        let worn = |p: Vec2| tread.map_or(0.0, |(r, half)| 1.0 - soft(((p.length() - r).abs() - half) / 60.0));
         let at = |i: usize| {
             let p = vec2((i % FEW) as f32, (i / FEW) as f32) * WIDE - HALF;
             let q = p + (vec2(lump(p / 90.0, seed + 11), lump(p / 90.0, seed + 12)) - 0.5) * 70.0;
@@ -209,7 +212,7 @@ impl Soil {
             // oltre la linea si torna a zero, al buio. Come `gloom::depth`, ma senza salti verso l'interno
             let four = |v: f32| (v / HALF).powi(8);
             let edge = (four(p.x) + four(p.y)).powf(0.125) * HALF - super::gloom::LINE;
-            tall * h * soft((brook - 8.0) / 105.0) * soft((nest - 4.0) / 120.0) * soft((44.0 - edge) / 110.0)
+            tall * h * (1.0 - 0.92 * worn(p)) * soft((brook - 8.0) / 105.0) * soft((nest - 4.0) / 120.0) * soft((44.0 - edge) / 110.0)
         };
         let work = std::thread::available_parallelism().map_or(2, |n| n.get());
         let mut big = vec![0.0f32; FEW * FEW];
@@ -242,7 +245,7 @@ impl Soil {
             };
             let (u, v) = (four(f.x), four(f.y));
             let from = i.x as usize - 1 + (i.y as usize - 1) * FEW;
-            h + (0..16).map(|k| big[from + k % 4 + k / 4 * FEW] * u[k % 4] * v[k / 4]).sum::<f32>()
+            h * (1.0 - 0.5 * worn(p)) + (0..16).map(|k| big[from + k % 4 + k / 4 * FEW] * u[k % 4] * v[k / 4]).sum::<f32>()
         });
     }
 

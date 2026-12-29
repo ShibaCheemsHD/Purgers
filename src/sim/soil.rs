@@ -1,6 +1,7 @@
 //! Il terreno: una quota per ogni punto. Piatto quasi ovunque, scavato o rialzato dove servono buche e colline.
 //!
 //! Chi cammina, i raggi, lo sporco e la fisica leggono tutti la stessa quota.
+use super::hulk::Hulk;
 use super::WallProbe;
 use super::site::Props;
 use super::vault::{FAR, KNEE, Vault};
@@ -131,6 +132,9 @@ pub struct Soil {
     /// Di che cosa è fatta la superficie, casella per casella (`PATCHES` per lato), e da che parte vanno i solchi, in
     /// 256esimi di mezzo giro. Vuoto dove è terra e basta.
     pub paint: Vec<[u8; 2]>,
+    /// La creatura enorme, quando c'è: è terreno che cammina. Le domande sul terreno guardano anche lei, quelle che
+    /// cominciano per `bare` solo la terra.
+    pub hulk: Option<Box<Hulk>>,
     /// Perché la terra è fatta così, un valore al metro: umido, roccia, calpestato, fertile (`erode.rs`).
     pub cause: Vec<[u8; 4]>,
     /// Che cosa c'è vicino, casella per casella: muro, tronco, chioma (`foot.rs`).
@@ -488,6 +492,17 @@ impl Soil {
     pub fn roofed(&self, p: Vec3) -> bool {
         let top = self.bare_on(p);
         p.y < top.y - 1.0 && self.vault.near(p) && self.vault.dist(top - Vec3::Y * 0.3) <= 0.0
+            || self.hulk.as_ref().is_some_and(|h| h.over(p, 0.0) && h.raycast(p + Vec3::Y * 1.2, Vec3::Y, 130.0).is_some())
+    }
+    /// Il primo punto che tocca chi cade dal cielo: la terra, o la schiena della creatura.
+    pub fn sky_on(&self, p: Vec3) -> Vec3 {
+        let y = self.bare(p);
+        let back = self.hulk.as_ref().and_then(|h| h.floor(p.with_y(y + 200.0)));
+        p.with_y(back.map_or(y, |b| b.max(y)))
+    }
+    /// Il punto è dentro la terra o dentro la carne?
+    pub fn solid(&self, p: Vec3) -> bool {
+        self.room(p) < 0.0 || self.hulk.as_ref().is_some_and(|h| h.dist(p) < 0.0)
     }
     /// La quota della superficie, senza guardare che cosa c'è sotto.
     pub fn bare(&self, p: Vec3) -> f32 {
@@ -549,8 +564,14 @@ impl Soil {
         // lontano da ogni galleria non si può essere sotto terra: è chi chiede la quota della superficie
         (v.dist(p.with_y(o)) <= 0.02 - FAR).then_some(top)
     }
-    /// La quota del terreno per chi ha i piedi in `p`. Con `p.y` a zero, o sopra, è quella della superficie.
+    /// La quota su cui poggia chi ha i piedi in `p`: la terra, o la carne della creatura se ce l'ha sotto. Conta il
+    /// pavimento più vicino sotto di lui, non quello più alto.
     pub fn at(&self, p: Vec3) -> f32 {
+        let y = self.earth(p);
+        self.hulk.as_ref().and_then(|h| h.floor(p)).map_or(y, |f| f.max(y))
+    }
+    /// La quota della terra per chi ha i piedi in `p`. Con `p.y` a zero, o sopra, è quella della superficie.
+    pub fn earth(&self, p: Vec3) -> f32 {
         let top = self.bare(p);
         if !self.vault.near(p) {
             return top;
@@ -563,6 +584,23 @@ impl Soil {
     }
     /// Verso della salita: metri di quota per metro.
     pub fn slope(&self, p: Vec3) -> Vec3 {
+        let Some(h) = self.hulk.as_ref().filter(|h| h.over(p, 1.0) && h.floor(p).is_some_and(|y| y > self.earth(p))) else {
+            return self.earth_slope(p);
+        };
+        // sulla carne si sale un gradino alla volta: la pendenza si misura larga quanto un passo, e le pareti non contano
+        const E: f32 = 0.7;
+        let here = self.at(p);
+        let high = |q: Vec3| if h.dist(q + Vec3::Y * super::hulk::KNEE) < 0.0 { None } else { Some(self.at(q)) };
+        let d = |a: Vec3| match (high(p + a * E), high(p - a * E)) {
+            (Some(x), Some(y)) => (x - y) / (2.0 * E),
+            (Some(x), None) => (x - here) / E,
+            (None, Some(y)) => (here - y) / E,
+            _ => 0.0,
+        };
+        vec3(d(Vec3::X), 0.0, d(Vec3::Z))
+    }
+    /// La salita della terra, gallerie comprese, senza guardare la creatura.
+    pub fn earth_slope(&self, p: Vec3) -> Vec3 {
         if self.high.is_empty() {
             return Vec3::ZERO;
         }
@@ -571,7 +609,7 @@ impl Soil {
         }
         let e = GRAIN * 0.5;
         // contro una parete il pavimento finisce, non sale
-        let here = self.at(p);
+        let here = self.earth(p);
         let on = |a: Vec3| self.tread((p + a * e).with_y(here), self.bare(p + a * e)).unwrap_or(here);
         let d = |a: Vec3| (on(a) - on(-a)) / (2.0 * e);
         vec3(d(Vec3::X), 0.0, d(Vec3::Z))
@@ -583,10 +621,14 @@ impl Soil {
         around.map(|d| d * -(self.at(p + d * r) - here - 0.75 * r).clamp(0.0, 1.0)).sum::<Vec3>().clamp_length_max(1.0)
     }
     pub fn normal(&self, p: Vec3) -> Vec3 {
+        // sulla carne può guardare ovunque: pareti e soffitti compresi
+        if let Some(n) = self.hulk.as_ref().and_then(|h| h.face(p)) {
+            return n;
+        }
         if self.vault.near(p) && ((p.y - self.bare(p)).abs() > 0.15 || self.open(p)) && self.vault.dist(p) > -0.4 {
             return self.vault.normal(p);
         }
-        (Vec3::Y - self.slope(p)).normalize()
+        (Vec3::Y - self.earth_slope(p)).normalize()
     }
     /// Dove è troppo ripido per starci: di quanto si scivola verso il basso.
     pub fn slip(&self, p: Vec3) -> Option<Vec3> {
@@ -597,7 +639,7 @@ impl Soil {
     /// Terreno quasi piano entro `r`: sale o scende al massimo di quattro centimetri per metro.
     pub fn even(&self, p: Vec3, r: f32) -> bool {
         let mid = self.at(p);
-        self.high.is_empty()
+        self.high.is_empty() && self.hulk.is_none()
             || (0..17).all(|k| {
                 let a = k as f32 * 2.4;
                 (self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()) - mid).abs() < 0.04 * r
@@ -610,6 +652,19 @@ impl Soil {
     }
 
     pub fn raycast(&self, o: Vec3, d: Vec3, max: f32) -> Option<f32> {
+        let earth = self.bare_raycast(o, d, max);
+        let flesh = self.hulk.as_ref().and_then(|h| h.raycast(o, d, earth.unwrap_or(max)));
+        flesh.map(|f| f.0).or(earth)
+    }
+    /// Il raggio tocca la creatura prima della terra? Di che materia è lì.
+    pub fn flesh(&self, p: Vec3) -> Option<u8> {
+        self.hulk.as_ref()?.touched(p)
+    }
+    /// `p` sta sulla creatura o dentro di lei?
+    pub fn aboard(&self, p: Vec3) -> bool {
+        self.hulk.as_ref().is_some_and(|h| h.holds(p, self.bare(p)))
+    }
+    pub fn bare_raycast(&self, o: Vec3, d: Vec3, max: f32) -> Option<f32> {
         if self.high.is_empty() {
             let t = if d.y < -1e-4 { -o.y / d.y } else { -1.0 };
             return (t > 0.0 && t < max).then_some(t);
@@ -658,8 +713,11 @@ pub struct Land<'a> {
 impl WallProbe for Land<'_> {
     fn probe(&self, pos: Vec3, r: f32, lo: f32, hi: f32) -> Option<(Vec3, usize)> {
         let walls = self.props.near(pos, r).filter(|w| !w.low).filter_map(|w| w.probe(pos, r, lo, hi));
+        // nella carne si sale su qualunque gradino basso: conta solo ciò che arriva sopra il ginocchio
+        let flesh = || self.soil.hulk.as_ref()?.probe(pos, r, lo.max(0.5), hi.max(0.8)).map(|s| (s, 1));
         walls
             .max_by_key(|h| h.1)
+            .or_else(flesh)
             .or_else(|| self.soil.wall(pos, r, lo, hi).map(|s| (s, 1)))
             .or_else(|| self.soil.slip(pos).map(|s| (s, 0)))
     }
@@ -667,7 +725,13 @@ impl WallProbe for Land<'_> {
         self.props.floor(p, self.soil.at(p))
     }
     fn what(&self, p: Vec3) -> u8 {
-        if self.soil.room(p) < 0.0 { super::voxel::mat::EARTH } else { self.props.what(p) }
+        if self.soil.room(p) < 0.0 {
+            return super::voxel::mat::EARTH;
+        }
+        match &self.soil.hulk {
+            Some(h) if h.dist(p) < 0.0 => h.touched(p).unwrap_or(super::voxel::mat::FLESH),
+            _ => self.props.what(p),
+        }
     }
 }
 

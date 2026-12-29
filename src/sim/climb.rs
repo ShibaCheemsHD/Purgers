@@ -90,6 +90,11 @@ fn under(p: Vec3, n: Vec3, r: f32, walls: &dyn WallProbe) -> Option<Vec3> {
 }
 
 impl Grip {
+    /// La superficie a cui si tiene si è spostata.
+    pub fn ferry(&mut self, d: Quat) {
+        (self.n, self.lay, self.show) = (d * self.n, (d * self.lay).normalize(), (d * self.show).normalize());
+        self.lean = self.lean.map(|l| d * l);
+    }
     /// Sta su qualcosa di troppo ripido per camminarci.
     pub fn wall(&self) -> bool {
         self.on && self.n.y < WALL

@@ -30,7 +30,7 @@ pub struct Crate {
     pub station: bool,
     pub yaw: f32,
     /// La struttura che si vede, se nessuno l'ha ancora distrutta.
-    prop: u32,
+    pub(super) prop: u32,
 }
 
 pub struct Station {
@@ -301,7 +301,7 @@ impl World {
         let p = &self.players[i];
         let (from, yaw) = (p.pos, p.yaw);
         if self.soil.roofed(from) {
-            out.ev.push(Ev::Label("Sotto terra la stazione non arriva: esci all'aperto".into()));
+            out.ev.push(Ev::Label("Al chiuso la stazione non arriva: esci all'aperto".into()));
             return;
         }
         // non attraverso un muro: si ferma prima di ciò che c'è davanti

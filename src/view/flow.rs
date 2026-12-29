@@ -71,6 +71,8 @@ pub enum Act {
 pub struct Tally {
     pub end: End,
     pub pure: usize,
+    /// La creatura è morta? Niente se nella zona non c'era.
+    pub hunted: Option<bool>,
     /// Ogni nido, e se è stato purificato.
     pub nests: Vec<(Kind, bool)>,
     pub flayed: usize,
@@ -133,7 +135,7 @@ impl Flow {
             sheet: if range { Sheet::None } else { Sheet::Main },
             from: Sheet::Main,
             t: 0.0,
-            zone: if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) },
+            zone: if scripted { super::prova::zone() } else { Zone::next(next_seed(now)) },
             picked: 0.0,
             range: false,
             glide: false,
@@ -177,7 +179,7 @@ impl Flow {
     }
     pub fn choose(&mut self, seed: u32) {
         (self.job, self.baked, self.picked) = (None, None, 0.0);
-        self.zone = Zone::roll(seed);
+        self.zone = Zone::next(seed);
     }
     pub fn title(&self) -> String {
         format!("Zona {:04}", self.zone.seed % 10_000)
@@ -514,6 +516,7 @@ pub fn run(
         flow.tally = Some(Tally {
             end,
             pure: view.sim.cleansed(),
+            hunted: view.sim.hunted(),
             nests: view.sim.nests.iter().filter(|n| !n.lone()).map(|n| (n.kind, n.pure.is_some())).collect(),
             flayed: view.sim.kills,
             fleas: view.sim.squashed,

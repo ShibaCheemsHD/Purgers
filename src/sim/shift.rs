@@ -18,8 +18,13 @@ use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Nidi da purificare perché il turno conti come finito. Gli altri sono in più.
+/// Nidi da purificare perché il turno conti come finito, dove non c'è la creatura. Gli altri sono in più.
 pub const GOAL: usize = 2;
+/// Il giro della creatura attorno alla zona, e quanto spazio le serve da ogni parte: lì non cresce nessun nido, e non si
+/// atterra né si riparte.
+pub const TRACK: (f32, f32) = (230.0, 94.0);
+/// Quanto lontano da chi atterra comincia il suo giro, in radianti: se ne vede la sagoma appena giù.
+const LEAD: f32 = 0.75;
 /// Quante volte si può essere rimandati giù dopo essere caduti.
 pub const SPARES: u32 = 3;
 /// Secondi tra la chiamata e l'arrivo del montacarichi, e da che distanza si può chiamare.
@@ -77,13 +82,19 @@ pub struct Zone {
     /// I punti di interesse tra un nido e l'altro: dove, girati di quanto, che cosa.
     pub yards: Vec<(Vec2, f32, Spot)>,
     pub hills: Vec<(Vec2, f32, f32)>,
+    /// Il giro che fa la creatura, da dove comincia. Vuoto se in questa zona non c'è.
+    pub route: Vec<Vec2>,
     /// Dove si atterra e dove arriva il montacarichi.
     pub land: Vec2,
     pub lift: Vec2,
 }
 
-/// I nidi di una zona, dal più grande. E quante volte si ripete l'elenco dei punti di interesse.
+/// I nidi di una zona, dal più grande: dove c'è la creatura solo i primi tre. E quante volte si ripete l'elenco dei punti di interesse.
 const NESTS: [Kind; 5] = [Kind::Womb, Kind::Crypt, Kind::Ossuary, Kind::Crypt, Kind::Ossuary];
+/// Un cerchio di raggio `r` in `p` resta fuori da dove passa la creatura?
+fn aside(p: Vec2, r: f32) -> bool {
+    (p.length() - TRACK.0).abs() > TRACK.1 + r
+}
 const MORE: usize = 2;
 
 /// I cerchi che un nido occupa, per tenergli lontano il resto.
@@ -110,10 +121,18 @@ impl Zone {
         // qualche pianta non riesce: si riprova, sempre nello stesso modo per lo stesso seme
         Zone::of(seed, Biome::ALL[seed as usize % 3])
     }
-    pub fn of(seed: u32, biome: Biome) -> Zone {
-        (0..50).find_map(|k| Zone::attempt(seed, biome, seed as u64 * 64 + k)).expect("nessuna pianta possibile")
+    /// La zona di un turno: una su tre ha la creatura enorme.
+    pub fn next(seed: u32) -> Zone {
+        if seed % 3 == 0 { Zone::hunt(seed, Biome::ALL[seed as usize / 3 % 3]) } else { Zone::roll(seed) }
     }
-    fn attempt(seed: u32, biome: Biome, luck: u64) -> Option<Zone> {
+    pub fn of(seed: u32, biome: Biome) -> Zone {
+        (0..50).find_map(|k| Zone::attempt(seed, biome, seed as u64 * 64 + k, false)).expect("nessuna pianta possibile")
+    }
+    /// Una zona con la creatura enorme: il turno è ucciderla, i nidi sono in più.
+    pub fn hunt(seed: u32, biome: Biome) -> Zone {
+        (0..200).find_map(|k| Zone::attempt(seed, biome, seed as u64 * 256 + k, true)).expect("nessuna pianta possibile")
+    }
+    fn attempt(seed: u32, biome: Biome, luck: u64, hunt: bool) -> Option<Zone> {
         let mut r = Rng::new(luck + 1);
         (0..8).for_each(|_| _ = r.f());
         // tutto quello che serve a giocare sta prima del buio
@@ -127,7 +146,9 @@ impl Zone {
             }
             p
         };
-        // il Grembo, che è il più grande, e gli altri due attorno
+        // dove passa la creatura non può stare niente di fisso
+        let aside = |p: Vec2, r: f32| !hunt || aside(p, r);
+        // il Grembo, che è il più grande, e gli altri attorno
         let mut nests: Vec<Site> = vec![];
         let mut full: Vec<(Vec2, f32)> = vec![];
         // il borgo sta verso il mezzo, e i nidi gli crescono attorno
@@ -135,12 +156,12 @@ impl Zone {
         if biome == Biome::Town {
             full.push((town, CORE));
         }
-        for kind in NESTS {
+        for kind in NESTS.into_iter().take(if hunt { 3 } else { 5 }) {
             let mut best: Option<(f32, Site, Vec<(Vec2, f32)>)> = None;
-            for _ in 0..160 {
+            for _ in 0..if hunt { 600 } else { 160 } {
                 let s = Site { kind, at: spot(&mut r), dir: Vec2::from_angle(r.f() * TAU) };
                 let f = footprint(&s);
-                if !inside(&f) {
+                if !inside(&f) || !f.iter().all(|(p, r)| aside(*p, *r)) {
                     continue;
                 }
                 let free = gap(&f, &full).min(150.0);
@@ -159,7 +180,7 @@ impl Zone {
         let mut ends: Option<(f32, Vec2, Vec2)> = None;
         for _ in 0..600 {
             let (a, b) = (spot(&mut r), spot(&mut r));
-            let ok = away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 520.0;
+            let ok = aside(a, 12.0) && aside(b, 12.0) && away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 520.0;
             let far = a.distance(b) + 40.0 * r.f();
             if ok && ends.as_ref().is_none_or(|(d, ..)| far > *d) {
                 ends = Some((far, a, b));
@@ -227,7 +248,14 @@ impl Zone {
                 hills.push((p, wide, steep * (0.9 + 0.17 * wide * (0.6 + 0.7 * r.f()))));
             }
         }
-        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, land, lift })
+        // comincia di fianco a chi atterra, e gli viene incontro
+        let route = if hunt {
+            let turn = if r.f() < 0.5 { 1.0 } else { -1.0 };
+            super::hulk::ring(land.to_angle() + LEAD * turn, -turn, TRACK.0, seed)
+        } else {
+            vec![]
+        };
+        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, route, land, lift })
     }
     /// I posti che il paesaggio lascia liberi.
     pub fn rings(&self) -> Vec<Ring> {
@@ -300,7 +328,7 @@ impl Zone {
         let (plan, lay) = (self.plan(), self.biome.lay());
         soil.roll(self.seed % 5000 + 40, lay, self.calm(false));
         let low: Vec<_> = self.round(true).into_iter().filter(|c| !c.3).map(|c| (c.0, c.1)).collect();
-        soil.hills(&plan, lay.hills, &low, (self.biome == Biome::Town).then_some(self.town), self.seed % 5000 + 40);
+        soil.hills(&plan, lay.hills, &low, (self.biome == Biome::Town).then_some(self.town), (!self.route.is_empty()).then_some((TRACK.0, 64.0)), self.seed % 5000 + 40);
         for (at, wide, high) in &self.hills {
             soil.mound(*at, *wide, *high);
         }
@@ -458,6 +486,11 @@ impl World {
         let quit = || stop.load(Ordering::Relaxed);
         let mut w = World::new(players);
         w.clear();
+        // la creatura si scolpisce mentre nasce il resto
+        let (seed, hunt) = (zone.seed, !zone.route.is_empty());
+        if hunt {
+            std::thread::spawn(move || super::hulk::warm(seed));
+        }
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
         let (mut plan, mut crop) = zone.shape(&mut w.soil);
         let roads = plan.roads.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5)));
@@ -529,6 +562,10 @@ impl World {
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
         w.lay();
+        if hunt {
+            w.rouse_hulk(zone.route.clone(), zone.seed);
+            w.supply_hulk();
+        }
         super::supply::warm();
         w.stock(&zone);
         // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra
@@ -585,6 +622,10 @@ impl World {
         }
     }
 
+    /// La creatura enorme è morta? Niente se in questa zona non c'è.
+    pub fn hunted(&self) -> Option<bool> {
+        self.soil.hulk.as_ref().map(|h| h.dying.is_some())
+    }
     pub fn cleansed(&self) -> usize {
         self.nests.iter().filter(|n| n.pure.is_some() && !n.lone()).count()
     }
@@ -683,6 +724,8 @@ impl World {
                 // chi è finito nel buio ricomincia da questa parte
                 p.pos = self.soil.on(hold(p.pos, if p.gloom > 0.0 { 24.0 } else { 0.0 }));
                 p.gloom = 0.0;
+                // chi è caduto dentro la creatura riparte dalla sua schiena
+                p.pos = self.soil.on(p.pos.with_y(p.pos.y + if self.soil.aboard(p.pos) { 200.0 } else { 0.0 }));
                 p.pos.y += HIGH;
                 (p.prev, p.vel) = (p.pos, Vec3::Y * FALL);
                 (p.hp, p.drop, p.grounded, p.since_hurt) = (100.0, true, false, 99.0);
@@ -769,7 +812,10 @@ impl World {
             b.at += d.normalize_or_zero() * MARCH * DT;
         }
         let me = vec2(here.x, here.z);
+        // chi è dentro la creatura non le incontra: passano di sotto, e la strada fin lì non c'è
+        let inside = self.soil.aboard(here) && self.soil.roofed(here);
         if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET || shot(vec3(b.at.x, here.y, b.at.y)))
+            && !inside
             && self.due.is_empty()
         {
             let b = &s.bands[k];

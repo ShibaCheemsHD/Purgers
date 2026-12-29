@@ -863,6 +863,12 @@ pub fn wear(
             m.extension.dim();
         }
     }
+    if let Some(mut m) = skins.get_mut(&mats.7) {
+        m.extension.wear(style.0, s.mood, None);
+        if style.0 == INKED {
+            m.extension.colossal();
+        }
+    }
     for (_, sky) in skies.iter_mut() {
         sky.dome = match &day {
             Some(_) => now.dome(),

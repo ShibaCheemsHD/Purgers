@@ -96,7 +96,9 @@ const IRON: u32 = 28u;
 const WOOD_X: u32 = 25u;
 const WOOD_Z: u32 = 26u;
 const EMBER: u32 = 30u;
+const MUSCLE: u32 = 32u;
 const MUSCLE_Z: u32 = 33u;
+const SINEW: u32 = 34u;
 const TRACK: u32 = 60u;
 const PLOW: u32 = 61u;
 const LITTER: u32 = 62u;
@@ -409,6 +411,11 @@ fn vertex(packed: Vertex) -> VertexOutput {
     out.color = vec4<f32>(v.color.rgb, mix(v.color.a, 0.84, fold));
     out.instance_index = packed.instance_index;
     return out;
+}
+
+/// Rumore guardato dal lato verso cui la superficie è girata: sulle curve non fa venature.
+fn round_noise(p: vec3<f32>, w: vec3<f32>) -> f32 {
+    return noise(p.zy) * w.x + noise(p.xz + 19.0) * w.y + noise(p.xy + 43.0) * w.z;
 }
 
 // Quanto si vede ancora di una trama che si ripete `f` volte al metro, se un punto dello schermo copre `foot` metri.
@@ -902,6 +909,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var share = vec3<f32>(1.0 - in.uv.x - in.uv.y, in.uv.x, in.uv.y);
     @if(SEMPLICE) { share = select(select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), share.y >= share.z), vec3<f32>(1.0, 0.0, 0.0), share.x >= max(share.y, share.z)); }
     let occl = in.color.a;
+    let giant = mesh_functions::get_tag(in.instance_index) == 2u;
 
     // da vicino si aggiunge una grana più fine; le rotture hanno in più la loro
     let near = 1.0 - smoothstep(7.0, 16.0, distance(in.world_position.xyz, view.world_position));
@@ -1020,7 +1028,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // il confine tra due materiali segue il rilievo invece della griglia
         share[k] = share[k] + (tex[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
     }
-    let top = max(share.x, max(share.y, share.z)) - 0.13;
+    // sulla creatura una carne sfuma nell'altra, senza bordi da mimetica
+    let top = max(share.x, max(share.y, share.z)) - select(0.13, 0.55, giant && mood.shade.w > 1.5);
     share = max(share - top, vec3<f32>(0.0));
     share /= share.x + share.y + share.z;
 
@@ -1304,6 +1313,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // osso e corazza ingialliti e bruciati a chiazze
             if (r.detail.x == 0.0) {
                 c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
+            }
+        }
+        if (giant && mood.shade.w > 1.5) {
+            // la creatura è lunga trecento metri: servono anche macchie e fibre grandi quanto lei
+            let big = round_noise(p * 0.09 + 5.0, w) * 0.6 + round_noise(p * 0.31 + 40.0, w) * 0.4;
+            let away = smoothstep(6.0, 30.0, distance(in.world_position.xyz, view.world_position));
+            if (r.detail.x == 0.0) {
+                // osso vecchio: sbiancato dove prende il sole, bruno a chiazze, sporco di sangue secco vicino alla carne
+                let blot = round_noise(p * 0.55 + 20.0, w) * 0.5 + round_noise(p * 1.7, w) * 0.3 + round_noise(p * 5.0, w) * 0.2;
+                c *= mix(vec3<f32>(1.16, 1.12, 1.04), vec3<f32>(0.52, 0.41, 0.31), smoothstep(0.42, 0.70, blot * 0.65 + (1.0 - big) * 0.35));
+                c = mix(c, vec3<f32>(0.15, 0.035, 0.022), smoothstep(0.58, 0.74, round_noise(p * 0.21 + 77.0, w)) * smoothstep(0.40, 0.62, blot) * 0.5);
+            } else if (ids[k] != MUSCLE && ids[k] != MUSCLE_Z && ids[k] != SINEW) {
+                // mucosa: lividi larghi e capillari sottili
+                let blot = round_noise(p * 0.8 + 20.0, w) * 0.6 + round_noise(p * 2.7, w) * 0.4;
+                c *= mix(vec3<f32>(0.66, 0.56, 0.66), vec3<f32>(1.32, 1.22, 1.10), big * 0.5 + blot * 0.5);
+                let thin = abs(round_noise(p * 0.9 + 31.0, w) - 0.5) + 0.35 * abs(round_noise(p * 3.1 + 11.0, w) - 0.5);
+                c = mix(c, vec3<f32>(0.10, 0.016, 0.030), (1.0 - smoothstep(0.012, 0.050, thin)) * 0.55);
+            } else {
+                // fibre lunghe nel verso del muscolo, grasso tra un fascio e l'altro, lividi larghi
+                let lay = select(vec3<f32>(1.0, 0.06, 1.0), vec3<f32>(1.0, 1.0, 0.06), ids[k] == MUSCLE_Z);
+                let bent_p = p + (round_noise(p * 0.35 + 13.0, w) - 0.5) * 1.6;
+                let thread = round_noise(bent_p * 2.4 * lay, w) * 0.55 + round_noise(bent_p * 6.5 * lay + 7.0, w) * 0.45;
+                c *= mix(vec3<f32>(0.62, 0.55, 0.60), vec3<f32>(1.30, 1.24, 1.16), big) * mix(1.0, 0.50 + 1.0 * thread, mix(0.4, 1.0, away));
+                let fat = smoothstep(0.60, 0.74, thread) * smoothstep(0.50, 0.72, round_noise(p * 0.27 + 60.0, w));
+                c = mix(c, vec3<f32>(0.44, 0.31, 0.20), fat * 0.5);
             }
         }
         @if(!LONTANO)
@@ -1716,9 +1750,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 // intonaci e tegole restano caldi, ma nella stessa gamma di terra e legno: accesi di più sembravano incollati
                 let painted = ((ids.x >= 49u && ids.x <= 52u) || (ids.x >= 70u && ids.x <= 72u)) && ids.z != RUBBLE;
                 paint = mix(rich(color, ids.x), vivid(color, select(select(0.96, 0.84, painted), 0.78, ids.z == RUBBLE)), select(0.0, 0.8, any(dressed)));
+                // la creatura ha già le tinte giuste per la sua misura: accese di più, trecento metri di rosso coprono tutto
+                if (giant) { paint = color; }
                 if (settled > 0.0) { paint = mix(paint, rich(color, GROUND), settled); }
             }
             c = paint * steps * mix(vec3<f32>(1.0), hue, select(0.8, 0.40, soft_light)) * (1.0 + 0.16 * hand);
+            // i solchi fra i muscoli restano scuri anche controluce, o la creatura sembra liscia
+            if (giant && soft_light) { c *= mix(0.38, 1.0, smoothstep(0.35, 0.95, open)); }
             // all'aperto l'ombra prende il freddo del cielo: con la luce calda accanto, le due tinte si accendono a vicenda
             if (soft_light) { c *= mix(vec3<f32>(0.84, 0.97, 1.20), vec3<f32>(1.0), smoothstep(0.10, 0.75, steps)); }
             @if(!SEMPLICE || OMBRE) {
@@ -1886,6 +1924,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             } else {
                 c = mix(c, vivid(color, 1.35) * mix(0.75, 1.05, day), 0.85 * smoothstep(14.0, 45.0, far));
             }
+        }
+        // la creatura enorme esce dalla nebbia come una quinta scura: si vede da mezza zona
+        if (mesh_functions::get_tag(in.instance_index) == 2u) {
+            d = min(d, 14.0 + max(far - 14.0, 0.0) * 0.045);
+            c *= mix(1.0, 0.50, smoothstep(30.0, 150.0, far) * smoothstep(0.08, 0.30, lum(fog.base_color.rgb)));
         }
         let wave = noise(in.world_position.xz * 0.16) * 1.6 + noise(in.world_position.xy * 0.21 + 9.0) * 0.9;
         // fasce via via più larghe: a trecento metri una ogni sei metri sarebbe una riga per punto

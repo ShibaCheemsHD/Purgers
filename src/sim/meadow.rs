@@ -143,6 +143,13 @@ impl Meadow {
     fn center(i: usize) -> Vec2 {
         vec2((i % PATCHES) as f32 + 0.5, (i / PATCHES) as f32 + 0.5) * GRAIN - HALF
     }
+    /// Qualcosa di enorme ci striscia sopra: non resta nemmeno lo stelo.
+    pub fn plough(&mut self, p: Vec3) {
+        if let Some(i) = Soil::patch(vec2(p.x, p.z)).filter(|i| self.cells.get(*i).is_some_and(|c| *c != 0)) {
+            self.cells[i] = 0;
+            self.mark(i, 0);
+        }
+    }
     /// Ci si cammina sopra. Le vigne hanno il filo: restano su.
     pub fn tread(&mut self, p: Vec3, r: f32) {
         for i in self.round(p, r) {
@@ -212,7 +219,7 @@ impl Meadow {
         let high = |c: u8| Crop::of(c).tall() * 0.35 + 0.1;
         let at = |i: u32| {
             let p = Meadow::center(i as usize);
-            soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * high(self.cells[i as usize])
+            soil.bare_on(vec3(p.x, 0.0, p.y)) + Vec3::Y * high(self.cells[i as usize])
         };
         self.fire.iter().skip(from).step_by(step).map(|f| at(f.0)).collect()
     }
@@ -221,7 +228,7 @@ impl Meadow {
 impl World {
     /// Taglia ciò che cresce attorno a un punto, e ne fa volare i pezzi.
     pub(super) fn cut_grass(&mut self, at: Vec3, r: f32, dir: Vec3, force: f32, on: impl Fn(Vec2) -> bool, out: &mut Out) {
-        if self.meadow.cells.is_empty() || (at.y - self.soil.at(at)).abs() > r + 1.6 {
+        if self.meadow.cells.is_empty() || (at.y - self.soil.bare(at)).abs() > r + 1.6 {
             return;
         }
         let got = self.meadow.mow(at, r, on);
@@ -230,7 +237,7 @@ impl World {
         }
         let step = (got.len() / 22).max(1);
         let cells = got.iter().step_by(step).flat_map(|(p, c)| {
-            let foot = self.soil.on(vec3(p.x, 0.0, p.y));
+            let foot = self.soil.bare_on(vec3(p.x, 0.0, p.y));
             (0..3).map(move |k| (foot + Vec3::Y * c.tall() * (0.3 + 0.3 * k as f32), c.chaff()))
         });
         out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.065, dir, force });
@@ -247,7 +254,7 @@ impl World {
         let mine = |k: usize| (k as u32 + t).is_multiple_of(8);
         let feet = self.hoard.iter().enumerate().filter(|f| mine(f.0)).map(|f| (f.1.pos, 1.3));
         for (p, r) in feet {
-            if p.y - self.soil.at(p) < 0.5 {
+            if p.y - self.soil.bare(p) < 0.5 {
                 m.tread(p, r);
             }
         }

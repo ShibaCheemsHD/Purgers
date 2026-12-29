@@ -491,7 +491,18 @@ fn table(l: &mut Leaf, p: &mut ChildSpawnerCommands, chart: &Chart) {
                 }
             });
             p.spawn(Node { width: px(400), ..column(12.0) }).with_children(|p| {
-                l.say(p, format!("Purificane {GOAL}, poi torna col montacarichi. Gli altri sono in più."), 21.0, BONE);
+                if l.flow.zone.route.is_empty() {
+                    l.say(p, format!("Purificane {GOAL}, poi torna col montacarichi. Gli altri sono in più."), 21.0, BONE);
+                } else {
+                    l.say(p, "Get inside the First Draft, destroy its core, then ride the lift back. Nests are extra.", 21.0, BONE);
+                    p.spawn(row(12.0)).with_children(|p| {
+                        p.spawn(l.kit.icon(Icon::Beast, 52.0, chart::FOUL));
+                        p.spawn(column(0.0)).with_children(|p| {
+                            l.head(p, "The First Draft", 25.0, BONE);
+                            l.say(p, "It walks in circles. Enter through the mouth, or climb the tail", 18.0, COLD);
+                        });
+                    });
+                }
                 for (kind, one, many, what) in [
                     (Kind::Womb, "grembo", "grembi", "Stanze e gallerie scavate, è il più grande"),
                     (Kind::Ossuary, "ossario", "ossari", "La carcassa di una bestia, in superficie"),
@@ -582,7 +593,8 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let Some(t) = l.flow.tally.clone() else { return };
     let (title, say, tone) = match t.end {
         End::Lost => ("TURNO FALLITO", "Sei caduto senza più ricambi", ALARM),
-        _ if t.pure >= GOAL => ("TURNO COMPLETATO", "La zona è a posto", GRACE),
+        _ if t.hunted == Some(true) => ("SHIFT COMPLETE", "The First Draft is dead", GRACE),
+        _ if t.hunted.is_none() && t.pure >= GOAL => ("TURNO COMPLETATO", "La zona è a posto", GRACE),
         _ => ("TURNO INTERROTTO", "Sei tornato su prima di finire", BONE),
     };
     let node = Node { width: px(760), padding: UiRect::new(px(50), px(54), px(36), px(48)), ..column(12.0) };

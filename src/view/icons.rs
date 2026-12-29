@@ -34,9 +34,11 @@ pub enum Icon {
     MouseLeft,
     MouseRight,
     Clock,
+    /// La creatura enorme.
+    Beast,
 }
 impl Icon {
-    pub const COUNT: usize = Icon::Clock as usize + 1;
+    pub const COUNT: usize = Icon::Beast as usize + 1;
 }
 pub const WOOD: &[u8] = include_bytes!("../../assets/icone.png");
 /// I tre modi di stampare un segno.
