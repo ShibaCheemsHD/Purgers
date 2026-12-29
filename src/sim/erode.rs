@@ -5,7 +5,7 @@
 //! perché un punto è fatto così.
 use super::flora::Kind;
 use super::meadow::Crop;
-use super::scape::{Biome, Plan, along};
+use super::scape::{Plan, along};
 use super::soil::{GRAIN, HALF, NODES, PATCHES, Soil, lump, soft};
 use super::voxel::{hash3, mat};
 use bevy::math::{IVec3, Vec2, vec2, vec3};
@@ -191,7 +191,7 @@ impl Soil {
     /// dal crinale si vede dentro. I torrenti stanno nelle valli perché le valli le hanno fatte loro. Il borgo sta in alto.
     /// `tread` è il giro della creatura enorme: raggio e mezza larghezza. Lì i colli restano bassi, spianati dal suo peso, o
     /// le entrerebbero nel ventre; dai colli attorno le si salta sulla schiena.
-    pub fn hills(&mut self, plan: &Plan, (wide, tall, ridge): (f32, f32, f32), low: &[(Vec2, f32)], town: Option<Vec2>, tread: Option<(f32, f32)>, seed: u32) {
+    pub fn hills(&mut self, plan: &Plan, (wide, tall, ridge): (f32, f32, f32), low: &[(Vec2, f32)], (town, span): (Vec2, f32), tread: Option<(f32, f32)>, seed: u32) {
         let streams: Vec<Vec<Vec2>> =
             plan.water.iter().filter(|b| b.wide > 2.0).map(|b| along(&b.line, 6.0).into_iter().map(|p| p.0).collect()).collect();
         let worn = |p: Vec2| tread.map_or(0.0, |(r, half)| 1.0 - soft(((p.length() - r).abs() - half) / 60.0));
@@ -203,9 +203,9 @@ impl Soil {
             let crest = 1.0 - (2.0 * lump(turn(1.4, wide * 1.15), seed + 15) - 1.0).abs();
             let crest = crest * (0.75 + 0.5 * lump(turn(0.3, wide * 0.4), seed + 16));
             let mut h = soft((dome - 0.28) / 0.46) * (1.0 - ridge) + crest * crest * ridge;
-            if let Some(c) = town {
-                h += (0.62 - h) * (1.0 - soft((p.distance(c) - 95.0) / 110.0));
-            }
+            // il bosco sta sulle alture
+            h += (0.30 + 0.70 * h - h * 0.86) * plan.cover.wood(p) - 0.14 * h * (1.0 - plan.cover.wood(p));
+            h += (0.62 - h) * (1.0 - soft((p.distance(town) - span * 0.63) / 110.0));
             let brook = streams.iter().flatten().map(|q| q.distance(p)).fold(f32::MAX, f32::min);
             // il più vicino, ma sfumato: dove due nidi sono alla pari non resta uno spigolo
             let nest = -14.0 * low.iter().map(|(c, r)| (-(c.distance(p) - r) / 14.0).min(60.0).exp()).sum::<f32>().max(1e-30).ln();
@@ -250,7 +250,7 @@ impl Soil {
     }
 
     /// Tutte le forme, in ordine: roccia, valli dei torrenti, canaletti, letti, terrazze, strade.
-    pub fn erode(&mut self, plan: &Plan, biome: Biome, seed: u32, calm: impl Fn(Vec2) -> f32 + Sync) {
+    pub fn erode(&mut self, plan: &Plan, seed: u32, calm: impl Fn(Vec2) -> f32 + Sync) {
         // il fianco che scende nel buio resta com'è
         let free = |p: Vec2| (1.0 - calm(p) * 1.6).max(0.0);
         let land = |p: Vec2| free(p).min(1.0) * soft(-super::gloom::depth(p) / 14.0);
@@ -258,12 +258,10 @@ impl Soil {
         for b in plan.water.iter().filter(|b| b.wide > 2.0) {
             self.valley(&b.line, b.wide, &land);
         }
-        self.ledges(biome, seed, &land);
-        self.gullies(biome, &land);
+        self.ledges(seed, &land);
+        self.gullies(plan, &land);
         self.trench(plan.water.iter().map(|b| (&b.line[..], b.wide, b.deep)), &free);
-        if biome == Biome::Town {
-            self.terraces(plan, &land);
-        }
+        self.terraces(plan, &land);
         // ogni casa ha il suo spiazzo: su un colle il paese sale a gradoni
         let homes = plan.items.iter().filter(|i| i.kind.solid() && i.kind.plot().0 > 3.0);
         let (mut farms, mut town): (Vec<(Vec2, f32)>, Vec<_>) = (vec![], vec![]);
@@ -284,13 +282,13 @@ impl Soil {
         }
         self.benches(&town, 9.0);
         self.benches(&farms, 20.0);
-        self.grade(plan, biome, &free);
+        self.grade(plan, &free);
     }
 
     /// Dove il pendio è forte la terra è scivolata via, e sotto ci sono strati di roccia.
-    fn ledges(&mut self, biome: Biome, seed: u32, free: &(impl Fn(Vec2) -> f32 + Sync)) {
+    fn ledges(&mut self, seed: u32, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let slope = slopes(&high(self));
-        let least = [0.40, 0.44, 0.42][biome as usize];
+        let least = 0.42;
         self.sweep(Vec2::splat(-HALF), Vec2::splat(HALF), |p, h| {
             let s = read(&slope, p);
             let much = soft((s - least) / 0.12) * soft((lump(p / 46.0, seed) - 0.42) / 0.14) * free(p).min(1.0);
@@ -367,11 +365,11 @@ impl Soil {
     }
 
     /// Dove si raccoglie abbastanza acqua il pendio si incide. I canaletti si uniscono e si allargano scendendo.
-    fn gullies(&mut self, biome: Biome, free: &(impl Fn(Vec2) -> f32 + Sync)) {
+    fn gullies(&mut self, plan: &Plan, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let land = high(self);
         let (f, slope) = (flow(&land), slopes(&land));
-        let least = [1500.0, 700.0, 1700.0][biome as usize];
-        let on = |i: usize| f.area[i] > least && f.pond[i] < 0.25 && slope[i] > 0.035 && super::gloom::depth(spot(i)) < 6.0;
+        let least = |i: usize| 1600.0 - 900.0 * plan.cover.wood(spot(i));
+        let on = |i: usize| f.area[i] > least(i) && f.pond[i] < 0.25 && slope[i] > 0.035 && super::gloom::depth(spot(i)) < 6.0;
         let mut fed = vec![false; N * N];
         for i in (0..N * N).filter(|i| on(*i)) {
             fed[f.down[i] as usize] = true;
@@ -401,7 +399,7 @@ impl Soil {
             // a tratti di otto passi: larghezza e fondo crescono con l'acqua raccolta
             for k in (0..line.len() - 1).step_by(8) {
                 let end = (k + 8).min(line.len() - 1);
-                let much = (f.area[path[k]] / least).log2().clamp(0.0, 5.0);
+                let much = (f.area[path[k]] / least(path[k])).log2().clamp(0.0, 5.0);
                 let start = if k == 0 { 0.5 } else { 1.0 };
                 lines.push((line[k..=end].to_vec(), 0.3 + 0.35 * much, (0.28 + 0.15 * much) * start));
             }
@@ -412,7 +410,7 @@ impl Soil {
     /// Ulivi, viti e orti sui pendii stanno su terrazze.
     fn terraces(&mut self, plan: &Plan, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let slope = slopes(&high(self));
-        let plots = plan.plots.iter().filter(|f| matches!(f.crop, Crop::Olives | Crop::Vine));
+        let plots = plan.plots.iter().filter(|f| matches!(f.crop, Crop::Olives | Crop::Vine | Crop::Grass) && plan.town.is_some_and(|c| c.distance(f.edge[0]) < plan.span + 190.0));
         for f in plots {
             let lo = f.edge.iter().fold(Vec2::MAX, |a, b| a.min(*b));
             let hi = f.edge.iter().fold(Vec2::MIN, |a, b| a.max(*b));
@@ -425,7 +423,7 @@ impl Soil {
     }
 
     /// Una strada è in piano da un lato all'altro: taglia il fianco a monte e fa un argine a valle, e il passaggio la scava.
-    fn grade(&mut self, plan: &Plan, biome: Biome, free: &(impl Fn(Vec2) -> f32 + Sync)) {
+    fn grade(&mut self, plan: &Plan, free: &(impl Fn(Vec2) -> f32 + Sync)) {
         let mut to: std::collections::HashMap<u32, [f32; 3]> = Default::default();
         for w in plan.roads.iter().filter(|w| w.wide < 16.0 && w.line.len() > 1) {
             let level = profile(self, &w.line, 11);
@@ -433,7 +431,7 @@ impl Soil {
                 continue;
             }
             let track = w.skin == mat::TRACK;
-            let sunk = if !track { 0.02 } else if biome == Biome::Wood { 0.26 } else { 0.14 };
+            let sunk = if !track { 0.02 } else if plan.cover.wood(w.line[w.line.len() / 2]) > 0.5 { 0.26 } else { 0.14 };
             let half = w.wide * 0.5;
             let reach = half + 2.6;
             // di ogni punto conta il tratto più vicino, o in salita si vedrebbe ogni giuntura

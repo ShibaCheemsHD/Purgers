@@ -1,4 +1,6 @@
-//! I biomi: che paese c'è sopra la terra. Ogni bioma ha la sua regola, non solo i suoi colori.
+//! Il paese che c'è sopra la terra: ogni zona ha un borgo dove si incrociano le strade, i campi attorno e il bosco sulle
+//! alture più lontane. `Biome` dice solo quale dei tre pesa di più, e lo decide la casella attaccata; `Cover` dice in ogni
+//! punto quanto bosco c'è, e i confini sono sfumati. In più ogni zona ha un fiume oppure una strada maestra.
 //!
 //! La campagna nasce tagliando la zona in due, poi ogni pezzo in due, finché restano campi: i primi tagli diventano
 //! strade, i successivi canali e siepi. Il bosco nasce dal rumore: fitto, rado, radure, e un torrente che lo attraversa.
@@ -33,15 +35,60 @@ impl Biome {
             Biome::Town => Lay { broad: (110.0, 9.0), knolls: 0.7, hills: (205.0, 38.0, 0.35), beds: 0.0, rough: 0.08 },
         }
     }
+    /// Raggio del borgo: grande dove la guerra è arrivata in paese, altrove quattro vie attorno a una piazza.
+    pub fn span(self) -> f32 {
+        if self == Biome::Town { 150.0 } else { 96.0 }
+    }
+    /// Quello che nidi e punti di interesse lasciano libero attorno alla piazza.
+    pub fn core(self) -> f32 {
+        if self == Biome::Town { 92.0 } else { 66.0 }
+    }
     /// Colline tonde in più: quante e quanto ripide.
     pub fn hills(self) -> (usize, f32) {
         [(26, 0.75), (90, 1.0), (22, 0.7)][self as usize]
     }
 }
 
-/// Raggio del borgo vero, e quello che nidi e punti di interesse gli lasciano libero.
-pub const TOWN: f32 = 150.0;
-pub const CORE: f32 = 92.0;
+/// Dove sta il bosco, in una griglia rada: tutti lo chiedono, milioni di volte.
+#[derive(Clone, Debug, Default)]
+pub struct Cover(std::sync::Arc<Vec<u8>>);
+/// Metri tra due punti di `Cover`, e punti per lato.
+const LEAF: f32 = 4.0;
+const LEAVES: usize = (HALF * 2.0 / LEAF) as usize + 1;
+impl Cover {
+    pub fn new(lean: Biome, town: Vec2, seed: u32) -> Cover {
+        let seed = seed % 5000 + 340;
+        // quanta parte della zona è bosco, qualunque cosa dica il rumore
+        let share = [0.30, 0.62, 0.28][lean as usize];
+        let at = |i: usize| {
+            let p = vec2((i % LEAVES) as f32, (i / LEAVES) as f32) * LEAF - HALF;
+            // il punto da leggere è spostato, o si vedrebbe la griglia del rumore
+            let q = p + (vec2(lump(p / 110.0, seed + 1), lump(p / 110.0, seed + 2)) - 0.5) * 120.0;
+            let v = 0.68 * lump(q / 260.0, seed) + 0.22 * lump(q / 92.0, seed + 3) + 0.10 * lump(p / 26.0, seed + 4);
+            let d = p.distance(town);
+            // il bosco sta lontano dalle case, e si infittisce verso i bordi
+            let far = 0.16 * (d / HALF - 0.6).clamp(-0.6, 0.5);
+            let near = 0.6 * (1.0 - super::soil::soft((d - lean.span() * 0.9) / 150.0));
+            v + far - near
+        };
+        let all: Vec<f32> = (0..LEAVES * LEAVES).map(at).collect();
+        let play = |i: usize| (i % LEAVES).abs_diff(LEAVES / 2).max((i / LEAVES).abs_diff(LEAVES / 2)) as f32 * LEAF < super::gloom::LINE;
+        let mut some: Vec<f32> = (0..LEAVES * LEAVES).step_by(7).filter(|i| play(*i)).map(|i| all[i]).collect();
+        let k = (some.len() as f32 * (1.0 - share)) as usize;
+        let cut = *some.select_nth_unstable_by(k, f32::total_cmp).1;
+        Cover(std::sync::Arc::new(all.into_iter().map(|v| (super::soil::soft((v - cut) / 0.13 + 0.5) * 255.0) as u8).collect()))
+    }
+    /// Quanto bosco c'è in un punto: 0 niente, 1 fitto, in mezzo i due si mescolano.
+    pub fn wood(&self, p: Vec2) -> f32 {
+        if self.0.is_empty() {
+            return 0.0;
+        }
+        let q = ((p + HALF) / LEAF).clamp(Vec2::ZERO, Vec2::splat(LEAVES as f32 - 1.001));
+        let (i, f) = (q.floor(), q - q.floor());
+        let at = |x: usize, y: usize| self.0[i.x as usize + x + (i.y as usize + y) * LEAVES] as f32 / 255.0;
+        (at(0, 0) * (1.0 - f.x) + at(1, 0) * f.x) * (1.0 - f.y) + (at(0, 1) * (1.0 - f.x) + at(1, 1) * f.x) * f.y
+    }
+}
 
 /// Un cerchio da lasciare libero.
 #[derive(Clone, Copy, Debug)]
@@ -119,8 +166,15 @@ pub struct Plan {
     pub water: Vec<Brook>,
     pub plots: Vec<Plot>,
     pub items: Vec<Item>,
-    /// Il centro del borgo, se c'è.
+    /// Il centro del borgo e il suo raggio, se c'è.
     pub town: Option<Vec2>,
+    pub span: f32,
+    /// Dove sta il bosco.
+    pub cover: Cover,
+}
+/// I pezzi di una linea dove `ok` è vero.
+fn parts(line: &[Vec2], ok: impl Fn(Vec2) -> bool) -> Vec<Vec<Vec2>> {
+    line.split(|p| !ok(*p)).filter(|l| l.len() > 1).map(|l| l.to_vec()).collect()
 }
 
 pub(super) fn inside(edge: &[Vec2], p: Vec2) -> f32 {
@@ -197,15 +251,20 @@ struct Farm<'a> {
     /// Il seme della zona, intero.
     whole: u32,
     keep: &'a Keep,
-    /// Quanto è grande un campo, in metri quadri.
-    size: f32,
-    /// Olivi, vigne e orti al posto del grano.
-    grove: bool,
+    cover: &'a Cover,
+    /// Attorno al borgo, fin qui, olivi, vigne e orti al posto del grano, in campi più piccoli.
+    town: Vec2,
+    grove: f32,
 }
 impl Farm<'_> {
     fn split(&mut self, edge: Vec<Vec2>, depth: usize, out: &mut Plan) {
-        let a = area(&edge);
-        if a < self.size * (0.75 + 0.9 * self.r.f()) {
+        let (a, c) = (area(&edge), mid(&edge));
+        let grove = c.distance(self.town) < self.grove;
+        // sotto il bosco fitto non serve dividere oltre
+        if depth > 4 && a < 30000.0 && edge.iter().chain([&c]).all(|p| self.cover.wood(*p) > 0.9) {
+            return;
+        }
+        if a < if grove { 3900.0 } else { 6200.0 } * (0.75 + 0.9 * self.r.f()) {
             return self.sow(edge, a, out);
         }
         // si taglia di traverso al lato più lungo, mai proprio a metà
@@ -221,7 +280,6 @@ impl Farm<'_> {
         let (lo, hi) = span.fold((f32::MAX, f32::MIN), |s, v| (s.0.min(v), s.1.max(v)));
         let skew = if depth < 3 { 0.34 } else { 0.10 };
         let dir = Vec2::from_angle(self.r.s() * skew).rotate(long);
-        let c = mid(&edge);
         let o = c + long * (lo + (hi - lo) * (0.38 + 0.24 * self.r.f()) - c.dot(long));
         let across = dir.perp();
         let ends: Vec<Vec2> = {
@@ -239,9 +297,9 @@ impl Farm<'_> {
         let x = self.r.f();
         let cut = match depth {
             0..=2 => Cut::Road,
-            3 | 4 if x < 0.34 && !self.grove => Cut::Canal,
+            3 | 4 if x < 0.34 && !grove => Cut::Canal,
             3 | 4 if x < 0.66 => Cut::Lane,
-            _ if self.grove && x < 0.60 => Cut::Wall,
+            _ if grove && x < 0.60 => Cut::Wall,
             _ if x < 0.42 => Cut::Hedge,
             _ if x < 0.56 => Cut::Wall,
             _ => Cut::Balk,
@@ -324,13 +382,14 @@ impl Farm<'_> {
             return;
         }
         let c = mid(&edge);
+        let grove = c.distance(self.town) < self.grove;
         // i filari vanno lungo il lato più lungo
         let n = edge.len();
         let long = (0..n).map(|k| edge[(k + 1) % n] - edge[k]).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
         let run = long.to_angle();
         let near = |is: &dyn Fn(Kind) -> bool, r: f32| out.items.iter().any(|i| is(i.kind) && i.at.distance(c) < r);
         let x = self.r.f();
-        let table: &[(f32, u8, Crop)] = if self.grove {
+        let table: &[(f32, u8, Crop)] = if grove {
             &[
                 (0.34, mat::GRASS, Crop::Olives),
                 (0.58, mat::PLOW, Crop::Vine),
@@ -352,9 +411,9 @@ impl Farm<'_> {
             ]
         };
         let (_, skin, mut crop) = *table.iter().find(|t| x < t.0).unwrap();
-        let free = self.keep.gap(c).0;
+        let free = if self.cover.wood(c) < 0.25 { self.keep.gap(c).0 } else { 0.0 };
         // una cascina ogni tanto, mai due vicine, mai addosso a un nido
-        if a > 3400.0 && free > 26.0 && !near(&|k| matches!(k, Kind::Farm(_)), 210.0) && self.r.f() < if self.grove { 0.25 } else { 0.55 } {
+        if a > 3400.0 && free > 26.0 && !near(&|k| matches!(k, Kind::Farm(_)), 210.0) && self.r.f() < if grove { 0.25 } else { 0.55 } {
             self.farm(c, run, out);
             out.plots.push(Plot { edge, skin: mat::GRASS, crop: Crop::None, run });
             return;
@@ -463,20 +522,46 @@ fn ramble(a: Vec2, b: Vec2, amp: f32, seed: u32, keep: &Keep) -> Vec<Vec2> {
     line
 }
 
-fn wood(r: &mut Rng, seed: u32, keep: &Keep, stops: &[Vec2]) -> Plan {
-    let mut out = Plan { base: mat::LITTER, ..Plan::default() };
-    // il torrente entra da un lato ed esce da quello opposto; un ramo gli arriva di fianco
+/// Il torrente e i sentieri del bosco. Se la zona ha un fiume, la attraversa tutta passando al largo del borgo.
+fn wild(r: &mut Rng, seed: u32, keep: &Keep, stops: &[Vec2], out: &mut Plan) {
     let e = HALF - 5.0;
+    let river = river(seed);
     let turn = |p: Vec2| if seed.is_multiple_of(2) { p } else { p.perp() };
-    let (a, b) = (turn(vec2(-e, e * 0.6 * r.s())), turn(vec2(e, e * 0.6 * r.s())));
-    let main = ramble(a, b, 95.0, seed + 60, keep);
-    let join = main[main.len() / 3 + (r.f() * main.len() as f32 * 0.3) as usize];
-    let far = turn(vec2(e * 0.5 * r.s(), if r.f() < 0.5 { e } else { -e }));
-    out.water.push(Brook { line: ramble(far, join, 45.0, seed + 63, keep), wide: 2.2, deep: 1.1 });
-    out.water.push(Brook { line: main, wide: 4.6, deep: 1.7 });
-    // sentieri: ogni posto col vicino più vicino già raggiunto, più qualche scorciatoia
-    let mut done = vec![stops[0]];
-    let mut todo: Vec<Vec2> = stops[1..].to_vec();
+    if river {
+        // passa dal lato della zona dove il borgo non c'è
+        let c = turn_back(out.town.unwrap_or_default(), seed);
+        let side = if c.y > 0.0 { -1.0 } else { 1.0 };
+        // tra qualche corso possibile quello che sta più lontano da nidi e case
+        let clear = |l: &[Vec2]| l.iter().map(|p| keep.gap(*p).1).fold(FAR, f32::min);
+        let mut main: Vec<Vec2> = vec![];
+        for k in 0..14 {
+            let y = |r: &mut Rng| side * e * (0.10 + 0.74 * r.f());
+            let (a, b) = (turn(vec2(-e, y(r))), turn(vec2(e, y(r))));
+            let line = ramble(a, b, 90.0, seed + 60 + k * 100, keep);
+            if main.is_empty() || clear(&line) > clear(&main) + 0.5 {
+                main = line;
+            }
+            if clear(&main) > 9.0 {
+                break;
+            }
+        }
+        let join = main[main.len() / 3 + (r.f() * main.len() as f32 * 0.3) as usize];
+        let far = turn(vec2(e * 0.6 * r.s(), side * e));
+        out.water.push(Brook { line: ramble(far, join, 45.0, seed + 63, keep), wide: 2.6, deep: 1.1 });
+        out.water.push(Brook { line: main, wide: 9.0, deep: 1.9 });
+    } else {
+        // un torrente solo dentro il bosco: nasce sulle alture e muore nel bosco dalla parte opposta
+        let (a, b) = (turn(vec2(-e, e * 0.6 * r.s())), turn(vec2(e, e * 0.6 * r.s())));
+        let line = ramble(a, b, 95.0, seed + 60, keep);
+        let long = parts(&line, |p| out.cover.wood(p) > 0.45).into_iter().filter(|l| l.len() > 14).max_by_key(|l| l.len());
+        out.water.extend(long.map(|line| Brook { line, wide: 3.8, deep: 1.5 }));
+    }
+    // sentieri: ogni posto nel bosco col vicino più vicino già raggiunto, più qualche scorciatoia
+    let mut todo: Vec<Vec2> = stops.iter().copied().filter(|p| out.cover.wood(*p) > 0.35).collect();
+    if todo.is_empty() {
+        return;
+    }
+    let mut done = vec![todo.swap_remove(0)];
     let mut ways = vec![];
     while !todo.is_empty() {
         let pairs = (0..todo.len()).flat_map(|i| done.iter().map(move |d| (i, *d)));
@@ -491,8 +576,23 @@ fn wood(r: &mut Rng, seed: u32, keep: &Keep, stops: &[Vec2]) -> Plan {
     }
     for (k, (a, b)) in ways.into_iter().enumerate() {
         let line = ramble(a, b, (a.distance(b) * 0.16).min(16.0), seed + 70 + k as u32, keep);
-        out.roads.push(Road { line, wide: if k % 3 == 0 { 3.4 } else { 2.2 }, skin: mat::TRACK });
+        // il sentiero esce nei campi per poco: lì ci sono già le strade
+        for line in parts(&line, |p| out.cover.wood(p) > 0.15) {
+            out.roads.push(Road { line, wide: if k % 3 == 0 { 3.4 } else { 2.2 }, skin: mat::TRACK });
+        }
     }
+}
+/// Una zona ha il fiume oppure la strada maestra.
+pub fn river(seed: u32) -> bool {
+    (seed / 2).is_multiple_of(2)
+}
+fn turn_back(p: Vec2, seed: u32) -> Vec2 {
+    if seed.is_multiple_of(2) { p } else { -p.perp() }
+}
+
+/// Gli alberi, dove `Cover` dice che c'è bosco: al margine radi e in mezzo ai campi, dentro fitti.
+fn grow(r: &mut Rng, seed: u32, keep: &Keep, out: &mut Plan) {
+    let e = HALF - 5.0;
     // le linee in caselle da due metri: agli alberi serve sapere in fretta se sono in mezzo alla strada
     let n = HALF as usize;
     let mut near = vec![false; n * n];
@@ -516,9 +616,9 @@ fn wood(r: &mut Rng, seed: u32, keep: &Keep, stops: &[Vec2]) -> Plan {
     };
     // prima i patriarchi: uno ogni tanto, e sotto di loro non cresce altro
     let mut old: Vec<Vec2> = vec![];
-    for _ in 0..900 {
+    for _ in 0..1600 {
         let p = vec2(r.s(), r.s()) * (e - 14.0);
-        if old.len() < 46 && old.iter().all(|q| q.distance(p) > 90.0) && keep.gap(p).0 > 12.0 && !busy(p) {
+        if old.len() < 46 && out.cover.wood(p) > 0.75 && old.iter().all(|q| q.distance(p) > 90.0) && keep.gap(p).0 > 12.0 && !busy(p) {
             old.push(p);
             out.items.push(Item { at: p, turn: r.f() * TAU, kind: Kind::Elder });
         }
@@ -529,11 +629,16 @@ fn wood(r: &mut Rng, seed: u32, keep: &Keep, stops: &[Vec2]) -> Plan {
     for z in -m..=m {
         for x in -m..=m {
             let p = vec2(x as f32, z as f32) * STEP + vec2(r.s(), r.s()) * STEP * 0.42;
+            let rate = super::soil::soft((out.cover.wood(p) - 0.22) / 0.55);
+            if rate <= 0.0 {
+                continue;
+            }
             let (free, foul) = keep.gap(p);
             if free < 2.5 || busy(p) || shade.gap(p).0 < 0.0 {
                 continue;
             }
-            let thick = dense(p, seed);
+            // al margine ogni albero sta per conto suo
+            let thick = rate * (dense(p, seed) * rate + 0.42 * (1.0 - rate));
             let (luck, turn) = (r.f(), r.f() * TAU);
             let mut put = |kind| out.items.push(Item { at: p, turn, kind });
             // attorno ai nidi il bosco è morto: tronchi spogli, e pochi
@@ -557,17 +662,17 @@ fn wood(r: &mut Rng, seed: u32, keep: &Keep, stops: &[Vec2]) -> Plan {
                 (_, v) if v > 0.95 => Kind::Rust,
                 _ => Kind::Beech,
             };
-            match luck {
-                v if v < 0.74 * thick => put(tree),
-                v if v < 0.74 * thick + 0.045 => put(Kind::Bush),
-                v if v < 0.74 * thick + 0.057 => put(Kind::Log),
-                v if v < 0.74 * thick + 0.067 => put(Kind::Stump),
-                v if v < 0.74 * thick + 0.079 => put(Kind::Mossy),
+            let base = 0.74 * thick;
+            match (luck - base) / rate {
+                _ if luck < base => put(tree),
+                v if v < 0.045 => put(Kind::Bush),
+                v if v < 0.057 => put(Kind::Log),
+                v if v < 0.067 => put(Kind::Stump),
+                v if v < 0.079 => put(Kind::Mossy),
                 _ => {}
             }
         }
     }
-    out
 }
 /// Quanto è fitto il bosco: radure larghe, tratti radi, muri di tronchi.
 pub fn dense(p: Vec2, seed: u32) -> f32 {
@@ -577,7 +682,8 @@ pub fn dense(p: Vec2, seed: u32) -> f32 {
 
 /// Quante case diverse disegna una zona. Un borgo ne ha circa duecento: ognuna torna poche volte e mai vicino a sé stessa.
 /// Ogni progetto si scolpisce, si veste e resta in memoria: è il numero che decide quanto pesano.
-const DRAWN: u32 = 42;
+/// Un borgo piccolo ha meno case, e se ne disegnano meno.
+const DRAWN: (u32, u32) = (38, 20);
 /// Le case della zona, da dare una alla volta.
 struct Homes {
     all: Vec<Kind>,
@@ -585,8 +691,8 @@ struct Homes {
     last: std::collections::VecDeque<usize>,
 }
 impl Homes {
-    fn new(zone: u32) -> Homes {
-        Homes { all: (0..DRAWN).map(|n| super::home::house(zone, n)).collect(), last: Default::default() }
+    fn new(zone: u32, big: bool) -> Homes {
+        Homes { all: (0..if big { DRAWN.0 } else { DRAWN.1 }).map(|n| super::home::house(zone, n)).collect(), last: Default::default() }
     }
     fn next(&mut self, luck: f32) -> Kind {
         let free: Vec<usize> = (0..self.all.len()).filter(|k| !self.last.contains(k)).collect();
@@ -600,7 +706,8 @@ impl Homes {
 }
 
 fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &mut Plan) {
-    out.town = Some(c);
+    // quanti anelli di case: cinque, o tre nei borghi piccoli
+    let many = if out.span > 120.0 { 5 } else { 3 };
     // gli anelli non sono cerchi: il borgo si è adattato alla terra
     let warp = |a: f32| 1.0 + 0.085 * (a * 2.0 + seed as f32).sin() + 0.05 * (a * 3.0 + seed as f32 * 1.7).sin();
     let on = |a: f32, r: f32| c + Vec2::from_angle(a) * r * warp(a);
@@ -620,13 +727,31 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &m
     };
     for (k, a) in rays.iter().enumerate() {
         // metà delle vie arriva fuori e prosegue nei campi, le altre finiscono sull'ultimo anello
-        let end = if k % 2 == 0 { 205.0 } else { RINGS[4] };
+        let end = if k % 2 == 0 { out.span + 55.0 } else { RINGS[many - 1] };
         // in piazza ne arrivano quattro: le altre nascono dal primo anello, così le facciate la chiudono
         let from = if k % 2 == 0 { 14.0 } else { RINGS[1] + if k == 1 { 10.0 } else { 0.0 } };
-        let line = (0..=30).map(|i| from + (end - from) * i as f32 / 30.0).map(|d| on(ray(*a, d), d)).collect();
+        let mut line: Vec<Vec2> = (0..=30).map(|i| from + (end - from) * i as f32 / 30.0).map(|d| on(ray(*a, d), d)).collect();
+        if k % 4 == 0 && !river(seed) {
+            // la strada maestra: entra da un capo della zona, attraversa la piazza ed esce dall'altro
+            let (last, d) = (line[30], (line[30] - line[28]).normalize());
+            // fin dove la retta tocca il bordo della zona
+            let reach = |p: f32, d: f32| if d.abs() < 1e-3 { f32::MAX } else { (HALF - 6.0 - p * d.signum()) / d.abs() };
+            let far = last + d * reach(last.x, d.x).min(reach(last.y, d.y)).max(1.0);
+            let way = ramble(last, far, 34.0, seed + 90 + k as u32, keep);
+            for (i, (p, d)) in along(&way, 11.0).into_iter().enumerate() {
+                for s in [1.0, -1.0] {
+                    let q = p + d.perp() * s * 6.6;
+                    if r.f() > 0.12 && keep.gap(q).0 > 3.0 {
+                        out.items.push(Item { at: q, turn: i as f32 * 2.1, kind: Kind::Poplar });
+                    }
+                }
+            }
+            out.roads.push(Road { line: way, wide: 8.4, skin: mat::COBBLE });
+            line.truncate(31);
+        }
         out.roads.push(Road { line, wide: if k % 2 == 0 { 6.0 } else { 5.0 }, skin: mat::COBBLE });
     }
-    for (k, d) in RINGS.iter().enumerate().skip(1) {
+    for (k, d) in RINGS.iter().enumerate().take(many).skip(1) {
         for s in 0..rays.len() {
             let r = d + shove(k, s);
             let (a, b) = (ray(rays[s], r), ray(rays[(s + 1) % rays.len()], r));
@@ -666,7 +791,7 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &m
         far.fold(f32::MAX, f32::min) < half + 2.9 || church
     };
     let mut made: Vec<(Vec2, f32)> = vec![];
-    for (k, d) in RINGS.iter().enumerate() {
+    for (k, d) in RINGS.iter().enumerate().take(many) {
         for side in [-1.0f32, 1.0] {
             if k == 0 && side < 0.0 || k == 4 && side > 0.0 && seed.is_multiple_of(3) {
                 continue;
@@ -702,7 +827,7 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &m
     for (k, a) in rays.iter().enumerate() {
         for side in [-1.0f32, 1.0] {
             let mut d = if k % 2 == 0 { RINGS[0] + 5.0 } else { RINGS[1] + 6.0 };
-            while d < RINGS[3] {
+            while d < RINGS[many - 2] {
                 let kind = homes.next(r.f());
                 let (wide, deep) = kind.plot();
                 let way = |d: f32| on(ray(*a, d), d);
@@ -711,7 +836,7 @@ fn town(r: &mut Rng, seed: u32, keep: &Keep, c: Vec2, homes: &mut Homes, out: &m
                 let p = way(d) + n * (3.1 + deep * 0.5);
                 let q = p - c;
                 let ring = |r: usize| (d - RINGS[r] - shove(r, sector(q.to_angle(), RINGS[r]))).abs();
-                let crossing = (1..RINGS.len()).any(|r| ring(r) < wide * 0.5 + 2.4);
+                let crossing = (1..many).any(|r| ring(r) < wide * 0.5 + 2.4);
                 let church = (q.dot(u) - 34.0).abs() < 18.0 && q.dot(u.perp()).abs() < 19.0;
                 let taken = made.iter().any(|(o, w)| o.distance(p) < (w + wide) * 0.5 - 0.6);
                 if crossing || church || taken || keep.gap(p).0 < 7.0 {
@@ -738,7 +863,7 @@ fn hamlet(r: &mut Rng, keep: &Keep, homes: &mut Homes, out: &mut Plan) {
         }
         let from = (r.f() * (list.len() - 9) as f32) as usize;
         let c = list[from + 4].0;
-        if made.len() > 3 || made.iter().any(|m| m.distance(c) < 260.0) || keep.gap(c).0 < 38.0 {
+        if out.cover.wood(c) > 0.25 || made.len() > 4 || made.iter().any(|m| m.distance(c) < 260.0) || keep.gap(c).0 < 38.0 {
             continue;
         }
         made.push(c);
@@ -757,46 +882,43 @@ fn hamlet(r: &mut Rng, keep: &Keep, homes: &mut Homes, out: &mut Plan) {
 }
 
 impl Plan {
-    pub fn new(biome: Biome, seed: u32, rings: &[Ring], stops: &[Vec2], town_at: Vec2) -> Plan {
+    pub fn new(lean: Biome, seed: u32, rings: &[Ring], stops: &[Vec2], town_at: Vec2, cover: Cover) -> Plan {
         let keep = Keep::new(rings);
         let mut r = Rng::new(seed as u64 * 977 + 13);
         (0..9).for_each(|_| _ = r.f());
         let whole = seed;
         let seed = seed % 5000 + 300;
-        let mut out = match biome {
-            Biome::Wood => wood(&mut r, seed, &keep, stops),
-            Biome::Fields => {
-                let mut out = Plan { base: mat::GRASS, ..Plan::default() };
-                Farm { r: &mut r, seed, whole, keep: &keep, size: 6200.0, grove: false }.split(square(), 0, &mut out);
-                out
-            }
-            Biome::Town => {
-                let mut out = Plan { base: mat::GRASS, ..Plan::default() };
-                Farm { r: &mut r, seed, whole, keep: &keep, size: 3900.0, grove: true }.split(square(), 0, &mut out);
-                // il borgo copre i campi
-                out.items.retain(|i| i.at.distance(town_at) > TOWN + 22.0);
-                out.plots.retain(|p| mid(&p.edge).distance(town_at) > TOWN);
-                let mut roads = vec![];
-                for w in std::mem::take(&mut out.roads) {
-                    // le strade di campagna si fermano all'ultimo giro di case
-                    for part in w.line.split(|p| p.distance(town_at) < TOWN - 8.0).filter(|l| l.len() > 1) {
-                        roads.push(Road { line: part.to_vec(), ..w });
-                    }
-                }
-                out.roads = roads;
-                let mut homes = Homes::new(whole);
-                hamlet(&mut r, &keep, &mut homes, &mut out);
-                town(&mut r, seed, &keep, town_at, &mut homes, &mut out);
-                out
-            }
-        };
+        let span = lean.span();
+        let mut out = Plan { base: mat::GRASS, town: Some(town_at), span, cover: cover.clone(), ..Plan::default() };
+        let grove = span + if lean == Biome::Town { 190.0 } else { 90.0 };
+        Farm { r: &mut r, seed, whole, keep: &keep, cover: &cover, town: town_at, grove }.split(square(), 0, &mut out);
+        // il borgo copre i campi, e dove comincia il bosco finiscono siepi, muretti e balle
+        out.items.retain(|i| i.at.distance(town_at) > span + 22.0 && cover.wood(i.at) < 0.45);
+        out.plots.retain(|p| mid(&p.edge).distance(town_at) > span);
+        for w in std::mem::take(&mut out.roads) {
+            // le strade di campagna si fermano all'ultimo giro di case; nel bosco vanno avanti solo le grandi
+            let ok = |p: Vec2| p.distance(town_at) > span - 8.0 && (w.wide > 4.0 || cover.wood(p) < 0.55);
+            out.roads.extend(parts(&w.line, ok).into_iter().map(|line| Road { line, ..w }));
+        }
+        for w in std::mem::take(&mut out.water) {
+            let ok = |p: Vec2| p.distance(town_at) > span + 14.0 && cover.wood(p) < 0.6;
+            out.water.extend(parts(&w.line, ok).into_iter().map(|line| Brook { line, ..w }));
+        }
+        let mut homes = Homes::new(whole, span > 120.0);
+        hamlet(&mut r, &keep, &mut homes, &mut out);
+        town(&mut r, seed, &keep, town_at, &mut homes, &mut out);
+        // chi gira al largo dei nidi gira al largo anche delle case
+        let mut shy = rings.to_vec();
+        shy.push(Ring { at: town_at, r: span + 6.0, foul: true });
+        shy.extend(out.items.iter().filter(|i| i.kind.solid() && i.kind.plot().0 > 3.0 && i.at.distance(town_at) > span).map(|i| Ring { at: i.at, r: 4.0, foul: true }));
+        wild(&mut r, seed, &Keep::new(&shy), stops, &mut out);
         // niente alberi e case in mezzo alle strade e all'acqua altrui
         let big = |k: Kind| k.plot().0.max(k.plot().1) * 0.5;
         let lines: Vec<(Vec2, Vec2, f32)> = (out.roads.iter().filter(|w| w.wide < 16.0).map(|w| (&w.line, w.wide)))
             .chain(out.water.iter().map(|w| (&w.line, w.wide + 1.0)))
             .flat_map(|(l, w)| l.windows(2).map(move |s| (s[0], s[1], w * 0.5)))
             .collect();
-        if biome != Biome::Wood {
+        {
             // per caselle: i segmenti sono migliaia
             const G: f32 = 16.0;
             let n = (2.0 * HALF / G) as usize + 2;
@@ -820,6 +942,8 @@ impl Plan {
                 })
             });
         }
+        // il bosco viene dopo: i suoi alberi si chiudono sopra i sentieri
+        grow(&mut r, seed, &keep, &mut out);
         // al bordo il buio ha già mangiato le chiome: restano tronchi secchi, sempre più radi
         out.items.retain_mut(|i| {
             let d = super::gloom::depth(i.at) + 9.0 * (lump(i.at / 9.0, seed + 60) - 0.5);
@@ -857,7 +981,7 @@ impl Plan {
     }
 
     /// Stende strade, campi e acqua sulla superficie, e dice che cosa cresce in ogni casella.
-    pub fn paint(&self, soil: &mut Soil, biome: Biome, seed: u32, rings: &[Ring]) -> Vec<u8> {
+    pub fn paint(&self, soil: &mut Soil, seed: u32, rings: &[Ring]) -> Vec<u8> {
         let keep = Keep::new(rings);
         let seed = seed % 5000 + 300;
         let n = PATCHES;
@@ -874,6 +998,10 @@ impl Plan {
                 for x in cell(lo.x)..=cell(hi.x) {
                     let p = point(x, z);
                     let d = inside(&f.edge, p);
+                    // al margine del bosco il campo si sfrangia
+                    if self.cover.wood(p) + 0.22 * (lump(p / 5.0, seed + 83) - 0.5) > 0.42 {
+                        continue;
+                    }
                     if d > 0.6 {
                         skin[x + z * n] = [f.skin, turn(f.run)];
                     }
@@ -892,8 +1020,10 @@ impl Plan {
                 }
                 let p = point(x, z);
                 let v = lump(p / 7.0, seed + 80) * 0.6 + lump(p / 1.7, seed + 81) * 0.4;
-                if biome == Biome::Wood {
-                    let open = 1.0 - dense(p, seed);
+                let wood = self.cover.wood(p) + 0.30 * (lump(p / 4.0, seed + 84) - 0.5);
+                if wood > 0.45 {
+                    skin[i][0] = mat::LITTER;
+                    let open = 1.0 - dense(p, seed) * super::soil::soft((wood - 0.45) / 0.35);
                     if open > 0.65 {
                         skin[i][0] = mat::GRASS;
                         if v > 0.44 {
@@ -902,7 +1032,7 @@ impl Plan {
                     } else if v > 0.56 {
                         crop[i] = Crop::Fern as u8;
                     }
-                } else if v > 0.40 && self.town.is_none_or(|c| p.distance(c) > TOWN - 20.0) {
+                } else if v > 0.40 && self.town.is_none_or(|c| p.distance(c) > self.span - 20.0) {
                     crop[i] = Crop::Grass as u8;
                 }
             }
@@ -929,7 +1059,7 @@ impl Plan {
             }
         };
         if let Some(c) = self.town {
-            stroke(&[c, c + Vec2::X * 0.1], TOWN + 10.0, TOWN + 8.0, Some(mat::GRASS), false);
+            stroke(&[c, c + Vec2::X * 0.1], self.span + 10.0, self.span + 8.0, Some(mat::GRASS), false);
         }
         // i torrenti si guadano, i fossi passano sotto la strada
         for w in self.water.iter().filter(|w| w.wide <= 2.0) {

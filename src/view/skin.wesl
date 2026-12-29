@@ -160,10 +160,10 @@ fn slope(p: vec3<f32>) -> vec4<f32> {
 
 // Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
 fn gloom(p: vec2<f32>) -> f32 {
-    let a = abs(p) / 576.0;
+    let a = abs(p) / 768.0;
     let b = a * a * a * a;
-    let r = pow(dot(b, b), 0.125) * 576.0;
-    return r - 506.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
+    let r = pow(dot(b, b), 0.125) * 768.0;
+    return r - 698.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
 }
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose

@@ -157,6 +157,20 @@ mod tests {
             let r = &mut rows[k];
             (r.1, r.2, r.3) = (r.1 + 1, r.2 + m.get_vertex_buffer_size() + t * 4, r.3 + t / 3);
         };
+        let named: HashMap<u32, String> = b.sim.props.iter().map(|p| {
+            let g = &p.body.grid;
+            (p.body.id, format!("struttura {}x{}x{} a {:.0} mm, pieni {}", g.dims.x, g.dims.y, g.dims.z, g.size * 1000.0, g.count))
+        }).collect();
+        let mut by: HashMap<String, (usize, usize)> = HashMap::new();
+        for f in &b.fresh {
+            let size: usize = f.mesh.iter().chain(f.less.iter().flatten()).map(|m| m.get_vertex_buffer_size() + m.indices().map_or(0, |i| i.len()) * 4).sum();
+            let e = by.entry(named.get(&f.id).cloned().unwrap_or("altro".into())).or_default();
+            (e.0, e.1) = (e.0 + size, e.1 + 1);
+        }
+        let mut by: Vec<_> = by.into_iter().collect();
+        by.sort_by_key(|b| std::cmp::Reverse(b.1.0));
+        println!("in tutto {} forme", by.len());
+        by.iter().take(45).for_each(|(n, (s, k))| println!("FORMA {:>5} MB in {k} pezzi: {n}", s / 1_000_000));
         for f in &b.fresh {
             f.mesh.iter().for_each(|m| add("piene".into(), m));
             f.less.iter().enumerate().for_each(|(k, m)| m.iter().for_each(|m| add(format!("ridotte {k}"), m)));

@@ -1428,6 +1428,10 @@ fn lift(c: &mut Canvas, sim: &Sim, p: &Player) {
 /// I nemici che chiedono attenzione: rigattieri, riti, portali.
 fn threats(c: &mut Canvas, sim: &Sim, p: &Player, range: bool) {
     let mut all: Vec<(Icon, String, f32)> = vec![];
+    // quanto manca a perdere la missione: sta sempre per prima, appena comincia a salire
+    if let Some(s) = sim.shift.as_ref().filter(|s| !s.quest.done && s.quest.lost.is_none() && s.quest.doom > 0.01) {
+        all.push((Icon::Horde, s.quest.goal.doom().0.into(), s.quest.doom.min(1.0)));
+    }
     if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
         all.push((Icon::Portal, "Flea rite: break the stakes".into(), r.mark.cut));
     }
@@ -1474,6 +1478,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let full = p.kit.spare_tank >= p.kit.most().0 && p.kit.spare_drum >= p.kit.most().1;
     let post = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).filter(|s| s.near_post(p.pos).is_some());
     let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
+    let house = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.town[s.near_house(p.pos)?]));
     let (key, say, warn) = match (flow.stage, &sim.shift) {
         _ if let Some(s) = post => {
             let (say, warn) = s.quest.goal.verb();
@@ -1482,6 +1487,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ if sim.shift.as_ref().is_some_and(|s| flow.stage == Stage::Shift && p.hp > 0.0 && s.near_cote(p.pos)) => (true, "Open the cage", "The Eye will spy on the demons for you"),
         _ if let Some(b) = boon => {
             let (say, warn) = b.say();
+            (true, say, warn)
+        }
+        _ if let Some(h) = house => {
+            let (say, warn) = h.say();
             (true, say, warn)
         }
         _ if near == Some(true) && full && p.hp >= 100.0 => {

@@ -5398,8 +5398,8 @@ fn vedi_suolo() {
         let zone = shift::Zone::of(var("SEME").unwrap_or(3) as u32, scape::Biome::ALL[b]);
         let mut s = soil::Soil::default();
         let t = std::time::Instant::now();
-        let (_, crop) = zone.shape(&mut s);
-        println!("{:?}: {:.2} s", zone.biome, t.elapsed().as_secs_f32());
+        let (plan, crop) = zone.shape(&mut s);
+        println!("{:?}: {:.2} s, {} cose, bosco {:.2}", zone.biome, t.elapsed().as_secs_f32(), plan.items.len(), (0..10000).filter(|k| zone.cover.wood((bevy::math::vec2((k % 100) as f32, (k / 100) as f32) / 50.0 - 1.0) * gloom::LINE) > 0.5).count() as f32 / 10000.0);
         let n = erode::CAUSES;
         let (mut shade, mut why) = (vec![], vec![]);
         let play: Vec<Vec3> = (0..n * n / 16).map(|i| vec3((i % (n / 4) * 4) as f32 - soil::HALF, 0.0, (i / (n / 4) * 4) as f32 - soil::HALF)).filter(|p| gloom::depth(bevy::math::vec2(p.x, p.z)) < 0.0).collect();
@@ -5428,6 +5428,28 @@ fn vedi_suolo() {
             why.extend([c[1], c[3].max(c[2] / 3), c[0]].map(|v| (v as f32 * 0.7 + 70.0 * l) as u8));
         }
         println!("troppo ripido: {:.3}%", steep as f32 * 100.0 / (n * n) as f32);
+        // case bianche, alberi scuri, nidi rossi
+        for i in &plan.items {
+            let r = if i.kind.solid() { i.kind.plot().0.max(i.kind.plot().1) * 0.45 } else { 1.8 };
+            let c = if i.kind.solid() && r > 1.6 { [250, 240, 235] } else { [25, 60, 30] };
+            for k in 0..((2.0 * r) as i32 + 1).pow(2) {
+                let w = (2.0 * r) as i32 + 1;
+                let q = i.at + bevy::math::vec2((k % w) as f32 - r, (k / w) as f32 - r) + soil::HALF;
+                if q.min_element() >= 0.0 && q.max_element() < n as f32 {
+                    let j = (q.x as usize + q.y as usize * n) * 3;
+                    shade[j..j + 3].copy_from_slice(&c);
+                }
+            }
+        }
+        for s in &zone.nests {
+            for (at, r) in shift::footprint(s) {
+                for k in 0..(r * 14.0) as i32 {
+                    let q = at + Vec2::from_angle(k as f32 * 2.4) * r * (k as f32 / (r * 14.0)).sqrt() + soil::HALF;
+                    let j = (q.x as usize + q.y as usize * n) * 3;
+                    shade[j..j + 3].copy_from_slice(&[220, 40, 30]);
+                }
+            }
+        }
         for (name, px) in [("rilievo", shade), ("cause", why)] {
             let mut out = format!("P6 {n} {n} 255\n").into_bytes();
             out.extend(px);
@@ -6415,7 +6437,10 @@ fn obiettivo_radere_al_suolo() {
                 w.step(&[idle]);
             }
         }
-        assert!(w.shift.as_ref().unwrap().quest.posts[k].over(), "struttura {k}");
+        let p = &w.shift.as_ref().unwrap().quest.posts[k];
+        let now = w.props.iter().find(|x| Some(x.body.id) == p.prop).map_or(0, |x| x.body.grid.count);
+        println!("RADERE {k} {:?}: {blasts} esplosioni finora, vita {:.2}, cubi {now}", p.work, p.life);
+        assert!(p.over(), "struttura {k}");
     }
     println!("RADERE: {blasts} esplosioni per sei strutture");
     assert!(w.won());

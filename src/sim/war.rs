@@ -143,10 +143,10 @@ impl Move {
     /// Che cosa si guadagna a vincere proprio lì.
     pub fn bonus(self) -> &'static str {
         match self {
-            Move::Push | Move::Assault => "you strike back and take a zone nearby",
-            Move::Build => "nothing gets built, and the stolen parts pay double",
-            Move::Muster => "the horde scatters: few demons in the zones around",
-            Move::Rest => "you catch them asleep and take one more zone",
+            Move::Push | Move::Assault => "You strike back and take a zone nearby.",
+            Move::Build => "Nothing gets built, and the stolen parts pay double.",
+            Move::Muster => "The horde scatters: few demons in the zones around.",
+            Move::Rest => "You catch them asleep and take one more zone.",
         }
     }
 }
@@ -508,7 +508,15 @@ impl War {
         let hold = !wall.is_empty() && (threat || d.hit(0.6));
         let mut out: Vec<Offer> = vec![];
         for cell in list.into_iter().take(if hold { 2 } else { 3 }) {
-            let mission = self.kind(cell, d);
+            let mut mission = self.kind(cell, d);
+            // mai due carte uguali, finché c'è altro da fare
+            let used = |m: Mission| out.iter().any(|o| o.mission == m);
+            if mission == Mission::Breakthrough && used(mission) {
+                mission = if !used(Mission::Evacuation) && d.hit(0.6) { Mission::Evacuation } else { Mission::Groundwork };
+                if used(mission) {
+                    mission = Mission::Breakthrough;
+                }
+            }
             out.push(Offer { cell, mission });
         }
         if (hold || out.len() < 3)

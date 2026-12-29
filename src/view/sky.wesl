@@ -702,10 +702,10 @@ fn smokes(d: vec3<f32>, c0: vec3<f32>) -> vec3<f32> {
 
 // Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
 fn gloom(p: vec2<f32>) -> f32 {
-    let a = abs(p) / 576.0;
+    let a = abs(p) / 768.0;
     let b = a * a * a * a;
-    let r = pow(dot(b, b), 0.125) * 576.0;
-    return r - 506.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
+    let r = pow(dot(b, b), 0.125) * 768.0;
+    return r - 698.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
 }
 
 // Il cielo, o le montagne: hanno lo stesso materiale e si distinguono dai colori nei vertici.
