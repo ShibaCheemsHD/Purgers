@@ -29,7 +29,7 @@ pub struct Crate {
     pub station: bool,
     pub yaw: f32,
     /// La struttura che si vede, se nessuno l'ha ancora distrutta.
-    prop: u32,
+    pub(super) prop: u32,
 }
 
 pub struct Station {

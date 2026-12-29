@@ -57,11 +57,11 @@ struct Vert {
     /// Quanto è rotto qui, 0..1: lo shader ci mette la grana della frattura.
     torn: f32,
 }
-struct Paint {
+pub(super) struct Paint {
     /// Pienezza attorno: 0.5 in piano, meno sugli spigoli, di più negli incavi.
-    occl: f32,
+    pub occl: f32,
     /// Quanto conta ogni materiale qui attorno.
-    mats: [(u8, f32); 4],
+    pub mats: [(u8, f32); 4],
 }
 
 /// Materie lavorate: da intere hanno spigoli vivi.
@@ -778,7 +778,7 @@ impl Fan {
 fn corner(k: usize) -> IVec3 {
     IVec3::new(k as i32 & 1, k as i32 >> 1 & 1, k as i32 >> 2)
 }
-const EDGES: [(usize, usize); 12] =
+pub(super) const EDGES: [(usize, usize); 12] =
     [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
 
 /// `q` è l'angolo comune agli otto cubetti. Vicino conto tutto; lontano solo qualche punto per gli incavi larghi.
@@ -855,7 +855,7 @@ fn blend(g: &Grid, b: IVec3) -> [(u8, f32); 4] {
 }
 
 /// I tre materiali comuni a una faccia, in ordine di numero così le facce vicine concordano.
-fn strongest(v: &[&Paint; 4]) -> [u8; 3] {
+pub(super) fn strongest(v: &[&Paint; 4]) -> [u8; 3] {
     let mut sum: Vec<(u8, f32)> = vec![];
     for (m, w) in v.iter().flat_map(|v| v.mats).filter(|x| x.0 != 0) {
         match sum.iter_mut().find(|s| s.0 == m) {
@@ -1423,6 +1423,16 @@ impl Buf {
         let i = i as usize;
         let [a, b, c, _] = self.col[i];
         [a, b, c] == m.map(id) && Vec3::from(self.nor[i]).dot(n) > 0.9995
+    }
+    /// Lo stesso vertice in un altro posto.
+    pub fn again(&mut self, i: u32, at: Vec3) -> u32 {
+        let i = i as usize;
+        self.pos.push(at.to_array());
+        self.nor.push(self.nor[i]);
+        self.col.push(self.col[i]);
+        self.uv.push(self.uv[i]);
+        self.torn.push(self.torn[i]);
+        self.pos.len() as u32 - 1
     }
     pub fn mesh(self) -> Option<Mesh> {
         (!self.idx.is_empty()).then(|| {

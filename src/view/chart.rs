@@ -68,6 +68,18 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             seen: f32::MAX,
         })
         .collect();
+    if let Some(h) = &sim.soil.hulk {
+        out.push(Place {
+            at: h.point(0.0, 34.0, 0.0),
+            icon: Icon::Beast,
+            name: "The First Draft".into(),
+            color: if h.dying.is_some() { GRACE } else { FOUL },
+            near: 95.0,
+            drawn: false,
+            done: h.dying.is_some(),
+            seen: f32::MAX,
+        });
+    }
     out.push(Place {
         at: sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y)),
         icon: Icon::Lift,
@@ -155,7 +167,7 @@ pub fn goal_icon(g: Goal) -> Icon {
 pub fn plan(z: &Zone) -> Vec<(Vec2, Icon, Color)> {
     let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), if z.goal() == Goal::Purge && n.kind == Lair::Womb { LAMP } else { FOUL }));
     let posts = z.stations().into_iter().map(|k| (z.yards[k].0, goal_icon(z.goal()), LAMP));
-    nests.chain(posts).chain([(z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
+    nests.chain(posts).chain(z.route.first().map(|p| (*p, Icon::Beast, FOUL))).chain([(z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
 }
 
 fn hash(x: i32, y: i32) -> f32 {

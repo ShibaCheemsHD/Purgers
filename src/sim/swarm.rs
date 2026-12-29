@@ -656,9 +656,11 @@ impl World {
             // tra dentro e fuori di una buca si passa dalla rampa
             let climbing = rival.is_none() && f.grip.on;
             let (at, high) = (f.pos, target.y - f.pos.y > 2.2);
-            let way = if rival.is_some() || climbing { target } else { self.paths.way(at, target, who) };
-            let way = if climbing || !high || rival.is_some() { way } else { self.rung(at, who).unwrap_or(way) };
+            let way = if rival.is_some() || climbing && !self.soil.aboard(at) { target } else { self.paths.way(&self.soil, at, target, who) };
+            let road = way != target && self.soil.aboard(at);
+            let way = if climbing || !high || rival.is_some() || road { way } else { self.rung(at, who).unwrap_or(way) };
             let f = &mut self.fleas[i];
+            f.road = road.then_some(way.y);
             if way != target && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
@@ -679,7 +681,8 @@ impl World {
                 }
             }
             let f = &mut self.fleas[i];
-            f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
+            let aim = if road && f.grip.on { way } else { target };
+            f.update(DT, aim, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
             f.pos = super::gloom::hold(f.pos, 0.0);
             match rival {
                 Some(r) => self.betray(r, out),
@@ -945,7 +948,7 @@ impl World {
 
     /// Il posto libero più vicino da cui la strada verso chi gioca non si allunga, a cominciare dalla direzione `d`.
     fn gap(&self, at: Vec3, d: Vec3, who: usize) -> Option<Vec3> {
-        let now = self.paths.left(at, who).unwrap_or(f32::MAX);
+        let now = self.paths.left(&self.soil, at, who).unwrap_or(f32::MAX);
         [1.6, 2.4, 3.2, 4.2].into_iter().find_map(|r| {
             (0..12).find_map(|k: i32| {
                 let turn = (k + 1) / 2 * if k % 2 == 0 { 1 } else { -1 };
@@ -953,7 +956,7 @@ impl World {
                 let free = (to.y - at.y).abs() < 1.5
                     && self.soil.slip(to).is_none()
                     && self.props.probe(to, 0.5, 0.05, 0.9).is_none()
-                    && self.paths.left(to, who).is_some_and(|l| l < now + 1.0);
+                    && self.paths.left(&self.soil, to, who).is_some_and(|l| l < now + 1.0);
                 free.then_some(to)
             })
         })

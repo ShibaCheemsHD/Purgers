@@ -26,9 +26,12 @@ pub mod flora;
 pub mod fly;
 pub mod gait;
 pub mod gloom;
+pub mod brawn;
+mod burrow;
 mod gore;
 pub mod hand;
 pub mod hoarder;
+pub mod hulk;
 pub mod home;
 pub mod parish;
 pub mod organ;
@@ -37,6 +40,7 @@ pub mod kiting;
 pub mod macina;
 pub mod wheel;
 pub mod otre;
+pub mod anatomy;
 pub mod lair;
 pub mod limp;
 pub mod matter;
@@ -1103,12 +1107,15 @@ impl World {
             }
             let climbing = f.grip.on && rival.is_none();
             let at = f.pos;
-            let rung = if climbing || rival.is_some() { None } else { self.rung(at, who) };
+            let to = target;
             let target = match rival {
                 Some(r) => r.at,
-                None if climbing => target,
-                None => self.paths.way(at, target, who),
+                None if climbing && !self.soil.aboard(at) => target,
+                None => self.paths.way(&self.soil, at, target, who),
             };
+            // dentro la creatura, se c'è una strada, si segue quella
+            let road = target != to && self.soil.aboard(at);
+            let rung = if climbing || rival.is_some() || road { None } else { self.rung(at, who) };
             let f = &mut self.pack[i];
             f.rung = rung;
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
@@ -1269,6 +1276,7 @@ impl World {
         self.live(&mut out);
         self.absorb(&mut out);
 
+        self.run_hulk(&mut out);
         // fisica dei pezzi staccati
         self.brake();
         self.phys.step_with_events(&crash::Loose::new(&self.chunks), &());
@@ -1782,10 +1790,16 @@ impl World {
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
         // la testa contro un soffitto
+        if rising && self.soil.hulk.as_ref().is_some_and(|h| h.dist(to + Vec3::Y * 1.80) < 0.12) {
+            to.y = to.y.min(at.y);
+        }
         if rising && self.props.near(to, 0.22).any(|w| w.probe(to, 0.22, 1.72, 1.88).is_some()) {
             to.y = to.y.min(at.y);
         }
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
+            to += push;
+        }
+        if let Some(push) = self.soil.hulk.as_ref().and_then(|h| h.probe(to, 0.34, 0.95, 1.65)) {
             to += push;
         }
         // le gallerie: pareti di lato, e sopra la testa la volta
@@ -1835,7 +1849,8 @@ impl World {
     fn look(&self, o: Vec3, d: Vec3, max: f32) -> (f32, Target, Vec3, u8) {
         let mut best = (max, Target::Nothing, -d, 0);
         if let Some(t) = self.soil.raycast(o, d, max) {
-            best = (t, Target::Ground, self.soil.normal(o + d * t), voxel::mat::MORTAR);
+            let m = self.soil.flesh(o + d * t).unwrap_or(voxel::mat::MORTAR);
+            best = (t, Target::Ground, self.soil.normal(o + d * t), m);
         }
         for (i, f) in self.pack.iter().enumerate() {
             if let Some((t, b, n, m)) = f.raycast(o, d, best.0) {
@@ -2071,6 +2086,13 @@ impl World {
                 self.ring(m, at, dir.reflect(n), shot, out);
                 self.hit_chunk(c, at, dir, shot, out);
             }
+            Target::Ground if self.soil.flesh(at).is_some() => {
+                self.ring(m, at, dir.reflect(n), shot, out);
+                if shot.heat == 0.0 {
+                    out.ev.push(Ev::Sound(knock(m, false), at, 0.8));
+                }
+                self.gore_hulk(at, dir, shot, out);
+            }
             Target::Ground if shot.heat > 0.0 => self.meadow.kindle(at, 0.4),
             Target::Ground if self.dirt(at) > 0.0 => {
                 // il getto lava: più è largo il colpo, più ne porta via
@@ -2110,6 +2132,7 @@ impl World {
         out.ev.push(Ev::Blast(at));
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.0));
         self.meadow.kindle(at, 1.1);
+        self.gore_hulk(at, Vec3::ZERO, &BLAST, out);
         for w in self.props.touched(at, BLAST.crack) {
             let b = &self.props[w].body;
             let p = b.pose.inverse_transform_point(at);

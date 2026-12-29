@@ -287,7 +287,7 @@ impl World {
             });
             let dir = s.vel.normalize_or(Vec3::NEG_Y);
             let blast = s.mark.is_some().then_some((s.fire == Fire::Cluster) as usize);
-            let ground = self.soil.room(now) < 0.0;
+            let ground = self.soil.solid(now);
             let solid = !ground && self.props.blocks(was, dir, (now - was).length() + 0.1);
             if let Some(kind) = blast {
                 if struck.is_some() || ground || solid {

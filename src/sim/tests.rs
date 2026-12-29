@@ -1268,7 +1268,7 @@ fn nidi_ogni_gola_si_raggiunge() {
         w.paths.update([door].into_iter(), 0, &w.props, 0);
         for (k, l) in w.nests[0].throats.iter().enumerate() {
             let at = l.at + l.out * 3.2 * l.size;
-            let d = w.paths.left(at, 0);
+            let d = w.paths.left(&w.soil, at, 0);
             println!("NIDO {kind:?} gola {k} a {d:?} m di strada");
             assert!(d.is_some_and(|d| d < 300.0), "NIDO {kind:?} gola {k} in {at}");
         }
@@ -1288,7 +1288,7 @@ fn girato(kind: Kind) {
         let bad = w.props.iter().map(|p| p.check()).filter(|c| !c.loose.is_empty() || !c.crushed.is_empty()).count();
         let door = w.doorstep(0).0;
         w.paths.update([door].into_iter(), 0, &w.props, 0);
-        let far = |l: &throat::Throat| w.paths.left(l.at + l.out * 3.2 * l.size, 0);
+        let far = |l: &throat::Throat| w.paths.left(&w.soil, l.at + l.out * 3.2 * l.size, 0);
         let lost: Vec<_> =
             w.nests[0].throats.iter().map(far).enumerate().filter(|d| d.1.is_none_or(|d| d > 330.0)).collect();
         println!("GIRATO {kind:?} {deg}: {bad} instabili, irraggiungibili {lost:?}, fatto in {made:.1} s");
@@ -1338,7 +1338,7 @@ fn nidi_inseguono_tra_le_stanze() {
             }
             if t % 300 == 299 && near[0].is_none() {
                 let q = w.pack[0].pos;
-                println!("  scorticato in {q}, mancano {:?}, punta {}", w.paths.left(q, 0), w.paths.way(q, b, 0));
+                println!("  scorticato in {q}, mancano {:?}, punta {}", w.paths.left(&w.soil, q, 0), w.paths.way(&w.soil, q, b, 0));
                 for p in &w.props {
                     if let Some(h) = p.probe(q, 1.1, 0.2, 1.3) {
                         println!(
@@ -1810,8 +1810,11 @@ mod turno {
     #[test]
     fn le_zone_sono_sparse_e_diverse() {
         let all: Vec<Zone> = (0..60).map(Zone::roll).collect();
-        for z in &all {
-            assert!(z.nests.len() == 5 && z.land.distance(z.lift) > 520.0, "{z:?}");
+        let hunts = (0..30).map(|k| Zone::hunt(k, super::super::scape::Biome::ALL[k as usize % 3])).collect::<Vec<_>>();
+        for z in all.iter().chain(&hunts) {
+            // dove cammina la creatura ci stanno meno nidi
+            let many = if z.route.is_empty() { 5 } else { 3 };
+            assert!(z.nests.len() == many && z.land.distance(z.lift) > 520.0, "{z:?}");
             for (i, a) in z.nests.iter().enumerate() {
                 for p in [z.land, z.lift].into_iter().chain(z.yards.iter().map(|y| y.0)) {
                     assert!(a.kind.plan().turn(a.dir).inside(p - a.at).0 < -8.0, "seme {} nido {i}", z.seed);
@@ -1821,6 +1824,7 @@ mod turno {
         }
         // stesso seme stessa zona, seme diverso zona diversa
         assert_eq!(format!("{:?}", Zone::roll(5)), format!("{:?}", all[5]));
+        assert!(all.iter().all(|z| z.route.is_empty()) && hunts.iter().all(|z| !z.route.is_empty()));
         for w in all.windows(2) {
             assert!(w[0].nests[0].at.distance(w[1].nests[0].at) > 1.0 || w[0].lift.distance(w[1].lift) > 1.0);
         }
@@ -2423,7 +2427,7 @@ fn vedi_strade() {
                     let p = vec3(x as f32 * 2.0, 0.0, z as f32 * 2.0);
                     let near = |l: &throat::Throat| (l.at + l.out * 3.2 * l.size).distance(p.with_y(l.at.y)) < 1.5;
                     let deep = w.soil.at(p) < -1.0;
-                    match w.paths.left(p, 0) {
+                    match w.paths.left(&w.soil, p, 0) {
                         _ if w.nests[0].throats.iter().any(near) => 'G',
                         None => {
                             if deep {
@@ -3748,8 +3752,8 @@ mod folla {
     }
     #[test]
     fn folla_ondate() {
-        // tre giri da sei: da un caso all'altro cambia troppo per fidarsi di pochi
-        let all: Vec<_> = (0..3).flat_map(|k| side(|s| waves(s + 6 * k, s % 2 == 0))).collect();
+        // cinque giri da sei: da un caso all'altro cambia troppo per fidarsi di pochi
+        let all: Vec<_> = (0..5).flat_map(|k| side(|s| waves(s + 6 * k, s % 2 == 0))).collect();
         let n = all.len() as f32;
         let (lost, deaths) = all.iter().fold((0.0, 0.0), |a, b| (a.0 + b.0 / n, a.1 + b.1 as f32 / n));
         println!("ONDATE media: danno {lost:.0}, morti {deaths:.2}");

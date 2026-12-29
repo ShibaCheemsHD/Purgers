@@ -251,6 +251,12 @@ impl World {
             f.speed = (f.speed - (least - p.pos.y) * 3.0).max(STALL);
             (p.pos.y, p.vel.y) = (least, p.vel.y.max(0.0));
         }
+        // la creatura non si trapassa: contro un fianco ci si pianta
+        if soil.hulk.as_ref().is_some_and(|h| h.dist(p.pos + Vec3::Y * 1.1 + dir * NOSE.min(1.3)) < 0.0) {
+            p.pos = was;
+            self.slam(i, dir, out);
+            return;
+        }
         (p.grounded, p.air) = (false, 1.0);
         f.swath += speed * DT;
         if f.swath >= SWATH {

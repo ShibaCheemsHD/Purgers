@@ -182,9 +182,21 @@ def clock():
     return o + fill("M30 21H70Q68 28 62 33H38Q32 28 30 21Z", GAP) + fill("M50 56L36 66Q31 71 30 79H34Q50 62 66 79H70Q69 71 64 66Z", GAP)
 
 
+def beast():
+    """La Prima Bozza: di profilo, il dorso con gli spuntoni, il teschio basso, le zampe a colonna."""
+    o = "".join(tooth(*q) for q in ((33, 36, 24, -16, 7), (47, 30, 27, -5, 8), (61, 30, 26, 7, 8), (75, 38, 22, 22, 7)))
+    o += fill("M84 44Q96 52 100 72Q90 62 80 62Z")
+    o += fill("M24 46Q34 24 54 25Q78 26 86 48Q89 60 84 66H28Q20 58 24 46Z", INK, 1.6)
+    for x in (30, 50, 72):
+        o += fill(f"M{x} 58H{x + 13}L{x + 11} 80L{x + 15} 90H{x - 3}L{x + 1} 80Z", INK, 1.6)
+    o += fill("M30 40Q14 38 4 52L0 62L8 64L10 70L16 66L20 71L26 65Q34 60 34 50Z", INK, 1.8)
+    o += dot(17, 52, 4.2, GAP) + line("M6 62L24 60", 1.8, GAP)
+    return o + "".join(line(p, 2.6, GAP) for p in ("M42 34Q38 46 42 58", "M54 31Q51 45 54 58", "M66 33Q65 46 67 58"))
+
+
 CARVED = [
     crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
-    wing, check, lambda: mouse(True), lambda: mouse(False), clock,
+    wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast,
 ]
 
 

@@ -143,7 +143,7 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
             let h = |s: u32| hash3(IVec3::new(x as i32, z as i32, 7), s);
             if c & BURNT != 0 {
                 if level < 2 {
-                    let p = sim.soil.on(vec3(mid.x + h(1) * 0.3 - 0.15, 0.0, mid.y + h(2) * 0.3 - 0.15));
+                    let p = sim.soil.bare_on(vec3(mid.x + h(1) * 0.3 - 0.15, 0.0, mid.y + h(2) * 0.3 - 0.15));
                     spikes(&mut b, p, 0.10 + 0.16 * h(3), 0.05, mat::SCORCH, 2, h(4) * TAU, 0.5);
                 }
                 continue;
@@ -158,7 +158,7 @@ fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
             } else {
                 mid
             };
-            let p = sim.soil.on(vec3(mid.x, 0.0, mid.y));
+            let p = sim.soil.bare_on(vec3(mid.x, 0.0, mid.y));
             let flat = c & FLAT != 0;
             if c & CUT != 0 {
                 if level < 2 && !sim.soil.torn(mid) {
@@ -616,7 +616,7 @@ fn mass(b: &mut Buf, sim: &Sim, x: usize, z: usize, crop: Crop, m: u8, part: f32
         };
         let rough = if sum.1 < 3.5 { vec2(hash3(IVec3::new(cx, cz, 4), 6), hash3(IVec3::new(cx, cz, 4), 7)) - 0.5 } else { Vec2::ZERO };
         let at = at + soft + rough * 0.16;
-        let p = sim.soil.on(vec3(at.x, 0.0, at.y));
+        let p = sim.soil.bare_on(vec3(at.x, 0.0, at.y));
         (p, h + if h > 0.3 { bump } else { 0.0 })
     };
     let q = [corner(0, 0), corner(0, 1), corner(1, 1), corner(1, 0)];
@@ -894,7 +894,7 @@ fn bead(b: &mut Buf, c: Vec3, r: f32) {
 }
 /// Mezzo metro di filare: pali, fili, tralci, foglie e grappoli.
 fn vine(b: &mut Buf, sim: &Sim, at: Vec2, along: Vec2, level: usize, flat: bool, h: &impl Fn(u32) -> f32) {
-    let p = sim.soil.on(vec3(at.x, 0.0, at.y));
+    let p = sim.soil.bare_on(vec3(at.x, 0.0, at.y));
     let d = vec3(along.x, 0.0, along.y);
     let across = d.cross(Vec3::Y);
     let post = ((at.dot(along) / 4.0).rem_euclid(1.0) * 8.0) as i32 == 0;

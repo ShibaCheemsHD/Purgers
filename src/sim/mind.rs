@@ -129,6 +129,11 @@ const BLINK: u32 = 10;
 const ASLEEP: f32 = 70.0;
 
 impl Mind {
+    /// I posti che ricorda si spostano con ciò che li porta.
+    pub fn ferry(&mut self, d: &rapier3d::prelude::Pose) {
+        let beat = self.beat.iter_mut().flatten();
+        beat.chain([&mut self.home, &mut self.graze, &mut self.lair].into_iter().flatten()).for_each(|p| *p = d.transform_point(*p));
+    }
     /// Uscito da un nido o da un portale: sa già tutto.
     pub fn awake() -> Mind {
         Mind { mood: Mood::Stalk, ring: 9.0, mull: 1.5, ..Default::default() }
@@ -488,7 +493,7 @@ impl World {
         [0.0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]
             .iter()
             .map(|a| self.soil.on(at + spoke(ahead + a) * long))
-            .find(|p| self.paths.clear(at, *p))
+            .find(|p| self.paths.clear(&self.soil, at, *p))
             .or(Some(at))
     }
     /// L'orda di un nido si sta chiudendo: per qualche secondo attaccano in molti di più.
@@ -525,7 +530,7 @@ impl World {
         for _ in 0..7 {
             let a = angle(at - c) + self.rng.s() * 1.5;
             let p = self.soil.on(c + spoke(a) * (8.5 + 5.0 * self.rng.f()));
-            if self.props.probe(p, 0.7, 0.1, 1.0).is_some() || self.paths.way(at, p, 0) != p {
+            if self.props.probe(p, 0.7, 0.1, 1.0).is_some() || self.paths.way(&self.soil, at, p, 0) != p {
                 continue;
             }
             let hidden = !self.sees(c + Vec3::Y * 1.5, p + Vec3::Y * high);
@@ -575,7 +580,7 @@ impl World {
                         // da fermo gira il muso di qua e di là, in cerca di un odore
                         let sniff = at - spoke(f.yaw + 0.9 * (m.t * 0.8 + at.x).sin());
                         let pace = if m.roams { 1.9 } else { 1.0 };
-                        let far = to.map(|g| self.paths.way(at, g, who)).filter(|g| Some(*g) == to);
+                        let far = to.map(|g| self.paths.way(&self.soil, at, g, who)).filter(|g| Some(*g) == to);
                         let go = far.or(to).unwrap_or(at);
                         let look = if to.is_some() { go } else { sniff };
                         f.order = Some(Order { go, look, pace: if to.is_some() { pace } else { 0.0 } });
@@ -639,7 +644,7 @@ impl World {
             for k in line {
                 let i = ring[k];
                 let at = self.pack[i].pos;
-                let near = self.paths.way(at, c, who);
+                let near = self.paths.way(&self.soil, at, c, who);
                 let open = near == c;
                 let mut m = std::mem::take(&mut self.pack[i].mind);
                 let skirt = self.round(&mut m, at, c);

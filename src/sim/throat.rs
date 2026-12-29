@@ -314,6 +314,11 @@ fn spring(x: &mut f32, v: &mut f32, to: f32, k: f32, c: f32) {
 }
 
 impl Throat {
+    /// La carne in cui è cresciuta si è spostata.
+    pub fn ferry(&mut self, d: &Pose) {
+        (self.at, self.out) = (d.transform_point(self.at), d.rotation * self.out);
+        self.leaves.iter_mut().flat_map(|l| &mut l.parts).chain([&mut self.bolus]).for_each(|b| b.pose = *d * b.pose);
+    }
     /// Metà dei petali: persi quelli, è finita.
     pub fn needed(&self) -> usize {
         self.many.div_ceil(2)
@@ -589,6 +594,13 @@ impl Throat {
         } else {
             self.phase = Phase::Choke(CHOKE);
             out.ev.push(Ev::Label("Killed on its way up: once more and the throat chokes".into()));
+        }
+    }
+    /// Ciò di cui viveva è morto.
+    pub(super) fn starve(&mut self, out: &mut Out) {
+        if self.alive && !matches!(self.phase, Phase::Dying(_)) {
+            self.phase = Phase::Dying(0.0);
+            out.ev.push(Ev::Sound(Snd::Groan, self.center(), 0.7));
         }
     }
     fn fail(&mut self, why: &str, out: &mut Out) {

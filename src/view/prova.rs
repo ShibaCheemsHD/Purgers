@@ -34,8 +34,9 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 31] = [
+const GAME: [&str; 32] = [
     "tavolo",
+    "creatura",
     "scavi",
     "tracce",
     "segnali",
@@ -117,14 +118,104 @@ pub fn part() -> u32 {
 
 /// La zona delle prove: `--seme n`, e `--bioma campagna|foresta|borgo`.
 pub fn zone() -> crate::sim::shift::Zone {
-    use crate::sim::scape::Biome;
+    use crate::sim::{scape::Biome, shift::Zone};
     let a: Vec<String> = std::env::args().collect();
     let after = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1));
     let seed = after("--seme").and_then(|s| s.parse().ok()).unwrap_or(3);
-    let named = |s: &String| ["campagna", "foresta", "borgo"].iter().position(|b| b == s).map(|k| Biome::ALL[k]);
-    crate::sim::shift::Zone::of(seed, after("--bioma").and_then(named).unwrap_or(Biome::ALL[seed as usize % 3]))
+    let named = |s: &String| Biome::ALL.into_iter().find(|b| b.name().to_lowercase() == *s);
+    let biome = after("--bioma").and_then(named).unwrap_or(Biome::ALL[seed as usize % 3]);
+    if after("--prova").is_some_and(|s| s == "creatura") { Zone::hunt(seed, biome) } else { Zone::of(seed, biome) }
 }
 
+/// Fotogrammi su ogni veduta della scena `creatura`: servono a farne le mesh.
+const PAUSE: u32 = 60;
+/// Una ripresa della scena `creatura`, e quanti fotogrammi dura.
+enum Take {
+    /// La telecamera va da un punto all'altro, e così il suo bersaglio.
+    Dolly([Vec3; 2], [Vec3; 2]),
+    /// Chi gioca corre di punto in punto, con la sua telecamera.
+    Run(Vec<Vec3>),
+    /// Chi gioca spara da fermo.
+    Fire(Vec3, Vec3),
+    /// Lei muore, vista da fuori.
+    Die([Vec3; 2], [Vec3; 2]),
+}
+use Take::*;
+use crate::sim::anatomy::{Anatomy, Duct, Hall, Organ};
+fn hall(plan: &Anatomy, o: Organ) -> (usize, Hall) {
+    let k = plan.halls.iter().position(|h| h.organ == o).unwrap();
+    (k, plan.halls[k])
+}
+/// Da dove si guarda una sala: di fronte alla sua gola più grossa, o al suo centro.
+fn within(plan: &Anatomy, o: Organ) -> [Vec3; 2] {
+    let (k, h) = hall(plan, o);
+    let side = plan.brood.iter().find(|b| b.0 == k).map_or(0.6, |b| b.1);
+    let d = vec3(side.cos(), 0.0, side.sin());
+    let back = [0.62, 0.45, 0.3, 0.75].into_iter().find(|t| {
+        let p = h.at - d * h.r * t;
+        plan.pillars.iter().all(|c| c.0 != k || c.1.distance(vec2(p.x, p.z)) > 5.0)
+    });
+    [h.at - d * h.r * back.unwrap_or(0.1), h.at + d * h.r * 0.5 + Vec3::Y * h.high * 0.30]
+}
+/// Le riprese del filmato, che dentro cambiano strada con la creatura. Le durate sono per `--svelto --ogni 1`.
+fn takes(plan: &Anatomy) -> Vec<(Take, u32)> {
+    let gullet = &plan.guts[0].line;
+    let mid = gullet.len() / 2;
+    let [stomach, throat] = within(plan, Organ::Stomach);
+    let [womb, nest] = within(plan, Organ::Womb);
+    let h = hall(plan, Organ::Heart).1;
+    let heart = h.at + (h.at - plan.heart.0).with_y(0.0).normalize_or(Vec3::X) * h.r * 0.8;
+    vec![
+        (Dolly([vec3(-62.0, 17.0, -176.0), vec3(-44.0, 15.0, -180.0)], [vec3(0.0, 24.0, -90.0), vec3(0.0, 24.0, -100.0)]), 90),
+        (Dolly([vec3(-150.0, 9.0, 50.0), vec3(-150.0, 10.0, 25.0)], [vec3(-20.0, 26.0, 10.0), vec3(-20.0, 28.0, -5.0)]), 80),
+        (Run([&[vec3(0.0, 0.0, -170.0)], &gullet[..4]].concat()), 110),
+        (Run(gullet[mid - 2..].to_vec()), 110),
+        (Fire(stomach, throat), 110),
+        (Dolly([womb + Vec3::Y * 3.0, womb.lerp(nest, 0.25) + Vec3::Y * 3.0], [nest, nest]), 70),
+        (Fire(heart, plan.heart.0), 100),
+        (Die([vec3(-120.0, 10.0, -130.0), vec3(-126.0, 12.0, -134.0)], [vec3(0.0, 30.0, -40.0), vec3(0.0, 20.0, -40.0)]), 160),
+    ]
+}
+/// Un branco attorno a `at`, che guarda verso `dir`.
+fn ambush(sim: &mut Sim, at: Vec3, dir: Vec3) {
+    for i in 0..9 {
+        let a = i as f32 * 2.4;
+        let at = sim.soil.on(at + vec3(a.cos(), 0.4, a.sin()) * 1.6 * (i as f32).sqrt());
+        let yaw = (-dir.x).atan2(-dir.z);
+        if i % 4 == 1 { sim.spawn_flayed(at, yaw, Mode::Fight) } else { _ = sim.spawn_flea(at, yaw, Mode::Fight) }
+    }
+}
+/// Le vedute ferme: occhio e bersaglio nelle misure del disegno (davanti è -z), e se l'occhio sta ad altezza d'uomo.
+const HULK: u32 = 18;
+fn sights(plan: &Anatomy) -> Vec<(Vec3, Vec3, bool)> {
+    let gut = |k: usize, t: f32| {
+        let l = &plan.guts[k].line;
+        let i = ((l.len() - 3) as f32 * t) as usize;
+        (l[i], l[i + 2] + Vec3::Y * 3.0, true)
+    };
+    let kind = |d: Duct| plan.guts.iter().position(|g| g.kind == d).unwrap();
+    let mut all = vec![
+        (vec3(-120.0, 0.0, -215.0), vec3(0.0, 28.0, -50.0), true),
+        (vec3(-240.0, 45.0, 10.0), vec3(0.0, 24.0, 14.0), false),
+        (vec3(-46.0, 16.0, -168.0), vec3(0.0, 17.0, -104.0), false),
+        (vec3(14.0, 0.0, -172.0), vec3(0.0, 20.0, -106.0), true),
+        (vec3(-70.0, 22.0, -122.0), vec3(0.0, 20.0, -100.0), false),
+        (vec3(110.0, 70.0, 190.0), vec3(0.0, 24.0, 10.0), false),
+        (vec3(-34.0, 88.0, 74.0), vec3(0.0, 56.0, -14.0), false),
+        (vec3(-88.0, 26.0, -92.0), vec3(-30.0, 25.0, -42.0), false),
+        gut(0, 0.14),
+        gut(0, 0.6),
+        gut(kind(Duct::Windpipe), 0.5),
+        gut(kind(Duct::Vein), 0.4),
+    ];
+    for o in [Organ::Stomach, Organ::Lung, Organ::Liver, Organ::Bowel, Organ::Womb] {
+        let [eye, to] = within(plan, o);
+        all.push((eye, to, true));
+    }
+    let h = hall(plan, Organ::Heart).1;
+    all.push((h.at + (h.at - plan.heart.0).with_y(0.0).normalize_or(Vec3::X) * h.r * 0.8, plan.heart.0, true));
+    all
+}
 /// I momenti della scena `regia` che dicono di più: fermo, passo, corsa, giro, di lato, Caldaia, Punzone, Raschiatoio, salto.
 const REGIA: [u32; 12] = [20, 90, 170, 215, 282, 350, 440, 500, 570, 640, 690, 760];
 /// Fotogrammi su ogni veduta della scena `biomi`: bastano a far crescere il campo attorno.
@@ -348,7 +439,7 @@ pub fn film() -> Option<u32> {
 fn nest_or(k: usize) -> usize {
     if std::env::args().any(|a| a == "--nido") { nest() } else { k }
 }
-/// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`.
+/// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`, o in ogni scena con `--nudo`.
 pub fn bare() -> bool {
     std::env::args().any(|a| a == "--nudo") || film().is_some() && !std::env::args().any(|a| a == "--scritte")
 }
@@ -573,6 +664,11 @@ pub fn from_args() -> Option<Script> {
         "biomi" => {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..12).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + STAY * (k + 1) - 2).collect()
+        }
+        // la creatura enorme: da fuori, dal muso alla coda, poi sala per sala fino al nucleo
+        "creatura" => {
+            let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
+            (0..HULK).filter(|k| one.is_none_or(|n| n == *k)).map(|k| 300 + PAUSE * (k + 1) - 2).collect()
         }
         // i tre luoghi che ha solo il bioma scelto, girandoci attorno
         "luoghi" => {
@@ -2039,6 +2135,100 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (l.yaw, l.pitch) = ((-gate.x).atan2(-gate.y), -0.05);
             }
             l.cmd = Input { mv: vec2(0.0, if f > 300 { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "creatura" => {
+            v.sim.players[0].hp = 100.0;
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            if v.sim.soil.hulk.is_none() {
+                v.sim.rouse_hulk(crate::sim::hulk::ring(0.0, 1.0, 230.0, 3), zone.seed);
+            }
+            if film().is_none() && f.saturating_sub(300) % PAUSE == 0 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+            }
+            if film().is_some() {
+                let mut f = f.saturating_sub(300);
+                let takes = takes(v.sim.soil.hulk.as_ref().unwrap().plan());
+                let Some((take, long)) = takes.iter().find(|t| if f < t.1 { true } else { f -= t.1; false }) else { return };
+                if f == 0 {
+                    (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                    let (eye, to) = match take {
+                        Fire(eye, to) if v.sim.soil.hulk.as_ref().unwrap().plan().heart.0 != *to => (*eye, *to),
+                        Dolly(eye, to) if eye[0].z > -60.0 && eye[0].x > -60.0 => (eye[0], to[0]),
+                        _ => (Vec3::ZERO, Vec3::ZERO),
+                    };
+                    if eye != to {
+                        let h = v.sim.soil.hulk.as_ref().unwrap();
+                        let [eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
+                        ambush(&mut v.sim, eye.lerp(to, 0.7), (eye - to).with_y(0.0).normalize());
+                    }
+                }
+                let h = v.sim.soil.hulk.as_ref().unwrap();
+                let at = |p: Vec3| h.point(p.x, p.y, p.z);
+                l.cmd = Input::default();
+                let (spot, look) = match take {
+                    Dolly(eye, to) | Die(eye, to) => {
+                        // l'ultima ripresa è la sua morte, anche se chi spara non ha avuto il tempo di finirla
+                        if f == 20 && matches!(take, Die(..)) {
+                            v.sim.soil.hulk.as_mut().unwrap().dying.get_or_insert(0.0);
+                            return;
+                        }
+                        let t = f as f32 / *long as f32;
+                        let [eye, to] = [eye, to].map(|p| at(p[0].lerp(p[1], t)));
+                        l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.15));
+                        return;
+                    }
+                    Run(line) => {
+                        // il punto verso cui andare: il primo che non si è ancora lasciato alle spalle
+                        let p = v.sim.players[0].pos;
+                        let z = |q: &Vec3| at(*q);
+                        let k = (1..line.len()).find(|k| {
+                            let (a, b) = (z(&line[k - 1]).with_y(0.0), z(&line[*k]).with_y(0.0));
+                            (p.with_y(0.0) - b).dot(b - a) < 0.0
+                        });
+                        let goal = if f == 0 { 1 } else { k.unwrap_or(line.len() - 1) };
+                        let from = if f == 0 { v.sim.soil.on(z(&line[0]) + Vec3::Y) } else { p };
+                        l.cmd = Input { mv: vec2(0.0, 1.0), sprint: true, ..default() };
+                        (from, (z(&line[goal]) - from).with_y(0.0).normalize() - Vec3::Y * 0.06)
+                    }
+                    Fire(from, to) => {
+                        let from = if f == 0 { v.sim.soil.on(at(*from) + Vec3::Y) } else { v.sim.players[0].pos };
+                        l.cmd = Input { fire: f > 15, aim: true, ..default() };
+                        (from, (at(*to) - from - Vec3::Y * 1.7).normalize())
+                    }
+                };
+                l.fixed = None;
+                (l.yaw, l.pitch) = ((-look.x).atan2(-look.z), look.y.asin());
+                (l.cmd.yaw, l.cmd.pitch) = (l.yaw, l.pitch);
+                let p = &mut v.sim.players[0];
+                if f == 0 {
+                    (p.pos, p.prev, p.drop, p.vel) = (spot, spot, false, Vec3::ZERO);
+                }
+                return;
+            }
+            let k = (f.saturating_sub(300) / PAUSE) as usize;
+            let h = v.sim.soil.hulk.as_ref().unwrap();
+            let k = nest_or(k) % HULK as usize;
+            let (eye, to, walk) = sights(h.plan())[k];
+            let [mut eye, to] = [eye, to].map(|p| h.point(p.x, p.y, p.z));
+            if walk {
+                eye = v.sim.soil.on(eye) + Vec3::Y * 1.7;
+            }
+            let dir = (to - eye).normalize();
+            l.fixed = Some((Transform::from_translation(eye).looking_to(dir, if dir.y < -0.99 { Vec3::X } else { Vec3::Y }), 1.15));
+            l.cmd = Input::default();
+            if walk {
+                // chi gioca sta davanti, di lato: dà la misura
+                let flat = dir.with_y(0.0).normalize_or(Vec3::Z);
+                let q = v.sim.soil.on(eye - Vec3::Y * 0.8 + flat * 6.0 + flat.cross(Vec3::Y) * 1.8);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel, p.yaw) = (q, q, false, Vec3::ZERO, (-flat.x).atan2(-flat.z));
+                // nelle sale, un po' di nemici arrivano all'ultimo: si deve vedere se staccano dalla carne
+                if (12..17).contains(&k) && f.saturating_sub(300) % PAUSE == PAUSE - 24 {
+                    ambush(&mut v.sim, q + flat * 9.0, -flat);
+                }
+            }
         }
         // tutto insieme: l'angelo con la Caldaia in mezzo alla zona, e davanti a lui ogni nemico, intero e ferito
         "biomi" if std::env::args().any(|a| a == "--scontro") => {
