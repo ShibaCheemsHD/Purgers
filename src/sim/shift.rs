@@ -618,6 +618,9 @@ impl World {
         if zone.brief.ambush == Some(super::war::Ambush::Late) {
             w.station.wait = 200.0;
         }
+        if zone.brief.helped(super::war::Mission::Breakthrough) {
+            w.station.wait = 0.0;
+        }
         super::supply::warm();
         w.stock(&zone);
         // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra

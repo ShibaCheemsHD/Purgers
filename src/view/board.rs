@@ -1312,7 +1312,7 @@ fn fire(b: &Board, c: Cue, cloud: &mut Cloud, view: &mut View, look: &mut Look) 
                 let v = d * 3.6 + Vec3::Y * 1.6;
                 cloud.fire(p + d * 0.4, v, 1.3, 0.45, rgb(0xff9a3c, 4.0));
                 if n % 3 == 0 {
-                    cloud.soot(p + d * 0.9 + Vec3::Y * 0.6, v * 0.5 + Vec3::Y * 1.6, 1.5, 0.9, rgb(0x6a4a40, 1.0), 0.45);
+                    cloud.smoke(p + d * 0.9 + Vec3::Y * 0.6, v * 0.5 + Vec3::Y * 1.6, 1.5, 0.9, rgb(0x8a6656, 1.0).truncate().extend(0.7));
                 }
             }
             cloud.sparks(p, Vec3::Y, 60, 9.0, 6.0, rgb(0xffb040, 9.0));
