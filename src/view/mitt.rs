@@ -120,6 +120,10 @@ pub fn joints(g: &Grasp, side: f32) -> [Transform; BITS] {
     o
 }
 
+/// La punta di ogni dito, dai pezzi già al loro posto: indice, medio, anulare, mignolo, pollice.
+pub fn tips(bits: &[Transform; BITS]) -> [Vec3; 5] {
+    std::array::from_fn(|f| if f < 4 { bits[3 + f * 3].transform_point(Vec3::NEG_Y * LONG[2] * S) } else { bits[15].transform_point(Vec3::NEG_Y * THUMB[2] * S) })
+}
 /// Lamine che montano una sull'altra lungo il pezzo.
 fn lames(o: Shape, m: u8, d: f32, along: f32, step: f32, lift: f32, edge: f32) -> Shape {
     let f = (along / step).rem_euclid(1.0);

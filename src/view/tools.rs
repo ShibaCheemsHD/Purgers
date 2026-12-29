@@ -390,15 +390,15 @@ pub fn nurse(arm: Arm, k: &Kit) -> Vec<([Vec3; 2], f32)> {
             let u = 1.0 - (k.reload / RELOAD).clamp(0.0, 1.0);
             vec![
                 // canna al cielo, tamburo fuori: i bossoli cadono davanti
-                ([vec3(0.13, -0.20, -0.60), vec3(0.42, 0.95, 0.42)], hill(u, 0.02, 0.15, 0.31, 0.43)),
+                ([vec3(0.12, -0.15, -0.58), vec3(0.42, 0.95, 0.42)], hill(u, 0.02, 0.15, 0.31, 0.43)),
                 // uno scossone per farli uscire tutti
-                ([vec3(0.13, -0.13, -0.58), vec3(0.42, 1.18, 0.42)], hill(u, 0.17, 0.21, 0.22, 0.27)),
+                ([vec3(0.12, -0.08, -0.55), vec3(0.42, 1.18, 0.42)], hill(u, 0.17, 0.21, 0.22, 0.27)),
                 // di piatto, col tamburo verso chi guarda
-                ([vec3(0.13, -0.20, -0.66), vec3(0.62, 0.10, 0.34)], hill(u, 0.30, 0.44, 0.73, 0.80)),
+                ([vec3(0.12, -0.115, -0.60), vec3(0.62, 0.10, 0.34)], hill(u, 0.30, 0.44, 0.73, 0.80)),
                 // la spinta del caricatore la abbassa
-                ([vec3(0.12, -0.25, -0.70), vec3(0.62, -0.06, 0.40)], hill(u, 0.47, 0.54, 0.58, 0.66)),
+                ([vec3(0.11, -0.165, -0.64), vec3(0.62, -0.06, 0.40)], hill(u, 0.47, 0.54, 0.58, 0.66)),
                 // il colpo di polso che lo chiude
-                ([vec3(0.20, -0.16, -0.64), vec3(0.15, 0.42, -0.80)], hill(u, 0.75, 0.81, 0.84, 0.95)),
+                ([vec3(0.19, -0.11, -0.60), vec3(0.15, 0.42, -0.80)], hill(u, 0.75, 0.81, 0.84, 0.95)),
             ]
         }
         Arm::Boiler => {
@@ -406,9 +406,9 @@ pub fn nurse(arm: Arm, k: &Kit) -> Vec<([Vec3; 2], f32)> {
             let yank = |a: f32| hill(u, a, a + 0.05, a + 0.09, a + 0.11);
             let pump = hill(u, 0.66, 0.72, 0.74, 0.80) + hill(u, 0.80, 0.86, 0.88, 0.95);
             vec![
-                ([vec3(0.13, -0.24, -0.76), vec3(0.42, 0.14, -0.10)], hill(u, 0.02, 0.16, 0.56, 0.68)),
+                ([vec3(0.12, -0.20, -0.70), vec3(0.42, 0.14, -0.10)], hill(u, 0.02, 0.16, 0.56, 0.68)),
                 // tre strappi al volantino: ognuno la torce e la tira giù
-                ([vec3(0.09, -0.31, -0.70), vec3(0.50, 0.02, 0.34)], 0.75 * (yank(0.22) + yank(0.33) + yank(0.44))),
+                ([vec3(0.08, -0.28, -0.62), vec3(0.50, 0.02, 0.34)], 0.75 * (yank(0.22) + yank(0.33) + yank(0.44))),
                 // due pompate, col peso addosso
                 ([vec3(0.22, -0.26, -0.74), vec3(0.16, 0.34, 0.12)], hill(u, 0.60, 0.68, 0.90, 1.0)),
                 ([vec3(0.24, -0.38, -0.64), vec3(0.12, -0.05, 0.05)], 0.80 * pump),
@@ -416,6 +416,25 @@ pub fn nurse(arm: Arm, k: &Kit) -> Vec<([Vec3; 2], f32)> {
         }
         _ => vec![],
     }
+}
+
+/// I colpi secchi della ricarica già avvenuti: quanto alzano la canna, quanto la spingono indietro, quanto li sente lo sguardo.
+pub fn beats(arm: Arm, k: &Kit) -> Vec<(f32, f32, f32)> {
+    let (u, all): (f32, &[(f32, (f32, f32, f32))]) = match arm {
+        _ if k.reload <= 0.0 => return vec![],
+        // il tamburo che si apre, i bossoli fuori, il caricatore a fondo, il giro di dita, il tamburo che batte chiuso
+        Arm::Punch => (
+            1.0 - k.reload / RELOAD,
+            &[(0.10, (1.6, 0.3, 0.003)), (SPILL, (3.4, -0.5, 0.006)), (0.54, (-3.6, 0.6, -0.010)), (0.63, (0.9, 0.0, 0.0)), (0.84, (4.2, 0.9, 0.016))],
+        ),
+        // la mano sul volantino, tre strappi, due pompate fino in fondo
+        Arm::Boiler => (
+            1.0 - k.reload / REFILL,
+            &[(0.19, (-0.8, 0.2, -0.002)), (0.27, (-1.7, 0.5, -0.006)), (0.38, (-1.9, 0.5, -0.006)), (0.49, (-2.4, 0.7, -0.009)), (0.72, (-2.0, 1.1, -0.011)), (0.86, (-2.6, 1.4, -0.015))],
+        ),
+        _ => return vec![],
+    };
+    all.iter().filter(|b| u >= b.0).map(|b| b.1).collect()
 }
 
 pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
@@ -519,7 +538,8 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let shiver = (press - 0.7).max(0.0) * (now * 61.0).sin() * 0.5 + back * 4.0 * (now * 90.0).sin();
             parts[3] = about(DIAL, Quat::from_rotation_z(2.2 - 4.4 * press.min(1.0) + shiver));
             let stroke = hill(u, 0.66, 0.72, 0.74, 0.80) + hill(u, 0.80, 0.86, 0.88, 0.95);
-            parts[4].translation.z = stroke * 0.075;
+            // e a ogni colpo la botta spinge indietro anche la maniglia, con la mano che la tiene
+            parts[4].translation.z = stroke * 0.075 + back * 0.9;
             let pumped =
                 Transform::from_translation(grip.translation + parts[4].translation).with_rotation(grip.rotation);
             let steam = open.min(1.0) * grab * (now * 47.0).sin() * 0.008;

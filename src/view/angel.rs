@@ -590,6 +590,7 @@ pub fn animate(
     if on {
         look.muzzle = Some(world(o.gun.transform_point(tools::tip(pose.shown))));
     }
+    look.charm = super::charm::Held::of(&o, cam * root).filter(|_| on);
     look.edge = (on && pose.shown == Arm::Scraper).then(|| [-0.49, 0.49].map(|x| world(o.gun.transform_point(moves.parts[1].transform_point(vec3(x, 0.0, -1.74))))));
     for (h, mine, mut v, mut t) in &mut bits.p6() {
         if mine.is_some() {

@@ -44,6 +44,9 @@ mod omen;
 mod opts;
 mod otre;
 mod mitt;
+#[cfg(test)]
+mod banco;
+mod charm;
 mod own;
 mod pace;
 mod plow;
@@ -233,6 +236,8 @@ pub struct Look {
     pub lens: f32,
     /// Nel mondo: i due palmi, destro e sinistro, con quanto sono accesi; i capi del filo del Raschiatoio.
     pub palms: [(Vec3, f32); 2],
+    /// Il miracolo che si ha fra le mani.
+    pub charm: Option<charm::Held>,
     pub edge: Option<[Vec3; 2]>,
     /// A che punto è la garza che ci si sta avvolgendo, 0..1.
     pub mend: Option<f32>,
@@ -391,6 +396,7 @@ impl Plugin for ViewPlugin {
             tilt: Vec3::ZERO,
             lens: 1.0,
             palms: default(),
+            charm: None,
             edge: None,
             mend: None,
             bind: false,
@@ -469,7 +475,7 @@ impl Plugin for ViewPlugin {
                 skin::follow,
                 (hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
                 (angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
+                (fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
                 (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(),
