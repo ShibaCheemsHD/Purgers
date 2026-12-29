@@ -628,6 +628,8 @@ pub const REACH_FOE: f32 = 130.0;
 pub const ANGEL: u32 = 3;
 /// In più per Macina e Aquilone: nemici come gli altri, ma con l'osso e la carne loro (`beast` in skin.wesl non li prende).
 pub const TITAN: u32 = 16;
+/// In più per chi ha la carne degli altri ma è alto come una casa: chiazze più grandi, viste da più lontano.
+pub const HUGE: u32 = 32;
 
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]

@@ -4,10 +4,10 @@
 //! nel campione (`--prova campione --mantice`).
 //!
 //! Tutto è pensato nelle misure della bestia: `y` = 0 è terra, `-z` è avanti, `x` > 0 il suo lato destro.
-use super::carnal::{flesh_cut, over, veins};
+use super::carnal::{cover, flesh_cut, over};
 use super::flayed::strands;
 use super::macina::Macina;
-use super::model::{add, boil, cap, fester};
+use super::model::{add, blend, boil, cap, fester, tube};
 use super::skinned::{Muscle, Shape, h, muscle, rough, worn};
 use super::voxel::{Grid, mat};
 use super::{Body, World};
@@ -28,23 +28,65 @@ fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
     }
     flesh_cut(p, s, &fine[..list.len()], 2.3)
 }
-/// Una scheggia: sezione a rombo, coi due tagli vivi, larga `w` e spessa `t` ai capi; `n` è il verso dello spessore.
-fn seg(p: Vec3, a: Vec3, b: Vec3, n: Vec3, w: (f32, f32), t: (f32, f32)) -> f32 {
-    let l = (b - a).length();
-    let u = (b - a) / l;
-    let n = (n - u * n.dot(u)).normalize();
-    let q = p - a;
-    let k = q.dot(u) / l;
-    let c = k.clamp(0.0, 1.0);
-    let (w, t) = (w.0 + (w.1 - w.0) * c, t.0 + (t.1 - t.0) * c);
-    let d = (q.dot(u.cross(n)).abs() / w + q.dot(n).abs() / t - 1.0) * w * t / w.hypot(t);
-    let e = (k - c).abs() * l;
-    if e > 0.0 { d.max(0.0).hypot(e) } else { d }
+/// Una falce d'osso lungo la curva `at`, larga `w` e spessa `t`: dorso tondo dalla parte di fuori, filo da quella di dentro,
+/// una sguscia per il lungo, il nodo alla radice, la punta aguzza. Dalla radice sale la carne che la tiene, fino a `meat`
+/// (0..1) della lunghezza, e finisce a lingue di tendine.
+fn scythe(o: Shape, p: Vec3, at: [Vec3; 3], w: f32, t: f32, meat: f32, seed: u32) -> Shape {
+    let [a, b, c] = at;
+    let far = (p - p.clamp(a.min(b).min(c), a.max(b).max(c))).length() - w * 1.5;
+    if far > 0.7 {
+        return (o.0, o.1.min(far));
+    }
+    let on = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
+    const N: usize = 14;
+    let (mut best, mut u, mut from) = (f32::MAX, 0.0, a);
+    for k in 0..N {
+        let to = on((k + 1) as f32 / N as f32);
+        let e = to - from;
+        let f = ((p - from).dot(e) / e.length_squared()).clamp(0.0, 1.0);
+        let d = p.distance_squared(from + e * f);
+        if d < best {
+            (best, u) = (d, (k as f32 + f) / N as f32);
+        }
+        from = to;
+    }
+    let run = (b - a).lerp(c - b, u).normalize();
+    // il filo sta dove la curva guarda
+    let edge = (a.lerp(c, 0.5) - b).normalize();
+    let edge = (edge - run * edge.dot(run)).normalize();
+    let q = p - on(u);
+    let (x, z, l) = (q.dot(edge), q.dot(run.cross(edge)), if u <= 0.0 || u >= 1.0 { q.dot(run).abs() } else { 0.0 });
+    let slim = if u < 0.12 { 1.18 - 2.6 * u } else { 0.87 + 0.13 * ((u - 0.12) / 0.25).min(1.0) } * (1.0 - ((u - 0.35).max(0.0) / 0.65).powf(1.9) * 0.93);
+    let (w1, t1) = (w * slim, t * slim.max(0.22) * (1.25 - 0.45 * u));
+    let bite = 0.10 * w1 * (0.5 - rough(vec3(u * 9.0, 0.3, 0.7), seed).abs() * 7.0).max(0.0);
+    let f = (x + w1) / (2.0 * w1);
+    let thick = if f < 0.30 { t1 * (1.0 - ((0.30 - f.max(0.0)) / 0.30).powi(2)).max(0.0).sqrt() } else { t1 * (1.0 - (f - 0.30) / 0.70).max(0.0).powf(0.8) };
+    let gutter = 0.30 * t1 * (1.0 - ((f - 0.42) / 0.13).powi(2)).max(0.0) * (u * 7.0).min(1.0) * ((0.86 - u) * 8.0).clamp(0.0, 1.0);
+    let off = (x.abs() - w1 + bite).max(0.0);
+    let d = if off > 0.0 { off.hypot(z.abs()) } else { ((z.abs() - thick + gutter) * 0.80).max(x.abs() - w1) };
+    let d = if l > 0.0 { d.max(0.0).hypot(l) - 0.02 } else { d };
+    let d = d + 0.016 * rough(p * 3.1, seed + 1) + 0.010 * rough(vec3(x * 9.0 / w1.max(0.1), z * 6.0, u * 5.0), seed + 2);
+    let mut o = add(o, mat::BONE, d);
+    if meat > 0.0 {
+        let round = z.atan2(x);
+        // ogni lingua arriva dove vuole
+        let far = meat * (0.62 + 0.30 * (round * 4.0 + seed as f32).cos() + 1.1 * rough(vec3(round * 1.3, seed as f32, 0.0), seed + 3));
+        if u < far {
+            let v = 1.0 - u / far;
+            let (rx, rz) = (w1 + 0.22 * w * v.sqrt(), t1 + 0.55 * t * v.sqrt());
+            let k = (x / rx).hypot(z / rz);
+            let d = (k - 1.0) * rz.min(rx) * 0.9 - 0.035 * strands(round, u * 3.0, 7.0) * v.sqrt();
+            let d = if l > 0.0 { d.max(0.0).hypot(l) - 0.1 * w } else { d };
+            o = over(o, (if v > 0.42 { mat::MUSCLE } else { mat::SINEW }, d));
+        }
+    }
+    o
 }
-/// Un osso a gomito: due schegge e lo sperone che sporge dove piega.
-fn bent(p: Vec3, a: Vec3, b: Vec3, c: Vec3, n: Vec3, w: f32, t: f32) -> f32 {
-    let spur = b + ((b - a).normalize() * 0.6 - (c - b).normalize() * 0.4).normalize() * w * 1.8;
-    seg(p, a, b, n, (w * 0.8, w), (t, t)).min(seg(p, b, c, n, (w, 0.05), (t, 0.04))).min(seg(p, b, spur, n, (w, 0.05), (t, 0.04)))
+/// Un osso lungo, appena arcuato: capi grossi, fusto stretto, una cresta per il lungo.
+fn shaft(p: Vec3, a: Vec3, b: Vec3, c: Vec3, r: f32, seed: u32) -> f32 {
+    let (d, t) = tube(p, a, b, c, r, r);
+    let end = (2.0 * t - 1.0).abs();
+    d + r * (0.34 - 0.50 * end.powi(5)) + 0.05 * r * (p.x * 9.0 / r.max(0.1) * 0.3 + p.z * 5.0).sin() + 0.02 * rough(p * 2.7, seed) + worn(p) * 0.8
 }
 /// Interpola a tratti dritti: `keys` = punto e valori.
 fn along<const N: usize>(z: f32, keys: &[(f32, [f32; N])]) -> [f32; N] {
@@ -59,14 +101,9 @@ fn hollow(o: Shape, hole: f32) -> Shape {
 fn close(o: Shape) -> Shape {
     if o.1 >= 0.0 { (mat::AIR, o.1) } else { o }
 }
-/// Osso di una bestia così grande: solchi lunghi e sbeccature, oltre ai graffi.
-fn old(p: Vec3, s: u32) -> f32 {
-    0.025 * rough(p * 2.6, s) + 0.05 * (0.5 - rough(p * vec3(5.0, 1.6, 5.0), s + 1).abs() * 8.0).max(0.0) + worn(p) * 1.8
-}
-
-/// La spina, dal collo alla coda.
+/// La spina, dal collo alla coda: alta sulle spalle, poi scende.
 fn ridge(t: f32) -> Vec3 {
-    let (a, b, c) = (vec3(0.0, 7.15, -3.2), vec3(0.0, 8.2, 0.2), vec3(0.0, 5.3, 4.3));
+    let (a, b, c) = (vec3(0.0, 7.25, -3.2), vec3(0.0, 9.1, -0.5), vec3(0.0, 4.6, 4.4));
     a.lerp(b, t).lerp(b.lerp(c, t), t)
 }
 /// Il punto della spina che sta a `z`.
@@ -85,15 +122,21 @@ fn wide(y: f32) -> f32 {
 }
 /// Il corpo, sezione per sezione: mezza larghezza, dorso, ventre, altezza del fianco. Petto fondo, vita scavata.
 const HULL: [(f32, [f32; 4]); 5] = [
-    (-2.9, [1.80, 7.20, 2.10, 5.6]),
-    (-0.9, [1.40, 7.45, 2.80, 5.5]),
-    (1.3, [0.62, 7.10, 4.55, 5.8]),
-    (3.0, [1.05, 6.05, 3.55, 4.9]),
-    (4.4, [0.30, 5.40, 4.50, 5.0]),
+    (-2.9, [1.80, 7.25, 2.10, 5.6]),
+    (-0.9, [1.45, 7.75, 2.80, 5.6]),
+    (1.3, [0.66, 6.85, 4.35, 5.6]),
+    (3.0, [1.00, 5.70, 3.40, 4.6]),
+    (4.4, [0.30, 4.70, 3.90, 4.3]),
 ];
 
-/// Il tronco: schiena, ventre, spalle, anche, coda, e la camera dietro il petto coi due bronchi.
+/// Il tronco, con la pelle strappata che gli è rimasta addosso.
 fn trunk(p: Vec3) -> Shape {
+    // davanti, dov'è la gola, niente pelle
+    let less = 0.35 * ((-1.9 - p.z) / 0.6).clamp(0.0, 1.0);
+    close(cover(p, 4.2, 611, less, trunk_raw))
+}
+/// Schiena, ventre, spalle, anche, coda, e la camera dietro il petto coi due bronchi.
+fn trunk_raw(p: Vec3) -> Shape {
     let q = vec3(p.x.abs(), p.y, p.z);
     let [w, top, low, mid] = along(p.z, &HULL);
     let tall = if p.y > mid { top - mid } else { mid - low };
@@ -106,33 +149,34 @@ fn trunk(p: Vec3) -> Shape {
     let mut list = [muscle(Vec3::ZERO, Y, X, 0.0, 1.0, 1.0); 24];
     let fixed = [
         // i lunghi del dorso
-        muscle(vec3(0.42, 6.9, -2.9), vec3(0.30, 6.65, 1.2), vec3(1.0, 1.0, 0.0), 0.42, 1.2, 9.0),
-        muscle(vec3(0.30, 6.65, 1.0), vec3(0.30, 5.5, 4.2), vec3(1.0, 1.0, 0.0), 0.40, 1.2, 9.0),
-        muscle(vec3(1.00, 6.4, -2.7), vec3(0.45, 6.1, 1.5), vec3(1.0, 0.7, 0.0), 0.40, 1.2, 9.0),
+        muscle(vec3(0.42, 7.0, -2.9), vec3(0.30, 6.55, 1.2), vec3(1.0, 1.0, 0.0), 0.46, 1.2, 7.0),
+        muscle(vec3(0.30, 6.60, 0.9), vec3(0.26, 4.85, 4.2), vec3(1.0, 1.0, 0.0), 0.42, 1.2, 7.0),
+        muscle(vec3(1.00, 6.4, -2.7), vec3(0.45, 5.9, 1.5), vec3(1.0, 0.7, 0.0), 0.42, 1.2, 7.0),
         // il ventre, che sale in dentro
-        muscle(vec3(0.35, 2.6, -2.7), vec3(0.22, 4.55, 1.3), vec3(0.8, -0.7, 0.0), 0.36, 1.2, 9.0),
-        muscle(vec3(0.85, 3.6, -2.7), vec3(0.42, 5.0, 1.5), vec3(1.0, -0.6, 0.0), 0.38, 1.2, 9.0),
-        muscle(vec3(0.24, 4.6, 1.2), vec3(0.45, 3.75, 3.1), vec3(0.8, -0.7, 0.0), 0.32, 1.2, 8.0),
-        // spalla e petto, verso la zampa davanti
-        muscle(vec3(0.60, 7.0, -1.9), vec3(2.10, 4.55, -1.35), X, 0.50, 1.2, 10.0),
-        muscle(vec3(0.60, 6.7, 0.0), vec3(2.10, 4.50, -1.25), X, 0.46, 1.2, 10.0),
-        muscle(vec3(0.70, 2.9, -2.3), vec3(2.10, 4.25, -1.35), vec3(0.6, -0.8, 0.0), 0.42, 1.2, 9.0),
-        muscle(vec3(0.70, 3.9, 0.3), vec3(2.05, 4.30, -1.20), vec3(0.8, -0.6, 0.0), 0.36, 1.2, 9.0),
+        muscle(vec3(0.35, 2.6, -2.7), vec3(0.22, 4.40, 1.3), vec3(0.8, -0.7, 0.0), 0.36, 1.2, 7.0),
+        muscle(vec3(0.85, 3.6, -2.7), vec3(0.42, 4.8, 1.5), vec3(1.0, -0.6, 0.0), 0.38, 1.2, 7.0),
+        muscle(vec3(0.24, 4.4, 1.2), vec3(0.45, 3.65, 3.1), vec3(0.8, -0.7, 0.0), 0.32, 1.2, 6.0),
+        // spalla e petto, verso la zampa davanti: è qui che sta la forza
+        muscle(vec3(0.35, 7.9, -1.7), vec3(2.25, 4.75, -1.35), X, 0.66, 1.2, 8.0),
+        muscle(vec3(0.45, 7.4, 0.1), vec3(2.20, 4.70, -1.15), X, 0.58, 1.2, 8.0),
+        muscle(vec3(0.70, 2.9, -2.3), vec3(2.20, 4.35, -1.35), vec3(0.6, -0.8, 0.0), 0.46, 1.2, 7.0),
+        muscle(vec3(0.70, 3.9, 0.3), vec3(2.15, 4.40, -1.20), vec3(0.8, -0.6, 0.0), 0.40, 1.2, 7.0),
         // anca
-        muscle(vec3(0.35, 6.4, 1.6), vec3(1.65, 3.95, 3.15), X, 0.46, 1.2, 10.0),
-        muscle(vec3(0.35, 5.3, 4.2), vec3(1.65, 3.95, 3.25), vec3(0.6, 0.0, 1.0), 0.40, 1.2, 9.0),
-        muscle(vec3(0.45, 4.2, 1.7), vec3(1.65, 3.75, 3.10), vec3(0.6, -0.8, 0.0), 0.36, 1.2, 9.0),
+        muscle(vec3(0.35, 6.1, 1.6), vec3(1.65, 3.95, 3.15), X, 0.48, 1.2, 8.0),
+        muscle(vec3(0.30, 4.7, 4.2), vec3(1.65, 3.95, 3.25), vec3(0.6, 0.0, 1.0), 0.40, 1.2, 7.0),
+        muscle(vec3(0.45, 4.1, 1.7), vec3(1.65, 3.75, 3.10), vec3(0.6, -0.8, 0.0), 0.36, 1.2, 7.0),
         // la coda
-        muscle(vec3(0.18, 5.2, 3.9), vec3(0.06, 4.55, 6.3), X, 0.24, 1.0, 6.0),
-        muscle(vec3(0.16, 4.7, 3.9), vec3(0.05, 4.40, 6.0), X, 0.22, 1.0, 6.0),
+        muscle(vec3(0.18, 4.60, 3.9), vec3(0.10, 3.85, 6.0), X, 0.27, 1.0, 5.0),
+        muscle(vec3(0.16, 4.15, 3.9), vec3(0.08, 3.65, 5.8), X, 0.24, 1.0, 5.0),
+        muscle(vec3(0.08, 3.80, 5.7), vec3(0.05, 3.95, 7.5), X, 0.18, 1.0, 4.0),
     ];
     list[..fixed.len()].copy_from_slice(&fixed);
     for k in 0..6 {
         let z = -2.4 + 0.62 * k as f32;
         let [w, _, low, mid] = along(z, &HULL);
-        list[fixed.len() + k] = muscle(vec3(w * 0.96, mid + 0.25, z), vec3(w * 0.45, low + 0.75, z + 0.7), X, 0.34, 1.3, 9.0);
+        list[fixed.len() + k] = muscle(vec3(w * 0.96, mid + 0.25, z), vec3(w * 0.45, low + 0.75, z + 0.7), X, 0.34, 1.3, 7.0);
     }
-    o = over(o, flesh(q, 2.4, &list));
+    o = over(o, flesh(q, 2.8, &list));
     o.1 = o.1.max(-2.95 - p.z);
 
     // la camera dietro il petto: rossa, ad anelli come una trachea, coi due bronchi in fondo
@@ -145,137 +189,144 @@ fn trunk(p: Vec3) -> Shape {
     if o.1 < 0.0 && air < 0.22 {
         o.0 = if ring < -0.045 && hole < pipe { mat::SINEW } else { mat::MAW };
     }
+    // il labbro della gola: carne tirata, a cui sono attaccate le due metà del petto
+    let rim = [vec3(0.0, 1.55, FRONT), vec3(0.62, 2.40, FRONT), vec3(1.74, 5.70, FRONT), vec3(0.80, 7.05, FRONT), vec3(0.0, 7.25, FRONT)];
+    let lip = (0..4).map(|k| cap(q, rim[k], rim[k + 1], 0.27, 0.27)).fold(f32::MAX, f32::min);
+    if lip < 0.5 {
+        let lip = lip - 0.05 * strands((p.z - FRONT).atan2(q.x - wide(p.y)), p.y * 0.8 + q.x, 6.0);
+        o = (if lip < 0.0 && lip < o.1 { mat::MUSCLE } else { o.0 }, blend(o.1, lip, 0.10));
+    }
     // lo sperone d'osso dove la gola si divide
-    o = add(o, mat::BONE, seg(p, vec3(0.0, 3.4, -0.9), vec3(0.0, 5.0, -1.75), X, (0.35, 0.30), (0.14, 0.12)).min(seg(p, vec3(0.0, 5.0, -1.75), vec3(0.0, 6.4, -0.9), X, (0.30, 0.35), (0.12, 0.14))) + old(p, 301));
-    // zanne rivolte in dentro, in fila sui due lati: ciò che entra non torna indietro
-    for (z, l, s) in [(-2.50, 0.85, 0.0f32), (-2.00, 0.65, 0.3)] {
-        let k = ((p.y - 2.7 - s) / 0.62).round();
-        for j in [-1.0, 0.0, 1.0] {
-            let k = (k + j).clamp(0.0, 6.0);
-            let y = 2.7 + s + 0.62 * k;
-            let l = l * (1.0 + 0.5 * h(k as i32, 303));
-            let a = vec3(wide(y) * 0.82, y, z);
-            o = add(o, mat::BONE, seg(q, a, a + vec3(-l * 0.75, 0.12, l * 0.60), Y, (0.15, 0.03), (0.10, 0.03)) + worn(p));
-        }
+    o = scythe(o, p, [vec3(0.0, 6.6, -0.7), vec3(0.0, 5.6, -2.3), vec3(0.0, 3.3, -2.0)], 0.30, 0.17, 0.30, 301);
+    // zanne ricurve verso il fondo: ciò che entra non torna indietro
+    let k = ((p.y - 2.75) / 0.80).round();
+    for j in [-1.0, 0.0, 1.0] {
+        let k = (k + j).clamp(0.0, 4.0);
+        let y = 2.75 + 0.80 * k;
+        let l = 0.95 + 0.55 * h(k as i32, 303);
+        let a = vec3(wide(y) * 0.90, y, -2.62);
+        o = scythe(o, q, [a, a + vec3(-0.75 * l, 0.25, -0.35), a + vec3(-1.05 * l, 0.05, 0.75 * l)], 0.16, 0.11, 0.35, 305 + k as u32);
     }
-    // il telaio: uno scudo d'osso a spigoli, a cui sono incernierate le due metà del petto
-    let rim = [vec3(0.0, 1.45, FRONT), vec3(0.62, 2.40, FRONT), vec3(1.78, 5.70, FRONT), vec3(0.80, 7.10, FRONT), vec3(0.0, 7.25, FRONT)];
-    for k in 0..4 {
-        let way = (rim[k + 1] - rim[k]).normalize() * 0.08;
-        o = add(o, mat::BONE, seg(q, rim[k] - way, rim[k + 1] + way, Z, (0.27, 0.27), (0.24, 0.24)) + old(p, 305));
-    }
-    // dal telaio in giù, un rostro
-    o = add(o, mat::PLATE, seg(p, vec3(0.0, 1.9, -2.7), vec3(0.0, 0.95, -3.35), X, (0.42, 0.05), (0.20, 0.04)) + old(p, 306));
+    // sotto, un rostro a uncino
+    o = scythe(o, p, [vec3(0.0, 2.3, -2.4), vec3(0.0, 0.9, -3.0), vec3(0.0, 1.15, -4.5)], 0.42, 0.24, 0.35, 306);
 
-    // vertebre a spigoli, con le spine alte e sottili come una vela rotta
+    // sulla schiena poche spine grandi, a falce, piegate all'indietro
     for k in 0..15 {
         let t = k as f32 / 14.0;
         let c = ridge(t);
-        if p.distance(c) > 3.0 {
+        if p.distance(c) > 4.0 {
             continue;
         }
         let run = (ridge((t + 0.02).min(1.0)) - ridge((t - 0.02).max(0.0))).normalize();
         let up = vec3(0.0, run.z, -run.y);
-        o = add(o, mat::BONE, seg(p, c - run * 0.22, c + run * 0.22, up, (0.42, 0.34), (0.34, 0.28)) + worn(p) * 1.8);
-        let tall = 0.70 + 1.05 * (t * PI).sin() + 0.55 * h(k, 309);
-        let tip = c + up * tall + run * tall * 0.75 + X * 0.10 * h(k, 311);
-        o = add(o, mat::PLATE, seg(p, c + up * 0.05, tip, X, (0.32, 0.05), (0.17, 0.05)) + old(p, 313));
-        o = add(o, mat::BONE, seg(q, c, c + X * 0.95 - up * 0.10 + run * 0.15, up, (0.20, 0.05), (0.14, 0.04)) + worn(p) * 1.8);
+        o = add(o, mat::BONE, cap(q, c - run * 0.16, c + run * 0.16, 0.36, 0.30).max(-0.02 - 0.05 * rough(p * 3.0, 307)));
+        if k % 2 == 1 && k < 12 {
+            // alte sulle spalle, poi calano in fretta
+            let tall = (2.55 - 0.62 * (k as f32 - 3.0).abs().powf(0.8)).max(0.75) + 0.35 * h(k, 309);
+            let lean = X * 0.35 * (h(k, 311) - 0.5);
+            o = scythe(o, p, [c - up * 0.1, c + up * tall * 0.95 - run * 0.10 + lean, c + up * tall * 1.05 + run * tall * 1.05 + lean], 0.24 + 0.09 * tall, 0.13 + 0.05 * tall, 0.36, 313 + k as u32);
+        } else {
+            o = scythe(o, q, [c, c + vec3(0.75, 0.0, 0.0) + up * 0.35, c + vec3(0.95, 0.0, 0.0) - up * 0.25 + run * 0.55], 0.20, 0.13, 0.4, 330 + k as u32);
+        }
     }
-    // la coda: magra, a schegge, con una lama in fondo
-    for k in 0..7 {
-        let t = k as f32 / 6.0;
-        let c = vec3(0.0, 5.15 - 0.65 * t, 4.35 + 2.0 * t);
-        let big = 1.0 - 0.55 * t;
-        o = add(o, mat::BONE, seg(p, c, c + vec3(0.0, -0.10, 0.30), Y, (0.26 * big, 0.20 * big), (0.26 * big, 0.20 * big)) + worn(p) * 1.8);
-        o = add(o, mat::PLATE, seg(p, c, c + vec3(0.0, 0.75, 0.60) * big, X, (0.17 * big + 0.03, 0.04), (0.09, 0.04)) + worn(p));
+    // la coda finisce in una falce
+    for k in 0..5 {
+        let t = k as f32 / 4.0;
+        let c = vec3(0.0, 4.75 - 1.0 * t + 0.35 * t * t, 4.5 + 2.7 * t);
+        let big = 1.0 - 0.45 * t;
+        o = scythe(o, p, [c - Y * 0.1, c + vec3(0.0, 0.85, 0.1) * big, c + vec3(0.0, 0.75, 1.0) * big], 0.20 * big, 0.12 * big, 0.45, 350 + k);
     }
-    let end = vec3(0.0, 4.45, 6.3);
-    o = add(o, mat::PLATE, bent(p, end, end + vec3(0.0, 0.10, 0.8), end + vec3(0.0, -0.85, 1.9), X, 0.26, 0.11) + old(p, 315));
-    close(o)
+    scythe(o, p, [vec3(0.0, 3.85, 7.1), vec3(0.0, 4.4, 8.9), vec3(0.0, 2.7, 9.6)], 0.34, 0.17, 0.35, 360)
 }
 
-/// Il fermaglio: niente testa. La spina prosegue, si piega davanti al petto e lo tiene chiuso con due ganci; quando la
-/// bestia si apre, il collo si alza.
+/// Il fermaglio: niente testa. La spina prosegue, si piega davanti al petto e lo tiene chiuso con un becco e due ganci;
+/// quando la bestia si apre, il collo si alza.
 const NAPE: Vec3 = Vec3::new(0.0, 7.05, -2.9);
 fn latch(p: Vec3) -> Shape {
+    let less = 0.30 * ((-5.0 - p.z) / 0.5).clamp(0.0, 1.0);
+    close(cover(p, 3.4, 641, less, latch_raw))
+}
+fn latch_raw(p: Vec3) -> Shape {
     let q = vec3(p.x.abs(), p.y, p.z);
-    // un gomito vivo, non un arco
-    let bones = [vec3(0.0, 7.15, -2.7), vec3(0.0, 7.85, -4.30), vec3(0.0, 6.35, -5.75)];
-    let at = |t: f32| if t < 0.5 { bones[0].lerp(bones[1], t * 2.0) } else { bones[1].lerp(bones[2], t * 2.0 - 1.0) };
+    let bones = [vec3(0.0, 7.10, -2.3), vec3(0.0, 8.75, -4.2), vec3(0.0, 6.75, -5.55)];
+    let at = |t: f32| bones[0].lerp(bones[1], t).lerp(bones[1].lerp(bones[2], t), t);
     let mut o = (mat::AIR, 0.5);
     let list = [
-        muscle(at(0.0) + vec3(0.34, -0.05, 0.5), at(0.5) + vec3(0.20, -0.10, 0.0), X, 0.30, 1.0, 8.0),
-        muscle(at(0.0) + vec3(0.22, -0.45, 0.2), at(0.62) + vec3(0.12, -0.25, 0.1), X, 0.28, 1.0, 8.0),
-        muscle(at(0.45) + vec3(0.20, -0.10, 0.0), at(0.95) + vec3(0.12, 0.0, 0.10), X, 0.22, 1.0, 7.0),
+        muscle(at(0.0) + vec3(0.45, -0.05, 0.2), at(0.60) + vec3(0.24, 0.0, 0.0), X, 0.44, 1.1, 7.0),
+        muscle(at(0.0) + vec3(0.30, -0.55, 0.1), at(0.72) + vec3(0.16, -0.30, 0.1), vec3(0.8, -0.6, 0.0), 0.42, 1.1, 7.0),
+        muscle(at(0.40) + vec3(0.26, -0.05, 0.0), at(1.0) + vec3(0.28, 0.05, 0.05), X, 0.32, 1.1, 6.0),
+        muscle(at(0.05) + vec3(0.16, 0.25, 0.0), at(0.95) + vec3(0.14, 0.18, 0.0), vec3(0.6, 0.8, 0.0), 0.28, 1.1, 6.0),
     ];
-    o = over(o, flesh(q, 1.9, &list));
-    for k in 0..8 {
-        let t = 0.03 + 0.13 * k as f32;
+    o = over(o, flesh(q, 2.2, &list));
+    for k in 0..4 {
+        let t = 0.10 + 0.24 * k as f32;
         let v = at(t);
-        let run = if t < 0.5 { bones[1] - bones[0] } else { bones[2] - bones[1] }.normalize();
+        let run = (at(t + 0.02) - at(t - 0.02)).normalize();
         let up = vec3(0.0, -run.z, run.y);
-        let big = 1.0 - 0.40 * t;
-        o = add(o, mat::BONE, seg(p, v - run * 0.17, v + run * 0.17, up, (0.44 * big, 0.36 * big), (0.36 * big, 0.30 * big)) + worn(p) * 1.8);
-        let tall = (1.15 + 0.5 * h(k, 393)) * big;
-        o = add(o, mat::PLATE, seg(p, v, v + up * tall - run * tall * 0.75, X, (0.27 * big, 0.05), (0.17, 0.05)) + old(p, 313));
-        o = add(o, mat::BONE, seg(q, v, v + X * 0.80 * big - run * 0.40, up, (0.16 * big, 0.04), (0.12, 0.04)) + worn(p) * 1.8);
+        let tall = 1.25 + 0.45 * h(k, 393) - 0.4 * t;
+        o = scythe(o, p, [v, v + up * tall + run * 0.1, v + up * tall * 1.15 - run * tall * 1.0], 0.29, 0.17, 0.42, 370 + k as u32);
     }
-    // l'ultima vertebra: un'àncora, due falci di lato e un becco in mezzo, che stringono le dita delle due metà
+    // l'ultima vertebra: un becco in mezzo, due falci di lato che abbracciano le coste, due corna all'indietro
     let e = at(1.0);
-    o = add(o, mat::BONE, seg(p, e - Y * 0.30, e + Y * 0.35, Z, (0.50, 0.30), (0.34, 0.26)) + old(p, 395));
-    o = add(o, mat::PLATE, bent(q, e, e + vec3(1.05, -0.15, -0.10), e + vec3(0.62, -2.05, 0.15), Z, 0.25, 0.15) + old(p, 397));
-    o = add(o, mat::PLATE, seg(p, e, e + vec3(0.0, -1.95, -0.25), X, (0.32, 0.04), (0.14, 0.04)) + old(p, 399));
-    close(o)
+    let knot = tube(q, e - Z * 0.30, e + vec3(0.35, 0.1, 0.0), e + vec3(0.60, 0.05, 0.05), 0.38, 0.28).0;
+    o = add(o, mat::BONE, knot + 0.04 * rough(p * 2.6, 395) + worn(p) * 0.8);
+    o = scythe(o, p, [e + vec3(0.0, 0.35, 0.1), e + vec3(0.0, 0.55, -2.0), e + vec3(0.0, -2.5, -1.3)], 0.42, 0.22, 0.0, 396);
+    o = scythe(o, q, [e + vec3(0.35, 0.05, 0.0), e + vec3(2.7, 0.45, -0.3), e + vec3(1.05, -2.9, 0.0)], 0.34, 0.19, 0.22, 397);
+    scythe(o, q, [e + vec3(0.30, 0.20, 0.1), e + vec3(1.0, 1.15, -0.2), e + vec3(1.55, 1.45, 1.9)], 0.27, 0.16, 0.30, 399)
 }
 
 /// Dov'è incernierata una metà del petto, e il verso del cardine: segue il fianco dello scudo.
 const HINGE: Vec3 = Vec3::new(1.50, 4.70, -2.72);
 const PIN: Vec3 = Vec3::new(0.12, 0.9928, 0.0);
 /// Quanto sporge la prua per ogni metro di mezza larghezza.
-const PROW: f32 = 1.38;
-/// Una metà del petto, chiusa: una fiancata piana, e le due insieme fanno una prua. Sette lame scendono dal cardine alla
-/// linea di mezzo, la passano e si incrociano con quelle dell'altra. `side` 1 = destra, 0 = sinistra.
+const PROW: f32 = 1.15;
+/// Una metà del petto, chiusa: sei coste a falce che partono dal cardine, girano davanti alla gola, passano la linea di
+/// mezzo e si incrociano con quelle dell'altra metà. Fra una e l'altra carne tirata, che finisce a brandelli prima delle
+/// punte. `side` 1 = destra, 0 = sinistra.
 fn door(p: Vec3, side: usize) -> Shape {
-    let ahead = FRONT - p.z;
-    let w = wide(p.y);
-    // distanza dalla fiancata, e quanto si è lontani dalla prua: 0 in mezzo, 1 al cardine
-    let out = (p.x + ahead / PROW - w) / 1.36;
-    let u = p.x / w.max(0.4);
-    let mut o = (mat::AIR, 0.4);
-    let step = 0.68;
-    let lift = 0.34 * side as f32;
-    let row = |k: f32| 2.55 + k * step + lift - 0.50 * (1.0 - u.clamp(-0.6, 1.1));
-    let k = ((p.y - row(0.0)) / step).round();
-    for j in [-1.0, 0.0, 1.0] {
+    let ahead = (FRONT - p.z).max(0.0);
+    let w = wide(p.y).max(0.35);
+    // la superficie su cui corrono le coste: 0 lì, più di 0 fuori
+    let pow = |v: f32| v.max(0.0).powf(1.42);
+    let out = ((pow(p.x / w) + pow(ahead / (PROW * w))).powf(1.0 / 1.42) - 1.0) * w * 0.75;
+    let u = p.x / w;
+    let step = 0.80;
+    let lift = 0.40 * side as f32;
+    // chiuse le punte stanno a ventaglio, in alto le prime e in basso le ultime: aperte fanno una raggiera
+    let run = 0.62 * (1.0 - u.clamp(-0.8, 1.0));
+    let at = (p.y - 2.45 - lift + 1.75 * run) / (step + 0.46 * run);
+    let k = at.round();
+    let mut o = (mat::AIR, 0.5);
+    // la carne: fibre oblique fuori, la gola dentro, tesa fra le coste e strappata sull'orlo
+    let gap = at.rem_euclid(1.0);
+    let sag = 1.0 - (2.0 * (gap - 0.5).abs()).powi(2);
+    let hem = 0.24 + 0.36 * sag + 0.50 * rough(p * vec3(1.0, 2.2, 1.0), 327) + 0.20 * rough(p * 6.0, 328);
+    let skin = out + 0.12 + 0.13 * sag - 0.035 * strands(p.y * 1.1 + u * 2.4, u, 9.0);
+    let inner = -(out + 0.50) + 0.05 * (p.y * 11.0).cos();
+    let ends = (p.y - 6.95).max(1.95 - p.y) * 0.8;
+    let web = skin.max(inner).max((hem - u) * 1.4).max((u - 1.05 - 0.25 * rough(p * 1.6, 329)) * 1.2).max(ends).max(p.z - FRONT - 0.15);
+    let stuff = if out < -0.36 { mat::MAW } else if u < hem + 0.10 { mat::SINEW } else { mat::MUSCLE };
+    if web < o.1 {
+        o = (if web < 0.0 { stuff } else { mat::AIR }, web);
+    }
+    // il cardine: un fascio di tendini
+    let (a, b) = (HINGE - PIN * 2.15, HINGE + PIN * 1.25);
+    let up = ((p.y - a.y) / (b.y - a.y)).clamp(0.0, 1.0);
+    let post = tube(p, a - X * 0.12, a.lerp(b, 0.5) + X * 0.10, b - X * 0.12, 0.30, 0.30).0 + 0.22 * (2.0 * up - 1.0).abs().powi(4) - 0.05 * strands((p.z - FRONT).atan2(p.x - w), p.y * 0.7, 5.0);
+    o = (if post < 0.0 && post < o.1 { mat::MUSCLE } else { o.0 }, blend(o.1, post, 0.12));
+    for j in [-2.0, -1.0, 0.0, 1.0, 2.0] {
         let k = k + j;
-        if !(0.0..7.0).contains(&k) {
+        if !(0.0..6.0).contains(&k) {
             continue;
         }
         let i = k as i32 + 10 * side as i32;
-        let end = -0.55 - 0.30 * h(i, 321);
-        let t = ((1.05 - u) / (1.05 - end)).clamp(0.0, 1.0);
-        // larga e tagliente: il filo sta fuori
-        let (b, c) = (0.235 * (1.0 - t.powi(3)) + 0.03, 0.23 * (1.0 - 0.8 * t) + 0.03);
-        let d = ((p.y - row(k)).abs() * 0.80 / b + (out - 0.02).abs() / c - 1.0) * b * c / b.hypot(c);
-        let over = ((end - u).max(0.0) + (u - 1.08).max(0.0)) * 1.8;
-        let d = if over > 0.0 { d.max(0.0).hypot(over) } else { d };
-        o = add(o, mat::BONE, d * 0.9 + old(p, 329) * 0.8 + worn(p) * 1.8);
+        let y = 2.45 + lift + step * k;
+        let w = wide(y).max(0.5);
+        let reach = 1.60 + 0.65 * h(i, 321);
+        let drop = -1.75 + 0.46 * k;
+        let at = [vec3(w + 0.02, y + 0.12, FRONT + 0.05), vec3(w * 1.05 + 0.10, y + 0.10 * drop, FRONT - 0.80 * w - 0.12), vec3(-reach, y + 1.05 * drop, FRONT - PROW * w - 0.30)];
+        o = scythe(o, p, at, 0.41, 0.22, 0.26, 340 + i as u32 * 5);
     }
-    // fra le lame: fuori muscolo a fibre oblique, dentro la gola
-    let hem = 0.26 + 0.30 * (((p.y - lift) / step).rem_euclid(1.0) - 0.5).abs() + 0.08 * rough(p * 4.0, 327);
-    let skin = out + 0.10 + 0.04 * strands(p.y * 1.4 + u * 2.6, u, 16.0);
-    let inner = -(out + 0.34) + 0.05 * (p.y * 11.0).cos();
-    let ends = (p.y - 7.05).max(1.75 - p.y) * 0.8;
-    let web = skin.max(inner).max((hem - u) * 1.6).max((u - 1.04) * 1.6).max(ends);
-    let stuff = if out < -0.24 { mat::MAW } else if u < hem + 0.12 { mat::SINEW } else { mat::MUSCLE };
-    if web < o.1 {
-        o = (if web < 0.0 { stuff } else { o.0 }, web);
-    }
-    // il cardine: una fila di nocche a spigoli fasciate di tendine
-    let (a, b) = (HINGE - PIN * 2.15, HINGE + PIN * 1.25);
-    let knob = ((p.y * 1.5).rem_euclid(1.0) - 0.5).abs() * 0.30;
-    o = add(o, if knob > 0.07 { mat::BONE } else { mat::SINEW }, seg(p, a, b, Z, (0.22, 0.22), (0.24, 0.24)) - knob + 0.05 + worn(p) * 1.6);
     close(o)
 }
 
@@ -283,87 +334,85 @@ fn door(p: Vec3, side: usize) -> Shape {
 const HILUM: Vec3 = Vec3::new(1.45, 5.7, 0.4);
 /// Le cinque coste di fuori: dove stano, e quanto è grande ognuna.
 const ROOT: Vec3 = Vec3::new(0.35, 7.1, 0.6);
-const STAVES: [(f32, [f32; 1]); 5] = [(-2.05, [0.86]), (-0.70, [1.06]), (0.70, [1.02]), (2.10, [0.86]), (3.35, [0.62])];
-/// Un polmone, il destro: una vela tesa sulle coste, non un sacco. Fra una costa e l'altra la membrana rientra, sotto
-/// finisce a punte. `full` 0 = vuoto: pende stretto, a pieghe vive. 1 = pieno: spinge contro le coste ed è tutto teso.
+const STAVES: [(f32, [f32; 1]); 5] = [(-1.95, [0.90]), (-0.75, [1.10]), (0.55, [1.00]), (1.85, [0.80]), (3.05, [0.58])];
+/// Quanto le coste vanno all'indietro scendendo.
+const SWEEP: f32 = 0.42;
+/// Un polmone, il destro: carne tesa fra le coste, non un sacco. Fra una costa e l'altra rientra, sotto pende a
+/// brandelli. `full` 0 = vuoto: stretto, a pieghe fonde. 1 = pieno: spinge fuori ed è tutto teso.
 fn lung(p: Vec3, full: f32) -> Shape {
-    let [big] = along(p.z, &STAVES);
-    let top = back(p.z.clamp(-2.6, 3.9));
-    // 0 sulla costa, 1 a metà fra due
+    // le coste scendono all'indietro, e il polmone con loro
+    let roof = back(p.z.clamp(-2.6, 3.9)).y;
+    let z = p.z - SWEEP * (roof - p.y).max(0.0);
+    let [big] = along(z, &STAVES);
+    let top = back(z.clamp(-2.6, 3.9)).y;
     let near = {
-        let k = STAVES.iter().position(|s| p.z < s.0).unwrap_or(5).clamp(1, 4);
-        let t = ((p.z - STAVES[k - 1].0) / (STAVES[k].0 - STAVES[k - 1].0)).clamp(0.0, 1.0);
-        1.0 - (2.0 * t - 1.0).abs()
+        let k = STAVES.iter().position(|s| z < s.0).unwrap_or(5).clamp(1, 4);
+        let t = ((z - STAVES[k - 1].0) / (STAVES[k].0 - STAVES[k - 1].0)).clamp(0.0, 1.0);
+        (t * PI).sin()
     };
-    let pinch = 1.0 - (0.16 - 0.10 * full) * near;
-    let reach = big * (0.62 + 0.38 * full) * pinch * 3.25;
-    let edge = vec2(reach, top.y - 0.55 - 0.95 * (1.0 - full));
-    let hem = vec2(1.55 * big + 0.25 * full, top.y - 3.5 * big - (0.75 - 0.25 * full) * near * big);
-    let peak = vec2(0.35, top.y - 0.10);
+    // pieno si gonfia fra le coste, vuoto si risucchia in dentro
+    let puff = 1.0 + (0.24 * full - 0.16 * (1.0 - full)) * near;
+    let reach = big * (0.68 + 0.32 * full) * puff * 3.0;
+    let edge = vec2(reach, top - 0.75 - 0.95 * (1.0 - full));
+    let hem = vec2(1.45 * big + 0.45 * full, top - 3.7 * big - 0.55 * rough(vec3(z * 1.3, 0.0, 0.0), 330) - 0.35 * near * big);
+    let peak = vec2(0.35, top - 0.15);
     let side = |a: bevy::math::Vec2, b: bevy::math::Vec2| {
         let u = (b - a).normalize();
         (vec2(p.x, p.y) - a).dot(vec2(-u.y, u.x))
     };
-    // tre facce: sopra, sotto, e quella verso il corpo
-    let (over, under) = (side(peak, edge), side(edge, hem));
-    let inner = side(hem, vec2(0.45, top.y - 1.6));
-    let ends = (-2.45 - p.z).max(p.z - 3.75);
-    // davanti sta fuori dalla camera del petto
+    let soft = |a: f32, b: f32, k: f32| -blend(-a, -b, k);
+    let (over_, under) = (side(peak, edge), side(edge, hem));
+    let inner = side(hem, vec2(0.45, top - 1.6));
+    let ends = (-2.25 - z).max(z - 3.35) * 0.85;
     let clear = 1.50 * ((-0.3 - p.z) / 0.4).clamp(0.0, 1.0) - p.x;
-    let d = over.max(under * 0.9).max(inner).max(ends).max(clear);
-    // le pieghe: spigoli che scendono a ventaglio dalla radice della costa, profondi da vuoto, tesi da pieno
-    let fan = (p.z * 1.1 + 0.35 * (top.y - p.y) + 0.5 * rough(p * vec3(0.5, 0.3, 0.5), 331)) * 1.6;
+    let d = soft(over_, under * 0.9, 0.55 + 0.5 * full);
+    let d = soft(d, inner, 0.30);
+    let d = soft(d, ends, 0.35).max(clear);
+    // pieghe fonde che scendono seguendo le coste: poche e grandi, si spianano col pieno
+    let fan = z * 1.25 + 0.55 * rough(p * vec3(0.5, 0.35, 0.5), 331);
     let fold = (fan.rem_euclid(1.0) * 2.0 - 1.0).abs();
-    let d = d * 0.9 + (0.34 - 0.24 * full) * fold - (0.10 - 0.04 * full) - 0.02 * rough(p * 7.0, 335);
-    let vein = veins(p * 0.62).max(0.7 * veins(p * 1.5));
-    let d = d - 0.045 * vein;
-    let raw = rough(p * 0.8, 337) + 0.5 * rough(p * 3.0, 338);
-    let skin = if vein > 0.35 || fold < 0.10 {
-        mat::MUSCLE
-    } else if raw > 0.36 {
-        mat::FLESH
-    } else {
-        mat::SAIL
-    };
+    let crease = (1.0 - fold / 0.30).max(0.0);
+    let twig = strands(z * 2.6 + 0.8 * rough(p * 0.9, 332), (top - p.y) * 0.5, 4.0);
+    let d = d * 0.88 + (0.30 - 0.17 * full) * crease - 0.055 * twig - 0.09 * rough(p * 1.7, 335) - 0.04 * rough(p * 4.0, 336);
+    // squarci: sotto la pelle si vede il muscolo
+    let raw = rough(p * vec3(0.9, 0.55, 0.9), 337) + 0.35 * rough(p * 2.6, 338);
+    let rip = ((raw - 0.20) / 0.05).clamp(0.0, 1.0);
+    let d = d + 0.11 * rip;
+    let skin = if crease > 0.35 { mat::FLESH } else if rip > 0.4 { mat::MUSCLE } else { mat::SAIL };
     let mut o = (if d < 0.0 { skin } else { mat::AIR }, d);
     // il bronco che entra, ad anelli
     let stem = cap(p, vec3(0.7, 5.6, 0.1), vec3(1.7, 6.0, 0.4), 0.42, 0.50) - 0.05 * (p.x * 13.0).cos();
     o = add(o, mat::SINEW, stem);
     // le pustole: sul filo, fra due coste, davanti e dietro
-    for (k, z) in [0.0f32, 2.72].into_iter().enumerate() {
+    for (k, z) in [-0.10f32, 2.45].into_iter().enumerate() {
         let [big] = along(z, &STAVES);
-        let c = vec3(big * (0.62 + 0.38 * full) * (0.84 + 0.10 * full) * 3.12, back(z).y - 0.60 - 0.95 * (1.0 - full), z);
-        o = fester(o, mat::HEART, boil(p, c, 0.42, 80 + k as u32 * 10));
+        let y = back(z).y - 0.80 - 0.95 * (1.0 - full);
+        let c = vec3(big * (0.68 + 0.32 * full) * (0.84 + 0.30 * full) * 2.85, y, z + SWEEP * 1.1);
+        o = fester(o, mat::HEART, boil(p, c, 0.46, 80 + k as u32 * 10));
     }
     close(o)
 }
-/// La gerla che tiene il polmone: coste a gomito, piatte e affilate. Girano attorno alla spina per lasciarlo gonfiare.
+/// La gerla che tiene il polmone: coste a falce che partono dalla schiena, girano larghe e finiscono libere, indietro e in
+/// basso. Girano attorno alla spina per lasciarlo gonfiare.
 fn basket(p: Vec3) -> Shape {
     let mut o = (mat::AIR, 0.4);
     let stave = |k: usize| {
         let (z, [big]) = STAVES[k];
         let c = back(z);
-        (c + vec3(0.25, 0.0, 0.0), c + vec3(3.45 * big, 0.20 * big - 0.25, 0.25), c + vec3(2.45 * big, -4.4 * big, 0.95))
+        [c + vec3(0.20, -0.05, 0.0), c + vec3(5.1 * big, 1.35 * big, 0.55 * big), c + vec3(2.25 * big, -4.5 * big, SWEEP * 4.5 * big + 0.5)]
     };
     for k in 0..STAVES.len() {
-        let (a, b, c) = stave(k);
-        let w = 0.32 - 0.02 * k as f32;
-        let n = vec3(0.6, 0.8, 0.0);
-        let m = b.lerp(c, 0.45) + vec3(0.42, 0.0, -0.10);
-        let up = b + vec3(0.30, 0.55, 0.35);
-        let d = seg(p, a, b, n, (w * 0.8, w), (0.19, 0.17)).min(seg(p, b, m, n, (w, w * 0.8), (0.18, 0.16))).min(seg(p, m, c, n, (w * 0.8, 0.05), (0.16, 0.05))).min(seg(p, b, up, n, (w, 0.05), (0.17, 0.05)));
-        o = add(o, mat::BONE, d + old(p, 341 + k as u32));
-        o = add(o, mat::BONE, seg(p, a, a + X * 0.55, Y, (0.42, 0.30), (0.32, 0.20)) + old(p, 351));
+        let [a, b, c] = stave(k);
+        let big = STAVES[k].1[0];
+        o = scythe(o, p, [a, b, c], 0.20 + 0.20 * big, 0.12 + 0.10 * big, 0.36, 420 + 7 * k as u32);
+        // dove la costa gira, uno sperone che va su e indietro
+        let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
+        let e = at(0.36);
+        o = scythe(o, p, [e - X * 0.1, e + vec3(0.95, 1.0, 0.25) * big, e + vec3(1.15, 1.35, 1.7) * big], 0.25 * big + 0.03, 0.15 * big + 0.02, 0.30, 460 + 7 * k as u32);
         if k + 1 < STAVES.len() {
-            let (a2, b2, c2) = stave(k + 1);
-            // la fune che corre lungo la schiena e le tiene tutte
-            o = add(o, mat::SINEW, cap(p, a + X * 0.15, a2 + X * 0.15, 0.16, 0.16) - 0.015 * strands(p.x * 9.0 + p.y * 9.0, p.z, 3.0));
-            // tendini molli da una costa all'altra, legati dove piegano
-            let m2 = b2.lerp(c2, 0.45) + vec3(0.42, 0.0, -0.10);
-            for (f, t, drop) in [(b, b2, 0.45), (m, m2, 0.60)] {
-                let low = f.lerp(t, 0.45) - Y * drop - X * 0.15;
-                o = add(o, mat::SINEW, cap(p, f, low, 0.11, 0.055).min(cap(p, low, t, 0.055, 0.11)));
-            }
+            // il fascio che corre lungo la schiena e le tiene tutte
+            let [a2, ..] = stave(k + 1);
+            o = add(o, mat::MUSCLE, cap(p, a + X * 0.15, a2 + X * 0.15, 0.25, 0.25) - 0.04 * strands(p.x * 5.0 + p.y * 5.0, p.z, 3.0));
         }
     }
     close(o)
@@ -376,59 +425,65 @@ const SHIN: f32 = 2.65;
 const HEEL: f32 = 0.85;
 /// Il braccio, dalla spalla in giù lungo `-y`. Il gomito si piega verso `+z`.
 fn arm(p: Vec3) -> Shape {
+    close(cover(p, 3.4, 661, -0.04, arm_raw))
+}
+fn arm_raw(p: Vec3) -> Shape {
     let l = ARM;
     let mut o = (mat::AIR, 0.5);
-    o = add(o, mat::BONE, seg(p, Y * 0.2, -Y * l, X, (0.42, 0.34), (0.32, 0.28)) + old(p, 361));
-    let list: [Muscle; 6] = [
-        muscle(vec3(0.10, 0.45, 0.05), vec3(0.22, -l * 0.80, 0.0), X, 0.46, 1.1, 10.0),
-        muscle(vec3(-0.15, 0.40, 0.0), vec3(-0.20, -l * 0.85, 0.0), -X, 0.40, 1.1, 9.0),
-        muscle(vec3(0.0, 0.40, 0.35), vec3(0.0, -l * 0.98, 0.32), Z, 0.42, 1.0, 10.0),
-        muscle(vec3(0.0, 0.30, -0.35), vec3(0.05, -l * 0.95, -0.25), -Z, 0.42, 1.0, 10.0),
-        muscle(vec3(0.28, 0.20, 0.28), vec3(0.20, -l * 0.92, 0.22), vec3(0.7, 0.0, 0.7), 0.32, 1.1, 9.0),
-        muscle(vec3(0.28, 0.30, -0.25), vec3(0.22, -l * 0.85, -0.18), vec3(0.7, 0.0, -0.7), 0.32, 1.1, 9.0),
+    o = add(o, mat::BONE, shaft(p, -Y * 0.35, vec3(0.0, -l * 0.5, 0.12), -Y * l, 0.33, 361));
+    let list: [Muscle; 7] = [
+        muscle(vec3(0.12, 0.60, 0.05), vec3(0.24, -l * 0.62, -0.05), X, 0.62, 1.1, 8.0),
+        muscle(vec3(-0.15, 0.40, 0.0), vec3(-0.30, -l * 1.06, 0.0), -X, 0.42, 1.1, 7.0),
+        muscle(vec3(0.0, 0.45, 0.40), vec3(0.0, -l * 0.98, 0.30), Z, 0.52, 1.0, 8.0),
+        muscle(vec3(0.0, 0.30, -0.40), vec3(0.05, -l * 0.95, -0.22), -Z, 0.50, 1.0, 8.0),
+        muscle(vec3(0.34, 0.10, 0.34), vec3(0.30, -l * 1.08, 0.10), vec3(0.7, 0.0, 0.7), 0.38, 1.1, 7.0),
+        muscle(vec3(0.34, 0.15, -0.32), vec3(0.22, -l * 0.90, -0.16), vec3(0.7, 0.0, -0.7), 0.38, 1.1, 7.0),
+        muscle(vec3(-0.10, 0.70, -0.1), vec3(0.30, -0.3, 0.1), Y, 0.50, 1.1, 7.0),
     ];
-    o = over(o, flesh(p, 2.2, &list));
-    // il gomito: due condili a spigoli e uno sperone lungo
+    o = over(o, flesh(p, 2.6, &list));
+    // il gomito, e la falce che gli esce dietro
     let e = vec3(0.0, -l, 0.0);
-    o = add(o, mat::BONE, seg(p, e - X * 0.36, e + X * 0.36, Y, (0.30, 0.30), (0.30, 0.30)) + old(p, 363));
-    o = add(o, mat::PLATE, seg(p, e + Z * 0.05, e + vec3(0.0, 0.75, 1.30), X, (0.36, 0.04), (0.20, 0.04)) + old(p, 365));
-    // sulla spalla tre schegge accavallate che puntano in su e in fuori
-    for (y, x, k) in [(0.55, 1.15, 0), (0.05, 1.05, 1), (-0.45, 0.85, 2)] {
-        let a = vec3(0.30, y - 0.75, -0.15 + 0.12 * k as f32);
-        o = add(o, mat::PLATE, seg(p, a, vec3(x, y + 0.55, 0.40 + 0.10 * k as f32), vec3(1.0, -0.6, 0.0), (0.62, 0.05), (0.15, 0.04)) + old(p, 369 + k));
+    o = add(o, mat::BONE, tube(p, e - X * 0.30, e - Z * 0.10, e + X * 0.30, 0.25, 0.25).0 + 0.03 * rough(p * 2.6, 363));
+    o = scythe(o, p, [e + vec3(0.0, 0.15, 0.10), e + vec3(0.0, 0.20, 1.20), e + vec3(0.0, 1.45, 1.75)], 0.34, 0.20, 0.36, 365);
+    // sulla spalla due falci accavallate, in su e all'indietro
+    for (k, y, g) in [(0, 0.45, 1.05f32)] {
+        let a = vec3(0.45, y, 0.0);
+        o = scythe(o, p, [a, a + vec3(1.15, 0.55, 0.0) * g, a + vec3(1.35, 1.75, 0.85) * g], 0.38 * g, 0.20 * g, 0.36, 369 + 5 * k);
     }
-    close(o)
+    o
 }
-/// L'avambraccio: due lame d'osso scoperte, poca carne sotto il gomito e i tendini che scendono al piede.
+/// L'avambraccio: due ossa arcuate che si vedono fra la carne, e i tendini che scendono al piede.
 fn shin(p: Vec3) -> Shape {
+    close(cover(p, 3.0, 681, 0.04, shin_raw))
+}
+fn shin_raw(p: Vec3) -> Shape {
     let l = SHIN;
     let mut o = (mat::AIR, 0.5);
-    let saw = 0.05 * (0.4 - ((p.y * 2.3).rem_euclid(1.0) - 0.5).abs()).max(0.0) * 2.0;
-    o = add(o, mat::BONE, seg(p, vec3(0.20, 0.1, 0.05), vec3(0.16, -l, -0.02), X, (0.38, 0.24), (0.17, 0.15)) + saw + old(p, 371));
-    o = add(o, mat::BONE, seg(p, vec3(-0.22, 0.0, 0.10), vec3(-0.16, -l, 0.05), X, (0.28, 0.20), (0.14, 0.13)) + old(p, 372));
-    o = add(o, mat::BONE, seg(p, vec3(-0.42, -l, 0.0), vec3(0.42, -l, 0.0), Y, (0.30, 0.30), (0.24, 0.24)) + old(p, 373));
+    o = add(o, mat::BONE, shaft(p, vec3(0.16, 0.05, 0.02), vec3(0.34, -l * 0.5, -0.12), vec3(0.14, -l, 0.0), 0.29, 371));
+    o = add(o, mat::BONE, shaft(p, vec3(-0.18, 0.0, 0.08), vec3(-0.36, -l * 0.5, 0.16), vec3(-0.15, -l, 0.03), 0.25, 372));
+    o = add(o, mat::BONE, tube(p, vec3(-0.22, -l, 0.0), vec3(0.0, -l, -0.08), vec3(0.22, -l, 0.0), 0.22, 0.22).0 + 0.03 * rough(p * 2.6, 373));
     let list = [
-        muscle(vec3(0.34, 0.15, 0.0), vec3(0.28, -l * 0.52, 0.0), X, 0.28, 1.1, 8.0),
-        muscle(vec3(-0.34, 0.15, 0.0), vec3(-0.28, -l * 0.46, 0.0), -X, 0.27, 1.1, 8.0),
-        muscle(vec3(0.05, 0.10, -0.24), vec3(0.03, -l * 0.56, -0.22), -Z, 0.28, 1.0, 9.0),
-        muscle(vec3(0.0, 0.05, 0.26), vec3(0.0, -l * 0.44, 0.22), Z, 0.28, 1.0, 9.0),
+        muscle(vec3(0.34, 0.30, 0.05), vec3(0.34, -l * 0.62, 0.02), X, 0.34, 1.1, 7.0),
+        muscle(vec3(-0.34, 0.20, 0.05), vec3(-0.30, -l * 0.55, 0.02), -X, 0.32, 1.1, 7.0),
+        muscle(vec3(0.05, 0.15, -0.26), vec3(0.03, -l * 0.70, -0.24), -Z, 0.34, 1.0, 8.0),
+        muscle(vec3(0.0, 0.34, 0.26), vec3(0.0, -l * 0.62, 0.24), Z, 0.40, 1.0, 8.0),
     ];
-    o = over(o, flesh(p, 2.0, &list));
+    o = over(o, flesh(p, 2.3, &list));
     for (x, z) in [(0.08, -0.36), (-0.16, -0.30), (0.0, 0.34)] {
-        o = add(o, mat::SINEW, cap(p, vec3(x, -l * 0.42, z * 0.8), vec3(x * 1.4, -l, z), 0.075, 0.060) - 0.012 * strands(p.x * 20.0, p.y, 1.0));
+        o = add(o, mat::SINEW, cap(p, vec3(x, -l * 0.45, z * 0.8), vec3(x * 1.4, -l - 0.10, z * 0.9), 0.13, 0.13));
     }
-    close(o)
+    // lo sperone con cui si ancora quando risucchia
+    scythe(o, p, [vec3(0.0, -0.9, 0.25), vec3(0.0, -1.5, 1.05), vec3(0.0, -2.75, 0.95)], 0.27, 0.16, 0.36, 375)
 }
-/// Il piede: quattro ossa a gomito, tre davanti e uno sperone dietro, che finiscono in punta. Quando risucchia le pianta.
+/// Il piede: quattro artigli a falce, tre davanti e uno dietro, con le nocche fasciate di carne.
 fn foot(p: Vec3) -> Shape {
     let mut o = (mat::AIR, 0.5);
-    o = add(o, mat::BONE, seg(p, Y * 0.12, -Y * 0.42, X, (0.42, 0.30), (0.42, 0.30)) + old(p, 381));
-    for (k, a) in [-0.85f32, 0.0, 0.85, 3.05].into_iter().enumerate() {
+    let core = cap(p, Y * 0.20, -Y * 0.22, 0.53, 0.40);
+    o = add(o, mat::MUSCLE, core - 0.04 * strands(p.z.atan2(p.x), p.y, 6.0));
+    for (k, a) in [-0.80f32, 0.0, 0.80, 3.05].into_iter().enumerate() {
         let way = vec3(a.sin(), 0.0, -a.cos());
-        let l = [1.10, 1.38, 1.10, 0.85][k];
-        let d = bent(p, -Y * 0.10, way * l * 0.62 - Y * 0.22, way * l * 1.35 - Y * (HEEL + 0.14), vec3(way.z, 0.0, -way.x), 0.27, 0.19);
-        o = add(o, mat::PLATE, d + old(p + k as f32, 383));
-        o = add(o, mat::SINEW, cap(p, Y * 0.05, way * l * 0.56 - Y * 0.12, 0.11, 0.06));
+        let l = [1.45, 1.75, 1.45, 1.10][k];
+        o = scythe(o, p, [way * 0.12 - Y * 0.02, way * l * 0.85 + Y * 0.42, way * l - Y * (HEEL + 0.12)], 0.33, 0.25, 0.46, 383 + 5 * k as u32);
     }
     close(o)
 }
@@ -451,18 +506,18 @@ fn shapes() -> &'static [Grid; KINDS] {
         std::array::from_fn(|i| {
             let s = if i % 2 == 1 { 1.0 } else { -1.0 };
             match i {
-                0 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-2.6, 0.7, -3.8), vec3(2.6, 10.2, 8.6), &trunk),
-                1 | 2 => carve(0.12, 2, s, HINGE, vec3(-1.2, 1.2, -6.4), vec3(2.6, 7.6, -2.2), &move |p| door(p, i % 2)),
-                3 | 4 => carve(0.14, 2, s, HILUM, vec3(0.2, 2.4, -2.9), vec3(4.7, 8.4, 4.2), &|p| lung(p, 0.0)),
+                0 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-2.9, 0.6, -4.8), vec3(2.9, 11.2, 9.9), &trunk),
+                1 | 2 => carve(0.12, 2, s, HINGE, vec3(-2.6, 0.3, -6.1), vec3(2.8, 7.9, -2.2), &move |p| door(p, i % 2)),
+                3 | 4 => carve(0.14, 2, s, HILUM, vec3(0.2, 2.0, -2.9), vec3(4.4, 8.6, 5.6), &|p| lung(p, 0.0)),
                 5 | 6 | 13..17 => {
                     let full = if i < 7 { 1.0 } else { ((i - 13) / 2 + 1) as f32 / 3.0 };
-                    carve(0.14, 2, s, HILUM, vec3(0.2, 2.4, -2.9), vec3(4.7, 8.4, 4.2), &move |p| lung(p, full))
+                    carve(0.14, 2, s, HILUM, vec3(0.2, 2.0, -2.9), vec3(4.4, 8.6, 5.6), &move |p| lung(p, full))
                 }
-                7 | 8 => carve(0.12, 2, s, ROOT, vec3(-0.2, 2.2, -2.8), vec3(5.4, 8.6, 5.0), &basket),
-                9 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-0.9, -2.9, -1.0), vec3(1.5, 1.5, 1.7), &arm),
-                10 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-0.9, -3.2, -0.9), vec3(0.9, 0.6, 0.9), &shin),
-                12 => carve(0.10, 2, 1.0, NAPE, vec3(-1.9, 4.6, -7.3), vec3(1.9, 10.2, -1.8), &latch),
-                _ => carve(0.10, 2, 1.0, Vec3::ZERO, vec3(-1.5, -1.2, -1.9), vec3(1.5, 0.8, 1.4), &foot),
+                7 | 8 => carve(0.12, 2, s, ROOT, vec3(-0.3, 1.8, -2.8), vec3(5.6, 10.0, 6.2), &basket),
+                9 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-1.0, -2.8, -1.2), vec3(2.2, 2.7, 2.2), &arm),
+                10 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-0.9, -3.2, -0.9), vec3(0.9, 0.8, 1.4), &shin),
+                12 => carve(0.10, 2, 1.0, NAPE, vec3(-2.4, 3.5, -7.9), vec3(2.4, 10.8, -1.7), &latch),
+                _ => carve(0.10, 2, 1.0, Vec3::ZERO, vec3(-1.7, -1.2, -2.1), vec3(1.7, 0.8, 1.5), &foot),
             }
         })
     })
@@ -470,7 +525,7 @@ fn shapes() -> &'static [Grid; KINDS] {
 
 /// Una zampa: dove si attacca, dove posa il piede da ferma, quanto è grande, da che parte piega.
 const LEGS: [(Vec3, Vec3, f32, f32); 2] =
-    [(Vec3::new(2.15, 4.45, -1.30), Vec3::new(3.05, 0.0, -1.75), 1.0, 1.0), (Vec3::new(1.70, 3.90, 3.15), Vec3::new(2.45, 0.0, 3.10), 0.72, -1.0)];
+    [(Vec3::new(2.30, 4.70, -1.30), Vec3::new(3.25, 0.0, -1.85), 1.08, 1.0), (Vec3::new(1.70, 3.90, 3.15), Vec3::new(2.45, 0.0, 3.10), 0.85, -1.0)];
 
 /// Quanto è lungo un passo, e per quanta parte del giro il piede resta a terra.
 pub const STRIDE: f32 = 2.8;
@@ -491,14 +546,14 @@ impl World {
         let floor = self.soil.on(at);
         // risucchiando si abbassa sulle zampe e alza il petto; camminando il peso va da un lato all'altro
         let (w, go) = (how.walk, 1.0 - how.plant);
-        let sink = 0.15 + 0.08 * go * (w * TAU * 2.0).cos() - 0.35 * how.plant;
+        let sink = 0.55 + 0.08 * go * (w * TAU * 2.0).cos() - 0.35 * how.plant;
         let lean = turn * Quat::from_rotation_z(0.05 * go * (w * TAU).sin()) * Quat::from_rotation_x(0.15 + 0.06 * how.gape + 0.02 * go * (w * TAU * 2.0).sin());
         let on = |p: Vec3| floor + Y * sink + lean * p;
-        let nape = 0.20 * how.gape + 0.03 * go * (w * TAU * 2.0 + 0.6).sin();
+        let nape = 0.42 * how.gape + 0.03 * go * (w * TAU * 2.0 + 0.6).sin();
         let mut all = vec![(0usize, on(Vec3::ZERO), lean, 1.0f32), (12, on(NAPE), lean * Quat::from_rotation_x(nape), 1.0)];
         for (odd, s) in [(0, 1.0f32), (1, -1.0)] {
             let side = |p: Vec3| p * vec3(s, 1.0, 1.0);
-            let open = Quat::from_axis_angle(PIN * vec3(1.0, s, s), -1.95 * how.gape);
+            let open = Quat::from_axis_angle(PIN * vec3(1.0, s, s), -2.10 * how.gape);
             all.push((1 + odd, on(side(HINGE)), lean * open, 1.0));
             let fill = FILLS[(how.full * 3.0).round().clamp(0.0, 3.0) as usize];
             all.push((fill + odd, on(side(HILUM)), lean, 1.0));
