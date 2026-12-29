@@ -26,7 +26,7 @@ struct Dents {
 fn soft(m: f32) -> f32 {
     let k = u32(m + 0.5);
     if (k == 1u || k == 4u) { return 0.35; }
-    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u));
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 78u));
 }
 // Quanto si sposta il punto p, sommando tutte le botte recenti.
 fn give(p: vec3<f32>) -> vec3<f32> {
@@ -88,7 +88,7 @@ const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
 
 // La nebbia fino a venti metri è quella di sempre; più in là si infittisce sempre meno, così a centinaia di metri le cose
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
-fn veiled(d: f32) -> f32 { return 58.0 * d / (d + 150.0) * (1.0 + pow(d / 620.0, 3.0)); }
+fn veiled(d: f32) -> f32 { return 33.0 * d / (d + 115.0) * (1.0 + pow(d / 1050.0, 3.0)); }
 
 @vertex
 fn vertex(packed: Vertex) -> Out {
@@ -112,7 +112,7 @@ fn vertex(packed: Vertex) -> Out {
     let hurt = 1.0 - 0.60 * v.uv_b.x;
     let near = clamp(7.0 / away, 0.30, 1.3);
     // attorno ai nemici si vede da più lontano, ma sempre più fine: su una pulce a cento metri coprirebbe tutto
-    let who = mesh_functions::get_tag(packed.instance_index);
+    let who = (mesh_functions::get_tag(packed.instance_index) & 15u);
     let foe = who == 1u;
     // nella resa naturale il mondo ha un segno più fine: quello pieno resta a chi si muove (vedi `ANGEL` in style.rs)
     let bold = select(1.0, nib.ink.w, foe || who == 3u);

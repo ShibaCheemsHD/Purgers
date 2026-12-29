@@ -41,7 +41,8 @@ pub(crate) const fn muscle(a: Vec3, b: Vec3, n: Vec3, r: f32, flat: f32, many: f
     Muscle { a, b, n, r, flat, many }
 }
 impl Muscle {
-    fn at(&self, p: Vec3) -> Shape {
+    /// `cut`: quanto sono profondi i solchi fra i fasci; 1 è lo scorticato di prima.
+    fn at(&self, p: Vec3, cut: f32) -> Shape {
         let ax = self.b - self.a;
         let l = ax.length();
         let u = ax / l;
@@ -62,7 +63,7 @@ impl Muscle {
         }
         let wave = strands(e.y.atan2(e.x), k * l * 0.7, self.many);
         // solchi stretti e fasci pieni
-        let d = d - 0.0085 * wave - 0.004 * strands(e.y.atan2(e.x) + 0.4, k * l * 1.1, self.many * 2.0);
+        let d = d - 0.0085 * cut * wave - 0.004 * strands(e.y.atan2(e.x) + 0.4, k * l * 1.1, self.many * 2.0);
         let end = (k - 0.5).abs() * 2.0;
         let film = rough(p * 13.0, 40) - 0.5 * wave;
         let m = if end + 0.16 * film > 0.90 {
@@ -82,10 +83,13 @@ impl Muscle {
 }
 /// Tanti muscoli uno accanto all'altro: si toccano ma non si fondono, e dove si toccano resta il solco.
 pub(crate) fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
+    bundle_cut(p, list, 1.0)
+}
+pub(crate) fn bundle_cut(p: Vec3, list: &[Muscle], cut: f32) -> Shape {
     let mut o = (mat::AIR, f32::MAX);
     let mut next = f32::MAX;
     for m in list {
-        let (m, d) = m.at(p);
+        let (m, d) = m.at(p, cut);
         if d < o.1 {
             next = o.1;
             o = (m, d);
@@ -94,8 +98,8 @@ pub(crate) fn bundle(p: Vec3, list: &[Muscle]) -> Shape {
         }
     }
     // il solco tra due muscoli è scavato, scuro e bagnato
-    let seam = (1.0 - (next - o.1) / 0.012).clamp(0.0, 1.0);
-    (if seam > 0.55 && o.1 < 0.0 { mat::FLESH } else { o.0 }, o.1 + 0.010 * seam)
+    let seam = (1.0 - (next - o.1) / (0.012 * cut)).clamp(0.0, 1.0);
+    (if seam > 0.55 && o.1 < 0.0 { mat::FLESH } else { o.0 }, o.1 + 0.010 * cut * seam)
 }
 /// Osso lungo: stretto in mezzo, largo ai capi, mai tondo del tutto.
 fn long(p: Vec3, a: Vec3, b: Vec3, r: f32, head: f32) -> f32 {

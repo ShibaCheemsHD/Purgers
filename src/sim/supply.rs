@@ -164,7 +164,7 @@ pub(super) fn warm() {
         s.spawn(super::miracle::warm);
         // e i tre nemici: il primo Rigattiere incontrato costava un secondo fermo
         s.spawn(|| super::hoarder::Hoarder::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
-        s.spawn(|| super::flayed::Flayed::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
+        s.spawn(|| super::flayed::Flayed::new(super::flayed::Kind::first(), Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
         s.spawn(|| super::flea::Flea::new(Vec3::ZERO, 0.0, Mode::Dummy, &mut 0, &mut Rng::new(1)));
     });
 }
@@ -233,6 +233,11 @@ impl World {
                 && let Some(k) = self.near_box(i)
             {
                 self.open_box(i, k, out);
+            } else if inp.hand
+                && !self.shift.as_ref().is_some_and(|s| s.lift_near(at))
+                && let Some(k) = self.near_beast(i)
+            {
+                self.pat(k, out);
             }
             if inp.call {
                 self.call_station(i, out);
@@ -285,7 +290,7 @@ impl World {
         }
     }
 
-    fn call_station(&mut self, i: usize, out: &mut Out) {
+    pub(super) fn call_station(&mut self, i: usize, out: &mut Out) {
         if self.station.coming.is_some() {
             return;
         }
@@ -295,6 +300,10 @@ impl World {
         }
         let p = &self.players[i];
         let (from, yaw) = (p.pos, p.yaw);
+        if self.soil.roofed(from) {
+            out.ev.push(Ev::Label("Sotto terra la stazione non arriva: esci all'aperto".into()));
+            return;
+        }
         // non attraverso un muro: si ferma prima di ciò che c'è davanti
         let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let (t, ..) = self.raycast(from + Vec3::Y * 1.2, ahead, AHEAD + 1.2);

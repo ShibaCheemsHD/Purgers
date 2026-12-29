@@ -138,6 +138,7 @@ impl World {
             let s = flat(c - pos).dot(across);
             (ahead + across * (0.35 * s.signum() + 0.25 * s)).normalize_or(ahead)
         };
+        self.ascend(|c, r| near(c, r * 0.4), out);
         let (mut toil, mut struck) = (0.0, None);
         for k in 0..self.fleas.len() {
             let f = &mut self.fleas[k];

@@ -35,6 +35,8 @@ pub const RISE: f32 = 4.0;
 /// Da che altezza e a che velocità si arriva.
 const HIGH: f32 = 46.0;
 const FALL: f32 = -30.0;
+/// L'Aquilone aspetta il sì di Marco: finché è falso non accompagna le pattuglie.
+const KITES: bool = false;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
@@ -85,7 +87,7 @@ const NESTS: [Kind; 5] = [Kind::Womb, Kind::Crypt, Kind::Ossuary, Kind::Crypt, K
 const MORE: usize = 2;
 
 /// I cerchi che un nido occupa, per tenergli lontano il resto.
-fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
+pub(super) fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
     let p = s.kind.plan().turn(s.dir);
     let rooms = p.rooms.iter().map(|r| (r.at, r.r));
     let hills = p.hills.iter().map(|h| (h.0, h.1));
@@ -246,6 +248,25 @@ impl Zone {
                 plan.roads.push(super::scape::Road { line: vec![*at - Vec2::X * 0.1, *at + Vec2::X * 0.1], wide: 2.0 * r, skin });
             }
         }
+        // chi c'era prima ha lasciato tracce lungo le strade
+        let nests: Vec<Vec2> = self.nests.iter().map(|n| n.at).collect();
+        let mut doors: Vec<(Vec2, f32)> = self.yards.iter().map(|y| (y.0, y.2.room())).chain([(self.land, 7.0), (self.lift, 8.0)]).collect();
+        if self.biome == Biome::Town {
+            doors.push((self.town, super::scape::TOWN - 6.0));
+        }
+        doors.extend(self.nests.iter().map(|n| (n.at + n.dir * (n.kind.plan().reach() + 16.0), 6.0)));
+        let rings = self.rings();
+        let water: Vec<(Vec2, Vec2, f32)> = plan.water.iter().flat_map(|w| w.line.windows(2).map(|s| (s[0], s[1], w.wide * 0.5 + 0.5))).collect();
+        let free = |p: Vec2| {
+            let ring = rings.iter().map(|r| r.at.distance(p) - r.r).fold(f32::MAX, f32::min);
+            water.iter().map(|(a, b, r)| super::traces::near(*a, *b, p) - r).fold(ring, f32::min)
+        };
+        super::traces::lay(&mut plan, self.seed, &nests, &doors, free);
+        for (_, at) in self.burning() {
+            plan.items.retain(|i| i.kind.solid() || i.at.distance(at) > 3.4);
+            plan.items.push(super::scape::Item { at, turn: 0.0, kind: flora::Kind::Trace("rogo", 0) });
+            super::traces::trodden(&mut plan, at, 4.4);
+        }
         plan
     }
     /// I cerchi in piano: centro, raggio, sfumatura, e se stanno alla quota del posto invece che a zero.
@@ -311,6 +332,29 @@ impl Zone {
         }
         all
     }
+    /// I posti sotto attacco: il loro fumo si vede da tutta la zona. Quale punto di interesse, e dove sta il rogo.
+    pub fn burning(&self) -> Vec<(usize, Vec2)> {
+        let h = |k: usize, n: i32| super::voxel::hash3(bevy::math::IVec3::new(k as i32, n, 12), self.seed % 9000 + 31);
+        let mut all: Vec<usize> = (0..self.yards.len()).collect();
+        all.sort_by(|a, b| h(*a, 1).total_cmp(&h(*b, 1)));
+        let mut out: Vec<(usize, Vec2)> = vec![];
+        for k in all {
+            let (at, _, spot) = self.yards[k];
+            let calm = matches!(spot, Spot::Pod | Spot::Gorge | Spot::Carcass) || spot.guards(k).0 < 3;
+            let far = at.distance(self.land) > 130.0 && out.iter().all(|o| o.1.distance(at) > 230.0);
+            if calm || !far || depth(at) > -40.0 {
+                continue;
+            }
+            // il rogo sta appena fuori, dalla parte opposta al nido più vicino
+            let nest = self.nests.iter().map(|n| n.at).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap_or_default();
+            let d = (at - nest).normalize_or(Vec2::X);
+            out.push((k, at + d * (spot.room() + 4.5)));
+            if out.len() == 3 {
+                break;
+            }
+        }
+        out
+    }
     /// Quanti nidi di un tipo.
     pub fn count(&self, kind: Kind) -> usize {
         self.nests.iter().filter(|n| n.kind == kind).count()
@@ -369,10 +413,18 @@ pub struct Shift {
     /// Secondi prima di essere rimandati giù.
     pub down: Option<f32>,
     pub time: f32,
+    /// I posti che bruciano: quale punto di interesse, dove sta il fuoco, e quanto fumo fa ancora, 1..0.
+    pub smokes: Vec<(usize, Vec3, f32)>,
+    /// Come cambiano ora e tempo da qui in avanti.
+    pub clime: super::clime::Clime,
     /// La Macina arriva una volta sola per zona, quando il primo nido è ripulito e se ne va verso il prossimo.
     pub ground: bool,
 }
 impl Shift {
+    /// Qui il tasto per usare le cose chiama il montacarichi.
+    pub fn lift_near(&self, p: Vec3) -> bool {
+        matches!(self.phase, Phase::Work) && self.down.is_none() && vec2(p.x, p.z).distance(self.zone.lift) < REACH
+    }
     /// Chi c'è laggiù ma non ha ancora un corpo: il centro del gruppo, dove va, quanti grossi e quanti piccoli.
     pub fn distant(&self) -> impl Iterator<Item = (Vec2, Option<Vec2>, (usize, usize))> {
         let camps = self.zone.yards.iter().enumerate().filter(|(k, _)| !self.camps[*k]).map(|(k, (at, turn, spot))| {
@@ -407,15 +459,37 @@ impl World {
         let mut w = World::new(players);
         w.clear();
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
-        let (plan, crop) = zone.shape(&mut w.soil);
+        let (mut plan, mut crop) = zone.shape(&mut w.soil);
+        let roads = plan.roads.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5)));
+        let water = plan.water.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5 + 2.0)));
+        let mut warrens = zone.warrens(&w.soil, &roads.chain(water).collect::<Vec<_>>());
+        // sulle bocche non cresce niente
+        let exits: Vec<Vec2> = warrens.iter().flat_map(|w| w.exits().collect::<Vec<_>>()).collect();
+        plan.items.retain(|i| exits.iter().all(|e| i.at.distance(*e) > 7.5));
+        for e in &exits {
+            for (x, z) in (-10..=10).flat_map(|z| (-10..=10).map(move |x| (x, z))) {
+                let d = vec2(x as f32, z as f32) * super::soil::GRAIN;
+                if let Some(c) = super::soil::Soil::patch(*e + d).filter(|_| d.length() < 5.2).and_then(|i| crop.get_mut(i)) {
+                    *c = 0;
+                }
+            }
+        }
         w.meadow = Meadow::new(crop);
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
-        for n in zone.nests.iter() {
+        // i corpi di ogni nido si scolpiscono mentre si costruisce il resto
+        let (seed, n) = (zone.seed.wrapping_mul(97), zone.nests.len() as u32);
+        let breeds = std::thread::spawn(move || (0..n).map(|k| super::breed::litter(seed.wrapping_add(k))).collect());
+        for (n, run) in zone.nests.iter().zip(&mut warrens) {
             if quit() {
                 return None;
             }
-            w.raise_nest(n.kind, vec3(n.at.x, 0.0, n.at.y), vec3(n.dir.x, 0.0, n.dir.y));
+            let mut plan = n.kind.plan().turn(n.dir);
+            plan.bores = run.runs.iter().filter(|r| r.room.is_some()).map(|r| r.line[0] - n.at).collect();
+            w.build_nest(n.kind, plan, vec3(n.at.x, 0.0, n.at.y), n.dir);
+            run.open(&mut w.soil);
+            w.furnish(w.nests.len() - 1, run);
         }
+        w.warrens = warrens;
         for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (w.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
@@ -437,7 +511,20 @@ impl World {
             // le forme fatte altrove hanno lo zero alla base, queste a terra: qui conta solo dove tocca
             let at = w.soil.on(vec3(i.at.x, 0.0, i.at.y));
             let at = if g.origin.y < -0.01 { at } else { at - Vec3::Y * foot };
-            let n = w.add(at, i.turn, g);
+            // chi sta in fila poggia sulle altezze ai due estremi, le stesse del vicino: niente gradini fra un tratto e l'altro
+            let long = match i.kind {
+                flora::Kind::Drywall => 1.5,
+                flora::Kind::Hedge => 1.15,
+                _ => 0.0,
+            };
+            let (at, lean) = if long > 0.0 {
+                let d = Vec2::from_angle(-i.turn) * long;
+                let [a, b] = [i.at - d, i.at + d].map(|q| w.soil.at(vec3(q.x, 0.0, q.y)));
+                (at + Vec3::Y * ((a + b) * 0.5 - w.soil.at(at)), ((b - a) / (2.0 * long)).atan().clamp(-0.6, 0.6))
+            } else {
+                (at, 0.0)
+            };
+            let n = w.add_leaning(at, i.turn, lean, g);
             let p = &mut w.props[n];
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
@@ -450,6 +537,8 @@ impl World {
             w.leave_box(w.soil.on(vec3(at.x, 0.0, at.y)), k as f32 * 2.6 + 0.3);
         }
         w.soil.feet(&w.props);
+        w.populate(&zone);
+        w.watchers();
         let (to, zone_land) = (zone.lift - zone.land, zone.land);
         for (i, p) in w.players.iter_mut().enumerate() {
             p.pos = w.soil.on(vec3(zone.land.x + 1.6 * i as f32, 0.0, zone.land.y)) + Vec3::Y * HIGH;
@@ -457,15 +546,23 @@ impl World {
             p.yaw = (-to.x).atan2(-to.y);
             p.kit.endless = false;
         }
+        w.breeds = breeds.join().unwrap();
         let bands = zone.bands();
+        let smokes = zone.burning().into_iter().map(|(k, at)| (k, w.soil.on(vec3(at.x, 0.0, at.y)), 1.0)).collect::<Vec<_>>();
+        for (k, at, _) in &smokes {
+            // chi legge il fumo e ci va trova qualcosa
+            w.leave_box(w.soil.on(*at + vec3(2.6, 0.0, 1.4)), *k as f32);
+        }
         let boons = w.endow(&zone);
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
             seen: vec![false; zone.yards.len()],
             wells: zone.yards.iter().map(|y| if y.2 == Spot::Shrine { FONT.0 } else { 0.0 }).collect(),
+            clime: super::clime::Clime::over(zone.seed),
             zone,
             phase: Phase::Work,
             bands,
+            smokes,
             boons,
             scouted: vec![],
             ground: false,
@@ -482,6 +579,7 @@ impl World {
 
     /// Toglie le strutture con cui nasce un mondo.
     pub fn clear(&mut self) {
+        self.fauna = Default::default();
         for p in std::mem::take(&mut self.props) {
             self.phys.remove_collider(p.collider.unwrap());
         }
@@ -517,7 +615,8 @@ impl World {
         let a = i as f32 * 2.4;
         let mut p = self.soil.on(at + vec3(a.cos(), 0.0, a.sin()) * 1.15 * (i as f32).sqrt());
         for _ in 0..8 {
-            let Some((push, _)) = self.probe_props(p) else { break };
+            let wall = |p: Vec3| self.soil.wall(p, 0.9, 0.3, 1.4).map(|s| (s, 0));
+            let Some((push, _)) = self.probe_props(p).or_else(|| wall(p)) else { break };
             p = self.soil.on(p + push * 1.2);
         }
         p
@@ -641,6 +740,26 @@ impl World {
                 }
             }
         }
+        self.wake_dens(here);
+        // i posti che bruciano: ripuliti di chi li teneva, il fumo si dirada
+        for (k, at, much) in &mut s.smokes {
+            let d = at.distance(here);
+            if *much > 0.35 && d < 95.0 && self.tick % 5 == 0 {
+                let mut r = |s: f32| self.rng.s() * s;
+                out.ev.push(Ev::Fire((0..4).map(|_| *at + vec3(r(1.1), 0.9 + r(0.6), r(1.1))).collect()));
+            }
+            let held = |s: &World| {
+                let near = |p: Vec3| p.distance(*at) < 42.0;
+                s.pack.iter().any(|x| near(x.pos)) || s.hoard.iter().any(|x| near(x.pos)) || s.due.iter().any(|x| near(x.0))
+            };
+            if *much == 1.0 && s.camps[*k] && s.seen[*k] && self.tick % 30 == 0 && !held(self) {
+                *much = 0.99;
+                out.ev.push(Ev::Label("Posto ripulito: il fumo si dirada".into()));
+            }
+            if *much < 1.0 {
+                *much = (*much - DT / 40.0).max(0.0);
+            }
+        }
         // le pattuglie girano per la mappa fin dall'inizio: qui prendono corpo quando si incontrano
         for b in &mut s.bands {
             let d = b.to - b.at;
@@ -663,7 +782,7 @@ impl World {
                     self.spawn_otre(at, Mode::Fight);
                 }
                 // uno alla volta: due che tirano da parti opposte non si potrebbero schivare
-                if b.kite && self.kites.is_empty() {
+                if KITES && b.kite && self.kites.is_empty() {
                     self.spawn_kite(at, Mode::Fight);
                 }
             }

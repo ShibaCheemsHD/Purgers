@@ -43,6 +43,8 @@ pub struct Plan {
     pub free: Vec<(Vec2, Vec2, f32)>,
     /// Collinette: dove, quanto larghe, quanto alte.
     pub hills: Vec<(Vec2, f32, f32)>,
+    /// Dove una galleria sbuca nelle stanze (`warren.rs`).
+    pub bores: Vec<Vec2>,
     /// Di quanto è girata rispetto a com'è disegnata: serve a ciò che sta dentro le volte.
     pub spin: f32,
 }
@@ -114,6 +116,7 @@ impl Kind {
                     (vec2(100.0, 59.0), 15.0, 3.6),
                     (vec2(-82.0, -66.0), 17.0, 4.0),
                 ],
+                bores: vec![],
                 spin: 0.0,
             },
             // la carcassa di una bestia: cranio, navata di costole alte tredici metri, tre spiazzi, la coda
@@ -151,6 +154,7 @@ impl Kind {
                     (vec2(32.0, -41.0), 12.0, 3.8),
                     (vec2(31.0, 38.0), 10.0, 2.8),
                 ],
+                bores: vec![],
                 spin: 0.0,
             },
             // una caverna sola molto grande, con due stanze di lato e un pozzo in fondo
@@ -184,6 +188,7 @@ impl Kind {
                 ],
                 free: vec![],
                 hills: vec![(vec2(47.0, 31.0), 17.0, 4.2), (vec2(-51.0, 29.0), 15.0, 3.4)],
+                bores: vec![],
                 spin: 0.0,
             },
         }

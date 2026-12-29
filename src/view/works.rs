@@ -10,6 +10,7 @@ mod hollow;
 mod market;
 mod stones;
 mod timber;
+mod traces;
 mod village;
 mod yard;
 
@@ -25,9 +26,9 @@ use std::f32::consts::{PI, TAU};
 pub fn name(k: Kind) -> Option<&'static str> {
     Some(match k {
         Kind::Named(n) if has(n) => n,
-        Kind::Church => "chiesa",
-        Kind::Belfry => "campanile",
-        Kind::Barn => "fienile",
+        Kind::Church(_) => "chiesa",
+        Kind::Belfry(_) => "campanile",
+        Kind::Barn(_) => "fienile",
         Kind::Fountain => "fontana",
         Kind::Well => "pozzo",
         Kind::Stall => "bancarella",
@@ -38,7 +39,7 @@ pub fn name(k: Kind) -> Option<&'static str> {
     })
 }
 fn has(name: &str) -> bool {
-    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero" | "tettoia" | "portale" | "serra" | "cassone" | "serbatoio" | "cassa" | "muro")
+    matches!(name, "mulino" | "mercato" | "tombe" | "sepolcro" | "cancellata" | "ingresso" | "trilite" | "ara" | "cavo" | "carretto" | "silo" | "elevatore" | "mietitrebbia" | "arcate" | "concio" | "segheria" | "catasta" | "assi" | "gru" | "riserva" | "linfa" | "porta" | "aureola" | "cisterna" | "capsula" | "sacello" | "condotta" | "torre" | "albero" | "tettoia" | "portale" | "serra" | "cassone" | "serbatoio" | "cassa" | "muro" | "carro" | "barricata" | "tenda" | "bivacco" | "croci" | "rogo" | "fagotti")
 }
 /// `less` = quanto è semplificata per la distanza, da 0 a 5.
 pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
@@ -79,9 +80,16 @@ pub fn make(name: &str, seed: u32, less: usize) -> Mesh {
         "serbatoio" => yard::tower(less),
         "cassa" => yard::container(less),
         "muro" => yard::wall(&crate::sim::prop::wall(seed), less),
-        "chiesa" => church::church(less),
-        "campanile" => church::belfry(less),
-        "fienile" => church::barn(less),
+        "carro" => traces::cart(seed, less),
+        "barricata" => traces::barricade(seed, less),
+        "tenda" => traces::tent(seed, less),
+        "bivacco" => traces::fire(less),
+        "croci" => traces::crosses(less),
+        "rogo" => traces::pyre(less),
+        "fagotti" => traces::bundles(seed, less),
+        "chiesa" => church::church(seed, less),
+        "campanile" => church::belfry(seed, less),
+        "fienile" => church::barn(seed, less),
         "fontana" => village::fountain(less),
         "pozzo" => village::well(less),
         "bancarella" => village::stall(seed, less),
@@ -129,7 +137,7 @@ fn both(w: Work, s: Smith) -> Mesh {
 }
 /// Toglie dai triangoli messi da `from` in poi ciò che sta dove `f` è positiva, tagliando sul filo. Gli orli del taglio, in
 /// coppie, per chi deve chiuderli.
-fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)> {
+pub(super) fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)> {
     let b = &mut w.b;
     let old = b.idx.split_off(from);
     let mut rim = vec![];
@@ -163,6 +171,32 @@ fn clip(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3)>
         (2..ring.len()).for_each(|k| b.idx.extend([ring[0], ring[k - 1], ring[k]]));
     }
     rim
+}
+/// Da lontano le caselle dei muri sono grandi quanto un portone, e `clip` porterebbe via mezza facciata: qui i triangoli
+/// vicini all'orlo di `f` si dimezzano finché bastano. `f` = metri dentro il buco.
+pub(super) fn finer(w: &mut Work, from: usize, f: impl Fn(Vec3) -> f32) {
+    let Some(most) = [None, None, None, Some(0.35f32), Some(0.5), Some(0.8)][w.less] else { return };
+    let b = &mut w.b;
+    let old = b.idx.split_off(from);
+    let mut todo: Vec<[u32; 3]> = old.as_chunks::<3>().0.to_vec();
+    while let Some(t) = todo.pop() {
+        let p = t.map(|i| Vec3::from(b.pos[i as usize]));
+        let k = (0..3).max_by(|a, b| p[*a].distance(p[(*a + 1) % 3]).total_cmp(&p[*b].distance(p[(*b + 1) % 3]))).unwrap();
+        let (i, j, far) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let long = p[k].distance(p[(k + 1) % 3]);
+        if long < most || f((p[0] + p[1] + p[2]) / 3.0).abs() > long {
+            b.idx.extend(t);
+            continue;
+        }
+        let (a, c) = (i as usize, j as usize);
+        let nor = (Vec3::from(b.nor[a]) + Vec3::from(b.nor[c])).normalize_or(Vec3::Y);
+        let mut col = b.col[a];
+        col[3] = (col[3] + b.col[c][3]) * 0.5;
+        let uv = [0, 1].map(|k| (b.uv[a][k] + b.uv[c][k]) * 0.5);
+        let mid = (p[k] + p[(k + 1) % 3]) * 0.5;
+        let m = b.raw(mid, nor, col, uv, b.torn[a]);
+        todo.extend([[i, m, far], [m, j, far]]);
+    }
 }
 /// Foglio liscio di `n` caselle: `at` dà il punto da due coordinate tra 0 e 1. La faccia guarda u × v, o al contrario se `flip`.
 fn grid(w: &mut Work, n: UVec2, at: impl Fn(Vec2) -> Vec3, flip: bool, thick: f32, m: impl Fn(Vec3) -> ([u8; 3], [f32; 2])) {

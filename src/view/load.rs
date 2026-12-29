@@ -77,7 +77,11 @@ pub(super) fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
     let work = std::thread::available_parallelism().map_or(2, |n| n.get()).saturating_sub(1).max(1);
     let pool = TaskPoolBuilder::new().num_threads(work).build();
     let (mut shapes, mut known) = (HashMap::new(), HashSet::new());
-    let extra = warm();
+    let mut extra = warm();
+    // e i nemici che ancora non ci sono: una razza fatta quando compare fermava il gioco anche per mezzo secondo
+    let kinds = sim.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes());
+    let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
+    extra.extend(kinds.cloned().zip(500..).map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)));
     // di ogni stampo se ne prepara uno: gli altri lo copiano quando ci si avvicina
     let mut once = HashSet::new();
     let still = sim.props.iter().map(|p| &p.body).filter(|b| b.grid.twin().is_none_or(|t| once.insert(t)));
@@ -101,6 +105,7 @@ impl View {
         self.epoch += 1;
         self.shapes.clear();
         self.twins.clear();
+        self.fine.clear();
         self.known.clear();
         self.fresh.clear();
         (self.ground, self.dirt) = (None, None);
@@ -118,6 +123,26 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Quanto costa preparare i modelli delle razze di un nido, in secondi di processore.
+    #[test]
+    #[ignore]
+    fn misura_modelli_delle_razze() {
+        let kinds = crate::sim::breed::litter(1);
+        let mut row = [0.0f32; 4];
+        let mut seen = HashSet::new();
+        for g in kinds.iter().flat_map(|k| k.grids()).filter(|g| seen.insert(g.twin())) {
+            let t = std::time::Instant::now();
+            let ms: Vec<_> = mesh::blocks(g).into_iter().filter_map(|(lo, hi)| mesh::region(g, false, lo, hi)).collect();
+            row[0] += t.elapsed().as_secs_f32();
+            let t = std::time::Instant::now();
+            let less: Vec<_> = ms.iter().map(|m| super::super::thin::thin(m, g.size)).collect();
+            row[1] += t.elapsed().as_secs_f32();
+            (row[2], row[3]) = (row[2] + 1.0, row[3] + ms.iter().map(|m| m.indices().unwrap().len() as f32 / 3000.0).sum::<f32>());
+            drop(less);
+        }
+        println!("RAZZE superfici {:.2} s, versioni leggere {:.2} s, stampi {}, {}k triangoli", row[0], row[1], row[2], row[3]);
+    }
 
     /// Quanto pesa una zona nella memoria della scheda video, per genere di superficie.
     #[test]

@@ -20,3 +20,8 @@
   `mi_*` = `metal_interactions` · `mec_*` = `bb - Smol Mechanisms` · `att_*` = `bb - Toolbox Rummaging` ·
   `col_*` = `Micro Pack - Kitchen Knives` · `wf_*` = `warfork-cc0`.
 - `im-*`: Kenney (https://www.kenney.nl). `sp-misc_crow`: Freesound, dal pacchetto Ubuntu `sonic-pi-samples`.
+- La banca `assets/suoni-mondo.bin` (tuoni, stormi, pioggia, vento; `mondo.py`) usa solo `v2_thunder_01`, `bang_*`, `axe-*` e `sp-misc_crow`
+  di qui sopra e `sheep_*`; pioggia e vento sono calcolati, senza registrazioni.
+- `sheep_1..4`: ritagli di registrazioni Freesound di felix.blume (140199, 197408), odilonmarcenaro (121951) e swiftoid (182508), tutte CC0.
+  Presi da https://github.com/karolpiczak/ESC-50 (file 3-140199-C, 3-197408-B, 1-121951-A, 2-182508-B), che nel suo LICENSE segna CC0 ogni
+  ritaglio ma tiene la raccolta intera sotto CC BY-NC: prima di vendere il gioco conviene rifarli dagli originali su freesound.org.

@@ -1,5 +1,7 @@
 //! La quota del terreno e ciò che gli sta vicino, sulla scheda video: così ogni superficie sa quanto dista da terra, e
 //! la terra sa chi le sta accanto. Dove si scava si riscrive solo il riquadro toccato.
+use crate::sim::flora::Kind;
+use crate::sim::prop::Prop;
 use crate::sim::soil::{GRAIN, HALF, NODES, PATCHES, Soil};
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -14,7 +16,7 @@ use std::sync::Arc;
 struct Plot {
     from: (usize, usize),
     size: (usize, usize),
-    data: Vec<[u8; 2]>,
+    data: Vec<[u8; 4]>,
 }
 /// I riquadri di questo fotogramma, da mandare alla scheda video.
 #[derive(Resource, ExtractResource, Clone, Default)]
@@ -55,12 +57,45 @@ fn sheet(n: usize, format: TextureFormat, data: Vec<u8>) -> Image {
     img.data = Some(data);
     img
 }
-/// Le quote di tutti i nodi. Due byte su due canali: le schede deboli non hanno tutte i 16 bit su un canale solo.
+/// Le quote di tutti i nodi. Due byte su due canali: le schede deboli non hanno tutte i 16 bit su un canale solo. Negli
+/// altri due quanto si è scavato e quanto la terra è smossa.
 pub fn image(soil: &Soil) -> Image {
-    sheet(NODES, TextureFormat::Rg8Unorm, soil.heights((0, 0), (NODES - 1, NODES - 1)).into_flattened())
+    sheet(NODES, TextureFormat::Rgba8Unorm, soil.heights((0, 0), (NODES - 1, NODES - 1)).into_flattened())
 }
-pub fn feet(foot: &[[u8; 4]]) -> Image {
-    sheet(PATCHES, TextureFormat::Rgba8Unorm, foot.as_flattened().to_vec())
+/// Quanto è alto un metro di struttura nel quarto canale di `feet`: 255 = 25,5 m.
+const TALL: f32 = 10.0;
+/// Che cosa c'è vicino a ogni punto (`sim/foot.rs`), e nel quarto canale quanto è alto ciò che ci sta sopra: da lontano le
+/// ombre lunghe si cercano lì (`long_shade` in skin.wesl).
+pub fn feet(foot: &[[u8; 4]], props: &[Prop]) -> Image {
+    let mut all = foot.to_vec();
+    for p in props.iter().filter(|p| !p.soft) {
+        let g = &p.body.grid;
+        let size = g.dims.as_vec3() * g.size;
+        if size.y < 1.2 {
+            continue;
+        }
+        let kind = Kind::of(g).map(|k| k.0);
+        let round = kind.is_some_and(super::trees::has);
+        let mid = p.body.pose.transform_point(g.origin + size * vec3(0.5, 0.0, 0.5));
+        let back = p.body.pose.rotation.inverse();
+        // una casa ha la gronda più bassa del colmo, e una chioma si stringe
+        let (half, high) = match kind.and_then(Kind::home) {
+            Some(d) => (vec3(d.plot.x, 0.0, d.plot.y) * 0.5, size.y - 1.0),
+            None => (size * if round { 0.42 } else { 0.5 }, size.y),
+        };
+        let reach = half.xz().length();
+        let cell = |v: f32| (((v + HALF) / GRAIN).max(0.0) as usize).min(PATCHES - 1);
+        for z in cell(mid.z - reach)..=cell(mid.z + reach) {
+            for x in cell(mid.x - reach)..=cell(mid.x + reach) {
+                let at = vec3((x as f32 + 0.5) * GRAIN - HALF, mid.y, (z as f32 + 0.5) * GRAIN - HALF);
+                let q = (back * (at - mid)).xz() / half.xz().max(Vec2::splat(0.1));
+                let h = if round { high * (1.0 - q.length_squared()).max(0.0).sqrt() } else if q.abs().max_element() <= 1.0 { high } else { 0.0 };
+                let to = &mut all[x + z * PATCHES][3];
+                *to = (*to).max((h * TALL).min(255.0) as u8);
+            }
+        }
+    }
+    sheet(PATCHES, TextureFormat::Rgba8Unorm, all.into_flattened())
 }
 
 pub fn plugin(app: &mut App) {
@@ -92,7 +127,7 @@ fn send(land: Option<Res<Land>>, images: Res<RenderAssets<GpuImage>>, queue: Res
         queue.write_texture(
             TexelCopyTextureInfo { texture: &image.texture, mip_level: 0, origin, aspect: TextureAspect::All },
             p.data.as_flattened(),
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(2 * w), rows_per_image: Some(h) },
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
             Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
     }

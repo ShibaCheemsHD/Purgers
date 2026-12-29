@@ -7,11 +7,18 @@ pub mod boon;
 pub mod bot;
 pub mod carnal;
 pub mod chariot;
+pub mod clime;
+pub mod fauna;
+pub mod traces;
 mod climb;
+pub mod breed;
 pub mod crash;
+pub mod crows;
 pub mod lazarus;
+pub mod locusts;
 pub mod deck;
 pub mod depot;
+pub mod dig;
 pub mod flayed;
 pub mod skinned;
 pub mod flea;
@@ -22,6 +29,8 @@ pub mod gloom;
 mod gore;
 pub mod hand;
 pub mod hoarder;
+pub mod home;
+pub mod parish;
 pub mod organ;
 pub mod kite;
 pub mod kiting;
@@ -52,11 +61,17 @@ pub mod star;
 mod stand;
 pub mod supply;
 pub mod swarm;
+pub mod spit;
 pub mod throat;
+pub mod tumor;
+pub mod vault;
+pub mod warren;
 pub mod voxel;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod scavi;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use flayed::{Flayed, SIZE, flat};
@@ -67,7 +82,7 @@ pub use nest::Kind;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::prelude::{
-    ActiveCollisionTypes, Capsule, Collider, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle,
+    ActiveCollisionTypes, ActiveHooks, Capsule, Collider, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle,
     InteractionGroups, InteractionTestMode, PhysicsWorld, Pose, QueryFilter, RigidBodyBuilder, RigidBodyHandle,
     SharedShape, SphericalJointBuilder,
 };
@@ -226,6 +241,8 @@ pub enum Ev {
     Burst(Vec3),
     Died(Vec3, bool),
     Dust(Vec3, f32),
+    /// Un pezzo di qualcosa è arrivato a terra: di che materia, e quanto conta da 0 a 1.
+    Fell { at: Vec3, m: u8, bulk: f32 },
     Thud(Vec3, f32),
     Step(Vec3, f32),
     Hurt,
@@ -249,6 +266,18 @@ pub enum Ev {
         to: Vec3,
     },
     Blast(Vec3),
+    /// Un fulmine cade in questo punto.
+    Bolt(Vec3),
+    /// Uno stormo si alza da qui.
+    Flock(Vec3),
+    /// Una pacca dell'angelo a una bestia, la quantesima di fila; e il verso di una bestia per conto suo.
+    Pet(Vec3, fauna::Breed, u32),
+    Bleat(Vec3, fauna::Breed),
+    /// La lama manda in cielo una bestia, o un corvo; un colpo dell'angelo che a una bestia non fa niente; una bestia
+    /// spiaccicata da ciò che crolla.
+    Ascend(Vec3, Option<fauna::Breed>),
+    Spared(Vec3),
+    Squish(Vec3, fauna::Breed),
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
         player: usize,
@@ -475,6 +504,8 @@ pub struct Chunk {
     held: Option<(Vec3, Vec3, f32)>,
     /// Fino a quando non conta altre botte: quella appena presa si smaltisce in più passi.
     numb: f32,
+    /// Ciò che gli appoggi gli stanno dando, in m/s²: zero in volo libero. Smussato su qualche passo, o conterebbe il tremolio.
+    load: Vec3,
     /// Materia più presente: decide suono, attrito e come si spezza.
     main: u8,
     splits: u8,
@@ -542,6 +573,10 @@ pub struct Player {
     pub drop: bool,
     /// Secondi da quando ha perso il terreno, e per cui vale ancora un salto o un colpo chiesto un attimo prima.
     pub air: f32,
+    /// Muco che incolla le gambe, 1..0: un colpo d'ala lo strappa via.
+    pub mire: f32,
+    /// Per quanti secondi ancora passa in mezzo alla carne morta, che lo rallenta soltanto: vedi `walk`.
+    pub wade: f32,
     /// Botta dell'atterraggio, 1..0: finché dura si cammina a fatica.
     pub jar: f32,
     want_jump: f32,
@@ -619,6 +654,12 @@ pub struct World {
     pub portals: Vec<Portal>,
     pub nests: Vec<nest::Nest>,
     pub miracles: miracle::Miracles,
+    /// Il tempo che fa, i fulmini appena caduti e quando tocca al prossimo.
+    pub air: clime::Air,
+    pub bolts: Vec<clime::Bolt>,
+    brew: f32,
+    /// Corvi e bestie: solo nel turno.
+    pub fauna: fauna::Fauna,
     /// Casse di munizioni, e la stazione che si chiama dal cielo.
     pub boxes: Vec<supply::Crate>,
     /// Rotoli di sporco in corsa.
@@ -633,6 +674,10 @@ pub struct World {
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
     pub stars: Vec<star::Star>,
+    /// Colpi in aria e pozze degli scorticati che sparano, e quanto manca perché ne tocchi a un altro.
+    pub spits: Vec<spit::Spit>,
+    pub pools: Vec<spit::Pool>,
+    hush: f32,
     pub organs: Vec<organ::Organ>,
     pub chariots: Vec<chariot::Chariot>,
     pub soldiers: Vec<lazarus::Soldier>,
@@ -647,6 +692,10 @@ pub struct World {
     /// Meta del giocatore automatico: le strade portano anche lì.
     pub beacon: Option<Vec3>,
     /// Le lastre del terreno nella fisica.
+    /// Le gallerie attorno a ogni nido, nello stesso ordine.
+    pub warrens: Vec<warren::Warren>,
+    /// Le pareti delle gallerie.
+    caves: dig::Caves,
     floor: Vec<ColliderHandle>,
     /// Pezzi scagliati dal rigattiere: chi sono e da quanto volano.
     pub flung: Vec<(u32, f32)>,
@@ -658,8 +707,10 @@ pub struct World {
     pub wheels: Vec<wheel::Wheel>,
     /// Solo da guardare, ferme; quella viva sta in `wheels`.
     pub macine: Vec<macina::Macina>,
+    /// Le razze di scorticato di ogni nido, nello stesso ordine dei nidi. Chi non nasce da un nido pesca fra tutte.
+    pub breeds: Vec<[std::sync::Arc<flayed::Kind>; breed::LITTER]>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
-    pub due: Vec<(Vec3, bool, mind::Mind)>,
+    pub due: Vec<(Vec3, bool, mind::Mind, Option<usize>)>,
     /// Quando si chiude l'ultima orda partita da un nido.
     pub close: f32,
     /// Quante orde sono partite dai nidi avvisati.
@@ -670,6 +721,8 @@ pub struct World {
     queue: std::collections::VecDeque<Group>,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
+    /// Ciò che si è rotto ma non ancora staccato.
+    hinges: Vec<crash::Hinge>,
     /// Conti sulla stabilità in corso.
     sums: Vec<stand::Sum>,
     pub rng: Rng,
@@ -689,6 +742,18 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
     pose.translation = pose.transform_point(c);
     grid.origin -= c;
     grid.home += c;
+}
+
+/// Metri al secondo verso l'alto che può prendere un pezzo appena nato da un crollo.
+const HOP: f32 = 2.0;
+/// Chili che uno scoppio riesce a lanciare: oltre, la stessa spinta si divide su più peso.
+const HEAVE: f32 = 800.0;
+
+/// Molto più sottile che largo.
+fn slabby(g: &Grid) -> bool {
+    let mut d = g.dims.to_array();
+    d.sort();
+    d[0] * 5 < d[1] * 2
 }
 
 /// Il fuoco avanza ogni sei passi; ognuno ha il suo turno, così cento incendi non cadono tutti nello stesso passo.
@@ -723,6 +788,9 @@ impl World {
         phys.integration_parameters.dt = DT;
         // seguire i pezzi veloci costava metà della fisica: ci pensa `brake`, con un raggio solo
         phys.integration_parameters.max_ccd_substeps = 0;
+        // due pezzi appena rotti si incastrano ancora uno nell'altro: il motore li separa piano, se no quella che è solo una
+        // sovrapposizione diventa corsa, e mezzo tetto parte verso l'alto
+        phys.integration_parameters.normalized_max_corrective_velocity = 1.0;
         let mut w = World {
             players: (0..players)
                 .map(|i| Player {
@@ -741,6 +809,8 @@ impl World {
                     bark: 0.0,
                     bite: Vec3::ZERO,
                     gloom: 0.0,
+                    mire: 0.0,
+                    wade: 0.0,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -766,6 +836,10 @@ impl World {
             portals: vec![],
             nests: vec![],
             miracles: Default::default(),
+            air: Default::default(),
+            bolts: vec![],
+            brew: 0.0,
+            fauna: Default::default(),
             boxes: vec![],
             rolls: vec![],
             bores: vec![],
@@ -775,6 +849,9 @@ impl World {
             fence: None,
             hands: vec![],
             stars: vec![],
+            spits: vec![],
+            pools: vec![],
+            hush: 0.0,
             organs: vec![],
             chariots: vec![],
             soldiers: vec![],
@@ -784,6 +861,8 @@ impl World {
             paths: Default::default(),
             rungs: vec![],
             beacon: None,
+            warrens: vec![],
+            caves: Default::default(),
             floor: vec![],
             flung: vec![],
             calm: swarm::CALM,
@@ -791,6 +870,7 @@ impl World {
             kites: vec![],
             wheels: vec![],
             macine: vec![],
+            breeds: vec![],
             due: vec![],
             stirred: 0,
             close: -99.0,
@@ -799,6 +879,7 @@ impl World {
             queue: Default::default(),
             chunks: vec![],
             links: vec![],
+            hinges: vec![],
             sums: vec![],
             rng: Rng::new(7),
             time: 0.0,
@@ -852,6 +933,7 @@ impl World {
     /// Mette nella fisica il terreno com'è ora.
     pub(crate) fn lay(&mut self) {
         self.paths.lay(&self.soil);
+        self.bury();
         for c in std::mem::take(&mut self.floor) {
             self.phys.remove_collider(c);
         }
@@ -870,11 +952,17 @@ impl World {
             put(ColliderBuilder::cuboid(w, 1.0, h + 2.0 * w).translation(vec3(s * (h + w), -1.0, 0.0)));
             put(ColliderBuilder::cuboid(h, 1.0, w).translation(vec3(0.0, -1.0, s * (h + w))));
         }
+        self.shore();
     }
 
     pub fn add(&mut self, at: Vec3, yaw: f32, grid: Grid) -> usize {
+        self.add_leaning(at, yaw, 0.0, grid)
+    }
+    /// Come `add`, col lato lungo inclinato di `lean` radianti: muretti e siepi seguono il pendio.
+    pub fn add_leaning(&mut self, at: Vec3, yaw: f32, lean: f32, grid: Grid) -> usize {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
+        prop.body.pose.rotation *= bevy::math::Quat::from_rotation_z(lean);
         let g = &prop.body.grid;
         let made = || crash::planted(g).unwrap_or_else(|| SharedShape::ball(0.01));
         let shell = match g.twin() {
@@ -897,7 +985,27 @@ impl World {
 
     /// Uno scorticato in più.
     pub fn spawn_flayed(&mut self, at: Vec3, yaw: f32, mode: Mode) {
-        self.pack.push(Flayed::new(self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng));
+        self.spawn_bred(None, at, yaw, mode);
+    }
+    /// Uno di una razza del nido `nest`, o di tutti i nidi insieme se gira per conto suo.
+    pub fn spawn_bred(&mut self, nest: Option<usize>, at: Vec3, yaw: f32, mode: Mode) {
+        let kind = self.breed(nest);
+        self.pack.push(Flayed::new(kind, self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng));
+    }
+    pub(super) fn breed(&mut self, nest: Option<usize>) -> std::sync::Arc<flayed::Kind> {
+        if self.breeds.is_empty() {
+            // `RAZZE=1`: le prove senza nidi girano con corpi generati invece che con quello di prima
+            #[cfg(test)]
+            if std::env::var("RAZZE").is_ok() {
+                static SOME: std::sync::OnceLock<Vec<[std::sync::Arc<flayed::Kind>; breed::LITTER]>> = std::sync::OnceLock::new();
+                let all = SOME.get_or_init(|| (0..3).map(breed::litter).collect());
+                let k = self.ids as usize / 7;
+                return all[k % 3][k / 3 % breed::LITTER].clone();
+            }
+            return flayed::Kind::first();
+        }
+        let n = nest.filter(|n| *n < self.breeds.len()).unwrap_or_else(|| (self.rng.f() * self.breeds.len() as f32) as usize % self.breeds.len());
+        self.breeds[n][(self.rng.f() * breed::LITTER as f32) as usize % breed::LITTER].clone()
     }
     /// Un branco che arriva da lontano, davanti a chi gioca.
     pub fn spawn_pack(&mut self, n: usize, mode: Mode) {
@@ -1001,6 +1109,8 @@ impl World {
                 None => self.wound(who, out),
             }
         }
+        self.run_guns(out);
+        self.run_spits(out);
         for f in &mut self.pack {
             f.over = (f.over - 1.5 * DT).max(0.0);
         }
@@ -1076,6 +1186,8 @@ impl World {
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
             .chain(self.stars.iter().map(|s| &s.body))
+            .chain(self.spits.iter().flat_map(|s| s.bodies()))
+            .chain(self.pools.iter().map(|p| &p.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
             .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
             .chain(self.organs.iter().filter(|o| o.held()).flat_map(|o| &o.racks))
@@ -1122,6 +1234,7 @@ impl World {
         for (r, p) in self.rungs.iter_mut().zip(&self.players) {
             r.look(p.pos, self.tick, &Land { props: &self.props, soil: &self.soil });
         }
+        self.run_clime(&mut out);
         self.sense(&mut out);
         self.lead(&mut out);
         self.run_pack(&mut out);
@@ -1137,6 +1250,7 @@ impl World {
         self.run_supply(inputs, &mut out);
         self.run_rolls(&mut out);
         self.run_bores(&mut out);
+        self.run_fauna(&mut out);
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in self.props.touched(at, 2.0) {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
@@ -1148,7 +1262,7 @@ impl World {
 
         // fisica dei pezzi staccati
         self.brake();
-        self.phys.step();
+        self.phys.step_with_events(&crash::Loose::new(&self.chunks), &());
         self.run_gore();
         self.settle_chunks(&mut out);
         if self.tick % 12 == 0 {
@@ -1184,10 +1298,10 @@ impl World {
             }
         }
         while self.chunks.len() > MAX_CHUNKS {
-            // via i detriti più piccoli e vecchi, mai i pezzi appena caduti
+            // via i più piccoli, mai quelli appena nati: a togliere i più vecchi sparivano le lastre, e il crollo si scioglieva
             let k = (0..self.chunks.len())
                 .max_by(|a, b| {
-                    let s = |c: &Chunk| c.age / (c.body.grid.count as f32).sqrt();
+                    let s = |c: &Chunk| c.age.min(2.0) / (c.body.grid.count as f32 * c.body.grid.size.powi(3));
                     s(&self.chunks[*a]).total_cmp(&s(&self.chunks[*b]))
                 })
                 .unwrap();
@@ -1207,6 +1321,7 @@ impl World {
                 shape
                     .friction(if slick { 0.45 } else { 0.8 })
                     .restitution(0.08)
+                    .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
                     .collision_groups(groups(G_DEBRIS, with))
                     .active_collision_types(ActiveCollisionTypes::default()),
             );
@@ -1241,9 +1356,13 @@ impl World {
         // un ciuffo senza legno plana e non tocca niente; una chioma frena un poco la caduta
         let (slow, turn) = match shape {
             None => (3.6, 2.0),
+            // un albero intero ha dalla sua il peso: l'aria non lo rallenta quasi
+            _ if leafy && matter::of(main).kind != Break::Tuft && grid.mass() > crash::LOG => (0.03, 0.08),
             _ if leafy => (0.12, 0.5),
             // un tronco non rotola all'infinito
             _ if matter::of(main).kind == Break::Splinter => (0.08, 0.7),
+            // una lastra spessa un palmo si corica: a frenarla poco, un pezzo di tetto tagliato tondo rotolava via come una ruota
+            _ if hard && slabby(&grid) => (0.08, 1.1),
             _ => (0.08, if hard { 0.3 } else { 1.2 }),
         };
         let mut rb = RigidBodyBuilder::dynamic().pose(pose).linear_damping(slow).angular_damping(turn);
@@ -1265,7 +1384,7 @@ impl World {
         self.ids += 1;
         let tips = gore::tips(&grid, main);
         let body = Body::new(self.ids, grid, pose);
-        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, main, splits, age: 0.0, tips, rest: 0.0 });
+        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, load: Vec3::ZERO, main, splits, age: 0.0, tips, rest: 0.0 });
         self.ids
     }
 
@@ -1373,8 +1492,16 @@ impl World {
                 }
                 c.held = None;
             }
+            // i pezzi di un crollo nascono a contatto e il motore li spinge via: di lato va bene, ma non devono saltare in aria
+            let leaps = c.splits > 0 && c.age < 1.0 && v.y > HOP;
+            let v = if leaps { v.with_y(HOP) } else { v };
+            if leaps {
+                self.phys.bodies[c.rb].set_linvel(v, true);
+            }
+            let b = &self.phys.bodies[c.rb];
             let jerk = (v - c.vel).length();
             let was = (std::mem::replace(&mut c.vel, v), std::mem::replace(&mut c.spin, b.angvel()));
+            c.load = c.load.lerp((v - was.0) / DT - self.phys.gravity, 0.3);
             // un tronco lungo può battere una punta e girare, senza che il suo mezzo se ne accorga
             let swing = (b.angvel() - was.1).length() * c.body.grid.dims.max_element() as f32 * c.body.grid.size * 0.3;
             let hard = c.tips.is_empty() && c.age > c.numb.max(0.05) && jerk.max(swing) > 1.5;
@@ -1392,12 +1519,15 @@ impl World {
                     // un corpo che cade non alza polvere: i cubetti dei nemici sono fini, quelli dei muri no
                     let dusty = !matches!(matter::of(c.main).kind, Break::Bend | Break::Shatter | Break::Pulp);
                     if dusty && c.body.grid.size > 0.05 {
-                        out.ev.push(Ev::Dust(at, jerk * 0.5));
+                        out.ev.push(Ev::Fell { at, m: c.main, bulk: vol });
                     }
                 }
             }
         }
         self.run_crash(knocks, out);
+        self.snap(out);
+        self.sag(out);
+        self.mend(out);
     }
 
     /// Un gruppo di cubetti diventa pezzo fisico, o polvere se è troppo piccolo.
@@ -1468,7 +1598,7 @@ impl World {
             WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
         };
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
-        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar);
+        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         let want = dir * speed;
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
@@ -1503,7 +1633,7 @@ impl World {
             p.vel.y -= FALL * DT;
         }
         let (from, want, rising) = (p.pos, p.vel * DT, p.vel.y > 0.0);
-        let (moved, ground) = self.walk(from, want, rising);
+        let (moved, ground) = self.walk(i, from, want, rising);
         let p = &mut self.players[i];
         p.pos += moved;
         // contro un ostacolo la velocità si perde, non si accumula
@@ -1555,13 +1685,24 @@ impl World {
 
     /// Muove chi gioca tra strutture e macerie: ci sbatte, ci sale, scavalca i gradini bassi, e sposta ciò che può.
     /// Restituisce lo spostamento vero e se ha qualcosa sotto i piedi.
-    fn walk(&mut self, from: Vec3, want: Vec3, rising: bool) -> (Vec3, bool) {
+    fn walk(&mut self, i: usize, from: Vec3, want: Vec3, rising: bool) -> (Vec3, bool) {
+        // la carne morta cede sotto chi spinge: chi resta fermo contro un mucchio lo scosta tutto, coi corpi che stanno
+        // dietro a reggerlo, e intanto ci passa in mezzo a passo lento, perché non deve chiudere una porta
+        let dead = |c: &Chunk| matter::of(c.main).kind == matter::Break::Pulp || matches!(c.main, voxel::mat::BONE | voxel::mat::PLATE);
+        let wade = &mut self.players[i].wade;
+        *wade = (*wade - DT).max(0.0);
+        let wading = *wade > 0.0;
+        let mut flesh = std::collections::HashSet::new();
+        if wading {
+            flesh.extend(self.chunks.iter().filter(|c| dead(c)).map(|c| c.rb));
+        }
+        let want = if wading { vec3(want.x * 0.6, want.y, want.z * 0.6) } else { want };
         let shape = Capsule::new(Vec3::Y * -0.53, Vec3::Y * 0.53, 0.32);
         let mid = Vec3::Y * 0.85;
         // qui solo i pezzi caduti: il terreno è il piano y = 0, e contro una lastra il passo ogni tanto si fermava.
         // Le strutture in piedi si guardano sotto, cubetto per cubetto: costa molto meno
         let heavy = |_: ColliderHandle, c: &Collider| match c.parent() {
-            Some(_) => c.mass() >= LIGHT,
+            Some(b) => c.mass() >= LIGHT && !flesh.contains(&b),
             None => false,
         };
         let filter = QueryFilter::default().groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS)).predicate(&heavy);
@@ -1596,6 +1737,8 @@ impl World {
                 go = more;
             }
         }
+        let stuck = go.translation.with_y(0.0).length() < flat_want.length() * 0.4;
+        let heap = wading || stuck && hits.iter().filter_map(|h| self.phys.colliders[*h].parent()).any(|rb| self.chunks.iter().any(|c| c.rb == rb && dead(c)));
         for h in hits {
             let Some(rb) = self.phys.colliders[h].parent() else { continue };
             let b = &mut self.phys.bodies[rb];
@@ -1610,9 +1753,20 @@ impl World {
             let b = &mut self.phys.bodies[c.rb];
             let d = b.center_of_mass() - at;
             let push = vec3(want.x, 0.0, want.z) / DT;
-            if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
+            if heap && dead(c) && (-0.8..1.4).contains(&d.y) && vec3(d.x, 0.0, d.z).length() < 1.5 && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
+                b.apply_impulse((push * 0.9 + Vec3::Y * 1.1) * b.mass(), true);
+            } else if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
                 b.apply_impulse((push * 0.25 + Vec3::Y * 0.3) * b.mass(), true);
             }
+        }
+        // finché è nel mucchio ci resta dentro: a tornare solido lì in mezzo ne sarebbe spinto fuori all'indietro
+        let near = |c: &Chunk| {
+            let b = &self.phys.bodies[c.rb];
+            let d = b.center_of_mass() - at;
+            dead(c) && b.mass() >= LIGHT && (-0.3..1.9).contains(&d.y) && d.with_y(0.0).length() < 0.9
+        };
+        if heap && (!wading || self.chunks.iter().any(near)) {
+            self.players[i].wade = 0.3;
         }
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
@@ -1622,6 +1776,16 @@ impl World {
         }
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
             to += push;
+        }
+        // le gallerie: pareti di lato, e sopra la testa la volta
+        if self.soil.vault.near(to) {
+            for _ in 0..2 {
+                let Some(push) = self.soil.wall(to, 0.42, STEP + 0.02, 1.7) else { break };
+                to += push;
+            }
+            if rising && self.soil.room(to + Vec3::Y * 1.95) < 0.0 {
+                to.y = to.y.min(at.y);
+            }
         }
         let below = if rising { 0.0 } else { -0.25 };
         let floor =
@@ -1833,6 +1997,9 @@ impl World {
             let m = if target == Target::Ground && self.dirt(at) > 0.0 { voxel::mat::FILTH } else { m };
             out.ev.push(Ev::Impact { at, n, dir, m, force: shot.force, foe });
         }
+        if target == Target::Ground && dig::digs(shot) {
+            self.dig_shot(at, dir, n, out);
+        }
         match target {
             Target::Flayed(i, b) => {
                 self.touch(self.pack[i].id);
@@ -1904,10 +2071,7 @@ impl World {
             Target::Ground => {
                 self.cut_grass(at, 0.3 + shot.wide, dir.reflect(n), shot.force * 0.6, |_| true, out);
                 // schizza ciò di cui è fatta la terra in quel punto
-                let m = match self.soil.skin(at) {
-                    0 => voxel::mat::MORTAR,
-                    m => m,
-                };
+                let m = self.soil.crumb(at);
                 out.ev.push(Ev::Voxels {
                     cells: (0..if shot.force > 4.0 { 14 } else { 4 }).map(|_| (at + n * 0.05, m)).collect(),
                     size: 0.05,
@@ -1955,7 +2119,8 @@ impl World {
                 self.hit_chunk(k, at, (c - at).normalize_or(Vec3::Y), &BLAST, out);
             } else if d < 5.0 {
                 let b = &mut self.phys.bodies[self.chunks[k].rb];
-                b.apply_impulse(((c - at) / d + Vec3::Y * 0.6) * b.mass() * 9.0 / (1.0 + d), true);
+                // la forza di uno scoppio è quella: un sasso vola, mezzo edificio non se ne accorge
+                b.apply_impulse(((c - at) / d + Vec3::Y * 0.6) * b.mass().min(HEAVE) * 9.0 / (1.0 + d), true);
             }
         }
         // il branco: chi è vicino si apre, chi è un po' più in là vola
@@ -1975,6 +2140,7 @@ impl World {
         self.blast_swarm(at, &BLAST, out);
         self.maul_throats(at, 1.6, &BLAST, 2, out);
         self.scour(at, 2.6, Vec3::Y, 6.0, |p| 1.6 - 0.5 * p.distance(at), out);
+        self.dig_blast(at, out);
         self.blast_hoard(at, out);
         self.prick(|c| (c.distance(at) < 3.4).then(|| (1.0, (c - at).normalize_or(Vec3::Y))), out);
         for i in 0..self.players.len() {
@@ -2152,33 +2318,6 @@ impl World {
                     self.ask(w, mid);
                 }
                 hot.push((id, flames));
-            }
-            let prop = &mut self.props[w];
-            if prop.strain > 0.0 {
-                if t % 10 == 0 {
-                    // avviso: polvere e scricchiolii dalla sezione che sta per cedere
-                    let c = &prop.weak;
-                    if let Some(&i) = c.get(t as usize % c.len().max(1)) {
-                        let g = &prop.body.grid;
-                        let at = pose.transform_point(g.center(g.cell_of(i)));
-                        out.ev.push(Ev::Sound(knock(g.cells[i], false), at, 0.5));
-                        out.ev.push(Ev::Dust(at, 3.0));
-                    }
-                }
-                prop.strain += DT;
-                if prop.strain > prop::CREAK {
-                    prop.strain = 0.0;
-                    let crushed = std::mem::take(&mut prop.weak);
-                    let g = &mut prop.body.grid;
-                    let mut cells = vec![];
-                    for i in crushed.into_iter().filter(|&i| g.cells[i] != 0).collect::<Vec<_>>() {
-                        cells.push((pose.transform_point(g.center(g.cell_of(i))), g.remove(i)));
-                    }
-                    let at = cells.first().map_or(mid, |c| c.0);
-                    let size = g.size;
-                    out.ev.push(Ev::Voxels { cells, size, dir: Vec3::Y, force: 2.0 });
-                    self.ask(w, at);
-                }
             }
         }
         let (mut spent, mut out_of_fire) = (vec![], vec![]);

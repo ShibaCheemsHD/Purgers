@@ -267,6 +267,12 @@ impl World {
             p.vel.y = 9.6;
         }
         (p.grounded, p.air) = (false, 1.0);
+        if p.mire > 0.0 {
+            // il colpo d'ala se lo strappa di dosso
+            let cells = (0..14).map(|k| (p.pos + vec3((k as f32 * 2.4).cos() * 0.35, 0.05 + 0.05 * k as f32, (k as f32 * 2.4).sin() * 0.35), super::voxel::mat::PHLEGM)).collect();
+            out.ev.push(Ev::Voxels { cells, size: 0.035, dir: Vec3::Y, force: 3.0 });
+            p.mire = 0.0;
+        }
         out.ev.push(Ev::Wing(p.pos));
         out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y, 1.6));
     }
@@ -496,6 +502,7 @@ impl World {
         };
         self.cut_grass(pos, REACH, mid * 0.4 + sweep + Vec3::Y * 0.4, 3.0, wedge, out);
 
+        self.ascend(|c, r| passes(c, r) && (c.y - pos.y).abs() < 2.6 + r, out);
         // l'otre passa basso apposta: la lama ci arriva
         self.prick(|c| (passes(c, 0.35) && c.y < pos.y + 2.9).then_some((1.0, fling)), out);
         for k in 0..self.fleas.len() {

@@ -410,8 +410,8 @@ impl World {
 
     pub(super) fn run_otri(&mut self, out: &mut Out) {
         // chi sta per comparire: uno a passo, così un'orda intera non si sente
-        if let Some((at, big, mind)) = self.due.pop() {
-            self.join(at, big, mind);
+        if let Some((at, big, mind, nest)) = self.due.pop() {
+            self.join(at, big, mind, nest);
         }
         let mut otri = std::mem::take(&mut self.otri);
         let mut busy = otri.iter().filter(|o| o.awake()).count();
@@ -609,12 +609,13 @@ impl World {
         // il tempo di arrivare al limite della vista e di girargli attorno
         let until = self.time + gap(&mouths[mouths.len() - 1]) / 6.0 + 14.0;
         self.close = until;
+        self.dread(hive, me);
         for i in 0..all.min(room) {
             // mescolati: ogni quattro o cinque pulci uno scorticato
             let big = i * HORDE.0 / all != (i + 1) * HORDE.0 / all;
             let at = self.berth(mouths[i % mouths.len()], i / mouths.len());
             let mind = part(i, to, until);
-            self.due.push((at, big, mind));
+            self.due.push((at, big, mind, Some(k)));
         }
         mouths.iter().for_each(|m| out.ev.push(Ev::Dust(*m, 3.0)));
     }
@@ -623,7 +624,7 @@ impl World {
     pub(super) fn gather_at(&mut self, at: Vec3, big: usize, small: usize, mind: Mind) {
         for i in 0..big + small {
             let p = self.berth(at, i);
-            self.due.push((p, i < big, mind.clone()));
+            self.due.push((p, i < big, mind.clone(), None));
         }
     }
     /// Chi sta per comparire: dove, e se è uno grosso.
@@ -631,13 +632,13 @@ impl World {
         self.due.iter().map(|d| (d.0, d.1))
     }
     /// Uno nuovo in `at`, con in testa `mind`.
-    fn join(&mut self, at: Vec3, big: bool, mind: Mind) {
+    fn join(&mut self, at: Vec3, big: bool, mind: Mind, nest: Option<usize>) {
         let d = self.players[0].pos - at;
         // chi è in marcia guarda dove va: da lontano si vedeva già così
         let d = mind.bound().map_or(d, |to| to - at);
         let yaw = (-d.x).atan2(-d.z);
         if big {
-            self.spawn_flayed(at, yaw, Mode::Fight);
+            self.spawn_bred(nest, at, yaw, Mode::Fight);
             self.pack.last_mut().unwrap().mind = mind;
         } else {
             let i = self.spawn_flea(at, yaw, Mode::Fight);

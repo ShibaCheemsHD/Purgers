@@ -16,26 +16,28 @@ use std::collections::BinaryHeap;
 use std::sync::Mutex;
 
 pub const VOX: f32 = 0.08;
-/// Secondi di scricchiolio prima che una sezione sovraccarica ceda.
-pub const CREAK: f32 = 0.6;
+/// Quanto dello sbalzo si riprende un filare di muro posando su quello di sotto.
+const ARCH: f32 = 0.35;
+/// Quanto regge di più un filare quando il conto guarda la sua fibra peggiore e non la media.
+pub const SOUND: f32 = 1.15;
+/// Metri cubi e metri di altezza da cui un pezzo che si stacca resta intero: si sbriciola quando batte, non in aria.
+const WHOLE: (f32, f32) = (1.2, 1.6);
 
 pub struct Prop {
     pub body: Body,
     pub collider: Option<ColliderHandle>,
     #[cfg(test)]
     pub n0: usize,
-    /// Da quanto una sezione è sovraccarica, 0..CREAK.
-    pub strain: f32,
-    /// I cubetti di quella sezione.
-    pub weak: Vec<usize>,
-    /// Da che parte si sta ribaltando.
-    pub lean: Vec3,
     /// Verso dell'ultimo colpo, in piano: da quella parte cade ciò che è alto e stretto.
     pub blow: Vec3,
+    /// Verso dove si piega ciò che stava sopra la sezione che ha appena ceduto.
+    pub tilt: Vec3,
     /// C'è sabbia che scorre.
     pub flowing: bool,
     /// Cubetti piantati nel terreno più in alto della base: il bordo di una volta sopra una buca.
     roots: Vec<usize>,
+    /// Cubetti della base rimasti per aria: sotto la terra è stata scavata. In ordine.
+    hung: Vec<usize>,
     /// Roba bassa del nido: chi ci è nato la scavalca invece di girarci attorno.
     pub low: bool,
     /// Brandelli appesi: ci si passa attraverso, ma si possono colpire.
@@ -51,6 +53,8 @@ pub struct Check {
     pub crushed: Vec<usize>,
     /// Verso cui la struttura si ribalta, se si ribalta.
     pub lean: Vec3,
+    /// Quanto è carico il filare di muro messo peggio: da 1 in su cede.
+    pub load: f32,
 }
 
 impl Prop {
@@ -63,12 +67,11 @@ impl Prop {
             n0,
             body,
             collider: None,
-            strain: 0.0,
-            weak: vec![],
-            lean: Vec3::ZERO,
             blow: Vec3::ZERO,
+            tilt: Vec3::ZERO,
             flowing: false,
             roots: vec![],
+            hung: vec![],
             low: false,
             soft: false,
         }
@@ -95,6 +98,31 @@ impl Prop {
             (1..top).flat_map(move |y| (0..g.dims.x).map(move |x| (x + g.dims.x * (y + g.dims.y * z)) as usize))
         });
         self.roots = cells.filter(|&i| g.cells[i] != 0 && deep(i)).collect();
+    }
+
+    /// La terra sotto è cambiata: chi tocca ancora? `dug` dice dove è stata portata via. Vero se ha perso appoggio.
+    pub fn unseat(&mut self, ground: impl Fn(Vec3) -> f32, dug: impl Fn(Vec3) -> bool) -> bool {
+        let had = (self.roots.len(), self.hung.len());
+        // chi non era piantato non si pianta perché gli si toglie la terra: la torre minata sarebbe diventata più salda
+        if had.0 > 0 {
+            self.root(&ground, false);
+        }
+        let (g, pose) = (&self.body.grid, self.body.pose);
+        let foot = |i: usize| pose.transform_point(g.center(g.cell_of(i)) - Vec3::Y * g.size * 0.5);
+        let base = (0..g.dims.z).flat_map(|z| (0..g.dims.x).map(move |x| (x + g.dims.x * g.dims.y * z) as usize));
+        self.hung = base
+            .filter(|&i| g.cells[i] != 0)
+            .filter(|&i| {
+                let p = foot(i);
+                p.y > ground(p) + 0.22 && dug(p)
+            })
+            .collect();
+        self.roots.len() < had.0 || self.hung.len() > had.1
+    }
+    /// I cubetti della base che toccano terra.
+    fn low(&self) -> impl Iterator<Item = usize> {
+        let g = &self.body.grid;
+        g.solid().filter(|&i| g.cell_of(i).y == 0 && self.hung.binary_search(&i).is_err())
     }
 
     /// Quanto e verso dove spingere un cilindro fuori dalla struttura, e quanti cubetti tocca.
@@ -154,39 +182,72 @@ impl Prop {
     /// Dove tocca terra: da lì in su lavora come una mensola.
     pub fn feet(&self) -> Vec<usize> {
         let g = &self.body.grid;
-        let low = g.solid().filter(|&i| g.cell_of(i).y == 0);
         let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);
-        low.chain(roots).filter(|&i| matter::firm(g.cells[i])).collect()
+        self.low().chain(roots).filter(|&i| matter::firm(g.cells[i])).collect()
     }
 
     /// Una copia leggera, per fare i conti altrove mentre il gioco va avanti.
     pub fn copy(&self) -> Prop {
         let mut p = Prop::new(self.body.id, Vec3::ZERO, 0.0, self.body.grid.bones());
-        (p.body.pose, p.roots) = (self.body.pose, self.roots.clone());
+        (p.body.pose, p.roots, p.hung) = (self.body.pose, self.roots.clone(), self.hung.clone());
         p
     }
 
     pub fn check(&self) -> Check {
-        let (mut crushed, lean) = self.tipping();
+        let (mut crushed, lean, load) = self.tipping();
         crushed.extend(self.crushed());
         crushed.sort_unstable();
         crushed.dedup();
-        Check { loose: self.loose(), crushed, lean }
+        Check { loose: self.loose(), crushed, lean, load }
     }
 
     /// Appoggio che si propaga da terra: salire è gratis, sporgere costa secondo la materia.
     /// Il ferro dentro il cemento lo fa sporgere di più, senza regole apposta.
+    /// Un muro sopra un buco si regge ad arco: a ogni filare in su si riprende una parte di ciò che ha sporto, e di sotto
+    /// cade solo la punta, non tutta la striscia fino al tetto.
     fn loose(&self) -> Vec<usize> {
         let g = &self.body.grid;
         let mut cost = vec![u32::MAX; g.cells.len()];
-        let mut heap = BinaryHeap::new();
         let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);
-        for i in g.solid().filter(|&i| g.cell_of(i).y == 0).chain(roots) {
+        for i in self.low().chain(roots) {
             cost[i] = 0;
-            heap.push(Reverse((0, i)));
         }
         const FULL: u32 = 10_000;
         let step: Vec<u32> = (0..=255).map(|m| (g.size / matter::of(m).span * FULL as f32) as u32).collect();
+        let back: Vec<u32> = (0..=255u8)
+            .map(|m| if matter::of(m).kind == Break::Chunk { (step[m as usize] as f32 * ARCH) as u32 } else { 0 })
+            .collect();
+        // filare per filare dal basso: ciò che arriva da sotto, poi di lato
+        let mut rows = vec![vec![]; g.dims.y as usize];
+        g.solid().for_each(|i| rows[g.cell_of(i).y as usize].push(i));
+        let mut heap = BinaryHeap::new();
+        for row in &rows {
+            for &i in row {
+                let c = g.cell_of(i);
+                if let Some(j) = g.idx(c - IVec3::Y).filter(|&j| g.cells[j] != 0 && cost[j] != u32::MAX) {
+                    cost[i] = cost[i].min(cost[j].saturating_sub(back[g.cells[i] as usize]));
+                }
+                if cost[i] != u32::MAX {
+                    heap.push(Reverse((cost[i], i)));
+                }
+            }
+            while let Some(Reverse((k, i))) = heap.pop() {
+                if k > cost[i] {
+                    continue;
+                }
+                let c = g.cell_of(i);
+                for d in DIRS.iter().filter(|d| d.y == 0) {
+                    let Some(j) = g.idx(c + *d).filter(|&j| g.cells[j] != 0) else { continue };
+                    let k = k + step[g.cells[i] as usize].max(step[g.cells[j] as usize]);
+                    if k < cost[j] && k <= FULL {
+                        cost[j] = k;
+                        heap.push(Reverse((k, j)));
+                    }
+                }
+            }
+        }
+        // infine ciò che pende, e ciò che si regge a lui
+        heap.extend(g.solid().filter(|&i| cost[i] != u32::MAX).map(|i| Reverse((cost[i], i))));
         while let Some(Reverse((k, i))) = heap.pop() {
             if k > cost[i] {
                 continue;
@@ -206,8 +267,9 @@ impl Prop {
         g.solid().filter(|&i| cost[i] == u32::MAX && g.cells[i] != mat::EARTH).collect()
     }
 
-    /// Equilibrio: a ogni altezza il baricentro di ciò che sta sopra deve cadere dentro l'appoggio.
-    fn tipping(&self) -> (Vec<usize>, Vec3) {
+    /// Equilibrio: a ogni altezza ciò che sta sopra deve posare su ciò che resta sotto. Col peso fuori dal mezzo un lato si
+    /// carica più dell'altro: cede la sezione messa peggio, e tutto si piega da quella parte.
+    fn tipping(&self) -> (Vec<usize>, Vec3, f32) {
         let g = &self.body.grid;
         // la sabbia che posa a terra si regge da sola: non pesa sulla struttura
         let mut skip: Vec<bool> = g.cells.iter().map(|&m| m == 0).collect();
@@ -219,6 +281,7 @@ impl Prop {
                 }
             }
         }
+        let mut load = 0.0f32;
         let mut held = vec![false; if self.roots.is_empty() { 0 } else { g.cells.len() }];
         self.roots.iter().for_each(|&i| held[i] = true);
         #[derive(Clone, Copy)]
@@ -249,16 +312,19 @@ impl Prop {
             }
             let empty = Row { mass: 0.0, moment: Vec3::ZERO, lo: Vec3::MAX, hi: Vec3::MIN };
             let mut rows = vec![empty; g.dims.y as usize];
+            let mut lines: Vec<Vec<usize>> = vec![vec![]; g.dims.y as usize];
             for &i in &comp {
+                lines[g.cell_of(i).y as usize].push(i);
                 let (p, r) = (g.center(g.cell_of(i)), &mut rows[g.cell_of(i).y as usize]);
                 let m = g.matter(i).density;
                 r.mass += m;
                 r.moment += p * m;
-                if g.cells[i] != mat::EARTH {
+                if g.cells[i] != mat::EARTH && self.hung.binary_search(&i).is_err() {
                     (r.lo, r.hi) = (r.lo.min(p), r.hi.max(p));
                 }
             }
             let (mut mass, mut moment) = (0.0, Vec3::ZERO);
+            let mut worst = (1.0, vec![], Vec3::ZERO);
             for y in (0..rows.len()).rev() {
                 let r = rows[y];
                 if mass > 0.0 && r.lo.x <= r.hi.x {
@@ -267,14 +333,57 @@ impl Prop {
                     let out = vec3(out.x, 0.0, out.z);
                     if out.length() > 0.02 {
                         let cells = comp.iter().copied().filter(|&i| g.cell_of(i).y == y as i32).collect();
-                        return (cells, self.body.pose.rotation * out.normalize());
+                        return (cells, self.body.pose.rotation * out.normalize(), load.max(1.0));
+                    }
+                    if y > 0 && let Some((k, gone, way)) = self.press(&lines[y], mid, mass) {
+                        load = load.max(k);
+                        if k > worst.0 {
+                            worst = (k, gone, way);
+                        }
                     }
                 }
                 mass += r.mass;
                 moment += r.moment;
             }
+            if !worst.1.is_empty() {
+                return (worst.1, self.body.pose.rotation * worst.2, load);
+            }
         }
-        (vec![], Vec3::ZERO)
+        (vec![], Vec3::ZERO, load)
+    }
+
+    /// Quante volte ciò che regge è caricata la fibra peggiore di un filare con `mass` (in cubetti per densità) centrata
+    /// in `mid`, quali cubetti non reggono, e da che parte stanno. Solo muratura: il legno e il ferro si piegano a modo loro.
+    fn press(&self, line: &[usize], mid: Vec3, mass: f32) -> Option<(f32, Vec<usize>, Vec3)> {
+        let g = &self.body.grid;
+        let at = |i: usize| g.center(g.cell_of(i));
+        // un muro crepato regge meno
+        let bears_at = |i: usize| g.matter(i).load * (1.0 - 0.7 * g.wear[i].min(1.0)) * SOUND;
+        let (mut bears, mut c, mut stone) = (0.0, Vec3::ZERO, 0);
+        for &i in line {
+            let l = bears_at(i);
+            (bears, c) = (bears + l, c + at(i) * l);
+            stone += (g.matter(i).kind == Break::Chunk) as usize;
+        }
+        if stone * 2 < line.len() || bears == 0.0 {
+            return None;
+        }
+        c /= bears;
+        let (mut xx, mut zz, mut xz) = (g.size * g.size * 0.08, g.size * g.size * 0.08, 0.0);
+        for &i in line {
+            let (d, l) = (at(i) - c, bears_at(i) / bears);
+            (xx, zz, xz) = (xx + d.x * d.x * l, zz + d.z * d.z * l, xz + d.x * d.z * l);
+        }
+        let e = mid - c;
+        let det = (xx * zz - xz * xz).max(1e-6);
+        // quanto in fretta cresce lo sforzo, e verso dove
+        let slope = vec3(zz * e.x - xz * e.z, 0.0, xx * e.z - xz * e.x) / det;
+        let even = mass * g.size / bears;
+        let on = |i: usize| even * (1.0 + (at(i) - c).dot(slope));
+        let k = line.iter().map(|&i| on(i)).fold(0.0, f32::max);
+        // cede il lato troppo carico, l'altro resta: ciò che ci posava si piega da quella parte
+        let gone = if k > 1.0 { line.iter().copied().filter(|&i| on(i) > 0.9).collect() } else { vec![] };
+        Some((k, gone, e.with_y(0.0).normalize_or_zero()))
     }
 
     /// Strato per strato, dall'alto: ogni sezione passa il suo peso a quelle che tocca sotto.
@@ -366,6 +475,13 @@ impl Prop {
                         comp.push(j);
                     }
                 }
+            }
+            // un muro intero scende intero: a farlo a pezzi in aria sembrava ghiaia versata
+            let rows = comp.iter().map(|&i| g.cell_of(i).y);
+            let (lo, hi) = rows.fold((i32::MAX, i32::MIN), |a, y| (a.0.min(y), a.1.max(y)));
+            if comp.len() as f32 * g.size.powi(3) > WHOLE.0 && (hi - lo) as f32 * g.size > WHOLE.1 {
+                out.push(comp);
+                continue;
             }
             let frail =
                 comp.iter().filter(|&&i| matches!(g.matter(i).kind, Break::Shatter) || g.matter(i).jolt < 4.0).count();

@@ -1,5 +1,6 @@
 //! Le trame del terreno, posate pezzo per pezzo: ogni filo d'erba, foglia e sasso è un oggetto con la sua altezza, e chi
-//! sta più in alto copre gli altri. Un riquadro è largo `WIDE` metri e si ripete senza giunte.
+//! sta più in alto copre gli altri. Sono disegnate come il resto del gioco: poche forme grandi, a tinte piatte col bordo
+//! netto, e niente grana, che accanto ai contorni neri sembrerebbe una foto. Un riquadro è largo `WIDE` metri e si ripete senza giunte.
 //! Per ogni terreno due immagini: colore (radice) e altezza; pendenza, luce che arriva nei buchi, ruvidezza.
 
 /// Metri di mondo coperti da un riquadro.
@@ -54,6 +55,16 @@ pub(super) fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+/// Da una sfumatura a `many` gradini piatti, da zero a uno, col bordo appena ammorbidito.
+pub(super) fn band(x: f32, many: u32) -> f32 {
+    let u = x.clamp(0.0, 1.0) * many as f32;
+    let k = u.floor().min(many as f32 - 1.0);
+    (k + if k + 1.0 < many as f32 { step(0.92, 1.0, u - k) } else { 0.0 }) / (many as f32 - 1.0)
+}
+/// Le tre tinte di una cosa tonda, da quanto è alta la sua gobba: orlo in ombra, corpo, cima.
+pub(super) fn round_tone(dome: f32) -> f32 {
+    0.60 + 0.40 * step(0.50, 0.58, dome) + 0.16 * step(0.90, 0.94, dome)
+}
 pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
@@ -107,7 +118,7 @@ impl Bed {
             // largo a metà, stretto alla radice, a punta in cima
             let half = wide * 0.5 * (0.55 + 0.45 * (t * 3.0).min(1.0)) * (1.0 - t * t * t).max(0.0) / self.m;
             let tall = h[0] + (h[1] - h[0]) * (1.0 - (1.0 - t) * (1.0 - t));
-            let base = mix(c[0], c[1], t);
+            let base = mix(c[0], c[1], band(t * 1.15, 3));
             let (sx, sy) = (-a.sin(), a.cos());
             let reach = half.max(0.5).ceil() as i32;
             for j in -reach * 2..=reach * 2 {
@@ -118,7 +129,7 @@ impl Bed {
                 let e = o / half.max(0.5);
                 // a doccia: la costa in mezzo è più bassa e più chiara, un lato prende luce e l'altro no
                 let shape = 0.0016 * (1.0 - (e.abs() * 2.0 - 1.0).powi(2));
-                let shade = 1.0 + 0.16 * e - if e.abs() < 0.2 { -0.10 } else { 0.0 };
+                let shade = if e > 0.0 { 1.08 } else { 0.90 };
                 self.put((px / self.m + sx * o) as i32, (py / self.m + sy * o) as i32, tall + shape, dim(base, shade), rough);
             }
             let go = long / count as f32;
@@ -144,10 +155,7 @@ impl Bed {
                     continue;
                 }
                 let dome = (1.0 - d * d).sqrt();
-                let (fu, fv) = ((cx + i as f32) / self.n as f32, (cy + j as f32) / self.n as f32);
-                let grit = cloud(fu, fv, 96, 3, seed % 7);
-                let tint = 0.78 + 0.44 * grit;
-                self.put(cx as i32 + i, cy as i32 + j, base + tall * (dome.powf(0.7) + (grit - 0.5) * 0.10), dim(c, tint * (0.72 + 0.28 * dome)), 0.80);
+                self.put(cx as i32 + i, cy as i32 + j, base + tall * dome.powf(0.7), dim(c, round_tone(dome)), 0.80);
             }
         }
     }
@@ -171,10 +179,9 @@ impl Bed {
                 if e > 1.0 {
                     continue;
                 }
-                let rib = 1.0 - step(0.0, 0.0016, v.abs());
-                let vein = (1.0 - step(0.0, 0.22, ((t * 9.0 - e * 0.9).fract() - 0.5).abs())) * 0.6 * (1.0 - rib);
+                let rib = 1.0 - step(0.0, 0.0045, v.abs());
                 let high = base + curl * (e * e * 0.7 + (t - 0.5).powi(2) * 1.6) + 0.0010 * rib;
-                let tint = 1.0 + 0.30 * rib - 0.16 * vein + if v > 0.0 { 0.10 } else { -0.08 } - 0.22 * step(0.75, 1.0, e);
+                let tint = if v > 0.0 { 1.10 } else { 0.86 } - 0.30 * rib;
                 self.put(cx as i32 + i, cy as i32 + j, high, dim(c, tint), 0.72);
             }
         }
@@ -198,13 +205,15 @@ impl Bed {
     }
 }
 
+/// Terra: chiazze larghe di quattro tinte, dall'umido al secco, e qualche pennellata più piccola.
 fn soil(n: usize, light: Rgb, dark: Rgb, lift: f32, s: u32) -> Bed {
     Bed::new(n, WIDE, move |u, v| {
-        let big = cloud(u, v, 5, 4, s);
-        let fine = cloud(u, v, 60, 4, s + 90);
-        let crumb = noise(u, v, 330, s + 40);
-        let h = lift * (big * 0.55 + fine * 0.32 + crumb * 0.13);
-        (h, dim(mix(dark, light, step(0.25, 0.72, big * 0.5 + fine * 0.5)), 0.80 + 0.40 * crumb), 0.96)
+        let warp = |k| (cloud(u, v, 9, 2, s + k) - 0.5) * 0.07;
+        let (a, b) = ((u + warp(50)).rem_euclid(1.0), (v + warp(51)).rem_euclid(1.0));
+        let big = step(0.22, 0.78, cloud(a, b, 4, 3, s));
+        let dab = step(0.68, 0.70, noise(a, b, 17, s + 90));
+        let t = band(big, 4);
+        (lift * (0.15 + 0.35 * big + 0.30 * t + 0.12 * dab), dim(mix(dark, light, t), 1.0 - 0.13 * dab), 0.96)
     })
 }
 
@@ -219,19 +228,19 @@ fn sward(b: &mut Bed, count: usize, long: [f32; 2], tall: f32, hues: &[u32], d: 
         let main = d.pick(&tones);
         // il vento li ha pettinati quasi tutti dalla stessa parte, ma ogni ciuffo si apre
         let wind = noise(x / WIDE, y / WIDE, 4, 5) * 5.0;
-        let tuft = (d.span(12.0, 46.0) as usize).min(left);
+        let tuft = (d.span(6.0, 16.0) as usize).min(left);
         left -= tuft;
         let up = d.span(0.55, 1.0) * tall;
         for _ in 0..tuft {
-            let (a, r) = (d.span(0.0, 6.283), d.roll().sqrt() * 0.055);
+            let (a, r) = (d.span(0.0, 6.283), d.roll().sqrt() * 0.075);
             let way = a * 0.45 + wind + d.span(-0.7, 0.7);
             let l = d.span(long[0], long[1]);
-            let c = dim(mix(main, d.pick(&tones), d.roll() * 0.45), d.span(0.75, 1.25));
+            let c = dim(main, d.span(0.88, 1.12));
             let (px, py) = (x + a.cos() * r, y + a.sin() * r);
             let h = b.ground(px, py).min(tall * 0.35);
-            let wide = d.span(0.0045, 0.0090);
+            let wide = d.span(0.013, 0.024);
             let top = h + up * d.span(0.45, 1.0);
-            b.blade(px, py, way, d.span(-1.1, 1.1), l, wide, [h, top], [dim(c, 0.42), c], 0.82);
+            b.blade(px, py, way, d.span(-1.1, 1.1), l, wide, [h, top], [dim(c, 0.72), c], 0.82);
         }
     }
 }
@@ -247,69 +256,52 @@ fn stones(b: &mut Bed, count: usize, size: [f32; 2], hues: &[u32], sunk: f32, d:
         b.stone(x, y, [r, r * flat], d.span(0.0, 6.283), base, r * d.span(0.55, 0.85), c, seed);
     }
 }
-/// Fuscelli e paglia che stanno per terra.
-fn straws(b: &mut Bed, count: usize, long: [f32; 2], wide: f32, hues: &[u32], d: &mut Dice) {
-    for _ in 0..count {
-        let (x, y) = (d.span(0.0, WIDE), d.span(0.0, WIDE));
-        let c = dim(hex(d.pick(hues)), d.span(0.7, 1.2));
-        let h = b.ground(x, y) + 0.002;
-        let l = d.span(long[0], long[1]);
-        b.blade(x, y, d.span(0.0, 6.283), d.span(-0.5, 0.5), l, wide * d.span(0.7, 1.4), [h, h + 0.002], [dim(c, 0.8), c], 0.80);
-    }
-}
-
 fn lay(which: usize, n: usize) -> Bed {
     let mut d = Dice(0x9E37_79B9 ^ (which as u32 + 1).wrapping_mul(7919));
     let d = &mut d;
     match which {
-        // prato folto
+        // prato folto: un manto a chiazze di verde, e sopra solo qualche ciuffo. I fili veri li mette `meadow.rs`
         0 => {
-            let mut b = soil(n, hex(0x4a3c28), hex(0x2a2118), 0.012, 3);
-            straws(&mut b, 900, [0.05, 0.13], 0.005, &[0xa08a52, 0x7c6a3e], d);
-            sward(&mut b, 21_000, [0.07, 0.17], 0.050, &[0x72803f, 0x868e4b, 0x5f7038, 0x9c9a58, 0x6b7842], d);
+            let mut b = soil(n, hex(0x7e8a48), hex(0x56663a), 0.022, 3);
+            sward(&mut b, 520, [0.07, 0.14], 0.025, &[0x72803f, 0x7e8a48, 0x687a3c], d);
             b
         }
-        // erba secca, con la terra che si vede
+        // erba secca: paglia schiacciata a chiazze, con la terra che si vede
         1 => {
-            let mut b = soil(n, hex(0x87705a), hex(0x57473a), 0.012, 13);
-            stones(&mut b, 260, [0.004, 0.016], &[0x9a8c74, 0x7c6f5c, 0xa89a80], 0.4, d);
-            straws(&mut b, 2600, [0.05, 0.16], 0.005, &[0xb89f60, 0x94804a, 0xc9b479], d);
-            sward(&mut b, 7_500, [0.06, 0.15], 0.026, &[0xb59c5a, 0xa08a4c, 0xc6b070, 0x8c8a48, 0x8a7440], d);
+            let mut b = soil(n, hex(0xa8935a), hex(0x7a664a), 0.014, 13);
+            stones(&mut b, 26, [0.014, 0.040], &[0x9a8c74, 0x7c6f5c, 0xa89a80], 0.4, d);
+            sward(&mut b, 480, [0.07, 0.14], 0.017, &[0xb59c5a, 0xa08a4c, 0xbca868, 0x8c8a48], d);
             b
         }
         // terra battuta
         2 => {
             let mut b = soil(n, hex(0x8f7a60), hex(0x62513e), 0.013, 23);
-            stones(&mut b, 2600, [0.003, 0.012], &[0x8f7656, 0x76603f, 0xa08a6a], 0.35, d);
-            stones(&mut b, 210, [0.008, 0.032], &[0x9c9080, 0x83796a, 0xb0a083, 0x8d6f50], 0.55, d);
-            straws(&mut b, 260, [0.03, 0.10], 0.004, &[0xb09a62, 0x6c5638], d);
+            stones(&mut b, 34, [0.014, 0.050], &[0x9c9080, 0x83796a, 0xb0a083, 0x8d6f50], 0.55, d);
             b
         }
         // ghiaia pestata
         3 => {
             let mut b = soil(n, hex(0x8a7a64), hex(0x5c4e3c), 0.010, 33);
-            stones(&mut b, 9000, [0.005, 0.020], &[0x9c9080, 0x857b6c, 0xb3a68c, 0x8f7a5c, 0x74695c], 0.25, d);
-            stones(&mut b, 950, [0.014, 0.046], &[0xa2978a, 0x8a8173, 0xb8ab93, 0x7c7266], 0.45, d);
+            stones(&mut b, 420, [0.018, 0.070], &[0x9c9080, 0x857b6c, 0xb3a68c, 0x8f7a5c, 0x74695c], 0.45, d);
             b
         }
         4 => cobbles(n, d),
         // foglie del bosco
         5 => {
             let mut b = soil(n, hex(0x4c3726), hex(0x271b13), 0.010, 53);
-            straws(&mut b, 5200, [0.03, 0.08], 0.0032, &[0x7a5232, 0x5e3f28, 0x8e6840], d);
             let hues = [0x8a5a30, 0x6e4526, 0xa9713a, 0x5a3b26, 0xb98a48, 0x7d6440, 0x94502a, 0x6f5a3e];
-            for k in 0..3400 {
-                let c = dim(hex(d.pick(&hues)), d.span(0.62, 1.2));
-                let long = d.span(0.050, 0.105);
-                let base = 0.006 + 0.020 * k as f32 / 3400.0 + d.span(0.0, 0.003);
+            for k in 0..1000 {
+                let c = dim(hex(d.pick(&hues)), d.span(0.72, 1.15));
+                let long = d.span(0.10, 0.18);
+                let base = 0.006 + 0.020 * k as f32 / 1000.0 + d.span(0.0, 0.003);
                 let oak = if d.roll() < 0.4 { 0.42 } else { 0.0 };
                 let (x, y, way) = (d.span(0.0, WIDE), d.span(0.0, WIDE), d.span(0.0, 6.283));
                 b.leaf(x, y, way, long, long * d.span(0.42, 0.62), oak, base, d.span(-0.004, 0.012), c);
             }
-            for _ in 0..70 {
+            for _ in 0..22 {
                 let (x, y, l) = (d.span(0.0, WIDE), d.span(0.0, WIDE), d.span(0.10, 0.35));
                 let c = dim(hex(0x54402c), d.span(0.7, 1.2));
-                b.blade(x, y, d.span(0.0, 6.283), d.span(-0.6, 0.6), l, d.span(0.006, 0.013), [0.029, 0.031], [c, dim(c, 1.15)], 0.9);
+                b.blade(x, y, d.span(0.0, 6.283), d.span(-0.6, 0.6), l, d.span(0.014, 0.022), [0.029, 0.031], [c, dim(c, 1.15)], 0.9);
             }
             b
         }
@@ -319,19 +311,14 @@ fn lay(which: usize, n: usize) -> Bed {
         9 => {
             let mut b = soil(n, hex(0x8c7d64), hex(0x5e5140), 0.010, 93);
             let hues = [0x8d897f, 0x6f6d68, 0xa79c88, 0x9b8a70, 0x77705f, 0xb8b0a0, 0x7d6a58];
-            stones(&mut b, 6200, [0.005, 0.020], &hues, 0.25, d);
-            stones(&mut b, 900, [0.018, 0.050], &hues, 0.40, d);
-            stones(&mut b, 80, [0.045, 0.088], &hues, 0.52, d);
-            straws(&mut b, 60, [0.05, 0.16], 0.005, &[0x6c5638, 0x86703f], d);
+            stones(&mut b, 330, [0.022, 0.095], &hues, 0.45, d);
             b
         }
         // zolle
         _ => {
             let mut b = soil(n, hex(0x74604a), hex(0x4a3a2c), 0.022, 63);
-            stones(&mut b, 5200, [0.008, 0.030], &[0x725c46, 0x5c4a38, 0x806a52], 0.30, d);
-            stones(&mut b, 620, [0.025, 0.075], &[0x766048, 0x64503c, 0x866e54], 0.42, d);
-            stones(&mut b, 90, [0.008, 0.026], &[0x968a78, 0x7e7464], 0.45, d);
-            straws(&mut b, 420, [0.04, 0.13], 0.005, &[0xa8925c, 0x86703f], d);
+            stones(&mut b, 250, [0.030, 0.110], &[0x725c46, 0x5c4a38, 0x806a52, 0x64503c], 0.42, d);
+            stones(&mut b, 16, [0.018, 0.045], &[0x968a78, 0x7e7464], 0.45, d);
             b
         }
     }
@@ -358,56 +345,45 @@ fn mud(n: usize, d: &mut Dice) -> Bed {
             lip = lip.max((1.0 - (r - 1.12).abs() / 0.28).max(0.0));
         }
         let big = cloud(u, v, 5, 3, 101);
-        let fine = cloud(u, v, 40, 4, 102);
+        let fine = cloud(u, v, 9, 2, 102);
         let h = 0.014 * step(0.2, 0.8, big) + 0.005 * fine + 0.006 * lip * (1.0 - dent) - 0.012 * dent;
-        let c = mix(hex(0x3e3124), hex(0x6e5a44), (0.35 * big + 0.65 * fine) * (1.0 - 0.45 * dent));
+        let c = mix(hex(0x3e3124), hex(0x6e5a44), band(step(0.2, 0.8, 0.5 * big + 0.5 * fine) * (1.0 - 0.5 * dent) + 0.25 * lip * (1.0 - dent), 4));
         (h.max(0.0) + 0.002, c, 0.55 + 0.25 * fine)
     });
     // zolle spremute fuori, e sassi impastati
-    stones(&mut b, 2600, [0.006, 0.026], &[0x55442f, 0x4a3a2a, 0x614e3a], 0.62, d);
-    stones(&mut b, 420, [0.004, 0.018], &[0x7c6c56, 0x685844, 0x8d8068], 0.55, d);
-    straws(&mut b, 240, [0.03, 0.11], 0.004, &[0x7d6a42, 0x5a462e], d);
+    stones(&mut b, 90, [0.020, 0.065], &[0x55442f, 0x4a3a2a, 0x614e3a], 0.62, d);
+    stones(&mut b, 24, [0.012, 0.040], &[0x7c6c56, 0x685844, 0x8d8068], 0.55, d);
     b
 }
-/// Roccia a strati: lamine sottili dentro banchi grossi, mangiate dalla pioggia dove più dove meno, e qualche spacco.
+/// Roccia spaccata: scaglie larghe e basse di tinta piatta, ognuna col suo piano, che seguono strati storti. Le fessure si
+/// aprono solo a tratti, o sembrerebbe un muro fatto a mano.
 fn strata(n: usize, d: &mut Dice) -> Bed {
     let hues = [0x9c8f78, 0x857a68, 0xa89a7e, 0x766d60, 0x92816a, 0x8a8576].map(hex);
     let mut b = Bed::new(n, WIDE, |u, v| {
-        let grit = cloud(u, v, 70, 4, 116);
-        let rough = cloud(u, v, 9, 5, 112) - 0.5;
-        // la quota nello strato: ondeggia larga e trema stretta
-        let y = v + (cloud(u, v, 2, 2, 111) - 0.5) * 0.16 + rough * 0.060 + (grit - 0.5) * 0.010;
-        // banchi: ognuno sporge di suo, e il labbro di sopra è consumato
-        let bank = |per: i32, s: u32| {
-            let (i, f) = ((y * per as f32).floor() as i32, (y * per as f32).rem_euclid(1.0));
-            let id = i.rem_euclid(per);
-            // la stessa lamina qui sporge e un metro più in là è già crollata
-            let reach = 0.55 * hash(id, 0, s) + 0.45 * step(0.35, 0.62, noise(u, hash(id, 1, s), 7, s + 1));
-            let lip = (f / 0.30).min(1.0) * ((1.0 - f) / 0.12).min(1.0);
-            (id, reach * (0.45 + 0.55 * lip * (2.0 - lip)))
-        };
-        let (big, a) = bank(7, 113);
-        let (thin, c) = bank(31, 123);
-        // spacchi quasi verticali, solo a tratti
-        let x = u + rough * 0.10;
-        let gap = (noise(x, 0.5, 5, 131) - 0.5).abs();
-        let split = (1.0 - step(0.0, 0.022, gap)) * step(0.58, 0.70, cloud(u, v, 4, 2, 133));
-        let chip = step(0.55, 0.75, cloud(u, v, 18, 3, 117));
-        let h = (0.034 * a + 0.018 * c + 0.016 * (rough + 0.5) + 0.006 * grit - 0.006 * chip - 0.030 * split).max(0.0);
-        let tone = mix(hues[(hash(big, 3, 119) * 5.99) as usize], hues[(hash(thin, 4, 120) * 5.99) as usize], 0.45);
-        let c = dim(tone, (0.62 + 0.62 * grit) * (0.80 + 0.35 * (a * 0.6 + c * 0.4)) * (1.0 - 0.55 * split));
-        // ruggine che cola, licheni chiari, terra nelle rientranze
-        let c = mix(c, dim(hex(0x8f6238), 0.6 + 0.7 * grit), 0.40 * step(0.55, 0.72, noise(u, v, 13, 135) * 0.6 + noise(u, 0.5, 23, 136) * 0.4));
-        let c = mix(c, hex(0xb4b09a), 0.45 * step(0.64, 0.70, cloud(u, v, 14, 4, 121)));
-        (h, mix(hex(0x443628), c, step(0.010, 0.030, h)), 0.90)
+        let warp = |s| (cloud(u, v, 6, 2, s) - 0.5) * 0.07;
+        let y = (v + (cloud(u, v, 2, 2, 111) - 0.5) * 0.20 + warp(112)).rem_euclid(1.0);
+        let (edge, id, off) = super::wall::fitted((u + warp(113)).rem_euclid(1.0), y, WIDE, [4, 9], 1.0, 0.002, 114);
+        let own = |s| hash(id.0, id.1, s);
+        let open = step(0.60, 0.68, cloud(u, v, 5, 2, 115));
+        let gap = (1.0 - step(0.004, 0.012, edge)) * open;
+        // ogni scaglia ha due facce: una prende luce, l'altra no
+        let tilt = off.0 * (own(116) - 0.5) * 0.10 + off.1 * (own(117) - 0.5) * 0.30;
+        let face = step(-0.004, 0.004, off.1 + off.0 * (own(118) - 0.5) * 1.2 + 0.05 * (own(120) - 0.5));
+        let h = 0.018 + 0.030 * own(119) + tilt + 0.007 * face - 0.022 * gap;
+        // il colore è dello strato, la scaglia lo sposta appena
+        let c = mix(hues[(hash(id.1, 5, 121) * 5.99) as usize], hues[(own(122) * 5.99) as usize], 0.35);
+        let c = dim(c, (0.82 + 0.16 * face) * (0.92 + 0.18 * own(123)));
+        // ruggine a chiazze intere
+        let c = mix(c, hex(0x8f6238), 0.30 * step(0.70, 0.71, cloud(u, v, 5, 2, 135)));
+        (h.max(0.0), mix(c, hex(0x443628), gap), 0.90)
     });
-    stones(&mut b, 420, [0.004, 0.016], &[0x9c9080, 0x857b6c], 0.4, d);
+    stones(&mut b, 14, [0.014, 0.034], &[0x9c9080, 0x857b6c], 0.4, d);
     b
 }
 
 /// Ciottoli messi a mano: ognuno riempie il posto che ha, tra l'uno e l'altro terra, muschio e fili d'erba.
 fn cobbles(n: usize, d: &mut Dice) -> Bed {
-    const SIDE: i32 = 19;
+    const SIDE: i32 = 15;
     let cell = WIDE / SIDE as f32;
     let spot = |i: i32, j: i32| {
         let (a, b) = (i.rem_euclid(SIDE), j.rem_euclid(SIDE));
@@ -447,28 +423,25 @@ fn cobbles(n: usize, d: &mut Dice) -> Bed {
         });
         let edge = -0.010 * sum.ln();
         let round = ((edge - 0.004 - 0.008 * h(8)) / 0.036).clamp(0.0, 1.0);
-        let grit = cloud(u, v, 80, 4, 71);
-        let crumb = noise(u, v, 300, 72);
         if round <= 0.0 {
-            let green = step(0.46, 0.60, cloud(u, v, 6, 3, 74));
-            let c = mix(mix(joint[1], joint[0], grit), mix(moss[1], moss[0], crumb), green);
-            return (0.004 + 0.006 * grit + 0.003 * green * crumb, dim(c, 0.8 + 0.4 * crumb), 0.96);
+            let green = step(0.52, 0.54, cloud(u, v, 6, 2, 74));
+            let c = mix(joint[1], moss[0], green);
+            return (0.006 + 0.003 * green, c, 0.96);
         }
         let dome = (1.0 - (1.0 - round).powi(2)).sqrt();
         let tilt = (off.0 * (h(3) - 0.5) + off.1 * (h(4) - 0.5)) * 0.12;
-        let high = 0.012 + dome * (0.010 + 0.011 * h(5)) + tilt + (grit - 0.5) * 0.0035;
-        let c = dim(hues[(h(6) * 5.99) as usize], (0.80 + 0.28 * h(9)) * (0.78 + 0.40 * grit));
-        // consumati e chiari in cima, sporchi verso la terra
-        (high, dim(mix(joint[0], c, step(0.0, 0.45, dome)), 0.62 + 0.42 * dome), 0.62 + 0.25 * grit)
+        let high = 0.012 + dome * (0.010 + 0.011 * h(5)) + tilt;
+        let c = dim(hues[(h(6) * 5.99) as usize], 0.84 + 0.30 * h(9));
+        (high, dim(c, round_tone(dome)), 0.74)
     });
     // qualche filo d'erba negli spazi
-    for _ in 0..1500 {
+    for _ in 0..500 {
         let (x, y) = (d.span(0.0, WIDE), d.span(0.0, WIDE));
-        if b.ground(x, y) < 0.010 && cloud(x / WIDE, y / WIDE, 6, 3, 74) > 0.50 {
-            for _ in 0..6 {
+        if b.ground(x, y) < 0.010 && cloud(x / WIDE, y / WIDE, 6, 2, 74) > 0.53 {
+            for _ in 0..4 {
                 let c = dim(hex(d.pick(&[0x647a34, 0x7c8a3e, 0x4c642a])), d.span(0.75, 1.2));
-                let l = d.span(0.02, 0.055);
-                b.blade(x, y, d.span(0.0, 6.283), d.span(-1.0, 1.0), l, 0.005, [0.010, 0.036], [dim(c, 0.4), c], 0.85);
+                let l = d.span(0.04, 0.08);
+                b.blade(x, y, d.span(0.0, 6.283), d.span(-1.0, 1.0), l, 0.014, [0.010, 0.036], [dim(c, 0.4), c], 0.85);
             }
         }
     }

@@ -26,24 +26,29 @@ pub fn tree(k: Kind, s: u32, less: usize) -> Mesh {
     }
     w.done()
 }
-/// Le foglie di una specie: quanto lunghe, quanto larghe, quanti ciuffi per metro quadro, di che verdi.
+/// Le foglie di una specie: quanto lunghe, quanto larghe, il contorno, quanti rametti per metro quadro, di che verdi.
 struct Leaf {
     long: f32,
     wide: f32,
+    /// Vedi `Work::blade`.
+    cut: [(f32, f32); 2],
     many: f32,
-    /// Foglie per ciuffo.
+    /// Foglie per rametto, e quanto è lungo il rametto.
     tuft: usize,
+    twig: f32,
     tones: (u8, u8),
     /// Sotto questa soglia nella chioma c'è un buco.
     hole: f32,
 }
+const OVAL: [(f32, f32); 2] = [(0.28, 0.85), (0.66, 0.78)];
 fn leaf(k: Kind) -> Leaf {
-    let plain = Leaf { long: 0.17, wide: 0.30, many: 96.0, tuft: 12, tones: (mat::LEAF, mat::LEAF_B), hole: 0.13 };
+    // la quercia si allarga verso la punta
+    let plain = Leaf { long: 0.135, wide: 0.34, cut: [(0.34, 0.62), (0.74, 1.0)], many: 140.0, tuft: 14, twig: 0.42, tones: (mat::LEAF, mat::LEAF_B), hole: 0.13 };
     match k {
-        Kind::Olive => Leaf { long: 0.13, wide: 0.18, many: 180.0, tones: (mat::LEAF_B, mat::LEAF), hole: 0.17, ..plain },
-        Kind::Beech => Leaf { long: 0.15, wide: 0.36, many: 100.0, ..plain },
-        Kind::Rust => Leaf { long: 0.17, wide: 0.34, many: 88.0, tuft: 11, tones: (mat::LEAF_C, mat::LEAF_C), hole: 0.22 },
-        Kind::Elder => Leaf { long: 0.27, many: 33.0, tuft: 13, ..plain },
+        Kind::Olive => Leaf { long: 0.105, wide: 0.17, cut: OVAL, many: 520.0, tuft: 14, twig: 0.34, tones: (mat::LEAF_B, mat::LEAF), hole: 0.15 },
+        Kind::Beech => Leaf { long: 0.125, wide: 0.36, cut: OVAL, many: 145.0, tuft: 14, twig: 0.48, ..plain },
+        Kind::Rust => Leaf { long: 0.135, wide: 0.36, cut: OVAL, many: 135.0, tuft: 13, twig: 0.46, tones: (mat::LEAF_C, mat::LEAF_C), hole: 0.20 },
+        Kind::Elder => Leaf { long: 0.21, many: 54.0, tuft: 15, twig: 0.66, ..plain },
         _ => plain,
     }
 }
@@ -52,8 +57,9 @@ fn leaf(k: Kind) -> Leaf {
 fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
     let Canopy { fork, balls, bend, thick, arm } = kind.canopy(s).unwrap();
     let f = leaf(kind);
-    let keep = [f.tuft, f.tuft * 7 / 11, f.tuft * 4 / 11, 2, 1, 1][less];
-    let grow = [1.0, 1.25, 1.7, 2.45, 3.45, 4.7][less];
+    let keep = [f.tuft, f.tuft * 4 / 10, f.tuft * 2 / 10, 2, 1, 1][less];
+    // meno foglie, tanto più grandi: la massa resta la stessa
+    let grow = (f.tuft as f32 / keep as f32 * [1.0, 1.0, 1.0, 1.0, 1.0, 2.0][less]).sqrt() * [1.0, 1.05, 1.0, 1.02, 1.02, 1.02][less];
     let round = |n: usize| [n, n * 3 / 4, n / 2, n / 3, n / 4, 3][less].max(3);
     let mut d = Dice(s + 900, 0);
     // tronco: si allarga a terra, si torce salendo
@@ -93,8 +99,8 @@ fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
         let main: Vec<(Vec3, f32)> = (0..=7)
             .map(|k| {
                 let t = k as f32 / 7.0;
-                let p = from + span * 1.12 * t + sag * (t * PI).sin() + kink * (t * 7.0).sin() + d.way() * 0.045 * t;
-                (p, arm * (if i == 0 { 0.74 } else { 0.57 }) * (1.0 - 0.84 * t))
+                let p = from + span * 0.98 * t + sag * (t * PI).sin() + kink * (t * 7.0).sin() + d.way() * 0.045 * t;
+                (p, arm * (if i == 0 { 0.74 } else { 0.57 }) * (1.0 - 0.90 * t))
             })
             .collect();
         w.limb(&main, round(9), mat::WOOD, 0.20, 0.50);
@@ -102,14 +108,16 @@ fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
         let mut ends: Vec<Vec3> = main[4..].iter().map(|m| m.0).collect();
         for _ in 0..8 {
             let k = 2 + (d.f() * 5.0) as usize;
-            let way = (d.way() + span.normalize() * 0.35 + Vec3::Y * 0.15).normalize();
-            let to = *c + way * r * 0.80;
+            let way = (d.way() + span.normalize() * 0.35 + Vec3::Y * 0.50).normalize();
+            // sotto la chioma non ci sono foglie: un ramo che scende resterebbe nudo
+            let way = way.with_y(way.y.max(0.0));
+            let to = *c + way * r * 0.66;
             let a = main[k].0;
             let bow = d.way() * 0.14;
             let path: Vec<(Vec3, f32)> = (0..=4)
                 .map(|j| {
                     let t = j as f32 / 4.0;
-                    (a.lerp(to, t) + bow * (t * PI).sin(), main[k].1 * 0.55 * (1.0 - 0.80 * t) + 0.006)
+                    (a.lerp(to, t) + bow * (t * PI).sin(), main[k].1 * 0.50 * (1.0 - 0.90 * t) + 0.004)
                 })
                 .collect();
             ends.extend(path[1..].iter().map(|p| p.0));
@@ -117,7 +125,7 @@ fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
                 w.limb(&path, [5, 4, 3][less], mat::WOOD, 0.0, 0.54);
             }
         }
-        // ciuffi: fitti sul guscio, radi dentro, e buchi dove passa il cielo
+        // rametti: fitti sul guscio, radi dentro, e buchi dove passa il cielo
         let many = (r * r * f.many) as i32;
         for k in 0..many {
             let y = 1.0 - 2.0 * (k as f32 + 0.5) / many as f32;
@@ -125,36 +133,58 @@ fn broad(w: &mut Work, kind: Kind, s: u32, less: usize) {
             let flat = (1.0 - y * y).sqrt();
             let way = vec3(a.cos() * flat, y * 0.82, a.sin() * flat);
             let hole = lump(vec2(way.x * 2.3 + way.y * 1.7, way.z * 2.3) + i as f32 * 3.0, s + 5);
-            let deep = if k % 4 == 0 { 0.62 } else { 0.90 + 0.22 * (hole - 0.4) } + 0.07 * d.s();
+            // la chioma è fatta di mazzi che sporgono e di solchi in ombra, non di una palla
+            let bough = lump(vec2(way.x * 3.6 - way.y * 2.1, way.z * 3.6 + way.y * 2.9) + i as f32 * 5.0, s + 8) - 0.5;
+            let inner = k % 3 == 0;
+            let deep = if inner { 0.60 + 0.12 * d.s() } else { 0.90 + 0.62 * bough } + 0.10 * d.s();
             let at = *c + way * r * deep;
-            let inside = balls.iter().enumerate().any(|(j, b)| j != i && at.distance(b.0) < b.1 * 0.70);
-            if inside || hole < f.hole || y < -0.72 {
+            let inside = balls.iter().enumerate().any(|(j, b)| j != i && at.distance(b.0) < b.1 * 0.66);
+            // da lontano ciò che sta dentro non si vede
+            if inside || hole < f.hole || y < -0.74 || less > 2 && inner {
                 continue;
             }
-            let near = ends.iter().copied().min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at))).unwrap();
-            let stem = (at - near).normalize_or(way);
-            if less == 0 {
-                w.limb(&[(near, 0.016), (near.lerp(at, 0.5) + d.way() * 0.05, 0.010), (at, 0.005)], 3, mat::WOOD, 0.0, 0.56);
+            // il rametto va in fuori e un po' in su; ai fianchi ricade
+            let dir = (way * 0.75 + d.way() * 0.55 + Vec3::Y * (0.25 - 0.55 * flat * d.f())).normalize_or(way);
+            let long = f.twig * (0.75 + 0.5 * d.f());
+            let foot = at - dir * long * 0.65;
+            if less == 0 || less == 1 && !inner && k % 2 == 0 {
+                let tip = foot + dir * long * 0.92;
+                let bow = (foot + tip) * 0.5 + d.way() * 0.02;
+                w.limb(&[(foot - way * 0.10, 0.011), (bow, 0.008), (tip, 0.003)], 3, mat::WOOD, 0.0, 0.58);
             }
             // la luce segue la massa intera della chioma, con un po' della palla
             let whole = (at - fork - Vec3::Y * 1.6).normalize_or(Vec3::Y);
             let soft = (way * 0.6 + whole * 0.6 + Vec3::Y * 0.25).normalize();
-            let tone = (0.5 + 0.55 * d.s()).clamp(0.0, 1.0) * 0.55;
-            let shade = 0.56 - 0.10 * way.y - 0.16 * (deep - 0.75);
+            let tone = (0.5 + 0.9 * bough + 0.35 * d.s()).clamp(0.0, 1.0) * 0.60;
+            let shade = 0.55 - 0.10 * way.y - 0.42 * bough.clamp(-0.3, 0.3) + if inner { 0.10 } else { 0.0 };
+            let across = dir.any_orthonormal_vector();
+            let over = dir.cross(across);
             for j in 0..f.tuft {
+                let t = (j as f32 + 0.6) / f.tuft as f32;
+                // girano attorno al rametto; quelle del faggio stanno in piano, una di qua e una di là
+                let a = j as f32 * TURN;
+                let round = if kind == Kind::Beech { dir.cross(Vec3::Y).normalize_or(across) * (1.0 - 2.0 * (j % 2) as f32) } else { across * a.cos() + over * a.sin() };
                 let turn = d.way();
-                let dir = (stem * 0.55 + turn * 0.85 - Vec3::Y * 0.28).normalize();
-                let base = at - stem * 0.16 * d.f() + turn * f.long * 0.6;
-                let l = f.long * (1.0 + 0.47 * d.f());
+                let out = (dir * (0.35 + 0.55 * t) + round * 0.80 + turn * 0.30 - Vec3::Y * 0.22).normalize();
+                let base = foot + dir * long * (0.18 + 0.82 * t);
+                let l = f.long * (0.80 + 0.45 * d.f()) * (1.10 - 0.30 * t);
                 // qualche foglia è già secca
-                let dry = j == 0 && k % 5 == 0;
+                let dry = j == 0 && k % 9 == 0;
                 let m = [f.tones.0, if dry { mat::LEAF_C } else { f.tones.1 }, LEAFY];
-                let up = d.way();
+                // la pagina guarda il cielo, o in fuori
+                let up = (Vec3::Y * 0.7 + way * 0.6 + d.way() * 0.55).normalize_or(Vec3::Y);
+                let (tint, k1) = (if dry { 0.8 } else { (tone + 0.10 * d.s()).clamp(0.0, 0.7) }, shade + 0.05 * d.s());
                 if j >= keep || less == 5 && k % 2 == 0 {
                     continue;
                 }
+                // chi resta da lontano sta sparso su tutto il rametto
+                let base = if less > 2 { at + turn * 0.12 } else { base };
                 let l = l * grow;
-                w.leaf(base, dir, up, l, l * f.wide, soft, m, if dry { 0.8 } else { tone }, shade + 0.04 * d.s());
+                if less == 0 && !inner {
+                    w.blade(base, out, up, l, l * f.wide, f.cut, soft, m, tint, k1);
+                } else {
+                    w.leaf(base, out, up, l, l * f.wide * 1.15, soft, m, tint, k1);
+                }
             }
         }
     }
@@ -279,7 +309,7 @@ fn spindle(w: &mut Work, kind: Kind, tall: f32, s: u32, less: usize) {
         }
     }
     // foglie o squame, su tutto il fuso e un po' dentro
-    let (many, long, fat) = if slim { (9200.0, 0.24, 0.15) } else { (10500.0, 0.18, 0.46) };
+    let (many, long, fat) = if slim { (9200.0, 0.24, 0.15) } else { (13500.0, 0.15, 0.50) };
     let share = [1.0, 0.55, 0.28, 0.13, 0.055, 0.028][less];
     let grow = 1.0 / f32::sqrt(share) * [1.0, 1.0, 0.98, 0.96, 0.95, 0.95][less];
     let n = (many * share) as i32;
@@ -291,14 +321,20 @@ fn spindle(w: &mut Work, kind: Kind, tall: f32, s: u32, less: usize) {
         let o = vec3(a.cos(), 0.0, a.sin());
         // fiamme: colonne che sporgono e solchi in ombra
         let flame = (a * 6.0 + y * 1.4).sin() * 0.5 + lump(vec2(a.cos() * 2.4 + y * 1.1, a.sin() * 2.4 - y * 0.4), s + 3) - 0.5;
-        let out = 0.93 + if slim { 0.13 } else { 0.34 } * flame + 0.05 * d.s() - if k % 5 == 0 { 0.16 } else { 0.0 };
+        let out = 0.93 + if slim { 0.24 } else { 0.42 } * flame + 0.05 * d.s() - if k % 5 == 0 { 0.16 } else { 0.0 };
         let p = mid(y) + o * (wide(y) * out).max(0.03);
         let dir = if slim { (Vec3::Y + o * (0.25 + 0.25 * d.f()) + d.way() * 0.30).normalize() } else { (o * 0.7 + d.way() * 0.9 - Vec3::Y * 0.1).normalize() };
         let l = long * grow * (0.75 + 0.5 * d.f());
         let up = if slim { o } else { d.way() };
         let soft = (o + Vec3::Y * 0.30 + d.way() * 0.15).normalize();
-        let shade = 0.47 + 0.15 * flame + 0.04 * d.s();
+        let shade = 0.47 - if slim { 0.26 } else { 0.22 } * flame + 0.04 * d.s();
         let m = if slim { [mat::LEAF_B, mat::LEAF, LEAFY] } else { [mat::LEAF, mat::LEAF_B, LEAFY] };
+        if !slim && less == 0 {
+            // la foglia del pioppo è un triangolo, larga al gambo
+            let up = (o * 0.8 + Vec3::Y * 0.4 + up * 0.5).normalize_or(o);
+            w.blade(p - dir * l * 0.35, dir, up, l, l * fat, [(0.20, 0.95), (0.58, 0.62)], soft, m, (0.22 + 0.25 * flame + 0.15 * d.s()).clamp(0.0, 0.7), shade);
+            continue;
+        }
         w.leaf(p - dir * l * 0.35, dir, up, l, l * fat, soft, m, (0.22 + 0.25 * flame + 0.15 * d.s()).clamp(0.0, 0.7), shade);
     }
 }
@@ -343,12 +379,18 @@ fn bush(w: &mut Work, r: Vec3, s: u32, less: usize) {
         let flat = (1.0 - y * y).sqrt();
         let o = vec3(a.cos() * flat, y, a.sin() * flat);
         let hill = lump(vec2(o.x * 2.6 + o.y * 1.9, o.z * 2.6 - o.y), s + 150);
-        let p = c + (skin(o) - c) * (0.84 + 0.26 * hill + 0.05 * d.s() - if k % 4 == 0 { 0.18 } else { 0.0 });
+        let p = c + (skin(o) - c) * (0.78 + 0.38 * hill + 0.05 * d.s() - if k % 4 == 0 { 0.18 } else { 0.0 });
         let dir = (o * 0.6 + d.way() * 0.9 + Vec3::Y * 0.15).normalize();
         let l = 0.115 * grow * (0.75 + 0.55 * d.f());
         let dry = k % 41 == 0;
         let m = [tones.0, if dry { mat::LEAF_C } else { tones.1 }, LEAFY];
         let soft = (o + Vec3::Y * 0.35).normalize();
-        w.leaf(p.with_y(p.y.max(0.02)), dir, d.way(), l, l * 0.34, soft, m, if dry { 0.8 } else { 0.5 * d.f() }, 0.36 + 0.24 * hill + 0.08 * o.y);
+        let (p, up) = (p.with_y(p.y.max(0.02)), (o * 0.6 + Vec3::Y * 0.5 + d.way() * 0.6).normalize_or(o));
+        let (tint, shade) = (if dry { 0.8 } else { 0.5 * d.f() }, 0.66 - 0.26 * hill - 0.08 * o.y);
+        if less == 0 {
+            w.blade(p, dir, up, l, l * 0.38, OVAL, soft, m, tint, shade);
+        } else {
+            w.leaf(p, dir, up, l, l * 0.38, soft, m, tint, shade);
+        }
     }
 }

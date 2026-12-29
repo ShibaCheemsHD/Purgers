@@ -83,6 +83,18 @@ pub enum Cue {
     LoopScrape,
     /// Il vento addosso a chi vola.
     LoopWind,
+    // il mondo
+    Thunder,
+    /// Un branco di uccelli che si alza.
+    Flock,
+    /// Il verso di pecore e capre, lo sbuffo del cervo, la mano sul pelo; il verso corto di chi prende una pacca.
+    Bleat,
+    Squeak,
+    Snort,
+    Fur,
+    LoopRain,
+    /// Il vento del temporale nei rami.
+    LoopGale,
 }
 
 /// Volume nel gioco. Nella banca tutti arrivano alla stessa forza.
@@ -92,8 +104,8 @@ pub fn gain(c: Cue) -> f32 {
         El(_, true) => 1.05,
         Blast(_) => 0.85,
         El(_, false) => 0.50,
-        LoopFire | LoopHiss | LoopArc | LoopHum | LoopScrape | LoopWind => 0.50,
-        Boom => 1.20,
+        LoopFire | LoopHiss | LoopArc | LoopHum | LoopScrape | LoopWind | LoopRain | LoopGale => 0.50,
+        Boom | Thunder => 1.20,
         Punch | Purify => 1.10,
         React => 1.00,
         Gore | Slam | Collapse | HaloFull => 0.95,
@@ -108,7 +120,8 @@ pub fn gain(c: Cue) -> f32 {
         Boiler(0) => 0.62,
         Concrete | Wood => 0.72,
         Heave | Vent | Wing | Unfurl | Pop | Groan | Winch | Crumble | Tile => 0.60,
-        Bone | Dirt => 0.62,
+        Bone | Dirt | Flock | Bleat | Squeak => 0.62,
+        Snort | Fur => 0.42,
         Glass | Thud | Caw => 0.50,
         Flesh | Leaf | Swish | HaloOpen | HaloEmpty => 0.45,
         Grunt | Trill => 0.42,
@@ -122,6 +135,7 @@ pub fn gain(c: Cue) -> f32 {
 pub fn weight(c: Cue) -> f32 {
     match c {
         Cue::Boom | Cue::Collapse | Cue::Purify => 0.75,
+        Cue::Thunder => 0.40,
         Cue::El(_, true) | Cue::React | Cue::HaloFull => 0.65,
         Cue::Gore | Cue::Parry | Cue::Slam => 0.52,
         Cue::Punch => 0.45,
@@ -232,5 +246,13 @@ pub const ALL: &[Cue] = {
         LoopHum,
         LoopScrape,
         LoopWind,
+        Thunder,
+        Flock,
+        Bleat,
+        Squeak,
+        Snort,
+        Fur,
+        LoopRain,
+        LoopGale,
     ]
 };

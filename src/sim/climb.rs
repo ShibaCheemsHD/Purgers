@@ -187,6 +187,10 @@ impl Grip {
         let ground = walls.ground(*at);
         if at.y + (self.n.y * r * 1.3).min(0.25) < ground {
             // le fondamenta non sono una parete, e a testa in giù ci vuole spazio sotto: mai sotto terra
+            if self.n.y < CEILING && at.y > ground {
+                // cade da dov'è: posarlo a terra ancora rovesciato gli metterebbe la schiena nel terreno
+                return Hold::Lost;
+            }
             at.y = ground;
             return Hold::Ground;
         }

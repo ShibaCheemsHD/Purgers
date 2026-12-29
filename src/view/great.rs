@@ -95,7 +95,7 @@ pub fn rockets(view: Res<View>, look: Res<Look>, mut c: ResMut<Cloud>) {
         let tail = p - d * 0.25;
         // appena uscito la scia non è più lunga della strada fatta
         let run = r.vel.length() * r.t;
-        strip(&mut c, eye, Kind::Beam, tail, tail - d * run.min(3.4), 0.30, vec4(4.2, 1.9, 0.5, 0.9), 0.1);
+        strip(&mut c, eye, Kind::Pyre, tail, tail - d * run.min(3.8), 0.30, vec4(3.0, 1.0, 0.18, 1.0), 0.0);
         strip(&mut c, eye, Kind::Beam, tail, tail - d * run.min(1.3), 0.14, vec4(6.0, 4.6, 2.4, 1.0), 0.0);
         let side = (eye - tail).cross(Vec3::Y).normalize_or(Vec3::X) * 0.45;
         let up = Vec3::Y * 0.45;
@@ -148,8 +148,8 @@ pub fn chariot(view: Res<View>, look: Res<Look>, mut c: ResMut<Cloud>) {
         {
             let f = flick(n as f32);
             let (p, q) = (on(from), on(from + vec3(0.0, 0.5 * f, long * f)));
-            strip(&mut c, eye, Kind::Beam, p, q, wide * f, vec4(3.4, 1.15, 0.22, 0.9), 0.15);
-            strip(&mut c, eye, Kind::Beam, p, p.lerp(q, 0.55), wide * 0.45 * f, vec4(5.0, 3.0, 1.0, 1.0), 0.05);
+            strip(&mut c, eye, Kind::Pyre, p, q, wide * 0.95 * f, vec4(2.5, 0.72, 0.10, 1.0), 0.0);
+            strip(&mut c, eye, Kind::Pyre, p, p.lerp(q, 0.62), wide * 0.50 * f, vec4(3.6, 1.7, 0.40, 1.0), 0.0);
         }
         let mid = on(vec3(0.0, 1.2, 0.0));
         let side = (eye - mid).cross(Vec3::Y).normalize_or(Vec3::X) * 3.4;

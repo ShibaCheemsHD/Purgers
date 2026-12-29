@@ -184,7 +184,9 @@ impl Flow {
     }
     /// Che cielo ci si trova.
     pub fn sky(&self) -> String {
-        super::day::Day::roll(self.zone.seed).name()
+        let c = crate::sim::clime::Clime::over(self.zone.seed);
+        let first = super::day::Day::roll(self.zone.seed).name();
+        c.later().map_or(first.clone(), |then| format!("{first}, {then}"))
     }
 }
 

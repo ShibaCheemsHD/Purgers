@@ -349,95 +349,184 @@ pub fn bale(less: usize) -> Mesh {
     both(w, s)
 }
 
-/// Un tratto di muretto a secco: due facce di sassi a corsi storti, i piccoli a zeppa fra i grandi, e in cima lastre messe
-/// di taglio. In basso continua sotto terra.
+/// Un tratto di muretto a secco: corsi di pietre spaccate, piatte e spigolose, che combaciano quasi, più grosse in basso; fughe
+/// buie; in cima lastre larghe posate di piatto. Agli estremi l'altezza è sempre la stessa, così i tratti si continuano.
 pub fn drywall(seed: u32, less: usize) -> Mesh {
     let mut w = Work::at(less);
     let mut d = Dice(7300 + seed, 0);
-    let grow = [1.0, 1.0, 1.35, 2.0, 3.0, 5.0][less];
-    let top = |x: f32| 0.66 + 0.14 * (crate::sim::soil::lump(vec2(x * 1.1, seed as f32 * 7.0), 91) - 0.5) - 0.22 * ((crate::sim::soil::lump(vec2(x * 0.7, seed as f32), 92) - 0.70) * 9.0).clamp(0.0, 1.0);
-    // il cuore, scuro, che si vede appena nelle fessure
-    let mut x = -1.42;
-    while x < 1.42 {
-        let l = 0.355;
-        w.slab(Transform::from_xyz(x + l, (top(x + l) - 0.12) * 0.5 - 0.25, 0.0), vec3(l, (top(x + l) - 0.12) * 0.5 + 0.25, 0.20), [mat::ROCK, 0, 0], [0.0; 2]);
-        x += l * 2.0;
+    let grow = [1.0, 1.0, 1.0, 1.5, 2.4, 4.0][less];
+    // un tratto su tre ha ceduto
+    let slump = if seed % 3 == 2 { 0.34 } else { 0.0 };
+    let gap = 0.45 * d.s();
+    let top = |x: f32| {
+        let mid = 1.0 - (x / 1.5).powi(4).min(1.0);
+        0.66 + mid * (0.10 * (lump(vec2(x * 1.3, seed as f32 * 7.0), 91) - 0.5) - slump * (-((x - gap) / 0.42).powi(2)).exp())
+    };
+    let half = |y: f32| 0.315 - 0.085 * y;
+    // i letti fra un corso e l'altro: ondeggiano, e chi sta sopra poggia su chi sta sotto
+    let mut beds = vec![-0.55f32];
+    while *beds.last().unwrap() < 0.80 {
+        let y = *beds.last().unwrap();
+        beds.push(y + (0.175 - 0.075 * ((y + 0.2) / 0.9).clamp(0.0, 1.0)) * (0.80 + 0.45 * d.f()) * grow);
+    }
+    // il cuore del muro: nelle fughe si vede solo buio
+    for k in 0..8 {
+        let (a, b) = (-1.5 + 0.375 * k as f32, -1.5 + 0.375 * (k + 1) as f32);
+        for s in [-1.0f32, 1.0] {
+            let at = |x: f32, y: f32| vec3(x, y, s * (half(y) - 0.075));
+            let (ta, tb) = (top(a) - 0.05, top(b) - 0.05);
+            w.quad([at(a, -0.5), at(b, -0.5), at(b, tb), at(a, ta)], Vec3::Z * s, [mat::ROCK, mat::STONE_B, 0], [0.0; 2], [0.95; 4], 0.3);
+        }
+        let (ta, tb) = (top(a) - 0.05, top(b) - 0.05);
+        w.quad([vec3(a, ta, 0.24), vec3(b, tb, 0.24), vec3(b, tb, -0.24), vec3(a, ta, -0.24)], Vec3::Y, [mat::ROCK, mat::STONE_B, 0], [0.4, 0.0], [0.70; 4], 0.3);
     }
     for side in [-1.0f32, 1.0] {
-        let mut y = -0.50;
-        while y < 0.80 {
-            let high = (0.12 + 0.11 * d.f()) * grow;
-            let mut x = -1.50 - 0.15 * d.f();
+        for j in 0..beds.len() - 1 {
+            let bed = |x: f32, j: usize| beds[j] + 0.045 * (lump(vec2(x * 1.7 + j as f32 * 3.1, side * 2.0 + seed as f32), 93) - 0.5) + 0.020 * (x * 5.0 + j as f32 * 2.0).sin();
+            let mut x = -1.52 - 0.12 * d.f();
+            let mut lean = 0.02 * d.s();
             while x < 1.46 {
-                let long = (0.16 + 0.30 * d.f() * d.f()) * grow;
-                let (a, b) = (x, (x + long).min(1.52));
-                x = b;
+                let tall = beds[j + 1] - beds[j];
+                let long = tall * (1.1 + 2.3 * d.f() * d.f().sqrt());
+                let mut end = x + long;
+                if end > 1.40 {
+                    end = 1.53;
+                }
+                let next = 0.028 * d.s();
+                let (a, b, la, lb) = (x, end, lean, next);
+                (x, lean) = (end, next);
                 let c = (a + b) * 0.5;
-                // le teste del tratto toccano il tratto accanto, e il corso non è mai dritto
-                let y = y + 0.035 * (c * 3.1 + y * 5.0 + side).sin();
-                if y + high * 0.6 > top(c) || b - a < 0.05 {
+                if bed(c, j) + tall * 0.55 > top(c) {
                     continue;
                 }
-                let deep = 0.12 + 0.03 * d.f();
-                let thick = 0.30 - 0.06 * y;
-                let t = Transform::from_xyz(c, y + high * 0.5, side * (thick - deep + 0.035 * d.s()))
-                    .with_rotation(Quat::from_rotation_z(0.09 * d.s()) * Quat::from_rotation_y(0.16 * d.s()) * Quat::from_rotation_x(0.10 * d.s()));
-                let h = vec3((b - a) * 0.5 + 0.004, high * 0.5 * (0.90 + 0.14 * d.f()), deep);
-                stone(&mut w, t, h, &mut d);
+                // ogni tanto al posto di una pietra ce ne sono due sottili, una sull'altra
+                let split = less < 3 && tall > 0.10 && d.f() < 0.16;
+                let cuts: &[(f32, f32)] = if split { &[(0.0, 0.46), (0.46, 1.0)] } else { &[(0.0, 1.0)] };
+                for (lo, hi) in cuts {
+                    let joint = 0.006 + 0.006 * d.f();
+                    let at = |x: f32, v: f32| vec2(x + if x < c { la } else { lb } * (v - 0.5), bed(x, j).lerp(bed(x, j + 1), v));
+                    // gli angoli sono scheggiati, ognuno per conto suo
+                    let nick: [f32; 4] = std::array::from_fn(|_| if d.f() < 0.55 { 0.10 + 0.24 * d.f() } else { 0.03 });
+                    let (l, h) = (b - a, hi - lo);
+                    let n = |k: usize| (nick[k] * tall / l).min(0.4);
+                    let ring = [
+                        at(a + l * n(0), *lo),
+                        at(b - l * n(1), *lo),
+                        at(b, lo + h * nick[1]),
+                        at(b, hi - h * nick[2]),
+                        at(b - l * n(2), *hi),
+                        at(a + l * n(3), *hi),
+                        at(a, hi - h * nick[3]),
+                        at(a, lo + h * nick[0]),
+                    ];
+                    let mid = ring.iter().sum::<Vec2>() / 8.0;
+                    let ring = ring.map(|q| q - (q - mid).normalize_or_zero() * joint);
+                    let out = half(mid.y) + 0.030 * d.s();
+                    let tilt = vec2(0.10 * d.s(), 0.14 * d.s());
+                    let to = |q: Vec2, z: f32| vec3(q.x, q.y, side * (out + z + tilt.dot(q - mid)));
+                    split_stone(&mut w, &to, Vec3::Z * side, &ring, mid, (0.10, 0.95), &mut d);
+                    // chi sporge sopra il cuore si vede anche da dietro
+                    if ring.iter().any(|q| q.y > top(q.x) - 0.07) {
+                        for i in 1..7 {
+                            let p = [0, i, i + 1].map(|k| to(ring[k], -0.10));
+                            let at = p.map(|p| w.put(p, Vec3::Z * -side, [mat::ROCK, mat::STONE_B, 0], [0.3, 0.0], 0.62, 0.1));
+                            w.b.idx.extend(if side > 0.0 { [at[0], at[2], at[1]] } else { at });
+                        }
+                    }
+                }
             }
-            y += high;
         }
     }
-    // la cresta: lastre in piedi, inclinate tutte un po' dalla stessa parte, qualcuna caduta
-    let mut x = -1.46;
-    while x < 1.44 {
-        let thick = (0.05 + 0.06 * d.f()) * grow;
-        let c = x + thick;
-        x += thick * 2.0;
-        if d.f() < 0.12 {
+    // le teste del tratto: una pietra per corso, larga quanto il muro. Si vedono ai varchi e dove il vicino è crollato
+    for side in [-1.0f32, 1.0] {
+        for j in 0..beds.len() - 1 {
+            let (lo, hi) = (beds[j] + 0.008, beds[j + 1] - 0.008);
+            if (lo + hi) * 0.5 > top(1.5 * side) - 0.02 {
+                break;
+            }
+            let (a, b) = (half(lo) - 0.03, half(hi) - 0.03);
+            let cut = 0.35 * d.s();
+            // a corsi alterni una pietra sola o due
+            let parts: &[(f32, f32)] = if j % 2 == 0 { &[(-1.0, 1.0)] } else { &[(-1.0, cut), (cut, 1.0)] };
+            for (l, r) in parts {
+                let nick = 0.02 + 0.03 * d.f();
+                let ring = [vec2(l * a + nick, lo), vec2(r * a - nick, lo), vec2(r * a - 0.006, lo + nick), vec2(r * b - 0.006, hi - nick), vec2(r * b - nick, hi), vec2(l * b + nick, hi), vec2(l * b + 0.006, hi - nick), vec2(l * a + 0.006, lo + nick)];
+                let mid = ring.iter().sum::<Vec2>() / 8.0;
+                let out = 1.49 + 0.02 * d.f();
+                let to = |q: Vec2, z: f32| vec3(side * (out + z), q.y, q.x);
+                split_stone(&mut w, &to, Vec3::X * side, &ring, mid, (0.10, 0.95), &mut d);
+            }
+        }
+    }
+    // le lastre di copertura: larghe quanto il muro, posate di piatto, qualcuna manca o è scivolata
+    let mut x = -1.50;
+    while x < 1.42 {
+        let long = (0.20 + 0.34 * d.f() * d.f().sqrt()) * grow.min(1.6);
+        let c = x + long * 0.5;
+        x += long + 0.012;
+        let fell = d.f() < 0.10 || slump > 0.0 && (c - gap).abs() < 0.40;
+        if fell {
             continue;
         }
-        let high = 0.09 + 0.05 * d.f();
-        let t = Transform::from_xyz(c, top(c) + high * 0.45, 0.03 * d.s()).with_rotation(Quat::from_rotation_z(-0.22 + 0.14 * d.s()) * Quat::from_rotation_y(0.12 * d.s()));
-        stone(&mut w, t, vec3(thick, high, 0.23 + 0.05 * d.f()), &mut d);
+        let thick = 0.036 + 0.040 * d.f();
+        let rise = (top(c + 0.1) - top(c - 0.1)) / 0.2;
+        let t = Transform::from_xyz(c, top(c) + 0.005, 0.020 * d.s())
+            .with_rotation(Quat::from_rotation_z(rise.atan() + 0.08 * d.s()) * Quat::from_rotation_x(0.07 * d.s()) * Quat::from_rotation_y(0.16 * d.s()));
+        slab(&mut w, t, vec2(long * 0.5, 0.25 + 0.060 * d.f()), thick, &mut d);
+        // ogni tanto un sasso sopra, a tenerla
+        if less < 3 && d.f() < 0.22 {
+            let t = t * Transform::from_xyz(0.06 * d.s(), thick * 2.0 + 0.012, 0.12 * d.s()).with_rotation(Quat::from_rotation_y(d.f() * TAU));
+            slab(&mut w, t, vec2(0.085, 0.065) * (0.8 + 0.5 * d.f()), 0.030, &mut d);
+        }
     }
     w.done()
 }
-/// Un sasso non squadrato: un blocco dagli angoli mangiati, ognuno a modo suo.
-fn stone(w: &mut Work, t: Transform, h: Vec3, d: &mut Dice) {
-    let m = [[mat::ROCK, mat::STONE_B, 0], [mat::ROCK, mat::ASHLAR, 0]][(d.f() < 0.3) as usize];
-    let k = [0.55 * d.f(), 0.0];
-    if w.less > 1 {
-        w.slab(t, h, m, k);
-        return;
-    }
-    // otto lati visti di faccia, più larghi in mezzo che davanti e dietro
-    let n = 8;
-    let ring: Vec<Vec2> = (0..n)
-        .map(|i| {
-            let a = (i as f32 + 0.5 + 0.25 * d.s()) / n as f32 * TAU;
-            let q = Vec2::from_angle(a);
-            // fra il cerchio e il quadrato
-            q / (q.x.abs().powi(5) + q.y.abs().powi(5)).powf(0.2) * (1.0 - 0.10 * d.f()) * h.xy()
-        })
-        .collect();
-    let (front, bulge) = (h.z * (0.90 + 0.10 * d.f()), 0.80 + 0.08 * d.f());
-    let thick = h.min_element() * 2.0;
-    for s in [-1.0f32, 1.0] {
-        let nor = t.rotation * Vec3::Z * s;
-        let mid = w.put(t * vec3(0.0, 0.0, s * h.z), nor, m, k, 0.52, thick);
-        for i in 0..n {
-            let (a, b) = (ring[i], ring[(i + 1) % n]);
-            let face = [a, b].map(|q| w.put(t * (q * bulge).extend(s * front), t.rotation * vec3(q.x / h.x * 0.35, q.y / h.y * 0.35, s).normalize(), m, k, 0.50, thick));
-            w.b.idx.extend(if s > 0.0 { [mid, face[0], face[1]] } else { [mid, face[1], face[0]] });
-            let out = t.rotation * vec3((a.x + b.x) * h.y, (a.y + b.y) * h.x, s * h.x.min(h.y) * 0.9).normalize_or(Vec3::Z);
-            w.quad([t * (a * bulge).extend(s * front), t * (b * bulge).extend(s * front), t * b.extend(s * h.z * 0.62), t * a.extend(s * h.z * 0.62)], out, m, k, [0.48, 0.48, 0.38, 0.38], thick);
+/// Una pietra spaccata vista di faccia: `ring` è il contorno, `to` porta (punto, sporgenza) sul muro, `n` guarda in fuori.
+/// `(deep, dark)` = quanto è profonda, e quanto è buio là in fondo.
+fn split_stone(w: &mut Work, to: &dyn Fn(Vec2, f32) -> Vec3, n: Vec3, ring: &[Vec2], mid: Vec2, (deep, dark): (f32, f32), d: &mut Dice) {
+    let m = [mat::ROCK, mat::STONE_B, 0];
+    let k = [0.85 * d.f(), 0.0];
+    // una più chiara, una più scura
+    let tone = 0.45 + 0.13 * d.f();
+    let len = ring.len();
+    let size = ring.iter().map(|q| q.distance(mid)).sum::<f32>() / len as f32;
+    let bevel = (size * 0.16).min(0.016);
+    let inner: Vec<Vec2> = ring.iter().map(|q| *q - (*q - mid).normalize_or_zero() * bevel).collect();
+    // la faccia è rotta in due o tre piani attorno a un punto che non è mai il centro
+    let peak = mid + vec2(d.s(), d.s()) * size * 0.35;
+    let high = size * (0.03 + 0.13 * d.f());
+    let level: Vec<f32> = (0..len).map(|_| -0.05 * size * d.f()).collect();
+    let flip = |p: [Vec3; 3]| {
+        let q = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(n);
+        if q.dot(n) < 0.0 { (-q, true) } else { (q, false) }
+    };
+    for i in 0..len {
+        let j = (i + 1) % len;
+        let p = [to(peak, high), to(inner[i], level[i]), to(inner[j], level[j])];
+        let (q, back) = flip(p);
+        let at = p.map(|p| w.put(p, (q + n * 0.25).normalize(), m, k, tone, size));
+        w.b.idx.extend(if back { [at[0], at[2], at[1]] } else { at });
+        if w.less > 2 {
+            continue;
+        }
+        let e = to((ring[i] + ring[j]) * 0.5, 0.0) - to(mid, 0.0);
+        let out = (e - n * e.dot(n)).normalize_or(n);
+        w.quad([to(inner[i], level[i]), to(inner[j], level[j]), to(ring[j], -bevel * 1.1), to(ring[i], -bevel * 1.1)], (out + n).normalize(), m, k, [tone - 0.06, tone - 0.06, 0.60, 0.60], size);
+        if w.less < 2 {
+            w.quad([to(ring[i], -bevel * 1.1), to(ring[j], -bevel * 1.1), to(ring[j], -deep), to(ring[i], -deep)], out, m, k, [0.55, 0.55, dark, dark], size);
         }
     }
-    for i in 0..n {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
-        let out = t.rotation * vec3((a.x + b.x) * h.y, (a.y + b.y) * h.x, 0.0).normalize_or(Vec3::Y);
-        let z = h.z * 0.62;
-        w.quad([t * a.extend(-z), t * b.extend(-z), t * b.extend(z), t * a.extend(z)], out, m, k, [0.38; 4], thick);
-    }
+}
+/// Una lastra posata di piatto, col contorno spezzato: `half` = mezze misure in pianta, `t` ne tiene la faccia di sotto.
+fn slab(w: &mut Work, t: Transform, half: Vec2, thick: f32, d: &mut Dice) {
+    let n = if w.less > 2 { 5 } else { 9 };
+    let ring: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let q = Vec2::from_angle((i as f32 + 0.5 + 0.35 * d.s()) / n as f32 * TAU);
+            q / (q.x.abs().powi(6) + q.y.abs().powi(6)).powf(1.0 / 6.0) * (0.90 + 0.10 * d.f()) * half
+        })
+        .collect();
+    let high = thick * 2.0;
+    let to = |q: Vec2, z: f32| t * vec3(q.x, high + z * 0.5, q.y);
+    split_stone(w, &to, t.rotation * Vec3::Y, &ring, Vec2::ZERO, (high * 2.0, 0.62), d);
 }

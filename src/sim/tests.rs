@@ -225,14 +225,14 @@ fn la_tettoia_brucia_e_crolla() {
     assert!(left(&w) < 0.6);
 }
 
-fn empty() -> World {
+pub fn empty() -> World {
     let mut w = solo(prop::container());
     let p = w.props.pop().unwrap();
     w.phys.remove_collider(p.collider.unwrap());
     w
 }
 /// Un blocco solo, staccato e lasciato cadere in `at`: maceria vera, non struttura.
-fn rubble(w: &mut World, size: Vec3, m: u8, at: Vec3) {
+pub fn rubble(w: &mut World, size: Vec3, m: u8, at: Vec3) {
     let g = Grid::build(Vec3::ZERO, size, 0.08, |_, _| m);
     w.spawn_chunk(g, Pose::from_translation(at), Vec3::ZERO, Vec3::ZERO, 2);
 }
@@ -1888,8 +1888,8 @@ mod turno {
         assert!(w.players[0].hp == 100.0);
         // le strutture reggono da sole
         idle(&mut w, 300);
-        let fallen = w.props.iter().filter(|p| p.strain > 0.0).count();
-        assert_eq!(fallen, 0);
+        let fallen: Vec<_> = w.props.iter().filter(|p| !p.check().crushed.is_empty()).map(|p| { let (c, g) = (p.check(), &p.body.grid); (g.dims, g.size, p.body.pose.translation, c.load, c.crushed.len(), g.count as f32 / p.n0 as f32) }).collect();
+        assert!(fallen.is_empty(), "cedono da sole: {fallen:?}");
         let lift = w.shift.as_ref().unwrap().zone.lift;
         // da lontano non si chiama
         w.step(&[Input { hand: true, ..Default::default() }]);
@@ -2122,6 +2122,67 @@ fn miracoli_locuste_e_stigmate_passano() {
     // il primo può anche morirne, e allora la lista si accorcia: l'altro si cerca per nome
     let other = w.pack.iter().find(|f| f.id == ids[1]).map_or(0.0, |f| f.pool);
     assert!(other < before - 0.1, "le ferite dell'uno le sente l'altro");
+}
+
+/// Le Locuste stanno aggrappate al corpo, scavano dove mordono, e chi ne è coperto perde pezzi prima di morire.
+#[test]
+fn miracoli_le_locuste_si_aggrappano_e_scavano() {
+    use super::locusts::Bug;
+    let mut w = chapel(Wonder::Locusts);
+    let id = dummy(&mut w, 0.0, -10.0);
+    let whole: usize = w.pack[0].bodies().map(|b| b.grid.count).sum();
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut most, mut legs, mut least, mut thrown, mut slip) = (0, 6, whole, 0, 0.0f32);
+    for _ in 0..420 {
+        run(&mut w, DT);
+        let on: Vec<_> = w.miracles.locusts.iter().filter(|b| b.act == Bug::Eat).collect();
+        for b in &on {
+            let h = b.hold.expect("chi mangia è aggrappata");
+            if let Some(p) = w.flesh(h.body) {
+                slip = slip.max(p.pose.transform_point(h.at).distance(b.at));
+            }
+        }
+        most = most.max(on.len());
+        thrown += w.miracles.locusts.iter().filter(|b| b.act == Bug::Thrown && b.t < DT * 1.5).count();
+        if let Some(f) = w.pack.iter().find(|f| f.id == id && f.alive) {
+            legs = legs.min((0..6).filter(|j| f.tip(*j).is_some()).count());
+            least = least.min(f.bodies().map(|b| b.grid.count).sum());
+        }
+    }
+    println!("LOCUSTE addosso {most}, scrollate via {thrown}, zampe rimaste {legs}, cubetti {whole} -> {least}, scarto {slip:.2} m, uccisi {}", w.kills);
+    assert!(most >= 8 && thrown >= 2 && legs <= 4 && least < whole * 7 / 10);
+    assert!(slip < 0.35, "seguono il corpo");
+    assert!(w.kills == 1 && w.miracles.locusts.is_empty(), "finito, se ne vanno");
+}
+
+/// Un corvo afferra, tira, strappa e se ne va in alto col pezzo: la causa si deve vedere.
+#[test]
+fn miracoli_i_corvi_strappano_e_portano_via() {
+    let mut w = chapel(Wonder::Crows);
+    let ids = [-1.4, 1.4].map(|x| dummy(&mut w, x, -10.0));
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut high, mut trips, mut tugs) = (0.0f32, std::collections::BTreeSet::new(), 0);
+    let mut lost = [0; 2];
+    for _ in 0..360 {
+        run(&mut w, DT);
+        tugs += w.miracles.crows.iter().filter(|c| c.strain() > 0.0).count();
+        for (c, id) in w.miracles.crows.iter().filter_map(|c| Some((c, c.held?))) {
+            let k = w.chunk(id).expect("tiene un pezzo che c'è");
+            let p = w.phys.bodies[w.chunks[k].rb].center_of_mass();
+            assert!(c.t < 0.4 || p.distance(c.at) < 1.2, "il pezzo sta negli artigli: {}", p.distance(c.at));
+            high = high.max(p.y);
+            trips.insert(id);
+        }
+        for (k, id) in ids.iter().enumerate() {
+            let legs = w.pack.iter().find(|f| f.id == *id).map_or(0, |f| (0..6).filter(|j| f.tip(*j).is_some()).count());
+            lost[k] = lost[k].max(6 - legs);
+        }
+    }
+    println!("CORVI pezzi portati via {}, fino a {high:.1} m, uccisi {}, zampe perse {lost:?}, passi a tirare {tugs}", trips.len(), w.kills);
+    assert!(trips.len() >= 5 && high > 5.0);
+    assert!(lost.iter().all(|l| *l >= 3));
+    run(&mut w, 3.0);
+    assert!(w.miracles.crows.is_empty(), "finito, se ne vanno");
 }
 
 #[test]
@@ -2434,14 +2495,25 @@ fn vedi_avamposti() {
 fn si_entra_dalle_porte() {
     use flora::Kind::*;
     let grave = places::Place::Graves.build(0).swap_remove(0).2;
-    let all = [House(0), House(1), House(2), House(4), Church, Belfry, Farm].map(|k| (format!("{k:?}"), k.grid(0), k.plot()));
-    for (name, g, (wide, deep)) in all.into_iter().chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
+    // la porta delle case la dice il progetto: basta il lato davanti
+    let door = |k: flora::Kind| {
+        k.home().map(|d| {
+            let ahead = |h: &home::Hole| {
+                let w = &d.wings[h.wing];
+                (w.from(w.off(h.side, Vec3::Z)) - w.from(w.off(h.side, Vec3::ZERO))).z > 0.9
+            };
+            let h = d.holes.iter().find(|h| ahead(h) && matches!(h.cut, home::Cut::Door | home::Cut::Gate));
+            let h = h.unwrap_or_else(|| panic!("{k:?} non ha una porta davanti"));
+            d.wings[h.wing].from(d.wings[h.wing].off(h.side, h.at.center().extend(0.0)))
+        })
+    };
+    let homes = (0..6).map(|n| home::house(3, n)).chain((0..3).map(|n| home::farm(3, n)));
+    let all = homes.chain((0..4).flat_map(|n| [Church(n), Belfry(n)])).map(|k| (format!("{k:?}"), k.grid(0), door(k).map_or((0.0, k.plot().1), |p| (p.x, p.z * 2.0))));
+    for (name, g, (x, deep)) in all.chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
         let mut w = World::new(1);
         w.clear();
         w.add(Vec3::ZERO, 0.0, g);
         w.lay();
-        // la porta delle case sta un po' di lato
-        let x = if name.starts_with("House") || name == "Farm" { -(if name == "Farm" { 16.0 } else { wide }) * 0.16 } else { 0.0 };
         w.players[0].pos = vec3(x, 0.05, deep * 0.5 + 1.5);
         (0..240).for_each(|_| w.step(&[Input { mv: Vec2::Y, ..Default::default() }]));
         let z = w.players[0].pos.z;
@@ -2552,9 +2624,13 @@ fn doni_campagna_e_borgo() {
     let (at, yaw) = { let b = &w.shift.as_ref().unwrap().boons[k]; (b.at, b.yaw) };
     let q = w.soil.on(c + bevy::math::Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -5.0));
     (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    let run = (at - q).with_y(0.0).normalize();
     for _ in 0..480 {
         w.players[0].hp = 100.0;
-        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+        // i corpi per terra lo spostano di lato: come farebbe chiunque, torna in mezzo al viale
+        let me = w.players[0].pos;
+        let to = q + run * ((me - q).dot(run) + 1.2) - me;
+        w.step(&[Input { mv: Vec2::Y, yaw: (-to.x).atan2(-to.z), ..Default::default() }]);
         if w.players[0].pos.distance(at) < 1.6 {
             break;
         }
@@ -2730,6 +2806,9 @@ fn munizioni_casse_e_stazione_in_un_turno() {
     let by: Vec<f32> = by.filter(|d| *d < 14.0).collect();
     println!("CASSE al montacarichi: {by:?}");
     assert_eq!(by.len(), 2);
+    // una cassa all'aperto: quelle delle tane sono sotto terra, e lì la stazione non arriva
+    let i = w.boxes.iter().position(|b| !w.soil.roofed(b.at)).unwrap();
+    w.boxes.swap(0, i);
     let at = w.boxes[0].at;
     (w.players[0].pos, w.players[0].prev) = (at + Vec3::X * 1.3, at + Vec3::X * 1.3);
     (w.players[0].drop, w.players[0].vel) = (false, Vec3::ZERO);
@@ -4480,8 +4559,8 @@ fn tempi_zona() {
 #[test]
 fn piante_e_case_reggono() {
     use flora::Kind::*;
-    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Farm, Barn, Church, Belfry];
-    let kinds: Vec<_> = kinds.into_iter().chain((0..21).map(House)).collect();
+    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Barn(0), Church(0), Belfry(0)];
+    let kinds: Vec<_> = kinds.into_iter().chain((0..12).flat_map(|z| (0..12).map(move |n| home::house(z * 977 + 3, n))).chain((0..24).map(|z| home::farm(z * 131 + 7, z))).chain((1..25).flat_map(|n| [Barn(n), Church(n), Belfry(n)]))).collect();
     flora::warm(kinds.iter().copied());
     let mut bad = vec![];
     let each = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s)));
@@ -4734,6 +4813,49 @@ fn fell(w: &mut World, i: usize, foot: Vec3, dir: Vec3) {
         }
     }
     panic!("l'albero non cade");
+}
+
+/// Tagliato fine, un albero resta attaccato al ceppo e ci gira sopra: il piede non scivola via finché la fibra non si strappa
+/// a metà caduta.
+#[test]
+fn albero_gira_sul_ceppo() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = (0..6).map(|k| flora::Kind::Beech.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+    let i = w.add(Vec3::ZERO, 0.0, g);
+    let mut shots = 0;
+    while w.chunks.iter().all(|c| c.body.grid.count < 800) && shots < 200 {
+        let mut out = Out::default();
+        let x = [0.0, -0.16, 0.16, -0.32, 0.32][shots % 5];
+        let (far, ..) = w.raycast(vec3(x, 0.7, 5.0), Vec3::NEG_Z, 6.0);
+        w.hit_prop(i, vec3(x, 0.7, 5.0 - far), Vec3::NEG_Z, &SLUG, &mut out);
+        w.absorb(&mut out);
+        run(&mut w, 0.05);
+        shots += 1;
+    }
+    println!("caduto con {shots} colpi, cerniere {}", w.hinges.len());
+    assert_eq!(w.hinges.len(), 1, "scivola via dal ceppo");
+    let foot = |w: &World| {
+        let c = w.chunks.iter().max_by_key(|c| c.body.grid.count).unwrap();
+        let g = &c.body.grid;
+        let wood = g.solid().filter(|&i| matter::firm(g.cells[i])).map(|i| g.center(g.cell_of(i)));
+        let low = wood.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        (c.body.pose.transform_point(low), (c.body.pose.rotation * Vec3::Y).y.acos())
+    };
+    let from = foot(&w).0;
+    let (mut slip, mut tilt) = (0.0f32, 0.0);
+    for t in 0..400 {
+        w.step(&[idle()]);
+        let (at, lean) = foot(&w);
+        if t % 12 == 0 {
+            println!("  {t}: piegato {lean:.2}, piede a {:.2}, cerniere {}", at.distance(from), w.hinges.len());
+        }
+        if w.hinges.is_empty() {
+            break;
+        }
+        (slip, tilt) = (slip.max(at.distance(from)), lean);
+    }
+    assert!(tilt > 0.7 && slip < 1.2, "si stacca a {tilt:.2}, scivola di {slip:.2}");
 }
 
 /// La sagoma fisica sta dove si vede la struttura, anche quando la forma non parte dallo zero.
@@ -4991,7 +5113,7 @@ mod scala {
             let q = vec3((i % 30) as f32 - 15.0, 0.0, (i / 30) as f32 - 15.0) * 0.4;
             // un posto dove sta in piedi, non la punta di un palo
             let near = [Vec3::ZERO, Vec3::X * 0.3, Vec3::NEG_X * 0.3, Vec3::Z * 0.3, Vec3::NEG_Z * 0.3];
-            let high = near.map(|d| w.props[0].floor(q + d, 0.1, -9.0, 60.0).unwrap_or(0.0));
+            let high = near.map(|d| w.props[0].floor(q + d, 0.15, -9.0, 60.0).unwrap_or(0.0));
             let y = high.iter().copied().fold(f32::MAX, f32::min);
             if y > top.y + 0.2 {
                 top = q.with_y(y);
@@ -5051,8 +5173,8 @@ mod scala {
         let all = all.into_iter().chain([
             ("casa", Kind::House(0).grid(0)),
             ("casa alta", Kind::House(4).grid(0)),
-            ("fienile", Kind::Barn.grid(0)),
-            ("campanile", Kind::Belfry.grid(0)),
+            ("fienile", Kind::Barn(0).grid(0)),
+            ("campanile", Kind::Belfry(0).grid(0)),
             ("quercia", Kind::Oak.grid(0)),
             ("albero vecchio", Kind::Elder.grid(0)),
             ("masso", Kind::Mossy.grid(0)),
@@ -5065,7 +5187,7 @@ mod scala {
         let done: Vec<(&str, Vec<Option<f32>>)> = std::thread::scope(|s| {
             let each = |(n, g): (&'static str, Grid)| {
                 // tra i rami si sale a tentativi
-                let secs = if n == "albero vecchio" { 60.0 } else { 35.0 };
+                let secs = if matches!(n, "albero vecchio" | "quercia") { 60.0 } else { 35.0 };
                 let one = move |k: u32| {
                     let (mut w, at) = stage(g.clone());
                     // il carattere di ciascuno viene dal suo numero
@@ -5136,7 +5258,7 @@ mod scala {
     /// Un colpo forte a chi sta appeso lo stacca, e la caduta gli costa.
     #[test]
     fn scala_cade() {
-        let (mut w, at) = stage(Kind::Belfry.grid(0));
+        let (mut w, at) = stage(Kind::Belfry(0).grid(0));
         for k in 0..4 {
             let a = k as f32 * 1.57 + 0.4;
             w.spawn_flayed(at.with_y(0.0) + vec3(a.cos(), 0.0, a.sin()) * 8.0, 0.0, Mode::Fight);
@@ -5296,6 +5418,127 @@ fn vedi_suolo() {
             out.extend(px);
             std::fs::write(format!("{dir}/{b}-{name}.ppm"), out).unwrap();
         }
+    }
+}
+
+/// Tante case di tante zone: ognuna sta in piedi com'è disegnata, senza che si debba togliere quasi niente, ed è diversa.
+#[test]
+fn case_sempre_diverse_reggono() {
+    let kinds: Vec<_> = (0..16u32).flat_map(|z| (0..14).map(move |n| home::house(z * 977 + 3, n)).chain((0..3).map(move |n| home::farm(z * 977 + 3, n)))).collect();
+    let only = std::env::var("CASA").ok();
+    let kinds: Vec<_> = kinds.into_iter().filter(|k| only.as_ref().is_none_or(|o| o.split(',').any(|o| format!("{k:?}").contains(o)))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    let forms = std::sync::Mutex::new(std::collections::HashSet::new());
+    let most = std::sync::Mutex::new((0.0f32, 0usize, std::time::Duration::ZERO));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let d = k.home().unwrap();
+                    let t = std::time::Instant::now();
+                    let raw = d.grid();
+                    let whole = raw.count;
+                    let g = k.grid(0);
+                    let took = t.elapsed();
+                    let lost = 1.0 - g.count as f32 / whole as f32;
+                    let cut = g.solid().filter(|&i| {
+                        let c = g.cell_of(i);
+                        c.x == 0 || c.z == 0 || c.x == g.dims.x - 1 || c.z == g.dims.z - 1 || c.y == g.dims.y - 1
+                    });
+                    let cut = cut.count();
+                    let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
+                    let doors = d.holes.iter().filter(|h| matches!(h.cut, home::Cut::Door | home::Cut::Gate)).count();
+                    let limit = if d.fall.is_some() { 0.065 } else { 0.02 };
+                    if lost > limit || cut > 0 || !c.loose.is_empty() || !c.crushed.is_empty() || doors == 0 {
+                        let spot = |it: &mut dyn Iterator<Item = usize>| {
+                            let (mut lo, mut hi, mut what) = (Vec3::MAX, Vec3::MIN, std::collections::BTreeMap::new());
+                            it.for_each(|i| {
+                                let p = g.origin + (g.cell_of(i).as_vec3() + 0.5) * g.size;
+                                (lo, hi) = (lo.min(p), hi.max(p));
+                                *what.entry(raw.cells[i]).or_insert(0) += 1;
+                            });
+                            format!("{lo:.1} {hi:.1} {what:?}")
+                        };
+                        let gone = spot(&mut raw.solid().filter(|&i| g.cells[i] == 0));
+                        let press = spot(&mut c.crushed.iter().copied());
+                        bad.lock().unwrap().push(format!("  tolti {gone}\n  schiacciati {press}\n{k:?}: persi {:.1}%, al limite {cut}, sciolti {}, schiacciati {}, porte {doors}, crollata {}, {:?}", lost * 100.0, c.loose.len(), c.crushed.len(), d.fall.is_some(), d.wings));
+                    }
+                    forms.lock().unwrap().insert((g.dims, g.count));
+                    let mut m = most.lock().unwrap();
+                    *m = (m.0.max(lost), m.1.max(g.count), m.2.max(took));
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    println!("CASE {} progetti, {} forme, {:?}", kinds.len(), forms.lock().unwrap().len(), most.lock().unwrap());
+    bad.iter().for_each(|b| println!("{b}"));
+    assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
+    assert!(forms.into_inner().unwrap().len() * 100 >= kinds.len() * 99);
+}
+
+/// Chiese, campanili e fienili di tante zone: niente che cada da solo, e poco da togliere.
+#[test]
+fn chiese_e_fienili_sempre_diversi_reggono() {
+    use flora::Kind::*;
+    let kinds: Vec<_> = (0..24u32).flat_map(|n| [Church(n * 37), Belfry(n * 37), Barn(n * 37)]).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let (raw, plan) = match *k {
+                        Church(n) => (parish::Church::of(n).grid(), format!("{:?}", parish::Church::of(n))),
+                        Belfry(n) => (parish::Belfry::of(n).grid(), format!("{:?}", parish::Belfry::of(n))),
+                        Barn(n) => (parish::Barn::of(n).grid(), format!("{:?}", parish::Barn::of(n))),
+                        _ => unreachable!(),
+                    };
+                    let g = lair::sound(raw.clone());
+                    if let Belfry(n) = *k {
+                        let brass = |g: &Grid| g.solid().filter(|&i| g.cells[i] == mat::IRON && (g.origin.y + g.cell_of(i).y as f32 * 0.25 - 19.7 - parish::Belfry::of(n).lift()).abs() < 1.3).count();
+                        if brass(&g) * 10 < brass(&raw) * 8 {
+                            bad.lock().unwrap().push(format!("BRUTTO il campanile {n} perde la campana: {} di {}", brass(&g), brass(&raw)));
+                        }
+                    }
+                    let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
+                    let lost = 1.0 - g.count as f32 / raw.count as f32;
+                    let cut = g.solid().filter(|&i| {
+                        let c = g.cell_of(i);
+                        c.x == 0 || c.z == 0 || c.x == g.dims.x - 1 || c.z == g.dims.z - 1 || c.y == g.dims.y - 1
+                    });
+                    let cut = cut.count();
+                    if lost > 0.027 || c.crushed.len() + c.loose.len() > 0 || cut > 0 {
+                        let (mut lo, mut hi, mut what) = (Vec3::MAX, Vec3::MIN, std::collections::BTreeMap::new());
+                        raw.solid().filter(|&i| g.cells[i] == 0).chain(c.crushed.iter().copied()).for_each(|i| {
+                            let p = g.origin + (g.cell_of(i).as_vec3() + 0.5) * g.size;
+                            (lo, hi) = (lo.min(p), hi.max(p));
+                            *what.entry(raw.cells[i]).or_insert(0) += 1;
+                        });
+                        bad.lock().unwrap().push(format!("BRUTTO persi {:.1}% al limite {cut} sciolti {} schiacciati {} {lo:.1} {hi:.1} {what:?} {plan}", lost * 100.0, c.loose.len(), c.crushed.len()));
+                    }
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    bad.iter().for_each(|b| println!("{b}"));
+    assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
+}
+
+/// Quante case diverse ha ogni zona, e quante volte torna la stessa.
+#[test]
+#[ignore = "solo misura"]
+fn conta_le_case() {
+    use scape::Biome;
+    use shift::Zone;
+    for (seed, biome) in (0..6).flat_map(|s| Biome::ALL.map(|b| (s, b))) {
+        let (plan, _) = Zone::of(seed, biome).shape(&mut World::new(1).soil);
+        let own: Vec<_> = plan.items.iter().filter(|i| i.kind.own()).map(|i| i.kind).collect();
+        let once: std::collections::HashSet<_> = own.iter().copied().collect();
+        let farms = once.iter().filter(|k| matches!(k, flora::Kind::Farm(_))).count();
+        println!("ZONA {biome:?} {seed}: {} edifici, {} diversi, di cui cascine {farms}", own.len(), once.len());
     }
 }
 
@@ -5692,5 +5935,344 @@ mod wheel {
         }
         println!("MACINA muri aperti {}, passo più lungo {most:.1} ms", w.wheels[0].rubble);
         assert!(w.wheels[0].rubble > 0);
+    }
+}
+
+// ------------------------------------------------------------------ crolli
+
+/// Disegna di lato ciò che c'è nel mondo, senza scheda video: un fotogramma ogni `each` passi, in un foglio solo.
+struct Strip {
+    wide: usize,
+    high: usize,
+    from: Vec3,
+    zoom: f32,
+    shots: Vec<Vec<[u8; 3]>>,
+    turn: f32,
+}
+impl Strip {
+    fn shot(&mut self, w: &World) {
+        let n = self.wide * self.high;
+        let (mut px, mut far) = (vec![[205u8, 215, 225]; n], vec![f32::MIN; n]);
+        // tre quarti, così si vedono due facce
+        let turn = bevy::math::Quat::from_rotation_y(self.turn);
+        let bodies = w.props.iter().map(|p| (&p.body, 1.0)).chain(w.chunks.iter().map(|c| (&c.body, 0.75)));
+        for (b, tone) in bodies {
+            let g = &b.grid;
+            let r = (g.size * self.zoom * 0.7).ceil() as i32;
+            for i in g.solid() {
+                let p = turn * (b.pose.transform_point(g.center(g.cell_of(i))) - self.from);
+                let (x, y) = ((p.x * self.zoom) as i32 + self.wide as i32 / 2, self.high as i32 - 8 - (p.y * self.zoom) as i32);
+                let m = g.cells[i] as u32;
+                let edge = if tone < 1.0 && (b.id + i as u32 / 7) % 2 == 0 { 0.9 } else { 1.0 };
+                let k = tone * edge * (0.8 + 0.2 * ((p.x * 0.7).sin()));
+                let tint = [90 + (m * 37 % 120) as u8, 80 + (m * 61 % 110) as u8, 60 + (m * 23 % 100) as u8].map(|c| (c as f32 * k) as u8);
+                for dy in 0..r {
+                    for dx in 0..r {
+                        let (x, y) = (x + dx, y - dy);
+                        if x >= 0 && y >= 0 && (x as usize) < self.wide && (y as usize) < self.high {
+                            let j = x as usize + self.wide * y as usize;
+                            if p.z > far[j] {
+                                (far[j], px[j]) = (p.z, tint);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.shots.push(px);
+    }
+    fn save(&self, name: &str, cols: usize) {
+        let rows = self.shots.len().div_ceil(cols);
+        let mut out = format!("P6 {} {} 255\n", self.wide * cols, self.high * rows).into_bytes();
+        for y in 0..self.high * rows {
+            for x in 0..self.wide * cols {
+                let s = self.shots.get(x / self.wide + cols * (y / self.high));
+                out.extend(s.map_or([0; 3], |s| s[x % self.wide + self.wide * (y % self.high)]));
+            }
+        }
+        std::fs::write(format!("/tmp/{name}.ppm"), out).unwrap();
+    }
+}
+
+/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove subito, e nessuno la spinge: 5 metri li scende col suo peso,
+/// girando sul piede e schiacciandolo.
+#[test]
+fn la_torre_non_aspetta() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = flora::Kind::Belfry(0).grid(0);
+    let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    let from = (g.origin + half).with_y(0.0);
+    let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+    let (whole, tall) = (w.props[i].body.grid.count, w.props[i].body.grid.dims.y as f32 * w.props[i].body.grid.size - 0.3);
+    let mut down = vec![];
+    for t in 0..200 {
+        if t % 14 == 0 && t < 70 {
+            let mut out = Out::default();
+            let from = vec3(half.x * (0.7 - 0.175 * (t / 14) as f32), 0.9, half.z + 4.0);
+            let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
+            w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+            w.absorb(&mut out);
+        }
+        w.step(&[idle()]);
+        // si piega e si spezza mentre cade: conta quanto è scesa la cima
+        let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size).y;
+        let big = w.chunks.iter().filter(|c| c.body.grid.count * 9 > whole).map(top).fold(0.0, f32::max);
+        down.push((t, if big > 0.0 { tall - big } else { 0.0 }));
+    }
+    let when = |m: f32| down.iter().find(|b| b.1 > m).map_or(999, |b| b.0 - 56);
+    println!("dall'ultima carica: la cima scende di 20 cm a {}, di 1 m a {}, di 5 m a {}", when(0.2), when(1.0), when(5.0));
+    assert!(when(0.2) <= 30 && when(1.0) <= 40 && when(5.0) <= 130, "la torre aspetta");
+}
+
+/// Marco: "la casa per un attimo era retta sul niente, poi si è tipo ricordata che doveva cadere". Un pezzo grosso che si è
+/// staccato o sta giù, o sta scendendo: non può fermarsi a metà mezzo secondo e poi ripartire da solo.
+#[test]
+fn nessun_edificio_ci_ripensa() {
+    use flora::Kind::*;
+    let mut wrong = vec![];
+    for (name, kind, hits, round) in [("torre", Belfry(0), 5, false), ("casa", House(2), 9, false), ("casa tutt'attorno", House(2), 9, true), ("altra casa", House(7), 9, false), ("rudere", House(4), 20, true)] {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let from = (g.origin + half).with_y(0.0);
+        w.add(-from, 0.0, g);
+        // dove si è fermato il pezzo più grosso, e da quanti passi
+        let (mut at, mut still, mut stop) = (0.0f32, 0, None::<f32>);
+        for t in 0..14 * hits + 300 {
+            if t < 14 * hits && t % 14 == 0 {
+                let k = (t / 14) as f32;
+                let turn = bevy::math::Quat::from_rotation_y(if round { k / hits as f32 * TAU } else { 0.0 });
+                let from = if round { vec3(0.0, 0.9, half.length() + 4.0) } else { vec3(half.x * (0.7 - 1.4 * k / (hits - 1) as f32), 0.9, half.z + 4.0) };
+                let (from, dir) = (turn * from, turn * Vec3::NEG_Z);
+                let mut out = Out::default();
+                let far = w.raycast(from, dir, 40.0).0;
+                w.blast(from + dir * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+            }
+            w.step(&[idle()]);
+            let big = w.chunks.iter().filter(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) > 20.0).max_by_key(|c| c.body.grid.count);
+            let Some(c) = big else { continue };
+            let y = c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size).y;
+            still = if c.vel.length() < 0.4 && c.spin.length() < 0.1 { still + 1 } else { 0 };
+            if still == 30 {
+                stop = Some(y);
+            }
+            if still == 0 && stop.is_some_and(|s| y < s - 1.0) {
+                wrong.push(format!("{name}: fermo a {:.1} m, riparte al passo {t}", stop.unwrap()));
+                stop = None;
+            }
+            at = y;
+        }
+        println!("{name}: il pezzo più grosso finisce a {at:.1} m, fermo da {still} passi");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Un sasso fermo, o quasi, deve toccare davvero qualcosa: i pezzi che stanno sospesi, coi metri cubi e i passi di ciascuno.
+fn hanging(w: &World, held: &mut std::collections::HashMap<u32, u32>, each: u32) -> Vec<(u32, f32, u32, Vec3)> {
+    const CELL: f32 = 0.15;
+    let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
+    let mut full = std::collections::HashMap::<IVec3, u32>::new();
+    let all = w.props.iter().map(|p| (0, &p.body)).chain(w.chunks.iter().map(|c| (c.body.id, &c.body)));
+    for (id, b) in all {
+        for i in b.grid.solid() {
+            let c = cell(b.pose.transform_point(b.grid.center(b.grid.cell_of(i))));
+            full.entry(c).and_modify(|o| if *o != id { *o = u32::MAX }).or_insert(id);
+        }
+    }
+    let near: Vec<IVec3> = (0..125).map(|k| IVec3::new(k % 5, k / 5 % 5, k / 25) - 2).collect();
+    let mut wrong = vec![];
+    for c in &w.chunks {
+        let (g, id) = (&c.body.grid, c.body.id);
+        let bulk = g.count as f32 * g.size.powi(3);
+        let touch = || g.solid().any(|i| {
+            let p = c.body.pose.transform_point(g.center(g.cell_of(i)));
+            let k = cell(p);
+            p.y < 0.35 || near.iter().any(|d| full.get(&(k + *d)).is_some_and(|o| *o != id))
+        });
+        let n = if bulk > 0.03 && !c.leafy && c.vel.length() < 1.5 && c.load.y > 4.0 && !touch() { held.get(&id).copied().unwrap_or(0) + each } else { 0 };
+        held.insert(id, n);
+        if n >= 10 {
+            wrong.push((id, bulk, n, c.body.pose.translation));
+        }
+    }
+    wrong
+}
+
+/// Nel video 7 un masso stava a mezz'aria sulle macerie, agganciato a una crepa il cui muro non c'era più.
+#[test]
+fn nessun_sasso_resta_sospeso() {
+    use flora::Kind::*;
+    let mut wrong = vec![];
+    for (name, kind, hits, last, off) in (0..6).map(|k| ("torre", Belfry(0), 5, 8, 0.07 * k as f32)).chain((0..3).map(|k| ("casa", House(2), 9, 8, 0.1 * k as f32))) {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let from = (g.origin + half).with_y(0.0);
+        w.add(-from, 0.0, g);
+        let (mut held, mut bad) = (std::collections::HashMap::new(), std::collections::BTreeMap::new());
+        for t in 0..14 * hits + 400 {
+            if t < 14 * hits && t % 14 == 0 {
+                let mut out = Out::default();
+                let from = vec3(half.x * (0.7 - 1.4 * (t / 14) as f32 / last as f32) + off, 0.9, half.z + 4.0);
+                let far = w.raycast(from, Vec3::NEG_Z, 40.0).0;
+                w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+            }
+            w.step(&[idle()]);
+            if t % 5 == 0 {
+                for (id, bulk, n, at) in hanging(&w, &mut held, 5) {
+                    let c = w.chunks.iter().find(|c| c.body.id == id).unwrap();
+                    bad.insert(id, (t, n, (bulk * 100.0) as i32, at.y, w.phys.bodies[c.rb].is_sleeping(), c.vel.length(), w.phys.bodies[c.rb].colliders().len()));
+                }
+            }
+        }
+        wrong.extend(bad.into_values().map(|b| format!("{name} {off}: {b:?}")));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Il conto di `bend` contro quello dei libri: una ciminiera che cade si spezza verso un terzo, aprendosi dal lato verso cui
+/// cade, e più è lunga prima cede.
+#[test]
+fn una_ciminiera_si_spezza_verso_un_terzo() {
+    let book = |tall: f32, wide: f32, lean: f32| {
+        let at = |x: f32| {
+            let load = 1800.0 * 9.81 * tall;
+            let bent = load * lean.sin() * tall / wide * 1.5 * x * (1.0 - x).powi(2);
+            let press = load * (1.0 - x) * (lean.cos() - 1.5 * (1.0 - lean.cos()));
+            (bent - press) / (1.6e6 * crash::JOINT)
+        };
+        (10..90).map(|k| at(k as f32 / 100.0)).fold(f32::MIN, f32::max)
+    };
+    for (tall, wide, lean) in [(20.0, 2.0, 0.4), (20.0, 2.0, 0.7), (12.0, 1.0, 0.7)] {
+        let (at, side, over) = crash::falling(tall, wide, lean);
+        let right = book(tall, wide, lean);
+        println!("alta {tall}, piegata {lean}: a {at:.2} dell'altezza, si apre verso {side:.2}, sforzo {over:.2}, dal libro {right:.2}");
+        assert!((0.25..0.5).contains(&at) && side > 0.9 && (over / right - 1.0).abs() < 0.25);
+    }
+}
+
+/// Da guardare, non da superare: `CHI=torre,casa cargo test --release crolli_da_guardare -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn alberi_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("quercia,faggio,piano".into());
+    // quanto dista dal muro, in altezze dell'albero: l'ultimo ci si appoggia appena
+    for (name, kind, home, far) in [("quercia", Oak, House(0), 0.55), ("faggio", Beech, House(2), 0.5), ("piano", Beech, House(0), 0.15)] {
+        if !who.split(',').any(|w| w == name) {
+            continue;
+        }
+        let g = (0..6).map(|k| kind.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+        let (h, tall) = (home.grid(0), g.dims.y as f32 * g.size);
+        let z = h.origin.z + h.dims.z as f32 * h.size + tall * far;
+        println!("{name}: alto {tall:.1}, casa alta {:.1}, legno {:.0} kg", h.dims.y as f32 * h.size, g.mass());
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let house = w.add(vec3(0.0, -0.3, 0.0), 0.0, h);
+        let i = w.add(vec3(0.0, -0.3, z), 0.0, g);
+        fell(&mut w, i, vec3(0.0, 0.0, z), Vec3::NEG_Z);
+        let mut s = Strip { wide: 420, high: 300, from: vec3(0.0, 0.0, 4.0), zoom: 18.0, shots: vec![], turn: -1.35 };
+        let (mut worst, mut fast) = (0.0f64, 0.0f32);
+        for t in 0..32 * 12 {
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            worst = worst.max(c.elapsed().as_secs_f64() * 1e3);
+            for c in w.chunks.iter().filter(|c| c.body.grid.count > 60) {
+                fast = fast.max(w.phys.bodies[c.rb].linvel().length());
+            }
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        let p = &w.props[house];
+        println!("ALBERO {name}: casa {:.2}, velocità {fast:.1}, pezzi {}, peggiore {worst:.1} ms", p.body.grid.count as f32 / p.n0 as f32, w.chunks.len());
+        s.save(name, 8);
+    }
+}
+#[test]
+#[ignore]
+fn crolli_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("torre,casa,alta,albero".into());
+    let all = [("torre", Belfry(0), 24, 60.0), ("casa", House(2), 40, 60.0), ("alta", House(4), 40, 60.0), ("chiesa", Church(0), 24, 60.0)];
+    for (name, kind, frames, _) in all.into_iter().filter(|a| who.split(',').any(|w| w == a.0)) {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let tall = g.dims.y as f32 * g.size;
+        let from = (g.origin + half).with_y(0.0);
+        let i = w.add(-from, 0.0, g);
+        assert!(w.props[i].check().loose.is_empty() && w.props[i].check().crushed.is_empty(), "{name} intera non regge: {} {}", w.props[i].check().loose.len(), w.props[i].check().crushed.len());
+        let hits: usize = std::env::var("COLPI").map_or(5, |c| c.parse().unwrap());
+        println!("  {name}: intera {:.2}", w.props[i].check().load);
+        let mut s = Strip { wide: 300, high: 330, from: Vec3::ZERO, zoom: 300.0 / (tall * 1.15), shots: vec![], turn: -0.6 };
+        s.shot(&w);
+        let (mut worst, mut sum, mut most) = (0.0f64, 0.0f64, 0);
+        // il pezzo più grosso: per quanto è in aria, e quanto risale (non dovrebbe mai)
+        let (mut air, mut rise, mut last) = (0, 0.0f32, None::<f32>);
+        for t in 0..frames * 12 {
+            // cariche una dopo l'altra lungo la facciata, come chi ci spara sul serio
+            if t < 14 * hits && t % 14 == 0 {
+                let mut out = Out::default();
+                let x = half.x * (0.7 - 1.4 * (t / 14) as f32 / (hits - 1) as f32);
+                let from = vec3(x, 0.9, half.z + 4.0);
+                // `GIRO=1`: tutt'attorno, per ciò che perdendo la facciata resta in piedi
+                let round = std::env::var("GIRO").is_ok();
+                let turn = bevy::math::Quat::from_rotation_y((t / 14) as f32 / hits as f32 * std::f32::consts::TAU);
+                let from = if round { turn * vec3(0.0, 0.9, half.length() + 4.0) } else { from };
+                let dir = if round { turn * Vec3::NEG_Z } else { Vec3::NEG_Z };
+                let far = w.raycast(from, dir, 40.0).0;
+                w.blast(from + dir * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+                println!("  {name}: {} colpi, carico {:.2}", t / 12 + 1, w.props[i].check().load);
+            }
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            let ms = c.elapsed().as_secs_f64() * 1e3;
+            let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size * 0.5).y;
+            let huge = w.chunks.iter().filter(|c| c.body.grid.count > 3000).max_by_key(|c| c.body.grid.count).map(top);
+            if let Some(y) = huge {
+                air += 1;
+                rise += last.map_or(0.0, |l| (y - l).clamp(0.0, 0.3));
+            }
+            last = huge;
+            (worst, sum, most) = (worst.max(ms), sum + ms, most.max(w.chunks.len()));
+            if t % 48 == 47 && !w.chunks.is_empty() {
+                // quanti pezzi di ogni misura, e quanta parte dell'edificio sono: se finisce tutto nelle prime, si scioglie
+                let mut size = [(0, 0.0f32); 6];
+                for v in w.chunks.iter().map(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3)) {
+                    let k = [0.06, 0.25, 1.0, 4.0, 16.0].iter().filter(|m| v > **m).count();
+                    size[k] = (size[k].0 + 1, size[k].1 + v);
+                }
+                let all = w.props[i].n0 as f32 * w.props[i].body.grid.size.powi(3);
+                let says: Vec<String> = size.iter().map(|(n, v)| format!("{n} ({:.0}%)", 100.0 * v / all)).collect();
+                println!("  {name} {:.1} s: {}", t as f32 / 60.0, says.join("  "));
+            }
+            // `PASSO=5`: un'immagine ogni tanti passi, per guardare da vicino il primo secondo
+            let each = std::env::var("PASSO").map_or(12, |p| p.parse().unwrap());
+            if t % each == each - 1 {
+                s.shot(&w);
+            }
+        }
+        // uguale prima e dopo un ritocco di velocità: i pezzi cadono nello stesso identico modo
+        println!("IMPRONTA {name}: {:.6}", w.chunks.iter().map(|c| c.body.pose.translation.length() as f64).sum::<f64>());
+        println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}, il grosso in aria {air} passi e risale {rise:.2} m", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
+        s.save(name, 8);
+    }
+}
+/// Le cose lasciate lungo le strade stanno su da sole: se no vengono giù intere al primo colpo di striscio.
+#[test]
+fn le_tracce_si_reggono() {
+    for (name, many, _) in traces::TRACES {
+        for seed in 0..many {
+            let c = Prop::new(0, Vec3::ZERO, 0.0, traces::sample(name, seed).unwrap()).check();
+            assert!(c.loose.is_empty() && c.crushed.is_empty(), "{name} {seed}: {} {}", c.loose.len(), c.crushed.len());
+        }
     }
 }

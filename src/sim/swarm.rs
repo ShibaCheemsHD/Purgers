@@ -917,7 +917,8 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Splat, mid, 0.8));
             out.ev.push(Ev::Sound(Snd::Roar, mid, 0.4));
             if big {
-                let mut f = Flayed::new(self.soil.on(mid + n * 0.2), yaw, Mode::Fight, &mut self.ids, &mut self.rng);
+                let kind = self.breed(None);
+                let mut f = Flayed::new(kind, self.soil.on(mid + n * 0.2), yaw, Mode::Fight, &mut self.ids, &mut self.rng);
                 f.burst_out(1.05, n * 5.0 + Vec3::Y * 2.0);
                 self.pack.push(f);
             }

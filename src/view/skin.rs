@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 71;
+pub const ROWS: usize = 79;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -49,7 +49,9 @@ impl Ways {
     pub const DARK: u8 = 8;
     /// Il paesaggio lontano: nessuna trama, solo tinte.
     pub const AFAR: u8 = 16;
-    const DEFS: [(u8, &str); 5] = [(Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
+    pub const LONG: u8 = 32;
+    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
@@ -110,6 +112,8 @@ pub struct Mood {
     pub dial: Vec4,
     pub shade: Vec4,
     pub lit: Vec4,
+    /// x quanto tira il vento, y quanto è bagnato, zw verso dove va il vento.
+    pub air: Vec4,
 }
 impl Surface {
     /// Cambia tavolozza e luce tenendo le trame. Con `only` tutto diventa di quella materia sola.
@@ -119,6 +123,8 @@ impl Surface {
     }
     /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
+        // le vene e le chiazze di skin.wesl sono dei nemici: i nidi restano com'erano
+        self.table[mat::FLESH as usize].deep.w = 1.0;
         if crate::sim::model::real() >= 2 {
             // carne vera al buio: rossa ancora, ma verso il bruno, e i tendini color grasso
             let raw = (0x4e1512, 0x180705);
@@ -216,6 +222,9 @@ fn row(m: u8, style: usize) -> Row {
         mat::FLESH => (0x6a1214, 0x1c0406, 0.20, 0.0, 0.0, FLESH, 2.4, 1.3, 0.1),
         mat::MUSCLE | mat::MUSCLE_Z => (0x5e1a18, 0x180406, 0.30, 0.0, 0.0, FIBRE, 2.0, 1.6, 0.10),
         mat::SINEW => (0x9c7a68, 0x3a1412, 0.32, 0.0, 0.0, FIBRE, 2.6, 0.9, 0.2),
+        mat::TUMOR => (0x9a5a4e, 0x3c1418, 0.16, 0.0, 0.0, FLESH, 2.8, 1.2, 0.0),
+        mat::BILE => (0x7cb41a, 0x2a4a08, 0.06, 0.0, 0.7, FLESH, 2.4, 0.5, 0.0),
+        mat::PHLEGM => (0xb4a6cc, 0x5a4a74, 0.06, 0.0, 0.12, FLESH, 2.0, 0.5, 0.0),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
         mat::HEART => (0xffb800, 0x8a1c06, 0.12, 0.0, 0.45, FLESH, 4.0, 0.5, 0.0),
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
@@ -254,6 +263,11 @@ fn row(m: u8, style: usize) -> Row {
         mat::PLASTER => (0xc88a44, 0x5a3420, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
         mat::PLASTER_B => (0xbc6a4c, 0x542a24, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
         mat::PLASTER_C => (0xc9bd9c, 0x5c4c3c, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_D => (0x9c9a74, 0x4a4836, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_E => (0xa04a34, 0x481e1a, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_F => (0xd0ac64, 0x604430, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::GREEN => (0x4c6a4c, 0x1c2a1e, 0.74, 0.0, 0.0, TIMBER, 1.5, 0.9, 0.35),
+        mat::BLUE => (0x567482, 0x1e2c34, 0.74, 0.0, 0.0, TIMBER, 1.5, 0.9, 0.35),
         mat::TILE => (0xb04c28, 0x4a1a16, 0.80, 0.0, 0.0, ROCK_TEX, 2.0, 0.7, 0.35),
         mat::LEAF => (0x66782a, 0x283414, 0.85, 0.0, 0.0, HIDE, 1.6, 1.4, 0.15),
         mat::LEAF_B => (0x3c5a30, 0x14241c, 0.85, 0.0, 0.0, FIBRE, 1.4, 1.4, 0.15),
@@ -296,6 +310,7 @@ fn row(m: u8, style: usize) -> Row {
 fn natural(m: u8) -> Option<(u32, u32)> {
     Some(match m {
         mat::FLESH => (0x4a1614, 0x180606),
+        mat::TUMOR => (0x94604e, 0x44201c),
         mat::MUSCLE | mat::MUSCLE_Z => (0x54302a, 0x1c0c0a),
         mat::SINEW => (0x84594a, 0x401c16),
         mat::SAIL => (0xa86852, 0x5a2822),
@@ -306,6 +321,11 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::PLASTER => (0xb29668, 0x5c4a36),
         mat::PLASTER_B => (0xb98262, 0x5e3e2e),
         mat::PLASTER_C => (0xcbbfa4, 0x6a6050),
+        mat::PLASTER_D => (0x9a9a7c, 0x4e4c3c),
+        mat::PLASTER_E => (0x9c5844, 0x4c2a22),
+        mat::PLASTER_F => (0xc4ac7c, 0x645440),
+        mat::GREEN => (0x50664e, 0x20291e),
+        mat::BLUE => (0x5e7480, 0x232c32),
         mat::TILE => (0xa4603f, 0x4c2c20),
         mat::CRUST => (0x5e463a, 0x241a16),
         mat::LEAF => (0x62702f, 0x222c14),
@@ -344,6 +364,9 @@ fn natural(m: u8) -> Option<(u32, u32)> {
 fn ramp(m: u8) -> (u32, u32) {
     match m {
         mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::FILTH | mat::VEIN | mat::FIRE => (0x2c0636, 0xff6a3c),
+        mat::TUMOR => (0x4a1648, 0xffb48c),
+        mat::BILE => (0x123c1c, 0xe8ff70),
+        mat::PHLEGM => (0x3a2a66, 0xfff0ff),
         mat::MAW | mat::GRIME | mat::TAR => (0x120428, 0x8c3a5c),
         mat::SINEW => (0x561848, 0xffd09a),
         mat::PLATE | mat::BONE | mat::SALT => (0x4c2c5c, 0xfff2c4),
@@ -351,13 +374,13 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::STEEL | mat::IRON | mat::CAST => (0x12244a, 0xc4f0e4),
         mat::ARMOR | mat::TAPE | mat::WASHED | mat::GLASS => (0x34386c, 0xfff6dc),
         mat::SUIT | mat::PAINT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM | mat::EARTH => (0x34122c, 0xe8b060),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM | mat::GREEN | mat::BLUE | mat::EARTH => (0x34122c, 0xe8b060),
         mat::CRUST => (0x260c30, 0xc8886c),
         mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE | mat::ASHLAR => (0x1e2650, 0xe6d8a8),
         GROUND => (0x123c44, 0xe6cc78),
         ROCK => (0x0e2c52, 0xb8bca0),
-        mat::PLASTER | mat::PLASTER_B => (0x4a1c3c, 0xffd68a),
-        mat::PLASTER_C => (0x3c3058, 0xfff2cc),
+        mat::PLASTER | mat::PLASTER_B | mat::PLASTER_E | mat::PLASTER_F => (0x4a1c3c, 0xffd68a),
+        mat::PLASTER_C | mat::PLASTER_D => (0x3c3058, 0xfff2cc),
         mat::TILE => (0x3c0c30, 0xff9a50),
         mat::LEAF | mat::STALK | mat::GRASS => (0x0c2c44, 0xd0cc5c),
         mat::LEAF_B => (0x08203c, 0x8cb060),
@@ -398,6 +421,14 @@ pub struct Sky {
     #[texture(1)]
     #[sampler(2)]
     pub clouds: Handle<Image>,
+    /// Quelle della tappa che viene: si danno il cambio.
+    #[texture(3)]
+    pub spare: Handle<Image>,
+    /// Le montagne in pianta e dove le tocca il sole: vedi `ranges.rs`.
+    #[texture(4)]
+    pub relief: Option<Handle<Image>>,
+    #[texture(5)]
+    pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {

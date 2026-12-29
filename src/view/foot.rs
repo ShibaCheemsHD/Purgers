@@ -214,7 +214,7 @@ fn bank(soil: &Soil, full: &[Vec2], much: f32) -> Option<Mesh> {
             let v = place(n + IVec2::Y) - place(n - IVec2::Y);
             // contro il muro l'aria è chiusa
             let shut = 0.12 * (1.0 - look(n) / 0.35).clamp(0.0, 1.0);
-            b.vertex(place(n), v.cross(u).normalize_or(Vec3::Y), [GROUND, 0, 0], [0.0; 2], 0.5 - shut, 0.0);
+            b.vertex(place(n), v.cross(u).normalize_or(Vec3::Y), [GROUND, 0, 0], [0.0; 2], 0.5 + shut, 0.0);
             b.pos.len() as u32 - 1
         })
     };
@@ -248,7 +248,7 @@ fn rock(w: &mut Work, t: Transform, r: Vec3, m: [u8; 3], k: [f32; 2], d: &mut Di
             let p = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
             let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
             let n = if n.dot(p[0] + p[2] - mid * 2.0) < 0.0 { -n } else { n };
-            let o = |j: usize| 0.38 + 0.14 * (j as f32 / 2.0).min(1.0);
+            let o = |j: usize| 0.62 - 0.14 * (j as f32 / 2.0).min(1.0);
             w.quad(p, n, m, k, [o(j), o(j), o(j + 1), o(j + 1)], r.min_element());
         }
     }
@@ -289,7 +289,7 @@ fn scatter(w: &mut Work, soil: &Soil, edge: &[Edge], size: f32, tree: bool, d: &
         let along = e.out.perp() * d.s() * 0.25;
         let far = 0.06 + 0.55 * d.f() * d.f();
         let at = e.at + e.out * far + along;
-        let plaster = matches!(e.m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C);
+        let plaster = crate::sim::voxel::is_plaster(e.m);
         let luck = d.f();
         if plaster && luck < 0.48 {
             for _ in 0..2 + (d.f() * 4.0) as i32 {

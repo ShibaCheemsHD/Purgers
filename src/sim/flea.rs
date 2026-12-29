@@ -136,13 +136,13 @@ fn shin(p: Vec3) -> (u8, f32) {
     out
 }
 
-fn shapes() -> &'static [Grid; 3] {
+pub fn shapes() -> &'static [Grid; 3] {
     static MODEL: OnceLock<[Grid; 3]> = OnceLock::new();
     MODEL.get_or_init(|| {
         type Form = fn(Vec3) -> (u8, f32);
         let jobs: [(Vec3, Vec3, Form, Form); 3] = [
-            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body, carnal::flea),
-            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh, |p| carnal::flea_thigh(p, THIGH)),
+            (vec3(-0.16, -0.24, -0.38), vec3(0.16, 0.32, 0.34), body, |p| carnal::cover(p, 0.36, 500, 0.0, carnal::flea)),
+            (vec3(-0.10, -0.44, -0.10), vec3(0.10, 0.08, 0.10), thigh, |p| carnal::cover(p, 0.36, 520, 0.0, |p| carnal::flea_thigh(p, THIGH))),
             (vec3(-0.06, -0.52, -0.06), vec3(0.12, 0.06, 0.06), shin, |p| carnal::flea_shin(p, SHIN)),
         ];
         std::thread::scope(|s| {
@@ -1072,4 +1072,10 @@ impl Flea {
             set(Bit::Shin(k), Pose::from_parts(knee, along((tip - knee).normalize_or(Vec3::NEG_Y), out)));
         }
     }
+}
+
+/// Corpo, due cosce, due stinchi.
+#[cfg(test)]
+pub fn pieces() -> Vec<Grid> {
+    [0, 1, 1, 2, 2].map(|k| shapes()[k].clone()).to_vec()
 }
