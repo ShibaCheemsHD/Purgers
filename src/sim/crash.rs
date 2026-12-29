@@ -23,26 +23,32 @@ use rapier3d::prelude::{
 ///
 /// E le scatole con cui il motore vede un pezzo sono più larghe del muro vero: una casa ci restava appoggiata con venti
 /// centimetri d'aria sotto. Ogni contatto si misura quindi sul muro che c'è davvero.
-pub struct Loose<'a>(std::collections::HashMap<RigidBodyHandle, &'a Grid>);
+pub struct Loose<'a>(Vec<Option<&'a Grid>>);
 impl<'a> Loose<'a> {
     pub fn new(chunks: &'a [Chunk]) -> Self {
         let big = |c: &&Chunk| c.body.grid.count as f32 * c.body.grid.size.powi(3) > SOLID && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter);
-        Loose(chunks.iter().filter(big).map(|c| (c.rb, &c.body.grid)).collect())
+        // si chiede migliaia di volte per passo: un posto per corpo, senza cercare
+        let place = |c: &Chunk| c.rb.into_raw_parts().0 as usize;
+        let mut all = vec![None; chunks.iter().map(place).max().map_or(0, |n| n + 1)];
+        chunks.iter().filter(big).for_each(|c| all[place(c)] = Some(&c.body.grid));
+        Loose(all)
     }
     /// Quanti metri di vuoto ci sono fra il bordo della scatola e il primo cubetto vero, andando verso `d`.
     fn air(&self, c: &ContactModificationContext, rb: Option<RigidBodyHandle>, p: Vec3, d: Vec3) -> Option<f32> {
-        let Some((rb, g)) = rb.and_then(|rb| Some((rb, *self.0.get(&rb)?))) else { return Some(0.0) };
+        let Some((rb, g)) = rb.and_then(|rb| Some((rb, (*self.0.get(rb.into_raw_parts().0 as usize)?)?))) else { return Some(0.0) };
         let pose = c.bodies[rb].position();
         let (p, d) = (pose.inverse_transform_point(p), pose.rotation.inverse() * d);
         let (u, v) = d.any_orthonormal_pair();
         let steps = (DEEP / g.size) as i32;
+        // il centro e due anelli attorno: quasi sempre risponde il centro
+        let ring = |k: usize| {
+            let (sin, cos) = AROUND[k % 8];
+            (u * cos + v * sin) * [0.0, 0.12, 0.25][(k + 7) / 8]
+        };
+        let full = |q: Vec3| matter::firm(g.get(((q - g.origin) / g.size).floor().as_ivec3()));
         (-1..=steps).map(|k| k as f32 * g.size).find(|t| {
-            (0..17).any(|k| {
-                let r = [0.0, 0.12, 0.25][(k + 7) / 8];
-                let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-                let q = p + d * *t + (u * cos + v * sin) * r;
-                matter::firm(g.get(((q - g.origin) / g.size).floor().as_ivec3()))
-            })
+            let q = p + d * *t;
+            (0..17).any(|k| full(q + ring(k)))
         }).map(|t| t.max(0.0))
     }
 }
@@ -67,6 +73,11 @@ impl PhysicsHooks for Loose<'_> {
         });
     }
 }
+/// Seno e coseno di otto direzioni in giro.
+const AROUND: [(f32, f32); 8] = {
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    [(0.0, 1.0), (D, D), (1.0, 0.0), (D, -D), (0.0, -1.0), (-D, -D), (-1.0, 0.0), (-D, D)]
+};
 /// Oltre quanti metri cubi un pezzo si misura sul muro vero, e fin dove si cerca.
 const SOLID: f32 = 0.1;
 const DEEP: f32 = 0.8;
@@ -1328,14 +1339,16 @@ impl World {
         // quanto è entrato ogni cubetto in ciò che tocca. Il peso non preme uguale dappertutto: accanto al buco preme di più, lì
         // il muro cede per primo, ed è da quella parte che l'edificio si piega
         let most = touches.iter().flat_map(|t| &t.spots).map(|s| s.1).fold(1e-3, f32::max);
+        let spots: Vec<(Vec3, Vec3, f32, f32)> = touches.iter().flat_map(|t| {
+            // un suolo piano regge tutto il bordo, un sasso solo il pezzo che gli sta sopra
+            let wide = if t.n.y > 0.7 && t.other != Other::Chunk { 3.0 } else { 0.9 };
+            t.spots.iter().map(move |s| (s.0, t.n, if still { sink * (s.1 / most) } else { sink }, wide))
+        }).collect();
         let into = |p: Vec3| {
-            let deep = touches.iter().flat_map(|t| t.spots.iter().map(move |s| (t, s))).map(|(t, at)| {
-                let d = p - at.0;
-                let sink = if still { sink * (at.1 / most) } else { sink };
-                let up = d.dot(t.n);
-                // un suolo piano regge tutto il bordo, un sasso solo il pezzo che gli sta sopra
-                let wide = if t.n.y > 0.7 && t.other != Other::Chunk { 3.0 } else { 0.9 };
-                if up > -0.8 && (d - t.n * up).length() < wide { sink - up } else { 0.0 }
+            let deep = spots.iter().map(|&(at, n, sink, wide)| {
+                let d = p - at;
+                let up = d.dot(n);
+                if up > -0.8 && up < sink && (d - n * up).length() < wide { sink - up } else { 0.0 }
             });
             deep.fold(0.0, f32::max)
         };

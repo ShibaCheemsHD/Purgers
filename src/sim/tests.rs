@@ -5631,6 +5631,8 @@ fn crolli_da_guardare() {
                 s.shot(&w);
             }
         }
+        // uguale prima e dopo un ritocco di velocità: i pezzi cadono nello stesso identico modo
+        println!("IMPRONTA {name}: {:.6}", w.chunks.iter().map(|c| c.body.pose.translation.length() as f64).sum::<f64>());
         println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}, il grosso in aria {air} passi e risale {rise:.2} m", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
         s.save(name, 8);
     }

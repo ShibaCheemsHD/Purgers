@@ -874,17 +874,19 @@ impl Grid {
     }
     /// I gruppi attaccati per una faccia fra i soli cubetti indicati.
     pub fn extract_parts(&self, cells: &[usize]) -> Vec<Vec<usize>> {
-        let mut inside: std::collections::HashSet<usize> = cells.iter().copied().collect();
+        // un segno per casella: con un insieme, un muro intero costava dieci volte tanto
+        let mut inside = vec![false; self.cells.len()];
+        cells.iter().for_each(|&i| inside[i] = true);
         let mut out = vec![];
         for &s in cells {
-            if !inside.remove(&s) {
+            if !std::mem::take(&mut inside[s]) {
                 continue;
             }
             let (mut comp, mut k) = (vec![s], 0);
             while k < comp.len() {
                 let c = self.cell_of(comp[k]);
                 k += 1;
-                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| inside.remove(j))));
+                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| std::mem::take(&mut inside[*j]))));
             }
             out.push(comp);
         }
