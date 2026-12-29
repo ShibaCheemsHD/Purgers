@@ -506,6 +506,8 @@ pub struct Flayed {
     detour: (f32, f32),
     /// Secondi passati contro un ostacolo; scende quando è libero.
     stuck: f32,
+    /// Salta contro un soffitto: dove lo colpisce.
+    butt: Option<Vec3>,
     pub mode: Mode,
     /// Quanto corpo resta da consumare, 1..0.
     pub pool: f32,
@@ -594,6 +596,7 @@ impl Flayed {
             queue: false,
             detour: (1.0, 0.0),
             stuck: 0.0,
+            butt: None,
             mode,
             pool: 1.0,
             alive: true,
@@ -1595,7 +1598,13 @@ impl Flayed {
                 gape = 0.9;
                 turn = 0.5;
                 grip = 0.0;
-                if !hit && self.t > 0.25 && dist < 1.15 && (player.y - self.pos.y - self.y).abs() < 1.6 {
+                if let Some(at) = self.butt.filter(|_| self.y_v < 1.5) {
+                    self.butt = None;
+                    out.smash.push((at, Vec3::Y, 5.0));
+                    out.ev.push(Ev::Sound(Snd::Crack, at, 0.8));
+                }
+                // la distanza vera: `dist` tiene lontano chi deve ancora salire, e in volo non colpirebbe mai
+                if !hit && self.t > 0.25 && flat(player - self.pos).length() < 1.15 && (player.y - self.pos.y - self.y).abs() < 1.6 {
                     self.act = Act::Leap { hit: true };
                     out.hurt.push((flat(self.vel).normalize_or(fwd) * 5.0 + Vec3::Y * 2.0, 14.0));
                     self.vel *= 0.3;
@@ -1848,7 +1857,11 @@ impl Flayed {
         let n = self.grip.n;
         let d = player - self.pos;
         let high = d.y.min(3.6) + 0.4;
-        if n.y > 0.3 && climb::sky(self.pos + n * 0.4, high, walls) > high - 0.3 {
+        let from = self.pos + n * 0.4;
+        // dal colmo del salto deve anche poterlo raggiungere: sotto una falda il vuoto sopra la testa non basta
+        let peak = from + Vec3::Y * (high - 0.3);
+        let clear = || (0..8).all(|k| walls.what(peak.lerp(player + Vec3::Y * 0.6, k as f32 / 8.0)) == 0);
+        if n.y > 0.3 && climb::sky(from, high, walls) > high - 0.3 && clear() {
             self.let_go(walls);
             self.y_v = (26.0 * high).sqrt();
             self.vel = flat(d) / (self.y_v / 13.0 + 0.15);
@@ -1857,8 +1870,18 @@ impl Flayed {
             return;
         }
         let dir = if n.y < -0.4 { -n } else { Vec3::Y };
-        let up = climb::sky(self.pos + n * 0.4, 2.0, walls);
-        out.smash.push((self.pos + n * 0.4 + dir * (up + 0.3), dir, 5.0));
+        let up = climb::sky(from, 4.0, walls);
+        if n.y > 0.3 && up > 2.0 {
+            // il soffitto è alto: ci salta contro, e lo sfonda quando ci arriva
+            self.let_go(walls);
+            self.y_v = (26.0 * (up - 1.0)).sqrt();
+            self.vel = Vec3::ZERO;
+            self.butt = Some(from + Vec3::Y * (up + 0.3));
+            self.set(Act::Leap { hit: true });
+            out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.6));
+            return;
+        }
+        out.smash.push((from + dir * (up + 0.3), dir, 5.0));
         out.ev.push(Ev::Sound(Snd::Crack, self.pos, 0.8));
         self.sway.vel += self.grip.lay.inverse() * dir * 3.0;
         self.grip.retry(if self.grip.wall() { 1.5 } else { 0.5 });

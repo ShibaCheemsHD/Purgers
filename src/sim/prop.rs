@@ -19,7 +19,7 @@ pub const VOX: f32 = 0.08;
 /// Quanto dello sbalzo si riprende un filare di muro posando su quello di sotto.
 const ARCH: f32 = 0.35;
 /// Quanto regge di più un filare quando il conto guarda la sua fibra peggiore e non la media.
-const SOUND: f32 = 1.15;
+pub const SOUND: f32 = 1.15;
 /// Metri cubi e metri di altezza da cui un pezzo che si stacca resta intero: si sbriciola quando batte, non in aria.
 const WHOLE: (f32, f32) = (1.2, 1.6);
 

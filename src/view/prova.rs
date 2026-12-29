@@ -3246,7 +3246,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         }
         // un campanile e una casa minati alla base: come vengono giù
         // cariche normali in fila lungo il piede, come le tirerebbe chi gioca. `--nido`: 0 campanile, 1 casa, 2 un albero su una casa, 3 un rudere
-        // alto minato tutt'attorno
+        // alto minato tutt'attorno, 4 un albero nel prato
         "frana" => {
             use crate::sim::flora::Kind;
             static BUILT: std::sync::OnceLock<(Vec3, Vec3)> = std::sync::OnceLock::new();
@@ -3254,21 +3254,24 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (mid, foot) = (vec3(62.0, 0.0, 48.0), vec3(62.0, 0.0, 48.0));
             if f == 1 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
-                let kind = [Kind::Belfry(0), Kind::House(2), Kind::House(2), Kind::House(4)][nest().min(3)];
+                let kind = [Kind::Belfry(0), Kind::House(2), Kind::House(2), Kind::House(4), Kind::Beech][nest().min(4)];
                 let g = kind.grid(0);
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
                 let from = (g.origin + half).with_y(0.0);
-                v.sim.add(mid - from, 0.0, g);
-                let tree = foot + Vec3::Z * (half.z + 6.5);
-                if nest() == 2 {
+                let tree = foot + Vec3::Z * if nest() == 4 { 0.0 } else { half.z + 6.5 };
+                if nest() != 4 {
+                    v.sim.add(mid - from, 0.0, g);
+                }
+                if nest() == 2 || nest() == 4 {
                     let tall = (0..6).map(|k| Kind::Beech.grid(k)).max_by_key(|g| g.dims.y).unwrap();
-                    v.sim.add(tree - Vec3::Y * 0.3, 0.0, tall);
+                    // pende già verso la casa
+                    v.sim.add(tree - Vec3::Y * 0.3, std::f32::consts::FRAC_PI_2, tall);
                 }
                 _ = BUILT.set((half, tree));
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(66.0, 0.0, 74.0), vec3(66.0, 0.0, 74.0));
             }
             let (half, tree) = *BUILT.get().unwrap();
-            let many = [5, 9, 0, 20][nest().min(3)];
+            let many = [5, 9, 0, 20, 0][nest().min(4)];
             if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many {
                 let k = ((f - 30) / 14) as f32 / 8.0;
                 let (mut from, mut dir) = (vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0), Vec3::NEG_Z);
@@ -3285,20 +3288,24 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 }
                 v.sim.ev.append(&mut out.ev);
             }
-            if nest() == 2 && (30..90).contains(&f) && f % 6 == 0 && !v.sim.chunks.iter().any(|c| c.body.grid.count > 800) {
-                // si mangia il piede dal lato della casa
-                if let Some(w) = v.sim.props.touched(tree + Vec3::Y, 0.4).into_iter().next() {
-                    for s in [-0.4, 0.0, 0.4] {
-                        v.sim.strike(w, tree + vec3(s, 0.6, 0.0), Vec3::NEG_Z, &crate::sim::BLAST);
-                    }
+            let felled = v.sim.chunks.iter().any(|c| c.body.grid.count > 800);
+            if [2, 4].contains(&nest()) && (30..150).contains(&f) && f % 6 == 0 && !felled {
+                // colpi di pistola che tagliano il piede dal mezzo ai bordi: cade da dove lo spingono, sulla casa
+                let x = [0.0, -0.16, 0.16, -0.32, 0.32][(f / 6 % 5) as usize];
+                let from = tree + vec3(x, 0.7, 5.0);
+                let far = v.sim.raycast(from, Vec3::NEG_Z, 6.0).0;
+                let at = from + Vec3::NEG_Z * far;
+                if let Some(w) = v.sim.props.touched(at, 0.4).into_iter().next() {
+                    v.sim.strike(w, at, Vec3::NEG_Z, &crate::sim::SLUG);
                 }
             }
             let (eye, to) = [
-                (vec3(45.0, 1.9, 64.0), vec3(65.0, 6.2, 51.0)),
+                (vec3(41.5, 1.9, 67.5), vec3(59.0, 7.8, 49.0)),
                 (vec3(50.0, 1.9, 64.0), vec3(62.0, 4.6, 50.0)),
                 (tree + vec3(12.0, 1.9, 7.0), tree + vec3(0.0, 4.6, -4.0)),
                 (vec3(51.5, 1.9, 61.0), vec3(63.0, 4.0, 48.5)),
-            ][nest().min(3)];
+                (tree + vec3(15.0, 1.7, -1.0), tree + vec3(0.0, 4.4, -4.5)),
+            ][nest().min(4)];
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
         }
         // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca
