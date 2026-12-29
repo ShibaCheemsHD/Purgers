@@ -157,6 +157,8 @@ struct Shown {
     open: bool,
     /// È un nemico in piedi.
     foe: bool,
+    /// È una Macina o un Aquilone: vedi `style::TITAN`.
+    titan: bool,
 }
 
 struct Part {
@@ -880,6 +882,8 @@ fn sync(
         }
     }
     let foes = view.sim.beasts().count();
+    let titans = view.sim.kites.iter().flat_map(|k| k.bodies()).chain(view.sim.wheels.iter().flat_map(|w| w.bodies())).count()
+        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>();
     // i Muri appena chiamati salgono da sotto terra
     let rising: Vec<(u32, f32)> = view
         .sim
@@ -917,8 +921,10 @@ fn sync(
             lair: b.grid.lair,
             open: false,
             foe: false,
+            titan: false,
         });
         s.foe = n < foes;
+        s.titan = s.foe && n >= foes - titans;
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else if s.open { &mats.6 } else if s.lair { &mats.4 } else { &mats.0 };
@@ -998,7 +1004,7 @@ fn sync(
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
                 // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
                 let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
-                let tag = if ours { style::ANGEL } else { s.foe as u32 };
+                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else { 0 } };
                 let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));

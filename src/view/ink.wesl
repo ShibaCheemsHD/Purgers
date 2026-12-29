@@ -112,7 +112,7 @@ fn vertex(packed: Vertex) -> Out {
     let hurt = 1.0 - 0.60 * v.uv_b.x;
     let near = clamp(7.0 / away, 0.30, 1.3);
     // attorno ai nemici si vede da più lontano, ma sempre più fine: su una pulce a cento metri coprirebbe tutto
-    let who = mesh_functions::get_tag(packed.instance_index);
+    let who = (mesh_functions::get_tag(packed.instance_index) & 15u);
     let foe = who == 1u;
     // nella resa naturale il mondo ha un segno più fine: quello pieno resta a chi si muove (vedi `ANGEL` in style.rs)
     let bold = select(1.0, nib.ink.w, foe || who == 3u);

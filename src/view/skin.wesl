@@ -1528,7 +1528,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Ciò che sta fermo sul terreno ne porta addosso un po': schizzi di fango in basso, muschio dove è umido o in ombra, polvere
     // e terra su ciò che guarda in alto. È la terra di quel punto, con la stessa trama: così muri, tronchi e massi nascono da lì
     @if(!LONTANO)
-    if (look == 7 && mood.shade.w > 1.5 && mesh_functions::get_tag(in.instance_index) == 0u && !real_floor && ids.y != 57u && earthy(ids)) {
+    if (look == 7 && mood.shade.w > 1.5 && (mesh_functions::get_tag(in.instance_index) & 15u) == 0u && !real_floor && ids.y != 57u && earthy(ids)) {
         let at = in.world_position.xyz;
         let h = lift(at);
         if (h > -0.6 && h < 2.6) {
@@ -1787,7 +1787,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // l'erba è lo sfondo dei nemici: da qualche metro in là si spegne e si accosta alla terra, così stacca chi ci cammina sopra
         c = mix(c, vivid(c, 0.92) * 0.66, smoothstep(5.0, 16.0, distance(in.world_position.xyz, view.world_position)));
     }
-    if (look == 7 && mood.lit.x > 0.9 && mesh_functions::get_tag(in.instance_index) == 1u) {
+    if (look == 7 && mood.lit.x > 0.9 && (mesh_functions::get_tag(in.instance_index) & 15u) == 1u) {
         // i nemici sono rossi come la carne dei nidi: non affondano mai nel buio, e hanno un filo caldo lungo tutto l'orlo,
         // che nient'altro nel gioco ha. Col contorno nero fa un doppio bordo, che stacca anche rosso su rosso
         c = max(c, vivid(color, 1.25) * 0.26);
@@ -1797,7 +1797,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c = mix(c, vec3<f32>(1.0, 0.46, 0.16) * 0.95, smoothstep(0.66 - e, 0.66 + e, rim) * 0.85 * (1.0 - smoothstep(25.0, 45.0, away)));
     }
     if (look == 7 && mood.shade.y > 0.5) {
-        let who = mesh_functions::get_tag(in.instance_index);
+        let who = (mesh_functions::get_tag(in.instance_index) & 15u);
         if (who == 1u || who == 3u) {
             if (who == 1u) { c = max(c, vivid(color, 1.15) * 0.46 * (0.6 + 0.4 * open)); }
             // chi si muove ha sempre un orlo del colore del sole dalla parte del sole, e dall'altra uno freddo appena accennato:
@@ -1855,7 +1855,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let thick = mix(1.0, 0.50, smoothstep(3.0, 30.0, in.world_position.y)) * mix(0.72, 1.28, bank);
         var d = mix(far, far * thick, smoothstep(5.0, 25.0, far));
         // chi attacca si deve vedere arrivare: la nebbia lo copre meno, e di giorno da lontano è una sagoma scura
-        if (mesh_functions::get_tag(in.instance_index) == 1u) {
+        if ((mesh_functions::get_tag(in.instance_index) & 15u) == 1u) {
             d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far));
             // da lontano il corpo è una tinta sola e accesa: luci e ombre dentro pochi punti lo mimetizzerebbero
             let day = smoothstep(0.05, 0.45, lum(fog.base_color.rgb));

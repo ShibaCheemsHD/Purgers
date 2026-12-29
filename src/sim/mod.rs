@@ -1727,12 +1727,21 @@ impl World {
         // la carne morta cede sotto chi spinge: chi resta fermo contro un mucchio lo scosta tutto, coi corpi che stanno
         // dietro a reggerlo, perché non deve chiudere una porta
         let dead = |c: &Chunk| matter::of(c.main).kind == matter::Break::Pulp || matches!(c.main, voxel::mat::BONE | voxel::mat::PLATE);
-        let mut heap = false;
+        let heap = stuck && hits.iter().filter_map(|h| self.phys.colliders[*h].parent()).any(|rb| self.chunks.iter().any(|c| c.rb == rb && dead(c)));
+        if heap {
+            // e se il mucchio non ha dove andare, incastrato in una porta, ci passa in mezzo a mezzo passo
+            let flesh: std::collections::HashSet<RigidBodyHandle> = self.chunks.iter().filter(|c| dead(c)).map(|c| c.rb).collect();
+            let bones = |h: ColliderHandle, c: &Collider| heavy(h, c) && c.parent().is_some_and(|b| !flesh.contains(&b));
+            let filter = QueryFilter::default().groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS)).predicate(&bones);
+            let q = self.phys.query_pipeline_with_filter(filter);
+            let half = vec3(want.x * 0.5, want.y, want.z * 0.5);
+            let through = legs.move_shape(DT, &q, &shape, &Pose::from_translation(at + mid), half, |_| {});
+            if through.translation.with_y(0.0).length() > go.translation.with_y(0.0).length() {
+                go = through;
+            }
+        }
         for h in hits {
             let Some(rb) = self.phys.colliders[h].parent() else { continue };
-            if stuck && self.chunks.iter().any(|c| c.rb == rb && dead(c)) {
-                heap = true;
-            }
             let b = &mut self.phys.bodies[rb];
             let d = b.center_of_mass() - at;
             let push = vec3(want.x, 0.0, want.z) / DT;
