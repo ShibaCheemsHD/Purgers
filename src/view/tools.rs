@@ -400,6 +400,7 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             };
             const EDGE: Vec3 = vec3(0.0, 0.0, -1.73);
             let size = vec3(wide.max(1.0), big, big);
+            let size = size * vec3(1.0, 1.0 + 1.4 * (big - 1.0), 1.0);
             parts[1] = Transform::from_translation(EDGE - EDGE * size).with_scale(size);
             Moves { parts, ..still }
         }
@@ -582,7 +583,7 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
         // tutta sopra la testa, coi reni indietro; poi giù con tutto il corpo, e ci resta piantata
         let up = Stance {
             at: vec3(0.02, 0.62, -0.38),
-            yaw: 0.30,
+            yaw: 0.45,
             lift: 1.30,
             roll: 0.0,
             twist: -0.45,
@@ -593,7 +594,7 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
         };
         let down = Stance {
             at: vec3(0.02, 0.10, -0.66),
-            yaw: 0.42,
+            yaw: 0.78,
             lift: -0.42,
             roll: 0.0,
             twist: -0.50,
@@ -664,8 +665,7 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
             let burst = span(t, 0.0, 0.05) * (1.0 - span(t, 0.10, 0.34));
             Stance {
                 at: vec3(0.02, 0.19 + 0.05 * burst, -0.64 - 0.12 * burst),
-                // un poco a destra: da dietro il corpo la coprirebbe tutta
-                yaw: 0.62 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
+                yaw: 0.80 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
                 lift: -0.30 + (p.t * 61.0).sin() * 0.008,
                 roll: 0.0,
                 twist: -0.80 + 0.24 * burst,
@@ -731,13 +731,16 @@ pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMu
         let x = turn * Vec3::X * k.half();
         // il lampo della crescita, poi il filo d'oro a terra e un velo che si alza dalla lama
         let hot = 1.0 + 2.2 * (1.0 - span(k.t, plow::GROW, plow::GROW + 0.22)) * g;
-        let gold = vec4(2.9, 2.2, 0.95, 1.0) * (hot * fade);
-        for (y, r, dim) in [(0.10, 0.10, 1.0), (0.42, 0.22, 0.45), (0.85, 0.34, 0.16)] {
-            let up = Vec3::Y * y * (0.4 + 0.6 * g);
-            cloud.trace(Kind::Beam, c + up - x, c + up + x, r, life, gold * dim);
+        let gold = vec4(3.4, 2.4, 0.9, 1.0) * (hot * fade);
+        for (y, r, dim) in [(0.10, 0.26, 1.4), (0.50, 0.34, 0.5)] {
+            cloud.trace(Kind::Beam, c + Vec3::Y * y - x, c + Vec3::Y * y + x, r, life, gold * dim);
         }
-        for s in [-1.0, 1.0] {
-            cloud.glow(c + x * s + Vec3::Y * 0.35, 0.55 * g, life, gold * 0.5);
+        // la parete di luce: aloni che si sovrappongono, più bassi e forti vicino a terra
+        const N: i32 = 8;
+        for k in -N..=N {
+            let at = c + x * (k as f32 / N as f32);
+            cloud.glow(at + Vec3::Y * 0.30, 1.0 * g, life, gold * 1.0);
+            cloud.glow(at + Vec3::Y * 0.95, 1.3 * g, life, gold * 0.42);
         }
         let n = (g * 3.0) as usize;
         for _ in 0..n {

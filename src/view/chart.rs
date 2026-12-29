@@ -57,7 +57,11 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             at: n.at,
             icon: n.kind.icon(),
             name: nest_name(n),
-            color: if n.pure.is_some() { GRACE } else { FOUL },
+            color: match n.pure {
+                Some(_) => GRACE,
+                None if s.quest.goal == Goal::Purge && n.kind == Lair::Womb => LAMP,
+                None => FOUL,
+            },
             near: n.reach,
             drawn: false,
             done: n.pure.is_some(),
@@ -126,7 +130,9 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         seen: 0.0,
     }));
     // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
-    out.extend(s.zone.yards.iter().zip(&s.seen).map(|(y, been)| Place {
+    // (dove c'è l'obiettivo basta il suo segno)
+    let taken = |p: Vec2| s.quest.posts.iter().any(|q| q.state != State::Done && q.at.xz().distance(p) < 14.0);
+    out.extend(s.zone.yards.iter().zip(&s.seen).filter(|(y, _)| !taken(y.0)).map(|(y, been)| Place {
         at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
         icon: if *been { Icon::Check } else { Icon::Site },
         name: y.2.short().into(),

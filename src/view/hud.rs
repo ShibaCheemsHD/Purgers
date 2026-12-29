@@ -671,6 +671,8 @@ fn chart_page(b: &mut Build, p: &mut ChildSpawnerCommands) {
                             p.spawn(say);
                         });
                     }
+                    let say = b.kit.say("in orange: your objective", 17.0, LAMP);
+                    p.spawn(say);
                 });
                 b.group(p, None, Node { margin: UiRect::top(px(8)), ..row(8.0) }, |b, p| {
                     b.key(p, b.opts.say(Do::Map), 24.0);

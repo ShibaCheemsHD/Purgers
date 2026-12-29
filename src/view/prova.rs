@@ -465,7 +465,7 @@ pub fn from_args() -> Option<Script> {
         "armi" => vec![20, 30, 40, 50, 60, 70],
         // falciata, leva, colpo d'ala
         "raschia" => vec![30, 36, 44, 70, 76, 86, 110, 116, 122, 130],
-        "spinta" => vec![28, 38, 46, 56, 70, 86, 104, 130, 216, 222, 228, 240],
+        "spinta" => vec![140, 150, 160, 170, 220, 230, 238],
         "caldaia" => vec![100, 204, 214, 222, 234, 264],
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
@@ -3114,7 +3114,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         "spinta" => {
             arm = Arm::Scraper;
             // una spalata, poi uno schianto
-            heavy = (20..60).contains(&f) || (200..204).contains(&f);
+            heavy = (190..228).contains(&f) || (330..334).contains(&f);
             // la direzione è quella scelta all'inizio: si legge una volta sola
             static WAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
             let turn = Quat::from_rotation_y(*WAY.get_or_init(|| v.sim.players[0].yaw));
@@ -3122,8 +3122,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             target = at + turn * vec3(0.0, 1.2, -60.0);
             // di spalle, poi dall'alto
             let (eye, to) = match f {
-                100..=180 => (vec3(0.0, 13.0, 9.0), vec3(0.0, 0.0, 2.0)),
-                181..=300 => (vec3(3.6, 1.7, 0.6), vec3(0.0, 0.9, -1.4)),
+                260..=300 => (vec3(0.0, 13.0, 9.0), vec3(0.0, 0.0, 2.0)),
+                301..=420 => (vec3(3.6, 1.7, 0.6), vec3(0.0, 0.9, -1.4)),
                 _ => (vec3(1.9, 3.1, 4.6), vec3(0.0, 0.5, -3.0)),
             };
             l.fixed = Some((Transform::from_translation(at + turn * eye).looking_at(at + turn * to, Vec3::Y), 1.0));
