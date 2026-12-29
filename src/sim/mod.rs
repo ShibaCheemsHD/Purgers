@@ -575,6 +575,8 @@ pub struct Player {
     pub air: f32,
     /// Muco che incolla le gambe, 1..0: un colpo d'ala lo strappa via.
     pub mire: f32,
+    /// Per quanti secondi ancora passa in mezzo alla carne morta, che lo rallenta soltanto: vedi `walk`.
+    pub wade: f32,
     /// Botta dell'atterraggio, 1..0: finché dura si cammina a fatica.
     pub jar: f32,
     want_jump: f32,
@@ -808,6 +810,7 @@ impl World {
                     bite: Vec3::ZERO,
                     gloom: 0.0,
                     mire: 0.0,
+                    wade: 0.0,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -1630,7 +1633,7 @@ impl World {
             p.vel.y -= FALL * DT;
         }
         let (from, want, rising) = (p.pos, p.vel * DT, p.vel.y > 0.0);
-        let (moved, ground) = self.walk(from, want, rising);
+        let (moved, ground) = self.walk(i, from, want, rising);
         let p = &mut self.players[i];
         p.pos += moved;
         // contro un ostacolo la velocità si perde, non si accumula
@@ -1682,13 +1685,24 @@ impl World {
 
     /// Muove chi gioca tra strutture e macerie: ci sbatte, ci sale, scavalca i gradini bassi, e sposta ciò che può.
     /// Restituisce lo spostamento vero e se ha qualcosa sotto i piedi.
-    fn walk(&mut self, from: Vec3, want: Vec3, rising: bool) -> (Vec3, bool) {
+    fn walk(&mut self, i: usize, from: Vec3, want: Vec3, rising: bool) -> (Vec3, bool) {
+        // la carne morta cede sotto chi spinge: chi resta fermo contro un mucchio lo scosta tutto, coi corpi che stanno
+        // dietro a reggerlo, e intanto ci passa in mezzo a passo lento, perché non deve chiudere una porta
+        let dead = |c: &Chunk| matter::of(c.main).kind == matter::Break::Pulp || matches!(c.main, voxel::mat::BONE | voxel::mat::PLATE);
+        let wade = &mut self.players[i].wade;
+        *wade = (*wade - DT).max(0.0);
+        let wading = *wade > 0.0;
+        let mut flesh = std::collections::HashSet::new();
+        if wading {
+            flesh.extend(self.chunks.iter().filter(|c| dead(c)).map(|c| c.rb));
+        }
+        let want = if wading { vec3(want.x * 0.6, want.y, want.z * 0.6) } else { want };
         let shape = Capsule::new(Vec3::Y * -0.53, Vec3::Y * 0.53, 0.32);
         let mid = Vec3::Y * 0.85;
         // qui solo i pezzi caduti: il terreno è il piano y = 0, e contro una lastra il passo ogni tanto si fermava.
         // Le strutture in piedi si guardano sotto, cubetto per cubetto: costa molto meno
         let heavy = |_: ColliderHandle, c: &Collider| match c.parent() {
-            Some(_) => c.mass() >= LIGHT,
+            Some(b) => c.mass() >= LIGHT && !flesh.contains(&b),
             None => false,
         };
         let filter = QueryFilter::default().groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS)).predicate(&heavy);
@@ -1724,22 +1738,7 @@ impl World {
             }
         }
         let stuck = go.translation.with_y(0.0).length() < flat_want.length() * 0.4;
-        // la carne morta cede sotto chi spinge: chi resta fermo contro un mucchio lo scosta tutto, coi corpi che stanno
-        // dietro a reggerlo, perché non deve chiudere una porta
-        let dead = |c: &Chunk| matter::of(c.main).kind == matter::Break::Pulp || matches!(c.main, voxel::mat::BONE | voxel::mat::PLATE);
-        let heap = stuck && hits.iter().filter_map(|h| self.phys.colliders[*h].parent()).any(|rb| self.chunks.iter().any(|c| c.rb == rb && dead(c)));
-        if heap {
-            // e se il mucchio non ha dove andare, incastrato in una porta, ci passa in mezzo a mezzo passo
-            let flesh: std::collections::HashSet<RigidBodyHandle> = self.chunks.iter().filter(|c| dead(c)).map(|c| c.rb).collect();
-            let bones = |h: ColliderHandle, c: &Collider| heavy(h, c) && c.parent().is_some_and(|b| !flesh.contains(&b));
-            let filter = QueryFilter::default().groups(groups(G_DEBRIS, G_STATIC | G_DEBRIS)).predicate(&bones);
-            let q = self.phys.query_pipeline_with_filter(filter);
-            let half = vec3(want.x * 0.5, want.y, want.z * 0.5);
-            let through = legs.move_shape(DT, &q, &shape, &Pose::from_translation(at + mid), half, |_| {});
-            if through.translation.with_y(0.0).length() > go.translation.with_y(0.0).length() {
-                go = through;
-            }
-        }
+        let heap = wading || stuck && hits.iter().filter_map(|h| self.phys.colliders[*h].parent()).any(|rb| self.chunks.iter().any(|c| c.rb == rb && dead(c)));
         for h in hits {
             let Some(rb) = self.phys.colliders[h].parent() else { continue };
             let b = &mut self.phys.bodies[rb];
@@ -1759,6 +1758,15 @@ impl World {
             } else if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
                 b.apply_impulse((push * 0.25 + Vec3::Y * 0.3) * b.mass(), true);
             }
+        }
+        // finché è nel mucchio ci resta dentro: a tornare solido lì in mezzo ne sarebbe spinto fuori all'indietro
+        let near = |c: &Chunk| {
+            let b = &self.phys.bodies[c.rb];
+            let d = b.center_of_mass() - at;
+            dead(c) && b.mass() >= LIGHT && (-0.3..1.9).contains(&d.y) && d.with_y(0.0).length() < 0.9
+        };
+        if heap && (!wading || self.chunks.iter().any(near)) {
+            self.players[i].wade = 0.3;
         }
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
