@@ -525,7 +525,7 @@ pub fn from_args() -> Option<Script> {
         "centinaia" => (30..780).step_by(6).collect(),
         // un otre abbattuto in volo, poi uno che arriva al nido e l'orda che ne esce; senza nidi, la bomba
         // in mezzo si salta il tempo in cui l'orda si allarga nella foschia
-        "macina" => (30..2400).step_by(spaced(60)).collect(),
+        "macina" | "mantice" => (30..2400).step_by(spaced(60)).collect(),
         "aquilone" => (30..2400).step_by(spaced(60)).collect(),
         "otre" => (30..1140).chain(3290..4190).step_by(spaced(5)).collect(),
         // il corpo da vicino, da sgonfio a teso
@@ -723,6 +723,7 @@ pub fn plugin(app: &mut App) {
                     | "otre"
                     | "aquilone"
                     | "macina"
+                    | "mantice"
                     | "volo"
                     | "partita"
                     | "gioco"
@@ -812,7 +813,7 @@ pub fn plugin(app: &mut App) {
                         const BACK: f32 = std::f32::consts::PI;
                         v.sim.show_mantice(FOE, BACK - 0.55, Stance { walk: 0.10, ..default() });
                         if !std::env::args().any(|a| a == "--film") {
-                            v.sim.show_mantice(FOE + vec3(24.0, 0.0, 0.0), BACK + 0.35, Stance { walk: 0.0, plant: 1.0, gape: 1.0, full: 1.0 });
+                            v.sim.show_mantice(FOE + vec3(24.0, 0.0, 0.0), BACK + 0.35, Stance { walk: 0.0, plant: 1.0, gape: 1.0, full: 1.0, ..default() });
                         }
                         // nel filmato stanno davanti a lui, dalla parte opposta a chi guarda
                         let film = std::env::args().any(|a| a == "--film");
@@ -1079,7 +1080,7 @@ pub fn plugin(app: &mut App) {
                         v.sim.lone_throat(vec3(x, 0.0, 0.0), Vec3::Z, size);
                     }
                 }
-                "otre" | "aquilone" | "macina" => {
+                "otre" | "aquilone" | "macina" | "mantice" => {
                     let s = &mut v.sim;
                     (s.pack, s.fleas) = (vec![], vec![]);
                     // un posto aperto a una quarantina di metri dal bordo di un nido, con la visuale libera
@@ -1099,6 +1100,19 @@ pub fn plugin(app: &mut App) {
                     (s.players[0].pos, s.players[0].prev, s.players[0].yaw) = (p, p, yaw);
                     s.players[0].kit.endless = true;
                     l.yaw = yaw;
+                    if std::env::args().any(|a| a == "mantice") {
+                        let side = d.cross(Vec3::Y);
+                        s.spawn_bellows(p + d * 42.0, Mode::Fight);
+                        // una casa sulla sua strada, i compagni davanti, e un muro dietro cui ripararsi
+                        let g = crate::sim::flora::Kind::House(0).grid(0);
+                        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+                        s.add(s.soil.on(p + d * 31.0 - side * 1.5) - half, 0.0, g);
+                        for k in 0..9 {
+                            let q = p + d * (9.0 + 1.1 * k as f32) + side * (3.0 + 4.0 * (k as f32 * 2.4).sin());
+                            s.spawn_flea(s.soil.on(q), yaw, Mode::Dummy);
+                        }
+                        return;
+                    }
                     if self::wheel() {
                         let at = s.soil.on(p + d * 62.0);
                         s.spawn_wheel(at, Mode::Fight);
@@ -4022,6 +4036,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     plant: ease(6.6, 8.0) - ease(14.6, 15.6),
                     gape: (ease(7.7, 8.4) - 0.85 * ease(11.7, 12.2) + 0.55 * ease(12.5, 12.7) - 0.70 * ease(13.6, 14.6)).max(0.0) + shake,
                     full: (0.17 - 0.17 * (gone / LAP * std::f32::consts::TAU * 2.0).cos()) * (1.0 - ease(6.4, 7.0)) + ease(8.4, 11.4) - blast,
+                    ..default()
                 };
                 let at = FOE - ahead * 9.0 + ahead * (gone * STRIDE / REST / LAP) - ahead * 0.5 * (blast - ease(13.2, 14.4));
                 v.sim.move_mantice(0, at, yaw, how);
@@ -4473,6 +4488,65 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             } else if f > 200 && l.orda_from < 100 {
                 l.orda_from = 100;
                 println!("MACINA {f}: morta");
+            }
+        }
+        "mantice" => {
+            use crate::sim::bellows::Act;
+            let p = v.sim.players[0].pos;
+            (v.sim.calm, v.sim.due) = (9.0, vec![]);
+            v.sim.players[0].hp = v.sim.players[0].hp.max(60.0);
+            arm = Arm::Boiler;
+            let sim = &mut v.sim;
+            // `orda_from` conta i respiri: al primo si scappa, al secondo si sgonfia, al terzo un miracolo in gola
+            if let Some(m) = sim.bellows.first() {
+                let d = flat_of(m.pos - p);
+                let gap = d.length();
+                // dispari = sta respirando
+                if m.act == [Act::Plant, Act::Stalk][l.orda_from as usize % 2] {
+                    l.orda_from += 1;
+                }
+                let turn = l.orda_from.div_ceil(2);
+                target = m.gola();
+                match (turn, m.act) {
+                    // corre via, poi esce di lato quando sta per soffiare
+                    (1, Act::Suck) => (mv, dash) = if m.t > 1.2 { (vec2(0.35, -1.0), false) } else { (Vec2::ZERO, false) },
+                    (1, Act::Hold) => (mv, dash) = (vec2(1.0, 0.0), m.t > 0.2 && m.t < 0.3),
+                    (2, Act::Plant | Act::Suck | Act::Hold) => {
+                        let side = if (p - m.pos).dot(m.ahead().cross(Vec3::Y)) > 0.0 { 0 } else { 1 };
+                        mv = if m.act == Act::Plant { vec2(1.0, 0.0) } else { vec2(0.0, -1.0) };
+                        dash = m.act == Act::Plant && m.t > 0.3 && m.t < 0.36;
+                        if let Some(k) = (0..2).find(|k| m.boil[side][*k] > 0.0) {
+                            target = m.on_boil(side, k);
+                            fire = true;
+                        }
+                    }
+                    // la spallata la vede arrivare e la schiva all'indietro; fra un respiro e l'altro tiene le distanze
+                    (_, Act::Slam) => (mv, dash) = (vec2(0.0, -1.0), m.t > 0.5 && m.t < 0.56),
+                    (1.., Act::Stalk) if m.wind < 3.5 && gap < 15.0 => mv = vec2(0.0, -1.0),
+                    _ => {}
+                }
+                let look = l.orda.unwrap_or(m.gola()).lerp(m.gola(), 0.10);
+                l.orda = Some(look);
+                let dir = flat_of(look - p).normalize_or(Vec3::Z);
+                let dir = l.eye.unwrap_or(dir).lerp(dir, 0.05).normalize_or(dir);
+                l.eye = Some(dir);
+                let across = dir.cross(Vec3::Y);
+                let far = p - dir * 8.0 + across * 4.4 + Vec3::Y * 2.8;
+                let to = far + (p + Vec3::Y * 1.8 - far).normalize() + (look - far).normalize() * 1.6;
+                let far = far.with_y(far.y.max(sim.soil.at(far) + 1.4));
+                l.fixed = Some((Transform::from_translation(far).looking_at(to, Vec3::Y), 0.85));
+                if f % 30 == 0 {
+                    println!("MANTICE {f}: respiro {turn} {:?} {:.1}s a {gap:.1} m, {:.1} m/s, pustole {:?}, vita {:.2}, ingoiati {}, chi gioca {:.0}", m.act, m.t, m.speed, m.boil, m.pool, m.eaten, sim.players[0].hp);
+                }
+                if turn == 3 && m.act == Act::Suck && m.t > 2.0 {
+                    let (id, at) = (m.id, m.gola());
+                    let foe = sim.foes().into_iter().find(|f| f.id == id);
+                    sim.ev.push(crate::sim::Ev::Bolt(at));
+                    foe.into_iter().for_each(|f| sim.strike_down(f));
+                }
+            } else if f > 200 && l.orda_from < 100 {
+                l.orda_from = 100;
+                println!("MANTICE {f}: morto");
             }
         }
         "pustola" => {

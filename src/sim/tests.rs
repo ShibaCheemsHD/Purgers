@@ -5942,6 +5942,240 @@ mod wheel {
     }
 }
 
+/// Il Mantice: cammina, risucchia, risputa, e i modi di aprirlo e di ucciderlo.
+mod bellows {
+    use super::super::bellows::{Act, Hit};
+    use super::super::*;
+
+    fn field(far: f32) -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = w.soil.on(Vec3::ZERO);
+        w.spawn_bellows(vec3(0.0, 0.0, far), Mode::Fight);
+        w
+    }
+    fn step(w: &mut World, inp: Input) {
+        w.step(&[inp]);
+        for b in w.bellows.iter().flat_map(|m| m.bodies()) {
+            assert!(b.pose.translation.is_finite() && b.pose.rotation.is_normalized(), "posa rotta");
+        }
+    }
+    fn until(w: &mut World, secs: f32, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            w.players[0].hp = 100.0;
+            step(w, Input::default());
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.bellows.first().map(|m| (m.act, m.t, m.pos)));
+        t
+    }
+    fn act(a: Act) -> impl Fn(&World) -> bool {
+        move |w| w.bellows.first().is_some_and(|m| m.act == a)
+    }
+    fn hit(w: &mut World, bit: Hit, n: usize) {
+        let (mut out, mut rng) = (Out::default(), Rng::new(3));
+        for _ in 0..n {
+            let at = w.bellows[0].gola();
+            w.bellows[0].damage(bit, at, Vec3::X, &BURST, &mut rng, &mut out);
+        }
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+    fn smite(w: &mut World, by: f32) {
+        let foe = w.foes().into_iter().find(|f| f.id == w.bellows[0].id).unwrap();
+        let mut out = Out::default();
+        w.harm(foe, by, Vec3::Y, 1.0, &mut out);
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+
+    #[test]
+    fn mantice_cammina_senza_scatti_e_coi_piedi_a_terra() {
+        let mut w = field(-48.0);
+        let mut when = (Act::Stalk, 0.0);
+        let (mut worst, mut deep) = (0.0f32, 0.0f32);
+        let t = until(&mut w, 40.0, |w| w.bellows[0].pos.length() < 21.0);
+        println!("MANTICE da 48 a 21 m in {t:.1} s");
+        assert!((8.0..25.0).contains(&t));
+        for _ in 0..1500 {
+            w.players[0].hp = 100.0;
+            step(&mut w, Input::default());
+            for (k, b) in w.bellows[0].bodies().enumerate() {
+                let far = b.pose.translation.distance(b.prev.translation);
+                // la spallata è una frustata: là il limite è più largo
+                let far = if w.bellows[0].act == Act::Slam { far * 0.6 } else { far };
+                if far > worst {
+                    (worst, deep) = (far, k as f32);
+                    when = (w.bellows[0].act, w.bellows[0].t);
+                }
+            }
+        }
+        println!("MANTICE salto massimo {worst:.2} m, pezzo {deep}, {when:?}");
+        assert!(worst < 0.6);
+    }
+    #[test]
+    fn mantice_trascina_e_risputa() {
+        let mut w = field(-24.0);
+        until(&mut w, 12.0, act(Act::Suck));
+        for k in 0..4 {
+            w.spawn_flea(vec3(k as f32 - 1.5, 0.0, -6.0), 0.0, Mode::Dummy);
+        }
+        let from = w.players[0].pos;
+        until(&mut w, 8.0, act(Act::Hold));
+        let near = w.players[0].pos.distance(from);
+        println!("MANTICE trascina chi sta fermo di {near:.1} m, ha ingoiato {}", w.bellows[0].eaten);
+        assert!(near > 5.0);
+        assert!(w.bellows[0].eaten > 0);
+        until(&mut w, 3.0, act(Act::Blast));
+        assert!(!w.fleas.is_empty(), "non risputa chi ha ingoiato");
+        assert!(w.bellows[0].eaten == 0);
+        until(&mut w, 14.0, act(Act::Suck)); // e poi ricomincia
+    }
+    #[test]
+    fn mantice_da_lontano_si_scappa() {
+        let mut w = field(-24.0);
+        until(&mut w, 12.0, act(Act::Suck));
+        let from = w.players[0].pos.distance(w.bellows[0].pos);
+        for _ in 0..(3.5 / DT) as usize {
+            // spalle a lui, di corsa
+            step(&mut w, Input { mv: Vec2::new(0.0, 1.0), sprint: true, yaw: std::f32::consts::PI, ..Default::default() });
+        }
+        let to = w.players[0].pos.distance(w.bellows[0].pos);
+        println!("MANTICE scappando da {from:.1} a {to:.1} m");
+        assert!(to > from + 2.0);
+    }
+    #[test]
+    fn mantice_strappa_il_muro_di_chi_si_ripara() {
+        let mut w = field(-22.0);
+        w.bellows[0].wind = 6.0;
+        let g = flora::Kind::House(0).grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+        w.add(vec3(0.0, 0.0, -5.0) - half, 0.0, g);
+        w.players[0].pos = w.soil.on(vec3(0.0, 0.0, 3.0));
+        until(&mut w, 25.0, act(Act::Suck));
+        let (from, mut most) = (w.players[0].pos, 0.0f32);
+        for _ in 0..(1.0 / DT) as usize {
+            step(&mut w, Input::default());
+        }
+        assert!(w.players[0].pos.distance(from) < 0.5, "il muro non ripara");
+        while w.bellows[0].act == Act::Suck {
+            w.players[0].hp = 100.0;
+            let t = std::time::Instant::now();
+            step(&mut w, Input::default());
+            most = most.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("MANTICE strappa {} pezzi di muro, chi si ripara scivola di {:.1} m, passo più lungo {most:.1} ms", w.bellows[0].rubble, w.players[0].pos.distance(from));
+        assert!(w.bellows[0].rubble > 2);
+    }
+    #[test]
+    fn mantice_solo_un_miracolo_in_gola_lo_uccide() {
+        let mut w = field(-24.0);
+        // le armi no, neanche in gola
+        until(&mut w, 12.0, act(Act::Suck));
+        hit(&mut w, Hit::Gut, 400);
+        hit(&mut w, Hit::Shell(0), 400);
+        assert!(w.bellows[0].alive && w.bellows[0].pool == 1.0);
+        let at = w.bellows[0].gola();
+        let foe = w.foes().into_iter().find(|f| f.id == w.bellows[0].id).unwrap();
+        assert!(foe.at.distance(at) < 0.1);
+        smite(&mut w, 1.2);
+        assert_eq!(w.bellows[0].act, Act::Dying);
+        until(&mut w, 4.0, |w| w.bellows.is_empty());
+        let high = |w: &World| w.chunks.iter().map(|c| c.body.pose.translation.y).fold(0.0, f32::max);
+        let (first, mut top) = (high(&w), 0.0f32);
+        for k in 0..240 {
+            top = top.max(high(&w));
+            if [0, 1, 5, 30, 120].contains(&k) {
+                let far = w.links.iter().map(|l| {
+                    let [a, b] = l.ends.map(|e| w.chunk(e.0).map(|i| w.chunks[i].body.pose.transform_point(e.1)));
+                    a.zip(b).map_or(-1.0, |(a, b)| a.distance(b))
+                });
+                println!("MANTICE dopo {k}: {} pezzi, {} giunture, la più aperta {:.2}", w.chunks.len(), w.links.len(), far.fold(0.0, f32::max));
+            }
+            w.step(&[Input::default()]);
+        }
+        println!("MANTICE carcassa: il pezzo più alto da {first:.1} m sale a {top:.1} m, poi sta a {:.1} m", high(&w));
+        assert!(top < first + 0.4, "la carcassa salta");
+        assert!(w.links.len() > 15, "la carcassa va a pezzi");
+        let low = w.chunks.iter().map(|c| c.body.pose.translation.y).fold(f32::MAX, f32::min);
+        println!("MANTICE morto: {} pezzi, il più basso a {low:.1} m", w.chunks.len());
+        assert!(w.chunks.len() > 10 && low > -4.0);
+    }
+    #[test]
+    fn mantice_chiuso_un_miracolo_lo_apre() {
+        let mut w = field(-40.0);
+        (0..60).for_each(|_| step(&mut w, Input::default()));
+        smite(&mut w, 1.2);
+        assert_eq!(w.bellows[0].act, Act::Gasp);
+        assert!(w.bellows[0].pool == 1.0);
+        until(&mut w, 1.0, |w| w.bellows[0].bare());
+        smite(&mut w, 1.2);
+        assert_eq!(w.bellows[0].act, Act::Dying);
+    }
+    #[test]
+    fn mantice_ogni_pezzo_perso_cambia_qualcosa() {
+        let mut w = field(-40.0);
+        (0..60).for_each(|_| step(&mut w, Input::default()));
+        // da quante parti si vede una pustola, fra quelle che la guardano dal suo lato
+        let m = &w.bellows[0];
+        let (ahead, right) = (m.ahead(), m.ahead().cross(Vec3::Y));
+        let views = |w: &World, s: usize, k: usize| {
+            let at = w.bellows[0].on_boil(s, k);
+            let out = if s == 0 { right } else { -right };
+            let from = (0..60).map(|i| {
+                let a = (i % 12) as f32 / 11.0 * 2.6 - 1.3;
+                (out * a.cos() + ahead * a.sin()).normalize() * 14.0 + Vec3::Y * ((i / 12) as f32 * 2.0 - 5.0)
+            });
+            let seen = from.filter(|v| matches!(w.bellows[0].raycast(at + *v, -v.normalize(), 20.0), Some((_, Hit::Boil(a, b), ..)) if (a, b) == (s, k)));
+            seen.count()
+        };
+        let all = [(1, 0), (1, 1), (0, 0), (0, 1)].map(|(s, k)| views(&w, s, k));
+        println!("PUSTOLE viste da {all:?} punti su 60");
+        assert!(all.iter().all(|n| *n > 15));
+        for (s, k) in [(1, 0), (1, 1), (0, 0), (0, 1)] {
+            hit(&mut w, Hit::Boil(s, k), 100);
+        }
+        assert_eq!(views(&w, 1, 0), 0);
+        assert_eq!((w.bellows[0].breath(), w.bellows[0].act), (0.0, Act::Gasp));
+        until(&mut w, 12.0, act(Act::Stalk));
+        (0..60).for_each(|_| step(&mut w, Input::default()));
+        assert!(w.bellows[0].bare(), "coi polmoni sgonfi resta aperto");
+
+        let mut w = field(-40.0);
+        (0..120).for_each(|_| step(&mut w, Input::default()));
+        let quick = w.bellows[0].speed;
+        assert!(!w.bellows[0].bare());
+        hit(&mut w, Hit::Door(0), 300);
+        assert!(w.bellows[0].bare());
+        hit(&mut w, Hit::Knee(0, 0, 6), 300);
+        hit(&mut w, Hit::Knee(1, 1, 19), 300);
+        hit(&mut w, Hit::Knee(1, 0, 16), 300);
+        (0..180).for_each(|_| step(&mut w, Input::default()));
+        let lost = w.bellows[0].knee.iter().flatten().filter(|k| **k <= 0.0).count();
+        println!("MANTICE va a {quick:.1} m/s, zoppo a {:.1}, ginocchia perse {lost}", w.bellows[0].speed);
+        assert!(lost == 2 && w.bellows[0].speed < quick * 0.5);
+        assert!(w.bellows[0].pool == 1.0);
+    }
+    #[test]
+    fn mantice_pesa_poco() {
+        let mut w = field(-46.0);
+        (0..30).for_each(|_| w.step(&[Input::default()]));
+        let time = |w: &mut World| {
+            let t = std::time::Instant::now();
+            (0..300).for_each(|_| w.step(&[Input::default()]));
+            t.elapsed().as_secs_f32() / 300.0 * 1000.0
+        };
+        let with = time(&mut w);
+        w.bellows.clear();
+        let without = time(&mut w);
+        println!("MANTICE passo con {with:.3} ms, senza {without:.3} ms");
+        assert!(with - without < 1.0);
+    }
+}
+
 // ------------------------------------------------------------------ crolli
 
 /// Disegna di lato ciò che c'è nel mondo, senza scheda video: un fotogramma ogni `each` passi, in un foglio solo.

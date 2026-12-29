@@ -558,6 +558,23 @@ pub fn spawn(
                 let n = (*v as usize).clamp(2, 14) / 2 + 1;
                 spray.dust(*p, n, 1.2 + v * 0.16, 0.7, dust());
             }
+            Ev::Draft { from, to, time, wide } => {
+                let vel = (*to - *from) / time.max(0.05);
+                // davanti all'obiettivo una lingua diventa un faro: lì solo polvere
+                let eye = look.eye();
+                let k = ((eye - *from).dot(vel) / vel.length_squared().max(0.01)).clamp(0.0, *time);
+                let near = (*from + vel * k).distance(eye) < 4.0;
+                if !near {
+                    let m = Cloud::plain(Kind::Gust, *from, vel, (*wide, wide * 0.5), *time, vec4(1.0, 0.95, 0.82, 1.0));
+                    spray.c.add(Mote { lay: Lay::Along(0.24), ..m });
+                }
+                // la terra che si porta via: nuvole che si stringono arrivando
+                if !near && spray.r() < 0.8 {
+                    let size = wide * (4.0 + 4.0 * spray.r());
+                    let m = Cloud::plain(Kind::Smoke, *from, vel * 0.75, (size, size * 0.5), *time, dust().with_w(0.8));
+                    spray.c.add(m);
+                }
+            }
             Ev::Thud(p, v) => {
                 let k = (*v * 0.12).clamp(0.4, 1.6);
                 if *v > 5.5 {

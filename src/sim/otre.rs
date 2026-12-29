@@ -394,6 +394,7 @@ impl World {
     pub(super) fn prick(&mut self, hit: impl Fn(Vec3) -> Option<(f32, Vec3)>, out: &mut Out) {
         self.prick_kites(&hit, out);
         self.prick_wheels(&hit, out);
+        self.prick_bellows(&hit, out);
         for k in 0..self.otri.len() {
             if let Some((by, dir)) = hit(self.otri[k].center()).filter(|_| self.otri[k].alive) {
                 self.otri[k].smite(by, dir, 3.0, &mut self.rng, out);

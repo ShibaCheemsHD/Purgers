@@ -42,6 +42,8 @@ const HIGH: f32 = 46.0;
 const FALL: f32 = -30.0;
 /// L'Aquilone aspetta il sì di Marco: finché è falso non accompagna le pattuglie.
 const KITES: bool = false;
+/// Il Mantice pure: acceso, a metà delle zone esce lui al posto della Macina, mai tutti e due.
+pub const BELLOWS: bool = false;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
@@ -856,9 +858,15 @@ impl World {
             && let Some(at) = self.offstage(None)
         {
             s.ground = true;
-            self.spawn_wheel(at, Mode::Fight);
+            let name = if BELLOWS && self.rng.f() < 0.5 {
+                self.spawn_bellows(at, Mode::Fight);
+                "Il Mantice"
+            } else {
+                self.spawn_wheel(at, Mode::Fight);
+                "La Macina"
+            };
             out.ev.push(Ev::Sound(Snd::Roar, at, 1.6));
-            out.ev.push(Ev::Label("La Macina".into()));
+            out.ev.push(Ev::Label(name.into()));
         }
 
         // il montacarichi

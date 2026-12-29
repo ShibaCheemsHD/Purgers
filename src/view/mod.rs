@@ -887,9 +887,11 @@ fn sync(
     }
     let foes = view.sim.beasts().count();
     let titans = view.sim.kites.iter().flat_map(|k| k.bodies()).chain(view.sim.wheels.iter().flat_map(|w| w.bodies())).count()
-        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>();
+        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
     // il Mantice, che sta in fondo, ha la carne degli altri
-    let bellows = view.sim.macine.iter().filter(|m| !m.kinds.is_empty()).map(|m| m.parts.len()).sum::<usize>();
+    let bellows = view.sim.macine.iter().filter(|m| !m.kinds.is_empty()).map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
     // i Muri appena chiamati salgono da sotto terra
     let rising: Vec<(u32, f32)> = view
         .sim

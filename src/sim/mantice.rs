@@ -419,8 +419,8 @@ fn basket(p: Vec3) -> Shape {
 }
 
 /// Lunghezze della zampa: braccio e avambraccio. Il piede è a parte, e resta piatto.
-const ARM: f32 = 2.15;
-const SHIN: f32 = 2.65;
+pub(super) const ARM: f32 = 2.15;
+pub(super) const SHIN: f32 = 2.65;
 /// Quanto sta alta la caviglia.
 const HEEL: f32 = 0.85;
 /// Il braccio, dalla spalla in giù lungo `-y`. Il gomito si piega verso `+z`.
@@ -491,7 +491,7 @@ fn foot(p: Vec3) -> Shape {
 /// Tronco (0) e fermaglio (12); le due metà del petto; i polmoni vuoti e pieni, destro e sinistro; le due gerle; braccio, avambraccio e piede.
 const KINDS: usize = 17;
 /// Quanti gradi di pieno ha un polmone, e dove stanno fra i pezzi: a due a due, destro e sinistro.
-const FILLS: [usize; 4] = [3, 13, 15, 5];
+pub(super) const FILLS: [usize; 4] = [3, 13, 15, 5];
 fn shapes() -> &'static [Grid; KINDS] {
     static MODEL: OnceLock<[Grid; KINDS]> = OnceLock::new();
     MODEL.get_or_init(|| {
@@ -524,7 +524,7 @@ fn shapes() -> &'static [Grid; KINDS] {
 }
 
 /// Una zampa: dove si attacca, dove posa il piede da ferma, quanto è grande, da che parte piega.
-const LEGS: [(Vec3, Vec3, f32, f32); 2] =
+pub(super) const LEGS: [(Vec3, Vec3, f32, f32); 2] =
     [(Vec3::new(2.30, 4.70, -1.30), Vec3::new(3.25, 0.0, -1.85), 1.08, 1.0), (Vec3::new(1.70, 3.90, 3.15), Vec3::new(2.45, 0.0, 3.10), 0.85, -1.0)];
 
 /// Quanto è lungo un passo, e per quanta parte del giro il piede resta a terra.
@@ -538,17 +538,42 @@ pub struct Stance {
     pub plant: f32,
     pub gape: f32,
     pub full: f32,
+    /// Quanto pende di lato, quanto è sceso, e quanto si butta avanti (o tira indietro) soffiando.
+    pub roll: f32,
+    pub down: f32,
+    pub kick: f32,
+}
+/// Lo stampo di un pezzo.
+pub fn mould(kind: usize) -> &'static Grid {
+    &shapes()[kind]
+}
+pub(super) fn sized(g: &Grid, big: f32) -> Grid {
+    let mut g = g.clone();
+    if big != 1.0 {
+        g.origin *= big;
+        g.size *= big;
+    }
+    g
+}
+/// Dove si attacca al tronco ogni pezzo, nell'ordine di `pose_mantice`.
+pub(super) fn joints() -> Vec<(usize, Vec3)> {
+    let mut all = vec![(1, NAPE)];
+    for (odd, s) in [(0, 1.0f32), (1, -1.0)] {
+        let at = [(0, HINGE), (1, HILUM), (2, ROOT), (3, LEGS[0].0), (6, LEGS[1].0)];
+        all.extend(at.map(|(k, p)| (2 + 9 * odd + k, p * vec3(s, 1.0, 1.0))));
+    }
+    all
 }
 impl World {
     /// Dove sta ogni pezzo: stampo, posto, verso, grandezza.
-    fn pose_mantice(&self, at: Vec3, yaw: f32, how: Stance) -> Vec<(usize, Vec3, Quat, f32)> {
+    pub(super) fn pose_mantice(&self, at: Vec3, yaw: f32, how: Stance) -> Vec<(usize, Vec3, Quat, f32)> {
         let turn = Quat::from_rotation_y(yaw);
         let floor = self.soil.on(at);
         // risucchiando si abbassa sulle zampe e alza il petto; camminando il peso va da un lato all'altro
         let (w, go) = (how.walk, 1.0 - how.plant);
-        let sink = 0.55 + 0.08 * go * (w * TAU * 2.0).cos() - 0.35 * how.plant;
-        let lean = turn * Quat::from_rotation_z(0.05 * go * (w * TAU).sin()) * Quat::from_rotation_x(0.15 + 0.06 * how.gape + 0.02 * go * (w * TAU * 2.0).sin());
-        let on = |p: Vec3| floor + Y * sink + lean * p;
+        let sink = 0.55 + 0.08 * go * (w * TAU * 2.0).cos() - 0.35 * how.plant - how.down;
+        let lean = turn * Quat::from_rotation_z(0.05 * go * (w * TAU).sin() + how.roll) * Quat::from_rotation_x(0.15 - 0.22 * how.kick + 0.06 * how.gape + 0.02 * go * (w * TAU * 2.0).sin());
+        let on = |p: Vec3| floor + Y * sink - turn * Z * how.kick + lean * p;
         let nape = 0.42 * how.gape + 0.03 * go * (w * TAU * 2.0 + 0.6).sin();
         let mut all = vec![(0usize, on(Vec3::ZERO), lean, 1.0f32), (12, on(NAPE), lean * Quat::from_rotation_x(nape), 1.0)];
         for (odd, s) in [(0, 1.0f32), (1, -1.0)] {
@@ -597,12 +622,7 @@ impl World {
     }
     fn cast_mantice(&mut self, kind: usize, pos: Vec3, rot: Quat, big: f32) -> Body {
         self.ids += 1;
-        let mut g = shapes()[kind].clone();
-        if big != 1.0 {
-            g.origin *= big;
-            g.size *= big;
-        }
-        Body::new(self.ids, g, Pose::from_parts(pos, rot))
+        Body::new(self.ids, sized(mould(kind), big), Pose::from_parts(pos, rot))
     }
     /// Fermo, per guardarlo.
     pub fn show_mantice(&mut self, at: Vec3, yaw: f32, how: Stance) {

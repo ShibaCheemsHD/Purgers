@@ -40,6 +40,7 @@ pub mod kiting;
 pub mod macina;
 pub mod mantice;
 pub mod wheel;
+pub mod bellows;
 pub mod otre;
 pub mod anatomy;
 pub mod lair;
@@ -246,6 +247,8 @@ pub enum Ev {
     Burst(Vec3),
     Died(Vec3, bool),
     Dust(Vec3, f32),
+    /// Una lingua d'aria che corre da qui a lì: secondi che ci mette, e quanto è larga.
+    Draft { from: Vec3, to: Vec3, time: f32, wide: f32 },
     /// Un pezzo di qualcosa è arrivato a terra: di che materia, e quanto conta da 0 a 1.
     Fell { at: Vec3, m: u8, bulk: f32 },
     Thud(Vec3, f32),
@@ -634,6 +637,7 @@ pub enum Target {
     Otre(usize),
     Kite(usize, kiting::Hit),
     Wheel(usize, wheel::Hit),
+    Bellows(usize, bellows::Hit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
     /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
@@ -710,6 +714,7 @@ pub struct World {
     /// Aquiloni, solo i vivi.
     pub kites: Vec<kiting::Kite>,
     pub wheels: Vec<wheel::Wheel>,
+    pub bellows: Vec<bellows::Bellows>,
     /// Solo da guardare, ferme; quella viva sta in `wheels`.
     pub macine: Vec<macina::Macina>,
     /// Le razze di scorticato di ogni nido, nello stesso ordine dei nidi. Chi non nasce da un nido pesca fra tutte.
@@ -874,6 +879,7 @@ impl World {
             otri: vec![],
             kites: vec![],
             wheels: vec![],
+            bellows: vec![],
             macine: vec![],
             breeds: vec![],
             due: vec![],
@@ -1181,6 +1187,7 @@ impl World {
             .chain(self.kites.iter().flat_map(|k| k.bodies()))
             .chain(self.wheels.iter().flat_map(|w| w.bodies()))
             .chain(self.macine.iter().flat_map(|s| &s.parts))
+            .chain(self.bellows.iter().flat_map(|b| b.bodies()))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.movers().chain(self.props.iter().map(|w| &w.body))
@@ -1206,7 +1213,7 @@ impl World {
 
     /// Quanti nemici ci sono adesso.
     pub fn foes_alive(&self) -> usize {
-        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len() + self.kites.len() + self.wheels.len()
+        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len() + self.kites.len() + self.wheels.len() + self.bellows.len()
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
@@ -1251,6 +1258,7 @@ impl World {
         self.run_otri(&mut out);
         self.run_kites(&mut out);
         self.run_wheels(&mut out);
+        self.run_bellows(&mut out);
         self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_gloom(&mut out);
@@ -1412,6 +1420,21 @@ impl World {
         self.links.push(Link { joint, ends: [a, b] });
     }
 
+    /// Come `link`, ma la giuntura riposa dov'è adesso e si piega al massimo di `give`.
+    fn splice(&mut self, a: (u32, Vec3), b: (u32, Vec3), turn: bevy::math::Quat, give: f32) {
+        let (Some(i), Some(j)) = (self.chunk(a.0), self.chunk(b.0)) else { return };
+        use rapier3d::prelude::JointAxis::{AngX, AngY, AngZ};
+        let mut joint = SphericalJointBuilder::new().contacts_enabled(false);
+        for ax in [AngX, AngY, AngZ] {
+            joint = joint.limits(ax, [-give, give]);
+        }
+        let mut joint: rapier3d::prelude::GenericJoint = joint.build().into();
+        joint.set_local_frame1(Pose::from_parts(a.1, turn));
+        joint.set_local_frame2(Pose::from_parts(b.1, bevy::math::Quat::IDENTITY));
+        let joint = self.phys.insert_impulse_joint(self.chunks[i].rb, self.chunks[j].rb, joint);
+        self.links.push(Link { joint, ends: [a, b] });
+    }
+
     fn remove_chunk(&mut self, k: usize) -> Body {
         let c = self.chunks.swap_remove(k);
         self.links.retain(|l| l.ends.iter().all(|e| e.0 != c.body.id));
@@ -1470,7 +1493,8 @@ impl World {
             let b = &self.phys.bodies[c.rb];
             let p = b.center_of_mass();
             let mut deep = self.soil.at(p) - p.y;
-            if c.tips.is_empty() && !b.is_sleeping() && turn(c.body.id, self.tick) {
+            // chi è legato a una carcassa no: tirarlo su a scatti la spingeva tutta in cielo
+            if c.tips.is_empty() && !b.is_sleeping() && turn(c.body.id, self.tick) && !self.tied(c.body.id) {
                 let low = b.colliders().iter().map(|c| self.buried(&self.phys.colliders[*c])).fold(0.0, f32::max);
                 deep = deep.max(low.min(0.6));
             }
@@ -1664,7 +1688,7 @@ impl World {
             }
         }
         let foot = p.pos.y;
-        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()).chain(self.wheels.iter().flat_map(|w| w.girth(foot))) {
+        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()).chain(self.wheels.iter().flat_map(|w| w.girth(foot))).chain(self.bellows.iter().flat_map(|b| b.girth())) {
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
             if d.length() < r && p.pos.y < c.y + 1.3 {
                 p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.6;
@@ -1867,6 +1891,11 @@ impl World {
                 best = (t, Target::Wheel(i, b), n, m);
             }
         }
+        for (i, w) in self.bellows.iter().enumerate() {
+            if let Some((t, b, n, m)) = w.raycast(o, d, best.0) {
+                best = (t, Target::Bellows(i, b), n, m);
+            }
+        }
         for (i, h) in self.hoard.iter().enumerate() {
             if let Some((t, b, n, m)) = h.raycast(o, d, best.0) {
                 best = (t, Target::Hoarder(i, b), n, m);
@@ -1972,6 +2001,7 @@ impl World {
                         | Target::Otre(_)
                         | Target::Kite(..)
                         | Target::Wheel(..)
+                        | Target::Bellows(..)
                         | Target::Hoarder(..)
                         | Target::Portal(_)
                         | Target::Throat(..)
@@ -2006,6 +2036,7 @@ impl World {
                     | Target::Otre(_)
                     | Target::Kite(..)
                     | Target::Wheel(..)
+                    | Target::Bellows(..)
                     | Target::Hoarder(..)
                     | Target::Portal(_)
             );
@@ -2036,6 +2067,13 @@ impl World {
                 }
                 self.touch(self.wheels[i].id);
                 self.wheels[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Bellows(i, b) => {
+                if matches!(b, bellows::Hit::Shell(_)) {
+                    self.ring(m, at, dir.reflect(n), shot, out);
+                }
+                self.touch(self.bellows[i].id);
+                self.bellows[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 self.touch(self.fleas[i].id);
