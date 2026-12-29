@@ -607,10 +607,14 @@ fn crag_afar(b0: Bed, q: vec2<f32>, world: vec3<f32>, away: f32, foot: f32) -> B
     let g = world.xz;
     let mean = textureSampleLevel(floor_tex, grain_sampler, q, CRAG * 2, 10.0).rgb;
     let y = world.y + dot(g, vec2<f32>(0.16, -0.10)) + 1.6 * noise(g * 0.09);
-    let layer = noise(vec2<f32>(y * 0.9, 4.0)) * 0.6 + mix(0.5, noise(vec2<f32>(y * 2.9, 8.0)), kept(2.9, foot)) * 0.4;
-    let blot = noise(g * 0.13 + 13.0) * 0.55 + mix(0.5, noise(g * 0.8 + 5.0), kept(0.8, foot)) * 0.45;
+    let layer = noise(vec2<f32>(y * 0.7, 4.0));
+    let blot = noise(g * 0.10 + 13.0) * 0.65 + mix(0.5, noise(g * 0.37 + 5.0), kept(0.37, foot)) * 0.35;
+    // quattro tinte piatte, come da vicino
+    let t = clamp(layer * 0.5 + blot * 0.5, 0.0, 0.999) * 6.0 - 1.0;
+    let e = clamp(foot * 4.0, 0.02, 0.5);
+    let tone = clamp(floor(t) + smoothstep(1.0 - e, 1.0, fract(t)), 0.0, 3.0) / 3.0;
     let much = smoothstep(14.0, 45.0, away) * 0.85;
-    b.color = mix(b.color, mean * mean * (0.40 + 0.62 * layer + 0.58 * blot), much);
+    b.color = mix(b.color, mean * mean * (0.72 + 0.56 * tone), much);
     b.lean *= 1.0 - 0.6 * much;
     b.height = mix(b.height, 0.25 + 0.5 * blot, much);
     return b;
@@ -728,7 +732,7 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
         }
     }
 
-    // si sommano solo le trame che contano, e dove due si contendono il posto vince la più alta
+    // si sommano solo le trame che contano, e dove due si contendono il posto vince la più alta, con un bordo netto
     var out = Floor(vec3<f32>(0.0), vec2<f32>(0.0), 0.0, 0.0, 0.0, sun, 0.0);
     @if(SEMPLICE) {
         var b = bed(first, q, z, ddx, ddy);
@@ -742,12 +746,12 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
             if (all[k] < 0.06) { all[k] = 0.0; continue; }
             beds[k] = bed(k, q, z, ddx, ddy);
             if (k == CRAG && away > 14.0) { beds[k] = crag_afar(beds[k], q, world, away, foot); }
-            all[k] += beds[k].height * 0.55 * smoothstep(0.06, 0.30, all[k]);
+            all[k] += beds[k].height * 0.35 * smoothstep(0.06, 0.30, all[k]);
             top = max(top, all[k]);
         }
         var sum = 0.0;
         for (var k = 0; k < BEDS; k++) {
-            let much = max(all[k] - top + 0.16, 0.0);
+            let much = max(all[k] - top + 0.06, 0.0);
             if (all[k] <= 0.0 || much <= 0.0) { continue; }
             let b = beds[k];
             out.color += b.color * much;
