@@ -780,6 +780,7 @@ impl World {
                 let p = &mut self.players[0];
                 let gulped = p.gloom > 0.0 || p.limp.is_none();
                 (p.hp, p.bark, p.since_hurt, p.fly) = (100.0, 40.0, 99.0, None);
+                p.hurt.risen();
                 if gulped {
                     // chi è finito nel buio ricade da questa parte
                     self.unlimb(0);

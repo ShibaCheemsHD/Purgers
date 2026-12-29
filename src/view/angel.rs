@@ -209,6 +209,16 @@ fn wear(cmd: &mut Commands, e: Entity, all: Sizes, low: bool, meshes: &mut Asset
     cmd.spawn((Mesh3d(all[0].clone()), pen, MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::ANGEL), NotShadowCaster, ChildOf(e), Worn(all, low)));
 }
 
+/// Il petto spaccato si vede: `skin.wesl` ci apre le crepe col fuoco dentro.
+pub fn split(view: Res<super::View>, tops: Query<&Limb>, mut parts: Query<(&ChildOf, &mut MeshTag), With<Worn>>) {
+    let open = view.sim.players[0].hurt.broken(crate::sim::hurt::Part::Torso);
+    for (up, mut tag) in &mut parts {
+        if tops.get(up.0).is_ok_and(|l| matches!(l, Limb::Body)) {
+            tag.set_if_neq(MeshTag::new(super::style::ANGEL + if open { 64 } else { 0 }));
+        }
+    }
+}
+
 /// Sceglie la versione: il suo dettaglio più fine deve restare sotto pochi punti dello schermo.
 pub fn fit(
     look: Res<Look>,
@@ -563,7 +573,7 @@ pub fn animate(
     let eyes = look.cam.compute_affine().inverse();
     let pet = cue.pet.map(|(at, up)| (eyes.transform_point3(at), eyes.transform_vector3(up)));
     let on = first && off < 0.15;
-    let o = hands.see(&own::Cue { dt: time.delta_secs(), now, on, pitch: look.pitch, yaw: look.yaw, aim: look.aim_t, p, pose: &pose, pet, mend: look.mend });
+    let o = hands.see(&own::Cue { dt: time.delta_secs(), now, on, pitch: look.pitch, yaw: look.yaw, aim: look.aim_t, p, pose: &pose, pet, mend: p.hurt.mend.map(|t| t / crate::sim::hurt::MEND).or(look.mend) });
     // chi allarga il campo visivo vuole vedere più mondo, non braccia stirate: loro restano come a novanta gradi
     let flat = (look.lens * 0.5).tan() / (LENS * 0.5).tan();
     let root = Transform::from_scale(vec3(flat, flat, 1.0) * CLOSE);

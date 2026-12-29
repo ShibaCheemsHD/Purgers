@@ -3770,6 +3770,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         }
         "angelo" => {
             let c = v.sim.players[0].pos + Vec3::Y * 1.20;
+            if a_ferite() {
+                v.sim.players[0].hurt.part[2] = 1.0;
+            }
             let o = match f {
                 ..=60 => vec3(0.7, 0.4, 2.0),
                 61..=66 => vec3(-1.1, 0.2, -1.8),
@@ -3973,6 +3976,19 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                         arm = if f < 190 { Arm::Punch } else { Arm::Scraper };
                         fire = matches!(f, 45 | 95 | 140) || (230..300).contains(&f);
                         target = c + if f > 120 && f < 200 { vec3(3.4, 0.2, -4.6) } else { vec3(-0.5, -0.45, -2.9) };
+                    }
+                    if clip == 27 {
+                        // le ferite: si rompono una alla volta, poi una garza
+                        arm = Arm::Punch;
+                        let p = &mut v.sim.players[0];
+                        for (k, at) in [(0, 60), (2, 100), (1, 140), (3, 180)] {
+                            if f == at {
+                                p.hurt.part[k] = 1.0;
+                                (p.hp, p.since_hurt) = (p.hp - 18.0, 0.0);
+                            }
+                        }
+                        p.since_hurt = p.since_hurt.min(2.5);
+                        l.bind = f == 215;
                     }
                     if clip == 24 {
                         mv = if f > 120 { Vec2::Y } else { Vec2::ZERO };

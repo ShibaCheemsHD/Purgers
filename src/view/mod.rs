@@ -235,6 +235,8 @@ pub struct Look {
     pub edge: Option<[Vec3; 2]>,
     /// A che punto è la garza che ci si sta avvolgendo, 0..1.
     pub mend: Option<f32>,
+    /// Il tasto delle garze, premuto da poco.
+    pub bind: bool,
     pub arm: Arm,
     pub help: bool,
     /// La mappa è aperta, e lo è stata almeno una volta.
@@ -390,6 +392,7 @@ impl Plugin for ViewPlugin {
             palms: default(),
             edge: None,
             mend: None,
+            bind: false,
             arm: Arm::Boiler,
             help: true,
             map: false,
@@ -464,7 +467,7 @@ impl Plugin for ViewPlugin {
                 dent::update,
                 skin::follow,
                 (hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
+                (angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
                 (fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
                 (style::outline, style::chalk).chain(),
                 sound::play,
@@ -564,6 +567,7 @@ fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    time: Res<Time>,
     wheel: Res<AccumulatedMouseScroll>,
     flow: Res<Flow>,
     opts: Res<Opts>,
@@ -579,6 +583,9 @@ fn controls(
     let sens = 0.0021 * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
     look.yaw -= motion.delta.x * sens.x;
     look.pitch = (look.pitch - motion.delta.y * sens.y).clamp(-1.45, 1.45);
+    // le braccia rotte spostano la mira davvero: il mirino dice sempre dove va il colpo
+    let sway = view.sim.players[0].hurt.waver(view.sim.time, look.aim_t > 0.5) * time.delta_secs().min(0.05);
+    (look.yaw, look.pitch) = (look.yaw + sway.x, (look.pitch + sway.y).clamp(-1.45, 1.45));
     if keys.just_pressed(opts.key(Do::Map)) && flow.stage == Stage::Shift {
         look.map = !look.map;
         look.toured = true;
@@ -617,6 +624,7 @@ fn controls(
     look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
     look.right |= mouse.just_pressed(MouseButton::Right) && armed;
     look.hand |= keys.just_pressed(opts.key(Do::Use));
+    look.bind |= keys.just_pressed(opts.key(Do::Mend));
     look.call |= keys.just_pressed(opts.key(Do::Supply));
     look.dash |= keys.just_pressed(opts.key(Do::Wing));
     look.reload |= keys.just_pressed(opts.key(Do::Reload));
@@ -707,6 +715,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
         halo: look.halo || look.cmd.halo,
         hand: look.hand && flow.stage == Stage::Shift || look.cmd.hand,
         call: look.call || look.cmd.call,
+        mend: look.bind || look.cmd.mend,
         arm: look.arm,
         digit: look.digit.max(look.cmd.digit),
         turn: look.turn + look.cmd.turn,
@@ -716,6 +725,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
     };
     (look.jump, look.fire, look.dash, look.reload, look.digit) = (false, false, false, false, 0);
     (look.right, look.halo, look.call, look.turn) = (false, false, false, 0);
+    (look.bind, look.cmd.mend) = (false, false);
     // anche quelli di una prova: a trenta fotogrammi il secondo passo richiuderebbe il lancio appena aperto
     (look.cmd.halo, look.cmd.digit, look.cmd.turn) = (false, 0, 0);
     // nel deposito la mano la usa il giro del gioco

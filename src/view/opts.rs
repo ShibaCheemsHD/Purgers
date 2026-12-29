@@ -18,9 +18,10 @@ pub enum Do {
     Halo,
     Use,
     Supply,
+    Mend,
     Map,
 }
-pub const DOS: usize = 12;
+pub const DOS: usize = 13;
 /// Nome nel file, a schermo, e tasto di partenza.
 pub const KEYS: [(Do, &str, &str, KeyCode); DOS] = [
     (Do::Ahead, "avanti", "Forward", KeyCode::KeyW),
@@ -34,6 +35,7 @@ pub const KEYS: [(Do, &str, &str, KeyCode); DOS] = [
     (Do::Halo, "aureola", "Halo: cast a miracle", KeyCode::KeyQ),
     (Do::Use, "usa", "Use, open, call the lift", KeyCode::KeyE),
     (Do::Supply, "rifornimento", "Call the supply station", KeyCode::KeyT),
+    (Do::Mend, "garza", "Wrap a gauze: heals everything", KeyCode::KeyG),
     (Do::Map, "mappa", "Map and miracles", KeyCode::Tab),
 ];
 /// I tasti che si possono scegliere, e come si chiamano a schermo. Gli altri servono al gioco o ai menu.

@@ -893,7 +893,11 @@ impl World {
             l.1 += DT;
         }
         let was = std::mem::replace(&mut h.keys, [inp.fire, inp.right]);
-        let [fire, right] = [inp.fire && !was[0], inp.right && !was[1]];
+        let [mut fire, right] = [inp.fire && !was[0], inp.right && !was[1]];
+        if h.open.is_some() {
+            fire = self.dazed(i, fire);
+        }
+        let h = &mut self.players[i].halo;
         h.mute &= inp.fire || inp.right;
         if let Some(t) = &mut h.open {
             *t += DT;

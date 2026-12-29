@@ -1888,6 +1888,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // la polpa viva non affonda mai nell'ombra: è il segno che il colpo è andato a segno
     if (wound > 0.0) { c = max(c, color * 0.55 * wound); }
+    if ((mesh_functions::get_tag(in.instance_index) & 64u) != 0u) {
+        // il petto spaccato: crepe a zigzag che partono dallo sportello, col fuoco della caldaia dentro
+        let q = p - vec3<f32>(0.10, 0.30, 0.0);
+        let far = length(q.xy);
+        let turn = atan2(q.y, q.x) + (noise(p.xy * 14.0) - 0.5) * 1.1 + (noise(p.xy * 41.0) - 0.5) * 0.35;
+        let ray = abs(fract(turn * 1.1141) - 0.5) * far * 0.9;
+        let ring = abs(far - 0.13 - (noise(p.xy * 11.0 + 5.0) - 0.5) * 0.09) * 1.3;
+        let line = min(0.45 * far - ray, ring + 0.006);
+        let wide = 0.013 * (1.0 - smoothstep(0.10, 0.34, far));
+        let on = select(0.0, 1.0, p.z < 0.05 && p.y < 0.58);
+        let beat = 0.80 + 0.20 * sin(globals.time * 7.0 + p.y * 9.0);
+        c = mix(c, vec3<f32>(0.012, 0.007, 0.006), on * (1.0 - smoothstep(wide * 1.5, wide * 2.1 + 0.001, line)));
+        glow += vec3<f32>(2.6, 0.62, 0.05) * beat * on * (1.0 - smoothstep(wide * 0.6, wide + 0.001, line));
+    }
     c += glow * 900.0 * view.exposure;
     if (look == 7 && mood.lit.z > 0.0) {
         // la nebbia sale a gradini: ogni fascia di distanza è una quinta piatta

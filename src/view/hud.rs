@@ -357,7 +357,7 @@ pub fn setup(
     });
 }
 
-/// In basso a sinistra, il corpo: la vita è un'ala chiusa di dieci penne che cadono dalla punta; sotto il fiato, le ali e
+/// In basso a sinistra, il corpo: la sagoma dell'angelo dice quali parti sono ferite, i rotoli quante garze restano; sotto il fiato, le ali e
 /// i ricambi.
 fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let at = free(|n| (n.left, n.bottom, n.width, n.justify_content) = (px(16), px(28), px(92), JustifyContent::End));
@@ -379,9 +379,8 @@ fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
             }
         });
     });
-    // sopra il fiato c'è lo spazio in cui le penne cadono
     let skin = b.skin(Panel::quills());
-    let wing = free(|n| (n.left, n.bottom, n.width, n.height) = (px(116), px(0), px(340), px(88)));
+    let wing = free(|n| (n.left, n.bottom, n.width, n.height) = (px(112), px(34), px(340), px(96)));
     b.put(p, Tag::Quills, (skin, wing));
 }
 
@@ -948,7 +947,10 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     let was = b.life.max(p.hp) / 100.0;
     let low = if p.bark > 0.0 { 0.0 } else { ((0.38 - hp) / 0.06).clamp(0.0, 1.0) };
     c.skin(Tag::Quills, |s| {
-        (s.dial.y, s.dial.z, s.more.x, s.more.y) = (hp, was, p.since_hurt.min(9.0), low);
+        let [legs, arms, torso, head] = p.hurt.part;
+        s.more = vec4(legs, arms, torso, head);
+        s.dial.y = (1.0 - p.since_hurt / 0.3).clamp(0.0, 1.0);
+        (s.dial.z, s.dial.w) = (p.hurt.gauze as f32, p.hurt.mend.map_or(0.0, |t| t / crate::sim::hurt::MEND));
         s.base = if p.bark > 0.0 { MOSS } else { BONE }.to_linear().to_vec4();
     });
     // al colpo il numero sobbalza
@@ -1591,10 +1593,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
             let (say, warn) = h.say();
             (true, say, warn)
         }
-        _ if near == Some(true) && full && p.hp >= 100.0 => {
+        _ if near == Some(true) && full && p.hp >= 100.0 && p.hurt.full() => {
             (true, "Station", "Ammo and health full: it stays here, come back later")
         }
-        _ if near == Some(true) => (true, "Use the station", "Refills all ammo and closes your wounds"),
+        _ if near == Some(true) => (true, "Use the station", "Refills ammo and gauze, closes your wounds"),
         _ if near == Some(false) && full => (true, "Ammo crate", "Ammo already full: it stays here, come back later"),
         _ if near == Some(false) => (true, "Open the crate", "Rounds for Boiler and Punch"),
         (Stage::Depot, _) => match sim.stop() {
@@ -1641,7 +1643,7 @@ fn tips(
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
-    let all: [(bool, bool, String); 12] = [
+    let all: [(bool, bool, String); 13] = [
         (
             flow.stage == Stage::Depot,
             b.walked > 7.0,
@@ -1704,6 +1706,11 @@ fn tips(
             p.fly.is_some(),
             format!("Away from trouble, hold {}: you fly, right through walls and trees. In flight, press it with a side key to roll", k(Do::Wing)),
         ),
+        (
+            shift && p.hurt.gauze > 0 && (p.hp < 45.0 || p.hurt.part.iter().any(|k| *k >= 1.0)),
+            p.hurt.mend.is_some(),
+            format!("Nothing heals on its own. {} wraps a gauze: two seconds, and it closes every wound", k(Do::Mend)),
+        ),
     ];
     // ciò che si è fatto da soli non si spiega più
     let mut read = opts.tips;
@@ -1712,7 +1719,7 @@ fn tips(
             read |= 1 << i;
         }
     }
-    let shown = b.done.map(|d| d.0).or_else(|| (0..all.len()).find(|i| all[*i].0 && opts.tips & 1 << i == 0));
+    let shown = b.done.map(|d| d.0).or_else(|| [12].into_iter().chain(0..12).find(|i| all[*i].0 && opts.tips & 1 << i == 0));
     if read != opts.tips {
         // resta un attimo, col segno di fatto
         b.done = shown.filter(|i| read & 1 << i != 0).map(|i| (i, 1.0));

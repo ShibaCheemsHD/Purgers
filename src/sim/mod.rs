@@ -32,6 +32,7 @@ mod gore;
 pub mod hand;
 pub mod hoarder;
 pub mod hulk;
+pub mod hurt;
 pub mod home;
 pub mod parish;
 pub mod organ;
@@ -546,6 +547,8 @@ pub struct Input {
     /// Tasto destro col Raschiatoio in mano: finché è premuto si carica.
     pub heavy: bool,
     pub reload: bool,
+    /// Avvolge una garza: appena premuto.
+    pub mend: bool,
     /// Colpo d'ala: appena premuto.
     pub dash: bool,
     /// Lo stesso tasto finché resta giù: tenendolo si vola.
@@ -579,6 +582,8 @@ pub struct Player {
     pub cd: f32,
     pub hp: f32,
     pub since_hurt: f32,
+    /// Parti ferite e garze: vedi `hurt`.
+    pub hurt: hurt::Wounds,
     /// Verso dove sta chi l'ha colpito per ultimo, in piano; zero se non si sa.
     pub bite: Vec3,
     /// Quanto le ombre al bordo della zona l'hanno già preso, 0..1.
@@ -826,6 +831,7 @@ impl World {
                     hp: 100.0,
                     since_hurt: 99.0,
                     limp: None,
+                    hurt: Default::default(),
                     steady: 0.0,
                     bark: 0.0,
                     bite: Vec3::ZERO,
@@ -1073,7 +1079,9 @@ impl World {
             // la corteccia si strappa prima della pelle
             let soak = p.bark.min(dmg);
             p.bark -= soak;
-            p.hp = (p.hp - dmg + soak).max(least); // si muore solo durante un turno
+            let dmg = self.lodge(who, dmg - soak, out);
+            let p = &mut self.players[who];
+            p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
             p.since_hurt = 0.0;
             p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
@@ -1244,6 +1252,7 @@ impl World {
                 self.players[i].prev = self.players[i].pos;
                 continue;
             }
+            let inp = &self.tend(i, inp, &mut out);
             let inp = &self.halo(i, inp, &mut out);
             self.move_player(i, inp, &mut out);
             self.fire(i, inp, &mut out);
@@ -1600,9 +1609,6 @@ impl World {
                 p.leap = None;
             }
             return;
-        }
-        if p.since_hurt > 3.0 {
-            p.hp = (p.hp + 25.0 * DT).min(100.0);
         }
         if self.soar(i, inp, out) {
             return;

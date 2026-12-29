@@ -14,8 +14,7 @@ use bevy::math::{EulerRot, Mat3, Quat, Vec3, Vec3Swizzles, vec3};
 use bevy::prelude::Transform;
 use std::f32::consts::TAU;
 
-/// Quanto dura avvolgersi una garza, e quante fasce restano sul braccio.
-pub const MEND: f32 = 2.0;
+/// Quante fasce restano sul pugno.
 pub const BANDS: usize = 7;
 /// Quanti giri fa la mano attorno al pugno.
 const TURNS: f32 = 4.0;
