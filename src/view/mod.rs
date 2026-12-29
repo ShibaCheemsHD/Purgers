@@ -40,6 +40,7 @@ mod volume;
 mod wake;
 mod land;
 mod nest;
+mod nursery;
 mod omen;
 mod opts;
 mod otre;
@@ -132,6 +133,8 @@ pub struct View {
     /// Il paesaggio lontano, già fuso.
     afar: afar::Afar,
     dirt: Option<Vec<Option<Mesh>>>,
+    /// Erba, piedi e terreno fine attorno all'arrivo.
+    first: load::First,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
@@ -348,6 +351,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
+            nursery::plugin,
             volume::plugin,
         ))
         .init_resource::<ui::Kit>()
@@ -381,6 +385,7 @@ impl Plugin for ViewPlugin {
             ground: None,
             afar: default(),
             dirt: None,
+            first: default(),
         })
         .insert_resource(Flow::new(prova::running(), prova::old()))
         .insert_resource(if prova::running() { Opts::tried() } else { Opts::load() })
@@ -473,7 +478,8 @@ impl Plugin for ViewPlugin {
                 ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
                 (dent::update, pace::mark::<5>).chain(),
                 (skin::follow, pace::mark::<6>).chain(),
-                ((hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<7>).chain(),
+                ((hulk::update, rite::update, nest::floor, nest::caves, foot::update).chain(), pace::mark::<7>, (meadow::grow, wake::update).chain(), pace::mark::<13>).chain(),
+                ((gloom::show, fauna::show, ranges::show).chain(), pace::mark::<16>, (nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<17>).chain(),
                 ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
                 ((fx::sweep, fx::spawn, fx::update, (miracle::update, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
                 ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),

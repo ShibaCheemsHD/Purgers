@@ -908,7 +908,7 @@ pub fn show(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut skies: ResMut<Assets<Sky>>,
-    sky: Single<&MeshMaterial3d<Sky>, Without<Peak>>,
+    sky: Single<&MeshMaterial3d<Sky>, With<super::Dome>>,
     mut old: Query<(Entity, &mut Visibility), With<Peak>>,
     mut shown: Local<Shown>,
 ) {

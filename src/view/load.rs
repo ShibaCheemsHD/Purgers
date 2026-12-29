@@ -1,13 +1,13 @@
 //! Costruisce il prossimo mondo in sottofondo, superfici comprese: quando ci si entra è già tutto pronto.
 use super::mesh::{self, Fresh, Shape};
-use super::{View, nest, warm};
+use super::{View, foot, meadow, nest, warm};
 use crate::sim::shift::Zone;
 use crate::sim::voxel::Grid;
 use crate::sim::{Mode, World as Sim};
 use bevy::prelude::*;
-use bevy::tasks::TaskPoolBuilder;
+use bevy::tasks::{ComputeTaskPool, TaskPool, TaskPoolBuilder};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +26,55 @@ pub struct Baked {
     ground: Vec<Option<Mesh>>,
     dirt: Vec<Option<Mesh>>,
     afar: super::afar::Afar,
+    early: Vec<Early>,
+    first: First,
+}
+/// Ciò che si vede solo da vicino, fatto prima attorno al punto d'arrivo: farlo appena atterrati faceva andare a scatti.
+enum Early {
+    Lawn(usize, usize, Option<Mesh>),
+    Foot(u32, Vec2, Vec2, [Option<Mesh>; 2]),
+    Land(usize, Option<Mesh>),
+}
+/// Lo stesso, già sulla scheda video.
+#[derive(Default)]
+pub struct First {
+    /// Riquadri d'erba: numero e dettaglio.
+    pub lawn: Vec<(usize, usize, Option<Handle<Mesh>>)>,
+    /// Il piede di ogni struttura e il suo ingombro.
+    pub feet: Vec<(u32, Vec2, Vec2, [Option<Handle<Mesh>>; 2])>,
+    /// Zone di terreno pieno.
+    pub land: HashMap<usize, Option<Handle<Mesh>>>,
+}
+/// Quanta erba vuole la qualità scelta, in centesimi: chi costruisce in sottofondo non vede le opzioni.
+static GRASS: AtomicU32 = AtomicU32::new(100);
+fn early(sim: &Sim, pool: &TaskPool) -> Vec<Early> {
+    let eye = sim.players[0].pos.xz();
+    let lawn = meadow::around(sim, eye, GRASS.load(Ordering::Relaxed) as f32 / 100.0);
+    let feet = foot::around(sim, eye, |_| false);
+    let land = nest::fine(sim, eye);
+    pool.scope(|s| {
+        for (k, level) in lawn {
+            s.spawn(async move { Early::Lawn(k, level, meadow::tile(sim, k, level)) });
+        }
+        for (_, p, lo, hi) in feet {
+            s.spawn(async move { Early::Foot(p.body.id, lo, hi, foot::make(p, &sim.soil)) });
+        }
+        for k in land {
+            s.spawn(async move { Early::Land(k, nest::plot(sim, k)) });
+        }
+    })
+}
+/// Fa una fila di lavori finché dura il tempo, in millisecondi, pochi alla volta su tutti i processori: i primi, almeno
+/// una mandata. Quelli che restano aspettano il prossimo fotogramma.
+pub fn spell<T: Sync, R: Send + 'static>(todo: &[T], ms: f32, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let (start, f, mut made) = (std::time::Instant::now(), &f, vec![]);
+    for few in todo.chunks(hands().min(6)) {
+        made.extend(ComputeTaskPool::get_or_init(default).scope(|s| few.iter().for_each(|t| s.spawn(async move { f(t) }))));
+        if start.elapsed().as_secs_f32() * 1000.0 > ms {
+            break;
+        }
+    }
+    made
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.
 pub struct Job {
@@ -89,7 +138,7 @@ impl Pantry {
         std::thread::spawn(move || {
             let _turn = KITCHEN.lock().unwrap_or_else(|e| e.into_inner());
             let mut clock = crate::diary::Laps::new("DISPENSA");
-            let work = (hands() / 2).max(1);
+            let work = hands();
             crate::sim::lair::early(work);
             clock.lap("nidi");
             let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
@@ -99,6 +148,8 @@ impl Pantry {
             let pool = TaskPoolBuilder::new().num_threads(work).build();
             let fresh = mesh::refresh(all.iter(), &mut HashMap::new(), &mut HashSet::new(), 0.0, &pool);
             clock.lap("superfici");
+            super::afar::early(&all);
+            clock.lap("lontananza");
             let pins: Vec<_> = all.into_iter().filter_map(|b| Some((b.grid.twin()?, b.grid))).collect();
             STOCK.lock().unwrap().get_or_insert_default().extend(pins.iter().map(|p| p.0));
             _ = tx.send((fresh, pins));
@@ -117,7 +168,23 @@ const SPOON: usize = 5_000_000;
 impl Baked {
     /// Passa alla scheda video un altro cucchiaio di superfici. Vero quando sono finite.
     pub fn feed(&mut self, meshes: &mut Assets<Mesh>, much: usize) -> bool {
-        spoon(&mut self.fresh, meshes, much)
+        if !spoon(&mut self.fresh, meshes, much) {
+            return false;
+        }
+        let mut left = much as isize;
+        while left > 0 {
+            let Some(e) = self.early.pop() else { return true };
+            let mut put = |m: Option<Mesh>| {
+                left -= 2000 + m.as_ref().map_or(0, weight) as isize;
+                m.map(|m| meshes.add(m))
+            };
+            match e {
+                Early::Lawn(k, level, m) => self.first.lawn.push((k, level, put(m))),
+                Early::Foot(id, lo, hi, m) => self.first.feet.push((id, lo, hi, m.map(put))),
+                Early::Land(k, m) => _ = self.first.land.insert(k, put(m)),
+            }
+        }
+        false
     }
 }
 fn weight(m: &Mesh) -> usize {
@@ -142,7 +209,9 @@ pub fn serve(
     mut pantry: Local<Option<Pantry>>,
     mut shelf: Local<Option<(Vec<Fresh>, Vec<(usize, Grid)>)>>,
     mut open: Local<bool>,
+    opts: Res<super::opts::Opts>,
 ) {
+    GRASS.store((super::tier::tier(&opts).grass * 100.0) as u32, Ordering::Relaxed);
     if !super::prova::running() || super::prova::pantry() {
         if !std::mem::replace(&mut *open, true) {
             *pantry = Some(Pantry::open());
@@ -202,7 +271,9 @@ pub(super) fn bake(sim: Sim, mut known: HashSet<usize>, stop: &AtomicBool) -> Op
     clock.lap("terreno");
     let afar = super::afar::Afar::bake(&sim);
     clock.lap("lontananza");
-    (!quit()).then_some(Baked { sim, shapes, fresh, pins, fed: false, ground, dirt, afar })
+    let early = early(&sim, &pool);
+    clock.lap(&format!("{} riquadri attorno all'arrivo", early.len()));
+    (!quit()).then_some(Baked { sim, shapes, fresh, pins, fed: false, ground, dirt, afar, early, first: default() })
 }
 
 impl View {
@@ -230,6 +301,7 @@ impl View {
         self.fresh.clear();
         (self.ground, self.dirt) = (None, None);
         self.afar = default();
+        self.first = default();
     }
     pub fn enter_baked(&mut self, b: Baked) {
         self.enter(b.sim);
@@ -240,6 +312,7 @@ impl View {
         (self.ground, self.dirt) = (Some(b.ground), Some(b.dirt));
         self.warm = warm();
         self.afar = b.afar;
+        self.first = b.first;
     }
 }
 

@@ -723,12 +723,8 @@ impl World {
         }
         g.t += DT;
         let c = g.center();
-        let here = |p: Vec3, m: &super::mind::Mind| m.aware() && p.distance(c) < CROWD;
-        let full = if g.size < 0.95 {
-            self.fleas.iter().filter(|f| here(f.pos, &f.mind)).count() >= MAX_FLEAS
-        } else {
-            self.pack.iter().filter(|f| here(f.pos, &f.mind)).count() >= MAX_FLAYED
-        };
+        let (small, big) = self.berths(c);
+        let full = if g.size < 0.95 { small == 0 } else { big == 0 };
         g.phase = match g.phase {
             Phase::Rest(t) if g.awake && (t > DT || !full) => {
                 if t > DT {
@@ -806,6 +802,14 @@ impl World {
         }
     }
 
+    /// Quante pulci e quanti scorticati possono ancora nascere da una bocca in `c`.
+    fn berths(&self, c: Vec3) -> (usize, usize) {
+        let here = |p: Vec3, m: &super::mind::Mind| m.aware() && p.distance(c) < CROWD;
+        let fleas = self.fleas.iter().filter(|f| here(f.pos, &f.mind)).count();
+        let pack = self.pack.iter().filter(|f| here(f.pos, &f.mind)).count();
+        (MAX_FLEAS.saturating_sub(fleas), MAX_FLAYED.saturating_sub(pack))
+    }
+
     /// Nasce: lo sputa in alto e in avanti, con un arco che finisce davanti al cono.
     fn birth(&mut self, nest: usize, g: &mut Throat, n: u8, out: &mut Out) {
         let (c, size) = (g.center(), g.size);
@@ -816,7 +820,8 @@ impl World {
         let side = dir.cross(Vec3::Y);
         let foot = self.soil.on(c);
         let high = (c.y - foot.y - 0.35).max(0.8);
-        for i in 0..small.min(MAX_FLEAS.saturating_sub(self.fleas.len())) {
+        let room = self.berths(c);
+        for i in 0..small.min(room.0) {
             // a ventaglio, e quelle che escono con uno scorticato gli passano di lato
             let e = i as f32 - 0.5 * (small - 1) as f32;
             let s = side * if big > 0 && e == 0.0 { 0.0 } else { e.signum() * (0.5 + e.abs()) };
@@ -824,7 +829,7 @@ impl World {
             let v = dir * (3.6 + self.rng.f() * 1.5) + s * 1.9 + Vec3::Y * (3.6 + self.rng.f());
             self.fleas[i].burst_out(high + 0.3, v);
         }
-        for i in 0..big.min(MAX_FLAYED.saturating_sub(self.pack.len())) {
+        for i in 0..big.min(room.1) {
             let s = side * (i as f32 - 0.5 * (big - 1) as f32) * 1.7;
             let kind = self.breed(Some(nest));
             let mut f = Flayed::new(kind, foot + s, yaw, Mode::Fight, &mut self.ids, &mut self.rng);

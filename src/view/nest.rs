@@ -77,10 +77,23 @@ fn raw(foul: &[&Nest], p: Vec3) -> f32 {
 pub fn ground(sim: &Sim) -> Vec<Option<Mesh>> {
     mesh::ground(3000.0, &sim.soil)
 }
+/// Le zone di terreno che da `eye` si vedono piene, e una di loro.
+pub fn fine(sim: &Sim, eye: Vec2) -> Vec<usize> {
+    if sim.soil.flat() || sim.fence.is_some() {
+        return vec![];
+    }
+    (0..mesh::PLOTS).filter(|k| (mesh::middle(*k) - eye).abs().max_element() < FINE_LAND.0).collect()
+}
+pub fn plot(sim: &Sim, k: usize) -> Option<Mesh> {
+    let foul = foul(sim);
+    mesh::plot(&sim.soil, |p| raw(&foul, p), k)
+}
 /// Il terreno già disegnato: di che mondo è, ogni sua zona, e quali sono da rifare.
 #[derive(Default)]
 pub struct Laid {
-    world: Option<(u32, bool, usize)>,
+    world: Option<(u32, bool)>,
+    /// Quanti nidi malati c'erano quando si sono disegnate le pareti.
+    sick: usize,
     /// Ciò che si vede e ciò che fa ombra.
     zones: Vec<Option<[Entity; 2]>>,
     /// La versione da lontano di ogni zona, e quali hanno ora quella piena.
@@ -93,7 +106,7 @@ pub struct Laid {
 const FOG: f32 = 170.0;
 /// Entro questi metri il terreno è pieno, e si torna alla versione da lontano solo un po' più in là.
 const FINE_LAND: (f32, f32) = (72.0, 92.0);
-/// Zone rifatte al massimo in un fotogramma mentre qualcosa scava.
+/// Zone prenotate al massimo in un fotogramma da chi si avvicina.
 const PLOTS: usize = 3;
 /// Il terreno fa ombra da un poco più in basso, o col sole radente si riga d'ombra da solo.
 const UNDER: f32 = 0.35;
@@ -114,7 +127,8 @@ pub fn floor(
     mut land: ResMut<super::land::Land>,
 ) {
     let laid = &mut *laid;
-    let now = Some((view.epoch, view.sim.soil.flat(), foul(&view.sim).len()));
+    let now = Some((view.epoch, view.sim.soil.flat()));
+    let sick = foul(&view.sim).len();
     // dove si vede il paesaggio lontano il terreno vero si spegne
     for (k, e) in laid.zones.iter().enumerate().skip(1) {
         let on = split.real(mesh::middle(k - 1).extend(0.0).xzy());
@@ -133,7 +147,7 @@ pub fn floor(
         ]
     };
     if laid.world != now {
-        *laid = Laid { world: now, read: view.sim.soil.cuts.len(), ..default() };
+        *laid = Laid { world: now, sick, read: view.sim.soil.cuts.len(), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
         let paint = &view.sim.soil.paint;
@@ -160,11 +174,26 @@ pub fn floor(
         laid.zones = all.iter().map(|m| m.clone().map(|m| put(&mut cmd, m))).collect();
         laid.fine = vec![false; all.len()];
         laid.far = all;
+        // attorno all'arrivo il terreno pieno c'è già
+        for (k, m) in std::mem::take(&mut view.first.land) {
+            laid.fine[k + 1] = true;
+            if let (Some(m), Some(z)) = (m, laid.zones.get_mut(k + 1)) {
+                match z {
+                    Some(e) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
+                    None => *z = Some(put(&mut cmd, m)),
+                }
+            }
+        }
         // il primo pezzo è tutto il piano attorno: il suo centro non dice quanto è lontano
         if let Some(Some(e)) = laid.zones.first() {
             e.iter().for_each(|e| _ = cmd.entity(*e).remove::<bevy::camera::visibility::VisibilityRange>());
         }
         return;
+    }
+    // un nido è guarito: la carne sulle pareti sparisce, una zona alla volta
+    if laid.sick != sick {
+        laid.sick = sick;
+        laid.stale = (0..mesh::PLOTS).filter(|k| laid.fine.get(k + 1) == Some(&true)).collect();
     }
     let cuts = &view.sim.soil.cuts;
     for (lo, hi) in &cuts[laid.read.min(cuts.len())..] {
@@ -191,18 +220,17 @@ pub fn floor(
             }
         }
         if laid.stale.len() < PLOTS {
-            let next = (0..mesh::PLOTS).filter(|k| !laid.fine[k + 1] && far(*k) < FINE_LAND.0);
-            if let Some(k) = next.min_by(|a, b| far(*a).total_cmp(&far(*b))) {
+            let mut next: Vec<_> = (0..mesh::PLOTS).filter(|k| !laid.fine[k + 1]).map(|k| (far(k), k)).filter(|f| f.0 < FINE_LAND.0).collect();
+            next.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, k) in next.into_iter().take(PLOTS) {
                 laid.fine[k + 1] = true;
                 laid.stale.push(k);
             }
         }
     }
-    let foul = foul(&view.sim);
-    let n = laid.stale.len().min(PLOTS);
-    for k in laid.stale.drain(..n) {
-        let Some(e) = laid.zones.get_mut(k + 1) else { continue };
-        let Some(m) = mesh::plot(&view.sim.soil, |p| raw(&foul, p), k) else { continue };
+    let made = super::load::spell(&laid.stale, 2.0, |k| plot(&view.sim, *k));
+    for (k, m) in laid.stale.drain(..made.len()).zip(made) {
+        let (Some(e), Some(m)) = (laid.zones.get_mut(k + 1), m) else { continue };
         let m = meshes.add(m);
         match e {
             Some(e) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),

@@ -134,11 +134,11 @@ fn sum_up(frames: &mut [f32]) -> (f32, f32, f32) {
 }
 
 /// I gruppi del fotogramma, nell'ordine di `mod.rs`: quando uno scatto è colpa del processore si sa di chi.
-const GROUPS: [&str; 16] = [
-    "stile e cielo", "tuffo", "camera", "luce", "pezzi", "ammaccature", "pelle", "terreno e abitanti", "angelo", "effetti", "tratto", "suoni",
-    "interfaccia", "", "simulazione", "comandi e fasi",
+const GROUPS: [&str; 18] = [
+    "stile e cielo", "tuffo", "camera", "luce", "pezzi", "ammaccature", "pelle", "terreno", "angelo", "effetti", "tratto", "suoni",
+    "interfaccia", "erba", "simulazione", "comandi e fasi", "bestie e monti", "nidi e cose",
 ];
-static MARKS: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+static MARKS: [AtomicU32; 18] = [const { AtomicU32::new(0) }; 18];
 #[derive(Resource)]
 pub struct Tick(Instant);
 pub fn mark<const K: usize>(mut t: ResMut<Tick>) {
