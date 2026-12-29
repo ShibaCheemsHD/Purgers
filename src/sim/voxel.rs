@@ -873,19 +873,42 @@ impl Grid {
         }
         map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
     }
+    /// In pezzi della misura che `want` chiede punto per punto, mai più grandi di `top`: un blocco troppo grosso per dov'è si
+    /// divide ancora.
+    pub fn grade(&self, cells: &[usize], top: f32, want: impl Fn(Vec3) -> f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for &i in cells {
+            let p = self.center(self.cell_of(i));
+            let (mut key, mut size) = ([0; 4], top);
+            for level in 0..6 {
+                let b = voronoi((p + self.home) / size, 78 + level * 5);
+                key = [level as i32, b.x, b.y, b.z];
+                let mid = (b.as_vec3() + 0.5) * size - self.home;
+                // il muro vero non è uguale dappertutto: un blocco regge più di quello accanto
+                if size <= want(mid) * (0.7 + 0.9 * hash3(b, 91 + level)) {
+                    break;
+                }
+                size *= 0.62;
+            }
+            map.entry(key).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
     /// I gruppi attaccati per una faccia fra i soli cubetti indicati.
     pub fn extract_parts(&self, cells: &[usize]) -> Vec<Vec<usize>> {
-        let mut inside: std::collections::HashSet<usize> = cells.iter().copied().collect();
+        // un segno per casella: con un insieme, un muro intero costava dieci volte tanto
+        let mut inside = vec![false; self.cells.len()];
+        cells.iter().for_each(|&i| inside[i] = true);
         let mut out = vec![];
         for &s in cells {
-            if !inside.remove(&s) {
+            if !std::mem::take(&mut inside[s]) {
                 continue;
             }
             let (mut comp, mut k) = (vec![s], 0);
             while k < comp.len() {
                 let c = self.cell_of(comp[k]);
                 k += 1;
-                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| inside.remove(j))));
+                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| std::mem::take(&mut inside[*j]))));
             }
             out.push(comp);
         }

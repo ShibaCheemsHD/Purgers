@@ -79,7 +79,7 @@ pub use nest::Kind;
 use prop::Prop;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::prelude::{
-    ActiveCollisionTypes, Capsule, Collider, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle,
+    ActiveCollisionTypes, ActiveHooks, Capsule, Collider, ColliderBuilder, ColliderHandle, Group as Mask, ImpulseJointHandle,
     InteractionGroups, InteractionTestMode, PhysicsWorld, Pose, QueryFilter, RigidBodyBuilder, RigidBodyHandle,
     SharedShape, SphericalJointBuilder,
 };
@@ -708,6 +708,8 @@ pub struct World {
     queue: std::collections::VecDeque<Group>,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
+    /// Ciò che si è rotto ma non ancora staccato.
+    hinges: Vec<crash::Hinge>,
     /// Conti sulla stabilità in corso.
     sums: Vec<stand::Sum>,
     pub rng: Rng,
@@ -731,6 +733,8 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
 
 /// Metri al secondo verso l'alto che può prendere un pezzo appena nato da un crollo.
 const HOP: f32 = 2.0;
+/// Chili che uno scoppio riesce a lanciare: oltre, la stessa spinta si divide su più peso.
+const HEAVE: f32 = 800.0;
 
 /// Molto più sottile che largo.
 fn slabby(g: &Grid) -> bool {
@@ -771,6 +775,9 @@ impl World {
         phys.integration_parameters.dt = DT;
         // seguire i pezzi veloci costava metà della fisica: ci pensa `brake`, con un raggio solo
         phys.integration_parameters.max_ccd_substeps = 0;
+        // due pezzi appena rotti si incastrano ancora uno nell'altro: il motore li separa piano, se no quella che è solo una
+        // sovrapposizione diventa corsa, e mezzo tetto parte verso l'alto
+        phys.integration_parameters.normalized_max_corrective_velocity = 1.0;
         let mut w = World {
             players: (0..players)
                 .map(|i| Player {
@@ -853,6 +860,7 @@ impl World {
             queue: Default::default(),
             chunks: vec![],
             links: vec![],
+            hinges: vec![],
             sums: vec![],
             rng: Rng::new(7),
             time: 0.0,
@@ -1211,7 +1219,7 @@ impl World {
 
         // fisica dei pezzi staccati
         self.brake();
-        self.phys.step();
+        self.phys.step_with_events(&crash::Loose::new(&self.chunks), &());
         self.run_gore();
         self.settle_chunks(&mut out);
         if self.tick % 12 == 0 {
@@ -1270,6 +1278,7 @@ impl World {
                 shape
                     .friction(if slick { 0.45 } else { 0.8 })
                     .restitution(0.08)
+                    .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
                     .collision_groups(groups(G_DEBRIS, with))
                     .active_collision_types(ActiveCollisionTypes::default()),
             );
@@ -1473,9 +1482,9 @@ impl World {
             }
         }
         self.run_crash(knocks, out);
-        self.hasten();
         self.snap(out);
         self.sag(out);
+        self.mend(out);
     }
 
     /// Un gruppo di cubetti diventa pezzo fisico, o polvere se è troppo piccolo.
@@ -2043,7 +2052,8 @@ impl World {
                 self.hit_chunk(k, at, (c - at).normalize_or(Vec3::Y), &BLAST, out);
             } else if d < 5.0 {
                 let b = &mut self.phys.bodies[self.chunks[k].rb];
-                b.apply_impulse(((c - at) / d + Vec3::Y * 0.6) * b.mass() * 9.0 / (1.0 + d), true);
+                // la forza di uno scoppio è quella: un sasso vola, mezzo edificio non se ne accorge
+                b.apply_impulse(((c - at) / d + Vec3::Y * 0.6) * b.mass().min(HEAVE) * 9.0 / (1.0 + d), true);
             }
         }
         // il branco: chi è vicino si apre, chi è un po' più in là vola

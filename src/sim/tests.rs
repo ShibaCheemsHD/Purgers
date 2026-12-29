@@ -4811,6 +4811,49 @@ fn fell(w: &mut World, i: usize, foot: Vec3, dir: Vec3) {
     panic!("l'albero non cade");
 }
 
+/// Tagliato fine, un albero resta attaccato al ceppo e ci gira sopra: il piede non scivola via finché la fibra non si strappa
+/// a metà caduta.
+#[test]
+fn albero_gira_sul_ceppo() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = (0..6).map(|k| flora::Kind::Beech.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+    let i = w.add(Vec3::ZERO, 0.0, g);
+    let mut shots = 0;
+    while w.chunks.iter().all(|c| c.body.grid.count < 800) && shots < 200 {
+        let mut out = Out::default();
+        let x = [0.0, -0.16, 0.16, -0.32, 0.32][shots % 5];
+        let (far, ..) = w.raycast(vec3(x, 0.7, 5.0), Vec3::NEG_Z, 6.0);
+        w.hit_prop(i, vec3(x, 0.7, 5.0 - far), Vec3::NEG_Z, &SLUG, &mut out);
+        w.absorb(&mut out);
+        run(&mut w, 0.05);
+        shots += 1;
+    }
+    println!("caduto con {shots} colpi, cerniere {}", w.hinges.len());
+    assert_eq!(w.hinges.len(), 1, "scivola via dal ceppo");
+    let foot = |w: &World| {
+        let c = w.chunks.iter().max_by_key(|c| c.body.grid.count).unwrap();
+        let g = &c.body.grid;
+        let wood = g.solid().filter(|&i| matter::firm(g.cells[i])).map(|i| g.center(g.cell_of(i)));
+        let low = wood.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        (c.body.pose.transform_point(low), (c.body.pose.rotation * Vec3::Y).y.acos())
+    };
+    let from = foot(&w).0;
+    let (mut slip, mut tilt) = (0.0f32, 0.0);
+    for t in 0..400 {
+        w.step(&[idle()]);
+        let (at, lean) = foot(&w);
+        if t % 12 == 0 {
+            println!("  {t}: piegato {lean:.2}, piede a {:.2}, cerniere {}", at.distance(from), w.hinges.len());
+        }
+        if w.hinges.is_empty() {
+            break;
+        }
+        (slip, tilt) = (slip.max(at.distance(from)), lean);
+    }
+    assert!(tilt > 0.7 && slip < 1.2, "si stacca a {tilt:.2}, scivola di {slip:.2}");
+}
+
 /// La sagoma fisica sta dove si vede la struttura, anche quando la forma non parte dallo zero.
 #[test]
 fn sagoma_fisica_dove_si_vede() {
@@ -5937,7 +5980,8 @@ impl Strip {
     }
 }
 
-/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove in due decimi di secondo, e prende velocità finché batte.
+/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove subito, e nessuno la spinge: 5 metri li scende col suo peso,
+/// girando sul piede e schiacciandolo.
 #[test]
 fn la_torre_non_aspetta() {
     let mut w = empty();
@@ -5946,9 +5990,9 @@ fn la_torre_non_aspetta() {
     let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
     let from = (g.origin + half).with_y(0.0);
     let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
-    let whole = w.props[i].body.grid.count;
-    let mut bent = vec![];
-    for t in 0..170 {
+    let (whole, tall) = (w.props[i].body.grid.count, w.props[i].body.grid.dims.y as f32 * w.props[i].body.grid.size - 0.3);
+    let mut down = vec![];
+    for t in 0..200 {
         if t % 14 == 0 && t < 70 {
             let mut out = Out::default();
             let from = vec3(half.x * (0.7 - 0.175 * (t / 14) as f32), 0.9, half.z + 4.0);
@@ -5957,13 +6001,124 @@ fn la_torre_non_aspetta() {
             w.absorb(&mut out);
         }
         w.step(&[idle()]);
-        // si spezza mentre cade: conta il troncone più grosso
-        let big = w.chunks.iter().filter(|c| c.body.grid.count * 5 > whole).max_by_key(|c| c.body.grid.count);
-        bent.extend(big.map(|c| (t, (c.body.pose.rotation * Vec3::Y).angle_between(Vec3::Y).to_degrees())));
+        // si piega e si spezza mentre cade: conta quanto è scesa la cima
+        let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size).y;
+        let big = w.chunks.iter().filter(|c| c.body.grid.count * 9 > whole).map(top).fold(0.0, f32::max);
+        down.push((t, if big > 0.0 { tall - big } else { 0.0 }));
     }
-    let when = |deg: f32| bent.iter().find(|b| b.1 > deg).map_or(999, |b| b.0 - 56);
-    println!("dall'ultima carica: parte a {}, 5 gradi a {}, 30 a {}", when(0.2), when(5.0), when(30.0));
-    assert!(when(0.2) <= 12 && when(30.0) <= 90, "la torre aspetta");
+    let when = |m: f32| down.iter().find(|b| b.1 > m).map_or(999, |b| b.0 - 56);
+    println!("dall'ultima carica: la cima scende di 20 cm a {}, di 1 m a {}, di 5 m a {}", when(0.2), when(1.0), when(5.0));
+    assert!(when(0.2) <= 30 && when(1.0) <= 40 && when(5.0) <= 130, "la torre aspetta");
+}
+
+/// Marco: "la casa per un attimo era retta sul niente, poi si è tipo ricordata che doveva cadere". Un pezzo grosso che si è
+/// staccato o sta giù, o sta scendendo: non può fermarsi a metà mezzo secondo e poi ripartire da solo.
+#[test]
+fn nessun_edificio_ci_ripensa() {
+    use flora::Kind::*;
+    let mut wrong = vec![];
+    for (name, kind, hits, round) in [("torre", Belfry(0), 5, false), ("casa", House(2), 9, false), ("casa tutt'attorno", House(2), 9, true), ("altra casa", House(7), 9, false), ("rudere", House(4), 20, true)] {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let from = (g.origin + half).with_y(0.0);
+        w.add(-from, 0.0, g);
+        // dove si è fermato il pezzo più grosso, e da quanti passi
+        let (mut at, mut still, mut stop) = (0.0f32, 0, None::<f32>);
+        for t in 0..14 * hits + 300 {
+            if t < 14 * hits && t % 14 == 0 {
+                let k = (t / 14) as f32;
+                let turn = bevy::math::Quat::from_rotation_y(if round { k / hits as f32 * TAU } else { 0.0 });
+                let from = if round { vec3(0.0, 0.9, half.length() + 4.0) } else { vec3(half.x * (0.7 - 1.4 * k / (hits - 1) as f32), 0.9, half.z + 4.0) };
+                let (from, dir) = (turn * from, turn * Vec3::NEG_Z);
+                let mut out = Out::default();
+                let far = w.raycast(from, dir, 40.0).0;
+                w.blast(from + dir * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+            }
+            w.step(&[idle()]);
+            let big = w.chunks.iter().filter(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3) > 20.0).max_by_key(|c| c.body.grid.count);
+            let Some(c) = big else { continue };
+            let y = c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size).y;
+            still = if c.vel.length() < 0.4 && c.spin.length() < 0.1 { still + 1 } else { 0 };
+            if still == 30 {
+                stop = Some(y);
+            }
+            if still == 0 && stop.is_some_and(|s| y < s - 1.0) {
+                wrong.push(format!("{name}: fermo a {:.1} m, riparte al passo {t}", stop.unwrap()));
+                stop = None;
+            }
+            at = y;
+        }
+        println!("{name}: il pezzo più grosso finisce a {at:.1} m, fermo da {still} passi");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Un sasso fermo, o quasi, deve toccare davvero qualcosa: i pezzi che stanno sospesi, coi metri cubi e i passi di ciascuno.
+fn hanging(w: &World, held: &mut std::collections::HashMap<u32, u32>, each: u32) -> Vec<(u32, f32, u32, Vec3)> {
+    const CELL: f32 = 0.15;
+    let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
+    let mut full = std::collections::HashMap::<IVec3, u32>::new();
+    let all = w.props.iter().map(|p| (0, &p.body)).chain(w.chunks.iter().map(|c| (c.body.id, &c.body)));
+    for (id, b) in all {
+        for i in b.grid.solid() {
+            let c = cell(b.pose.transform_point(b.grid.center(b.grid.cell_of(i))));
+            full.entry(c).and_modify(|o| if *o != id { *o = u32::MAX }).or_insert(id);
+        }
+    }
+    let near: Vec<IVec3> = (0..125).map(|k| IVec3::new(k % 5, k / 5 % 5, k / 25) - 2).collect();
+    let mut wrong = vec![];
+    for c in &w.chunks {
+        let (g, id) = (&c.body.grid, c.body.id);
+        let bulk = g.count as f32 * g.size.powi(3);
+        let touch = || g.solid().any(|i| {
+            let p = c.body.pose.transform_point(g.center(g.cell_of(i)));
+            let k = cell(p);
+            p.y < 0.35 || near.iter().any(|d| full.get(&(k + *d)).is_some_and(|o| *o != id))
+        });
+        let n = if bulk > 0.03 && !c.leafy && c.vel.length() < 1.5 && c.load.y > 4.0 && !touch() { held.get(&id).copied().unwrap_or(0) + each } else { 0 };
+        held.insert(id, n);
+        if n >= 10 {
+            wrong.push((id, bulk, n, c.body.pose.translation));
+        }
+    }
+    wrong
+}
+
+/// Nel video 7 un masso stava a mezz'aria sulle macerie, agganciato a una crepa il cui muro non c'era più.
+#[test]
+fn nessun_sasso_resta_sospeso() {
+    use flora::Kind::*;
+    let mut wrong = vec![];
+    for (name, kind, hits, last, off) in (0..6).map(|k| ("torre", Belfry(0), 5, 8, 0.07 * k as f32)).chain((0..3).map(|k| ("casa", House(2), 9, 8, 0.1 * k as f32))) {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let from = (g.origin + half).with_y(0.0);
+        w.add(-from, 0.0, g);
+        let (mut held, mut bad) = (std::collections::HashMap::new(), std::collections::BTreeMap::new());
+        for t in 0..14 * hits + 400 {
+            if t < 14 * hits && t % 14 == 0 {
+                let mut out = Out::default();
+                let from = vec3(half.x * (0.7 - 1.4 * (t / 14) as f32 / last as f32) + off, 0.9, half.z + 4.0);
+                let far = w.raycast(from, Vec3::NEG_Z, 40.0).0;
+                w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+            }
+            w.step(&[idle()]);
+            if t % 5 == 0 {
+                for (id, bulk, n, at) in hanging(&w, &mut held, 5) {
+                    let c = w.chunks.iter().find(|c| c.body.id == id).unwrap();
+                    bad.insert(id, (t, n, (bulk * 100.0) as i32, at.y, w.phys.bodies[c.rb].is_sleeping(), c.vel.length(), w.phys.bodies[c.rb].colliders().len()));
+                }
+            }
+        }
+        wrong.extend(bad.into_values().map(|b| format!("{name} {off}: {b:?}")));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Il conto di `bend` contro quello dei libri: una ciminiera che cade si spezza verso un terzo, aprendosi dal lato verso cui
@@ -5975,7 +6130,7 @@ fn una_ciminiera_si_spezza_verso_un_terzo() {
             let load = 1800.0 * 9.81 * tall;
             let bent = load * lean.sin() * tall / wide * 1.5 * x * (1.0 - x).powi(2);
             let press = load * (1.0 - x) * (lean.cos() - 1.5 * (1.0 - lean.cos()));
-            (bent - press) / (1.6e6 * 0.08)
+            (bent - press) / (1.6e6 * crash::JOINT)
         };
         (10..90).map(|k| at(k as f32 / 100.0)).fold(f32::MIN, f32::max)
     };
@@ -6038,7 +6193,7 @@ fn crolli_da_guardare() {
         let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
         let tall = g.dims.y as f32 * g.size;
         let from = (g.origin + half).with_y(0.0);
-        let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+        let i = w.add(-from, 0.0, g);
         assert!(w.props[i].check().loose.is_empty() && w.props[i].check().crushed.is_empty(), "{name} intera non regge: {} {}", w.props[i].check().loose.len(), w.props[i].check().crushed.len());
         let hits: usize = std::env::var("COLPI").map_or(5, |c| c.parse().unwrap());
         println!("  {name}: intera {:.2}", w.props[i].check().load);
@@ -6085,10 +6240,14 @@ fn crolli_da_guardare() {
                 let says: Vec<String> = size.iter().map(|(n, v)| format!("{n} ({:.0}%)", 100.0 * v / all)).collect();
                 println!("  {name} {:.1} s: {}", t as f32 / 60.0, says.join("  "));
             }
-            if t % 12 == 11 {
+            // `PASSO=5`: un'immagine ogni tanti passi, per guardare da vicino il primo secondo
+            let each = std::env::var("PASSO").map_or(12, |p| p.parse().unwrap());
+            if t % each == each - 1 {
                 s.shot(&w);
             }
         }
+        // uguale prima e dopo un ritocco di velocità: i pezzi cadono nello stesso identico modo
+        println!("IMPRONTA {name}: {:.6}", w.chunks.iter().map(|c| c.body.pose.translation.length() as f64).sum::<f64>());
         println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}, il grosso in aria {air} passi e risale {rise:.2} m", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
         s.save(name, 8);
     }

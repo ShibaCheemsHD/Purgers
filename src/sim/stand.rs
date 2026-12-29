@@ -136,7 +136,7 @@ impl World {
         }
         v.falls.iter_mut().for_each(|c| c.retain(|&i| g.cells[i] != 0 && g.cells[i] != mat::EARTH));
         v.falls.retain(|c| !c.is_empty());
-        let (size, base) = (g.size, prop.body.pose.translation.y);
+        let size = g.size;
         if v.lean != Vec3::ZERO {
             prop.tilt = v.lean;
         }
@@ -162,12 +162,15 @@ impl World {
         let tall = |c: &Vec<usize>| {
             let rows = c.iter().filter(|&&i| super::matter::firm(g.cells[i])).map(|&i| g.cell_of(i).y);
             let (lo, hi) = rows.fold((i32::MAX, i32::MIN), |a, y| (a.0.min(y), a.1.max(y)));
-            let wood = c.iter().any(|&i| super::matter::of(g.cells[i]).kind == super::Break::Splinter);
-            wood && (hi - lo) as f32 * size > 2.0 && c.len() < 60_000
+            // una casa ha travi e solai, ma non per questo è un tronco: il muro non ha fibre che lo tengano al ceppo
+            let firm = c.iter().filter(|&&i| super::matter::firm(g.cells[i]));
+            let (wood, all) = firm.fold((0, 0), |n, &i| (n.0 + (super::matter::of(g.cells[i]).kind == super::Break::Splinter) as usize, n.1 + 1));
+            wood * 2 > all && (hi - lo) as f32 * size > 2.0 && c.len() < 60_000
         };
-        // un tronco non scivola via: si ribalta attorno al piede, dalla parte in cui l'ultimo colpo lo spingeva
+        // un tronco non scivola via: si ribalta attorno al piede, un po' da dove pende e soprattutto da dove l'ultimo colpo lo
+        // spingeva: chi lo taglia sceglie dove farlo cadere
         let (trunks, falls): (Vec<_>, Vec<_>) = v.falls.into_iter().partition(tall);
-        let lean = if v.lean == Vec3::ZERO { self.props[w].blow } else { v.lean };
+        let lean = (v.lean.with_y(0.0).normalize_or_zero() * 0.6 + self.props[w].blow).normalize_or_zero();
         for cells in trunks {
             let side = vec3(self.rng.s(), 0.0, self.rng.s()) * 0.2;
             out.ev.push(Ev::Sound(Snd::Wood, at, 1.0));
@@ -180,7 +183,7 @@ impl World {
         for cells in walls {
             self.tumble(w, cells, tilt, out);
         }
-        self.drop(w, falls, out, |c, r| vec3(r.s(), 0.0, r.s()) * 0.3 + tilt * (c.y - base) * 0.3);
+        self.drop(w, falls, out, |_, r| vec3(r.s(), 0.0, r.s()) * 0.3);
         self.sync_shape(w);
         let prop = &mut self.props[w];
         prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);
