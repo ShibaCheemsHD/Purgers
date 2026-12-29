@@ -12,6 +12,7 @@ use super::outpost::{MIX, Spot};
 use super::places::Place;
 use super::scape::{Biome, CORE, Plan, Ring};
 use super::voxel::mat;
+use super::war::Work;
 use super::gloom::{LINE, depth, hold};
 use super::{DT, Ev, Input, Mode, Out, Rng, Snd, World, lair};
 use bevy::math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -87,6 +88,8 @@ pub struct Zone {
     pub lift: Vec2,
     /// Quanto è dura, da 1 in su: vedi `quest::RANKS`.
     pub rank: u32,
+    /// Che missione ci si fa.
+    pub brief: super::quest::Brief,
 }
 
 /// I nidi di una zona, dal più grande: dove c'è la creatura solo i primi tre. E quante volte si ripete l'elenco dei punti di interesse.
@@ -255,7 +258,8 @@ impl Zone {
         } else {
             vec![]
         };
-        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, route, land, lift, rank: 3 })
+        let brief = super::quest::Brief::plain(if hunt { super::quest::Goal::Hunt } else { super::quest::Goal::of(seed) });
+        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, route, land, lift, rank: 3, brief })
     }
     /// I posti che il paesaggio lascia liberi.
     pub fn rings(&self) -> Vec<Ring> {
@@ -396,6 +400,8 @@ pub enum End {
     Left,
     /// Caduto senza più ricambi.
     Lost,
+    /// L'obiettivo è sfumato, e l'hanno tirato su.
+    Failed,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Phase {
@@ -449,6 +455,9 @@ pub struct Shift {
     pub ground: bool,
     /// Il lavoro da fare.
     pub quest: super::quest::Quest,
+    /// La gabbia delle colombe, e quante ne porta con sé chi gioca.
+    pub cote: Option<super::quest::Cote>,
+    pub doves: u32,
 }
 impl Shift {
     /// Qui il tasto per usare le cose chiama il montacarichi.
@@ -474,7 +483,7 @@ impl Shift {
             Phase::Here(_) => 0.0,
             Phase::Rise(t) => 1.6 * t * t,
             Phase::Done(End::Left) => 1.6 * RISE * RISE,
-            Phase::Done(End::Lost) => 200.0,
+            Phase::Done(_) => 200.0,
         }
     }
     pub fn riding(&self) -> bool {
@@ -513,7 +522,9 @@ impl World {
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
         // i corpi di ogni nido si scolpiscono mentre si costruisce il resto
         let (seed, n) = (zone.seed.wrapping_mul(97), zone.nests.len() as u32);
-        let breeds = std::thread::spawn(move || (0..n).map(|k| super::breed::litter(seed.wrapping_add(k))).collect());
+        // il Gozzo: tutti hanno di che sputare
+        let spit = zone.brief.has(Work::Gullet);
+        let breeds = std::thread::spawn(move || (0..n).map(|k| super::breed::litter(seed.wrapping_add(k), spit)).collect());
         for (n, run) in zone.nests.iter().zip(&mut warrens) {
             if quit() {
                 return None;
@@ -568,6 +579,39 @@ impl World {
             w.rouse_hulk(zone.route.clone(), zone.seed);
             w.supply_hulk();
         }
+        if zone.brief.has(Work::Thorns) {
+            // le Spine sbarrano le strade, lontano da dove si atterra
+            let mut last = zone.land;
+            let line: Vec<(Vec2, Vec2)> = plan.roads.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1]))).collect();
+            let mut many = 0;
+            for (a, b) in line {
+                let (at, d) = ((a + b) * 0.5, b - a);
+                if many < 22 && at.distance(last) > 48.0 && at.distance(zone.land) > 45.0 && at.distance(zone.lift) > 30.0 && depth(at) < -10.0 {
+                    let p = w.soil.on(vec3(at.x, 0.0, at.y));
+                    if w.props.probe(p, 2.0, 0.2, 1.5).is_none() {
+                        w.add(p, -d.y.atan2(d.x) + TAU / 4.0, super::bastion::briar().clone());
+                        (last, many) = (at, many + 1);
+                    }
+                }
+            }
+        }
+        if zone.brief.has(Work::Broodpit) {
+            // l'Ovaia: gole nuove attorno a dove si deve lavorare
+            let near = zone.stations().first().map_or(zone.lift, |k| zone.yards[*k].0);
+            for k in 0..3 {
+                let at = near + Vec2::from_angle(k as f32 * TAU / 3.0 + zone.seed as f32) * 34.0;
+                let p = w.soil.on(vec3(at.x, 0.0, at.y));
+                if depth(at) < -12.0 && w.soil.slope(p).length() < 0.4 && w.props.probe(p, 3.0, 0.2, 2.0).is_none() && w.nests.iter().all(|n| n.inside(p) < -12.0) {
+                    let d = (near - at).normalize();
+                    w.raise_throat(p, vec3(d.x, 0.0, d.y), super::throat::PLAIN);
+                }
+            }
+        }
+        // il Fittone nutre tutti, la Fornace li corazza
+        w.curse = (zone.brief.has(Work::Taproot), zone.brief.has(Work::Furnace));
+        if zone.brief.ambush == Some(super::war::Ambush::Late) {
+            w.station.wait = 200.0;
+        }
         super::supply::warm();
         w.stock(&zone);
         // il montacarichi si difende per un minuto intero: due casse, da una parte e dall'altra
@@ -593,7 +637,9 @@ impl World {
             w.leave_box(w.soil.on(*at + vec3(2.6, 0.0, 1.4)), *k as f32);
         }
         let quest = w.assign(&zone);
+        let cote = w.perch(&zone);
         let boons = w.endow(&zone);
+        let spares = zone.brief.spares + zone.brief.helped(super::war::Mission::Evacuation) as u32;
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
             seen: vec![false; zone.yards.len()],
@@ -607,8 +653,10 @@ impl World {
             scouted: vec![],
             ground: false,
             quest,
+            cote,
+            doves: 0,
             next: 0.0,
-            spares: SPARES,
+            spares,
             down: None,
             time: 0.0,
         });
@@ -873,7 +921,7 @@ impl World {
         // il montacarichi
         match &mut s.phase {
             Phase::Work if hand && far < REACH && s.down.is_none() => {
-                s.phase = Phase::Called(WAIT);
+                s.phase = Phase::Called(s.wait());
                 s.next = 4.0;
                 out.ev.push(Ev::Sound(Snd::Bell, lift, 1.0));
                 out.ev.push(Ev::Label("Lift on its way: stay here and hold your ground".into()));

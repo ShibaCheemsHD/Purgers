@@ -838,7 +838,7 @@ pub fn plugin(app: &mut App) {
                     if a_razze() {
                         const BACK: f32 = std::f32::consts::PI;
                         // tre nidi: le cinque razze di ognuno in fila, una fila per nido
-                        let litters: Vec<_> = (0..3).map(|k| crate::sim::breed::litter(nest() as u32 * 3 + k)).collect();
+                        let litters: Vec<_> = (0..3).map(|k| crate::sim::breed::litter(nest() as u32 * 3 + k, false)).collect();
                         if film().is_some() {
                             // il filmato: un branco misto arriva da lontano addosso a chi gioca
                             if a_sputo() {

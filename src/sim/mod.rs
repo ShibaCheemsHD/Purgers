@@ -55,6 +55,7 @@ pub mod path;
 pub mod plan;
 pub mod plow;
 pub mod prop;
+pub mod bastion;
 pub mod quest;
 pub mod pay;
 pub mod erode;
@@ -681,6 +682,8 @@ pub struct World {
     /// Chiazze chiuse di fila, e secondi per chiuderne un'altra.
     pub streak: (u32, f32),
     pub station: supply::Station,
+    /// Tutti nutriti come sullo sporco, tutti corazzati: lo fanno le strutture della guerra.
+    pub curse: (bool, bool),
     /// Il turno in corso; niente nel deposito e nel campo prova.
     pub shift: Option<shift::Shift>,
     /// Metà misura della stanza da cui non si esce: c'è solo nel deposito.
@@ -859,6 +862,7 @@ impl World {
             streak: (0, 0.0),
             station: Default::default(),
             shift: None,
+            curse: (false, false),
             fence: None,
             hands: vec![],
             stars: vec![],

@@ -59,7 +59,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             name: nest_name(n),
             color: match n.pure {
                 Some(_) => GRACE,
-                None if s.quest.goal == Goal::Purge && n.kind == Lair::Womb => LAMP,
+                None if matches!(s.quest.goal, Goal::Purge | Goal::Mother) && n.kind == Lair::Womb || s.quest.goal == Goal::Close => LAMP,
                 None => FOUL,
             },
             near: n.reach,
@@ -94,12 +94,12 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     out.extend(s.quest.posts.iter().map(|q| Place {
         at: q.at,
         icon: goal_icon(s.quest.goal),
-        name: if s.quest.goal == Goal::Hold { "Beacon" } else { "Caged soul" }.into(),
-        color: if q.state == State::Done { COLD } else { LAMP },
+        name: q.work.map_or(s.quest.goal.post(), |w| w.name()).into(),
+        color: if q.over() { COLD } else { LAMP },
         near: 5.0,
         drawn: true,
-        done: q.state == State::Done,
-        seen: if q.state == State::Done { 0.0 } else { f32::MAX },
+        done: q.over(),
+        seen: if q.over() { 0.0 } else { f32::MAX },
     }));
     let scouted = |p: Vec2| s.scouted.iter().any(|q| q.distance(p) < SCOUT);
     // a corto di colpi le casse si vedono da più lontano
@@ -143,7 +143,18 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     }));
     // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
     // (dove c'è l'obiettivo basta il suo segno)
-    let taken = |p: Vec2| s.quest.posts.iter().any(|q| q.state != State::Done && q.at.xz().distance(p) < 14.0);
+    // la gabbia delle colombe si vede quando si è in zona
+    out.extend(s.cote.iter().filter(|c| !c.open).map(|c| Place {
+        at: c.at,
+        icon: Icon::Spare,
+        name: "Caged dove".into(),
+        color: BONE,
+        near: 2.5,
+        drawn: scouted(c.at.xz()),
+        done: false,
+        seen: 110.0,
+    }));
+    let taken = |p: Vec2| s.quest.posts.iter().any(|q| !q.over() && q.at.xz().distance(p) < 14.0);
     out.extend(s.zone.yards.iter().zip(&s.seen).filter(|(y, _)| !taken(y.0)).map(|(y, been)| Place {
         at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
         icon: if *been { Icon::Check } else { Icon::Site },
@@ -158,9 +169,10 @@ pub fn places(sim: &Sim) -> Vec<Place> {
 }
 pub fn goal_icon(g: Goal) -> Icon {
     match g {
-        Goal::Purge => Lair::Womb.icon(),
-        Goal::Hold => Icon::Site,
+        Goal::Purge | Goal::Close | Goal::Mother => Lair::Womb.icon(),
+        Goal::Hold | Goal::Belfry | Goal::Raze | Goal::Raid | Goal::Plant | Goal::Ashes => Icon::Site,
         Goal::Souls => Icon::Spare,
+        Goal::Hunt => Icon::Beast,
     }
 }
 /// Ciò che una zona non ancora costruita fa già vedere.

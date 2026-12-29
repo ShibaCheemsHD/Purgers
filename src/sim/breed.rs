@@ -915,7 +915,8 @@ pub fn sprout(seed: u32, base: usize, rich: bool, gun: Option<(Fire, Ammo)>) -> 
 
 /// Le razze di un nido: ognuna parte da una schiena diversa, in ordine a caso. Una spara sempre, ogni tanto due; ogni nido
 /// ha il suo umore, e tre nidi di fila li hanno tutti e tre.
-pub fn litter(seed: u32) -> [Arc<Kind>; LITTER] {
+/// Con `spit` sputano tutte, non solo una o due.
+pub fn litter(seed: u32, spit: bool) -> [Arc<Kind>; LITTER] {
     let d = &mut Dice(seed ^ 0x2f1d, 0);
     let mut order: [usize; LITTER] = std::array::from_fn(|k| k);
     (1..LITTER).rev().for_each(|k| order.swap(k, d.pick(k + 1)));
@@ -923,6 +924,8 @@ pub fn litter(seed: u32) -> [Arc<Kind>; LITTER] {
     let (own, fire) = (seed as usize % 3, d.pick(6));
     let other = d.yes(0.6).then(|| (fire + 2 + d.pick(3)) % 6).filter(|f| Fire::ALL[*f].way() != Fire::ALL[fire].way());
     let gun = [Some((Fire::ALL[fire], Ammo::ALL[own])), other.map(|f| (Fire::ALL[f], Ammo::ALL[(own + 1 + d.pick(2)) % 3])), None, None, None];
+    let all = |k: usize| (Fire::ALL[(fire + k) % 6], Ammo::ALL[(own + k) % 3]);
+    let gun: [_; LITTER] = std::array::from_fn(|k| gun[k].or(spit.then(|| all(k))));
     std::thread::scope(|s| {
         std::array::from_fn::<_, LITTER, _>(|k| {
             let gun = gun[k];
@@ -939,7 +942,7 @@ mod tests {
     use super::*;
 
     fn many() -> &'static Vec<Arc<Kind>> {
-        static ALL: LazyLock<Vec<Arc<Kind>>> = LazyLock::new(|| (0..4).flat_map(litter).collect());
+        static ALL: LazyLock<Vec<Arc<Kind>>> = LazyLock::new(|| (0..4).flat_map(|s| litter(s, false)).collect());
         &ALL
     }
 
@@ -977,7 +980,7 @@ mod tests {
         let from: u32 = std::env::var("SEME").map_or(0, |s| s.parse().unwrap());
         for seed in from..from + 3 {
             let t = std::time::Instant::now();
-            let kinds = litter(seed);
+            let kinds = litter(seed, false);
             println!("nido {seed} in {:?}", t.elapsed());
             if dir.is_empty() {
                 continue;
@@ -1197,6 +1200,6 @@ mod tests {
 /// I pezzi di quattro nidi, uno per razza: per misurarne il peso.
 #[cfg(test)]
 pub fn pieces() -> Vec<Vec<Grid>> {
-    let all = (0..4).flat_map(litter);
+    let all = (0..4).flat_map(|s| litter(s, false));
     all.map(|k| [Some(&k.body), k.jaw.as_ref()].into_iter().chain(k.up.iter().map(Option::as_ref)).chain(k.low.iter().map(Option::as_ref)).flatten().cloned().collect()).collect()
 }

@@ -1216,14 +1216,39 @@ fn brood(n: &Nest) -> (usize, usize) {
 fn duty(sim: &Sim, s: &crate::sim::shift::Shift) -> (String, String) {
     let (goal, posts) = (s.quest.goal, s.quest.posts.len());
     let going = s.quest.busy().is_some();
+    let done = s.quest.count();
     match goal {
         Goal::Purge => {
             let left: usize = sim.nests.iter().filter(|n| n.kind == Kind::Womb && !n.lone()).map(|n| n.alive()).sum();
             (goal.name().into(), format!("Close every throat in it: {left} to go"))
         }
-        Goal::Hold if going => (goal.name().into(), "It burns while you stay close".into()),
+        Goal::Close => {
+            let pure = sim.nests.iter().filter(|n| !n.lone() && n.pure.is_some()).count();
+            (format!("{}: {pure} of 2", goal.name()), "Any two will do. Do not stop halfway".into())
+        }
+        Goal::Hold if going => (goal.name().into(), "Keep them off it, and do not leave".into()),
         Goal::Hold => (goal.name().into(), "Reach the beacon and light it".into()),
-        Goal::Souls => (format!("{}: {} of {posts}", goal.name(), s.quest.count()), "Find the cages, open them, hold".into()),
+        Goal::Belfry if going => (goal.name().into(), "Hold until the choir ends".into()),
+        Goal::Belfry => (goal.name().into(), "Get ready, then ring the bell".into()),
+        Goal::Souls => (format!("{}: {done} of {posts}", goal.name()), "Open the cages, keep them off the souls".into()),
+        Goal::Plant => (format!("{}: {done} of {posts}", goal.name()), "Plant them, keep them off until armed".into()),
+        Goal::Ashes => (format!("{}: {done} of {posts}", goal.name()), "Tear down every work they have grown".into()),
+        Goal::Raze if going => (goal.name().into(), "Stay close until it goes off".into()),
+        Goal::Raze => (goal.name().into(), "Reach it and plant the charge at its foot".into()),
+        Goal::Raid if s.quest.done => ("Run for the lift".into(), "The zone is waking up".into()),
+        Goal::Raid => (goal.name().into(), "Get in quietly and plant the charge".into()),
+        Goal::Mother if going => ("GET OUT".into(), "It all comes down with the charge".into()),
+        Goal::Mother => (goal.name().into(), "Take the charge to the bottom of the nest".into()),
+        Goal::Hunt => {
+            let Some(h) = &sim.soil.hulk else { return (goal.name().into(), String::new()) };
+            if h.heart < 1.0 {
+                ("Destroy the core".into(), format!("{:.0}% left", (h.heart * 100.0).ceil()))
+            } else if sim.soil.aboard(sim.players[0].pos) {
+                ("Find the core".into(), "Flesh can be dug, bone plates can't".into())
+            } else {
+                ("Kill the First Draft".into(), "Get in through the mouth or climb the tail".into())
+            }
+        }
     }
 }
 
@@ -1234,7 +1259,8 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
             (format!("Depot, {} obols", flow.ledger.bank), deep)
         }
         (Stage::Shift, Some(s)) => match s.phase {
-            Phase::Work if s.quest.done => ("Call the lift".into(), "Objective complete. Stay if you want the extra pay".into()),
+            _ if s.quest.lost.is_some() => ("Mission failed".into(), "Hold on, we are pulling you out".into()),
+            Phase::Work if s.quest.done && s.quest.goal != Goal::Raid => ("Call the lift".into(), "Objective complete. Stay if you want the extra pay".into()),
             Phase::Work => duty(sim, s),
             Phase::Called(_) if vec2(p.pos.x, p.pos.z).distance(s.zone.lift) > STAY => ("Back to the pad".into(), String::new()),
             Phase::Called(_) => ("Hold the pad".into(), String::new()),
@@ -1366,19 +1392,21 @@ fn lift(c: &mut Canvas, sim: &Sim, p: &Player) {
     let shown = sim.shift.as_ref().and_then(|s| {
         let far = vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
         Some(match s.phase {
-            Phase::Called(t) if far > STAY => (clock(t), 1.0 - t / WAIT, "Stopped: get back to the pad", ALARM),
-            Phase::Called(t) => (clock(t), 1.0 - t / WAIT, "Hold the pad", SKY),
+            Phase::Called(t) if far > STAY => (clock(t), 1.0 - t / s.wait(), "Stopped: get back to the pad", ALARM),
+            Phase::Called(t) => (clock(t), 1.0 - t / s.wait(), "Hold the pad", SKY),
             Phase::Here(t) => ("Landed".into(), t / crate::sim::shift::HOLD, "Step on and stay on", SKY),
             // il faro che arde, l'anima che sale
             Phase::Work => {
                 let (at, left, long, reach) = s.quest.busy()?;
                 let away = (p.pos - at).with_y(0.0).length() > reach;
-                let hold = s.quest.goal == Goal::Hold;
-                let say = match (away, hold) {
-                    (true, true) => "Stopped: get back to the beacon",
-                    (true, _) => "Stopped: get back to the cage",
-                    (_, true) => "Hold the beacon",
-                    _ => "The soul is rising: hold",
+                let say = match (away, s.quest.goal) {
+                    (_, Goal::Mother) => "Until it blows",
+                    (true, _) => "Stopped: get back there",
+                    (_, Goal::Hold) => "Hold the beacon",
+                    (_, Goal::Belfry) => "Until the choir ends",
+                    (_, Goal::Souls) => "The soul is rising",
+                    (_, Goal::Plant) => "The charge is arming",
+                    _ => "The charge is about to blow",
                 };
                 (clock(left), 1.0 - left / long, say, if away { ALARM } else { LAMP })
             }
@@ -1446,12 +1474,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
     let (key, say, warn) = match (flow.stage, &sim.shift) {
         _ if let Some(s) = post => {
-            if s.quest.goal == Goal::Hold {
-                (true, "Light the beacon", "Every one of them will see it. Stay close until it burns on its own")
-            } else {
-                (true, "Break the cage", "It takes a while, and they will hear it")
-            }
+            let (say, warn) = s.quest.goal.verb();
+            (true, say, warn)
         }
+        _ if sim.shift.as_ref().is_some_and(|s| flow.stage == Stage::Shift && p.hp > 0.0 && s.near_cote(p.pos)) => (true, "Open the cage", "The dove will spy on the demons for you"),
         _ if let Some(b) = boon => {
             let (say, warn) = b.say();
             (true, say, warn)
@@ -1471,7 +1497,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         },
         (Stage::Shift, Some(s)) if s.phase == Phase::Work && far(s) < REACH && s.down.is_none() => {
             let warn = if !s.quest.done {
-                "Objective not done: you keep half of what you earned"
+                "Objective not done: the mission will count as failed"
             } else {
                 "It takes a minute. Hold the pad"
             };

@@ -1199,8 +1199,9 @@ impl World {
         for k in (t % 12..self.pack.len()).step_by(12) {
             let p = self.pack[k].pos;
             let fed = self.dirt(p).min(1.0);
-            self.pack[k].fed = fed;
-            if fed > 0.3 && t / 12 % 3 == 0 && p.distance(me) < 30.0 {
+            // la Fornace li corazza un poco, il Fittone li nutre ovunque
+            self.pack[k].fed = fed.max(if self.curse.0 { 0.8 } else if self.curse.1 { 0.45 } else { 0.0 });
+            if self.pack[k].fed > 0.3 && t / 12 % 3 == 0 && p.distance(me) < 30.0 {
                 let cells = (0..6).map(|i| (p + vec3((i as f32 * 2.1).cos() * 0.5, 0.25 + 0.12 * i as f32, (i as f32 * 2.1).sin() * 0.5), mat::FILTH));
                 out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.05, dir: Vec3::Y, force: 1.6 });
             }
