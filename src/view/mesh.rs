@@ -695,7 +695,7 @@ fn exact(g: &Grid, form: &Form, start: IVec3, cell: IVec3, mean: Vec3, edge: Vec
     // era dentro la forma intera? Allora è un taglio: sopra uno, `torn` dice quanto è aperta la carne
     let deep = (0..8).map(|k| form.at(cell + corner(k) + start * form.res()).0.max(-0.5)).sum::<f32>() / 8.0;
     let cut = ((deep - 0.45) / 1.0).clamp(0.0, 1.0);
-    let raw = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::BONE | mat::MAW);
+    let raw = |m: u8| matches!(m, mat::FLESH | mat::MUSCLE | mat::MUSCLE_Z | mat::SINEW | mat::BONE | mat::MAW | mat::TUMOR);
     let torn = if around.iter().any(|c| raw(form.cell(*c + start))) {
         // attorno al buco la carne è aperta anche in superficie: conta quanto dista il cubetto perso più vicino
         let c = at.floor().as_ivec3();
@@ -1749,4 +1749,15 @@ mod conti {
         }
         println!("NIDO triangoli per distanza {tris:?}, memoria {:.0} MB", bytes as f32 / 1e6);
     }
+}
+
+/// Triangoli di ogni nemico di carne visto da vicino.
+#[test]
+#[ignore]
+fn misura_peso_della_carne() {
+    use crate::sim::{breed, flea, hoarder};
+    let n = |l: &[Grid]| l.iter().filter_map(|g| build(g, false)).map(|m| m.indices().unwrap().len() / 3).sum::<usize>();
+    println!("PESO pulce {}, Rigattiere {}", n(&flea::pieces()), n(&hoarder::pieces()));
+    let all: Vec<usize> = breed::pieces().iter().map(|l| n(l)).collect();
+    println!("PESO scorticati: media {}, il peggiore {}", all.iter().sum::<usize>() / all.len(), all.iter().max().unwrap());
 }

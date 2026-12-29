@@ -2624,9 +2624,13 @@ fn doni_campagna_e_borgo() {
     let (at, yaw) = { let b = &w.shift.as_ref().unwrap().boons[k]; (b.at, b.yaw) };
     let q = w.soil.on(c + bevy::math::Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -5.0));
     (w.players[0].pos, w.players[0].prev, w.players[0].vel) = (q, q, Vec3::ZERO);
+    let run = (at - q).with_y(0.0).normalize();
     for _ in 0..480 {
         w.players[0].hp = 100.0;
-        w.step(&[Input { mv: Vec2::Y, yaw, ..Default::default() }]);
+        // i corpi per terra lo spostano di lato: come farebbe chiunque, torna in mezzo al viale
+        let me = w.players[0].pos;
+        let to = q + run * ((me - q).dot(run) + 1.2) - me;
+        w.step(&[Input { mv: Vec2::Y, yaw: (-to.x).atan2(-to.z), ..Default::default() }]);
         if w.players[0].pos.distance(at) < 1.6 {
             break;
         }

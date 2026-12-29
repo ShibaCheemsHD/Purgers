@@ -11,6 +11,7 @@ pub mod clime;
 pub mod fauna;
 pub mod traces;
 mod climb;
+pub mod breed;
 pub mod crash;
 pub mod crows;
 pub mod lazarus;
@@ -59,7 +60,9 @@ pub mod star;
 mod stand;
 pub mod supply;
 pub mod swarm;
+pub mod spit;
 pub mod throat;
+pub mod tumor;
 pub mod voxel;
 
 #[cfg(test)]
@@ -565,6 +568,8 @@ pub struct Player {
     pub drop: bool,
     /// Secondi da quando ha perso il terreno, e per cui vale ancora un salto o un colpo chiesto un attimo prima.
     pub air: f32,
+    /// Muco che incolla le gambe, 1..0: un colpo d'ala lo strappa via.
+    pub mire: f32,
     /// Botta dell'atterraggio, 1..0: finché dura si cammina a fatica.
     pub jar: f32,
     want_jump: f32,
@@ -662,6 +667,10 @@ pub struct World {
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
     pub stars: Vec<star::Star>,
+    /// Colpi in aria e pozze degli scorticati che sparano, e quanto manca perché ne tocchi a un altro.
+    pub spits: Vec<spit::Spit>,
+    pub pools: Vec<spit::Pool>,
+    hush: f32,
     pub organs: Vec<organ::Organ>,
     pub chariots: Vec<chariot::Chariot>,
     pub soldiers: Vec<lazarus::Soldier>,
@@ -687,8 +696,10 @@ pub struct World {
     pub wheels: Vec<wheel::Wheel>,
     /// Solo da guardare, ferme; quella viva sta in `wheels`.
     pub macine: Vec<macina::Macina>,
+    /// Le razze di scorticato di ogni nido, nello stesso ordine dei nidi. Chi non nasce da un nido pesca fra tutte.
+    pub breeds: Vec<[std::sync::Arc<flayed::Kind>; breed::LITTER]>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
-    pub due: Vec<(Vec3, bool, mind::Mind)>,
+    pub due: Vec<(Vec3, bool, mind::Mind, Option<usize>)>,
     /// Quando si chiude l'ultima orda partita da un nido.
     pub close: f32,
     /// Quante orde sono partite dai nidi avvisati.
@@ -780,6 +791,7 @@ impl World {
                     bark: 0.0,
                     bite: Vec3::ZERO,
                     gloom: 0.0,
+                    mire: 0.0,
                     grounded: true,
                     drop: false,
                     air: 0.0,
@@ -818,6 +830,9 @@ impl World {
             fence: None,
             hands: vec![],
             stars: vec![],
+            spits: vec![],
+            pools: vec![],
+            hush: 0.0,
             organs: vec![],
             chariots: vec![],
             soldiers: vec![],
@@ -834,6 +849,7 @@ impl World {
             kites: vec![],
             wheels: vec![],
             macine: vec![],
+            breeds: vec![],
             due: vec![],
             stirred: 0,
             close: -99.0,
@@ -945,7 +961,27 @@ impl World {
 
     /// Uno scorticato in più.
     pub fn spawn_flayed(&mut self, at: Vec3, yaw: f32, mode: Mode) {
-        self.pack.push(Flayed::new(self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng));
+        self.spawn_bred(None, at, yaw, mode);
+    }
+    /// Uno di una razza del nido `nest`, o di tutti i nidi insieme se gira per conto suo.
+    pub fn spawn_bred(&mut self, nest: Option<usize>, at: Vec3, yaw: f32, mode: Mode) {
+        let kind = self.breed(nest);
+        self.pack.push(Flayed::new(kind, self.soil.on(at), yaw, mode, &mut self.ids, &mut self.rng));
+    }
+    pub(super) fn breed(&mut self, nest: Option<usize>) -> std::sync::Arc<flayed::Kind> {
+        if self.breeds.is_empty() {
+            // `RAZZE=1`: le prove senza nidi girano con corpi generati invece che con quello di prima
+            #[cfg(test)]
+            if std::env::var("RAZZE").is_ok() {
+                static SOME: std::sync::OnceLock<Vec<[std::sync::Arc<flayed::Kind>; breed::LITTER]>> = std::sync::OnceLock::new();
+                let all = SOME.get_or_init(|| (0..3).map(breed::litter).collect());
+                let k = self.ids as usize / 7;
+                return all[k % 3][k / 3 % breed::LITTER].clone();
+            }
+            return flayed::Kind::first();
+        }
+        let n = nest.filter(|n| *n < self.breeds.len()).unwrap_or_else(|| (self.rng.f() * self.breeds.len() as f32) as usize % self.breeds.len());
+        self.breeds[n][(self.rng.f() * breed::LITTER as f32) as usize % breed::LITTER].clone()
     }
     /// Un branco che arriva da lontano, davanti a chi gioca.
     pub fn spawn_pack(&mut self, n: usize, mode: Mode) {
@@ -1049,6 +1085,8 @@ impl World {
                 None => self.wound(who, out),
             }
         }
+        self.run_guns(out);
+        self.run_spits(out);
         for f in &mut self.pack {
             f.over = (f.over - 1.5 * DT).max(0.0);
         }
@@ -1124,6 +1162,8 @@ impl World {
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
             .chain(self.stars.iter().map(|s| &s.body))
+            .chain(self.spits.iter().flat_map(|s| s.bodies()))
+            .chain(self.pools.iter().map(|p| &p.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
             .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
             .chain(self.organs.iter().filter(|o| o.held()).flat_map(|o| &o.racks))
@@ -1533,7 +1573,7 @@ impl World {
             WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
         };
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
-        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar);
+        let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         let want = dir * speed;
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
@@ -1661,8 +1701,16 @@ impl World {
                 go = more;
             }
         }
+        let stuck = go.translation.with_y(0.0).length() < flat_want.length() * 0.4;
+        // la carne morta cede sotto chi spinge: chi resta fermo contro un mucchio lo scosta tutto, coi corpi che stanno
+        // dietro a reggerlo, perché non deve chiudere una porta
+        let dead = |c: &Chunk| matter::of(c.main).kind == matter::Break::Pulp || matches!(c.main, voxel::mat::BONE | voxel::mat::PLATE);
+        let mut heap = false;
         for h in hits {
             let Some(rb) = self.phys.colliders[h].parent() else { continue };
+            if stuck && self.chunks.iter().any(|c| c.rb == rb && dead(c)) {
+                heap = true;
+            }
             let b = &mut self.phys.bodies[rb];
             let d = b.center_of_mass() - at;
             let push = vec3(want.x, 0.0, want.z) / DT;
@@ -1675,7 +1723,9 @@ impl World {
             let b = &mut self.phys.bodies[c.rb];
             let d = b.center_of_mass() - at;
             let push = vec3(want.x, 0.0, want.z) / DT;
-            if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
+            if heap && dead(c) && (-0.8..1.4).contains(&d.y) && vec3(d.x, 0.0, d.z).length() < 1.5 && push.dot(d) > 0.0 && b.linvel().dot(push) < push.length_squared() * 0.5 {
+                b.apply_impulse((push * 0.9 + Vec3::Y * 1.1) * b.mass(), true);
+            } else if b.mass() < LIGHT && d.y < 1.8 && vec3(d.x, 0.0, d.z).length() < 0.5 && push.dot(d) > 0.0 {
                 b.apply_impulse((push * 0.25 + Vec3::Y * 0.3) * b.mass(), true);
             }
         }

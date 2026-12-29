@@ -472,13 +472,15 @@ impl Afar {
             let size = |k: usize| tiles.iter().filter_map(|t| t[k].as_ref()?.indices()).map(|i| i.len() / 3).sum::<usize>();
             println!("LONTANO: triangoli in tutta la mappa {} e {}, pronto in {:?}", size(0), size(1), begun.elapsed());
         }
-        Afar { casts: Arc::new(casts), tiles, signs: signs(sim), herd: [true, false].map(beast) }
+        Afar { casts: Arc::new(casts), tiles, signs: signs(sim), herd: [beast(true, sim), beast(false, sim)] }
     }
 }
 /// Un nemico in piedi, tutto d'un pezzo e semplice.
-fn beast(big: bool) -> Option<Mesh> {
+fn beast(big: bool, sim: &Sim) -> Option<Mesh> {
     let mut w = Sim::new(1);
     w.clear();
+    // da così lontano uno vale l'altro: basta che sia uno di quelli della zona
+    w.breeds = sim.breeds.clone();
     if big {
         w.spawn_flayed(Vec3::ZERO, 0.0, Mode::Dummy);
     } else {

@@ -1186,7 +1186,7 @@ impl World {
         let (at, big) = (self.nests[i].dens[k].0, self.nests[i].plan.rooms[k].r > 15.5);
         let yaw = (at.x - who.x).atan2(at.z - who.z);
         for j in 0..if big { 2 } else { 1 } {
-            self.spawn_flayed(at + vec3(1.6 * j as f32 - 0.8, 0.0, 0.0), yaw, Mode::Fight);
+            self.spawn_bred(Some(i), at + vec3(1.6 * j as f32 - 0.8, 0.0, 0.0), yaw, Mode::Fight);
         }
         for j in 0..if big { 0 } else { 3 } {
             let a = j as f32 * 2.1;

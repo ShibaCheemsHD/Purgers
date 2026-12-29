@@ -44,7 +44,7 @@ struct Mood {
     // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
     air: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 76>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 79>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -67,7 +67,7 @@ struct Dents {
 fn soft(m: f32) -> f32 {
     let k = u32(m + 0.5);
     if (k == 1u || k == 4u) { return 0.35; }
-    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u));
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 78u));
 }
 // Quanto si sposta il punto p, sommando tutte le botte recenti.
 fn give(p: vec3<f32>) -> vec3<f32> {
@@ -124,6 +124,38 @@ fn noise(p: vec2<f32>) -> f32 {
     return mix(a, b, f.y);
 }
 
+// Rumore nello spazio, con la sua pendenza: x il valore, yzw da che parte cresce.
+fn hash3(i: vec3<i32>) -> f32 {
+    let q = vec3<u32>(i + vec3<i32>(100000));
+    var h = (q.x * 374761393u) ^ (q.y * 668265263u) ^ (q.z * 2246822519u);
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 65535u) / 65535.0;
+}
+fn slope(p: vec3<f32>) -> vec4<f32> {
+    let i = vec3<i32>(floor(p));
+    let f = p - floor(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let d = 6.0 * f * (1.0 - f);
+    let a = hash3(i);
+    let b = hash3(i + vec3<i32>(1, 0, 0));
+    let c = hash3(i + vec3<i32>(0, 1, 0));
+    let e = hash3(i + vec3<i32>(1, 1, 0));
+    let g = hash3(i + vec3<i32>(0, 0, 1));
+    let h = hash3(i + vec3<i32>(1, 0, 1));
+    let k = hash3(i + vec3<i32>(0, 1, 1));
+    let l = hash3(i + vec3<i32>(1, 1, 1));
+    let x = mix(mix(b - a, e - c, u.y), mix(h - g, l - k, u.y), u.z);
+    let ab = mix(a, b, u.x);
+    let ce = mix(c, e, u.x);
+    let gh = mix(g, h, u.x);
+    let kl = mix(k, l, u.x);
+    let y = mix(ce - ab, kl - gh, u.z);
+    let lo = mix(ab, ce, u.y);
+    let hi = mix(gh, kl, u.y);
+    return vec4<f32>(mix(lo, hi, u.z), vec3<f32>(x, y, hi - lo) * d);
+}
+
 // Metri oltre la linea del buio al bordo della zona: la stessa formula di `gloom.rs`.
 fn gloom(p: vec2<f32>) -> f32 {
     let a = abs(p) / 576.0;
@@ -170,7 +202,7 @@ fn rich(c: vec3<f32>, m: u32) -> vec3<f32> {
     // il prato al sole diventava acido: solo il verde si calma
     if (m == GROUND) { return vivid(c, mix(0.92, 0.72, smoothstep(0.02, 0.25, (c.g - max(c.r, c.b)) / max(c.g, 0.001)))); }
     if (m == 58u) { return vivid(c, 1.12); }
-    if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || (m >= 32u && m <= 34u)) { return c; }
+    if (m == 1u || m == 3u || m == 4u || m == 8u || m == 13u || m >= 76u || (m >= 32u && m <= 34u)) { return c; }
     let top = max(c.r, max(c.g, c.b));
     let full = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
     // il verde è quello che scappa per primo
@@ -442,7 +474,7 @@ fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
     if ((id >= 9u && id <= 11u) || id == CONCRETE || id == 69u) { return 12; }
     if ((id >= 24u && id <= 26u) || id == 68u || id == 73u || id == 74u) { return 13; }
     if (id == 52u) { return 14; }
-    if (id == 3u || (id >= 32u && id <= 34u)) { return 16; }
+    if (id == 3u || id == 76u || (id >= 32u && id <= 34u)) { return 16; }
     if (id == 1u || id == 4u) { return 17; }
     return -1;
 }
@@ -888,6 +920,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var tex: array<Tex, 3>;
     var coats: array<Coat, 3>;
     var dressed = vec3<bool>(false);
+    // solo i nemici di carne: i nidi hanno il loro aspetto
+    let beast = look == 7 && mood.shade.w > 1.5 && table[3].deep.w < 0.5 && mesh_functions::get_tag(in.instance_index) == 1u;
+    // quanto ci si trova sul confine fra due materie: 1 a metà strada
+    let seam = clamp((1.0 - max(share.x, max(share.y, share.z))) * 2.2, 0.0, 1.0);
+    var damp_ = 0.0;
     for (var k = 0; k < 3; k++) {
         if (share[k] < 0.01) { share[k] = 0.0; continue; }
         if (real_floor && ids[k] == GROUND) {
@@ -915,6 +952,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 dressed[k] = true;
                 tex[k] = Tex(vec3<f32>(0.0), 0.5, 0.5);
                 share[k] = share[k] + (coats[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
+                if (beast && ids[k] == 76u) {
+                    // la pelle finisce a brandelli, non con un orlo tondo
+                    share[k] += ((slope(p * 21.0 + 5.0).x - 0.5) * 1.1 + (slope(p * 52.0).x - 0.5) * 0.5) * smoothstep(0.0, 0.3, share[k]);
+                }
                 continue;
             }
         }
@@ -1230,12 +1271,98 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
             }
         }
+        @if(!LONTANO)
+        if (mood.shade.w > 1.5 && table[3].deep.w < 0.5 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
+            // la carne non è mai una tinta sola: chiazze livide e di grasso, pori, umido
+            let away = distance(in.world_position.xyz, view.world_position);
+            let seen = 1.0 - smoothstep(18.0, 42.0, away);
+            if (seen > 0.0) {
+                let skin = ids[k] == 76u;
+                let bed = slope(p * 2.6 + 11.0);
+                let blot = slope(p * 7.0 + 40.0);
+                if (skin) {
+                    // pelle tesa, non fibra: la trama del muscolo lì sembrerebbe legno
+                    c = mix(c, r.color.rgb * 0.95, 0.80 * seen);
+                    t.push *= 1.0 - 0.75 * seen;
+                }
+                let livid = smoothstep(0.48, 0.66, bed.x * 0.65 + blot.x * 0.35);
+                let fat = smoothstep(0.54, 0.62, (1.0 - bed.x) * 0.60 + (1.0 - blot.x) * 0.40);
+                c *= mix(vec3<f32>(1.0), vec3<f32>(0.52, 0.34, 0.44), livid * select(0.45, 0.85, skin) * seen);
+                if (skin) {
+                    c = mix(c, vec3<f32>(0.46, 0.25, 0.135) * (0.65 + 0.7 * t.tint), fat * 0.55 * seen);
+                }
+                // il grasso è a noduli
+                t.push -= blot.yzw * 0.55 * fat * select(0.0, 1.0, skin) * seen;
+                let wet = smoothstep(0.45, 0.65, blot.x) * 0.7;
+                @if(!SEMPLICE) {
+                    let close = 1.0 - smoothstep(8.0, 18.0, away);
+                    if (close > 0.0) {
+                        // pori e bozzi della pelle
+                        let grit = slope(p * 34.0 + 90.0);
+                        c *= 1.0 + (grit.x - 0.5) * select(0.25, 0.55, skin) * close;
+                        t.push -= grit.yzw * select(0.10, 0.28, skin) * close;
+                    }
+                }
+                ro = mix(ro, 0.20, wet * seen);
+            }
+        }
+        @if(!LONTANO)
+        if (beast && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || ids[k] == 1u || ids[k] == 4u || (ids[k] >= 32u && ids[k] <= 34u))) {
+            let away = distance(in.world_position.xyz, view.world_position);
+            let seen = 1.0 - smoothstep(14.0, 34.0, away);
+            if (seen > 0.0) {
+                let wide = slope(p * 4.3 + 71.0);
+                let mid = slope(p * 13.0 + 23.0);
+                let hollow = clamp((occl - 0.46) * 4.0, 0.0, 1.0);
+                if (ids[k] == 1u || ids[k] == 4u) {
+                    // osso vivo: bruno e unto dove esce dalla carne e negli incavi, chiaro dove si consuma, mai una linea disegnata
+                    let grease = clamp(smoothstep(0.36, 0.64, wide.x * 0.6 + mid.x * 0.4) * 0.75 + hollow * 0.8, 0.0, 1.0);
+                    c = mix(c, c * vec3<f32>(0.40, 0.29, 0.21), grease * 0.95 * seen);
+                    ro = mix(ro, 0.42, grease * 0.6 * seen);
+                    damp_ += share[k] * 0.22 * grease * seen;
+                } else if (ids[k] == 76u) {
+                    // pelle sottile: grinze fitte che si incrociano, giallastra e spenta, rossa dove la carne sotto traspare
+                    let bent_p = p + wide.yzw * 0.018;
+                    let g1 = slope(vec3<f32>(bent_p.x * 46.0, bent_p.y * 15.0, bent_p.z * 46.0));
+                    let g2 = slope(vec3<f32>(bent_p.x * 19.0, bent_p.y * 58.0, bent_p.z * 24.0) + 33.0);
+                    let r1 = 1.0 - smoothstep(0.0, 0.16, abs(g1.x - 0.5));
+                    let r2 = 1.0 - smoothstep(0.0, 0.13, abs(g2.x - 0.5));
+                    let near = seen * (1.0 - smoothstep(7.0, 17.0, away));
+                    c *= 1.0 - (0.10 * r1 + 0.08 * r2) * near;
+                    t.push += (g1.yzw * sign(g1.x - 0.5) * r1 + g2.yzw * sign(g2.x - 0.5) * r2) * -0.26 * near;
+                    c *= mix(vec3<f32>(1.0), vec3<f32>(0.98, 1.10, 1.04), seen);
+                    // tre pelli in una: grasso giallo dove è spessa, livida, e quasi trasparente sul sangue
+                    let kind = slope(p * 6.1 + 140.0);
+                    let lard = smoothstep(0.52, 0.66, kind.x * 0.6 + (1.0 - mid.x) * 0.4);
+                    c = mix(c, vec3<f32>(0.340, 0.215, 0.105) * (0.55 + 0.8 * mid.x), lard * 0.62 * seen);
+                    let bruise = smoothstep(0.50, 0.64, (1.0 - kind.x) * 0.6 + (1.0 - wide.x) * 0.4);
+                    c = mix(c, vec3<f32>(0.120, 0.050, 0.062) * (0.6 + 0.8 * mid.x), bruise * 0.60 * seen);
+                    let thin = smoothstep(0.46, 0.64, wide.x * 0.55 + mid.x * 0.45);
+                    c = mix(c, vec3<f32>(0.135, 0.024, 0.019) * (0.6 + 0.8 * mid.x), thin * 0.66 * seen);
+                    c = mix(c, vec3<f32>(0.050, 0.010, 0.010), hollow * 0.85 * seen);
+                    damp_ += share[k] * (0.22 + 0.60 * thin) * (0.4 + 1.2 * mid.x) * seen;
+                } else {
+                    // muscolo: velo opalino di fascia sul colmo dei fasci, sangue scuro fra uno e l'altro
+                    let film = smoothstep(0.50, 0.68, wide.x * 0.62 + mid.x * 0.38) * (1.0 - hollow);
+                    c = mix(c, vec3<f32>(0.225, 0.095, 0.078) * (0.55 + 0.9 * mid.x), film * 0.42 * seen);
+                    c *= mix(1.0, (0.62 + 0.70 * slope(p * 9.0 + 3.0).x) * (0.80 + 0.42 * smoothstep(0.15, 0.85, coats[k].height)), seen);
+                    // le fibre sono in rilievo, e prendono la luce una per una
+                    t.push *= 1.0 + 0.15 * seen;
+                    c = mix(c, vec3<f32>(0.030, 0.003, 0.004), hollow * 0.80 * seen);
+                    damp_ += share[k] * (0.55 + 0.45 * film) * seen;
+                }
+                // sul confine fra due materie c'è sempre sangue rappreso, mai un taglio netto fra due tinte
+                let ooze = smoothstep(0.18, 0.75, seam + (mid.x - 0.5) * 0.9);
+                c = mix(c, vec3<f32>(0.062, 0.006, 0.006), ooze * select(0.72, 0.50, ids[k] == 1u || ids[k] == 4u) * seen);
+                damp_ += share[k] * ooze * 0.5 * seen;
+            }
+        }
         // frattura fresca: più chiara e ruvida nelle materie dure, solo più mossa in quelle molli
         let hard = select(1.0, 0.0, r.detail.x == 1.0 || r.detail.x == 6.0 || r.detail.x == 8.0);
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);
-        if (mood.shade.w > 1.5 && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || (ids[k] >= 32u && ids[k] <= 34u))) {
+        if (mood.shade.w > 1.5 && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
             // tutto il corpo è carne: una ferita si legge solo se quella intatta è secca e scura e quella aperta è viva.
             // Dal fuori al dentro: sangue che cola, un orlo chiaro di grasso strappato, polpa fresca e bagnata
             let rag = (noise(p.xy * 24.0 + p.z * 17.0) - 0.5) * 0.24 + (t.height - 0.5) * 0.08;
@@ -1348,7 +1475,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         me *= 1.0 - deep * 0.7;
 
         color += c * share[k];
-        shadow += r.deep.rgb * share[k];
+        // le vene in ombra restano sangue scuro, non viola
+        let blood = ids[k] == 3u && mood.shade.w > 1.5 && table[3].deep.w < 0.5;
+        shadow += select(r.deep.rgb, vec3<f32>(0.030, 0.002, 0.008), blood) * share[k];
         high += r.high.rgb * share[k];
         plain += r.color.rgb * share[k];
         // la carne luminosa pulsa nelle vene, gli occhi e le lampade bruciano pieni
@@ -1444,6 +1573,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         open = mix(open, 0.74, lay * 0.9);
         if (ids.x == 58u) { color = mix(color, table[GRASS].color.rgb * vec3<f32>(0.92, 0.84, 0.90), lay * 0.85); }
     }
+    // la carne è fitta di pieghe: nei solchi la luce non arriva
+    if (beast) { open *= mix(1.0, open, 0.65); }
     pbr.diffuse_occlusion = vec3<f32>(open);
     pbr.specular_occlusion = open * open;
 
@@ -1564,7 +1695,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let shine = smoothstep(0.86, 0.90, r.y) * gloss * mix(1.0, 0.25, smoothstep(0.6, 0.85, abs(normalize(in.world_normal).y)));
                 c = mix(c, high * clamp(steps, 0.0, 0.7), shine * 0.55);
             } else {
-                c += select(hue, mix(hue * 0.35, color * 2.2, 0.6), soft_light) * smoothstep(select(0.70, 0.84, soft_light), select(0.92, 0.99, soft_light), r.y) * gloss * steps * mood.lit.x * select(1.0, 0.45, soft_light);
+                c += select(hue, mix(hue * 0.35, color * 2.2, 0.6), soft_light) * smoothstep(select(0.70, 0.84, soft_light), select(0.92, 0.99, soft_light), r.y) * gloss * steps * mood.lit.x * select(1.0, 0.45, soft_light) * select(1.0, 0.15, beast);
             }
             if (real_floor && ground.water > 0.0) {
                 // l'acqua è quasi nera vista dall'alto e uno specchio di taglio: il cielo, e in basso la riva di fronte
@@ -1614,7 +1745,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let away = distance(in.world_position.xyz, view.world_position);
                 // prende il colore della luce che c'è lì, più acceso; al buio resta un filo appena
                 let lamp = vivid(hue, 1.2) * clamp(steps * 1.6, 0.10, 1.6);
-                c = mix(c, mix(high, vec3<f32>(1.0), 0.25) * lamp, line * thin * mood.lit.y * (1.0 - smoothstep(18.0, 40.0, away)) * (1.0 - swell));
+                c = mix(c, mix(high, vec3<f32>(1.0), 0.25) * lamp, line * thin * mood.lit.y * select(1.0, 0.25, beast) * (1.0 - smoothstep(18.0, 40.0, away)) * (1.0 - swell));
             }
         }
     }
@@ -1653,8 +1784,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hard = select(1.0, 0.0, ids.z == LEAFY || (who == 3u && (ids.x == 12u || ids.x == 14u || ids.x == 41u || ids.x == 45u)));
             let side = smoothstep(-0.35, 0.65, dot(wn, to));
             let off = distance(in.world_position.xyz, view.world_position);
-            let line = smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
-            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + vec3<f32>(0.058, 0.066, 0.076) * (1.0 - side)) * line * hard;
+            // sulla carne il filo si spezza e nei solchi non c'è: uguale dappertutto la faceva sembrare plastica
+            var whole = 1.0;
+            var cold = vec3<f32>(0.058, 0.066, 0.076);
+            if (beast && damp_ > 0.0) {
+                whole = mix(0.18, 0.85, smoothstep(0.38, 0.70, slope(p * 6.0 + 7.0).x)) * smoothstep(0.30, 0.75, open);
+                cold = vec3<f32>(0.026, 0.014, 0.014);
+                let l = normalize(to);
+                let half = normalize(l + eye);
+                let facing = smoothstep(0.0, 0.25, dot(wn, l));
+                let lit_by = clamp(lum(real.rgb) * 2.0, 0.0, 1.2);
+                let tight = pow(max(dot(pbr.N, half), 0.0), 130.0);
+                let broad = pow(max(dot(pbr.N, half), 0.0), 18.0);
+                let sky = smoothstep(0.55, 1.0, reflect(-eye, pbr.N).y);
+                c += (warm * (tight * 0.95 + broad * 0.10) * facing * lit_by + vec3<f32>(0.042, 0.034, 0.030) * sky * open) * damp_ * (1.0 - smoothstep(16.0, 38.0, distance(in.world_position.xyz, view.world_position)));
+            }
+            let line = whole * smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
+            c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + cold * (1.0 - side)) * line * hard;
         }
     }
     // bagnato: più scuro, e di sbieco rimanda un poco di cielo. Il tratto e la carne viva restano come sono

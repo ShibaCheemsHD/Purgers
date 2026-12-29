@@ -2,6 +2,7 @@
 use super::matter::{self, Break, Matter};
 use bevy::math::{IVec3, Vec3};
 use rapier3d::prelude::Pose;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Materiali. 0 = vuoto.
@@ -82,6 +83,9 @@ pub mod mat {
     pub const GREEN: u8 = 73; // legno dipinto: persiane verdi e azzurre
     pub const BLUE: u8 = 74;
     pub const SAIL: u8 = 75; // pelle tesa dell'aquilone: pergamena, non carne viva
+    pub const TUMOR: u8 = 76; // pelle tesa e malata sopra le masse
+    pub const BILE: u8 = 77; // acido
+    pub const PHLEGM: u8 = 78; // muco che appiccica
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -423,7 +427,29 @@ impl Grid {
         }
         let mut g = Grid::sculpt_fine(lo, hi, size, res, new).weighing(&g);
         g.tidy();
+        g.shed();
         g
+    }
+    /// Toglie dalla forma le briciole rimaste senza cubetti attorno, che si vedrebbero senza poterle colpire.
+    pub fn shed(&mut self) {
+        let Some((f, off)) = self.form.take() else { return };
+        let mut f = Arc::unwrap_or_clone(f);
+        let (mut dist, mut mats) = (f.dist.to_vec(), f.mats.to_vec());
+        for i in 0..mats.len() {
+            let p = cell_at(f.dims, i);
+            // la superficie passa fino a un punto più in là: anche lì ci dev'essere un cubetto vicino
+            let bare = |o: IVec3| {
+                let c = (p + o).div_euclid(IVec3::splat(f.res));
+                (0..27).all(|k| self.get(c + cell_at(IVec3::splat(3), k) - 1) == 0)
+            };
+            if mats[i] != 0 && [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().any(bare) {
+                (dist[i], mats[i]) = (short(-2.0), 0);
+            }
+        }
+        (f.dist, f.mats) = (dist.into(), mats.into());
+        // ciò che `tidy` ha tolto non c'è mai stato: se no lì si vedrebbe una ferita fresca
+        f.cells = self.cells.clone().into();
+        self.form = Some((Arc::new(f), off));
     }
     /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma
     /// sporge da lui restano i cubetti propri, se no lì ci sarebbe un buco.
@@ -762,6 +788,43 @@ impl Grid {
         }
         // un colpo che non tocca niente non deve far rifare né i conti né la superficie
         self.rev += any as u32;
+        out
+    }
+
+    /// Un colpo su una placca passa a ciò che la regge: ogni cubetto che la tocca si logora secondo la sua tenacia, e
+    /// quando ha ceduto tutto la placca resta sciolta e viene via intera. Restituisce i cubetti che cedono.
+    pub fn unpeg(&mut self, at: Vec3, reach: f32, blow: f32) -> Vec<(Vec3, u8)> {
+        const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+        let far = |g: &Self, i: usize| g.center(g.cell_of(i)).distance(at);
+        let hit = self.around(at, reach).filter(|&i| self.cells[i] == mat::PLATE).min_by(|&a, &b| far(self, a).total_cmp(&far(self, b)));
+        let Some(hit) = hit.filter(|&i| far(self, i) < reach) else { return vec![] };
+        let (mut plate, mut pegs) = (HashSet::from([hit]), HashSet::new());
+        let mut todo = vec![hit];
+        while let Some(i) = todo.pop() {
+            let c = self.cell_of(i);
+            for j in SIDES.iter().filter_map(|d| self.idx(c + *d)) {
+                match self.cells[j] {
+                    0 => {}
+                    mat::PLATE => {
+                        if plate.insert(j) {
+                            todo.push(j);
+                        }
+                    }
+                    _ => _ = pegs.insert(j),
+                }
+            }
+        }
+        let mut out = vec![];
+        for i in pegs {
+            self.wear[i] += blow / matter::of(self.cells[i]).tough;
+            if self.wear[i] >= 1.0 {
+                out.push((self.center(self.cell_of(i)), self.cells[i]));
+                self.remove(i);
+            }
+        }
+        self.rev += 1;
+        // l'ordine non deve dipendere dalla tabella: chi gioca insieme deve vedere le stesse cose
+        out.sort_by(|a, b| a.0.to_array().partial_cmp(&b.0.to_array()).unwrap());
         out
     }
 

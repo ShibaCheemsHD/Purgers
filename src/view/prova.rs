@@ -10,7 +10,7 @@ use crate::sim::gloom;
 use crate::sim::deck::{CARDS, Card, Deck, Wonder};
 use crate::sim::otre::Act;
 use crate::sim::outpost::{self, MIX};
-use crate::sim::throat;
+use crate::sim::{throat, tumor};
 use crate::sim::voxel::{Grid, hash3, mat};
 use crate::sim::{Arm, BLAST, BURST, FLAME, Input, Out, SLUG, World as Sim};
 use bevy::prelude::*;
@@ -396,9 +396,13 @@ pub fn from_args() -> Option<Script> {
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--armi") => (0..IRONS.len() as u32).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--reliquie") => (0..RELICS.len() as u32).map(|k| 18 + 3 * k).collect(),
-        "campione" if a.iter().any(|x| x == "--bestie") => (0..BEASTS.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--macina") => (0..MACINE.len() as u32).map(|k| 40 + 10 * k).collect(),
         "campione" if a.iter().any(|x| x == "--aquilone") => (0..KITES.len() as u32).map(|k| 40 + 10 * k).collect(),
+        "campione" if a.iter().any(|x| x == "--razze" || x == "--bestie") => {
+            let only: Option<Vec<u32>> = a.iter().position(|x| x == "--solo").and_then(|i| Some(a.get(i + 1)?.split(',').filter_map(|x| x.parse().ok()).collect()));
+            let n = if a.iter().any(|x| x == "--razze") { BREEDS.len() } else { BEASTS.len() };
+            (0..n as u32).filter(|k| only.as_ref().is_none_or(|o| o.contains(k))).map(|k| 40 + 10 * k).collect()
+        }
         "campione" => (0..SAMPLE.len() as u32).filter(|k| !a.iter().any(|x| x == "--nido") || nest() as u32 == *k).map(|k| 40 + 10 * k).collect(),
         "quadro" => vec![44, 50, 56, 62],
         // fermo, raffica addosso, esplosivo, subito dopo
@@ -712,6 +716,54 @@ pub fn plugin(app: &mut App) {
                         v.sim.spawn_flayed(FOE + vec3(3.0, 0.0, -1.0), BACK + 0.4, Mode::Dummy);
                         let at = v.sim.soil.on(FOE + vec3(11.2, 0.0, 4.2));
                         (v.sim.players[0].pos, v.sim.players[0].prev) = (at, at);
+                        return;
+                    }
+                    if a_razze() {
+                        const BACK: f32 = std::f32::consts::PI;
+                        // tre nidi: le cinque razze di ognuno in fila, una fila per nido
+                        let litters: Vec<_> = (0..3).map(|k| crate::sim::breed::litter(nest() as u32 * 3 + k)).collect();
+                        if film().is_some() {
+                            // il filmato: un branco misto arriva da lontano addosso a chi gioca
+                            if a_sputo() {
+                                // solo chi spara, tre alla volta: uno per organo, poi si scambiano l'umore
+                                for k in 0..3usize {
+                                    let gun = (tumor::Fire::ALL[2 * k + nest() % 2], tumor::Ammo::ALL[(k + nest()) % 3]);
+                                    let kind = crate::sim::breed::sprout(40 + 11 * k as u32 + nest() as u32, k * 2, true, Some(gun));
+                                    v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
+                                    v.sim.spawn_flayed(FOE + vec3(25.1 + 2.9 * k as f32, 0.0, -9.0), BACK, Mode::Fight);
+                                }
+                                v.sim.rouse();
+                                return;
+                            }
+                            v.sim.breeds = litters;
+                            for k in 0..15usize {
+                                let at = FOE + vec3(22.0 + 2.8 * (k % 5) as f32 + (k * 5 % 3) as f32 * 0.7, 0.0, -26.0 - 4.2 * (k / 5) as f32 + (k * 7 % 4) as f32 * 0.7);
+                                v.sim.spawn_flayed(at, BACK, Mode::Fight);
+                            }
+                            v.sim.rouse();
+                            return;
+                        }
+                        // chi spara: un organo per fila di tre, un umore per ognuno
+                        for (w, way) in tumor::Fire::ALL.into_iter().step_by(2).enumerate() {
+                            for (k, ammo) in tumor::Ammo::ALL.into_iter().enumerate() {
+                                let kind = crate::sim::breed::sprout(nest() as u32 * 100 + 11 * w as u32 + k as u32, w * 2 + k, true, Some((way, ammo)));
+                                v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
+                                v.sim.spawn_flayed(FOE + vec3(GUNS + 12.0 * w as f32 + 2.9 * k as f32, 0.0, 0.0), BACK + 0.65, Mode::Dummy);
+                            }
+                        }
+                        for (n, all) in litters.iter().enumerate() {
+                            for (k, kind) in all.iter().enumerate() {
+                                v.sim.breeds = vec![std::array::from_fn(|_| kind.clone())];
+                                v.sim.spawn_flayed(FOE + vec3(3.0 * k as f32 + ROWS[n], 0.0, 0.0), BACK + 0.65, Mode::Dummy);
+                            }
+                        }
+                        // un branco pescato fra tutti e tre
+                        v.sim.breeds = litters;
+                        for k in 0..18usize {
+                            let row = (k / 6) as f32;
+                            let at = FOE + vec3(22.0 + 2.4 * (k % 6) as f32 + 0.9 * row, 0.0, -9.0 - 2.7 * row + 0.8 * (k * 7 % 3) as f32);
+                            v.sim.spawn_flayed(at, BACK + 0.35 * ((k * 5 % 7) as f32 / 3.0 - 1.0), Mode::Dummy);
+                        }
                         return;
                     }
                     if a_bestie() {
@@ -1301,6 +1353,43 @@ fn wheel() -> bool {
 }
 fn a_aquilone() -> bool {
     std::env::args().any(|a| a == "--aquilone")
+}
+/// Con `--razze`: le tre file dei nidi con l'angelo accanto, ognuno del primo da vicino, il branco misto da vicino e da
+/// lontano. Il quarto numero è dove sta l'angelo. `--nido n` cambia i nidi.
+const ROWS: [f32; 3] = [0.0, 48.0, 74.0];
+const GUNS: f32 = 100.0;
+const BREEDS: [(Vec3, Vec3, f32, Vec3); 13] = {
+    const fn row(x: f32) -> (Vec3, Vec3, f32, Vec3) {
+        (vec3(x + 5.0, 2.0, 15.0), vec3(x + 5.0, 1.0, 0.0), 0.62, vec3(x - 2.4, 0.0, 0.4))
+    }
+    const fn near(x: f32) -> (Vec3, Vec3, f32, Vec3) {
+        (vec3(x - 0.4, 1.35, 4.0), vec3(x, 0.72, 0.0), 0.62, vec3(-20.0, 0.0, 0.0))
+    }
+    const fn guns(x: f32) -> (Vec3, Vec3, f32, Vec3) {
+        (vec3(GUNS + x + 1.5, 1.9, 8.6), vec3(GUNS + x + 1.9, 1.1, 0.0), 0.62, vec3(GUNS + x - 2.4, 0.0, 0.4))
+    }
+    [
+        row(ROWS[0]),
+        row(ROWS[1]),
+        row(ROWS[2]),
+        near(0.0),
+        near(3.0),
+        near(6.0),
+        near(9.0),
+        near(12.0),
+        (vec3(26.5, 2.0, -0.2), vec3(27.6, 0.9, -11.0), 0.86, vec3(23.6, 0.0, -7.6)),
+        (vec3(29.0, 3.0, 14.0), vec3(26.8, 1.2, -11.0), 0.50, vec3(18.0, 0.0, -8.0)),
+        guns(0.0),
+        guns(12.0),
+        guns(24.0),
+    ]
+};
+/// `--razze --film --sputo`: solo chi spara. `--nido 0..2` scambia gli umori fra gli organi.
+fn a_sputo() -> bool {
+    std::env::args().any(|a| a == "--sputo")
+}
+fn a_razze() -> bool {
+    std::env::args().any(|a| a == "--razze")
 }
 fn a_bestie() -> bool {
     std::env::args().any(|a| a == "--bestie")
@@ -1935,6 +2024,17 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if f == 302 {
                 // nel filmato sono vivi, e gli vengono addosso
                 let mode = |m| if reel { m } else { Mode::Dummy };
+                // `--razze`: solo scorticati, un branco misto
+                let herd = a_razze();
+                for k in 0..if herd { 16 } else { 0 } {
+                    let (x, z) = ((k % 4) as f32 * 2.6 - 4.4 + (k * 5 % 3) as f32 * 0.5, 9.0 + (k / 4) as f32 * 3.4 + (k * 7 % 4) as f32 * 0.6);
+                    let q = spot(v, x, z, 0.0);
+                    v.sim.spawn_flayed(q, yaw + std::f32::consts::PI, mode(Mode::Fight));
+                }
+                if herd {
+                    v.sim.rouse();
+                    return;
+                }
                 for (x, z, t) in [(-1.7, 6.2, 0.3), (2.6, 7.6, -0.4), (-4.6, 10.5, 0.5)] {
                     let q = spot(v, x, z, 0.0);
                     v.sim.spawn_flayed(q, yaw + std::f32::consts::PI + t, mode(Mode::Fight));
@@ -3723,7 +3823,66 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             } else {
                 &SAMPLE
             };
-            let (mut from, mut to, fov) = list[k.min(list.len() - 1)];
+            let (mut from, mut to, mut fov) = list[k.min(list.len() - 1)];
+            if a_sputo() {
+                // da sopra la spalla dell'angelo: prima sta fermo e si vede ogni tiro, poi si sposta e risponde
+                let me = FOE + vec3(28.0, 0.0, 8.0);
+                v.sim.players[0].hp = 100.0;
+                if f < 40 {
+                    let at = v.sim.soil.on(me);
+                    let p = &mut v.sim.players[0];
+                    (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
+                }
+                if f < 440 {
+                    // restano a tiro: qui si guarda come sparano
+                    for (k, b) in v.sim.pack.iter_mut().enumerate() {
+                        let x = FOE.x + 25.1 + 2.9 * k as f32;
+                        b.pos.x = b.pos.x.clamp(x - 0.4, x + 0.4);
+                        b.pos.z = b.pos.z.min(FOE.z - 7.0);
+                    }
+                }
+                let me = v.sim.players[0].pos;
+                let near = v.sim.pack.iter().filter(|b| b.alive).map(|b| b.pos).min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me - Vec3::Z * 9.0);
+                (l.yaw, l.pitch) = ((me.x - near.x).atan2(me.z - near.z), -0.06);
+                l.arm = Arm::Boiler;
+                let side = if f < 230 { 0.0 } else if f / 80 % 2 == 0 { 0.8 } else { -0.8 };
+                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 410 && f % 60 < 46, mv: vec2(side, 0.0), ..default() };
+                let (a, b, fov) = (me + vec3(2.6, 2.6, 5.2), me + vec3(-0.4, 0.7, -5.0), 0.90);
+                l.fixed = Some((Transform::from_translation(a).looking_at(b, Vec3::Y), fov));
+                return;
+            }
+            if a_razze() && film().is_some() {
+                // di fianco al branco che corre, poi da sopra la spalla dell'angelo che spara
+                let me = FOE + vec3(28.0, 0.0, 8.0);
+                v.sim.players[0].hp = 100.0;
+                if f < 40 {
+                    let at = v.sim.soil.on(me);
+                    let p = &mut v.sim.players[0];
+                    (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
+                }
+                let me = v.sim.players[0].pos;
+                let run: Vec<Vec3> = v.sim.pack.iter().filter(|b| b.alive).map(|b| b.pos).collect();
+                let mid = run.iter().sum::<Vec3>() / run.len().max(1) as f32;
+                let near = run.iter().copied().min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me - Vec3::Z * 9.0);
+                (l.yaw, l.pitch) = ((me.x - near.x).atan2(me.z - near.z), -0.13);
+                l.arm = Arm::Boiler;
+                l.cmd = Input { yaw: l.yaw, pitch: l.pitch, arm: l.arm, fire: f > 120 && f % 60 < 46, mv: vec2(0.0, if f > 120 { -0.7 } else { 0.0 }), ..default() };
+                let (a, b, fov) = if mid.z < me.z - 13.0 {
+                    (vec3(FOE.x + 37.5, 1.5, mid.z + 6.5), mid + vec3(0.0, 0.6, 1.0), 0.80)
+                } else {
+                    (me + vec3(4.6, 2.5, 3.8), me + vec3(-0.6, 0.7, -4.0), 0.95)
+                };
+                l.fixed = Some((Transform::from_translation(a).looking_at(b, Vec3::Y), fov));
+                return;
+            }
+            if a_razze() {
+                let who;
+                (from, to, fov, who) = BREEDS[k.min(BREEDS.len() - 1)];
+                (from, to) = (from + FOE, to + FOE);
+                let at = v.sim.soil.on(FOE + who);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.vel) = (at, at, Vec3::ZERO);
+            }
             let works = &*WORKS;
             if !works.is_empty() {
                 let k = (f.saturating_sub(37) / 4) as usize;

@@ -462,6 +462,9 @@ impl World {
         let (plan, crop) = zone.shape(&mut w.soil);
         w.meadow = Meadow::new(crop);
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
+        // i corpi di ogni nido si scolpiscono mentre si costruisce il resto
+        let (seed, n) = (zone.seed.wrapping_mul(97), zone.nests.len() as u32);
+        let breeds = std::thread::spawn(move || (0..n).map(|k| super::breed::litter(seed.wrapping_add(k))).collect());
         for n in zone.nests.iter() {
             if quit() {
                 return None;
@@ -524,6 +527,7 @@ impl World {
             p.yaw = (-to.x).atan2(-to.y);
             p.kit.endless = false;
         }
+        w.breeds = breeds.join().unwrap();
         let bands = zone.bands();
         let smokes = zone.burning().into_iter().map(|(k, at)| (k, w.soil.on(vec3(at.x, 0.0, at.y)), 1.0)).collect::<Vec<_>>();
         for (k, at, _) in &smokes {
