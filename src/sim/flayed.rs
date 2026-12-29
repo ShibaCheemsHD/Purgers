@@ -84,6 +84,10 @@ pub struct Kind {
     pub(super) low: [Option<Grid>; 6],
 }
 impl Kind {
+    /// Tutti i suoi stampi.
+    pub fn grids(&self) -> impl Iterator<Item = &Grid> {
+        std::iter::once(&self.body).chain(&self.jaw).chain(self.up.iter().chain(&self.low).flatten())
+    }
     /// Lo scorticato di prima, uguale per tutti: resta per le prove e finché non c'è un nido da cui nascere.
     pub fn first() -> Arc<Kind> {
         static ONE: OnceLock<Arc<Kind>> = OnceLock::new();
