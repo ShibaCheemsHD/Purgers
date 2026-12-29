@@ -216,8 +216,14 @@ impl World {
             return;
         }
         if let Some(v) = prop.collider.and_then(|c| self.phys.colliders[c].shape_mut().as_voxels_mut()) {
+            let wide = v.voxel_size().x > g.size * 1.5;
             for i in lost {
-                if g.cells[i as usize] == 0 {
+                if wide {
+                    let c = g.cell_of(i as usize) / 2;
+                    if !super::crash::stout(g, c) {
+                        v.set_voxel(c, false);
+                    }
+                } else if g.cells[i as usize] == 0 {
                     v.set_voxel(g.cell_of(i as usize), false);
                 }
             }

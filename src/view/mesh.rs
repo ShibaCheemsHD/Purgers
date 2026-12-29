@@ -1480,6 +1480,8 @@ pub struct Fresh {
 const PACE: usize = 3;
 /// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
 const BULKY: usize = 1500;
+/// Lo stesso per chi ha la veste, che costa molto di più per cubetto.
+const DRESSY: usize = 200;
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
 /// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
@@ -1577,7 +1579,12 @@ pub fn refresh<'a>(
             let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
                 v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false }).collect()
             };
-            if fresh {
+            if fresh && time > 0.0 && twin.is_none() && g.count > DRESSY {
+                o.wait.fill(false);
+                let (g, all) = (o.grid.clone(), vec![true; list.len()]);
+                let task = async move { new(super::dress::wear(&g, who, Some(&all)), None) };
+                o.busy.push((0, o.turn[0], AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task)));
+            } else if fresh {
                 o.wait.fill(false);
                 o.joined = twin.is_some();
                 suits.push((g, who, new, twin));

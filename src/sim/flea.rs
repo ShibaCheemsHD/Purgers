@@ -136,7 +136,7 @@ fn shin(p: Vec3) -> (u8, f32) {
     out
 }
 
-fn shapes() -> &'static [Grid; 3] {
+pub fn shapes() -> &'static [Grid; 3] {
     static MODEL: OnceLock<[Grid; 3]> = OnceLock::new();
     MODEL.get_or_init(|| {
         type Form = fn(Vec3) -> (u8, f32);

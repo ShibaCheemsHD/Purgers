@@ -607,6 +607,10 @@ fn wall(c: &Chunk) -> bool {
 fn branchy(g: &Grid) -> bool {
     g.matter_of_main().kind == Break::Splinter && g.solid().filter(|&i| matter::firm(g.cells[i])).count() <= BEAM
 }
+/// Il cubo di otto cubetti `c` è abbastanza pieno da contare come uno solo?
+pub fn stout(g: &Grid, c: IVec3) -> bool {
+    (0..8).filter(|k| matter::firm(g.get(c * 2 + IVec3::new(k & 1, k >> 1 & 1, k >> 2)))).count() >= 3
+}
 /// Con che forma la fisica vede una struttura ferma. Un albero sono poche capsule: contro i suoi cubetti uno per uno, un
 /// tronco che gli rotola addosso costava decine di contatti. Il resto è fatto dei suoi cubetti.
 pub fn planted(g: &Grid) -> Option<SharedShape> {
@@ -614,6 +618,15 @@ pub fn planted(g: &Grid) -> Option<SharedShape> {
     if !caps.is_empty() {
         let part = |(a, b, r)| (Pose::IDENTITY, SharedShape::capsule(a - g.origin, b - g.origin, r));
         return Some(SharedShape::compound(caps.into_iter().map(part).collect()));
+    }
+    if g.size < 0.125 && g.count > 2500 && !g.cells.contains(&super::voxel::mat::EARTH) {
+        // i nidi hanno cubetti minuti: un albero caduto lì sopra li toccava a migliaia, e un passo costava quindici millesimi
+        let n = (g.dims + 1) / 2;
+        let all = (0..n.element_product()).map(|k| IVec3::new(k % n.x, k / n.x % n.y, k / (n.x * n.y)));
+        let cells: Vec<IVec3> = all.filter(|c| stout(g, *c)).collect();
+        if !cells.is_empty() {
+            return Some(SharedShape::voxels(Vec3::splat(g.size * 2.0), &cells));
+        }
     }
     let cells: Vec<IVec3> = g.solid().filter(|&i| matter::firm(g.cells[i])).map(|i| g.cell_of(i)).collect();
     (!cells.is_empty()).then(|| SharedShape::voxels(Vec3::splat(g.size), &cells))
