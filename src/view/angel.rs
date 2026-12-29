@@ -4,7 +4,7 @@ use super::opts::Opts;
 use super::style::Rough;
 use super::motion::{Cue, Gait};
 use super::suit::{HUB, PALM};
-use super::own::{self, Form};
+use super::{mitt, own};
 use super::tools::{self, Held, PARTS, Part};
 use super::{Look, Mats, View, suit};
 use crate::sim::voxel::mat;
@@ -104,7 +104,8 @@ pub struct Own {
 enum Bone {
     Upper,
     Fore,
-    Hand(Form),
+    /// Un pezzo della mano: vedi `mitt.rs`.
+    Hand(usize),
     /// Una fascia di garza sull'avambraccio, e il rotolo in mano.
     Band(usize),
     Roll,
@@ -311,14 +312,13 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
             put(cmd, part, m);
         }
     }
-    use Form::*;
-    // ogni braccio, e le forme che la sua mano sa prendere
-    let arms = [
-        [(Limb::ArmR, Bone::Upper), (Limb::ForeR, Bone::Fore), (Limb::HandR, Bone::Hand(Fist)), (Limb::PalmR, Bone::Hand(Flat))].to_vec(),
-        [(Limb::ArmL, Bone::Upper), (Limb::ForeL, Bone::Fore), (Limb::HandL, Bone::Hand(Fist)), (Limb::PalmL, Bone::Hand(Flat)), (Limb::PointL, Bone::Hand(Point))].to_vec(),
-    ];
+    // ogni braccio, e la sua mano pezzo per pezzo
     let mut all: Vec<(usize, Bone, Option<Mesh>)> = std::thread::scope(|s| {
-        let jobs: Vec<_> = arms.into_iter().enumerate().flat_map(|(n, l)| l.into_iter().map(move |(l, b)| (n, l, b))).map(|(n, l, b)| (n, b, s.spawn(move || suit::made(l)))).collect();
+        let arms = [[(Limb::ArmR, Bone::Upper), (Limb::ForeR, Bone::Fore)], [(Limb::ArmL, Bone::Upper), (Limb::ForeL, Bone::Fore)]];
+        let mut jobs: Vec<_> = arms.into_iter().enumerate().flat_map(|(n, l)| l.map(move |(l, b)| (n, l, b))).map(|(n, l, b)| (n, b, s.spawn(move || suit::made(l)))).collect();
+        for n in 0..2 {
+            jobs.extend((0..mitt::BITS).map(|k| (n, Bone::Hand(k), s.spawn(move || mitt::made(k, 1.0 - 2.0 * n as f32)))));
+        }
         jobs.into_iter().map(|(n, b, j)| (n, b, j.join().unwrap())).collect()
     });
     all.extend((0..own::BANDS).map(|k| (1, Bone::Band(k), Some(own::band(k)))));
@@ -602,8 +602,7 @@ pub fn animate(
         *t = match b.bone {
             Bone::Upper => o.upper[b.side],
             Bone::Fore => o.fore[b.side],
-            Bone::Hand(f) if f == o.form[b.side] => o.hand[b.side],
-            Bone::Hand(_) => gone,
+            Bone::Hand(k) => o.bits[b.side][k],
             Bone::Band(k) => {
                 let grown = (o.bands - k as f32).clamp(0.0, 1.0);
                 if grown > 0.0 { o.hand[1] * Transform::from_scale(Vec3::splat(0.90 + 0.10 * grown)) } else { gone }

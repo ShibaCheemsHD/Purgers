@@ -4,6 +4,7 @@
 //! L'arma sta dove la porta il corpo, e le mani ci stanno sopra esatte. Chiamando un miracolo l'arma esce dal quadro e le mani
 //! restano libere: ognuna segue una fila di pose (`gesture`), addolcita da una molla, così un gesto si tronca ovunque.
 use super::motion::{Pose, Spring, blend, reach, span};
+use super::mitt::{self, BLESS, CLAW, CUP, FIST, FLAT, GRIP, Grasp, LOOSE, PINCH, POINT, WIDE};
 use super::suit::{ARM, PALM};
 use super::tools;
 use crate::sim::deck::Wonder;
@@ -19,30 +20,18 @@ pub const BANDS: usize = 7;
 /// Quanti giri fa la mano attorno al pugno.
 const TURNS: f32 = 4.0;
 
-/// Che forma ha la mano.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Form {
-    #[default]
-    Fist,
-    Flat,
-    Point,
-}
 /// Una mano libera: centro del palmo, verso delle dita, verso in cui guarda il palmo. Scritta per la sinistra.
 #[derive(Clone, Copy, Debug)]
 struct Mit {
     at: Vec3,
     tips: Vec3,
     palm: Vec3,
-    form: Form,
+    grasp: Grasp,
 }
-const fn mit(at: Vec3, tips: Vec3, palm: Vec3, form: Form) -> Mit {
-    Mit { at, tips, palm, form }
+const fn mit(at: Vec3, tips: Vec3, palm: Vec3, grasp: Grasp) -> Mit {
+    Mit { at, tips, palm, grasp }
 }
 impl Mit {
-    fn mirror(self) -> Mit {
-        let m = vec3(-1.0, 1.0, 1.0);
-        Mit { at: self.at * m, tips: self.tips * m, palm: self.palm * m, ..self }
-    }
     /// La posa del polso; `side` 1 = destra. Nella forma il palmo della sinistra guarda +x, quello della destra -x.
     fn wrist(self, side: f32) -> Transform {
         let y = -self.tips.normalize();
@@ -52,8 +41,19 @@ impl Mit {
     }
 }
 
-/// Un istante di un gesto: quando, la sinistra, la destra (`None` = fa lo specchio, o resta all'arma se il gesto è di una mano).
-type Key = (f32, Mit);
+/// Un istante di un gesto: quando, la sinistra, e la destra scritta come se fosse una sinistra (`None` = fa lo specchio).
+#[derive(Clone, Copy)]
+struct Key {
+    t: f32,
+    l: Mit,
+    r: Option<Mit>,
+}
+const fn k1(t: f32, l: Mit) -> Key {
+    Key { t, l, r: None }
+}
+const fn k2(t: f32, l: Mit, r: Mit) -> Key {
+    Key { t, l, r: Some(r) }
+}
 /// Un gesto intero: le pose in fila, da quando si torna, se è a due mani, e quando si riprende l'arma.
 struct Act {
     keys: Vec<Key>,
@@ -64,120 +64,304 @@ struct Act {
 }
 
 /// Fuori dal quadro, in basso.
-const DOWN: Mit = mit(vec3(-0.42, -0.80, -0.35), vec3(0.2, 0.6, -0.8), vec3(0.6, -0.2, -0.6), Form::Flat);
+const DOWN: Mit = mit(vec3(-0.42, -0.80, -0.35), vec3(0.2, 0.6, -0.8), vec3(0.6, -0.2, -0.6), LOOSE);
 
-/// Le mani pronte per questo miracolo: da come stanno si capisce già che cosa si sta per chiamare.
-fn ready(w: Wonder) -> Mit {
-    use Form::*;
-    match w {
-        Wonder::Ray | Wonder::Swap => mit(vec3(-0.27, -0.27, -0.52), vec3(0.12, 0.95, -0.25), vec3(0.15, -0.1, -1.0), Flat),
-        Wonder::Hand | Wonder::Star | Wonder::Pillar | Wonder::Wire | Wonder::Chariot => {
-            mit(vec3(-0.34, -0.10, -0.62), vec3(0.10, 1.0, -0.10), vec3(0.35, -0.1, -1.0), Flat)
-        }
-        Wonder::Rush | Wonder::Dive => mit(vec3(-0.33, -0.27, -0.66), vec3(0.25, 0.30, -1.0), vec3(0.4, -1.0, -0.2), Flat),
-        Wonder::Rubble | Wonder::Wall | Wonder::Tares | Wonder::Lazarus => mit(vec3(-0.25, -0.31, -0.62), vec3(0.45, 0.10, -1.0), vec3(0.25, 1.0, 0.10), Flat),
-        Wonder::Circle | Wonder::Shield | Wonder::Organ => mit(vec3(-0.13, -0.27, -0.56), vec3(0.75, 0.75, -0.15), vec3(0.15, -0.1, -1.0), Flat),
-        Wonder::Spill | Wonder::Crows | Wonder::Locusts => mit(vec3(-0.30, -0.24, -0.60), vec3(0.35, 0.65, -0.70), vec3(0.2, -0.75, -0.6), Flat),
-        Wonder::Blood | Wonder::Stigmata => mit(vec3(-0.24, -0.25, -0.55), vec3(0.18, 0.30, -1.0), vec3(1.0, -0.2, 0.0), Point),
-    }
-}
-
-/// Come lo si chiama. Il miracolo parte subito, quindi si carica in meno di un decimo; ciò che ha un suo tempo (la Mano che
+/// Come lo si chiama: ogni miracolo ha il suo gesto, e la prima posa, quella che si tiene mentre si mira, è già diversa da
+/// tutte le altre. Il miracolo parte subito, quindi si carica in meno di un decimo; ciò che ha un suo tempo (la Mano che
 /// scende, il Muro che sale) lo comandano le mani, e finché dura restano legate a lui.
 fn gesture(w: Wonder) -> Act {
-    use Form::*;
-    let first = (0.0, ready(w));
+    let v = vec3;
     match w {
-        Wonder::Ray | Wonder::Swap => Act {
-            keys: vec![
-                first,
-                (0.06, mit(vec3(-0.25, -0.24, -0.38), vec3(0.10, 0.9, 0.1), vec3(0.1, 0.0, -1.0), Flat)),
-                (0.14, mit(vec3(-0.125, -0.10, -0.88), vec3(0.30, 0.95, 0.10), vec3(0.05, 0.05, -1.0), Flat)),
-                (0.55, mit(vec3(-0.125, -0.09, -0.86), vec3(0.30, 0.95, 0.12), vec3(0.05, 0.05, -1.0), Flat)),
-            ],
-            end: 0.60,
-            both: true,
-            jolt: (0.12, 0.022, 0.0),
-        },
         // il palmo resta alto finché la Mano si raccoglie in cielo, e la tira giù lui
         Wonder::Hand => Act {
             keys: vec![
-                first,
-                (0.20, mit(vec3(-0.24, 0.17, -0.60), vec3(0.25, 1.0, -0.30), vec3(0.15, -0.45, -1.0), Flat)),
-                (hand::CALL - 0.12, mit(vec3(-0.25, 0.24, -0.56), vec3(0.25, 1.0, -0.15), vec3(0.15, -0.60, -1.0), Flat)),
-                (hand::CALL + 0.12, mit(vec3(-0.10, -0.26, -0.80), vec3(0.18, 0.10, -1.0), vec3(0.05, -1.0, -0.1), Flat)),
-                (hand::CALL + 0.70, mit(vec3(-0.10, -0.30, -0.80), vec3(0.18, 0.05, -1.0), vec3(0.05, -1.0, -0.1), Flat)),
+                k1(0.0, mit(v(-0.34, -0.08, -0.62), v(0.10, 1.0, -0.10), v(0.35, -0.1, -1.0), LOOSE.play(0.5))),
+                k1(0.20, mit(v(-0.24, 0.17, -0.60), v(0.25, 1.0, -0.30), v(0.15, -0.45, -1.0), WIDE)),
+                k1(hand::CALL - 0.16, mit(v(-0.25, 0.23, -0.56), v(0.25, 1.0, -0.15), v(0.15, -0.60, -1.0), WIDE.play(0.35))),
+                k1(hand::CALL - 0.05, mit(v(-0.25, 0.27, -0.50), v(0.25, 1.0, 0.15), v(0.15, -0.60, -1.0), CLAW)),
+                k1(hand::CALL + 0.12, mit(v(-0.10, -0.24, -0.80), v(0.18, 0.10, -1.0), v(0.05, -1.0, -0.1), WIDE)),
+                k1(hand::CALL + 0.34, mit(v(-0.10, -0.30, -0.78), v(0.18, 0.02, -1.0), v(0.05, -1.0, -0.1), CLAW)),
+                k1(hand::CALL + 0.75, mit(v(-0.11, -0.31, -0.74), v(0.18, 0.02, -1.0), v(0.05, -1.0, -0.1), FIST)),
             ],
-            end: hand::CALL + 0.75,
+            end: hand::CALL + 0.80,
             both: false,
-            jolt: (hand::CALL + 0.10, -0.030, 0.0),
+            jolt: (hand::CALL + 0.10, -0.034, 0.0),
         },
-        Wonder::Star | Wonder::Pillar | Wonder::Wire | Wonder::Chariot => Act {
+        // la si afferra in cielo a dita aperte, si chiude il pugno e la si strappa giù di traverso
+        Wonder::Star => Act {
             keys: vec![
-                first,
-                (0.13, mit(vec3(-0.23, 0.22, -0.60), vec3(0.20, 1.0, 0.0), vec3(0.3, 0.0, -1.0), Fist)),
-                (0.20, mit(vec3(-0.23, 0.24, -0.58), vec3(0.20, 1.0, 0.1), vec3(0.3, 0.0, -1.0), Fist)),
-                (0.31, mit(vec3(-0.12, -0.27, -0.74), vec3(0.15, -0.35, -1.0), vec3(0.3, -1.0, 0.3), Fist)),
-                (0.62, mit(vec3(-0.12, -0.29, -0.72), vec3(0.15, -0.35, -1.0), vec3(0.3, -1.0, 0.3), Fist)),
+                k1(0.0, mit(v(-0.27, 0.04, -0.62), v(0.25, 1.0, -0.35), v(0.2, -0.3, -1.0), CLAW.play(0.6))),
+                k1(0.10, mit(v(-0.16, 0.27, -0.68), v(0.15, 1.0, -0.45), v(0.1, -0.4, -1.0), WIDE)),
+                k1(0.17, mit(v(-0.15, 0.27, -0.66), v(0.15, 1.0, -0.30), v(0.1, -0.4, -1.0), FIST)),
+                k1(0.36, mit(v(0.02, -0.25, -0.64), v(0.75, 0.20, -0.75), v(-0.1, -0.8, -0.6), FIST)),
+                k1(0.72, mit(v(0.03, -0.28, -0.62), v(0.80, 0.15, -0.70), v(-0.1, -0.8, -0.6), FIST)),
             ],
-            end: 0.68,
-            both: true,
-            jolt: (0.29, -0.028, 0.0),
+            end: 0.76,
+            both: false,
+            jolt: (0.30, -0.030, 0.012),
         },
-        Wonder::Rush | Wonder::Dive => Act {
+        // i palmi uno di fronte all'altro attorno a una colonna che non c'è: salgono insieme a lei
+        Wonder::Pillar => Act {
             keys: vec![
-                first,
-                (0.07, mit(vec3(-0.17, -0.08, -0.86), vec3(0.15, 0.25, -1.0), vec3(-0.5, -0.8, 0.0), Flat)),
-                (0.24, mit(vec3(-0.66, -0.34, -0.28), vec3(-0.7, -0.2, -0.6), vec3(-0.4, -0.2, 0.9), Flat)),
-                (0.45, mit(vec3(-0.70, -0.50, -0.15), vec3(-0.7, -0.3, -0.4), vec3(-0.4, -0.2, 0.9), Flat)),
+                k1(0.0, mit(v(-0.19, -0.29, -0.60), v(0.05, 0.55, -1.0), v(1.0, 0.0, 0.1), CUP.play(0.5))),
+                k1(0.08, mit(v(-0.13, -0.33, -0.64), v(0.05, 0.75, -0.8), v(1.0, 0.0, 0.1), CLAW)),
+                k1(0.32, mit(v(-0.17, 0.10, -0.68), v(0.02, 1.0, -0.25), v(1.0, 0.1, 0.0), CLAW.play(1.0))),
+                k1(0.72, mit(v(-0.24, 0.20, -0.66), v(-0.10, 1.0, -0.10), v(1.0, 0.2, 0.0), WIDE)),
+            ],
+            end: 0.76,
+            both: true,
+            jolt: (0.16, 0.026, 0.0),
+        },
+        // si versa da un palmo cavo, girando il polso
+        Wonder::Spill => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.20, -0.17, -0.58), v(0.65, 0.12, -0.75), v(-0.1, 1.0, 0.1), CUP)),
+                k1(0.09, mit(v(-0.02, -0.10, -0.56), v(0.85, 0.20, -0.55), v(-0.1, 1.0, 0.25), CUP)),
+                k1(0.30, mit(v(-0.24, -0.02, -0.80), v(0.05, 0.05, -1.0), v(0.9, -0.55, 0.0), LOOSE)),
+                k1(0.50, mit(v(-0.42, -0.07, -0.78), v(-0.40, -0.25, -0.9), v(0.4, -1.0, 0.1), FLAT.play(0.8))),
+                k1(0.78, mit(v(-0.46, -0.12, -0.72), v(-0.45, -0.45, -0.8), v(0.4, -1.0, 0.2), LOOSE.play(1.0))),
+            ],
+            end: 0.80,
+            both: false,
+            jolt: (0.20, 0.0, 0.022),
+        },
+        // le mani raccolte al petto, poi i due palmi uno accanto all'altro sparano in avanti
+        Wonder::Ray => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.13, -0.24, -0.50), v(0.35, 0.95, -0.25), v(0.75, -0.1, -0.7), CUP.play(0.7))),
+                k1(0.06, mit(v(-0.11, -0.26, -0.38), v(0.30, 0.95, 0.10), v(0.6, 0.0, -0.8), CLAW)),
+                k1(0.14, mit(v(-0.125, -0.10, -0.88), v(0.22, 0.98, 0.10), v(0.05, 0.05, -1.0), WIDE)),
+                k1(0.56, mit(v(-0.130, -0.09, -0.85), v(0.24, 0.97, 0.14), v(0.05, 0.05, -1.0), WIDE)),
+            ],
+            end: 0.60,
+            both: true,
+            jolt: (0.12, 0.028, 0.0),
+        },
+        // le dita ad artiglio sotto la terra, e la si solleva di peso
+        Wonder::Rubble => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.24, -0.28, -0.62), v(0.45, 0.05, -1.0), v(0.25, 1.0, 0.10), CLAW.play(0.4))),
+                k1(0.09, mit(v(-0.23, -0.40, -0.68), v(0.45, -0.30, -1.0), v(0.25, 1.0, -0.2), CLAW)),
+                k1(0.46, mit(v(-0.26, -0.02, -0.68), v(0.45, 0.35, -0.9), v(0.35, 1.0, 0.30), CLAW)),
+                k1(0.62, mit(v(-0.28, 0.06, -0.62), v(0.45, 0.60, -0.7), v(0.35, 0.8, 0.50), CLAW)),
+                k1(0.76, mit(v(-0.20, -0.10, -0.86), v(0.15, 0.55, -0.9), v(0.10, -0.4, -1.0), WIDE)),
+                k1(0.98, mit(v(-0.20, -0.13, -0.84), v(0.15, 0.50, -0.9), v(0.10, -0.4, -1.0), WIDE)),
+            ],
+            end: 1.00,
+            both: true,
+            jolt: (0.66, -0.024, 0.0),
+        },
+        // le dita si toccano, e tirando via le mani resta teso un filo
+        Wonder::Wire => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.085, -0.15, -0.56), v(0.70, 0.62, -0.30), v(0.45, -0.75, -0.40), PINCH)),
+                k1(0.07, mit(v(-0.075, -0.09, -0.54), v(0.75, 0.62, -0.20), v(0.45, -0.75, -0.30), PINCH)),
+                k1(0.24, mit(v(-0.46, -0.03, -0.66), v(0.55, 0.80, -0.20), v(0.55, -0.60, -0.40), PINCH)),
+                k1(0.58, mit(v(-0.49, -0.01, -0.64), v(0.50, 0.85, -0.20), v(0.55, -0.60, -0.40), PINCH.play(0.3))),
+                k1(0.70, mit(v(-0.50, -0.02, -0.66), v(0.20, 1.0, -0.30), v(0.35, -0.10, -1.0), WIDE)),
+            ],
+            end: 0.74,
+            both: true,
+            jolt: (0.12, 0.014, 0.0),
+        },
+        // le mani incrociate per i pollici sono un uccello: sbatte le ali due volte e si lancia
+        Wonder::Crows => Act {
+            keys: vec![
+                k2(0.0, mit(v(0.095, -0.13, -0.56), v(0.85, 0.50, -0.15), v(0.1, -0.1, 1.0), FLAT.play(1.2)), mit(v(0.095, -0.12, -0.61), v(0.85, 0.50, -0.15), v(0.1, -0.1, 1.0), FLAT.play(1.2))),
+                k2(0.09, mit(v(0.105, -0.12, -0.56), v(0.95, -0.10, -0.25), v(0.1, -0.2, 1.0), FLAT), mit(v(0.105, -0.11, -0.61), v(0.95, -0.10, -0.25), v(0.1, -0.2, 1.0), FLAT)),
+                k2(0.20, mit(v(0.080, -0.04, -0.60), v(0.60, 0.85, -0.05), v(0.2, 0.0, 1.0), FLAT), mit(v(0.080, -0.03, -0.65), v(0.60, 0.85, -0.05), v(0.2, 0.0, 1.0), FLAT)),
+                k2(0.31, mit(v(0.105, 0.00, -0.64), v(0.95, -0.10, -0.25), v(0.1, -0.2, 1.0), FLAT), mit(v(0.105, 0.01, -0.69), v(0.95, -0.10, -0.25), v(0.1, -0.2, 1.0), FLAT)),
+                k1(0.50, mit(v(-0.42, 0.20, -0.72), v(-0.45, 0.95, -0.40), v(0.0, -0.3, -1.0), WIDE.play(1.0))),
+                k1(0.80, mit(v(-0.50, 0.24, -0.70), v(-0.55, 0.90, -0.40), v(0.0, -0.3, -1.0), WIDE.play(1.4))),
+            ],
+            end: 0.82,
+            both: true,
+            jolt: (0.42, 0.022, 0.0),
+        },
+        // si soffia via dal palmo: le dita si aprono una dopo l'altra
+        Wonder::Locusts => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.10, -0.23, -0.46), v(0.55, 0.05, -0.85), v(0.0, 1.0, 0.15), FIST)),
+                k1(0.08, mit(v(-0.06, -0.20, -0.42), v(0.45, 0.10, -0.90), v(0.0, 1.0, 0.25), FIST)),
+                k1(0.26, mit(v(-0.09, -0.15, -0.62), v(0.12, 0.10, -1.0), v(0.0, 1.0, 0.05), CUP.play(1.0))),
+                k1(0.48, mit(v(-0.14, -0.10, -0.80), v(0.05, -0.10, -1.0), v(0.0, 1.0, -0.10), WIDE.play(2.0))),
+                k1(0.90, mit(v(-0.20, -0.08, -0.82), v(-0.10, -0.15, -1.0), v(0.0, 1.0, -0.15), WIDE.play(2.0))),
+            ],
+            end: 0.92,
+            both: false,
+            jolt: (0.22, 0.010, 0.0),
+        },
+        // i due pugni si toccano di nocche, e gli avambracci si alzano come i battenti di una porta
+        Wonder::Wall => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.125, -0.24, -0.58), v(0.95, 0.20, -0.25), v(0.1, -0.75, 0.6), FIST)),
+                k1(0.08, mit(v(-0.105, -0.29, -0.60), v(0.98, 0.05, -0.20), v(0.1, -0.75, 0.6), FIST)),
+                k1(0.44, mit(v(-0.100, 0.02, -0.64), v(0.10, 1.0, 0.05), v(0.1, 0.0, 1.0), FIST)),
+                k1(0.60, mit(v(-0.105, 0.10, -0.66), v(0.02, 1.0, 0.05), v(0.0, 0.0, 1.0), FLAT)),
+                k1(0.94, mit(v(-0.110, 0.11, -0.66), v(0.00, 1.0, 0.05), v(0.0, 0.0, 1.0), FLAT)),
+            ],
+            end: 0.96,
+            both: true,
+            jolt: (0.36, 0.024, 0.0),
+        },
+        // l'indice lo disegna davvero, tutto intorno
+        Wonder::Circle => {
+            let at = |a: f32| {
+                let (s, c) = (a * TAU).sin_cos();
+                mit(v(-0.16 - 0.17 * s, -0.02 + 0.15 * c, -0.72 + 0.03 * c), v(0.10 - 0.25 * s, 0.45 + 0.20 * c, -1.0), v(0.5, -1.0, -0.2), POINT)
+            };
+            let mut keys = vec![k1(0.0, mit(v(-0.24, -0.16, -0.62), v(0.12, 0.75, -0.85), v(0.6, -0.8, -0.3), POINT))];
+            keys.extend((0..=8).map(|n| k1(0.10 + 0.055 * n as f32, at(n as f32 / 8.0))));
+            keys.push(k1(0.70, mit(v(-0.18, 0.00, -0.86), v(0.10, 0.90, -0.40), v(0.1, -0.1, -1.0), WIDE)));
+            keys.push(k1(0.92, mit(v(-0.18, 0.00, -0.84), v(0.10, 0.92, -0.35), v(0.1, -0.1, -1.0), WIDE)));
+            Act { keys, end: 0.94, both: false, jolt: (0.66, 0.018, 0.0) }
+        }
+        // le braccia in croce davanti al petto, poi si spalancano
+        Wonder::Shield => Act {
+            keys: vec![
+                k2(0.0, mit(v(0.12, -0.14, -0.50), v(0.62, 0.80, -0.10), v(0.2, 0.0, 1.0), FIST), mit(v(0.12, -0.13, -0.56), v(0.62, 0.80, -0.10), v(0.2, 0.0, 1.0), FIST)),
+                k2(0.08, mit(v(0.15, -0.10, -0.44), v(0.66, 0.76, 0.0), v(0.2, 0.0, 1.0), FIST), mit(v(0.15, -0.09, -0.50), v(0.66, 0.76, 0.0), v(0.2, 0.0, 1.0), FIST)),
+                k1(0.26, mit(v(-0.40, 0.00, -0.74), v(-0.25, 1.0, -0.15), v(-0.1, 0.0, -1.0), WIDE)),
+                k1(0.72, mit(v(-0.46, 0.01, -0.70), v(-0.30, 1.0, -0.15), v(-0.1, 0.0, -1.0), WIDE)),
+            ],
+            end: 0.74,
+            both: true,
+            jolt: (0.16, 0.018, 0.0),
+        },
+        // la mano tesa a chi è caduto: due volte le dita dicono vieni, poi si alza
+        Wonder::Lazarus => {
+            let call = Grasp { base: [0.75, 0.80, 0.85, 0.90], curl: [0.45, 0.50, 0.50, 0.50], ..CUP };
+            let p = |t: f32, g: Grasp| k1(t, mit(v(-0.15, -0.20, -0.76), v(0.15, 0.05, -1.0), v(0.10, 1.0, 0.10), g));
+            Act {
+                keys: vec![
+                    k1(0.0, mit(v(-0.21, -0.26, -0.64), v(0.25, 0.05, -1.0), v(0.10, 1.0, 0.10), LOOSE)),
+                    p(0.12, FLAT),
+                    p(0.28, call),
+                    p(0.42, FLAT),
+                    p(0.58, call),
+                    k1(0.86, mit(v(-0.18, 0.05, -0.68), v(0.15, 0.65, -0.75), v(0.10, 0.75, 0.65), FLAT)),
+                    k1(1.14, mit(v(-0.18, 0.10, -0.66), v(0.15, 0.85, -0.50), v(0.10, 0.50, 0.85), WIDE)),
+                ],
+                end: 1.16,
+                both: false,
+                jolt: (0.66, 0.016, 0.0),
+            }
+        }
+        // si stringe forte qualcosa che resiste, finché il sangue obbedisce
+        Wonder::Blood => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.24, -0.16, -0.58), v(0.20, 0.55, -0.90), v(0.45, 0.75, 0.40), CLAW.play(0.8))),
+                k1(0.08, mit(v(-0.19, -0.10, -0.52), v(0.20, 0.70, -0.75), v(0.35, 0.80, 0.50), WIDE)),
+                k1(0.20, mit(v(-0.12, -0.05, -0.76), v(0.15, 0.75, -0.70), v(0.25, 0.70, 0.70), CLAW)),
+                k1(0.52, mit(v(-0.12, -0.06, -0.70), v(0.15, 0.90, -0.45), v(0.25, 0.45, 0.90), FIST)),
+                k1(0.92, mit(v(-0.13, -0.10, -0.60), v(0.30, 0.95, -0.25), v(0.35, 0.30, 0.95), FIST)),
+            ],
+            end: 0.94,
+            both: false,
+            jolt: (0.46, 0.0, -0.020),
+        },
+        // un accordo d'organo: le mani alzate, le dita già sui tasti, poi giù tutte insieme
+        Wonder::Organ => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.24, -0.20, -0.60), v(0.18, 0.05, -1.0), v(0.05, -1.0, -0.15), LOOSE.play(1.6))),
+                k1(0.12, mit(v(-0.27, 0.06, -0.62), v(0.15, -0.35, -1.0), v(0.05, -1.0, 0.25), LOOSE)),
+                k1(0.24, mit(v(-0.24, -0.20, -0.72), v(0.12, 0.10, -1.0), v(0.05, -1.0, -0.1), CLAW)),
+                k1(0.44, mit(v(-0.33, -0.18, -0.72), v(0.05, 0.10, -1.0), v(0.05, -1.0, -0.1), CLAW.play(2.2))),
+                k1(0.86, mit(v(-0.42, -0.17, -0.70), v(-0.05, 0.10, -1.0), v(0.05, -1.0, -0.1), CLAW.play(2.6))),
+            ],
+            end: 0.88,
+            both: true,
+            jolt: (0.22, -0.026, 0.0),
+        },
+        // le redini: uno schiocco avanti e una tirata forte
+        Wonder::Chariot => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.15, -0.24, -0.58), v(0.10, 0.25, -1.0), v(1.0, -0.15, 0.0), FIST)),
+                k1(0.09, mit(v(-0.13, -0.05, -0.78), v(0.05, 0.65, -0.85), v(1.0, -0.10, 0.0), FIST)),
+                k1(0.18, mit(v(-0.13, -0.25, -0.80), v(0.05, -0.35, -1.0), v(1.0, -0.10, 0.0), FIST)),
+                k1(0.42, mit(v(-0.22, -0.20, -0.44), v(0.25, 0.55, -0.80), v(1.0, -0.15, 0.15), FIST)),
+                k1(0.70, mit(v(-0.23, -0.21, -0.42), v(0.25, 0.60, -0.80), v(1.0, -0.15, 0.15), FIST)),
+            ],
+            end: 0.72,
+            both: true,
+            jolt: (0.16, -0.026, 0.0),
+        },
+        // le mani si scambiano di posto passando una davanti all'altra
+        Wonder::Swap => Act {
+            keys: vec![
+                k2(0.0, mit(v(-0.24, -0.10, -0.62), v(0.0, 1.0, -0.25), v(1.0, 0.0, -0.1), BLESS), mit(v(-0.24, -0.20, -0.52), v(0.30, 0.55, -0.85), v(0.1, 1.0, 0.2), CUP)),
+                k2(0.07, mit(v(-0.32, -0.08, -0.62), v(-0.15, 1.0, -0.25), v(1.0, 0.0, -0.1), BLESS), mit(v(-0.32, -0.20, -0.52), v(0.20, 0.55, -0.85), v(0.1, 1.0, 0.2), CUP)),
+                k2(0.27, mit(v(0.20, -0.06, -0.72), v(0.55, 0.85, -0.25), v(0.6, 0.0, -0.8), WIDE), mit(v(0.20, -0.16, -0.54), v(0.75, 0.55, -0.45), v(0.1, 0.8, 0.6), FIST)),
+                k2(0.62, mit(v(0.23, -0.06, -0.72), v(0.60, 0.80, -0.25), v(0.6, 0.0, -0.8), WIDE), mit(v(0.23, -0.17, -0.54), v(0.80, 0.50, -0.45), v(0.1, 0.8, 0.6), FIST)),
+            ],
+            end: 0.64,
+            both: true,
+            jolt: (0.16, 0.0, 0.026),
+        },
+        // si apre l'aria con le mani e la si butta indietro
+        Wonder::Rush => Act {
+            keys: vec![
+                k1(0.0, mit(v(-0.12, -0.24, -0.62), v(0.20, 0.25, -1.0), v(0.95, -0.30, 0.0), FLAT)),
+                k1(0.07, mit(v(-0.055, -0.06, -0.90), v(0.08, 0.20, -1.0), v(1.0, -0.10, 0.0), FLAT)),
+                k1(0.25, mit(v(-0.66, -0.34, -0.28), v(-0.70, -0.20, -0.6), v(-0.4, -0.2, 0.9), WIDE)),
+                k1(0.45, mit(v(-0.70, -0.50, -0.15), v(-0.70, -0.30, -0.4), v(-0.4, -0.2, 0.9), LOOSE)),
             ],
             end: 0.45,
             both: true,
-            jolt: (0.10, 0.020, 0.0),
+            jolt: (0.10, 0.024, 0.0),
         },
-        Wonder::Rubble | Wonder::Wall | Wonder::Tares | Wonder::Lazarus => Act {
+        // ci si dà la spinta da terra coi palmi, poi le braccia vanno su a pugni
+        Wonder::Dive => Act {
             keys: vec![
-                first,
-                (0.08, mit(vec3(-0.25, -0.42, -0.66), vec3(0.45, -0.10, -1.0), vec3(0.25, 1.0, 0.1), Flat)),
-                (0.48, mit(vec3(-0.27, -0.03, -0.70), vec3(0.40, 0.25, -1.0), vec3(0.30, 1.0, 0.25), Flat)),
-                (0.85, mit(vec3(-0.29, 0.02, -0.68), vec3(0.40, 0.30, -1.0), vec3(0.30, 1.0, 0.30), Flat)),
+                k1(0.0, mit(v(-0.33, -0.25, -0.60), v(0.35, 0.05, -1.0), v(0.1, -1.0, -0.1), CLAW)),
+                k1(0.10, mit(v(-0.31, -0.38, -0.60), v(0.35, 0.15, -1.0), v(0.1, -1.0, -0.1), WIDE)),
+                k1(0.34, mit(v(-0.25, 0.20, -0.62), v(0.15, 1.0, -0.20), v(0.6, 0.0, -0.8), FIST)),
+                k1(0.50, mit(v(-0.24, 0.26, -0.60), v(0.15, 1.0, -0.10), v(0.6, 0.0, -0.8), FIST)),
             ],
-            end: 0.90,
+            end: 0.52,
             both: true,
-            jolt: (0.30, 0.018, 0.0),
+            jolt: (0.12, 0.030, 0.0),
         },
-        Wonder::Circle | Wonder::Shield | Wonder::Organ => Act {
+        // le dita spuntano dal pugno una alla volta e si allungano, come steli
+        Wonder::Tares => {
+            let grow = |n: usize| {
+                let mut g = Grasp { base: [0.55; 4], curl: [0.95; 4], splay: 0.7, thumb: 0.8, play: 0.0 };
+                for k in 0..n {
+                    let k = 3 - k;
+                    (g.base[k], g.curl[k]) = (-0.10, 0.10);
+                }
+                if n > 3 { Grasp { thumb: -0.3, splay: 1.0, ..g } } else { g }
+            };
+            let p = |t: f32, up: f32, n: usize| k1(t, mit(v(-0.20 - 0.05 * up, -0.28 + 0.34 * up, -0.66), v(0.15, 0.95, -0.40), v(0.25, 0.35, 0.90), grow(n)));
+            Act {
+                keys: vec![
+                    k1(0.0, mit(v(-0.20, -0.26, -0.60), v(0.20, 0.80, -0.60), v(0.35, 0.40, 0.85), FIST)),
+                    p(0.10, 0.0, 0),
+                    p(0.22, 0.25, 1),
+                    p(0.34, 0.50, 2),
+                    p(0.46, 0.75, 3),
+                    p(0.58, 1.0, 4),
+                    k1(1.00, mit(v(-0.26, 0.08, -0.64), v(0.10, 1.0, -0.25), v(0.25, 0.20, 0.95), WIDE.play(1.0))),
+                ],
+                end: 1.02,
+                both: false,
+                jolt: (0.30, 0.014, 0.0),
+            }
+        }
+        // due dita tese segnano la croce: giù, poi di traverso
+        Wonder::Stigmata => Act {
             keys: vec![
-                first,
-                (0.09, mit(vec3(0.06, -0.20, -0.48), vec3(0.75, 0.75, -0.1), vec3(0.1, 0.0, -1.0), Flat)),
-                (0.26, mit(vec3(-0.50, -0.03, -0.66), vec3(-0.45, 0.9, -0.2), vec3(-0.2, 0.0, -1.0), Flat)),
-                (0.66, mit(vec3(-0.53, -0.01, -0.64), vec3(-0.50, 0.9, -0.2), vec3(-0.2, 0.0, -1.0), Flat)),
+                k1(0.0, mit(v(-0.20, -0.12, -0.58), v(0.12, 0.95, -0.35), v(0.35, -0.1, -1.0), BLESS)),
+                k1(0.08, mit(v(-0.13, 0.17, -0.70), v(0.10, 0.90, -0.50), v(0.25, -0.2, -1.0), BLESS)),
+                k1(0.24, mit(v(-0.13, -0.18, -0.74), v(0.10, 0.60, -0.85), v(0.25, -0.4, -0.9), BLESS)),
+                k1(0.36, mit(v(-0.36, 0.02, -0.70), v(-0.10, 0.85, -0.60), v(0.25, -0.2, -1.0), BLESS)),
+                k1(0.54, mit(v(0.14, 0.03, -0.70), v(0.35, 0.80, -0.60), v(0.20, -0.2, -1.0), BLESS)),
+                k1(0.70, mit(v(-0.12, 0.00, -0.84), v(0.08, 0.95, -0.35), v(0.10, -0.1, -1.0), WIDE)),
+                k1(0.94, mit(v(-0.12, 0.00, -0.82), v(0.08, 0.95, -0.35), v(0.10, -0.1, -1.0), WIDE)),
             ],
-            end: 0.70,
-            both: true,
-            jolt: (0.16, 0.016, 0.0),
-        },
-        Wonder::Spill | Wonder::Crows | Wonder::Locusts => Act {
-            keys: vec![
-                first,
-                (0.09, mit(vec3(0.20, -0.12, -0.52), vec3(0.9, 0.45, -0.3), vec3(0.2, -0.6, -0.8), Flat)),
-                (0.34, mit(vec3(-0.38, -0.08, -0.80), vec3(-0.45, 0.40, -0.8), vec3(-0.2, -0.8, -0.6), Flat)),
-                (0.62, mit(vec3(-0.50, -0.12, -0.72), vec3(-0.65, 0.30, -0.7), vec3(-0.2, -0.9, -0.4), Flat)),
-            ],
-            end: 0.62,
+            end: 0.96,
             both: false,
-            jolt: (0.18, 0.0, 0.022),
-        },
-        Wonder::Blood | Wonder::Stigmata => Act {
-            keys: vec![
-                first,
-                (0.07, mit(vec3(-0.26, -0.20, -0.40), vec3(0.15, 0.45, -1.0), vec3(1.0, -0.2, 0.0), Point)),
-                (0.15, mit(vec3(-0.115, -0.115, -0.88), vec3(0.09, 0.09, -1.0), vec3(1.0, -0.35, 0.0), Point)),
-                (0.62, mit(vec3(-0.115, -0.110, -0.86), vec3(0.09, 0.09, -1.0), vec3(1.0, -0.35, 0.0), Point)),
-            ],
-            end: 0.66,
-            both: false,
-            jolt: (0.12, 0.012, 0.0),
+            jolt: (0.66, 0.018, 0.0),
         },
     }
 }
@@ -188,16 +372,23 @@ fn soft(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
-/// La posa di un gesto all'istante `t`.
-fn along(keys: &[Key], t: f32) -> (Vec3, Quat, Form) {
-    let q = |m: Mit| m.wrist(-1.0).rotation;
-    let k = keys.iter().rposition(|k| k.0 <= t).unwrap_or(0);
+/// Una mano in un istante: dov'è il palmo, com'è girato il polso, come stanno le dita. Scritta per la sinistra.
+type Put = (Vec3, Quat, Grasp);
+fn whole(m: Mit) -> Put {
+    (m.at, m.wrist(-1.0).rotation, m.grasp)
+}
+/// La posa di un gesto all'istante `t`: la sinistra, e la destra se fa altro.
+fn along(keys: &[Key], t: f32) -> (Put, Put) {
+    let k = keys.iter().rposition(|k| k.t <= t).unwrap_or(0);
     let a = keys[k];
-    let Some(b) = keys.get(k + 1) else { return (a.1.at, q(a.1), a.1.form) };
-    let u = ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    let both = |k: Key| (whole(k.l), whole(k.r.unwrap_or(k.l)));
+    let Some(&b) = keys.get(k + 1) else { return both(a) };
+    let u = ((t - a.t) / (b.t - a.t)).clamp(0.0, 1.0);
     // i tratti brevi sono strappi: partono piano e arrivano forte
-    let u = if b.0 - a.0 < 0.26 { u * u * (2.2 - 1.2 * u) } else { soft(u) };
-    (a.1.at.lerp(b.1.at, u), q(a.1).slerp(q(b.1), u), if u > 0.45 { b.1.form } else { a.1.form })
+    let u = if b.t - a.t < 0.26 { u * u * (2.2 - 1.2 * u) } else { soft(u) };
+    let mix = |a: Put, b: Put| (a.0.lerp(b.0, u), a.1.slerp(b.1, u), a.2.to(b.2, u));
+    let (a, b) = (both(a), both(b));
+    (mix(a.0, b.0), mix(a.1, b.1))
 }
 /// Lo specchio di un giro: la destra fa ciò che fa la sinistra.
 fn flip(q: Quat) -> Quat {
@@ -229,7 +420,8 @@ pub struct Sight {
     pub upper: [Transform; 2],
     pub fore: [Transform; 2],
     pub hand: [Transform; 2],
-    pub form: [Form; 2],
+    /// Ogni pezzo delle due mani, già al suo posto.
+    pub bits: [[Transform; mitt::BITS]; 2],
     /// Quanto le mani sono accese: il palmo di ognuna.
     pub glow: [f32; 2],
     /// Come si muove lo sguardo coi passi e coi colpi: giù, di lato; poi giro, alzata, inclinazione. Il raggio di mira non lo sa.
@@ -279,7 +471,7 @@ pub struct Own {
     free: [f32; 2],
     at: [Spring<Vec3>; 2],
     turn: [Option<Quat>; 2],
-    form: [Form; 2],
+    grasp: [Grasp; 2],
     /// Dov'erano le mani un fotogramma fa.
     was: [Transform; 2],
     glow: [f32; 2],
@@ -294,6 +486,13 @@ pub struct Own {
     jolted: bool,
     lean: f32,
     band: f32,
+    /// Il colpo dell'arma nelle mani: dove la spinge, come la gira (su, di lato, attorno alla canna).
+    push: Spring<Vec3>,
+    twist: Spring<Vec3>,
+    fired: f32,
+    count: u32,
+    /// Dov'era la sinistra nello spazio dell'arma, e quanto corre: chi si sposta apre le dita.
+    slide: (Vec3, f32),
 }
 
 impl Own {
@@ -388,29 +587,30 @@ impl Own {
         let cast = cast.filter(|_| !self.cut);
         let mend = c.mend;
         // dove vuole andare ogni mano, se non sta sull'arma
-        let mut want: [Option<(Vec3, Quat, Form)>; 2] = [None; 2];
+        let mut want: [Option<Put>; 2] = [None; 2];
         let mut jolt = Vec3::ZERO;
         let mut lit = [0.0f32; 2];
-        let mirror = |o: (Vec3, Quat, Form)| (o.0 * vec3(-1.0, 1.0, 1.0), flip(o.1), o.2);
-        let whole = |m: Mit| (m.at, m.wrist(-1.0).rotation, m.form);
+        let mirror = |o: Put| (o.0 * vec3(-1.0, 1.0, 1.0), flip(o.1), o.2);
         // respirano, ognuna per conto suo
         let hover = |n: f32| vec3((c.now * 1.9 + n).sin() * 0.006, (c.now * 2.6 + n * 1.7).sin() * 0.008, 0.0);
         if open {
-            let o = whole(ready(p.halo.chosen()));
-            want = [Some(mirror(o)), Some(o)];
+            let (o, other) = along(&gesture(p.halo.chosen()).keys, 0.0);
+            want = [Some(mirror(other)), Some(o)];
             for (n, w) in want.iter_mut().flatten().enumerate() {
                 w.0 += hover(n as f32 * 2.0);
             }
             let hot = if p.halo.ready(p.halo.pick) { 0.55 } else { 0.12 };
             lit = [hot, hot];
         } else if let Some((g, t)) = &cast {
-            let mut o = along(&g.keys, *t);
+            let (mut o, mut other) = along(&g.keys, *t);
             // chi tiene su qualcosa di enorme trema
             let strain = span(*t, 0.20, 0.45) * (1.0 - span(*t, g.end - 0.2, g.end));
-            o.0 += vec3((c.now * 53.0).sin(), (c.now * 41.0).sin(), 0.0) * 0.0035 * strain;
+            let shake = vec3((c.now * 53.0).sin(), (c.now * 41.0).sin(), 0.0) * 0.0035 * strain;
+            o.0 += shake;
+            other.0 += shake;
             let on = *t < g.end;
             want[1] = on.then_some(o);
-            want[0] = (on && g.both).then(|| mirror(o));
+            want[0] = (on && g.both).then(|| mirror(other));
             // un gesto di una mano: la destra resta giù solo un attimo, poi riprende l'arma
             let hot = 1.0 - span(*t, 0.10, g.end);
             lit = [if g.both { hot } else { 0.0 }, hot];
@@ -425,7 +625,7 @@ impl Own {
         match p.leap {
             // in cielo le braccia si aprono a reggersi sull'aria; giù, i pugni avanti
             Some(Leap::Perch { .. }) => {
-                let o = whole(mit(vec3(-0.46, -0.30, -0.62), vec3(-0.45, 0.10, -1.0), vec3(0.1, -1.0, -0.3), Form::Flat));
+                let o = whole(mit(vec3(-0.46, -0.30, -0.62), vec3(-0.45, 0.10, -1.0), vec3(0.1, -1.0, -0.3), WIDE.play(0.8)));
                 want = [Some(mirror(o)), Some(o)];
                 for (n, w) in want.iter_mut().flatten().enumerate() {
                     w.0 += hover(n as f32 * 2.0) * 2.5;
@@ -433,7 +633,7 @@ impl Own {
                 lit = [0.4; 2];
             }
             Some(Leap::Plunge { .. }) => {
-                let o = whole(mit(vec3(-0.15, -0.20, -0.86), vec3(0.10, 0.10, -1.0), vec3(0.3, -1.0, 0.0), Form::Fist));
+                let o = whole(mit(vec3(-0.15, -0.20, -0.86), vec3(0.10, 0.10, -1.0), vec3(0.3, -1.0, 0.0), FIST));
                 want = [Some(mirror(o)), Some(o)];
                 lit = [1.0; 2];
             }
@@ -442,7 +642,7 @@ impl Own {
         if let Some((fur, up)) = c.pet {
             let tips = vec3(0.12, -0.10, -1.0);
             let up = up.normalize_or(Vec3::Y);
-            want[1] = Some(whole(mit(fur + up * 0.055, tips - up * tips.dot(up), -up, Form::Flat)));
+            want[1] = Some(whole(mit(fur + up * 0.055, tips - up * tips.dot(up), -up, LOOSE.play(0.9))));
         }
         // la garza: il braccio sinistro di traverso davanti, la destra gli gira attorno col rotolo
         toward(&mut self.band, mend.is_some(), 9.0, 7.0);
@@ -454,7 +654,7 @@ impl Own {
             let tug = span(u, 0.84, 0.89) * (1.0 - span(u, 0.93, 1.0));
             let a = wind * TURNS * TAU;
             // il pugno segue appena la mano che gli gira attorno
-            let arm = mit(vec3(0.05, -0.115, -0.60) + vec3(0.0, a.cos(), 0.6 * a.sin()) * 0.007 - vec3(0.03, 0.0, 0.0) * tug, vec3(1.0, 0.36, -0.22), vec3(0.0, -0.2, 1.0), Form::Fist);
+            let arm = mit(vec3(0.05, -0.115, -0.60) + vec3(0.0, a.cos(), 0.6 * a.sin()) * 0.007 - vec3(0.03, 0.0, 0.0) * tug, vec3(1.0, 0.36, -0.22), vec3(0.0, -0.2, 1.0), GRIP);
             let w = arm.wrist(-1.0);
             // dal polso alle nocche
             let axis = (arm.at - w.translation).normalize();
@@ -464,7 +664,7 @@ impl Own {
             let at = mid + around * 0.195 + axis * 0.05 + vec3(0.17, 0.03, 0.05) * tug;
             // la mano del rotolo sta dalla parte delle nocche, e guarda sempre il pugno
             let m = vec3(-1.0, 1.0, 1.0);
-            let hold = mit(at * m, vec3(0.95, 0.10, -0.40), -around * m, Form::Fist);
+            let hold = mit(at * m, vec3(0.95, 0.10, -0.40), -around * m, GRIP);
             strip = (0.03..0.90).contains(&u).then(|| {
                 let from = mid + around * 0.092;
                 let y = (at - from).normalize_or(Vec3::Y);
@@ -504,13 +704,34 @@ impl Own {
             };
             let up = blend(hip, sight, aim * (1.0 - moves.look));
             let mut g = blend(up, low, soft(run));
-            // in ricarica sale verso il centro, così si vede che cosa fanno le mani
-            g = blend(g, set(vec3(0.14, -0.27, -0.78), 0.18, 0.16, 0.0), moves.look * 0.75);
+            // la ricarica si fa in faccia a chi guarda, e ogni suo tempo ha la sua posa
+            for (pose, much) in tools::nurse(shown, k) {
+                g = blend(g, set(pose[0], pose[1].x, pose[1].y, pose[1].z), much);
+            }
             g * moves.gun
         };
         let jerk = if blade { 0.0 } else { kick };
+        // ---- il rinculo: un calcio secco indietro e in alto, ogni volta un po' diverso, che le braccia riportano giù
+        if p.since_shot < self.fired && !blade {
+            self.count = self.count.wrapping_add(1);
+            let odd = ((self.count as f32 * 12.9898).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
+            let calm = 1.0 - 0.45 * aim;
+            let (back, lift, roll) = if shown == Arm::Punch { (4.2, 11.5, 5.0) } else { (3.5 + 1.3 * k.press, 4.6 + 2.2 * k.press, 2.8 + 1.8 * k.press) };
+            self.push.v += vec3(0.16 * odd, 0.10, 1.0) * back * calm;
+            self.twist.v += vec3(lift, odd * lift * 0.30, (0.45 + 0.75 * odd) * roll) * calm;
+        }
+        self.fired = p.since_shot;
+        let (firm, damp) = if shown == Arm::Punch { (210.0, 17.0) } else { (430.0, 27.0) };
+        let push = self.push.to(Vec3::ZERO, firm * 1.3, damp * 1.2, dt).clamp(vec3(-0.05, -0.05, -0.05), vec3(0.05, 0.06, 0.20));
+        let twist = self.twist.to(Vec3::ZERO, firm, damp, dt).clamp(Vec3::splat(-0.35), Vec3::splat(0.75));
         gun.translation += bob + breath + vec3(0.0, float + heft.y * 0.9, heft.z * 0.5 + jerk * 0.085 * (1.0 - 0.4 * aim));
         gun.rotation = Quat::from_euler(EulerRot::YXZ, lag.x * 0.35 * much, jerk * 0.075 * (1.0 - 0.5 * aim) + heft.y * 0.7, lag.z * 0.5 + turn.sin() * (0.015 + 0.06 * run) * go) * gun.rotation;
+        // gira attorno al calcio, non attorno alla sua metà: è la canna che si alza
+        let palm = gun.transform_point(tools::grips(shown)[0].translation);
+        let kicked = Quat::from_euler(EulerRot::YXZ, twist.y, twist.x, twist.z);
+        gun = Transform::from_translation(palm + push).with_rotation(kicked) * Transform::from_translation(-palm) * gun;
+        // chi la tira fuori la fa girare nel polso mentre sale
+        gun.rotation *= Quat::from_rotation_z(-1.1 * soft(c.pose.stow) * (!blade) as i32 as f32);
         // via dal quadro: scende e si inclina
         gun.translation += vec3(0.10, -0.75, 0.10) * stow;
         gun.rotation = Quat::from_rotation_x(-0.9 * stow) * gun.rotation;
@@ -531,8 +752,28 @@ impl Own {
             Transform::from_translation(held[n].translation - q * PALM).with_rotation(q)
         });
 
+        // ---- le dita sull'arma: chi si sposta da una presa all'altra le apre, chi arriva le chiude; l'indice sta sul grilletto
+        let there = gun.compute_affine().inverse().transform_point3(held[1].translation);
+        let pace = (there.distance(self.slide.0) / dt).min(4.0);
+        self.slide = (there, self.slide.1 + (pace - self.slide.1) * ease(26.0));
+        let loose = ((self.slide.1 - 0.25) / 0.9).clamp(0.0, 1.0).max(belt);
+        let mut hold = [GRIP, GRIP.to(CLAW, loose)];
+        if moves.fed {
+            hold[1] = GRIP.to(PINCH, 0.45);
+        }
+        if !blade {
+            let pull = (1.0 - p.since_shot / 0.11).clamp(0.0, 1.0);
+            // corre col dito fuori dal grilletto, come si deve
+            let rest = Grasp { base: [0.36, 0.13, 0.13, 0.13], curl: [0.50, 1.0, 1.0, 1.0], ..GRIP };
+            let safe = Grasp { base: [0.05, 0.13, 0.13, 0.13], curl: [0.06, 1.0, 1.0, 1.0], ..GRIP };
+            hold[0] = rest.to(safe, soft(run).max(moves.look));
+            hold[0].curl[0] += 0.34 * pull;
+            // ferma da un po', la sinistra tamburella
+            let bored = span(p.since_shot, 3.0, 4.0) * (1.0 - go) * (1.0 - aim) * ((c.now * 0.45).sin() * 6.0 - 4.6).clamp(0.0, 1.0);
+            hold[1].play = 0.75 * bored;
+        }
+
         // ---- le mani libere, addolcite
-        let mut bare = [false; 2];
         for n in 0..2 {
             let side = 1.0 - 2.0 * n as f32;
             let on = want[n].is_some();
@@ -543,28 +784,32 @@ impl Own {
             if !on && *k < 0.01 {
                 *k = 0.0;
             }
-            let (at, q, form) = want[n].unwrap_or_else(|| {
+            let (at, q, grasp) = want[n].unwrap_or_else(|| {
                 let d = if side > 0.0 { mirror(whole(DOWN)) } else { whole(DOWN) };
-                (if self.free[n] > 0.0 { self.at[n].x } else { d.0 }, self.turn[n].unwrap_or(d.1), self.form[n])
+                (if self.free[n] > 0.0 { self.at[n].x } else { d.0 }, self.turn[n].unwrap_or(d.1), hold[n])
             });
             if fresh || self.free[n] == 0.0 {
-                (self.at[n], self.turn[n], self.form[n]) = (Spring { x: self.was[n].transform_point(PALM), v: Vec3::ZERO }, Some(self.was[n].rotation), form);
+                (self.at[n], self.turn[n]) = (Spring { x: self.was[n].transform_point(PALM), v: Vec3::ZERO }, Some(self.was[n].rotation));
             }
             // a prepararsi ci mette un attimo; chi chiama non aspetta
             let (stiff, brake) = if open || mend.is_some() { (650.0, 44.0) } else { (1500.0, 58.0) };
             self.at[n].to(at, stiff, brake, dt);
             let was = self.turn[n].unwrap_or(q);
             let now = was.slerp(q, ease(38.0));
-            (self.turn[n], self.form[n]) = (Some(now), form);
+            self.turn[n] = Some(now);
+            // le dita arrivano dopo il polso, una alla volta
+            self.grasp[n] = self.grasp[n].follow(grasp, if on && !open { 30.0 } else { 20.0 }, dt);
             let walk = bob * 0.6 + breath + vec3(0.0, float + heft.y * 0.5, 0.0);
             let at = self.at[n].x + walk * if c.pet.is_some() { 0.0 } else { 1.0 };
             let mine = Transform::from_translation(at - now * PALM).with_rotation(now);
             hand[n] = blend(hand[n], mine, soft(self.free[n]));
             self.was[n] = hand[n];
-            bare[n] = self.free[n] > 0.4;
             self.glow[n] += (lit[n] - self.glow[n]) * ease(if lit[n] > self.glow[n] { 20.0 } else { 6.0 });
         }
-        let form = [0, 1].map(|n| if bare[n] { self.form[n] } else { Form::Fist });
+        let bits = [0, 1].map(|n| {
+            let j = mitt::joints(&self.grasp[n].alive(c.now + n as f32 * 1.3), 1.0 - 2.0 * n as f32);
+            j.map(|t| hand[n] * t)
+        });
 
         // ---- le braccia: la spalla sta fuori dal quadro, e si sporge quanto serve
         let mut bones = [(Transform::IDENTITY, Transform::IDENTITY); 2];
@@ -591,7 +836,7 @@ impl Own {
             upper: bones.map(|b| b.0),
             fore: bones.map(|b| b.1),
             hand,
-            form,
+            bits,
             glow: self.glow,
             sway: step,
             tilt: vec3(swing * 0.022, swing.abs() * -0.006 + fall, swing * 0.030 + self.lean + turn.sin() * 0.005 * run * go) + nudge * vec3(1.0, 1.0, 1.0),

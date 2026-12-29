@@ -43,6 +43,7 @@ mod nest;
 mod omen;
 mod opts;
 mod otre;
+mod mitt;
 mod own;
 mod pace;
 mod plow;
