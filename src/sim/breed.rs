@@ -860,6 +860,7 @@ fn bone(part: Part) -> Grid {
         };
         let mut g = Grid::sculpt_fine(lo, hi, VOX, FINE, f);
         g.tidy();
+        g.shed();
         g
     })
     .clone()
@@ -898,6 +899,7 @@ pub fn sprout(seed: u32, base: usize, rich: bool, gun: Option<(Fire, Ammo)>) -> 
     let snap = |v: Vec3| (v / VOX).floor() * VOX;
     let mut grid = Grid::sculpt_fine(snap(lo), snap(hi) + VOX, VOX, FINE, f);
     grid.tidy();
+    grid.shed();
     // quanto sta sotto il centro la carne fra le zampe: a zampe rotte ci si appoggia
     let under = (1..=9).map(|k| w.core(k as f32 * 0.1).y - w.girth(k as f32 * 0.1)).fold(f32::MAX, f32::min);
     for l in &mut limbs {

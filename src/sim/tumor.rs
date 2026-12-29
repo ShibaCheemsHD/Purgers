@@ -88,6 +88,8 @@ impl Mass {
         let way = q.normalize_or(Vec3::Y);
         let lat = way.dot(pole).clamp(-1.0, 1.0).acos();
         let lon = way.dot(v).atan2(way.dot(u));
+        // niente è simmetrico: gli spicchi si storcono e si allargano ognuno a modo suo
+        let lon = lon + 0.9 * rough(way * 1.9 + j as f32, 71) + 0.25 * rough(way * 5.0 + j as f32, 72);
         let round = r * lat.sin();
         // spicchi: pieni in mezzo, solco stretto e profondo, un fianco più ripido dell'altro
         let wound = |d: f32| {
@@ -95,7 +97,7 @@ impl Mass {
             let x = (lon / std::f32::consts::TAU * n + 0.55 * lat * h(j, 84).signum()).rem_euclid(1.0);
             let x = x.powf(1.35) * 2.0 - 1.0;
             let fit = (round / 0.07).min(1.0) * (r / 0.12).min(1.0);
-            let belly = (1.0 - x.abs().powf(2.6)) * 0.040 * fit;
+            let belly = (1.0 - x.abs().powf(2.6)) * (0.036 + 0.026 * rough(way * 3.0 + j as f32, 73)) * fit;
             let grain = 0.0045 * super::flayed::strands(x * 1.4, lat * 1.3, 5.0) * fit;
             // in cima il nodo che li tiene
             let knot = ell(vec3(q.dot(u), q.dot(pole) - r, q.dot(v)), Vec3::ZERO, vec3(0.30, 0.17, 0.30) * r.min(0.20)) - 0.004 * (lon * 7.0).cos();
@@ -107,15 +109,21 @@ impl Mass {
             Lobe::Wound => wound(d),
             Lobe::Torn => {
                 // l'orlo dello strappo, a punte
-                let hem = 0.95 + 0.55 * (h(j, 85) + 0.5) + 0.10 * (lon * 2.0 + h(j, 86) * 6.0).sin() + 0.05 * (lon * 5.0).sin();
+                let hem = 0.95 + 0.55 * (h(j, 85) + 0.5) + 0.10 * (lon * 2.0 + h(j, 86) * 6.0).sin() + 0.05 * (lon * 5.0).sin() + (0.34 * rough(q * 13.0, 74) + 0.30 * rough(q * 30.0, 75)) * 0.12 / r.max(0.08);
                 let away = (lat - hem) * r;
                 // poche pieghe tese che partono dall'orlo e si perdono scendendo
                 let near = (-away / (0.5 * r)).exp().min(1.0);
                 let pleat = 0.055 * r * (lon * 6.0 + h(j, 89) * 6.0).cos().max(0.0).powi(3) * near;
-                let sheet = both(d - 0.012 - pleat, -away * 0.9);
-                let lip = vec3(away - 0.010, d - 0.014 - pleat, 0.0).length() - 0.027;
+                let crease = 0.010 * rough(q * vec3(26.0, 11.0, 26.0), 76) + 0.012 * rough(q * 9.0, 77);
+                let sheet = both(d - 0.010 - pleat - crease, -away * 0.9);
+                // l'orlo si alza sottile, e solo in qualche tratto si arriccia
+                let curl = (0.35 + 1.7 * rough(way * 3.3 + j as f32, 78)).clamp(0.0, 1.0);
+                let lip = vec3(away - 0.004, (d - 0.012 - pleat - 0.016 * curl) * 0.75, 0.0).length() - 0.011 - 0.010 * curl;
                 let o = wound(d + 0.034);
-                let skin = blend(sheet, lip, 0.012);
+                let skin = blend(sheet, lip, 0.008);
+                // filamenti fra la pelle staccata e il muscolo
+                let web = (1.0 - rough(q * 14.0, 79).abs() / 0.07).max(0.0) * (1.0 - away / 0.05).clamp(0.0, 1.0);
+                let o = if web > 0.4 && away > 0.0 { (mat::SINEW, o.1 - 0.022 * web) } else { o };
                 if skin < o.1 { (mat::TUMOR, skin) } else if away > -0.03 { (mat::FLESH, o.1) } else { o }
             }
             Lobe::Caged => {
@@ -295,8 +303,14 @@ fn boils(mut o: Shape, q: Vec3, seed: i32) -> Shape {
         let a = k as f32 * 2.4 + h(j, 101);
         let far = 0.066 * (k as f32).sqrt();
         let r = 0.036 + 0.044 * (h(j, 102) + 0.5) * (1.0 - far * 2.5);
-        let d = q.distance(vec3(a.cos() * far, a.sin() * far, 0.004 - far * far * 1.4)) - r;
-        o = (if d < 0.0 && d < o.1 { if h(j, 103) > 0.12 { mat::FLESH } else { mat::TUMOR } } else { o.0 }, blend(o.1, d, 0.008));
+        let c = vec3(a.cos() * far, a.sin() * far, 0.004 - far * far * 1.4);
+        // schiacciate, storte, e una su tre scoppiata
+        let e = (q - c) * vec3(1.0 + 0.5 * h(j, 104), 1.0, 1.25);
+        let mut d = e.length() - r + 0.026 * rough(q * 17.0 + j as f32, 108) + 0.012 * rough(q * 38.0, 109);
+        if h(j, 110) > 0.16 {
+            d = both(d, r * 0.55 - (e - Vec3::Z * r * 0.95).length() + 0.010 * rough(q * 40.0, 111));
+        }
+        o = (if d < 0.0 && d < o.1 { if h(j, 103) > 0.12 { mat::FLESH } else { mat::TUMOR } } else { o.0 }, blend(o.1, d, 0.020));
     }
     o
 }

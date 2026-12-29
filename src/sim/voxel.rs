@@ -409,7 +409,7 @@ impl Grid {
         g
     }
     /// Toglie dalla forma le briciole rimaste senza cubetti attorno, che si vedrebbero senza poterle colpire.
-    fn shed(&mut self) {
+    pub fn shed(&mut self) {
         let Some((f, off)) = self.form.take() else { return };
         let mut f = Arc::unwrap_or_clone(f);
         let (mut dist, mut mats) = (f.dist.to_vec(), f.mats.to_vec());
@@ -425,6 +425,8 @@ impl Grid {
             }
         }
         (f.dist, f.mats) = (dist.into(), mats.into());
+        // ciò che `tidy` ha tolto non c'è mai stato: se no lì si vedrebbe una ferita fresca
+        f.cells = self.cells.clone().into();
         self.form = Some((Arc::new(f), off));
     }
     /// Stessa forma da vedere, ma i cubetti sono quelli di `sim`: peso, resistenza e danni restano i suoi. Dove la forma

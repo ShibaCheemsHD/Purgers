@@ -317,7 +317,7 @@ pub fn cover(p: Vec3, s: f32, seed: u32, less: f32, f: impl Fn(Vec3) -> Shape) -
     }
     let q = p / s;
     let bend = vec3(rough(q * 4.0, seed), rough(q * 4.0 + 9.0, seed + 1), rough(q * 4.0 + 21.0, seed + 2));
-    let on = rough(q * 1.4 + bend * 0.35, seed + 3) + 0.035 * rough(q * 8.0, seed + 4) - 0.03 - less;
+    let on = rough(q * 1.4 + bend * 0.35, seed + 3) + 0.045 * rough(q * 8.0, seed + 4) + 0.040 * rough(q * 19.0, seed + 5) - 0.03 - less;
     let sore = rough(q * 2.6 + bend * 0.3, seed + 8);
     let hole = ((0.27 - sore) / 0.07).clamp(-1.0, 1.0); // sotto zero: dentro la piaga
     if on <= -0.03 && hole >= 1.0 {
@@ -334,19 +334,24 @@ pub fn cover(p: Vec3, s: f32, seed: u32, less: f32, f: impl Fn(Vec3) -> Shape) -
     if !matches!(under, mat::MUSCLE | mat::MUSCLE_Z | mat::FLESH | mat::SINEW) {
         return o;
     }
-    // l'orlo è un cordone rialzato, subito fuori la carne rientra, dentro le pieghe corrono come l'orlo
-    let skin = (on / 0.012).clamp(0.0, 1.0);
-    let lip = (1.0 - ((on - 0.022) / 0.022).powi(2)).max(0.0).sqrt();
-    let under_lip = (1.0 - (on + 0.010).abs() / 0.018).max(0.0);
-    let fold = (on * 42.0 + 2.0 * bend.x).sin() * skin * (1.0 - lip);
+    // l'orlo è uno strappo: un gradino netto e sottile, alzato solo qua e là; subito fuori la carne rientra, e la pelle ci
+    // resta attaccata a filamenti
+    let skin = (on / 0.007).clamp(0.0, 1.0);
+    let up = (rough(q * 5.0, seed + 6) * 2.4 + 0.15).clamp(0.0, 1.0);
+    let lip = (1.0 - ((on - 0.012) / 0.014).powi(2)).max(0.0) * up;
+    let under_lip = (1.0 - (on + 0.012).abs() / 0.020).max(0.0);
+    let web = (1.0 - rough(q * 13.0 + bend * 0.6, seed + 7).abs() / 0.07).max(0.0) * (1.0 + on / 0.055).clamp(0.0, 1.0) * (1.0 - skin);
+    let fold = ((on * 42.0 + 3.2 * bend.x).sin() * (0.35 + 1.6 * rough(q * 3.0, seed + 9)) + 0.9 * rough(q * vec3(24.0, 9.0, 24.0), seed + 10)) * skin * (1.0 - lip);
     let rim = (1.0 - hole.abs()).max(0.0);
-    let d = deep - 0.022 * skin - 0.026 * lip - 0.013 * fold + 0.018 * under_lip - 0.028 * rim + 0.060 * (-hole).max(0.0);
+    let d = deep - 0.017 * skin - 0.017 * lip - 0.012 * fold + 0.022 * under_lip - 0.024 * web - 0.028 * rim + 0.060 * (-hole).max(0.0);
     let m = if d >= 0.0 {
         mat::AIR
     } else if hole < -0.25 {
         mat::MAW
     } else if rim > 0.25 || skin > 0.4 && d > -0.05 {
         mat::TUMOR
+    } else if web > 0.35 && d > -0.04 {
+        mat::SINEW
     } else if under_lip > 0.3 {
         mat::FLESH
     } else {
