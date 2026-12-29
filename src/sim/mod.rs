@@ -67,6 +67,7 @@ pub mod spit;
 pub mod throat;
 pub mod tumor;
 pub mod vault;
+pub mod war;
 pub mod warren;
 pub mod voxel;
 
