@@ -12,7 +12,9 @@ pub mod fauna;
 pub mod traces;
 mod climb;
 pub mod crash;
+pub mod crows;
 pub mod lazarus;
+pub mod locusts;
 pub mod deck;
 pub mod depot;
 pub mod dig;
@@ -26,7 +28,13 @@ pub mod gloom;
 mod gore;
 pub mod hand;
 pub mod hoarder;
+pub mod home;
+pub mod parish;
 pub mod organ;
+pub mod kite;
+pub mod kiting;
+pub mod macina;
+pub mod wheel;
 pub mod otre;
 pub mod lair;
 pub mod limp;
@@ -230,6 +238,8 @@ pub enum Ev {
     Burst(Vec3),
     Died(Vec3, bool),
     Dust(Vec3, f32),
+    /// Un pezzo di qualcosa è arrivato a terra: di che materia, e quanto conta da 0 a 1.
+    Fell { at: Vec3, m: u8, bulk: f32 },
     Thud(Vec3, f32),
     Step(Vec3, f32),
     Hurt,
@@ -257,6 +267,14 @@ pub enum Ev {
     Bolt(Vec3),
     /// Uno stormo si alza da qui.
     Flock(Vec3),
+    /// Una pacca dell'angelo a una bestia, la quantesima di fila; e il verso di una bestia per conto suo.
+    Pet(Vec3, fauna::Breed, u32),
+    Bleat(Vec3, fauna::Breed),
+    /// La lama manda in cielo una bestia, o un corvo; un colpo dell'angelo che a una bestia non fa niente; una bestia
+    /// spiaccicata da ciò che crolla.
+    Ascend(Vec3, Option<fauna::Breed>),
+    Spared(Vec3),
+    Squish(Vec3, fauna::Breed),
     /// Sfiato della Caldaia, potenza 0..1.
     Steam {
         player: usize,
@@ -483,6 +501,8 @@ pub struct Chunk {
     held: Option<(Vec3, Vec3, f32)>,
     /// Fino a quando non conta altre botte: quella appena presa si smaltisce in più passi.
     numb: f32,
+    /// Ciò che gli appoggi gli stanno dando, in m/s²: zero in volo libero. Smussato su qualche passo, o conterebbe il tremolio.
+    load: Vec3,
     /// Materia più presente: decide suono, attrito e come si spezza.
     main: u8,
     splits: u8,
@@ -600,6 +620,8 @@ pub enum Target {
     /// Uno scorticato cresciuto con Golia.
     Flea(usize, flea::Bit),
     Otre(usize),
+    Kite(usize, kiting::Hit),
+    Wheel(usize, wheel::Hit),
     Hoarder(usize, hoarder::Hit),
     Portal(usize),
     /// Un petalo o il boccone di una gola: nido, gola, corpo colpito.
@@ -669,6 +691,11 @@ pub struct World {
     /// Secondi prima del prossimo rito.
     pub calm: f32,
     pub otri: Vec<otre::Otre>,
+    /// Aquiloni, solo i vivi.
+    pub kites: Vec<kiting::Kite>,
+    pub wheels: Vec<wheel::Wheel>,
+    /// Solo da guardare, ferme; quella viva sta in `wheels`.
+    pub macine: Vec<macina::Macina>,
     /// Chi sta per comparire: dove, se è uno scorticato, e che cosa sa.
     pub due: Vec<(Vec3, bool, mind::Mind)>,
     /// Quando si chiude l'ultima orda partita da un nido.
@@ -700,6 +727,16 @@ fn pivot(grid: &mut Grid, pose: &mut Pose) {
     pose.translation = pose.transform_point(c);
     grid.origin -= c;
     grid.home += c;
+}
+
+/// Metri al secondo verso l'alto che può prendere un pezzo appena nato da un crollo.
+const HOP: f32 = 2.0;
+
+/// Molto più sottile che largo.
+fn slabby(g: &Grid) -> bool {
+    let mut d = g.dims.to_array();
+    d.sort();
+    d[0] * 5 < d[1] * 2
 }
 
 /// Il fuoco avanza ogni sei passi; ognuno ha il suo turno, così cento incendi non cadono tutti nello stesso passo.
@@ -805,6 +842,9 @@ impl World {
             flung: vec![],
             calm: swarm::CALM,
             otri: vec![],
+            kites: vec![],
+            wheels: vec![],
+            macine: vec![],
             due: vec![],
             stirred: 0,
             close: -99.0,
@@ -1081,6 +1121,9 @@ impl World {
             .chain(self.fleas.iter().flat_map(|f| f.bodies()))
             .chain(self.hoard.iter().flat_map(|h| h.bodies()))
             .chain(self.otri.iter().flat_map(|o| o.bodies()))
+            .chain(self.kites.iter().flat_map(|k| k.bodies()))
+            .chain(self.wheels.iter().flat_map(|w| w.bodies()))
+            .chain(self.macine.iter().flat_map(|s| &s.parts))
     }
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
         self.movers().chain(self.props.iter().map(|w| &w.body))
@@ -1104,7 +1147,7 @@ impl World {
 
     /// Quanti nemici ci sono adesso.
     pub fn foes_alive(&self) -> usize {
-        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len()
+        self.pack.len() + self.fleas.len() + self.hoard.len() + self.otri.len() + self.kites.len() + self.wheels.len()
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
@@ -1147,6 +1190,8 @@ impl World {
         self.run_swarm(&mut out);
         self.run_hoard(&mut out);
         self.run_otri(&mut out);
+        self.run_kites(&mut out);
+        self.run_wheels(&mut out);
         self.run_flung(&mut out);
         self.run_nests(&mut out);
         self.run_gloom(&mut out);
@@ -1202,10 +1247,10 @@ impl World {
             }
         }
         while self.chunks.len() > MAX_CHUNKS {
-            // via i detriti più piccoli e vecchi, mai i pezzi appena caduti
+            // via i più piccoli, mai quelli appena nati: a togliere i più vecchi sparivano le lastre, e il crollo si scioglieva
             let k = (0..self.chunks.len())
                 .max_by(|a, b| {
-                    let s = |c: &Chunk| c.age / (c.body.grid.count as f32).sqrt();
+                    let s = |c: &Chunk| c.age.min(2.0) / (c.body.grid.count as f32 * c.body.grid.size.powi(3));
                     s(&self.chunks[*a]).total_cmp(&s(&self.chunks[*b]))
                 })
                 .unwrap();
@@ -1259,9 +1304,13 @@ impl World {
         // un ciuffo senza legno plana e non tocca niente; una chioma frena un poco la caduta
         let (slow, turn) = match shape {
             None => (3.6, 2.0),
+            // un albero intero ha dalla sua il peso: l'aria non lo rallenta quasi
+            _ if leafy && matter::of(main).kind != Break::Tuft && grid.mass() > crash::LOG => (0.03, 0.08),
             _ if leafy => (0.12, 0.5),
             // un tronco non rotola all'infinito
             _ if matter::of(main).kind == Break::Splinter => (0.08, 0.7),
+            // una lastra spessa un palmo si corica: a frenarla poco, un pezzo di tetto tagliato tondo rotolava via come una ruota
+            _ if hard && slabby(&grid) => (0.08, 1.1),
             _ => (0.08, if hard { 0.3 } else { 1.2 }),
         };
         let mut rb = RigidBodyBuilder::dynamic().pose(pose).linear_damping(slow).angular_damping(turn);
@@ -1283,7 +1332,7 @@ impl World {
         self.ids += 1;
         let tips = gore::tips(&grid, main);
         let body = Body::new(self.ids, grid, pose);
-        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, main, splits, age: 0.0, tips, rest: 0.0 });
+        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, load: Vec3::ZERO, main, splits, age: 0.0, tips, rest: 0.0 });
         self.ids
     }
 
@@ -1391,8 +1440,16 @@ impl World {
                 }
                 c.held = None;
             }
+            // i pezzi di un crollo nascono a contatto e il motore li spinge via: di lato va bene, ma non devono saltare in aria
+            let leaps = c.splits > 0 && c.age < 1.0 && v.y > HOP;
+            let v = if leaps { v.with_y(HOP) } else { v };
+            if leaps {
+                self.phys.bodies[c.rb].set_linvel(v, true);
+            }
+            let b = &self.phys.bodies[c.rb];
             let jerk = (v - c.vel).length();
             let was = (std::mem::replace(&mut c.vel, v), std::mem::replace(&mut c.spin, b.angvel()));
+            c.load = c.load.lerp((v - was.0) / DT - self.phys.gravity, 0.3);
             // un tronco lungo può battere una punta e girare, senza che il suo mezzo se ne accorga
             let swing = (b.angvel() - was.1).length() * c.body.grid.dims.max_element() as f32 * c.body.grid.size * 0.3;
             let hard = c.tips.is_empty() && c.age > c.numb.max(0.05) && jerk.max(swing) > 1.5;
@@ -1410,12 +1467,15 @@ impl World {
                     // un corpo che cade non alza polvere: i cubetti dei nemici sono fini, quelli dei muri no
                     let dusty = !matches!(matter::of(c.main).kind, Break::Bend | Break::Shatter | Break::Pulp);
                     if dusty && c.body.grid.size > 0.05 {
-                        out.ev.push(Ev::Dust(at, jerk * 0.5));
+                        out.ev.push(Ev::Fell { at, m: c.main, bulk: vol });
                     }
                 }
             }
         }
         self.run_crash(knocks, out);
+        self.hasten();
+        self.snap(out);
+        self.sag(out);
     }
 
     /// Un gruppo di cubetti diventa pezzo fisico, o polvere se è troppo piccolo.
@@ -1542,7 +1602,8 @@ impl World {
                 p.pos += d.normalize_or(Vec3::Z) * (near - d.length()) * 0.5;
             }
         }
-        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()) {
+        let foot = p.pos.y;
+        for (c, r) in self.hoard.iter().flat_map(|h| h.girth()).chain(self.wheels.iter().flat_map(|w| w.girth(foot))) {
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
             if d.length() < r && p.pos.y < c.y + 1.3 {
                 p.pos += d.normalize_or(Vec3::Z) * (r - d.length()) * 0.6;
@@ -1704,6 +1765,16 @@ impl World {
                 best = (t, Target::Otre(i), n, m);
             }
         }
+        for (i, k) in self.kites.iter().enumerate() {
+            if let Some((t, b, n, m)) = k.raycast(o, d, best.0) {
+                best = (t, Target::Kite(i, b), n, m);
+            }
+        }
+        for (i, w) in self.wheels.iter().enumerate() {
+            if let Some((t, b, n, m)) = w.raycast(o, d, best.0) {
+                best = (t, Target::Wheel(i, b), n, m);
+            }
+        }
         for (i, h) in self.hoard.iter().enumerate() {
             if let Some((t, b, n, m)) = h.raycast(o, d, best.0) {
                 best = (t, Target::Hoarder(i, b), n, m);
@@ -1807,6 +1878,8 @@ impl World {
                     Target::Flayed(..)
                         | Target::Flea(..)
                         | Target::Otre(_)
+                        | Target::Kite(..)
+                        | Target::Wheel(..)
                         | Target::Hoarder(..)
                         | Target::Portal(_)
                         | Target::Throat(..)
@@ -1836,7 +1909,13 @@ impl World {
         if shot.heat == 0.0 && target != Target::Nothing {
             let foe = matches!(
                 target,
-                Target::Flayed(..) | Target::Flea(..) | Target::Otre(_) | Target::Hoarder(..) | Target::Portal(_)
+                Target::Flayed(..)
+                    | Target::Flea(..)
+                    | Target::Otre(_)
+                    | Target::Kite(..)
+                    | Target::Wheel(..)
+                    | Target::Hoarder(..)
+                    | Target::Portal(_)
             );
             // a terra lo sporco si sente e schizza come sporco
             let m = if target == Target::Ground && self.dirt(at) > 0.0 { voxel::mat::FILTH } else { m };
@@ -1853,6 +1932,18 @@ impl World {
             Target::Otre(i) => {
                 self.touch(self.otri[i].id);
                 self.otri[i].damage(dir, shot, &mut self.rng, out);
+            }
+            Target::Kite(i, b) => {
+                self.touch(self.kites[i].id);
+                self.kites[i].damage(b, at, dir, shot, &mut self.rng, out);
+            }
+            Target::Wheel(i, b) => {
+                // l'osso suona e manda schegge: è così che si capisce dove non serve sparare
+                if matches!(b, wheel::Hit::Shell(_)) {
+                    self.ring(m, at, dir.reflect(n), shot, out);
+                }
+                self.touch(self.wheels[i].id);
+                self.wheels[i].damage(b, at, dir, shot, &mut self.rng, out);
             }
             Target::Flea(i, b) => {
                 self.touch(self.fleas[i].id);
@@ -2150,33 +2241,6 @@ impl World {
                     self.ask(w, mid);
                 }
                 hot.push((id, flames));
-            }
-            let prop = &mut self.props[w];
-            if prop.strain > 0.0 {
-                if t % 10 == 0 {
-                    // avviso: polvere e scricchiolii dalla sezione che sta per cedere
-                    let c = &prop.weak;
-                    if let Some(&i) = c.get(t as usize % c.len().max(1)) {
-                        let g = &prop.body.grid;
-                        let at = pose.transform_point(g.center(g.cell_of(i)));
-                        out.ev.push(Ev::Sound(knock(g.cells[i], false), at, 0.5));
-                        out.ev.push(Ev::Dust(at, 3.0));
-                    }
-                }
-                prop.strain += DT;
-                if prop.strain > prop::CREAK {
-                    prop.strain = 0.0;
-                    let crushed = std::mem::take(&mut prop.weak);
-                    let g = &mut prop.body.grid;
-                    let mut cells = vec![];
-                    for i in crushed.into_iter().filter(|&i| g.cells[i] != 0).collect::<Vec<_>>() {
-                        cells.push((pose.transform_point(g.center(g.cell_of(i))), g.remove(i)));
-                    }
-                    let at = cells.first().map_or(mid, |c| c.0);
-                    let size = g.size;
-                    out.ev.push(Ev::Voxels { cells, size, dir: Vec3::Y, force: 2.0 });
-                    self.ask(w, at);
-                }
             }
         }
         let (mut spent, mut out_of_fire) = (vec![], vec![]);

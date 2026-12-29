@@ -289,7 +289,7 @@ fn scatter(w: &mut Work, soil: &Soil, edge: &[Edge], size: f32, tree: bool, d: &
         let along = e.out.perp() * d.s() * 0.25;
         let far = 0.06 + 0.55 * d.f() * d.f();
         let at = e.at + e.out * far + along;
-        let plaster = matches!(e.m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C);
+        let plaster = crate::sim::voxel::is_plaster(e.m);
         let luck = d.f();
         if plaster && luck < 0.48 {
             for _ in 0..2 + (d.f() * 4.0) as i32 {

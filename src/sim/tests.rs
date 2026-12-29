@@ -225,14 +225,14 @@ fn la_tettoia_brucia_e_crolla() {
     assert!(left(&w) < 0.6);
 }
 
-fn empty() -> World {
+pub fn empty() -> World {
     let mut w = solo(prop::container());
     let p = w.props.pop().unwrap();
     w.phys.remove_collider(p.collider.unwrap());
     w
 }
 /// Un blocco solo, staccato e lasciato cadere in `at`: maceria vera, non struttura.
-fn rubble(w: &mut World, size: Vec3, m: u8, at: Vec3) {
+pub fn rubble(w: &mut World, size: Vec3, m: u8, at: Vec3) {
     let g = Grid::build(Vec3::ZERO, size, 0.08, |_, _| m);
     w.spawn_chunk(g, Pose::from_translation(at), Vec3::ZERO, Vec3::ZERO, 2);
 }
@@ -1774,6 +1774,39 @@ mod turno {
         (0..n).for_each(|_| w.step(&[Input::default()]));
         w.ev.clear();
     }
+    /// Arriva una volta sola, dopo il primo nido ripulito e lontano dagli altri.
+    #[test]
+    fn macina_entra_in_partita_una_volta() {
+        let mut seen = 0;
+        for seed in [3, 5, 8] {
+            let mut w = zone(seed);
+            idle(&mut w, 300);
+            assert!(w.wheels.is_empty(), "troppo presto");
+            let open: Vec<usize> = (0..w.nests.len()).filter(|k| !w.nests[*k].lone()).collect();
+            if open.len() < 2 {
+                continue;
+            }
+            w.nests[open[0]].pure = Some(1.0);
+            // fuori da tutti i nidi, in un punto qualunque della zona
+            let spot = (0..900).map(|i| vec3((i % 30) as f32 * 12.0 - 174.0, 0.0, (i / 30) as f32 * 12.0 - 174.0));
+            let spot = spot.map(|p| w.soil.on(p)).find(|p| w.nests.iter().all(|n| n.inside(*p) < -40.0)).unwrap();
+            for _ in 0..900 {
+                w.players[0].hp = 100.0;
+                w.players[0].pos = spot;
+                w.step(&[Input::default()]);
+            }
+            println!("MACINA in partita, seme {seed}: {}, a {:.0} m", w.wheels.len(), w.wheels.first().map_or(0.0, |m| m.pos.distance(spot)));
+            assert_eq!(w.wheels.len(), 1);
+            w.wheels.clear();
+            for _ in 0..400 {
+                w.players[0].hp = 100.0;
+                w.step(&[Input::default()]);
+            }
+            assert!(w.wheels.is_empty(), "ne arriva un'altra");
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
     fn quiet(w: &mut World) {
         w.pack.clear();
         w.fleas.clear();
@@ -1855,8 +1888,8 @@ mod turno {
         assert!(w.players[0].hp == 100.0);
         // le strutture reggono da sole
         idle(&mut w, 300);
-        let fallen = w.props.iter().filter(|p| p.strain > 0.0).count();
-        assert_eq!(fallen, 0);
+        let fallen: Vec<_> = w.props.iter().filter(|p| !p.check().crushed.is_empty()).map(|p| { let (c, g) = (p.check(), &p.body.grid); (g.dims, g.size, p.body.pose.translation, c.load, c.crushed.len(), g.count as f32 / p.n0 as f32) }).collect();
+        assert!(fallen.is_empty(), "cedono da sole: {fallen:?}");
         let lift = w.shift.as_ref().unwrap().zone.lift;
         // da lontano non si chiama
         w.step(&[Input { hand: true, ..Default::default() }]);
@@ -2089,6 +2122,67 @@ fn miracoli_locuste_e_stigmate_passano() {
     // il primo può anche morirne, e allora la lista si accorcia: l'altro si cerca per nome
     let other = w.pack.iter().find(|f| f.id == ids[1]).map_or(0.0, |f| f.pool);
     assert!(other < before - 0.1, "le ferite dell'uno le sente l'altro");
+}
+
+/// Le Locuste stanno aggrappate al corpo, scavano dove mordono, e chi ne è coperto perde pezzi prima di morire.
+#[test]
+fn miracoli_le_locuste_si_aggrappano_e_scavano() {
+    use super::locusts::Bug;
+    let mut w = chapel(Wonder::Locusts);
+    let id = dummy(&mut w, 0.0, -10.0);
+    let whole: usize = w.pack[0].bodies().map(|b| b.grid.count).sum();
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut most, mut legs, mut least, mut thrown, mut slip) = (0, 6, whole, 0, 0.0f32);
+    for _ in 0..420 {
+        run(&mut w, DT);
+        let on: Vec<_> = w.miracles.locusts.iter().filter(|b| b.act == Bug::Eat).collect();
+        for b in &on {
+            let h = b.hold.expect("chi mangia è aggrappata");
+            if let Some(p) = w.flesh(h.body) {
+                slip = slip.max(p.pose.transform_point(h.at).distance(b.at));
+            }
+        }
+        most = most.max(on.len());
+        thrown += w.miracles.locusts.iter().filter(|b| b.act == Bug::Thrown && b.t < DT * 1.5).count();
+        if let Some(f) = w.pack.iter().find(|f| f.id == id && f.alive) {
+            legs = legs.min((0..6).filter(|j| f.tip(*j).is_some()).count());
+            least = least.min(f.bodies().map(|b| b.grid.count).sum());
+        }
+    }
+    println!("LOCUSTE addosso {most}, scrollate via {thrown}, zampe rimaste {legs}, cubetti {whole} -> {least}, scarto {slip:.2} m, uccisi {}", w.kills);
+    assert!(most >= 8 && thrown >= 2 && legs <= 4 && least < whole * 7 / 10);
+    assert!(slip < 0.35, "seguono il corpo");
+    assert!(w.kills == 1 && w.miracles.locusts.is_empty(), "finito, se ne vanno");
+}
+
+/// Un corvo afferra, tira, strappa e se ne va in alto col pezzo: la causa si deve vedere.
+#[test]
+fn miracoli_i_corvi_strappano_e_portano_via() {
+    let mut w = chapel(Wonder::Crows);
+    let ids = [-1.4, 1.4].map(|x| dummy(&mut w, x, -10.0));
+    cast(&mut w, vec3(0.0, 0.4, -10.0), 0.4);
+    let (mut high, mut trips, mut tugs) = (0.0f32, std::collections::BTreeSet::new(), 0);
+    let mut lost = [0; 2];
+    for _ in 0..360 {
+        run(&mut w, DT);
+        tugs += w.miracles.crows.iter().filter(|c| c.strain() > 0.0).count();
+        for (c, id) in w.miracles.crows.iter().filter_map(|c| Some((c, c.held?))) {
+            let k = w.chunk(id).expect("tiene un pezzo che c'è");
+            let p = w.phys.bodies[w.chunks[k].rb].center_of_mass();
+            assert!(c.t < 0.4 || p.distance(c.at) < 1.2, "il pezzo sta negli artigli: {}", p.distance(c.at));
+            high = high.max(p.y);
+            trips.insert(id);
+        }
+        for (k, id) in ids.iter().enumerate() {
+            let legs = w.pack.iter().find(|f| f.id == *id).map_or(0, |f| (0..6).filter(|j| f.tip(*j).is_some()).count());
+            lost[k] = lost[k].max(6 - legs);
+        }
+    }
+    println!("CORVI pezzi portati via {}, fino a {high:.1} m, uccisi {}, zampe perse {lost:?}, passi a tirare {tugs}", trips.len(), w.kills);
+    assert!(trips.len() >= 5 && high > 5.0);
+    assert!(lost.iter().all(|l| *l >= 3));
+    run(&mut w, 3.0);
+    assert!(w.miracles.crows.is_empty(), "finito, se ne vanno");
 }
 
 #[test]
@@ -2401,14 +2495,25 @@ fn vedi_avamposti() {
 fn si_entra_dalle_porte() {
     use flora::Kind::*;
     let grave = places::Place::Graves.build(0).swap_remove(0).2;
-    let all = [House(0), House(1), House(2), House(4), Church, Belfry, Farm].map(|k| (format!("{k:?}"), k.grid(0), k.plot()));
-    for (name, g, (wide, deep)) in all.into_iter().chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
+    // la porta delle case la dice il progetto: basta il lato davanti
+    let door = |k: flora::Kind| {
+        k.home().map(|d| {
+            let ahead = |h: &home::Hole| {
+                let w = &d.wings[h.wing];
+                (w.from(w.off(h.side, Vec3::Z)) - w.from(w.off(h.side, Vec3::ZERO))).z > 0.9
+            };
+            let h = d.holes.iter().find(|h| ahead(h) && matches!(h.cut, home::Cut::Door | home::Cut::Gate));
+            let h = h.unwrap_or_else(|| panic!("{k:?} non ha una porta davanti"));
+            d.wings[h.wing].from(d.wings[h.wing].off(h.side, h.at.center().extend(0.0)))
+        })
+    };
+    let homes = (0..6).map(|n| home::house(3, n)).chain((0..3).map(|n| home::farm(3, n)));
+    let all = homes.chain((0..4).flat_map(|n| [Church(n), Belfry(n)])).map(|k| (format!("{k:?}"), k.grid(0), door(k).map_or((0.0, k.plot().1), |p| (p.x, p.z * 2.0))));
+    for (name, g, (x, deep)) in all.chain([("sepolcro".into(), grave, (0.0, 8.8))]) {
         let mut w = World::new(1);
         w.clear();
         w.add(Vec3::ZERO, 0.0, g);
         w.lay();
-        // la porta delle case sta un po' di lato
-        let x = if name.starts_with("House") || name == "Farm" { -(if name == "Farm" { 16.0 } else { wide }) * 0.16 } else { 0.0 };
         w.players[0].pos = vec3(x, 0.05, deep * 0.5 + 1.5);
         (0..240).for_each(|_| w.step(&[Input { mv: Vec2::Y, ..Default::default() }]));
         let z = w.players[0].pos.z;
@@ -4450,8 +4555,8 @@ fn tempi_zona() {
 #[test]
 fn piante_e_case_reggono() {
     use flora::Kind::*;
-    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Farm, Barn, Church, Belfry];
-    let kinds: Vec<_> = kinds.into_iter().chain((0..21).map(House)).collect();
+    let kinds = [Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain, Barn(0), Church(0), Belfry(0)];
+    let kinds: Vec<_> = kinds.into_iter().chain((0..12).flat_map(|z| (0..12).map(move |n| home::house(z * 977 + 3, n))).chain((0..24).map(|z| home::farm(z * 131 + 7, z))).chain((1..25).flat_map(|n| [Barn(n), Church(n), Belfry(n)]))).collect();
     flora::warm(kinds.iter().copied());
     let mut bad = vec![];
     let each = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s)));
@@ -4961,7 +5066,7 @@ mod scala {
             let q = vec3((i % 30) as f32 - 15.0, 0.0, (i / 30) as f32 - 15.0) * 0.4;
             // un posto dove sta in piedi, non la punta di un palo
             let near = [Vec3::ZERO, Vec3::X * 0.3, Vec3::NEG_X * 0.3, Vec3::Z * 0.3, Vec3::NEG_Z * 0.3];
-            let high = near.map(|d| w.props[0].floor(q + d, 0.1, -9.0, 60.0).unwrap_or(0.0));
+            let high = near.map(|d| w.props[0].floor(q + d, 0.15, -9.0, 60.0).unwrap_or(0.0));
             let y = high.iter().copied().fold(f32::MAX, f32::min);
             if y > top.y + 0.2 {
                 top = q.with_y(y);
@@ -5021,8 +5126,8 @@ mod scala {
         let all = all.into_iter().chain([
             ("casa", Kind::House(0).grid(0)),
             ("casa alta", Kind::House(4).grid(0)),
-            ("fienile", Kind::Barn.grid(0)),
-            ("campanile", Kind::Belfry.grid(0)),
+            ("fienile", Kind::Barn(0).grid(0)),
+            ("campanile", Kind::Belfry(0).grid(0)),
             ("quercia", Kind::Oak.grid(0)),
             ("albero vecchio", Kind::Elder.grid(0)),
             ("masso", Kind::Mossy.grid(0)),
@@ -5106,7 +5211,7 @@ mod scala {
     /// Un colpo forte a chi sta appeso lo stacca, e la caduta gli costa.
     #[test]
     fn scala_cade() {
-        let (mut w, at) = stage(Kind::Belfry.grid(0));
+        let (mut w, at) = stage(Kind::Belfry(0).grid(0));
         for k in 0..4 {
             let a = k as f32 * 1.57 + 0.4;
             w.spawn_flayed(at.with_y(0.0) + vec3(a.cos(), 0.0, a.sin()) * 8.0, 0.0, Mode::Fight);
@@ -5265,6 +5370,736 @@ fn vedi_suolo() {
             let mut out = format!("P6 {n} {n} 255\n").into_bytes();
             out.extend(px);
             std::fs::write(format!("{dir}/{b}-{name}.ppm"), out).unwrap();
+        }
+    }
+}
+
+/// Tante case di tante zone: ognuna sta in piedi com'è disegnata, senza che si debba togliere quasi niente, ed è diversa.
+#[test]
+fn case_sempre_diverse_reggono() {
+    let kinds: Vec<_> = (0..16u32).flat_map(|z| (0..14).map(move |n| home::house(z * 977 + 3, n)).chain((0..3).map(move |n| home::farm(z * 977 + 3, n)))).collect();
+    let only = std::env::var("CASA").ok();
+    let kinds: Vec<_> = kinds.into_iter().filter(|k| only.as_ref().is_none_or(|o| o.split(',').any(|o| format!("{k:?}").contains(o)))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    let forms = std::sync::Mutex::new(std::collections::HashSet::new());
+    let most = std::sync::Mutex::new((0.0f32, 0usize, std::time::Duration::ZERO));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let d = k.home().unwrap();
+                    let t = std::time::Instant::now();
+                    let raw = d.grid();
+                    let whole = raw.count;
+                    let g = k.grid(0);
+                    let took = t.elapsed();
+                    let lost = 1.0 - g.count as f32 / whole as f32;
+                    let cut = g.solid().filter(|&i| {
+                        let c = g.cell_of(i);
+                        c.x == 0 || c.z == 0 || c.x == g.dims.x - 1 || c.z == g.dims.z - 1 || c.y == g.dims.y - 1
+                    });
+                    let cut = cut.count();
+                    let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
+                    let doors = d.holes.iter().filter(|h| matches!(h.cut, home::Cut::Door | home::Cut::Gate)).count();
+                    let limit = if d.fall.is_some() { 0.065 } else { 0.02 };
+                    if lost > limit || cut > 0 || !c.loose.is_empty() || !c.crushed.is_empty() || doors == 0 {
+                        let spot = |it: &mut dyn Iterator<Item = usize>| {
+                            let (mut lo, mut hi, mut what) = (Vec3::MAX, Vec3::MIN, std::collections::BTreeMap::new());
+                            it.for_each(|i| {
+                                let p = g.origin + (g.cell_of(i).as_vec3() + 0.5) * g.size;
+                                (lo, hi) = (lo.min(p), hi.max(p));
+                                *what.entry(raw.cells[i]).or_insert(0) += 1;
+                            });
+                            format!("{lo:.1} {hi:.1} {what:?}")
+                        };
+                        let gone = spot(&mut raw.solid().filter(|&i| g.cells[i] == 0));
+                        let press = spot(&mut c.crushed.iter().copied());
+                        bad.lock().unwrap().push(format!("  tolti {gone}\n  schiacciati {press}\n{k:?}: persi {:.1}%, al limite {cut}, sciolti {}, schiacciati {}, porte {doors}, crollata {}, {:?}", lost * 100.0, c.loose.len(), c.crushed.len(), d.fall.is_some(), d.wings));
+                    }
+                    forms.lock().unwrap().insert((g.dims, g.count));
+                    let mut m = most.lock().unwrap();
+                    *m = (m.0.max(lost), m.1.max(g.count), m.2.max(took));
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    println!("CASE {} progetti, {} forme, {:?}", kinds.len(), forms.lock().unwrap().len(), most.lock().unwrap());
+    bad.iter().for_each(|b| println!("{b}"));
+    assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
+    assert!(forms.into_inner().unwrap().len() * 100 >= kinds.len() * 99);
+}
+
+/// Chiese, campanili e fienili di tante zone: niente che cada da solo, e poco da togliere.
+#[test]
+fn chiese_e_fienili_sempre_diversi_reggono() {
+    use flora::Kind::*;
+    let kinds: Vec<_> = (0..24u32).flat_map(|n| [Church(n * 37), Belfry(n * 37), Barn(n * 37)]).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let (raw, plan) = match *k {
+                        Church(n) => (parish::Church::of(n).grid(), format!("{:?}", parish::Church::of(n))),
+                        Belfry(n) => (parish::Belfry::of(n).grid(), format!("{:?}", parish::Belfry::of(n))),
+                        Barn(n) => (parish::Barn::of(n).grid(), format!("{:?}", parish::Barn::of(n))),
+                        _ => unreachable!(),
+                    };
+                    let g = lair::sound(raw.clone());
+                    if let Belfry(n) = *k {
+                        let brass = |g: &Grid| g.solid().filter(|&i| g.cells[i] == mat::IRON && (g.origin.y + g.cell_of(i).y as f32 * 0.25 - 19.7 - parish::Belfry::of(n).lift()).abs() < 1.3).count();
+                        if brass(&g) * 10 < brass(&raw) * 8 {
+                            bad.lock().unwrap().push(format!("BRUTTO il campanile {n} perde la campana: {} di {}", brass(&g), brass(&raw)));
+                        }
+                    }
+                    let c = prop::Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check();
+                    let lost = 1.0 - g.count as f32 / raw.count as f32;
+                    let cut = g.solid().filter(|&i| {
+                        let c = g.cell_of(i);
+                        c.x == 0 || c.z == 0 || c.x == g.dims.x - 1 || c.z == g.dims.z - 1 || c.y == g.dims.y - 1
+                    });
+                    let cut = cut.count();
+                    if lost > 0.027 || c.crushed.len() + c.loose.len() > 0 || cut > 0 {
+                        let (mut lo, mut hi, mut what) = (Vec3::MAX, Vec3::MIN, std::collections::BTreeMap::new());
+                        raw.solid().filter(|&i| g.cells[i] == 0).chain(c.crushed.iter().copied()).for_each(|i| {
+                            let p = g.origin + (g.cell_of(i).as_vec3() + 0.5) * g.size;
+                            (lo, hi) = (lo.min(p), hi.max(p));
+                            *what.entry(raw.cells[i]).or_insert(0) += 1;
+                        });
+                        bad.lock().unwrap().push(format!("BRUTTO persi {:.1}% al limite {cut} sciolti {} schiacciati {} {lo:.1} {hi:.1} {what:?} {plan}", lost * 100.0, c.loose.len(), c.crushed.len()));
+                    }
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    bad.iter().for_each(|b| println!("{b}"));
+    assert!(bad.is_empty(), "{} su {}", bad.len(), kinds.len());
+}
+
+/// Quante case diverse ha ogni zona, e quante volte torna la stessa.
+#[test]
+#[ignore = "solo misura"]
+fn conta_le_case() {
+    use scape::Biome;
+    use shift::Zone;
+    for (seed, biome) in (0..6).flat_map(|s| Biome::ALL.map(|b| (s, b))) {
+        let (plan, _) = Zone::of(seed, biome).shape(&mut World::new(1).soil);
+        let own: Vec<_> = plan.items.iter().filter(|i| i.kind.own()).map(|i| i.kind).collect();
+        let once: std::collections::HashSet<_> = own.iter().copied().collect();
+        let farms = once.iter().filter(|k| matches!(k, flora::Kind::Farm(_))).count();
+        println!("ZONA {biome:?} {seed}: {} edifici, {} diversi, di cui cascine {farms}", own.len(), once.len());
+    }
+}
+
+/// L'aquilone: vola, avvisa, aggancia, tira, e ogni pezzo perso lo cambia.
+mod kiting {
+    use super::super::kiting::{AIM, Act, Hit};
+    use super::super::*;
+
+    fn field() -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = vec3(0.0, 0.0, 8.0);
+        w
+    }
+    /// Uno già in caccia, pronto a tirare.
+    fn hunter() -> World {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -12.0), Mode::Fight);
+        w.kites[0].act = Act::Circle;
+        w.kites[0].rest = 0.0;
+        w
+    }
+    fn until(w: &mut World, secs: f32, inp: Input, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            w.step(&[inp]);
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.kites.first().map(|k| (k.act, k.pos, k.t, k.rest, k.lift())));
+        t
+    }
+    fn hit(w: &mut World, bit: Hit, at: Vec3, shot: &Shot) {
+        let mut out = Out::default();
+        let mut rng = Rng::new(3);
+        w.kites[0].damage(bit, at, Vec3::Y, shot, &mut rng, &mut out);
+        w.queue.extend(out.groups);
+    }
+    fn wing(w: &World, k: usize, s: f32) -> Vec3 {
+        w.kites[0].on_wing(k, s)
+    }
+
+    #[test]
+    fn aquilone_sta_in_quota_e_gira() {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
+        until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
+        let (mut low, mut top, mut near) = (f32::MAX, 0.0f32, f32::MAX);
+        for i in 0..1500 {
+            w.kites[0].rest = 5.0;
+            w.step(&[Input::default()]);
+            if i > 200 {
+                let k = &w.kites[0];
+                (low, top) = (low.min(k.pos.y), top.max(k.pos.y));
+                near = near.min((k.pos - w.players[0].pos).with_y(0.0).length());
+            }
+        }
+        println!("AQUILONE quota {low:.1}-{top:.1}, mai più vicino di {near:.1}");
+        assert!(low > 9.0 && top < 17.0 && near > 12.0, "{low} {top} {near}");
+        assert!(w.kites[0].lift() > 0.99 && w.kites[0].broken == [false; 4]);
+    }
+    #[test]
+    fn aquilone_avvisa_poi_aggancia_chi_sta_fermo() {
+        let mut w = hunter();
+        until(&mut w, 3.0, Input::default(), |w| w.kites[0].act == Act::Aim);
+        let t = until(&mut w, 3.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
+        assert!(t > AIM * 0.9, "l'avviso dura: {t}");
+        until(&mut w, 2.0, Input::default(), |w| w.kites[0].act == Act::Hook(0));
+        let from = w.players[0].pos;
+        until(&mut w, 9.0, Input::default(), |w| w.kites[0].act == Act::Wind);
+        let p = &w.players[0];
+        println!("AGGANCIATO trascinato di {:.1} m, vita {:.0}", (p.pos - from).length(), p.hp);
+        assert!((p.pos - from).length() > 2.0 && p.hp > 60.0);
+        until(&mut w, 6.0, Input::default(), |w| w.kites[0].act == Act::Circle);
+        assert!(w.kites[0].rest > 7.0, "poi lascia respirare");
+    }
+    #[test]
+    fn aquilone_si_schiva_cambiando_passo() {
+        let mut w = hunter();
+        until(&mut w, 6.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
+        let mv = bevy::math::Vec2::new(1.0, 0.0);
+        w.step(&[Input { mv, dash: true, ..Input::default() }]);
+        let inp = Input { mv, ..Input::default() };
+        until(&mut w, 2.0, inp, |w| matches!(w.kites[0].act, Act::Stuck | Act::Wind | Act::Hook(_)));
+        assert!(w.kites[0].act != Act::Hook(0) && w.players[0].hp > 99.0, "{:?}", w.kites[0].act);
+    }
+    #[test]
+    fn aquilone_tagliato_il_tendine_ti_lascia() {
+        let mut w = hunter();
+        until(&mut w, 8.0, Input::default(), |w| w.kites[0].act == Act::Hook(0));
+        // si spara verso un punto del tendine
+        let (a, b) = (w.players[0].pos + Vec3::Y * 1.15, w.kites[0].lips());
+        let side = (b - a).cross(Vec3::Y).normalize() * 3.0;
+        let d = (w.kites[0].on_line(0.6) - (a + side)).normalize();
+        let (.., m) = w.raycast(a + side, d, 20.0);
+        let found = w.kites[0].raycast(a + side, d, 20.0);
+        assert!(matches!(found, Some((_, Hit::Line, ..))), "il tendine si prende: {:?} {m}", found.map(|f| f.1));
+        for _ in 0..2 {
+            hit(&mut w, Hit::Line, a.lerp(b, 0.4), &BURST);
+        }
+        assert!(w.kites[0].act == Act::Reel && w.kites[0].grown == 0.0);
+        until(&mut w, 3.0, Input::default(), |w| w.kites[0].act == Act::Circle);
+        for _ in 0..240 {
+            w.kites[0].rest = -1.0;
+            w.step(&[Input::default()]);
+            assert!(!w.kites[0].out(), "senza dente non tira");
+        }
+    }
+    #[test]
+    fn aquilone_bucato_scende_e_con_la_stecca_rotta_cade() {
+        let mut w = hunter();
+        w.kites[0].rest = 99.0;
+        (0..300).for_each(|_| w.step(&[Input::default()]));
+        let mean = |w: &mut World| (0..360).map(|_| { w.kites[0].rest = 9.0; w.step(&[Input::default()]); w.kites[0].pos.y }).sum::<f32>() / 360.0;
+        let was = mean(&mut w);
+        let mut n = 0;
+        while w.kites[0].lift() > 0.80 && n < 80 {
+            let k = n % 4;
+            let at = w.kites[0].on_skin(k, 0.55 + 0.1 * (n / 4 % 4) as f32, (0.15 + 0.31 * (n / 4) as f32).fract());
+            hit(&mut w, Hit::Wing(k), at, &BURST);
+            n += 1;
+        }
+        let k = &w.kites[0];
+        let sails = [0, 1, 2, 3].map(|n| k.sail(n));
+        assert!(k.broken == [false; 4] && k.alive, "{n} colpi, {:?} {sails:?} {}", k.broken, k.pool);
+        (0..240).for_each(|_| w.step(&[Input::default()]));
+        let now = mean(&mut w);
+        println!("PELLE {n} colpi, regge {:.2}, quota {was:.1} -> {now:.1}, vita {:.2}", w.kites[0].lift(), w.kites[0].pool);
+        assert!(now < was - 2.0, "deve scendere: {was} {now}");
+        // la stecca
+        let mut n = 0;
+        while !w.kites[0].broken[0] && n < 30 {
+            let at = wing(&w, 0, 0.35);
+            hit(&mut w, Hit::Wing(0), at, &BURST);
+            n += 1;
+        }
+        println!("STECCA {n} colpi");
+        assert!((2..15).contains(&n));
+        w.step(&[Input::default()]);
+        assert!(w.kites[0].act == Act::Fall);
+        until(&mut w, 6.0, Input::default(), |w| w.kites[0].grounded());
+        let from = (w.kites[0].pos - w.players[0].pos).with_y(0.0).length();
+        (0..480).for_each(|_| w.step(&[Input::default()]));
+        let to = (w.kites[0].pos - w.players[0].pos).with_y(0.0).length();
+        println!("A TERRA da {from:.1} a {to:.1} m, vita di chi gioca {:.0}", w.players[0].hp);
+        assert!(to < from - 3.0 || to < 2.5, "striscia verso chi gioca: {from} {to}");
+    }
+    #[test]
+    fn aquilone_senza_rocchetto_si_butta() {
+        let mut w = hunter();
+        for _ in 0..3 {
+            let at = w.kites[0].pos;
+            hit(&mut w, Hit::Drum, at, &SLUG);
+            w.step(&[Input::default()]);
+        }
+        assert!(w.kites[0].alive);
+        until(&mut w, 8.0, Input::default(), |w| matches!(w.kites[0].act, Act::Swoop(_)));
+        until(&mut w, 40.0, Input::default(), |w| w.players[0].hp < 95.0);
+    }
+    #[test]
+    fn aquilone_muore_intero_e_di_sale_va_in_pezzi() {
+        let mut w = hunter();
+        let mut n = 0;
+        while w.kites.first().is_some_and(|k| k.alive) {
+            let at = w.kites[0].pos;
+            hit(&mut w, Hit::Trunk, at, &BURST);
+            n += 1;
+        }
+        println!("TRONCO {n} colpi");
+        assert!((12..25).contains(&n));
+        (0..300).for_each(|_| w.step(&[Input::default()]));
+        assert!(w.kites.is_empty() && !w.chunks.is_empty());
+        let low = w.chunks.iter().map(|c| c.body.pose.translation.y).fold(f32::MAX, f32::min);
+        assert!(low > -1.0 && low < 1.5, "il corpo è a terra: {low}");
+        let mut w = hunter();
+        w.kites[0].petrify(6.0, &mut Out::default());
+        until(&mut w, 5.0, Input::default(), |w| w.kites.is_empty());
+    }
+    #[test]
+    fn aquilone_non_pesa() {
+        let mut w = hunter();
+        (0..60).for_each(|_| w.step(&[Input::default()]));
+        let time = |w: &mut World| {
+            let t = std::time::Instant::now();
+            (0..400).for_each(|_| w.step(&[Input::default()]));
+            t.elapsed().as_secs_f32() / 400.0 * 1000.0
+        };
+        let with = time(&mut w);
+        w.kites.clear();
+        let without = time(&mut w);
+        println!("PASSO con {with:.3} ms, senza {without:.3} ms");
+        assert!(with - without < 1.0);
+    }
+}
+
+/// La Macina: rotola, si apre, si richiude, e i due modi di ucciderla.
+mod wheel {
+    use super::super::wheel::{Act, End, Hit};
+    use super::super::*;
+
+    fn field(far: f32) -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = w.soil.on(Vec3::ZERO);
+        w.spawn_wheel(vec3(0.0, 0.0, far), Mode::Fight);
+        w
+    }
+    fn until(w: &mut World, secs: f32, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            // qui si guarda lei: chi gioca non muore
+            w.players[0].hp = 100.0;
+            w.step(&[Input::default()]);
+            for b in w.wheels.iter().flat_map(|m| m.bodies()) {
+                assert!(b.pose.translation.is_finite() && b.pose.rotation.is_normalized(), "posa rotta");
+            }
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.wheels.first().map(|m| (m.act, m.t, m.pos, m.gut)));
+        t
+    }
+    fn act(a: Act) -> impl Fn(&World) -> bool {
+        move |w| w.wheels.first().is_some_and(|m| m.act == a)
+    }
+    fn hit(w: &mut World, bit: Hit, at: Vec3, n: usize) {
+        let (mut out, mut rng) = (Out::default(), Rng::new(3));
+        for _ in 0..n {
+            w.wheels[0].damage(bit, at, Vec3::X, &BURST, &mut rng, &mut out);
+        }
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+    /// Le toglie tutti i nodi.
+    fn open(w: &mut World) {
+        for n in 0..3 {
+            let at = w.wheels[0].on_knot(n, 0);
+            hit(w, Hit::Knot(n), at, 100);
+        }
+    }
+    /// Quanto salta al massimo una vertebra da un passo all'altro.
+    fn jump(w: &World) -> f32 {
+        // il budello no: allungandosi cambia numero di pezzi
+        let spine = w.wheels[0].bodies().take(17 + 30 + 6 + 3);
+        spine.map(|b| b.pose.translation.distance(b.prev.translation)).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn macina_travolge_chi_sta_fermo() {
+        let mut w = field(-45.0);
+        for _ in 0..4 {
+            w.spawn_flea(vec3(0.0, 0.0, -22.0), 0.0, Mode::Dummy);
+        }
+        let t = until(&mut w, 14.0, |w| w.players[0].hp < 80.0);
+        println!("MACINA arriva in {t:.1} s, a {:.1} m/s, ne ha travolti {}", w.wheels[0].speed, w.wheels[0].eaten);
+        assert!(t > 3.0, "troppo di sorpresa");
+        assert!(w.wheels[0].eaten > 0);
+        let foot = w.wheels[0].pos.y - w.soil.at(w.wheels[0].pos);
+        assert!((3.0..6.0).contains(&foot), "quota {foot}");
+    }
+    #[test]
+    fn macina_si_schiva_di_lato() {
+        let mut w = field(-45.0);
+        until(&mut w, 14.0, |w| w.wheels[0].pos.z > -9.0);
+        w.players[0].pos = w.soil.on(vec3(5.0, 0.0, 0.0));
+        let mut worst = 100.0f32;
+        for _ in 0..180 {
+            w.step(&[Input::default()]);
+            worst = worst.min(w.players[0].hp);
+        }
+        assert!(worst > 99.0, "colpito lo stesso: {worst}");
+        until(&mut w, 25.0, |w| w.players[0].hp < 80.0); // ma poi torna
+    }
+    #[test]
+    fn macina_si_apre_e_si_richiude() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        w.wheels[0].eaten = 4;
+        open(&mut w);
+        assert_eq!(w.wheels[0].act, Act::Snap);
+        let mut worst = (0.0f32, Act::Roll, 0.0);
+        let mut line = vec![(Act::Snap, 0.0)];
+        let mut t = 0.0;
+        while w.wheels[0].rounds == 0 && t < 60.0 {
+            w.players[0].hp = 100.0;
+            w.step(&[Input::default()]);
+            t += DT;
+            let m = &w.wheels[0];
+            if m.act != line.last().unwrap().0 {
+                line.push((m.act, t));
+            }
+            let j = jump(&w);
+            if j > worst.0 {
+                worst = (j, w.wheels[0].act, w.wheels[0].t);
+            }
+        }
+        println!("MACINA fasi {line:.1?}, salto massimo {worst:?}, pulci {}", w.fleas.len());
+        assert_eq!(w.wheels[0].rounds, 1, "non si richiude");
+        assert!(worst.0 < 1.2, "scatta: {worst:?}");
+        assert_eq!(w.wheels[0].broken(), 1, "richiusa ha due nodi");
+        assert!(w.wheels[0].eaten == 0);
+    }
+    #[test]
+    fn macina_un_miracolo_nello_stomaco_la_uccide() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 8.0, act(Act::Daze));
+        let gut = w.wheels[0].gut;
+        // le armi no
+        hit(&mut w, Hit::Gut, gut, 200);
+        hit(&mut w, Hit::Cord, gut, 200);
+        assert!(w.wheels[0].end.is_none());
+        let foe = w.foes().into_iter().find(|f| f.id == w.wheels[0].id).unwrap();
+        assert!(foe.at.distance(gut) < 0.1);
+        w.harm(foe, 1.2, Vec3::Y, 1.0, &mut Out::default());
+        assert_eq!(w.wheels[0].end, Some(End::Gut));
+        until(&mut w, 4.0, |w| w.wheels.is_empty());
+    }
+    #[test]
+    fn macina_recidere_il_budello_teso_la_uccide() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 25.0, act(Act::Coil));
+        let at = w.wheels[0].on_cord(0.5);
+        let eye = at + vec3(0.0, 6.0, 0.0);
+        let seen = w.wheels[0].raycast(eye, Vec3::NEG_Y, 20.0).map(|h| h.1);
+        assert_eq!(seen, Some(Hit::Cord), "dall'alto il budello si prende");
+        hit(&mut w, Hit::Cord, at, 14);
+        assert_eq!(w.wheels[0].end, Some(End::Cord));
+        until(&mut w, 4.0, |w| w.wheels.is_empty());
+    }
+    #[test]
+    fn macina_nodi_si_colpiscono_di_lato_e_le_zampe_si_spezzano() {
+        let mut w = field(-20.0);
+        until(&mut w, 2.0, |w| w.wheels[0].speed > 2.0);
+        for n in 0..3 {
+            let m = &w.wheels[0];
+            let side = vec3(m.way.cos(), 0.0, -m.way.sin());
+            let seen = [1.0, -1.0].iter().any(|s| {
+                let p = m.on_knot(n, if *s > 0.0 { 0 } else { 1 });
+                m.raycast(p + side * *s * 6.0, side * -*s, 12.0).is_some_and(|h| h.1 == Hit::Knot(n))
+            });
+            assert!(seen, "nodo {n} coperto");
+        }
+        let before = w.wheels[0].bodies().count();
+        let at = w.wheels[0].link(6).unwrap();
+        hit(&mut w, Hit::Leg(12), at, 40);
+        assert_eq!(w.wheels[0].bodies().count(), before - 1);
+    }
+    #[test]
+    fn macina_aperta_non_si_attraversa() {
+        let mut w = field(-40.0);
+        until(&mut w, 3.0, |w| w.wheels[0].speed > 5.0);
+        open(&mut w);
+        until(&mut w, 8.0, act(Act::Daze));
+        let c = w.wheels[0].link(8).unwrap();
+        let side = vec3(w.wheels[0].way.cos(), 0.0, -w.wheels[0].way.sin());
+        w.players[0].pos = w.soil.on(c + side * 3.0);
+        w.players[0].yaw = side.x.atan2(side.z);
+        let go = Input { mv: bevy::math::vec2(0.0, 1.0), yaw: w.players[0].yaw, ..Input::default() };
+        for _ in 0..100 {
+            w.step(&[go]);
+        }
+        let far = (w.players[0].pos - c).dot(side);
+        assert!((0.6..2.9).contains(&far), "si ferma a {far}");
+    }
+    #[test]
+    fn macina_sfonda_i_muri_e_rallenta() {
+        let mut w = field(-34.0);
+        let g = flora::Kind::House(0).grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+        w.add(vec3(0.0, 0.0, -8.0) - half, 0.0, g);
+        w.players[0].pos = w.soil.on(vec3(0.0, 0.0, 16.0));
+        let mut most = 0.0f32;
+        for _ in 0..900 {
+            w.players[0].hp = 100.0;
+            let t = std::time::Instant::now();
+            w.step(&[Input::default()]);
+            most = most.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("MACINA muri aperti {}, passo più lungo {most:.1} ms", w.wheels[0].rubble);
+        assert!(w.wheels[0].rubble > 0);
+    }
+}
+
+// ------------------------------------------------------------------ crolli
+
+/// Disegna di lato ciò che c'è nel mondo, senza scheda video: un fotogramma ogni `each` passi, in un foglio solo.
+struct Strip {
+    wide: usize,
+    high: usize,
+    from: Vec3,
+    zoom: f32,
+    shots: Vec<Vec<[u8; 3]>>,
+    turn: f32,
+}
+impl Strip {
+    fn shot(&mut self, w: &World) {
+        let n = self.wide * self.high;
+        let (mut px, mut far) = (vec![[205u8, 215, 225]; n], vec![f32::MIN; n]);
+        // tre quarti, così si vedono due facce
+        let turn = bevy::math::Quat::from_rotation_y(self.turn);
+        let bodies = w.props.iter().map(|p| (&p.body, 1.0)).chain(w.chunks.iter().map(|c| (&c.body, 0.75)));
+        for (b, tone) in bodies {
+            let g = &b.grid;
+            let r = (g.size * self.zoom * 0.7).ceil() as i32;
+            for i in g.solid() {
+                let p = turn * (b.pose.transform_point(g.center(g.cell_of(i))) - self.from);
+                let (x, y) = ((p.x * self.zoom) as i32 + self.wide as i32 / 2, self.high as i32 - 8 - (p.y * self.zoom) as i32);
+                let m = g.cells[i] as u32;
+                let edge = if tone < 1.0 && (b.id + i as u32 / 7) % 2 == 0 { 0.9 } else { 1.0 };
+                let k = tone * edge * (0.8 + 0.2 * ((p.x * 0.7).sin()));
+                let tint = [90 + (m * 37 % 120) as u8, 80 + (m * 61 % 110) as u8, 60 + (m * 23 % 100) as u8].map(|c| (c as f32 * k) as u8);
+                for dy in 0..r {
+                    for dx in 0..r {
+                        let (x, y) = (x + dx, y - dy);
+                        if x >= 0 && y >= 0 && (x as usize) < self.wide && (y as usize) < self.high {
+                            let j = x as usize + self.wide * y as usize;
+                            if p.z > far[j] {
+                                (far[j], px[j]) = (p.z, tint);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.shots.push(px);
+    }
+    fn save(&self, name: &str, cols: usize) {
+        let rows = self.shots.len().div_ceil(cols);
+        let mut out = format!("P6 {} {} 255\n", self.wide * cols, self.high * rows).into_bytes();
+        for y in 0..self.high * rows {
+            for x in 0..self.wide * cols {
+                let s = self.shots.get(x / self.wide + cols * (y / self.high));
+                out.extend(s.map_or([0; 3], |s| s[x % self.wide + self.wide * (y % self.high)]));
+            }
+        }
+        std::fs::write(format!("/tmp/{name}.ppm"), out).unwrap();
+    }
+}
+
+/// Marco: "sembra che aspetti". Dall'ultima carica la torre si muove in due decimi di secondo, e prende velocità finché batte.
+#[test]
+fn la_torre_non_aspetta() {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = flora::Kind::Belfry(0).grid(0);
+    let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    let from = (g.origin + half).with_y(0.0);
+    let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+    let whole = w.props[i].body.grid.count;
+    let mut bent = vec![];
+    for t in 0..170 {
+        if t % 14 == 0 && t < 70 {
+            let mut out = Out::default();
+            let from = vec3(half.x * (0.7 - 0.175 * (t / 14) as f32), 0.9, half.z + 4.0);
+            let far = w.raycast(from, Vec3::NEG_Z, 20.0).0;
+            w.blast(from + Vec3::NEG_Z * (far - 0.1), &mut out);
+            w.absorb(&mut out);
+        }
+        w.step(&[idle()]);
+        // si spezza mentre cade: conta il troncone più grosso
+        let big = w.chunks.iter().filter(|c| c.body.grid.count * 5 > whole).max_by_key(|c| c.body.grid.count);
+        bent.extend(big.map(|c| (t, (c.body.pose.rotation * Vec3::Y).angle_between(Vec3::Y).to_degrees())));
+    }
+    let when = |deg: f32| bent.iter().find(|b| b.1 > deg).map_or(999, |b| b.0 - 56);
+    println!("dall'ultima carica: parte a {}, 5 gradi a {}, 30 a {}", when(0.2), when(5.0), when(30.0));
+    assert!(when(0.2) <= 12 && when(30.0) <= 90, "la torre aspetta");
+}
+
+/// Il conto di `bend` contro quello dei libri: una ciminiera che cade si spezza verso un terzo, aprendosi dal lato verso cui
+/// cade, e più è lunga prima cede.
+#[test]
+fn una_ciminiera_si_spezza_verso_un_terzo() {
+    let book = |tall: f32, wide: f32, lean: f32| {
+        let at = |x: f32| {
+            let load = 1800.0 * 9.81 * tall;
+            let bent = load * lean.sin() * tall / wide * 1.5 * x * (1.0 - x).powi(2);
+            let press = load * (1.0 - x) * (lean.cos() - 1.5 * (1.0 - lean.cos()));
+            (bent - press) / (1.6e6 * 0.08)
+        };
+        (10..90).map(|k| at(k as f32 / 100.0)).fold(f32::MIN, f32::max)
+    };
+    for (tall, wide, lean) in [(20.0, 2.0, 0.4), (20.0, 2.0, 0.7), (12.0, 1.0, 0.7)] {
+        let (at, side, over) = crash::falling(tall, wide, lean);
+        let right = book(tall, wide, lean);
+        println!("alta {tall}, piegata {lean}: a {at:.2} dell'altezza, si apre verso {side:.2}, sforzo {over:.2}, dal libro {right:.2}");
+        assert!((0.25..0.5).contains(&at) && side > 0.9 && (over / right - 1.0).abs() < 0.25);
+    }
+}
+
+/// Da guardare, non da superare: `CHI=torre,casa cargo test --release crolli_da_guardare -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn alberi_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("quercia,faggio,piano".into());
+    // quanto dista dal muro, in altezze dell'albero: l'ultimo ci si appoggia appena
+    for (name, kind, home, far) in [("quercia", Oak, House(0), 0.55), ("faggio", Beech, House(2), 0.5), ("piano", Beech, House(0), 0.15)] {
+        if !who.split(',').any(|w| w == name) {
+            continue;
+        }
+        let g = (0..6).map(|k| kind.grid(k)).max_by_key(|g| g.dims.y).unwrap();
+        let (h, tall) = (home.grid(0), g.dims.y as f32 * g.size);
+        let z = h.origin.z + h.dims.z as f32 * h.size + tall * far;
+        println!("{name}: alto {tall:.1}, casa alta {:.1}, legno {:.0} kg", h.dims.y as f32 * h.size, g.mass());
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let house = w.add(vec3(0.0, -0.3, 0.0), 0.0, h);
+        let i = w.add(vec3(0.0, -0.3, z), 0.0, g);
+        fell(&mut w, i, vec3(0.0, 0.0, z), Vec3::NEG_Z);
+        let mut s = Strip { wide: 420, high: 300, from: vec3(0.0, 0.0, 4.0), zoom: 18.0, shots: vec![], turn: -1.35 };
+        let (mut worst, mut fast) = (0.0f64, 0.0f32);
+        for t in 0..32 * 12 {
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            worst = worst.max(c.elapsed().as_secs_f64() * 1e3);
+            for c in w.chunks.iter().filter(|c| c.body.grid.count > 60) {
+                fast = fast.max(w.phys.bodies[c.rb].linvel().length());
+            }
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        let p = &w.props[house];
+        println!("ALBERO {name}: casa {:.2}, velocità {fast:.1}, pezzi {}, peggiore {worst:.1} ms", p.body.grid.count as f32 / p.n0 as f32, w.chunks.len());
+        s.save(name, 8);
+    }
+}
+#[test]
+#[ignore]
+fn crolli_da_guardare() {
+    use flora::Kind::*;
+    let who = std::env::var("CHI").unwrap_or("torre,casa,alta,albero".into());
+    let all = [("torre", Belfry(0), 24, 60.0), ("casa", House(2), 40, 60.0), ("alta", House(4), 40, 60.0), ("chiesa", Church(0), 24, 60.0)];
+    for (name, kind, frames, _) in all.into_iter().filter(|a| who.split(',').any(|w| w == a.0)) {
+        let mut w = empty();
+        w.players[0].pos = vec3(40.0, 0.0, 40.0);
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let tall = g.dims.y as f32 * g.size;
+        let from = (g.origin + half).with_y(0.0);
+        let i = w.add(vec3(0.0, -0.3, 0.0) - from, 0.0, g);
+        assert!(w.props[i].check().loose.is_empty() && w.props[i].check().crushed.is_empty(), "{name} intera non regge: {} {}", w.props[i].check().loose.len(), w.props[i].check().crushed.len());
+        let hits: usize = std::env::var("COLPI").map_or(5, |c| c.parse().unwrap());
+        println!("  {name}: intera {:.2}", w.props[i].check().load);
+        let mut s = Strip { wide: 300, high: 330, from: Vec3::ZERO, zoom: 300.0 / (tall * 1.15), shots: vec![], turn: -0.6 };
+        s.shot(&w);
+        let (mut worst, mut sum, mut most) = (0.0f64, 0.0f64, 0);
+        // il pezzo più grosso: per quanto è in aria, e quanto risale (non dovrebbe mai)
+        let (mut air, mut rise, mut last) = (0, 0.0f32, None::<f32>);
+        for t in 0..frames * 12 {
+            // cariche una dopo l'altra lungo la facciata, come chi ci spara sul serio
+            if t < 14 * hits && t % 14 == 0 {
+                let mut out = Out::default();
+                let x = half.x * (0.7 - 1.4 * (t / 14) as f32 / (hits - 1) as f32);
+                let from = vec3(x, 0.9, half.z + 4.0);
+                // `GIRO=1`: tutt'attorno, per ciò che perdendo la facciata resta in piedi
+                let round = std::env::var("GIRO").is_ok();
+                let turn = bevy::math::Quat::from_rotation_y((t / 14) as f32 / hits as f32 * std::f32::consts::TAU);
+                let from = if round { turn * vec3(0.0, 0.9, half.length() + 4.0) } else { from };
+                let dir = if round { turn * Vec3::NEG_Z } else { Vec3::NEG_Z };
+                let far = w.raycast(from, dir, 40.0).0;
+                w.blast(from + dir * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+                println!("  {name}: {} colpi, carico {:.2}", t / 12 + 1, w.props[i].check().load);
+            }
+            let c = std::time::Instant::now();
+            w.step(&[idle()]);
+            let ms = c.elapsed().as_secs_f64() * 1e3;
+            let top = |c: &Chunk| c.body.pose.transform_point(c.body.grid.origin + c.body.grid.dims.as_vec3() * c.body.grid.size * 0.5).y;
+            let huge = w.chunks.iter().filter(|c| c.body.grid.count > 3000).max_by_key(|c| c.body.grid.count).map(top);
+            if let Some(y) = huge {
+                air += 1;
+                rise += last.map_or(0.0, |l| (y - l).clamp(0.0, 0.3));
+            }
+            last = huge;
+            (worst, sum, most) = (worst.max(ms), sum + ms, most.max(w.chunks.len()));
+            if t % 48 == 47 && !w.chunks.is_empty() {
+                // quanti pezzi di ogni misura, e quanta parte dell'edificio sono: se finisce tutto nelle prime, si scioglie
+                let mut size = [(0, 0.0f32); 6];
+                for v in w.chunks.iter().map(|c| c.body.grid.count as f32 * c.body.grid.size.powi(3)) {
+                    let k = [0.06, 0.25, 1.0, 4.0, 16.0].iter().filter(|m| v > **m).count();
+                    size[k] = (size[k].0 + 1, size[k].1 + v);
+                }
+                let all = w.props[i].n0 as f32 * w.props[i].body.grid.size.powi(3);
+                let says: Vec<String> = size.iter().map(|(n, v)| format!("{n} ({:.0}%)", 100.0 * v / all)).collect();
+                println!("  {name} {:.1} s: {}", t as f32 / 60.0, says.join("  "));
+            }
+            if t % 12 == 11 {
+                s.shot(&w);
+            }
+        }
+        println!("CROLLO {name}: resta {:.2}, pezzi max {most} fine {}, passo medio {:.2} ms peggiore {worst:.1}, il grosso in aria {air} passi e risale {rise:.2} m", w.props[i].body.grid.count as f32 / w.props[i].n0 as f32, w.chunks.len(), sum / (frames * 12) as f64);
+        s.save(name, 8);
+    }
+}
+/// Le cose lasciate lungo le strade stanno su da sole: se no vengono giù intere al primo colpo di striscio.
+#[test]
+fn le_tracce_si_reggono() {
+    for (name, many, _) in traces::TRACES {
+        for seed in 0..many {
+            let c = Prop::new(0, Vec3::ZERO, 0.0, traces::sample(name, seed).unwrap()).check();
+            assert!(c.loose.is_empty() && c.crushed.is_empty(), "{name} {seed}: {} {}", c.loose.len(), c.crushed.len());
         }
     }
 }

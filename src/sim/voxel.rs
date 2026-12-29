@@ -76,6 +76,12 @@ pub mod mat {
     pub const PAINT: u8 = 67; // lamiera verniciata d'arancio
     pub const BEAM: u8 = 68; // travi e assi lunghe: si vedono come legno, ma attraversano una stanza
     pub const ASHLAR: u8 = 69; // conci squadrati: archi e pilastri di pietra
+    pub const PLASTER_D: u8 = 70; // altri intonaci: verde grigio, rosso, crema
+    pub const PLASTER_E: u8 = 71;
+    pub const PLASTER_F: u8 = 72;
+    pub const GREEN: u8 = 73; // legno dipinto: persiane verdi e azzurre
+    pub const BLUE: u8 = 74;
+    pub const SAIL: u8 = 75; // pelle tesa dell'aquilone: pergamena, non carne viva
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.
@@ -90,6 +96,9 @@ fn grain(m: u8) -> Vec3 {
     }
 }
 
+pub fn is_plaster(m: u8) -> bool {
+    matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C | mat::PLASTER_D | mat::PLASTER_E | mat::PLASTER_F)
+}
 pub fn is_stone(m: u8) -> bool {
     matches!(m, mat::STONE | mat::STONE_B | mat::MORTAR)
 }
@@ -114,7 +123,7 @@ fn cell_at(dims: IVec3, i: usize) -> IVec3 {
 }
 
 /// Cella irregolare che contiene il punto.
-fn voronoi(p: Vec3, seed: u32) -> IVec3 {
+pub fn voronoi(p: Vec3, seed: u32) -> IVec3 {
     let b = p.floor().as_ivec3();
     let mut best = (f32::MAX, b);
     for k in 0..27 {
@@ -257,6 +266,10 @@ pub const DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IV
 impl Grid {
     /// Riempie il volume min..max (metri, locali) chiedendo il materiale al centro di ogni cubetto.
     pub fn build(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> u8) -> Grid {
+        Grid::filled(min, max, size, |p, c| (f(p, c), 0.0), false)
+    }
+    /// `quick`: quanto è pieno un cubetto sul bordo si ricava dalla distanza che dà `f`, invece che da ventisette assaggi.
+    fn filled(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3, IVec3) -> (u8, f32), quick: bool) -> Grid {
         let dims = ((max - min) / size).ceil().as_ivec3().max(IVec3::ONE);
         let n = (dims.x * dims.y * dims.z) as usize;
         let mut g = Grid {
@@ -278,7 +291,7 @@ impl Grid {
             rev: 1,
             soot: 0,
         };
-        let cells: Vec<u8> = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).collect();
+        let (cells, away): (Vec<u8>, Vec<f32>) = (0..n).map(|i| f(g.center(g.cell_of(i)), g.cell_of(i))).unzip();
         g.count = cells.iter().filter(|m| **m != 0).count();
         g.cells = cells.into();
         // Dove passa il bordo conto quanti punti attorno sono pieni: la superficie cade tra un cubetto e l'altro.
@@ -287,11 +300,13 @@ impl Grid {
             let c = g.cell_of(i);
             let solid = g.cells[i] != 0;
             let mixed = (0..27).any(|k| (g.get(c + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)) != 0) != solid);
-            let v = if mixed {
+            let v = if mixed && quick {
+                (0.5 - away[i] / (size * 1.6)).clamp(0.0, 1.0)
+            } else if mixed {
                 let full = (0..27)
                     .filter(|&k| {
                         let p = g.center(c) + Vec3::new(step(k), step(k / 3), step(k / 9)) * size;
-                        f(p, ((p - min) / size).floor().as_ivec3()) != 0
+                        f(p, ((p - min) / size).floor().as_ivec3()).0 != 0
                     })
                     .count();
                 full as f32 / 27.0
@@ -312,9 +327,16 @@ impl Grid {
     pub fn sculpt(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
         Grid::sculpt_fine(min, max, size, RES, f)
     }
+    /// Come `sculpt`, in metà tempo: per le forme che nascono a decine a ogni zona, con distanze che non mentono.
+    pub fn sculpt_quick(min: Vec3, max: Vec3, size: f32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        Grid::sculpt_on(Grid::filled(min, max, size, |p, _| f(p), true), RES, f)
+    }
     /// Come `sculpt`, con `res` punti per lato di cubetto: i cubetti, e quindi peso e danni, non cambiano.
     pub fn sculpt_fine(min: Vec3, max: Vec3, size: f32, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
-        let mut g = Grid::build(min, max, size, |p, _| f(p).0);
+        Grid::sculpt_on(Grid::build(min, max, size, |p, _| f(p).0), res, f)
+    }
+    fn sculpt_on(mut g: Grid, res: i32, f: impl Fn(Vec3) -> (u8, f32) + Sync) -> Grid {
+        let (min, size) = (g.origin, g.size);
         let dims = g.dims * res;
         let step = size / res as f32;
         let n = (dims.x * dims.y * dims.z) as usize;
@@ -820,6 +842,54 @@ impl Grid {
             map.entry(self.block(i, fine)).or_default().push(i);
         }
         map.into_values().collect()
+    }
+
+    /// Divide i cubetti indicati in blocchi grossi circa `side` metri, dalle facce storte; ognuno è tutto attaccato.
+    pub fn split_by(&self, cells: &[usize], side: f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 3], Vec<usize>> = Default::default();
+        for &i in cells {
+            let b = voronoi((self.center(self.cell_of(i)) + self.home) / side, 78);
+            map.entry(b.to_array()).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// Come `split_by`, ma in pezzi di misure diverse: un blocco grosso circa `side` può spaccarsi ancora a metà, e la metà
+    /// in quarti. `fine` dice con che probabilità, punto per punto: alta dove è arrivata la botta, bassa lontano.
+    pub fn shatter(&self, cells: &[usize], side: f32, fine: impl Fn(Vec3) -> f32) -> Vec<Vec<usize>> {
+        let mut map: std::collections::BTreeMap<[i32; 4], Vec<usize>> = Default::default();
+        for &i in cells {
+            let p = self.center(self.cell_of(i));
+            let (mut key, mut size) = ([0; 4], side);
+            for level in 0..3 {
+                let b = voronoi((p + self.home) / size, 78 + level * 5);
+                key = [level as i32, b.x, b.y, b.z];
+                let mid = (b.as_vec3() + 0.5) * size - self.home;
+                if level == 2 || hash3(b, 91 + level) > fine(mid) {
+                    break;
+                }
+                size *= 0.45;
+            }
+            map.entry(key).or_default().push(i);
+        }
+        map.into_values().flat_map(|c| self.extract_parts(&c)).collect()
+    }
+    /// I gruppi attaccati per una faccia fra i soli cubetti indicati.
+    pub fn extract_parts(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+        let mut inside: std::collections::HashSet<usize> = cells.iter().copied().collect();
+        let mut out = vec![];
+        for &s in cells {
+            if !inside.remove(&s) {
+                continue;
+            }
+            let (mut comp, mut k) = (vec![s], 0);
+            while k < comp.len() {
+                let c = self.cell_of(comp[k]);
+                k += 1;
+                comp.extend(DIRS.iter().filter_map(|d| self.idx(c + *d).filter(|j| inside.remove(j))));
+            }
+            out.push(comp);
+        }
+        out
     }
 
     // ------------------------------------------------------------- scorrere

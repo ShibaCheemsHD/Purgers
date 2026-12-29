@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 70;
+pub const ROWS: usize = 76;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -225,6 +225,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
+        mat::SAIL => (0xb0705a, 0x5a2420, 0.46, 0.0, 0.42, HIDE, 1.6, 0.5, 0.1),
         mat::ASHLAR => (0x9a8a6e, 0x38302a, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.2, 0.35),
         mat::SUIT => (0x1f3a40, 0x0a1214, 0.86, 0.0, 0.0, CLOTH, 6.0, 0.8, 0.15),
         mat::ARMOR => (0xa9a69c, 0x2e2822, 0.40, 0.25, 0.0, METAL, 2.0, 0.3, 0.5),
@@ -257,6 +258,11 @@ fn row(m: u8, style: usize) -> Row {
         mat::PLASTER => (0xc88a44, 0x5a3420, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
         mat::PLASTER_B => (0xbc6a4c, 0x542a24, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
         mat::PLASTER_C => (0xc9bd9c, 0x5c4c3c, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_D => (0x9c9a74, 0x4a4836, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_E => (0xa04a34, 0x481e1a, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::PLASTER_F => (0xd0ac64, 0x604430, 0.92, 0.0, 0.0, ROCK_TEX, 0.8, 0.6, 0.25),
+        mat::GREEN => (0x4c6a4c, 0x1c2a1e, 0.74, 0.0, 0.0, TIMBER, 1.5, 0.9, 0.35),
+        mat::BLUE => (0x567482, 0x1e2c34, 0.74, 0.0, 0.0, TIMBER, 1.5, 0.9, 0.35),
         mat::TILE => (0xb04c28, 0x4a1a16, 0.80, 0.0, 0.0, ROCK_TEX, 2.0, 0.7, 0.35),
         mat::LEAF => (0x66782a, 0x283414, 0.85, 0.0, 0.0, HIDE, 1.6, 1.4, 0.15),
         mat::LEAF_B => (0x3c5a30, 0x14241c, 0.85, 0.0, 0.0, FIBRE, 1.4, 1.4, 0.15),
@@ -301,6 +307,7 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::FLESH => (0x4a1614, 0x180606),
         mat::MUSCLE | mat::MUSCLE_Z => (0x54302a, 0x1c0c0a),
         mat::SINEW => (0x84594a, 0x401c16),
+        mat::SAIL => (0xa86852, 0x5a2822),
         mat::PLATE | mat::BONE => (0xa89878, 0x46331f),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x8c8170, 0x38312a),
         mat::CONCRETE => (0x9c968a, 0x48433a),
@@ -308,6 +315,11 @@ fn natural(m: u8) -> Option<(u32, u32)> {
         mat::PLASTER => (0xb29668, 0x5c4a36),
         mat::PLASTER_B => (0xb98262, 0x5e3e2e),
         mat::PLASTER_C => (0xcbbfa4, 0x6a6050),
+        mat::PLASTER_D => (0x9a9a7c, 0x4e4c3c),
+        mat::PLASTER_E => (0x9c5844, 0x4c2a22),
+        mat::PLASTER_F => (0xc4ac7c, 0x645440),
+        mat::GREEN => (0x50664e, 0x20291e),
+        mat::BLUE => (0x5e7480, 0x232c32),
         mat::TILE => (0xa4603f, 0x4c2c20),
         mat::CRUST => (0x5e463a, 0x241a16),
         mat::LEAF => (0x62702f, 0x222c14),
@@ -353,13 +365,13 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::STEEL | mat::IRON | mat::CAST => (0x12244a, 0xc4f0e4),
         mat::ARMOR | mat::TAPE | mat::WASHED | mat::GLASS => (0x34386c, 0xfff6dc),
         mat::SUIT | mat::PAINT | mat::LEATHER | mat::HIDE => (0x4a0c30, 0xffa83c),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM | mat::EARTH => (0x34122c, 0xe8b060),
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::BEAM | mat::GREEN | mat::BLUE | mat::EARTH => (0x34122c, 0xe8b060),
         mat::CRUST => (0x260c30, 0xc8886c),
         mat::STONE | mat::STONE_B | mat::MORTAR | mat::CONCRETE | mat::ASHLAR => (0x1e2650, 0xe6d8a8),
         GROUND => (0x123c44, 0xe6cc78),
         ROCK => (0x0e2c52, 0xb8bca0),
-        mat::PLASTER | mat::PLASTER_B => (0x4a1c3c, 0xffd68a),
-        mat::PLASTER_C => (0x3c3058, 0xfff2cc),
+        mat::PLASTER | mat::PLASTER_B | mat::PLASTER_E | mat::PLASTER_F => (0x4a1c3c, 0xffd68a),
+        mat::PLASTER_C | mat::PLASTER_D => (0x3c3058, 0xfff2cc),
         mat::TILE => (0x3c0c30, 0xff9a50),
         mat::LEAF | mat::STALK | mat::GRASS => (0x0c2c44, 0xd0cc5c),
         mat::LEAF_B => (0x08203c, 0x8cb060),

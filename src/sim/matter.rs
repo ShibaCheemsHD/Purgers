@@ -70,6 +70,7 @@ pub fn of(m: u8) -> Matter {
         mat::FLESH =>                    r("carne",            Pulp,     0.2,  0.6,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.6, 1.0,   30.0),
         mat::MUSCLE | mat::MUSCLE_Z =>   r("muscolo vivo",     Pulp,     0.2,  0.8,   1050.0, 0.9,  9e3,      0.50, 99.0, 5.0, 1.5, 1.0,   30.0),
         // lavora in trazione: teso tra due appoggi attraversa anche qualche metro
+        mat::SAIL =>                     r("pelle tesa",       Pulp,     0.2,  0.8,   1000.0, 2.0,  9e3,      0.50, 99.0, 5.0, 1.8, 1.0,   30.0),
         mat::SINEW =>                    r("tendine",          Pulp,     0.4,  1.0,   1100.0, 12.0, 9e3,      0.50, 99.0, 5.0, 1.8, 1.0,   30.0),
         mat::MAW =>                      r("fauci",            Pulp,     0.2,  0.75,  1050.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0, 1.0,   30.0),
         mat::HEART =>                    r("nucleo",           Pulp,     0.3,  1.3,   1300.0, 0.9,  9e3,      0.50, 99.0, 0.0, 0.0, 1.0,   30.0),
@@ -86,7 +87,7 @@ pub fn of(m: u8) -> Matter {
         mat::SALT =>                     r("sale",             Shatter,  0.5,  0.40,  2100.0, 1.2,  20e3,     0.26, 2.2,  0.0, 0.0, 1.5,   3.0),
         mat::EARTH =>                    r("sabbia",           Crumble,  0.2,  0.3,   1600.0, 0.1,  20e3,     0.30, 1.5,  0.0, 0.0, 0.02,  25.0),
         mat::CONCRETE =>                 r("cemento",          Chunk,    1.5,  1.9,   2400.0, 1.3,  90e3,     0.34, 6.0,  0.0, 0.0, 7.0,   2.0),
-        mat::WOOD | mat::WOOD_X | mat::WOOD_Z =>
+        mat::WOOD | mat::WOOD_X | mat::WOOD_Z | mat::GREEN | mat::BLUE =>
                                          r("legno",            Splinter, 0.6,  1.1,   600.0,  2.6,  44e3,     0.24, 8.0,  5.0, 1.0, 20.0,  6.0),
         mat::BEAM =>                     r("trave",            Splinter, 0.6,  1.1,   600.0,  16.0, 90e3,     0.24, 8.0,  5.0, 1.0, 20.0,  6.0),
         // spinge sui fianchi: un arco intero sta su, uno tagliato in chiave no
@@ -97,7 +98,7 @@ pub fn of(m: u8) -> Matter {
         mat::COAL =>                     r("carbone",          Crumble,  0.1,  0.15,  400.0,  0.5,  3e3,      0.20, 2.0,  0.0, 0.0, 0.6,   6.0),
         mat::EMBER =>                    r("brace"          ,  Splinter, 0.3,  0.4,   500.0,  1.3,  15e3,     0.24, 5.0,  0.0, 0.0, 8.0,   6.0),
         mat::SCORCH =>                   r("corazza cotta",    Chunk,    0.4,  0.7,   1500.0, 1.0,  30e3,     0.18, 4.0,  0.0, 0.0, 8.0,   4.0),
-        mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C =>
+        mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C | mat::PLASTER_D | mat::PLASTER_E | mat::PLASTER_F =>
                                          r("muro intonacato",  Chunk,    0.9,  0.8,   1500.0, 1.8,  90e3,     0.60, 3.8,  0.0, 0.0, 1.6,   2.0),
         mat::TILE =>                     r("coppi",            Shatter,  0.5,  0.35,  1300.0, 5.5,  30e3,     0.30, 2.0,  0.0, 0.0, 6.0,   2.0),
         // le chiome fermano poco e bruciano in fretta

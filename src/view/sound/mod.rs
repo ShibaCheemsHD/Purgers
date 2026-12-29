@@ -288,6 +288,52 @@ pub fn play(
                 let near = look.cam.translation + d.normalize_or(Vec3::Y) * (far * 0.05).min(9.0);
                 all.push(at(Cue::Thunder, near, 1.25 - 0.6 * (far / 210.0).min(1.0)).speed(1.05 - 0.25 * (far / 210.0).min(1.0)).wait(far / 340.0));
             }
+            Ev::Pet(p, b, combo) => {
+                use crate::sim::fauna::Breed;
+                // a raffica sale di tono, come una trombetta
+                let high = 1.0 + 0.055 * (*combo).min(14) as f32;
+                let voice = match b {
+                    Breed::Sheep => 1.0,
+                    Breed::Goat => 1.25,
+                    Breed::Deer => 0.74,
+                };
+                all.push(at(Cue::Squeak, *p, 1.0).speed(voice * high));
+                all.push(at(Cue::Fur, *p, 0.9));
+            }
+            Ev::Ascend(p, who) => {
+                use crate::sim::fauna::Breed;
+                // il coro, il battito d'ali, e da lassù un ultimo verso
+                let up = |h: f32| *p + Vec3::Y * h;
+                all.push(at(Cue::Fur, *p, 1.0));
+                match who {
+                    Some(b) => {
+                        let voice = [1.0, 1.25, 0.74][*b as usize];
+                        all.push(at(Cue::Squeak, *p, 1.0).speed(voice * 1.1));
+                        all.push(at(Cue::Purify, up(1.0), 0.9).speed(1.2).wait(0.08));
+                        all.push(at(Cue::Wing, up(1.0), 0.55).speed(1.35).wait(0.35));
+                        all.push(at(if *b == Breed::Deer { Cue::Snort } else { Cue::Bleat }, up(9.0), 0.7).speed(voice * 1.18).wait(1.9));
+                    }
+                    None => {
+                        all.push(at(Cue::Caw, *p, 0.6).speed(1.2));
+                        all.push(at(Cue::Purify, up(1.0), 0.45).speed(1.5));
+                    }
+                }
+            }
+            Ev::Spared(p) => all.push(at(Cue::Fur, *p, 0.35).speed(1.5)),
+            Ev::Squish(p, b) => {
+                let voice = [1.0, 1.25, 0.74][*b as usize];
+                all.push(at(Cue::Squeak, *p, 0.9).speed(voice * 1.7));
+                all.push(at(Cue::Gore, *p, 1.2).speed(0.9));
+                all.push(at(Cue::Splash, *p, 0.9).speed(1.1).wait(0.04));
+            }
+            Ev::Bleat(p, b) => {
+                use crate::sim::fauna::Breed;
+                all.push(match b {
+                    Breed::Sheep => at(Cue::Bleat, *p, 0.8),
+                    Breed::Goat => at(Cue::Bleat, *p, 0.75).speed(1.28),
+                    Breed::Deer => at(Cue::Snort, *p, 0.8),
+                })
+            }
             Ev::Flock(p) => all.push(at(Cue::Flock, *p + Vec3::Y * 4.0, 1.0)),
             Ev::Landed(p) => all.push(at(Cue::Boom, *p, 0.9)),
             Ev::Fire(list) => {

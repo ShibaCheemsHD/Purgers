@@ -4,7 +4,9 @@
 //! Q apre l'aureola attorno al mirino e si resta lì finché non si lancia o non si esce: rotella o 1-4 scelgono, il
 //! clic lancia. Niente tempismo. `plan` calcola la forma senza toccare niente, quindi vale anche da anteprima.
 use super::deck::{Deck, Make, SEATS, Wonder};
-use super::flayed::flat;
+use super::crows::Crow;
+use super::locusts::{EATEN, Locust};
+use super::flayed::{Bit, flat};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
 use super::{G_BODY, G_DEBRIS, G_STATIC, groups};
@@ -28,7 +30,7 @@ const TAUT: f32 = 8.0;
 const FLOW: f32 = 0.75;
 /// Secondi che durano la scia di uno Slancio, un Muro, un Cerchio e uno Scudo.
 const WAKE: f32 = 4.5;
-const STAND: f32 = 13.0;
+pub const STAND: f32 = 13.0;
 const HAVEN: f32 = 7.0;
 const PARRY: f32 = 5.0;
 /// Vita al secondo che rende un Cerchio, anche mentre si viene colpiti.
@@ -320,11 +322,18 @@ fn around(a: f32) -> Vec3 {
 pub const PERCH: f32 = 5.0;
 pub const DROP: f32 = 20.0;
 const HIGH: f32 = 11.0;
-const RISE: f32 = 0.55;
-const PLUNGE: f32 = 0.38;
+/// Prima di staccarsi si carica sulle gambe; `RISE` conta anche questo.
+pub const LOAD: f32 = 0.16;
+pub const RISE: f32 = 0.70;
+/// Scelto il punto si raccoglie in aria, poi cade; `PLUNGE` conta tutti e due.
+pub const WIND: f32 = 0.20;
+pub const PLUNGE: f32 = 0.62;
 /// Quanto è lungo il fronte di un Muro, a che distanza al massimo si piazza e quanto vicino.
 const FRONT: f32 = 1.5;
 const LAY: (f32, f32) = (2.6, 14.0);
+
+/// Quanto ci mettono le Locuste ad arrivare sul bersaglio.
+pub const SWARM: f32 = 0.70;
 
 /// La forma di un miracolo coi suoi tempi. `me` è dove sta chi lancia, `nail` il punto nel mirino.
 pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
@@ -333,7 +342,8 @@ pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
     let one = |form, hit| vec![Act { form, t: 0.0, hit }];
     let piece = match make {
         Make::Cast(p, _) => p,
-        Make::Curse(p) => return one(Form::Curse { at: nail, r: p.wide() }, 0.25),
+        // le Locuste devono correre fin lì
+        Make::Curse(p) => return one(Form::Curse { at: nail, r: p.wide() }, if p == Plague::Locusts { SWARM } else { 0.25 }),
         _ => return vec![],
     };
     match piece {
@@ -357,7 +367,9 @@ pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
             one(Form::Wire { a, b }, 0.30)
         }
         Piece::Spill => {
-            let (path, nest) = trail(nail, fwd, w);
+            // parte davanti a chi lancia, così la fila di geyser gli corre via da sotto gli occhi e passa per il mirino
+            let back = (flat(nail - me).length() - 2.8).clamp(0.0, 6.0);
+            let (path, nest) = trail((w.ground)(nail - fwd * back), fwd, w);
             one(Form::Spill { path, r: 1.25, nest }, 0.05)
         }
         // dritto, di traverso a chi guarda
@@ -466,6 +478,20 @@ pub struct Wire {
     /// Chi l'ha attraversato, e per quanto non lo riprende.
     seen: BTreeMap<u32, f32>,
 }
+impl Wire {
+    /// Quanto di un Muro è ancora sotto terra mentre sale, da 1 a 0: solo per gli occhi, i colpi li ferma da subito.
+    pub fn sunk(&self) -> f32 {
+        // quello di Roccia dura di più: vedi `raise`
+        let all = STAND * if self.el == Element::Rock { 1.6 } else { 1.0 };
+        let t = (all - self.left) / 0.30;
+        if !matches!(self.what, Line::Wall(_)) || t >= 1.0 {
+            return 0.0;
+        }
+        // schizza su oltre misura e ricade al suo posto
+        let k = (t / 0.45).min(1.0);
+        1.0 - k * (2.0 - k) - 0.17 * (((t - 0.30) / 0.70).max(0.0) * PI).sin()
+    }
+}
 /// Una difesa attorno a chi gioca: il Cerchio resta dove nasce, lo Scudo gli va dietro.
 pub struct Ward {
     pub what: Piece,
@@ -475,6 +501,12 @@ pub struct Ward {
     pub left: f32,
     pub who: usize,
     seen: BTreeMap<u32, f32>,
+}
+impl Ward {
+    /// Quanto dura in tutto.
+    pub fn span(&self) -> f32 {
+        if self.what == Piece::Circle { HAVEN } else { PARRY }
+    }
 }
 /// Ciò che un miracolo ha lasciato addosso a un nemico.
 #[derive(Clone, Default)]
@@ -516,7 +548,7 @@ impl Leap {
             }
             Leap::Perch { from, t } => {
                 *t += DT;
-                let k = (*t / RISE).min(1.0);
+                let k = ((*t - LOAD) / (RISE - LOAD)).clamp(0.0, 1.0);
                 // su di slancio, poi ondeggia appena sulle ali
                 let up = 1.0 - (1.0 - k).powi(3);
                 let sway = 0.18 * ((*t - RISE).max(0.0) * 2.4).sin();
@@ -524,8 +556,10 @@ impl Leap {
             }
             Leap::Plunge { from, to, t } => {
                 *t += DT;
-                let k = (*t / PLUNGE).min(1.0);
-                (from.lerp(*to, k * k), k >= 1.0)
+                let k = ((*t - WIND) / (PLUNGE - WIND)).clamp(0.0, 1.0);
+                // sale di un soffio mentre si raccoglie, e da lì viene giù
+                let top = *from + Vec3::Y * 0.7 * (*t / WIND).min(1.0).sqrt();
+                (top.lerp(*to, k * k), *t >= PLUNGE)
             }
             Leap::Ride { seat } => (*seat, false),
         }
@@ -574,10 +608,12 @@ pub enum Sign {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Who {
+pub(super) enum Who {
     Flayed(usize),
     Flea(usize),
     Otre(usize),
+    Kite(usize),
+    Wheel(usize),
     Hoarder(usize),
     /// Il soldato di Lazzaro: i nemici lo attaccano, i miracoli non lo vedono.
     Soldier(usize),
@@ -585,7 +621,7 @@ enum Who {
 #[derive(Clone, Copy, Debug)]
 pub struct Foe {
     pub id: u32,
-    who: Who,
+    pub(super) who: Who,
     pub at: Vec3,
     pub r: f32,
 }
@@ -597,6 +633,8 @@ pub struct Miracles {
     pub wires: Vec<Wire>,
     pub wards: Vec<Ward>,
     pub marks: BTreeMap<u32, Mark>,
+    pub crows: Vec<Crow>,
+    pub locusts: Vec<Locust>,
     relics: Vec<u32>,
     /// Botte di uno scoppio che stanno per arrivare: chi, quanta vita, da che parte, con che forza.
     blows: std::collections::VecDeque<(u32, f32, Vec3, f32)>,
@@ -633,29 +671,53 @@ pub(super) fn shatter(parts: Vec<Body>, vel: Vec3, rng: &mut Rng, out: &mut Out)
     }
 }
 
-/// Una lastra di Muro, sbeccata in cima, con un pezzo sotto terra. Alta quanto basta a spararci sopra; di Roccia di più.
-fn slab(m: u8, tall: bool, k: usize) -> Grid {
+/// Un pezzo di Muro: schegge di roccia spaccate di sbieco che si aprono a ventaglio, con un piede sotto terra. Fino a
+/// mezza altezza si toccano, sopra restano le punte: ci si spara in mezzo. Di Roccia è più alto.
+pub fn slab(m: u8, tall: bool, k: usize) -> Grid {
     static ALL: OnceLock<[[Grid; 3]; 3]> = OnceLock::new();
     let all = ALL.get_or_init(|| {
-        [(mat::CONCRETE, 1.42f32, 0.20f32), (mat::CONCRETE, 2.35, 0.30), (mat::SALT, 1.42, 0.22)].map(
-            |(m, high, deep)| {
-                [0, 1, 2].map(|k| {
-                    let h = |i: i32, s: u32| hash3(IVec3::new(i, k, m as i32), s);
-                    Grid::sculpt(vec3(-0.80, -0.5, -0.45), vec3(0.80, high + 0.25, 0.45), 0.08, |p| {
-                        // tre lastroni affiancati, ognuno alto e inclinato a modo suo
-                        let i = ((p.x + 0.78) / 0.52).floor().clamp(0.0, 2.0) as i32;
-                        let mid = -0.52 + 0.52 * i as f32;
-                        let top = high * (0.90 + 0.18 * h(i, 1));
-                        let q = vec3(p.x - mid, p.y, p.z - (h(i, 2) - 0.5) * 0.10 - p.y * 0.03 * (h(i, 3) - 0.5));
-                        let d = model::bx(q, vec3(0.0, top * 0.5 - 0.2, 0.0), vec3(0.245, top * 0.5 + 0.2, deep), 0.03);
-                        // il bordo di sopra è tagliato storto
-                        let d = model::both(d, q.y - top + 0.12 + (q.x * (h(i, 4) - 0.5) * 1.6));
-                        (if d < 0.0 { m } else { 0 }, d)
-                    })
-                    .stamp()
+        [(mat::ROCK, 1.42f32, 0.24f32), (mat::ROCK, 2.20, 0.32), (mat::SALT, 1.42, 0.24)].map(|(m, high, deep)| {
+            [0, 1, 2].map(|k| {
+                let h = |i: i32, s: u32| hash3(IVec3::new(i, k, m as i32), s);
+                // tre lastroni grandi, poi le schegge basse che spuntano davanti e dietro
+                let shard = |i: i32, p: Vec3| {
+                    let big = i < 3;
+                    let w = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let (x, z) = if big { (-0.50 + 0.50 * i as f32, 0.0) } else { (-0.60 + 0.30 * (i - 3) as f32, w * (deep + 0.10)) };
+                    let tall = if big { [0.92, 1.30, 1.06][((i + k) % 3) as usize] } else { 0.36 + 0.34 * h(i, 1) };
+                    let top = high * tall;
+                    // quanto pende per ogni metro: a ventaglio, i piccoli in fuori
+                    let lean = if big { x * 0.50 + (h(i, 2) - 0.5) * 0.34 } else { (h(i, 2) - 0.5) * 0.9 };
+                    let out = if big { (h(i, 3) - 0.5) * 0.34 } else { w * (0.35 + 0.35 * h(i, 3)) };
+                    let up = (p.y / top).clamp(0.0, 1.2);
+                    let q = vec3(p.x - x - lean * p.y.max(0.0), p.y, p.z - z - out * p.y.max(0.0));
+                    // strati che sporgono e rientrano
+                    let bed = ((p.y + q.x * (h(i, 6) - 0.5) * 1.6) / 0.27).floor() as i32;
+                    let r = if big { 0.43 } else { 0.24 } * (1.0 - 0.30 * up) + 0.075 * (h(i * 13 + bed, 7) - 0.5);
+                    let turn = h(i, 5) * TAU;
+                    let mut d = (0..6)
+                        .map(|f| {
+                            let n = around(turn + f as f32 * TAU / 6.0 + 0.5 * h(i * 7 + f, 8));
+                            q.x * n.x + q.z * 1.25 * n.z - r * (0.74 + 0.34 * h(i * 7 + f, 9))
+                        })
+                        .fold(-9.0, f32::max);
+                    // la punta: un taglio ripido e uno più corto dall'altra parte
+                    let c = around(if big { (if x > 0.0 { PI } else { 0.0 }) + (h(i, 10) - 0.5) * 1.6 } else { h(i, 10) * TAU });
+                    let slope = q.x * c.x + q.z * c.z;
+                    d = d.max((p.y - top) * 0.45 + (slope + r * 0.55) * 0.89);
+                    d.max((p.y - top) * 0.60 - (slope + r * 0.95) * 0.80)
+                };
+                Grid::sculpt(vec3(-1.40, -0.6, -1.15), vec3(1.40, high * 1.45, 1.15), 0.08, |p| {
+                    let d = (0..8).map(|i| shard(i, p)).fold(9.0, f32::min).max(-p.y - 0.5);
+                    // crepe ancora roventi, dal piede fin quasi alle punte
+                    let way = 1.6 * (p.y * 3.4 + k as f32).sin() + 0.8 * (p.y * 8.3).sin();
+                    let crack = (p.x * 5.6 + p.z * 2.6 + way + 1.9 * k as f32).sin().abs() < 0.17;
+                    let hot = m == mat::ROCK && crack && p.y < high * (0.45 + 0.35 * (p.x * 3.1).sin());
+                    (if d >= 0.0 { 0 } else if hot { mat::FIRE } else { m }, d * 0.8)
                 })
-            },
-        )
+                .stamp()
+            })
+        })
     });
     all[if m == mat::SALT { 2 } else { tall as usize }][k % 3].clone()
 }
@@ -725,7 +787,14 @@ impl World {
         let hoard = hoard.map(|(i, h)| Foe { id: h.id, who: Who::Hoarder(i), at: h.center(), r: 1.1 });
         let otri = self.otri.iter().enumerate().filter(|o| o.1.alive);
         let otri = otri.map(|(i, o)| Foe { id: o.id, who: Who::Otre(i), at: o.center(), r: o.girth() });
-        pack.chain(fleas).chain(otri).chain(hoard).collect()
+        let kites = self.kites.iter().enumerate().filter(|k| k.1.alive);
+        let kites = kites.map(|(i, k)| Foe { id: k.id, who: Who::Kite(i), at: k.center(), r: 1.2 });
+        let wheels = self.wheels.iter().enumerate().filter(|w| w.1.end.is_none());
+        let wheels = wheels.map(|(i, w)| {
+            let (at, r) = w.target();
+            Foe { id: w.id, who: Who::Wheel(i), at, r }
+        });
+        pack.chain(fleas).chain(otri).chain(kites).chain(wheels).chain(hoard).collect()
     }
     pub(super) fn foe(&self, id: u32) -> Option<Foe> {
         self.foes().into_iter().find(|f| f.id == id)
@@ -739,6 +808,8 @@ impl World {
             Who::Flea(i) if force > 3.0 => self.fleas[i].pulp(dir, force, r, out),
             Who::Flea(i) => self.fleas[i].die(dir, force.max(2.0), r, out),
             Who::Otre(i) => self.otri[i].smite(by * 3.0, dir, force, r, out),
+            Who::Kite(i) => self.kites[i].smite(by * 0.8, dir, force, r, out),
+            Who::Wheel(i) => self.wheels[i].smite(by, dir, r, out),
             Who::Hoarder(i) => self.hoard[i].smite(by * 0.3, dir, force, r, out),
             Who::Soldier(_) => {}
         }
@@ -760,6 +831,9 @@ impl World {
             Who::Flea(i) if !self.fleas[i].held() && self.fleas[i].still <= 0.0 => self.fleas[i].toss(v, r),
             Who::Flea(_) => {}
             Who::Otre(i) => self.otri[i].vel += v,
+            Who::Kite(i) => self.kites[i].vel += v * 0.6,
+            // pesa troppo
+            Who::Wheel(_) => {}
             Who::Hoarder(i) => self.hoard[i].shove(v * 0.6),
             Who::Soldier(_) => {}
         }
@@ -770,6 +844,8 @@ impl World {
             Who::Flea(i) => self.fleas[i].ignite(out),
             // il fuoco e il sale lo fanno scoppiare subito: è solo pelle
             Who::Otre(i) => self.otri[i].die(Vec3::Y, 2.0, &mut self.rng, out),
+            Who::Kite(i) => self.kites[i].ignite(out),
+            Who::Wheel(_) => {}
             Who::Hoarder(i) => self.hoard[i].light(),
             Who::Soldier(_) => return,
         }
@@ -780,13 +856,27 @@ impl World {
             Who::Flayed(i) => self.pack[i].petrify(secs),
             Who::Flea(i) => self.fleas[i].petrify(secs),
             Who::Otre(i) => self.otri[i].pool = 0.01,
+            Who::Kite(i) => {
+                let mut out = Out::default();
+                self.kites[i].petrify(secs, &mut out);
+                self.queue.extend(out.groups);
+                self.ev.append(&mut out.ev);
+            }
+            // si pianta un istante, e il sale le spacca un tendine
+            Who::Wheel(i) => {
+                let mut out = Out::default();
+                self.wheels[i].speed *= 0.4;
+                self.wheels[i].smite(0.5, Vec3::Y, &mut self.rng, &mut out);
+                self.queue.extend(out.groups);
+                self.ev.append(&mut out.ev);
+            }
             Who::Hoarder(i) => self.hoard[i].petrify(secs),
             Who::Soldier(_) => return,
         }
         let m = self.miracles.marks.entry(foe.id).or_default();
         (m.state, m.burn) = (Some((Element::Salt, secs)), 0.0);
     }
-    fn sign(&self, s: Sign, out: &mut Out) {
+    pub(super) fn sign(&self, s: Sign, out: &mut Out) {
         out.ev.push(Ev::Miracle(s));
     }
 
@@ -990,6 +1080,8 @@ impl World {
         self.run_wires(out);
         self.run_wards(out);
         self.run_marks(out);
+        self.run_crows(out);
+        self.run_locusts(out);
     }
 
     fn run_cast(&mut self, mut c: Cast, out: &mut Out) -> Option<Cast> {
@@ -1010,6 +1102,15 @@ impl World {
         }
         if fresh {
             out.ev.push(Ev::Sound(Snd::Whoosh, c.nail, 1.0));
+        }
+        // la marea di Locuste si mangia anche il campo, dove passa
+        if let (Make::Curse(Plague::Locusts), Some(Form::Curse { at, .. })) = (c.make, c.acts.first().map(|a| &a.form))
+            && c.t < SWARM
+            && self.tick.is_multiple_of(2)
+        {
+            let (me, at) = (self.players[c.who].pos, *at);
+            let p = self.soil.on(me.lerp(at, 0.08 + 0.92 * c.t / SWARM));
+            self.cut_grass(p, 1.1, flat(at - me).normalize_or(Vec3::X), 2.5, |_| true, out);
         }
         // le macerie si raccolgono e basta: quelle lo seguono finché non cadono
         if c.beats.iter().any(|b| b.0 <= c.t && !matches!(b.1, Beat::Gather(_))) {
@@ -1034,16 +1135,17 @@ impl World {
                 Beat::Curse(at, r) => self.curse(&c, at, r, out),
                 Beat::Raise(slabs) => self.raise(&c, &slabs, out),
                 Beat::Ward(what, at, r) => {
-                    let left = if what == Piece::Circle { HAVEN } else { PARRY };
                     let el = c.el().unwrap_or(Element::Light);
                     let same = |w: &&mut Ward| what == Piece::Shield && w.what == what && w.who == c.who;
                     // due Scudi insieme durano il doppio
                     if let Some(w) = self.miracles.wards.iter_mut().find(same) {
-                        w.left += left;
+                        w.left += w.span();
                         continue;
                     }
                     let (who, seen) = (c.who, BTreeMap::new());
-                    self.miracles.wards.push(Ward { what, at, r, el, left, who, seen });
+                    let mut w = Ward { what, at, r, el, left: 0.0, who, seen };
+                    w.left = w.span();
+                    self.miracles.wards.push(w);
                     out.ev.push(Ev::Sound(Snd::Bell, at, 0.5));
                 }
                 Beat::Gather(act) => self.gather(&mut c, act, out),
@@ -1080,9 +1182,22 @@ impl World {
     fn curse(&mut self, c: &Cast, at: Vec3, r: f32, out: &mut Out) {
         let Make::Curse(what) = c.make else { return };
         self.sign(Sign::Curse { at, r, what }, out);
-        for f in self.close(at + Vec3::Y, r, u32::MAX) {
+        let mut prey = self.close(at + Vec3::Y, r, u32::MAX);
+        if what == Plague::Locusts && prey.len() < 3 {
+            // la marea ci mette un attimo ad arrivare: chi intanto si è spostato lo raggiungono lo stesso
+            let mut near = self.close(at + Vec3::Y, r + 4.5, u32::MAX);
+            near.sort_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)));
+            near.truncate(3);
+            prey.extend(near.into_iter().filter(|f| prey.iter().all(|p| p.id != f.id)).collect::<Vec<_>>());
+        }
+        for f in prey {
             self.miracles.marks.entry(f.id).or_default().by = c.who;
             self.infect(f, what, out);
+        }
+        match what {
+            Plague::Crows => self.call_crows(at, r),
+            Plague::Locusts => self.cut_grass(at, r, Vec3::Y, 2.5, |_| true, out),
+            _ => {}
         }
     }
 
@@ -1246,7 +1361,7 @@ impl World {
         let m = self.miracles.marks.entry(f.id).or_default();
         m.pool = pool;
         match p {
-            Plague::Locusts if m.locusts <= 0.0 => m.locusts = 1.8,
+            Plague::Locusts if m.locusts <= 0.0 => m.locusts = EATEN,
             Plague::Tares => m.tares = 7.0,
             Plague::Stigmata => m.stigmata = 9.0,
             Plague::Crows => m.crows = 5.0,
@@ -1259,11 +1374,13 @@ impl World {
         match f.who {
             Who::Flayed(i) => self.pack[i].pool,
             Who::Flea(_) | Who::Otre(_) | Who::Soldier(_) => 1.0,
+            Who::Kite(i) => self.kites[i].pool,
+            Who::Wheel(i) => self.wheels[i].pool,
             Who::Hoarder(i) => self.hoard[i].pool,
         }
     }
     /// I vicini di un punto, tranne `id`.
-    fn close(&self, at: Vec3, r: f32, id: u32) -> Vec<Foe> {
+    pub(super) fn close(&self, at: Vec3, r: f32, id: u32) -> Vec<Foe> {
         self.foes().into_iter().filter(|f| f.id != id && f.at.distance(at) < r + f.r).collect()
     }
 
@@ -1299,6 +1416,12 @@ impl World {
             _ => None,
         })
     }
+    /// Dove nasce una lastra di Muro chiamata da `me`: niente se c'è già qualcosa, o se è troppo più in alto o in basso.
+    pub fn footing(&self, me: Vec3, at: Vec3) -> Option<Vec3> {
+        let on = self.soil.on(at);
+        let busy = self.props.probe(on, 0.35, 0.2, 1.0).is_some();
+        (!busy && (on.y - me.y).abs() <= 3.0).then_some(on)
+    }
     /// Alza le lastre di un Muro, dove c'è posto.
     fn raise(&mut self, c: &Cast, slabs: &[(Vec3, f32)], out: &mut Out) {
         let (m, tall) = match c.el() {
@@ -1307,11 +1430,7 @@ impl World {
             _ => (mat::CONCRETE, false),
         };
         for (n, (at, a)) in slabs.iter().enumerate() {
-            let on = self.soil.on(*at);
-            let busy = self.props.probe(on, 0.35, 0.2, 1.0).is_some();
-            if busy || (on.y - self.players[c.who].pos.y).abs() > 3.0 {
-                continue;
-            }
+            let Some(on) = self.footing(self.players[c.who].pos, *at) else { continue };
             let w = self.add(on, TAU * 0.25 - a, slab(m, tall, n));
             let id = self.props[w].body.id;
             let side = around(*a).cross(Vec3::Y) * 0.72;
@@ -1557,9 +1676,26 @@ impl World {
             let beat = |every: u32| tick.is_multiple_of(every);
             if m.locusts > 0.0 {
                 let left = m.locusts - DT;
+                if let Who::Flayed(i) = f.who
+                    && self.pack[i].still <= 0.0
+                {
+                    let now = |at: f32| m.locusts > EATEN * at && left <= EATEN * at;
+                    // il grosso lo portano via i morsi, dove sono: qui solo ciò che non raggiungono
+                    if beat(12) || left <= 0.0 {
+                        self.pack[i].devour(if left <= 0.0 { 1.0 } else { 0.07 }, &mut self.rng, out);
+                    }
+                    // rosicchiata fino all'anca, una zampa cede: ci crolla sopra
+                    if (now(0.52) || now(0.24))
+                        && let Some(k) = (0..6).filter(|k| self.pack[i].tip(*k).is_some()).nth(*id as usize % 3)
+                    {
+                        let d = vec3(self.rng.s(), 0.4, self.rng.s()).normalize_or(Vec3::Y);
+                        let p = self.pack[i].tip(k).unwrap();
+                        self.pack[i].wrench(Bit::Up(k), p, d, &mut self.rng, out);
+                    }
+                }
                 self.miracles.marks.get_mut(id).unwrap().locusts = left.max(1e-3);
                 if left <= 0.0 {
-                    self.harm(f, 9.0 * if matches!(f.who, Who::Hoarder(_)) { 0.13 } else { 1.0 }, Vec3::Y, 2.0, out);
+                    self.harm(f, 9.0 * if matches!(f.who, Who::Hoarder(_) | Who::Wheel(_)) { 0.13 } else { 1.0 }, Vec3::Y, 2.0, out);
                     self.miracles.marks.get_mut(id).unwrap().locusts = 0.0;
                     self.pass_on(*id, f.at, out);
                 }
@@ -1569,9 +1705,6 @@ impl World {
             }
             if m.acid > 0.0 && beat(12) {
                 self.melt_flesh(f, out);
-            }
-            if m.crows > 0.0 && beat(45) {
-                self.peck(f, out);
             }
             if m.blood > 0.0 && beat(18) {
                 let me = &self.players[m.by];
@@ -1656,22 +1789,6 @@ impl World {
         }
         self.gnaw(f, 0.11, out);
     }
-    /// Una beccata porta via una zampa, o un pezzo di corazza.
-    fn peck(&mut self, f: Foe, out: &mut Out) {
-        let from = f.at + vec3(self.rng.s(), 2.2, self.rng.s());
-        self.sign(Sign::Plague { a: from, b: f.at, what: Plague::Crows }, out);
-        out.ev.push(Ev::Sound(Snd::Flesh, f.at, 0.8));
-        let pull = (from - f.at).normalize_or(Vec3::Y);
-        let r = &mut self.rng;
-        match f.who {
-            Who::Flayed(i) if self.pack[i].still <= 0.0 => {
-                self.pack[i].wrench(super::flayed::Bit::Body, from, pull * 2.0, r, out);
-            }
-            Who::Hoarder(i) => self.hoard[i].smite(0.06, pull, 4.0, r, out),
-            _ => self.harm(f, 0.4, pull, 3.0, out),
-        }
-    }
-
     /// Con chi ce l'ha, se non con chi gioca. Chi ha la Zizzania ce l'ha coi suoi; gli altri col soldato di Lazzaro,
     /// quando gli sta più vicino di chiunque giochi.
     pub(super) fn rival(&self, id: u32, at: Vec3) -> Option<Foe> {

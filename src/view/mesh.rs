@@ -898,10 +898,25 @@ pub fn shard(m: u8, seed: u32) -> Mesh {
         d * (0.55 + 0.5 * r(k + 40)) * shape + vec3(r(k), r(k + 1), r(k + 2)) * 0.35 * shape.min(Vec3::ONE)
     });
     let mut b = Buf::default();
+    // i sassi hanno anche i mezzi spigoli, spinti in fuori: con otto facce in volo sembravano rombi piatti
+    let stone = matches!(of(m).kind, Break::Chunk | Break::Crumble);
+    let mid = |i: usize, j: usize| {
+        let (lo, hi) = (i.min(j) as i32, i.max(j) as i32);
+        (p[i] + p[j]) * 0.5 * (1.32 + 0.45 * r(lo * 7 + hi + 60))
+    };
+    let mut faces = Vec::new();
     for (i, j, k) in [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)] {
-        let n = (p[j] - p[i]).cross(p[k] - p[i]).normalize_or(Vec3::Y);
+        if stone {
+            let (x, y, z) = (mid(i, j), mid(j, k), mid(k, i));
+            faces.extend([[p[i], x, z], [x, p[j], y], [z, y, p[k]], [x, y, z]]);
+        } else {
+            faces.push([p[i], p[j], p[k]]);
+        }
+    }
+    for f in faces {
+        let n = (f[1] - f[0]).cross(f[2] - f[0]).normalize_or(Vec3::Y);
         let s = b.pos.len() as u32;
-        for v in [p[i], p[j], p[k]] {
+        for v in f {
             // granelli e brandelli sono tondi, i sassi smussati, schegge e lastre hanno facce
             let n = n.lerp((v / shape).normalize_or(n), round).normalize_or(n);
             b.vertex(v, n, [m, 0, 0], [0.0; 2], 0.45, 1.0);
@@ -1607,7 +1622,13 @@ pub fn refresh<'a>(
         pool.scope(|s| {
             for (g, who, new, twin) in suits {
                 let all = vec![true; blocks(g).len()];
-                s.spawn(async move { new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin) });
+                s.spawn(async move {
+                    let mut all = new(super::dress::wear(g, who, twin.is_none().then_some(&all)), twin);
+                    if twin.is_some() && who.0.own() {
+                        all.iter_mut().for_each(super::fine::spare);
+                    }
+                    all
+                });
             }
         })
         .into_iter()
@@ -1786,6 +1807,11 @@ mod tests {
         w.spawn_hoarder(Vec3::ZERO, 0.0, crate::sim::Mode::Dummy);
         println!("TRIANGOLI rigattiere {}", w.hoard[0].bodies().map(tris).sum::<usize>());
         println!("TRIANGOLI scorticato {}", w.pack[0].bodies().map(tris).sum::<usize>());
+        w.spawn_wheel(Vec3::ZERO, crate::sim::Mode::Dummy);
+        let wheel = w.wheels[0].bodies().map(tris).sum::<usize>();
+        println!("TRIANGOLI macina {wheel}, pezzi {}", w.wheels[0].bodies().count());
+        let one = |k: usize| w.wheels[0].bodies().nth(k).map(tris);
+        println!("TRIANGOLI vertebra {:?}, testa {:?}, costa {:?}, nodo {:?}, stomaco {:?}, macina {:?}", one(1), one(0), one(20), one(48), one(53), one(54));
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
     }
 

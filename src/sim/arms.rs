@@ -496,6 +496,7 @@ impl World {
         };
         self.cut_grass(pos, REACH, mid * 0.4 + sweep + Vec3::Y * 0.4, 3.0, wedge, out);
 
+        self.ascend(|c, r| passes(c, r) && (c.y - pos.y).abs() < 2.6 + r, out);
         // l'otre passa basso apposta: la lama ci arriva
         self.prick(|c| (passes(c, 0.35) && c.y < pos.y + 2.9).then_some((1.0, fling)), out);
         for k in 0..self.fleas.len() {

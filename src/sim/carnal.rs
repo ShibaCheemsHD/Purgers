@@ -14,7 +14,7 @@ fn scaled(p: Vec3, s: f32, f: impl Fn(Vec3) -> Shape) -> Shape {
     (m, d * s)
 }
 /// Muscoli in metri veri, coi solchi larghi `s` volte quelli dello scorticato.
-fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
+pub(super) fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
     let near = list.iter().any(|m| {
         let t = ((p - m.a).dot(m.b - m.a) / (m.b - m.a).length_squared()).clamp(0.0, 1.0);
         p.distance(m.a.lerp(m.b, t)) < m.r * 1.6 + 0.10 * s
@@ -30,7 +30,7 @@ fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
     scaled(p, s, |p| bundle(p, &small[..list.len()]))
 }
 /// Mette `n` sopra `o`: la materia è di chi sta più fuori.
-fn over(o: Shape, n: Shape) -> Shape {
+pub(super) fn over(o: Shape, n: Shape) -> Shape {
     if n.1 < o.1 { (if n.1 < 0.0 { n.0 } else { o.0 }, n.1) } else { o }
 }
 

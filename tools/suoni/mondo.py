@@ -73,10 +73,58 @@ def stormo(i):
     return x * np.minimum(1, np.linspace(5, 0, len(x)))
 
 
+def belato(i):
+    "una pecora sola: si tiene la voce e si toglie il prato dietro"
+    x = bp(tratto('sheep_%d' % (i + 1)), 260, 7000)
+    n = int(0.04 * R)
+    forma = np.sqrt(np.convolve(x**2, np.ones(n) / n, 'same'))
+    return x * np.clip(forma / forma.max() * 3.2 - 0.35, 0, 1) ** 1.3
+
+
+def sbuffo(i):
+    "il cervo soffia dal naso, due colpi di fiato"
+    r = np.random.default_rng(300 + i)
+    s = []
+    for forte, t, dura in [(1.0, 0.0, 0.16), (0.55, 0.26 + 0.05 * i, 0.24)]:
+        n = int(dura * 3 * R)
+        k = np.arange(n) / R
+        x = r.normal(size=n)
+        x = bp(x, 380, 1500) + 0.35 * bp(x, 1800, 5200)
+        frullo = 1 + 0.5 * np.sin(2 * np.pi * (27 + 3 * i) * k)
+        s.append((x * frullo * np.minimum(1, k / 0.018) * np.exp(-k / dura * 1.6), forte, t))
+    return mix(*s)
+
+
+def strizzo(i):
+    "il verso corto di chi prende una pacca: l'attacco di un belato, che sale e si strozza"
+    x = belato(i)
+    da = int(np.argmax(abs(x) > 0.25 * abs(x).max()))
+    x = x[da : da + int(0.62 * R)]
+    # sale di tono mentre si schiaccia
+    passo = np.interp(np.arange(len(x)), [0, 0.10 * R, 0.34 * R, len(x)], [1.15, 1.75, 1.35, 1.1])
+    dove = np.cumsum(passo)
+    x = dsp.warp(x, dove[dove < len(x) - 1])
+    k = np.linspace(0, 1, len(x))
+    return x * np.minimum(1, k / 0.02) * np.minimum(1, (1 - k) / 0.35)
+
+
+def pelo(i):
+    "una pacca sulla lana: un tonfo morbido"
+    r = np.random.default_rng(330 + i)
+    n = int(0.16 * R)
+    k = np.arange(n) / R
+    x = r.normal(size=n)
+    return bp(x, 90, 420) * np.exp(-k / 0.035) * 1.4 + bp(x, 700, 3200) * np.exp(-k / 0.02) * 0.5
+
+
 if __name__ == '__main__':
     tutti = {
         'Thunder': [forza(tuono(i), 0.30) for i in range(3)],
         'Flock': [forza(stormo(i), 0.24) for i in range(3)],
+        'Bleat': [forza(belato(i), 0.24) for i in range(4)],
+        'Squeak': [forza(strizzo(i), 0.26) for i in range(4)],
+        'Snort': [forza(sbuffo(i), 0.20) for i in range(3)],
+        'Fur': [forza(pelo(i), 0.16) for i in range(3)],
         'LoopRain': [pioggia(0)],
         'LoopGale': [bufera(0)],
     }

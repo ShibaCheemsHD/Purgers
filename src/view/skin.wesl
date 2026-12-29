@@ -44,7 +44,7 @@ struct Mood {
     // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
     air: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 70>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 76>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -438,9 +438,9 @@ fn coat_of(id: u32, kind: u32, k: i32) -> i32 {
     if (kind == LEAFY || (kind == 200u)) { return -1; }
     // massi e sassi sono della stessa roccia che affiora dal terreno
     if (id == 21u) { return CRAG; }
-    if (id >= 49u && id <= 51u) { return 10; }
+    if ((id >= 49u && id <= 51u) || (id >= 70u && id <= 72u)) { return 10; }
     if ((id >= 9u && id <= 11u) || id == CONCRETE || id == 69u) { return 12; }
-    if ((id >= 24u && id <= 26u) || id == 68u) { return 13; }
+    if ((id >= 24u && id <= 26u) || id == 68u || id == 73u || id == 74u) { return 13; }
     if (id == 52u) { return 14; }
     if (id == 3u || (id >= 32u && id <= 34u)) { return 16; }
     if (id == 1u || id == 4u) { return 17; }
@@ -1255,7 +1255,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
             let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
             // un intonaco vero ha macchie larghe e leggere
-            let plastered = mood.shade.w > 1.5 && ids[k] >= 49u && ids[k] <= 52u;
+            let plastered = mood.shade.w > 1.5 && ((ids[k] >= 49u && ids[k] <= 52u) || (ids[k] >= 70u && ids[k] <= 72u));
             c *= mix(1.0, select(0.62 + 0.70 * spot, 0.90 + 0.16 * noise(p.xy * 0.9 + p.z * 0.7) + 0.06 * spot, plastered), mood.dial.y);
             // osso e corazza ingialliti e bruciati a chiazze
             if (r.detail.x == 0.0) {
@@ -1568,7 +1568,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // le trame di muri, legno e tetti hanno già le tinte delle cose vere: appena un velo in più
             if (soft_light) { 
                 // intonaci e tegole restano caldi, ma nella stessa gamma di terra e legno: accesi di più sembravano incollati
-                let painted = ids.x >= 49u && ids.x <= 52u && ids.z != RUBBLE;
+                let painted = ((ids.x >= 49u && ids.x <= 52u) || (ids.x >= 70u && ids.x <= 72u)) && ids.z != RUBBLE;
                 paint = mix(rich(color, ids.x), vivid(color, select(select(0.96, 0.84, painted), 0.78, ids.z == RUBBLE)), select(0.0, 0.8, any(dressed)));
                 if (settled > 0.0) { paint = mix(paint, rich(color, GROUND), settled); }
             }
@@ -1717,7 +1717,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 // coi colori naturali la carne è scura quanto un tronco: da lontano diventa carne viva, che in un bosco, in
                 // un campo o fra le case non c'è. Un po' d'ombra resta, o sarebbe una macchia piatta
                 let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.35, 1.15);
-                c = mix(c, vec3<f32>(0.235, 0.048, 0.036) * mix(0.85, 1.0, day) * form, 0.60 * (1.0 - min(wound, 1.0)) * smoothstep(8.0, 40.0, far));
+                c = mix(c, vec3<f32>(0.235, 0.048, 0.036) * mix(0.85, 1.0, day) * form, 0.60 * (1.0 - 0.80 * dot(share, vec3<f32>(ids == vec3<u32>(1u)))) * (1.0 - min(wound, 1.0)) * smoothstep(8.0, 40.0, far));
+                // (le placche d'osso, materia 1, restano chiare: chi porta uno scudo deve dire da lontano da che parte lo tiene)
                 // e un orlo di luce bagnata, che la stacca anche da vicino
                 let rim = 1.0 - max(dot(normalize(in.world_normal), normalize(-off)), 0.0);
                 c += vec3<f32>(1.0, 0.52, 0.34) * mix(0.10, 0.34, day) * pow(rim, 3.0) * (1.0 - smoothstep(30.0, 60.0, far)) * (1.0 - min(wound, 1.0));

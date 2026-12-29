@@ -2,9 +2,10 @@
 //! rompono (`flora.rs`). Ogni triangolo ha il cubetto che lo regge: quando quello cade, cade anche lui, e nel buco si
 //! vede la superficie scavata di sempre. Dentro, dove la veste non arriva, resta quella.
 use super::mesh::{self, Buf};
-use super::real::{self, Plan};
+use super::real;
 use super::thin::{self, LESS, Less};
 use crate::sim::flora::Kind;
+use crate::sim::home::{Cover, Cut, Design};
 use crate::sim::voxel::{Form, Grid, mat};
 use bevy::mesh::{Indices, VertexAttributeValues as Values};
 use bevy::prelude::*;
@@ -217,6 +218,7 @@ pub struct Dress {
     low: Vec3,
     size: f32,
     levels: [(Raw, Vec<u32>); LESS + 1],
+    home: Option<&'static Design>,
     /// I cubetti che hanno qualcosa addosso, e quelli accanto.
     worn: Vec<bool>,
     /// I cubetti che lo stampo ha ma la struttura no: non reggevano, e sono stati tolti alla nascita (`flora.rs`).
@@ -232,7 +234,7 @@ pub fn suited(g: &Grid) -> Option<(Kind, u32)> {
     if crate::sim::model::real() == 0 {
         return None;
     }
-    Kind::of(g).filter(|(k, _)| matches!(k, Kind::House(_) | Kind::Farm) || super::trees::has(*k) || super::works::name(*k).is_some())
+    Kind::of(g).filter(|(k, _)| k.home().is_some() || super::trees::has(*k) || super::works::name(*k).is_some())
 }
 /// Una struttura vestita in cui si può guardare dentro: rotta, o nata crollata.
 pub fn open(g: &Grid) -> bool {
@@ -254,18 +256,16 @@ fn dress(g: &Grid, who: (Kind, u32)) -> Arc<Dress> {
     new
 }
 
-/// I pezzi della veste, e quanto ognuno si ferma prima della rottura con cui la casa è nata (`real::ruin`).
+/// I pezzi della veste, e quanto ognuno si ferma prima della rottura con cui la casa è nata (`house::build`).
 fn make((kind, s): (Kind, u32), less: usize) -> Vec<(Mesh, f32)> {
     match kind.home() {
-        Some((wide, deep, floors, _, seed)) => {
-            let k = seed / 3;
-            let paint = if kind == Kind::Farm { mat::PLASTER } else { [mat::PLASTER, mat::PLASTER_B, mat::PLASTER_C][(k / 7 + k) as usize % 3] };
-            let gone = |p: Vec3| kind.fallen(p).unwrap_or(-1.0);
-            let gone: Option<&dyn Fn(Vec3) -> f32> = if kind.fallen(Vec3::ZERO).is_some() { Some(&gone) } else { None };
-            real::ruin(Plan(wide, deep, floors), seed, paint, less, gone)
-        }
+        Some(d) => super::house::build(d, less),
         None => match super::works::name(kind) {
-            Some(n) => vec![(super::works::make(n, s, less), 0.0)],
+            Some(n) => {
+                // chiese e fienili portano nel nome quale sono
+                let s = if let Kind::Church(n) | Kind::Belfry(n) | Kind::Barn(n) = kind { n } else { s };
+                vec![(super::works::make(n, s, less), 0.0)]
+            }
             None => vec![(super::trees::tree(kind, s, less), 0.0)],
         },
     }
@@ -287,11 +287,14 @@ pub fn plain(g: &Grid, less: usize) -> Option<Vec<Mesh>> {
 /// Le ante di un portone stanno nel vuoto: le regge lo stipite alla loro altezza, tutte intere, non i cubetti che capita
 /// di avere vicino. `None` = `p` non sta in un portone.
 fn jamb(kind: Kind, p: Vec3) -> Option<Vec3> {
-    let (wide, deep, ..) = kind.home()?;
-    let door = if p.z > 0.0 { -wide * 0.16 } else { wide * 0.14 };
-    let (x, hz) = (p.x - door, deep * 0.5 - 0.25);
-    let hung = x.abs() < 0.84 && (-0.3..2.40).contains(&p.y) && (p.z.abs() - hz).abs() < 1.1;
-    hung.then(|| vec3(door + 1.08 * x.signum(), p.y.max(0.1), (hz - 0.2) * p.z.signum()))
+    let d = kind.home()?;
+    d.holes.iter().filter(|h| h.cut == Cut::Door).find_map(|h| {
+        let w = &d.wings[h.wing];
+        let q = w.onto(h.side, w.into(p));
+        let x = q.x - h.at.center().x;
+        let hung = x.abs() < 0.84 && (-0.3..2.40).contains(&q.y) && q.z.abs() < 1.1;
+        hung.then(|| w.from(w.off(h.side, vec3(h.at.center().x + 1.08 * x.signum(), q.y.max(0.1), -0.2))))
+    })
 }
 
 impl Dress {
@@ -371,7 +374,7 @@ impl Dress {
             })
             .map(|i| i as u32)
             .collect();
-        Dress { kind: who.0, low, size: g.size, levels, worn, never }
+        Dress { kind: who.0, home: who.0.home(), low, size: g.size, levels, worn, never }
     }
 
     /// Nella struttura intatta qui c'era un cubetto?
@@ -399,9 +402,59 @@ impl Dress {
         let crumb = (p.x * 13.1 + p.y * 7.3).sin() * (p.y * 11.7 - p.z * 9.1).sin() + 0.6 * (p.x * 29.0 - p.z * 31.0 + p.y * 23.0).sin();
         (all > 0.04).then(|| lost / all - 0.5 + crumb * 0.13)
     }
+    /// Dove sta nello stampo il cubetto numero `h`.
+    fn spot(&self, form: &Form, h: u32) -> IVec3 {
+        let (h, s) = (h as i32, form.span());
+        IVec3::new(h % s.x, h / s.x % s.y, h / (s.x * s.y))
+    }
+    /// Quanto è vicina una rottura a ogni cubetto dello stampo: 2 = lo tocca, 1 = poco più in là. Vuoto se è intatta.
+    fn hurt(&self, g: &Grid) -> Vec<u8> {
+        let (form, start) = g.form.as_ref().unwrap();
+        let span = form.span();
+        let mut hurt = vec![0u8; if g.twin().is_some() { 0 } else { (span.x * span.y * span.z) as usize }];
+        for k in 0..hurt.len() {
+            let c = self.spot(form, k as u32);
+            if !self.was(form, c) || g.get(c - *start) != 0 {
+                continue;
+            }
+            for o in 0..125 {
+                let o = IVec3::new(o % 5, o / 5 % 5, o / 25) - 2;
+                let q = c + o;
+                if q.cmpge(IVec3::ZERO).all() && q.cmplt(span).all() {
+                    let h = &mut hurt[(q.x + span.x * (q.y + span.y * q.z)) as usize];
+                    *h = (*h).max(if o.abs().max_element() < 2 { 2 } else { 1 });
+                }
+            }
+        }
+        hurt
+    }
+    /// Il cubetto `h` c'è ancora, com'era, e nessuna rottura gli è vicina.
+    fn alive(&self, g: &Grid, hurt: &[u8], h: u32) -> bool {
+        let (form, start) = g.form.as_ref().unwrap();
+        if h == NOBODY || hurt.get(h as usize).is_some_and(|x| *x != 0) {
+            return false;
+        }
+        let c = self.spot(form, h);
+        g.get(c - *start) == form.cell(c)
+    }
+    /// Il blocco di `mesh::blocks` che disegna ciò che regge il cubetto `h`. Un pezzo staccato è più piccolo dello stampo:
+    /// chi sta appena fuori appartiene al blocco accanto, chi sta lontano non è suo.
+    fn block(&self, g: &Grid, h: u32) -> Option<usize> {
+        if h == NOBODY {
+            return None;
+        }
+        let (form, start) = g.form.as_ref().unwrap();
+        let c = self.spot(form, h) - *start;
+        let near = c.clamp(IVec3::ZERO, g.dims - 1);
+        let (b, count) = (near / mesh::BLOCK, (g.dims + mesh::BLOCK - 1) / mesh::BLOCK);
+        ((near - c).abs().max_element() < 2).then(|| (b.x + count.x * (b.y + count.y * b.z)) as usize)
+    }
     /// `p` guarda una stanza? Lì la superficie di sempre è chiusa, e il tratto ci sta.
     fn inside(&self, p: Vec3) -> bool {
-        self.kind.home().is_some_and(|(w, deep, ..)| p.x.abs() < w * 0.5 - 0.35 && p.z.abs() < deep * 0.5 - 0.35)
+        self.home.is_some_and(|d| d.wings.iter().any(|w| {
+            let l = w.into(p);
+            l.x.abs() < w.half.x - 0.10 && l.z.abs() < w.half.y - 0.10
+        }))
     }
     /// Attorno a `p` non è cambiato niente da quando la forma è nata.
     fn quiet(&self, g: &Grid, p: Vec3) -> bool {
@@ -428,7 +481,7 @@ impl Dress {
     /// La superficie scavata in `p` è nascosta dalla veste?
     fn hides(&self, form: &Form, p: Vec3, n: Vec3, m: u8) -> bool {
         // la massa delle foglie non si vede mai: ci sono quelle vere
-        let built = matches!(self.kind, Kind::House(_) | Kind::Farm) || super::works::name(self.kind).is_some_and(|n| n != "cavo");
+        let built = self.home.is_some() || super::works::name(self.kind).is_some_and(|n| n != "cavo");
         if !built && (53..=55).contains(&m) {
             return true;
         }
@@ -440,15 +493,19 @@ impl Dress {
         if self.deep(form, p) {
             return false;
         }
-        let Some((wide, deep, floors, ..)) = self.kind.home() else { return true };
-        let (hx, hz) = (wide * 0.5 - 0.25, deep * 0.5 - 0.25);
-        let slope = floors as f32 * 3.0 + 0.2 + (hz - p.z.abs()) * 0.52;
-        let (x, z) = (p.x.abs() - hx, p.z.abs() - hz);
-        let run = p.y - slope;
-        let outside = z > 0.04 || x > 0.04 || run > 0.45;
-        let wall = z > -0.10 && n.z * p.z.signum() > 0.5 || x > -0.10 && n.x * p.x.signum() > 0.5;
-        let roof = run > 0.10 && n.y > 0.3;
-        if !(outside || wall || roof) {
+        let Some(d) = self.home else { return true };
+        // dentro anche uno solo dei corpi: è una stanza, e lì resta la superficie scavata
+        let room = d.wings.iter().any(|w| {
+            let l = w.into(p);
+            let m = w.into(p + n) - l;
+            let (x, z) = (l.x.abs() - w.half.x, l.z.abs() - w.half.y);
+            let run = l.y - w.roof(vec2(l.x, l.z));
+            let outside = z > 0.04 || x > 0.04 || run > 0.45;
+            let wall = z > -0.10 && m.z * l.z.signum() > 0.5 || x > -0.10 && m.x * l.x.signum() > 0.5;
+            let top = run > if w.cover == Cover::Flat { -0.12 } else { 0.10 } && m.y > 0.3;
+            !(outside || wall || top)
+        });
+        if room {
             return false;
         }
         let c = (q - n * 0.4).floor().as_ivec3();
@@ -471,7 +528,6 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
     let (form, start) = g.form.as_ref().unwrap();
     let span = form.span();
     let list = if apart.is_some() { mesh::blocks(g) } else { vec![(IVec3::ZERO, g.dims)] };
-    let count = (g.dims + mesh::BLOCK - 1) / mesh::BLOCK;
     let ask = |k: usize| apart.is_none_or(|a| a[k]);
     let fresh = g.twin().is_some();
     let home = who.0.home().is_some();
@@ -498,7 +554,7 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
                     continue;
                 }
                 if !d.hides(form, p, n, m) || !fresh && !(53..=55).contains(&m) && d.gone(g, p - n * g.size * 0.3).is_some_and(|x| x > -0.3) {
-                    let core = matches!(m, mat::PLASTER | mat::PLASTER_B | mat::PLASTER_C) && broken;
+                    let core = crate::sim::voxel::is_plaster(m) && broken;
                     pick.add(&mut b, t, if core { CORE } else if who.0 == Kind::Elder && m == mat::WOOD { RIND } else { 0 }, broken || !fresh && !d.inside(p));
                 }
             }
@@ -527,35 +583,19 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
         let mut n = 0;
         (0..list.len()).map(|k| ask(k).then(|| (n, n += 1).0)).collect()
     };
-    // quanto è vicina una rottura a ogni cubetto dello stampo: 2 = lo tocca, 1 = poco più in là
-    let mut hurt = vec![0u8; if fresh { 0 } else { (span.x * span.y * span.z) as usize }];
-    for k in 0..hurt.len() as i32 {
-        let c = IVec3::new(k % span.x, k / span.x % span.y, k / (span.x * span.y));
-        if !d.was(form, c) || g.get(c - *start) != 0 {
-            continue;
-        }
-        for o in 0..125 {
-            let o = IVec3::new(o % 5, o / 5 % 5, o / 25) - 2;
-            let q = c + o;
-            if q.cmpge(IVec3::ZERO).all() && q.cmplt(span).all() {
-                let h = &mut hurt[(q.x + span.x * (q.y + span.y * q.z)) as usize];
-                *h = (*h).max(if o.abs().max_element() < 2 { 2 } else { 1 });
-            }
-        }
-    }
+    let hurt = d.hurt(g);
     for level in 0..=LESS {
         let (r, hold) = &d.levels[level];
         let mut bufs: Vec<(Buf, Pick)> = out.iter().map(|_| (Buf::default(), Pick::new(r))).collect();
-        let alive = |h: u32| {
-            let h = h as i32;
-            let c = IVec3::new(h % span.x, h / span.x % span.y, h / (span.x * span.y));
-            h as u32 != NOBODY && (fresh || hurt[h as usize] == 0) && g.get(c - *start) == form.cell(c)
-        };
         let one = [([0; 3], 0, r.idx.len())];
         let groups = if r.whole.is_empty() { &one[..] } else { &r.whole[..] };
         let mut todo: Vec<(&[u32; 3], u32)> = Vec::with_capacity(r.idx.len());
         for (t, from, to) in groups {
-            if !r.whole.is_empty() && to - from > 1 && hold[*from..*to].iter().all(|h| alive(*h)) {
+            let all = &hold[*from..*to];
+            // un triangolo grande si disegna intero finché ci sono tutti i suoi pezzi, ma mai a cavallo di due blocchi: il
+            // vicino può essere rimasto quello di prima, e si aprirebbe un buco a denti
+            let one = || apart.is_none() || all.iter().all(|h| d.block(g, *h) == d.block(g, all[0]));
+            if !r.whole.is_empty() && all.len() > 1 && all.iter().all(|h| d.alive(g, &hurt, *h)) && one() {
                 todo.push((t, hold[*from]));
             } else {
                 todo.extend(r.idx[*from..*to].iter().zip(hold[*from..*to].iter().copied()));
@@ -570,17 +610,7 @@ fn sewn(g: &Grid, who: (Kind, u32), apart: Option<&[bool]>) -> Vec<(usize, Optio
             let whole = IVec3::new(h3 % span.x, h3 / span.x % span.y, h3 / (span.x * span.y));
             let c = whole - *start;
             let now = g.get(c);
-            let k = if apart.is_some() {
-                // un pezzo staccato è più piccolo dello stampo: chi sta appena fuori appartiene al blocco accanto
-                let near = c.clamp(IVec3::ZERO, g.dims - 1);
-                if (near - c).abs().max_element() > 1 {
-                    continue;
-                }
-                let b = near / mesh::BLOCK;
-                (b.x + count.x * (b.y + count.y * b.z)) as usize
-            } else {
-                0
-            };
+            let Some(k) = (if apart.is_some() { d.block(g, *h) } else { Some(0) }) else { continue };
             let Some(s) = slot[k] else { continue };
             let (b, pick) = &mut bufs[s];
             // le foglie cadono intere, il resto si spezza dove passa la rottura
@@ -629,7 +659,7 @@ mod tests {
     /// Intatta la veste c'è tutta; dove si spara un buco si apre anche lei, e altrove non si muove niente.
     #[test]
     fn la_veste_si_rompe_coi_cubetti() {
-        for kind in [Kind::House(1), Kind::Oak, Kind::Fir, Kind::Cypress] {
+        for kind in [Kind::House(1), Kind::House(4), Kind::Oak, Kind::Fir, Kind::Cypress] {
             let mut g = kind.grid(0);
             let who = suited(&g).expect("senza veste");
             let (form, start) = g.form.clone().unwrap();
@@ -676,17 +706,87 @@ mod tests {
         }
     }
 
+    /// Quanto costa una casa nuova, passo per passo, su un processore solo.
+    #[test]
+    #[ignore = "solo misura"]
+    fn costo_di_una_casa() {
+        use crate::sim::home;
+        let mut sum = [0.0f32; 4];
+        let n = 8;
+        for k in 0..n {
+            let kind = if k < 7 { home::house(991, k) } else { home::farm(991, k) };
+            let mut t = std::time::Instant::now();
+            let mut lap = |i: usize| {
+                sum[i] += t.elapsed().as_secs_f32();
+                t = std::time::Instant::now();
+            };
+            let raw = kind.home().unwrap().grid();
+            lap(0);
+            let g = kind.grid(0);
+            lap(1);
+            let d = dress(&g, suited(&g).unwrap());
+            lap(2);
+            let v = wear(&g, suited(&g).unwrap(), None);
+            lap(3);
+            let bytes = |m: &Mesh| m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, |b| b.len());
+            let mb: Vec<f32> = v.iter().flat_map(|x| x.1.iter().chain(x.2.iter().flatten())).map(|m| bytes(m) as f32 / 1e6).collect();
+            println!("CASA {kind:?}: {} cubetti, {} caselle, {}k triangoli, MB {mb:.1?}", raw.count, raw.cells.len(), d.levels[0].0.idx.len() / 1000);
+        }
+        println!("COSTO medio: forma {:.2} s, forma e tenuta {:.2} s, veste {:.2} s, maglie {:.2} s", sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32, sum[3] / n as f32);
+    }
+    /// Colpo dopo colpo si rifanno solo i blocchi toccati: quello che si vede deve restare come a rifarli tutti.
+    #[test]
+    fn a_blocchi_non_restano_buchi() {
+        let house = [vec3(0.5, 4.0, 0.0), vec3(1.5, 6.5, 0.0), vec3(-1.5, 2.0, 0.0)];
+        let beech = [vec3(0.2, 1.0, 0.0), vec3(0.0, 2.6, 0.0), vec3(0.0, 3.5, 0.0)];
+        for (kind, hits) in [(Kind::House(2), house), (Kind::Beech, beech)] {
+            let mut g = kind.grid(1);
+            let who = suited(&g).unwrap();
+            let all = vec![true; mesh::blocks(&g).len()];
+            let area = |m: &Option<Mesh>| -> f32 {
+                let Some(m) = m else { return 0.0 };
+                let r = Raw::of(m);
+                let tri = |t: &[u32; 3]| {
+                    let p = t.map(|i| r.pos[i as usize]);
+                    (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5
+                };
+                r.idx.iter().map(tri).sum()
+            };
+            // sulla faccia davanti, dovunque sia
+            let hits = hits.map(|p| {
+                let near = g.solid().map(|i| g.center(g.cell_of(i))).filter(|c| (c.x - p.x).abs() < 0.2 && (c.y - p.y).abs() < 0.2);
+                near.max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(p)
+            });
+            g.carve(hits[0], 0.3, 30.0);
+            let mut shown: Vec<f32> = vec![0.0; all.len()];
+            sewn(&g, who, Some(&all)).iter().for_each(|x| shown[x.0] = area(&x.1));
+            for p in &hits[1..] {
+                let old = g.clone();
+                (0..12).for_each(|_| _ = g.carve(*p, 0.8, 30.0));
+                let ask = mesh::stale(&g, &old);
+                sewn(&g, who, Some(&ask)).iter().for_each(|x| shown[x.0] = area(&x.1));
+                let whole: f32 = sewn(&g, who, Some(&all)).iter().map(|x| area(&x.1)).sum();
+                let seen: f32 = shown.iter().sum();
+                println!("BLOCCHI {kind:?}: rifatti {} su {}, superficie {seen:.1} contro {whole:.1}", ask.iter().filter(|a| **a).count(), all.len());
+                assert!((seen - whole).abs() < whole * 0.002, "{kind:?}: {seen} contro {whole}");
+            }
+        }
+    }
+
     /// Il rovescio di una superficie si vede nero: fuori da una casa, a nessuna distanza deve capitare spesso.
     #[test]
     fn nessun_muro_nero() {
         let mut worst = 0.0f32;
         for (seed, hole) in [(0, false), (1, false), (2, false), (3, false), (4, false), (5, false), (0, true), (1, true)] {
             let kind = Kind::House(seed);
-            let Some((wide, deep, floors, ..)) = kind.home() else { continue };
+            let Some(d) = kind.home() else { continue };
+            let deep = d.plot.y;
+            // la faccia davanti del corpo principale
+            let front = (0..4).map(|s| d.wings[0].from(d.wings[0].off(s, Vec3::ZERO))).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
             let mut g = kind.grid(0);
             if hole {
                 for k in 0..8 {
-                    (0..12).for_each(|_| _ = g.carve(vec3(k as f32 * 0.6 - 2.0, 4.2, deep * 0.5 - 0.25), 0.9, 30.0));
+                    (0..12).for_each(|_| _ = g.carve(front + vec3(k as f32 * 0.6 - 2.0, 4.2, -0.25), 0.9, 30.0));
                 }
             }
             let fell = kind.fallen(Vec3::ZERO).is_some();
@@ -695,12 +795,13 @@ mod tests {
             let mut show = vec![];
             for level in 0..=LESS {
                 let m = v.2[..level].iter().rev().flatten().next().unwrap_or(all[0]);
-                show.push(black(&Raw::of(m), vec3(wide * 0.5, floors as f32 * 3.0, deep * 0.5)));
+                show.push(black(&Raw::of(m), vec3(d.plot.x * 0.5, d.wings[0].eaves(), deep * 0.5)));
             }
             println!("NERO casa {seed} crollata {fell} bucata {hole}: {}", show.iter().map(|x| format!("{:.1}% di {}k", x.0 * 100.0, x.1 / 1000)).collect::<Vec<_>>().join(", "));
             worst = show.iter().fold(worst, |a, x| a.max(x.0));
         }
-        assert!(worst < 0.02, "{worst}");
+        // da lontano l'interno non si disegna: negli archi aperti si vede il buio, ed è giusto
+        assert!(worst < 0.035, "{worst}");
     }
 
     /// Quanti sguardi da fuori, fra quelli che toccano la casa, finiscono sul rovescio di qualcosa. E quanti triangoli ha.
