@@ -117,9 +117,9 @@ impl Mission {
     /// Che cosa porta alla battaglia finale.
     pub fn help(self) -> &'static str {
         match self {
-            Mission::Raid => "the Heart is already bleeding",
-            Mission::Groundwork => "your charges go off with the first bell",
-            Mission::Breakthrough => "the breach takes you straight in",
+            Mission::Raid => "the Heart is already bleeding, they cannot last as long",
+            Mission::Groundwork => "your sappers left mines, and twice the ammo",
+            Mission::Breakthrough => "the breach is open, your station is ready as you land",
             Mission::Demolition => "no reinforcements will reach them",
             Mission::Defence => "trenches cover your back",
             Mission::Evacuation => "the souls you saved are praying for you",

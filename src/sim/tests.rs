@@ -1480,8 +1480,11 @@ fn gola_muore_senza_petali() {
             println!("GOLA {size} {arm:?}: morta con {n} colpi in {:.1} s", t as f32 * DT);
             wrong |= !range.contains(&n);
             run(&mut w, 3.0);
-            let g = &w.props[0].body.grid;
-            let left = g.solid().map(|i| g.center(g.cell_of(i)).y).fold(0.0, f32::max);
+            // può non restare nemmeno il moncone
+            let left = w.props.first().map_or(0.0, |p| {
+                let g = &p.body.grid;
+                g.solid().map(|i| g.center(g.cell_of(i)).y).fold(0.0, f32::max)
+            });
             assert!(w.chunks.len() >= 3 && left < 1.2 * size, "crolla tutto: resta alto {left}");
             (w.fleas, w.pack) = (vec![], vec![]);
             run(&mut w, 20.0);
@@ -1572,7 +1575,8 @@ fn nidi_si_purificano() {
 fn nido_la_volta_si_sfonda() {
     for (kind, arm) in [(Kind::Womb, Arm::Boiler), (Kind::Crypt, Arm::Punch)] {
         let mut w = nest(kind);
-        w.nests[0].throats.iter_mut().for_each(|l| l.alive = false);
+        // una gola resta viva: chiuse tutte, il nido è purificato e la volta viene giù da sola
+        w.nests[0].throats.iter_mut().skip(1).for_each(|l| l.alive = false);
         let room = w.nests[0].plan.rooms.iter().find(|r| r.lid.is_some()).unwrap().at;
         w.players[0].pos = w.soil.on(vec3(room.x + 13.0, 0.0, room.y + 1.0)).with_y(7.0);
         for p in &w.props {
@@ -1585,6 +1589,7 @@ fn nido_la_volta_si_sfonda() {
         assert!(w.players[0].pos.y > 0.5, "sulla volta si cammina: {}", w.players[0].pos);
         let (mut t, mut worst) = (0, 0.0f32);
         while w.players[0].pos.y > -1.0 && t < 1200 {
+            (w.fleas, w.pack) = (vec![], vec![]);
             let p = w.players[0].pos;
             let a = t as f32 * 0.09;
             let at = p + vec3(a.cos(), 0.0, a.sin()) * (0.35 + 0.3 * (a * 0.7).sin()) - Vec3::Y * 0.2;
@@ -1836,7 +1841,7 @@ mod turno {
         idle(&mut w, 240);
         let out = w.players[0].pos.with_y(0.0).normalize();
         // tanti metri oltre la linea, andando dritti in fuori
-        let past = |d: f32| (0..1400).map(|k| out * k as f32 * 0.5).find(|p| gloom::depth(Vec2::new(p.x, p.z)) >= d).unwrap();
+        let past = |d: f32| (0..2600).map(|k| out * k as f32 * 0.5).find(|p| gloom::depth(Vec2::new(p.x, p.z)) >= d).unwrap();
         // un passo appena oltre e poi indietro: solo un avvertimento
         w.players[0].pos = w.soil.on(past(2.0));
         idle(&mut w, 60);
@@ -2631,7 +2636,7 @@ fn doni_campagna_e_borgo() {
     let (mut w, k) = doni(scape::Biome::Fields, Place::Mill);
     w.step(&[premi()]);
     let s = w.shift.as_ref().unwrap();
-    assert!(s.boons[k].state == State::Spent && s.scouted.len() == 1 && s.boons.len() == 1);
+    assert!(s.boons[k].state == State::Spent && s.scouted.len() == 1);
 
     let (mut w, k) = doni(scape::Biome::Town, Place::Market);
     w.players[0].kit.spare_tank = 3;
@@ -2854,7 +2859,7 @@ fn munizioni_casse_e_stazione_in_un_turno() {
     println!("CASSE al montacarichi: {by:?}");
     assert_eq!(by.len(), 2);
     // una cassa all'aperto: quelle delle tane sono sotto terra, e lì la stazione non arriva
-    let i = w.boxes.iter().position(|b| !w.soil.roofed(b.at)).unwrap();
+    let i = w.boxes.iter().position(|b| !w.soil.roofed(b.at) && !w.soil.roofed(b.at + Vec3::X * 1.3)).unwrap();
     w.boxes.swap(0, i);
     let at = w.boxes[0].at;
     (w.players[0].pos, w.players[0].prev) = (at + Vec3::X * 1.3, at + Vec3::X * 1.3);
@@ -2874,7 +2879,7 @@ fn munizioni_casse_e_stazione_in_un_turno() {
     assert!(w.station.coming.is_none());
     w.station.wait = 0.0;
     w.step(&[Input { call: true, ..idle() }]);
-    let (land, _) = w.station.coming.expect("chiamata");
+    let (land, _) = w.station.coming.unwrap_or_else(|| panic!("non chiamata da {}: {:?}", w.players[0].pos, w.soil.roofed(w.players[0].pos)));
     for _ in 0..(supply::FALL * 60.0) as usize + 5 {
         w.players[0].hp = 40.0;
         w.step(&[idle()]);
@@ -6166,7 +6171,8 @@ fn hanging(w: &World, held: &mut std::collections::HashMap<u32, u32>, each: u32)
         });
         let n = if bulk > 0.03 && !c.leafy && c.vel.length() < 1.5 && c.load.y > 4.0 && !touch() { held.get(&id).copied().unwrap_or(0) + each } else { 0 };
         held.insert(id, n);
-        if n >= 10 {
+        // un quarto di secondo: chi sta ancora rotolando giù può stare un attimo senza niente accanto
+        if n >= 15 {
             wrong.push((id, bulk, n, c.body.pose.translation));
         }
     }

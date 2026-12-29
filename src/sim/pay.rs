@@ -250,7 +250,7 @@ fn la_paga_si_salva_e_si_spende() {
     assert!(d.0.iter().all(|w| l.owns(*w)) && Deck::load(&d.save()) == Some(d) && d.0[2] == big);
     println!("MEDAGLIE: {:?}", CARDS.iter().filter(|c| medals(c.wonder) > 0).map(|c| (c.name, medals(c.wonder))).collect::<Vec<_>>());
     // un file rotto non fa danni, e uno di prima della guerra si legge ancora
-    assert_eq!(Ledger::load("bank = tanti\nlevel = 99\nfitted = teeth\nwar = 1 2 boh\ndoves = 90\n"), Ledger { eyes: EYES.0, ..Default::default() });
+    assert_eq!(Ledger::load("bank = tanti\nlevel = 99\nfitted = teeth\nwar = 1 2 boh\neyes = 90\n"), Ledger { eyes: EYES.0, ..Default::default() });
 }
 #[test]
 fn si_paga_di_piu_dove_e_piu_dura() {

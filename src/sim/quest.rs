@@ -287,7 +287,10 @@ pub fn rank_name(rank: u32) -> String {
 impl Shift {
     /// Un gruppo ingrossato o assottigliato: grossi e piccoli. Mai più di quanti ne stanno in campo.
     pub fn swell(&self, (big, small): (usize, usize)) -> (usize, usize) {
-        let less = if self.zone.brief.helped(Mission::Demolition) { 0.8 } else { 1.0 };
+        let b = &self.zone.brief;
+        let less = if b.helped(Mission::Demolition) { 0.8 } else { 1.0 };
+        // la campana la accorcia già l'incursione: altrove chi sanguina manda meno gente
+        let less = if b.helped(Mission::Raid) && b.goal != Goal::Belfry { less * 0.88 } else { less };
         let k = less * self.zone.brief.crowd * heat(self.zone.rank) * (1.0 + LATE.1 * (self.time / LATE.0).min(1.0));
         let more = |n: usize| if n == 0 { 0 } else { ((n as f32 * k).round() as usize).max(1) };
         let (a, b) = (more(big).min(24.max(big)), more(small));
@@ -473,14 +476,16 @@ fn cote(open: bool) -> &'static Grid {
                 let k = (a / step).round();
                 let b = a - k * step;
                 let q = vec3(far * b.cos(), p.y, far * b.sin());
-                let mut o = (mat::WOOD, cap(p, Vec3::ZERO, vec3(0.0, 1.25, 0.0), 0.07, 0.06));
+                let mut o = (mat::WOOD, cap(p, Vec3::ZERO, vec3(0.0, 1.25, 0.0), 0.10, 0.09));
                 o = add(o, mat::BRASS, disc(p, vec3(0.0, 1.28, 0.0), Vec3::Y, 0.46, 0.035, 0.01));
                 if !(open && k.abs() < 2.0) {
-                    o = add(o, mat::BRASS, cap(q, vec3(0.42, 1.28, 0.0), vec3(0.42, 1.80, 0.0), 0.022, 0.022).min(cap(q, vec3(0.42, 1.80, 0.0), vec3(0.03, 2.22, 0.0), 0.022, 0.022)));
+                    o = add(o, mat::BRASS, cap(q, vec3(0.42, 1.28, 0.0), vec3(0.42, 1.80, 0.0), 0.036, 0.036).min(cap(q, vec3(0.42, 1.80, 0.0), vec3(0.03, 2.22, 0.0), 0.036, 0.036)));
                 }
                 o = add(o, mat::BRASS, p.distance(vec3(0.0, 2.27, 0.0)) - 0.07);
                 if !open {
                     let c = p - vec3(0.0, 1.62, 0.0);
+                    // un gambo lo regge
+                    o = add(o, mat::BRASS, cap(p, vec3(0.0, 1.28, 0.0), vec3(0.0, 1.46, 0.0), 0.06, 0.05));
                     o = add(o, mat::SALT, c.length() - 0.21);
                     let off = c.y.hypot(c.z);
                     o = add(o, mat::HALO, (c.length() - 0.225).max(off - 0.12).max(-c.x));
@@ -908,5 +913,15 @@ impl Shift {
     /// Quanto ci mette il montacarichi: chi scappa da un'incursione non può aspettare un minuto.
     pub fn wait(&self) -> f32 {
         if self.quest.goal == Goal::Raid { 25.0 } else { super::shift::WAIT }
+    }
+}
+
+#[test]
+fn le_gabbie_degli_occhi_stanno_in_piedi() {
+    for open in [false, true] {
+        let p = super::prop::Prop::new(1, Vec3::ZERO, 0.0, cote(open).clone());
+        let c = p.check();
+        let at: Vec<_> = c.crushed.iter().map(|i| p.body.grid.cell_of(*i)).collect();
+        assert!(at.is_empty() && c.loose.is_empty(), "aperta {open}: cedono {at:?}, sciolti {}, carico {}", c.loose.len(), c.load);
     }
 }

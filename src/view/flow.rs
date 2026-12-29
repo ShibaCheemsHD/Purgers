@@ -644,6 +644,10 @@ pub fn run(
             let endless = p.kit.endless;
             p.kit = Kit::with(flow.ledger.mods);
             p.kit.endless = endless;
+            if !flow.range && flow.zone.brief.helped(crate::sim::war::Mission::Groundwork) {
+                // i genieri hanno lasciato il doppio dei colpi
+                (p.kit.spare_tank, p.kit.spare_drum) = (p.kit.spare_tank * 2, p.kit.spare_drum * 2);
+            }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;
             (look.pitch, look.aim_t) = (if flow.range { 0.0 } else { -0.75 }, 0.0);
