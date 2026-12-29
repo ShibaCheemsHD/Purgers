@@ -412,6 +412,27 @@ fn hand(p: Vec3, s: f32) -> Shape {
     o = lames(o, mat::STEEL, thumb, q.x, 0.018, 0.0025, cut(q.z + 0.046, -0.030 - q.x));
     (o.0, o.1 * BIG)
 }
+/// Il pugno con l'indice teso e il pollice alzato: chi indica un nemico.
+fn point(p: Vec3, s: f32) -> Shape {
+    let q = vec3(p.x * s, p.y, p.z) / BIG;
+    let palm = blend(
+        cap(q, vec3(0.0, 0.010, 0.0), vec3(0.014, -0.030, 0.0), 0.046, 0.042),
+        bx(q, vec3(0.036, -0.062, 0.004), vec3(0.021, 0.042, 0.050), 0.018),
+        0.02,
+    );
+    let mut o = add(NONE, mat::LEATHER, palm);
+    o = lames(o, mat::STEEL, palm, q.y, 0.021, 0.0040, cut(cut(q.y - 0.012, -0.090 - q.y), 0.020 - q.x + 0.25 * (q.z - 0.004).abs()));
+    let z = |k: usize| -0.039 + 0.028 * k as f32;
+    let shut = |k: usize| if k == 0 { [vec3(0.038, -0.088, z(0)), vec3(0.036, -0.150, z(0) - 0.002), vec3(0.028, -0.205, z(0) - 0.003)] } else { [vec3(0.038, -0.088, z(k)), vec3(0.030, -0.140, z(k)), vec3(-0.012, -0.126, z(k))] };
+    o = digits(o, q, shut, |e| 0.001 - e.x.max(-e.y));
+    for k in 1..4 {
+        o = add(o, mat::LEATHER, cap(q, vec3(-0.012, -0.122, z(k)), vec3(-0.038, -0.082, z(k)), 0.0150, 0.0135));
+    }
+    let joint = vec3(-0.020, -0.062, -0.066);
+    let thumb = cap(q, vec3(0.010, -0.030, -0.040), joint, 0.019, 0.0165);
+    o = add(o, mat::LEATHER, thumb.min(cap(q, joint, vec3(-0.034, -0.104, -0.060), 0.0165, 0.0145)));
+    (o.0, o.1 * BIG)
+}
 fn palm(p: Vec3, s: f32) -> Shape {
     let q = vec3(p.x * s, p.y, p.z) / BIG;
     let flat = blend(
@@ -613,6 +634,8 @@ pub fn slim(l: Limb, p: Vec3) -> Option<Shape> {
         HandL => hand(p, -1.0),
         HandR => hand(p, 1.0),
         PalmL => palm(p, -1.0),
+        PalmR => palm(p, 1.0),
+        PointL => point(p, -1.0),
         LegL => thigh(p, -1.0),
         LegR => thigh(p, 1.0),
         ShinL | ShinR => shin(p),
@@ -643,7 +666,7 @@ fn land(f: &dyn Fn(Vec3) -> f32, from: Vec3, way: Vec3) -> Option<(Vec3, Vec3)> 
 /// Ribattini, fibbie e cerniere: troppo piccoli per i cubetti, quindi fatti uno a uno e posati sulla superficie.
 pub fn fittings(l: Limb, f: &dyn Fn(Vec3) -> f32) -> Option<Mesh> {
     let mut s = Smith::default();
-    let side = if matches!(l, PadL | ElbowL | KneeL | ArmL | ForeL | HandL | PalmL | LegL | ShinL | TassetL) { -1.0 } else { 1.0 };
+    let side = if matches!(l, PadL | ElbowL | KneeL | ArmL | ForeL | HandL | PalmL | PointL | LegL | ShinL | TassetL) { -1.0 } else { 1.0 };
     let at = |x: f32, y: f32, z: f32| vec3(x * side, y, z);
     let stud = |s: &mut Smith, from: Vec3, way: Vec3, r: f32, m: u8| {
         let Some((p, n)) = land(f, from, way) else { return };
@@ -860,7 +883,7 @@ pub fn rings(l: Limb) -> Option<Mesh> {
 pub fn finer(l: Limb) -> f32 {
     match l {
         Body | PadL | PadR | Hips | Waist => 0.98,
-        HandL | HandR | PalmL => 0.90,
+        HandL | HandR | PalmL | PalmR | PointL => 0.90,
         Tail | Train | ApronL | ApronR | FlapL | FlapR => 0.80,
         LegL | LegR | ShinL | ShinR | ArmL | ArmR | ForeL | ForeR => 0.90,
         Head => 0.80,

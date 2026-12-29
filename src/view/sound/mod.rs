@@ -477,6 +477,10 @@ pub fn play(
             }
         }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
+        // chi sta dietro non si vede: la sua voce arriva più forte, così ci si gira
+        let rear = s.at.map_or(0.0, |p| (p - ear.translation).normalize_or_zero().dot(*ear.back()).max(0.0));
+        let voice = matches!(s.cue, Cue::Grunt | Cue::Groan | Cue::Trill | Cue::Roar) && d < 16.0;
+        let far = if voice && look.first { far * (1.0 + 0.9 * rear) } else { far };
         let gain = cue::gain(s.cue) * s.vol * far * roll;
         if gain < 0.004 {
             continue;

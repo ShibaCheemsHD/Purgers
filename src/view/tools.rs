@@ -693,6 +693,12 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
         * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
         * Quat::from_rotation_z(0.17)
         * Quat::from_rotation_y(-s.side * ARC * (1.0 - 2.0 * u));
+    // in prima persona segue la lama che si vede: parte dalle mani e resta dentro il quadro
+    let mine = look.edge.is_some();
+    if mine {
+        t.translation = look.cam.transform_point(vec3(0.0, -0.36, 0.0));
+        t.rotation = look.cam.rotation * Quat::from_rotation_z(0.10 * s.side) * Quat::from_rotation_y(-s.side * 0.86 * (1.0 - 2.0 * u));
+    }
     t.scale.x = s.side;
     const N: usize = 16;
     // quanto è lunga la coda, e un punto lungo il giro
@@ -701,7 +707,7 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
     let color = vec4(2.6, 2.2, 1.6, left);
     for k in 0..N {
         let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
-        let (inner, outer) = (1.35, 2.58);
+        let (inner, outer) = if mine { (0.95, 1.95) } else { (1.35, 2.58) };
         let (p, q) = ((on(a, outer) + on(b, outer)) * 0.5, (on(a, inner) + on(b, inner)) * 0.5);
         cloud.cards.push(Card {
             kind: Kind::Slash,
@@ -724,6 +730,16 @@ pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMu
     let turn = Quat::from_rotation_y(look.yaw);
     let me = p.prev.lerp(p.pos, view.alpha);
     let life = time.delta_secs().clamp(0.008, 0.05) * 1.3;
+    // le mani accese di chi chiama un miracolo: un alone dietro le dita, e qualche brace che se ne va
+    for (at, k) in look.palms {
+        if k > 0.04 {
+            let gold = vec4(3.2, 2.0, 0.7, 1.0) * k;
+            cloud.glow(at, 0.20 + 0.12 * k, life, gold);
+            if cloud.r() < k * 0.55 {
+                cloud.motes(at, gold * 1.6);
+            }
+        }
+    }
     if let Some(k) = &p.kit.push {
         let g = k.grown();
         let fade = 1.0 - span(k.t, plow::LONG - 0.10, plow::LONG);
@@ -755,6 +771,12 @@ pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMu
         let at = |a: f32| me + Vec3::Y * 1.25 + turn * vec3(0.0, a.sin(), -a.cos()) * 2.35;
         let (from, to) = (1.75, 1.75 - 2.25 * u);
         const N: usize = 12;
+        if let Some([a, b]) = look.edge {
+            // da questi occhi l'arco si vedrebbe di taglio: brilla il filo
+            let hot = span(s.t, 0.12, 0.30) * left;
+            cloud.trace(Kind::Beam, a, b, 0.10 + 0.14 * u, life, vec4(3.0, 2.2, 0.9, 1.0) * hot);
+            return;
+        }
         for k in 0..N {
             let (a, b) = (from + (to - from) * k as f32 / N as f32, from + (to - from) * (k + 1) as f32 / N as f32);
             let much = (k + 1) as f32 / N as f32;

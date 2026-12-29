@@ -626,6 +626,8 @@ pub const REACH_FOE: f32 = 130.0;
 
 /// Il `MeshTag` dell'angelo e delle sue armi: con i nemici (1) è l'unico a tenere il tratto pieno nella resa naturale.
 pub const ANGEL: u32 = 3;
+/// Le braccia e l'arma viste dai propri occhi: come `ANGEL`, ma stanno sempre davanti a tutto, o entrerebbero nei muri.
+pub const OWN: u32 = ANGEL + 32;
 /// In più per Macina e Aquilone: nemici come gli altri, ma con l'osso e la carne loro (`beast` in skin.wesl non li prende).
 pub const TITAN: u32 = 16;
 

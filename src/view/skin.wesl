@@ -346,6 +346,11 @@ fn brick(p: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(smoothstep(0.006, 0.040, e), col, row);
 }
 
+// Le proprie braccia (`OWN` in style.rs) stanno davanti a tutto: la loro profondità si schiaccia nel poco spazio accanto agli occhi.
+fn before(clip: vec4<f32>, tag: u32) -> vec4<f32> {
+    return select(clip, vec4<f32>(clip.xy, mix(clip.z, clip.w, 0.35), clip.w), (tag & 32u) != 0u && clip.w > 0.0);
+}
+
 @vertex
 fn vertex(packed: Vertex) -> VertexOutput {
     let v = decompress_vertex(packed, packed.instance_index);
@@ -405,7 +410,7 @@ fn vertex(packed: Vertex) -> VertexOutput {
     }
     out.world_position = world;
     out.world_normal = n;
-    out.position = position_world_to_clip(world.xyz);
+    out.position = before(position_world_to_clip(world.xyz), mesh_functions::get_tag(packed.instance_index));
     out.uv = v.uv;
     out.uv_b = v.uv_b;
     out.color = vec4<f32>(v.color.rgb, mix(v.color.a, 0.84, fold));

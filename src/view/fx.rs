@@ -356,11 +356,7 @@ fn n_off(n: Vec3) -> Vec3 {
 
 /// Punto della bocca dell'arma disegnata, che può differire di poco da quella simulata.
 fn muzzle(look: &Look, sim: &Sim, player: usize) -> Vec3 {
-    if look.aim_t > 0.72 {
-        look.cam.translation + look.cam.rotation * vec3(0.19, -0.19, -1.1)
-    } else {
-        look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
-    }
+    look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
 }
 
 pub fn spawn(
@@ -431,14 +427,16 @@ pub fn spawn(
                 // la Caldaia cresce con la pressione, il Punzone è una botta sola
                 let p = &view.sim.players[*player];
                 let q = if p.arm == Arm::Boiler { p.kit.press } else { 0.0 };
+                // a mezzo metro dagli occhi la vampa coprirebbe tutto
+                let near = if *player == 0 && look.first { 0.45 } else { 1.0 };
                 if *heavy {
                     let half = from + d * (len * 0.5).min(5.0);
                     spray.c.trace(Kind::Beam, from, *to, 0.17, 0.13, vec4(4.6, 2.2, 0.7, 1.0));
-                    spray.c.star(from + d * 0.12, 0.62, 0.075, muzzle_hue());
+                    spray.c.star(from + d * 0.12, 0.62 * near, 0.075, muzzle_hue());
                     // gli anelli d'aria che il colpo lascia dietro di sé
                     for k in 0..3 {
                         let at = from + d * (0.35 + 0.75 * k as f32).min(len);
-                        spray.c.ring(at, d, 0.46 - 0.10 * k as f32, 0.17 + 0.04 * k as f32, vec4(1.3, 1.1, 0.85, 0.9));
+                        spray.c.ring(at, d, (0.46 - 0.10 * k as f32) * near.sqrt(), 0.17 + 0.04 * k as f32, vec4(1.3, 1.1, 0.85, 0.9));
                     }
                     for k in 0..10 {
                         let v = d * (1.0 + 5.0 * spray.r()) + spray.s() * 1.3;
