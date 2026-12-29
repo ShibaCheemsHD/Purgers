@@ -286,98 +286,108 @@ pub fn ooze(p: Vec3, c: Vec3, r: f32) -> f32 {
 
 // ---------------------------------------------------------------------- otre
 
-/// Vertebre dell'otre: la prima dietro in basso, poi su per la schiena fino a scavalcare la cima.
-const CHINE: (f32, f32, i32) = (-0.80, 0.235, 14);
 /// Cinghie dal collo in su: verso dove guardano, quanto salgono, quanto sono larghe.
-const BANDS: [(f32, f32, f32); 8] = [
-    (-1.50, 0.45, 0.082),
-    (-0.78, 0.05, 0.110),
-    (-0.10, 0.72, 0.078),
-    (0.52, 0.22, 0.118),
-    (1.18, 0.80, 0.070),
-    (1.85, 0.15, 0.092),
-    (2.75, -0.40, 0.080),
-    (-2.45, -0.35, 0.086),
+const BANDS: [(f32, f32, f32); 6] = [
+    (-1.50, -0.05, 0.066),
+    (-0.55, -0.62, 0.080),
+    (0.48, -0.50, 0.090),
+    (1.35, 0.12, 0.056),
+    (2.30, -0.66, 0.076),
+    (-2.60, -0.40, 0.070),
 ];
-/// Una vescica cresciuta dentro una cassa toracica: spina dorsale dietro e sopra, coste che la stringono di lato, il
-/// davanti aperto da cui preme fuori. Gonfiandosi la membrana si strappa e fra una costa e l'altra si vede la brace.
+/// Pustole minori, a grappoli storti attorno alla grande: verso dove guardano, quanto in alto, quanto sono grosse.
+const SPOTS: [(f32, f32, f32); 19] = [
+    (0.30, -0.20, 0.120),
+    (0.62, -0.05, 0.082),
+    (0.05, -0.02, 0.064),
+    (0.66, -0.36, 0.060),
+    (0.36, 0.10, 0.052),
+    (0.02, -0.40, 0.046),
+    (2.95, -0.10, 0.135),
+    (2.58, -0.22, 0.078),
+    (-2.95, -0.16, 0.088),
+    (2.76, 0.16, 0.060),
+    (3.10, -0.44, 0.066),
+    (-1.50, 0.02, 0.098),
+    (-1.80, -0.12, 0.070),
+    (-1.24, -0.12, 0.052),
+    (-1.58, 0.24, 0.046),
+    (1.65, -0.46, 0.066),
+    (1.88, -0.38, 0.044),
+    (-0.72, -0.52, 0.054),
+    (-2.30, 0.30, 0.050),
+];
+/// Un pustolone: il pus giallo teso sotto la pelle, che si è aperta e gli fa da colletto infiammato, e altre pustole più
+/// piccole che gli spuntano attorno. Da sotto lo tengono cinghie di muscolo. Di osso ha solo gli uncini.
 pub struct Bag<F: Fn(Vec3) -> f32> {
     k: f32,
-    /// Da 0 sgonfia a 1 tesa.
+    /// Da 0 sgonfio a 1 teso.
     full: f32,
     mid: Vec3,
     lumps: F,
+    spots: [(Vec3, f32); SPOTS.len()],
 }
 impl<F: Fn(Vec3) -> f32> Bag<F> {
     pub fn new(k: f32, lumps: F) -> Bag<F> {
         let mid = vec3(0.02, 0.27, 0.0) * k;
-        Bag { k, full: (k - 1.0) / 0.85, mid, lumps }
+        let spots = SPOTS.map(|(a, up, r)| {
+            let way = vec3(a.cos() * up.cos(), up.sin(), a.sin() * up.cos());
+            // dove finisce la carne in quella direzione
+            let far = (0..40).fold(0.0, |far, _| far - lumps(mid + way * far) * 0.8);
+            let r = r * (0.35 + 0.65 * k);
+            (mid + way * (far - r * 0.30), r)
+        });
+        Bag { k, full: (k - 1.0) / 0.85, mid, lumps, spots }
     }
     pub fn at(&self, p: Vec3) -> Shape {
-        hided(p, 0.45, 600, 0.02, false, |p| self.bare(p))
+        // sul pustolone niente toppe di pelle: solo più giù, sulle cinghie
+        hided(p, 0.45, 600, 0.02 + ((p.y + 0.02) * 6.0).clamp(0.0, 1.0), false, |p| self.bare(p))
     }
     fn bare(&self, p: Vec3) -> Shape {
         let d = (self.lumps)(p);
         if d > 0.30 {
             return (mat::AIR, d - 0.22);
         }
-        // in fondo non si vede niente, e là fuori ci sono solo le ossa: scolpire costa
+        // in fondo non si vede niente: scolpire costa
         let neck = p.y < -0.18;
-        if d < -0.10 && !neck {
-            return (mat::MAW, d);
+        if d < -0.12 && !neck {
+            return (mat::PUS, d);
         }
-        let near = d < 0.10 || neck;
         let (k, full) = (self.k, self.full);
         let u = p - self.mid;
+        let q = u / k;
         let r = u.length().max(0.05);
-        // lungo la spina: 0 dietro, un quarto di giro in cima. Di lato: quanto ci si allontana da lei
-        let along = u.y.atan2(-u.x);
-        let along = if along < -2.4 { along + TAU } else { along };
-        let side = (u.z / r).clamp(-1.0, 1.0).asin();
-        let (first, step, many) = CHINE;
-        let last = first + step * (many - 1) as f32;
-        // le coste scendono in avanti, una ogni due vertebre
-        let sweep = along - 0.22 * side * side;
-        let i = ((sweep - first) / (step * 2.0)).round().clamp(0.0, 6.0);
-        let j = i as i32 * 2 + (side > 0.0) as i32;
-        let off = sweep - first - i * step * 2.0 - 0.10 * h(j, 81);
-        let caged = ((sweep - first + 0.2) / 0.2).min((last + 0.2 - sweep) / 0.2).clamp(0.0, 1.0);
-        let reach = 1.02 + 0.55 * (h(j, 82) + 0.5) - 0.35 * (i - 3.0).abs() / 3.0;
-        let t = (side.abs() / reach).clamp(0.0, 1.0);
-
-        let pinch = (off / step).abs().min(1.0);
-        let membrane = || {
-            // la membrana preme fuori fra una costa e l'altra; sgonfia è tutta grinze
-            let swell = (pinch * PI * 0.5).sin() * caged * (1.0 - t.powi(4));
-            let fold = (1.0 - rough(u / k * vec3(9.0, 3.2, 9.0), 83).abs() / 0.16).max(0.0);
-            let sheet = d - (0.018 + 0.020 * full) * swell + (0.030 - 0.022 * full) * fold;
-            // il tessuto che la riveste, più spesso; tirandosi si apre in strappi, e lì sotto c'è la brace
-            let q = u / k;
-            let bend = vec3(rough(q * 9.0, 84), rough(q * 9.0 + 5.0, 85), rough(q * 9.0 + 11.0, 86));
-            let hide = rough(q * 5.2 + bend * 0.35, 87) + 0.10 * rough(q * 17.0, 88) + 0.26 - 0.42 * full;
-            let on = (hide / 0.020).clamp(0.0, 1.0);
-            let lip = (1.0 - ((hide - 0.02) / 0.03).powi(2)).max(0.0);
-            let lace = (1.0 - rough(q * 13.0 + bend, 89).abs() / 0.06).max(0.0) * (1.0 + hide / 0.16).clamp(0.0, 1.0) * (1.0 - on);
-            let skin = sheet - 0.013 * on - 0.010 * lip - 0.012 * lace;
-            let m = if on > 0.4 { if lip > 0.5 { mat::TUMOR } else { mat::FLESH } } else if lace > 0.4 { mat::SINEW } else { mat::BLISTER };
-            (if skin < 0.0 { m } else { mat::AIR }, skin)
-        };
-        let mut o = if near { membrane() } else { (mat::AIR, d - 0.05) };
-
-        // muscolo fra le coste, vicino alla spina, che finisce sfrangiato
-        let hem = 0.62 + 0.34 * h(j, 90) + 0.75 * rough(vec3(along * r / 0.085, side * 1.5, j as f32), 91) - side.abs();
-        if near && caged > 0.0 && hem > -0.1 {
-            let wave = strands(along * r / 0.085 + 0.5 * rough(p * 6.0, 92), side * r * 1.5, 6.0);
-            let thick = 0.030 * (hem / 0.10).clamp(0.0, 1.0).sqrt() * caged * (0.45 + 0.55 * pinch);
-            let e = d - thick - 0.010 * wave * (hem / 0.1).clamp(0.0, 1.0);
-            if hem > 0.0 && e < o.1 {
-                o = (if e >= 0.0 { mat::AIR } else if wave < -0.6 { mat::FLESH } else { mat::MUSCLE }, e);
+        let bend = vec3(rough(q * 9.0, 84), rough(q * 9.0 + 5.0, 85), rough(q * 9.0 + 11.0, 86));
+        // fin dove arriva la pelle: una linea storta che gonfiandosi scende, con qualche lingua che resta attaccata in alto
+        let rise = (u.y / r).clamp(-1.0, 1.0).asin();
+        let hem = -0.34 - 0.26 * full + 0.95 * rough(q * vec3(4.6, 1.2, 4.6) + bend * 0.4, 87) + 0.34 * rough(q * 13.0, 88) - rise;
+        // il pus: sgonfio è floscio e fa le pieghe, teso è liscio con qualche bozzo
+        let fold = (1.0 - rough(q * vec3(8.0, 3.0, 8.0) + bend * 0.3, 83).abs() / 0.15).max(0.0) * (1.0 - full).max(0.12);
+        let lump = 0.045 * k * rough(q * 6.5, 89);
+        // la punta matura, un po' di lato
+        let tip = q - vec3(0.10, 0.31, 0.07);
+        let ripe = 0.075 * k * (1.0 - tip.length() / 0.20).max(0.0).powf(1.4);
+        let sac = d - 0.020 + 0.034 * fold - lump - ripe;
+        let mut o = (if sac < 0.0 { mat::PUS } else { mat::AIR }, sac);
+        // la pelle attorno: grossa, col bordo gonfio che gli si stringe contro e subito dentro un solco
+        let on = (hem / 0.05).clamp(0.0, 1.0);
+        let lip = (1.0 - ((hem - 0.13) / 0.15).powi(2)).max(0.0).sqrt();
+        let pleat = 0.024 * (rough(q * vec3(17.0, 3.5, 17.0) + bend * 0.4, 90) * 2.0) * on;
+        if hem > -0.16 {
+            o.1 += 0.030 * (1.0 - (hem / 0.16).abs()).max(0.0) * (1.0 - on);
+            if o.1 >= 0.0 {
+                o.0 = mat::AIR;
             }
+        }
+        if hem > 0.0 {
+            let skin = d - 0.022 * on - 0.042 * lip * (0.7 + 0.3 * k) - pleat;
+            let m = if hem > 0.07 && hem < 0.55 + 0.2 * bend.x { mat::TUMOR } else { mat::FLESH };
+            o = over(o, (m, skin));
         }
         // cinghie
         let flat = u.x.hypot(u.z);
         let (turn, up) = (u.z.atan2(u.x), u.y.atan2(flat));
-        for (i, (a, top, w)) in BANDS.into_iter().enumerate().filter(|_| near) {
+        for (i, (a, top, w)) in BANDS.into_iter().enumerate() {
             let i = i as i32;
             // 0 nel collo, 1 dove finisce in tendine
             let t = (up + 1.45) / (top + 1.45);
@@ -409,26 +419,24 @@ impl<F: Fn(Vec3) -> f32> Bag<F> {
             o = over(o, (m, e * 0.8));
         }
 
-        let fat = 0.35 + 0.65 * k;
-        // coste: piatte, larghe alla spina, e la punta si stacca dalla vescica e diventa uno sperone
-        let thick = 0.036 * k.sqrt() * (1.0 - 0.45 * t) * (0.9 + 0.35 * h(j, 93));
-        let lift = 0.012 + 0.085 * t.powi(5);
-        let x = off * r * side.cos();
-        let past = (side.abs() - reach).max(0.0) * r;
-        let rib = vec3(x * 0.72, (d - lift) * 1.15, past).length() - thick * (1.0 - 0.75 * ((t - 0.7) / 0.3).max(0.0).powi(2));
-        let mut bone = rib * 0.85 + worn(vec3(x, side * r, d));
-        // vertebre, con la spina più lunga dove scavalca la cima
-        let v = ((along - first) / step).round().clamp(0.0, (many - 1) as f32);
-        let n = v as i32;
-        let e = vec3((along - first - v * step) * r, u.z, d) / fat;
-        let big = 0.75 + 0.5 * ((v + 1.5) / many as f32 * PI).sin();
-        let knob = ell(e, vec3(0.0, 0.0, 0.018), vec3(0.050, 0.056, 0.050) * big);
-        let wing = cap(vec3(e.x, e.y.abs(), e.z), vec3(0.0, 0.03, 0.02), vec3(0.012, 0.105 * big, 0.040), 0.024, 0.014);
-        let tall = (0.10 + 0.13 * (h(n, 94) + 0.5)) * big * if n % 3 == 1 { 1.5 } else { 0.8 };
-        let thorn = cap(e, vec3(0.0, 0.0, 0.03), vec3(-0.35 * tall, 0.05 * h(n, 95), tall), 0.026, 0.007);
-        let back = blend(blend(knob, wing, 0.018), thorn, 0.022) * fat + worn(p);
-        bone = bone.min(back);
-        o = add(o, mat::BONE, bone);
+        // le pustole minori: ognuna nella sua corona di pelle gonfia
+        for (i, &(at, r)) in self.spots.iter().enumerate() {
+            let far = p.distance(at);
+            if far > r * 2.0 {
+                continue;
+            }
+            let s = 700 + i as u32;
+            let ball = far - r - 0.10 * r * rough((p - at) / r * 2.2, s);
+            // la carne attorno si gonfia appena e le si stringe contro
+            let near = (1.0 - (ball - 0.012).abs() / (0.30 * r)).clamp(0.0, 1.0);
+            if d < 0.05 && o.0 != mat::PUS {
+                o.1 -= 0.10 * r * near;
+                if o.1 < 0.0 && near > 0.5 {
+                    o.0 = mat::FLESH;
+                }
+            }
+            o = over((o.0, o.1 + 0.018 * (1.0 - (ball / 0.016).abs()).max(0.0)), (mat::PUS, ball));
+        }
 
         // il fondo del collo: un anello di muscolo che si stringe, e uncini tutti diversi attorno al buco
         if p.y < -0.22 {
@@ -440,10 +448,10 @@ impl<F: Fn(Vec3) -> f32> Bag<F> {
             let hole = (round - 0.048).max(g.y - 0.08);
             let cut = both(o.1, -hole);
             o = (if cut >= 0.0 { mat::AIR } else if hole < 0.03 { mat::MAW } else { o.0 }, cut);
-            for i in 0..5 {
-                let a = i as f32 * TAU / 5.0 + 0.5 * h(i, 97);
+            for i in 0..3 {
+                let a = i as f32 * TAU / 3.0 + 0.5 * h(i, 97);
                 let way = vec3(a.cos(), 0.0, a.sin());
-                let long = 0.17 + 0.09 * h(i, 98);
+                let long = 0.13 + 0.07 * h(i, 98);
                 let at = vec3(0.0, -0.375, 0.0);
                 let fang = horn(p, at + way * 0.085, at + way * 0.150 - Vec3::Y * long * 0.5, at + way * 0.045 - Vec3::Y * long, 0.030);
                 o = add(o, mat::BONE, fang + worn(p));

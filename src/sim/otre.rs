@@ -93,7 +93,7 @@ fn sack(p: Vec3, k: f32) -> (u8, f32) {
     let fold = strands(a, p.y * 1.6, 7.0) * (1.0 - full);
     d -= ridge.sqrt() * 0.010 + fold * 0.008;
     let glow = ridge == 0.0 && q.y > -0.02;
-    let skin = if glow { mat::BLISTER } else { mat::MUSCLE };
+    let skin = if glow { mat::PUS } else { mat::MUSCLE };
     let mut out = (if d < 0.0 { skin } else { mat::AIR }, d);
     // il pugno: tendini di lunghezza diversa che la tengono da sotto e si diramano salendo
     for i in 0..7 {

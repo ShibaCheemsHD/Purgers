@@ -49,11 +49,13 @@ pub fn update(
     view: Res<View>,
     fixed: Res<Time<Fixed>>,
     mut beams: ResMut<Assets<Beam>>,
+    eye: Query<&GlobalTransform, With<Camera3d>>,
     mut lamps: Query<(&Lamp, &mut Transform, &mut PointLight)>,
     mut glows: Query<(&Glow, &mut Transform, &mut Visibility, &MeshMaterial3d<Beam>), Without<Lamp>>,
 ) {
     let sim = &view.sim;
     let me = sim.players[0].pos;
+    let eye = eye.iter().next().map_or(me, |t| t.translation());
     // prima chi è acceso, poi i più vicini
     let rank = |o: &Otre| o.pos.distance(me) - if o.awake() { 1000.0 } else { 0.0 };
     let mut all: Vec<&Otre> = sim.otri.iter().filter(|o| o.awake() || o.pos.distance(me) < FAR).collect();
@@ -106,7 +108,9 @@ pub fn update(
                 .with_scale(vec3(0.30 * far, long, 0.30 * far));
         } else {
             let wide = if g.what == Part::Core { o.girth() * (1.5 + 0.5 * k) } else { 1.3 + 2.4 * o.full };
-            *t = Transform::from_translation(at(o)).with_scale(Vec3::splat(wide * far));
+            // la luce sta dietro di lui, non davanti: se no lo sbiadisce, e giallo com'è si perde nel cielo giallo
+            let back = (at(o) - eye).normalize_or(Vec3::Y) * (o.girth() + wide * far * 0.9);
+            *t = Transform::from_translation(at(o) + back).with_scale(Vec3::splat(wide * far));
         }
         if let Some(mut b) = beams.get_mut(&m.0) {
             b.color = match g.what {

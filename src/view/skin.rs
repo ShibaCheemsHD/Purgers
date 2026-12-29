@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 79;
+pub const ROWS: usize = 80;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -227,6 +227,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::PHLEGM => (0xb4a6cc, 0x5a4a74, 0.06, 0.0, 0.12, FLESH, 2.0, 0.5, 0.0),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
         mat::HEART => (0xffb800, 0x8a1c06, 0.12, 0.0, 0.45, FLESH, 4.0, 0.5, 0.0),
+        mat::PUS => (0xdc9406, 0x7a1c06, 0.10, 0.0, 0.27, FLESH, 2.0, 0.35, 0.0),
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
         mat::EYE => (0x2a0202, 0x120101, 0.08, 0.0, 5.0, METAL, 1.0, 0.1, 0.0),
         mat::STONE | mat::STONE_B | mat::MORTAR => (0x77736b, 0x282624, 0.92, 0.0, 0.0, ROCK_TEX, 0.9, 1.5, 0.35),
@@ -290,7 +291,7 @@ fn row(m: u8, style: usize) -> Row {
     let (c, d) = super::style::tint(m, style).unwrap_or((c, d));
     let (c, d) = natural(m).filter(|_| style == super::style::INKED && crate::sim::model::real() >= 2).unwrap_or((c, d));
     let hue = match m {
-        mat::HEART => vec3(1.0, 0.52, 0.01),
+        mat::HEART | mat::PUS => vec3(1.0, 0.52, 0.01),
         mat::EYE => vec3(1.0, 0.13, 0.02),
         mat::BLISTER => vec3(1.0, 0.17, 0.02),
         mat::EMBER => vec3(1.0, 0.24, 0.03),

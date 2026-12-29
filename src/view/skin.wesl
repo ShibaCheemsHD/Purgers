@@ -44,7 +44,7 @@ struct Mood {
     // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
     air: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 79>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 80>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -67,7 +67,7 @@ struct Dents {
 fn soft(m: f32) -> f32 {
     let k = u32(m + 0.5);
     if (k == 1u || k == 4u) { return 0.35; }
-    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 78u));
+    return select(0.0, 1.0, k == 2u || k == 3u || k == 6u || k == 8u || (k >= 32u && k <= 38u) || (k >= 76u && k <= 79u));
 }
 // Quanto si sposta il punto p, sommando tutte le botte recenti.
 fn give(p: vec3<f32>) -> vec3<f32> {
@@ -1490,13 +1490,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 }
             }
         }
-        let pus = ids[k] == 35u;
+        let ripe = ids[k] == 79u;
+        let pus = ids[k] == 35u || ripe;
         if (pus) {
             swell += share[k];
             // pustola: rosso infiammato alla base, giallo sul gonfio, testa quasi bianca
             let head = clamp((0.60 - occl) * 3.0, 0.0, 1.0);
             c = mix(vec3<f32>(0.34, 0.018, 0.008), r.color.rgb * (0.8 + 0.4 * t.tint), smoothstep(0.12, 0.50, head));
             c = mix(c, vec3<f32>(1.0, 0.80, 0.22), smoothstep(0.80, 1.0, head));
+            if (ripe) {
+                // il pustolone è così grande che quasi tutto è piano: lì è giallo, rosso solo dove entra nella carne
+                c = r.color.rgb * mix(vec3<f32>(0.62, 0.44, 0.30), vec3<f32>(1.05), smoothstep(0.30, 0.70, noise(p.xy * 3.1 + p.z * 2.3) * 0.6 + t.tint * 0.4));
+                c = mix(c, vec3<f32>(1.0, 0.80, 0.26), 0.70 * smoothstep(0.34, 0.20, occl));
+                c = mix(c, vec3<f32>(0.36, 0.045, 0.012), 0.9 * smoothstep(0.52, 0.74, occl));
+            }
         }
         // sporco negli incavi, bordi consumati e più chiari
         let deep = clamp((occl - 0.56) * 3.2 + (0.42 - t.height) * 1.1, 0.0, 1.0);
