@@ -73,6 +73,7 @@ pub mod throat;
 pub mod tumor;
 pub mod vault;
 pub mod war;
+pub mod town;
 pub mod warren;
 pub mod voxel;
 
@@ -582,6 +583,8 @@ pub struct Player {
     pub bite: Vec3,
     /// Quanto le ombre al bordo della zona l'hanno già preso, 0..1.
     pub gloom: f32,
+    /// Il buio di una cantina sugli occhi, 1..0.
+    pub dark: f32,
     pub grounded: bool,
     /// Sta scendendo dal deposito: toccando terra fa un cratere.
     pub drop: bool,
@@ -707,6 +710,8 @@ pub struct World {
     rungs: Vec<climb::Rungs>,
     /// Meta del giocatore automatico: le strade portano anche lì.
     pub beacon: Option<Vec3>,
+    /// La campana del borgo che suona: dove, e da quanto.
+    pub toll: Option<(Vec3, f32)>,
     /// Le lastre del terreno nella fisica.
     /// Le gallerie attorno a ogni nido, nello stesso ordine.
     pub warrens: Vec<warren::Warren>,
@@ -825,6 +830,7 @@ impl World {
                     bark: 0.0,
                     bite: Vec3::ZERO,
                     gloom: 0.0,
+                    dark: 0.0,
                     mire: 0.0,
                     wade: 0.0,
                     grounded: true,
@@ -878,6 +884,7 @@ impl World {
             paths: Default::default(),
             rungs: vec![],
             beacon: None,
+            toll: None,
             warrens: vec![],
             caves: Default::default(),
             floor: vec![],
@@ -1248,7 +1255,7 @@ impl World {
         self.run_chariots(&mut out);
         self.run_soldiers(&mut out);
 
-        let goals = self.players.iter().map(|p| p.pos).chain(self.beacon);
+        let goals = self.players.iter().map(|p| p.pos).chain(self.toll.map(|t| t.0).or(self.beacon));
         self.paths.update(goals, self.players.len(), &self.props, self.tick);
         self.rungs.resize_with(self.players.len(), Default::default);
         for (r, p) in self.rungs.iter_mut().zip(&self.players) {
@@ -2135,6 +2142,10 @@ impl World {
     pub fn blast(&mut self, at: Vec3, out: &mut Out) {
         out.ev.push(Ev::Blast(at));
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.0));
+        // ogni scoppio scuote le strutture da radere: una quindicina ne butta giù una
+        for p in self.shift.iter_mut().flat_map(|s| &mut s.quest.posts).filter(|p| p.at.distance(at) < 11.0) {
+            p.shaken += 0.055;
+        }
         self.meadow.kindle(at, 1.1);
         self.gore_hulk(at, Vec3::ZERO, &BLAST, out);
         for w in self.props.touched(at, BLAST.crack) {

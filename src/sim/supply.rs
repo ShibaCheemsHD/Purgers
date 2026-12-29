@@ -156,6 +156,7 @@ pub(super) fn warm() {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
         s.spawn(super::boon::warm);
+        s.spawn(|| _ = super::town::hatch());
         s.spawn(super::swarm::warm);
         s.spawn(super::otre::warm);
         s.spawn(super::kite::shapes);
@@ -239,6 +240,12 @@ impl World {
                 self.use_boon(&mut s, i, k, out);
                 self.shift = Some(s);
             } else if inp.hand
+                && let Some(k) = self.shift.as_ref().and_then(|s| s.near_house(at))
+            {
+                let mut s = self.shift.take().unwrap();
+                self.use_house(&mut s, i, k, out);
+                self.shift = Some(s);
+            } else if inp.hand
                 && let Some(k) = self.near_box(i)
             {
                 self.open_box(i, k, out);
@@ -254,6 +261,7 @@ impl World {
         }
         if let Some(mut s) = self.shift.take() {
             self.run_boons(&mut s, out);
+            self.run_town(&mut s, inputs, out);
             self.shift = Some(s);
         }
         self.station.wait = (self.station.wait - DT).max(0.0);

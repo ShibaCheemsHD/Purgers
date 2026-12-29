@@ -195,7 +195,7 @@ const GAIN: f32 = 0.10;
 /// Fallita la missione, secondi prima che si venga tirati su.
 const GIVE_UP: f32 = 6.0;
 /// Una struttura da radere è a terra quando le resta meno di questa parte.
-const RUIN: f32 = 0.72;
+const RUIN: f32 = 0.90;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
@@ -213,9 +213,11 @@ pub struct Post {
     pub state: State,
     /// Quanto regge ancora, da 1 a 0.
     pub life: f32,
-    prop: Option<u32>,
+    pub(super) prop: Option<u32>,
     /// Quanti cubetti aveva da intera.
     whole: usize,
+    /// Quanto l'hanno già scossa gli scoppi, 0..1.
+    pub(super) shaken: f32,
     /// Secondi alla prossima ondata.
     next: f32,
     pub work: Option<Work>,
@@ -504,7 +506,7 @@ impl World {
     pub(super) fn assign(&mut self, zone: &Zone) -> Quest {
         let (goal, brief) = (zone.goal(), zone.brief);
         let mut posts = vec![];
-        let new = |at, yaw, prop, whole, work| Post { at, yaw, state: State::Shut, life: 1.0, prop, whole, next: 0.0, work };
+        let new = |at, yaw, prop, whole, work| Post { at, yaw, state: State::Shut, life: 1.0, prop, whole, shaken: 0.0, next: 0.0, work };
         for (n, k) in zone.stations().into_iter().enumerate() {
             let (at, turn, spot) = zone.yards[k];
             let big = matches!(goal, Goal::Raze | Goal::Raid | Goal::Ashes);
@@ -708,6 +710,13 @@ impl World {
         }
         self.trap(s, out);
         let goal = s.quest.goal;
+        if goal == Goal::Ashes {
+            // qui si rade tutto al suolo: i miracoli tornano quattro volte più in fretta
+            for p in &mut self.players {
+                p.halo.wait.iter_mut().for_each(|w| *w = (*w - 3.0 * DT).max(0.0));
+                p.halo.grace = (p.halo.grace + 3.0 * DT).min(super::miracle::GRACE);
+            }
+        }
         if s.quest.done && goal != Goal::Raid {
             return;
         }
@@ -746,7 +755,7 @@ impl World {
         for k in 0..s.quest.posts.len() {
             let at = s.quest.posts[k].at;
             if goal == Goal::Ashes && !s.quest.posts[k].over() && self.tick % 20 == k as u32 % 20 {
-                s.quest.posts[k].life = ((self.left(&s.quest.posts[k]) - RUIN) / (1.0 - RUIN)).clamp(0.0, 1.0);
+                s.quest.posts[k].life = ((self.left(&s.quest.posts[k]) - RUIN) / (1.0 - RUIN) - s.quest.posts[k].shaken).clamp(0.0, 1.0);
                 if s.quest.posts[k].life <= 0.0 {
                     self.ruin(k, s, out);
                     s.quest.posts[k].state = State::Done;

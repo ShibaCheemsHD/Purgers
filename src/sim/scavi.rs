@@ -270,3 +270,23 @@ fn il_punzone_apre_un_passaggio() {
     }
     assert!(w.players[0].pos.z > 9.0, "fermo a {}", w.players[0].pos);
 }
+/// Quanta memoria prende una zona, pezzo per pezzo. `SEME`, `BIOMA`.
+#[test]
+#[ignore]
+fn pesa_zona() {
+    let var = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let rss = || std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with("VmRSS")).unwrap().split_whitespace().nth(1).unwrap().parse::<f32>().unwrap() / 1024.0;
+    let a = rss();
+    let t = std::time::Instant::now();
+    let w = zone(var("SEME", 4), Biome::ALL[var("BIOMA", 0) as usize]);
+    println!("ZONA: {:.0} MB, {:.1?}, {} cose", rss() - a, t.elapsed(), w.props.len());
+    let cells = w.props.iter().map(|p| p.body.grid.cells.len()).sum::<usize>();
+    let solid = w.props.iter().map(|p| p.body.grid.count).sum::<usize>();
+    println!("cubetti: {:.0} MB di griglia, {solid} pieni; quote {:.0} MB; prati {:.0} MB", cells as f32 / 1e6, w.soil.high.len() as f32 * 4e-6, w.meadow.cells.len() as f32 * 1e-6);
+    println!("vuoti {}, corpi {}, sagome {}", w.soil.vault.keys.len(), w.phys.bodies.len(), w.phys.colliders.len());
+    let mut kinds: std::collections::HashMap<(bevy::math::UVec3, u32), usize> = Default::default();
+    w.props.iter().for_each(|p| *kinds.entry((p.body.grid.dims.as_uvec3(), (p.body.grid.size * 1000.0) as u32)).or_default() += 1);
+    let mut k: Vec<_> = kinds.into_iter().map(|((d, s), n)| (d.element_product() as usize * n / 1000, d, s, n)).collect();
+    k.sort_by_key(|k| std::cmp::Reverse(k.0));
+    k.iter().take(14).for_each(|k| println!("{:>8} kB {:?} {} mm x{}", k.0, k.1, k.2, k.3));
+}

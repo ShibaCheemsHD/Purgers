@@ -22,6 +22,13 @@ fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
 
 /// Scolpisce in parallelo le forme, così il campo prova nasce prima.
 pub fn warm(lids: Vec<Lid>) {
+    warm_on(std::thread::available_parallelism().map_or(2, |n| n.get()), lids);
+}
+/// Le forme uguali per ogni zona, mentre si guarda il menu: un processore solo, gli altri disegnano.
+pub fn early() {
+    std::thread::spawn(|| warm_on(1, vec![]));
+}
+fn warm_on(work: usize, lids: Vec<Lid>) {
     let jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![
         Box::new(super::supply::warm),
         Box::new(|| _ = great_skull()),
@@ -42,7 +49,6 @@ pub fn warm(lids: Vec<Lid>) {
         Box::new(|| (0..3).for_each(|k| _ = veil(k))),
     ];
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let work = std::thread::available_parallelism().map_or(2, |n| n.get());
     std::thread::scope(|s| {
         for _ in 0..work {
             s.spawn(|| {

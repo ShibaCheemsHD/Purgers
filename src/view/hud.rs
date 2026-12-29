@@ -46,6 +46,8 @@ pub enum Tag {
     Goal,
     Drill,
     Edges,
+    /// Il buio di quando si scende in cantina.
+    Hood,
     RackKey(usize),
     Station,
     StationIcon,
@@ -325,6 +327,7 @@ pub fn setup(
     cmd.spawn((Root, full())).with_children(|p| {
         let skin = b.skin(Panel::edges());
         b.put(p, Tag::Edges, (skin, full(), Visibility::Hidden));
+        b.put(p, Tag::Hood, (full(), BackgroundColor(Color::NONE)));
         b.group(p, Some(Tag::Fight), (full(), Visibility::Hidden), |b, p| {
             // in basso si scurisce appena: i numeri si leggono anche con la carne chiara dei nemici dietro
             let dark = |a: f32, at: f32| ColorStop::new(Color::srgba(0.004, 0.006, 0.005, a), percent(at));
@@ -849,6 +852,8 @@ pub fn update(
     c.show(Tag::Goal, live && !map && down.is_none());
     c.show(Tag::Drill, live && flow.stage == Stage::Range);
     c.show(Tag::Edges, fight && down.is_none());
+    // resta nero un momento, poi si sbuca
+    c.back(Tag::Hood, Color::srgba(0.0, 0.0, 0.0, (p.dark * 1.7).min(1.0)));
     c.show(Tag::Map, map && down.is_none());
     c.show(Tag::Down, live && down.is_some());
     c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4);
@@ -1521,6 +1526,10 @@ fn lift(c: &mut Canvas, sim: &Sim, p: &Player) {
 /// I nemici che chiedono attenzione: rigattieri, riti, portali.
 fn threats(c: &mut Canvas, sim: &Sim, p: &Player, range: bool) {
     let mut all: Vec<(Icon, String, f32)> = vec![];
+    // quanto manca a perdere la missione: sta sempre per prima, appena comincia a salire
+    if let Some(s) = sim.shift.as_ref().filter(|s| !s.quest.done && s.quest.lost.is_none() && s.quest.doom > 0.01) {
+        all.push((Icon::Horde, s.quest.goal.doom().0.into(), s.quest.doom.min(1.0)));
+    }
     if let Some(r) = sim.rite.as_ref().filter(|r| !r.broken && r.mark.cut > 0.0) {
         all.push((Icon::Portal, "Flea rite: break the stakes".into(), r.mark.cut));
     }
@@ -1567,6 +1576,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let full = p.kit.spare_tank >= p.kit.most().0 && p.kit.spare_drum >= p.kit.most().1;
     let post = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).filter(|s| s.near_post(p.pos).is_some());
     let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
+    let house = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.town[s.near_house(p.pos)?]));
     let (key, say, warn) = match (flow.stage, &sim.shift) {
         _ if let Some(s) = post => {
             let (say, warn) = s.quest.goal.verb();
@@ -1575,6 +1585,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ if sim.shift.as_ref().is_some_and(|s| flow.stage == Stage::Shift && p.hp > 0.0 && s.near_cote(p.pos)) => (true, "Open the cage", "The Eye will spy on the demons for you"),
         _ if let Some(b) = boon => {
             let (say, warn) = b.say();
+            (true, say, warn)
+        }
+        _ if let Some(h) = house => {
+            let (say, warn) = h.say();
             (true, say, warn)
         }
         _ if near == Some(true) && full && p.hp >= 100.0 => {

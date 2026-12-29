@@ -11,7 +11,7 @@ use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
 pub const GRAIN: f32 = 0.5;
-pub const HALF: f32 = 576.0;
+pub const HALF: f32 = 768.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
 /// Quota più bassa e altezza totale che la scheda video sa leggere: gli stessi numeri stanno in skin.wesl.
 pub const SPAN: (f32, f32) = (-64.0, 128.0);

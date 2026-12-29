@@ -487,8 +487,8 @@ fn pick(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, g: &Ledger, mission
         let c = &w.cells[cell];
         let hit = w.seen && w.spots.contains(&cell);
         card(l, p, Act::Deploy(k), (k, w.offers.len()), tone(c.land), &format!("The {}", c.name()), face(m), m.name(), if mission == Some(k) { 0.7 } else { 0.0 }, |l, p| {
-            text(l, p, m.what(), 17.0, SOOT);
-            text(l, p, if hit { w.plan.bonus() } else { m.gain() }, 17.0, if hit { BLOOD } else { RUST });
+            text(l, p, m.what(), 19.0, SOOT);
+            text(l, p, if hit { w.plan.bonus() } else { m.gain() }, 19.0, if hit { BLOOD } else { RUST });
             // quanti demoni, e quanto rende
             let at = free(|n| (n.left, n.right, n.bottom, n.justify_content, n.align_items) = (px(20), px(22), px(12), JustifyContent::SpaceBetween, AlignItems::Center));
             p.spawn(at).with_children(|p| {
@@ -514,6 +514,7 @@ fn pick(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, g: &Ledger, mission
         });
     }
     footer(l, p, &[("ENTER", "play the card"), ("ESC", "leave")]);
+    p.spawn(Node { left: px(34), top: px(790), position_type: PositionType::Absolute, ..default() }).with_children(|p| l.button(p, RETREAT, "GIVE UP", 20.0));
 }
 /// La carta dei demoni in alto a destra: coperta finché qualcuno non la guarda.
 fn foe(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
@@ -525,7 +526,7 @@ fn foe(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
             p.spawn(l.kit.head("THEIR MOVE", 16.0, BLOOD));
             p.spawn(l.kit.icon(deed(w.plan), 104.0, BLOOD));
             p.spawn(l.kit.head(w.plan.name(), 28.0, COAL));
-            text(l, p, w.plan.what(), 17.0, SOOT);
+            text(l, p, w.plan.what(), 19.0, SOOT);
             let place = w.spots.iter().map(|k| w.cells[*k].name()).collect::<Vec<_>>().join(", ");
             if !place.is_empty() {
                 text(l, p, &format!("At: {place}"), 18.0, BLOOD);

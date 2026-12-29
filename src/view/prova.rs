@@ -34,7 +34,7 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 33] = [
+const GAME: [&str; 34] = [
     "guerra",
     "tavolo",
     "creatura",
@@ -49,6 +49,7 @@ const GAME: [&str; 33] = [
     "grano",
     "confine",
     "biomi",
+    "borgo",
     "luoghi",
     "arredi",
     "avamposti",
@@ -660,6 +661,8 @@ pub fn from_args() -> Option<Script> {
         // l'albero tagliato: in piedi, mentre cade, a terra
         "schianti" => (316..=640).step_by(spaced(36)).collect(),
         // un bioma (`--bioma`) posto per posto, ad altezza d'occhio e dall'alto
+        // le case che servono: davanti a ciascuna, poi mentre la si usa
+        "borgo" => (0..6).flat_map(|k| [330, 344, 372].map(|n| n + 90 * k)).collect(),
         "biomi" if a.iter().any(|x| x == "--scontro") => {
             // con `--nudo` c'è anche un filmato: avanza, spara, si gira
             (0..7).map(|k| 340 + 12 * k).collect()
@@ -2400,6 +2403,35 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let mv = if open && t > 8.6 { vec2(0.0, if p.fly.is_some() { -1.0 } else { 0.0 }) } else { go.0 + Vec2::X * twirl as i32 as f32 };
             let wings = go.1 && !(open && t > 8.5);
             l.cmd = Input { mv, dash: twirl, sprint: true, wings, yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "borgo" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let (k, t) = (f.saturating_sub(300) as usize / 90, f.saturating_sub(300) % 90);
+            let list = &v.sim.shift.as_ref().unwrap().town;
+            let h = &list[k.min(list.len() - 1)];
+            let (at, d) = (h.at, Quat::from_rotation_y(h.yaw) * Vec3::Z);
+            if t == 0 {
+                println!("{} a {at}", h.name());
+                v.sim.players[0].kit.spare_tank = 40;
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (at, at, false, Vec3::ZERO);
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                for n in 0..12 {
+                    let q = v.sim.soil.on(at + d * 24.0 + d.cross(Vec3::Y) * (n as f32 - 6.0) * 2.0);
+                    v.sim.spawn_flayed(q, 0.0, Mode::Fight);
+                }
+            }
+            v.sim.players[0].hp = 100.0;
+            (l.yaw, l.pitch) = (d.x.atan2(d.z), 0.05);
+            l.cmd = Input::default();
+            l.hand |= t == 40;
+            // dopo l'uso si guarda dagli occhi del gioco
+            l.fixed = (t < 38).then(|| {
+                let eye = at + d * 7.0 + d.cross(Vec3::Y) * 3.0 + Vec3::Y * 2.6;
+                (Transform::from_translation(eye).looking_at(at + Vec3::Y * 1.6, Vec3::Y), 1.15)
+            });
         }
         "biomi" => {
             v.sim.players[0].hp = 100.0;

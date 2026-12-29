@@ -144,6 +144,47 @@ mod tests {
         println!("RAZZE superfici {:.2} s, versioni leggere {:.2} s, stampi {}, {}k triangoli", row[0], row[1], row[2], row[3]);
     }
 
+    /// Secondi per le superfici di una zona: nemici, cose per famiglia, terreno, lontananza.
+    #[test]
+    #[ignore]
+    fn misura_tempo_delle_superfici() {
+        let stop = AtomicBool::new(false);
+        let sim = Sim::shift(Zone::roll(3), 1, &stop).unwrap();
+        let pool = TaskPoolBuilder::new().num_threads(4).build();
+        let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
+        let t = std::time::Instant::now();
+        let mut last = 0.0;
+        let mut lap = |n: String| {
+            let now = t.elapsed().as_secs_f32();
+            println!("TEMPO {:.1} s {n}", now - last);
+            last = now;
+        };
+        let kinds = sim.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes());
+        let foes: Vec<_> = kinds.cloned().zip(500..).map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)).collect();
+        let (mut shapes, mut known) = (HashMap::new(), HashSet::new());
+        mesh::refresh(foes.iter(), &mut shapes, &mut known, 0.0, &pool);
+        lap(format!("nemici, {} pezzi", foes.len()));
+        mesh::refresh(warm().iter(), &mut shapes, &mut known, 0.0, &pool);
+        lap("scorte".into());
+        let mut once = HashSet::new();
+        let still: Vec<_> = sim.props.iter().map(|p| &p.body).filter(|b| b.grid.twin().is_none_or(|t| once.insert(t))).collect();
+        let class = |b: &crate::sim::Body| (b.grid.size * 1000.0).round() as i32;
+        let mut sizes: Vec<i32> = still.iter().map(|b| class(b)).collect();
+        sizes.sort();
+        sizes.dedup();
+        for c in sizes {
+            let list: Vec<_> = still.iter().filter(|b| class(b) == c).copied().collect();
+            mesh::refresh(list.iter().copied(), &mut shapes, &mut known, 0.0, &pool);
+            lap(format!("cubetti da {c} mm, {} forme", list.len()));
+        }
+        nest::ground(&sim);
+        lap("terreno".into());
+        nest::tiles(&sim);
+        lap("sporco".into());
+        super::super::afar::Afar::bake(&sim);
+        lap("lontananza".into());
+    }
+
     /// Quanto pesa una zona nella memoria della scheda video, per genere di superficie.
     #[test]
     #[ignore]
@@ -157,6 +198,20 @@ mod tests {
             let r = &mut rows[k];
             (r.1, r.2, r.3) = (r.1 + 1, r.2 + m.get_vertex_buffer_size() + t * 4, r.3 + t / 3);
         };
+        let named: HashMap<u32, String> = b.sim.props.iter().map(|p| {
+            let g = &p.body.grid;
+            (p.body.id, format!("struttura {}x{}x{} a {:.0} mm, pieni {}", g.dims.x, g.dims.y, g.dims.z, g.size * 1000.0, g.count))
+        }).collect();
+        let mut by: HashMap<String, (usize, usize)> = HashMap::new();
+        for f in &b.fresh {
+            let size: usize = f.mesh.iter().chain(f.less.iter().flatten()).map(|m| m.get_vertex_buffer_size() + m.indices().map_or(0, |i| i.len()) * 4).sum();
+            let e = by.entry(named.get(&f.id).cloned().unwrap_or("altro".into())).or_default();
+            (e.0, e.1) = (e.0 + size, e.1 + 1);
+        }
+        let mut by: Vec<_> = by.into_iter().collect();
+        by.sort_by_key(|b| std::cmp::Reverse(b.1.0));
+        println!("in tutto {} forme", by.len());
+        by.iter().take(45).for_each(|(n, (s, k))| println!("FORMA {:>5} MB in {k} pezzi: {n}", s / 1_000_000));
         for f in &b.fresh {
             f.mesh.iter().for_each(|m| add("piene".into(), m));
             f.less.iter().enumerate().for_each(|(k, m)| m.iter().for_each(|m| add(format!("ridotte {k}"), m)));

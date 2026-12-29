@@ -10,7 +10,7 @@ use super::flora;
 use super::meadow::Meadow;
 use super::outpost::{MIX, Spot};
 use super::places::Place;
-use super::scape::{Biome, CORE, Plan, Ring};
+use super::scape::{Biome, Cover, Plan, Ring};
 use super::voxel::mat;
 use super::war::Work;
 use super::gloom::{LINE, depth, hold};
@@ -47,7 +47,7 @@ pub const DOWN: f32 = 2.8;
 pub(super) const SIEGE: (usize, f32) = (60, 6.0);
 pub(super) const SQUAD: (usize, usize) = (4, 17);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
-const BANDS: usize = 72;
+const BANDS: usize = 110;
 const MARCH: f32 = 1.5;
 /// Fin dove uno sparo dà corpo a una pattuglia o alle guardie di un posto.
 const RANGE: f32 = 170.0;
@@ -74,9 +74,12 @@ pub struct Site {
 #[derive(Clone, Debug)]
 pub struct Zone {
     pub seed: u32,
+    /// Quale paese pesa di più: ci sono tutti e tre in ogni zona.
     pub biome: Biome,
-    /// Il centro del borgo: conta solo se il bioma è quello.
+    /// Il centro del borgo.
     pub town: Vec2,
+    /// Dove sta il bosco.
+    pub cover: Cover,
     pub nests: Vec<Site>,
     /// I punti di interesse tra un nido e l'altro: dove, girati di quanto, che cosa.
     pub yards: Vec<(Vec2, f32, Spot)>,
@@ -98,7 +101,7 @@ const NESTS: [Kind; 5] = [Kind::Womb, Kind::Crypt, Kind::Ossuary, Kind::Crypt, K
 fn aside(p: Vec2, r: f32) -> bool {
     (p.length() - TRACK.0).abs() > TRACK.1 + r
 }
-const MORE: usize = 2;
+const MORE: usize = 3;
 
 /// I cerchi che un nido occupa, per tenergli lontano il resto.
 pub(super) fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
@@ -156,9 +159,7 @@ impl Zone {
         let mut full: Vec<(Vec2, f32)> = vec![];
         // il borgo sta verso il mezzo, e i nidi gli crescono attorno
         let town = vec2(r.s(), r.s()) * 150.0;
-        if biome == Biome::Town {
-            full.push((town, CORE));
-        }
+        full.push((town, biome.core()));
         for kind in NESTS.into_iter().take(if hunt { 3 } else { 5 }) {
             let mut best: Option<(f32, Site, Vec<(Vec2, f32)>)> = None;
             for _ in 0..if hunt { 600 } else { 160 } {
@@ -167,7 +168,7 @@ impl Zone {
                 if !inside(&f) || !f.iter().all(|(p, r)| aside(*p, *r)) {
                     continue;
                 }
-                let free = gap(&f, &full).min(150.0);
+                let free = gap(&f, &full).min(200.0);
                 // lontani, ma non sempre il più lontano possibile: se no le zone si somigliano
                 let score = free + 26.0 * r.f();
                 if free > 34.0 && best.as_ref().is_none_or(|(b, ..)| score > *b) {
@@ -183,7 +184,7 @@ impl Zone {
         let mut ends: Option<(f32, Vec2, Vec2)> = None;
         for _ in 0..600 {
             let (a, b) = (spot(&mut r), spot(&mut r));
-            let ok = aside(a, 12.0) && aside(b, 12.0) && away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 520.0;
+            let ok = aside(a, 12.0) && aside(b, 12.0) && away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 620.0;
             let far = a.distance(b) + 40.0 * r.f();
             if ok && ends.as_ref().is_none_or(|(d, ..)| far > *d) {
                 ends = Some((far, a, b));
@@ -222,16 +223,19 @@ impl Zone {
             full.push((p, FLAT));
             yards.push((p, r.f() * TAU + k as f32, s));
         }
-        // i tre luoghi che ha solo questo bioma, il più ingombrante per primo
-        for (k, p) in Place::of(biome).into_iter().enumerate() {
-            let (near, far) = p.off();
+        // sette luoghi unici: i tre del paese che pesa di più, due di ognuno degli altri
+        let cover = Cover::new(biome, town, seed);
+        for (k, p) in Place::pick(biome, seed).into_iter().enumerate() {
+            let (near, far) = p.off(biome.span());
             let mut best: Option<(f32, Vec2)> = None;
             for _ in 0..400 {
                 let at = if far < f32::MAX { town + Vec2::from_angle(r.f() * TAU) * (near + (far - near) * r.f()) } else { spot(&mut r) * 0.92 };
                 // il mercato sta fra le case: del cerchio che tiene libero il borgo non gli importa
                 let skip = (p == Place::Market) as usize;
                 let free = (gap(&[(at, 0.0)], &full[skip..]) - p.room()).min(50.0);
-                if free > 5.0 && depth(at) + p.room() < -14.0 && best.is_none_or(|(b, _)| free > b) {
+                let wood = cover.wood(at);
+                let fits = if p.home() == Biome::Wood { wood > 0.55 } else { wood < 0.35 };
+                if free > 5.0 && fits && depth(at) + p.room() < -14.0 && best.is_none_or(|(b, _)| free > b) {
                     best = Some((free, at));
                 }
             }
@@ -246,7 +250,9 @@ impl Zone {
         let (many, steep) = biome.hills();
         for _ in 0..2400 {
             let (p, wide) = (spot(&mut r), 9.0 + 16.0 * r.f());
-            if hills.len() < many && away(p, wide + 3.0, &full) {
+            // nel bosco la terra è più mossa
+            let rare = cover.wood(p) < 0.5 && hills.iter().filter(|h: &&(Vec2, f32, f32)| cover.wood(h.0) < 0.5).count() > 26;
+            if hills.len() < many && !rare && away(p, wide + 3.0, &full) {
                 full.push((p, wide));
                 hills.push((p, wide, steep * (0.9 + 0.17 * wide * (0.6 + 0.7 * r.f()))));
             }
@@ -259,7 +265,7 @@ impl Zone {
             vec![]
         };
         let brief = super::quest::Brief::plain(if hunt { super::quest::Goal::Hunt } else { super::quest::Goal::of(seed) });
-        (yards.len() > 36).then_some(Zone { seed, biome, town, nests, yards, hills, route, land, lift, rank: 3, brief })
+        (yards.len() > 36).then_some(Zone { seed, biome, town, cover, nests, yards, hills, route, land, lift, rank: 3, brief })
     }
     /// I posti che il paesaggio lascia liberi.
     pub fn rings(&self) -> Vec<Ring> {
@@ -272,7 +278,7 @@ impl Zone {
         let stops = [self.land, self.lift].into_iter().chain(self.yards.iter().map(|y| y.0));
         let gates = self.nests.iter().map(|n| n.at + n.dir * (n.kind.plan().reach() + 16.0));
         let stops: Vec<Vec2> = stops.chain(gates).filter(|p| depth(*p) < -4.0).collect();
-        let mut plan = Plan::new(self.biome, self.seed, &self.rings(), &stops, self.town);
+        let mut plan = Plan::new(self.biome, self.seed, &self.rings(), &stops, self.town, self.cover.clone());
         for (at, _, s) in &self.yards {
             if let Spot::Only(p) = s
                 && let Some((skin, r)) = p.floor()
@@ -283,9 +289,7 @@ impl Zone {
         // chi c'era prima ha lasciato tracce lungo le strade
         let nests: Vec<Vec2> = self.nests.iter().map(|n| n.at).collect();
         let mut doors: Vec<(Vec2, f32)> = self.yards.iter().map(|y| (y.0, y.2.room())).chain([(self.land, 7.0), (self.lift, 8.0)]).collect();
-        if self.biome == Biome::Town {
-            doors.push((self.town, super::scape::TOWN - 6.0));
-        }
+        doors.push((self.town, self.biome.span() - 6.0));
         doors.extend(self.nests.iter().map(|n| (n.at + n.dir * (n.kind.plan().reach() + 16.0), 6.0)));
         let rings = self.rings();
         let water: Vec<(Vec2, Vec2, f32)> = plan.water.iter().flat_map(|w| w.line.windows(2).map(|s| (s[0], s[1], w.wide * 0.5 + 0.5))).collect();
@@ -332,14 +336,14 @@ impl Zone {
         let (plan, lay) = (self.plan(), self.biome.lay());
         soil.roll(self.seed % 5000 + 40, lay, self.calm(false));
         let low: Vec<_> = self.round(true).into_iter().filter(|c| !c.3).map(|c| (c.0, c.1)).collect();
-        soil.hills(&plan, lay.hills, &low, (self.biome == Biome::Town).then_some(self.town), (!self.route.is_empty()).then_some((TRACK.0, 64.0)), self.seed % 5000 + 40);
+        soil.hills(&plan, lay.hills, &low, (self.town, self.biome.span()), (!self.route.is_empty()).then_some((TRACK.0, 64.0)), self.seed % 5000 + 40);
         for (at, wide, high) in &self.hills {
             soil.mound(*at, *wide, *high);
         }
         soil.benches(&self.round(true).into_iter().filter(|c| c.3).map(|c| (c.0, c.1)).collect::<Vec<_>>(), 26.0);
         let rings = self.rings();
-        soil.erode(&plan, self.biome, self.seed, self.calm(true));
-        let mut crop = plan.paint(soil, self.biome, self.seed, &rings);
+        soil.erode(&plan, self.seed, self.calm(true));
+        let mut crop = plan.paint(soil, self.seed, &rings);
         soil.explain(&plan, self.seed, self.calm(true));
         soil.suit(&mut crop, self.seed);
         (plan, crop)
@@ -438,6 +442,8 @@ pub struct Shift {
     pub wells: Vec<f32>,
     /// Ciò che offrono i luoghi unici, e da dove si è già guardata la zona.
     pub boons: Vec<super::boon::Boon>,
+    /// Le case del borgo che servono a qualcosa.
+    pub town: Vec<super::town::House>,
     pub scouted: Vec<Vec2>,
     /// Le pattuglie che non si sono ancora incontrate.
     pub bands: Vec<Band>,
@@ -639,6 +645,7 @@ impl World {
         let quest = w.assign(&zone);
         let cote = w.perch(&zone);
         let boons = w.endow(&zone);
+        let town = w.settle_town(&zone, &plan);
         let spares = zone.brief.spares + zone.brief.helped(super::war::Mission::Evacuation) as u32;
         w.shift = Some(Shift {
             camps: vec![false; zone.yards.len()],
@@ -650,6 +657,7 @@ impl World {
             bands,
             smokes,
             boons,
+            town,
             scouted: vec![],
             ground: false,
             quest,

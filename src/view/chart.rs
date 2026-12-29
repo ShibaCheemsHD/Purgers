@@ -3,6 +3,7 @@
 use super::icons::Icon;
 use super::ui::{ALARM, BONE, COLD, GRACE, LAMP, SKY, Sign};
 use crate::sim::boon::SCOUT;
+use crate::sim::town::Help;
 use crate::sim::flora::Kind;
 use crate::sim::meadow::Crop;
 use crate::sim::scape::{Biome, Plan};
@@ -154,6 +155,20 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         done: false,
         seen: 110.0,
     }));
+    out.extend(s.town.iter().filter(|h| !h.gone).map(|h| Place {
+        at: h.at,
+        icon: match h.help {
+            Help::Shop => Icon::Crate,
+            Help::Cellar => Icon::Lift,
+            Help::Bell => Icon::Bell,
+        },
+        name: h.name().into(),
+        color: if h.rest > 0.0 { COLD } else { LAMP },
+        near: 2.5,
+        drawn: true,
+        done: false,
+        seen: 70.0,
+    }));
     let taken = |p: Vec2| s.quest.posts.iter().any(|q| !q.over() && q.at.xz().distance(p) < 14.0);
     out.extend(s.zone.yards.iter().zip(&s.seen).filter(|(y, _)| !taken(y.0)).map(|(y, been)| Place {
         at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
@@ -269,14 +284,11 @@ pub fn draw(z: &Zone) -> Vec<u8> {
     let n = SIDE as i32;
     let metre = 2.0 * ARENA / n as f32;
     let mut px = vec![Vec3::ZERO; (n * n) as usize];
-    let ground = match z.biome {
-        Biome::Wood => vec3(33.0, 34.0, 28.0),
-        _ => vec3(36.0, 42.0, 32.0),
-    };
     let land = z.plan();
     for y in 0..n {
         for x in 0..n {
             let p = (vec2(x as f32, y as f32) + 0.5) * metre - ARENA;
+            let ground = vec3(36.0, 42.0, 32.0).lerp(vec3(26.0, 31.0, 24.0), z.cover.wood(p));
             let mut c = ground * (0.92 + 0.16 * hash(x, y));
             // un riquadro ogni ottanta metri
             let g = ((p / 80.0 + 0.5).fract_gl() - 0.5).abs() * 80.0;
