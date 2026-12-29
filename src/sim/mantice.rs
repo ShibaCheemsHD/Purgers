@@ -603,6 +603,8 @@ impl World {
                 let way = ankle - hip;
                 let d = way.length().min((a + b) * 0.995);
                 let way = way.normalize();
+                // tirandosi indietro la zampa non ci arriva più: si alza il piede, non si stacca
+                let ankle = hip + way * d;
                 let out = turn * vec3(0.75 * s, 0.0, bend);
                 let out = (out - way * out.dot(way)).normalize();
                 let c = ((a * a + d * d - b * b) / (2.0 * a * d)).clamp(-1.0, 1.0);

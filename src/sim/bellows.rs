@@ -355,6 +355,16 @@ impl Bellows {
         out.ev.push(Ev::Sound(Snd::Groan, at, 2.2));
     }
 
+    /// Quanto si apre al massimo una caviglia.
+    #[cfg(test)]
+    pub fn gap(&self) -> f32 {
+        let one = |s: usize, l: usize| {
+            let (shin, foot) = (self.parts[slot(s, 4 + 3 * l)].as_ref()?, self.parts[slot(s, 5 + 3 * l)].as_ref()?);
+            Some(shin.pose.transform_point(Vec3::NEG_Y * SHIN * LEGS[l].2).distance(foot.pose.translation))
+        };
+        (0..4).filter_map(|k| one(k / 2, k % 2)).fold(0.0, f32::max)
+    }
+
     /// Come sta il corpo adesso.
     fn stance(&mut self) {
         let (t, breath) = (self.t, self.breath());

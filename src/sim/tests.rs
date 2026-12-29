@@ -5996,6 +5996,7 @@ mod bellows {
     fn mantice_cammina_senza_scatti_e_coi_piedi_a_terra() {
         let mut w = field(-48.0);
         let mut when = (Act::Stalk, 0.0);
+        let mut loose = 0.0f32;
         let (mut worst, mut deep) = (0.0f32, 0.0f32);
         let t = until(&mut w, 40.0, |w| w.bellows[0].pos.length() < 21.0);
         println!("MANTICE da 48 a 21 m in {t:.1} s");
@@ -6003,6 +6004,7 @@ mod bellows {
         for _ in 0..1500 {
             w.players[0].hp = 100.0;
             step(&mut w, Input::default());
+            loose = w.bellows[0].gap().max(loose);
             for (k, b) in w.bellows[0].bodies().enumerate() {
                 let far = b.pose.translation.distance(b.prev.translation);
                 // la spallata è una frustata: là il limite è più largo
@@ -6014,7 +6016,8 @@ mod bellows {
             }
         }
         println!("MANTICE salto massimo {worst:.2} m, pezzo {deep}, {when:?}");
-        assert!(worst < 0.6);
+        println!("MANTICE piede staccato al massimo di {loose:.2} m");
+        assert!(worst < 0.6 && loose < 0.05);
     }
     #[test]
     fn mantice_trascina_e_risputa() {
