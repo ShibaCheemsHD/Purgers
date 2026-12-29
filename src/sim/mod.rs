@@ -1151,7 +1151,7 @@ impl World {
 
         // fisica dei pezzi staccati
         self.brake();
-        self.phys.step_with_events(&crash::Loose, &());
+        self.phys.step_with_events(&crash::Loose::new(&self.chunks), &());
         self.run_gore();
         self.settle_chunks(&mut out);
         if self.tick % 12 == 0 {

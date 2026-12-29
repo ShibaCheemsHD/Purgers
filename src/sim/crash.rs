@@ -13,25 +13,63 @@ use super::voxel::{DIRS, Grid, hash3, mat, voronoi};
 use super::{Chunk, DT, Ev, MAX_CHUNKS, Out, Shot, Snd, Way, World, min_cells};
 use bevy::math::{IVec3, Mat3, Quat, Vec3};
 use rapier3d::prelude::{
-    ColliderBuilder, ColliderHandle, ContactModificationContext, GenericJointBuilder, ImpulseJointHandle, JointAxesMask, JointAxis, MassProperties, PhysicsHooks, Pose,
+    ColliderBuilder, ColliderHandle, ContactModificationContext, GenericJointBuilder, ImpulseJointHandle, JointAxesMask, JointAxis, MassProperties, PhysicsHooks, Pose, SolverContact,
     RigidBodyBuilder, RigidBodyHandle, SharedShape,
 };
 
 /// Le due facce di una crepa si sfilano l'una dall'altra. Per il motore invece due pezzi che nascono incastrati si spingono di
 /// lato con tutta la forza che ha, e l'attrito di quella spinta teneva su una casa intera: si toccano solo dove non sono già
 /// uno dentro l'altro. In verticale no: lì il peso schiaccia davvero (`wreck`).
-pub struct Loose;
-impl PhysicsHooks for Loose {
-    fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
-        if c.rigid_body1.is_none() || c.rigid_body2.is_none() {
-            return;
-        }
-        let Some(m) = c.rigid_mut() else { return };
-        if m.normal.y.abs() < 0.6 {
-            m.solver_contacts.retain(|s| s.dist > -WEDGE);
-        }
+///
+/// E le scatole con cui il motore vede un pezzo sono più larghe del muro vero: una casa ci restava appoggiata con venti
+/// centimetri d'aria sotto. Ogni contatto si misura quindi sul muro che c'è davvero.
+pub struct Loose<'a>(std::collections::HashMap<RigidBodyHandle, &'a Grid>);
+impl<'a> Loose<'a> {
+    pub fn new(chunks: &'a [Chunk]) -> Self {
+        let big = |c: &&Chunk| c.body.grid.count as f32 * c.body.grid.size.powi(3) > SOLID && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter);
+        Loose(chunks.iter().filter(big).map(|c| (c.rb, &c.body.grid)).collect())
+    }
+    /// Quanti metri di vuoto ci sono fra il bordo della scatola e il primo cubetto vero, andando verso `d`.
+    fn air(&self, c: &ContactModificationContext, rb: Option<RigidBodyHandle>, p: Vec3, d: Vec3) -> Option<f32> {
+        let Some((rb, g)) = rb.and_then(|rb| Some((rb, *self.0.get(&rb)?))) else { return Some(0.0) };
+        let pose = c.bodies[rb].position();
+        let (p, d) = (pose.inverse_transform_point(p), pose.rotation.inverse() * d);
+        let (u, v) = d.any_orthonormal_pair();
+        let steps = (DEEP / g.size) as i32;
+        (-1..=steps).map(|k| k as f32 * g.size).find(|t| {
+            (0..17).any(|k| {
+                let r = [0.0, 0.12, 0.25][(k + 7) / 8];
+                let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let q = p + d * *t + (u * cos + v * sin) * r;
+                matter::firm(g.get(((q - g.origin) / g.size).floor().as_ivec3()))
+            })
+        }).map(|t| t.max(0.0))
     }
 }
+impl PhysicsHooks for Loose<'_> {
+    fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
+        let (one, two) = (c.rigid_body1, c.rigid_body2);
+        let ground = one.is_none() || two.is_none();
+        let Some(m) = c.rigid() else { return };
+        let n = *m.normal;
+        let real = |s: &SolverContact| {
+            let air = self.air(c, one, s.anchor1, -n).zip(self.air(c, two, s.anchor2, n));
+            air.map(|(a, b)| a + b).or(ground.then_some(DEEP))
+        };
+        let real: Vec<Option<f32>> = m.solver_contacts.iter().map(real).collect();
+        let Some(m) = c.rigid_mut() else { return };
+        let mut k = 0;
+        m.solver_contacts.retain_mut(|s| {
+            let air = real[k];
+            k += 1;
+            s.dist += air.unwrap_or(0.0);
+            air.is_some() && (ground || n.y.abs() >= 0.6 || s.dist > -WEDGE)
+        });
+    }
+}
+/// Oltre quanti metri cubi un pezzo si misura sul muro vero, e fin dove si cerca.
+const SOLID: f32 = 0.1;
+const DEEP: f32 = 0.8;
 /// Metri oltre i quali due pezzi non si sono scontrati: sono nati incastrati.
 const WEDGE: f32 = 0.12;
 
@@ -59,7 +97,7 @@ const CAPS: usize = 10;
 pub const SLAB: f32 = 1.2;
 /// Quanto regge ancora un muro mentre si schiaccia, rispetto a prima di cedere: superato il picco la malta è polvere, e la
 /// parete sottile si gonfia di lato.
-const HUSK: f32 = 0.3;
+const HUSK: f32 = 0.2;
 /// Quanto sono grossi i pezzi in cui si rompe un muro: a che punto l'urto lo stira troppo in fretta perché regga intero
 /// (legge di Grady: la misura va con la distanza dalla botta diviso la velocità, alla due terzi).
 const GRAIN: f32 = 6.5;
@@ -80,6 +118,8 @@ const HOUSE: f32 = 12.0;
 const LONG: f32 = 4.0;
 /// Metri al secondo, contando anche la punta, sotto i quali un pezzo è fermo e non si piega.
 const STIR: f32 = 1.0;
+/// Quanto è ancora dritto un pezzo inclinato di dieci gradi.
+const TIPPED: f32 = 0.985;
 /// Quanto della resistenza della materia tengono i giunti: un muro si apre nella malta, un assito nei chiodi.
 pub const JOINT: f32 = 0.05;
 const NAILS: f32 = 0.25;
@@ -100,6 +140,10 @@ const FIBRE: f32 = 0.9;
 const STIFF: f32 = 1.2;
 /// Secondi dopo i quali una cerniera si strappa comunque.
 const HOLDS: f32 = 2.5;
+/// Radianti al secondo sotto i quali una cerniera di muro non si sta più piegando.
+const IDLE: f32 = 0.03;
+/// Entro quanti metri dalla crepa ci dev'essere ancora muro.
+const GRIP: f32 = 0.6;
 const NONE: u32 = u32::MAX;
 
 /// Ciò che si è rotto ma non ancora staccato: due monconi, o un tronco e il suo ceppo, uniti dal lato che non si è aperto.
@@ -116,6 +160,9 @@ pub struct Hinge {
     rest: Quat,
     give: f32,
     age: f32,
+    /// Quant'era piegata al passo prima, e da quanto non si piega più.
+    bent: f32,
+    idle: f32,
 }
 
 /// Una sezione del pezzo.
@@ -532,6 +579,16 @@ fn sound(long: f32) -> f32 {
 }
 
 /// Un pezzo di muro abbastanza grosso da essere una lastra.
+/// Il pezzo ha davvero muro in quel punto.
+fn clings(c: &Chunk, at: Vec3) -> bool {
+    let g = &c.body.grid;
+    let p = (c.body.pose.inverse_transform_point(at) - g.origin) / g.size;
+    let far = GRIP / g.size;
+    let (lo, hi) = ((p - far).floor().as_ivec3(), (p + far).floor().as_ivec3());
+    (lo.x..=hi.x).any(|x| {
+        (lo.y..=hi.y).any(|y| (lo.z..=hi.z).any(|z| (Vec3::new(x as f32, y as f32, z as f32) + 0.5).distance(p) < far && matter::firm(g.get(IVec3::new(x, y, z)))))
+    })
+}
 fn wall(c: &Chunk) -> bool {
     let g = &c.body.grid;
     g.count as f32 * g.size.powi(3) >= SLAB && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter)
@@ -560,8 +617,8 @@ enum Other {
 }
 struct Touch {
     at: Vec3,
-    /// Uno per uno: la media, in una casa, cade in mezzo alla stanza, dove non c'è muro.
-    spots: Vec<Vec3>,
+    /// Uno per uno, con la sua spinta: la media, in una casa, cade in mezzo alla stanza, dove non c'è muro.
+    spots: Vec<(Vec3, f32)>,
     /// Verso dove è spinto il pezzo, con quanta forza per secondo, e a che velocità ci è arrivato.
     n: Vec3,
     push: f32,
@@ -574,7 +631,7 @@ struct Touch {
 impl Touch {
     /// Quanto un punto è lontano da dove si tocca.
     fn far(&self, p: Vec3) -> f32 {
-        self.spots.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min)
+        self.spots.iter().map(|s| s.0.distance(p)).fold(f32::MAX, f32::min)
     }
 }
 
@@ -760,7 +817,7 @@ impl World {
         let turn = h.map(|b| self.phys.bodies[b].position().rotation);
         let to = Quat::from_rotation_arc(Vec3::X, axis);
         let frame = turn.map(|r| r.inverse() * to);
-        let hinge = Hinge { joint: ImpulseJointHandle::invalid(), ends, stump, top, at, frame, rest: turn[0].inverse() * turn[1], give, age: 0.0 };
+        let hinge = Hinge { joint: ImpulseJointHandle::invalid(), ends, stump, top, at, frame, rest: turn[0].inverse() * turn[1], give, age: 0.0, bent: 0.0, idle: 0.0 };
         self.hinges.push(hinge);
         self.fasten(self.hinges.len() - 1);
     }
@@ -809,7 +866,16 @@ impl World {
                 let t = b.map(|b| self.phys.bodies[b].position().rotation);
                 (h.rest.inverse() * (t[0].inverse() * t[1])).angle_between(Quat::IDENTITY)
             });
-            if bent.is_none_or(|b| b > h.give) || h.age > HOLDS {
+            // il muro tiene un momento mentre si piega, ma non sa stare appeso: se non gira più, d'ora in poi contano solo gli
+            // appoggi veri. Il legno invece ha le fibre, e all'inizio gira piano
+            let (now, was) = (bent.unwrap_or(0.0), h.bent);
+            let (slow, long) = if h.stump.is_none() { (IDLE, 0.25) } else { (0.02, 0.4) };
+            let idle = if (now - was).abs() < slow * DT { h.idle + DT } else { 0.0 };
+            (self.hinges[k].bent, self.hinges[k].idle) = (now, idle);
+            let h = &self.hinges[k];
+            // una crepa tiene finché c'è muro da tutte e due le parti: schiacciato quello, un masso restava agganciato al vuoto
+            let grips = h.stump.is_some() || ends.iter().all(|e| self.chunk(*e).is_some_and(|k| clings(&self.chunks[k], h.at)));
+            if bent.is_none_or(|b| b > h.give) || h.age > HOLDS || idle > long || !grips {
                 let h = self.hinges.swap_remove(k);
                 if !moved {
                     self.phys.remove_impulse_joint(h.joint);
@@ -880,7 +946,9 @@ impl World {
             let b = &self.phys.bodies[c.rb];
             // chi è fermo posa su tutto ciò che tocca, e i pochi punti che dà il motore non bastano a dirlo
             let long = c.body.grid.dims.max_element() as f32 * c.body.grid.size;
-            if b.linvel().length() + b.angvel().length() * long * 0.5 < STIR {
+            // mezza casa storta però non sta in bilico tutta d'un pezzo: i muri non sono fatti per portare di lato
+            let tipped = huge(c) && (c.body.pose.rotation * Vec3::Y).y < TIPPED;
+            if !tipped && b.linvel().length() + b.angvel().length() * long * 0.5 < STIR {
                 continue;
             }
             let turn = c.body.pose.rotation.inverse();
@@ -899,7 +967,8 @@ impl World {
             } else {
                 let touches = self.touches(c, &h);
                 let all: f32 = touches.iter().map(|t| t.push).sum();
-                touches.iter().filter(|_| all > 0.0).for_each(|t| on(t.at, hold * (t.push / all)));
+                let spots = touches.iter().filter(|_| all > 0.0).flat_map(|t| &t.spots);
+                spots.for_each(|s| on(s.0, hold * (s.1 / all)));
             }
             let Some(mut k) = bend(&c.body.grid, &loads, turn * b.angvel()) else { continue };
             k.over /= sound(long);
@@ -985,15 +1054,17 @@ impl World {
     pub(super) fn sag(&mut self, out: &mut Out) {
         // un pezzo di casa intero pesa troppo per appoggiarsi, anche a ciò che resta dei suoi muri: schiaccia subito ciò che tocca
         let slow = |c: &&Chunk| {
-            let (wait, fast) = if huge(c) { (0.1, 4.0) } else { (0.4, 1.2) };
-            c.age > c.numb.max(wait) && c.vel.length() < fast && wall(c) && height(c) > STAND
+            let (wait, fast) = if huge(c) { (0.03, 4.0) } else { (c.numb.max(0.4), 1.2) };
+            c.age > wait && c.vel.length() < fast && wall(c) && height(c) > STAND
         };
         // uno per passo: gli altri aspettano il loro turno
         let Some(c) = self.chunks.iter().filter(slow).max_by_key(|c| c.body.grid.count) else { return };
         let h = Knock { id: c.body.id, vel: c.vel, spin: c.spin, jerk: 0.0, weight: 0.0 };
         let touches = self.touches(c, &h);
         let k = self.chunk(h.id).unwrap();
-        self.chunks[k].numb = self.chunks[k].age + if huge(&self.chunks[k]) { 0.05 } else { 0.4 };
+        if !huge(&self.chunks[k]) {
+            self.chunks[k].numb = self.chunks[k].age + 0.4;
+        }
         // il peso preme su tutti e due: ciò che gli sta sotto si schiaccia quanto lui
         let mass = self.phys.bodies[self.chunks[k].rb].mass();
         let under = self.under(k, mass);
@@ -1047,12 +1118,13 @@ impl World {
                     if push <= 0.0 || s.is_empty() {
                         continue;
                     }
-                    let spot = |s| {
+                    let spot = |s: &SolverContact| {
                         let (a, b) = m.data.solver_contact_world_points(s, &self.phys.bodies);
-                        (a + b) * 0.5
+                        let push = m.points.get((s.contact_id[0] & 0x7fff_ffff) as usize).map_or(0.0, |p| p.data.impulse);
+                        ((a + b) * 0.5, push)
                     };
-                    let spots: Vec<Vec3> = s.iter().map(spot).collect();
-                    let at = spots.iter().sum::<Vec3>() / s.len() as f32;
+                    let spots: Vec<(Vec3, f32)> = s.iter().map(spot).collect();
+                    let at = spots.iter().map(|s| s.0).sum::<Vec3>() / s.len() as f32;
                     all.push((at, m.data.normal * sign, push, far, spots));
                 }
             }
@@ -1065,7 +1137,7 @@ impl World {
             let d = b.pose.rotation.inverse() * d;
             (0..5).map(|k| g.get(((p + d * g.size * k as f32 * 0.7 - g.origin) / g.size).floor().as_ivec3())).find(|m| matter::firm(*m))
         };
-        let sort = |(at, n, push, far, spots): (Vec3, Vec3, f32, ColliderHandle, Vec<Vec3>)| {
+        let sort = |(at, n, push, far, spots): (Vec3, Vec3, f32, ColliderHandle, Vec<(Vec3, f32)>)| {
             // può essersi già spezzato in questo stesso passo
             let co = self.phys.colliders.get(far)?;
             let (other, with) = if co.parent().is_some() {
@@ -1253,10 +1325,13 @@ impl World {
         // ne resta, in joule
         let cost = |i: usize| g.matter(i).load * super::prop::SOUND * HUSK * g0 * cube;
         let place = |i: usize| pose.transform_point(g.center(g.cell_of(i)));
-        // quanto è entrato ogni cubetto in ciò che tocca
+        // quanto è entrato ogni cubetto in ciò che tocca. Il peso non preme uguale dappertutto: accanto al buco preme di più, lì
+        // il muro cede per primo, ed è da quella parte che l'edificio si piega
+        let most = touches.iter().flat_map(|t| &t.spots).map(|s| s.1).fold(1e-3, f32::max);
         let into = |p: Vec3| {
             let deep = touches.iter().flat_map(|t| t.spots.iter().map(move |s| (t, s))).map(|(t, at)| {
-                let d = p - *at;
+                let d = p - at.0;
+                let sink = if still { sink * (at.1 / most) } else { sink };
                 let up = d.dot(t.n);
                 // un suolo piano regge tutto il bordo, un sasso solo il pezzo che gli sta sopra
                 let wide = if t.n.y > 0.7 && t.other != Other::Chunk { 3.0 } else { 0.9 };
@@ -1322,6 +1397,9 @@ impl World {
         }
         // il resto prosegue con ciò che lo schiacciamento non gli ha tolto
         let (vel, spin) = if still { (after.0 + drop, after.1) } else { (after.0.lerp(h.vel, keep), after.1.lerp(h.spin, keep)) };
+        // se il muro costa meno di quanto il peso dà scendendo, non rallenta: accelera
+        let more = 2.0 * (left - run).max(0.0) / load;
+        let vel = if still { vel } else { vel + Vec3::NEG_Y * ((vel.y * vel.y + more).sqrt() - vel.y.abs()) };
         for cells in parts {
             let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
             let mut v = vel + spin.cross(mid - com);
