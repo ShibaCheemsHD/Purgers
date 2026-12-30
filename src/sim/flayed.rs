@@ -36,6 +36,8 @@ const RAISE: (f32, f32) = (0.52, 0.38);
 const BITE: f32 = 0.10;
 const WRENCH: f32 = 0.62;
 const COIL: f32 = 0.30;
+/// Quanto dura in più la carica di un colpo che chi gioca non può vedere.
+const BEHIND: f32 = 1.5;
 /// Quanto le punte entrano nel terreno.
 const SINK: f32 = 0.05 * SIZE;
 /// In parete va più piano che in piano.
@@ -506,6 +508,10 @@ pub struct Flayed {
     cool: f32,
     /// Altri stanno già saltando: aspetta il suo turno, corre sotto e basta.
     pub(super) queue: bool,
+    /// Un altro ha appena colpito, o chi gioca deve respirare: sta sotto, minaccia, ma il colpo aspetta.
+    pub(super) wait: bool,
+    /// Chi gioca non lo sta guardando: il suo colpo si carica più a lungo, e si sente.
+    pub(super) unseen: bool,
     /// Aggiramento di un ostacolo: verso e secondi.
     detour: (f32, f32),
     /// Secondi passati contro un ostacolo; scende quando è libero.
@@ -614,6 +620,8 @@ impl Flayed {
             phase: rng.f(),
             cool: 0.6 + rng.f(),
             queue: false,
+            wait: false,
+            unseen: false,
             detour: (1.0, 0.0),
             stuck: 0.0,
             butt: None,
@@ -692,6 +700,20 @@ impl Flayed {
     /// Sta prendendo lo slancio, o è già in volo.
     pub(super) fn leaping(&self) -> bool {
         matches!(self.act, Act::Coil | Act::Leap { .. })
+    }
+    /// Ha appena cominciato a caricare un colpo o un balzo.
+    pub(super) fn poised(&self) -> bool {
+        matches!(self.act, Act::Raise(_) | Act::Coil)
+    }
+    /// Un attacco già partito, che a questa distanza arriverebbe adesso. Con `far` zero basta che sia cominciato.
+    pub(super) fn striking(&self, far: f32) -> bool {
+        match self.act {
+            Act::Raise(_) => far == 0.0 || self.t > 0.25 && far < 2.6,
+            Act::Stab { hit, .. } => !hit && far < 2.6,
+            Act::Coil => far == 0.0,
+            Act::Leap { hit } => !hit && far < 4.0,
+            _ => false,
+        }
     }
     pub fn airborne(&self) -> bool {
         matches!(self.act, Act::Leap { .. } | Act::Toss(_))
@@ -1513,6 +1535,10 @@ impl Flayed {
                     if self.grip.done(self.pos, goal, walls) {
                         self.spring(player, walls, out);
                     }
+                } else if self.wait && dist < reach + 0.6 && level {
+                    // non è il suo momento: gli resta davanti a fauci aperte
+                    pace *= 0.12;
+                    gape = 0.6 + 0.25 * (time * 7.0).sin();
                 } else if dist < reach && level && self.cool <= 0.0 {
                     let one = blades[0] > 0.0 && blades[1] > 0.0 && rng.f() < 0.55;
                     let s = match (blades[0] > 0.0, blades[1] > 0.0) {
@@ -1522,10 +1548,14 @@ impl Flayed {
                         _ => 0.0,
                     };
                     self.set(Act::Raise(s));
+                    if self.unseen {
+                        out.ev.push(Ev::Sound(Snd::Roar, self.center(), 0.8));
+                    }
                 } else if (3.2..5.6).contains(&dist)
                     && rise < HIGH
                     && (rung.is_none() || rise < 1.5)
                     && !self.queue
+                    && !self.wait
                     && legs > 0.8
                     && self.cool <= 0.0
                     && fwd.dot(to / dist) > 0.92
@@ -1589,7 +1619,8 @@ impl Flayed {
                 pace = pace * 0.35 + flee * 0.85 * legs;
                 gape = 0.85;
                 self.tilt_v.y += 9.0 * dt;
-                if self.t > if b == 0.0 { RAISE.0 } else { RAISE.1 } {
+                let long = if b == 0.0 { RAISE.0 } else { RAISE.1 };
+                if self.t > long * if self.unseen { BEHIND } else { 1.0 } {
                     self.set(Act::Stab { blade: b, hit: false });
                     out.ev.push(Ev::Sound(Snd::Whoosh, self.center(), 0.7));
                 }

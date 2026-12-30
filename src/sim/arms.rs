@@ -81,8 +81,6 @@ const CATCH: f32 = 0.6;
 const BREATH: f32 = 0.20;
 /// Rimasto a secco non si corre finché non ne è tornato tanto così.
 const WIND: f32 = 0.20;
-/// Secondi tra uno scatto e il prossimo.
-const FLAP: f32 = 0.40;
 /// Un clic destro dato un attimo prima di poter partire vale lo stesso.
 const EAGER: f32 = 0.20;
 
@@ -140,6 +138,9 @@ pub struct Kit {
     rest: f32,
     pub spent: bool,
     pub since_wing: f32,
+    /// Il tasto dello scatto premuto un attimo prima vale lo stesso; e da quanto non c'è una schivata all'ultimo.
+    pub(super) early: f32,
+    pub since_clean: f32,
     /// Una pressione arrivata mentre il colpo di prima stava finendo.
     pub(super) tap: bool,
     /// Il grilletto a vuoto si è già sentito: aspetta che venga rilasciato.
@@ -168,6 +169,8 @@ impl Default for Kit {
             rest: 9.0,
             spent: false,
             since_wing: 9.0,
+            early: 0.0,
+            since_clean: 9.0,
             tap: false,
             dry: false,
         }
@@ -188,6 +191,11 @@ impl Kit {
         (self.breath, self.rest) = ((self.breath - much).max(0.0), 0.0);
         self.spent |= self.breath <= 0.0;
     }
+    /// Fiato che torna subito.
+    pub(super) fn gift(&mut self, much: f32) {
+        self.breath = (self.breath + much).min(1.0);
+        self.spent = false;
+    }
     pub(super) fn trot(&mut self) {
         self.toil(TROT * DT);
     }
@@ -198,6 +206,7 @@ impl Kit {
         self.toil(HEAVE * if self.mods.has(Mod::Haft) { 0.5 } else { 1.0 });
     }
     pub(super) fn breathe(&mut self) {
+        self.since_clean += DT;
         self.rest += DT;
         if self.rest > CATCH {
             self.breath = (self.breath + BREATH * DT).min(1.0);
@@ -282,34 +291,6 @@ pub fn steam(q: f32) -> Shot {
 }
 
 impl World {
-    /// Colpo d'ala: uno scatto dove si sta andando, o in alto da fermi.
-    pub(super) fn flap(p: &mut Player, inp: &Input, dir: Vec3, out: &mut Out) {
-        let k = &mut p.kit;
-        k.breathe();
-        k.since_wing += DT;
-        if !inp.dash || k.breath < WING || k.since_wing < FLAP {
-            return;
-        }
-        // lo scatto tronca il colpo di lama: non si resta mai legati a un movimento
-        k.toil(WING);
-        (k.since_wing, k.swing, k.slam) = (0.0, None, None);
-        if dir.length() > 0.1 {
-            let d = dir.normalize();
-            p.vel = vec3(d.x * 14.0, 3.0, d.z * 14.0);
-        } else {
-            p.vel.y = 9.6;
-        }
-        (p.grounded, p.air) = (false, 1.0);
-        if p.mire > 0.0 {
-            // il colpo d'ala se lo strappa di dosso
-            let cells = (0..14).map(|k| (p.pos + vec3((k as f32 * 2.4).cos() * 0.35, 0.05 + 0.05 * k as f32, (k as f32 * 2.4).sin() * 0.35), super::voxel::mat::PHLEGM)).collect();
-            out.ev.push(Ev::Voxels { cells, size: 0.035, dir: Vec3::Y, force: 3.0 });
-            p.mire = 0.0;
-        }
-        out.ev.push(Ev::Wing(p.pos));
-        out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y, 1.6));
-    }
-
     /// Ciò che passa da solo: pressione che cala, ricarica, colpo di lama in corso. Vero se l'arma è occupata.
     pub(super) fn handle(&mut self, i: usize, inp: &Input, out: &mut Out) -> bool {
         let p = &mut self.players[i];

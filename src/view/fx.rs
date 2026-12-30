@@ -777,6 +777,22 @@ pub fn spawn(
                 spray.c.ring(*p + Vec3::Y * 0.10, Vec3::Y, 1.9, 0.24, vec4(1.2, 1.1, 0.9, 0.7));
                 look.shake(0.12);
             }
+            Ev::Dash { at, way, clean } => {
+                // l'aria si apre dietro: un anello di traverso alla strada e la polvere che resta indietro
+                spray.c.ring(*at + Vec3::Y * 1.0 + *way * 0.6, *way, 1.7, 0.20, vec4(1.5, 1.4, 1.2, 0.6));
+                for _ in 0..5 {
+                    let side = vec3(spray.r() - 0.5, 0.2 * spray.r(), spray.r() - 0.5);
+                    let (v, size) = (-*way * (3.0 + 4.0 * spray.r()) + side * 3.0, 0.5 + 0.4 * spray.r());
+                    spray.c.smoke(*at + Vec3::Y * 0.3 + side, v, size, 0.40, dust().with_w(0.45));
+                }
+                look.lunge(0.30);
+                if *clean {
+                    // schivata all'ultimo: un lampo d'oro, che si riconosce anche con la coda dell'occhio
+                    spray.c.ring(*at + Vec3::Y * 1.0, Vec3::Y, 3.6, 0.34, vec4(3.2, 2.3, 0.7, 0.9));
+                    spray.c.sparks(*at + Vec3::Y, Vec3::Y, 14, 6.0, 5.0, spark());
+                    look.lunge(0.18);
+                }
+            }
             Ev::Unfurl { at, dir } => {
                 // il primo battito schiaccia l'aria a terra
                 spray.c.surge(view.sim.soil.on(*at), 5.5, 0.7, 1.4, dust().with_w(0.6));

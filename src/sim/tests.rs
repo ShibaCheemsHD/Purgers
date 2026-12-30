@@ -1136,7 +1136,7 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
         })
         .fold(0.0, f32::max);
     println!("ALA: {far:.1} m di lato, secondo colpo subito dopo {y:.2} m");
-    assert!((4.0..9.0).contains(&far) && y < 0.1, "senza fiato non si scatta");
+    assert!((8.5..12.5).contains(&far) && y < 0.1, "senza fiato non si scatta");
     steps(&mut w, inp, 240);
     steps(&mut w, Input { dash: true, ..inp }, 1);
     let y = (0..60)
@@ -1146,7 +1146,58 @@ fn colpo_d_ala_sposta_e_si_ricarica() {
         })
         .fold(0.0, f32::max);
     println!("ALA: da fermi sale di {y:.1} m");
-    assert!((2.0..4.0).contains(&y));
+    assert!((3.5..6.5).contains(&y));
+}
+/// In sequenza finché c'è fiato, anche premendo un po' prima; col salto tenuto si sale.
+#[test]
+fn scatto_in_sequenza_e_in_alto() {
+    let run = |up: bool, mv: Vec2| {
+        let (mut w, inp) = armed(Arm::Boiler);
+        let (mut n, mut top, mut chain) = (0, 0.0f32, 0.0);
+        for k in 0..240 {
+            let was = w.players[0].kit.since_wing;
+            // un tocco ogni 15 passi: sempre prima che lo scatto in corso sia finito
+            w.step(&[Input { dash: k % 15 == 0 && k < 75, up, mv: if k < 75 { mv } else { Vec2::ZERO }, ..inp }]);
+            let p = &w.players[0];
+            assert!(p.pos.is_finite() && p.pos.y >= -0.1);
+            if p.kit.since_wing < was {
+                (n, chain) = (n + 1, k as f32 * DT);
+            }
+            top = top.max(p.pos.y);
+        }
+        assert!(w.players[0].grounded, "è tornato a terra");
+        (n, top, w.players[0].pos.with_y(0.0).length(), chain)
+    };
+    let (flat, up, slant) = (run(false, Vec2::X), run(true, Vec2::ZERO), run(true, Vec2::X));
+    println!("SCATTI (quanti, quota, strada, ultimo a): in piano {flat:.1?}, in alto {up:.1?}, in diagonale {slant:.1?}");
+    assert!(flat.0 == 4 && flat.2 > 26.0 && flat.1 < 2.0 && flat.3 < 1.3);
+    assert!(up.0 == 4 && up.1 > 12.0 && slant.1 > 7.0 && slant.2 > 15.0);
+}
+/// Travolge chi sta in mezzo, scansa chi è addosso, e per quel poco non lo tocca nessuno.
+#[test]
+fn scatto_apre_un_varco() {
+    let (mut w, inp) = armed(Arm::Boiler);
+    w.pack.clear();
+    w.fleas.clear();
+    let me = w.players[0].pos;
+    // tre sulla strada, tre attorno
+    for d in [3.0, 5.0, 7.0] {
+        w.spawn_flayed(me + Vec3::X * d, 0.0, Mode::Fight);
+    }
+    for a in [2.2f32, 3.1, 4.0] {
+        w.spawn_flayed(me + vec3(a.cos(), 0.0, a.sin()) * 1.6, 0.0, Mode::Fight);
+    }
+    w.rouse();
+    let (was, hp) = (w.pack.iter().map(|f| f.pos).collect::<Vec<_>>(), w.players[0].hp);
+    steps(&mut w, Input { dash: true, mv: Vec2::X, ..inp }, 1);
+    steps(&mut w, Input { mv: Vec2::X, ..inp }, 12);
+    assert_eq!(w.players[0].hp, hp, "durante lo scatto nessuno lo tocca");
+    steps(&mut w, inp, 18);
+    let went = w.players[0].pos.x - me.x;
+    let moved: Vec<f32> = w.pack.iter().zip(&was).map(|(f, p)| f.pos.distance(*p)).collect();
+    println!("VARCO: fatti {went:.1} m, spostati di {moved:.1?} m, in vita {}", w.pack.len());
+    assert!(w.pack.len() == 6 && went > 7.0, "lo scatto passa, e non uccide");
+    assert!(moved[..3].iter().all(|m| *m > 1.5) && moved[3..].iter().filter(|m| **m > 0.6).count() >= 2, "{moved:?}");
 }
 
 // ------------------------------------------------------------------------ nido
@@ -3653,9 +3704,121 @@ mod folla {
         assert!(w.pack.is_empty() && w.fleas.is_empty(), "non si finiscono mai");
         assert!(deaths <= limit, "troppo duro");
     }
+    /// Quanto preme la folla su una persona normale: si accorge tardi di chi ha addosso, scatta solo a volte, non cade mai.
+    #[derive(Default, Debug, Clone, Copy)]
+    pub struct Strain {
+        /// Al minuto: vita persa, colpi presi.
+        pub lost: f32,
+        pub hits: f32,
+        /// Parte dei colpi arrivati a meno di 0,7 s dal precedente, e da fuori dallo sguardo.
+        pub piled: f32,
+        pub blind: f32,
+        /// Media di chi attacca, il massimo, e quanti stanno entro 4 m.
+        pub hunt: f32,
+        pub most: f32,
+        pub near: f32,
+        /// Uccisi al minuto.
+        pub kills: f32,
+        /// Parte del tempo in cui nessuno sta attaccando da vicino.
+        pub lull: f32,
+    }
+    /// `siege`: gruppi che arrivano come all'attesa del montacarichi; se no il gruppo si rinnova quando è quasi finito.
+    fn strain(flayed: usize, fleas: usize, siege: bool, seed: u64) -> Strain {
+        let mut w = horde(if siege { 0 } else { flayed }, if siege { 0 } else { fleas }, seed);
+        w.pack.iter_mut().for_each(|f| f.alarm());
+        let (mut hand, mut dice) = (Hand { slow: 0.8, shake: 3.4, ..Hand::new(false) }, Rng::new(seed + 90));
+        let (mut s, mut last, mut late, mut wait) = (Strain::default(), 9.0f32, 0.0f32, 0.0f32);
+        let secs = 90;
+        for n in 0..secs * 60 {
+            w.calm = 9.0;
+            let alive = w.pack.len() + w.fleas.len();
+            let due = if siege {
+                n % (super::super::shift::SIEGE.1 * 60.0) as i32 == 0 && alive < super::super::shift::SIEGE.0
+            } else {
+                wait -= DT;
+                w.pack.len() <= flayed / 4 && wait < 0.0
+            };
+            if due && n > 0 || due && siege {
+                wait = 12.0;
+                let a = dice.f() * 6.28;
+                let at = w.players[0].pos + vec3(a.cos(), 0.0, a.sin()) * 42.0;
+                w.gather_at(at, flayed, fleas, super::super::mind::Mind::awake());
+            }
+            let mut inp = hand.play(&w, n as f32 * DT);
+            // la persona ci mette quattro decimi a capire che ne ha uno addosso, e poi non sempre scatta
+            let me = w.players[0].pos;
+            let by = w.pack.iter().any(|f| f.pos.distance(me) < 2.6);
+            late = if by { late + DT } else { 0.0 };
+            inp.dash = late > 0.4 && dice.f() < 0.025;
+            let hp = w.players[0].hp;
+            w.step(&[inp]);
+            let p = &mut w.players[0];
+            last += DT;
+            if p.hp < hp - 0.5 {
+                s.lost += hp - p.hp;
+                s.hits += 1.0;
+                s.piled += (last < 0.7) as i32 as f32;
+                let face = vec3(-p.yaw.sin(), 0.0, -p.yaw.cos());
+                s.blind += (face.dot(p.bite) < 0.3) as i32 as f32;
+                last = 0.0;
+            }
+            (p.hp, p.hurt.part) = (100.0, [0.0; 4]);
+            (p.limp, p.steady) = (None, 0.0);
+            let c = p.pos;
+            let hot: Vec<f32> = w.pack.iter().filter(|f| f.mind.mood == super::super::mind::Mood::Hunt).map(|f| f.pos.distance(c)).collect();
+            s.hunt += hot.len() as f32;
+            s.most = s.most.max(hot.len() as f32);
+            s.lull += hot.iter().all(|d| *d > 6.0) as i32 as f32;
+            s.near += w.pack.iter().filter(|f| f.pos.distance(c) < 4.0).count() as f32;
+        }
+        let (steps, min) = (secs as f32 * 60.0, secs as f32 / 60.0);
+        (s.piled, s.blind) = (s.piled / s.hits.max(1.0), s.blind / s.hits.max(1.0));
+        (s.hunt, s.near, s.lull) = (s.hunt / steps, s.near / steps, s.lull / steps);
+        (s.lost, s.hits, s.kills) = (s.lost / min, s.hits / min, (w.kills + w.squashed) as f32 / min);
+        s
+    }
+    /// Media di sei semi.
+    fn strained(name: &str, flayed: usize, fleas: usize, siege: bool) -> Strain {
+        let all = side(|k| strain(flayed, fleas, siege, k));
+        let of = |g: fn(&Strain) -> f32| all.iter().map(g).sum::<f32>() / all.len() as f32;
+        let s = Strain {
+            lost: of(|s| s.lost),
+            hits: of(|s| s.hits),
+            piled: of(|s| s.piled),
+            blind: of(|s| s.blind),
+            hunt: of(|s| s.hunt),
+            most: of(|s| s.most),
+            near: of(|s| s.near),
+            kills: of(|s| s.kills),
+            lull: of(|s| s.lull),
+        };
+        println!(
+            "PRESSIONE {name}: danno {:.0}/min, colpi {:.1}/min (ammucchiati {:.0}%, alle spalle {:.0}%), attaccano {:.1} (max {:.0}), entro 4 m {:.1}, uccisi {:.0}/min, tregua {:.0}%",
+            s.lost, s.hits, s.piled * 100.0, s.blind * 100.0, s.hunt, s.most, s.near, s.kills, s.lull * 100.0
+        );
+        s
+    }
+    #[test]
+    fn folla_pressione_piccola() {
+        strained("pattuglia 5+7", 5, 7, false);
+    }
+    #[test]
+    fn folla_pressione_media() {
+        strained("pattuglia 10+9", 10, 9, false);
+    }
+    #[test]
+    fn folla_pressione_grande() {
+        strained("pattuglia 15+13", 15, 13, false);
+    }
+    #[test]
+    fn folla_pressione_assedio() {
+        let (a, b) = super::super::shift::SQUAD;
+        strained("assedio", a, b, true);
+    }
     /// Un minuto come l'attesa del montacarichi: ondate da ogni parte, che sanno già dove andare.
     fn waves(seed: u64, good: bool) -> (f32, usize) {
         let mut w = horde(0, 0, seed);
+        let mut late = 0.0f32;
         let (mut hand, mut dice) = (Hand::new(good), Rng::new(seed + 40));
         let (mut lost, mut deaths, mut most, mut shots, mut sum) = (0.0, 0, 0, 0, 0);
         for n in 0..60 * 60 {
@@ -3668,7 +3831,11 @@ mod folla {
                 let many = super::super::shift::SQUAD;
                 w.gather_at(at, many.0, many.1, super::super::mind::Mind::awake());
             }
-            let inp = hand.play(&w, n as f32 * DT);
+            // riflessi da persona: lo scatto nuovo, dato nell'istante giusto ogni volta, rende quasi intoccabili
+            let mut inp = hand.play(&w, n as f32 * DT);
+            let me = w.players[0].pos;
+            late = if w.pack.iter().any(|f| f.pos.distance(me) < 2.6) { late + DT } else { 0.0 };
+            inp.dash = late > if good { 0.25 } else { 0.4 } && dice.f() < if good { 0.05 } else { 0.025 };
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
             w.step(&[inp]);
             let p = &mut w.players[0];

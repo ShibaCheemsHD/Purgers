@@ -569,6 +569,8 @@ pub fn from_args() -> Option<Script> {
         // una strage sempre nello stesso punto: la carne si ammucchia
         "mucchio" => vec![200, 400, 600, 760, 900],
         // un gruppo che pascola, si accorge di chi gioca, e poi decide ognuno per sé
+        // lo scatto: quattro di fila attraverso un branco, poi da terra verso l'alto; con `-fuori` si guarda da lontano
+        "scatto" | "scatto-fuori" => (30..190).chain(420..580).step_by(spaced(2)).collect(),
         "caccia" => (6..960).step_by(4).collect(),
         // zampe spezzate, corpo consumato: lo stesso branco, ridotto male
         "feriti" => (62..720).step_by(4).collect(),
@@ -1216,6 +1218,13 @@ pub fn plugin(app: &mut App) {
                     }
                     v.sim.rouse();
                 }
+                "scatto" | "scatto-fuori" => {
+                    v.sim.players[0].pos = vec3(0.0, 0.0, 16.0);
+                    for (x, z) in [(-0.6, 9.0), (1.0, 6.0), (-1.4, 2.0), (0.6, -1.0), (2.6, 13.0), (-2.8, 12.0), (3.0, 1.0)] {
+                        v.sim.spawn_flayed(vec3(x, 0.0, z), std::f32::consts::PI, Mode::Fight);
+                    }
+                    v.sim.rouse();
+                }
                 "caccia" | "feriti" => {
                     v.sim.players[0].pos = vec3(-3.0, 0.0, 13.0);
                     let few = if s.name == "feriti" { (3, 3) } else { (4, 6) };
@@ -1282,6 +1291,8 @@ pub fn plugin(app: &mut App) {
                                 | "scorticato"
                                 | "corsa"
                                 | "branco"
+                                | "scatto"
+                                | "scatto-fuori"
                                 | "caccia"
                                 | "feriti"
                                 | "sassata"
@@ -1322,7 +1333,7 @@ pub fn plugin(app: &mut App) {
                 cmd.spawn((sun, Transform::from_xyz(12.0, 30.0, 18.0).looking_at(Vec3::ZERO, Vec3::Y)));
             }
             // luce larga dall'alto: qui si guardano le mosse, non l'atmosfera
-            if matches!(s.name.as_str(), "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "bomba" | "tremolio") {
+            if matches!(s.name.as_str(), "scatto" | "scatto-fuori" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "bomba" | "tremolio") {
                 for (from, power, shadow_maps_enabled) in
                     [(vec3(5.0, 17.0, 16.0), 26.0e6, false), (vec3(-14.0, 14.0, 4.0), 9.0e6, false)]
                 {
@@ -4816,6 +4827,23 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             mv = vec2(0.6 * (f as f32 * 0.008).sin().signum(), 0.0);
             v.sim.calm = 9.0;
         }
+        "scatto" | "scatto-fuori" => {
+            let p = v.sim.players[0].pos;
+            arm = Arm::Boiler;
+            target = p + vec3(0.0, 1.5, -12.0);
+            v.sim.players[0].hp = 100.0;
+            dash = matches!(f, 48 | 66 | 84 | 102 | 436 | 454 | 472);
+            mv = match f {
+                48..=83 | 102..=120 | 436..=500 => Vec2::Y,
+                84..=101 => Vec2::X,
+                _ => Vec2::ZERO,
+            };
+            l.cmd.up = f > 430;
+            if s.name == "scatto-fuori" {
+                let (at, to) = if f < 400 { (vec3(15.0, 7.0, 8.0), vec3(1.0, 0.5, 0.0)) } else { (p.with_y(0.0) + vec3(17.0, 6.0, 4.0), p.with_y(4.5)) };
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), 1.05));
+            }
+        }
         "caccia" | "feriti" | "sassata" => {
             let p = v.sim.players[0].pos;
             let at = Transform::from_translation(p + vec3(5.0, 7.5, 7.5)).looking_at(p + vec3(0.4, 0.0, -3.4), Vec3::Y);
@@ -4971,7 +4999,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
     l.pitch = d.y.asin();
     l.recoil = 0.0;
     l.arm = arm;
-    l.cmd = Input { aim, fire, heavy, dash, reload, halo, mv, sprint, jump, turn: turns, ..default() };
+    l.cmd = Input { aim, fire, heavy, dash, up: l.cmd.up, reload, halo, mv, sprint, jump, turn: turns, ..default() };
 }
 
 /// Cosa ha deciso ognuno, con il punto dello schermo in cui sta: serve a scriverlo sopra un filmato di prova.
@@ -5123,7 +5151,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 /// Disegna solo i fotogrammi da salvare e quelli appena prima: il resto è simulazione, e costa poco.
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
-    let run_up = if matches!(s.name.as_str(), "moto" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba" | "tremolio") { 2 } else { 6 };
+    let run_up = if matches!(s.name.as_str(), "moto" | "scatto" | "scatto-fuori" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba" | "tremolio") { 2 } else { 6 };
     let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
