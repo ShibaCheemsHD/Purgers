@@ -8,25 +8,16 @@ use crate::sim::bastion;
 use crate::sim::flora::Kind;
 use crate::sim::model::{add, blend, boil, cap, ell, fester, horn, tube};
 use crate::sim::voxel::{hash3, mat};
-use crate::sim::war::{Cell, Land, Work};
+use crate::sim::war::Work;
 use crate::sim::{Body, Mode, World as Sim};
 use bevy::mesh::{Indices, VertexAttributeValues as Values};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
-/// Lato della tessera, e mezzo spessore.
-pub const SIDE: f32 = 20.0;
-pub const HALF: f32 = 1.7;
-/// Quanto è larga davvero: fra una tessera e l'altra passa un filo di buio.
-const NET: f32 = SIDE - 0.55;
-
 /// Un pezzo di paesaggio.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Piece {
-    /// La mezza tessera nostra, col suo terreno: paesaggio e variante; e quella dei demoni.
-    Soil(u8, u32),
-    Flesh(u32),
     Tree(Kind, u32),
     Home(Kind),
     Made(&'static str, u32),
@@ -46,9 +37,6 @@ pub enum Piece {
     /// La colomba: il corpo, e un'ala (la destra; l'altra è la stessa allo specchio).
     Eye,
     Wing,
-    /// Una candela del tavolo, e il suo piattino.
-    Candle,
-    Dish,
     /// L'angelo, piccolo e d'oro: la nostra figurina.
     Angel,
 }
@@ -74,7 +62,7 @@ fn rnd(k: u32, s: u32) -> f32 {
 // ------------------------------------------------------------------------------ che cosa c'è su ogni zona
 
 /// Il luogo che dà il nome alla zona: si riconosce da qualunque parte la si guardi.
-fn landmark(name: &str) -> Vec<Put> {
+pub fn landmark(name: &str) -> Vec<Put> {
     use Piece::*;
     let made = |n, s, x, z, t, k| put(Made(n, s), x, z, t, k);
     match name {
@@ -139,7 +127,7 @@ fn landmark(name: &str) -> Vec<Put> {
     }
 }
 /// Quanto spazio serve attorno a un pezzo, in metri.
-fn room(p: Piece) -> f32 {
+pub fn room(p: Piece) -> f32 {
     match p {
         Piece::Made("mulino" | "arcate" | "segheria" | "mercato" | "cavo" | "elevatore", _) => 6.5,
         Piece::Made("silo" | "mietitrebbia" | "trilite" | "campanile" | "tombe", _) => 4.2,
@@ -147,81 +135,6 @@ fn room(p: Piece) -> f32 {
         Piece::Work(_) => 6.5,
         Piece::Tree(..) => 2.0,
         _ => 2.4,
-    }
-}
-/// La stessa zona sulle due facce: com'è quando è nostra, e com'è quando se l'è presa la carne. Il primo posto libero
-/// attorno a cui si raccolgono i demoni è sempre davanti.
-pub fn faces(c: &Cell, seed: u32) -> [Vec<Put>; 2] {
-    let mark = landmark(c.name());
-    let fill = |list: &mut Vec<Put>, n: u32, salt: u32, make: &dyn Fn(u32) -> (Piece, f32)| {
-        for k in 0..n * 4 {
-            if list.len() >= mark.len() + n as usize {
-                break;
-            }
-            let (a, r) = (rnd(k, seed + salt) * TAU, 13.8 * rnd(k, seed + salt + 1).sqrt());
-            let at = vec2(a.cos(), a.sin()) * r;
-            let (piece, size) = make(k + seed);
-            let near = |o: &Put| o.at.distance(at) < (room(o.piece) + room(piece)) * 0.8;
-            // davanti resta lo spazio per le figurine
-            if list.iter().any(near) || at.y > 7.0 && at.x.abs() < 5.0 {
-                continue;
-            }
-            list.push(Put { piece, at, turn: rnd(k, seed + salt + 2) * TAU, size });
-        }
-    };
-    let mut ours = mark.clone();
-    match c.land {
-        Land::Fields => fill(&mut ours, 7, 10, &|k| {
-            let kinds = [(Piece::Tree(Kind::Poplar, k % 3), 1.0), (Piece::Tree(Kind::Olive, k % 4), 1.3), (Piece::Made("balla", 0), 1.4), (Piece::Tree(Kind::Bush, k % 3), 1.2)];
-            kinds[(k % 4) as usize]
-        }),
-        Land::Town => fill(&mut ours, 6, 20, &|k| {
-            let kinds = [(Piece::Tree(Kind::Cypress, k % 3), 0.9), (Piece::Tree(Kind::Olive, k % 4), 1.2), (Piece::Made("bancarella", k % 2), 1.4), (Piece::Made("pozzo", 0), 1.5)];
-            kinds[(k % 4) as usize]
-        }),
-        Land::Woods => fill(&mut ours, 13, 30, &|k| {
-            let kinds = [(Piece::Tree(Kind::Fir, k % 5), 0.85), (Piece::Tree(Kind::Beech, k % 5), 0.8), (Piece::Tree(Kind::Fir, (k + 2) % 5), 0.7)];
-            kinds[(k % 3) as usize]
-        }),
-        Land::Flesh => {}
-    }
-    // dall'altra parte il luogo c'è ancora, ma ci è cresciuta sopra la carne
-    let mut theirs: Vec<Put> = mark.iter().filter(|p| !matches!(p.piece, Piece::Wheat | Piece::Tree(..) | Piece::Made("tenda" | "bivacco" | "balla", _))).copied().collect();
-    let keep = theirs.len();
-    let spare = c.work.is_some() as usize;
-    if c.heart() {
-        theirs.clear();
-    } else {
-        // al posto degli alberi quelli morti
-        fill(&mut theirs, 3, 40, &|k| (Piece::Made("albero", k % 4), 1.0));
-    }
-    let n = theirs.len();
-    for k in 0..(9 - spare * 2) as u32 {
-        let a = k as f32 * 2.4 + rnd(k, seed + 50) * 0.9;
-        let r = 9.0 + 5.0 * rnd(k, seed + 51);
-        let piece = [Piece::Ribs(k % 2), Piece::Boils(k % 2), Piece::Vines(k % 2)][k as usize % 3];
-        let at = vec2(a.cos(), a.sin()) * r;
-        if at.y > 7.5 && at.x.abs() < 5.0 {
-            continue;
-        }
-        if theirs[..n].iter().take(keep).any(|o| o.at.distance(at) < room(o.piece) * 0.7) && k % 3 == 0 {
-            continue;
-        }
-        theirs.push(Put { piece, at, turn: -a + PI / 2.0, size: 0.8 + 0.5 * rnd(k, seed + 52) });
-    }
-    if ours.is_empty() {
-        ours = vec![put(Piece::Made("trilite", 0), 0.0, -4.0, 0.0, 1.0)];
-    }
-    [ours, theirs]
-}
-/// Il terreno di una zona, sulla faccia nostra.
-pub fn soil(c: &Cell) -> u8 {
-    match (c.name(), c.land) {
-        ("Landing", _) => 3,
-        (_, Land::Fields) => 0,
-        (_, Land::Town) => 1,
-        (_, Land::Woods) => 2,
-        _ => 4,
     }
 }
 
@@ -266,106 +179,6 @@ fn all_in_one(parts: impl IntoIterator<Item = Mesh>) -> Option<Mesh> {
     parts.into_iter().for_each(|m| join(&mut b, &m, Transform::IDENTITY));
     b.mesh()
 }
-
-fn corner(k: usize) -> Vec2 {
-    let a = k as f32 * TAU / 6.0;
-    vec2(a.cos(), a.sin())
-}
-/// Quanto manca al bordo della tessera, in metri.
-fn inside(p: Vec2) -> f32 {
-    let far = (0..6).map(|k| (corner(k) + corner(k + 1)).normalize().dot(p)).fold(0.0, f32::max);
-    NET * 0.866 - far
-}
-fn wave(p: Vec2, seed: u32) -> f32 {
-    crate::sim::soil::lump(p, seed)
-}
-/// Quanto è alto il terreno in un punto della tessera, sopra il suo piano.
-pub fn rise(face: usize, kind: u8, seed: u32, p: Vec2) -> f32 {
-    let calm = (inside(p) / 4.0).clamp(0.0, 1.0);
-    let calm = calm * calm * (3.0 - 2.0 * calm);
-    let bumps = |f: f32, s: u32| wave(p * f + 40.0, seed + s) - 0.5;
-    calm * if face == 1 {
-        let ridge = 1.0 - (bumps(0.16, 7) * 4.0).abs().min(1.0);
-        1.3 * ridge * ridge + 1.1 * bumps(0.35, 8)
-    } else {
-        [1.6, 0.5, 2.2, 0.5, 0.8][kind as usize] * bumps(0.10, 3) + 0.25 * bumps(0.5, 4)
-    }
-}
-fn slab(face: usize, kind: u8, seed: u32) -> Mesh {
-    use mat::*;
-    // tre materie per faccia: il fondo, quella a chiazze, quella del sentiero
-    let ids = match (face, kind) {
-        (1, _) => [FILTH, MUSCLE, VEIN],
-        (_, 0) => [GRASS, WHEAT_FLOOR, TRACK],
-        (_, 1) => [COBBLE, GRASS, TRACK],
-        (_, 2) => [LITTER, GRASS, TRACK],
-        (_, 3) => [TRACK, GRASS, PLOW],
-        _ => [ASH, ROCK, TRACK],
-    };
-    const N: usize = 26;
-    let mut b = Buf::default();
-    let way = rnd(3, seed) * PI;
-    let path = |p: Vec2| {
-        // un sentiero che attraversa la tessera
-        let q = Vec2::from_angle(way).rotate(p);
-        let off = (q.y + 2.2 * (q.x * 0.22 + rnd(4, seed) * 6.0).sin()).abs();
-        1.0 - ((off - 0.9) / 0.9).clamp(0.0, 1.0)
-    };
-    let high = |p: Vec2| HALF + rise(face, kind, seed, p) - if face == 0 { 0.12 * path(p) } else { 0.0 };
-    let v = |b: &mut Buf, p: Vec2| {
-        let e = 0.25;
-        let g = |d: Vec2| high(p + d) - high(p - d);
-        let n = vec3(-g(Vec2::X * e), 2.0 * e, -g(Vec2::Y * e)).normalize();
-        let spot = ((wave(p * 0.22, seed + 9) - 0.46) * 9.0).clamp(0.0, 1.0);
-        let third = if face == 1 {
-            // le vene accese corrono nei solchi
-            let r = (wave(p * 0.16 + 40.0, seed + 7) - 0.5).abs();
-            ((0.035 - r) * 60.0).clamp(0.0, 1.0)
-        } else {
-            path(p)
-        };
-        let w = [(spot * (1.0 - third)).min(1.0), third];
-        let occl = if inside(p) < 0.5 { 0.40 } else { 0.5 };
-        b.vertex(vec3(p.x, high(p), p.y), n, ids, w, occl, 0.0);
-    };
-    for s in 0..6 {
-        let (u, w) = (corner(s) * NET, corner(s + 1) * NET);
-        let first = b.pos.len() as u32;
-        for i in 0..=N {
-            for j in 0..=i {
-                let (a, c) = (i as f32 / N as f32, j as f32 / N as f32);
-                v(&mut b, u * (a - c) + w * c);
-            }
-        }
-        let at = |i: usize, j: usize| first + (i * (i + 1) / 2 + j) as u32;
-        for i in 0..N {
-            for j in 0..=i {
-                b.idx.extend([at(i, j), at(i + 1, j + 1), at(i + 1, j)]);
-                if j < i {
-                    b.idx.extend([at(i, j), at(i, j + 1), at(i + 1, j + 1)]);
-                }
-            }
-        }
-    }
-    let mut m = b.mesh().unwrap();
-    // il fianco, a strati
-    let mut s = Smith::default();
-    let shape = |r: f32| -> Vec<Vec2> { (0..6).map(|k| corner(k) * r).map(|c| vec2(c.y, c.x)).collect() };
-    let layers: &[(f32, f32, f32, u8)] = if face == 1 {
-        &[(0.0, 0.75, 1.0, BONE), (0.70, HALF - 0.02, 0.985, FLESH)]
-    } else {
-        &[(0.0, 0.55, 1.0, IRON), (0.5, 1.2, 0.975, ROCK), (1.15, HALF - 0.02, 0.99, PLOW)]
-    };
-    for (lo, hi, r, k) in layers {
-        // u × v deve guardare in su
-        s.pull(Vec3::ZERO, (Vec3::Z, Vec3::X), &shape(NET * r), (*lo, *hi), Vec2::ZERO, *k);
-    }
-    m.merge(&s.done()).unwrap();
-    m
-}
-/// Sotto il grano la terra è chiara di stoppie.
-const WHEAT_FLOOR: u8 = mat::PLOW;
-
 /// Un campo: file di spighe folte, in piccolo.
 fn wheat() -> Mesh {
     let mut s = Smith::default();
@@ -398,53 +211,33 @@ fn banner() -> Mesh {
     s.bx(vec3(0.0, 9.4 - 5.5 * 0.42, 0.14), vec3(1.3, 0.40, 0.06), 0.03, STRIPE);
     s.done()
 }
-/// Il piano su cui stanno le tessere: assi scure e un bordo d'ottone.
+/// La cornice in cui sta la terra: legno scuro bordato d'ottone, e sotto il fianco tagliato del terreno.
 fn desk() -> Mesh {
     use mat::*;
     let mut s = Smith::default();
-    for k in 0..22 {
-        let z = (k as f32 - 10.5) * 8.2;
-        let cut = 40.0 * (rnd(k, 5) - 0.5);
-        for (a, b) in [(-118.0, cut), (cut, 118.0)] {
-            let c = vec3((a + b) * 0.5, -1.0 - 0.18 * rnd(k, a as i32 as u32), z);
-            s.bx(c, vec3((b - a) * 0.5 - 0.12, 1.0, 4.0), 0.25, LEATHER);
-        }
-    }
-    for z in [-92.0, 92.0] {
-        s.bx(vec3(0.0, -0.4, z), vec3(121.0, 2.0, 1.6), 0.5, BRASS);
-        s.bx(vec3(0.0, -3.5, z), vec3(120.0, 2.6, 1.2), 0.3, IRON);
-    }
-    for x in [-119.5, 119.5] {
-        s.bx(vec3(x, -0.4, 0.0), vec3(1.6, 2.0, 93.6), 0.5, BRASS);
+    let (x, z) = (super::plat::HALF.x, super::plat::HALF.y);
+    s.bx(vec3(0.0, -6.0, 0.0), vec3(x, 3.0, z), 0.3, ROCK);
+    for k in [-1.0, 1.0] {
+        s.bx(vec3(0.0, -2.6, k * (z + 3.0)), vec3(x + 6.0, 3.4, 3.0), 0.5, WOOD_X);
+        s.bx(vec3(0.0, 0.6, k * (z + 0.6)), vec3(x + 1.0, 0.7, 0.7), 0.3, BRASS);
+        s.bx(vec3(k * (x + 3.0), -2.6, 0.0), vec3(3.0, 3.4, z + 6.0), 0.5, WOOD_Z);
+        s.bx(vec3(k * (x + 0.6), 0.6, 0.0), vec3(0.7, 0.7, z + 1.0), 0.3, BRASS);
     }
     s.done()
-}
-/// La cornice accesa di una tessera.
-pub fn frame() -> Mesh {
-    let mut out = Mesh::from(Cuboid::new(NET, 0.5, 0.55)).translated_by(Vec3::ZERO);
-    let one = out.clone();
-    let side = |k: usize| {
-        let (a, b) = (corner(k) * (NET + 0.1), corner(k + 1) * (NET + 0.1));
-        let (c, d) = ((a + b) * 0.5, b - a);
-        Transform::from_xyz(c.x, 0.0, c.y).with_rotation(Quat::from_rotation_y(-d.y.atan2(d.x)))
-    };
-    out = out.transformed_by(side(0));
-    for k in 1..6 {
-        out.merge(&one.clone().transformed_by(side(k))).unwrap();
-    }
-    out
 }
 
 /// Sacchi su due file lungo il bordo, con i varchi agli angoli e pali appuntiti verso fuori.
 fn trench() -> Mesh {
     use mat::*;
     let mut s = Smith::default();
-    for k in 0..6 {
-        let (a, b) = (corner(k) * 15.6, corner(k + 1) * 15.6);
+    // un anello storto di nove tratti, come viene scavando in fretta
+    let post = |k: usize| Vec2::from_angle((k % 9) as f32 * TAU / 9.0) * (15.4 + 2.4 * (rnd(k as u32 % 9, 71) - 0.5));
+    for k in 0..9 {
+        let (a, b) = (post(k), post(k + 1));
         let d = (b - a).normalize();
         let turn = Quat::from_rotation_y(-d.y.atan2(d.x));
         let out = ((a + b) * 0.5).normalize();
-        for (row, n) in [(0, 7), (1, 6)] {
+        for (row, n) in [(0, 5), (1, 4)] {
             for i in 0..n {
                 let q = a.lerp(b, (i as f32 + 0.5) / n as f32 * 0.84 + 0.08);
                 let j = 0.18 * (rnd(i + k as u32 * 9, row + 3) - 0.5);
@@ -453,8 +246,8 @@ fn trench() -> Mesh {
                 });
             }
         }
-        for i in 0..4 {
-            let q = a.lerp(b, (i as f32 + 0.5) / 4.0) + out * 0.7;
+        for i in 0..3 {
+            let q = a.lerp(b, (i as f32 + 0.5) / 3.0) + out * 0.7;
             let tip = q + out * 1.7;
             s.rod(vec3(q.x, 0.0, q.y), vec3(tip.x, 2.7, tip.y), 0.20, 6, WOOD);
         }
@@ -496,25 +289,6 @@ fn wing() -> Mesh {
             s.bx(vec3(long * 0.5, 0.0, 0.0), vec3(long * 0.5, 0.07, 0.36), 0.06, if k % 3 == 2 { mat::SUIT } else { mat::SALT });
         });
     }
-    s.done()
-}
-/// Cera alta 16 metri, con le colature. Si accorcia dal basso: lo stoppino resta in cima.
-fn candle() -> Mesh {
-    use mat::*;
-    let mut s = Smith::default();
-    s.rod(Vec3::ZERO, Vec3::Y * 16.0, 2.3, 16, SAIL);
-    for k in 0..9 {
-        let a = k as f32 * 2.4;
-        let (c, long) = (vec3(a.cos(), 0.0, a.sin()) * 2.25, 3.0 + 7.0 * rnd(k, 4));
-        s.rod(c + Vec3::Y * (15.6 - long), c + Vec3::Y * 15.9, 0.42, 8, SAIL);
-    }
-    s.rod(Vec3::Y * 15.8, Vec3::Y * 17.6, 0.16, 6, COAL);
-    s.done()
-}
-fn dish() -> Mesh {
-    let mut s = Smith::default();
-    s.rod(Vec3::ZERO, Vec3::Y * 0.7, 5.4, 20, mat::BRASS);
-    s.rod(Vec3::Y * 0.6, Vec3::Y * 1.3, 3.2, 16, mat::BRASS);
     s.done()
 }
 /// L'angelo in posa di picchiata: corazza, aureola, ali spiegate, il Raschiatoio in pugno. Guarda verso -z.
@@ -737,8 +511,6 @@ pub fn carve(want: Vec<Piece>) -> HashMap<Piece, Mesh> {
 fn make(p: Piece) -> Option<Mesh> {
     const LESS: usize = 2;
     match p {
-        Piece::Soil(k, s) => Some(slab(0, k, s)),
-        Piece::Flesh(s) => Some(slab(1, 0, s)),
         Piece::Tree(k, s) => Some(trees::tree(k, s, LESS)),
         Piece::Home(k) => all_in_one(dress::plain(&k.grid(0), LESS)?),
         Piece::Made(n, s) => Some(works::make(n, s, LESS)),
@@ -754,8 +526,6 @@ fn make(p: Piece) -> Option<Mesh> {
         Piece::Trench => Some(trench()),
         Piece::Eye => eye(),
         Piece::Wing => Some(wing()),
-        Piece::Candle => Some(candle()),
-        Piece::Dish => Some(dish()),
         Piece::Angel => angel(),
     }
 }

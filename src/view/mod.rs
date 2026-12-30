@@ -55,6 +55,7 @@ mod plunge;
 pub mod prova;
 mod ranges;
 mod real;
+mod plat;
 mod realm;
 mod rig;
 mod fine;
@@ -344,10 +345,12 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "gullet.wesl");
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
+        embedded_asset!(app, "plat.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
             MaterialPlugin::<Sky>::default(),
             MaterialPlugin::<Plain>::default(),
+            MaterialPlugin::<plat::Turf>::default(),
             MaterialPlugin::<skin::Beam>::default(),
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
@@ -498,7 +501,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 36";
+pub const NAMED: &str = "Purgers - prova 37";
 
 #[derive(Component)]
 pub struct Cam;

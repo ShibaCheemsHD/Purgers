@@ -1,7 +1,7 @@
 //! Il foglio della guerra, sopra al tavolo grande: le carte delle missioni che si sbattono sulla mappa, la carta coperta
 //! dei demoni, i nomi delle zone, e che cosa sta succedendo mentre `board.rs` lo mette in scena. Qui si decide anche
 //! quando si può scegliere e quando si guarda.
-use super::board::{Board, tone};
+use super::board::{Aim, Board, Mark, tone};
 use super::bench::{spot, stage};
 use super::flow::{Act, Ask, Flow, Sheet};
 use super::icons::Icon;
@@ -39,10 +39,19 @@ pub struct Front {
     dealt: f32,
     flip: Option<f32>,
     told: f32,
+    /// L'Occhio è in volo, o il tempo sta passando: che cos'è dei due, e quando si saprà.
+    scout: Option<(bool, f32)>,
     /// La carta che sta volando sulla mappa: quale, su che zona, da quando, e se ha già colpito.
     slam: Option<(usize, usize, f32, bool)>,
     /// La missione scelta, che si gioca buttandosi nella botola.
     pub mission: Option<usize>,
+    /// La voce scelta nel pannello, e la zona sotto il mouse.
+    pub chosen: usize,
+    pub over: Option<usize>,
+    /// Nel racconto: 0 ciò che ha fatto chi gioca, 1 la risposta dei demoni.
+    phase: usize,
+    /// Quando si è cambiata scelta.
+    turned: f32,
     /// Ciò che si vedrà appena aperto il tavolo, e com'era la guerra prima.
     pending: Option<(War, Vec<Beat>)>,
     /// La guerra che si potrebbe cominciare: il suo seme, e quale battaglia se ne sta guardando.
@@ -53,7 +62,7 @@ pub struct Front {
 }
 impl Front {
     pub fn new(seed: u32) -> Front {
-        Front { seed, battle: 1, relay: true, ..default() }
+        Front { seed, battle: 1, chosen: 1, relay: true, ..default() }
     }
 }
 /// Quanto dura il volo di una carta, quando colpisce, e quando si torna al deposito.
@@ -110,11 +119,46 @@ impl Flow {
         self.front.relay = true;
         medals
     }
+    /// Nel foglio c'è un elenco fra cui scegliere.
+    pub fn listing(&self) -> bool {
+        self.sheet == Sheet::Table && matches!(self.front.show, Show::Start | Show::Pick) && self.front.slam.is_none()
+    }
+    /// Quante voci ha l'elenco.
+    pub fn listed(&self) -> usize {
+        match (self.front.show, &self.ledger.war) {
+            (Show::Start, _) => BATTLES.len(),
+            (Show::Pick, Some(w)) => w.offers.len(),
+            _ => 0,
+        }
+    }
+    /// La missione che si gioca sulla zona `k`, se si può.
+    pub fn offer_at(&self, k: usize) -> Option<usize> {
+        let w = self.ledger.war.as_ref().filter(|_| self.front.show == Show::Pick)?;
+        w.offers.iter().position(|o| o.cell == k)
+    }
+    /// Il comando grande in fondo al pannello.
+    pub fn launch(&self) -> Act {
+        if self.front.show == Show::Start { Act::Battle(self.front.chosen) } else { Act::Deploy(self.front.chosen) }
+    }
     /// Un comando del foglio della guerra.
     pub fn order(&mut self, act: Act, board: &mut Board) {
+        // chi fa altro mentre l'Occhio è in volo sa già tutto
+        if !matches!(act, Act::Choose(_) | Act::Eye | Act::Linger) {
+            self.learn();
+        }
         let f = &mut self.front;
         match act {
             Act::Skip => board.skip(),
+            Act::Finish => board.skip_all(),
+            Act::Choose(k) => {
+                f.chosen = k;
+                f.turned = f.clock;
+                if f.show == Show::Start && k != f.battle {
+                    // guardando una battaglia la mappa si dispone com'è all'inizio di quella
+                    f.battle = k;
+                    board.morph(&War::new(k, f.seed, self.ledger.stale));
+                }
+            }
             Act::Battle(k) => {
                 let w = War::new(k, f.seed, self.ledger.stale);
                 board.morph(&w);
@@ -125,7 +169,7 @@ impl Flow {
             Act::Again => {
                 // un altro fronte, con la terra nuova
                 self.ledger.war = None;
-                (f.seed, f.battle) = (super::flow::next_seed(f.seed), 1);
+                (f.seed, f.battle, f.chosen) = (super::flow::next_seed(f.seed), 1, 1);
                 let w = self.laid();
                 board.lay(&w);
                 board.deal();
@@ -140,28 +184,40 @@ impl Flow {
                 f.slam = Some((k, cell, f.clock, false));
             }
             Act::Eye | Act::Linger => {
-                let Some(w) = &mut self.ledger.war else { return };
+                let Some(w) = &self.ledger.war else { return };
                 let eye = act == Act::Eye;
-                if w.seen || w.now != Now::Choose || eye && self.ledger.eyes == 0 {
+                if w.seen || f.scout.is_some() || w.now != Now::Choose || eye && self.ledger.eyes == 0 {
                     return;
                 }
-                self.ledger.eyes -= eye as u32;
-                w.spy(eye);
                 let k = w.spots.first().copied().unwrap_or(0);
                 if eye { board.send_eye(k) } else { board.burn(k) }
-                // la carta si gira quando la colomba si posa
-                (f.flip, f.mission) = (Some(f.clock + 1.9), None);
-                f.dealt = f.clock + 2.3;
-                self.keep();
+                // si sa soltanto quando l'Occhio arriva: fino ad allora le carte restano come sono
+                f.scout = Some((eye, f.clock + 1.9));
             }
             _ => {}
         }
+        self.dirty = true;
+    }
+    /// L'Occhio è arrivato, o l'ora è passata: si paga e si scopre la mossa dei demoni.
+    fn learn(&mut self) {
+        let Some((eye, _)) = self.front.scout.take() else { return };
+        let f = &mut self.front;
+        let Some(w) = &mut self.ledger.war else { return };
+        self.ledger.eyes -= eye as u32;
+        w.spy(eye);
+        (f.flip, f.mission) = (Some(f.clock), None);
+        f.chosen = w.offers.iter().position(|o| w.spots.contains(&o.cell)).unwrap_or(0);
+        f.turned = f.clock;
+        self.keep();
         self.dirty = true;
     }
     /// Ogni fotogramma, col tavolo aperto o chiuso: tiene insieme la guerra, il tavolo e il foglio.
     pub fn tend(&mut self, dt: f32, board: &mut Board, view: &mut View, look: &Look) {
         self.front.clock += dt;
         let open = self.sheet == Sheet::Table;
+        if self.front.scout.is_some_and(|(_, t)| !open || self.front.clock > t) {
+            self.learn();
+        }
         if self.front.relay && view.sim.fence.is_some() {
             self.front.relay = false;
             board.lay(&self.laid());
@@ -171,6 +227,9 @@ impl Flow {
             if open {
                 self.front.show = Show::None;
                 self.front.slam = None;
+                if self.ledger.war.is_none() && self.front.pending.is_none() {
+                    board.deal();
+                }
                 if let Some((_, beats)) = self.front.pending.take() {
                     board.tell(beats);
                 }
@@ -182,6 +241,7 @@ impl Flow {
         }
         board.marks.clear();
         (board.gaze, board.tray) = (None, false);
+        board.aims.clear();
         if !open {
             return;
         }
@@ -218,41 +278,64 @@ impl Flow {
             (f.show, f.dealt) = (show, f.clock + 0.15);
             f.flip = self.ledger.war.as_ref().filter(|w| w.seen).map(|_| -9.0);
             (self.dirty, self.pick) = (true, 0);
+            (f.phase, f.turned) = (0, f.dealt);
+            f.chosen = match show {
+                Show::Start => f.battle,
+                Show::Pick => f.mission.filter(|k| *k < 3).unwrap_or(0),
+                _ => 0,
+            };
         }
         if show == Show::Tale && board.fresh_beat() {
             (f.told, self.dirty) = (f.clock, true);
+            if matches!(board.now(), Some(Beat::Revealed(_) | Beat::Broken(..))) {
+                f.phase = 1;
+            }
         }
         board.tray = matches!(show, Show::Start | Show::Pick | Show::One);
-        let on = self.acts.get(self.pick).copied();
+        let (gold, red) = (vec3(1.0, 0.60, 0.15), vec3(1.0, 0.08, 0.04));
         match (show, &self.ledger.war) {
-            (Show::Start, _) => {
-                // guardando una battaglia la mappa si dispone com'è all'inizio di quella
-                if let Some(Act::Battle(k)) = on
-                    && k != f.battle
-                {
-                    f.battle = k;
-                    board.morph(&War::new(k, f.seed, self.ledger.stale));
-                }
-            }
             (Show::Pick, Some(w)) => {
-                let shown = f.flip.is_some_and(|t| f.clock > t + 0.3);
+                let shown = w.seen && f.flip.is_some_and(|t| f.clock > t + 0.3);
+                // le loro frecce, se si sono viste
                 if shown {
-                    board.marks.extend(w.spots.iter().map(|k| (*k, vec3(1.0, 0.08, 0.04), 0.9)));
+                    for k in &w.spots {
+                        board.marks.push(Mark { zone: *k, hue: red, power: 0.9, fill: 0.7, hatch: true });
+                        if w.cells[*k].ours
+                            && let Some(from) = board.gate(*k, false)
+                        {
+                            board.aims.push(Aim { from, to: *k, ours: false });
+                        }
+                    }
                 }
                 for (k, o) in w.offers.iter().enumerate().filter(|_| f.clock > f.dealt) {
-                    let mine = on == Some(Act::Deploy(k));
-                    let red = shown && w.spots.contains(&o.cell);
-                    let c = if red && !mine { vec3(1.0, 0.16, 0.04) } else { vec3(1.0, 0.60, 0.15) };
-                    board.marks.retain(|m| m.0 != o.cell);
-                    board.marks.push((o.cell, c, if mine { 1.6 } else { 0.55 }));
+                    let (mine, hover) = (f.chosen == k, f.over == Some(o.cell));
+                    let hit = shown && w.spots.contains(&o.cell);
+                    board.marks.retain(|m| m.zone != o.cell);
+                    let (power, fill) = if mine { (1.3, 0.55) } else if hover { (1.0, 0.4) } else { (0.55, 0.12) };
+                    board.marks.push(Mark { zone: o.cell, hue: if hit && !mine { red } else { gold }, power, fill, hatch: hit });
                     if mine {
                         board.gaze = Some(o.cell);
+                        if !w.cells[o.cell].ours
+                            && let Some(from) = board.gate(o.cell, true)
+                        {
+                            board.aims.push(Aim { from, to: o.cell, ours: true });
+                        }
                     }
+                }
+                if let Some(k) = f.over
+                    && board.marks.iter().all(|m| m.zone != k)
+                {
+                    board.marks.push(Mark { zone: k, hue: vec3(0.95, 0.90, 0.75), power: 0.28, fill: 0.10, hatch: false });
                 }
             }
             (Show::One, Some(w)) => {
                 let heart = matches!(w.now, Now::Finale(_));
-                board.marks.extend((0..w.cells.len()).filter(|k| if heart { w.cells[*k].heart() } else { w.cells[*k].col == 0 }).map(|k| (k, vec3(1.0, 0.10, 0.03), 1.3)));
+                let all = (0..w.cells.len()).filter(|k| if heart { w.cells[*k].heart() } else { w.cells[*k].col == 0 });
+                board.marks.extend(all.map(|zone| Mark { zone, hue: vec3(1.0, 0.10, 0.03), power: 1.2, fill: 0.35, hatch: false }));
+                let k = w.cells.iter().position(|c| if heart { c.heart() } else { c.col == 0 }).unwrap_or(0);
+                if let Some(from) = board.gate(k, heart) {
+                    board.aims.push(Aim { from, to: k, ours: heart });
+                }
             }
             _ => {}
         }
@@ -342,18 +425,26 @@ fn caption(b: &Beat, name: &dyn Fn(usize) -> &'static str) -> (String, String, C
 #[derive(Component)]
 pub struct Fly {
     what: Moves,
-    hover: f32,
 }
 enum Moves {
-    /// La carta `k` di `n`.
-    Card(usize, usize),
-    /// La carta dei demoni, e che faccia ha.
+    /// Il pannello di destra, e la riga `k` che ci entra.
+    Desk,
+    Line(usize),
+    /// Ciò che si legge della voce scelta.
+    Detail,
+    /// Il riquadro della loro mossa, e la carta che ci sta dentro e si gira.
     Foe,
-    /// La stessa, grande in mezzo, mentre si racconta: si gira, o si strappa in due metà.
+    Flip,
+    /// La carta dei demoni grande in mezzo, mentre si racconta: si gira, o si strappa in due metà.
     Told,
     Half(f32),
-    /// Il nome sopra la zona.
-    Name(usize),
+    /// Il nome sotto il luogo, lo spillo sopra una zona che si può scegliere, il cartellino di quella sotto il mouse.
+    /// Il nome di un luogo; `true` se lì si può attaccare, e allora sta a fianco dello spillo.
+    Name(usize, bool),
+    Pin(usize, usize),
+    Tip(usize),
+    /// Il sigillo della missione che vola sulla mappa.
+    Seal,
     /// La scritta di ciò che succede.
     Say,
 }
@@ -361,32 +452,45 @@ enum Moves {
 #[derive(Component)]
 pub struct Side(bool);
 fn fly(what: Moves) -> impl Bundle {
-    (Fly { what, hover: 0.0 }, UiTransform::IDENTITY)
+    (Fly { what }, UiTransform::IDENTITY)
 }
 
-const CARD: Vec2 = vec2(300.0, 336.0);
-const LOW: f32 = 548.0;
-/// Dove sta il mezzo della carta `k` di `n`.
-fn seat(k: usize, n: usize) -> Vec2 {
-    vec2(800.0 + (k as f32 - (n as f32 - 1.0) * 0.5) * (CARD.x + 16.0), LOW + CARD.y * 0.5)
-}
+/// Il pannello di destra: angolo e misure.
+pub const DESK: Rect = Rect { min: vec2(1122.0, 24.0), max: vec2(1576.0, 876.0) };
+/// Dov'è il sigillo prima di partire.
+const SEAL: Vec2 = vec2(1200.0, 420.0);
 
 pub fn page(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
     let f = &l.flow.front;
-    let show = f.show;
-    let shot = (l.flow.ledger.clone(), l.flow.front.mission);
+    let (show, chosen, over) = (f.show, f.chosen, f.over);
+    let g = l.flow.ledger.clone();
+    // a sinistra si legge sopra la mappa: sotto le scritte scurisce
+    if !matches!(show, Show::None | Show::Tale) {
+        let dark = |a: f32| Color::srgba(0.02, 0.015, 0.012, a);
+        let fade = LinearGradient::to_right(vec![ColorStop::new(dark(0.88), percent(0)), ColorStop::new(dark(0.70), percent(45)), ColorStop::new(dark(0.0), percent(100))]);
+        p.spawn((free(|n| (n.left, n.top, n.width, n.height) = (px(0), px(0), percent(33), percent(100))), BackgroundGradient::from(fade)));
+    }
     p.spawn(stage()).with_children(|p| match show {
         Show::None => {}
         Show::Tale => tale(l, p, b),
-        Show::Start => start(l, p, &shot.0),
+        Show::Start => {
+            names(l, p, b, &l.flow.laid(), None);
+            start(l, p, chosen);
+        }
         Show::Pick | Show::One | Show::End => {
-            let Some(w) = shot.0.war.clone() else { return };
-            names(l, p, b, &w, show == Show::Pick);
-            status(l, p, &w, &shot.0);
+            let Some(w) = g.war.clone() else { return };
+            names(l, p, b, &w, (show == Show::Pick).then_some(chosen));
+            status(l, p, &w, &g);
             match show {
-                Show::Pick => pick(l, p, &w, &shot.0, shot.1),
+                Show::Pick => {
+                    pick(l, p, &w, chosen);
+                    foe(l, p, &w, &g);
+                    if let Some(k) = over {
+                        tip(l, p, &w, k);
+                    }
+                }
                 Show::One => one(l, p, &w),
-                _ => over(l, p, &w),
+                _ => finished(l, p, &w),
             }
         }
     });
@@ -397,143 +501,275 @@ fn hide(l: &mut Leaf, p: &mut ChildSpawnerCommands, node: Node, f: impl FnOnce(&
     p.spawn((skin, node)).with_children(|p| f(l, p));
 }
 fn title(l: &mut Leaf, p: &mut ChildSpawnerCommands, s: &str) {
-    p.spawn(spot(0.0, 22.0, 900.0, 80.0)).with_children(|p| l.sash(p, s, 40.0, 48.0));
+    p.spawn(spot(34.0, 22.0, 900.0, 80.0)).with_children(|p| l.sash(p, s, 36.0, 80.0));
 }
-fn footer(l: &mut Leaf, p: &mut ChildSpawnerCommands, all: &[(&str, &str)]) {
-    p.spawn(spot(30.0, 850.0, 300.0, 40.0)).with_children(|p| l.foot(p, all));
+fn shaded(l: &Leaf, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, c: Color) {
+    p.spawn((l.kit.say(s, size, c), ui::shade()));
 }
-/// I nomi delle zone, che seguono la mappa.
-fn names(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board, w: &War, offers: bool) {
+/// I nomi dei luoghi, che seguono la mappa, e gli spilli numerati delle missioni.
+fn names(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board, w: &War, chosen: Option<usize>) {
     for (k, c) in w.cells.iter().enumerate() {
-        // il Cuore è due tessere e un nome solo; anche l'Approdo
+        // il Cuore è due contrade e un nome solo; anche l'Approdo
         if (c.heart() || c.col == 0) && c.row > 0 || k >= b.count() {
             continue;
         }
-        let nth = w.offers.iter().position(|o| offers && o.cell == k);
-        let node = Node { flex_direction: FlexDirection::Column, ..middle(220.0, 44.0) };
-        let node = Node { position_type: PositionType::Absolute, left: px(-110), top: px(-22), ..node };
-        let tone = if nth.is_some() { LAMP } else if c.ours { BONE } else { COLD.with_alpha(0.8) };
-        p.spawn((fly(Moves::Name(k)), node)).with_children(|p| {
-            l.head(p, c.name(), if nth.is_some() { 20.0 } else { 15.0 }, tone);
+        let nth = chosen.and_then(|_| w.offers.iter().position(|o| o.cell == k));
+        let node = Node { flex_direction: FlexDirection::Column, ..middle(240.0, 44.0) };
+        let node = Node { position_type: PositionType::Absolute, left: px(-120), top: px(-22), ..node };
+        let node = if nth.is_some() { Node { left: px(0), align_items: AlignItems::FlexStart, ..node } } else { node };
+        let tone = if nth.is_some() { LAMP } else if c.ours { BONE } else { Color::srgb(0.96, 0.72, 0.62) };
+        p.spawn((fly(Moves::Name(k, nth.is_some())), node)).with_children(|p| {
+            // un cartiglio scuro dietro al nome: si legge su qualunque terra
+            let edge = if nth.is_some() { LAMP } else if c.ours { GRACE } else { ALARM };
+            let tag = Node { padding: UiRect::new(px(9), px(9), px(1), px(3)), border: UiRect::bottom(px(2)), border_radius: BorderRadius::all(px(4)), ..default() };
+            p.spawn((tag, BackgroundColor(Color::srgba(0.03, 0.02, 0.015, 0.82)), BorderColor::all(edge.with_alpha(0.9)))).with_children(|p| l.head(p, c.name(), if nth.is_some() { 21.0 } else { 17.0 }, tone));
             if let Some(w) = c.work.filter(|_| !c.ours) {
-                l.head(p, w.name(), 14.0, ALARM);
+                let tag = Node { padding: UiRect::new(px(5), px(8), px(0), px(2)), margin: UiRect::top(px(2)), border_radius: BorderRadius::all(px(4)), ..row(3.0) };
+                p.spawn((tag, BackgroundColor(Color::srgba(0.03, 0.02, 0.015, 0.82)))).with_children(|p| {
+                    p.spawn(l.kit.icon(Icon::Tower, 20.0, ALARM));
+                    l.head(p, w.name(), 15.0, ALARM);
+                });
             }
         });
     }
+    for (n, o) in w.offers.iter().enumerate().filter(|_| chosen.is_some()) {
+        let on = chosen == Some(n);
+        let node = Node { position_type: PositionType::Absolute, left: px(-34), top: px(-34), ..middle(68.0, 68.0) };
+        let skin = l.skin(Panel::sign(1.0).lit(if on { 1.0 } else { 0.0 }));
+        p.spawn((fly(Moves::Pin(n, o.cell)), skin, node)).with_children(|p| {
+            p.spawn(l.kit.icon(face(o.mission), 52.0, COAL));
+            p.spawn(spot(46.0, -10.0, 30.0, 30.0)).with_children(|p| l.key(p, &(n + 1).to_string(), 26.0));
+        });
+    }
 }
-/// A sinistra: a che punto è l'operazione, e che cosa stanno facendo a tutti le loro strutture.
+/// Il cartellino della zona sotto il mouse.
+fn tip(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, k: usize) {
+    let c = &w.cells[k];
+    let node = Node { padding: UiRect::new(px(16), px(18), px(8), px(12)), position_type: PositionType::Absolute, left: px(-130), top: px(0), width: px(260), ..column(1.0) };
+    p.spawn((fly(Moves::Tip(k)), Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() }, GlobalZIndex(12))).with_children(|p| {
+        hide(l, p, node, |l, p| {
+            l.head(p, c.name(), 20.0, if c.ours { GRACE } else { ALARM });
+            let who = if c.ours { "Held by us" } else if c.heart() { "Their Heart. It opens when you hold the gates" } else { ["Few demons", "Few demons", "Many demons", "Packed with demons"][c.crowd as usize] };
+            l.say(p, who, 18.0, BONE);
+            if c.dug {
+                l.say(p, "Trenches: the next attack here breaks", 17.0, GRACE);
+            }
+            if let Some(w) = c.work.filter(|_| !c.ours) {
+                l.say(p, format!("{}: {}, in every mission", w.name(), w.what()), 17.0, ALARM);
+            }
+            if !c.ours && c.col == 3 {
+                l.say(p, "A gate to the Heart", 17.0, LAMP);
+            }
+        });
+    });
+}
+/// A sinistra: a che punto è l'operazione, quanto manca, e che cosa stanno facendo a tutti le loro strutture.
 fn status(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, g: &Ledger) {
     let r = w.rules();
     title(l, p, r.name);
-    p.spawn(Node { width: px(322), left: px(34), top: px(114), position_type: PositionType::Absolute, ..column(5.0) }).with_children(|p| {
-        let shade = |l: &Leaf, p: &mut ChildSpawnerCommands, s: String, size: f32, c: Color| {
-            p.spawn((l.kit.say(s, size, c), ui::shade()));
-        };
-        shade(l, p, format!("Mission {}. The reckoning comes after {}", w.turn + 1, r.limit()), 19.0, COLD);
+    p.spawn(Node { width: px(330), left: px(34), top: px(112), position_type: PositionType::Absolute, ..column(6.0) }).with_children(|p| {
         if w.now == Now::Choose {
-            shade(l, p, format!("Gates to the Heart: {} of {}", w.gates().min(r.need), r.need), 23.0, BONE);
+            let (have, need) = (w.gates().min(r.need), r.need);
+            l.head(p, if need == 1 { "TAKE A GATE TO THE HEART".into() } else { format!("GATES TO THE HEART: {have} OF {need}") }, 18.0, BONE);
+            // quante missioni restano: una tacca ciascuna, e in fondo la campana
+            p.spawn(row(5.0)).with_children(|p| {
+                for k in 0..r.limit() {
+                    let c = if k < w.turn { COLD.with_alpha(0.35) } else if k == w.turn { LAMP } else { BONE };
+                    let size = if k == w.turn { 20.0 } else { 14.0 };
+                    p.spawn((Node { width: px(size), height: px(size), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(if k < w.turn { Color::BLACK.with_alpha(0.4) } else { c }), BorderColor::all(COAL)));
+                }
+                p.spawn(l.kit.icon(Icon::Bell, 32.0, ALARM));
+            });
+            let left = r.limit().saturating_sub(w.turn);
+            shaded(l, p, if left == 1 { "Last mission before the reckoning".into() } else { format!("{left} missions left before the reckoning") }, 18.0, if left < 3 { ALARM } else { COLD });
         }
         if w.primed {
-            shade(l, p, "Charges ready: next zone taken, one more falls".into(), 18.0, GRACE);
+            shaded(l, p, "Charges ready: the next zone you take brings one more", 18.0, GRACE);
         }
-        for (_, k) in w.works() {
+        let works: Vec<Work> = w.works().map(|w| w.1).collect();
+        if !works.is_empty() {
+            p.spawn(Node { margin: UiRect::top(px(8)), ..default() }).with_children(|p| l.head(p, "THEIR WORKS HURT YOU EVERYWHERE", 15.0, ALARM));
+        }
+        for k in works {
             p.spawn(row(8.0)).with_children(|p| {
-                p.spawn(l.kit.icon(Icon::Tower, 34.0, ALARM));
-                p.spawn(Node { width: px(270), ..column(0.0) }).with_children(|p| {
-                    l.head(p, k.name(), 17.0, ALARM);
-                    shade(l, p, k.what().into(), 17.0, BONE);
+                p.spawn(l.kit.icon(Icon::Tower, 30.0, ALARM));
+                p.spawn(Node { width: px(280), ..column(0.0) }).with_children(|p| {
+                    l.head(p, k.name(), 16.0, BONE);
+                    shaded(l, p, k.what(), 17.0, BONE);
                 });
             });
         }
-        p.spawn(Node { margin: UiRect::top(px(6)), ..row(6.0) }).with_children(|p| {
-            for k in 0..EYES.0 {
-                p.spawn(l.kit.icon(Icon::Eye, 32.0, if k < g.eyes { BONE } else { COLD.with_alpha(0.22) }));
-            }
-            p.spawn(l.kit.icon(Icon::Medal, 34.0, GRACE));
-            l.head(p, g.medals.to_string(), 24.0, GRACE);
-        });
+    });
+    // medaglie in alto, fuori dalla mappa
+    p.spawn(Node { left: px(1010), top: px(30), position_type: PositionType::Absolute, ..row(4.0) }).with_children(|p| {
+        p.spawn(l.kit.icon(Icon::Medal, 38.0, GRACE));
+        l.head(p, g.medals.to_string(), 26.0, GRACE);
     });
 }
-/// Una carta di smalto: la fascia del colore della terra, la figura, il nome, il resto. `act` è ciò che fa.
+/// Il pannello di destra, vuoto.
+fn desk(l: &mut Leaf, p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut Leaf, &mut ChildSpawnerCommands)) {
+    let size = DESK.size();
+    p.spawn((fly(Moves::Desk), spot(DESK.min.x, DESK.min.y, size.x, size.y))).with_children(|p| {
+        let node = Node { width: px(size.x), height: px(size.y), padding: UiRect::new(px(38), px(40), px(24), px(20)), ..column(8.0) };
+        hide(l, p, node, f);
+    });
+}
+/// Una voce fra cui scegliere: tasto, figura, nome, che cos'è, e a destra ciò che la distingue.
 #[allow(clippy::too_many_arguments)]
-fn card(l: &mut Leaf, p: &mut ChildSpawnerCommands, act: Act, (k, n): (usize, usize), band: Color, top: &str, icon: Icon, name: &str, rest: f32, f: impl FnOnce(&mut Leaf, &mut ChildSpawnerCommands)) {
-    let q = seat(k, n) - CARD * 0.5;
-    let holder = spot(q.x, q.y, CARD.x, CARD.y);
-    p.spawn((fly(Moves::Card(k, n)), holder)).with_children(|p| {
-        let node = Node {
-            width: px(CARD.x),
-            height: px(CARD.y),
-            align_items: AlignItems::Center,
-            padding: UiRect::new(px(18), px(20), px(13), px(12)),
-            ..column(3.0)
-        };
-        l.hot(p, act, node, 1.0, rest, |l, p, _| {
-            let strip = Node { justify_content: JustifyContent::SpaceBetween, padding: UiRect::axes(px(10), px(2)), width: percent(100), border_radius: BorderRadius::all(px(4)), ..row(0.0) };
-            p.spawn((strip, BackgroundColor(band))).with_children(|p| {
-                l.head(p, top, 18.0, BONE);
-                l.key(p, &(k + 1).to_string(), 22.0);
+fn line(l: &mut Leaf, p: &mut ChildSpawnerCommands, k: usize, on: bool, band: Color, icon: Icon, name: &str, sub: &str, end: impl FnOnce(&mut Leaf, &mut ChildSpawnerCommands)) {
+    p.spawn(fly(Moves::Line(k))).insert(Node { width: percent(100), height: px(78), flex_shrink: 0.0, ..default() }).with_children(|p| {
+        let node = Node { width: percent(100), height: px(76), padding: UiRect::new(px(10), px(14), px(6), px(8)), ..row(9.0) };
+        l.hot(p, Act::Choose(k), node, 1.0, if on { 0.85 } else { 0.0 }, |l, p, _| {
+            p.spawn((Node { width: px(7), height: px(50), border_radius: BorderRadius::all(px(3)), flex_shrink: 0.0, ..default() }, BackgroundColor(band)));
+            l.key(p, &(k + 1).to_string(), 26.0);
+            p.spawn(l.kit.icon(icon, 54.0, COAL));
+            p.spawn(Node { flex_grow: 1.0, ..column(0.0) }).with_children(|p| {
+                p.spawn((l.kit.head(name, 22.0, COAL), TextLayout::no_wrap()));
+                p.spawn((l.kit.say(sub, 18.0, SOOT), TextLayout::no_wrap()));
             });
-            p.spawn(l.kit.icon(icon, 98.0, COAL));
-            p.spawn(l.kit.head(name, 27.0, COAL));
-            f(l, p);
+            end(l, p);
         });
     });
 }
-fn text(l: &Leaf, p: &mut ChildSpawnerCommands, s: &str, size: f32, c: Color) {
-    p.spawn((l.kit.say(s, size, c), TextLayout::justify(Justify::Center), Node { width: percent(100), ..default() }));
+/// Quanti demoni ci sono: tre facce, piene o vuote.
+fn horde(l: &Leaf, p: &mut ChildSpawnerCommands, crowd: u8, size: f32, full: Color, none: Color) {
+    p.spawn(row(0.0)).with_children(|p| {
+        for i in 0..3 {
+            p.spawn(l.kit.icon(Icon::Flayed, size, if i < crowd.max(1) { full } else { none }));
+        }
+    });
 }
-fn pick(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, g: &Ledger, mission: Option<usize>) {
-    for (k, Offer { cell, mission: m }) in w.offers.iter().copied().enumerate() {
-        let c = &w.cells[cell];
-        let hit = w.seen && w.spots.contains(&cell);
-        card(l, p, Act::Deploy(k), (k, w.offers.len()), tone(c.land), &format!("The {}", c.name()), face(m), m.name(), if mission == Some(k) { 0.7 } else { 0.0 }, |l, p| {
-            text(l, p, m.what(), 19.0, SOOT);
-            text(l, p, if hit { w.plan.bonus() } else { m.gain() }, 19.0, if hit { BLOOD } else { RUST });
-            // quanti demoni, e quanto rende
-            let at = free(|n| (n.left, n.right, n.bottom, n.justify_content, n.align_items) = (px(20), px(22), px(12), JustifyContent::SpaceBetween, AlignItems::Center));
-            p.spawn(at).with_children(|p| {
-                p.spawn(row(1.0)).with_children(|p| {
-                    for i in 0..3 {
-                        p.spawn(l.kit.icon(Icon::Flayed, 25.0, if i < c.crowd.max(1) { BLOOD } else { SOOT.with_alpha(0.18) }));
+/// Una riga di conseguenze: figura, titolo, frase.
+fn stake(l: &Leaf, p: &mut ChildSpawnerCommands, icon: Icon, head: &str, say: &str, c: Color) {
+    p.spawn(Node { column_gap: px(10), align_items: AlignItems::FlexStart, ..default() }).with_children(|p| {
+        p.spawn(l.kit.icon(icon, 40.0, c));
+        p.spawn(Node { width: px(322), ..column(0.0) }).with_children(|p| {
+            l.head(p, head, 17.0, c);
+            l.say(p, say, 20.0, BONE);
+        });
+    });
+}
+/// Il bottone grande in fondo al pannello.
+fn go(l: &mut Leaf, p: &mut ChildSpawnerCommands, act: Act, s: &str) {
+    let at = free(|n| (n.left, n.right, n.bottom) = (px(34), px(36), px(26)));
+    p.spawn(at).with_children(|p| {
+        let node = Node { width: percent(100), height: px(72), justify_content: JustifyContent::Center, padding: UiRect::bottom(px(6)), ..row(14.0) };
+        l.hot(p, act, node, 1.0, 0.62, |l, p, _| {
+            p.spawn(l.kit.head(s, 34.0, COAL));
+            l.key(p, "ENTER", 26.0);
+        });
+    });
+}
+/// Il titolo di ciò che si è scelto: figura grande, nome, dove.
+fn heading(l: &mut Leaf, p: &mut ChildSpawnerCommands, icon: Icon, name: &str, place: &str) {
+    p.spawn(row(14.0)).with_children(|p| {
+        p.spawn(l.kit.icon(icon, 92.0, LAMP));
+        p.spawn(column(0.0)).with_children(|p| {
+            l.head(p, name, 31.0, BONE);
+            l.say(p, place, 21.0, COLD);
+        });
+    });
+}
+fn pick(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, chosen: usize) {
+    desk(l, p, |l, p| {
+        l.head(p, "WHERE DO WE STRIKE?", 22.0, LAMP);
+        for (k, Offer { cell, mission: m }) in w.offers.iter().copied().enumerate() {
+            let c = &w.cells[cell];
+            let hit = w.seen && w.spots.contains(&cell);
+            line(l, p, k, k == chosen, tone(c.land), face(m), m.name(), &format!("The {}", c.name()), |l, p| {
+                p.spawn(Node { align_items: AlignItems::FlexEnd, ..column(0.0) }).with_children(|p| {
+                    horde(l, p, c.crowd, 24.0, BLOOD, SOOT.with_alpha(0.18));
+                    if hit {
+                        p.spawn(l.kit.head("BREAKS THEIR MOVE", 12.0, BLOOD));
                     }
                 });
-                let pay = CROWD_PAY[c.crowd as usize] * if hit && w.plan == Move::Build { BONUS_PAY } else { 1.0 };
-                p.spawn(l.kit.head(format!("Pay x{pay:.2}"), 17.0, SOOT));
+            });
+        }
+        let Some(Offer { cell, mission: m }) = w.offers.get(chosen).copied() else { return };
+        let c = &w.cells[cell];
+        let hit = w.seen && w.spots.contains(&cell);
+        p.spawn((fly(Moves::Detail), Node { margin: UiRect::top(px(10)), ..column(11.0) })).with_children(|p| {
+            heading(l, p, face(m), m.name(), &format!("The {}. {}", c.name(), ["Few demons", "Few demons", "Many demons", "Packed with demons"][c.crowd as usize]));
+            l.say(p, m.what(), 21.0, BONE);
+            stake(l, p, Icon::Check, "IF YOU WIN", m.gain(), GRACE);
+            if hit {
+                stake(l, p, deed(w.plan), "AND YOU BREAK THEIR MOVE", w.plan.bonus(), LAMP);
+            }
+            stake(l, p, Icon::Horde, "IF YOU FAIL", "Their move goes through, and they take one of our zones.", ALARM);
+            let pay = CROWD_PAY[c.crowd as usize] * if hit && w.plan == Move::Build { BONUS_PAY } else { 1.0 };
+            let more = ((pay - 1.0) * 100.0).round() as i32;
+            let say = match more {
+                0 => "Normal pay".into(),
+                n if n > 0 => format!("Pays {n}% more"),
+                n => format!("Pays {}% less", -n),
+            };
+            l.say(p, say, 19.0, COLD);
+        });
+        go(l, p, Act::Deploy(chosen), "GO");
+    });
+    seal(l, p, w.offers.get(chosen).map_or(Icon::Wing, |o| face(o.mission)));
+    p.spawn(Node { left: px(34), top: px(852), position_type: PositionType::Absolute, ..row(14.0) }).with_children(|p| {
+        l.button(p, RETREAT, "GIVE UP", 17.0);
+        l.foot(p, &[("ESC", "back to the depot")]);
+    });
+}
+/// Il sigillo che si stampa sulla mappa quando si parte: fino ad allora non si vede.
+fn seal(l: &mut Leaf, p: &mut ChildSpawnerCommands, icon: Icon) {
+    let skin = l.skin(Panel::sign(1.0).lit(1.0));
+    let node = Node { position_type: PositionType::Absolute, left: px(SEAL.x - 85.0), top: px(SEAL.y - 85.0), ..middle(170.0, 170.0) };
+    p.spawn((fly(Moves::Seal), skin, node, GlobalZIndex(13))).with_children(|p| _ = p.spawn(l.kit.icon(icon, 130.0, COAL)));
+}
+/// Che cosa stanno per fare i demoni: coperto finché non si spia, e come si fa a spiare.
+fn foe(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, g: &Ledger) {
+    p.spawn((fly(Moves::Foe), spot(366.0, 716.0, 730.0, 160.0))).with_children(|p| {
+        hide(l, p, Node { width: px(730), height: px(160), padding: UiRect::new(px(16), px(20), px(12), px(14)), ..row(18.0) }, |l, p| {
+            p.spawn((fly(Moves::Flip), Node { width: px(104), height: px(130), flex_shrink: 0.0, ..default() })).with_children(|p| {
+                let skin = l.skin(Panel::plate(1.0));
+                let whole = || Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..middle(104.0, 130.0) };
+                p.spawn((Side(false), skin, whole(), Visibility::Hidden)).with_children(|p| _ = p.spawn(l.kit.icon(Icon::Horde, 78.0, Color::srgb(0.62, 0.10, 0.06))));
+                let skin = l.skin(Panel::sign(1.0));
+                p.spawn((Side(true), skin, whole(), Visibility::Hidden)).with_children(|p| _ = p.spawn(l.kit.icon(deed(w.plan), 88.0, BLOOD)));
+            });
+            if w.seen {
+                let place = w.spots.iter().map(|k| w.cells[*k].name()).collect::<Vec<_>>().join(" and the ");
+                p.spawn(Node { width: px(560), ..column(2.0) }).with_children(|p| {
+                    l.head(p, format!("THEIR NEXT MOVE: {}", w.plan.name()), 21.0, ALARM);
+                    let what = w.plan.what().trim_end_matches('.');
+                    l.say(p, if place.is_empty() { format!("{what}.") } else { format!("{what}: the {place}.") }, 20.0, BONE);
+                    l.say(p, format!("Win there and it never happens. {}", w.plan.bonus()), 19.0, GRACE);
+                    if let Some(a) = w.ambush {
+                        l.say(p, format!("The price: {}.", a.what()), 18.0, LAMP);
+                    }
+                });
+                return;
+            }
+            if let Some((eye, _)) = l.flow.front.scout {
+                p.spawn(Node { width: px(560), ..column(8.0) }).with_children(|p| {
+                    l.head(p, if eye { "THE EYE IS OVER THEM" } else { "THE HOURS GO BY" }, 24.0, LAMP);
+                    l.say(p, if eye { "Look where it lands: that is where they will strike." } else { "Sooner or later they show themselves. They will be waiting for you." }, 20.0, BONE);
+                });
+                return;
+            }
+            p.spawn(Node { width: px(560), ..column(8.0) }).with_children(|p| {
+                l.head(p, "THEIR NEXT MOVE IS HIDDEN", 21.0, ALARM);
+                l.say(p, "Win right where they are about to strike and you stop them.", 19.0, BONE);
+                p.spawn(row(14.0)).with_children(|p| {
+                    if g.eyes > 0 {
+                        spy(l, p, Act::Eye, "Q", "SEND AN EYE", &format!("{} left", g.eyes));
+                    }
+                    spy(l, p, Act::Linger, "R", "WASTE TIME", "you get ambushed");
+                });
             });
         });
-    }
-    foe(l, p, w);
-    // spiare: con una colomba, o perdendo tempo
-    if !w.seen {
-        p.spawn(Node { left: px(1290), top: px(430), width: px(290), position_type: PositionType::Absolute, align_items: AlignItems::Center, ..column(8.0) }).with_children(|p| {
-            if g.eyes > 0 {
-                l.button(p, Act::Eye, "SEND AN EYE", 26.0);
-            }
-            l.button(p, Act::Linger, "WASTE TIME", 26.0);
-            text(l, p, if g.eyes > 0 { "An Eye sees their move. Wasting time does too, but they set an ambush." } else { "You see their move, but they set an ambush. No Eyes left: free them in the zones." }, 16.0, COLD);
-        });
-    }
-    footer(l, p, &[("ENTER", "play the card"), ("ESC", "leave")]);
-    p.spawn(Node { left: px(34), top: px(790), position_type: PositionType::Absolute, ..default() }).with_children(|p| l.button(p, RETREAT, "GIVE UP", 20.0));
+    });
 }
-/// La carta dei demoni in alto a destra: coperta finché qualcuno non la guarda.
-fn foe(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
-    p.spawn((fly(Moves::Foe), spot(1320.0, 60.0, 232.0, 330.0))).with_children(|p| {
-        back(l, p, 232.0, 330.0);
-        let skin = l.skin(Panel::sign(1.0));
-        let node = Node { align_items: AlignItems::Center, padding: UiRect::new(px(16), px(18), px(12), px(12)), row_gap: px(4), flex_direction: FlexDirection::Column, ..spot(0.0, 0.0, 232.0, 330.0) };
-        p.spawn((Side(true), skin, node, Visibility::Hidden)).with_children(|p| {
-            p.spawn(l.kit.head("THEIR MOVE", 16.0, BLOOD));
-            p.spawn(l.kit.icon(deed(w.plan), 104.0, BLOOD));
-            p.spawn(l.kit.head(w.plan.name(), 28.0, COAL));
-            text(l, p, w.plan.what(), 19.0, SOOT);
-            let place = w.spots.iter().map(|k| w.cells[*k].name()).collect::<Vec<_>>().join(", ");
-            if !place.is_empty() {
-                text(l, p, &format!("At: {place}"), 18.0, BLOOD);
-            }
-            if let Some(a) = w.ambush {
-                text(l, p, &format!("Ambush: {}", a.what()), 16.0, RUST);
-            }
+fn spy(l: &mut Leaf, p: &mut ChildSpawnerCommands, act: Act, key: &str, s: &str, price: &str) {
+    let node = Node { height: px(56), padding: UiRect::new(px(12), px(16), px(4), px(7)), ..row(10.0) };
+    l.hot(p, act, node, 1.0, 0.0, |l, p, _| {
+        l.key(p, key, 24.0);
+        p.spawn(column(0.0)).with_children(|p| {
+            p.spawn(l.kit.head(s, 18.0, COAL));
+            p.spawn(l.kit.say(price, 16.0, SOOT));
         });
     });
 }
@@ -544,64 +780,81 @@ fn back(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: f32, h: f32) {
     p.spawn((Side(false), skin, node, Visibility::Hidden)).with_children(|p| {
         p.spawn(l.kit.icon(Icon::Horde, w * 0.62, Color::srgb(0.62, 0.10, 0.06)));
         l.head(p, "THEIR MOVE", 18.0, ALARM);
-        l.say(p, "unknown", 18.0, COLD);
     });
 }
 fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
-    let k = (0, 1);
-    match w.now {
-        Now::Finale(f) => {
-            card(l, p, Act::Deploy(0), k, Color::srgb(0.55, 0.07, 0.05), "The Heart", end(f), f.name(), 0.0, |l, p| {
-                text(l, p, f.what(), 17.0, SOOT);
-                text(l, p, if w.last { "Lose this and the front is lost." } else { "Win this and the front is yours." }, 18.0, BLOOD);
-            });
+    let (icon, name, place, what, win, fail) = match w.now {
+        Now::Finale(f) => (
+            end(f),
+            f.name(),
+            "The Heart. The last battle",
+            f.what(),
+            "The Heart dies and the front is yours.",
+            if w.last { "The front is lost." } else { "They throw you back from one of the gates." },
+        ),
+        _ => (Icon::Shield, "Last Stand", "The Landing", "Hold the beacon. It is all we have left.", "You get the beach back, and the war goes on.", "The front is lost."),
+    };
+    desk(l, p, |l, p| {
+        l.head(p, if matches!(w.now, Now::Finale(_)) { "THIS IS IT" } else { "NOWHERE LEFT TO GO" }, 22.0, LAMP);
+        p.spawn((fly(Moves::Detail), Node { margin: UiRect::top(px(6)), ..column(12.0) })).with_children(|p| {
+            heading(l, p, icon, name, place);
+            l.say(p, what, 21.0, BONE);
+            stake(l, p, Icon::Check, "IF YOU WIN", win, GRACE);
+            stake(l, p, Icon::Horde, "IF YOU FAIL", fail, ALARM);
             // che cosa portano le missioni già fatte
             let all: Vec<Mission> = Mission::ALL.iter().copied().filter(|m| w.did(*m) && !m.help().is_empty()).collect();
-            p.spawn(Node { left: px(1000), top: px(610), width: px(520), position_type: PositionType::Absolute, ..column(6.0) }).with_children(|p| {
-                if !all.is_empty() {
-                    l.head(p, "WHAT YOU DID COUNTS NOW", 19.0, LAMP);
-                }
+            if matches!(w.now, Now::Finale(_)) && !all.is_empty() {
+                l.head(p, "WHAT YOU DID COUNTS NOW", 17.0, LAMP);
                 for m in all {
                     p.spawn(row(8.0)).with_children(|p| {
-                        p.spawn(l.kit.icon(face(m), 34.0, GRACE));
-                        p.spawn((l.kit.say(format!("{}: {}", m.name(), m.help()), 19.0, BONE), ui::shade()));
+                        p.spawn(l.kit.icon(face(m), 32.0, GRACE));
+                        p.spawn(Node { width: px(350), ..default() }).with_children(|p| {
+                            p.spawn(l.kit.say(format!("{}: {}", m.name(), m.help()), 18.0, BONE));
+                        });
                     });
                 }
+            }
+        });
+        go(l, p, Act::Deploy(0), "GO");
+    });
+    seal(l, p, icon);
+    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the depot")]));
+}
+fn start(l: &mut Leaf, p: &mut ChildSpawnerCommands, chosen: usize) {
+    title(l, p, "A NEW FRONT");
+    p.spawn(Node { width: px(360), left: px(34), top: px(112), position_type: PositionType::Absolute, ..column(4.0) }).with_children(|p| {
+        shaded(l, p, "Push from the coast to the Heart, one zone at a time. After every mission, they answer.", 21.0, BONE);
+    });
+    let kinds = [
+        (Color::srgb(0.30, 0.42, 0.16), Icon::Shield, "Easy", "Short. A good squad nearly always wins."),
+        (Color::srgb(0.62, 0.42, 0.12), Icon::Wing, "Normal", "A full war. You win more than you lose."),
+        (Color::srgb(0.55, 0.07, 0.05), Icon::Horde, "Hard", "The hardest. Good squads win half of these."),
+    ];
+    desk(l, p, |l, p| {
+        l.head(p, "HOW MUCH IS STILL THEIRS?", 22.0, LAMP);
+        for (k, b) in BATTLES.iter().enumerate() {
+            let (band, icon, how, _) = kinds[k];
+            line(l, p, k, k == chosen, band, icon, b.name, how, |l, p| {
+                p.spawn(Node { column_gap: px(-8), ..row(0.0) }).with_children(|p| {
+                    for _ in 0..b.medals {
+                        p.spawn(l.kit.icon(Icon::Medal, 28.0, RUST));
+                    }
+                });
             });
         }
-        _ => card(l, p, Act::Deploy(0), k, Color::srgb(0.30, 0.24, 0.20), "The Landing", Icon::Shield, "Last Stand", 0.0, |l, p| {
-            text(l, p, "Hold the beacon. It is all we have left.", 18.0, SOOT);
-            text(l, p, "Lose this and the front is lost.", 18.0, BLOOD);
-        }),
-    }
-    footer(l, p, &[("ENTER", "play the card"), ("ESC", "leave")]);
-}
-fn start(l: &mut Leaf, p: &mut ChildSpawnerCommands, g: &Ledger) {
-    title(l, p, "PICK YOUR BATTLE");
-    p.spawn(spot(34.0, 112.0, 420.0, 80.0)).with_children(|p| {
-        p.spawn((l.kit.say("How much of the front is still theirs is how hard it gets.", 21.0, BONE), ui::shade()));
-    });
-    for (k, b) in BATTLES.iter().enumerate() {
-        let (band, icon, how) = [
-            (Color::srgb(0.30, 0.42, 0.16), Icon::Shield, "Short. A good squad nearly always wins."),
-            (Color::srgb(0.62, 0.42, 0.12), Icon::Wing, "A full war. You win more than you lose."),
-            (Color::srgb(0.55, 0.07, 0.05), Icon::Horde, "The hardest. Good squads win half of these."),
-        ][k];
-        card(l, p, Act::Battle(k), (k, BATTLES.len()), band, ["EASY", "NORMAL", "HARD"][k], icon, b.name, 0.0, |l, p| {
-            text(l, p, b.what, 17.0, SOOT);
-            text(l, p, how, 17.0, RUST);
-            let at = free(|n| (n.left, n.right, n.bottom, n.justify_content) = (px(20), px(22), px(10), JustifyContent::Center));
-            p.spawn(at).with_children(|p| {
-                for _ in 0..b.medals {
-                    p.spawn(l.kit.icon(Icon::Medal, 32.0, RUST));
-                }
-            });
+        let (b, (_, icon, how, odds)) = (&BATTLES[chosen.min(2)], kinds[chosen.min(2)]);
+        p.spawn((fly(Moves::Detail), Node { margin: UiRect::top(px(10)), ..column(11.0) })).with_children(|p| {
+            heading(l, p, icon, b.name, how);
+            l.say(p, b.what, 21.0, BONE);
+            l.say(p, odds, 21.0, BONE);
+            stake(l, p, Icon::Medal, "IF YOU WIN", &format!("{} medal{}, for the miracles obols cannot buy.", b.medals, if b.medals == 1 { "" } else { "s" }), GRACE);
+            stake(l, p, Icon::Bell, "THE CLOCK", &format!("{} missions at most, then the last battle comes anyway.", b.limit()), LAMP);
         });
-    }
-    let _ = g;
-    footer(l, p, &[("ENTER", "begin"), ("ESC", "leave")]);
+        go(l, p, Act::Battle(chosen), "BEGIN");
+    });
+    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the depot")]));
 }
-fn over(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
+fn finished(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
     let won = w.now == Now::Over(true);
     let node = Node { padding: UiRect::new(px(44), px(50), px(30), px(38)), left: px(540), top: px(600), position_type: PositionType::Absolute, ..column(12.0) };
     let (t, say) = if won { ("THE FRONT IS YOURS", "Spend the medals at the miracle bench, on the ones obols cannot buy.") } else { ("THE FRONT IS LOST", if w.battle == 2 { "One medal, for trying the hardest one. There is always another front." } else { "No medals this time. There is always another front." }) };
@@ -617,9 +870,21 @@ fn over(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
         }
         l.button(p, Act::Again, "NEW FRONT", 30.0);
     });
-    footer(l, p, &[("ESC", "leave")]);
+    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the depot")]));
 }
 fn tale(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
+    // a che punto si è: prima ciò che hai fatto, poi ciò che fanno loro, poi si sceglie di nuovo
+    let phase = l.flow.front.phase;
+    p.spawn(Node { justify_content: JustifyContent::Center, ..spot(400.0, 26.0, 800.0, 54.0) }).with_children(|p| {
+        hide(l, p, Node { padding: UiRect::new(px(24), px(28), px(8), px(12)), ..row(16.0) }, |l, p| {
+            for (k, s) in ["YOUR MISSION", "THEIR ANSWER", "YOUR NEXT STRIKE"].into_iter().enumerate() {
+                if k > 0 {
+                    l.head(p, ">", 18.0, COLD.with_alpha(0.5));
+                }
+                l.head(p, s, if k == phase { 22.0 } else { 18.0 }, if k == phase { [GRACE, ALARM, LAMP][k] } else { COLD.with_alpha(0.55) });
+            }
+        });
+    });
     if let Some(beat) = b.now() {
         let (head, say, c, icon) = caption(beat, &|k| b.name(k));
         // la carta dei demoni, grande: si gira, o si strappa
@@ -662,7 +927,10 @@ fn tale(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
         });
     }
     // chi non vuole guardare passa oltre
-    p.spawn(spot(1380.0, 834.0, 200.0, 50.0)).with_children(|p| l.button(p, Act::Skip, "SKIP", 24.0));
+    p.spawn(Node { left: px(1290), top: px(832), position_type: PositionType::Absolute, ..row(12.0) }).with_children(|p| {
+        l.button(p, Act::Skip, "NEXT", 24.0);
+        l.button(p, Act::Finish, "SKIP ALL", 24.0);
+    });
 }
 
 // ------------------------------------------------------------------------------ movimento
@@ -670,12 +938,11 @@ fn tale(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
 /// Fa muovere carte, nomi e scritte.
 #[allow(clippy::type_complexity)]
 pub fn animate(
-    time: Res<Time>,
     flow: Res<Flow>,
     board: Res<Board>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
     ui: Res<UiScale>,
-    mut all: Query<(&mut Fly, &mut UiTransform, Option<&Children>)>,
+    mut all: Query<(&Fly, &mut UiTransform, Option<&Children>)>,
     mut sides: Query<(&Side, &mut Visibility)>,
 ) {
     if flow.sheet != Sheet::Table {
@@ -683,7 +950,6 @@ pub fn animate(
     }
     let f = &flow.front;
     let t = f.clock;
-    let dt = time.delta_secs();
     let half = window.size() * 0.5 / ui.0;
     let (pose, fov) = board.shot();
     // un punto del tavolo, sul foglio da 1600 per 900
@@ -695,46 +961,62 @@ pub fn animate(
         let v = u - 1.0;
         1.0 + 2.6 * v * v * v + 1.6 * v * v
     };
-    for (mut m, mut to, kids) in &mut all {
+    for (m, mut to, kids) in &mut all {
         let (mut at, mut turn, mut size) = (Vec2::ZERO, 0.0, Vec2::ONE);
         let mut flip = None;
         match m.what {
-            Moves::Card(k, n) => {
-                let mid = k as f32 - (n as f32 - 1.0) * 0.5;
-                let u = ((t - f.dealt - 0.10 * k as f32) / 0.42).clamp(0.0, 1.0);
-                let e = over(u);
-                let on = matches!(flow.acts.get(flow.pick), Some(Act::Deploy(j) | Act::Battle(j)) if *j == k);
-                m.hover += (on as u8 as f32 - m.hover) * (1.0 - (-16.0 * dt).exp());
-                at = vec2(mid * -30.0 * (1.0 - e), 480.0 * (1.0 - e) + 10.0 * mid * mid - 26.0 * m.hover);
-                turn = 0.035 * mid * (1.0 - m.hover) + 0.7 * (1.0 - e);
-                size = Vec2::splat(1.0 + 0.045 * m.hover);
-                if let Some((j, cell, from, _)) = f.slam {
-                    let s = t - from;
-                    if j == k {
-                        // si alza, prende la mira, e va giù di taglio
-                        let up = (s / SLAM.0).clamp(0.0, 1.0);
-                        let go = ((s - SLAM.0) / (SLAM.1 - SLAM.0)).clamp(0.0, 1.0);
-                        let gone = ((s - SLAM.1 - 0.45) / 0.25).clamp(0.0, 1.0);
-                        let there = project(cell) - seat(k, n);
-                        let lift = at + vec2(0.0, -70.0 * up);
-                        at = lift.lerp(there, go * go);
-                        turn = -0.10 * up * (1.0 - go) + go * go * TAU;
-                        size = Vec2::splat((1.045 + 0.13 * up).lerp(0.36, go * go) * (1.0 - gone));
-                    } else {
-                        at.y += 700.0 * (s / 0.45).min(1.0).powi(2);
-                    }
-                }
+            Moves::Desk => {
+                // entra da destra, e quando si parte se ne va
+                let u = ((t - f.dealt) / 0.42).clamp(0.0, 1.0);
+                let out = f.slam.map_or(0.0, |s| ((t - s.2 - 0.12) / 0.4).clamp(0.0, 1.0));
+                at = vec2(560.0 * ((1.0 - u).powi(3) + out * out), 0.0);
+            }
+            Moves::Line(k) => {
+                let u = ((t - f.dealt - 0.12 - 0.07 * k as f32) / 0.34).clamp(0.0, 1.0);
+                // chi è scelto sporge verso la mappa
+                let out = if f.chosen == k { 20.0 * over(((t - f.turned) / 0.22).clamp(0.0, 1.0)) } else { 0.0 };
+                at = vec2(300.0 * (1.0 - u).powi(3) - out, 0.0);
+            }
+            Moves::Detail => {
+                let u = ((t - f.turned.max(f.dealt + 0.18)) / 0.22).clamp(0.0, 1.0);
+                at = vec2(26.0 * (1.0 - u).powi(3), 0.0);
+                size = Vec2::splat(if u <= 0.0 { 0.0 } else { 1.0 });
             }
             Moves::Foe => {
-                let e = over(((t - f.dealt.min(f.told + 99.0) + 0.1) / 0.4).clamp(0.0, 1.0));
-                let e = if f.flip.is_some_and(|t| t > 0.0) { 1.0 } else { e };
-                at = vec2(360.0 * (1.0 - e), 0.0);
-                turn = 0.03 + 0.012 * (t * 1.3).sin();
+                let e = over(((t - f.dealt - 0.25) / 0.4).clamp(0.0, 1.0));
+                let out = f.slam.map_or(0.0, |s| ((t - s.2) / 0.35).clamp(0.0, 1.0));
+                at = vec2(0.0, 260.0 * (1.0 - e + out * out));
+            }
+            Moves::Flip => {
                 let u = f.flip.map_or(0.0, |x| ((t - x) / 0.45).clamp(0.0, 1.0));
                 flip = Some(u);
+                turn = 0.02 * (t * 1.3).sin();
                 size *= 1.0 + 0.22 * (u * PI).sin();
-                if f.slam.is_some() {
-                    at.x += 420.0 * ((t - f.slam.unwrap().2) / 0.4).min(1.0).powi(2);
+            }
+            Moves::Pin(n, k) => {
+                let e = over(((t - f.dealt - 0.30 - 0.10 * n as f32) / 0.36).clamp(0.0, 1.0));
+                let big = if f.chosen == n { over(((t - f.turned) / 0.22).clamp(0.0, 1.0)) } else if f.over == Some(k) { 0.7 } else { 0.0 };
+                let hop = if f.chosen == n { 5.0 * (t * 3.4).sin().abs() } else { 0.0 };
+                at = project(k) + vec2(0.0, -16.0 - 5.0 * big - hop - 90.0 * (1.0 - e));
+                size = Vec2::splat(if f.slam.is_some() || t < f.dealt + 0.3 { 0.0 } else { 0.82 + 0.26 * big });
+            }
+            Moves::Tip(k) => {
+                let q = project(k);
+                // sotto il nome; in basso si ribalta sopra
+                at = vec2(q.x.clamp(150.0, 970.0), if q.y > 540.0 { q.y - 235.0 } else { q.y + 62.0 });
+                size = Vec2::splat(if f.slam.is_some() || t < f.dealt + 0.6 { 0.0 } else { 1.0 });
+            }
+            Moves::Seal => {
+                size = Vec2::ZERO;
+                if let Some((_, cell, from, _)) = f.slam {
+                    // si alza, prende la mira, e va giù di taglio
+                    let s = t - from;
+                    let up = (s / SLAM.0).clamp(0.0, 1.0);
+                    let go = ((s - SLAM.0) / (SLAM.1 - SLAM.0)).clamp(0.0, 1.0);
+                    let gone = ((s - SLAM.1 - 0.45) / 0.25).clamp(0.0, 1.0);
+                    at = vec2(-60.0 * up, -70.0 * up).lerp(project(cell) - SEAL, go * go);
+                    turn = -0.14 * up * (1.0 - go) + go * go * TAU;
+                    size = Vec2::splat(up * 1.25f32.lerp(0.55, go * go) * (1.0 - gone));
                 }
             }
             Moves::Told => {
@@ -756,9 +1038,9 @@ pub fn animate(
                 at = vec2(620.0 * (1.0 - e) + shake + x * (190.0 * rip + 5.0 * (rip > 0.0) as u8 as f32), -160.0 * rip + 900.0 * rip * rip);
                 turn = 0.4 * (1.0 - e) + x * 1.5 * rip;
             }
-            Moves::Name(k) => {
-                at = project(k) + vec2(0.0, 34.0);
-                let e = ((t - f.dealt) / 0.3).clamp(0.0, 1.0) * if f.slam.is_some() { 0.0 } else { 1.0 };
+            Moves::Name(k, pinned) => {
+                at = project(k) + if pinned { vec2(38.0, -16.0) } else { vec2(0.0, 26.0) };
+                let e = ((t - f.dealt - if f.show == Show::Start { 1.6 } else { 0.1 }) / 0.3).clamp(0.0, 1.0) * if f.slam.is_some() { 0.0 } else { 1.0 };
                 size = Vec2::splat(e);
             }
             Moves::Say => {
