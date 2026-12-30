@@ -10,23 +10,19 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-@if(!SEMPLICE) import bevy_pbr::render::{
-    mesh_view_bindings::lights,
-    mesh_view_types,
-    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    clustered_forward,
-};
-@if(SEMPLICE) import bevy_pbr::render::{
+import bevy_pbr::render::{
     mesh_view_bindings::{lights, clustered_lights},
     mesh_view_types,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     clustered_forward,
     shadows,
     pbr_types::PbrInput,
+    pbr_lighting::F_AB,
 };
+import bevy_render::maths::quat_rotate;
 
-@if(SEMPLICE && ENVIRONMENT_MAP && MULTIPLE_LIGHT_PROBES_IN_ARRAY) import bevy_pbr::render::mesh_view_bindings::{light_probes, environment_map_sampler, diffuse_environment_maps};
-@if(SEMPLICE && ENVIRONMENT_MAP && !MULTIPLE_LIGHT_PROBES_IN_ARRAY) import bevy_pbr::render::mesh_view_bindings::{light_probes, environment_map_sampler, diffuse_environment_map};
+@if(ENVIRONMENT_MAP && MULTIPLE_LIGHT_PROBES_IN_ARRAY) import bevy_pbr::render::mesh_view_bindings::{light_probes, environment_map_sampler, diffuse_environment_maps};
+@if(ENVIRONMENT_MAP && !MULTIPLE_LIGHT_PROBES_IN_ARRAY) import bevy_pbr::render::mesh_view_bindings::{light_probes, environment_map_sampler, diffuse_environment_map};
 
 struct Row {
     color: vec4<f32>,
@@ -320,6 +316,90 @@ fn plain_light(pbr: PbrInput) -> vec4<f32> {
     return vec4<f32>((sum * 0.159 + air * pbr.diffuse_occlusion * 0.5) * view.exposure, 1.0);
 }
 
+// La stessa luce di `apply_pbr_lighting` per il solo caso che serve qui: grigio a metà, ruvidezza piena, niente metallo.
+// Con la ruvidezza a uno quasi tutte le formule si riducono, e del cielo basta una lettura: riflesso e diffuso sono la stessa.
+@if(!SEMPLICE)
+fn whole_light(pbr: PbrInput) -> vec4<f32> {
+    let at = pbr.world_position;
+    let n = pbr.N;
+    let v = pbr.V;
+    let nv = max(dot(n, v), 0.0001);
+    let depth = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), at);
+    let takes = (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
+    let ab = F_AB(1.0, nv);
+    let many = 1.0 + 0.04 * (1.0 / (ab.x + ab.y) - 1.0);
+    let edge_v = pow(1.0 - nv, 5.0);
+    var sum = vec3<f32>(0.0);
+    let ranges = clustered_forward::unpack_clusterable_object_index_ranges(clustered_forward::view_fragment_cluster_index(pbr.frag_coord.xy, depth, pbr.is_orthographic));
+    for (var i = ranges.first_point_light_index_offset; i < ranges.first_rect_light_index_offset; i++) {
+        let id = clustered_forward::get_clusterable_object_id(i);
+        let light = &clustered_lights.data[id];
+        let off = (*light).position_radius.xyz - at.xyz;
+        let d2 = dot(off, off);
+        let l = off * inverseSqrt(max(d2, 0.0000001));
+        let nl = saturate(dot(n, l));
+        let reach = d2 * (*light).color_inverse_square_range.w;
+        let fall = saturate(1.0 - reach * reach);
+        var much = nl * fall * fall / max(d2, 0.0001);
+        let spot = i >= ranges.first_spot_light_index_offset;
+        if (spot) {
+            var dir = vec3<f32>((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
+            dir.y = sqrt(max(0.0, 1.0 - dir.x * dir.x - dir.z * dir.z));
+            if (((*light).flags & mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) { dir.y = -dir.y; }
+            let cone = saturate(dot(-dir, l) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+            much *= cone * cone;
+        }
+        if (much <= 0.0) { continue; }
+        if (takes && ((*light).flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            if (spot) {
+                much *= shadows::fetch_spot_shadow(id, at, pbr.world_normal, (*light).shadow_map_near_z, pbr.frag_coord.xy);
+            } else {
+                much *= shadows::fetch_point_shadow(id, at, pbr.world_normal, pbr.frag_coord.xy);
+            }
+        }
+        sum += (*light).color_inverse_square_range.rgb * much * dull(nl, nv, edge_v, many, l, v);
+    }
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let light = &lights.directional_lights[i];
+        let l = (*light).direction_to_light.xyz;
+        let nl = saturate(dot(n, l));
+        if (nl <= 0.0) { continue; }
+        var much = nl;
+        if (takes && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            much *= shadows::fetch_directional_shadow(i, at, pbr.world_normal, depth, pbr.frag_coord.xy);
+        }
+        if (much <= 0.0) { continue; }
+        sum += (*light).color.rgb * much * dull(nl, nv, edge_v, many, l, v);
+    }
+    // aria e cielo
+    sum += lights.ambient_color.rgb * ambient_part(ab) * pbr.diffuse_occlusion;
+    @if(ENVIRONMENT_MAP) {
+        if (light_probes.view_cubemap_index >= 0) {
+            var up = quat_rotate(light_probes.view_rotation, n);
+            up.z = -up.z;
+            @if(MULTIPLE_LIGHT_PROBES_IN_ARRAY) let air = textureSampleLevel(diffuse_environment_maps[light_probes.view_cubemap_index], environment_map_sampler, up, 0.0).rgb * light_probes.intensity_for_view;
+            @if(!MULTIPLE_LIGHT_PROBES_IN_ARRAY) let air = textureSampleLevel(diffuse_environment_map, environment_map_sampler, up, 0.0).rgb * light_probes.intensity_for_view;
+            let ems = 1.0 - (ab.x + ab.y);
+            let one = (0.04 * ab.x + ab.y) * HALO;
+            let mean = 0.04 + 0.96 / 21.0;
+            let two = one * mean / (1.0 - ems * mean) * ems;
+            sum += air * ((two + 0.5 * (1.0 - one - two)) * pbr.diffuse_occlusion + one * pbr.specular_occlusion);
+        }
+    }
+    return vec4<f32>(sum * view.exposure, 1.0);
+}
+// 0,04 per 50 per 0,33 per tre canali: quanto conta il riflesso di taglio nelle formule di Bevy, fermo a uno
+const HALO: f32 = 1.0;
+fn ambient_part(ab: vec2<f32>) -> f32 { return (0.5 * ab.x + ab.y) + (0.04 * ab.x + ab.y) * HALO; }
+// Diffuso di Burley e riflesso, con la ruvidezza a uno.
+fn dull(nl: f32, nv: f32, edge_v: f32, many: f32, l: vec3<f32>, v: vec3<f32>) -> f32 {
+    let lh = saturate(dot(l, normalize(l + v)));
+    let f90 = 0.5 + 2.0 * lh * lh;
+    let diffuse = 0.5 * (1.0 + (f90 - 1.0) * pow(1.0 - nl, 5.0)) * (1.0 + (f90 - 1.0) * edge_v);
+    let shine = 0.5 / (nl + nv) * (0.04 + (HALO - 0.04) * pow(1.0 - lh, 5.0)) * many;
+    return (diffuse + shine) * 0.31830989;
+}
+
 struct Tex {
     // spinta della normale, nello spazio del pezzo
     push: vec3<f32>,
@@ -489,6 +569,17 @@ fn bed(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Bed 
         let b = textureSampleGrad(floor_tex, grain_sampler, two, l * 2, dx, dy);
         let t = smoothstep(0.35, 0.65, mix(0.25, 0.75, (z.z - 0.25) * 2.0) + (b.a - a.a) * 0.35 * (1.0 - abs(z.z - 0.5) * 4.0));
         return bed_of(mix(a, b, t), mix(textureSampleGrad(floor_tex, grain_sampler, one, l * 2 + 1, dx, dy), textureSampleGrad(floor_tex, grain_sampler, two, l * 2 + 1, dx, dy), t));
+    }
+}
+// Il solo rilievo di `bed`: lo stesso numero, con metà delle letture.
+fn bed_high(l: i32, q: vec2<f32>, z: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    @if(SEMPLICE || LONTANO) { return textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy).a; }
+    @if(!SEMPLICE && !LONTANO) {
+        if (l == PAVED || (l > BEDS && l != 12 && l != 14)) { return textureSampleGrad(floor_tex, grain_sampler, q, l * 2, dx, dy).a; }
+        if (z.z < 0.25 || z.z > 0.75) { return textureSampleGrad(floor_tex, grain_sampler, q + slip(select(z.x, z.y, z.z > 0.5)), l * 2, dx, dy).a; }
+        let a = textureSampleGrad(floor_tex, grain_sampler, q + slip(z.x), l * 2, dx, dy).a;
+        let b = textureSampleGrad(floor_tex, grain_sampler, q + slip(z.y), l * 2, dx, dy).a;
+        return mix(a, b, smoothstep(0.35, 0.65, mix(0.25, 0.75, (z.z - 0.25) * 2.0) + (b - a) * 0.35 * (1.0 - abs(z.z - 0.5) * 4.0)));
     }
 }
 fn tall(l: i32, q: vec2<f32>, z: vec3<f32>, lod: f32) -> f32 {
@@ -832,26 +923,58 @@ fn floor_at(world: vec3<f32>, n: vec3<f32>, q0: vec2<f32>, side: vec3<f32>, up: 
         out = Floor(b.color, vec2<f32>(0.0), b.height, 0.6 + 0.4 * b.height, b.rough, 1.0, 0.0);
     }
     @if(!SEMPLICE) {
-        var beds: array<Bed, 10>;
-        var top = 0.0;
-        for (var k = 0; k < BEDS; k++) {
-            if (all[k] < 0.06) { all[k] = 0.0; continue; }
-            beds[k] = bed(k, q, z, ddx, ddy);
-            if (k == CRAG && away > 14.0) { beds[k] = crag_afar(beds[k], q, world, away, foot); }
-            all[k] += beds[k].height * 0.35 * smoothstep(0.06, 0.30, all[k]);
-            top = max(top, all[k]);
-        }
         var sum = 0.0;
-        for (var k = 0; k < BEDS; k++) {
-            let much = max(all[k] - top + 0.06, 0.0);
-            if (all[k] <= 0.0 || much <= 0.0) { continue; }
-            let b = beds[k];
-            out.color += b.color * much;
-            out.lean += b.lean * much;
-            out.height += b.height * much;
-            out.open += b.open * much;
-            out.rough += b.rough * much;
-            sum += much;
+        var top = 0.0;
+        @if(TERRA_PRIMA) {
+            var beds: array<Bed, 10>;
+            for (var k = 0; k < BEDS; k++) {
+                if (all[k] < 0.06) { all[k] = 0.0; continue; }
+                beds[k] = bed(k, q, z, ddx, ddy);
+                if (k == CRAG && away > 14.0) { beds[k] = crag_afar(beds[k], q, world, away, foot); }
+                all[k] += beds[k].height * 0.35 * smoothstep(0.06, 0.30, all[k]);
+                top = max(top, all[k]);
+            }
+            for (var k = 0; k < BEDS; k++) {
+                let much = max(all[k] - top + 0.06, 0.0);
+                if (all[k] <= 0.0 || much <= 0.0) { continue; }
+                let b = beds[k];
+                out.color += b.color * much;
+                out.lean += b.lean * much;
+                out.height += b.height * much;
+                out.open += b.open * much;
+                out.rough += b.rough * much;
+                sum += much;
+            }
+        }
+        // Prima solo quanto è alta ognuna, poi tutto il resto delle sole che si vedono: tenerle tutte e dieci in mano
+        // costa alla scheda molto più dei conti
+        @if(!TERRA_PRIMA) {
+            var crag: Bed;
+            for (var k = 0; k < BEDS; k++) {
+                if (all[k] < 0.06) { all[k] = 0.0; continue; }
+                var h = 0.0;
+                if (k == CRAG) {
+                    crag = bed(k, q, z, ddx, ddy);
+                    if (away > 14.0) { crag = crag_afar(crag, q, world, away, foot); }
+                    h = crag.height;
+                } else {
+                    h = bed_high(k, q, z, ddx, ddy);
+                }
+                all[k] += h * 0.35 * smoothstep(0.06, 0.30, all[k]);
+                top = max(top, all[k]);
+            }
+            for (var k = 0; k < BEDS; k++) {
+                let much = max(all[k] - top + 0.06, 0.0);
+                if (all[k] <= 0.0 || much <= 0.0) { continue; }
+                var b = crag;
+                if (k != CRAG) { b = bed(k, q, z, ddx, ddy); }
+                out.color += b.color * much;
+                out.lean += b.lean * much;
+                out.height += b.height * much;
+                out.open += b.open * much;
+                out.rough += b.rough * much;
+                sum += much;
+            }
         }
         out.color /= sum;
         out.lean /= sum;
@@ -1696,7 +1819,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     @if(SPENTA) let real = vec4<f32>(0.4, 0.4, 0.4, 1.0);
     @if(SEMPLICE && !SPENTA) let real = plain_light(pbr);
     // dove la superficie volta le spalle al sole la luce è già zero: l'ombra (nove letture) non cambierebbe nulla
-    @if(!SEMPLICE && !SPENTA) {
+    @if(!SEMPLICE && !SPENTA && LUCE_PRIMA) {
         var turned = true;
         for (var i = 0u; i < lights.n_directional_lights; i++) {
             let light = &lights.directional_lights[i];
@@ -1710,7 +1833,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if (ranges.first_spot_light_index_offset == ranges.first_rect_light_index_offset) { pbr.flags &= ~MESH_FLAGS_SHADOW_RECEIVER_BIT; }
         }
     }
-    @if(!SEMPLICE && !SPENTA) let real = apply_pbr_lighting(pbr);
+    @if(!SEMPLICE && !SPENTA && LUCE_PRIMA) let real = apply_pbr_lighting(pbr);
+    @if(!SEMPLICE && !SPENTA && !LUCE_PRIMA) let real = whole_light(pbr);
     var c = real.rgb * select(1.0, 0.78, mood.shade.w > 2.5);
     if (look == 1 || look == 3) {
         // si tiene quanta luce arriva, si butta come: due tinte scelte e un passaggio deciso
