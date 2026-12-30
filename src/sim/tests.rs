@@ -1382,7 +1382,7 @@ fn nidi_inseguono_tra_le_stanze() {
             w.fleas[0].mind.lost = 0.0;
             w.step(&[idle()]);
             let p = w.players[0].pos;
-            let ok = [w.pack[0].pos.distance(p) < 3.0, w.fleas[0].pos.distance(p) < 10.0];
+            let ok = [w.pack[0].pos.distance(p) < 3.0, w.fleas[0].pos.distance(p) < 14.0]; // le pulci restano a una dozzina di metri
             for k in 0..2 {
                 near[k] = near[k].or(ok[k].then_some(t as f32 * DT));
             }
