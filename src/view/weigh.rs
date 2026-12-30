@@ -37,9 +37,10 @@ enum Act {
     NoFoes,
     /// L'orda si disegna anche fuori dall'inquadratura, com'era fino alla prova 38.
     AllFoes,
-    /// Prima la sola distanza, poi il colore; e volendo senza ciò che sta dietro ad altro, anche nelle ombre del sole.
+    /// Il colore di tutto e subito, com'era fino alla prova 38; o prima la distanza, ma senza togliere ciò che è nascosto; o
+    /// togliendolo anche dalle ombre del sole.
+    Late,
     Early,
-    Hide,
     HideSun,
     /// Solo il lavoro del processore: la camera non guarda.
     Blind,
@@ -68,9 +69,9 @@ const LEGS: [(Act, &str); 27] = [
     (Act::Nothing, "com'è, alla fine"),
     (Act::Blind, "senza disegnare il mondo"),
     (Act::AllFoes, "orda disegnata anche alle spalle"),
-    (Act::Early, "prima la distanza"),
-    (Act::Hide, "prima la distanza, via ciò che è nascosto"),
-    (Act::HideSun, "lo stesso, anche nelle ombre"),
+    (Act::Late, "colore subito, senza prima la distanza"),
+    (Act::Early, "prima la distanza, anche di ciò che è nascosto"),
+    (Act::HideSun, "via ciò che è nascosto anche dalle ombre"),
     (Act::Nothing, "com'è, dopo le prove"),
 ];
 
@@ -137,8 +138,9 @@ fn drive(
         eye.is_active = act != Act::Blind;
         bloom.intensity = if act == Act::NoGlow { 0.0 } else { 0.1 };
         cmd.entity(cam).insert(if act == Act::NoSmooth { Msaa::Off } else { tier(&opts).msaa });
-        put(&mut cmd, cam, DepthPrepass, matches!(act, Act::Early | Act::Hide | Act::HideSun));
-        put(&mut cmd, cam, OcclusionCulling, matches!(act, Act::Hide | Act::HideSun));
+        let early = tier(&opts).early;
+        put(&mut cmd, cam, DepthPrepass, early && act != Act::Late);
+        put(&mut cmd, cam, OcclusionCulling, early && !matches!(act, Act::Late | Act::Early));
         super::ALL_FOES.store(act == Act::AllFoes, std::sync::atomic::Ordering::Relaxed);
         // da morto l'angelo non si disegna
         v.sim.players[0].hp = if act == Act::NoAngel { 0.0 } else { 100.0 };
