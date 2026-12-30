@@ -807,7 +807,11 @@ impl World {
         let here = |p: Vec3, m: &super::mind::Mind| m.aware() && p.distance(c) < CROWD;
         let fleas = self.fleas.iter().filter(|f| here(f.pos, &f.mind)).count();
         let pack = self.pack.iter().filter(|f| here(f.pos, &f.mind)).count();
-        (MAX_FLEAS.saturating_sub(fleas), MAX_FLAYED.saturating_sub(pack))
+        // e in tutto non più di una volta e mezza tanto: due nidi vicini non si sommano all'infinito
+        let loud = self.fleas.iter().filter(|f| f.mind.aware()).count();
+        let wild = self.pack.iter().filter(|f| f.mind.aware()).count();
+        let left = |max: usize, near: usize, all: usize| max.saturating_sub(near).min((max + max / 2).saturating_sub(all));
+        (left(MAX_FLEAS, fleas, loud), left(MAX_FLAYED, pack, wild))
     }
 
     /// Nasce: lo sputa in alto e in avanti, con un arco che finisce davanti al cono.

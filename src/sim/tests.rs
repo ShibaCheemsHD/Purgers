@@ -1524,7 +1524,8 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
         t.elapsed().as_secs_f32() * 1000.0 / 2400.0
     );
     assert!(w.nests[0].awake && (1..10).contains(&up));
-    assert!(w.fleas.len() <= throat::MAX_FLEAS && (3..=throat::MAX_FLAYED + 2).contains(&w.pack.len()));
+    // il tetto vale attorno a ogni gola, e una volta e mezza in tutto
+    assert!(w.fleas.len() <= throat::MAX_FLEAS * 3 / 2 && (3..=throat::MAX_FLAYED * 3 / 2).contains(&w.pack.len()));
     assert!(w.portals.is_empty(), "da solo non apre portali");
 }
 
