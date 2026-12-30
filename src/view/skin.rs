@@ -51,7 +51,10 @@ impl Ways {
     pub const AFAR: u8 = 16;
     /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
     pub const LONG: u8 = 32;
-    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Per la scena `pesi`: il terreno e la luce coi conti di prima, per vedere quanto si è guadagnato.
+    pub const OLD_SOIL: u8 = 64;
+    pub const OLD_LIGHT: u8 = 128;
+    const DEFS: [(u8, &str); 8] = [(Self::OLD_SOIL, "TERRA_PRIMA"), (Self::OLD_LIGHT, "LUCE_PRIMA"), (Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
