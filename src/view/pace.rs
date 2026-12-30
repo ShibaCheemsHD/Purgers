@@ -142,6 +142,11 @@ static MARKS: [AtomicU32; 18] = [const { AtomicU32::new(0) }; 18];
 /// Gli stessi, sommati da quando si è letto l'ultima volta, e in quanti fotogrammi.
 static SUMS: [AtomicU32; 18] = [const { AtomicU32::new(0) }; 18];
 static SEEN: AtomicU32 = AtomicU32::new(0);
+static FRAMES: AtomicU32 = AtomicU32::new(1);
+/// Quanti fotogrammi sono passati dall'avvio.
+pub fn frames() -> u32 {
+    FRAMES.load(Relaxed)
+}
 /// Quanto è costato in media ogni gruppo, dal più caro, e poi si riparte da zero.
 pub fn groups() -> String {
     let n = SEEN.swap(0, Relaxed).max(1) as f32 * 1e3;
@@ -194,6 +199,7 @@ fn close(
     let begun = pace.begun;
     pace.main.add(begun);
     SEEN.fetch_add(1, Relaxed);
+    FRAMES.fetch_add(1, Relaxed);
     pace.last = begun.elapsed().as_secs_f32();
     if pace.last * 1e3 > JOLT {
         let mut all: Vec<(f32, &str)> = MARKS.iter().zip(GROUPS).map(|(m, n)| (m.load(Relaxed) as f32 / 1e3, n)).collect();

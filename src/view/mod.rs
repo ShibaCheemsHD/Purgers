@@ -164,6 +164,8 @@ struct Shown {
     parts: HashMap<(usize, bool), Part>,
     /// Dove guardava la telecamera quando ho scelto le versioni, e dov'era il pezzo.
     judged: (Vec3, Vec3, f32),
+    /// Dove stava ferma una struttura l'ultima volta che ci si è pensato: se è ancora lì non c'è niente da rifare.
+    rest: Option<Pose>,
     /// È una statua di sale?
     salt: bool,
     /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
@@ -1037,6 +1039,16 @@ fn sync(
                 continue;
             }
         }
+        // quasi tutto ciò che si vede sono case e alberi che non si sono mossi, e chi guarda nemmeno: sono migliaia
+        if n >= foes
+            && b.prev == b.pose
+            && rising.is_empty()
+            && view.shown.get(&b.id).is_some_and(|s| {
+                s.rest == Some(b.pose) && s.salt == b.salt && s.judged.0.distance_squared(eye) < 0.25 && (s.judged.2 - zoom).abs() < 0.05
+            })
+        {
+            continue;
+        }
         // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
         // fotogramma mille strutture sembrerebbero in moto
         let mut t = if b.prev == b.pose {
@@ -1057,6 +1069,7 @@ fn sync(
             root: cmd.spawn((t, Visibility::default())).id(),
             parts: default(),
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
+            rest: None,
             salt: false,
             lair: b.grid.lair,
             open: false,
@@ -1065,6 +1078,7 @@ fn sync(
         });
         s.foe = n < foes;
         s.titan = s.foe && n >= foes - titans;
+        s.rest = (!s.foe && b.lens.is_none()).then_some(b.pose);
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else if s.open { &mats.6 } else if s.lair { &mats.4 } else { &mats.0 };

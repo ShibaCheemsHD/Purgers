@@ -74,6 +74,9 @@ fn early(sim: &Sim, pool: &TaskPool) -> Vec<Early> {
 /// Fa una fila di lavori finché dura il tempo, in millisecondi, pochi alla volta su tutti i processori: i primi, almeno
 /// una mandata. Quelli che restano aspettano il prossimo fotogramma.
 pub fn spell<T: Sync, R: Send + 'static>(name: &str, todo: &[T], ms: f32, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if todo.is_empty() || !turn(name, ms) {
+        return vec![];
+    }
     let (start, f, mut made) = (std::time::Instant::now(), &f, vec![]);
     for few in todo.chunks(hands().min(6)) {
         let from = std::time::Instant::now();
@@ -96,6 +99,25 @@ pub fn spell<T: Sync, R: Send + 'static>(name: &str, todo: &[T], ms: f32, f: imp
         }
     }
     made
+}
+/// A ogni fotogramma tocca a uno solo: erba, piedi, terreno e gallerie insieme ne riempivano uno intero. Chi è rimasto
+/// indietro passa davanti; chi ha fretta (tanto tempo chiesto) non aspetta nessuno.
+fn turn(name: &str, ms: f32) -> bool {
+    static LAST: std::sync::Mutex<(u32, Vec<(String, u32)>)> = std::sync::Mutex::new((0, vec![]));
+    let now = super::pace::frames();
+    let mut l = LAST.lock().unwrap();
+    let k = l.1.iter().position(|x| x.0 == name).unwrap_or_else(|| {
+        l.1.push((name.into(), 0));
+        l.1.len() - 1
+    });
+    let mine = l.1[k].1;
+    // chi ha appena chiesto e non ha avuto il turno da più tempo di me passa per primo
+    let late = now.wrapping_sub(mine) > 4;
+    if ms < 5.0 && l.0 == now && !late {
+        return false;
+    }
+    (l.0, l.1[k].1) = (now, now);
+    true
 }
 /// Un mondo in costruzione. Se non serve più basta lasciarlo andare: si ferma da solo.
 pub struct Job {
