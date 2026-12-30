@@ -5291,7 +5291,7 @@ mod scala {
     /// Chi gioca sta su un tetto: le pulci non ci salgono, e aprono il portale lì sotto.
     #[test]
     fn scala_pulci_no_portale_si() {
-        let mut w = swarm(8);
+        let mut w = super::swarm(8);
         let top = w.players[0].pos + Vec3::Y * 7.0;
         let mut t = 0.0;
         while w.portals.is_empty() && t < 40.0 {
