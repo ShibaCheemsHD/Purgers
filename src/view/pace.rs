@@ -139,10 +139,27 @@ const GROUPS: [&str; 18] = [
     "interfaccia", "erba", "simulazione", "comandi e fasi", "bestie e monti", "nidi e cose",
 ];
 static MARKS: [AtomicU32; 18] = [const { AtomicU32::new(0) }; 18];
+/// Gli stessi, sommati da quando si è letto l'ultima volta, e in quanti fotogrammi.
+static SUMS: [AtomicU32; 18] = [const { AtomicU32::new(0) }; 18];
+static SEEN: AtomicU32 = AtomicU32::new(0);
+static FRAMES: AtomicU32 = AtomicU32::new(1);
+/// Quanti fotogrammi sono passati dall'avvio.
+pub fn frames() -> u32 {
+    FRAMES.load(Relaxed)
+}
+/// Quanto è costato in media ogni gruppo, dal più caro, e poi si riparte da zero.
+pub fn groups() -> String {
+    let n = SEEN.swap(0, Relaxed).max(1) as f32 * 1e3;
+    let mut all: Vec<(f32, &str)> = SUMS.iter().zip(GROUPS).map(|(m, g)| (m.swap(0, Relaxed) as f32 / n, g)).collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    all.iter().filter(|x| x.0 > 0.05).map(|(ms, g)| format!(" {g} {ms:.2}")).collect()
+}
 #[derive(Resource)]
 pub struct Tick(Instant);
 pub fn mark<const K: usize>(mut t: ResMut<Tick>) {
-    MARKS[K].store(t.0.elapsed().as_micros() as u32, Relaxed);
+    let us = t.0.elapsed().as_micros() as u32;
+    MARKS[K].store(us, Relaxed);
+    SUMS[K].fetch_add(us, Relaxed);
     t.0 = Instant::now();
 }
 /// Oltre questi millisecondi uno scatto si scrive.
@@ -181,6 +198,8 @@ fn close(
     }
     let begun = pace.begun;
     pace.main.add(begun);
+    SEEN.fetch_add(1, Relaxed);
+    FRAMES.fetch_add(1, Relaxed);
     pace.last = begun.elapsed().as_secs_f32();
     if pace.last * 1e3 > JOLT {
         let mut all: Vec<(f32, &str)> = MARKS.iter().zip(GROUPS).map(|(m, n)| (m.load(Relaxed) as f32 / 1e3, n)).collect();
@@ -226,6 +245,7 @@ fn close(
         if pace.leg.is_empty() { "" } else { " | " },
         pace.leg,
     );
+    let row = row + "\n        gruppi:" + &groups();
     // le prove con le immagini hanno un tempo finto
     if super::prova::running() {
         println!("RITMO {row}");

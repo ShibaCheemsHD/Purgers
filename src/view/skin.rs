@@ -198,6 +198,9 @@ impl Surface {
     }
 }
 impl MaterialExtension for Surface {
+    fn prepass_vertex_shader() -> ShaderRef {
+        "embedded://purgers/view/early.wesl".into()
+    }
     fn vertex_shader() -> ShaderRef {
         "embedded://purgers/view/skin.wesl".into()
     }
@@ -452,6 +455,9 @@ pub struct Sky {
     pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
+    fn enable_prepass() -> bool {
+        false
+    }
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/sky.wesl".into()
     }
@@ -488,6 +494,9 @@ pub struct Ink {
     pub dents: Dents,
 }
 impl Material for Ink {
+    fn enable_prepass() -> bool {
+        false
+    }
     fn vertex_shader() -> ShaderRef {
         "embedded://purgers/view/ink.wesl".into()
     }

@@ -165,6 +165,8 @@ struct Shown {
     parts: HashMap<(usize, bool), Part>,
     /// Dove guardava la telecamera quando ho scelto le versioni, e dov'era il pezzo.
     judged: (Vec3, Vec3, f32),
+    /// Dove stava ferma una struttura l'ultima volta che ci si è pensato: se è ancora lì non c'è niente da rifare.
+    rest: Option<Pose>,
     /// È una statua di sale?
     salt: bool,
     /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
@@ -335,6 +337,7 @@ impl Plugin for ViewPlugin {
             relic::ahead();
         }
         embedded_asset!(app, "skin.wesl");
+        embedded_asset!(app, "early.wesl");
         embedded_asset!(app, "sky.wesl");
         embedded_asset!(app, "beam.wesl");
         embedded_asset!(app, "volume.wesl");
@@ -893,6 +896,45 @@ const SIGHT: f32 = 700.0;
 fn sight(r: f32) -> f32 {
     SIGHT.min(35.0 + r * 90.0)
 }
+/// Solo per misurare (`weigh.rs`): l'orda si disegna tutta, anche fuori dall'inquadratura.
+pub static ALL_FOES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Che cosa sta nell'inquadratura, o ci sta per entrare, o ci porta la sua ombra.
+struct Sight {
+    eye: Vec3,
+    /// I quattro lati della vista, girati verso dentro.
+    sides: [Vec3; 4],
+    ahead: Vec3,
+    /// Da che parte va l'ombra, per ogni metro di altezza.
+    dark: Vec3,
+}
+impl Sight {
+    /// Attorno a chi guarda vale tutto: i fari possono portarne l'ombra davanti, e girandosi di scatto si vedrebbero arrivare.
+    const ROUND: f32 = 14.0;
+    /// Di quanto si guarda più largo dell'inquadratura, in radianti: a un fotogramma non ci si gira di più.
+    const SPARE: f32 = 0.14;
+    fn new(at: &Transform, lens: &Projection, sun: Vec3) -> Sight {
+        let (fov, wide) = if let Projection::Perspective(p) = lens { (p.fov, p.aspect_ratio) } else { (1.5, 1.8) };
+        let (up, side) = (fov * 0.5 + Self::SPARE, ((fov * 0.5).tan() * wide).atan() + Self::SPARE);
+        let (ahead, right, top) = (*at.forward(), *at.right(), *at.up());
+        let turn = |out: Vec3, a: f32| ahead * a.sin() - out * a.cos();
+        Sight {
+            eye: at.translation,
+            sides: [turn(right, side), turn(-right, side), turn(top, up), turn(-top, up)],
+            ahead,
+            dark: if sun.y > 0.02 { -sun / sun.y } else { Vec3::ZERO },
+        }
+    }
+    fn sees(&self, p: Vec3, r: f32) -> bool {
+        let l = p - self.eye;
+        l.dot(self.ahead) > -r && self.sides.iter().all(|n| l.dot(*n) > -r)
+    }
+    fn near(&self, p: Vec3, r: f32) -> bool {
+        // l'ombra scende almeno fino ai piedi, e su un pendio più in giù; oltre i novanta metri non se ne fanno
+        let long = (self.dark * (r * 2.0 + 3.0)).clamp_length_max(90.0);
+        p.distance(self.eye) < Self::ROUND + r || (0..=4).any(|k| self.sees(p + long * (k as f32 / 4.0), r + long.length() / 8.0))
+    }
+}
+
 /// I nemici si vedono sempre da più lontano: sono la cosa da non perdere d'occhio.
 fn spotted(r: f32) -> f32 {
     sight(r).max(320.0)
@@ -938,6 +980,8 @@ fn sync(
     rows: Res<tier::Rows>,
     split: Res<afar::Split>,
     mut pace: ResMut<pace::Pace>,
+    lens: Single<(&Transform, &Projection), With<Cam>>,
+    skies: Res<day::Skies>,
 ) {
     if pace.stop.1 {
         return;
@@ -978,8 +1022,38 @@ fn sync(
             _ => None,
         })
         .collect();
+    // l'orda fuori dall'inquadratura si simula e basta: la sua figura resta pronta com'era, e torna al passo quando sta per
+    // entrare
+    let sight_ = Sight::new(lens.0, lens.1, skies.now.cast().to);
+    let every = ALL_FOES.load(std::sync::atomic::Ordering::Relaxed);
+    let mut idle: HashSet<u32> = default();
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
+        if n < foes && !depot && view.shown.get(&b.id).is_some_and(|s| !s.parts.is_empty()) {
+            let big = b.lens.map_or(1.0, |l| l.0);
+            let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5 * big;
+            let mut mid = b.pose.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5);
+            if let Some((k, base)) = b.lens {
+                mid = mid * k + base;
+            }
+            if !every && !sight_.near(mid, r) {
+                idle.insert(b.id);
+                if let Some(Ok((_, mut seen))) = view.shown.get(&b.id).map(|s| tr.get_mut(s.root)) {
+                    seen.set_if_neq(Visibility::Hidden);
+                }
+                continue;
+            }
+        }
+        // quasi tutto ciò che si vede sono case e alberi che non si sono mossi, e chi guarda nemmeno: sono migliaia
+        if n >= foes
+            && b.prev == b.pose
+            && rising.is_empty()
+            && view.shown.get(&b.id).is_some_and(|s| {
+                s.rest == Some(b.pose) && s.salt == b.salt && s.judged.0.distance_squared(eye) < 0.25 && (s.judged.2 - zoom).abs() < 0.05
+            })
+        {
+            continue;
+        }
         // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
         // fotogramma mille strutture sembrerebbero in moto
         let mut t = if b.prev == b.pose {
@@ -1000,6 +1074,7 @@ fn sync(
             root: cmd.spawn((t, Visibility::default())).id(),
             parts: default(),
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
+            rest: None,
             salt: false,
             lair: b.grid.lair,
             open: false,
@@ -1008,6 +1083,7 @@ fn sync(
         });
         s.foe = n < foes;
         s.titan = s.foe && n >= foes - titans;
+        s.rest = (!s.foe && b.lens.is_none()).then_some(b.pose);
         if s.salt != b.salt {
             s.salt = b.salt;
             let skin = if b.salt { &mats.2 } else if s.open { &mats.6 } else if s.lair { &mats.4 } else { &mats.0 };
@@ -1043,7 +1119,7 @@ fn sync(
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
-    fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
+    fresh.extend(mesh::refresh(stage.iter().copied().filter(|b| !idle.contains(&b.id)), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some() || f.coat.is_some()).count() as u32;
     let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
     // un pezzo grosso appena staccato aspetta qualche fotogramma la sua superficie. Fino ad allora ciò che gli stava
@@ -1220,4 +1296,21 @@ fn sync(
         fine::tend(&mut cmd, view, &mats, &mut meshes, eye, zoom, now);
     }
     pace.skin.add(begun);
+}
+
+#[test]
+fn chi_e_dietro_non_si_disegna_ma_la_sua_ombra_si() {
+    let lens = Projection::from(PerspectiveProjection { fov: 1.2, aspect_ratio: 1.78, ..default() });
+    let at = Transform::from_xyz(0.0, 1.7, 0.0);
+    let high = Sight::new(&at, &lens, Vec3::Y);
+    assert!(high.near(vec3(0.0, 1.0, -60.0), 0.8), "davanti");
+    assert!(!high.near(vec3(0.0, 1.0, 60.0), 0.8), "dietro");
+    assert!(!high.near(vec3(90.0, 1.0, -20.0), 0.8), "di lato");
+    assert!(high.near(vec3(0.0, 1.0, 9.0), 0.8), "alle spalle ma vicino");
+    // sul bordo dell'inquadratura c'è margine
+    let edge = ((0.6f32).tan() * 1.78).atan() + 0.1;
+    assert!(high.near(vec3(edge.sin() * 50.0, 1.0, -edge.cos() * 50.0), 0.5));
+    // il sole basso alle spalle porta davanti l'ombra di chi sta dietro
+    let low = Sight::new(&at, &lens, vec3(0.0, 0.15, 1.0).normalize());
+    assert!(low.near(vec3(0.0, 1.0, 18.0), 1.0));
 }

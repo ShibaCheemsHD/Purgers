@@ -5,6 +5,7 @@ use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::core_pipeline::{Core3dSystems, FullscreenShader, schedule::Core3d};
 use bevy::post_process::bloom::bloom;
 use bevy::prelude::*;
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponentPlugin, UniformComponentPlugin};
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
 use bevy::render::render_resource::*;
@@ -117,6 +118,8 @@ fn draw(
         &cache.get_bind_group_layout(&pass.layout),
         &BindGroupEntries::sequential((post.source, &pass.sampler, data, &past.keep[old])),
     );
+    let gauge = ctx.diagnostic_recorder();
+    let gauge = gauge.as_deref();
     let onto = |view| Some(RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: default() });
     {
         let mut p = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
@@ -127,9 +130,11 @@ fn draw(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        let span = gauge.pass_span(&mut p, "finish");
         p.set_pipeline(pipeline);
         p.set_bind_group(0, &group, &[index.index()]);
         p.draw(0..3, 0..1);
+        span.end(&mut p);
     }
     past.turn = new;
 }
