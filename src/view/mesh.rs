@@ -1470,7 +1470,8 @@ impl Shape {
     }
     /// Appena staccato, e ancora senza superficie. Dopo un poco non conta più: nessuno deve aspettarlo per sempre.
     pub fn unborn(&self, time: f32) -> bool {
-        !self.busy.is_empty() && (time - self.time).abs() < 0.6
+        // le schegge no: se mancano un istante non se ne accorge nessuno
+        self.grid.count > 200 && !self.busy.is_empty() && (time - self.time).abs() < 0.6
     }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {
@@ -1503,8 +1504,6 @@ impl Fresh {
 const PACE: usize = 3;
 /// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
 const BULKY: usize = 1500;
-/// Lo stesso per chi ha la veste, che costa molto di più per cubetto.
-const DRESSY: usize = 200;
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
 /// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
@@ -1519,6 +1518,7 @@ pub fn refresh<'a>(
     let mut jobs = vec![];
     let mut suits = vec![];
     let mut relics = vec![];
+    let begun = std::time::Instant::now();
     for b in bodies {
         let g = &b.grid;
         let still = |o: &Shape| {
@@ -1602,7 +1602,7 @@ pub fn refresh<'a>(
             let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
                 v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false, coat: None }).collect()
             };
-            if fresh && time > 0.0 && twin.is_none() && g.count > DRESSY {
+            if fresh && time > 0.0 && twin.is_none() {
                 o.wait.fill(false);
                 let (g, all) = (o.grid.clone(), vec![true; list.len()]);
                 let task = async move { new(super::dress::wear(&g, who, Some(&all)), None) };
@@ -1648,6 +1648,11 @@ pub fn refresh<'a>(
             o.turn[k] += 1;
         }
     }
+    let mut names: Vec<String> = suits.iter().map(|(g, who, ..)| format!("{:?} {}", who.0, g.count)).collect();
+    names.extend(relics.iter().map(|r| format!("reliquia {:?}", r.1)));
+    let mut plain: Vec<_> = jobs.iter().map(|j| (j.0.count, j.0.dims, j.0.twin().is_some())).collect();
+    plain.dedup();
+    names.extend(plain.into_iter().filter(|p| p.0 > 200).map(|p| format!("{} cubi {} stampo {}", p.0, p.1, p.2)));
     out.extend(
         pool.scope(|s| {
             for (g, who, new, twin) in suits {
@@ -1682,6 +1687,11 @@ pub fn refresh<'a>(
             s.spawn(async move { make(g, glass) });
         }
     }));
+    // in gioco non deve succedere: chi si vede la prima volta va preparato dal caricamento
+    let ms = begun.elapsed().as_millis();
+    if time > 0.0 && ms > 25 {
+        crate::diary::note(format!("LENTO pezzi: {ms} ms per {}", names.join(", ")));
+    }
     out.extend(copies);
     out
 }
