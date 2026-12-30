@@ -284,6 +284,7 @@ pub struct Look {
     trauma: f32,
     jump: bool,
     dash: bool,
+    up: bool,
     reload: bool,
     /// Clic arrivati tra un passo e l'altro.
     fire: bool,
@@ -323,6 +324,10 @@ impl Look {
         self.recoil += up;
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
+    }
+    /// Lo sguardo si allarga di colpo, senza che la mira si alzi.
+    pub fn lunge(&mut self, v: f32) {
+        self.fov_kick += v;
     }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
@@ -444,6 +449,7 @@ impl Plugin for ViewPlugin {
             trauma: 0.0,
             jump: false,
             dash: false,
+            up: false,
             reload: false,
             fire: false,
             right: false,
@@ -661,6 +667,7 @@ fn controls(
     look.bind |= keys.just_pressed(opts.key(Do::Mend));
     look.call |= keys.just_pressed(opts.key(Do::Supply));
     look.dash |= keys.just_pressed(opts.key(Do::Wing));
+    look.up = keys.pressed(opts.key(Do::Jump));
     look.reload |= keys.just_pressed(opts.key(Do::Reload));
     // col Raschiatoio il tasto destro non mira: carica la leva
     let held = mouse.pressed(MouseButton::Right) && armed;
@@ -743,6 +750,7 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
         pitch: look.pitch + look.recoil,
         jump: look.jump || look.cmd.jump,
         dash: look.dash || look.cmd.dash,
+        up: look.up || look.cmd.up,
         reload: look.reload || look.cmd.reload,
         fire: look.fire || look.cmd.fire,
         right: look.right || look.cmd.right,

@@ -977,7 +977,8 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, opts: &Opts, b: &mut Brief, dt:
     let (breath, spent) = (p.kit.breath, p.kit.spent);
     c.skin(Tag::WingBar, |s| {
         s.dial.y = breath;
-        s.hue(if spent { ALARM } else { SKY });
+        // un lampo quando una schivata all'ultimo ridà fiato
+        s.hue(if spent { ALARM } else if p.kit.since_clean < 0.6 { LAMP } else { SKY });
     });
     // l'ala accesa vuol dire che si può volare; se no, tra quanto
     let left = (crate::sim::fly::PEACE - p.since_hurt).ceil();
@@ -1687,7 +1688,7 @@ fn tips(
             p.halo.last.is_some(),
             format!("Miracles: {} starts casting. Pick with the wheel or 1-4, aim and click", k(Do::Halo)),
         ),
-        (shift, p.kit.since_wing < 0.3, format!("Wing beat with {}: dash where you are going, or up if you stand still", k(Do::Wing))),
+        (shift, p.kit.since_wing < 0.3, format!("Wing beat with {}: dash where you are going. Hold jump to go up. Chain them while you have breath", k(Do::Wing))),
         (
             shift && p.kit.press > 0.45,
             p.kit.reload > 0.0,

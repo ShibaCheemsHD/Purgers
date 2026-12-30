@@ -146,7 +146,7 @@ fn hoop(kind: usize, inner: bool) -> Grid {
 impl World {
     /// Fa partire i colpi pronti e decide a chi tocca caricare il prossimo.
     pub(super) fn run_guns(&mut self, out: &mut Out) {
-        self.hush -= DT;
+        self.hush -= DT * if self.players.iter().any(|p| p.strain.easing()) { 0.5 } else { 1.0 };
         for i in 0..self.pack.len() {
             let f = &mut self.pack[i];
             if let Some((from, gun, k)) = f.shot.take() {
@@ -566,6 +566,8 @@ mod tests {
             w.pack.iter_mut().for_each(|f| f.pos.z = f.pos.z.min(-12.0));
             w.step(&[Default::default()]);
             w.players[0].hp = 100.0;
+            // qui si conta il ritmo dei tiratori, non il respiro che la folla lascia a chi è colpito tanto
+            w.players[0].strain = Default::default();
             shots += w.spits.len().saturating_sub(was);
             was = w.spits.len();
             most = most.max(was);

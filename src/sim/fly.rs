@@ -198,7 +198,7 @@ impl World {
         let go = flat(p.vel);
         let way = if go.length() > 3.0 { (-go.x).atan2(-go.z) } else { inp.yaw };
         p.fly = Some(Fly { t: 0.0, way, speed: go.length().max(TAKEOFF), bank: 0.0, since: 9.0, twirl: (0.0, 9.0), swath: SWATH, hit: vec![] });
-        (p.kit.swing, p.kit.push, p.kit.slam) = (None, None, None);
+        (p.kit.swing, p.kit.push, p.kit.slam, p.rush) = (None, None, None, None);
         (p.grounded, p.air, p.aim) = (false, 1.0, false);
         out.ev.push(Ev::Unfurl { at: p.pos, dir: ahead(way) });
     }

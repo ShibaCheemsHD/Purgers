@@ -273,6 +273,7 @@ pub fn play(
                 all.push(here(Cue::Meat, 0.9).speed(0.75));
             }
             Ev::Wing(p) => all.push(at(Cue::Wing, *p + Vec3::Y, 1.0)),
+            Ev::Dash { clean: true, .. } => all.push(here(Cue::HaloFull, 0.55).speed(1.25)),
             Ev::Unfurl { at: p, .. } => all.push(at(Cue::Unfurl, *p + Vec3::Y, 0.8)),
             // il colpo sulla materia lo dice già `Impact`: qui c'è ciò che cede tutto insieme
             Ev::Smash { at: p, m, .. } => match matter::of(*m).kind {
