@@ -353,8 +353,10 @@ pub fn bale(less: usize) -> Mesh {
 /// buie; in cima lastre larghe posate di piatto. Agli estremi l'altezza è sempre la stessa, così i tratti si continuano.
 pub fn drywall(seed: u32, less: usize) -> Mesh {
     let mut w = Work::at(less);
+    // Le pietre sono le stesse a ogni distanza: da lontano ognuna ha solo meno facce. Prima si facevano più grosse, e a ogni
+    // cambio di versione il tratto si rifaceva con altre pietre: camminando nei campi i muretti sembravano traballare.
+    // Quindi qui dentro i sorteggi non dipendono mai da `less`
     let mut d = Dice(7300 + seed, 0);
-    let grow = [1.0, 1.0, 1.0, 1.5, 2.4, 4.0][less];
     // un tratto su tre ha ceduto
     let slump = if seed % 3 == 2 { 0.34 } else { 0.0 };
     let gap = 0.45 * d.s();
@@ -367,7 +369,7 @@ pub fn drywall(seed: u32, less: usize) -> Mesh {
     let mut beds = vec![-0.55f32];
     while *beds.last().unwrap() < 0.80 {
         let y = *beds.last().unwrap();
-        beds.push(y + (0.175 - 0.075 * ((y + 0.2) / 0.9).clamp(0.0, 1.0)) * (0.80 + 0.45 * d.f()) * grow);
+        beds.push(y + (0.175 - 0.075 * ((y + 0.2) / 0.9).clamp(0.0, 1.0)) * (0.80 + 0.45 * d.f()));
     }
     // il cuore del muro: nelle fughe si vede solo buio
     for k in 0..8 {
@@ -400,7 +402,7 @@ pub fn drywall(seed: u32, less: usize) -> Mesh {
                     continue;
                 }
                 // ogni tanto al posto di una pietra ce ne sono due sottili, una sull'altra
-                let split = less < 3 && tall > 0.10 && d.f() < 0.16;
+                let split = tall > 0.10 && d.f() < 0.16;
                 let cuts: &[(f32, f32)] = if split { &[(0.0, 0.46), (0.46, 1.0)] } else { &[(0.0, 1.0)] };
                 for (lo, hi) in cuts {
                     let joint = 0.006 + 0.006 * d.f();
@@ -461,7 +463,7 @@ pub fn drywall(seed: u32, less: usize) -> Mesh {
     // le lastre di copertura: larghe quanto il muro, posate di piatto, qualcuna manca o è scivolata
     let mut x = -1.50;
     while x < 1.42 {
-        let long = (0.20 + 0.34 * d.f() * d.f().sqrt()) * grow.min(1.6);
+        let long = (0.20 + 0.34 * d.f() * d.f().sqrt());
         let c = x + long * 0.5;
         x += long + 0.012;
         let fell = d.f() < 0.10 || slump > 0.0 && (c - gap).abs() < 0.40;
@@ -474,7 +476,7 @@ pub fn drywall(seed: u32, less: usize) -> Mesh {
             .with_rotation(Quat::from_rotation_z(rise.atan() + 0.08 * d.s()) * Quat::from_rotation_x(0.07 * d.s()) * Quat::from_rotation_y(0.16 * d.s()));
         slab(&mut w, t, vec2(long * 0.5, 0.25 + 0.060 * d.f()), thick, &mut d);
         // ogni tanto un sasso sopra, a tenerla
-        if less < 3 && d.f() < 0.22 {
+        if d.f() < 0.22 {
             let t = t * Transform::from_xyz(0.06 * d.s(), thick * 2.0 + 0.012, 0.12 * d.s()).with_rotation(Quat::from_rotation_y(d.f() * TAU));
             slab(&mut w, t, vec2(0.085, 0.065) * (0.8 + 0.5 * d.f()), 0.030, &mut d);
         }
@@ -496,6 +498,16 @@ fn split_stone(w: &mut Work, to: &dyn Fn(Vec2, f32) -> Vec3, n: Vec3, ring: &[Ve
     let peak = mid + vec2(d.s(), d.s()) * size * 0.35;
     let high = size * (0.03 + 0.13 * d.f());
     let level: Vec<f32> = (0..len).map(|_| -0.05 * size * d.f()).collect();
+    if w.less > 3 {
+        // lontano: una faccia sola coi quattro angoli
+        let p: [Vec3; 4] = std::array::from_fn(|i| to((ring[(2 * i + len - 1) % len] + ring[2 * i]) * 0.5, 0.0));
+        let back = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0;
+        let at = p.map(|p| w.put(p, n, m, k, tone, size));
+        w.b.idx.extend(if back { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] }.map(|i: usize| at[i]));
+        return;
+    }
+    // senza lo smusso la faccia arriva fino alla fuga, o da lontano il muro sarebbe più buio
+    let inner = if w.less > 2 { ring.to_vec() } else { inner };
     let flip = |p: [Vec3; 3]| {
         let q = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(n);
         if q.dot(n) < 0.0 { (-q, true) } else { (q, false) }
@@ -519,7 +531,7 @@ fn split_stone(w: &mut Work, to: &dyn Fn(Vec2, f32) -> Vec3, n: Vec3, ring: &[Ve
 }
 /// Una lastra posata di piatto, col contorno spezzato: `half` = mezze misure in pianta, `t` ne tiene la faccia di sotto.
 fn slab(w: &mut Work, t: Transform, half: Vec2, thick: f32, d: &mut Dice) {
-    let n = if w.less > 2 { 5 } else { 9 };
+    let n = 9;
     let ring: Vec<Vec2> = (0..n)
         .map(|i| {
             let q = Vec2::from_angle((i as f32 + 0.5 + 0.35 * d.s()) / n as f32 * TAU);
@@ -529,4 +541,26 @@ fn slab(w: &mut Work, t: Transform, half: Vec2, thick: f32, d: &mut Dice) {
     let high = thick * 2.0;
     let to = |q: Vec2, z: f32| t * vec3(q.x, high + z * 0.5, q.y);
     split_stone(w, &to, t.rotation * Vec3::Y, &ring, Vec2::ZERO, (high * 2.0, 0.62), d);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Da lontano un muretto ha meno facce, ma le stesse pietre negli stessi posti: se cambiano, camminando sembra tremare.
+    #[test]
+    fn i_muretti_hanno_le_stesse_pietre_a_ogni_distanza() {
+        for seed in 0..4 {
+            let all: Vec<Vec<Vec3>> = (0..6)
+                .map(|less| {
+                    let m = drywall(seed, less);
+                    m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().map(|p| Vec3::from(*p)).collect()
+                })
+                .collect();
+            println!("MURETTO {seed}: vertici {:?}", all.iter().map(Vec::len).collect::<Vec<_>>());
+            for less in 1..6 {
+                let off = all[less].iter().filter(|p| !all[0].iter().any(|q| q.distance(**p) < 0.045)).count();
+                assert!(off * 50 < all[less].len(), "{seed}, versione {less}: {off} punti su {} fuori posto", all[less].len());
+            }
+        }
+    }
 }

@@ -2129,6 +2129,18 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
                 println!("PIEDI {k}: {eye} verso {to}");
             }
+            // `--passo`: con `--nido 2` ci si allontana dal muretto a passi, col cannocchiale: le pietre devono restare le stesse
+            if std::env::args().any(|x| x == "--passo") {
+                static FROM: std::sync::OnceLock<(Vec3, Vec3, u32)> = std::sync::OnceLock::new();
+                let (eye, to, zero) = *FROM.get_or_init(|| {
+                    let (a, b) = footing(&v.sim, k);
+                    (a, b, f)
+                });
+                let away = 12.0 + 1.5 * (f - zero).saturating_sub(12) as f32;
+                let at = to + (eye - to).with_y(0.0).normalize_or(Vec3::Z) * away + Vec3::Y * (1.0 + away * 0.18);
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), 2.0 * (2.2 / away).atan()));
+                println!("PASSO {f}: {away} m");
+            }
         }
         "paesaggio" => {
             let day = super::day::Day::over(&zone);

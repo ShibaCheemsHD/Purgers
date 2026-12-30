@@ -510,7 +510,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 38b";
+pub const NAMED: &str = "Purgers - prova 38c";
 
 #[derive(Component)]
 pub struct Cam;
