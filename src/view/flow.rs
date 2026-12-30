@@ -324,7 +324,10 @@ pub fn run(
     let flow = &mut *flow;
     let dt = time.delta_secs().min(0.1);
     flow.t += dt;
-    flow.tend(dt, &mut board, &mut view, &look);
+    // (`--prova tavolo` apre il tavolo da sé: qui lo si richiuderebbe subito)
+    if super::prova::scene().as_deref() != Some("tavolo") {
+        flow.tend(dt, &mut board, &mut view, &look);
+    }
     let scripted = script.is_some();
 
     // ------------------------------------------------------------- i fogli
