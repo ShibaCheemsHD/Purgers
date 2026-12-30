@@ -373,17 +373,21 @@ fn blade(s: &mut Smith) {
     // di piatto: x di lato, v in avanti
     let flat = (Vec3::X, Vec3::NEG_Z);
     let wide = |v: f32| 0.405 + (v - 1.39) * 0.26;
-    // la piastra si apre dritta verso il filo, con due finestre vere
+    // la piastra si apre dritta verso il filo
     let slab = |s: &mut Smith, (a, b): (f32, f32), left: Option<f32>, right: Option<f32>| {
         let side = |x: Option<f32>, v: f32, k: f32| x.unwrap_or(k * wide(v));
         let p = [vec2(side(left, a, -1.0), a), vec2(side(right, a, 1.0), a), vec2(side(right, b, 1.0), b), vec2(side(left, b, -1.0), b)];
         s.pull(Vec3::ZERO, flat, &p, (-0.0125, 0.0125), Vec2::ZERO, mat::STEEL);
     };
-    let (near, far) = (1.458, 1.518);
+    // due fori per appenderla: attorno a loro un riquadro a parte
+    let (near, far) = (1.435, 1.545);
     slab(s, (1.400, near), None, None);
-    slab(s, (near, far), None, Some(-0.30));
-    slab(s, (near, far), Some(-0.085), Some(0.085));
-    slab(s, (near, far), Some(0.30), None);
+    slab(s, (near, far), None, Some(-0.110));
+    slab(s, (near, far), Some(0.110), None);
+    for a in [-FRAC_PI_2, FRAC_PI_2] {
+        let t = Transform::from_translation(vec3(0.0, 0.0, -1.490)).with_rotation(Quat::from_rotation_x(a));
+        s.within(t, |s| s.holed(Vec3::Z * 0.0125, IVec2::new(2, 1), 0.110, 0.0135, 0.0125, mat::STEEL));
+    }
     slab(s, (far, 1.640), None, None);
     // il tagliente: un ferro da cambiare, tenuto da una fila di dadi, con poche tacche nette
     let nicks = [(-0.365f32, 0.010f32, 0.008f32), (-0.130, 0.013, 0.012), (0.068, 0.006, 0.005), (0.272, 0.017, 0.014), (0.405, 0.007, 0.006)];
