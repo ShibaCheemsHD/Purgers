@@ -69,6 +69,22 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             seen: f32::MAX,
         })
         .collect();
+    // dentro un nido, le tre gole vive più vicine: si vedono anche attraverso i muri
+    let me = sim.players[0].pos;
+    for n in sim.nests.iter().filter(|n| n.pure.is_none() && n.awake && n.inside(me) > -12.0) {
+        let mut near: Vec<Vec3> = n.throats.iter().filter(|t| t.alive).map(|t| t.center()).collect();
+        near.sort_by(|a, b| a.distance(me).total_cmp(&b.distance(me)));
+        out.extend(near.into_iter().take(3).map(|at| Place {
+            at,
+            icon: Icon::Site,
+            name: "Throat".into(),
+            color: FOUL,
+            near: 4.0,
+            drawn: true,
+            done: false,
+            seen: f32::MAX,
+        }));
+    }
     if let Some(h) = &sim.soil.hulk {
         out.push(Place {
             at: h.point(0.0, 34.0, 0.0),

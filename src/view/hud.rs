@@ -55,6 +55,8 @@ pub enum Tag {
     // vita
     Quills,
     Life,
+    /// Quanto ha tolto l'ultimo colpo; se no, il tasto della garza quando serve.
+    Lost,
     WingBar,
     WingIcon,
     WingWait,
@@ -362,6 +364,8 @@ pub fn setup(
 fn life(b: &mut Build, p: &mut ChildSpawnerCommands) {
     let at = free(|n| (n.left, n.bottom, n.width, n.justify_content) = (px(16), px(28), px(92), JustifyContent::End));
     b.group(p, None, at, |b, p| b.head(p, Tag::Life, 56.0, BONE));
+    let at = free(|n| (n.left, n.bottom) = (px(24), px(132)));
+    b.group(p, None, at, |b, p| b.head(p, Tag::Lost, 30.0, ALARM));
     let at = free(|n| {
         (n.left, n.bottom, n.width, n.column_gap) = (px(120), px(14), px(322), px(8));
         n.align_items = AlignItems::Center;
@@ -872,7 +876,7 @@ pub fn update(
     }
     let places = if flow.stage == Stage::Shift { chart::places(sim) } else { vec![] };
     if fight {
-        body(&mut c, p, &look, &mut b, dt);
+        body(&mut c, p, &look, &opts, &mut b, dt);
         weapon(&mut c, p, &look, &mut b, &opts, dt);
         station(&mut c, sim);
         streak(&mut c, sim, p, &b);
@@ -939,7 +943,7 @@ fn slide(c: &mut Canvas, t: Tag, at: f32, far: Vec2) {
     c.pose(t, UiTransform::from_translation(Val2::px(off.x, off.y)));
 }
 
-fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
+fn body(c: &mut Canvas, p: &Player, look: &Look, opts: &Opts, b: &mut Brief, dt: f32) {
     // la vita persa resta un attimo come brace, poi segue
     b.life =
         if p.hp > b.life || p.since_hurt > 0.5 { b.life + (p.hp - b.life) * (1.0 - (-6.0 * dt).exp()) } else { b.life };
@@ -950,7 +954,9 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
         let [legs, arms, torso, head] = p.hurt.part;
         s.more = vec4(legs, arms, torso, head);
         s.dial.y = (1.0 - p.since_hurt / 0.3).clamp(0.0, 1.0);
-        (s.dial.z, s.dial.w) = (p.hurt.gauze as f32, p.hurt.mend.map_or(0.0, |t| t / crate::sim::hurt::MEND));
+        let wrap = p.hurt.mend.map_or(0.0, |t| t / crate::sim::hurt::MEND);
+        // a metà la garza è già spesa, ma si finisce di srotolare quella
+        (s.dial.z, s.dial.w) = (p.hurt.gauze as f32 + (wrap > 0.5) as u8 as f32, wrap);
         s.base = if p.bark > 0.0 { MOSS } else { BONE }.to_linear().to_vec4();
     });
     // al colpo il numero sobbalza
@@ -958,6 +964,15 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     let tone = if p.bark > 0.0 { MOSS } else if low > 0.0 { ALARM } else { BONE };
     c.say(Tag::Life, format!("{:.0}", (p.hp + p.bark).ceil()), tone);
     c.pose(Tag::Life, UiTransform::from_scale(Vec2::splat(1.0 + 0.22 * (b.flash / 0.35).powi(2))));
+    let broken = p.hurt.part.iter().any(|k| *k >= 1.0);
+    let (say, tone) = match p.since_hurt {
+        t if t < 1.4 && p.hurt.last >= 0.5 => (format!("-{:.0}", p.hurt.last), ALARM.with_alpha(((1.4 - t) / 0.5).min(1.0))),
+        _ if p.hurt.mend.is_some() => ("Wrapping".into(), LAMP),
+        _ if hp >= 0.5 && !broken => (String::new(), BONE),
+        _ if p.hurt.gauze == 0 => ("No gauze: call the station".into(), COLD),
+        _ => (format!("{}  heal", opts.say(Do::Mend)), LAMP),
+    };
+    c.say(Tag::Lost, say, tone);
     // a secco resta rossa finché non si può di nuovo correre
     let (breath, spent) = (p.kit.breath, p.kit.spent);
     c.skin(Tag::WingBar, |s| {
@@ -978,11 +993,13 @@ fn body(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, dt: f32) {
     let right = Quat::from_rotation_y(look.yaw) * Vec3::X;
     let fwd = Quat::from_rotation_y(look.yaw) * Vec3::NEG_Z;
     let side = vec2(p.bite.dot(right), -p.bite.dot(fwd));
-    let near = (1.0 - p.since_hurt / 1.1).clamp(0.0, 1.0);
+    // più toglie, più si vede: un morso è un guizzo sul bordo, una mazzata copre un lato intero
+    let hard = (0.35 + p.hurt.last / 28.0).min(1.0);
+    let near = (1.0 - p.since_hurt / 1.6).clamp(0.0, 1.0);
     c.skin(Tag::Edges, |s| {
-        s.dial.y = (0.40 - p.since_hurt).max(0.0) * 1.6;
+        s.dial.y = (1.0 - p.since_hurt / 0.9).max(0.0) * hard;
         s.dial.z = ((0.38 - hp) / 0.38).clamp(0.0, 1.0);
-        s.more = vec4(side.x, side.y, if side.length() > 0.1 { near } else { 0.0 }, 0.0);
+        s.more = vec4(side.x, side.y, if side.length() > 0.1 { near } else { 0.0 }, hard);
     });
 }
 
@@ -1709,7 +1726,7 @@ fn tips(
         (
             shift && p.hurt.gauze > 0 && (p.hp < 45.0 || p.hurt.part.iter().any(|k| *k >= 1.0)),
             p.hurt.mend.is_some(),
-            format!("Nothing heals on its own. {} wraps a gauze: two seconds, and it closes every wound", k(Do::Mend)),
+            format!("On its own your health only comes back to half. {} wraps a gauze: two seconds, and it closes every wound", k(Do::Mend)),
         ),
     ];
     // ciò che si è fatto da soli non si spiega più

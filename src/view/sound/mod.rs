@@ -267,7 +267,11 @@ pub fn play(
             Ev::Burst(p) => all.push(at(Cue::Gore, *p, 0.9).speed(0.85)),
             Ev::Step(p, v) if *v > 0.5 => all.push(at(Cue::Thud, *p, 0.30).speed(1.1)),
             Ev::Step(p, _) => all.push(at(Cue::Dirt, *p, 0.10).speed(1.5)),
-            Ev::Hurt => all.push(here(Cue::Thud, 1.0).speed(0.8)),
+            // carne e botta insieme, più forti di ogni altro colpo in giro: deve sentirsi che è toccato a te
+            Ev::Hurt => {
+                all.push(here(Cue::Thud, 1.3).speed(0.8));
+                all.push(here(Cue::Meat, 0.9).speed(0.75));
+            }
             Ev::Wing(p) => all.push(at(Cue::Wing, *p + Vec3::Y, 1.0)),
             Ev::Unfurl { at: p, .. } => all.push(at(Cue::Unfurl, *p + Vec3::Y, 0.8)),
             // il colpo sulla materia lo dice già `Impact`: qui c'è ciò che cede tutto insieme

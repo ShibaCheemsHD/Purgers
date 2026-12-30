@@ -1,6 +1,6 @@
 //! Le ferite di chi gioca, parte per parte, e le garze. La vita resta un numero solo, ma ogni colpo va anche su gambe, braccia,
-//! torso o testa: una parte che cede cambia ciò che si riesce a fare. In zona niente guarisce da solo: o una garza, o la stazione,
-//! o un miracolo che cura.
+//! torso o testa: una parte che cede cambia ciò che si riesce a fare. In zona, passato un po' senza colpi, la vita risale da sola
+//! fino a metà e lì si ferma: il resto e le parti rotte li chiude una garza, la stazione o un miracolo.
 use super::*;
 use bevy::math::vec2;
 
@@ -26,6 +26,10 @@ impl Part {
 /// Garze che si portano, e secondi per avvolgerne una.
 pub const GAUZE: u8 = 5;
 pub const MEND: f32 = 2.0;
+/// Dopo quanti secondi senza colpi la vita risale da sola, quanto in fretta, e fino a dove.
+pub const REST: f32 = 5.0;
+const KNIT: f32 = 7.0;
+pub const NOTCH: f32 = 50.0;
 /// Quanto in più fa male un colpo sulla corazza spaccata.
 const CRACK: f32 = 1.35;
 /// Ritardo dei miracoli con la testa rotta, in secondi.
@@ -40,6 +44,8 @@ pub struct Wounds {
     pub gauze: u8,
     /// Da quanti secondi si sta avvolgendo una garza.
     pub mend: Option<f32>,
+    /// Quanto hanno tolto gli ultimi colpi, sommati finché arrivano uno sull'altro.
+    pub last: f32,
     /// La vita al passo prima: chi la recupera, comunque lo faccia, risana anche le parti.
     was: f32,
     /// Il clic di un miracolo che la testa rotta tiene indietro.
@@ -47,7 +53,7 @@ pub struct Wounds {
 }
 impl Default for Wounds {
     fn default() -> Wounds {
-        Wounds { hits: 0, part: [0.0; 4], gauze: GAUZE, mend: None, was: 100.0, daze: None }
+        Wounds { hits: 0, part: [0.0; 4], gauze: GAUZE, mend: None, last: 0.0, was: 100.0, daze: None }
     }
 }
 impl Wounds {
@@ -149,16 +155,21 @@ impl World {
             }
         }
         if let Some(t) = p.hurt.mend {
-            // chi vuole sparare, chiamare un miracolo o scappare lascia perdere: la garza non è spesa
+            // chi vuole sparare, chiamare un miracolo o scappare lascia perdere. Nella prima metà la garza non è spesa; nella
+            // seconda sì, ma la vita già tornata resta
             if (inp.fire || inp.heavy || inp.halo || inp.dash) && t > 0.15 || !free {
                 p.hurt.mend = None;
             } else if t + DT >= MEND {
                 p.hurt.mend = None;
-                p.hurt.gauze -= 1;
                 (p.hp, p.hurt.part) = (100.0, [0.0; 4]);
                 out.ev.push(Ev::Label("Wounds closed".into()));
             } else {
                 p.hurt.mend = Some(t + DT);
+                if t >= MEND * 0.5 {
+                    p.hp += (100.0 - p.hp).max(0.0) * DT / (MEND - t);
+                } else if t + DT >= MEND * 0.5 {
+                    p.hurt.gauze -= 1;
+                }
                 (inp.sprint, inp.aim, inp.fire, inp.heavy, inp.reload, inp.halo) = (false, false, false, false, false, false);
             }
         }
@@ -168,6 +179,9 @@ impl World {
         // nel deposito e al campo prova si guarisce da soli: lì si prova, non si sopravvive
         if !zone && p.since_hurt > 3.0 {
             p.hp = (p.hp + 25.0 * DT).min(100.0);
+        }
+        if zone && p.hp > 0.0 && p.hp < NOTCH && p.since_hurt > REST {
+            p.hp = (p.hp + KNIT * DT).min(NOTCH);
         }
         p.hurt.was = p.hp;
         inp
@@ -259,7 +273,20 @@ mod tests {
             w.step(&[Input::default()]);
         }
         let p = &w.players[0];
-        assert!(p.hp == 100.0 && p.hurt.part == [0.0; 4] && p.hurt.gauze == GAUZE - 1, "{} {:?}", p.hp, p.hurt);
+        assert!(p.hp > 99.99 && p.hurt.part == [0.0; 4] && p.hurt.gauze == GAUZE - 1, "{} {:?}", p.hp, p.hurt);
+    }
+
+    #[test]
+    fn meta_garza_cura_meta() {
+        let mut w = zone();
+        (w.players[0].hp, w.players[0].hurt.was, w.players[0].since_hurt) = (20.0, 20.0, -99.0);
+        w.step(&[Input { mend: true, ..Default::default() }]);
+        for _ in 0..(MEND * 0.75 / DT) as usize {
+            w.step(&[Input::default()]);
+        }
+        w.step(&[Input { fire: true, ..Default::default() }]);
+        let p = &w.players[0];
+        assert!((50.0..75.0).contains(&p.hp) && p.hurt.gauze == GAUZE - 1 && p.hurt.mend.is_none(), "{} {:?}", p.hp, p.hurt);
     }
 
     #[test]

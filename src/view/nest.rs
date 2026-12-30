@@ -606,6 +606,11 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
             };
             out.push((l.at, l.far, power, color));
         }
+        // una gola viva si vede sempre, da qualunque punto della stanza: una brace davanti alla bocca che batte piano
+        for (k, l) in n.throats.iter().enumerate().filter(|l| l.1.alive) {
+            let beat = 0.75 + 0.25 * (t * 2.6 + k as f32 * 1.9).sin();
+            out.push((l.center() + l.gaze() * 1.3 * l.size, 15.0, 0.55 * beat * l.size, Color::srgb(1.0, 0.36, 0.10)));
+        }
         // chi sta per partorire si accende: è l'avviso
         for l in n.throats.iter().filter(|l| l.alive && l.open() > 0.0) {
             let beat = match l.phase {

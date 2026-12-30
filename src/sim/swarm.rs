@@ -19,16 +19,20 @@ pub const NEED: usize = 6;
 /// Raggio del pentacolo.
 pub const STAR: f32 = 2.5;
 /// Secondi per incidere tutta la stella, una volta piantate.
-const DRAW: f32 = 4.0;
+const DRAW: f32 = 5.0;
 /// Quanto aspetta uno sciame prima di provare, e tra un rito e l'altro.
-pub const CALM: f32 = 8.0;
-const REST: f32 = 14.0;
+pub const CALM: f32 = 3.0;
+const REST: f32 = 10.0;
 const MAX_PORTALS: usize = 2;
 /// Un portale non genera oltre questi vivi: senza fine sì, ma non tutti insieme.
-pub const MAX_FLEAS: usize = 24;
-pub const MAX_FLAYED: usize = 7;
+pub const MAX_FLEAS: usize = 8;
+pub const MAX_FLAYED: usize = 6;
 /// Secondi tra un'uscita e l'altra.
-const EVERY: f32 = 4.0;
+const EVERY: f32 = 5.0;
+/// Chi conta per quei tetti: solo chi sta attorno al portale.
+const ROUND: f32 = 40.0;
+/// Chi conta per il rito: le pulci sveglie attorno a chi gioca.
+const CALL: f32 = 45.0;
 /// Secondi perché l'anello si ricomponga, dall'uscita dei pezzi all'ultimo incastro.
 const GATHER: f32 = 2.6;
 /// Secondi tra l'ultimo incastro e lo squarcio che si apre.
@@ -649,6 +653,7 @@ impl World {
             let rival = self.rival(self.fleas[i].id, self.fleas[i].pos);
             let target = rival.map_or(target, |r| r.at.with_y(target.y));
             let f = &mut self.fleas[i];
+            f.meek = rival.is_none();
             if rival.is_some() && !matches!(f.goal, Goal::Stake(_)) {
                 f.goal = Goal::Strike;
                 f.cool = f.cool.min(0.4);
@@ -661,7 +666,9 @@ impl World {
             let way = if climbing || !high || rival.is_some() || road { way } else { self.rung(at, who).unwrap_or(way) };
             let f = &mut self.fleas[i];
             f.road = road.then_some(way.y);
-            if way != target && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
+            // da vicino non le serve la strada: non deve arrivargli addosso
+            let far = rival.is_some() || flat(target - at).length() > super::mind::AWAY + 7.0;
+            if way != target && far && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
             if f.pos.distance(f.jam.0) > 1.2 || f.held() || !f.mind.aware() {
@@ -724,17 +731,20 @@ impl World {
 
     /// Un posto libero per la stella: vicino ma non addosso a chi gioca, lontano dalle strutture.
     fn star_spot(&mut self) -> Option<Vec3> {
-        let n = self.fleas.len().max(1) as f32;
-        let mid = self.fleas.iter().map(|f| f.pos).sum::<Vec3>() / n;
+        let me = self.players[0].pos;
+        let near: Vec<Vec3> = self.fleas.iter().filter(|f| f.mind.aware() && f.pos.distance(me) < CALL).map(|f| f.pos).collect();
+        let mid = near.iter().sum::<Vec3>() / near.len().max(1) as f32;
         let p = self.players[self.nearest(mid)].pos;
         let mut best: Option<(f32, Vec3)> = None;
         for _ in 0..24 {
-            let (a, r) = (self.rng.f() * TAU, 6.5 + 3.0 * self.rng.f());
-            let at = vec3(p.x + a.sin() * r, 0.0, p.z + a.cos() * r);
+            let (a, r) = (self.rng.f() * TAU, 11.0 + 6.0 * self.rng.f());
+            // la quota di chi gioca: in una caverna il suolo è il pavimento, non il prato sopra
+            let at = self.soil.on(vec3(p.x + a.sin() * r, p.y, p.z + a.cos() * r));
             let edge = ARENA - STAR - 0.5;
             let clear = at.x.abs() < edge
                 && at.z.abs() < edge
-                && self.soil.even(at, STAR + 0.6)
+                && self.soil.level(at, STAR + 0.6, 0.11)
+                && (at.y - mid.y).abs() < 5.0
                 && self.props.probe(at, STAR + 0.4, 0.05, 2.5).is_none()
                 && self.portals.iter().all(|q| q.mark.at.distance(at) > 7.0);
             let far = at.distance(mid);
@@ -742,19 +752,19 @@ impl World {
                 best = Some((far, at));
             }
         }
-        best.map(|b| self.soil.on(b.1))
+        best.map(|b| b.1)
     }
 
     fn run_rite(&mut self, out: &mut Out) {
-        let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() == 2 && f.mind.aware();
-        let count = self.fleas.iter().filter(|f| able(f)).count();
-        // in un nido ci pensano le gole: il segno si incide solo fuori
         let who = self.players[0].pos;
+        let able = |f: &Flea| f.alive && f.mode == Mode::Fight && f.legs() == 2 && f.mind.aware() && f.pos.distance(who) < CALL;
+        let count = self.fleas.iter().filter(|f| able(f)).count();
+        // in un nido ci sono già le gole: lì un portale alla volta
         let deep = self.nests.iter().any(|n| n.pure.is_none() && !n.lone() && n.alive() > 0 && n.inside(who) > -8.0);
-        let count = if deep { 0 } else { count };
+        let most = if deep { 1 } else { MAX_PORTALS };
         let Some(mut rite) = self.rite.take() else {
             let open = self.portals.iter().filter(|p| p.alive).count();
-            if count < NEED || open >= MAX_PORTALS {
+            if count < NEED || open >= most {
                 self.calm = self.calm.max(CALM);
                 return;
             }
@@ -873,7 +883,9 @@ impl World {
 
     fn run_portals(&mut self, out: &mut Out) {
         for k in 0..self.portals.len() {
-            let (fleas, flayed) = (self.fleas.len(), self.pack.len());
+            let c = self.portals[k].mid();
+            let fleas = self.fleas.iter().filter(|f| f.pos.distance(c) < ROUND).count();
+            let flayed = self.pack.iter().filter(|f| f.pos.distance(c) < ROUND).count();
             let p = &mut self.portals[k];
             p.t += DT;
             p.wave += DT;
@@ -900,8 +912,8 @@ impl World {
                 continue;
             }
             p.next = EVERY;
-            // due uscite di pulci, poi uno scorticato; se di uno ce n'è già troppi tocca all'altro
-            let big = p.sent % 3 == 2;
+            // uno scorticato, poi due pulci; se di uno ce n'è già troppi tocca all'altro
+            let big = p.sent % 2 == 0;
             let (big, small) = match (fleas < MAX_FLEAS, flayed < MAX_FLAYED) {
                 (true, true) => (big, !big),
                 (a, b) => (b, a),

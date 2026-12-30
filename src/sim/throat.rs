@@ -22,13 +22,13 @@ pub const SMALL: f32 = 0.80;
 pub const PLAIN: f32 = 1.15;
 pub const GREAT: f32 = 1.70;
 /// Vivi oltre i quali le gole aspettano.
-pub const MAX_FLEAS: usize = 54;
-pub const MAX_FLAYED: usize = 18;
+pub const MAX_FLEAS: usize = 14;
+pub const MAX_FLAYED: usize = 13;
 /// Conta solo chi si batte qui attorno: una pattuglia di passaggio, o chi dorme altrove, non chiude le gole.
 const CROWD: f32 = 60.0;
 /// Una bocca aperta partorisce a raffica: quante spinte, e quanti scorticati e pulci per spinta, dalla piccola alla
 /// grande. Chi la strozza a metà ferma le altre.
-pub const LITTER: [(u8, usize, usize); 3] = [(4, 0, 2), (2, 1, 2), (3, 1, 3)];
+pub const LITTER: [(u8, usize, usize); 3] = [(4, 0, 2), (2, 1, 1), (3, 1, 1)];
 const PUSH: f32 = 0.34;
 /// Quanto durano il conato, la bocca aperta, lo strozzamento, l'agonia.
 const GULP: f32 = 1.9;
@@ -38,8 +38,8 @@ const AGONY: f32 = 1.5;
 /// Quando, da aperta, sputa chi sale.
 const SPIT: f32 = 0.24;
 /// Da quanto vicino una gola si mette al lavoro, e quanto lontano smette. Oltre `ASLEEP` non si muove nemmeno.
-const HEAR: f32 = 52.0;
-const FORGET: f32 = 68.0;
+const HEAR: f32 = 44.0;
+const FORGET: f32 = 58.0;
 const ASLEEP: f32 = 90.0;
 /// Sotto queste parti di base e di punta un petalo si stacca.
 const LOW: f32 = 0.74;

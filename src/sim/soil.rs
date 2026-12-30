@@ -638,11 +638,15 @@ impl Soil {
     }
     /// Terreno quasi piano entro `r`: sale o scende al massimo di quattro centimetri per metro.
     pub fn even(&self, p: Vec3, r: f32) -> bool {
+        self.level(p, r, 0.04)
+    }
+    /// Lo stesso, tollerando `by` metri di dislivello per ogni metro di raggio.
+    pub fn level(&self, p: Vec3, r: f32, by: f32) -> bool {
         let mid = self.at(p);
         self.high.is_empty() && self.hulk.is_none()
             || (0..17).all(|k| {
                 let a = k as f32 * 2.4;
-                (self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()) - mid).abs() < 0.04 * r
+                (self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()) - mid).abs() < by * r
             })
     }
 

@@ -44,14 +44,14 @@ const KITES: bool = false;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
-pub(super) const SIEGE: (usize, f32) = (90, 5.5);
-pub(super) const SQUAD: (usize, usize) = (6, 22);
+pub(super) const SIEGE: (usize, f32) = (50, 5.8);
+pub(super) const SQUAD: (usize, usize) = (5, 8);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
-const BANDS: usize = 150;
+const BANDS: usize = 130;
 const MARCH: f32 = 1.5;
 /// Fin dove uno sparo dà corpo a una pattuglia o alle guardie di un posto.
 const RANGE: f32 = 170.0;
-const MEET: f32 = 85.0;
+const MEET: f32 = 74.0;
 /// Si scende e si riparte almeno così dentro la linea del buio.
 const SHORE: f32 = -120.0;
 /// Chi sente sparare arriva: da quanto lontano, a che passo, ogni quanti secondi una pattuglia, e svegli oltre i quali basta così.
@@ -59,11 +59,11 @@ const EARSHOT: f32 = 230.0;
 const RUSH: f32 = 7.0;
 /// Più vicina di così una pattuglia senza corpo non viene: da qui in poi si vedrebbe che è una sagoma.
 const BAY: f32 = 48.0;
-const RALLY: (f32, usize) = (9.0, 75);
+const RALLY: (f32, usize) = (11.0, 45);
 /// Ogni quanti secondi un nido ancora vivo manda fuori una pattuglia al posto di quelle cadute.
 const BROOD: f32 = 16.0;
 /// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
-const SIZES: [(usize, usize); 3] = [(6, 22), (11, 40), (16, 60)];
+const SIZES: [(usize, usize); 3] = [(5, 7), (10, 9), (15, 13)];
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
 const WAKE: f32 = 46.0;
 /// Quanto terreno resta in piano attorno a un punto di interesse.

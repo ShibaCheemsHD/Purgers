@@ -552,7 +552,7 @@ fn wait(w: &mut World, max: f32, done: impl Fn(&World) -> bool) -> f32 {
 }
 
 #[test]
-fn pulci_circondano_e_mordono() {
+fn pulci_circondano_e_non_mordono() {
     let w = swarm(10);
     w.fleas.iter().for_each(|f| assert!(f.bodies().all(|b| b.grid.components().len() == 1), "frammenti sciolti"));
     println!("cubetti della pulce: {:?}", w.fleas[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
@@ -561,10 +561,10 @@ fn pulci_circondano_e_mordono() {
     let mean = |i: usize| all.iter().map(|a| a[i]).sum::<f32>() / all.len() as f32;
     let (gap, near, hp) = (mean(0), mean(1), mean(2));
     println!("SCIAME: varco medio {gap:.0} gradi, distanza media {near:.1}, vita {hp:.0} {all:.0?}");
-    assert!(gap < 110.0, "non lo circondano");
-    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
-    assert!((4.0..8.0).contains(&near), "distanza media {near}");
-    assert!(all.iter().all(|a| a[2] < 100.0), "nessuna si butta");
+    assert!(gap < 130.0, "non gli stanno attorno");
+    // alla larga, e mai un morso: il loro lavoro è il portale
+    assert!((9.0..16.0).contains(&near), "distanza media {near}");
+    assert!(all.iter().all(|a| a[2] == 100.0), "hanno morso");
 }
 /// Dieci pulci attorno a chi sta fermo: varco più largo in gradi, distanza, vita dopo dodici secondi.
 fn ring() -> [f32; 3] {
@@ -598,7 +598,7 @@ fn pulce_un_colpo_e_muore_ma_senza_zampe_avanza() {
         assert_eq!(w.squashed, 1);
     }
     let mut w = swarm(1);
-    for (legs, least) in [(1, 1.2), (0, 0.25)] {
+    for (legs, least) in [(1, 1.0), (0, 0.25)] {
         prick(&mut w, 0, Tiny::Shin(legs), vec3(0.0, -0.2, 0.0), &BURST);
         assert_eq!(w.fleas[0].legs(), legs);
         w.players[0].pos.z = 28.0;
@@ -675,7 +675,6 @@ fn portale_genera_col_tetto_e_si_chiude() {
     let g = &w.portals[0].body.grid;
     println!("cubetti del portale: {} in {:?}, pezzi {}", g.count, g.dims, g.components().len());
     let (mut sum, mut worst) = (0.0, 0.0f32);
-    // ne escono due ogni quattro secondi: per riempirsi gliene servono un'ottantina
     for _ in 0..90 * 60 {
         w.calm = 9.0;
         let t = std::time::Instant::now();
@@ -1399,7 +1398,7 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 4, 2), (throat::GREAT, 9, 3)] {
+    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 2, 2), (throat::GREAT, 3, 3)] {
         let mut w = gorge(size);
         let mut t = 0.0;
         let most = w.nests[0].throats[0].litter().0 as usize;
@@ -5289,9 +5288,19 @@ mod scala {
             assert!(t.iter().flatten().count() * 2 >= t.len(), "{n}: non ci arrivano, {t:?}");
         }
     }
+    /// Chi gioca sta su un tetto: le pulci non ci salgono, e aprono il portale lì sotto.
     #[test]
-    fn scala_pulci() {
-        all_tops(0, 10);
+    fn scala_pulci_no_portale_si() {
+        let mut w = swarm(8);
+        let top = w.players[0].pos + Vec3::Y * 7.0;
+        let mut t = 0.0;
+        while w.portals.is_empty() && t < 40.0 {
+            (w.players[0].pos, w.players[0].vel) = (top, Vec3::ZERO);
+            w.step(&[idle()]);
+            t += DT;
+        }
+        println!("SCALA pulci: portale dopo {t:.1} s, vita {}", w.players[0].hp);
+        assert!(!w.portals.is_empty() && w.players[0].hp == 100.0);
     }
     #[test]
     fn scala_scorticati() {
@@ -5300,7 +5309,7 @@ mod scala {
     /// Dal fondo di una buca dalle pareti a picco escono da ogni parte, senza cercare la rampa.
     #[test]
     fn scala_buca() {
-        for (flayed, fleas) in [(4, 0), (0, 10)] {
+        for (flayed, fleas) in [(4, 0)] {
             let mut w = World::new(1);
             w.clear();
             w.pack.clear();
