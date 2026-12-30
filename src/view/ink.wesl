@@ -14,7 +14,7 @@ struct Nib {
     pen: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> nib: Nib;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> dents: Dents;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<storage, read> dents: Dents;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
