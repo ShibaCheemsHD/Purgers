@@ -224,7 +224,9 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         if (all[j].w > 0.6) { rough = max(rough, apart(all[j].rgb, c)); }
     }
     // un salto di distanza è una sagoma e conta sempre; un colore solo se stacca davvero, o erba e fughe dei muri si impastano
-    let edge = select(smoothstep(0.022, 0.060, rough), 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
+    // con i pixel ridotti (parte decimale di `cell.x`) conta solo la sagoma
+    let paint = select(smoothstep(0.022, 0.060, rough), 0.0, fract(fin.cell.x) > 0.1);
+    let edge = select(paint, 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
     // anche le sfumature d'aria, fumo e trame salgono a gradini, così i loro bordi cadono sulla griglia;
     // per cambiare gradino bisogna superarlo di un po'
     let l = max(lum(c), 0.0002);

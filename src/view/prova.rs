@@ -34,7 +34,36 @@ impl Script {
 }
 
 /// Scene che seguono il giro vero del gioco; le altre partono nel loro mondo già pronto.
-const GAME: [&str; 34] = [
+/// La scena `quadretti`: fotogrammi per folla, quanti prima che il tempo si fermi, quanti per ogni modo.
+const CROWD: u32 = HUSH + TURN * 3;
+const HUSH: u32 = 28;
+const TURN: u32 = 55;
+/// `--pixel 0|1|2`: pieni, solo sagome (di serie), spenti.
+pub fn pixels() -> super::style::Pixels {
+    use super::style::Pixels::*;
+    let a: Vec<String> = std::env::args().collect();
+    match a.iter().position(|x| x == "--pixel").and_then(|i| a.get(i + 1)).map(String::as_str) {
+        Some("0") => Full,
+        Some("2") => Off,
+        _ => Edges,
+    }
+}
+fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<super::style::Pixels>) {
+    use super::style::Pixels::*;
+    if s.name != "quadretti" || s.frame < 300 {
+        return;
+    }
+    let t = (s.frame - 300) % CROWD;
+    if t < HUSH {
+        time.unpause();
+        *pixels = Edges;
+    } else {
+        time.pause();
+        *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
+    }
+}
+const GAME: [&str; 35] = [
+    "quadretti",
     "guerra",
     "tavolo",
     "creatura",
@@ -672,6 +701,11 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
         }
+        // la stessa folla ferma con i quadretti pieni, sulle sole sagome e spenti: un'immagine l'uno, poi lo sguardo gira
+        "quadretti" => (0..3).flat_map(|k| (0..3).flat_map(move |m| {
+            let at = 300 + CROWD * k + HUSH + TURN * m;
+            if film().is_some() { (at + 9..at + TURN).collect::<Vec<_>>() } else { vec![at + 9] }
+        })).filter(|f| film().is_none_or(|n| *f <= n)).collect(),
         // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
         "confine" => (0..FROM.len() as u32).map(|k| 324 + 26 * k).collect(),
         // il volo: si parte da fermi e si attraversa la zona cercando qualcosa da sfondare
@@ -1279,7 +1313,7 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            (drive, rounds, spare).chain().after(bevy::input::InputSystems).before(super::flow::run),
+            (drive, rounds, spare, hush).chain().after(bevy::input::InputSystems).before(super::flow::run),
         )
         .add_systems(Startup, |mut cmd: Commands, s: Res<Script>| {
             if matches!(s.name.as_str(), "otre" | "bomba") {
@@ -2193,6 +2227,38 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let up = if ranks { 9.0 } else { up };
             let eye = v.sim.soil.on(at) + Vec3::Y * up;
             l.fixed = Some((Transform::from_translation(eye).looking_to(if ranks { dir.with_y(-0.03) } else { dir }, Vec3::Y), 1.15));
+        }
+        "quadretti" => {
+            v.sim.players[0].hp = 100.0;
+            if f < 300 {
+                return;
+            }
+            let (k, t) = ((f - 300) / CROWD, (f - 300) % CROWD);
+            let k = (k as usize).min(2);
+            let (at, dir) = if k < 2 {
+                let mid = v.sim.nests[k].at + place(&v.sim, k, 0);
+                let dir = (v.sim.nests[k].at - on(v, zone.land)).with_y(0.0).normalize();
+                (mid - dir * 9.0, dir)
+            } else {
+                let (at, d) = v.sim.doorstep(0);
+                (at + d * 20.0, -d)
+            };
+            let side = dir.cross(Vec3::Y);
+            if t == 0 {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                let q = v.sim.soil.on(at);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                for i in 0..30 {
+                    let q = v.sim.soil.on(at + dir * (6.0 + (i / 5) as f32 * 2.6) + side * ((i % 5) as f32 * 2.6 - 5.2 + (i / 5 % 2) as f32 * 1.1));
+                    let yaw = dir.x.atan2(dir.z);
+                    if i % 2 == 0 { v.sim.spawn_bred(Some(k.min(1)), q, yaw, Mode::Fight) } else { _ = v.sim.spawn_flea(q, yaw, Mode::Fight) }
+                }
+            }
+            // un'andata e ritorno di un quarto d'angolo scarso, uguale nei tre modi
+            let turn = if t > HUSH { ((t - HUSH) % TURN).saturating_sub(9) as f32 / (TURN - 9) as f32 } else { 0.0 };
+            (l.yaw, l.pitch) = ((-dir.x).atan2(-dir.z) + (turn * std::f32::consts::TAU).sin() * 0.30, -0.06);
+            l.cmd = Input { yaw: l.yaw, pitch: l.pitch, ..default() };
         }
         "confine" => {
             if v.sim.players[0].drop && f < 300 {
