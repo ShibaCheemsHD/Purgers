@@ -72,8 +72,18 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
     t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 3.15, 0.0);
 }
 
+/// Quanto si vedono i quadretti: a ogni cambio di colore, solo sulle sagome, mai.
+#[derive(Resource, Clone, Copy, PartialEq, Default)]
+pub enum Pixels {
+    Full,
+    /// Scelto da Marco il 30/12.
+    #[default]
+    Edges,
+    Off,
+}
+
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<(Transform, Mat4)>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, pixels: Res<Pixels>, mut was: Local<Option<(Transform, Mat4)>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
@@ -84,7 +94,16 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
         return;
     }
     let real = crate::sim::model::real();
-    let cell = if tints.0 && style.0 == INKED && real < 3 { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    let cell = if tints.0 && style.0 == INKED && real < 3 {
+        let full = (high / ROWS).round().clamp(1.0, 6.0);
+        match *pixels {
+            Pixels::Full => full,
+            Pixels::Edges => full + 0.25,
+            Pixels::Off => 1.0,
+        }
+    } else {
+        0.0
+    };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
     let (old, before) = was.replace((*t, f.clip_from_world)).unwrap_or((*t, f.clip_from_world));
     f.clip_before = before;

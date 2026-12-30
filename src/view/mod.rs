@@ -370,6 +370,7 @@ impl Plugin for ViewPlugin {
         .insert_resource(prova::style())
         .insert_resource(prova::pen())
         .insert_resource(prova::tints())
+        .insert_resource(prova::pixels())
         .insert_resource(Time::<Fixed>::from_hz(1.0 / DT as f64))
         // dopo uno scatto recupera pochi passi: recuperarli tutti insieme ne provocava un altro
         .insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(80)))
