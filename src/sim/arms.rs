@@ -21,6 +21,8 @@ pub const REFILL: f32 = 2.8;
 pub const RELOAD: f32 = 2.5;
 /// Secondi per mettere via un'arma e impugnare l'altra.
 pub const SWAP: f32 = 0.56;
+/// Da quando si può già usare: sta ancora finendo di salire.
+pub const GRIP: f32 = 0.42;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.045;
 const LEAK: f32 = 0.22;
@@ -52,9 +54,9 @@ pub const PUNCH: Shot =
     Shot { way: Way::Pierce, radius: 0.32, wide: 0.42, power: 6.4, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio: un colpo leggero, che conta perché ne arriva subito un altro.
 pub const BLADE: Shot =
-    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 1.9, force: 3.0, pierce: 1.5, crack: 0.6, heat: 0.0 };
+    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 2.7, force: 4.2, pierce: 1.5, crack: 0.6, heat: 0.0 };
 /// Quanto forte la lama sposta uno scorticato, in metri al secondo.
-const SHOVE: f32 = 6.5;
+const SHOVE: f32 = 8.5;
 
 /// Un colpo di lama: quanto dura, quando taglia, quanto porta avanti chi cammina, in metri.
 pub struct Beat {
@@ -66,7 +68,7 @@ pub struct Beat {
 pub const BLOW: Beat = Beat { long: 0.52, edge: (0.15, 0.31), stride: 0.25 };
 /// Dopo questi secondi senza colpire la lama è tornata a riposo, e riparte da destra.
 const REST: f32 = 0.7;
-pub const REACH: f32 = 2.9;
+pub const REACH: f32 = 3.2;
 pub const ARC: f32 = 1.25;
 /// Fiato, da 0 a 1: quanto ne costano al secondo la corsa e la carica con la lama a terra, e quanto uno scatto.
 const TROT: f32 = 0.09;
@@ -117,6 +119,8 @@ pub struct Kit {
     pub mods: Mods,
     /// Secondi che mancano alla fine della ricarica.
     pub reload: f32,
+    /// Ricariche lasciate a metà cambiando arma, Caldaia e Punzone: si riprende da lì.
+    half: [f32; 2],
     /// Pressione della Caldaia, 0..1.
     pub press: f32,
     pub swing: Option<Swing>,
@@ -151,6 +155,7 @@ impl Default for Kit {
             endless: true,
             mods: Mods::default(),
             reload: 0.0,
+            half: [0.0; 2],
             press: 0.0,
             swing: None,
             push: None,
@@ -170,6 +175,14 @@ impl Default for Kit {
 }
 
 impl Kit {
+    /// Quanto manca alla ricarica che comincia: intera, o quel che restava di una interrotta. L'ultimo gesto si rifà sempre.
+    fn resume(&mut self, k: usize, full: f32) -> f32 {
+        match std::mem::take(&mut self.half[k]) {
+            h if h > 0.0 => h.max(0.5),
+            _ => full,
+        }
+    }
+
     /// Uno sforzo: toglie fiato, e per un attimo non ne torna.
     pub(super) fn toil(&mut self, much: f32) {
         (self.breath, self.rest) = ((self.breath - much).max(0.0), 0.0);
@@ -301,12 +314,23 @@ impl World {
     pub(super) fn handle(&mut self, i: usize, inp: &Input, out: &mut Out) -> bool {
         let p = &mut self.players[i];
         if inp.arm != p.held {
-            // cambiare arma interrompe tutto
+            // cambiare arma interrompe tutto, ma la ricarica resta al punto in cui era
+            match p.held {
+                Arm::Boiler => p.kit.half[0] = if p.kit.reload > 0.0 { p.kit.reload } else { p.kit.half[0] },
+                Arm::Punch => p.kit.half[1] = if p.kit.reload > 0.0 { p.kit.reload } else { p.kit.half[1] },
+                _ => {}
+            }
             (p.kit.reload, p.kit.swing, p.kit.push, p.kit.slam) = (0.0, None, None, None);
             p.held = inp.arm;
-            p.cd = p.cd.max(SWAP);
+            p.cd = p.cd.max(GRIP);
         }
         let k = &mut p.kit;
+        // chi torna a sparare ricomincia la ricarica da capo
+        match inp.arm {
+            Arm::Boiler if p.since_shot < DT * 1.5 => k.half[0] = 0.0,
+            Arm::Punch if p.since_shot < DT * 1.5 => k.half[1] = 0.0,
+            _ => {}
+        }
         if p.since_shot > 0.7 || inp.arm != Arm::Boiler {
             k.press = (k.press - LEAK * DT).max(0.0);
         }
@@ -339,12 +363,12 @@ impl World {
         match inp.arm {
             Arm::Boiler if k.tank == 0 || inp.reload && (k.tank < TANK && spare > 0 || k.press > 0.1) => {
                 let q = std::mem::take(&mut k.press);
-                k.reload = REFILL;
+                k.reload = k.resume(0, REFILL);
                 self.vent(i, q, out);
                 true
             }
             Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM && spare > 0 => {
-                k.reload = RELOAD;
+                k.reload = k.resume(1, RELOAD);
                 out.ev.push(Ev::Sound(Snd::Drum, p.pos + Vec3::Y, 1.0));
                 true
             }

@@ -4459,7 +4459,7 @@ fn la_carne_non_fa_da_scudo() {
     let d = (c - from).normalize();
     let aim = Input { aim: true, arm: Arm::Slug, ray_o: from, ray_d: d, ..idle() };
     // il tempo di impugnare l'arma
-    (0..30).for_each(|_| w.step(&[aim]));
+    (0..(arms::SWAP * 60.0) as usize + 9).for_each(|_| w.step(&[aim]));
     // proprio sulla linea di tiro, ferma a mezz'aria
     let pose = Pose::from_parts(from + d * 5.0, bevy::math::Quat::IDENTITY);
     w.spawn_chunk(leg, pose, Vec3::ZERO, Vec3::ZERO, 2);
