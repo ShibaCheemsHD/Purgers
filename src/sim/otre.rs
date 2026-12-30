@@ -20,7 +20,7 @@ const VOX: f32 = model::VOX;
 /// Attivi insieme oltre i quali gli altri restano a galleggiare.
 pub const BUSY: usize = 2;
 /// L'orda che parte dal nido: scorticati e pulci. E i nemici svegli oltre i quali se ne tagliano.
-pub const HORDE: (usize, usize) = (18, 66);
+pub const HORDE: (usize, usize) = (24, 18);
 pub const FULL: usize = 150;
 /// Da che distanza vede chi gioca, o sente un compagno che lo ha già visto.
 const SIGHT: f32 = 24.0;
@@ -616,7 +616,7 @@ impl World {
         self.close = until;
         self.dread(hive, me);
         for i in 0..all.min(room) {
-            // mescolati: ogni quattro o cinque pulci uno scorticato
+            // mescolati, scorticati e pulci
             let big = i * HORDE.0 / all != (i + 1) * HORDE.0 / all;
             let at = self.berth(mouths[i % mouths.len()], i / mouths.len());
             let mind = part(i, to, until);
@@ -627,6 +627,9 @@ impl World {
 
     /// Mette in arrivo un gruppo attorno ad `at`.
     pub(super) fn gather_at(&mut self, at: Vec3, big: usize, small: usize, mind: Mind) {
+        // le pulci chiamano i portali e basta: ne bastano poche per gruppo, e chi manca lo rimpiazza qualche scorticato
+        let few = small.min(6 + big / 2);
+        let (big, small) = (big + (small - few) / 8, few);
         for i in 0..big + small {
             let p = self.berth(at, i);
             self.due.push((p, i < big, mind.clone(), None));
