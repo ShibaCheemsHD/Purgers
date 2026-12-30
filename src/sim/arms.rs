@@ -14,8 +14,8 @@ use bevy::math::{Quat, Vec3, vec3};
 pub const TANK: u32 = 200;
 pub const DRUM: u32 = 8;
 /// Colpi di riserva con cui si parte in turno, e oltre i quali non se ne raccolgono altri.
-pub const SPARE_TANK: u32 = TANK * 4;
-pub const SPARE_DRUM: u32 = DRUM * 6;
+pub const SPARE_TANK: u32 = TANK * 6;
+pub const SPARE_DRUM: u32 = DRUM * 9;
 /// Secondi per ricaricare.
 pub const REFILL: f32 = 2.0;
 pub const RELOAD: f32 = 1.7;

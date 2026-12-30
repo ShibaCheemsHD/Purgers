@@ -68,7 +68,11 @@ fn foul(sim: &Sim) -> Vec<&Nest> {
 }
 /// Quanto una parete in `p` è di carne: chiazze che si allungano in verticale, più fitte in basso.
 fn raw(foul: &[&Nest], p: Vec3) -> f32 {
-    let near = foul.iter().map(|n| n.inside(p)).fold(f32::MIN, f32::max);
+    // chi è lontano da tutti i nidi non chiede altro: è il conto più caro di una parete
+    let near = foul.iter().filter(|n| p.xz().distance(n.at.xz()) < n.reach + 14.0).map(|n| n.inside(p)).fold(f32::MIN, f32::max);
+    if near <= -2.6 {
+        return 0.0;
+    }
     let q = vec2(p.x + p.z * 0.6, p.z - p.x * 0.6);
     let v = noise(q * 0.55, 31) * 0.65 + noise(q * 1.7 + p.y * 0.5, 32) * 0.35 - 0.05 * p.y;
     ((near + 2.6) / 1.2).clamp(0.0, 1.0) * ((v - 0.47) * 7.0).clamp(0.0, 1.0)
@@ -77,21 +81,41 @@ fn raw(foul: &[&Nest], p: Vec3) -> f32 {
 pub fn ground(sim: &Sim) -> Vec<Option<Mesh>> {
     mesh::ground(3000.0, &sim.soil)
 }
-/// Le zone di terreno che da `eye` si vedono piene, e una di loro.
+/// La zona `k` tocca un nido malato: le sue pareti sono le più care di tutta la mappa.
+fn beside(foul: &[&Nest], k: usize) -> bool {
+    foul.iter().any(|n| mesh::middle(k).distance(n.at.xz()) < n.reach + 20.0)
+}
+/// Le zone di terreno da avere già piene per chi arriva in `eye`, e una di loro.
 pub fn fine(sim: &Sim, eye: Vec2) -> Vec<usize> {
     if sim.soil.flat() || sim.fence.is_some() {
         return vec![];
     }
-    (0..mesh::PLOTS).filter(|k| (mesh::middle(*k) - eye).abs().max_element() < FINE_LAND.0).collect()
+    (0..mesh::PLOTS).filter(|k| (mesh::middle(*k) - eye).abs().max_element() < FINE_LAND.0 || beside(&foul(sim), *k)).collect()
 }
 pub fn plot(sim: &Sim, k: usize) -> Option<Mesh> {
     let foul = foul(sim);
     mesh::plot(&sim.soil, |p| raw(&foul, p), k)
 }
+/// I cubi di galleria che si vedono da `eye`, e se da vicino; e uno di loro.
+pub fn pits(sim: &Sim, eye: Vec3) -> Vec<(usize, bool)> {
+    let far = |k: &IVec3| (Vault::corner(*k) + Vault::wide() * 0.5).distance(eye);
+    sim.soil.vault.keys.iter().map(far).enumerate().filter(|(_, d)| *d < CAVES.0).map(|(k, d)| (k, d < CAVES.1)).collect()
+}
+pub fn cave(sim: &Sim, k: usize, fine: bool) -> Option<Mesh> {
+    let foul = foul(sim);
+    mesh::cave(&sim.soil, |p| raw(&foul, p), sim.soil.vault.keys[k], fine)
+}
+fn dig(cmd: &mut Commands, mats: &Mats, m: Handle<Mesh>) -> [Entity; 2] {
+    let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster);
+    let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
+    [cmd.spawn((Mesh3d(m.clone()), look, Transform::default())).id(), cmd.spawn((Mesh3d(m), dark, Transform::default())).id()]
+}
 /// Il terreno già disegnato: di che mondo è, ogni sua zona, e quali sono da rifare.
 #[derive(Default)]
 pub struct Laid {
     world: Option<(u32, bool)>,
+    /// Appena posato: gli oggetti si possono spegnere dal fotogramma dopo.
+    new: bool,
     /// Quanti nidi malati c'erano quando si sono disegnate le pareti.
     sick: usize,
     /// Ciò che si vede e ciò che fa ombra.
@@ -101,6 +125,8 @@ pub struct Laid {
     fine: Vec<bool>,
     read: usize,
     stale: Vec<usize>,
+    /// Zone piene già fatte dal caricamento, per quando ci si avvicina.
+    ready: std::collections::HashMap<usize, Option<Handle<Mesh>>>,
 }
 /// Fin dove il terreno fa ombra.
 const FOG: f32 = 170.0;
@@ -130,11 +156,13 @@ pub fn floor(
     let now = Some((view.epoch, view.sim.soil.flat()));
     let sick = foul(&view.sim).len();
     // dove si vede il paesaggio lontano il terreno vero si spegne
-    for (k, e) in laid.zones.iter().enumerate().skip(1) {
-        let on = split.real(mesh::middle(k - 1).extend(0.0).xzy());
-        for e in e.iter().flatten() {
-            if let Ok(mut v) = hide.get_mut(*e) {
-                v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    if split.is_changed() || std::mem::take(&mut laid.new) {
+        for (k, e) in laid.zones.iter().enumerate().skip(1) {
+            let on = split.real(mesh::middle(k - 1).extend(0.0).xzy());
+            for e in e.iter().flatten() {
+                if let Ok(mut v) = hide.get_mut(*e) {
+                    v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+                }
             }
         }
     }
@@ -147,7 +175,7 @@ pub fn floor(
         ]
     };
     if laid.world != now {
-        *laid = Laid { world: now, sick, read: view.sim.soil.cuts.len(), ..default() };
+        *laid = Laid { world: now, new: true, sick, read: view.sim.soil.cuts.len(), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
         let paint = &view.sim.soil.paint;
@@ -175,7 +203,12 @@ pub fn floor(
         laid.fine = vec![false; all.len()];
         laid.far = all;
         // attorno all'arrivo il terreno pieno c'è già
+        let eye = view.sim.players[0].pos.xz();
         for (k, m) in std::mem::take(&mut view.first.land) {
+            if (mesh::middle(k) - eye).abs().max_element() >= FINE_LAND.0 {
+                laid.ready.insert(k, m);
+                continue;
+            }
             laid.fine[k + 1] = true;
             if let (Some(m), Some(z)) = (m, laid.zones.get_mut(k + 1)) {
                 match z {
@@ -193,11 +226,14 @@ pub fn floor(
     // un nido è guarito: la carne sulle pareti sparisce, una zona alla volta
     if laid.sick != sick {
         laid.sick = sick;
+        let foul = foul(&view.sim);
+        laid.ready.retain(|k, _| beside(&foul, *k));
         laid.stale = (0..mesh::PLOTS).filter(|k| laid.fine.get(k + 1) == Some(&true)).collect();
     }
     let cuts = &view.sim.soil.cuts;
     for (lo, hi) in &cuts[laid.read.min(cuts.len())..] {
         for k in mesh::plots(*lo, *hi) {
+            laid.ready.remove(&k);
             // da lontano una buca non si vede: la zona si rifà quando ci si avvicina
             if laid.fine.get(k + 1) == Some(&true) && !laid.stale.contains(&k) {
                 laid.stale.push(k);
@@ -224,11 +260,19 @@ pub fn floor(
             next.sort_by(|a, b| a.0.total_cmp(&b.0));
             for (_, k) in next.into_iter().take(PLOTS) {
                 laid.fine[k + 1] = true;
-                laid.stale.push(k);
+                let Some(m) = laid.ready.remove(&k) else {
+                    laid.stale.push(k);
+                    continue;
+                };
+                match (m, laid.zones[k + 1]) {
+                    (Some(m), Some(e)) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
+                    (Some(m), None) => laid.zones[k + 1] = Some(put(&mut cmd, m)),
+                    _ => {}
+                }
             }
         }
     }
-    let made = super::load::spell(&laid.stale, 2.0, |k| plot(&view.sim, *k));
+    let made = super::load::spell("zone", &laid.stale, 2.0, |k| plot(&view.sim, *k));
     for (k, m) in laid.stale.drain(..made.len()).zip(made) {
         let (Some(e), Some(m)) = (laid.zones.get_mut(k + 1), m) else { continue };
         let m = meshes.add(m);
@@ -245,28 +289,35 @@ pub struct Caves {
     world: Option<(u32, usize)>,
     done: Vec<(u32, bool, Option<[Entity; 2]>)>,
 }
-/// Da dove si vedono, fin dove le pareti hanno il rilievo, e cubi rifatti al massimo in un fotogramma.
+/// Da dove si vedono, e fin dove le pareti hanno il rilievo.
 const CAVES: (f32, f32) = (130.0, 34.0);
-const EACH: usize = 6;
 
 /// Le pareti di gallerie e tane: solo i cubi vicini, e si rifanno quando qualcuno ci scava.
 pub fn caves(
     mut cmd: Commands,
-    view: Res<View>,
+    mut view: ResMut<View>,
     mats: Res<Mats>,
     look: Res<super::Look>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut drawn: Local<Caves>,
 ) {
+    let early = if view.first.caves.is_empty() { default() } else { std::mem::take(&mut view.first.caves) };
     let vault = &view.sim.soil.vault;
-    let foul = foul(&view.sim);
-    let now = Some((view.epoch, foul.len()));
-    if drawn.world != now {
+    let sick = foul(&view.sim).len();
+    if drawn.world.map(|w| w.0) != Some(view.epoch) {
         for e in drawn.done.drain(..).filter_map(|d| d.2).flatten() {
             cmd.entity(e).despawn();
         }
-        drawn.world = now;
+        drawn.done.resize(vault.keys.len(), (0, false, None));
+        // quelle attorno all'arrivo le ha già fatte il caricamento
+        for (k, (fine, m)) in early {
+            drawn.done[k] = (vault.rev(vault.keys[k]), fine, m.map(|m| dig(&mut cmd, &mats, m)));
+        }
+    } else if drawn.world != Some((view.epoch, sick)) {
+        // un nido è guarito: le pareti si rifanno un poco per volta, e intanto restano quelle di prima
+        drawn.done.iter_mut().for_each(|d| d.0 = u32::MAX);
     }
+    drawn.world = Some((view.epoch, sick));
     drawn.done.resize(vault.keys.len(), (0, false, None));
     let eye = look.eye();
     let mut todo: Vec<(f32, usize, bool)> = vec![];
@@ -287,27 +338,13 @@ pub fn caves(
         }
     }
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
-    todo.truncate(EACH);
-    let soil = &view.sim.soil;
-    let made = bevy::tasks::ComputeTaskPool::get_or_init(default).scope(|s| {
-        for (_, k, fine) in &todo {
-            let foul = &foul;
-            s.spawn(async move { mesh::cave(soil, |p| raw(foul, p), vault.keys[*k], *fine) });
-        }
-    });
+    let made = super::load::spell("gallerie", &todo, 2.5, |(_, k, fine)| cave(&view.sim, *k, *fine));
     for ((_, k, fine), m) in todo.into_iter().zip(made) {
         let d = &mut drawn.done[k];
         (d.0, d.1) = (vault.rev(vault.keys[k]), fine);
         match (m.map(|m| meshes.add(m)), d.2) {
             (Some(m), Some(e)) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
-            (Some(m), None) => {
-                let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster);
-                let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
-                d.2 = Some([
-                    cmd.spawn((Mesh3d(m.clone()), look, Transform::default())).id(),
-                    cmd.spawn((Mesh3d(m), dark, Transform::default())).id(),
-                ]);
-            }
+            (Some(m), None) => d.2 = Some(dig(&mut cmd, &mats, m)),
             (None, Some(e)) => {
                 e.iter().for_each(|e| cmd.entity(*e).despawn());
                 d.2 = None;

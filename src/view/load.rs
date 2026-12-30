@@ -34,6 +34,7 @@ enum Early {
     Lawn(usize, usize, Option<Mesh>),
     Foot(u32, Vec2, Vec2, [Option<Mesh>; 2]),
     Land(usize, Option<Mesh>),
+    Cave(usize, bool, Option<Mesh>),
 }
 /// Lo stesso, già sulla scheda video.
 #[derive(Default)]
@@ -44,6 +45,8 @@ pub struct First {
     pub feet: Vec<(u32, Vec2, Vec2, [Option<Handle<Mesh>>; 2])>,
     /// Zone di terreno pieno.
     pub land: HashMap<usize, Option<Handle<Mesh>>>,
+    /// Cubi di galleria, e se da vicino.
+    pub caves: HashMap<usize, (bool, Option<Handle<Mesh>>)>,
 }
 /// Quanta erba vuole la qualità scelta, in centesimi: chi costruisce in sottofondo non vede le opzioni.
 static GRASS: AtomicU32 = AtomicU32::new(100);
@@ -52,6 +55,7 @@ fn early(sim: &Sim, pool: &TaskPool) -> Vec<Early> {
     let lawn = meadow::around(sim, eye, GRASS.load(Ordering::Relaxed) as f32 / 100.0);
     let feet = foot::around(sim, eye, |_| false);
     let land = nest::fine(sim, eye);
+    let caves = nest::pits(sim, sim.players[0].pos);
     pool.scope(|s| {
         for (k, level) in lawn {
             s.spawn(async move { Early::Lawn(k, level, meadow::tile(sim, k, level)) });
@@ -62,14 +66,31 @@ fn early(sim: &Sim, pool: &TaskPool) -> Vec<Early> {
         for k in land {
             s.spawn(async move { Early::Land(k, nest::plot(sim, k)) });
         }
+        for (k, near) in caves {
+            s.spawn(async move { Early::Cave(k, near, nest::cave(sim, k, near)) });
+        }
     })
 }
 /// Fa una fila di lavori finché dura il tempo, in millisecondi, pochi alla volta su tutti i processori: i primi, almeno
 /// una mandata. Quelli che restano aspettano il prossimo fotogramma.
-pub fn spell<T: Sync, R: Send + 'static>(todo: &[T], ms: f32, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn spell<T: Sync, R: Send + 'static>(name: &str, todo: &[T], ms: f32, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let (start, f, mut made) = (std::time::Instant::now(), &f, vec![]);
     for few in todo.chunks(hands().min(6)) {
-        made.extend(ComputeTaskPool::get_or_init(default).scope(|s| few.iter().for_each(|t| s.spawn(async move { f(t) }))));
+        let from = std::time::Instant::now();
+        let some = ComputeTaskPool::get_or_init(default).scope(|s| {
+            for t in few {
+                s.spawn(async move {
+                    let from = std::time::Instant::now();
+                    (f(t), from.elapsed().as_millis())
+                });
+            }
+        });
+        let all = from.elapsed().as_millis();
+        if all > 20 {
+            let each: Vec<_> = some.iter().map(|r| r.1).collect();
+            crate::diary::note(format!("LENTO {name}: {all} ms per {each:?}"));
+        }
+        made.extend(some.into_iter().map(|r| r.0));
         if start.elapsed().as_secs_f32() * 1000.0 > ms {
             break;
         }
@@ -181,6 +202,7 @@ impl Baked {
             match e {
                 Early::Lawn(k, level, m) => self.first.lawn.push((k, level, put(m))),
                 Early::Foot(id, lo, hi, m) => self.first.feet.push((id, lo, hi, m.map(put))),
+                Early::Cave(k, near, m) => _ = self.first.caves.insert(k, (near, put(m))),
                 Early::Land(k, m) => _ = self.first.land.insert(k, put(m)),
             }
         }

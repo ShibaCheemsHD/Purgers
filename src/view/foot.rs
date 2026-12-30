@@ -10,7 +10,7 @@ use crate::sim::soil::{Soil, lump};
 use crate::sim::voxel::mat;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 /// Metri dal bordo della struttura entro cui il piede si vede, e quanto più in là si toglie.
@@ -66,7 +66,7 @@ pub fn update(
         keep
     });
     let todo = around(sim, eye, |id| feet.done.contains_key(&id));
-    let made = super::load::spell(&todo, 2.0, |t| make(t.1, &sim.soil));
+    let made = super::load::spell("piedi", &todo, 2.0, |t| make(t.1, &sim.soil));
     for ((_, p, lo, hi), m) in todo.into_iter().zip(made) {
         let all = m.into_iter().flatten().map(|m| cmd.spawn(shoe(&mats, meshes.add(m))).id()).collect();
         feet.done.insert(p.body.id, (lo, hi, all));
@@ -180,7 +180,7 @@ fn bank(soil: &Soil, full: &[Vec2], much: f32) -> Option<Mesh> {
     // quanto è lontano il muro da ogni nodo di una griglia ferma nel mondo
     let cell = |p: Vec2| (p / STEP).round().as_ivec2();
     let r = (BANK / STEP).ceil() as i32 + 1;
-    let mut far: HashMap<IVec2, f32> = HashMap::new();
+    let mut far: HashMap<IVec2, f32> = HashMap::default();
     for q in full {
         let c = cell(*q);
         for (i, k) in (-r..=r).flat_map(|i| (-r..=r).map(move |k| (i, k))) {
@@ -203,7 +203,7 @@ fn bank(soil: &Soil, full: &[Vec2], much: f32) -> Option<Mesh> {
         soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * high(p, look(n))
     };
     let mut b = Buf::default();
-    let mut ids: HashMap<IVec2, u32> = HashMap::new();
+    let mut ids: HashMap<IVec2, u32> = HashMap::default();
     let mut put = |b: &mut Buf, n: IVec2| {
         *ids.entry(n).or_insert_with(|| {
             let u = place(n + IVec2::X) - place(n - IVec2::X);

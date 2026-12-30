@@ -91,7 +91,7 @@ pub fn grow(
     // un poco per volta, a tempo; di più dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag
     // dove finiscono i riquadri pronti
     let bare = todo.iter().filter(|t| !sown.tiles.contains_key(&t.1)).count();
-    let made = super::load::spell(&todo, if bare > 30 { 7.0 } else { 2.5 }, |(_, k, level)| tile(sim, *k, *level));
+    let made = super::load::spell("erba", &todo, if bare > 30 { 7.0 } else { 2.5 }, |(_, k, level)| tile(sim, *k, *level));
     for ((_, k, level), m) in todo.into_iter().zip(made) {
         let was = sown.tiles.get(&k).and_then(|t| t.2);
         let e = match (m, was) {

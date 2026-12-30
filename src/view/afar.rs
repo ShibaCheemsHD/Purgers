@@ -119,7 +119,7 @@ impl Raw {
             n: f32,
             kinds: Vec<([u32; 3], [f32; 4], f32)>,
         }
-        let mut at: HashMap<IVec3, u32> = HashMap::new();
+        let mut at: bevy::platform::collections::HashMap<IVec3, u32> = default();
         let mut spots: Vec<Spot> = vec![];
         let to: Vec<u32> = (0..self.pos.len())
             .map(|i| {
@@ -150,7 +150,7 @@ impl Raw {
         // il materiale è un numero: fra due punti diversi la scheda video passerebbe per tutti quelli in mezzo, e la
         // faccia si riempirebbe di righe colorate. Ogni faccia ne ha uno solo, e il punto sul confine si raddoppia.
         let mut ends: Vec<(u32, [f32; 3])> = vec![];
-        let mut end: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
+        let mut end: bevy::platform::collections::HashMap<(u32, [u32; 3]), u32> = default();
         for t in self.idx.as_chunks::<3>().0 {
             let t = t.map(|i| to[i as usize]);
             let mut key = t;

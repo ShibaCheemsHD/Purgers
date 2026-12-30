@@ -1005,8 +1005,8 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
             return (p, 0.0, 0.0, 0.0);
         }
         let flesh = raw(p) * wall;
-        let (r, f) = (crag(p), sinew(p));
-        let deep = r + (f - r) * flesh;
+        let r = crag(p);
+        let deep = if flesh > 0.0 { r + (sinew(p) - r) * flesh } else { r };
         (p - soil.bare_normal(p) * deep * wall, wall, flesh, deep)
     };
     let from = corner_of(zone);
@@ -1093,7 +1093,7 @@ const LAP: f32 = 0.1;
 pub fn cave(soil: &Soil, raw: impl Fn(Vec3) -> f32, key: IVec3, fine: bool) -> Option<Mesh> {
     let s = soil.vault.shell(key)?;
     let mut b = Buf::default();
-    let mut ids: std::collections::HashMap<[i32; 3], u32> = Default::default();
+    let mut ids: bevy::platform::collections::HashMap<[i32; 3], u32> = Default::default();
     // al pavimento non si toglie niente: ci si cammina. E sull'orlo tutto torna dove la superficie finisce
     let deep = |p: Vec3, n: Vec3| {
         let wall = ((0.80 - n.y) / 0.35).clamp(0.0, 1.0);
@@ -1325,7 +1325,7 @@ impl Buf {
         if v.iter().all(|v| *v <= 0.0) {
             return;
         }
-        let mut cuts: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let mut cuts: bevy::platform::collections::HashMap<(u32, u32), u32> = Default::default();
         let old = std::mem::take(&mut self.idx);
         for t in old.chunks_exact(3) {
             let out = [0, 1, 2].map(|k| v[t[k] as usize] > 0.0);
@@ -1467,6 +1467,10 @@ impl Shape {
     }
     pub fn size(&self) -> f32 {
         self.grid.size
+    }
+    /// Appena staccato, e ancora senza superficie. Dopo un poco non conta più: nessuno deve aspettarlo per sempre.
+    pub fn unborn(&self, time: f32) -> bool {
+        !self.busy.is_empty() && (time - self.time).abs() < 0.6
     }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {

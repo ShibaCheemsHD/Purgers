@@ -492,7 +492,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 35";
+pub const NAMED: &str = "Purgers - prova 36";
 
 #[derive(Component)]
 pub struct Cam;
@@ -1031,8 +1031,21 @@ fn sync(
     fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some() || f.coat.is_some()).count() as u32;
     let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
+    // un pezzo grosso appena staccato aspetta qualche fotogramma la sua superficie. Fino ad allora ciò che gli stava
+    // attorno resta com'era: se no il muro spariva per un attimo e ricompariva mentre cadeva
+    let ids: Vec<u32> = view.shapes.iter().filter(|(id, s)| s.unborn(time) && view.shown.get(id).is_some_and(|s| s.parts.is_empty())).map(|x| *x.0).collect();
+    let reach = |b: &Body| (b.pose.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5), b.grid.dims.as_vec3().length() * b.grid.size * 0.5);
+    let unborn: Vec<(Vec3, f32)> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).map(|b| reach(b)).collect() };
+    let mut held = vec![];
     for mut f in fresh {
         let key = (f.block, f.glass);
+        if !unborn.is_empty()
+            && view.shown.get(&f.id).is_some_and(|s| !s.foe && !s.parts.is_empty())
+            && by.get(&f.id).is_some_and(|b| unborn.iter().any(|(p, r)| p.distance(reach(b).0) < r + reach(b).1))
+        {
+            held.push(f);
+            continue;
+        }
         // quelle di una zona intera sono già sulla scheda video: vedi `load::serve`
         let made = f.coat.take().or_else(|| f.take(&mut meshes));
         let coat = match (made, f.twin) {
@@ -1100,6 +1113,7 @@ fn sync(
             }
         }
     }
+    view.fresh = held;
     // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
     // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
     let mut hide = vec![];
@@ -1157,7 +1171,9 @@ fn sync(
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
     view.shown.retain(|id, s| {
-        let keep = alive.binary_search(id).is_ok();
+        // anche chi non c'è più, se ne è uscito un pezzo che ancora non si vede
+        let ghost = || !s.foe && tr.get(s.root).is_ok_and(|(t, _)| unborn.iter().any(|(p, r)| p.distance(t.translation) < r + 4.0));
+        let keep = alive.binary_search(id).is_ok() || !unborn.is_empty() && ghost();
         if !keep {
             cmd.entity(s.root).despawn();
         }
