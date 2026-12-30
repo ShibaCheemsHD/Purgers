@@ -30,8 +30,5 @@ fn main() {
     if let Some(s) = script {
         app.insert_resource(s).add_plugins(view::prova::plugin);
     }
-    if !view::prova::running() {
-        sim::lair::early();
-    }
     app.run();
 }

@@ -162,9 +162,9 @@ pub fn weave(
 /// Un gradino per volta: tetto al dettaglio, e una riga ogni quante almeno.
 pub const STAIRS: [(usize, u32); 5] = [(2, 1), (1, 1), (1, 2), (0, 2), (0, 3)];
 /// Oltre questi secondi a fotogramma il gioco non sta al passo.
-const SLOW: f32 = 1.0 / 50.0;
+const SLOW: f32 = 1.0 / 38.0;
 /// Per quanto deve durare prima di scendere.
-const LONG: f32 = 4.0;
+const LONG: f32 = 5.0;
 
 /// Quanto è durato di recente il ritardo: secondi guardati, passati in ritardo, e in ritardo per colpa del processore.
 #[derive(Default)]

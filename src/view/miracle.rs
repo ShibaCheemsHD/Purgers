@@ -138,7 +138,7 @@ pub enum Paint {
 #[derive(Resource)]
 pub struct Kit {
     shapes: HashMap<Shape, Handle<Mesh>>,
-    paints: HashMap<Paint, Handle<Plain>>,
+    pub paints: HashMap<Paint, Handle<Plain>>,
 }
 
 pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: ResMut<Assets<Plain>>) {

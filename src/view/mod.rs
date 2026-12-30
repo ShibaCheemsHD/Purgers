@@ -40,6 +40,7 @@ mod volume;
 mod wake;
 mod land;
 mod nest;
+mod nursery;
 mod omen;
 mod opts;
 mod otre;
@@ -118,6 +119,8 @@ pub struct View {
     shapes: HashMap<u32, mesh::Shape>,
     /// Superfici dei pezzi intatti, per stampo e blocco.
     twins: HashMap<(usize, usize), Coat>,
+    /// Gli stampi che valgono in ogni zona: tenerne uno tiene vivo l'indirizzo che lo riconosce, e le sue superfici in `twins`.
+    pins: HashMap<usize, crate::sim::voxel::Grid>,
     /// Gli edifici vicini, con le loro versioni più fini.
     fine: HashMap<usize, fine::Fine>,
     /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
@@ -133,6 +136,8 @@ pub struct View {
     /// Il paesaggio lontano, già fuso.
     afar: afar::Afar,
     dirt: Option<Vec<Option<Mesh>>>,
+    /// Erba, piedi e terreno fine attorno all'arrivo.
+    first: load::First,
 }
 /// Nemici e gole pronti in anticipo: la prima volta costa cara.
 fn warm() -> Vec<Body> {
@@ -351,6 +356,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
+            nursery::plugin,
             volume::plugin,
         ))
         .init_resource::<ui::Kit>()
@@ -374,6 +380,7 @@ impl Plugin for ViewPlugin {
             shown: default(),
             shapes: default(),
             twins: default(),
+            pins: default(),
             fine: default(),
             veiled: vec![],
             known: default(),
@@ -383,6 +390,7 @@ impl Plugin for ViewPlugin {
             ground: None,
             afar: default(),
             dirt: None,
+            first: default(),
         })
         .insert_resource(Flow::new(prova::running(), prova::old()))
         .insert_resource(if prova::running() { Opts::tried() } else { Opts::load() })
@@ -463,22 +471,26 @@ impl Plugin for ViewPlugin {
         .add_plugins((pace::plugin, day::plugin, wake::plugin, land::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
         .add_systems(FixedUpdate, step)
+        .add_systems(PreUpdate, load::serve.after(flow::run))
+        .add_systems(PreUpdate, pace::mark::<15>.after(controls))
+        .add_systems(Update, pace::mark::<14>.before(opts::apply))
         .add_systems(
             Update,
             (
-                (opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run).chain(),
-                plunge,
-                (camera, dome).chain(),
-                (style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(),
-                (afar::update, afar::herd, sync).chain(),
-                dent::update,
-                skin::follow,
-                (hulk::update, rite::update, nest::floor, nest::caves, foot::update, (meadow::grow, wake::update).chain(), gloom::show, fauna::show, ranges::show, nest::update, supply::update, otre::update, plow::update).chain(),
-                (angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(),
-                (fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(),
-                (style::outline, style::chalk).chain(),
-                sound::play,
-                (hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(),
+                ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run).chain(), pace::mark::<0>).chain(),
+                (plunge, pace::mark::<1>).chain(),
+                ((camera, dome).chain(), pace::mark::<2>).chain(),
+                ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(), pace::mark::<3>).chain(),
+                ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
+                (dent::update, pace::mark::<5>).chain(),
+                (skin::follow, pace::mark::<6>).chain(),
+                ((hulk::update, rite::update, nest::floor, nest::caves, foot::update).chain(), pace::mark::<7>, (meadow::grow, wake::update).chain(), pace::mark::<13>).chain(),
+                ((gloom::show, fauna::show, ranges::show).chain(), pace::mark::<16>, (nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<17>).chain(),
+                ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
+                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
+                ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
+                (sound::play, pace::mark::<11>).chain(),
+                ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
             )
                 .chain(),
         );
@@ -486,7 +498,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 35";
+pub const NAMED: &str = "Purgers - prova 36";
 
 #[derive(Component)]
 pub struct Cam;
@@ -1023,14 +1035,27 @@ fn sync(
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
     fresh.extend(mesh::refresh(stage.iter().copied(), &mut view.shapes, &mut view.known, time, pool));
-    pace.redone += fresh.iter().filter(|f| f.mesh.is_some()).count() as u32;
+    pace.redone += fresh.iter().filter(|f| f.mesh.is_some() || f.coat.is_some()).count() as u32;
     let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
-    for f in fresh {
+    // un pezzo grosso appena staccato aspetta qualche fotogramma la sua superficie. Fino ad allora ciò che gli stava
+    // attorno resta com'era: se no il muro spariva per un attimo e ricompariva mentre cadeva
+    let ids: Vec<u32> = view.shapes.iter().filter(|(id, s)| s.unborn(time) && view.shown.get(id).is_some_and(|s| s.parts.is_empty())).map(|x| *x.0).collect();
+    let reach = |b: &Body| (b.pose.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5), b.grid.dims.as_vec3().length() * b.grid.size * 0.5);
+    let unborn: Vec<(Vec3, f32)> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).map(|b| reach(b)).collect() };
+    let mut held = vec![];
+    for mut f in fresh {
         let key = (f.block, f.glass);
-        let coat = match (f.mesh, f.twin) {
+        if !unborn.is_empty()
+            && view.shown.get(&f.id).is_some_and(|s| !s.foe && !s.parts.is_empty())
+            && by.get(&f.id).is_some_and(|b| unborn.iter().any(|(p, r)| p.distance(reach(b).0) < r + reach(b).1))
+        {
+            held.push(f);
+            continue;
+        }
+        // quelle di una zona intera sono già sulla scheda video: vedi `load::serve`
+        let made = f.coat.take().or_else(|| f.take(&mut meshes));
+        let coat = match (made, f.twin) {
             (Some(m), twin) => {
-                let mut all = std::iter::once(Some(m)).chain(f.less);
-                let m = Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(m))));
                 if let Some(t) = twin {
                     view.twins.insert((t, f.block), m.clone());
                 }
@@ -1094,6 +1119,7 @@ fn sync(
             }
         }
     }
+    view.fresh = held;
     // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
     // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
     let mut hide = vec![];
@@ -1151,7 +1177,9 @@ fn sync(
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
     view.shown.retain(|id, s| {
-        let keep = alive.binary_search(id).is_ok();
+        // anche chi non c'è più, se ne è uscito un pezzo che ancora non si vede
+        let ghost = || !s.foe && tr.get(s.root).is_ok_and(|(t, _)| unborn.iter().any(|(p, r)| p.distance(t.translation) < r + 4.0));
+        let keep = alive.binary_search(id).is_ok() || !unborn.is_empty() && ghost();
         if !keep {
             cmd.entity(s.root).despawn();
         }

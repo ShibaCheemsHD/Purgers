@@ -44,16 +44,22 @@ const KITES: bool = false;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
-pub(super) const SIEGE: (usize, f32) = (60, 6.0);
-pub(super) const SQUAD: (usize, usize) = (4, 17);
+pub(super) const SIEGE: (usize, f32) = (90, 5.5);
+pub(super) const SQUAD: (usize, usize) = (6, 22);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
-const BANDS: usize = 110;
+const BANDS: usize = 150;
 const MARCH: f32 = 1.5;
 /// Fin dove uno sparo dà corpo a una pattuglia o alle guardie di un posto.
 const RANGE: f32 = 170.0;
-const MEET: f32 = 62.0;
+const MEET: f32 = 85.0;
+/// Chi sente sparare arriva: da quanto lontano, a che passo, ogni quanti secondi una pattuglia, e svegli oltre i quali basta così.
+const EARSHOT: f32 = 230.0;
+const RUSH: f32 = 7.0;
+const RALLY: (f32, usize) = (9.0, 75);
+/// Ogni quanti secondi un nido ancora vivo manda fuori una pattuglia al posto di quelle cadute.
+const BROOD: f32 = 16.0;
 /// Da quanti scorticati e pulci è fatta una pattuglia: piccola, media, grande.
-const SIZES: [(usize, usize); 3] = [(5, 19), (9, 36), (14, 56)];
+const SIZES: [(usize, usize); 3] = [(6, 22), (11, 40), (16, 60)];
 /// Un cantiere si sveglia quando qualcuno arriva fin qui: appena oltre la foschia.
 const WAKE: f32 = 46.0;
 /// Quanto terreno resta in piano attorno a un punto di interesse.
@@ -360,7 +366,7 @@ impl Zone {
             if (50.0..260.0).contains(&from.distance(to)) && at.distance(self.land) > MEET + 20.0 {
                 let many = SIZES[(all.len() % 5).min(4) / 2];
                 // uno ogni tre
-                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2, kite: all.len() % 3 == 1 });
+                all.push(Band { at, from, to, many, otre: all.len() % 3 == 2, kite: all.len() % 3 == 1, called: false });
             }
             if all.len() == BANDS {
                 break;
@@ -431,8 +437,14 @@ pub struct Band {
     pub otre: bool,
     /// Se ci vola sopra un aquilone.
     pub kite: bool,
+    /// Ha sentito gli spari e corre lì.
+    pub called: bool,
 }
 pub struct Shift {
+    /// Per quanto si sentono ancora gli ultimi spari, secondi al prossimo richiamo e alla prossima pattuglia dai nidi.
+    pub noise: f32,
+    pub rally: f32,
+    pub brood: f32,
     pub zone: Zone,
     pub phase: Phase,
     /// Quali punti di interesse hanno già svegliato i loro nemici, e quali sono stati visitati.
@@ -503,13 +515,16 @@ impl World {
         let quit = || stop.load(Ordering::Relaxed);
         let mut w = World::new(players);
         w.clear();
+        let mut clock = crate::diary::Laps::new("ZONA");
         // la creatura si scolpisce mentre nasce il resto
         let (seed, hunt) = (zone.seed, !zone.route.is_empty());
         if hunt {
             std::thread::spawn(move || super::hulk::warm(seed));
         }
         lair::warm(zone.nests.iter().flat_map(|n| n.kind.plan().turn(n.dir).lids()).map(|l| l.2).collect());
+        clock.lap("nidi");
         let (mut plan, mut crop) = zone.shape(&mut w.soil);
+        clock.lap("terreno");
         let roads = plan.roads.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5)));
         let water = plan.water.iter().flat_map(|r| r.line.windows(2).map(|s| (s[0], s[1], r.wide * 0.5 + 2.0)));
         let mut warrens = zone.warrens(&w.soil, &roads.chain(water).collect::<Vec<_>>());
@@ -526,6 +541,7 @@ impl World {
         }
         w.meadow = Meadow::new(crop);
         flora::warm(plan.items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter());
+        clock.lap("piante e case");
         // i corpi di ogni nido si scolpiscono mentre si costruisce il resto
         let (seed, n) = (zone.seed.wrapping_mul(97), zone.nests.len() as u32);
         // il Gozzo: tutti hanno di che sputare
@@ -542,6 +558,7 @@ impl World {
             w.furnish(w.nests.len() - 1, run);
         }
         w.warrens = warrens;
+        clock.lap("costruire i nidi");
         for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (w.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(*turn));
             if *spot == Spot::Gorge {
@@ -554,6 +571,7 @@ impl World {
                 w.add(mid + q * vec3(off.x, 0.0, off.y) - Quat::from_rotation_y(yaw) * foot, yaw, g);
             }
         }
+        clock.lap("posti");
         for (k, i) in plan.items.iter().enumerate() {
             if quit() {
                 return None;
@@ -580,7 +598,9 @@ impl World {
             let p = &mut w.props[n];
             (p.low, p.soft) = (i.kind.low(), i.kind.soft());
         }
+        clock.lap("posare");
         w.lay();
+        clock.lap("lastre");
         if hunt {
             w.rouse_hulk(zone.route.clone(), zone.seed);
             w.supply_hulk();
@@ -638,7 +658,9 @@ impl World {
             p.yaw = (-to.x).atan2(-to.y);
             p.kit.endless = false;
         }
+        clock.lap("gente");
         w.breeds = breeds.join().unwrap();
+        clock.lap("attesa delle razze");
         let bands = zone.bands();
         let smokes = zone.burning().into_iter().map(|(k, at)| (k, w.soil.on(vec3(at.x, 0.0, at.y)), 1.0)).collect::<Vec<_>>();
         for (k, at, _) in &smokes {
@@ -663,6 +685,9 @@ impl World {
             town,
             scouted: vec![],
             ground: false,
+            noise: 0.0,
+            rally: 0.0,
+            brood: BROOD,
             quest,
             cote,
             eyes: 0,
@@ -674,6 +699,7 @@ impl World {
         // la prima ricerca delle strade guarda tutta la zona: meglio qui che al primo passo
         let start = w.soil.on(vec3(zone_land.x, 0.0, zone_land.y));
         w.paths.update([start].into_iter(), 1, &w.props, 0);
+        clock.lap("resto");
         (!quit()).then_some(w)
     }
 
@@ -733,6 +759,38 @@ impl World {
         let Some(mut s) = self.shift.take() else { return };
         self.manage(&mut s, inputs, out);
         self.shift = Some(s);
+    }
+
+    /// Gli spari si sentono lontano: le pattuglie attorno accorrono, una alla volta. I nidi vivi ne mandano fuori di nuove.
+    fn rally(&mut self, s: &mut Shift, inputs: &[Input], here: Vec3, out: &mut Out) {
+        let me = vec2(here.x, here.z);
+        s.noise = if inputs.iter().any(|i| i.fire && i.arm != super::Arm::Scraper) { 2.5 } else { (s.noise - DT).max(0.0) };
+        s.rally -= DT;
+        if s.noise > 0.0 && s.rally < 0.0 && s.down.is_none() && self.alive() + self.due.len() < RALLY.1 {
+            s.rally = 1.0;
+            let far = |b: &Band| b.at.distance(me);
+            // chi sta già correndo qui basta finché non arriva
+            if !s.bands.iter().any(|b| b.called)
+                && let Some(b) = s.bands.iter_mut().filter(|b| far(b) < EARSHOT).min_by(|a, b| far(a).total_cmp(&far(b)))
+            {
+                b.called = true;
+                s.rally = RALLY.0;
+                let at = self.soil.on(vec3(b.at.x, 0.0, b.at.y));
+                out.ev.push(Ev::Sound(Snd::Roar, here + (at - here).clamp_length_max(70.0), 1.2));
+            }
+        }
+        s.brood -= DT;
+        if s.brood < 0.0 {
+            s.brood = BROOD;
+            let live: Vec<Vec2> = self.nests.iter().filter(|n| n.pure.is_none() && !n.lone() && n.aboard.is_none()).map(|n| vec2(n.at.x, n.at.z)).filter(|p| p.distance(me) > MEET + 25.0).collect();
+            if s.bands.len() < BANDS && !live.is_empty() {
+                let from = live[(self.rng.f() * live.len() as f32) as usize % live.len()];
+                // verso il posto di interesse più vicino a chi gioca: è lì che serve gente
+                let to = s.zone.yards.iter().map(|y| y.0).filter(|p| p.distance(from) > 30.0).min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(s.zone.land);
+                let many = SIZES[(self.rng.f() * 2.99) as usize];
+                s.bands.push(Band { at: from, from, to, many, otre: false, kite: false, called: false });
+            }
+        }
     }
 
     fn manage(&mut self, s: &mut Shift, inputs: &[Input], out: &mut Out) {
@@ -877,7 +935,12 @@ impl World {
             }
         }
         // le pattuglie girano per la mappa fin dall'inizio: qui prendono corpo quando si incontrano
+        self.rally(s, inputs, here, out);
         for b in &mut s.bands {
+            if b.called {
+                b.at += (vec2(here.x, here.z) - b.at).normalize_or_zero() * RUSH * DT;
+                continue;
+            }
             let d = b.to - b.at;
             if d.length() < 2.0 {
                 std::mem::swap(&mut b.to, &mut b.from);
@@ -897,7 +960,7 @@ impl World {
             let many = s.swell(b.many);
             if ok && self.alive() + many.0 + many.1 <= otre::FULL {
                 let b = s.bands.swap_remove(k);
-                self.gather_at(at, many.0, many.1, Mind::patrol(from, to));
+                self.gather_at(at, many.0, many.1, if b.called { Mind::sent() } else { Mind::patrol(from, to) });
                 if b.otre {
                     self.spawn_otre(at, Mode::Fight);
                 }

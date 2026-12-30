@@ -126,7 +126,7 @@ pub struct Flow {
     /// Si arriva dal menu: la telecamera plana fino alle spalle.
     pub glide: bool,
     job: Option<Job>,
-    baked: Option<Box<Baked>>,
+    pub baked: Option<Box<Baked>>,
     /// Velo bianco sopra tutto, 0..1, e fotogrammi in cui resta mentre la scheda video riceve la zona.
     pub white: f32,
     hold: u8,
@@ -625,7 +625,11 @@ pub fn run(
     if let Some(j) = &flow.job {
         match j.news(flow.block && ready) {
             News::Wait => {}
-            News::Ready(b) => (flow.baked, flow.job) = (Some(b), None),
+            News::Ready(mut b) => {
+                // nelle prove si entra subito: le superfici passano tutte insieme
+                b.fed = prova::running();
+                (flow.baked, flow.job) = (Some(b), None)
+            }
             News::Broken => {
                 // non dovrebbe succedere: si prova con un'altra zona invece di lasciare chi gioca a cadere per sempre
                 flow.another();
@@ -636,7 +640,7 @@ pub fn run(
             }
         }
     }
-    if ready && flow.baked.is_some() {
+    if ready && flow.baked.as_ref().is_some_and(|b| b.fed) {
         flow.white += dt / 0.22;
         if flow.white >= 1.0 {
             view.enter_baked(*flow.baked.take().unwrap());

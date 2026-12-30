@@ -4,20 +4,18 @@ use super::mesh::Buf;
 use super::real::{BARK, Dice, Work};
 use super::skin::{GROUND, Skin};
 use super::{Look, Mats, View, dress, style};
+use crate::sim::World as Sim;
 use crate::sim::prop::Prop;
 use crate::sim::soil::{Soil, lump};
 use crate::sim::voxel::mat;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::tasks::ComputeTaskPool;
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 /// Metri dal bordo della struttura entro cui il piede si vede, e quanto più in là si toglie.
 const NEAR: f32 = 38.0;
 const SLACK: f32 = 6.0;
-/// Quanti se ne fanno per fotogramma.
-const EACH: usize = 3;
 /// Passo del rialzo di terra, e fin dove arriva.
 const STEP: f32 = 0.16;
 const BANK: f32 = 0.62;
@@ -35,7 +33,7 @@ pub struct Feet {
 
 pub fn update(
     mut cmd: Commands,
-    view: Res<View>,
+    mut view: ResMut<View>,
     look: Res<Look>,
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -45,6 +43,10 @@ pub fn update(
     if feet.epoch != Some(view.epoch) {
         *feet = Feet { epoch: Some(view.epoch), read: view.sim.soil.cuts.len(), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
+        for (id, lo, hi, m) in std::mem::take(&mut view.first.feet) {
+            let all = m.into_iter().flatten().map(|m| cmd.spawn(shoe(&mats, m)).id()).collect();
+            feet.done.insert(id, (lo, hi, all));
+        }
     }
     let sim = &view.sim;
     if sim.soil.flat() {
@@ -63,37 +65,31 @@ pub fn update(
         }
         keep
     });
-    let mut todo: Vec<(f32, &Prop, Vec2, Vec2)> = sim
-        .props
-        .iter()
-        .filter(|p| !feet.done.contains_key(&p.body.id))
-        .filter_map(|p| {
-            let (lo, hi) = plan(p);
-            let d = off(eye, lo, hi);
-            (d < NEAR && dress::suited(&p.body.grid).is_some()).then_some((d, p, lo, hi))
-        })
-        .collect();
-    todo.sort_by(|a, b| a.0.total_cmp(&b.0));
-    todo.truncate(EACH);
-    if todo.is_empty() {
-        return;
-    }
-    let made = ComputeTaskPool::get_or_init(default).scope(|s| {
-        for (_, p, ..) in &todo {
-            s.spawn(async move { make(p, &sim.soil) });
-        }
-    });
+    let todo = around(sim, eye, |id| feet.done.contains_key(&id));
+    let made = super::load::spell("piedi", &todo, 2.0, |t| make(t.1, &sim.soil));
     for ((_, p, lo, hi), m) in todo.into_iter().zip(made) {
-        let skin = MeshMaterial3d::<Skin>(mats.0.clone());
-        let all = m
-            .into_iter()
-            .flatten()
-            .map(|m| cmd.spawn((Foot, Mesh3d(meshes.add(m)), skin.clone(), style::Bare, NotShadowCaster, Transform::default())).id())
-            .collect();
+        let all = m.into_iter().flatten().map(|m| cmd.spawn(shoe(&mats, meshes.add(m))).id()).collect();
         feet.done.insert(p.body.id, (lo, hi, all));
     }
 }
 
+fn shoe(mats: &Mats, m: Handle<Mesh>) -> impl Bundle {
+    (Foot, Mesh3d(m), MeshMaterial3d::<Skin>(mats.0.clone()), style::Bare, NotShadowCaster, Transform::default())
+}
+/// Le strutture vicine a cui manca il piede, dalla più vicina: distanza, chi è, ingombro.
+pub fn around<'a>(sim: &'a Sim, eye: Vec2, has: impl Fn(u32) -> bool) -> Vec<(f32, &'a Prop, Vec2, Vec2)> {
+    if sim.soil.flat() {
+        return vec![];
+    }
+    let near = sim.props.iter().filter(|p| !has(p.body.id)).filter_map(|p| {
+        let (lo, hi) = plan(p);
+        let d = off(eye, lo, hi);
+        (d < NEAR && dress::suited(&p.body.grid).is_some()).then_some((d, p, lo, hi))
+    });
+    let mut all: Vec<_> = near.collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all
+}
 /// Distanza in pianta da un rettangolo.
 fn off(p: Vec2, lo: Vec2, hi: Vec2) -> f32 {
     p.distance(p.clamp(lo, hi))
@@ -162,7 +158,7 @@ fn trace(p: &Prop, soil: &Soil) -> (Vec<Vec2>, Vec<Edge>) {
 }
 
 /// Il rialzo di terra e ciò che ci sta sopra.
-fn make(p: &Prop, soil: &Soil) -> [Option<Mesh>; 2] {
+pub fn make(p: &Prop, soil: &Soil) -> [Option<Mesh>; 2] {
     let (full, edge) = trace(p, soil);
     if edge.is_empty() {
         return [None, None];
@@ -184,7 +180,7 @@ fn bank(soil: &Soil, full: &[Vec2], much: f32) -> Option<Mesh> {
     // quanto è lontano il muro da ogni nodo di una griglia ferma nel mondo
     let cell = |p: Vec2| (p / STEP).round().as_ivec2();
     let r = (BANK / STEP).ceil() as i32 + 1;
-    let mut far: HashMap<IVec2, f32> = HashMap::new();
+    let mut far: HashMap<IVec2, f32> = HashMap::default();
     for q in full {
         let c = cell(*q);
         for (i, k) in (-r..=r).flat_map(|i| (-r..=r).map(move |k| (i, k))) {
@@ -207,7 +203,7 @@ fn bank(soil: &Soil, full: &[Vec2], much: f32) -> Option<Mesh> {
         soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * high(p, look(n))
     };
     let mut b = Buf::default();
-    let mut ids: HashMap<IVec2, u32> = HashMap::new();
+    let mut ids: HashMap<IVec2, u32> = HashMap::default();
     let mut put = |b: &mut Buf, n: IVec2| {
         *ids.entry(n).or_insert_with(|| {
             let u = place(n + IVec2::X) - place(n - IVec2::X);

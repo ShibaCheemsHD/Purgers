@@ -283,14 +283,36 @@ fn forget(keep: &[(Kind, u32)]) {
     });
 }
 
+/// Piante, cose e posti che tornano in ogni zona, case escluse. Dopo, le forme dei posti stanno in `outpost::all`.
+pub fn common(work: usize) -> Vec<Grid> {
+    use Kind::*;
+    let kinds = [
+        Cypress, Poplar, Oak, Olive, Fir, Beech, Rust, Elder, Snag, Bush, Hedge, Log, Stump, Mossy, Bale, Drywall, Scarecrow, Well, Stall, Fountain,
+    ];
+    let todo: Vec<(Kind, u32)> = kinds.into_iter().flat_map(|k| (0..k.many()).map(move |s| (k, s))).collect();
+    carve_all(&todo, work);
+    for (name, many, _) in super::traces::TRACES {
+        (0..many).for_each(|s| _ = super::traces::sample(name, s));
+    }
+    for s in outpost::MIX.into_iter().map(|m| m.0).chain((1..5).map(outpost::Spot::Yard)) {
+        s.build(0);
+    }
+    for p in super::scape::Biome::ALL.into_iter().flat_map(super::places::Place::of) {
+        p.build(0);
+    }
+    todo.into_iter().map(|(k, s)| k.grid(s)).collect()
+}
 /// Prepara su tutti i processori le forme che servono.
 pub fn warm(kinds: impl Iterator<Item = Kind>) {
     let mut todo: Vec<(Kind, u32)> = kinds.flat_map(|k| (0..k.many()).map(move |s| (k, s))).collect();
     forget(&todo);
     todo.sort_by_key(|t| std::cmp::Reverse((t.0.plot().0 * 10.0) as i32));
+    carve_all(&todo, std::thread::available_parallelism().map_or(2, |n| n.get()));
+}
+fn carve_all(todo: &[(Kind, u32)], work: usize) {
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
+        for _ in 0..work {
             s.spawn(|| {
                 while let Some((k, v)) = todo.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     k.grid(*v);

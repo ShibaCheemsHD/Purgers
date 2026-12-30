@@ -617,7 +617,7 @@ pub struct Bare;
 pub struct Nib(pub Handle<Ink>);
 /// Il tratto bianco di ciò che il mirino ha raccolto, e chi ce l'ha adesso.
 #[derive(Resource)]
-pub struct Chalk(Handle<Ink>, Vec<Entity>);
+pub struct Chalk(pub Handle<Ink>, Vec<Entity>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
 pub const REACH: f32 = 48.0;

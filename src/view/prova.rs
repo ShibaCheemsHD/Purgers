@@ -79,6 +79,10 @@ fn spaced(plain: usize) -> usize {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == "--ogni").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(plain)
 }
+/// `--dispensa`: anche in una prova si prepara ciò che di solito si prepara dal menu.
+pub fn pantry() -> bool {
+    std::env::args().any(|a| a == "--dispensa")
+}
 pub fn running() -> bool {
     scene().is_some()
 }

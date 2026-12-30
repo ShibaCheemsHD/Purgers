@@ -119,17 +119,17 @@ impl Goal {
         !matches!(self, Goal::Purge | Goal::Close | Goal::Hunt)
     }
     pub fn rule(self) -> Rule {
-        let r = Rule { many: 1, long: 20.0, far: 12.0, wave: (8.0, 4, 16), crowd: 64, limit: 0.0, spare: 0 };
+        let r = Rule { many: 1, long: 20.0, far: 12.0, wave: (7.0, 6, 22), crowd: 90, limit: 0.0, spare: 0 };
         match self {
             Goal::Purge => Rule { many: 0, limit: 540.0, ..r },
             Goal::Hold => Rule { long: BURN, far: BEACON, ..r },
             Goal::Souls => Rule { many: SOULS, long: RISE, far: CAGE, spare: 1, ..r },
             Goal::Raze => Rule { long: 30.0, far: 18.0, limit: 780.0, ..r },
-            Goal::Raid => Rule { long: 10.0, far: 18.0, limit: 170.0, wave: (6.0, 4, 16), ..r },
+            Goal::Raid => Rule { long: 10.0, far: 18.0, limit: 170.0, wave: (5.5, 6, 22), ..r },
             Goal::Plant => Rule { many: 3, long: 20.0, spare: 1, ..r },
             Goal::Close => Rule { many: 0, limit: 420.0, ..r },
-            Goal::Mother => Rule { long: 60.0, far: 1e9, wave: (7.0, 3, 14), ..r },
-            Goal::Belfry => Rule { long: 170.0, far: BEACON, wave: (6.5, 6, 22), crowd: 90, ..r },
+            Goal::Mother => Rule { long: 60.0, far: 1e9, wave: (6.0, 5, 20), ..r },
+            Goal::Belfry => Rule { long: 170.0, far: BEACON, wave: (6.0, 8, 28), crowd: 125, ..r },
             Goal::Ashes => Rule { many: 6, limit: 720.0, ..r },
             Goal::Hunt => Rule { many: 0, limit: 1500.0, ..r },
         }

@@ -10,7 +10,6 @@ use crate::sim::soil::{GRAIN, HALF, PATCHES, lump};
 use crate::sim::voxel::{hash3, mat};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::tasks::ComputeTaskPool;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -28,12 +27,11 @@ pub struct Sown {
     epoch: Option<u32>,
     /// Ogni riquadro in vista: dettaglio, revisione, oggetto.
     tiles: HashMap<usize, (usize, u32, Option<Entity>)>,
-    age: u32,
 }
 
 pub fn grow(
     mut cmd: Commands,
-    view: Res<View>,
+    mut view: ResMut<View>,
     (look, opts): (Res<Look>, Res<super::opts::Opts>),
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -43,18 +41,19 @@ pub fn grow(
     if sown.epoch != Some(view.epoch) {
         *sown = Sown { epoch: Some(view.epoch), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
+        // quelli attorno all'arrivo li ha già fatti il caricamento
+        for (k, level, m) in std::mem::take(&mut view.first.lawn) {
+            let e = m.map(|m| cmd.spawn(sod(&mats, m)).id());
+            sown.tiles.insert(k, (level, view.sim.meadow.revs[k], e));
+        }
     }
     let sim = &view.sim;
     if sim.meadow.cells.is_empty() {
         return;
     }
-    sown.age += 1;
     let reach = FULL.map(|r| r * super::tier::tier(&opts).grass);
     let eye = look.eye().xz();
-    let away = |k: usize| {
-        let c = (vec2((k % TILES) as f32, (k / TILES) as f32) + 0.5) * SIDE - HALF;
-        c.distance(eye)
-    };
+    let away = |k: usize| away(k, eye);
     let sown = &mut *sown;
     sown.tiles.retain(|k, t| {
         let keep = away(*k) < reach[2] + 2.0 * SLACK;
@@ -89,18 +88,10 @@ pub fn grow(
         }
     }
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // appena arrivati si riempie tutto, poi un poco per volta
-    // anche dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag dove finiscono i riquadri pronti
+    // un poco per volta, a tempo; di più dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag
+    // dove finiscono i riquadri pronti
     let bare = todo.iter().filter(|t| !sown.tiles.contains_key(&t.1)).count();
-    todo.truncate(if sown.age < 150 || bare > 30 { 24 } else { 5 });
-    if todo.is_empty() {
-        return;
-    }
-    let made = ComputeTaskPool::get_or_init(default).scope(|s| {
-        for (_, k, level) in &todo {
-            s.spawn(async move { tile(sim, *k, *level) });
-        }
-    });
+    let made = super::load::spell("erba", &todo, if bare > 30 { 7.0 } else { 2.5 }, |(_, k, level)| tile(sim, *k, *level));
     for ((_, k, level), m) in todo.into_iter().zip(made) {
         let was = sown.tiles.get(&k).and_then(|t| t.2);
         let e = match (m, was) {
@@ -109,8 +100,7 @@ pub fn grow(
                 Some(e)
             }
             (Some(m), None) => {
-                let look = MeshMaterial3d::<Skin>(mats.0.clone());
-                Some(cmd.spawn((Tuft, Mesh3d(meshes.add(m)), look, style::Bare, NotShadowCaster, Transform::default())).id())
+                Some(cmd.spawn(sod(&mats, meshes.add(m))).id())
             }
             (None, Some(e)) => {
                 cmd.entity(e).despawn();
@@ -122,8 +112,23 @@ pub fn grow(
     }
 }
 
+fn sod(mats: &Mats, m: Handle<Mesh>) -> impl Bundle {
+    (Tuft, Mesh3d(m), MeshMaterial3d::<Skin>(mats.0.clone()), style::Bare, NotShadowCaster, Transform::default())
+}
+fn away(k: usize, eye: Vec2) -> f32 {
+    ((vec2((k % TILES) as f32, (k / TILES) as f32) + 0.5) * SIDE - HALF).distance(eye)
+}
+/// I riquadri da avere già pronti attorno a chi arriva: numero, dettaglio.
+pub fn around(sim: &Sim, eye: Vec2, grass: f32) -> Vec<(usize, usize)> {
+    if sim.meadow.cells.is_empty() {
+        return vec![];
+    }
+    let reach = FULL.map(|r| r * grass);
+    let all = (0..TILES * TILES).map(|k| (k, away(k, eye))).filter(|(_, d)| *d <= reach[2]);
+    all.map(|(k, d)| (k, reach.iter().filter(|r| d > **r).count())).collect()
+}
 /// Un riquadro intero.
-fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
+pub fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
     let mut b = Buf::default();
     let (x0, z0) = (k % TILES * TILE, k / TILES * TILE);
     let cell = |x: usize, z: usize| {

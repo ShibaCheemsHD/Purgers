@@ -16,7 +16,7 @@ use bevy::mesh::{Indices, MeshTag, VertexAttributeValues as Values};
 use bevy::prelude::*;
 use std::collections::HashMap;
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Lato di un riquadro, in metri: due zone di terreno.
 pub const SIDE: f32 = 48.0;
@@ -119,7 +119,7 @@ impl Raw {
             n: f32,
             kinds: Vec<([u32; 3], [f32; 4], f32)>,
         }
-        let mut at: HashMap<IVec3, u32> = HashMap::new();
+        let mut at: bevy::platform::collections::HashMap<IVec3, u32> = default();
         let mut spots: Vec<Spot> = vec![];
         let to: Vec<u32> = (0..self.pos.len())
             .map(|i| {
@@ -150,7 +150,7 @@ impl Raw {
         // il materiale è un numero: fra due punti diversi la scheda video passerebbe per tutti quelli in mezzo, e la
         // faccia si riempirebbe di righe colorate. Ogni faccia ne ha uno solo, e il punto sul confine si raddoppia.
         let mut ends: Vec<(u32, [f32; 3])> = vec![];
-        let mut end: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
+        let mut end: bevy::platform::collections::HashMap<(u32, [u32; 3]), u32> = default();
         for t in self.idx.as_chunks::<3>().0 {
             let t = t.map(|i| to[i as usize]);
             let mut key = t;
@@ -444,7 +444,7 @@ fn signs(sim: &Sim) -> Sign {
 #[derive(Default)]
 pub struct Afar {
     /// Ogni stampo, ridotto.
-    casts: Arc<HashMap<usize, [Raw; 2]>>,
+    casts: Arc<HashMap<usize, Arc<[Raw; 2]>>>,
     tiles: Vec<[Option<Mesh>; 2]>,
     signs: Sign,
     /// Uno scorticato e una pulce, in una maglia sola.
@@ -463,7 +463,13 @@ impl Afar {
             }
         }
         let once: Vec<_> = once.into_iter().collect();
-        let casts = spread(&once, |(t, b)| Raw::body(b).map(|r| (*t, r))).into_iter().flatten().collect();
+        // quelle comuni a ogni zona le ha già fuse la dispensa del menu
+        let mut casts: HashMap<_, _> = {
+            let old = CASTS.lock().unwrap();
+            once.iter().filter_map(|(t, _)| Some((*t, old.as_ref()?.get(t)?.clone()))).collect()
+        };
+        let once: Vec<_> = once.into_iter().filter(|(t, _)| !casts.contains_key(t)).collect();
+        casts.extend(spread(&once, |(t, b)| Raw::body(b).map(|r| (*t, Arc::new(r)))).into_iter().flatten());
         let mut per = vec![vec![]; ROW * ROW];
         sim.props.iter().map(|p| &p.body).for_each(|b| per[tile(b.pose.translation)].push(b));
         let list: Vec<usize> = (0..ROW * ROW).collect();
@@ -474,6 +480,14 @@ impl Afar {
         }
         Afar { casts: Arc::new(casts), tiles, signs: signs(sim), herd: [beast(true, sim), beast(false, sim)] }
     }
+}
+/// Le forme lontane degli stampi che valgono in ogni zona.
+static CASTS: Mutex<Option<HashMap<usize, Arc<[Raw; 2]>>>> = Mutex::new(None);
+/// Le prepara. Gli stampi devono restare vivi per sempre: li riconosce il loro indirizzo.
+pub fn early(all: &[Body]) {
+    let big: Vec<_> = all.iter().filter(|b| radius(b) > SMALL).filter_map(|b| Some((b.grid.twin()?, b))).collect();
+    let made = spread(&big, |(t, b)| Raw::body(b).map(|r| (*t, Arc::new(r))));
+    CASTS.lock().unwrap().get_or_insert_default().extend(made.into_iter().flatten());
 }
 /// Un nemico in piedi, tutto d'un pezzo e semplice.
 fn beast(big: bool, sim: &Sim) -> Option<Mesh> {
@@ -517,7 +531,7 @@ fn spread<T: Sync, R: Send>(list: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
 }
 
 /// Un riquadro intero in una maglia sola.
-fn fuse(sim: &Sim, casts: &HashMap<usize, [Raw; 2]>, bodies: &[&Body], k: usize, form: usize) -> Option<Mesh> {
+fn fuse(sim: &Sim, casts: &HashMap<usize, Arc<[Raw; 2]>>, bodies: &[&Body], k: usize, form: usize) -> Option<Mesh> {
     let mut b = Buf::default();
     land(&mut b, sim, corner(k), FORMS[form].1);
     for body in bodies {
