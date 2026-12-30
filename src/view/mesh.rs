@@ -1462,6 +1462,11 @@ pub struct Shape {
     joined: bool,
 }
 impl Shape {
+    /// La superficie è quella di `g`, e non c'è altro lavoro in giro.
+    pub fn still(&self, g: &Grid) -> bool {
+        let same = self.grid.dims == g.dims && g.rev == self.grid.rev && g.soot == self.grid.soot;
+        same && self.busy.is_empty() && !self.wait.contains(&true)
+    }
     pub fn home(&self) -> Vec3 {
         self.grid.home
     }
@@ -1521,11 +1526,7 @@ pub fn refresh<'a>(
     let begun = std::time::Instant::now();
     for b in bodies {
         let g = &b.grid;
-        let still = |o: &Shape| {
-            let same = o.grid.dims == g.dims && g.rev == o.grid.rev && g.soot == o.grid.soot;
-            same && o.busy.is_empty() && !o.wait.contains(&true)
-        };
-        if seen.get(&b.id).is_some_and(still) {
+        if seen.get(&b.id).is_some_and(|o| o.still(g)) {
             continue;
         }
         let list = blocks(g);

@@ -10,7 +10,12 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-@if(!SEMPLICE) import bevy_pbr::render::mesh_view_bindings::lights;
+@if(!SEMPLICE) import bevy_pbr::render::{
+    mesh_view_bindings::lights,
+    mesh_view_types,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    clustered_forward,
+};
 @if(SEMPLICE) import bevy_pbr::render::{
     mesh_view_bindings::{lights, clustered_lights},
     mesh_view_types,
@@ -118,12 +123,23 @@ fn hash(p: vec2<f32>) -> f32 {
     h = h ^ (h >> 16u);
     return f32(h & 65535u) / 65535.0;
 }
+// Il resto di `hash`, coi due prodotti già fatti: nei punti vicini di una griglia basta sommare la costante, non rifarli.
+// I numeri che escono sono gli stessi di `hash`, moltiplicati per 65535.
+const PRIME_X: u32 = 374761393u;
+const PRIME_Y: u32 = 668265263u;
+fn stir(x: vec4<u32>, y: vec4<u32>) -> vec4<f32> {
+    var h = x ^ y;
+    h = (h ^ (h >> vec4<u32>(13u))) * 1274126177u;
+    h = h ^ (h >> vec4<u32>(16u));
+    return vec4<f32>(h & vec4<u32>(65535u));
+}
 fn noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - i);
-    let a = mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), f.x);
-    let b = mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), f.x);
-    return mix(a, b, f.y);
+    let q = vec2<u32>(vec2<i32>(i) + vec2<i32>(100000)) * vec2<u32>(PRIME_X, PRIME_Y);
+    let h = stir(vec4<u32>(q.x, q.x + PRIME_X, q.x, q.x + PRIME_X), vec4<u32>(q.y, q.y, q.y + PRIME_Y, q.y + PRIME_Y));
+    let r = mix(h.xy, h.zw, f.y);
+    return mix(r.x, r.y, f.x) / 65535.0;
 }
 
 // Rumore nello spazio, con la sua pendenza: x il valore, yzw da che parte cresce.
@@ -139,14 +155,14 @@ fn slope(p: vec3<f32>) -> vec4<f32> {
     let f = p - floor(p);
     let u = f * f * (3.0 - 2.0 * f);
     let d = 6.0 * f * (1.0 - f);
-    let a = hash3(i);
-    let b = hash3(i + vec3<i32>(1, 0, 0));
-    let c = hash3(i + vec3<i32>(0, 1, 0));
-    let e = hash3(i + vec3<i32>(1, 1, 0));
-    let g = hash3(i + vec3<i32>(0, 0, 1));
-    let h = hash3(i + vec3<i32>(1, 0, 1));
-    let k = hash3(i + vec3<i32>(0, 1, 1));
-    let l = hash3(i + vec3<i32>(1, 1, 1));
+    // come `hash3` negli otto angoli, coi prodotti fatti una volta sola
+    let q = vec3<u32>(i + vec3<i32>(100000)) * vec3<u32>(PRIME_X, PRIME_Y, 2246822519u);
+    let qx = vec4<u32>(q.x, q.x + PRIME_X, q.x, q.x + PRIME_X);
+    let qy = vec4<u32>(q.y, q.y, q.y + PRIME_Y, q.y + PRIME_Y);
+    let h0 = stir(qx, qy ^ vec4<u32>(q.z)) / 65535.0;
+    let h1 = stir(qx, qy ^ vec4<u32>(q.z + 2246822519u)) / 65535.0;
+    let a = h0.x; let b = h0.y; let c = h0.z; let e = h0.w;
+    let g = h1.x; let h = h1.y; let k = h1.z; let l = h1.w;
     let x = mix(mix(b - a, e - c, u.y), mix(h - g, l - k, u.y), u.z);
     let ab = mix(a, b, u.x);
     let ce = mix(c, e, u.x);
@@ -180,19 +196,24 @@ fn stroke(d: f32, w: f32, p: vec2<f32>) -> f32 {
 // Celle irregolari: distanza dal confine e numero della cella.
 fn cells(p: vec2<f32>) -> vec2<f32> {
     let i = floor(p);
-    var a = 9.0;
-    var b = 9.0;
-    var id = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let c = i + vec2<f32>(f32(x), f32(y));
-            let d = distance(p, c + vec2<f32>(hash(c), hash(c + 57.0)));
-            if (d < a) { b = a; a = d; id = hash(c + 91.0); } else if (d < b) { b = d; }
+    let f = p - i;
+    // tre righe di tre caselle: per ognuna le stesse due sorti di `hash(c)` e `hash(c + 57)`
+    let q = vec2<u32>(vec2<i32>(i) + vec2<i32>(99999)) * vec2<u32>(PRIME_X, PRIME_Y);
+    let x = vec4<u32>(q.x, q.x + PRIME_X, q.x + 2u * PRIME_X, 0u);
+    var a = 81.0;
+    var b = 81.0;
+    var at = vec2<f32>(0.0);
+    for (var k = 0u; k < 3u; k++) {
+        let y = vec4<u32>(q.y + k * PRIME_Y);
+        let u = stir(x, y) / 65535.0 + vec4<f32>(-1.0, 0.0, 1.0, 0.0) - f.x;
+        let v = stir(x + 4181530217u, y + 3731381623u) / 65535.0 + f32(k) - 1.0 - f.y;
+        let d = u * u + v * v;
+        for (var j = 0; j < 3; j++) {
+            if (d[j] < a) { b = a; a = d[j]; at = vec2<f32>(f32(j) - 1.0, f32(k) - 1.0); } else if (d[j] < b) { b = d[j]; }
         }
     }
-    return vec2<f32>(b - a, id);
+    return vec2<f32>(sqrt(b) - sqrt(a), hash(i + at + 91.0));
 }
-
 // Smussa in piani netti, come intagliato: quante facce lo dice k.
 fn facet(n: vec3<f32>, k: f32) -> vec3<f32> { return normalize(round(n * k)); }
 fn vivid(c: vec3<f32>, k: f32) -> vec3<f32> { return max(mix(vec3<f32>(lum(c)), c, k), vec3<f32>(0.0)); }
@@ -1674,6 +1695,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     @if(SPENTA) let real = vec4<f32>(0.4, 0.4, 0.4, 1.0);
     @if(SEMPLICE && !SPENTA) let real = plain_light(pbr);
+    // dove la superficie volta le spalle al sole la luce è già zero: l'ombra (nove letture) non cambierebbe nulla
+    @if(!SEMPLICE && !SPENTA) {
+        var turned = true;
+        for (var i = 0u; i < lights.n_directional_lights; i++) {
+            let light = &lights.directional_lights[i];
+            if (((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && dot(pbr.N, (*light).direction_to_light.xyz) > 0.0) { turned = false; }
+        }
+        if (turned) {
+            let at = pbr.world_position;
+            let depth = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), at);
+            let ranges = clustered_forward::unpack_clusterable_object_index_ranges(clustered_forward::view_fragment_cluster_index(pbr.frag_coord.xy, depth, pbr.is_orthographic));
+            // le lampade con l'ombra sono tutte a cono: se qui ce n'è una si lascia com'è
+            if (ranges.first_spot_light_index_offset == ranges.first_rect_light_index_offset) { pbr.flags &= ~MESH_FLAGS_SHADOW_RECEIVER_BIT; }
+        }
+    }
     @if(!SEMPLICE && !SPENTA) let real = apply_pbr_lighting(pbr);
     var c = real.rgb * select(1.0, 0.78, mood.shade.w > 2.5);
     if (look == 1 || look == 3) {

@@ -166,6 +166,8 @@ struct Shown {
     judged: (Vec3, Vec3, f32),
     /// Dove stava ferma una struttura l'ultima volta che ci si è pensato: se è ancora lì non c'è niente da rifare.
     rest: Option<Pose>,
+    /// Com'era quando la sua superficie era tutta finita.
+    calm: Option<(u32, u32)>,
     /// È una statua di sale?
     salt: bool,
     /// È una struttura, o un suo pezzo? Vedi `Grid::lair`.
@@ -362,6 +364,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
+            tier::plugin,
             nursery::plugin,
             volume::plugin,
         ))
@@ -1021,7 +1024,7 @@ fn sync(
     // entrare
     let sight_ = Sight::new(lens.0, lens.1, skies.now.cast().to);
     let every = ALL_FOES.load(std::sync::atomic::Ordering::Relaxed);
-    let mut idle: HashSet<u32> = default();
+    let mut idle = vec![false; stage.len()];
     for (n, b) in stage.iter().enumerate() {
         alive.push(b.id);
         if n < foes && !depot && view.shown.get(&b.id).is_some_and(|s| !s.parts.is_empty()) {
@@ -1032,7 +1035,7 @@ fn sync(
                 mid = mid * k + base;
             }
             if !every && !sight_.near(mid, r) {
-                idle.insert(b.id);
+                idle[n] = true;
                 if let Some(Ok((_, mut seen))) = view.shown.get(&b.id).map(|s| tr.get_mut(s.root)) {
                     seen.set_if_neq(Visibility::Hidden);
                 }
@@ -1043,10 +1046,18 @@ fn sync(
         if n >= foes
             && b.prev == b.pose
             && rising.is_empty()
-            && view.shown.get(&b.id).is_some_and(|s| {
-                s.rest == Some(b.pose) && s.salt == b.salt && s.judged.0.distance_squared(eye) < 0.25 && (s.judged.2 - zoom).abs() < 0.05
-            })
+            && let Some(s) = view.shown.get_mut(&b.id)
+            && s.rest == Some(b.pose)
+            && s.salt == b.salt
+            && s.judged.0.distance_squared(eye) < 0.25
+            && (s.judged.2 - zoom).abs() < 0.05
         {
+            // anche la superficie si guarda solo se il pezzo è cambiato da quando era finita
+            let now = (b.grid.rev, b.grid.soot);
+            if s.calm != Some(now) && view.shapes.get(&b.id).is_some_and(|o| o.still(&b.grid)) {
+                s.calm = Some(now);
+            }
+            idle[n] = s.calm == Some(now);
             continue;
         }
         // chi è fermo prende la posa com'è: anche la via di mezzo fra due uguali balla sull'ultima cifra, e a ogni
@@ -1070,6 +1081,7 @@ fn sync(
             parts: default(),
             judged: (Vec3::NAN, Vec3::NAN, 0.0),
             rest: None,
+            calm: None,
             salt: false,
             lair: b.grid.lair,
             open: false,
@@ -1114,7 +1126,7 @@ fn sync(
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     // prima ciò che è stato preparato in sottofondo
     let mut fresh = std::mem::take(&mut view.fresh);
-    fresh.extend(mesh::refresh(stage.iter().copied().filter(|b| !idle.contains(&b.id)), &mut view.shapes, &mut view.known, time, pool));
+    fresh.extend(mesh::refresh(stage.iter().zip(&idle).filter(|x| !x.1).map(|x| *x.0), &mut view.shapes, &mut view.known, time, pool));
     pace.redone += fresh.iter().filter(|f| f.mesh.is_some() || f.coat.is_some()).count() as u32;
     let by: HashMap<u32, &Body> = if fresh.is_empty() { default() } else { stage.iter().map(|b| (b.id, *b)).collect() };
     // un pezzo grosso appena staccato aspetta qualche fotogramma la sua superficie. Fino ad allora ciò che gli stava

@@ -8,10 +8,11 @@ use super::skin::{Skin, Ways};
 use super::style::{INKED, Lamp, Style};
 use super::{Cam, Look, Mats};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
-use bevy::core_pipeline::prepass::DepthPrepass;
+use bevy::core_pipeline::prepass::{DepthPrepass, ViewPrepassTextures};
 use bevy::image::ImageSampler;
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::renderer::RenderAdapterInfo;
@@ -76,6 +77,17 @@ pub fn wear(
     }
     for (e, _) in suns.iter().filter(|(_, l)| l.0 == 0) {
         cmd.entity(e).insert(cascades(&t));
+    }
+}
+
+/// Bevy copia da parte la distanza di tutto lo schermo a ogni giro, per chi la volesse leggere: qui non la legge nessuno, e a
+/// quattro campioni per punto sono più di cento megabyte a fotogramma.
+fn spare_copy(mut all: Query<&mut ViewPrepassTextures>) {
+    all.iter_mut().for_each(|mut t| t.depth = None);
+}
+pub fn plugin(app: &mut App) {
+    if let Some(app) = app.get_sub_app_mut(RenderApp) {
+        app.add_systems(Render, spare_copy.after(RenderSystems::PrepareBindGroups).before(RenderSystems::Render));
     }
 }
 

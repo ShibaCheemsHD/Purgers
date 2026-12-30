@@ -38,6 +38,20 @@ struct Finish {
 // com'erano i quadretti nel fotogramma prima: rgb colore, w gradino di chiarezza + 100, o 1 se era tratto,
 // o FINE dove l'immagine non è a quadretti
 @group(0) @binding(3) var past: texture_2d<f32>;
+// I conti che valgono per più punti si fanno prima, una volta sola, su immagini piccole (vedi `last.rs`).
+// `one` è l'unica che serve a chi le prepara: la distanza dei quadretti grandi a `small_blocks`, l'immagine a metà a `rays`
+@group(1) @binding(0) var one: texture_2d<f32>;
+// quadretti grandi e piccoli: colore e bordo; da ricordare; quanto è lontano ciò che si è preso, e la cosa più vicina
+@group(1) @binding(1) var big_color: texture_2d<f32>;
+@group(1) @binding(2) var big_keep: texture_2d<f32>;
+@group(1) @binding(3) var big_away: texture_2d<f32>;
+@group(1) @binding(4) var small_color: texture_2d<f32>;
+@group(1) @binding(5) var small_keep: texture_2d<f32>;
+@group(1) @binding(6) var small_away: texture_2d<f32>;
+// un punto ogni due per lato: l'alfa dell'immagine, e quanto cielo acceso c'è verso il sole
+@group(1) @binding(7) var half_far: texture_2d<f32>;
+@group(1) @binding(8) var half_rays: texture_2d<f32>;
+@group(1) @binding(9) var smooth_: sampler;
 
 // Distanza dalla telecamera; negativa dove non si sa (materiali senza la nostra tabella).
 fn far(uv: vec2<f32>) -> f32 {
@@ -291,6 +305,11 @@ fn still(px: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(px), 
 // Angoli e piedi delle cose: quanto il punto sta in fondo rispetto a coppie di punti opposti. 1/distanza è dritta lungo un
 // piano, quindi un muro o una strada visti di striscio non si sporcano.
 fn solid(a: f32) -> f32 { return select(deep(a), 9999.0, a < -1.0); }
+// Quando si guarda lontano dal punto basta l'immagine a metà, che costa molto meno da leggere a salti.
+fn seen_at(uv: vec2<f32>, px: f32) -> f32 {
+    if (px > 8.0) { return textureSampleLevel(half_far, smp, uv, 0.0).r; }
+    return textureSampleLevel(img, smp, uv, 0.0).a;
+}
 fn nook(uv: vec2<f32>, d: f32) -> f32 {
     let size = vec2<f32>(textureDimensions(img));
     let one = 1.0 / d;
@@ -300,8 +319,8 @@ fn nook(uv: vec2<f32>, d: f32) -> f32 {
         let px = clamp(wide / d * size.y * 0.75, 1.5, size.y * 0.09);
         let t = f32(k) * 0.5236 + 0.26;
         let o = vec2<f32>(cos(t), sin(t)) * px / size;
-        let a = solid(textureSampleLevel(img, smp, uv + o, 0.0).a);
-        let b = solid(textureSampleLevel(img, smp, uv - o, 0.0).a);
+        let a = solid(seen_at(uv + o, px));
+        let b = solid(seen_at(uv - o, px));
         // chi sta molto più avanti è un'altra cosa, e non fa ombra qui
         let ka = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(a - d));
         let kb = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(b - d));
@@ -311,7 +330,7 @@ fn nook(uv: vec2<f32>, d: f32) -> f32 {
     return clamp(sum / 6.0 * 1.7, 0.0, 1.0);
 }
 // Fasci di luce: quanto cielo acceso c'è fra qui e il sole.
-fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
+fn open_sky(uv: vec2<f32>, px: vec2<f32>) -> f32 {
     let s = fin.clip_from_world * vec4<f32>(fin.eye.xyz + fin.sun.xyz * 100.0, 1.0);
     if (s.w <= 0.0) { return 0.0; }
     let to = vec2<f32>(s.x / s.w * 0.5 + 0.5, 0.5 - s.y / s.w * 0.5);
@@ -326,18 +345,20 @@ fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
         much += w;
         if (any(q < vec2<f32>(0.0)) || any(q > vec2<f32>(1.0))) { sum += w * 0.35; continue; }
         // solo il cielo aperto fa luce: i monti la fermano come tutto il resto
-        let a = textureSampleLevel(img, smp, q, 0.0).a;
+        let a = textureSampleLevel(one, smp, q, 0.0).r;
         sum += w * step(SKY - 2.0, a) * step(a, SKY + 3.0);
     }
-    let ray = ray_of(uv);
-    let side = max(dot(ray, fin.sun.xyz), 0.0);
-    return pow(sum / much, 1.6) * (0.75 * pow(side, 5.0) + 0.45 * pow(side, 24.0));
+    return pow(sum / much, 1.6);
 }
-fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
+fn shafts(uv: vec2<f32>, ray: vec3<f32>) -> f32 {
+    let side = max(dot(ray, fin.sun.xyz), 0.0);
+    return textureSampleLevel(half_rays, smooth_, uv, 0.0).r * (0.75 * pow(side, 5.0) + 0.45 * pow(side, 24.0));
+}
+fn studio(c0: vec3<f32>, uv: vec2<f32>, a: f32, d: f32) -> vec3<f32> {
     var c = c0;
     let ray = ray_of(uv);
     let sky = d > 700.0;
-    let smoke = textureSampleLevel(img, smp, uv, 0.0).a < -1.0;
+    let smoke = a < -1.0;
     let at = fin.eye.xyz + ray * d;
     let air = 1.0 - exp(-pow(veiled(d) * 0.020, 2.0));
     if (!sky) {
@@ -408,7 +429,7 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
     }
     if (fin.art.y > 0.0) {
         // guardando in giù dall'alto non c'è polvere fra l'occhio e la terra
-        let glow = shafts(uv, px) * fin.art.y * smoothstep(-0.30, -0.04, ray.y);
+        let glow = shafts(uv, ray) * fin.art.y * smoothstep(-0.30, -0.04, ray.y);
         c += fin.gold.rgb * vec3<f32>(1.0, 0.82, 0.55) * glow * 0.55 * select(mix(0.12, 1.0, smoothstep(4.0, 60.0, d)), 0.0, sky || smoke);
     }
     return c;
@@ -417,6 +438,56 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
 struct Out {
     @location(0) color: vec4<f32>,
     @location(1) keep: vec4<f32>,
+}
+
+// Il quadretto già pronto in cui cade un punto.
+fn block(at: vec2<i32>, big: i32, side: i32) -> Chunk {
+    if (side == big) {
+        let c = textureLoad(big_color, at / big, 0);
+        return Chunk(c.rgb, textureLoad(big_away, at / big, 0).r, textureLoad(big_keep, at / big, 0), c.a);
+    }
+    let c = textureLoad(small_color, at / side, 0);
+    return Chunk(c.rgb, textureLoad(small_away, at / side, 0).r, textureLoad(small_keep, at / side, 0), c.a);
+}
+struct Block {
+    @location(0) color: vec4<f32>,
+    @location(1) keep: vec4<f32>,
+    @location(2) away: vec4<f32>,
+}
+// Un punto per ogni quadretto grande: fino a 16 metri si vedono quelli.
+@fragment
+fn big_blocks(in: FullscreenVertexOutput) -> Block {
+    let k = i32(fin.cell.x);
+    let at = floor(in.position.xy) * f32(k) + 0.5;
+    let away = nearest(at, k);
+    if (away > 16.0) { return Block(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(away, away, 0.0, 0.0)); }
+    let c = chunk(at, k);
+    return Block(vec4<f32>(c.color, c.edge), c.keep, vec4<f32>(c.away, away, 0.0, 0.0));
+}
+// E uno per ogni quadretto piccolo, solo dove servono: da 16 a 60 metri.
+@fragment
+fn small_blocks(in: FullscreenVertexOutput) -> Block {
+    let big = i32(fin.cell.x);
+    let k = max(big - 1, 1);
+    let at = vec2<i32>(in.position.xy) * k;
+    let last = vec2<i32>(textureDimensions(one)) - 1;
+    var on = false;
+    for (var j = 0; j < 4; j++) {
+        let away = textureLoad(one, min((at + vec2<i32>(j % 2, j / 2) * (k - 1)) / big, last), 0).g;
+        on = on || (away > 16.0 && away < 60.0);
+    }
+    if (!on) { return Block(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
+    let c = chunk(vec2<f32>(at) + 0.5, k);
+    return Block(vec4<f32>(c.color, c.edge), c.keep, vec4<f32>(c.away, 0.0, 0.0, 0.0));
+}
+@fragment
+fn halve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(img));
+    return vec4<f32>(textureLoad(img, min(vec2<i32>(in.position.xy) * 2, size - 1), 0).a, 0.0, 0.0, 0.0);
+}
+@fragment
+fn rays(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return vec4<f32>(open_sky(in.uv, in.position.xy), 0.0, 0.0, 0.0);
 }
 
 @fragment
@@ -429,19 +500,20 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     if (fin.cell.x > 0.5) {
         // vicino i bordi sono a quadretti grossi, poi più piccoli, poi niente: una cosa lontana è fatta di pochi quadretti e si perde
         let big = i32(fin.cell.x);
-        let away = nearest(in.position.xy, big);
+        let at = vec2<i32>(in.position.xy);
+        let away = textureLoad(big_away, at / big, 0).g;
         let side = select(big, max(big - 1, 1), away > 16.0);
         let lost = smoothstep(30.0, 60.0, away);
         var fine = min(raw.rgb, vec3<f32>(8.0));
         if (lost < 1.0) {
-            let k = chunk(in.position.xy, side);
+            let k = block(at, big, side);
             // il quadretto si vede solo dove passa un bordo: la trama delle superfici resta fine
             c = mix(fine, k.color, k.edge);
             keep = k.keep;
             // dentro una superficie si vede il punto vero, e vale la sua distanza
             dist = select(dist, k.away, k.edge > 0.5);
         } else {
-            let still = calm(in.uv, vec2<i32>(in.position.xy), raw, away);
+            let still = calm(in.uv, at, raw, away);
             fine = still.shown;
             keep = vec4<f32>(still.kept, FINE);
         }
@@ -454,7 +526,7 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
         let flat_u = floor(u) + smoothstep(0.5 - e, 0.5 + e, fract(u));
         c = mix(c, fine * exp2(flat_u / fin.cell.y) / l, lost);
     }
-    if (dot(fin.art + fin.air.xyxy, vec4<f32>(1.0)) > 0.0) { c = studio(c, in.uv, in.position.xy, dist); }
+    if (dot(fin.art + fin.air.xyxy, vec4<f32>(1.0)) > 0.0) { c = studio(c, in.uv, raw.a, dist); }
     if (fin.wet.x > 0.0 && raw.a > 2.0 && raw.a < 80.0) {
         let m = mirror(in.uv, raw.a - 2.0);
         c = mix(c, m.rgb, m.a);
