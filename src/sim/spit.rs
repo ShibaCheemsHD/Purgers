@@ -107,7 +107,9 @@ fn puddle(ammo: Ammo, size: usize, step: usize) -> Grid {
                 let edge = r * (0.84 + 0.10 * (a * 3.0 + 1.0).sin() + 0.06 * (a * 7.0).sin());
                 let far = p.with_y(0.0).length();
                 let high = 0.045 * (1.0 - (far / edge).powi(4)).max(-1.0) + 0.02 * rough(p * 6.0, 23);
-                let mut d = (p.y - high).max(-p.y - 0.10);
+                // finisce al bordo anche sotto terra: senza, restava una lastra quadrata larga quanto il foglio, sepolta di quattro
+                // dita, e veniva fuori appena la Mano scavava lì accanto
+                let mut d = (p.y - high).max(-p.y - 0.10).max((far - edge) * 0.8);
                 for k in 0..9 {
                     // bolle
                     let (b, s) = (k as f32 * 2.4, 0.045 + 0.05 * (h(k, 24) + 0.5));
@@ -325,6 +327,10 @@ impl World {
             let step = |t: f32| if t < LAST * 0.55 { 0 } else if t < LAST * 0.82 { 1 } else { 2 };
             let was = step(p.t);
             p.t += DT;
+            // la terra sotto non c'è più: la pozza se ne va con lei, non resta per aria
+            if [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().any(|o| self.soil.at(p.at + *o * WIDE[p.size] * 0.6) < p.at.y - 0.30 - WIDE[p.size] * 0.45) {
+                continue;
+            }
             p.body.prev = p.body.pose;
             if step(p.t) != was {
                 self.ids += 1;
@@ -452,6 +458,31 @@ mod tests {
     }
 
     /// Ogni organo con ogni umore: parte, arriva addosso a chi sta fermo, e chi corre di lato lo schiva quasi sempre.
+    /// Una pozza è tonda a ogni altezza: niente lastra quadrata sotto terra.
+    #[test]
+    fn la_pozza_non_e_una_lastra() {
+        for size in 0..3 {
+            for step in 0..3 {
+                let g = puddle(Ammo::Acid, size, step);
+                let r = WIDE[size] * SHRINK[step];
+                let far = g.solid().map(|i| flat(g.center(g.cell_of(i))).length()).fold(0.0, f32::max);
+                assert!(far < r * 1.08 + 0.09, "{size} {step}: arriva a {far:.2} su {r:.2}");
+            }
+        }
+    }
+    /// Scavato sotto, la pozza sparisce.
+    #[test]
+    fn la_pozza_cade_col_terreno() {
+        let mut w = World::range(crate::sim::Mode::Dummy, 1);
+        let at = w.soil.on(vec3(30.0, 0.0, 30.0));
+        let mut out = Out::default();
+        w.spill(Ammo::Acid, at, 1, &mut out);
+        w.step(&[Default::default()]);
+        assert_eq!(w.pools.len(), 1);
+        w.soil.dig(&[crate::sim::soil::Dig::Room { at: bevy::math::Vec2::new(at.x, at.z), r: 3.0, deep: 1.5 }], |_| true);
+        w.step(&[Default::default()]);
+        assert!(w.pools.is_empty(), "resta per aria");
+    }
     #[test]
     fn sputo_colpisce_chi_sta_fermo() {
         std::thread::scope(|s| {
