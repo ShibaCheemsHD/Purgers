@@ -1,7 +1,7 @@
-# Da riprendere: 120 FPS (30/12, ferma per limite di Marco)
-- Provato: tutto. Unita la 38c; a 360 righe immagine uguale alla 38c (scarto medio 0,8 su 255). Vecchia nota: fino al commit "Distanza prima del colore..." (misurato sulla RTX 4070), il commit dopo
-  ritocco finale una volta per quadretto (`last.rs`, `finish.wesl`), niente copia della distanza (`tier.rs::spare_copy`),
-  fermi non ricontrollati (`mod.rs::sync`), rumori con metà conti e stessi numeri, ombra saltata sulle facce voltate (`skin.wesl`).
-- Prossimi passi: 1) fatto; 2) a 1080 righe (a 360 i quadretti sono da un punto): `--prova pesi --bioma campagna --righe 360 --nemici 40
-  --avvio 14 --campioni 1 --voci 24,26 --immagini cartella`, confronto con prima, nessun ERROR nel log; 3) tavolo della guerra
-  alleggerito da guardare in immagine (la prova `tavolo` lo apre tardi); 4) suite intera; 5) seconda misura sul PC di Marco, solo col suo via.
+# 120 FPS: a che punto è (30/12, 18:45 Roma)
+- Fatto e provato, sulla base della prova 39: ritocco finale per quadretto (`last.rs`, `finish.wesl`), copia della distanza tolta
+  (`tier.rs::spare_copy`), fermi non ricontrollati (`mod.rs::sync`), rumori con metà conti (`skin.wesl`). Immagine uguale alla 38c
+  a 360 e 1080 righe in campagna (scarto medio 0,8 su 255). Suite 290 su 291 prima dell'unione con la 39, l'altra corretta da f47b278.
+- Tavolo leggero (`board.rs`, `realm.rs`, commit 54e049d): 33 -> 10 M triangoli. Aspetta il sì di Marco; se dice no, togliere quei due file.
+- Seconda misura sul PC di Marco: pronta in `/mnt/project-files/misura-120b/` (`misura.cmd`, circa 6 minuti). Solo col suo via.
+- Poi, secondo i numeri: `long_shade` in `skin.wesl` (14 passi per 5 letture oltre i 62 m), processore in combattimento, bordi morbidi solo come scelta di Marco.
