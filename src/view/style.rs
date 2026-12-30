@@ -75,8 +75,9 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 /// Quanto si vedono i quadretti: a ogni cambio di colore, solo sulle sagome, mai.
 #[derive(Resource, Clone, Copy, PartialEq, Default)]
 pub enum Pixels {
-    #[default]
     Full,
+    /// Scelto da Marco il 30/12.
+    #[default]
     Edges,
     Off,
 }

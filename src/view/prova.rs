@@ -38,14 +38,14 @@ impl Script {
 const CROWD: u32 = HUSH + TURN * 3;
 const HUSH: u32 = 28;
 const TURN: u32 = 55;
-/// `--pixel 0|1|2`: pieni, solo sagome, spenti.
+/// `--pixel 0|1|2`: pieni, solo sagome (di serie), spenti.
 pub fn pixels() -> super::style::Pixels {
     use super::style::Pixels::*;
     let a: Vec<String> = std::env::args().collect();
     match a.iter().position(|x| x == "--pixel").and_then(|i| a.get(i + 1)).map(String::as_str) {
-        Some("1") => Edges,
+        Some("0") => Full,
         Some("2") => Off,
-        _ => Full,
+        _ => Edges,
     }
 }
 fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<super::style::Pixels>) {
@@ -56,7 +56,7 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
     let t = (s.frame - 300) % CROWD;
     if t < HUSH {
         time.unpause();
-        *pixels = Full;
+        *pixels = Edges;
     } else {
         time.pause();
         *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
