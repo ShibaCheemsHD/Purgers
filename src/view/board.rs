@@ -1169,7 +1169,8 @@ pub fn run(
         let s = &mut m.extension.tides;
         for (k, i) in board.tiles.iter().enumerate().take(ZONES) {
             s.tide[k] = vec4(i.tide.from.x, i.tide.from.y, i.tide.far.now(t), 0.0);
-            let flash = i.rim.1.now(t);
+            // prima della sua ora il lampo non c'è: se no copre ciò che succede sotto
+            let flash = if t < i.rim.1.from { 0.0 } else { i.rim.1.now(t) };
             let (hue, power) = if flash > 0.01 { (i.rim.0, flash * 1.6) } else { (i.glow.0, i.glow.1) };
             s.tone[k] = vec4(i.tide.was, i.tide.to, i.glow.2.max(flash * 0.8), i.glow.3);
             s.glow[k] = hue.extend(power);

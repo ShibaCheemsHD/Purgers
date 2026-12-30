@@ -1851,6 +1851,12 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             for k in 0..if part == 2 { 6 } else { 0 } {
                 w.play(k % 3, k % 2 == 0, 0);
             }
+            // la terza parte comincia alla battaglia finale: vinta quella si vede come si chiude
+            for _ in 0..if part == 3 { 12 } else { 0 } {
+                if !matches!(w.now, crate::sim::war::Now::Finale(_) | crate::sim::war::Now::Over(_)) {
+                    w.play(0, true, 0);
+                }
+            }
             flow.ledger.war = Some(w);
             flow.ledger.medals = 3;
             flow.front = super::front::Front::new(seed);

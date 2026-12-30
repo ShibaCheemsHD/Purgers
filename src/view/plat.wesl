@@ -209,6 +209,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let veil = tone.z * mix(0.55, 1.0, hatch);
         // il rosso di chi attacca deve restare rosso anche sopra i campi verdi
         let foe = step(lit.g, 0.2);
+        c = mix(c, c * vec3<f32>(0.80, 0.13, 0.10), foe * clamp(veil * 2.2, 0.0, 1.0) * min(lit.w, 1.0));
         c = mix(c, lit.rgb * mix(0.8, 0.35, foe), clamp(rim + veil * mix(0.45, 0.95, foe), 0.0, 1.0) * min(lit.w, 1.0));
         glow += lit.rgb * lit.w * (rim * 1.5 + halo * 0.45 + veil * 0.12);
     }
