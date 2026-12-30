@@ -935,10 +935,16 @@ impl World {
             _ => false,
         };
         // difese e movimenti partono anche guardando il cielo
-        sight.or_else(|| {
-            let me = self.players[i].pos;
-            blind.then(|| (self.soil.on(me + flat(ray_d).normalize_or(Vec3::NEG_Z) * 12.0), None))
-        })
+        let me = self.players[i].pos;
+        let sight = sight.or_else(|| blind.then(|| (self.soil.on(me + flat(ray_d).normalize_or(Vec3::NEG_Z) * 12.0), None)));
+        // la Mano non cade mai addosso a chi la chiama: mirando ai propri piedi finisce più avanti, e l'avviso lo mostra
+        match (w.card().make, sight) {
+            (Make::Hand, Some((at, who))) if flat(at - me).length() < super::hand::CLEAR => {
+                let far = me + flat(ray_d).normalize_or(Vec3::NEG_Z) * super::hand::CLEAR;
+                Some((if self.soil.roofed(at) { at.with_x(far.x).with_z(far.z) } else { self.soil.on(far) }, who))
+            }
+            _ => sight,
+        }
     }
     /// Lancia il miracolo del posto `k`.
     fn launch(&mut self, i: usize, k: usize, inp: &Input, out: &mut Out) {

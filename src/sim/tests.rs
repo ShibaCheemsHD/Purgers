@@ -4025,11 +4025,25 @@ fn mano_schiaccia_solo_sotto_il_palmo() {
     assert!(w.otri.is_empty(), "l'otre sotto il palmo scoppia");
     assert_eq!(w.pack.iter().filter(|f| f.pool > 0.0).count(), 3, "chi sta fuori viene solo sbalzato");
     assert_eq!(w.players[0].hp, hp, "a 18 metri chi la chiama non si fa niente");
-    // chi ci resta sotto invece sì
+    // chi ci corre sotto vola via ammaccato, ma non muore
     let at = w.players[0].pos;
     assert!(w.call_hand(0, at));
     steps(&mut w, idle(), 200);
-    assert!(w.players[0].hp < 30.0);
+    assert!(w.players[0].hp < hp && w.players[0].hp > 50.0, "{}", w.players[0].hp);
+}
+
+#[test]
+fn mano_non_cade_addosso_a_chi_la_chiama() {
+    let mut w = world();
+    w.clear();
+    w.players[0].halo.deck.put(2, Wonder::Hand);
+    let me = w.players[0].pos;
+    let hp = w.players[0].hp;
+    beat(&mut w, 3, me + vec3(0.0, 0.0, -4.0));
+    let far = (w.hands[0].at - me).with_y(0.0).length();
+    assert!((14.0..16.5).contains(&far), "cade a {far} m");
+    steps(&mut w, idle(), 260);
+    assert_eq!(w.players[0].hp, hp);
 }
 
 /// La Mano parte dal lancio come gli altri: paga Grazia e ricarica, e finché ricarica non riparte.
