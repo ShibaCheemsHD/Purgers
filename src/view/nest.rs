@@ -124,6 +124,9 @@ pub struct Laid {
     far: Vec<Option<Handle<Mesh>>>,
     fine: Vec<bool>,
     read: usize,
+    /// Fin dove il colore degli scavi è già a terra, e da quanti fotogrammi aspetta.
+    dug: usize,
+    wait: u32,
     stale: Vec<usize>,
     /// Zone piene già fatte dal caricamento, per quando ci si avvicina.
     ready: std::collections::HashMap<usize, Option<Handle<Mesh>>>,
@@ -175,7 +178,7 @@ pub fn floor(
         ]
     };
     if laid.world != now {
-        *laid = Laid { world: now, new: true, sick, read: view.sim.soil.cuts.len(), ..default() };
+        *laid = Laid { world: now, new: true, sick, read: view.sim.soil.cuts.len(), dug: view.sim.soil.cuts.len(), ..default() };
         old.iter().for_each(|e| cmd.entity(e).despawn());
         // di che cosa è fatta la superficie, un punto ogni mezzo metro: lo legge `skin.wesl`
         let paint = &view.sim.soil.paint;
@@ -240,7 +243,6 @@ pub fn floor(
             }
         }
     }
-    land.dig(&view.sim.soil, laid.read);
     laid.read = cuts.len();
     // attorno a chi guarda il terreno è pieno, il resto è la versione leggera
     if laid.zones.len() > 1 {
@@ -280,6 +282,13 @@ pub fn floor(
             Some(e) => e.iter().for_each(|e| _ = cmd.entity(*e).insert(Mesh3d(m.clone()))),
             None => *e = Some(put(&mut cmd, m)),
         }
+    }
+    // il colore dello scavo arriva insieme alla forma, o per un attimo si vede terra smossa su un prato piatto
+    if laid.stale.is_empty() || laid.wait > 12 {
+        land.dig(&view.sim.soil, laid.dug);
+        (laid.dug, laid.wait) = (laid.read, 0);
+    } else if laid.dug < laid.read {
+        laid.wait += 1;
     }
 }
 

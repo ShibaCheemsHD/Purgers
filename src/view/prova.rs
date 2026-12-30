@@ -466,6 +466,8 @@ pub fn size() -> WindowResolution {
     let n: u32 = a.iter().position(|x| x == "--righe").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(900);
     WindowResolution::new(n * 16 / 9, n)
 }
+/// Metri dal confine a cui si ferma la scena "confine"; all'ultimo ci si corre dentro.
+const FROM: [f32; 6] = [140.0, 90.0, 55.0, 28.0, 10.0, 1.0];
 
 pub fn film() -> Option<u32> {
     let a: Vec<String> = std::env::args().collect();
@@ -478,6 +480,14 @@ fn nest_or(k: usize) -> usize {
 /// Si gira senza HUD: nei filmati, a meno di chiederlo con `--scritte`, o in ogni scena con `--nudo`.
 pub fn bare() -> bool {
     std::env::args().any(|a| a == "--nudo") || film().is_some() && !std::env::args().any(|a| a == "--scritte")
+}
+/// `--pigro ms`: ogni superficie fatta in sottofondo ci mette almeno tanto.
+pub fn lazy() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter().position(|x| x == "--pigro").and_then(|i| a.get(i + 1)?.parse().ok()).unwrap_or(0)
+    })
 }
 /// `--da n`: il primo fotogramma da filmare.
 fn from() -> u32 {
@@ -548,6 +558,8 @@ pub fn from_args() -> Option<Script> {
         "pustole" if a_occhio().is_some() => vec![70],
         "pustole" => vec![6, 9, 12],
         "rotture" => vec![50, 100, 108, 114, 150],
+        // il teschio gigante di un nido, colpito mentre cade: con `--pigro ms` le superfici tardano come su un computer vero
+        "cranio" => (24..96).step_by(2).collect(),
         "crolli" => vec![60, 130, 220, 226],
         "sabbia" => vec![60, 100],
         "scorticato" => vec![48, 54, 60, 66, 72],
@@ -695,7 +707,7 @@ pub fn from_args() -> Option<Script> {
             if film().is_some() { (at + 9..at + TURN).collect::<Vec<_>>() } else { vec![at + 9] }
         })).filter(|f| film().is_none_or(|n| *f <= n)).collect(),
         // si corre oltre il bordo della zona: il buio, le braccia, la morte, il ricambio
-        "confine" => (314..=914).step_by(50).collect(),
+        "confine" => (0..FROM.len() as u32).map(|k| 324 + 26 * k).collect(),
         // il volo: si parte da fermi e si attraversa la zona cercando qualcosa da sfondare
         "ali" => (304..=700).step_by(12).collect(),
         // l'albero tagliato: in piedi, mentre cade, a terra
@@ -766,6 +778,7 @@ pub fn plugin(app: &mut App) {
                     | "spari"
                     | "mischia"
                     | "rotture"
+                    | "cranio"
                     | "crolli"
                     | "sabbia"
                     | "raccolta"
@@ -1263,6 +1276,7 @@ pub fn plugin(app: &mut App) {
                                 | "ferri"
                                 | "moto"
                                 | "rotture"
+                                | "cranio"
                                 | "crolli"
                                 | "sabbia"
                                 | "scorticato"
@@ -2115,6 +2129,18 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
                 println!("PIEDI {k}: {eye} verso {to}");
             }
+            // `--passo`: con `--nido 2` ci si allontana dal muretto a passi, col cannocchiale: le pietre devono restare le stesse
+            if std::env::args().any(|x| x == "--passo") {
+                static FROM: std::sync::OnceLock<(Vec3, Vec3, u32)> = std::sync::OnceLock::new();
+                let (eye, to, zero) = *FROM.get_or_init(|| {
+                    let (a, b) = footing(&v.sim, k);
+                    (a, b, f)
+                });
+                let away = 12.0 + 1.5 * (f - zero).saturating_sub(12) as f32;
+                let at = to + (eye - to).with_y(0.0).normalize_or(Vec3::Z) * away + Vec3::Y * (1.0 + away * 0.18);
+                l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), 2.0 * (2.2 / away).atan()));
+                println!("PASSO {f}: {away} m");
+            }
         }
         "paesaggio" => {
             let day = super::day::Day::over(&zone);
@@ -2250,18 +2276,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if v.sim.players[0].drop && f < 300 {
                 return;
             }
-            if f == 300 {
+            // senza film: ferme a distanze diverse dal confine, da dove si atterra fin sulla linea
+            let stop = f.saturating_sub(300) / 26;
+            if f == 300 || film().is_none() && f > 300 && (f - 300) % 26 == 0 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
                 let plan = zone.plan();
                 let ends = plan.roads.iter().flat_map(|r| [r.line[0], *r.line.last().unwrap()]);
                 let gate = ends.max_by(|a, b| gloom::depth(*a).total_cmp(&gloom::depth(*b))).unwrap();
-                let from = if film().is_some() { 26.0 } else { 10.0 };
+                let from = if film().is_some() { 26.0 } else { FROM[(stop as usize).min(FROM.len() - 1)] };
                 let q = v.sim.soil.on(gloom::hold(vec3(gate.x, 0.0, gate.y), from));
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
                 (l.yaw, l.pitch) = ((-gate.x).atan2(-gate.y), -0.05);
             }
-            l.cmd = Input { mv: vec2(0.0, if f > 300 { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
+            l.cmd = Input { mv: vec2(0.0, if f > 300 && (film().is_some() || stop as usize + 1 == FROM.len()) { 1.0 } else { 0.0 }), sprint: true, yaw: l.yaw, pitch: l.pitch, ..default() };
         }
         "creatura" => {
             v.sim.players[0].hp = 100.0;
@@ -3752,6 +3780,30 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             } else {
                 (Transform::from_xyz(0.5, 4.2, 1.5).looking_at(vec3(1.2, 1.0, -10.5), Vec3::Y), 1.05)
             });
+        }
+        "cranio" => {
+            // già staccato, ben lontano dal banco: cade girando, e lo si colpisce mentre cade
+            let from = vec3(40.0, 15.0, 40.0);
+            if f == 2 {
+                let (g, _) = crate::sim::lair::great_skull();
+                v.sim.spawn_chunk(g, rapier3d::prelude::Pose::from_translation(from), Vec3::ZERO, vec3(0.5, 0.2, 0.7), 0);
+            }
+            let near = |b: &&crate::sim::Body| b.pose.translation.xz().distance(from.xz()) < 25.0;
+            let hit = v.sim.chunks.iter().map(|c| &c.body).chain(v.sim.props.iter().map(|p| &p.body)).filter(near).max_by_key(|b| b.grid.count);
+            let Some(b) = hit else { return };
+            let (size, mid) = (b.grid.dims.as_vec3() * b.grid.size, b.pose.transform_point(b.grid.centroid()));
+            if f == 3 {
+                let long = size.max_element();
+                l.fixed = Some((Transform::from_translation(mid + vec3(long * 0.4, 1.0, long * 1.7)).looking_at(mid - Vec3::Y * 6.0, Vec3::Y), 1.1));
+            }
+            if f >= 20 && f % 12 == 8 {
+                let mut out = Out::default();
+                for k in 0..1 {
+                    let j = |s| hash3(IVec3::new(f as i32, k, 5), s) - 0.5;
+                    v.sim.blast(mid + vec3(j(1), j(2), 0.7) * size * 0.55, &mut out);
+                }
+                v.sim.ev.append(&mut out.ev);
+            }
         }
         "rotture" => {
             // stesso trattamento per tutti: raffica in basso a sinistra, colpo pieno in alto a destra, poi esplosivo

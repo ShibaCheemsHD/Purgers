@@ -1458,6 +1458,8 @@ pub struct Shape {
     busy: Vec<(usize, u32, Task<Vec<Fresh>>)>,
     /// Quando.
     time: f32,
+    /// Quando l'ho visto la prima volta.
+    born: f32,
     /// Disegnato in un pezzo solo, con la sua veste (`dress.rs`): alla prima rottura si divide in blocchi.
     joined: bool,
 }
@@ -1476,7 +1478,7 @@ impl Shape {
     /// Appena staccato, e ancora senza superficie. Dopo un poco non conta più: nessuno deve aspettarlo per sempre.
     pub fn unborn(&self, time: f32) -> bool {
         // le schegge no: se mancano un istante non se ne accorge nessuno
-        self.grid.count > 200 && !self.busy.is_empty() && (time - self.time).abs() < 0.6
+        self.grid.count > 200 && !self.busy.is_empty() && (time - self.born).abs() < LABOR
     }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {
@@ -1509,6 +1511,8 @@ impl Fresh {
 const PACE: usize = 3;
 /// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
 const BULKY: usize = 1500;
+/// Quanto si aspetta la superficie intera di un pezzo appena staccato: un teschio gigante sono decine di blocchi.
+const LABOR: f32 = 2.0;
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
 /// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
@@ -1537,6 +1541,7 @@ pub fn refresh<'a>(
             turn: vec![],
             busy: vec![],
             time,
+            born: time,
             joined: false,
         });
         if fresh {
@@ -1639,7 +1644,13 @@ pub fn refresh<'a>(
                     continue;
                 }
                 let g = o.grid.clone();
-                let task = async move { (0..kinds).map(|n| make(&g, n == 1)).collect() };
+                let task = async move {
+                    let late = super::prova::lazy();
+                    if late > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(late));
+                    }
+                    (0..kinds).map(|n| make(&g, n == 1)).collect()
+                };
                 let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task);
                 o.busy.push((k, o.turn[k] + 1, task));
             } else {

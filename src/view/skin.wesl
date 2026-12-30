@@ -1982,16 +1982,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(c, 1.0));
     // il buio al bordo: annerisce ciò che ci sta dentro, e stringe attorno a chi ci entra
     let me = gloom(view.world_position.xz);
-    if (me > -170.0) {
+    if (me > -480.0) {
         let far = distance(in.world_position.xyz, view.world_position);
         let there = gloom(in.world_position.xz) + (noise(in.world_position.xz * 0.35) - 0.5) * 6.0 - max(in.world_position.y - 2.0, 0.0) * 0.5;
-        let shut = smoothstep(0.0, 24.0, there) * exp(-pow(far / 105.0, 2.0));
+        let shut = smoothstep(0.0, 24.0, there) * exp(-pow(far / 260.0, 2.0));
         let round = smoothstep(2.0, 24.0, me) * smoothstep(2.5, 13.0, far);
         // a gradini, come il resto della resa
         let k = floor((1.0 - (1.0 - shut) * (1.0 - round)) * 6.0 + noise(in.world_position.xz * 1.9) * 0.7) / 6.0;
         out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(0.007, 0.003, 0.008), clamp(k, 0.0, 1.0)), 1.0);
     }
     // la distanza viaggia nell'alfa: la passata finale ci disegna i contorni
-    out.color.a = 2.0 + distance(in.world_position.xyz, view.world_position);
+    // un lume appoggiato al metallo darebbe un numero infinito, e il bagliore ne farebbe un quadrato
+    out.color = vec4<f32>(min(max(out.color.rgb, vec3<f32>(0.0)), vec3<f32>(600.0)), 2.0 + distance(in.world_position.xyz, view.world_position));
     return out;
 }

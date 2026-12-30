@@ -34,8 +34,8 @@ fn eyes(q: vec2<f32>) -> f32 {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let world = in.world_position.xyz;
     let away = distance(world, view.world_position);
-    // nella foschia il buio si perde come tutto il resto
-    let seen = exp(-pow(away / 80.0, 2.0));
+    // si vede da lontano: è un banco scuro fra la zona e i monti, e avvisa prima di arrivarci
+    let seen = exp(-pow(away / 230.0, 2.0));
     if (in.uv.y < -90.0) {
         // un braccio: nero, col filo di luce livida di taglio
         let v = normalize(view.world_position - world);

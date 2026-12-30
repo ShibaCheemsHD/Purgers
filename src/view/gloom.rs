@@ -93,7 +93,7 @@ fn veil(view: &View, off: f32, high: f32) -> Mesh {
     let (mut run, mut was) = (0.0, None);
     for k in 0..=N {
         let d = Vec2::from_angle(k as f32 / N as f32 * TAU);
-        let (mut lo, mut hi) = (300.0, 900.0);
+        let (mut lo, mut hi) = (300.0, 1300.0);
         for _ in 0..18 {
             let r = (lo + hi) * 0.5;
             if depth(d * r) < off { lo = r } else { hi = r }

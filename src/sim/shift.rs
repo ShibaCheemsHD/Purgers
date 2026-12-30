@@ -52,9 +52,13 @@ const MARCH: f32 = 1.5;
 /// Fin dove uno sparo dà corpo a una pattuglia o alle guardie di un posto.
 const RANGE: f32 = 170.0;
 const MEET: f32 = 85.0;
+/// Si scende e si riparte almeno così dentro la linea del buio.
+const SHORE: f32 = -120.0;
 /// Chi sente sparare arriva: da quanto lontano, a che passo, ogni quanti secondi una pattuglia, e svegli oltre i quali basta così.
 const EARSHOT: f32 = 230.0;
 const RUSH: f32 = 7.0;
+/// Più vicina di così una pattuglia senza corpo non viene: da qui in poi si vedrebbe che è una sagoma.
+const BAY: f32 = 48.0;
 const RALLY: (f32, usize) = (9.0, 75);
 /// Ogni quanti secondi un nido ancora vivo manda fuori una pattuglia al posto di quelle cadute.
 const BROOD: f32 = 16.0;
@@ -190,7 +194,8 @@ impl Zone {
         let mut ends: Option<(f32, Vec2, Vec2)> = None;
         for _ in 0..600 {
             let (a, b) = (spot(&mut r), spot(&mut r));
-            let ok = aside(a, 12.0) && aside(b, 12.0) && away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 620.0;
+            // lontano dal buio: appena arrivati si guarda la zona, non il suo confine
+            let ok = depth(a) < SHORE && depth(b) < SHORE && aside(a, 12.0) && aside(b, 12.0) && away(a, 24.0, &full) && away(b, 18.0, &full) && a.distance(b) > 620.0;
             let far = a.distance(b) + 40.0 * r.f();
             if ok && ends.as_ref().is_none_or(|(d, ..)| far > *d) {
                 ends = Some((far, a, b));
@@ -755,6 +760,11 @@ impl World {
         self.props.probe(p, 0.8, 0.1, 1.2)
     }
 
+    /// Dentro un nido ancora vivo, o sulla sua porta.
+    pub(super) fn in_nest(&self, p: Vec3) -> bool {
+        self.nests.iter().any(|n| n.pure.is_none() && n.inside(p) >= -5.0)
+    }
+
     pub(super) fn run_shift(&mut self, inputs: &[Input], out: &mut Out) {
         let Some(mut s) = self.shift.take() else { return };
         self.manage(&mut s, inputs, out);
@@ -936,38 +946,46 @@ impl World {
         }
         // le pattuglie girano per la mappa fin dall'inizio: qui prendono corpo quando si incontrano
         self.rally(s, inputs, here, out);
+        let me = vec2(here.x, here.z);
         for b in &mut s.bands {
-            if b.called {
-                b.at += (vec2(here.x, here.z) - b.at).normalize_or_zero() * RUSH * DT;
+            let to = if b.called { me } else { b.to };
+            let next = b.at + (to - b.at).normalize_or_zero() * if b.called { RUSH } else { MARCH } * DT;
+            // finché non può prendere corpo aspetta: una sagoma non arriva addosso a chi gioca, e chi accorre non entra nei nidi
+            let close = next.distance(me) < BAY && next.distance(me) < b.at.distance(me);
+            if close || b.called && self.in_nest(vec3(next.x, here.y, next.y)) && !self.in_nest(vec3(b.at.x, here.y, b.at.y)) {
                 continue;
             }
-            let d = b.to - b.at;
-            if d.length() < 2.0 {
+            b.at = next;
+            if !b.called && b.to.distance(b.at) < 2.0 {
                 std::mem::swap(&mut b.to, &mut b.from);
             }
-            b.at += d.normalize_or_zero() * MARCH * DT;
         }
-        let me = vec2(here.x, here.z);
         // chi è dentro la creatura non le incontra: passano di sotto, e la strada fin lì non c'è
         let inside = self.soil.aboard(here) && self.soil.roofed(here);
-        if let Some(k) = s.bands.iter().position(|b| b.at.distance(me) < MEET || shot(vec3(b.at.x, here.y, b.at.y)))
+        // una che non può comparire non deve fermare le altre
+        let met = s.bands.iter().position(|b| {
+            let at = self.soil.on(vec3(b.at.x, 0.0, b.at.y));
+            let many = s.swell(b.many);
+            (b.at.distance(me) < MEET || shot(at.with_y(here.y)))
+                && !self.in_nest(at)
+                && (self.soil.slope(at).length() < 0.6 || b.at.distance(me) < BAY + 5.0)
+                && self.alive() + many.0 + many.1 <= otre::FULL
+        });
+        if let Some(k) = met
             && !inside
             && self.due.is_empty()
         {
             let b = &s.bands[k];
             let [at, from, to] = [b.at, b.from, b.to].map(|p| self.soil.on(vec3(p.x, 0.0, p.y)));
-            let ok = self.nests.iter().all(|n| n.pure.is_some() || n.inside(at) < -5.0) && self.soil.slope(at).length() < 0.6;
             let many = s.swell(b.many);
-            if ok && self.alive() + many.0 + many.1 <= otre::FULL {
-                let b = s.bands.swap_remove(k);
-                self.gather_at(at, many.0, many.1, if b.called { Mind::sent() } else { Mind::patrol(from, to) });
-                if b.otre {
-                    self.spawn_otre(at, Mode::Fight);
-                }
-                // uno alla volta: due che tirano da parti opposte non si potrebbero schivare
-                if KITES && b.kite && self.kites.is_empty() {
-                    self.spawn_kite(at, Mode::Fight);
-                }
+            let b = s.bands.swap_remove(k);
+            self.gather_at(at, many.0, many.1, if b.called { Mind::sent() } else { Mind::patrol(from, to) });
+            if b.otre {
+                self.spawn_otre(at, Mode::Fight);
+            }
+            // uno alla volta: due che tirano da parti opposte non si potrebbero schivare
+            if KITES && b.kite && self.kites.is_empty() {
+                self.spawn_kite(at, Mode::Fight);
             }
         }
         // da fuori arriva solo chi viene chiamato: da un otre che avvisa un nido, o da chi gioca col montacarichi
