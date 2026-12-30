@@ -11,7 +11,7 @@ use super::{DT, World};
 
 /// Secondi fra l'inizio di un attacco e il prossimo; con l'orda che si chiude sono meno.
 const GAP: f32 = 0.50;
-const RAGE: f32 = 0.6;
+const RAGE: f32 = 0.45;
 /// Secondi senza nuovi attacchi dopo un colpo a segno.
 const SPARE: f32 = 0.95;
 /// Quanta tensione portano un punto di vita perso, un nemico ucciso da vicino e un secondo con qualcuno addosso.

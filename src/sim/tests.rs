@@ -3188,8 +3188,10 @@ mod testa {
         run(&mut w, 0.1);
         for f in &w.pack {
             assert_eq!(f.mad(), mind::temper(f.id) > 0.45);
-            assert!(!f.mad() || f.mind.mood == Mood::Hunt, "{:?}", f.mind.mood);
         }
+        // chi è fuori di sé si butta per primo, ma non oltre i posti che ci sono
+        let hot: Vec<bool> = w.pack.iter().filter(|f| f.mind.mood == Mood::Hunt).map(|f| f.mad()).collect();
+        assert!(!hot.is_empty() && hot.iter().all(|m| *m) && hot.len() <= mind::budget(6), "{hot:?}");
     }
 
     #[test]
