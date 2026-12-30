@@ -256,11 +256,8 @@ struct Laid {
 }
 #[derive(Resource, Default)]
 pub struct Board {
-    /// Sul tavolo grande, e sul modellino.
-    meshes: HashMap<Piece, [Handle<Mesh>; 2]>,
-    /// Le miniature sono quelle del tavolo grande.
-    fine: bool,
-    job: Option<Mutex<Receiver<(HashMap<Piece, realm::Pair>, Ground, u32)>>>,
+    meshes: HashMap<Piece, Handle<Mesh>>,
+    job: Option<Mutex<Receiver<(HashMap<Piece, Mesh>, Ground, u32)>>>,
     land: Option<Laid>,
     /// La nebbia si aprirà quando la terra nuova è pronta.
     wait: bool,
@@ -937,7 +934,7 @@ pub fn build(
         let Some((made, mut land, seed)) = got else { return };
         board.job = None;
         for (p, m) in made {
-            board.meshes.insert(p, m.map(|m| meshes.add(m)));
+            board.meshes.insert(p, meshes.add(m));
         }
         // intanto può essere cambiata l'operazione
         if seed != board.seed {
@@ -956,12 +953,11 @@ pub fn build(
     let spawn = |cmd: &mut Commands, up: Entity, part: Part, piece: Piece| {
         let Some(m) = board.meshes.get(&piece) else { return };
         let foe = matches!(piece, Piece::Demon(_)) as u32;
-        cmd.spawn((Only, part, Mesh3d(m[1].clone()), Sizes(m.clone()), skin.clone(), MeshTag::new(foe), Transform::default(), Visibility::Inherited, ChildOf(up)));
+        cmd.spawn((Only, part, Mesh3d(m.clone()), skin.clone(), MeshTag::new(foe), Transform::default(), Visibility::Inherited, ChildOf(up)));
     };
     if let Some(m) = board.meshes.get(&Piece::Desk) {
-        cmd.spawn((Only, style::Bare, Mesh3d(m[0].clone()), skin.clone(), Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
+        cmd.spawn((Only, style::Bare, Mesh3d(m.clone()), skin.clone(), Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
     }
-    board.fine = false;
     let Some(land) = &board.land else { return };
     cmd.spawn((Only, style::Bare, Mesh3d(land.mesh.clone()), MeshMaterial3d(land.turf.clone()), NotShadowCaster, NoFrustumCulling, Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
     let plat = board.plat.as_ref().unwrap();
@@ -974,7 +970,7 @@ pub fn build(
     spawn(&mut cmd, root, Part::Angel, Piece::Angel);
     spawn(&mut cmd, root, Part::Shade, Piece::Demon(5));
     if let Some(m) = board.meshes.get(&Piece::Eye) {
-        let bird = cmd.spawn((Only, Part::Bird, Mesh3d(m[0].clone()), skin.clone(), Transform::default(), Visibility::Hidden, ChildOf(root))).id();
+        let bird = cmd.spawn((Only, Part::Bird, Mesh3d(m.clone()), skin.clone(), Transform::default(), Visibility::Hidden, ChildOf(root))).id();
         [-1.0, 1.0].into_iter().for_each(|x| spawn(&mut cmd, bird, Part::Wing(x), Piece::Wing));
     }
     for (k, c) in board.cells.iter().enumerate().filter(|c| !c.1.heart()) {
@@ -1014,9 +1010,6 @@ pub fn build(
         board.deal();
     }
 }
-/// Le due misure di una miniatura: per il tavolo grande e per il modellino.
-#[derive(Component)]
-pub struct Sizes([Handle<Mesh>; 2]);
 /// Una luce del tavolo grande.
 #[derive(Component)]
 pub struct Lume {
@@ -1042,7 +1035,6 @@ pub fn run(
     mut turfs: ResMut<Assets<Turf>>,
     mut fog: Single<&mut DistanceFog, With<Cam>>,
     mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Lume>>,
-    mut worn: Query<(&Sizes, &mut Mesh3d)>,
     mut lumes: Query<(&Lume, &mut Transform, &mut Visibility, Option<&mut SpotLight>, Option<&mut PointLight>)>,
 ) {
     let board = &mut *board;
@@ -1103,12 +1095,6 @@ pub fn run(
         look.fixed = Some((Transform::from_translation(c.translation.lerp(there.translation, u)).with_rotation(c.rotation.slerp(there.rotation, u)), 1.25 + (FOV - 1.25) * u));
     } else if was > 0.0 {
         look.fixed = None;
-    }
-    // già dal tuffo: all'arrivo il modellino riempie lo schermo come il tavolo grande
-    let fine = board.dive > 0.0;
-    if fine != board.fine {
-        board.fine = fine;
-        worn.iter_mut().for_each(|(s, mut m)| m.0 = s.0[!fine as usize].clone());
     }
     if big != board.lit {
         board.lit = big;

@@ -325,9 +325,9 @@ fn angel() -> Option<Mesh> {
 
 // ------------------------------------------------------------------------------ carne
 
-fn ribs(s: u32, fat: f32) -> Option<Mesh> {
+fn ribs(s: u32) -> Option<Mesh> {
     use mat::*;
-    bake(1.0, (vec3(-3.6, -0.8, -3.0), vec3(3.6, 6.4, 3.0), 0.14 * fat), 0.03, &|p| {
+    bake(1.0, (vec3(-3.6, -0.8, -3.0), vec3(3.6, 6.4, 3.0), 0.14), 0.03, &|p| {
         let mut o = add(NONE, MUSCLE, ell(p, vec3(0.0, -0.5, 0.0), vec3(3.2, 1.1, 1.7)));
         for k in 0..4 {
             let z = (k as f32 - 1.5) * 1.05;
@@ -349,9 +349,9 @@ fn ribs(s: u32, fat: f32) -> Option<Mesh> {
         o
     })
 }
-fn boils(s: u32, fat: f32) -> Option<Mesh> {
+fn boils(s: u32) -> Option<Mesh> {
     use mat::*;
-    bake(1.0, (vec3(-3.0, -0.7, -3.0), vec3(3.0, 3.8, 3.0), 0.12 * fat), 0.03, &|p| {
+    bake(1.0, (vec3(-3.0, -0.7, -3.0), vec3(3.0, 3.8, 3.0), 0.12), 0.03, &|p| {
         let mut o = add(NONE, MUSCLE, ell(p, vec3(0.0, -0.3, 0.0), vec3(2.6, 1.5, 2.4)));
         for k in 0..5 {
             let a = k as f32 * 2.4 + s as f32;
@@ -362,9 +362,9 @@ fn boils(s: u32, fat: f32) -> Option<Mesh> {
         o
     })
 }
-fn vines(s: u32, fat: f32) -> Option<Mesh> {
+fn vines(s: u32) -> Option<Mesh> {
     use mat::*;
-    bake(1.0, (vec3(-3.4, -0.6, -3.4), vec3(3.4, 6.0, 3.4), 0.13 * fat), 0.03, &|p| {
+    bake(1.0, (vec3(-3.4, -0.6, -3.4), vec3(3.4, 6.0, 3.4), 0.13), 0.03, &|p| {
         let mut o = add(NONE, FLESH, ell(p, vec3(0.0, -0.4, 0.0), vec3(1.9, 1.0, 1.9)));
         for k in 0..4 {
             let a = k as f32 * TAU / 4.0 + s as f32 * 0.6;
@@ -477,16 +477,8 @@ fn demons() -> Vec<Option<Mesh>> {
     out
 }
 
-/// Le due misure in cui si vede un pezzo: sul tavolo grande, dove un metro vero è una decina di punti, e sul modellino del
-/// deposito, dove è un paio. I triangoli più piccoli di un punto costano come gli altri e non si vedono.
-pub type Pair = [Mesh; 2];
-/// Quanto è ridotta ognuna.
-const LESS: [usize; 2] = [4, 5];
-/// Quanto è più grossa, per ogni riduzione, la grana delle carni scolpite qui.
-const FAT: [f32; 6] = [1.0, 1.0, 1.0, 1.25, 1.6, 2.4];
-
 /// Tutti i pezzi che servono, pronti per la scheda video. Ci mette qualche secondo: si chiama in sottofondo.
-pub fn carve(want: Vec<Piece>) -> HashMap<Piece, Pair> {
+pub fn carve(want: Vec<Piece>) -> HashMap<Piece, Mesh> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::Mutex::new(HashMap::default());
     let hands = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).clamp(1, 6));
@@ -502,13 +494,13 @@ pub fn carve(want: Vec<Piece>) -> HashMap<Piece, Pair> {
                             let all = demons();
                             let mut d = done.lock().unwrap();
                             for (n, m) in all.into_iter().enumerate() {
-                                m.and_then(|m| d.insert(Piece::Demon(n as u8), pair(m, |_| None)));
+                                m.and_then(|m| d.insert(Piece::Demon(n as u8), pressed(m)));
                             }
                         }
                         continue;
                     }
-                    if let Some(m) = make(*p, LESS[0]) {
-                        done.lock().unwrap().insert(*p, pair(m, |less| make_less(*p, less)));
+                    if let Some(m) = make(*p) {
+                        done.lock().unwrap().insert(*p, pressed(m));
                     }
                 }
             });
@@ -516,27 +508,17 @@ pub fn carve(want: Vec<Piece>) -> HashMap<Piece, Pair> {
     });
     done.into_inner().unwrap()
 }
-fn pair(m: Mesh, less: impl Fn(usize) -> Option<Mesh>) -> Pair {
-    let small = less(LESS[1]).or_else(|| thin::coarse(&m, 0.55, true)).unwrap_or_else(|| m.clone());
-    [m, small].map(pressed)
-}
-/// Chi si disegna da sé più semplice; gli altri si riducono dopo.
-fn make_less(p: Piece, less: usize) -> Option<Mesh> {
+fn make(p: Piece) -> Option<Mesh> {
+    const LESS: usize = 2;
     match p {
-        Piece::Tree(k, s) => Some(trees::tree(k, s, less)),
-        Piece::Home(k) => all_in_one(dress::plain(&k.grid(0), less)?),
-        Piece::Made(n, s) => Some(works::make(n, s, less)),
-        Piece::Ribs(s) => ribs(s, FAT[less]),
-        Piece::Boils(s) => boils(s, FAT[less]),
-        Piece::Vines(s) => vines(s, FAT[less]),
-        _ => None,
-    }
-}
-fn make(p: Piece, less: usize) -> Option<Mesh> {
-    match p {
-        Piece::Tree(..) | Piece::Home(_) | Piece::Made(..) | Piece::Ribs(_) | Piece::Boils(_) | Piece::Vines(_) => make_less(p, less),
+        Piece::Tree(k, s) => Some(trees::tree(k, s, LESS)),
+        Piece::Home(k) => all_in_one(dress::plain(&k.grid(0), LESS)?),
+        Piece::Made(n, s) => Some(works::make(n, s, LESS)),
         Piece::Wheat => Some(wheat()),
         Piece::Banner => Some(banner()),
+        Piece::Ribs(s) => ribs(s),
+        Piece::Boils(s) => boils(s),
+        Piece::Vines(s) => vines(s),
         Piece::Work(w) => work(w),
         Piece::Heart => heart(),
         Piece::Demon(_) => None,
@@ -546,22 +528,4 @@ fn make(p: Piece, less: usize) -> Option<Mesh> {
         Piece::Wing => Some(wing()),
         Piece::Angel => angel(),
     }
-}
-
-/// Quanto pesa il tavolo intero, per ogni riduzione: `cargo test peso_del_tavolo -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn peso_del_tavolo() {
-    let war = crate::sim::war::War::new(1, 5, None);
-    let land = super::plat::ground(&war.cells, 5);
-    let mut many: HashMap<Piece, usize> = HashMap::default();
-    land.things.iter().for_each(|t| *many.entry(t.piece).or_default() += 1);
-    let n = |m: &Mesh| m.indices().map_or(0, |i| i.len()) / 3;
-    let mut sum = [0usize; 4];
-    for (p, k) in many {
-        let each: Vec<usize> = (2..6).map(|l| make(p, l).map_or(0, |m| n(&m))).collect();
-        println!("{p:?} x{k}: {each:?}");
-        (0..4).for_each(|l| sum[l] += each[l] * k);
-    }
-    println!("cose {}, triangoli {sum:?}", land.things.len());
 }
