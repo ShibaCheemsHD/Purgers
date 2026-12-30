@@ -8,9 +8,11 @@ use super::skin::{Skin, Ways};
 use super::style::{INKED, Lamp, Style};
 use super::{Cam, Look, Mats};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::image::ImageSampler;
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
+use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::{PrimaryWindow, WindowRef};
@@ -33,11 +35,14 @@ pub struct Tier {
     pub hurry: f32,
     /// Fin dove cresce l'erba, rispetto al solito.
     pub grass: f32,
+    /// Prima la sola distanza di tutto (`early.wesl`), poi il colore solo di ciò che si vede davvero, e niente per le cose
+    /// tutte nascoste dietro ad altre. Dove i materiali sono già semplici il doppio giro non si ripaga da sé.
+    pub early: bool,
 }
 const TIERS: [Tier; 3] = [
-    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6 },
-    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0 },
-    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0 },
+    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6, early: false },
+    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0, early: true },
+    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0, early: true },
 ];
 pub fn tier(opts: &Opts) -> Tier {
     TIERS[opts.detail()]
@@ -64,6 +69,11 @@ pub fn wear(
     let t = tier(&opts);
     map.size = t.map;
     cmd.entity(*cam).insert((t.msaa, t.smooth));
+    if t.early {
+        cmd.entity(*cam).insert((DepthPrepass, OcclusionCulling));
+    } else {
+        cmd.entity(*cam).remove::<(DepthPrepass, OcclusionCulling)>();
+    }
     for (e, _) in suns.iter().filter(|(_, l)| l.0 == 0) {
         cmd.entity(e).insert(cascades(&t));
     }
