@@ -77,6 +77,9 @@ pub enum Act {
     Eye,
     Linger,
     Skip,
+    /// Salta tutto il racconto; sceglie una voce del pannello, senza ancora partire.
+    Finish,
+    Choose(usize),
     Again,
     /// Compra un miracolo; compra o monta una modifica.
     Buy(Wonder),
@@ -367,7 +370,9 @@ pub fn run(
         let spots: Vec<_> = rows.iter().map(|r| (r.0.k, r.2.translation, r.1.size)).collect();
         let mut step = None;
         let (left, right) = (go(KeyCode::ArrowLeft, KeyCode::KeyA), go(KeyCode::ArrowRight, KeyCode::KeyD));
-        if go(KeyCode::ArrowDown, KeyCode::KeyS) {
+        if flow.listing() {
+            // qui i tasti li prende il pannello, più sotto
+        } else if go(KeyCode::ArrowDown, KeyCode::KeyS) {
             step = Some(Vec2::Y);
         } else if go(KeyCode::ArrowUp, KeyCode::KeyW) {
             step = Some(Vec2::NEG_Y);
@@ -418,7 +423,7 @@ pub fn run(
             }
         }
         let hit = under == Some(flow.pick) && flow.drag.is_none();
-        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space])
+        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]) && !flow.listing()
             || hit && mouse.just_pressed(MouseButton::Left)
         {
             chosen = Some((act, 1));
@@ -426,6 +431,41 @@ pub fn run(
             chosen = Some((act, -1));
         }
     }
+    // al tavolo della guerra si sceglie sulla mappa, sul pannello o coi numeri, e si parte con un tasto solo
+    let was = flow.front.over.take();
+    if flow.listing() && !busy {
+        let n = flow.listed();
+        let half = vec2(window.0.width(), window.0.height()) * 0.5;
+        let free = window.0.cursor_position().filter(|c| c.x < half.x + (super::front::DESK.min.x - 800.0) / 450.0 * half.y);
+        let on_row = window.0.physical_cursor_position().is_some_and(|p| rows.iter().any(|r| r.1.contains_point(*r.2, p)));
+        flow.front.over = free.filter(|_| !on_row && !scripted).and_then(|c| board.under(vec2(c.x - half.x, half.y - c.y) / half.y));
+        if scripted {
+            flow.front.over = was;
+        }
+        // fuori dalle voci torna accesa quella scelta
+        if !on_row {
+            flow.pick = flow.front.chosen.min(flow.acts.len().saturating_sub(1));
+        }
+        if let Some(k) = flow.front.over.and_then(|k| flow.offer_at(k))
+            && mouse.just_pressed(MouseButton::Left)
+        {
+            chosen = Some((Act::Choose(k), 1));
+        }
+        let all = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
+        let by = keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) as i32 - keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) as i32;
+        if let Some(k) = all.into_iter().position(|k| keys.just_pressed(k)).filter(|k| *k < n) {
+            chosen = Some((Act::Choose(k), 1));
+        } else if by != 0 && n > 0 {
+            chosen = Some((Act::Choose((flow.front.chosen as i32 + by).rem_euclid(n as i32) as usize), 1));
+        } else if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]) {
+            chosen = Some((flow.launch(), 1));
+        } else if flow.acts.contains(&Act::Eye) && keys.just_pressed(KeyCode::KeyQ) {
+            chosen = Some((Act::Eye, 1));
+        } else if flow.acts.contains(&Act::Linger) && keys.just_pressed(KeyCode::KeyR) {
+            chosen = Some((Act::Linger, 1));
+        }
+    }
+    flow.dirty |= flow.front.over != was;
     // ai miracoli i numeri mettono subito quello che si guarda nel posto con quel numero
     if matches!(flow.sheet, Sheet::Wonders | Sheet::Wonder) {
         let all = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
@@ -478,7 +518,7 @@ pub fn run(
                 flow.open(Sheet::Table);
                 flow.order(Act::Again, &mut board);
             }
-            Act::Battle(_) | Act::Deploy(_) | Act::Eye | Act::Linger | Act::Skip | Act::Again => flow.order(act, &mut board),
+            Act::Battle(_) | Act::Deploy(_) | Act::Eye | Act::Linger | Act::Skip | Act::Finish | Act::Choose(_) | Act::Again => flow.order(act, &mut board),
             Act::Depot | Act::Front | Act::Yes(Ask::Leave) => {
                 home(&mut view, &mut look);
                 // la prossima zona è un'altra

@@ -1,19 +1,21 @@
-//! Il tavolo di guerra: mette in scena l'operazione (`sim/war.rs`) con le miniature di `realm.rs`. Le tessere si girano
-//! quando cambiano padrone, i paesaggi spuntano in piedi, i demoni saltellano, e ogni `Beat` ha la sua scena.
+//! Il tavolo di guerra: mette in scena l'operazione (`sim/war.rs`) sulla terra di `plat.rs`, con le miniature di `realm.rs`.
+//! La carne avanza e si ritira sul terreno, i boschi cadono e ricrescono, i demoni si spostano a balzi, e ogni `Beat` ha la sua
+//! scena.
 //!
 //! Il tavolo vero sta lontano dal deposito, dieci volte più grande: così contorni, trame e ombre sono quelli del gioco. Sul
 //! tavolo del deposito c'è lo stesso modello rimpicciolito, e aprendolo la telecamera ci si tuffa: l'inquadratura
 //! d'arrivo è la stessa nei due posti, quindi il passaggio non si vede.
 use super::burst::{Cloud, Kind, Lay, Mote, rgb};
 use super::flow::Flow;
-use super::realm::{self, DEMONS, HALF, Piece, SIDE};
-use super::skin::{Plain, veil};
+use super::plat::{self, ARROWS, Ground, Plat, Relief, Sod, Spot, Turf, When, ZONES};
+use super::realm::{self, DEMONS, Piece};
 use super::style::Style;
 use super::{Cam, Look, Mats, View, style};
 use crate::sim::depot::{self, Stop, TABLE};
 use crate::sim::voxel::hash3;
 use crate::sim::war::{Beat, Cell, Land, Mission, Move, Offer, War, Work};
 use crate::sim::{Ev, Snd};
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshTag;
 use bevy::platform::collections::HashMap;
@@ -29,15 +31,19 @@ const K: f32 = 0.15;
 /// Lontano da tutto ma dentro la zona: oltre il bordo il Buio annerisce ogni cosa.
 const SPOT: Vec3 = vec3(0.0, 120.0, -200.0);
 /// Quanto è più piccolo quello del deposito.
-const MINI: f32 = 0.066;
+const MINI: f32 = 0.050;
 /// Quanto sono più grandi del vero le figurine dei demoni.
-const PAWN: f32 = 3.0;
-/// I posti delle figurine su una tessera, in metri veri: prima quelli davanti.
-const SLOTS: [Vec2; 7] = [vec2(-4.5, 11.0), vec2(1.5, 13.0), vec2(-10.5, 7.0), vec2(8.0, 11.5), vec2(-14.0, 0.5), vec2(13.5, 4.0), vec2(-9.0, -9.5)];
+const PAWN: f32 = 2.3;
+/// I posti delle figurine attorno al luogo, in metri veri: prima quelli davanti.
+const SLOTS: [Vec2; 7] = [vec2(-4.0, 9.5), vec2(1.5, 11.0), vec2(-9.0, 5.5), vec2(6.0, 9.5), vec2(-11.0, 0.0), vec2(1.0, 14.0), vec2(-7.5, 11.0)];
 /// Quante per ogni grado di affollamento.
 const CROWDS: [usize; 4] = [0, 2, 4, 7];
 /// Dove cresce la struttura.
-const WORK: Vec3 = vec3(5.5, 0.0, 4.0);
+const WORK: Vec2 = vec2(10.5, 1.5);
+/// Quanto è larga una contrada, a spanne, in unità del tavolo.
+const WIDE: f32 = 15.0 * K;
+/// Quanto ci mette la carne a prendersi una contrada, o a lasciarla.
+const TIDE: f32 = 1.7;
 
 // ------------------------------------------------------------------------------ tempo
 
@@ -123,52 +129,85 @@ struct Pawn {
     /// Corre fin lì e torna.
     rush: (Vec2, Bump),
 }
+/// Dove è arrivata la carne in una contrada: si allarga, o si ritira, a partire da un punto.
+#[derive(Clone, Copy, Debug)]
+struct Tide {
+    from: Vec2,
+    was: f32,
+    to: f32,
+    far: Tw,
+}
+impl Tide {
+    fn at(v: f32) -> Tide {
+        Tide { from: Vec2::ZERO, was: v, to: v, far: Tw::at(900.0) }
+    }
+    /// La stessa riga sta in `plat.wesl`.
+    fn now(&self, p: Vec2, t: f32) -> f32 {
+        let gone = ((self.far.now(t) - p.distance(self.from)) / 7.0).clamp(0.0, 1.0);
+        self.was + (self.to - self.was) * gone
+    }
+    fn go(&mut self, to: f32, from: Vec2, start: f32, len: f32) {
+        *self = Tide { from, was: self.to, to, far: Tw { a: 0.0, b: 62.0, from: start, len, ease: Ease::Soft } };
+    }
+}
 #[derive(Clone, Debug)]
 struct Tile {
-    /// 0 nostra, mezzo giro loro; continua sempre nello stesso verso.
-    turn: Tw,
-    drop: Tw,
-    hop: Bump,
+    tide: Tide,
     shake: Bump,
-    /// Quanto sono cresciuti i paesaggi delle due facce, la struttura, lo stendardo, le trincee.
-    grow: [Tw; 2],
+    /// Quanto sono cresciuti la struttura, lo stendardo, le trincee.
     work: Tw,
     flag: Tw,
     dig: Tw,
     /// Quanto dormono i demoni che ci stanno sopra.
     sleep: Tw,
-    /// La cornice: colore e forza.
+    /// Il lampo del bordo: colore e forza.
     rim: (Vec3, Tw),
+    /// La luce che le dà il foglio, inseguita piano: colore, forza, riempimento, righe.
+    glow: (Vec3, f32, f32, f32),
     pawns: [Pawn; SLOTS.len()],
 }
 impl Tile {
-    fn new(c: &Cell, down: f32) -> Tile {
+    fn new(c: &Cell) -> Tile {
         let n = CROWDS[c.crowd as usize];
         let s = |on: bool| Tw::at(on as u8 as f32);
         Tile {
-            turn: Tw::at(if c.ours { 0.0 } else { PI }),
-            drop: Tw::at(down),
-            hop: Bump::default(),
+            tide: Tide::at(!c.ours as u8 as f32),
             shake: Bump::default(),
-            grow: [s(c.ours), s(!c.ours)],
             work: s(c.work.is_some()),
             flag: s(c.ours && c.col > 0),
             dig: s(c.dug),
             sleep: Tw::at(0.0),
             rim: (Vec3::ONE, Tw::at(0.0)),
+            glow: default(),
             pawns: std::array::from_fn(|k| Pawn { size: s(k < n && !c.heart()), from: Vec2::ZERO, walk: Tw::at(1.0), rush: default() }),
         }
     }
     fn ends(&mut self, t: f32) {
-        let all = [&mut self.turn, &mut self.drop, &mut self.work, &mut self.flag, &mut self.rim.1, &mut self.dig, &mut self.sleep];
-        all.into_iter().chain(&mut self.grow).for_each(|w| w.end(t));
+        let all = [&mut self.tide.far, &mut self.work, &mut self.flag, &mut self.rim.1, &mut self.dig, &mut self.sleep];
+        all.into_iter().for_each(|w| w.end(t));
         for p in &mut self.pawns {
             p.size.end(t);
             p.walk.end(t);
             p.rush.1 = default();
         }
-        (self.hop, self.shake) = default();
+        self.shake = default();
     }
+}
+/// Una freccia sulla mappa: da una contrada a un'altra, nostra o loro.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Aim {
+    pub from: usize,
+    pub to: usize,
+    pub ours: bool,
+}
+/// Come il foglio accende una contrada.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    pub zone: usize,
+    pub hue: Vec3,
+    pub power: f32,
+    pub fill: f32,
+    pub hatch: bool,
 }
 
 /// Una cosa che succede in un istante: polvere, sangue, suoni.
@@ -208,10 +247,33 @@ enum Kindly {
 const TRIP: f32 = 1.9;
 const BIRD: f32 = 2.6;
 
+/// La terra già fatta: tornando al deposito si rimette giù com'era.
+struct Laid {
+    seed: u32,
+    mesh: Handle<Mesh>,
+    turf: Handle<Turf>,
+    things: Vec<plat::Thing>,
+}
 #[derive(Resource, Default)]
 pub struct Board {
     meshes: HashMap<Piece, Handle<Mesh>>,
-    job: Option<Mutex<Receiver<HashMap<Piece, Mesh>>>>,
+    job: Option<Mutex<Receiver<(HashMap<Piece, Mesh>, Ground, u32)>>>,
+    land: Option<Laid>,
+    /// La nebbia si aprirà quando la terra nuova è pronta.
+    wait: bool,
+    /// La terra di questa operazione, le sue quote e la sua materia.
+    plat: Option<Plat>,
+    relief: Option<Relief>,
+    /// La nebbia che si apre: fin dove è arrivata, in metri da sinistra.
+    veil: Option<Tw>,
+    /// Quanto è notte: perdere tempo la fa scendere.
+    dusk: Option<Tw>,
+    /// Le frecce che vuole il foglio, quelle del racconto, e quanto sono cresciute quelle che si vedono.
+    pub aims: Vec<Aim>,
+    story: Vec<(Aim, f32)>,
+    grown: Vec<(Aim, f32)>,
+    /// Fino a quando le cose sulla terra si muovono.
+    stir: f32,
     /// Le zone come si vedono adesso.
     cells: Vec<Cell>,
     tiles: Vec<Tile>,
@@ -238,13 +300,12 @@ pub struct Board {
     trip: Option<Trip>,
     /// La colomba: su quale zona va, e da quando vola.
     bird: Option<(usize, f32)>,
-    /// La cera che resta, e l'ombra che attraversa il tavolo.
-    wax: Option<Tw>,
+    /// L'ombra che attraversa il tavolo.
     shadow: Option<f32>,
-    /// Le zone accese dal foglio, col colore e la forza; e quella che si sta guardando.
-    pub marks: Vec<(usize, Vec3, f32)>,
+    /// Le zone accese dal foglio, e quella che si sta guardando.
+    pub marks: Vec<Mark>,
     pub gaze: Option<usize>,
-    /// Le carte coprono la parte bassa dello schermo: la mappa sale.
+    /// Il foglio copre la parte destra dello schermo: la mappa si sposta.
     pub tray: bool,
     low: f32,
     /// Un fatto è appena cominciato.
@@ -255,15 +316,13 @@ pub struct Board {
 #[derive(Component)]
 pub enum Part {
     Root,
-    Tile(usize),
-    Prop { tile: usize, face: usize, rest: Transform, late: f32 },
+    /// Un pezzo di paesaggio: che posto è, quando si vede, e com'è da fermo.
+    Thing { spot: Spot, at: Vec2, when: When, rest: Transform, late: f32 },
     Work { tile: usize, what: Work },
     Flag(usize),
     Pawn { tile: usize, slot: usize },
-    Rim(usize),
     Heart,
     Trench(usize),
-    Candle(usize),
     Bird,
     /// Un'ala della colomba: -1 o 1.
     Wing(f32),
@@ -277,10 +336,14 @@ pub struct Only;
 fn rnd(k: u32, s: u32) -> f32 {
     hash3(IVec3::new(k as i32, 8, 3), s)
 }
-/// Il centro della tessera, in metri del tavolo.
-fn at(c: &Cell) -> Vec3 {
-    let p = c.at() * SIDE * K;
-    vec3(p.x, HALF * K, p.y)
+/// Quanta carne c'è in un punto, 0..1: come `flesh` in `plat.wesl`, senza le sfrangiature.
+fn foul(tiles: &[Tile], s: &Spot, p: Vec2, t: f32) -> f32 {
+    let of = |k: usize| tiles.get(k).map_or(0.0, |i| i.tide.now(p, t));
+    let (a, b) = (of(s.zone), of(s.next));
+    let f = a + (b - a) * (0.5 - s.edge / 9.0).clamp(0.0, 0.5);
+    let f = f * (1.0 + (s.rim + 4.0) / 16.0).clamp(0.0, 1.0);
+    let east = ((p.x - 84.0) / 24.0).clamp(0.0, 1.0);
+    f.max(east * east * (3.0 - 2.0 * east) * of(ZONES - 1).max(of(ZONES - 2)))
 }
 
 const FOV: f32 = 0.72;
@@ -292,9 +355,18 @@ impl Board {
         let seed = war.cells.iter().fold(7u32, |a, c| a.wrapping_mul(31).wrapping_add(c.name().len() as u32 + c.name().as_bytes()[0] as u32)) >> 3;
         let same = self.cells.len() == war.cells.len() && self.seed == seed && self.cells.iter().zip(&war.cells).all(|(a, b)| a.name() == b.name());
         self.cells = war.cells.clone();
-        self.tiles = self.cells.iter().map(|c| Tile::new(c, 0.0)).collect();
+        self.tiles = self.cells.iter().map(Tile::new).collect();
+        if !same || self.plat.is_none() {
+            self.plat = Some(Plat::new(&self.cells, seed));
+            self.relief = None;
+        }
         (self.seed, self.beat) = (seed, None);
-        (self.light, self.wax, self.trip, self.bird, self.shadow) = (None, None, None, None, None);
+        (self.light, self.veil, self.dusk, self.trip, self.bird, self.shadow) = (None, None, None, None, None, None);
+        if war.ambush.is_some() {
+            self.dusk = Some(Tw::at(DUSK));
+        }
+        self.story.clear();
+        self.stir = self.clock + 0.5;
         self.heart = Tw::at(matches!(war.now, crate::sim::war::Now::Finale(_)) as u8 as f32);
         if war.now == crate::sim::war::Now::Stand {
             self.light = Some(Tw::at(0.22));
@@ -326,7 +398,6 @@ impl Board {
     pub fn slam(&mut self, k: usize) {
         let t = self.clock;
         let i = &mut self.tiles[k];
-        i.hop = Bump { from: t, len: 0.45, high: 0.8 };
         i.shake = Bump { from: t, len: 0.5, high: 0.12 };
         i.rim = (vec3(1.0, 0.62, 0.16), Tw { a: 1.8, b: 0.0, from: t, len: 0.9, ease: Ease::Soft });
         self.cues.extend([(t, Cue::Smite(k)), (t, Cue::Dust(k, 1.3)), (t, Cue::Say(Snd::Boom, k, 0.8)), (t, Cue::Say(Snd::Wood, k, 1.2)), (t, Cue::Shake(0.6))]);
@@ -345,13 +416,54 @@ impl Board {
     pub fn shot(&self) -> (Transform, f32) {
         (self.pose(), FOV)
     }
-    /// Si sta vedendo dentro il tavolo grande.
-    pub fn inside(&self) -> bool {
-        self.dive >= 1.0
+    /// Un punto della terra, in unità del tavolo.
+    fn on(&self, p: Vec2) -> Vec3 {
+        vec3(p.x, self.relief.as_ref().map_or(1.5, |r| r.at(p)).max(-0.55), p.y) * K
     }
-    /// Il mezzo della tessera, nel mondo.
+    fn site(&self, k: usize) -> Vec2 {
+        self.plat.as_ref().and_then(|p| p.sites.get(k).copied()).unwrap_or(Vec2::ZERO)
+    }
+    fn at(&self, k: usize) -> Vec3 {
+        self.on(self.site(k))
+    }
+    /// Il luogo della contrada, nel mondo.
     pub fn point(&self, k: usize) -> Vec3 {
-        SPOT + at(&self.cells[k]) + Vec3::Y * HALF * K
+        SPOT + self.at(k)
+    }
+    /// La contrada sotto il mouse: `at` va da -1 a 1 in mezzi schermi d'altezza, col mezzo nell'origine e y in su.
+    pub fn under(&self, at: Vec2) -> Option<usize> {
+        if self.dive < 1.0 {
+            return None;
+        }
+        let pose = self.pose();
+        let tan = (FOV * 0.5).tan();
+        let ray = pose.rotation * vec3(at.x * tan, at.y * tan, -1.0);
+        let from = pose.translation - SPOT;
+        // si scende fino alla quota di quel punto, che cambia un poco a ogni passo
+        let mut high = 2.0 * K;
+        let mut p = Vec2::ZERO;
+        for _ in 0..4 {
+            let q = from + ray * ((high - from.y) / ray.y);
+            p = vec2(q.x, q.z) / K;
+            high = self.on(p.clamp(-plat::HALF, plat::HALF)).y;
+        }
+        let s = self.plat.as_ref()?.zone(p);
+        (s.rim > 0.0 && ray.y < 0.0).then_some(s.zone)
+    }
+    /// Da dove si attacca `k`: la contrada più vicina di chi non la tiene.
+    pub fn gate(&self, k: usize, ours: bool) -> Option<usize> {
+        let to = self.cells.get(k)?.at();
+        let d = |j: &usize| self.cells[*j].at().distance(to);
+        (0..self.cells.len()).filter(|j| *j != k && self.cells[*j].ours == ours).min_by(|a, b| d(a).total_cmp(&d(b)))
+    }
+    /// Dove sta il Cuore: a cavallo delle ultime due contrade.
+    fn heart_at(&self) -> Vec3 {
+        self.on((self.site(ZONES - 1) + self.site(ZONES - 2)) * 0.5) - Vec3::Y * 0.1
+    }
+    fn tell_arrow(&mut self, k: usize, ours: bool, from: f32) {
+        if let Some(j) = self.gate(k, ours) {
+            self.story.push((Aim { from: j, to: k, ours }, from));
+        }
     }
     /// Una colomba parte dalla mano e si posa sulla zona dove si preparano.
     pub fn send_eye(&mut self, k: usize) {
@@ -365,44 +477,43 @@ impl Board {
     /// Si perde tempo a spiare: le candele si consumano di colpo e qualcosa passa davanti alla luce.
     pub fn burn(&mut self, k: usize) {
         let t = self.clock;
-        self.wax = Some(Tw { a: 1.0, b: 0.34, from: t, len: 1.7, ease: Ease::Soft });
+        // il sole scende: quando torna un po' di luce loro si sono già mossi
+        self.dusk = Some(Tw { a: 0.0, b: 1.0, from: t, len: 1.5, ease: Ease::Soft });
         self.shadow = Some(t + 0.5);
         let i = &mut self.tiles[k];
         i.rim.0 = vec3(1.0, 0.25, 0.06);
         i.rim.1 = Tw { a: 1.3, b: 0.0, from: t + 2.1, len: 1.6, ease: Ease::Soft };
         self.cues.extend([(t, Cue::Say(Snd::Flame, k, 1.0)), (t + 0.9, Cue::Say(Snd::Groan, k, 0.8)), (t + 2.1, Cue::Say(Snd::Grunt, k, 0.7))]);
     }
-    /// Un'altra battaglia sulla stessa terra: si girano solo le tessere che cambiano padrone.
+    /// Un'altra battaglia sulla stessa terra: la carne arretra o avanza solo dove cambia padrone.
     pub fn morph(&mut self, war: &War) {
         let t = self.clock;
         for (k, c) in war.cells.iter().enumerate() {
-            let from = t + 0.055 * c.at().distance(vec2(-3.0, 0.0));
+            let from = t + 0.05 * c.at().distance(vec2(-3.0, 0.0));
             let was = std::mem::replace(&mut self.cells[k], c.clone());
             let n = if c.ours || c.heart() { 0 } else { CROWDS[c.crowd as usize] };
-            self.people(k, n, from + if was.ours == c.ours { 0.0 } else { 0.75 });
+            self.people(k, n, from + if was.ours == c.ours { 0.0 } else { 0.45 });
+            let site = self.site(k);
             let tile = &mut self.tiles[k];
             if was.ours != c.ours {
-                let (new, old) = (!c.ours as usize, c.ours as usize);
-                tile.grow[old].go(0.0, from, 0.22, Ease::Fall);
-                tile.hop = Bump { from: from + 0.12, len: 0.55, high: 2.2 };
-                tile.turn.go(if c.ours { ((tile.turn.b / TAU).floor() + 1.0) * TAU } else { (tile.turn.b / TAU).floor() * TAU + PI }, from + 0.16, 0.46, Ease::Soft);
-                tile.grow[new].go(1.0, from + 0.62, 0.55, Ease::Soft);
-                tile.flag.go((c.ours && c.col > 0) as u8 as f32, from + 0.8, 0.2, Ease::Fall);
-                self.cues.extend([(from + 0.67, Cue::Dust(k, 0.5)), (from + 0.67, Cue::Say(Snd::Wood, k, 0.6))]);
+                tile.tide.go(!c.ours as u8 as f32, site, from, 1.0);
+                tile.flag.go((c.ours && c.col > 0) as u8 as f32, from + 0.6, 0.2, Ease::Fall);
+                self.cues.push((from + 0.1, Cue::Say(if c.ours { Snd::Whoosh } else { Snd::Flesh }, k, 0.5)));
             }
             let tile = &mut self.tiles[k];
             if was.work != c.work {
-                tile.work = Tw { a: 0.0, b: c.work.is_some() as u8 as f32, from: from + 0.7, len: 0.8, ease: Ease::Spring };
+                tile.work = Tw { a: 0.0, b: c.work.is_some() as u8 as f32, from: from + 0.5, len: 0.8, ease: Ease::Spring };
             }
         }
+        self.stir = t + 2.2;
     }
     /// Verso dove stanno i vicini demoni di `k`, e chi corre: ogni figurina dei vicini parte e torna.
     fn charge(&mut self, k: usize, t: f32, len: f32, deep: f32) {
         let mid = self.cells[k].at();
         for j in 0..self.cells.len() {
             let c = &self.cells[j];
-            let d = (mid - c.at()) * SIDE * K;
-            if j == k || c.ours || c.heart() || d.length() > 1.9 * SIDE * K {
+            let d = (self.site(k) - self.site(j)) * K;
+            if j == k || c.ours || c.heart() || mid.distance(c.at()) > 1.9 {
                 continue;
             }
             for (s, p) in self.tiles[j].pawns.iter_mut().enumerate().filter(|p| p.1.size.b > 0.0) {
@@ -410,59 +521,51 @@ impl Board {
             }
         }
     }
-    /// La tessera passa a noi a partire da `t`.
+    /// La contrada passa a noi a partire da `t`: la carne si ritira dal punto dove è caduto l'angelo e la terra torna.
     fn win(&mut self, k: usize, t: f32) {
         (self.cells[k].ours, self.cells[k].crowd, self.cells[k].work) = (true, 0, None);
         self.people(k, 0, t + 0.10);
-        let col = self.cells[k].col;
+        let (col, site) = (self.cells[k].col, self.site(k));
         let tile = &mut self.tiles[k];
         tile.shake = Bump { from: t, len: 0.55, high: 0.05 };
         tile.work.go(0.0, t + 0.15, 0.35, Ease::Fall);
-        tile.grow[1].go(0.0, t + 0.12, 0.45, Ease::Fall);
-        tile.hop = Bump { from: t + 0.42, len: 0.86, high: 3.4 };
-        tile.turn.go(((tile.turn.b / TAU).floor() + 1.0) * TAU, t + 0.50, 0.70, Ease::Soft);
-        tile.grow[0].go(1.0, t + 1.24, 0.85, Ease::Soft);
+        tile.tide.go(0.0, site, t + 0.35, TIDE);
         if col > 0 {
             tile.flag.go(1.0, t + 1.75, 0.20, Ease::Fall);
         }
-        tile.rim.0 = vec3(1.0, 0.62, 0.16);
-        tile.rim.1 = Tw { a: 1.0, b: 0.0, from: t + 1.28, len: 1.4, ease: Ease::Soft };
+        tile.rim = (vec3(1.0, 0.62, 0.16), Tw { a: 1.0, b: 0.0, from: t + 1.2, len: 1.6, ease: Ease::Soft });
+        self.stir = self.stir.max(t + TIDE + 1.0);
         self.cues.extend([
-            (t + 0.05, Cue::Gore(k, 0.6)),
+            (t + 0.05, Cue::Gore(k, 0.8)),
             (t + 0.05, Cue::Say(Snd::Flesh, k, 0.9)),
-            (t + 0.35, Cue::Gore(k, 1.0)),
+            (t + 0.35, Cue::Smite(k)),
             (t + 0.45, Cue::Say(Snd::Whoosh, k, 0.8)),
-            (t + 1.28, Cue::Dust(k, 1.0)),
-            (t + 1.28, Cue::Say(Snd::Stone, k, 1.0)),
-            (t + 1.28, Cue::Shake(0.35)),
+            (t + 0.80, Cue::Dust(k, 0.8)),
+            (t + 0.80, Cue::Say(Snd::Stone, k, 0.7)),
             (t + 1.95, Cue::Gold(k)),
             (t + 1.95, Cue::Say(Snd::Bell, k, 0.8)),
         ]);
     }
-    /// La tessera se la mangia la carne.
+    /// La contrada se la mangia la carne, dal confine da cui arrivano.
     fn lose(&mut self, k: usize, t: f32) {
+        let from = self.gate(k, false).map_or(vec2(140.0, 0.0), |j| self.site(j).lerp(self.site(k), 0.35));
         (self.cells[k].ours, self.cells[k].crowd, self.cells[k].dug) = (false, 3, false);
         let tile = &mut self.tiles[k];
-        tile.shake = Bump { from: t, len: 0.9, high: 0.08 };
-        tile.flag.go(0.0, t + 0.30, 0.35, Ease::Fall);
-        tile.dig.go(0.0, t + 0.20, 0.35, Ease::Fall);
-        tile.grow[0].go(0.0, t + 0.40, 0.60, Ease::Fall);
-        tile.hop = Bump { from: t + 0.95, len: 0.80, high: 2.6 };
-        tile.turn.go((tile.turn.b / TAU).floor() * TAU + PI, t + 1.00, 0.68, Ease::Soft);
-        tile.grow[1].go(1.0, t + 1.70, 0.80, Ease::Soft);
-        tile.rim.0 = vec3(1.0, 0.05, 0.03);
-        tile.rim.1 = Tw { a: 1.0, b: 0.0, from: t + 0.9, len: 1.6, ease: Ease::Soft };
-        self.people(k, CROWDS[3], t + 1.95);
+        tile.shake = Bump { from: t + 0.3, len: 1.2, high: 0.08 };
+        tile.flag.go(0.0, t + 0.80, 0.35, Ease::Fall);
+        tile.dig.go(0.0, t + 0.60, 0.35, Ease::Fall);
+        tile.tide.go(1.0, from, t + 0.10, TIDE + 0.4);
+        tile.rim = (vec3(1.0, 0.05, 0.03), Tw { a: 1.0, b: 0.0, from: t + 0.4, len: 1.8, ease: Ease::Soft });
+        self.stir = self.stir.max(t + TIDE + 1.4);
+        self.people(k, CROWDS[3], t + 1.55);
         self.cues.extend([
             (t + 0.02, Cue::Ooze(k)),
             (t + 0.02, Cue::Say(Snd::Flesh, k, 1.0)),
-            (t + 0.30, Cue::Ooze(k)),
             (t + 0.55, Cue::Dust(k, 1.0)),
             (t + 0.55, Cue::Say(Snd::Stone, k, 0.9)),
-            (t + 0.95, Cue::Say(Snd::Whoosh, k, 0.7)),
-            (t + 1.75, Cue::Gore(k, 1.2)),
-            (t + 1.75, Cue::Say(Snd::Flesh, k, 1.3)),
-            (t + 1.75, Cue::Shake(0.4)),
+            (t + 1.35, Cue::Gore(k, 1.2)),
+            (t + 1.35, Cue::Say(Snd::Flesh, k, 1.3)),
+            (t + 1.35, Cue::Shake(0.4)),
         ]);
     }
     pub fn busy(&self) -> bool {
@@ -478,29 +581,39 @@ impl Board {
             let t = self.clock;
             self.tiles.iter_mut().for_each(|k| k.ends(t));
             self.cues.clear();
+            self.story.clear();
+            self.stir = t + 0.3;
         }
     }
-    /// Le tessere cadono sul tavolo una dopo l'altra e i paesaggi si alzano in piedi.
+    /// La nebbia si apre dalla costa verso il Cuore, e al suo passaggio case e alberi si alzano in piedi.
     pub fn deal(&mut self) {
+        if self.fresh {
+            // la terra non è pronta: intanto è tutto nebbia
+            (self.wait, self.veil) = (true, Some(Tw::at(-220.0)));
+            return;
+        }
         let t = self.clock + 0.15;
-        for (k, c) in self.cells.iter().enumerate() {
-            let from = t + (c.col as f32 * 0.13) + 0.05 * c.row as f32;
+        let len = 2.4;
+        self.veil = Some(Tw { a: -190.0, b: 210.0, from: t, len, ease: Ease::Soft });
+        self.stir = t + len + 0.6;
+        for k in 0..self.cells.len() {
+            let from = t + len * (0.30 + 0.42 * (self.site(k).x + 95.0) / 190.0);
             let tile = &mut self.tiles[k];
-            tile.drop = Tw { a: 13.0, b: 0.0, from, len: 0.36, ease: Ease::Fall };
-            let face = !c.ours as usize;
-            tile.grow[face] = Tw { a: 0.0, b: 1.0, from: from + 0.36, len: 0.75, ease: Ease::Soft };
             if tile.work.b > 0.0 {
-                tile.work = Tw { a: 0.0, b: 1.0, from: from + 0.6, len: 0.9, ease: Ease::Spring };
+                tile.work = Tw { a: 0.0, b: 1.0, from: from + 0.4, len: 0.9, ease: Ease::Spring };
             }
             if tile.flag.b > 0.0 {
-                tile.flag = Tw { a: 0.0, b: 1.0, from: from + 0.8, len: 0.25, ease: Ease::Fall };
+                tile.flag = Tw { a: 0.0, b: 1.0, from: from + 0.5, len: 0.25, ease: Ease::Fall };
             }
             for (n, p) in tile.pawns.iter_mut().enumerate().filter(|p| p.1.size.b > 0.0) {
-                p.size = Tw { a: 0.0, b: 1.0, from: from + 0.75 + 0.05 * n as f32, len: 0.35, ease: Ease::Over };
+                p.size = Tw { a: 0.0, b: 1.0, from: from + 0.35 + 0.05 * n as f32, len: 0.35, ease: Ease::Over };
             }
-            self.cues.extend([(from + 0.36, Cue::Dust(k, 0.6)), (from + 0.36, Cue::Say(Snd::Wood, k, 0.7))]);
+            if k % 3 == 0 {
+                self.cues.push((from, Cue::Say(if tile.tide.to > 0.5 { Snd::Flesh } else { Snd::Wood }, k, 0.5)));
+            }
         }
-        self.beat_of_heart = Tw { a: 0.0, b: 1.0, from: t + 1.0, len: 0.9, ease: Ease::Spring };
+        self.cues.push((t, Cue::Say(Snd::Whoosh, 0, 1.0)));
+        self.beat_of_heart = Tw { a: 0.0, b: 1.0, from: t + 1.8, len: 0.9, ease: Ease::Spring };
     }
     fn people(&mut self, k: usize, n: usize, t: f32) {
         for (s, p) in self.tiles[k].pawns.iter_mut().enumerate() {
@@ -514,15 +627,18 @@ impl Board {
     fn stage(&mut self, b: &Beat) -> f32 {
         let t = self.clock;
         self.focus = None;
+        self.story.clear();
         match b {
             Beat::Taken(k) => {
                 self.focus = Some(*k);
+                self.tell_arrow(*k, true, t);
                 self.win(*k, t);
-                2.9
+                2.7
             }
             Beat::Lost(k) => {
                 self.focus = Some(*k);
                 // prima corrono contro la linea, poi la zona cede
+                self.tell_arrow(*k, false, t);
                 self.charge(*k, t, 1.0, 0.75);
                 self.cues.extend([(t, Cue::Say(Snd::Roar, *k, 1.0)), (t + 0.45, Cue::Gore(*k, 0.7))]);
                 self.lose(*k, t + 0.5);
@@ -532,6 +648,7 @@ impl Board {
                 let k = *k;
                 self.focus = Some(k);
                 self.cells[k].dug = false;
+                self.tell_arrow(k, false, t);
                 self.charge(k, t, 1.3, 0.62);
                 let tile = &mut self.tiles[k];
                 tile.shake = Bump { from: t + 0.6, len: 0.5, high: 0.09 };
@@ -560,10 +677,11 @@ impl Board {
                 let k = offer.cell;
                 self.focus = Some(k);
                 let raid = offer.mission == Mission::Raid;
-                let base = self.cells.iter().filter(|c| c.ours).min_by(|a, b| a.at().distance(self.cells[k].at()).total_cmp(&b.at().distance(self.cells[k].at())));
-                let base = base.map_or(vec3(-14.0, 0.0, 4.0), at);
+                let near = |j: &usize| self.cells[*j].at().distance(self.cells[k].at());
+                let base = (0..self.cells.len()).filter(|j| self.cells[*j].ours).min_by(|a, b| near(a).total_cmp(&near(b)));
+                let base = base.map_or(vec3(-14.0, 0.0, 4.0), |j| self.at(j));
                 let kind = if !won { Kindly::Fail } else if raid { Kindly::Raid } else { Kindly::Win };
-                let from = if raid { base } else { at(&self.cells[k]) + Vec3::Y * 17.0 };
+                let from = if raid { base } else { self.at(k) + Vec3::Y * 17.0 };
                 self.trip = Some(Trip { from, to: k, start: t, kind });
                 let hit = t + TRIP * if raid { 0.42 } else { 0.24 };
                 self.cues.extend([(t + 0.1, Cue::Say(Snd::Whoosh, k, 1.0)), (hit, Cue::Smite(k)), (hit, Cue::Say(Snd::Boom, k, 0.6)), (hit, Cue::Shake(0.4))]);
@@ -675,7 +793,6 @@ impl Board {
                 self.focus = Some(k);
                 self.heart.go(1.0, t + 0.3, 1.6, Ease::Spring);
                 for k in (0..self.cells.len()).filter(|k| self.cells[*k].heart()) {
-                    self.tiles[k].hop = Bump { from: t + 0.2, len: 0.8, high: 0.9 };
                     self.tiles[k].shake = Bump { from: t, len: 1.6, high: 0.12 };
                     self.tiles[k].rim = (vec3(1.0, 0.07, 0.02), Tw { a: 1.6, b: 0.45, from: t + 0.4, len: 2.0, ease: Ease::Soft });
                 }
@@ -698,7 +815,6 @@ impl Board {
                     let at = t + 0.8 + 0.42 * (4.0 - self.cells[k].col as f32) + 0.07 * self.cells[k].row as f32;
                     if self.cells[k].ours {
                         self.tiles[k].rim = (vec3(1.0, 0.62, 0.16), Tw { a: 1.0, b: 0.0, from: at, len: 1.6, ease: Ease::Soft });
-                        self.tiles[k].hop = Bump { from: at, len: 0.5, high: 0.7 };
                         self.cues.push((at, Cue::Gold(k)));
                     } else {
                         self.win(k, at);
@@ -711,7 +827,11 @@ impl Board {
                 self.heart.go(1.0, t + 0.4, 1.2, Ease::Spring);
                 for k in 0..self.cells.len() {
                     let at = t + 0.3 + 0.35 * (4.0 - self.cells[k].col as f32);
-                    self.tiles[k].hop = Bump { from: at, len: 0.6, high: 0.8 };
+                    let site = self.site(k);
+                    if self.cells[k].ours {
+                        self.tiles[k].tide.go(1.0, site + vec2(14.0, 0.0), at, TIDE);
+                        self.stir = self.stir.max(at + TIDE + 0.5);
+                    }
                     self.tiles[k].rim = (vec3(1.0, 0.05, 0.03), Tw { a: 1.3, b: 0.12, from: at, len: 1.6, ease: Ease::Soft });
                     self.cues.push((at, Cue::Ooze(k)));
                 }
@@ -752,27 +872,19 @@ impl Board {
     }
     /// Da dove si guarda il tavolo grande.
     fn pose(&self) -> Transform {
-        let tilt = 0.90f32;
-        let far = 28.5 - 12.0 * self.near + 4.5 * self.low;
+        let tilt = 0.93f32;
+        let far = 37.5 - 17.0 * self.near;
         let sway = vec3((self.clock * 0.23).sin() * 0.25, (self.clock * 0.17).sin() * 0.15, 0.0);
-        let to = SPOT + vec3(0.0, 0.2, 1.4 + 5.6 * self.low) + self.eye;
+        let to = SPOT + vec3(6.6 * self.low, 0.2, 0.9) + self.eye;
         Transform::from_translation(to + vec3(0.0, tilt.sin(), tilt.cos()) * far + sway).looking_at(to, Vec3::Y)
     }
-    fn wanted(&self) -> Vec<Piece> {
+    /// Le miniature che servono sempre, più quelle di questa terra.
+    fn wanted(land: &Ground) -> Vec<Piece> {
         let mut out: Vec<Piece> = (0..DEMONS).map(Piece::Demon).collect();
         out.extend(Work::ALL.iter().map(|w| Piece::Work(*w)));
-        out.extend([Piece::Banner, Piece::Heart, Piece::Desk, Piece::Trench, Piece::Eye, Piece::Wing, Piece::Candle, Piece::Dish, Piece::Angel]);
-        for (k, c) in self.cells.iter().enumerate() {
-            out.extend([Piece::Soil(realm::soil(c), self.look_of(k)), Piece::Flesh(self.look_of(k) % 4)]);
-            out.extend(realm::faces(c, self.look_of(k)).into_iter().flatten().map(|p| p.piece));
-        }
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|p| !self.meshes.contains_key(p) && seen.insert(*p));
+        out.extend([Piece::Banner, Piece::Heart, Piece::Desk, Piece::Trench, Piece::Eye, Piece::Wing, Piece::Angel]);
+        out.extend(land.things.iter().map(|t| t.piece));
         out
-    }
-    /// L'aspetto della tessera `k`: sempre lo stesso per la stessa operazione.
-    fn look_of(&self, k: usize) -> u32 {
-        (self.seed % 5) * 3 + k as u32 % 7
     }
 }
 
@@ -787,7 +899,8 @@ pub fn build(
     flow: Res<Flow>,
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut plain: ResMut<Assets<Plain>>,
+    mut turfs: ResMut<Assets<Turf>>,
+    mut images: ResMut<Assets<Image>>,
     old: Query<Entity, With<Only>>,
 ) {
     let home = view.sim.fence.is_some();
@@ -799,33 +912,44 @@ pub fn build(
     if !home || board.cells.is_empty() || !board.fresh {
         return;
     }
-    if board.job.is_none() {
-        let want = board.wanted();
-        if !want.is_empty() {
+    let board = &mut *board;
+    // la terra di questa operazione, se non c'è già
+    if board.land.as_ref().is_none_or(|l| l.seed != board.seed) {
+        if board.job.is_none() {
             let (tx, rx) = channel();
-            std::thread::spawn(move || _ = tx.send(realm::carve(want)));
+            let (cells, seed) = (board.cells.clone(), board.seed);
+            let have: std::collections::HashSet<Piece> = board.meshes.keys().copied().collect();
+            std::thread::spawn(move || {
+                let land = plat::ground(&cells, seed);
+                let mut seen = have;
+                let mut want = Board::wanted(&land);
+                want.retain(|p| seen.insert(*p));
+                _ = tx.send((realm::carve(want), land, seed));
+            });
             board.job = Some(Mutex::new(rx));
         }
-    }
-    if let Some(j) = &board.job {
-        let rx = j.lock().unwrap();
+        let rx = board.job.as_ref().unwrap().lock().unwrap();
         let got = if flow.block { rx.recv().ok() } else { rx.try_recv().ok() };
         drop(rx);
-        let Some(got) = got else { return };
+        let Some((made, mut land, seed)) = got else { return };
         board.job = None;
-        for (p, m) in got {
+        for (p, m) in made {
             board.meshes.insert(p, meshes.add(m));
         }
         // intanto può essere cambiata l'operazione
-        if !board.wanted().iter().all(|p| matches!(p, Piece::Demon(_))) {
+        if seed != board.seed {
             return;
         }
+        let sod = Sod { paint: images.add(land.color.take().unwrap()), who: images.add(land.who.take().unwrap()), ..default() };
+        let turf = turfs.add(Turf { base: StandardMaterial::default(), extension: sod });
+        board.land = Some(Laid { seed, mesh: meshes.add(land.mesh.take().unwrap()), turf, things: land.things });
+        (board.plat, board.relief) = (Some(land.plat), Some(land.relief));
     }
     (board.fresh, board.lit) = (false, false);
+    board.stir = board.clock + 1.0;
     old.iter().for_each(|e| cmd.entity(e).despawn());
     let skin = MeshMaterial3d(mats.0.clone());
     let root = cmd.spawn((Only, Part::Root, Transform::default(), Visibility::Hidden)).id();
-    let rim = meshes.add(realm::frame());
     let spawn = |cmd: &mut Commands, up: Entity, part: Part, piece: Piece| {
         let Some(m) = board.meshes.get(&piece) else { return };
         let foe = matches!(piece, Piece::Demon(_)) as u32;
@@ -834,75 +958,69 @@ pub fn build(
     if let Some(m) = board.meshes.get(&Piece::Desk) {
         cmd.spawn((Only, style::Bare, Mesh3d(m.clone()), skin.clone(), Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
     }
+    let Some(land) = &board.land else { return };
+    cmd.spawn((Only, style::Bare, Mesh3d(land.mesh.clone()), MeshMaterial3d(land.turf.clone()), NotShadowCaster, NoFrustumCulling, Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
+    let plat = board.plat.as_ref().unwrap();
+    for (n, i) in land.things.iter().enumerate() {
+        let turn = Quat::from_rotation_y(i.turn);
+        let rest = Transform::from_translation(board.on(i.at) - Vec3::Y * 0.02).with_rotation(turn).with_scale(Vec3::splat(i.size * K));
+        spawn(&mut cmd, root, Part::Thing { spot: plat.zone(i.at), at: i.at, when: i.when, rest, late: rnd(n as u32, 31) }, i.piece);
+    }
     spawn(&mut cmd, root, Part::Heart, Piece::Heart);
     spawn(&mut cmd, root, Part::Angel, Piece::Angel);
     spawn(&mut cmd, root, Part::Shade, Piece::Demon(5));
-    for (k, p) in CANDLES.into_iter().enumerate() {
-        spawn(&mut cmd, root, Part::Candle(k), Piece::Candle);
-        if let Some(m) = board.meshes.get(&Piece::Dish) {
-            cmd.spawn((Only, Mesh3d(m.clone()), skin.clone(), Transform::from_translation(p).with_scale(Vec3::splat(K)), Visibility::Inherited, ChildOf(root)));
-        }
-    }
     if let Some(m) = board.meshes.get(&Piece::Eye) {
         let bird = cmd.spawn((Only, Part::Bird, Mesh3d(m.clone()), skin.clone(), Transform::default(), Visibility::Hidden, ChildOf(root))).id();
         [-1.0, 1.0].into_iter().for_each(|x| spawn(&mut cmd, bird, Part::Wing(x), Piece::Wing));
     }
-    for (k, c) in board.cells.iter().enumerate() {
-        let tile = cmd.spawn((Only, Part::Tile(k), Transform::from_translation(at(c)), Visibility::Inherited, ChildOf(root))).id();
-        let seed = board.look_of(k);
-        let kind = realm::soil(c);
-        let over = Quat::from_rotation_x(PI);
-        for (face, piece) in [Piece::Soil(kind, seed), Piece::Flesh(seed % 4)].into_iter().enumerate() {
-            let Some(m) = board.meshes.get(&piece) else { continue };
-            let t = Transform::from_scale(Vec3::splat(K)).with_rotation(if face == 1 { over } else { Quat::IDENTITY });
-            cmd.spawn((Only, Mesh3d(m.clone()), skin.clone(), t, Visibility::Inherited, ChildOf(tile)));
+    for (k, c) in board.cells.iter().enumerate().filter(|c| !c.1.heart()) {
+        for w in Work::ALL {
+            spawn(&mut cmd, root, Part::Work { tile: k, what: *w }, Piece::Work(*w));
         }
-        for (face, list) in realm::faces(c, seed).into_iter().enumerate() {
-            for (n, p) in list.into_iter().enumerate() {
-                // la stessa terra della tessera: le chiazze di carne ne hanno quattro in tutto
-                let s = if face == 1 { seed % 4 } else { seed };
-                let y = HALF + realm::rise(face, kind, s, p.at) - 0.05;
-                let rest = Transform::from_translation(vec3(p.at.x, y, p.at.y) * K).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::splat(p.size * K));
-                let late = 0.55 * rnd(n as u32, seed + face as u32 * 9);
-                spawn(&mut cmd, tile, Part::Prop { tile: k, face, rest, late }, p.piece);
-            }
+        for slot in 0..SLOTS.len() {
+            // il grosso sta con le folle piene
+            let who = if slot == 4 { 5 } else { [0, 3, 1, 4, 0, 2, 3][slot] };
+            spawn(&mut cmd, root, Part::Pawn { tile: k, slot }, Piece::Demon(who));
         }
-        if !c.heart() {
-            for w in Work::ALL {
-                spawn(&mut cmd, tile, Part::Work { tile: k, what: *w }, Piece::Work(*w));
-            }
-            for slot in 0..SLOTS.len() {
-                // il grosso sta con le folle piene
-                let who = if slot == 4 { 5 } else { [0, 3, 1, 4, 0, 2, 3][slot] };
-                spawn(&mut cmd, root, Part::Pawn { tile: k, slot }, Piece::Demon(who));
-            }
-            spawn(&mut cmd, tile, Part::Flag(k), Piece::Banner);
-            spawn(&mut cmd, tile, Part::Trench(k), Piece::Trench);
+        if c.col > 0 {
+            spawn(&mut cmd, root, Part::Flag(k), Piece::Banner);
         }
-        let glow = plain.add(veil(StandardMaterial { base_color: Color::BLACK, unlit: true, ..default() }));
-        cmd.spawn((Only, Part::Rim(k), Mesh3d(rim.clone()), MeshMaterial3d(glow), NotShadowCaster, Transform::default(), Visibility::Hidden, ChildOf(tile)));
+        spawn(&mut cmd, root, Part::Trench(k), Piece::Trench);
     }
-    // le luci del tavolo grande: un lume caldo che fa ombra, uno freddo di fronte, il rosso del Cuore
-    let lamps = [(vec3(-15.0, 21.0, -9.0), vec3(1.0, 0.78, 0.50), 260.0e6, true), (vec3(11.0, 19.0, 17.0), vec3(0.42, 0.62, 1.0), 95.0e6, false)];
+    // le luci del tavolo grande: un sole basso che fa ombra, il cielo di fronte, il rosso del Cuore
+    let lamps = [(SUN, vec3(1.0, 0.86, 0.66), 1150.0e6, true), (vec3(16.0, 34.0, 26.0), vec3(0.50, 0.66, 1.0), 330.0e6, false)];
     for (from, c, power, shade) in lamps {
         let light = SpotLight {
             color: Color::linear_rgb(c.x, c.y, c.z),
             intensity: power,
-            range: 90.0,
+            range: 140.0,
             radius: 0.5,
-            inner_angle: 0.36,
-            outer_angle: 0.74,
+            inner_angle: 0.60,
+            outer_angle: 0.80,
             shadow_maps_enabled: shade,
             ..default()
         };
-        cmd.spawn((Only, Lume(power), light, super::lit(), Transform::from_translation(SPOT + from).looking_at(SPOT, Vec3::X), Visibility::Hidden));
+        cmd.spawn((Only, Lume { power, hue: c, sun: shade }, light, super::lit(), Transform::from_translation(SPOT + from).looking_at(SPOT, Vec3::X), Visibility::Hidden));
     }
-    let red = PointLight { color: Color::linear_rgb(1.0, 0.10, 0.05), intensity: 9.0e6, range: 14.0, ..default() };
-    cmd.spawn((Only, Lume(red.intensity), red, Transform::from_translation(SPOT + vec3(9.0, 4.4, 0.0)), Visibility::Hidden));
+    let hue = vec3(1.0, 0.10, 0.05);
+    let red = PointLight { color: Color::linear_rgb(hue.x, hue.y, hue.z), intensity: 9.0e6, range: 16.0, ..default() };
+    let heart = board.heart_at();
+    cmd.spawn((Only, Lume { power: red.intensity, hue, sun: false }, red, Transform::from_translation(SPOT + heart + Vec3::Y * 4.0), Visibility::Hidden));
+    if std::mem::take(&mut board.wait) {
+        board.deal();
+    }
 }
 /// Una luce del tavolo grande.
 #[derive(Component)]
-pub struct Lume(f32);
+pub struct Lume {
+    power: f32,
+    hue: Vec3,
+    sun: bool,
+}
+/// Da dove viene il sole sul tavolo.
+const SUN: Vec3 = vec3(-27.0, 30.0, -17.0);
+/// Quanto resta sera dopo aver perso tempo a spiare.
+const DUSK: f32 = 0.55;
 
 // ------------------------------------------------------------------------------ movimento
 
@@ -914,10 +1032,10 @@ pub fn run(
     mut look: ResMut<Look>,
     mut cloud: ResMut<Cloud>,
     mut style: ResMut<Style>,
-    mut plain: ResMut<Assets<Plain>>,
+    mut turfs: ResMut<Assets<Turf>>,
     mut fog: Single<&mut DistanceFog, With<Cam>>,
-    mut parts: Query<(&Part, &mut Transform, &mut Visibility, Option<&MeshMaterial3d<Plain>>), Without<Lume>>,
-    mut lumes: Query<(&Lume, &mut Visibility, Option<&mut SpotLight>, Option<&mut PointLight>)>,
+    mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Lume>>,
+    mut lumes: Query<(&Lume, &mut Transform, &mut Visibility, Option<&mut SpotLight>, Option<&mut PointLight>)>,
 ) {
     let board = &mut *board;
     let dt = time.delta_secs().min(0.05);
@@ -925,9 +1043,10 @@ pub fn run(
     let t = board.clock;
 
     // ------------------------------------------------------------- il racconto
-    if board.dive >= 1.0 {
+    if board.dive >= 1.0 && !board.fresh {
         if board.beat.as_ref().is_some_and(|b| t >= b.1 + b.2) {
             (board.beat, board.news) = (None, true);
+            board.story.clear();
         }
         if board.beat.is_none() {
             match board.queue.pop_front() {
@@ -954,11 +1073,11 @@ pub fn run(
     }
 
     // ------------------------------------------------------------- la telecamera
-    let seen = board.focus.map(|k| (k, 0.72)).or(board.gaze.map(|k| (k, 0.22)));
-    let to = seen.and_then(|(k, w)| Some((board.cells.get(k)?, w))).map_or(Vec3::ZERO, |(c, w)| at(c).with_y(0.0) * w);
+    let seen = board.focus.map(|k| (k, 0.80)).or(board.gaze.map(|k| (k, 0.10)));
+    let to = seen.map_or(Vec3::ZERO, |(k, w)| board.at(k).with_y(0.0) * w);
     let k = 1.0 - (-3.2 * dt).exp();
     board.eye += (to - board.eye) * k;
-    let near = if board.focus.is_some() { 1.0 } else if board.gaze.is_some() { 0.16 } else { 0.0 };
+    let near = if board.focus.is_some() { 1.0 } else if board.gaze.is_some() { 0.06 } else { 0.0 };
     board.near += (near - board.near) * k;
     board.low += (board.tray as u8 as f32 - board.low) * k;
     let was = board.dive;
@@ -982,86 +1101,142 @@ pub fn run(
         if big {
             fog.color = Color::linear_rgb(0.004, 0.003, 0.004);
             fog.directional_light_color = Color::BLACK;
-            fog.falloff = FogFalloff::ExponentialSquared { density: 0.010 };
+            fog.falloff = FogFalloff::ExponentialSquared { density: 0.004 };
         } else {
             style.set_changed();
         }
     }
 
-    // ------------------------------------------------------------- le luci e le candele
+    // ------------------------------------------------------------- le luci
     let open = board.heart.now(t);
     let left = board.light.map_or(1.0, |l| l.now(t));
-    for (l, mut v, spot, point) in &mut lumes {
+    let dusk = board.dusk.map_or(0.0, |l| l.now(t));
+    if board.dusk.is_some_and(|d| d.b == 1.0 && t > d.from + d.len) {
+        board.dusk = Some(Tw { a: 1.0, b: DUSK, from: t, len: 1.4, ease: Ease::Soft });
+    }
+    for (l, mut to, mut v, spot, point) in &mut lumes {
         v.set_if_neq(if big { Visibility::Visible } else { Visibility::Hidden });
         if let Some(mut s) = spot {
-            s.intensity = l.0 * left * (1.0 + 0.02 * (t * 9.0).sin() * (t * 5.3).sin());
+            s.intensity = l.power * left * if l.sun { 1.0 - 0.72 * dusk } else { 1.0 - 0.35 * dusk };
+            if l.sun {
+                // scendendo il sole gira, si arrossa e allunga le ombre
+                let c = l.hue.lerp(vec3(1.0, 0.36, 0.14), dusk);
+                s.color = Color::linear_rgb(c.x, c.y, c.z);
+                let from = SUN * vec3(1.0 + 0.30 * dusk, 1.0 - 0.45 * dusk, 1.0 - 1.5 * dusk);
+                let new = Transform::from_translation(SPOT + from).looking_at(SPOT, Vec3::X);
+                if *to != new {
+                    *to = new;
+                }
+            }
         }
         if let Some(mut p) = point {
-            // il rosso del Cuore cresce quando le lampade calano
-            p.intensity = l.0 * (1.0 + 5.0 * open) * (0.7 + 0.5 * (t * 6.6).sin().max(0.0)) * (1.6 - 0.6 * left.min(1.0));
-            p.range = 14.0 + 12.0 * open;
+            // il rosso del Cuore cresce quando la luce cala
+            p.intensity = l.power * (1.0 + 5.0 * open) * (0.7 + 0.5 * (t * 6.6).sin().max(0.0)) * (1.6 - 0.6 * left.min(1.0)) * (1.0 + 1.5 * dusk);
+            p.range = 16.0 + 12.0 * open;
         }
     }
-    let wax = board.wax.map_or(1.0, |w| w.now(t));
-    if big && (t * 22.0).floor() != ((t - dt) * 22.0).floor() {
-        for p in CANDLES {
-            let top = SPOT + p + Vec3::Y * (17.3 * wax * K + 0.10);
-            let burn = 1.0 + 1.6 * board.wax.is_some_and(|w| t < w.from + w.len) as u8 as f32;
-            cloud.fire(top, vec3(0.0, 0.9 * burn, 0.0), 0.34 * burn, 0.30, rgb(0xffb040, 5.0));
-        }
-    }
-    // ------------------------------------------------------------- i pezzi
     let beat = {
         // due colpi vicini e una pausa
         let u = (t * 1.05).fract();
         let one = |c: f32| (-((u - c) * 13.0).powi(2)).exp();
         one(0.15) + 0.6 * one(0.36)
     };
-    for (part, mut to, mut seen, glow) in &mut parts {
+
+    // ------------------------------------------------------------- le frecce e le luci sulla terra
+    let story: Vec<Aim> = board.story.iter().filter(|s| t >= s.1).map(|s| s.0).collect();
+    let want = if board.beat.is_some() { story } else { board.aims.clone() };
+    board.grown.retain(|g| want.contains(&g.0));
+    for a in want.into_iter().take(ARROWS) {
+        match board.grown.iter_mut().find(|g| g.0 == a) {
+            Some(g) => g.1 = (g.1 + dt / 0.45).min(1.0),
+            None => board.grown.push((a, 0.0)),
+        }
+    }
+    let lay = board.veil.map_or(400.0, |v| v.now(t));
+    let busy = board.beat.is_some();
+    let k = 1.0 - (-11.0 * dt).exp();
+    for (n, i) in board.tiles.iter_mut().enumerate() {
+        let to = board.marks.iter().find(|m| m.zone == n).filter(|_| !busy).map_or((i.glow.0, 0.0, 0.0, i.glow.3), |m| (m.hue, m.power, m.fill, m.hatch as u8 as f32));
+        let g = &mut i.glow;
+        // appena accesa prende subito il suo colore, poi lo cambia piano
+        g.0 = if g.1 < 0.02 { to.0 } else { g.0.lerp(to.0, k) };
+        (g.1, g.2, g.3) = (g.1 + (to.1 - g.1) * k, g.2 + (to.2 - g.2) * k, to.3);
+    }
+    if let Some(l) = &board.land
+        && let Some(mut m) = turfs.get_mut(&l.turf)
+    {
+        let sites: Vec<Vec2> = (0..board.tiles.len()).map(|k| board.site(k)).collect();
+        let s = &mut m.extension.tides;
+        for (k, i) in board.tiles.iter().enumerate().take(ZONES) {
+            s.tide[k] = vec4(i.tide.from.x, i.tide.from.y, i.tide.far.now(t), 0.0);
+            let flash = i.rim.1.now(t);
+            let (hue, power) = if flash > 0.01 { (i.rim.0, flash * 1.6) } else { (i.glow.0, i.glow.1) };
+            s.tone[k] = vec4(i.tide.was, i.tide.to, i.glow.2.max(flash * 0.8), i.glow.3);
+            s.glow[k] = hue.extend(power);
+        }
+        for k in 0..ARROWS {
+            let Some((a, u)) = board.grown.get(k) else {
+                s.dye[k] = Vec4::ZERO;
+                continue;
+            };
+            let (from, to) = (sites[a.from], sites[a.to]);
+            let d = (to - from).normalize_or(Vec2::X);
+            let (from, to) = (from + d * 2.0, to - d * 5.0);
+            s.path[k] = vec4(from.x, from.y, to.x, to.y);
+            let c = if a.ours { vec3(1.0, 0.62, 0.14) } else { vec3(1.0, 0.07, 0.03) };
+            s.dye[k] = c.extend(u * u * (3.0 - 2.0 * u));
+        }
+        s.size = vec4(plat::HALF.x, plat::HALF.y, lay, beat);
+        s.dial = vec4(dusk, 1.0, open, 0.0);
+    }
+
+    // ------------------------------------------------------------- i pezzi
+    let stir = t < board.stir || lay < 200.0;
+    for (part, mut to, mut seen) in &mut parts {
         let mut hide = false;
         let new = match part {
             Part::Root => {
-                hide = board.cells.is_empty();
+                hide = board.cells.is_empty() || board.land.is_none();
                 if big { Transform::from_translation(SPOT) } else { Transform::from_translation(top).with_scale(Vec3::splat(MINI)) }
             }
-            Part::Tile(k) => {
-                let (Some(c), Some(i)) = (board.cells.get(*k), board.tiles.get(*k)) else { continue };
-                let s = i.shake.fade(t);
-                let j = vec3((t * 71.0 + *k as f32).sin(), (t * 93.0).sin().abs(), (t * 83.0).cos()) * s;
-                let turn = i.turn.now(t);
-                let up = i.drop.now(t) + i.hop.now(t);
-                let lean = Quat::from_rotation_z((t * 60.0).sin() * s * 0.25);
-                Transform::from_translation(at(c) + Vec3::Y * up + j).with_rotation(lean * Quat::from_rotation_x(-turn))
-            }
-            Part::Prop { tile, face, rest, late } => {
-                let Some(i) = board.tiles.get(*tile) else { continue };
-                let g = &i.grow[*face];
-                let u = (g.now(t) * (1.0 + late) - late).clamp(0.0, 1.0);
-                hide = u <= 0.001;
-                let mut r = *rest;
-                if g.b > 0.5 {
-                    // si alza come nei libri che si aprono: da sdraiato, oltre la verticale, e torna
-                    let v = u - 1.0;
-                    let e = 1.0 + 2.6 * v * v * v + 1.6 * v * v;
-                    r.rotation *= Quat::from_rotation_x((1.0 - e) * 1.35);
-                    r.scale *= vec3(0.6 + 0.4 * e, e.max(0.02), 0.6 + 0.4 * e);
-                } else {
-                    // crolla: si piega di lato e affonda
-                    r.rotation *= Quat::from_rotation_z((1.0 - u) * (0.5 + late));
-                    r.translation.y -= (1.0 - u) * 0.35;
-                    r.scale *= vec3(1.0, u.max(0.02), 1.0);
+            Part::Thing { spot, at, when, rest, late } => {
+                let shake = board.tiles.get(spot.zone).map_or(0.0, |i| i.shake.fade(t));
+                // sono tante: quando la terra è ferma non si toccano
+                if !stir && shake <= 0.0 {
+                    continue;
                 }
-                if *face == 1 { Transform::from_rotation(Quat::from_rotation_x(PI)) * r } else { r }
+                let f = foul(&board.tiles, spot, *at, t);
+                let on = match when {
+                    When::Always => 1.0,
+                    When::Clean => (0.62 - f + 0.16 * late) / 0.30,
+                    When::Foul => (f - 0.42 - 0.16 * late) / 0.30,
+                };
+                let on = on.min((lay - at.x - 14.0 * late) / 22.0).clamp(0.0, 1.0);
+                hide = on <= 0.0;
+                let mut r = *rest;
+                // si alza di slancio, passa la misura e torna
+                let v = on - 1.0;
+                let e = 1.0 + 2.6 * v * v * v + 1.6 * v * v;
+                r.scale *= vec3(0.5 + 0.5 * e, e.max(0.02), 0.5 + 0.5 * e);
+                if *when == When::Clean && on < 1.0 {
+                    // un albero cade di lato
+                    r.rotation = Quat::from_rotation_z((1.0 - on) * (late - 0.5).signum() * 1.1) * r.rotation;
+                }
+                r.translation += vec3((t * 71.0 + late * 9.0).sin(), (t * 93.0 + late * 5.0).sin().abs(), (t * 83.0).cos()) * shake * 0.8;
+                r
             }
             Part::Work { tile, what } => {
                 let (Some(c), Some(i)) = (board.cells.get(*tile), board.tiles.get(*tile)) else { continue };
                 let u = i.work.now(t);
                 // mentre crolla la zona non ha già più niente: vale l'ultima che c'era
                 hide = u <= 0.01 || c.work.is_some_and(|w| w != *what) || c.work.is_none() && i.work.b > 0.0;
+                if hide {
+                    seen.set_if_neq(Visibility::Hidden);
+                    continue;
+                }
                 let pulse = 1.0 + 0.030 * (t * 2.6 + *tile as f32).sin();
-                let s = K * 0.92 * u.max(0.01);
-                let r = Transform::from_translation((WORK + Vec3::Y * HALF) * K).with_scale(vec3(s * pulse, s * (2.0 - pulse), s * pulse));
-                Transform::from_rotation(Quat::from_rotation_x(PI)) * r
+                let s = K * 0.88 * u.max(0.01);
+                Transform::from_translation(board.on(board.site(*tile) + WORK) - Vec3::Y * 0.05).with_scale(vec3(s * pulse, s * (2.0 - pulse), s * pulse))
             }
             Part::Flag(k) => {
                 let Some(i) = board.tiles.get(*k) else { continue };
@@ -1070,15 +1245,19 @@ pub fn run(
                 // cade dall'alto e si pianta
                 let high = if i.flag.b > 0.5 { (1.0 - u) * 6.0 } else { 0.0 };
                 let fall = if i.flag.b > 0.5 { 0.0 } else { (1.0 - u) * 1.5 };
-                Transform::from_translation(vec3(8.5, HALF, 8.0) * K + Vec3::Y * high)
+                Transform::from_translation(board.on(board.site(*k) + vec2(8.0, 6.0)) + Vec3::Y * high)
                     .with_rotation(Quat::from_rotation_z(-fall) * Quat::from_rotation_y(0.05 * (t * 1.3 + *k as f32).sin()))
-                    .with_scale(Vec3::splat(K * 0.95))
+                    .with_scale(Vec3::splat(K * 0.85))
             }
             Part::Pawn { tile, slot } => {
-                let (Some(c), Some(i)) = (board.cells.get(*tile), board.tiles.get(*tile)) else { continue };
+                let Some(i) = board.tiles.get(*tile) else { continue };
                 let p = &i.pawns[*slot];
                 let size = p.size.now(t);
                 hide = size <= 0.01;
+                if hide {
+                    seen.set_if_neq(Visibility::Hidden);
+                    continue;
+                }
                 let n = (*tile * 7 + *slot) as u32;
                 // chi è fermo saltella ogni tanto sul posto; chi viaggia va a balzi
                 let w = p.walk.now(t);
@@ -1091,53 +1270,34 @@ pub fn run(
                 let hop = if moving { (u * PI).sin() } else if u < 0.28 { (u / 0.28 * PI).sin() * (1.0 - sleep) } else { 0.0 };
                 // chi dorme si accuccia e respira piano
                 let low = 1.0 - sleep * (0.42 - 0.05 * (t * 1.7 + n as f32).sin());
-                let q = SLOTS[*slot] * K;
-                let y = HALF * K + i.drop.now(t) + i.hop.now(t);
                 let turn = PI + (rnd(n, 3) - 0.5) * 1.3 + (beat.floor() * 1.7).sin() * 0.22;
                 let turn = if moving {
                     let back = rush > 0.0 && t > p.rush.1.from + p.rush.1.len * 0.5;
-                    let d = if p.walk.b < 0.5 { p.from } else { p.rush.0 * if back { -1.0 } else { 1.0 } - p.from }; (-d.x).atan2(-d.y)
+                    let d = if p.walk.b < 0.5 { p.from } else { p.rush.0 * if back { -1.0 } else { 1.0 } - p.from };
+                    (-d.x).atan2(-d.y)
                 } else {
                     turn
                 };
-                Transform::from_translation(at(c) + vec3(q.x + off.x, y + hop * 0.22, q.y + off.y))
+                let ground = board.on(board.site(*tile) + SLOTS[*slot] + off / K);
+                Transform::from_translation(ground + Vec3::Y * hop * 0.22)
                     .with_rotation(Quat::from_rotation_y(turn) * Quat::from_rotation_x(-0.16 * hop))
                     .with_scale(Vec3::splat(K * PAWN * size) * vec3(1.0 + 0.08 * sleep, low * (1.0 + 0.10 * hop), 1.0 + 0.08 * sleep))
             }
-            Part::Rim(k) => {
-                let Some(i) = board.tiles.get(*k) else { continue };
-                let u = i.rim.1.now(t);
-                let mark = board.marks.iter().find(|m| m.0 == *k).filter(|_| board.beat.is_none());
-                hide = u <= 0.01 && mark.is_none();
-                if !hide
-                    && let Some(mut m) = glow.and_then(|g| plain.get_mut(&g.0))
-                {
-                    let pulse = 0.75 + 0.25 * (t * 3.2).sin();
-                    let c = i.rim.0 * u * u * 14.0 + mark.map_or(Vec3::ZERO, |m| m.1 * m.2 * pulse * 6.0);
-                    m.base.base_color = Color::linear_rgb(c.x, c.y, c.z);
-                }
-                // sta sempre sulla faccia in vista
-                let up = if i.turn.now(t).cos() >= 0.0 { 1.0 } else { -1.0 };
-                Transform::from_translation(Vec3::Y * up * HALF * K).with_scale(Vec3::splat(K))
-            }
             Part::Heart => {
-                let c: Vec<&Cell> = board.cells.iter().filter(|c| c.heart()).collect();
-                let gone = c.iter().any(|c| c.ours);
-                hide = c.is_empty() || gone;
-                let mid = c.iter().map(|c| at(c)).sum::<Vec3>() / c.len().max(1) as f32;
-                let u = board.beat_of_heart.now(t).max(0.02);
-                let s = K * u * (1.0 + 0.32 * open);
-                Transform::from_translation(mid + Vec3::Y * (HALF * K + 0.5 * open)).with_scale(vec3(s * (1.0 + 0.055 * beat), s * (1.0 + 0.03 * beat), s * (1.0 + 0.055 * beat)))
+                hide = !board.cells.iter().any(|c| c.heart() && !c.ours);
+                let u = board.beat_of_heart.now(t).max(0.02) * ((lay - 60.0) / 20.0).clamp(0.02, 1.0);
+                let s = K * 1.35 * u * (1.0 + 0.32 * open);
+                Transform::from_translation(board.heart_at() + Vec3::Y * 0.5 * open).with_scale(vec3(s * (1.0 + 0.055 * beat), s * (1.0 + 0.03 * beat), s * (1.0 + 0.055 * beat)))
             }
             Part::Trench(k) => {
                 let Some(i) = board.tiles.get(*k) else { continue };
                 let u = i.dig.now(t);
                 hide = u <= 0.01;
-                Transform::from_translation(Vec3::Y * (HALF * K - 0.25 * (1.0 - u.min(1.0)))).with_scale(vec3(K, K * u.max(0.01), K))
+                let s = K * 0.72;
+                Transform::from_translation(board.at(*k) - Vec3::Y * 0.25 * (1.0 - u.min(1.0))).with_scale(vec3(s, s * 1.2 * u.max(0.01), s))
             }
-            Part::Candle(k) => Transform::from_translation(CANDLES[*k] + Vec3::Y * 0.10).with_scale(vec3(K, K * wax, K)),
             Part::Bird => {
-                let pose = board.bird.and_then(|(k, from)| Some((at(board.cells.get(k)?), (t - from) / BIRD))).filter(|b| b.1 < 1.0);
+                let pose = board.bird.map(|(k, from)| (board.at(k), (t - from) / BIRD)).filter(|b| b.1 < 1.0);
                 hide = pose.is_none();
                 pose.map_or(Transform::default(), |(k, u)| flight(k, u))
             }
@@ -1148,28 +1308,25 @@ pub fn run(
             Part::Angel => {
                 let go = board.trip.map(|g| (g, (t - g.start) / TRIP)).filter(|g| g.1 < 1.0 && g.0.to < board.cells.len());
                 hide = go.is_none();
-                go.map_or(Transform::default(), |(g, u)| travel(g, at(&board.cells[g.to]), u))
+                go.map_or(Transform::default(), |(g, u)| travel(g, board.at(g.to), u))
             }
             Part::Shade => {
                 // tra la lampada e il tavolo, fuori dall'inquadratura: ne arriva solo l'ombra, enorme
                 let u = board.shadow.map_or(2.0, |s| (t - s) / 1.9);
                 hide = !(0.0..1.0).contains(&u);
                 let side = vec3(-9.0, 0.0, 15.0).normalize();
-                Transform::from_translation(vec3(-15.0, 21.0, -9.0) * 0.74 + side * (u - 0.5) * 13.0 - Vec3::Y * (1.2 + 0.25 * (u * 25.0).sin().abs()))
+                Transform::from_translation(SUN * vec3(1.2, 0.7, 0.2) * 0.62 + side * (u - 0.5) * 16.0 - Vec3::Y * (1.2 + 0.25 * (u * 25.0).sin().abs()))
                     .with_rotation(Quat::from_rotation_y(PI / 2.0 + 0.6) * Quat::from_rotation_x(-0.6))
-                    .with_scale(Vec3::splat(1.15))
+                    .with_scale(Vec3::splat(1.6))
             }
         };
         if *to != new {
             *to = new;
         }
-        let rest = Visibility::Inherited;
-        seen.set_if_neq(if hide { Visibility::Hidden } else { rest });
+        seen.set_if_neq(if hide { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 
-/// Dove stanno le candele, attorno alla mappa.
-const CANDLES: [Vec3; 4] = [vec3(-13.6, 0.0, -7.2), vec3(-14.6, 0.0, 5.6), vec3(13.4, 0.0, -8.0), vec3(12.2, 0.0, 7.4)];
 /// La colomba parte in basso a destra, dalla mano di chi gioca, gira attorno alla zona e ci si posa.
 fn flight(to: Vec3, u: f32) -> Transform {
     let hand = vec3(6.0, 9.0, 17.0);
@@ -1191,7 +1348,7 @@ fn flight(to: Vec3, u: f32) -> Transform {
 }
 /// L'angelo sul tavolo: cade e vince, cade e lo ributtano indietro, o salta la linea e torna.
 fn travel(g: Trip, to: Vec3, u: f32) -> Transform {
-    let ground = to + Vec3::Y * HALF * K;
+    let ground = to;
     let face = |d: Vec3| Transform::default().looking_to(d.with_y(0.0).normalize_or(Vec3::NEG_Z), Vec3::Y).rotation;
     let size = K * 2.9;
     let (p, r) = match g.kind {
@@ -1210,7 +1367,7 @@ fn travel(g: Trip, to: Vec3, u: f32) -> Transform {
             (ground + vec3(-13.0 * v, 9.0 * v * (1.15 - v), 9.0 * v), Quat::from_euler(EulerRot::YXZ, PI + v * 5.0, v * 13.0, v * 4.0))
         }
         Kindly::Raid => {
-            let start = g.from + Vec3::Y * HALF * K;
+            let start = g.from;
             let arc = |v: f32| start.lerp(ground, v) + Vec3::Y * 5.5 * 4.0 * v * (1.0 - v) * 0.8;
             let d = ground - start;
             if u < 0.42 {
@@ -1228,8 +1385,8 @@ fn travel(g: Trip, to: Vec3, u: f32) -> Transform {
 }
 
 fn fire(b: &Board, c: Cue, cloud: &mut Cloud, view: &mut View, look: &mut Look) {
-    let mid = |k: usize| SPOT + at(&b.cells[k]) + Vec3::Y * HALF * K;
-    let side = SIDE * K;
+    let mid = |k: usize| b.point(k) + Vec3::Y * 0.1;
+    let side = WIDE;
     match c {
         Cue::Say(s, k, v) => view.pending.push(Ev::Sound(s, look.eye().lerp(mid(k), 0.25), v)),
         Cue::Shake(v) => look.shake(v),
@@ -1304,7 +1461,7 @@ fn fire(b: &Board, c: Cue, cloud: &mut Cloud, view: &mut View, look: &mut Look) 
             }
         }
         Cue::Blast(k) => {
-            let p = mid(k) + vec3(WORK.x, 4.0, WORK.z) * K;
+            let p = mid(k) + vec3(WORK.x, 4.0, WORK.y) * K;
             cloud.star(p, 3.4, 0.16, rgb(0xffe2a0, 9.0));
             cloud.ring(p, Vec3::Y, 4.6, 0.45, rgb(0xff8a30, 4.0));
             for n in 0..18 {

@@ -575,7 +575,9 @@ pub fn from_args() -> Option<Script> {
         "gioco" => vec![90, 150, 210, 240, 300],
         "corazza" => vec![48, 54, 60, 66, 72, 110, 140, 160, 180, 200, 220, 240],
         // il menu, le opzioni, la pausa nel deposito
-        "guerra" => vec![100, 128, 170, 214, 244, 290, 360, 420, 470, 530, 575, 594, 600, 606, 612, 625, 660],
+        // `--parte 1/2/3`: una guerra già cominciata, col suo racconto
+        "guerra" if part() > 0 => (2..34).map(|k| k * 30).collect(),
+        "guerra" => vec![60, 90, 120, 200, 240, 280, 345, 450, 490, 520, 600, 640, 690, 740, 760, 772, 784, 800],
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
@@ -1860,18 +1862,19 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         }
         if part == 0 {
             match f {
-                130 => flow.pick = 2,
-                180 => flow.pick = 0,
-                215 => flow.pick = 1,
-                245 => flow.force = Some(Act::Battle(1)),
-                330 => flow.pick = 1,
-                370 => flow.force = Some(Act::Eye),
-                540 => flow.pick = 2,
-                580 => flow.force = Some(Act::Deploy(2)),
+                210 => flow.force = Some(Act::Choose(2)),
+                290 => flow.force = Some(Act::Choose(0)),
+                350 => flow.force = Some(Act::Choose(1)),
+                410 => flow.force = Some(Act::Battle(1)),
+                470 => flow.force = Some(Act::Choose(1)),
+                500 => (flow.front.over, flow.dirty) = (Some(6), true),
+                540 => (flow.front.over, flow.force) = (None, Some(Act::Eye)),
+                700 => flow.force = Some(Act::Choose(2)),
+                750 => flow.force = Some(Act::Deploy(2)),
                 _ => {}
             }
         } else if f == 900 {
-            flow.pick = 1;
+            flow.force = Some(Act::Choose(1));
         } else if f == 940 {
             flow.force = Some(Act::Linger);
         }
