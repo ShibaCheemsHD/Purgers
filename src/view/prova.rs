@@ -1102,6 +1102,12 @@ pub fn plugin(app: &mut App) {
                     l.yaw = yaw;
                     if std::env::args().any(|a| a == "mantice") {
                         let side = d.cross(Vec3::Y);
+                        // `--vicino`: solo la spallata, vista di fianco
+                        if std::env::args().any(|a| a == "--vicino") {
+                            s.spawn_bellows(p + d * 8.5, Mode::Fight);
+                            s.bellows[0].wind = 9.0;
+                            return;
+                        }
                         s.spawn_bellows(p + d * 42.0, Mode::Fight);
                         // una casa sulla sua strada, i compagni davanti, e un muro dietro cui ripararsi
                         let g = crate::sim::flora::Kind::House(0).grid(0);
@@ -4522,6 +4528,14 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     }
                     // la spallata la vede arrivare e la schiva all'indietro; fra un respiro e l'altro tiene le distanze
                     (_, Act::Slam) => (mv, dash) = (vec2(0.0, -1.0), m.t > 0.5 && m.t < 0.56),
+                    // dopo il secondo respiro gli spezza un ginocchio
+                    (2, Act::Stalk) if m.wind > 0.8 => {
+                        let side = if (p - m.pos).dot(m.ahead().cross(Vec3::Y)) > 0.0 { 0 } else { 1 };
+                        if m.knee[side][0] > 0.0 {
+                            (target, fire) = (m.on_knee(side, 0), true);
+                        }
+                        mv = if gap < 13.0 { vec2(0.0, -1.0) } else { mv };
+                    }
                     (1.., Act::Stalk) if m.wind < 3.5 && gap < 15.0 => mv = vec2(0.0, -1.0),
                     _ => {}
                 }
@@ -4535,6 +4549,14 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let to = far + (p + Vec3::Y * 1.8 - far).normalize() + (look - far).normalize() * 1.6;
                 let far = far.with_y(far.y.max(sim.soil.at(far) + 1.4));
                 l.fixed = Some((Transform::from_translation(far).looking_at(to, Vec3::Y), 0.85));
+                // finché cammina lo si guarda di fianco, dal basso; e di fianco quando muore
+                let side = m.ahead().cross(Vec3::Y);
+                if turn == 0 || m.act == Act::Dying {
+                    let at = m.pos - side * 13.5 + m.ahead() * if turn == 0 { 5.0 } else { 8.5 };
+                    let at = at.with_y(sim.soil.at(at) + 2.2);
+                    let at = Transform::from_translation(at).looking_at(m.pos + Vec3::Y * 4.4 + m.ahead() * 0.8, Vec3::Y);
+                    l.fixed = Some((at, 0.85));
+                }
                 if f % 30 == 0 {
                     println!("MANTICE {f}: respiro {turn} {:?} {:.1}s a {gap:.1} m, {:.1} m/s, pustole {:?}, vita {:.2}, ingoiati {}, chi gioca {:.0}", m.act, m.t, m.speed, m.boil, m.pool, m.eaten, sim.players[0].hp);
                 }

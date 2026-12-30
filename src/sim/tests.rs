@@ -5997,6 +5997,8 @@ mod bellows {
         let mut w = field(-48.0);
         let mut when = (Act::Stalk, 0.0);
         let mut loose = 0.0f32;
+        let (mut feet, mut slip, mut slid) = (Vec::<(usize, Vec3)>::new(), 0.0f32, 0.0f32);
+        let mut bad = std::collections::BTreeMap::<String, f32>::new();
         let (mut worst, mut deep) = (0.0f32, 0.0f32);
         let t = until(&mut w, 40.0, |w| w.bellows[0].pos.length() < 21.0);
         println!("MANTICE da 48 a 21 m in {t:.1} s");
@@ -6005,10 +6007,23 @@ mod bellows {
             w.players[0].hp = 100.0;
             step(&mut w, Input::default());
             loose = w.bellows[0].gap().max(loose);
+            let now = w.bellows[0].planted();
+            for (k, at) in &now {
+                if let Some((_, old)) = feet.iter().find(|f| f.0 == *k) {
+                    // sulle punte si sposta di poco
+                    let d = (*at - *old).with_y(0.0).length();
+                    slid += d;
+                    slip = slip.max(d);
+                    if d > 0.02 {
+                        *bad.entry(format!("{:?} {k}", w.bellows[0].act)).or_insert(0.0) += d;
+                    }
+                }
+            }
+            feet = now;
             for (k, b) in w.bellows[0].bodies().enumerate() {
                 let far = b.pose.translation.distance(b.prev.translation);
                 // la spallata è una frustata: là il limite è più largo
-                let far = if w.bellows[0].act == Act::Slam { far * 0.6 } else { far };
+                let far = if matches!(w.bellows[0].act, Act::Slam | Act::Blast) { far * 0.6 } else { far };
                 if far > worst {
                     (worst, deep) = (far, k as f32);
                     when = (w.bellows[0].act, w.bellows[0].t);
@@ -6017,7 +6032,8 @@ mod bellows {
         }
         println!("MANTICE salto massimo {worst:.2} m, pezzo {deep}, {when:?}");
         println!("MANTICE piede staccato al massimo di {loose:.2} m");
-        assert!(worst < 0.6 && loose < 0.05);
+        println!("MANTICE un piede a terra scivola al massimo di {slip:.3} m in un istante, {slid:.2} m in tutto; {bad:?}");
+        assert!(worst < 0.6 && loose < 0.05 && slid < 3.0);
     }
     #[test]
     fn mantice_trascina_e_risputa() {

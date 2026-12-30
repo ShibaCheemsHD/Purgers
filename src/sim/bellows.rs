@@ -2,10 +2,13 @@
 //! petto e inspira: trascina chi gioca, i compagni, le macerie, e strappa i muri dietro cui ci si ripara. Poi risputa
 //! tutto addosso. Le armi lo aprono: le pustole sgonfiano i polmoni, una metà del petto strappata non chiude più, un
 //! ginocchio rotto lo fa zoppicare. Lo uccide solo un miracolo in gola, cioè quando il petto è aperto.
+mod sway;
+
 use super::flayed::{damp, flat};
 use super::mantice::{ARM, FILLS, LEGS, SHIN, STRIDE, Stance, REST, joints, mould, sized};
 use super::voxel::{Grid, mat, raycast_world};
 use super::{G_DEBRIS, Body, DT, Ev, Group, Mode, Out, RAM, Rng, Shot, Snd, Target, World, wrap};
+use bevy::prelude::default;
 use bevy::math::{Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
 use std::f32::consts::{PI, TAU};
@@ -26,11 +29,11 @@ const HOLD: f32 = 0.95;
 const BLAST: f32 = 0.9;
 const SHUT: f32 = 1.5;
 const GASP: f32 = 5.0;
-const FALL: f32 = 1.5;
+const FALL: f32 = 2.4;
 /// Danni: masticato in gola, soffiato via, pestato.
 const PAIN: (f32, f32, f32) = (30.0, 26.0, 14.0);
 /// La spallata: quando cala, quando ha finito, danno.
-const SLAM: (f32, f32, f32) = (0.85, 1.7, 20.0);
+const SLAM: (f32, f32, f32) = (1.05, 2.0, 20.0);
 /// Quanto toglie un colpo pesante, uno di Caldaia, un istante di fiamma: a una pustola, a una metà del petto, a un ginocchio.
 const BOIL: (f32, f32, f32) = (0.50, 0.034, 0.016);
 const DOOR: (f32, f32, f32) = (0.17, 0.011, 0.005);
@@ -78,7 +81,7 @@ const fn slot(side: usize, k: usize) -> usize {
 pub struct Bellows {
     pub id: u32,
     parts: Vec<Option<Body>>,
-    /// I quattro gradi di pieno di ogni polmone: ognuno tiene i suoi buchi.
+    /// I sette gradi di pieno di ogni polmone: ognuno tiene i suoi buchi.
     lungs: [Vec<Body>; 2],
     pub pos: Vec3,
     /// Verso dove guarda: 0 = -z.
@@ -88,6 +91,7 @@ pub struct Bellows {
     pub t: f32,
     age: f32,
     how: Stance,
+    sway: sway::Sway,
     /// Secondi prima di poter risucchiare ancora.
     pub wind: f32,
     /// Vita di pustole, metà del petto, ginocchia: zero = perso.
@@ -113,11 +117,10 @@ fn smooth(x: f32) -> f32 {
 
 impl Bellows {
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        let full = self.fill();
-        self.parts.iter().flatten().chain(self.lungs.iter().filter_map(move |l| l.get(full)))
+        self.parts.iter().flatten().chain(self.lungs.iter().enumerate().filter_map(|(s, l)| l.get(self.fill(s))))
     }
-    fn fill(&self) -> usize {
-        (self.how.full * 3.0).round().clamp(0.0, 3.0) as usize
+    fn fill(&self, side: usize) -> usize {
+        self.how.level(side)
     }
     pub fn ahead(&self) -> Vec3 {
         vec3(-self.way.sin(), 0.0, -self.way.cos())
@@ -148,7 +151,7 @@ impl Bellows {
         self.knee.iter().flatten().filter(|k| **k <= 0.0).count()
     }
     pub fn on_boil(&self, side: usize, k: usize) -> Vec3 {
-        let b = &self.lungs[side][self.fill()];
+        let b = &self.lungs[side][self.fill(side)];
         let (mut sum, mut n) = (Vec3::ZERO, 0.0);
         for i in pustule(b, k) {
             (sum, n) = (sum + b.grid.center(b.grid.cell_of(i)), n + 1.0);
@@ -203,7 +206,7 @@ impl Bellows {
         }
         for (s, l) in self.lungs.iter().enumerate() {
             // quale delle due si guarda dopo, dal punto colpito
-            if let Some(b) = l.get(self.fill()) {
+            if let Some(b) = l.get(self.fill(s)) {
                 test(b, Hit::Boil(s, 0));
             }
         }
@@ -234,9 +237,11 @@ impl Bellows {
                 h.1 * (shot.power / 1.3)
             }
         };
+        // un colpo pesante lo sente tutto il corpo, una raffica appena
+        self.flinch(dir, if shot.force > 4.5 { 0.6 } else if shot.heat > 0.0 { 0.0 } else { 0.05 });
         match hit {
             Hit::Boil(s, k) => {
-                let id = self.lungs[s][self.fill()].id;
+                let id = self.lungs[s][self.fill(s)].id;
                 out.ev.push(Ev::Dent { body: id, at, dir, deep: super::dent(shot.force) });
                 if self.boil[s][k] > 0.0 {
                     self.boil[s][k] -= of(BOIL);
@@ -249,6 +254,7 @@ impl Bellows {
             Hit::Door(s) => {
                 chip(&mut self.parts[slot(s, 0)], at, dir, shot, out);
                 self.door[s] -= of(DOOR);
+                self.sway.doors[s].v += if shot.force > 4.5 { 0.9 } else { 0.05 };
                 if self.door[s] <= 0.0 {
                     self.unhinge(s, dir, rng, out);
                 }
@@ -269,6 +275,7 @@ impl Bellows {
     /// Una pustola scoppia: da lì il polmone perde aria, e il risucchio con lui.
     fn pop(&mut self, s: usize, k: usize, out: &mut Out) {
         self.boil[s][k] = 0.0;
+        self.wince(s);
         let at = self.on_boil(s, k);
         for b in &mut self.lungs[s] {
             let cells: Vec<usize> = pustule(b, k).collect();
@@ -302,6 +309,8 @@ impl Bellows {
     }
     fn unhinge(&mut self, s: usize, dir: Vec3, rng: &mut Rng, out: &mut Out) {
         self.door[s] = 0.0;
+        self.flinch(dir, 1.6);
+        self.sway.nod.v += 2.0;
         let Some(b) = self.parts[slot(s, 0)].take() else { return };
         let at = b.pose.translation;
         out.ev.push(Ev::Severed(at));
@@ -314,6 +323,7 @@ impl Bellows {
     /// Un ginocchio cede: perde lo stinco, e da lì in poi zoppica su quel lato.
     fn snap(&mut self, s: usize, l: usize, dir: Vec3, rng: &mut Rng, out: &mut Out) {
         self.knee[s][l] = 0.0;
+        self.buckle(s, l);
         let k = slot(s, 4 + 3 * l);
         let (Some(a), Some(b)) = (self.parts[k].take(), self.parts[k + 1].take()) else { return };
         let at = a.pose.translation;
@@ -363,59 +373,6 @@ impl Bellows {
             Some(shin.pose.transform_point(Vec3::NEG_Y * SHIN * LEGS[l].2).distance(foot.pose.translation))
         };
         (0..4).filter_map(|k| one(k / 2, k % 2)).fold(0.0, f32::max)
-    }
-
-    /// Come sta il corpo adesso.
-    fn stance(&mut self) {
-        let (t, breath) = (self.t, self.breath());
-        let idle = 0.17 - 0.17 * (self.age * 2.3).cos();
-        let flat_ = self.boil.iter().flatten().all(|b| *b <= 0.0);
-        let rest = if flat_ { 0.0 } else { idle };
-        let shake = 0.014 * (self.age * 41.0).sin();
-        // a pezzi resta aperto anche camminando
-        let ajar: f32 = if flat_ { 0.55 } else { 0.0 };
-        let (plant, gape, full) = match self.act {
-            Act::Stalk | Act::Slam => (0.0, ajar, rest),
-            Act::Plant => (smooth(t / 1.4), ajar.max(smooth((t - 1.0) / 0.7)), rest * (1.0 - smooth(t))),
-            Act::Suck => (1.0, 1.0 + shake, breath * smooth(t / (SUCK * 0.8))),
-            Act::Hold => (1.0, 1.0 - 0.45 * smooth(t / 0.6) + shake, breath),
-            Act::Blast => (1.0, 0.55 + 0.45 * smooth(t / 0.12), breath * (1.0 - smooth(t / 0.4))),
-            Act::Shut => (1.0 - smooth((t - 0.4) / 1.0), 1.0 + (ajar - 1.0) * smooth(t / 1.0), rest * smooth(t)),
-            Act::Gasp => (0.6, 0.85 + 0.15 * (self.age * 5.0).sin(), 0.16 * breath * (1.0 + (self.age * 5.0).sin())),
-            Act::Dying => (1.0, 1.0, 0.3 * (1.0 - smooth(t / 0.6))),
-        };
-        let k = damp(9.0, DT);
-        let ease = |a: f32, b: f32| a + (b - a) * k;
-        let quick = matches!(self.act, Act::Blast);
-        let h = &mut self.how;
-        h.plant = ease(h.plant, plant);
-        h.gape = if quick { gape } else { ease(h.gape, gape) };
-        h.full = if quick { full } else { ease(h.full, full) };
-        // dove manca una zampa il corpo pende
-        let lost = |s: usize, l: usize| (self.knee[s][l] <= 0.0) as u32 as f32;
-        let roll = 0.13 * (lost(1, 0) + lost(1, 1) - lost(0, 0) - lost(0, 1));
-        let down = 0.45 * (lost(0, 0) + lost(0, 1) + lost(1, 0) + lost(1, 1));
-        let (mut roll, mut down, mut kick) = (roll, down, 0.0);
-        match self.act {
-            Act::Hold => kick = -0.5 * smooth(t / HOLD),
-            Act::Blast => kick = 0.5 * (1.0 - smooth(t / 0.7)) - 0.5 * (1.0 - smooth(t / 0.1)),
-            Act::Slam => {
-                // indietro, giù di peso in tre decimi, e poi si rialza
-                let (up, fall) = (smooth(t / (SLAM.0 - 0.3)), smooth((t - SLAM.0 + 0.3) / 0.3));
-                let back = 1.0 - smooth((t - SLAM.0 - 0.25) / 0.6);
-                kick = -1.1 * up * (1.0 - fall) + 1.5 * fall * back;
-                down += -0.35 * up * (1.0 - fall) + 0.9 * fall * back;
-            }
-            Act::Dying => {
-                down += 2.0 * smooth(t / FALL).powi(2);
-                roll += 0.10 * (t * 9.0).sin() * (1.0 - t / FALL).max(0.0);
-            }
-            _ => {}
-        }
-        let slow = damp(if self.act == Act::Slam { 30.0 } else { 6.0 }, DT);
-        h.roll += (roll - h.roll) * slow;
-        h.down += (down - h.down) * if self.act == Act::Dying { 1.0 } else { slow };
-        h.kick += (kick - h.kick) * if quick { 0.5 } else { slow };
     }
 }
 
@@ -480,6 +437,7 @@ impl World {
             t: 0.0,
             age: 0.0,
             how,
+            sway: default(),
             wind: 1.5,
             boil: [[1.0; 2]; 2],
             door: [1.0; 2],
@@ -548,6 +506,7 @@ impl World {
         let d = flat(goal - w.pos);
         let off = if there { wrap((-d.x).atan2(-d.z) - w.way) } else { 0.0 };
         let gola = w.gola();
+        let (from, faced) = (w.pos, w.way);
         match w.act {
             Act::Stalk => {
                 self.tread(w, d.length(), off, there, out);
@@ -566,6 +525,11 @@ impl World {
                     let at = self.soil.on(w.pos + w.ahead() * 5.6);
                     out.ev.push(Ev::Thud(at, 6.5));
                     out.ev.push(Ev::Dust(at, 4.0));
+                    // la polvere scappa in cerchio da sotto le zampe
+                    for i in 0..9 {
+                        let a = i as f32 / 9.0 * TAU;
+                        out.ev.push(Ev::Dust(self.soil.on(at + vec3(a.cos() * 3.6, 0.0, a.sin() * 2.6)), 2.4));
+                    }
                     out.ev.push(Ev::Sound(Snd::Thud, at, 2.2));
                     for i in 0..self.players.len() {
                         let p = &self.players[i];
@@ -583,10 +547,6 @@ impl World {
             }
             Act::Plant => {
                 w.way = wrap(w.way + off.clamp(-TURN.1, TURN.1) * DT);
-                if w.t > 0.5 && self.tick % 24 == 0 {
-                    out.ev.push(Ev::Thud(w.pos, 0.8));
-                    out.ev.push(Ev::Dust(self.soil.on(w.pos + w.ahead() * 2.5), 1.2));
-                }
                 if w.t > PLANT {
                     w.set(Act::Suck);
                     out.ev.push(Ev::Sound(Snd::Whoosh, gola, 2.4));
@@ -629,7 +589,8 @@ impl World {
             }
             Act::Dying => {}
         }
-        w.stance();
+        let vel = flat(w.pos - from) / DT;
+        w.sway(&self.soil, vel, wrap(w.way - faced) / DT, off, out);
         let all = self.pose_mantice(w.pos, w.way, w.how);
         for (i, (_, pos, rot, _)) in all.into_iter().enumerate() {
             let pose = Pose::from_parts(pos, rot);
@@ -658,19 +619,6 @@ impl World {
         w.way = wrap(w.way + off.clamp(-TURN.0, TURN.0) * limp * DT);
         let ahead = w.ahead();
         w.pos = self.soil.on(w.pos + ahead * w.speed * DT);
-        // girando sul posto muove lo stesso le zampe
-        let was = w.how.walk;
-        let turn = off.abs().min(1.0) * 0.8 * (1.0 - w.speed / PACE.0).max(0.0) * (off.abs() > 0.08) as u32 as f32;
-        w.how.walk += (w.speed + turn) * REST / STRIDE * DT;
-        // ogni quarto di giro posa una zampa
-        if (w.how.walk * 4.0) as i32 != (was * 4.0) as i32 {
-            let k = (w.how.walk * 4.0) as usize % 4;
-            let at = w.parts[slot(k % 2, 5 + 3 * (k / 2))].as_ref().map_or(w.pos, |b| b.pose.translation);
-            let at = self.soil.on(at);
-            out.ev.push(Ev::Thud(at, 0.7));
-            out.ev.push(Ev::Dust(at, 1.0));
-            out.ev.push(Ev::Sound(Snd::Thud, at, 1.1));
-        }
         let side = ahead.cross(Vec3::Y);
         if self.tick % 4 == 0 && w.speed > 0.4 {
             let high = [1.0, 3.0, 5.2, 7.4][(self.tick / 4 % 4) as usize];
@@ -749,11 +697,13 @@ impl World {
         }
         // i compagni volano dentro, e lì restano
         if self.tick % 6 == 0 {
-            for f in self.foes().into_iter().filter(|f| f.id != w.id && f.r < 0.8) {
+            let me = w.id;
+            for f in self.foes().into_iter().filter(|f| f.id != me && f.r < 0.8) {
                 let Some(l) = inside(f.at) else { continue };
                 let d = gola - f.at;
                 if l < 3.0 && d.length() < 4.6 {
                     w.eaten += 1;
+                    w.gulp(1.0);
                     self.harm(f, 3.0, -ahead, 5.0, out);
                     out.ev.push(Ev::Sound(Snd::Splat, gola, 1.2));
                 } else if l < REACH * 0.8 * might && self.draught(gola, f.at).is_none() {
@@ -786,6 +736,7 @@ impl World {
             }
             for k in gone.into_iter().rev() {
                 w.rubble += 1;
+                w.gulp(0.6);
                 self.remove_chunk(k);
             }
         }
@@ -911,11 +862,11 @@ impl World {
     /// Morto: si è già seduto sulle zampe; ora va giù tutto, tenuto insieme dalle sue giunture.
     fn sink(&mut self, w: &mut Bellows, out: &mut Out) {
         w.alive = false;
-        let full = w.fill();
+        let full = [w.fill(0), w.fill(1)];
         let mut items = vec![];
         let mut place = [usize::MAX; 2 + 2 * SIDE];
         for (k, spot) in place.iter_mut().enumerate() {
-            let b = if k > 2 && (k - 2) % SIDE == 1 { Some(w.lungs[(k - 2) / SIDE].swap_remove(full)) } else { w.parts[k].take() };
+            let b = if k > 2 && (k - 2) % SIDE == 1 { Some(w.lungs[(k - 2) / SIDE].swap_remove(full[(k - 2) / SIDE])) } else { w.parts[k].take() };
             if let Some(b) = b {
                 *spot = items.len();
                 items.push((b.grid, b.pose));

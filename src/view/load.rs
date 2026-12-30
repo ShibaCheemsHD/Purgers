@@ -83,7 +83,7 @@ pub(super) fn bake(sim: Sim, stop: &AtomicBool) -> Option<Baked> {
     let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
     extra.extend(kinds.cloned().zip(500..).map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)));
     if crate::sim::shift::BELLOWS {
-        extra.extend((0..17).map(|k| crate::sim::Body::new(u32::MAX - 900 - k, crate::sim::mantice::mould(k as usize).clone(), far)));
+        extra.extend((0..23).map(|k| crate::sim::Body::new(u32::MAX - 900 - k, crate::sim::mantice::mould(k as usize).clone(), far)));
     }
     // di ogni stampo se ne prepara uno: gli altri lo copiano quando ci si avvicina
     let mut once = HashSet::new();

@@ -489,9 +489,9 @@ fn foot(p: Vec3) -> Shape {
 }
 
 /// Tronco (0) e fermaglio (12); le due metà del petto; i polmoni vuoti e pieni, destro e sinistro; le due gerle; braccio, avambraccio e piede.
-const KINDS: usize = 17;
+const KINDS: usize = 23;
 /// Quanti gradi di pieno ha un polmone, e dove stanno fra i pezzi: a due a due, destro e sinistro.
-pub(super) const FILLS: [usize; 4] = [3, 13, 15, 5];
+pub(super) const FILLS: [usize; 7] = [3, 13, 15, 17, 19, 21, 5];
 fn shapes() -> &'static [Grid; KINDS] {
     static MODEL: OnceLock<[Grid; KINDS]> = OnceLock::new();
     MODEL.get_or_init(|| {
@@ -509,8 +509,8 @@ fn shapes() -> &'static [Grid; KINDS] {
                 0 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-2.9, 0.6, -4.8), vec3(2.9, 11.2, 9.9), &trunk),
                 1 | 2 => carve(0.12, 2, s, HINGE, vec3(-2.6, 0.3, -6.1), vec3(2.8, 7.9, -2.2), &move |p| door(p, i % 2)),
                 3 | 4 => carve(0.14, 2, s, HILUM, vec3(0.2, 2.0, -2.9), vec3(4.4, 8.6, 5.6), &|p| lung(p, 0.0)),
-                5 | 6 | 13..17 => {
-                    let full = if i < 7 { 1.0 } else { ((i - 13) / 2 + 1) as f32 / 3.0 };
+                5 | 6 | 13..23 => {
+                    let full = if i < 7 { 1.0 } else { ((i - 13) / 2 + 1) as f32 / 6.0 };
                     carve(0.14, 2, s, HILUM, vec3(0.2, 2.0, -2.9), vec3(4.4, 8.6, 5.6), &move |p| lung(p, full))
                 }
                 7 | 8 => carve(0.12, 2, s, ROOT, vec3(-0.3, 1.8, -2.8), vec3(5.6, 10.0, 6.2), &basket),
@@ -542,6 +542,35 @@ pub struct Stance {
     pub roll: f32,
     pub down: f32,
     pub kick: f32,
+    /// Il corpo vivo (vedi `bellows::sway`): quanto alza il petto e gira sulle zampe, dove si sposta il peso, la testa che
+    /// annuisce e si gira, quanto ogni metà del petto e ogni gerla si scosta dalle altre, quanto è floscio ogni polmone.
+    pub pitch: f32,
+    pub yaw: f32,
+    pub shift: Vec3,
+    pub nod: f32,
+    pub look: f32,
+    pub doors: [f32; 2],
+    pub cages: [f32; 2],
+    pub flat: [f32; 2],
+    /// I piedi posati nel mondo; senza, camminano da soli secondo `walk`.
+    pub paws: Option<[[Paw; 2]; 2]>,
+}
+#[derive(Clone, Copy, Default)]
+pub struct Paw {
+    /// Dove tocca, o sta per toccare; `y` conta quanto è alzato.
+    pub at: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+impl Stance {
+    /// Quale stampo mostra un polmone.
+    pub(super) fn level(&self, odd: usize) -> usize {
+        (self.full * (1.0 - self.flat[odd]) * 6.0).round().clamp(0.0, 6.0) as usize
+    }
+}
+/// Per puntarsi, di quanto si allarga ogni zampa: davanti in avanti e in fuori, dietro indietro.
+pub(super) fn firm(s: f32, n: usize) -> Vec3 {
+    vec3(0.45 * s, 0.0, if n == 0 { -0.75 } else { 0.55 })
 }
 /// Lo stampo di un pezzo.
 pub fn mould(kind: usize) -> &'static Grid {
@@ -570,19 +599,20 @@ impl World {
         let turn = Quat::from_rotation_y(yaw);
         let floor = self.soil.on(at);
         // risucchiando si abbassa sulle zampe e alza il petto; camminando il peso va da un lato all'altro
-        let (w, go) = (how.walk, 1.0 - how.plant);
+        let live = how.paws.is_some();
+        let (w, go) = (how.walk, if live { 0.0 } else { 1.0 - how.plant });
         let sink = 0.55 + 0.08 * go * (w * TAU * 2.0).cos() - 0.35 * how.plant - how.down;
-        let lean = turn * Quat::from_rotation_z(0.05 * go * (w * TAU).sin() + how.roll) * Quat::from_rotation_x(0.15 - 0.22 * how.kick + 0.06 * how.gape + 0.02 * go * (w * TAU * 2.0).sin());
-        let on = |p: Vec3| floor + Y * sink - turn * Z * how.kick + lean * p;
+        let lean = turn * Quat::from_rotation_y(how.yaw) * Quat::from_rotation_z(0.05 * go * (w * TAU).sin() + how.roll) * Quat::from_rotation_x(0.15 + how.pitch - 0.22 * how.kick * (!live) as u32 as f32 + 0.06 * how.gape + 0.02 * go * (w * TAU * 2.0).sin());
+        let on = |p: Vec3| floor + how.shift + Y * sink - turn * Z * how.kick + lean * p;
         let nape = 0.42 * how.gape + 0.03 * go * (w * TAU * 2.0 + 0.6).sin();
-        let mut all = vec![(0usize, on(Vec3::ZERO), lean, 1.0f32), (12, on(NAPE), lean * Quat::from_rotation_x(nape), 1.0)];
+        let mut all = vec![(0usize, on(Vec3::ZERO), lean, 1.0f32), (12, on(NAPE), lean * Quat::from_rotation_y(how.look) * Quat::from_rotation_x(nape + how.nod), 1.0)];
         for (odd, s) in [(0, 1.0f32), (1, -1.0)] {
             let side = |p: Vec3| p * vec3(s, 1.0, 1.0);
-            let open = Quat::from_axis_angle(PIN * vec3(1.0, s, s), -2.10 * how.gape);
+            let open = Quat::from_axis_angle(PIN * vec3(1.0, s, s), -2.10 * (how.gape + how.doors[odd]));
             all.push((1 + odd, on(side(HINGE)), lean * open, 1.0));
-            let fill = FILLS[(how.full * 3.0).round().clamp(0.0, 3.0) as usize];
+            let fill = FILLS[how.level(odd)];
             all.push((fill + odd, on(side(HILUM)), lean, 1.0));
-            all.push((7 + odd, on(side(ROOT)), lean * Quat::from_rotation_z(s * (0.30 * how.full - 0.22)), 1.0));
+            all.push((7 + odd, on(side(ROOT)), lean * Quat::from_rotation_z(s * (0.30 * how.full * (1.0 - how.flat[odd]) - 0.22 + how.cages[odd])), 1.0));
             for (n, (hip, rest, big, bend)) in LEGS.into_iter().enumerate() {
                 // passo da elefante: una zampa per volta
                 let t = (w + 0.25 * n as f32 + 0.5 * odd as f32).rem_euclid(1.0);
@@ -592,12 +622,16 @@ impl World {
                     let u = (t - REST) / (1.0 - REST);
                     (STRIDE * (0.5 - u * u * (3.0 - 2.0 * u)), 0.85 * (u * PI).sin())
                 };
-                // per puntarsi sposta le zampe una dopo l'altra: davanti in avanti e in fuori, dietro indietro
+                // per puntarsi sposta le zampe una dopo l'altra
                 let u = (how.plant * 2.2 - 0.4 * (n * 2 + odd) as f32).clamp(0.0, 1.0);
-                let firm = vec3(0.45 * s, 0.0, if n == 0 { -0.75 } else { 0.55 });
-                let to = side(rest) + vec3(0.0, y, z).lerp(firm, u) + Y * 0.55 * (u * PI).sin();
+                                let to = side(rest) + vec3(0.0, y, z).lerp(firm(s, n), u) + Y * 0.55 * (u * PI).sin();
                 let ground = floor + turn * vec3(to.x, 0.0, to.z);
                 let ankle = self.soil.on(ground) + Y * (to.y + HEEL * big);
+                let foot = turn * Quat::from_rotation_x(-0.5 * to.y) * Quat::from_rotation_y(-0.25 * s);
+                let (ankle, foot) = how.paws.map_or((ankle, foot), |p| {
+                    let p = p[odd][n];
+                    (p.at + Y * HEEL * big, Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(p.pitch) * Quat::from_rotation_y(-0.25 * s))
+                });
                 let hip = on(side(hip));
                 let (a, b) = (ARM * big, SHIN * big);
                 let way = ankle - hip;
@@ -617,7 +651,7 @@ impl World {
                 };
                 all.push((9, hip, aim(hip, knee), big));
                 all.push((10, knee, aim(knee, ankle), big));
-                all.push((11, ankle, turn * Quat::from_rotation_x(-0.5 * to.y) * Quat::from_rotation_y(-0.25 * s), big));
+                all.push((11, ankle, foot, big));
             }
         }
         all
