@@ -12,6 +12,7 @@ use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d
 use bevy::core_pipeline::{Core3dSystems, FullscreenShader, schedule::Core3d};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{
     ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin,
 };
@@ -775,6 +776,8 @@ fn paint(
     jobs: &[(&RenderPipeline, &BindGroup)],
     at: u32,
 ) {
+    let gauge = ctx.diagnostic_recorder();
+    let gauge = gauge.as_deref();
     let mut p = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("volume"),
         color_attachments: onto,
@@ -783,11 +786,13 @@ fn paint(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    let span = gauge.pass_span(&mut p, "volume");
     for (pipe, group) in jobs {
         p.set_pipeline(pipe);
         p.set_bind_group(0, *group, &[at]);
         p.draw(0..3, 0..1);
     }
+    span.end(&mut p);
 }
 fn onto(view: &TextureView) -> Option<RenderPassColorAttachment<'_>> {
     Some(RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: default() })
