@@ -3907,7 +3907,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                                 }
                             }
                             fire = (40..150).contains(&f);
-                            heavy = (195..330).contains(&f);
+                            // 19: un clic destro, il colpo dall'alto; poi tenuto, la spalata
+                            heavy = if clip == 19 { (180..184).contains(&f) || (270..400).contains(&f) } else { (195..330).contains(&f) };
                         }
                         16 => {
                             (halo, fire) = (matches!(f, 40 | 140 | 240), matches!(f, 75 | 175 | 275));
@@ -3994,8 +3995,12 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                         p.since_hurt = p.since_hurt.min(2.5);
                         l.bind = f == 215;
                     }
+                    // 31: le armi si cambiano, una dopo l'altra
+                    if clip == 31 {
+                        arm = [Arm::Boiler, Arm::Punch, Arm::Scraper, Arm::Boiler][(f as usize / 70).min(3)];
+                    }
                     // 28, 29 e 30: chi aspetta fermo, con ognuna delle tre armi
-                    if clip >= 28 {
+                    if (28..31).contains(&clip) {
                         arm = [Arm::Boiler, Arm::Punch, Arm::Scraper][(clip - 28).min(2)];
                     }
                     if clip == 24 {

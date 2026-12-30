@@ -17,10 +17,10 @@ pub const DRUM: u32 = 8;
 pub const SPARE_TANK: u32 = TANK * 6;
 pub const SPARE_DRUM: u32 = DRUM * 9;
 /// Secondi per ricaricare.
-pub const REFILL: f32 = 2.0;
-pub const RELOAD: f32 = 1.7;
+pub const REFILL: f32 = 2.8;
+pub const RELOAD: f32 = 2.5;
 /// Secondi per mettere via un'arma e impugnare l'altra.
-pub const SWAP: f32 = 0.36;
+pub const SWAP: f32 = 0.56;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.045;
 const LEAK: f32 = 0.22;
@@ -63,7 +63,7 @@ pub struct Beat {
     pub stride: f32,
 }
 /// L'unico colpo del Raschiatoio: finito uno ne può partire un altro, senza fine.
-pub const BLOW: Beat = Beat { long: 0.36, edge: (0.09, 0.20), stride: 0.25 };
+pub const BLOW: Beat = Beat { long: 0.52, edge: (0.15, 0.31), stride: 0.25 };
 /// Dopo questi secondi senza colpire la lama è tornata a riposo, e riparte da destra.
 const REST: f32 = 0.7;
 pub const REACH: f32 = 2.9;

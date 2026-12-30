@@ -7,6 +7,7 @@ use super::motion::{Pose, Spring, blend, reach, span};
 use super::mitt::{self, BLESS, CLAW, CUP, FIST, FLAT, GRIP, Grasp, LOOSE, PINCH, POINT, WIDE};
 use super::suit::{ARM, PALM};
 use super::tools;
+use crate::sim::arms;
 use crate::sim::deck::Wonder;
 use crate::sim::miracle::Leap;
 use crate::sim::plow::{self, DONE, HIT};
@@ -718,6 +719,7 @@ pub struct Own {
     /// Da quanto non si fa niente, e a che punto era il gesto di chi aspetta.
     quiet: f32,
     was_bored: f32,
+    was_stow: f32,
     /// Quanto ogni mano è staccata dall'arma, dove sta e com'è girata.
     free: [f32; 2],
     at: [Spring<Vec3>; 2],
@@ -746,7 +748,7 @@ pub struct Own {
 }
 
 /// Quanto dura il gesto di chi aspetta.
-const FIDGET: f32 = 2.6;
+const FIDGET: f32 = 4.2;
 /// Le pose dell'arma mentre la si controlla, come in `tools::nurse`.
 fn idle(arm: Arm, u: f32) -> Vec<([Vec3; 2], f32)> {
     let hill = |a: f32, b: f32, c: f32, d: f32| span(u, a, b) * (1.0 - span(u, c, d));
@@ -782,18 +784,19 @@ impl Own {
         self.since += c.dt;
         let want = match (&k.slam, &k.swing, &k.push) {
             (Some(s), ..) => {
-                let up = Shaft { at: vec3(0.10, 0.23, -0.46), yaw: 0.10, pitch: 1.42, roll: 0.0 };
+                // alzata di lato: il braccio non deve passare davanti al bersaglio
+                let up = Shaft { at: vec3(0.44, -0.20, -0.56), yaw: -0.25, pitch: 1.10, roll: 0.0 };
                 let down = Shaft::onto(vec3(0.05, -0.42, -0.50), floor(1.95, 0.30), 0.0);
-                let fall = ((s.t - HIT + 0.09) / 0.09).clamp(0.0, 1.0).powi(2);
+                let fall = ((s.t - HIT + 0.13) / 0.13).clamp(0.0, 1.0).powi(2);
                 let mut o = up.to(down, fall);
                 // rimbalza sul terreno e ci resta piantata
-                o.pitch += 0.09 * span(s.t, HIT, HIT + 0.05) * (1.0 - span(s.t, HIT + 0.05, HIT + 0.18));
-                o.to(guard, span(s.t, DONE - 0.20, DONE))
+                o.pitch += 0.09 * span(s.t, HIT, HIT + 0.06) * (1.0 - span(s.t, HIT + 0.06, HIT + 0.26));
+                o.to(guard, span(s.t, DONE - 0.30, DONE))
             }
             (_, Some(s), _) => {
                 let right = Shaft { at: vec3(0.30, -0.22, -0.48), yaw: -0.80, pitch: 0.13, roll: -0.55 };
-                let left = Shaft { at: vec3(-0.17, -0.30, -0.50), yaw: 0.82, pitch: -0.08, roll: -0.30 };
-                let back = Shaft { at: left.at, yaw: 0.82, pitch: -0.10, roll: 0.50 };
+                let left = Shaft { at: vec3(-0.12, -0.24, -0.52), yaw: 0.76, pitch: -0.02, roll: -0.30 };
+                let back = Shaft { at: left.at, yaw: 0.76, pitch: -0.02, roll: 0.50 };
                 let away = Shaft { at: right.at, yaw: -0.80, pitch: 0.08, roll: 0.55 };
                 let (a, b) = if s.side > 0.0 { (right, left) } else { (back, away) };
                 let cut = s.beat().edge;
@@ -805,8 +808,10 @@ impl Own {
                     // il manico passa vicino al corpo: a metà del giro le mani si stendono
                     o.at += vec3(0.0, -0.04, -0.16) * (u * std::f32::consts::PI).sin();
                     // il peso la porta oltre, poi rientra
-                    let over = 1.0 - (1.0 - ((s.t - cut.1) / 0.10).clamp(0.0, 1.0)).powi(2);
-                    o.yaw += (b.yaw - a.yaw) * 0.05 * over;
+                    let past = (s.t - cut.1).max(0.0);
+                    let over = (1.0 - (-past / 0.045).exp()) * (1.0 - 0.7 * span(past, 0.06, 0.21));
+                    o.yaw += (b.yaw - a.yaw) * 0.09 * over;
+                    o.pitch -= 0.03 * over;
                     o
                 }
             }
@@ -1036,8 +1041,8 @@ impl Own {
             // ha una massa: ci arriva dopo, passa oltre di poco, e si assesta. In mira no, o non si colpirebbe niente
             let g = g * moves.gun;
             let (at, turn, spin) = self.carry.get_or_insert((Spring { x: g.translation, v: Vec3::ZERO }, g.rotation, Vec3::ZERO));
-            let (w, z) = if shown == Arm::Punch { (26.0, 0.50) } else { (21.0, 0.52) };
-            let (w, z) = (w + 26.0 * aim, z + 0.4 * aim);
+            let (w, z) = if shown == Arm::Punch { (17.0, 0.62) } else { (14.0, 0.66) };
+            let (w, z) = (w + 35.0 * aim, z + 0.3 * aim);
             at.to(g.translation, w * w, 2.0 * w * z, dt);
             swivel(turn, spin, g.rotation, w * w, 2.0 * w * z, dt);
             Transform::from_translation(at.x).with_rotation(*turn)
@@ -1061,28 +1066,42 @@ impl Own {
             self.count = self.count.wrapping_add(1);
             let odd = ((self.count as f32 * 12.9898).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
             let calm = 1.0 - 0.45 * aim;
-            self.strain.v += if shown == Arm::Punch { 1.2 } else { 1.9 };
-            let (back, lift, roll) = if shown == Arm::Punch { (4.6, 13.0, 6.0) } else { (4.9 + 1.7 * k.press, 5.6 + 2.4 * k.press, 4.2 + 2.2 * k.press) };
+            self.strain.v += if shown == Arm::Punch { 0.9 } else { 9.0 * arms::cadence(k.press) };
+            let (back, lift, roll) = if shown == Arm::Punch { (3.0, 8.6, 3.2) } else { (1.5, 1.7, 1.1) };
             self.push.v += vec3(0.16 * odd, 0.10, 1.0) * back * calm;
-            self.twist.v += vec3(lift, odd * lift * 0.30, (0.45 + 0.75 * odd) * roll) * calm;
+            self.twist.v += vec3(lift, odd * lift * if shown == Arm::Punch { 0.18 } else { 0.40 }, (0.45 + 0.75 * odd) * roll) * calm;
         }
         self.fired = p.since_shot;
-        let (firm, damp) = if shown == Arm::Punch { (230.0, 14.5) } else { (470.0, 21.0) };
+        let (firm, damp) = if shown == Arm::Punch { (120.0, 15.5) } else { (130.0, 17.0) };
         // sotto una raffica l'arma sale e viene addosso; quando si smette ricade col suo peso
-        let strain = self.strain.to(0.0, 34.0, 6.5, dt).clamp(-0.25, 1.0) * (1.0 - 0.7 * aim);
+        let strain = self.strain.to(0.0, 20.0, 6.5, dt).clamp(-0.25, 1.0) * (1.0 - 0.7 * aim);
         let push = self.push.to(Vec3::ZERO, firm * 1.3, damp * 1.2, dt).clamp(vec3(-0.05, -0.05, -0.05), vec3(0.05, 0.06, 0.20));
         let twist = self.twist.to(Vec3::ZERO, firm, damp, dt).clamp(Vec3::splat(-0.35), Vec3::splat(0.75));
         gun.translation += vec3(-0.012, 0.050, 0.055) * strain;
-        gun.translation += bob + breath + vec3(0.0, float + heft.y * 0.9, heft.z * 0.5 + jerk * 0.085 * (1.0 - 0.4 * aim));
-        gun.rotation = Quat::from_euler(EulerRot::YXZ, lag.x * 0.35 * much, jerk * 0.075 * (1.0 - 0.5 * aim) + heft.y * 0.7 + 0.055 * strain, lag.z * 0.5 + turn.sin() * (0.015 + 0.06 * run) * go) * gun.rotation;
+        // la Caldaia a raffica scappa: le braccia la inseguono, sempre un po' in ritardo
+        let fight = if shown == Arm::Boiler { strain.max(0.0) } else { 0.0 };
+        let stray = vec3((c.now * 2.9).sin() + 0.5 * (c.now * 4.7).sin(), (c.now * 3.7).cos() + 0.4 * (c.now * 6.1).sin(), 0.0);
+        gun.translation += stray * vec3(0.026, 0.018, 0.0) * fight;
+        gun.rotation = Quat::from_euler(EulerRot::YXZ, stray.x * -0.050 * fight, stray.y * 0.030 * fight, stray.x * 0.060 * fight) * gun.rotation;
+        gun.translation += bob + breath + vec3(0.0, float + heft.y * 0.9, heft.z * 0.5 + jerk * 0.045 * (1.0 - 0.4 * aim));
+        gun.rotation = Quat::from_euler(EulerRot::YXZ, lag.x * 0.35 * much, jerk * 0.035 * (1.0 - 0.5 * aim) + heft.y * 0.7 + 0.055 * strain, lag.z * 0.5 + turn.sin() * (0.015 + 0.06 * run) * go) * gun.rotation;
         // gira attorno al calcio, non attorno alla sua metà: è la canna che si alza
         let palm = gun.transform_point(tools::grips(shown)[0].translation);
         let kicked = Quat::from_euler(EulerRot::YXZ, twist.y, twist.x, twist.z);
         gun = Transform::from_translation(palm + push).with_rotation(kicked) * Transform::from_translation(-palm) * gun;
         // chi la tira fuori la fa girare nel polso mentre sale
         gun.rotation *= Quat::from_rotation_z(-1.1 * soft(c.pose.stow) * (!blade) as i32 as f32);
+        // arrivata in posa il suo peso la porta un poco oltre
+        if self.was_stow > 0.12 && c.pose.stow <= 0.12 {
+            self.push.v += vec3(0.0, 0.55, 0.10);
+            self.twist.v += vec3(1.5, 0.0, 1.2);
+        }
+        self.was_stow = c.pose.stow;
         // via dal quadro: scende e si inclina
-        gun.translation += vec3(0.10, -0.75, 0.10) * stow;
+        // nel cambio scende quanto basta: di più, e il quadro resterebbe vuoto per metà del tempo
+        let hidden = stow.max(1e-4);
+        let deep = 0.75 - 0.33 * ((c.pose.stow / hidden).clamp(0.0, 1.0) * (c.pose.stow > 0.0) as i32 as f32);
+        gun.translation += vec3(0.10, -deep, 0.10) * stow;
         gun.rotation = Quat::from_rotation_x(-0.9 * stow) * gun.rotation;
 
         // due colpetti d'unghia sul vetro del manometro
@@ -1211,7 +1230,7 @@ impl Own {
 
         // ---- lo sguardo: pesa quanto il corpo
         let swing = k.swing.as_ref().map_or(0.0, |s| s.side * span(s.t, 0.05, 0.16) * (1.0 - span(s.t, 0.18, 0.34)));
-        let fall = k.slam.as_ref().map_or(0.0, |s| 0.030 * span(s.t, 0.06, 0.24) * (1.0 - span(s.t, HIT - 0.08, HIT)) - 0.050 * span(s.t, HIT - 0.05, HIT + 0.02) * (1.0 - span(s.t, HIT + 0.06, HIT + 0.30)));
+        let fall = k.slam.as_ref().map_or(0.0, |s| 0.030 * span(s.t, 0.06, 0.34) * (1.0 - span(s.t, HIT - 0.08, HIT)) - 0.050 * span(s.t, HIT - 0.05, HIT + 0.02) * (1.0 - span(s.t, HIT + 0.06, HIT + 0.30)));
         self.nudge.v += jolt;
         let nudge = self.nudge.to(Vec3::ZERO, 260.0, 24.0, dt);
         let strafe = p.vel.dot(Quat::from_rotation_y(c.yaw) * Vec3::X) / crate::sim::RUN;
@@ -1333,7 +1352,7 @@ mod tests {
     #[test]
     fn la_lama_taglia_dove_si_guarda() {
         let mut cuts = 0;
-        play(Arm::Scraper, Wonder::Ray, 200, |_| None, |n, i| i.fire = n > 60, |n, p, o| {
+        play(Arm::Scraper, Wonder::Ray, 270, |_| None, |n, i| i.fire = n > 60, |n, p, o| {
             let blade = |x: f32| o.gun.transform_point(vec3(x, 0.0, -1.74));
             if n > 30 {
                 assert!([-0.45, 0.0, 0.45].into_iter().any(|x| seen(blade(x))), "{n}: la lama è fuori dal quadro {}", blade(0.0));

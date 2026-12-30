@@ -29,7 +29,7 @@ const FRONT: f32 = 2.3;
 const FLING: (f32, f32) = (10.5, 8.2);
 const AGAIN: f32 = 1.1;
 /// Secondi staccati da terra oltre i quali la lama non raschia più: un sobbalzo su un corpo non conta.
-const LEAP: f32 = 0.30;
+const LEAP: f32 = 0.70;
 /// Rotolo lanciato: velocità, strada che fa da vuoto e da pieno, e mezza larghezza.
 const SPEED: f32 = 13.0;
 const ROAD: (f32, f32) = (6.0, 20.0);
@@ -39,8 +39,8 @@ const MEAT: f32 = 0.04;
 
 /// Il colpo dall'alto: entro quanto va lasciato il tasto, quando arriva, quanto dura in tutto.
 pub const HOLD: f32 = 0.16;
-pub const HIT: f32 = 0.36;
-pub const DONE: f32 = 0.70;
+pub const HIT: f32 = 0.50;
+pub const DONE: f32 = 0.96;
 /// Dove cade davanti a chi lo dà, e quanto prende attorno.
 const FALL: f32 = 2.2;
 const ROUND: f32 = 2.3;
@@ -124,7 +124,7 @@ impl World {
         k.since += DT;
         k.spin += pace * DT / girth(k.load);
         // partita va fino in fondo da sola; la troncano un colpo di lama, un salto, o l'indietro
-        let halt = k.t >= LONG || p.kit.tap || p.air > LEAP || inp.mv.y < -0.1 && k.t > GROW;
+        let halt = k.t >= LONG || p.kit.tap || inp.jump || p.air > LEAP || inp.mv.y < -0.1 && k.t > GROW;
         if halt {
             let load = k.load;
             p.kit.push = None;

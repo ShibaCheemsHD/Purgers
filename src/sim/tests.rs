@@ -1010,7 +1010,7 @@ fn armed(arm: Arm) -> (World, Input) {
     w.players[0].pos = Vec3::ZERO;
     let inp = Input { arm, ray_o: vec3(0.0, 1.62, 0.0), ..idle() };
     // il tempo di impugnarla
-    for _ in 0..30 {
+    for _ in 0..(arms::SWAP * 60.0) as usize + 9 {
         w.step(&[inp]);
     }
     (w, inp)
@@ -1043,7 +1043,7 @@ fn caldaia_sale_di_pressione_e_sfiata() {
     steps(&mut w, inp, 40);
     assert!(w.pack.is_empty(), "lo scorticato davanti alla vampata è cotto");
     assert!(w.players[0].kit.reload > 0.0);
-    steps(&mut w, inp, 90);
+    steps(&mut w, inp, (arms::REFILL * 60.0) as usize);
     assert!(w.players[0].kit.tank == arms::TANK && w.players[0].kit.press == 0.0);
 }
 
@@ -1663,7 +1663,7 @@ fn reazioni_la_lama_sposta_di_lato() {
         // la lama va una volta di qua e una di là: per il secondo verso ne spreca una a vuoto
         for _ in 0..turns {
             steps(&mut w, Input { fire: true, ..inp }, 1);
-            steps(&mut w, inp, 24);
+            steps(&mut w, inp, (arms::BLOW.long * 60.0) as usize + 3);
         }
         w.spawn_flayed(p + vec3(0.0, 0.0, -2.0), PI, Mode::Dummy);
         let at = w.pack[0].pos;
@@ -3320,7 +3320,8 @@ fn raschiatoio_si_ripete_e_si_interrompe() {
     };
     let n = blows(&mut w, hit, 600);
     println!("LAMA: {n} colpi in dieci secondi, spostato di {:.2} m", w.players[0].pos.distance(from));
-    assert!((24..30).contains(&n) && w.players[0].pos.distance(from) < 0.1);
+    // un colpo ogni mezzo secondo: ha un peso (Marco, 30/12: erano troppo veloci)
+    assert!((17..21).contains(&n) && w.players[0].pos.distance(from) < 0.1);
     // lasciato il tasto non ne parte un altro
     assert_eq!(blows(&mut w, inp, 60), 0);
     assert!(w.players[0].kit.swing.is_none());
