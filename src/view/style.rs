@@ -397,8 +397,8 @@ pub fn setup(
     mats: Res<Mats>,
     mut inks: ResMut<Assets<Ink>>,
 ) {
-    cmd.insert_resource(Nib(inks.add(Ink::default())));
-    cmd.insert_resource(Chalk(inks.add(Ink::default()), vec![]));
+    cmd.insert_resource(Nib(inks.add(Ink { dents: super::dent::LIVE, ..default() })));
+    cmd.insert_resource(Chalk(inks.add(Ink { dents: super::dent::LIVE, ..default() }), vec![]));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let airs = (0..NAMES.len()).map(|k| {
         let (c, v) = set(k).air;
@@ -710,7 +710,7 @@ pub fn chalk(
         && let Some(mut m) = inks.get_mut(&chalk.0)
     {
         // z zero: il tratto non varia, e `ink.wesl` lo tiene largo anche sui pezzi piccoli
-        *m = Ink { ink: vec4(2.4, 2.3, 2.0, 1.0), pen: vec4(6.5, 6.5, 0.0, black.pen.w), dents: black.dents };
+        *m = Ink { ink: vec4(2.4, 2.3, 2.0, 1.0), pen: vec4(6.5, 6.5, 0.0, black.pen.w), dents: super::dent::LIVE };
     }
     let now: Vec<Entity> = heap.iter().flat_map(|id| view.surfaces(*id)).filter_map(|e| lines.get(e).ok()).map(|l| l.0).collect();
     for e in chalk.1.iter().filter(|e| !now.contains(e)) {
@@ -821,7 +821,7 @@ pub fn wear(
         let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
         let bold = if real == 2 { 1.0 / THIN } else { 1.0 };
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
+            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: super::dent::LIVE };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

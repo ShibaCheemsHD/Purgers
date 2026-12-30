@@ -1,11 +1,10 @@
 //! La carne colpita rientra, rimbalza e l'onda si allarga. La forma vera non cambia: a spostare la superficie
 //! sono `skin.wesl` e `ink.wesl`, che ricevono da qui dove e quanto. Osso, pietra e metallo restano fermi.
-use super::skin::{Ink, Skin};
-use super::style::Nib;
-use super::{Mats, View};
+use super::View;
 use crate::sim::Ev;
 use bevy::prelude::*;
-use bevy::render::render_resource::ShaderType;
+use bevy::asset::uuid_handle;
+use bevy::render::storage::ShaderBuffer;
 use std::collections::HashMap;
 
 /// Quante botte si vedono insieme; oltre, la più vecchia lascia il posto.
@@ -13,14 +12,19 @@ pub const MAX: usize = 12;
 /// Dopo quanti secondi l'onda è spenta.
 const LIFE: f32 = 0.75;
 
-#[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
-pub struct Dents {
-    /// x quante sono.
-    count: Vec4,
-    /// Punto nel mondo; w secondi passati.
-    at: [Vec4; MAX],
-    /// Verso della botta; w profondità in metri.
-    dir: [Vec4; MAX],
+/// Quante sono, dove (w secondi passati), e il verso della botta (w metri di profondità): vedi `Dents` in `skin.wesl`.
+type Dents = [Vec4; 1 + 2 * MAX];
+/// Le botte di adesso, e nessuna. Stanno in un posto a parte e non nel materiale: cambiare il materiale fa rimandare alla
+/// scheda video ogni cosa che lo porta, cioè tutta la scena, a ogni fotogramma.
+pub const LIVE: Handle<ShaderBuffer> = uuid_handle!("7c1f3a52-6a0e-4d7b-9a57-0d1f6be0a120");
+pub const NONE: Handle<ShaderBuffer> = uuid_handle!("7c1f3a52-6a0e-4d7b-9a57-0d1f6be0a121");
+fn sheet(all: &Dents) -> ShaderBuffer {
+    ShaderBuffer::new(all.map(|v| v.to_array()).to_vec(), default())
+}
+pub fn start(mut buffers: ResMut<Assets<ShaderBuffer>>) {
+    for h in [LIVE, NONE] {
+        _ = buffers.insert(&h, sheet(&[Vec4::ZERO; 1 + 2 * MAX]));
+    }
 }
 
 pub struct Dent {
@@ -35,10 +39,7 @@ pub struct Dent {
 pub fn update(
     time: Res<Time>,
     view: Res<View>,
-    mats: Res<Mats>,
-    nib: Res<Nib>,
-    mut skins: ResMut<Assets<Skin>>,
-    mut inks: ResMut<Assets<Ink>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut list: Local<Vec<Dent>>,
 ) {
     let had = !list.is_empty();
@@ -54,7 +55,8 @@ pub fn update(
     if !had && fresh.is_empty() {
         return;
     }
-    let poses: HashMap<u32, _> = view.sim.bodies().map(|b| (b.id, (b.prev, b.pose))).collect();
+    let hurt: Vec<u32> = list.iter().map(|d| d.body).chain(fresh.iter().map(|f| f.0)).collect();
+    let poses: HashMap<u32, _> = view.sim.bodies().filter(|b| hurt.contains(&b.id)).map(|b| (b.id, (b.prev, b.pose))).collect();
     for (body, at, dir, deep) in fresh {
         let Some((_, pose)) = poses.get(&body) else { continue };
         if list.len() == MAX {
@@ -69,18 +71,14 @@ pub fn update(
         });
     }
     list.retain(|d| poses.contains_key(&d.body));
-    let mut all = Dents { count: vec4(list.len() as f32, 0.0, 0.0, 0.0), ..default() };
+    let mut all = [Vec4::ZERO; 1 + 2 * MAX];
+    all[0].x = list.len() as f32;
     for (k, d) in list.iter().enumerate() {
         let (a, b) = &poses[&d.body];
         let at = a.transform_point(d.at).lerp(b.transform_point(d.at), view.alpha);
-        all.at[k] = at.extend(d.age);
-        all.dir[k] = (b.rotation * d.dir).extend(d.deep);
+        all[1 + k] = at.extend(d.age);
+        all[1 + MAX + k] = (b.rotation * d.dir).extend(d.deep);
     }
-    // le statue di sale non hanno carne che rientra
-    if let Some(mut m) = skins.get_mut(&mats.0) {
-        m.extension.dents = all;
-    }
-    if let Some(mut m) = inks.get_mut(&nib.0) {
-        m.dents = all;
-    }
+    // le statue di sale non hanno carne che rientra: il loro materiale legge `NONE`
+    _ = buffers.insert(&LIVE, sheet(&all));
 }
