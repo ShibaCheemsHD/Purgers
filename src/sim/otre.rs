@@ -629,7 +629,7 @@ impl World {
     pub(super) fn gather_at(&mut self, at: Vec3, big: usize, small: usize, mind: Mind) {
         // le pulci chiamano i portali e basta: ne bastano poche per gruppo, e chi manca lo rimpiazza qualche scorticato
         let few = small.min(6 + big / 2);
-        let (big, small) = (big + (small - few) / 8, few);
+        let (big, small) = (big + (small - few) / 6, few);
         for i in 0..big + small {
             let p = self.berth(at, i);
             self.due.push((p, i < big, mind.clone(), None));

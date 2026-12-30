@@ -45,7 +45,7 @@ const KITES: bool = false;
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
 pub(super) const SIEGE: (usize, f32) = (50, 5.8);
-pub(super) const SQUAD: (usize, usize) = (5, 8);
+pub(super) const SQUAD: (usize, usize) = (9, 6);
 /// Le pattuglie: quante girano per la mappa, a che passo, e da che distanza prendono corpo, oltre la foschia.
 const BANDS: usize = 130;
 const MARCH: f32 = 1.5;
@@ -629,12 +629,22 @@ impl World {
         if zone.brief.has(Work::Broodpit) {
             // l'Ovaia: gole nuove attorno a dove si deve lavorare
             let near = zone.stations().first().map_or(zone.lift, |k| zone.yards[*k].0);
-            for k in 0..3 {
-                let at = near + Vec2::from_angle(k as f32 * TAU / 3.0 + zone.seed as f32) * 34.0;
+            // tre: se il posto è occupato, o è dentro un nido, si prova via via più in là. Rinunciare voleva dire una struttura che non fa niente
+            let mut made: Vec<Vec2> = vec![];
+            for k in 0..72 {
+                if made.len() == 3 {
+                    break;
+                }
+                let turn = k as f32 * TAU / 3.0 + (k / 3) as f32 * 0.31 + (zone.seed % 628) as f32 * 0.01;
+                let at = near + Vec2::from_angle(turn) * (34.0 + (k / 6) as f32 * 9.0);
+                if made.iter().any(|m| m.distance(at) < 20.0) {
+                    continue;
+                }
                 let p = w.soil.on(vec3(at.x, 0.0, at.y));
                 if depth(at) < -12.0 && w.soil.slope(p).length() < 0.4 && w.props.probe(p, 3.0, 0.2, 2.0).is_none() && w.nests.iter().all(|n| n.inside(p) < -12.0) {
                     let d = (near - at).normalize();
                     w.raise_throat(p, vec3(d.x, 0.0, d.y), super::throat::PLAIN);
+                    made.push(at);
                 }
             }
         }
