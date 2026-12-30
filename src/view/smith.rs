@@ -346,6 +346,25 @@ impl Smith {
             }
         }
     }
+    /// Filo molato di piatto, avanti verso -z: per ogni punto la x dietro, la x davanti e quanto arriva avanti. Dietro è spesso
+    /// `h.0` per parte, sul filo `h.1`.
+    pub fn honed(&mut self, line: &[(f32, f32, f32)], back: f32, h: (f32, f32), m: u8) {
+        let rear = |k: usize, y: f32| vec3(line[k].0, h.0 * y, -back);
+        let lip = |k: usize, y: f32| vec3(line[k].1, h.1 * y, -line[k].2);
+        for k in 0..line.len() - 1 {
+            for y in [-1.0f32, 1.0] {
+                let n = vec3(0.0, y * (line[k].2.max(line[k + 1].2) - back), h.1 - h.0).normalize();
+                let out = [Vec3::Y * y, Vec3::Y * y, vec3(0.0, y, -1.0), vec3(0.0, y, -1.0)];
+                self.poly(&[rear(k, y), rear(k + 1, y), lip(k + 1, y), lip(k, y)], &[n], &out, h.0, m, FLAT);
+            }
+            let d = lip(k + 1, 0.0) - lip(k, 0.0);
+            let n = vec3(d.z, 0.0, -d.x).normalize();
+            self.poly(&[lip(k, -1.0), lip(k + 1, -1.0), lip(k + 1, 1.0), lip(k, 1.0)], &[n], &[n], h.0, m, FLAT);
+        }
+        for (k, x) in [(0, -1.0), (line.len() - 1, 1.0)] {
+            self.poly(&[rear(k, -1.0), lip(k, -1.0), lip(k, 1.0), rear(k, 1.0)], &[Vec3::X * x], &[Vec3::X * x], h.0, m, FLAT);
+        }
+    }
     /// Triangolo o quadrilatero piatto, senza tratto nero.
     pub fn flat(&mut self, p: &[Vec3], n: Vec3, m: u8) {
         self.poly(p, &[n.normalize()], &[n], 0.0, m, FLAT);
