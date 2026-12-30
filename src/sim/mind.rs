@@ -635,7 +635,7 @@ impl World {
             // con tante pulci in giro un posto resta a loro
             let raging = self.raging();
             let easing = self.players[who].strain.easing();
-            let places = if easing { 1 + all / 20 } else { budget(all) << raging as u32 };
+            let places = if easing { (1 + all / 20) << raging as u32 } else { budget(all) << raging as u32 };
             let places = mercy(places, self.players[who].floored());
             let mut over = hot.saturating_sub(places);
             let mut left = places.saturating_sub(hot).min((3 + all / 15) << raging as u32);
