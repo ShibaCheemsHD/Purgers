@@ -13,7 +13,6 @@ use bevy::image::ImageSampler;
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::{PrimaryWindow, WindowRef};
@@ -71,9 +70,10 @@ pub fn wear(
     map.size = t.map;
     cmd.entity(*cam).insert((t.msaa, t.smooth));
     if t.early {
-        cmd.entity(*cam).insert((DepthPrepass, OcclusionCulling));
+        // saltare ciò che è nascosto costa mezzo millesimo più di quanto toglie (misurato sulla 4070)
+        cmd.entity(*cam).insert(DepthPrepass);
     } else {
-        cmd.entity(*cam).remove::<(DepthPrepass, OcclusionCulling)>();
+        cmd.entity(*cam).remove::<DepthPrepass>();
     }
     for (e, _) in suns.iter().filter(|(_, l)| l.0 == 0) {
         cmd.entity(e).insert(cascades(&t));
