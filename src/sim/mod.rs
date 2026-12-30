@@ -993,6 +993,8 @@ impl World {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
         prop.body.pose.rotation *= bevy::math::Quat::from_rotation_z(lean);
+        // anche la posa di prima: chi sta fermo non la riallinea mai, e disegnato a metà fra le due traballava a ogni fotogramma
+        prop.body.prev = prop.body.pose;
         let g = &prop.body.grid;
         let made = || crash::planted(g).unwrap_or_else(|| SharedShape::ball(0.01));
         let shell = match g.twin() {

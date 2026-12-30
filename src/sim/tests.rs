@@ -6592,6 +6592,17 @@ fn strutture_della_guerra_in_zona() {
     assert_eq!(w.shift.as_ref().unwrap().eyes, 1);
 }
 
+/// Siepi e muretti in pendenza stanno fermi: fra la posa di prima e quella di adesso non c'è niente da percorrere.
+#[test]
+fn chi_segue_il_pendio_non_traballa() {
+    let mut w = World::range(Mode::Dummy, 1);
+    for (k, kind) in [flora::Kind::Hedge, flora::Kind::Drywall].into_iter().enumerate() {
+        let i = w.add_leaning(vec3(20.0 + 5.0 * k as f32, 0.0, 20.0), 0.4, 0.2, kind.grid(1));
+        w.step(&[Input::default()]);
+        assert!(w.props[i].body.prev == w.props[i].body.pose, "{kind:?}");
+    }
+}
+
 /// Sullo sporco sono più veloci e incassano di più; tolto lo sporco tornano come gli altri.
 #[test]
 fn sporco_nutre_i_nemici() {
