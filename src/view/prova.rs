@@ -3770,16 +3770,26 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             });
         }
         "cranio" => {
-            l.fixed = Some((Transform::from_xyz(3.0, 4.0, 13.0).looking_at(vec3(0.0, 3.2, -6.0), Vec3::Y), 1.1));
+            // già staccato, ben lontano dal banco: cade girando, e lo si colpisce mentre cade
+            let from = vec3(40.0, 15.0, 40.0);
             if f == 2 {
                 let (g, _) = crate::sim::lair::great_skull();
-                v.sim.add(vec3(0.0, 4.0, -6.0), 0.4, g);
+                v.sim.spawn_chunk(g, rapier3d::prelude::Pose::from_translation(from), Vec3::ZERO, vec3(0.5, 0.2, 0.7), 0);
             }
-            if f >= 20 && f % 9 == 2 {
-                let hit = v.sim.chunks.iter().map(|c| &c.body).chain(v.sim.props.iter().map(|p| &p.body)).filter(|b| b.grid.size > 0.05).max_by_key(|b| b.grid.count);
-                let at = hit.map_or(Vec3::ZERO, |b| b.pose.transform_point(b.grid.centroid()));
+            let near = |b: &&crate::sim::Body| b.pose.translation.xz().distance(from.xz()) < 25.0;
+            let hit = v.sim.chunks.iter().map(|c| &c.body).chain(v.sim.props.iter().map(|p| &p.body)).filter(near).max_by_key(|b| b.grid.count);
+            let Some(b) = hit else { return };
+            let (size, mid) = (b.grid.dims.as_vec3() * b.grid.size, b.pose.transform_point(b.grid.centroid()));
+            if f == 3 {
+                let long = size.max_element();
+                l.fixed = Some((Transform::from_translation(mid + vec3(long * 0.4, 1.0, long * 1.7)).looking_at(mid - Vec3::Y * 6.0, Vec3::Y), 1.1));
+            }
+            if f >= 20 && f % 12 == 8 {
                 let mut out = Out::default();
-                v.sim.blast(at - Vec3::Y * 0.8 + Vec3::Z * 0.6, &mut out);
+                for k in 0..1 {
+                    let j = |s| hash3(IVec3::new(f as i32, k, 5), s) - 0.5;
+                    v.sim.blast(mid + vec3(j(1), j(2), 0.7) * size * 0.55, &mut out);
+                }
                 v.sim.ev.append(&mut out.ev);
             }
         }

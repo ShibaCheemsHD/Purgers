@@ -1384,7 +1384,7 @@ impl World {
     }
 
     /// Il pezzo nuovo ha l'origine nel suo baricentro: ruota attorno a sé e non a un punto lontano.
-    fn spawn_chunk(&mut self, mut grid: Grid, mut pose: Pose, vel: Vec3, ang: Vec3, splits: u8) -> u32 {
+    pub(crate) fn spawn_chunk(&mut self, mut grid: Grid, mut pose: Pose, vel: Vec3, ang: Vec3, splits: u8) -> u32 {
         let main = grid.main();
         let hard = !matches!(matter::of(main).kind, Break::Pulp);
         pivot(&mut grid, &mut pose);

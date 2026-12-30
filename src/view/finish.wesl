@@ -336,6 +336,13 @@ fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
     let side = max(dot(ray, fin.sun.xyz), 0.0);
     return pow(sum / much, 1.6) * (0.75 * pow(side, 5.0) + 0.45 * pow(side, 24.0));
 }
+// Metri oltre la linea del buio: la stessa formula di `gloom.rs`.
+fn gloom(p: vec2<f32>) -> f32 {
+    let a = abs(p) / 768.0;
+    let b = a * a * a * a;
+    let r = pow(dot(b, b), 0.125) * 768.0;
+    return r - 698.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
+}
 fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
     var c = c0;
     let ray = ray_of(uv);
@@ -405,7 +412,9 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
             let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
             let low = exp(-max(at.y + 1.0, 0.0) / 11.0);
             let far = 1.0 - exp(-max(d - 45.0, 0.0) / 380.0);
-            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.34) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z;
+            // sopra il muro d'ombra al confine la foschia farebbe una fascia grigia: il muro non dice a che distanza sta
+            let wall = smoothstep(-6.0, 14.0, gloom(at.xz)) * exp(-pow(min(gloom(fin.eye.xz), 0.0) / 230.0, 2.0));
+            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.34) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z * (1.0 - wall);
             c = mix(c, mist * 0.92, k);
         }
     }
