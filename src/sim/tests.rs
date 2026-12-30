@@ -6673,3 +6673,44 @@ fn misura_affollamento() {
         }
     }
 }
+
+/// Le pattuglie senza un corpo sono sagome da lontano: a chi stava in un nido correvano addosso e gli restavano attaccate.
+#[test]
+fn le_sagome_non_arrivano_addosso() {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut w = World::shift(shift::Zone::roll(1), 1, &stop).unwrap();
+    let me = w.soil.on(w.nests[0].at);
+    let mut born = 0;
+    let s = w.shift.as_mut().unwrap();
+    s.bands.truncate(2);
+    for (b, x) in s.bands.iter_mut().zip([-1.0, 1.0]) {
+        (b.at, b.called) = (Vec2::new(me.x, me.z) + Vec2::new(x * 90.0, 30.0), true);
+    }
+    for f in 0..60 * 25 {
+        let had = w.shift.as_ref().unwrap().bands.len();
+        let p = &mut w.players[0];
+        (p.pos, p.prev, p.hp, p.drop, p.vel) = (me, me, 100.0, false, Vec3::ZERO);
+        w.step(&[Input::default()]);
+        let s = w.shift.as_ref().unwrap();
+        for b in s.bands.iter().filter(|b| b.called) {
+            let d = b.at.distance(Vec2::new(me.x, me.z));
+            assert!(d > 40.0, "una sagoma a {d:.0} m");
+        }
+        born += had.saturating_sub(s.bands.len());
+        if f % 150 == 0 {
+            let all: Vec<_> = s.bands.iter().map(|b| (b.at.distance(Vec2::new(me.x, me.z)) as i32, b.called, w.in_nest(w.soil.on(Vec3::new(b.at.x, 0.0, b.at.y))))).collect();
+            println!("{f}: {all:?} vivi {} attesa {}", w.alive(), w.due.len());
+        }
+    }
+    assert!(born > 0, "nessuna ha preso corpo");
+}
+/// Si arriva dentro la zona, non sul suo confine.
+#[test]
+fn si_atterra_lontano_dal_buio() {
+    for seed in 1..=40 {
+        let z = shift::Zone::roll(seed);
+        for p in [z.land, z.lift] {
+            assert!(gloom::depth(p) < -100.0, "seme {seed}: a {:.0} m dal buio", -gloom::depth(p));
+        }
+    }
+}

@@ -27,6 +27,9 @@ pub struct Sown {
     epoch: Option<u32>,
     /// Ogni riquadro in vista: dettaglio, revisione, oggetto.
     tiles: HashMap<usize, (usize, u32, Option<Entity>)>,
+    /// Riquadri cambiati già pronti che aspettano gli altri dello stesso colpo, e da quanti fotogrammi.
+    held: HashMap<usize, (usize, u32, Option<Mesh>)>,
+    wait: u32,
 }
 
 pub fn grow(
@@ -91,8 +94,28 @@ pub fn grow(
     // un poco per volta, a tempo; di più dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag
     // dove finiscono i riquadri pronti
     let bare = todo.iter().filter(|t| !sown.tiles.contains_key(&t.1)).count();
+    let revs = &sim.meadow.revs;
+    todo.retain(|(_, k, level)| sown.held.get(k).is_none_or(|h| (h.0, h.1) != (*level, revs[*k])));
     let made = super::load::spell("erba", &todo, if bare > 30 { 7.0 } else { 2.5 }, |(_, k, level)| tile(sim, *k, *level));
-    for ((_, k, level), m) in todo.into_iter().zip(made) {
+    // un colpo grande cambia molti riquadri: si scambiano tutti insieme, uno alla volta si vedrebbero i quadrati
+    let hit = |k: &usize| sown.tiles.get(k).is_some_and(|t| t.1 != revs[*k]);
+    let late = todo[made.len()..].iter().any(|t| hit(&t.1));
+    let done: Vec<_> = todo.into_iter().zip(made).collect();
+    let mut ready = vec![];
+    for ((_, k, level), m) in done {
+        if hit(&k) {
+            sown.held.insert(k, (level, revs[k], m));
+        } else {
+            sown.held.remove(&k);
+            ready.push((k, level, revs[k], m));
+        }
+    }
+    sown.wait = if late && !sown.held.is_empty() { sown.wait + 1 } else { 0 };
+    if !late || sown.wait > 10 {
+        sown.wait = 0;
+        ready.extend(sown.held.drain().map(|(k, (level, rev, m))| (k, level, rev, m)));
+    }
+    for (k, level, rev, m) in ready {
         let was = sown.tiles.get(&k).and_then(|t| t.2);
         let e = match (m, was) {
             (Some(m), Some(e)) => {
@@ -108,7 +131,7 @@ pub fn grow(
             }
             (None, None) => None,
         };
-        sown.tiles.insert(k, (level, sim.meadow.revs[k], e));
+        sown.tiles.insert(k, (level, rev, e));
     }
 }
 
@@ -166,7 +189,9 @@ pub fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
             let p = sim.soil.bare_on(vec3(mid.x, 0.0, mid.y));
             let flat = c & FLAT != 0;
             if c & CUT != 0 {
-                if level < 2 && !sim.soil.torn(mid) {
+                // dove non c'era un ciuffo non restano gambi: un prato rado, tagliato, diventava un tappeto fitto di stoppia verde
+                let thin = matches!(crop, Crop::Grass | Crop::Fern | Crop::Dead) && h(9) > 0.30 + 1.1 * if crop == Crop::Fern { 0.6 } else { thick(mid) };
+                if level < 2 && !thin && !sim.soil.torn(mid) {
                     let m = if matches!(crop, Crop::Wheat | Crop::Stubble | Crop::Dead) { mat::WHEAT } else { mat::STALK };
                     spikes(&mut b, p, 0.13, 0.05, m, 3 - level, h(4) * TAU, 0.3);
                 }

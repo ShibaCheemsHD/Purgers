@@ -853,7 +853,8 @@ pub fn herd(
         spots[!big as usize].push(Transform::from_translation(p + Vec3::Y * hop).with_rotation(turn));
     };
     for (at, to, (big, small)) in s.distant() {
-        if at.distance(eye.xz()) > HERD {
+        // troppo vicina si vedrebbe che è una sagoma: capita solo a chi le corre incontro mentre non può prendere corpo
+        if !(40.0..HERD).contains(&at.distance(eye.xz())) {
             continue;
         }
         for i in 0..big + small {

@@ -113,6 +113,9 @@ fn mirror(uv: vec2<f32>, d: f32) -> vec4<f32> {
     return vec4<f32>(got, found * wet * fresnel * fin.wet.x);
 }
 
+// Un lume a un palmo dal metallo dà un numero che l'immagine non sa tenere: diventa infinito, e il bagliore ne fa un
+// quadrato di tinta piena grande mezzo schermo. Qui entra solo ciò che è un numero vero.
+fn sane(c: vec4<f32>) -> vec4<f32> { return vec4<f32>(min(max(c.rgb, vec3<f32>(0.0)), vec3<f32>(600.0)), c.a); }
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Il tratto di `ink.wesl` si riconosce da qui: nell'alfa porta questo in più.
 const INK: f32 = 4096.0;
@@ -160,7 +163,7 @@ fn nearest(at: vec2<f32>, k: i32) -> f32 {
 fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     let size = vec2<i32>(textureDimensions(img));
     let base = vec2<i32>(at) / k * k;
-    let old = textureLoad(past, min(base, size - 1), 0);
+    let old = sane(textureLoad(past, min(base, size - 1), 0));
     // dopo uno stacco (un salto della camera) il ricordo è di un altro posto
     let cut = fin.cell.w > 0.5;
     let had_ink = old.w == 1.0 && !cut;
@@ -177,7 +180,7 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     var same = vec4<f32>(0.0);
     let n = k * k;
     for (var j = 0; j < n; j++) {
-        let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
+        let s = sane(textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0));
         let part = clamp((s.a - SKY) / (INK - SKY), 0.0, 1.0);
         let d = deep(s.a);
         // il bordo di una nuvola non è una sagoma
@@ -259,10 +262,10 @@ fn calm(uv: vec2<f32>, at: vec2<i32>, raw: vec4<f32>, away: f32) -> Calm {
     if (q.w <= 0.0 || any(old < vec2<f32>(0.0)) || any(old > vec2<f32>(size - 2))) { return Calm(now, now); }
     let i = vec2<i32>(floor(old));
     let f = fract(old);
-    let a = textureLoad(past, i, 0);
-    let b = textureLoad(past, i + vec2<i32>(1, 0), 0);
-    let c = textureLoad(past, i + vec2<i32>(0, 1), 0);
-    let d = textureLoad(past, i + vec2<i32>(1, 1), 0);
+    let a = sane(textureLoad(past, i, 0));
+    let b = sane(textureLoad(past, i + vec2<i32>(1, 0), 0));
+    let c = sane(textureLoad(past, i + vec2<i32>(0, 1), 0));
+    let d = sane(textureLoad(past, i + vec2<i32>(1, 1), 0));
     if (max(max(a.w, b.w), max(c.w, d.w)) != FINE) { return Calm(now, now); }
     var low = now;
     var high = now;
@@ -420,7 +423,7 @@ struct Out {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> Out {
     let size = vec2<f32>(textureDimensions(img));
-    let raw = textureSampleLevel(img, smp, in.uv, 0.0);
+    let raw = sane(textureSampleLevel(img, smp, in.uv, 0.0));
     var c = raw.rgb;
     var keep = vec4<f32>(0.0);
     var dist = deep(raw.a);
@@ -500,5 +503,5 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     let q = in.uv - 0.5;
     c *= 1.0 - fin.dial.y * smoothstep(0.18, 0.62, dot(q, q) * 1.6);
     c *= 1.0 + (hash(in.uv * size) - 0.5) * fin.dial.z;
-    return Out(vec4<f32>(c, 1.0), keep);
+    return Out(sane(vec4<f32>(c, 1.0)), sane(keep));
 }

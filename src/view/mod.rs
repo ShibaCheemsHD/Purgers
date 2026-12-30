@@ -6,6 +6,7 @@ mod board;
 mod burst;
 mod chart;
 mod crowd;
+mod dawn;
 mod day;
 mod dress;
 mod dent;
@@ -343,6 +344,10 @@ impl Plugin for ViewPlugin {
         embedded_asset!(app, "burst.wesl");
         embedded_asset!(app, "phantom.wesl");
         embedded_asset!(app, "gullet.wesl");
+        // le scene di prova filmano dal primo fotogramma
+        if !prova::running() {
+            dawn::plugin(app);
+        }
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
         embedded_asset!(app, "plat.wesl");
@@ -501,7 +506,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 37";
+pub const NAMED: &str = "Purgers - prova 38";
 
 #[derive(Component)]
 pub struct Cam;
@@ -1048,6 +1053,11 @@ fn sync(
     let mut held = vec![];
     for mut f in fresh {
         let key = (f.block, f.glass);
+        // un pezzo appena staccato compare tutto insieme: blocco per blocco, mentre cade, lampeggiava
+        if ids.contains(&f.id) {
+            held.push(f);
+            continue;
+        }
         if !unborn.is_empty()
             && view.shown.get(&f.id).is_some_and(|s| !s.foe && !s.parts.is_empty())
             && by.get(&f.id).is_some_and(|b| unborn.iter().any(|(p, r)| p.distance(reach(b).0) < r + reach(b).1))
@@ -1179,10 +1189,26 @@ fn sync(
     pace.bodies = alive.len();
     alive.sort_unstable();
     view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
+    // chi non c'è più, se ne è uscito un pezzo che ancora non si vede, resta e si muove con lui: fermo a mezz'aria mentre il
+    // teschio di un nido cadeva e si rompeva, compariva e spariva di continuo
+    let heirs: Vec<&&Body> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).collect() };
     view.shown.retain(|id, s| {
-        // anche chi non c'è più, se ne è uscito un pezzo che ancora non si vede
-        let ghost = || !s.foe && tr.get(s.root).is_ok_and(|(t, _)| unborn.iter().any(|(p, r)| p.distance(t.translation) < r + 4.0));
-        let keep = alive.binary_search(id).is_ok() || !unborn.is_empty() && ghost();
+        let keep = alive.binary_search(id).is_ok() || !s.foe && !s.parts.is_empty() && !heirs.is_empty() && {
+            let was = tr.get(s.root).map_or(Transform::default(), |(t, _)| *t);
+            let home = s.parts.values().next().unwrap().home;
+            let near = |b: &&&&Body| was.translation.distance(reach(b).0) < reach(b).1 + 4.0;
+            heirs.iter().filter(near).max_by_key(|b| b.grid.count).is_some_and(|b| {
+                // le superfici di uno stesso pezzo sono tutte nelle misure dell'intero da cui viene
+                let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha)).with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
+                    * Transform::from_translation(home - b.grid.home);
+                if t.translation.distance(was.translation) < 3.0
+                    && let Ok((mut q, _)) = tr.get_mut(s.root)
+                {
+                    *q = t;
+                }
+                true
+            })
+        };
         if !keep {
             cmd.entity(s.root).despawn();
         }
