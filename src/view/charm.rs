@@ -28,6 +28,7 @@ impl Held {
 }
 
 const HOLY: Vec4 = vec4(4.6, 2.9, 0.85, 1.0);
+const WHITE: Vec4 = vec4(6.0, 5.2, 3.8, 1.0);
 const GILT: Vec4 = vec4(2.7, 1.15, 0.10, 1.0);
 const FLAME: Vec4 = vec4(2.4, 0.62, 0.06, 1.0);
 const CORE: Vec4 = vec4(5.2, 2.5, 0.50, 1.0);
@@ -57,6 +58,12 @@ struct Pen<'a> {
 }
 impl Pen<'_> {
     fn strip(&mut self, kind: Kind, a: Vec3, b: Vec3, r: f32, color: Vec4, age: f32, seed: f32) {
+        // una riga di luce che si spegne si assottiglia: scurendosi e basta diventerebbe un segno nero
+        let dim = if kind == Kind::Beam { (color.truncate().max_element() / 1.8).min(1.0) } else { 1.0 };
+        if dim < 0.02 {
+            return;
+        }
+        let (r, color) = (r * dim, (color.truncate() / dim).extend(color.w));
         let (d, at) = (b - a, (a + b) * 0.5);
         if d.length() < 0.002 || r < 0.0003 || !d.is_finite() || at.z > -0.05 {
             return;
@@ -208,7 +215,7 @@ pub fn draw(d: &Held, dt: f32, cloud: &mut Cloud, near: &mut Vec<(Model, Transfo
             if left > 0.02 {
                 // la pozza sta in piano anche se la mano si inclina
                 let at = l + up * 0.034 + fore * 0.012;
-                p.put(Model::Ooze, Transform { translation: at, rotation: slosh, scale: vec3(0.058, 0.026, 0.066) * grow * left });
+                p.put(Model::Ooze, Transform { translation: at, rotation: slosh, scale: vec3(0.056, 0.036, 0.064) * grow * left });
                 p.glow(at + Vec3::Y * 0.03, 0.12, BILE * 0.45 * lit * grow);
                 for k in 0..3 {
                     let t = (now * 1.1 + h(k, 5.0)).fract();
@@ -447,7 +454,8 @@ pub fn draw(d: &Held, dt: f32, cloud: &mut Cloud, near: &mut Vec<(Model, Transfo
                 let k = 1.0 + 1.8 * u;
                 let on = |q: Vec3, k: f32| c + (q - c) * k + vec3(-c.x, 0.03, -5.0) * u * u;
                 let ring: Vec<Vec3> = path.iter().map(|q| on(*q, k)).collect();
-                p.line(Kind::Beam, &ring, |_| 0.008 * (1.0 + 2.0 * u), HOLY * (1.0 - done * 0.4) * (1.0 - u));
+                p.line(Kind::Beam, &ring, |_| 0.022 * (1.0 + 2.0 * u), GILT * 1.3 * (1.0 - u));
+                p.line(Kind::Beam, &ring, |_| 0.010 * (1.0 + 2.0 * u), WHITE * (1.0 - done * 0.4) * (1.0 - u));
                 let seal = span(r, 0.63, 0.76);
                 if seal > 0.0 {
                     let inner: Vec<Vec3> = path.iter().map(|q| on(*q, k * 0.70 * seal)).collect();
@@ -472,7 +480,14 @@ pub fn draw(d: &Held, dt: f32, cloud: &mut Cloud, near: &mut Vec<(Model, Transfo
                 let turn = now * [0.5, -0.8, 1.2][ring] + r * [2.0, -4.0, 6.0][ring];
                 let at = |j: usize| mid + vec3((j as f32 / n as f32 * TAU + turn).cos(), (j as f32 / n as f32 * TAU + turn).sin(), 0.0) * s;
                 let path: Vec<Vec3> = (0..=n).map(at).collect();
-                p.line(Kind::Beam, &path, |_| 0.004 + 0.010 * s, HOLY * [0.9, 0.6, 0.8][ring] * k);
+                // l'arancio attorno e il bianco dentro: d'oro soltanto, sull'erba gialla sparirebbe
+                p.line(Kind::Beam, &path, |_| 0.012 + 0.036 * s, GILT * 1.3 * k);
+                p.line(Kind::Beam, &path, |_| 0.005 + 0.014 * s, WHITE * k);
+                if ring == 0 {
+                    for j in 0..n {
+                        p.strip(Kind::Beam, mid + (at(j) - mid) * 0.40, at(j), 0.006 + 0.012 * s, HOLY * k, 0.0, 0.2);
+                    }
+                }
             }
             p.glow(mid, size * 1.5, GILT * 0.35 * k);
             if (0.18..0.40).contains(&r) {
@@ -547,10 +562,10 @@ pub fn draw(d: &Held, dt: f32, cloud: &mut Cloud, near: &mut Vec<(Model, Transfo
                 let x = (k as f32 - 4.5) * 0.058;
                 let born = pop(span(grown, 0.30 + 0.05 * k as f32, 0.60 + 0.04 * k as f32));
                 let note = ((now * 7.0 - k as f32 * 0.95).sin() * 0.5 + 0.5).powi(3) * (1.0 - span(r, 0.0, 0.1));
-                let tall = 0.085 + 0.055 * (k as f32 - 4.5).abs() / 4.5;
-                let lift = 0.030 * note + 0.13 * chord * (1.0 + 0.25 * (now * 40.0 + k as f32).sin() * (1.0 - out)) - 0.40 * out - 0.30 * (1.0 - born);
-                let foot = vec3(mid.x + x, mid.y.min(-0.20) - 0.02 + lift, -0.86);
-                p.put(Model::Pipe, Transform { translation: foot, rotation: Quat::IDENTITY, scale: vec3(0.027, tall, 0.027) });
+                let tall = 0.150 + 0.110 * (k as f32 - 4.5).abs() / 4.5;
+                let lift = 0.030 * note + 0.13 * chord * (1.0 + 0.25 * (now * 40.0 + k as f32).sin() * (1.0 - out)) - 0.60 * out - 0.42 * (1.0 - born);
+                let foot = vec3(mid.x + x, mid.y.min(-0.20) - 0.05 + lift, -0.86);
+                p.put(Model::Pipe, Transform { translation: foot, rotation: Quat::IDENTITY, scale: vec3(0.026, tall, 0.026) });
                 let top = foot + Vec3::Y * tall * 1.04;
                 p.glow(top, 0.030 + 0.05 * chord, HOLY * (0.7 * note + chord * (1.0 - out)) * lit);
                 if chord > 0.0 {

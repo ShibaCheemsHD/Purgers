@@ -148,8 +148,8 @@ fn lump(m: Model) -> Mesh {
         Model::Coal => (mat::COAL, 1.0, 0.16),
         Model::Stone(k) => (mat::ROCK, 3.0 + k as f32 * 2.7, 0.20),
         Model::Tooth => (mat::ROCK, 5.0, 0.12),
-        Model::Clot => (mat::HEART, 2.0, 0.07),
-        _ => (mat::BILE, 4.0, 0.05),
+        Model::Clot => (mat::MUSCLE, 2.0, 0.26),
+        _ => (mat::BILE, 4.0, 0.06),
     };
     let shape = move |p: Vec3| -> (u8, f32) {
         // facce tagliate: la roccia non è una palla
@@ -169,9 +169,21 @@ fn lump(m: Model) -> Mesh {
             d = (p.xz().length() - 0.85 * (1.0 - y).max(0.0).powf(0.7) + wild * 0.5 * wave) * 0.7;
             d = d.max(-0.9 - p.y).max((p.x + p.z * 0.4).abs() - 0.62);
         }
+        if m == Model::Ooze {
+            // una pozza densa: bolle di ogni misura che si fondono una nell'altra
+            for k in 0..9 {
+                let a = k as f32 * 2.4;
+                let c = vec3(a.cos(), 0.0, a.sin()) * (0.25 + 0.07 * k as f32) + Vec3::Y * (0.62 - 0.05 * k as f32);
+                let e = p.distance(c) - 0.16 - 0.10 * (a * 5.3).sin().abs();
+                let h = (0.5 + 0.5 * (d - e) / 0.16).clamp(0.0, 1.0);
+                d = d + (e - d) * h - 0.16 * h * (1.0 - h);
+            }
+        }
         // nelle crepe del tizzone c'è ancora fuoco
         let crack = m == Model::Coal && (wave * 2.0 + (q.y * 9.0).sin() * 0.5).abs() < 0.42;
-        (if crack { mat::EMBER } else { skin }, d)
+        // e il grumo ha le vene accese
+        let vein = m == Model::Clot && (wave + (q.y * 7.0 + q.x * 3.0).sin() * 0.6).abs() < 0.16;
+        (if crack { mat::EMBER } else if vein { mat::HEART } else { skin }, d)
     };
     let g = Grid::sculpt(Vec3::splat(-1.15), Vec3::splat(1.15), 0.095, shape);
     super::mesh::forged(&g, &|p| shape(p).1).unwrap()

@@ -3990,6 +3990,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                         p.since_hurt = p.since_hurt.min(2.5);
                         l.bind = f == 215;
                     }
+                    // 28, 29 e 30: chi aspetta fermo, con ognuna delle tre armi
+                    if clip >= 28 {
+                        arm = [Arm::Boiler, Arm::Punch, Arm::Scraper][(clip - 28).min(2)];
+                    }
                     if clip == 24 {
                         mv = if f > 120 { Vec2::Y } else { Vec2::ZERO };
                         let k = super::motion::span(f as f32, 40.0, 90.0) * (1.0 - super::motion::span(f as f32, 240.0, 280.0));
