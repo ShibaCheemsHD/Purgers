@@ -731,6 +731,8 @@ pub struct World {
     queue: std::collections::VecDeque<Group>,
     pub chunks: Vec<Chunk>,
     links: Vec<Link>,
+    /// Carcasse grandi: i loro pezzi, dov'erano mezzo secondo fa, da quanto si muovono.
+    hulls: Vec<(Vec<u32>, Vec3, f32)>,
     /// Ciò che si è rotto ma non ancora staccato.
     hinges: Vec<crash::Hinge>,
     /// Conti sulla stabilità in corso.
@@ -890,6 +892,7 @@ impl World {
             queue: Default::default(),
             chunks: vec![],
             links: vec![],
+            hulls: vec![],
             hinges: vec![],
             sums: vec![],
             rng: Rng::new(7),
@@ -1486,7 +1489,42 @@ impl World {
         parts.shapes().iter().map(part).fold(0.0, f32::max)
     }
 
+    /// I pezzi di una carcassa si addormentano e si svegliano tutti insieme. Lasciati al motore si assopivano uno per
+    /// volta: quello sveglio perdeva l'appoggio degli altri, cadeva sotto terra e ne usciva sparato in cielo.
+    fn doze(&mut self) {
+        let mut hulls = std::mem::take(&mut self.hulls);
+        hulls.retain_mut(|(ids, spot, age)| {
+            ids.retain(|id| self.chunk(*id).is_some());
+            let rbs: Vec<_> = ids.iter().filter_map(|id| Some(self.chunks[self.chunk(*id)?].rb)).collect();
+            let up = rbs.iter().filter(|r| !self.phys.bodies[**r].is_sleeping()).count();
+            if up == 0 {
+                return !ids.is_empty();
+            }
+            if up < rbs.len() {
+                // qualcosa l'ha urtata: si risveglia intera, e ha tempo di riassestarsi
+                *age = age.min(5.0);
+            }
+            *age += DT;
+            // le velocità non dicono niente: coi pezzi di peso tanto diverso il motore trema sempre un poco, anche da fermi.
+            // Conta quanto si è spostata davvero in mezzo secondo; e dopo un po' è ferma comunque
+            let (sum, mass) = rbs.iter().map(|r| &self.phys.bodies[*r]).fold((Vec3::ZERO, 0.0), |(p, m), b| (p + b.center_of_mass() * b.mass(), m + b.mass()));
+            let rest = if (*age % 0.5) < DT { let far = (sum / mass).distance(std::mem::replace(spot, sum / mass)); *age > 1.5 && far < 0.03 } else { false } || *age > 6.0;
+            for r in &rbs {
+                let b = &mut self.phys.bodies[*r];
+                b.activation_mut().normalized_linear_threshold = -1.0;
+                if rest {
+                    b.sleep();
+                } else if b.is_sleeping() {
+                    b.wake_up(true);
+                }
+            }
+            true
+        });
+        self.hulls = hulls;
+    }
+
     fn settle_chunks(&mut self, out: &mut Out) {
+        self.doze();
         // uno scoppio forte può cacciare un pezzo sotto il terreno: lo riporto su. Il terreno è una pelle senza spessore, e a
         // chi ci cade dentro in fretta con mezzo corpo non dà più appoggio: restava piantato a tremare, e scuoteva i vicini
         for c in &self.chunks {
@@ -1512,7 +1550,8 @@ impl World {
             // un ramo tondo su un prato piano rotola pian piano per sempre, e basta lui a tenere sveglio il mucchio che
             // tocca: dopo un po' anche così è fermo. Il motore guarda la punta più veloce, e lascia passare il doppio
             let calm = if c.age > CALM && b.mass() < TWIG { 0.9 } else if c.age > OLD { 0.6 } else { 0.0 };
-            if c.tips.is_empty() && b.activation().normalized_linear_threshold < calm {
+            let own = b.activation().normalized_linear_threshold;
+            if c.tips.is_empty() && (0.0..calm).contains(&own) {
                 self.phys.bodies[c.rb].activation_mut().normalized_linear_threshold = calm;
             }
             let b = &self.phys.bodies[c.rb];

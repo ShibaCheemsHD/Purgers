@@ -6123,6 +6123,63 @@ mod bellows {
         println!("MANTICE morto: {} pezzi, il più basso a {low:.1} m", w.chunks.len());
         assert!(w.chunks.len() > 10 && low > -4.0);
     }
+    /// Con qualunque ginocchio perso va giù e ci resta: niente mezze carcasse in piedi.
+    #[test]
+    fn mantice_la_carcassa_resta_giu() {
+        let mut bad = 0;
+        for gone in 0..6 {
+            let mut w = field(-24.0);
+            until(&mut w, 12.0, act(Act::Stalk));
+            match gone {
+                0 => {}
+                5 => [(0, 0), (1, 0)].into_iter().for_each(|(i, l)| hit(&mut w, Hit::Knee(i, l, 0), 100)),
+                n => hit(&mut w, Hit::Knee((n - 1) / 2, (n - 1) % 2, 0), 100),
+            }
+            until(&mut w, 25.0, act(Act::Suck));
+            let more = (gone * 23) as u32;
+            (0..more).for_each(|_| step(&mut w, Input::default()));
+            smite(&mut w, 1.2);
+            until(&mut w, 4.0, |w| w.bellows.is_empty());
+            // il tronco è il pezzo più pesante
+            let body = |w: &World| w.chunks.iter().max_by_key(|c| c.body.grid.count).map(|c| c.body.pose).unwrap();
+            let (from, n) = (body(&w), w.links.len());
+            let mut top = 0.0f32;
+            (0..900).for_each(|_| {
+                w.step(&[Input::default()]);
+                top = top.max(body(&w).translation.y - from.translation.y);
+            });
+            let to = body(&w);
+            let lean = (to.rotation * from.rotation.inverse() * Vec3::Y).y.clamp(-1.0, 1.0).acos().to_degrees();
+            println!("MANTICE caso {gone}: tronco storto di {lean:.0} gradi, sale di {top:.2} m, scende di {:.2} m, giunture {n} poi {}, svegli {}", from.translation.y - to.translation.y, w.links.len(), w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping()).count());
+            // chi era sotto quando è caduto ne esce camminando, da almeno due parti
+            let nose = from.translation + (from.rotation * Vec3::NEG_Z).with_y(0.0).normalize() * 5.0;
+            let ways = (0..4).filter(|q| {
+                w.players[0].pos = w.soil.on(nose);
+                w.players[0].vel = Vec3::ZERO;
+                let inp = Input { mv: bevy::math::Vec2::Y, yaw: *q as f32 * 1.571, ..Default::default() };
+                (0..240).for_each(|_| w.step(&[inp]));
+                w.players[0].pos.distance(nose) > 6.0
+            });
+            let ways = ways.count();
+            println!("MANTICE caso {gone}: si esce da sotto per {ways} parti su 4, giunture {}", w.links.len());
+            bad += (ways < 2) as usize;
+            // una botta la risveglia: si riassesta e torna a dormire, senza saltare
+            let id = w.chunks[0].body.id;
+            let rb = w.chunks[w.chunk(id).unwrap()].rb;
+            w.phys.bodies[rb].set_linvel(vec3(3.0, 1.0, 0.0), true);
+            let mut hop = 0.0f32;
+            (0..400).for_each(|_| {
+                w.step(&[Input::default()]);
+                hop = hop.max(body(&w).translation.y - from.translation.y);
+            });
+            let moved = body(&w).translation.distance(from.translation);
+            let up = w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping()).count();
+            println!("MANTICE caso {gone}: urtata sale di {hop:.2} m, si sposta di {moved:.2} m, svegli {up}");
+            bad += (hop > 0.8 || up > 0) as usize;
+            bad += (lean > 40.0 || top > 0.5 || w.links.len() < n || w.chunks.iter().any(|c| !w.phys.bodies[c.rb].is_sleeping())) as usize;
+        }
+        assert_eq!(bad, 0);
+    }
     #[test]
     fn mantice_chiuso_un_miracolo_lo_apre() {
         let mut w = field(-40.0);

@@ -55,6 +55,8 @@ pub struct Sway {
     leak: [f32; 2],
     feet: [[Foot; 2]; 2],
     was: [f32; 5],
+    /// Morendo, quanto lo tiene su la terra che ha toccato col petto e con la pancia.
+    rest: f32,
     shut: [bool; 2],
     set: bool,
 }
@@ -281,17 +283,17 @@ impl Bellows {
             Act::Dying => {
                 // un sussulto; cede un ginocchio; prova a tenersi; poi viene giù tutto, e la testa per ultima
                 let first = if self.knee[1][0] <= 0.0 { -1.0 } else { 1.0 };
-                let (jolt, knee, hold, fall) = (bump(t, 0.0, 0.6), ramp(t, 0.42, 0.80), bump(t, 0.85, 1.45), ramp(t, 1.30, FALL - 0.25));
+                let (jolt, knee, hold, fall) = (bump(t, 0.0, 0.6), ramp(t, 0.42, 0.80), bump(t, 0.85, 1.45), ramp(t, 1.30, 2.15));
                 Aim {
                     plant: 0.6,
-                    gape: [1.0 + 0.10 * jolt - 0.04 * fall, 1.0 + 0.10 * jolt - 0.10 * fall],
+                    gape: [1.0 + 0.10 * jolt - 0.04 * fall, 1.0 + 0.10 * jolt + 0.10 * fall],
                     full: 0.35 * (1.0 - ramp(t, 0.2, 1.2)),
-                    down: -0.25 * jolt + 0.80 * knee * (1.0 - 0.35 * hold) + 1.20 * fall,
-                    pitch: 0.18 * jolt - 0.10 * knee + 0.09 * hold - 0.02 * fall,
-                    roll: -first * (0.15 * knee - 0.09 * hold - 0.06 * fall),
+                    down: -0.25 * jolt + 0.80 * knee * (1.0 - 0.35 * hold) + 2.60 * fall,
+                    pitch: 0.18 * jolt - 0.10 * knee + 0.09 * hold - 0.25 * fall,
+                    roll: -first * (0.15 * knee - 0.09 * hold + 0.09 * fall),
                     yaw: first * 0.08 * knee,
                     kick: -0.5 * jolt + 0.45 * knee,
-                    nod: 0.40 * jolt - 0.15 * knee + 0.30 * hold - 0.42 * ramp(t, 1.6, FALL),
+                    nod: 0.40 * jolt - 0.15 * knee + 0.30 * hold - 0.85 * ramp(t, 1.75, 2.65),
                     look: first * 0.20 * hold,
                     cage: -0.20 * fall,
                     stiff: 2.0,
@@ -341,6 +343,22 @@ impl Bellows {
         let down = 0.35 * (lost(0, 0) + lost(0, 1) + lost(1, 0) + lost(1, 1)) + 0.30 * hops.abs();
         let nose = 0.05 * (lost(0, 1) + lost(1, 1) - lost(0, 0) - lost(1, 0));
 
+        if self.act == Act::Dying {
+            // la pancia arriva a terra e ci si appoggia; le coste del petto, quelle, ci si piantano
+            let need = -1.6 - self.lowest(soil);
+            // le zampe gli scappano in fuori sotto il peso
+            let wide = 1.5 * (ramp(self.t, 1.35, 2.2) - ramp(self.t - DT, 1.35, 2.2));
+            for (i, k) in SIDES {
+                (0..2).for_each(|l| s.feet[i][l].at += turn * vec3(k, 0.0, [-0.5, 0.5][l]) * wide);
+            }
+            if need > 0.0 && s.rest == 0.0 {
+                let at = soil.on(self.gola());
+                out.ev.push(Ev::Thud(at, 2.5));
+                out.ev.push(Ev::Dust(at, 2.6));
+                out.ev.push(Ev::Sound(Snd::Thud, at, 1.6));
+            }
+            s.rest = (s.rest + need.clamp(-0.01, 0.25)).max(0.0);
+        }
         s.bob.go(-to.down - down, to.stiff, 0.42);
         s.pitch.go(to.pitch + steep + nose, to.stiff, 0.40);
         s.roll.go(to.roll + slope + roll - 0.14 * s.shift[0].x, to.stiff, 0.38);
@@ -354,7 +372,7 @@ impl Bellows {
         s.look.v -= 0.8 * yaw + 0.5 * roll;
         s.nod.go(to.nod, 1.7, 0.30);
         // il collo arriva a fine corsa
-        let (low, top) = (-0.55, 0.62 - 0.42 * self.how.gape);
+        let (low, top) = (if self.act == Act::Dying { -1.05 } else { -0.55 }, 0.62 - 0.42 * self.how.gape);
         if s.nod.x < low || s.nod.x > top {
             (s.nod.x, s.nod.v) = (s.nod.x.clamp(low, top), -0.2 * s.nod.v);
         }
@@ -397,13 +415,19 @@ impl Bellows {
         h.gape = 0.5 * (s.doors[0].x + s.doors[1].x);
         h.doors = s.doors.map(|d| d.x - h.gape);
         h.cages = s.cages.map(|c| c.x);
-        (h.down, h.pitch, h.roll, h.yaw, h.kick) = (-s.bob.x, s.pitch.x, s.roll.x, s.yaw.x, s.kick.x);
+        (h.down, h.pitch, h.roll, h.yaw, h.kick) = (-s.bob.x - s.rest, s.pitch.x, s.roll.x, s.yaw.x, s.kick.x);
         (h.nod, h.look) = (s.nod.x, s.look.x);
         h.shift = turn * vec3(s.shift[0].x, 0.0, s.shift[2].x) + Vec3::Y * s.shift[1].x;
         h.paws = Some(paws);
         self.sway = s;
     }
 
+    /// Quanto sta sopra la terra il punto più basso del tronco.
+    fn lowest(&self, soil: &Soil) -> f32 {
+        self.parts[0].iter().flat_map(|b| b.grid.solid().step_by(37).map(|i| b.pose.transform_point(b.grid.center(b.grid.cell_of(i)))))
+            .map(|p| p.y - soil.on(p).y)
+            .fold(f32::MAX, f32::min)
+    }
     /// Dove starebbe un piede a riposo, col corpo in `pos` girato di `way`.
     fn home(&self, pos: Vec3, way: f32, i: usize, l: usize, wide: f32) -> Vec3 {
         let s = [1.0, -1.0][i];
@@ -418,8 +442,8 @@ impl Bellows {
         let walks = drive > 0.25 && matches!(self.act, Act::Stalk);
         let wide = matches!(self.act, Act::Plant | Act::Suck | Act::Hold | Act::Blast) as u32 as f32;
         let slack = match self.act {
-            Act::Suck | Act::Hold | Act::Dying => 1.1,
-            Act::Plant | Act::Slam => 9.0,
+            Act::Suck | Act::Hold => 1.1,
+            Act::Plant | Act::Slam | Act::Dying => 9.0,
             _ => 0.30,
         };
         if !s.set {
@@ -457,7 +481,7 @@ impl Bellows {
                         Act::Dying if (i, l) == (1, 0) => (self.t >= 0.85 && self.t - DT < 0.85).then(|| new(0.36, 0.5, 1.4)),
                         _ if walks && (REST..REST + 0.12).contains(&phase) => Some(new(((1.0 - REST) / rate).clamp(0.30, 0.95), LIFT[l], 1.0)),
                         _ if !walks && busy == 0 && (i, l) == worst && err > slack => Some(new(0.46, 0.50, 0.7)),
-                        _ if err > 2.6 && busy < 2 => Some(new(0.34, 0.6, 1.0)),
+                        _ if err > 2.6 && busy < 2 && self.act != Act::Dying => Some(new(0.34, 0.6, 1.0)),
                         _ => None,
                     };
                     busy += step.is_some() as usize;

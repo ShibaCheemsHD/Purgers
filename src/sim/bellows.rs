@@ -29,7 +29,7 @@ const HOLD: f32 = 0.95;
 const BLAST: f32 = 0.9;
 const SHUT: f32 = 1.5;
 const GASP: f32 = 5.0;
-const FALL: f32 = 2.4;
+const FALL: f32 = 3.1;
 /// Danni: masticato in gola, soffiato via, pestato.
 const PAIN: (f32, f32, f32) = (30.0, 26.0, 14.0);
 /// La spallata: quando cala, quando ha finito, danno.
@@ -875,7 +875,9 @@ impl World {
         let mut links = vec![];
         for (k, at) in joints() {
             if place[k] != usize::MAX {
-                links.push((place[0], place[k], at, Vec3::ZERO));
+                // il petto si spalanca e il collo si affloscia: rigidi la reggevano in piedi come un treppiede
+                let give = if k == 1 { 0.7 } else if (k - 2) % SIDE == 0 { 1.1 } else { 0.35 };
+                links.push((place[0], place[k], at, Vec3::ZERO, give));
             }
         }
         for s in 0..2 {
@@ -883,7 +885,7 @@ impl World {
                 let k = slot(s, 3 + 3 * l);
                 for (a, long) in [(k, ARM), (k + 1, SHIN)] {
                     if place[a] != usize::MAX && place[a + 1] != usize::MAX {
-                        links.push((place[a], place[a + 1], Vec3::NEG_Y * long * leg.2, Vec3::ZERO));
+                        links.push((place[a], place[a + 1], Vec3::NEG_Y * long * leg.2, Vec3::ZERO, 0.35));
                     }
                 }
             }
@@ -906,7 +908,7 @@ impl World {
 
     /// Una bestia grossa cade com'è, senza scoppiare: ogni giuntura parte dalla posa che ha e cede solo un poco, e i suoi
     /// pezzi, che da vivi si compenetrano, non si spingono via tra loro.
-    fn carcass(&mut self, items: Vec<(Grid, Pose)>, links: Vec<(usize, usize, Vec3, Vec3)>) {
+    fn carcass(&mut self, items: Vec<(Grid, Pose)>, links: Vec<(usize, usize, Vec3, Vec3, f32)>) {
         let made: Vec<(u32, Vec3, Quat)> = items
             .into_iter()
             .map(|(g, pose)| {
@@ -921,9 +923,12 @@ impl World {
                 self.phys.colliders[c].set_collision_groups(super::groups(own.memberships, own.filter & !G_DEBRIS));
             }
         }
-        for (a, b, la, lb) in links {
+        // è già a terra, ce l'ha portata l'animazione: dorme subito, e si muove solo se qualcosa la urta. Lasciata cadere
+        // dal motore, coi pezzi incastrati uno nell'altro, strisciava via di qualche metro
+        self.hulls.push((made.iter().map(|m| m.0).collect(), Vec3::ZERO, 9.0));
+        for (a, b, la, lb, give) in links {
             let ((a, ma, ra), (b, mb, rb)) = (made[a], made[b]);
-            self.splice((a, la - ma), (b, lb - mb), ra.inverse() * rb, 0.35);
+            self.splice((a, la - ma), (b, lb - mb), ra.inverse() * rb, give);
         }
     }
 }

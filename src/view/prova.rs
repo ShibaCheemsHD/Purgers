@@ -1103,7 +1103,7 @@ pub fn plugin(app: &mut App) {
                     if std::env::args().any(|a| a == "mantice") {
                         let side = d.cross(Vec3::Y);
                         // `--vicino`: solo la spallata, vista di fianco
-                        if std::env::args().any(|a| a == "--vicino") {
+                        if std::env::args().any(|a| a == "--vicino" || a == "--morte") {
                             s.spawn_bellows(p + d * 8.5, Mode::Fight);
                             s.bellows[0].wind = 9.0;
                             return;
@@ -4560,7 +4560,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 if f % 30 == 0 {
                     println!("MANTICE {f}: respiro {turn} {:?} {:.1}s a {gap:.1} m, {:.1} m/s, pustole {:?}, vita {:.2}, ingoiati {}, chi gioca {:.0}", m.act, m.t, m.speed, m.boil, m.pool, m.eaten, sim.players[0].hp);
                 }
-                if turn == 3 && m.act == Act::Suck && m.t > 2.0 {
+                // `--morte`: solo quella, subito
+                let soon = std::env::args().any(|a| a == "--morte") && (f == 30 || f == 75);
+                if soon || turn == 3 && m.act == Act::Suck && m.t > 2.0 {
                     let (id, at) = (m.id, m.gola());
                     let foe = sim.foes().into_iter().find(|f| f.id == id);
                     sim.ev.push(crate::sim::Ev::Bolt(at));
