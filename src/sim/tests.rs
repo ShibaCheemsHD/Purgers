@@ -3053,7 +3053,8 @@ mod testa {
         );
         // un impulsivo colpito può aggiungersi: qui nessuno spara
         assert!(most <= mind::budget(flayed + fleas), "{most}");
-        assert!(hits > if flayed + fleas > 1 { 3 } else { 0 }, "non attaccano mai");
+        // le pulci da sole non mordono: chiamano i portali e basta
+        assert!(if flayed == 0 { hits == 0 } else { hits > if flayed + fleas > 1 { 3 } else { 0 } }, "ferite {hits}");
         if flayed + fleas > 3 {
             assert!(varied as f32 / looks > 0.7, "fanno tutti la stessa cosa");
         }
