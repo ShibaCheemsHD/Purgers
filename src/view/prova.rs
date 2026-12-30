@@ -3288,6 +3288,10 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let at = Transform::from_translation(on(&v, -20.0 * far, 25.0) + Vec3::Y * 7.0 * far)
                     .looking_at(on(&v, 0.0, 21.0) + Vec3::Y * if f < 215 { 4.0 } else { 1.5 }, Vec3::Y);
                 l.fixed = Some((at, 1.2));
+            } else if std::env::args().any(|x| x == "--passo") {
+                // dall'alto, alle spalle di chi chiama: si vede tutto il terreno attorno all'impronta
+                let at = Transform::from_translation(on(&v, 0.0, 3.0) + Vec3::Y * 13.0).looking_at(on(&v, 0.0, 22.0), Vec3::Y);
+                l.fixed = Some((at, 1.2));
             }
         }
         "mostra" => {

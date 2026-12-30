@@ -1082,6 +1082,7 @@ impl World {
             let dmg = self.lodge(who, dmg - soak, out);
             let p = &mut self.players[who];
             p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
+            p.hurt.last = dmg + if p.since_hurt < 0.8 { p.hurt.last } else { 0.0 };
             p.since_hurt = 0.0;
             p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);

@@ -552,7 +552,7 @@ fn wait(w: &mut World, max: f32, done: impl Fn(&World) -> bool) -> f32 {
 }
 
 #[test]
-fn pulci_circondano_e_mordono() {
+fn pulci_circondano_e_non_mordono() {
     let w = swarm(10);
     w.fleas.iter().for_each(|f| assert!(f.bodies().all(|b| b.grid.components().len() == 1), "frammenti sciolti"));
     println!("cubetti della pulce: {:?}", w.fleas[0].bodies().map(|b| b.grid.count).collect::<Vec<_>>());
@@ -561,10 +561,10 @@ fn pulci_circondano_e_mordono() {
     let mean = |i: usize| all.iter().map(|a| a[i]).sum::<f32>() / all.len() as f32;
     let (gap, near, hp) = (mean(0), mean(1), mean(2));
     println!("SCIAME: varco medio {gap:.0} gradi, distanza media {near:.1}, vita {hp:.0} {all:.0?}");
-    assert!(gap < 110.0, "non lo circondano");
-    // attorno, non addosso: ognuna aspetta il suo momento, e intanto qualcuna morde
-    assert!((4.0..8.0).contains(&near), "distanza media {near}");
-    assert!(all.iter().all(|a| a[2] < 100.0), "nessuna si butta");
+    assert!(gap < 130.0, "non gli stanno attorno");
+    // alla larga, e mai un morso: il loro lavoro è il portale
+    assert!((9.0..16.0).contains(&near), "distanza media {near}");
+    assert!(all.iter().all(|a| a[2] == 100.0), "hanno morso");
 }
 /// Dieci pulci attorno a chi sta fermo: varco più largo in gradi, distanza, vita dopo dodici secondi.
 fn ring() -> [f32; 3] {
@@ -598,7 +598,7 @@ fn pulce_un_colpo_e_muore_ma_senza_zampe_avanza() {
         assert_eq!(w.squashed, 1);
     }
     let mut w = swarm(1);
-    for (legs, least) in [(1, 1.2), (0, 0.25)] {
+    for (legs, least) in [(1, 1.0), (0, 0.25)] {
         prick(&mut w, 0, Tiny::Shin(legs), vec3(0.0, -0.2, 0.0), &BURST);
         assert_eq!(w.fleas[0].legs(), legs);
         w.players[0].pos.z = 28.0;
@@ -675,7 +675,6 @@ fn portale_genera_col_tetto_e_si_chiude() {
     let g = &w.portals[0].body.grid;
     println!("cubetti del portale: {} in {:?}, pezzi {}", g.count, g.dims, g.components().len());
     let (mut sum, mut worst) = (0.0, 0.0f32);
-    // ne escono due ogni quattro secondi: per riempirsi gliene servono un'ottantina
     for _ in 0..90 * 60 {
         w.calm = 9.0;
         let t = std::time::Instant::now();
@@ -1399,7 +1398,7 @@ fn shoot(w: &mut World, arm: Arm, at: Vec3) -> bool {
 
 #[test]
 fn gola_partorisce_e_si_richiude() {
-    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 4, 2), (throat::GREAT, 9, 3)] {
+    for (size, fleas, pack) in [(throat::SMALL, 8, 0), (throat::PLAIN, 2, 2), (throat::GREAT, 3, 3)] {
         let mut w = gorge(size);
         let mut t = 0.0;
         let most = w.nests[0].throats[0].litter().0 as usize;
@@ -3054,7 +3053,8 @@ mod testa {
         );
         // un impulsivo colpito può aggiungersi: qui nessuno spara
         assert!(most <= mind::budget(flayed + fleas), "{most}");
-        assert!(hits > if flayed + fleas > 1 { 3 } else { 0 }, "non attaccano mai");
+        // le pulci da sole non mordono: chiamano i portali e basta
+        assert!(if flayed == 0 { hits == 0 } else { hits > if flayed + fleas > 1 { 3 } else { 0 } }, "ferite {hits}");
         if flayed + fleas > 3 {
             assert!(varied as f32 / looks > 0.7, "fanno tutti la stessa cosa");
         }
@@ -3743,16 +3743,22 @@ mod folla {
     fn folla_orda_vera() {
         let spots: Vec<(usize, f32)> = (0..3).flat_map(|k| [0.6, 2.7].map(|a| (k, a))).collect();
         let side = std::thread::available_parallelism().map_or(2, |n| n.get()).min(3);
+        let mut all = vec![];
         for few in spots.chunks(side) {
-            std::thread::scope(|s| {
+            all.extend(std::thread::scope(|s| {
+                let mut jobs = vec![];
                 for &(k, a) in few {
-                    s.spawn(move || real(k, a));
+                    jobs.push(s.spawn(move || real(k, a)));
                 }
-            });
+                jobs.into_iter().map(|j| j.join().unwrap()).collect::<Vec<f32>>()
+            }));
         }
+        // chi gioca nella prova sta fermo e spara bene: a volte li ferma tutti, ma non può essere la regola
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        assert!(mean > 40.0 && all.iter().filter(|l| **l > 30.0).count() >= 3, "l'orda non fa male: {all:?}");
     }
     /// Il nido `k` avvisato, con chi gioca a una quarantina di metri dal bordo, dalla parte `a`.
-    fn real(k: usize, a: f32) {
+    fn real(k: usize, a: f32) -> f32 {
         let mut w = World::range(Mode::Dummy, 1);
         w.pack.clear();
         w.fleas.clear();
@@ -3801,10 +3807,11 @@ mod folla {
             line.join(" ")
         );
         // arrivano insieme e fanno male; nessuno, o quasi, resta incastrato all'uscita
-        assert!(most >= 18 && lost > 30.0, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
+        assert!(most >= 14, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
         let c = w.players[0].pos;
         let stuck = w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).filter(|p| p.distance(c) > 30.0).count();
         assert!(stuck <= 2, "nido {k} da {a}: {stuck} incastrati");
+        lost
     }
     #[test]
     fn folla_ondate() {
@@ -4025,11 +4032,25 @@ fn mano_schiaccia_solo_sotto_il_palmo() {
     assert!(w.otri.is_empty(), "l'otre sotto il palmo scoppia");
     assert_eq!(w.pack.iter().filter(|f| f.pool > 0.0).count(), 3, "chi sta fuori viene solo sbalzato");
     assert_eq!(w.players[0].hp, hp, "a 18 metri chi la chiama non si fa niente");
-    // chi ci resta sotto invece sì
+    // chi ci corre sotto vola via ammaccato, ma non muore
     let at = w.players[0].pos;
     assert!(w.call_hand(0, at));
     steps(&mut w, idle(), 200);
-    assert!(w.players[0].hp < 30.0);
+    assert!(w.players[0].hp < hp && w.players[0].hp > 50.0, "{}", w.players[0].hp);
+}
+
+#[test]
+fn mano_non_cade_addosso_a_chi_la_chiama() {
+    let mut w = world();
+    w.clear();
+    w.players[0].halo.deck.put(2, Wonder::Hand);
+    let me = w.players[0].pos;
+    let hp = w.players[0].hp;
+    beat(&mut w, 3, me + vec3(0.0, 0.0, -4.0));
+    let far = (w.hands[0].at - me).with_y(0.0).length();
+    assert!((14.0..16.5).contains(&far), "cade a {far} m");
+    steps(&mut w, idle(), 260);
+    assert_eq!(w.players[0].hp, hp);
 }
 
 /// La Mano parte dal lancio come gli altri: paga Grazia e ricarica, e finché ricarica non riparte.
@@ -5275,9 +5296,19 @@ mod scala {
             assert!(t.iter().flatten().count() * 2 >= t.len(), "{n}: non ci arrivano, {t:?}");
         }
     }
+    /// Chi gioca sta su un tetto: le pulci non ci salgono, e aprono il portale lì sotto.
     #[test]
-    fn scala_pulci() {
-        all_tops(0, 10);
+    fn scala_pulci_no_portale_si() {
+        let mut w = super::swarm(8);
+        let top = w.players[0].pos + Vec3::Y * 7.0;
+        let mut t = 0.0;
+        while w.portals.is_empty() && t < 40.0 {
+            (w.players[0].pos, w.players[0].vel) = (top, Vec3::ZERO);
+            w.step(&[idle()]);
+            t += DT;
+        }
+        println!("SCALA pulci: portale dopo {t:.1} s, vita {}", w.players[0].hp);
+        assert!(!w.portals.is_empty() && w.players[0].hp == 100.0);
     }
     #[test]
     fn scala_scorticati() {
@@ -5286,7 +5317,7 @@ mod scala {
     /// Dal fondo di una buca dalle pareti a picco escono da ogni parte, senza cercare la rampa.
     #[test]
     fn scala_buca() {
-        for (flayed, fleas) in [(4, 0), (0, 10)] {
+        for (flayed, fleas) in [(4, 0)] {
             let mut w = World::new(1);
             w.clear();
             w.pack.clear();

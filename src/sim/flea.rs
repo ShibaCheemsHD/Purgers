@@ -230,8 +230,8 @@ pub struct Flea {
     /// Secondi che le restano da statua di sale.
     pub still: f32,
     pub mind: Mind,
-    /// Sono abbastanza da farsi sotto.
-    pub bold: bool,
+    /// Lascia stare chi gioca: morde solo i rivali.
+    pub meek: bool,
     /// In una folla, 0..1: da lontano salta più lungo e aspetta meno.
     pub rush: f32,
     /// Come si muove la preda: il morso punta dove sta andando.
@@ -307,7 +307,7 @@ impl Flea {
             seed: rng.f() * 50.0,
             still: 0.0,
             mind: Mind::default(),
-            bold: false,
+            meek: true,
             rush: 0.0,
             prey: Vec3::ZERO,
             zig: if rng.f() < 0.5 { -1.0 } else { 1.0 },
@@ -725,7 +725,7 @@ impl Flea {
                         self.vel = to.normalize_or_zero() * go;
                         tilt = ((time * 14.0).sin() * 0.25, (time * 9.0).sin() * 0.3);
                         high = 0.12;
-                        if !calm && to.length() < 0.7 && self.cool < 0.0 {
+                        if !calm && !self.meek && to.length() < 0.7 && self.cool < 0.0 {
                             self.cool = 1.2;
                             out.hurt.push((to.normalize_or_zero() * 0.5, 2.0));
                         }
@@ -940,7 +940,7 @@ impl Flea {
             return false;
         }
         // un pendio si sale sempre; un muro solo se la preda sta in alto, o se da un po' non trova da che parte passare
-        let want = solid == 0 || rise > ABOVE || self.jam.1 > 0.9 && climb::worth(foot, into, rise, walls);
+        let want = solid == 0 || !self.meek && rise > ABOVE || self.jam.1 > 0.9 && climb::worth(foot, into, rise, walls);
         if !want || !self.grip.grab(foot + Vec3::Y * 0.1, FEEL, &mut self.yaw, walls) {
             return false;
         }
@@ -965,7 +965,7 @@ impl Flea {
         // le salta addosso anche da appesa, se non c'è la parete in mezzo
         let near = d.length() < if wall { 5.5 } else { JUMP } && d.y < 1.6;
         let hot = self.goal == Goal::Strike || self.cool < if wall { 0.0 } else { -1.5 };
-        if near && hot && (!wall || d.dot(self.grip.n) > 0.3) {
+        if near && hot && !self.meek && (!wall || d.dot(self.grip.n) > 0.3) {
             let ahead = self.prey.clamp_length_max(3.6) * 0.4;
             self.let_go(walls);
             let go = flat(d + ahead);

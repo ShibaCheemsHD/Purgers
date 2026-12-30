@@ -914,11 +914,9 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
                 let (long, wide, life) = (13.0 + 8.0 * spray.r(), 1.1 + 0.7 * spray.r(), 0.40 + 0.35 * spray.r());
                 spray.c.trace(Kind::Shaft, at + out * 3.0, at + out * long, wide, life, gold * 0.9);
             }
-            for (r, life) in [(HARM, 0.26), (WAVE, 0.45)] {
-                spray.c.ring(at + up * 0.4, up, r, life, vec4(1.3, 0.95, 0.55, 1.0));
-            }
-            // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra
-            spray.skirt(at, 16, 24.0, 1.8, earth);
+            // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra. Solo sbuffi: un disco piatto
+            // steso a terra, visto dagli occhi, sembrava una lastra
+            spray.skirt(at, 26, 24.0, 1.8, earth);
             spray.c.eject(at, 21.0, 0.75, 1.9, earth.with_w(1.5));
             for k in 0..5 {
                 // uno sbuffo fra un dito e l'altro
@@ -927,7 +925,6 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
                 let r = 2.4 + 0.8 * spray.r();
                 spray.c.dustball(at + out * 6.0 + up, out * 6.0 + up * 5.0, r, 1.8, earth.with_w(0.9));
             }
-            spray.c.surge(at, WAVE * 1.2, 2.2, 1.8, earth.with_w(0.8));
             spray.c.shock(at + up, WAVE * 1.5, 0.42, 1.2);
             for _ in 0..60 {
                 let out = spray.s().with_y(0.0).normalize_or(dir);

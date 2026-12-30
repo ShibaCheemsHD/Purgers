@@ -322,15 +322,17 @@ fn edges(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     let lick = soft(vec2<f32>(p.x + p.y, p.y - p.x) / (60.0 * u) + vec2<f32>(0.0, globals.time * 0.9));
     let pulse = 0.72 + 0.28 * sin(globals.time * 5.0);
     let low = smoothstep(0.86, 1.26, far + 0.12 * (lick - 0.5)) * panel.dial.z * pulse;
-    let hurt = smoothstep(0.80, 1.26, far) * panel.dial.y;
+    // il rosso viene dal lato del colpo, e ci arriva più dentro
+    let lean = dot(q / max(length(q), 0.01), panel.more.xy);
+    let hurt = smoothstep(0.86 - 0.42 * max(lean, 0.0), 1.30, far) * panel.dial.y * (0.65 + 0.35 * lean);
     // uno spicchio di anello attorno al mirino, dal lato giusto
     let c = p - size * 0.5;
     let l = length(c);
     let side = dot(c / max(l, 1.0), panel.more.xy);
-    let wide = 6.5 * u * smoothstep(0.80, 1.0, side);
+    let wide = (6.0 + 9.0 * panel.more.w) * u * smoothstep(0.80, 1.0, side);
     let arc = on(abs(l - 112.0 * u) - wide) * step(0.80, side) * panel.more.z;
     let halo = on(abs(l - 112.0 * u) - wide - 2.0 * u) * step(0.79, side) * panel.more.z;
-    let red = vec4<f32>(0.42, 0.012, 0.010, clamp(low * 0.80 + hurt * 0.75, 0.0, 0.85));
+    let red = vec4<f32>(0.42, 0.012, 0.010, clamp(low * 0.80 + hurt * 0.95, 0.0, 0.88));
     return over(over(red, vec4<f32>(INK, halo * 0.7)), vec4<f32>(1.0, 0.22, 0.08, arc));
 }
 

@@ -240,8 +240,8 @@ const FILES: [(usize, f32); 4] = [(24, 0.0), (40, 5.5), (70, 11.0), (usize::MAX,
 pub fn tide(n: usize) -> f32 {
     ((n as f32 - 6.0) / 12.0).clamp(0.0, 1.0)
 }
-/// Una pulce da sola non ha coraggio: gliene servono tante, o un compagno grosso vicino.
-const BRAVE: usize = 4;
+/// Quanto stanno lontane le pulci da chi gioca, in metri.
+pub(super) const AWAY: f32 = 11.0;
 
 /// A che distanza l'orda gli gira attorno: appena oltre la foschia, dove si intravede e basta.
 const WIDE: f32 = 52.0;
@@ -544,11 +544,9 @@ impl World {
     /// Quanti braccano chi gioca, e quanti lo stanno attaccando adesso.
     fn press(&self) -> (usize, usize) {
         let aware = |m: &Mind| matches!(m.mood, Mood::Stalk | Mood::Hunt);
-        let all =
-            self.pack.iter().filter(|f| aware(&f.mind)).count() + self.fleas.iter().filter(|f| aware(&f.mind)).count();
-        let hot = self.pack.iter().filter(|f| f.mind.mood == Mood::Hunt).count()
-            + self.fleas.iter().filter(|f| f.biting()).count();
-        (all, hot)
+        // le pulci non contano: a chi gioca non saltano mai addosso
+        let all = self.pack.iter().filter(|f| aware(&f.mind)).count();
+        (all, self.pack.iter().filter(|f| f.mind.mood == Mood::Hunt).count())
     }
 
     // ------------------------------------------------------------ scorticati
@@ -853,8 +851,6 @@ impl World {
                 }
                 self.fleas[i].mind = m;
             }
-            // da sole stanno alla larga; in tante, o accanto a uno scorticato, si fanno sotto
-            let escort = |w: &World, at: Vec3| w.pack.iter().any(|f| f.mind.aware() && f.pos.distance(at) < 14.0);
             let n = free.len();
             free.sort_by(|&a, &b| self.fleas[a].slot.total_cmp(&self.fleas[b].slot));
             let slots: Vec<f32> = free.iter().map(|&i| self.fleas[i].slot).collect();
@@ -862,25 +858,14 @@ impl World {
                 // si allarga verso il vuoto più grande: così il cerchio si chiude da solo
                 let next = slots[(k + 1) % n] + if k + 1 == n { TAU } else { 0.0 };
                 let prev = slots[(k + n - 1) % n] - if k == 0 { TAU } else { 0.0 };
-                let bold = n >= BRAVE || self.fleas[i].mind.t > 14.0 || escort(self, self.fleas[i].pos);
                 let f = &mut self.fleas[i];
                 f.slot += ((next + prev) * 0.5 - slots[k]) * 2.0 * DT + 0.30 * DT;
                 if f.slot > PI {
                     f.slot -= TAU;
                 }
-                f.bold = bold;
                 f.rush = tide(n + self.pack.len());
                 f.prey = v;
             }
-            let (all, hot) = self.press();
-            let raging = self.raging();
-            let places = mercy(budget(all) << raging as u32, self.players[who].floored());
-            let mut left = places.saturating_sub(hot).min((2 + all / 8) << raging as u32);
-            // decide prima chi sta dove non si guarda
-            free.sort_by(|&a, &b| {
-                let s = |i: usize| face.dot(flat(self.fleas[i].pos - c).normalize_or_zero());
-                s(a).total_cmp(&s(b))
-            });
             for &i in &free {
                 let mut m = std::mem::take(&mut self.fleas[i].mind);
                 let f = &self.fleas[i];
@@ -889,46 +874,35 @@ impl World {
                 let dist = d.length();
                 m.stung = false;
                 m.mull -= DT;
-                let open = face.dot(d / dist.max(0.01)) < 0.4 || busy || hp < 45.0;
                 let sit = matches!(f.act, flea::Act::Sit);
-                let able = f.cool <= 0.0 && f.legs() > 0 && f.bold;
                 let skirt = self.round(&mut m, at, c);
                 if (m.layer > 0 || skirt.is_some()) && f.goal != Goal::Strike {
                     (m.plan, m.mull) = (Plan::Circle, m.mull.max(0.3));
                 }
                 if sit && f.goal != Goal::Strike && m.mull <= 0.0 {
                     let now = Moment {
-                        room: left > 0 && able && dist < 9.0 + 14.0 * tide(all),
-                        open,
+                        // chiamano i portali e basta: né morsi né finte
+                        room: false,
+                        open: false,
                         dist,
-                        others: all - 1,
-                        fit: f.legs() as f32 * 0.5,
+                        others: n - 1,
+                        fit: 0.0,
                     };
                     decide(&mut m, id, &now, &mut self.rng);
-                    if m.plan == Plan::Charge {
-                        left -= 1;
-                        self.fleas[i].goal = Goal::Strike;
-                    }
                 }
                 if m.plan == Plan::Lurk && m.lair.is_none() {
                     m.lair = Some(self.hideout(at, c, face, 0.35));
                 }
                 let f = &mut self.fleas[i];
-                // finito il salto, o cambiata idea
-                if f.goal == Goal::Strike && f.cool > 0.0 || f.goal == Goal::Strike && m.mull <= 0.0 && sit {
+                // finito con un rivale
+                if f.goal == Goal::Strike {
                     f.goal = Goal::Graze(at);
                     (m.plan, m.mull) = (Plan::Circle, 1.6);
                 }
                 if f.goal != Goal::Strike {
-                    // ognuna alla distanza che le va, e chi ha appena morso si leva di torno
-                    let near = if !f.bold {
-                        9.0
-                    } else if m.pass > 0.0 {
-                        8.0
-                    } else {
-                        4.6 + 2.6 * (1.0 - nerve(id, m.fear)) + if f.legs() < 2 { 1.5 } else { 0.0 }
-                    };
-                    let r = near
+                    // alla larga: sotto tiro delle armi, fuori da quello della lama
+                    let r = AWAY
+                        + 2.0 * (1.0 - nerve(id, m.fear))
                         + 0.9 * (m.t * 0.7 + f.seed).sin()
                         + FILES[m.layer as usize].1
                         + if m.layer > 0 { 5.0 * temper(id ^ 0x71c3) } else { 0.0 };
@@ -939,14 +913,8 @@ impl World {
                     f.goal = match m.plan {
                         _ if skirt.is_some() => Goal::Dart(skirt.unwrap()),
                         Plan::Lurk => Goal::Lurk(m.lair.unwrap_or(at)),
-                        Plan::Feint if f.bold => {
-                            // un salto dentro, uno fuori di lato
-                            if dist < 3.6 && sit {
-                                (m.plan, m.mull) = (Plan::Circle, 1.0 + self.rng.f());
-                                m.pass = 1.2;
-                            }
-                            Goal::Dart(c + d.normalize_or(Vec3::X) * 2.7)
-                        }
+                        // troppo vicina: scappa
+                        _ if dist < AWAY * 0.6 => Goal::Dart(at + d.normalize_or(Vec3::X) * 5.0),
                         _ if dist > r + 4.0 => Goal::Dart(spot),
                         _ => Goal::Ring(spot),
                     };

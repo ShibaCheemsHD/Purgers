@@ -5,7 +5,7 @@
 use super::lair::Lid;
 use super::nest::Kind;
 use super::soil::Dig;
-use super::throat::{GREAT, PLAIN, SMALL};
+use super::throat::{GREAT, PLAIN};
 use bevy::math::{Vec2, vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -94,21 +94,15 @@ impl Kind {
                     ramp(5, 155.0, -40.0, 12.0),
                 ],
                 throats: vec![
+                    // una per stanza, e mai piccole: poche, grosse, facili da trovare
                     (0, 284.0, GREAT),
-                    (0, 205.0, PLAIN),
                     (0, 118.0, PLAIN),
-                    (0, 48.0, SMALL),
                     (1, 232.0, GREAT),
-                    (1, 76.0, SMALL),
                     (2, 230.0, PLAIN),
                     (3, 255.0, PLAIN),
-                    (4, 290.0, PLAIN),
-                    (4, 72.0, PLAIN),
-                    (4, 345.0, SMALL),
+                    (4, 290.0, GREAT),
                     (5, 262.0, PLAIN),
-                    (6, 172.0, SMALL),
                     (7, 235.0, GREAT),
-                    (7, 330.0, SMALL),
                 ],
                 free: vec![],
                 hills: vec![
@@ -135,16 +129,12 @@ impl Kind {
                 ],
                 throats: vec![
                     (1, 55.0, PLAIN),
-                    (1, 300.0, SMALL),
-                    (2, 125.0, PLAIN),
                     (2, 245.0, GREAT),
                     (3, 200.0, PLAIN),
-                    (3, 320.0, SMALL),
                 ],
                 free: vec![
                     (vec2(0.0, -25.0), vec2(0.0, 1.0), GREAT),
-                    (vec2(-15.5, 11.0), vec2(1.0, 0.3), SMALL),
-                    (vec2(15.5, -7.0), vec2(-1.0, 0.2), SMALL),
+                    (vec2(15.5, -7.0), vec2(-1.0, 0.2), PLAIN),
                 ],
                 hills: vec![
                     (vec2(0.0, -8.0), 86.0, 3.4),
@@ -177,13 +167,9 @@ impl Kind {
                 throats: vec![
                     (0, 285.0, GREAT),
                     (0, 175.0, PLAIN),
-                    (0, 5.0, PLAIN),
-                    (0, 128.0, SMALL),
-                    (0, 50.0, SMALL),
+                    (0, 50.0, PLAIN),
                     (1, 225.0, PLAIN),
-                    (1, 110.0, SMALL),
                     (2, 235.0, GREAT),
-                    (2, 45.0, SMALL),
                     (3, 260.0, PLAIN),
                 ],
                 free: vec![],

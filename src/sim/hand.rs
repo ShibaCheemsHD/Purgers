@@ -34,6 +34,9 @@ const CRUSH: f32 = 9.0;
 pub const HARM: f32 = 9.0;
 /// Fin dove la botta sbalza via, senza ferire.
 pub const WAVE: f32 = 14.0;
+/// Quanto lontano da chi la chiama cade come minimo: le dita puntano verso di lui e arrivano a nove metri dal palmo,
+/// poi serve lo spazio per non essere sbalzati.
+pub const CLEAR: f32 = 15.0;
 /// A che velocità corre.
 const RUSH: f32 = 60.0;
 /// Nemici colpiti al massimo in un passo: gli altri al passo dopo.
@@ -456,7 +459,7 @@ impl World {
         self.scour(at, 12.0 * R, Vec3::Y, 8.0, |_| 3.0, out);
         self.maul_throats(at, 9.0 * R, &FIST, 5, out);
         self.blast_portals(at, 9.5 * R, &FIST, out);
-        // schiaccia anche chi l'ha chiamata, se è rimasto sotto
+        // chi ci è corso sotto vola via ammaccato, ma il proprio miracolo non uccide
         for i in 0..self.players.len() {
             let d = self.players[i].pos - at;
             let k = 1.0 - flat(d).length() / WAVE;
@@ -466,7 +469,7 @@ impl World {
                 continue;
             }
             let push = flat(d).normalize_or(dir) * (4.0 + 9.0 * k) + Vec3::Y * (2.0 + 5.0 * k);
-            self.bruise(i, push, if edge < 0.3 { 95.0 } else { 30.0 * (1.0 - edge / 2.5) }, out);
+            self.bruise(i, push, if edge < 0.3 { 22.0 } else { 14.0 * (1.0 - edge / 2.5) }, out);
         }
     }
 
