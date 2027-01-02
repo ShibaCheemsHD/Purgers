@@ -1885,7 +1885,7 @@ fn collaudo(f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     let mut s = STEP.lock().unwrap();
     // col foglio aperto non si muove niente: ne basta uno a passo. Altrove dieci al secondo, e quello prima di ognuno
     let (draw, save) = if flow.sheet == Sheet::None { (f % 3 != 1, f % 3 == 0) } else { ((4..8).contains(&s.1), s.1 == 7) };
-    REEL.store(draw as u8 | (save as u8) << 1, std::sync::atomic::Ordering::Relaxed);
+    CHOSEN.store(draw as u8 | (save as u8) << 1, std::sync::atomic::Ordering::Relaxed);
     if flow.stage == Stage::Drop || flow.force.is_some() {
         return;
     }
@@ -1913,7 +1913,7 @@ fn collaudo(f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     *s = (s.0 + 1, 0);
 }
 /// Nella scena `collaudo`, che cosa si fa di questo fotogramma: 1 si disegna, 2 si salva.
-static REEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static CHOSEN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static FILM_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Copioni che passano dal menu al deposito alla zona.
@@ -5261,7 +5261,7 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
-    let near = if s.name == "collaudo" { s.frame < 30 || REEL.load(std::sync::atomic::Ordering::Relaxed) & 1 != 0 } else { near };
+    let near = if s.name == "collaudo" { s.frame < 30 || CHOSEN.load(std::sync::atomic::Ordering::Relaxed) & 1 != 0 } else { near };
     if cam.is_active != near {
         cam.is_active = near;
     }
@@ -5338,7 +5338,7 @@ fn count(
 }
 
 fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, mut exit: MessageWriter<AppExit>) {
-    if s.shots.contains(&s.frame) || REEL.load(std::sync::atomic::Ordering::Relaxed) & 2 != 0 {
+    if s.shots.contains(&s.frame) || CHOSEN.load(std::sync::atomic::Ordering::Relaxed) & 2 != 0 {
         let path = format!("{}/{}-{:03}.png", s.dir, s.name, s.frame);
         cmd.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
